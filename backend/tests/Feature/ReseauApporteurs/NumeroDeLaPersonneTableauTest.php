@@ -305,11 +305,12 @@ test('fiche presse à la corbeille : son contact relié n’est pas verrouillé 
 
 // ── La transmission de la personne disparaît avant le traitement ────────────
 
-/** Marie n'est connue que par une transmission : vidée à la validation, ou refusée à l'arrivée. Rien ne dira plus son nom. */
-function nptEffacerSaTrace(string $geste, ?string $telephone, string $role): void
+/** Marie (ou Paul) n'est connue que par une transmission : vidée à la validation, ou refusée à l'arrivée. Rien ne dira plus son nom. */
+function nptEffacerSaTrace(string $geste, ?string $telephone, string $role, string $qui = 'Marie Exemple'): void
 {
     $ws = test()->espaces['courant'];
-    $marie = ['prenom' => 'Marie', 'nom' => 'Exemple', 'email' => NPT_ADRESSE, 'telephone' => $telephone, 'fonction' => null];
+    [$prenom, $nom] = explode(' ', $qui);
+    $marie = ['prenom' => $prenom, 'nom' => $nom, 'email' => NPT_ADRESSE, 'telephone' => $telephone, 'fonction' => null];
     $e = (string) Str::uuid();
     $ligne = $geste === 'vidée' ? B::file($ws, [], $marie) : null;
     $agir = $geste === 'vidée'
@@ -317,7 +318,7 @@ function nptEffacerSaTrace(string $geste, ?string $telephone, string $role): voi
         : fn () => expect(B::dans($ws, fn (): string => app(ReseauEnrichissementIngest::class)->recevoir($ws, ['event_id' => $e, 'subject_ref' => 'site:transmission:' . $e, 'carnet_ref' => 'site:carnet-interlocuteur:' . $e, 'apporteur_ref' => B::APPORTEUR, 'sequence' => 1768903200001,
             'entreprise' => ['siren' => B::SIREN, 'denomination' => 'Exemple SAS', 'est_media' => false], 'personne' => $marie, 'information_art14' => ['version' => 'information-article-14/v5']])))->toBe('opposee');
     $role === 'applicatif' ? B::sousRls($agir) : $agir();
-    expect(json_encode(DB::table('reseau_enrichissements')->pluck('charge')))->not->toContain('Marie');
+    expect(json_encode(DB::table('reseau_enrichissements')->pluck('charge')))->not->toContain($prenom);
 }
 
 function nptFicheDe(string $nom, string $lieu, string $tel): void
@@ -393,3 +394,69 @@ test('deux personnes transmises à la même adresse, vidées l’une après l’
     $ordre === 'vidées puis traitée' && nptTraiter($demande, $role);
     expect(DB::table('opt_out')->whereNotNull('phone')->exists())->toBeFalse()->and(DB::table('opt_out')->where('email_hash', ListeSuppression::empreinte(NPT_ADRESSE))->exists())->toBeTrue();
 })->with(['Marie puis Paul' => true, 'Paul puis Marie' => false])->with(['vidées puis traitée', 'traitée puis vidées'])->with(['propriétaire', 'applicatif']);
+
+/** @return list<int> ce que le journal compte à vérifier pendant ce geste, au vidage (le bilan, lui, ne porte pas l'espace) */
+function nptComptes(Closure $geste): array
+{
+    $n = [];
+    $ecoute = true;
+    Log::listen(function (MessageLogged $e) use (&$n, &$ecoute): void {
+        $ecoute && $e->message === 'rgpd.transmissions_a_verifier' && isset($e->context['workspace_id']) && $n[] = $e->context['transmissions'];
+    });
+    $geste();
+    $ecoute = false;
+
+    return $n;
+}
+
+test('Marie disparue, puis Paul refusé à l’arrivée à la même adresse : le numéro de Paul reste ouvert et compte au journal', function (string $geste, string $quand, string $role) {
+    $demande = nptPoser('demande seule', 'courant', false, false, '')['demande'];
+    $quand === 'avant' && nptTraiter($demande, $role);
+    nptEffacerSaTrace($geste, NPT_MARIE, $role);
+    $quand === 'entre' && nptTraiter($demande, $role);
+    expect(nptComptes(fn () => nptEffacerSaTrace('refusée à l’arrivée', NPT_PAUL, $role, 'Paul Voisin')))->toBe([1]);
+    $quand === 'après' && nptTraiter($demande, $role);
+    expect(DB::table('opt_out')->where('phone', NPT_PAUL)->exists())->toBeFalse()->and(DB::table('opt_out')->where('email_hash', ListeSuppression::empreinte(NPT_ADRESSE))->exists())->toBeTrue();
+})->with(['vidée', 'refusée à l’arrivée'])->with(['avant', 'entre', 'après'])->with(['propriétaire', 'applicatif']);
+
+test('ligne de Paul en file, Marie disparaît, puis la ligne de Paul est vidée : son numéro reste ouvert et compte au journal', function (string $geste, string $quand, string $role) {
+    $ws = $this->espaces['courant'];
+    $demande = nptPoser('demande seule', 'courant', false, false, '')['demande'];
+    $quand === 'avant' && nptTraiter($demande, $role);
+    $ligne = B::file($ws, [], ['prenom' => 'Paul', 'nom' => 'Voisin', 'email' => NPT_ADRESSE, 'telephone' => NPT_PAUL, 'fonction' => null]);
+    // Refusée : Marie elle-même, et le numéro de Paul. Vidée : les deux lignes, on ne sait pas laquelle est à la personne qui s'oppose.
+    expect(nptComptes(fn () => nptEffacerSaTrace($geste, NPT_MARIE, $role)))->toBe([2])->and(DB::table('opt_out')->whereNotNull('phone')->exists())->toBeFalse();
+    $bilan = $quand === 'entre' ? nptTraiter($demande, $role) : null;
+    $vider = fn () => expect(fn () => app(AppliquerEnrichissement::class)->appliquer($ws, $ligne, (string) $this->par->id))->toThrow(EnrichissementRefuse::class);
+    expect(nptComptes(fn () => $role === 'applicatif' ? B::sousRls($vider) : $vider()))->toBe([1]);
+    $quand === 'après' && nptTraiter($demande, $role);
+    expect(DB::table('opt_out')->whereNotNull('phone')->exists())->toBeFalse()->and($bilan['transmissions_a_verifier'] ?? 1)->toBe(1);
+})->with(['vidée', 'refusée à l’arrivée'])->with(['avant', 'entre', 'après'])->with(['propriétaire', 'applicatif']);
+
+test('une seconde transmission de la même personne : son nouveau numéro est compté, pas opposé', function (string $role) {
+    nptPoser('demande seule', 'courant', false, false, '');
+    nptEffacerSaTrace('refusée à l’arrivée', NPT_MARIE, $role);
+    expect(nptComptes(fn () => nptEffacerSaTrace('refusée à l’arrivée', NPT_PAUL, $role)))->toBe([1])
+        ->and(DB::table('opt_out')->whereNotNull('phone')->distinct()->pluck('phone')->all())->toBe([NPT_MARIE]);
+})->with(['propriétaire', 'applicatif']);
+
+test('Marie disparue, un autre nom connu : le numéro d’une fiche à l’adresse, dans un autre espace ou au vivier, reste opposé', function (string $lieu, string $geste, bool $transmis, string $role) {
+    $autre = $this->espaces['autre'];
+    $lieu === 'contact' ? B::contact($autre, B::fiche($autre), ['first_name' => 'Paul', 'last_name' => 'Voisin', 'email' => NPT_ADRESSE, 'phone' => NPT_PAUL, 'person_key' => CleDePersonne::pour(NPT_ADRESSE)]) : nptPersonneVivier('Paul Voisin', NPT_PAUL);
+    $transmis && B::file($autre, [], ['prenom' => 'Paul', 'nom' => 'Voisin', 'email' => NPT_ADRESSE, 'telephone' => '06 00 00 00 20', 'fonction' => null]);
+    $demande = nptPoser('demande seule', 'courant', false, false, '')['demande'];
+    nptEffacerSaTrace($geste, null, $role);
+    nptTraiter($demande, $role);
+    expect(DB::table('opt_out')->where('phone', NPT_PAUL)->distinct()->count('scope'))->toBe(2);
+})->with(['contact', 'personnes au vivier'])->with(['vidée', 'refusée à l’arrivée'])->with(['fiche seule' => false, 'transmise aussi' => true])->with(['propriétaire', 'applicatif']);
+
+test('deux transmissions de Marie, seul nom connu, l’une vidée avant le traitement : le numéro de l’autre est opposé, rien à vérifier', function (string $role) {
+    $ws = $this->espaces['courant'];
+    $marie = ['prenom' => 'Marie', 'nom' => 'Exemple', 'email' => NPT_ADRESSE, 'fonction' => null];
+    B::file($ws, [], $marie + ['telephone' => NPT_MARIE]);
+    $ligne = B::file($ws, [], $marie + ['telephone' => null]);
+    $demande = nptPoser('demande seule', 'courant', false, false, '')['demande'];
+    $vider = fn () => expect(fn () => app(AppliquerEnrichissement::class)->appliquer($ws, $ligne, (string) $this->par->id))->toThrow(EnrichissementRefuse::class);
+    $role === 'applicatif' ? B::sousRls($vider) : $vider();
+    expect(nptTraiter($demande, $role)['transmissions_a_verifier'])->toBe(0)->and(DB::table('opt_out')->where('phone', NPT_MARIE)->distinct()->count('scope'))->toBe(2);
+})->with(['propriétaire', 'applicatif']);

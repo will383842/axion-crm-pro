@@ -302,6 +302,9 @@ class GdprErasureService
         $ecrits = static fn (array $champs): array => array_merge([], ...array_map(PersonneDuRefus::numerosDe(...), $champs)); // une seule écriture
         $deSesFiches = $ecrits($surSesFiches);
         $laisses = TransmissionsDuDemandeur::auxCandidatsOuMedias($email, $noms, array_values(array_filter($opposables, static fn (string $n): bool => array_intersect(PersonneDuRefus::numerosDe($n), $deSesFiches) === [])));
+        // Et si l'autre personne transmise à cette adresse a déjà disparu, on ne sait plus à laquelle est la transmission qui reste.
+        $douteux = TransmissionsDuDemandeur::transmisDouteux($email, array_values(array_diff($ecrits($transmis), $deSesFiches)));
+        array_push($laisses, ...array_filter($opposables, static fn (string $n): bool => array_intersect(PersonneDuRefus::numerosDe($n), $douteux) !== []));
         $opposables = array_values(array_diff($opposables, $laisses));
         // À vérifier, une fois chacun : ce que les transmissions seules donnaient et qui reste ouvert, et ce que porte à son adresse une fiche peut-être à un autre.
         $laisses = array_unique(array_diff([...$ecrits([...$laisses, ...$autresFiches['douteux']]), ...array_diff($ecrits($transmis), $deSesFiches)], $ecrits($opposables)));

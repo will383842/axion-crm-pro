@@ -570,3 +570,15 @@ test('un numéro laissé ouvert compte une fois, même si deux adresses de la pe
 test('erreur SQL pendant un relevé : c’est elle qui remonte, pas l’échec de l’espace qu’on rend', function () {
     expect(fn () => LecturesDuReleve::pendant(fn () => LecturesDuReleve::dans($this->ws, fn (): array => LecturesDuReleve::lire('SELECT 1 / 0', []))))->toThrow(QueryException::class, 'division by zero');
 });
+
+test('le carnet de Paul passe à Marie, refusée à l’arrivée : à la même adresse, on ne sait pas qui s’oppose ; chacun à la sienne, on le sait', function (bool $memeAdresse, bool $rls) {
+    olvRecevoir(olvPersonne('Paul Voisin', OLV_ANCIENNE, '+33600000011'), 1768903200001);
+    olvDeposer(OLV_ANCIENNE);
+    $memeAdresse || olvDeposer(OLV_LIEE);
+    $comptes = [];
+    Log::listen(function (MessageLogged $e) use (&$comptes): void {
+        $e->message === 'rgpd.transmissions_a_verifier' && $comptes[] = $e->context['transmissions'];
+    });
+    $arrive = fn (): stdClass => olvRecevoir(olvPersonne('Marie Exemple', $memeAdresse ? OLV_ANCIENNE : OLV_LIEE, OLV_TEL), 1768903200002);
+    expect(($rls ? B::sousRls($arrive) : $arrive())->charge)->toBe('{}')->and(olvNumerosOpposes())->toBe($memeAdresse ? [] : [OLV_TEL, '+33600000011'])->and($comptes)->toBe($memeAdresse ? [2] : []);
+})->with(['même adresse' => true, 'autre adresse' => false])->with('olv_roles');

@@ -378,9 +378,7 @@ final class TransmissionsDuDemandeur
         if ($aJuger === []) {
             return $r;
         }
-        // Dans l'espace de la demande, le seul où elle se lit.
-        $videe = DB::selectOne("SELECT min(requested_at) AS depuis, bool_or(metadata @> jsonb_build_object(?::text, true)) AS autre_nom FROM rgpd_requests
-            WHERE type = 'opposition' AND subject_email = ?::citext AND status NOT IN ('rejected', 'expired') AND metadata @> jsonb_build_object(?::text, true)", [self::AUTRE_NOM, $email, self::TRANSMISSION_VIDEE]);
+        $videe = self::videe($email);
         $elle = $videe->autre_nom === true ? null : ($noms === [] ? self::seulNomALAdresse($email, array_map(static fn (stdClass $l): string => (string) $l->nom, $lignes)) : PersonneDuRefus::parNoms($noms, []));
         foreach ($aJuger as $l) {
             $tropRecente = $videe->depuis !== null && ($l->created_at === null || Carbon::parse($l->created_at)->greaterThan(Carbon::parse($videe->depuis)));
@@ -388,6 +386,25 @@ final class TransmissionsDuDemandeur
         }
 
         return $r;
+    }
+
+    /** Ce que la demande retient des transmissions disparues : depuis quand, et si un autre nom était alors connu. Lu dans l'espace de la demande, le seul où elle se lit. */
+    private static function videe(string $email): stdClass
+    {
+        return DB::selectOne("SELECT min(requested_at) AS depuis, bool_or(metadata @> jsonb_build_object(?::text, true)) AS autre_nom FROM rgpd_requests
+            WHERE type = 'opposition' AND subject_email = ?::citext AND status NOT IN ('rejected', 'expired') AND metadata @> jsonb_build_object(?::text, true)", [self::AUTRE_NOM, $email, self::TRANSMISSION_VIDEE]);
+    }
+
+    /**
+     * Une transmission a disparu avant le traitement quand deux noms étaient connus à l'adresse : celle qui reste est peut-être à l'autre personne, les numéros
+     * qu'elle seule donne sont un doute. Pas ceux d'une fiche à cette adresse (contact, `personnes`), dans n'importe quel espace.
+     *
+     * @param  list<string>  $transmis  les numéros des transmissions
+     * @return list<string> les douteux, sous une seule écriture
+     */
+    public static function transmisDouteux(string $email, array $transmis): array
+    {
+        return $transmis === [] || self::videe($email)->autre_nom !== true ? [] : array_values(array_diff($transmis, self::numerosDeSesFiches($email)));
     }
 
     /**
@@ -470,14 +487,19 @@ final class TransmissionsDuDemandeur
                 continue;
             }
             $t = new self(opposition: true);
-            [$releve, $autreNom] = LecturesDuReleve::pendant(static function () use ($t, $espace, $adresse, $arrivee, $personnes): array {
+            [$releve, $autreNom, $aUnAutre] = LecturesDuReleve::pendant(static function () use ($t, $espace, $adresse, $arrivee, $personnes): array {
                 $releve = $t->relever($espace, $adresse);
-                $noms = array_merge([], ...array_map(static fn (array $p): array => self::parNom($p)->noms(), $personnes));
-                $autreNom = self::seulNomALAdresse($adresse, $noms) === null;
+                $noms = array_map(static fn (array $p): array => self::parNom($p)->noms(), $personnes);
+                $autreNom = self::seulNomALAdresse($adresse, array_merge([], ...$noms)) === null;
+                if ($arrivee === null || mb_strtolower(trim((string) ($arrivee['email'] ?? ''))) !== $adresse) {
+                    return [$releve, $autreNom, false];
+                }
+                // Les transmissions relevées sont celles d'un autre nom que la personne qui arrive : laquelle des deux s'oppose, on ne le sait pas.
+                $aUnAutre = $releve['siennes'] !== [] && array_filter($releve['noms'], static fn (string $n): bool => PersonneDuRefus::nomsDifferents($n, $noms[0][0] ?? '')) !== []; // `$personnes` commence par elle
 
-                return $arrivee !== null && mb_strtolower(trim((string) ($arrivee['email'] ?? ''))) === $adresse ? [self::avecArrivee($releve, $adresse, $arrivee), $autreNom] : [$releve, $autreNom];
+                return [self::avecArrivee($releve, $adresse, $arrivee), $autreNom, $aUnAutre];
             });
-            $doute = self::noterVidage($espace, $adresse, $autreNom);
+            $doute = self::noterVidage($espace, $adresse, $autreNom) || $aUnAutre; // noter d'abord : toujours
             $laisses = $t->opposer($espace, $adresse, $releve, OppositionSortante::SOURCE_ADRESSE_LIEE, 'gdpr_art21', avantDeVider: true, doute: $doute);
             $ouverts = array_diff(array_unique([...$laisses, ...array_merge([], ...array_map(PersonneDuRefus::numerosDe(...), $releve['partages']))]), $comptes);
             $comptes = [...$comptes, ...$ouverts];
@@ -491,7 +513,7 @@ final class TransmissionsDuDemandeur
     /**
      * Le traitement ne verra plus cette ligne : la demande retient qu'elle a existé, et si un autre nom était alors connu à l'adresse.
      *
-     * @return bool un autre nom y avait déjà été vu, sur une ligne disparue depuis : on ne sait plus qui s'oppose
+     * @return bool une transmission y avait déjà disparu, et son nom avec elle : celle-ci est peut-être à une autre personne, on ne sait plus qui s'oppose
      */
     private static function noterVidage(string $espace, string $adresse, bool $autreNom): bool
     {
@@ -500,7 +522,7 @@ final class TransmissionsDuDemandeur
         $notees = DB::select(
             "WITH d AS (SELECT id, metadata @> ?::jsonb AS deja FROM rgpd_requests WHERE workspace_id = ? AND type = 'opposition' AND subject_email = ?::citext AND status NOT IN ('rejected', 'expired') ORDER BY id FOR UPDATE)
             UPDATE rgpd_requests r SET metadata = CASE WHEN jsonb_typeof(r.metadata) = 'object' THEN r.metadata ELSE '{}'::jsonb END || ?::jsonb FROM d WHERE r.id = d.id RETURNING d.deja",
-            [json_encode([self::AUTRE_NOM => true], JSON_THROW_ON_ERROR), $espace, $adresse, json_encode($marques, JSON_THROW_ON_ERROR)],
+            [json_encode([self::TRANSMISSION_VIDEE => true], JSON_THROW_ON_ERROR), $espace, $adresse, json_encode($marques, JSON_THROW_ON_ERROR)],
         );
 
         return in_array(true, array_column($notees, 'deja'), true);

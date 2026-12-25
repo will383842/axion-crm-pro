@@ -20,7 +20,16 @@ final class EtatAppel
         $telephone = (new StatutTelephone)->pourContact($workspaceId, $contact);
         $etat = $this->avecProfils($workspaceId, [$contact => $telephone['etat']])[$contact];
 
-        return $etat === $telephone['etat'] ? $telephone : ['etat' => $etat, 'motif' => $etat === StatutTelephone::OPPOSE ? StatutTelephone::PERSONNE : null];
+        if ($etat === $telephone['etat']) {
+            return $telephone;
+        }
+        if ($etat !== StatutTelephone::OPPOSE) {
+            return ['etat' => $etat, 'motif' => null];
+        }
+        // Refusé par le profil d'une AUTRE fiche de même clé : peut-être une collègue à la même adresse. L'appel reste fermé, sans dire qu'elle a refusé.
+        $sien = DB::scalar('SELECT linkedin_url FROM contacts WHERE workspace_id = ? AND id = ?', [$workspaceId, $contact]);
+
+        return ['etat' => $etat, 'motif' => (new StatutOpposition)->liensRefuses($workspaceId, [$sien]) !== [] ? StatutTelephone::PERSONNE : StatutTelephone::NUMERO];
     }
 
     /**

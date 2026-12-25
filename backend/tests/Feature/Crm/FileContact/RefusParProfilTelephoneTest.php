@@ -36,10 +36,11 @@ test('refus par profil : aucune fiche de la personne n’est proposée à l’ap
         DB::statement('SET LOCAL ROLE axion_app');
     }
     $etats = ($this->lire)();
-    $un = WorkspaceContext::run($this->ws, fn (): array => (new EtatAppel)->pourContact($this->ws, $this->refuse));
+    [$un, $memeCle] = WorkspaceContext::run($this->ws, fn (): array => array_map(fn (int $id): array => (new EtatAppel)->pourContact($this->ws, $id), [$this->refuse, $this->autreFiche]));
     DB::statement('RESET ROLE');
 
-    expect($etats)->toBe([StatutTelephone::OPPOSE, StatutTelephone::OPPOSE, StatutTelephone::OUVERT])->and($un)->toBe(['etat' => StatutTelephone::OPPOSE, 'motif' => StatutTelephone::PERSONNE]);
+    expect($etats)->toBe([StatutTelephone::OPPOSE, StatutTelephone::OPPOSE, StatutTelephone::OUVERT])->and($un)->toBe(['etat' => StatutTelephone::OPPOSE, 'motif' => StatutTelephone::PERSONNE])
+        ->and($memeCle)->toBe(['etat' => StatutTelephone::OPPOSE, 'motif' => StatutTelephone::NUMERO]); // même clé, peut-être une collègue à la même adresse : on ne dit pas qu'elle refuse
 })->with(['proprio', 'app']);
 
 test('registre des profils illisible : inconnu, jamais ouvert', function () {

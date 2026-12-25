@@ -279,6 +279,30 @@ test('adresse opposée, puis corrigée une seconde fois : le refus suit quand m�
         ->and(daaStatut($this->ws, $this->seule)['opposee'])->toBeFalse();
 })->with([['desinscription', 1], ['rebond_dur', 0]]);
 
+test('adresse opposée corrigée à la main : AVANT la fusion, personne n’a refusé pendant ; seule la personne gardée, corrigée PENDANT, fait suivre', function (string $qui, bool $avant, int $suivis) {
+    daaAnnuler($this->ws, $this->fusion);
+    DB::table('contacts')->whereIn('id', [$this->jumelleGarde, $this->jumelleAbsorbee])->update(['email' => null, 'phone' => null]);
+    $id = $qui === 'gardée' ? $this->jumelleGarde : $this->jumelleAbsorbee;
+    $corriger = fn (string $email): array => WorkspaceContext::run($this->ws, fn (): array => (new GestesContact)->modifier($this->ws, $id, ['email' => $email]));
+    $geste = function () use ($corriger): void {
+        $corriger('faute@zz-annuler.example.invalid');
+        daaRetour($this->ws, 'desinscription', 'faute@zz-annuler.example.invalid');
+        $corriger(DAA_NEUVE);
+    };
+    if ($avant) {
+        $geste();
+    }
+    $fusion = daaFusionner($this->ws, $this->garde, $this->absorbee);
+    if ($avant) { // une seule transaction par test : la fusion est datée d'après le geste, le même jour
+        DB::statement('UPDATE fusions_fiches SET created_at = clock_timestamp() WHERE id = ?', [$fusion]);
+    } else {
+        $geste();
+    }
+
+    expect(daaAnnuler($this->ws, $fusion)['refus_suivis'])->toBe($suivis)
+        ->and((new StatutOpposition)->pourLignes($this->ws, [['email' => DAA_NEUVE, 'siren' => null]])[0]['opposee'])->toBeFalse(); // la nouvelle adresse reste ouverte
+})->with(['absorbée, avant' => ['absorbée', true, 0], 'gardée, avant, le même jour' => ['gardée', true, 0], 'gardée, pendant' => ['gardée', false, 1]]);
+
 test('refus enregistré pendant l’annulation : relu juste avant de valider', function (string $qui) {
     DB::table('contacts')->where('id', $this->jumelleGarde)->update(['email' => DAA_NEUVE]);
     $fait = false;

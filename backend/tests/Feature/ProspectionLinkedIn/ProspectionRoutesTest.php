@@ -248,7 +248,7 @@ test('opposition : l\'adresse du contact relié est nettoyée de ses espaces, ja
     $this->actingAs($this->proprio)->postJson(LIC_BASE . "/prospects/{$p}/gestes", ['geste' => 'opposition'], ['Idempotency-Key' => licCle()])->assertOk();
     expect(licInscrit($ws, 'exemple-espace'))->toBeTrue()
         ->and(DB::table('envoi_oppositions_registre')->where('workspace_id', $ws)->pluck('empreinte')->all())->toBe($attendue === null ? [] : [ListeSuppression::empreinte($attendue)]);
-})->with([["zed\u{00A0}@example.test\u{00A0}", 'zed@example.test'], ["\u{FEFF}zed@example.test", 'zed@example.test'], ["Nom\u{00A0}zed@example.test", null]]);
+})->with([["zed\u{00A0}@example.test\u{00A0}", 'zed@example.test'], ["\u{FEFF}zed@example.test", 'zed@example.test'], ["\u{00A0}zed@example.test", 'zed@example.test'], ["Nom\u{00A0}zed@example.test", null]]);
 
 test('opposition sans adresse connue ⇒ registre LinkedIn seul, 0 événement', function () {
     foreach (LIC_MODES as $mode) {

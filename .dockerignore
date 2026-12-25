@@ -41,6 +41,8 @@ frontend/.vite
 .git
 .github
 backend/storage/logs
+# Témoin et journal des refus d'UNE machine : dans une image, ils ouvriraient l'envoi d'une autre et y porteraient des adresses.
+backend/storage/app/envoi-hors-base
 backend/storage/framework/cache
 backend/storage/framework/sessions
 backend/storage/framework/views

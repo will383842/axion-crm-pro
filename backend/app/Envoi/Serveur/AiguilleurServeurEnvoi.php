@@ -482,11 +482,12 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, SanteTemoins, Serve
 
     /**
      * Avant tout feu vert, « Tout arrêter » doit pouvoir être levé, sinon les journées de témoins ne reprendraient jamais. Permis seulement si
-     * l'espace n'est JAMAIS sorti du mode témoins : la file du serveur ne peut alors contenir que des messages à des témoins.
+     * l'espace n'est JAMAIS sorti du mode témoins : la file du serveur ne peut alors contenir que des messages à des témoins. Une base restaurée peut
+     * avoir oublié cette sortie : après un rattrapage, la réponse est non.
      */
     private function filePourTemoinsSeuls(string $ws): bool
     {
-        return ! WorkspaceContext::run($ws, fn (): bool => DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->where('commande', 'temoins_off')->exists())
+        return ! WorkspaceContext::run($ws, fn (): bool => DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->whereIn('commande', ['temoins_off', 'restauration_rattrapage'])->exists())
             && $this->temoinsPrets($ws);
     }
 

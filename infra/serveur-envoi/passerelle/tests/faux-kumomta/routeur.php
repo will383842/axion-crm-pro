@@ -61,7 +61,7 @@ if ($chemin === '/api/admin/suspend/v1') {
     $tenant = array_search($d['id'] ?? null, $susp, true);
     if ($tenant === false) {
         http_response_code(404);
-    } elseif ($mode === 'refus_delete_ip1' && str_ends_with((string) $tenant, '.ip-1')) {
+    } elseif ($mode === 'refus_delete_ip1' && str_contains((string) $tenant, '.ip-1.')) {
         http_response_code(500);
     } else {
         unset($susp[$tenant]);

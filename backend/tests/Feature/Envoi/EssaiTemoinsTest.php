@@ -536,6 +536,16 @@ test('« Tout arrêter » se lève avant le feu vert tant que l’espace n’est
     expect(Artisan::call('envoi:reprendre', ['workspace' => $this->ws, '--auteur' => 'testeur']))->toBe(1)->and(Artisan::output())->toContain('feu vert');
 });
 
+test('après une restauration, la base peut avoir oublié une sortie des témoins : la reprise exige un feu vert', function () {
+    Artisan::call('envoi:tout-arreter', ['workspace' => $this->ws, '--auteur' => 'testeur']);
+    $reprendre = fn (): int => Artisan::call('envoi:reprendre', ['workspace' => $this->ws, '--auteur' => 'testeur']);
+    (new DepotSocleDb)->journaliser(EspaceTemoins::creer(), 'restauration_rattrapage', 'test'); // un autre espace : sans effet ici
+    expect($reprendre())->toBe(0, Artisan::output());
+    Artisan::call('envoi:tout-arreter', ['workspace' => $this->ws, '--auteur' => 'testeur']);
+    (new DepotSocleDb)->journaliser($this->ws, 'restauration_rattrapage', 'test');
+    expect($reprendre())->toBe(1)->and(Artisan::output())->toContain('le feu vert ne permet pas')->and(app(RegistreInjections::class)->enPause($this->ws))->toBeTrue();
+});
+
 test('reprise avant le feu vert : refusée si un point est rouge ; le geste `reprise()` seul ne lève rien', function () {
     app(RegistreInjections::class)->fixerPause($this->ws, true);
     WorkspaceContext::run($this->ws, fn () => app('envoi.serveur_interne')->reprise());

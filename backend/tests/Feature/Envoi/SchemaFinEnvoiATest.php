@@ -5,6 +5,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\EspaceValide;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -49,21 +50,9 @@ function s1aDeuxEspaces(): array
 /** @param list<string> $ids */
 function s1aNettoyer(array $ids, ?string $jour = null): void
 {
-    $o = s1aOwner();
-    s1aContexte($o, null);
-    foreach (['envoi_sequences_gestes', 'envoi_tentatives_jours', 'envoi_tentatives'] as $t) {
-        $o->transaction(function () use ($o, $t, $ids): void {
-            $o->statement("ALTER TABLE {$t} DISABLE TRIGGER USER");
-            $o->table($t)->whereIn('workspace_id', $ids)->delete();
-            $o->statement("ALTER TABLE {$t} ENABLE TRIGGER USER");
-        });
+    foreach ($ids as $id) {
+        EspaceValide::retirer($id, $jour);
     }
-    $o->table('envoi_compteur_espace')->whereIn('workspace_id', $ids)->delete();
-    $o->table('envoi_sequences')->whereIn('workspace_id', $ids)->delete();
-    if ($jour !== null) {
-        $o->table('envoi_compteur_global')->where('jour', $jour)->delete();
-    }
-    $o->table('workspaces')->whereIn('id', $ids)->delete();
 }
 
 function s1aJourLointain(): string

@@ -91,6 +91,8 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
         private readonly ?ResolveurFournisseur $resolveur = null,
         /** Borne du plafond GLOBAL : réglage de déploiement (config), JAMAIS le dur d'un espace. 300 par défaut, 5000 au plus. */
         private readonly int $borneGlobale = self::PLAFOND_MAX,
+        /** Condition de la seule `pause()`, plus large que la porte : une base restaurée ferme l'envoi, jamais l'arrêt. Nulle : la porte. */
+        private readonly ?\Closure $arretPossible = null,
         /** Contrôle des essais aux témoins ; sans lui, un tel message est refusé. */
         private readonly ?PorteTemoins $porteTemoins = null,
     ) {}
@@ -384,7 +386,7 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
 
     public function pause(): void
     {
-        if ($this->reel()) {
+        if ($this->arretPossible === null ? $this->reel() : ($this->arretPossible)()) {
             $this->serveur->pause();
         }
     }

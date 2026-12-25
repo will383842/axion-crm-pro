@@ -26,3 +26,7 @@ test('.dockerignore laisse passer la mention : l\'exception vient après les exc
         ->and($exception)->toBeGreaterThan(array_search('docs', $lignes, true))
         ->and($exception)->toBeGreaterThan(array_search('**/*.md', $lignes, true));
 });
+
+test('.dockerignore écarte le dossier hors base : ni témoin ni refus d\'une machine dans une image', function () {
+    expect(array_map(trim(...), (array) file(base_path('../.dockerignore'))))->toContain('backend/storage/app/envoi-hors-base');
+});

@@ -107,6 +107,7 @@ class CrmMesureCouvertureContacts extends Command
             })];
         }
         $this->table(['espace', 'jamais_informes_moins_30j', 'jamais_informes_30j_et_plus', 'dont_avec_email', 'informes', 'date_de_collecte_inexploitable'], $lignes);
+        $this->line('Le compte porte sur des fiches, pas sur des personnes : une adresse portée par plusieurs fiches compte plusieurs fois, et un message livré n’en date qu’une.');
 
         return self::SUCCESS;
     }

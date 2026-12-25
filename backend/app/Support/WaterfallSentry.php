@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\Company;
+use App\Support\Pannes\RapportPanne;
 use Illuminate\Support\Facades\Log;
 use Sentry\State\Hub;
 use Sentry\State\Scope;
@@ -92,8 +93,8 @@ class WaterfallSentry
         } catch (\Throwable $sentryFailure) {
             // Sentry lui-même casse → on ne propage pas, on log discrètement
             Log::debug('Sentry capture failed', [
-                'sentry_error' => $sentryFailure->getMessage(),
-                'original' => $throwable->getMessage(),
+                'sentry_error' => RapportPanne::trace($sentryFailure),
+                'original' => RapportPanne::trace($throwable),
             ]);
         }
     }

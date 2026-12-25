@@ -40,7 +40,7 @@ const propositions = (p: object) => getJson('/prospects-apporteurs/propositions'
 interface Cas { nom: string; ecran: ReactNode; handlers: HttpHandler[]; repere: RegExp; gestes: Array<[role: string, nom: RegExp]> }
 const CAS: Cas[] = [
   { nom: 'Listes', ecran: <ListesManuellesPage />, handlers: [getJson('/listes-manuelles', { data: [] })], repere: /Aucune liste/, gestes: [['button', /Créer la liste/], ['textbox', /Nom de la liste/]] },
-  { nom: 'Segments', ecran: <AudiencesListPage />, handlers: [getJson('/audiences', { data: [] })], repere: /Aucune audience/, gestes: [['button', /Nouvelle audience/], ['button', /Créer une audience/]] },
+  { nom: 'Segments', ecran: <AudiencesListPage />, handlers: [getJson('/audiences', { data: [] })], repere: /Aucun segment/, gestes: [['button', /Nouveau segment/], ['button', /Créer un segment/]] },
   { nom: 'Étiquettes', ecran: <TagsManagerPage />, handlers: [getJson('/tags', { data: [] })], repere: /Aucune étiquette pour/, gestes: [['button', /Nouvelle étiquette/], ['button', /Créer une étiquette/]] },
   { nom: 'Affaires', ecran: <AffairesPage />, handlers: [getJson('/crm/affaires', { aujourdhui: '2027-01-12', data: [AFFAIRE] })], repere: /Signature prévue : à définir/, gestes: [['combobox', /Déplacer Atelier/]] },
   { nom: 'Mes tâches', ecran: <MesTachesPage />, handlers: [getJson('/crm/taches', { aujourdhui: '2027-01-12', data: [TACHE], rappel_matin: false })], repere: /^Rappeler$/, gestes: [['button', /Ajouter une tâche/], ['switch', /Recevoir mes tâches/]] },

@@ -383,20 +383,20 @@ describe('6 bis. adresse d’origine introuvable', () => {
     expect(corps).toEqual([expect.objectContaining({ lever_doute: true })]);
   });
 
-  it('un collègue vient de relier ailleurs : l’écran ne dit pas que la confirmation est enregistrée, et permet de confirmer de nouveau', async () => {
+  it('la réponse a changé entre-temps : l’écran ne dit pas que la confirmation est enregistrée, et permet de confirmer de nouveau', async () => {
     const confirmer = async (fenetre: Awaited<ReturnType<typeof refuser>>) => {
       await userEvent.click(fenetre.getByRole('checkbox', { name: /Je sais qui est cette personne/ }));
       await userEvent.click(fenetre.getByRole('button', { name: LEVER }));
     };
     await confirmer(await refuser({}, [false, true]));
-    expect(await screen.findByText('Un collègue vient de relier cette réponse à une autre fiche : vérifiez-la, puis confirmez.')).toHaveAttribute('role', 'alert');
+    expect(await screen.findByText('Cette réponse a changé entre-temps : vérifiez-la, puis renvoyez-la.')).toHaveAttribute('role', 'alert');
     expect(screen.queryByText(/Fiche reliée/)).toBeNull();
     expect(screen.queryByText(message)).toBeNull();
     expect(champ()).toHaveValue('Texte fictif');
     await cliquer('Relier à une fiche');
     await confirmer(within(await screen.findByRole('dialog')));
     expect(await screen.findByText(/Fiche reliée/)).toHaveAttribute('role', 'status');
-    expect(screen.queryByText(/Un collègue vient de relier/)).toBeNull();
+    expect(screen.queryByText(/a changé entre-temps/)).toBeNull();
     expect(corps).toHaveLength(2);
   });
 });

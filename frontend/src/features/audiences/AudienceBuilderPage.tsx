@@ -156,7 +156,7 @@ export function AudienceBuilderPage() {
   if (!refuse('modifier')) return <CreationAudience droitsAttendus={enAttente} />;
   return (
     <div>
-      <PageHeader title="Nouvelle audience" breadcrumbs={[{ label: 'Segments', to: '/audiences' }, { label: 'Nouvelle' }]} />
+      <PageHeader title="Nouveau segment" breadcrumbs={[{ label: 'Segments', to: '/audiences' }, { label: 'Nouveau' }]} />
       <EmptyState title="Création réservée" description="Votre compte est en lecture seule : vous pouvez consulter les segments, pas en créer." />
     </div>
   );
@@ -362,7 +362,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
         auto_refresh: false,
         ...reglageVersApi(reglage),
       });
-      toast.success('Audience créée');
+      toast.success('Segment créé');
       void navigate({ to: '/audiences/$audienceId', params: { audienceId: String(res.data.id) } });
     } catch (err) {
       toast.error(extractApiMessage(err) ?? 'Création impossible');
@@ -378,11 +378,11 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
   return (
     <div>
       <PageHeader
-        title="Nouvelle audience"
+        title="Nouveau segment"
         subtitle="Le nombre de fiches se met à jour à chaque choix."
         breadcrumbs={[
           { label: 'Segments', to: '/audiences' },
-          { label: 'Nouvelle' },
+          { label: 'Nouveau' },
         ]}
       />
 
@@ -572,12 +572,12 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 className="h-4 w-4 rounded accent-sky-600"
                 aria-describedby="aide-audience-presse"
               />
-              Audience presse
+              Segment presse
             </label>
             <p id="aide-audience-presse" className="text-xs text-slate-500 dark:text-slate-400">
               {audiencePresse
-                ? 'Cette audience vise uniquement la presse : seuls la géographie, les étiquettes et les critères ci-dessous s’appliquent. Seules les adresses de provenance fiable sont retenues (jamais une adresse tirée d’un site deviné).'
-                : 'Sans cette case, aucune fiche de presse n’entre dans l’audience : ces critères visent alors les fiches de média non protégées (production audiovisuelle…).'}
+                ? 'Ce segment vise uniquement la presse : seuls la géographie, les étiquettes et les critères ci-dessous s’appliquent. Seules les adresses de provenance fiable sont retenues (jamais une adresse tirée d’un site deviné).'
+                : 'Sans cette case, aucune fiche de presse n’entre dans le segment : ces critères visent alors les fiches de média non protégées (production audiovisuelle…).'}
             </p>
             <Field groupe label="Types de média">
               <ChipsMultiSelect
@@ -848,7 +848,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 loading={createMutation.isPending}
                 disabled={!canCreate}
               >
-                Créer l'audience
+                Créer le segment
               </Button>
               <Button
                 type="button"

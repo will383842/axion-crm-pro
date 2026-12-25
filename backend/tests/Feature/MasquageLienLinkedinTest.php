@@ -7,6 +7,7 @@ use App\Models\Company;
 use App\Models\Contact;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -131,4 +132,61 @@ test('prospects, propositions, recherche et journal : le profil est masque sans 
         }
     }
     expect($this->getJson('/api/v1/crm/journal')->json('data.0.details.note'))->toBe('vu sur linkedin.com/in/*** hier');
+});
+
+test('donnees annexes : aucune forme de lien de personne ne sort sans le droit, colonne socials comprise ; la page d une entreprise reste', function () {
+    $formes = ['https://www.linkedin.com/profile/view?id=zz-mll-a', 'https://www.linkedin.com/sales/lead/zz-mll-b,NAME', 'https://www.linkedin.com/mwlite/in/zz-mll-c', 'linkedin.com:443/comm/in/zz-mll-d',
+        'https://exemple.test/?u=https%3A%2F%2Ffr.linkedin.com%2Fin%2Fzz-mll-e', 'https://www.linkedin.com/talent/profile/zz-mll-f', 'https://lnkd.in/zz-mll-g', 'https://fr.linkedin.com/pub/zz-mll-h/1/2'];
+    $annexes = json_encode(['vus' => $formes, 'linkedin' => 'zz-mll-nu', 'profil' => ['linkedin_slug' => 'zz-mll-slug'], 'page' => MLL_PAGE]);
+    $canaux = json_encode(['linkedin' => 'zz-mll-nu', 'contact_channels' => ['emails' => ['zz-mll-redac@exemple.test'], 'phones' => ['0100000099']], 'page' => MLL_PAGE]);
+    DB::table('contacts')->where('id', $this->libre)->update(['metadata' => $annexes, 'sources' => $annexes]);
+    DB::table('companies')->where('id', $this->entreprise)->update(['signals' => $annexes, 'metadata' => $annexes]);
+    DB::table('journalists')->update(['socials' => $annexes]);
+    DB::table('media')->where('id', $this->media)->update(['socials' => $canaux]);
+
+    foreach (['viewer' => false, 'operator' => true] as $role => $voit) {
+        $this->actingAs(mllCompte($this->ws, $role));
+        foreach (["/contacts/{$this->libre}", "/companies/{$this->entreprise}", '/journalists', "/journalists/{$this->journaliste}", '/media', "/media/{$this->media}"] as $url) {
+            $corps = str_replace('\/', '/', (string) $this->getJson('/api/v1' . $url)->assertOk()->getContent());
+            expect(str_contains($corps, 'zz-mll-'))->toBe($voit, "{$role} {$url}")->and($corps)->toContain(MLL_PAGE);
+            expect(! $voit && str_contains($corps, '0100000099'))->toBeFalse("{$role} {$url}");
+        }
+    }
+    // Les deux autres portes : ligne brute et tableau projeté.
+    $this->actingAs(mllCompte($this->ws, 'viewer'));
+    $ligne = MasquageCoordonnees::masquerSiRequis(DB::table('journalists')->where('id', $this->journaliste)->first(['last_name', 'socials']));
+    expect($ligne->socials)->not->toContain('zz-mll')->and(json_encode(MasquageCoordonnees::masquerTableauSiRequis(['socials' => $annexes])))->not->toContain('zz-mll');
+});
+
+test('un lien masque renvoye a l API est refuse, et rien ne change', function () {
+    $this->actingAs(mllCompte($this->ws, 'owner'));
+    foreach (['https://' . MasquageCoordonnees::PROFIL_MASQUE, 'https://www.linkedin.com/in/%2A%2A%2A/'] as $masque) {
+        $this->putJson("/api/v1/companies/{$this->entreprise}", ['linkedin_url' => $masque])->assertStatus(422)->assertJsonValidationErrors('linkedin_url');
+        $this->patchJson("/api/v1/journalists/{$this->journaliste}", ['linkedin_url' => $masque])->assertStatus(422);
+        $this->postJson('/api/v1/journalists', ['last_name' => 'MASQUE', 'linkedin_url' => $masque])->assertStatus(422);
+    }
+    expect(Company::find($this->entreprise)->linkedin_url)->toBe(MLL_PAGE)->and(DB::table('journalists')->pluck('linkedin_slug')->all())->toBe(['zz-mll-presse']);
+    $this->putJson("/api/v1/companies/{$this->entreprise}", ['linkedin_url' => MLL_PAGE])->assertOk();
+});
+
+test('journal : un texte qui porte a la fois une adresse et un lien ne laisse sortir ni l une ni l autre', function (string $note) {
+    DB::table('business_events')->insert(['workspace_id' => $this->ws, 'action' => 'zz.essai', 'resource_type' => 'contact', 'resource_id' => '1', 'context' => json_encode(['note' => $note])]);
+    $this->actingAs(mllCompte($this->ws, 'viewer', 'audit.view'));
+    expect($this->getJson('/api/v1/crm/journal')->assertOk()->json('data.0.details.note'))->toBeString()->not->toContain('zz-mll')->not->toContain('zz.adresse');
+})->with(['lien après' => ['zz.adresse@exemple.test vu sur https://www.linkedin.com/in/zz-mll-note'], 'lien avant' => ['https://www.linkedin.com/in/zz-mll-note puis zz.adresse@exemple.test'],
+    'adresse dans le lien' => ['zz.adresse@exemple.test https://www.linkedin.com/in/zz-mll-note?de=zz.adresse@exemple.test']]);
+
+test('recherche des prospects : un lien masque ne se cherche pas plus qu un telephone ; une page ordinaire, si', function () {
+    $site = (string) Str::uuid();
+    DB::table('collecte_sites')->insert(['id' => $site, 'workspace_id' => $this->ws, 'domaine' => 'annuaire.exemple.test']);
+    foreach (['https://www.linkedin.com/in/zz-mll-cherche', 'https://annuaire.exemple.test/zz-ordinaire'] as $i => $url) {
+        DB::table('commerciaux_collectes')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $this->ws, 'site_id' => $site, 'url' => $url, 'moteur' => 'http', 'nom' => "ZZ AGENT {$i}"]);
+    }
+    foreach (['owner' => 1, 'viewer' => 0] as $role => $trouves) {
+        $this->actingAs(mllCompte($this->ws, $role));
+        foreach (['mll-cherche' => $trouves, 'zz-ordinaire' => 1] as $mot => $attendus) {
+            expect($this->getJson("/api/v1/prospects-apporteurs?q={$mot}")->assertOk()->json('total'))->toBe($attendus, "{$role} {$mot}")
+                ->and(substr_count((string) $this->getJson("/api/v1/search?q={$mot}")->assertOk()->getContent(), 'ZZ AGENT'))->toBe($attendus, "{$role} {$mot}");
+        }
+    }
 });

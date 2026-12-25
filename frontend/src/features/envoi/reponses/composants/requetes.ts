@@ -16,7 +16,7 @@ import { ECHEC_EXTENSION, ECHEC_STOP, ENVOI_NON_VERIFIE, EXTENSION, EXTENSION_A_
 
 export type ReponseResume = communs['schemas']['ReponseResume'];
 export type ReponseApresGeste = components['schemas']['ReponseApresGeste'];
-/** `doute_leve` : seulement si le lever était demandé ; faux, la confirmation n'est pas enregistrée. */
+/** `doute_leve` : seulement si le lever était demandé ; faux, elle n'est pas enregistrée au nom de la personne connectée. */
 export type FicheReliee = ReponseApresGeste & { doute_leve?: boolean };
 export type MessageFil = components['schemas']['MessageFil'];
 export type SuggestionRattachement = components['schemas']['SuggestionRattachement'];

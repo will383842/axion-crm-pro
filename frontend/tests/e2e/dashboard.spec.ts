@@ -58,13 +58,13 @@ test.describe('Dashboard', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Bonjour A' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Ma base' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Par taille' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Mes audiences' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Mes segments' })).toBeVisible();
   });
 
   test('à 390 px : tout s’empile, aucun défilement horizontal', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'Mes audiences' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Mes segments' })).toBeVisible();
     const debord = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(debord).toBeLessThanOrEqual(0);
   });

@@ -113,9 +113,9 @@ describe('EffacementsDemandesPage', () => {
     expect(screen.queryByText('Aucune demande d’effacement ouverte')).toBeNull();
   });
 
-  it('accès refusé : operator cité parmi les rôles de lecture', async () => {
+  it('accès refusé : l’opérateur est cité parmi les rôles de lecture', async () => {
     await monter(AUCUN, [getStatus('/rgpd/requests', 403)]);
-    expect(await screen.findByText(/viewer, operator, admin/)).toBeVisible();
+    expect(await screen.findByText(/lecteur, opérateur, administrateur/)).toBeVisible();
   });
 
   it('pagination : Suivant demande la page 2, Précédent revient', async () => {

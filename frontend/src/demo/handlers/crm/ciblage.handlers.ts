@@ -128,6 +128,8 @@ function versAudience(a: (typeof demoDb.audiences extends { tous(): readonly (in
     auto_refresh: a.auto_refresh,
     member_count: correspondances(criteria).length,
     refreshed_at: a.refreshed_at,
+    calcul_en_cours_depuis: null,
+    derniere_mise_a_jour_connue: a.refreshed_at,
     created_at: a.created_at,
     destinataires: {
       mode: cible?.destinataires_mode ?? 'personne_sinon_generique',
@@ -242,13 +244,13 @@ const handlersAudiences: HttpHandler[] = [
   http.get(api('/audiences/:id'), async ({ params }) => {
     await delai();
     const a = audienceVisible(String(params['id']));
-    return a === undefined ? erreur(404, 'introuvable', 'Audience introuvable.') : HttpResponse.json({ data: versAudience(a) });
+    return a === undefined ? erreur(404, 'introuvable', 'Segment introuvable.') : HttpResponse.json({ data: versAudience(a) });
   }),
 
   http.put(api('/audiences/:id'), async ({ params, request }) => {
     await delai();
     const a = audienceVisible(String(params['id']));
-    if (a === undefined) return erreur(404, 'introuvable', 'Audience introuvable.');
+    if (a === undefined) return erreur(404, 'introuvable', 'Segment introuvable.');
     const corps = (await request.json().catch(() => ({}))) as { name?: string; description?: string | null; is_active?: boolean; auto_refresh?: boolean; destinataires_mode?: AudienceCiblage['destinataires_mode'] };
     demoDb.audiences.modifier(a.id, {
       ...(corps.name !== undefined ? { name: corps.name } : {}),
@@ -264,7 +266,7 @@ const handlersAudiences: HttpHandler[] = [
   http.delete(api('/audiences/:id'), async ({ params }) => {
     await delai();
     const a = audienceVisible(String(params['id']));
-    if (a === undefined) return erreur(404, 'introuvable', 'Audience introuvable.');
+    if (a === undefined) return erreur(404, 'introuvable', 'Segment introuvable.');
     zAudiences().modifier(a.id, { archivee: true });
     return new HttpResponse(null, { status: 204 });
   }),
@@ -272,7 +274,7 @@ const handlersAudiences: HttpHandler[] = [
   http.post(api('/audiences/:id/refresh'), async ({ params }) => {
     await delai();
     const a = audienceVisible(String(params['id']));
-    if (a === undefined) return erreur(404, 'introuvable', 'Audience introuvable.');
+    if (a === undefined) return erreur(404, 'introuvable', 'Segment introuvable.');
     demoDb.audiences.modifier(a.id, { refreshed_at: maintenantIso() });
     return HttpResponse.json({ data: versAudience(demoDb.audiences.trouver(a.id)!) });
   }),
@@ -280,7 +282,7 @@ const handlersAudiences: HttpHandler[] = [
   http.get(api('/audiences/:id/members'), async ({ params, request }) => {
     await delai();
     const a = audienceVisible(String(params['id']));
-    if (a === undefined) return erreur(404, 'introuvable', 'Audience introuvable.');
+    if (a === undefined) return erreur(404, 'introuvable', 'Segment introuvable.');
     const force = await repondreEtatForce(request, { data: [] });
     if (force) return force;
     const limite = Number(new URL(request.url).searchParams.get('limit') ?? 100) || 100;
@@ -300,7 +302,7 @@ const handlersAudiences: HttpHandler[] = [
   http.get(api('/audiences/:id/destinataires'), async ({ params }) => {
     await delai();
     const a = audienceVisible(String(params['id']));
-    if (a === undefined) return erreur(404, 'introuvable', 'Audience introuvable.');
+    if (a === undefined) return erreur(404, 'introuvable', 'Segment introuvable.');
     const z = zAudiences().trouver(a.id)!;
     return HttpResponse.json({ data: apercuDestinataires(z.criteria, z.destinataires_mode) });
   }),

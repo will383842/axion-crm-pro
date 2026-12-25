@@ -30,7 +30,7 @@ class AudiencesController extends ApiController
     use VerrouOptimiste;
 
     /** Le refus d'afficher une audience presse quand le segment presse est fermé (vouvoiement). */
-    public const MESSAGE_PRESSE_FERMEE = 'Le segment presse est fermé : les membres de cette audience presse ne sont pas affichés. '
+    public const MESSAGE_PRESSE_FERMEE = 'Le segment presse est fermé : les membres de ce segment ne sont pas affichés. '
         . 'Rouvrez le segment presse pour les consulter.';
 
     public function __construct(private readonly AudienceBuilderService $builder) {}
@@ -53,7 +53,7 @@ class AudiencesController extends ApiController
                 $q->where('workspace_id', $workspaceId);
             }
 
-            return $this->ok(['data' => EmailAudienceResource::collection($q->limit(200)->get())]);
+            return $this->ok(['data' => EmailAudienceResource::liste($q->limit(200)->get())]);
         } catch (\Throwable $e) {
             Log::error('audiences.index failed', TracePanne::de($e));
 

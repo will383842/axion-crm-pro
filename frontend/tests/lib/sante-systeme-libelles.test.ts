@@ -39,8 +39,8 @@ describe('Motifs d’archivage', () => {
 describe('Actions du journal métier', () => {
   it('réutilise le dictionnaire de « Activité récente »', () => {
     expect(libelleEvenementMetier('audience.refreshed')).toBe(EVENEMENTS['audience.refreshed']);
-    expect(libelleEvenementMetier('audience.refreshed')).toBe('Audience mise à jour');
-    expect(libelleEvenementMetier('audience.refresh.failed')).toBe('Échec de mise à jour d’audience');
+    expect(libelleEvenementMetier('audience.refreshed')).toBe('Segment mis à jour');
+    expect(libelleEvenementMetier('audience.refresh.failed')).toBe('Échec de mise à jour de segment');
     expect(libelleEvenementMetier('company.tags_synced')).toBe('Étiquettes synchronisées');
   });
 
@@ -67,9 +67,9 @@ describe('Élément concerné', () => {
     });
   });
 
-  it('audience : « Audience n° 2 » avec le lien vers l’audience', () => {
+  it('audience : « Segment n° 2 » avec le lien vers l’audience', () => {
     expect(elementConcerne('audience', '2')).toEqual({
-      texte: 'Audience n° 2',
+      texte: 'Segment n° 2',
       lien: { to: '/audiences/$audienceId', params: { audienceId: '2' } },
     });
   });

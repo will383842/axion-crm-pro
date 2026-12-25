@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { sain, session } from './outils-ecran';
 
 test.describe('LLM pages', () => {
   test.beforeEach(async ({ page }) => {
@@ -115,3 +116,19 @@ test.describe('Phase 2 pages (stubs)', () => {
     await expect(page.getByText(/^Analytics$/)).toHaveCount(0);
   });
 });
+
+for (const width of [1280, 360]) {
+  test.describe(`Moteurs d’IA (D6), ${width} px`, () => {
+    test.use({ viewport: { width, height: 740 } });
+
+    test('réglages d’IA communs : la lecture seule est expliquée', async ({ page }) => {
+      await session(page);
+      const reglage = { id: 1, slug: 'zz_reglage', commun: true, primary_provider: 'mistral', model: 'zz', fallback_chain: [], prompt_version: 1, cost_cap_eur: 5, enabled: true };
+      await page.route('**/api/v1/llm/use-cases*', (route) => route.fulfill({ json: { data: [reglage], meta: { communs_modifiables: false } } }));
+      await page.goto('/llm/router');
+      await expect(page.getByRole('note')).toContainText('seul le propriétaire de l’espace principal peut les modifier');
+      await expect(page.getByText('Commun à tous les espaces')).toBeVisible();
+      await sain(page);
+    });
+  });
+}

@@ -557,23 +557,12 @@ class FederationsController extends ApiController
         $masquee = MasquageCoordonnees::masquerTableauSiRequis($fiche);
 
         // Relecture sécurité R5 : au-delà des e-mails et téléphones, un compte
-        // en lecture seule ne reçoit ni le LinkedIn nominatif des personnes, ni
-        // l'adresse postale de la fiche (souvent le domicile du président d'une
-        // petite association). Le lien LinkedIn de l'ORGANISATION reste visible.
+        // en lecture seule ne reçoit pas l'adresse postale de la fiche (souvent
+        // le domicile du président d'une petite association). Le LinkedIn des
+        // personnes est déjà masqué ci-dessus, comme partout.
         if (MasquageCoordonnees::requis()) {
             $masquee['address'] = null;
             $masquee['postcode'] = null;
-            $contacts = is_array($masquee['contacts'] ?? null) ? $masquee['contacts'] : [];
-            foreach (array_keys($contacts) as $i) {
-                if (is_array($contacts[$i])) {
-                    $contacts[$i]['linkedin_url'] = null;
-                }
-            }
-            $masquee['contacts'] = $contacts;
-            // Le LinkedIn de la fiche elle-même, s'il désigne une PERSONNE.
-            if (is_string($masquee['linkedin_url'] ?? null) && preg_match('#linkedin\.com/in/#i', $masquee['linkedin_url']) === 1) {
-                $masquee['linkedin_url'] = null;
-            }
             $masquee['canaux'] = self::masquerCanaux(is_array($masquee['canaux'] ?? null) ? $masquee['canaux'] : []);
         }
 

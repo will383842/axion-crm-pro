@@ -30,13 +30,16 @@ function apfWorkflow(string $fichier): array
     test()->fail("Etape SSH introuvable dans {$fichier}.");
 }
 
-/** Du debut de la construction a la ligne postgres/redis, exclue. */
+/** Le verrou jusqu'au `git reset`, puis du debut de la construction a la ligne postgres/redis, exclue. */
 function apfBloc(string $fichier): string
 {
-    preg_match('/^echo "::group::(docker compose )?build \+ up"$.*?(?=^docker compose up -d --no-deps postgres redis$)/ms', apfWorkflow($fichier)['script'], $m);
+    $script = apfWorkflow($fichier)['script'];
+    preg_match('/^APF_SCRIPT=.*?^git reset --hard "\$EXPECTED_SHA"$/ms', $script, $verrou);
+    expect($verrou)->not->toBeEmpty("Verrou avant le `git reset` introuvable dans {$fichier}.");
+    preg_match('/^echo "::group::(docker compose )?build \+ up"$.*?(?=^docker compose up -d --no-deps postgres redis$)/ms', $script, $m);
     expect($m)->not->toBeEmpty("Bloc de mise en ligne introuvable dans {$fichier}.");
 
-    return $m[0];
+    return $verrou[0] . "\n" . $m[0];
 }
 
 /**
@@ -59,6 +62,8 @@ function apfJouer(string $fichier, array $etats = [], array $env = [], string $s
         n="${*: -1}"; n="${n##*-}"
         # `.id` : identite, change a la recreation. `.marque` : « arrete a la main », Docker ne relancera plus ce conteneur.
         demarrer() { echo running > "$1"; rm -f "$1.marque"; }
+        # Docker muet, des le depart (`muet`) ou des qu'un conteneur a recu un ordre d'arret (`muet-ensuite`) : il ne rend jamais la main.
+        if [ -f muet ] || { [ -f muet-ensuite ] && grep -qE '^(stop|kill) ' appels; }; then exec sleep 60; fi
         case "$*" in
           'container inspect'*.Id*) [ ! -f "$n" ] || cat "$n.id" 2>/dev/null || echo ancien ;;
           'container inspect'*Status*) cat "$n" 2>/dev/null ;;
@@ -67,7 +72,7 @@ function apfJouer(string $fichier, array $etats = [], array $env = [], string $s
           'stop -s'*) if [ -f sans-option ]; then echo "unknown shorthand flag: 's' in -s" >&2; exit 125; fi ;;&
           stop*) touch "$n.marque"; [ ! -f "$n.lent" ] || sleep "$(cat "$n.lent")"; [ ! -f "$n.zombie" ] || exit 1; echo exited > "$n" ;;
           'rm -f'*) [ ! -f "$n.colle" ] || exit 1; rm -f "$n" ;;
-          kill*) touch "$n.marque"; echo "$3" > "$n.signal"; [ "$3" != TERM ] || echo exited > "$n" ;;
+          kill*) touch "$n.marque"; echo "$3" > "$n.signal"; [ "$3" != TERM ] || [ -f "$n.zombie" ] || echo exited > "$n" ;;
           restart*) demarrer "$n" ;;
           top*) n="${2##*-}"; r=$(cat "$n.taches" 2>/dev/null || echo 0); printf 'PID STAT COMMAND\n100 Ts php artisan schedule:work\n101 Z [php] <defunct>\n'
             if [ "$r" -gt 0 ]; then echo $((r - 1)) > "$n.taches"; echo '102 S php artisan fictif'; fi ;;
@@ -81,11 +86,18 @@ function apfJouer(string $fichier, array $etats = [], array $env = [], string $s
         esac
         SH);
     chmod("{$d}/bin/docker", 0700);
+    // Le serveur n'a PAS le script sur son disque : seul le commit attendu le fournit.
+    file_put_contents("{$d}/bin/git", <<<'SH'
+        #!/bin/bash
+        echo "git $*" >> "$APF_ETAT/appels"
+        [ "$1" != show ] || { [ ! -f "$APF_ETAT/sans-commit" ] && [ "$2" = "$EXPECTED_SHA:infra/scripts/arret-propre-files.sh" ] && cat "$APF_VRAI"; }
+        SH);
+    chmod("{$d}/bin/git", 0700);
     file_put_contents("{$d}/bloc", "set -euo pipefail\n" . apfBloc($fichier) . "\necho FIN\n");
     // PHP fait heriter un SIGPIPE ignore ; sshd, non : on rend au script le comportement du serveur.
     $p = new Process(['bash', '-c', "env --default-signal=PIPE bash -s < {$d}/bloc {$suite}"], $d, $env + [
         'PATH' => "{$d}/bin:" . getenv('PATH'), 'APF_ETAT' => "{$d}/etat", 'APF_PAS' => '0.01',
-        'PROJECT_PATH' => apfRacine(), 'CHEMIN' => apfRacine(),
+        'EXPECTED_SHA' => 'c0ffee', 'APF_VRAI' => apfRacine() . '/infra/scripts/arret-propre-files.sh', 'APF_DOCKER_MAX' => '10',
     ]);
     if (isset($env['VERROU_TENU'])) {
         $autre = new Process(['flock', "{$d}/.git/axion-mise-en-ligne.lock", 'sleep', $env['VERROU_TENU']]);
@@ -165,8 +177,11 @@ test('connexion perdue pendant l’attente : Horizon ne reste pas eteint', funct
 })->with('workflows de mise en ligne');
 
 test('conteneur qui refuse de s’arreter : retrait force en dernier recours, sinon arret AVANT de toucher a l’API', function (string $w) {
-    $r = apfJouer($w, ['scheduler.zombie' => 'oui']);
-    expect($r['code'])->toBe(0)->and(apfRang($r['appels'], '/^stop .*scheduler$/'))->toBeLessThan(apfRang($r['appels'], '/^rm -f \S+-scheduler$/'));
+    foreach (['horizon' => 'Horizon', 'scheduler' => 'Planificateur'] as $service => $libelle) {
+        $r = apfJouer($w, ["{$service}.zombie" => 'oui'], ['APF_HORIZON_MAX' => '1']);
+        expect($r['code'])->toBe(0)->and($r['sortie'])->toContain("::warning::{$libelle} : retiré de force")->not->toContain("{$libelle} : arrêté proprement");
+    }
+    expect(apfRang($r['appels'], '/^stop .*scheduler$/'))->toBeLessThan(apfRang($r['appels'], '/^rm -f \S+-scheduler$/'));
     $r = apfJouer($w, ['scheduler.zombie' => 'oui', 'scheduler.colle' => 'oui']);
     expect($r['code'])->toBe(1)->and($r['sortie'])->toContain('::error::')->and(preg_grep('/' . APF_UP . '/', $r['appels']))->toBe([])
         ->and($r['etat']('horizon'))->toBe('running')->and($r['etat']('scheduler.signal'))->toBe('CONT') // degele
@@ -196,7 +211,30 @@ test('verrou : un deploiement annule finit d’abord ; s’il dure trop, on reno
     expect($r['code'])->toBe(0)->and($r['sortie'])->toContain('Un autre déploiement finit encore')->toContain('FIN');
     $r = apfJouer($w, [], ['VERROU_TENU' => '20', 'APF_VERROU_MAX' => '1']);
     expect($r['code'])->toBe(1)->and($r['sortie'])->toContain('::error::Un autre déploiement tourne toujours')
-        ->and(preg_grep('/^(stop|kill|rm|start|restart) |' . APF_UP . '/', $r['appels']))->toBe([]);
+        ->and(preg_grep('/^(stop|kill|rm|start|restart|compose|git reset) /', $r['appels']))->toBe([]); // ni code change, ni construction
+})->with('workflows de mise en ligne');
+
+test('verrou pris AVANT le git reset, le .env, les doublons et la construction ; script lu dans le commit attendu', function (string $w) {
+    $script = (string) preg_replace('/^\s*#.*$/m', '', apfWorkflow($w)['script']);
+    $verrou = strpos($script, "\nverrouiller_mise_en_ligne\n");
+    expect($verrou)->toBeInt()->and(strpos($script, 'git show "$EXPECTED_SHA:infra/scripts/arret-propre-files.sh"'))->toBeLessThan($verrou);
+    foreach (['git reset', '.env', 'docker rm', 'docker compose build', 'docker compose pull'] as $geste) {
+        $rang = strpos($script, $geste, (int) strpos($script, "<<'REMOTE'"));
+        expect($rang === false || $rang > $verrou)->toBeTrue("« {$geste} » avant le verrou");
+    }
+    $r = apfJouer($w, ['sans-commit' => 'oui']);
+    expect($r['code'])->not->toBe(0)->and($r['appels'])->toHaveCount(1); // le seul `git show`
+})->with('workflows de mise en ligne');
+
+test('Docker muet : erreur claire et rapide, rien d’arrete ; muet en cours de route, l’API n’est pas touchee', function (string $w) {
+    $debut = microtime(true);
+    $r = apfJouer($w, ['muet' => 'oui'], ['APF_DOCKER_MAX' => '1']);
+    expect($r['code'])->toBe(1)->and($r['sortie'])->toContain('::error::Docker ne répond pas')->not->toContain('absent')
+        ->and(preg_grep('/^(stop|kill|rm|start|restart|compose|git reset) /', $r['appels']))->toBe([])
+        ->and(microtime(true) - $debut)->toBeLessThan(10.0);
+    $r = apfJouer($w, ['muet-ensuite' => 'oui'], ['APF_DOCKER_MAX' => '0.3', 'APF_HORIZON_MAX' => '1', 'APF_GESTE_MAX' => '1']);
+    expect($r['code'])->toBe(1)->and($r['sortie'])->toContain('::error::Horizon : impossible à retirer')->toContain('état inconnu')
+        ->not->toContain('proprement')->not->toContain('en marche')->and(preg_grep('/' . APF_UP . '/', $r['appels']))->toBe([]);
 })->with('workflows de mise en ligne');
 
 test('les delais tiennent dans le job, couvrent Horizon, et les migrations restent APRES', function (string $w) {

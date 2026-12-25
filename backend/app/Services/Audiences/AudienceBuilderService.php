@@ -409,6 +409,7 @@ class AudienceBuilderService
      */
     public function refresh(EmailAudience $audience): void
     {
+        $commenceLe = now()->getTimestamp();
         Log::info('Audience refresh start', ['audience_id' => $audience->id]);
 
         $query = $this->buildQuery($audience->workspace_id, $audience->criteria ?? []);
@@ -419,7 +420,7 @@ class AudienceBuilderService
         $cle = "audience-refresh-{$audience->id}";
         DB::select('SELECT pg_advisory_lock(hashtext(?))', [$cle]);
         try {
-            $total > self::seuilLot() ? $this->refreshViaBatch($audience, $total) : $this->refreshDirect($audience, $query);
+            $total > self::seuilLot() ? $this->refreshViaBatch($audience, $total) : $this->refreshDirect($audience, $query, $commenceLe);
         } finally {
             DB::select('SELECT pg_advisory_unlock(hashtext(?))', [$cle]);
         }
@@ -428,9 +429,8 @@ class AudienceBuilderService
     /**
      * @param  Builder<Company>  $query
      */
-    private function refreshDirect(EmailAudience $audience, Builder $query): void
+    private function refreshDirect(EmailAudience $audience, Builder $query, int $commenceLe): void
     {
-
         // ── ATOMIQUE (relecture A09 de #282, 2026-10-02) ───────────────────
         //
         // Avant : la suppression des anciens membres était validée SEULE, puis
@@ -467,6 +467,8 @@ class AudienceBuilderService
             'resource_id' => (string) $audience->id,
             'member_count' => $audience->member_count,
             'name' => $audience->name,
+            // Prouve qu'un lot plus ancien est dépassé (`SuiviCalcul`) ; absent d'un calcul par lot.
+            'commence_le' => $commenceLe,
         ]);
     }
 

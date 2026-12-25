@@ -13,6 +13,7 @@ use App\Crm\Rgpd\EffacementCoordonneesFiches;
 use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Services\Audit\AuditHashChain;
+use App\Services\Auth\DernierProprietaire;
 use App\Services\Dedup\DeduplicationService;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -184,6 +185,11 @@ class GdprErasureService
             // rend opposable : sessions et jetons Sanctum perdent leur effet).
             // Rien n'est anonymisé ni écrasé : adresse, nom, secrets restent
             // en base ; rouvrir le compte = remettre `deleted_at` à NULL.
+            // Dernier propriétaire d'un espace : refus, tout est annulé, la demande reste à traiter ; la console enregistre l'opposition à part.
+            $espace = WorkspaceContext::current();
+            foreach (DB::table('users')->where('email', $email)->whereNull('deleted_at')->pluck('id') as $compte) {
+                DernierProprietaire::exigerUnAutre((string) $compte, null, $espace);
+            }
             $deleted['users'] = DB::table('users')->where('email', $email)->whereNull('deleted_at')
                 ->update(['deleted_at' => now(), 'updated_at' => now()]);
 
@@ -270,7 +276,7 @@ class GdprErasureService
      *
      * @return array{adresses_liees: int, transmissions_a_verifier: int} nombres seulement : ses autres adresses, opposées ici ; transmissions qu'un humain doit regarder
      */
-    public function opposerAuTelephone(string $email, string $source, string $reason, FichesVues $vues = new FichesVues, TransmissionsDuDemandeur $transmissions = new TransmissionsDuDemandeur): array
+    public function opposerAuTelephone(string $email, string $source, string $reason, FichesVues $vues = new FichesVues, TransmissionsDuDemandeur $transmissions = new TransmissionsDuDemandeur(opposition: true)): array
     {
         $email = strtolower(trim($email));
         $parties = self::verrouillerFiches($email, $vues, $transmissions);
@@ -278,21 +284,14 @@ class GdprErasureService
         $telephones = array_values(array_unique(array_merge($vues->telephones, ...array_column($releves, 'telephones'))));
         $clesNom = array_values(array_unique(array_merge($vues->clesNom, ...array_column($releves, 'cles_nom'))));
         $opposables = EffacementCoordonneesFiches::releverPartout($email, $telephones, $clesNom)['opposables'];
-        $this->opposerNumeros($email, $telephones, $opposables, $source, $reason, $parties);
+        $douteuses = array_values(array_unique(array_merge([], ...array_column($releves, 'douteuses'))));
+        $this->opposerNumeros($email, $telephones, $opposables, $source, $reason, $parties, $douteuses);
 
-        $adresses = array_values(array_unique(array_merge([], ...array_column($releves, 'adresses'))));
-        foreach ($adresses as $adresse) {
-            $this->dedup->addOptOut($adresse, null, source: $source === OppositionSortante::SOURCE_DEMANDE_SITE ? $source : OppositionSortante::SOURCE_ADRESSE_LIEE, reason: $reason, scopes: DeduplicationService::UNIVERS_OPPOSITION);
-        }
+        $adresses = array_unique(array_merge([], ...array_column($releves, 'adresses')));
         foreach ($releves as $espace => $releve) {
-            WorkspaceContext::run((string) $espace, static function () use ($espace, $releve): void {
-                foreach ($releve['fiches'] as $fiche) {
-                    EcartTelephone::marquerFiche((string) $espace, $fiche);
-                }
-            });
-            $transmissions->fermerSesNumeros($email, $releve);
+            $transmissions->opposer((string) $espace, $email, $releve, $source === OppositionSortante::SOURCE_DEMANDE_SITE ? $source : OppositionSortante::SOURCE_ADRESSE_LIEE, $reason);
         }
-        $aVerifier = array_sum(array_column($releves, 'a_verifier')) + array_sum(array_column($releves, 'adresses_a_verifier'));
+        $aVerifier = array_sum(array_column($releves, 'a_verifier')) + count($douteuses);
         if ($aVerifier > 0) { // aucune coordonnée au journal
             Log::warning('rgpd.transmissions_a_verifier', ['transmissions' => $aVerifier, 'motif' => $reason]);
         }
@@ -346,13 +345,14 @@ class GdprErasureService
      * @param  list<string>  $telephones  tous les siens
      * @param  list<string>  $opposables
      * @param  array<string, array<int, stdClass>>  $parties
+     * @param  list<string>  $douteuses  ses adresses qu'une ligne douteuse porte aussi : elles ne font marquer personne
      */
-    private function opposerNumeros(string $email, array $telephones, array $opposables, string $source, ?string $reason, array $parties): void
+    private function opposerNumeros(string $email, array $telephones, array $opposables, string $source, ?string $reason, array $parties, array $douteuses = []): void
     {
         foreach ($opposables as $telephone) {
             $this->dedup->addOptOut(null, $telephone, source: $source, reason: $reason, scopes: DeduplicationService::UNIVERS_OPPOSITION, marquer: false);
         }
-        EcartTelephone::marquerPorteurs($telephones, null, PersonneDuRefus::parAdresse($email)->avecFichesParties($parties));
+        EcartTelephone::marquerPorteurs($telephones, null, PersonneDuRefus::parAdresse($email)->sansSuivre($douteuses)->avecFichesParties($parties));
     }
 
     /**

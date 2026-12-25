@@ -113,3 +113,72 @@ test('calcul fini : la date est celle du segment', function () {
         ->and($lu['refreshed_at'])->not->toBeNull()
         ->and($lu['derniere_mise_a_jour_connue'])->toBe($lu['refreshed_at']);
 });
+
+/** Un lot posé à la main, tel que Laravel le range. */
+function lotSuivi(EmailAudience $s, int $heures, int $enAttente = 1, ?int $finiIlYaSecondes = null): void
+{
+    DB::table('job_batches')->insert([
+        'id' => (string) Str::orderedUuid(), 'name' => 'audience-refresh-' . $s->id, 'total_jobs' => 2, 'pending_jobs' => $enAttente,
+        'failed_jobs' => 0, 'failed_job_ids' => '[]', 'created_at' => now()->subHours($heures)->getTimestamp(),
+        'finished_at' => $finiIlYaSecondes === null ? null : now()->subSeconds($finiIlYaSecondes)->getTimestamp(),
+    ]);
+}
+
+test('lot mort, puis calcul complet par un nouveau lot : plus rien en cours', function () {
+    $s = segmentSuivi($this->ws);
+    lotSuivi($s, 5);
+    expect(ilYaHeures(suiviLu($s)['calcul_en_cours_depuis']))->toBe(5);
+
+    $this->postJson("/api/v1/audiences/{$s->id}/refresh")->assertOk();
+
+    $lu = suiviLu($s);
+    expect($lu['calcul_en_cours_depuis'])->toBeNull()->and($lu['refreshed_at'])->not->toBeNull();
+});
+
+test('double clic : le premier lot fini ne cache pas le second, encore vivant', function () {
+    $s = segmentSuivi($this->ws);
+    lotSuivi($s, 2, 0, 600);
+    lotSuivi($s, 1);
+    // Le premier lot a posé sa date APRÈS le départ du second.
+    $s->update(['refreshed_at' => now()->subMinutes(10)]);
+    AuditLogger::log('audience.refreshed', ['workspace_id' => $this->ws, 'resource_type' => 'audience', 'resource_id' => (string) $s->id, 'batch_id' => 'zz']);
+
+    expect(ilYaHeures(suiviLu($s)['calcul_en_cours_depuis']))->toBe(1);
+});
+
+test('segment repassé sous le seuil après un lot mort : le calcul direct réussi clôt l\'ancien', function () {
+    $s = segmentSuivi($this->ws);
+    lotSuivi($s, 5);
+    config(['crm.audiences.seuil_lot' => 5000]);
+
+    $this->postJson("/api/v1/audiences/{$s->id}/refresh")->assertOk();
+
+    expect(suiviLu($s)['calcul_en_cours_depuis'])->toBeNull();
+});
+
+test('un calcul direct commencé AVANT le lot ne prouve rien : le lot reste en cours', function () {
+    $s = segmentSuivi($this->ws);
+    AuditLogger::log('audience.refreshed', ['workspace_id' => $this->ws, 'resource_type' => 'audience', 'resource_id' => (string) $s->id, 'commence_le' => now()->subHours(2)->getTimestamp()]);
+    $s->update(['refreshed_at' => now()]);
+    lotSuivi($s, 1);
+
+    expect(ilYaHeures(suiviLu($s)['calcul_en_cours_depuis']))->toBe(1);
+});
+
+test('lot tout juste fini, date pas encore écrite : toujours en cours ; deux minutes après, c\'est une coupure', function () {
+    $s = segmentSuivi($this->ws);
+    journalSuivi($s, 30);
+    lotSuivi($s, 1, 0, 1);
+    expect(ilYaHeures(suiviLu($s)['calcul_en_cours_depuis']))->toBe(1);
+
+    $this->travel(3)->minutes();
+    expect(suiviLu($s)['calcul_en_cours_depuis'])->toBeNull();
+});
+
+test('lot annulé : ni en cours, ni en clôture', function () {
+    $s = segmentSuivi($this->ws);
+    lotSuivi($s, 1, 1, 1);
+    DB::table('job_batches')->where('name', 'audience-refresh-' . $s->id)->update(['cancelled_at' => now()->getTimestamp()]);
+
+    expect(suiviLu($s)['calcul_en_cours_depuis'])->toBeNull();
+});

@@ -9,10 +9,12 @@ use App\Crm\Rgpd\SignalementDemandeEffacement;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Http\Controllers\Api\Crm\ATraiterController;
 use App\Models\RgpdRequest;
+use App\Services\Auth\EspaceSansProprietaire;
 use App\Services\Dedup\DeduplicationService;
 use App\Services\Rgpd\GdprErasureService;
 use App\Services\Rgpd\GdprPortabilityService;
 use App\Support\MasquageCoordonnees;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -111,8 +113,8 @@ class RgpdRequestsController extends ApiController
                 $rows->getCollection()->transform(function ($ligne) {
                     $ligne->setAttribute('subject_email', MasquageCoordonnees::email($ligne->subject_email));
                     // Toute la ligne : `metadata` porte la note libre de l'opérateur et le bilan du
-                    // traitement (texte libre, parfois nominatif). On n'en laisse que deux drapeaux sans PII.
-                    $ligne->setAttribute('metadata', array_intersect_key((array) $ligne->metadata, ['mise_a_l_ecart' => 1, 'verification' => 1]));
+                    // traitement (texte libre, parfois nominatif). On n'en laisse que trois drapeaux sans PII.
+                    $ligne->setAttribute('metadata', array_intersect_key((array) $ligne->metadata, ['mise_a_l_ecart' => 1, 'verification' => 1, 'prospection_arretee_le' => 1]));
                     $ligne->setAttribute('export_token', null);
 
                     return $ligne;
@@ -249,13 +251,7 @@ class RgpdRequestsController extends ApiController
             // L3c-0 : « traiter » met la personne à l'écart, ne supprime rien. L'opposition
             // (`consent_optout`, jamais `erasure`) part vers le site DANS la transaction de l'effacement,
             // sauf si la demande vient du site.
-            $req->type === 'erasure' => $this->erasure->erase(
-                $req->subject_email,
-                null,
-                'gdpr_art17',
-                ['motif' => 'rgpd_art17', 'canal' => 'console_rgpd'],
-                $demandeDuSite,
-            ),
+            $req->type === 'erasure' => $this->effacer($req, $demandeDuSite),
 
             // Art. 15 et art. 20 rendent le MEME inventaire, et le service
             // s'appelle deja pour les deux (« l'export des articles 15 et 20 »,
@@ -342,6 +338,43 @@ class RgpdRequestsController extends ApiController
     }
 
     /**
+     * Art. 17. Dernier propriétaire d'un espace : l'effacement est annulé en entier, opposition comprise. Elle est alors enregistrée à part, la demande
+     * reste à traiter et la réponse (422) dit les deux.
+     *
+     * @return array<string, mixed>
+     */
+    private function effacer(RgpdRequest $req, bool $demandeDuSite): array
+    {
+        try {
+            return $this->erasure->erase($req->subject_email, null, 'gdpr_art17', ['motif' => 'rgpd_art17', 'canal' => 'console_rgpd'], $demandeDuSite);
+        } catch (EspaceSansProprietaire $e) {
+            $this->arreterLaProspection($req, $demandeDuSite);
+
+            throw new HttpResponseException(response()->json([
+                'message' => 'La prospection est arrêtée pour cette personne. L’effacement, lui, reste à faire. ' . $e->getMessage(),
+                'errors' => $e->errors(),
+                'prospection_arretee' => true,
+            ], 422));
+        }
+    }
+
+    /**
+     * L'effacement attend un autre propriétaire, la prospection non : même geste qu'une demande d'opposition, une seule fois par demande (deux
+     * clics compris : la demande est verrouillée). La marque et l'opposition sont validées ensemble, ou pas du tout.
+     */
+    private function arreterLaProspection(RgpdRequest $req, bool $demandeDuSite): void
+    {
+        VerrousContacts::rejouer(fn () => DB::transaction(function () use ($req, $demandeDuSite): void {
+            $demande = RgpdRequest::query()->whereKey($req->id)->lockForUpdate()->firstOrFail();
+            if (isset($demande->metadata['prospection_arretee_le'])) {
+                return;
+            }
+            $bilan = $this->executerOpposition($demande->subject_email, $demandeDuSite);
+            $demande->update(['metadata' => array_merge((array) $demande->metadata, ['prospection_arretee_le' => now()->toIso8601String(), 'opposition' => $bilan])]);
+        }));
+    }
+
+    /**
      * Art. 21 — OPPOSITION, et elle n'existe que si elle FERME les portes.
      *
      * On ne reinvente rien : c'est exactement le geste par lequel
@@ -367,9 +400,11 @@ class RgpdRequestsController extends ApiController
         // « demande_site » (hors liste blanche CRM) → rien n'est émis, ni à chaud ni par le rattrapage.
         // Annulée par un interblocage, elle est rejouée entière : jamais perdue, un seul avis.
         $vues = new FichesVues;
-        $transmissions = new TransmissionsDuDemandeur;
+        $transmissions = new TransmissionsDuDemandeur(opposition: true);
         $transmises = VerrousContacts::rejouer(fn (): array => DB::transaction(function () use ($email, $demandeDuSite, $vues, $transmissions): array {
             $source = $demandeDuSite ? OppositionSortante::SOURCE_DEMANDE_SITE : 'gdpr_art21_console';
+            // Les verrous d'abord, comme pour un effacement ou une opposition reçue du site ; le registre ensuite, dans la même transaction : tout ou rien.
+            $transmises = $this->erasure->opposerAuTelephone($email, $source, 'gdpr_art21', $vues, $transmissions);
             $this->dedup->addOptOut(
                 $email,
                 null,
@@ -377,7 +412,6 @@ class RgpdRequestsController extends ApiController
                 reason: 'gdpr_art21',
                 scopes: DeduplicationService::UNIVERS_OPPOSITION,
             );
-            $transmises = $this->erasure->opposerAuTelephone($email, $source, 'gdpr_art21', $vues, $transmissions);
 
             if ($demandeDuSite) {
                 return $transmises;

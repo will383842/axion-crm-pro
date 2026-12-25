@@ -21,7 +21,9 @@ const OWNER = getJson('/auth/me', { user: { id: 'u', totp_enabled_at: '2026-12-0
 const ETENDRE = /^Étendre à toute l’organisation/;
 const HORS_LIGNE = /Vous êtes hors ligne : rien n’est parti/;
 const fenetre = () => within(screen.getByRole('dialog'));
-const cliquer = async (nom: string | RegExp) => { await userEvent.click(await screen.findByRole('button', { name: nom })); };
+/** Machine chargée : le premier rendu dépasse la seconde accordée par défaut. On attend plus longtemps, on n'exige pas moins. */
+const PATIENCE = { timeout: 10_000 };
+const cliquer = async (nom: string | RegExp) => { await userEvent.click(await screen.findByRole('button', { name: nom }, PATIENCE)); };
 const pause = () => act(async () => { await new Promise((ok) => { setTimeout(ok, 50); }); });
 
 const monter = (ecran: ReactNode, path: string, handlers: HttpHandler[] = []) =>
@@ -134,7 +136,7 @@ describe('1. au-delà de 100 réponses : la suite de la liste', () => {
       http.post(apiUrl('/envoi/reponses/:id/rattacher'), () => { demoDb.reponses.modifier('rep-t-1', { recue_le: '2020-01-01T00:00:00Z' }); return HttpResponse.error(); }),
     ]);
     await cliquer('Rattacher');
-    expect(await screen.findByText(/n’est plus sur cette page/)).toBeVisible();
+    expect(await screen.findByText(/n’est plus sur cette page/, undefined, PATIENCE)).toBeVisible();
     expect(screen.queryByText(/C’est confirmé/)).toBeNull();
   }, 30_000);
 });

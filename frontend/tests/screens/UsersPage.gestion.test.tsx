@@ -31,7 +31,7 @@
  * `permission:users.manage`, et c'est lui qui protege.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -39,6 +39,9 @@ import { http, HttpResponse } from 'msw';
 import { UsersPage } from '@/features/users/UsersPage';
 import { renderScreen } from '../helpers/renderScreen';
 import { apiUrl } from '../msw/handlers';
+
+const erreurs = vi.hoisted(() => vi.fn());
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: erreurs } }));
 
 const MOI = { id: 'u-moi', name: 'Moi Meme', email: 'moi@exemple.test' };
 const AUTRE = { id: 'u-autre', name: 'Autre Personne', email: 'autre@exemple.test' };
@@ -121,5 +124,26 @@ describe('X39-038 — régler et fermer un compte depuis la console', () => {
     await waitFor(() => {
       expect(appels).toBe(1);
     });
+  });
+});
+
+describe('Dernier propriétaire : le refus du serveur est dit tel quel', () => {
+  const PHRASE = 'Cet espace n’aurait plus aucun propriétaire. Nommez d’abord un autre propriétaire et attendez qu’il ait choisi son mot de passe.';
+  const refus = () => HttpResponse.json({ message: PHRASE, errors: { role: [PHRASE] } }, { status: 422 });
+
+  it.each(['rôle', 'fermeture'])('%s', async (geste) => {
+    erreurs.mockReset();
+    await renderScreen(<UsersPage />, {
+      path: '/users',
+      handlers: [...handlersDeBase(), http.put(apiUrl(`/users/${AUTRE.id}`), refus), http.delete(apiUrl(`/users/${AUTRE.id}`), refus)],
+    });
+    await screen.findByText(AUTRE.name);
+    if (geste === 'rôle') {
+      await userEvent.selectOptions(screen.getByLabelText(`Rôle de ${AUTRE.name}`), 'admin');
+    } else {
+      await userEvent.click(screen.getByRole('button', { name: /^Fermer$/ }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Fermer le compte' }));
+    }
+    await waitFor(() => expect(erreurs).toHaveBeenCalledWith(PHRASE));
   });
 });

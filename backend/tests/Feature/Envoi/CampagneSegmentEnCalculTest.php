@@ -305,3 +305,13 @@ test('un segment incomplet n\'est dit que dans son espace', function () {
     expect(array_keys(SuiviCalcul::incomplets($this->ws, [$id])))->toBe([$id])
         ->and(SuiviCalcul::incomplets(F::espace('zz-csc-autre'), [$id]))->toBe([]);
 });
+
+test('lot fini, date pas encore écrite : toujours « en cours », puis « pas complet » si la date ne vient pas', function () {
+    $lot = cscCalculer();
+    $phrase = fn (): array => array_values(SuiviCalcul::incomplets($this->ws, [(int) $this->segment->id]));
+    DB::table('job_batches')->where('id', $lot)->update(['pending_jobs' => 0, 'finished_at' => time()]);
+    expect($phrase())->toBe([SuiviCalcul::EN_COURS]);
+
+    DB::table('job_batches')->where('id', $lot)->update(['finished_at' => time() - 600]);
+    expect($phrase())->toBe([SuiviCalcul::COUPE]);
+});

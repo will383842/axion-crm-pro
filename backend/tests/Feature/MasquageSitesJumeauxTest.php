@@ -81,6 +81,8 @@ const JUM_TEL_ORPHELIN = '+33666666666';
 const JUM_TEL_PROSPECT = '+33677777777';
 // Lot L4-C — une personne de la lettre, SANS entreprise.
 const JUM_MAIL_PERSONNE = 'lettre.abonne@jumeaux-lettre.test';
+// Les profils LinkedIn de PERSONNES suivent la règle de l'adresse e-mail (fictifs).
+const JUM_PROFILS = ['zz-jumeaux-contact', 'zz-jumeaux-journaliste', 'zz-jumeaux-prospect', 'zz-jumeaux-canal'];
 
 /** @return list<string> toutes les valeurs en clair, d'un bloc */
 function jumeauxValeursEnClair(): array
@@ -94,6 +96,7 @@ function jumeauxValeursEnClair(): array
         JUM_MAIL_ORPHELIN, JUM_TEL_ORPHELIN,
         JUM_MAIL_PERSONNE,
         JUM_TEL_PROSPECT,
+        ...JUM_PROFILS,
     ];
 }
 
@@ -194,7 +197,7 @@ beforeEach(function () {
         'denomination' => 'ZZ JUMEAUX',
         'email_generic' => JUM_MAIL_ENTREPRISE,
         'phone' => JUM_TEL_ENTREPRISE,
-        'signals' => [], 'metadata' => [],
+        'signals' => ['contact_channels' => ['linkedin' => ['https://www.linkedin.com/in/zz-jumeaux-canal']]], 'metadata' => [],
     ]);
     $this->companyId = (int) $entreprise->id;
 
@@ -205,7 +208,8 @@ beforeEach(function () {
         'last_name' => 'DURAND',
         'email' => JUM_MAIL_CONTACT,
         'phone' => JUM_TEL_CONTACT,
-        'sources' => [], 'metadata' => [],
+        'linkedin_url' => 'https://www.linkedin.com/in/zz-jumeaux-contact',
+        'sources' => [['url' => 'https://fr.linkedin.com/in/zz-jumeaux-contact']], 'metadata' => [],
     ]);
     $this->contactId = (int) $contact->id;
 
@@ -268,6 +272,8 @@ beforeEach(function () {
         'last_name' => 'MARTIN',
         'email' => JUM_MAIL_JOURNALISTE,
         'phone' => JUM_TEL_JOURNALISTE,
+        'linkedin_slug' => 'zz-jumeaux-journaliste',
+        'source_url' => 'https://www.linkedin.com/in/zz-jumeaux-journaliste/',
         'created_at' => now(), 'updated_at' => now(),
     ]);
 
@@ -304,7 +310,7 @@ beforeEach(function () {
     $this->prospectId = (string) Str::uuid();
     DB::table('commerciaux_collectes')->insert([
         'id' => $this->prospectId, 'workspace_id' => $this->workspace->id, 'site_id' => $siteProspect,
-        'url' => 'https://prospect.exemple.test/agent/1', 'moteur' => 'http', 'nom' => 'ZZ PROSPECT', 'telephone' => JUM_TEL_PROSPECT,
+        'url' => 'https://www.linkedin.com/in/zz-jumeaux-prospect', 'moteur' => 'http', 'nom' => 'ZZ PROSPECT', 'telephone' => JUM_TEL_PROSPECT,
     ]);
 
     // V2-16b : une recette de collecte réelle, pour que le balayage visite `/collecte/recettes/{recette}/reparation`

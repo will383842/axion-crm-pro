@@ -238,7 +238,8 @@ export function UsersPage() {
       toast.success('Rôle mis à jour');
       void qc.invalidateQueries({ queryKey: ['users'] });
     },
-    onError: () => toast.error('Impossible de changer le rôle'),
+    // 422 : le serveur dit pourquoi (dernier propriétaire de l'espace).
+    onError: (e) => toast.error((qualifierErreur(e).status === 422 ? messageApiLisible(e) : null) ?? 'Impossible de changer le rôle'),
   });
 
   // Accès par produit (CRM Pro / Envoi) : une case par produit et par personne.
@@ -264,7 +265,7 @@ export function UsersPage() {
       setAFermer((ouverte) => (ouverte?.id === id ? null : ouverte));
       void qc.invalidateQueries({ queryKey: ['users'] });
     },
-    onError: () => toast.error('Impossible de fermer ce compte'),
+    onError: (e) => toast.error((qualifierErreur(e).status === 422 ? messageApiLisible(e) : null) ?? 'Impossible de fermer ce compte'),
   });
 
   const rows = data?.data ?? [];

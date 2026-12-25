@@ -185,7 +185,7 @@ class GdprErasureService
             // rend opposable : sessions et jetons Sanctum perdent leur effet).
             // Rien n'est anonymisé ni écrasé : adresse, nom, secrets restent
             // en base ; rouvrir le compte = remettre `deleted_at` à NULL.
-            // Le dernier propriétaire d'un espace : refus, tout est annulé, la demande reste à traiter.
+            // Dernier propriétaire d'un espace : refus, tout est annulé, la demande reste à traiter ; la console enregistre l'opposition à part.
             $espace = WorkspaceContext::current();
             foreach (DB::table('users')->where('email', $email)->whereNull('deleted_at')->pluck('id') as $compte) {
                 DernierProprietaire::exigerUnAutre((string) $compte, null, $espace);

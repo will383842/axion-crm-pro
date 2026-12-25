@@ -17,6 +17,8 @@ type Bilan = {
   champs_modifies_depuis: number;
   taches_suivies: number;
   refus_suivis: number;
+  /** Autres fiches de l'espace qui portent une adresse que l'annulation ferme. */
+  adresses_partagees: number;
 };
 
 const s = (n: number) => (n > 1 ? "s" : "");
@@ -107,6 +109,11 @@ export function DialogueAnnulerFusion({ fusion, messageErreur, onFermer, onAnnul
                 b.refus_suivis > 0 && `${b.refus_suivis} personne${s(b.refus_suivis)} ${b.refus_suivis > 1 ? "ont" : "a"} refusé un contact pendant la fusion : le même refus est posé sur ${b.refus_suivis > 1 ? "leurs fiches qui reviennent" : "sa fiche qui revient"}, même si son adresse ou son numéro diffère.`,
               ]}
             />
+            {b.adresses_partagees > 0 && (
+              <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200">
+                {`L’ancienne adresse de cette personne sera fermée pour tous ceux qui la portent, dans tous les espaces. Ici, ${b.adresses_partagees} autre${s(b.adresses_partagees)} fiche${s(b.adresses_partagees)} la porte${b.adresses_partagees > 1 ? "nt" : ""} (personnes, journalistes ou organisations).`}
+              </p>
+            )}
           </>
         )}
         {retenue.avis}

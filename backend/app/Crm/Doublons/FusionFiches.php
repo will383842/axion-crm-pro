@@ -12,6 +12,7 @@ use App\Crm\Presse\ClassementMedia;
 use App\Crm\Presse\DoublonsPresse;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Propositions\ValeurOpposee;
+use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Services\Audit\AuditHashChain;
 use App\Support\CodeErreurSql;
@@ -1204,7 +1205,7 @@ final class FusionFiches
         $journal = json_decode((string) $fusion->journal, true, 512, JSON_THROW_ON_ERROR);
         $journal = is_array($journal) ? $journal : [];
         $deplacements = is_array($journal['deplacements'] ?? null) ? $journal['deplacements'] : [];
-        $bilan = ['remis' => 0, 'non_retrouves' => 0, 'champs_remis' => 0, 'champs_modifies_depuis' => 0, 'taches_suivies' => 0, 'refus_suivis' => 0];
+        $bilan = ['remis' => 0, 'non_retrouves' => 0, 'champs_remis' => 0, 'champs_modifies_depuis' => 0, 'taches_suivies' => 0, 'refus_suivis' => 0, 'adresses_partagees' => 0];
         $compter = static function (int $remis, int $attendus) use (&$bilan): void {
             $bilan['remis'] += $remis;
             $bilan['non_retrouves'] += max(0, $attendus - $remis);
@@ -1216,7 +1217,7 @@ final class FusionFiches
             ...self::liste($deplacements['contacts'] ?? []), ...array_column($jumeaux, 'absorbee_contact'), ...array_column($jumeaux, 'garde_contact'),
         ])]);
         self::lierHomonymes($ws, $jumeaux);
-        $bilan['refus_suivis'] = self::suivreLesRefus($ws, self::paires($journal['jumeaux'] ?? []), self::liste($deplacements['contacts'] ?? []), (string) $fusion->created_at, $auDessus);
+        ['suivis' => $bilan['refus_suivis'], 'adresses' => $fermees, 'personnes' => $suivies] = self::suivreLesRefus($ws, self::paires($journal['jumeaux'] ?? []), self::liste($deplacements['contacts'] ?? []), (string) $fusion->created_at, $auDessus);
 
         // La fiche absorbée sort de la corbeille EN PREMIER : ses lignes y
         // reviennent ensuite.
@@ -1348,12 +1349,14 @@ final class FusionFiches
                 $remettre('companies', (string) $col, $gardeId, $v, 'champs.' . $col);
             }
         }
+        // Un profil LinkedIn refusé vaut pour toute la personne : le retirer de la gardée rouvrirait son adresse et son numéro. Il y reste.
+        $refuses = self::profilsRefuses($ws, DB::table('contacts')->where('workspace_id', $ws)->whereIn('id', array_values(self::paires($journal['jumeaux'] ?? [])))->pluck('linkedin_url', 'id')->all());
         foreach (array_values((array) ($journal['jumeaux'] ?? [])) as $rang => $j) {
             if (! is_array($j)) {
                 continue;
             }
             foreach ((array) ($j['champs'] ?? []) as $col => $v) {
-                if (in_array($col, self::CHAMPS_PERSONNE, true)) {
+                if (in_array($col, self::CHAMPS_PERSONNE, true) && ! ($col === 'linkedin_url' && isset($refuses[(int) ($j['garde_contact'] ?? 0)]))) {
                     $remettre('contacts', (string) $col, (int) ($j['garde_contact'] ?? 0), $v, 'jumeaux.' . $rang . '.' . $col);
                 }
             }
@@ -1367,6 +1370,7 @@ final class FusionFiches
             is_array($journal['metadonnees'] ?? null) ? $journal['metadonnees'] : [],
             $bilan,
         );
+        $bilan['adresses_partagees'] = self::autresPorteurs($ws, $fermees, $suivies); // chacun a repris ses coordonnées
 
         if ($fusion->flag_id !== null) {
             // La paire revient dans la file — et n'en repartira jamais seule :
@@ -1424,20 +1428,24 @@ final class FusionFiches
 
     /**
      * Un refus reçu par la personne gardée vaut aussi pour celle qui revient : pendant la fusion, elle seule était visible. La personne est suivie jusqu'en
-     * haut de la chaîne. Rend le nombre de personnes qui reviennent et que ce refus vient de fermer.
+     * haut de la chaîne.
      *
      *  - Une MARQUE (téléphone, presse, mise à l'écart, {@see self::CLE_REFUS_ADRESSE}) suit si elle date de la fusion ou d'après. Elle n'a qu'un jour : celui de
      *    la fusion compte (dans le doute, on ferme). Une marque déjà là n'est jamais réécrite.
      *  - Un refus par ADRESSE ne vit que sur l'adresse. Celle de la personne gardée a pu être corrigée depuis : si elle est opposée, l'adresse qui revient
      *    entre au registre. Un rebond ne suit pas, il ne dit rien de la personne.
+     *  - Un refus par PROFIL LinkedIn vaut pour toute la personne ({@see StatutOpposition::liensRefuses()}) : son adresse entre au registre et son propre
+     *    profil aussi ; sans profil, elle reçoit celui qui a refusé, seul moyen de fermer aussi son numéro sans toucher au standard.
      *
      * @param  array<int, int>  $jumeaux  absorbé => gardé, dans cette fusion
      * @param  list<int>  $deplaces  personnes que cette fusion a passées sur la fiche gardée
      * @param  list<array{garde: int, siren: mixed, faite_le: string, supprimee_le: string, jumeaux: array<int, int>}>  $auDessus
+     * @return array{suivis: int, adresses: list<string>, personnes: list<int>} personnes que ce refus vient de fermer ; adresses entrées au registre ; toutes
+     *                                                                          les fiches de ces personnes, d'un bout à l'autre de la chaîne
      *
      * @throws RefusFusion
      */
-    private static function suivreLesRefus(string $ws, array $jumeaux, array $deplaces, string $depuis, array $auDessus): int
+    private static function suivreLesRefus(string $ws, array $jumeaux, array $deplaces, string $depuis, array $auDessus): array
     {
         $absorbes = $personnes = $dates = [];
         $suivre = static function (int $absorbe, int $personne, string $date) use (&$absorbes, &$personnes, &$dates): void {
@@ -1455,9 +1463,10 @@ final class FusionFiches
             }
         }
         if ($absorbes === []) {
-            return 0;
+            return ['suivis' => 0, 'adresses' => [], 'personnes' => []];
         }
 
+        $adresses = [];
         $objet = static fn (string $colonne): string => "CASE WHEN jsonb_typeof({$colonne}) = 'object' THEN {$colonne} ELSE '{}'::jsonb END";
         $adresse = self::CLE_REFUS_ADRESSE;
         $fermes = array_column(DB::select(
@@ -1479,12 +1488,24 @@ final class FusionFiches
         try {
             // Corbeille comprise (`deleted_at` nommé, jamais filtré) : le refus d'une personne retirée depuis compte aussi.
             $lignes = DB::table('contacts')->where('workspace_id', $ws)->whereIn('id', [...$absorbes, ...$personnes])
-                ->get(['id', 'email', 'deleted_at', DB::raw("metadata ->> '{$adresse}' IS NOT NULL AS suivi")])->keyBy('id');
+                ->get(['id', 'email', 'linkedin_url', 'deleted_at', DB::raw("metadata ->> '{$adresse}' IS NOT NULL AS suivi")])->keyBy('id');
             $opposees = (new StatutOpposition)->pourLignes($ws, $lignes->map(static fn (stdClass $c): array => ['email' => self::texte($c->email), 'siren' => null])->all(), sansRebondsDurs: true);
-            $aFermer = [];
+            $profils = self::profilsRefuses($ws, $lignes->map(static fn (stdClass $c): mixed => $c->linkedin_url)->all());
+            $aFermer = $parProfil = [];
             foreach ($absorbes as $i => $absorbe) {
-                if (($opposees[$personnes[$i]]['opposee'] ?? false) || ($lignes[$absorbe]->suivi ?? false)) {
+                if (($opposees[$personnes[$i]]['opposee'] ?? false) || ($lignes[$absorbe]->suivi ?? false) || isset($profils[$personnes[$i]])) {
                     $aFermer[$absorbe] = $absorbe;
+                }
+                if (isset($profils[$personnes[$i]], $lignes[$absorbe]) && ! isset($profils[$absorbe])) {
+                    $parProfil[$absorbe] = [self::texte($lignes[$absorbe]->linkedin_url), $lignes[$personnes[$i]]->linkedin_url ?? null];
+                }
+            }
+            foreach ($parProfil as $id => [$sien, $refuse]) {
+                $fermes[] = $id;
+                if ($sien === null) {
+                    DB::update('UPDATE contacts SET linkedin_url = ? WHERE workspace_id = ? AND id = ?', [$refuse, $ws, $id]);
+                } elseif (LinkedinSlug::normalize($sien) !== null) { // une page d'entreprise n'est à personne
+                    (new RegistreOppositionLinkedin)->inscrire($ws, $sien, 'Refus reçu sous un autre profil pendant une fusion', 'annulation_fusion', 'manuel');
                 }
             }
             foreach (array_filter($aFermer, static fn (int $id): bool => isset($opposees[$id]) && ! $opposees[$id]['opposee']) as $id) {
@@ -1496,13 +1517,52 @@ final class FusionFiches
                 $email = self::texte($lignes->get($id)?->email);
                 if ($email !== null && filter_var(mb_strtolower($email), FILTER_VALIDATE_EMAIL) !== false) { // une adresse invalide ne reçoit rien
                     (new RegistreOppositionManuel)->inscrire($ws, 'adresse', $email, 'Refus reçu sous une autre adresse pendant une fusion', 'annulation_fusion');
+                    $adresses[] = $email;
                 }
             }
         } catch (RuntimeException $e) { // les erreurs PDO en sont : jamais d'annulation sans cette lecture
             throw self::refusDeLaBase($e, 'oppositions_illisibles');
         }
 
-        return count(array_unique(array_map(intval(...), $fermes)));
+        return ['suivis' => count(array_unique(array_map(intval(...), $fermes))), 'adresses' => $adresses, 'personnes' => array_values(array_unique([...$absorbes, ...$personnes]))];
+    }
+
+    /**
+     * Ceux de ces profils qui ont refusé. Registre illisible : l'annulation est refusée.
+     *
+     * @param  array<int, mixed>  $liens
+     * @return array<int, true>
+     *
+     * @throws RefusFusion
+     */
+    private static function profilsRefuses(string $ws, array $liens): array
+    {
+        try {
+            return (new StatutOpposition)->liensRefuses($ws, $liens);
+        } catch (RuntimeException $e) {
+            throw self::refusDeLaBase($e, 'oppositions_illisibles');
+        }
+    }
+
+    /**
+     * Combien d'AUTRES fiches de l'espace (personnes, journalistes, organisations) portent ces adresses qui viennent de se fermer : un nombre, jamais
+     * qui. Un journaliste relié à une personne déjà comptée ne compte pas deux fois.
+     *
+     * @param  list<string>  $adresses
+     * @param  list<int>  $personnes  celles que le refus concerne
+     */
+    private static function autresPorteurs(string $ws, array $adresses, array $personnes): int
+    {
+        if ($adresses === []) {
+            return 0;
+        }
+        $adresses = array_values(array_unique(array_map(mb_strtolower(...), $adresses)));
+        $contacts = DB::table('contacts')->where('workspace_id', $ws)->whereNull('deleted_at')->whereIn('email', $adresses)->whereNotIn('id', $personnes)->pluck('id')->all();
+
+        return count($contacts)
+            + DB::table('journalists')->where('workspace_id', $ws)->whereNull('deleted_at')->whereIn('email', $adresses)
+                ->where(static fn ($q) => $q->whereNull('contact_id')->orWhereNotIn('contact_id', [...$contacts, ...$personnes]))->count()
+            + DB::table('companies')->where('workspace_id', $ws)->whereNull('deleted_at')->whereIn(DB::raw('lower(btrim(email_generic::text))'), $adresses)->count();
     }
 
     /**

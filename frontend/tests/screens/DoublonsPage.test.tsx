@@ -171,7 +171,7 @@ describe("production : un serveur qui n'annonce rien ne montre rien de nouveau (
 
 describe("Annuler une fusion (D1)", () => {
   const FUSION = { id: 5, garde: "ZZ Gardee", absorbee: "ZZ Absorbee", faite_le: "2026-12-20T09:00:00+00:00" };
-  const BILAN = { remis: 3, non_retrouves: 0, champs_remis: 1, champs_modifies_depuis: 0, taches_suivies: 0, refus_suivis: 0 };
+  const BILAN = { remis: 3, non_retrouves: 0, champs_remis: 1, champs_modifies_depuis: 0, taches_suivies: 0, refus_suivis: 0, adresses_partagees: 0 };
   const AVEC = { ...LISTE, meta: { ...LISTE.meta, fusions_recentes: [FUSION] } };
   const annuler = (bilan: object = BILAN) => recordPost("/doublons/fusions/5/annuler", { ok: true, bilan });
 
@@ -211,6 +211,20 @@ describe("Annuler une fusion (D1)", () => {
     expect(dialogue.getByText(/1 information corrigée depuis est gardée sur « ZZ Gardee »/)).toBeVisible();
     expect(dialogue.getByText(/1 tâche suit la personne concernée/)).toBeVisible();
     expect(dialogue.getByText(/1 personne a refusé un contact pendant la fusion : le même refus est posé sur sa fiche qui revient, même si son adresse ou son numéro diffère/)).toBeVisible();
+  });
+
+  it.each([
+    [1, /fermée pour tous ceux qui la portent, dans tous les espaces\. Ici, 1 autre fiche la porte/],
+    [3, /Ici, 3 autres fiches la portent/],
+  ])("prévient que l'ancienne adresse sera fermée pour tous : %i autre(s)", async (adresses_partagees, phrase) => {
+    const dialogue = await ouvrir([annuler({ ...BILAN, refus_suivis: 1, adresses_partagees }).handler]);
+    expect(await dialogue.findByText(phrase)).toBeVisible();
+  });
+
+  it("ne parle pas d'adresse partagée quand personne d'autre ne la porte", async () => {
+    const dialogue = await ouvrir([annuler({ ...BILAN, refus_suivis: 1 }).handler]);
+    await dialogue.findByRole("list", { name: "Ce qui revient" });
+    expect(dialogue.queryByText(/tous ceux qui la portent/)).toBeNull();
   });
 
   it("au clavier, « Garder la fusion » et Échap ferment sans rien annuler, et rendent le focus", async () => {

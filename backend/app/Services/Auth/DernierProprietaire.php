@@ -5,7 +5,6 @@ namespace App\Services\Auth;
 use App\Models\User;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\ValidationException;
 
 /**
  * Un espace ne perd jamais son dernier propriétaire : lui seul en nomme un autre, aucun écran ne rouvrirait la porte.
@@ -20,7 +19,7 @@ final class DernierProprietaire
     /**
      * @param  ?string  $espace  le seul concerné ; null : tous ceux du compte (il se ferme partout)
      *
-     * @throws ValidationException
+     * @throws EspaceSansProprietaire
      */
     public static function exigerUnAutre(string $userId, ?string $espace, ?string $espaceCourant): void
     {
@@ -33,18 +32,22 @@ final class DernierProprietaire
         foreach ($espaces as $ws) {
             // Relu sous le verrou. Un propriétaire qui ne peut pas encore entrer (invité sans mot de passe) ne compte pas.
             $encore = self::proprietes($userId)->where('mr.team_id', $ws)->exists();
-            $autre = DB::table('user_workspaces AS uw')->join('users AS u', 'u.id', '=', 'uw.user_id')
-                ->where('uw.workspace_id', $ws)->where('uw.role_slug', 'owner')->whereNull('uw.revoked_at')
-                ->where('uw.user_id', '<>', $userId)->whereNull('u.deleted_at')->whereNotNull('u.password_hash')
-                ->whereExists(static fn ($q) => $q->selectRaw('1')->from('model_has_roles AS mr')->join('roles AS r', 'r.id', '=', 'mr.role_id')
-                    ->whereColumn('mr.model_id', 'uw.user_id')->whereColumn('mr.team_id', 'uw.workspace_id')->where('mr.model_type', (new User)->getMorphClass())->where('r.name', 'owner'))
-                ->exists();
-            if ($encore && ! $autre) {
-                throw ValidationException::withMessages([
+            if ($encore && ! self::actifs($ws)->where('uw.user_id', '<>', $userId)->exists()) {
+                throw EspaceSansProprietaire::withMessages([
                     'role' => ($ws === $espaceCourant ? 'Cet espace' : 'Un autre espace') . ' n’aurait plus aucun propriétaire. ' . self::CONSEIL,
                 ]);
             }
         }
+    }
+
+    /** Les propriétaires de cet espace qui peuvent vraiment entrer : compte ouvert, mot de passe choisi, appartenance et rôle en vigueur. */
+    public static function actifs(string $espace): Builder
+    {
+        return DB::table('user_workspaces AS uw')->join('users AS u', 'u.id', '=', 'uw.user_id')
+            ->where('uw.workspace_id', $espace)->where('uw.role_slug', 'owner')->whereNull('uw.revoked_at')
+            ->whereNull('u.deleted_at')->whereNotNull('u.password_hash')
+            ->whereExists(static fn ($q) => $q->selectRaw('1')->from('model_has_roles AS mr')->join('roles AS r', 'r.id', '=', 'mr.role_id')
+                ->whereColumn('mr.model_id', 'uw.user_id')->whereColumn('mr.team_id', 'uw.workspace_id')->where('mr.model_type', (new User)->getMorphClass())->where('r.name', 'owner'));
     }
 
     /** Les espaces en service où ce compte porte le rôle de propriétaire. */

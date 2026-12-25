@@ -105,7 +105,7 @@ final class ComposeurMessage
 
         $date = ($d->date ?? new DateTimeImmutable)->format(DateTimeInterface::RFC2822);
         $boundary = '=_' . bin2hex(random_bytes(12));
-        $corps = $d->texteSeul ? self::encoder($texte) . "\r\n" : $this->partie($boundary, 'text/plain', $texte) . $this->partie($boundary, 'text/html', $html)
+        $corps = $this->partie($boundary, 'text/plain', $texte) . $this->partie($boundary, 'text/html', $html)
             . '--' . $boundary . "--\r\n";
 
         $entetes = [
@@ -116,8 +116,7 @@ final class ComposeurMessage
             'Date' => $date,
             'Message-ID' => '<' . bin2hex(random_bytes(16)) . '@' . $this->domaineEnvoi . '>',
             'MIME-Version' => '1.0',
-            ...($d->texteSeul ? ['Content-Type' => 'text/plain; charset=UTF-8', 'Content-Transfer-Encoding' => 'quoted-printable']
-                : ['Content-Type' => 'multipart/alternative; boundary="' . $boundary . '"']),
+            'Content-Type' => 'multipart/alternative; boundary="' . $boundary . '"',
             'List-Unsubscribe' => '<' . $d->urlDesinscription . '>, <' . $d->mailtoDesinscription . '>',
             'List-Unsubscribe-Post' => 'List-Unsubscribe=One-Click',
         ];
@@ -188,14 +187,11 @@ final class ComposeurMessage
 
     private function partie(string $boundary, string $type, string $contenu): string
     {
+        $contenu = preg_replace('/\r\n|\r|\n/', "\r\n", $contenu) ?? $contenu;
+
         return '--' . $boundary . "\r\nContent-Type: {$type}; charset=UTF-8\r\n"
             . "Content-Transfer-Encoding: quoted-printable\r\n\r\n"
-            . self::encoder($contenu) . "\r\n";
-    }
-
-    private static function encoder(string $contenu): string
-    {
-        return quoted_printable_encode(preg_replace('/\r\n|\r|\n/', "\r\n", $contenu) ?? $contenu);
+            . quoted_printable_encode($contenu) . "\r\n";
     }
 
     /** Plie une ligne d'en-tête aux espaces (78 car. visés, RFC 5322 §2.2.3). Neutre pour DKIM relaxed. */

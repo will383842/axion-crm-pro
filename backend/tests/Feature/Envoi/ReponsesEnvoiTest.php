@@ -30,6 +30,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Passerelle\Injection\Validateur;
 use Tests\Support\AccordFeuVert;
 use Tests\Support\ContratOpenApiEnvoi;
 use Tests\Support\EspaceReponse as E;
@@ -102,7 +103,7 @@ test('de bout en bout : la réponse reçue, écrite, envoyée ; la personne rép
     $m = $this->recus[0];
     expect($m['a'])->toBe(E::PERSONNE)->and($m['to'])->toBe(E::PERSONNE)->and($m['from'])->toEndWith('<' . E::boite($this->ws) . '>')->and($m['reply-to'])->toBe(E::boite($this->ws))
         ->and($m['subject'])->toBe('Re: Objet ZZ')->and($m['in-reply-to'])->toBe($this->ecrit['message_id'])->and($m['references'])->toBe($this->ecrit['message_id'])
-        ->and($m['content-type'])->toBe('text/plain; charset=UTF-8')->and($m['corps'])->toStartWith(str_replace("\n", "\r\n", REN_TEXTE))->not->toContain('{')->not->toContain('<p>');
+        ->and($m['corps'])->toStartWith(str_replace("\n", "\r\n", REN_TEXTE))->not->toContain('{')->not->toContain('<p>')->and($m['html'])->not->toContain('{');
     // Une écriture humaine n'est pas une relance : rien n'a bougé dans la séquence.
     expect(renPhotoSequence($this))->toBe($avant);
 
@@ -130,6 +131,28 @@ test('de bout en bout : la réponse reçue, écrite, envoyée ; la personne rép
 test('le navigateur ne choisit rien : destinataire, boîte et objet qu’il envoie sont ignorés', function () {
     renEnvoyer($this, en_plus: ['a' => 'intrus@example.test', 'destinataire' => 'intrus@example.test', 'to' => 'intrus@example.test', 'boite_id' => 'x', 'de' => 'intrus@example.test', 'objet' => 'Autre'])->assertOk();
     expect(array_column($this->recus, 'a'))->toBe([E::PERSONNE])->and($this->recus[0]['subject'])->toBe('Re: Objet ZZ')->and($this->recus[0]['from'])->toContain(E::boite($this->ws));
+});
+
+test('le vrai contrôle d’entrée de la passerelle accepte ce message, dans la seule forme qu’elle admet ; le texte tapé reste du texte', function () {
+    spl_autoload_register($charger = static function (string $c): void {
+        if (str_starts_with($c, 'Passerelle\\')) {
+            require_once base_path('../infra/serveur-envoi/passerelle/src/' . str_replace('\\', '/', substr($c, 11)) . '.php');
+        }
+    });
+    $valides = [];
+    try {
+        EspaceTemoins::serveur(function ($r) use (&$valides): ?array {
+            $valides[] = Validateur::valider((string) $r->body())['message'];
+
+            return null;
+        });
+        renEnvoyer($this, corps: 'Si a < b & c, <b>lisez</b> ceci.')->assertOk();
+    } finally {
+        spl_autoload_unregister($charger);
+    }
+    $partie = 'charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n'; // forme exigée par `ControleAbus` (texte, puis HTML)
+    expect($valides)->toHaveCount(1)->and($valides[0])->toMatch("~\r\nContent-Type: multipart/alternative; boundary=\"([^\"]+)\"\r\n.*?\r\n\r\n--\\1\r\nContent-Type: text/plain; {$partie}.*\r\n--\\1\r\nContent-Type: text/html; {$partie}.*\r\n--\\1--\r\n$~sD")
+        ->and(E::lire($valides[0])['corps'])->toStartWith('Si a < b & c, <b>lisez</b> ceci.')->and(E::lire($valides[0])['html'])->toContain('Si a &lt; b &amp; c, &lt;b&gt;lisez&lt;/b&gt; ceci.');
 });
 
 test('objet : « Re: » une seule fois, ni retour à la ligne ni champ venus de l’objet reçu', function (string $recu, string $attendu) {
@@ -191,7 +214,7 @@ test('refus certain du serveur : dit, rien n’est parti, et le même texte repa
     $this->serveur = fn () => null;
     renEnvoyer($this, $cle)->assertOk();
     expect($this->recus)->toHaveCount(2)->and(DB::table('envoi_registre_envois')->count())->toBe(1);
-})->with(['garde-fou' => [[422, ['erreur' => 'lien_interdit']], 'serveur_attend'], 'espace en pause' => [[503, ['erreur' => 'espace_en_pause']], 'serveur_attend']]);
+})->with(['lien refusé par le serveur' => [[422, ['erreur' => 'lien_interdit']], 'contenu_refuse'], 'domaine refusé par le serveur' => [[422, ['erreur' => 'from_interdit']], 'serveur_attend'], 'espace en pause' => [[503, ['erreur' => 'espace_en_pause']], 'serveur_attend']]);
 
 test('sans clé de rejeu, texte vide ou champ à remplir : refusé avant tout effet', function (array $corps, string $code) {
     WorkspaceContext::clear();

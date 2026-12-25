@@ -40,7 +40,5 @@ final class DemandeMessage
         public readonly array $references = [],
         public readonly ?DateTimeImmutable $date = null,
         public readonly array $piecesJointes = [],
-        /** Message en texte brut, sans version HTML (réponse écrite par une personne). */
-        public readonly bool $texteSeul = false,
     ) {}
 }

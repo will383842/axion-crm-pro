@@ -188,6 +188,8 @@ final class EnvoiReponse
             return $this->abandonner($ws, $cle, match (true) {
                 $e instanceof EnvoiRefuse && $e->estOpposition() => 'personne_opposee',
                 $e instanceof RefusDefinitifServeur => 'refus_du_serveur',
+                $e instanceof EnvoiRefuse && $e->gardeFou === 'lien_interdit' => 'contenu_refuse',
+                $e instanceof EnvoiRefuse && $e->gardeFou === 'plafond' => 'plafond_atteint',
                 default => $this->portes->motif($ws, $r['boite'], $r['a']) ?? 'serveur_attend',
             });
         } catch (Throwable $e) {
@@ -231,7 +233,6 @@ final class EnvoiReponse
             $messageId,
             $fil[array_key_last($fil)] ?? throw new \RuntimeException('Fil introuvable.'),
             $fil,
-            texteSeul: true,
         ));
         // Le rang 2 dit seulement que ce n'est pas un premier message ; le type (relance, froid) reste déduit de la base.
         (new GardeLiens)->exiger($ws, (object) ['id' => $cle, 'empreinte_adresse' => ListeSuppression::empreinte($r['a']), 'entreprise_id' => $r['entreprise_id'], 'sequence_id' => '00000000-0000-0000-0000-000000000000'], 2, $brut, $domaine, []);

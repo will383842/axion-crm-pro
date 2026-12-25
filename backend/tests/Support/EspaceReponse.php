@@ -82,11 +82,13 @@ final class EspaceReponse
         return (int) WorkspaceContext::run($ws, fn () => DB::table('envoi_reponses')->where('workspace_id', $ws)->max('id'));
     }
 
-    /** @return array<string, string> en-têtes dépliés d'un message brut, noms en minuscules ; `corps` : le texte décodé */
+    /** @return array<string, string> en-têtes dépliés d'un message brut, noms en minuscules ; `corps` et `html` : les deux versions décodées */
     public static function lire(string $brut): array
     {
         [$tete, $corps] = explode("\r\n\r\n", $brut, 2);
-        $lus = ['corps' => quoted_printable_decode($corps)];
+        preg_match('/boundary="([^"]+)"/', $tete, $b);
+        $parties = array_map(static fn (string $p): string => quoted_printable_decode(explode("\r\n\r\n", $p, 2)[1] ?? ''), array_slice(explode('--' . $b[1], $corps), 1, 2));
+        $lus = ['corps' => $parties[0], 'html' => $parties[1]];
         foreach (explode("\r\n", (string) preg_replace('/\r\n[ \t]+/', ' ', $tete)) as $l) {
             [$nom, $valeur] = explode(': ', $l, 2);
             $lus[strtolower($nom)] = $valeur;

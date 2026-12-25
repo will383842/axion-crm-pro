@@ -50,7 +50,6 @@ final class ComposeurSequenceMessage implements ComposeurSequence, MentionAttend
             inReplyTo: $d->inReplyTo,
             variables: $d->variables,
             references: $d->references,
-            texteSeul: $d->texteSeul,
         ));
 
         $remplace = preg_replace('/^Message-ID: <[^>\r\n]*>/mi', 'Message-ID: ' . $d->messageId, $brut, 1, $n);

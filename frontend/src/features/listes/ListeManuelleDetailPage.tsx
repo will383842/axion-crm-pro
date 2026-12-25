@@ -106,11 +106,10 @@ export function ListeManuelleDetailPage() {
   const exportListe = useMutation({
     mutationFn: async () => {
       const tous = await chargerTousLesMembres(id);
-      exporterMembres(`liste-${id}.csv`, tous);
-      return tous.length;
+      return exporterMembres(`liste-${id}.csv`, tous);
     },
-    onSuccess: (n) => toast.success(`${n} fiche(s) exportée(s).`),
-    onError: (e) => toast.error(messageServeur(e) ?? 'Export impossible.'),
+    onSuccess: (bilan) => toast.success(bilan),
+    onError: (e) => toast.error(messageServeur(e) ?? (e instanceof Error && !('response' in e) ? e.message : 'Export impossible.')),
   });
 
   const corbeille = useMutation({
@@ -269,8 +268,11 @@ export function ListeManuelleDetailPage() {
                 size="sm"
                 variant="secondary"
                 onClick={() => {
-                  exporterMembres(`liste-${id}-selection.csv`, lignes.filter((m) => cochees.has(m.id)));
-                  toast.success(`${cochees.size} fiche(s) exportée(s).`);
+                  try {
+                    toast.success(exporterMembres(`liste-${id}-selection.csv`, lignes.filter((m) => cochees.has(m.id))));
+                  } catch (e) {
+                    toast.error(e instanceof Error ? e.message : 'Export impossible.');
+                  }
                 }}
               >
                 Exporter la sélection

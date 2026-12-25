@@ -3,7 +3,7 @@
 /**
  * MC-06 — l'API « À valider » : file, détail, valider, refuser, annuler un lot, journal. Données fictives.
  * Rôle owner sur CHAQUE route · fermé tant que la réception l'est · 409 situation_changee, opposee, doublon_certain · double clic ·
- * sélection multiple sous un même lot · « Transmis par » lu dans l'espace du réseau, sous RLS, jamais copié · autre espace = 404.
+ * sélection multiple sous un même lot · « Transmis par » sans référence technique, jamais copié · autre espace = 404.
  */
 
 use App\Crm\FichesProtegees;
@@ -52,17 +52,17 @@ function mc06Valider(TestCase $t, int $id, array $corps = []): TestResponse
     return $t->postJson(MC06 . "/{$id}/valider", $corps + ['action' => 'creer', 'empreinte' => $empreinte]);
 }
 
-/** @return list<array{0: string, 1: string, 2: array<string, mixed>}> les six routes */
+/** @return list<array{0: string, 1: string, 2: array<string, mixed>}> les sept routes */
 function mc06Routes(int $id, string $lot): array
 {
     return [
         ['GET', MC06, []], ['GET', MC06 . "/{$id}", []], ['GET', MC06 . '/journal', []],
         ['POST', MC06 . "/{$id}/valider", ['action' => 'creer', 'empreinte' => str_repeat('a', 64)]],
-        ['POST', MC06 . "/{$id}/refuser", []], ['POST', MC06 . "/lots/{$lot}/annuler", ['apercu' => false]],
+        ['POST', MC06 . "/{$id}/coordonnees", []], ['POST', MC06 . "/{$id}/refuser", []], ['POST', MC06 . "/lots/{$lot}/annuler", ['apercu' => false]],
     ];
 }
 
-it('les six routes existent, et aucune autre ne les complète sans être essayée ici', function (): void {
+it('les sept routes existent, et aucune autre ne les complète sans être essayée ici', function (): void {
     $reelles = collect(Route::getRoutes()->getRoutes())->filter(fn ($r) => str_contains($r->uri(), 'reseau/a-valider'));
     expect($reelles)->toHaveCount(count(mc06Routes(1, 'x')))
         ->and($reelles->every(fn ($r) => in_array('POST', $r->methods(), true) === in_array('permission:companies.update', $r->gatherMiddleware(), true)))->toBeTrue();
@@ -141,7 +141,7 @@ it('le détail : avant puis après, fiches candidates, « Transmis par » lu à 
     $enr = B::file($this->ws, ['candidats' => B::candidats($id, $contact), 'action_proposee' => 'mettre_a_jour']);
     $d = $this->getJson(MC06 . "/{$enr}")->assertOk()->json('data');
     $champs = fn (array $c): array => array_column(array_map(fn (array $l): array => ['champ' => $l['champ'], 'v' => [$l['avant'], $l['transmis'], $l['apres'], $l['effet']]], $c['champs']), 'v', 'champ');
-    expect($d['transmis_par'])->toBe('Apporteur ' . B::APPORTEUR)
+    expect($d['transmis_par'])->toBe('Apporteur inconnu')
         ->and($d['entreprises_candidates'][0]['id'])->toBe($id)->and($d['entreprises_candidates'][0]['motif'])->toBe('meme_siren')
         ->and($champs($d['entreprises_candidates'][0]))->toBe([
             'entreprise.siren' => [B::SIREN, B::SIREN, B::SIREN, 'identique'],
@@ -160,29 +160,29 @@ it('le détail : avant puis après, fiches candidates, « Transmis par » lu à 
         ->and([$c->phone, $c->email])->toBe(['0600000009', 'jeanne@exemple.test']);
 });
 
-it('« Transmis par » : introuvable = libellé neutre ; owner seulement ; jamais écrit nulle part', function (): void {
+it('« Transmis par » : aucun nom connu du CRM = libellé neutre, jamais la référence ; owner seulement ; jamais écrit nulle part', function (): void {
     $enr = B::file($this->ws);
-    $this->getJson(MC06 . "/{$enr}")->assertOk()->assertJsonPath('data.transmis_par', 'apporteur inconnu');
+    $this->getJson(MC06 . "/{$enr}")->assertOk()->assertJsonPath('data.transmis_par', 'Apporteur inconnu');
     B::apporteur();
-    $this->getJson(MC06 . "/{$enr}")->assertOk()->assertJsonPath('data.transmis_par', 'Apporteur ' . B::APPORTEUR);
+    expect($this->getJson(MC06 . "/{$enr}")->assertOk()->assertJsonPath('data.transmis_par', 'Apporteur inconnu')->getContent())->not->toContain(B::APPORTEUR);
     mc06Valider($this, $enr)->assertOk();
     $f = B::lire($this->ws, 'companies', ['siren' => B::SIREN]);
     $traces = json_encode([$f, B::lire($this->ws, 'contacts', ['company_id' => $f->id]), B::lire($this->ws, 'contacts_provenances_tiers', ['workspace_id' => $this->ws]),
         B::dans($this->ws, fn () => DB::table('reseau_enrichissements_journal')->get()), DB::table('audit_logs')->get(), DB::table('business_events')->get()], JSON_UNESCAPED_SLASHES);
     expect($traces)->not->toContain(B::APPORTEUR);
     foreach (['admin', 'viewer'] as $role) {
-        expect(fn () => app(NomApporteur::class)->pour(B::compte($this->ws, $role), B::APPORTEUR))->toThrow(AuthorizationException::class);
+        expect(fn () => app(NomApporteur::class)->pour(B::compte($this->ws, $role)))->toThrow(AuthorizationException::class);
     }
 });
 
-it('sous le rôle applicatif (RLS) : le nom se lit dans l\'espace du réseau, puis l\'espace de travail revient', function (): void {
+it('sous le rôle applicatif (RLS) : l\'espace de travail ne voit aucun apporteur, et « Transmis par » n\'en sort pas', function (): void {
     $reseau = B::apporteur();
     $this->owner->hasRole('owner');
     B::sousRls(function () use ($reseau): void {
         B::dans($this->ws, function () use ($reseau): void {
             // Témoin : depuis l'espace de travail, la RLS cache l'apporteur.
             expect(DB::table('reseau_apporteurs')->where('workspace_id', $reseau)->count())->toBe(0)
-                ->and(app(NomApporteur::class)->pour($this->owner, B::APPORTEUR))->toBe('Apporteur ' . B::APPORTEUR)
+                ->and(app(NomApporteur::class)->pour($this->owner))->toBe('Apporteur inconnu')
                 ->and(WorkspaceContext::current())->toBe($this->ws)
                 ->and(DB::table('reseau_apporteurs')->count())->toBe(0);
         });

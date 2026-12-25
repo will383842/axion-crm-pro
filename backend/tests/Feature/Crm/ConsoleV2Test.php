@@ -217,16 +217,16 @@ test('drapeau ouvert : /config/features annonce les univers accessibles', functi
 test('/config/features annonce les lectures fermées : l’écran ne les demande plus (R1, R2)', function () {
     $lectures = fn () => $this->getJson('/api/v1/config/features')->assertOk()->json('lectures');
     config(['prospection_linkedin.active' => false, 'origines.lecture_enabled' => false]);
-    expect($lectures())->toBe(['linkedin' => false, 'origines' => false]);
+    expect($lectures())->toBe(['linkedin' => false, 'origines' => false, 'a_valider' => false]);
 
     // Interrupteurs allumés : il faut encore le droit (LinkedIn) et la fonction de l'espace (origines).
     config(['prospection_linkedin.active' => true, 'origines.lecture_enabled' => true]);
     $this->user->syncRoles(['viewer']);
-    expect($lectures())->toBe(['linkedin' => false, 'origines' => false]);
+    expect($lectures())->toBe(['linkedin' => false, 'origines' => false, 'a_valider' => false]);
 
     $this->user->syncRoles(['owner']);
     OriginesJeu::ouvrir($this->workspace->id);
-    expect($lectures())->toBe(['linkedin' => true, 'origines' => true]);
+    expect($lectures())->toBe(['linkedin' => true, 'origines' => true, 'a_valider' => false]);
     // Ce qui est annoncé ouvert répond vraiment : l'annonce et les gardes ne se contredisent pas.
     $this->getJson('/api/v1/crm/origines/apercu')->assertOk();
     $this->getJson('/api/v1/prospection-linkedin/file')->assertOk();

@@ -36,6 +36,8 @@ const LABELS: Record<string, string> = {
   '/': 'Accueil',
   // À traiter (V1-30 : un écran à onglets ; les anciennes adresses redirigent mais gardent leur mot)
   '/a-traiter': 'À traiter',
+  '/contacts-a-valider': 'Contacts à valider',
+  '/contacts-a-valider/journal': 'Journal des contacts validés',
   '/doublons': 'Doublons à vérifier',
   '/console/arbitrage': 'Personnes à rattacher',
   '/console/propositions': 'Propositions à valider',

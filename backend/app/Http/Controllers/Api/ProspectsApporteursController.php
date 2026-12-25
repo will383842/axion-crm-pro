@@ -7,8 +7,10 @@ use App\Crm\Collecte\EcritureProspect;
 use App\Crm\Collecte\OppositionParCanal;
 use App\Crm\Collecte\OriginesCommerciaux;
 use App\Crm\Collecte\PropositionsCommerciaux;
+use App\Crm\Opposition\OppositionsExport;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Services\Audit\AuditHashChain;
+use App\Support\FichierCsv;
 use App\Support\MasquageCoordonnees;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
@@ -257,22 +259,22 @@ class ProspectsApporteursController extends ApiController
     {
         $espace = $this->espaceOu403();
 
-        return response()->streamDownload(function () use ($espace) {
-            $out = fopen('php://output', 'w');
-            if ($out === false) {
-                throw new \RuntimeException('Export CSV : impossible d\'ouvrir php://output.');
-            }
-            fwrite($out, "\xEF\xBB\xBF");
+        return FichierCsv::preparer($espace, 'prospects-apporteurs-' . now()->format('Y-m-d') . '.csv', function ($out, OppositionsExport $oppositionsExport) use ($espace): void {
             fputcsv($out, ['Nom', 'Téléphone', 'Code postal', 'Département', 'Région', 'Page', 'Première information', 'Oppositions']);
-            $this->actifs($espace)->orderBy('nom')->orderBy('id')->chunk(500, function ($lignes) use ($out, $espace) {
-                $oppositions = EcritureProspect::canauxFermesParFiche($espace, array_values($lignes->map(fn ($l): string => (string) $l->id)->all()));
+            $this->actifs($espace)->orderBy('nom')->orderBy('id')->chunk(500, function ($lignes) use ($out, $espace, $oppositionsExport) {
+                $oppositions = $oppositionsExport->lire(static fn (): array => EcritureProspect::canauxFermesParFiche($espace, array_values($lignes->map(fn ($l): string => (string) $l->id)->all())));
+                $portes = $oppositionsExport->numeros([], array_values($lignes->pluck('telephone')->all())); // porté ailleurs par qui a refusé
                 foreach ($lignes as $l) {
+                    // Un numéro fermé à l'appel ou au SMS ne sort plus ; la colonne « Oppositions » dit pourquoi.
+                    if ($l->telephone !== null && (isset($portes[$l->telephone]) || array_intersect(['appel', 'sms'], $oppositions[$l->id] ?? []) !== [])) {
+                        $l->telephone = null;
+                        $oppositionsExport->valeursFermees++;
+                    }
                     $l = $this->masque($l);
                     fputcsv($out, array_map(self::neutraliser(...), [$l->nom, $l->telephone, $l->code_postal, $l->departement, $l->region, $l->url, $l->first_info_at, implode(', ', $oppositions[$l->id] ?? [])]));
                 }
             });
-            fclose($out);
-        }, 'prospects-apporteurs-' . now()->format('Y-m-d') . '.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+        });
     }
 
     /** Téléphone masqué pour un compte sans `contacts.view_pii` (la porte du dépôt ne connaît que la clé `phone`). */

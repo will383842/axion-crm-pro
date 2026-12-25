@@ -15,7 +15,6 @@ use Closure;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 /**
  * MC-06 — « À valider » : les contacts transmis par les apporteurs, décidés par un humain. Rôle OWNER sur chaque route (403 sinon, avant toute
@@ -28,6 +27,9 @@ use Illuminate\Support\Facades\DB;
 class ReseauAValiderController extends ConsoleController
 {
     private const PAGE = ['page' => ['nullable', 'integer', 'min:1'], 'per_page' => ['nullable', 'integer', 'min:1', 'max:200']];
+
+    /** Une adresse ou un numéro corrigé : les mêmes règles pour demander s'il sera écrit et pour l'écrire. */
+    private const COORDONNEES = ['valeurs_modifiees.personne.email' => ['nullable', 'email', 'max:254'], 'valeurs_modifiees.personne.telephone' => ['nullable', 'string', 'max:30']];
 
     /** Motif interne => [code HTTP, erreur rendue]. Les autres : 422, sous leur propre nom. */
     private const REFUS = [
@@ -96,15 +98,12 @@ class ReseauAValiderController extends ConsoleController
     {
         $espace = $this->ouvrir($request);
         $this->fermer($request, []);
-        [$detail, $reference] = WorkspaceContext::run($espace, fn (): array => [
-            $this->situation->detail($espace, $id),
-            DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $id)->value('apporteur_ref'),
-        ]);
+        $detail = WorkspaceContext::run($espace, fn (): ?array => $this->situation->detail($espace, $id));
         if ($detail === null) {
             return $this->refus('introuvable', 404);
         }
 
-        return $this->ok(['data' => $detail + ['transmis_par' => $nom->pour($this->currentUser($request), (string) $reference)]]);
+        return $this->ok(['data' => $detail + ['transmis_par' => $nom->pour($this->currentUser($request))]]);
     }
 
     public function valider(Request $request, int $id, AppliquerEnrichissement $appliquer): JsonResponse
@@ -131,11 +130,9 @@ class ReseauAValiderController extends ConsoleController
             'valeurs_modifiees.personne.prenom' => ['nullable', 'string', 'max:100'],
             'valeurs_modifiees.personne.nom' => ['sometimes', 'required', 'string', 'max:100'],
             'valeurs_modifiees.personne.fonction' => ['nullable', 'string', 'max:100'],
-            'valeurs_modifiees.personne.email' => ['nullable', 'email', 'max:254'],
-            'valeurs_modifiees.personne.telephone' => ['nullable', 'string', 'max:30'],
             'confirme_autre_personne' => ['sometimes', 'boolean'],
             'lot_id' => ['nullable', 'uuid'],
-        ]);
+        ] + self::COORDONNEES);
 
         $choix = ['empreinte' => (string) $v['empreinte'], 'lot' => isset($v['lot_id']) ? strtolower((string) $v['lot_id']) : null, 'creer_nouvelle' => $creer || ($rattacher && ! isset($v['cible_contact_id'])),
             'confirme_autre_personne' => (bool) ($v['confirme_autre_personne'] ?? false), 'sans_completer' => $rattacher, 'mettre_a_jour' => ! $creer && ! $rattacher, 'valeurs' => $v['valeurs_modifiees'] ?? [], 'conflits_acceptes' => self::parColonne($v['champs_conflit_acceptes'] ?? [])];
@@ -146,6 +143,27 @@ class ReseauAValiderController extends ConsoleController
         }
 
         return $this->decider(fn (): array => ['id' => $id, 'statut' => 'validee', 'lot_id' => $appliquer->appliquer($espace, $id, (string) $this->currentUser($request)->id, $choix)], enMiseAJour: ! $creer && (! $rattacher || isset($v['cible_contact_id'])));
+    }
+
+    /**
+     * MC-07 — l'adresse ou le numéro, reçu ou corrigé, sera-t-il écrit ? À demander avant de créer. POST et non GET : une coordonnée ne passe jamais dans
+     * une adresse. N'écrit rien, et ne dit ni qui ni pourquoi.
+     */
+    public function coordonnees(Request $request, int $id): JsonResponse
+    {
+        $espace = $this->ouvrir($request);
+        $v = $this->fermer($request, [
+            'cible_entreprise_id' => ['nullable', 'integer', 'min:1'],
+            'valeurs_modifiees' => ['nullable', 'array:personne'],
+            'valeurs_modifiees.personne' => ['sometimes', 'array:email,telephone'],
+        ] + self::COORDONNEES);
+
+        return $this->decider(fn (): array => ['data' => ['fermees' => WorkspaceContext::run($espace, fn (): array => $this->situation->coordonneesFermees(
+            $espace,
+            $id,
+            $v['valeurs_modifiees']['personne'] ?? [],
+            isset($v['cible_entreprise_id']) ? (int) $v['cible_entreprise_id'] : null,
+        ))]]);
     }
 
     public function refuser(Request $request, int $id, RefuserEnrichissement $refuser): JsonResponse
@@ -172,6 +190,11 @@ class ReseauAValiderController extends ConsoleController
                 foreach (['valeur_actuelle', 'valeur_remise'] as $cle) {
                     $r['remises'][$i][$cle] = SituationEnrichissement::masquerColonne($x['champ'], $x[$cle]);
                 }
+            }
+            $par = static fn (string $entite): array => array_column(array_filter([...$r['remises'], ...$r['laissees'], ...$r['corbeille']], static fn (array $x): bool => $x['entite'] === $entite), 'entite_id');
+            $noms = WorkspaceContext::run($espace, fn (): array => SituationEnrichissement::noms($espace, $par('entreprise'), $par('personne')));
+            foreach (['remises', 'laissees', 'corbeille'] as $liste) {
+                $r[$liste] = array_map(static fn (array $x): array => $x + ['nom' => $noms[$x['entite']][$x['entite_id']] ?? null], $r[$liste]);
             }
 
             return $r;

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Crm;
 
 use App\Crm\Ingest\OrigineDictionnaire;
+use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Origines\GardeAuditExport;
 use App\Crm\Origines\RequetesOrigines;
 use App\Crm\Personnes\Abonnements;
@@ -13,6 +14,7 @@ use App\Http\Middleware\AuditHashChainLogger;
 use App\Services\Audit\AuditHashChain;
 use App\Support\CelluleCsv;
 use App\Support\EntreprisesFermees;
+use App\Support\FichierCsv;
 use App\Support\MasquageCoordonnees;
 use App\Support\PlafondExport;
 use App\Support\WorkspaceContext;
@@ -21,7 +23,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
-use RuntimeException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -216,74 +217,70 @@ class OriginesController extends ConsoleController
 
         $entete = ['Adresse', 'Prénom', 'Nom', 'Date', 'Réseau', 'Compte', 'Canal', 'Mot', 'Guide', 'Famille', 'Détail', 'Référence du post'];
 
-        return response()->streamDownload(function () use ($request, $demandes, $espace, $f, $entete, $personnes): void {
-            WorkspaceContext::run($espace, function () use ($request, $demandes, $espace, $f, $entete, $personnes): void {
-                // Un export de données personnelles ne part JAMAIS sans trace : l'audit est écrit dans `finally`
-                // (exception, délai SQL, coupure du client) avec le nombre de lignes déjà lues.
-                ignore_user_abort(true);
-                $plafond = PlafondExport::lignes();
-                $etat = new \stdClass;
-                $etat->lues = 0;
-                $etat->tronque = false;
-                // Filet : si le script meurt (erreur fatale, délai dépassé), le `finally` ne s'exécute pas ;
-                // l'arrêt écrit alors la ligne, marquée « interrompu », une seule fois, sans donnée de personne.
-                $garde = new GardeAuditExport(
-                    fn (int $lignes, bool $interrompu) => $this->auditer($request, $espace, $demandes, $lignes, $etat->tronque, $interrompu, $plafond),
-                    $etat,
-                    $plafond,
-                );
-                register_shutdown_function($garde);
-                $out = fopen('php://output', 'w');
-                if ($out === false) {
-                    throw new RuntimeException("Export CSV : impossible d'ouvrir php://output.");
-                }
-                fwrite($out, "\xEF\xBB\xBF");
+        return FichierCsv::preparer($espace, 'origines-' . now()->format('Y-m-d') . '.csv', function ($out, OppositionsExport $oppositions) use ($request, $demandes, $espace, $f, $entete, $personnes): void {
+            // Un export de données personnelles ne part JAMAIS sans trace : l'audit est écrit dans `finally`
+            // (exception, délai SQL, coupure du client) avec le nombre de lignes déjà lues.
+            ignore_user_abort(true);
+            $plafond = PlafondExport::lignes();
+            $etat = new \stdClass;
+            $etat->lues = 0;
+            $etat->tronque = false;
+            // Filet : si le script meurt (erreur fatale, délai dépassé), le `finally` ne s'exécute pas ;
+            // l'arrêt écrit alors la ligne, marquée « interrompu », une seule fois, sans donnée de personne.
+            $garde = new GardeAuditExport(
+                fn (int $lignes, bool $interrompu) => $this->auditer($request, $espace, $demandes, $lignes, $etat->tronque, $interrompu, $plafond),
+                $etat,
+                $plafond,
+            );
+            register_shutdown_function($garde);
 
-                try {
-                    fputcsv($out, $entete);
+            try {
+                fputcsv($out, $entete);
 
-                    $requete = $personnes->requete($espace, ['source' => null, 'statut_lettre' => null, 'nature' => null, 'rattachee' => null, 'q' => null, 'fermees' => EntreprisesFermees::mode(null)]);
-                    $requete = Abonnements::exclureOpposees($requete);
-                    $requete->whereNull('companies.insee_non_diffusible_le');
-                    $requete->whereRaw('NOT ' . QuarantaineSite::personneLettreSql('personnes', 'companies'));
-                    $requete->whereRaw('NOT ' . ProvenanceTiers::informationInsuffisanteSql('personnes', 'contact_id'));
-                    [$cond, $bindings] = RequetesOrigines::conditionPersonnes($espace, $f);
-                    $requete->whereRaw($cond, $bindings);
+                $requete = $personnes->requete($espace, ['source' => null, 'statut_lettre' => null, 'nature' => null, 'rattachee' => null, 'q' => null, 'fermees' => EntreprisesFermees::mode(null)]);
+                $requete = Abonnements::exclureOpposees($requete);
+                $requete->whereNull('companies.insee_non_diffusible_le');
+                $requete->whereRaw('NOT ' . QuarantaineSite::personneLettreSql('personnes', 'companies'));
+                $requete->whereRaw('NOT ' . ProvenanceTiers::informationInsuffisanteSql('personnes', 'contact_id'));
+                // Le profil LinkedIn du contact relié, et la fiche : opposé, ou à l'adresse d'un collègue opposé, elle ne sort pas (`fermerLignes`).
+                $requete->selectRaw('ct_relie.linkedin_url, personnes.company_id AS fiche_id, ct_relie.company_id AS fiche_liee')
+                    ->leftJoin('contacts as ct_relie', fn ($j) => $j->on('ct_relie.id', '=', 'personnes.contact_id')->on('ct_relie.workspace_id', '=', 'personnes.workspace_id'));
+                [$cond, $bindings] = RequetesOrigines::conditionPersonnes($espace, $f);
+                $requete->whereRaw($cond, $bindings);
 
-                    $masquer = MasquageCoordonnees::requis();
-                    $requete->chunkById(200, function ($lot) use ($espace, $f, $out, $etat, $plafond, $masquer): bool {
-                        $ids = [];
-                        foreach ($lot as $p) {
-                            $ids[] = (int) $p->id;
-                        }
-                        $entrees = RequetesOrigines::entreesDesPersonnes($espace, $ids, $f);
-                        foreach ($lot as $p) {
-                            foreach ($entrees[(int) $p->id] ?? [] as $o) {
-                                $etat->lues = $etat->lues + 1;
-                                if ($etat->lues > $plafond) {
-                                    $etat->tronque = true;
-
-                                    return false;
-                                }
-                                fputcsv($out, CelluleCsv::ligne([
-                                    $masquer ? MasquageCoordonnees::email($p->email) : $p->email,
-                                    $p->first_name, $p->last_name,
-                                    $o['date'], $o['reseau'], $o['compte'], $o['canal'], $o['mot'], $o['guide'], $o['famille'], $o['detail'], $o['post_ref'],
-                                ]));
-                            }
-                        }
-
-                        return true;
-                    }, 'personnes.id', 'id');
-                    if ($etat->tronque) {
-                        PlafondExport::ecrireAvertissement($out, count($entete));
+                $masquer = MasquageCoordonnees::requis();
+                $requete->chunkById(200, function ($lot) use ($espace, $f, $out, $etat, $plafond, $masquer, $oppositions): bool {
+                    $lot = $oppositions->fermerLignes($lot);
+                    $ids = [];
+                    foreach ($lot as $p) {
+                        $ids[] = (int) $p->id;
                     }
-                } finally {
-                    fclose($out);
-                    $garde->terminer();
+                    $entrees = RequetesOrigines::entreesDesPersonnes($espace, $ids, $f);
+                    foreach ($lot as $p) {
+                        foreach ($entrees[(int) $p->id] ?? [] as $o) {
+                            $etat->lues = $etat->lues + 1;
+                            if ($etat->lues > $plafond) {
+                                $etat->tronque = true;
+
+                                return false;
+                            }
+                            fputcsv($out, CelluleCsv::ligne([
+                                $masquer ? MasquageCoordonnees::email($p->email) : $p->email,
+                                $p->first_name, $p->last_name,
+                                $o['date'], $o['reseau'], $o['compte'], $o['canal'], $o['mot'], $o['guide'], $o['famille'], $o['detail'], $o['post_ref'],
+                            ]));
+                        }
+                    }
+
+                    return true;
+                }, 'personnes.id', 'id');
+                if ($etat->tronque) {
+                    PlafondExport::ecrireAvertissement($out, count($entete));
                 }
-            });
-        }, 'origines-' . now()->format('Y-m-d') . '.csv', array_merge(['Content-Type' => 'text/csv; charset=UTF-8'], PlafondExport::entetes()));
+            } finally {
+                $garde->terminer();
+            }
+        }, PlafondExport::entetes());
     }
 
     /**

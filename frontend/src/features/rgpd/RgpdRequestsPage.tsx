@@ -21,6 +21,7 @@ import { CREATION_PERDUE, api, messageApiLisible, qualifierErreur, reponsePerdue
 import { RESERVE_AU_PROPRIETAIRE } from '@/lib/permissions';
 import { useDroits } from '@/features/origines/droits';
 import { Pagination } from '@/features/companies/components/Pagination';
+import { LiensAVerifier, LignesAVerifier, lignesDuBilan } from '@/features/contacts-a-valider/LignesAVerifier';
 import { toast } from 'sonner';
 
 type RgpdType = 'access' | 'portability' | 'erasure' | 'rectification' | 'opposition';
@@ -61,7 +62,7 @@ interface RgpdRequest {
    * `en_attente` tant qu'elle n'a pas tourné, `incomplete` si des coordonnées
    * restent, `echec` si elle a échoué — la demande reste alors « En traitement », avec le motif.
    */
-  metadata?: { verification?: string; motif?: string } | null;
+  metadata?: { verification?: string; motif?: string; result?: unknown } | null;
 }
 
 /** Page de Laravel ; `degraded` : le serveur n'a pas pu lire la base (réponse 200, liste vide). */
@@ -119,6 +120,8 @@ export function RgpdRequestsPage() {
   const [newType, setNewType] = useState<RgpdType>('erasure');
   const [newEmail, setNewEmail] = useState('');
   const [processNote, setProcessNote] = useState('');
+  /** MC-07 — ce que le dernier effacement traité laisse à vérifier. */
+  const [aVerifier, setAVerifier] = useState({ total: 0, ids: [] as number[] });
 
   // Registre des oppositions : un fichier CSV (la liste de ceux à qui on n'écrit plus).
   const exportMut = useMutation({
@@ -206,7 +209,8 @@ export function RgpdRequestsPage() {
           { note: processNote },
         )
       ).data,
-    onSuccess: (_rendu, id) => {
+    onSuccess: (rendu, id) => {
+      setAVerifier(rendu.request.type === 'erasure' ? lignesDuBilan(rendu.result) : { total: 0, ids: [] });
       toast.success('Requête traitée');
       fermerTraitement(id);
       qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
@@ -265,6 +269,7 @@ export function RgpdRequestsPage() {
         />
       </div>
 
+      <div role="status" className={aVerifier.total > 0 ? 'mb-4' : undefined}><LignesAVerifier {...aVerifier} /></div>
       {list.isRefetchError ? (
         <div role="alert" className="mb-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
           La liste n’a pas pu être relue : ce qui est affiché peut dater d’avant. <Button size="sm" variant="secondary" onClick={() => void list.refetch()}>Relire les demandes</Button>
@@ -344,6 +349,7 @@ export function RgpdRequestsPage() {
                       {verificationEffacement(r)}
                     </p>
                   ) : null}
+                  {r.type === 'erasure' ? <LiensAVerifier {...lignesDuBilan(r.metadata?.result)} /> : null}
                 </div>
                 <div role="cell" className="text-xs text-slate-500">
                   {new Date(r.requested_at).toLocaleString('fr-FR')}

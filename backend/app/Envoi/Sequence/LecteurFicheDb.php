@@ -97,7 +97,7 @@ final class LecteurFicheDb implements LecteurFiche
             ->where('o.workspace_id', $workspaceId)
             ->whereNull('c.deleted_at')
             ->where('c.email', $adresse) // CITEXT : insensible à la casse, servi par idx_contacts_email
-            ->selectRaw('c.id, c.email, c.email_status, c.metadata, c.first_info_at, o.legal_form, o.insee_non_diffusible_le, o.insee_ferme_le')
+            ->selectRaw('c.id, c.email, c.email_status, c.linkedin_url, c.metadata, c.first_info_at, o.legal_form, o.insee_non_diffusible_le, o.insee_ferme_le')
             ->selectRaw("o.metadata->>'email_source' AS email_source")
             ->selectRaw(QuarantaineSite::personneSql('c', 'o') . ' AS site_non_verifie')
             ->selectRaw(ProvenanceTiers::informationInsuffisanteSql('c') . ' AS information_tiers_insuffisante')
@@ -126,6 +126,7 @@ final class LecteurFicheDb implements LecteurFiche
                 'site_non_verifie' => (bool) $l->site_non_verifie,
                 'information_tiers_insuffisante' => (bool) $l->information_tiers_insuffisante,
                 'email_source' => is_string($l->email_source ?? null) ? $l->email_source : null,
+                'linkedin_url' => $l->linkedin_url, // jugé par la porte : un profil opposé ferme l'envoi
             ];
         }
 

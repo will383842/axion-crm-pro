@@ -67,7 +67,7 @@ export const NIVEAU_1: RubriqueSource[] = [
   {
     id: 'a-faire',
     label: 'À faire',
-    entrees: [duRegistre('/taches'), duRegistre('/a-traiter', { compteur: 'a_traiter' })],
+    entrees: [duRegistre('/taches'), duRegistre('/a-traiter', { compteur: 'a_traiter' }), duRegistre('/contacts-a-valider')],
   },
   {
     id: 'ma-base',

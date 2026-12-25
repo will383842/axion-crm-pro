@@ -19,6 +19,7 @@ import { estRefuse, lire } from '@/features/origines/api';
 import { useDroits } from '@/features/origines/droits';
 import { AccesRefuse, Chargement, Erreur, Vide } from '@/features/origines/Etats';
 import { COMPTEURS_A_TRAITER_KEY } from '@/features/a-traiter/compteurs';
+import { LignesAVerifier, lignesDuBilan } from '@/features/contacts-a-valider/LignesAVerifier';
 
 type Groupe = 'ouverte' | 'traitee' | 'toutes';
 type Statut = 'pending' | 'processing' | 'done' | 'rejected' | 'expired';
@@ -76,6 +77,8 @@ export function EffacementsDemandesPage() {
   const [page, setPage] = useState(1);
   /** Demande dont la réponse s'est perdue : traitée ou non, on ne l'affirme pas. */
   const [aVerifier, setAVerifier] = useState<number | null>(null);
+  /** MC-07 — ce que le dernier effacement traité laisse à vérifier. */
+  const [transmis, setTransmis] = useState({ total: 0, ids: [] as number[] });
   const choisirGroupe = (g: Groupe) => { setGroupe(g); setPage(1); };
 
   const q = useQuery({
@@ -92,7 +95,8 @@ export function EffacementsDemandesPage() {
   const fermerSi = (id: number) => setATraiter((ouverte) => (ouverte?.id === id ? null : ouverte));
   const traiter = useMutation({
     mutationFn: async (id: number) => (await api.post<{ request: Demande; result: unknown }>(`/rgpd/requests/${id}/process`)).data,
-    onSuccess: (_rendu, id) => {
+    onSuccess: (rendu, id) => {
+      setTransmis(lignesDuBilan(rendu.result));
       toast.success('Demande marquée comme traitée : la personne reste à l’écart, rien n’est supprimé.');
       fermerSi(id);
       relireEtat();
@@ -198,6 +202,7 @@ export function EffacementsDemandesPage() {
         />
         <p className="mt-1 text-xs text-slate-500">« Ouverte » = à traiter + en cours. « Traitée » = traitée + rejetée + expirée.</p>
       </div>
+      <div role="status" className={transmis.total > 0 ? 'mb-4' : undefined}><LignesAVerifier {...transmis} /></div>
       {aVerifier !== null && (
         <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
           <span>La réponse du serveur s’est perdue : nous ne savons pas si la demande {reference(aVerifier)} a été traitée. Vérifiez son statut dans « Toutes » avant de recommencer.{q.isRefetchError ? ' La liste n’a pas pu être relue.' : ''}</span>

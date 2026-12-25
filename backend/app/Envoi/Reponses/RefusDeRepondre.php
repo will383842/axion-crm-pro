@@ -82,9 +82,11 @@ final class RefusDeRepondre
         foreach (array_filter([$l->emp_dest, ...$inscriptions->pluck('empreinte_adresse')->all()]) as $empreinte) {
             $empreinte = trim((string) $empreinte);
             if (! isset($adresses[$empreinte])) {
-                $clair = AdresseParEmpreinteCrm::trouver($ws, $empreinte) ?? AdresseParEmpreinteCrm::trouverEnCorbeille($ws, $empreinte);
+                $vivante = AdresseParEmpreinteCrm::trouver($ws, $empreinte);
+                // La corbeille sert à refuser, jamais à lever le doute : l'entreprise et les autres réponses de cette fiche ne sont pas lues ici.
+                $clair = $vivante ?? AdresseParEmpreinteCrm::trouverEnCorbeille($ws, $empreinte);
                 $adresses[$empreinte] = ['email' => $clair, 'siren' => null] + ($clair === null ? ['empreinte' => $empreinte] : []);
-                $doute = $doute || $clair === null;
+                $doute = $doute || $vivante === null;
             }
         }
 

@@ -146,7 +146,7 @@ class CoverageController extends ApiController
             });
         } catch (\Throwable $e) {
             // Sprint 18.9 — log + fallback empty plutôt que 500 (RLS denied, PostGIS missing, etc.)
-            PanneSansCoordonnee::journaliser('coverage.index failed', $e, ['workspace_id' => $workspaceId, 'level' => $level]);
+            PanneSansCoordonnee::journaliser('coverage.index failed', $e, ['workspace_id' => $workspaceId, 'level' => in_array($level, ['region', 'department', 'city'], true) ? $level : 'autre']); // paramètre libre : jamais recopié
 
             return $this->ok(['level' => $level, 'cells' => [], 'degraded' => true]);
         }

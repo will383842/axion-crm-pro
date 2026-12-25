@@ -415,6 +415,16 @@ test('après la réponse, le signalement garde le délai SQL des écrans, puis l
     expect($delais)->toBe([12000])->and(DelaiRequeteSql::courantMs())->toBe(0);
 });
 
+test('délai SQL des écrans : il ne rallonge jamais un délai plus court, et rend toujours celui d’avant', function (int $avant, int $pendant) {
+    config(['database.statement_timeout_web_ms' => 12000]);
+    DelaiRequeteSql::poser($avant);
+    $lu = null;
+    DelaiRequeteSql::borner(function () use (&$lu): void {
+        $lu = DelaiRequeteSql::courantMs();
+    });
+    expect([$lu, DelaiRequeteSql::courantMs()])->toBe([$pendant, $avant]);
+})->with(['plus court' => [300, 300], 'plus long' => [60000, 12000], 'aucun' => [0, 12000]]);
+
 test('route de la console : la réponse n’attend pas l’alerte', function () {
     $ws = serEspace();
     serAlertesAllumees();

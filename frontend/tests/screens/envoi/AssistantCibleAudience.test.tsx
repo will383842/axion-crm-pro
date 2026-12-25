@@ -18,6 +18,7 @@ interface CibleServeur {
   libelle: string;
   total: number;
   joignables: number | null;
+  provisoire?: boolean;
 }
 
 const AUDIENCE_12: CibleServeur = { type: 'audience', reference: '12', libelle: 'Audience test douze', total: 90, joignables: 80 };
@@ -85,6 +86,16 @@ describe('B8-E — assistant : audience dans l’adresse et joignables vrais', (
     await screen.findByRole('radio', { name: /Autre audience/ });
     expect(trace.audiences).toEqual([null]);
   });
+
+  it('segment incomplet : le nombre est dit provisoire, et le refus du serveur s’affiche tel quel', async () => {
+    const { surcharges } = serveur([{ ...AUDIENCE_12, provisoire: true }, AUTRE]);
+    const message = 'Le segment choisi est en cours de calcul : son nombre de membres est provisoire.';
+    const refus = http.post('*/envoi/brouillons/*/cible/estimation', () => HttpResponse.json({ error: 'segment_incomplet', message }, { status: 409 }));
+    await ouvrir(`${CHEMIN}?audience=12`, [refus, ...surcharges]);
+    expect(await screen.findAllByText(/^Nombre provisoire/)).toHaveLength(1);
+    fireEvent.change(screen.getByLabelText('Nom de la campagne'), { target: { value: 'Campagne renommée' } });
+    expect(await screen.findByText(message, {}, { timeout: 5000 })).toBeVisible();
+  }, 10_000);
 
   it('joignables: null : la liste n’affiche jamais « 0 » ni le total comme joignable', async () => {
     const { surcharges } = serveur([{ ...AUDIENCE_12, total: 57, joignables: null }]);

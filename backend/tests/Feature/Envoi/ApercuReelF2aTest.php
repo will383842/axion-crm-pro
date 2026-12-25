@@ -7,6 +7,7 @@ use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Campagnes\SelectionRefusee;
 use App\Envoi\Creation\ApercuReel;
 use App\Envoi\Creation\ServiceMessagesTypes;
+use App\Services\Audiences\SuiviCalcul;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
@@ -148,4 +149,15 @@ test('route champs : vrais comptes avec brouillon_id (prenom 2 sur 4), manquants
     $inconnu = collect($this->actingAs($this->owner)->postJson(AP . '/creation/champs', $corps + ['brouillon_id' => $this->brouillon])->assertOk()->json('champs'))->firstWhere('nom', 'societe');
     expect($inconnu['bloquant'])->toBeTrue();
     $this->actingAs($this->compte($this->ws, 'viewer'))->postJson(AP . '/creation/champs', $corps)->assertForbidden();
+});
+
+test('cible = segment incomplet : exemples et champs répondent 409 avec la phrase à montrer', function () {
+    $segment = (int) DB::table('email_audiences')->insertGetId(['workspace_id' => $this->ws->id, 'name' => 'ZZ incomplet', 'refreshed_at' => null]);
+    $cible = ['type' => 'audience', 'reference' => (string) $segment, 'libelle' => 'ZZ incomplet'];
+    DB::table('envoi_campagnes')->where('id', $this->brouillon)->update(['cible' => json_encode($cible), 'version' => DB::raw('version + 1')]);
+    $attendu = ['error' => 'segment_incomplet', 'message' => SuiviCalcul::COUPE];
+
+    $this->actingAs($this->owner)->getJson(AP . "/creation/destinataires-exemples?brouillon_id={$this->brouillon}")->assertStatus(409)->assertJson($attendu);
+    $this->actingAs($this->owner)->postJson(AP . '/creation/champs', ['cible' => $cible, 'sequence' => [['etape' => 1, 'message_id' => $this->messageId]], 'brouillon_id' => $this->brouillon])
+        ->assertStatus(409)->assertJson($attendu);
 });

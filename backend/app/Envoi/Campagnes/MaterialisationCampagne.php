@@ -127,6 +127,9 @@ final class MaterialisationCampagne
                 if ($e->motif === 'cible_introuvable') {
                     return $this->bloquer($ws, $id, $sequenceId, 'cible_introuvable');
                 }
+                if ($e->motif === 'segment_incomplet') { // le curseur reste : un segment recalculé a de nouveaux identifiants, tous après lui
+                    throw new MaterialisationRefusee($e->motif, true, $e->getMessage(), $e);
+                }
                 throw in_array($e->motif, ['cible_non_supportee', 'population_non_ouverte', 'filtre_origine_inactif', 'exclusions_illisibles'], true)
                     ? new MaterialisationRefusee($e->motif, false, $e->getMessage(), $e)
                     : new MaterialisationRefusee('lecture_impossible', true, $e->getMessage(), $e);

@@ -120,7 +120,7 @@ test('estimation : comptage libellé « estimation », borné à la cible demand
     [$id] = creBrouillon($this, null, 'x', false);
     $ws = $this->ws->id;
     DB::statement('SET session_replication_role = replica');
-    $audience = DB::table('email_audiences')->insertGetId(['workspace_id' => $ws, 'name' => 'Audience R11', 'member_count' => 0]);
+    $audience = DB::table('email_audiences')->insertGetId(['workspace_id' => $ws, 'name' => 'Audience R11', 'member_count' => 0, 'refreshed_at' => now()]);
     DB::statement('INSERT INTO audience_members (audience_id, company_id, workspace_id) SELECT ?, g, ? FROM generate_series(1, 100000) g', [$audience, $ws]);
     DB::statement('SET session_replication_role = origin');
     $debut = microtime(true);

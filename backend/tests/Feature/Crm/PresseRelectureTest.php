@@ -443,7 +443,7 @@ test('garde par contact — RefreshAudienceChunkJob (audiences > 5 000 fiches) n
     $audience = EmailAudience::create(['workspace_id' => $this->espace, 'name' => 'ZZ chunk',
         'criteria' => ['all' => [['field' => 'size_category', 'op' => 'in', 'value' => ['PME']]]], 'is_active' => true, 'auto_refresh' => false]);
 
-    (new RefreshAudienceChunkJob(audienceId: (int) $audience->id, offset: 0, limit: 100))
+    (new RefreshAudienceChunkJob(audienceId: (int) $audience->id))
         ->pourEspace($this->espace)
         ->handle(app(AudienceBuilderService::class));
 

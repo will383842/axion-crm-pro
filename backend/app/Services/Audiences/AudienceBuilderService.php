@@ -414,22 +414,42 @@ class AudienceBuilderService
 
         $query = $this->buildQuery($audience->workspace_id, $audience->criteria ?? []);
         $total = (clone $query)->count();
+        // Avant le verrou et le vidage : un délai SQL dépassé ici laisse l'ancienne composition intacte.
+        $bornes = $total > self::seuilLot() ? $this->bornes($query, self::tailleLot()) : null;
 
         // Un seul calcul à la fois entre le vidage et la création du lot : un second clic attend, puis voit ce lot et l'annule. Verrou de
         // SESSION : il doit couvrir l'envoi en file, fait hors transaction ; il se rend seul si le processus meurt.
         $cle = "audience-refresh-{$audience->id}";
         DB::select('SELECT pg_advisory_lock(hashtext(?))', [$cle]);
         try {
-            $total > self::seuilLot() ? $this->refreshViaBatch($audience, $total) : $this->refreshDirect($audience, $query, $commenceLe);
+            $bornes !== null ? $this->refreshViaBatch($audience, $total, $bornes) : $this->refreshDirect($audience, $commenceLe);
         } finally {
             DB::select('SELECT pg_advisory_unlock(hashtext(?))', [$cle]);
         }
     }
 
     /**
+     * Le premier identifiant de chaque morceau, sauf le premier : une seule lecture du segment. Les morceaux vont de l'un à l'autre, le premier
+     * depuis le début, le dernier sans fin. Ensemble ils couvrent TOUS les identifiants : une fiche qui sort ou entre ne déplace pas les autres.
+     *
      * @param  Builder<Company>  $query
+     * @return list<int>
      */
-    private function refreshDirect(EmailAudience $audience, Builder $query, int $commenceLe): void
+    private function bornes(Builder $query, int $taille): array
+    {
+        $rangs = (clone $query)->select('companies.id')->selectRaw('row_number() OVER (ORDER BY companies.id) AS rang');
+
+        return array_values(DB::query()->fromSub($rangs, 'r')->where('rang', '>', 1)->whereRaw('(rang - 1) % ? = 0', [$taille])
+            ->orderBy('id')->pluck('id')->map(static fn ($id): int => (int) $id)->all());
+    }
+
+    /** Les critères d'un calcul, pour reconnaître qu'ils ont changé depuis. */
+    public static function empreinte(EmailAudience $audience): string
+    {
+        return md5((string) json_encode($audience->getAttribute('criteria')));
+    }
+
+    private function refreshDirect(EmailAudience $audience, int $commenceLe): void
     {
         // ── ATOMIQUE (relecture A09 de #282, 2026-10-02) ───────────────────
         //
@@ -443,10 +463,11 @@ class AudienceBuilderService
         //
         // La route porte `delai-sql:300` ; un dépassement annule tout et
         // remonte en 503 (cf. `AudiencesController::refresh`).
-        DB::transaction(function () use ($audience, $query): void {
+        DB::transaction(function () use ($audience): void {
             $this->vider($audience);
 
-            $query->chunkById(self::REFRESH_CHUNK_SIZE, function ($companies) use ($audience) {
+            // Critères relus sous le verrou de la ligne : ils ont pu changer depuis le chargement du segment.
+            $this->buildQuery($audience->workspace_id, $audience->criteria ?? [])->chunkById(self::REFRESH_CHUNK_SIZE, function ($companies) use ($audience) {
                 $companyIds = array_map(static fn ($id): int => (int) $id, $companies->pluck('id')->all());
                 // Une seule définition des membres (`lignesMembres`), partagée
                 // avec `RefreshAudienceChunkJob`.
@@ -480,8 +501,7 @@ class AudienceBuilderService
     private function vider(EmailAudience $audience): void
     {
         EmailAudience::whereKey($audience->id)->lockForUpdate()->first(['id']);
-        DB::table('job_batches')->where('name', "audience-refresh-{$audience->id}")->whereNull('cancelled_at')
-            ->update(['cancelled_at' => time(), 'finished_at' => DB::raw('COALESCE(finished_at, ' . time() . ')')]);
+        $this->annuler('name', "audience-refresh-{$audience->id}");
         AudienceMember::where('audience_id', $audience->id)->delete();
         $audience->refresh();   // Eloquent n'écrit que ce qui diffère du modèle : chargé pendant un calcul, il laisserait la date en base
     }
@@ -489,8 +509,10 @@ class AudienceBuilderService
     /**
      * Sprint H5 — Path Bus::batch pour audiences > 5K companies.
      * Dispatch N jobs en parallèle, finalize callback update member_count.
+     *
+     * @param  list<int>  $bornes
      */
-    private function refreshViaBatch(EmailAudience $audience, int $total): void
+    private function refreshViaBatch(EmailAudience $audience, int $total, array $bornes): void
     {
         Log::info('Audience refresh via Bus::batch', [
             'audience_id' => $audience->id,
@@ -502,17 +524,13 @@ class AudienceBuilderService
             $audience->update(['refreshed_at' => null, 'member_count' => 0]);
         });
 
-        $taille = self::tailleLot();
-        $chunks = (int) ceil($total / $taille);
+        $empreinte = self::empreinte($audience);   // relu par `vider`
         $jobs = [];
-        for ($i = 0; $i < $chunks; $i++) {
+        foreach ([0, ...$bornes] as $i => $debut) {
             // B11-002 : `Bus::batch` ne passe pas par `dispatch()`, on pose
             // donc l'espace sur l'instance avant de l'empiler.
-            $jobs[] = (new RefreshAudienceChunkJob(
-                audienceId: $audience->id,
-                offset: $i * $taille,
-                limit: $taille,
-            ))->pourEspace((string) $audience->workspace_id);
+            $jobs[] = (new RefreshAudienceChunkJob($audience->id, $debut, $bornes[$i] ?? null, $empreinte))
+                ->pourEspace((string) $audience->workspace_id);
         }
 
         // ⚠️ Le rappel `finally` ne capture QUE des scalaires (2026-10-02).
@@ -532,55 +550,102 @@ class AudienceBuilderService
         $audienceId = (int) $audience->id;
         $espace = (string) $audience->workspace_id;
 
-        Bus::batch($jobs)
+        $lot = Bus::batch($jobs)
             ->name("audience-refresh-{$audience->id}")
             ->onQueue('audiences-refresh')
             ->allowFailures()
-            ->finally(static function (Batch $batch) use ($audienceId, $espace): void {
-                // Lot 3 (2026-10-02) : ce rappel tourne dans un worker, APRÈS le
-                // dernier lot, sans contexte d'espace. Sous la RLS forcée de
-                // `email_audiences`, la mise à jour ci-dessous touchait ZÉRO
-                // ligne : `refreshed_at` restait NULL (« jamais ») alors que les
-                // membres étaient bien recalculés. On pose le contexte.
-                WorkspaceContext::run($espace, static function () use ($batch, $audienceId): void {
-                    $audience = EmailAudience::find($audienceId);
-                    if ($audience === null) {
-                        Log::warning('Audience refresh via Bus::batch : audience disparue avant la fin du lot', [
-                            'audience_id' => $audienceId,
-                            'batch_id' => $batch->id,
-                        ]);
+            ->finally(static fn (Batch $batch) => app(self::class)->cloturer($batch, $audienceId, $espace, $empreinte));
+        try {
+            $lot->dispatch();
+        } catch (\Throwable $e) {
+            throw new CalculNonLance($e);   // Laravel a déjà retiré le lot
+        }
+    }
 
-                        return;
-                    }
-                    // Un morceau en échec : la date reste vide, le segment n'est pas complet. Un lot annulé : un autre calcul l'a remplacé.
-                    $annule = DB::transaction(static function () use ($audience, $batch): bool {
-                        EmailAudience::whereKey($audience->id)->lockForUpdate()->first(['id']);
-                        if (DB::table('job_batches')->where('id', $batch->id)->whereNotNull('cancelled_at')->exists()) {
-                            return true;
-                        }
-                        $audience->update(($batch->hasFailures() ? [] : ['refreshed_at' => now()])
-                            + ['member_count' => AudienceMember::where('audience_id', $audience->id)->count()]);
+    /**
+     * La fin du lot. Lot 3 (2026-10-02) : elle tourne dans un worker, APRÈS le dernier morceau, sans contexte d'espace ; sous la RLS forcée
+     * de `email_audiences`, la mise à jour toucherait ZÉRO ligne. On pose le contexte.
+     */
+    public function cloturer(Batch $batch, int $audienceId, string $espace, string $empreinte): void
+    {
+        WorkspaceContext::run($espace, function () use ($batch, $audienceId, $empreinte): void {
+            $perime = false;
+            $audience = DB::transaction(function () use ($batch, $audienceId, $empreinte, &$perime): ?EmailAudience {
+                $audience = EmailAudience::whereKey($audienceId)->lockForUpdate()->first();
+                // Un lot annulé : un autre calcul l'a remplacé.
+                if ($audience === null || DB::table('job_batches')->where('id', $batch->id)->whereNotNull('cancelled_at')->exists()) {
+                    return null;
+                }
+                if ($perime = self::empreinte($audience) !== $empreinte) {
+                    return $audience;
+                }
+                // Un morceau en échec : la date reste vide, le segment n'est pas complet.
+                if (! $batch->hasFailures()) {
+                    $this->completer($audience);
+                }
+                $audience->update(($batch->hasFailures() ? [] : ['refreshed_at' => now()])
+                    + ['member_count' => AudienceMember::where('audience_id', $audience->id)->count()]);
 
-                        return false;
-                    });
-                    if ($annule) {
-                        return;
-                    }
-                    AuditLogger::log(
-                        $batch->hasFailures() ? 'audience.refresh.failed' : 'audience.refreshed',
-                        [
-                            'workspace_id' => $audience->workspace_id,
-                            'resource_type' => 'audience',
-                            'resource_id' => (string) $audience->id,
-                            'member_count' => $audience->member_count,
-                            'name' => $audience->name,
-                            'batch_id' => $batch->id,
-                            'failed_jobs' => $batch->failedJobs,
-                        ],
-                    );
-                });
-            })
-            ->dispatch();
+                return $audience;
+            });
+            if ($audience === null) {
+                Log::info('Audience refresh via Bus::batch : lot remplacé, ou audience disparue', ['audience_id' => $audienceId, 'batch_id' => $batch->id]);
+
+                return;
+            }
+            if ($perime) {
+                $this->refaire($audience, $batch->id);
+
+                return;
+            }
+            AuditLogger::log(
+                $batch->hasFailures() ? 'audience.refresh.failed' : 'audience.refreshed',
+                [
+                    'workspace_id' => $audience->workspace_id,
+                    'resource_type' => 'audience',
+                    'resource_id' => (string) $audience->id,
+                    'member_count' => $audience->member_count,
+                    'name' => $audience->name,
+                    'batch_id' => $batch->id,
+                    'failed_jobs' => $batch->failedJobs,
+                ],
+            );
+        });
+    }
+
+    /**
+     * Juste avant de dater, sous le verrou de la ligne : ajoute les fiches du segment qui n'y sont pas (entrées dans une plage déjà lue, ou
+     * morceau pas encore joué que Laravel croit fini : un worker tué après l'enregistrement fait compter le sien deux fois), puis retire
+     * les doubles « fiche sans contact », que l'unicité laisse passer (`contact_id` NULL) quand un morceau est rejoué.
+     */
+    private function completer(EmailAudience $audience): void
+    {
+        $manquantes = $this->buildQuery($audience->workspace_id, $audience->criteria ?? [])
+            ->whereNotExists(static fn ($q) => $q->selectRaw('1')->from('audience_members as am')
+                ->where('am.audience_id', $audience->id)->whereColumn('am.company_id', 'companies.id'))
+            ->pluck('companies.id')->map(static fn ($id): int => (int) $id)->all();
+        foreach (array_chunk($manquantes, self::REFRESH_CHUNK_SIZE) as $ids) {
+            $this->insererMembres($this->lignesMembres($audience, $ids));
+        }
+        DB::delete('DELETE FROM audience_members a USING audience_members b
+            WHERE a.audience_id = ? AND b.audience_id = a.audience_id AND b.company_id = a.company_id
+              AND a.contact_id IS NULL AND (b.contact_id IS NOT NULL OR b.id < a.id)', [$audience->id]);
+    }
+
+    /** Les critères ont changé pendant ce calcul, ou un code plus ancien l'a lancé : il est annulé et refait, une seule fois même si plusieurs morceaux le voient ensemble. */
+    public function refaire(EmailAudience $audience, string $lot): void
+    {
+        if ($this->annuler('id', $lot) === 1) {
+            $this->refresh($audience);
+        }
+    }
+
+    /** Annule ces lots et retire leur fin : lancée par un code plus ancien, elle daterait sans vérifier l'annulation. */
+    private function annuler(string $colonne, string $valeur): int
+    {
+        return DB::table('job_batches')->where($colonne, $valeur)->whereNull('cancelled_at')
+            ->update(['cancelled_at' => time(), 'finished_at' => DB::raw('COALESCE(finished_at, ' . time() . ')'),
+                'options' => base64_encode(serialize(['allowFailures' => true]))]);   // le format de `DatabaseBatchRepository` sous Postgres
     }
 
     /**

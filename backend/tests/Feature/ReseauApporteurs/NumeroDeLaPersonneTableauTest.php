@@ -537,6 +537,26 @@ test('demande déposée après la disparition de Marie, puis Paul arrive ou sa l
     expect($comptes)->toBe([1])->and(DB::table('opt_out')->where('phone', NPT_PAUL)->exists())->toBeFalse();
 })->with(['adresse liée', 'demande dans un autre espace', '`personnes` sans nom, mise à l’écart'])->with([['arrivée', false], ['arrivée', true], ['vidée', false]])->with(['propriétaire', 'applicatif']);
 
+test('adresse déjà fermée pour une autre raison : Marie y disparaît, une demande est déposée, puis Paul arrive ; son numéro reste ouvert et compte au journal', function (string $cas, bool $traitee, string $role) {
+    $empreinte = ListeSuppression::empreinte(NPT_ADRESSE);
+    $fermer = fn (string $source, string $raison, array $portees) => array_map(fn (string $portee) => DB::table('opt_out')->insert(['scope' => $portee, 'email_hash' => $empreinte, 'source' => $source, 'reason' => $raison, 'created_at' => now()->subDay()]), $portees);
+    match ($cas) {
+        'désinscription' => $fermer('desinscription_lien', 'unsubscribe', ['business']),
+        'STOP dans cet espace' => DB::table('envoi_oppositions')->insert(['workspace_id' => $this->espaces['courant'], 'canal' => 'page', 'empreinte_adresse' => $empreinte,
+            'lien_id' => DB::table('envoi_liens_desinscription')->insertGetId(['workspace_id' => $this->espaces['courant'], 'empreinte_adresse' => $empreinte])]),
+        'plainte' => DB::table('email_suppressions')->insert(['email_hash' => $empreinte, 'reason' => 'complaint', 'source' => 'test']),
+        'deux portées, demande traitée dans un autre espace' => $fermer('desinscription_lien', 'unsubscribe', ['business', 'vivier']),
+        'effacement' => $fermer('gdpr_erasure', 'gdpr_art17', ['business', 'vivier']), // seule la date de l'inscription le dit : {@see StatutOpposition} l'écarte ici
+    };
+    str_contains($cas, 'autre espace') && nptOpposerSansDemande('demande dans un autre espace', $role);
+    nptEffacerSaTrace('refusée à l’arrivée', NPT_MARIE, $role);
+    $demande = nptPoser('demande seule', 'courant', false, false, '')['demande'];
+    $this->travel(1)->minutes(); // traitée dans la seconde de son dépôt, la demande passerait pour postérieure à sa propre inscription au registre
+    $traitee && nptTraiter($demande, $role);
+    expect(nptComptes(fn () => nptEffacerSaTrace('refusée à l’arrivée', NPT_PAUL, $role, 'Paul Voisin')))->toBe([1])
+        ->and(DB::table('opt_out')->whereNotNull('phone')->exists())->toBeFalse();
+})->with(['désinscription', 'STOP dans cet espace', 'plainte', 'deux portées, demande traitée dans un autre espace', 'effacement'])->with(['traitée' => true, 'en attente' => false])->with(['propriétaire', 'applicatif']);
+
 test('Marie disparue dans un AUTRE espace, demande traitée ici : la fiche de Paul est un doute, compté, sous les deux rôles', function (string $cas, string $lieu, bool $apres, string $role) {
     $this->travelTo(now()->subHour());
     $apres || nptFicheDe('Paul Voisin', $lieu, NPT_PAUL);

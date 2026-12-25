@@ -573,7 +573,8 @@ final class TransmissionsDuDemandeur
 
                 return [self::avecArrivee($releve, $adresse, $arrivee), $autreNom, $aUnAutre];
             });
-            $doute = self::noterVidage($espace, $adresse, $autreNom) || $aUnAutre; // noter d'abord : toujours
+            // Noter d'abord : toujours. Une désinscription ou une plainte ferme aussi l'adresse : d'autres ont pu y être refusés avant, sans trace.
+            $doute = self::noterVidage($espace, $adresse, $autreNom) || $aUnAutre || array_diff($statuts[$i]['motifs'], ['art21']) !== [];
             $laisses = $t->opposer($espace, $adresse, $releve, OppositionSortante::SOURCE_ADRESSE_LIEE, 'gdpr_art21', avantDeVider: true, doute: $doute);
             $ouverts = array_diff(array_unique([...$laisses, ...array_merge([], ...array_map(PersonneDuRefus::numerosDe(...), $releve['partages']))]), $comptes);
             $comptes = [...$comptes, ...$ouverts];
@@ -596,13 +597,13 @@ final class TransmissionsDuDemandeur
         $marques = [self::TRANSMISSION_VIDEE => true] + ($autreNom ? [self::AUTRE_NOM => true] : []);
         // Une demande sans détail peut porter « [] », qui ne garderait pas la clé.
         $notees = DB::select(
-            "WITH d AS (SELECT id, metadata @> ?::jsonb OR EXISTS (SELECT 1 FROM opt_out o WHERE o.email_hash = ? AND o.reason = 'gdpr_art21' AND o.created_at <= rgpd_requests.created_at)
+            "WITH d AS (SELECT id, metadata @> ?::jsonb OR EXISTS (SELECT 1 FROM opt_out o WHERE o.email_hash = ? AND o.created_at <= rgpd_requests.created_at)
                 OR EXISTS (SELECT 1 FROM personnes p WHERE p.workspace_id = rgpd_requests.workspace_id AND p.email_hash = ? AND p.opposition_at <= rgpd_requests.created_at) AS deja FROM rgpd_requests WHERE workspace_id = ? AND type = 'opposition' AND subject_email = ?::citext AND status NOT IN ('rejected', 'expired') ORDER BY id FOR UPDATE)
             UPDATE rgpd_requests r SET metadata = CASE WHEN jsonb_typeof(r.metadata) = 'object' THEN r.metadata ELSE '{}'::jsonb END || ?::jsonb FROM d WHERE r.id = d.id RETURNING d.deja",
             [self::marque(self::TRANSMISSION_VIDEE), ListeSuppression::empreinte($adresse), ListeSuppression::empreinte($adresse), $espace, $adresse, json_encode($marques, JSON_THROW_ON_ERROR)],
         );
 
-        // Ou l'adresse était déjà opposée avant la demande : elle ne dit rien de ce qui y a disparu plus tôt.
+        // Ou l'adresse était déjà fermée avant la demande, quelle qu'en soit la raison : elle ne dit rien de ce qui y a disparu plus tôt.
         // Sans demande où le noter (adresse liée, demande d'un autre espace, personne mise à l'écart), rien ne dit si une autre a déjà disparu : un doute.
         return $notees === [] || in_array(true, array_column($notees, 'deja'), true);
     }

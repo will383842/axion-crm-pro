@@ -222,7 +222,8 @@ cherche aussi dans les contacts transmis, corrigés ou non, appliqués ou non, e
 - **Une demande d'opposition compte dès son dépôt** : la réception, la validation ou l'annulation qui la voit vide les transmissions de la personne. Juste
   avant, dans la même transaction, elle ferme ce que ces lignes seules reliaient à elle (fiches, autres adresses, numéros) : le traitement, plus tard, ne le
   pourrait plus. Aucune coordonnée n'est gardée pour cela. Au doute, rien n'est marqué ; le nombre va au journal technique. Un numéro que
-  porte quelqu'un d'autre, ou un standard, n'est pas refusé : il est compté aussi.
+  porte quelqu'un d'autre (candidat ou média compris), ou un standard, n'est pas refusé : il est compté aussi. Un candidat ou un média n'empêche
+  jamais de refuser un numéro lu sur une fiche de la personne, dans n'importe quel espace.
   Si cette fermeture échoue, tout est annulé (`panne_interne`) : la ligne n'est pas vidée, le même envoi refait le geste. Limite : un carnet déjà fermé ne
   dit plus qui s'est opposé ; une transmission qui y arrive ensuite sous une autre adresse est refusée, mais elle ne ferme rien de plus.
 - **Rebond ou syntaxe invalide** : l'adresse est fermée, pas la personne. La transmission est mise en file entière ; à la validation, l'adresse n'est

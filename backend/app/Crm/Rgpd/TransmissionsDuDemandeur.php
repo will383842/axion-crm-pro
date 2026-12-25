@@ -273,8 +273,9 @@ final class TransmissionsDuDemandeur
     {
         $laisses = [];
         if ($releve['telephones'] !== [] && $releve['noms'] !== []) {
-            $horsFiches = EcartTelephone::marquerPorteurs($releve['telephones'], null, PersonneDuRefus::parNoms($releve['noms'], [$email])->sansSuivre($releve['douteuses']), aInscrire: $videe !== null, videe: $videe);
-            $aDAutres = self::auxCandidatsOuMedias($email, $releve['noms'], array_map('strval', array_keys(array_filter($horsFiches))));
+            $elle = PersonneDuRefus::parNoms($releve['noms'], [$email])->sansSuivre($releve['douteuses']);
+            $horsFiches = EcartTelephone::marquerPorteurs($releve['telephones'], null, $elle, aInscrire: $videe !== null, videe: $videe);
+            $aDAutres = self::auxCandidatsOuMedias($email, $releve['noms'], array_values(array_diff(array_map('strval', array_keys(array_filter($horsFiches))), $elle->numeros()))); // ceux qu'une fiche à elle porte ailleurs sont à elle
             foreach ($horsFiches as $numero => $seul) { // la ligne vidée, plus rien ne le garderait : opposé partout, comme quand la demande est traitée avant
                 if ($seul && ! in_array((string) $numero, $aDAutres, true)
                     && array_filter(EffacementCoordonneesFiches::espaces(), static fn (string $ws): bool => self::donneAUnAutre($ws, (string) $numero, $releve['noms'])) === []) {
@@ -290,6 +291,7 @@ final class TransmissionsDuDemandeur
 
     /**
      * Ceux de ces numéros que porte un candidat d'un autre nom, ou un média, dans n'importe quel espace, vivier compris. Refusés, ils le seraient pour eux aussi.
+     * Sauf un numéro lu sur une fiche à elle, où qu'elle soit : il est à elle, donc toujours refusé.
      *
      * @param  list<string>  $noms  les siens
      * @param  list<string>  $numeros
@@ -307,11 +309,29 @@ final class TransmissionsDuDemandeur
             $portes = $reste === [] ? $portes : [...$portes, ...WorkspaceContext::run($ws, static fn (): array => $elle->autresCandidatsOuMedias($ws, $reste))];
         }
 
-        return $portes;
+        if ($portes === []) {
+            return []; // le cas ordinaire : pas une lecture de plus
+        }
+        $siens = self::numerosDeSesFiches($email);
+
+        return array_values(array_filter($portes, static fn (string $n): bool => array_intersect(PersonneDuRefus::numerosDe($n), $siens) === []));
+    }
+
+    /**
+     * Les numéros de ses fiches à cette adresse (contacts, corbeille comprise, et `personnes`), lus DANS chaque espace, vivier compris : sous le rôle de
+     * l'application, une lecture faite hors d'un espace ne le voit pas.
+     *
+     * @return list<string> sous une seule écriture
+     */
+    private static function numerosDeSesFiches(string $email): array
+    {
+        $lus = array_map(static fn (string $ws): array => WorkspaceContext::run($ws, static fn (): array => EffacementCoordonneesFiches::telephonesDesContacts($email, $ws)), [...EffacementCoordonneesFiches::espaces(), ...self::vivier()]);
+
+        return array_values(array_unique(array_merge([], ...array_map(PersonneDuRefus::numerosDe(...), array_merge([], ...$lus)))));
     }
 
     /** @return list<string> l'espace du vivier, que `espaces()` ne rend pas ; corbeille comprise */
-    private static function vivier(): array
+    public static function vivier(): array
     {
         return array_values(array_map('strval', DB::table('workspaces')->where('slug', Taxonomy::VIVIER_WORKSPACE_SLUG)
             ->whereRaw('(deleted_at IS NULL OR deleted_at IS NOT NULL)')->pluck('id')->all()));

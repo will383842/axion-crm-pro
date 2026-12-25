@@ -281,14 +281,16 @@ class GdprErasureService
         $email = strtolower(trim($email));
         $parties = self::verrouillerFiches($email, $vues, $transmissions);
         $releves = $transmissions->releves();
-        $telephones = array_values(array_unique(array_merge($vues->telephones, ...array_column($releves, 'telephones'))));
+        // Le vivier aussi : `releverPartout()` ne le lit pas, et sous le rôle de l'application rien d'autre ne l'a lu.
+        $auVivier = array_merge([], ...array_map(static fn (string $ws): array => WorkspaceContext::run($ws, static fn (): array => EffacementCoordonneesFiches::telephonesDesContacts($email, $ws)), TransmissionsDuDemandeur::vivier()));
+        $telephones = array_values(array_unique(array_merge($vues->telephones, $auVivier, ...array_column($releves, 'telephones'))));
         $clesNom = array_values(array_unique(array_merge($vues->clesNom, ...array_column($releves, 'cles_nom'))));
         $opposables = EffacementCoordonneesFiches::releverPartout($email, $telephones, $clesNom)['opposables'];
         $douteuses = array_values(array_unique(array_merge([], ...array_column($releves, 'douteuses'))));
         // Connu des seules transmissions, un numéro qu'un candidat ou un média porte aussi reste ouvert : même règle que si la ligne avait été vidée avant.
         $noms = array_values(array_unique(array_merge([], ...array_column($releves, 'noms'))));
         // Lu sur l'une de ses fiches, trouvée par son adresse ou reliée par une transmission, corbeille comprise, il est à elle : toujours opposé.
-        $surSesFiches = $vues->telephones;
+        $surSesFiches = [...$vues->telephones, ...$auVivier];
         foreach ($releves as $espace => $releve) {
             $reliees = $releve['fiches'] === [] ? [] : WorkspaceContext::run((string) $espace, static fn (): array => PersonneDuRefus::lire((string) $espace, 'id = ANY(?::bigint[])', ['{' . implode(',', $releve['fiches']) . '}']));
             array_push($surSesFiches, ...array_map(static fn (stdClass $f): string => (string) $f->phone, $reliees));

@@ -7,8 +7,11 @@ use App\Envoi\Exceptions\ModeleRefuse;
 use App\Envoi\Message\ComposeurMessage;
 use App\Envoi\Message\ControleurContenu;
 use App\Envoi\Message\HtmlListeBlanche;
+use App\Envoi\Message\LecteurVariables;
+use App\Envoi\Message\LecteurVariablesDb;
 use App\Envoi\Message\MessageRefuse;
 use App\Envoi\Message\SignatureDkim;
+use App\Envoi\Message\ValeursVariables;
 use App\Envoi\Message\VariablesMessage;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
@@ -22,7 +25,7 @@ use Illuminate\Support\Str;
  * pixels et liens traqueurs sont refusés par ControleurContenu / HtmlListeBlanche.
  *
  * @phpstan-type Version array{numero: int, objet: string, corps: string, objet_b: null, modifie_le: string}
- * @phpstan-type Message array{id: string, nom: string, statut: string, version_validee: ?int, version_courante: int, versions: list<Version>, utilise_par: int, bloc_information: bool}
+ * @phpstan-type Message array{id: string, nom: string, statut: string, version_validee: ?int, version_courante: int, versions: list<Version>, utilise_par: int, bloc_information: bool, a_corriger: list<string>}
  */
 final class ServiceMessagesTypes
 {
@@ -31,19 +34,18 @@ final class ServiceMessagesTypes
         'liens' => 'Liens directs, sans traqueur',
         'bloc_information' => 'Bloc d’information (art. 14) et désinscription',
         'texte_simple' => 'Texte simple, HTML limité à la liste blanche',
-        'valeurs_repli' => 'Valeur de repli pour chaque champ',
+        'valeurs_repli' => 'Champs bien écrits, avec leur valeur de repli',
     ];
 
-    public function __construct(private readonly DepotModeles $depot, private readonly ControleurContenu $controleur = new ControleurContenu) {}
+    public function __construct(private readonly DepotModeles $depot, private readonly ControleurContenu $controleur = new ControleurContenu, private readonly LecteurVariables $lecteur = new LecteurVariablesDb) {}
 
     /** @return list<string> motifs de refus du contenu (vide = accepté) */
     public function motifs(string ...$textes): array
     {
         $html = array_values(array_filter($textes, static fn (string $t): bool => str_contains($t, '<')));
 
-        // F2a : liste fermée des champs, exigée à l'écriture et à la validation (pas dans ControleurContenu : une version
-        // déjà figée avec un nom inconnu ne doit pas faire échouer une séquence en cours).
-        return array_values(array_unique([...VariablesMessage::inconnues(...$textes), ...$this->controleur->analyser(array_values($textes), [], $html)]));
+        // Liste fermée des champs et syntaxe unique, exigées à l'écriture et à la validation ; `ComposeurMessage` les exige encore au départ.
+        return array_values(array_unique([...VariablesMessage::refus(...$textes), ...$this->controleur->analyser(array_values($textes), [], $html)]));
     }
 
     /** @return array{controles: list<array<string,mixed>>, bloquants: int} */
@@ -68,7 +70,7 @@ final class ServiceMessagesTypes
     private static function codeDuMotif(string $m): string
     {
         return match (true) {
-            str_contains($m, 'Variable') => 'valeurs_repli',
+            str_starts_with($m, VariablesMessage::MOTIF), str_contains($m, 'Variable') => 'valeurs_repli',
             str_contains($m, 'traqueur'), str_contains($m, 'Lien ou adresse') => 'liens',
             self::estMotifHtml($m) => 'texte_simple',
             default => 'mots_interdits',
@@ -80,16 +82,24 @@ final class ServiceMessagesTypes
         return preg_match('/balise|attribut|html|image|script|href|ressource|style|iframe|commentaire|entité/iu', $m) === 1;
     }
 
-    /** @return array{objet: string, corps: string, de: string} */
-    public function apercu(string $objet, string $corps): array
+    /**
+     * Même rendu que le départ, pour ce contact de l'espace (valeurs lues, nettoyées et retenues comme au départ) ; sans contact, chaque
+     * champ prend son repli.
+     *
+     * @return array{objet: string, corps: string, de: string}
+     */
+    public function apercu(string $ws, string $objet, string $corps, ?int $contactId = null): array
     {
         if (($motifs = $this->motifs($objet, $corps)) !== []) {
             throw new MessageRefuse($motifs);
         }
         $c = new ComposeurMessage('exemple.test', null, SignatureDkim::Serveur);
 
-        // Destinataire exemple sans donnée : chaque champ prend sa valeur de repli.
-        return ['objet' => $c->rendre($objet, []), 'corps' => $c->rendre($corps, []), 'de' => 'Expéditeur exemple <contact@exemple.test>'];
+        $noms = VariablesMessage::utilisees($objet, $corps);
+        $brutes = $contactId === null || $noms === [] ? [] : $this->lecteur->pourContacts($ws, [$contactId], $noms)[$contactId] ?? [];
+        $v = $c->valeursSures([$objet, $corps], ValeursVariables::nettoyer($brutes)['valeurs']);
+
+        return ['objet' => $c->rendre($objet, $v), 'corps' => $c->rendre($corps, $v), 'de' => 'Expéditeur exemple <contact@exemple.test>'];
     }
 
     /** @return list<string> noms des champs de fusion, triés, sans doublon */
@@ -140,6 +150,8 @@ final class ServiceMessagesTypes
                 'modifie_le' => CarbonImmutable::parse($v->cree_le)->utc()->toIso8601String()], $versions),
             'utilise_par' => 0,
             'bloc_information' => true,
+            // Texte enregistré avant la règle des champs : signalé, jamais réécrit ; il ne se valide pas et ne part pas.
+            'a_corriger' => VariablesMessage::refus((string) $derniere->objet, (string) $derniere->corps),
         ];
     }
 

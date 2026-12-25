@@ -218,12 +218,12 @@ test('6b. le lecteur ne lit QUE les colonnes des noms demandés', function () {
 });
 
 test('6c. liste fermée : utilisees et inconnues', function () {
-    expect(VariablesMessage::NOMS)->toBe(['prenom', 'nom', 'organisation', 'ville', 'fonction'])
+    expect(VariablesMessage::noms())->toBe(['prenom', 'nom', 'organisation', 'ville', 'fonction', 'signature'])
         ->and(VariablesMessage::utilisees('A {{ville|x}} {{prenom|y}}', 'B {{ville|z}} {{societe|q}}'))->toBe(['prenom', 'societe', 'ville'])
-        ->and(VariablesMessage::inconnues('A {{societe|x}} {{prenom|y}}', '{{societe|z}}'))->toBe(['Variable {{societe}} inconnue : champs permis : prenom, nom, organisation, ville, fonction.']);
+        ->and(VariablesMessage::refus('A {{societe|x}} {{prenom|y}}', '{{societe|z}}'))->toBe(['Champ à corriger : “{{societe}}”. Écrivez {{organisation|votre entreprise}} à la place.']);
 });
 
-test('7. message type avec {{societe|x}} : refusé à l\'écriture et à la validation ; version figée ancienne : envoyée avec « x »', function () {
+test('7. message type avec {{societe|x}} : refusé à l\'écriture, à la validation ET au départ (recette U1)', function () {
     $svc = app(ServiceMessagesTypes::class);
     expect(fn () => $svc->creer($this->ws, 'Message inconnu', 'Objet {{societe|x}}', 'Corps', 'test'))->toThrow(MessageRefuse::class);
 
@@ -235,10 +235,9 @@ test('7. message type avec {{societe|x}} : refusé à l\'écriture et à la vali
     $v = $svc->lire($this->ws, $m['id']);
     expect(fn () => $svc->valider($this->ws, $m['id'], $v['version_courante']))->toThrow(MessageRefuse::class);
 
-    // À l'envoi, la version figée avec un nom inconnu n'échoue pas : le repli part.
+    // Au départ, la version figée avec un nom inconnu ne part pas non plus : refus noté, personne n'est écarté.
     ($this->gabarit)('Offre {{societe|x}}');
-    expect(($this->cycle)())->toHaveKey('envoye', 1);
-    expect(($this->parti)()['sujet'])->toBe('Offre x');
+    expect(($this->cycle)())->toBe([Sequenceur::REPORTE => 1])->and($this->espion->recus)->toBe([]);
 });
 
 test('8. cloisonnement : pourContacts(B, [contact de A]) ne rend rien (propriétaire)', function () {
@@ -263,3 +262,36 @@ test('8c. un contact supprimé (deleted_at) n\'est pas lu', function () {
     DB::table('contacts')->where('id', $this->contact)->update(['deleted_at' => now()]);
     expect((new LecteurVariablesDb)->pourContacts($this->ws, [$this->contact], ['prenom']))->toBe([]);
 });
+
+test('U1 départ : un texte figé avec un champ mal écrit ne part JAMAIS ; refus noté, inscription gardée, texte intact', function (string $sujet, string $corps) {
+    ($this->gabarit)($sujet, $corps);
+
+    expect(($this->cycle)())->toBe([Sequenceur::REPORTE => 1])->and($this->espion->recus)->toBe([]);
+    $i = DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->first();
+    expect($i->statut)->toBe('active')->and($i->derniere_erreur)->toStartWith('Contenu refusé : Champ à corriger : ')
+        ->and(DB::table('envoi_messages')->where('workspace_id', $this->ws)->where('statut', 'envoye')->count())->toBe(0)
+        ->and(DB::table('envoi_registre_envois')->where('workspace_id', $this->ws)->count())->toBe(0)
+        ->and((array) DB::table('envoi_sequence_etapes')->where('sequence_id', $this->sid)->first(['sujet', 'corps']))->toBe(['sujet' => $sujet, 'corps' => $corps]);
+})->with([
+    'corps, bouton d’avant' => ['Sujet', "Bonjour {prénom},\n\n{signature}"],
+    'objet' => ['Pour {entreprise | votre entreprise}', 'Corps'],
+    'accolade perdue' => ['Sujet', 'Bonjour {{prenom|vous}, bonne journée'],
+    'champ inconnu' => ['Sujet', 'Bonjour {{prénom|vous}}'],
+    'lien de rendez-vous' => ['Sujet', 'Un créneau : {lien_rdv}'],
+]);
+
+test('U1 départ : une accolade dans les mentions de l’expéditeur retient aussi le message', function () {
+    app(DepotReglages::class)->enregistrerIdentite($this->ws, ['raison_sociale' => 'ZZ Expediteur', 'forme' => 'SAS', 'adresse_postale' => '1 rue de l\'Exemple',
+        'signature' => 'Equipe ZZ', 'lien_rendez_vous' => null, 'bloc_information' => 'Bonjour {{prenom|vous}}, article 14.'], 'test');
+    ($this->gabarit)('Sujet');
+    expect(($this->cycle)())->toBe([Sequenceur::REPORTE => 1])->and($this->espion->recus)->toBe([])
+        ->and(DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->value('derniere_erreur'))->toContain('Identité de l’expéditeur');
+});
+
+test('U1 signature : celle de l’espace, sinon le repli ; une valeur à accolade laisse sa place au repli', function (string $signature, string $attendu) {
+    app(DepotReglages::class)->enregistrerIdentite($this->ws, ['raison_sociale' => 'ZZ Expediteur', 'forme' => 'SAS', 'adresse_postale' => '1 rue de l\'Exemple',
+        'signature' => $signature, 'lien_rendez_vous' => null, 'bloc_information' => 'Article 14.'], 'test');
+    ($this->roleApp)();
+    ($this->gabarit)('Sujet', 'Bonjour, {{signature|L’équipe}}.');
+    expect(($this->cycle)())->toHaveKey('envoye', 1)->and(($this->parti)()['corps'])->toContain("Bonjour, {$attendu}.");
+})->with([['Claire Exemple', 'Claire Exemple'], ['', 'L’équipe'], ['{prénom}', 'L’équipe']]);

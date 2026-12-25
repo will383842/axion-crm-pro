@@ -36,6 +36,7 @@ const PHRASE_MOTIF: Record<Motif['code'], (hote: string | null) => string> = {
   hote_suspendu: (h) => `${h ?? 'Un site'} est sur une liste noire.`,
   lien_injoignable: (h) => `${h ?? 'Un site'} ne répond pas.`,
   controle_en_attente: (h) => `${h ?? 'Un site'} n’a pas de contrôle récent.`,
+  champ_a_corriger: () => 'Un champ du message est mal écrit (par exemple une accolade seule) : il n’est pas parti pour ne pas arriver tel quel.',
   autre: () => 'Le message a aussi un défaut qui ne vient pas de ses liens.',
 };
 
@@ -64,6 +65,7 @@ function phraseRefus(g: Groupe, liens: LiensCampagne): string {
       return `Les messages ne repartiront pas seuls. Attendez ${attente} : une fois cela fait, il faudra encore autoriser ces liens.`;
     }
   }
+  if (a('champ_a_corriger')) return 'Ces messages ne partiront pas. Corrigez le message type, puis créez une nouvelle campagne.';
   return PHRASE_REFUS[g.raison_refus ?? 'motif_interdit'](liens.site_principal);
 }
 

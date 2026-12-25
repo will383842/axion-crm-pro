@@ -23,6 +23,7 @@ export type MessageTypeEtat = S['MessageTypeEtat'];
 export type BlocReutilisable = S['BlocReutilisable'];
 export type DestinataireExemple = S['DestinataireExemple'];
 export type SaisieMessage = S['SaisieMessage'];
+export type ChampFusion = S['ChampFusion'];
 
 export interface Estimation {
   total: number;
@@ -74,7 +75,7 @@ export function useBoites() {
 export function useContexte() {
   return useQuery({
     queryKey: CLES.contexte,
-    queryFn: async () => (await api.get<{ maintenant: string; fuseau: string }>('/envoi/creation/contexte')).data,
+    queryFn: async () => (await api.get<{ maintenant: string; fuseau: string; champs?: ChampFusion[]; corps_propose?: string }>('/envoi/creation/contexte')).data,
     staleTime: 60_000,
   });
 }
@@ -206,7 +207,7 @@ export function useChamps(cible: Cible | null, sequence: readonly EtapeSequence[
     enabled: cible !== null && sequence.length > 0,
     placeholderData: (precedent) => precedent,
     queryFn: async () =>
-      (await api.post<{ champs: ChampUtilise[]; bloquants: number }>('/envoi/creation/champs', { cible, sequence, repli, ...(brouillonId === null ? {} : { brouillon_id: brouillonId }) })).data,
+      (await api.post<{ champs: ChampUtilise[]; bloquants: number; a_corriger?: string[] }>('/envoi/creation/champs', { cible, sequence, repli, ...(brouillonId === null ? {} : { brouillon_id: brouillonId }) })).data,
   });
 }
 
@@ -234,6 +235,9 @@ export function useMessageType(id: string | null) {
     queryFn: async () => (await api.get<MessageTypeEtat>(`/envoi/messages/${id ?? ''}`)).data,
   });
 }
+
+/** Message enregistré avec un champ mal écrit : il ne se valide pas et ne part pas. */
+export const aCorriger = (m: { a_corriger?: readonly string[] }): boolean => (m.a_corriger?.length ?? 0) > 0;
 
 // ── Gestes ────────────────────────────────────────────────────────────────
 

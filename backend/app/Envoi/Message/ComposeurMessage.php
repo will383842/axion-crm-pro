@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Message;
 
+use App\Envoi\Liens\RefusContenu;
 use DateTimeImmutable;
 use DateTimeInterface;
 use InvalidArgumentException;
@@ -91,10 +92,19 @@ final class ComposeurMessage
             . nl2br($this->e($d->texteArt14)) . '</p><p><a href="' . $this->e($d->urlDesinscription)
             . '">Se désinscrire</a></p>';
 
+        // Champ inconnu ou mal écrit : rien ne part, le séquenceur note le refus. Le pied et le nom affiché ne sont pas fusionnés : aucune accolade.
+        $refus = VariablesMessage::refus($d->sujet, $d->texte, $d->html);
+        if (VariablesMessage::aUneAccolade($d->nomAffiche . $piedTexte)) {
+            $refus[] = VariablesMessage::MOTIF . 'les mentions de l’expéditeur portent une accolade. Retirez-la dans Réglages, Identité de l’expéditeur.';
+        }
+
         // Contrôle des gabarits AVANT rendu (variables sans repli), puis du résultat.
         $gabarits = [$d->sujet, $d->texte, $piedTexte, $adresseFrom, $d->replyTo,
             $d->destinataire, $d->nomAffiche, $d->urlDesinscription, $d->mailtoDesinscription];
-        $this->controleur->exiger($gabarits, $d->piecesJointes, [$d->html, $piedHtml]);
+        $refus = [...$refus, ...$this->controleur->analyser($gabarits, $d->piecesJointes, [$d->html, $piedHtml])];
+        if ($refus !== []) {
+            throw new RefusContenu($refus);
+        }
 
         $variables = $this->valeursSures([$d->sujet, $d->texte], $d->variables);
         $sujet = $this->rendre($d->sujet, $variables);
@@ -102,6 +112,9 @@ final class ComposeurMessage
         $fragmentHtml = $this->rendre($d->html, $variables, true) . $piedHtml;
         $html = '<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body>' . $fragmentHtml . '</body></html>';
         $this->controleur->exiger([$sujet, $texte, $adresseFrom], [], [$fragmentHtml]);
+        if (VariablesMessage::aUneAccolade($sujet . $texte . $fragmentHtml)) {   // dernier rempart, quelle que soit la valeur fusionnée
+            throw new RefusContenu([VariablesMessage::MOTIF . 'il reste une accolade dans le message prêt à partir.']);
+        }
 
         $date = ($d->date ?? new DateTimeImmutable)->format(DateTimeInterface::RFC2822);
         $boundary = '=_' . bin2hex(random_bytes(12));
@@ -143,12 +156,18 @@ final class ComposeurMessage
     }
 
     /**
-     * `{{nom|repli}}` : la valeur fournie si non vide, sinon le repli.
+     * `{{nom|repli}}` : la valeur fournie si non vide, sinon le repli. Même refus qu'au départ : un aperçu ne montre jamais un texte qui ne partirait pas.
      *
      * @param  array<string,string>  $variables
+     *
+     * @throws MessageRefuse
      */
     public function rendre(string $gabarit, array $variables, bool $html = false): string
     {
+        if (($refus = VariablesMessage::refus($gabarit)) !== []) {
+            throw new MessageRefuse($refus);
+        }
+
         return (string) preg_replace_callback('/\{\{(.*?)\}\}/s', function (array $m) use ($variables, $html): string {
             [$nom, $repli] = array_pad(explode('|', $m[1], 2), 2, '');
             $nom = trim($nom);

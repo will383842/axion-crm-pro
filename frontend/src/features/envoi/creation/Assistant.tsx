@@ -367,6 +367,12 @@ export function Assistant({
               </div>
             </div>
           ) : null}
+          {etape <= 2 && messages.isError && messages.data === undefined ? (
+            <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-800 ring-1 ring-rose-200">
+              <p className="min-w-0 flex-1">Vos messages types n’ont pas pu être lus : vous en aurez besoin à l’étape 2. Votre saisie est gardée.</p>
+              <Button variant="secondary" loading={messages.isFetching} onClick={() => { void messages.refetch(); }}>Réessayer</Button>
+            </div>
+          ) : null}
           <fieldset disabled={modifieAilleurs} className="min-w-0">
             {etape === 1 ? (
               <EtapeCible saisie={saisie} modifier={modifier} cibles={cibles} brouillonId={brouillonEstimable} rechoisir={rechoisirCible && saisie.cible === null} suite={() => { changerEtape(2, true); }} />

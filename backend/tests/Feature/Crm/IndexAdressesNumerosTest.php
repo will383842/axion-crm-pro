@@ -138,11 +138,16 @@ test('l’expression du code est bien celle des index : si `sansAliasSql` change
 
 test('la fonction ne rend rien d’un autre espace, même demandé, ni sans contexte, et n’est pas ouverte à tous', function () {
     $autre = F::espace('zz-index-ailleurs');
-    F::contact($autre, F::fiche($autre, 'ZZ Ailleurs', ['email_generic' => 'zed@zz.example.invalid']), 'Zed', 'ZZLOIN', ['email' => 'zed@zz.example.invalid']);
-    $lire = static fn (): int => (int) DB::selectOne('SELECT count(*) AS n FROM public.fiches_a_l_adresse(?::uuid, ARRAY[?]::text[])', [$autre, 'zed@zz.example.invalid'])->n;
-    expect(ianSousRole($autre, $lire))->toBe(2)->and(ianSousRole($this->ws, $lire))->toBe(0); // son espace ; un autre
+    $attendues = [];
+    foreach ([$this->ws, $autre] as $ws) { // la MÊME adresse des deux côtés, contact et organisation
+        $fiche = F::fiche($ws, 'ZZ Organisation', ['email_generic' => 'zed@zz.example.invalid']);
+        $attendues[$ws] = ["companies {$fiche}", 'contacts ' . F::contact($ws, $fiche, 'Zed', 'ZZPORTEUR', ['email' => 'zed@zz.example.invalid'])];
+    }
+    $lire = static fn (string $ws): array => array_column(DB::select("SELECT genre || ' ' || id AS f FROM public.fiches_a_l_adresse(?::uuid, ARRAY[?]::text[]) ORDER BY 1", [$ws, 'zed@zz.example.invalid']), 'f');
+    expect(ianSousRole($autre, fn (): array => $lire($autre)))->toBe($attendues[$autre])->and(ianSousRole($this->ws, fn (): array => $lire($this->ws)))->toBe($attendues[$this->ws])
+        ->and(ianSousRole($this->ws, fn (): array => $lire($autre)))->toBe([]); // un autre que celui du contexte
     WorkspaceContext::clear();
-    expect($lire())->toBe(0); // aucun
+    expect($lire($autre))->toBe([]); // aucun contexte
     $f = DB::selectOne('SELECT prosecdef, provolatile, proconfig::text AS config, proacl::text AS droits FROM pg_proc WHERE proname = ?', [IAN_FONCTION]);
     expect($f->prosecdef)->toBeTrue()->and($f->provolatile)->toBe('s')->and($f->config)->toContain('search_path=pg_catalog, public')
         ->and($f->droits)->toContain(config('database.connections.pgsql_app.username') . '=X/')->not->toMatch('/[{,]=X/');

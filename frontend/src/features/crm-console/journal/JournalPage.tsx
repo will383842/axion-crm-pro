@@ -11,6 +11,7 @@ import { api } from '@/lib/api';
 import { P, useMesPermissions } from '@/lib/permissions';
 import { dateFr } from '@/features/origines/libelles';
 import { ConsoleGate, ConsoleListSkeleton } from '../ConsoleGate';
+import { ACTIONS, DETAILS_CACHES, nomAction, nomDetail, nomRessource } from './libelles';
 
 interface Ligne {
   id: number;
@@ -22,23 +23,6 @@ interface Ligne {
 }
 interface PageJournal { data: Ligne[]; suivant: string | null }
 
-/** Les actions les plus utiles ; une action inconnue s'affiche avec son nom technique. */
-const ACTIONS: Record<string, string> = {
-  connexion: 'Connexion',
-  'sessions.fermees': 'Sessions fermées',
-  'compte.invite': 'Compte invité',
-  'compte.ferme': 'Compte fermé',
-  'role.change': 'Rôle changé',
-  'contact.ajoute': 'Contact ajouté',
-  'contact.modifie': 'Contact modifié',
-  'contact.retire': 'Contact retiré',
-  'contact.restaure': 'Contact restauré',
-  'contacts.import': 'Contacts importés',
-  'contacts.export': 'Contacts exportés',
-  'media.entreprise.rattachee': 'Médias rattachés à leur entreprise',
-};
-const RESSOURCES: Record<string, string> = { user: 'Compte', contact: 'Contact', company: 'Entreprise', media: 'Média' };
-
 const CLE_CACHEE = /(^|_)ip(_|$)|adresse|empreinte|user_agent/i;
 const VALEUR_IP = /\b\d{1,3}(\.\d{1,3}){3}\b|([0-9a-f]{1,4}:){3,}|::[0-9a-f]/i;
 
@@ -46,10 +30,10 @@ const VALEUR_IP = /\b\d{1,3}(\.\d{1,3}){3}\b|([0-9a-f]{1,4}:){3,}|::[0-9a-f]/i;
 function lireDetails(valeurs: unknown, prefixe = ''): string[] {
   if (valeurs === null || typeof valeurs !== 'object') return [];
   return Object.entries(valeurs).flatMap(([cle, v]: [string, unknown]) => {
-    if (CLE_CACHEE.test(cle) || v === null) return [];
-    if (typeof v === 'object') return lireDetails(v, `${prefixe}${cle} › `);
+    if (CLE_CACHEE.test(cle) || DETAILS_CACHES.has(cle) || v === null) return [];
+    if (typeof v === 'object') return lireDetails(v, `${prefixe}${nomDetail(cle)} › `);
     const texte = typeof v === 'string' ? v : JSON.stringify(v);
-    return VALEUR_IP.test(texte) ? [] : [`${prefixe}${cle} : ${texte}`];
+    return VALEUR_IP.test(texte) ? [] : [`${prefixe}${nomDetail(cle)} : ${texte}`];
   });
 }
 
@@ -163,8 +147,8 @@ function Journal() {
                   <tr key={l.id} className="align-top">
                     <td className="whitespace-nowrap px-4 py-3 text-xs">{dateFr(l.le, true)}</td>
                     <td className="px-4 py-3">{l.acteur === null ? 'Système' : (l.acteur.nom ?? 'Compte sans nom')}</td>
-                    <td className="px-4 py-3 font-medium text-slate-900">{ACTIONS[l.action] ?? l.action}</td>
-                    <td className="px-4 py-3">{l.ressource === null ? '—' : `${RESSOURCES[l.ressource.type] ?? l.ressource.type} ${l.ressource.id?.slice(0, 8) ?? ''}`}</td>
+                    <td className="px-4 py-3 font-medium text-slate-900">{nomAction(l.action)}</td>
+                    <td className="px-4 py-3">{l.ressource === null ? '—' : `${nomRessource(l.ressource.type)} ${l.ressource.id?.slice(0, 8) ?? ''}`}</td>
                     <td className="break-words px-4 py-3 text-xs"><Details ligne={l} /></td>
                   </tr>
                 ))}

@@ -2,9 +2,11 @@
 
 namespace App\Crm\Journal;
 
+use App\Models\User;
 use App\Support\MasquageCoordonnees;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * CRM v2 · L8-04 — lecture du journal (`business_events`) par curseur.
@@ -63,9 +65,36 @@ class LectureJournal
         $dernier = $lignes === [] ? null : $lignes[count($lignes) - 1];
 
         return [
-            'data' => array_map(fn ($l) => $this->ligne($l, $masquer), $lignes),
+            'data' => $this->nommerAuteurs($espace, array_map(fn ($l) => $this->ligne($l, $masquer), $lignes)),
             'suivant' => $suite && $dernier ? self::encoder((string) $dernier->cree, (int) $dernier->id) : null,
         ];
+    }
+
+    /**
+     * Le détail « par » porte l'identifiant d'un compte : il est rendu par son nom, compte fermé compris, si ce compte est (ou a été) de
+     * cet espace ; sinon « Compte inconnu », jamais le nom d'un compte étranger.
+     *
+     * @param  list<array<string, mixed>>  $lignes
+     * @return list<array<string, mixed>>
+     */
+    private function nommerAuteurs(string $espace, array $lignes): array
+    {
+        $par = static fn (array $l): ?string => is_string($l['details']['par'] ?? null) && Str::isUuid($l['details']['par']) ? $l['details']['par'] : null;
+        $ids = array_values(array_unique(array_filter(array_map($par, $lignes))));
+        if ($ids === []) {
+            return $lignes;
+        }
+        $noms = User::withTrashed()->whereIn('id', $ids)
+            ->where(fn ($q) => $q->where('current_workspace_id', $espace)
+                ->orWhereExists(fn ($s) => $s->from('user_workspaces')->whereColumn('user_workspaces.user_id', 'users.id')->where('user_workspaces.workspace_id', $espace)))
+            ->pluck('name', 'id');
+        foreach ($lignes as $i => $l) {
+            if (($id = $par($l)) !== null) {
+                $lignes[$i]['details']['par'] = $noms[$id] ?? 'Compte inconnu';
+            }
+        }
+
+        return $lignes;
     }
 
     /** @return array{0: string, 1: int} */

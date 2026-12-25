@@ -18,6 +18,7 @@ import {
   useFermetureRetenue,
 } from '@/components/ui';
 import { CREATION_PERDUE, api, messageApiLisible, qualifierErreur, reponsePerdue } from '@/lib/api';
+import { useCleDeGeste } from '@/hooks/useCleDeGeste';
 import { RESERVE_AU_PROPRIETAIRE } from '@/lib/permissions';
 import { useDroits } from '@/features/origines/droits';
 import { Pagination } from '@/features/companies/components/Pagination';
@@ -173,9 +174,10 @@ export function RgpdRequestsPage() {
   // rendue A LA RACINE, sans clef `data`. C'est `index()` qui passe par un
   // paginateur, d'ou le `{ data: … }` de la lecture. Les deux formes different
   // pour de vrai : les confondre etait le piege de ce correctif.
+  const geste = useCleDeGeste();
   const createMut = useMutation({
     mutationFn: async () =>
-      (await api.post<RgpdRequest>('/rgpd/requests', { type: newType, subject_email: newEmail }))
+      (await api.post<RgpdRequest>('/rgpd/requests', { type: newType, subject_email: newEmail }, geste.pour([newType, newEmail])))
         .data,
     onSuccess: () => {
       toast.success('Requête RGPD créée');
@@ -194,7 +196,7 @@ export function RgpdRequestsPage() {
     setProcessOpen(null);
     setProcessNote('');
   };
-  const fermerCreation = () => { setNewOpen(false); setNewEmail(''); setNewType('erasure'); };
+  const fermerCreation = () => { geste.terminer(); setNewOpen(false); setNewEmail(''); setNewType('erasure'); };
   const creation = useFermetureRetenue(createMut.isPending, fermerCreation, createMut.isPaused);
   const processMut = useMutation({
     // H46-008 — mesure du 2026-08-22, `RgpdRequestsController::process()` :

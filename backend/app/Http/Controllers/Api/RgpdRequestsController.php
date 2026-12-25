@@ -14,6 +14,7 @@ use App\Services\Dedup\DeduplicationService;
 use App\Services\Rgpd\GdprErasureService;
 use App\Services\Rgpd\GdprPortabilityService;
 use App\Support\MasquageCoordonnees;
+use App\Support\UnSeulGeste;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -152,6 +153,19 @@ class RgpdRequestsController extends ApiController
             'metadata' => ['nullable', 'array'],
         ]);
 
+        // Un double clic n'enregistre qu'une demande : le second appel rend la première.
+        $espace = app()->bound('workspace.id') ? app('workspace.id') : null;
+
+        return UnSeulGeste::executer($r, 'rgpd.creer', (string) $espace, function () use ($validated): array {
+            $req = $this->enregistrer($validated);
+
+            return [$this->ok($req, 201), (string) $req->id];
+        }, fn (string $id): JsonResponse => $this->ok(RgpdRequest::query()->where('workspace_id', $espace)->findOrFail((int) $id), 201));
+    }
+
+    /** @param  array<string, mixed>  $validated */
+    private function enregistrer(array $validated): RgpdRequest
+    {
         $req = RgpdRequest::create([
             'workspace_id' => app()->bound('workspace.id') ? app('workspace.id') : null,
             'type' => $validated['type'],
@@ -167,7 +181,7 @@ class RgpdRequestsController extends ApiController
             SignalementDemandeEffacement::signalerApresReponse((string) $req->workspace_id, 'console');
         }
 
-        return $this->ok($req, 201);
+        return $req;
     }
 
     /**

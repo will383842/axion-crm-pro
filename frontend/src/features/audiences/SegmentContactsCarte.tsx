@@ -9,6 +9,7 @@ import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Button, Card, Input } from '@/components/ui';
 import { api, messageApiLisible } from '@/lib/api';
+import { useCleDeGeste } from '@/hooks/useCleDeGeste';
 
 export type CanalSegment = 'email' | 'sms' | 'appel';
 
@@ -58,8 +59,12 @@ export function SegmentContactsCarte() {
     mutationFn: async () => (await api.post<{ data: ApercuSegment }>('/prospects-segments/apercu', corps())).data.data,
     onSuccess: setApercu,
   });
+  const geste = useCleDeGeste();
   const creer = useMutation({
-    mutationFn: async () => (await api.post<{ data: { id: string } }>('/prospects-segments', { ...corps(), nom: nom.trim() })).data.data,
+    mutationFn: async () => {
+      const segment = { ...corps(), nom: nom.trim() };
+      return (await api.post<{ data: { id: string } }>('/prospects-segments', segment, geste.pour(segment))).data.data;
+    },
     onSuccess: () => { toast.success('Segment créé.'); },
   });
   const motif = motifCreationInactive(nom, apercu);

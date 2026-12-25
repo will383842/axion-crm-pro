@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
 import { MesSessions } from '@/features/auth/sessions/MesSessions';
+import { BoiteReliee } from './BoiteReliee';
 import { ChangerMotDePasse } from './ChangerMotDePasse';
 import { AppareilsDeConfiance } from './securite/AppareilsDeConfiance';
 import { CodesDeSecours } from './securite/CodesDeSecours';
@@ -47,6 +48,7 @@ export function ComptePage() {
       />
       <div className="space-y-4">
         <ChangerMotDePasse />
+        <BoiteReliee />
         <MesSessions />
         {securite ? <AppareilsDeConfiance /> : null}
         {securite ? <CodesDeSecours /> : null}

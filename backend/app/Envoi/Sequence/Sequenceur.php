@@ -888,12 +888,7 @@ final class Sequenceur
         DB::table('envoi_departs')->where('workspace_id', $ws)->where('id', $depart->id)->where('issue', 'en_cours')->update(['issue' => 'parti']);
         $contenuId = null;
         if ($contenu !== null) {
-            $coffre = app(CoffreClesPersonnes::class);
-            $contenuId = (string) Str::uuid();
-            DB::table('envoi_contenus_envoyes')->insert([
-                'id' => $contenuId, 'workspace_id' => $ws, 'depart_id' => $depart->id,
-                'objet_chiffre' => $coffre->chiffrer($ws, $contenu[0], $contenu[1]), 'texte_chiffre' => $coffre->chiffrer($ws, $contenu[0], $contenu[2]),
-            ]);
+            $contenuId = self::deposerContenu($ws, (string) $depart->id, $contenu[0], $contenu[1], $contenu[2]);
         }
         $campagne = DB::table('envoi_sequences')->where('workspace_id', $ws)->where('id', $ins->sequence_id)->value('campagne_id');
         DB::table('envoi_registre_envois')->insert([
@@ -901,6 +896,19 @@ final class Sequenceur
             'contenu_id' => $contenuId, 'origine' => $campagne === null ? 'sequence' : 'campagne', 'contact_id' => $ins->contact_id, 'entreprise_id' => $ins->entreprise_id,
             'campagne_id' => $campagne, 'sequence_id' => $ins->sequence_id, 'inscription_id' => $ins->id, 'etape' => $rang,
         ]);
+    }
+
+    /** SEULE écriture d'un contenu envoyé : objet et texte chiffrés par la clé de la personne. À appeler dans la transaction du départ. */
+    public static function deposerContenu(string $ws, string $departId, string $personne, string $objet, string $texte): string
+    {
+        $coffre = app(CoffreClesPersonnes::class);
+        $contenuId = (string) Str::uuid();
+        DB::table('envoi_contenus_envoyes')->insert([
+            'id' => $contenuId, 'workspace_id' => $ws, 'depart_id' => $departId,
+            'objet_chiffre' => $coffre->chiffrer($ws, $personne, $objet), 'texte_chiffre' => $coffre->chiffrer($ws, $personne, $texte),
+        ]);
+
+        return $contenuId;
     }
 
     /**

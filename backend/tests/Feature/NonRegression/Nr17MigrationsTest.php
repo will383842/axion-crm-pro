@@ -40,6 +40,9 @@ const NR17_DERNIERE_ANCIENNE = '2026_11_01_999999';
  * soit rejouable deux fois (idempotent) à la place de l’aller-retour-aller.
  */
 const NR17_RETOUR_INERTE_VOULU = [
+    // Filet modifié : pourquoi — EM-15 : tables suivi_boites, suivi_boites_acces, suivi_curseurs (boîtes reliées ; DELETE/TRUNCATE refusés, RLS) ;
+    // down() inerte par conception (un DROP effacerait des accès posés et des curseurs) ; up() rejouable.
+    '2026_12_22_000879_suivi_boites.php',
     // Filet modifié : pourquoi — nouvelle table envoi_evenements_serveur (ENV-L1-EVT, M-E1) : événements du serveur d'envoi, ajout seul (triggers, RLS) ;
     // down() inerte par conception (le curseur et les rebonds reçus ne se suppriment pas, un DROP est interdit) ; up() rejouable (IF NOT EXISTS).
     '2026_12_22_000780_envoi_evenements_serveur.php',

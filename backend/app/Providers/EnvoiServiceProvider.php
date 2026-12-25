@@ -42,7 +42,7 @@ use App\Envoi\Imap\ReleveImap;
 use App\Envoi\ListesNoires\AlerteurJournal;
 use App\Envoi\ListesNoires\DepotControles;
 use App\Envoi\ListesNoires\DepotControlesDb;
-use App\Envoi\ListesNoires\ResolveurSysteme;
+use App\Envoi\ListesNoires\ResolveurDedie;
 use App\Envoi\ListesNoires\SourceRessources;
 use App\Envoi\ListesNoires\SourceRessourcesDb;
 use App\Envoi\ListesNoires\SurveillanceListes;
@@ -117,11 +117,11 @@ class EnvoiServiceProvider extends ServiceProvider
             $app->make(CommandeurServeur::class),
             (array) config('envoi.sante'),
         ));
-        $this->app->bind(\App\Envoi\ListesNoires\ResolveurDns::class, ResolveurSysteme::class);
+        $this->app->bind(\App\Envoi\ListesNoires\ResolveurDns::class, static fn (): ResolveurDedie => new ResolveurDedie((string) config('envoi.listes_noires.resolveur')));
         $this->app->singleton(DepotControles::class, DepotControlesDb::class);
         $this->app->singleton(SourceRessources::class, SourceRessourcesDb::class);
         $this->app->singleton(SurveillanceListes::class, fn ($app) => new SurveillanceListes(
-            new ResolveurSysteme,
+            $app->make(\App\Envoi\ListesNoires\ResolveurDns::class),
             $app->make(DepotControles::class),
             new AlerteurJournal($app->make(DepotSocle::class)),
             array_values(array_map('strval', (array) config('envoi.listes_noires.zones_ip'))),

@@ -182,3 +182,10 @@ test('E7 — un resolveur injoignable (ICMP) ne fait pas tourner a vide jusqu au
     expect($resultats['zz-injoignable.example']->verdict)->toBe(ResultatDns::INDETERMINE)
         ->and($duree)->toBeLessThan(2.0);
 });
+
+test('une adresse A est lue en clair ; une longueur fausse est refusee', function () {
+    $lire = fn (string $rdata): array => MessageDns::lire(mdnsReponse(7, 'zz-exemple.fr', MessageDns::TYPE_A, [[MessageDns::TYPE_A, $rdata]]));
+
+    expect($lire("\x7F\x00\x01\x02")['enregistrements'])->toBe([['type' => MessageDns::TYPE_A, 'cible' => '127.0.1.2']])
+        ->and(fn () => $lire("\x7F\x00\x01"))->toThrow(RuntimeException::class);
+});

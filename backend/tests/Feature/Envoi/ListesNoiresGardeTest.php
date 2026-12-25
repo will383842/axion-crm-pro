@@ -19,6 +19,7 @@ use App\Support\ListeSuppression;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\DoublonsFixtures as F;
+use Tests\Support\PointsDeTestListes;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -74,7 +75,7 @@ function k13Resolveur(array $reponses): ResolveurDns
 
         public function interroger(string $nom): array
         {
-            return $nom === SurveillanceListes::NOM_SONDE ? ['127.0.0.2'] : ($this->r[$nom] ?? []);
+            return PointsDeTestListes::reponse($nom) ?? $this->r[$nom] ?? [];
         }
     };
 }

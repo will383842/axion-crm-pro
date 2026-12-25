@@ -116,8 +116,9 @@ final class Rattrapage
         try {
             $this->depot->toutArreter($ws) ? $this->arret->pauserServeur($ws) : $this->arret->armer($ws, $auteur);
         } catch (Throwable $e) {
+            $panne = class_basename($e);
             $arme = $this->depot->toutArreter($ws);
-            $arme ? $this->trous[] = "espace {$ws} : serveur d’envoi non mis en pause (" . class_basename($e) . ')' : $this->bloquants[] = "espace {$ws} : « Tout arrêter » non armé (" . class_basename($e) . ')';
+            $arme ? $this->trous[] = "espace {$ws} : serveur d’envoi non mis en pause ({$panne})" : $this->bloquants[] = "espace {$ws} : « Tout arrêter » non armé ({$panne})";
         }
     }
 

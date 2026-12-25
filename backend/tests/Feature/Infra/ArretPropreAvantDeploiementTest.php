@@ -61,18 +61,22 @@ function apfJouer(string $fichier, array $etats = [], array $env = [], string $s
         printf '%s\n' "$*" >> appels
         n="${*: -1}"; n="${n##*-}"
         # `.id` : identite, change a la recreation. `.marque` : « arrete a la main », Docker ne relancera plus ce conteneur.
-        demarrer() { echo running > "$1"; rm -f "$1.marque"; }
+        demarrer() { echo running > "$1"; rm -f "$1.marque"; echo "$(cat "$1.id" 2>/dev/null || echo ancien) redemarre" > "$1.id"; } # StartedAt change
+        absent() { echo; echo "Error response from daemon: No such container: $1" >&2; exit 1; } # messages releves sur un vrai Docker 29
+        refuser() { echo 'failed to connect to the docker API: dial unix /var/run/docker.sock: connect: no such file or directory' >&2; exit 1; }
         # Docker muet, des le depart (`muet`) ou des qu'un conteneur a recu un ordre d'arret (`muet-ensuite`) : il ne rend jamais la main.
         if [ -f muet ] || { [ -f muet-ensuite ] && grep -qE '^(stop|kill) ' appels; }; then exec sleep 60; fi
         # `refus` : juste apres le `up` (ou l'appel nomme par `refus-apres`), le demon redemarre et refuse ce nombre d'appels, aussitot.
         m=$(cat refus-apres 2>/dev/null || echo --force-recreate)
         if [ -f refus ] && [[ "$*" != *"$m"* ]] && grep -qF -- "$m" appels && [ "$(cat refus)" -gt 0 ]; then
-          echo $(($(cat refus) - 1)) > refus; echo 'failed to connect to the docker API: dial unix /var/run/docker.sock: connect: no such file or directory' >&2; exit 1
+          echo $(($(cat refus) - 1)) > refus; refuser
         fi
+        # `cible` : motif d'un appel ; `rangs` : lesquels de ces appels sont refuses (le 1er, le 3e…).
+        if [ -f cible ] && [[ "$*" =~ $(cat cible) ]] && [[ " $(cat rangs) " == *" $(grep -cE -- "$(cat cible)" appels) "* ]]; then refuser; fi
         case "$*" in
           'container inspect'*.Id*) [ ! -f "$n" ] || cat "$n.id" 2>/dev/null || echo ancien ;;
-          'container inspect'*Status*) cat "$n" 2>/dev/null || { echo; echo "Error response from daemon: No such container: ${*: -1}" >&2; exit 1; } ;; # messages releves sur un vrai Docker 29
-          'container inspect'*ExitCode*) cat "$n.code" 2>/dev/null || echo 0 ;;
+          'container inspect'*Status*) cat "$n" 2>/dev/null || absent "${*: -1}" ;;
+          'container inspect'*ExitCode*) [ -f "$n" ] || absent "${*: -1}"; cat "$n.code" 2>/dev/null || echo 0 ;;
           'container inspect'*Pid*) echo 100 ;;
           'stop -s'*) if [ -f sans-option ]; then echo "unknown shorthand flag: 's' in -s" >&2; exit 125; fi ;;&
           stop*) touch "$n.marque"; [ ! -f "$n.lent" ] || sleep "$(cat "$n.lent")"; [ ! -f "$n.zombie" ] || exit 1; echo exited > "$n" ;;
@@ -81,7 +85,7 @@ function apfJouer(string $fichier, array $etats = [], array $env = [], string $s
           restart*) demarrer "$n" ;;
           top*) n="${2##*-}"; r=$(cat "$n.taches" 2>/dev/null || echo 0); printf 'PID STAT COMMAND\n100 Ts php artisan schedule:work\n101 Z [php] <defunct>\n'
             if [ "$r" -gt 0 ]; then echo $((r - 1)) > "$n.taches"; echo '102 S php artisan fictif'; fi ;;
-          start*) [ -f "$n" ] && demarrer "$n" ;;
+          start*) [ -f "$n" ] || exit 1; [ "$(cat "$n")" = running ] || demarrer "$n" ;; # deja en marche : sans effet
           'ps -a'*) cat fantomes 2>/dev/null; for f in api horizon scheduler; do [ ! -f $f ] || echo "axion-crm-$f"; done ;;
           'compose build'*) [ ! -f panne-build ] || exit 17 ;;
           'compose up'*--force-recreate*) if [ -f panne-up ]; then for f in $(cat panne-up); do rm -f "$f"; done
@@ -262,6 +266,29 @@ test('Docker qui REFUSE la connexion pendant l’arret : comme un Docker muet, j
         $refus !== '1' || expect([$r['etat']('horizon'), $r['etat']('horizon.marque'), $r['etat']('scheduler')])->toBe(['running', 'absent', 'running']);
     }
 })->with('workflows de mise en ligne')->with(['lecture d’Horizon' => ['StartedAt', 'Horizon'], 'lecture du planificateur' => ['ExitCode', 'Planificateur']]);
+
+test('refus a la lecture de l’API : arret AVANT d’arreter qui que ce soit', function (string $w) {
+    $r = apfJouer($w, ['cible' => 'Id.*-api$', 'rangs' => '1']);
+    expect($r['code'])->toBe(1, $r['sortie'])->and($r['sortie'])->toContain('::error::API : Docker ne répond plus')->not->toContain('Relance après échec')
+        ->and(preg_grep('/^(stop|kill|rm|start|restart) |' . APF_UP . '/', $r['appels']))->toBe([]);
+})->with('workflows de mise en ligne');
+
+test('planificateur gele et Docker qui refuse pendant la relance : jamais « en marche » sans preuve', function (string $w, string $cible, string $rangs, bool $degele, string $dit) {
+    $r = apfJouer($w, ['scheduler.zombie' => 'oui', 'scheduler.colle' => 'oui', 'cible' => $cible, 'rangs' => $rangs], ['APF_DOCKER_MAX' => '1', 'APF_RELANCE_MAX' => '4']);
+    expect($r['code'])->toBe(1, $r['sortie'])->and($r['sortie'])->toContain($dit)->and(str_contains($r['sortie'], 'scheduler : en marche'))->toBe($degele)
+        ->and($r['etat']('scheduler.marque') === 'absent')->toBe($degele)->and($r['etat']('horizon'))->toBe('running');
+})->with('workflows de mise en ligne')->with([
+    'un seul refus de l’identite : nouvel essai, puis degel' => ['Id.*-scheduler$', '2', true, 'scheduler : en marche'],
+    'identite toujours refusee' => ['Id.*-scheduler$', implode(' ', range(2, 2000)), false, '::error::scheduler : ÉTEINT ou gelé'],
+    'redemarrage refuse' => ['^restart.*-scheduler$', '1', false, '::error::scheduler : pas redémarré'],
+]);
+
+test('Docker refuse une lecture juste apres un arret propre : le message dit cela, pas un conteneur qui resiste', function (string $w, string $service, string $libelle) {
+    $r = apfJouer($w, ['cible' => "Status.*-{$service}$", 'rangs' => '3']);
+    expect($r['code'])->toBe(0, $r['sortie'])->and($r['sortie'])->toContain("::warning::{$libelle} : arrêt demandé, mais Docker n'a pas laissé lire son état")
+        ->not->toContain("ne répond pas à l'arrêt")->not->toContain('retiré de force')->not->toContain("{$libelle} : arrêté proprement")->toContain('FIN')
+        ->and(apfRang($r['appels'], "/^rm -f \\S+-{$service}$/"))->toBeLessThan(apfRang($r['appels'], '/^' . APF_UP . '$/'));
+})->with('workflows de mise en ligne')->with([['horizon', 'Horizon'], ['scheduler', 'Planificateur']]);
 
 test('Docker qui REFUSE des l’ordre d’arret : jamais cru arrete', function (string $w) {
     $r = apfJouer($w, ['refus' => '99999', 'refus-apres' => 'stop -s'], ['APF_HORIZON_MAX' => '1']);

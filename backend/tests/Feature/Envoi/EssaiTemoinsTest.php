@@ -400,6 +400,11 @@ test('une adresse opposée, dans cet espace ou un autre, ne reçoit rien', funct
 })->with([
     'article 21 en attente' => [fn (string $ws, string $a) => DB::table('rgpd_requests')->insert(['workspace_id' => $ws, 'type' => 'opposition', 'status' => 'pending', 'subject_email' => Str::upper($a)])],
     'registre manuel' => [fn (string $ws, string $a) => WorkspaceContext::run($ws, fn () => (new RegistreOppositionManuel)->inscrire($ws, 'adresse', $a, 'Opposition de test', 'systeme'))],
+    'STOP noté sur une inscription' => [function (string $ws, string $a) {
+        DB::statement("SET LOCAL session_replication_role = 'replica'"); // l'événement seul importe : pas de séquence ni d'inscription derrière
+        DB::table('envoi_inscriptions_evenements')->insert(['workspace_id' => $ws, 'inscription_id' => (string) Str::uuid(), 'entreprise_id' => 1, 'empreinte_adresse' => ListeSuppression::empreinte($a), 'evenement' => 'opposition']);
+        DB::statement("SET LOCAL session_replication_role = 'origin'");
+    }],
     'STOP par un vrai lien' => [fn (string $ws, string $a) => app(EnregistrerOpposition::class)->executer($ws, InscriptionsEnvoi::creer($ws, $a), EnregistrerOpposition::CANAL_PAGE)],
 ])->with(['cet espace', 'un autre espace', 'espace à la corbeille']);
 
@@ -485,6 +490,30 @@ test('un essai trouvé en indésirables rougit la journée et met en pause, comm
         ->and(DB::table('envoi_temoins_journees')->where('workspace_id', $this->ws)->sole()->reception)->toBe('indesirables')
         ->and((new DepotChauffe)->domaineEnPause($this->ws, EspaceTemoins::domaine($this->ws)))->not->toBeNull();
 });
+
+test('le début de l’appel est noté avant l’injection d’un essai : pendant l’appel, la place ne peut pas être rendue', function () {
+    $vus = [];
+    $this->reponse = function () use (&$vus) {
+        $cle = (string) DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', 'injection')->orderByDesc('id')->value('cle_idempotence');
+        $vus[] = [DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', 'injection_appel')->where('cle_idempotence', $cle)->count(), (new DepotSocleDb)->libererSansAppel($this->ws, $cle)];
+
+        return null;
+    };
+    expect(etLancer($this->ws)[0])->toBe(0)->and($vus)->toBe(array_fill(0, 6, [1, false]))->and(etPlaces($this->ws))->toBe(6);
+});
+
+test('repère d’appel impossible à écrire, ou place déjà rendue ⇒ l’essai ne part pas', function (string $cas) {
+    DB::connection()->beforeExecuting(function (string $sql, array $b) use ($cas): void {
+        if ($cas === 'base en panne' && in_array('injection_appel', $b, true)) {
+            throw new RuntimeException('base en panne');
+        }
+        if ($cas === 'place rendue' && str_contains($sql, 'pg_try_advisory_lock(') && ($cle = DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', 'injection')->orderByDesc('id')->value('cle_idempotence')) !== null) {
+            (new DepotSocleDb)->libererSansAppel($this->ws, (string) $cle);
+        }
+    });
+    [$code, $sortie] = etLancer($this->ws);
+    expect($code)->toBe(1)->and($sortie)->toContain($cas === 'place rendue' ? 'Réservation reprise' : 'Lecture impossible')->and($this->recus)->toBe([])->and(etPlaces($this->ws))->toBe(0);
+})->with(['base en panne', 'place rendue']);
 
 // ── Santé et reprise avant le feu vert ───────────────────────────────────────
 

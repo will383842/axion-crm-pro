@@ -10,6 +10,7 @@ use App\Envoi\ListesNoires\SourceRessources;
 use App\Envoi\ListesNoires\StatutListe;
 use App\Envoi\ListesNoires\SurveillanceListes;
 use Illuminate\Console\Scheduling\Schedule;
+use Tests\Support\PointsDeTestListes;
 use Tests\TestCase;
 
 /** @param  string|list<string>  $adresses  serveurs de noms du système */
@@ -28,8 +29,8 @@ function fauxResolveur(string|array $adresses, array $reponses, bool $panne = fa
 
         public function interroger(string $nom): array
         {
-            if ($nom === SurveillanceListes::NOM_SONDE) {
-                return $this->sondeOk ? ['127.0.0.2'] : [];
+            if (($point = PointsDeTestListes::reponse($nom, $this->sondeOk)) !== null) {
+                return $point;
             }
             $this->requetes[] = $nom;
             if ($this->panne) {

@@ -109,6 +109,55 @@ final class DepotSocleDb implements DepotSocle
         return $courante;
     }
 
+    public function cleReservation(string $workspaceId, string $cleIdempotence): string
+    {
+        return WorkspaceContext::run($workspaceId, fn (): string => $this->cleJournal($workspaceId, $cleIdempotence));
+    }
+
+    /** Réservation posée par une passerelle qui écrit ce repère ; sans cette marque, son absence ne prouve rien. */
+    public const REPERE_APPEL = 'repere_appel';
+
+    public function debuterAppel(string $workspaceId, string $reservation): bool
+    {
+        return WorkspaceContext::run($workspaceId, fn (): bool => DB::transaction(function () use ($workspaceId, $reservation): bool {
+            DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [self::cleVerrouAppel($workspaceId, $reservation)]);
+            $jour = $this->reservation($workspaceId, $reservation)?->jour;
+            if ($jour === null || DB::table('envoi_journal_commandes')->where('workspace_id', $workspaceId)->where('commande', 'injection_issue')
+                ->where('cle_idempotence', $reservation)->where('statut', 'liberee')->exists()) {
+                return false;
+            }
+            DB::table('envoi_journal_commandes')->insert(['workspace_id' => $workspaceId, 'commande' => 'injection_appel', 'auteur' => 'passerelle', 'jour' => $jour, 'cle_idempotence' => $reservation]);
+
+            return true;
+        }));
+    }
+
+    public function libererSansAppel(string $workspaceId, string $reservation): bool
+    {
+        return WorkspaceContext::run($workspaceId, fn (): bool => DB::transaction(function () use ($workspaceId, $reservation): bool {
+            $l = $this->reservation($workspaceId, $reservation);
+            if ($l === null || $l->statut !== 'reservee' || (json_decode((string) $l->details, true)[self::REPERE_APPEL] ?? null) !== '1'
+                // Sans attendre : verrou pris, l'appel est justement en train de commencer.
+                || ! (bool) DB::selectOne('SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0)) AS ok', [self::cleVerrouAppel($workspaceId, $reservation)])->ok
+                || DB::table('envoi_journal_commandes')->where('workspace_id', $workspaceId)->where('commande', 'injection_appel')->where('jour', $l->jour)->where('cle_idempotence', $reservation)->exists()) {
+                return false;
+            }
+
+            return (bool) (DB::selectOne('SELECT envoi_injection_liberer(?::uuid, ?) AS ok', [$workspaceId, $reservation])->ok ?? false);
+        }));
+    }
+
+    private function reservation(string $workspaceId, string $reservation): ?\stdClass
+    {
+        return DB::table('envoi_journal_commandes')->where('workspace_id', $workspaceId)->where('commande', 'injection')->where('cle_idempotence', $reservation)->first(['jour', 'statut', 'details']);
+    }
+
+    /** Verrou de transaction par réservation : le début de l'appel et la reprise de la place s'excluent. */
+    private static function cleVerrouAppel(string $workspaceId, string $reservation): string
+    {
+        return "envoi:appel:{$workspaceId}:{$reservation}";
+    }
+
     public function etatInjection(string $workspaceId, string $cleIdempotence): ?string
     {
         return WorkspaceContext::run($workspaceId, function () use ($workspaceId, $cleIdempotence): ?string {
@@ -214,14 +263,14 @@ final class DepotSocleDb implements DepotSocle
         )->r ?? false));
     }
 
-    public function concluireInjection(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence, string $statut, ?string $idInjection = null): bool
+    public function concluireInjection(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence, string $statut, ?string $idInjection = null, ?string $reservation = null): bool
     {
         if (! in_array($statut, ['acceptee', 'liberee', 'a_verifier'], true)) {
             throw new InvalidArgumentException('Conclusion d\'injection inconnue.');
         }
 
-        return WorkspaceContext::run($workspaceId, function () use ($workspaceId, $jour, $cleIdempotence, $statut, $idInjection): bool {
-            $cle = $this->cleJournal($workspaceId, $cleIdempotence);
+        return WorkspaceContext::run($workspaceId, function () use ($workspaceId, $jour, $cleIdempotence, $statut, $idInjection, $reservation): bool {
+            $cle = $reservation ?? $this->cleJournal($workspaceId, $cleIdempotence);
             if ($statut === 'liberee') {
                 // Conclusion ET décrément du compteur global dans un seul acte SQL, une fois par réservation.
                 return (bool) (DB::selectOne('SELECT envoi_injection_liberer(?::uuid, ?) AS ok', [$workspaceId, $cle])->ok ?? false);
@@ -303,6 +352,9 @@ final class DepotSocleDb implements DepotSocle
                 ->whereNotExists(fn ($q) => $this->conclusion($q, null))->get(['cle_idempotence', 'jour']);
             $cles = [];
             foreach ($lignes as $l) {
+                if ($this->libererSansAppel($workspaceId, (string) $l->cle_idempotence)) {
+                    continue; // l'appel n'a jamais commencé : rien n'est parti, rien à vérifier
+                }
                 $fait = DB::affectingStatement(
                     "INSERT INTO envoi_journal_commandes (workspace_id, commande, auteur, details, jour, cle_idempotence, statut)
                      VALUES (?, 'injection_issue', 'passerelle', '{}', ?, ?, 'a_verifier')

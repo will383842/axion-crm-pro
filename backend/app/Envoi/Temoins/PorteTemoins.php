@@ -77,7 +77,7 @@ final class PorteTemoins
             throw EnvoiRefuse::horsTemoins();
         }
         // Tous les espaces, corbeille comprise, chacun sous son contexte (RLS) : une personne connue ou opposée ailleurs l'est aussi ici.
-        $espaces = WorkspaceContext::runWithoutScope('essai aux témoins : liste des espaces à interroger', fn (): array => DB::table('workspaces')->orderBy('id')->pluck('id')->map(strval(...))->all());
+        $espaces = WorkspaceContext::runWithoutScope('essai aux témoins : liste des espaces à interroger', fn (): array => DB::table('workspaces')->orderByRaw('deleted_at IS NOT NULL')->orderBy('id')->pluck('id')->map(strval(...))->all());
         foreach (array_unique([$ws, ...$espaces]) as $espace) {
             WorkspaceContext::run($espace, function () use ($espace, $adresse): void {
                 if ($this->depot->adresseOpposee($espace, $adresse) || EnvoiAutorise::adresseOpposee($espace, $adresse)) {

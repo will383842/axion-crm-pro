@@ -92,11 +92,13 @@ interface DepotSocle
      * Conclut la réservation en cours : `acceptee` | `liberee` (la place est rendue) | `a_verifier` (elle compte toujours).
      * Une seule conclusion par réservation : vrai la première fois, faux ensuite (rien ne change).
      * Seule transition permise ensuite : `a_verifier` -> `acceptee` (renvoi confirmé), une seule fois.
+     * `$reservation` ({@see self::cleReservation()}) : CETTE place et elle seule, même si un autre processus en a pris une depuis.
      */
-    public function concluireInjection(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence, string $statut, ?string $idInjection = null): bool;
+    public function concluireInjection(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence, string $statut, ?string $idInjection = null, ?string $reservation = null): bool;
 
     /**
-     * À appeler SOUS le verrou : toute réservation restée `reservee` depuis avant $avant passe en `a_verifier`.
+     * À appeler SOUS le verrou : toute réservation restée `reservee` depuis avant $avant passe en `a_verifier`, sauf si son appel n'a
+     * jamais commencé : sa place est alors rendue, sans être listée ici.
      *
      * @return list<string> clés passées en `a_verifier`
      */
@@ -117,6 +119,21 @@ interface DepotSocle
 
     /** Commande locale : retour au mode témoins, journalisé avec le feu vert alors en vigueur (il ne permettra plus de sortie). Vrai s'il était déjà actif. */
     public function rallumerTemoins(string $workspaceId, string $auteur, string $motif, ?int $decision): bool;
+
+    /** Clé au journal de la réservation en cours (`<clé>`, puis `<clé>~2`… après une place rendue). */
+    public function cleReservation(string $workspaceId, string $cleIdempotence): string;
+
+    /**
+     * Repère écrit et validé juste AVANT l'appel au serveur : à partir de là, le message a pu partir. `$reservation` : {@see self::cleReservation()}
+     * lue en réservant, jamais relue ici. Faux : cette place a été rendue entre-temps, NE PAS appeler le serveur.
+     */
+    public function debuterAppel(string $workspaceId, string $reservation): bool;
+
+    /**
+     * Rend la place d'une réservation dont l'appel n'a JAMAIS commencé. Vrai : rendue, et son premier processus, s'il vit encore, n'appellera plus.
+     * Faux, rien ne change : appel commencé ou en train de l'être, déjà conclue, ou réservation d'avant ce repère.
+     */
+    public function libererSansAppel(string $workspaceId, string $reservation): bool;
 
     /** À appeler SOUS le verrou d'injection : un rejeu va rappeler le serveur pour cette clé. Rend le jeton à passer à {@see self::finirRejeu()}. */
     public function debuterRejeu(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence): string;

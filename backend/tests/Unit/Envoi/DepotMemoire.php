@@ -186,9 +186,9 @@ final class DepotMemoire implements DepotSocle
         return $this->ids[$this->cleJournal($cleIdempotence)] ?? null;
     }
 
-    public function concluireInjection(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence, string $statut, ?string $idInjection = null): bool
+    public function concluireInjection(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence, string $statut, ?string $idInjection = null, ?string $reservation = null): bool
     {
-        $cle = $this->cleJournal($cleIdempotence);
+        $cle = $reservation ?? $this->cleJournal($cleIdempotence);
         if ($idInjection !== null && $statut === 'acceptee') {
             $this->ids[$cle] = $idInjection;
         }
@@ -313,6 +313,29 @@ final class DepotMemoire implements DepotSocle
         $this->journaliser($workspaceId, 'temoins_on', $auteur);
 
         return $deja;
+    }
+
+    /** @var array<string, true> réservations dont l'appel au serveur a commencé */
+    public array $appels = [];
+
+    public function cleReservation(string $workspaceId, string $cleIdempotence): string
+    {
+        return $this->cleJournal($cleIdempotence);
+    }
+
+    public function debuterAppel(string $workspaceId, string $reservation): bool
+    {
+        if (! isset($this->statuts[$reservation])) {
+            return false;
+        }
+
+        return $this->appels[$reservation] = true;
+    }
+
+    public function libererSansAppel(string $workspaceId, string $reservation): bool
+    {
+        return ! isset($this->appels[$reservation]) && ($this->ressourcesReservees[$reservation][DepotSocleDb::REPERE_APPEL] ?? null) === '1'
+            && $this->concluireInjection($workspaceId, new DateTimeImmutable, explode('~', $reservation)[0], 'liberee');
     }
 
     public function debuterRejeu(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence): string

@@ -216,6 +216,8 @@ final class CausesDePause
             }
             if ($this->messageEnEchec($ws, (string) $boite)) {
                 $causes[] = "mesure : un message de la boîte {$boite} n’a pas pu être lu dans la dernière heure. Il est mis à l’écart après " . ReleveImap::MAX_TENTATIVES . ' essais : relancer envoi:releve-imap, puis cette commande. S’il échoue encore, chercher « message en échec » dans le journal (numéro du message), le traiter à la main, puis le sortir de la boîte de réception.';
+            } elseif ($etat === 'futur') {
+                $causes[] = "mesure : la boîte {$boite} contient un message daté du futur (horloge du serveur de messagerie). Lui et ceux qui le suivent ne seront lus qu’une fois cette date passée, 24 heures au plus. Le traiter à la main, puis le sortir de la boîte de réception ; sinon, attendre cette date.";
             } elseif ($etat === 'en_retard') {
                 $causes[] = "mesure : retard en cours de lecture sur la boîte {$boite}, des rebonds ou des plaintes restent à lire. Attendre la fin (envoi:releve-imap, chaque minute), puis relancer.";
             } else {

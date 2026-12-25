@@ -83,7 +83,7 @@ function infoDossier(object $t, string $adresse, int $etapes = 2): object
         DB::table('envoi_serveurs')->insert(['workspace_id' => $ws, 'source' => 'srv1', 'url_base' => 'https://zz.invalid', 'epoque_passerelle' => '0123456789abcdef']);
         $sid = (string) Str::uuid();
         DB::table('envoi_sequences')->insert(['id' => $sid, 'workspace_id' => $ws, 'nom' => 'Séquence test', 'fenetre_debut' => 9, 'fenetre_fin' => 17]);
-        foreach (array_slice([1 => 0, 2 => 5], 0, $etapes, true) as $rang => $delai) {
+        foreach (array_slice([1 => 0, 2 => 5, 3 => 5], 0, $etapes, true) as $rang => $delai) {
             DB::table('envoi_sequence_etapes')->insert(['workspace_id' => $ws, 'sequence_id' => $sid, 'rang' => $rang, 'delai_jours_ouvres' => $delai, 'sujet' => "Sujet {$rang}", 'corps' => "Corps {$rang}"]);
         }
         $collecte = $t->lundi->modify('-25 days')->format('c');
@@ -466,3 +466,87 @@ test('compte par espace, en lecture seule et sans donnée personnelle : même fr
         ->and($sortie)->not->toContain('@')->not->toContain('Secret')->not->toContain('Dupont')
         ->and(DB::table('contacts')->orderBy('id')->get()->toJson())->toBe($avant);
 });
+
+/** Un passage du séquenceur ; `$meurt` : le processus s'arrête juste après la réponse de la passerelle. */
+function infoPassage(object $t, object $d, FauxServeurEnvoi $faux, int $heures, bool $meurt = false, ?ComposeurSequence $composeur = null): array
+{
+    $quand = $t->lundi->modify("+{$heures} hours");
+    $t->travelTo($quand);
+    $passerelle = new PasserelleLocale($faux, new DepotSocleDb, true, 300, fn () => $quand, $d->ws, 300, fn () => WorkspaceContext::current());
+    $serveur = $meurt ? new ServeurEspion(function ($m) use ($passerelle) {
+        $passerelle->injecter($m);
+        throw new RuntimeException('plantage simulé');
+    }) : $passerelle;
+
+    return WorkspaceContext::run($d->ws, function () use ($d, $quand, $serveur, $composeur): array {
+        $jour = $quand->format('c');
+        DB::table('envoi_domaines')->where('workspace_id', $d->ws)->update(['dmarc_verifie_le' => $jour, 'spf_verifie_le' => $jour, 'dkim_verifie_le' => $jour]);
+        DB::table('envoi_verdicts_adresse')->insert(['workspace_id' => $d->ws, 'empreinte_adresse' => ListeSuppression::empreinte($d->adresse), 'verdict' => 'valide', 'verifie_le' => $jour, 'source' => 'test']);
+        $source = app(SourceExpeditionDb::class);
+
+        return (new Sequenceur($serveur, new LecteurFicheDb, $composeur ?? $source->composeurPour($d->ws), $source->parametresPour($d->ws)))->executer($d->ws, $quand);
+    });
+}
+
+test('accepté, plantage, porte refermée, reprise reportée : « livré » lu ensuite date l’information du VRAI départ, et rien ne repart', function (string $porte) {
+    $faux = new FauxServeurEnvoi;
+    $depot = new DepotSocleDb;
+    infoPassage($this, $this->a, $faux, 0, meurt: true);
+    $porte === 'témoins' ? $depot->rallumerTemoins($this->a->ws, 'test', 'Doute sur un message.', null) : $depot->armerToutArreter($this->a->ws, 'test');
+    expect(infoPassage($this, $this->a, $faux, 2))->toBe([Sequenceur::REPORTE => 1])
+        ->and(DB::table('envoi_messages')->where('inscription_id', $this->a->ins)->value('statut'))->toBe('reporte')->and(infoDate($this->a))->toBeNull();
+
+    infoEvenement($this->a, 'livre');
+    expect(infoDate($this->a))->toBe('2026-11-16 10:00:00');
+
+    // Porte rouverte : le message se conclut sans repartir, la date reste ; un rebond la retire toujours.
+    $porte === 'témoins' ? $depot->eteindreTemoins($this->a->ws, 'test') : $depot->leverToutArreter($this->a->ws, 'test');
+    expect(infoPassage($this, $this->a, $faux, 26))->toBe([Sequenceur::ENVOYE => 1])->and($faux->lireEvenements(null)->evenements)->toHaveCount(1)->and(infoDate($this->a))->toBe('2026-11-16 10:00:00');
+    infoEvenement($this->a, 'rebond_mou', seq: 2);
+    expect(infoDate($this->a))->toBeNull();
+})->with(['témoins', 'tout arrêter']);
+
+test('accepté avec la mention, plantage, recomposé autrement : « livré » lu après la reprise est noté, au vrai départ', function (string $reprise) {
+    infoReprise($this, $this->a, fn () => $reprise === 'devenue témoin' && infoDevientTemoin($this->a), composeur: $reprise === 'mention incomplète' ? infoComposeur($this->a, 'html') : null);
+    infoEvenement($this->a, 'livre');
+    expect(infoDate($this->a))->toBe('2026-11-16 10:00:00')->and(infoPorte($this, $this->a))->toBeNull();
+})->with(['ordinaire', 'devenue témoin', 'mention incomplète']);
+
+test('accepté SANS la mention, puis recomposé avec : le message parti n’informait pas, rien n’est noté', function () {
+    $faux = new FauxServeurEnvoi;
+    infoPassage($this, $this->a, $faux, 0, true, infoComposeur($this->a, 'html'));
+    infoPassage($this, $this->a, $faux, 2);
+    infoEvenement($this->a, 'livre');
+    expect(DB::table('envoi_messages')->where('inscription_id', $this->a->ins)->value('statut'))->toBe('envoye')->and(infoDate($this->a))->toBeNull();
+});
+
+test('première composition sans la mention, issue inconnue, puis reprise complète : on ne sait pas laquelle est partie, rien n’est noté', function () {
+    $n = 0;
+    $serveur = new ServeurEspion(function () use (&$n) {
+        return ++$n === 1 ? throw new RuntimeException('plantage simulé') : ResultatInjection::accepte('srv-2');
+    });
+    foreach ([[0, infoComposeur($this->a, 'html')], [2, infoComposeur($this->a, 'aucun')]] as [$heures, $composeur]) {
+        $quand = $this->lundi->modify("+{$heures} hours");
+        WorkspaceContext::run($this->a->ws, function () use ($quand, $serveur, $composeur): void {
+            $jour = $quand->format('c');
+            DB::table('envoi_domaines')->where('workspace_id', $this->a->ws)->update(['dmarc_verifie_le' => $jour, 'spf_verifie_le' => $jour, 'dkim_verifie_le' => $jour]);
+            (new Sequenceur($serveur, new LecteurFicheDb, $composeur, app(SourceExpeditionDb::class)->parametresPour($this->a->ws)))->executer($this->a->ws, $quand);
+        });
+    }
+    infoEvenement($this->a, 'livre');
+    expect($n)->toBe(2)->and(DB::table('envoi_messages')->where('inscription_id', $this->a->ins)->value('statut'))->toBe('envoye')->and(infoDate($this->a))->toBeNull();
+});
+
+test('trois messages livrés : le rebond du premier laisse la plus ANCIENNE des deux autres dates', function (array $ordre) {
+    $d = infoDossier($this, 'trois@client.example.test', 3);
+    DB::table('contacts')->where('id', $d->contact)->update(['created_at' => $this->lundi->modify('-5 days')->format('c')]);
+    foreach ([0, 7 * 24, 14 * 24] as $heures) {
+        expect(infoPassage($this, $d, new FauxServeurEnvoi, $heures))->toBe([Sequenceur::ENVOYE => 1]);
+    }
+    foreach ($ordre as $i => $etape) {
+        infoEvenement($d, 'livre', infoInjection($d, $etape), $i + 1);
+    }
+    expect(infoDate($d))->toBe('2026-11-16 10:00:00');
+    infoEvenement($d, 'rebond_mou', infoInjection($d, 1), 4);
+    expect(infoDate($d))->toBe('2026-11-23 10:00:00');
+})->with(['dans l’ordre' => [[1, 2, 3]], 'le troisième d’abord' => [[3, 1, 2]]]);

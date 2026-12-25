@@ -274,7 +274,7 @@ même pour un domaine qu'on n'utilise plus.
   `ENVOI_DESINSCRIPTION_URL_APP`, `ENVOI_DESINSCRIPTION_URL_API`, `ENVOI_DESINSCRIPTION_VALIDITE_JOURS`,
   `ENVOI_CLE_EMPREINTE`, `ENVOI_CLE_EMPREINTE_PERSONNES` (clé dédiée des empreintes de personnes du coffre de clés : secrète, 32 caractères au moins, stable, jamais `APP_KEY` ; la changer rend les clés existantes introuvables ; vide, le coffre refuse), `ENVOI_CLES_CODES_CAMPAGNE`, `ENVOI_CLE_CODES_CAMPAGNE_VERSION`,
   `ENVOI_SMTP_DELAI_4XX_MINUTES`, `ENVOI_SMTP_DELAI_BOITE_BLOQUEE_MINUTES`, `ENVOI_PLAFOND_JOUR`, `ENVOI_PLAFOND_GLOBAL_JOUR`,
-  `ENVOI_PLAFOND_GLOBAL_BORNE` (300, borne du plafond global ; jamais plus de 5000 ; la relever est une décision du responsable du projet).
+  `ENVOI_JOURNAL_VERROU_SECONDES` (5 ; attente du verrou du journal hors base, 30 au plus), `ENVOI_PLAFOND_GLOBAL_BORNE` (300, borne du plafond global ; jamais plus de 5000 ; la relever est une décision du responsable du projet).
 - Contrôle de la pose : chaque variable est présente dans le `.env` du serveur du CRM (jamais dans le dépôt).
 
 ## J-1 — essai à blanc

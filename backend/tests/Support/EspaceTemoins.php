@@ -56,14 +56,17 @@ final class EspaceTemoins
         Http::preventStrayRequests();
     }
 
-    /** @param  Closure(Request, string): array{0: int, 1: array<string, mixed>}|null  $reponse  (requête, destinataire) => statut et corps ; par défaut, tout est accepté */
-    public static function serveur(Closure $reponse): void
+    /**
+     * @param  Closure(Request, string): array{0: int, 1: array<string, mixed>}|null  $reponse  (requête, destinataire) => statut et corps ; par défaut, tout est accepté
+     * @param  (Closure(Request): (array{0: int, 1: array<string, mixed>}|null))|null  $autre  réponse aux autres appels (commandes, santé)
+     */
+    public static function serveur(Closure $reponse, ?Closure $autre = null): void
     {
-        Http::fake(['*' => function (Request $r) use ($reponse) {
+        Http::fake(['*' => function (Request $r) use ($reponse, $autre) {
             $ws = $r->header('X-Envoi-Workspace')[0];
             $envoi = str_ends_with($r->url(), SignatureEnvoi::CHEMIN_INJECTIONS);
             $c = (array) json_decode($r->body(), true);
-            [$statut, $donnees] = ($envoi ? $reponse($r, (string) $c['rcpt_to']) : null)
+            [$statut, $donnees] = ($envoi ? $reponse($r, (string) $c['rcpt_to']) : ($autre === null ? null : $autre($r)))
                 ?? ($envoi ? [202, ['id_injection' => $c['id_injection'], 'etat' => 'en_file']] : [200, ['commande_id' => $c['commande_id'] ?? '', 'statut' => 'ok']]);
             $corps = json_encode($donnees + ['workspace_id' => $ws], JSON_THROW_ON_ERROR);
             $sig = SignatureEnvoi::signer('secret-de-test', SignatureEnvoi::chargeReponse($r->header('X-Envoi-Nonce')[0], $ws, $statut, $corps));

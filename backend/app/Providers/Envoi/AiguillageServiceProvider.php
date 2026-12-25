@@ -25,6 +25,7 @@ class AiguillageServiceProvider extends ServiceProvider
             ['kumo' => $app->make(FabriqueServeurKumo::class)(...)],
             fn (): bool => $app->make(PorteEnvoiReelle::class)->ouverte(),
             fn (): ListeFeuVert => $app->make(ListeFeuVert::class),
+            motifFermeture: fn (): ?string => $app->make(PorteEnvoiReelle::class)->motifFermeture(),
         ));
     }
 }

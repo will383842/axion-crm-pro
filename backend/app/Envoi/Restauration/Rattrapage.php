@@ -14,6 +14,7 @@ use App\Envoi\JourEnvoi;
 use App\Envoi\Sequence\DepotSequences;
 use App\Envoi\Sequence\Sequenceur;
 use App\Envoi\Serveur\ClientServeurEnvoiHmac;
+use App\Envoi\Serveur\JournalCommandes;
 use App\Envoi\Serveur\TirageEvenements;
 use App\Envoi\Temoins\RetourTemoins;
 use App\Support\ListeSuppression;
@@ -30,6 +31,9 @@ use Throwable;
  */
 final class Rattrapage
 {
+    /** Verrou de session PostgreSQL : un seul rattrapage à la fois, et aucune réouverture aux témoins pendant ce temps. */
+    public const VERROU = 'envoi:restauration-rattraper';
+
     /** @var list<string> phrases sans donnée personnelle */
     private array $trous = [];
 
@@ -97,7 +101,7 @@ final class Rattrapage
         $ouvert = $this->bloquants === [] && ($this->trous === [] || $ecarter);
         $trous = [...$this->bloquants, ...$this->trous];
         foreach ($espaces as $ws) {
-            $this->depot->journaliser($ws, 'restauration_rattrapage', $auteur, ['sauvegarde_le' => $sauvegardeLe->format('c'), 'trous' => $trous, 'ecarter' => $ecarter] + $this->compte);
+            $this->depot->journaliser($ws, JournalCommandes::RATTRAPAGE, $auteur, ['sauvegarde_le' => $sauvegardeLe->format('c'), 'trous' => $trous, 'ecarter' => $ecarter] + $this->compte);
         }
         Log::warning('[ENVOI] rattrapage après restauration.', ['trous' => count($trous), 'ouvert' => $ouvert] + $this->compte);
         if ($ouvert) {

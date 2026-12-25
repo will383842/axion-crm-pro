@@ -18,6 +18,8 @@ return [
 
     // Témoin de restauration et journal hors base : HORS de PostgreSQL, sur le volume `storage` commun à l'API, aux files et au planificateur.
     'hors_base_dossier' => storage_path('app/envoi-hors-base'),
+    // Attente du verrou de ce journal, en secondes (bornée de 1 à 30 dans le code) : au-delà, le message n'est PAS envoyé.
+    'journal_verrou_secondes' => (int) env('ENVOI_JOURNAL_VERROU_SECONDES', 5),
 
     'reel_actif' => filter_var(env('ENVOI_REEL_ACTIF', false), FILTER_VALIDATE_BOOLEAN) === true,
     // Bornés à [0, 300] en V0 (App\Envoi\PasserelleLocale::PLAFOND_MAX) : au-delà, injection refusée.

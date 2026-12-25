@@ -47,6 +47,7 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, SanteTemoins, Serve
      * @param  Closure(): bool  $porte  `PorteEnvoiReelle::ouverte()`
      * @param  Closure(): ListeFeuVert  $liste  liste des points du feu vert (lue à chaque appel)
      * @param  (Closure(): list<array{workspace_id: string, domaine: string, adaptateur: string}>)|null  $couplesPortes  lecteur des couples (espace, domaine, adaptateur réel) (défaut : `envoi_couples_reels_portes()`)
+     * @param  (Closure(): ?string)|null  $motifFermeture  `PorteEnvoiReelle::motifFermeture()`, pour dire la vraie raison d'une porte fermée
      */
     public function __construct(
         private readonly ServeurEnvoi $faux,
@@ -57,6 +58,7 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, SanteTemoins, Serve
         private readonly ?Closure $couplesPortes = null,
         private readonly GardeConformiteSortie $garde = new GardeConformiteSortie,
         private readonly JournalCommandes $journal = new JournalCommandes,
+        private readonly ?Closure $motifFermeture = null,
     ) {}
 
     public function injecter(MessageAEnvoyer $message): ResultatInjection
@@ -267,11 +269,17 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, SanteTemoins, Serve
     private function reprendreKumo(string $ws, int $repere): ?string
     {
         if (! ($this->porte)()) {
+            $motif = $this->motifFermeture === null ? null : ($this->motifFermeture)();
+            if ($motif !== null && (bool) config('envoi.reel_actif')) {
+                return "envoi fermé, aucune commande n’a été envoyée au serveur : {$motif}. Ensuite, relancer envoi:reprendre.";
+            }
+
             return 'envoi réel éteint, aucune commande n’a été envoyée au serveur. Quand le responsable du projet aura rallumé ENVOI_REEL_ACTIF, relancer envoi:reprendre.';
         }
         $motifs = $this->motifsFeuVert($ws);
         if ($motifs !== [] && ! $this->filePourTemoinsSeuls($ws)) {
-            return 'le feu vert ne permet pas de continuer (' . implode(', ', $motifs) . '). Corriger ces points, puis relancer envoi:reprendre.';
+            return 'le feu vert ne permet pas de continuer (' . implode(', ', $motifs) . '). Corriger ces points, puis relancer envoi:reprendre.'
+                . ($this->journal->rattrape($ws) ? ' Après une restauration, pour écrire aux seuls témoins avant le feu vert : envoi:restauration-file-vide.' : '');
         }
         $domaines = WorkspaceContext::run($ws, fn () => DB::table('envoi_domaines')->where('workspace_id', $ws)->where('adaptateur', 'kumo')->orderBy('nom')->pluck('nom')->all());
         if ($domaines === []) {
@@ -487,7 +495,7 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, SanteTemoins, Serve
      */
     private function filePourTemoinsSeuls(string $ws): bool
     {
-        return ! WorkspaceContext::run($ws, fn (): bool => DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->whereIn('commande', ['temoins_off', 'restauration_rattrapage'])->exists())
+        return ! WorkspaceContext::run($ws, fn (): bool => DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->whereIn('commande', ['temoins_off', JournalCommandes::RATTRAPAGE])->exists())
             && $this->temoinsPrets($ws);
     }
 

@@ -7,11 +7,13 @@ use App\Envoi\Chauffe\GardeChauffe;
 use App\Envoi\Chauffe\ResolveurFournisseur;
 use App\Envoi\Contrat\ConsultationAcceptation;
 use App\Envoi\Contrat\EtatMessage;
+use App\Envoi\Contrat\EtatReprise;
 use App\Envoi\Contrat\EtatServeur;
 use App\Envoi\Contrat\LotEvenements;
 use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Contrat\NatureReport;
 use App\Envoi\Contrat\RenvoiParMemeCle;
+use App\Envoi\Contrat\RepriseEspace;
 use App\Envoi\Contrat\ResultatInjection;
 use App\Envoi\Contrat\SanteServeur;
 use App\Envoi\Contrat\ServeurEnvoi;
@@ -47,9 +49,9 @@ use Throwable;
  *      et JAMAIS de renvoi automatique sauf serveur dédoublonnant par clé (RenvoiParMemeCle). Deux workers ne
  *      peuvent pas dépasser le plafond : la réservation est comptée sous le même verrou.
  * Le jour est le jour civil d'Europe/Paris (JourEnvoi).
- * Le mode témoins ne s'éteint que par `envoi:temoins-off` (voir DepotSocle).
+ * Le mode témoins ne s'éteint que par `envoi:temoins-off` et se rallume par `envoi:temoins-on` (voir DepotSocle).
  */
-final class PasserelleLocale implements ConsultationAcceptation, ServeurEnvoi
+final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, ServeurEnvoi
 {
     /** Borne haute V0 des plafonds (par espace et global) : au-delà, la configuration est rejetée. */
     public const PLAFOND_MAX = 300;
@@ -110,7 +112,8 @@ final class PasserelleLocale implements ConsultationAcceptation, ServeurEnvoi
 
         // (A) Transaction COURTE sous le verrou du jour : portes, chauffe, plafonds, puis RÉSERVATION (elle compte). COMMIT.
         $perimee = false; // la réservation de CETTE clé vient d'être périmée ici (alerte déjà émise : le séquenceur n'en émet pas une seconde)
-        $decision = $this->depot->sousVerrouInjection($jour, function () use ($message, $ws, $jour, $plafond, $global, $dur, $fournisseur, &$perimee): ResultatInjection|string {
+        $rejeu = null; // jeton du rejeu commencé sous le verrou : `envoi:temoins-on` l'attend, comme une réservation
+        $decision = $this->depot->sousVerrouInjection($jour, function () use ($message, $ws, $jour, $plafond, $global, $dur, $fournisseur, &$perimee, &$rejeu): ResultatInjection|string {
             $perimee = false;
             // (D) Réservation restée `reservee` trop longtemps (même horloge que la réservation) : issue inconnue => `a_verifier`
             // (compte toujours). L'alerte ne part qu'APRÈS le COMMIT de cette conclusion.
@@ -144,6 +147,9 @@ final class PasserelleLocale implements ConsultationAcceptation, ServeurEnvoi
                 // comptée : on n'applique que les portes, sans recompter les quotas. Une porte fermée = attente, serveur non appelé.
                 if ($etat !== 'acceptee' && $this->serveur instanceof RenvoiParMemeCle && $this->chauffe?->portes($message, $this->instant(), $fournisseur) !== null) {
                     return ResultatInjection::reporte($jour->modify('+1 day'));
+                }
+                if ($this->serveur instanceof RenvoiParMemeCle) {
+                    $rejeu = $this->depot->debuterRejeu($ws, $jour, $message->cleIdempotence);
                 }
 
                 return $etat;
@@ -179,12 +185,16 @@ final class PasserelleLocale implements ConsultationAcceptation, ServeurEnvoi
             return $decision;
         }
         if ($decision !== self::RESERVEE) {
-            return $this->rejouer($message, $decision, $ws, $jour, $fournisseur, $perimee);
+            try {
+                return $this->rejouer($message, $decision, $ws, $jour, $fournisseur, $perimee);
+            } finally {
+                $this->finirRejeu($ws, $jour, $rejeu);
+            }
         }
 
         // (B) HORS de toute transaction : le seul endroit où le serveur est appelé.
         try {
-            $resultat = $this->serveur->injecter($message);
+            $resultat = $this->remettre($message);
         } catch (EnvoiRefuse|RefusDefinitifServeur $e) {
             // Refus CERTAIN (porte du serveur, 5xx définitif) : rien n'est parti, la place est rendue, pas d'alerte « incertaine ».
             $this->conclure($ws, $jour, $message, 'liberee', $fournisseur, null, $e instanceof RefusDefinitifServeur ? DepotTentatives::REFUSEE : null, $e instanceof RefusDefinitifServeur ? $e->codeSmtp : null);
@@ -226,6 +236,41 @@ final class PasserelleLocale implements ConsultationAcceptation, ServeurEnvoi
     }
 
     /**
+     * SEUL appel au serveur. Le mode témoins est relu ici, hors verrou : `envoi:temoins-on` a pu passer depuis la réservation. Refus
+     * CERTAIN (rien n'est parti), base en échec comprise : la place est rendue, jamais `a_verifier`. Ce qui passe malgré tout entre cette
+     * lecture et l'appel est attendu par la commande.
+     */
+    private function remettre(MessageAEnvoyer $message): ResultatInjection
+    {
+        try {
+            $retenu = $this->depot->modeTemoins($message->workspaceId) && ! $this->depot->estTemoin($message->workspaceId, $message->destinataire);
+        } catch (EnvoiRefuse $e) {
+            throw $e;
+        } catch (Throwable $e) { // classe seulement : un message d'exception peut contenir une donnée de personne
+            Log::error('envoi.temoins_illisibles : mode témoins illisible juste avant l’appel, rien n’est parti.', ['workspace_id' => $message->workspaceId, 'erreur' => $e::class]);
+            throw EnvoiRefuse::lectureImpossible('mode témoins');
+        }
+        if ($retenu) {
+            throw EnvoiRefuse::horsTemoins();
+        }
+
+        return $this->serveur->injecter($message);
+    }
+
+    /** Fin non écrite (base en échec) : jamais une erreur de l'envoi lui-même. Le rejeu reste compté une heure, sens sûr. */
+    private function finirRejeu(string $ws, DateTimeImmutable $jour, ?string $jeton): void
+    {
+        if ($jeton === null) {
+            return;
+        }
+        try {
+            $this->depot->finirRejeu($ws, $jour, $jeton);
+        } catch (Throwable $e) {
+            Log::warning('envoi.rejeu_fin_non_ecrite', ['workspace_id' => $ws, 'erreur' => $e::class]);
+        }
+    }
+
+    /**
      * Rejeu d'une clé déjà réservée.
      *   - `acceptee` : le message est parti, le serveur n'est PAS rappelé (l'identifiant conservé est rendu) ;
      *   - `reservee` / `a_verifier` : renvoi seulement si le serveur dédoublonne lui-même (Kumo, simulateur), sinon JAMAIS ;
@@ -245,7 +290,7 @@ final class PasserelleLocale implements ConsultationAcceptation, ServeurEnvoi
             throw EnvoiRefuse::issueIncertaine($alerteDejaEmise); // `reservee` ou `a_verifier` en SMTP direct : on perd plutôt que de doubler
         }
         try {
-            $resultat = $this->serveur->injecter($message);
+            $resultat = $this->remettre($message);
         } catch (EnvoiRefuse|RefusDefinitifServeur|EnvoiSmtpRefuse|ServeurEnvoiRefuse $e) {
             // Refus CERTAIN d'un rejeu depuis `reservee` : la place est rendue. Depuis `a_verifier`, l'envoi précédent est
             // peut-être parti : la place reste prise.
@@ -306,6 +351,31 @@ final class PasserelleLocale implements ConsultationAcceptation, ServeurEnvoi
         if ($this->reel()) {
             $this->serveur->reprise();
         }
+    }
+
+    /** L'aiguilleur constate lui-même, porte fermée comprise (il ne contacte alors personne) : une pause restante n'est jamais tue. */
+    public function reprendreEspace(int $repere): array
+    {
+        if ($this->serveur instanceof RepriseEspace) {
+            return $this->serveur->reprendreEspace($repere);
+        }
+        if (! $this->reel() || ! $this->serveur->etat()->enPause) {
+            return [];
+        }
+        $this->serveur->reprise();
+        $enPause = $this->serveur->etat()->enPause;
+
+        return [new EtatReprise('serveur d’envoi', $enPause ? EtatReprise::EN_PAUSE : EtatReprise::REPRIS, $enPause ? 'le serveur se dit toujours en pause.' : '')];
+    }
+
+    public function repauserEspace(): array
+    {
+        if ($this->serveur instanceof RepriseEspace) {
+            return $this->serveur->repauserEspace();
+        }
+        $this->pause();
+
+        return [new EtatReprise('serveur d’envoi', $this->etat()->enPause ? EtatReprise::EN_PAUSE : EtatReprise::INCONNU, 'arrêt demandé pendant la reprise.')];
     }
 
     public function modeTemoins(): bool

@@ -23,11 +23,12 @@ final class JournalCommandes
      *
      * @param  list<string>  $cibles
      */
-    public function enregistrer(string $workspaceId, string $commandeId, string $commande, string $source, array $cibles = []): bool
+    public function enregistrer(string $workspaceId, string $commandeId, string $commande, string $source, array $cibles = [], ?int $repere = null): bool
     {
         $details = $cibles === []
             ? ['corps_sha256' => hash('sha256', $commande)]
             : ['corps_sha256' => hash('sha256', ClientServeurEnvoiHmac::corps($commandeId, $commande, $cibles)), 'cibles' => $cibles];
+        $details += $repere === null ? [] : ['repere' => $repere];
 
         return WorkspaceContext::run($workspaceId, function () use ($workspaceId, $commandeId, $commande, $source, $details): bool {
             $pose = DB::affectingStatement(
@@ -97,6 +98,145 @@ final class JournalCommandes
                    AND NOT (i.commande IN (\'pause\', \'reprise\') AND EXISTS (SELECT 1 FROM envoi_journal_commandes n WHERE n.workspace_id = i.workspace_id AND n.source = i.source AND n.commande_id IS NOT NULL AND n.commande IN (\'pause\', \'reprise\') AND n.id > i.id))
                  ORDER BY i.id LIMIT ?',
                 [$workspaceId, self::ACQUITTEMENT, $limite],
+            ),
+        )));
+    }
+
+    /** Trace de CHAQUE pause posée au registre local, écrite avec elle : une pause que le serveur n'a jamais reçue compte aussi comme un arrêt. */
+    public const PAUSE_REGISTRE = 'pause_registre';
+
+    /** Lignes du journal qui valent un arrêt demandé. */
+    private const ARRETS = [self::PAUSE_REGISTRE, 'pause', 'tout_arreter'];
+
+    /** Même clé que `DepotSocleDb` et `EnvoiSocleController::arretGeneral`. Ordre constant : celui-ci d'abord, puis {@see self::verrouPause()}. */
+    public static function verrouArretGeneral(string $workspaceId): void
+    {
+        DB::select("SELECT pg_advisory_xact_lock(hashtextextended('envoi_arret_general|' || ?, 0))", [$workspaceId]);
+    }
+
+    /** Verrou de transaction par espace : pose d'une pause, repère, contrôle avant envoi d'une reprise et levée du registre se suivent. */
+    public static function verrouPause(string $workspaceId): void
+    {
+        DB::select("SELECT pg_advisory_xact_lock(hashtextextended('envoi_kumo_pause|' || ?, 0))", [$workspaceId]);
+    }
+
+    /** À écrire sous {@see self::verrouPause()}, dans la transaction qui pose la pause. */
+    public function marquerPause(string $workspaceId): void
+    {
+        WorkspaceContext::run($workspaceId, fn () => DB::table('envoi_journal_commandes')->insert(['workspace_id' => $workspaceId, 'commande' => self::PAUSE_REGISTRE, 'auteur' => 'registre']));
+    }
+
+    /** Dernier numéro du journal de l'espace, lu sous le verrou : toute pause posée ensuite porte un numéro plus grand. */
+    public function repere(string $workspaceId): int
+    {
+        return WorkspaceContext::run($workspaceId, fn (): int => DB::transaction(function () use ($workspaceId): int {
+            self::verrouPause($workspaceId);
+
+            return (int) DB::table('envoi_journal_commandes')->where('workspace_id', $workspaceId)->max('id');
+        }));
+    }
+
+    /** Un arrêt a-t-il été demandé depuis ce repère, ou « Tout arrêter » est-il armé ? À lire sous {@see self::verrouPause()} pour en décider. */
+    public function arretDepuis(string $workspaceId, int $repere): bool
+    {
+        return WorkspaceContext::run($workspaceId, fn (): bool => DB::table('envoi_journal_commandes')->where('workspace_id', $workspaceId)->where('id', '>', $repere)
+            ->whereIn('commande', self::ARRETS)->exists()
+            || $this->arretArme($workspaceId));
+    }
+
+    private function arretArme(string $workspaceId): bool
+    {
+        return DB::table('envoi_drapeaux')->where('workspace_id', $workspaceId)->where('tout_arreter', true)->exists();
+    }
+
+    /** Intention de reprise, écrite SEULEMENT si aucun arrêt n'est postérieur au repère. Faux : dépassée, ne rien envoyer. */
+    public function enregistrerReprise(string $workspaceId, string $commandeId, string $source, int $repere): bool
+    {
+        return DB::transaction(function () use ($workspaceId, $commandeId, $source, $repere): bool {
+            self::verrouPause($workspaceId);
+            if ($this->arretDepuis($workspaceId, $repere)) {
+                return false;
+            }
+            $this->enregistrer($workspaceId, $commandeId, 'reprise', $source, [], $repere);
+
+            return true;
+        });
+    }
+
+    /**
+     * Un arrêt est arrivé pendant une reprise déjà partie : faut-il renvoyer une pause au serveur ? Décidé et écrit au journal sous le verrou.
+     * Une reprise demandée APRÈS cet arrêt a pris le relais : c'est elle qui répond de l'état du serveur, une pause la démentirait.
+     *
+     * @return 'sans_arret'|'remplacee'|'a_envoyer' `a_envoyer` : l'intention de pause est au journal (rejouée si l'envoi échoue)
+     */
+    public function confirmerArret(string $workspaceId, string $source, int $repere, string $pauseId): string
+    {
+        return WorkspaceContext::run($workspaceId, fn (): string => DB::transaction(function () use ($workspaceId, $source, $repere, $pauseId): string {
+            self::verrouPause($workspaceId);
+            if (! $this->arretDepuis($workspaceId, $repere)) {
+                return 'sans_arret';
+            }
+            $journal = fn () => DB::table('envoi_journal_commandes')->where('workspace_id', $workspaceId);
+            $dernierArret = (int) $journal()->whereIn('commande', self::ARRETS)->max('id');
+            if ($journal()->where('commande', 'reprise')->where('source', $source)->whereNotNull('commande_id')->where('id', '>', $dernierArret)->exists()) {
+                return 'remplacee';
+            }
+            $this->enregistrer($workspaceId, $pauseId, 'pause', $source);
+
+            return 'a_envoyer';
+        }));
+    }
+
+    /** Au-delà, une reprise sans réponse n'est plus renvoyée d'elle-même : la situation a pu changer, un humain doit la redemander. */
+    public const REPRISE_VALIDE_MINUTES = 60;
+
+    /** @return array{repere: ?int, valide: bool} repère null (intention d'avant cette règle) : on ne sait pas, donc jamais renvoyée */
+    public function intentionReprise(string $workspaceId, string $commandeId): array
+    {
+        $l = WorkspaceContext::run($workspaceId, fn () => DB::selectOne(
+            'SELECT details, cree_le BETWEEN clock_timestamp() - make_interval(mins => ?) AND clock_timestamp() AS valide FROM envoi_journal_commandes WHERE workspace_id = ? AND commande_id = ?',
+            [self::REPRISE_VALIDE_MINUTES, $workspaceId, $commandeId],
+        ));
+        $repere = $l === null ? null : (json_decode((string) $l->details, true)['repere'] ?? null);
+
+        return ['repere' => is_int($repere) ? $repere : null, 'valide' => $l !== null && (bool) $l->valide];
+    }
+
+    /** Une commande sans réponse depuis moins que cela peut encore être en route (délais du client bornés à 30 s, attente de la passerelle comprise). */
+    public const EN_ROUTE_SECONDES = 120;
+
+    /**
+     * État de chaque serveur (source) de l'espace, d'après sa DERNIÈRE commande pause ou reprise : `aucune`, `pause` (acquittée), `repris`,
+     * ou `inconnu`. Inconnu : dernière commande sans réponse valable, ou commande contraire plus ancienne qui a pu arriver
+     * APRÈS elle au serveur (réponse reçue après la demande, ou encore attendue). Dans le doute, jamais `repris` ni `pause`.
+     *
+     * @return list<array{source: string, actif: bool, etat: 'aucune'|'pause'|'repris'|'inconnu'}>
+     */
+    public function etatServeurs(string $workspaceId): array
+    {
+        $acquittement = 'SELECT 1 FROM envoi_journal_commandes a WHERE a.workspace_id = c.workspace_id AND a.commande = \'' . self::ACQUITTEMENT . '\' AND a.cle_idempotence = c.commande_id';
+
+        return WorkspaceContext::run($workspaceId, fn (): array => array_values(array_map(
+            static fn ($l): array => ['source' => (string) $l->source, 'actif' => (bool) $l->actif, 'etat' => match (true) {
+                $l->commande === null => 'aucune',
+                ! $l->acquittee || $l->contraire_tardive => 'inconnu',
+                default => $l->commande === 'pause' ? 'pause' : 'repris',
+            }],
+            DB::select(
+                "SELECT s.source, s.actif, d.commande, d.acquittee,
+                        EXISTS (
+                            SELECT 1 FROM envoi_journal_commandes c
+                            WHERE c.workspace_id = s.workspace_id AND c.source = s.source AND c.commande IN ('pause', 'reprise') AND c.commande <> d.commande AND c.commande_id IS NOT NULL AND c.id < d.id
+                              AND ((c.cree_le > now() - make_interval(secs => ?) AND NOT EXISTS ({$acquittement})) OR EXISTS ({$acquittement} AND a.id > d.id))
+                        ) AS contraire_tardive
+                 FROM envoi_serveurs s
+                 LEFT JOIN LATERAL (
+                    SELECT c.id, c.commande, EXISTS ({$acquittement}) AS acquittee FROM envoi_journal_commandes c
+                    WHERE c.workspace_id = s.workspace_id AND c.source = s.source AND c.commande_id IS NOT NULL AND c.commande IN ('pause', 'reprise')
+                    ORDER BY c.id DESC LIMIT 1
+                 ) d ON true
+                 WHERE s.workspace_id = ? ORDER BY s.source",
+                [self::EN_ROUTE_SECONDES, $workspaceId],
             ),
         )));
     }

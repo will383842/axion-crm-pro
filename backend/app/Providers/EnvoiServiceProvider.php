@@ -33,6 +33,7 @@ use App\Envoi\Imap\RecepteurRetours;
 use App\Envoi\Imap\RecepteurRetoursCrm;
 use App\Envoi\Imap\RecepteurRetoursEnChaine;
 use App\Envoi\Imap\RecepteurRetoursFreins;
+use App\Envoi\Imap\RecepteurRetoursInformation;
 use App\Envoi\Imap\RecepteurRetoursReponses;
 use App\Envoi\Imap\RecepteurRetoursSequence;
 use App\Envoi\Imap\RegistreMessagesEnvoyes;
@@ -151,6 +152,7 @@ class EnvoiServiceProvider extends ServiceProvider
         // Aucune écriture dans `envoi_drapeaux`. Tout reste derrière ENVOI_RELEVE_ACTIF (faux) et ENVOI_REEL_ACTIF (faux).
         $this->app->bind(RecepteurRetours::class, fn ($app) => new RecepteurRetoursEnChaine(
             new RecepteurRetoursCrm,
+            new RecepteurRetoursInformation, // art. 14 ; avant les freins : même ordre de verrous que `TirageEvenements`
             new RecepteurRetoursFreins($app->make(AppliquerRetour::class)),
             RecepteurRetoursSequence::parDefaut(),
             $app->make(RecepteurRetoursReponses::class),

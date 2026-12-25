@@ -309,6 +309,19 @@ test('drapeaux absents, ou témoins éteints sans lien avec le feu vert en vigue
     expect(app(ListeFeuVert::class)->motifsDeNePasContinuer($this->ws))->toBe(['drapeaux_absents']);
 });
 
+test('la DERNIÈRE sortie des témoins fait foi, jamais une plus ancienne', function () {
+    fvcToutVert($this->ws);
+    expect(fvcAccorder($this->ws))->toBe(200);
+    $decision = app(ListeFeuVert::class)->derniereDecision($this->ws)['id'];
+    fvcRoutine($this->ws, $this->j);
+    Carbon::setTestNow($this->j);
+    (new DepotSocleDb)->eteindreTemoins($this->ws, 'test', $decision - 1);
+    (new DepotSocleDb)->eteindreTemoins($this->ws, 'test', $decision);
+    expect(app(ListeFeuVert::class)->motifsDeNePasContinuer($this->ws))->toBe([]);
+    (new DepotSocleDb)->eteindreTemoins($this->ws, 'test', $decision - 1);
+    expect(app(ListeFeuVert::class)->motifsDeNePasContinuer($this->ws))->toBe(['temoins_eteints_sans_feu_vert']);
+});
+
 test('envoi:temoins-off est refusée sans feu vert accordé (aucune décision, retiré, espace invalide) et n’écrit rien', function (string $cas) {
     if ($cas === 'retire') {
         AccordFeuVert::poser($this->ws);
@@ -322,6 +335,7 @@ test('envoi:temoins-off est refusée sans feu vert accordé (aucune décision, r
 
 test('envoi:temoins-off journalise la décision qui l’autorise', function () {
     $id = AccordFeuVert::poser($this->ws);
+    AccordFeuVert::temoinsVerts($this->ws);
 
     expect(Artisan::call('envoi:temoins-off', ['workspace' => $this->ws, '--auteur' => 'test']))->toBe(0);
 

@@ -2,6 +2,7 @@
 
 use App\Envoi\Chauffe\ResolveurEnMemoire;
 use App\Envoi\Chauffe\ResolveurFournisseur;
+use App\Envoi\Depot\PreuveLecture;
 use App\Envoi\Registre\EmpreinteRegistre;
 use App\Envoi\Serveur\SignatureEnvoi;
 use App\Envoi\Serveur\TirageEvenements;
@@ -484,4 +485,54 @@ test('--reprendre sur une nouvelle époque : les événements de plus de 30 jour
     $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws, '--reprendre' => 'srv1'])->expectsOutputToContain('10 événement(s) rattrapé(s), 0 perdu(s)')->assertSuccessful();
 
     expect(tirageNombre($this->ws))->toBe(15);
+});
+
+function tirageEtatLecture(string $ws): string
+{
+    return PreuveLecture::etat($ws, PreuveLecture::EVENEMENTS, 'srv1', 45);
+}
+
+test('preuve de lecture : aucune en panne ; à jour après une lecture complète, même sans événement', function () {
+    $panne = true;
+    Http::fake(['*' => function (Request $r) use (&$panne) {
+        return $panne ? Http::response('boom', 500) : tiragePasserelle(0, 0)($r);
+    }]);
+    $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws])->assertFailed();
+    expect(tirageEtatLecture($this->ws))->toBe('inconnue');
+    $panne = false;
+    $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws])->assertSuccessful();
+    expect(tirageEtatLecture($this->ws))->toBe('a_jour');
+});
+
+test('preuve de lecture : retard de plus d’un lot, en retard tant que le dernier lot n’est pas lu, même si la suite échoue', function () {
+    $etats = [];
+    $total = 0;
+    $panne = false;
+    Http::fake(['*' => function (Request $r) use (&$etats, &$total, &$panne) {
+        $etats[] = tirageEtatLecture($this->ws);
+
+        return $panne && count($etats) > 1 ? Http::response('boom', 500) : tiragePasserelle($total, 0)($r);
+    }]);
+    $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws])->assertSuccessful(); // à jour : boîte vide
+    [$etats, $total, $panne] = [[], 503, true];
+    $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws])->assertFailed();
+    expect($etats)->toBe(['a_jour', 'en_retard'])->and(tirageEtatLecture($this->ws))->toBe('en_retard');
+    $panne = false;
+    $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws])->assertSuccessful();
+    expect(tirageEtatLecture($this->ws))->toBe('a_jour');
+});
+
+test('preuve de lecture : lot plein déjà rangé par un autre tirage ⇒ aucun événement nouveau, mais PAS à jour', function () {
+    Http::fake(['*' => function (Request $r) {
+        parse_str((string) parse_url($r->url(), PHP_URL_QUERY), $q);
+        $reponse = tiragePasserelle(1000, 0)($r);
+        if ($q['curseur'] === '') { // pendant cet appel, l'autre tirage range ce même lot
+            DB::table('envoi_serveurs')->where('workspace_id', $this->ws)->update(['epoque_passerelle' => '0123456789abcdef']);
+            DB::table('envoi_evenements_serveur')->insert(array_map(fn (int $i): array => ['workspace_id' => $this->ws, 'source' => 'srv1', 'epoque' => '0123456789abcdef', 'sequence' => $i, 'event_id' => tirageEvt($i, 'livre')['event_id'], 'type' => 'livre', 'id_injection' => ''], range(1, 500)));
+        }
+
+        return $reponse;
+    }]);
+    $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws])->expectsOutputToContain('0 événement(s) nouveau')->assertSuccessful();
+    expect(tirageEtatLecture($this->ws))->toBe('en_retard');
 });

@@ -16,7 +16,7 @@ use RuntimeException;
  * écrit dans `envoi_messages_envoyes` et retrouvé par la relève. Sans signature DKIM côté CRM (le remplacement
  * invaliderait la signature) : le serveur signe. Aucun suivi d'ouverture.
  */
-final class ComposeurSequenceMessage implements ComposeurSequence
+final class ComposeurSequenceMessage implements ComposeurSequence, MentionAttendue
 {
     /** @param array<string, mixed> $identite lue par `SourceExpeditionDb` (déjà contrôlée : aucun champ vide) */
     public function __construct(private readonly ComposeurMessage $composeur, private readonly array $identite) {}
@@ -62,6 +62,11 @@ final class ComposeurSequenceMessage implements ComposeurSequence
     private static function entite(array $identite): string
     {
         return trim((string) $identite['raison_sociale'] . ' ' . (string) $identite['forme']);
+    }
+
+    public function mentionAttendue(): string
+    {
+        return self::pied($this->identite);
     }
 
     /**

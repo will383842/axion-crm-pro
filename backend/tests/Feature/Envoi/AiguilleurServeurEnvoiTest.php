@@ -521,7 +521,7 @@ function aigCommitte(string $domaine = 'k.example.test'): array
 function aigNettoyer(string $ws): void
 {
     $o = DB::connection('pgsql_owner');
-    foreach (['envoi_journal_commandes', 'envoi_drapeaux'] as $t) {
+    foreach (['envoi_journal_commandes', 'envoi_drapeaux', 'envoi_kumo_etat'] as $t) { // registre : une pause dont l'adaptateur échoue y est posée
         $o->transaction(function () use ($o, $t, $ws): void {
             $o->statement("ALTER TABLE {$t} DISABLE TRIGGER USER");
             $o->table($t)->where('workspace_id', $ws)->delete();

@@ -191,6 +191,47 @@ final class ClientServeurEnvoiHmac implements CommandeurReprise, TireurEvenement
         return $this->appeler($prep, $workspaceId, 'GET', SignatureEnvoi::CHEMIN_INJECTIONS . '/' . $idInjection, '', '');
     }
 
+    /** Forme EXACTE d'une clé publique RSA 2048 (DER en base64), comme le CHECK de `envoi_dkim_publiques` : une clé privée n'y tient pas. */
+    private const CLE_PUBLIQUE = '#^MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA[A-Za-z0-9+/]{342}IDAQAB$#D';
+
+    /** Même forme que la passerelle (`Dkim\CreationCles`). */
+    public static function selecteurDkimValide(string $selecteur): bool
+    {
+        return preg_match('/^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/D', $selecteur) === 1;
+    }
+
+    /**
+     * EM-14 : demande au serveur de CRÉER une clé DKIM. Même canal que les autres commandes, sans passer par {@see self::commander()} :
+     * le rejoueur ne doit jamais refaire seul une demande confirmée par un code. Seuls la clé publique (forme contrôlée) et un mot
+     * d'erreur connu sortent d'ici ; tout autre champ de la réponse est ignoré, jamais cité.
+     *
+     * @return array{publique?: string, erreur: ?string}
+     *
+     * @throws ServeurEnvoiRefuse issue inconnue : refaire la demande avec le même `$commandeId`
+     */
+    public function genererDkim(string $workspaceId, string $source, string $commandeId, string $domaine, string $selecteur, string $role): array
+    {
+        $prep = $this->preparer($workspaceId, $source);
+        if (! SignatureEnvoi::estUuid($commandeId) || ! self::selecteurDkimValide($selecteur) || ! in_array($role, ['principal', 'secours'], true)) {
+            throw ServeurEnvoiRefuse::motif('demande de clé DKIM invalide.');
+        }
+        $corps = json_encode(['commande_id' => $commandeId, 'commande' => 'dkim_generer', 'domaine' => $domaine, 'selecteur' => $selecteur, 'role' => $role], JSON_THROW_ON_ERROR);
+        ['statut' => $statut, 'json' => $json] = $this->appeler($prep, $workspaceId, 'POST', SignatureEnvoi::PREFIXE_COMMANDES . 'dkim_generer', $corps, $corps, [404, 409, 422, 503]);
+        if ($statut !== 200) {
+            $erreur = $json['erreur'] ?? null;
+
+            return ['erreur' => is_string($erreur) && preg_match('/^[a-z_]{1,40}$/D', $erreur) === 1 ? $erreur : null];
+        }
+        $r = is_array($json['resultat'] ?? null) ? $json['resultat'] : [];
+        $publique = $r['publique'] ?? null;
+        if (($json['statut'] ?? null) !== 'ok' || ($json['commande_id'] ?? null) !== $commandeId || ($r['selecteur'] ?? null) !== $selecteur
+            || ! is_string($publique) || preg_match(self::CLE_PUBLIQUE, $publique) !== 1) {
+            throw ServeurEnvoiRefuse::motif('réponse invalide (clé DKIM).');
+        }
+
+        return ['publique' => $publique, 'erreur' => null];
+    }
+
     /** @return array{epoque: ?string, bloque: bool} */
     private function etatTirage(string $workspaceId, string $source): array
     {

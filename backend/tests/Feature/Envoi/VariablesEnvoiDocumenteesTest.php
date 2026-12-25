@@ -1,6 +1,8 @@
 <?php
 
 use Illuminate\Support\Facades\Artisan;
+use Symfony\Component\Console\Exception\ExceptionInterface;
+use Symfony\Component\Console\Input\StringInput;
 use Tests\TestCase;
 
 uses(TestCase::class); // démarre l'application (Artisan::all()) ; aucune base n'est ouverte.
@@ -141,5 +143,115 @@ it('ne met dans JOUR-J.md aucune IP hors documentation', function () {
     preg_match_all('/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/', $texte, $ips);
     foreach ($ips[0] as $ip) {
         expect(str_starts_with($ip, '192.0.2.') || str_starts_with($ip, '198.51.100.') || $ip === '127.0.0.1')->toBeTrue("IP hors RFC 5737 (hors boucle locale) : {$ip}");
+    }
+});
+
+// Le CRM tourne en conteneurs : `.env` n'est lu qu'à leur création, et seul `storage` survit à un déploiement.
+it('ne fait jamais relire .env par config:clear ni queue:restart dans les procédures d’envoi', function (string $fichier) {
+    $texte = (string) file_get_contents(x9Racine() . '/' . $fichier);
+
+    expect(preg_match('/php artisan (config:clear|queue:restart)/', $texte))->toBe(0)
+        ->and($texte)->toContain('`recreer`');
+})->with(['docs/envoi/JOUR-J.md', 'docs/envoi/runbook-serveur-perdu.md']);
+
+it('pose les certificats du CRM dans le seul volume que montent api, horizon et scheduler', function () {
+    $jourj = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
+    $prod = (string) file_get_contents(x9Racine() . '/docker-compose.prod.yml');
+
+    foreach (['CA_PATH=/var/www/html/storage/envoi-serveur/ac.pem', 'CLIENT_CERT_PATH=/var/www/html/storage/envoi-serveur/client.pem', 'CLIENT_KEY_PATH=/var/www/html/storage/envoi-serveur/client.key'] as $chemin) {
+        expect($jourj)->toContain('ENVOI_SERVEUR_' . $chemin);
+    }
+    foreach (['api', 'horizon', 'scheduler'] as $service) {
+        expect(preg_match("/^  {$service}:\n(?:(?:    .*| *)\n)*?    volumes: !override\n      - api-storage:\\/var\\/www\\/html\\/storage\n(?!      - )/m", $prod))->toBe(1, $service);
+    }
+});
+
+it('allume la passerelle avant le CRM au J0, et la coupe après « Tout arrêter »', function () {
+    $texte = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
+    $j0 = (string) strstr((string) strstr($texte, '## J0 '), '## Après la sortie des témoins', true);
+    $coupure = (string) strstr((string) strstr($texte, '## Coupure'), '## Lever la pause', true);
+
+    foreach ([$j0, $coupure] as $section) {
+        expect($section)->toContain('/etc/passerelle/passerelle.env')->toContain('systemctl restart axion-passerelle')->toContain('`recreer`');
+    }
+    expect(strpos($j0, '/etc/passerelle/passerelle.env'))->toBeLessThan(strpos($j0, 'ENVOI_K1_ACTIF=true'))
+        ->and(strpos($coupure, 'envoi:tout-arreter'))->toBeLessThan(strpos($coupure, '/etc/passerelle/passerelle.env'));
+});
+
+it('pose les certificats en 0700 et 0600, contrôle les trois par leur nom et fait effacer toutes les copies de la clé', function () {
+    $texte = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
+    $etape = (string) strstr((string) strstr($texte, '## J-21 — passerelle'), '- Retour arrière', true);
+
+    expect($etape)->toContain('install -d -m 0700 -o www-data -g www-data storage/envoi-serveur')
+        ->toContain('sh -c "umask 077; cat >')
+        ->toContain('cat ac.pem client.pem client.key >/dev/null')
+        ->toContain('poste d\'administration (`client.key` surtout)')
+        ->not->toContain('*.pem');
+});
+
+it('garde l’ordre qui protège les vrais destinataires : témoins avant reprise, « Tout arrêter » avant les drapeaux', function () {
+    $runbook = (string) file_get_contents(x9Racine() . '/docs/envoi/runbook-serveur-perdu.md');
+    $etape5 = (string) strstr((string) strstr($runbook, '### 5. '), '### 6. ', true);
+    $coupure = (string) strstr((string) strstr((string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md'), '## Coupure'), '## Lever la pause', true);
+
+    expect($etape5)->toMatch('/^1\. `php artisan envoi:temoins-on .*code 0.*\n(?: .*\n)*2\. .*ENVOI_REEL_ACTIF=true.*\n3\. `php artisan envoi:reprendre /mu')
+        ->toContain('envoi:perimer-reservations')
+        ->and($coupure)->toMatch('/^1\. .*`php artisan envoi:tout-arreter .*\n(?: .*\n)*2\. .*`ENVOI_REEL_ACTIF=false`/mu');
+});
+
+it('contrôle l’envoi réel de la passerelle par --verifier, jamais par /proc (php-fpm l’écrase)', function () {
+    $texte = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
+
+    expect($texte)->not->toContain('/environ')
+        ->and((string) strstr((string) strstr($texte, '## J0 '), '## Après', true))->toContain('« envoi reel : ALLUME »')
+        ->and((string) strstr((string) strstr($texte, '## Coupure'), '## Lever', true))->toContain('« envoi reel : ETEINT »');
+});
+
+it('dit comment poser le résolveur dédié et plusieurs IP, comment sortir d’un envoi tué, et sous quelle forme écrire passerelle.env', function () {
+    $jourj = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
+    $runbook = (string) file_get_contents(x9Racine() . '/infra/serveur-envoi/RUNBOOK.md');
+    $perdu = (string) file_get_contents(x9Racine() . '/docs/envoi/runbook-serveur-perdu.md');
+    $section = static fn (string $debut, string $fin): string => (string) strstr((string) strstr($jourj, $debut), $fin, true);
+
+    expect($section('## J-21 — IP inscrites', '## Commandes en lot'))->toContain('LISTES_NOIRES_RESOLVEUR=<IP_PRIVEE_RESOLVEUR>')
+        ->toContain('nom inverse')->toContain('DQS')->toContain('`non_fiables=0`')
+        ->and($section('## Commandes en lot', '## Facultatif'))->toContain('IP_ENVOI=<IP_ENVOI_1>,<IP_ENVOI_2>,<IP_ENVOI_3>')->toContain('sources.json')
+        ->and($section('## Revenir aux témoins', '## Coupure'))->toContain('envoi:perimer-reservations')
+        ->and($section('## J0 ', '## Après'))->toContain('exactement `ENVOI_REEL_ACTIF=true`')
+        ->and($jourj)->not->toMatch('/blocages? connus?/i')
+        ->and($runbook)->toContain('2 à 8 séparées par des virgules')->toContain('systemctl reset-failed axion-passerelle')
+        ->and($perdu)->toContain('toutes les IP d\'envoi dans `IP_ENVOI`');
+});
+
+it('ne cite que des commandes envoi:* dont les arguments et options existent', function () {
+    $texte = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
+    preg_match_all('/php artisan (envoi:[^`\n#&|;]+)/', $texte, $m);
+    $fautes = [];
+    foreach ($m[1] as $ligne) {
+        $ligne = trim((string) preg_replace(['/<\/dev\/null.*/', '/<[^<>]*>/', '/"\$\w+"/'], ['', 'x', 'x'], $ligne));
+        $commande = Artisan::all()[explode(' ', $ligne)[0]];
+        $commande->mergeApplicationDefinition();
+        try {
+            (new StringInput($ligne))->bind($commande->getDefinition());
+        } catch (ExceptionInterface $e) {
+            $fautes[] = $ligne . ' : ' . $e->getMessage();
+        }
+        // Obligatoires, mais vérifiés par la commande elle-même : sans eux, elle refuse.
+        if (preg_match('/^envoi:(serveur-reel-attester|temoins-on|domaine-lever-pause|boite-lever-pause) x/', $ligne) === 1
+            && preg_match('/(?=.*--auteur=)(?=.*--motif=)/', $ligne) !== 1) {
+            $fautes[] = $ligne . ' : --auteur et --motif obligatoires';
+        }
+    }
+
+    expect(count($m[1]))->toBeGreaterThan(30)->and($fautes)->toBe([]);
+});
+
+it('protège l’entrée des boucles : sans </dev/null, docker compose exec avale les lignes suivantes', function () {
+    $texte = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
+    preg_match_all('/^.*\bdo php artisan .*$/m', $texte, $m);
+
+    expect($m[0])->not->toBe([]);
+    foreach ($m[0] as $ligne) {
+        expect($ligne)->toContain('</dev/null; done');
     }
 });

@@ -14,7 +14,7 @@ Serveur Hetzner **distinct** de la prod du CRM. Dossier public : aucune IP, aucu
 
 ## Installer (une fois)
 **Ubuntu 24.04 uniquement** : l'installateur refuse un autre système (le paquet `docker-compose-v2` n'existe pas sous Debian).
-1. Créer `/etc/axion-envoi/valeurs.env` (hors dépôt) : `IP_ENVOI IP_GESTION IP_CRM_PROD IP_RESOLVEUR IP_TUNNEL IP_TUNNEL_ADMIN PORT_WG CLE_PUBLIQUE_ADMIN`. **Forme exigée** (sinon refus, rien n'est modifié) : une **IPv4 unique** par valeur (jamais de `/masque`, de plage, de liste, ni adresse générique), `PORT_WG` entier 1–65535, `CLE_PUBLIQUE_ADMIN` clé WireGuard base64 de 44 caractères ; `IP_ENVOI` ≠ `IP_GESTION`.
+1. Créer `/etc/axion-envoi/valeurs.env` (hors dépôt) : `IP_ENVOI IP_GESTION IP_CRM_PROD IP_RESOLVEUR IP_TUNNEL IP_TUNNEL_ADMIN PORT_WG CLE_PUBLIQUE_ADMIN`. **Forme exigée** (sinon refus, rien n'est modifié) : une **IPv4 unique** par valeur, sauf `IP_ENVOI` : une IPv4, ou 2 à 8 séparées par des virgules, sans espace (jamais de `/masque`, de plage, ni adresse générique), `PORT_WG` entier 1–65535, `CLE_PUBLIQUE_ADMIN` clé WireGuard base64 de 44 caractères ; `IP_ENVOI` ≠ `IP_GESTION`.
 2. `./installer.sh` (à blanc : valide la forme, **rend les 4 modèles** dans un dossier temporaire et repasse le pare-feu rendu par `tests/verifier-nftables.sh --rendu`), relire, puis `./installer.sh --oui` (qui ajoute `nft -c` avant toute charge). Relançable sans danger : sur relance, `kumomta-envoi` est **redémarré** si `init.lua`, `docker-compose.yml` ou l'unité ont changé, et `wg-quick@wg0` est **rechargé** (sans couper le tunnel) si `wg0.conf` a changé. L'image Docker est tirée **avant** le chargement du pare-feu.
 3. Donner au poste d'administration la clé publique du serveur : `wg pubkey < /etc/wireguard/cle-privee` (la clé privée ne quitte jamais le serveur, n'est jamais passée en argument de commande).
 4. **Garder la console de secours Hetzner ouverte** tant que SSH-par-tunnel n'est pas vérifié.
@@ -55,6 +55,8 @@ Au premier démarrage : `docker inspect --format '{{.HostConfig.CapDrop}} {{.Hos
 ## Suspensions : en mémoire du moteur
 Les suspensions (« tout arrêter ») sont **perdues au redémarrage de KumoMTA**. La passerelle les garde notées et refuse toujours les nouveaux envois (503 `espace_en_pause`), mais **les messages déjà en file ne sont plus retenus**. Après tout redémarrage pendant une pause : relancer la commande `pause` (elle repose la suspension), puis vérifier la file.
 
+**Après tout changement de `/etc/axion-envoi/sources.json`** : `systemctl restart kumomta-envoi.service`. D'ici là, les envois concernés attendent. Envoi arrêté : relancer `pause` juste après (`envoi:tout-arreter` côté CRM), car ce redémarrage efface les suspensions du moteur.
+
 Si `pause` répond 502 et que la passerelle alerte `sources_invalides` : les sources lisibles ou déjà vues sont suspendues, mais `/etc/axion-envoi/sources.json` est faux. Le corriger, relancer `pause`, puis vérifier la file.
 
 ## `flush ruleset`
@@ -88,9 +90,9 @@ Deux écoutes, jamais d'adresse générique :
   Il masque `nginx.service` et `php8.3-fpm.service` d'Ubuntu et pose deux unités dédiées : `axion-passerelle` (php-fpm, compte `axion-passerelle` sans droits) et `axion-passerelle-web` (nginx).
 - **Secrets**, créés sur le serveur, jamais dans Git : `/etc/passerelle/passerelle.env` (`0600 root`, jamais réécrit), `ac/ac.key`, `tls/serveur.key`, `client/client.key`.
   Poser `PASSERELLE_CLES` dans `passerelle.env` avec un éditeur (`openssl rand -hex 32`, même clé dans `ENVOI_SERVEUR_SECRETS`), puis `systemctl restart axion-passerelle`.
-- **À remettre au CRM**, par le tunnel d'administration : `tls/ac.pem` (`ENVOI_SERVEUR_CA_PATH`), `client/client.pem` et `client/client.key` (`..._CLIENT_CERT_PATH`, `..._CLIENT_KEY_PATH`). Effacer ensuite `client/client.key` du serveur.
-- **Vérifier** : `--verifier` ne change rien ; code 1 s'il y a un « DEFAUT » ou un certificat expiré. Il se sert d'un certificat jetable de 5 minutes, effacé aussitôt : la clé du CRM n'est pas nécessaire. Si `PASSERELLE_CLES` est posée, il envoie aussi une vraie requête signée.
-- **Revenir en arrière** : `--retour` remet la version précédente ; si elle ne fonctionne pas, l'actuelle est gardée. Une mise à jour dont le contrôle échoue revient seule. Relancer la même version la répare sans rien retirer. Après une première pose, ou pour tout arrêter : `systemctl disable --now axion-passerelle-web axion-passerelle`.
+- **À remettre au CRM**, par le tunnel d'administration : `tls/ac.pem` (`ENVOI_SERVEUR_CA_PATH`), `client/client.pem` et `client/client.key` (`..._CLIENT_CERT_PATH`, `..._CLIENT_KEY_PATH`). Emplacement et droits côté CRM : `docs/envoi/JOUR-J.md`, « passerelle », étape 4. Effacer ensuite `client/client.key` du serveur.
+- **Vérifier** : `--verifier` ne change rien ; code 1 s'il y a un « DEFAUT » ou un certificat expiré. Il dit « envoi reel : ALLUME » ou « ETEINT », ou refuse si `passerelle.env` a changé depuis le démarrage du service (redémarrage à faire) ou n'est pas écrit sous la forme stricte (« a reecrire ») : `ENVOI_REEL_ACTIF` une seule fois, `=true` ou `=false`, sans espace ; guillemets fermés ; pas de `\` en fin de ligne. Plus de cinq redémarrages en dix secondes : systemd refuse le suivant (`start-limit-hit`) et la passerelle reste arrêtée ; `systemctl reset-failed axion-passerelle`, puis redémarrer. Il se sert d'un certificat jetable de 5 minutes, effacé aussitôt : la clé du CRM n'est pas nécessaire. Si `PASSERELLE_CLES` est posée, il envoie aussi une vraie requête signée.
+- **Revenir en arrière** : `--retour` remet la version précédente ; si elle ne fonctionne pas, l'actuelle est gardée. Une mise à jour dont le contrôle échoue revient seule. Relancer la même version la répare sans rien retirer. Passage coupé en pleine bascule : `--verifier` le signale (code 1) ; `--oui` reprend, `--retour` remet la version qui servait. Après une première pose, ou pour tout arrêter : `systemctl disable --now axion-passerelle-web axion-passerelle`.
 - **Journaux** : `journalctl -t axion_passerelle` (route, code, durée, taille) et `-t axion_passerelle_php` (alertes) ; ni adresse, ni paramètre, ni contenu.
 - **Certificats** : AC 10 ans, certificats 1 an. À moins de 30 jours, `--verifier` avertit (sans jamais annuler une mise à jour) ; `/v1/sante` donne `certificat_jours`. Renouveler :
   `--renouveler serveur` (même clé : une empreinte épinglée reste bonne) ; `--renouveler client` (clé neuve à remettre au CRM ; l'ancien certificat reste accepté jusqu'à son échéance). L'ancien fichier reste en `.precedent`.
@@ -108,7 +110,7 @@ ENVOI_REEL_ACTIF=<true_ou_false_decide_par_le_fondateur>
 - `<URL_KUMO_LOCALE>` : l'API d'administration de KumoMTA, **locale seulement** (`http://127.0.0.1:8000`, voir « Surface exposée »). Un hôte non local est refusé au démarrage.
 - La passerelle n'utilise KumoMTA (`KumoHttp`) que si `PASSERELLE_KUMO_URL` est non vide **et** `ENVOI_REEL_ACTIF` vaut exactement `true` ; sinon elle reste inactive (`KumoInactif`). Tant que le fondateur n'a pas posé `true`, rien ne part.
 - Contrôle : `curl -s http://127.0.0.1:8000/api/check-liveness/` répond, puis, depuis `<ip-crm-prod>`, le contrôle **signé** de `/v1/sante` avec le certificat client (`docs/envoi/JOUR-J.md`, section `limites.json`) rend 200. Un simple `curl` sans certificat est refusé : c'est voulu.
-- Retour arrière : vider `PASSERELLE_KUMO_URL` (ou remettre `ENVOI_REEL_ACTIF` à autre chose que `true`), puis `systemctl restart axion-passerelle` (c'est elle qui lit ces variables).
+- Retour arrière, **après** « Tout arrêter » côté CRM (sinon la file déjà acceptée part quand même) : vider `PASSERELLE_KUMO_URL` (ou remettre `ENVOI_REEL_ACTIF` à autre chose que `true`), puis `systemctl restart axion-passerelle` (c'est elle qui lit ces variables).
 - Suite : `docs/envoi/JOUR-J.md` (procédure complète du jour J).
 
 ## Hors périmètre K3 (restant)

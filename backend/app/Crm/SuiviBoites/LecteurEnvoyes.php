@@ -170,12 +170,19 @@ final class LecteurEnvoyes
         }
     }
 
-    /** La bibliothèque rend l'objet encore codé (« =?UTF-8?Q?…?= ») quand l'extension `imap` manque. */
+    /**
+     * La bibliothèque rend l'objet déjà décodé si l'extension `imap` est là, encore codé (« =?UTF-8?Q?…?= ») sinon. Seuls les morceaux codés sont
+     * donc décodés : redécoder un texte lisible en effacerait les accents.
+     */
     private static function objet(string $brut): string
     {
-        $lu = @iconv_mime_decode($brut, ICONV_MIME_DECODE_CONTINUE_ON_ERROR, 'UTF-8');
+        $lu = preg_replace_callback(
+            '/=\?[^?\s]+\?[BQ]\?[^?]*\?=(?:\s+=\?[^?\s]+\?[BQ]\?[^?]*\?=)*/i',
+            static fn (array $m): string => @iconv_mime_decode($m[0], ICONV_MIME_DECODE_CONTINUE_ON_ERROR, 'UTF-8') ?: $m[0],
+            $brut,
+        ) ?? $brut;
 
-        return mb_substr(trim((string) preg_replace('/[\x00-\x1F\x7F]+/', ' ', mb_scrub($lu === false ? $brut : $lu, 'UTF-8'))), 0, 998);
+        return mb_substr(trim((string) preg_replace('/[\x00-\x1F\x7F]+/', ' ', mb_scrub($lu, 'UTF-8'))), 0, 998);
     }
 
     /** La date écrite par l'expéditeur ; absente, illisible ou future : celle du serveur, à défaut maintenant. */

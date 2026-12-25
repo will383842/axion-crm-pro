@@ -15,6 +15,7 @@ use App\Http\Requests\StoreEmailAudienceRequest;
 use App\Http\Resources\EmailAudienceResource;
 use App\Models\EmailAudience;
 use App\Services\Audiences\AudienceBuilderService;
+use App\Services\Audiences\CalculNonLance;
 use App\Services\Audiences\CritereAudienceInvalide;
 use App\Support\DelaiRequeteSql;
 use App\Support\MasquageCoordonnees;
@@ -334,6 +335,9 @@ class AudiencesController extends ApiController
                 throw $e;
             }
             Log::error('audiences.refresh failed', ['id' => $audience->id] + TracePanne::de($e));
+            if ($e instanceof CalculNonLance) {
+                return $this->ok(['error' => 'calcul_non_lance', 'message' => CalculNonLance::MESSAGE], 503);
+            }
 
             return $this->ok(['error' => 'refresh failed'], 500);
         }

@@ -797,14 +797,14 @@ test('RefreshAudienceChunkJob peuple son audience sous SON espace, et rien sans 
     try {
         cejSousRoleApplicatif(function () use ($g) {
             cejBoucleDuWorker();
-            (new RefreshAudienceChunkJob(audienceId: $g['audience'], offset: 0, limit: 100))
+            (new RefreshAudienceChunkJob(audienceId: $g['audience']))
                 ->handle(app(AudienceBuilderService::class));
         });
         expect((int) DB::table('audience_members')->where('audience_id', $g['audience'])->count())->toBe(0);
 
         cejSousRoleApplicatif(function () use ($g) {
             cejBoucleDuWorker();
-            (new RefreshAudienceChunkJob(audienceId: $g['audience'], offset: 0, limit: 100))
+            (new RefreshAudienceChunkJob(audienceId: $g['audience']))
                 ->pourEspace($g['ws_a'])
                 ->handle(app(AudienceBuilderService::class));
         });

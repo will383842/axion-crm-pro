@@ -37,6 +37,7 @@ beforeEach(function () {
     config(['envoi.plafond_jour' => 50, 'crm.audiences.seuil_lot' => 1, 'crm.audiences.taille_lot' => 1]);
     $this->ws = F::espace('zz-csc');
     config(['crm.ingest.business_workspace' => F::slug($this->ws)]);
+    $this->fins = new ArrayObject;
     $this->contacts = [];
     foreach (range(1, 4) as $i) {
         $e = (int) DB::table('companies')->insertGetId(['workspace_id' => $this->ws, 'siren' => F::siren(), 'denomination' => 'Société fictive', 'region_code' => '84', 'discovery_source' => 'insee']);
@@ -81,14 +82,26 @@ function cscCalculer(string $file = 'null'): string
     config(["queue.connections.zz_{$file}" => ['driver' => $file], 'queue.default' => "zz_{$file}"]);
     app(AudienceBuilderService::class)->refresh(test()->segment->fresh());
 
-    return (string) DB::table('job_batches')->where('name', 'audience-refresh-' . test()->segment->id)->orderByDesc('id')->value('id');
+    $lot = (string) DB::table('job_batches')->where('name', 'audience-refresh-' . test()->segment->id)->orderByDesc('id')->value('id');
+    // Gardée comme par un worker qui a déjà lu le lot : « Mettre à jour » la retire de la base.
+    test()->fins[$lot] = app(BatchRepository::class)->find($lot)?->options['finally'][0] ?? null;
+
+    return $lot;
+}
+
+/** Le morceau de rang N : la plage de la N-ième fiche. */
+function cscMorceau(string $lot, int $rang): RefreshAudienceChunkJob
+{
+    $fiches = DB::table('contacts')->whereIn('id', test()->contacts)->orderBy('company_id')->pluck('company_id')->all();
+
+    return (new RefreshAudienceChunkJob((int) test()->segment->id, $fiches[$rang], $fiches[$rang + 1] ?? null, AudienceBuilderService::empreinte(test()->segment->fresh())))->pourEspace(test()->ws)->withBatchId($lot);
 }
 
 /** Un worker : joue ces tâches du lot. */
 function cscTaches(string $lot, int ...$rangs): void
 {
     foreach ($rangs as $rang) {
-        (new RefreshAudienceChunkJob((int) test()->segment->id, $rang, 1))->pourEspace(test()->ws)->withBatchId($lot)->handle(app(AudienceBuilderService::class));
+        cscMorceau($lot, $rang)->handle(app(AudienceBuilderService::class));
     }
 }
 
@@ -96,8 +109,7 @@ function cscTaches(string $lot, int ...$rangs): void
 function cscFin(string $lot, int $echecs = 0): void
 {
     DB::table('job_batches')->where('id', $lot)->update(['pending_jobs' => $echecs, 'failed_jobs' => $echecs, 'finished_at' => $echecs > 0 ? null : time()]);
-    $b = app(BatchRepository::class)->find($lot);
-    ($b->options['finally'][0])($b);
+    (test()->fins[$lot])(app(BatchRepository::class)->find($lot));
 }
 
 /** Le passage de chaque minute, sous le rôle applicatif. */
@@ -215,7 +227,7 @@ test('calcul bloqué depuis plus de 3 h : dit clairement ; « Mettre à jour » 
             return $lignes;
         }
     };
-    (new RefreshAudienceChunkJob((int) $this->segment->id, 0, 1))->pourEspace($this->ws)->withBatchId($mort)->handle($lent);
+    cscMorceau($mort, 0)->handle($lent);
     cscTaches($mort, 1, 2, 3);
     cscFin($mort);
     expect($this->segment->fresh()->refreshed_at)->toBeNull()->and(DB::table('audience_members')->count())->toBe(0)
@@ -290,8 +302,7 @@ test('lot déjà marqué fini, pas encore daté : le calcul relancé l\'annule, 
     $fini = time() - 60;
     DB::table('job_batches')->where('id', $lot)->update(['pending_jobs' => 0, 'finished_at' => $fini]);   // Laravel marque AVANT d'appeler `finally`
     cscCalculer();
-    $b = app(BatchRepository::class)->find($lot);
-    ($b->options['finally'][0])($b);
+    ($this->fins[$lot])(app(BatchRepository::class)->find($lot));
     cscMinute();
 
     expect($this->segment->fresh()->refreshed_at)->toBeNull()->and(cscEtat($id))->toBe('en_cours')

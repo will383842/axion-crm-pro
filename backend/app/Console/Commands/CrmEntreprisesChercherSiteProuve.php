@@ -190,7 +190,7 @@ class CrmEntreprisesChercherSiteProuve extends Command
                     }
                 };
 
-                return $this->parcourir($finder, $dryRun, $limite, $audience, $paquet, new LecturePageAccueil($concurrence, $timeout, $delai, $dormir, CrmEntreprisesVerifierSites::USER_AGENT), $fin);
+                return $this->parcourir($finder, $dryRun, $limite, $audience, $paquet, new LecturePageAccueil($concurrence, $timeout, $delai, $dormir), $fin);
             } finally {
                 DB::select('SELECT pg_advisory_unlock(hashtext(?))', [$verrou]);
             }

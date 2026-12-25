@@ -57,8 +57,10 @@ final class SemeurTablesScopees
     public const APPEND_SEUL_AVEC_FK = ['commerciaux_collectes_valeurs', 'commerciaux_collectes_propositions', 'envoi_injections_smtp', 'envoi_boites', 'envoi_oppositions', 'envoi_liens_desinscription', 'envoi_evenements', 'envoi_rattachements', 'envoi_reponses', 'envoi_reponses_classements', 'envoi_echecs_releve', 'envoi_messages_envoyes', 'envoi_chauffe_jours', 'envoi_pauses', 'envoi_inscriptions_evenements', 'envoi_feu_vert_preuves', 'envoi_temoins_journees', 'envoi_campagnes', 'envoi_campagnes_journal', 'envoi_liens_forcages', 'envoi_liens_hotes', 'envoi_liens_controles', 'envoi_campagne_codes', 'envoi_modeles', 'envoi_modele_versions', 'envoi_reputation_constats', 'envoi_temoins_acces', 'envoi_oppositions_registre', 'envoi_oppositions_linkedin', 'pl_prospects', 'pl_journal', 'pl_plafonds', 'pl_arret', 'collecte_sites', 'collecte_recettes', 'collecte_sites_journal', 'collecte_passages', 'collecte_travaux', 'commerciaux_collectes', 'commerciaux_collectes_sources', 'commerciaux_collectes_oppositions', 'commerciaux_collectes_oppositions_canaux', 'commerciaux_collectes_bases', 'commerciaux_collectes_historique', 'commerciaux_collectes_classement', 'reseau_apporteurs', 'reseau_apporteur_historique', 'reseau_apporteurs_indicateurs', 'reseau_campagnes_validations', 'reseau_enrichissements', 'reseau_enrichissements_journal', 'candidats_rapprochements', 'segments_prospects', 'envoi_regles_alerte', 'envoi_alertes_reglees', 'envoi_identite_versions', 'envoi_tentatives', 'envoi_domaines_rappels_dmarc', 'envoi_sequences_gestes', 'envoi_essais_blanc', 'envoi_feu_vert_decisions', 'envoi_injections_locales', 'envoi_oppositions_imports', 'envoi_campagnes_materialisations', 'envoi_boites_acces_imap', 'envoi_retraits_demandes', 'envoi_kumo_injections', 'envoi_kumo_etat', 'envoi_kumo_5xx', 'envoi_ips', 'envoi_pools', 'envoi_pool_membres', 'envoi_affectations', 'entreprises_ne_pas_demarcher', 'commerciaux_collectes_vues',
         'envoi_attestations_serveur_reel',
         'envoi_boites_codes_ajout',
+        'envoi_serveurs_acces',
         'envoi_cles_personnes',
         'envoi_evenements_serveur',
+        'envoi_dkim_publiques',
         // CRM v2 L8-01 : journal métier, ajout seul (déclencheur DELETE/TRUNCATE/UPDATE) + FK workspaces.
         'business_events',
         'envoi_departs',
@@ -319,6 +321,8 @@ final class SemeurTablesScopees
         'envoi_boites_acces_imap',
         // FINI-M0B : codes d'ajout de boîte (ajout seul + FK workspaces et users : APPEND_SEUL_AVEC_FK).
         'envoi_boites_codes_ajout',
+        // EM-13 : accès chiffrés au serveur d'envoi (jamais de DELETE + FK workspaces et users : APPEND_SEUL_AVEC_FK).
+        'envoi_serveurs_acces',
         // Envoi M0 PR-4 : clés de chiffrement par personne (ajout seul + FK workspaces : APPEND_SEUL_AVEC_FK).
         'envoi_cles_personnes',
         // Envoi M1 PR-5 : registre des départs, contenus chiffrés, registre des envois (ajout seul + FK workspaces : APPEND_SEUL_AVEC_FK) ; départs AVANT contenus AVANT registre.
@@ -342,6 +346,8 @@ final class SemeurTablesScopees
         'envoi_evenements',
         // ENV-L1-EVT : événements tirés du serveur d'envoi (FK workspaces).
         'envoi_evenements_serveur',
+        // EM-14 : clés DKIM publiques (jamais supprimées + FK workspaces : APPEND_SEUL_AVEC_FK).
+        'envoi_dkim_publiques',
         'envoi_curseurs_imap',
         'envoi_rattachements',
         // Envoi R12 : texte chiffré des réponses et leurs classements (ajout seul + FK workspaces).
@@ -1308,6 +1314,15 @@ final class SemeurTablesScopees
             'demande_empreinte' => 'zz',
             'expire_le' => '2099-01-01 00:00:00+00',
         ]);
+        $inserer('envoi_serveurs_acces', [
+            'source' => 'zz',
+            'geste' => 'pose',
+            'acces_chiffre' => 'zz',
+            'cle_empreinte' => 'zz',
+            'demande_par' => $user,
+            'code_empreinte' => 'zz',
+            'expire_le' => '2099-01-01 00:00:00+00',
+        ]);
         $poolId = (string) Str::uuid();
         $poolIpId = (string) Str::uuid();
         $inserer('envoi_ips', ['id' => $poolIpId, 'ref' => '192.0.2.2', 'flux' => 'prospection', 'auteur' => 'zz']);
@@ -1336,6 +1351,9 @@ final class SemeurTablesScopees
 
         $inserer('envoi_evenements_serveur', [
             'source' => 'semeur', 'epoque' => str_repeat('a', 16), 'sequence' => 1, 'event_id' => 'semeur:1', 'type' => 'livre', 'id_injection' => '',
+        ]);
+        $inserer('envoi_dkim_publiques', [
+            'domaine' => 'zz-dkim.example.invalid', 'role' => 'principal', 'selecteur' => 'zz', 'commande_id' => (string) Str::uuid(), 'demande_par' => (string) Str::uuid(),
         ]);
         $id['envoi_evenements'] = $insererAvecId('envoi_evenements', [
             'boite' => 'zz-' . $marque,

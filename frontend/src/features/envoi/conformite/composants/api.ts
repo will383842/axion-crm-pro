@@ -17,6 +17,9 @@ export type ReglagesAlertes = S['ReglagesAlertes'];
 export type ReglesPrudence = S['Regles'];
 export type Identite = S['Identite'];
 export type ConnexionCrm = S['ConnexionCrm'];
+export type AccesServeurs = S['AccesServeurs'];
+export type IpDomaines = S['IpDomaines'];
+export type ChangementIpDomaine = operations['demanderCodeIpDomaines']['requestBody']['content']['application/json'];
 export type ApercuReglages = S['ApercuReglages'];
 export type ModeAbsence = S['ModeAbsence'];
 export type EntreeCarnet = S['EntreeCarnet'];
@@ -45,6 +48,8 @@ export const CLES = {
   regles: ['envoi', 'reglages', 'regles'] as const,
   identite: ['envoi', 'reglages', 'identite'] as const,
   connexionCrm: ['envoi', 'reglages', 'connexion-crm'] as const,
+  accesServeur: ['envoi', 'reglages', 'serveur-acces'] as const,
+  ipDomaines: ['envoi', 'reglages', 'ip-domaines'] as const,
   carnet: (q: string) => ['envoi', 'carnet', q] as const,
 };
 
@@ -53,6 +58,16 @@ export function useRegistre(q: string) {
     queryKey: CLES.opposition(q),
     queryFn: async () => (await api.get<RegistreOpposition>('/envoi/opposition', { params: { q, par_page: 50 } })).data,
   });
+}
+
+/** État seul : l'API ne rend jamais l'adresse, le secret ni un certificat. */
+export function useAccesServeur() {
+  return useQuery({ queryKey: CLES.accesServeur, queryFn: async () => (await api.get<AccesServeurs>('/envoi/reglages/serveur-acces')).data });
+}
+
+/** Adresses IP, domaines et leur lien : lus en base par le serveur, sans appel au serveur d'envoi. */
+export function useIpDomaines() {
+  return useQuery({ queryKey: CLES.ipDomaines, queryFn: async () => (await api.get<IpDomaines>('/envoi/reglages/ip-domaines')).data });
 }
 
 export function useInscrireOpposition() {

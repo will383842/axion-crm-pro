@@ -9,8 +9,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
- * SEULE voie de changement de `envoi_domaines.adaptateur` (D11) : commande locale, journalisée par la fonction
- * `envoi_domaine_adaptateur_changer` (jamais par une route). Ne touche jamais `ENVOI_REEL_ACTIF`, aucun réseau.
+ * Changement LOCAL de `envoi_domaines.adaptateur` (D11), journalisé par la fonction `envoi_domaine_adaptateur_changer`, seule voie en base.
+ * La console passe par la même fonction, avec un code au propriétaire et sans `smtp` (EM-12, `ChangementIpDomaine`). Ne touche jamais `ENVOI_REEL_ACTIF`, aucun réseau.
  */
 class EnvoiDomaineAdaptateur extends Command
 {
@@ -18,7 +18,7 @@ class EnvoiDomaineAdaptateur extends Command
 
     protected $signature = 'envoi:domaine-adaptateur {workspace : identifiant du workspace} {domaine : nom du domaine d\'envoi} {adaptateur : faux, kumo ou smtp} {--auteur= : qui demande}';
 
-    protected $description = 'Choisit l\'adaptateur d\'envoi d\'un domaine (faux, kumo, smtp) — local, journalisé, jamais par API';
+    protected $description = 'Choisit l\'adaptateur d\'envoi d\'un domaine (faux, kumo, smtp) — local, journalisé';
 
     public function handle(): int
     {

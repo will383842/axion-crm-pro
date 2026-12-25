@@ -74,7 +74,13 @@ class DecisionFeuVert
     /** Verrou des décisions de l'espace, jusqu'à la fin de la transaction en cours : aucune décision, sortie des témoins ni journée de témoin ne s'intercale. */
     public static function verrouiller(string $ws): void
     {
-        DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['envoi_feu_vert_decision|' . strtolower($ws)]);
+        DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [self::cleVerrou($ws)]);
+    }
+
+    /** Même clé en verrou de session : l'essai aux témoins le tient pendant son appel au serveur, sans transaction ouverte. */
+    public static function cleVerrou(string $ws): string
+    {
+        return 'envoi_feu_vert_decision|' . strtolower($ws);
     }
 
     /** `If-Match` : accepte la forme entre guillemets (et faible `W/"…"`) ; vide ⇒ absent. */

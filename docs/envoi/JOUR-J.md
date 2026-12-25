@@ -30,7 +30,7 @@ Aucun prix, aucun secret, aucune référence d'achat dans cette liste. Cocher ch
 | 7 | S'inscrire à **Postmaster Tools** (Google) et à **SNDS / JMRP** (Microsoft) pour les 12 domaines et les 3 IP | — | J-21 |
 | 8 | Créer les **boîtes témoins** chez les fournisseurs à tester (jamais d'adresse dans le dépôt) | `<FOURNISSEUR_TEMOIN>` | J-20 |
 | 9 | Prendre la **décision juridique D11** (adresses générales, repli) : écrite, datée ; sans elle `envoi.repli_generique` reste éteint | — | avant J0 |
-| 10 | Donner le **feu vert écrit** à l'écran « Feu vert », puis poser `ENVOI_REEL_ACTIF=true` soi-même | — | J0 |
+| 10 | Poser `ENVOI_REEL_ACTIF=true` soi-même, **mode témoins actif** (voir « Écrire aux témoins AVANT le feu vert ») ; puis, trois jours verts plus tard, donner le **feu vert écrit** à l'écran « Feu vert » | — | J-3, puis J0 |
 
 Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais dans le dépôt ; le modèle est `.env.example`) :
 `ENVOI_REEL_ACTIF`, `ENVOI_PLAFOND_JOUR`, `ENVOI_RELEVE_ACTIF`, `ENVOI_FOURRE_TOUT_ESPACE`, `ENVOI_FOURRE_TOUT_BOITES`, `ENVOI_TEMOINS_RELEVE_ACTIF`,
@@ -39,7 +39,7 @@ Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais da
 `ENVOI_DESINSCRIPTION_URL_APP`, `ENVOI_DESINSCRIPTION_URL_API`, `ENVOI_CONTACT_DESINSCRIPTION`, `ENVOI_K1_ACTIF`,
 `ENVOI_SERVEUR_URLS`, `ENVOI_SERVEUR_SECRETS`, `ENVOI_SERVEUR_CLE_ID`, `ENVOI_SERVEUR_CLE_IDS`,
 `ENVOI_SERVEUR_CA_PATH`, `ENVOI_SERVEUR_CLIENT_CERT_PATH`, `ENVOI_SERVEUR_CLIENT_KEY_PATH`,
-`ENVOI_SERVEUR_EMPREINTE_CLE`, `ENVOI_SERVEUR_CONNECT_TIMEOUT`, `ENVOI_SERVEUR_TIMEOUT`,
+`ENVOI_SERVEUR_EMPREINTE_CLE`, `ENVOI_SERVEUR_CONNECT_TIMEOUT`, `ENVOI_SERVEUR_TIMEOUT`, `ENVOI_SERVEUR_ACCES_CLE`,
 `ENVOI_SMTP_DELAI_4XX_MINUTES`, `ENVOI_SMTP_DELAI_BOITE_BLOQUEE_MINUTES`, `ENVOI_DNS_DOMAINES`,
 `ENVOI_LISTES_NON_FIABLE_BLOQUE_APRES_MINUTES`, `ENVOI_LISTES_IPS`, `ENVOI_SANTE_ACTIF`.
 
@@ -184,6 +184,10 @@ Sans cette étape, tout envoi par `kumo` est refusé (`source_ambigue`) : il fau
 ## J-21 — IP inscrites et domaines reliés
 - Commandes : `php artisan envoi:ip-inventaire <ID_ESPACE> ajouter <IP_ENVOI_1> --flux=prospection` (`--flux=lettre` pour une IP de la lettre ; sans `--flux`, la commande refuse), puis
   `php artisan envoi:domaine-ip <ID_ESPACE> <DOMAINE_ENVOI_1> <IP_ENVOI_1>`. Pour 12 domaines et 3 IP : voir « Commandes en lot ».
+- Ou depuis la console : Réglages d'envoi, « Adresses IP et domaines d'envoi » (un code au propriétaire par changement, trois codes au plus par quart
+  d'heure ; chaque changement retire le feu vert). Pour beaucoup de domaines, les commandes en lot sont plus rapides. Dans les deux cas, l'IP doit
+  aussi être dans `IP_ENVOI` et `sources.json` du serveur d'envoi, et dans `ENVOI_LISTES_IPS`.
+- Une IP inscrite par un espace, même mise hors service, est refusée à tous les autres.
 - Poser `ENVOI_LISTES_IPS` (`<IP_ENVOI_1>@<ID_ESPACE>`) et `ENVOI_LISTES_NON_FIABLE_BLOQUE_APRES_MINUTES`.
 - Contrôle : chaque IP d'envoi est inscrite, chaque domaine est relié à une IP, puis
   `php artisan envoi:listes-noires:controler` ne signale aucune IP listée.
@@ -279,7 +283,7 @@ même pour un domaine qu'on n'utilise plus.
 
 ## J-1 — essai à blanc
 - Commandes : `php artisan envoi:valider-tableau <ID_ESPACE>` puis `php artisan envoi:essai-a-blanc <ID_ESPACE>`, campagne témoin,
-  `ENVOI_REEL_ACTIF` toujours `false`.
+  À faire **avant** de poser `ENVOI_REEL_ACTIF` (J-3) : un essai vaut 7 jours. Au-delà, le refaire ; il n'emprunte jamais le vrai serveur.
 - Contrôle : aucune injection réelle dans le journal ; tout est « ATTENTE ».
 - Retour arrière : rien n'est parti ; ne rien supprimer, mettre la campagne en pause.
 
@@ -332,6 +336,25 @@ Accorder n'est plus demandé ; **continuer** l'est, à chaque cycle et à chaque
 
 La raison est dans le journal du CRM : « envoi.cycle : espace sauté », champ `points`. La journée des six témoins n'est plus à saisir chaque jour
 pour continuer ; un message en indésirables chez un témoin met toujours en pause.
+
+## Écrire aux témoins AVANT le feu vert (J-3, trois jours de suite)
+`php artisan envoi:temoins-envoyer <ID_ESPACE> --auteur=<QUI>` : un message d'essai par témoin et par jour (six au plus), par la vraie chaîne. Geste humain :
+jamais planifié, jamais à l'écran. Un prospect, un contact ou une adresse opposée ne reçoit rien par ce chemin, et les campagnes attendent toujours le feu vert.
+
+1. Une fois, avant le premier jour : tous les points de l'écran « Feu vert » verts, **sauf** ceux que seuls ces messages prouvent (trois journées, arrivée en
+   boîte, bouton de désinscription, rapports DMARC) ; `php artisan envoi:essai-a-blanc <ID_ESPACE>` (il vaut 7 jours) ; aucune fiche du CRM, dans aucun espace, à l'adresse d'un témoin.
+2. `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo`. Puis **le fondateur** pose `ENVOI_REEL_ACTIF=true` et `ENVOI_K1_ACTIF=true`, comme au J0
+   (étapes 4 et 5 ; ce jour-là, elles seront déjà faites). Le mode témoins reste actif : ne pas lancer `envoi:temoins-off`. Attendre cinq minutes (premier contrôle `envoi:sante`).
+   **Cet interrupteur allume aussi, dès maintenant** : la relève des boîtes, des fourre-tout et des témoins, le tirage des événements et la supervision (chacun si
+   le sien est posé), le blocage des liens, les **vrais courriels de code de connexion**, et la **prospection LinkedIn réelle** si son propre interrupteur est allumé. Vérifier ce dernier avant.
+3. Chaque jour, entre 8 h et 19 h : `php artisan envoi:controle-dns && php artisan envoi:listes-noires:controler`, puis la commande **dans les 15 minutes**.
+4. Dans chaque boîte : dossier de réception, authentification, bouton de désinscription, **cliquer**. Relancer la commande : elle ne renvoie rien et donne l'heure de
+   chaque désinscription reçue. Puis saisir la journée réelle (`envoi:temoins-journee`, section « J-3 »). Ce clic est noté au journal et n'oppose personne : le témoin
+   doit recevoir le lendemain, et le registre d'opposition ne compte que de vraies personnes. Répondre « STOP », en revanche, oppose vraiment le témoin.
+- Contrôle : **code 0**, six lignes « envoyé ». Sinon le tableau dit la raison ; corriger et relancer, un témoin déjà servi ne reçoit pas deux fois.
+- Ces messages ne comptent ni comme prospection, ni comme information donnée, ni dans la montée en charge ; ils comptent dans le plafond du jour.
+- Limite : seul le premier domaine de prospection avec une boîte active est éprouvé, celui par lequel partent les campagnes.
+- Retour arrière : `php artisan envoi:tout-arreter <ID_ESPACE>`. `envoi:reprendre` fonctionne sans feu vert tant que l'espace n'est jamais sorti des témoins.
 
 ## Revenir aux témoins (à tout moment)
 `php artisan envoi:temoins-on <ID_ESPACE> --auteur=<QUI> --motif="<10 à 500 caractères, sans adresse>"`
@@ -420,3 +443,7 @@ Une ligne par IP, à part : `<IP_ENVOI_1>`, `<IP_ENVOI_2>`, `<IP_ENVOI_3>` — i
 - `ENVOI_LIENS_SURVEILLANCE_ACTIVE` (faux) : DBL et SURBL toutes les 15 minutes, site principal compris. Hôte listé = messages qui le portent suspendus, alerte, reprise manuelle par un opérateur. L'éteindre ne lève pas une suspension et rend la reprise impossible : une alerte critique le rappelle tant que des messages attendent ; la rallumer, attendre un passage favorable, puis reprendre. Exige un résolveur DNS LOCAL (ni le relais DNS de Docker, ni un résolveur public) : sinon tout est « douteux » et les messages avec lien attendent. À allumer au moins une heure avant le premier départ, puis vérifier `envoi:liens:listes` (code 0). Un passage en échec donne une alerte critique (une par heure au plus) ; si plus aucun contrôle favorable n'arrive, le séquenceur alerte aussi quand des messages attendent, en citant les hôtes de tous les messages retenus du cycle.
 - `ENVOI_LIENS_SONDE_ACTIVE` (faux) : sonde HTTP horaire (`envoi:liens:sonde`). `ENVOI_LIENS_SONDE_ECHECS_MAX` (3) échecs de suite = « lien injoignable », alerte critique (une par panne, puis une par campagne qui attend cet hôte), nouvel essai toutes les 2 heures. Un lien de DÉSINSCRIPTION injoignable retient le message même en `avertir`. Un passage dure dix minutes au plus ; au-delà, les hôtes restants passent les premiers au suivant.
 - Éteindre la surveillance ne lève PAS une suspension : seule la reprise manuelle le fait, et elle exige un contrôle favorable de moins de 45 minutes, postérieur à la suspension : la surveillance doit donc être allumée.
+
+## Message d'information seul (article 14 du RGPD)
+
+- `ENVOI_INFORMATION_ACTIVE` (faux) : message d'information seul (article 14) aux personnes gardées 30 jours ou plus sans avoir été informées ; exige aussi la notice validée. Voir `message-information.md`.

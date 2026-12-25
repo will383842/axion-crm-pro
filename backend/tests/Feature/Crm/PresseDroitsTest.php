@@ -16,6 +16,7 @@
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\FichesProtegees;
 use App\Crm\Presse\LienJournalisteContact;
+use App\Crm\Presse\TelephonePresse;
 use App\Models\Company;
 use App\Models\EmailAudience;
 use App\Models\User;
@@ -163,7 +164,7 @@ test('l EFFACEMENT d un contact atteint la ligne journalists liee : opposee, vid
         ->and(DB::table('journalists')->where('id', $temoin)->value('opt_out'))->toBeFalse();
 });
 
-test('une opposition inscrite dans opt_out atteint le journaliste : par l adresse du contact lie, par le telephone sous une autre forme ; le temoin non', function () {
+test('une opposition inscrite dans opt_out atteint le journaliste : par l adresse du contact lie ; un numero, sous une autre forme, ferme le numero sans marquer ; le temoin non', function () {
     [, $j, $contact] = pdHarmonise($this->espace);
     DB::table('contacts')->where('id', $contact)->update(['email' => 'zoe.contact@zz-droits.example.invalid']);
     $parTel = (int) DB::table('journalists')->insertGetId([
@@ -182,8 +183,11 @@ test('une opposition inscrite dans opt_out atteint le journaliste : par l adress
     DB::table('opt_out')->insert(['email' => null, 'email_hash' => null, 'phone' => '+33612345678',
         'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
 
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('k', 32)]);
+    $etats = TelephonePresse::etats($this->espace, DB::table('journalists')->whereIn('id', [$parTel, $temoin])->get());
     expect(DB::table('journalists')->where('id', $j)->value('opt_out'))->toBeTrue()
-        ->and(DB::table('journalists')->where('id', $parTel)->value('opt_out'))->toBeTrue()
+        ->and(DB::table('journalists')->where('id', $parTel)->value('opt_out'))->toBeFalse()
+        ->and($etats)->toEqual([$parTel => 'oppose', $temoin => 'ouvert'])
         ->and(DB::table('journalists')->where('id', $temoin)->value('opt_out'))->toBeFalse();
 });
 

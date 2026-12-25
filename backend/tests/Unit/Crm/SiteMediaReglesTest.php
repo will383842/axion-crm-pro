@@ -8,6 +8,7 @@
  * Les trois cas de production (paris.fr, bourse.fr, cholet.fr) y sont.
  */
 
+use App\Crm\Collecte\AgentCollecte;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Presse\SiteMedia;
 
@@ -162,7 +163,7 @@ test('marques : BFM dans BFMTV (et dans l adresse), FRANCE 3 / FRANCE 24 en bloc
 });
 
 test('robots.txt aux fins de ligne CR SEULES : les Disallow sont lus (regression)', function () {
-    $agent = LecturePageAccueil::AGENT_ROBOTS;
+    $agent = AgentCollecte::jetonRobots();
     expect(LecturePageAccueil::robotsAutorise("User-agent: *\rDisallow: /\r", $agent, '/')['autorise'])->toBeFalse()
         ->and(LecturePageAccueil::robotsAutorise("User-agent: *\r\nDisallow: /prive/\r\n", $agent, '/prive/x')['autorise'])->toBeFalse()
         ->and(LecturePageAccueil::robotsAutorise("User-agent: *\nDisallow: /\n", $agent, '/')['autorise'])->toBeFalse();

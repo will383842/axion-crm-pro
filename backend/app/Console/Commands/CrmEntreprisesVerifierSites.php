@@ -82,8 +82,6 @@ class CrmEntreprisesVerifierSites extends Command
 
     protected $description = 'Vérifie les sites devinés par le SIREN (accueil ou mentions légales), par lots, avec reprise au curseur. Ne supprime rien.';
 
-    public const USER_AGENT = 'AxionCRM-VerificationSites/1.0 (+https://axion-ia.com; contact@axion-ia.com)';
-
     /**
      * Adresses lues gardées en mémoire (statut, quelques SIREN, lien de
      * mentions) au plus ; `crm.verifier_sites.cache_max` la réduit en test.
@@ -180,7 +178,7 @@ class CrmEntreprisesVerifierSites extends Command
                     }
                 };
 
-                return $this->parcourir($finder, $dryRun, $limite, $audience, $paquet, new LecturePageAccueil($concurrence, $timeout, $delai, $dormir, self::USER_AGENT), $fin);
+                return $this->parcourir($finder, $dryRun, $limite, $audience, $paquet, new LecturePageAccueil($concurrence, $timeout, $delai, $dormir), $fin);
             } finally {
                 DB::select('SELECT pg_advisory_unlock(hashtext(?))', [$verrou]);
             }

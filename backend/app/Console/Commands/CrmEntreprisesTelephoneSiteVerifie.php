@@ -161,7 +161,7 @@ class CrmEntreprisesTelephoneSiteVerifie extends Command
                     if ($ms > 0) {
                         Sleep::usleep($ms * 1000);
                     }
-                }, CrmEntreprisesVerifierSites::USER_AGENT), $fin);
+                }), $fin);
             } finally {
                 DB::select('SELECT pg_advisory_unlock(hashtext(?))', [$verrou]);
             }

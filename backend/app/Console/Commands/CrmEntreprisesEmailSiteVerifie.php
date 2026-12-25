@@ -194,7 +194,7 @@ class CrmEntreprisesEmailSiteVerifie extends Command
                         Sleep::usleep($ms * 1000);
                     }
                 };
-                $lecteur = new LecturePageAccueil($concurrence, $timeout, $delai, $dormir, CrmEntreprisesVerifierSites::USER_AGENT);
+                $lecteur = new LecturePageAccueil($concurrence, $timeout, $delai, $dormir);
 
                 return $this->parcourir($dryRun, $limite, $paquet, $lecteur, $fin);
             } finally {

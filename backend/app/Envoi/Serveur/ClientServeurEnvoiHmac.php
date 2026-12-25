@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Serveur;
 
+use App\Envoi\Serveur\Acces\DepotAccesServeur;
 use App\Envoi\Serveur\Contrat\CommandeurReprise;
 use App\Envoi\Serveur\Contrat\EvenementSuivi;
 use App\Envoi\Serveur\Contrat\LotSuivi;
@@ -22,7 +23,7 @@ use Throwable;
 
 /**
  * Client signé du serveur d'envoi (ADR K0 D3/D4/D6/D7). TIRAGE seulement : le CRM n'expose aucune route
- * entrante. L'adresse du serveur vient de la CONFIGURATION d'environnement, jamais de la base.
+ * entrante. L'adresse du serveur vient de l'accès enregistré dans le CRM pour cette source (D7 bis), sinon de l'environnement.
  * Interrupteurs `envoi.reel_actif` ET `envoi.k1_actif` (faux par défaut) : tout appel est refusé tant que l'un est éteint.
  * Chaque source a SA configuration (URL, secret) : sinon refus, aucun repli global. TLS mutuel + AC privée
  * obligatoires (voir GardeHoteServeur::optionsHttp). Le client ne garde aucun état (non singleton).
@@ -46,7 +47,7 @@ final class ClientServeurEnvoiHmac implements CommandeurReprise, TireurEvenement
 
     private const EPOQUE = '/^[0-9a-f]{16}$/';
 
-    public function __construct(private readonly JournalCommandes $journal, private readonly ResolveurHote $resolveur) {}
+    public function __construct(private readonly JournalCommandes $journal, private readonly ResolveurHote $resolveur, private readonly DepotAccesServeur $acces) {}
 
     public function tirer(string $workspaceId, string $source, ?string $curseur, int $limite, DateTimeImmutable $depuis, bool $reprise = false): LotSuivi
     {
@@ -148,7 +149,7 @@ final class ClientServeurEnvoiHmac implements CommandeurReprise, TireurEvenement
         $autres = WorkspaceContext::run($workspaceId, fn () => DB::table('envoi_serveurs')->where('workspace_id', $workspaceId)
             ->where('actif', true)->where('source', '<>', $source)->pluck('epoque_passerelle', 'source'));
         foreach ($autres as $autre => $sonEpoque) {
-            $p = parse_url(trim($this->propre('urls', (string) $autre)));
+            $p = parse_url(trim($this->acces->lire($workspaceId, (string) $autre)->url ?? $this->propre('urls', (string) $autre)));
             $port = (int) ($p['port'] ?? 443);
             $saBase = 'https://' . rtrim(strtolower((string) ($p['host'] ?? '')), '.') . ($port === 443 ? '' : ':' . $port);
             if ($saBase === $base || ($epoque !== null && $sonEpoque === $epoque)) {
@@ -188,6 +189,47 @@ final class ClientServeurEnvoiHmac implements CommandeurReprise, TireurEvenement
         }
 
         return $this->appeler($prep, $workspaceId, 'GET', SignatureEnvoi::CHEMIN_INJECTIONS . '/' . $idInjection, '', '');
+    }
+
+    /** Forme EXACTE d'une clé publique RSA 2048 (DER en base64), comme le CHECK de `envoi_dkim_publiques` : une clé privée n'y tient pas. */
+    private const CLE_PUBLIQUE = '#^MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA[A-Za-z0-9+/]{342}IDAQAB$#D';
+
+    /** Même forme que la passerelle (`Dkim\CreationCles`). */
+    public static function selecteurDkimValide(string $selecteur): bool
+    {
+        return preg_match('/^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/D', $selecteur) === 1;
+    }
+
+    /**
+     * EM-14 : demande au serveur de CRÉER une clé DKIM. Même canal que les autres commandes, sans passer par {@see self::commander()} :
+     * le rejoueur ne doit jamais refaire seul une demande confirmée par un code. Seuls la clé publique (forme contrôlée) et un mot
+     * d'erreur connu sortent d'ici ; tout autre champ de la réponse est ignoré, jamais cité.
+     *
+     * @return array{publique?: string, erreur: ?string}
+     *
+     * @throws ServeurEnvoiRefuse issue inconnue : refaire la demande avec le même `$commandeId`
+     */
+    public function genererDkim(string $workspaceId, string $source, string $commandeId, string $domaine, string $selecteur, string $role): array
+    {
+        $prep = $this->preparer($workspaceId, $source);
+        if (! SignatureEnvoi::estUuid($commandeId) || ! self::selecteurDkimValide($selecteur) || ! in_array($role, ['principal', 'secours'], true)) {
+            throw ServeurEnvoiRefuse::motif('demande de clé DKIM invalide.');
+        }
+        $corps = json_encode(['commande_id' => $commandeId, 'commande' => 'dkim_generer', 'domaine' => $domaine, 'selecteur' => $selecteur, 'role' => $role], JSON_THROW_ON_ERROR);
+        ['statut' => $statut, 'json' => $json] = $this->appeler($prep, $workspaceId, 'POST', SignatureEnvoi::PREFIXE_COMMANDES . 'dkim_generer', $corps, $corps, [404, 409, 422, 503]);
+        if ($statut !== 200) {
+            $erreur = $json['erreur'] ?? null;
+
+            return ['erreur' => is_string($erreur) && preg_match('/^[a-z_]{1,40}$/D', $erreur) === 1 ? $erreur : null];
+        }
+        $r = is_array($json['resultat'] ?? null) ? $json['resultat'] : [];
+        $publique = $r['publique'] ?? null;
+        if (($json['statut'] ?? null) !== 'ok' || ($json['commande_id'] ?? null) !== $commandeId || ($r['selecteur'] ?? null) !== $selecteur
+            || ! is_string($publique) || preg_match(self::CLE_PUBLIQUE, $publique) !== 1) {
+            throw ServeurEnvoiRefuse::motif('réponse invalide (clé DKIM).');
+        }
+
+        return ['publique' => $publique, 'erreur' => null];
     }
 
     /** @return array{epoque: ?string, bloque: bool} */
@@ -374,7 +416,8 @@ final class ClientServeurEnvoiHmac implements CommandeurReprise, TireurEvenement
     private function preparer(string $workspaceId, string $source): array
     {
         $this->controlesGeneraux();
-        $secret = $this->propre('secrets', $source);
+        $acces = $this->acces->lire($workspaceId, $source); // null : aucun accès enregistré, l'environnement fait foi
+        $secret = $acces->secret ?? $this->propre('secrets', $source);
         if ($secret === '') {
             throw ServeurEnvoiRefuse::configuration('secret HMAC propre à la source absent, appel refusé.');
         }
@@ -383,13 +426,13 @@ final class ClientServeurEnvoiHmac implements CommandeurReprise, TireurEvenement
         if (! $actif) {
             throw ServeurEnvoiRefuse::motif('source inconnue ou inactive.');
         }
-        $url = $this->propre('urls', $source);
+        $url = $acces->url ?? $this->propre('urls', $source);
         if ($url === '') {
             throw ServeurEnvoiRefuse::configuration('adresse propre à la source absente de la configuration.');
         }
-        $cible = GardeHoteServeur::controler($url, $this->resolveur);
+        $cible = $acces === null ? GardeHoteServeur::controler($url, $this->resolveur) : GardeHoteServeur::controlerAccesEnregistre($url, $this->resolveur);
         $max = self::MAX_CORPS_OCTETS;
-        $options = GardeHoteServeur::optionsHttp($cible) + [
+        $options = GardeHoteServeur::optionsHttp($cible, $acces) + [
             // Plafond en FLUX (compteur d'octets) : vaut aussi sans Content-Length ; l'en-tête sert de coupe-circuit précoce.
             'sink' => new FluxReponsePlafonne($max),
             'on_headers' => function ($r) use ($max): void {

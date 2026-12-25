@@ -30,9 +30,9 @@ use Illuminate\Support\Facades\DB;
  *  - dans l'autre sens, c'est la BASE qui le garantit, quel que soit le
  *    chemin : la suppression d'un contact atteint la ligne `journalists` liée
  *    (opposée, coordonnées vidées, à la corbeille), et toute opposition
- *    inscrite dans `opt_out` atteint les journalistes dont l'adresse ou le
- *    téléphone — ou ceux du contact lié — y correspondent (déclencheurs de la
- *    migration `2026_10_01_000010`).
+ *    inscrite dans `opt_out` atteint les journalistes dont l'ADRESSE, ou celle du contact lié, y correspond (déclencheurs de `2026_10_01_000010`).
+ *    Un NUMÉRO se partage (fixe d'une rédaction) : il est fermé pour tous par la lecture du registre, et seules les fiches de la personne qui
+ *    s'oppose sont marquées ({@see self::marquerFichesDe()}).
  */
 final class LienJournalisteContact
 {
@@ -121,6 +121,43 @@ final class LienJournalisteContact
                 'deleted_at' => now(),
                 'metadata' => DB::raw("COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('mis_a_l_ecart_le', to_char(now(), 'YYYY-MM-DD'), 'motif', " . DB::getPdo()->quote($motif) . ')'),
             ]);
+    }
+
+    /**
+     * Parmi ces numéros, ceux qui sont dans `opt_out`. Une seule lecture : la liste est commune à tous les espaces.
+     *
+     * @param  list<string>  $chiffres  toutes leurs écritures
+     * @return array<int|string, string> écriture trouvée => numéro ramené à la forme nationale, celle que compare {@see self::marquerFichesDe()}
+     */
+    public static function numerosOpposes(array $chiffres): array
+    {
+        return $chiffres === [] ? [] : array_column(DB::select(
+            "SELECT DISTINCT regexp_replace(o.phone, '[^0-9]', '', 'g') AS chiffres, presse_telephone_national(o.phone) AS national
+             FROM opt_out o WHERE COALESCE(o.scope, 'business') = 'business' AND regexp_replace(o.phone, '[^0-9]', '', 'g') = ANY(?::text[])",
+            ['{' . implode(',', $chiffres) . '}'],
+        ), 'national', 'chiffres');
+    }
+
+    /**
+     * Un numéro vient d'entrer dans `opt_out` : passe `opt_out` les fiches presse de la personne qui s'oppose, corbeille comprise (`deleted_at`), qui
+     * portent ce numéro ou dont le contact relié le porte. Jamais celles d'un confrère ; au doute (relié à un contact d'un autre nom), le numéro seul est fermé.
+     * Une fiche qui arrive ou change après le refus est marquée par la base (`journalists_opposition_existante`).
+     *
+     * @param  list<string>  $opposes  ses numéros opposés, rendus par {@see self::numerosOpposes()}
+     */
+    public static function marquerFichesDe(string $workspaceId, PersonneDuRefus $personne, array $opposes): void
+    {
+        $liste = '{' . implode(',', $opposes) . '}';
+        $siennes = array_filter(DB::select(
+            'SELECT j.id AS journaliste, j.contact_id AS id, NULL AS person_key, j.phone, j.email::text AS email, NULL AS empreinte, ' . PersonneDuRefus::nomSql("concat_ws(' ', j.first_name, j.last_name)") . ' AS nom, ' . PersonneDuRefus::nomSql("concat_ws(' ', c.first_name, c.last_name)") . ' AS nom_du_contact
+             FROM journalists j LEFT JOIN contacts c ON c.id = j.contact_id
+             WHERE j.workspace_id = ? AND NOT j.opt_out AND (presse_telephone_national(j.phone) = ANY(?::text[]) OR presse_telephone_national(c.phone) = ANY(?::text[]))',
+            [$workspaceId, $liste, $liste],
+        ), static fn (\stdClass $l): bool => $personne->estSienne($l) && ! PersonneDuRefus::nomsDifferents((string) $l->nom, (string) $l->nom_du_contact));
+
+        if ($siennes !== []) {
+            DB::table('journalists')->whereIn('id', array_column($siennes, 'journaliste'))->update(['opt_out' => true, 'updated_at' => now()]);
+        }
     }
 
     private static function opposerEmail(string $email): void

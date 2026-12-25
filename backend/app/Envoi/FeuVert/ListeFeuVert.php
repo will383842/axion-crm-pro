@@ -48,6 +48,13 @@ class ListeFeuVert
      */
     public const POUR_ACCORDER_SEULEMENT = ['auto.mode_temoins_vrai', 'auto.signature_absente', 'auto.temoins_3_jours', 'auto.batterie_fraiche'];
 
+    /**
+     * Points que seuls des messages reçus par les témoins peuvent prouver : trois journées, arrivée en boîte, bouton et POST d'une vraie
+     * messagerie, rapports DMARC. Ils n'empêchent pas l'essai aux témoins ; ils bloquent toujours le feu vert. Liste d'EXCLUSION, volontairement
+     * courte : tout point ajouté au catalogue bloque d'office l'essai.
+     */
+    public const PROUVES_PAR_LES_TEMOINS = ['auto.temoins_3_jours', 'manuel.arrivee_boite', 'manuel.bouton_desabonner', 'manuel.rapports_dmarc'];
+
     /** Continuer : âge maximal du contrôle DNS, planifié une fois par jour (24 h, + 1 h au passage à l'heure d'hiver, + 1 h de marge). */
     public const CONTINUER_DNS_SECONDES = 93600;
 
@@ -193,6 +200,26 @@ class ListeFeuVert
         $motifs = $this->conditionsPropresAContinuer($ws, $decision['id']);
         foreach ($this->points($ws) as $p) {
             if ($p->bloquant && $p->code !== self::POINT_EXPLOITATION && ! in_array($p->code, self::POUR_ACCORDER_SEULEMENT, true)) {
+                $motifs[] = $p->code;
+            }
+        }
+
+        return $motifs;
+    }
+
+    /**
+     * ÉCRIRE AUX TÉMOINS avant le feu vert : codes des motifs de refus, vide = permis. Mode témoins confirmé en base (`auto.mode_temoins_vrai`),
+     * aucun arrêt général, et tous les points verts sauf {@see self::PROUVES_PAR_LES_TEMOINS} et l'interrupteur d'exploitation. La décision de feu
+     * vert n'est pas lue. Une lecture impossible lève : l'appelant n'envoie pas.
+     *
+     * @return list<string>
+     */
+    public function motifsDeNePasEcrireAuxTemoins(string $ws): array
+    {
+        $arret = WorkspaceContext::run($ws, fn () => DB::table('envoi_drapeaux')->where('workspace_id', $ws)->value('tout_arreter'));
+        $motifs = (bool) $arret ? ['arret_general'] : [];
+        foreach ($this->points($ws) as $p) {
+            if ($p->bloquant && $p->code !== self::POINT_EXPLOITATION && ! in_array($p->code, self::PROUVES_PAR_LES_TEMOINS, true)) {
                 $motifs[] = $p->code;
             }
         }
@@ -430,15 +457,16 @@ class ListeFeuVert
         return true;
     }
 
-    /** Essai à blanc (D10) réussi, terminé depuis moins de 7 jours : un essai par semaine, voulu. */
+    /** Essai à blanc (D10) réussi, terminé depuis moins de 7 jours, et commencé après la dernière clé DKIM reçue (EM-14). */
     private function essaiABlancRecent(string $ws): PointFeuVert
     {
         $code = 'auto.essai_a_blanc_recent';
-        $fin = WorkspaceContext::run($ws, fn () => DB::table('envoi_essais_blanc')->where('workspace_id', $ws)->where('reussi', true)->max('fin'));
+        $fin = WorkspaceContext::run($ws, fn () => DB::table('envoi_essais_blanc')->where('workspace_id', $ws)->where('reussi', true)
+            ->whereRaw('debut > coalesce((SELECT max(k.recue_le) FROM envoi_dkim_publiques k WHERE k.workspace_id = ?), \'-infinity\'::timestamptz)', [$ws])->max('fin'));
         $maintenant = CarbonImmutable::now();
         $ok = $fin !== null && CarbonImmutable::parse((string) $fin)->greaterThanOrEqualTo($maintenant->subDays(7)) && CarbonImmutable::parse((string) $fin)->lessThanOrEqualTo($maintenant);
 
-        return self::pointAuto($code, $ok, $ok ? 'Un essai à blanc réussi date de moins de 7 jours.' : 'Aucun essai à blanc réussi depuis moins de 7 jours.');
+        return self::pointAuto($code, $ok, $ok ? 'Un essai à blanc réussi date de moins de 7 jours.' : 'Aucun essai à blanc réussi depuis moins de 7 jours et depuis la dernière clé DKIM.');
     }
 
     /** La butée de plafond par espace existe en base (fonction de la migration S1-A) : lecture du catalogue, aucune écriture. */

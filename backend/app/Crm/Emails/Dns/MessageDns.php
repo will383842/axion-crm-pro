@@ -80,6 +80,11 @@ final class MessageDns
                     throw new RuntimeException('Enregistrement MX illisible.');
                 }
                 [$cible] = self::nom($paquet, $position + 2);
+            } elseif ($rr['type'] === self::TYPE_A) {
+                if ($rr['longueur'] !== 4) {
+                    throw new RuntimeException('Enregistrement A illisible.');
+                }
+                $cible = implode('.', array_map('ord', str_split(substr($paquet, $position, 4))));
             }
             $enregistrements[] = ['type' => $rr['type'], 'cible' => $cible];
             $position += $rr['longueur'];

@@ -18,6 +18,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\AccordFeuVert;
+use Tests\Support\EspaceValide;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -337,11 +338,6 @@ test('IP-ENCOURS 6 deux processus réels, quota d\'IP à 20 dont 19 notés : UN 
         // Une seule réservation posée : l'autre ouvrier a vu la première (en vol, avec son IP) sous le même verrou et a reporté.
         expect($owner->table('envoi_journal_commandes')->where('workspace_id', $ws)->where('commande', 'injection')->count())->toBe(1);
     } finally {
-        $owner->select('SELECT set_config(?, ?, false)', ['app.current_workspace_id', $ws]);
-        $owner->table('envoi_temoins')->where('workspace_id', $ws)->delete();
-        $owner->select('SELECT set_config(?, ?, false)', ['app.current_workspace_id', '']);
-        $owner->table('workspaces')->where('id', $ws)->delete();
-        $owner->table('envoi_compteur_global')->where('jour', IPE_JOUR)->delete(); // compteur agrégé, sans donnée de personne
-        // Le journal est en ajout seul (sans clé étrangère) : ses lignes de test restent.
+        EspaceValide::retirer($ws, IPE_JOUR);
     }
 })->with(['app', 'proprio']);

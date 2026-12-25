@@ -487,3 +487,65 @@ test('preuve de lecture : réécrite au plus tous les quarts d’heure, aussitô
     $noter(true);
     expect($n())->toBe(6)->and($etat())->toBe('a_jour')->and(PreuveLecture::etat($this->ws, PreuveLecture::EVENEMENTS, 'srv2', 45))->toBe('inconnue');
 });
+
+test('relève : un lot plein annule la preuve précédente AVANT d’être traité', function () {
+    $lecteur = new LecteurBoiteMemoire;
+    $etats = [];
+    [$relever] = lplBoiteRelevee($this, $lecteur, function () use (&$etats): void {
+        $etats[] = PreuveLecture::etat($this->ws, PreuveLecture::RELEVE, $this->boite, 45);
+    });
+    $relever(); // boîte vide : à jour
+    foreach (range(1, ReleveImap::LIMITE_LOT + 1) as $uid) {
+        $lecteur->deposer($this->boite, lplMessage($uid));
+    }
+    $relever();
+    expect($etats)->toHaveCount(ReleveImap::LIMITE_LOT)->and(array_unique($etats))->toBe(['en_retard']);
+    $relever();
+    expect(PreuveLecture::etat($this->ws, PreuveLecture::RELEVE, $this->boite, 45))->toBe('a_jour');
+    $lecteur->deposer($this->boite, lplMessage(ReleveImap::LIMITE_LOT + 2));
+    $relever(); // lot partiel : rien n'est écrit d'avance
+    expect(end($etats))->toBe('a_jour');
+});
+
+test('message daté du futur : la levée est refusée en le nommant, seul ou devant un message plus ancien ; sa date passée, la boîte est à jour', function (bool $seul) {
+    $lecteur = new LecteurBoiteMemoire;
+    $lecteur->deposer($this->boite, lplMessage(1, '+5 hours'));
+    $seul || $lecteur->deposer($this->boite, lplMessage(2));
+    [$relever, $lever] = lplBoiteRelevee($this, $lecteur);
+    $relever();
+    [$code, $sortie] = $lever();
+    expect($code)->toBe(1)->and($sortie)->toContain('daté du futur')->toContain($this->boite)->not->toContain('chaque minute')
+        ->and(DB::table('envoi_evenements')->where('boite', $this->boite)->count())->toBe(0);
+
+    $this->travel(6)->hours();
+    lplDns($this->ws, $this->domaine);
+    lplListe($this->ws, $this->domaine);
+    $relever();
+    expect(PreuveLecture::etat($this->ws, PreuveLecture::RELEVE, $this->boite, 45))->toBe('a_jour')
+        ->and(DB::table('envoi_evenements')->where('boite', $this->boite)->count())->toBe($seul ? 1 : 2);
+    [$code, $sortie] = $lever();
+    expect($code)->toBe(0, $sortie);
+})->with(['seul' => [true], 'devant un plus ancien' => [false]]);
+
+test('horloge du serveur de messagerie en avance de deux minutes : un message récent ordinaire, la levée n’est pas retenue', function () {
+    $lecteur = new LecteurBoiteMemoire;
+    $lecteur->deposer($this->boite, lplMessage(1, '+2 minutes'));
+    [$relever, $lever] = lplBoiteRelevee($this, $lecteur);
+    $relever();
+    expect($lever()[0])->toBe(0);
+});
+
+test('plusieurs boîtes sur le domaine : une seule en retard suffit à refuser, et c’est elle qui est nommée', function () {
+    $boites = [$this->boite, lplBoite($this->ws, $this->domaine), lplBoite($this->ws, $this->domaine)];
+    sort($boites);
+    foreach ($boites as $b) {
+        app(DepotAccesImap::class)->poser($this->ws, $b, 'imap.gmail.com', 'compte@releve.example.test', 'secret-fictif');
+        PreuveLecture::noter($this->ws, PreuveLecture::RELEVE, $b, true);
+    }
+    lplPauser($this->ws, $this->domaine);
+    PreuveLecture::noter($this->ws, PreuveLecture::RELEVE, $boites[2], false); // la dernière lue : les deux premières sont à jour
+    [$code, $sortie] = lplLancer('envoi:domaine-lever-pause', ['workspace' => $this->ws, 'domaine' => $this->domaine]);
+    expect($code)->toBe(1)->and($sortie)->toContain($boites[2])->not->toContain($boites[0])->not->toContain($boites[1]);
+    PreuveLecture::noter($this->ws, PreuveLecture::RELEVE, $boites[2], true);
+    expect(lplLancer('envoi:domaine-lever-pause', ['workspace' => $this->ws, 'domaine' => $this->domaine])[0])->toBe(0);
+});

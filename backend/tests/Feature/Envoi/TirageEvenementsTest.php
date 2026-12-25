@@ -536,3 +536,17 @@ test('preuve de lecture : lot plein déjà rangé par un autre tirage ⇒ aucun 
     $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws])->expectsOutputToContain('0 événement(s) nouveau')->assertSuccessful();
     expect(tirageEtatLecture($this->ws))->toBe('en_retard');
 });
+
+test('preuve de lecture : un lot plein annule la preuve précédente AVANT d’être rangé ; un lot partiel n’écrit rien d’avance', function (int $total, string $attendu) {
+    PreuveLecture::noter($this->ws, PreuveLecture::EVENEMENTS, 'srv1', true);
+    Http::fake(['*' => tiragePasserelle($total, 0)]);
+    $pendant = null;
+    DB::listen(function ($q) use (&$pendant): void {
+        if ($pendant === null && str_contains($q->sql, 'insert into "envoi_evenements_serveur"')) {
+            $pendant = '';
+            $pendant = tirageEtatLecture($this->ws);
+        }
+    });
+    $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws])->assertSuccessful();
+    expect($pendant)->toBe($attendu)->and(tirageEtatLecture($this->ws))->toBe('a_jour');
+})->with(['lot plein' => [503, 'en_retard'], 'lot partiel' => [3, 'a_jour']]);

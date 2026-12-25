@@ -552,3 +552,43 @@ test('verrou réel (deux connexions) : la reprise attend un « Tout arrêter » 
         $proprio->disconnect();
     }
 });
+
+test('rejoueur : reprise expirée d’un serveur désactivé ⇒ silence si l’espace a été repris par un autre, invitation s’il est resté en pause', function (bool $enPause, bool $actif, bool $alerte) {
+    WorkspaceContext::run($this->ws, function () use ($actif): void {
+        DB::table('envoi_serveurs')->where('workspace_id', $this->ws)->update(['actif' => $actif]);
+        DB::table('envoi_serveurs')->insert(['workspace_id' => $this->ws, 'source' => 'srv2', 'url_base' => 'https://zz.invalid']);
+        DB::insert(
+            "INSERT INTO envoi_journal_commandes (workspace_id, commande_id, commande, source, auteur, details, cree_le) VALUES (?, ?, 'reprise', 'srv1', 'serveur-k1', ?, clock_timestamp() - interval '61 minutes')",
+            [$this->ws, (string) Str::uuid(), json_encode(['repere' => PHP_INT_MAX])],
+        );
+    });
+    app(RegistreInjections::class)->fixerPause($this->ws, $enPause);
+    Log::spy();
+    app(RejoueurCommandes::class)->rejouer();
+    $invitation = fn ($t, $c = []): bool => str_contains((string) $t, 'restée sans réponse');
+    $alerte ? Log::shouldHaveReceived('critical')->withArgs($invitation)->once() : Log::shouldNotHaveReceived('critical', $invitation);
+    expect($this->serveur->recus)->toBe([]);
+})->with([
+    'désactivé, espace repris' => [false, false, false],
+    'désactivé, espace en pause' => [true, false, true],
+    'en service, espace repris' => [false, true, true], // l'état de CE serveur reste inconnu
+]);
+
+test('première reprise « remplacée » : le message dit de vérifier l’état affiché, la seconde ayant pu échouer', function () {
+    rprLancer('envoi:tout-arreter', $this->ws);
+    $j = app(JournalCommandes::class);
+    $this->serveur->pendantReprise = function () use ($j): void {
+        app(RegistreInjections::class)->fixerPause($this->ws, true);
+        $j->enregistrerReprise($this->ws, (string) Str::uuid(), 'srv1', $j->repere($this->ws));
+    };
+    [$code, $sortie] = rprLancer('envoi:reprendre', $this->ws);
+    expect($code)->toBe(1)->and($sortie)->toContain('la plus récente fait foi')->toContain('Si elle a échoué, le serveur a pu repartir')->and(rprRegistreEnPause($this->ws))->toBeTrue();
+});
+
+test('une reprise plus récente vers un AUTRE serveur ne prend pas le relais : l’arrêt est renvoyé à celui-ci', function (string $autre, string $attendu) {
+    $j = app(JournalCommandes::class);
+    $repere = $j->repere($this->ws);
+    app(RegistreInjections::class)->fixerPause($this->ws, true);
+    $j->enregistrerReprise($this->ws, (string) Str::uuid(), $autre, $j->repere($this->ws));
+    expect($j->confirmerArret($this->ws, 'srv1', $repere, (string) Str::uuid()))->toBe($attendu);
+})->with(['autre serveur' => ['srv2', 'a_envoyer'], 'même serveur' => ['srv1', 'remplacee']]);

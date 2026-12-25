@@ -93,3 +93,25 @@ test('après la copie : les droits répondent tout de suite, et un nouvel identi
     expect($u->can('companies.view'))->toBeTrue()->and($u->can('companies.delete'))->toBeFalse()
         ->and(Permission::create(['name' => 'essai.partage', 'guard_name' => 'web'])->id)->toBeGreaterThan((int) DB::table('permissions')->where('name', '<>', 'essai.partage')->max('id'));
 });
+
+test('rendre les rôles : l’état d’avant le semis, ligne pour ligne, permissions des migrations comprises', function () {
+    $avant = RolesPartages::lire();
+    $this->seed(PermissionsAndRolesSeeder::class);
+    expect(RolesPartages::lire())->not->toBe($avant);
+
+    RolesPartages::rendre($avant);
+
+    expect($avant['permissions'])->not->toBe([])->and(RolesPartages::lire())->toBe($avant);
+
+    // Rôles déjà là : un droit donné, un droit retiré.
+    $this->seed(PermissionsAndRolesSeeder::class);
+    $avant = RolesPartages::lire();
+    $admin = DB::table('roles')->where('name', 'admin')->value('id');
+    DB::table('role_has_permissions')->where(['role_id' => $admin, 'permission_id' => DB::table('permissions')->where('name', 'companies.view')->value('id')])->delete();
+    DB::table('role_has_permissions')->insertOrIgnore(['role_id' => $admin, 'permission_id' => DB::table('permissions')->where('name', 'rgpd.handle')->value('id')]);
+    expect(RolesPartages::lire())->not->toBe($avant);
+
+    RolesPartages::rendre($avant);
+
+    expect(RolesPartages::lire())->toBe($avant);
+});

@@ -4,6 +4,7 @@ use App\Envoi\EmpreinteTemoin;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\EspaceValide;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -43,12 +44,6 @@ test('butée : 8 processus avec 295 places prises ⇒ exactement 5 partent', fun
         expect($succes)->toBe(5)
             ->and((int) $owner->table('envoi_compteur_espace')->where('workspace_id', $ws)->where('jour', $jour)->value('n'))->toBe(300);
     } finally {
-        $owner->select('SELECT set_config(?, ?, false)', ['app.current_workspace_id', $ws]);
-        $owner->table('envoi_compteur_espace')->where('workspace_id', $ws)->delete();
-        $owner->table('envoi_temoins')->where('workspace_id', $ws)->delete();
-        $owner->table('envoi_drapeaux')->where('workspace_id', $ws)->delete();
-        $owner->table('workspaces')->where('id', $ws)->delete();
-        $owner->select('SELECT set_config(?, ?, false)', ['app.current_workspace_id', '']);
-        $owner->table('envoi_compteur_global')->where('jour', $jour)->delete();
+        EspaceValide::retirer($ws, $jour);
     }
 });

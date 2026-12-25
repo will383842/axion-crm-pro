@@ -14,20 +14,44 @@ final class DetecteurResolveurPublic
 
     private const RELAIS_DOCKER = '127.0.0.11';
 
+    /** Raison d'un contrôle rouge => ce qu'il faut faire (journal et sortie de la commande). */
+    public const EXPLICATIONS = [
+        'resolveur_absent' => 'aucun résolveur réglé : poser LISTES_NOIRES_RESOLVEUR (docs/envoi/resolveur-listes-noires.md)',
+        'resolveur_invalide' => 'LISTES_NOIRES_RESOLVEUR n’est pas une adresse IP, ou « adresse:port » : la corriger',
+        'resolveur_relais_docker' => 'LISTES_NOIRES_RESOLVEUR désigne le relais DNS de Docker, qui passe par un autre résolveur : donner celui du résolveur dédié',
+        'resolveur_public' => 'LISTES_NOIRES_RESOLVEUR désigne une adresse publique, que les listes refusent : donner un résolveur dédié, privé ou local',
+        'sonde_ko' => 'le résolveur de LISTES_NOIRES_RESOLVEUR ne lit pas la liste (son point de test ne répond pas « listé ») : il est muet, refusé par la liste, ou transmet à un résolveur public',
+        'sonde_negative_ko' => 'le résolveur de LISTES_NOIRES_RESOLVEUR n’est pas fidèle (il ne répond pas « absent » pour un nom jamais listé)',
+    ];
+
+    /**
+     * Pourquoi ces adresses ne conviennent pas (clé de {@see self::EXPLICATIONS}), ou null si elles conviennent toutes.
+     *
+     * @param  list<string>  $adresses
+     */
+    public static function raison(array $adresses): ?string
+    {
+        if ($adresses === []) {
+            return 'resolveur_absent';
+        }
+        foreach ($adresses as $a) {
+            if (self::estPublic($a)) {
+                return match (true) {
+                    filter_var(trim($a), FILTER_VALIDATE_IP) === false => 'resolveur_invalide',
+                    trim($a) === self::RELAIS_DOCKER => 'resolveur_relais_docker',
+                    default => 'resolveur_public',
+                };
+            }
+        }
+
+        return null;
+    }
+
     /** Fiable = au moins un serveur de noms et AUCUN public/relayé (un seul suffit à fausser la réponse). */
     /** @param  list<string>  $adresses */
     public static function estFiable(array $adresses): bool
     {
-        if ($adresses === []) {
-            return false;
-        }
-        foreach ($adresses as $a) {
-            if (self::estPublic((string) $a)) {
-                return false;
-            }
-        }
-
-        return true;
+        return self::raison($adresses) === null;
     }
 
     public static function estPublic(string $adresse): bool
@@ -36,7 +60,7 @@ final class DetecteurResolveurPublic
         if (filter_var($a, FILTER_VALIDATE_IP) === false || in_array($a, self::PUBLICS, true) || $a === self::RELAIS_DOCKER) {
             return true;
         }
-        if ($a === '::1' || str_starts_with(strtolower($a), 'fe80:') || str_starts_with(strtolower($a), 'fc') || str_starts_with(strtolower($a), 'fd')) {
+        if ($a === '::1' || preg_match('/^(?:fe80|f[cd][0-9a-f]{2}):/i', $a) === 1) {
             return false;
         }
         if (str_contains($a, ':')) {

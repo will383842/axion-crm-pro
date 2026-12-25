@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use LogicException;
+use Throwable;
 
 class RgpdRequestsController extends ApiController
 {
@@ -122,7 +123,7 @@ class RgpdRequestsController extends ApiController
             }
 
             return $this->ok($rows);
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             // Jamais `getMessage()` : un message SQL peut citer `subject_email` (PII dans les journaux).
             // Pas de `report($e)` non plus : il journalise le message complet. Seule la classe sort.
             Log::error('rgpd.requests.index failed', ['exception' => $e::class]);
@@ -242,6 +243,10 @@ class RgpdRequestsController extends ApiController
             ], 422);
         }
 
+        if (in_array($req->type, GdprPortabilityService::TYPES_AVEC_EXPORT, true)) {
+            return $this->remettreDossier($r, $req, $note);
+        }
+
         // STOP-T4-CRM (anti-boucle) : une demande créée par le SITE
         // (`SiteGdprService`, `metadata.origin = 'site-sync-gdpr'`) puis traitée
         // ici ne repart JAMAIS vers le site.
@@ -252,17 +257,6 @@ class RgpdRequestsController extends ApiController
             // (`consent_optout`, jamais `erasure`) part vers le site DANS la transaction de l'effacement,
             // sauf si la demande vient du site.
             $req->type === 'erasure' => $this->effacer($req, $demandeDuSite),
-
-            // Art. 15 et art. 20 rendent le MEME inventaire, et le service
-            // s'appelle deja pour les deux (« l'export des articles 15 et 20 »,
-            // commit ad7ae55). `access` tombait pourtant dans le `default` : la
-            // personne recevait un accuse et aucun fichier.
-            //
-            // La liste est celle du SERVICE, pas une copie : le jeton qu'il
-            // produit n'est echangeable que pour les types qu'il inscrit
-            // lui-meme (`TYPES_AVEC_EXPORT`). Recopier ici en dur, c'etait se
-            // donner rendez-vous avec un lien de telechargement mort.
-            in_array($req->type, GdprPortabilityService::TYPES_AVEC_EXPORT, true) => $this->portability->export($req->subject_email),
 
             $req->type === 'opposition' => $this->executerOpposition($req->subject_email, $demandeDuSite),
 
@@ -278,18 +272,6 @@ class RgpdRequestsController extends ApiController
             ),
         };
 
-        // 🔴 LE JETON DE TELECHARGEMENT NE SE PERSISTE PAS EN CLAIR.
-        //
-        // `$result` porte, pour une demande de portabilite, le jeton EN CLAIR qui
-        // ouvre l'archive chiffree des donnees personnelles de la personne. Il
-        // partait tel quel dans `rgpd_requests.metadata` - alors que la colonne
-        // dediee, elle, ne garde deliberement qu'un HACHAGE (`export_token`).
-        // Quiconque lisait cette table, ou la reponse de l'API, pouvait
-        // telecharger l'export complet de n'importe qui.
-        // Mesure le 2026-08-19 (audit 360, B15-013).
-        //
-        // Le jeton reste rendu a l'operateur qui declenche le traitement - il
-        // doit bien le transmettre a la personne - mais il n'est plus ECRIT.
         // Les numéros PERSONNELS relevés par un effacement ne sont ni archivés
         // ni rendus (ce sont des numéros en clair).
         unset($result['personnels']);
@@ -299,13 +281,7 @@ class RgpdRequestsController extends ApiController
             unset($result['a_verifier']);
         }
 
-        $resultatArchive = $result;
-        unset($resultatArchive['token']);
-
-        $archive = ['result' => $resultatArchive];
-        if ($note !== '') {
-            $archive['note'] = $note;
-        }
+        $archive = ['result' => $result] + ($note === '' ? [] : ['note' => $note]);
 
         // L3c-0 : rien n'est supprimé, donc aucune preuve différée à attendre.
         if ($req->type === 'erasure') {
@@ -313,16 +289,7 @@ class RgpdRequestsController extends ApiController
             $archive['mise_a_l_ecart'] = true;
         }
 
-        $req->update([
-            'status' => 'done',
-            'processed_at' => now(),
-            'processed_by' => $r->user()?->id,
-            'metadata' => array_merge((array) $req->metadata, $archive),
-        ]);
-
-        if ($req->workspace_id !== null) {
-            ATraiterController::oublier((string) $req->workspace_id); // la pastille suit
-        }
+        $this->fermer($r, $req, $archive);
 
         $reponse = ['request' => $req->fresh(), 'result' => $result];
         if ($req->type === 'erasure') {
@@ -335,6 +302,80 @@ class RgpdRequestsController extends ApiController
         }
 
         return $this->ok($reponse);
+    }
+
+    /** @param  array<string, mixed>  $archive */
+    private function fermer(Request $r, RgpdRequest $req, array $archive): void
+    {
+        $req->update([
+            'status' => 'done',
+            'processed_at' => now(),
+            'processed_by' => $r->user()?->id,
+            'metadata' => array_merge((array) $req->metadata, $archive),
+        ]);
+
+        if ($req->workspace_id !== null) {
+            ATraiterController::oublier((string) $req->workspace_id); // la pastille suit
+        }
+    }
+
+    /**
+     * @OA\Post(path="/rgpd/requests/{req}/lien", tags={"RGPD"}, summary="Refait le lien d'un dossier déjà remis (perdu ou expiré) ; l'ancien cesse de marcher",
+     *     security={{"sanctumCookie":{}}},
+     *
+     *     @OA\Parameter(name="req", in="path", required=true, @OA\Schema(type="integer")),
+     *
+     *     @OA\Response(response=200, description="Nouveau lien, rendu une seule fois"),
+     *     @OA\Response(response=409, description="Demande pas encore traitée, ou sans dossier"),
+     *     @OA\Response(response=503, description="Dossier non fabriqué ; l'ancien lien reste valable"))
+     */
+    public function lien(Request $r, RgpdRequest $req): JsonResponse
+    {
+        $this->refuserHorsEspace($req);
+        if (! in_array($req->type, GdprPortabilityService::TYPES_AVEC_EXPORT, true)) {
+            return response()->json(['error' => 'demande_sans_dossier'], 409);
+        }
+
+        return $this->remettreDossier($r, $req, null);
+    }
+
+    /**
+     * Art. 15 et 20 : fabrique le dossier et rend son lien, une seule fois. Tout ou rien : la demande est verrouillée (deux clics ne font qu'un dossier) et
+     * ne passe à « traitée » qu'avec son dossier écrit. Le jeton en clair ne va ni en base ni dans les journaux (B15-013) ; le CRM n'envoie rien.
+     *
+     * @param  ?string  $note  null : la demande est déjà traitée, on refait seulement son lien
+     */
+    private function remettreDossier(Request $r, RgpdRequest $req, ?string $note): JsonResponse
+    {
+        try {
+            $reponse = DB::transaction(function () use ($r, $req, $note): ?array {
+                $demande = RgpdRequest::query()->whereKey($req->id)->lockForUpdate()->firstOrFail();
+                if (($demande->status === 'done') !== ($note === null)) {
+                    return null;
+                }
+                $dossier = $this->portability->export($demande->subject_email, $demande);
+                if ($note !== null) {
+                    $this->fermer($r, $demande, ['result' => array_diff_key($dossier, ['token' => 1])] + ($note === '' ? [] : ['note' => $note]));
+                }
+
+                return ['request' => $demande->fresh(), 'result' => $dossier];
+            });
+        } catch (Throwable $e) {
+            // Jamais le message : une erreur SQL cite l'adresse.
+            Log::error('rgpd.dossier non fabrique', ['exception' => $e::class]);
+
+            return response()->json([
+                'error' => 'dossier_non_fabrique',
+                'message' => $note === null
+                    ? 'Le nouveau lien n’a pas pu être fabriqué. L’ancien n’a pas changé. Réessayez dans un instant.'
+                    : 'Le dossier n’a pas pu être fabriqué. La demande reste ouverte. Réessayez dans un instant.',
+            ], 503);
+        }
+        if ($reponse === null) {
+            return response()->json(['error' => $note === null ? 'demande_non_traitee' : 'already_processed'], 409);
+        }
+
+        return $this->ok($reponse)->header('Cache-Control', 'no-store, private');
     }
 
     /**
@@ -434,20 +475,28 @@ class RgpdRequestsController extends ApiController
     /**
      * @OA\Get(path="/rgpd/export/{token}", tags={"RGPD"}, summary="Télécharge l'export RGPD via token signé",
      *
-     *     @OA\Parameter(name="token", in="path", required=true, @OA\Schema(type="string", maxLength=64)),
+     *     @OA\Parameter(name="token", in="path", required=true, @OA\Schema(type="string", maxLength=200)),
      *
      *     @OA\Response(response=200, description="JSON export"),
      *     @OA\Response(response=404, description="Token invalide/expiré"))
      */
     public function export(string $token): JsonResponse
     {
-        $json = $this->portability->retrieve($token);
-        if (! $json) {
+        // Une seule réponse pour tout échec, panne comprise : elle n'apprend rien à qui essaie des liens.
+        try {
+            $json = $this->portability->retrieve($token);
+        } catch (Throwable $e) {
+            Log::error('rgpd.dossier illisible', ['exception' => $e::class]);
+            $json = null;
+        }
+        if ($json === null) {
             return response()->json(['error' => 'invalid_or_expired_token'], 404);
         }
 
         return response()->json(json_decode($json, true), 200, [
             'Content-Disposition' => 'attachment; filename="gdpr-export.json"',
+            'Cache-Control' => 'no-store, private',
+            'X-Robots-Tag' => 'noindex',
         ]);
     }
 }

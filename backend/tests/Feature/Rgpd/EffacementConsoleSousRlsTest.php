@@ -121,14 +121,14 @@ test('E3 — sous axion_app, l export des articles 15 et 20 trouve les fiches d 
 
         // Sous RLS, la demande n'est pas relue par `retrieve()` (hors
         // contexte) : l'archive est lue là où l'export l'a posée.
-        $archive = (array) json_decode(Crypt::decryptString((string) Storage::disk('local')->get("gdpr-exports/{$jeton}.enc")), true);
+        $archive = (array) json_decode(Crypt::decryptString((string) Storage::disk('local')->get('gdpr-exports/' . hash('sha256', $jeton) . '.enc')), true);
 
         expect(array_column($archive['fiches_organisation'], 'id'))->toContain($fiche)
             ->and($archive['fiches_organisation_perimetre'])->toBe('non_verifie_sous_rls');
     } finally {
         DB::setDefaultConnection($precedente);
         if ($jeton !== null) {
-            Storage::disk('local')->delete("gdpr-exports/{$jeton}.enc");
+            Storage::disk('local')->delete('gdpr-exports/' . hash('sha256', $jeton) . '.enc');
         }
         $owner->table('companies')->where('workspace_id', $espace)->delete();
         $owner->table('workspaces')->where('id', $espace)->delete();

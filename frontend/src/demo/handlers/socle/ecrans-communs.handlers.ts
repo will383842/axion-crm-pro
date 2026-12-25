@@ -24,6 +24,7 @@ interface Appareil { id: string; nom: string; lieu: string; ip: string; ajoute_l
 interface DemandeRgpd {
   id: number; type: string; status: string; subject_email: string;
   requested_at: string; processed_at: string | null; note: string | null; metadata: null;
+  export_expires_at?: string | null;
 }
 interface EntreeJournal {
   id: number; event_type: string; produit: 'crm' | 'envoi' | 'commun'; path: string; status_code: number;
@@ -34,6 +35,10 @@ interface Reglage { id: string; name: string; slug: string; cost_cap_eur: number
 interface Secours { id: string; restants: number }
 
 const STATUTS_OUVERTS = ['pending', 'processing'];
+
+let liensDeDemo = 0;
+/** Un lien d'exemple : il n'ouvre rien. */
+const dossierDeDemo = () => ({ token: `lien-d-exemple-${++liensDeDemo}`, expires_at: new Date(maintenant().getTime() + 7 * 86_400_000).toISOString(), size: 2048 });
 
 /** Demandes d'effacement ouvertes (pastille « Effacements demandés » du menu). */
 export function nombreEffacementsOuverts(): number {
@@ -327,10 +332,20 @@ export const handlers: HttpHandler[] = [
     await delai();
     donnees();
     const c = await corps<{ note: string }>(request);
-    const r = demoDb.zone<DemandeRgpd>('ecrans-communs', 'rgpd').modifier(Number(params['id']), {
-      status: 'done', processed_at: maintenant().toISOString(), note: c.note || null,
+    const coll = demoDb.zone<DemandeRgpd>('ecrans-communs', 'rgpd');
+    const dossier = ['access', 'portability'].includes(coll.tous().find((d) => d.id === Number(params['id']))?.type ?? '') ? dossierDeDemo() : null;
+    const r = coll.modifier(Number(params['id']), {
+      status: 'done', processed_at: maintenant().toISOString(), note: c.note || null, export_expires_at: dossier?.expires_at ?? null,
     });
+    if (r && dossier) return HttpResponse.json({ request: r, result: dossier });
     return r ? HttpResponse.json({ request: r, result: { mise_a_l_ecart: { personnes: 1, abonnements: 0 }, supprime: 0 } }) : erreur(404, 'introuvable', 'Demande introuvable.');
+  }),
+  http.post(api('/rgpd/requests/:id/lien'), async ({ params }) => {
+    await delai();
+    donnees();
+    const dossier = dossierDeDemo();
+    const r = demoDb.zone<DemandeRgpd>('ecrans-communs', 'rgpd').modifier(Number(params['id']), { export_expires_at: dossier.expires_at });
+    return r ? HttpResponse.json({ request: r, result: dossier }) : erreur(404, 'introuvable', 'Demande introuvable.');
   }),
   http.get(api('/rgpd/oppositions/export'), async () => {
     await delai();

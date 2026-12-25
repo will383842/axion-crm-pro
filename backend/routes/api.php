@@ -587,7 +587,11 @@ Route::prefix('v1')->group(function () {
         // pas resoudre.
         Route::post('/rgpd/requests/{req}/process', [RgpdRequestsController::class, 'process'])
             ->where('req', '[0-9]{1,18}')
-            ->middleware('permission:rgpd.handle');
+            ->middleware(['permission:rgpd.handle', 'delai-sql:300']);
+        // Lien d'un dossier perdu ou expiré : le propriétaire en refait un.
+        Route::post('/rgpd/requests/{req}/lien', [RgpdRequestsController::class, 'lien'])
+            ->where('req', '[0-9]{1,18}')
+            ->middleware(['permission:rgpd.handle', 'delai-sql:300']);
         Route::get('/ai-act/register', [AiActRegisterController::class, 'index'])->middleware('permission:companies.view');
         Route::post('/ai-act/register', [AiActRegisterController::class, 'store'])
             ->middleware('permission:rgpd.handle');

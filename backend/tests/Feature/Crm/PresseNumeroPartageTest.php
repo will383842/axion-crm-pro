@@ -213,6 +213,8 @@ test('sa fiche opposée porte un numéro étranger accompagné, ou sans son zér
 })->with([
     'étranger et poste' => ['+32 470 00 00 70 poste 12', '+32 470 00 00 70'],
     'étranger et second numéro' => ['+41791234567 / 0199000070', '+41 79 123 45 67'],
+    'étranger avec « (0) » et second numéro' => ['+41 (0)79 123 45 67/0199000070', '+41 79 123 45 67'],
+    'étranger avec « (0) » et poste' => ['+44 (0)20 7946 0000 ext 5', '+44 20 7946 0000'],
     'sans zéro de tête' => ['199000070', '01 99 00 00 70'],
 ])->with(['refus à l’écran', 'suppression'])->with('roles');
 

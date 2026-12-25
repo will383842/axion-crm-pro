@@ -167,8 +167,8 @@ return new class extends Migration
                             || '[0-9][0-9](?:{$suite}[0-9]{2})*{$suite}' || right(f, 2) || '(?![[:space:].]*[0-9])' FROM unnest(v_fins) AS f
                             -- sans le zéro de tête
                             UNION ALL SELECT '{$seul}' || regexp_replace(left(f, 8), '(.)', '\\1{$entre}', 'g') || right(f, 1) || '(?![0-9])' FROM unnest(v_fins) AS f
-                            -- étranger, accompagné d'autre chose
-                            UNION ALL SELECT '(?:[+]|{$seul}00){$entre}' || regexp_replace(left(e, -1), '(.)', '\\1{$entre}', 'g') || right(e, 1) || '(?![0-9])'
+                            -- étranger, accompagné d'autre chose ; « (0) » admis
+                            UNION ALL SELECT '(?:[+]|{$seul}00){$entre}' || regexp_replace(left(e, -1), '(.)', '\\1{$entre}(?:[(]0[)]{$entre})?', 'g') || right(e, 1) || '(?![0-9])'
                               FROM (SELECT regexp_replace(t, '^00', '') AS e FROM unnest(v_tels) AS t) AS x WHERE e ~ '^[1-9][0-9]{7,14}$');
 
                         IF v_tels <> '{}' AND (EXISTS (

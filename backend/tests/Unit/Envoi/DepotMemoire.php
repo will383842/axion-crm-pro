@@ -66,6 +66,11 @@ final class DepotMemoire implements DepotSocle
         return $this->compteurs[$jour->format('Y-m-d')] ?? 0;
     }
 
+    public function essaisTemoinsLe(string $workspaceId, DateTimeImmutable $jour): int
+    {
+        return count(array_filter($this->ressourcesReservees, fn (array $r, string $cle): bool => ($r['essai'] ?? null) === 'temoin' && $this->statuts[$cle] !== 'liberee', ARRAY_FILTER_USE_BOTH));
+    }
+
     /** @var list<string> */
     public array $cles = [];
 

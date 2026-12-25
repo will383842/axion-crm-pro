@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\EnvoiAlertesController;
 use App\Http\Controllers\Api\EnvoiReglagesController;
+use App\Http\Controllers\Api\EnvoiServeurAccesController;
 use App\Http\Controllers\Api\NotificationsController;
 use Illuminate\Support\Facades\Route;
 
@@ -34,4 +35,11 @@ Route::middleware('permission:workspaces.manage')->group(function () {
     Route::put('/envoi/reglages/identite', [EnvoiReglagesController::class, 'enregistrerIdentite']);
     Route::post('/envoi/reglages/connexion-crm/tester', [EnvoiReglagesController::class, 'connexionCrm']);
     Route::post('/envoi/carnet', [EnvoiReglagesController::class, 'carnet']);
+});
+
+// EM-13 (ADR K0, D7 bis) : accès au serveur d'envoi. La lecture ne rend qu'un état ; écrire exige `workspaces.manage` PUIS un code envoyé au propriétaire.
+Route::get('/envoi/reglages/serveur-acces', [EnvoiServeurAccesController::class, 'etat'])->middleware('permission:users.manage');
+Route::middleware(['permission:workspaces.manage', 'throttle:envoi-infra-ecriture'])->group(function () {
+    Route::post('/envoi/reglages/serveur-acces/code', [EnvoiServeurAccesController::class, 'demander']);
+    Route::post('/envoi/reglages/serveur-acces/{id}/confirmer', [EnvoiServeurAccesController::class, 'confirmer'])->whereUuid('id');
 });

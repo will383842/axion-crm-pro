@@ -6,6 +6,7 @@
  * `LecturePageAccueil::extraire`. Chaque test rougit sans la règle qu'il nomme.
  */
 
+use App\Crm\Collecte\AgentCollecte;
 use App\Crm\Etiquettes\FamillesEtiquettes;
 use App\Crm\Presse\ClassementMedia;
 use App\Crm\Presse\FluxBorne;
@@ -101,7 +102,7 @@ test('verdict : media, pas media, ou a-verifier — et jamais pour une fiche qui
 });
 
 test('robots.txt : groupe de notre agent, sinon *, correspondance la plus longue, Allow a egalite, Crawl-delay', function () {
-    $agent = LecturePageAccueil::AGENT_ROBOTS;
+    $agent = AgentCollecte::jetonRobots();
     expect(LecturePageAccueil::robotsAutorise('', $agent, '/')['autorise'])->toBeTrue()
         ->and(LecturePageAccueil::robotsAutorise("User-agent: *\nDisallow: /", $agent, '/')['autorise'])->toBeFalse()
         ->and(LecturePageAccueil::robotsAutorise("User-agent: *\nDisallow:", $agent, '/')['autorise'])->toBeTrue()

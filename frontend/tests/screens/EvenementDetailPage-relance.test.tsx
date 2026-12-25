@@ -51,6 +51,12 @@ const FICHE = {
 };
 
 describe('EvenementDetailPage — la date de relance et le compteur de l’accueil', () => {
+  it('le site d’un organisateur écrit sans « https:// » s’ouvre', async () => {
+    const organisateurs = [{ id: 3, denomination: 'ZZ Organisateur', entity_nature: null, city: null, website: 'zz-orga.example.test', contact_form_url: null }];
+    await renderScreen(<EvenementDetailPage />, { path: '/evenements/$eventId', url: '/evenements/7', handlers: [getJson('/evenements/7', { ...FICHE, organisateurs })] });
+    expect(await screen.findByRole('link', { name: 'Site' })).toHaveAttribute('href', 'https://zz-orga.example.test');
+  });
+
   it('enregistrer la démarche invalide les compteurs « À traiter »', async () => {
     const user = userEvent.setup();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: Infinity } } });

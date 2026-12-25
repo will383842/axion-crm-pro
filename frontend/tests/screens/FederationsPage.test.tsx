@@ -185,6 +185,12 @@ describe('onglet Fédérations — fiche', () => {
     expect(screen.getByRole('link', { name: 'ZZ Assemblée générale' })).toBeInTheDocument();
   });
 
+  it('un site écrit sans « https:// » s’ouvre', async () => {
+    await renderScreen(<FederationDetailPage />, { path: '/federations/$companyId', url: '/federations/7', handlers: [getJson('/federations/7', { ...FICHE, website: 'zz-fede.example.test' })] });
+    const liens = await screen.findAllByRole('link', { name: 'Ouvrir' });
+    expect(liens.map((l) => l.getAttribute('href'))).toContain('https://zz-fede.example.test');
+  });
+
   it('faire avancer le partenariat envoie la démarche choisie', async () => {
     const corps: unknown[] = [];
     await renderScreen(<FederationDetailPage />, {

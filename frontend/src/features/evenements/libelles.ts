@@ -114,6 +114,12 @@ export function lienSur(href: string | null | undefined): string | null {
   return href && /^https?:\/\//i.test(href) ? href : null;
 }
 
+/** Le site d'une fiche : un nom de domaine seul reçoit « https:// », à l'affichage seulement. Une valeur masquée (`***`) n'en est pas un. */
+export function lienSite(site: string | null | undefined): string | null {
+  const domaine = site?.trim() ?? "";
+  return /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i.test(domaine) ? `https://${domaine}` : lienSur(site);
+}
+
 /** « 2026-10-20 00:00:00+02 » (PDO pgsql) -> « 20/10/2026 », sans dépendre du moteur JS. */
 export function jour(valeur: string | null | undefined): string {
   if (!valeur) return "—";

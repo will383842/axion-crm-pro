@@ -453,6 +453,22 @@ test('adresse qui se ferme : les écritures que le registre ferme aussi sont com
 })->with(['alias' => ['zed+presse@zz-annuler.example.invalid', true], 'majuscules et alias' => ['ZED+X@zz-annuler.example.invalid', true], 'point final' => ['zed@zz-annuler.example.invalid.', true],
     'espace insécable' => ["zed@zz-annuler.example.invalid\u{00A0}", true], 'témoin : une autre personne' => ['zoed@zz-annuler.example.invalid', false], 'témoin : un autre domaine' => ['zed@zz-annuler.example.invalid.test', false]]);
 
+test('migration des index pas encore passée (fonction absente) : l’annulation marche, à blanc et pour de vrai, avec le même nombre', function () {
+    DB::table('contacts')->where('id', $this->jumelleGarde)->update(['email' => DAA_NEUVE]);
+    daaRetour($this->ws, 'desinscription', DAA_NEUVE);
+    F::contact($this->ws, $this->garde, 'Zac', 'ZZCOLLEGUE', ['email' => 'ZED+presse@zz-annuler.example.invalid']);
+    F::contact($this->ws, $this->garde, 'Zac', 'ZZRETIRE', ['email' => DAA_ADRESSE, 'deleted_at' => now()]);
+    F::contact($this->ws, $this->garde, 'Zoé', 'ZZAUTRE', ['email' => 'zoed@zz-annuler.example.invalid']);
+    F::fiche($this->ws, 'ZZ Organisation', ['email_generic' => DAA_ADRESSE . '.']);
+    DB::table('journalists')->insert(['workspace_id' => $this->ws, 'last_name' => 'ZZ Journaliste', 'email' => DAA_ADRESSE, 'created_at' => now(), 'updated_at' => now()]);
+    $compter = fn (bool $aBlanc): int => daaSousRole(fn (): array => daaAnnuler($this->ws, $this->fusion, $aBlanc))['adresses_partagees'];
+    expect($compter(true))->toBe(3); // la fonction est là
+
+    DB::statement('DROP FUNCTION public.fiches_a_l_adresse(uuid, text[])');
+    expect($compter(true))->toBe(3)->and($compter(false))->toBe(3)
+        ->and(DB::table('fusions_fiches')->where('id', $this->fusion)->value('annulee_at'))->not->toBeNull();
+});
+
 test('adresse à alias qui se ferme : la même sans alias, ou avec un autre, reste ouverte et n’est pas comptée', function () {
     DB::table('contacts')->where('id', $this->jumelleGarde)->update(['email' => DAA_NEUVE]);
     DB::table('contacts')->where('id', $this->jumelleAbsorbee)->update(['email' => 'zed+perso@zz-annuler.example.invalid']);

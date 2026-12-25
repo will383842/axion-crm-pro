@@ -37,7 +37,7 @@ import { libelleActivite } from '@/lib/naf-divisions';
 import { libelleEffectif } from './effectif';
 import { LibelleEtCode } from './components/LibelleEtCode';
 import { libelleFermeture } from './fermees';
-import { lienSur } from '@/features/evenements/libelles';
+import { lienSite } from '@/features/evenements/libelles';
 import { useProduits } from '@/features/socle/produits/useProduits';
 import { SuiviCommercialCard, type AffaireFiche } from './components/SuiviCommercialCard';
 import { HistoriqueCard, type LigneHistorique } from './components/HistoriqueCard';
@@ -298,8 +298,8 @@ export function CompanyDetailPage() {
               ) : null}
               <Item label="Adresse" wide>{addressLine}</Item>
               <Item label="Site web">
-                {lienSur(c.website) ? (
-                  <a className="text-brand-600 hover:underline dark:text-sky-400" href={c.website ?? undefined} target="_blank" rel="noopener noreferrer">
+                {lienSite(c.website) ? (
+                  <a className="text-brand-600 hover:underline dark:text-sky-400" href={lienSite(c.website) ?? undefined} target="_blank" rel="noopener noreferrer">
                     {c.website}
                   </a>
                 ) : (c.website || '—')}

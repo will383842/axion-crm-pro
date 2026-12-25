@@ -30,7 +30,7 @@ import {
   libelle,
   quand,
   jour,
-  lienSur,
+  lienSite,
   tonIntervention,
   type Option,
 } from "./libelles";
@@ -427,9 +427,9 @@ function OngletOrganisateurs() {
                     <td className="px-3 py-2 text-slate-600">{r.city ?? "—"}</td>
                     <td className="px-3 py-2 text-slate-600">{r.email_generic ?? "—"}</td>
                     <td className="px-3 py-2">
-                      {lienSur(r.website) ? (
+                      {lienSite(r.website) ? (
                         <a
-                          href={lienSur(r.website) ?? undefined}
+                          href={lienSite(r.website) ?? undefined}
                           target="_blank"
                           rel="noreferrer noopener"
                           className="text-sky-700 hover:underline"

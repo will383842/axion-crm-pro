@@ -16,9 +16,10 @@
  * donc le temps s'écouler pour de vrai et on attend avec `waitFor({ timeout })`.
  * Coût mesuré : ~1 s par parcours. À copier tel quel pour tout écran anti-rebond.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { toast } from 'sonner';
 
 import { AudienceBuilderPage } from '@/features/audiences/AudienceBuilderPage';
 import { renderScreen } from '../helpers/renderScreen';
@@ -203,6 +204,21 @@ describe('AudienceBuilderPage — parcours', () => {
     await waitFor(() => {
       expect(view.router.state.location.pathname).toBe('/audiences/77');
     });
+  });
+
+  it('créé, mais calcul pas démarré : la phrase du serveur s’affiche à la place de « Segment créé »', async () => {
+    const user = userEvent.setup();
+    const [alerte, succes] = [vi.spyOn(toast, 'warning'), vi.spyOn(toast, 'success')];
+    const creation = recordPost<Corps>('/audiences', { data: { id: 77 }, avertissement: 'Le calcul n’a pas pu démarrer.' });
+    const view = await renderScreen(<AudienceBuilderPage />, {
+      path: PATH, landingRoutes: LANDING, handlers: [recordPost('/audiences/preview', { companies: 1, contacts: 1 }).handler, creation.handler],
+    });
+    await user.type(screen.getByPlaceholderText(/PME Île-de-France IT/), 'ZZ segment');
+    await user.click(screen.getByRole('button', { name: 'Créer le segment' }));
+
+    await waitFor(() => expect(view.router.state.location.pathname).toBe('/audiences/77'), DEBOUNCE);
+    expect(alerte).toHaveBeenCalledWith('Segment créé. Le calcul n’a pas pu démarrer.', expect.anything());
+    expect(succes).not.toHaveBeenCalled();
   });
 
   it('les relations établies sont EXCLUES par défaut (bloc not), et se décochent (chantier B)', async () => {

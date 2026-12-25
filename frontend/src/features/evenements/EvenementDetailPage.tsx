@@ -31,6 +31,7 @@ import {
   libelle,
   quand,
   jour,
+  lienSite,
   lienSur,
   tonIntervention,
 } from "./libelles";
@@ -216,7 +217,7 @@ export function EvenementDetailPage() {
                       {o.city ? ` · ${o.city}` : ""}
                     </span>
                     <div className="mt-1 flex gap-4 text-xs">
-                      {o.website ? <Lien href={o.website}>Site</Lien> : null}
+                      {o.website ? <Lien href={lienSite(o.website)}>Site</Lien> : null}
                       {o.contact_form_url ? (
                         <Lien href={o.contact_form_url}>Formulaire de contact</Lien>
                       ) : null}

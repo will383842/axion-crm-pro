@@ -90,10 +90,13 @@ class ScrapingCampaignsController extends ApiController
                     $query->whereNull('archived_at');
                 }
             }
-            if ($search = $r->query('search')) {
-                $query->where(function ($q) use ($search) {
-                    $q->where('name', 'ILIKE', "%{$search}%")
-                        ->orWhere('description', 'ILIKE', "%{$search}%");
+            if (is_string($search = $r->query('search')) && trim($search) !== '') {
+                $motif = '%' . addcslashes(mb_substr(trim($search), 0, 100), '\\%_') . '%';
+                $voir = ! MasquageCoordonnees::requis(); // ce qui est masqué ne se cherche pas, comme pour les prospects
+                $query->where(function ($q) use ($motif, $voir) {
+                    foreach (['name', 'description'] as $colonne) {
+                        $q->orWhere(fn ($x) => $x->where($colonne, 'ILIKE', $motif)->when(! $voir, fn ($y) => $y->where($colonne, '!~*', MasquageCoordonnees::HOTES_PROFIL)));
+                    }
                 });
             }
 

@@ -58,6 +58,11 @@ verifie "a blanc: aucune cle creee" test ! -e "$tmpd/dkim"
 verifie "a blanc: l'envoi n'est jamais repris" test "${out#*'PAS REPRIS'}" != "$out"
 out2="$(lancer "${BON[@]}" 2>&1)"
 verifie "idempotence: deux passages a blanc identiques" test "$out" = "$out2"
+sed -i "s|IP_ENVOI=.*|IP_ENVOI=$A1.10,$A1.12|" "$tmpd/valeurs.env"
+lancer "${BON[@]}" >/dev/null 2>&1; verifie "a blanc: vert avec deux IP d'envoi" test "$?" = 0
+sed -i "s|IP_ENVOI=.*|IP_ENVOI=$A1.10,$A1.10|" "$tmpd/valeurs.env"
+refuse "IP d'envoi en double" "valeurs non conformes" "${BON[@]}"
+cp "$tmpd/valeurs.bon" "$tmpd/valeurs.env"
 # 5. Idempotence DKIM : domaine deja initialise -> saute.
 mkdir -p "$tmpd/dkim/domaine-1.test"; : >"$tmpd/dkim/domaine-1.test/principal"
 out="$(lancer "${BON[@]}" 2>&1)"

@@ -68,12 +68,28 @@ function M.charger()
   return liste
 end
 
--- « espace.source » -> source, seulement si elle est dans la liste ; sinon nil.
+-- Meme ecriture que Sources::etiquette de la passerelle : « ip-1.192-0-2-1 » (IPv6 : les deux-points deviennent des _).
+local function etiquette(nom, ip)
+  return nom .. '.' .. (ip:gsub('%.', '-'):gsub(':', '_'))
+end
+
+-- Etiquette -> IP, seulement si CE fichier donne encore cette IP a ce nom ; sinon nil. Controle a l'entree ET au depart :
+-- un nom dont l'IP change (fichier remplace, moteur redemarre) ne fait jamais partir un message par une autre IP.
+function M.ip(attendue)
+  local nom = type(attendue) == 'string' and attendue:match('^([^.]+)%.[^.]+$')
+  local liste = nom and M.charger()
+  local ip = liste and liste[nom]
+  if ip and etiquette(nom, ip) == attendue then
+    return ip
+  end
+  return nil
+end
+
+-- « espace.source.ip » -> etiquette « source.ip », seulement si elle est dans la liste ; sinon nil.
 function M.du_tenant(tenant)
-  local source = type(tenant) == 'string' and tenant:match('^[^.]+%.([^.]+)$')
-  local liste = source and M.charger()
-  if liste and liste[source] then
-    return source
+  local attendue = type(tenant) == 'string' and tenant:match('^[^.]+%.([^.]+%.[^.]+)$')
+  if attendue and M.ip(attendue) then
+    return attendue
   end
   return nil
 end

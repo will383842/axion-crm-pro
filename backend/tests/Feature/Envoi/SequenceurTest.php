@@ -31,6 +31,7 @@ use App\Envoi\ListesNoires\StatutListe;
 use App\Envoi\Message\ControleurContenu;
 use App\Envoi\Message\MessageRefuse;
 use App\Envoi\PasserelleLocale;
+use App\Envoi\Sequence\ChoixBoite;
 use App\Envoi\Sequence\ComposeurSequence;
 use App\Envoi\Sequence\DemandeComposition;
 use App\Envoi\Sequence\Evenement;
@@ -40,6 +41,7 @@ use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\ParametresExpedition;
 use App\Envoi\Sequence\RefusSequenceur;
 use App\Envoi\Sequence\Sequenceur;
+use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Envoi\Serveur\ServeurEnvoiRefuse;
 use App\Envoi\Simulateur\FauxServeurEnvoi;
 use App\Envoi\Smtp\EnvoiSmtpRefuse;
@@ -1774,4 +1776,88 @@ test('ENV-L5B suites : une ancienne attente résolue par un envoi réussi ne fai
     $avancer('+2 hours');
     seqRejouer($this, $ins);
     Log::shouldHaveReceived('critical')->withArgs($panne)->once();
+});
+
+/**
+ * Un ouvrier réserve le message puis gèle ; `$pendant` se passe ; il se réveille avec `$issue`.
+ *
+ * @return array{0: string, 1: string, 2: string} résultat (ou bilan), inscription, échéance laissée par `$pendant`
+ */
+function seqGele(object $t, Closure $pendant, Closure $issue): array
+{
+    [, $c] = seqFiche($t, Str::random(8) . '@zz-client.example.invalid');
+    $i = seqInscrire($t, seqSequence($t), $c);
+    DB::table('envoi_inscriptions')->where('id', $i)->update(['reports' => Sequenceur::REPORTS_MAX - 1]);
+    $echeance = '';
+    $serveur = new ServeurEspion(function () use ($pendant, $issue, $i, &$echeance) {
+        $pendant($i);
+        $echeance = (string) seqEtat($i)->prochaine_echeance;
+
+        return $issue();
+    });
+
+    return [json_encode(seqAvecServeur($t, $serveur)->executer($t->ws, $t->maintenant), JSON_THROW_ON_ERROR), $i, $echeance];
+}
+
+test('ouvrier gelé puis réveillé : le message parti par un autre ouvrier et l\'échéance de sa relance ne bougent plus', function (Closure $issue, string $resultat) {
+    Log::spy();
+    [$r, $i, $echeance] = seqGele($this, function (string $i): void {
+        $tard = $this->lundi->modify('+2 hours');
+        DB::table('envoi_messages')->where('inscription_id', $i)->update(['maj_le' => $this->lundi->modify('-1 minute')->format('c')]); // réservation ancienne pour le second
+        $this->maintenant = $tard;
+        expect(seqAvecServeur($this, new ServeurEspion(fn () => ResultatInjection::accepte('id-second')))->traiter($this->ws, $i, $tard))->toBe(Sequenceur::ENVOYE);
+        $this->maintenant = $this->lundi;
+    }, $issue);
+    expect($r)->toBe(json_encode([$resultat => 1]))
+        ->and(seqMessages($i)[0]->statut)->toBe('envoye')->and(seqMessages($i)[0]->refus)->toBeNull()
+        ->and(seqEtat($i)->statut)->toBe('active')->and((int) seqEtat($i)->etape_courante)->toBe(2)->and((int) seqEtat($i)->reports)->toBe(0)->and((int) seqEtat($i)->echecs)->toBe(0)
+        ->and(seqEtat($i)->prochaine_echeance)->toBe($echeance)->and(new DateTimeImmutable($echeance))->toBeGreaterThan($this->lundi->modify('+1 day +1 hour'));
+    Log::shouldNotHaveReceived('critical');
+})->with([
+    'refus d\'attente' => [fn () => throw EnvoiRefuse::reservationReprise(), Sequenceur::DEJA],
+    'refus net' => [fn () => throw EnvoiRefuse::autreEspace(), Sequenceur::DEJA],
+    'refus avant envoi' => [fn () => throw ServeurEnvoiRefuse::motif('garde'), Sequenceur::DEJA],
+    'report d\'attente' => [fn () => ResultatInjection::reporte(new DateTimeImmutable('2026-11-17')), Sequenceur::DEJA],
+    'report d\'échec' => [fn () => ResultatInjection::reporteEchec(new DateTimeImmutable('2026-11-17')), Sequenceur::DEJA],
+    'refus définitif du serveur' => [fn () => throw new RefusDefinitifServeur('5xx'), Sequenceur::DEJA],
+    'connexion perdue' => [fn () => throw new RuntimeException('connexion perdue pendant le gel'), Sequenceur::ERREUR],
+]);
+
+test('ouvrier gelé puis réveillé : le message repris par un autre ouvrier, en route ou conclu, n\'est plus à lui', function (array $etat, string $statut) {
+    [$r, $i, $echeance] = seqGele($this, fn (string $i) => DB::table('envoi_messages')->where('inscription_id', $i)->update($etat), fn () => throw EnvoiRefuse::reservationReprise());
+    expect($r)->toBe(json_encode([Sequenceur::DEJA => 1]))->and(seqMessages($i)[0]->statut)->toBe($statut)->and(seqEtat($i)->prochaine_echeance)->toBe($echeance);
+})->with(['en route' => [['maj_le' => '2026-11-16 12:00:00+01'], 'reserve'], 'conclu au même instant' => [['statut' => 'envoye'], 'envoye']]);
+
+test('ouvrier gelé puis réveillé : une étape avancée autrement n\'est pas reportée', function () {
+    [$r, $i, $echeance] = seqGele(
+        $this,
+        fn (string $i) => DB::table('envoi_inscriptions')->where('id', $i)->update(['etape_courante' => 2, 'prochaine_echeance' => $this->lundi->modify('+7 days')->format('c')]),
+        fn () => throw EnvoiRefuse::toutArreter(),
+    );
+    expect($r)->toBe(json_encode([Sequenceur::DEJA => 1]))->and(seqEtat($i)->prochaine_echeance)->toBe($echeance);
+});
+
+test('ouvrier gelé, opposition lue au réveil : le message déjà parti reste « envoyé », l\'inscription est arrêtée', function () {
+    [, $i] = seqGele($this, fn (string $i) => DB::table('envoi_messages')->where('inscription_id', $i)->update(['statut' => 'envoye']), fn () => throw EnvoiRefuse::opposition());
+    expect(seqMessages($i)[0]->statut)->toBe('envoye')->and(seqEtat($i)->motif_arret)->toBe('garde:' . EligibiliteAdresse::OPPOSITION);
+});
+
+test('message en route chez un ouvrier : un autre passage sans boîte disponible ne le note pas « reporté », le départ se conclut', function () {
+    [, $c] = seqFiche($this, 'route@zz-client.example.invalid');
+    $i = seqInscrire($this, seqSequence($this), $c);
+    $vu = [];
+    $serveur = new ServeurEspion(function () use ($i, &$vu) {
+        $sansBoite = new Sequenceur(
+            $this->faux,
+            new LecteurFicheDb,
+            $this->composeur,
+            new ParametresExpedition(SEQ_DOMAINE, 'from@' . SEQ_DOMAINE, 'ZZ'),
+            choixBoite: new ChoixBoite(app(DepotChauffe::class), app(SourceExpeditionDb::class)),
+        );
+        $vu = [$sansBoite->traiter($this->ws, $i, $this->lundi->modify('+5 minutes')), seqMessages($i)[0]->statut];
+
+        return ResultatInjection::accepte('id-route');
+    });
+    expect(seqAvecServeur($this, $serveur)->traiter($this->ws, $i, $this->lundi))->toBe(Sequenceur::ENVOYE)->and($vu)->toBe([Sequenceur::REPORTE, 'reserve'])
+        ->and(seqMessages($i)[0]->statut)->toBe('envoye')->and((int) seqEtat($i)->etape_courante)->toBe(2);
 });

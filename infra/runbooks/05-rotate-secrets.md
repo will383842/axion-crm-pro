@@ -80,6 +80,14 @@ docker inspect axion-crm-api --format '{{range .Config.Env}}{{println .}}{{end}}
 #    `model:rotate-keys` : elle n'existe pas sur ce dépôt.
 ```
 
+> ### ⚠️ Le journal hors base de l'envoi dépend aussi d'`APP_KEY`
+>
+> `storage/app/envoi-hors-base/journal.chiffre` sert à reprendre les refus et les messages
+> partis après une restauration (`docs/envoi/runbook-restauration.md`). Il n'est jamais
+> ré-chiffré : sans l'ancienne clé dans `APP_PREVIOUS_KEYS`, il devient illisible et l'envoi
+> reste fermé après toute restauration. Garde l'ancienne clé au moins 60 jours : l'âge de la
+> plus vieille sauvegarde (30 jours) plus la fenêtre relue (30 jours).
+
 > ### ⚠️ Pas 4 : le ré-chiffrement N'EST PAS OUTILLÉ
 >
 > **Mesure du 2026-08-22 (audit 360, B16-014).** Ce runbook prescrivait une

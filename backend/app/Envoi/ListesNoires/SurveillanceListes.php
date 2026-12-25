@@ -2,6 +2,7 @@
 
 namespace App\Envoi\ListesNoires;
 
+use Closure;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\Log;
 
@@ -27,15 +28,29 @@ final class SurveillanceListes
 
     private const CODE_LISTAGE = '/^127\.0\.(?:0\.(?:[2-9]|1[01])|1\.(?:[2-9]|[1-9]\d|10[0-6]))$/';
 
+    /**
+     * Au-delà, un passage ne pose plus de question : ce qui reste est « non fiable ». Un résolveur muet coûte 4 secondes par question ; sans
+     * borne, le passage dépasserait son verrou de 5 minutes (`routes/console.php`) et le suivant démarrerait par-dessus.
+     */
+    public const DUREE_MAX_S = 180;
+
+    /** IPv6 qui cachent une IPv4 (projetée, compatible, traduite, NAT64, 6to4, Teredo) : la liste ne serait pas lue pour cette IPv4. */
+    private const IPV4_CACHEE = '/^(?:0{16}|0064ff9b|2002|20010000)/';
+
     /** @var array<string, string> « type:zone » => raison (vide : preuve faite), pour UN passage */
     private array $preuves = [];
 
     private ?string $raisonAdresse = null;
 
+    private float $debut = 0.0;
+
+    private bool $tropLong = false;
+
     /**
      * @param  list<string>  $zonesIp
      * @param  list<string>  $zonesDomaine
      * @param  callable(): DateTimeImmutable  $horloge
+     * @param  ?Closure(): float  $chrono  secondes écoulées depuis un repère quelconque ; défaut : horloge monotone
      */
     public function __construct(
         private readonly ResolveurDns $resolveur,
@@ -44,6 +59,7 @@ final class SurveillanceListes
         private readonly array $zonesIp,
         private readonly array $zonesDomaine,
         private $horloge,
+        private readonly ?Closure $chrono = null,
     ) {}
 
     /** @return array<string, StatutListe> clé « type:valeur » */
@@ -68,13 +84,20 @@ final class SurveillanceListes
     /** @return list<string> ce qui a empêché le dernier passage de se fier au résolveur (clés de `DetecteurResolveurPublic::EXPLICATIONS`) */
     public function raisonsResolveur(): array
     {
-        return array_values(array_unique(array_filter([(string) $this->raisonAdresse, ...array_values($this->preuves)])));
+        return array_values(array_unique(array_filter([(string) $this->raisonAdresse, ...array_values($this->preuves), $this->tropLong ? 'passage_trop_long' : ''])));
     }
 
     private function ouvrirPassage(): void
     {
         $this->preuves = [];
+        $this->debut = $this->secondes();
+        $this->tropLong = false;
         $this->raisonAdresse = DetecteurResolveurPublic::raison($this->resolveur->adresses());
+    }
+
+    private function secondes(): float
+    {
+        return $this->chrono !== null ? ($this->chrono)() : hrtime(true) / 1e9;
     }
 
     /** Une ressource qui plante ne doit ni arrêter les autres ni rester « vert ». */
@@ -129,6 +152,9 @@ final class SurveillanceListes
         $nom = $this->nomRequete($r);
         if ($nom === null) {
             return $this->nonFiable($r, '-', 'ressource_invalide', $maintenant);
+        }
+        if ($this->tropLong = $this->tropLong || $this->secondes() - $this->debut >= self::DUREE_MAX_S) {
+            return $this->nonFiable($r, '-', 'passage_trop_long', $maintenant);
         }
         $zones = $r->type === Ressource::IP ? $this->zonesIp : $this->zonesDomaine;
         $final = StatutListe::NonListe;
@@ -202,7 +228,9 @@ final class SurveillanceListes
             return null;
         }
         if (str_contains($ip, ':')) {
-            return implode('.', array_reverse(str_split(bin2hex((string) inet_pton($ip)))));
+            $hexa = bin2hex((string) inet_pton($ip));
+
+            return preg_match(self::IPV4_CACHEE, $hexa) === 1 ? null : implode('.', array_reverse(str_split($hexa)));
         }
 
         return implode('.', array_reverse(explode('.', $ip)));

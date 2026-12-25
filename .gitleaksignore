@@ -131,3 +131,6 @@ d503ad6185be3afdd57c1b0de99916ccf9d3ede1:backend/tests/Feature/Crm/ContactsFiche
 28aa85c3cc1327fbbc0a858d37984ce7d0cb3524:backend/tests/Feature/Crm/FileContact/FileContactTest.php:generic-api-key:153
 28aa85c3cc1327fbbc0a858d37984ce7d0cb3524:backend/tests/Feature/Crm/FileContact/FileContactTest.php:generic-api-key:157
 b20a04f7f7868f4f1d37a0314d817975509a962d:backend/tests/Feature/Crm/ReseauAttributionHistoriqueTest.php:generic-api-key:18
+
+# #1235 : constante de test fictive de la recette e2e de démo (faux positif generic-api-key, valeur fictive).
+e7a23f1e2bd54c98c07e7789ad4475dfe8c96bb3:frontend/tests/e2e/demo/dm6-recette-ui.spec.ts:generic-api-key:8

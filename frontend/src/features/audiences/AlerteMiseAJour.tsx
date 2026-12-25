@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+
 import { derniereConnue, nuitManquee, type SuiviMiseAJour } from './listeAudiences';
 
 /** Un calcul plus long que cela n'est peut-être plus vivant : on ne promet plus qu'il avance. */
@@ -10,6 +12,7 @@ const dateLisible = (iso: string) => new Date(iso).toLocaleString('fr-FR', { dat
 
 /** Une mise à jour en cours, coupée, ou manquée cette nuit ; rien à l'écran sinon. */
 export function AlerteMiseAJour({ segment }: { segment: SuiviMiseAJour }) {
+  useRedessinA(prochainChangement(segment));
   const message = messageMiseAJour(segment);
   if (message === null) return null;
   return (
@@ -17,6 +20,23 @@ export function AlerteMiseAJour({ segment }: { segment: SuiviMiseAJour }) {
       <strong className="font-semibold">{message.titre}</strong> {message.detail}
     </p>
   );
+}
+
+/** L'instant où la phrase change sans que le segment change : l'écran ne se redessine pas quand les données relues sont les mêmes. */
+function prochainChangement(s: SuiviMiseAJour): number | null {
+  if (s.calcul_en_cours_depuis) return new Date(s.calcul_en_cours_depuis).getTime() + HEURES_CALCUL_NORMAL * 3_600_000;
+  return derniereConnue(s) === null ? new Date(s.created_at).getTime() + MINUTES_PREMIER_CALCUL * 60_000 : null;
+}
+
+/** Redessine une fois cet instant passé ; aucun minuteur s'il est déjà derrière nous. */
+function useRedessinA(instant: number | null) {
+  const [, redessiner] = useState(0);
+  useEffect(() => {
+    const attente = instant === null ? 0 : instant - Date.now();
+    if (!(attente > 0)) return;
+    const minuteur = setTimeout(() => redessiner((n) => n + 1), attente + 1000);   // une seconde de marge : jamais un peu trop tôt
+    return () => clearTimeout(minuteur);
+  }, [instant]);
 }
 
 function messageMiseAJour(s: SuiviMiseAJour): { titre: string; detail: string } | null {

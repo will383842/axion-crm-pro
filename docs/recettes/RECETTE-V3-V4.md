@@ -247,7 +247,7 @@ Aucune personne opposée, désinscrite, en rebond ou sur messagerie grand public
 - **m5.** Fiche d'un domaine : « Aucune (none) », puis « Politique la plus stricte atteinte : rien d'autre à faire ». DMARC est écrit en dur (`LectureInfrastructure`). « Tester la connexion » au CRM reste sur « Connexion inconnue ».
 - **m6.** « Puis-je écrire à… ? » : la réponse est bien « Non » pour un domaine ou un SIREN opposé, mais la raison dite est « adresse pas connue », pas l'opposition.
 - **m7.** Une demande RGPD traitée ne garde pas qui l'a traitée : `processed_by` manque dans `RgpdRequest::$fillable`, la valeur est perdue sans bruit.
-- **m8.** Assistant de campagne, étape 1 : si les messages types ne se lisent pas, rien ne le dit avant l'étape suivante.
+- **m8.** Assistant de campagne, étape 1 : si les messages types ne se lisent pas, cette étape ne le dit pas.
 
 Observation non expliquée : le 8 janvier du banc, la relance a été reportée une fois au jour ouvré suivant (`reporte_par_la_passerelle`), puis est partie. Sens sûr, cause non cherchée.
 

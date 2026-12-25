@@ -188,6 +188,18 @@ test('IP du domaine retirée : refus, même s’il ne reste qu’une IP et qu’
     Http::assertNothingSent();
 });
 
+test('une seule IP, retirée, encore liée au domaine : refus, aucune requête ; un domaine jamais lié garde le corps d’avant', function () {
+    ($this->sources)(['ip-1' => '192.0.2.1']);
+    ($this->ip)('192.0.2.1', 'a.example.test');
+    $this->depot->retirer($this->ws, '192.0.2.1');
+
+    ($this->attente)(($this->envoyer)('a.example.test'), 'domaine_sans_ip');
+    Http::assertNothingSent();
+
+    expect(($this->envoyer)('b.example.test', 'cle-2')->accepte)->toBeTrue()
+        ->and(array_keys($this->corps[0]))->toBe(['id_injection', 'mail_from', 'rcpt_to', 'message']);
+});
+
 test('IP inconnue de la passerelle : attente et alerte, jamais une autre IP, contact non écarté', function () {
     ($this->sources)(['ip-1' => '192.0.2.1', 'ip-2' => '192.0.2.9']);
     ($this->ip)('192.0.2.1', 'a.example.test');

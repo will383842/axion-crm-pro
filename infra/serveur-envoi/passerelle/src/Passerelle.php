@@ -397,7 +397,7 @@ final class Passerelle
 
         $debut = ($this->horloge)();
         try {
-            $this->kumo->executer($ws, 'injecter', ['id_injection' => $id, 'source' => $source, 'mail_from' => $d['mail_from'], 'rcpt_to' => $d['rcpt_to'], 'message' => $d['message']]);
+            $this->kumo->executer($ws, 'injecter', ['id_injection' => $id, 'source' => $source[0], 'ip' => $source[1], 'mail_from' => $d['mail_from'], 'rcpt_to' => $d['rcpt_to'], 'message' => $d['message']]);
         } catch (Injection\RefusKumo $e) {
             if ($e->temporaire()) {
                 $this->rendre($ws, $id); // 4xx : rien n'est accepté, l'id reste rejouable
@@ -485,24 +485,24 @@ final class Passerelle
         return new Reponse($rep->statut, $rep->corps, $rep->entetes + ['Retry-After' => $motif === 'debit' ? '60' : '900']);
     }
 
-    /** @return array{0: ?string, 1: ?Reponse} la source d'envoi, ou le refus */
+    /** @return array{0: ?array{0: string, 1: string}, 1: ?Reponse} la source d'envoi (nom et IP), ou le refus */
     private function choisirSource(string $ws, ?string $demandee): array
     {
         if ($this->stockage()->suspensionsActives($ws) !== []) {
             return [null, Reponse::erreur(503, 'espace_en_pause')];
         }
         try {
-            $noms = $this->sources->noms();
-            $nom = $demandee === null ? null : $this->sources->nomDe($demandee);
+            $source = $this->sources->choisir($demandee);
         } catch (\RuntimeException) {
             return [null, Reponse::erreur(503, 'sources_invalides')];
         }
-        $this->stockage()->noterSources($noms); // une pause saura quoi suspendre même si le fichier devient illisible
-        if ($demandee === null) {
-            return count($noms) === 1 ? [$noms[0], null] : [null, Reponse::erreur(503, 'source_requise')];
+        if ($source === null) {
+            return [null, $demandee === null ? Reponse::erreur(503, 'source_requise') : Reponse::erreur(422, 'source_inconnue')];
         }
+        // AVANT l'envoi : une pause saura quoi suspendre, même si le fichier devient illisible ou si l'IP change ensuite.
+        $this->stockage()->noterSources([Sources::etiquette(...$source), ...$this->sources->etat()['etiquettes']]);
 
-        return $nom !== null ? [$nom, null] : [null, Reponse::erreur(422, 'source_inconnue')];
+        return [$source, null];
     }
 
     /** Issue inconnue (délai du moteur dépassé après l'envoi) : gardée telle quelle et rejouée, jamais ré-exécutée. */

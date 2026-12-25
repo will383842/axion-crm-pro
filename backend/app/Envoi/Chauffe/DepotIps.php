@@ -33,6 +33,14 @@ final class DepotIps
         return $ref === null ? null : (string) $ref;
     }
 
+    /** Le domaine est-il encore lié à une IP retirée ? (Jamais lié : faux.) */
+    public function lieAUneIpRetiree(string $ws, string $domaine): bool
+    {
+        return WorkspaceContext::run($ws, fn (): bool => DB::table('envoi_domaines as d')
+            ->join('envoi_ips as i', fn ($j) => $j->on('i.workspace_id', '=', 'd.workspace_id')->on('i.id', '=', 'd.ip_id'))
+            ->where('d.workspace_id', $ws)->where('d.nom', $domaine)->whereNotNull('i.retiree_le')->exists());
+    }
+
     /** L'espace a-t-il connu PLUSIEURS IP ? Les IP retirées comptent : un domaine resté sur l'une d'elles ne doit pas partir par l'autre. */
     public function plusieursIps(string $ws): bool
     {

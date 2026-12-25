@@ -88,7 +88,8 @@ Corps JSON, exactement ces quatre clés, plus `source` facultative (adresses d'e
 
 `source` : le CRM y met l'IP liée au domaine de l'expéditeur (inventaire, `envoi:domaine-ip`) dès que l'espace a connu plusieurs IP
 (retirées comprises). Un domaine sans IP active n'est alors pas envoyé du tout. Avec une seule IP, la clé est absente et rien ne change.
-La passerelle n'emploie jamais une autre source que celle demandée. `422 source_inconnue` et `503 source_requise` rendent la réservation :
+Aucun message ne part par une autre IP que celle demandée : le moteur la vérifie aussi, et refuse (`503 indisponible`, rejouable) si sa
+propre liste diffère. `422 source_inconnue` et `503 source_requise` rendent la réservation :
 le même `id_injection` repart, même avec un autre corps. Déploiement : la passerelle AVANT le CRM (une ancienne passerelle refuse une IP
 par `422 source_inconnue` ; rien ne part, rien n'est perdu).
 

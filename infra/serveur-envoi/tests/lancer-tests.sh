@@ -117,6 +117,10 @@ chk "API locale: seul listener http 127.0.0.1:8000" ecouteurs_ok "$D/kumomta/ini
 chk "ENV-POOL-C: source inconnue = erreur, pas d'IP par defaut" bash -c "grep -Eq 'source_address = ip_de\(source_name\)' '$D/kumomta/init.lua' && grep -Eq 'source de sortie inconnue' '$D/kumomta/init.lua'"
 if command -v lua5.4 >/dev/null; then chk "ENV-L1-ETIQ: etiquettes et liste des sources (faux kumo)" lua5.4 "$T/etiquettes_test.lua" "$D"
 else echo "skip etiquettes_test.lua (lua5.4 absent)"; fi
+if command -v lua5.4 >/dev/null && command -v php >/dev/null; then
+  if sortie="$(lua5.4 "$T/coherence_test.lua" "$D" "$tmpd/sources-moteur.json" 2>&1)"; then ok "IPS passerelle et moteur : jamais une autre IP ($(grep -c '^ok' <<<"$sortie") cas)"; else bad "IPS passerelle et moteur : jamais une autre IP"; grep -v '^ok' <<<"$sortie"; fi
+elif [[ -n "${CI:-}" ]]; then bad "IPS coherence_test.lua : lua5.4 et php exiges en CI"
+else echo "skip coherence_test.lua (lua5.4 ou php absent)"; fi
 nochk "ENV-POOL-C: init.lua ne lit pas X-Envoi-Source" grep -Eiq 'x-envoi-source[^ ]*\)|get_first_named_header' "$D/kumomta/init.lua"
 # ENV-POOL-C : UN SEUL handler get_queue_config dans tous les .lua (un second rendrait une file SANS egress_pool = IP par defaut).
 nb_gqc() { cat "$@" | grep -Ec "kumo\.on\(['\"]get_queue_config['\"]"; }
@@ -323,6 +327,17 @@ ecarts() { avec_ips "$1" sources_ecarts "$tmpd/sources.json" 2>&1; }
 [[ -z "$(ecarts "$IPS2")" ]] && ok "IPS sources.json conforme : aucun avertissement" || bad "IPS sources.json conforme : averti"
 [[ "$(ecarts "$IPS2,192.0.2.1")" == *"192.0.2.1 "*absente* ]] && ok "IPS IP absente de sources.json signalee (192.0.2.1 n'est pas 192.0.2.10)" || bad "IPS IP absente non signalee"
 [[ "$(ecarts 192.0.2.10)" == *"192.0.2.12 "*pare-feu* ]] && ok "IPS IP de sources.json hors pare-feu signalee" || bad "IPS IP hors pare-feu non signalee"
+for contenu in '{}' '' '{"ip-1":"2001:db8::1"}'; do
+  printf '%s' "$contenu" >"$tmpd/sans-ipv4.json"
+  out="$(LIB="$LIB" F="$tmpd/sans-ipv4.json" IP_ENVOI=192.0.2.10 bash -c 'set -euo pipefail; source "$LIB"; sources_ecarts "$F"; echo suite' 2>&1)"
+  [[ "$out" == *"192.0.2.10 "*absente*suite ]] && ok "IPS sources.json sans IPv4 ($contenu) : averti, l'installation continue" || bad "IPS sources.json sans IPv4 ($contenu) : arret muet [$out]"
+done
+moteur() ( set -e; source "$LIB"; sources_moteur "$tmpd/sources.json" "$@" 2>&1 )
+printf '{"ip-1":"192.0.2.10","ip-2":"192.0.2.99"}' >"$tmpd/sources-ancien.json"
+[[ -z "$(moteur cat "$tmpd/sources.json")" ]] && ok "IPS moteur a jour : rien a dire" || bad "IPS moteur a jour : averti"
+out="$(moteur cat "$tmpd/sources-ancien.json")"; [[ "$out" == *"sources.json a change"*"systemctl restart kumomta-envoi"* ]] && ok "IPS moteur sur l'ancienne liste : redemarrage demande" || bad "IPS moteur sur l'ancienne liste non signale [$out]"
+out="$(moteur false)"; [[ "$out" == *"impossible de comparer"* ]] && ok "IPS moteur illisible : dit, sans arreter l'installation" || bad "IPS moteur illisible non signale [$out]"
+chk  "IPS installateur : compare la liste du moteur en marche, quand il ne le redemarre pas" bash -c "grep -A3 'changement_kumo == 1 .*then systemctl restart kumomta-envoi' '$I' | grep -q 'sources_moteur /etc/axion-envoi/sources.json docker compose'"
 chk  "IPS installateur : ecrit et compare sources.json par la bibliotheque" bash -c "grep -q 'sources_json >' '$I' && grep -q 'sources_ecarts /etc/axion-envoi/sources.json' '$I'"
 # Le fichier RENDU repasse par verifier-nftables.sh (mode --rendu) avant nft -c.
 verif_rendu() ( valeurs_doc; bash "$V" --rendu "$1" )

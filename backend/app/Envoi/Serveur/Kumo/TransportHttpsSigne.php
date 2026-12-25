@@ -13,7 +13,7 @@ use Throwable;
 /**
  * Transport d'injection par HTTPS signé (`POST /v1/injections`, ADR K0 D7). Le corps du message, déjà RFC 5322 complet
  * (List-Unsubscribe, pied art. 14), part TEL QUEL en base64 : rien n'est reconstruit, aucun en-tête interne ajouté.
- * Plusieurs IP d'envoi : le champ `source` porte l'IP liée au domaine (`envoi:domaine-ip`), jamais devinée. Une seule IP : pas de champ.
+ * Plusieurs IP d'envoi : le champ `source` porte l'IP liée au domaine (`envoi:domaine-ip`), jamais devinée. Une seule IP : pas de champ ; domaine lié à une IP retirée : refus.
  * Aucun appel réseau dans une transaction ni sans les deux interrupteurs (contrôles du client).
  */
 final class TransportHttpsSigne implements TransportInjection
@@ -70,10 +70,11 @@ final class TransportHttpsSigne implements TransportInjection
     private function ipDEnvoi(MessageAEnvoyer $message): ?string
     {
         try {
-            if (! $this->ips->plusieursIps($message->workspaceId)) {
+            $domaine = Fournisseur::domaine($message->expediteur);
+            if (! $this->ips->plusieursIps($message->workspaceId) && ! $this->ips->lieAUneIpRetiree($message->workspaceId, $domaine)) {
                 return null;
             }
-            $ip = $this->ips->ipDuDomaine($message->workspaceId, Fournisseur::domaine($message->expediteur));
+            $ip = $this->ips->ipDuDomaine($message->workspaceId, $domaine);
         } catch (Throwable $e) {
             Log::error('envoi.ip_du_domaine_illisible', ['workspace_id' => $message->workspaceId, 'classe' => $e::class]);
             throw new InjectionEnAttente(InjectionEnAttente::IP_ILLISIBLE);

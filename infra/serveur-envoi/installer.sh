@@ -155,7 +155,8 @@ if [[ $REEL == 1 ]]; then
   fi
   systemctl enable --now kumomta-envoi.service
   # Relance : init.lua / compose / unite modifies -> kumomta-envoi doit les relire.
-  if [[ $kumo_actif == 1 && $changement_kumo == 1 ]]; then systemctl restart kumomta-envoi.service; fi
+  if [[ $kumo_actif == 1 && $changement_kumo == 1 ]]; then systemctl restart kumomta-envoi.service
+  elif [[ $kumo_actif == 1 ]]; then sources_moteur /etc/axion-envoi/sources.json docker compose -f "$CIBLE/docker-compose.yml" exec -T kumomta cat /etc/axion-envoi/sources.json; fi
 else
   echo "+ (rendu final, verifier-nftables --rendu, nft -c, relance conditionnelle, systemd, sshd : appliques avec --oui)"
 fi

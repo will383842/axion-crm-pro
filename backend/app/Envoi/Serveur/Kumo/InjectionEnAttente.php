@@ -16,8 +16,9 @@ final class InjectionEnAttente extends RuntimeException
 
     /** Ce qu'il faut faire, pour les motifs qui ne viennent pas d'une panne du serveur. */
     public const CONSIGNES = [
-        self::DOMAINE_SANS_IP => 'Un domaine d\'envoi n\'a pas d\'IP active alors que l\'espace en a connu plusieurs : le relier par envoi:domaine-ip.',
+        self::DOMAINE_SANS_IP => 'Un domaine d\'envoi est lié à une IP retirée, ou à aucune alors que l\'espace en a connu plusieurs : le relier par envoi:domaine-ip.',
         self::IP_ILLISIBLE => 'L\'inventaire des IP d\'envoi est illisible : vérifier la base du CRM.',
+        'indisponible' => 'Sur le serveur d\'envoi : KumoMTA arrêté, clé DKIM absente, ou sources.json changé sans redémarrer kumomta-envoi.',
         'source_requise' => 'Le serveur d\'envoi a plusieurs IP, mais le CRM n\'en connaît pas plusieurs : les inscrire toutes par envoi:ip-inventaire, puis relier chaque domaine par envoi:domaine-ip.',
         'source_inconnue' => 'L\'IP d\'un domaine d\'envoi n\'est pas dans sources.json du serveur d\'envoi : l\'y ajouter, ou corriger l\'inventaire du CRM.',
     ];

@@ -33,13 +33,19 @@ sources_json() { ips_envoi | awk '{ printf "%s\"ip-%d\":\"%s\"", (NR > 1 ? "," :
 # Ecarts entre les IP d'envoi et un sources.json existant (jamais modifie) : une ligne par IP en trop ou en moins.
 sources_ecarts() { # sources_ecarts <fichier>
   local ip dedans
-  dedans="$(grep -Eo '"([0-9]{1,3}\.){3}[0-9]{1,3}"' "$1" | tr -d '"')"
+  dedans="$(grep -Eo '"([0-9]{1,3}\.){3}[0-9]{1,3}"' "$1" | tr -d '"' || true)" # aucune IPv4 : tout est signale absent, rien ne s'arrete
   while read -r ip; do
     grep -qxF -- "$ip" <<<"$dedans" || echo "AVERTISSEMENT : $ip (IP_ENVOI) absente de $1 (non modifie) : corriger puis redemarrer kumomta-envoi" >&2
   done < <(ips_envoi)
   while read -r ip; do
     [[ -z "$ip" ]] || grep -qxF -- "$ip" < <(ips_envoi) || echo "AVERTISSEMENT : $ip (dans $1) hors de IP_ENVOI : le pare-feu bloque ses envois" >&2
   done <<<"$dedans"
+}
+# La liste vue par KumoMTA en marche est-elle celle du disque ? Fichier monte seul : remplace, le conteneur garde l'ancien.
+sources_moteur() { # sources_moteur <fichier> <commande qui affiche la liste vue par le moteur...>
+  local f="$1" vue; shift
+  if ! vue="$("$@" 2>/dev/null)"; then echo "AVERTISSEMENT : impossible de comparer $f avec la liste de KumoMTA : si le fichier a change, systemctl restart kumomta-envoi" >&2
+  elif [[ "$vue" != "$(cat "$f")" ]]; then echo "AVERTISSEMENT : sources.json a change depuis le demarrage de KumoMTA : systemctl restart kumomta-envoi (d'ici la, les envois concernes attendent)" >&2; fi
 }
 port_valide() { [[ "$1" =~ ^[0-9]{1,5}$ ]] && (( 10#$1 >= 1 && 10#$1 <= 65535 )); }
 cle_wg_valide() { [[ "$1" =~ ^[A-Za-z0-9+/]{43}=$ ]]; } # cle WireGuard : base64 de 32 octets = 44 car.

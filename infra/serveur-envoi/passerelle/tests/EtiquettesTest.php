@@ -51,6 +51,7 @@ final class EtiquettesTest extends PasserelleTestCase
         foreach ([['192.0.2.2', self::ID_1, 'ip-2'], ['2001:DB8:0::1', self::ID_2, '3']] as $i => [$ip, $id, $nom]) {
             $this->assertSame(202, $this->injecter(['source' => $ip, 'id_injection' => $id])->statut);
             $this->assertSame($nom, $this->kumo->appels[$i]['params']['source']);
+            $this->assertSame($i === 0 ? '192.0.2.2' : '2001:db8::1', $this->kumo->appels[$i]['params']['ip'], 'IP transmise au moteur');
         }
     }
 
@@ -82,7 +83,7 @@ final class EtiquettesTest extends PasserelleTestCase
         unlink($this->fichierSources);
         $this->assertRefus(503, 'sources_invalides', $this->injecter());
         $this->expectException(\RuntimeException::class);
-        (new Sources($this->fichierSources))->noms();
+        (new Sources($this->fichierSources))->choisir(null);
     }
 
     public function test_controle_des_ip_meme_table_de_cas_que_le_lua(): void
@@ -100,7 +101,7 @@ final class EtiquettesTest extends PasserelleTestCase
     {
         $this->ecrireSources(['ip-1' => '192.0.2.1', 'ip-2' => '192.0.2.2']);
         $this->injecter(['source' => 'ip-2']);
-        $this->assertSame(['ip-1', 'ip-2'], $this->stockage->sourcesVues());
+        $this->assertSame(['ip-1.192-0-2-1', 'ip-2.192-0-2-2'], $this->stockage->sourcesVues());
     }
 
     public function test_espace_en_pause_503(): void

@@ -8,6 +8,7 @@
 use App\Envoi\Chauffe\DecisionFrein;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Chauffe\LeveePauses;
+use App\Envoi\Depot\PreuveLecture;
 use App\Envoi\FeuVert\ListeFeuVert;
 use App\Envoi\JourEnvoi;
 use App\Envoi\ListesNoires\Alerteur;
@@ -18,7 +19,6 @@ use App\Envoi\ListesNoires\StatutListe;
 use App\Envoi\ListesNoires\SurveillanceListes;
 use App\Envoi\Serveur\JournalCommandes;
 use App\Envoi\Serveur\Kumo\RegistreInjectionsDb;
-use App\Envoi\Serveur\TirageEvenements;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -278,7 +278,7 @@ test('événements du serveur pas lus ⇒ refus, même retrait constaté ; lus �
     $avant = $traces();
     [$code, $sortie] = llnLever($this->ws, $this->d);
     expect($code)->toBe(1)->and($sortie)->toContain('mesure :')->and(llnEnPause($this->r))->toBeTrue()->and($avant)->toHaveCount(1);
-    DB::table('envoi_journal_commandes')->insert(['workspace_id' => $this->ws, 'commande' => TirageEvenements::A_JOUR, 'auteur' => 'tirage', 'details' => '{"source": "srv1"}']);
+    PreuveLecture::noter($this->ws, PreuveLecture::EVENEMENTS, 'srv1', true);
     [$code, $sortie] = llnLever($this->ws, $this->d);
     expect($code)->toBe(0, $sortie)->and(llnEnPause($this->r))->toBeFalse()->and((new RegistreInjectionsDb)->enPause($this->ws))->toBeTrue()->and($traces())->toBe($avant);
 });

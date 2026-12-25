@@ -1,6 +1,7 @@
 <?php
 
 use App\Exceptions\DelaiRequeteDepassee;
+use App\Exceptions\Gestionnaire;
 use App\Http\Controllers\Api\Crm\ReseauApporteursController;
 use App\Http\Middleware\AuditHashChainLogger;
 use App\Http\Middleware\EnforceFirstLoginSetup;
@@ -16,6 +17,8 @@ use App\Http\Middleware\SetCurrentWorkspace;
 use App\Http\Middleware\TrimStringsSaufImportOpposition;
 use App\Services\Auth\AuthService;
 use App\Support\DelaiRequeteSql;
+use App\Support\Pannes\RapportPanne;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -27,7 +30,7 @@ use Spatie\Permission\Exceptions\UnauthorizedException;
 use Spatie\Permission\Middleware\PermissionMiddleware;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
-return Application::configure(basePath: dirname(__DIR__))
+$application = Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__ . '/../routes/web.php',
         api: __DIR__ . '/../routes/api.php',
@@ -164,6 +167,14 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
+        // (I) Le rapport global, pour le web, l'API, les commandes, la file et le planificateur : un repère sobre à la place du message.
+        // `false` arrête là l'écriture par défaut ; `journaliser` ne lève jamais et a sa propre voie de secours.
+        $exceptions->report(function (Throwable $e): bool {
+            RapportPanne::journaliser($e);
+
+            return false;
+        });
+
         // (B) TOUT CE QUI VIT SOUS /api REPOND EN JSON, quel que soit l'en-tete
         // `Accept` du client.
         //
@@ -245,3 +256,8 @@ return Application::configure(basePath: dirname(__DIR__))
             return null;
         });
     })->create();
+
+// Avant tout fournisseur : l'habillage de développement des commandes enveloppe le gestionnaire déjà en place.
+$application->singleton(ExceptionHandler::class, Gestionnaire::class);
+
+return $application;

@@ -166,6 +166,12 @@ $liste = new class($ws) extends ListeFeuVert
         return ['id' => 1, 'decision' => 'accorde', 'motif' => 'test', 'le' => '2100-01-01T00:00:00Z'];
     }
 
+    /** Conditions propres à continuer : prouvées sur la vraie liste dans FeuVertContinuerTest. */
+    protected function conditionsPropresAContinuer(string $ws, int $decision): array
+    {
+        return [];
+    }
+
     public function points(string $ws): array
     {
         return [new PointFeuVert('auto.reel_actif_faux', 'x', true, false, '', 'x', 'g', 'a_faire')];

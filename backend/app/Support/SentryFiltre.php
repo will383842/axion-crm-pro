@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Http\Middleware\EspaceApporteurEteint;
+use PDOException;
 use Sentry\Breadcrumb;
 use Sentry\Event;
 use Sentry\EventHint;
@@ -27,6 +28,7 @@ final class SentryFiltre
      */
     public static function avantEnvoi(Event $event, ?EventHint $hint = null): Event
     {
+        self::masquerErreurSql($event);
         $req = $event->getRequest();
         $url = (string) ($req['url'] ?? '');
         $chemin = ltrim(rawurldecode((string) parse_url($url, PHP_URL_PATH)), '/');
@@ -48,6 +50,20 @@ final class SentryFiltre
         }, $event->getExceptions()));
 
         return $event;
+    }
+
+    /** Une erreur de la base recopie ses valeurs, et l'exception qui l'enveloppe peut les reprendre : toute la chaîne ne garde que le code. */
+    private static function masquerErreurSql(Event $event): void
+    {
+        $codes = [];
+        foreach ($event->getExceptions() as $exception) {
+            if (is_a($exception->getType(), PDOException::class, true)) {
+                $codes[] = preg_match('/SQLSTATE\[(\w{5})\]/', $exception->getValue(), $m) === 1 ? $m[1] : 'inconnu';
+            }
+        }
+        foreach ($codes === [] ? [] : $event->getExceptions() as $exception) {
+            $exception->setValue('[masqué] SQLSTATE ' . $codes[0]);
+        }
     }
 
     /** Canal « espace apporteur » : ni corps, ni adresse exacte, ni message d'erreur (il recopierait un SIRET ou un critère). */

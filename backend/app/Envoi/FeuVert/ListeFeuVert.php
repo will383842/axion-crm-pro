@@ -41,6 +41,22 @@ class ListeFeuVert
     /** X5-C : âge maximal des contrôles DNS et listes pour accorder (15 minutes). */
     public const BATTERIE_FRAICHEUR_SECONDES = 900;
 
+    /**
+     * Points exigés pour ACCORDER seulement : ils décrivent le moment de l'accord et redeviennent rouges d'eux-mêmes ensuite (sortie des
+     * témoins, 15 minutes, saisie quotidienne des six témoins). Pour CONTINUER, {@see self::conditionsPropresAContinuer()} les remplace.
+     * Liste d'EXCLUSION, volontairement : tout point ajouté au catalogue vaut d'office pour accorder ET pour continuer.
+     */
+    public const POUR_ACCORDER_SEULEMENT = ['auto.mode_temoins_vrai', 'auto.signature_absente', 'auto.temoins_3_jours', 'auto.batterie_fraiche'];
+
+    /** Continuer : âge maximal du contrôle DNS, planifié une fois par jour (24 h, + 1 h au passage à l'heure d'hiver, + 1 h de marge). */
+    public const CONTINUER_DNS_SECONDES = 93600;
+
+    /** Continuer : âge maximal du contrôle des listes. Contrôle chaque minute, mais un état inchangé n'est réécrit qu'une fois par heure. */
+    public const CONTINUER_LISTES_SECONDES = 4500;
+
+    /** Un contrôle daté du futur au-delà de cette tolérance est un état inconnu. */
+    private const TOLERANCE_FUTUR_SECONDES = 300;
+
     public function __construct(
         private readonly DepotPreuves $preuves,
         private readonly DepotSante $sante,
@@ -160,6 +176,97 @@ class ListeFeuVert
         $l = WorkspaceContext::run($ws, fn () => DB::selectOne('SELECT id, decision, motif, cree_le FROM envoi_feu_vert_decisions WHERE workspace_id = ? ORDER BY id DESC LIMIT 1', [$ws]));
 
         return $l === null ? null : ['id' => (int) $l->id, 'decision' => (string) $l->decision, 'motif' => (string) $l->motif, 'le' => CarbonImmutable::parse((string) $l->cree_le)->utc()->format('Y-m-d\TH:i:s\Z')];
+    }
+
+    /**
+     * CONTINUER à envoyer (chef d'orchestre et aiguilleur, à chaque cycle et à chaque message) : codes des motifs d'arrêt, vide = on continue.
+     * Distinct d'ACCORDER ({@see DecisionFeuVert}, inchangé). Une lecture impossible lève : l'appelant n'envoie pas.
+     *
+     * @return list<string>
+     */
+    public function motifsDeNePasContinuer(string $ws): array
+    {
+        $decision = $this->derniereDecision($ws);
+        if ($decision === null || $decision['decision'] !== 'accorde') {
+            return ['feu_vert_non_accorde'];
+        }
+        $motifs = $this->conditionsPropresAContinuer($ws, $decision['id']);
+        foreach ($this->points($ws) as $p) {
+            if ($p->bloquant && $p->code !== self::POINT_EXPLOITATION && ! in_array($p->code, self::POUR_ACCORDER_SEULEMENT, true)) {
+                $motifs[] = $p->code;
+            }
+        }
+
+        return $motifs;
+    }
+
+    /**
+     * Aucun arrêt général ; témoins encore actifs, ou éteints par la commande locale SOUS la décision en vigueur (journal `temoins_off`) ;
+     * chaque domaine et chaque IP déclarée de l'espace a un contrôle DNS et listes assez récent pour sa fréquence.
+     *
+     * @return list<string>
+     */
+    protected function conditionsPropresAContinuer(string $ws, int $decision): array
+    {
+        return WorkspaceContext::run($ws, function () use ($ws, $decision): array {
+            $d = DB::table('envoi_drapeaux')->where('workspace_id', $ws)->first();
+            if ($d === null) {
+                return ['drapeaux_absents'];
+            }
+            $motifs = (bool) $d->tout_arreter ? ['arret_general'] : [];
+            if (! (bool) $d->mode_temoins) {
+                $details = json_decode((string) DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->where('commande', 'temoins_off')->orderByDesc('id')->value('details'), true);
+                if (! is_array($details) || ($details['decision'] ?? null) !== $decision) {
+                    $motifs[] = 'temoins_eteints_sans_feu_vert';
+                }
+            }
+            $domaines = DB::table('envoi_domaines')->where('workspace_id', $ws)->pluck('nom')->map(fn ($n): string => (string) $n)->all();
+            $dns = [];
+            foreach ($this->sante->controlesDns($ws) as $c) {
+                $dns[$c['domaine']] = $c['controle_le'];
+            }
+            if (! self::tousRecents($domaines, $dns, self::CONTINUER_DNS_SECONDES)) {
+                $motifs[] = 'controles_dns_anciens';
+            }
+            $listes = [];
+            foreach (DB::select('SELECT DISTINCT ON (type, ressource) type, ressource, controle_le FROM envoi_controles_listes WHERE workspace_id = ? ORDER BY type, ressource, id DESC', [$ws]) as $l) {
+                $listes[$l->type . ':' . $l->ressource] = (string) $l->controle_le;
+            }
+            $attendues = array_map(static fn (string $n): string => 'domaine:' . $n, $domaines);
+            foreach ((array) config('envoi.listes_noires.ips', []) as $entree) {
+                [$ip, $espace] = array_pad(explode('@', (string) $entree, 2), 2, '');
+                if (strcasecmp(trim($espace), $ws) === 0 && trim($ip) !== '') {
+                    $attendues[] = 'ip:' . trim($ip);
+                }
+            }
+            if (! self::tousRecents($attendues, $listes, self::CONTINUER_LISTES_SECONDES)) {
+                $motifs[] = 'controles_listes_anciens';
+            }
+
+            return $motifs;
+        });
+    }
+
+    /**
+     * Au moins une ressource attendue, et chacune a un dernier contrôle ni trop vieux ni daté du futur. Horloge de PHP : c'est elle qui date les contrôles.
+     *
+     * @param  array<int, string>  $attendues
+     * @param  array<string, string>  $controles  ressource => date du dernier contrôle
+     */
+    private static function tousRecents(array $attendues, array $controles, int $maxSecondes): bool
+    {
+        $maintenant = CarbonImmutable::now()->getTimestamp();
+        foreach ($attendues as $r) {
+            if (! isset($controles[$r])) {
+                return false;
+            }
+            $age = $maintenant - CarbonImmutable::parse($controles[$r])->getTimestamp();
+            if ($age > $maxSecondes || $age < -self::TOLERANCE_FUTUR_SECONDES) {
+                return false;
+            }
+        }
+
+        return $attendues !== [];
     }
 
     /**

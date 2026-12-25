@@ -252,7 +252,7 @@ test('une seule fois : événement rejoué, relance livrée ou date déjà connu
     infoCycle($this->a, $this->lundi->modify('+8 days'));
     infoEvenement($this->a, 'livre', infoInjection($this->a, 2), 3);
     expect(infoDate($this->a))->toBe('2026-11-16 10:00:00')
-        ->and(DB::table('envoi_journal_commandes')->where('workspace_id', $this->a->ws)->where('commande', 'information_donnee')->pluck('cle_idempotence')->all())
+        ->and(DB::table('envoi_journal_commandes')->where('workspace_id', $this->a->ws)->where('commande', 'information_donnee')->orderBy('id')->pluck('cle_idempotence')->all())
         ->toBe([Sequenceur::cleDepart($this->a->ins, 1), Sequenceur::cleDepart($this->a->ins, 2)]); // une par message livré, malgré les rejeux
 
     $b = infoDossier($this, 'connu@client.example.test');

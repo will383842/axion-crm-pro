@@ -1,0 +1,138 @@
+/**
+ * RECETTE V1-V2 CONTRE LA VRAIE PILE : vraie API, vraie base, aucune réponse simulée.
+ *
+ * Base JETABLE seulement, données fictives : ces essais écrivent. Non jouée en CI (motif dans `couverture-e2e.json`).
+ * Montage : `docs/recettes/RECETTE-V1-V2.md`, § 8. Commande :
+ *   CI=1 E2E_PILE=http://127.0.0.1:5180 E2E_PASSWORD=… pnpm exec playwright test recette-pile-v1-v2 --project=chromium --workers=1
+ */
+import { test, expect, type Browser, type Page } from '@playwright/test';
+
+const PILE = process.env['E2E_PILE'] ?? 'http://127.0.0.1:5180';
+const MOT_DE_PASSE = process.env['E2E_PASSWORD'] ?? '';
+const SUFFIXE = Date.now().toString(36);
+/** Le serveur limite les connexions : une seule par compte, gardée pour toute la suite. */
+const sessions = new Map<string, Awaited<ReturnType<Awaited<ReturnType<Browser['newContext']>>['storageState']>>>();
+
+// Poste dont le Chromium n'est pas celui de Playwright : `E2E_CHROMIUM`, comme pour la démo.
+const chromium = process.env['E2E_CHROMIUM'];
+test.use({ baseURL: PILE, locale: 'fr-FR', timezoneId: 'Europe/Paris', ...(chromium ? { launchOptions: { executablePath: chromium } } : {}) });
+test.describe.configure({ mode: 'serial' });
+
+test.beforeAll(() => {
+  // Jamais la production : la pile est locale, ou rien ne part.
+  expect(['127.0.0.1', 'localhost']).toContain(new URL(PILE).hostname);
+});
+
+async function seConnecter(page: Page, compte: string, motDePasse: string): Promise<void> {
+  await page.goto('/login');
+  await page.getByRole('textbox', { name: 'Adresse e-mail' }).fill(`${compte}@exemple.test`);
+  await page.getByRole('textbox', { name: 'Mot de passe' }).fill(motDePasse);
+  await page.getByRole('button', { name: 'Se connecter' }).click();
+}
+
+async function ouvrir(browser: Browser, compte: string, largeur = 1440): Promise<Page> {
+  let etat = sessions.get(compte);
+  if (etat === undefined) {
+    const page = await browser.newPage();
+    await seConnecter(page, compte, MOT_DE_PASSE);
+    await expect(page).not.toHaveURL(/\/login/);
+    etat = await page.context().storageState();
+    sessions.set(compte, etat);
+    await page.context().close();
+  }
+  return browser.newPage({ storageState: etat, viewport: { width: largeur, height: 900 } });
+}
+
+test('connexion : sans session, mauvais mot de passe', async ({ page }) => {
+  await page.goto('/companies');
+  await expect(page).toHaveURL(/\/login/);
+  await seConnecter(page, 'proprietaire', 'mauvais-mot-de-passe');
+  await expect(page.getByText('Adresse e-mail ou mot de passe incorrect.')).toBeVisible();
+  await expect(page).toHaveURL(/\/login/);
+});
+
+test('liste : un double clic n’en crée qu’une ; un autre espace ne la voit pas', async ({ browser }) => {
+  const nom = `Liste ${SUFFIXE}`;
+  const page = await ouvrir(browser, 'proprietaire');
+  await page.goto('/listes');
+  const creer = page.getByRole('button', { name: 'Créer la liste' });
+  await expect(creer).toBeDisabled();
+  await page.locator('main').getByRole('textbox').first().fill(nom);
+  await creer.dblclick();
+  const lien = page.getByRole('link', { name: nom });
+  await expect(lien).toHaveCount(1);
+  await page.reload();
+  await expect(lien).toHaveCount(1);
+  const adresse = await lien.getAttribute('href');
+  const autre = await ouvrir(browser, 'proprietaire-b');
+  await autre.goto(adresse ?? '');
+  await expect(autre.getByText('Ressource introuvable')).toBeVisible();
+  await expect(autre.getByText(nom)).toHaveCount(0);
+});
+
+test('opposition traitée : la personne est à l’écart sur tous les canaux', async ({ browser }) => {
+  const page = await ouvrir(browser, 'proprietaire');
+  await page.goto('/console/contacts');
+  const adresse = `refus.${SUFFIXE}@exemple.test`;
+  await page.getByRole('button', { name: 'Ajouter un contact' }).click();
+  const fenetre = page.getByRole('dialog');
+  await fenetre.getByLabel(/^Nom/).fill('Refusante');
+  await fenetre.getByLabel(/mail/i).first().fill(adresse);
+  await fenetre.getByLabel(/^Organisation/).fill(process.env['E2E_ENTREPRISE'] ?? 'Société Fictive A07');
+  await fenetre.getByLabel(/^Provenance/).selectOption('salon');
+  const cree = page.waitForResponse((r) => r.url().endsWith('/crm/contacts') && r.request().method() === 'POST');
+  await fenetre.getByRole('button', { name: 'Ajouter ce contact' }).click();
+  const reponse = await cree;
+  expect(reponse.status()).toBe(201);
+  const cle = /"person_key":"([0-9a-f]{64})"/.exec(await reponse.text())?.[1];
+  expect(cle).toBeDefined();
+
+  await page.goto('/rgpd/requests');
+  await page.getByRole('button', { name: 'Nouvelle requête' }).click();
+  await fenetre.getByRole('combobox').selectOption('opposition');
+  await fenetre.getByRole('textbox').fill(adresse);
+  await fenetre.getByRole('button', { name: 'Créer' }).click();
+  const ligne = page.getByRole('row').filter({ hasText: adresse });
+  await ligne.getByRole('button', { name: 'Traiter' }).click();
+  await fenetre.getByRole('button', { name: 'Marquer comme traitée' }).click();
+  await expect(ligne).toContainText('Traitée');
+
+  // Sa fiche, relue : plus aucun canal ouvert, et plus de rappel possible.
+  await page.goto(`/console/personnes/${cle}`);
+  await expect(page.getByText('À l’écart')).toBeVisible();
+  await expect(page.locator('main').getByText('Opposé', { exact: true }).first()).toBeVisible();
+  await expect(page.locator('main').getByText('Ouvert', { exact: true })).toHaveCount(0);
+});
+
+test('journal : la vérification relit tout ; il est fermé à l’opérateur', async ({ browser }) => {
+  const page = await ouvrir(browser, 'proprietaire');
+  await page.goto('/audit-logs');
+  await page.getByRole('button', { name: 'Vérifier que rien n’a été modifié' }).click();
+  await expect(page.getByText('Rien n’a été modifié : tout le journal a été relu.')).toBeVisible();
+  const operateur = await ouvrir(browser, 'operateur');
+  await operateur.goto('/audit-logs');
+  await expect(operateur.getByText('Vous n’avez pas les droits sur cette vue')).toBeVisible();
+});
+
+test('lecteur : aucune création de collecte ni de segment', async ({ browser }) => {
+  const page = await ouvrir(browser, 'lecteur');
+  for (const ecran of ['/collectes/new', '/audiences/new']) {
+    await page.goto(ecran);
+    await expect(page.getByText('Création réservée')).toBeVisible();
+  }
+});
+
+for (const largeur of [390, 1440]) {
+  test(`${largeur} px : aucun débordement, aucune erreur du serveur`, async ({ browser }) => {
+    const page = await ouvrir(browser, 'proprietaire', largeur);
+    const pannes: string[] = [];
+    page.on('response', (r) => { if (r.status() >= 500) pannes.push(`${r.status()} ${r.url()}`); });
+    for (const ecran of ['/collectes', '/collecte/sites', '/prospects-apporteurs', '/medias', '/audiences', '/apporteurs', '/rgpd/requests', '/console/journal']) {
+      await page.goto(ecran);
+      await expect(page.locator('main h1')).toBeVisible();
+      await page.waitForLoadState('networkidle');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), ecran).toBeLessThanOrEqual(0);
+    }
+    expect(pannes).toEqual([]);
+  });
+}

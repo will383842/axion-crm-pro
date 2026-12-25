@@ -14,6 +14,7 @@ use App\Envoi\EmpreinteTemoin;
 use App\Envoi\Registre\EmpreinteRegistre;
 use App\Envoi\Retours\AppliquerRetour;
 use App\Models\User;
+use App\Services\Rgpd\GdprErasureService;
 use App\Support\ListeSuppression;
 use App\Support\MasquageCoordonnees;
 use Database\Seeders\PermissionsAndRolesSeeder;
@@ -196,7 +197,7 @@ test('U3 : une lecture en échec est dite, l’autre reste rendue ; jamais « ri
     $u = srCompte($banc->ws);
     config(['envoi.cle_empreinte_personnes' => '']);
     $r = srLire($this, $u, 'envois/chercher?adresse=' . urlencode($a[2]))->assertOk();
-    expect($r->json('echecs'))->toBe(['departs'])->and($r->json('data.*.classe'))->toBe(['reponse_humaine'])
+    expect($r->json('echecs'))->toBe(['departs', 'retours'])->and($r->json('data.*.classe'))->toBe(['reponse_humaine']) // sans cette clé, les refus rendus par la passerelle ne se lisent pas non plus
         ->and(ContratOpenApiEnvoi::ecarts('pilotage.yaml', 'RechercheEnvoi', $r->json()))->toBe([]);
     config(['envoi.cle_empreinte_personnes' => 'cle-fictive-de-test-0123456789-abcdef']);
     DB::statement('ALTER TABLE envoi_evenements RENAME COLUMN classe TO classe_absente');
@@ -264,6 +265,73 @@ test('m5 : « Tester la connexion » lit vraiment les contacts et rend un résul
         ->and(ContratOpenApiEnvoi::ecarts('conformite.yaml', 'ConnexionCrm', $r->json()))->toBe([]);
     DB::statement('ALTER TABLE contacts RENAME COLUMN deleted_at TO retire_le');
     expect($tester()->assertOk()->json('etat'))->toBe('rouge');
+});
+
+test('U2 : une personne opposée PUIS effacée n’est plus nommée, quelle que soit la trace laissée ; opposée seulement, elle reste listée', function (string $trace) {
+    [$banc, $id, $i] = srMonter();
+    DB::table('envoi_reglages')->insert(['workspace_id' => $banc->ws, 'cle' => 'envoi.population_personnes', 'valeur' => 'true', 'auteur' => 'test']);
+    $a = 'opposee.effacee@exemple.test';
+    $p = DB::table('personnes')->insertGetId(['workspace_id' => $banc->ws, 'person_key' => 'cle-sr', 'email' => $a, 'email_hash' => ListeSuppression::empreinte($a), 'first_name' => 'Zoe', 'last_name' => 'Effacable',
+        'premiere_source' => 'test', 'premiere_source_at' => now(), 'legal_basis' => 'consent', 'opposition_at' => now()->subDay()]); // opposition du site : une date, aucun motif
+    DB::table('envoi_inscriptions')->insert(['workspace_id' => $banc->ws, 'sequence_id' => DB::table('envoi_inscriptions')->where('id', $i[1]->id)->value('sequence_id'), 'population' => 'personnes', 'personne_id' => $p,
+        'empreinte_adresse' => ListeSuppression::empreinte($a), 'statut' => 'arretee', 'motif_arret' => 'garde:opposition', 'prochaine_echeance' => now(), 'version_figee' => '{}']);
+    $u = srCompte($banc->ws, 'owner');
+    $lire = fn () => srLire($this, $u, "campagnes/{$id}/destinataires")->assertOk();
+    expect($lire()->getContent())->toContain('Effacable')->and($lire()->json('non_affichees'))->toBe(0);
+    match ($trace) {
+        'vrai effacement' => app(GdprErasureService::class)->erase($a),
+        'demande traitée' => DB::table('rgpd_requests')->insert(['workspace_id' => $banc->ws, 'type' => 'erasure', 'status' => 'done', 'subject_email' => $a]),
+        'liste des refus' => DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte($a), 'scope' => 'business', 'source' => 'gdpr_erasure', 'reason' => 'gdpr_art17', 'created_at' => now()]),
+        'fiche liée' => DB::table('contacts')->where('id', $i[1]->contact_id)->update(['email' => $a, 'deleted_at' => now(), 'metadata' => json_encode(['motif' => 'demande_effacement'])]),
+    };
+    $r = $lire();
+    expect($r->getContent())->not->toContain('Effacable')->not->toContain($a)->and($r->json('non_affichees'))->toBe($trace === 'fiche liée' ? 2 : 1);
+})->with(['vrai effacement', 'demande traitée', 'liste des refus', 'fiche liée']);
+
+test('U2 : demande d’effacement rejetée, ou simple opposition à la prospection : la personne reste listée', function () {
+    [$banc, $id, $i, $a] = srMonter();
+    DB::table('rgpd_requests')->insert(['workspace_id' => $banc->ws, 'type' => 'opposition', 'status' => 'done', 'subject_email' => $a[3]]);
+    expect(srLire($this, srCompte($banc->ws, 'owner'), "campagnes/{$id}/destinataires")->json('data.*.id'))->toContain($i[3]->id);
+});
+
+test('U2 : adresse de la fiche changée depuis : jamais présentée comme l’adresse servie', function () {
+    [$banc, $id, $i] = srMonter();
+    DB::table('contacts')->where('id', $i[7]->contact_id)->update(['email' => 'nouvelle@exemple.test']);
+    $r = srLire($this, srCompte($banc->ws, 'owner'), "campagnes/{$id}/destinataires");
+    expect(collect($r->json('data'))->firstWhere('id', $i[7]->id)['adresse'])->toBe('')->and($r->getContent())->not->toContain('nouvelle@');
+});
+
+test('U3 : un départ abandonné n’est pas un message parti ; un rebond rendu par la passerelle est montré, une seule fois', function () {
+    [$banc, , $i, $a] = srMonter();
+    $u = srCompte($banc->ws, 'owner');
+    DB::table('envoi_departs')->insert(['workspace_id' => $banc->ws, 'user_id' => $u->id, 'cle_depart' => 'k-ab', 'issue' => 'abandonne', 'motif_abandon' => 'refus', 'empreinte_destinataire' => EmpreinteRegistre::calculer($banc->ws, 'ab@exemple.test'), 'empreinte_message' => str_repeat('c', 64)]);
+    expect(srLire($this, $u, 'envois/chercher?adresse=ab@exemple.test')->json())->toBe(['data' => []]);
+    $inj = $banc->idInjectionRegistre($i[4]->id);
+    DB::table('envoi_evenements_serveur')->insert(['workspace_id' => $banc->ws, 'source' => 'kumo-2', 'epoque' => str_repeat('b', 16), 'sequence' => 1, 'event_id' => 'r1', 'type' => 'rebond_dur', 'id_injection' => $inj,
+        'empreinte_destinataire' => EmpreinteRegistre::calculer($banc->ws, $a[4]), 'recu_le' => now()]);
+    $classes = fn () => collect(srLire($this, $u, 'envois/chercher?adresse=' . urlencode($a[4]))->json('data.*.classe'))->sort()->values()->all();
+    expect($classes())->toBe(['depart', 'rebond_dur']);
+    $verp = BancCampagne::verp($inj);
+    BancCampagne::sous('app', fn () => $banc->releve($banc->rebondDur(null, $a[4], $verp)));
+    expect($classes())->toBe(['depart', 'rebond_dur']);
+});
+
+test('U3 : sans la clé des témoins, seuls les essais manquent : les vrais départs restent montrés, et l’échec est dit', function () {
+    [$banc, , , $a] = srMonter();
+    config(['envoi.cle_empreinte' => '']);
+    $r = srLire($this, srCompte($banc->ws), 'envois/chercher?adresse=' . urlencode($a[7]))->assertOk();
+    expect($r->json('data.*.classe'))->toBe(['depart'])->and($r->json('echecs'))->toBe(['departs']);
+});
+
+test('m4 : chauffe et SMTP direct décrivent les mêmes messages (le plus grand, jamais la somme) ; un refus tombe au jour de Paris', function () {
+    [$banc, , $i] = srMonter();
+    foreach (range(1, 4) as $n) {
+        DB::table('envoi_injections_smtp')->insert(['workspace_id' => $banc->ws, 'boite_id' => $banc->boite, 'cle_idempotence' => "smtp-{$n}", 'etat' => 'accepte', 'cree_le' => now()]);
+    }
+    Carbon::setTestNow(BancCampagne::jour('00:30', 1)); // encore le 16 en UTC, déjà le 17 à Paris
+    srRebondServeur($banc->ws, $banc->idInjectionRegistre($i[7]->id));
+    $j = collect(srLire($this, srCompte($banc->ws, 'owner'), 'boites/' . $banc->boite)->json('jours'))->keyBy('jour');
+    expect($j['2026-11-16']['envoyes'])->toBe(6)->and($j['2026-11-16']['rebonds_durs'])->toBe(1)->and($j['2026-11-17']['rebonds_durs'])->toBe(1);
 });
 
 test('volume : 4 000 destinataires dans un CRM de 15 000 fiches, page et fiches boîte lues vite sous le rôle applicatif', function () {

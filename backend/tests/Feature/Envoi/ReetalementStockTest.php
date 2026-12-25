@@ -90,7 +90,7 @@ function reeStock(int $n, string $echeance = '2026-11-13 10:00:00+01'): array
 /** @return array<string, string> inscription => échéance (Paris) */
 function reeEcheances(string $ws): array
 {
-    return DB::table('envoi_inscriptions')->where('workspace_id', $ws)->selectRaw("id, to_char(prochaine_echeance AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI:SS') AS e")->pluck('e', 'id')->all();
+    return DB::table('envoi_inscriptions')->where('workspace_id', $ws)->orderBy('id')->selectRaw("id, to_char(prochaine_echeance AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI:SS') AS e")->pluck('e', 'id')->all();
 }
 
 function reeOuvrirLaPorte(): void

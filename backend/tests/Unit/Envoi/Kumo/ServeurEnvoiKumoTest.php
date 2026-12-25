@@ -368,6 +368,11 @@ test('deux workers, même clé, lecture périmée : un seul envoi', function () 
             $this->r->fixerPause($workspaceId, $pause);
         }
 
+        public function ouvertAuxTemoins(string $workspaceId): bool
+        {
+            return $this->r->ouvertAuxTemoins($workspaceId);
+        }
+
         public function repere(string $workspaceId): int
         {
             return $this->r->repere($workspaceId);

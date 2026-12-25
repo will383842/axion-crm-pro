@@ -3,6 +3,7 @@
 namespace App\Crm\Opposition;
 
 use App\Crm\Identite\CleDePersonne;
+use App\Crm\Telephone\NormaliseurTelephone;
 use App\Crm\Telephone\NumerosDuChamp;
 use App\Support\ListeSuppression;
 use Closure;
@@ -219,9 +220,9 @@ final class PersonneDuRefus
     /**
      * Les lignes `personnes` et `journalists` OPPOSÉES qui portent ce numéro, corbeille comprise.
      *
-     * `journalists.opt_out` ne dit ni qui a refusé, ni quoi : le déclencheur `opt_out_atteint_journalistes` le pose à tous ceux d'un même numéro ou
-     * d'une même adresse, même pour une simple désinscription d'e-mail. Un journaliste ne compte donc que s'il est effacé (corbeille) ou si le
-     * contact relié est marqué ; ceux d'un numéro déjà fermé ne sont pas lus. Un refus donné à la console presse, lui, inscrit le numéro.
+     * `journalists.opt_out` ne dit ni qui a refusé, ni quoi : le déclencheur `opt_out_atteint_journalistes` le pose à tous ceux d'une même adresse,
+     * même pour une simple désinscription d'e-mail, et l'a posé à ceux d'un même numéro. Un journaliste ne compte donc que s'il est opposé et effacé
+     * (corbeille) ou si le contact relié est marqué, que sa fiche presse le soit ou non ; ceux d'un numéro déjà fermé ne sont pas lus. Un refus donné à la console presse, lui, inscrit le numéro.
      * `doute` : un confrère d'un autre nom partage son adresse.
      *
      * @param  list<string>  $chiffres  toutes les écritures du numéro
@@ -236,8 +237,8 @@ final class PersonneDuRefus
         return $chiffres === [] ? [] : array_values(DB::select(
             'SELECT l.*, FALSE AS doute FROM (' . self::requeteAilleurs('personnes') . " WHERE workspace_id = ? AND opposition_at IS NOT NULL AND {$auNumero}) l
              UNION ALL SELECT l.*, EXISTS (SELECT 1 FROM (" . self::requeteAilleurs('journalists') . ' WHERE workspace_id = ? AND email IS NOT NULL) c WHERE lower(c.email) = lower(l.email) AND c.nom <> l.nom)
-             FROM (' . self::requeteAilleurs('journalists') . " WHERE workspace_id = ? AND opt_out AND {$auNumero}
-                AND (deleted_at IS NOT NULL OR EXISTS (SELECT 1 FROM contacts c WHERE c.id = journalists.contact_id AND COALESCE(c.metadata ->> 'telephone_ecarte_le', c.metadata ->> 'opposition_presse_le') IS NOT NULL))) l",
+             FROM (' . self::requeteAilleurs('journalists') . " WHERE workspace_id = ? AND {$auNumero}
+                AND ((opt_out AND deleted_at IS NOT NULL) OR EXISTS (SELECT 1 FROM contacts c WHERE c.id = journalists.contact_id AND COALESCE(c.metadata ->> 'telephone_ecarte_le', c.metadata ->> 'opposition_presse_le') IS NOT NULL))) l",
             [$workspaceId, $liste($chiffres), $workspaceId, $workspaceId, $liste(array_values(array_diff($chiffres, $fermes)))],
         ));
     }
@@ -250,7 +251,7 @@ final class PersonneDuRefus
      */
     public static function lire(string $workspaceId, string $condition, array $valeurs): array
     {
-        return array_values(DB::select('SELECT ' . self::COLONNES . " FROM contacts WHERE workspace_id = ? AND {$condition}", [$workspaceId, ...$valeurs]));
+        return LecturesDuReleve::lire('SELECT ' . self::COLONNES . " FROM contacts WHERE workspace_id = ? AND {$condition}", [$workspaceId, ...$valeurs]);
     }
 
     /**
@@ -276,7 +277,7 @@ final class PersonneDuRefus
             return [];
         }
         $lignes = self::fichesAilleurs($workspaceId, $chiffres);
-        array_push($lignes, ...DB::select("SELECT NULL AS id, NULL AS person_key, NULL AS email, email_hash AS empreinte, '' AS nom FROM opt_out WHERE email_hash IS NOT NULL AND regexp_replace(phone, '[^0-9]', '', 'g') IN (" . self::places($chiffres) . ')', $chiffres));
+        array_push($lignes, ...LecturesDuReleve::lire("SELECT NULL AS id, NULL AS person_key, NULL AS email, email_hash AS empreinte, '' AS nom FROM opt_out WHERE email_hash IS NOT NULL AND regexp_replace(phone, '[^0-9]', '', 'g') IN (" . self::places($chiffres) . ')', $chiffres));
 
         return array_values(array_filter($lignes, static fn (stdClass $l): bool => trim($l->person_key . $l->email . $l->empreinte . $l->nom) !== ''));
     }
@@ -290,6 +291,32 @@ final class PersonneDuRefus
     public static function fichesAilleurs(string $workspaceId, array $chiffres): array
     {
         return $chiffres === [] ? [] : self::lireAilleurs($workspaceId, 'telephone', $chiffres);
+    }
+
+    /**
+     * Ceux de ces numéros que porte un candidat d'un autre nom, ou un média. Deux tables que les autres recherches ne lisent pas ; à demander aussi au vivier.
+     * Sans index sur ces numéros : une seule lecture pour tous. Un champ à plusieurs numéros est lu numéro par numéro. Corbeille comprise.
+     *
+     * @param  list<string>  $numeros
+     * @return list<string>
+     */
+    public function autresCandidatsOuMedias(string $workspaceId, array $numeros): array
+    {
+        $formes = [];
+        foreach ($numeros as $n) {
+            $formes[$n] = array_merge([], ...array_map(static fn (string $e164): array => array_filter([$e164, NormaliseurTelephone::equivalente($e164)]), NumerosDuChamp::lire($n)));
+        }
+        $chiffres = array_unique(array_merge([], ...array_map(NumerosDuChamp::chiffres(...), array_merge([], ...array_values($formes)))));
+        if ($chiffres === []) {
+            return [];
+        }
+        $condition = "WHERE workspace_id = ? AND phone IS NOT NULL AND (regexp_replace(phone, '[^0-9]', '', 'g') = ANY(?::text[]) OR " . NormaliseurTelephone::irregulierSql('phone') . ')';
+        $lot = '{' . implode(',', $chiffres) . '}';
+        $lignes = DB::select('SELECT NULL AS id, person_key, phone, email::text AS email, NULL AS empreinte, FALSE AS media, ' . self::nomSql("concat_ws(' ', first_name, last_name)") . " AS nom FROM candidates {$condition}
+            UNION ALL SELECT NULL, NULL, phone, NULL, NULL, TRUE, '' FROM media {$condition}", [$workspaceId, $lot, $workspaceId, $lot]);
+        $portes = array_merge([], ...array_map(fn (stdClass $l): array => $l->media || ! $this->estSienne($l) ? NumerosDuChamp::lire((string) $l->phone) : [], $lignes));
+
+        return array_values(array_filter($numeros, static fn (string $n): bool => array_intersect($formes[$n], $portes) !== []));
     }
 
     /** Sait-on de qui il s'agit ? Sinon il n'y a que le numéro. */
@@ -709,7 +736,7 @@ final class PersonneDuRefus
             }
         }
 
-        return array_values(DB::select(implode(' UNION ALL ', $requetes), $liees));
+        return LecturesDuReleve::lire(implode(' UNION ALL ', $requetes), $liees);
     }
 
     /** `id` : le contact relié, jamais l'identifiant de la ligne. */

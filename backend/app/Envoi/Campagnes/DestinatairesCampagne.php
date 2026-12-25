@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Campagnes;
 
+use App\Crm\Rgpd\CauseEffacement;
 use App\Envoi\Sequence\Evenement;
 use App\Envoi\Sequence\RelationAvancee;
 use App\Envoi\Sequence\Sequenceur;
@@ -30,6 +31,8 @@ final class DestinatairesCampagne
         RelationAvancee::MOTIF_RENDEZ_VOUS => 'Rendez-vous pris',
         Sequenceur::MOTIF_DEJA_RECU => 'A déjà reçu ce message',
         Sequenceur::MOTIF_ISSUE_INCERTAINE => 'Départ incertain : jamais renvoyé, pour éviter un doublon',
+        Sequenceur::MOTIF_REPORTS_EPUISES => 'Trop de reports : abandonné',
+        'garde:refus_definitif_du_serveur' => 'Refusé définitivement par le serveur d’envoi',
         'garde:fiche_introuvable_ou_adresse_changee' => 'L’adresse de la fiche a changé',
     ];
 
@@ -54,8 +57,14 @@ final class DestinatairesCampagne
                 -- LATERAL + LIMIT : une recherche par clé primaire et par personne, jamais un balayage du CRM entier (boucles imbriquées coupées, voir `lire`).
                 LEFT JOIN LATERAL (SELECT id, first_name, last_name, email FROM contacts WHERE workspace_id = :ws AND id = i.contact_id AND deleted_at IS NULL LIMIT 1) c ON true
                 LEFT JOIN LATERAL (SELECT id, denomination, email_generic FROM companies WHERE workspace_id = :ws AND id = i.entreprise_id AND deleted_at IS NULL LIMIT 1) o ON true
-                LEFT JOIN LATERAL (SELECT id, first_name, last_name, email, entreprise_declaree FROM personnes WHERE workspace_id = :ws AND id = i.personne_id
-                    AND opposition_motif IS DISTINCT FROM 'demande_effacement' LIMIT 1) p ON true
+                -- Opposée PUIS effacée : `MiseAEcart` garde le motif de l'opposition. L'effacement se lit donc aussi dans ses autres traces.
+                LEFT JOIN LATERAL (SELECT z.id, z.first_name, z.last_name, z.email, z.entreprise_declaree FROM personnes z WHERE z.workspace_id = :ws AND z.id = i.personne_id
+                    AND z.opposition_motif IS DISTINCT FROM 'demande_effacement'
+                    AND NOT EXISTS (SELECT 1 FROM rgpd_requests q WHERE q.workspace_id = :ws AND q.type = 'erasure' AND q.status NOT IN ('rejected', 'expired') AND q.subject_email = z.email)
+                    AND NOT EXISTS (SELECT 1 FROM opt_out WHERE email_hash = i.empreinte_adresse AND %EFFACEMENT%)
+                    AND NOT EXISTS (SELECT 1 FROM contacts k WHERE k.workspace_id = :ws AND k.email = z.email AND k.deleted_at IS NOT NULL AND k.metadata ->> 'motif' = 'demande_effacement')
+                    AND NOT EXISTS (SELECT 1 FROM abonnements b WHERE b.workspace_id = :ws AND b.personne_id = z.id AND b.motif_desabonnement = 'demande_effacement')
+                    LIMIT 1) p ON true
                 LEFT JOIN LATERAL (SELECT id, reference_externe FROM reseau_apporteurs WHERE workspace_id = :ws AND id = i.reseau_apporteur_id LIMIT 1) a ON true
         ),
         choix AS (
@@ -76,7 +85,7 @@ final class DestinatairesCampagne
             'clair' => $masquer ? 'non' : 'oui', // adresse masquée : la recherche ne doit pas permettre de la deviner
             'limite' => (string) $parPage, 'saut' => (string) (($page - 1) * $parPage),
         ];
-        [$sql, $liaisons] = CompteursCampagne::preparer($ws, [$campagne], CompteursCampagne::sqlParInscription() . self::SUITE, $valeurs);
+        [$sql, $liaisons] = CompteursCampagne::preparer($ws, [$campagne], CompteursCampagne::sqlParInscription() . str_replace('%EFFACEMENT%', CauseEffacement::LIGNE, self::SUITE), $valeurs);
         $r = CompteursCampagne::lire($ws, $sql, $liaisons)[0];
         /** @var array<string, int> $parEtat */
         $parEtat = (array) json_decode((string) ($r->etats ?? '{}'), true);

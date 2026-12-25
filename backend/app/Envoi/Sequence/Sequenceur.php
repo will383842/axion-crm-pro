@@ -34,6 +34,7 @@ use App\Envoi\Message\VariablesMessage;
 use App\Envoi\Registre\EmpreinteRegistre;
 use App\Envoi\Registre\GardeDepart;
 use App\Envoi\Restauration\JournalHorsBase;
+use App\Envoi\Restauration\JournalOccupe;
 use App\Envoi\Serveur\ServeurEnvoiRefuse;
 use App\Envoi\Smtp\EnvoiSmtpRefuse;
 use App\Models\User;
@@ -177,6 +178,7 @@ final class Sequenceur
             if ($this->sequenceEnPause($ws, (string) $id)) {
                 continue;
             }
+            $occupe = false;
             try {
                 $r = $this->traiter($ws, (string) $id, $maintenant);
             } catch (RefusContenu $e) {
@@ -186,8 +188,12 @@ final class Sequenceur
                 // définitif repris ailleurs) : aucune issue incertaine ici (celle-ci arrête l'inscription sans exception).
                 // La ligne « reserve » éventuelle est reprise plus tard par le rejeu. On note l'échec HORS de toute transaction.
                 $r = $this->echec($ws, (string) $id, $e, $maintenant);
+                $occupe = $e instanceof JournalOccupe;
             }
             $bilan[$r] = ($bilan[$r] ?? 0) + 1;
+            if ($occupe) {
+                break; // chaque inscription suivante attendrait le même verrou pour rien : elles restent échues, le prochain cycle les reprend
+            }
         }
 
         return $bilan;
@@ -917,12 +923,7 @@ final class Sequenceur
         DB::table('envoi_departs')->where('workspace_id', $ws)->where('id', $depart->id)->where('issue', 'en_cours')->update(['issue' => 'parti']);
         $contenuId = null;
         if ($contenu !== null) {
-            $coffre = app(CoffreClesPersonnes::class);
-            $contenuId = (string) Str::uuid();
-            DB::table('envoi_contenus_envoyes')->insert([
-                'id' => $contenuId, 'workspace_id' => $ws, 'depart_id' => $depart->id,
-                'objet_chiffre' => $coffre->chiffrer($ws, $contenu[0], $contenu[1]), 'texte_chiffre' => $coffre->chiffrer($ws, $contenu[0], $contenu[2]),
-            ]);
+            $contenuId = self::deposerContenu($ws, (string) $depart->id, $contenu[0], $contenu[1], $contenu[2]);
         }
         $campagne = DB::table('envoi_sequences')->where('workspace_id', $ws)->where('id', $ins->sequence_id)->value('campagne_id');
         DB::table('envoi_registre_envois')->insert([
@@ -930,6 +931,19 @@ final class Sequenceur
             'contenu_id' => $contenuId, 'origine' => $campagne === null ? 'sequence' : 'campagne', 'contact_id' => $ins->contact_id, 'entreprise_id' => $ins->entreprise_id,
             'campagne_id' => $campagne, 'sequence_id' => $ins->sequence_id, 'inscription_id' => $ins->id, 'etape' => $rang,
         ]);
+    }
+
+    /** SEULE écriture d'un contenu envoyé : objet et texte chiffrés par la clé de la personne. À appeler dans la transaction du départ. */
+    public static function deposerContenu(string $ws, string $departId, string $personne, string $objet, string $texte): string
+    {
+        $coffre = app(CoffreClesPersonnes::class);
+        $contenuId = (string) Str::uuid();
+        DB::table('envoi_contenus_envoyes')->insert([
+            'id' => $contenuId, 'workspace_id' => $ws, 'depart_id' => $departId,
+            'objet_chiffre' => $coffre->chiffrer($ws, $personne, $objet), 'texte_chiffre' => $coffre->chiffrer($ws, $personne, $texte),
+        ]);
+
+        return $contenuId;
     }
 
     /**

@@ -28,7 +28,11 @@ final class RechercheEnvois
     {
         $lignes = [];
         $echecs = [];
-        foreach (['departs' => fn (): array => [...$this->departs($ws, $adresse), ...$this->essais($ws, $adresse)], 'retours' => fn (): array => $this->retours($ws, $adresse)] as $nom => $lire) {
+        // Chaque lecture est à part : une clé absente pour les essais ne cache pas les vrais départs.
+        foreach ([
+            ['departs', fn (): array => $this->departs($ws, $adresse)], ['departs', fn (): array => $this->essais($ws, $adresse)],
+            ['retours', fn (): array => $this->retours($ws, $adresse)], ['retours', fn (): array => $this->rebondsDuServeur($ws, $adresse)],
+        ] as [$nom, $lire]) {
             try {
                 array_push($lignes, ...$this->proteger($ws, $lire));
             } catch (Throwable $e) { // classe seulement : une erreur de la base cite ses valeurs liées
@@ -38,7 +42,7 @@ final class RechercheEnvois
         }
         usort($lignes, static fn (array $a, array $b): int => $b['recu_le'] <=> $a['recu_le']);
 
-        return ['data' => $lignes] + ($echecs === [] ? [] : ['echecs' => $echecs]);
+        return ['data' => $lignes] + ($echecs === [] ? [] : ['echecs' => array_values(array_unique($echecs))]);
     }
 
     /**
@@ -99,6 +103,24 @@ final class RechercheEnvois
                 LEFT JOIN envoi_boites b ON b.workspace_id = e.workspace_id AND b.id::text = e.boite
              WHERE e.workspace_id = ? AND e.empreinte_destinataire = ? ORDER BY e.recu_le DESC LIMIT ' . self::LIMITE,
             [$ws, ListeSuppression::empreinte($adresse)],
+        )));
+    }
+
+    /**
+     * Refus rendus par la passerelle (`TirageEvenements`), sauf ceux que la relève a déjà rangés pour le même message.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function rebondsDuServeur(string $ws, string $adresse): array
+    {
+        return array_values(array_map(static fn (\stdClass $l): array => ['recu_le' => self::iso((string) $l->recu_le), 'classe' => (string) $l->type, 'boite' => (string) $l->boite], DB::select(
+            "SELECT v.recu_le, v.type, (SELECT b.adresse FROM envoi_messages m JOIN envoi_inscriptions i ON i.workspace_id = m.workspace_id AND i.id = m.inscription_id
+                    JOIN envoi_boites b ON b.workspace_id = i.workspace_id AND b.id = i.boite_id WHERE m.workspace_id = v.workspace_id AND m.id_injection = v.id_injection LIMIT 1) AS boite
+             FROM envoi_evenements_serveur v
+             WHERE v.workspace_id = ? AND v.type IN ('rebond_dur', 'rebond_mou') AND v.empreinte_destinataire = ?
+                AND NOT EXISTS (SELECT 1 FROM envoi_evenements e WHERE e.workspace_id = v.workspace_id AND e.statut = 'rattache' AND e.classe = v.type AND e.id_injection::text = v.id_injection)
+             ORDER BY v.recu_le DESC LIMIT " . self::LIMITE,
+            [$ws, EmpreinteRegistre::calculer($ws, $adresse)],
         )));
     }
 

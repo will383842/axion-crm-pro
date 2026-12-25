@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Presse\SiteMedia;
+use App\Crm\Presse\TelephonePresse;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Taxonomy;
 use App\Models\Media;
@@ -364,9 +365,9 @@ class MediaController extends ApiController
         // à ce masquage et rendait la fiche EN CLAIR. Prendre sa version telle
         // quelle aurait rouvert la fuite en croyant n'ajouter qu'une timeline.
         // Les deux apports se cumulent, ils ne se remplacent pas.
-        $fiche = MasquageCoordonnees::masquerSiRequis(
-            $media->load(['journalists', 'parent', 'children', 'company']),
-        );
+        $media->load(['journalists', 'parent', 'children', 'company']);
+        TelephonePresse::completer((string) $media->workspace_id, $media->journalists);
+        $fiche = MasquageCoordonnees::masquerSiRequis($media);
 
         // La timeline part dans le MÊME appel que l'identité, comme sur la fiche
         // journaliste : « qu'est-ce qu'on leur a envoyé » n'est pas une question

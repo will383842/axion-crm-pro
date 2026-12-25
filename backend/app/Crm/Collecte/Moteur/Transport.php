@@ -2,6 +2,7 @@
 
 namespace App\Crm\Collecte\Moteur;
 
+use App\Crm\Collecte\AgentCollecte;
 use App\Crm\Presse\FluxBorne;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Services\Http\SsrfGuard;
@@ -129,7 +130,7 @@ final class Transport
             [$flux, $id] = FluxBorne::ouvrir(self::CORPS_MAX);
             try {
                 $r = Http::timeout((int) min($this->timeout, $reste))->connectTimeout(3)
-                    ->withHeaders(['User-Agent' => LecturePageAccueil::USER_AGENT, 'Accept-Encoding' => 'gzip, deflate'])
+                    ->withHeaders(['User-Agent' => AgentCollecte::userAgent(), 'Accept-Encoding' => 'gzip, deflate'])
                     ->withOptions(['allow_redirects' => false, 'decode_content' => false, 'sink' => $flux] + SsrfGuard::optionsEpinglage($courante, $v['ip']))
                     ->get($courante);
                 $depasse = FluxBorne::depasse($id);
@@ -170,7 +171,7 @@ final class Transport
     {
         $i = $this->robotsTxt($url);
 
-        return $i['motif'] ?? (LecturePageAccueil::robotsAutorise($i['txt'], LecturePageAccueil::AGENT_ROBOTS, LecturePageAccueil::cheminRobots($url))['autorise'] ? null : 'robots');
+        return $i['motif'] ?? (LecturePageAccueil::robotsAutorise($i['txt'], AgentCollecte::jetonRobots(), LecturePageAccueil::cheminRobots($url))['autorise'] ? null : 'robots');
     }
 
     /**
@@ -198,7 +199,7 @@ final class Transport
         } elseif ($r['refus'] === null && $r['code'] >= 200 && $r['code'] < 300) {
             $txt = $r['corps'];
         }
-        $delai = LecturePageAccueil::robotsAutorise($txt, LecturePageAccueil::AGENT_ROBOTS, '/')['delai'];
+        $delai = LecturePageAccueil::robotsAutorise($txt, AgentCollecte::jetonRobots(), '/')['delai'];
         if ($motif === null && $delai > LecturePageAccueil::CRAWL_DELAY_MAX) {
             $motif = 'robots_delai';
         }

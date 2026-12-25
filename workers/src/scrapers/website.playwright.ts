@@ -13,7 +13,6 @@ export class PlaywrightWebsiteScraper implements ScraperImplementation {
   async scrape(req: ScrapeRequestJob): Promise<Omit<ScrapeResult, 'run_id' | 'source'>> {
     const ctx = await createContext({
       proxyUrl: req.proxy_url,
-      userAgent: req.user_agent,
       blockResources: ['image', 'media', 'font'],
     });
     const page = await ctx.newPage();

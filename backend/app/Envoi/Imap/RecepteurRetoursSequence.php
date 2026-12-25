@@ -25,7 +25,7 @@ use Illuminate\Support\Facades\DB;
  *
  * Idempotent (l'événement est tracé une fois par inscription), ajout seul, aucun envoi.
  */
-final class RecepteurRetoursSequence implements RecepteurRetours
+final class RecepteurRetoursSequence implements RecepteurRetours, RecepteurSansEnvoi
 {
     public function __construct(
         private readonly Inscriptions $inscriptions,
@@ -75,16 +75,36 @@ final class RecepteurRetoursSequence implements RecepteurRetours
                 $this->inscriptions->evenement($workspaceId, $id, $evenement, $maintenant);
             }
             if ($evenement === Evenement::OPPOSITION) {
-                $opposer = $this->opposer ?? new OpposerAdresse(app(EnregistrerOpposition::class));
                 $empreintes = [ListeSuppression::empreinte($retour->adresse)];
                 if ($retour->adresseExpediteur !== null && $retour->adresseExpediteur !== '') {
                     $empreintes[] = ListeSuppression::empreinte($retour->adresseExpediteur);
                 }
                 sort($empreintes); // un seul ordre de verrous pour deux STOP qui se croisent
                 foreach (array_unique($empreintes) as $empreinte) {
-                    $opposer->executer($workspaceId, $empreinte, EnregistrerOpposition::CANAL_RELEVE);
+                    $this->opposer($workspaceId, $empreinte);
                 }
             }
         });
+    }
+
+    /** Envoi d'origine inconnu : les inscriptions actives de l'EXPÉDITEUR s'arrêtent ; un STOP met en plus son adresse à l'écart (idempotent). */
+    public function recevoirSansEnvoi(string $workspaceId, string $adresse, bool $stop): void
+    {
+        WorkspaceContext::run($workspaceId, function () use ($workspaceId, $adresse, $stop): void {
+            $empreinte = ListeSuppression::empreinte($adresse);
+            $ids = DB::table('envoi_inscriptions')->where('workspace_id', $workspaceId)->where('statut', 'active')
+                ->where('empreinte_adresse', $empreinte)->orderBy('id')->pluck('id');
+            foreach ($ids as $id) {
+                $this->inscriptions->evenement($workspaceId, (string) $id, $stop ? Evenement::OPPOSITION : Evenement::REPONSE, DateTimeImmutable::createFromInterface(now()));
+            }
+            if ($stop) {
+                $this->opposer($workspaceId, $empreinte);
+            }
+        });
+    }
+
+    private function opposer(string $workspaceId, string $empreinte): void
+    {
+        ($this->opposer ?? new OpposerAdresse(app(EnregistrerOpposition::class)))->executer($workspaceId, $empreinte, EnregistrerOpposition::CANAL_RELEVE);
     }
 }

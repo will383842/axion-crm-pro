@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Imap;
 
+use App\Support\ListeSuppression;
 use Closure;
 use Illuminate\Support\Facades\DB;
 
@@ -74,6 +75,22 @@ final class RegistreMessagesEnvoyesDb implements RegistreMessagesEnvoyes
             ->first(['id_injection', 'empreinte_destinataire']);
 
         return $ligne === null ? null : $this->origine($workspaceId, [(string) $ligne->empreinte_destinataire], (string) $ligne->id_injection);
+    }
+
+    /** Par les inscriptions et leurs messages, pas par le registre, qui n'a pas d'index sur l'empreinte du destinataire. */
+    public function dernierEnvoiA(string $workspaceId, string $adresse, string $boite): ?MessageOrigine
+    {
+        $ligne = DB::selectOne(
+            "SELECT r.id_injection FROM envoi_inscriptions i
+               JOIN envoi_messages m ON m.workspace_id = i.workspace_id AND m.inscription_id = i.id AND m.statut = 'envoye'
+               JOIN envoi_messages_envoyes r ON r.workspace_id = m.workspace_id
+                AND r.message_id_empreinte = encode(sha256(convert_to('mid:' || btrim(m.message_id, E' \\t\\r\\n<>'), 'UTF8')), 'hex')::bpchar
+              WHERE i.workspace_id = ? AND i.empreinte_adresse = ?
+              ORDER BY COALESCE(i.boite_id::text = ?, false) DESC, r.id DESC LIMIT 1",
+            [$workspaceId, ListeSuppression::empreinte($adresse), $boite],
+        );
+
+        return $ligne === null ? null : new MessageOrigine((string) $ligne->id_injection, $adresse);
     }
 
     /** @param list<mixed> $empreintes */

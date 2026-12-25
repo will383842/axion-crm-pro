@@ -272,6 +272,8 @@ const NR17_RETOUR_INERTE_VOULU = [
  * l'aller-retour-aller (base de test vide : le retour est alors réel).
  */
 const NR17_RETOUR_REFUSE_SI_DONNEES = [
+    // Filet modifié : pourquoi — EM-13 : nouvelle table envoi_serveurs_acces (accès chiffrés au serveur d'envoi) ; le retour retire la table vide, mais REFUSE dès qu'un accès ou une demande existe.
+    '2026_12_25_000877_envoi_serveurs_acces.php',
     // Filet modifié : pourquoi — MC-08 : la mini-outbox accepte `reseau_enrichissement_pris_en_compte` ; le retour repose l'ancienne liste, mais REFUSE dès qu'une ligne de ce type existe (jamais d'effacement).
     '2026_12_22_000871_reseau_transmissions.php',
     // Filet modifié : pourquoi — V4-12 : nouvelle table reseau_apporteur_historique (ajout seul) ; le retour la retire si elle est vide, REFUSE dès qu'un événement existe (jamais de purge).

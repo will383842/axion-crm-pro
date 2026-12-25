@@ -388,10 +388,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/envoi/reglages/serveur-acces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** État de l'accès au serveur d'envoi (jamais l'adresse, le secret ni un certificat) */
+        get: operations["lireAccesServeur"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/envoi/reglages/serveur-acces/{id}/confirmer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirmer la demande avec le code reçu (retire le feu vert) */
+        post: operations["confirmerAccesServeur"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/envoi/reglages/serveur-acces/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Préparer un accès (ou son retrait) et envoyer un code au propriétaire */
+        post: operations["demanderCodeAccesServeur"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AccesServeurs: {
+            cle_posee: boolean;
+            serveurs: {
+                /** @enum {string} */
+                acces: "enregistre" | "illisible" | "environnement" | "aucun";
+                actif: boolean;
+                enregistre_le: components["schemas"]["Horodatage"] | null;
+                source: string;
+            }[];
+        };
         AlerteEnvoi: {
             ce_que_le_systeme_a_fait: string;
             ce_qui_se_passe: string;
@@ -1337,6 +1398,91 @@ export interface operations {
         responses: {
             200: components["responses"]["Regles"];
             422: components["responses"]["Erreur"];
+        };
+    };
+    lireAccesServeur: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description État des accès au serveur d'envoi. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccesServeurs"];
+                };
+            };
+        };
+    };
+    confirmerAccesServeur: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    code: string;
+                };
+            };
+        };
+        responses: {
+            /** @description État des accès au serveur d'envoi. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccesServeurs"];
+                };
+            };
+        };
+    };
+    demanderCodeAccesServeur: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ac?: string;
+                    certificat?: string;
+                    cle_privee?: string;
+                    /** @enum {string} */
+                    geste: "pose" | "retire";
+                    secret?: string;
+                    source: string;
+                    url?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Code envoyé, valable 10 minutes. Rien n'a encore changé. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        demande_id: string;
+                        expire_le: components["schemas"]["Horodatage"];
+                    };
+                };
+            };
         };
     };
 }

@@ -8,9 +8,12 @@
 use App\Models\RgpdRequest;
 use App\Models\User;
 use App\Services\Audit\AuditHashChain;
+use App\Services\Auth\EspaceSansProprietaire;
+use App\Services\Rgpd\GdprErasureService;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
@@ -38,7 +41,7 @@ beforeEach(function () {
 afterEach(function () {
     DB::transaction(function (): void {
         DB::statement("SET LOCAL session_replication_role = 'replica'"); // journaux en ajout seul : ces lignes de test seulement
-        foreach (['business_events', 'rgpd_requests', 'user_workspaces'] as $table) {
+        foreach (['business_events', 'rgpd_requests', 'user_workspaces', 'contacts', 'companies'] as $table) {
             DB::table($table)->whereIn('workspace_id', $this->espaces)->delete();
         }
         DB::table('model_has_roles')->whereIn('team_id', $this->espaces)->delete();
@@ -46,6 +49,7 @@ afterEach(function () {
         foreach (['opt_out', 'crm_outbound_events'] as $table) {
             DB::table($table)->whereIn('email_hash', $adresses)->delete();
         }
+        DB::table('opt_out')->where('phone', '+33600000031')->delete();
         DB::table('users')->whereIn('id', $this->comptes)->delete();
         DB::table('workspaces')->whereIn('id', $this->espaces)->delete();
         foreach ($this->sansRoles ? ['role_has_permissions', 'roles', 'permissions'] : [] as $table) { // rendus comme trouvés
@@ -104,17 +108,50 @@ test('fermer un compte : refusé s’il est le dernier propriétaire d’un AUTR
     $this->deleteJson("/api/v1/users/{$collegue->id}")->assertOk();
 });
 
-test('effacement RGPD du dernier propriétaire : refusé et dit, la demande reste à traiter ; accepté dès qu’il y en a un autre', function () {
+test('effacement RGPD du dernier propriétaire : refusé, mais la prospection s’arrête, une seule fois ; accepté dès qu’il y en a un autre', function (string $connexion) {
+    $seul = ($this->compte)('owner');
+    $fiche = F::contact($this->ws, F::sansSiren($this->ws, 'ZZ Proprietaire'), 'Zed', 'ZZPROPRIO', ['email' => $seul->email, 'phone' => '+33 6 00 00 00 31']);
+    $demande = RgpdRequest::create(['workspace_id' => $this->ws, 'type' => 'erasure', 'status' => 'pending', 'subject_email' => $seul->email, 'requested_at' => now()]);
+    $empreinte = hash('sha256', mb_strtolower($seul->email));
+    $traces = fn (): array => [DB::table('opt_out')->where('email_hash', $empreinte)->orderBy('scope')->pluck('reason', 'scope')->all(), DB::table('opt_out')->where('phone', '+33600000031')->count(),
+        DB::table('crm_outbound_events')->where('email_hash', $empreinte)->count()];
+    $traiter = function (User $par) use ($demande, $connexion): TestResponse {
+        $this->actingAs($par);
+        DB::setDefaultConnection($connexion);
+        try {
+            return $this->postJson("/api/v1/rgpd/requests/{$demande->id}/process");
+        } finally {
+            DB::setDefaultConnection('pgsql');
+        }
+    };
+
+    $traiter($seul)->assertStatus(422)->assertJsonPath('prospection_arretee', true)
+        ->assertJsonPath('message', 'La prospection est arrêtée pour cette personne. L’effacement, lui, reste à faire. ' . DP_MESSAGE);
+    $apres = $traces();
+    expect($apres)->toBe([['business' => 'gdpr_art21', 'vivier' => 'gdpr_art21'], 2, 2]) // comme une demande d'opposition
+        ->and(DB::table('contacts')->where('id', $fiche)->first(['deleted_at', 'metadata']))->deleted_at->toBeNull()->metadata->toContain('telephone_ecarte_le')
+        ->and($seul->fresh()->trashed())->toBeFalse()->and($demande->fresh())->status->toBe('pending')->processed_at->toBeNull();
+    $marque = $demande->fresh()->metadata['prospection_arretee_le'];
+    DB::table('crm_outbound_events')->where('email_hash', $empreinte)->update(['status' => 'gave_up']); // un nouveau geste repartirait vers le site
+
+    $traiter($seul)->assertStatus(422)->assertJsonPath('prospection_arretee', true);
+    expect($traces())->toBe($apres)->and($demande->fresh()->metadata['prospection_arretee_le'])->toBe($marque);
+
+    $traiter(($this->compte)('owner'))->assertOk();
+    expect($seul->fresh()->trashed())->toBeTrue()->and(($this->proprietaires)())->toBe(1)->and($demande->fresh()->status)->toBe('done')
+        ->and($traces()[0])->toBe($apres[0]);
+})->with(['propriétaire de la base' => ['pgsql'], 'rôle applicatif' => ['pgsql_app']]);
+
+test('effacement refusé et opposition impossible à enregistrer : rien n’est dit arrêté, la demande reste intacte', function () {
     $seul = ($this->compte)('owner');
     $demande = RgpdRequest::create(['workspace_id' => $this->ws, 'type' => 'erasure', 'status' => 'pending', 'subject_email' => $seul->email, 'requested_at' => now()]);
-    $this->actingAs($seul);
+    $this->partialMock(GdprErasureService::class)->shouldReceive('erase')->andThrow(EspaceSansProprietaire::withMessages(['role' => DP_MESSAGE]))
+        ->shouldReceive('opposerAuTelephone')->andThrow(new RuntimeException('registre illisible'));
 
-    $this->postJson("/api/v1/rgpd/requests/{$demande->id}/process")->assertStatus(422)->assertJsonPath('message', DP_MESSAGE);
-    expect($seul->fresh()->trashed())->toBeFalse()->and($demande->fresh()->status)->toBe('pending');
+    $this->actingAs($seul)->postJson("/api/v1/rgpd/requests/{$demande->id}/process")->assertStatus(500);
 
-    $this->actingAs(($this->compte)('owner'));
-    $this->postJson("/api/v1/rgpd/requests/{$demande->id}/process")->assertOk();
-    expect($seul->fresh()->trashed())->toBeTrue()->and(($this->proprietaires)())->toBe(1);
+    expect(DB::table('opt_out')->where('email_hash', hash('sha256', mb_strtolower($seul->email)))->exists())->toBeFalse()
+        ->and($demande->fresh())->status->toBe('pending')->metadata->not->toHaveKey('prospection_arretee_le');
 });
 
 test('deux propriétaires se retirent l’un l’autre EN MÊME TEMPS : un seul geste passe', function (string $methode) {

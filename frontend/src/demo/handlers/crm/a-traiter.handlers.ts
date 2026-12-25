@@ -182,7 +182,7 @@ export const handlers: HttpHandler[] = [
     const z = zone();
     const fusion = z.fusions.trouver(paramId(params['id']));
     if (!fusion || fusion.annulee) return erreur(404, 'non_trouve', 'Cette fusion n’existe plus ou est déjà annulée.');
-    const bilan = { remis: 3, non_retrouves: 0, champs_remis: 1, champs_modifies_depuis: 0, taches_suivies: 0, refus_suivis: 0 };
+    const bilan = { remis: 3, non_retrouves: 0, champs_remis: 1, champs_modifies_depuis: 0, taches_suivies: 0, refus_suivis: 0, adresses_partagees: 0 };
     if (((await request.json()) as { a_blanc?: boolean }).a_blanc) return HttpResponse.json({ ok: true, bilan });
     z.fusions.modifier(fusion.id, { annulee: true });
     const paire = z.paires.trouver(fusion.paire_id);

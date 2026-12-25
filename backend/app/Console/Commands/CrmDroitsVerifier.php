@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Crm\Console\ConsoleAccess;
 use App\Models\User;
+use App\Services\Auth\DernierProprietaire;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -15,7 +16,8 @@ use Illuminate\Support\Facades\DB;
  * incohérent par son identifiant — jamais par son adresse.
  *
  * Annonce aussi la règle de lecture des espaces désignés par leur nom ({@see ConsoleAccess::peutLire()}) et combien de comptes en
- * bénéficient comme propriétaires de l'espace principal. Une annonce, pas un contrôle : elle ne change pas le code de sortie.
+ * bénéficient comme propriétaires de l'espace principal. Une annonce, pas un contrôle : elle ne change pas le code de sortie. Mais un espace
+ * principal sans AUCUN propriétaire actif fait échouer : plus personne n'y réglerait l'IA commune ni n'y nommerait un propriétaire.
  */
 class CrmDroitsVerifier extends Command
 {
@@ -66,6 +68,8 @@ class CrmDroitsVerifier extends Command
             count(array_filter(array_keys($actifs), static fn (string $cle): bool => str_ends_with($cle, '|' . $principal) && in_array('owner', $portes[$cle] ?? [], true))),
         ));
 
+        $sansProprietaire = $principal !== null && ! DernierProprietaire::actifs($principal)->exists();
+
         // Permissions directes : le code n'en accorde aucune, mais Spatie les respecterait.
         foreach (DB::table('model_has_permissions')->where('model_type', $type)->pluck('model_id') as $id) {
             $incoherents[] = (string) $id;
@@ -74,12 +78,16 @@ class CrmDroitsVerifier extends Command
         $ecarts = $this->ecartsMatrice();
         $incoherents = array_values(array_unique($incoherents));
 
-        if ($incoherents === [] && $ecarts === []) {
+        if ($incoherents === [] && $ecarts === [] && ! $sansProprietaire) {
             $this->info(sprintf('Droits cohérents : %d compte(s) vérifié(s).', count($liens)));
 
             return self::SUCCESS;
         }
 
+        if ($sansProprietaire) {
+            $this->error('L’espace principal n’a aucun propriétaire actif (compte ouvert, mot de passe choisi, rôle de propriétaire).');
+            $this->line('Personne ne peut plus y nommer un propriétaire ni changer les réglages d’IA communs, et aucun écran ne permet d’en sortir. Rendez ce rôle à un compte avant toute mise en service.');
+        }
         if ($incoherents !== []) {
             $this->error(sprintf('%d compte(s) incohérent(s) (identifiants) :', count($incoherents)));
             foreach ($incoherents as $id) {

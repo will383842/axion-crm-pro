@@ -62,7 +62,7 @@ interface RgpdRequest {
    * `en_attente` tant qu'elle n'a pas tourné, `incomplete` si des coordonnées
    * restent, `echec` si elle a échoué — la demande reste alors « En traitement », avec le motif.
    */
-  metadata?: { verification?: string; motif?: string; result?: unknown } | null;
+  metadata?: { verification?: string; motif?: string; result?: unknown; prospection_arretee_le?: string } | null;
 }
 
 /** Page de Laravel ; `degraded` : le serveur n'a pas pu lire la base (réponse 200, liste vide). */
@@ -76,6 +76,7 @@ interface ReponseListe {
 
 function verificationEffacement(r: RgpdRequest): string | null {
   if (r.type !== 'erasure') return null;
+  if (r.status === 'pending' && r.metadata?.prospection_arretee_le) return 'Prospection arrêtée. L’effacement attend un autre propriétaire.';
   const verification = r.metadata?.verification;
   if (verification === 'incomplete') {
     return r.metadata?.motif ?? 'Effacement incomplet : coordonnées encore présentes.';
@@ -216,6 +217,12 @@ export function RgpdRequestsPage() {
       qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
     },
     onError: (e, id) => {
+      if ((e as { response?: { data?: { prospection_arretee?: boolean } } }).response?.data?.prospection_arretee === true) {
+        toast.warning(messageApiLisible(e), { duration: 15_000 });
+        fermerTraitement(id);
+        void qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
+        return;
+      }
       if (!reponsePerdue(e)) { toast.error((qualifierErreur(e).status === 422 ? messageApiLisible(e) : null) ?? 'Erreur traitement'); return; }
       toast.error('La réponse du serveur s’est perdue : la demande est peut-être traitée. Vérifiez son statut dans la liste avant de recommencer.');
       fermerTraitement(id);

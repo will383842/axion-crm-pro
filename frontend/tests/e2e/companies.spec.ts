@@ -107,7 +107,7 @@ for (const width of [1280, 360]) {
         const recu = route.request().postDataJSON() as { a_blanc?: boolean };
         corps.push(recu);
         annulee = recu.a_blanc !== true;
-        return route.fulfill({ json: { ok: true, bilan: { remis: 12, non_retrouves: 2, champs_remis: 1, champs_modifies_depuis: 1, taches_suivies: 1, refus_suivis: 1 } } });
+        return route.fulfill({ json: { ok: true, bilan: { remis: 12, non_retrouves: 2, champs_remis: 1, champs_modifies_depuis: 1, taches_suivies: 1, refus_suivis: 1, adresses_partagees: 2 } } });
       });
       await page.goto('/doublons');
       const ouvrir = page.getByRole('button', { name: 'Annuler la fusion n° 5' });
@@ -118,6 +118,7 @@ for (const width of [1280, 360]) {
       await page.keyboard.press('Enter');
       const dialogue = page.getByRole('dialog', { name: 'Annuler la fusion n° 5 ?' });
       await expect(dialogue.getByRole('list', { name: 'Ce qui ne revient pas' })).toBeVisible();
+      await expect(dialogue.getByText(/2 autres fiches la portent/)).toBeVisible();
       const confirmer = dialogue.getByRole('button', { name: 'Annuler la fusion' });
       await expect(confirmer).toBeInViewport({ ratio: 1 });
       await sain(page);

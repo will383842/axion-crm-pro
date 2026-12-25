@@ -242,7 +242,20 @@ paths:
                     Après un refus `origine_introuvable` : la personne connectée confirme savoir à qui elle répond. Noté avec son auteur. Une
                     réponse déjà reliée garde sa fiche ; les autres champs sont alors ignorés.
       responses:
-        '200': { $ref: '#/components/responses/Reponse' }
+        '200':
+          description: Réponse après le geste.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ReponseApresGeste'
+                  - type: object
+                    properties:
+                      doute_leve:
+                        type: boolean
+                        description: |
+                          Seulement si `lever_doute` est demandé. Faux : un collègue vient de relier cette réponse à une autre fiche, la confirmation
+                          n'est pas enregistrée et `repondre` refuserait encore (`origine_introuvable`).
   /envoi/reponses/raccourcis:
     get:
       operationId: listerRaccourcis

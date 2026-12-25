@@ -141,7 +141,10 @@ final class RefusDeRepondre
     private static function sirens(string $ws, array $entreprises): array
     {
         $ids = array_values(array_unique(array_map(intval(...), array_filter($entreprises))));
-        $toutes = array_values(array_unique([...$ids, ...array_values(FusionFiches::gardesDe($ws, $ids))]));
+        $toutes = array_values(array_unique([...$ids, ...array_values(FusionFiches::gardesDe($ws, $ids, $coupee))]));
+        if ($coupee) {
+            throw new \RuntimeException('Fusions trop en chaîne pour être toutes remontées.');
+        }
         $sirens = DB::table('companies')->where('workspace_id', $ws)->whereIn('id', $toutes)->whereNotNull('siren')->select(['siren', 'deleted_at'])->pluck('siren')->all();
         foreach ($toutes as $id) {
             array_push($sirens, ...array_column(FusionFiches::ancresAbsorbees($ws, $id, $tronquee), 'siren'));

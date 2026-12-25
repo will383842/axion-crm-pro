@@ -495,7 +495,21 @@ export interface operations {
             };
         };
         responses: {
-            200: components["responses"]["Reponse"];
+            /** @description Réponse après le geste. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReponseApresGeste"] & {
+                        /**
+                         * @description Seulement si `lever_doute` est demandé. Faux : un collègue vient de relier cette réponse à une autre fiche, la confirmation
+                         *     n'est pas enregistrée et `repondre` refuserait encore (`origine_introuvable`).
+                         */
+                        doute_leve?: boolean;
+                    };
+                };
+            };
         };
     };
     rattacherReponse: {

@@ -240,6 +240,7 @@ final class RegistreCollectes
         'crm:sonde-cle-personne' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:sonde-non-diffusibles' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:sonde-personnes' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:transmissions:durees' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'crm:usine:pousser-agregats' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'db:partman-maintenir' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'db:partman-relocaliser' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',

@@ -205,7 +205,7 @@ jobs:
 
   deploy:
     name: SSH Hetzner + pull + migrate + restart
-    timeout-minutes: 60  # F38-008 (SSH + pull + migrate + redemarrage + sante)
+    timeout-minutes: 60  # F38-008 (SSH + pull + migrate + redemarrage + sante ; dont 20 min 30 au plus pour finir les travaux en cours, et 22 pour un job annule)
     needs: [ci]
     # `!cancelled()` : sans fonction d'état, GitHub ajoute un `success()` implicite qui
     # remonte TOUTE la chaîne et sauterait ce job quand `ci-complete` est sautée.
@@ -732,13 +732,11 @@ jobs:
           # (`11768d02a99c_axion-crm-scheduler`), qui entrait alors en conflit de
           # NOM avec le zombie. Deux conteneurs pour un nom, aucun ne demarre.
           #
-          # 🔑 CE BLOC RETIRE DE FORCE CE QUI TIENT UN NOM EN OTAGE, et rien
-          # d'autre :
-          #   - les doublons prefixes d'un hash (`<hash>_axion-crm-*`), qui ne
-          #     sont JAMAIS legitimes : compose les fabrique en dernier recours ;
-          #   - le scheduler lui-meme, parce que `up --force-recreate` s'apprete
-          #     de toute facon a le remplacer. Le retirer d'avance n'enleve rien
-          #     de plus, et evite que son retrait echoue AU MILIEU du cycle.
+          # 🔑 CE BLOC RETIRE DE FORCE les doublons prefixes d'un hash
+          # (`<hash>_axion-crm-*`), qui ne sont JAMAIS legitimes : compose les
+          # fabrique en dernier recours. Le scheduler lui-meme n'est plus retire
+          # de force tant qu'il tourne : `arret-propre-files.sh` (plus bas) attend
+          # ses taches, l'arrete, et garde le `rm -f` pour le cas de l'incident.
           #
           # ⚠️ ON NE TOUCHE PAS a `postgres`, `redis` ni `caddy` : ils portent
           # l'etat et ne sont pas dans la liste de `--force-recreate`.
@@ -747,13 +745,19 @@ jobs:
             echo "doublon prefixe d'un hash : $fantome — retrait force"
             docker rm -f "$fantome" || true
           done
-          if docker ps -a --format '{{.Names}}' | grep -qx 'axion-crm-scheduler'; then
-            echo "scheduler present — retrait force avant recreation"
-            docker rm -f axion-crm-scheduler || true
-          fi
           echo "::endgroup::"
 
+          # Construire D'ABORD, tout en marche : Horizon n'est arrete que le temps du
+          # remplacement, et une construction en echec n'arrete personne.
+          docker compose build api app horizon scheduler
+          # Horizon et le planificateur finissent leur travail AVANT le `up`, pendant que api et app servent. Bornes, issue au journal,
+          # relance en cas d'echec : voir le script. Les migrations restent APRES : l'ancien Horizon ne voit jamais le nouveau schema.
+          echo "::group::arret propre d'Horizon et du planificateur"
+          . "$PROJECT_PATH/infra/scripts/arret-propre-files.sh"
+          arreter_files_avant_maj axion-crm-horizon axion-crm-scheduler
+          echo "::endgroup::"
           docker compose up -d --build --force-recreate --no-deps api app horizon scheduler
+          desarmer_relance_files
 
           # 🔴 F40-005 (2026-08-20) — LE PIÈGE 18, RÉPARÉ POUR LA PRÉPRODUCTION
           # LE 19/08 (`deploy-staging.yml:143`) ET JAMAIS RÉTROPORTÉ ICI.

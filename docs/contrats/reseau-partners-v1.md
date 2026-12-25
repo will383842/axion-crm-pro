@@ -229,6 +229,7 @@ cherche aussi dans les contacts transmis, corrigés ou non, appliqués ou non, e
   traitement, la demande d'opposition le retient par deux oui ou non (`transmission_videe`, `autre_nom_a_l_adresse`), sans nom ni coordonnée : une fiche presse ou une
   candidature créée après la demande est alors un doute, et toutes le sont si un autre nom était connu à l'adresse ; le numéro que donne une transmission encore en
   file aussi. Dès qu'une transmission a disparu, le numéro qu'apporte la suivante, vidée ou refusée, est compté, jamais refusé, même si c'est la même personne.
+  Sans demande où le retenir (adresse liée à la personne, demande d'un autre espace, personne mise à l'écart), c'est un doute dès la première.
   Si cette fermeture échoue, tout est annulé (`panne_interne`) : la ligne n'est pas vidée, le même envoi refait le geste. Limite : un carnet déjà fermé ne
   dit plus qui s'est opposé ; une transmission qui y arrive ensuite sous une autre adresse est refusée, mais elle ne ferme rien de plus.
 - **Rebond ou syntaxe invalide** : l'adresse est fermée, pas la personne. La transmission est mise en file entière ; à la validation, l'adresse n'est

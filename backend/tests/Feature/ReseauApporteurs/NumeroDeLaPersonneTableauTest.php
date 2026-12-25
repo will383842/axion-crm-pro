@@ -460,3 +460,53 @@ test('deux transmissions de Marie, seul nom connu, l’une vidée avant le trait
     $role === 'applicatif' ? B::sousRls($vider) : $vider();
     expect(nptTraiter($demande, $role)['transmissions_a_verifier'])->toBe(0)->and(DB::table('opt_out')->where('phone', NPT_MARIE)->distinct()->count('scope'))->toBe(2);
 })->with(['propriétaire', 'applicatif']);
+
+/** Une opposition connue à l'adresse partagée, sans demande à ce nom dans l'espace courant : rien n'y retient qu'une transmission a disparu. */
+function nptOpposerSansDemande(string $cas, string $role): void
+{
+    [$ws, $autre] = [test()->espaces['courant'], test()->espaces['autre']];
+    $deposer = fn (string $espace, string $email): int => (int) DB::table('rgpd_requests')->insertGetId(['workspace_id' => $espace, 'type' => 'opposition', 'status' => 'pending', 'subject_email' => $email, 'requested_at' => now(), 'metadata' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+    if ($cas === 'adresse liée') { // la même personne, transmise à deux adresses : elle s'oppose à l'autre, et ses deux lignes sont vidées
+        $lignes = array_map(fn (string $email): int => B::file($ws, [], ['email' => $email, 'telephone' => '+33600000030'] + NPT_ZOE), ['premiere@example.test', NPT_ADRESSE]);
+        nptTraiter($deposer($ws, 'premiere@example.test'), $role);
+        $vider = fn () => array_map(fn (int $id) => expect(fn () => app(AppliquerEnrichissement::class)->appliquer($ws, $id, (string) test()->par->id))->toThrow(EnrichissementRefuse::class), $lignes);
+        $role === 'applicatif' ? B::sousRls($vider) : $vider();
+    } elseif ($cas === 'demande dans un autre espace') {
+        $demande = $deposer($autre, NPT_ADRESSE);
+        test()->par->forceFill(['current_workspace_id' => $autre])->save();
+        setPermissionsTeamId($autre);
+        test()->par->unsetRelation('roles')->assignRole('owner');
+        nptTraiter($demande, $role);
+    } else {
+        B::dans($ws, fn () => DB::table('personnes')->insert(['workspace_id' => $ws, 'person_key' => CleDePersonne::pour(NPT_ADRESSE), 'email' => NPT_ADRESSE, 'email_hash' => ListeSuppression::empreinte(NPT_ADRESSE), 'premiere_source' => 'test', 'premiere_source_at' => now(), 'derniere_interaction_at' => now(), 'legal_basis' => 'consent', 'opposition_at' => now(), 'opposition_motif' => 'gdpr_art21']));
+    }
+}
+
+test('adresse opposée sans demande où le noter : Marie puis Paul refusés à l’arrivée, aucun des deux numéros n’est opposé, chacun compte au journal', function (string $cas, string $role) {
+    nptOpposerSansDemande($cas, $role);
+    foreach (['Marie Exemple' => NPT_MARIE, 'Paul Voisin' => NPT_PAUL] as $qui => $tel) {
+        expect(nptComptes(fn () => nptEffacerSaTrace('refusée à l’arrivée', $tel, $role, $qui)))->toBe([1])->and(DB::table('opt_out')->whereIn('phone', [NPT_MARIE, NPT_PAUL])->exists())->toBeFalse();
+    }
+})->with(['adresse liée', 'demande dans un autre espace', '`personnes` sans nom, mise à l’écart'])->with(['propriétaire', 'applicatif']);
+
+test('Marie disparue, un autre nom connu : numéro de la transmission restante, écrit au format national, compté ; sur une fiche reliée, opposé', function (string $cas, string $role) {
+    $ws = $this->espaces['courant'];
+    $cas === 'fiche reliée'
+        ? nptPoser('fiche reliée', 'courant', false, false, NPT_PAUL)
+        : B::file($ws, [], ['prenom' => 'Paul', 'nom' => 'Voisin', 'email' => NPT_ADRESSE, 'telephone' => '06 00 00 00 20', 'fonction' => null]);
+    $demande = nptPoser('demande seule', 'courant', false, false, '')['demande'];
+    nptEffacerSaTrace('refusée à l’arrivée', null, $role);
+    $bilan = nptTraiter($demande, $role);
+    expect(DB::table('opt_out')->whereRaw("regexp_replace(phone, '[^0-9]', '', 'g') IN ('0600000020', '33600000020')")->exists())->toBe($cas === 'fiche reliée')->and($bilan['transmissions_a_verifier'])->toBe($cas === 'fiche reliée' ? 0 : 1);
+})->with(['format national', 'fiche reliée'])->with(['propriétaire', 'applicatif']);
+
+test('demande déposée après que Marie a disparu d’une adresse déjà opposée : la fiche de Paul est un doute, compté', function (string $cas, string $lieu, string $role) {
+    nptOpposerSansDemande($cas, $role);
+    nptFicheDe('Paul Voisin', $lieu, NPT_PAUL);
+    nptEffacerSaTrace('refusée à l’arrivée', null, $role);
+    $this->par->forceFill(['current_workspace_id' => $this->espaces['courant']])->save();
+    setPermissionsTeamId($this->espaces['courant']);
+    $this->par->unsetRelation('roles');
+    $demande = nptPoser('demande seule', 'courant', false, false, '')['demande'];
+    expect(nptTraiter($demande, $role)['transmissions_a_verifier'])->toBe(1)->and(DB::table('opt_out')->where('phone', NPT_PAUL)->exists())->toBeFalse();
+})->with(['adresse liée', 'demande dans un autre espace', '`personnes` sans nom, mise à l’écart'])->with(['presse', 'candidature'])->with(['propriétaire', 'applicatif']);

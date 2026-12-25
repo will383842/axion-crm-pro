@@ -379,13 +379,25 @@ final class TransmissionsDuDemandeur
             return $r;
         }
         $videe = self::videe($email);
-        $elle = $videe->autre_nom === true ? null : ($noms === [] ? self::seulNomALAdresse($email, array_map(static fn (stdClass $l): string => (string) $l->nom, $lignes)) : PersonneDuRefus::parNoms($noms, []));
+        $elle = $videe->autre_nom === true || self::dejaOpposee($email) ? null : ($noms === [] ? self::seulNomALAdresse($email, array_map(static fn (stdClass $l): string => (string) $l->nom, $lignes)) : PersonneDuRefus::parNoms($noms, []));
         foreach ($aJuger as $l) {
             $tropRecente = $videe->depuis !== null && ($l->created_at === null || Carbon::parse($l->created_at)->greaterThan(Carbon::parse($videe->depuis)));
             $r[! $tropRecente && $elle?->sonNomEntier((string) $l->nom) === true ? 'siens' : 'douteux'][] = (string) $l->phone;
         }
 
         return $r;
+    }
+
+    /**
+     * Cette adresse était-elle déjà opposée avant la demande qu'on traite (adresse liée, autre demande, personne mise à l'écart) ? Des transmissions ont pu y
+     * disparaître sans demande où le noter : on ne sait pas si un autre nom y était connu.
+     */
+    private static function dejaOpposee(string $email): bool
+    {
+        $h = ListeSuppression::empreinte($email);
+
+        return DB::table('opt_out')->where('email_hash', $h)->where('reason', 'gdpr_art21')->exists()
+            || DB::table('personnes')->where('email_hash', $h)->whereNotNull('opposition_at')->exists();
     }
 
     /** Ce que la demande retient des transmissions disparues : depuis quand, et si un autre nom était alors connu. Lu dans l'espace de la demande, le seul où elle se lit. */
@@ -513,7 +525,7 @@ final class TransmissionsDuDemandeur
     /**
      * Le traitement ne verra plus cette ligne : la demande retient qu'elle a existé, et si un autre nom était alors connu à l'adresse.
      *
-     * @return bool une transmission y avait déjà disparu, et son nom avec elle : celle-ci est peut-être à une autre personne, on ne sait plus qui s'oppose
+     * @return bool une transmission y avait peut-être déjà disparu, et son nom avec elle : celle-ci est peut-être à une autre personne, on ne sait plus qui s'oppose
      */
     private static function noterVidage(string $espace, string $adresse, bool $autreNom): bool
     {
@@ -525,7 +537,8 @@ final class TransmissionsDuDemandeur
             [json_encode([self::TRANSMISSION_VIDEE => true], JSON_THROW_ON_ERROR), $espace, $adresse, json_encode($marques, JSON_THROW_ON_ERROR)],
         );
 
-        return in_array(true, array_column($notees, 'deja'), true);
+        // Sans demande où le noter (adresse liée, demande d'un autre espace, personne mise à l'écart), rien ne dit si une autre a déjà disparu : un doute.
+        return $notees === [] || in_array(true, array_column($notees, 'deja'), true);
     }
 
     /**

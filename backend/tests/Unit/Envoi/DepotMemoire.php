@@ -301,6 +301,27 @@ final class DepotMemoire implements DepotSocle
         $this->journaliser($workspaceId, 'temoins_off', $auteur);
     }
 
+    public function rallumerTemoins(string $workspaceId, string $auteur, string $motif, ?int $decision): bool
+    {
+        $deja = $this->temoinsAllumes;
+        $this->temoinsAllumes = true;
+        $this->journaliser($workspaceId, 'temoins_on', $auteur);
+
+        return $deja;
+    }
+
+    public function debuterRejeu(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence): string
+    {
+        return $cleIdempotence;
+    }
+
+    public function finirRejeu(string $workspaceId, DateTimeImmutable $jour, string $jeton): void {}
+
+    public function injectionsSansIssue(string $workspaceId): int
+    {
+        return 0;
+    }
+
     public function journaliser(string $workspaceId, string $commande, string $auteur, array $details = [], ?DateTimeImmutable $jour = null): void
     {
         $this->journal[] = [$commande, $auteur];

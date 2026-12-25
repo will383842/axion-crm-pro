@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Crm\Sites\FiltreMetier;
+use App\Envoi\Gardes\EnvoiAutorise;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -16,7 +17,8 @@ use Illuminate\Support\Facades\DB;
 class CrmMesureCouvertureContacts extends Command
 {
     protected $signature = 'crm:mesure:couverture-contacts
-                            {--metier= : Seulement la ligne de ce métier (clé, ex. experts-comptables)}';
+                            {--metier= : Seulement la ligne de ce métier (clé, ex. experts-comptables)}
+                            {--information : Seulement les personnes informées ou jamais informées (art. 14), par espace}';
 
     protected $description = 'Mesure la couverture site / e-mail / téléphone des entreprises et des médias. Lecture seule.';
 
@@ -24,6 +26,9 @@ class CrmMesureCouvertureContacts extends Command
 
     public function handle(): int
     {
+        if ($this->option('information')) {
+            return $this->mesurerInformation();
+        }
         $metier = $this->option('metier');
         if (! FiltreMetier::valide($metier)) {
             $this->error(FiltreMetier::REFUS);
@@ -65,6 +70,44 @@ class CrmMesureCouvertureContacts extends Command
             ['type', 'total', 'site', 'site_verifie', 'email', 'telephone', 'verifie_sans_email'],
             array_map(static fn (object $l): array => array_values((array) $l), $medias),
         );
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * Personnes informées ou jamais informées (`contacts.first_info_at`), TOUS les espaces, avec la frontière de `EnvoiAutorise::garderArt14` :
+     * jours calendaires depuis la collecte ; une information datée du futur n'a pas eu lieu. Que des nombres et l'identifiant de l'espace.
+     */
+    private function mesurerInformation(): int
+    {
+        $maintenant = now()->toIso8601String();
+        $limite = now()->startOfDay()->subDays(EnvoiAutorise::ART14_LIMITE_JOURS - 1)->toIso8601String();
+        $lignes = [];
+        foreach (DB::table('workspaces')->whereNull('deleted_at')->orderBy('id')->pluck('id') as $espace) {
+            $lignes[] = [$espace, ...WorkspaceContext::run((string) $espace, function () use ($espace, $maintenant, $limite): array {
+                DB::beginTransaction();
+                try {
+                    DB::statement('SET TRANSACTION READ ONLY');
+                    DB::statement("SET LOCAL statement_timeout = '300s'");
+
+                    return array_values((array) DB::selectOne(
+                        "SELECT count(*) FILTER (WHERE jamais AND datee AND created_at >= ?::timestamptz) AS moins_30,
+                                count(*) FILTER (WHERE jamais AND datee AND created_at < ?::timestamptz) AS des_30,
+                                count(*) FILTER (WHERE jamais AND datee AND created_at < ?::timestamptz AND btrim(coalesce(email::text, '')) <> '') AS des_30_email,
+                                count(*) FILTER (WHERE NOT jamais) AS informes,
+                                count(*) FILTER (WHERE jamais AND NOT datee) AS sans_date
+                           FROM (SELECT created_at, email, first_info_at IS NULL OR first_info_at > ?::timestamptz AS jamais,
+                                        created_at IS NOT NULL AND created_at <= ?::timestamptz AS datee
+                                   FROM contacts WHERE workspace_id = ? AND deleted_at IS NULL) c",
+                        [$limite, $limite, $limite, $maintenant, $maintenant, $espace],
+                    ));
+                } finally {
+                    DB::rollBack();
+                }
+            })];
+        }
+        $this->table(['espace', 'jamais_informes_moins_30j', 'jamais_informes_30j_et_plus', 'dont_avec_email', 'informes', 'date_de_collecte_inexploitable'], $lignes);
+        $this->line('Le compte porte sur des fiches, pas sur des personnes : une adresse portée par plusieurs fiches compte plusieurs fois, et un message livré n’en date qu’une.');
 
         return self::SUCCESS;
     }

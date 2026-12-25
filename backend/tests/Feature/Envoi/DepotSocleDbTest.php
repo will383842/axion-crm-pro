@@ -41,6 +41,7 @@ test('commande envoi:temoins-off : éteint le mode et journalise', function () {
     $depot = app(DepotSocle::class);
     expect($depot->modeTemoins($ws))->toBeTrue();
     AccordFeuVert::poser($ws); // la sortie des témoins exige un feu vert accordé
+    AccordFeuVert::temoinsVerts($ws); // … et des témoins encore verts
     Artisan::call('envoi:temoins-off', ['workspace' => $ws, '--auteur' => 'will']);
     expect($depot->modeTemoins($ws))->toBeFalse();
     $n = WorkspaceContext::run($ws, fn () => DB::table('envoi_journal_commandes')->where('commande', 'temoins_off')->where('auteur', 'will')->count());
@@ -131,6 +132,7 @@ test('garde SQL : la commande artisan passe et journalise, y compris sans ligne 
     $ws = espaceEnvoi();
     WorkspaceContext::run($ws, fn () => DB::table('envoi_drapeaux')->insert(['workspace_id' => $ws]));
     AccordFeuVert::poser($ws); // la sortie des témoins exige un feu vert accordé
+    AccordFeuVert::temoinsVerts($ws); // … et des témoins encore verts
     Artisan::call('envoi:temoins-off', ['workspace' => $ws, '--auteur' => 'will']);
     expect(app(DepotSocle::class)->modeTemoins($ws))->toBeFalse();
     // l'autorisation est locale à la transaction : un UPDATE ultérieur de feu vert reste refusé
@@ -139,6 +141,7 @@ test('garde SQL : la commande artisan passe et journalise, y compris sans ligne 
     });
     $ws2 = espaceEnvoi();
     AccordFeuVert::poser($ws2); // la sortie des témoins exige un feu vert accordé
+    AccordFeuVert::temoinsVerts($ws2); // … et des témoins encore verts
     Artisan::call('envoi:temoins-off', ['workspace' => $ws2, '--auteur' => 'will']);
     expect(app(DepotSocle::class)->modeTemoins($ws2))->toBeFalse();
 });

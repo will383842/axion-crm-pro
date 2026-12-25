@@ -111,6 +111,14 @@ test('STOP posé sur une autre réponse de la même adresse : refus', function (
     refRepondre($this, $autre, 'personne_opposee');
 });
 
+test('STOP classé : ses deux adresses sont fermées dans un seul ordre, quel que soit le sens de l’échange', function (string $origine, string $de) {
+    $id = refReponse($this->ws, $origine, $de);
+    $this->actingAs($this->owner)->postJson("/api/v1/envoi/reponses/{$id}/classer", ['classement' => 'stop'])->assertOk();
+    $attendu = [ListeSuppression::empreinte(REF_REPOND), ListeSuppression::empreinte(REF_ORIGINE)];
+    sort($attendu);
+    expect(DB::table('envoi_oppositions')->orderBy('id')->pluck('empreinte_adresse')->map(fn ($e): string => trim((string) $e))->all())->toBe($attendu);
+})->with([[REF_ORIGINE, REF_REPOND], [REF_REPOND, REF_ORIGINE]]);
+
 test('adresse qui rebondit : fermée, sans dire que la personne a refusé', function () {
     $id = refReponse($this->ws);
     DB::table('email_suppressions')->insert(['email_hash' => ListeSuppression::empreinte(REF_REPOND), 'scope' => 'business', 'reason' => ListeSuppression::REBOND_DUR, 'source' => 'test']);

@@ -6,7 +6,8 @@ use App\Crm\Doublons\FusionFiches;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\StatutOpposition;
-use App\Envoi\Desinscription\EnregistrerOpposition;
+use App\Envoi\Conformite\RegistreOppositionLinkedin;
+use App\Envoi\Desinscription\VerrouDuRefus;
 use App\Envoi\Imap\AdresseParEmpreinteCrm;
 use App\Support\LinkedinSlug;
 use App\Support\ListeSuppression;
@@ -28,10 +29,15 @@ use Illuminate\Support\Facades\Log;
  * domaine) vaut refus tant qu'une personne connectée ne l'a pas levé expressément (`ServiceReponses::DOUTE_LEVE`), même réponse déjà reliée.
  *
  * @phpstan-import-type LigneReponse from ServiceReponses
+ *
+ * @phpstan-type Qui array{adresses: array<int|string, array{email: ?string, siren: null, empreinte?: string}>, proches: list<array{email: string, siren: null}>, autres: list<string>, profils: list<string>, sirens: list<string>, doute: bool}
  */
 final class RefusDeRepondre
 {
     public const ILLISIBLE = 'opposition_illisible';
+
+    /** Lectures de la liste (adresses, profils, SIREN) à verrouiller : elle a pu changer pendant qu'on prenait les verrous. */
+    public const LECTURES = 4;
 
     public const PHRASES = [
         'personne_opposee' => 'Cette personne est à l’écart des envois : on ne lui écrit plus. Votre réponse n’est pas partie.',
@@ -48,7 +54,7 @@ final class RefusDeRepondre
      *
      * @param  LigneReponse  $l
      * @param  \Closure(list<int>): list<string>  $adressesDesPersonnes  fiches => empreintes des adresses de leurs réponses
-     * @param  bool  $verrouiller  pour réserver un départ : prend, jusqu'à la fin de la transaction, le verrou du STOP de toutes ces adresses
+     * @param  bool  $verrouiller  pour réserver un départ : prend, jusqu'à la fin de la transaction, les verrous de tous ces refus ({@see VerrouDuRefus})
      * @return key-of<self::PHRASES>|null
      */
     public function motif(string $ws, object $l, \Closure $adressesDesPersonnes, bool $verrouiller = false): ?string
@@ -69,6 +75,43 @@ final class RefusDeRepondre
      * @return key-of<self::PHRASES>|null
      */
     private function lire(string $ws, object $l, \Closure $adressesDesPersonnes, bool $verrouiller): ?string
+    {
+        $qui = $this->aJuger($ws, $l, $adressesDesPersonnes);
+        // Les verrous d'abord, les registres ensuite. La liste est relue sous ses verrous, jusqu'à ne plus changer.
+        for ($pris = [], $lectures = 1; $verrouiller && ($manquants = array_diff(self::cles($ws, $qui), $pris)) !== []; $lectures++) {
+            if ($lectures >= self::LECTURES) {
+                throw new \RuntimeException('Les adresses de cette personne changent sans cesse.');
+            }
+            foreach ($manquants as $cle) {
+                VerrouDuRefus::essayer($cle) || throw new \RuntimeException('Un refus de cette personne est en train de s’écrire.');
+            }
+            $pris = [...$pris, ...$manquants];
+            $qui = $this->aJuger($ws, $l, $adressesDesPersonnes);
+        }
+
+        $statut = app(StatutOpposition::class);
+        $adresses = $qui['adresses'];
+        if (self::uneOpposee($statut->pourLignes($ws, [...array_values($adresses), ...$qui['proches']], sansRebondsDurs: true)) || in_array(true, $statut->profilsOpposes($ws, $qui['profils']), true) || self::unStop($ws, $qui['autres'])) {
+            return 'personne_opposee';
+        }
+        if (self::uneOpposee($statut->pourLignes($ws, array_map(static fn (string $s): array => ['email' => null, 'siren' => $s], $qui['sirens']))) || NePasDemarcher::exclues($ws, $qui['sirens']) !== []) {
+            return 'organisation_ecartee';
+        }
+        if (self::uneOpposee($statut->pourLignes($ws, $adresses))) {
+            return 'adresse_fermee'; // seuls restent les rebonds et la syntaxe
+        }
+
+        return $qui['doute'] && ! $l->doute_leve ? 'origine_introuvable' : null;
+    }
+
+    /**
+     * Tout ce dont un refus fermerait cette réponse. Aucun registre d'opposition n'est lu ici.
+     *
+     * @param  LigneReponse  $l
+     * @param  \Closure(list<int>): list<string>  $adressesDesPersonnes
+     * @return Qui
+     */
+    private function aJuger(string $ws, object $l, \Closure $adressesDesPersonnes): array
     {
         $inscriptions = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('id', $this->effets->conversation($ws, $l))
             ->get(['contact_id', 'entreprise_id', 'empreinte_adresse', 'repli_generique']);
@@ -101,38 +144,32 @@ final class RefusDeRepondre
         $autres = $adressesDesPersonnes($personnes);
         $clairs = array_values(array_filter(array_column($adresses, 'email')));
         $proches = self::adressesProches($ws, $personnes, $clairs, $fiches->pluck('company_id')->filter()->all());
-        if ($verrouiller) {
-            self::verrouiller($ws, [...array_keys($adresses), ...$autres], [...$clairs, ...array_column($proches, 'email')]);
-        }
-
-        $statut = app(StatutOpposition::class);
         $profils = [...$fiches->pluck('linkedin_url')->all(), ...DB::table('contacts')->where('workspace_id', $ws)
             ->where(static fn (Builder $q) => $q->whereIn('email', $clairs)->orWhereIn('id', $personnes)) // `$personnes` : l'homonyme compte aussi
             ->whereNotNull('linkedin_url')->select(['linkedin_url', 'deleted_at'])->pluck('linkedin_url')->all()];
-        if (self::uneOpposee($statut->pourLignes($ws, [...array_values($adresses), ...$proches], sansRebondsDurs: true)) || self::profilOppose($ws, $statut, $profils) || self::unStop($ws, $autres)) {
-            return 'personne_opposee';
-        }
+        // Un lien illisible (page d'entreprise…) n'est la preuve d'aucun refus : `profilsOpposes` seul le compterait opposé.
+        $profils = array_values(array_filter($profils, static fn (mixed $p): bool => is_string($p) && LinkedinSlug::normalize($p) !== null));
         $sirens = self::sirens($ws, [...$inscriptions->pluck('entreprise_id')->all(), ...$fiches->pluck('company_id')->all()]);
-        if (self::uneOpposee($statut->pourLignes($ws, array_map(static fn (string $s): array => ['email' => null, 'siren' => $s], $sirens))) || NePasDemarcher::exclues($ws, $sirens) !== []) {
-            return 'organisation_ecartee';
-        }
-        if (self::uneOpposee($statut->pourLignes($ws, $adresses))) {
-            return 'adresse_fermee'; // seuls restent les rebonds et la syntaxe
-        }
 
-        return $doute && ! $l->doute_leve ? 'origine_introuvable' : null;
+        return ['adresses' => $adresses, 'proches' => $proches, 'autres' => $autres, 'profils' => $profils, 'sirens' => $sirens, 'doute' => $doute];
     }
 
     /**
-     * Un lien illisible (page d'entreprise…) n'est la preuve d'aucun refus : `profilsOpposes` seul le compterait opposé.
+     * Les verrous des refus qui fermeraient cette réponse.
      *
-     * @param  array<int, mixed>  $liens
+     * @param  Qui  $qui
+     * @return list<string>
      */
-    private static function profilOppose(string $ws, StatutOpposition $statut, array $liens): bool
+    private static function cles(string $ws, array $qui): array
     {
-        $lisibles = array_values(array_filter($liens, static fn (mixed $l): bool => is_string($l) && LinkedinSlug::normalize($l) !== null));
+        $clairs = array_filter(array_column([...array_values($qui['adresses']), ...$qui['proches']], 'email'));
+        $formes = array_map(ListeSuppression::empreinte(...), array_merge([], ...array_map(FormesAdresse::variantes(...), array_values($clairs))));
 
-        return in_array(true, $statut->profilsOpposes($ws, $lisibles), true);
+        return array_values(array_unique([
+            ...array_map(static fn (int|string $e): string => VerrouDuRefus::adresse($ws, (string) $e), [...array_keys($qui['adresses']), ...$qui['autres'], ...$formes]),
+            ...array_map(static fn (string $p): string => VerrouDuRefus::profil($ws, RegistreOppositionLinkedin::empreinte((string) LinkedinSlug::normalize($p))), $qui['profils']),
+            ...array_map(VerrouDuRefus::siren(...), $qui['sirens']),
+        ]));
     }
 
     /**
@@ -195,22 +232,6 @@ final class RefusDeRepondre
             ->select(['email', 'deleted_at'])->pluck('email')->all();
 
         return array_map(static fn (mixed $e): array => ['email' => (string) $e, 'siren' => null], array_values($lues));
-    }
-
-    /**
-     * Sans attendre : un verrou déjà pris veut dire qu'un STOP s'écrit en ce moment, donc refus. Jamais d'interblocage qui annulerait le STOP.
-     *
-     * @param  array<int, int|string>  $empreintes
-     * @param  list<string>  $clairs
-     */
-    private static function verrouiller(string $ws, array $empreintes, array $clairs): void
-    {
-        $formes = array_map(ListeSuppression::empreinte(...), array_merge([], ...array_map(FormesAdresse::variantes(...), $clairs)));
-        foreach (array_unique([...array_map(strval(...), $empreintes), ...$formes]) as $e) {
-            if (! (bool) DB::scalar('SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0))', [EnregistrerOpposition::cleVerrou($ws, $e)])) {
-                throw new \RuntimeException('Un STOP est en cours d’écriture sur une de ces adresses.');
-            }
-        }
     }
 
     /**

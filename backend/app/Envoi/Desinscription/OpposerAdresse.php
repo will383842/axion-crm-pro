@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Desinscription;
 
+use App\Crm\Doublons\VerrousContacts;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
@@ -23,8 +24,8 @@ final class OpposerAdresse
 
     public function executer(string $ws, string $empreinte, string $canal): void
     {
-        $reference = DB::transaction(function () use ($ws, $empreinte): string {
-            DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [EnregistrerOpposition::cleVerrou($ws, $empreinte)]);
+        $reference = VerrousContacts::rejouer(fn (): string => DB::transaction(function () use ($ws, $empreinte): string {
+            VerrouDuRefus::prendre(VerrouDuRefus::adresse($ws, $empreinte));
             $lien = DB::table('envoi_liens_desinscription')->where('workspace_id', $ws)->where('empreinte_adresse', $empreinte)->orderBy('id')->first();
             if ($lien !== null) {
                 return (string) $lien->reference;
@@ -35,7 +36,7 @@ final class OpposerAdresse
             ]);
 
             return $reference;
-        });
+        }), VerrousContacts::STOP_PERDU);
         $this->opposition->executer($ws, $reference, $canal);
         $this->opposerLesEntreprisesDeRepli($ws, $empreinte);
     }
@@ -64,7 +65,7 @@ final class OpposerAdresse
             if ($sirens === []) {
                 return;
             }
-            DB::transaction(function () use ($ws, $sirens): void {
+            VerrousContacts::rejouer(fn () => DB::transaction(function () use ($ws, $sirens): void {
                 $registre = new RegistreOppositionManuel;
                 foreach ($sirens as $siren) {
                     try {
@@ -73,7 +74,7 @@ final class OpposerAdresse
                         // SIREN inexploitable (clé de contrôle fausse) : le registre ne peut le porter ; la trace par entreprise fait foi.
                     }
                 }
-            });
+            }), VerrousContacts::STOP_PERDU);
         });
     }
 }

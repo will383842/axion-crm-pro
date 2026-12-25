@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Desinscription;
 
+use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Outbound\TransmissionsSortantes;
@@ -37,12 +38,6 @@ final class EnregistrerOpposition
     /** STOP ou plainte relevé dans la boîte (RR-3A) : le registre ne prétend ni un clic ni un geste humain. */
     public const CANAL_RELEVE = 'releve';
 
-    /** Le verrou du STOP d'une adresse. `ServiceReponses::reserverDepart` l'essaie sans attendre : le STOP passe toujours. */
-    public static function cleVerrou(string $workspaceId, string $empreinte): string
-    {
-        return 'envoi_stop|' . $workspaceId . '|' . trim($empreinte);
-    }
-
     /** Lecture seule : l'opposition de cette inscription est-elle déjà acquise ? */
     public function dejaEnregistree(string $workspaceId, string $reference): bool
     {
@@ -61,8 +56,8 @@ final class EnregistrerOpposition
                 return false;
             }
 
-            DB::transaction(function () use ($inscription, $workspaceId, $canal): void {
-                DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [self::cleVerrou($workspaceId, (string) $inscription->empreinte_adresse)]);
+            VerrousContacts::rejouer(fn () => DB::transaction(function () use ($inscription, $workspaceId, $canal): void {
+                VerrouDuRefus::prendre(VerrouDuRefus::adresse($workspaceId, (string) $inscription->empreinte_adresse));
                 $inseree = DB::affectingStatement(
                     'INSERT INTO envoi_oppositions (workspace_id, lien_id, empreinte_adresse, canal)
                      VALUES (?, ?, ?, ?) ON CONFLICT (lien_id) DO NOTHING',
@@ -87,7 +82,7 @@ final class EnregistrerOpposition
                 if ($portee === 'business') { // MC-08 : ses transmissions d'apporteur, dans la transaction du geste (`TerminerEffetsOpposition` reprend)
                     (new TransmissionsSortantes)->signalerSansBloquer(PersonneDuRefus::parEmpreinte($empreinte), 'desinscription_lien', $canal);
                 }
-            });
+            }), VerrousContacts::STOP_PERDU);
 
             $opposition = DB::table('envoi_oppositions')->where('workspace_id', $workspaceId)->where('lien_id', $inscription->id)->first();
             if ($opposition !== null) {

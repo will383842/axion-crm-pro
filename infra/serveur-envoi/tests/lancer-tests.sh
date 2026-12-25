@@ -375,5 +375,8 @@ nochk "M-N1 dossier temporaire unique : plus de pr\$RANDOM (mktemp)" grep -q 'pr
 chk "K5: tests DKIM serveur" bash "$D/dkim/tests-dkim.sh"
 # K16 : reconstruction du serveur (refus sans marqueurs remplaces, a blanc, idempotence, shellcheck).
 if sortie_k16="$(bash "$D/reconstruction/tests-reconstruction.sh" 2>&1)"; then ok "K16: tests de la reconstruction"; else bad "K16: tests de la reconstruction"; grep -v "^ok" <<<"$sortie_k16"; fi
+# K16-D4 : passerelle deployee (vrais nginx et php-fpm, certificats jetables ; dit « skip » si un outil manque).
+if sortie_d4="$(bash "$D/passerelle/deploiement/tests-deploiement.sh" 2>&1)"; then ok "K16-D4: passerelle deployee ($(tail -1 <<<"$sortie_d4"))"; grep '^skip' <<<"$sortie_d4" || true
+else bad "K16-D4: passerelle deployee"; grep -v '^ok' <<<"$sortie_d4"; fi
 echo "--- $n verifications, $([[ $ko = 0 ]] && echo VERT || echo ROUGE)"
 exit "$ko"

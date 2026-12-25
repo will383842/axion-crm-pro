@@ -50,7 +50,7 @@ Exécutés par le workflow dédié `.github/workflows/passerelle-envoi.yml` (fil
 
 ## Limites connues
 - Pas encore de client KumoMTA réel (K4c), ni d'ingestion du log hook (K7) : `Stockage::ajouterEvenement` est le point d'entrée prévu (type `^[a-z][a-z0-9_]{0,63}$`, `id_injection` chaîne ≤ 128 octets).
-- nginx/php-fpm, TLS mutuel et nftables relèvent de K2-nginx et K3. Un `DROP TABLE` par un accès direct au fichier n'est pas bloquable en SQL : droits `0600`, processus non root.
+- nginx, php-fpm, AC privée et TLS mutuel : `deploiement/` (voir `../RUNBOOK.md`, « Passerelle ») ; nftables : K3. Un `DROP TABLE` par un accès direct au fichier n'est pas bloquable en SQL : droits `0600`, processus non root.
 - `infra/serveur-envoi/tests/lancer-tests.sh` ignore, pour le scanner de littéraux, le seul fichier `passerelle/composer.lock` (URL de paquets générées par Composer, non éditables) ; `vendor/` n'est pas versionné.
 
 ## Étiquettes d'envoi (ENV-L1-ETIQ)

@@ -450,6 +450,70 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AccesServeurs' }
+  /envoi/reglages/ip-domaines:
+    get:
+      operationId: lireIpDomaines
+      summary: Adresses IP d'envoi, IP et adaptateur de chaque domaine (lu en base, aucun appel réseau)
+      responses:
+        '200':
+          description: État des adresses IP et des domaines d'envoi.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IpDomaines' }
+  /envoi/reglages/ip-domaines/code:
+    post:
+      operationId: demanderCodeIpDomaines
+      summary: Préparer un changement d'IP, de lien ou d'adaptateur et envoyer un code au propriétaire
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [geste]
+              properties:
+                geste: { type: string, enum: [adaptateur, lien, ip_ajoutee, ip_retiree] }
+                domaine: { type: string, maxLength: 253, description: 'Pour adaptateur et lien.' }
+                adaptateur: { type: string, enum: [faux, kumo], description: 'Pour adaptateur ; smtp est refusé (422).' }
+                ip: { type: string, maxLength: 45, description: 'IPv4 ; pour lien, ip_ajoutee et ip_retiree.' }
+                flux: { type: string, enum: [prospection, lettre, reseau], description: 'Pour ip_ajoutee.' }
+      responses:
+        '202':
+          description: Code envoyé, valable 10 minutes. Rien n'a encore changé.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [demande_id, expire_le]
+                properties:
+                  demande_id: { type: string, format: uuid }
+                  expire_le: { $ref: './commun.yaml#/components/schemas/Horodatage' }
+  /envoi/reglages/ip-domaines/{id}/confirmer:
+    post:
+      operationId: confirmerIpDomaines
+      summary: Confirmer avec le code reçu, en renvoyant le même changement (retire le feu vert)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, geste]
+              properties:
+                code: { type: string, pattern: '^[0-9]{6}$' }
+                geste: { type: string, enum: [adaptateur, lien, ip_ajoutee, ip_retiree] }
+                domaine: { type: string, maxLength: 253, description: 'Pour adaptateur et lien.' }
+                adaptateur: { type: string, enum: [faux, kumo], description: 'Pour adaptateur ; smtp est refusé (422).' }
+                ip: { type: string, maxLength: 45, description: 'IPv4 ; pour lien, ip_ajoutee et ip_retiree.' }
+                flux: { type: string, enum: [prospection, lettre, reseau], description: 'Pour ip_ajoutee.' }
+      responses:
+        '200':
+          description: État des adresses IP et des domaines d'envoi.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IpDomaines' }
   /envoi/carnet:
     get:
       operationId: listerCarnet
@@ -752,6 +816,31 @@ components:
                 oneOf:
                   - $ref: './commun.yaml#/components/schemas/Horodatage'
                   - type: 'null'
+    IpDomaines:
+      type: object
+      required: [domaines, ips]
+      properties:
+        domaines:
+          type: array
+          items:
+            type: object
+            required: [nom, flux, adaptateur, ip, blocage]
+            properties:
+              nom: { type: string }
+              flux: { type: [string, 'null'], enum: [prospection, lettre, reseau, null] }
+              adaptateur: { type: string, enum: [faux, kumo, smtp] }
+              ip: { type: [string, 'null'] }
+              blocage: { type: [string, 'null'], enum: [sans_ip, ip_hors_service, null], description: 'Raison pour laquelle ce domaine ne peut pas envoyer.' }
+        ips:
+          type: array
+          items:
+            type: object
+            required: [ip, flux, en_service, domaines]
+            properties:
+              ip: { type: string }
+              flux: { type: string, enum: [prospection, lettre, reseau] }
+              en_service: { type: boolean }
+              domaines: { type: array, items: { type: string } }
     EntreeCarnet:
       type: object
       required: [id, adresse, prenom, nom, organisation, etiquettes, ajoute_le]

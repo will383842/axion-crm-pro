@@ -38,6 +38,14 @@ class ListeFeuVert
     /** Point qui décrit le drapeau d'exploitation : ne bloque jamais « accorde », absent de l'empreinte (D12). */
     public const POINT_EXPLOITATION = 'auto.reel_actif_faux';
 
+    /** EM-14 : une personne y déclare que les clés DKIM sont publiées ET en service ; le CRM ne peut pas le voir lui-même. */
+    public const POINT_DKIM_POSEE = 'manuel.dkim_secours_publie';
+
+    /** EM-14, journal des commandes : tentative notée avant l'appel au serveur ; la même, notée de nouveau, quand il l'a refusée. */
+    public const DKIM_DEMANDEE = 'dkim_demandee';
+
+    public const DKIM_REFUSEE = 'dkim_refusee';
+
     /** X5-C : âge maximal des contrôles DNS et listes pour accorder (15 minutes). */
     public const BATTERIE_FRAICHEUR_SECONDES = 900;
 
@@ -81,6 +89,7 @@ class ListeFeuVert
         $dnsOk = $dns !== [] && array_filter($dns, static fn (array $c): bool => ! $c['pret'] || $c['pause']) === [];
         $listesOk = $listes !== [] && array_filter($listes, static fn (array $c): bool => $c['statut'] !== 'non_liste' || $c['pause']) === [];
 
+        $dkim = $this->clesDkim($ws);
         $points = [
             $auto('auto.reel_actif_faux', config('envoi.reel_actif') === false, 'ENVOI_REEL_ACTIF est faux.', 'L’envoi réel est actif.'),
             $auto('auto.mode_temoins_vrai', $d !== null && (bool) $d->mode_temoins, 'Le mode témoins est actif.', 'Mode témoins inactif ou drapeaux absents.'),
@@ -100,7 +109,7 @@ class ListeFeuVert
             $auto('auto.domaines_prets', $dnsOk, 'Tous les domaines contrôlés sont prêts.', 'Aucun contrôle, ou un domaine pas prêt / en pause.'),
             $auto('auto.listes_noires', $listesOk, 'Aucune ressource listée.', 'Aucun contrôle, ou une ressource listée / non fiable / en pause.'),
             $auto('auto.supervision_k15', config('envoi.sante.actif') === true, 'Supervision active.', 'Supervision éteinte.'),
-            $this->essaiABlancRecent($ws),
+            $this->essaiABlancRecent($ws, $dkim),
             $this->buteeEnBase(),
             $this->adaptateursDomaines($ws),
             $this->batterieFraiche($ws),
@@ -121,13 +130,20 @@ class ListeFeuVert
             // Avec attestation active, un point « serveur réel » n'est fait que si sa preuve est postérieure à l'attestation.
             $fait = $c['serveur_reel'] && $attestee ? isset($apres[$code]) : $depose;
             $revalider = $c['serveur_reel'] && $attestee && $depose && ! $fait;
+            // EM-14 : la mise en service déclarée ne vaut que pour les clés DKIM reçues avant elle.
+            $anterieure = $code === self::POINT_DKIM_POSEE && $fait && $dkim['cle'] !== null && $dkim['posee'] === null;
+            $fait = $fait && ! $anterieure;
             $etat = $attend ? PointFeuVert::ETAT_ATTEND_SERVEUR : ($fait ? PointFeuVert::ETAT_FAIT : PointFeuVert::ETAT_A_FAIRE);
             $points[] = new PointFeuVert(
                 $code,
                 $c['libelle'],
                 false,
                 $etat === PointFeuVert::ETAT_FAIT,
-                $revalider ? 'Preuve antérieure à l’attestation : à revalider.' : self::detailManuel($attend, $depose),
+                match (true) {
+                    $anterieure => 'Preuve antérieure à la dernière demande de clé DKIM : à revalider.',
+                    $revalider => 'Preuve antérieure à l’attestation : à revalider.',
+                    default => self::detailManuel($attend, $depose),
+                },
                 $c['source'],
                 $c['groupe'],
                 $etat,
@@ -457,15 +473,48 @@ class ListeFeuVert
         return true;
     }
 
-    /** Essai à blanc (D10) réussi, terminé depuis moins de 7 jours : un essai par semaine, voulu. */
-    private function essaiABlancRecent(string $ws): PointFeuVert
+    /**
+     * Essai à blanc (D10) réussi, terminé depuis moins de 7 jours : un essai par semaine, voulu. EM-14 : dès qu'une clé DKIM a été demandée
+     * depuis la console, il doit avoir commencé APRÈS que sa mise en service a été déclarée.
+     *
+     * @param  array{cle: ?string, posee: ?string}  $dkim
+     */
+    private function essaiABlancRecent(string $ws, array $dkim): PointFeuVert
     {
         $code = 'auto.essai_a_blanc_recent';
-        $fin = WorkspaceContext::run($ws, fn () => DB::table('envoi_essais_blanc')->where('workspace_id', $ws)->where('reussi', true)->max('fin'));
+        if ($dkim['cle'] !== null && $dkim['posee'] === null) {
+            return self::pointAuto($code, false, 'Une clé DKIM a été demandée : déclarer sa mise en service (« ' . CatalogueManuels::POINTS[self::POINT_DKIM_POSEE]['libelle'] . ' »), puis refaire un essai à blanc.');
+        }
+        $fin = WorkspaceContext::run($ws, fn () => DB::table('envoi_essais_blanc')->where('workspace_id', $ws)->where('reussi', true)
+            ->when($dkim['posee'] !== null, fn ($q) => $q->where('debut', '>', $dkim['posee']))->max('fin'));
         $maintenant = CarbonImmutable::now();
         $ok = $fin !== null && CarbonImmutable::parse((string) $fin)->greaterThanOrEqualTo($maintenant->subDays(7)) && CarbonImmutable::parse((string) $fin)->lessThanOrEqualTo($maintenant);
 
-        return self::pointAuto($code, $ok, $ok ? 'Un essai à blanc réussi date de moins de 7 jours.' : 'Aucun essai à blanc réussi depuis moins de 7 jours.');
+        return self::pointAuto($code, $ok, $ok ? 'Un essai à blanc réussi date de moins de 7 jours.' : 'Aucun essai à blanc réussi depuis moins de 7 jours' . ($dkim['cle'] === null ? '.' : ' et depuis la mise en service de la dernière clé DKIM.'));
+    }
+
+    /**
+     * EM-14 — `cle` : date de la dernière clé DKIM reçue, ou demandée sans refus certain (elle existe peut-être sur le serveur) ; null si
+     * aucune. `posee` : date de la déclaration de mise en service, seulement si elle est toujours valable et postérieure à `cle`.
+     * Le CRM ne voit pas la pose (faite par root sur le serveur d'envoi) : sans déclaration, on considère qu'elle n'a pas eu lieu.
+     *
+     * @return array{cle: ?string, posee: ?string}
+     */
+    private function clesDkim(string $ws): array
+    {
+        $l = WorkspaceContext::run($ws, fn () => DB::selectOne(
+            'SELECT c.le AS cle, p.cree_le AS posee
+             FROM (SELECT greatest(
+                 (SELECT max(k.recue_le) FROM envoi_dkim_publiques k WHERE k.workspace_id = ?),
+                 (SELECT max(d.cree_le) FROM envoi_journal_commandes d WHERE d.workspace_id = ? AND d.commande = ? AND NOT EXISTS (
+                     SELECT 1 FROM envoi_journal_commandes r WHERE r.workspace_id = d.workspace_id AND r.commande = ? AND r.details = d.details))
+             ) AS le) c
+             LEFT JOIN LATERAL (SELECT cree_le, fait FROM envoi_feu_vert_preuves WHERE workspace_id = ? AND code = ? ORDER BY id DESC LIMIT 1) p
+                 ON p.fait AND p.cree_le > c.le',
+            [$ws, $ws, self::DKIM_DEMANDEE, self::DKIM_REFUSEE, $ws, self::POINT_DKIM_POSEE],
+        ));
+
+        return ['cle' => $l?->cle === null ? null : (string) $l->cle, 'posee' => $l?->posee === null ? null : (string) $l->posee];
     }
 
     /** La butée de plafond par espace existe en base (fonction de la migration S1-A) : lecture du catalogue, aucune écriture. */

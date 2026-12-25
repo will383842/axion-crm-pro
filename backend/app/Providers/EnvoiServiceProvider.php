@@ -147,6 +147,7 @@ class EnvoiServiceProvider extends ServiceProvider
             (int) config('envoi.plafond_global_borne'),
             arretPossible: fn (): bool => $app->make(PorteEnvoiReelle::class)->arretPossible(),
             porteTemoins: $app->make(PorteTemoins::class),
+            motifFermeture: fn (): ?string => $app->make(PorteEnvoiReelle::class)->motifFermeture(),
         ));
 
         // M3 — relève IMAP branchée. Ordre de la chaîne (docs/envoi/rebonds-plaintes-k11.md) : 1. CRM (arrêts permanents,

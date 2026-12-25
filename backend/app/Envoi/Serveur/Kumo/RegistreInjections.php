@@ -44,6 +44,9 @@ interface RegistreInjections
 
     public function fixerPause(string $workspaceId, bool $pause): void;
 
+    /** En pause pour tous, sauf pour les essais aux témoins : ouvert par un humain après un rattrapage, refermé par tout arrêt. */
+    public function ouvertAuxTemoins(string $workspaceId): bool;
+
     /** Numéro à retenir au DÉBUT d'une demande de reprise : seules les pauses antérieures pourront être levées. */
     public function repere(string $workspaceId): int;
 

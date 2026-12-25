@@ -108,6 +108,14 @@ final class JournalCommandes
     /** Lignes du journal qui valent un arrêt demandé. */
     private const ARRETS = [self::PAUSE_REGISTRE, 'pause', 'tout_arreter'];
 
+    public const RATTRAPAGE = 'restauration_rattrapage';
+
+    /** Geste humain : « la file du serveur d'envoi est vide » (commande `envoi:restauration-file-vide`). */
+    public const FILE_ATTESTEE = 'restauration_file_attestee';
+
+    /** Serveur repris pour les SEULS essais aux témoins ; le registre reste en pause pour tout autre message. */
+    public const TEMOINS_ROUVERTS = 'restauration_temoins_rouverts';
+
     /** Même clé que `DepotSocleDb` et `EnvoiSocleController::arretGeneral`. Ordre constant : celui-ci d'abord, puis {@see self::verrouPause()}. */
     public static function verrouArretGeneral(string $workspaceId): void
     {
@@ -142,6 +150,41 @@ final class JournalCommandes
         return WorkspaceContext::run($workspaceId, fn (): bool => DB::table('envoi_journal_commandes')->where('workspace_id', $workspaceId)->where('id', '>', $repere)
             ->whereIn('commande', self::ARRETS)->exists()
             || $this->arretArme($workspaceId));
+    }
+
+    /** Un rattrapage après restauration a-t-il eu lieu dans cet espace ? */
+    public function rattrape(string $workspaceId): bool
+    {
+        return WorkspaceContext::run($workspaceId, fn (): bool => DB::table('envoi_journal_commandes')->where('workspace_id', $workspaceId)->where('commande', self::RATTRAPAGE)->exists());
+    }
+
+    /**
+     * Ouvre le serveur aux essais, SEULEMENT si sa reprise est constatée et qu'aucun arrêt n'est postérieur au repère. Même verrou que les pauses :
+     * un arrêt passe avant (refus) ou après (il porte un numéro plus grand, donc referme).
+     */
+    public function rouvrirAuxTemoins(string $workspaceId, string $source, int $repere, string $auteur): bool
+    {
+        return WorkspaceContext::run($workspaceId, fn (): bool => DB::transaction(function () use ($workspaceId, $source, $repere, $auteur): bool {
+            self::verrouPause($workspaceId);
+            $repris = array_filter($this->etatServeurs($workspaceId), static fn (array $s): bool => $s['source'] === $source && $s['etat'] === 'repris');
+            if ($repris === [] || $this->arretDepuis($workspaceId, $repere)) {
+                return false;
+            }
+
+            return DB::table('envoi_journal_commandes')->insert(['workspace_id' => $workspaceId, 'commande' => self::TEMOINS_ROUVERTS, 'auteur' => $auteur]);
+        }));
+    }
+
+    /** Refermé par tout arrêt, tout nouveau rattrapage et toute sortie des témoins postérieurs : il faut alors attester de nouveau. */
+    public function ouvertAuxTemoins(string $workspaceId): bool
+    {
+        return WorkspaceContext::run($workspaceId, function () use ($workspaceId): bool {
+            $journal = fn () => DB::table('envoi_journal_commandes')->where('workspace_id', $workspaceId);
+            $ouverture = $journal()->where('commande', self::TEMOINS_ROUVERTS)->max('id');
+
+            return $ouverture !== null && ! $this->arretDepuis($workspaceId, (int) $ouverture)
+                && ! $journal()->where('id', '>', $ouverture)->whereIn('commande', [self::RATTRAPAGE, 'temoins_off'])->exists();
+        });
     }
 
     private function arretArme(string $workspaceId): bool

@@ -31,6 +31,7 @@ use Illuminate\Support\Carbon;
  * @property string $workspace_id
  * @property ?int $media_id
  * @property ?int $company_id
+ * @property ?int $contact_id
  * @property ?string $first_name
  * @property ?string $last_name
  * @property ?string $role

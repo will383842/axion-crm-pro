@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\SuiviBoites\DemandeReleve;
 use App\Envoi\Campagnes\GestesCampagne;
 use App\Envoi\Campagnes\LectureCampagnes;
 use App\Envoi\Exceptions\CampagneRefusee;
@@ -78,8 +79,11 @@ class EnvoiCampagnesController extends ApiController
     }
 
     /** Lancer (L5-C) : programmee -> en_cours. Ne fait RIEN partir : la porte d'envoi réel reste fermée tant que le drapeau est éteint. */
-    public function lancer(Request $request, string $id, GestesCampagne $gestes): JsonResponse
+    public function lancer(Request $request, string $id, GestesCampagne $gestes, DemandeReleve $boitesReliees): JsonResponse
     {
+        // Les boîtes reliées sont lues au passage : sans réponse attendue, et sans effet sur le lancement.
+        $boitesReliees->avantCampagne($this->espace());
+
         return $this->geste($request, fn (string $ws, string $par, ?string $cle) => $gestes->lancer($ws, $id, $par, $cle));
     }
 

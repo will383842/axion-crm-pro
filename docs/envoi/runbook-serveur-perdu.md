@@ -16,7 +16,7 @@ Dépôt public : uniquement des marqueurs (`<domaine-1>`, `<ip-envoi>`, `<ip-ges
 ## Étapes (dans cet ordre, sans en sauter)
 
 ### 1. Arrêter les envois côté CRM (minutes)
-- Mettre le module d'envoi en pause (arrêt global) : `php artisan envoi:tout-arreter <workspace> --auteur=<qui>` (par workspace ; la levée est `envoi:reprendre`, étape 8 seulement). Laisser `ENVOI_REEL_ACTIF=false`. Ne rien lancer d'autre.
+- Mettre le module d'envoi en pause (arrêt global) : `php artisan envoi:tout-arreter <workspace> --auteur=<qui>` (par workspace ; la levée est `envoi:reprendre`, étape 5 pour les seuls témoins). Bloc de commandes du CRM à coller d'abord : début de `docs/envoi/JOUR-J.md`. Laisser `ENVOI_REEL_ACTIF=false`. Ne rien lancer d'autre.
 - Noter l'heure UTC d'arrêt : c'est le début de la zone à rattraper (étape 6).
 - Soupçon d'intrusion : demander à l'hébergeur de couper le réseau du VPS ou l'éteindre depuis sa console ; **conserver le disque** (instantané) pour l'analyse, sans le rebrancher.
 
@@ -33,7 +33,7 @@ Dépôt public : uniquement des marqueurs (`<domaine-1>`, `<ip-envoi>`, `<ip-ges
 ### 4. Reconstruire sur un VPS vierge
 - Commander/ouvrir le VPS **est une décision d'achat : ESCALADE au responsable du projet** (même hébergeur, projet dédié à l'envoi ; plan B documenté dans l'ADR D1). Le script ne commande rien.
 - Ubuntu 24.04 seulement. **Amener le dépôt sur le VPS vierge** : depuis le poste d'administration, `git clone` du dépôt public (accès HTTPS sortant ouvert avant le pare-feu) puis `git checkout <commit>` où `<commit>` est le commit de `main` désigné par le responsable (relever le hash avec `git rev-parse HEAD` et le comparer à celui annoncé) ; à défaut, archive du même commit copiée par `scp`. Jamais une copie d'un autre serveur. Les valeurs réelles ne sont jamais dans le dépôt.
-- Poser `/etc/axion-envoi/valeurs.env` (hors dépôt, voir `infra/serveur-envoi/RUNBOOK.md`) avec les nouvelles IP.
+- Poser `/etc/axion-envoi/valeurs.env` (hors dépôt, voir `infra/serveur-envoi/RUNBOOK.md`) avec les nouvelles IP, toutes les IP d'envoi dans `IP_ENVOI`.
 - **Répétition à blanc de l'installateur** avant tout : `infra/serveur-envoi/installer.sh` SANS option (valide les valeurs, rend les modèles dans un dossier temporaire, ne modifie rien), puis le script de reconstruction à blanc ci-dessous.
 - Choisir deux **nouveaux** sélecteurs DKIM (jamais un ancien nom), puis, en root sur le nouveau serveur :
   ```
@@ -56,12 +56,16 @@ Sur le nouveau serveur, en root. Gestes, contrôles et retours arrière détaill
 
 ### 4 ter. Relier le CRM au nouveau serveur
 « Tout arrêter » reste armé (étape 1). Avec le feu vert du responsable :
-1. le nouveau serveur est une **nouvelle `source`** : l'ajouter à `ENVOI_SERVEUR_URLS` (`https://<ip-gestion>`, l'adresse du certificat, jamais un nom d'hôte) et à `ENVOI_SERVEUR_SECRETS`, poser les trois chemins de certificats (`docs/envoi/JOUR-J.md`, « CRM réglé »), puis `php artisan config:clear`. Le CRM épingle la nouvelle AC (l'ancienne est abandonnée) ;
+1. le nouveau serveur est une **nouvelle `source`** : l'ajouter à `ENVOI_SERVEUR_URLS` (`https://<ip-gestion>`, l'adresse du certificat, jamais un nom d'hôte) et à `ENVOI_SERVEUR_SECRETS`, poser les trois fichiers dans le volume `storage` du CRM et leurs chemins (`docs/envoi/JOUR-J.md`, « passerelle » étape 4 et « CRM réglé »), puis `recreer` : `.env` n'est lu qu'à la création des conteneurs. Le CRM épingle la nouvelle AC (l'ancienne est abandonnée) ;
 2. « Tout arrêter » étant armé, `php artisan envoi:serveur <espace> desactiver <ancienne-source> --auteur=<qui>` (refusée s'il reste des demandes de retrait en attente ; serveur perdu : ajouter `--malgre-retraits`, et ne jamais relancer sa file), puis `php artisan envoi:serveur <espace> inscrire <nouvelle-source> https://<ip-gestion> --auteur=<qui>` (un second serveur actif est refusé) ;
 3. contrôle : `php artisan envoi:serveur <espace> lister` montre la seule nouvelle source « actif », configuration « complète ».
 
 ### 5. Mode témoins d'abord (après les étapes 4 bis et 4 ter)
-- Remettre le serveur en **mode témoins** (messages vers les boîtes témoins seulement). Vérifier : en-tête `Received` avec `<ip-envoi>` et jamais `<ip-gestion>`, SPF/DKIM/DMARC verts sur un message témoin, injection d'un message déjà signé refusée.
+« Tout arrêter » retient aussi les messages aux témoins, et la passerelle neuve est éteinte. Dans cet ordre :
+1. `php artisan envoi:temoins-on <espace> --auteur=<qui> --motif="<motif>"`, jusqu'au **code 0** : plus aucun vrai destinataire ne peut recevoir. Toujours code 1, « encore en route », plus de 60 minutes après l'arrêt : un envoi a été tué en plein travail, et rien ne le périme tant que `ENVOI_REEL_ACTIF` est faux ; lancer `php artisan envoi:perimer-reservations`, puis relancer ;
+2. **le fondateur, lui seul**, pose `ENVOI_REEL_ACTIF=true` dans `/etc/passerelle/passerelle.env` du nouveau serveur, `systemctl restart axion-passerelle`, puis dans le `.env` du CRM, `recreer` (contrôles : `docs/envoi/JOUR-J.md`, J0, étapes 4 et 5) ;
+3. `php artisan envoi:reprendre <espace> --auteur=<qui>` : lève « Tout arrêter » **pour les témoins seulement**, le mode témoins restant actif. Faire l'étape 7 avant l'étape 8 reste obligatoire.
+- Vérifier : en-tête `Received` avec `<ip-envoi>` et jamais `<ip-gestion>`, SPF/DKIM/DMARC verts sur un message témoin, injection d'un message déjà signé refusée.
 
 ### 6. Rattraper les événements manquants — état « à vérifier », sans accusé
 Le serveur perdu emportait ses événements non tirés. Le CRM ne doit **pas** deviner :
@@ -79,9 +83,10 @@ Le serveur perdu emportait ses événements non tirés. Le CRM ne doit **pas** d
 - Vérifier le registre de suppression côté CRM : chaque opposition connue est bien exclue de la prochaine campagne. **Tant que ce contrôle n'est pas vert, ne pas reprendre.**
 
 ### 8. Reprise (geste humain, feu vert écrit)
-- Commande : `php artisan envoi:reprendre <workspace> --auteur=<qui>` (lève « Tout arrêter » ; local, journalisé, jamais par API).
+- Les deux `ENVOI_REEL_ACTIF` (passerelle et CRM) sont restés allumés depuis l'étape 5 ; sinon, le fondateur les rallume, passerelle d'abord. Pour couper : `docs/envoi/JOUR-J.md`, « Coupure ».
+- Commande : accorder un **nouveau** feu vert, puis `php artisan envoi:temoins-off <espace> --auteur=<qui>` (local, journalisé, jamais par API). Si « Tout arrêter » a été réarmé entre-temps : `envoi:reprendre` d'abord.
 - Conditions : étapes 1 à 7 faites (dont 4 bis et 4 ter) ; 3 jours de témoins verts sur le nouveau serveur ; DNS vert ; file « à rattacher » vide ; réputation (Postmaster/SNDS) consultée.
-- Reprendre à un volume réduit (palier 1), commande `reprise` par le responsable. Surveiller 48 h.
+- Reprendre à un volume réduit (palier 1), par le responsable. Surveiller 48 h.
 - Compromission : conserver l'instantané du disque, noter la chronologie, et se demander si les domaines sont à renouveler (décision du responsable, jamais automatique).
 
 ## Tableau rapide

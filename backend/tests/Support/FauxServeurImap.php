@@ -27,6 +27,12 @@ final class FauxServeurImap
     /** Coupe la connexion dès la commande de recherche. */
     public static bool $panneSurRecherche = false;
 
+    /** Réponse du serveur à LOGIN quand il refuse (« NO … ») ; null : accepté. */
+    public static ?string $refusConnexion = null;
+
+    /** @var list<string> dossiers rendus par LIST : drapeaux, séparateur, nom */
+    public static array $dossiers = ['(\\HasNoChildren) "/" "INBOX"', '(\\HasNoChildren \\Sent) "/" "[Gmail]/Sent Mail"'];
+
     private static string $tampon = '';
 
     private static bool $coupe = false;
@@ -38,6 +44,8 @@ final class FauxServeurImap
         self::$uidValidity = 777;
         self::$panneSurCorps = null;
         self::$panneSurRecherche = false;
+        self::$refusConnexion = null;
+        self::$dossiers = ['(\\HasNoChildren) "/" "INBOX"', '(\\HasNoChildren \\Sent) "/" "[Gmail]/Sent Mail"'];
         self::$tampon = '';
         self::$coupe = false;
         if (! in_array('fauximap', stream_get_wrappers(), true)) {
@@ -124,7 +132,12 @@ final class FauxServeurImap
     {
         $r = &self::$tampon;
         if (str_starts_with($cmd, 'LOGIN')) {
-            $r .= "{$tag} OK connecte\r\n";
+            $r .= $tag . ' ' . (self::$refusConnexion ?? 'OK connecte') . "\r\n";
+        } elseif (str_starts_with($cmd, 'LIST')) {
+            foreach (self::$dossiers as $d) {
+                $r .= "* LIST {$d}\r\n";
+            }
+            $r .= "{$tag} OK liste faite\r\n";
         } elseif (str_starts_with($cmd, 'EXAMINE') || str_starts_with($cmd, 'SELECT')) {
             $n = count(self::$messages);
             $r .= "* {$n} EXISTS\r\n* OK [UIDVALIDITY " . self::$uidValidity . "] UIDs valides\r\n* OK [UIDNEXT 9999] suivant\r\n{$tag} OK [READ-ONLY] fait\r\n";
@@ -158,6 +171,9 @@ final class FauxServeurImap
                         return;
                     }
                     $r .= "* {$n} FETCH (UID {$uid} BODY[] {" . strlen($msg['raw']) . "}\r\n" . $msg['raw'] . ")\r\n";
+                } elseif (str_contains($cmd, 'BODY.PEEK[HEADER]')) {
+                    $entete = explode("\r\n\r\n", $msg['raw'], 2)[0] . "\r\n\r\n";
+                    $r .= "* {$n} FETCH (UID {$uid} BODY[HEADER] {" . strlen($entete) . "}\r\n" . $entete . ")\r\n";
                 } else {
                     $r .= "* {$n} FETCH (UID {$uid} RFC822.SIZE " . $msg['taille'] . ' INTERNALDATE "' . $msg['date'] . "\")\r\n";
                 }

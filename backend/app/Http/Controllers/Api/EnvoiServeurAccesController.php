@@ -24,6 +24,9 @@ use Illuminate\Validation\ValidationException;
  */
 class EnvoiServeurAccesController extends ApiController
 {
+    /** Chemin écrit dans la ligne d'audit ; un contrôleur qui reprend ce parcours pose le sien. */
+    protected const CHEMIN_AUDIT = 'api/v1/envoi/reglages/serveur-acces/';
+
     public function __construct(private readonly DepotAccesServeur $acces, private readonly ChangementAccesServeur $changement) {}
 
     public function etat(): JsonResponse
@@ -71,7 +74,7 @@ class EnvoiServeurAccesController extends ApiController
     }
 
     /** Le code part toujours à un propriétaire : celui qui demande s'il l'est, sinon le plus ancien de l'espace. */
-    private static function courrielProprietaire(string $ws, User $user): string
+    protected static function courrielProprietaire(string $ws, User $user): string
     {
         $courriel = $user->hasRole('owner') ? $user->email : DernierProprietaire::actifs($ws)->orderBy('uw.joined_at')->orderBy('u.id')->value('u.email');
         if (! is_string($courriel) || $courriel === '') {
@@ -87,7 +90,7 @@ class EnvoiServeurAccesController extends ApiController
     }
 
     /** @param Closure(string, User): JsonResponse $f */
-    private function audite(Request $request, string $fin, Closure $f): JsonResponse
+    protected function audite(Request $request, string $fin, Closure $f): JsonResponse
     {
         $request->attributes->set(AuditHashChainLogger::ATTRIBUT_JOURNAL_PROPRE, true);
         $ws = (string) WorkspaceContext::current();
@@ -120,7 +123,7 @@ class EnvoiServeurAccesController extends ApiController
         try {
             app(AuditHashChain::class)->record([
                 'workspace_id' => $ws, 'user_id' => $userId, 'method' => $request->method(),
-                'path' => 'api/v1/envoi/reglages/serveur-acces/' . $fin, 'status' => $statut, 'ip' => $request->ip(),
+                'path' => static::CHEMIN_AUDIT . $fin, 'status' => $statut, 'ip' => $request->ip(),
                 'user_agent' => substr((string) $request->userAgent(), 0, 255), 'payload_hash' => hash('sha256', '[]'),
             ]);
         } catch (\Throwable) {

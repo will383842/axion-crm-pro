@@ -22,7 +22,7 @@ class ReactionsServiceProvider extends ServiceProvider
     {
         // Reprise après restauration : deux fichiers HORS BASE, sur le volume partagé `storage`.
         $this->app->bind(TemoinBase::class, fn () => new TemoinBase((string) config('envoi.hors_base_dossier')));
-        $this->app->bind(JournalHorsBase::class, fn () => new JournalHorsBase((string) config('envoi.hors_base_dossier')));
+        $this->app->bind(JournalHorsBase::class, fn () => new JournalHorsBase((string) config('envoi.hors_base_dossier'), (int) config('envoi.journal_verrou_secondes')));
     }
 
     public function boot(): void

@@ -350,6 +350,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/envoi/domaines/{id}/dkim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Clés de signature DKIM d'un domaine et enregistrements DNS à copier
+         * @description EM-14 — `users.manage`. Lecture en base seule : aucun appel réseau. Ne contient jamais de clé privée : elle reste sur le serveur d'envoi.
+         *     `disponible` est faux tant qu'aucun serveur d'envoi n'est configuré ; `message` dit alors pourquoi, en clair.
+         */
+        get: operations["lireDkim"];
+        put?: never;
+        /**
+         * Demander au serveur d'envoi de créer une clé DKIM
+         * @description EM-14 — propriétaire seul (403 sinon), jamais par jeton d'API. En-tête `X-Code-Confirmation` exigé : code à usage unique demandé par
+         *     `POST /envoi/domaines/{id}/dkim/code`, lié à cet espace, ce domaine, cette clé et ce sélecteur (403 `code_requis` ou `code_refuse`).
+         *     La clé privée est créée sur le serveur d'envoi et n'en sort jamais. Une clé existante n'est jamais remplacée (409 `cle_deja_presente`).
+         *     Autres 409 : `dkim_non_disponible`, `domaine_non_autorise`, `selecteur_invalide`. 503 `serveur_injoignable` : refaire la demande, la clé
+         *     déjà créée est retrouvée. Une nouvelle clé, ou une demande restée sans réponse, retire le feu vert ; un essai à blanc ne compte ensuite
+         *     que s'il a commencé après la déclaration de mise en service (`manuel.dkim_secours_publie`). 10 demandes en 10 minutes (429 au-delà).
+         */
+        post: operations["creerCleDkim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/envoi/domaines/{id}/dkim/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Envoyer au propriétaire le code qui confirme la création d'une clé
+         * @description EM-14 — propriétaire seul, jamais par jeton d'API. Même code que les autres réglages d'envoi : 10 minutes, 5 essais, 3 codes par quart
+         *     d'heure pour tout l'espace (429 `code_trop_frequent`). 409 si la création n'est pas disponible ou si la clé existe déjà, 503 si le courriel ne part pas.
+         */
+        post: operations["demanderCodeDkim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/envoi/domaines/{id}/dmarc": {
         parameters: {
             query?: never;
@@ -583,6 +634,27 @@ export interface components {
         };
         /** @enum {string} */
         ClassementReponse: "interesse" | "pas_maintenant" | "question" | "refus" | "stop" | "absence" | "a_rattacher";
+        CleDkim: {
+            demandee_le: components["schemas"]["Horodatage"];
+            /** @description Enregistrement DNS à copier ; nul tant que la clé n'est pas reçue. */
+            enregistrement: components["schemas"]["EnregistrementDkim"] | null;
+            /**
+             * @description sans_reponse : demande partie sans réponse valable, à refaire.
+             * @enum {string}
+             */
+            etat: "creee" | "sans_reponse";
+            role: components["schemas"]["RoleDkim"];
+            selecteur: string;
+        };
+        ClesDkim: {
+            cles: components["schemas"]["CleDkim"][];
+            /** @description Vrai si une clé peut être demandée maintenant. */
+            disponible: boolean;
+            /** @description Phrase à afficher quand la création n'est pas disponible ; vide sinon. */
+            message: string;
+            /** @enum {string|null} */
+            raison: "serveur_non_configure" | "envoi_eteint" | "code_non_disponible" | null;
+        };
         Configuration: {
             /** @description Nulle tant qu'aucune version n'a été appliquée. */
             courante: components["schemas"]["VersionConfiguration"] | null;
@@ -598,6 +670,9 @@ export interface components {
             hote: string;
             port: number;
             utilisateur: string;
+        };
+        DemandeDkim: {
+            role: components["schemas"]["RoleDkim"];
         };
         DomaineResume: {
             /**
@@ -619,6 +694,14 @@ export interface components {
             id: components["schemas"]["Identifiant"];
             listes_noires: number;
             nom: string;
+        };
+        EnregistrementDkim: {
+            /** @description La même valeur coupée en morceaux de 255 caractères au plus, pour les hébergeurs qui le demandent. */
+            chaines: string[];
+            nom: string;
+            /** @constant */
+            type: "TXT";
+            valeur: string;
         };
         EnregistrementDns: {
             /** @enum {string} */
@@ -808,6 +891,8 @@ export interface components {
             /** @enum {string} */
             type: "ip" | "domaine";
         };
+        /** @enum {string} */
+        RoleDkim: "principal" | "secours";
         SanteServeur: {
             /** @description Messages en attente d'envoi sur ce serveur (nul si non mesuré). */
             en_file: number | null;
@@ -1413,6 +1498,97 @@ export interface operations {
                 };
             };
             404: components["responses"]["Erreur"];
+        };
+    };
+    lireDkim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Identifiant"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Clés du domaine. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClesDkim"];
+                };
+            };
+            403: components["responses"]["Erreur"];
+            404: components["responses"]["Erreur"];
+        };
+    };
+    creerCleDkim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Identifiant"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DemandeDkim"];
+            };
+        };
+        responses: {
+            /** @description Clé créée ; état complet du domaine. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClesDkim"];
+                };
+            };
+            403: components["responses"]["Erreur"];
+            404: components["responses"]["Erreur"];
+            409: components["responses"]["Erreur"];
+            422: components["responses"]["Erreur"];
+            429: components["responses"]["Erreur"];
+            503: components["responses"]["Erreur"];
+        };
+    };
+    demanderCodeDkim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Identifiant"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DemandeDkim"];
+            };
+        };
+        responses: {
+            /** @description Code envoyé. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        envoye: true;
+                    };
+                };
+            };
+            403: components["responses"]["Erreur"];
+            404: components["responses"]["Erreur"];
+            409: components["responses"]["Erreur"];
+            422: components["responses"]["Erreur"];
+            429: components["responses"]["Erreur"];
+            503: components["responses"]["Erreur"];
         };
     };
     avancerDmarc: {

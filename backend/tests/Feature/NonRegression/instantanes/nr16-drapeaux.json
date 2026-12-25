@@ -86,6 +86,8 @@
     "CRM_SEGMENTS_OUVERTS": "''",
     "CRM_SEGMENTS_PAR_ESPACE": "false",
     "CRM_STRICT_WORKSPACE_SCOPE": "false",
+    "CRM_SUIVI_BOITES_ACTIF": "false",
+    "CRM_SUIVI_BOITES_KEY": "''",
     "CRM_SYNC_DOSSIER_CLIENT_STAGE": "false",
     "MOCK_MAIL": "env('MOCK_MODE', true)",
     "MOCK_MODE": "true",

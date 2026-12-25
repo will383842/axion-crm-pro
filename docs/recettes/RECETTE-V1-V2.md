@@ -1,5 +1,8 @@
 # Recette des versions V1 et V2 (24/12/2026)
 
+> **Passage du 25/12/2026, tête `5e41ad14` : quatre défauts bloquants (§ 8).** La collecte des « Sites de commerciaux » ne marche pas, et une
+> demande d'accès ou de portabilité est notée « Traitée » sans que la personne puisse recevoir ses données. Les § 1 à 7 datent du 24/12.
+
 Base jouée à l'écran : `main` à `9f30779a`. Vraie application montée en local : API Laravel sous le rôle applicatif `axion_app` (cloisonnement par ligne actif),
 PostgreSQL 16 (grappes neuves), Redis, interface construite, pilotée à l'écran avec Playwright. Données fictives, trois espaces (A, B, vide),
 un compte par rôle. Collectes et courriels simulés ; `ENVOI_REEL_ACTIF` est resté faux ; le serveur n'avait aucun accès au réseau.
@@ -113,3 +116,84 @@ Mesuré sur toutes les routes V1-V2 (hors `envoi` et authentification), sous le 
 - Double authentification à l'écran (comptes de recette sans elle ; jouée dans la recette V3-V4), lien magique, mot de passe oublié.
 - Fusion de deux personnes, import de listes, export de fichiers relus ligne à ligne.
 - Firefox, WebKit, lecteur d'écran.
+
+## 8. Recette par l'écran du 25/12/2026
+
+Tête testée : `main` à `5e41ad14`. Vraie API sous `axion_app`, PostgreSQL 16 (`max_locks_per_transaction=512`, UTF-8), Redis, file d'attente et console
+construite, conduits avec Playwright. Aucune réponse simulée. Les réceptions du réseau sont de vrais appels signés. Le site collecté est un faux annuaire
+local en HTTPS. Fonctions allumées dans cette base seulement ; sources publiques, IA et courriels simulés ; `ENVOI_REEL_ACTIF=false`.
+Les pannes sont vraies : le droit de lire la table est retiré à l'application pendant l'essai.
+
+**19 parcours joués : 16 verts, 3 rouges. 9 parcours non joués (§ 8.4).** « Vert, m3 » : le parcours aboutit, avec le défaut mineur m3.
+Cas : N normal, V vide, E erreur de saisie, P panne, R rôle insuffisant, A autre espace, D double clic, B retour arrière, T 390 et 1440 px.
+
+### 8.1 Parcours
+
+| # | Parcours | Résultat | Cas non joués | Preuve |
+|---|---|---|---|---|
+| 1 | Connexion, refus, déconnexion | vert | P, A | mauvais mot de passe expliqué ; après déconnexion, « Précédent » ramène à `/login` |
+| 2 | Collecte d'entreprises : créer, lancer, pause, reprise | vert, m1, m2 | annuler en cours | statuts lus en base ; annuler une collecte finie : 422 expliqué ; lecteur refusé ; B : 404 |
+| 3 | Sites : ajouter, recette à l'écran, versions, réglages | vert, m3, m9 | P sur la recette, B | domaine faux 422, déjà pris 409, départ hors du site refusé, pause trop courte refusée |
+| 4 | Sites : analyser et essayer une recette | **rouge** B1, B2 | V, P, B | boutons grisés ; lancé par l'API : « Échec », 0 page lue, deux fois |
+| 5 | Sites : passage réel, pause, reprise, arrêt | **rouge** B1, B2 | V, E, P, B | refusé à l'écran. Avec la lecture contournée dans la pile d'essai : 8 fiches créées, un seul passage au double clic |
+| 6 | Prospects : recherche, correction, opposition, rattachement | vert, m4, m5, m6 | aucun | numéro faux 422 ; saisie concurrente 409 ; opposition écrite une fois ; fiche de B refusée |
+| 7 | Médias, journalistes, envois presse | vert, m7 | E, B | échange écrit une seule fois au double clic, relu dans « Envois et retombées » |
+| 8 | Segments d'entreprises et de contacts | vert, m8 | E | 16 membres ; segment « appel » : 10 joignables, l'opposé exclu ; une personne opposée reste membre mais n'est jamais destinataire |
+| 9 | Listes et import de fichier | vert, m8 | B | 2 rapprochées, 2 rejetées avec leur ligne ; aucune fiche de B ajoutée |
+| 10 | Réseau : réceptions signées (apporteur, déclaration, contact) | vert | P | signature fausse et rejeu 401 ; IBAN, note, attestation absente 422 ; éteint 404 |
+| 11 | Contacts à valider : créer, compléter, corriger, refuser, lot, annuler | vert | aucun | lot de 4 validé puis annulé (8 fiches en corbeille) ; double clic : une seule fiche |
+| 12 | Apporteurs sous contrat | vert | E, D | liste et fiche ; administrateur et B : refus expliqué |
+| 13 | Opposition, par demande et par canal | vert, m1 | A, B | tous les canaux « Opposé » ; opposition arrivée pendant une validation : transmission écartée, 0 contact créé ; renvoi : écarté |
+| 14 | Effacement | vert, m1 | A, B | fiche à l'écart, opposition écrite dans les deux univers, rien de supprimé, sortie du segment et de l'export |
+| 15 | Accès et portabilité | **rouge** B3, B4 | A, B | statut « Traitée », lien jamais montré ; le lien rendu par le serveur répond 404 |
+| 16 | Contacts : ajout, import, corbeille, note, téléphone à l'écart | vert, m8 | B | adresse opposée jamais importée ; retirée puis restaurée |
+| 17 | Exports CSV (entreprises, médias) | vert | V, P, R, A, B | 64 lignes ; une personne opposée et une effacée, présentes avant, n'y sont plus après |
+| 18 | Journal des actions et journal du CRM | vert, m7, m9 | B | chaîne relue ; une ligne falsifiée dans la base d'essai est détectée ; opérateur 403 ; B ne voit que lui |
+| 19 | Doublons, propositions, tâche, événement | vert | E, P, A, B | fusion puis annulation : les deux fiches reviennent ; proposition acceptée une seule fois |
+
+Balayage : 37 écrans garnis en 390 et 1440 px, aucun débordement, aucun bouton coupé, aucune réponse 5xx.
+
+### 8.2 Défauts BLOQUANTS (chacun reproduit au moins deux fois)
+
+- **B1. Le moteur de collecte lit toutes les pages vides.** `app/Crm/Collecte/Moteur/Transport.php:139` libère le tampon avant la lecture du corps, plus bas dans la
+  même fonction. Le `robots.txt` est lu vide lui aussi : ses interdictions ne sont donc pas vues. Les tests ne le voient pas, car `Http::fake` n'écrit pas dans ce tampon.
+  Revoir : site avec un plan de 8 pages, recette juste, `POST /collecte/sites/{id}/passages` en `essai` : « Échec », 0 page. Tampon gardé jusqu'à la lecture : 5 pages, « Réussi ».
+- **B2. À l'écran, un site ne peut être ni essayé ni rendu actif.** « Analyser », « Essayer » et « Créer avec Claude » sont grisés par deux constantes
+  (`features/collecte/sites/api.ts:43` et `:46`) qui disent le moteur absent ; il est dans `main`. Aucun bouton ne passe un site de « Brouillon » à « Actif ».
+  Revoir : Sites de commerciaux, Ajouter un site, l'ouvrir, onglet Essai (grisé), puis « Lancer en réel » : « le site n'est pas actif ».
+- **B3. Le lien d'accès ou de portabilité n'est montré nulle part.** Le serveur le rend une seule fois ; `RgpdRequestsPage.tsx` l'ignore et dit « Requête traitée ».
+  Revoir : Demandes RGPD, Nouvelle requête, « Portabilité », Créer, Traiter, Marquer comme traitée.
+- **B4. Ce lien répond 404 sous le rôle applicatif.** `GdprPortabilityService::retrieve()` cherche la demande sans espace courant : le cloisonnement la cache.
+  4 liens valides sur 4 en 404 sous `axion_app` ; les mêmes s'ouvrent sous le rôle propriétaire. Aucune donnée n'est exposée.
+
+### 8.3 Défauts MINEURS
+
+- **m1. Un double clic crée deux objets** : « Créer et lancer » lance deux collectes, « Créer en brouillon » en crée deux, « Créer » enregistre deux demandes RGPD.
+- **m2. Assistant de collecte** : « Précédent » du navigateur fait perdre la saisie, sans avertissement.
+- **m3. Recette** : un double clic sur « Enregistrer une nouvelle version » crée deux versions identiques.
+- **m4. Prospect, double clic sur « Enregistrer la correction »** : c'est enregistré, mais l'écran dit « modifiée par quelqu'un d'autre ».
+- **m5. Prospects, recherche sans résultat** : « Aucun prospect pour l'instant » au lieu de « rien ne correspond ».
+- **m6. Prospects** : l'export existe côté serveur, aucun bouton ne le propose.
+- **m7. Panne dite comme une liste vide** : « Aucun média pour l'instant » et « Aucun journal d'audit », sans alerte ni « Réessayer ».
+- **m8. Double clic, compte rendu faux** : import de contacts « 0 fiche créée » (1 créée), import dans une liste « Ajoutées : 0 » (1 ajoutée), segment de contacts « non créé » (créé).
+- **m9. Codes techniques à l'écran** : auteur d'une version et « par : » du journal en identifiant ; `liste_manuelle.creee`, `audience.refreshed`.
+
+Points du § 4 revus : D3, D4 et D5 sont toujours là ; D2 l'est pour les événements.
+
+### 8.4 Non joués, et pourquoi
+
+1. Transmissions du CRM vers le site : aucun site d'essai monté pour les recevoir.
+2. Indicateurs du réseau et segment d'apporteurs calculé : le corps d'essai a été refusé (422), non repris ; seuls les critères ont été vus.
+3. Candidats : écran vu vide, aucune donnée semée.
+4. Personnes à rattacher : écran vu vide, aucune donnée semée.
+5. Prospects « Informations à vérifier » : vu vide et en panne, aucune proposition semée.
+6. Création et réparation d'une recette avec Claude : appel payant.
+7. Fond de la carte de France : fichier servi par le serveur web, absent du dépôt. Les chiffres de l'écran sont lus.
+8. Courriels, lien magique reçu, double authentification : rien ne part.
+9. Collectes planifiées et passages automatiques : éteints par défaut.
+
+### 8.5 Rejouer
+
+`frontend/tests/e2e/recette-pile-v1-v2.spec.ts` (25 s) joue connexion, liste, opposition, journal, rôles et 390 / 1440 px contre une vraie pile locale. Il faut
+les espaces `axion-ia` et un second, les comptes fictifs `proprietaire`, `operateur`, `lecteur` et `proprietaire-b` en `@exemple.test`, et l'entreprise
+« Société Fictive A07 ». La CI ne le joue pas (elle ne monte pas la pile) ; elle joue `demo/dm6-recette-v1-v2.spec.ts` (7 s).

@@ -11,8 +11,6 @@ use Illuminate\Support\Facades\DB;
 /** Rattrapage après restauration : LOCAL, journalisé, rejouable. Code 0 seulement s'il ne reste aucun trou (ou trou accepté par --ecarter…). */
 class EnvoiRestaurationRattraper extends Command
 {
-    private const VERROU = 'envoi:restauration-rattraper';
-
     private const LIBELLES = [
         'temoins_allumes' => 'espace(s) en mode témoins : aucun vrai destinataire. Pour en ressortir, un nouveau feu vert puis envoi:temoins-off',
         'campagnes_en_pause' => 'campagne(s) remise(s) en pause : chacune se relève à la main',
@@ -63,7 +61,7 @@ class EnvoiRestaurationRattraper extends Command
 
             return self::FAILURE;
         }
-        if (! (bool) DB::selectOne('SELECT pg_try_advisory_lock(hashtextextended(?, 0)) AS ok', [self::VERROU])->ok) {
+        if (! (bool) DB::selectOne('SELECT pg_try_advisory_lock(hashtextextended(?, 0)) AS ok', [Rattrapage::VERROU])->ok) {
             $this->error('Un rattrapage est déjà en cours : attendre sa fin.');
 
             return self::FAILURE;
@@ -72,7 +70,7 @@ class EnvoiRestaurationRattraper extends Command
             $temoin->declarer($date, $auteur); // fermé pendant tout le rattrapage, et après s'il est interrompu
             $bilan = $rattrapage->executer($temoin->sauvegardeDeclaree() ?? $date, $auteur, $reprise, (bool) $this->option('machine-entiere'), (bool) $this->option('reste-verifie'));
         } finally {
-            DB::select('SELECT pg_advisory_unlock(hashtextextended(?, 0))', [self::VERROU]);
+            DB::select('SELECT pg_advisory_unlock(hashtextextended(?, 0))', [Rattrapage::VERROU]);
         }
         foreach ($bilan['compte'] as $cle => $n) {
             $this->line("  {$n} " . self::LIBELLES[$cle]);

@@ -85,14 +85,43 @@ php artisan envoi:restauration-rattraper --auteur=<qui> --reste-verifie --ecarte
 
 ### 6. Rouvrir, le LENDEMAIN au plus tôt
 Les compteurs de chauffe et de plafond du jour ne sont pas tous reconstruits : attendre le jour suivant.
-1. `php artisan envoi:reprendre <espace> --auteur=<qui>`
+1. `php artisan envoi:reprendre <espace> --auteur=<qui>`. Refus « le feu vert ne permet pas de continuer » : l'espace n'a pas de feu vert en vigueur, suivre l'étape 6 bis avant de continuer.
 2. Sortir du mode témoins, si l'envoi réel était ouvert : le rattrapage l'a rallumé partout, jusque-là aucun vrai destinataire ne reçoit rien. Il faut un **nouveau** feu vert, puis `php artisan envoi:temoins-off <espace> --auteur=<qui>` (`JOUR-J.md`, « Revenir aux témoins »).
 3. Relever **chaque campagne une par une**, à l'écran. Avant chacune, vérifier qu'elle n'avait pas été arrêtée ou mise en pause après la sauvegarde : la base ne le sait plus.
+
+### 6 bis. Espace SANS feu vert : rouvrir aux seuls témoins
+Sans cette étape, on tourne en rond : la reprise exige un feu vert, le feu vert exige des messages reçus par les témoins, et ces messages attendent car le serveur est en pause. La base restaurée ne sait plus ce que contient la file du serveur d'envoi : **c'est à un humain de le regarder**.
+
+1. `envoi:reprendre` (étape 6) a déjà levé « Tout arrêter » ; le serveur, lui, est resté en pause. C'est voulu.
+2. **Regarder la file sur le serveur d'envoi**, dans le conteneur `kumomta` : `/opt/kumomta/sbin/kcli queue-summary`. Aucune ligne pour cet espace = file vide. *(Commande à confirmer sur le vrai serveur : jamais jouée ici.)*
+   - File **non vide** : ne pas attester. Ces messages partiraient à la reprise, peut-être vers des personnes qui ont refusé depuis. Attendre leur abandon par le serveur (7 jours), ou les faire rejeter sur le serveur : c'est une décision du responsable du projet.
+3. Vérifier sans rien changer, puis attester :
+   ```bash
+   php artisan envoi:restauration-file-vide <espace> --auteur=<qui> --motif="<comment la file a été vérifiée>"
+   php artisan envoi:restauration-file-vide <espace> --auteur=<qui> --motif="<comment la file a été vérifiée>" --file-vide
+   ```
+4. Code 0 : seuls les **essais aux témoins inscrits** passent (`php artisan envoi:temoins-envoyer <espace> --auteur=<qui>`). Tout autre message reste en pause.
+5. Trois jours verts, feu vert accordé : `php artisan envoi:reprendre <espace> --auteur=<qui>`, cette fois jusqu'au code 0. C'est cette reprise normale, et elle seule, qui rouvre le reste. Continuer à l'étape 6, point 2.
+
+Le geste, son auteur et son motif sont écrits au journal des commandes. La commande **refuse** dans le doute :
+
+| REFUSÉ | Quoi faire |
+|---|---|
+| base restaurée ou jamais constatée saine, date de reprise pas atteinte, rattrapage en cours | finir les étapes 4 et 5, ou attendre |
+| « Tout arrêter » est armé | `envoi:reprendre` d'abord |
+| le serveur ne répond pas, ou sa réponse n'est pas reconnue | rétablir le serveur, relancer |
+| la file n'est pas vide (mesurée par le serveur, tous espaces confondus) | voir le point 2 |
+| message(s) remis depuis moins de 8 jours sans livraison ni rebond définitif connus | lancer `envoi:tirer-evenements`, sinon attendre que les 8 jours passent |
+| envoi(s) commencé(s) sans issue connue | attendre une heure |
+| à corriger avant d'écrire aux témoins | corriger les points cités |
+| le serveur n'a pas confirmé sa reprise, un arrêt a été demandé entre-temps | rien n'est ouvert ; relancer dans deux minutes |
+
+**Tout arrêt referme** : « Tout arrêter », même d'un autre espace, pause automatique, nouveau rattrapage. Vérifier la file de nouveau, puis relancer la commande.
 
 ## L'envoi est fermé alors que rien n'a été restauré
 Arrêter reste possible dans tous les cas : `envoi:tout-arreter` met le serveur d'envoi en pause même quand la porte est fermée.
 
-La raison est dans l'alerte critique du journal (`envoi.restauration_non_rattrapee`).
+La raison est dans l'alerte critique du journal (`envoi.restauration_non_rattrapee`), et dans la réponse de `envoi:temoins-envoyer`, `envoi:reprendre` et `envoi:sante`.
 
 | Raison | Cause probable | Quoi faire |
 |---|---|---|
@@ -121,6 +150,8 @@ Sans cela, l'envoi reste fermé. Des refus déjà reçus n'empêchent rien. La c
 - `temoin-base.json` : identité de la base, sans donnée personnelle ;
 - `journal.chiffre` : ajout seul, chiffré avec `APP_KEY`, environ 3 Ko par message. Il contient des adresses, des empreintes et des numéros de personnes qui ont refusé, sans limite de durée : **à inscrire au registre des traitements** ;
 - `journal-incomplet` : présent seulement si un refus n'a pas pu être noté ce jour-là. Vide (disque plein), il compte quand même, à la date du fichier. Le refus lui-même est bien dans la base ; c'est sa copie hors base qui manque.
+
+**« Journal hors base : verrou tenu trop longtemps, aucun message ne part »** : un processus du CRM est figé au milieu d'une écriture. Au bout de `ENVOI_JOURNAL_VERROU_SECONDES` (5 par défaut, 30 au plus), chaque envoi est abandonné sans partir et sera retenté. Trouver le processus qui tient `journal.chiffre` (`fuser` ou `lsof` sur l'hôte), redémarrer son conteneur : son verrou est rendu, les envois reprennent seuls. Un refus reçu pendant ce temps est bien en base, mais compte comme un trou (`journal-incomplet`) si une restauration a lieu ensuite.
 
 Ce dossier n'entre jamais dans une image Docker (`.dockerignore`).
 

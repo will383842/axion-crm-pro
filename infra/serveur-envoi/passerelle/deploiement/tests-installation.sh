@@ -12,7 +12,7 @@ if [[ "${2:-}" != --isole ]]; then
 fi
 [[ $$ == 1 && -n "${AXION_T:-}" ]] || { echo "REFUS : hors des espaces de noms isoles" >&2; exit 1; }
 VENDOR="$1"; t="$AXION_T"
-mount -t tmpfs tmpfs "$t" && chmod 755 "$t" && mkdir "$t"/{etc,bin,etat,crm,ancien} && cp -a /etc/. "$t/etc/" && mount --bind "$t/etc" /etc || exit 1
+mount -t tmpfs tmpfs "$t" && chmod 755 "$t" && mkdir "$t"/{etc,bin,etat,crm,ancien,tmp} && cp -a /etc/. "$t/etc/" && mount --bind "$t/etc" /etc || exit 1
 for d in /opt /run /var/lib; do mount -t tmpfs tmpfs "$d" || exit 1; done
 mkdir -p /etc/passerelle /etc/axion-envoi; mount -t tmpfs tmpfs /etc/passerelle; mount -t tmpfs tmpfs /etc/axion-envoi
 ko=0; n=0
@@ -36,13 +36,14 @@ lancer() {
   if [[ -n $usr ]]; then pp=(setpriv --reuid "$usr" --regid "$usr" --groups "$(getent group www-data | cut -d: -f3)" --bounding-set=-all --no-new-privs)
   else pp=(setpriv --bounding-set=-all,+net_bind_service,+setuid,+setgid,+chown,+kill --no-new-privs); fi
   eval "cmd=($(val "$u" ExecStart))"
-  env -i PATH="$PATH" "${envs[@]}" "${pp[@]}" "${cmd[@]}" >>"$S/$u.log" 2>&1 </dev/null & echo $! >"$S/$u.pid"
+  env -i PATH="$PATH" "${envs[@]}" "${pp[@]}" "${cmd[@]}" >>"$S/$u.log" 2>&1 </dev/null 9>&- & echo $! >"$S/$u.pid"
   sleep .4; actif "$u"
 }
 r=0
 case "${a[0]}" in
   is-active) actif "${a[1]}"; exit ;;
-  restart) for u in "${a[@]:1}"; do arreter "$u"; done; for u in "${a[@]:1}"; do lancer "$u" || r=1; done ;;
+  restart) if [[ -n ${COUPE:-} && -e $S/couper-restart ]]; then rm "$S/couper-restart"; kill -TERM 0; exit 1; fi
+    for u in "${a[@]:1}"; do arreter "$u"; done; for u in "${a[@]:1}"; do lancer "$u" || r=1; done ;;
   disable) for u in "${a[@]:1}"; do arreter "$u"; done ;;
   reload) if [[ -s $S/couper-reload ]]; then : >"$S/couper-reload"; exit 1; fi; kill -HUP "$(cat "$S/${a[1]}.pid")" ;;
 esac
@@ -52,6 +53,20 @@ printf '#!/bin/sh\nexit 0\n' >"$t/bin/apt-get"
 # composer install -d <dossier> ... : pas de reseau ici, les dependances ont ete preparees par tests-deploiement.sh.
 # shellcheck disable=SC2016  # "$3" est pour le script ecrit
 printf '#!/bin/sh\ncp -r "%s" "$3/vendor"\n' "$VENDOR" >"$t/bin/composer"
+# mv et curl d'essai : les vrais, plus une coupure au moment voulu (signal a TOUT le groupe, comme un terminal perdu).
+cat >"$t/bin/mv" <<'E'
+#!/usr/bin/env bash
+S="$AXION_T/etat"; /usr/bin/mv "$@" || exit
+if [[ -n ${COUPE:-} && -e $S/couper-mv && ${*: -1} == "$(cat "$S/couper-mv")" ]]; then rm "$S/couper-mv"; kill -TERM 0; fi
+E
+cat >"$t/bin/curl" <<'E'
+#!/usr/bin/env bash
+S="$AXION_T/etat"; cle="$(find "$AXION_T/tmp" -name jetable.key 2>/dev/null)"
+[[ " $* " == *' --cert '* || -z $cle ]] || : >"$S/cle-restante"
+if [[ -n ${COUPE:-} && -e $S/couper-curl && -n $cle ]]; then sig="$(cat "$S/couper-curl")"; rm "$S/couper-curl"; kill -s "$sig" 0; fi
+exec "$AXION_CURL" "$@"
+E
+AXION_CURL="$(command -v curl)"; export AXION_CURL
 chmod 755 "$t"/bin/*; export PATH="$t/bin:$PATH:/usr/sbin:/sbin"
 
 # --- Valeurs de documentation, et le nftables.conf du depot, entier.
@@ -66,7 +81,13 @@ ip link set lo up; ip addr add "$G/32" dev lo
 # Copie de travail : les versions fautives ne touchent jamais le depot.
 W="$t/depot"; mkdir -p "$W/passerelle"; cp -r "$SRC/lib" "$W/"; cp -r "$D/.."/{bin,public,src,composer.json,composer.lock,deploiement} "$W/passerelle/"
 I="$W/passerelle/deploiement/installer-passerelle.sh"; L=/opt/axion-envoi/passerelle; E=/etc/passerelle; P="$W/passerelle"
-lance() { bash "$I" "$@" >"$t/sortie" 2>&1; rc=$?; }      # code dans $rc, sortie dans $t/sortie
+lance() { TMPDIR="$t/tmp" bash "$I" "$@" >"$t/sortie" 2>&1; rc=$?; }      # code dans $rc, sortie dans $t/sortie
+# Dans son propre groupe, pour les coupures. $rc negatif : tue par le signal ; positif : sorti de lui-meme apres le signal.
+lance_groupe() { rc="$(COUPE=1 TMPDIR="$t/tmp" python3 -c '
+import subprocess, sys
+print(subprocess.run(sys.argv[2:], stdout=open(sys.argv[1], "w"), stderr=subprocess.STDOUT, start_new_session=True).returncode)' "$t/sortie" bash "$I" "$@")"; }
+propre() { [[ -z "$(ls -A "$t/tmp")" ]]; }
+fpm() { cat "$t/etat/axion-passerelle.service.pid"; }
 attendu() { # attendu <nom> <code> <texte de la sortie>
   n=$((n+1)); if [[ $rc == "$2" ]] && grep -qF -- "$3" "$t/sortie"; then echo "ok   $1"; else ko=1; echo "ROUGE $1 (rc=$rc)"; grep -vE '^ok' "$t/sortie" | tail -12; fi; }
 liens() { chk "$1" test "$(readlink "$L" || true) $(readlink "$L.precedente" || true)" = "$2 $3"; }
@@ -98,6 +119,36 @@ ws=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa; sed -i "s|^PASSERELLE_CLES=.*|PASSERELL
 systemctl restart axion-passerelle.service
 lance --verifier; attendu "--verifier : requete signee acceptee" 0 "ok     requete signee acceptee"
 
+chk "dossier temporaire efface apres chaque passage" propre
+chk "cle jetable effacee avant la suite des controles" test ! -e "$t/etat/cle-restante"
+chk "PASSERELLE_CLES : temoin, aucune cle ignoree" non grep -q 'ignoree' "$t/sortie"
+
+# --- Premiere cle trop courte, seconde bonne : la passerelle ecarte la premiere et accepte la seconde.
+cp -p "$E/passerelle.env" "$t/env.bon"; bonne="cle-d-essai-installation-0123456789abcdef"
+cles() { sed -i "s|^PASSERELLE_CLES=.*|PASSERELLE_CLES='$1'|" "$E/passerelle.env"; systemctl restart axion-passerelle.service; lance --verifier; }
+cles "{\"$ws\":{\"1\":\"courte\",\"2\":\"$bonne\"}}"
+attendu "cle trop courte puis bonne (rotation) : requete signee essayee" 0 "ok     requete signee acceptee"; chk "... et la courte est signalee" grep -q '1 cle(s) ignoree(s)' "$t/sortie"
+cles "{\"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\":\"courte\",\"$ws\":\"$bonne\"}"
+attendu "espace a cle trop courte puis bon espace : requete signee essayee" 0 "ok     requete signee acceptee"
+cles "{\"$ws\":\"courte\"}"; attendu "aucune bonne cle : toute requete est refusee" 0 "toute requete est refusee"
+cp -p "$t/env.bon" "$E/passerelle.env"; systemctl restart axion-passerelle.service
+
+# --- Ce que --verifier doit voir : un autre serveur sur l'adresse, une ecoute en trop.
+# shellcheck source=pki.sh
+cp -a "$E/tls" "$t/tls.bon"; rm "$E/tls/serveur.key"; ( source "$D/pki.sh"; pki_cert "$E" serveur "$G" )
+lance --verifier; attendu "--verifier : cle servie differente de celle du disque" 1 "DEFAUT avec certificat, sans signature"
+cp -a "$t/tls.bon/." "$E/tls/"
+printf 'pid %s/n.pid;\nevents {}\nhttp { access_log off; server { listen 127.0.0.1:9099; } }\n' "$t" >"$t/trop.conf"; mkdir -p /var/lib/nginx; nginx -e stderr -c "$t/trop.conf" 2>/dev/null
+lance --verifier; attendu "--verifier : ecoute de nginx en trop" 1 "DEFAUT nginx n'ecoute que"
+nginx -e stderr -c "$t/trop.conf" -s stop 2>/dev/null; sleep .3
+lance --verifier; attendu "--verifier : de nouveau sain" 0 "ok     requete signee acceptee"
+
+# --- Coupures. Signal a tout le groupe pendant que la cle jetable existe : sortie propre, rien ne reste.
+for s in HUP:129 INT:130 TERM:143; do
+  echo "${s%:*}" >"$t/etat/couper-curl"; lance_groupe --verifier
+  chk "${s%:*} pendant le controle : sortie ${s#*:}, dossier temporaire efface" eval "[[ $rc == ${s#*:} && ! -e $t/etat/couper-curl ]] && propre"
+done
+
 # --- Mises a jour, sans la cle du CRM sur le serveur.
 cp "$t/fautif.php" "$P/public/index.php"
 lance --oui; attendu "index.php casse : annule" 1 "retour a la version d'avant"; liens "index.php casse : liens d'avant" "$v1" ""
@@ -123,6 +174,25 @@ lance --retour; attendu "--retour vers une version cassee : garde l'actuelle" 1 
 lance --verifier; attendu "--retour casse : l'actuelle sert" 0 "ok     requete signee acceptee"
 cp "$t/index.bon" "$v2/public/index.php"
 lance --retour; attendu "--retour de nouveau possible" 0 "version precedente en place"
+
+# --- Bascule coupee : a chaque instant, l'etat d'avant se retrouve et rien n'est dit « en place » sans redemarrage.
+sain() { lance --verifier; attendu "$1" 0 "ok     requete signee acceptee"; }
+[[ $(readlink "$L") == "$v2" ]] || echo "ROUGE point de depart des coupures"; echo '// v3' >>"$P/src/Kumo.php"
+for ou in "mv $L" "mv $L.precedente" restart; do
+  rm -f "$t"/etat/couper-*
+  if [[ $ou == restart ]]; then : >"$t/etat/couper-restart"; else echo "${ou#mv }" >"$t/etat/couper-mv"; fi
+  avant="$(fpm)"; lance_groupe --oui; chk "coupure ($ou) : temoin, passage coupe avant le redemarrage" test "$rc" = 143 -a "$avant" = "$(fpm)"
+  lance --verifier; attendu "coupure ($ou) : --verifier la signale" 1 "bascule interrompue"
+  lance --retour; attendu "coupure ($ou) : --retour remet la version d'avant" 0 "bascule interrompue annulee"; liens "coupure ($ou) : liens d'avant, tous les deux" "$v2" "$v1"
+  chk "coupure ($ou) : php-fpm redemarre" test "$avant" != "$(fpm)"; sain "coupure ($ou) : de nouveau sain"
+done
+: >"$t/etat/couper-restart"; lance_groupe --oui; lance --oui; attendu "coupure puis relance : mise a jour menee au bout" 0 "aucun envoi active"
+v3="$(readlink "$L")"; liens "coupure puis relance : la version d'avant reste la precedente" "$v3" "$v2"; chk "coupure puis relance : version neuve" test "$v3" != "$v2"
+: >"$t/etat/couper-restart"; lance_groupe --retour; avant="$(fpm)"
+lance --oui; attendu "retour coupe, puis meme version relancee : redemarree" 0 "relance"; chk "... php-fpm redemarre" test "$avant" != "$(fpm)"; liens "... liens d'avant" "$v3" "$v2"
+sain "apres les coupures : sain"
+exec 8>/run/axion-passerelle-installation.lock; flock 8; lance --oui; attendu "deux passages a la fois : le second est refuse" 1 "un autre passage est en cours"; exec 8>&-
+chk "dossier temporaire toujours efface" propre
 
 # --- Client, puis AC changee par un passage coupe avant le rechargement de nginx.
 crm=(--cert "$t/crm/client.pem" --key "$t/crm/client.key")

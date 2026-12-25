@@ -13,6 +13,7 @@ ICI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; PASSERELLE="$(cd "$ICI/.." 
 VALEURS="${AXION_VALEURS:-/etc/axion-envoi/valeurs.env}"
 LIEN=/opt/axion-envoi/passerelle; VERSIONS=/opt/axion-envoi/passerelle-versions
 ETC=/etc/passerelle; COMPTE=axion-passerelle; JOURS_ALERTE=30; UNITES=(axion-passerelle axion-passerelle-web)
+TEMOIN="$VERSIONS/.bascule"   # existe tant qu'une bascule n'est pas finie ET controlee ; contient les deux liens d'avant
 # shellcheck source=../../lib/rendu.sh
 source "$SRC/lib/rendu.sh"
 # shellcheck source=pki.sh
@@ -30,6 +31,10 @@ os_ubuntu || refus "Ubuntu requis"
 [[ -r $VALEURS ]] || refus "valeurs absentes : $VALEURS"
 charger_valeurs "$VALEURS"; valider_valeurs || refus "valeurs non conformes"
 tmpd="$(umask 077; mktemp -d)"; trap 'rm -r -- "${tmpd:?}"' EXIT
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM   # sortie normale : le dossier temporaire est toujours efface
+case "$mode" in --oui|--retour|--renouveler)
+  exec 9>/run/axion-passerelle-installation.lock; flock -n 9 || refus "un autre passage est en cours" ;;
+esac
 
 preparer() { # preparer <dossier> : code et configuration rendue, sans dependances ni secret
   mkdir -p "$1/deploiement"
@@ -41,35 +46,53 @@ empreinte() ( cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sh
 
 lier() { ln -sfn "$1" "$2.tmp" && mv -T "$2.tmp" "$2"; }   # lier <cible> <lien> : remplace un lien d'un coup
 
-# basculer <version> <precedente ou vide> : les deux liens l'un apres l'autre AVANT tout redemarrage, pour qu'une coupure laisse
-# toujours la bonne version retrouvable ; puis relance.
+lien() { readlink "$1" 2>/dev/null || true; }
+
+# basculer <version> <precedente ou vide> : note d'abord les liens d'avant, change les deux liens, puis redemarre. Une coupure laisse
+# le temoin : reprendre_bascule remet alors les liens d'avant. bascule_finie l'efface, une fois la version controlee.
 basculer() {
   local u
+  if [[ ! -e $TEMOIN ]]; then
+    printf '%s\n' "$(lien "$LIEN")" "$(lien "$LIEN.precedente")" >"$TEMOIN.tmp" && mv -T "$TEMOIN.tmp" "$TEMOIN" || return 1
+  fi
   lier "$1" "$LIEN" || return 1
   if [[ -n $2 ]]; then lier "$2" "$LIEN.precedente" || return 1; fi
   for u in "${UNITES[@]}"; do install -m 0644 "$LIEN/deploiement/$u.service" "/etc/systemd/system/$u.service" || return 1; done
   systemctl daemon-reload && systemctl enable "${UNITES[@]/%/.service}" || return 1
   systemctl restart "${UNITES[@]/%/.service}"
 }
+bascule_finie() { rm -f -- "$TEMOIN"; }
+interrompue=0   # 1 = un passage precedent a ete coupe : ce qui tourne ne correspond peut-etre pas aux liens, il faut redemarrer
+reprendre_bascule() {
+  local -a l; [[ -e $TEMOIN ]] || return 0
+  mapfile -t l <"$TEMOIN"; interrompue=1; echo "bascule interrompue auparavant : liens d'avant remis"
+  if [[ -n ${l[0]:-} ]]; then lier "${l[0]}" "$LIEN"; else rm -f -- "$LIEN"; fi
+  if [[ -n ${l[1]:-} ]]; then lier "${l[1]}" "$LIEN.precedente"; else rm -f -- "$LIEN.precedente"; fi
+}
 
 # Pose par installer.sh. Sortie lue en entier AVANT de comparer : « nft | grep -q » echoue au hasard (SIGPIPE et pipefail).
 pare_feu() { local r; r="$(nft list chain inet filtre input 2>/dev/null)" && [[ $r == *'policy drop'* ]]; }
 
-# Ecrit dans <fichier> les en-tetes d'un GET /v1/sante signe avec la premiere cle de passerelle.env. Code 1 : aucune cle utilisable.
+# Ecrit dans <fichier> les en-tetes d'un GET /v1/sante signe avec la premiere cle UTILISABLE de passerelle.env, selon les regles de
+# src/Configuration.php. Affiche le nombre de cles ignorees. Code 1 : aucune cle utilisable.
 entetes_signes() { # entetes_signes <fichier 0600> ; la cle ne passe ni en argument ni a l'ecran
   local v; v="$(sed -n 's/^PASSERELLE_CLES=//p' "$ETC/passerelle.env" | tail -1)"; v="${v#\'}"; v="${v%\'}"
   # shellcheck disable=SC2016  # du PHP, pas du shell
   CLES="$v" php8.3 -r '
-    $d = json_decode((string) getenv("CLES"), true); $ws = is_array($d) ? array_key_first($d) : null; if (! is_string($ws)) { exit(1); }
-    $c = is_array($d[$ws]) ? $d[$ws] : ["1" => $d[$ws]]; $id = array_key_first($c); if (! is_string($c[$id] ?? null) || strlen($c[$id]) < 32) { exit(1); }
+    $d = json_decode((string) getenv("CLES"), true); $bon = null; $ko = 0;
+    foreach (is_array($d) ? $d : [] as $e => $c) {
+      $c = is_string($c) ? ["1" => $c] : $c; if (! is_string($e) || ! is_array($c) || count($c) > 2) { $ko++; continue; }
+      foreach ($c as $i => $k) { if (preg_match("/^[A-Za-z0-9_-]{1,32}$/", (string) $i) === 1 && is_string($k) && strlen($k) >= 32) { $bon ??= [$e, $i, $k]; } else { $ko++; } }
+    }
+    fwrite(STDERR, (string) $ko); if ($bon === null) { exit(1); } [$ws, $id, $cle] = $bon;
     $t = time(); $n = trim((string) file_get_contents("/proc/sys/kernel/random/uuid"));
-    $s = hash_hmac("sha256", "GET\n/v1/sante\n$t\n$n\n$ws\n", $c[$id]);
-    echo "X-Envoi-Workspace: $ws\nX-Envoi-Timestamp: $t\nX-Envoi-Nonce: $n\nX-Envoi-Signature: k=$id,sha256=$s\n";' >"$1" 2>/dev/null
+    $s = hash_hmac("sha256", "GET\n/v1/sante\n$t\n$n\n$ws\n", $cle);
+    echo "X-Envoi-Workspace: $ws\nX-Envoi-Timestamp: $t\nX-Envoi-Nonce: $n\nX-Envoi-Signature: k=$id,sha256=$s\n";' 3>&1 >"$1" 2>&3
 }
 
 echu=0   # 1 = un certificat est expire : --verifier le signale par son code, mais aucune version n'est annulee pour cela
 verifier() { # n'affiche jamais le contenu d'un secret
-  local ko=0 f attendu j url="https://$IP_GESTION/v1/sante" rep avec
+  local ko=0 f attendu j ignorees url="https://$IP_GESTION/v1/sante" rep avec
   juge() { local n="$1"; shift; if "$@" >/dev/null 2>&1; then echo "ok     $n"; else echo "DEFAUT $n"; ko=1; fi; }
   while read -r f attendu; do juge "droits $f = $attendu" test "$(stat -c '%U:%G:%a' "$f" 2>/dev/null)" = "$attendu"; done <<EOF
 $ETC root:$COMPTE:750
@@ -96,7 +119,8 @@ EOF
   # Attend que nginx serve avec l'AC en place (un rechargement n'est pas instantane).
   for _ in {1..20}; do avec="$("${cj[@]}" "$url" 2>/dev/null || true)"; [[ $avec != '{"erreur":"non_autorise"}' ]] || break; sleep 0.25; done
   juge "avec certificat, sans signature : refuse par le PHP" test "$avec" = '{"erreur":"non_autorise"}'
-  if entetes_signes "$j/entetes"; then
+  if ignorees="$(entetes_signes "$j/entetes")"; then
+    [[ $ignorees == 0 ]] || echo "AVERTISSEMENT : PASSERELLE_CLES : $ignorees cle(s) ignoree(s) par la passerelle (moins de 32 octets, ou forme fausse)"
     rep="$("${cj[@]}" -H "@$j/entetes" "$url" 2>/dev/null || true)"
     juge "requete signee acceptee (sinon : version cassee, ou passerelle.env change sans redemarrer axion-passerelle)" test "${rep#*'"mesures":{'}" != "$rep"
   else echo "AVERTISSEMENT : PASSERELLE_CLES sans cle utilisable : toute requete est refusee (401)"; fi
@@ -112,13 +136,25 @@ EOF
 }
 
 case "$mode" in
-  --verifier) verifier; exit "$echu" ;;
+  --verifier)
+    if [[ -e $TEMOIN ]]; then verifier || true; echo "DEFAUT bascule interrompue : relancer --oui, ou --retour pour la version d'avant"; exit 1; fi
+    verifier; exit "$echu" ;;
   --retour)
+    reprendre_bascule
+    if [[ $interrompue == 1 && -L $LIEN ]]; then
+      # Une bascule coupee n'a jamais ete controlee : on remet d'abord la version qui servait avant elle.
+      actuelle="$(lien "$LIEN")"
+      if basculer "$actuelle" "$(lien "$LIEN.precedente")" && verifier; then
+        bascule_finie; echo "bascule interrompue annulee : ${actuelle##*/} sert de nouveau (relancer --retour pour la version encore avant)"; exit 0
+      fi
+      echo "ECHEC : la version d'avant ne repond pas (relancer --oui)" >&2; exit 1
+    fi
     [[ -L $LIEN && -L $LIEN.precedente ]] || refus "aucune version precedente (premiere pose : systemctl disable --now axion-passerelle-web axion-passerelle)"
     actuelle="$(readlink "$LIEN")"; cible="$(readlink "$LIEN.precedente")"
-    if basculer "$cible" "$actuelle" && verifier; then echo "version precedente en place ; --retour la remplacera par ${actuelle##*/}"; exit 0; fi
+    if basculer "$cible" "$actuelle" && verifier; then bascule_finie; echo "version precedente en place ; --retour la remplacera par ${actuelle##*/}"; exit 0; fi
     echo "ECHEC : la version precedente ne fonctionne pas, retour a l'actuelle" >&2
     basculer "$actuelle" "$cible" && verifier || echo "ECHEC : l'actuelle ne repond pas non plus" >&2
+    bascule_finie
     exit 1 ;;
   --renouveler)
     [[ -s $ETC/ac/ac.key ]] || refus "AC absente : lancer --oui d'abord"
@@ -169,24 +205,29 @@ fi
 nginx -t -q -e stderr -c "$VERSIONS/$id/deploiement/nginx.conf"
 php-fpm8.3 -t --fpm-config "$VERSIONS/$id/deploiement/fpm.conf"
 
-avant="$(readlink "$LIEN" 2>/dev/null || true)"; plus_ancienne="$(readlink "$LIEN.precedente" 2>/dev/null || true)"
+reprendre_bascule; avant="$(lien "$LIEN")"; plus_ancienne="$(lien "$LIEN.precedente")"
 if [[ $avant == "$VERSIONS/$id" ]]; then
-  if systemctl is-active --quiet "${UNITES[0]}.service" && systemctl is-active --quiet "${UNITES[1]}.service"; then
+  if [[ $interrompue == 0 ]] && systemctl is-active --quiet "${UNITES[0]}.service" && systemctl is-active --quiet "${UNITES[1]}.service"; then
     # Toujours recharger nginx (sans coupure) : une AC changee par un passage interrompu serait sinon ignoree.
     systemctl reload axion-passerelle-web.service; echo "version $id deja en place : aucun redemarrage"
-  else echo "version $id deja en place mais arretee : relance"; basculer "$avant" "" || true; fi
+  else
+    echo "version $id deja en place mais arretee, ou bascule interrompue : relance"
+    if basculer "$avant" ""; then bascule_finie; fi
+  fi
   # Meme version : un defaut est signale, jamais « repare » en arretant tout.
   verifier || { echo "ECHEC : defaut ci-dessus, rien n'est arrete (--retour remet la version precedente)" >&2; exit 1; }
   exit 0
 fi
-if basculer "$VERSIONS/$id" "$avant" && verifier; then echo "passerelle $id en place ; aucun envoi active"; exit 0; fi
+if basculer "$VERSIONS/$id" "$avant" && verifier; then bascule_finie; echo "passerelle $id en place ; aucun envoi active"; exit 0; fi
 if [[ -n $avant ]]; then
   echo "ECHEC : retour a la version d'avant" >&2
   basculer "$avant" "$plus_ancienne" && verifier || echo "ECHEC : la version d'avant ne repond pas non plus" >&2
   # Pas de version plus ancienne : le lien ne doit pas designer celle qui sert deja.
   [[ -n $plus_ancienne ]] || rm -f -- "$LIEN.precedente"
+  bascule_finie
 else
   echo "ECHEC : passerelle arretee" >&2; systemctl disable --now "${UNITES[@]/%/.service}" || true
   rm -f -- "$LIEN"   # seulement le lien : une version en echec n'est jamais « la version d'avant »
+  bascule_finie
 fi
 exit 1

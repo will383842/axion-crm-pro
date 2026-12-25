@@ -87,9 +87,9 @@ Deux écoutes, jamais d'adresse générique :
   Il masque `nginx.service` et `php8.3-fpm.service` d'Ubuntu et pose deux unités dédiées : `axion-passerelle` (php-fpm, compte `axion-passerelle` sans droits) et `axion-passerelle-web` (nginx).
 - **Secrets**, créés sur le serveur, jamais dans Git : `/etc/passerelle/passerelle.env` (`0600 root`, jamais réécrit), `ac/ac.key`, `tls/serveur.key`, `client/client.key`.
   Poser `PASSERELLE_CLES` dans `passerelle.env` avec un éditeur (`openssl rand -hex 32`, même clé dans `ENVOI_SERVEUR_SECRETS`), puis `systemctl restart axion-passerelle`.
-- **À remettre au CRM**, par le tunnel d'administration : `tls/ac.pem` (`ENVOI_SERVEUR_CA_PATH`), `client/client.pem` et `client/client.key` (`..._CLIENT_CERT_PATH`, `..._CLIENT_KEY_PATH`). Effacer ensuite `client/client.key` du serveur.
+- **À remettre au CRM**, par le tunnel d'administration : `tls/ac.pem` (`ENVOI_SERVEUR_CA_PATH`), `client/client.pem` et `client/client.key` (`..._CLIENT_CERT_PATH`, `..._CLIENT_KEY_PATH`). Emplacement et droits côté CRM : `docs/envoi/JOUR-J.md`, « passerelle », étape 4. Effacer ensuite `client/client.key` du serveur.
 - **Vérifier** : `--verifier` ne change rien ; code 1 s'il y a un « DEFAUT » ou un certificat expiré. Il se sert d'un certificat jetable de 5 minutes, effacé aussitôt : la clé du CRM n'est pas nécessaire. Si `PASSERELLE_CLES` est posée, il envoie aussi une vraie requête signée.
-- **Revenir en arrière** : `--retour` remet la version précédente ; si elle ne fonctionne pas, l'actuelle est gardée. Une mise à jour dont le contrôle échoue revient seule. Relancer la même version la répare sans rien retirer. Après une première pose, ou pour tout arrêter : `systemctl disable --now axion-passerelle-web axion-passerelle`.
+- **Revenir en arrière** : `--retour` remet la version précédente ; si elle ne fonctionne pas, l'actuelle est gardée. Une mise à jour dont le contrôle échoue revient seule. Relancer la même version la répare sans rien retirer. Passage coupé en pleine bascule : `--verifier` le signale (code 1) ; `--oui` reprend, `--retour` remet la version qui servait. Après une première pose, ou pour tout arrêter : `systemctl disable --now axion-passerelle-web axion-passerelle`.
 - **Journaux** : `journalctl -t axion_passerelle` (route, code, durée, taille) et `-t axion_passerelle_php` (alertes) ; ni adresse, ni paramètre, ni contenu.
 - **Certificats** : AC 10 ans, certificats 1 an. À moins de 30 jours, `--verifier` avertit (sans jamais annuler une mise à jour) ; `/v1/sante` donne `certificat_jours`. Renouveler :
   `--renouveler serveur` (même clé : une empreinte épinglée reste bonne) ; `--renouveler client` (clé neuve à remettre au CRM ; l'ancien certificat reste accepté jusqu'à son échéance). L'ancien fichier reste en `.precedent`.
@@ -107,7 +107,7 @@ ENVOI_REEL_ACTIF=<true_ou_false_decide_par_le_fondateur>
 - `<URL_KUMO_LOCALE>` : l'API d'administration de KumoMTA, **locale seulement** (`http://127.0.0.1:8000`, voir « Surface exposée »). Un hôte non local est refusé au démarrage.
 - La passerelle n'utilise KumoMTA (`KumoHttp`) que si `PASSERELLE_KUMO_URL` est non vide **et** `ENVOI_REEL_ACTIF` vaut exactement `true` ; sinon elle reste inactive (`KumoInactif`). Tant que le fondateur n'a pas posé `true`, rien ne part.
 - Contrôle : `curl -s http://127.0.0.1:8000/api/check-liveness/` répond, puis, depuis `<ip-crm-prod>`, le contrôle **signé** de `/v1/sante` avec le certificat client (`docs/envoi/JOUR-J.md`, section `limites.json`) rend 200. Un simple `curl` sans certificat est refusé : c'est voulu.
-- Retour arrière : vider `PASSERELLE_KUMO_URL` (ou remettre `ENVOI_REEL_ACTIF` à autre chose que `true`), puis `systemctl restart axion-passerelle` (c'est elle qui lit ces variables).
+- Retour arrière, **après** « Tout arrêter » côté CRM (sinon la file déjà acceptée part quand même) : vider `PASSERELLE_KUMO_URL` (ou remettre `ENVOI_REEL_ACTIF` à autre chose que `true`), puis `systemctl restart axion-passerelle` (c'est elle qui lit ces variables).
 - Suite : `docs/envoi/JOUR-J.md` (procédure complète du jour J).
 
 ## Hors périmètre K3 (restant)

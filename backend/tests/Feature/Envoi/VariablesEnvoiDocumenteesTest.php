@@ -1,6 +1,8 @@
 <?php
 
 use Illuminate\Support\Facades\Artisan;
+use Symfony\Component\Console\Exception\ExceptionInterface;
+use Symfony\Component\Console\Input\StringInput;
 use Tests\TestCase;
 
 uses(TestCase::class); // démarre l'application (Artisan::all()) ; aucune base n'est ouverte.
@@ -141,5 +143,70 @@ it('ne met dans JOUR-J.md aucune IP hors documentation', function () {
     preg_match_all('/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/', $texte, $ips);
     foreach ($ips[0] as $ip) {
         expect(str_starts_with($ip, '192.0.2.') || str_starts_with($ip, '198.51.100.') || $ip === '127.0.0.1')->toBeTrue("IP hors RFC 5737 (hors boucle locale) : {$ip}");
+    }
+});
+
+// Le CRM tourne en conteneurs : `.env` n'est lu qu'à leur création, et seul `storage` survit à un déploiement.
+it('ne fait jamais relire .env par config:clear ni queue:restart dans les procédures d’envoi', function (string $fichier) {
+    $texte = (string) file_get_contents(x9Racine() . '/' . $fichier);
+
+    expect(preg_match('/php artisan (config:clear|queue:restart)/', $texte))->toBe(0)
+        ->and($texte)->toContain('`recreer`');
+})->with(['docs/envoi/JOUR-J.md', 'docs/envoi/runbook-serveur-perdu.md']);
+
+it('pose les certificats du CRM dans le seul volume que montent api, horizon et scheduler', function () {
+    $jourj = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
+    $prod = (string) file_get_contents(x9Racine() . '/docker-compose.prod.yml');
+
+    foreach (['CA_PATH=/var/www/html/storage/envoi-serveur/ac.pem', 'CLIENT_CERT_PATH=/var/www/html/storage/envoi-serveur/client.pem', 'CLIENT_KEY_PATH=/var/www/html/storage/envoi-serveur/client.key'] as $chemin) {
+        expect($jourj)->toContain('ENVOI_SERVEUR_' . $chemin);
+    }
+    foreach (['api', 'horizon', 'scheduler'] as $service) {
+        expect(preg_match("/^  {$service}:\n(?:(?:    .*| *)\n)*?    volumes: !override\n      - api-storage:\\/var\\/www\\/html\\/storage\n(?!      - )/m", $prod))->toBe(1, $service);
+    }
+});
+
+it('allume la passerelle avant le CRM au J0, et la coupe après « Tout arrêter »', function () {
+    $texte = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
+    $j0 = (string) strstr((string) strstr($texte, '## J0 '), '## Après la sortie des témoins', true);
+    $coupure = (string) strstr((string) strstr($texte, '## Coupure'), '## Lever la pause', true);
+
+    foreach ([$j0, $coupure] as $section) {
+        expect($section)->toContain('/etc/passerelle/passerelle.env')->toContain('systemctl restart axion-passerelle')->toContain('`recreer`');
+    }
+    expect(strpos($j0, '/etc/passerelle/passerelle.env'))->toBeLessThan(strpos($j0, 'ENVOI_K1_ACTIF=true'))
+        ->and(strpos($coupure, 'envoi:tout-arreter'))->toBeLessThan(strpos($coupure, '/etc/passerelle/passerelle.env'));
+});
+
+it('ne cite que des commandes envoi:* dont les arguments et options existent', function () {
+    $texte = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
+    preg_match_all('/php artisan (envoi:[^`\n#&|;]+)/', $texte, $m);
+    $fautes = [];
+    foreach ($m[1] as $ligne) {
+        $ligne = trim((string) preg_replace(['/<\/dev\/null.*/', '/<[^<>]*>/', '/"\$\w+"/'], ['', 'x', 'x'], $ligne));
+        $commande = Artisan::all()[explode(' ', $ligne)[0]];
+        $commande->mergeApplicationDefinition();
+        try {
+            (new StringInput($ligne))->bind($commande->getDefinition());
+        } catch (ExceptionInterface $e) {
+            $fautes[] = $ligne . ' : ' . $e->getMessage();
+        }
+        // Obligatoires, mais vérifiés par la commande elle-même : sans eux, elle refuse.
+        if (preg_match('/^envoi:(serveur-reel-attester|temoins-on|domaine-lever-pause|boite-lever-pause) x/', $ligne) === 1
+            && preg_match('/(?=.*--auteur=)(?=.*--motif=)/', $ligne) !== 1) {
+            $fautes[] = $ligne . ' : --auteur et --motif obligatoires';
+        }
+    }
+
+    expect(count($m[1]))->toBeGreaterThan(30)->and($fautes)->toBe([]);
+});
+
+it('protège l’entrée des boucles : sans </dev/null, docker compose exec avale les lignes suivantes', function () {
+    $texte = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
+    preg_match_all('/^.*\bdo php artisan .*$/m', $texte, $m);
+
+    expect($m[0])->not->toBe([]);
+    foreach ($m[0] as $ligne) {
+        expect($ligne)->toContain('</dev/null; done');
     }
 });

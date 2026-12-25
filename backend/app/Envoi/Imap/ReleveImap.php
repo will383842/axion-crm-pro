@@ -218,9 +218,10 @@ final class ReleveImap
                 } catch (RetourInapplicable) {
                     // Isolé PAR MESSAGE : sans effet, à rattacher (revue humaine), la boîte continue.
                     $r = DB::transaction(function () use ($workspaceId, $boite, $validite, $m, $rattrapage): array {
-                        $r = $this->noterSansEffet($workspaceId, $boite, $validite, $m);
+                        $jugement = $this->juger($workspaceId, $m);
+                        $r = $this->noterSansEffet($workspaceId, $boite, $validite, $m, $jugement);
 
-                        return ['stopPerdu' => $this->sansEnvoi($workspaceId, $m, $r['insere'], $rattrapage)] + $r;
+                        return ['stopPerdu' => $this->sansEnvoi($workspaceId, $m, $jugement, $r['insere'], $rattrapage)] + $r;
                     });
                 }
                 if ($r['stopPerdu'] ?? false) {
@@ -243,10 +244,11 @@ final class ReleveImap
                 }
                 // Mis à l'écart : « à rattacher », SANS effet, pour revue humaine ; le curseur peut passer.
                 Log::error('Relève IMAP : message mis à l\'écart après échecs répétés', ['boite' => $boite, 'uid' => $m->uid, 'erreur' => $e::class]);
-                $r = DB::transaction(fn (): array => $this->noterSansEffet($workspaceId, $boite, $validite, $m));
-                $this->suspendreApresEchec($workspaceId, $m);
-                if (in_array($this->juger($workspaceId, $m)['classe'], self::CLASSES_OPPOSITION, true)) {
-                    $this->alerter($m, $boite);
+                $jugement = $this->juger($workspaceId, $m);
+                $r = DB::transaction(fn (): array => $this->noterSansEffet($workspaceId, $boite, $validite, $m, $jugement));
+                $suspendu = $this->suspendreApresEchec($workspaceId, $m, $jugement['classe']);
+                if (! $suspendu || in_array($jugement['classe'], self::CLASSES_OPPOSITION, true)) {
+                    $this->alerter($m, $boite, $suspendu ? null : 'Un message a échoué ' . self::MAX_TENTATIVES . ' fois et les relances de son adresse n\'ont pas pu être suspendues : il est dans la file « à rattacher ». À traiter à la main avant tout nouvel envoi.');
                 }
             }
             if ($r['enErreur']) {
@@ -288,10 +290,11 @@ final class ReleveImap
     private function appliquer(string $workspaceId, string $boite, int $validite, MessageBrut $m, bool $rattrapage): array
     {
         if ($m->ecarte !== null) {
-            return $this->noterSansEffet($workspaceId, $boite, $validite, $m);
+            return $this->noterSansEffet($workspaceId, $boite, $validite, $m, null);
         }
 
-        ['classe' => $classe, 'exact' => $exact, 'panne' => $panne] = $this->juger($workspaceId, $m);
+        $jugement = $this->juger($workspaceId, $m); // un seul par passage : une panne d'un instant ne change pas d'avis en route
+        ['classe' => $classe, 'exact' => $exact, 'panne' => $panne] = $jugement;
         // RÈGLE DE FER : un rapport d'abus ARF ne se rattache QUE par un jeton VERP signé. Le Message-ID qu'il cite
         // peut être forgé ou recopié : sans VERP signé, « à rattacher », JAMAIS d'opposition automatique.
         // Les autres retours : VERP d'abord (preuve la plus forte), puis le Message-ID cité ou répondu.
@@ -356,7 +359,7 @@ final class ReleveImap
             ));
         }
 
-        $stopPerdu = $origine === null && $this->sansEnvoi($workspaceId, $m, $insere, $rattrapage, $adresseEcrite);
+        $stopPerdu = $origine === null && $this->sansEnvoi($workspaceId, $m, $jugement, $insere, $rattrapage, $adresseEcrite);
 
         return ['insere' => $insere, 'classe' => $classe->value, 'rattache' => $origine !== null, 'enErreur' => false, 'stopPerdu' => $stopPerdu];
     }
@@ -366,14 +369,15 @@ final class ReleveImap
      * panne du classement suspend ses relances. Rien d'autre n'a d'effet (ni rapport ARF ou de remise). L'expéditeur n'est pas prouvé : au
      * pire, on n'écrit plus à quelqu'un.
      *
+     * @param  array{classe: ClasseRetour, doute: bool, exact: bool, panne: bool}  $jugement
      * @return bool vrai si un tel message, nouveau, n'a pu viser aucune adresse : une personne doit le savoir
      */
-    private function sansEnvoi(string $workspaceId, MessageBrut $m, bool $insere, bool $rattrapage, ?string $adresseEcrite = null): bool
+    private function sansEnvoi(string $workspaceId, MessageBrut $m, array $jugement, bool $insere, bool $rattrapage, ?string $adresseEcrite = null): bool
     {
         if ($m->ecarte !== null || $m->typeArf !== null || $m->statutDsn !== null || (! $insere && ! $rattrapage)) {
             return false;
         }
-        ['classe' => $classe, 'doute' => $doute, 'exact' => $exact] = $this->juger($workspaceId, $m);
+        ['classe' => $classe, 'doute' => $doute, 'exact' => $exact] = $jugement;
         if (! $doute && ! in_array($classe, self::CLASSES_OPPOSITION, true)) {
             return false;
         }
@@ -387,22 +391,31 @@ final class ReleveImap
         return $adresses === [] && $insere;
     }
 
-    /** Message mis à l'écart : les relances de l'expéditeur et de l'adresse écrite sont suspendues, sans opposer. Un échec ici n'arrête pas la relève. */
-    private function suspendreApresEchec(string $workspaceId, MessageBrut $m): void
+    /**
+     * Message mis à l'écart : les relances de l'expéditeur et de l'adresse écrite sont suspendues, sans opposer. Un échec ici n'arrête pas la relève.
+     *
+     * @return bool faux si rien n'a pu être suspendu alors qu'il le fallait : une personne doit le savoir
+     */
+    private function suspendreApresEchec(string $workspaceId, MessageBrut $m, ClasseRetour $classe): bool
     {
         $recepteur = $this->recepteur;
-        if (! $recepteur instanceof RecepteurSansEnvoi || $m->typeArf !== null || $m->statutDsn !== null || $this->juger($workspaceId, $m)['classe'] === ClasseRetour::AutoReponse) {
-            return;
+        if (! $recepteur instanceof RecepteurSansEnvoi || $m->typeArf !== null || $m->statutDsn !== null || $classe === ClasseRetour::AutoReponse) {
+            return true;
         }
         try {
             $origine = $this->parVerp($workspaceId, $m) ?? $this->registre->retrouver($workspaceId, self::identifiantsCandidats($m));
-            foreach (array_unique(array_filter([self::adresseDe($m->expediteur), $origine?->adresse])) as $adresse) {
+            $adresses = array_unique(array_filter([self::adresseDe($m->expediteur), $origine?->adresse]));
+            foreach ($adresses as $adresse) {
                 DB::transaction(function () use ($recepteur, $workspaceId, $adresse): void {
                     $recepteur->recevoirSansEnvoi($workspaceId, $adresse, false);
                 });
             }
+
+            return $adresses !== [];
         } catch (Throwable $e) {
             Log::error('Relève IMAP : relances non suspendues après une mise à l\'écart', ['uid' => $m->uid, 'erreur' => $e::class]);
+
+            return false;
         }
     }
 
@@ -435,11 +448,12 @@ final class ReleveImap
     /**
      * Événement « à rattacher » SANS aucun effet (message écarté, illisible ou arrêt inapplicable).
      *
+     * @param  ?array{classe: ClasseRetour, doute: bool, exact: bool, panne: bool}  $jugement  null : message écarté, non lu
      * @return array{insere: bool, classe: string, rattache: bool, enErreur: bool}
      */
-    private function noterSansEffet(string $workspaceId, string $boite, int $validite, MessageBrut $m): array
+    private function noterSansEffet(string $workspaceId, string $boite, int $validite, MessageBrut $m, ?array $jugement): array
     {
-        $classe = $m->ecarte !== null ? ClasseRetour::ReponseHumaine : $this->juger($workspaceId, $m)['classe'];
+        $classe = $jugement['classe'] ?? ClasseRetour::ReponseHumaine;
         $insere = $this->inserer($workspaceId, $boite, $validite, $m, $classe, null, self::adresseDe($m->expediteur) ?? $m->expediteur);
         $m->ecarte === null && $this->garderTexte($workspaceId, $m, $classe, self::adresseDe($m->expediteur) ?? $m->expediteur);
 

@@ -239,3 +239,27 @@ test('demande exacte : tout le texte écrit, signature de messagerie comprise, o
         ->and($exact('Mail app.', 'STOP', ['auto-submitted' => 'auto-generated']))->toBeTrue()
         ->and($exact('Bonjour, avec plaisir.', 'STOP'))->toBeFalse()->and($exact('', 'Re: STOP'))->toBeFalse();
 });
+
+test('deux mots séparés par une ponctuation ne font pas une formule d\'arrêt', function (string $texte) {
+    $v = Classificateur::juger(citMsg($texte));
+    expect($v['classe'])->toBe(ClasseRetour::ReponseHumaine)->and($v['doute'])->toBeFalse();
+    foreach (['Stop aux impayés', 'Prévention du harcèlement'] as $objet) { // notre objet cité apporte un AUTRE mot d'arrêt : un doute, pas une opposition
+        $v = Classificateur::juger(citMsg("{$texte}\nObjet\n{$objet}\nCorps", "Re: {$objet}"));
+        expect($v['classe'])->toBe(ClasseRetour::ReponseHumaine, $objet)->and($v['doute'])->toBeTrue($objet);
+    }
+})->with([
+    'J\'aimerais en savoir plus, recevoir votre plaquette par exemple.',
+    'Oui, dites-m\'en plus. Jamais entendu parler de vous avant.',
+    'Thanks for the report. You can call me on Tuesday.',
+]);
+
+test('mots d\'arrêt à trait d\'union : toujours une désinscription, même à côté de notre objet', function () {
+    foreach (['Retirez-moi de votre liste', 'opt-out'] as $texte) {
+        expect(Classificateur::classer(citMsg($texte)))->toBe(ClasseRetour::Desinscription, $texte)
+            ->and(Classificateur::classer(citMsg("{$texte}\nObjet\nStop aux impayés", 'Re: Stop aux impayés')))->toBe(ClasseRetour::Desinscription, $texte);
+    }
+});
+
+test('objet fait pour égarer la recherche de préfixe : aucune désinscription par échec d\'analyse', function () {
+    expect(Classificateur::classer(citMsg('Bonjour', str_repeat('extern', 40) . ' bonjour : y')))->toBe(ClasseRetour::ReponseHumaine);
+});

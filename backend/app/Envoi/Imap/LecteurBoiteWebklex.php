@@ -165,7 +165,9 @@ final class LecteurBoiteWebklex implements LecteurBoite
             }
             $entete = (string) ($message->getHeader()->raw ?? '');
             $references = array_values(array_filter(Pcre::decouper('/[\s,]+/', trim(self::texte($message->getReferences()) ?? '')), static fn (string $r): bool => $r !== ''));
-            $sujetRecu = mb_substr(self::texte($message->getSubject()) ?? '', 0, self::OBJET_MAX);
+            $sujetRecu = self::texte($message->getSubject()) ?? '';
+            // Accents mal encodés : `mb_substr` les remplacerait par « ? » et le contrôle UTF-8 du classement ne les verrait plus.
+            $sujetRecu = mb_check_encoding($sujetRecu, 'UTF-8') ? mb_substr($sujetRecu, 0, self::OBJET_MAX) : substr($sujetRecu, 0, self::OBJET_MAX);
             $sujet = self::decoder($sujetRecu);
             try {
                 $enTetes = AnalyseDsn::enTetes($entete);

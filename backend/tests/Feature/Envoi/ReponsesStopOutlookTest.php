@@ -15,6 +15,7 @@ use App\Envoi\Imap\RegistreMessagesEnvoyes;
 use App\Envoi\Imap\ReleveImap;
 use App\Envoi\Imap\ReleveIncomplete;
 use App\Envoi\Imap\RetourDetecte;
+use App\Envoi\Imap\RetourInapplicable;
 use App\Envoi\Reponses\ServiceReponses;
 use App\Support\ListeSuppression;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -282,30 +283,73 @@ test('objet de 36 000 caractères : lu, et la boîte continue', function () {
     expect(rsoOpposee($this->adresse))->toBeTrue()->and(DB::table('envoi_echecs_releve')->count())->toBe(0);
 });
 
-test('mise à l\'écart après trois échecs d\'un maillon : relances de l\'adresse suspendues, sans dépendre du classement', function () {
-    $chaine = app(RecepteurRetours::class);
-    $enPanne = new class($chaine) implements RecepteurRetours, RecepteurSansEnvoi
+/** La chaîne du conteneur, dont `recevoir` lève `$recevoir` et `recevoirSansEnvoi` lève `$sansEnvoi` (null : l'appel passe). */
+function rsoChaineEnPanne(Throwable $recevoir, ?Throwable $sansEnvoi = null): void
+{
+    app()->instance(RecepteurRetours::class, new class(app(RecepteurRetours::class), $recevoir, $sansEnvoi) implements RecepteurRetours, RecepteurSansEnvoi
     {
-        public function __construct(private readonly RecepteurRetours&RecepteurSansEnvoi $chaine) {}
+        public function __construct(private readonly RecepteurRetours&RecepteurSansEnvoi $chaine, private readonly Throwable $recevoir, private readonly ?Throwable $sansEnvoi) {}
 
         public function recevoir(string $workspaceId, RetourDetecte $retour): void
         {
-            throw new RuntimeException('maillon en panne');
+            throw $this->recevoir;
         }
 
         public function recevoirSansEnvoi(string $workspaceId, string $adresse, bool $stop): void
         {
-            $this->chaine->recevoirSansEnvoi($workspaceId, $adresse, $stop);
+            $this->sansEnvoi === null ? $this->chaine->recevoirSansEnvoi($workspaceId, $adresse, $stop) : throw $this->sansEnvoi;
         }
-    };
-    app()->instance(RecepteurRetours::class, $enPanne);
-    $m = rsoLire($this->adresse, 'Re: Objet 1', 'Merci de ne plus me contacter.', "In-Reply-To: <{$this->banc->messageId($this->a->id)}>\r\n");
+    });
+}
+
+/** Trois relèves du même message : deux échecs, puis la mise à l'écart. */
+function rsoTroisEssais(BancCampagne $banc, MessageBrut $m): void
+{
     foreach ([1, 2] as $essai) {
-        expect(fn () => $this->banc->releve(...($essai === 1 ? [$m] : [])))->toThrow(ReleveIncomplete::class);
+        expect(fn () => $banc->releve(...($essai === 1 ? [$m] : [])))->toThrow(ReleveIncomplete::class);
     }
-    $this->banc->releve();
+    $banc->releve();
+}
+
+test('mise à l\'écart après trois échecs d\'un maillon : relances de l\'adresse écrite suspendues, même si un alias répond', function (?string $de) {
+    rsoChaineEnPanne(new RuntimeException('maillon en panne'));
+    rsoTroisEssais($this->banc, rsoLire($de ?? $this->adresse, 'Re: Objet 1', 'Merci de ne plus me contacter.', "In-Reply-To: <{$this->banc->messageId($this->a->id)}>\r\n"));
     expect($this->banc->inscriptionDe(1)->motif_arret)->toBe('reponse')->and(DB::table('envoi_evenements')->value('statut'))->toBe('a_rattacher');
+})->with([[null], ['alias.zoe@ailleurs.example.test']]);
+
+test('la suspension échoue aussi : une personne est prévenue, même pour un simple doute', function () {
+    rsoChaineEnPanne(new RuntimeException('maillon en panne'), new RuntimeException('base en panne'));
+    Log::spy();
+    rsoTroisEssais($this->banc, rsoLire($this->adresse, 'Re: Stop aux impayes', 'Bonjour', "In-Reply-To: <{$this->banc->messageId($this->a->id)}>\r\n"));
+    Log::shouldHaveReceived('critical')->once();
 });
+
+test('arrêt inapplicable à l\'adresse écrite : les relances de l\'expéditeur sont suspendues', function () {
+    rsoChaineEnPanne(new RetourInapplicable('adresse invalide'));
+    $this->banc->releve(rsoLire($this->adresse, 'Re: Objet 1', 'Merci de ne plus me contacter.', "In-Reply-To: <{$this->banc->messageId($this->a->id)}>\r\n"));
+    expect($this->banc->inscriptionDe(1)->motif_arret)->toBe('reponse');
+});
+
+test('panne du classement qui ne dure qu\'un appel : la réponse mise à relire suspend quand même', function () {
+    $appels = 0;
+    $panne = static function (MessageBrut $m, array $domaines) use (&$appels): array {
+        return ++$appels === 1 ? throw new TypeError('panne') : Classificateur::juger($m, $domaines);
+    };
+    app()->bind(ReleveImap::class, fn ($app) => new ReleveImap($app->make(FabriqueLecteurs::class), $app->make(RegistreMessagesEnvoyes::class), $app->make(RecepteurRetours::class), null, $panne));
+    $this->banc->releve(rsoLire($this->adresse, 'Re: Objet 1', 'Merci, bien vu.', "In-Reply-To: <{$this->banc->messageId($this->a->id)}>\r\n"));
+    expect(rsoEvenement($this->banc->ws)->statut)->toBe('a_rattacher')->and($this->banc->inscriptionDe(1)->motif_arret)->toBe('reponse');
+});
+
+test('objet en Latin-1 brut : opposition si l\'envoi est reconnu, sinon relance suspendue', function (string $objet, string $corps, bool $rattache) {
+    $this->banc->releve(rsoLire($this->adresse, mb_convert_encoding($objet, 'ISO-8859-1', 'UTF-8'), $corps, $rattache ? "In-Reply-To: <{$this->banc->messageId($this->a->id)}>\r\n" : ''));
+    expect(rsoOpposee($this->adresse))->toBe($rattache)->and($this->banc->inscriptionDe(1)->statut)->toBe('arretee');
+})->with([['Désinscription', ''], ['Désabonnement svp', 'Merci'], ['Arrêtez vos mails', 'Merci']])->with(['rattaché' => [true], 'non rattaché' => [false]]);
+
+test('réponse intéressée dont la ponctuation sépare « plus » et « recevoir » : ni opposition, ni plainte', function (string $texte, bool $rattache) {
+    $this->banc->releve(rsoLire($this->adresse, 'Re: Objet 1', $texte, $rattache ? "In-Reply-To: <{$this->banc->messageId($this->a->id)}>\r\n" : ''));
+    expect(rsoEvenement($this->banc->ws)->classe)->toBe('reponse_humaine')->and(ListeSuppression::estSupprimee($this->adresse))->toBeFalse();
+})->with([["J'aimerais en savoir plus, recevoir votre plaquette par exemple."], ["Oui, dites-m'en plus. Jamais entendu parler de vous avant."], ['Thanks for the report. You can call me on Tuesday.']])
+    ->with(['rattaché' => [true], 'non rattaché' => [false]]);
 
 test('sans envoi reconnu : seule une demande exacte oppose, tout autre mot d\'arrêt suspend et attend une personne', function (string $sujet, string $corps, bool $oppose) {
     $this->banc->releve(rsoLire($this->adresse, $sujet, $corps));

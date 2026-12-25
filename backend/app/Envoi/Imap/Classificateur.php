@@ -69,7 +69,7 @@ final class Classificateur
     private const LIEN = '#^[^a-z0-9\n]*+se desinscrire(?:[^a-z0-9\n]*+|[^a-z0-9\n:<]*+[:<][^a-z0-9\n]*+\n[^a-z0-9\n]*+|[^a-z0-9\n]*+\n[^a-z0-9\n:<]*+[:<][^a-z0-9\n]*+)https?:';
 
     /** Objet d'une réponse ou d'un transfert : une étiquette de quatre lettres au plus (« Re: », « RES: », « TR: »), après celles d'une passerelle. */
-    private const OBJET_REPRIS = '/^\W*((\[[^\]]{0,40}\]|\([^)]{0,40}\)|extern\w*|spam)\W*)*([a-z]{1,4}|reponse)(\[\d+\])? ?:/';
+    private const OBJET_REPRIS = '/^\W*((\[[^\]]{0,40}\]|\([^)]{0,40}\)|extern\w*+|spam)\W*)*([a-z]{1,4}|reponse)(\[\d+\])? ?:/';
 
     /** Ce qu'écrit une vraie réponse automatique : un objet décodé, seul, ne suffit pas à en faire une. */
     private const MOTS_ABSENCE = [
@@ -142,7 +142,9 @@ final class Classificateur
         $sien = self::sansNotreObjet($ecrit, $objet);
         $objetEcrit = $repris || $absence || $m->objetDecode ? '' : $objet;
         foreach ([[self::MOTS_STOP, ClasseRetour::Desinscription], [self::MOTS_HOSTILES, ClasseRetour::Hostile]] as [$mots, $classe]) {
-            if (self::contient($sien, $mots) || self::contient($objetEcrit, $mots)) {
+            // Le MÊME mot, aussi dans le texte d'origine : `$sien` a perdu la ponctuation (« en savoir plus, recevoir… » n'est pas « plus recevoir »).
+            $ecrits = array_filter($mots, static fn (string $mot): bool => self::contient($ecrit, [$mot]));
+            if (self::contient($sien, array_values(str_replace('-', ' ', $ecrits))) || self::contient($objetEcrit, $mots)) {
                 return [$classe, false];
             }
         }

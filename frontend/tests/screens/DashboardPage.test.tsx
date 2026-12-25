@@ -146,7 +146,7 @@ describe('DashboardPage — rendu des blocs', () => {
 
     expect(await screen.findByRole('heading', { name: 'Par taille' })).toBeVisible();
 
-    const bloc = (await screen.findByRole('heading', { name: 'Mes audiences' })).closest('.rounded-2xl') as HTMLElement;
+    const bloc = (await screen.findByRole('heading', { name: 'Mes segments' })).closest('.rounded-2xl') as HTMLElement;
     const liste = await within(bloc).findByRole('list');
     const liens = within(liste).getAllByRole('link');
     expect(liens).toHaveLength(3);
@@ -154,7 +154,7 @@ describe('DashboardPage — rendu des blocs', () => {
     expect(liens[0]).toHaveAccessibleName(/Prospects contactables : 410.515 membres/);
     expect(within(bloc).queryByText('Quatrième audience')).not.toBeInTheDocument();
     expect(within(bloc).getByRole('link', { name: 'Tout voir' })).toHaveAttribute('href', '/audiences');
-    expect(within(bloc).getByText('Mises à jour chaque nuit')).toBeVisible();
+    expect(within(bloc).getByText('Mis à jour chaque nuit')).toBeVisible();
   });
 
   it('ce qui a QUITTÉ l’accueil : activité récente, prochaines étapes, « Enrichies 24h »', async () => {
@@ -286,7 +286,7 @@ describe('DashboardPage — jamais un 0 trompeur', () => {
     });
 
     await screen.findByTestId('tuile-joignables');
-    const phrase = 'L’audience « Prospects contactables » n’est plus mise à jour chaque nuit';
+    const phrase = 'Le segment « Prospects contactables » n’est plus mis à jour chaque nuit';
     expect(tuile('joignables')).toHaveTextContent('—');
     expect(tuile('joignables')).toHaveTextContent(phrase);
     expect(tuile('joignables')).not.toHaveTextContent(INDISPONIBLE);
@@ -310,7 +310,7 @@ describe('DashboardPage — jamais un 0 trompeur', () => {
     });
 
     expect(await screen.findByTestId('tuile-joignables')).toHaveTextContent(
-      'L’audience « Prospects contactables » est introuvable',
+      'Le segment « Prospects contactables » est introuvable',
     );
     expect(tuile('joignables')).not.toHaveTextContent(INDISPONIBLE);
   });
@@ -371,7 +371,7 @@ describe('DashboardPage — jamais un 0 trompeur', () => {
     });
 
     expect(await screen.findByTestId('audiences-indisponibles')).toHaveTextContent(INDISPONIBLE);
-    expect(screen.queryByText(/Aucune audience/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Aucun segment/)).not.toBeInTheDocument();
   });
 
   it('une audience jamais calculée montre « — », pas 0 membre', async () => {
@@ -380,7 +380,7 @@ describe('DashboardPage — jamais un 0 trompeur', () => {
       handlers: [getJson('/dashboard/stats', STATS), getJson('/audiences', { data: [audience(9, 'Neuve', 0, null)] })],
     });
 
-    const lien = await screen.findByRole('link', { name: 'Neuve : pas encore calculée' });
+    const lien = await screen.findByRole('link', { name: 'Neuve : pas encore calculé' });
     expect(lien).toHaveTextContent('—');
     expect(lien).not.toHaveTextContent(/\b0\b/);
   });

@@ -39,7 +39,7 @@ const RUBRIQUES: Readonly<Record<string, string>> = {
   archive_reasons: 'archivages',
   hunter_quota_month: 'quota Hunter.io',
   google_places_quota: 'quota Google Places',
-  audience_failures_7d: 'échecs de mise à jour d’audience',
+  audience_failures_7d: 'échecs de mise à jour de segment',
   recent_events: 'derniers événements',
   site_sync: 'réceptions depuis le site',
   outbound: 'envois vers le site',
@@ -164,7 +164,7 @@ function SanteDuSysteme() {
           tone="slate"
         />
         <KpiCard
-          label="Échecs de mise à jour d’audience (7 j)"
+          label="Échecs de mise à jour de segment (7 j)"
           value={<Chiffre valeur={data.audience_failures_7d} />}
           {...(data.audience_failures_7d === null ? { sublabel: ILLISIBLE } : {})}
           icon={<Activity className="size-4" />}

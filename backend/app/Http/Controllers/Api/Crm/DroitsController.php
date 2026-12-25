@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Crm;
 
+use App\Support\LibellesDroits;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 
@@ -31,12 +32,12 @@ class DroitsController extends ConsoleController
         return $this->ok([
             'roles' => $roles->map(static fn (object $r): array => [
                 'nom' => $r->name,
-                'libelle' => $r->description ?? $r->name,
+                'libelle' => LibellesDroits::ROLES[$r->name] ?? $r->description ?? $r->name,
                 'permissions' => $parRole->get($r->id)?->pluck('name')->all() ?? [],
             ])->all(),
             'permissions' => $permissions->map(static fn (object $p): array => [
                 'nom' => $p->name,
-                'libelle' => $p->description ?? $p->name,
+                'libelle' => LibellesDroits::PERMISSIONS[$p->name] ?? $p->description ?? $p->name,
             ])->all(),
         ]);
     }

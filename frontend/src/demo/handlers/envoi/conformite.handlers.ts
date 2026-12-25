@@ -79,7 +79,7 @@ function zone() {
           derniere_synchro_le: ilYa(0, 9, 12),
           contacts_vus: 0,
           ce_qui_passe: [
-            'Les destinataires viennent de vos audiences, étiquettes et listes du CRM Pro.',
+            'Les destinataires viennent de vos segments, étiquettes et listes du CRM Pro.',
             'Les désinscriptions et plaintes reviennent au CRM : un contact opposé n’y reçoit plus rien.',
             'Les réponses sont rattachées à la fiche du contact.',
           ],

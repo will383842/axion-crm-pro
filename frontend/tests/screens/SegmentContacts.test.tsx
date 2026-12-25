@@ -27,7 +27,7 @@ describe('segment de contacts', () => {
     expect(screen.queryByText(/appels viendront plus tard/)).not.toBeInTheDocument();
     await userEvent.click(screen.getByLabelText('Appel (plus tard)'));
     expect(screen.getByText(/appels viendront plus tard/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Créer le segment' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Créer le segment de contacts' })).toBeDisabled();
     await userEvent.click(screen.getByRole('button', { name: 'Aperçu' }));
     expect(await screen.findByTestId('apercu-segment')).toHaveTextContent('4 contact(s)');
     expect(screen.getByTestId('apercu-segment')).toHaveTextContent('2 exclu(s)');
@@ -41,7 +41,7 @@ describe('segment de contacts', () => {
     await userEvent.type(screen.getByLabelText('Nom du segment'), 'Vide');
     await userEvent.click(screen.getByRole('button', { name: 'Aperçu' }));
     expect(await screen.findByText(/un segment vide ne se crée pas/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Créer le segment' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Créer le segment de contacts' })).toBeDisabled();
   });
 
   it('un critère refusé par le serveur (422) est affiché', async () => {

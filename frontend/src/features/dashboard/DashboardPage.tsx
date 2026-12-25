@@ -76,11 +76,11 @@ export const AUDIENCE_JOIGNABLES = 'Prospects contactables';
 export function raisonAudience(raison: RaisonAudience | null | undefined): string | null {
   switch (raison) {
     case 'audience_introuvable':
-      return `L’audience « ${AUDIENCE_JOIGNABLES} » est introuvable`;
+      return `Le segment « ${AUDIENCE_JOIGNABLES} » est introuvable`;
     case 'audience_inactive':
-      return `L’audience « ${AUDIENCE_JOIGNABLES} » n’est plus mise à jour chaque nuit`;
+      return `Le segment « ${AUDIENCE_JOIGNABLES} » n’est plus mis à jour chaque nuit`;
     case 'audience_non_calculee':
-      return `L’audience « ${AUDIENCE_JOIGNABLES} » n’a pas encore été calculée`;
+      return `Le segment « ${AUDIENCE_JOIGNABLES} » n’a pas encore été calculé`;
     default:
       return null;
   }

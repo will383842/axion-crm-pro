@@ -256,6 +256,25 @@ final class StatutOpposition
         return $sortie;
     }
 
+    /**
+     * Parmi ces liens, ceux dont le profil est opposé : la personne est alors opposée PARTOUT (envoi, audiences, exports), pas seulement sur
+     * LinkedIn. À l'inverse de {@see self::profilsOpposes()}, un lien illisible (page d'entreprise…) n'est la preuve d'aucun refus.
+     *
+     * @template K of array-key
+     *
+     * @param  array<K, mixed>  $liens
+     * @return array<K, true>
+     *
+     * @throws RuntimeException registre illisible
+     */
+    public function liensRefuses(string $workspaceId, array $liens): array
+    {
+        $lisibles = array_filter($liens, static fn (mixed $l): bool => is_string($l) && LinkedinSlug::normalize($l) !== null);
+        $opposes = $lisibles === [] ? [] : $this->profilsOpposes($workspaceId, array_values($lisibles));
+
+        return array_map(static fn (): bool => true, array_filter($lisibles, static fn (string $l): bool => $opposes[$l] ?? true));
+    }
+
     /** @return list<string> le domaine et ses parents (sans le TLD seul) */
     private static function domainesEtParents(string $adresse): array
     {

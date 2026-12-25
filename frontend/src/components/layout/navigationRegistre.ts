@@ -28,6 +28,8 @@ export interface DrapeauxMenu {
   apporteurs_reseau: boolean;
   /** « Médias » à onglets (V2-58) : fermé par défaut, l'ancien écran reste en place. */
   medias_ecrans: boolean;
+  /** « Contacts à valider » (MC-07) : module allumé et droit présent, annoncés par le serveur. */
+  a_valider: boolean;
 }
 
 export const DRAPEAUX_FERMES: DrapeauxMenu = {
@@ -38,6 +40,7 @@ export const DRAPEAUX_FERMES: DrapeauxMenu = {
   envoi: false,
   apporteurs_reseau: false,
   medias_ecrans: false,
+  a_valider: false,
 };
 
 export interface SectionRegistre {
@@ -100,6 +103,8 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
 
   // V1-30 : un seul écran à onglets (Doublons, Personnes, Propositions, Effacements, Arbitrage) ; la pastille est la somme des files.
   { section: 'a-traiter', to: '/a-traiter', label: 'À traiter', ordre: 1, icone: 'doublons', compteur: 'a_traiter', permission: 'companies.view', frequente: true, synonymes: ['fusion', 'doublon', 'arbitrage', 'effacement'] },
+  // MC-07 : contacts transmis par les apporteurs, décidés par le propriétaire.
+  { section: 'a-traiter', to: '/contacts-a-valider', label: 'Contacts à valider', ordre: 2, icone: 'a-valider', drapeaux: ['console_v2', 'a_valider'], permission: 'companies.view', synonymes: ['apporteur', 'transmis', 'validation'] },
 
   { section: 'ma-base', to: '/companies', label: 'Entreprises', ordre: 1, icone: 'entreprises', dataTour: 'nav-companies', permission: 'companies.view', frequente: true, synonymes: ['pays', 'roumanie', 'société', 'siren'] },
   { section: 'ma-base', to: '/console/contacts', label: 'Contacts', ordre: 2, icone: 'contacts', drapeaux: ['console_v2'], permission: 'companies.view', frequente: true, synonymes: ['personnes', 'e-mail'] },

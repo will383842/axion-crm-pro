@@ -2,7 +2,9 @@
 
 namespace App\Support;
 
+use App\Crm\Opposition\OppositionsExport;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -74,29 +76,28 @@ final class PlafondExport
      * `->limit()` sur la requête n'aurait servi à rien, `chunkById` le
      * réécrivant à chaque lot par `forPageAfterId()`.
      *
-     * @param  Builder<covariant \Illuminate\Database\Eloquent\Model>  $query
-     * @param  callable(Model):void  $ecrireLigne
+     * Le lot est rendu ENTIER : les oppositions se lisent par lot, jamais ligne
+     * par ligne (`OppositionsExport`).
+     *
+     * @param  Builder<covariant Model>  $query
+     * @param  callable(Collection<int, Model>): void  $ecrireLot
      * @return bool vrai si l'export a été coupé
      */
-    public static function parcourirBorne(Builder $query, callable $ecrireLigne): bool
+    public static function parcourirParLots(Builder $query, callable $ecrireLot, int $taille = OppositionsExport::LOT): bool
     {
         $plafond = self::lignes();
         $lues = 0;
         $tronque = false;
 
-        $query->chunkById(min(1000, $plafond + 1), function ($lot) use (&$lues, &$tronque, $plafond, $ecrireLigne) {
-            foreach ($lot as $ligne) {
-                $lues++;
-                if ($lues > $plafond) {
-                    $tronque = true;
-
-                    return false; // stoppe chunkById
-                }
-
-                $ecrireLigne($ligne);
+        $query->chunkById(min($taille, $plafond + 1), function (Collection $lot) use (&$lues, &$tronque, $plafond, $ecrireLot): bool {
+            $tronque = $lues + $lot->count() > $plafond;
+            $lot = $lot->take($plafond - $lues);
+            $lues += $lot->count();
+            if ($lot->isNotEmpty()) {
+                $ecrireLot($lot);
             }
 
-            return true;
+            return ! $tronque; // faux : stoppe chunkById
         });
 
         return $tronque;

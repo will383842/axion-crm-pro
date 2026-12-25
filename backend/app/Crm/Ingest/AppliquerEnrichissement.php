@@ -668,10 +668,11 @@ final class AppliquerEnrichissement
      * Ce qu'on peut écrire de ses coordonnées dans cette entreprise, relu MAINTENANT ({@see GardeCoordonnees::filtrer()}). La personne, elle, vient d'être
      * jugée : ici, on ne ferme qu'une adresse ou un numéro, et on ne marque personne. Oppositions illisibles : l'exception remonte, rien n'est écrit.
      *
+     * @param  ?int  $entreprise  null : l'entreprise n'existe pas encore, aucun collègue n'y refuse rien
      * @param  array<string, mixed>  $p
      * @return array{email: ?string, telephone: ?string}
      */
-    public static function permises(string $espace, int $entreprise, array $p): array
+    public static function permises(string $espace, ?int $entreprise, array $p): array
     {
         [$email, $telephone] = [self::email($p), self::texte($p, 'telephone')];
         $r = GardeCoordonnees::filtrer($espace, $email === null ? [] : [$email], $telephone === null ? [] : [$telephone], null, null, $entreprise);

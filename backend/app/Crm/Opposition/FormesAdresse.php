@@ -19,6 +19,9 @@ final class FormesAdresse
     /** Espaces Unicode : blancs, insécable, fine insécable, chiffre, largeur nulle, joint, mot-lieur, BOM. */
     private const ESPACES = '/[\s\x{00A0}\x{2007}\x{202F}\x{200B}-\x{200D}\x{2060}\x{FEFF}]+/u';
 
+    /** {@see self::ESPACES}, telle que Postgres la lit. */
+    private const ESPACES_BASE = '[[:space:]\\u00A0\\u2007\\u202F\\u200B-\\u200D\\u2060\\uFEFF]';
+
     /** Plafond de formes : borne le nombre de paramètres SQL par lot (7 × 1000 lignes ≪ 65 535). */
     public const MAX = 7;
 
@@ -79,5 +82,31 @@ final class FormesAdresse
         unset($liste['']);
 
         return array_map('strval', array_keys($liste));
+    }
+
+    /**
+     * Les écritures d'une adresse sans son alias : deux adresses qui en partagent une arrivent dans la même boîte. Jumelle SQL : {@see self::sansAliasSql()}.
+     *
+     * @return list<string>
+     */
+    public static function sansAlias(string $brute): array
+    {
+        $sans = array_map(static fn (string $f): string => rtrim((string) preg_replace([self::ESPACES, '/(?<=.)\\+[^@]*@/u'], ['', '@'], $f), '.'), self::variantes($brute));
+
+        return array_values(array_unique($sans));
+    }
+
+    /** L'expression SQL de {@see self::sansAlias()} pour une colonne ; le domaine y garde l'écriture de la base, comparée à toutes celles de l'adresse. */
+    public static function sansAliasSql(string $colonne): string
+    {
+        return "rtrim(regexp_replace(regexp_replace(lower({$colonne}::text), '" . self::ESPACES_BASE . "+', '', 'g'), '(.)\\+[^@]*@', '\\1@'), '.')";
+    }
+
+    /** Un motif `LIKE` que porte toute écriture de cette adresse : ses lettres locales dans l'ordre, puis l'arobase. */
+    public static function motifSql(string $adresse): string
+    {
+        $locale = mb_str_split((string) strstr($adresse, '@', true));
+
+        return '%' . implode('%', array_map(static fn (string $c): string => addcslashes($c, '%_\\'), $locale)) . '%@%';
     }
 }

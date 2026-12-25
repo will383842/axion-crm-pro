@@ -36,9 +36,17 @@ interface Secours { id: string; restants: number }
 
 const STATUTS_OUVERTS = ['pending', 'processing'];
 
+/** Deux noms à la même adresse : la démo montre le cas où il faut désigner la personne. */
+const FICHES_DE_DEMO = [
+  { ref: 'contacts:1', table: 'contacts', nom: 'Paul Morin', precision: 'Gérant', a_la_corbeille: false },
+  { ref: 'personnes:2', table: 'personnes', nom: 'Anne Morin', precision: 'lettre', a_la_corbeille: false },
+];
+const fichesRetenues = async (request: Request, id: unknown): Promise<number> =>
+  Number(id) === 1 ? FICHES_DE_DEMO.length - ((await corps<{ fiches: string[] }>(request)).fiches ?? []).length : 0;
+
 let liensDeDemo = 0;
 /** Un lien d'exemple : il n'ouvre rien. */
-const dossierDeDemo = () => ({ token: `lien-d-exemple-${++liensDeDemo}`, expires_at: new Date(maintenant().getTime() + 7 * 86_400_000).toISOString(), size: 2048 });
+const dossierDeDemo = (retenues = 0) => ({ a_verifier: { fiches: retenues, elements: 0 }, token: `lien-d-exemple-${++liensDeDemo}`, expires_at: new Date(maintenant().getTime() + 7 * 86_400_000).toISOString(), size: 2048 });
 
 /** Demandes d'effacement ouvertes (pastille « Effacements demandés » du menu). */
 export function nombreEffacementsOuverts(): number {
@@ -329,21 +337,27 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json(nouvelle, { status: 201 });
   }),
   http.post(api('/rgpd/requests/:id/process'), async ({ request, params }) => {
+    const copie = request.clone();
     await delai();
     donnees();
     const c = await corps<{ note: string }>(request);
     const coll = demoDb.zone<DemandeRgpd>('ecrans-communs', 'rgpd');
-    const dossier = ['access', 'portability'].includes(coll.tous().find((d) => d.id === Number(params['id']))?.type ?? '') ? dossierDeDemo() : null;
+    const dossier = ['access', 'portability'].includes(coll.tous().find((d) => d.id === Number(params['id']))?.type ?? '') ? dossierDeDemo(await fichesRetenues(copie, params['id'])) : null;
     const r = coll.modifier(Number(params['id']), {
       status: 'done', processed_at: maintenant().toISOString(), note: c.note || null, export_expires_at: dossier?.expires_at ?? null,
     });
     if (r && dossier) return HttpResponse.json({ request: r, result: dossier });
     return r ? HttpResponse.json({ request: r, result: { mise_a_l_ecart: { personnes: 1, abonnements: 0 }, supprime: 0 } }) : erreur(404, 'introuvable', 'Demande introuvable.');
   }),
-  http.post(api('/rgpd/requests/:id/lien'), async ({ params }) => {
+  http.get(api('/rgpd/requests/:id/fiches'), async ({ params }) => {
+    await delai();
+    const fiches = Number(params['id']) === 1 ? FICHES_DE_DEMO : [];
+    return HttpResponse.json({ partagee: fiches.length > 0, fiches, designees: [] });
+  }),
+  http.post(api('/rgpd/requests/:id/lien'), async ({ request, params }) => {
     await delai();
     donnees();
-    const dossier = dossierDeDemo();
+    const dossier = dossierDeDemo(await fichesRetenues(request, params['id']));
     const r = demoDb.zone<DemandeRgpd>('ecrans-communs', 'rgpd').modifier(Number(params['id']), { export_expires_at: dossier.expires_at });
     return r ? HttpResponse.json({ request: r, result: dossier }) : erreur(404, 'introuvable', 'Demande introuvable.');
   }),

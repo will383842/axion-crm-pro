@@ -588,6 +588,10 @@ Route::prefix('v1')->group(function () {
         Route::post('/rgpd/requests/{req}/process', [RgpdRequestsController::class, 'process'])
             ->where('req', '[0-9]{1,18}')
             ->middleware(['permission:rgpd.handle', 'delai-sql:300']);
+        // Avant la remise : les fiches à départager quand plusieurs noms partagent l'adresse.
+        Route::get('/rgpd/requests/{req}/fiches', [RgpdRequestsController::class, 'fiches'])
+            ->where('req', '[0-9]{1,18}')
+            ->middleware('permission:rgpd.handle');
         // Lien d'un dossier perdu ou expiré : le propriétaire en refait un.
         Route::post('/rgpd/requests/{req}/lien', [RgpdRequestsController::class, 'lien'])
             ->where('req', '[0-9]{1,18}')

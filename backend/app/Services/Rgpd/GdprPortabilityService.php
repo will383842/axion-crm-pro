@@ -44,9 +44,12 @@ class GdprPortabilityService
      * Avec un espace courant (la console), le dossier ne lit que cet espace.
      *
      * @param  ?RgpdRequest  $demande  null : la plus ancienne demande encore ouverte de cette adresse
-     * @return array{token: string, expires_at: string, size: int}
+     * @param  list<string>  $designees  si plusieurs noms partagent l'adresse, les fiches du demandeur (`contacts:12`) ; les autres sont retenues et comptées
+     * @return array{token: string, expires_at: string, size: int, a_verifier: array{fiches: int, elements: int}}
+     *
+     * @throws FicheHorsDemande
      */
-    public function export(string $subjectEmail, ?RgpdRequest $demande = null): array
+    public function export(string $subjectEmail, ?RgpdRequest $demande = null, array $designees = []): array
     {
         $email = strtolower(trim($subjectEmail));
         $espace = WorkspaceContext::current();
@@ -64,32 +67,45 @@ class GdprPortabilityService
         // l'EXPORTER*. Les deux services se repondent desormais table pour table
         // (cf. GdprErasureService). Si l'un apprend une table, l'autre aussi -
         // sinon on effacerait une donnee qu'on aurait refuse de montrer.
-        // Lot L4-C : les personnes de cette adresse, par l'adresse OU par son
-        // empreinte (une fiche nee d'un desabonnement ne porte pas l'adresse en
-        // clair). Meme regle que `GdprErasureService::personnesDe()`.
-        $personnes = static fn () => $ici(DB::table('personnes'))->where(function ($q) use ($email): void {
-            $q->where('email', $email)->orWhere('email_hash', hash('sha256', mb_strtolower(trim($email))));
-        });
+        // Au doute, on retient et on le compte : une adresse que plusieurs noms partagent ne livre que les fiches désignées ({@see FichesDuDemandeur}).
+        $lues = FichesDuDemandeur::lire($email, $espace);
+        $lues->designer($designees);
+        $partagee = $lues->partagee();
+        $clesPersonne = $lues->cles();
+        $fiches = $lues->livrees('contacts');
+        $livrees = static fn (string $table, Builder $q): Builder => $ici($q)->whereIn('id', $lues->livrees($table));
+        $retenus = 0;
 
-        $clesPersonne = array_values(array_filter(array_unique(array_merge(
-            $ici(DB::table('contacts'))->where('email', $email)->pluck('person_key')->all(),
-            $ici(DB::table('candidates'))->where('email', $email)->pluck('person_key')->all(),
-            $personnes()->pluck('person_key')->all(),
-        ))));
-
-        $portant = EffacementCoordonneesFiches::fichesPortantPartout($email, $espace);
-        $fiches = array_values(array_map('intval', $ici(DB::table('contacts'))->where('email', $email)->pluck('id')->all()));
+        // Ses numéros mènent aux fiches d'organisation : seulement ceux des fiches livrées.
+        $portant = $partagee
+            ? ['fiches' => self::organisations($email, $fiches, $lues->livrees('personnes'), $espace), 'perimetre' => $espace === null ? 'a_verifier' : 'espace_courant']
+            : EffacementCoordonneesFiches::fichesPortantPartout($email, $espace);
 
         // Contacts transmis par les apporteurs (décision du 24/12/2026) : l'espace courant seulement, et jamais ce qui est à une autre personne.
         $transmissions = new TransmissionsDuDemandeur;
         $dAutrui = $espace === null ? [] : $transmissions->propositionsDAutrui($espace, $fiches, $email);
+        $transmises = $espace === null ? ['a_verifier' => 0, 'lignes' => []] : $transmissions->copie($espace, $email);
+        if ($partagee) {
+            $transmises = ['a_verifier' => $transmises['a_verifier'] + count($transmises['lignes']), 'lignes' => []];
+        }
+        $retenus += $transmises['a_verifier'];
 
         $motif = DonneesDeTiers::motif($email);
+        $nettes = static fn (Builder $q): array => $q->get()->map(static fn (stdClass $l): array => DonneesDeTiers::fiche($l, $email))->all();
+
+        // Rien ne dit à laquelle des personnes de l'adresse cette ligne revient : retenue, comptée.
+        $auDoute = static function () use ($partagee, &$retenus): bool {
+            $retenus += (int) $partagee;
+
+            return ! $partagee;
+        };
+        // Les fils des contacts livrés : la seule preuve qu'un courriel de la boîte commune est à elle.
+        $fils = $fiches === [] ? [] : array_fill_keys(array_map('intval', $ici(DB::table('email_threads'))->whereIn('contact_id', $fiches)->pluck('id')->all()), true);
 
         $data = [
             'subject' => $email,
             'exported' => now()->toIso8601String(),
-            'contacts' => $ici(DB::table('contacts'))->where('email', $email)->get()->toArray(),
+            'contacts' => $nettes($livrees('contacts', DB::table('contacts'))),
             // N12 (03/10/2026) — D'OÙ VIENNENT SES DONNÉES (art. 15.1.g) : la
             // personne apportée par un tiers a le droit de connaître la
             // source. La réserve « lecture owner » vaut contre les comptes du
@@ -115,9 +131,9 @@ class GdprPortabilityService
                 ->toArray(),
             // Reçues, corrigées, appliquées ou non, avec ce que le journal en garde. `a_verifier` : trouvées, mais peut-être à quelqu'un d'autre ;
             // rien n'en est montré, un humain regarde.
-            'transmissions_apporteurs' => ($espace === null ? ['a_verifier' => 0, 'lignes' => []] : $transmissions->copie($espace, $email))
+            'transmissions_apporteurs' => $transmises
                 + ['perimetre' => $espace === null ? 'aucun_espace' : 'espace_courant'],
-            'candidates' => $ici(DB::table('candidates'))->where('email', $email)->get()->toArray(),
+            'candidates' => $nettes($livrees('candidates', DB::table('candidates'))),
             // 2026-09-29 (PR #255) : l'effacement atteint désormais les fiches
             // d'ORGANISATION qui portent l'adresse (e-mail générique, canaux) ;
             // ce qu'on sait effacer, on sait l'exporter.
@@ -133,25 +149,34 @@ class GdprPortabilityService
             // Lot L4-C — la personne connue par la lettre ou le guide, et ses
             // abonnements (statut, version et date du consentement recopiés du
             // site, qui garde la preuve).
-            'personnes' => $personnes()->get()->toArray(),
+            'personnes' => $nettes($livrees('personnes', DB::table('personnes'))),
             // Contrat v3 de l'origine : l'archive des origines au-delà de 50
             // (lecture seule) fait partie de ce qu'on sait d'elle, y compris
             // `commentaire_ref` (empreinte) : l'article 15 inclut les éléments
             // masqués (ADR I5), avec leur marqueur `masque_le`. Ajout seul : rien de l'existant n'est retiré.
             'personne_origines_archive' => DB::table('personne_origines_archive')
-                ->whereIn('personne_id', $personnes()->select('id'))
+                ->whereIn('personne_id', $lues->livrees('personnes'))
                 ->orderBy('id')
                 ->get(['personne_id', 'cle', 'origine', 'archive_le', 'masque_le'])
                 ->toArray(),
             'abonnements' => DB::table('abonnements')
-                ->whereIn('personne_id', $personnes()->select('id'))
+                ->whereIn('personne_id', $lues->livrees('personnes'))
                 ->get()
                 ->toArray(),
             'email_validations' => DB::table('email_validations')->where('email', $email)->get()->toArray(),
             // Ni le collègue qui a traité la demande, ni l'empreinte du lien : ils ne disent rien d'elle.
             'rgpd_requests' => $ici(DB::table('rgpd_requests'))->where('subject_email', $email)
                 ->get(['id', 'type', 'status', 'subject_email', 'requested_at', 'processed_at', 'metadata'])
-                ->map(static fn (object $l): mixed => DonneesDeTiers::masquer((array) $l, $email))->all(),
+                ->map(static function (stdClass $l) use ($email, $partagee, $demande, &$retenus): array {
+                    // La note d'une demande peut parler de l'autre personne ; le choix des fiches, lui, reste entre nous.
+                    $meta = array_diff_key((array) json_decode((string) $l->metadata, true), ['designations' => 1]);
+                    if ($partagee && $meta !== [] && (int) $l->id !== $demande?->id) {
+                        $retenus++;
+                        $meta = [];
+                    }
+
+                    return (array) DonneesDeTiers::masquer(['metadata' => $meta] + (array) $l, $email);
+                })->all(),
             'magic_links_history' => DB::table('magic_links')->where('email', $email)->get(['id', 'expires_at', 'consumed_at', 'created_at'])->toArray(),
 
             // La timeline : c'est la que vit l'essentiel de ce que le CRM sait
@@ -160,25 +185,33 @@ class GdprPortabilityService
             // l'adresse sans porter la cle.
             // La recherche par contenu ramène aussi les adresses voisines et les lignes d'autrui : `DonneesDeTiers` tranche.
             'activities' => $ici(DB::table('activities'))
-                ->where(function ($q) use ($clesPersonne, $fiches, $motif) {
-                    if ($clesPersonne !== []) {
-                        $q->orWhereIn('person_key', $clesPersonne);
+                ->where(function ($q) use ($lues, $motif) {
+                    if ($lues->toutesLesCles() !== []) {
+                        $q->orWhereIn('person_key', $lues->toutesLesCles());
                     }
-                    if ($fiches !== []) {
-                        $q->orWhereIn('contact_id', $fiches);
+                    if ($lues->tousLesContacts() !== []) {
+                        $q->orWhereIn('contact_id', $lues->tousLesContacts());
                     }
                     $q->orWhereRaw('payload::text ILIKE ?', [$motif])
                         ->orWhereRaw("coalesce(content, '') ILIKE ?", [$motif])
                         ->orWhereRaw("coalesce(title, '') ILIKE ?", [$motif]);
                 })
-                ->get()->map(static fn (stdClass $l): ?array => DonneesDeTiers::activite($l, $email, $clesPersonne, $fiches))->filter()->values()->all(),
+                ->get()->map(static function (stdClass $l) use ($email, $clesPersonne, $fiches, $partagee, $lues, &$retenus): ?array {
+                    if ($partagee && ! DonneesDeTiers::sienne($l, $clesPersonne, $fiches, true)) {
+                        $retenus += (int) DonneesDeTiers::concerne($l, $email, $lues->toutesLesCles(), $lues->tousLesContacts());
 
-            'journalists' => $ici(DB::table('journalists'))->where('email', $email)->get()->toArray(),
+                        return null;
+                    }
+
+                    return DonneesDeTiers::activite($l, $email, $clesPersonne, $fiches);
+                })->filter()->values()->all(),
+
+            'journalists' => $nettes($livrees('journalists', DB::table('journalists'))),
             'media_contacts' => $ici(DB::table('media'))->where('email', $email)->get()->toArray(),
 
             // Donnee de l'article 9 (sante) : elle est detenue, elle doit donc
             // etre communiquee a la personne qui la demande.
-            'health_practitioners' => $ici(DB::table('health_practitioners'))->where('email', $email)->get()->toArray(),
+            'health_practitioners' => $nettes($livrees('health_practitioners', DB::table('health_practitioners'))),
 
             'email_messages' => DB::table('email_messages')
                 // Cette table ne porte pas d'espace : c'est son fil qui le dit.
@@ -187,7 +220,16 @@ class GdprPortabilityService
                     $q->whereRaw('lower(from_address::text) = ?', [$email])
                         ->orWhereRaw('to_addresses::text ILIKE ?', [$motif]);
                 })
-                ->get()->map(static fn (stdClass $l): ?array => DonneesDeTiers::courriel($l, $email))->filter()->values()->all(),
+                ->get()->map(static function (stdClass $l) use ($email, $partagee, $fils, &$retenus): ?array {
+                    $courriel = DonneesDeTiers::courriel($l, $email);
+                    if ($courriel !== null && $partagee && ! isset($fils[(int) $l->thread_id])) {
+                        $retenus++;
+
+                        return null;
+                    }
+
+                    return $courriel;
+                })->filter()->values()->all(),
 
             // 🔴 LE VERDICT DE DELIVRABILITE — LE JUMEAU OUBLIE (B10-004).
             //
@@ -212,6 +254,7 @@ class GdprPortabilityService
                 ->whereRaw('body ILIKE ?', [$motif])
                 ->get(['type', 'title', 'body', 'created_at'])
                 ->filter(static fn (stdClass $l): bool => DonneesDeTiers::cite($l->body, $email))
+                ->filter($auDoute)
                 ->map(static fn (stdClass $l): mixed => DonneesDeTiers::masquer((array) $l, $email))->values()->all(),
 
             // ── LES QUATRE REGISTRES D'OPPOSITION ────────────────────────────
@@ -249,7 +292,8 @@ class GdprPortabilityService
             // raison de plus pour qu'elle puisse la consulter.
             'listes_ne_pas_appeler' => DB::table('dnc_entries')
                 ->whereRaw('lower(email::text) = ?', [$email])
-                ->get(['email', 'phone', 'created_at'])->toArray(),
+                ->get(['email', 'phone', 'created_at'])
+                ->map(static fn (stdClass $l): array => ['phone' => $l->phone === null || $auDoute() ? $l->phone : null] + (array) $l)->all(),
 
             // ── SON COMPTE DU CRM, ET CE QUI Y MENE (B10-004) ────────────────
             //
@@ -275,7 +319,7 @@ class GdprPortabilityService
                     'email_verified_at', 'first_login_completed_at',
                     'last_login_at', 'last_login_ip', 'last_login_user_agent',
                     'totp_enabled_at', 'created_at', 'updated_at', 'deleted_at',
-                ])->toArray(),
+                ])->filter($auDoute)->values()->all(),
 
             // On ne rend PAS `invited_by` ni `accepted_by` : identifiants de
             // TIERS (celui qui a invite), meme raison que `notifications.user_id`.
@@ -297,7 +341,7 @@ class GdprPortabilityService
             // valeur pour elle et porteur du meme jeton).
             'sessions_ouvertes' => $ici(DB::table('sessions'))
                 ->whereIn('user_id', DB::table('users')->where('email', $email)->select('id'))
-                ->get(['workspace_id', 'ip_address', 'user_agent', 'last_activity'])->toArray(),
+                ->get(['workspace_id', 'ip_address', 'user_agent', 'last_activity'])->filter($auDoute)->values()->all(),
 
             // Les SIGNAUX transmis au site a son sujet (opposition, effacement).
             // La table les conserve comme preuve de transmission ; la personne
@@ -308,6 +352,10 @@ class GdprPortabilityService
                     ->orWhereRaw("jsonb_exists(payload -> 'personne_empreintes', ?)", [hash('sha256', $email)]))
                 ->get(['event_type', 'scope', 'status', 'sent_at', 'created_at'])->toArray(),
         ];
+
+        $aVerifier = ['fiches' => $lues->retenues(), 'elements' => $retenus];
+        $data['a_verifier'] = $aVerifier + ['message' => array_sum($aVerifier) === 0 ? null
+            : "Cette adresse figure aussi sous un autre nom, ou près de données dont nous ne savons pas à qui elles sont : {$aVerifier['fiches']} fiche(s) et {$aVerifier['elements']} autre(s) élément(s) n’ont pas été joints. Écrivez-nous si vous pensez qu’ils vous concernent."];
 
         // Un texte mal encodé ne fait pas échouer tout le dossier ; tout autre défaut lève, et la demande reste ouverte.
         $chiffre = Crypt::encryptString(json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
@@ -325,7 +373,26 @@ class GdprPortabilityService
             throw new RuntimeException('Dossier RGPD non écrit sur le disque.');
         }
 
-        return ['token' => $jeton, 'expires_at' => $echeance->toIso8601String(), 'size' => strlen($chiffre)];
+        return ['token' => $jeton, 'expires_at' => $echeance->toIso8601String(), 'size' => strlen($chiffre), 'a_verifier' => $aVerifier];
+    }
+
+    /**
+     * Les fiches d'organisation qui portent l'adresse, ou un numéro des seules fiches livrées. Plusieurs espaces : non cherché.
+     *
+     * @param  list<int>  $contacts
+     * @param  list<int>  $personnes
+     * @return list<array{id: int, denomination: ?string, emplacements: list<array{emplacement: string, valeur: string}>}>
+     */
+    private static function organisations(string $email, array $contacts, array $personnes, ?string $espace): array
+    {
+        if ($espace === null) {
+            return [];
+        }
+        $lire = static fn (string $colonne): array => array_values(array_map('strval', array_filter(DB::table('contacts')
+            ->where('workspace_id', $espace)->whereIn('id', $contacts)->selectRaw($colonne . ' AS v')->pluck('v')->all())));
+        $numeros = [...$lire('phone'), ...array_map('strval', array_filter(DB::table('personnes')->where('workspace_id', $espace)->whereIn('id', $personnes)->pluck('phone')->all()))];
+
+        return EffacementCoordonneesFiches::fichesPortant($email, EffacementCoordonneesFiches::numerosPersonnels(array_values(array_unique($numeros)), $email, $lire(EffacementCoordonneesFiches::CLE_NOM), $espace), $espace);
     }
 
     /** Le fichier porte l'EMPREINTE du jeton, jamais le jeton : lister le dossier ne donne aucun lien. */

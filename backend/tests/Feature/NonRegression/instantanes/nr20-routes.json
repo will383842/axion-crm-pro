@@ -140,6 +140,7 @@
     "GET /api/v1/reglages/secteurs | api,auth,first-login,permission,workspace",
     "GET /api/v1/rgpd/export/{token} | api,delai-sql,throttle",
     "GET /api/v1/rgpd/requests | api,auth,first-login,permission,workspace",
+    "GET /api/v1/rgpd/requests/{req}/fiches | api,auth,first-login,permission,workspace",
     "GET /api/v1/rotations | api,auth,first-login,permission,workspace",
     "GET /api/v1/saved-views | api,auth,first-login,permission,workspace",
     "GET /api/v1/saved-views/{saved_view} | api,auth,first-login,permission,workspace",

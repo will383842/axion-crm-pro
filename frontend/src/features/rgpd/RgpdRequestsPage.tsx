@@ -22,6 +22,7 @@ import { RESERVE_AU_PROPRIETAIRE } from '@/lib/permissions';
 import { useDroits } from '@/features/origines/droits';
 import { Pagination } from '@/features/companies/components/Pagination';
 import { LiensAVerifier, LignesAVerifier, lignesDuBilan } from '@/features/contacts-a-valider/LignesAVerifier';
+import { FichesAVerifier, useFichesAVerifier } from './FichesAVerifier';
 import { DossierRemis, avecDossier, leJour, lienRemis, type LienRemis } from './DossierRemis';
 import { toast } from 'sonner';
 
@@ -100,10 +101,10 @@ const TYPE_OPTIONS: Array<{ id: RgpdType | 'all'; label: string; article?: strin
   { id: 'opposition', label: 'Opposition', article: 'art. 21' },
 ];
 
-/** Le message du serveur quand le dossier n'a pas pu être fabriqué : la demande n'a pas changé. */
+/** Le message du serveur quand aucun dossier n'a été fabriqué : la demande n'a pas changé. */
 function dossierNonFabrique(e: unknown): string | null {
   const recu = (e as { response?: { data?: { error?: string; message?: string } } } | null)?.response?.data;
-  return recu?.error === 'dossier_non_fabrique' ? recu.message ?? 'Le dossier n’a pas pu être fabriqué.' : null;
+  return recu?.error === 'dossier_non_fabrique' || recu?.error === 'fiche_hors_demande' ? recu.message ?? 'Le dossier n’a pas pu être fabriqué.' : null;
 }
 
 const GRID = 'minmax(140px,1fr) minmax(240px,1.4fr) 130px 180px 180px 140px';
@@ -208,6 +209,9 @@ export function RgpdRequestsPage() {
   };
   const fermerCreation = () => { setNewOpen(false); setNewEmail(''); setNewType('erasure'); };
   const creation = useFermetureRetenue(createMut.isPending, fermerCreation, createMut.isPaused);
+  /** La demande dont on prépare le dossier : ses fiches sont relues à chaque ouverture. */
+  const enPreparation = aRefaire ?? (processOpen !== null && avecDossier(processOpen.type) ? processOpen : null);
+  const choix = useFichesAVerifier(remis === null ? enPreparation?.id ?? null : null);
   /** Un second clic peut arriver avant que le bouton ne se grise : un seul envoi à la fois par geste et par demande. */
   const enVol = useRef(new Set<string>());
   const uneFois = (cle: string, envoyer: () => void) => {
@@ -226,7 +230,7 @@ export function RgpdRequestsPage() {
       (
         await api.post<{ request: RgpdRequest; result: unknown }>(
           `/rgpd/requests/${id}/process`,
-          { note: processNote },
+          { note: processNote, ...(choix.refs.length > 0 ? { fiches: choix.refs } : {}) },
           { timeout: DELAI_EXPORT },
         )
       ).data,
@@ -245,7 +249,7 @@ export function RgpdRequestsPage() {
         void qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
         return;
       }
-      if (dossierNonFabrique(e) !== null) return; // dit dans la fenêtre, qui reste ouverte
+      if (dossierNonFabrique(e) !== null) { void choix.lecture.refetch(); return; } // dit dans la fenêtre, qui reste ouverte
       if (!reponsePerdue(e)) { toast.error((qualifierErreur(e).status === 422 ? messageApiLisible(e) : null) ?? 'Erreur traitement'); return; }
       toast.error('La réponse du serveur s’est perdue : la demande est peut-être traitée. Vérifiez son statut dans la liste avant de recommencer.');
       fermerTraitement(id);
@@ -255,7 +259,7 @@ export function RgpdRequestsPage() {
 
   const lienMut = useMutation({
     mutationFn: async (id: number) =>
-      (await api.post<{ request: RgpdRequest; result: unknown }>(`/rgpd/requests/${id}/lien`, {}, { timeout: DELAI_EXPORT })).data,
+      (await api.post<{ request: RgpdRequest; result: unknown }>(`/rgpd/requests/${id}/lien`, choix.refs.length > 0 ? { fiches: choix.refs } : {}, { timeout: DELAI_EXPORT })).data,
     onSuccess: (rendu) => {
       setARefaire(null);
       setRemis(lienRemis(rendu.request.subject_email, rendu.result));
@@ -409,7 +413,7 @@ export function RgpdRequestsPage() {
                       size="sm"
                       disabled={!peutTraiter}
                       title={peutTraiter ? undefined : RESERVE_AU_PROPRIETAIRE}
-                      onClick={() => { processMut.reset(); setProcessNote(''); setProcessOpen(r); }}
+                      onClick={() => { processMut.reset(); choix.oublier(); setProcessNote(''); setProcessOpen(r); }}
                     >
                       Traiter
                     </Button>
@@ -422,7 +426,7 @@ export function RgpdRequestsPage() {
                         size="sm"
                         disabled={!peutTraiter}
                         title={peutTraiter ? undefined : RESERVE_AU_PROPRIETAIRE}
-                        onClick={() => { lienMut.reset(); setARefaire(r); }}
+                        onClick={() => { lienMut.reset(); choix.oublier(); setARefaire(r); }}
                       >
                         Refaire le lien
                       </Button>
@@ -525,6 +529,7 @@ export function RgpdRequestsPage() {
               iconLeft={<ShieldCheck className="h-3.5 w-3.5" />}
               onClick={() => processOpen && uneFois(`traiter-${processOpen.id}`, () => processMut.mutate(processOpen.id))}
               loading={processMut.isPending}
+              disabled={!choix.pret}
             >
               Marquer comme traitée
             </Button>
@@ -544,7 +549,10 @@ export function RgpdRequestsPage() {
           />
         </label>
         {processOpen && avecDossier(processOpen.type) ? (
-          <p className="mt-3 text-sm text-slate-700 dark:text-slate-200">Le CRM fabrique le dossier de cette personne, puis vous montre le lien à lui donner.</p>
+          <>
+            <p className="mt-3 text-sm text-slate-700 dark:text-slate-200">Le CRM fabrique le dossier de cette personne, puis vous montre le lien à lui donner.</p>
+            <FichesAVerifier {...choix} bloque={processMut.isPending} />
+          </>
         ) : null}
         {processMut.variables === processOpen?.id && dossierNonFabrique(processMut.error) !== null ? (
           <p role="alert" className="mt-3 text-sm text-rose-700 dark:text-rose-300">{dossierNonFabrique(processMut.error)}</p>
@@ -559,11 +567,12 @@ export function RgpdRequestsPage() {
         footer={
           <>
             <Button variant="secondary" onClick={refaire.fermer}>Annuler</Button>
-            <Button variant="primary" loading={lienMut.isPending} onClick={() => aRefaire && uneFois(`lien-${aRefaire.id}`, () => lienMut.mutate(aRefaire.id))}>Fabriquer un nouveau lien</Button>
+            <Button variant="primary" loading={lienMut.isPending} disabled={!choix.pret} onClick={() => aRefaire && uneFois(`lien-${aRefaire.id}`, () => lienMut.mutate(aRefaire.id))}>Fabriquer un nouveau lien</Button>
           </>
         }
       >
         <p className="text-sm text-slate-700 dark:text-slate-200">Un nouveau dossier est fabriqué avec les données d’aujourd’hui. L’ancien lien cessera de marcher.</p>
+        {aRefaire !== null ? <FichesAVerifier {...choix} bloque={lienMut.isPending} /> : null}
         {refaire.avis}
         {lienMut.isError ? (
           <p role="alert" className="mt-3 text-sm text-rose-700 dark:text-rose-300">

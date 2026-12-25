@@ -8,6 +8,8 @@ export interface LienRemis {
   adresse: string;
   lien: string;
   expireLe: string;
+  /** Ce que le dossier ne contient pas, faute de savoir à qui c'est. */
+  retenus: { fiches: number; elements: number };
 }
 
 /** Les demandes auxquelles on répond par un dossier. */
@@ -15,9 +17,9 @@ export const avecDossier = (type: string): boolean => type === 'access' || type 
 
 /** Le lien rendu par le serveur, ou null si sa réponse n'en porte pas. */
 export function lienRemis(adresse: string, resultat: unknown): LienRemis | null {
-  const { token, expires_at: expireLe } = (resultat ?? {}) as { token?: unknown; expires_at?: unknown };
+  const { token, expires_at: expireLe, a_verifier: retenus } = (resultat ?? {}) as { token?: unknown; expires_at?: unknown; a_verifier?: LienRemis['retenus'] };
   if (typeof token !== 'string' || typeof expireLe !== 'string') return null;
-  return { adresse, expireLe, lien: new URL(`${api.defaults.baseURL ?? ''}/rgpd/export/${token}`, window.location.origin).href };
+  return { adresse, expireLe, retenus: retenus ?? { fiches: 0, elements: 0 }, lien: new URL(`${api.defaults.baseURL ?? ''}/rgpd/export/${token}`, window.location.origin).href };
 }
 
 export const leJour = (iso: string): string => new Date(iso).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' });
@@ -37,6 +39,7 @@ export function DossierRemis({ remis, onClose }: { remis: LienRemis | null; onCl
       setEtat('Copie impossible : le lien est sélectionné, copiez-le avec Ctrl + C.');
     }
   };
+  const { fiches, elements } = remis.retenus;
   const fermer = () => { setEtat(null); onClose(); };
 
   return (
@@ -45,6 +48,12 @@ export function DossierRemis({ remis, onClose }: { remis: LienRemis | null; onCl
         <p>
           Donnez ce lien à <strong className="break-all">{remis.adresse}</strong>, et à personne d’autre : il suffit à lire tout le dossier. Le CRM n’envoie rien, c’est à vous de le transmettre.
         </p>
+        {fiches + elements > 0 ? (
+          <p className="font-medium text-amber-900 dark:text-amber-200">
+            Dossier incomplet, et il le dit : {fiches} fiche{fiches > 1 ? 's' : ''} et {elements} autre{elements > 1 ? 's' : ''} élément{elements > 1 ? 's' : ''} retenus, faute de savoir s’ils sont à cette personne.
+          </p>
+        ) : null}
+        <p>Relisez-le avant de le donner : dans un texte libre, le nom ou le téléphone d’une autre personne peut rester.</p>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
           <label className="block min-w-0 flex-1">
             <span className="mb-1 block font-medium">Lien du dossier</span>

@@ -70,7 +70,7 @@ final class DonneesDeTiers
         $l = (array) $ligne;
         unset($l['user_id']); // le collègue qui a agi
         $l['payload'] = json_decode((string) $l['payload'], true);
-        $sienne = in_array($l['person_key'], $cles, true) || in_array((int) $l['contact_id'], $fiches, true);
+        $sienne = self::sienne($ligne, $cles, $fiches, false);
         if (! $sienne && ! self::cite([$l['payload'], $l['content'], $l['title']], $email)) {
             return null;
         }
@@ -79,6 +79,44 @@ final class DonneesDeTiers
         }
 
         return (array) self::masquer($l, $email);
+    }
+
+    /**
+     * Cette activité est-elle rattachée à elle ? `$adressePartagee` : si elle nomme un contact, lui seul compte, la clé de personne ne prouve plus rien.
+     *
+     * @param  list<string>  $cles
+     * @param  list<int>  $fiches
+     */
+    public static function sienne(stdClass $l, array $cles, array $fiches, bool $adressePartagee): bool
+    {
+        $parContact = in_array((int) $l->contact_id, $fiches, true);
+
+        return $adressePartagee && $l->contact_id !== null ? $parContact : $parContact || in_array($l->person_key, $cles, true);
+    }
+
+    /**
+     * Rattachée à l'une des personnes de l'adresse, ou citant l'adresse entière.
+     *
+     * @param  list<string>  $cles
+     * @param  list<int>  $fiches
+     */
+    public static function concerne(stdClass $l, string $email, array $cles, array $fiches): bool
+    {
+        return self::sienne($l, $cles, $fiches, false) || self::cite([json_decode((string) $l->payload, true), $l->content, $l->title], $email);
+    }
+
+    /**
+     * Une fiche à elle, sans les adresses de quelqu'un d'autre. Les colonnes JSON sont lues avant d'être masquées, puis réécrites telles quelles.
+     *
+     * @return array<string, mixed>
+     */
+    public static function fiche(stdClass $ligne, string $email): array
+    {
+        return array_map(static function (mixed $v) use ($email): mixed {
+            $lu = is_string($v) && in_array($v[0] ?? '', ['{', '['], true) ? json_decode($v, true) : null;
+
+            return is_array($lu) && $lu !== [] ? json_encode(self::masquer($lu, $email), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : self::masquer($v, $email);
+        }, (array) $ligne);
     }
 
     /**

@@ -11,6 +11,8 @@ use App\Http\Controllers\Api\Crm\ATraiterController;
 use App\Models\RgpdRequest;
 use App\Services\Auth\EspaceSansProprietaire;
 use App\Services\Dedup\DeduplicationService;
+use App\Services\Rgpd\FicheHorsDemande;
+use App\Services\Rgpd\FichesDuDemandeur;
 use App\Services\Rgpd\GdprErasureService;
 use App\Services\Rgpd\GdprPortabilityService;
 use App\Support\MasquageCoordonnees;
@@ -44,6 +46,9 @@ class RgpdRequestsController extends ApiController
         'traitee' => ['done', 'rejected', 'expired'],
         'toutes' => null,
     ];
+
+    /** Les fiches désignées comme celles du demandeur, `table:id` ; `FichesDuDemandeur` vérifie qu'elles portent bien son adresse. */
+    private const FICHES = ['fiches' => ['sometimes', 'array', 'max:500'], 'fiches.*' => ['string', 'distinct', 'regex:/^[a-z_]{1,30}:[1-9][0-9]{0,17}$/D']];
 
     private const STATUTS_FILTRE = ['ouverte', 'traitee', 'toutes'];
 
@@ -224,7 +229,7 @@ class RgpdRequestsController extends ApiController
             // controleur la jetait sans la lire : l'operateur ecrivait la trace
             // de son geste dans le vide. Elle est desormais VALIDEE et ARCHIVEE.
             'note' => ['nullable', 'string', 'max:2000'],
-        ]);
+        ] + self::FICHES);
         $note = trim((string) ($valide['note'] ?? ''));
 
         // ── ARTICLE 16 : LE SEUL DROIT QUE CE CRM NE SAIT PAS EXECUTER ───────
@@ -244,7 +249,7 @@ class RgpdRequestsController extends ApiController
         }
 
         if (in_array($req->type, GdprPortabilityService::TYPES_AVEC_EXPORT, true)) {
-            return $this->remettreDossier($r, $req, $note);
+            return $this->remettreDossier($r, $req, $note, $valide['fiches'] ?? []);
         }
 
         // STOP-T4-CRM (anti-boucle) : une demande créée par le SITE
@@ -336,7 +341,29 @@ class RgpdRequestsController extends ApiController
             return response()->json(['error' => 'demande_sans_dossier'], 409);
         }
 
-        return $this->remettreDossier($r, $req, null);
+        return $this->remettreDossier($r, $req, null, $r->validate(self::FICHES)['fiches'] ?? []);
+    }
+
+    /**
+     * @OA\Get(path="/rgpd/requests/{req}/fiches", tags={"RGPD"}, summary="Avant la remise : les fiches à départager si plusieurs noms partagent l'adresse",
+     *     security={{"sanctumCookie":{}}},
+     *
+     *     @OA\Parameter(name="req", in="path", required=true, @OA\Schema(type="integer")),
+     *
+     *     @OA\Response(response=200, description="Fiches à désigner ; liste vide si l'adresse n'a qu'un nom"),
+     *     @OA\Response(response=409, description="Demande sans dossier"))
+     */
+    public function fiches(RgpdRequest $req): JsonResponse
+    {
+        $this->refuserHorsEspace($req);
+        if (! in_array($req->type, GdprPortabilityService::TYPES_AVEC_EXPORT, true)) {
+            return response()->json(['error' => 'demande_sans_dossier'], 409);
+        }
+        $fiches = FichesDuDemandeur::lire(mb_strtolower(trim($req->subject_email)), (string) $req->workspace_id)->aDesigner();
+        $dernier = last((array) ($req->metadata['designations'] ?? [])) ?: [];
+
+        return $this->ok(['partagee' => $fiches !== [], 'fiches' => $fiches,
+            'designees' => array_values(array_intersect((array) ($dernier['designees'] ?? []), array_column($fiches, 'ref')))])->header('Cache-Control', 'no-store, private');
     }
 
     /**
@@ -344,22 +371,31 @@ class RgpdRequestsController extends ApiController
      * ne passe à « traitée » qu'avec son dossier écrit. Le jeton en clair ne va ni en base ni dans les journaux (B15-013) ; le CRM n'envoie rien.
      *
      * @param  ?string  $note  null : la demande est déjà traitée, on refait seulement son lien
+     * @param  list<string>  $fiches  celles du demandeur, si plusieurs noms partagent l'adresse
      */
-    private function remettreDossier(Request $r, RgpdRequest $req, ?string $note): JsonResponse
+    private function remettreDossier(Request $r, RgpdRequest $req, ?string $note, array $fiches): JsonResponse
     {
         try {
-            $reponse = DB::transaction(function () use ($r, $req, $note): ?array {
+            $reponse = DB::transaction(function () use ($r, $req, $note, $fiches): ?array {
                 $demande = RgpdRequest::query()->whereKey($req->id)->lockForUpdate()->firstOrFail();
                 if (($demande->status === 'done') !== ($note === null)) {
                     return null;
                 }
-                $dossier = $this->portability->export($demande->subject_email, $demande);
+                $dossier = $this->portability->export($demande->subject_email, $demande, $fiches);
+                if ($fiches !== [] || $dossier['a_verifier']['fiches'] > 0) {
+                    // Qui a désigné quoi, et quand : ajouté à la demande, jamais remplacé. Le journal des actions garde le geste lui-même.
+                    $meta = (array) $demande->metadata;
+                    $meta['designations'][] = ['par' => $r->user()?->id, 'le' => now()->toIso8601String(), 'designees' => $fiches, 'retenues' => $dossier['a_verifier']['fiches']];
+                    $demande->update(['metadata' => $meta]);
+                }
                 if ($note !== null) {
                     $this->fermer($r, $demande, ['result' => array_diff_key($dossier, ['token' => 1])] + ($note === '' ? [] : ['note' => $note]));
                 }
 
                 return ['request' => $demande->fresh(), 'result' => $dossier];
             });
+        } catch (FicheHorsDemande) {
+            return response()->json(['error' => 'fiche_hors_demande', 'message' => 'Les fiches de cette adresse ont changé. Vérifiez votre choix, puis recommencez.'], 422);
         } catch (Throwable $e) {
             // Jamais le message : une erreur SQL cite l'adresse.
             Log::error('rgpd.dossier non fabrique', ['exception' => $e::class]);

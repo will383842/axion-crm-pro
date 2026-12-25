@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\EnvoiAlertesController;
+use App\Http\Controllers\Api\EnvoiIpDomaineController;
 use App\Http\Controllers\Api\EnvoiReglagesController;
 use App\Http\Controllers\Api\EnvoiServeurAccesController;
 use App\Http\Controllers\Api\NotificationsController;
@@ -42,4 +43,11 @@ Route::get('/envoi/reglages/serveur-acces', [EnvoiServeurAccesController::class,
 Route::middleware(['permission:workspaces.manage', 'throttle:envoi-infra-ecriture'])->group(function () {
     Route::post('/envoi/reglages/serveur-acces/code', [EnvoiServeurAccesController::class, 'demander']);
     Route::post('/envoi/reglages/serveur-acces/{id}/confirmer', [EnvoiServeurAccesController::class, 'confirmer'])->whereUuid('id');
+});
+
+// EM-12 : adresses IP d'envoi, IP d'un domaine, adaptateur d'un domaine. Même parcours : droit, limite de fréquence, PUIS code au propriétaire.
+Route::get('/envoi/reglages/ip-domaines', [EnvoiIpDomaineController::class, 'etat'])->middleware('permission:users.manage');
+Route::middleware(['permission:workspaces.manage', 'throttle:envoi-infra-ecriture'])->group(function () {
+    Route::post('/envoi/reglages/ip-domaines/code', [EnvoiIpDomaineController::class, 'demander']);
+    Route::post('/envoi/reglages/ip-domaines/{id}/confirmer', [EnvoiIpDomaineController::class, 'confirmer'])->whereUuid('id');
 });

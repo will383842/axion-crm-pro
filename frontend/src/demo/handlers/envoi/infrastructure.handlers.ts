@@ -37,6 +37,7 @@ export const PLAFOND_BOITE = 150;
 const DOMAINES_PAR_SERVEUR = 3;
 const ORDRE_DMARC: readonly PolitiqueDmarc[] = ['none', 'quarantine', 'reject'];
 const JOURS_ENTRE_ETAPES_DMARC = 28;
+const DKIM_INDISPONIBLE = 'La création des clés n’est pas disponible : aucun serveur d’envoi n’est configuré pour cet espace.';
 
 // ── Données de la zone ─────────────────────────────────────────────────────
 
@@ -595,6 +596,19 @@ export const handlers: HttpHandler[] = [
     if (domaine.etat === 'gris') demoDb.domaines.modifier(domaine.id, { etat: 'bleu' });
     return HttpResponse.json({ dns: lignesDns(domaine) });
   }),
+
+  // EM-14 : comme à la livraison, aucun serveur d'envoi. Aucune clé, même fausse, n'est montrée en démonstration.
+  http.get(api('/envoi/domaines/:id/dkim'), async ({ params }) => {
+    await delai();
+    if (!demoDb.domaines.trouver(String(params['id']))) return erreur(404, 'introuvable', 'Domaine introuvable.');
+    return HttpResponse.json<components['schemas']['ClesDkim']>({ disponible: false, raison: 'serveur_non_configure', message: DKIM_INDISPONIBLE, cles: [] });
+  }),
+  ...['/envoi/domaines/:id/dkim', '/envoi/domaines/:id/dkim/code'].map((chemin) =>
+    http.post(api(chemin), async () => {
+      await delai();
+      return erreur(409, 'dkim_non_disponible', DKIM_INDISPONIBLE);
+    }),
+  ),
 
   http.post(api('/envoi/domaines/:id/dmarc'), async ({ request, params }) => {
     await delai();

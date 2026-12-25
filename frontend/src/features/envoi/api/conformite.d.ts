@@ -370,6 +370,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/envoi/reglages/ip-domaines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Adresses IP d'envoi, IP et adaptateur de chaque domaine (lu en base, aucun appel réseau) */
+        get: operations["lireIpDomaines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/envoi/reglages/ip-domaines/{id}/confirmer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirmer avec le code reçu, en renvoyant le même changement (retire le feu vert) */
+        post: operations["confirmerIpDomaines"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/envoi/reglages/ip-domaines/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Préparer un changement d'IP, de lien ou d'adaptateur et envoyer un code au propriétaire */
+        post: operations["demanderCodeIpDomaines"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/envoi/reglages/regles": {
         parameters: {
             query?: never;
@@ -597,6 +648,28 @@ export interface components {
                 motif: string;
             }[];
             valides: number;
+        };
+        IpDomaines: {
+            domaines: {
+                /** @enum {string} */
+                adaptateur: "faux" | "kumo" | "smtp";
+                /**
+                 * @description Raison pour laquelle ce domaine ne peut pas envoyer.
+                 * @enum {string|null}
+                 */
+                blocage: "sans_ip" | "ip_hors_service" | null;
+                /** @enum {string|null} */
+                flux: "prospection" | "lettre" | "reseau" | null;
+                ip: string | null;
+                nom: string;
+            }[];
+            ips: {
+                domaines: string[];
+                en_service: boolean;
+                /** @enum {string} */
+                flux: "prospection" | "lettre" | "reseau";
+                ip: string;
+            }[];
         };
         ModeAbsence: {
             actif: boolean;
@@ -1369,6 +1442,115 @@ export interface operations {
         };
         responses: {
             200: components["responses"]["Identite"];
+        };
+    };
+    lireIpDomaines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description État des adresses IP et des domaines d'envoi. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IpDomaines"];
+                };
+            };
+        };
+    };
+    confirmerIpDomaines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description Pour adaptateur ; smtp est refusé (422).
+                     * @enum {string}
+                     */
+                    adaptateur?: "faux" | "kumo";
+                    code: string;
+                    /** @description Pour adaptateur et lien. */
+                    domaine?: string;
+                    /**
+                     * @description Pour ip_ajoutee.
+                     * @enum {string}
+                     */
+                    flux?: "prospection" | "lettre" | "reseau";
+                    /** @enum {string} */
+                    geste: "adaptateur" | "lien" | "ip_ajoutee" | "ip_retiree";
+                    /** @description IPv4 ; pour lien, ip_ajoutee et ip_retiree. */
+                    ip?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description État des adresses IP et des domaines d'envoi. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IpDomaines"];
+                };
+            };
+        };
+    };
+    demanderCodeIpDomaines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description Pour adaptateur ; smtp est refusé (422).
+                     * @enum {string}
+                     */
+                    adaptateur?: "faux" | "kumo";
+                    /** @description Pour adaptateur et lien. */
+                    domaine?: string;
+                    /**
+                     * @description Pour ip_ajoutee.
+                     * @enum {string}
+                     */
+                    flux?: "prospection" | "lettre" | "reseau";
+                    /** @enum {string} */
+                    geste: "adaptateur" | "lien" | "ip_ajoutee" | "ip_retiree";
+                    /** @description IPv4 ; pour lien, ip_ajoutee et ip_retiree. */
+                    ip?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Code envoyé, valable 10 minutes. Rien n'a encore changé. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        demande_id: string;
+                        expire_le: components["schemas"]["Horodatage"];
+                    };
+                };
+            };
         };
     };
     lireRegles: {

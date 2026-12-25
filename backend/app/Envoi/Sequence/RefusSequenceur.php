@@ -32,6 +32,7 @@ final class RefusSequenceur
         EnvoiAutorise::FLUX_INCONNU,
         EnvoiAutorise::ENTITE_ABSENTE,
         EnvoiAutorise::SEGMENT_FERME,
+        EnvoiAutorise::ART14_DELAI, // attente datée : reporté SANS compteur par le séquenceur, après contrôle de l'opposition
     ];
 
     /** @var list<string> arrêter */
@@ -42,6 +43,8 @@ final class RefusSequenceur
         EnvoiAutorise::VERDICT_ABSENT, // sauf verdict « valide » périmé ou absent/« inconnu » : reporté par le séquenceur (B3-B)
         EnvoiAutorise::ART14_DEPASSE,
         EnvoiAutorise::ART14_DATE_INCONNUE,
+        EnvoiAutorise::ART14_TIERS_NON_INFORME,
+        EnvoiAutorise::INFORMATION_DEJA_DONNEE,
         EnvoiAutorise::DATE_FUTURE,
         EnvoiAutorise::SEGMENT_INCONNU,
         EnvoiAutorise::SEGMENT_SENSIBLE,

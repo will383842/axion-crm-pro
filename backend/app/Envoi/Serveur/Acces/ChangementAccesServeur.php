@@ -48,10 +48,7 @@ final class ChangementAccesServeur
      */
     public function demander(string $ws, string $userId, string $courrielProprietaire, string $source, string $geste, ?AccesServeur $nouveau): array
     {
-        // Le code est un secret : avant toute écriture, refuser un transport qui le laisserait dans un journal.
-        if (! CanalEmail::transportSur()) {
-            throw new ErreurCreation('transport_courriel_non_sur', 'Le courriel du code ne peut pas partir : le transport d’authentification n’est pas sûr (MAIL_MAILER_AUTH). Prévenez l’administrateur.', 503);
-        }
+        self::exigerTransportSur();
         $chiffre = ['acces_chiffre' => null, 'cle_empreinte' => null];
         if ($geste === 'pose') {
             if ($nouveau === null) {
@@ -60,15 +57,38 @@ final class ChangementAccesServeur
             $chiffre = $this->acces->chiffrer($ws, $source, $nouveau);
             $this->exigerAdresseSure($nouveau->url); // résolution DNS : hors transaction
         }
-        $id = (string) Str::uuid();
-        $code = sprintf('%06d', random_int(0, 999999));
-        $expire = $this->sousVerrou($ws, function () use ($ws, $userId, $source, $geste, $chiffre, $id, $code): string {
+        $controle = function () use ($ws, $source, $geste): void {
             if (! DB::table('envoi_serveurs')->where('workspace_id', $ws)->where('source', $source)->exists()) {
                 throw ErreurCreation::conflit('serveur_non_inscrit', 'Ce serveur n’est pas encore inscrit dans cet espace : l’administrateur l’inscrit d’abord (commande envoi:serveur).');
             }
             if ($geste === 'retire' && ! $this->lignes($ws, $source, 'actif')->exists()) {
                 throw ErreurCreation::conflit('aucun_acces', 'Aucun accès n’est enregistré dans le CRM pour ce serveur.');
             }
+        };
+        $quoi = ($geste === 'pose' ? 'enregistrer un nouvel accès au serveur d’envoi' : 'retirer l’accès au serveur d’envoi') . " « {$source} »";
+
+        return $this->emettre($ws, $userId, $courrielProprietaire, $source, $geste, $chiffre, '', $quoi, $controle);
+    }
+
+    /**
+     * Émet LE code de confirmation des réglages d'envoi (un seul système : aussi {@see ChangementIpDomaine}, EM-12).
+     *
+     * @param  'pose'|'retire'  $geste
+     * @param  array{acces_chiffre: ?string, cle_empreinte: ?string}  $chiffre
+     * @param  string  $contenu  ce que le code autorise, mêlé à son empreinte ; vide : la ligne le porte déjà
+     * @param  string  $quoi  suite de « Votre code pour … »
+     * @param  Closure(): void  $controle  joué sous le verrou, avant toute écriture
+     * @return array{demande_id: string, expire_le: string}
+     *
+     * @throws ErreurCreation
+     */
+    public function emettre(string $ws, string $userId, string $courrielProprietaire, string $source, string $geste, array $chiffre, string $contenu, string $quoi, Closure $controle): array
+    {
+        self::exigerTransportSur();
+        $id = (string) Str::uuid();
+        $code = sprintf('%06d', random_int(0, 999999));
+        $expire = $this->sousVerrou($ws, function () use ($ws, $userId, $source, $geste, $chiffre, $contenu, $controle, $id, $code): string {
+            $controle();
             $recents = DB::table('envoi_serveurs_acces')->where('workspace_id', $ws)
                 ->where('cree_le', '>', DB::raw("now() - interval '" . self::FENETRE_MINUTES . " minutes'"))->count();
             if ($recents >= self::CODES_PAR_FENETRE) {
@@ -79,11 +99,10 @@ final class ChangementAccesServeur
             return (string) DB::selectOne(
                 "INSERT INTO envoi_serveurs_acces (id, workspace_id, source, geste, acces_chiffre, cle_empreinte, demande_par, code_empreinte, expire_le)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, now() + interval '" . self::CODE_VALIDITE_MINUTES . " minutes') RETURNING expire_le",
-                [$id, $ws, $source, $geste, $chiffre['acces_chiffre'], $chiffre['cle_empreinte'], $userId, self::empreinteCode($id, $code)],
+                [$id, $ws, $source, $geste, $chiffre['acces_chiffre'], $chiffre['cle_empreinte'], $userId, self::empreinteCode($id, $code, $contenu)],
             )->expire_le;
         });
-        $quoi = $geste === 'pose' ? 'enregistrer un nouvel accès au serveur d’envoi' : 'retirer l’accès au serveur d’envoi';
-        if (! $this->canal->envoyerA($courrielProprietaire, 'Votre code pour le serveur d’envoi', "Votre code pour {$quoi} « {$source} » : {$code}\nIl est valable " . self::CODE_VALIDITE_MINUTES . ' minutes et ne sert qu’une fois. Si vous n’êtes pas à l’origine de cette demande, ne le donnez à personne et prévenez l’administrateur.')) {
+        if (! $this->canal->envoyerA($courrielProprietaire, 'Votre code pour le serveur d’envoi', "Votre code pour {$quoi} : {$code}\nIl est valable " . self::CODE_VALIDITE_MINUTES . ' minutes et ne sert qu’une fois. Si vous n’êtes pas à l’origine de cette demande, ne le donnez à personne et prévenez l’administrateur.')) {
             $this->sousVerrou($ws, fn () => $this->clore(DB::table('envoi_serveurs_acces')->where('workspace_id', $ws)->where('id', $id)));
 
             throw new ErreurCreation('courriel_indisponible', 'Le courriel du code n’a pas pu partir : réessayez dans quelques minutes.', 503);
@@ -95,8 +114,29 @@ final class ChangementAccesServeur
     /** @throws ErreurCreation 409 code faux, expiré, déjà utilisé, ou trop d'essais */
     public function confirmer(string $ws, string $userId, string $auteur, string $demandeId, #[SensitiveParameter] string $code): void
     {
+        $this->consommer($ws, $userId, $demandeId, $code, '', function (string $source, string $geste) use ($ws, $userId, $auteur, $demandeId): void {
+            $this->clore($this->lignes($ws, $source, 'actif'));
+            $demande = DB::table('envoi_serveurs_acces')->where('workspace_id', $ws)->where('id', $demandeId);
+            $demande->update($geste === 'pose'
+                ? ['etat' => 'actif', 'confirme_le' => DB::raw('now()')]
+                : ['etat' => 'clos', 'confirme_le' => DB::raw('now()'), 'clos_le' => DB::raw('now()')]);
+            $this->journal->journaliser($ws, 'serveur_envoi_acces_' . $geste, $userId, ['source' => $source]);
+            $this->feuVert->decider($ws, 'retire', 'Accès au serveur d’envoi modifié : nouveau feu vert exigé.', $auteur, null);
+        });
+    }
+
+    /**
+     * Vérifie le code puis joue $appliquer dans la MÊME transaction : un échec de $appliquer défait tout. $appliquer ferme la demande.
+     *
+     * @param  string  $contenu  le même qu'à l'émission, sinon le code est refusé
+     * @param  Closure(string $source, string $geste): void  $appliquer
+     *
+     * @throws ErreurCreation 409 code faux, expiré, déjà utilisé, pour un autre contenu, ou trop d'essais
+     */
+    public function consommer(string $ws, string $userId, string $demandeId, #[SensitiveParameter] string $code, string $contenu, Closure $appliquer): void
+    {
         // Un code faux est dit APRÈS le COMMIT : le refus ne doit pas défaire le compte des essais.
-        $accepte = $this->sousVerrou($ws, function () use ($ws, $userId, $auteur, $demandeId, $code): bool {
+        $accepte = $this->sousVerrou($ws, function () use ($ws, $userId, $demandeId, $code, $contenu, $appliquer): bool {
             // L'essai est compté AVANT la comparaison, en une seule instruction : des essais simultanés ne se partagent jamais un même compte.
             $d = DB::selectOne(
                 "UPDATE envoi_serveurs_acces SET tentatives = tentatives + 1
@@ -104,22 +144,23 @@ final class ChangementAccesServeur
                  RETURNING source, geste, code_empreinte",
                 [$demandeId, $ws, $userId, self::ESSAIS_MAX],
             );
-            if ($d === null || ! hash_equals((string) $d->code_empreinte, self::empreinteCode($demandeId, $code))) {
+            if ($d === null || ! hash_equals((string) $d->code_empreinte, self::empreinteCode($demandeId, $code, $contenu))) {
                 return false;
             }
-            $source = (string) $d->source;
-            $this->clore($this->lignes($ws, $source, 'actif'));
-            $demande = DB::table('envoi_serveurs_acces')->where('workspace_id', $ws)->where('id', $demandeId);
-            $demande->update($d->geste === 'pose'
-                ? ['etat' => 'actif', 'confirme_le' => DB::raw('now()')]
-                : ['etat' => 'clos', 'confirme_le' => DB::raw('now()'), 'clos_le' => DB::raw('now()')]);
-            $this->journal->journaliser($ws, 'serveur_envoi_acces_' . $d->geste, $userId, ['source' => $source]);
-            $this->feuVert->decider($ws, 'retire', 'Accès au serveur d’envoi modifié : nouveau feu vert exigé.', $auteur, null);
+            $appliquer((string) $d->source, (string) $d->geste);
 
             return true;
         });
         if (! $accepte) {
             throw ErreurCreation::conflit('code_invalide', 'Code invalide, expiré, déjà utilisé ou trop d’essais : demandez un nouveau code.');
+        }
+    }
+
+    /** Le code est un secret : avant toute écriture, refuser un transport qui le laisserait dans un journal. */
+    private static function exigerTransportSur(): void
+    {
+        if (! CanalEmail::transportSur()) {
+            throw new ErreurCreation('transport_courriel_non_sur', 'Le courriel du code ne peut pas partir : le transport d’authentification n’est pas sûr (MAIL_MAILER_AUTH). Prévenez l’administrateur.', 503);
         }
     }
 
@@ -144,9 +185,9 @@ final class ChangementAccesServeur
     }
 
     /** HMAC lié à la demande, clé dérivée d'APP_KEY : retirer un accès reste possible si la clé de chiffrement est perdue. */
-    private static function empreinteCode(string $demandeId, #[SensitiveParameter] string $code): string
+    private static function empreinteCode(string $demandeId, #[SensitiveParameter] string $code, string $contenu): string
     {
-        return hash_hmac('sha256', strtolower($demandeId) . '|' . $code, hash_hmac('sha256', 'envoi_serveurs_acces:code', (string) config('app.key'), true));
+        return hash_hmac('sha256', strtolower($demandeId) . '|' . $code . ($contenu === '' ? '' : '|' . $contenu), hash_hmac('sha256', 'envoi_serveurs_acces:code', (string) config('app.key'), true));
     }
 
     /**

@@ -205,6 +205,11 @@
 - Clé séparée perdue : les accès enregistrés sont illisibles et les appels refusés. Parade : sauvegarder la clé à part, ou retirer l'accès (possible sans la clé) et le saisir de nouveau.
 - Compte et messagerie du propriétaire volés ensemble : l'attaquant peut changer le serveur. Parade : le feu vert est retiré, rien ne part sans un nouvel accord.
 
+## Suite de D7 bis. IP d'envoi, IP et adaptateur d'un domaine (fiche EM-12, 25/12/2026)
+- Ces trois réglages se font aussi depuis la console, avec le code de D7 bis (même table, mêmes essais, même limite). Les commandes locales restent valables.
+- L'adaptateur ne change toujours que par la fonction journalisée `envoi_domaine_adaptateur_changer` (D11). La console refuse `smtp`.
+- Tout changement fait depuis la console retire le feu vert, dans la même transaction.
+
 ## 7. Effets sur les lots (plan 33)
 - **K1** : la route de réception des lots poussés est retirée. On ajoute :
   - le client HTTPS (TLS mutuel, épinglage, IPv4) ;

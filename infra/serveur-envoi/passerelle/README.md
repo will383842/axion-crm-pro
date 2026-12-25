@@ -42,6 +42,14 @@ Les `donnees` des événements peuvent contenir des adresses e-mail (données de
 - Monter un palier = éditer `limites.json` (et `version`, visible dans `GET /v1/sante`). Les plafonds du serveur restent supérieurs ou égaux à ceux du CRM.
 - Reste à faire : `GET /v1/compteurs` et le rapprochement horaire côté CRM.
 
+## Clés DKIM à la demande de la console (EM-14)
+`POST /v1/commandes/dkim_generer` (contrat : `envoi-serveur/contrat/README.md`). Éteint tant que `/etc/axion-envoi/passerelle/dkim-domaines.json`
+(modèle : `dkim-domaines.example.json`) n'existe pas : `{"<uuid-espace>": ["domaine", …]}`, `root:root 0644`, un domaine pour un seul espace. Le CRM ne
+peut ni la lire, ni l'étendre ; invalide, modifiable par d'autres ou appartenant au compte de la passerelle : 503.
+Les clés naissent dans `/var/lib/passerelle/dkim/<domaine>/` (`0700`, clés `0600`, compte de la passerelle), avec la disposition de
+`dkim/generer-dkim.sh`. KumoMTA ne lit pas ce dossier : root les pose avec `dkim/poser-dkim-console.sh` (RUNBOOK, « DKIM (K5) »). Autres chemins, pour
+un essai : `PASSERELLE_DKIM` et `PASSERELLE_DKIM_DOMAINES`.
+
 ## Tests
 ```bash
 cd infra/serveur-envoi/passerelle && composer install && vendor/bin/phpunit

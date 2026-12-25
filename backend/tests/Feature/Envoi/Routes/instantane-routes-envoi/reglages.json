@@ -177,5 +177,40 @@
             "throttle:envoi-infra-ecriture",
             "workspace"
         ]
+    },
+    {
+        "methode": "GET",
+        "uri": "api/v1/envoi/reglages/ip-domaines",
+        "middlewares": [
+            "api",
+            "auth:sanctum",
+            "first-login",
+            "permission:users.manage",
+            "workspace"
+        ]
+    },
+    {
+        "methode": "POST",
+        "uri": "api/v1/envoi/reglages/ip-domaines/code",
+        "middlewares": [
+            "api",
+            "auth:sanctum",
+            "first-login",
+            "permission:workspaces.manage",
+            "throttle:envoi-infra-ecriture",
+            "workspace"
+        ]
+    },
+    {
+        "methode": "POST",
+        "uri": "api/v1/envoi/reglages/ip-domaines/{id}/confirmer",
+        "middlewares": [
+            "api",
+            "auth:sanctum",
+            "first-login",
+            "permission:workspaces.manage",
+            "throttle:envoi-infra-ecriture",
+            "workspace"
+        ]
     }
 ]

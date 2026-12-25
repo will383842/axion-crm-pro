@@ -409,6 +409,7 @@ class AudienceBuilderService
      */
     public function refresh(EmailAudience $audience): void
     {
+        $commenceLe = now()->getTimestamp();
         Log::info('Audience refresh start', ['audience_id' => $audience->id]);
 
         $query = $this->buildQuery($audience->workspace_id, $audience->criteria ?? []);
@@ -456,6 +457,8 @@ class AudienceBuilderService
             'resource_id' => (string) $audience->id,
             'member_count' => $audience->member_count,
             'name' => $audience->name,
+            // Prouve qu'un lot plus ancien est dépassé (`SuiviCalcul`) ; absent d'un calcul par lot.
+            'commence_le' => $commenceLe,
         ]);
     }
 

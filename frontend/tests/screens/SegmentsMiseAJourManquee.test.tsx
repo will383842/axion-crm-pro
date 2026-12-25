@@ -1,6 +1,6 @@
 /** Segments : le mot « segment » partout, et la nuit manquée dite clairement (liste et fiche). Données fictives. */
-import { describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { HttpHandler } from 'msw';
 
@@ -93,6 +93,56 @@ describe('grand segment : la date est vidée pendant le calcul', () => {
     expect(await screen.findByText(/^Mise à jour en cours/)).toBeVisible();
     await waitFor(() => expect(notes.succes).toHaveBeenCalledWith('Mise à jour lancée'));
     expect(container.textContent).not.toMatch(FAUX);
+  });
+});
+
+describe('fiche : relecture toutes les 30 s pendant un calcul', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** La fiche, et le compte de ses lectures ; `etat.en` dit si le serveur annonce un calcul. */
+  async function suivre(en: boolean) {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const etat = { en, fiche: 0, membres: 0 };
+    await fiche({}, [
+      http.get(apiUrl('/audiences/7'), () => {
+        etat.fiche += 1;
+        return HttpResponse.json({ data: segment(etat.en ? { refreshed_at: null, calcul_en_cours_depuis: ilYa(1) } : { refreshed_at: ilYa(0) }) });
+      }),
+      http.get(apiUrl('/audiences/7/members'), () => { etat.membres += 1; return HttpResponse.json({ data: [] }); }),
+    ]);
+    await screen.findByRole('heading', { level: 1, name: 'Segment fictif' });
+    await waitFor(() => expect([etat.fiche, etat.membres]).toEqual([1, 1]));
+    return etat;
+  }
+  const passer = (secondes: number) => act(() => vi.advanceTimersByTimeAsync(secondes * 1000));
+
+  it('elle part tant que le serveur dit « en cours »', async () => {
+    const etat = await suivre(true);
+    await passer(31);
+    await waitFor(() => expect(etat.fiche).toBe(2));
+    await passer(31);
+    await waitFor(() => expect(etat.fiche).toBe(3));
+  });
+
+  it('elle s’arrête quand le calcul est fini, et ne part pas sans calcul', async () => {
+    const etat = await suivre(true);
+    etat.en = false;
+    await passer(31);
+    await waitFor(() => expect(screen.queryByText(/^Mise à jour en cours/)).not.toBeInTheDocument());
+    expect(etat.fiche).toBe(2);
+    await passer(120);
+    expect(etat.fiche).toBe(2);
+  });
+
+  it('les membres sont relus une fois, à la fin du calcul', async () => {
+    const etat = await suivre(true);
+    await passer(31);
+    expect(etat.membres).toBe(1);
+    etat.en = false;
+    await passer(31);
+    await waitFor(() => expect(etat.membres).toBe(2));
+    await passer(120);
+    expect(etat.membres).toBe(2);
   });
 });
 

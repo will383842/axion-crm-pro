@@ -6,6 +6,7 @@ use App\Crm\Campagnes\AdressePresseFiable;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\FichesProtegees;
 use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Presse\ClassementMedia;
@@ -20,8 +21,10 @@ use App\Support\DelaiRequeteSql;
 use App\Support\LinkedinSlug;
 use App\Support\TotalListe;
 use Illuminate\Database\DeadlockException;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
@@ -1564,7 +1567,8 @@ final class FusionFiches
 
     /**
      * Combien d'AUTRES fiches de l'espace (personnes, journalistes, organisations) portent ces adresses qui viennent de se fermer : un nombre, jamais
-     * qui. Un journaliste relié à une personne déjà comptée ne compte pas deux fois.
+     * qui. Un journaliste relié à une personne déjà comptée ne compte pas deux fois. Compte toute écriture que le registre ferme avec elles (alias, point
+     * final, espace, {@see FormesAdresse::variantes()}). Le motif d'abord : simple, il écarte presque toutes les lignes avant la mise en forme.
      *
      * @param  list<string>  $adresses
      * @param  list<int>  $personnes  celles que le refus concerne
@@ -1574,13 +1578,22 @@ final class FusionFiches
         if ($adresses === []) {
             return 0;
         }
-        $adresses = array_values(array_unique(array_map(mb_strtolower(...), $adresses)));
-        $contacts = DB::table('contacts')->where('workspace_id', $ws)->whereNull('deleted_at')->whereIn('email', $adresses)->whereNotIn('id', $personnes)->pluck('id')->all();
+        $fermees = array_map(static fn (string $a): string => mb_strtolower(trim($a)), $adresses);
+        $formes = array_values(array_unique(array_merge(...array_map(FormesAdresse::sansAlias(...), $adresses))));
+        $motifs = array_map(static fn (string $f): string => '%' . implode('%', array_map(static fn (string $c): string => addcslashes($c, '%_\\'), mb_str_split($f))) . '%', $formes);
+        /** @var \Closure(string, string, string=): Collection<int, stdClass> $lire */
+        $lire = static fn (string $table, string $colonne, string $personne = 'id'): Collection => DB::table($table)->where('workspace_id', $ws)->whereNull('deleted_at')
+            ->where(static function (Builder $q) use ($motifs, $colonne): void {
+                foreach ($motifs as $motif) {
+                    $q->orWhereRaw("lower({$colonne}::text) LIKE ?", [$motif]);
+                }
+            })
+            ->whereIn(DB::raw(FormesAdresse::sansAliasSql($colonne)), $formes)->get(["{$personne} as personne", "{$colonne} as adresse"])
+            ->filter(static fn (stdClass $l): bool => array_intersect(FormesAdresse::variantes((string) $l->adresse), $fermees) !== []);
+        $contacts = $lire('contacts', 'email')->pluck('personne')->diff($personnes);
 
-        return count($contacts)
-            + DB::table('journalists')->where('workspace_id', $ws)->whereNull('deleted_at')->whereIn('email', $adresses)
-                ->where(static fn ($q) => $q->whereNull('contact_id')->orWhereNotIn('contact_id', [...$contacts, ...$personnes]))->count()
-            + DB::table('companies')->where('workspace_id', $ws)->whereNull('deleted_at')->whereIn(DB::raw('lower(btrim(email_generic::text))'), $adresses)->count();
+        return $contacts->count() + $lire('journalists', 'email', 'contact_id')->pluck('personne')->diff([...$contacts, ...$personnes])->count()
+            + $lire('companies', 'email_generic')->count();
     }
 
     /**

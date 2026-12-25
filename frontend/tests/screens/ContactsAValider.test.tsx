@@ -227,7 +227,8 @@ describe('Quitter pendant un lot', () => {
     expect(fermerOnglet()).toBe(true);
     finir();
     await screen.findByRole('dialog', { name: '1 ligne sur 1 validée' });
-    expect(fermerOnglet()).toBe(false);
+    // Le bilan s'affiche un instant avant que React retire la garde.
+    await waitFor(() => { expect(fermerOnglet()).toBe(false); });
   });
 });
 

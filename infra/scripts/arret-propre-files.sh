@@ -37,6 +37,8 @@
 : "${APF_PAS:=2}"
 : "${APF_DOCKER_MAX:=30}" # une lecture
 : "${APF_GESTE_MAX:=60}"  # un ordre (stop, kill, rm, restart, start)
+: "${APF_RELANCE_PAUSE:=10}" # entre deux essais, pendant la relance
+: "${APF_RELANCE_MAX:=150}"  # tous les essais, pauses comprises
 
 # Rend vide si le conteneur est absent ; ÉCHOUE si Docker ne répond pas (`timeout` : 124, ou 137 s'il a fallu tuer).
 apf_inspecter() { # <format> <conteneur>
@@ -53,7 +55,7 @@ apf_tourne() {
   case "$etat" in running | restarting | paused) return 0 ;; *) return 1 ;; esac
 }
 
-apf_docker_repond() { timeout -k 5 "$APF_DOCKER_MAX" docker version >/dev/null 2>&1 </dev/null; }
+apf_docker_repond() { timeout -k 5 "${1:-$APF_DOCKER_MAX}" docker version >/dev/null 2>&1 </dev/null; }
 apf_exiger_docker() {
   apf_docker_repond && return 0
   echo "::error::Docker ne répond pas (${APF_DOCKER_MAX} s au plus). Rien n'a été arrêté."
@@ -153,14 +155,30 @@ apf_arreter_planificateur() {
   [ "$issue$reste" != 00 ] || echo "Planificateur : arrêté proprement en $((SECONDS - debut)) s"
 }
 
+# Docker muet, ou qui REFUSE la connexion parce qu'il redémarre : ce refus est immédiat, sans pause tous les essais passeraient
+# en moins d'une seconde. Le dernier essai est raccourci pour tenir dans le total annoncé.
+apf_attendre_docker() {
+  local debut=$SECONDS reste borne
+  apf_docker_repond && return 0
+  echo "Docker ne répond pas : nouvel essai toutes les ${APF_RELANCE_PAUSE} s, pendant ${APF_RELANCE_MAX} s au plus"
+  while reste=$((debut + APF_RELANCE_MAX - SECONDS - ${APF_RELANCE_PAUSE%.*})); [ "$reste" -gt 0 ]; do
+    sleep "$APF_RELANCE_PAUSE"
+    borne=$APF_DOCKER_MAX
+    [ "${borne%.*}" -lt "$reste" ] || borne=$reste
+    if apf_docker_repond "$borne"; then echo "Docker répond de nouveau après $((SECONDS - debut)) s"; return 0; fi
+  done
+  echo "::warning::Docker ne répond toujours pas après $((SECONDS - debut)) s"
+  return 1
+}
+
 # `docker start` d'abord : c'est l'ancien conteneur, tel qu'il tournait. `compose up` seulement s'il a déjà été retiré.
 apf_relancer() {
-  local code=$? service nom id _
+  local code=$? service nom id
   trap - EXIT
   trap '' HUP INT TERM PIPE # connexion perdue : écrire ne doit pas interrompre la relance
   set +e
   echo "Relance après échec (code ${code})"
-  for _ in 1 2 3 4 5; do apf_docker_repond && break; done # un silence passager ne doit pas laisser Horizon éteint
+  apf_attendre_docker # un silence passager ne doit pas laisser Horizon éteint
   for service in api app horizon scheduler; do
     nom="${APF_PILE}-${service}"
     if ! id="$(apf_id "$nom")"; then echo "::error::$service : Docker ne répond pas, état inconnu, à vérifier à la main"; continue; fi

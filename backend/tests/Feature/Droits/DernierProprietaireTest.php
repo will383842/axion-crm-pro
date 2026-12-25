@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\Support\DoublonsFixtures as F;
+use Tests\Support\RolesPartages;
 use Tests\TestCase;
 
 uses(TestCase::class);
@@ -22,7 +23,7 @@ uses(TestCase::class);
 // Sans `RefreshDatabase` : les deux demandes simultanées doivent voir des données validées. Tout est nettoyé ensuite.
 beforeEach(function () {
     $this->mock(AuditHashChain::class)->shouldReceive('record')->andReturn(1);
-    $this->sansRoles = DB::table('roles')->doesntExist();
+    $this->roles = RolesPartages::lire();
     $this->seed(PermissionsAndRolesSeeder::class);
     $this->espaces = [$this->ws = F::espace('zz-proprietaire'), $this->autre = F::espace('zz-proprietaire-autre')];
     $this->comptes = [];
@@ -52,9 +53,7 @@ afterEach(function () {
         DB::table('opt_out')->where('phone', '+33600000031')->delete();
         DB::table('users')->whereIn('id', $this->comptes)->delete();
         DB::table('workspaces')->whereIn('id', $this->espaces)->delete();
-        foreach ($this->sansRoles ? ['role_has_permissions', 'roles', 'permissions'] : [] as $table) { // rendus comme trouvés
-            DB::table($table)->delete();
-        }
+        RolesPartages::rendre($this->roles);
     });
 });
 

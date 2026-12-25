@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Tests\Support\PointsDeTestListes;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class)->group('envoi');
@@ -66,8 +67,8 @@ function llnControle(Ressource $r, int $minutes, ?array $reponse = [], bool $son
 
         public function interroger(string $nom): array
         {
-            if ($nom === SurveillanceListes::NOM_SONDE) {
-                return $this->sonde ? ['127.0.0.2'] : [];
+            if (($point = PointsDeTestListes::reponse($nom, $this->sonde)) !== null) {
+                return $point;
             }
 
             return str_ends_with($nom, '.a.example.test') ? ($this->reponse ?? throw new RuntimeException('DNS')) : [];

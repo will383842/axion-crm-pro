@@ -16,6 +16,7 @@ use App\Services\Audit\AuditHashChain;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\EspaceValide;
 use Tests\Support\ResolveurDnsSimule;
 use Tests\TestCase;
 
@@ -26,9 +27,10 @@ beforeEach(function () {
 
     $this->espace = (string) Str::uuid();
     $this->slug = 'zz-vem-lots-' . substr(str_replace('-', '', $this->espace), 0, 8);
+    // Le premier espace créé : c'est là qu'une commande sans `--workspace` range son passage. Il repart ainsi avec l'espace du test.
     DB::table('workspaces')->insert([
         'id' => $this->espace, 'slug' => $this->slug, 'name' => 'ZZ vérification par lots', 'settings' => '{}',
-        'cost_cap_eur' => 100, 'is_active' => true, 'created_at' => now(), 'updated_at' => now(),
+        'cost_cap_eur' => 100, 'is_active' => true, 'created_at' => '2000-01-01', 'updated_at' => now(),
     ]);
     config(['crm.ingest.business_workspace' => $this->slug]);
     $this->fiche = (int) DB::table('companies')->insertGetId([
@@ -41,11 +43,8 @@ afterEach(function () {
     while (DB::transactionLevel() > 0) {
         DB::rollBack();
     }
-    $espace = $this->espace;
-    DB::table('contacts')->where('workspace_id', $espace)->delete();
-    DB::table('companies')->where('workspace_id', $espace)->delete();
+    EspaceValide::retirer($this->espace);
     DB::table('email_domaines')->where('domaine', 'like', 'zz-lots-%')->delete();
-    DB::table('workspaces')->where('id', $espace)->delete();
 });
 
 /** `$n` personnes, chacune sur SON domaine (`zz-lots-<prefixe>-<i>.example`). */

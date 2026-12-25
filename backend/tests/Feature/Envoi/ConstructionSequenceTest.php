@@ -11,6 +11,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\EspaceValide;
 use Tests\Support\LienCampagneSequence;
 use Tests\TestCase;
 
@@ -543,21 +544,7 @@ test('X1-L3 concurrence en processus réels : trois construire = un 0 et deux 2 
             expect($sorties['course-date'])->toBeIn(['concurrence', 'version_perimee']);
         }
     } finally {
-        try {
-            $proprio->statement("SET session_replication_role = 'replica'");
-            foreach (['envoi_sequences_gestes', 'envoi_sequence_etapes', 'envoi_campagnes_journal'] as $t) {
-                $proprio->table($t)->where('workspace_id', $ws)->delete();
-            }
-            $proprio->table('envoi_campagnes')->where('workspace_id', $ws)->update(['sequence_id' => null]);
-            $proprio->table('envoi_sequences')->where('workspace_id', $ws)->delete();
-            $proprio->table('envoi_campagnes')->where('workspace_id', $ws)->delete();
-            $proprio->table('envoi_modeles')->where('workspace_id', $ws)->update(['version_validee' => null, 'statut' => 'brouillon']);
-            $proprio->table('envoi_modele_versions')->where('workspace_id', $ws)->delete();
-            $proprio->table('envoi_modeles')->where('workspace_id', $ws)->delete();
-            $proprio->table('workspaces')->where('id', $ws)->delete();
-        } finally {
-            $proprio->statement("SET session_replication_role = 'origin'");
-        }
+        EspaceValide::retirer($ws);
     }
 });
 

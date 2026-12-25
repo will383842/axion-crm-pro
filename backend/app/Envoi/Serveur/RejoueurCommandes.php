@@ -5,6 +5,7 @@ namespace App\Envoi\Serveur;
 use App\Envoi\Serveur\Contrat\CommandeurServeur;
 use App\Envoi\Serveur\Kumo\RegistreInjections;
 use App\Socle\Alertes\Alerte;
+use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -83,6 +84,10 @@ final class RejoueurCommandes
     /** @param array{commande_id: string, commande: string, source: string} $intention */
     private function inviterARelancer(string $espace, array $intention): void
     {
+        // Serveur désactivé depuis, espace repris par un autre : rien n'est en pause et rien n'est à redemander.
+        if (! $this->registre->enPause($espace) && ! WorkspaceContext::run($espace, fn (): bool => DB::table('envoi_serveurs')->where('workspace_id', $espace)->where('source', $intention['source'])->where('actif', true)->exists())) {
+            return;
+        }
         try {
             if (! Cache::add('envoi:reprise-expiree:' . $intention['commande_id'], 1, now()->addDay())) {
                 return; // une invitation par jour tant qu'elle n'est pas suivie

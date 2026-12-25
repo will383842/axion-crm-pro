@@ -21,6 +21,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\BancMicroCrm as B;
 use Tests\Support\DoublonsFixtures as F;
+use Tests\Support\EspaceValide;
 use Tests\TestCase;
 
 uses(TestCase::class);
@@ -31,6 +32,8 @@ beforeEach(function () {
     config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('cle-fictive-', 4)]);
     $this->mock(AuditHashChain::class)->shouldReceive('record')->andReturn(1);
     $this->ws = F::espace('zz-doublons-verrous');
+    // Le premier espace créé : c'est là qu'une commande sans `--workspace` range son passage. Il repart ainsi avec l'espace du test.
+    DB::table('workspaces')->where('id', $this->ws)->update(['created_at' => '2000-01-01']);
     $this->ouvriers = [];
     $c = config('database.connections.pgsql');
     $this->tiers = new PDO(sprintf('pgsql:host=%s;port=%s;dbname=%s', $c['host'], $c['port'], $c['database']), $c['username'], $c['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
@@ -42,26 +45,10 @@ afterEach(function () {
     }
     array_map(dvcFinir(...), $this->ouvriers);
     DB::statement('RESET lock_timeout');
-    $ws = $this->ws;
-    DB::transaction(function () use ($ws): void {
-        DB::statement("SET LOCAL app.autoriser_suppression_absorbee = 'on'");
-        DB::statement("SET LOCAL app.autoriser_suppression_protegee = 'on'");
-        foreach (['fusions_empreintes', 'fusions_fiches', 'activities', 'personnes', 'rgpd_requests', 'envoi_oppositions_registre', 'contacts', 'companies', 'contacts_retires'] as $table) {
-            DB::table($table)->where('workspace_id', $ws)->delete();
-        }
-        // Journal en ajout seul : le garde n'est levé que pour les lignes de cet espace de test, dans cette transaction.
-        DB::statement('ALTER TABLE business_events DISABLE TRIGGER USER');
-        DB::table('business_events')->where('workspace_id', $ws)->delete();
-        DB::statement('ALTER TABLE business_events ENABLE TRIGGER USER');
-        // Même geste, pour la transmission d'apporteur : la table refuse toute suppression.
-        DB::statement('ALTER TABLE reseau_enrichissements DISABLE TRIGGER USER');
-        DB::table('reseau_enrichissements')->where('workspace_id', $ws)->delete();
-        DB::statement('ALTER TABLE reseau_enrichissements ENABLE TRIGGER USER');
-        DB::table('opt_out')->where('email_hash', hash('sha256', DVC_ADRESSE))->delete();
-        DB::table('crm_outbound_events')->where('email_hash', hash('sha256', DVC_ADRESSE))->delete();
-        DB::table('email_domaines')->where('domaine', 'zz-verrou.example')->delete();
-        DB::table('workspaces')->where('id', $ws)->delete();
-    });
+    EspaceValide::retirer($this->ws);
+    DB::table('opt_out')->where('email_hash', hash('sha256', DVC_ADRESSE))->delete();
+    DB::table('crm_outbound_events')->where('email_hash', hash('sha256', DVC_ADRESSE))->delete();
+    DB::table('email_domaines')->where('domaine', 'zz-verrou.example')->delete();
 });
 
 /** @return array{0: resource, 1: array<int, resource>} */

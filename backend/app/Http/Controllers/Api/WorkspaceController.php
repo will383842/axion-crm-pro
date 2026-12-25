@@ -5,10 +5,10 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\Workspace;
 use App\Socle\Produits\ProduitsEspace;
+use App\Support\PanneSansCoordonnee;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
 class WorkspaceController extends ApiController
@@ -33,11 +33,7 @@ class WorkspaceController extends ApiController
 
             return $this->ok($user->currentWorkspace);
         } catch (\Throwable $e) {
-            Log::error('workspace.show failed', [
-                'user_id' => optional($r->user())->id,
-                'exception' => $e->getMessage(),
-            ]);
-            report($e);
+            PanneSansCoordonnee::journaliser('workspace.show failed', $e, ['user_id' => optional($r->user())->id]);
 
             return $this->ok(null);
         }

@@ -4,10 +4,10 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\Rotation;
+use App\Support\PanneSansCoordonnee;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -95,8 +95,7 @@ class RotationsController extends ApiController
 
             return $this->ok(['data' => $lignes]);
         } catch (\Throwable $e) {
-            Log::error('rotations.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('rotations.index failed', $e);
 
             return $this->ok(['data' => [], 'degraded' => true]);
         }

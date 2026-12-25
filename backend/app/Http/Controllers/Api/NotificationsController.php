@@ -3,10 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Socle\Alertes\Alerte;
+use App\Support\PanneSansCoordonnee;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
@@ -98,8 +98,7 @@ class NotificationsController extends ApiController
 
             return $this->ok(['data' => $lignes, 'unread_count' => $nonLues]);
         } catch (\Throwable $e) {
-            Log::error('notifications.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('notifications.index failed', $e);
 
             return $this->ok(['data' => [], 'unread_count' => 0, 'degraded' => true]);
         }

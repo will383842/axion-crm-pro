@@ -7,6 +7,7 @@ use App\Jobs\DispatchScrapeJob;
 use App\Jobs\LaunchZoneScrapingJob;
 use App\Models\ScraperRun;
 use App\Support\PageDeListe;
+use App\Support\PanneSansCoordonnee;
 use App\Support\TotalListe;
 use App\Support\TracePanne;
 use Illuminate\Http\JsonResponse;
@@ -57,8 +58,7 @@ class ScraperRunsController extends ApiController
 
             return $this->ok(['data' => $lues->take($parPage)->values()->all(), 'meta' => $meta]);
         } catch (\Throwable $e) {
-            Log::error('scraper-runs.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('scraper-runs.index failed', $e);
 
             return $this->ok(['data' => [], 'meta' => ['total' => null], 'degraded' => true]);
         }

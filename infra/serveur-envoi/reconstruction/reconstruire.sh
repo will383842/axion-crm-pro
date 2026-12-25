@@ -129,7 +129,7 @@ cat <<'FIN'
 == reconstruction terminee ; l'ENVOI N'EST PAS REPRIS ==
 Suite (runbook) : les anciens selecteurs ont du etre retires du DNS AVANT (etape 3). Maintenant :
 publier les TXT DKIM affiches et mettre PTR/SPF a jour, retirer l'ANCIENNE IP du SPF (etape 4),
-remettre la passerelle (etape 4 bis : passerelle/deploiement/installer-passerelle.sh --oui, puis RUNBOOK.md,
-« Passerelle »), mode temoins (5), rattraper les
+remettre la passerelle (etape 4 bis : passerelle/deploiement/installer-passerelle.sh), relier le CRM (4 ter),
+mode temoins (5), rattraper les
 evenements (6), traiter les oppositions (7), puis seulement reprendre apres feu vert ecrit (8).
 FIN

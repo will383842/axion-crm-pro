@@ -40,3 +40,13 @@ pki_cert() {
     mv "$d/$role.$f.tmp" "$d/$role.$f"
   done
 }
+
+# pki_jetable <racine> <dossier 0700> : certificat client valable 5 minutes, pour les controles. Rien n'est ecrit dans <racine>.
+pki_jetable() {
+  local r="$1" d="$2"
+  ( umask 077; cd "$d" || exit 1; : >index; echo 01 >serie
+    printf '[ca]\ndefault_ca=c\n[c]\ndatabase=index\nserial=serie\nnew_certs_dir=.\ndefault_md=sha256\npolicy=p\nx509_extensions=e\n[p]\ncommonName=supplied\n[e]\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=clientAuth\n[req]\ndistinguished_name=dn\n[dn]\n' >ca.cnf
+    openssl req -new -config ca.cnf -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=controle-jetable -keyout jetable.key -out jetable.csr \
+      && openssl ca -batch -notext -config ca.cnf -cert "$r/tls/ac.pem" -keyfile "$r/ac/ac.key" -in jetable.csr -out jetable.pem \
+        -startdate "$(date -u -d '-1 minute' +%Y%m%d%H%M%SZ)" -enddate "$(date -u -d '+5 minutes' +%Y%m%d%H%M%SZ)" ) >/dev/null 2>&1
+}

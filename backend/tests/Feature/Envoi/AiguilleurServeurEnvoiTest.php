@@ -136,6 +136,12 @@ function aigSimuler(array $rouges = []): void
             parent::__construct($p, $s);
         }
 
+        /** Conditions propres à continuer (contrôles récents, sortie des témoins) : prouvées sur la vraie liste dans FeuVertContinuerTest. */
+        protected function conditionsPropresAContinuer(string $ws, int $decision): array
+        {
+            return [];
+        }
+
         public function points(string $ws): array
         {
             $r = [];

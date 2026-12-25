@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Essais de la passerelle deployee : VRAIS nginx et php-fpm sur 127.0.0.1, AC et certificats jetables, aucun envoi, aucun systeme touche.
-# Les outils absents sont dits « skip ». Code 0 = vert.
+# Puis le vrai installateur, isole (tests-installation.sh). Outil absent : ROUGE en CI, « skip » visible ailleurs. Code 0 = vert.
 # shellcheck disable=SC2317  # fonctions appelees par chk, donc indirectement
 set -uo pipefail
 D="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; P="$D/.."; I="$D/installer-passerelle.sh"
@@ -9,6 +9,7 @@ chk() { local nom="$1"; shift; n=$((n+1)); if "$@" >/dev/null 2>&1; then echo "o
 non() { ! "$@"; }
 dit() { [[ "$1" == *"$2"* ]]; }   # dit <sortie> <texte attendu>
 refuse2() { bash "$I" "$@"; [[ $? == 2 ]]; }
+manque() { if [[ -n "${CI:-}" ]]; then n=$((n+1)); ko=1; echo "ROUGE $* : obligatoire en CI"; else echo "skip $*"; fi; }
 fin() { echo "--- passerelle deployee : $n verifications, $([[ $ko = 0 ]] && echo VERT || echo ROUGE)"; exit "$ko"; }
 t="$(mktemp -d)"; pids=(); trap 'kill "${pids[@]}" 2>/dev/null; wait 2>/dev/null; rm -rf "${t:?}"' EXIT
 
@@ -18,20 +19,25 @@ printf 'IP_ENVOI=%s.10\nIP_GESTION=%s.11\nIP_CRM_PROD=%s.20\nIP_RESOLVEUR=%s.53\
   "$A1" "$A1" "$A2" "$A1" "$A3" "$A3" "$(printf 'B%.0s' {1..43})" >"$t/valeurs.env"
 echo 'ID=ubuntu' >"$t/os"
 blanc() { AXION_VALEURS="$t/valeurs.env" OS_RELEASE="$t/os" bash "$I" 2>&1; }
-for f in "$I" "$D/pki.sh" "${BASH_SOURCE[0]}"; do chk "bash -n ${f##*/}" bash -n "$f"; done
-if command -v shellcheck >/dev/null; then chk "shellcheck" shellcheck -x -P SCRIPTDIR "$I" "$D/pki.sh" "${BASH_SOURCE[0]}"; else echo "skip shellcheck"; fi
+for f in "$I" "$D/pki.sh" "$D/tests-installation.sh" "${BASH_SOURCE[0]}"; do chk "bash -n ${f##*/}" bash -n "$f"; done
+if command -v shellcheck >/dev/null; then chk "shellcheck" shellcheck -x -P SCRIPTDIR "$I" "$D/pki.sh" "$D/tests-installation.sh" "${BASH_SOURCE[0]}"; else manque "shellcheck absent"; fi
 o1="$(blanc)"; o2="$(blanc)"
 chk "a blanc : rendu, IP de gestion et boucle locale seulement" dit "$o1" "$A1.11:443 et 127.0.0.1:8081 seulement"
 chk "a blanc : deux passages identiques" test "$o1" = "$o2"
 chk "options inconnues ou en trop refusees" eval "refuse2 --bizarre && refuse2 --oui x && refuse2 --renouveler autre"
 chk "deux ecoutes : IP de gestion et boucle locale, aucune adresse generique" test "$(grep -E '^ *listen ' "$D/nginx.conf.modele" | tr -s ' ' | tr -d '\n')" = " listen <ip-gestion>:443 ssl; listen 127.0.0.1:8081;"
+chk "unite nginx : exige le pare-feu" grep -qx 'Requires=nftables.service' "$D/axion-passerelle-web.service"
+chk "unite php-fpm : compte sans droits" grep -qx 'User=axion-passerelle' "$D/axion-passerelle.service"
 chk "aucun envoi active, trace coupee" non grep -Eq 'ENVOI_REEL_ACTIF *= *true|set -x' "$I"
 for c in 'TAILLE_MAX_INJECTION_BRUTE = 1_500_000;' 'TAILLE_MAX_CORPS = 65536;'; do chk "tailles nginx = tailles du code ($c)" grep -qF "$c" "$P/src/Passerelle.php"; done
 
-for o in nginx php-fpm8.3 php openssl curl; do command -v "$o" >/dev/null || PATH="$PATH:/usr/sbin" command -v "$o" >/dev/null || { echo "skip bout en bout ($o absent)"; fin; }; done
-PATH="$PATH:/usr/sbin"
+PATH="$PATH:/usr/sbin:/sbin"
+outils() { absents=""; for o in nginx php-fpm8.3 php8.3 openssl curl nft unshare setpriv; do command -v "$o" >/dev/null || absents+=" $o"; done; [[ -z $absents ]]; }
+# En CI, la machine est jetable : les paquets manquants y sont poses (ci.yml n'installe que nftables).
+if ! outils && [[ -n "${CI:-}" ]]; then sudo -n apt-get install -y --no-install-recommends nginx php8.3-fpm php8.3-cli php8.3-sqlite3 php8.3-xml php8.3-curl >/dev/null 2>&1; hash -r; fi
+outils || { manque "bout en bout : absent(s)$absents"; fin; }
 if [[ ! -d $P/vendor ]]; then   # dependances posees dans une copie jetable, jamais dans le depot
-  cp -r "$P" "$t/p"; COMPOSER_ALLOW_SUPERUSER=1 composer install -q -d "$t/p" --no-dev --no-scripts --no-plugins --no-interaction || { echo "skip bout en bout (composer absent ou sans reseau)"; fin; }
+  cp -r "$P" "$t/p"; COMPOSER_ALLOW_SUPERUSER=1 composer install -q -d "$t/p" --no-dev --no-scripts --no-plugins --no-interaction || { manque "bout en bout : composer absent ou sans reseau"; fin; }
   P="$t/p"
 fi
 
@@ -51,6 +57,10 @@ openssl req -new -key "$E/client/client.key" -subj /CN=expire | openssl x509 -re
   -extfile <(echo extendedKeyUsage=clientAuth) -out "$t/expire.pem" 2>/dev/null
 chk "certificat expire d'essai : bon, date mise a part" openssl verify -purpose sslclient -no_check_time -CAfile "$E/tls/ac.pem" "$t/expire.pem"
 chk "certificat expire d'essai : bien expire" non openssl x509 -noout -checkend 0 -in "$t/expire.pem"
+mkdir -m 700 "$t/jetable"; avant="$(find "$E" -type f | sort | xargs sha256sum)"; pki_jetable "$E" "$t/jetable"
+chk "certificat jetable : accepte comme client" openssl verify -purpose sslclient -CAfile "$E/tls/ac.pem" "$t/jetable/jetable.pem"
+chk "certificat jetable : mort dans moins de 6 minutes" non openssl x509 -noout -checkend 360 -in "$t/jetable/jetable.pem"
+chk "certificat jetable : rien d'ecrit a cote des vrais" test "$avant" = "$(find "$E" -type f | sort | xargs sha256sum)"
 mkdir -p "$t/seule"/{ac,tls}; : >"$t/seule/tls/ac.pem"
 chk "AC incomplete : refus" non pki_ac "$t/seule"
 chk "AC incomplete : aucune cle creee" test ! -e "$t/seule/ac/ac.key"
@@ -73,24 +83,31 @@ chk "nginx -t" nginx -t -q -e stderr -c "$t/nginx.conf"
 chk "php-fpm -t" php-fpm8.3 "${root[@]}" -t --fpm-config "$t/fpm.conf"
 ws=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa; hmac="cle-de-test-deploiement-0123456789abcdef"
 printf '%s' "$hmac" >"$t/hook.secret"
-env PASSERELLE_LOGHOOK_SECRET_FICHIER="$t/hook.secret" PASSERELLE_BASE="$t/base/p.sqlite" PASSERELLE_CLES="{\"$ws\":\"$hmac\"}" PASSERELLE_CERTIFICAT="$E/tls/serveur.pem" ENVOI_REEL_ACTIF=false \
+env PASSERELLE_LOGHOOK_SECRET_FICHIER="$t/hook.secret" PASSERELLE_BASE="$t/base/p.sqlite" PASSERELLE_CLES="{\"$ws\":\"$hmac\"}" PASSERELLE_CERTIFICAT="$E/tls/serveur.pem" \
   php-fpm8.3 "${root[@]}" --nodaemonize --fpm-config "$t/fpm.conf" 2>/dev/null & pids+=($!)
 nginx -e stderr -c "$t/nginx.conf" -g 'daemon off;' 2>"$t/nginx.log" & pids+=($!)
 for _ in {1..50}; do [[ -S $t/run/fpm.sock ]] && (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && break; sleep 0.1; done
 
 u="https://127.0.0.1:$port"; base=(curl -s --noproxy '*' --max-time 15 --cacert "$E/tls/ac.pem" -w ' %{http_code}')
 crm=("${base[@]}" --cert "$E/client/client.pem" --key "$E/client/client.key")
-signe() { # signe <methode> <chemin> <corps, ou parametres pour un GET> : requete signee comme le CRM
-  local ts nonce sig; local -a quoi=("$u$2"); [[ -z $3 ]] || quoi=(--data-binary "$3" "$u$2"); [[ $1 != GET || -z $3 ]] || quoi=("$u$2?$3"); ts="$(date +%s)"; nonce="$(cat /proc/sys/kernel/random/uuid)"
+signe() { # signe <methode> <chemin> <corps, ou parametres pour un GET> : requete signee comme le CRM (URL, SANS_CERT : cas particuliers)
+  local v="${URL:-$u}"; local -a cli=("${crm[@]}"); [[ -z "${SANS_CERT:-}" ]] || cli=("${base[@]}")
+  local ts nonce sig; local -a quoi=("$v$2"); [[ -z $3 ]] || quoi=(--data-binary "$3" "$v$2"); [[ $1 != GET || -z $3 ]] || quoi=("$v$2?$3"); ts="$(date +%s)"; nonce="$(cat /proc/sys/kernel/random/uuid)"
   sig="$(printf '%s\n%s\n%s\n%s\n%s\n%s' "$1" "$2" "$ts" "$nonce" "$ws" "$3" | CLE="$hmac" php -r 'echo hash_hmac("sha256", stream_get_contents(STDIN), getenv("CLE"));')"
-  "${crm[@]}" -X "$1" -H "X-Envoi-Workspace: $ws" -H "X-Envoi-Timestamp: $ts" -H "X-Envoi-Nonce: $nonce" -H "X-Envoi-Signature: k=1,sha256=$sig" "${quoi[@]}"; }
+  "${cli[@]}" -X "$1" -H "X-Envoi-Workspace: $ws" -H "X-Envoi-Timestamp: $ts" -H "X-Envoi-Nonce: $nonce" -H "X-Envoi-Signature: k=1,sha256=$sig" "${quoi[@]}"; }
 sans='{"erreur":"certificat_client_requis"} 401'
-chk "sans certificat : refuse par nginx (meme ENVOI_REEL_ACTIF=false)" test "$("${base[@]}" "$u/v1/sante")" = "$sans"
+chk "sans certificat : refuse par nginx " test "$("${base[@]}" "$u/v1/sante")" = "$sans"
 chk "certificat d'une autre AC : refuse" test "$("${base[@]}" --cert "$t/autre/client/client.pem" --key "$t/autre/client/client.key" "$u/v1/sante")" = "$sans"
 chk "certificat du serveur presente comme client : refuse" test "$("${base[@]}" --cert "$E/tls/serveur.pem" --key "$E/tls/serveur.key" "$u/v1/sante")" = "$sans"
 chk "certificat du CRM expire : refuse" test "$("${base[@]}" --cert "$t/expire.pem" --key "$E/client/client.key" "$u/v1/sante")" = "$sans"
 "${base[@]}" -o /dev/null --data-binary '{}' "$u/v1/injections" >/dev/null
 chk "aucun de ces appels n'a atteint PHP" test ! -s "$t/php.acces"
+# Seconde barriere (GardeTls.php) : si nginx laissait passer un appel sans certificat, PHP devrait le refuser, meme bien signe.
+sed -e 's/ssl_verify_client on;/ssl_verify_client optional;/' -e "s/127.0.0.1:$port/127.0.0.1:$((port + 2))/; s/listen 127.0.0.1:$((port + 1))/listen 127.0.0.1:$((port + 3))/" -e "s|$t/web/|$t/web2/|" "$t/nginx.conf" >"$t/nginx2.conf"
+mkdir -p "$t/web2"; chmod 755 "$t/web2"; nginx -e stderr -c "$t/nginx2.conf" -g 'daemon off;' 2>/dev/null & pids+=($!)
+for _ in {1..50}; do (exec 3<>"/dev/tcp/127.0.0.1/$((port + 2))") 2>/dev/null && break; sleep 0.1; done
+chk "nginx relache : PHP refuse un appel signe mais sans certificat" test "$(URL="https://127.0.0.1:$((port + 2))" SANS_CERT=1 signe GET /v1/sante '')" = '{"erreur":"non_autorise"} 401'
+chk "nginx relache, temoin : le meme appel avec certificat passe" dit "$(URL="https://127.0.0.1:$((port + 2))" signe GET /v1/sante '')" ' 200'
 chk "serveur d'une autre AC refuse par le client" non curl -s --noproxy '*' --cacert "$t/autre/tls/ac.pem" "$u/"
 chk "TLS 1.2 refuse" non "${crm[@]}" --tls-max 1.2 "$u/v1/sante"
 chk "certificat sans signature : refuse par le PHP" test "$("${crm[@]}" "$u/v1/sante")" = '{"erreur":"non_autorise"} 401'
@@ -119,5 +136,14 @@ for m in "sante 200" "autre 404" "injections 503" "loghook 200"; do chk "journal
 chk "journaux : ni adresse, ni chemin libre, ni contenu, ni cle" non grep -Eq "127\.0\.0\.1|temoin-secret|example|$hmac|loghook\.php" "$t/journal" "$t/nginx.log" "$t/fpm.log"
 chk "alerte sortie par php-fpm, sans adresse" grep -q 'ALERTE derive commande_interdite' "$t/fpm.log"
 chk "base en 0600" test "$(stat -c %a "$t/base/p.sqlite")" = 600
+
+# --- Le vrai installateur, isole de la machine ; root exige (sudo sans mot de passe en CI).
+installation() { "${moi[@]}" env "PATH=$PATH" bash "$D/tests-installation.sh" "$t/vendor" >"$t/installation" 2>&1; }
+moi=(); [[ $EUID -eq 0 ]] || moi=(sudo -n)
+if "${moi[@]}" true 2>/dev/null; then
+  cp -r "$P/vendor" "$t/vendor"
+  chk "installation reelle isolee" installation
+  tail -1 "$t/installation"; grep -A12 '^ROUGE\|REFUS' "$t/installation" || true
+else manque "installation reelle : ni root, ni sudo"; fi
 [[ $ko == 0 ]] || { echo "$rafale"; head -20 "$t/nginx.log" "$t/fpm.log" "$t/journal"; }
 fin

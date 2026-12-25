@@ -14,8 +14,12 @@ final class GardeHoteServeur
     /** @var list<int> */
     public const PORTS_AUTORISES = [443, 8443];
 
-    /** @return array{base: string, hote: string, port: int, ip: string} */
-    public static function controler(string $url, ResolveurHote $resolveur): array
+    /**
+     * Contrôles de FORME seulement : aucune résolution, aucun réseau.
+     *
+     * @return array{base: string, hote: string, port: int}
+     */
+    public static function forme(string $url): array
     {
         $p = parse_url(trim($url));
         if (! is_array($p) || strtolower((string) ($p['scheme'] ?? '')) !== 'https') {
@@ -36,6 +40,15 @@ final class GardeHoteServeur
         if ($nom === 'localhost' || str_ends_with($nom, '.localhost') || str_ends_with($nom, '.internal') || str_ends_with($nom, '.local')) {
             throw ServeurEnvoiRefuse::motif('hôte interne refusé.');
         }
+
+        return ['base' => 'https://' . $nom . ($port === 443 ? '' : ':' . $port), 'hote' => $nom, 'port' => $port];
+    }
+
+    /** @return array{base: string, hote: string, port: int, ip: string} */
+    public static function controler(string $url, ResolveurHote $resolveur): array
+    {
+        $forme = self::forme($url);
+        $nom = $forme['hote'];
         try {
             $adresses = filter_var($nom, FILTER_VALIDATE_IP) !== false ? [$nom] : $resolveur->resoudre($nom);
         } catch (\Throwable) {
@@ -54,7 +67,7 @@ final class GardeHoteServeur
             throw ServeurEnvoiRefuse::motif('aucune adresse IPv4.');
         }
 
-        return ['base' => 'https://' . $nom . ($port === 443 ? '' : ':' . $port), 'hote' => $nom, 'port' => $port, 'ip' => $v4[0]];
+        return $forme + ['ip' => $v4[0]];
     }
 
     /**

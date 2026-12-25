@@ -24,7 +24,7 @@ use Throwable;
  *  - porte fermée (`PorteEnvoiReelle::ouverte()`, le même prédicat que la passerelle) : le cycle sort aussitôt, sans
  *    toucher au séquenceur, à une échéance ni à une réservation ;
  *  - un espace n'est traité que s'il est actif (corbeille exclue), a le produit Envoi, n'est pas sous arrêt général, a pour
- *    DERNIÈRE décision de feu vert « accorde » et n'a aucun point bloquant rouge (hors `auto.reel_actif_faux`) ;
+ *    DERNIÈRE décision de feu vert « accorde » et remplit les conditions pour CONTINUER (`ListeFeuVert::motifsDeNePasContinuer`) ;
  *  - chaque espace est traité sous son `WorkspaceContext`, avec un `Sequenceur` construit pour lui par la fabrique ;
  *  - une exception dans un espace n'arrête pas les autres ; deux cycles simultanés : un seul travaille (verrou) ;
  *  - le bilan journalisé ne contient que des compteurs (aucune adresse).
@@ -109,9 +109,9 @@ final class ChefOrchestre
     private function traiterEspace(string $ws): ?int
     {
         return WorkspaceContext::run($ws, function () use ($ws): ?int {
-            $motif = $this->motifDeSaut($ws);
+            [$motif, $points] = $this->motifDeSaut($ws);
             if ($motif !== null) {
-                $this->journaliserSaut($ws, $motif);
+                $this->journaliserSaut($ws, $motif, $points);
 
                 return null;
             }
@@ -124,33 +124,34 @@ final class ChefOrchestre
         });
     }
 
-    private function motifDeSaut(string $ws): ?string
+    /** @return array{0: ?string, 1: list<string>} motif (null = espace à traiter) et codes des conditions rouges */
+    private function motifDeSaut(string $ws): array
     {
         if (! ProduitsEspace::actif($ws, 'envoi')) {
-            return 'produit_envoi_absent';
+            return ['produit_envoi_absent', []];
         }
         if ($this->depot->toutArreter($ws)) {
-            return 'arret_general';
+            return ['arret_general', []];
         }
         $decision = $this->feuVert->derniereDecision($ws);
         if ($decision === null || $decision['decision'] !== 'accorde') {
-            return 'feu_vert_non_accorde';
+            return ['feu_vert_non_accorde', []];
         }
-        foreach ($this->feuVert->points($ws) as $p) {
-            if ($p->bloquant && $p->code !== ListeFeuVert::POINT_EXPLOITATION) {
-                return 'bloquant_rouge';
-            }
-        }
+        $points = $this->feuVert->motifsDeNePasContinuer($ws);
 
-        return null;
+        return [$points === [] ? null : 'bloquant_rouge', $points];
     }
 
-    /** Une seule ligne par espace, motif et jour (le cycle tourne chaque minute). */
-    private function journaliserSaut(string $ws, string $motif): void
+    /**
+     * Une seule ligne par espace, motif, conditions rouges et jour (le cycle tourne chaque minute).
+     *
+     * @param  list<string>  $points
+     */
+    private function journaliserSaut(string $ws, string $motif, array $points): void
     {
-        $cle = 'envoi.cycle.saut.' . $ws . '.' . $motif . '.' . ($this->horloge)()->format('Y-m-d');
+        $cle = 'envoi.cycle.saut.' . $ws . '.' . $motif . '.' . md5(implode(',', $points)) . '.' . ($this->horloge)()->format('Y-m-d');
         if (Cache::add($cle, 1, 86400)) {
-            Log::info('envoi.cycle : espace sauté.', ['workspace_id' => $ws, 'motif' => $motif]);
+            Log::info('envoi.cycle : espace sauté.', ['workspace_id' => $ws, 'motif' => $motif, 'points' => $points]);
         }
     }
 

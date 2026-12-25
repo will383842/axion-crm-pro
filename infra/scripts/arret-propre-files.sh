@@ -26,6 +26,9 @@
 # - UN SEUL déploiement à la fois : un job annulé laisse son script finir sur le serveur ; le suivant l'attend (verrou tenu
 #   du `git reset` à la fin du script), au plus 22 min, puis renonce sans rien toucher.
 #   Limite : un serveur qui redémarre, ou un script tué par SIGKILL, dans cette fenêtre.
+# - DURÉE : la RELANCE n'est PAS comptée dans le délai du job (elle ne suit qu'un échec). Quelques secondes d'ordinaire ; près de 30 min
+#   si chaque appel à Docker frôle sa borne, plus ce qui reste à Horizon pour finir. On ne la coupe pas : elle laisserait des services
+#   éteints. Le job peut donc finir avant elle ; elle continue sur le serveur, sous le verrou. Sans « Relance finie », le journal est coupé.
 #
 # Le journal d'un dépôt public est public : on n'affiche que des nombres, jamais la ligne de commande d'une tâche.
 
@@ -147,6 +150,14 @@ apf_taches() {
   timeout -k 5 "$APF_DOCKER_MAX" docker top "$1" -eo pid,stat,args 2>/dev/null </dev/null | awk -v p="$pid" 'NR > 1 && $1 != p && $2 !~ /^Z/ { n++ } END { print (NR ? n + 0 : "illisible") }' || true
 }
 
+# Le PID 1 est-il gelé (SIGSTOP) ? Docker dit « running » dans les deux cas. Rend 0 : gelé ; 1 : LU, pas gelé ; 2 : illisible.
+apf_gele() {
+  local pid etat
+  pid="$(apf_lire "$1" Pid)" || return 2
+  etat="$(timeout -k 5 "$APF_DOCKER_MAX" docker top "$1" -eo pid,stat,args 2>/dev/null </dev/null | awk -v p="$pid" 'NR > 1 && $1 == p { print $2 }')" || return 2
+  case "$etat" in '') return 2 ;; T*) return 0 ;; *) return 1 ;; esac
+}
+
 apf_arreter_planificateur() {
   local debut=$SECONDS reste issue=0
   apf_a_arreter Planificateur "$1" || { [ $? = 1 ]; return; }
@@ -194,19 +205,21 @@ apf_id_relance() {
 
 # `docker start` d'abord : c'est l'ancien conteneur, tel qu'il tournait. `compose up` seulement s'il a déjà été retiré.
 apf_relancer() {
-  local code=$? service nom id lu touche APF_RELANCE=oui APF_RELANCE_FIN=$((SECONDS + APF_RELANCE_MAX))
+  local code=$? debut=$SECONDS service nom id lu etat touche APF_RELANCE=oui APF_RELANCE_FIN=$((SECONDS + APF_RELANCE_MAX))
   trap - EXIT
   trap '' HUP INT TERM PIPE # connexion perdue : écrire ne doit pas interrompre la relance
   set +e
-  echo "Relance après échec (code ${code})"
+  echo "Relance après échec (code ${code}) ; elle continue sur le serveur même si ce journal s'arrête avant « Relance finie »"
   apf_attendre_docker # un silence passager ne doit pas laisser Horizon éteint
   for service in api app horizon scheduler; do
     nom="${APF_PILE}-${service}"
     case "$service" in horizon) touche=$APF_HORIZON_ARRETE ;; scheduler) touche=$APF_PLANIFICATEUR_GELE ;; *) touche='' ;; esac
     id="$(apf_id_relance "$nom")"; lu=$?
     if [ "$lu" = 2 ]; then echo "::error::$service : Docker ne répond pas, état inconnu, à vérifier à la main"; continue; fi
+    # Un déploiement PRÉCÉDENT, coupé net, a pu laisser le planificateur gelé : le verrou est à nous, personne d'autre ne le dégèlera.
+    [ "$service" != scheduler ] || [ -n "$touche" ] || ! apf_gele "$nom" || touche=$id
     if [ -n "$touche" ] && [ "$id" = "$touche" ] && APF_RELANCE='' apf_tourne "$nom"; then
-      # Encore en marche ET déjà touché par nous : `restart` efface la marque « arrêté à la main ». Un conteneur neuf, lui,
+      # Encore en marche ET déjà touché, par nous ou par un précédent : `restart` efface la marque « arrêté à la main ». Un conteneur neuf, lui,
       # ne reçoit RIEN. Horizon a reçu SIGTERM : il finit d'abord, dans ce qui reste de son délai.
       if [ "$service" = horizon ]; then
         apf_stop_horizon "$nom" "$APF_HORIZON_ECHEANCE"
@@ -215,22 +228,34 @@ apf_relancer() {
       fi
       apf_docker "$APF_GESTE_MAX" restart -t 1 "$nom"
     elif ! apf_tourne "$nom"; then
-      timeout "$APF_GESTE_MAX" docker start "$nom" >/dev/null 2>&1 </dev/null \
-        || timeout 120 docker compose up -d --no-build --no-deps "$service" >/dev/null 2>&1 </dev/null
+      timeout -k 5 "$APF_GESTE_MAX" docker start "$nom" >/dev/null 2>&1 </dev/null \
+        || timeout -k 5 120 docker compose up -d --no-build --no-deps "$service" >/dev/null 2>&1 </dev/null
     fi
-    # « En marche » se PROUVE : un planificateur gelé reste « running » pour Docker. Son identité (date de départ comprise) doit avoir changé.
+    # « En marche » se PROUVE : l'état est LU et vaut « running » ; l'identité (date de départ comprise) d'un conteneur touché a changé ;
+    # le planificateur n'est pas gelé, car Docker le dirait « running » quand même. Ce qui n'a pas pu être lu est dit inconnu.
     id="$(apf_id_relance "$nom")"; lu=$?
     if [ "$lu" = 2 ]; then echo "::error::$service : Docker ne répond pas, état inconnu, à vérifier à la main"
     elif [ "$lu" = 1 ]; then echo "::error::$service : ÉTEINT ou gelé, Docker refuse de le dire, à redémarrer à la main (docker restart)"
-    elif ! apf_tourne "$nom"; then echo "::error::$service : ÉTEINT, à relancer à la main"
+    elif ! etat="$(APF_RELANCE='' apf_lire "$nom" Status)"; then echo "::error::$service : état inconnu, Docker n'a pas laissé le lire, à vérifier à la main"
+    elif [[ "$etat" = restarting || "$etat" = paused ]]; then echo "::error::$service : pas en marche ($etat), à vérifier à la main"
+    elif [ "$etat" != running ]; then echo "::error::$service : ÉTEINT, à relancer à la main"
     elif [ -n "$touche" ] && [ "$id" = "$touche" ]; then echo "::error::$service : pas redémarré, gelé ou en cours d'arrêt, à redémarrer à la main (docker restart)"
-    else echo "$service : en marche"; fi
+    elif [ "$service" != scheduler ]; then echo "$service : en marche"
+    else
+      apf_gele "$nom"
+      case $? in
+        0) echo "::error::$service : gelé, à redémarrer à la main (docker restart)" ;;
+        1) echo "$service : en marche" ;;
+        *) echo "::error::$service : état inconnu, impossible de vérifier qu'il n'est pas gelé, à vérifier à la main" ;;
+      esac
+    fi
   done
   # API recréée ou relancée = nouvelle adresse : sans redémarrage, Caddy garde l'ancienne et rend 502 (panne du 2026-08-21).
   id="$(apf_id_relance "${APF_PILE}-api")"; lu=$? # refus : dans le doute, on redémarre Caddy
   if [ "$lu" != 2 ] && [ "$id" != "$APF_API" ] && apf_tourne "${APF_PILE}-caddy"; then
     apf_docker "$APF_GESTE_MAX" restart -t 10 "${APF_PILE}-caddy" && echo "caddy : redémarré (l'API a changé d'adresse)"
   fi
+  echo "Relance finie en $((SECONDS - debut)) s"
   exit "$code"
 }
 

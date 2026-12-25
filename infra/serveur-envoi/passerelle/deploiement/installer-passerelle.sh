@@ -2,8 +2,8 @@
 # Installe la passerelle sur le serveur d'envoi (Ubuntu 24.04), APRES installer.sh --oui (le pare-feu doit etre charge). En root.
 #   (sans option)                  a blanc : controle et rend tout dans un dossier temporaire, ne modifie rien
 #   --oui                          installe ou met a jour ; relancable ; revient seul a la version d'avant si le controle echoue
-#   --verifier                     controle l'installation en place (lecture seule), code 1 au premier defaut
-#   --retour                       remet la version precedente (code et configuration ; ni la base, ni les secrets, ni les certificats)
+#   --verifier                     controle l'installation en place, sans rien y changer ; code 1 s'il y a un defaut ou un certificat expire
+#   --retour                       remet la version precedente si elle fonctionne, sinon garde l'actuelle (code et configuration ; ni la base, ni les secrets, ni les certificats)
 #   --renouveler serveur|client    nouveau certificat, meme AC
 # N'active AUCUN envoi : ENVOI_REEL_ACTIF=false a la creation, et le fichier de reglages n'est jamais reecrit ensuite.
 set -euo pipefail
@@ -39,19 +39,37 @@ preparer() { # preparer <dossier> : code et configuration rendue, sans dependanc
 }
 empreinte() ( cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16 )
 
-activer() { # activer <version> : bascule le lien d'un coup, puis relance
+lier() { ln -sfn "$1" "$2.tmp" && mv -T "$2.tmp" "$2"; }   # lier <cible> <lien> : remplace un lien d'un coup
+
+# basculer <version> <precedente ou vide> : les deux liens l'un apres l'autre AVANT tout redemarrage, pour qu'une coupure laisse
+# toujours la bonne version retrouvable ; puis relance.
+basculer() {
   local u
-  { ln -sfn "$1" "$LIEN.tmp" && mv -T "$LIEN.tmp" "$LIEN"; } || return 1
+  lier "$1" "$LIEN" || return 1
+  if [[ -n $2 ]]; then lier "$2" "$LIEN.precedente" || return 1; fi
   for u in "${UNITES[@]}"; do install -m 0644 "$LIEN/deploiement/$u.service" "/etc/systemd/system/$u.service" || return 1; done
   systemctl daemon-reload && systemctl enable "${UNITES[@]/%/.service}" || return 1
   systemctl restart "${UNITES[@]/%/.service}"
 }
 
-pare_feu() { nft list chain inet filtre input 2>/dev/null | grep -q 'policy drop'; }   # pose par installer.sh
+# Pose par installer.sh. Sortie lue en entier AVANT de comparer : « nft | grep -q » echoue au hasard (SIGPIPE et pipefail).
+pare_feu() { local r; r="$(nft list chain inet filtre input 2>/dev/null)" && [[ $r == *'policy drop'* ]]; }
 
-verifier() { # lecture seule ; n'affiche jamais le contenu d'un secret
-  local ko=0 f attendu url="https://$IP_GESTION/v1/sante" rep
-  local -a c=(curl -sS --noproxy '*' --max-time 10 --cacert "$ETC/tls/ac.pem")
+# Ecrit dans <fichier> les en-tetes d'un GET /v1/sante signe avec la premiere cle de passerelle.env. Code 1 : aucune cle utilisable.
+entetes_signes() { # entetes_signes <fichier 0600> ; la cle ne passe ni en argument ni a l'ecran
+  local v; v="$(sed -n 's/^PASSERELLE_CLES=//p' "$ETC/passerelle.env" | tail -1)"; v="${v#\'}"; v="${v%\'}"
+  # shellcheck disable=SC2016  # du PHP, pas du shell
+  CLES="$v" php8.3 -r '
+    $d = json_decode((string) getenv("CLES"), true); $ws = is_array($d) ? array_key_first($d) : null; if (! is_string($ws)) { exit(1); }
+    $c = is_array($d[$ws]) ? $d[$ws] : ["1" => $d[$ws]]; $id = array_key_first($c); if (! is_string($c[$id] ?? null) || strlen($c[$id]) < 32) { exit(1); }
+    $t = time(); $n = trim((string) file_get_contents("/proc/sys/kernel/random/uuid"));
+    $s = hash_hmac("sha256", "GET\n/v1/sante\n$t\n$n\n$ws\n", $c[$id]);
+    echo "X-Envoi-Workspace: $ws\nX-Envoi-Timestamp: $t\nX-Envoi-Nonce: $n\nX-Envoi-Signature: k=$id,sha256=$s\n";' >"$1" 2>/dev/null
+}
+
+echu=0   # 1 = un certificat est expire : --verifier le signale par son code, mais aucune version n'est annulee pour cela
+verifier() { # n'affiche jamais le contenu d'un secret
+  local ko=0 f attendu j url="https://$IP_GESTION/v1/sante" rep avec
   juge() { local n="$1"; shift; if "$@" >/dev/null 2>&1; then echo "ok     $n"; else echo "DEFAUT $n"; ko=1; fi; }
   while read -r f attendu; do juge "droits $f = $attendu" test "$(stat -c '%U:%G:%a' "$f" 2>/dev/null)" = "$attendu"; done <<EOF
 $ETC root:$COMPTE:750
@@ -63,33 +81,45 @@ $ETC/client root:root:700
 /var/lib/passerelle $COMPTE:$COMPTE:700
 EOF
   for f in tls/serveur client/client; do
-    juge "$f.pem signe par l'AC" openssl verify -CAfile "$ETC/tls/ac.pem" "$ETC/$f.pem"
-    juge "$f.pem valable plus de $JOURS_ALERTE jours" openssl x509 -noout -checkend $((JOURS_ALERTE * 86400)) -in "$ETC/$f.pem"
+    juge "$f.pem signe par l'AC" openssl verify -no_check_time -CAfile "$ETC/tls/ac.pem" "$ETC/$f.pem"
+    if ! openssl x509 -noout -checkend 0 -in "$ETC/$f.pem" >/dev/null 2>&1; then echu=1; echo "AVERTISSEMENT : $f.pem est EXPIRE, le CRM est coupe : --renouveler"
+    elif ! openssl x509 -noout -checkend $((JOURS_ALERTE * 86400)) -in "$ETC/$f.pem" >/dev/null 2>&1; then echo "AVERTISSEMENT : $f.pem expire dans moins de $JOURS_ALERTE jours : --renouveler"; fi
   done
+  juge "certificat du serveur emis pour l'IP de gestion" openssl x509 -noout -checkip "$IP_GESTION" -in "$ETC/tls/serveur.pem"
   juge "nginx -t" nginx -t -q -e stderr -c "$LIEN/deploiement/nginx.conf"
   juge "php-fpm -t" php-fpm8.3 -t --fpm-config "$LIEN/deploiement/fpm.conf"
   for f in "${UNITES[@]}"; do juge "$f actif" systemctl is-active --quiet "$f.service"; done
-  for _ in {1..20}; do rep="$("${c[@]}" "$url" 2>/dev/null || true)"; [[ -z $rep ]] || break; sleep 0.5; done
-  juge "sans certificat client : refuse par nginx" test "$rep" = '{"erreur":"certificat_client_requis"}'
+  j="$(mktemp -d "$tmpd/jetable.XXXX")"; juge "certificat jetable de controle" pki_jetable "$ETC" "$j"
+  # Serveur reconnu a sa CLE (et non a la date de son certificat, jugee plus haut) : --insecure ne leve pas --pinnedpubkey.
+  local -a c=(curl -sS --noproxy '*' --max-time 10 --insecure --pinnedpubkey "sha256//$(openssl x509 -noout -pubkey -in "$ETC/tls/serveur.pem" | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64)")
+  local -a cj=("${c[@]}" --cert "$j/jetable.pem" --key "$j/jetable.key")
+  # Attend que nginx serve avec l'AC en place (un rechargement n'est pas instantane).
+  for _ in {1..20}; do avec="$("${cj[@]}" "$url" 2>/dev/null || true)"; [[ $avec != '{"erreur":"non_autorise"}' ]] || break; sleep 0.25; done
+  juge "avec certificat, sans signature : refuse par le PHP" test "$avec" = '{"erreur":"non_autorise"}'
+  if entetes_signes "$j/entetes"; then
+    rep="$("${cj[@]}" -H "@$j/entetes" "$url" 2>/dev/null || true)"
+    juge "requete signee acceptee (sinon : version cassee, ou passerelle.env change sans redemarrer axion-passerelle)" test "${rep#*'"mesures":{'}" != "$rep"
+  else echo "AVERTISSEMENT : PASSERELLE_CLES sans cle utilisable : toute requete est refusee (401)"; fi
+  rm -r -- "${j:?}"
+  juge "sans certificat client : refuse par nginx" test "$("${c[@]}" "$url" 2>/dev/null)" = '{"erreur":"certificat_client_requis"}'
   juge "nginx n'ecoute que l'IP de gestion (443) et la boucle locale (8081)" test "$(ss -Hltnp | awk '/"nginx"/ {print $4}' | sort -u | tr '\n' ' ')" = "$(printf '%s\n' "$IP_GESTION:443" 127.0.0.1:8081 | sort | tr '\n' ' ')"
+  juge "php-fpm ne tourne jamais en root" test -z "$(pgrep -u root -x 'php-fpm8\.3')"
   juge "pare-feu charge" pare_feu
   juge "log hook : refuse sans secret" test "$(curl -sS --noproxy '*' --max-time 10 -X POST http://127.0.0.1:8081/loghook.php 2>/dev/null)" = '{"erreur":"interdit"}'
-  if [[ -s $ETC/client/client.key ]]; then
-    echo "AVERTISSEMENT : la cle du CRM est encore ici ($ETC/client/client.key) : l'effacer apres transfert"
-    juge "avec certificat, sans signature : refuse par le PHP" test "$("${c[@]}" --cert "$ETC/client/client.pem" --key "$ETC/client/client.key" "$url" 2>/dev/null)" = '{"erreur":"non_autorise"}'
-  fi
-  grep -Eq '^PASSERELLE_CLES=.+' "$ETC/passerelle.env" 2>/dev/null || echo "AVERTISSEMENT : PASSERELLE_CLES vide : toute requete est refusee (401)"
+  [[ ! -e $ETC/client/client.key ]] || echo "AVERTISSEMENT : la cle du CRM est encore ici ($ETC/client/client.key) : l'effacer apres transfert"
   [[ -e /etc/axion-envoi/passerelle/limites.json ]] || echo "AVERTISSEMENT : limites.json absent : toute injection est refusee (503)"
   return "$ko"
 }
 
 case "$mode" in
-  --verifier) verifier; exit ;;
+  --verifier) verifier; exit "$echu" ;;
   --retour)
-    [[ -L $LIEN && -L $LIEN.precedente ]] || refus "aucune version precedente"
-    actuelle="$(readlink "$LIEN")"; activer "$(readlink "$LIEN.precedente")"
-    ln -sfn "$actuelle" "$LIEN.precedente"
-    verifier; exit ;;
+    [[ -L $LIEN && -L $LIEN.precedente ]] || refus "aucune version precedente (premiere pose : systemctl disable --now axion-passerelle-web axion-passerelle)"
+    actuelle="$(readlink "$LIEN")"; cible="$(readlink "$LIEN.precedente")"
+    if basculer "$cible" "$actuelle" && verifier; then echo "version precedente en place ; --retour la remplacera par ${actuelle##*/}"; exit 0; fi
+    echo "ECHEC : la version precedente ne fonctionne pas, retour a l'actuelle" >&2
+    basculer "$actuelle" "$cible" && verifier || echo "ECHEC : l'actuelle ne repond pas non plus" >&2
+    exit 1 ;;
   --renouveler)
     [[ -s $ETC/ac/ac.key ]] || refus "AC absente : lancer --oui d'abord"
     pki_cert "$ETC" "$role" "$IP_GESTION"
@@ -100,7 +130,7 @@ esac
 preparer "$tmpd/v"; id="$(empreinte "$tmpd/v")"
 if [[ $mode == a-blanc ]]; then echo "a blanc : version $id rendue, ecoute $IP_GESTION:443 et 127.0.0.1:8081 seulement ; rien n'est modifie (ajouter --oui)"; exit 0; fi
 
-ip -4 -o addr show | grep -qF " $IP_GESTION/" || refus "ce serveur ne porte pas IP_GESTION"
+adresses="$(ip -4 -o addr show)"; [[ $adresses == *" $IP_GESTION/"* ]] || refus "ce serveur ne porte pas IP_GESTION"
 pare_feu || refus "pare-feu absent : lancer installer.sh --oui d'abord"
 # Le nginx et le php-fpm d'Ubuntu demarreraient seuls (nginx sur toutes les adresses) : masques AVANT la pose des paquets.
 for u in nginx php8.3-fpm; do
@@ -127,9 +157,8 @@ PASSERELLE_CLES=
 EOF
   )
 fi
-recharger=0; [[ -s $ETC/tls/serveur.pem ]] || recharger=1
 pki_ac "$ETC"
-[[ $recharger == 0 ]] || pki_cert "$ETC" serveur "$IP_GESTION"
+[[ -s $ETC/tls/serveur.pem ]] || pki_cert "$ETC" serveur "$IP_GESTION"
 [[ -s $ETC/client/client.pem ]] || pki_cert "$ETC" client ""
 
 if [[ ! -d $VERSIONS/$id ]]; then
@@ -140,17 +169,22 @@ fi
 nginx -t -q -e stderr -c "$VERSIONS/$id/deploiement/nginx.conf"
 php-fpm8.3 -t --fpm-config "$VERSIONS/$id/deploiement/fpm.conf"
 
-avant="$(readlink "$LIEN" 2>/dev/null || true)"
-if [[ $avant == "$VERSIONS/$id" ]] && systemctl is-active --quiet "${UNITES[0]}.service" && systemctl is-active --quiet "${UNITES[1]}.service"; then
-  if [[ $recharger == 1 ]]; then systemctl reload axion-passerelle-web.service; fi   # AC changee : nginx doit la relire
-  echo "version $id deja en place : aucun redemarrage"; verifier; exit
+avant="$(readlink "$LIEN" 2>/dev/null || true)"; plus_ancienne="$(readlink "$LIEN.precedente" 2>/dev/null || true)"
+if [[ $avant == "$VERSIONS/$id" ]]; then
+  if systemctl is-active --quiet "${UNITES[0]}.service" && systemctl is-active --quiet "${UNITES[1]}.service"; then
+    # Toujours recharger nginx (sans coupure) : une AC changee par un passage interrompu serait sinon ignoree.
+    systemctl reload axion-passerelle-web.service; echo "version $id deja en place : aucun redemarrage"
+  else echo "version $id deja en place mais arretee : relance"; basculer "$avant" "" || true; fi
+  # Meme version : un defaut est signale, jamais « repare » en arretant tout.
+  verifier || { echo "ECHEC : defaut ci-dessus, rien n'est arrete (--retour remet la version precedente)" >&2; exit 1; }
+  exit 0
 fi
-if activer "$VERSIONS/$id" && verifier; then
-  if [[ -n $avant && $avant != "$VERSIONS/$id" ]]; then ln -sfn "$avant" "$LIEN.precedente"; fi
-  echo "passerelle $id en place ; aucun envoi active"; exit 0
-fi
-if [[ -n $avant && $avant != "$VERSIONS/$id" ]]; then
-  echo "ECHEC : retour a la version d'avant" >&2; activer "$avant"
+if basculer "$VERSIONS/$id" "$avant" && verifier; then echo "passerelle $id en place ; aucun envoi active"; exit 0; fi
+if [[ -n $avant ]]; then
+  echo "ECHEC : retour a la version d'avant" >&2
+  basculer "$avant" "$plus_ancienne" && verifier || echo "ECHEC : la version d'avant ne repond pas non plus" >&2
+  # Pas de version plus ancienne : le lien ne doit pas designer celle qui sert deja.
+  [[ -n $plus_ancienne ]] || rm -f -- "$LIEN.precedente"
 else
   echo "ECHEC : passerelle arretee" >&2; systemctl disable --now "${UNITES[@]/%/.service}" || true
   rm -f -- "$LIEN"   # seulement le lien : une version en echec n'est jamais « la version d'avant »

@@ -77,21 +77,6 @@ Le serveur signe seul (`kumomta/dkim.lua`, chargé par `init.lua`) ; le CRM ne d
 - **I3 (banc)** : la sur-signature KumoMTA (liste `h=` répétée) est à valider au banc avec un vérificateur DKIM indépendant, version de KumoMTA figée.
 - **M3 (lots K4)** : tout lot K4 qui touche `smtp_server_message_received` / `http_message_generated` doit se greffer sur `kumomta/dkim.lua` (pas de second handler concurrent qui court-circuiterait la signature).
 
-## Brancher la passerelle sur KumoMTA (`PASSERELLE_KUMO_URL`)
-
-À poser dans l'environnement de la **passerelle** (sur le serveur d'envoi, jamais dans le dépôt), après l'installation et le DKIM :
-
-```
-PASSERELLE_KUMO_URL=<URL_KUMO_LOCALE>
-ENVOI_REEL_ACTIF=<true_ou_false_decide_par_le_fondateur>
-```
-
-- `<URL_KUMO_LOCALE>` : l'API d'administration de KumoMTA, **locale seulement** (`http://127.0.0.1:8000`, voir « Surface exposée »). Un hôte non local est refusé au démarrage.
-- La passerelle n'utilise KumoMTA (`KumoHttp`) que si `PASSERELLE_KUMO_URL` est non vide **et** `ENVOI_REEL_ACTIF` vaut exactement `true` ; sinon elle reste inactive (`KumoInactif`). Tant que le fondateur n'a pas posé `true`, rien ne part.
-- Contrôle : `curl -s http://127.0.0.1:8000/api/check-liveness/` répond, puis `curl -s https://<ip-gestion>/v1/sante` répond depuis `<ip-crm-prod>`.
-- Retour arrière : vider `PASSERELLE_KUMO_URL` (ou remettre `ENVOI_REEL_ACTIF` à autre chose que `true`), puis `systemctl restart axion-passerelle` (c'est elle qui lit ces variables).
-- Suite : `docs/envoi/JOUR-J.md` (procédure complète du jour J).
-
 ## Passerelle : nginx, php-fpm et AC privée (`passerelle/deploiement/`)
 
 Deux écoutes, jamais d'adresse générique :
@@ -103,12 +88,27 @@ Deux écoutes, jamais d'adresse générique :
 - **Secrets**, créés sur le serveur, jamais dans Git : `/etc/passerelle/passerelle.env` (`0600 root`, jamais réécrit), `ac/ac.key`, `tls/serveur.key`, `client/client.key`.
   Poser `PASSERELLE_CLES` dans `passerelle.env` avec un éditeur (`openssl rand -hex 32`, même clé dans `ENVOI_SERVEUR_SECRETS`), puis `systemctl restart axion-passerelle`.
 - **À remettre au CRM**, par le tunnel d'administration : `tls/ac.pem` (`ENVOI_SERVEUR_CA_PATH`), `client/client.pem` et `client/client.key` (`..._CLIENT_CERT_PATH`, `..._CLIENT_KEY_PATH`). Effacer ensuite `client/client.key` du serveur.
-- **Vérifier** : `--verifier` (lecture seule, code 1 au premier défaut : droits, certificats, écoute, refus sans certificat).
-- **Revenir en arrière** : `--retour` remet la version précédente. Une mise à jour dont le contrôle échoue revient seule. Tout arrêter : `systemctl disable --now axion-passerelle-web axion-passerelle`.
+- **Vérifier** : `--verifier` ne change rien ; code 1 s'il y a un « DEFAUT » ou un certificat expiré. Il se sert d'un certificat jetable de 5 minutes, effacé aussitôt : la clé du CRM n'est pas nécessaire. Si `PASSERELLE_CLES` est posée, il envoie aussi une vraie requête signée.
+- **Revenir en arrière** : `--retour` remet la version précédente ; si elle ne fonctionne pas, l'actuelle est gardée. Une mise à jour dont le contrôle échoue revient seule. Relancer la même version la répare sans rien retirer. Après une première pose, ou pour tout arrêter : `systemctl disable --now axion-passerelle-web axion-passerelle`.
 - **Journaux** : `journalctl -t axion_passerelle` (route, code, durée, taille) et `-t axion_passerelle_php` (alertes) ; ni adresse, ni paramètre, ni contenu.
-- **Certificats** : AC 10 ans, certificats 1 an. `--verifier` échoue et `/v1/sante` (`certificat_jours`) baisse à moins de 30 jours. Renouveler :
+- **Certificats** : AC 10 ans, certificats 1 an. À moins de 30 jours, `--verifier` avertit (sans jamais annuler une mise à jour) ; `/v1/sante` donne `certificat_jours`. Renouveler :
   `--renouveler serveur` (même clé : une empreinte épinglée reste bonne) ; `--renouveler client` (clé neuve à remettre au CRM ; l'ancien certificat reste accepté jusqu'à son échéance). L'ancien fichier reste en `.precedent`.
 - **Clé compromise** : aucun mécanisme de révocation. Déplacer `ac/`, `tls/` et `client/` hors de `/etc/passerelle`, relancer `--oui` (nouvelle AC), puis tout remettre au CRM.
+
+## Brancher la passerelle sur KumoMTA (`PASSERELLE_KUMO_URL`)
+
+À poser dans `/etc/passerelle/passerelle.env` (serveur d'envoi, jamais dans le dépôt), après la passerelle (section précédente) et `limites.json`, puis `systemctl restart axion-passerelle` :
+
+```
+PASSERELLE_KUMO_URL=<URL_KUMO_LOCALE>
+ENVOI_REEL_ACTIF=<true_ou_false_decide_par_le_fondateur>
+```
+
+- `<URL_KUMO_LOCALE>` : l'API d'administration de KumoMTA, **locale seulement** (`http://127.0.0.1:8000`, voir « Surface exposée »). Un hôte non local est refusé au démarrage.
+- La passerelle n'utilise KumoMTA (`KumoHttp`) que si `PASSERELLE_KUMO_URL` est non vide **et** `ENVOI_REEL_ACTIF` vaut exactement `true` ; sinon elle reste inactive (`KumoInactif`). Tant que le fondateur n'a pas posé `true`, rien ne part.
+- Contrôle : `curl -s http://127.0.0.1:8000/api/check-liveness/` répond, puis, depuis `<ip-crm-prod>`, le contrôle **signé** de `/v1/sante` avec le certificat client (`docs/envoi/JOUR-J.md`, section `limites.json`) rend 200. Un simple `curl` sans certificat est refusé : c'est voulu.
+- Retour arrière : vider `PASSERELLE_KUMO_URL` (ou remettre `ENVOI_REEL_ACTIF` à autre chose que `true`), puis `systemctl restart axion-passerelle` (c'est elle qui lit ces variables).
+- Suite : `docs/envoi/JOUR-J.md` (procédure complète du jour J).
 
 ## Hors périmètre K3 (restant)
 (La passerelle et son AC privée sont livrées : section « Passerelle ».) Injection CRM→KumoMTA, DKIM/SPF/DMARC, réputation et chauffe de l'IP, supervision.

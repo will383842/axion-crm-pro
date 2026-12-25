@@ -7,7 +7,11 @@ final class PkiDeTest
 {
     private const CONFIG = "[req]\ndistinguished_name=dn\n[dn]\n[ac]\nbasicConstraints=critical,CA:TRUE\n[feuille]\nbasicConstraints=critical,CA:FALSE\nsubjectAltName=DNS:envoi.exemple.test\n";
 
-    /** @return array{ac: string, certificat: string, cle_privee: string, serveur: string, serveur_cle: string} */
+    /**
+     * `$jours` = 0 : certificat client déjà périmé (il finit à l’instant où il naît ; PHP récent refuse une durée négative).
+     *
+     * @return array{ac: string, certificat: string, cle_privee: string, serveur: string, serveur_cle: string}
+     */
     public static function creer(int $jours = 30): array
     {
         $conf = (string) tempnam(sys_get_temp_dir(), 'pki-test');

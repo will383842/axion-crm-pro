@@ -50,6 +50,17 @@ final class RegistreMessagesEnvoyesMemoire implements RegistreMessagesEnvoyes
         return $this->parInjectionDepuisMessages($workspaceId, $idInjection);
     }
 
+    public function dernierEnvoiA(string $workspaceId, string $adresse, string $boite): ?MessageOrigine
+    {
+        foreach (array_reverse($this->parMessageId) as $id => $origine) {
+            if (mb_strtolower($origine->adresse) === mb_strtolower($adresse) && $this->visible('m:' . $id, $workspaceId)) {
+                return $origine;
+            }
+        }
+
+        return null;
+    }
+
     private function parInjectionDepuisMessages(string $workspaceId, string $idInjection): ?MessageOrigine
     {
         $trouvees = [];

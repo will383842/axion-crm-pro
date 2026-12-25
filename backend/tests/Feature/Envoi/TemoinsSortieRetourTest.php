@@ -9,8 +9,13 @@ use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Contrat\ResultatInjection;
 use App\Envoi\Depot\DepotSocleDb;
 use App\Envoi\Exceptions\EnvoiRefuse;
+use App\Envoi\FeuVert\ListeFeuVert;
 use App\Envoi\JourEnvoi;
 use App\Envoi\PasserelleLocale;
+use App\Envoi\Serveur\AiguilleurServeurEnvoi;
+use App\Envoi\Serveur\JournalCommandes;
+use App\Envoi\Serveur\Kumo\RegistreInjectionsDb;
+use App\Envoi\Simulateur\FauxServeurEnvoi;
 use App\Envoi\Temoins\ReleveTemoins;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
@@ -18,6 +23,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Tests\Support\AccordFeuVert;
@@ -280,4 +286,111 @@ test('le retour et sa trace sont UNE transaction : journal en échec ⇒ rien n�
     expect($code)->toBe(1)->and($sortie)->toContain('NON FAIT')->and(tsrJournal($this->ws, 'temoins_on'))->toBe([])
         ->and(fn () => $this->depot->rallumerTemoins($this->ws, 'test', TSR_MOTIF, null))->toThrow(QueryException::class)
         ->and(tsrJournal($this->ws, 'temoins_on'))->toBe([]); // le dépôt seul tient aussi la règle
+});
+
+// ── Suites de la relecture ───────────────────────────────────────────────────
+
+/** Prochaine lecture du mode témoins, une fois la réservation (ou le rejeu) écrite : $f s'exécute juste avant elle. */
+function tsrAvantRelecture(string $marque, Closure $f): void
+{
+    $ecrite = false;
+    $fait = false;
+    DB::connection()->beforeExecuting(function (string $sql, array $b) use ($marque, $f, &$ecrite, &$fait): void {
+        if ($ecrite && ! $fait && str_contains($sql, 'envoi_drapeaux')) {
+            $fait = true;
+            $f();
+        }
+        $ecrite = $ecrite || (str_contains($sql, 'envoi_journal_commandes') && str_starts_with(ltrim(strtolower($sql)), 'insert') && in_array($marque, $b, true));
+    });
+}
+
+test('rejeu d’une clé incertaine : retour posé juste avant l’appel ⇒ le serveur n’est pas rappelé, la clé reste incertaine', function () {
+    config(['envoi.cle_empreinte' => 'cle-de-test-seulement']);
+    AccordFeuVert::sortirDesTemoins($this->ws);
+    tsrReserver($this->ws, 'k1');
+    $this->depot->concluireInjection($this->ws, JourEnvoi::de(), 'k1', 'a_verifier');
+    $serveur = new ServeurEspionDedoublonneur(fn () => ResultatInjection::accepte('id'));
+    tsrAvantRelecture('injection_rejeu', fn () => $this->depot->rallumerTemoins($this->ws, 'test', TSR_MOTIF, null));
+    expect(tsrInjecter(tsrPasserelle($this->ws, $serveur), $this->ws, 'k1'))->toBe('attente')->and($serveur->appels)->toBe(0)
+        ->and($this->depot->etatInjection($this->ws, 'k1'))->toBe('a_verifier')->and($this->depot->injectionsSansIssue($this->ws))->toBe(0);
+});
+
+test('temoins-on compte un rejeu en cours, quelle que soit l’issue de sa clé, puis plus une fois fini (succès ou échec)', function (string $issue, bool $echec) {
+    AccordFeuVert::sortirDesTemoins($this->ws);
+    tsrReserver($this->ws, 'k1');
+    $this->depot->concluireInjection($this->ws, JourEnvoi::de(), 'k1', $issue); // « acceptee » sans identifiant : le serveur est rappelé aussi
+    $vu = null;
+    $serveur = new ServeurEspionDedoublonneur(function () use (&$vu, $echec): ResultatInjection {
+        $vu = [$this->depot->injectionsSansIssue($this->ws), $this->depot->injectionsSansIssue(tsrEspace())];
+
+        return $echec ? throw new RuntimeException('coupure') : ResultatInjection::accepte('id');
+    });
+    try {
+        tsrInjecter(tsrPasserelle($this->ws, $serveur), $this->ws, 'k1');
+    } catch (RuntimeException) {
+    }
+    expect($vu)->toBe([1, 0])->and($this->depot->injectionsSansIssue($this->ws))->toBe(0);
+})->with(['a_verifier', 'acceptee'])->with([false, true]);
+
+test('rejeu tué en route : attendu et dit pendant une heure, puis plus tenu pour vivant ; un serveur sans dédoublonnage n’en écrit aucun', function () {
+    AccordFeuVert::sortirDesTemoins($this->ws);
+    $rejeu = fn (string $age) => DB::insert("INSERT INTO envoi_journal_commandes (workspace_id, commande, auteur, details, cree_le) VALUES (?, 'injection_rejeu', 'passerelle', ?, now() - ?::interval)", [$this->ws, json_encode(['jeton' => Str::random()]), $age]);
+    $rejeu('61 minutes');
+    expect(tsrLancer('envoi:temoins-on', $this->ws, ['--attente' => 0])[0])->toBe(0);
+    $rejeu('50 minutes');
+    [$code, $sortie] = tsrLancer('envoi:temoins-on', $this->ws, ['--attente' => 0]);
+    expect($code)->toBe(1)->and($sortie)->toContain('1 envoi');
+
+    $autre = tsrEspace();
+    AccordFeuVert::sortirDesTemoins($autre);
+    tsrReserver($autre, 'k1');
+    $this->depot->concluireInjection($autre, JourEnvoi::de(), 'k1', 'a_verifier');
+    tsrInjecter(tsrPasserelle($autre, new ServeurEspion(fn () => ResultatInjection::accepte('id'))), $autre, 'k1');
+    expect(tsrJournal($autre, 'injection_rejeu'))->toBe([]);
+});
+
+test('base en échec pendant la relecture : attente, place rendue, jamais « à vérifier », aucune alerte d’issue incertaine', function () {
+    AccordFeuVert::sortirDesTemoins($this->ws);
+    $serveur = new ServeurEspion(fn () => ResultatInjection::accepte('id'));
+    $log = Log::spy();
+    tsrAvantRelecture('k1', fn () => throw new RuntimeException('base en panne, dest@client.example.test'));
+    expect(tsrInjecter(tsrPasserelle($this->ws, $serveur), $this->ws, 'k1'))->toBe('attente')->and($serveur->appels)->toBe(0)
+        ->and(DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', 'injection_issue')->sole()->statut)->toBe('liberee');
+    $log->shouldNotHaveReceived('critical');
+    $log->shouldHaveReceived('error')->once()->withArgs(fn (string $m, array $c): bool => ! str_contains($m . json_encode($c), '@'));
+    expect(tsrInjecter(tsrPasserelle($this->ws, $serveur), $this->ws, 'k1'))->toBe('accepte'); // rien de perdu
+});
+
+test('base en échec pendant les lectures de l’aiguilleur : attente, place rendue, aucun adaptateur construit', function (string $lecture) {
+    AccordFeuVert::sortirDesTemoins($this->ws);
+    DB::table('envoi_domaines')->insert(['workspace_id' => $this->ws, 'nom' => 'example.test', 'achete_le' => '2026-01-01']);
+    WorkspaceContext::run($this->ws, fn () => DB::selectOne('SELECT envoi_domaine_adaptateur_changer(?, ?, ?, ?)', [$this->ws, 'example.test', 'kumo', 'test']));
+    $liste = Mockery::mock(ListeFeuVert::class)->shouldReceive('motifsDeNePasContinuer')->andReturn([])->getMock();
+    $aiguilleur = new AiguilleurServeurEnvoi(new FauxServeurEnvoi, ['kumo' => fn () => throw new LogicException('jamais construit')], fn (): bool => true, fn (): ListeFeuVert => $liste);
+    DB::connection()->beforeExecuting(fn (string $sql) => str_contains($sql, $lecture) ? throw new RuntimeException('base en panne') : null);
+    expect(tsrInjecter(tsrPasserelle($this->ws, $aiguilleur), $this->ws, 'k1'))->toBe('attente')
+        ->and(DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', 'injection_issue')->sole()->statut)->toBe('liberee');
+})->with(['SELECT adaptateur FROM envoi_domaines', 'SELECT pret, pause FROM envoi_controles_dns']);
+
+test('course (deux connexions) : l’écriture d’une journée de témoin attend une sortie en cours', function (string $par) {
+    tsrVerrou('envoi_feu_vert_decision|' . $this->ws, function () use ($par): void {
+        DB::statement("SET LOCAL lock_timeout = '300ms'");
+        $ecrire = $par === 'saisie'
+            ? fn () => Artisan::call('envoi:temoins-journee', ['workspace' => Str::upper($this->ws), 'fournisseur' => 'gmail', '--reception' => 'absent', '--auteur' => 'testeur'])
+            : fn () => (new ReflectionMethod(ReleveTemoins::class, 'ecrireJournee'))->invoke(app(ReleveTemoins::class), $this->ws, JourEnvoi::de()->format('Y-m-d'), 'gmail');
+        expect(fn () => DB::transaction($ecrire))->toThrow(QueryException::class, 'lock timeout');
+    });
+    expect(DB::table('envoi_temoins_journees')->where('workspace_id', $this->ws)->count())->toBe(0);
+})->with(['saisie', 'relève']);
+
+test('temoins-on et temoins-off ne touchent ni à la pause du registre, ni à ses traces, ni au repère d’une reprise', function () {
+    AccordFeuVert::sortirDesTemoins($this->ws);
+    (new RegistreInjectionsDb)->fixerPause($this->ws, true);
+    $journal = new JournalCommandes;
+    $repere = $journal->repere($this->ws);
+    expect(tsrLancer('envoi:temoins-on', $this->ws)[0])->toBe(0);
+    AccordFeuVert::poser($this->ws);
+    AccordFeuVert::temoinsVerts($this->ws);
+    expect(tsrLancer('envoi:temoins-off', $this->ws)[0])->toBe(0)->and((new RegistreInjectionsDb)->enPause($this->ws))->toBeTrue()
+        ->and(tsrJournal($this->ws, JournalCommandes::PAUSE_REGISTRE))->toHaveCount(1)->and($journal->arretDepuis($this->ws, $repere))->toBeFalse();
 });

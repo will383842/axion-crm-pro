@@ -360,7 +360,8 @@ php artisan envoi:boite-lever-pause <ID_ESPACE> <ID_BOITE> --auteur=<QUI> --moti
 - Contrôle : code 0 ; la levée est au journal (`pause_domaine_levee`, `pause_boite_levee`) avec l'auteur et le motif.
 - **Pause de liste noire** (domaine, ou IP déclarée de l'espace) : `envoi:domaine-lever-pause` la lève aussi, avec n'importe quel domaine sain de l'espace pour
   une IP. Il faut que le retrait soit constaté : au moins deux contrôles complets « non listé », à une heure d'écart, sans échec ni réponse illisible entre
-  les deux, et le dernier de moins de 75 minutes. Compter donc un peu plus d'une heure après le retrait. Journal : `pause_liste_noire_levee`.
+  les deux, et le dernier de moins de 75 minutes. Leurs dates doivent se suivre, sans trou de plus de 75 minutes : après une surveillance arrêtée ou une
+  horloge fausse, l'heure se compte de nouveau. Compter donc un peu plus d'une heure après le retrait. Journal : `pause_liste_noire_levee`.
 - Ligne « RESTE BLOQUÉ » : la pause du domaine est levée, mais le retrait d'une liste noire n'est pas encore constaté. Relancer plus tard.
 
 ## Tableau de suivi (modèle à copier HORS dépôt)

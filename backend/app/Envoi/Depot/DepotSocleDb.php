@@ -18,6 +18,7 @@ use DateTimeImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 /** Dépôt Postgres (RLS par workspace). Aucune suppression de ligne, nulle part. */
@@ -359,10 +360,29 @@ final class DepotSocleDb implements DepotSocle
         });
     }
 
+    public function debuterRejeu(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence): string
+    {
+        $jeton = (string) Str::uuid();
+        $this->journaliser($workspaceId, 'injection_rejeu', 'passerelle', ['jeton' => $jeton, 'cle' => $cleIdempotence], $jour);
+
+        return $jeton;
+    }
+
+    public function finirRejeu(string $workspaceId, DateTimeImmutable $jour, string $jeton): void
+    {
+        $this->journaliser($workspaceId, 'injection_rejeu_fini', 'passerelle', ['jeton' => $jeton], $jour);
+    }
+
     public function injectionsSansIssue(string $workspaceId): int
     {
         return WorkspaceContext::run($workspaceId, fn (): int => DB::table('envoi_journal_commandes')->where('workspace_id', $workspaceId)
-            ->where('commande', 'injection')->where('statut', 'reservee')->whereNotExists(fn ($q) => $this->conclusion($q, null))->count());
+            ->where('commande', 'injection')->where('statut', 'reservee')->whereNotExists(fn ($q) => $this->conclusion($q, null))->count()
+            // Un rejeu tué en route n'écrit jamais sa fin : comme une réservation, il n'est plus tenu pour vivant après ce délai.
+            + (int) DB::selectOne(
+                "SELECT count(*) AS n FROM envoi_journal_commandes r WHERE r.workspace_id = ? AND r.commande = 'injection_rejeu' AND r.cree_le > now() - make_interval(mins => ?)
+                 AND NOT EXISTS (SELECT 1 FROM envoi_journal_commandes f WHERE f.workspace_id = r.workspace_id AND f.commande = 'injection_rejeu_fini' AND f.details::jsonb ->> 'jeton' = r.details::jsonb ->> 'jeton')",
+                [$workspaceId, PasserelleLocale::DELAI_RESERVATION_MINUTES],
+            )->n);
     }
 
     public function ajouterTemoin(string $workspaceId, string $adresse, string $fournisseur, string $libelle, string $auteur): bool

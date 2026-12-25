@@ -97,6 +97,12 @@ final class EnvoiRefuse extends RuntimeException
         return new self('Mode témoins : destinataire hors de la liste des témoins.', self::ATTENTE);
     }
 
+    /** La base n'a pas répondu avant l'appel au serveur : rien n'est parti, on réessaiera. */
+    public static function lectureImpossible(string $quoi): self
+    {
+        return new self("Lecture impossible en base ({$quoi}) : aucune connexion tentée.", self::ATTENTE);
+    }
+
     /** Refus définitif : la personne a déjà reçu ce message (registre anti-doublon). Ne dit rien de la personne. */
     public static function dejaRecu(): self
     {

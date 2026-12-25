@@ -310,6 +310,13 @@ final class DepotMemoire implements DepotSocle
         return $deja;
     }
 
+    public function debuterRejeu(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence): string
+    {
+        return $cleIdempotence;
+    }
+
+    public function finirRejeu(string $workspaceId, DateTimeImmutable $jour, string $jeton): void {}
+
     public function injectionsSansIssue(string $workspaceId): int
     {
         return 0;

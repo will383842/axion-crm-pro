@@ -113,20 +113,30 @@ final class CausesDePause
     }
 
     /**
-     * Le retrait de la liste est-il constaté ? Depuis le dernier contrôle qui n'était pas « non listé partout » (listé, en échec, partiel ou
-     * illisible), au moins deux contrôles complets concordants, à une heure d'écart. La fraîcheur du dernier est vérifiée par {@see self::domaine()}.
+     * Le retrait de la liste est-il constaté ? En remontant depuis le dernier contrôle : une suite de contrôles complets « non listé partout »,
+     * couvrant au moins une heure. La suite s'arrête au premier contrôle listé, en échec, partiel ou illisible, et à toute date pas
+     * plausible : pas strictement plus récente que la précédente, ou plus de 75 minutes après elle (surveillance arrêtée, ou horloge fausse ;
+     * un état inchangé est réécrit chaque heure). La fraîcheur du dernier contrôle est vérifiée par {@see self::domaine()}.
      */
     public function retraitConstate(string $ws, string $ressource): bool
     {
         [$type, $valeur] = explode(':', $ressource, 2);
-        $r = WorkspaceContext::run($ws, fn () => DB::selectOne(
-            "SELECT extract(epoch FROM max(controle_le) - min(controle_le)) AS duree FROM envoi_controles_listes c
-             WHERE workspace_id = ? AND type = ? AND ressource = ? AND id > COALESCE((SELECT max(id) FROM envoi_controles_listes n
-                WHERE n.workspace_id = c.workspace_id AND n.type = c.type AND n.ressource = c.ressource AND NOT (n.statut = 'non_liste' AND n.zone = '*')), 0)",
+        $lignes = WorkspaceContext::run($ws, fn () => DB::select(
+            'SELECT statut, zone, controle_le FROM envoi_controles_listes WHERE workspace_id = ? AND type = ? AND ressource = ? ORDER BY id DESC LIMIT 50',
             [$ws, $type, $valeur],
         ));
+        $suite = [];
+        foreach ($lignes as $l) {
+            $le = Carbon::parse((string) $l->controle_le)->getTimestamp();
+            $ecart = $suite === [] ? 1 : $suite[count($suite) - 1] - $le;
+            if ($l->statut !== 'non_liste' || $l->zone !== '*' || $ecart <= 0 || $ecart > ListeFeuVert::CONTINUER_LISTES_SECONDES) {
+                $suite = array_filter($suite, static fn (int $t): bool => $t > $le); // rien qui soit daté d'avant un contrôle déjà écrit
+                break;
+            }
+            $suite[] = $le;
+        }
 
-        return (float) ($r->duree ?? 0) >= self::RETRAIT_CONSTATE_SECONDES;
+        return $suite !== [] && max($suite) - min($suite) >= self::RETRAIT_CONSTATE_SECONDES;
     }
 
     /** @return array<string, array{statut: string, pause: bool, controle_le: string}> « type:ressource » => dernier contrôle */

@@ -115,7 +115,13 @@ interface DepotSocle
     /** Commande locale : retour au mode témoins, journalisé avec le feu vert alors en vigueur (il ne permettra plus de sortie). Vrai s'il était déjà actif. */
     public function rallumerTemoins(string $workspaceId, string $auteur, string $motif, ?int $decision): bool;
 
-    /** Injections réservées dont l'issue n'est pas encore écrite, tous jours confondus : elles ont pu partir ou partir encore. */
+    /** À appeler SOUS le verrou d'injection : un rejeu va rappeler le serveur pour cette clé. Rend le jeton à passer à {@see self::finirRejeu()}. */
+    public function debuterRejeu(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence): string;
+
+    /** Le serveur a répondu (ou refusé) : ce rejeu n'est plus en route. */
+    public function finirRejeu(string $workspaceId, DateTimeImmutable $jour, string $jeton): void;
+
+    /** Appels au serveur commencés et pas finis : réservations sans issue, tous jours confondus, et rejeux de moins d'une heure. Ils ont pu partir ou partir encore. */
     public function injectionsSansIssue(string $workspaceId): int;
 
     /**

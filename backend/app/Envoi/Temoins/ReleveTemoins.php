@@ -3,6 +3,7 @@
 namespace App\Envoi\Temoins;
 
 use App\Envoi\Chauffe\GardeChauffe;
+use App\Envoi\FeuVert\DecisionFeuVert;
 use App\Envoi\JourEnvoi;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -109,7 +110,8 @@ final class ReleveTemoins
      */
     private function ecrireJournee(string $ws, string $jour, string $fournisseur): void
     {
-        WorkspaceContext::run($ws, function () use ($ws, $jour, $fournisseur): void {
+        WorkspaceContext::run($ws, fn () => DB::transaction(function () use ($ws, $jour, $fournisseur): void {
+            DecisionFeuVert::verrouiller($ws); // `envoi:temoins-off` lit les journées sous ce verrou
             DB::table('envoi_temoins_journees')->insertOrIgnore([
                 'workspace_id' => $ws,
                 'jour' => $jour,
@@ -125,7 +127,7 @@ final class ReleveTemoins
             if (! $rouge) {
                 throw new RuntimeException('Journée rouge non écrite : une autre ligne de la relève occupe la place.');
             }
-        });
+        }));
     }
 
     /**

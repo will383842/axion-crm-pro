@@ -38,11 +38,13 @@ use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Tests\Support\FauxServeurPersistant;
+use Tests\Support\TemoinDeTest;
 
 require __DIR__ . '/garde_environnement_ouvrier.php'; // avant tout : hors APP_ENV=testing, arrêt code 3
 require __DIR__ . '/../../vendor/autoload.php';
 $app = require __DIR__ . '/../../bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
+TemoinDeTest::poser($app);
 
 [, $ws, $run, $point, $instant, $plafond] = $argv;
 $maintenant = new DateTimeImmutable($instant);

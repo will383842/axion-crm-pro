@@ -318,7 +318,7 @@ témoins : aucun nouveau feu vert ne pourra être accordé.
 |---|---|---|
 | `REPRIS` | constaté repris | rien |
 | `RESTE EN PAUSE` | rien ne part ; la raison suit (drapeau éteint, feu vert, DNS, serveur, boîte) | corriger la raison, relancer la même commande |
-| `ÉTAT INCONNU` | réponse du serveur perdue, illisible ou en échec | relancer après deux minutes ; `envoi:rejouer-commandes` renvoie aussi la demande tout seul |
+| `ÉTAT INCONNU` | réponse du serveur perdue, illisible ou en échec | relancer après deux minutes ; `envoi:rejouer-commandes` renvoie aussi la demande tout seul, pendant une heure. Ensuite, une alerte invite à relancer à la main |
 | `HORS SERVICE` | serveur désactivé, laissé en pause | rien, sauf s'il doit resservir |
 
   Elle se relance autant de fois que nécessaire, même quand « Tout arrêter » n'est plus armé, et ne touche que `<ID_ESPACE>`.
@@ -339,7 +339,10 @@ php artisan envoi:boite-lever-pause <ID_ESPACE> <ID_BOITE> --auteur=<QUI> --moti
 - Refus (code 1, raisons affichées, rien n'est changé) si : « Tout arrêter » est armé ; le DNS n'est pas vert ou son contrôle a plus de 26 heures ; le
   domaine ou une IP déclarée de l'espace est listé, non fiable ou contrôlé depuis plus de 75 minutes ; le domaine dépasse encore un seuil (rebonds,
   plaintes, refus, « STOP » ; rebonds et refus du jour comptés sur 24 heures glissantes) ; **les retours ne sont plus lus** : événements d'un serveur actif
-  arrêtés ou vieux de plus de 45 minutes, boîte du domaine à accès IMAP non relevée depuis 45 minutes, domaine relié sans serveur actif ; pour une boîte, son domaine est en pause ou son serveur vient de refuser (dix minutes).
+  arrêtés, ou pas lus **jusqu'au bout** depuis 45 minutes, même règle pour chaque boîte du domaine à accès IMAP, domaine relié sans serveur actif ; pour une boîte, son domaine est en pause ou son serveur vient de refuser (dix minutes).
+- « Retard en cours de lecture » : des rebonds restent à lire ; attendre la fin de la lecture, qui avance chaque minute, puis relancer.
+- « Un message de la boîte n'a pas pu être lu » : il est mis à l'écart au troisième essai, puis la boîte ne bloque plus. S'il échoue encore, son numéro est
+  dans le journal (« message en échec ») : le traiter à la main, puis le sortir de la boîte de réception.
 - Un message arrivé en indésirables chez un témoin ne se mesure pas : le motif doit dire ce qui a été vérifié.
 - Une suspension faite à la main se lève aussi par l'écran ou `envoi:boite-reprendre`. Une pause de tout l'espace : `envoi:lever-pause`.
 - Contrôle : code 0 ; la levée est au journal (`pause_domaine_levee`, `pause_boite_levee`) avec l'auteur et le motif.

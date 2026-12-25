@@ -95,6 +95,11 @@ final class RegistreMemoire implements RegistreInjections
         return $this->repere($workspaceId) > $repere;
     }
 
+    public function confirmerArret(string $workspaceId, string $source, int $repere, string $pauseId): string
+    {
+        return $this->arretDepuis($workspaceId, $repere) ? 'a_envoyer' : 'sans_arret';
+    }
+
     public function leverPause(string $workspaceId, string $source, int $repere): bool
     {
         if ($this->arretDepuis($workspaceId, $repere)) {

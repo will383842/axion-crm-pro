@@ -8,9 +8,18 @@
 use App\Envoi\Chauffe\DecisionFrein;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\Depot\PreuveLecture;
 use App\Envoi\Imap\DepotAccesImap;
+use App\Envoi\Imap\LecteurBoiteMemoire;
+use App\Envoi\Imap\MessageBrut;
+use App\Envoi\Imap\MessageOrigine;
+use App\Envoi\Imap\RecepteurRetours;
+use App\Envoi\Imap\RecepteurRetoursCrm;
+use App\Envoi\Imap\RegistreMessagesEnvoyesMemoire;
+use App\Envoi\Imap\ReleveImap;
+use App\Envoi\Imap\ReleveIncomplete;
+use App\Envoi\Imap\RetourDetecte;
 use App\Envoi\JourEnvoi;
-use App\Envoi\Serveur\TirageEvenements;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -90,9 +99,12 @@ function lplServeur(string $ws, bool $lu): void
     $lu && lplLu($ws, '1 minute');
 }
 
-function lplLu(string $ws, string $age): void
+function lplLu(string $ws, string $age, bool $aJour = true): void
 {
-    DB::insert('INSERT INTO envoi_journal_commandes (workspace_id, commande, auteur, details, cree_le) VALUES (?, ?, ?, ?, now() - ?::interval)', [$ws, TirageEvenements::A_JOUR, 'tirage', '{"source": "srv1"}', $age]);
+    DB::insert(
+        'INSERT INTO envoi_journal_commandes (workspace_id, commande, auteur, details, cree_le) VALUES (?, ?, ?, ?, clock_timestamp() - ?::interval)',
+        [$ws, PreuveLecture::EVENEMENTS, 'lecture', json_encode(['cle' => 'srv1', 'a_jour' => $aJour]), $age],
+    );
 }
 
 /** Rebonds reçus il y a `$age`, datés de l'avant-veille civile : seule l'heure réelle de réception peut les retenir. */
@@ -151,6 +163,8 @@ function lplCause(string $cas, string $ws, string $d): void
         'evenements_arretes' => [lplServeur($ws, true), DB::table('envoi_serveurs')->where('workspace_id', $ws)->update(['tirage_bloque_le' => now()->modify('-3 days')])],
         'evenements_jamais_lus' => lplServeur($ws, false),
         'evenements_vieux' => [lplServeur($ws, false), lplLu($ws, '46 minutes')],
+        'evenements_du_futur' => [lplServeur($ws, true), lplLu($ws, '-1 hour')],
+        'evenements_en_retard' => [lplServeur($ws, true), lplLu($ws, '10 seconds', false)],
         'sans_serveur' => WorkspaceContext::run($ws, fn () => DB::selectOne('SELECT envoi_domaine_adaptateur_changer(?, ?, ?, ?)', [$ws, $d, 'kumo', 'test'])),
         'refus_hier_soir' => lplRebondsIlYa($ws, $d, 3, '23 hours', 'refus_5_7x'),
         'rebonds_hier_soir' => lplRebondsIlYa($ws, $d, 5, '23 hours'),
@@ -162,7 +176,8 @@ dataset('causes', [
     'domaine listé' => ['liste', 'listage'], 'contrôle de liste non fiable' => ['non_fiable', 'pas de contrôle récent et fiable'],
     'IP de l’espace listée' => ['ip_listee', '192.0.2.10'], 'IP jamais contrôlée' => ['ip_jamais_controlee', '192.0.2.11'],
     'rebonds du jour' => ['rebonds', DecisionFrein::DOMAINE_REBONDS], 'DNS pas prêt' => ['dns', 'envoi:controle-dns'], 'DNS en pause' => ['dns_pause', 'envoi:controle-dns'],
-    'événements arrêtés depuis trois jours' => ['evenements_arretes', 'est arrêtée'], 'événements jamais lus' => ['evenements_jamais_lus', 'ne sont pas lus'], 'événements lus il y a trop longtemps' => ['evenements_vieux', 'ne sont pas lus'],
+    'événements arrêtés depuis trois jours' => ['evenements_arretes', 'est arrêtée'], 'événements jamais lus' => ['evenements_jamais_lus', 'n’ont pas été lus'], 'événements lus il y a trop longtemps' => ['evenements_vieux', 'n’ont pas été lus'],
+    'preuve datée du futur' => ['evenements_du_futur', 'n’ont pas été lus'], 'lecture commencée, pas finie, après une preuve récente' => ['evenements_en_retard', 'retard en cours de lecture'],
     'domaine relié sans serveur actif' => ['sans_serveur', 'aucun serveur n’est actif'], 'rebonds de moins de 24 heures' => ['rebonds_hier_soir', DecisionFrein::DOMAINE_REBONDS],
     'refus 5.7 de moins de 24 heures' => ['refus_hier_soir', DecisionFrein::DOMAINE_REFUS_57X],
     '« Tout arrêter » armé' => ['arret_general', 'Tout arrêter'],
@@ -354,13 +369,121 @@ test('mesure à jour ⇒ levée : événements lus récemment, rebonds de plus d
     expect($code)->toBe(0, $sortie)->and(lplLancer('envoi:boite-lever-pause', ['workspace' => $this->ws, 'boite' => $this->boite])[0])->toBe(0);
 });
 
-test('boîte avec accès IMAP jamais ou plus relevée ⇒ retours inconnus ⇒ refus ; relevée à l’instant ⇒ levée', function () {
-    app(DepotAccesImap::class)->poser($this->ws, $this->boite, 'imap.gmail.com', 'compte@releve.example.test', 'secret-fictif');
-    lplPauser($this->ws, $this->domaine);
-    $lever = fn (): array => lplLancer('envoi:domaine-lever-pause', ['workspace' => $this->ws, 'domaine' => $this->domaine]);
-    expect($lever()[0])->toBe(1)->and($lever()[1])->toContain('n’a pas été relevée');
-    DB::table('envoi_curseurs_imap')->insert(['workspace_id' => $this->ws, 'boite' => $this->boite, 'uid_validity' => 1, 'dernier_uid' => 1, 'maj_le' => now()->modify('-46 minutes')]);
-    expect($lever()[0])->toBe(1);
-    DB::table('envoi_curseurs_imap')->where('boite', $this->boite)->update(['maj_le' => now()]);
+/** Boîte du test avec accès IMAP, domaine en pause ; rend [relever, lever]. `$recepteur` : ce que fait un retour rattaché. */
+function lplBoiteRelevee(object $t, LecteurBoiteMemoire $lecteur, ?Closure $recepteur = null): array
+{
+    app(DepotAccesImap::class)->poser($t->ws, $t->boite, 'imap.gmail.com', 'compte@releve.example.test', 'secret-fictif');
+    lplPauser($t->ws, $t->domaine);
+    $lecteur->definirUidValidity($t->boite, 1);
+    $registre = new RegistreMessagesEnvoyesMemoire;
+    $injection = (string) Str::uuid();
+    DB::table('envoi_injections_locales')->insert(['workspace_id' => $t->ws, 'id_injection' => $injection, 'cle_idempotence' => 'cle-' . $injection, 'adaptateur' => 'kumo']);
+    $registre->noter('envoi-1@zz.example.test', new MessageOrigine($injection, 'dest@client.example.test'));
+    $releve = new ReleveImap($lecteur, $registre, new class($recepteur ?? fn () => null) implements RecepteurRetours
+    {
+        public function __construct(private readonly Closure $f) {}
+
+        public function recevoir(string $workspaceId, RetourDetecte $retour): void
+        {
+            ($this->f)();
+        }
+    });
+
+    return [
+        function () use ($releve, $t): void {
+            try {
+                $releve->relever($t->ws, $t->boite);
+            } catch (ReleveIncomplete) {
+            }
+        },
+        fn (): array => lplLancer('envoi:domaine-lever-pause', ['workspace' => $t->ws, 'domaine' => $t->domaine]),
+    ];
+}
+
+function lplMessage(int $uid, string $age = '-1 day'): MessageBrut
+{
+    return new MessageBrut($uid, "m{$uid}@client.example.test", 'envoi-1@zz.example.test', [], 'dest@client.example.test', now()->modify($age)->toDateTimeImmutable(), 'Re: bonjour', 'Merci.');
+}
+
+test('relève en retard de plus d’un lot : « retard en cours de lecture » tant que la boîte n’est pas lue jusqu’au bout ; domaine ET boîte', function () {
+    $lecteur = new LecteurBoiteMemoire;
+    foreach (range(1, ReleveImap::LIMITE_LOT + 6) as $uid) {
+        $lecteur->deposer($this->boite, lplMessage($uid));
+    }
+    [$relever, $lever] = lplBoiteRelevee($this, $lecteur);
+    expect($lever()[1])->toContain('n’a pas été relevée jusqu’au bout'); // jamais relevée
+
+    $relever();
+    expect((int) DB::table('envoi_curseurs_imap')->where('boite', $this->boite)->value('dernier_uid'))->toBe(ReleveImap::LIMITE_LOT);
+    [$code, $sortie] = $lever();
+    expect($code)->toBe(1)->and($sortie)->toContain('retard en cours de lecture sur la boîte')->toContain('envoi:releve-imap')
+        ->and(lplLancer('envoi:boite-lever-pause', ['workspace' => $this->ws, 'boite' => $this->boite])[1])->toContain('retard en cours de lecture');
+
+    $relever();
+    [$code, $sortie] = $lever();
+    expect($code)->toBe(0, $sortie);
+});
+
+test('un nouveau retard annule la preuve récente ; une preuve vieille de 46 minutes ne vaut plus', function () {
+    $lecteur = new LecteurBoiteMemoire;
+    [$relever, $lever] = lplBoiteRelevee($this, $lecteur);
+    $relever();
+    $trace = fn (string $age) => DB::insert(
+        "INSERT INTO envoi_journal_commandes (workspace_id, commande, auteur, details, cree_le) VALUES (?, ?, 'lecture', ?, clock_timestamp() - ?::interval)",
+        [$this->ws, PreuveLecture::RELEVE, json_encode(['cle' => $this->boite, 'a_jour' => true]), $age],
+    );
+    $trace('46 minutes');
+    expect($lever()[1])->toContain('n’a pas été relevée jusqu’au bout');
+    $trace('1 minute');
+    foreach (range(1, ReleveImap::LIMITE_LOT + 1) as $uid) {
+        $lecteur->deposer($this->boite, lplMessage($uid));
+    }
+    $relever();
+    expect($lever()[1])->toContain('retard en cours de lecture');
+});
+
+test('message qui échoue toujours : refus qui dit quoi faire, puis mis à l’écart au troisième essai, et la boîte ne bloque plus', function () {
+    $lecteur = new LecteurBoiteMemoire;
+    $lecteur->deposer($this->boite, lplMessage(1));
+    [$relever, $lever] = lplBoiteRelevee($this, $lecteur, fn () => throw new RuntimeException('toujours en échec'));
+    foreach (range(1, ReleveImap::MAX_TENTATIVES) as $essai) { // le dernier met à l'écart : il compte encore comme un échec
+        $relever();
+        [$code, $sortie] = $lever();
+        expect($code)->toBe(1, "essai {$essai}")->and($sortie)->toContain('un message de la boîte')->toContain('relancer envoi:releve-imap')->toContain('le traiter à la main');
+    }
+    $relever();
+    [$code, $sortie] = $lever();
+    expect($code)->toBe(0, $sortie);
+});
+
+test('message tout juste arrivé (délai de grâce) : il ne retient pas la levée seul, mais oui s’il cache un message plus ancien', function () {
+    $lecteur = new LecteurBoiteMemoire;
+    $lecteur->deposer($this->boite, lplMessage(1, '-10 seconds'));
+    [$relever, $lever] = lplBoiteRelevee($this, $lecteur);
+    $lecteur->deposer($this->boite, lplMessage(2));
+    $relever();
+    expect($lever()[1])->toContain('retard en cours de lecture');
+    $seul = new LecteurBoiteMemoire;
+    $seul->definirUidValidity($this->boite, 1);
+    $seul->deposer($this->boite, lplMessage(1, '-10 seconds'));
+    (new ReleveImap($seul, new RegistreMessagesEnvoyesMemoire, new RecepteurRetoursCrm))->relever($this->ws, $this->boite);
     expect($lever()[0])->toBe(0);
+});
+
+test('preuve de lecture : réécrite au plus tous les quarts d’heure, aussitôt si l’état change ou si la dernière est datée du futur', function () {
+    $n = fn (): int => DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', PreuveLecture::EVENEMENTS)->count();
+    $noter = fn (bool $aJour) => PreuveLecture::noter($this->ws, PreuveLecture::EVENEMENTS, 'srv1', $aJour);
+    $etat = fn (): string => PreuveLecture::etat($this->ws, PreuveLecture::EVENEMENTS, 'srv1', 45);
+    $noter(true);
+    $noter(true);
+    expect($n())->toBe(1)->and($etat())->toBe('a_jour');
+    $noter(false);
+    expect($n())->toBe(2)->and($etat())->toBe('en_retard');
+    lplLu($this->ws, '16 minutes');
+    $noter(true);
+    expect($n())->toBe(4);
+    lplLu($this->ws, '-1 hour');
+    expect($etat())->toBe('inconnue');
+    $noter(true);
+    expect($n())->toBe(6)->and($etat())->toBe('a_jour')->and(PreuveLecture::etat($this->ws, PreuveLecture::EVENEMENTS, 'srv2', 45))->toBe('inconnue');
 });

@@ -484,7 +484,9 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, RepriseDatee, ServeurE
             throw ServeurEnvoiRefuse::motif(match ($issue) {
                 'depassee' => 'un arrêt a été demandé depuis le début de cette reprise : rien n’a été envoyé au serveur, tout reste en pause.',
                 'arretee' => 'un arrêt a été demandé pendant la reprise : il l’emporte, une pause a été renvoyée au serveur.',
-                default => 'une pause reste sans réponse depuis moins de deux minutes et peut encore arriver au serveur : le registre local reste en pause.',
+                'arret_non_confirme' => 'un arrêt a été demandé pendant la reprise : il l’emporte, mais le serveur n’a pas confirmé la pause renvoyée ; il a pu repartir et vider sa file. La pause sera renvoyée automatiquement.',
+                'remplacee' => 'un arrêt puis une reprise plus récente ont été demandés pendant celle-ci : la plus récente fait foi.',
+                default => 'une autre commande (pause ou reprise) vers ce serveur est sans réponse, ou a répondu trop tard pour en connaître l’ordre : relancer dans deux minutes.',
             });
         }
     }

@@ -115,6 +115,11 @@ final class RegistreInjectionsDb implements RegistreInjections
         return $this->journal()->arretDepuis($workspaceId, $repere);
     }
 
+    public function confirmerArret(string $workspaceId, string $source, int $repere, string $pauseId): string
+    {
+        return $this->journal()->confirmerArret($workspaceId, $source, $repere, $pauseId);
+    }
+
     public function leverPause(string $workspaceId, string $source, int $repere): bool
     {
         return $this->dans($workspaceId, fn (): bool => DB::transaction(function () use ($workspaceId, $source, $repere): bool {

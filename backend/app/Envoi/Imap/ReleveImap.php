@@ -3,6 +3,7 @@
 namespace App\Envoi\Imap;
 
 use App\Crm\Doublons\VerrousContacts;
+use App\Envoi\Depot\PreuveLecture;
 use App\Envoi\Reponses\StockerReponse;
 use App\Socle\Alertes\Alerte;
 use App\Support\ListeSuppression;
@@ -100,8 +101,13 @@ final class ReleveImap
             // Délai de grâce : les messages trop récents (et ceux qui les suivent) sont relus au passage suivant.
             $messages = $lot->messages;
             $curseurCible = $lot->dernierUid;
+            $ancienReporte = false;
             foreach ($messages as $i => $m) {
                 if (self::tropRecent($m->recuLe)) {
+                    // Un message plus ancien resté derrière (ordre des UID) attend aussi : la boîte n'est pas lue jusqu'au bout.
+                    foreach (array_slice($messages, $i) as $reporte) {
+                        $ancienReporte = $ancienReporte || ! self::tropRecent($reporte->recuLe);
+                    }
                     $messages = array_slice($messages, 0, $i);
                     $curseurCible = max($uidApres, $m->uid - 1);
                     break;
@@ -110,6 +116,8 @@ final class ReleveImap
             $premierEchec = $this->traiter($workspaceId, $boite, $validite, $messages, $bilan, false);
             // Le curseur ne dépasse jamais le premier message en échec : il sera relu.
             $this->poserCurseur($workspaceId, $boite, $validite, $premierEchec !== null ? max($uidApres, $premierEchec - 1) : $curseurCible);
+            // Un message mis à l'écart ou sans effet compte comme un échec de CE passage ; le suivant, sans lui, prouvera la lecture.
+            PreuveLecture::noter($workspaceId, PreuveLecture::RELEVE, $boite, ! $lot->suite && ! $ancienReporte && $premierEchec === null && $bilan->enErreur === 0);
             if ($premierEchec !== null) {
                 throw new ReleveIncomplete($bilan);
             }

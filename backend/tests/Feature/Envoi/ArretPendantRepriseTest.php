@@ -20,7 +20,7 @@ beforeEach(function () {
 afterEach(function () {
     $o = DB::connection('pgsql_owner');
     $o->statement("SET session_replication_role = 'replica'"); // lignes jetables : triggers d'ajout seul coupés sur cette connexion
-    foreach (['envoi_journal_commandes', 'envoi_drapeaux', 'envoi_kumo_etat', 'envoi_kumo_5xx', 'envoi_serveurs', 'envoi_controles_dns', 'envoi_domaines'] as $t) {
+    foreach (['envoi_journal_commandes', 'envoi_drapeaux', 'envoi_kumo_etat', 'envoi_kumo_5xx', 'envoi_serveurs', 'envoi_controles_dns', 'envoi_controles_listes', 'envoi_evenements_serveur', 'envoi_domaines'] as $t) {
         $o->table($t)->whereIn('workspace_id', [$this->a, $this->b])->delete();
     }
     $o->table('workspaces')->whereIn('id', [$this->a, $this->b])->delete();
@@ -50,7 +50,7 @@ function aprEspace(): string
 /** @return array{0: resource, 1: array<int, resource>} */
 function aprLancer(string $dossier, string $commande, string $ws = '', array $options = []): array
 {
-    $args = $ws === '' ? [] : ['workspace' => $ws, '--auteur' => 'testeur'];
+    $args = $options['arguments'] ?? ($ws === '' ? [] : ['workspace' => $ws, '--auteur' => 'testeur']);
     $p = proc_open(
         [PHP_BINARY, base_path('tests/Support/reprise-concurrente.php'), json_encode($options + ['dossier' => $dossier, 'commande' => $commande, 'arguments' => $args])],
         [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
@@ -84,15 +84,20 @@ function aprJouer(string $dossier, string $commande, string $ws = '', array $opt
 function aprPendantReprise(string $dossier, string $ws, string $point, Closure $pendant): array
 {
     $p = aprLancer($dossier, 'envoi:reprendre', $ws, ['point' => $point]);
-    for ($i = 0; $i < 3000 && ! file_exists($dossier . '/atteint'); $i++) {
-        usleep(10_000);
-        clearstatcache();
-    }
-    expect(file_exists($dossier . '/atteint'))->toBeTrue();
+    aprAttendre($dossier . '/atteint');
     $pendant();
     touch($dossier . '/continuer');
 
     return aprFinir($p);
+}
+
+function aprAttendre(string $fichier): void
+{
+    for ($i = 0; $i < 3000 && ! file_exists($fichier); $i++) {
+        usleep(10_000);
+        clearstatcache();
+    }
+    expect(file_exists($fichier))->toBeTrue($fichier);
 }
 
 function aprServeur(string $dossier, string $ws): string
@@ -150,3 +155,48 @@ test('suite 1 : la reprise arrive la dernière au serveur après un arrêt ⇒ u
         ->and(array_slice($recus, -2))->toBe([$this->b . ' reprise', $this->b . ' pause']) // témoin : la reprise a bien été traitée après l'arrêt
         ->and(aprServeur($this->dossier, $this->b))->toBe('suspendu')->and(aprRegistreEnPause($this->b))->toBeTrue();
 })->with(['arrêt d’un autre espace' => false, 'arrêt du même espace' => true]);
+
+test('repère pris AVANT la levée du drapeau : l’arrêt d’un autre espace glissé à ce moment n’est pas levé', function () {
+    aprJouer($this->dossier, 'envoi:tout-arreter', $this->b);
+    $arret = null;
+    aprPendantReprise($this->dossier, $this->b, 'drapeau', function () use (&$arret): void {
+        $arret = aprLancer($this->dossier, 'envoi:tout-arreter', $this->a);
+        sleep(2); // il a le temps de passer si rien ne le retient
+    });
+    expect(aprFinir($arret)['code'])->toBe(0)->and(aprServeur($this->dossier, $this->b))->toBe('suspendu')->and(aprRegistreEnPause($this->b))->toBeTrue();
+});
+
+test('reprise lente, arrêt, puis seconde reprise réussie : la première ne dément pas la seconde', function () {
+    aprJouer($this->dossier, 'envoi:tout-arreter', $this->a);
+    $seconde = null;
+    $premiere = aprPendantReprise($this->dossier, $this->b, 'serveur', function () use (&$seconde): void {
+        aprJouer($this->dossier, 'envoi:tout-arreter', $this->a);
+        $seconde = aprJouer($this->dossier, 'envoi:reprendre', $this->b);
+    });
+    $recus = array_values(array_filter(explode("\n", (string) file_get_contents($this->dossier . '/recus')), fn (string $l): bool => str_starts_with($l, $this->b)));
+    expect($seconde['code'])->toBe(0, $seconde['sortie'])->and($premiere['sortie'])->not->toContain('RESTE EN PAUSE')
+        ->and(end($recus))->toBe($this->b . ' reprise')->and(aprServeur($this->dossier, $this->b))->toBe('repris')->and(aprRegistreEnPause($this->b))->toBeFalse();
+});
+
+test('deux tirages en même temps, le second range le lot du premier : la levée reste refusée jusqu’à la fin de la lecture', function () {
+    $o = DB::connection('pgsql_owner');
+    $domaine = (string) $o->table('envoi_domaines')->where('workspace_id', $this->b)->value('nom');
+    $o->table('envoi_controles_listes')->insert(['workspace_id' => $this->b, 'type' => 'domaine', 'ressource' => $domaine, 'statut' => 'non_liste', 'zone' => '*', 'controle_le' => now()->format('c')]);
+    $o->table('envoi_journal_commandes')->insert(['workspace_id' => $this->b, 'commande' => 'pause_domaine', 'auteur' => 'test', 'details' => json_encode(['domaine' => $domaine, 'motif' => 'm'])]);
+    $tirer = fn (string $nom, string $point): array => aprLancer($this->dossier, 'envoi:tirer-evenements', '', ['arguments' => ['workspace' => $this->b], 'evenements' => 506, 'nom' => $nom, 'point' => $point]);
+    $lever = fn (): array => aprJouer($this->dossier, 'envoi:domaine-lever-pause', '', ['arguments' => ['workspace' => $this->b, 'domaine' => $domaine, '--auteur' => 'testeur', '--motif' => 'Liste nettoyée, réf. exemple-01.']]);
+
+    $un = $tirer('-un', 'evenements:0');
+    aprAttendre($this->dossier . '/atteint-un');       // le premier a reçu le lot 1 à 500, sans l'avoir rangé
+    $deux = $tirer('-deux', 'evenements:500');
+    aprAttendre($this->dossier . '/atteint-deux');     // le second l'a rangé et attend la suite
+    touch($this->dossier . '/continuer-un');
+    expect(aprFinir($un)['sortie'])->toContain('0 événement(s) nouveau');
+    $r = $lever();
+    expect($r['code'])->toBe(1)->and($r['sortie'])->toContain('retard en cours de lecture');
+
+    touch($this->dossier . '/continuer-deux');
+    expect(aprFinir($deux)['code'])->toBe(0);
+    $r = $lever();
+    expect($r['code'])->toBe(0, $r['sortie']);
+});

@@ -49,8 +49,13 @@ final class ToutArreter
      */
     public function reprendre(string $workspaceId, string $auteur): BilanReprise
     {
-        // Levée du drapeau et repère dans UNE transaction : un arrêt demandé ensuite, ici ou depuis un autre espace, porte un numéro plus grand.
-        [$leve, $repere] = DB::transaction(fn (): array => [$this->depot->leverToutArreter($workspaceId, $auteur), $this->journal->repere($workspaceId)]);
+        // Repère AVANT la levée du drapeau, verrous tenus jusqu'au bout : aucun arrêt, ici ou depuis un autre espace, ne se glisse entre les
+        // deux ; demandé ensuite, il porte un numéro plus grand et gagne.
+        [$repere, $leve] = DB::transaction(function () use ($workspaceId, $auteur): array {
+            JournalCommandes::verrouArretGeneral($workspaceId);
+
+            return [$this->journal->repere($workspaceId), $this->depot->leverToutArreter($workspaceId, $auteur)];
+        });
         $etats = $this->serveur === null ? [] : WorkspaceContext::run($workspaceId, fn (): array => $this->reprendreServeur($repere)); // jamais hors contexte : Kumo resterait en pause
         $rearme = $this->depot->toutArreter($workspaceId);
         if ($rearme && $this->serveur instanceof RepriseEspace && array_filter($etats, static fn (EtatReprise $e): bool => $e->etat === EtatReprise::REPRIS) !== []) {

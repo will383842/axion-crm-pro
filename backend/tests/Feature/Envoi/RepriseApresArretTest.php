@@ -43,6 +43,9 @@ final class PasserelleRepriseSimulee
     /** ok | perdue | signature | sans_statut | sans_commande | autre_commande | echec */
     public string $reponse = 'ok';
 
+    /** Le serveur ne confirme plus aucune pause (il ne l'applique pas non plus). */
+    public bool $pauseEnEchec = false;
+
     public ?Closure $pendantReprise = null;
 
     public ?Closure $pendantPause = null;
@@ -60,7 +63,7 @@ final class PasserelleRepriseSimulee
             $this->{$crochet} = null;
             $f();
         }
-        if ($this->reponse === 'echec') {
+        if ($this->reponse === 'echec' || ($commande === 'pause' && $this->pauseEnEchec)) {
             return $this->signer($r, ['statut' => 'echec'], 502);
         }
         $commande === 'retrait' || $this->suspendu[$ws] = $commande === 'pause';
@@ -378,6 +381,7 @@ test('verrou réel (deux connexions) : la levée du registre et la pose d’une 
             'lever' => $r->leverPause($this->ws, 'srv1', PHP_INT_MAX),
             'poser' => $r->fixerPause($this->ws, true),
             'repère' => $r->repere($this->ws),
+            'confirmer' => $r->confirmerArret($this->ws, 'srv1', 0, (string) Str::uuid()),
             'inscrire' => app(JournalCommandes::class)->enregistrerReprise($this->ws, (string) Str::uuid(), 'srv1', PHP_INT_MAX),
         }))
             ->toThrow(QueryException::class, 'lock timeout');
@@ -385,7 +389,7 @@ test('verrou réel (deux connexions) : la levée du registre et la pose d’une 
         $proprio->rollBack();
         $proprio->disconnect();
     }
-})->with(['lever', 'poser', 'repère', 'inscrire']);
+})->with(['lever', 'poser', 'repère', 'inscrire', 'confirmer']);
 
 test('pause posée au registre SEUL pendant la reprise (connexion refusée, 401) : elle n’est pas effacée, et le serveur est remis en pause', function () {
     rprLancer('envoi:tout-arreter', $this->ws);
@@ -474,4 +478,77 @@ test('une pause acquittée reste « en pause », même si une pause plus ancienn
     $j->enregistrer($this->ws, $id, 'pause', 'srv1');
     $j->acquitter($this->ws, $id);
     expect($j->etatServeurs($this->ws)[0]['etat'])->toBe('pause');
+});
+
+test('pause renvoyée mais NON confirmée : la commande ne dit pas qu’elle l’a été, et le rejoueur la renvoie', function () {
+    rprLancer('envoi:tout-arreter', $this->ws);
+    $this->serveur->pauseEnEchec = true;
+    $this->serveur->pendantReprise = fn () => app(RegistreInjections::class)->fixerPause($this->ws, true);
+    [$code, $sortie] = rprLancer('envoi:reprendre', $this->ws);
+    expect($code)->toBe(1)->and($sortie)->toContain('ÉTAT INCONNU — serveur « srv1 »')->toContain('n’a pas confirmé la pause')->not->toContain('une pause a été renvoyée au serveur')
+        ->and($this->serveur->suspendu[$this->ws])->toBeFalse(); // le serveur est bien reparti : c'est ce qui est annoncé
+    $this->serveur->pauseEnEchec = false;
+    app(RejoueurCommandes::class)->rejouer();
+    expect($this->serveur->suspendu[$this->ws])->toBeTrue()->and(rprRegistreEnPause($this->ws))->toBeTrue();
+});
+
+test('pause renvoyée et confirmée : la commande le dit', function () {
+    rprLancer('envoi:tout-arreter', $this->ws);
+    $this->serveur->pendantReprise = fn () => app(RegistreInjections::class)->fixerPause($this->ws, true);
+    expect(rprLancer('envoi:reprendre', $this->ws)[1])->toContain('une pause a été renvoyée au serveur')->toContain('RESTE EN PAUSE — serveur');
+});
+
+test('une AUTRE reprise attend sa réponse : le message parle d’une autre commande, pas d’une pause', function () {
+    rprLancer('envoi:tout-arreter', $this->ws);
+    $j = app(JournalCommandes::class);
+    $this->serveur->pendantReprise = fn () => $j->enregistrerReprise($this->ws, (string) Str::uuid(), 'srv1', $j->repere($this->ws));
+    [$code, $sortie] = rprLancer('envoi:reprendre', $this->ws);
+    expect($code)->toBe(1)->and($sortie)->toContain('une autre commande (pause ou reprise)')->not->toContain('une pause reste sans réponse')->and(end($this->serveur->recus))->toBe($this->ws . ' reprise');
+});
+
+test('rejoueur : une reprise sans réponse depuis plus d’une heure n’est plus renvoyée, l’opérateur est invité UNE fois à la relancer', function (string $age, bool $renvoyee, bool $arret) {
+    app(RegistreInjections::class)->fixerPause($this->ws, true);
+    $repere = app(RegistreInjections::class)->repere($this->ws);
+    WorkspaceContext::run($this->ws, fn () => DB::insert(
+        "INSERT INTO envoi_journal_commandes (workspace_id, commande_id, commande, source, auteur, details, cree_le) VALUES (?, ?, 'reprise', 'srv1', 'serveur-k1', ?, clock_timestamp() - ?::interval)",
+        [$this->ws, (string) Str::uuid(), json_encode(['repere' => $repere]), $age],
+    ));
+    $arret && app(RegistreInjections::class)->fixerPause($this->ws, true);
+    Log::spy();
+    app(RejoueurCommandes::class)->rejouer();
+    app(RejoueurCommandes::class)->rejouer();
+    expect($this->serveur->recus)->toBe($renvoyee ? [$this->ws . ' reprise'] : [])->and(rprRegistreEnPause($this->ws))->toBe(! $renvoyee);
+    $invitation = fn ($t, $c = []): bool => str_contains((string) $t, 'restée sans réponse') && str_contains((string) ($c['corps'] ?? ''), 'envoi:reprendre ' . $this->ws);
+    $renvoyee || $arret ? Log::shouldNotHaveReceived('critical', $invitation) : Log::shouldHaveReceived('critical')->withArgs($invitation)->once();
+})->with(['59 minutes' => ['59 minutes', true, false], '61 minutes' => ['61 minutes', false, false], 'datée du futur' => ['-5 minutes', false, false], '61 minutes, puis un arrêt' => ['61 minutes', false, true]]);
+
+test('pause à renvoyer alors que le serveur ne peut même plus être appelé : elle est au journal, et partira dès que possible', function () {
+    rprLancer('envoi:tout-arreter', $this->ws);
+    $this->serveur->pendantReprise = function (): void {
+        app(RegistreInjections::class)->fixerPause($this->ws, true);
+        config(['envoi.k1_actif' => false]); // le client refuse avant toute trace de sa part
+    };
+    [$code, $sortie] = rprLancer('envoi:reprendre', $this->ws);
+    expect($code)->toBe(1)->and($sortie)->toContain('n’a pas confirmé la pause')->and($this->serveur->suspendu[$this->ws])->toBeFalse();
+    config(['envoi.k1_actif' => true]);
+    app(RejoueurCommandes::class)->rejouer();
+    expect($this->serveur->suspendu[$this->ws])->toBeTrue();
+});
+
+test('verrou réel (deux connexions) : la reprise attend un « Tout arrêter » en train de s’armer AVANT de prendre le verrou des pauses (ordre constant)', function () {
+    app(DepotSocle::class)->journaliser($this->ws, 'test', 'test');
+    $proprio = DB::connection('pgsql_owner');
+    $proprio->beginTransaction();
+    $proprio->select("SELECT pg_advisory_xact_lock(hashtextextended('envoi_arret_general|' || ?, 0))", [$this->ws]);
+    $pris = false;
+    DB::listen(function ($q) use (&$pris): void {
+        $pris = $pris || str_contains($q->sql, 'envoi_kumo_pause|');
+    });
+    try {
+        DB::statement("SET LOCAL lock_timeout = '300ms'");
+        expect(fn () => DB::transaction(fn () => app(ToutArreter::class)->reprendre($this->ws, 'test')))->toThrow(QueryException::class, 'lock timeout')->and($pris)->toBeFalse();
+    } finally {
+        $proprio->rollBack();
+        $proprio->disconnect();
+    }
 });

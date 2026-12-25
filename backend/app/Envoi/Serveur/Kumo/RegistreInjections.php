@@ -50,6 +50,9 @@ interface RegistreInjections
     /** Une pause a-t-elle été posée depuis ce repère (compris au registre seul), ou « Tout arrêter » est-il armé ? */
     public function arretDepuis(string $workspaceId, int $repere): bool;
 
+    /** @return 'sans_arret'|'remplacee'|'a_envoyer' faut-il renvoyer une pause au serveur (voir `JournalCommandes::confirmerArret`) */
+    public function confirmerArret(string $workspaceId, string $source, int $repere, string $pauseId): string;
+
     /**
      * Lève la pause et remet le compteur de 5xx à zéro (on ne repart pas avec le passif), SEULEMENT si le serveur `$source` est constaté
      * repris et qu'aucun arrêt n'est postérieur à `$repere`. Atomique avec `fixerPause` : une pause posée depuis n'est jamais effacée.

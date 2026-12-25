@@ -3,12 +3,13 @@
 namespace App\Envoi\Chauffe;
 
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\Depot\PreuveLecture;
 use App\Envoi\FeuVert\ListeFeuVert;
 use App\Envoi\Imap\DepotAccesImap;
+use App\Envoi\Imap\ReleveImap;
 use App\Envoi\JourEnvoi;
 use App\Envoi\ListesNoires\GardeListes;
 use App\Envoi\Sante\DepotSante;
-use App\Envoi\Serveur\TirageEvenements;
 use App\Envoi\Smtp\AdaptateurSmtp;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Carbon;
@@ -23,7 +24,7 @@ final class CausesDePause
 {
     private const TOLERANCE_FUTUR_SECONDES = 300;
 
-    /** Âge maximal de la dernière lecture complète des retours (événements notés au plus tous les quarts d'heure, relève chaque minute). */
+    /** Âge maximal de la dernière lecture complète des retours ({@see PreuveLecture}, écrite au plus tous les quarts d'heure tant que rien ne change). */
     private const MESURE_MAX_MINUTES = 45;
 
     public function __construct(
@@ -149,11 +150,8 @@ final class CausesDePause
     {
         $causes = [];
         $serveurs = WorkspaceContext::run($ws, fn () => DB::select(
-            "SELECT s.source, s.tirage_bloque_le IS NOT NULL AS bloque, EXISTS (
-                SELECT 1 FROM envoi_journal_commandes j WHERE j.workspace_id = s.workspace_id AND j.commande = ? AND j.details::jsonb ->> 'source' = s.source
-                  AND j.cree_le > now() - make_interval(mins => ?)) AS a_jour
-             FROM envoi_serveurs s WHERE s.workspace_id = ? AND s.actif ORDER BY s.source",
-            [TirageEvenements::A_JOUR, self::MESURE_MAX_MINUTES, $ws],
+            'SELECT source, tirage_bloque_le IS NOT NULL AS bloque FROM envoi_serveurs WHERE workspace_id = ? AND actif ORDER BY source',
+            [$ws],
         ));
         if ($serveurs === [] && $this->chauffe->adaptateurDuDomaine($ws, $domaine) === 'kumo') {
             $causes[] = "mesure : {$domaine} est relié au serveur d’envoi, mais aucun serveur n’est actif : ses rebonds ne sont pas lus.";
@@ -161,8 +159,14 @@ final class CausesDePause
         foreach ($serveurs as $s) {
             if ($s->bloque) {
                 $causes[] = "mesure : la lecture des événements du serveur « {$s->source} » est arrêtée, les rebonds ne sont plus comptés. Lancer envoi:tirer-evenements {$ws} --reprendre={$s->source}.";
-            } elseif (! $s->a_jour) {
-                $causes[] = "mesure : les événements du serveur « {$s->source} » ne sont pas lus jusqu’au bout depuis " . self::MESURE_MAX_MINUTES . ' minutes, les rebonds peuvent manquer. Vérifier envoi:tirer-evenements.';
+
+                continue;
+            }
+            $etat = PreuveLecture::etat($ws, PreuveLecture::EVENEMENTS, (string) $s->source, self::MESURE_MAX_MINUTES);
+            if ($etat === 'en_retard') {
+                $causes[] = "mesure : retard en cours de lecture sur les événements du serveur « {$s->source} », des rebonds restent à lire. Attendre la fin (envoi:tirer-evenements, chaque minute), puis relancer.";
+            } elseif ($etat === 'inconnue') {
+                $causes[] = "mesure : les événements du serveur « {$s->source} » n’ont pas été lus jusqu’au bout depuis " . self::MESURE_MAX_MINUTES . ' minutes, les rebonds peuvent manquer. Vérifier envoi:tirer-evenements.';
             }
         }
         $boites = WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('workspace_id', $ws)->whereRaw("split_part(lower(adresse), '@', 2) = ?", [$domaine])->orderBy('id')->pluck('id'));
@@ -170,12 +174,24 @@ final class CausesDePause
             if ($this->acces->decrire($ws, (string) $boite) === null) {
                 continue;
             }
-            $releve = $this->sante->dernierReleveImap($ws, (string) $boite);
-            if ($releve === null || ! self::recent($releve->format('c'), self::MESURE_MAX_MINUTES * 60)) {
-                $causes[] = "mesure : la boîte {$boite} de ce domaine n’a pas été relevée depuis " . self::MESURE_MAX_MINUTES . ' minutes, des rebonds ou des plaintes peuvent manquer. Vérifier envoi:releve-imap.';
+            $etat = PreuveLecture::etat($ws, PreuveLecture::RELEVE, (string) $boite, self::MESURE_MAX_MINUTES);
+            if ($etat === 'a_jour') {
+                continue;
+            }
+            if ($this->messageEnEchec($ws, (string) $boite)) {
+                $causes[] = "mesure : un message de la boîte {$boite} n’a pas pu être lu dans la dernière heure. Il est mis à l’écart après " . ReleveImap::MAX_TENTATIVES . ' essais : relancer envoi:releve-imap, puis cette commande. S’il échoue encore, chercher « message en échec » dans le journal (numéro du message), le traiter à la main, puis le sortir de la boîte de réception.';
+            } elseif ($etat === 'en_retard') {
+                $causes[] = "mesure : retard en cours de lecture sur la boîte {$boite}, des rebonds ou des plaintes restent à lire. Attendre la fin (envoi:releve-imap, chaque minute), puis relancer.";
+            } else {
+                $causes[] = "mesure : la boîte {$boite} de ce domaine n’a pas été relevée jusqu’au bout depuis " . self::MESURE_MAX_MINUTES . ' minutes, des rebonds ou des plaintes peuvent manquer. Vérifier envoi:releve-imap.';
             }
         }
 
         return $causes;
+    }
+
+    private function messageEnEchec(string $ws, string $boite): bool
+    {
+        return WorkspaceContext::run($ws, fn (): bool => DB::table('envoi_echecs_releve')->where('workspace_id', $ws)->where('boite', $boite)->whereRaw("cree_le > now() - interval '1 hour'")->exists());
     }
 }

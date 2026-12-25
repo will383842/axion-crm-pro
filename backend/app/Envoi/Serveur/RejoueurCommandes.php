@@ -4,6 +4,8 @@ namespace App\Envoi\Serveur;
 
 use App\Envoi\Serveur\Contrat\CommandeurServeur;
 use App\Envoi\Serveur\Kumo\RegistreInjections;
+use App\Socle\Alertes\Alerte;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -22,6 +24,7 @@ final class RejoueurCommandes
         private readonly CommandeurServeur $commandeur,
         private readonly JournalCommandes $journal,
         private readonly RegistreInjections $registre,
+        private readonly Alerte $alerte,
     ) {}
 
     /** @return array{rejouees: int, echecs: int} */
@@ -58,14 +61,40 @@ final class RejoueurCommandes
 
     /**
      * Une reprise demandée par un humain et restée sans réponse. Même règle que la commande : dépassée dès qu'un arrêt est postérieur à SA
-     * demande (repère écrit avec l'intention), elle n'est plus jamais renvoyée. Sinon, le registre local est levé avec le serveur.
+     * demande (repère écrit avec l'intention), elle n'est plus jamais renvoyée. Après une heure non plus : un humain est invité à la redemander.
      *
      * @param  array{commande_id: string, commande: string, source: string}  $intention
      */
     private function reprendre(string $espace, array $intention): bool
     {
-        $repere = $this->journal->repereDe($espace, $intention['commande_id']);
+        ['repere' => $repere, 'valide' => $valide] = $this->journal->intentionReprise($espace, $intention['commande_id']);
+        if ($repere === null || $this->journal->arretDepuis($espace, $repere)) {
+            return false; // un arrêt voulu depuis : rien à redemander
+        }
+        if (! $valide) {
+            $this->inviterARelancer($espace, $intention);
 
-        return $repere !== null && (new DemandeReprise($this->commandeur, $this->registre))->executer($espace, $intention['source'], $intention['commande_id'], $repere) !== 'depassee';
+            return false;
+        }
+
+        return (new DemandeReprise($this->commandeur, $this->registre))->executer($espace, $intention['source'], $intention['commande_id'], $repere) !== 'depassee';
+    }
+
+    /** @param array{commande_id: string, commande: string, source: string} $intention */
+    private function inviterARelancer(string $espace, array $intention): void
+    {
+        try {
+            if (! Cache::add('envoi:reprise-expiree:' . $intention['commande_id'], 1, now()->addDay())) {
+                return; // une invitation par jour tant qu'elle n'est pas suivie
+            }
+        } catch (Throwable) {
+            // Cache en panne : prévenir à tort plutôt que se taire.
+        }
+        $this->alerte->envoyer(
+            'Reprise de l’envoi restée sans réponse (source ' . $intention['source'] . ', espace ' . substr($espace, 0, 8) . ')',
+            'Demandée il y a plus de ' . JournalCommandes::REPRISE_VALIDE_MINUTES . " minutes, elle n’est plus renvoyée automatiquement. L’envoi reste en pause pour cet espace. Vérifier le serveur, puis relancer : envoi:reprendre {$espace} --auteur=",
+            'envoi',
+            'critique',
+        );
     }
 }

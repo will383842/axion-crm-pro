@@ -8,9 +8,12 @@ use App\Envoi\Contrat\ServeurEnvoi;
 use App\Envoi\Serveur\ServeurEnvoiRefuse;
 use App\Socle\Alertes\Alerte;
 use App\Support\WorkspaceContext;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Tests\Unit\Envoi\DepotMemoire;
+
+uses(RefreshDatabase::class); // le repère de la reprise se lit au journal : base migrée, quel que soit l'ordre des tests
 
 /** Serveur espion : enregistre le contexte d'espace vu pendant pause()/reprise(). */
 function serveurEspionContexte(array &$vus): ServeurEnvoi

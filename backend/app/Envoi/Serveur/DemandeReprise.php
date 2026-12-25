@@ -16,7 +16,10 @@ final class DemandeReprise
 {
     public function __construct(private readonly CommandeurServeur $commandeur, private readonly RegistreInjections $registre) {}
 
-    /** @return 'repris'|'depassee'|'arretee'|'douteuse' dépassée : rien n'est parti ; arrêtée : pause renvoyée ; douteuse : une pause plus ancienne peut encore arriver */
+    /**
+     * @return 'repris'|'depassee'|'arretee'|'arret_non_confirme'|'remplacee'|'douteuse' dépassée : rien n'est parti ; arrêtée : pause renvoyée ET
+     *                                                                                   confirmée ; remplacée : une reprise plus récente que l'arrêt a pris le relais ; douteuse : une autre commande brouille l'ordre
+     */
     public function executer(string $ws, string $source, string $commandeId, int $repere): string
     {
         try {
@@ -36,20 +39,23 @@ final class DemandeReprise
             throw $e;
         }
 
-        return $this->confirmerArret($ws, $source, $repere) ? 'arretee' : 'douteuse';
+        return $this->confirmerArret($ws, $source, $repere);
     }
 
-    private function confirmerArret(string $ws, string $source, int $repere): bool
+    /** @return 'arretee'|'arret_non_confirme'|'remplacee'|'douteuse' */
+    private function confirmerArret(string $ws, string $source, int $repere): string
     {
-        if (! $this->registre->arretDepuis($ws, $repere)) {
-            return false;
+        $id = (string) Str::uuid();
+        $suite = $this->registre->confirmerArret($ws, $source, $repere, $id);
+        if ($suite !== 'a_envoyer') {
+            return $suite === 'remplacee' ? 'remplacee' : 'douteuse';
         }
         try {
-            $this->commandeur->commander($ws, $source, (string) Str::uuid(), 'pause');
-        } catch (ServeurEnvoiRefuse) {
-            // Déjà au journal comme intention sans réponse (rejouée), ou lue comme état inconnu par la commande : jamais « repris ».
-        }
+            $this->commandeur->commander($ws, $source, $id, 'pause');
 
-        return true;
+            return 'arretee';
+        } catch (ServeurEnvoiRefuse) {
+            return 'arret_non_confirme'; // l'intention est au journal : le rejoueur la renverra, et l'état lu reste « inconnu »
+        }
     }
 }

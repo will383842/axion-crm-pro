@@ -614,3 +614,18 @@ test('health_practitioners : le commentaire de 2026_07_04 annonce une policy PER
         SemeurTablesScopees::nettoyer(etancheiteOwner(), [$wsA, $wsB], $referentiels);
     }
 });
+
+test('le nettoyage du semis ne laisse aucune ligne, tables en ajout seul comprises', function () {
+    [$wsA, $wsB, $referentiels] = etancheiteSemerDeuxUnivers();
+    $compter = static fn (): array => array_filter(array_combine(SemeurTablesScopees::ORDRE, array_map(
+        static fn (string $table): int => etancheiteOwner()->table($table)->whereIn('workspace_id', [$wsA, $wsB])->count(),
+        SemeurTablesScopees::ORDRE,
+    )));
+    try {
+        expect($compter())->toHaveKeys(['envoi_journal_commandes', 'envoi_config_versions']); // témoin : semées
+    } finally {
+        SemeurTablesScopees::nettoyer(etancheiteOwner(), [$wsA, $wsB], $referentiels);
+    }
+
+    expect($compter())->toBe([]);
+});

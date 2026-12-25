@@ -4,6 +4,7 @@ use App\Envoi\EmpreinteTemoin;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\EspaceValide;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -36,16 +37,9 @@ function preparerEspaces(int $combien): array
 
 function nettoyerEspaces(string $jour, array $ids): void
 {
-    $owner = DB::connection('pgsql_owner');
     foreach ($ids as $id) {
-        $owner->select('SELECT set_config(?, ?, false)', ['app.current_workspace_id', $id]);
-        $owner->table('envoi_temoins')->where('workspace_id', $id)->delete();
-        $owner->table('envoi_drapeaux')->where('workspace_id', $id)->delete();
-        $owner->table('workspaces')->where('id', $id)->delete();
+        EspaceValide::retirer($id, $jour);
     }
-    $owner->select('SELECT set_config(?, ?, false)', ['app.current_workspace_id', '']);
-    $owner->table('envoi_compteur_global')->where('jour', $jour)->delete(); // compteur agrégé, sans donnée de personne
-    // Le journal est en ajout seul : ses lignes de test restent (sans clé étrangère).
 }
 
 /**

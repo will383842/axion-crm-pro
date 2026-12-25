@@ -98,9 +98,6 @@ final class ReleveImap
 
             $lot = $lecteur->lire($boite, $uidApres, null, self::LIMITE_LOT);
             $bilan->lotPlein = $lot->suite;
-            if ($lot->suite) {
-                PreuveLecture::noter($workspaceId, PreuveLecture::RELEVE, $boite, false); // il en reste : à dire AVANT de traiter ce lot
-            }
             // Délai de grâce : les messages trop récents (et ceux qui les suivent) sont relus au passage suivant.
             $messages = $lot->messages;
             $curseurCible = $lot->dernierUid;
@@ -118,6 +115,10 @@ final class ReleveImap
                     $curseurCible = max($uidApres, $m->uid - 1);
                     break;
                 }
+            }
+            if ($lot->suite) {
+                // Il en reste : à dire AVANT de traiter ce lot, et comme à la fin (`futur`), sinon l'état change deux fois par passage.
+                PreuveLecture::noter($workspaceId, PreuveLecture::RELEVE, $boite, false, $futur);
             }
             $premierEchec = $this->traiter($workspaceId, $boite, $validite, $messages, $bilan, false);
             // Le curseur ne dépasse jamais le premier message en échec : il sera relu.

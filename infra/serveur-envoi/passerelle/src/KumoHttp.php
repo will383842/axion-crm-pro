@@ -44,16 +44,23 @@ final class KumoHttp implements Kumo
         };
     }
 
+    /** En-têtes internes, retirés par le moteur avant DKIM. Il refuse (temporaire) si l'IP n'est pas celle de SA liste pour ce nom. */
+    public static function etiquettes(string $ws, string $source, string $ip, string $id): string
+    {
+        return 'X-Tenant: '.$ws.'.'.Sources::etiquette($source, $ip)."\r\nX-Campaign: ".$id."\r\n";
+    }
+
     /** @param array<string,mixed> $p @return array<string,mixed> */
     private function injecter(string $ws, array $p): array
     {
         $source = $p['source'] ?? null;
+        $ip = $p['ip'] ?? null;
         $id = $p['id_injection'] ?? null;
-        if (! is_string($source) || ! is_string($id)) {
-            throw new \RuntimeException('etiquettes_absentes'); // jamais d'injection sans espace, source ni id
+        if (! is_string($source) || ! is_string($ip) || ! is_string($id)) {
+            throw new \RuntimeException('etiquettes_absentes'); // jamais d'injection sans espace, source, IP ni id
         }
         // En TÊTE du bloc d'en-têtes : aucune ligne vide avant ceux du message.
-        $entetes = 'X-Tenant: '.$ws.'.'.$source."\r\nX-Campaign: ".$id."\r\n";
+        $entetes = self::etiquettes($ws, $source, $ip, $id);
         $rep = $this->appeler('POST', '/api/inject/v1', [
             'envelope_sender' => (string) ($p['mail_from'] ?? ''),
             'recipients' => [['email' => (string) ($p['rcpt_to'] ?? '')]], // une chaîne nue = 422
@@ -72,12 +79,12 @@ final class KumoHttp implements Kumo
     private function pause(string $ws): array
     {
         // Toujours rappeler KumoMTA : le miroir local peut être périmé (suspension expirée à 30 j, redémarrage).
-        // Une suspension par source (tenant = <espace>.<source>) ; chacune est notée dès qu'elle réussit.
-        // Liste fausse ou illisible : on suspend quand même tout nom lisible ET tout nom déjà vu (la file du moteur peut en
+        // Une suspension par source (tenant = <espace>.<source>.<ip>) ; chacune est notée dès qu'elle réussit.
+        // Liste fausse ou illisible : on suspend quand même toute étiquette lisible ET toute étiquette déjà vue (la file du moteur peut en
         // contenir ; il peut aussi lire encore une ancienne liste), PUIS on signale l'erreur.
         $etat = $this->sources->etat();
         $echec = $etat['valide'] ? null : new \RuntimeException('sources_invalides');
-        foreach (array_unique([...$etat['noms'], ...$this->stockage->sourcesVues()]) as $source) {
+        foreach (array_unique([...$etat['etiquettes'], ...$this->stockage->sourcesVues()]) as $source) {
             try {
                 $rep = $this->appeler('POST', '/api/admin/suspend/v1', ['tenant' => $ws.'.'.$source, 'reason' => 'tout-arreter', 'duration' => '30d']);
                 $id = $rep['id'] ?? null;
@@ -90,7 +97,7 @@ final class KumoHttp implements Kumo
             }
         }
         if ($etat['valide']) {
-            $this->stockage->noterSources($etat['noms']); // APRÈS les suspensions : une panne d'écriture ne les empêche pas
+            $this->stockage->noterSources($etat['etiquettes']); // APRÈS les suspensions : une panne d'écriture ne les empêche pas
         }
         if ($echec !== null) {
             throw $echec;

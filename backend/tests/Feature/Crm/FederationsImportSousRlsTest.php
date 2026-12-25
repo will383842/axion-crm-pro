@@ -7,6 +7,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\EspaceValide;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -42,9 +43,10 @@ test('sous axion_app, l import cree les fiches protegees, leurs lignes, leurs co
     $espace = (string) Str::uuid();
     $marque = substr(str_replace('-', '', $espace), 0, 6);
     $slug = 'zz-fed-rls-' . $marque;
+    // Le premier espace créé : c'est là qu'une commande sans `--workspace` range son passage. Il repart ainsi avec l'espace du test.
     $owner->table('workspaces')->insert([
         'id' => $espace, 'slug' => $slug, 'name' => 'ZZ fédérations RLS', 'settings' => '{}',
-        'cost_cap_eur' => 100, 'is_active' => true, 'created_at' => now(), 'updated_at' => now(),
+        'cost_cap_eur' => 100, 'is_active' => true, 'created_at' => '2000-01-01', 'updated_at' => now(),
     ]);
     config(['crm.ingest.business_workspace' => $slug]);
 
@@ -79,20 +81,7 @@ test('sous axion_app, l import cree les fiches protegees, leurs lignes, leurs co
     } finally {
         DB::setDefaultConnection($precedente);
         @unlink($fichier);
-        // Les fiches sont PROTÉGÉES : leur suppression passe par la levée
-        // volontaire du déclencheur, dans une transaction.
-        $owner->transaction(function () use ($owner, $espace): void {
-            $owner->statement("SET LOCAL app.autoriser_suppression_protegee = 'on'");
-            // `business_events` est en ajout seul : déclencheur suspendu le temps du nettoyage (transaction).
-            $owner->statement('ALTER TABLE business_events DISABLE TRIGGER USER');
-            foreach (['federations', 'company_tag', 'contacts', 'activities', 'scraper_runs', 'business_events'] as $table) {
-                $owner->table($table)->where('workspace_id', $espace)->delete();
-            }
-            $owner->table('companies')->where('workspace_id', $espace)->delete();
-            $owner->table('tags')->where('workspace_id', $espace)->delete();
-            $owner->table('workspaces')->where('id', $espace)->delete();
-            $owner->statement('ALTER TABLE business_events ENABLE TRIGGER USER');
-        });
+        EspaceValide::retirer($espace);
     }
 });
 
@@ -135,7 +124,7 @@ test('sous axion_app, un organisme SANS SIREN est importe, relie a sa tete par i
     $slug = 'zz-fed-rls-ss-' . $marque;
     $owner->table('workspaces')->insert([
         'id' => $espace, 'slug' => $slug, 'name' => 'ZZ fédérations sans SIREN RLS', 'settings' => '{}',
-        'cost_cap_eur' => 100, 'is_active' => true, 'created_at' => now(), 'updated_at' => now(),
+        'cost_cap_eur' => 100, 'is_active' => true, 'created_at' => '2000-01-01', 'updated_at' => now(),
     ]);
     config(['crm.ingest.business_workspace' => $slug]);
 
@@ -181,18 +170,6 @@ test('sous axion_app, un organisme SANS SIREN est importe, relie a sa tete par i
     } finally {
         DB::setDefaultConnection($precedente);
         @unlink($fichier);
-        $owner->transaction(function () use ($owner, $espace): void {
-            $owner->statement("SET LOCAL app.autoriser_suppression_protegee = 'on'");
-            // `business_events` est en ajout seul : déclencheur suspendu le temps du nettoyage (transaction).
-            $owner->statement('ALTER TABLE business_events DISABLE TRIGGER USER');
-            foreach (['federations', 'company_tag', 'contacts', 'activities', 'scraper_runs', 'business_events', 'contacts_retires'] as $table) {
-                $owner->table($table)->where('workspace_id', $espace)->delete();
-            }
-            $owner->table('companies')->where('workspace_id', $espace)->delete();
-            $owner->table('contacts_retires')->where('workspace_id', $espace)->delete();
-            $owner->table('tags')->where('workspace_id', $espace)->delete();
-            $owner->table('workspaces')->where('id', $espace)->delete();
-            $owner->statement('ALTER TABLE business_events ENABLE TRIGGER USER');
-        });
+        EspaceValide::retirer($espace);
     }
 });

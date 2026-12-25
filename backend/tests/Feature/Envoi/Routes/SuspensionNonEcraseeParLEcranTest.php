@@ -19,9 +19,15 @@ use App\Socle\Produits\ProduitsEspace;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\RolesPartages;
 use Tests\TestCase;
 
 uses(TestCase::class)->group('envoi');
+
+beforeEach(function () {
+    $this->roles = RolesPartages::lire();
+    $this->seed(PermissionsAndRolesSeeder::class);
+});
 
 afterEach(function () {
     while (DB::transactionLevel() > 0) {
@@ -32,10 +38,10 @@ afterEach(function () {
         DB::table('users')->where('id', $this->userId)->delete();
         DB::table('workspaces')->where('id', $this->espaceId)->delete();
     }
+    RolesPartages::rendre($this->roles);
 });
 
 test('PUT /workspace attend le verrou de ligne et conserve la suspension validée entre-temps', function () {
-    $this->seed(PermissionsAndRolesSeeder::class);
     $this->espaceId = (string) Str::uuid();
     $this->userId = (string) Str::uuid();
     Workspace::create(['id' => $this->espaceId, 'slug' => 'zz-d3-' . Str::random(6), 'name' => 'Espace D3', 'settings' => ['produits' => ['envoi' => 'actif'], 'theme' => 'a']]);

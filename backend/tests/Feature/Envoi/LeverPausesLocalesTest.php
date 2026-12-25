@@ -549,3 +549,27 @@ test('plusieurs boîtes sur le domaine : une seule en retard suffit à refuser, 
     PreuveLecture::noter($this->ws, PreuveLecture::RELEVE, $boites[2], true);
     expect(lplLancer('envoi:domaine-lever-pause', ['workspace' => $this->ws, 'domaine' => $this->domaine])[0])->toBe(0);
 });
+
+test('message daté du futur derrière un lot plein : l\'état ne change pas à chaque passage, le journal ne gonfle pas', function () {
+    $lecteur = new LecteurBoiteMemoire;
+    $lecteur->deposer($this->boite, lplMessage(1, '+5 hours'));
+    foreach (range(2, ReleveImap::LIMITE_LOT + 1) as $uid) {
+        $lecteur->deposer($this->boite, lplMessage($uid));
+    }
+    [$relever, $lever] = lplBoiteRelevee($this, $lecteur);
+    $lignes = fn (): int => DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', PreuveLecture::RELEVE)->count();
+    PreuveLecture::noter($this->ws, PreuveLecture::RELEVE, $this->boite, true);
+    foreach (range(1, 4) as $passage) {
+        $relever();
+        expect($lignes())->toBe(2, "passage {$passage}")->and(PreuveLecture::etat($this->ws, PreuveLecture::RELEVE, $this->boite, 45))->toBe('futur');
+    }
+    expect($lever()[1])->toContain('daté du futur');
+});
+
+test('preuve de lecture : passer de « en retard » à « futur », et l\'inverse, s\'écrit aussitôt', function () {
+    foreach ([[false, 'en_retard'], [true, 'futur'], [false, 'en_retard']] as $n => [$futur, $etat]) {
+        PreuveLecture::noter($this->ws, PreuveLecture::RELEVE, $this->boite, false, $futur);
+        expect(PreuveLecture::etat($this->ws, PreuveLecture::RELEVE, $this->boite, 45))->toBe($etat)
+            ->and(DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', PreuveLecture::RELEVE)->count())->toBe($n + 1);
+    }
+});

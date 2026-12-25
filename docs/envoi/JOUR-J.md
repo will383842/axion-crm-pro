@@ -303,6 +303,8 @@ remplit. Un onglet vide la veille ne prouve donc rien ; le contrôle se fait à 
 1. Avant tout : la ligne 9 (décision juridique D11) et la ligne 10 (feu vert écrit) du tableau sont faites. Sinon, stop.
 2. Relancer la batterie des preuves à l'écran « Feu vert » (moins de 15 minutes avant le feu vert) : tout vert.
 3. Accorder le feu vert à l'écran.
+   **Une seule fois, au tout premier démarrage**, si la base n'a jamais été restaurée et n'a jamais envoyé :
+   `php artisan envoi:restauration-rattraper --premiere-pose --auteur=<QUI>`. Sans ce témoin, l'envoi reste fermé (`runbook-restauration.md`).
 4. Poser `ENVOI_REEL_ACTIF=true` et `ENVOI_K1_ACTIF=true` dans le `.env` du serveur du CRM, **par le fondateur**.
 5. Redémarrer les services (`php artisan config:clear && php artisan queue:restart`).
 6. Commande : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo`.

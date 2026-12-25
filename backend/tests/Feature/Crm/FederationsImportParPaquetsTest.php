@@ -23,6 +23,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\EspaceValide;
 use Tests\TestCase;
 
 uses(TestCase::class);
@@ -33,9 +34,10 @@ beforeEach(function () {
 
     $this->espace = (string) Str::uuid();
     $this->slug = 'zz-fed-paquets-' . substr(str_replace('-', '', $this->espace), 0, 8);
+    // Le premier espace créé : c'est là qu'une commande sans `--workspace` range son passage. Il repart ainsi avec l'espace du test.
     DB::table('workspaces')->insert([
         'id' => $this->espace, 'slug' => $this->slug, 'name' => 'ZZ import par paquets', 'settings' => '{}',
-        'cost_cap_eur' => 100, 'is_active' => true, 'created_at' => now(), 'updated_at' => now(),
+        'cost_cap_eur' => 100, 'is_active' => true, 'created_at' => '2000-01-01', 'updated_at' => now(),
     ]);
     config(['crm.ingest.business_workspace' => $this->slug]);
     $GLOBALS['zz_fpq_fichiers'] = [];
@@ -53,21 +55,7 @@ afterEach(function () {
     DB::statement('DROP TRIGGER IF EXISTS zz_fpq_panne ON companies');
     DB::statement('DROP TRIGGER IF EXISTS zz_fpq_panne ON federations');
     DB::statement('DROP FUNCTION IF EXISTS zz_fpq_panne()');
-    $espace = $this->espace;
-    DB::transaction(function () use ($espace): void {
-        // Les fiches sont PROTÉGÉES : levée volontaire documentée.
-        DB::statement("SET LOCAL app.autoriser_suppression_protegee = 'on'");
-        // `business_events` est en ajout seul : déclencheur suspendu le temps du nettoyage (transaction).
-        DB::statement('ALTER TABLE business_events DISABLE TRIGGER USER');
-        foreach (['federations', 'company_tag', 'contacts', 'activities', 'scraper_runs', 'business_events'] as $table) {
-            DB::table($table)->where('workspace_id', $espace)->delete();
-        }
-        DB::table('companies')->where('workspace_id', $espace)->delete();
-        DB::table('contacts_retires')->where('workspace_id', $espace)->delete();
-        DB::table('tags')->where('workspace_id', $espace)->delete();
-        DB::table('workspaces')->where('id', $espace)->delete();
-        DB::statement('ALTER TABLE business_events ENABLE TRIGGER USER');
-    });
+    EspaceValide::retirer($this->espace);
 });
 
 /**

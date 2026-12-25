@@ -38,13 +38,16 @@ final class AuteurRegistre
         $o = DB::connection('pgsql_owner');
         $o->unprepared('SET session_replication_role = replica');
         try {
-            foreach (['envoi_registre_envois', 'envoi_contenus_envoyes', 'envoi_departs', 'envoi_cles_personnes'] as $table) {
-                $o->table($table)->where('workspace_id', $ws)->delete();
-            }
-            $auteurs = $o->table('model_has_roles')->where('team_id', $ws)->pluck('model_id')->all();
-            $o->table('model_has_roles')->where('team_id', $ws)->delete();
-            $o->table('users')->whereIn('id', $auteurs)->where('email', 'like', self::MARQUE . '-%')->delete();
-            $o->table('roles')->where('description', self::MARQUE)->delete();
+            // D'un bloc : interrompu entre les deux, le lien serait perdu et l'auteur resterait en base.
+            $o->transaction(static function () use ($o, $ws): void {
+                foreach (['envoi_registre_envois', 'envoi_contenus_envoyes', 'envoi_departs', 'envoi_cles_personnes'] as $table) {
+                    $o->table($table)->where('workspace_id', $ws)->delete();
+                }
+                $auteurs = $o->table('model_has_roles')->where('team_id', $ws)->pluck('model_id')->all();
+                $o->table('model_has_roles')->where('team_id', $ws)->delete();
+                $o->table('users')->whereIn('id', $auteurs)->where('email', 'like', self::MARQUE . '-%')->delete();
+                $o->table('roles')->where('description', self::MARQUE)->delete();
+            });
         } finally {
             $o->unprepared('SET session_replication_role = DEFAULT');
         }

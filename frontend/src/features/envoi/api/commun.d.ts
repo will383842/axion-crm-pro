@@ -99,7 +99,7 @@ export interface components {
             survenue_le: components["schemas"]["Horodatage"];
         };
         Destinataire: {
-            /** Format: email */
+            /** @description Masquée (`p***@domaine`) sans le droit de voir les coordonnées ; vide si l'adresse de la fiche a changé depuis l'inscription. */
             adresse: string;
             campagne_id: components["schemas"]["Identifiant"];
             /** @description Code renvoyé par le serveur destinataire (ex. « 550 5.1.1 »). */

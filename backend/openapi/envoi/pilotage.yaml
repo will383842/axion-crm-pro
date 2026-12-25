@@ -168,7 +168,7 @@ paths:
   /envoi/envois/chercher:
     get:
       operationId: chercherEnvoi
-      summary: Chercher les retours reçus pour une adresse
+      summary: Chercher les messages partis vers une adresse et les retours reçus
       description: |
         Recherche par empreinte de l'adresse saisie (aucune adresse n'est stockée ni journalisée).
         10 recherches par minute et par compte ; chaque recherche est journalisée (qui, quand, empreinte).
@@ -181,7 +181,7 @@ paths:
           schema: { type: string, maxLength: 254 }
       responses:
         '200':
-          description: Retours reçus pour cette adresse (au plus 50, du plus récent au plus ancien).
+          description: Départs et retours de cette adresse exacte (au plus 50 de chaque), du plus récent au plus ancien.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RechercheEnvoi' }
@@ -412,6 +412,9 @@ components:
               rebonds: { type: integer, minimum: 0 }
               reponses: { type: integer, minimum: 0 }
     RechercheEnvoi:
+      description: |
+        `echecs` n'est présent que si une lecture a échoué : la liste est alors incomplète et ne prouve jamais que rien n'est parti.
+        `depart` : message parti (registre) ; `depart_incertain` : départ commencé, issue inconnue ; `essai_temoin` : essai vers une boîte témoin.
       type: object
       required: [data]
       properties:
@@ -422,8 +425,14 @@ components:
             required: [recu_le, classe, boite]
             properties:
               recu_le: { $ref: './commun.yaml#/components/schemas/Horodatage' }
-              classe: { type: string, enum: [reponse_humaine, auto_reponse, desinscription, hostile, rebond_dur, rebond_mou] }
-              boite: { type: string }
+              classe: { type: string, enum: [depart, depart_incertain, essai_temoin, reponse_humaine, auto_reponse, desinscription, hostile, rebond_dur, rebond_mou] }
+              boite: { type: string, description: "Adresse de la boîte ; vide si elle n'est pas connue." }
+              campagne: { type: string, description: "Départ d'une campagne : son nom." }
+              etape: { type: integer, minimum: 1, description: "Rang du message dans la suite." }
+        echecs:
+          type: array
+          minItems: 1
+          items: { type: string, enum: [departs, retours] }
     LigneResultat:
       description: |
         Définition unique, la même que celle des freins : `remis` = `envoyes` moins `rebonds_durs` moins `rebonds_mous`

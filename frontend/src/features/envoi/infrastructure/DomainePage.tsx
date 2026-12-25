@@ -59,9 +59,9 @@ export function DomainePage() {
               <PastilleFeu etat={fiche.domaine.etat} />
               <span>{fiche.domaine.boites} boîte{fiche.domaine.boites > 1 ? 's' : ''}</span>
               <span>DNS {dnsVerts(fiche.dns)}/{fiche.dns.length}</span>
-              <StatusPill tone={fiche.domaine.dmarc_prochaine_etape ? 'warning' : 'success'}>
+              <StatusPill tone={fiche.domaine.dmarc_prochaine_etape ? 'warning' : fiche.domaine.dmarc === 'reject' ? 'success' : 'neutral'}>
                 <span className="sr-only">DMARC : </span>
-                {phraseDmarc(fiche.domaine.dmarc_prochaine_etape)}
+                {phraseDmarc(fiche.domaine.dmarc_prochaine_etape, fiche.domaine.dmarc)}
               </StatusPill>
             </span>
           ) : undefined

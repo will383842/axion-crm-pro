@@ -30,6 +30,13 @@ function Liste({ titre, lignes }: { titre: string; lignes: string[] }) {
   );
 }
 
+/** Le résultat du test, en une phrase : un clic ne reste jamais sans réponse. */
+function resultat(c: ConnexionCrm): string {
+  if (c.etat === 'rouge') return 'Test raté : les contacts du CRM n’ont pas pu être lus. Réessayez dans un instant.';
+  if (c.etat !== 'vert') return 'Test fait, sans conclusion : l’état de la connexion reste inconnu.';
+  return c.contacts_vus === 0 ? 'Test réussi : le CRM répond, mais il ne contient aucun contact.' : `Test réussi : le CRM répond, ${c.contacts_vus.toLocaleString('fr-FR')} ${c.contacts_vus > 1 ? 'contacts lus' : 'contact lu'}.`;
+}
+
 export function ConnexionCrmPage() {
   const requete = useConnexionCrm();
   const tester = useTesterConnexionCrm();
@@ -47,14 +54,15 @@ export function ConnexionCrmPage() {
       />
       <OngletsReglages />
       <Annonce message={tester.isError ? messageDErreur(tester.error, 'Le test n’a pas pu se faire. Réessayez dans un instant.') : null} ton="erreur" />
+      <Annonce message={tester.data && !tester.isPending ? resultat(tester.data) : null} ton={tester.data?.etat === 'rouge' ? 'erreur' : 'ok'} />
       <Etat requete={requete} contexte="la connexion au CRM">
         {(c) => (
           <div className="space-y-4">
             <Bloc titre="Adaptateur actif" icone={<PlugZap className="h-5 w-5" />} droite={<StatusPill tone={SANTE[c.etat].ton}>{SANTE[c.etat].libelle}</StatusPill>}>
               <p className="text-2xl font-semibold text-slate-900 md:text-3xl">{ADAPTATEUR[c.adaptateur]}</p>
               <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
-                <div><dt className="text-xs text-slate-500">Dernière synchronisation</dt><dd className="text-slate-800">{c.derniere_synchro_le ? dateEtHeure(c.derniere_synchro_le) : 'Jamais'}</dd></div>
-                <div><dt className="text-xs text-slate-500">Contacts vus</dt><dd className="text-slate-800">{c.contacts_vus}</dd></div>
+                <div><dt className="text-xs text-slate-500">Dernière synchronisation</dt><dd className="text-slate-800">{c.derniere_synchro_le ? dateEtHeure(c.derniere_synchro_le) : c.adaptateur === 'interne' ? 'Aucune à faire : lecture directe' : 'Jamais'}</dd></div>
+                <div><dt className="text-xs text-slate-500">Contacts vus</dt><dd className="text-slate-800">{c.etat === 'rouge' ? 'Non lus' : c.contacts_vus.toLocaleString('fr-FR')}</dd></div>
               </dl>
             </Bloc>
             <div className="grid gap-4 lg:grid-cols-2">

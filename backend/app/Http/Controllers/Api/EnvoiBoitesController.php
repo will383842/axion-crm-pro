@@ -6,9 +6,11 @@ use App\Envoi\Boites\AdressesEnvoi;
 use App\Envoi\Boites\AjoutBoite;
 use App\Envoi\Creation\ErreurCreation;
 use App\Envoi\JourEnvoi;
+use App\Envoi\Resultats\ActiviteBoites;
 use App\Envoi\Smtp\DepotBoites;
 use App\Http\Middleware\AuditHashChainLogger;
 use App\Services\Audit\AuditHashChain;
+use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
 use DateTimeImmutable;
 use Illuminate\Http\JsonResponse;
@@ -35,12 +37,13 @@ class EnvoiBoitesController extends ApiController
         // « Reculer » exige `workspaces.manage` (propriétaire) : un administrateur lit la liste mais ne se voit pas proposer le geste.
         $peutReculer = $request->user()?->can('workspaces.manage') === true;
 
-        return response()->json(['data' => $adresses->lister($this->ws(), JourEnvoi::de(new DateTimeImmutable('now')), 200, $peutReculer)]);
+        return response()->json(['data' => $adresses->lister($this->ws(), JourEnvoi::de(), 200, $peutReculer)]);
     }
 
-    public function lire(string $id): JsonResponse
+    public function lire(string $id, ActiviteBoites $activite): JsonResponse
     {
-        $boite = $this->boites->resumer($this->ws(), $id);
+        $jours = $activite->parBoite($this->ws())[$id] ?? [];
+        $boite = $this->boites->resumer($this->ws(), $id, $jours);
         if ($boite === null) {
             return $this->introuvable();
         }
@@ -49,8 +52,13 @@ class EnvoiBoitesController extends ApiController
             'boite' => $boite,
             'reponses' => [],
             'reglages' => ['signature' => '', 'mode_absence' => ['actif' => false, 'jusqu_au' => null, 'message' => null]],
-            'jours' => [],
-            'derniers_refus' => [],
+            'jours' => $jours,
+            'derniers_refus' => array_map(static fn (\stdClass $r): array => [
+                'id' => (string) $r->m, 'survenu_le' => (new DateTimeImmutable((string) $r->recu_le))->format('Y-m-d\TH:i:sP'), 'type' => (string) $r->t,
+                'campagne_id' => (string) $r->campagne_id, 'boite_id' => $id, 'destinataire_id' => (string) $r->ins,
+                'adresse' => MasquageCoordonnees::requis() ? (string) MasquageCoordonnees::email((string) $r->adresse) : (string) $r->adresse,
+                'code_serveur' => $r->code_dsn, 'libelle' => $r->t === 'rebond_dur' ? 'Adresse refusée définitivement' : 'Refus temporaire',
+            ], $activite->derniersRefus($this->ws(), $id)),
         ]);
     }
 

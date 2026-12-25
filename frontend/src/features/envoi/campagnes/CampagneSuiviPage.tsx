@@ -118,7 +118,7 @@ function Progression({ fiche }: { fiche: FicheCampagne }) {
           <KpiCard label="Refusés" value={nombre(compteurs.refuses)} sublabel={`${taux(compteurs.taux_refus, compteurs.envoyes + compteurs.refuses)}${compteurs.limite_refus > 0 ? ` · limite ${pourcentage(compteurs.limite_refus * 100, 0)}` : ''}`} tone={compteurs.limite_refus > 0 && compteurs.taux_refus > compteurs.limite_refus ? 'rose' : 'slate'} />
         </Tuile>
         <Tuile id="tuile-desinscriptions">
-          <KpiCard label="Désinscriptions" value={nombre(compteurs.desinscrits)} sublabel={taux(compteurs.taux_desinscription, compteurs.touches)} tone="slate" />
+          <KpiCard label="Désinscriptions" value={nombre(compteurs.desinscriptions)} sublabel={taux(compteurs.taux_desinscription, compteurs.touches)} tone="slate" />
         </Tuile>
       </div>
 

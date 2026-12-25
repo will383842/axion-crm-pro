@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Envoi\JourEnvoi;
+use App\Envoi\Registre\RechercheEnvois;
 use App\Envoi\Resultats\DepotResultats;
 use App\Support\AuditLogger;
 use App\Support\ListeSuppression;
@@ -11,7 +12,6 @@ use DateInterval;
 use DateTimeImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Résultats d'envoi (lot R04), en LECTURE SEULE : aucun envoi, aucune écriture hors le journal de recherche.
@@ -60,7 +60,7 @@ class EnvoiResultatsController extends ApiController
         return response()->json(['data' => $points]);
     }
 
-    public function chercher(Request $request): JsonResponse
+    public function chercher(Request $request, RechercheEnvois $recherche): JsonResponse
     {
         $adresse = (string) $request->validate(['adresse' => ['required', 'string', 'max:254', 'email:filter']])['adresse'];
         $ws = (string) WorkspaceContext::current();
@@ -73,16 +73,9 @@ class EnvoiResultatsController extends ApiController
             // HMAC à clé : relie deux recherches de la même adresse sans permettre de la retrouver.
             'empreinte' => $cle !== '' ? hash_hmac('sha256', $empreinte, $cle) : null,
         ]);
-        $lignes = WorkspaceContext::run($ws, fn () => DB::table('envoi_evenements')
-            ->where('workspace_id', $ws)->where('empreinte_destinataire', $empreinte)
-            ->orderByDesc('recu_le')->limit(50)->get(['recu_le', 'classe', 'boite']));
 
-        // Inconnue ou d'un autre espace (RLS) : `data` vide, strictement la même réponse.
-        return response()->json(['data' => $lignes->map(static fn ($l): array => [
-            'recu_le' => (new DateTimeImmutable((string) $l->recu_le))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z'),
-            'classe' => (string) $l->classe,
-            'boite' => (string) $l->boite,
-        ])->all()]);
+        // Départs et retours ; inconnue ou d'un autre espace (RLS) : `data` vide, strictement la même réponse. Une lecture en échec est dite (`echecs`).
+        return response()->json($recherche->chercher($ws, $adresse));
     }
 
     /** @return array{0: DateTimeImmutable, 1: DateTimeImmutable} premier et dernier jour (Paris) de la période */

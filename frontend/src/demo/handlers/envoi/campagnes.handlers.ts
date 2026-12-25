@@ -16,6 +16,7 @@ import { decalage, FUSEAU_DEMO, maintenant } from '../../horloge';
 import { api, delai, envoiFerme, erreur, etatForce, filtrerTexte, lireRecherche, paginer, repondreEtatForce } from '../../outils';
 import { handlersLiens } from './liens-campagne';
 
+import type { PageDestinataires } from '@/features/envoi/campagnes/api';
 import type { Campagne, Destinataire, EvenementEnvoi } from '../../donnees/types';
 
 /** Objets du test A/B (les deux versions du premier message). */
@@ -155,6 +156,9 @@ function vue(d: Destinataire, campagne: Campagne, repondues: Set<string>, absent
   }
   return copie;
 }
+
+/** Le vrai serveur ne connaît pas « remis » (il dit « envoye ») : la démo rend les mêmes états. */
+const commeLeServeur = (d: Destinataire): Destinataire => (d.etat === 'remis' ? { ...d, etat: 'envoye' } : d);
 
 function destinatairesVus(campagne: Campagne): Destinataire[] {
   const repondues = organisationsQuiOntRepondu(campagne.id);
@@ -301,7 +305,8 @@ function fiche(campagne: Campagne) {
       en_pause_absence: dests.filter((d) => d.etat === 'a_repondu' && d.motif?.startsWith('Absent du bureau')).length,
       taux_refus: part(refuses, envoyes + refuses),
       limite_refus: LIMITE_REFUS,
-      taux_desinscription: part(desinscrits, partis.length),
+      desinscriptions: partis.filter((d) => d.etat === 'desinscrit' || d.etat === 'plainte').length,
+      taux_desinscription: part(partis.filter((d) => d.etat === 'desinscrit' || d.etat === 'plainte').length, partis.length),
       // L6-C : compteurs réels. Chaque destinataire tombe dans UNE seule case des issues (Σ issues = inscrits).
       inscrits: dests.length,
       envoyes,
@@ -415,13 +420,14 @@ export const handlers: HttpHandler[] = [
   http.get(api('/envoi/campagnes/:id/destinataires'), async ({ request, params }) => {
     await delai();
     const campagne = demoDb.campagnes.trouver(String(params['id']));
-    const forcee = await repondreEtatForce(request, { data: [], meta: paginer([], request).meta });
+    const forcee = await repondreEtatForce(request, { data: [], meta: paginer([], request).meta, groupes: { en_file: 0, partis: 0, refuses: 0, ont_repondu: 0, arretes: 0, exclus: 0 }, non_affichees: 0 } satisfies PageDestinataires);
     if (forcee) return forcee;
     if (!campagne) return introuvable();
     const url = new URL(request.url);
     const groupe = url.searchParams.get('groupe');
     const etat = url.searchParams.get('etat');
-    let liste = destinatairesVus(campagne);
+    let liste = destinatairesVus(campagne).map(commeLeServeur);
+    const groupes = Object.fromEntries((['en_file', 'partis', 'refuses', 'ont_repondu', 'arretes', 'exclus'] as const).map((g) => [g, liste.filter((d) => GROUPES[d.etat] === g).length])) as PageDestinataires['groupes'];
     if (groupe) liste = liste.filter((d) => GROUPES[d.etat] === groupe);
     if (etat) liste = liste.filter((d) => d.etat === etat);
     const q = lireRecherche(request);
@@ -430,7 +436,9 @@ export const handlers: HttpHandler[] = [
       liste = filtrerTexte(enrichis, q, ['texte']).map((x) => x.d);
     }
     liste.sort((a, b) => (b.dernier_evenement_le ?? '').localeCompare(a.dernier_evenement_le ?? ''));
-    return HttpResponse.json(paginer(liste, request, 25));
+    // Même enveloppe que `DestinatairesCampagne::page` : les nombres par groupe ne dépendent pas du filtre.
+    const page: PageDestinataires = { ...paginer(liste, request, 25), groupes, non_affichees: 0 };
+    return HttpResponse.json(page);
   }),
 
   http.post(api('/envoi/campagnes/:id/lancer'), async ({ params }) => {

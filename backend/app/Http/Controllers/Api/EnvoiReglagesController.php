@@ -7,9 +7,11 @@ use App\Envoi\Reglages\AssouplissementRefuse;
 use App\Envoi\Reglages\DepotAlertes;
 use App\Envoi\Reglages\DepotReglages;
 use App\Envoi\Reglages\ReglesPrudence;
+use App\Support\PanneSansCoordonnee;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 /**
  * R14b : réglages d'envoi (contrat openapi/envoi/conformite.yaml). On ne peut que DURCIR (sens porté par ReglesPrudence).
@@ -129,11 +131,21 @@ class EnvoiReglagesController extends ApiController
         return response()->json($this->depot->identite($this->ws()));
     }
 
-    /** Au palier 0 la connexion est « interne » : rien n'est appelé à l'extérieur, ni à la lecture ni au test. */
+    /** Lire ou tester : la même vraie lecture des contacts de l'espace. La connexion est « interne » : rien n'est appelé à l'extérieur, donc aucune « synchronisation ». */
     public function connexionCrm(): JsonResponse
     {
+        try {
+            $ws = $this->ws();
+            // Point de sauvegarde : un échec se dit (rouge), il ne casse pas la réponse.
+            $vus = WorkspaceContext::run($ws, fn (): int => DB::transaction(fn (): int => DB::table('contacts')->where('workspace_id', $ws)->whereNull('deleted_at')->count()));
+            $etat = 'vert';
+        } catch (\Throwable $e) {
+            PanneSansCoordonnee::journaliser('envoi.connexion_crm_lecture_impossible', $e, ['workspace_id' => $this->ws()]);
+            [$vus, $etat] = [0, 'rouge'];
+        }
+
         return response()->json([
-            'adaptateur' => 'interne', 'etat' => 'gris', 'derniere_synchro_le' => null, 'contacts_vus' => 0,
+            'adaptateur' => 'interne', 'etat' => $etat, 'derniere_synchro_le' => null, 'contacts_vus' => $vus,
             'ce_qui_passe' => ['Envoi lit les contacts du CRM de la même application, sans connexion extérieure.'],
             'ce_qui_ne_passe_pas' => ['Aucun message n’est envoyé par ce test.', 'Aucun contact n’est copié, modifié ni supprimé.'],
         ]);

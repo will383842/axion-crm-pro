@@ -7,6 +7,8 @@ aucun accès au réseau. Un faux site local signait les appels et recevait les �
 
 Chaque flux est joué **éteint** (configuration par défaut), puis **allumé** dans l'environnement local seulement.
 
+**Suite du 25/12/2026** : la section 6 rejoue ces versions **par l'écran**, jusqu'au faux serveur. Cinq parcours y sont rouges (U1 à U5).
+
 **Conclusion : ne rien allumer encore.** R1 (créer une campagne à l'écran, #1156), R2, R3 et R11 ont été corrigés depuis cette recette.
 
 ## 1. Flux joués
@@ -162,3 +164,101 @@ Aucune valeur de clé, de plafond ni de budget n'est écrite ici.
 - Fichier de `crm:campagne:destinataires`, exports des médias et des journalistes.
 - Contacts transmis (PR #1141), fusions de fiches et écrans de réponses : d'autres travaux sont en cours, lecture seule.
 - Firefox, WebKit, lecteur d'écran.
+
+## 6. Recette par l'écran du 25/12/2026
+
+Tête testée : `6958b28a` (`main` d'alors, plus #1233, #1230 et #1228). Vrai backend sous `axion_app` (cloisonnement actif), PostgreSQL 16, Redis, interface
+construite, Chromium. **Aucune réponse du serveur n'est simulée dans le navigateur.** La vraie chaîne d'envoi est jouée (séquenceur, passerelle, aiguilleur,
+client signé) ; seule la passerelle distante est remplacée, dans le processus, par un faux serveur qui note chaque message reçu. Domaines en `.test`,
+aucun accès au réseau, interrupteurs allumés dans la base d'essai seulement.
+
+**Ce que le banc remplace** : contrôles DNS et listes noires écrits en base (pas de DNS ici), boîte de réception en mémoire, horloge avancée du 4 au
+11 janvier 2027 pour les relances. Une preuve du feu vert a été déposée à l'écran, les autres et les journées de témoins par script ou commande.
+
+### Déjà prouvé avant, et ce qui manquait
+
+- **Prouvé le 24/12** (section 1) : flux 1, 3 à 22, le moteur d'envoi étant remplacé en entier par `FauxServeurEnvoi`.
+- **Sans preuve jusqu'ici** : une campagne créée à l'écran puis menée jusqu'au départ ; essai aux témoins ; accord du feu vert ; accès au serveur avec code (nouveau) ;
+  contenu réel du message reçu ; remise du dossier d'une demande d'accès ; message d'information (nouveau) ; vraie panne de la base.
+
+### Parcours joués
+
+Rouge = au moins un défaut bloquant. Vert = le parcours aboutit ; les défauts mineurs sont cités. Cas : N normal, V vide, E erreur de saisie, P panne, R rôle
+insuffisant, A autre espace, D double clic, B retour arrière, T téléphone 390 px, O ordinateur 1440 px. **Seuls les cas écrits ont été joués.**
+
+| # | Parcours | Cas | Résultat | Preuve |
+|---|---|---|---|---|
+| 1 | Connexion avec double authentification, 6 comptes | N O | vert | session ouverte pour chaque rôle et chaque espace |
+| 2 | Registre : adresse, domaine, SIREN, numéro | N V E P R A D T O | vert (m6) | 4 lignes en base ; double clic : une seule |
+| 3 | Import d'une liste de refus | N E D O | vert | simulation sans écriture ; 1 inscrite, 1 déjà présente, 1 refusée |
+| 4 | Messages types : écrire, valider | N V E P R D T O | **rouge, U1** | texte reçu par le faux serveur |
+| 5 | Créer une campagne en 5 étapes, code, annulation | N V E P R A D B T O | vert | 5 opposées retirées sur 14 ; code faux refusé ; annulée = brouillon |
+| 6 | Accès au serveur, code du propriétaire | N V E P R D T O | vert | http, clé d'un autre, secret court et code faux refusés ; rien en clair en base |
+| 7 | Refus du feu vert | N P R T O | vert | bouton fermé tant qu'un point est rouge ; appel forcé et liste changée : 412 ; le cycle saute l'espace |
+| 8 | Accord puis retrait du feu vert | N E D O | vert (m1) | une décision par geste, double clic compris |
+| 9 | Essai aux témoins | N E | vert | 6 témoins, 1 message chacun ; relancé : aucun de plus |
+| 10 | Départ de la campagne | N E P R A D O | vert | mode témoins allumé : 0 vrai destinataire ; éteint : un message par personne ; passerelle en 503 : reporté, un seul message accepté |
+| 11 | Pause et reprise | N D T | vert (m2) | rien ne part pendant la pause ; reprise avec code |
+| 12 | Personne opposée entre l'inscription et le départ | N | vert | inscription arrêtée, 0 message reçu |
+| 13 | Désinscription par le lien reçu | N E D B T | vert | ouvrir n'écrit rien ; confirmer écrit une fois ; lien falsifié 404 ; aucune relance |
+| 14 | Réponses : STOP, STOP étendu, intéressé, inconnu | N V P R D T O | vert | STOP : suite arrêtée, organisation exclue ; intéressé : relance arrêtée |
+| 15 | Répondre depuis l'écran | N D O | **rouge, U5** | 409 deux fois, envoi ouvert |
+| 16 | Rebond définitif venu du serveur | N | vert | adresse écartée, relance refusée |
+| 17 | Relance | N | vert | une seule personne sur 7 y avait droit, elle seule l'a reçue |
+| 18 | « Tout arrêter », puis reprise par commande | N R D T | vert | arrêt de l'espace A seul ; lecteur refusé, message affiché |
+| 19 | Suivi d'une campagne | N P R A T O | **rouge, U2** (m3) | onglet « Destinataires » |
+| 20 | Chercher un envoi | N E P T O | **rouge, U3** | deux personnes servies, dites jamais contactées |
+| 21 | Registre des envois : lire un texte envoyé | N O | vert | lecture journalisée (0 puis 1) ; 7 envois au registre, 7 acceptés par le faux serveur |
+| 22 | Domaines, boîtes, chauffe, règles, résultats | N E P R T O | vert (m4, m5) | assouplir une règle est refusé, durcir est gardé |
+| 23 | Demande d'accès aux données | N E P R D O | **rouge, U4** | jeton rendu par le serveur, absent de l'écran |
+| 24 | Opposition (art. 21) et effacement | N P R O | vert (m7) | personne en corbeille douce, plus joignable, données gardées |
+| 25 | Entreprises : recherche, fiche, export | N V P R A T O | vert | export : organisations opposées absentes, adresses et numéros opposés vidés |
+| 26 | Annuaire de l'espace apporteur (canal signé, sans écran) | N E | vert | éteint et clé fausse : 404 ; rejeu 409 ; les 11 fiches opposées, exclues, effacées ou en rebond : 404 |
+| 27 | « Ne pas démarcher » (canal signé) | N V E | vert | l'entreprise sort du public d'une nouvelle campagne |
+| 28 | Message d'information (article 14) | N E | vert | 1 message reçu ; personne opposée fermée ; relancé : aucun de plus |
+| 29 | Cloisonnement entre A, B et l'espace vide | V A | vert | 404 sur la campagne et les fiches de A ; B ne voit que sa liste |
+| 30 | 41 écrans, propriétaire | N T O | vert | aucun débordement, aucune erreur, aucune requête en échec |
+| 31 | Vraie panne : base qui refuse la lecture, 32 écrans | P O | vert (m8) | l'écran dit qu'il n'a pas pu lire, jamais « rien » ; un seul écran muet |
+
+**31 joués : 26 verts, 5 rouges.** Qui a reçu quoi : 6 témoins (1 message chacun), 5 personnes de la campagne (6 messages, dont 1 relance), 1 personne informée.
+Aucune personne opposée, désinscrite, en rebond ou sur messagerie grand public n'a rien reçu après son refus.
+
+### Défauts bloquants (chacun vu au moins deux fois)
+
+- **U1. Les champs insérés à l'écran partent tels quels.** Les boutons écrivent `{prénom}` ; l'envoi ne connaît que `{{prenom|repli}}`. Les cinq personnes ont reçu
+  « Bonjour {prénom}, un mot pour {entreprise | votre entreprise} ». Le contrôle « Valeur de repli » dit pourtant « En règle ». Le modèle proposé d'office contient `{prénom}` et `{signature}`.
+  *Revoir* : Messages types, Nouveau message, « Insérer le champ prénom », enregistrer : l'aperçu garde `{prénom}`. Code : `BlocsReutilisables.tsx`, `MessageEditeurPage.tsx`, `ComposeurMessage::rendre`.
+- **U2. L'onglet « Destinataires » reste vide.** Il annonce 7 personnes, puis « Pas encore de destinataire ». La route rend toujours une liste vide (`EnvoiCampagnesController::destinataires`), limite
+  notée dans `docs/envoi/lots/L6-B.md` ; la démo, elle, montre des noms et cache le défaut. *Revoir* : ouvrir une campagne partie, onglet Destinataires.
+- **U3. « Chercher un envoi » affirme à tort que rien n'est parti.** Il ne lit que les retours (`envoi_evenements`), pas les départs : une personne servie qui n'a pas répondu est dite « n'a reçu aucun message ».
+  *Revoir* : Santé, Chercher un envoi, adresse d'une personne servie sans retour.
+- **U4. Le dossier d'une demande d'accès n'est pas remis.** « Marquer comme traitée » fabrique le dossier et ferme la demande, mais l'écran ne montre pas le lien, rendu une seule fois. De plus, sous le rôle
+  applicatif, ce lien répond 404 même avec le bon jeton : la route n'a pas d'espace courant, donc aucune ligne n'est lisible. Avec le rôle propriétaire, le même jeton est lu.
+  *Revoir* : Demandes RGPD, créer un accès, Traiter. Code : `RgpdRequestsPage.tsx`, `GdprPortabilityService::retrieve`.
+- **U5. Impossible de répondre à une personne.** « Envoyer la réponse » dit « L'envoi est fermé » même quand il est ouvert : le départ n'est pas branché (`EnvoiReponsesController::repondre`).
+  *Revoir* : envoi ouvert dans une base d'essai, ouvrir une réponse, écrire, envoyer.
+
+### Défauts mineurs
+
+- **m1.** L'administrateur voit « Marquer fait » au feu vert, écrit sa preuve, puis reçoit un refus : le geste est réservé au propriétaire.
+- **m2.** Double clic sur « Mettre en pause » : la fenêtre s'ouvre et se referme, la campagne n'est pas en pause et rien ne le dit (390 et 1440 px).
+- **m3.** « Désinscriptions » d'une campagne compte aussi les personnes opposées sans avoir été contactées : 3 pour 3 touchées, « 100 % », au lieu de 2.
+- **m4.** Boîte et domaine affichent 0 envoyé (jour et 30 jours) et 0 % de refus, alors que 7 messages sont partis et qu'une adresse a été refusée. Dans Résultats, la boîte est nommée par son identifiant.
+- **m5.** Fiche d'un domaine : « Aucune (none) », puis « Politique la plus stricte atteinte : rien d'autre à faire ». DMARC est écrit en dur (`LectureInfrastructure`). « Tester la connexion » au CRM reste sur « Connexion inconnue ».
+- **m6.** « Puis-je écrire à… ? » : la réponse est bien « Non » pour un domaine ou un SIREN opposé, mais la raison dite est « adresse pas connue », pas l'opposition.
+- **m7.** Une demande RGPD traitée ne garde pas qui l'a traitée : `processed_by` manque dans `RgpdRequest::$fillable`, la valeur est perdue sans bruit.
+- **m8.** Assistant de campagne, étape 1 : si les messages types ne se lisent pas, rien ne le dit avant l'étape suivante.
+
+Observation non expliquée : le 8 janvier du banc, la relance a été reportée une fois au jour ouvré suivant (`reporte_par_la_passerelle`), puis est partie. Sens sûr, cause non cherchée.
+
+### Non joué, et pourquoi
+
+- Ajouter un domaine valable, vérifier le DNS, ajouter une boîte jusqu'au bout, vraie relève : ni DNS ni messagerie ici ; les domaines en `.test` sont refusés, à raison.
+- Plainte d'une messagerie, rebond reçu par courriel, contrôle des hôtes de liens et forçage, mode absence, campagne vers les apporteurs : pas joués cette fois.
+- File LinkedIn, site vers CRM, canal Partners, contacts transmis : module ou canal resté éteint ; preuves du 24/12 en section 1.
+- Vrai serveur d'envoi, Firefox, WebKit, lecteur d'écran.
+
+### Essais ajoutés à la suite
+
+`frontend/tests/e2e/demo/dm6-recette-ui.spec.ts` (4 essais, environ 10 secondes, joués par `demo.yml`) : accès au serveur avec code à 1440 et 390 px, registre (saisie refusée, double clic), pause au
+téléphone. Ils tournent sur la démo : U2 à U5 n'y sont pas visibles et demandent des essais côté serveur, à écrire avec leurs corrections.

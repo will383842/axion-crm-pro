@@ -163,7 +163,7 @@ class ListesManuellesController extends ApiController
         $utilisatrices = $this->audiencesQuiUtilisent($liste);
         if ($utilisatrices !== []) {
             return $this->ok([
-                'message' => 'Cette liste sert au ciblage de ' . count($utilisatrices) . ' audience(s) : la retirer de leurs critères d’abord.',
+                'message' => 'Cette liste sert au ciblage de ' . count($utilisatrices) . ' segment(s) : la retirer de leurs critères d’abord.',
                 'audiences' => $utilisatrices,
             ], 409);
         }

@@ -20,6 +20,16 @@
         "sauts": 1
     },
     {
+        "tache": "audiences:full-refresh --non-rafraichis-depuis=20",
+        "horaire": "30 7 * * *",
+        "fuseau": "Europe/Paris",
+        "verrou_minutes": 120,
+        "en_arriere_plan": false,
+        "un_seul_serveur": true,
+        "conditions": 0,
+        "sauts": 1
+    },
+    {
         "tache": "audit:verify-chain",
         "horaire": "0 3 * * *",
         "fuseau": "Europe/Paris",

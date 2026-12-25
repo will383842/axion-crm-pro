@@ -54,7 +54,7 @@ export function ListesManuellesPage() {
     <div>
       <PageHeader
         title="Listes"
-        subtitle="Des fiches choisies à la main, sous un nom — pour viser (ou exclure) exactement ces organisations et ces personnes dans une audience."
+        subtitle="Des fiches choisies à la main, sous un nom — pour viser (ou exclure) exactement ces organisations et ces personnes dans un segment."
       />
 
       <SiDroit droit="modifier">

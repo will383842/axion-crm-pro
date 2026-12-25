@@ -208,7 +208,7 @@ describe('Autres écrans', () => {
       site_sync: null, outbound: null, calcule_le: null, indisponibles: ['hunter_quota_month', 'google_places_quota', 'audience_failures_7d', 'recent_events', 'site_sync', 'outbound'],
     } })] });
     expect(await screen.findByText(/n’a pas pu lire : quota Hunter.io, .*envois vers le site/)).toBeInTheDocument();
-    for (const l of ['Quota Hunter.io (mois)', 'Quota Google Places (mois)', 'Échecs de mise à jour d’audience (7 j)']) {
+    for (const l of ['Quota Hunter.io (mois)', 'Quota Google Places (mois)', 'Échecs de mise à jour de segment (7 j)']) {
       expect(vignette(l)).toHaveTextContent('chiffre indisponible');
       expect(vignette(l)).not.toHaveTextContent(/\b0\b/);
     }

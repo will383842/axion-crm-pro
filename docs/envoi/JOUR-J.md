@@ -227,7 +227,7 @@ même pour un domaine qu'on n'utilise plus.
 - Poser ensuite `ENVOI_TEMOINS_RELEVE_ACTIF=true`, `ENVOI_RELEVE_ACTIF=true`, `ENVOI_SANTE_ACTIF=true`
   (la route `/v1/sante` doit répondre).
 - Contrôle : `php artisan envoi:temoins-lister <ID_ESPACE>` montre chaque témoin ; `php artisan envoi:sante` est vert.
-- Retour arrière : `php artisan envoi:temoins-off <ID_ESPACE>` ; remettre les trois interrupteurs à `false`.
+- Retour arrière : remettre les trois interrupteurs à `false`. **Jamais `envoi:temoins-off` ici** : cette commande ouvre l'envoi aux vrais destinataires (étape 9 du J0) ; elle est refusée sans feu vert accordé.
 
 ## J-3 — trois jours témoins verts
 - Commande, chaque jour : `php artisan envoi:temoins-journee <ID_ESPACE> <FOURNISSEUR_TEMOIN> --reception=inbox --auth-alignee --bouton-vu --post-effectif`
@@ -277,13 +277,27 @@ remplit. Un onglet vide la veille ne prouve donc rien ; le contrôle se fait à 
      corriger ce qu'elles nomment ; les messages repartent seuls à l'essai suivant (deux heures).
    - Autres motifs : corriger le message, ou autoriser le lien **et** ajouter son hôte à `hotes_liens`. L'autorisation est refusée (409) tant que
      l'hôte est suspendu, injoignable ou pas encore contrôlé.
+9. **Sortie du mode témoins**, seulement quand le contrôle ci-dessous est vert : `php artisan envoi:temoins-off <ID_ESPACE> --auteur=<QUI>`.
+   Jusque-là, seuls les témoins peuvent recevoir. Geste humain, local, journalisé avec le feu vert qui l'autorise, refusé sans feu vert accordé.
 - Contrôle : première injection de 1 message à une adresse témoin ; plafonds `ENVOI_PLAFOND_JOUR` respectés ; la réception
   est confirmée par `php artisan envoi:temoins-lister <ID_ESPACE>`.
 - Retour arrière : voir « Coupure ». Pour un domaine seulement : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> faux`.
 
+## Après la sortie des témoins : ce qui doit rester vrai chaque jour
+Accorder n'est plus demandé ; **continuer** l'est, à chaque cycle et à chaque message (`PLAN-FIN-ENVOI.md`, D12 bis). L'envoi s'arrête seul si :
+- le contrôle DNS (5 h 45) n'est pas passé ou n'est pas vert : `php artisan envoi:controle-dns` ;
+- une ressource est listée, ou son contrôle de listes a plus de 75 minutes : `php artisan envoi:listes-noires:controler` ;
+- le dernier essai à blanc réussi a plus de 7 jours : `php artisan envoi:essai-a-blanc <ID_ESPACE>` **chaque semaine** ;
+- la supervision, la relève, un frein, la désinscription ou la séparation des flux n'est plus en place, ou une preuve est annulée.
+
+La raison est dans le journal du CRM : « envoi.cycle : espace sauté », champ `points`. La journée des six témoins n'est plus à saisir chaque jour
+pour continuer ; un message en indésirables chez un témoin met toujours en pause.
+
 ## Coupure (à tout moment)
+**Arrêt provisoire : « Tout arrêter ». « Retirer » le feu vert après la sortie des témoins est définitif** tant qu'aucune commande ne remet le mode
+témoins : aucun nouveau feu vert ne pourra être accordé.
 1. **« Tout arrêter » d'abord** : `php artisan envoi:tout-arreter <ID_ESPACE>` (ou le bouton à l'écran).
-2. Le drapeau ensuite : remettre `ENVOI_REEL_ACTIF=false`, redémarrer (`PLAN-FIN-ENVOI.md:456`).
+2. Le drapeau ensuite : remettre `ENVOI_REEL_ACTIF=false`, redémarrer (`PLAN-FIN-ENVOI.md`, section 9).
 3. Reprise : commande locale `php artisan envoi:reprendre <ID_ESPACE>` seule (jamais par l'écran).
 - Contrôle : plus aucune injection dans le journal après l'arrêt.
 

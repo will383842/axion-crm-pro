@@ -14,6 +14,7 @@ use Illuminate\Support\Str;
 use Sentry\Breadcrumb;
 use Symfony\Component\Console\Exception\InvalidArgumentException;
 use Symfony\Component\Console\Exception\InvalidOptionException;
+use Tests\Support\AccordFeuVert;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -143,6 +144,7 @@ test('dette D0 : temoins-off est journalisé DANS la même transaction que l’e
     expect(fn () => app(DepotSocle::class)->eteindreTemoins($ws, 'testeur'))->toThrow(QueryException::class);
     DB::unprepared('DROP TRIGGER zz_refus_journal ON envoi_journal_commandes');
     expect(app(DepotSocle::class)->modeTemoins($ws))->toBeTrue();
+    AccordFeuVert::poser($ws); // la sortie des témoins exige un feu vert accordé
     Artisan::call('envoi:temoins-off', ['workspace' => $ws, '--auteur' => 'testeur']);
     expect(app(DepotSocle::class)->modeTemoins($ws))->toBeFalse()->and(journalTemoin($ws, 'temoins_off'))->toHaveCount(1);
 });

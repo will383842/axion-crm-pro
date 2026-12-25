@@ -41,7 +41,7 @@ class DecisionFeuVert
         }
 
         return WorkspaceContext::run($ws, fn (): array => DB::transaction(function () use ($ws, $decision, $motif, $auteur, $attendue): array {
-            DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['envoi_feu_vert_decision|' . $ws]);
+            self::verrouiller($ws);
             $points = $this->liste->points($ws);
             $empreinte = $this->liste->empreinte($ws, $points);
             if ($decision === 'accorde') {
@@ -69,6 +69,12 @@ class DecisionFeuVert
 
             return ['statut' => 200];
         }));
+    }
+
+    /** Verrou des décisions de l'espace, jusqu'à la fin de la transaction en cours : aucune décision ne s'intercale. */
+    public static function verrouiller(string $ws): void
+    {
+        DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['envoi_feu_vert_decision|' . $ws]);
     }
 
     /** `If-Match` : accepte la forme entre guillemets (et faible `W/"…"`) ; vide ⇒ absent. */

@@ -163,17 +163,17 @@ const ENTETES_EXPORT = ['Type', 'Organisation', 'SIREN', 'Prénom', 'Nom', 'Fonc
 
 /**
  * Les fiches d'une liste (ou d'une sélection) en CSV : une ligne par fiche, sans les opposées ni les adresses fermées. Rend le compte réel, en
- * clair. Oppositions inconnues : refusé, jamais un fichier partiel.
+ * clair. Oppositions inconnues : refusé. Liste plus longue que ce qui a été lu (`total`) : le fichier et le message le disent.
  */
-export function exporterMembres(nom: string, membres: readonly MembreListe[]): string {
+export function exporterMembres(nom: string, membres: readonly MembreListe[], total = membres.length): string {
   if (membres.some((m) => m.export === undefined || m.export === 'illisible')) {
     throw new Error('Les oppositions n’ont pas pu être lues : l’export est refusé, aucun fichier n’est produit.');
   }
   const gardes = membres.filter((m) => m.export !== 'retiree');
-  telechargerCsv(
-    nom,
-    ENTETES_EXPORT,
-    gardes.map((m) => [
+  const n = (v: number) => v.toLocaleString('fr-FR');
+  const coupe = total > membres.length ? `la liste compte ${n(total)} fiches, seules les ${n(membres.length)} dernières ajoutées ont été lues` : null;
+  telechargerCsv(nom, ENTETES_EXPORT, [
+    ...gardes.map((m) => [
       m.type === 'organisation' ? 'Organisation' : 'Personne',
       m.denomination ?? '',
       m.siren ?? '',
@@ -182,20 +182,23 @@ export function exporterMembres(nom: string, membres: readonly MembreListe[]): s
       m.role ?? '',
       m.export === 'adresse_fermee' ? '' : (m.email ?? m.email_generic ?? ''),
     ]),
-  );
+    ...(coupe === null ? [] : [[`EXPORT TRONQUE : ${coupe}.`, ...ENTETES_EXPORT.slice(1).map(() => '')]]), // même marque que `PlafondExport`
+  ]);
   const exclues = membres.length - gardes.length;
-  return `${gardes.length} fiche(s) exportée(s)${exclues > 0 ? `, ${exclues} opposée(s) écartée(s)` : ''}.`;
+  return `${n(gardes.length)} fiche(s) exportée(s)${exclues > 0 ? `, ${exclues} opposée(s) écartée(s)` : ''}.${coupe === null ? '' : ` Fichier incomplet : ${coupe}.`}`;
 }
 
-/** Toutes les fiches de la liste, page après page (200 par appel). */
-export async function chargerTousLesMembres(listeId: number): Promise<MembreListe[]> {
+/** Les fiches de la liste, page après page : 50 pages de 100 (le plus que rend le serveur). `total` : ce que compte la liste. */
+export async function chargerTousLesMembres(listeId: number): Promise<{ membres: MembreListe[]; total: number }> {
+  let total = 0;
   const toutes: MembreListe[] = [];
   for (let page = 1; page <= 50; page += 1) {
     const { data } = await api.get<{ data: MembreListe[]; meta: { total: number } }>(`/listes-manuelles/${listeId}/membres`, {
-      params: { page, per_page: 200 },
+      params: { page, per_page: 100 },
     });
     toutes.push(...data.data);
-    if (toutes.length >= data.meta.total || data.data.length === 0) break;
+    total = data.meta.total;
+    if (toutes.length >= total || data.data.length === 0) break;
   }
-  return toutes;
+  return { membres: toutes, total };
 }

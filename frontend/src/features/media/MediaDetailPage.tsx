@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Card, EmptyState, QueryErrorState, Spinner, Tabs, cn, type TabItem } from "@/components/ui";
 import { api, qualifierErreur } from "@/lib/api";
 import { rechercheDeLaListe } from "@/hooks/useEtatListe";
+import { lienSur } from "@/features/evenements/libelles";
 import { MEDIA_TYPE_OPTIONS, type MediaItem } from "./MediaListPage";
 import { ConsignerEchange, HistoriqueEchanges, type TimelineItem } from "./JournalPresse";
 
@@ -192,12 +193,12 @@ export function MediaDetailPage() {
             <li>
               <span className="text-xs text-slate-500">Site web</span>
               <br />
-              {data.website ? (
-                <a href={data.website} target="_blank" rel="noreferrer" className="text-brand-600 hover:underline dark:text-brand-400">
+              {lienSur(data.website) ? (
+                <a href={data.website ?? undefined} target="_blank" rel="noreferrer" className="text-brand-600 hover:underline dark:text-brand-400">
                   {data.website}
                 </a>
               ) : (
-                <span className="text-slate-500">—</span>
+                <span className="text-slate-500">{data.website || "—"}</span>
               )}
             </li>
             <li>

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Models\Journalist;
+use App\Support\MasquageCoordonnees;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -155,7 +156,7 @@ class JournalistAttachmentController extends ApiController
         $total = count($resultats);
 
         return $this->ok([
-            'data' => array_slice($resultats, ($page - 1) * $perPage, $perPage),
+            'data' => MasquageCoordonnees::masquerTableauSiRequis(array_slice($resultats, ($page - 1) * $perPage, $perPage)),
             'meta' => [
                 'total' => $total,
                 'per_page' => $perPage,

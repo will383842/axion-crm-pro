@@ -121,6 +121,28 @@ final class DelaiRequeteSql
     }
 
     /**
+     * L'inverse d'`etendu` : exécute `$calcul` sous le délai des écrans, puis rend le précédent. Pour ce qui part APRÈS la réponse
+     * (`defer`) : `LimiteDureeRequetesSql::terminate` a déjà retiré la limite, une base bloquée retiendrait le processus web sans fin.
+     * N'allonge jamais un délai plus court. À appeler hors transaction.
+     */
+    public static function borner(callable $calcul): void
+    {
+        $avant = self::courantMs();
+        $web = self::delaiWebMs();
+        if ($avant === null || $web === 0 || ($avant !== 0 && $avant <= $web)) {
+            $calcul();
+
+            return;
+        }
+        self::poser($web);
+        try {
+            $calcul();
+        } finally {
+            self::poser($avant);
+        }
+    }
+
+    /**
      * Délais mis de côté pendant un job exécuté EN LIGNE (connexion `sync`).
      *
      * @var list<int|null>

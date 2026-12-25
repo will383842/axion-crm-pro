@@ -28,6 +28,7 @@ use App\Support\FichierCsv;
 use App\Support\LinkedinSlug;
 use App\Support\MasquageCoordonnees;
 use App\Support\PageDeListe;
+use App\Support\PanneSansCoordonnee;
 use App\Support\PlafondExport;
 use App\Support\TotalListe;
 use App\Support\WorkspaceContext;
@@ -42,7 +43,6 @@ use function Illuminate\Support\defer;
 
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use RuntimeException;
@@ -171,8 +171,7 @@ class CompaniesController extends ApiController
                 'meta' => $meta,
             ]);
         } catch (\Throwable $e) {
-            Log::error('companies.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('companies.index failed', $e);
 
             return $this->ok([
                 'data' => [],
@@ -337,8 +336,7 @@ class CompaniesController extends ApiController
 
             return ChiffreLent::avecPlace(fn () => ChiffreLent::ranger(self::cleStats($espace), $this->calculerStatsEnContexte($espace)));
         } catch (\Throwable $e) {
-            Log::error('companies.stats rechauffage failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('companies.stats rechauffage failed', $e);
 
             return false;
         } finally {

@@ -19,6 +19,8 @@ type Bilan = {
   refus_suivis: number;
   /** Autres fiches de l'espace qui portent une adresse que l'annulation ferme. */
   adresses_partagees: number;
+  /** Personnes retirées à la main de la fiche gardée, dont l'homonyme revient. */
+  personnes_retirees: number;
 };
 
 const s = (n: number) => (n > 1 ? "s" : "");
@@ -97,6 +99,7 @@ export function DialogueAnnulerFusion({ fusion, messageErreur, onFermer, onAnnul
                 b.remis > 0 && `${b.remis} élément${s(b.remis)} rattaché${s(b.remis)} par la fusion (personnes, étiquettes, affaires, échanges…) : de retour sur « ${absorbee} ».`,
                 b.champs_remis > 0 && `${b.champs_remis} information${s(b.champs_remis)} recopiée${s(b.champs_remis)} par la fusion : retirée${s(b.champs_remis)} de « ${garde} », gardée${s(b.champs_remis)} sur « ${absorbee} ».`,
                 b.taches_suivies > 0 && `${b.taches_suivies} tâche${s(b.taches_suivies)} ${b.taches_suivies > 1 ? "suivent" : "suit"} la personne concernée.`,
+                b.personnes_retirees > 0 && `${b.personnes_retirees} personne${s(b.personnes_retirees)} que vous aviez retirée${s(b.personnes_retirees)} à la main de « ${garde} » ${b.personnes_retirees > 1 ? "seront de nouveau visibles" : "sera de nouveau visible"} sur « ${absorbee} ». Retirez-${b.personnes_retirees > 1 ? "les" : "la"} aussi de cette fiche si besoin.`,
               ]}
             />
             <Liste

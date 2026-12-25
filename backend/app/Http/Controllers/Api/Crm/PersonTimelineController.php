@@ -10,6 +10,7 @@ use App\Crm\Ingest\DementiPresentation;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Opposition\StatutTelephone;
 use App\Crm\Rgpd\MiseAEcart;
+use App\Crm\Telephone\EtatAppel;
 use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
@@ -201,7 +202,7 @@ class PersonTimelineController extends ConsoleController
             $classements = array_column($historique['reponses'], 'classement');
             $affaire = $c->company_id !== null && DB::table('deals')->where('workspace_id', $workspaceId)->where('company_id', $c->company_id)
                 ->whereIn('etape', ['rendez_vous', 'devis', 'gagne'])->exists();
-            $telephone = (new StatutTelephone)->pourContact($workspaceId, (int) $c->id);
+            $telephone = (new EtatAppel)->pourContact($workspaceId, (int) $c->id);
             $toutOppose = $canaux !== [] && count(array_filter($canaux, static fn (array $k): bool => $k['etat'] === 'oppose')) === count($canaux);
 
             return [

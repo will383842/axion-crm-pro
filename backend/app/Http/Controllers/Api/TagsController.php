@@ -6,11 +6,11 @@ use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Http\Resources\TagResource;
 use App\Models\Tag;
 use App\Support\ChiffreLent;
+use App\Support\PanneSansCoordonnee;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
@@ -167,8 +167,7 @@ class TagsController extends ApiController
                 ],
             ]);
         } catch (\Throwable $e) {
-            Log::error('tags.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('tags.index failed', $e);
 
             return $this->ok(['data' => [], 'degraded' => true]);
         }

@@ -389,7 +389,7 @@ describe('6 bis. adresse d’origine introuvable', () => {
       await userEvent.click(fenetre.getByRole('button', { name: LEVER }));
     };
     await confirmer(await refuser({}, [false, true]));
-    expect(await screen.findByText('Cette réponse a changé entre-temps : vérifiez-la, puis renvoyez-la.')).toHaveAttribute('role', 'alert');
+    expect(await screen.findByText('Cette réponse a changé entre-temps : vérifiez-la, puis renvoyez-la. Si l’envoi est encore refusé, reliez-la à une fiche.')).toHaveAttribute('role', 'alert');
     expect(screen.queryByText(/Fiche reliée/)).toBeNull();
     expect(screen.queryByText(message)).toBeNull();
     expect(champ()).toHaveValue('Texte fictif');

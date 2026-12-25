@@ -23,6 +23,12 @@ use Throwable;
  */
 final class OpposerProspect
 {
+    /** Tout ce qui n'est pas ASCII : la base, en locale C, n'abaisse pas « É ». Elle dégrossit donc sans ces lettres, et PHP tranche. */
+    private const HORS_ASCII = '[^\\x01-\\x7F]';
+
+    /** Ce qui sépare deux adresses d'un même champ, espaces Unicode compris. */
+    private const SEPARATEURS = '[][:space:]\\u00A0\\u2007\\u202F,;:/|<>()"[]+';
+
     public function __construct(
         private readonly ?RegistreOppositionLinkedin $registreLinkedin = null,
         private readonly ?RegistreOppositionManuel $registreAdresse = null,
@@ -43,12 +49,12 @@ final class OpposerProspect
                     if ($p === null) {
                         throw new RuntimeException('Prospect introuvable.');
                     }
-                    ($this->registreLinkedin ?? new RegistreOppositionLinkedin)->inscrire($workspaceId, 'https://www.linkedin.com/in/' . $p->linkedin_slug, 'opposition de la personne (file LinkedIn)', $auteur, 'prospection_linkedin');
+                    ($this->registreLinkedin ?? new RegistreOppositionLinkedin)->inscrire($workspaceId, ControlesProspect::adresseDuProfil((string) $p->linkedin_slug), 'opposition de la personne (file LinkedIn)', $auteur, 'prospection_linkedin');
 
                     $adresse = $p->contact_id === null ? null : DB::table('contacts')
                         ->where('workspace_id', $workspaceId)->where('id', $p->contact_id)->value('email');
-                    if (self::acceptee($adresse) !== null) {
-                        $this->inscrireAdresse($workspaceId, (string) $adresse, $auteur);
+                    if (($acceptee = self::acceptee($adresse)) !== null) {
+                        $this->inscrireAdresse($workspaceId, $acceptee, $auteur);
                     }
 
                     return ($this->depot ?? new DepotProspects)->appliquerGeste($workspaceId, $prospectId, 'opposition', $cleIdempotence, $auteur);
@@ -64,11 +70,16 @@ final class OpposerProspect
         }
     }
 
-    /** L'adresse telle que le registre la prend, ou null s'il la refuse (partie locale ou domaine accentués, champ incomplet ou double). */
+    /**
+     * L'adresse telle que le registre la prend, ou null s'il la refuse (partie locale ou domaine accentués, champ incomplet ou double). Les espaces
+     * des bords et autour de l'arobase, et les signes invisibles, sont retirés ; jamais ceux du milieu : « Nom adresse » deviendrait celle d'un autre.
+     */
     private static function acceptee(mixed $adresse): ?string
     {
         try {
-            return is_string($adresse) ? RegistreOppositionManuel::normaliser('adresse', $adresse) : null;
+            $nette = is_string($adresse) ? preg_replace(['/[\x{200B}-\x{200D}\x{2060}\x{FEFF}]+/u', '/^[\s\p{Z}]+|[\s\p{Z}]+$|[\s\p{Z}]+(?=@)|(?<=@)[\s\p{Z}]+/u'], '', $adresse) : null;
+
+            return $nette === null ? null : RegistreOppositionManuel::normaliser('adresse', $nette);
         } catch (InvalidArgumentException) {
             return null;
         }
@@ -111,8 +122,8 @@ final class OpposerProspect
 
     /**
      * Les adresses des AUTRES contacts du même profil, quand elles ne sont qu'à elle. Une adresse portée aussi, sous n'importe quelle écriture
-     * (espace, casse, alias), par un contact sans ce profil (corbeille comprise), un journaliste d'un autre profil, une fiche ou un média (boîte
-     * générale) pourrait être celle de quelqu'un d'autre : au doute, elle n'est pas inscrite, et le profil seul la ferme là où il est lu.
+     * (espace, casse, alias, domaine accentué, champ à plusieurs adresses), par un contact sans ce profil (corbeille comprise), un journaliste d'un
+     * autre profil, une fiche ou un média (boîte générale) pourrait être celle de quelqu'un d'autre : au doute, elle n'est pas inscrite, et le profil seul la ferme là où il est lu.
      *
      * @return list<string>
      */
@@ -131,15 +142,20 @@ final class OpposerProspect
             return [];
         }
         $tableau = static fn (array $v): string => '{' . implode(',', array_map(static fn (string $x): string => '"' . addcslashes($x, '"\\') . '"', array_values(array_unique($v)))) . '}';
-        [$motifs, $toutes] = [$tableau($motifs), $tableau(array_merge(...array_values($formes)))];
-        // Le motif d'abord : simple, il écarte presque toutes les lignes avant la mise en forme.
-        $lire = static fn (string $table, string $colonne, string $sauf = ''): string => 'SELECT f FROM (SELECT ' . FormesAdresse::sansAliasSql($colonne) . " AS f FROM {$table}
-            WHERE workspace_id = ? AND lower({$colonne}::text) LIKE ANY(?::text[]){$sauf} OFFSET 0) x WHERE f = ANY(?::text[])";
+        $ascii = static fn (string $f): string => rtrim((string) preg_replace('/' . self::HORS_ASCII . '/', '', $f), '.');
+        [$motifs, $toutes] = [$tableau($motifs), $tableau(array_map($ascii, array_merge(...array_values($formes))))];
+        // Le motif d'abord : simple, il écarte presque toutes les lignes avant la mise en forme. Puis le champ entier, et chacune de ses adresses.
+        $lire = static fn (string $table, string $colonne, string $sauf = ''): string => "SELECT y.f FROM (SELECT lower({$colonne}::text) AS brut FROM {$table}
+            WHERE workspace_id = ? AND lower({$colonne}::text) LIKE ANY(?::text[]){$sauf} OFFSET 0) x
+            CROSS JOIN LATERAL (SELECT x.brut AS f UNION SELECT regexp_split_to_table(x.brut, '" . self::SEPARATEURS . "') WHERE x.brut LIKE '%@%@%') y
+            WHERE rtrim(regexp_replace(" . FormesAdresse::sansAliasSql('y.f') . ", '" . self::HORS_ASCII . "', '', 'g'), '.') = ANY(?::text[])";
         $partagees = array_column(DB::select(
             $lire('contacts', 'email', ' AND NOT id = ANY(?::bigint[])') . ' UNION ' . $lire('companies', 'email_generic') . ' UNION ' . $lire('media', 'email')
                 . ' UNION ' . $lire('journalists', 'email', ' AND linkedin_slug IS DISTINCT FROM ?'), // corbeille comprise (`deleted_at` non filtré)
             [$workspaceId, $motifs, $siens, $toutes, $workspaceId, $motifs, $toutes, $workspaceId, $motifs, $toutes, $workspaceId, $motifs, $p->linkedin_slug, $toutes],
         ), 'f');
+
+        $partagees = array_merge([], ...array_map(FormesAdresse::sansAlias(...), $partagees));
 
         return array_map('strval', array_keys(array_filter($formes, static fn (array $f): bool => array_intersect($f, $partagees) === [])));
     }

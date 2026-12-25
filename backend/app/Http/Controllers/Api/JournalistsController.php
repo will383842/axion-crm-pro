@@ -17,12 +17,12 @@ use App\Support\CelluleCsv;
 use App\Support\FichierCsv;
 use App\Support\LinkedinSlug;
 use App\Support\MasquageCoordonnees;
+use App\Support\PanneSansCoordonnee;
 use App\Support\PlafondExport;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use RuntimeException;
@@ -81,8 +81,7 @@ class JournalistsController extends ApiController
                 ],
             ]);
         } catch (\Throwable $e) {
-            Log::error('journalists.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('journalists.index failed', $e);
 
             return $this->ok([
                 'data' => [],
@@ -419,14 +418,14 @@ class JournalistsController extends ApiController
             return [];
         }
 
-        return DB::table('activities')
+        return MasquageCoordonnees::masquerSiRequis(DB::table('activities')
             ->where('workspace_id', $workspaceId)
             ->where('subject_type', 'journalist')
             ->where('subject_id', $journalist->id)
             ->orderByRaw('coalesce(occurred_at, created_at) DESC')
             ->limit(200)
             ->get(['id', 'kind', 'type', 'title', 'content', 'occurred_at', 'created_at'])
-            ->all();
+            ->all());
     }
 
     /**

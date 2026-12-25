@@ -1,5 +1,6 @@
 # nginx DEDIE a la passerelle (unite axion-passerelle-web, jamais le nginx.service d'Ubuntu, qui ecoute partout).
-# Modele rendu par lib/rendu.sh. UNE seule ecoute : l'IP du tunnel wg0. Voir RUNBOOK.md, « Passerelle » (limite D7).
+# Modele rendu par lib/rendu.sh. Deux ecoutes, jamais d'adresse generique : l'IP de gestion en 443 (ADR K0 D7, ouverte au seul
+# CRM par nftables.conf) et la boucle locale pour le relais du log hook.
 user www-data;
 worker_processes 1;
 pid /run/axion-passerelle-web/nginx.pid;
@@ -16,9 +17,11 @@ http {
     /v1/sante sante;
     /v1/evenements evenements;
     /v1/injections injections;
+    /loghook.php loghook;
     ~^/v1/injections/ etat_injection;
     ~^/v1/commandes/ commandes;
   }
+  map $server_port $script { default index.php; 8081 loghook.php; }
   log_format sobre '$route $status $request_time $body_bytes_sent';
   access_log syslog:server=unix:/dev/log,nohostname,tag=axion_passerelle sobre;
 
@@ -27,8 +30,6 @@ http {
   limit_conn_zone $binary_remote_addr zone=liaisons:1m;
   limit_req_status 429;
   limit_conn_status 429;
-  limit_req zone=debit burst=40;
-  limit_conn liaisons 32;
   client_header_timeout 10s;
   client_body_timeout 10s;
   send_timeout 10s;
@@ -44,7 +45,9 @@ http {
   fastcgi_max_temp_file_size 0;
 
   server {
-    listen <ip-tunnel>:443 ssl;
+    listen <ip-gestion>:443 ssl;
+    limit_req zone=debit burst=40;
+    limit_conn liaisons 32;
     ssl_protocols TLSv1.3;
     ssl_certificate /etc/passerelle/tls/serveur.pem;
     ssl_certificate_key /etc/passerelle/tls/serveur.key;
@@ -62,6 +65,18 @@ http {
     }
     location ~ ^/v1/(sante$|evenements$|injections/|commandes/) {
       include fastcgi.conf;
+    }
+  }
+
+  # Relais du log hook (rebonds, livraisons) : boucle locale seulement ; loghook.php exige en plus le secret partage.
+  # Sans limite de debit : le relais envoie un evenement a la fois et vide sa file apres une panne.
+  server {
+    listen 127.0.0.1:8081;
+    location / { return 404 '{"erreur":"introuvable"}'; }
+    location = /loghook.php {
+      client_max_body_size 65536;    # borne de Evenements/PointEntree.php
+      include fastcgi.conf;
+      fastcgi_param REMOTE_ADDR $remote_addr;
     }
   }
 }

@@ -94,10 +94,9 @@ ENVOI_REEL_ACTIF=<true_ou_false_decide_par_le_fondateur>
 
 ## Passerelle : nginx, php-fpm et AC privée (`passerelle/deploiement/`)
 
-**Limite à trancher avant tout envoi.** nginx n'écoute que `<ip-tunnel>:443` (`wg0`). Or D7 interdit tout tunnel vers le CRM, le pare-feu n'accepte le 443 que
-vers `<ip-gestion>` (et seulement le 22 par `wg0`), et le CRM refuse une adresse non publique (`GardeHoteServeur`). **En l'état le CRM ne peut donc pas joindre
-la passerelle** : elle s'installe et se contrôle sur le serveur, rien de plus. Pour l'ouvrir selon D7 : une PR qui remplace `<ip-tunnel>` par `<ip-gestion>` dans
-la ligne `listen` de `nginx.conf.modele` et adapte `--verifier` et les tests. Le certificat du serveur couvre déjà les deux adresses, le pare-feu est déjà prêt.
+Deux écoutes, jamais d'adresse générique :
+- `<ip-gestion>:443` (D7) : TLS 1.3 et certificat client obligatoires, même avec `ENVOI_REEL_ACTIF=false`. Le pare-feu n'y admet que `<ip-crm-prod>`. Sans certificat, avec un certificat d'une autre AC ou expiré : 401 de nginx, PHP n'est pas appelé.
+- `127.0.0.1:8081` : le relais du log hook y dépose rebonds et livraisons (`loghook/INSTALLATION.md`). Sans lui, aucun retour ne remonterait au CRM. Il exige le secret partagé.
 
 - **Installer** (après `./installer.sh --oui`) : `passerelle/deploiement/installer-passerelle.sh` (à blanc), puis `--oui`. Relançable : rien ne redémarre si rien n'a changé.
   Il masque `nginx.service` et `php8.3-fpm.service` d'Ubuntu et pose deux unités dédiées : `axion-passerelle` (php-fpm, compte `axion-passerelle` sans droits) et `axion-passerelle-web` (nginx).
@@ -112,4 +111,4 @@ la ligne `listen` de `nginx.conf.modele` et adapte `--verifier` et les tests. Le
 - **Clé compromise** : aucun mécanisme de révocation. Déplacer `ac/`, `tls/` et `client/` hors de `/etc/passerelle`, relancer `--oui` (nouvelle AC), puis tout remettre au CRM.
 
 ## Hors périmètre K3 (restant)
-Ouverture de la passerelle au CRM (elle et son AC privée sont livrées, section « Passerelle », mais n'écoutent que `wg0`), serveur local du log hook (`127.0.0.1:8081`), injection CRM→KumoMTA, DKIM/SPF/DMARC, réputation et chauffe de l'IP, supervision.
+(La passerelle et son AC privée sont livrées : section « Passerelle ».) Injection CRM→KumoMTA, DKIM/SPF/DMARC, réputation et chauffe de l'IP, supervision.

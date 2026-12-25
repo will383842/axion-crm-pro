@@ -1,9 +1,9 @@
 [Unit]
-Description=Passerelle du serveur d'envoi (nginx dedie, IP du tunnel seulement)
-# L'IP d'ecoute n'existe qu'une fois wg0 monte (comme sshd-apres-wg0.conf).
-Requires=wg-quick@wg0.service nftables.service
-After=wg-quick@wg0.service nftables.service axion-passerelle.service
-Wants=axion-passerelle.service
+Description=Passerelle du serveur d'envoi (nginx dedie, IP de gestion et boucle locale)
+# Jamais ouverte sans pare-feu : nftables.service doit etre charge (seul le CRM atteint le 443).
+Requires=nftables.service
+After=network-online.target nftables.service axion-passerelle.service
+Wants=network-online.target axion-passerelle.service
 
 [Service]
 Type=simple

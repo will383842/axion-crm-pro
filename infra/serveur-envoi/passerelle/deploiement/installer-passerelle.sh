@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installe la passerelle sur le serveur d'envoi (Ubuntu 24.04), APRES installer.sh --oui (wg0 doit etre monte). En root.
+# Installe la passerelle sur le serveur d'envoi (Ubuntu 24.04), APRES installer.sh --oui (le pare-feu doit etre charge). En root.
 #   (sans option)                  a blanc : controle et rend tout dans un dossier temporaire, ne modifie rien
 #   --oui                          installe ou met a jour ; relancable ; revient seul a la version d'avant si le controle echoue
 #   --verifier                     controle l'installation en place (lecture seule), code 1 au premier defaut
@@ -47,8 +47,10 @@ activer() { # activer <version> : bascule le lien d'un coup, puis relance
   systemctl restart "${UNITES[@]/%/.service}"
 }
 
+pare_feu() { nft list chain inet filtre input 2>/dev/null | grep -q 'policy drop'; }   # pose par installer.sh
+
 verifier() { # lecture seule ; n'affiche jamais le contenu d'un secret
-  local ko=0 f attendu url="https://$IP_TUNNEL/v1/sante" rep
+  local ko=0 f attendu url="https://$IP_GESTION/v1/sante" rep
   local -a c=(curl -sS --noproxy '*' --max-time 10 --cacert "$ETC/tls/ac.pem")
   juge() { local n="$1"; shift; if "$@" >/dev/null 2>&1; then echo "ok     $n"; else echo "DEFAUT $n"; ko=1; fi; }
   while read -r f attendu; do juge "droits $f = $attendu" test "$(stat -c '%U:%G:%a' "$f" 2>/dev/null)" = "$attendu"; done <<EOF
@@ -69,7 +71,9 @@ EOF
   for f in "${UNITES[@]}"; do juge "$f actif" systemctl is-active --quiet "$f.service"; done
   for _ in {1..20}; do rep="$("${c[@]}" "$url" 2>/dev/null || true)"; [[ -z $rep ]] || break; sleep 0.5; done
   juge "sans certificat client : refuse par nginx" test "$rep" = '{"erreur":"certificat_client_requis"}'
-  juge "nginx n'ecoute que l'IP du tunnel, port 443" test "$(ss -Hltnp | awk '/"nginx"/ {print $4}' | sort -u)" = "$IP_TUNNEL:443"
+  juge "nginx n'ecoute que l'IP de gestion (443) et la boucle locale (8081)" test "$(ss -Hltnp | awk '/"nginx"/ {print $4}' | sort -u | tr '\n' ' ')" = "$(printf '%s\n' "$IP_GESTION:443" 127.0.0.1:8081 | sort | tr '\n' ' ')"
+  juge "pare-feu charge" pare_feu
+  juge "log hook : refuse sans secret" test "$(curl -sS --noproxy '*' --max-time 10 -X POST http://127.0.0.1:8081/loghook.php 2>/dev/null)" = '{"erreur":"interdit"}'
   if [[ -s $ETC/client/client.key ]]; then
     echo "AVERTISSEMENT : la cle du CRM est encore ici ($ETC/client/client.key) : l'effacer apres transfert"
     juge "avec certificat, sans signature : refuse par le PHP" test "$("${c[@]}" --cert "$ETC/client/client.pem" --key "$ETC/client/client.key" "$url" 2>/dev/null)" = '{"erreur":"non_autorise"}'
@@ -88,15 +92,16 @@ case "$mode" in
     verifier; exit ;;
   --renouveler)
     [[ -s $ETC/ac/ac.key ]] || refus "AC absente : lancer --oui d'abord"
-    pki_cert "$ETC" "$role" "$IP_TUNNEL,$IP_GESTION"
+    pki_cert "$ETC" "$role" "$IP_GESTION"
     if [[ $role == serveur ]]; then systemctl reload axion-passerelle-web.service; fi
     verifier; exit ;;
 esac
 
 preparer "$tmpd/v"; id="$(empreinte "$tmpd/v")"
-if [[ $mode == a-blanc ]]; then echo "a blanc : version $id rendue, ecoute $IP_TUNNEL:443 seulement ; rien n'est modifie (ajouter --oui)"; exit 0; fi
+if [[ $mode == a-blanc ]]; then echo "a blanc : version $id rendue, ecoute $IP_GESTION:443 et 127.0.0.1:8081 seulement ; rien n'est modifie (ajouter --oui)"; exit 0; fi
 
-ip -4 -o addr show dev wg0 2>/dev/null | grep -qF " $IP_TUNNEL/" || refus "wg0 ne porte pas IP_TUNNEL : lancer installer.sh --oui d'abord"
+ip -4 -o addr show | grep -qF " $IP_GESTION/" || refus "ce serveur ne porte pas IP_GESTION"
+pare_feu || refus "pare-feu absent : lancer installer.sh --oui d'abord"
 # Le nginx et le php-fpm d'Ubuntu demarreraient seuls (nginx sur toutes les adresses) : masques AVANT la pose des paquets.
 for u in nginx php8.3-fpm; do
   if systemctl is-active --quiet "$u.service"; then refus "$u.service tourne deja : ce serveur doit etre dedie (l'arreter soi-meme si c'est voulu)"; fi
@@ -124,7 +129,7 @@ EOF
 fi
 recharger=0; [[ -s $ETC/tls/serveur.pem ]] || recharger=1
 pki_ac "$ETC"
-[[ $recharger == 0 ]] || pki_cert "$ETC" serveur "$IP_TUNNEL,$IP_GESTION"
+[[ $recharger == 0 ]] || pki_cert "$ETC" serveur "$IP_GESTION"
 [[ -s $ETC/client/client.pem ]] || pki_cert "$ETC" client ""
 
 if [[ ! -d $VERSIONS/$id ]]; then

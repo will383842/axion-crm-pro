@@ -63,8 +63,8 @@ Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais da
 
 ## J-21 — passerelle (nginx, php-fpm, AC privée)
 
-**Décision requise avant de continuer** : la passerelle livrée n'écoute que l'interface d'administration `wg0`. Le CRM ne peut donc pas la joindre (décision D7 : pas de
-tunnel vers le CRM). Voir `infra/serveur-envoi/RUNBOOK.md`, « Passerelle ». Tant que ce n'est pas tranché, les contrôles faits depuis le CRM échoueront.
+Elle écoute `<IP_GESTION>:443`, ouvert au seul CRM par le pare-feu, et exige le certificat client du CRM. `ENVOI_SERVEUR_URLS` porte donc `https://<IP_GESTION>`
+(le certificat est émis pour cette adresse). Détail : `infra/serveur-envoi/RUNBOOK.md`, « Passerelle ».
 - Geste, sur le serveur d'envoi, depuis `infra/serveur-envoi/passerelle/deploiement` : `./installer-passerelle.sh` (à blanc), puis `./installer-passerelle.sh --oui`.
   Poser `PASSERELLE_CLES` dans `/etc/passerelle/passerelle.env`, puis `systemctl restart axion-passerelle`. `ENVOI_REEL_ACTIF` y vaut `false` : ne pas y toucher.
 - Remettre au CRM `ac.pem`, `client.pem` et `client.key`, puis effacer `client.key` du serveur d'envoi.

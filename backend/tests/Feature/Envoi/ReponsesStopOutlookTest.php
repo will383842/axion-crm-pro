@@ -9,6 +9,7 @@ use App\Envoi\Imap\Classificateur;
 use App\Envoi\Imap\FabriqueLecteurs;
 use App\Envoi\Imap\LecteurBoiteWebklex;
 use App\Envoi\Imap\MessageBrut;
+use App\Envoi\Imap\MessageOrigine;
 use App\Envoi\Imap\RecepteurRetours;
 use App\Envoi\Imap\RecepteurSansEnvoi;
 use App\Envoi\Imap\RegistreMessagesEnvoyes;
@@ -344,6 +345,23 @@ test('objet en Latin-1 brut : opposition si l\'envoi est reconnu, sinon relance 
     $this->banc->releve(rsoLire($this->adresse, mb_convert_encoding($objet, 'ISO-8859-1', 'UTF-8'), $corps, $rattache ? "In-Reply-To: <{$this->banc->messageId($this->a->id)}>\r\n" : ''));
     expect(rsoOpposee($this->adresse))->toBe($rattache)->and($this->banc->inscriptionDe(1)->statut)->toBe('arretee');
 })->with([['Désinscription', ''], ['Désabonnement svp', 'Merci'], ['Arrêtez vos mails', 'Merci']])->with(['rattaché' => [true], 'non rattaché' => [false]]);
+
+test('STOP au mot mis en valeur, à l\'apostrophe ou au trait d\'union inhabituels : opposition si l\'envoi est reconnu, sinon relance suspendue', function (string $texte, bool $rattache) {
+    $this->banc->releve(rsoLire($this->adresse, 'Re: Objet 1', $texte, $rattache ? "In-Reply-To: <{$this->banc->messageId($this->a->id)}>\r\n" : ''));
+    expect(rsoOpposee($this->adresse))->toBe($rattache)->and($this->banc->inscriptionDe(1)->statut)->toBe('arretee');
+})->with([['Merci de ne *plus* me contacter.'], ['Je ne veux *plus* de vos messages.'], ['Merci de ne plus m`écrire'], ["Retirez\u{2011}moi de vos envois."]])
+    ->with(['rattaché' => [true], 'non rattaché' => [false]]);
+
+test('mise à l\'écart sans aucune adresse lisible : rien n\'a pu être suspendu, une personne est prévenue', function () {
+    rsoChaineEnPanne(new RuntimeException('maillon en panne'));
+    $origine = new MessageOrigine($this->banc->idInjectionRegistre($this->a->id), $this->adresse);
+    $registre = Mockery::mock(RegistreMessagesEnvoyes::class);
+    $registre->shouldReceive('retrouver')->andReturn($origine, $origine, $origine, null); // trois essais, puis l'envoi n'est plus retrouvé
+    app()->instance(RegistreMessagesEnvoyes::class, $registre);
+    Log::spy();
+    rsoTroisEssais($this->banc, rsoLire('A <a@societe.example.test>, B <b@societe.example.test>', 'Re: Objet 1', 'Merci, bien vu.', "In-Reply-To: <x@banc.example.test>\r\n"));
+    Log::shouldHaveReceived('critical')->once();
+});
 
 test('réponse intéressée dont la ponctuation sépare « plus » et « recevoir » : ni opposition, ni plainte', function (string $texte, bool $rattache) {
     $this->banc->releve(rsoLire($this->adresse, 'Re: Objet 1', $texte, $rattache ? "In-Reply-To: <{$this->banc->messageId($this->a->id)}>\r\n" : ''));

@@ -327,9 +327,14 @@ final class Classificateur
         return [$sansPied, $sansPied !== $ecrit || self::motDArret(Pcre::remplacer(self::PIED, '', self::lignes($parties['incertain'])))];
     }
 
-    /** Lignes normalisées, sans marque de citation ni ligne vide. */
+    /**
+     * Lignes normalisées, sans marque de citation ni ligne vide. Le gras de Gmail et de Thunderbird (« ne *plus* me contacter »), les accents mis
+     * pour une apostrophe et le trait d'union insécable ne cachent pas un mot d'arrêt ; la ponctuation, elle, reste.
+     */
     private static function lignes(string $texte): string
     {
+        $texte = Pcre::remplacer('/(?<![\w*])([*_])(\S(?:[^*_\n]*\S)?)\1(?![\w*])/u', '$2', strtr($texte, ['´' => "'", '`' => "'", "\u{2011}" => '-']));
+
         return implode("\n", array_filter(array_map(static fn (string $l): string => trim(Citation::normaliser($l), ' >'), explode("\n", $texte)), static fn (string $l): bool => $l !== ''));
     }
 

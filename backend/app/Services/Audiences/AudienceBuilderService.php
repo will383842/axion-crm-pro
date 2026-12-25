@@ -415,12 +415,22 @@ class AudienceBuilderService
         $query = $this->buildQuery($audience->workspace_id, $audience->criteria ?? []);
         $total = (clone $query)->count();
 
-        if ($total > self::seuilLot()) {
-            $this->refreshViaBatch($audience, $total);
-
-            return;
+        // Un seul calcul à la fois entre le vidage et la création du lot : un second clic attend, puis voit ce lot et l'annule. Verrou de
+        // SESSION : il doit couvrir l'envoi en file, fait hors transaction ; il se rend seul si le processus meurt.
+        $cle = "audience-refresh-{$audience->id}";
+        DB::select('SELECT pg_advisory_lock(hashtext(?))', [$cle]);
+        try {
+            $total > self::seuilLot() ? $this->refreshViaBatch($audience, $total) : $this->refreshDirect($audience, $query, $commenceLe);
+        } finally {
+            DB::select('SELECT pg_advisory_unlock(hashtext(?))', [$cle]);
         }
+    }
 
+    /**
+     * @param  Builder<Company>  $query
+     */
+    private function refreshDirect(EmailAudience $audience, Builder $query, int $commenceLe): void
+    {
         // ── ATOMIQUE (relecture A09 de #282, 2026-10-02) ───────────────────
         //
         // Avant : la suppression des anciens membres était validée SEULE, puis
@@ -434,7 +444,7 @@ class AudienceBuilderService
         // La route porte `delai-sql:300` ; un dépassement annule tout et
         // remonte en 503 (cf. `AudiencesController::refresh`).
         DB::transaction(function () use ($audience, $query): void {
-            AudienceMember::where('audience_id', $audience->id)->delete();
+            $this->vider($audience);
 
             $query->chunkById(self::REFRESH_CHUNK_SIZE, function ($companies) use ($audience) {
                 $companyIds = array_map(static fn ($id): int => (int) $id, $companies->pluck('id')->all());
@@ -463,6 +473,20 @@ class AudienceBuilderService
     }
 
     /**
+     * Vide le segment et annule ses anciens calculs, sous le verrou de sa ligne : ils ne peuvent plus rien insérer ni dater après coup
+     * (`RefreshAudienceChunkJob` et la fin du lot prennent le même verrou, puis relisent l'annulation). Un lot déjà marqué fini est annulé
+     * aussi : Laravel le marque AVANT d'appeler `finally`, qui n'a peut-être pas encore daté.
+     */
+    private function vider(EmailAudience $audience): void
+    {
+        EmailAudience::whereKey($audience->id)->lockForUpdate()->first(['id']);
+        DB::table('job_batches')->where('name', "audience-refresh-{$audience->id}")->whereNull('cancelled_at')
+            ->update(['cancelled_at' => time(), 'finished_at' => DB::raw('COALESCE(finished_at, ' . time() . ')')]);
+        AudienceMember::where('audience_id', $audience->id)->delete();
+        $audience->refresh();   // Eloquent n'écrit que ce qui diffère du modèle : chargé pendant un calcul, il laisserait la date en base
+    }
+
+    /**
      * Sprint H5 — Path Bus::batch pour audiences > 5K companies.
      * Dispatch N jobs en parallèle, finalize callback update member_count.
      */
@@ -474,7 +498,7 @@ class AudienceBuilderService
         ]);
 
         DB::transaction(function () use ($audience) {
-            AudienceMember::where('audience_id', $audience->id)->delete();
+            $this->vider($audience);
             $audience->update(['refreshed_at' => null, 'member_count' => 0]);
         });
 
@@ -528,10 +552,20 @@ class AudienceBuilderService
 
                         return;
                     }
-                    $audience->update([
-                        'refreshed_at' => now(),
-                        'member_count' => AudienceMember::where('audience_id', $audience->id)->count(),
-                    ]);
+                    // Un morceau en échec : la date reste vide, le segment n'est pas complet. Un lot annulé : un autre calcul l'a remplacé.
+                    $annule = DB::transaction(static function () use ($audience, $batch): bool {
+                        EmailAudience::whereKey($audience->id)->lockForUpdate()->first(['id']);
+                        if (DB::table('job_batches')->where('id', $batch->id)->whereNotNull('cancelled_at')->exists()) {
+                            return true;
+                        }
+                        $audience->update(($batch->hasFailures() ? [] : ['refreshed_at' => now()])
+                            + ['member_count' => AudienceMember::where('audience_id', $audience->id)->count()]);
+
+                        return false;
+                    });
+                    if ($annule) {
+                        return;
+                    }
                     AuditLogger::log(
                         $batch->hasFailures() ? 'audience.refresh.failed' : 'audience.refreshed',
                         [

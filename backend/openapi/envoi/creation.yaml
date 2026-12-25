@@ -656,6 +656,9 @@ components:
           type: [integer, 'null']
           minimum: 0
           description: Nul = non estimé (jamais égal à `total` par défaut) ; l'estimation vraie se lit par la route d'estimation.
+        provisoire:
+          type: boolean
+          description: Présent pour un segment. Vrai pendant son calcul, ou si le dernier n'est pas allé au bout ; `total` est alors incomplet et l'estimation répond 409 `segment_incomplet`.
     BoiteChoix:
       type: object
       required: [id, adresse, statut, quota_jour]

@@ -388,7 +388,7 @@ test('--audience : seules les fiches de l audience sont lues, avec leur propre c
     $dedans = evsFiche($this->espace, 'zz-dedans.test', 'ZZ DEDANS');
     $dehors = evsFiche($this->espace, 'zz-dehors.test', 'ZZ DEHORS');
     $audience = (int) DB::table('email_audiences')->insertGetId([
-        'workspace_id' => $this->espace, 'name' => 'ZZ audience', 'criteria' => '{}', 'created_at' => now(), 'updated_at' => now(),
+        'workspace_id' => $this->espace, 'name' => 'ZZ audience', 'criteria' => '{}', 'refreshed_at' => now(), 'created_at' => now(), 'updated_at' => now(),
     ]);
     DB::table('audience_members')->insert(['audience_id' => $audience, 'company_id' => $dedans, 'workspace_id' => $this->espace]);
     evsReseau([

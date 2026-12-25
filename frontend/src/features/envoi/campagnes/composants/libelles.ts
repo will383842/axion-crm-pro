@@ -33,6 +33,7 @@ export const PHRASES_BLOCAGE: Record<string, string> = {
   reglage_non_applique: 'boîtes ou plafond choisis, pas encore appliqués par l’envoi',
   preparation_bloquee: 'la préparation de la liste est bloquée',
   aucun_destinataire: 'aucun destinataire retenu',
+  segment_incomplet: 'en attente : le segment n’est pas complet',
   frein_arret_general: 'arrêt général armé',
   frein_pause_automatique: 'pause automatique active',
   sequence_en_pause: 'séquence en pause',

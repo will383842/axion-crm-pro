@@ -272,7 +272,7 @@ class GlobalSearchController extends ApiController
 
     /**
      * V2-59 — prospects apporteurs d'affaires : nom ou adresse de page, espace courant, hors opposés / effacés / rattachés.
-     * Le téléphone n'est ni cherché ni rendu sans `contacts.view_pii`.
+     * Le téléphone et le lien LinkedIn d'une personne ne sont ni cherchés ni rendus sans `contacts.view_pii`.
      *
      * @return list<array<string, mixed>>
      */
@@ -285,7 +285,8 @@ class GlobalSearchController extends ApiController
             $requete = DB::table('commerciaux_collectes')->where('workspace_id', $espace)
                 ->whereNull('fusionnee_dans')->whereNull('oppose_le')->whereNull('efface_le')
                 ->where(function ($q) use ($motif, $voir) {
-                    $q->where('nom', 'ILIKE', $motif)->orWhere('url', 'ILIKE', $motif);
+                    $q->where('nom', 'ILIKE', $motif)
+                        ->orWhere(fn ($x) => $x->where('url', 'ILIKE', $motif)->when(! $voir, fn ($y) => $y->where('url', '!~*', MasquageCoordonnees::HOTES_PROFIL)));
                     if ($voir) {
                         $q->orWhere('telephone', 'ILIKE', $motif);
                     }

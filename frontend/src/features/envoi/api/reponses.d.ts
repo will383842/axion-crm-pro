@@ -503,8 +503,8 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ReponseApresGeste"] & {
                         /**
-                         * @description Seulement si `lever_doute` est demandé. Faux : un collègue vient de relier cette réponse à une autre fiche, la confirmation
-                         *     n'est pas enregistrée et `repondre` refuserait encore (`origine_introuvable`).
+                         * @description Seulement si `lever_doute` est demandé. Vrai : la confirmation est enregistrée au nom de la personne connectée. Faux : la
+                         *     réponse a changé entre-temps (collègue, opposition), rien n'est annoncé à son nom ; `repondre` peut encore refuser.
                          */
                         doute_leve?: boolean;
                     };

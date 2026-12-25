@@ -135,7 +135,8 @@ test('deux personnes lèvent le même doute en même temps : une seule fiche, un
     $rendus = array_map(rfcFinir(...), $gestes);
 
     $contact = (int) DB::table('contacts')->where('workspace_id', $this->ws)->sole()->id;
-    expect($rendus)->toBe(["ok {$contact} levé", "ok {$contact} levé"])
+    sort($rendus); // le verrou choisit qui passe d'abord ; seul le nom noté est annoncé
+    expect($rendus)->toBe(["ok {$contact} levé", "ok {$contact} non levé"])
         ->and(rfcGestes($this->reponse))->toBe([[$contact, true]])
         ->and(app(ServiceReponses::class)->refusDeRepondre($this->ws, $this->reponse))->toBeNull();
 });

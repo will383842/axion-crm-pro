@@ -3,6 +3,8 @@
 namespace App\Crm\Outbound;
 
 use App\Crm\Opposition\PersonneDuRefus;
+use App\Exceptions\ErreurDeLaBase;
+use App\Support\CodeErreurSql;
 use Closure;
 use Illuminate\Database\DeadlockException;
 use Illuminate\Database\QueryException;
@@ -319,14 +321,14 @@ final class OppositionSortante
     public static function exceptionSansFuite(Throwable $e, string $empreinte): RuntimeException
     {
         if ($empreinte === '') {
-            return new RuntimeException(sprintf('Rattrapage sortant impossible (SQLSTATE %s).', self::sqlstateDe($e)));
+            return new ErreurDeLaBase(sprintf('Rattrapage sortant impossible (SQLSTATE %s).', self::sqlstateDe($e)), CodeErreurSql::de($e));
         }
 
-        return new RuntimeException(sprintf(
+        return new ErreurDeLaBase(sprintf(
             'Signalement sortant impossible (SQLSTATE %s, empreinte %s).',
             self::sqlstateDe($e),
             substr($empreinte, 0, 12),
-        ));
+        ), CodeErreurSql::de($e));
     }
 
     /** Vrai si l'exception ou l'une de ses précédentes est une QueryException ou une PDOException (SQL et valeurs liées dans le message). */

@@ -7,7 +7,7 @@ Dans toute la procédure, `<ID_ESPACE>` est l'identifiant de l'espace de travail
 
 Le dépôt est public : les vraies valeurs ne vont **jamais** dans le dépôt, seulement sur les serveurs. Dans ce document,
 chaque valeur à acheter ou à poser est un marqueur : `<DOMAINE_ENVOI_1>` à `<DOMAINE_ENVOI_12>`, `<IP_ENVOI_1>` à `<IP_ENVOI_3>`, `<IP_GESTION>`,
-`<SERVEUR_ENVOI>`, `<SELECTEUR_DKIM>`, `<HELO_1>`, `<FOURNISSEUR_TEMOIN>`. Remplacer chaque marqueur par la vraie
+`<SERVEUR_ENVOI>`, `<SOURCE>`, `<AUTEUR>`, `<SELECTEUR_DKIM>`, `<HELO_1>`, `<FOURNISSEUR_TEMOIN>`. Remplacer chaque marqueur par la vraie
 valeur sur le serveur, jamais dans une PR. Exemples : `*.example.test`, `192.0.2.0/24`.
 
 **Cible : 12 domaines d'envoi et 3 IP** (4 domaines par IP : `<DOMAINE_ENVOI_1>` à `_4` sur `<IP_ENVOI_1>`, `_5` à `_8` sur
@@ -138,6 +138,17 @@ Sans lui, ni les rebonds ni les livraisons ne remontent au CRM. Désactivé par 
 - Contrôle : `curl -fsS http://127.0.0.1:2580/sante` répond `ok` ; `ecartes` à 0 (sinon des retours attendent la carte des espaces).
 - Retour arrière : `./installer.sh --oui` sans le drapeau ; la file déjà reçue continue de se vider.
 
+## J-21 — serveur d'envoi inscrit dans le CRM
+Sans cette étape, tout envoi par `kumo` est refusé (`source_ambigue`) : il faut **exactement un** serveur actif par espace.
+- Avant : `ENVOI_SERVEUR_URLS` (`{"<SOURCE>":"https://<SERVEUR_ENVOI>"}`) et `ENVOI_SERVEUR_SECRETS` sont posés pour `<SOURCE>`
+  (1 à 64 caractères : a-z, 0-9, `_`, `-`), puis `php artisan config:clear`.
+- Commande : `php artisan envoi:serveur <ID_ESPACE> inscrire <SOURCE> https://<SERVEUR_ENVOI> --auteur=<AUTEUR>`. L'auteur est un nom, jamais une
+  adresse e-mail. L'adresse doit être celle de `ENVOI_SERVEUR_URLS`. Jamais le secret en argument. Rejouer la commande ne crée pas de doublon.
+- Contrôle : `php artisan envoi:serveur <ID_ESPACE> lister` montre une seule ligne « actif », configuration « complète ». Cela ne prouve pas que le
+  serveur répond (aucune connexion) : c'est le rôle du contrôle signé de `/v1/sante` ci-dessus.
+- Retour arrière : `php artisan envoi:serveur <ID_ESPACE> desactiver <SOURCE> --auteur=<AUTEUR>`. Rien n'est supprimé ; `inscrire` réactive. Si l'envoi
+  réel tourne déjà, `php artisan envoi:tout-arreter <ID_ESPACE>` d'abord : un serveur inactif ne remonte plus ni livraisons ni rebonds.
+
 ## J-21 — DNS publiés
 - Geste : publier SPF, DKIM, DMARC, PTR et HELO (lignes 5 et 6 du tableau) ; poser `ENVOI_DNS_DOMAINES`
   (`{"<DOMAINE_ENVOI_1>":{"selecteur":"<SELECTEUR_DKIM>","helo":"<HELO_1>","ip":"<IP_ENVOI_1>"}}`).
@@ -227,7 +238,7 @@ même pour un domaine qu'on n'utilise plus.
 - Poser ensuite `ENVOI_TEMOINS_RELEVE_ACTIF=true`, `ENVOI_RELEVE_ACTIF=true`, `ENVOI_SANTE_ACTIF=true`
   (la route `/v1/sante` doit répondre).
 - Contrôle : `php artisan envoi:temoins-lister <ID_ESPACE>` montre chaque témoin ; `php artisan envoi:sante` est vert.
-- Retour arrière : `php artisan envoi:temoins-off <ID_ESPACE>` ; remettre les trois interrupteurs à `false`.
+- Retour arrière : remettre les trois interrupteurs à `false`. **Jamais `envoi:temoins-off` ici** : cette commande ouvre l'envoi aux vrais destinataires (étape 9 du J0) ; elle est refusée sans feu vert accordé.
 
 ## J-3 — trois jours témoins verts
 - Commande, chaque jour : `php artisan envoi:temoins-journee <ID_ESPACE> <FOURNISSEUR_TEMOIN> --reception=inbox --auth-alignee --bouton-vu --post-effectif`
@@ -277,13 +288,27 @@ remplit. Un onglet vide la veille ne prouve donc rien ; le contrôle se fait à 
      corriger ce qu'elles nomment ; les messages repartent seuls à l'essai suivant (deux heures).
    - Autres motifs : corriger le message, ou autoriser le lien **et** ajouter son hôte à `hotes_liens`. L'autorisation est refusée (409) tant que
      l'hôte est suspendu, injoignable ou pas encore contrôlé.
+9. **Sortie du mode témoins**, seulement quand le contrôle ci-dessous est vert : `php artisan envoi:temoins-off <ID_ESPACE> --auteur=<QUI>`.
+   Jusque-là, seuls les témoins peuvent recevoir. Geste humain, local, journalisé avec le feu vert qui l'autorise, refusé sans feu vert accordé.
 - Contrôle : première injection de 1 message à une adresse témoin ; plafonds `ENVOI_PLAFOND_JOUR` respectés ; la réception
   est confirmée par `php artisan envoi:temoins-lister <ID_ESPACE>`.
 - Retour arrière : voir « Coupure ». Pour un domaine seulement : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> faux`.
 
+## Après la sortie des témoins : ce qui doit rester vrai chaque jour
+Accorder n'est plus demandé ; **continuer** l'est, à chaque cycle et à chaque message (`PLAN-FIN-ENVOI.md`, D12 bis). L'envoi s'arrête seul si :
+- le contrôle DNS (5 h 45) n'est pas passé ou n'est pas vert : `php artisan envoi:controle-dns` ;
+- une ressource est listée, ou son contrôle de listes a plus de 75 minutes : `php artisan envoi:listes-noires:controler` ;
+- le dernier essai à blanc réussi a plus de 7 jours : `php artisan envoi:essai-a-blanc <ID_ESPACE>` **chaque semaine** ;
+- la supervision, la relève, un frein, la désinscription ou la séparation des flux n'est plus en place, ou une preuve est annulée.
+
+La raison est dans le journal du CRM : « envoi.cycle : espace sauté », champ `points`. La journée des six témoins n'est plus à saisir chaque jour
+pour continuer ; un message en indésirables chez un témoin met toujours en pause.
+
 ## Coupure (à tout moment)
+**Arrêt provisoire : « Tout arrêter ». « Retirer » le feu vert après la sortie des témoins est définitif** tant qu'aucune commande ne remet le mode
+témoins : aucun nouveau feu vert ne pourra être accordé.
 1. **« Tout arrêter » d'abord** : `php artisan envoi:tout-arreter <ID_ESPACE>` (ou le bouton à l'écran).
-2. Le drapeau ensuite : remettre `ENVOI_REEL_ACTIF=false`, redémarrer (`PLAN-FIN-ENVOI.md:456`).
+2. Le drapeau ensuite : remettre `ENVOI_REEL_ACTIF=false`, redémarrer (`PLAN-FIN-ENVOI.md`, section 9).
 3. Reprise : commande locale `php artisan envoi:reprendre <ID_ESPACE>` seule (jamais par l'écran).
 - Contrôle : plus aucune injection dans le journal après l'arrêt.
 

@@ -1,0 +1,350 @@
+<?php
+
+/**
+ * Accorder n'est pas continuer. Parcours simulé avec la VRAIE liste de feu vert, la vraie décision, le vrai chef d'orchestre et le
+ * vrai aiguilleur ; seul l'adaptateur « kumo » est un double local. Aucun réseau, aucun envoi réel, données fictives (`*.example.test`).
+ */
+
+use App\Console\Commands\EnvoiTemoinsReleve;
+use App\Envoi\Contrat\MessageAEnvoyer;
+use App\Envoi\Contrat\ServeurEnvoi;
+use App\Envoi\Depot\DepotSocleDb;
+use App\Envoi\Desinscription\ArretParEntreprise;
+use App\Envoi\Desinscription\ArretParEntrepriseAbsent;
+use App\Envoi\Desinscription\RetraitEnvoisEnFile;
+use App\Envoi\Dns\ControleDnsCommande;
+use App\Envoi\Exceptions\EnvoiRefuse;
+use App\Envoi\FeuVert\CatalogueManuels;
+use App\Envoi\FeuVert\DecisionFeuVert;
+use App\Envoi\FeuVert\DepotAttestationServeurReel;
+use App\Envoi\FeuVert\DepotPreuves;
+use App\Envoi\FeuVert\ListeFeuVert;
+use App\Envoi\JourEnvoi;
+use App\Envoi\ListesNoires\DepotControlesDb;
+use App\Envoi\Orchestration\ChefOrchestre;
+use App\Envoi\Orchestration\PorteEnvoiReelle;
+use App\Envoi\PasserelleLocale;
+use App\Envoi\Sante\DepotSante;
+use App\Envoi\Sequence\ComposeurSequence;
+use App\Envoi\Sequence\LecteurFicheDb;
+use App\Envoi\Sequence\ParametresExpedition;
+use App\Envoi\Sequence\Sequenceur;
+use App\Envoi\Serveur\AiguilleurServeurEnvoi;
+use App\Envoi\Simulateur\FauxServeurEnvoi;
+use App\Envoi\Temoins\DepotAccesTemoins;
+use App\Envoi\Temoins\HotesTemoins;
+use App\Support\WorkspaceContext;
+use Carbon\CarbonImmutable;
+use Cron\CronExpression;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Support\AccordFeuVert;
+use Tests\TestCase;
+
+uses(TestCase::class, RefreshDatabase::class)->group('envoi');
+
+const FVC_DOMAINE = 'fvc.example.test';
+
+beforeEach(function () {
+    $this->ws = (string) Str::uuid();
+    DB::table('workspaces')->insert(['id' => $this->ws, 'name' => 'Fvc', 'slug' => 'fvc-' . substr($this->ws, 0, 8), 'settings' => json_encode(['produits' => ['envoi' => 'actif']]), 'created_at' => now(), 'updated_at' => now()]);
+    $this->kumo = new FauxServeurEnvoi;
+    // Jour J fixé au lendemain de l'accord (10 h, Paris) : l'accord lit l'horloge de la base, la suite celle du test.
+    $this->j = CarbonImmutable::now('Europe/Paris')->addDay()->setTime(10, 0);
+});
+
+afterEach(function () {
+    Carbon::setTestNow();
+    Cache::lock(ChefOrchestre::VERROU)->forceRelease();
+    WorkspaceContext::clear();
+});
+
+function fvcDns(string $ws, DateTimeInterface $le, bool $pret = true, bool $pause = false, string $domaine = FVC_DOMAINE): void
+{
+    WorkspaceContext::run($ws, fn () => DB::table('envoi_controles_dns')->insert(['workspace_id' => $ws, 'domaine' => $domaine, 'controle_le' => $le->format('c'), 'pret' => $pret, 'pause' => $pause]));
+}
+
+function fvcListe(string $ws, DateTimeInterface $le, string $statut = 'non_liste', bool $pause = false, string $domaine = FVC_DOMAINE): void
+{
+    WorkspaceContext::run($ws, fn () => DB::table('envoi_controles_listes')->insert(['workspace_id' => $ws, 'type' => 'domaine', 'ressource' => $domaine, 'statut' => $statut, 'zone' => 'z.example.test', 'pause' => $pause, 'controle_le' => $le->format('c')]));
+}
+
+function fvcBattement(string $ws, DateTimeInterface $le): void
+{
+    WorkspaceContext::run($ws, fn () => DB::table('envoi_journal_commandes')->insert(['workspace_id' => $ws, 'commande' => 'evaluation_freins', 'auteur' => 'freins', 'details' => '{}', 'jour' => $le->format('Y-m-d')]));
+}
+
+/** Tout est vraiment vert (aucune liste simulée) : réglages de test, preuves déposées après l'attestation, contrôles à l'instant. */
+function fvcToutVert(string $ws): void
+{
+    config([
+        'envoi.cle_desinscription' => str_repeat('a', 40), 'envoi.desinscription_hote' => 'app',
+        'envoi.desinscription_hotes' => ['app' => 'https://app.example.test', 'api' => 'https://api.example.test'],
+        'envoi.releve_actif' => true, 'envoi.sante.actif' => true, 'envoi.temoins_releve_actif' => true, 'envoi.cle_empreinte' => 'cle-de-test-seulement',
+    ]);
+    $s = new Schedule;
+    $s->command('envoi:evaluer-freins')->everyFiveMinutes()->withoutOverlapping(10)->onOneServer();
+    $s->command(EnvoiTemoinsReleve::SIGNATURE_PLANIFIEE)->everyFifteenMinutes();
+    app()->instance(Schedule::class, $s);
+    app()->instance(RetraitEnvoisEnFile::class, Mockery::mock(RetraitEnvoisEnFile::class));
+    app()->instance(ArretParEntreprise::class, Mockery::mock(ArretParEntreprise::class));
+    foreach (array_keys(HotesTemoins::LISTE) as $i => $f) {
+        app(DepotAccesTemoins::class)->poser($ws, $f, 'temoin' . $i . '@example.test', 'mot-de-passe-de-test-' . $i);
+    }
+    WorkspaceContext::run($ws, function () use ($ws): void {
+        DB::table('envoi_drapeaux')->insert(['workspace_id' => $ws]);
+        DB::table('envoi_essais_blanc')->insert(['workspace_id' => $ws, 'auteur' => 'test', 'debut' => now()->subHour(), 'fin' => now()->subMinutes(30), 'reussi' => true, 'etapes' => '[]']);
+        $ip = (string) Str::uuid();
+        DB::table('envoi_ips')->insert(['id' => $ip, 'workspace_id' => $ws, 'ref' => '192.0.2.10', 'flux' => 'prospection', 'auteur' => 'test']);
+        DB::table('envoi_domaines')->insert(['workspace_id' => $ws, 'nom' => FVC_DOMAINE, 'achete_le' => '2026-01-01', 'flux' => 'prospection', 'ip_id' => $ip]);
+        DB::selectOne('SELECT envoi_domaine_adaptateur_changer(?, ?, ?, ?)', [$ws, FVC_DOMAINE, 'kumo', 'test']);
+        foreach (DepotSocleDb::FOURNISSEURS_TEMOINS as $i => $f) {
+            DB::table('envoi_temoins')->insert(['workspace_id' => $ws, 'empreinte' => str_repeat(dechex($i + 1), 64), 'fournisseur' => $f]);
+            foreach ([0, 1, 2] as $recul) {
+                DB::table('envoi_temoins_journees')->insert(['workspace_id' => $ws, 'jour' => JourEnvoi::de()->modify("-{$recul} days")->format('Y-m-d'), 'fournisseur' => $f, 'reception' => 'inbox', 'auth_alignee' => true, 'bouton_vu' => true, 'post_effectif' => true, 'auteur' => 'test']);
+            }
+        }
+        DB::statement("INSERT INTO envoi_attestations_serveur_reel (workspace_id, geste, auteur, motif, le) VALUES (?, 'atteste', 'test', 'Serveur fictif de test', now() - interval '1 hour')", [$ws]);
+    });
+    foreach (CatalogueManuels::codesManuels() as $code) {
+        app(DepotPreuves::class)->ajouter($ws, $code, 'Preuve de test, réf. exemple-01', 'test');
+    }
+    fvcDns($ws, now());
+    fvcListe($ws, now());
+    fvcBattement($ws, JourEnvoi::de());
+}
+
+function fvcAccorder(string $ws, string $decision = 'accorde'): int
+{
+    $liste = app(ListeFeuVert::class);
+
+    return app(DecisionFeuVert::class)->decider($ws, $decision, 'Décision de test après relecture, réf. exemple-01.', 'test', $liste->empreinte($ws, $liste->points($ws)))['statut'];
+}
+
+/** Contrôles tels que le planificateur les écrit ce jour-là : DNS à 5 h 45, listes réécrites depuis moins d'une heure, freins évalués. */
+function fvcRoutine(string $ws, CarbonImmutable $instant): void
+{
+    fvcDns($ws, $instant->setTime(5, 45));
+    fvcListe($ws, $instant->subMinutes(55));
+    fvcBattement($ws, $instant);
+}
+
+/**
+ * Un cycle à $instant, porte ouverte : le chef choisit l'espace, puis la passerelle et l'aiguilleur injectent vers un vrai destinataire (fictif).
+ *
+ * @return array{bilan: array<string, int|string|bool>, injecte: ?string}
+ */
+function fvcCycle(object $t, CarbonImmutable $instant): array
+{
+    Carbon::setTestNow($instant);
+    config(['envoi.reel_actif' => true]);
+    $ws = $t->ws;
+    $porte = app(PorteEnvoiReelle::class);
+    $aig = new AiguilleurServeurEnvoi(new FauxServeurEnvoi, ['kumo' => fn (): ServeurEnvoi => $t->kumo], fn (): bool => $porte->ouverte(), fn (): ListeFeuVert => app(ListeFeuVert::class));
+    $passerelle = new PasserelleLocale($aig, new DepotSocleDb, true, 300, null, $ws, 300, fn () => WorkspaceContext::current());
+    $corps = 'From: from@' . FVC_DOMAINE . "\r\nList-Unsubscribe: <https://d." . FVC_DOMAINE . '/u/abc>, <mailto:u@' . FVC_DOMAINE . ">\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\nSubject: Sujet\r\n\r\nCorps";
+    $injecter = function () use ($passerelle, $ws, $corps): string {
+        try {
+            $r = $passerelle->injecter(new MessageAEnvoyer($ws, 'dest@client.example.test', 'from@' . FVC_DOMAINE, 'Sujet', $corps, (string) Str::uuid()));
+
+            return $r->accepte ? 'accepte' : 'reporte';
+        } catch (EnvoiRefuse $e) {
+            return ($e->estAttente() ? 'attente : ' : 'refus : ') . $e->getMessage();
+        }
+    };
+    $bilan = (new ChefOrchestre($porte, new DepotSocleDb, app(ListeFeuVert::class), fn (): Sequenceur => new Sequenceur($passerelle, new LecteurFicheDb, Mockery::mock(ComposeurSequence::class), new ParametresExpedition(FVC_DOMAINE, 'from@' . FVC_DOMAINE, 'ZZ'))))->cycle();
+    // L'aiguilleur est interrogé même si le chef a sauté l'espace : les deux verrous sont prouvés séparément.
+    $issue = WorkspaceContext::run($ws, $injecter);
+
+    return ['bilan' => $bilan, 'injecte' => $issue];
+}
+
+/** Accord réel, puis sortie du mode témoins par la commande locale. */
+function fvcOuvrir(string $ws): void
+{
+    fvcToutVert($ws);
+    expect(fvcAccorder($ws))->toBe(200)->and(Artisan::call('envoi:temoins-off', ['workspace' => $ws, '--auteur' => 'test']))->toBe(0);
+}
+
+test('parcours complet : accorder, sortir des témoins, puis cycles 16 minutes après le contrôle DNS, à J et à J+1', function () {
+    fvcOuvrir($this->ws);
+
+    $matin = $this->j->setTime(6, 1); // 16 minutes après le contrôle de 5 h 45
+    foreach ([$matin, $this->j, $this->j->addDay()] as $n => $instant) {
+        if ($instant !== $this->j) {
+            fvcRoutine($this->ws, $instant);
+        } else {
+            fvcListe($this->ws, $instant->subMinutes(55));
+        }
+        $r = fvcCycle($this, $instant);
+        expect($r['bilan']['traites'])->toBe(1)->and($r['bilan']['erreurs'])->toBe(0)->and($r['injecte'])->toBe('accepte')->and($this->kumo->appels)->toBe($n + 1);
+    }
+    // Témoin : à J+1 les conditions pour ACCORDER, elles, sont bien rouges, et l'accord reste refusé.
+    $rouges = array_map(fn ($p) => $p->code, array_filter(app(ListeFeuVert::class)->points($this->ws), fn ($p) => $p->bloquant));
+    expect($rouges)->toContain('auto.mode_temoins_vrai', 'auto.temoins_3_jours')->and(fvcAccorder($this->ws))->toBe(409);
+});
+
+test('avant la sortie des témoins, un vrai destinataire reste refusé même feu vert accordé', function () {
+    fvcToutVert($this->ws);
+    expect(fvcAccorder($this->ws))->toBe(200);
+    fvcRoutine($this->ws, $this->j);
+
+    $r = fvcCycle($this, $this->j);
+
+    expect($r['bilan']['traites'])->toBe(1)->and($r['injecte'])->not->toBe('accepte')->and($this->kumo->appels)->toBe(0);
+});
+
+test('chaque frein arrête le chef ET l’aiguilleur, seul', function (string $motif, Closure $casser) {
+    fvcOuvrir($this->ws);
+    fvcRoutine($this->ws, $this->j);
+    Carbon::setTestNow($this->j);
+    expect(app(ListeFeuVert::class)->motifsDeNePasContinuer($this->ws))->toBe([]); // témoin : tout continue avant la casse
+    $retour = $casser($this->ws, $this->j);
+    $instant = $retour instanceof CarbonImmutable ? $retour : $this->j;
+    Carbon::setTestNow($instant);
+    expect(app(ListeFeuVert::class)->motifsDeNePasContinuer($this->ws))->toBe([$motif]);
+
+    $r = fvcCycle($this, $instant);
+
+    expect($r['bilan']['traites'])->toBe(0)->and($r['injecte'])->not->toBe('accepte')->and($this->kumo->appels)->toBe(0);
+})->with([
+    'feu vert retiré' => ['feu_vert_non_accorde', fn ($ws) => fvcAccorder($ws, 'retire')],
+    'arrêt général' => ['arret_general', function ($ws): void {
+        (new DepotSocleDb)->armerToutArreter($ws, 'test');
+    }],
+    'DNS pas prêt' => ['auto.domaines_prets', function ($ws, $j): void {
+        fvcAutreDomaine($ws, $j);
+        fvcDns($ws, $j, false, false, 'autre.example.test');
+    }],
+    'DNS en pause' => ['auto.domaines_prets', function ($ws, $j): void {
+        fvcAutreDomaine($ws, $j);
+        fvcDns($ws, $j, true, true, 'autre.example.test');
+    }],
+    'DNS du domaine réel daté de la veille' => ['auto.adaptateurs_domaines', function ($ws, $j): CarbonImmutable {
+        fvcListe($ws, $j->addDay()->setTime(0, 10));
+
+        return $j->addDay()->setTime(0, 20); // 18 h 35 après le contrôle : la règle « du jour » joue seule
+    }],
+    'DNS de plus de 26 heures' => ['controles_dns_anciens', fn ($ws, $j) => fvcAutreDomaine($ws, $j, $j->subHours(26)->subMinute())],
+    'DNS daté du futur' => ['controles_dns_anciens', fn ($ws, $j) => fvcAutreDomaine($ws, $j, $j->addMinutes(6))],
+    'domaine jamais contrôlé (DNS)' => ['controles_dns_anciens', fn ($ws, $j) => fvcAutreDomaine($ws, $j, null)],
+    'domaine listé' => ['auto.listes_noires', fn ($ws, $j) => fvcListe($ws, $j, 'liste')],
+    'liste non fiable' => ['auto.listes_noires', fn ($ws, $j) => fvcListe($ws, $j, 'non_fiable')],
+    'liste en pause' => ['auto.listes_noires', fn ($ws, $j) => fvcListe($ws, $j, 'non_liste', true)],
+    'listes de plus de 75 minutes' => ['controles_listes_anciens', fn ($ws, $j) => $j->addMinutes(21)],
+    'IP déclarée jamais contrôlée (listes)' => ['controles_listes_anciens', function ($ws): void {
+        config(['envoi.listes_noires.ips' => ['192.0.2.10@' . strtoupper($ws)]]);
+    }],
+    'supervision éteinte' => ['auto.supervision_k15', fn () => config(['envoi.sante.actif' => false])],
+    'relève éteinte' => ['auto.releve_imap', fn () => config(['envoi.releve_actif' => false])],
+    'désinscription sans clé' => ['auto.cle_desinscription', fn () => config(['envoi.cle_desinscription' => ''])],
+    'désinscription sans hôte' => ['auto.hotes_desinscription', fn () => config(['envoi.desinscription_hotes' => ['app' => '', 'api' => '']])],
+    'arrêt par entreprise absent' => ['auto.arret_entreprise', fn () => app()->instance(ArretParEntreprise::class, new ArretParEntrepriseAbsent)],
+    'frein témoins débranché' => ['auto.frein_temoins_branche', fn () => config(['envoi.temoins_releve_actif' => false])],
+    'freins plus évalués' => ['auto.frein_reponses_baisse', function ($ws, $j): CarbonImmutable {
+        fvcDns($ws, $j->addDays(2)->setTime(5, 45));
+        fvcListe($ws, $j->addDays(2)->setTime(9, 30));
+
+        return $j->addDays(2);
+    }],
+    'flux non séparés' => ['auto.separation_lettre_prospection', fn ($ws) => WorkspaceContext::run($ws, fn () => DB::table('envoi_domaines')->where('workspace_id', $ws)->update(['ip_id' => null]))],
+    'essai à blanc de plus de 7 jours' => ['auto.essai_a_blanc_recent', function ($ws, $j): CarbonImmutable {
+        fvcRoutine($ws, $j->addDays(8));
+
+        return $j->addDays(8);
+    }],
+    'preuve humaine annulée' => ['manuel.port25', function ($ws): void {
+        WorkspaceContext::run($ws, fn () => DB::table('envoi_feu_vert_preuves')->insert(['workspace_id' => $ws, 'code' => 'manuel.port25', 'preuve' => 'annulée', 'auteur' => 'test', 'fait' => false]));
+    }],
+]);
+
+/** Second domaine (adaptateur « faux »), sain sauf ce que le cas change : isole l'âge du contrôle de la règle « du jour ». */
+function fvcAutreDomaine(string $ws, CarbonImmutable $j, CarbonImmutable|false|null $dns = false): void
+{
+    WorkspaceContext::run($ws, function () use ($ws): void {
+        $ip = DB::table('envoi_ips')->where('workspace_id', $ws)->value('id');
+        DB::table('envoi_domaines')->insert(['workspace_id' => $ws, 'nom' => 'autre.example.test', 'achete_le' => '2026-01-01', 'flux' => 'prospection', 'ip_id' => $ip]);
+    });
+    fvcListe($ws, $j->subMinutes(5), 'non_liste', false, 'autre.example.test');
+    if ($dns instanceof CarbonImmutable) {
+        fvcDns($ws, $dns, true, false, 'autre.example.test');
+    }
+}
+
+test('attestation du serveur retirée : arrêt', function () {
+    fvcOuvrir($this->ws);
+    fvcRoutine($this->ws, $this->j);
+    app(DepotAttestationServeurReel::class)->inscrire($this->ws, DepotAttestationServeurReel::RETIRE, 'test', 'Serveur fictif retiré');
+
+    $r = fvcCycle($this, $this->j);
+
+    expect($r['bilan']['traites'])->toBe(0)->and($r['injecte'])->toContain('feu_vert_non_accorde')->and($this->kumo->appels)->toBe(0);
+});
+
+test('lecture impossible : espace en erreur pour le chef, attente (jamais « issue incertaine ») pour l’aiguilleur', function () {
+    fvcOuvrir($this->ws);
+    fvcRoutine($this->ws, $this->j);
+    app()->instance(DepotSante::class, Mockery::mock(DepotSante::class)->shouldReceive('controlesDns')->andThrow(new RuntimeException('panne simulée'))->getMock());
+
+    $r = fvcCycle($this, $this->j);
+
+    expect($r['bilan']['traites'])->toBe(0)->and($r['bilan']['erreurs'])->toBe(1)->and($r['injecte'])->toStartWith('attente : ')->and($this->kumo->appels)->toBe(0);
+});
+
+test('drapeaux absents, ou témoins éteints sans lien avec le feu vert en vigueur : arrêt', function () {
+    fvcToutVert($this->ws);
+    expect(fvcAccorder($this->ws))->toBe(200);
+    fvcRoutine($this->ws, $this->j);
+    Carbon::setTestNow($this->j);
+    (new DepotSocleDb)->eteindreTemoins($this->ws, 'test'); // sans décision : ni la commande ni un feu vert
+    expect(app(ListeFeuVert::class)->motifsDeNePasContinuer($this->ws))->toBe(['temoins_eteints_sans_feu_vert']);
+    (new DepotSocleDb)->eteindreTemoins($this->ws, 'test', 999999999); // autre décision
+    expect(app(ListeFeuVert::class)->motifsDeNePasContinuer($this->ws))->toBe(['temoins_eteints_sans_feu_vert']);
+    WorkspaceContext::run($this->ws, fn () => DB::table('envoi_drapeaux')->where('workspace_id', $this->ws)->delete());
+    expect(app(ListeFeuVert::class)->motifsDeNePasContinuer($this->ws))->toBe(['drapeaux_absents']);
+});
+
+test('envoi:temoins-off est refusée sans feu vert accordé (aucune décision, retiré, espace invalide) et n’écrit rien', function (string $cas) {
+    if ($cas === 'retire') {
+        AccordFeuVert::poser($this->ws);
+        AccordFeuVert::poser($this->ws, 'retire');
+    }
+
+    expect(Artisan::call('envoi:temoins-off', ['workspace' => $cas === 'invalide' ? 'pas-un-uuid' : $this->ws, '--auteur' => 'test']))->not->toBe(0)
+        ->and((new DepotSocleDb)->modeTemoins($this->ws))->toBeTrue()
+        ->and(DB::table('envoi_journal_commandes')->where('commande', 'temoins_off')->count())->toBe(0);
+})->with(['aucune', 'retire', 'invalide']);
+
+test('envoi:temoins-off journalise la décision qui l’autorise', function () {
+    $id = AccordFeuVert::poser($this->ws);
+
+    expect(Artisan::call('envoi:temoins-off', ['workspace' => $this->ws, '--auteur' => 'test']))->toBe(0);
+
+    $l = WorkspaceContext::run($this->ws, fn () => DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', 'temoins_off')->sole());
+    expect(json_decode($l->details, true))->toBe(['decision' => $id])->and($l->auteur)->toBe('test')->and((new DepotSocleDb)->modeTemoins($this->ws))->toBeFalse();
+});
+
+test('les âges maximaux suivent la planification réelle : un passage manqué au plus, jamais deux', function () {
+    $dns = array_values(array_filter(app(Schedule::class)->events(), fn ($e) => str_contains((string) $e->command, ControleDnsCommande::SIGNATURE_PLANIFIEE)));
+    expect($dns)->toHaveCount(1);
+    $cron = new CronExpression($dns[0]->expression);
+    $un = $cron->getNextRunDate('2026-11-10 12:00:00');
+    $deux = $cron->getNextRunDate($un);
+    $ecart = $deux->getTimestamp() - $un->getTimestamp();
+    $reecriture = (new ReflectionClassConstant(DepotControlesDb::class, 'RAFRAICHISSEMENT_S'))->getValue();
+    expect(ListeFeuVert::CONTINUER_DNS_SECONDES)->toBeGreaterThan($ecart + 3600)->toBeLessThan(2 * $ecart) // + 1 h : passage à l'heure d'hiver
+        ->and(ListeFeuVert::CONTINUER_LISTES_SECONDES)->toBeGreaterThan($reecriture + 60)->toBeLessThan(2 * $reecriture)
+        ->and(ListeFeuVert::BATTERIE_FRAICHEUR_SECONDES)->toBe(900); // accorder : inchangé
+});
+
+test('aucun domaine d’envoi : rien n’est contrôlé, donc rien ne continue', function () {
+    WorkspaceContext::run($this->ws, fn () => DB::table('envoi_drapeaux')->insert(['workspace_id' => $this->ws]));
+    AccordFeuVert::poser($this->ws);
+
+    expect(app(ListeFeuVert::class)->motifsDeNePasContinuer($this->ws))->toContain('controles_dns_anciens', 'controles_listes_anciens');
+});

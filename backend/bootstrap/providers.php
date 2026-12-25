@@ -7,6 +7,7 @@ use App\Providers\CanauxSignesServiceProvider;
 use App\Providers\EnvoiServiceProvider;
 use App\Providers\HorizonServiceProvider;
 use App\Providers\MockServicesProvider;
+use App\Providers\PannesServiceProvider;
 use App\Providers\ProvenanceTiersServiceProvider;
 use App\Providers\RouteServiceProvider;
 use App\Providers\TelescopeServiceProvider;
@@ -17,6 +18,7 @@ return [
     CanauxSignesServiceProvider::class,
     CanalPartnersServiceProvider::class,
     ProvenanceTiersServiceProvider::class,
+    PannesServiceProvider::class,
     AppServiceProvider::class,
     AuthServiceProvider::class,
     HorizonServiceProvider::class,

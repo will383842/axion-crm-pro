@@ -6,6 +6,7 @@ use App\Events\ScraperRunCancelled;
 use App\Jobs\DispatchScrapeJob;
 use App\Jobs\LaunchZoneScrapingJob;
 use App\Models\ScraperRun;
+use App\Support\MasquageCoordonnees;
 use App\Support\PageDeListe;
 use App\Support\TotalListe;
 use App\Support\TracePanne;
@@ -55,7 +56,7 @@ class ScraperRunsController extends ApiController
                 TotalListe::recompterApres($base, $workspaceId);
             }
 
-            return $this->ok(['data' => $lues->take($parPage)->values()->all(), 'meta' => $meta]);
+            return $this->ok(['data' => MasquageCoordonnees::masquerSiRequis($lues->take($parPage)->values()->all()), 'meta' => $meta]);
         } catch (\Throwable $e) {
             Log::error('scraper-runs.index failed', ['exception' => $e->getMessage()]);
             report($e);
@@ -85,7 +86,7 @@ class ScraperRunsController extends ApiController
             abort(404);
         }
 
-        return $this->ok($run);
+        return $this->ok(MasquageCoordonnees::masquerSiRequis($run));
     }
 
     /**
@@ -169,7 +170,7 @@ class ScraperRunsController extends ApiController
             reason: 'manual_cancel',
         ));
 
-        return $this->ok($run->fresh());
+        return $this->ok(MasquageCoordonnees::masquerSiRequis($run->fresh()));
     }
 
     /**
@@ -230,7 +231,7 @@ class ScraperRunsController extends ApiController
             );
         }
 
-        return response()->json($newRun, 201);
+        return response()->json(MasquageCoordonnees::masquerSiRequis($newRun), 201);
     }
 
     // ------------------------------------------------------------------

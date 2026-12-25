@@ -20,6 +20,7 @@ use App\Support\CodeErreurSql;
 use App\Support\DelaiRequeteSql;
 use App\Support\LinkedinSlug;
 use App\Support\TotalListe;
+use App\Support\WorkspaceContext;
 use Illuminate\Database\DeadlockException;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
@@ -1594,7 +1595,7 @@ final class FusionFiches
     /**
      * Combien d'AUTRES fiches de l'espace (personnes, journalistes, organisations) portent ces adresses qui viennent de se fermer : un nombre, jamais
      * qui. Un journaliste relié à une personne déjà comptée ne compte pas deux fois. Compte toute écriture que le registre ferme avec elles (alias, point
-     * final, espace, {@see FormesAdresse::variantes()}). Le motif d'abord : simple, il écarte presque toutes les lignes avant la mise en forme.
+     * final, espace, {@see FormesAdresse::variantes()}).
      *
      * @param  list<string>  $adresses
      * @param  list<int>  $personnes  celles que le refus concerne
@@ -1607,19 +1608,31 @@ final class FusionFiches
         $fermees = array_map(static fn (string $a): string => mb_strtolower(trim($a)), $adresses);
         $formes = array_values(array_unique(array_merge(...array_map(FormesAdresse::sansAlias(...), $adresses))));
         $motifs = array_map(static fn (string $f): string => '%' . implode('%', array_map(static fn (string $c): string => addcslashes($c, '%_\\'), mb_str_split($f))) . '%', $formes);
-        /** @var \Closure(string, string, string=): Collection<int, stdClass> $lire */
-        $lire = static fn (string $table, string $colonne, string $personne = 'id'): Collection => DB::table($table)->where('workspace_id', $ws)->whereNull('deleted_at')
-            ->where(static function (Builder $q) use ($motifs, $colonne): void {
-                foreach ($motifs as $motif) {
-                    $q->orWhereRaw("lower({$colonne}::text) LIKE ?", [$motif]);
-                }
-            })
-            ->whereIn(DB::raw(FormesAdresse::sansAliasSql($colonne)), $formes)->get(["{$personne} as personne", "{$colonne} as adresse"])
+        // Le motif d'abord : simple, il écarte presque toutes les lignes avant la mise en forme.
+        $relire = static fn (Builder $q, string $colonne): Builder => $q->where(static function (Builder $q) use ($motifs, $colonne): void {
+            foreach ($motifs as $motif) {
+                $q->orWhereRaw("lower({$colonne}::text) LIKE ?", [$motif]);
+            }
+        })->whereIn(DB::raw(FormesAdresse::sansAliasSql($colonne)), $formes);
+        // Contacts et organisations : par l'index, que la RLS interdit à une requête ordinaire ; leurs lignes sont relues ici, sous elle. Le code est en service AVANT la
+        // fin de la migration `000873` : sans sa fonction, l'ancienne lecture, lente mais juste. Demandé au catalogue : une erreur SQL annulerait toute la transaction.
+        $trouvees = null;
+        if ((bool) DB::selectOne("SELECT to_regprocedure('public.fiches_a_l_adresse(uuid,text[])') IS NOT NULL AS p")?->p) {
+            $places = implode(', ', array_fill(0, count($formes), '?'));
+            $trouvees = ['contacts' => [], 'companies' => []];
+            foreach (WorkspaceContext::run($ws, static fn (): array => DB::select("SELECT genre, id FROM public.fiches_a_l_adresse(?::uuid, ARRAY[{$places}]::text[])", [$ws, ...$formes])) as $f) {
+                $trouvees[$f->genre][] = (int) $f->id;
+            }
+        }
+        $porteurs = static fn (Builder $q, string $genre, string $colonne): Builder => $trouvees === null ? $relire($q, $colonne) : $q->whereIntegerInRaw('id', $trouvees[$genre]);
+        /** @var \Closure(Builder, string, string=): Collection<int, stdClass> $lire */
+        $lire = static fn (Builder $q, string $colonne, string $personne = 'id'): Collection => $q->where('workspace_id', $ws)->get(["{$personne} as personne", "{$colonne} as adresse"])
             ->filter(static fn (stdClass $l): bool => array_intersect(FormesAdresse::variantes((string) $l->adresse), $fermees) !== []);
-        $contacts = $lire('contacts', 'email')->pluck('personne')->diff($personnes);
+        $contacts = $lire($porteurs(DB::table('contacts')->whereNull('deleted_at'), 'contacts', 'email'), 'email')->pluck('personne')->diff($personnes);
+        $journalistes = $lire($relire(DB::table('journalists')->whereNull('deleted_at'), 'email'), 'email', 'contact_id')->pluck('personne');
 
-        return $contacts->count() + $lire('journalists', 'email', 'contact_id')->pluck('personne')->diff([...$contacts, ...$personnes])->count()
-            + $lire('companies', 'email_generic')->count();
+        return $contacts->count() + $journalistes->diff([...$contacts, ...$personnes])->count()
+            + $lire($porteurs(DB::table('companies')->whereNull('deleted_at'), 'companies', 'email_generic'), 'email_generic')->count();
     }
 
     /**

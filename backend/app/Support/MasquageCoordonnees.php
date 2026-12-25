@@ -190,7 +190,7 @@ final class MasquageCoordonnees
     private static function aMasquer(string $champ, mixed $valeur, bool $personne): bool
     {
         return is_string($valeur) && trim($valeur) !== ''
-            && ($champ === 'linkedin_slug' || ($personne && $champ === 'linkedin_url') || preg_match(self::PROFIL, $valeur) === 1);
+            && ($champ === 'linkedin_slug' || ($personne && $champ === 'linkedin_url') || preg_match(self::PROFIL, $valeur) !== 0);   // `false` : le motif a abandonné, on masque
     }
 
     /**
@@ -437,13 +437,12 @@ final class MasquageCoordonnees
                 $noeud->setAttribute('linkedin_masque', true);
             }
         }
-        // Toute autre colonne qui contient un profil, texte ou JSON ; `sources` toujours, pour un identifiant nu.
-        foreach ($noeud->getAttributes() as $champ => $brut) {
-            if ($champ === 'sources' || (is_string($brut) && preg_match(self::PROFIL, str_replace('\\/', '/', $brut)) === 1)) {
-                $valeur = self::surJson($noeud->getAttribute($champ), self::sansProfils(...));
-                $noeud->setAttribute($champ, is_string($valeur) ? self::sansProfil($valeur) : $valeur);
-            }
-        }
+        // Toute autre colonne, texte ou JSON : la valeur brute, comme pour une ligne brute.
+        $noeud->setRawAttributes(array_map(static fn (mixed $brut): mixed => match (true) {
+            is_string($brut) => self::texteOuJson($brut),
+            is_array($brut) => self::sansProfils($brut),
+            default => $brut,
+        }, $noeud->getAttributes()));
 
         // Relations DÉJÀ chargées uniquement — `getRelations()` ne déclenche
         // aucune requête. `tags` n'a aucune colonne de coordonnée : la descente
@@ -545,16 +544,43 @@ final class MasquageCoordonnees
         return in_array(strtolower((string) $cle), self::CLES_PROFIL, true) && LinkedinSlug::normalize($valeur) !== null ? self::PROFIL_MASQUE : self::sansProfil($valeur);
     }
 
-    /** Une colonne de ligne brute : du JSON y est lu comme du JSON, et rendu tel quel si rien n'y est masqué. */
+    /** Une valeur brute de la base : du JSON y est lu comme du JSON, et rendu tel quel si rien n'y est masqué. */
     private static function texteOuJson(string $valeur): string
     {
-        $lu = preg_match('/^\s*[\[{]/', $valeur) === 1 ? json_decode($valeur, true) : null;
-        if (! is_array($lu)) {
+        // En objets d'abord : `{}` reste `{}`. PHP y refuse une clé qui commence par un caractère nul : second essai en tableaux.
+        $lu = preg_match('/^\s*[\[{"]/', $valeur) === 1 ? (json_decode($valeur) ?? json_decode($valeur, true)) : null;
+        if ($lu === null) {
             return self::sansProfil($valeur);
         }
-        $masque = self::sansProfils($lu);
+        $change = false;
+        $masque = self::noeudJson($lu, '', $change);
 
-        return $masque === $lu ? $valeur : (string) json_encode($masque, JSON_UNESCAPED_UNICODE);
+        return $change ? (json_encode($masque, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION) ?: self::PROFIL_MASQUE) : $valeur;
+    }
+
+    /** Un nœud de JSON décodé, clés comprises. Un nombre hors limites, que JSON ne sait pas réécrire, devient `null`. */
+    private static function noeudJson(mixed $noeud, string $parent, bool &$change): mixed
+    {
+        if (is_string($noeud)) {
+            $masque = self::annexe($parent, $noeud);
+            $change = $change || $masque !== $noeud;
+
+            return $masque;
+        }
+        if (! is_array($noeud) && ! $noeud instanceof \stdClass) {
+            return is_float($noeud) && is_infinite($noeud) ? null : $noeud;
+        }
+        $lu = [];
+        foreach ((array) $noeud as $cle => $element) {
+            $nom = $base = is_int($cle) ? $cle : self::sansProfil($cle);
+            $change = $change || $nom !== $cle;
+            for ($n = 2; array_key_exists($nom, $lu); $n++) {
+                $nom = "{$base} ({$n})";   // deux clés masquées pareil : aucune valeur perdue
+            }
+            $lu[$nom] = self::noeudJson($element, is_int($cle) ? $parent : $cle, $change);
+        }
+
+        return is_array($noeud) ? $lu : (object) $lu;
     }
 
     /** Une fiche de vérification, sans son `empreinte`. */

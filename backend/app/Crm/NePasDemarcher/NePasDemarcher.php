@@ -2,6 +2,7 @@
 
 namespace App\Crm\NePasDemarcher;
 
+use App\Envoi\Desinscription\VerrouDuRefus;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
 
@@ -77,6 +78,7 @@ final class NePasDemarcher
     /** @param  array{siren: string, siret: ?string, fin_le: ?string}  $l */
     private static function ajouterSiChangee(string $workspaceId, string $origine, array $l): int
     {
+        VerrouDuRefus::prendre(VerrouDuRefus::siren($l['siren']));
         DB::select('SELECT pg_advisory_xact_lock(hashtext(?))', ['ne-pas-demarcher|' . $l['siren'] . '|' . ($l['siret'] ?? '') . '|' . $origine]);
 
         return DB::affectingStatement(

@@ -345,7 +345,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
   // Create mutation
   const createMutation = useMutation({
     mutationFn: async (payload: Record<string, unknown>) =>
-      (await api.post<{ data: EmailAudience }>('/audiences', payload)).data,
+      (await api.post<{ data: EmailAudience; avertissement?: string }>('/audiences', payload)).data,
   });
 
   const onSubmit = handleSubmit(async (form) => {
@@ -362,7 +362,9 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
         auto_refresh: false,
         ...reglageVersApi(reglage),
       });
-      toast.success('Segment créé');
+      // Créé, mais son calcul n'a pas démarré : la phrase du serveur dit quoi faire.
+      if (res.avertissement) toast.warning(`Segment créé. ${res.avertissement}`, { duration: 15_000 });
+      else toast.success('Segment créé');
       void navigate({ to: '/audiences/$audienceId', params: { audienceId: String(res.data.id) } });
     } catch (err) {
       toast.error(extractApiMessage(err) ?? 'Création impossible');

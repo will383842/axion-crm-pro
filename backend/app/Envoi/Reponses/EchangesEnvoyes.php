@@ -20,6 +20,9 @@ final class EchangesEnvoyes
 {
     public const LIMITE = 100;
 
+    /** Essais d'une même clé : un départ `abandonne` n'est pas parti, mais sa clé reste prise (table en ajout seul). */
+    public const ESSAIS = 9;
+
     private const SQL = <<<'SQL'
         WITH x AS (
             SELECT 'seq-' || m.inscription_id::text || '-' || m.etape::text AS cle, m.etape::int AS etape, m.maj_le AS le, i.boite_id, m.id_injection, m.id_injection_serveur,
@@ -61,13 +64,22 @@ final class EchangesEnvoyes
      */
     public static function issue(string $ws, int $reponseId, string $cleRejeu, string $corps): ?string
     {
-        $cle = self::cleReponse($reponseId, $cleRejeu);
-        $depart = DB::table('envoi_departs')->where('workspace_id', $ws)->where('cle_depart', $cle)->first(['issue', 'empreinte_message']);
-        if ($depart === null) {
+        $cles = self::essais($reponseId, $cleRejeu);
+        $departs = DB::table('envoi_departs')->where('workspace_id', $ws)->whereIn('cle_depart', $cles)->get(['cle_depart', 'issue', 'empreinte_message'])->keyBy('cle_depart');
+        $dernier = $departs->get($cles[$departs->count() - 1] ?? ''); // les essais se suivent sans trou
+        if ($dernier === null) {
             return null;
         }
 
-        return trim((string) $depart->empreinte_message) === self::empreinteTexte($cle, $corps) ? (string) $depart->issue : 'autre_contenu';
+        return trim((string) $dernier->empreinte_message) === self::empreinteTexte($cles[0], $corps) ? (string) $dernier->issue : 'autre_contenu';
+    }
+
+    /** @return non-empty-list<string> les clés de départ que cette clé de rejeu peut prendre, dans l'ordre */
+    public static function essais(int $reponseId, string $cleRejeu): array
+    {
+        $cle = self::cleReponse($reponseId, $cleRejeu);
+
+        return [$cle, ...array_map(static fn (int $n): string => "{$cle}-{$n}", range(2, self::ESSAIS))];
     }
 
     /**

@@ -210,6 +210,7 @@ paths:
             Portes : `envoi_ferme_palier_0` (envoi éteint), `base_restauree`, `boite_retiree`, `boite_en_pause`, `tout_arreter`, `mode_temoins`,
             `feu_vert_non_accorde`, `feu_vert_a_revoir`, `domaine_ferme`, `hors_horaires`, `envois_en_pause`, `plafond_atteint`, `portes_illisibles`,
             `serveur_attend`, `refus_du_serveur`, `expedition_incomplete`. Message : `cle_autre_contenu`, `deja_envoye` (même texte, autre clé),
+            `reponse_en_cours` (une autre réponse part, ou son issue est inconnue), `collegue_a_repondu` (partie d'un collègue depuis moins de 10 minutes),
             `trop_d_essais`, `contenu_refuse`, `lien_en_attente`. Personne : `expediteur_incertain`, `fil_introuvable`, `personne_opposee`, `adresse_fermee`, `organisation_ecartee` (adresse qui a répondu, celle de la fiche, celle
             d'origine ; un STOP reçu d'une autre adresse compte si les deux réponses sont liées à la même fiche de personne) ;
             `origine_introuvable` (l'adresse à qui on avait écrit n'est plus dans aucune fiche : relier la réponse à la bonne fiche avec `lever_doute`) ;

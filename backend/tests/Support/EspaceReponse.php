@@ -21,6 +21,8 @@ final class EspaceReponse
 {
     public const PERSONNE = 'alex.repond@personne.example.test';
 
+    public const SIREN = '949999916';
+
     public static function creer(): string
     {
         $ws = EspaceTemoins::creer();
@@ -57,7 +59,7 @@ final class EspaceReponse
     public static function ecrite(string $ws, string $adresse = self::PERSONNE): array
     {
         return WorkspaceContext::run($ws, function () use ($ws, $adresse): array {
-            $entreprise = DoublonsFixtures::fiche($ws, 'ZZ Repond', ['siren' => '949999916']);
+            $entreprise = DoublonsFixtures::fiche($ws, 'ZZ Repond', ['siren' => self::SIREN]);
             $contact = DoublonsFixtures::contact($ws, $entreprise, 'Alex', 'ZZREPOND', ['email' => $adresse]);
             DB::table('envoi_sequences')->insert(['id' => $s = (string) Str::uuid(), 'workspace_id' => $ws, 'nom' => 'Sequence ZZ']);
             DB::table('envoi_inscriptions')->insert(['id' => $i = (string) Str::uuid(), 'workspace_id' => $ws, 'sequence_id' => $s, 'contact_id' => $contact, 'entreprise_id' => $entreprise, 'empreinte_adresse' => ListeSuppression::empreinte($adresse),

@@ -3,6 +3,7 @@
 namespace App\Envoi\Reponses;
 
 use App\Envoi\Contrat\MessageAEnvoyer;
+use App\Envoi\Contrat\NatureReport;
 use App\Envoi\Contrat\ResultatInjection;
 use App\Envoi\Contrat\ServeurEnvoi;
 use App\Envoi\Depot\DepotSocle;
@@ -33,7 +34,7 @@ use Throwable;
  *  - Destinataire, boîte, objet et fil sont LUS de la réponse reçue ; de l'écran ne viennent que le texte et la clé de rejeu.
  *  - Ce n'est pas une relance : aucune inscription, aucune étape, aucune échéance n'est lue pour envoyer ni écrite.
  *  - Une seule fois : départ réservé (`reserverDepart`), dernier regard sur les refus (`confirmerDepart`), départ noté hors base, puis l'appel, hors
- *    de toute transaction. Refus CERTAIN : départ abandonné, le même texte peut repartir. Issue INCONNUE : départ laissé `en_cours`, jamais rejoué.
+ *    de toute transaction. Une seule à la fois par conversation, collègues compris. Refus CERTAIN : départ abandonné, le même texte peut repartir. Issue INCONNUE : départ laissé `en_cours`, jamais rejoué.
  */
 final class EnvoiReponse
 {
@@ -48,6 +49,8 @@ final class EnvoiReponse
         self::INCONNU => 'Ce message est peut-être déjà parti : il ne sera pas renvoyé. Regardez les échanges de cette réponse.',
         'cle_autre_contenu' => 'Un autre texte a déjà été envoyé ou tenté sous cette clé : celui-ci n’est pas parti. Regardez les échanges de cette réponse avant de recommencer.',
         'deja_envoye' => 'Ce même texte est déjà parti vers cette personne : il n’est pas renvoyé. Pour lui écrire encore, changez votre texte.',
+        'reponse_en_cours' => 'Une autre réponse à cette personne est en train de partir, ou nous ne savons pas si elle est partie. La vôtre n’est pas partie. Regardez les échanges de cette réponse.',
+        'collegue_a_repondu' => 'Quelqu’un d’autre vient de répondre à cette personne, il y a moins de dix minutes. La vôtre n’est pas partie : lisez la sienne, puis renvoyez la vôtre plus tard si elle reste utile.',
         'trop_d_essais' => 'Ce texte a déjà été refusé plusieurs fois et n’est jamais parti. Changez-le un peu, puis renvoyez-le.',
         'expediteur_incertain' => 'Cette personne a répondu depuis une autre adresse que celle de la fiche : nous ne savons pas à laquelle écrire. Votre réponse n’est pas partie. Répondez depuis votre messagerie.',
         'fil_introuvable' => 'Nous ne retrouvons pas le message auquel cette personne répond : impossible de rester dans le même fil. Votre réponse n’est pas partie. Répondez depuis votre messagerie.',
@@ -114,7 +117,7 @@ final class EnvoiReponse
     public function envoyer(string $ws, string $userId, int $id, string $cleRejeu, string $corps): array
     {
         return WorkspaceContext::run($ws, function () use ($ws, $userId, $id, $cleRejeu, $corps): array {
-            [$etat, $cle] = $this->reponses->reserverDepart($ws, $userId, $id, $cleRejeu, $corps, texteUneSeuleFois: true);
+            [$etat, $cle] = $this->reponses->reserverDepart($ws, $userId, $id, $cleRejeu, $corps, uneSeuleALaFois: true);
             if ($cle === null) {
                 return [match ($etat) {
                     'en_cours' => self::INCONNU, 'autre_contenu' => 'cle_autre_contenu', 'abandonne' => 'trop_d_essais',
@@ -202,7 +205,9 @@ final class EnvoiReponse
 
             return [self::PARTI, []];
         }
-        if ($res->incertain) {
+        // Report d'ÉCHEC sans code : la réponse du serveur s'est perdue ou n'était pas lisible (502, signature absente…), il a pu accepter. Une séquence
+        // réessaie sous le même identifiant ; un nouveau départ en prendrait un autre, que le serveur ne reconnaîtrait pas.
+        if ($res->incertain || ($res->nature === NatureReport::Echec && $res->codeSmtp === null)) {
             $this->tenter($ws, $cle, fn () => DepartReponse::noterMessage($ws, $messageId, (string) $message->idInjection, ListeSuppression::empreinte($r['a'])));
 
             return [self::INCONNU, []];

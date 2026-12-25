@@ -73,6 +73,14 @@ function recFinir(array $proc): string
     return $sortie;
 }
 
+/** Retire le collègue : l'espace d'abord, ses départs le citent. */
+function recOublier(string $user, string $ws): void
+{
+    EspaceTemoins::retirer($ws);
+    DB::table('model_has_roles')->where('model_id', $user)->delete();
+    DB::table('users')->where('id', $user)->delete();
+}
+
 function recAttendre(object $t, string $nom = 'a'): void
 {
     for ($i = 0; $i < 2000 && ! file_exists("{$t->dossier}/atteint-{$nom}"); $i++) {
@@ -103,6 +111,34 @@ test('second envoi pendant que le premier est chez le serveur : « peut-être pa
     expect(recFinir(recLancer($this, ['nom' => 'b'])))->toBe(EnvoiReponse::INCONNU)->and(recFinir(recLancer($this, ['nom' => 'c', 'cle' => (string) Str::uuid()])))->toBe(EnvoiReponse::INCONNU);
     touch($this->dossier . '/continuer');
     expect(recFinir($premier))->toBe(EnvoiReponse::PARTI)->and(recRecus($this))->toBe(1);
+});
+
+test('deux personnes répondent en même temps, deux textes : une seule réponse part, l’autre est prévenue', function (int $essai) {
+    $collegue = E::compte($this->ws, 'owner');
+    try {
+        $a = microtime(true) + 1.5;
+        $rendus = array_map(recFinir(...), [recLancer($this, ['depart' => $a, 'corps' => 'Bonjour, je m’en occupe.']), recLancer($this, ['depart' => $a, 'corps' => 'Bonjour, voici les détails.', 'user' => $collegue->id, 'cle' => (string) Str::uuid()])]);
+        sort($rendus);
+        expect(recRecus($this))->toBe(1, json_encode($rendus))->and($rendus)->toContain(EnvoiReponse::PARTI)
+            ->and(array_diff($rendus, [EnvoiReponse::PARTI, 'reponse_en_cours', 'collegue_a_repondu', 'opposition_illisible']))->toBe([]);
+    } finally {
+        recOublier($collegue->id, $this->ws);
+    }
+})->with([1, 2, 3]);
+
+test('un collègue écrit pendant que la première réponse est chez le serveur : refus, un seul message', function () {
+    $collegue = E::compte($this->ws, 'owner');
+    try {
+        $premier = recLancer($this, ['point' => 'pendant_appel']);
+        recAttendre($this);
+        $autre = ['user' => $collegue->id, 'cle' => (string) Str::uuid(), 'corps' => 'Un tout autre texte.'];
+        expect(recFinir(recLancer($this, ['nom' => 'b'] + $autre)))->toBe('reponse_en_cours');
+        touch($this->dossier . '/continuer');
+        expect(recFinir($premier))->toBe(EnvoiReponse::PARTI)->and(recFinir(recLancer($this, ['nom' => 'c'] + $autre)))->toBe('collegue_a_repondu')
+            ->and(recFinir(recLancer($this, ['nom' => 'd', 'cle' => (string) Str::uuid(), 'corps' => 'Mon complément.'])))->toBe(EnvoiReponse::PARTI)->and(recRecus($this))->toBe(2);
+    } finally {
+        recOublier($collegue->id, $this->ws);
+    }
 });
 
 test('STOP écrit entre la réservation et la confirmation : il gagne, rien ne part', function () {

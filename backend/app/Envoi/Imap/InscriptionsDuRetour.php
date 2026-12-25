@@ -4,10 +4,14 @@ namespace App\Envoi\Imap;
 
 use App\Envoi\Sequence\RegistreInjectionsSequence;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 /** Inscriptions rattachées à l'injection d'un retour (exact : injection -> messages -> inscriptions). Aucune adresse lue. */
 final class InscriptionsDuRetour
 {
+    /** Réponses remontées au plus dans une conversation. Au-delà, ou en boucle : exception, jamais « aucune inscription » (un refus s'y perdrait). */
+    public const CHAINE_MAX = 200;
+
     /**
      * C1-2 — lecture des DEUX formes d'identifiant pendant la transition (cahier C1, §1.5). Un identifiant rattache les
      * messages où : (1) `id_injection` le porte (nouvelle forme, ou VERP Kumo ancien) ; (2) `id_injection_serveur` le porte ;
@@ -15,10 +19,14 @@ final class InscriptionsDuRetour
      * inscription et de cette étape (ancienne forme : le serveur seul était écrit dans `envoi_messages`).
      * Branches 2 et 3 à retirer dans un lot ultérieur, pas ici. Filtre d'espace explicite (la RLS est contournée en propriétaire).
      *
+     * Un message parti en RÉPONSE à la personne (clé `reponse-<N>-…`) n'a pas d'inscription : on remonte au message auquel la réponse N
+     * répondait, jusqu'à la séquence. Sans cela, un refus de la première adresse serait oublié au deuxième échange.
+     *
      * @return list<string>
      */
     public function pour(string $workspaceId, string $id): array
     {
+        $id = $this->remonter($workspaceId, [$id])[$id];
         $cle = null;
         if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $id) === 1) {
             $nomCle = DB::table('envoi_injections_locales')->where('workspace_id', $workspaceId)->where('id_injection', strtolower($id))->value('cle_idempotence');
@@ -38,13 +46,16 @@ final class InscriptionsDuRetour
     }
 
     /**
-     * `pour`, pour plusieurs identifiants du registre (des UUID en minuscules) en deux requêtes. Mêmes trois branches.
+     * `pour`, pour plusieurs identifiants du registre (des UUID en minuscules) en trois requêtes, plus deux par échange remonté. Mêmes branches.
      *
      * @param  list<string>  $ids
      * @return array<string, list<string>> identifiant => inscriptions, absent s'il n'en a pas
      */
     public function pourLot(string $workspaceId, array $ids): array
     {
+        $origines = $this->remonter($workspaceId, $ids);
+        $demandes = $ids;
+        $ids = array_values(array_unique($origines));
         $noms = DB::table('envoi_injections_locales')->where('workspace_id', $workspaceId)->whereIn('id_injection', $ids)->pluck('cle_idempotence', 'id_injection');
         $cles = array_map(static fn (string $id): array => RegistreInjectionsSequence::inscriptionDeCle((string) ($noms[$id] ?? '')) ?? ['NULL', 'NULL'], $ids);
         $sortie = [];
@@ -58,6 +69,40 @@ final class InscriptionsDuRetour
             $sortie[(string) $m->id][] = (string) $m->inscription_id;
         }
 
-        return $sortie;
+        return array_filter(array_combine($demandes, array_map(static fn (string $id): array => $sortie[$origines[$id]] ?? [], $demandes)));
+    }
+
+    /**
+     * L'injection de séquence dont chacune est la suite, elle-même si elle n'est pas une réponse. Toutes les chaînes avancent ensemble.
+     *
+     * @param  list<string>  $ids
+     * @return array<string, string> identifiant demandé => identifiant d'origine
+     */
+    private function remonter(string $workspaceId, array $ids): array
+    {
+        $origines = array_combine($ids, $ids);
+        for ($n = 0; ; $n++) {
+            $uuids = array_values(array_unique(array_filter($origines, static fn (string $i): bool => preg_match('/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i', $i) === 1)));
+            $reponses = []; // injection => réponse à laquelle ce message répondait
+            foreach ($uuids === [] ? [] : DB::table('envoi_injections_locales')->where('workspace_id', $workspaceId)->whereIn('id_injection', $uuids)->pluck('cle_idempotence', 'id_injection') as $injection => $cle) {
+                if (preg_match('/^reponse-(\d+)-/', (string) $cle, $m) === 1) {
+                    $reponses[(string) $injection] = (int) $m[1];
+                }
+            }
+            if ($reponses === []) {
+                return $origines;
+            }
+            if ($n >= self::CHAINE_MAX) {
+                throw new RuntimeException('Conversation trop longue ou en boucle : origine introuvable.');
+            }
+            $avant = DB::table('envoi_reponses as r')->join('envoi_evenements as e', fn ($j) => $j->on('e.id', '=', 'r.evenement_id')->on('e.workspace_id', '=', 'r.workspace_id'))
+                ->where('r.workspace_id', $workspaceId)->whereIn('r.id', array_values($reponses))
+                ->selectRaw('r.id, COALESCE(e.id_injection, (SELECT t.id_injection FROM envoi_rattachements t WHERE t.workspace_id = e.workspace_id AND t.evenement_id = e.id ORDER BY t.id DESC LIMIT 1)) AS injection')->pluck('injection', 'id');
+            $origines = array_map(static function (string $i) use ($reponses, $avant): string {
+                $reponse = $reponses[strtolower($i)] ?? null;
+
+                return $reponse === null ? $i : (string) ($avant[$reponse] ?? ''); // réponse sans message d'origine : fin de la chaîne
+            }, $origines);
+        }
     }
 }

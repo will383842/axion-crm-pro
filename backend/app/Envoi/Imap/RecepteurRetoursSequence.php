@@ -66,6 +66,11 @@ final class RecepteurRetoursSequence implements RecepteurRetours, RecepteurSansE
         $maintenant = DateTimeImmutable::createFromInterface(now());
         WorkspaceContext::run($workspaceId, function () use ($workspaceId, $retour, $maintenant, $evenement): void {
             $ids = $this->rattachees->pour($workspaceId, $retour->idInjection);
+            if ($evenement === Evenement::REBOND_DUR) {
+                // Un rebond ne vaut que pour l'adresse où il a eu lieu : une réponse a pu partir vers une autre que celle de l'inscription.
+                $ids = DB::table('envoi_inscriptions')->where('workspace_id', $workspaceId)->whereIn('id', $ids)
+                    ->where('empreinte_adresse', ListeSuppression::empreinte($retour->adresse))->orderBy('id')->pluck('id')->map(static fn ($v): string => (string) $v)->all();
+            }
             if ($ids === [] && $evenement === Evenement::REBOND_DUR) {
                 $id = DB::table('envoi_inscriptions')->where('workspace_id', $workspaceId)->where('statut', 'active')
                     ->where('empreinte_adresse', ListeSuppression::empreinte($retour->adresse))->orderBy('id')->value('id');
@@ -75,7 +80,9 @@ final class RecepteurRetoursSequence implements RecepteurRetours, RecepteurSansE
                 $this->inscriptions->evenement($workspaceId, $id, $evenement, $maintenant);
             }
             if ($evenement === Evenement::OPPOSITION) {
-                $empreintes = [ListeSuppression::empreinte($retour->adresse)];
+                // Avec la première adresse de la conversation : la personne a pu continuer depuis une autre.
+                $empreintes = [ListeSuppression::empreinte($retour->adresse), ...DB::table('envoi_inscriptions')->where('workspace_id', $workspaceId)->whereIn('id', $ids)
+                    ->pluck('empreinte_adresse')->map(static fn ($e): string => trim((string) $e))->all()];
                 if ($retour->adresseExpediteur !== null && $retour->adresseExpediteur !== '') {
                     $empreintes[] = ListeSuppression::empreinte($retour->adresseExpediteur);
                 }

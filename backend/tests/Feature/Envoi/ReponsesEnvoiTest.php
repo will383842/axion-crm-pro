@@ -7,9 +7,16 @@
 
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Envoi\Chauffe\DepotChauffe;
+use App\Envoi\Contrat\ServeurEnvoi;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Depot\DepotSocleDb;
 use App\Envoi\Desinscription\EnvoiRetraitsDemandes;
+use App\Envoi\Exceptions\EnvoiRefuse;
+use App\Envoi\Exceptions\InjectionIncertaine;
+use App\Envoi\Imap\ClasseRetour;
+use App\Envoi\Imap\InscriptionsDuRetour;
+use App\Envoi\Imap\RecepteurRetoursSequence;
+use App\Envoi\Imap\RetourDetecte;
 use App\Envoi\JourEnvoi;
 use App\Envoi\Reponses\DepartReponse;
 use App\Envoi\Reponses\EnvoiReponse;
@@ -25,20 +32,25 @@ use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Passerelle\Injection\Validateur;
 use Tests\Support\AccordFeuVert;
 use Tests\Support\ContratOpenApiEnvoi;
+use Tests\Support\DoublonsFixtures;
 use Tests\Support\EspaceReponse as E;
 use Tests\Support\EspaceTemoins;
+use Tests\Support\ServeurEspion;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class)->group('envoi');
 
+const REN_AUTRE = 'alexandra.autre@personne.example.test';
 const REN_TEXTE = "Bonjour Alex,\n\nVoici les détails demandés : à très vite.";
 
 beforeEach(function () {
@@ -184,6 +196,55 @@ test('issue inconnue : dite, jamais rejouée, ni sous la même clé ni sous une 
         ->and(DB::table('envoi_messages_envoyes')->count())->toBe(2); // s'il est parti, un rebond ou une réponse le retrouvera
 });
 
+test('réponse du serveur illisible, alors qu’il a peut-être accepté : issue inconnue, un seul identifiant, jamais de second essai', function (Closure $reponse) {
+    $appels = [];
+    app()->forgetInstance(Factory::class);
+    Http::clearResolvedInstances();
+    Http::preventStrayRequests();
+    Http::fake(['*' => function ($r) use (&$appels, $reponse) {
+        $appels[] = json_decode($r->body(), true)['id_injection'] ?? null;
+
+        return $reponse();
+    }]);
+    $cle = (string) Str::uuid();
+    renEnvoyer($this, $cle)->assertStatus(409)->assertJsonPath('error', 'depart_non_confirme');
+    Carbon::setTestNow(now()->addMinutes(30)); // le délai de nouvel essai du serveur est passé
+    Artisan::call('envoi:sante');
+    renEnvoyer($this, $cle)->assertJsonPath('error', 'depart_non_confirme');
+    renEnvoyer($this)->assertJsonPath('error', 'depart_non_confirme');
+    renEnvoyer($this, corps: 'Un autre texte.')->assertStatus(409)->assertJsonPath('error', 'reponse_en_cours');
+    expect(array_filter($appels))->toHaveCount(1)->and(DB::table('envoi_departs')->sole()->issue)->toBe('en_cours')->and(DB::table('envoi_injections_locales')->where('cle_idempotence', 'like', 'reponse-%')->count())->toBe(1);
+})->with(['502' => [fn () => Http::response('<html>Bad Gateway</html>', 502)], '500' => [fn () => Http::response('', 500)], '413' => [fn () => Http::response('', 413)],
+    '202 sans signature' => [fn () => Http::response(['etat' => 'en_file'], 202)]]);
+
+test('la passerelle elle-même ne sait pas : issue inconnue', function (Closure $panne) {
+    $espion = new ServeurEspion(fn () => throw $panne());
+    $this->app->instance(ServeurEnvoi::class, $espion);
+    renEnvoyer($this)->assertStatus(409)->assertJsonPath('error', 'depart_non_confirme');
+    expect($espion->appels)->toBe(1)->and(DB::table('envoi_departs')->sole()->issue)->toBe('en_cours');
+})->with(['injection incertaine' => [fn () => new InjectionIncertaine(new RuntimeException('x'))], 'issue d’avant inconnue' => [fn () => EnvoiRefuse::issueIncertaine()], 'panne' => [fn () => new RuntimeException('x')]]);
+
+test('arrêt avant l’appel, départ jamais confirmé : rien n’est parti, il ne bloque la conversation que dix minutes', function (int $minutes, bool $confirme, bool $part) {
+    $cle = 'reponse-' . $this->id . '-' . Str::uuid();
+    DB::table('envoi_departs')->insert(['workspace_id' => $this->ws, 'user_id' => $this->owner->id, 'cle_depart' => $cle, 'empreinte_destinataire' => str_repeat('a', 64), 'empreinte_message' => str_repeat('b', 64),
+        'maj_le' => DB::raw("now() - interval '{$minutes} minutes'")]);
+    $confirme && DB::table('envoi_journal_commandes')->insert(['workspace_id' => $this->ws, 'commande' => 'reponse_confirmee', 'auteur' => 'systeme', 'cle_idempotence' => $cle]);
+    $r = renEnvoyer($this);
+    $part ? $r->assertOk() : $r->assertStatus(409)->assertJsonPath('error', 'reponse_en_cours');
+    expect($this->recus)->toHaveCount($part ? 1 : 0)->and(DB::table('envoi_departs')->where('cle_depart', $cle)->value('issue'))->toBe($part ? 'abandonne' : 'en_cours');
+})->with(['récent' => [9, false, false], 'ancien' => [11, false, true], 'ancien mais confirmé : peut-être parti' => [600, true, false]]);
+
+test('quelqu’un d’autre a répondu il y a moins de dix minutes : refus dit ; au-delà, ou par la même personne, ça part', function (bool $memePersonne, int $minutes, bool $part) {
+    renEnvoyer($this)->assertOk();
+    DB::statement("SET LOCAL session_replication_role = 'replica'");
+    DB::table('envoi_departs')->update(['maj_le' => DB::raw("now() - interval '{$minutes} minutes'")]);
+    DB::statement("SET LOCAL session_replication_role = 'origin'");
+    $this->compte = $memePersonne ? $this->owner : E::compte($this->ws, 'owner');
+    $r = renEnvoyer($this, corps: 'Un complément.');
+    $part ? $r->assertOk() : $r->assertStatus(409)->assertJsonPath('error', 'collegue_a_repondu');
+    expect($this->recus)->toHaveCount($part ? 2 : 1);
+})->with(['collègue, 9 minutes' => [false, 9, false], 'collègue, 11 minutes' => [false, 11, true], 'la même personne, tout de suite' => [true, 0, true]]);
+
 test('arrêt juste après l’acceptation, registre pas encore écrit : la même clé le reconnaît et conclut, sans rien renvoyer', function () {
     $cle = (string) Str::uuid();
     $panne = true;
@@ -214,7 +275,8 @@ test('refus certain du serveur : dit, rien n’est parti, et le même texte repa
     $this->serveur = fn () => null;
     renEnvoyer($this, $cle)->assertOk();
     expect($this->recus)->toHaveCount(2)->and(DB::table('envoi_registre_envois')->count())->toBe(1);
-})->with(['lien refusé par le serveur' => [[422, ['erreur' => 'lien_interdit']], 'contenu_refuse'], 'domaine refusé par le serveur' => [[422, ['erreur' => 'from_interdit']], 'serveur_attend'], 'espace en pause' => [[503, ['erreur' => 'espace_en_pause']], 'serveur_attend']]);
+})->with(['lien refusé par le serveur' => [[422, ['erreur' => 'lien_interdit']], 'contenu_refuse'], 'domaine refusé par le serveur' => [[422, ['erreur' => 'from_interdit']], 'serveur_attend'], 'espace en pause' => [[503, ['erreur' => 'espace_en_pause']], 'serveur_attend'],
+    'report signé, avec son code' => [[429, ['code_smtp' => 450]], 'serveur_attend']]);
 
 test('sans clé de rejeu, texte vide ou champ à remplir : refusé avant tout effet', function (array $corps, string $code) {
     WorkspaceContext::clear();
@@ -306,6 +368,64 @@ test('elle répond depuis une autre adresse : c’est à CELLE-LÀ qu’on répo
     $this->id = E::repond($this->ws, $this->ecrit['message_id'], de: 'alex.perso@personne.example.test');
     renEnvoyer($this)->assertOk();
     expect(array_column($this->recus, 'a'))->toBe(['alex.perso@personne.example.test']);
+});
+
+/** Elle répond d'une autre adresse, connue par une autre fiche ; on lui répond ; elle écrit encore. `$tours` : échanges de plus. */
+function renDeuxiemeEchange(object $t, int $tours = 1, string $texte = 'Encore une question.'): void
+{
+    $autre = DoublonsFixtures::fiche($t->ws, 'ZZ Autre', ['siren' => '949999924']);
+    DoublonsFixtures::contact($t->ws, $autre, 'Alexandra', 'ZZAUTRE', ['email' => REN_AUTRE]);
+    $t->id = E::repond($t->ws, $t->ecrit['message_id'], de: REN_AUTRE);
+    for ($n = 1; $n <= $tours; $n++) {
+        renEnvoyer($t, corps: "Tour {$n}.")->assertOk();
+        $t->id = E::repond($t->ws, end($t->recus)['message-id'], $n === $tours ? $texte : 'Encore.', de: REN_AUTRE);
+    }
+}
+
+test('après un ou plusieurs échanges, un refus de la première adresse ou de son organisation est toujours vu', function (int $tours, Closure $fermer, string $code) {
+    renDeuxiemeEchange($this, $tours);
+    $fermer($this);
+    renEnvoyer($this)->assertStatus(409)->assertJsonPath('error', $code);
+    expect($this->recus)->toHaveCount($tours);
+})->with([1, 3])->with([
+    'organisation exclue' => [fn ($t) => NePasDemarcher::recevoir($t->ws, [['siren' => E::SIREN, 'siret' => null, 'fin_le' => null]]), 'organisation_ecartee'],
+    'première adresse opposée' => [fn () => ListeSuppression::inscrireEmpreinte(ListeSuppression::empreinte(E::PERSONNE), ListeSuppression::MANUEL, 'test'), 'personne_opposee'],
+]);
+
+test('STOP au deuxième échange, reçu ou classé à l’écran : les deux adresses sont opposées', function (int $tours, bool $ecran) {
+    renDeuxiemeEchange($this, $tours, $ecran ? 'Laissez-moi tranquille.' : 'STOP');
+    $ecran && app(ServiceReponses::class)->classer($this->ws, $this->owner->id, $this->id, 'stop');
+    $opposees = DB::table('envoi_oppositions')->where('workspace_id', $this->ws)->pluck('empreinte_adresse')->map(fn ($e): string => trim((string) $e))->unique()->sort()->values()->all();
+    $attendues = [ListeSuppression::empreinte(E::PERSONNE), ListeSuppression::empreinte(REN_AUTRE)];
+    sort($attendues);
+    expect($opposees)->toBe($attendues)->and(DB::table('envoi_inscriptions')->where('id', $this->ecrit['inscription'])->value('statut'))->toBe('arretee');
+})->with([1, 3])->with(['reçu' => [false], 'classé à l’écran' => [true]]);
+
+test('la liste (par lot) et la fiche remontent la même conversation ; une boucle ou une chaîne sans fin est refusée, jamais ignorée', function () {
+    renDeuxiemeEchange($this, 2);
+    $retour = new InscriptionsDuRetour;
+    $injection = (string) DB::table('envoi_evenements')->orderByDesc('id')->value('id_injection');
+    expect($retour->pour($this->ws, $injection))->toBe([$this->ecrit['inscription']])->and($retour->pourLot($this->ws, [$injection]))->toBe([$injection => [$this->ecrit['inscription']]]);
+    DB::statement("SET LOCAL session_replication_role = 'replica'"); // boucle fabriquée : la réponse N mène à elle-même
+    $cle = (string) DB::table('envoi_injections_locales')->where('id_injection', $injection)->value('cle_idempotence');
+    DB::table('envoi_evenements')->whereIn('id', DB::table('envoi_reponses')->where('id', (int) explode('-', $cle)[1])->pluck('evenement_id'))->update(['id_injection' => $injection]);
+    DB::statement("SET LOCAL session_replication_role = 'origin'");
+    expect(fn () => $retour->pour($this->ws, $injection))->toThrow(RuntimeException::class);
+    renEnvoyer($this)->assertStatus(409)->assertJsonPath('error', 'opposition_illisible');
+});
+
+test('la relève seule, sans le classement du texte (menace, STOP noyé dans une phrase), oppose aussi la première adresse', function (ClasseRetour $classe) {
+    renDeuxiemeEchange($this);
+    $injection = (string) DB::table('envoi_evenements')->orderByDesc('id')->value('id_injection');
+    RecepteurRetoursSequence::parDefaut()->recevoir($this->ws, new RetourDetecte($classe, $injection, REN_AUTRE, null, 'stop-zz'));
+    expect(DB::table('envoi_oppositions')->where('workspace_id', $this->ws)->where('empreinte_adresse', ListeSuppression::empreinte(E::PERSONNE))->exists())->toBeTrue();
+})->with(['STOP' => [ClasseRetour::Desinscription], 'menace' => [ClasseRetour::Hostile]]);
+
+test('notre réponse revient en rebond : l’adresse à qui elle est partie est fermée, pas la première', function () {
+    renDeuxiemeEchange($this);
+    $injection = (string) DB::table('envoi_evenements')->orderByDesc('id')->value('id_injection');
+    RecepteurRetoursSequence::parDefaut()->recevoir($this->ws, new RetourDetecte(ClasseRetour::RebondDur, $injection, REN_AUTRE, null, 'rebond-zz'));
+    expect(DB::table('envoi_inscriptions_evenements')->where('evenement', 'rebond_dur')->count())->toBe(0);
 });
 
 test('au doute sur l’identité : adresse enregistrée différente de celle qui a écrit, ou message d’origine inconnu, refus', function () {

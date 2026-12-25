@@ -11,6 +11,7 @@ use App\Envoi\Desinscription\VerrouDuRefus;
 use App\Envoi\Registre\EmpreinteRegistre;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
@@ -33,6 +34,11 @@ final class ServiceReponses
 
     /** Journal des commandes : ce départ a été confirmé, il est peut-être parti. */
     private const CONFIRMEE = 'reponse_confirmee';
+
+    /** Une réponse partie depuis moins longtemps, d'un collègue, retient celle qu'on écrit. */
+    public const MINUTES_COLLEGUE = 10;
+
+    private const MINUTES_SANS_CONFIRMATION = 10;
 
     /** Attente la plus longue d'un verrou pendant une réservation ou une confirmation. */
     private const ATTENTE_MAX = '1s';
@@ -141,7 +147,7 @@ final class ServiceReponses
                 return;
             }
             if ($classement === 'stop') {
-                foreach (self::aOpposer($l) as $empreinte) {
+                foreach ($this->aOpposer($ws, $l) as $empreinte) {
                     $this->opposer($ws, $empreinte);
                 }
             }
@@ -235,21 +241,29 @@ final class ServiceReponses
      * cette personne ({@see VerrouDuRefus}). N'envoie rien. À appeler, puis
      * {@see self::confirmerDepart()} juste avant l'injection : un STOP arrivé pendant la réservation attend son tour, et ne se voit que là.
      *
-     * @param  bool  $texteUneSeuleFois  refuse aussi le MÊME texte déjà parti, ou peut-être parti, sous une autre clé (page rechargée après une réponse perdue)
-     * @return array{0: string, 1: ?string} [`reserve`, clé du départ], ou [issue déjà connue de cette clé | `deja_envoye` | code de `RefusDeRepondre::PHRASES`, null]
+     * @param  bool  $uneSeuleALaFois  refuse aussi le MÊME texte déjà parti, ou peut-être parti, sous une autre clé (page rechargée après une réponse perdue), et
+     *                                 tout texte tant qu'une autre réponse est en route ({@see self::autreReponse()})
+     * @return array{0: string, 1: ?string} [`reserve`, clé du départ], ou [issue déjà connue de cette clé | `deja_envoye` | `reponse_en_cours` | `collegue_a_repondu` | code de `RefusDeRepondre::PHRASES`, null]
      *
      * @throws \LogicException appelée dans une transaction déjà ouverte
      */
-    public function reserverDepart(string $ws, string $userId, int $id, string $cleRejeu, string $corps, bool $texteUneSeuleFois = false): array
+    public function reserverDepart(string $ws, string $userId, int $id, string $cleRejeu, string $corps, bool $uneSeuleALaFois = false): array
     {
-        return $this->sousVerrou($ws, $id, function () use ($ws, $userId, $id, $cleRejeu, $corps, $texteUneSeuleFois): array {
+        return $this->sousVerrou($ws, $id, function () use ($ws, $userId, $id, $cleRejeu, $corps, $uneSeuleALaFois): array {
+            if ($uneSeuleALaFois) {
+                $this->abandonnerJamaisConfirmes($ws, $id);
+            }
             $issue = EchangesEnvoyes::issue($ws, $id, $cleRejeu, $corps);
             if ($issue !== null && $issue !== 'abandonne') {
                 return [$issue, null];
             }
-            $jumeau = $texteUneSeuleFois ? EchangesEnvoyes::memeTexte($ws, $id, $corps) : null;
+            $jumeau = $uneSeuleALaFois ? EchangesEnvoyes::memeTexte($ws, $id, $corps) : null;
             if ($jumeau !== null) {
                 return [$jumeau === 'parti' ? 'deja_envoye' : 'en_cours', null];
+            }
+            $autre = $uneSeuleALaFois ? $this->autreReponse($ws, $id, $userId) : null;
+            if ($autre !== null) {
+                return [$autre, null];
             }
             $refus = $this->refusDeRepondre($ws, $id, verrouiller: true);
             $l = $this->ligne($ws, $id);
@@ -266,6 +280,37 @@ final class ServiceReponses
 
             return ['reserve', $libre];
         }) ?? [RefusDeRepondre::ILLISIBLE, null];
+    }
+
+    /** Les départs de cette réponse, toutes clés confondues. */
+    private function departs(string $ws, int $id): Builder
+    {
+        return DB::table('envoi_departs')->where('workspace_id', $ws)->whereRaw('starts_with(cle_depart, ?)', [EchangesEnvoyes::cleReponse($id, '')]);
+    }
+
+    /**
+     * Une autre réponse est en route pour cette personne ; à lire sous le verrou de la réponse. Issue inconnue : bloque jusqu'à être connue. Partie
+     * depuis peu, d'un collègue : il n'a pas pu la lire avant d'écrire. Le complément de la même personne passe. Horloge de la base, qui date `maj_le`.
+     */
+    private function autreReponse(string $ws, int $id, string $userId): ?string
+    {
+        if ($this->departs($ws, $id)->where('issue', 'en_cours')->exists()) {
+            return 'reponse_en_cours';
+        }
+
+        return $this->departs($ws, $id)->where('issue', 'parti')->where('user_id', '<>', $userId)
+            ->whereRaw('maj_le > now() - make_interval(mins => ?)', [self::MINUTES_COLLEGUE])->exists() ? 'collegue_a_repondu' : null;
+    }
+
+    /**
+     * Processus arrêté entre la réservation et la confirmation : rien n'est parti (l'appel vient après), et rien ne partira (`confirmerDepart` refuse un
+     * départ abandonné, sous ce même verrou). Sans cela, il bloquerait la conversation pour toujours.
+     */
+    private function abandonnerJamaisConfirmes(string $ws, int $id): void
+    {
+        $this->departs($ws, $id)->where('issue', 'en_cours')->whereRaw('maj_le < now() - make_interval(mins => ?)', [self::MINUTES_SANS_CONFIRMATION])
+            ->whereNotExists(static fn ($q) => $q->selectRaw('1')->from('envoi_journal_commandes as j')->where('j.workspace_id', $ws)->where('j.commande', self::CONFIRMEE)->whereColumn('j.cle_idempotence', 'envoi_departs.cle_depart'))
+            ->update(['issue' => 'abandonne', 'motif_abandon' => 'jamais_confirme']);
     }
 
     /**
@@ -466,7 +511,7 @@ final class ServiceReponses
                 throw new \DomainException(self::STOP_DEFINITIF);
             }
             if ($classement === 'stop') {
-                foreach (self::aOpposer($l) as $empreinte) {
+                foreach ($this->aOpposer($ws, $l) as $empreinte) {
                     $this->opposer($ws, $empreinte);
                 }
             }
@@ -614,14 +659,19 @@ final class ServiceReponses
     }
 
     /**
-     * Les adresses qu'un STOP ferme, dans un seul ordre : deux STOP qui se croisent prennent leurs verrous de la même façon.
+     * Les adresses qu'un STOP ferme : qui a écrit, à qui on avait écrit et, après une de nos réponses, la première adresse. Dans un seul ordre : deux STOP
+     * qui se croisent prennent leurs verrous de la même façon.
      *
      * @param  LigneReponse  $l
      * @return list<string>
      */
-    private static function aOpposer(object $l): array
+    private function aOpposer(string $ws, object $l): array
     {
-        $empreintes = array_unique(array_filter([(string) $l->emp_evt, (string) $l->emp_dest]));
+        // Le message répond à l'une de NOS réponses : `emp_dest` n'est plus la première adresse. Un message rattaché à la main à l'envoi d'un collègue, lui, n'oppose pas le collègue.
+        $suite = DB::table('envoi_evenements as e')->join('envoi_injections_locales as i', fn ($j) => $j->on('i.workspace_id', '=', 'e.workspace_id')->on('i.id_injection', '=', 'e.id_injection'))
+            ->where('e.workspace_id', $ws)->where('e.id', $l->evenement_id)->whereRaw("starts_with(i.cle_idempotence, 'reponse-')")->exists();
+        $conversation = $suite ? DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('id', $this->effets->conversation($ws, $l))->pluck('empreinte_adresse')->all() : [];
+        $empreintes = array_values(array_unique(array_filter(array_map(static fn (mixed $e): string => trim((string) $e), [$l->emp_evt, $l->emp_dest, ...$conversation]))));
         sort($empreintes);
 
         return $empreintes;

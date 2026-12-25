@@ -30,16 +30,35 @@ final class Sources
     }
 
     /**
+     * Nom de la source demandée, par son nom OU par son IP (le CRM connaît l'IP liée au domaine, pas le nom) ; null si elle n'est
+     * pas dans la liste, jamais une autre. Les IP sont comparées sous leur forme binaire (IPv6 abrégée ou non).
+     */
+    public function nomDe(string $demandee): ?string
+    {
+        if (in_array($demandee, $this->noms(), true)) {
+            return $demandee;
+        }
+        $ip = filter_var($demandee, FILTER_VALIDATE_IP) === false ? null : inet_pton($demandee);
+        foreach ($this->etat()['ips'] as $nom => $connue) {
+            if ($ip !== null && inet_pton($connue) === $ip) {
+                return (string) $nom;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Sans exception, pour la pause SEULEMENT : tous les noms lisibles, même si la liste est refusée (IP fausse, trop de
      * sources…). Une injection passe toujours par noms().
      *
-     * @return array{noms: list<string>, valide: bool}
+     * @return array{noms: list<string>, valide: bool, ips: array<array-key, string>} ips : nom => IP, les lisibles
      */
     public function etat(): array
     {
         $d = is_readable($this->fichier) ? json_decode((string) file_get_contents($this->fichier)) : null;
         $d = $d instanceof \stdClass ? get_object_vars($d) : []; // un tableau JSON n'a pas de noms
-        $noms = [];
+        $noms = $ips = [];
         $valide = $d !== [] && count($d) <= self::MAX;
         foreach ($d as $nom => $ip) {
             if (preg_match(self::NOM, (string) $nom) === 1) {
@@ -47,9 +66,13 @@ final class Sources
             } else {
                 $valide = false;
             }
-            $valide = $valide && is_string($ip) && filter_var($ip, FILTER_VALIDATE_IP) !== false;
+            if (is_string($ip) && filter_var($ip, FILTER_VALIDATE_IP) !== false) {
+                $ips[$nom] = $ip;
+            } else {
+                $valide = false;
+            }
         }
 
-        return ['noms' => $noms, 'valide' => $valide];
+        return ['noms' => $noms, 'valide' => $valide, 'ips' => $ips];
     }
 }

@@ -140,7 +140,7 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, RepriseDatee, ServeurE
 
             return $this->incertain($cle, $id, $jeton);
         } catch (InjectionEnAttente $a) {
-            // La passerelle demande d'attendre : rien n'est parti. Sans échéance, la même clé repart au prochain
+            // La passerelle demande d'attendre, ou l'IP du domaine n'est pas connue : rien n'est parti. Sans échéance, la même clé repart au prochain
             // passage ; report d'ATTENTE, donc jamais de compteur ni d'arrêt de l'inscription.
             $this->noter($cle, $id, 'reporte', $jeton);
             $this->alerterAttente($a->motif);
@@ -379,8 +379,8 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, RepriseDatee, ServeurE
             app(EmetteurAlerteSante::class)->alerter($this->workspaceId, $this->source, new Constat(
                 'injection_en_attente_' . $motif,
                 Constat::ATTENTION,
-                'Le serveur d\'envoi demande d\'attendre (' . $motif . '). Rien n\'est parti et aucun contact n\'est écarté : '
-                . 'les envois repartiront seuls une fois la cause levée. Vérifier le serveur d\'envoi.',
+                'Envoi en attente (' . $motif . '). Rien n\'est parti et aucun contact n\'est écarté : '
+                . 'les envois repartiront seuls une fois la cause levée. ' . (InjectionEnAttente::CONSIGNES[$motif] ?? 'Vérifier le serveur d\'envoi.'),
             ));
         } catch (Throwable $e) {
             Log::error('envoi.kumo_alerte_attente_en_panne', ['workspace_id' => $this->workspaceId, 'motif' => $motif, 'classe' => $e::class]);

@@ -493,6 +493,7 @@ final class Passerelle
         }
         try {
             $noms = $this->sources->noms();
+            $nom = $demandee === null ? null : $this->sources->nomDe($demandee);
         } catch (\RuntimeException) {
             return [null, Reponse::erreur(503, 'sources_invalides')];
         }
@@ -501,7 +502,7 @@ final class Passerelle
             return count($noms) === 1 ? [$noms[0], null] : [null, Reponse::erreur(503, 'source_requise')];
         }
 
-        return in_array($demandee, $noms, true) ? [$demandee, null] : [null, Reponse::erreur(422, 'source_inconnue')];
+        return $nom !== null ? [$nom, null] : [null, Reponse::erreur(422, 'source_inconnue')];
     }
 
     /** Issue inconnue (délai du moteur dépassé après l'envoi) : gardée telle quelle et rejouée, jamais ré-exécutée. */

@@ -45,6 +45,28 @@ final class EtiquettesTest extends PasserelleTestCase
         $this->assertSame('ip-2', $this->kumo->appels[0]['params']['source']);
     }
 
+    public function test_source_donnee_par_son_ip(): void
+    {
+        $this->ecrireSources(['ip-1' => '192.0.2.1', 'ip-2' => '192.0.2.2', '3' => '2001:db8::1']);
+        foreach ([['192.0.2.2', self::ID_1, 'ip-2'], ['2001:DB8:0::1', self::ID_2, '3']] as $i => [$ip, $id, $nom]) {
+            $this->assertSame(202, $this->injecter(['source' => $ip, 'id_injection' => $id])->statut);
+            $this->assertSame($nom, $this->kumo->appels[$i]['params']['source']);
+        }
+    }
+
+    public function test_ip_absente_ou_mal_ecrite_422_jamais_une_autre(): void
+    {
+        foreach (['192.0.2.9', '192.0.2.01', '192.0.2.1 ', '192.0.2.1,192.0.2.2', '0', ''] as $demandee) {
+            $this->assertRefus(422, 'source_inconnue', $this->injecter(['source' => $demandee]));
+        }
+    }
+
+    public function test_ip_dans_une_liste_invalide_503(): void
+    {
+        $this->ecrireSources(['ip-1' => '192.0.2.1', 'ip-2' => 'pas-une-ip']);
+        $this->assertRefus(503, 'sources_invalides', $this->injecter(['source' => '192.0.2.1']));
+    }
+
     public function test_source_inconnue_422(): void
     {
         $this->assertRefus(422, 'source_inconnue', $this->injecter(['source' => 'ip-9']));

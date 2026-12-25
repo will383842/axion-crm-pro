@@ -54,7 +54,7 @@ Exécutés par le workflow dédié `.github/workflows/passerelle-envoi.yml` (fil
 - `infra/serveur-envoi/tests/lancer-tests.sh` ignore, pour le scanner de littéraux, le seul fichier `passerelle/composer.lock` (URL de paquets générées par Composer, non éditables) ; `vendor/` n'est pas versionné.
 
 ## Étiquettes d'envoi (ENV-L1-ETIQ)
-`POST /v1/injections` accepte un champ facultatif `source`. La passerelle compose `X-Tenant: <espace>.<source>` et
+`POST /v1/injections` accepte un champ facultatif `source` : le nom d'une source, ou son IP. La passerelle compose `X-Tenant: <espace>.<source>` et
 `X-Campaign: <id_injection>` ; `kumomta/etiquettes.lua` les vérifie puis les retire avant la signature DKIM (un message
 qui les porte déjà : 422). Sources : `/etc/axion-envoi/sources.json`, `{"nom": "ip"}`, 8 au plus (`PASSERELLE_SOURCES`
 pour un autre chemin). Liste invalide : 503 `sources_invalides` ; plusieurs sources sans champ : 503 `source_requise` ;
@@ -66,7 +66,9 @@ IP comme PHP (cas communs : `../tests/cas-ip.txt`).
 **Reprise du même `id_injection`** : après un 429 ou un 503 où rien n'est parti (pause, sources, connexion refusée), la
 réservation est rendue et un message recomposé est accepté. Délai dépassé ou coupure APRÈS connexion au moteur, ou processus
 disparu en cours d'appel : 504 `issue_incertaine`, jamais rendue, jamais renvoyée. Issue connue ou en cours et autre corps : 409.
-Côté CRM, `espace_en_pause`, `source_requise`, `sources_invalides`, `indisponible` et `injection_en_cours` sont une
+Le CRM envoie l'IP liée au domaine d'envoi (`envoi:domaine-ip`) dès que l'espace a connu plusieurs IP ; avec une seule, il n'envoie pas
+le champ. Une IP absente de la liste est refusée, jamais remplacée par une autre.
+Côté CRM, `espace_en_pause`, `source_requise`, `source_inconnue`, `sources_invalides`, `indisponible` et `injection_en_cours` sont une
 attente (sans compteur) ; hors pause, une alerte par espace, par cause et par heure.
 Reprise : un 404 du moteur (suspension expirée, remplacée ou perdue) compte comme levée.
 `sources.json` est monté dans KumoMTA comme fichier seul : après l'avoir REMPLACÉ (`mv`, `install`, la plupart des

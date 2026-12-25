@@ -296,6 +296,34 @@ rm -f "$tmpd/pwned"; { cat "$vals"; echo "IP_ENVOI=\$(touch $tmpd/pwned)"; echo 
 [[ $rc -ne 0 && ! -e "$tmpd/pwned" ]] && ok "m1 le fichier de valeurs n'est JAMAIS execute (\$(...) ; inertes)" || bad "m1 le fichier de valeurs a execute du code (rc=$rc)"
 printf '# commentaire\nIP_INCONNUE=192.0.2.5\n' >>"$tmpd/v5.env"; { cat "$vals" "$tmpd/v5.env"; } >"$tmpd/v6.env"; out="$(bl "$tmpd/v6.env")"; [[ $? -ne 0 && "$out" == *IP_INCONNUE* ]] && ok "m1 cle inconnue refusee (faute de frappe)" || bad "m1 cle inconnue acceptee"
 { cat "$vals"; echo 'IP_GESTION=192.0.2.10'; } >"$tmpd/v3.env"; out="$(bl "$tmpd/v3.env")"; [[ $? -ne 0 ]] && ok "m1 IP_ENVOI et IP_GESTION identiques refusees" || bad "m1 IP identiques acceptees"
+# PLUSIEURS IP D'ENVOI : IP_ENVOI = une IPv4, ou 2 a 8 IPv4 separees par des virgules, sans espace ni doublon.
+IPS2=192.0.2.10,192.0.2.12
+avec_ips() ( valeurs_doc; export IP_ENVOI="$1"; shift; source "$LIB"; "$@" )
+avec_ips "$IPS2" rendre "$D/nftables.conf" "$tmpd/nft2.rendu" 2>/dev/null
+chk  "IPS pare-feu : les deux IP dans le define" grep -qxF 'define ip_envoi = { 192.0.2.10, 192.0.2.12 }' "$tmpd/nft2.rendu"
+chk  "IPS pare-feu : verifier-nftables --rendu accepte la liste" avec_ips "$IPS2" bash "$V" --rendu "$tmpd/nft2.rendu"
+nochk "IPS temoin : une IP de plus que les valeurs est refusee" avec_ips 192.0.2.10 bash "$V" --rendu "$tmpd/nft2.rendu"
+rendre_reel "$D/nftables.conf" "$tmpd/nft.rendu1" 2>/dev/null
+nochk "IPS temoin : rendu a une IP refuse pour deux valeurs" avec_ips "$IPS2" bash "$V" --rendu "$tmpd/nft.rendu1"
+chk  "IPS une seule IP : define inchange" grep -qxF 'define ip_envoi = 192.0.2.10' "$tmpd/nft.rendu1"
+if command -v nft >/dev/null && nftc "$tmpd/nft.rendu1"; then chk "IPS nft -c accepte la liste" nftc "$tmpd/nft2.rendu"; else echo "skip nft -c liste (nft absent ou sans droits)"; fi
+{ cat "$vals"; echo "IP_ENVOI=$IPS2"; } >"$tmpd/ips.env"; out="$(bl "$tmpd/ips.env")"; rc=$?
+[[ $rc == 0 && "$out" == *"termine."* ]] && ok "IPS installateur a blanc : liste acceptee" || bad "IPS installateur a blanc rc=$rc: $out"
+H9="$(printf ',192.0.2.%s' {100..108})"
+chk  "IPS huit IP acceptees" avec_ips "${H9:1:-12}" valider_valeurs
+for cas in 192.0.2.10,192.0.2.10 192.0.2.10, ,192.0.2.10 192.0.2.10,,192.0.2.12 '192.0.2.10, 192.0.2.12' '192.0.2.10 192.0.2.12' 192.0.2.10,192.0.2.0/24 \
+           192.0.2.10,192.0.2.11 "192.0.2.10,$Z4" 192.0.2.10-192.0.2.12 '{ 192.0.2.10, 192.0.2.12 }' "${H9:1}"; do
+  { cat "$vals"; echo "IP_ENVOI=$cas"; } >"$tmpd/ips.env"; out="$(bl "$tmpd/ips.env")"; rc=$?
+  [[ $rc -ne 0 && "$out" == *"valeur invalide : IP_ENVOI"* ]] && ok "IPS liste refusee : $cas" || bad "IPS liste NON refusee : $cas (rc=$rc)"
+done
+[[ "$(avec_ips 192.0.2.10 sources_json)" == '{"ip-1":"192.0.2.10"}' ]] && ok "IPS sources.json : une IP, inchange" || bad "IPS sources.json a une IP"
+[[ "$(avec_ips "$IPS2" sources_json)" == '{"ip-1":"192.0.2.10","ip-2":"192.0.2.12"}' ]] && ok "IPS sources.json : une source par IP" || bad "IPS sources.json a deux IP"
+avec_ips "$IPS2" sources_json >"$tmpd/sources.json"
+ecarts() { avec_ips "$1" sources_ecarts "$tmpd/sources.json" 2>&1; }
+[[ -z "$(ecarts "$IPS2")" ]] && ok "IPS sources.json conforme : aucun avertissement" || bad "IPS sources.json conforme : averti"
+[[ "$(ecarts "$IPS2,192.0.2.1")" == *"192.0.2.1 "*absente* ]] && ok "IPS IP absente de sources.json signalee (192.0.2.1 n'est pas 192.0.2.10)" || bad "IPS IP absente non signalee"
+[[ "$(ecarts 192.0.2.10)" == *"192.0.2.12 "*pare-feu* ]] && ok "IPS IP de sources.json hors pare-feu signalee" || bad "IPS IP hors pare-feu non signalee"
+chk  "IPS installateur : ecrit et compare sources.json par la bibliotheque" bash -c "grep -q 'sources_json >' '$I' && grep -q 'sources_ecarts /etc/axion-envoi/sources.json' '$I'"
 # Le fichier RENDU repasse par verifier-nftables.sh (mode --rendu) avant nft -c.
 verif_rendu() ( valeurs_doc; bash "$V" --rendu "$1" )
 rendre_reel "$D/nftables.conf" "$tmpd/nft.rendu" 2>/dev/null

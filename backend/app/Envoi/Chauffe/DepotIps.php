@@ -33,6 +33,12 @@ final class DepotIps
         return $ref === null ? null : (string) $ref;
     }
 
+    /** L'espace a-t-il connu PLUSIEURS IP ? Les IP retirées comptent : un domaine resté sur l'une d'elles ne doit pas partir par l'autre. */
+    public function plusieursIps(string $ws): bool
+    {
+        return WorkspaceContext::run($ws, fn (): int => DB::table('envoi_ips')->where('workspace_id', $ws)->count()) > 1;
+    }
+
     /** @return array{prospection: list<string>, lettre: list<string>, reseau?: list<string>} IP non retirées, triées ; `reseau` présent seulement s'il y en a (V2-36d). */
     public function ipsParFlux(string $ws): array
     {

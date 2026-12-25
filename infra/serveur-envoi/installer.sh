@@ -8,6 +8,7 @@
 # vers <ip-gestion>:443 ; WireGuard = administration seulement (pair = poste admin).
 # Valeurs reelles : /etc/axion-envoi/valeurs.env (hors depot) avec
 #   IP_ENVOI IP_GESTION IP_CRM_PROD IP_RESOLVEUR IP_TUNNEL IP_TUNNEL_ADMIN PORT_WG CLE_PUBLIQUE_ADMIN
+#   (IP_ENVOI : une IPv4, ou plusieurs separees par des virgules, sans espace, 8 au plus)
 set -euo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -119,12 +120,12 @@ if [[ $REEL == 1 ]]; then
   install -d -m 0755 /etc/axion-envoi
   install -m 0644 "$SRC/kumomta/sources.lua" "$CIBLE/kumomta/sources.lua"
   install -m 0644 "$SRC/kumomta/etiquettes.lua" "$CIBLE/kumomta/etiquettes.lua"
-  # Liste des sources : creee avec la seule IP d'envoi si elle manque, jamais ecrasee.
+  # Liste des sources : creee avec les IP d'envoi (ip-1, ip-2...) si elle manque, jamais ecrasee.
   if [[ ! -e /etc/axion-envoi/sources.json ]]; then
-    printf '{"ip-1":"%s"}\n' "$IP_ENVOI" >"$tmpd/sources.json"
+    sources_json >"$tmpd/sources.json"
     install -m 0644 "$tmpd/sources.json" /etc/axion-envoi/sources.json
-  elif ! grep -qF -- "\"$IP_ENVOI\"" /etc/axion-envoi/sources.json; then
-    echo "AVERTISSEMENT : IP_ENVOI absente de /etc/axion-envoi/sources.json (non modifie) : corriger puis redemarrer kumomta-envoi" >&2
+  else
+    sources_ecarts /etc/axion-envoi/sources.json
   fi
   install -d -m 0700 /etc/wireguard
   install -m 0600 "$tmpd/wg0.conf" /etc/wireguard/wg0.conf

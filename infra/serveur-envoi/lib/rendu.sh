@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Bibliotheque PARTAGEE : l'installateur ET les tests sourcent ce fichier (une seule
 # logique de rendu, jamais dupliquee). A sourcer ; ne rien executer a la source.
+# IP_ENVOI : une IPv4, ou 2 a 8 IPv4 separees par des virgules (ip-1, ip-2... dans l'ordre).
 # Variables attendues : IP_ENVOI IP_GESTION IP_CRM_PROD IP_RESOLVEUR IP_TUNNEL
 #                       IP_TUNNEL_ADMIN PORT_WG CLE_PUBLIQUE_ADMIN
 # CLE_PRIVEE_FICHIER (defaut /etc/wireguard/cle-privee) : cle du serveur, lue PAR FICHIER.
@@ -11,6 +12,34 @@ ip4_valide() { # ip4_valide <valeur>
   [[ "$1" =~ ^${_octet}\.${_octet}\.${_octet}\.${_octet}$ ]] || return 1
   case "$1" in 0.*|127.*|255.*) return 1 ;; esac   # generique, loopback, reservee/diffusion
   return 0
+}
+IPS_ENVOI_MAX=8   # comme sources.json (passerelle/src/Sources.php, kumomta/sources.lua)
+# IP d'envoi, une par ligne ; code 1 si la liste n'est pas EXACTEMENT « ip » ou « ip,ip,... » (ni espace, ni vide, ni doublon).
+ips_envoi() {
+  local -a l; local ip vues=,
+  [[ "${IP_ENVOI:-}" =~ ^[0-9.]+(,[0-9.]+)*$ ]] || return 1
+  IFS=, read -r -a l <<<"$IP_ENVOI"
+  (( ${#l[@]} <= IPS_ENVOI_MAX )) || return 1
+  for ip in "${l[@]}"; do
+    ip4_valide "$ip" && [[ "$vues" != *",$ip,"* ]] || return 1
+    vues+="$ip,"
+  done
+  printf '%s\n' "${l[@]}"
+}
+# Forme nftables : « ip » seule, ou l'ensemble « { ip, ip } ».
+ips_envoi_nft() { if [[ "$IP_ENVOI" == *,* ]]; then printf '{ %s }' "${IP_ENVOI//,/, }"; else printf '%s' "$IP_ENVOI"; fi; }
+# Contenu de sources.json : une source par IP.
+sources_json() { ips_envoi | awk '{ printf "%s\"ip-%d\":\"%s\"", (NR > 1 ? "," : "{"), NR, $0 } END { print "}" }'; }
+# Ecarts entre les IP d'envoi et un sources.json existant (jamais modifie) : une ligne par IP en trop ou en moins.
+sources_ecarts() { # sources_ecarts <fichier>
+  local ip dedans
+  dedans="$(grep -Eo '"([0-9]{1,3}\.){3}[0-9]{1,3}"' "$1" | tr -d '"')"
+  while read -r ip; do
+    grep -qxF -- "$ip" <<<"$dedans" || echo "AVERTISSEMENT : $ip (IP_ENVOI) absente de $1 (non modifie) : corriger puis redemarrer kumomta-envoi" >&2
+  done < <(ips_envoi)
+  while read -r ip; do
+    [[ -z "$ip" ]] || grep -qxF -- "$ip" < <(ips_envoi) || echo "AVERTISSEMENT : $ip (dans $1) hors de IP_ENVOI : le pare-feu bloque ses envois" >&2
+  done <<<"$dedans"
 }
 port_valide() { [[ "$1" =~ ^[0-9]{1,5}$ ]] && (( 10#$1 >= 1 && 10#$1 <= 65535 )); }
 cle_wg_valide() { [[ "$1" =~ ^[A-Za-z0-9+/]{43}=$ ]]; } # cle WireGuard : base64 de 32 octets = 44 car.
@@ -35,12 +64,13 @@ charger_valeurs() { # charger_valeurs <fichier>
 # valider_valeurs : code 0 si tout est conforme ; sinon nomme chaque variable fautive.
 valider_valeurs() {
   local v ko=0
-  for v in IP_ENVOI IP_GESTION IP_CRM_PROD IP_RESOLVEUR IP_TUNNEL IP_TUNNEL_ADMIN; do
+  ips_envoi >/dev/null || { echo "valeur invalide : IP_ENVOI (une IPv4, ou 2 a $IPS_ENVOI_MAX IPv4 differentes separees par des virgules, sans espace)" >&2; ko=1; }
+  for v in IP_GESTION IP_CRM_PROD IP_RESOLVEUR IP_TUNNEL IP_TUNNEL_ADMIN; do
     ip4_valide "${!v:-}" || { echo "valeur invalide : $v (une IPv4 unique attendue, ni /masque, ni plage, ni adresse generique)" >&2; ko=1; }
   done
   port_valide "${PORT_WG:-}" || { echo "valeur invalide : PORT_WG (entier 1-65535)" >&2; ko=1; }
   cle_wg_valide "${CLE_PUBLIQUE_ADMIN:-}" || { echo "valeur invalide : CLE_PUBLIQUE_ADMIN (cle WireGuard base64, 44 caracteres)" >&2; ko=1; }
-  [[ "${IP_ENVOI:-}" != "${IP_GESTION:-x}" ]] || { echo "valeur invalide : IP_ENVOI et IP_GESTION doivent differer" >&2; ko=1; }
+  [[ ",${IP_ENVOI:-}," != *",${IP_GESTION:-x},"* ]] || { echo "valeur invalide : IP_ENVOI et IP_GESTION doivent differer" >&2; ko=1; }
   [[ "${IP_TUNNEL:-}" != "${IP_TUNNEL_ADMIN:-x}" ]] || { echo "valeur invalide : IP_TUNNEL et IP_TUNNEL_ADMIN doivent differer" >&2; ko=1; }
   return "$ko"
 }
@@ -50,7 +80,7 @@ valider_valeurs() {
 # Marqueur = motif ferme <[a-z][a-z0-9-]*> : « <-> » ou « <=> » en commentaire n'en est pas un.
 rendre() { # rendre <modele> <sortie>
   local cle="${CLE_PRIVEE_FICHIER:-/etc/wireguard/cle-privee}"
-  sed -e "s|<ip-envoi>|$IP_ENVOI|g" -e "s|<ip-gestion>|$IP_GESTION|g" \
+  sed -e "s|<ip-envoi>|$(ips_envoi_nft)|g" -e "s|<ip-gestion>|$IP_GESTION|g" \
       -e "s|<ip-crm-prod>|$IP_CRM_PROD|g" -e "s|<ip-resolveur>|$IP_RESOLVEUR|g" \
       -e "s|<ip-tunnel-admin>|$IP_TUNNEL_ADMIN|g" -e "s|<ip-tunnel>|$IP_TUNNEL|g" \
       -e "s|<port-wg>|$PORT_WG|g" -e "s|<cle-publique-admin>|$CLE_PUBLIQUE_ADMIN|g" "$1" \

@@ -14,6 +14,8 @@ use PHPUnit\Framework\TestCase;
  *   PASSERELLE_WORKSPACE  UUID de l'espace de test
  *   PASSERELLE_CLE        clé HMAC de TEST de cet espace (jamais une clé de production)
  *   PASSERELLE_CLE_ID     identifiant de clé (défaut « 1 »)
+ *   PASSERELLE_SOURCE     nom d'une source d'envoi, et PASSERELLE_SOURCE_IP son IP ; PASSERELLE_SOURCE_IP_ABSENTE une IP hors de sa liste
+ *   PASSERELLE_URL_DEUX   (facultatif) même espace et même clé, passerelle à PLUSIEURS sources ; absent : le cas est ignoré
  *   PASSERELLE_CURSEUR_PURGE  (facultatif) un curseur situé SOUS la borne de purge ; absent : le cas 410 est ignoré
  * La passerelle de test pilote un faux KumoMTA : aucun envoi réel.
  */
@@ -174,10 +176,10 @@ final class ConformiteTest extends TestCase
     }
 
     /** @return array{0:int,1:string,2:array<string,string>} */
-    private function injecter(string $id, bool $desinscription = true): array
+    private function injecter(string $id, bool $desinscription = true, ?string $source = null): array
     {
         $corps = json_encode(['id_injection' => $id, 'mail_from' => self::MAIL_FROM, 'rcpt_to' => 'cible@client.example.test',
-            'message' => base64_encode(self::message($desinscription))], JSON_THROW_ON_ERROR);
+            'message' => base64_encode(self::message($desinscription))] + ($source === null ? [] : ['source' => $source]), JSON_THROW_ON_ERROR);
         [$chemin, $h] = $this->signer('POST', '/v1/injections', '', $corps);
 
         return $this->appeler('POST', $chemin, $h, $corps);
@@ -197,6 +199,31 @@ final class ConformiteTest extends TestCase
         [$statut3, $corps3] = $this->injecter(self::uuid(), false);
         $this->assertSame(422, $statut3, 'sans List-Unsubscribe : refus de conformité');
         $this->assertSame('conformite', json_decode($corps3, true)['erreur']);
+    }
+
+    public function test_source_par_nom_ou_par_ip_et_ip_absente_refusee(): void
+    {
+        foreach (['PASSERELLE_SOURCE', 'PASSERELLE_SOURCE_IP'] as $variable) {
+            $this->assertNotSame('', (string) getenv($variable), $variable.' requis');
+            $this->assertSame(202, $this->injecter(self::uuid(), source: (string) getenv($variable))[0], $variable);
+        }
+        [$statut, $corps] = $this->injecter(self::uuid(), source: (string) getenv('PASSERELLE_SOURCE_IP_ABSENTE'));
+        $this->assertSame(422, $statut, 'IP absente de la liste : jamais une autre IP');
+        $this->assertSame('source_inconnue', json_decode($corps, true)['erreur']);
+    }
+
+    public function test_plusieurs_sources_la_source_est_exigee(): void
+    {
+        $url = (string) getenv('PASSERELLE_URL_DEUX');
+        if ($url === '') {
+            $this->markTestSkipped('PASSERELLE_URL_DEUX absent : cas à plusieurs sources ignoré.');
+        }
+        $this->url = rtrim($url, '/');
+        $id = self::uuid();
+        [$statut, $corps] = $this->injecter($id);
+        $this->assertSame(503, $statut);
+        $this->assertSame('source_requise', json_decode($corps, true)['erreur']);
+        $this->assertSame(202, $this->injecter($id, source: (string) getenv('PASSERELLE_SOURCE_IP'))[0], 'même id rejouable avec la source');
     }
 
     public function test_etat_dune_injection_connue_et_inconnue(): void

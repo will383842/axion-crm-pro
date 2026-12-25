@@ -525,7 +525,7 @@ final class ServiceReponses
      * `$leverDoute` : cette personne confirme répondre bien que l'adresse d'origine soit introuvable. Noté seulement si ce doute existe
      * (`DOUTE_LEVE`, avec son auteur) ; une réponse déjà reliée garde alors sa fiche. Rejouable. Fiche et doute se lisent sous le verrou :
      * si un collègue vient de relier ailleurs, son choix est gardé et le doute n'est pas levé (personne n'a confirmé pour cette fiche-là).
-     * Demandé, `doute_leve` le dit : faux si le doute retient encore la réponse.
+     * Demandé, `doute_leve` le dit : vrai seulement si le doute est levé au nom de cette personne et qu'aucun autre refus n'est arrivé entre-temps.
      *
      * @return array{0: string, 1: ?array<string, mixed>} [état, résultat] : ok | inconnue | organisation_inconnue
      */
@@ -541,8 +541,8 @@ final class ServiceReponses
             return DB::transaction(function () use ($ws, $userId, $id, $prenom, $nom, $organisation, $provenance, $leverDoute, $email, $avant): array {
                 $this->verrou($ws, $id);
                 $l = $this->ligne($ws, $id) ?? $avant;
-                $retenue = $leverDoute && $this->refusDeRepondre($ws, $id) === 'origine_introuvable';
-                $doute = $retenue && $l->contact_id === $avant->contact_id;
+                $refus = $leverDoute ? $this->refusDeRepondre($ws, $id) : null;
+                $doute = $refus === 'origine_introuvable' && $l->contact_id === $avant->contact_id;
                 $contactId = $leverDoute && $l->contact_id !== null ? $l->contact_id : DB::table('contacts')->where('workspace_id', $ws)->where('email', $email)->orderBy('id')->value('id');
                 if ($contactId === null) {
                     $societe = $organisation === null ? null : DB::table('companies')->where('workspace_id', $ws)
@@ -582,7 +582,11 @@ final class ServiceReponses
                     ]);
                 }
 
-                return ['ok', $this->resumeDe($ws, $id) + ['resume_crm' => null] + ($leverDoute ? ['doute_leve' => ! $retenue || $doute] : [])];
+                // Le dernier geste, relu : sa propre confirmation, notée à l'instant ou déjà avant (rejeu) ; jamais celle d'un collègue.
+                $aSonNom = $leverDoute && in_array($refus, [null, 'origine_introuvable'], true) && ($g = DB::table('envoi_reponses_classements')->where('reponse_id', $id)
+                    ->where('geste', 'fiche')->orderByDesc('id')->first(['auteur_id', 'confiance'])) !== null && $g->auteur_id === $userId && (int) $g->confiance === self::DOUTE_LEVE;
+
+                return ['ok', $this->resumeDe($ws, $id) + ['resume_crm' => null] + ($leverDoute ? ['doute_leve' => $aSonNom] : [])];
             });
         });
     }

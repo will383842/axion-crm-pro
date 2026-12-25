@@ -254,8 +254,8 @@ paths:
                       doute_leve:
                         type: boolean
                         description: |
-                          Seulement si `lever_doute` est demandé. Faux : un collègue vient de relier cette réponse à une autre fiche, la confirmation
-                          n'est pas enregistrée et `repondre` refuserait encore (`origine_introuvable`).
+                          Seulement si `lever_doute` est demandé. Vrai : la confirmation est enregistrée au nom de la personne connectée. Faux : la
+                          réponse a changé entre-temps (collègue, opposition), rien n'est annoncé à son nom ; `repondre` peut encore refuser.
   /envoi/reponses/raccourcis:
     get:
       operationId: listerRaccourcis

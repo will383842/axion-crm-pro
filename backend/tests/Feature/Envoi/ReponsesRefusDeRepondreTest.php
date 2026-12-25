@@ -155,11 +155,11 @@ test('registre illisible : refus, et le journal ne porte aucune adresse', functi
 })->with([['envoi_oppositions_registre', 'portee'], ['rgpd_requests', 'subject_email'], ['contacts', 'email']]);
 
 /** « Relier à une fiche » ; `$lever` : la personne connectée confirme lever le contrôle de l'adresse d'origine. */
-function refRelier(object $t, int $id, bool $lever): void
+function refRelier(object $t, int $id, bool $lever, bool $aSonNom = true): void
 {
     $r = $t->actingAs($t->owner)->postJson("/api/v1/envoi/reponses/{$id}/creer-fiche", ['prenom' => 'Alex', 'nom' => 'ZZRELIE', 'organisation' => 'ZZ Entreprise', 'provenance' => 'test'] + ($lever ? ['lever_doute' => true] : []))->assertOk();
-    // Sans demande de lever le doute, le champ n'y est pas ; demandé, et personne n'a relié ailleurs entre-temps : vrai.
-    expect($r->json('doute_leve'))->toBe($lever ? true : null)
+    // Sans demande de lever le doute, le champ n'y est pas ; demandé : vrai seulement si la confirmation est notée au nom de qui la fait.
+    expect($r->json('doute_leve'))->toBe($lever ? $aSonNom : null)
         ->and(ContratOpenApiEnvoi::ecartsReponse('reponses.yaml', '/envoi/reponses/{id}/creer-fiche', 'post', 200, $r->json()))->toBe([]);
 }
 
@@ -196,10 +196,27 @@ test('déjà reliée : le doute est quand même montré ; le lever garde la fich
 
 test('confirmer sans qu’il y ait de doute ne note aucun doute levé ; une valeur autre que vrai ou faux est refusée', function () {
     $id = refReponse($this->ws);
-    refRelier($this, $id, true);
+    refRelier($this, $id, true, aSonNom: false);
     expect(array_column(refGestes($id), 2))->toBe([false]);
     $this->actingAs($this->owner)->postJson("/api/v1/envoi/reponses/{$id}/creer-fiche", ['prenom' => 'A', 'nom' => 'B', 'provenance' => 'test', 'lever_doute' => 'oui'])->assertStatus(422);
 });
+
+test('« enregistrée à votre nom » seulement si c’est vrai : pas quand un collègue a déjà levé le doute, ni quand une opposition arrive avant', function (string $course, string $code, array $gestes) {
+    $id = refReponse($this->ws, 'partie@exemple.test');
+    refLier($this->ws, $id, $this->contact);
+    refRepondre($this, $id, 'origine_introuvable');
+    $collegue = $this->compte($this->ws, 'owner');
+    if ($course === 'collègue') {
+        app(ServiceReponses::class)->creerFiche($this->ws->id, $collegue->id, $id, 'Alex', 'ZZRELIE', null, 'test', true);
+    } else {
+        $course === 'opposition après sa confirmation' && refRelier($this, $id, true);
+        F::opposerDomaine($this->ws->id, 'autre-exemple.test');
+    }
+    refRelier($this, $id, true, aSonNom: false);
+    refRepondre($this, $id, $code);
+    $noms = ['collègue' => $collegue->id, 'moi' => $this->owner->id];
+    expect(array_column(array_filter(refGestes($id), fn (array $g): bool => $g[2]), 0))->toBe(array_map(fn (string $n): string => $noms[$n], $gestes));
+})->with([['collègue', 'envoi_ferme_palier_0', ['collègue']], ['opposition', 'personne_opposee', []], ['opposition après sa confirmation', 'personne_opposee', ['moi']]]);
 
 test('adresse d’origine introuvable, mais dans une liste : c’est l’opposition qui est dite, même une fois le doute levé', function (string $source, string $code) {
     $id = refReponse($this->ws, 'partie@exemple.test');
@@ -331,6 +348,20 @@ test('adresse à la fois propre et générale : le STOP reçu d’elle compte po
     'témoin : seul un collègue y était inscrit en son nom, STOP relié à la main' => [false, 'fiche', 'envoi_ferme_palier_0'],
     'témoin : seul un collègue y était inscrit en son nom, STOP au message général' => [false, 'message général', 'envoi_ferme_palier_0'],
 ]);
+
+test('règle confirmée : le STOP reçu d’une adresse la ferme pour tous ceux qui y sont inscrits en leur nom ; témoin : inscrite ailleurs, la collègue reste ouverte', function (string $adresseCollegue, string $code) {
+    [$une, $collegue] = [F::contact($this->ws->id, $this->entreprise, 'Alex', 'ZZUNE'), F::contact($this->ws->id, $this->entreprise, 'Zoe', 'ZZCOLLEGUE')];
+    refInscrire($this->ws, $this->entreprise, $une, 'partagee@exemple.test');
+    DB::table('envoi_inscriptions')->update(['statut' => 'terminee']);
+    refInscrire($this->ws, $this->entreprise, $collegue, $adresseCollegue);
+    $stop = refReponse($this->ws, null, 'partagee@exemple.test');
+    refLier($this->ws, $stop, $une);
+    $id = refReponse($this->ws, null, 'zoe.soi@exemple.test'); // elle écrit de son adresse à elle
+    refLier($this->ws, $id, $collegue);
+    refRepondre($this, $id, 'envoi_ferme_palier_0');
+    $this->actingAs($this->owner)->postJson("/api/v1/envoi/reponses/{$stop}/classer", ['classement' => 'stop'])->assertOk();
+    refRepondre($this, $id, $code);
+})->with([['partagee@exemple.test', 'personne_opposee'], ['zoe.autre@exemple.test', 'envoi_ferme_palier_0']]);
 
 /** Fusions écrites au journal seulement (garde <- absorbée) : aucune clé étrangère, des identifiants fictifs suffisent. @param list<array{int, int}> $paires */
 function refJournal(Workspace $ws, array $paires): void

@@ -55,7 +55,10 @@ class ProspectsApporteursController extends ApiController
         }
         if (is_string($mot = $r->query('q')) && trim($mot) !== '') {
             $motif = '%' . addcslashes(mb_substr(trim($mot), 0, 100), '\\%_') . '%';
-            $q->where(fn ($w) => $w->where('nom', 'ilike', $motif)->orWhere('url', 'ilike', $motif)->when(! MasquageCoordonnees::requis(), fn ($x) => $x->orWhere('telephone', 'ilike', $motif)));
+            $voir = ! MasquageCoordonnees::requis(); // ce qui est masqué ne se cherche pas : ni téléphone, ni lien de personne
+            $q->where(fn ($w) => $w->where('nom', 'ilike', $motif)
+                ->orWhere(fn ($x) => $x->where('url', 'ilike', $motif)->when(! $voir, fn ($y) => $y->where('url', '!~*', MasquageCoordonnees::HOTES_PROFIL)))
+                ->when($voir, fn ($x) => $x->orWhere('telephone', 'ilike', $motif)));
         }
         $limite = max(1, min(self::LIMITE_MAX, (int) $r->query('limite', 50)));
         $page = max(1, (int) $r->query('page', 1));

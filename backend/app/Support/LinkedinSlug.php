@@ -112,7 +112,8 @@ final class LinkedinSlug
         // vaut mieux ne rien stocker qu'une clé fausse.
         // Même piège de délimiteur qu'au-dessus : `preg_match` rendait `false`,
         // donc cette garde de structure ne rejetait RIEN.
-        if ($slug === '' || preg_match('~[/?#\s]~', $slug)) {
+        // `*` : le texte rendu à la place d'un lien masqué, jamais un profil.
+        if ($slug === '' || preg_match('~[/?#\s*]~', $slug)) {
             return null;
         }
 

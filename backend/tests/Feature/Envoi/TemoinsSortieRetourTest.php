@@ -394,3 +394,21 @@ test('temoins-on et temoins-off ne touchent ni à la pause du registre, ni à se
     expect(tsrLancer('envoi:temoins-off', $this->ws)[0])->toBe(0)->and((new RegistreInjectionsDb)->enPause($this->ws))->toBeTrue()
         ->and(tsrJournal($this->ws, JournalCommandes::PAUSE_REGISTRE))->toHaveCount(1)->and($journal->arretDepuis($this->ws, $repere))->toBeFalse();
 });
+
+test('un rejeu fini et un autre en cours : seul celui qui court est compté', function () {
+    $jour = JourEnvoi::de();
+    $fini = $this->depot->debuterRejeu($this->ws, $jour, 'k1');
+    $this->depot->debuterRejeu($this->ws, $jour, 'k2');
+    expect($this->depot->injectionsSansIssue($this->ws))->toBe(2);
+    $this->depot->finirRejeu($this->ws, $jour, $fini);
+    expect($this->depot->injectionsSansIssue($this->ws))->toBe(1);
+});
+
+test('fin d’un rejeu impossible à écrire : l’envoi accepté le reste, le rejeu demeure compté', function () {
+    AccordFeuVert::sortirDesTemoins($this->ws);
+    tsrReserver($this->ws, 'k1');
+    $this->depot->concluireInjection($this->ws, JourEnvoi::de(), 'k1', 'a_verifier');
+    DB::connection()->beforeExecuting(fn (string $sql, array $b) => in_array('injection_rejeu_fini', $b, true) ? throw new RuntimeException('base en panne') : null);
+    expect(tsrInjecter(tsrPasserelle($this->ws, new ServeurEspionDedoublonneur(fn () => ResultatInjection::accepte('id'))), $this->ws, 'k1'))->toBe('accepte')
+        ->and($this->depot->etatInjection($this->ws, 'k1'))->toBe('acceptee')->and($this->depot->injectionsSansIssue($this->ws))->toBe(1);
+});

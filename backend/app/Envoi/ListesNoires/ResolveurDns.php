@@ -6,15 +6,15 @@ namespace App\Envoi\ListesNoires;
 interface ResolveurDns
 {
     /**
-     * Serveurs de noms RÉELLEMENT utilisés pour interroger (ceux du système, pas une valeur de
-     * configuration). Le contrôle n'est fiable que si TOUS sont locaux et non relayés.
+     * Serveurs de noms RÉELLEMENT interrogés. Le contrôle n'est fiable que si TOUS sont locaux et non relayés,
+     * et si la preuve par les points de test des listes réussit ({@see SurveillanceListes}).
      *
      * @return list<string>
      */
     public function adresses(): array;
 
     /**
-     * Enregistrements A de $nom ; liste vide si NXDOMAIN (« non listé »).
+     * Enregistrements A de $nom ; liste vide si NXDOMAIN (« non listé »). Toute erreur lève une exception.
      *
      * @return list<string>
      */

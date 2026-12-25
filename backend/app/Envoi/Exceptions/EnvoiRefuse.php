@@ -103,6 +103,12 @@ final class EnvoiRefuse extends RuntimeException
         return new self("Lecture impossible en base ({$quoi}) : aucune connexion tentée.", self::ATTENTE);
     }
 
+    /** La place réservée a été rendue avant l'appel (un autre processus a repris ce message) : rien n'est parti d'ici. */
+    public static function reservationReprise(): self
+    {
+        return new self('Réservation reprise par un autre processus avant l\'appel : aucune connexion tentée.', self::ATTENTE);
+    }
+
     /** Refus définitif : la personne a déjà reçu ce message (registre anti-doublon). Ne dit rien de la personne. */
     public static function dejaRecu(): self
     {

@@ -116,6 +116,9 @@ final class TirageEvenements
         $curseur = $this->curseur($ws, $source);
         $suite = $this->tireur->tirer($ws, $source, $curseur, ClientServeurEnvoiHmac::MAX_EVENEMENTS, now()->toDateTimeImmutable()->modify('-30 days'), $reprise);
         $evenements = $suite->evenements;
+        if (! $reprise && count($evenements) >= ClientServeurEnvoiHmac::MAX_EVENEMENTS) {
+            PreuveLecture::noter($ws, PreuveLecture::EVENEMENTS, $source, false); // il en reste : à dire AVANT de ranger ce lot
+        }
         usort($evenements, static fn (EvenementSuivi $a, EvenementSuivi $b): int => $a->seq <=> $b->seq);
         // La passerelle numérote sans trou par espace : si la suite ne commence pas juste après le curseur (début purgé, compris
         // quand il ne reste aucun événement), ce qui manque ne viendra plus. Rangé AVANT le lot, jamais passé sous silence.

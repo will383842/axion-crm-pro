@@ -46,6 +46,25 @@ final class RolesPartages
         app(PermissionRegistrar::class)->forgetCachedPermissions(); // comme le vrai seeder
     }
 
+    /**
+     * Pour un test qui sème et valide pour de bon : rend les trois tables telles que `lire()` les a vues, dates à part (les migrations
+     * posent aussi des permissions, que le seeder réécrit).
+     *
+     * @param  array<string, list<array<string, mixed>>>  $avant
+     */
+    public static function rendre(array $avant): void
+    {
+        foreach (self::lire()['role_has_permissions'] as $lien) {
+            in_array($lien, $avant['role_has_permissions'], true) || DB::table('role_has_permissions')->where($lien)->delete();
+        }
+        foreach (['roles', 'permissions'] as $table) {
+            DB::table($table)->whereNotIn('id', array_column($avant[$table], 'id'))->delete();
+            DB::table($table)->upsert(array_map(static fn (array $l): array => $l + ['created_at' => now(), 'updated_at' => now()], $avant[$table]), ['id'], ['description']);
+        }
+        DB::table('role_has_permissions')->insertOrIgnore($avant['role_has_permissions']);
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+    }
+
     /** @return array<string, list<array<string, mixed>>> les trois tables, sans leurs dates */
     public static function lire(): array
     {

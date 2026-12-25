@@ -6,6 +6,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\EspaceValide;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -47,9 +48,10 @@ test('sous axion_app, l import cree l evenement et le relie a son organisateur',
     $owner = evtRlsProprio();
     $espace = (string) Str::uuid();
     $slug = 'zz-evt-rls-' . substr($espace, 0, 8);
+    // Le premier espace créé : c'est là qu'une commande sans `--workspace` range son passage. Il repart ainsi avec l'espace du test.
     $owner->table('workspaces')->insert([
         'id' => $espace, 'slug' => $slug, 'name' => 'ZZ événements RLS', 'settings' => '{}',
-        'cost_cap_eur' => 100, 'is_active' => true, 'created_at' => now(), 'updated_at' => now(),
+        'cost_cap_eur' => 100, 'is_active' => true, 'created_at' => '2000-01-01', 'updated_at' => now(),
     ]);
     $club = (int) $owner->table('companies')->insertGetId([
         'workspace_id' => $espace, 'siren' => null, 'country_code' => 'FR',
@@ -81,9 +83,6 @@ test('sous axion_app, l import cree l evenement et le relie a son organisateur',
     } finally {
         DB::setDefaultConnection($precedente);
         @unlink($fichier);
-        $owner->table('event_organizers')->where('workspace_id', $espace)->delete();
-        $owner->table('events')->where('workspace_id', $espace)->delete();
-        $owner->table('companies')->where('workspace_id', $espace)->delete();
-        $owner->table('workspaces')->where('id', $espace)->delete();
+        EspaceValide::retirer($espace);
     }
 });

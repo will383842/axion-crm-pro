@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Serveur\Kumo;
 
+use App\Envoi\Serveur\JournalCommandes;
 use App\Support\WorkspaceContext;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -97,13 +98,55 @@ final class RegistreInjectionsDb implements RegistreInjections
 
     public function fixerPause(string $workspaceId, bool $pause): void
     {
-        $this->dans($workspaceId, function () use ($workspaceId, $pause): void {
-            DB::statement(
-                'INSERT INTO envoi_kumo_etat (workspace_id, en_pause) VALUES (?, ?)
-                 ON CONFLICT (workspace_id) DO UPDATE SET en_pause = EXCLUDED.en_pause',
-                [$workspaceId, $pause ? 't' : 'f'],
-            );
-        });
+        $this->dans($workspaceId, fn () => DB::transaction(function () use ($workspaceId, $pause): void {
+            JournalCommandes::verrouPause($workspaceId);
+            $this->ecrirePause($workspaceId, $pause);
+            $pause && $this->journal()->marquerPause($workspaceId); // même déjà en pause : c'est un arrêt de plus, plus récent
+        }));
+    }
+
+    public function repere(string $workspaceId): int
+    {
+        return $this->journal()->repere($workspaceId);
+    }
+
+    public function arretDepuis(string $workspaceId, int $repere): bool
+    {
+        return $this->journal()->arretDepuis($workspaceId, $repere);
+    }
+
+    public function confirmerArret(string $workspaceId, string $source, int $repere, string $pauseId): string
+    {
+        return $this->journal()->confirmerArret($workspaceId, $source, $repere, $pauseId);
+    }
+
+    public function leverPause(string $workspaceId, string $source, int $repere): bool
+    {
+        return $this->dans($workspaceId, fn (): bool => DB::transaction(function () use ($workspaceId, $source, $repere): bool {
+            JournalCommandes::verrouPause($workspaceId);
+            $repris = array_filter($this->journal()->etatServeurs($workspaceId), static fn (array $s): bool => $s['source'] === $source && $s['etat'] === 'repris');
+            if ($repris === [] || $this->arretDepuis($workspaceId, $repere)) {
+                return false;
+            }
+            $this->ecrirePause($workspaceId, false);
+            $this->reinitialiser5xx($workspaceId);
+
+            return true;
+        }));
+    }
+
+    private function journal(): JournalCommandes
+    {
+        return new JournalCommandes;
+    }
+
+    private function ecrirePause(string $workspaceId, bool $pause): void
+    {
+        DB::statement(
+            'INSERT INTO envoi_kumo_etat (workspace_id, en_pause) VALUES (?, ?)
+             ON CONFLICT (workspace_id) DO UPDATE SET en_pause = EXCLUDED.en_pause',
+            [$workspaceId, $pause ? 't' : 'f'],
+        );
     }
 
     public function noter5xx(string $workspaceId, int $instant): void

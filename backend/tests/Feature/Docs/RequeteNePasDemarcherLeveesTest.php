@@ -132,7 +132,8 @@ test('famille entière : la requête suit `stopEnVigueur` sur toutes les suites 
         foreach ($histoire as $rang => $l) {
             $siret = $l[2] === true ? $siren . '00011' : null;
             // Un espace sur deux : la règle vaut tous espaces confondus. Au même instant, seul l'identifiant départage.
-            $lignes[] = ['workspace_id' => $rang % 2 === 0 ? $this->ws : $this->autre, 'siren' => $siren, 'siret' => $siret, 'fin_le' => $l[1], 'origine' => $l[0],
+            // Il est tiré de l'histoire et du rang : il départage dans les deux sens, et les comptes sont les mêmes à chaque passage.
+            $lignes[] = ['id' => md5("{$n}-{$rang}"), 'workspace_id' => $rang % 2 === 0 ? $this->ws : $this->autre, 'siren' => $siren, 'siret' => $siret, 'fin_le' => $l[1], 'origine' => $l[0],
                 'recu_le' => '2026-11-15 12:00:' . sprintf('%02d', $memeInstant ? 0 : $rang) . '+00', 'empreinte' => NePasDemarcher::empreinte($siren, $siret, $l[1])];
             if ($l[0] === 'stop' && $l[1] === null && $siret === null) {
                 $avecStop[$siren] = true;

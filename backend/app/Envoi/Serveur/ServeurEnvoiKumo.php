@@ -8,6 +8,7 @@ use App\Envoi\Contrat\EvenementEnvoi;
 use App\Envoi\Contrat\LotEvenements;
 use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Contrat\RenvoiParMemeCle;
+use App\Envoi\Contrat\RepriseDatee;
 use App\Envoi\Contrat\ResultatInjection;
 use App\Envoi\Contrat\SanteServeur;
 use App\Envoi\Contrat\ServeurEnvoi;
@@ -58,7 +59,7 @@ use Throwable;
  *  - Tout est cloisonné par espace (registre : clés, pause, compteur de 5xx, séquence des événements).
  * L'état d'injection est écrit AVANT le réseau. Aucun suivi d'ouverture.
  */
-final class ServeurEnvoiKumo implements RenvoiParMemeCle, ServeurEnvoi
+final class ServeurEnvoiKumo implements RenvoiParMemeCle, RepriseDatee, ServeurEnvoi
 {
     public const SEUIL_5XX = 3;
 
@@ -360,8 +361,7 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, ServeurEnvoi
         $n = $this->registre->compter5xx($this->workspaceId, $depuis);
         if ($n >= self::SEUIL_5XX) {
             Log::critical('Envoi : pause automatique du serveur (5xx répétés).', ['workspace_id' => $this->workspaceId, 'nombre_5xx' => $n]);
-            $this->registre->fixerPause($this->workspaceId, true); // fail-safe : posée AVANT la commande, même si elle échoue
-            $this->commander('pause');
+            $this->pause(); // fail-safe : posée AVANT la commande, même si elle échoue
         }
     }
 
@@ -464,14 +464,31 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, ServeurEnvoi
     {
         // Pause posée AVANT la commande : passerelle injoignable => plus aucune injection (sûr par défaut).
         $this->registre->fixerPause($this->workspaceId, true);
-        $this->commander('pause');
+        try {
+            $this->commander('pause');
+        } finally {
+            // Reposée une fois l'intention au journal : une reprise concurrente a pu lever la première avant de voir cette pause.
+            $this->registre->fixerPause($this->workspaceId, true);
+        }
     }
 
     public function reprise(): void
     {
-        $this->commander('reprise'); // si elle échoue, la pause reste posée
-        $this->registre->fixerPause($this->workspaceId, false);
-        $this->registre->reinitialiser5xx($this->workspaceId); // on ne repart pas avec les 5xx qui ont causé la pause
+        $this->reprendreDepuis($this->registre->repere($this->workspaceId));
+    }
+
+    public function reprendreDepuis(int $repere): void
+    {
+        $issue = (new DemandeReprise($this->commandeur, $this->registre))->executer($this->workspaceId, $this->source, (string) Str::uuid(), $repere);
+        if ($issue !== 'repris') {
+            throw ServeurEnvoiRefuse::motif(match ($issue) {
+                'depassee' => 'un arrêt a été demandé depuis le début de cette reprise : rien n’a été envoyé au serveur, tout reste en pause.',
+                'arretee' => 'un arrêt a été demandé pendant la reprise : il l’emporte, une pause a été renvoyée au serveur.',
+                'arret_non_confirme' => 'un arrêt a été demandé pendant la reprise : il l’emporte, mais le serveur n’a pas confirmé la pause renvoyée ; il a pu repartir et vider sa file. La pause sera renvoyée automatiquement.',
+                'remplacee' => 'un arrêt puis une reprise plus récente ont été demandés pendant celle-ci : la plus récente fait foi.',
+                default => 'une autre commande (pause ou reprise) vers ce serveur est sans réponse, ou a répondu trop tard pour en connaître l’ordre : relancer dans deux minutes.',
+            });
+        }
     }
 
     /**

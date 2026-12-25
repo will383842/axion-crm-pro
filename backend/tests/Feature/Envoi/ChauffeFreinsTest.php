@@ -66,8 +66,7 @@ function espaceChauffe(bool $valide = true): string
 {
     $id = (string) Str::uuid();
     DB::table('workspaces')->insert(['id' => $id, 'name' => 'Chauffe', 'slug' => 'chauffe-' . substr($id, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
-    AccordFeuVert::poser($id); // la sortie des témoins exige un feu vert accordé
-    Artisan::call('envoi:temoins-off', ['workspace' => $id, '--auteur' => 'test']);
+    AccordFeuVert::sortirDesTemoins($id);
     if ($valide) {
         validerTableauLe($id, '2026-11-10 08:00:00');
     }

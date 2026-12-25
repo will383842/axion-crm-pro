@@ -270,6 +270,9 @@ test('détection, fusion et annulation : chaque requête est servie par un index
     // un index lu pour tout l'espace coûte aussi peu que le bon, et le
     // planificateur hésite.
     dsiSemerVolume($ws);
+    // Des fusions EN COURS aussi : l'annulation remonte leur chaîne, et des index partiels vides se valent tous.
+    DB::update('UPDATE fusions_fiches SET annulee_at = NULL WHERE workspace_id = ? AND garde_id % 2 = 0', [$ws]);
+    DB::statement('ANALYZE fusions_fiches');
 
     $requetes = dsiCapturer(function () use ($ws): void {
         // Des lots de 100 sur 3 000 fiches : la proportion d'un lot sur la
@@ -277,7 +280,7 @@ test('détection, fusion et annulation : chaque requête est servie par un index
         Artisan::call('crm:doublons:detecter', ['--workspace' => $ws, '--lot' => 100]);
         Artisan::call('crm:doublons:fusionner', ['--workspace' => $ws]);
     });
-    $fusion = (int) DB::table('fusions_fiches')->where('workspace_id', $ws)->whereNull('annulee_at')->value('id');
+    $fusion = (int) DB::table('fusions_fiches')->where('workspace_id', $ws)->where('absorbee_id', $absorbee)->whereNull('annulee_at')->value('id');
     expect($fusion)->toBeGreaterThan(0);
     $requetes = array_merge($requetes, dsiCapturer(fn () => WorkspaceContext::run($ws, fn () => app(FusionFiches::class)->annuler($ws, $fusion, 'test'))));
 

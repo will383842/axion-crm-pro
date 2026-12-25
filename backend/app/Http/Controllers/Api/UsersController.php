@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\Auth\PasswordResetController;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\User;
 use App\Services\Auth\DeconnexionPartout;
+use App\Services\Auth\DernierProprietaire;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -379,6 +380,9 @@ class UsersController extends ApiController
         $espace = (string) $user->current_workspace_id;
 
         DB::transaction(function () use ($user, $valide, $espace): void {
+            if (($valide['role'] ?? 'owner') !== 'owner') {
+                DernierProprietaire::exigerUnAutre((string) $user->id, $espace, $espace);
+            }
             foreach (['name', 'locale', 'timezone'] as $champ) {
                 if (array_key_exists($champ, $valide)) {
                     $user->{$champ} = $valide[$champ];
@@ -460,6 +464,8 @@ class UsersController extends ApiController
         $espace = (string) $user->current_workspace_id;
 
         DB::transaction(function () use ($user, $espace): void {
+            DernierProprietaire::exigerUnAutre((string) $user->id, null, $espace); // le compte se ferme dans tous ses espaces
+
             // L'appartenance est revoquee, pas supprimee : `revoked_at` existe
             // dans le schema precisement pour garder trace de qui est passe.
             DB::table('user_workspaces')

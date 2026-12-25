@@ -19,7 +19,7 @@ import { demoDb } from "@/demo/base";
 import { handlers as handlersDemo } from "@/demo/handlers/crm/a-traiter.handlers";
 import type { PaireDemo } from "@/demo/donnees/crm/a-traiter";
 import { renderScreen } from "../helpers/renderScreen";
-import { recordGet, recordPost } from "../msw/handlers";
+import { getJson, recordGet, recordPost } from "../msw/handlers";
 
 // Le Toaster n'est pas monté par `renderScreen` : on observe les appels.
 const notes = vi.hoisted(() => ({ succes: vi.fn(), erreur: vi.fn() }));
@@ -169,6 +169,84 @@ describe("production : un serveur qui n'annonce rien ne montre rien de nouveau (
   });
 });
 
+describe("Annuler une fusion (D1)", () => {
+  const FUSION = { id: 5, garde: "ZZ Gardee", absorbee: "ZZ Absorbee", faite_le: "2026-12-20T09:00:00+00:00" };
+  const BILAN = { remis: 3, non_retrouves: 0, champs_remis: 1, champs_modifies_depuis: 0, taches_suivies: 0, refus_suivis: 0 };
+  const AVEC = { ...LISTE, meta: { ...LISTE.meta, fusions_recentes: [FUSION] } };
+  const annuler = (bilan: object = BILAN) => recordPost("/doublons/fusions/5/annuler", { ok: true, bilan });
+
+  async function ouvrir(handlers: HttpHandler[]) {
+    // Le premier gestionnaire qui répond l'emporte : la liste ci-dessous, pas celle de `monter`.
+    await renderScreen(<DoublonsPage />, { path: "/doublons", handlers: [recordGet("/doublons", AVEC).handler, ...handlers], landingRoutes: ["/companies/$companyId"] });
+    await userEvent.click(await screen.findByRole("button", { name: "Annuler la fusion n° 5" }));
+    return within(await screen.findByRole("dialog", { name: "Annuler la fusion n° 5 ?" }));
+  }
+
+  it("demande d'abord au serveur, dit ce qui revient et ce qui ne revient pas, et n'annule qu'après confirmation", async () => {
+    const route = annuler();
+    const dialogue = await ouvrir([route.handler]);
+
+    const revient = within(await dialogue.findByRole("list", { name: "Ce qui revient" }));
+    expect(revient.getByText(/« ZZ Absorbee » sort de la corbeille/)).toBeVisible();
+    expect(revient.getByText(/3 éléments rattachés par la fusion/)).toBeVisible();
+    expect(revient.getByText(/1 information recopiée/)).toBeVisible();
+    const reste = within(dialogue.getByRole("list", { name: "Ce qui ne revient pas" }));
+    expect(reste.getByText(/ajouté depuis la fusion reste sur « ZZ Gardee »/)).toBeVisible();
+    expect(reste.getByText(/refus de contact et les adresses en erreur restent en place/)).toBeVisible();
+    expect(route.bodies).toEqual([{ a_blanc: true }]);
+
+    await userEvent.click(dialogue.getByRole("button", { name: "Annuler la fusion" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(route.bodies).toEqual([{ a_blanc: true }, {}]);
+    expect(notes.succes).toHaveBeenCalledWith("Fusion annulée : les deux fiches sont rétablies.");
+    // Le bouton d'origine disparaît avec sa ligne : le clavier repart de la page, pas de nulle part.
+    await waitFor(() => expect(document.activeElement).toHaveAccessibleName("Doublons à vérifier et fusions récentes"));
+  });
+
+  it("dit ce qui a bougé depuis, et les refus qui suivent la personne", async () => {
+    const route = annuler({ ...BILAN, non_retrouves: 2, champs_modifies_depuis: 1, taches_suivies: 1, refus_suivis: 1 });
+    const dialogue = await ouvrir([route.handler]);
+
+    expect(await dialogue.findByText(/2 éléments déplacés ou retirés depuis restent où ils sont/)).toBeVisible();
+    expect(dialogue.getByText(/1 information corrigée depuis est gardée sur « ZZ Gardee »/)).toBeVisible();
+    expect(dialogue.getByText(/1 tâche suit la personne concernée/)).toBeVisible();
+    expect(dialogue.getByText(/1 personne a refusé un contact pendant la fusion : le même refus est posé sur sa fiche qui revient, même si son adresse ou son numéro diffère/)).toBeVisible();
+  });
+
+  it("au clavier, « Garder la fusion » et Échap ferment sans rien annuler, et rendent le focus", async () => {
+    const route = annuler();
+    const dialogue = await ouvrir([route.handler]);
+    await dialogue.findByRole("list", { name: "Ce qui revient" });
+    await userEvent.click(dialogue.getByRole("button", { name: "Garder la fusion" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Annuler la fusion n° 5" })).toHaveFocus();
+
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("dialog");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(route.bodies.every((b) => (b as { a_blanc?: boolean }).a_blanc === true)).toBe(true);
+  });
+
+  it("un refus du serveur est dit dans la fenêtre, sans bouton pour confirmer", async () => {
+    const refus = recordPost("/doublons/fusions/5/annuler", { error: "absorbee_modifiee", message: "La fiche absorbée a changé." }, 409);
+    const dialogue = await ouvrir([refus.handler]);
+
+    expect(await dialogue.findByRole("alert")).toHaveTextContent("La fiche absorbée a changé.");
+    expect(dialogue.queryByRole("button", { name: "Annuler la fusion" })).toBeNull();
+  });
+
+  it("sans le droit de supprimer, le bouton n'apparaît pas, même si la liste l'annonçait", async () => {
+    await renderScreen(<DoublonsPage />, {
+      path: "/doublons",
+      handlers: [recordGet("/doublons", AVEC).handler, getJson("/auth/me", { user: { id: "u" }, roles: [], permissions: ["companies.view", "companies.update"] })],
+      landingRoutes: ["/companies/$companyId"],
+    });
+    await screen.findByText("ZZ CLUB GARDE");
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Annuler la fusion/ })).toBeNull());
+  });
+});
+
 describe("Doublons à vérifier avec le faux serveur de démo (DM1-ATR)", () => {
   async function monterDemo() {
     await renderScreen(<DoublonsPage />, {
@@ -193,6 +271,7 @@ describe("Doublons à vérifier avec le faux serveur de démo (DM1-ATR)", () => 
 
     const annuler = await screen.findByRole("button", { name: /Annuler la fusion/ });
     await userEvent.click(annuler);
+    await userEvent.click(await screen.findByRole("button", { name: "Annuler la fusion" }));
     await waitFor(() => expect(paires()).toHaveLength(avant));
     expect(screen.queryByRole("button", { name: /Annuler la fusion/ })).toBeNull();
   });
@@ -219,7 +298,8 @@ describe("Doublons à vérifier avec le faux serveur de démo (DM1-ATR)", () => 
     expect(fusionnee[0]!.absorbee.a_la_corbeille).toBe(true);
     expect(fusionnee[0]!.garde.a_la_corbeille).toBe(false);
 
-    await userEvent.click(await screen.findByRole("button", { name: /Annuler la fusion/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /Annuler la fusion n°/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Annuler la fusion" }));
     await waitFor(() => expect(paires()).toHaveLength(12));
     expect(zonePaires().trouver(fusionnee[0]!.id)?.absorbee.a_la_corbeille).toBe(false);
     expect(demoDb.entreprises.compter()).toBe(nbFiches);

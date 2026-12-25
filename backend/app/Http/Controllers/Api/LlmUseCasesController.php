@@ -2,8 +2,11 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Console\ConsoleAccess;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\LlmUseCase;
+use App\Models\User;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -55,13 +58,19 @@ class LlmUseCasesController extends ApiController
             // le CORPS de la reponse -- pas la presence d'un appel de methode.
             $espaceCourant = $this->espaceCourantOuNull();
 
-            return $this->ok(['data' => LlmUseCase::query()
+            // D6 : une ligne SANS espace est commune à tous ; elle est rendue avec `commun`, et l'écran dit qui la modifie.
+            $lignes = LlmUseCase::query()
                 ->when(
                     $espaceCourant !== null,
-                    fn ($q) => $q->where('workspace_id', $espaceCourant),
+                    fn ($q) => $q->where(fn ($w) => $w->where('workspace_id', $espaceCourant)->orWhereNull('workspace_id')),
                     fn ($q) => $q->whereRaw('1 = 0'),
                 )
-                ->orderBy('slug')->limit(50)->get()]);
+                ->orderBy('slug')->limit(50)->get();
+
+            return $this->ok([
+                'data' => $lignes->map(fn (LlmUseCase $u): array => $u->toArray() + ['commun' => $u->workspace_id === null])->all(),
+                'meta' => ['communs_modifiables' => $this->peutModifierLesCommuns($r)],
+            ]);
         } catch (\Throwable $e) {
             Log::error('llm.use-cases.index failed', ['exception' => $e->getMessage()]);
             report($e);
@@ -83,6 +92,7 @@ class LlmUseCasesController extends ApiController
         // Constat B12-001 / F36-005 : la resolution de route rendait
         // l'enregistrement sans aucun filtre d'espace. 404, jamais 403.
         $this->refuserHorsEspace($useCase);
+        $this->refuserSiCommun($r, $useCase);
 
         // 🔑 G43-005 — VERROU OPTIMISTE. La garde `VerrouOptimisteEtenduTest`
         // avait ANTICIPE ce moment : « un update() qui rend 501 n'ecrit rien :
@@ -255,6 +265,7 @@ class LlmUseCasesController extends ApiController
         // l'enregistrement sans aucun filtre d'espace. 404, jamais 403 :
         // « interdit » confirmerait son existence.
         $this->refuserHorsEspace($useCase);
+        $this->refuserSiCommun($r, $useCase);
 
         $existe = DB::table('prompt_template_versions AS pv')
             ->join('prompt_templates AS t', 't.id', '=', 'pv.prompt_template_id')
@@ -271,5 +282,23 @@ class LlmUseCasesController extends ApiController
             ->update(['prompt_version' => $v, 'updated_at' => now()]);
 
         return $this->ok(['data' => LlmUseCase::query()->findOrFail($useCase->getKey())]);
+    }
+
+    /** D6 : un réglage sans espace sert à tous ; le droit `llm.config` d'un espace ne suffit pas pour le changer. */
+    private function refuserSiCommun(Request $r, LlmUseCase $useCase): void
+    {
+        if ($useCase->workspace_id === null && ! $this->peutModifierLesCommuns($r)) {
+            throw new HttpResponseException($this->ok([
+                'error' => 'reglage_commun',
+                'message' => 'Ce réglage est commun à tous les espaces : seul le propriétaire de l’espace principal peut le modifier.',
+            ], 403));
+        }
+    }
+
+    private function peutModifierLesCommuns(Request $r): bool
+    {
+        $user = $r->user();
+
+        return $user instanceof User && ConsoleAccess::proprietairePrincipal($user);
     }
 }

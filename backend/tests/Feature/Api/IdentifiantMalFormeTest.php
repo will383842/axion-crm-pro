@@ -71,16 +71,30 @@ test('un numero trop grand pour la base rend 404, dans chaque famille de routes'
     'console, personne' => ['GET', '/crm/personnes/{n}'],
     'console, proposition' => ['POST', '/crm/propositions/{n}/refuser'],
     'console, arbitrage' => ['POST', '/crm/arbitrage/{n}/dismiss'],
+    'fusion, annuler' => ['POST', '/doublons/fusions/{n}/annuler'],
 ]);
 
-// Hors `envoi/` : cinq routes, décrites au compte rendu de la recette V1-V2.
 test('GARDE : aucune route a numero n accepte un nombre que PHP ne peut pas lire', function () {
     $sansBorne = collect(Route::getRoutes()->getRoutes())
-        ->filter(fn ($route) => str_starts_with($route->uri(), 'api/') && ! str_starts_with($route->uri(), 'api/v1/envoi/') && in_array('[0-9]+', $route->wheres, true))
+        ->filter(fn ($route) => str_starts_with($route->uri(), 'api/') && in_array('[0-9]+', $route->wheres, true))
         ->map(fn ($route) => $route->uri())->values()->all();
 
     expect($sansBorne)->toBe([]);
 });
+
+test('Envoi : un numero trop grand rend 404', function (string $methode, string $chemin) {
+    DB::table('workspaces')->where('id', $this->proprietaire->current_workspace_id)->update(['settings' => json_encode(['produits' => ['envoi' => 'actif']])]);
+    $this->actingAs($this->proprietaire);
+    $this->getJson('/api/v1/envoi/domaines')->assertOk(); // temoin : le produit est ouvert
+
+    $this->json($methode, '/api/v1/envoi' . str_replace(['{n}', '{u}'], ['99999999999999999999', (string) Str::uuid()], $chemin))->assertNotFound();
+})->with([
+    'message, restaurer' => ['POST', '/messages/{u}/versions/{n}/restaurer'],
+    'message, valider' => ['POST', '/messages/{u}/versions/{n}/valider'],
+    'brouillon, etape' => ['PUT', '/brouillons/{u}/etapes/{n}'],
+    'domaine' => ['GET', '/domaines/{n}'],
+    'serveur, sante' => ['GET', '/serveurs/{n}/sante'],
+]);
 
 test('un caractere nul dans l adresse rend 404', function (string $chemin) {
     $this->actingAs($this->proprietaire)->getJson('/api/v1' . $chemin)->assertNotFound();

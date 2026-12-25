@@ -3,13 +3,16 @@
  * L'écran n'en montrait qu'une page, filtrait lui-même ces 25 lignes, taisait une lecture ratée (« Aucune
  * demande ») et citait le type en anglais. Fixtures FICTIVES.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { RgpdRequestsPage } from '@/features/rgpd/RgpdRequestsPage';
 import { renderScreen } from '../helpers/renderScreen';
 import { apiUrl, getJson, http, HttpResponse, ME_FIXTURE } from '../msw/handlers';
+
+const erreurs = vi.hoisted(() => vi.fn());
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: erreurs } }));
 
 const PATH = '/rgpd/requests';
 const demande = (id: number, type: string) => ({
@@ -136,5 +139,21 @@ describe('Demandes RGPD — traiter', () => {
     const fenetre = await screen.findByRole('dialog');
     expect(fenetre).toHaveTextContent('Suppression · zz.demande5@example.invalid');
     expect(fenetre).not.toHaveTextContent(/erasure/i);
+  });
+
+  it('un refus expliqué par le serveur (dernier propriétaire) est dit tel quel, la demande reste ouverte', async () => {
+    const user = userEvent.setup();
+    const PHRASE = 'Cet espace n’aurait plus aucun propriétaire. Nommez d’abord un autre propriétaire.';
+    await renderScreen(<RgpdRequestsPage />, {
+      path: PATH,
+      handlers: [droits, getJson(PATH, { data: [demande(5, 'erasure')] }), http.post(apiUrl(`${PATH}/5/process`), () => HttpResponse.json({ message: PHRASE }, { status: 422 }))],
+    });
+    const bouton = await screen.findByRole('button', { name: 'Traiter' });
+    await waitFor(() => expect(bouton).toBeEnabled());
+    await user.click(bouton);
+    const fenetre = await screen.findByRole('dialog');
+    await user.click(within(fenetre).getByRole('button', { name: /traitée|Traiter/ }));
+    await waitFor(() => expect(erreurs).toHaveBeenCalledWith(PHRASE));
+    expect(screen.getByRole('dialog')).toBeVisible();
   });
 });

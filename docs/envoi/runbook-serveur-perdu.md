@@ -1,8 +1,8 @@
 # Runbook K16 — le serveur d'envoi est perdu ou compromis
 
-> **K16 PARTIEL.** Ce runbook et son script couvrent la reconstruction du socle (pare-feu, WireGuard d'administration, KumoMTA, clés DKIM). Les critères du plan 33 (l. 79) ne sont **pas tous tenus** : lots ouverts **avant K17**, listés en fin de document (K16-D1 à D6, sauf D5, soldée) : reconstruction en moins de 2 h sur VM vierge non démontrée (D1), état « à vérifier » non codé (D2), passerelle non livrée (D4), test « opposition reçue entre sauvegarde et panne » absent (D6), écart avec l'ADR 34 D3 (D3, ESCALADE).
+> **K16 PARTIEL.** Ce runbook et son script couvrent la reconstruction du socle (pare-feu, WireGuard d'administration, KumoMTA, clés DKIM). Les critères du plan 33 (l. 79) ne sont **pas tous tenus** : lots ouverts **avant K17**, listés en fin de document (K16-D1 à D6, sauf D5, soldée) : reconstruction en moins de 2 h sur VM vierge non démontrée (D1), état « à vérifier » non codé (D2), passerelle livrée mais jamais essayée sur un vrai serveur (D4), test « opposition reçue entre sauvegarde et panne » absent (D6), écart avec l'ADR 34 D3 (D3, ESCALADE).
 
-Dépôt public : uniquement des marqueurs (`<domaine-1>`, `<ip-envoi>`, `<ip-gestion>`, `<ip-crm-prod>`). Aucun envoi réel n'est repris par ce document : la reprise est un geste humain, avec feu vert écrit du responsable du projet. La prod du CRM n'est jamais modifiée par ce runbook (ADR D7) : côté CRM, les secrets, l'URL et la source du nouveau serveur passent par la configuration d'environnement ; la seule écriture de données (la ligne `envoi_serveurs` du nouveau serveur, étape 6) est un geste du responsable (`envoi:serveur`), pas du script.
+Dépôt public : uniquement des marqueurs (`<domaine-1>`, `<ip-envoi>`, `<ip-gestion>`, `<ip-crm-prod>`). Aucun envoi réel n'est repris par ce document : la reprise est un geste humain, avec feu vert écrit du responsable du projet. La prod du CRM n'est jamais modifiée par ce runbook (ADR D7) : côté CRM, les secrets, l'URL et la source du nouveau serveur passent par la configuration d'environnement ; la seule écriture de données (la ligne `envoi_serveurs` du nouveau serveur, étape 4 ter) est un geste du responsable (`envoi:serveur`), pas du script.
 
 **Quand l'utiliser** : serveur injoignable plus de 15 min sans cause connue (l'homme mort a déjà mis les files en pause), disque ou VPS détruit, hébergeur qui coupe le compte, ou soupçon d'intrusion (accès inconnu, clé exposée, trafic sortant inattendu).
 
@@ -47,16 +47,20 @@ Dépôt public : uniquement des marqueurs (`<domaine-1>`, `<ip-envoi>`, `<ip-ges
   **Relance.** Après une reconstruction complète, ou un échec *avant* que `/opt/axion-envoi` existe, relancer `--oui` est sans danger. Après un **échec partiel** (socle posé, marque `/etc/axion-envoi/.reconstruit` non écrite), la relance est **refusée** (« serveur non vierge »). Le seul contournement est `AXION_FORCER_NON_VIERGE=oui`, avec ces précautions : (1) lire l'erreur et en corriger la cause ; (2) ne jamais supprimer une clé DKIM existante ; (3) s'assurer que c'est bien le serveur neuf, sans courrier ni file ; (4) relancer avec l'à blanc d'abord. L'installateur est idempotent et un domaine déjà initialisé est sauté (ses droits sont reverifiés).
 - Mettre à jour : PTR/HELO/A de la nouvelle `<ip-envoi>`, les deux nouveaux TXT DKIM publiés, et le SPF des domaines : **ajouter** la nouvelle `<ip-envoi>` ET **RETIRER l'ancienne** (sinon, une fois réattribuée à un tiers, l'ancienne IP enverrait au nom de nos domaines avec un SPF valide et un DMARC aligné). Le contrôle DNS du jour (K12) doit être vert pour chaque couple (domaine, IP).
 - Une nouvelle IP n'a pas de réputation : la chauffe repart au palier 1 (K8). Ne pas reprendre le volume d'avant.
-- Poser côté CRM, avec le feu vert du responsable, la nouvelle URL et les nouveaux secrets (configuration d'environnement : `ENVOI_SERVEUR_URLS` et `ENVOI_SERVEUR_SECRETS`, indexées par `source`, voir étape 6 pour la source).
 
-### 4 bis. Remettre la passerelle sur le nouveau serveur — NON LIVRÉ (dette K16-D4)
-L'étape 5 (témoins) dépend de la passerelle HTTPS HMAC, que ni l'installateur ni le script de reconstruction ne posent. **Tant que K16-D4 n'est pas soldée, ne pas passer à l'étape 5 ni reprendre.** Ce qui manque, à faire à la main par le responsable technique, dans cet ordre :
-1. nginx et php-fpm pour la passerelle (`infra/serveur-envoi/passerelle`), pool dédié, `clear_env = no`, fichier d'environnement `0600` hors dépôt ;
-2. `PASSERELLE_CLES` : les NOUVEAUX secrets de l'étape 2 (32 octets au moins), `PASSERELLE_BASE` ;
-3. une NOUVELLE AC privée, un certificat serveur pour `<ip-gestion>` signé par elle, un certificat client pour le CRM ; le CRM épingle la nouvelle AC (l'ancienne est abandonnée) ;
-4. contrôle : requête signée acceptée, requête sans certificat client refusée (401), `ENVOI_REEL_ACTIF=false` déclaré dans le pool.
+### 4 bis. Remettre la passerelle sur le nouveau serveur
+Sur le nouveau serveur, en root. Gestes, contrôles et retours arrière détaillés : `docs/envoi/JOUR-J.md`, sections J-21, dans cet ordre :
+1. « passerelle » : `installer-passerelle.sh` à blanc, puis `--oui`. Il crée sur place une NOUVELLE AC privée et ses certificats ; ne jamais recopier `/etc/passerelle` de l'ancien serveur. Poser dans `PASSERELLE_CLES` les NOUVEAUX secrets de l'étape 2 (32 octets au moins), remettre au CRM la nouvelle AC, le certificat client et sa clé, puis effacer cette clé du serveur. `ENVOI_REEL_ACTIF=false` ne change pas ;
+2. « garde-fous » : poser `limites.json`, contrôler `limites_version` depuis le CRM, puis seulement poser `PASSERELLE_KUMO_URL` ;
+3. « retours du serveur d'envoi » : le log hook.
 
-### 5. Mode témoins d'abord (après l'étape 4 bis)
+### 4 ter. Relier le CRM au nouveau serveur
+« Tout arrêter » reste armé (étape 1). Avec le feu vert du responsable :
+1. le nouveau serveur est une **nouvelle `source`** : l'ajouter à `ENVOI_SERVEUR_URLS` (`https://<ip-gestion>`, l'adresse du certificat, jamais un nom d'hôte) et à `ENVOI_SERVEUR_SECRETS`, poser les trois chemins de certificats (`docs/envoi/JOUR-J.md`, « CRM réglé »), puis `php artisan config:clear`. Le CRM épingle la nouvelle AC (l'ancienne est abandonnée) ;
+2. `php artisan envoi:serveur <espace> desactiver <ancienne-source> --auteur=<qui>`, puis `php artisan envoi:serveur <espace> inscrire <nouvelle-source> https://<ip-gestion> --auteur=<qui>` (un second serveur actif est refusé) ;
+3. contrôle : `php artisan envoi:serveur <espace> lister` montre la seule nouvelle source « actif », configuration « complète ».
+
+### 5. Mode témoins d'abord (après les étapes 4 bis et 4 ter)
 - Remettre le serveur en **mode témoins** (messages vers les boîtes témoins seulement). Vérifier : en-tête `Received` avec `<ip-envoi>` et jamais `<ip-gestion>`, SPF/DKIM/DMARC verts sur un message témoin, injection d'un message déjà signé refusée.
 
 ### 6. Rattraper les événements manquants — état « à vérifier », sans accusé
@@ -65,7 +69,7 @@ Le serveur perdu emportait ses événements non tirés. Le CRM ne doit **pas** d
 - « À vérifier » n'est **ni livré ni échoué** : aucun accusé de livraison, aucun compteur de succès, aucun rebond supposé. Pas de réinjection automatique (risque de doublon chez le destinataire).
 - Compléter par la boîte de réception D2 (rebonds, plaintes ARF, réponses) via la relève IMAP : un rebond ou une plainte qui arrive après coup se rattache par son VERP et remplace l'état « à vérifier ».
 - Au bout de 7 jours sans signe, la personne responsable décide, message par message ou par lot, de la suite (clore sans accusé, ou relancer à la main). Jamais automatique.
-- **Curseur d'événements.** Le client refuse un curseur qui recule (`ClientServeurEnvoiHmac`) et bloque le tirage si l'époque de la passerelle change (409, intervention humaine). Donc **jamais de remise à zéro manuelle** du curseur de l'ancien serveur. Chemin : le nouveau serveur est une **nouvelle `source`** (nouvelle ligne `envoi_serveurs`, nouvelle URL et nouveau secret dans l'environnement), avec son propre curseur (vide au premier tirage) et sa propre époque ; l'ancienne source est désactivée et gardée en lecture pour l'historique. Commandes, « Tout arrêter » étant armé : `php artisan envoi:serveur <espace> desactiver <ancienne-source> --auteur=<qui>`, puis `php artisan envoi:serveur <espace> inscrire <nouvelle-source> https://<nouveau-serveur> --auteur=<qui>` (un second serveur actif est refusé).
+- **Curseur d'événements.** Le client refuse un curseur qui recule (`ClientServeurEnvoiHmac`) et bloque le tirage si l'époque de la passerelle change (409, intervention humaine). Donc **jamais de remise à zéro manuelle** du curseur de l'ancien serveur. Chemin : le nouveau serveur est une **nouvelle `source`** (nouvelle ligne `envoi_serveurs`, nouvelle URL et nouveau secret dans l'environnement), avec son propre curseur (vide au premier tirage) et sa propre époque ; l'ancienne source est désactivée et gardée en lecture pour l'historique. Commandes : étape 4 ter.
 - **Une ligne `envoi_serveurs` active par passerelle**, pas par IP : la passerelle sert les événements par espace. Deux sources actives vers la même passerelle sont refusées au tirage (alerte, aucun événement lu) : en désactiver une (`envoi:serveur <espace> desactiver <source>`).
 - **Tirage arrêté** (410 après 72 h, ou époque changée) : les envois de l'espace sont arrêtés et l'alerte est rappelée toutes les heures. Ordre : vérifier le serveur ; `envoi:tirer-evenements <espace> --reprendre=<source>` (vide tout le retard, puis débloque) ; `envoi:reprendre`. Lever l'arrêt avant la reprise ne sert à rien : il est réarmé à la minute. Même époque mais compteur revenu en arrière (base restaurée d'une copie) : reprise refusée, recréer la base de la passerelle. Une seule reprise à la fois par source : lancée deux fois, la seconde est refusée (« déjà en cours ») sans rien faire ; attendre la fin de la première. Si la commande annonce des événements perdus, ou si une alerte « définitivement perdus » arrive, des rebonds durs peuvent manquer : le noter avant de lever « Tout arrêter ».
 
@@ -76,7 +80,7 @@ Le serveur perdu emportait ses événements non tirés. Le CRM ne doit **pas** d
 
 ### 8. Reprise (geste humain, feu vert écrit)
 - Commande : `php artisan envoi:reprendre <workspace> --auteur=<qui>` (lève « Tout arrêter » ; local, journalisé, jamais par API).
-- Conditions : étapes 1 à 7 faites (dont 4 bis) ; 3 jours de témoins verts sur le nouveau serveur ; DNS vert ; file « à rattacher » vide ; réputation (Postmaster/SNDS) consultée.
+- Conditions : étapes 1 à 7 faites (dont 4 bis et 4 ter) ; 3 jours de témoins verts sur le nouveau serveur ; DNS vert ; file « à rattacher » vide ; réputation (Postmaster/SNDS) consultée.
 - Reprendre à un volume réduit (palier 1), commande `reprise` par le responsable. Surveiller 48 h.
 - Compromission : conserver l'instantané du disque, noter la chronologie, et se demander si les domaines sont à renouveler (décision du responsable, jamais automatique).
 
@@ -93,6 +97,6 @@ Critères du plan 33 (l. 79) **non tenus** ; chacun est un lot à ouvrir :
 - **K16-D1 — reconstruction en moins de 2 h sur VM vierge** : non démontrée. Le banc K10 (`infra/banc-envoi`) n'est pas un Ubuntu complet avec systemd ; le script n'y est pas rejoué de bout en bout. Testé : refus sans marqueurs, à blanc, idempotence, droits des clés DKIM, shellcheck. À faire : essai chronométré sur un VPS jetable décidé par le responsable (achat) ; c'est aussi l'exercice réel, jamais répété (ancienne dette D4).
 - **K16-D2 — état « à vérifier »** : défini ici, **pas codé** côté CRM (aucun état de ce nom dans `backend/app/Envoi`). Lot : état, vue de revue, test « aucun accusé », règle « sans événement final, sans borne de temps ».
 - **K16-D3 — secours DKIM / ADR 34 D3** : l'ADR donne comme parade un « sélecteur de secours publié d'avance » ; ses clés vivent sur le serveur et sont perdues avec lui (voir plus haut). L'ADR n'est pas modifié ici ; option à trancher par le responsable (sauvegarde chiffrée hors serveur du secours seul, contraire au principe D3 actuel). ESCALADE.
-- **K16-D4 — passerelle** : nginx, `PASSERELLE_CLES`, nouvelle AC privée, certificat serveur non livrés (étape 4 bis). Bloquant pour les témoins et la reprise.
+- **K16-D4 — passerelle** : livrée (étape 4 bis). Reste à prouver sur un vrai serveur : systemd, pare-feu chargé, liaison avec le CRM. Bloquant pour les témoins et la reprise.
 - **K16-D5 — source et curseur du nouveau serveur** : **SOLDÉE**. `envoi:serveur` inscrit, liste et désactive une source (local, journalisé, un seul actif par espace) ; le curseur par source est tenu par `TirageEvenements` (plus grand numéro rangé, par source et par époque).
 - **K16-D6 — test « opposition reçue entre la sauvegarde et la panne »** : absent. Doit prouver que ce cas bloque la reprise (étape 7).

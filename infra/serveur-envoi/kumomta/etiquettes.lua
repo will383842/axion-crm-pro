@@ -1,6 +1,7 @@
--- ENV-L1-ETIQ : la passerelle compose X-Tenant (espace.source) et X-Campaign (id_injection) ; ici on les verifie,
+-- ENV-L1-ETIQ : la passerelle compose X-Tenant (espace.source.ip) et X-Campaign (id_injection) ; ici on les verifie,
 -- on en fait des metas (file « campaign:tenant@domaine ») puis on les RETIRE avant la signature DKIM.
--- Appele par les deux handlers de dkim.lua (un second kumo.on remplacerait le premier). Absent ou double : 550.
+-- Appele par les deux handlers de dkim.lua (un second kumo.on remplacerait le premier). Absent, double ou malforme : 550.
+-- Source ou IP qui n'est pas celle de NOTRE liste (sources.json change, KumoMTA pas redemarre) : 451, a reessayer.
 local kumo = require 'kumo'
 local sources = require 'sources'
 
@@ -20,8 +21,11 @@ local M = {}
 function M.poser(msg)
   local tenant, campagne = unique(msg, 'X-Tenant'), unique(msg, 'X-Campaign')
   local espace = tenant:match('^([^.]+)%.')
-  if not espace or not espace:match(UUID) or not campagne:match(UUID) or not sources.du_tenant(tenant) then
+  if not espace or not espace:match(UUID) or not campagne:match(UUID) then
     kumo.reject(550, '5.7.1 etiquette d envoi invalide')
+  end
+  if not sources.du_tenant(tenant) then
+    kumo.reject(451, '4.7.1 IP d envoi differente de sources.json vu par KumoMTA : le redemarrer')
   end
   msg:set_meta('tenant', tenant)
   msg:set_meta('campaign', campagne)

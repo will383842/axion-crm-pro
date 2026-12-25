@@ -41,19 +41,22 @@
 : "${APF_RELANCE_MAX:=150}"  # tous les essais, pauses comprises
 
 # Rend vide si Docker DIT que le conteneur est absent ; ÉCHOUE s'il est muet (`timeout` : 124 ou 137), s'il refuse la connexion ou
-# pour toute autre erreur. Pendant la RELANCE, seul le silence échoue : après un refus on tente quand même de démarrer, sinon ÉTEINT est dit.
+# pour toute autre erreur (1 : refus ; 2 : muet). Pendant la RELANCE, un ÉTAT refusé est rendu vide : on tente quand même de démarrer,
+# sinon ÉTEINT est dit. Une IDENTITÉ refusée échoue toujours : c'est elle qui dit si le conteneur a été gelé par nous.
 apf_inspecter() { # <format> <conteneur>
   local code=0 erreur
   { erreur="$(timeout -k 5 "$APF_DOCKER_MAX" docker container inspect -f "$1" "$2" 2>&1 >&3 3>&- </dev/null)" || code=$?; } 3>&1
   [ "$code" != 0 ] || return 0
-  [ "$code" -lt 124 ] && { [ -n "${APF_RELANCE:-}" ] || [[ "${erreur,,}" == *'no such container'* ]]; }
+  [ "$code" -lt 124 ] || return 2
+  [ -n "${APF_RELANCE:-}" ] || [[ "${erreur,,}" == *'no such container'* ]]
 }
 apf_lire() { apf_inspecter "{{.State.$2}}" "$1"; }
-apf_id() { apf_inspecter '{{.Id}} {{.State.StartedAt}}' "$1"; }
+apf_id() { APF_RELANCE='' apf_inspecter '{{.Id}} {{.State.StartedAt}}' "$1"; }
 # Docker muet, ou qui refuse = « tourne encore » : on ne croit jamais arrêté ce qu'on n'a pas pu lire.
 apf_tourne() {
   local etat
-  etat="$(apf_lire "$1" Status)" || return 0
+  APF_ILLISIBLE=''
+  etat="$(apf_lire "$1" Status)" || { APF_ILLISIBLE=oui; return 0; }
   case "$etat" in running | restarting | paused) return 0 ;; *) return 1 ;; esac
 }
 
@@ -97,12 +100,18 @@ apf_stop_horizon() { # <conteneur> <échéance, en SECONDS>
 
 # Incident du 2026-08-23 : un conteneur qui refuse de s'arrêter fait échouer `up` APRÈS le retrait de l'API. On le retire
 # donc de force, en dernier recours ; s'il résiste encore, on s'arrête ICI, l'API n'ayant pas été touchée.
-# Rend 0 : arrêté ; 2 : retiré de force, ce n'est PAS un arrêt propre ; 1 : impossible.
+# Rend 0 : arrêté ; 2 : retiré de force, ce n'est PAS un arrêt propre ; 3 : retiré faute d'avoir pu lire son état ; 1 : impossible.
 apf_exiger_arrete() { # <libellé> <conteneur>
+  local rendu=2
   apf_tourne "$2" || return 0
-  echo "::warning::$1 : ne répond pas à l'arrêt, retrait forcé"
+  if [ -n "$APF_ILLISIBLE" ]; then
+    rendu=3
+    echo "::warning::$1 : arrêt demandé, mais Docker n'a pas laissé lire son état : retiré par sécurité, un travail a pu être coupé s'il n'était pas fini"
+  else
+    echo "::warning::$1 : ne répond pas à l'arrêt, retrait forcé"
+  fi
   apf_docker "$APF_GESTE_MAX" rm -f "$2" || true
-  apf_tourne "$2" || return 2
+  apf_tourne "$2" || return "$rendu"
   echo "::error::$1 : impossible à retirer. Déploiement arrêté avant de toucher à l'API."
   return 1
 }
@@ -173,9 +182,19 @@ apf_attendre_docker() {
   return 1
 }
 
+# Identité pendant la relance : un refus ou un silence passager est réessayé, tant qu'un essai entier tient dans APF_RELANCE_MAX.
+apf_id_relance() {
+  local id code
+  while id="$(apf_id "$1")"; code=$?; [ "$code" != 0 ] && [ $((APF_RELANCE_FIN - SECONDS - ${APF_RELANCE_PAUSE%.*} - ${APF_DOCKER_MAX%.*})) -gt 0 ]; do
+    sleep "$APF_RELANCE_PAUSE"
+  done
+  echo "$id"
+  return "$code"
+}
+
 # `docker start` d'abord : c'est l'ancien conteneur, tel qu'il tournait. `compose up` seulement s'il a déjà été retiré.
 apf_relancer() {
-  local code=$? service nom id APF_RELANCE=oui
+  local code=$? service nom id lu touche APF_RELANCE=oui APF_RELANCE_FIN=$((SECONDS + APF_RELANCE_MAX))
   trap - EXIT
   trap '' HUP INT TERM PIPE # connexion perdue : écrire ne doit pas interrompre la relance
   set +e
@@ -183,25 +202,33 @@ apf_relancer() {
   apf_attendre_docker # un silence passager ne doit pas laisser Horizon éteint
   for service in api app horizon scheduler; do
     nom="${APF_PILE}-${service}"
-    if ! id="$(apf_id "$nom")"; then echo "::error::$service : Docker ne répond pas, état inconnu, à vérifier à la main"; continue; fi
-    if apf_tourne "$nom"; then
+    case "$service" in horizon) touche=$APF_HORIZON_ARRETE ;; scheduler) touche=$APF_PLANIFICATEUR_GELE ;; *) touche='' ;; esac
+    id="$(apf_id_relance "$nom")"; lu=$?
+    if [ "$lu" = 2 ]; then echo "::error::$service : Docker ne répond pas, état inconnu, à vérifier à la main"; continue; fi
+    if [ -n "$touche" ] && [ "$id" = "$touche" ] && APF_RELANCE='' apf_tourne "$nom"; then
       # Encore en marche ET déjà touché par nous : `restart` efface la marque « arrêté à la main ». Un conteneur neuf, lui,
       # ne reçoit RIEN. Horizon a reçu SIGTERM : il finit d'abord, dans ce qui reste de son délai.
-      if [ "$service" = horizon ] && [ "$id" = "$APF_HORIZON_ARRETE" ]; then
+      if [ "$service" = horizon ]; then
         apf_stop_horizon "$nom" "$APF_HORIZON_ECHEANCE"
-        apf_docker "$APF_GESTE_MAX" restart -t 1 "$nom"
-      elif [ "$service" = scheduler ] && [ "$id" = "$APF_PLANIFICATEUR_GELE" ]; then
+      else
         apf_docker "$APF_GESTE_MAX" kill -s CONT "$nom"
-        apf_docker "$APF_GESTE_MAX" restart -t 1 "$nom"
       fi
-    else
+      apf_docker "$APF_GESTE_MAX" restart -t 1 "$nom"
+    elif ! apf_tourne "$nom"; then
       timeout "$APF_GESTE_MAX" docker start "$nom" >/dev/null 2>&1 </dev/null \
         || timeout 120 docker compose up -d --no-build --no-deps "$service" >/dev/null 2>&1 </dev/null
     fi
-    if apf_tourne "$nom"; then echo "$service : en marche"; else echo "::error::$service : ÉTEINT, à relancer à la main"; fi
+    # « En marche » se PROUVE : un planificateur gelé reste « running » pour Docker. Son identité (date de départ comprise) doit avoir changé.
+    id="$(apf_id_relance "$nom")"; lu=$?
+    if [ "$lu" = 2 ]; then echo "::error::$service : Docker ne répond pas, état inconnu, à vérifier à la main"
+    elif [ "$lu" = 1 ]; then echo "::error::$service : ÉTEINT ou gelé, Docker refuse de le dire, à redémarrer à la main (docker restart)"
+    elif ! apf_tourne "$nom"; then echo "::error::$service : ÉTEINT, à relancer à la main"
+    elif [ -n "$touche" ] && [ "$id" = "$touche" ]; then echo "::error::$service : pas redémarré, gelé ou en cours d'arrêt, à redémarrer à la main (docker restart)"
+    else echo "$service : en marche"; fi
   done
   # API recréée ou relancée = nouvelle adresse : sans redémarrage, Caddy garde l'ancienne et rend 502 (panne du 2026-08-21).
-  if id="$(apf_id "${APF_PILE}-api")" && [ "$id" != "$APF_API" ] && apf_tourne "${APF_PILE}-caddy"; then
+  id="$(apf_id_relance "${APF_PILE}-api")"; lu=$? # refus : dans le doute, on redémarre Caddy
+  if [ "$lu" != 2 ] && [ "$id" != "$APF_API" ] && apf_tourne "${APF_PILE}-caddy"; then
     apf_docker "$APF_GESTE_MAX" restart -t 10 "${APF_PILE}-caddy" && echo "caddy : redémarré (l'API a changé d'adresse)"
   fi
   exit "$code"

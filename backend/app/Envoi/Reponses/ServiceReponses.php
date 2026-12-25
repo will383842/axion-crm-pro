@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Lecture et gestes sur les réponses (R12). Aucun envoi, jamais : « répondre » reste fermé (409 au contrôleur).
+ * Lecture et gestes sur les réponses (R12). Aucun envoi ici : « répondre » part par {@see EnvoiReponse}, qui réserve et confirme son départ ici.
  * Un geste humain « stop » met l'adresse à l'écart (`EnregistrerOpposition` puis ses effets), sans rien effacer.
  * Chaque geste prend un verrou consultatif PAR RÉPONSE : deux gestes simultanés se suivent.
  *
@@ -232,19 +232,24 @@ final class ServiceReponses
 
     /**
      * Réserve le départ d'une réponse : contrôle d'opposition et départ `en_cours` dans la MÊME transaction, sous les verrous des refus de
-     * cette personne ({@see VerrouDuRefus}). N'envoie rien, et rien ne l'appelle tant que les envois sont fermés. À l'ouverture : l'appeler, puis
+     * cette personne ({@see VerrouDuRefus}). N'envoie rien. À appeler, puis
      * {@see self::confirmerDepart()} juste avant l'injection : un STOP arrivé pendant la réservation attend son tour, et ne se voit que là.
      *
-     * @return array{0: string, 1: ?string} [`reserve`, clé du départ], ou [issue déjà connue de cette clé | code de `RefusDeRepondre::PHRASES`, null]
+     * @param  bool  $texteUneSeuleFois  refuse aussi le MÊME texte déjà parti, ou peut-être parti, sous une autre clé (page rechargée après une réponse perdue)
+     * @return array{0: string, 1: ?string} [`reserve`, clé du départ], ou [issue déjà connue de cette clé | `deja_envoye` | code de `RefusDeRepondre::PHRASES`, null]
      *
      * @throws \LogicException appelée dans une transaction déjà ouverte
      */
-    public function reserverDepart(string $ws, string $userId, int $id, string $cleRejeu, string $corps): array
+    public function reserverDepart(string $ws, string $userId, int $id, string $cleRejeu, string $corps, bool $texteUneSeuleFois = false): array
     {
-        return $this->sousVerrou($ws, $id, function () use ($ws, $userId, $id, $cleRejeu, $corps): array {
+        return $this->sousVerrou($ws, $id, function () use ($ws, $userId, $id, $cleRejeu, $corps, $texteUneSeuleFois): array {
             $issue = EchangesEnvoyes::issue($ws, $id, $cleRejeu, $corps);
             if ($issue !== null && $issue !== 'abandonne') {
                 return [$issue, null];
+            }
+            $jumeau = $texteUneSeuleFois ? EchangesEnvoyes::memeTexte($ws, $id, $corps) : null;
+            if ($jumeau !== null) {
+                return [$jumeau === 'parti' ? 'deja_envoye' : 'en_cours', null];
             }
             $refus = $this->refusDeRepondre($ws, $id, verrouiller: true);
             $l = $this->ligne($ws, $id);
@@ -361,6 +366,32 @@ final class ServiceReponses
     public function resumeDe(string $ws, int $id): ?array
     {
         return WorkspaceContext::run($ws, fn (): ?array => ($l = $this->ligne($ws, $id)) === null ? null : $this->resume($ws, $l));
+    }
+
+    /**
+     * Ce qu'il faut pour écrire à la personne, lu de la réponse reçue et d'elle seule. `sur` : l'adresse enregistrée est bien celle qui a écrit.
+     *
+     * @return array{a: string, sur: bool, objet: string, boite: object{id: string, adresse: string, etat: string}|null, injection: ?string, contact_id: ?int, entreprise_id: ?int}|null
+     */
+    public function pourEcrire(string $ws, int $id): ?array
+    {
+        return WorkspaceContext::run($ws, function () use ($ws, $id): ?array {
+            $l = $this->ligne($ws, $id);
+            if ($l === null) {
+                return null;
+            }
+            /** @var object{id: string, adresse: string, etat: string}|null $boite */
+            $boite = $l->boite_id === null ? null : DB::table('envoi_boites')->where('workspace_id', $ws)->where('id', $l->boite_id)->first(['id', 'adresse', 'etat']);
+            $injection = DB::table('envoi_evenements')->where('workspace_id', $ws)->where('id', $l->evenement_id)->value('id_injection')
+                ?? DB::table('envoi_rattachements')->where('workspace_id', $ws)->where('evenement_id', $l->evenement_id)->orderByDesc('id')->value('id_injection');
+            $inscription = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('id', $this->effets->conversation($ws, $l))->orderBy('id')->first(['contact_id', 'entreprise_id']);
+            $contact = $l->contact_id ?? $inscription?->contact_id;
+            $entreprise = $l->contact_id === null ? $inscription?->entreprise_id : DB::table('contacts')->where('workspace_id', $ws)->where('id', $l->contact_id)->select(['company_id', 'deleted_at'])->value('company_id');
+            $a = Crypt::decryptString($l->expediteur_chiffre);
+
+            return ['a' => $a, 'sur' => DepartReponse::memeAdresse($a, (string) $l->emp_evt), 'objet' => Crypt::decryptString($l->objet_chiffre), 'boite' => $boite,
+                'injection' => is_string($injection) ? $injection : null, 'contact_id' => $contact === null ? null : (int) $contact, 'entreprise_id' => $entreprise === null ? null : (int) $entreprise];
+        });
     }
 
     /** @return LigneReponse|null */

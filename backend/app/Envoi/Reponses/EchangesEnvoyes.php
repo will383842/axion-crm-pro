@@ -13,7 +13,7 @@ use Illuminate\Support\Str;
  * l'outil. LECTURE SEULE, aucun envoi. Aucun texte ici : `contenu_id` se lit par `LectureRegistre` (droits, journal des lectures).
  *
  * Clé de rejeu : une réponse envoyée depuis l'outil prend `envoi_departs.cle_depart = reponse-<réponse>-<clé>`, unique par espace.
- * À l'ouverture des envois, ce départ se réserve AVANT d'appeler le serveur d'envoi, avec `empreinte_message` = `empreinteTexte` : la même
+ * Ce départ se réserve AVANT d'appeler le serveur d'envoi, avec `empreinte_message` = `empreinteTexte` : la même
  * clé ne peut pas partir deux fois, ni servir à un autre texte.
  */
 final class EchangesEnvoyes
@@ -51,7 +51,7 @@ final class EchangesEnvoyes
 
     /**
      * « CE message » au sens du registre, blancs autour ignorés (comme l'écran). La clé en fait partie : le même texte voulu une seconde fois
-     * prend une autre clé, et l'index anti-doublon du registre ne le refuse pas. Calcul à ne pas changer : la table est en ajout seul.
+     * prend une autre clé, et l'index anti-doublon du registre ne le refuse pas ; {@see self::memeTexte()} le reconnaît. Calcul à ne pas changer : la table est en ajout seul.
      */
     public static function empreinteTexte(string $cleDepart, string $corps): string
     {
@@ -72,6 +72,19 @@ final class EchangesEnvoyes
         }
 
         return trim((string) $dernier->empreinte_message) === self::empreinteTexte($cles[0], $corps) ? (string) $dernier->issue : 'autre_contenu';
+    }
+
+    /**
+     * L'issue (`parti` d'abord, sinon `en_cours`) du même texte sous N'IMPORTE QUELLE clé de cette réponse ; null : jamais envoyé.
+     * À appeler sous le contexte d'espace.
+     */
+    public static function memeTexte(string $ws, int $reponseId, string $corps): ?string
+    {
+        $departs = DB::table('envoi_departs')->where('workspace_id', $ws)->whereRaw('starts_with(cle_depart, ?)', [self::cleReponse($reponseId, '')])->where('issue', '<>', 'abandonne')->get(['cle_depart', 'issue', 'empreinte_message'])
+            // L'empreinte porte la clé du PREMIER essai : « reponse-<n>-<uuid> », sans le numéro d'essai.
+            ->filter(static fn (object $d): bool => trim((string) $d->empreinte_message) === self::empreinteTexte(substr((string) $d->cle_depart, 0, strlen(self::cleReponse($reponseId, '')) + 36), $corps));
+
+        return $departs->isEmpty() ? null : ($departs->contains('issue', 'parti') ? 'parti' : 'en_cours');
     }
 
     /** @return non-empty-list<string> les clés de départ que cette clé de rejeu peut prendre, dans l'ordre */

@@ -881,7 +881,22 @@ final class Sequenceur
     public static function inscrireAuRegistre(\stdClass $ins, int $rang, string $partiLe, ?array $contenu = null): void
     {
         $ws = (string) $ins->workspace_id;
-        $depart = DB::table('envoi_departs')->where('workspace_id', $ws)->where('cle_depart', self::cleDepart((string) $ins->id, $rang))->first(['id', 'issue', 'empreinte_destinataire']);
+        $campagne = DB::table('envoi_sequences')->where('workspace_id', $ws)->where('id', $ins->sequence_id)->value('campagne_id');
+        self::inscrireDepart($ws, self::cleDepart((string) $ins->id, $rang), $partiLe, [
+            'origine' => $campagne === null ? 'sequence' : 'campagne', 'contact_id' => $ins->contact_id, 'entreprise_id' => $ins->entreprise_id,
+            'campagne_id' => $campagne, 'sequence_id' => $ins->sequence_id, 'inscription_id' => $ins->id, 'etape' => $rang,
+        ], $contenu);
+    }
+
+    /**
+     * Seule écriture du texte chiffré, pour tout départ (séquence, réponse écrite par une personne). Mêmes règles que {@see self::inscrireAuRegistre()}.
+     *
+     * @param  array<string, mixed>  $origine  origine et rattachements de la ligne du registre
+     * @param  array{0: string, 1: string, 2: string}|null  $contenu
+     */
+    public static function inscrireDepart(string $ws, string $cle, string $partiLe, array $origine, ?array $contenu): void
+    {
+        $depart = DB::table('envoi_departs')->where('workspace_id', $ws)->where('cle_depart', $cle)->first(['id', 'issue', 'empreinte_destinataire']);
         if ($depart === null || $depart->issue === 'abandonne') {
             throw new RuntimeException('Registre des départs : départ introuvable ou abandonné.');
         }
@@ -895,11 +910,9 @@ final class Sequenceur
                 'objet_chiffre' => $coffre->chiffrer($ws, $contenu[0], $contenu[1]), 'texte_chiffre' => $coffre->chiffrer($ws, $contenu[0], $contenu[2]),
             ]);
         }
-        $campagne = DB::table('envoi_sequences')->where('workspace_id', $ws)->where('id', $ins->sequence_id)->value('campagne_id');
-        DB::table('envoi_registre_envois')->insert([
+        DB::table('envoi_registre_envois')->insert($origine + [
             'workspace_id' => $ws, 'depart_id' => $depart->id, 'empreinte_destinataire' => $depart->empreinte_destinataire, 'parti_le' => $partiLe,
-            'contenu_id' => $contenuId, 'origine' => $campagne === null ? 'sequence' : 'campagne', 'contact_id' => $ins->contact_id, 'entreprise_id' => $ins->entreprise_id,
-            'campagne_id' => $campagne, 'sequence_id' => $ins->sequence_id, 'inscription_id' => $ins->id, 'etape' => $rang,
+            'contenu_id' => $contenuId,
         ]);
     }
 

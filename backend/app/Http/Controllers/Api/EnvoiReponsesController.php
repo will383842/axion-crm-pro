@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Envoi\Reponses\RefusDeRepondre;
+use App\Envoi\Reponses\EnvoiReponse;
 use App\Envoi\Reponses\ServiceReponses;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
@@ -11,8 +11,8 @@ use Illuminate\Support\Str;
 
 /**
  * Réponses (contrat backend/openapi/envoi/reponses.yaml, lot R12). Lecture : `users.manage` ; gestes : `workspaces.manage`.
- * « Répondre » ne fait JAMAIS partir de message au palier 0 : 409 `envoi_ferme_palier_0`, sans aucun effet.
- * Aucune route ne résout `ServeurEnvoi`, n'écrit `envoi_drapeaux` ni ne touche aux témoins.
+ * « Répondre » passe par `EnvoiReponse`, donc par toutes les portes d'envoi ; envoi éteint (défaut) : 409 `envoi_ferme_palier_0`, sans aucun effet.
+ * Aucune route ne résout `ServeurEnvoi` ici, n'écrit `envoi_drapeaux` ni ne touche aux témoins.
  */
 class EnvoiReponsesController extends ApiController
 {
@@ -136,38 +136,55 @@ class EnvoiReponsesController extends ApiController
         };
     }
 
-    public function repondre(Request $request, string $id): JsonResponse
+    /** Le destinataire, la boîte, l'objet et le fil viennent de la réponse reçue ; de la demande, seuls le texte et la clé de rejeu sont lus. */
+    public function repondre(Request $request, EnvoiReponse $envoi, string $id): JsonResponse
     {
-        // Seule une lecture : la réponse d'un autre espace reste introuvable. Au palier 0 rien ne part, aucune écriture.
         $r = ctype_digit($id) ? $this->service->resumeDe($this->espace(), (int) $id) : null;
         if ($r === null) {
             return $this->introuvable();
         }
+        $corps = is_string($request->json('corps')) ? $request->json('corps') : '';
+        $cle = $request->json()->all()['cle_rejeu'] ?? null;
         if ($request->json()->has('cle_rejeu')) {
-            $cle = $request->json()->all()['cle_rejeu'];
             if (! is_string($cle) || ! Str::isUuid($cle)) {
                 return $this->erreur('validation', 'La clé de rejeu n’est pas valide.', 422);
             }
             // Le même envoi, redemandé après une réponse perdue : il est reconnu, il ne repart jamais.
-            $issue = $this->service->envoiDejaVu($this->espace(), (int) $id, $cle, is_string($corps = $request->json('corps')) ? $corps : '');
+            $issue = $this->service->envoiDejaVu($this->espace(), (int) $id, $cle, $corps);
             if ($issue === 'autre_contenu') {
-                return $this->erreur('cle_autre_contenu', 'Un autre texte a déjà été envoyé ou tenté sous cette clé : celui-ci n’est pas parti. Regardez les échanges de cette réponse avant de recommencer.', 409);
+                return $this->refusDEnvoi('cle_autre_contenu');
             }
-            if ($issue === 'parti') {
+            if ($issue === 'parti' || ($issue === 'en_cours' && $envoi->reconnaitre($this->espace(), (int) $id, $cle, $corps))) {
                 return response()->json($r + ['resume_crm' => null]);
             }
             if ($issue === 'en_cours') {
-                return $this->erreur('depart_non_confirme', 'Ce message est peut-être déjà parti : il ne sera pas renvoyé. Regardez les échanges de cette réponse.', 409);
+                return $this->refusDEnvoi(EnvoiReponse::INCONNU);
             }
         }
 
-        // Dernier contrôle avant tout effet. À l'ouverture des envois : `ServiceReponses::reserverDepart` puis `confirmerDepart`, qui le refont.
-        $refus = $this->service->refusDeRepondre($this->espace(), (int) $id);
+        // Tout ce qui s'oppose à l'envoi, avant tout effet. Refait au départ, sous les verrous.
+        $refus = $envoi->refus($this->espace(), (int) $id);
         if ($refus !== null) {
-            return $this->erreur($refus, RefusDeRepondre::PHRASES[$refus], 409);
+            return $this->refusDEnvoi($refus);
         }
+        if (! is_string($cle)) {
+            return $this->erreur('validation', 'La clé de rejeu est obligatoire : sans elle, un double clic enverrait deux messages.', 422);
+        }
+        if (trim($corps) === '' || mb_strlen($corps) > EnvoiReponse::TEXTE_MAX || preg_match('/[^\P{Cc}\t\r\n]/u', $corps) !== 0) {
+            return $this->erreur('validation', 'Écrivez votre réponse, en ' . EnvoiReponse::TEXTE_MAX . ' caractères au plus.', 422);
+        }
+        if (preg_match('/\{[^{}\r\n]{1,80}\}/u', $corps, $champ) === 1) {
+            return $this->erreur('champ_a_remplir', "Votre texte contient un champ à remplir : {$champ[0]}. Écrivez la valeur à sa place, puis renvoyez.", 422);
+        }
+        [$issue, $motifs] = $envoi->envoyer($this->espace(), (string) $request->user()?->getAuthIdentifier(), (int) $id, $cle, $corps);
 
-        return $this->erreur('envoi_ferme_palier_0', 'L’envoi est fermé pour le moment : votre réponse n’est pas partie.', 409);
+        return $issue === EnvoiReponse::PARTI ? response()->json($r + ['resume_crm' => null]) : $this->refusDEnvoi($issue, $motifs);
+    }
+
+    /** @param  list<string>  $motifs  ce que le contrôle du contenu reproche au message */
+    private function refusDEnvoi(string $code, array $motifs = []): JsonResponse
+    {
+        return $this->erreur($code, trim(EnvoiReponse::phrase($code) . ' ' . implode(' ', $motifs)), 409);
     }
 
     public function raccourcis(): JsonResponse

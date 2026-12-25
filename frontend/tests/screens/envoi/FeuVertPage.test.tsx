@@ -155,6 +155,35 @@ describe('FeuVertPage — écran du feu vert', () => {
     expect(within(l).queryByRole('button', { name: /Défaire/ })).toBeNull();
   });
 
+  // m1 : l'administrateur écrivait sa preuve, puis recevait un refus.
+  describe('droits sur les points manuels (m1)', () => {
+    const moi = (roles: string[]) => http.get('*/auth/me', () => HttpResponse.json({ user: { id: 'u-1', name: 'Démo', email: 'demo@example.test', current_workspace_id: 'ws-1' }, roles }));
+
+    it.each([['admin'], ['viewer']])('%s : le geste est dit réservé, sans bouton ; la preuve reste lisible', async (role) => {
+      await renderScreen(<FeuVertPage />, { path: '/envoi/sante/feu-vert', handlers: [moi([role]), ...handlers] });
+      const sansPreuve = await ligne('Boucles de retour des messageries');
+      expect(await within(sansPreuve).findByText('Geste réservé au propriétaire de l’espace')).toBeVisible();
+      const prouvee = await ligne('Sauvegarde vérifiée');
+      expect(within(prouvee).getByText(/Restauration d’essai réussie\./)).toBeVisible();
+      expect(screen.queryByRole('button', { name: /Marquer fait|Défaire/ })).toBeNull();
+      expect(within(await ligne('Domaines : DNS au vert')).queryByText(/réservé/)).toBeNull();
+    });
+
+    it('propriétaire : « Marquer fait », et rien n’est dit réservé', async () => {
+      await renderScreen(<FeuVertPage />, { path: '/envoi/sante/feu-vert', handlers: [moi(['owner']), ...handlers] });
+      expect(await screen.findByRole('button', { name: /Marquer fait : Boucles de retour/ })).toBeVisible();
+      expect(screen.queryByText(/Geste réservé/)).toBeNull();
+    });
+
+    it('droits illisibles : ni bouton, ni affirmation', async () => {
+      const vue = await renderScreen(<FeuVertPage />, { path: '/envoi/sante/feu-vert', handlers: [http.get('*/auth/me', () => HttpResponse.json({}, { status: 500 })), ...handlers] });
+      await ligne('Boucles de retour des messageries');
+      await waitFor(() => expect(vue.queryClient.getQueryState(['auth', 'me'])?.status).toBe('error'));
+      expect(screen.queryByRole('button', { name: /Marquer fait|Défaire/ })).toBeNull();
+      expect(screen.queryByText(/Geste réservé/)).toBeNull();
+    });
+  });
+
   it('ne garde aucune phrase fixe de motif dans le code', async () => {
     const { readFileSync } = await import('node:fs');
     const src = readFileSync('src/features/envoi/pilotage/FeuVertPage.tsx', 'utf8');

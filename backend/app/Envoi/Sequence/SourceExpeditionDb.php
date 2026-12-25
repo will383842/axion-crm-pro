@@ -40,6 +40,16 @@ final class SourceExpeditionDb
     }
 
     /**
+     * Compositeur d'un domaine PRÉCIS : une réponse part de la boîte qui a reçu le message, jamais du premier domaine prêt.
+     *
+     * @throws RuntimeException identité incomplète
+     */
+    public function composeurDuDomaine(string $ws, string $domaine): ComposeurSequenceMessage
+    {
+        return new ComposeurSequenceMessage(new ComposeurMessage($domaine, null, SignatureDkim::Serveur), $this->identiteComplete($ws));
+    }
+
+    /**
      * `$flux` non nul (L8-ORCH : « prospection ») : seul un domaine étiqueté de ce flux est retenu ; un domaine `flux` NULL ou d'un
      * autre flux est refusé (aucun expéditeur). Nul : tout domaine SAUF « reseau » (V2-36d), réservé à qui le demande.
      *

@@ -226,6 +226,15 @@ final class EnvoiAutorise
         return self::garderOppositions($d);
     }
 
+    /**
+     * Les SEULS contrôles de l'expéditeur (domaine, listes noires), dans l'ordre de `verifier`. Sert à une réponse écrite par une personne à
+     * quelqu'un qui nous a écrit : les règles de choix des personnes à démarcher n'y ont pas d'objet, les refus sont lus par `RefusDeRepondre`.
+     */
+    public static function expediteurSeul(DemandeEnvoi $d, DateTimeInterface $maintenant): ?string
+    {
+        return self::garderDomaine($d, DateTimeImmutable::createFromInterface($maintenant)) ?? self::garderListesNoires($d);
+    }
+
     /** Mêmes contrôles d'opposition pour une adresse seule, sans fiche ni entreprise (essai aux témoins). Fermée en cas d'erreur. */
     public static function adresseOpposee(string $ws, string $adresse): bool
     {

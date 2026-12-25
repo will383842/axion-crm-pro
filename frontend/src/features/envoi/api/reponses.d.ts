@@ -123,7 +123,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Répondre dans le même fil, depuis la même boîte */
+        /**
+         * Répondre dans le même fil, depuis la même boîte
+         * @description Le destinataire, la boîte, l'objet et le fil sont ceux du message reçu : tout autre champ envoyé est ignoré. Le message passe par la
+         *     passerelle et toutes ses portes, et compte dans les plafonds de la boîte. Aucune séquence n'avance.
+         */
         post: operations["repondreReponse"];
         delete?: never;
         options?: never;
@@ -551,8 +555,9 @@ export interface operations {
                     /**
                      * Format: uuid
                      * @description La même clé redemande le MÊME envoi (réponse du serveur perdue) : déjà parti, 200 sans rien renvoyer ; départ jamais
-                     *     confirmé, 409 `depart_non_confirme` ; autre texte sous la même clé, 409 `cle_autre_contenu`. Un nouveau texte prend une nouvelle clé. Quand les envois seront permis, le départ se
-                     *     réserve sous `envoi_departs.cle_depart = reponse-<id>-<clé>` (unique par espace) avant tout appel au serveur d'envoi.
+                     *     confirmé, 409 `depart_non_confirme` ; autre texte sous la même clé, 409 `cle_autre_contenu`. Un nouveau texte prend une nouvelle clé.
+                     *     Obligatoire pour envoyer (422 sans elle). Le départ se réserve sous `envoi_departs.cle_depart = reponse-<id>-<clé>` (unique
+                     *     par espace) avant tout appel au serveur d'envoi.
                      */
                     cle_rejeu?: string;
                     corps: string;
@@ -563,8 +568,11 @@ export interface operations {
         responses: {
             200: components["responses"]["Reponse"];
             /**
-             * @description Rien n'est parti, `message` dit pourquoi : `envoi_ferme_palier_0` ; `depart_non_confirme` (déjà tenté sous cette clé, jamais renvoyé) ;
-             *     `cle_autre_contenu` ; `personne_opposee`, `adresse_fermee`, `organisation_ecartee` (adresse qui a répondu, celle de la fiche, celle
+             * @description Aucun nouveau message n'est parti, `message` dit pourquoi. SEUL `depart_non_confirme` laisse un doute : issue inconnue, jamais renvoyé.
+             *     Portes : `envoi_ferme_palier_0` (envoi éteint), `base_restauree`, `boite_retiree`, `boite_en_pause`, `tout_arreter`, `mode_temoins`,
+             *     `feu_vert_non_accorde`, `feu_vert_a_revoir`, `domaine_ferme`, `hors_horaires`, `envois_en_pause`, `plafond_atteint`, `portes_illisibles`,
+             *     `serveur_attend`, `refus_du_serveur`, `expedition_incomplete`. Message : `cle_autre_contenu`, `deja_envoye` (même texte, autre clé),
+             *     `trop_d_essais`, `contenu_refuse`, `lien_en_attente`. Personne : `expediteur_incertain`, `fil_introuvable`, `personne_opposee`, `adresse_fermee`, `organisation_ecartee` (adresse qui a répondu, celle de la fiche, celle
              *     d'origine ; un STOP reçu d'une autre adresse compte si les deux réponses sont liées à la même fiche de personne) ;
              *     `origine_introuvable` (l'adresse à qui on avait écrit n'est plus dans aucune fiche : relier la réponse à la bonne fiche avec `lever_doute`) ;
              *     `opposition_illisible` (l'opposition n'a pas pu être vérifiée : refus).
@@ -577,7 +585,7 @@ export interface operations {
                     "application/json": components["schemas"]["Erreur"];
                 };
             };
-            /** @description `cle_rejeu` mal formée. */
+            /** @description `validation` (`cle_rejeu` absente ou mal formée, texte vide ou trop long) ou `champ_a_remplir` (« {prénom} » dans le texte). */
             422: {
                 headers: {
                     [name: string]: unknown;

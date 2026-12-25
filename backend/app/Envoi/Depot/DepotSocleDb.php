@@ -53,12 +53,22 @@ final class DepotSocleDb implements DepotSocle
 
     public function injectesLe(string $workspaceId, DateTimeImmutable $jour): int
     {
-        return WorkspaceContext::run($workspaceId, fn (): int => (int) DB::table('envoi_journal_commandes')
+        return WorkspaceContext::run($workspaceId, fn (): int => $this->injectionsDuJour($workspaceId, $jour)->count());
+    }
+
+    public function essaisTemoinsLe(string $workspaceId, DateTimeImmutable $jour): int
+    {
+        return WorkspaceContext::run($workspaceId, fn (): int => $this->injectionsDuJour($workspaceId, $jour)
+            ->whereRaw("(CASE WHEN commande = 'injection' THEN details::jsonb->>'essai' END) = 'temoin'")->count());
+    }
+
+    private function injectionsDuJour(string $workspaceId, DateTimeImmutable $jour): Builder
+    {
+        return DB::table('envoi_journal_commandes')
             ->where('workspace_id', $workspaceId)
             ->where('commande', 'injection')
             ->where('jour', $jour->format('Y-m-d'))
-            ->whereNotExists(fn ($q) => $this->conclusion($q, 'liberee'))
-            ->count());
+            ->whereNotExists(fn ($q) => $this->conclusion($q, 'liberee'));
     }
 
     public function injectesLeGlobal(DateTimeImmutable $jour): int

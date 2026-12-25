@@ -12,6 +12,7 @@ use App\Envoi\Contrat\RepriseDatee;
 use App\Envoi\Contrat\RepriseEspace;
 use App\Envoi\Contrat\ResultatInjection;
 use App\Envoi\Contrat\SanteServeur;
+use App\Envoi\Contrat\SanteTemoins;
 use App\Envoi\Contrat\ServeurEnvoi;
 use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\FeuVert\ListeFeuVert;
@@ -31,6 +32,7 @@ use Throwable;
  * (`envoi_domaines.adaptateur` : faux, kumo, smtp). Un adaptateur RÉEL n'est atteint que si LES TROIS conditions valent :
  *   1. `PorteEnvoiReelle::ouverte()` ;
  *   2. dernière décision de feu vert = « accorde » ET conditions pour CONTINUER remplies MAINTENANT (`ListeFeuVert::motifsDeNePasContinuer`) ;
+ *      (essai aux témoins seulement : `ListeFeuVert::motifsDeNePasEcrireAuxTemoins` à la place, décision non lue) ;
  *   3. dernier contrôle DNS du jour (Europe/Paris) du domaine : `pret = true` et `pause = false`, lu en base, jamais résolu.
  * Sinon : `EnvoiRefuse` de code ATTENTE (report sans compteur), JAMAIS de repli silencieux sur le faux serveur.
  * N'implémente PAS `RenvoiParMemeCle` : un rejeu de clé `reservee` ou `a_verifier` n'est jamais renvoyé, quel que soit l'adaptateur.
@@ -38,7 +40,7 @@ use Throwable;
  * l'aiguilleur vit dans un singleton, un worker de longue durée servirait sinon l'adaptateur de l'espace A à l'espace B ; l'état vit
  * dans le registre). Une fabrique n'ouvre AUCUNE connexion à la construction : aucune connexion réseau ici.
  */
-final class AiguilleurServeurEnvoi implements RepriseEspace, ServeurEnvoi
+final class AiguilleurServeurEnvoi implements RepriseEspace, SanteTemoins, ServeurEnvoi
 {
     /**
      * @param  array<string, Closure(string $workspaceId, string $domaine): ServeurEnvoi>  $fabriques  adaptateurs réels (`kumo`, `smtp`), appelés seulement quand les trois conditions valent (sauf `pause()`)
@@ -79,7 +81,12 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, ServeurEnvoi
         if (! $ouverte) {
             throw EnvoiRefuse::conditionNonRemplie('envoi_reel_inactif');
         }
-        if (! $this->feuVertAccorde($ws)) {
+        if ($message->essaiTemoin) { // avant le feu vert : `PorteTemoins` a vérifié le destinataire, ici les points
+            $motifs = $this->motifsTemoins($ws);
+            if ($motifs !== []) {
+                throw EnvoiRefuse::conditionNonRemplie('à corriger avant d’écrire aux témoins : ' . implode(', ', $motifs));
+            }
+        } elseif (! $this->feuVertAccorde($ws)) {
             throw EnvoiRefuse::conditionNonRemplie('feu_vert_non_accorde');
         }
         if (! self::lue('contrôle DNS', fn (): bool => $this->dnsVertDuJour($ws, $domaine))) {
@@ -263,7 +270,7 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, ServeurEnvoi
             return 'envoi réel éteint, aucune commande n’a été envoyée au serveur. Quand le responsable du projet aura rallumé ENVOI_REEL_ACTIF, relancer envoi:reprendre.';
         }
         $motifs = $this->motifsFeuVert($ws);
-        if ($motifs !== []) {
+        if ($motifs !== [] && ! $this->filePourTemoinsSeuls($ws)) {
             return 'le feu vert ne permet pas de continuer (' . implode(', ', $motifs) . '). Corriger ces points, puis relancer envoi:reprendre.';
         }
         $domaines = WorkspaceContext::run($ws, fn () => DB::table('envoi_domaines')->where('workspace_id', $ws)->where('adaptateur', 'kumo')->orderBy('nom')->pluck('nom')->all());
@@ -323,7 +330,18 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, ServeurEnvoi
     /** Hors contexte ou sans adaptateur autorisé : `ok = false`, aucun adaptateur interrogé (la passerelle ne note alors aucun battement). */
     public function sante(): SanteServeur
     {
-        $actifs = $this->actifs();
+        return $this->santeDe($this->actifs());
+    }
+
+    /** Mêmes conditions que l'essai aux témoins (contrôles de moins de quinze minutes exceptés), à la place du feu vert accordé. */
+    public function santeAvantFeuVert(): SanteServeur
+    {
+        return $this->santeDe($this->actifs(avantFeuVert: true));
+    }
+
+    /** @param  array<string, string>  $actifs */
+    private function santeDe(array $actifs): SanteServeur
+    {
         if ($actifs === []) {
             return new SanteServeur(false, 'aucun adaptateur réel');
         }
@@ -406,10 +424,10 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, ServeurEnvoi
      *
      * @return array<string, string>
      */
-    private function actifs(): array
+    private function actifs(bool $avantFeuVert = false): array
     {
         $ws = WorkspaceContext::current();
-        if ($ws === null || ! ($this->porte)() || ! $this->feuVertAccorde($ws)) {
+        if ($ws === null || ! ($this->porte)() || ! ($avantFeuVert ? $this->temoinsPrets($ws) : $this->feuVertAccorde($ws))) {
             return [];
         }
         $domaines = WorkspaceContext::run($ws, fn () => DB::select("SELECT nom, adaptateur FROM envoi_domaines WHERE workspace_id = ? AND adaptateur <> 'faux' ORDER BY adaptateur, nom", [$ws]));
@@ -442,6 +460,34 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, ServeurEnvoi
 
             return ['feu_vert_illisible'];
         }
+    }
+
+    /** @return list<string> motifs de ne pas écrire aux témoins avant le feu vert (vide : permis) ; illisible = refus certain */
+    private function motifsTemoins(string $ws): array
+    {
+        try {
+            return ($this->liste)()->motifsDeNePasEcrireAuxTemoins($ws);
+        } catch (Throwable $e) {
+            Log::critical('envoi.aiguilleur : points des témoins illisibles, aucun envoi.', ['workspace_id' => $ws, 'exception' => $e::class]);
+
+            return ['points_illisibles'];
+        }
+    }
+
+    /** Pour la santé et la reprise, qui n'envoient rien : comme l'essai, sans exiger des contrôles de moins de quinze minutes. */
+    private function temoinsPrets(string $ws): bool
+    {
+        return array_diff($this->motifsTemoins($ws), ['auto.batterie_fraiche']) === [];
+    }
+
+    /**
+     * Avant tout feu vert, « Tout arrêter » doit pouvoir être levé, sinon les journées de témoins ne reprendraient jamais. Permis seulement si
+     * l'espace n'est JAMAIS sorti du mode témoins : la file du serveur ne peut alors contenir que des messages à des témoins.
+     */
+    private function filePourTemoinsSeuls(string $ws): bool
+    {
+        return ! WorkspaceContext::run($ws, fn (): bool => DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->where('commande', 'temoins_off')->exists())
+            && $this->temoinsPrets($ws);
     }
 
     /** Dernière ligne du domaine pour le jour Europe/Paris : `pret = true` et `pause = false`. Lue en base, jamais résolue. */

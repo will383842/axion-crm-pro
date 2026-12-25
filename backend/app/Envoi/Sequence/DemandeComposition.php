@@ -19,5 +19,7 @@ final class DemandeComposition
         public readonly ?string $inReplyTo,
         public readonly array $references,
         public readonly array $variables = [],
+        /** Adresse que le lien de désinscription oppose ; null : le destinataire. Seul l'essai aux témoins en donne une autre (fictive). */
+        public readonly ?string $adresseDuLien = null,
     ) {}
 }

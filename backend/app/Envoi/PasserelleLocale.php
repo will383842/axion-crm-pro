@@ -16,6 +16,7 @@ use App\Envoi\Contrat\RenvoiParMemeCle;
 use App\Envoi\Contrat\RepriseEspace;
 use App\Envoi\Contrat\ResultatInjection;
 use App\Envoi\Contrat\SanteServeur;
+use App\Envoi\Contrat\SanteTemoins;
 use App\Envoi\Contrat\ServeurEnvoi;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Depot\DepotTentatives;
@@ -24,6 +25,7 @@ use App\Envoi\Exceptions\InjectionIncertaine;
 use App\Envoi\Exceptions\RefusDefinitifServeur;
 use App\Envoi\Serveur\ServeurEnvoiRefuse;
 use App\Envoi\Smtp\EnvoiSmtpRefuse;
+use App\Envoi\Temoins\PorteTemoins;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -51,7 +53,7 @@ use Throwable;
  * Le jour est le jour civil d'Europe/Paris (JourEnvoi).
  * Le mode témoins ne s'éteint que par `envoi:temoins-off` et se rallume par `envoi:temoins-on` (voir DepotSocle).
  */
-final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, ServeurEnvoi
+final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, SanteTemoins, ServeurEnvoi
 {
     /** Borne haute V0 des plafonds (par espace et global) : au-delà, la configuration est rejetée. */
     public const PLAFOND_MAX = 300;
@@ -88,6 +90,8 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
         private readonly ?ResolveurFournisseur $resolveur = null,
         /** Borne du plafond GLOBAL : réglage de déploiement (config), JAMAIS le dur d'un espace. 300 par défaut, 5000 au plus. */
         private readonly int $borneGlobale = self::PLAFOND_MAX,
+        /** Contrôle des essais aux témoins ; sans lui, un tel message est refusé. */
+        private readonly ?PorteTemoins $porteTemoins = null,
     ) {}
 
     public function injecter(MessageAEnvoyer $message): ResultatInjection
@@ -157,6 +161,9 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
             if ($this->depot->injectesLe($ws, $jour) >= $plafond || $this->depot->injectesLeGlobal($jour) >= $global) {
                 return ResultatInjection::reporte($jour->modify('+1 day'));
             }
+            if ($message->essaiTemoin && $this->depot->essaisTemoinsLe($ws, $jour) >= PorteTemoins::PLAFOND_JOUR) {
+                return ResultatInjection::reporte($jour->modify('+1 day'));
+            }
             // Chauffe et freins (lot L7) : pause ou quota => report, aucune réservation.
             // Les réservations en vol (ou d'issue incertaine) comptent dans les quotas : sous le même verrou, aucun dépassement.
             $ressources = $this->chauffe?->ressources($message) ?? [];
@@ -166,7 +173,10 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
                 $ressources['ip'] = (new DepotIps)->ipDuDomaine($ws, $ressources['domaine']);
             }
             $enCours = $this->depot->reservationsEnCours($ws, $jour, $ressources['boite'] ?? null, $ressources['domaine'] ?? null, $ressources['ip'] ?? null);
-            if ($this->chauffe?->refus($message, $jour, $this->instant(), $fournisseur, $enCours) !== null) {
+            // Essai aux témoins : toutes les portes, mais pas les quotas de chauffe, où il n'est pas compté non plus.
+            $refus = $message->essaiTemoin ? $this->chauffe?->portes($message, $this->instant(), $fournisseur)
+                : $this->chauffe?->refus($message, $jour, $this->instant(), $fournisseur, $enCours);
+            if ($refus !== null) {
                 return ResultatInjection::reporte($jour->modify('+1 day'));
             }
             // Butée en base (D7) : DERNIER contrôle avant la réservation, même transaction. Un refus rend un report SANS lever
@@ -174,7 +184,7 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
             if (! $this->depot->reserverPlaceEspace($ws, $jour, min($plafond, $this->depot->plafondEspace($ws), $dur))) {
                 return ResultatInjection::reporte($jour->modify('+1 day'));
             }
-            $this->depot->reserverInjection($ws, $jour, $message->cleIdempotence, $this->instant(), $ressources);
+            $this->depot->reserverInjection($ws, $jour, $message->cleIdempotence, $this->instant(), $ressources + ($message->essaiTemoin ? ['essai' => 'temoin'] : []));
 
             return self::RESERVEE;
         });
@@ -242,6 +252,10 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
      */
     private function remettre(MessageAEnvoyer $message): ResultatInjection
     {
+        if ($message->essaiTemoin) {
+            return ($this->porteTemoins ?? throw EnvoiRefuse::conditionNonRemplie('essai_temoin_indisponible'))
+                ->remettre($message, fn (): ResultatInjection => $this->serveur->injecter($message));
+        }
         try {
             $retenu = $this->depot->modeTemoins($message->workspaceId) && ! $this->depot->estTemoin($message->workspaceId, $message->destinataire);
         } catch (EnvoiRefuse $e) {
@@ -314,11 +328,11 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
             // ajoute la confirmation (journal « ajout seul », transition a_verifier -> acceptee, une seule fois) et rend vrai.
             // Option la plus prudente : un message PARTI est toujours compté dans la chauffe (jamais sauté), quitte à compter
             // une fois de plus ; la place, elle, ne se libère jamais en retard.
-            if ($this->depot->concluireInjection($ws, $jour, $message->cleIdempotence, $statut, $idInjection) && $statut === 'acceptee') {
+            if ($this->depot->concluireInjection($ws, $jour, $message->cleIdempotence, $statut, $idInjection) && $statut === 'acceptee' && ! $message->essaiTemoin) { // un essai n'avance pas la montée en charge
                 $this->chauffe?->noter($message, $jour, $fournisseur);
             }
             // R06 : même transaction que la conclusion (annulée avec elle) ; la clé unique rend le rejeu inoffensif.
-            if ($issueTentative !== null && $fournisseur !== null) {
+            if ($issueTentative !== null && $fournisseur !== null && ! $message->essaiTemoin) {
                 $this->tentatives?->noter($ws, $fournisseur, $issueTentative, $message->cleIdempotence, $this->instant(), $codeSmtp);
             }
         });
@@ -390,12 +404,23 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
 
     public function sante(): SanteServeur
     {
+        return $this->battreSiOk(fn (): SanteServeur => $this->serveur->sante());
+    }
+
+    public function santeAvantFeuVert(): SanteServeur
+    {
+        return $this->battreSiOk(fn (): SanteServeur => $this->serveur instanceof SanteTemoins ? $this->serveur->santeAvantFeuVert() : new SanteServeur(false, 'aucun adaptateur réel'));
+    }
+
+    /** @param  \Closure(): SanteServeur  $sonde */
+    private function battreSiOk(\Closure $sonde): SanteServeur
+    {
         if (! $this->reel()) {
             return new SanteServeur(false, 'envoi réel inactif');
         }
         // Homme mort (INF-025, plan 26) : le battement n'est noté que si le serveur répond OK ;
         // 15 minutes sans battement OK = pause de toutes les files (dans la fenêtre d'envoi, la seule où l'on envoie).
-        $sante = $this->serveur->sante();
+        $sante = $sonde();
         if ($sante->ok) {
             $this->chauffe?->battre($this->instant());
         }

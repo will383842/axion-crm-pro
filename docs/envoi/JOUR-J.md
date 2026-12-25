@@ -331,6 +331,23 @@ Accorder n'est plus demandé ; **continuer** l'est, à chaque cycle et à chaque
 La raison est dans le journal du CRM : « envoi.cycle : espace sauté », champ `points`. La journée des six témoins n'est plus à saisir chaque jour
 pour continuer ; un message en indésirables chez un témoin met toujours en pause.
 
+## Écrire aux témoins AVANT le feu vert (J-3, trois jours de suite)
+`php artisan envoi:temoins-envoyer <ID_ESPACE> --auteur=<QUI>` : un message d'essai par témoin et par jour (six au plus), par la vraie chaîne. Geste humain :
+jamais planifié, jamais à l'écran. Un prospect, un contact ou une adresse opposée ne reçoit rien par ce chemin, et les campagnes attendent toujours le feu vert.
+
+1. Une fois, avant le premier jour : tous les points de l'écran « Feu vert » verts, **sauf** ceux que seuls ces messages prouvent (trois journées, arrivée en
+   boîte, bouton de désinscription, rapports DMARC) ; `php artisan envoi:essai-a-blanc <ID_ESPACE>` (il vaut 7 jours) ; aucune fiche du CRM à l'adresse d'un témoin.
+2. `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo`. Puis **le fondateur** pose `ENVOI_REEL_ACTIF=true` et `ENVOI_K1_ACTIF=true`, comme au J0
+   (étapes 4 et 5). Le mode témoins reste actif : ne pas lancer `envoi:temoins-off`. Attendre cinq minutes (premier contrôle `envoi:sante`).
+3. Chaque jour, entre 8 h et 19 h : `php artisan envoi:controle-dns && php artisan envoi:listes-noires:controler`, puis la commande **dans les 15 minutes**.
+4. Dans chaque boîte : dossier de réception, authentification, bouton de désinscription, **cliquer**. Relancer la commande : elle ne renvoie rien et donne l'heure de
+   chaque désinscription reçue. Puis saisir la journée réelle (`envoi:temoins-journee`, section « J-3 »). Ce clic n'oppose pas le témoin, qui doit recevoir le
+   lendemain ; répondre « STOP », si.
+- Contrôle : **code 0**, six lignes « envoyé ». Sinon le tableau dit la raison ; corriger et relancer, un témoin déjà servi ne reçoit pas deux fois.
+- Ces messages ne comptent ni comme prospection, ni comme information donnée, ni dans la montée en charge ; ils comptent dans le plafond du jour.
+- Limite : seul le premier domaine de prospection avec une boîte active est éprouvé, celui par lequel partent les campagnes.
+- Retour arrière : `php artisan envoi:tout-arreter <ID_ESPACE>`. `envoi:reprendre` fonctionne sans feu vert tant que l'espace n'est jamais sorti des témoins.
+
 ## Revenir aux témoins (à tout moment)
 `php artisan envoi:temoins-on <ID_ESPACE> --auteur=<QUI> --motif="<10 à 500 caractères, sans adresse>"`
 

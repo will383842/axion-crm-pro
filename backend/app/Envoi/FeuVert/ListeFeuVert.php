@@ -48,6 +48,13 @@ class ListeFeuVert
      */
     public const POUR_ACCORDER_SEULEMENT = ['auto.mode_temoins_vrai', 'auto.signature_absente', 'auto.temoins_3_jours', 'auto.batterie_fraiche'];
 
+    /**
+     * Points que seuls des messages reçus par les témoins peuvent prouver : trois journées, arrivée en boîte, bouton et POST d'une vraie
+     * messagerie, rapports DMARC. Ils n'empêchent pas l'essai aux témoins ; ils bloquent toujours le feu vert. Liste d'EXCLUSION, volontairement
+     * courte : tout point ajouté au catalogue bloque d'office l'essai.
+     */
+    public const PROUVES_PAR_LES_TEMOINS = ['auto.temoins_3_jours', 'manuel.arrivee_boite', 'manuel.bouton_desabonner', 'manuel.rapports_dmarc'];
+
     /** Continuer : âge maximal du contrôle DNS, planifié une fois par jour (24 h, + 1 h au passage à l'heure d'hiver, + 1 h de marge). */
     public const CONTINUER_DNS_SECONDES = 93600;
 
@@ -193,6 +200,26 @@ class ListeFeuVert
         $motifs = $this->conditionsPropresAContinuer($ws, $decision['id']);
         foreach ($this->points($ws) as $p) {
             if ($p->bloquant && $p->code !== self::POINT_EXPLOITATION && ! in_array($p->code, self::POUR_ACCORDER_SEULEMENT, true)) {
+                $motifs[] = $p->code;
+            }
+        }
+
+        return $motifs;
+    }
+
+    /**
+     * ÉCRIRE AUX TÉMOINS avant le feu vert : codes des motifs de refus, vide = permis. Mode témoins confirmé en base (`auto.mode_temoins_vrai`),
+     * aucun arrêt général, et tous les points verts sauf {@see self::PROUVES_PAR_LES_TEMOINS} et l'interrupteur d'exploitation. La décision de feu
+     * vert n'est pas lue. Une lecture impossible lève : l'appelant n'envoie pas.
+     *
+     * @return list<string>
+     */
+    public function motifsDeNePasEcrireAuxTemoins(string $ws): array
+    {
+        $arret = WorkspaceContext::run($ws, fn () => DB::table('envoi_drapeaux')->where('workspace_id', $ws)->value('tout_arreter'));
+        $motifs = (bool) $arret ? ['arret_general'] : [];
+        foreach ($this->points($ws) as $p) {
+            if ($p->bloquant && $p->code !== self::POINT_EXPLOITATION && ! in_array($p->code, self::PROUVES_PAR_LES_TEMOINS, true)) {
                 $motifs[] = $p->code;
             }
         }

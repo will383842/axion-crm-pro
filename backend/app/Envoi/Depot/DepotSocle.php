@@ -16,6 +16,9 @@ interface DepotSocle
 
     public function injectesLe(string $workspaceId, DateTimeImmutable $jour): int;
 
+    /** Dont essais aux témoins (ressource `essai` de la réservation), réservations libérées exclues. */
+    public function essaisTemoinsLe(string $workspaceId, DateTimeImmutable $jour): int;
+
     /** Injections du jour, tous espaces confondus (plafond global). */
     public function injectesLeGlobal(DateTimeImmutable $jour): int;
 
@@ -51,7 +54,7 @@ interface DepotSocle
      * À appeler SOUS le verrou : réserve la place (statut `reservee`, compte dans les plafonds). Vrai si la réservation est nouvelle.
      * `$ressources` (boîte, domaine d'envoi) sert à compter la réservation dans la chauffe tant qu'elle n'y est pas notée.
      *
-     * @param  array{boite?: ?string, domaine?: ?string}  $ressources
+     * @param  array{boite?: ?string, domaine?: ?string, ip?: ?string, essai?: string}  $ressources
      */
     public function reserverInjection(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence, DateTimeImmutable $instant, array $ressources = []): bool;
 

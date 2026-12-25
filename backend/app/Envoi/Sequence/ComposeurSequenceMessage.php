@@ -28,7 +28,7 @@ final class ComposeurSequenceMessage implements ComposeurSequence, MentionAttend
         }
         [$local] = explode('@', $d->expediteur, 2);
         // ENV-L1-DESINSC : le domaine d'envoi est celui de l'expéditeur (ignoré si l'interrupteur est éteint).
-        $url = JetonDesinscription::url($d->workspaceId, InscriptionsEnvoi::creer($d->workspaceId, $d->destinataire), substr((string) strrchr($d->expediteur, '@'), 1));
+        $url = JetonDesinscription::url($d->workspaceId, InscriptionsEnvoi::creer($d->workspaceId, $d->adresseDuLien ?? $d->destinataire), substr((string) strrchr($d->expediteur, '@'), 1));
 
         $brut = $this->composeur->composer(new DemandeMessage(
             partieLocale: $local,

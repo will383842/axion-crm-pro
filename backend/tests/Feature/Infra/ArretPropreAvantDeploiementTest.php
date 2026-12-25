@@ -61,9 +61,10 @@ function apfJouer(string $fichier, array $etats = [], array $env = [], string $s
         printf '%s\n' "$*" >> appels
         n="${*: -1}"; n="${n##*-}"
         # `.id` : identite, change a la recreation. `.marque` : « arrete a la main », Docker ne relancera plus ce conteneur.
-        demarrer() { echo running > "$1"; rm -f "$1.marque"; echo "$(cat "$1.id" 2>/dev/null || echo ancien) redemarre" > "$1.id"; } # StartedAt change
+        demarrer() { echo running > "$1"; rm -f "$1.marque" "$1.gele"; echo "$(cat "$1.id" 2>/dev/null || echo ancien) redemarre" > "$1.id"; } # StartedAt change
         absent() { echo; echo "Error response from daemon: No such container: $1" >&2; exit 1; } # messages releves sur un vrai Docker 29
         refuser() { echo 'failed to connect to the docker API: dial unix /var/run/docker.sock: connect: no such file or directory' >&2; exit 1; }
+        # `.gele` : le PID 1 est arrete par SIGSTOP, mais Docker dit toujours `running`.
         # Docker muet, des le depart (`muet`) ou des qu'un conteneur a recu un ordre d'arret (`muet-ensuite`) : il ne rend jamais la main.
         if [ -f muet ] || { [ -f muet-ensuite ] && grep -qE '^(stop|kill) ' appels; }; then exec sleep 60; fi
         # `refus` : juste apres le `up` (ou l'appel nomme par `refus-apres`), le demon redemarre et refuse ce nombre d'appels, aussitot.
@@ -72,7 +73,7 @@ function apfJouer(string $fichier, array $etats = [], array $env = [], string $s
           echo $(($(cat refus) - 1)) > refus; refuser
         fi
         # `cible` : motif d'un appel ; `rangs` : lesquels de ces appels sont refuses (le 1er, le 3e…).
-        if [ -f cible ] && [[ "$*" =~ $(cat cible) ]] && [[ " $(cat rangs) " == *" $(grep -cE -- "$(cat cible)" appels) "* ]]; then refuser; fi
+        if [ -f cible ] && [[ "$*" =~ $(cat cible) ]] && [[ " $(cat rangs) " == *" $(grep -cE -- "$(cat cible)" appels) "* ]]; then [ ! -f cible-muette ] || exec sleep 60; refuser; fi
         case "$*" in
           'container inspect'*.Id*) [ ! -f "$n" ] || cat "$n.id" 2>/dev/null || echo ancien ;;
           'container inspect'*Status*) cat "$n" 2>/dev/null || absent "${*: -1}" ;;
@@ -81,9 +82,9 @@ function apfJouer(string $fichier, array $etats = [], array $env = [], string $s
           'stop -s'*) if [ -f sans-option ]; then echo "unknown shorthand flag: 's' in -s" >&2; exit 125; fi ;;&
           stop*) touch "$n.marque"; [ ! -f "$n.lent" ] || sleep "$(cat "$n.lent")"; [ ! -f "$n.zombie" ] || exit 1; echo exited > "$n" ;;
           'rm -f'*) [ ! -f "$n.colle" ] || exit 1; rm -f "$n" ;;
-          kill*) touch "$n.marque"; echo "$3" > "$n.signal"; [ "$3" != TERM ] || [ -f "$n.zombie" ] || echo exited > "$n" ;;
+          kill*) touch "$n.marque"; echo "$3" > "$n.signal"; case "$3" in STOP) touch "$n.gele" ;; CONT) rm -f "$n.gele" ;; esac; [ "$3" != TERM ] || [ -f "$n.zombie" ] || echo exited > "$n" ;;
           restart*) demarrer "$n" ;;
-          top*) n="${2##*-}"; r=$(cat "$n.taches" 2>/dev/null || echo 0); printf 'PID STAT COMMAND\n100 Ts php artisan schedule:work\n101 Z [php] <defunct>\n'
+          top*) n="${2##*-}"; r=$(cat "$n.taches" 2>/dev/null || echo 0); printf 'PID STAT COMMAND\n100 %s php artisan schedule:work\n101 Z [php] <defunct>\n' "$([ -f "$n.gele" ] && echo Ts || echo Ss)"
             if [ "$r" -gt 0 ]; then echo $((r - 1)) > "$n.taches"; echo '102 S php artisan fictif'; fi ;;
           start*) [ -f "$n" ] || exit 1; [ "$(cat "$n")" = running ] || demarrer "$n" ;; # deja en marche : sans effet
           'ps -a'*) cat fantomes 2>/dev/null; for f in api horizon scheduler; do [ ! -f $f ] || echo "axion-crm-$f"; done ;;
@@ -280,8 +281,46 @@ test('planificateur gele et Docker qui refuse pendant la relance : jamais « en 
 })->with('workflows de mise en ligne')->with([
     'un seul refus de l’identite : nouvel essai, puis degel' => ['Id.*-scheduler$', '2', true, 'scheduler : en marche'],
     'identite toujours refusee' => ['Id.*-scheduler$', implode(' ', range(2, 2000)), false, '::error::scheduler : ÉTEINT ou gelé'],
+    'un seul refus de l’etat, identite lisible : degele quand meme' => ['Status.*-scheduler$', '5', true, 'scheduler : en marche'],
     'redemarrage refuse' => ['^restart.*-scheduler$', '1', false, '::error::scheduler : pas redémarré'],
 ]);
+
+// Horizon ne se laisse pas arreter : le deploiement s'arrete AVANT le planificateur, qu'il n'a donc pas touche.
+test('planificateur gele par un deploiement PRECEDENT : degele et redemarre, sinon jamais dit « en marche »', function (string $w, array $etats, bool $degele, string $dit) {
+    $r = apfJouer($w, $etats + ['scheduler.gele' => 'oui', 'horizon.zombie' => 'oui', 'horizon.colle' => 'oui'], ['APF_HORIZON_MAX' => '1']);
+    expect($r['code'])->toBe(1, $r['sortie'])->and($r['sortie'])->toContain($dit)->and(str_contains($r['sortie'], 'scheduler : en marche'))->toBe($degele)
+        ->and($r['etat']('scheduler.gele') === 'absent')->toBe($degele)->and(preg_grep('/' . APF_UP . '/', $r['appels']))->toBe([]);
+})->with('workflows de mise en ligne')->with([
+    'gele' => [[], true, 'scheduler : en marche'],
+    'gele, premiere lecture des processus refusee' => [['cible' => '^top', 'rangs' => '1'], false, '::error::scheduler : gelé'],
+    'gele, processus jamais lisibles' => [['cible' => '^top', 'rangs' => implode(' ', range(1, 50))], false, '::error::scheduler : état inconnu'],
+    'gele, numero du PID 1 illisible' => [['cible' => 'Pid.*-scheduler$', 'rangs' => '1 2'], false, '::error::scheduler : état inconnu'],
+]);
+
+test('planificateur sain et non touche : la relance ne lui envoie rien', function (string $w) {
+    $r = apfJouer($w, ['horizon.zombie' => 'oui', 'horizon.colle' => 'oui'], ['APF_HORIZON_MAX' => '1']);
+    expect($r['code'])->toBe(1, $r['sortie'])->and($r['sortie'])->toContain('scheduler : en marche')
+        ->and(preg_grep('/^(kill|stop|restart|start) .*scheduler$/', $r['appels']))->toBe([]);
+})->with('workflows de mise en ligne');
+
+test('derniere lecture de l’etat muette ou refusee : « etat inconnu », pas « en marche » ni « ETEINT »', function (string $w, array $panne) {
+    // Lectures de l'etat d'un planificateur neuf, cree mais pas demarre : deux ou trois avant le `up`, une pour decider, la derniere pour dire.
+    $etats = ['panne-up' => ' ', 'crees' => 'scheduler'];
+    $lectures = count(preg_grep('/Status.*-scheduler$/', apfJouer($w, $etats)['appels']) ?: []);
+    $r = apfJouer($w, $etats + $panne + ['cible' => 'Status.*-scheduler$', 'rangs' => (string) $lectures], ['APF_DOCKER_MAX' => '1']);
+    expect($r['code'])->toBe(18, $r['sortie'])->and($r['sortie'])->toContain('::error::scheduler : état inconnu')
+        ->not->toContain('scheduler : en marche')->not->toContain('scheduler : ÉTEINT');
+})->with('workflows de mise en ligne')->with(['muette' => [['cible-muette' => 'oui']], 'refusee' => [[]]]);
+
+test('un conteneur qui redemarre en boucle ou suspendu n’est pas dit « en marche »', function (string $w, string $etat) {
+    $r = apfJouer($w, ['app' => $etat, 'panne-up' => ' ']);
+    expect($r['code'])->toBe(18, $r['sortie'])->and($r['sortie'])->toContain("::error::app : pas en marche ({$etat})")->not->toContain('app : en marche');
+})->with('workflows de mise en ligne')->with(['restarting', 'paused']);
+
+test('la relance dit qu’elle continue sur le serveur, puis qu’elle est finie : un journal coupe se reconnait', function (string $w) {
+    $r = apfJouer($w, ['panne-up' => ' ']);
+    expect($r['code'])->toBe(18)->and($r['sortie'])->toMatch('/Relance après échec \(code 18\).*même si ce journal s\'arrête.*Relance finie en \d+ s$/s');
+})->with('workflows de mise en ligne');
 
 test('Docker refuse une lecture juste apres un arret propre : le message dit cela, pas un conteneur qui resiste', function (string $w, string $service, string $libelle) {
     $r = apfJouer($w, ['cible' => "Status.*-{$service}$", 'rangs' => '3']);
@@ -325,6 +364,7 @@ test('les delais tiennent dans le job, couvrent Horizon, et les migrations reste
     $delais = array_map(intval(...), array_combine($m[1], $m[2]));
     $horizon = require apfRacine() . '/backend/config/horizon.php';
     $plusLong = max(array_column($horizon['defaults'], 'timeout'));
+    // La RELANCE n'est PAS comptee ici (elle suit un echec) : elle finit sur le serveur, meme si le job est coupe.
     // 15 min : le reste du job (203 s en moyenne et 455 s au plus en production, 603 s en preproduction).
     expect($minutes * 60)->toBeGreaterThan($delais['APF_HORIZON_MAX'] + $delais['APF_PLANIFICATEUR_MAX'] + $delais['APF_VERROU_MAX'] + 120 + 900)
         ->and($delais['APF_VERROU_MAX'])->toBeGreaterThan($delais['APF_HORIZON_MAX'] + $delais['APF_PLANIFICATEUR_MAX'])
@@ -334,6 +374,8 @@ test('les delais tiennent dans le job, couvrent Horizon, et les migrations reste
         ->and(strpos($script, 'arreter_files_avant_maj '))->toBeLessThan(strpos($script, 'docker ' . APF_UP))
         ->and(strpos($script, 'docker ' . APF_UP))->toBeLessThan(strpos($script, 'php artisan migrate --force'))
         ->and($script)->toContain('ServerAliveInterval=30');
+    // Chaque borne est DURE (`-k`) : un docker qui ignore SIGTERM ne retient ni la mise en ligne, ni la relance.
+    expect(preg_grep('/^\s*[^#\s].*\btimeout (?!-k )[\d"$]|^\s*timeout (?!-k )/', file(apfRacine() . '/infra/scripts/arret-propre-files.sh') ?: []))->toBe([]);
     foreach ([(string) file_get_contents(apfRacine() . '/infra/scripts/arret-propre-files.sh'), $script, preg_replace("/.*<<'REMOTE'[^\n]*\n|^REMOTE$.*/ms", '', $script)] as $texte) {
         $p = new Process(['bash', '-n'], null, null, $texte);
         expect($p->run())->toBe(0, $p->getErrorOutput());

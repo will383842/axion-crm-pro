@@ -45,3 +45,21 @@ test('liste des numéros illisible : fermé, et le message ne porte aucune valeu
         }
     }
 })->with(['base', 'clé absente']);
+
+test('ni le média ni sa fiche ne porte de numéro : la lecture du numéro NOUVEAU, illisible, ferme de la même façon', function (string $panne) {
+    $this->media->phone = $this->fiche->phone = null;
+    $lue = ['journalistes' => 'FROM journalists j', 'liste des numéros' => 'phone_hash'][$panne] ?? null;
+    $lue === null
+        ? config(['crm.provenance_tiers.cle_empreinte_telephone' => null])
+        : DB::connection()->beforeExecuting(fn (string $sql) => str_contains($sql, $lue) ? throw new PDOException('panne pour 0199000009') : null);
+
+    foreach (['permises' => [$this->media, $this->fiche, [], ['0199000009']], 'retirer' => [$this->media, $this->fiche, $this->nouveau], 'numerosRefuses' => [['0199000009'], 1]] as $lecture => $arguments) {
+        try {
+            $this->oppositions->{$lecture}(...$arguments);
+            $rendu = null;
+        } catch (Throwable $e) {
+            $rendu = $e;
+        }
+        expect($rendu)->toBeInstanceOf(OppositionsIllisibles::class, $lecture)->and($rendu->getMessage())->not->toContain('0199000009');
+    }
+})->with(['journalistes', 'liste des numéros', 'clé absente']);

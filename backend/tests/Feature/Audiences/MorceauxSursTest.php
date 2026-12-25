@@ -13,6 +13,7 @@ use Illuminate\Bus\BatchRepository;
 use Illuminate\Bus\DatabaseBatchRepository;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -253,6 +254,59 @@ test('clôture trop longue : elle s\'arrête, le segment reste sans date et le d
         ->and(SuiviCalcul::incomplets($this->ws, [(int) $this->segment->id]))->toBe([(int) $this->segment->id => SuiviCalcul::COUPE]);
     DB::unprepared('DROP TRIGGER zz_lent ON email_audiences');
     msJouer(...msCalculer());
+    msComplet($this->fiches);
+});
+
+/** Un worker tué pendant la fin du lot : Laravel a noté le lot fini, sa fin n'a rien écrit et n'a rien rattrapé. */
+function msMortALaCloture(Closure $dernierGeste): void
+{
+    app()->bind(AudienceBuilderService::class, fn () => new class extends AudienceBuilderService
+    {
+        public function cloturer(Batch $batch, int $audienceId, string $espace, string $empreinte): void {}
+    });
+    $dernierGeste();
+    app()->offsetUnset(AudienceBuilderService::class);
+}
+
+test('worker tué pendant la clôture : segment sans date, dit incomplet deux minutes après au plus, puis repris par le rattrapage', function (bool $echec) {
+    $this->segment->update(['is_active' => true, 'auto_refresh' => true]);
+    $taches = msCalculer();
+    msJouer(...array_slice($taches, 0, 3));
+    msMortALaCloture(fn () => $echec
+        ? $taches[3]->batch()->recordFailedJob((string) Str::uuid(), new RuntimeException('Panne fictive'))
+        : msJouer($taches[3]));
+    msJouer($taches[3]);   // la file redonne la tâche du worker tué : la fin du lot n'est pas rappelée pour autant
+
+    $this->travel(3)->minutes();
+    expect($this->segment->fresh()->refreshed_at)->toBeNull()
+        ->and(SuiviCalcul::incomplets($this->ws, [(int) $this->segment->id]))->toBe([(int) $this->segment->id => SuiviCalcul::COUPE]);
+
+    Artisan::call('audiences:full-refresh', ['--non-rafraichis-depuis' => 20]);
+    expect(msDernieres()[0]->batchId)->not->toBe($taches[0]->batchId);
+    msJouer(...msDernieres());
+    msComplet($this->fiches);
+})->with(['lot réussi' => [false], 'un morceau en échec' => [true]]);
+
+test('retour arrière : la fin d\'un lot lancé par une autre version n\'existe pas ici ; le segment reste sans date et recliquer le complète', function () {
+    $id = (int) $this->segment->id;
+    $tache = new RefreshAudienceChunkJob($id, empreinte: AudienceBuilderService::empreinte($this->segment->fresh()));
+    Bus::batch([$tache])->name("audience-refresh-{$id}")->allowFailures()
+        ->finally(static fn (Batch $lot) => app(AudienceBuilderService::class)->{'finDUneAutreVersion'}($lot))->dispatch();
+    msJouer(...msDernieres());
+    expect($this->segment->fresh()->refreshed_at)->toBeNull();
+
+    msJouer(...msCalculer());
+    msComplet($this->fiches);
+});
+
+test('double clic sur un grand segment : chaque fiche comptée une fois, même si les tâches du premier clic passent pendant et après le second', function () {
+    $premier = msCalculer();
+    msJouer($premier[0]);
+    $second = msCalculer();
+    msJouer($premier[1], $second[0], $second[1], $premier[2], $second[2]);
+    expect(msMembres())->toBe(array_slice($this->fiches, 0, 3));   // avant tout contrôle final
+
+    msJouer($second[3], $premier[3]);
     msComplet($this->fiches);
 });
 

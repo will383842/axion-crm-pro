@@ -211,8 +211,19 @@ final class OppositionsMedia
     /**
      * @param  list<string>  $numeros  formes nationales
      * @return array{0: list<string>, 1: list<string>} ceux d'une opposition, puis ceux d'un journaliste connu, non opposé
+     *
+     * @throws OppositionsIllisibles liste ou clé illisible : jamais « non opposé », et aucun numéro dans le message
      */
     private function numerosParRaison(array $numeros, ?int $companyId): array
+    {
+        return MediasOpposes::lire(fn (): array => $this->lireNumerosParRaison($numeros, $companyId));
+    }
+
+    /**
+     * @param  list<string>  $numeros  formes nationales
+     * @return array{0: list<string>, 1: list<string>}
+     */
+    private function lireNumerosParRaison(array $numeros, ?int $companyId): array
     {
         if ($numeros === []) {
             return [[], []];

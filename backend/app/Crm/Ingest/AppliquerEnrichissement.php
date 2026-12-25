@@ -549,7 +549,7 @@ final class AppliquerEnrichissement
             return false;
         }
         if ($corrigee !== null) { // le temps de cette transaction : vidée avec le reste
-            DB::update('UPDATE reseau_enrichissements SET charge = charge || jsonb_build_object(?::text, ?::jsonb) WHERE workspace_id = ? AND id = ?', [self::CORRIGEE, json_encode($corrigee, JSON_THROW_ON_ERROR), $espace, $id]);
+            DB::update('UPDATE reseau_enrichissements SET charge = charge || ?::jsonb WHERE workspace_id = ? AND id = ?', [json_encode([self::CORRIGEE => $corrigee], JSON_THROW_ON_ERROR), $espace, $id]);
         }
         TransmissionsDuDemandeur::avantDeVider($espace, $carnet, $id, $connues);
         DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $id)->update(['statut' => 'opposee', 'charge' => '{}', 'candidats' => '[]',

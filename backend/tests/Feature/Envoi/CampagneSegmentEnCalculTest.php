@@ -267,3 +267,41 @@ test('vérification des sites d\'un segment incomplet : refus, le curseur ne bou
         ->and(Artisan::output())->toContain(SuiviCalcul::EN_COURS)
         ->and(CurseurTraitement::lire($this->ws, $cle))->toBe(1);
 })->with([['crm:entreprises:verifier-sites', VerificationSite::class], ['crm:entreprises:chercher-site-prouve', CandidatsSite::class]]);
+
+test('segment chargé pendant un calcul, recalculé après sa fin : la date est vidée avec les membres, la campagne attend', function () {
+    $id = cscCampagne();
+    $lot = cscCalculer();
+    $charge = $this->segment->fresh();   // la commande de nuit charge tous les segments d'un coup
+    cscTaches($lot, 0, 1, 2, 3);
+    cscFin($lot);
+    expect($this->segment->fresh()->refreshed_at)->not->toBeNull();
+
+    app(AudienceBuilderService::class)->refresh($charge);
+    cscMinute();
+
+    expect(DB::table('audience_members')->count())->toBe(0)->and($this->segment->fresh()->refreshed_at)->toBeNull()
+        ->and(cscEtat($id))->toBe('en_cours');
+});
+
+test('lot déjà marqué fini, pas encore daté : le calcul relancé l\'annule, sa fin ne date pas le segment vidé', function () {
+    $id = cscCampagne();
+    $lot = cscCalculer();
+    cscTaches($lot, 0, 1, 2, 3);
+    $fini = time() - 60;
+    DB::table('job_batches')->where('id', $lot)->update(['pending_jobs' => 0, 'finished_at' => $fini]);   // Laravel marque AVANT d'appeler `finally`
+    cscCalculer();
+    $b = app(BatchRepository::class)->find($lot);
+    ($b->options['finally'][0])($b);
+    cscMinute();
+
+    expect($this->segment->fresh()->refreshed_at)->toBeNull()->and(cscEtat($id))->toBe('en_cours')
+        ->and((int) DB::table('job_batches')->where('id', $lot)->value('finished_at'))->toBe($fini);
+});
+
+test('un segment incomplet n\'est dit que dans son espace', function () {
+    cscCalculer();
+    $id = (int) $this->segment->id;
+
+    expect(array_keys(SuiviCalcul::incomplets($this->ws, [$id])))->toBe([$id])
+        ->and(SuiviCalcul::incomplets(F::espace('zz-csc-autre'), [$id]))->toBe([]);
+});

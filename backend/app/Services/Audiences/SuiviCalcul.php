@@ -26,7 +26,7 @@ final class SuiviCalcul
 
     public const LONG = 'Le calcul du segment choisi dure plus longtemps que prévu, son nombre de membres est provisoire. S’il n’avance plus, ouvrez le segment et cliquez sur « Mettre à jour ».';
 
-    public const COUPE = 'Le dernier calcul du segment choisi n’est pas allé au bout, son nombre de membres est provisoire : ouvrez le segment et cliquez sur « Mettre à jour ».';
+    public const COUPE = 'Le segment choisi n’est pas complet : son calcul n’a pas encore eu lieu, ou n’est pas allé au bout. Ouvrez le segment et cliquez sur « Mettre à jour ».';
 
     /**
      * Les segments à la composition INCOMPLÈTE, avec la phrase à dire ; un segment absent de la réponse est complet. `refreshed_at` seul fait foi :

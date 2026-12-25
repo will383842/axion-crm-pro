@@ -414,11 +414,22 @@ class AudienceBuilderService
         $query = $this->buildQuery($audience->workspace_id, $audience->criteria ?? []);
         $total = (clone $query)->count();
 
-        if ($total > self::seuilLot()) {
-            $this->refreshViaBatch($audience, $total);
-
-            return;
+        // Un seul calcul à la fois entre le vidage et la création du lot : un second clic attend, puis voit ce lot et l'annule. Verrou de
+        // SESSION : il doit couvrir l'envoi en file, fait hors transaction ; il se rend seul si le processus meurt.
+        $cle = "audience-refresh-{$audience->id}";
+        DB::select('SELECT pg_advisory_lock(hashtext(?))', [$cle]);
+        try {
+            $total > self::seuilLot() ? $this->refreshViaBatch($audience, $total) : $this->refreshDirect($audience, $query);
+        } finally {
+            DB::select('SELECT pg_advisory_unlock(hashtext(?))', [$cle]);
         }
+    }
+
+    /**
+     * @param  Builder<Company>  $query
+     */
+    private function refreshDirect(EmailAudience $audience, Builder $query): void
+    {
 
         // ── ATOMIQUE (relecture A09 de #282, 2026-10-02) ───────────────────
         //
@@ -460,15 +471,17 @@ class AudienceBuilderService
     }
 
     /**
-     * Vide le segment et annule ses calculs encore en file, sous le verrou de sa ligne : un ancien calcul ne peut plus rien
-     * insérer ni dater après coup (`RefreshAudienceChunkJob` et la fin du lot prennent le même verrou, puis relisent l'annulation).
+     * Vide le segment et annule ses anciens calculs, sous le verrou de sa ligne : ils ne peuvent plus rien insérer ni dater après coup
+     * (`RefreshAudienceChunkJob` et la fin du lot prennent le même verrou, puis relisent l'annulation). Un lot déjà marqué fini est annulé
+     * aussi : Laravel le marque AVANT d'appeler `finally`, qui n'a peut-être pas encore daté.
      */
     private function vider(EmailAudience $audience): void
     {
         EmailAudience::whereKey($audience->id)->lockForUpdate()->first(['id']);
-        DB::table('job_batches')->where('name', "audience-refresh-{$audience->id}")->whereNull('finished_at')->whereNull('cancelled_at')
-            ->update(['cancelled_at' => time(), 'finished_at' => time()]);
+        DB::table('job_batches')->where('name', "audience-refresh-{$audience->id}")->whereNull('cancelled_at')
+            ->update(['cancelled_at' => time(), 'finished_at' => DB::raw('COALESCE(finished_at, ' . time() . ')')]);
         AudienceMember::where('audience_id', $audience->id)->delete();
+        $audience->refresh();   // Eloquent n'écrit que ce qui diffère du modèle : chargé pendant un calcul, il laisserait la date en base
     }
 
     /**

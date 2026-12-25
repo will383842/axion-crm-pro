@@ -142,8 +142,11 @@ final class InformationDonnee
     /** Numéro de la ligne du journal où la passerelle a noté l'acceptation de ce message ; null : aucune, ou issue restée inconnue. */
     private function acceptation(string $ws, string $cle): ?int
     {
-        $id = DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->whereIn('commande', ['injection_issue', 'injection_confirmee'])
-            ->where('cle_idempotence', app(DepotSocle::class)->cleReservation($ws, $cle))->where('statut', 'acceptee')->value('id');
+        $place = app(DepotSocle::class)->cleReservation($ws, $cle);
+        // Une commande par requête : les index uniques sont partiels, un « IN » sur les deux n'en prend aucun et lit toute la commande.
+        $lue = fn (string $commande): mixed => DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->where('commande', $commande)
+            ->where('cle_idempotence', $place)->where('statut', 'acceptee')->value('id');
+        $id = $lue('injection_issue') ?? $lue('injection_confirmee');
 
         return $id === null ? null : (int) $id;
     }

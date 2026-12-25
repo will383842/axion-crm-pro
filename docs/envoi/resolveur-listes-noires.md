@@ -39,6 +39,8 @@ ressource a été lue. Il faut au moins un domaine d'envoi ou une IP déclarée,
 | `resolveur_public` | Donner une adresse privée ou locale |
 | `sonde_ko` | Résolveur éteint, filtré, refusé par la liste, ou qui transmet à un résolveur public |
 | `sonde_negative_ko` | Résolveur qui invente des réponses pour les noms absents |
+| `passage_trop_long` | Résolveur trop lent ou muet : le passage s'arrête après 3 minutes, le reste est « non fiable » |
+| `ressource_invalide` | Corriger `ENVOI_LISTES_IPS` : une IPv4 s'écrit en IPv4, jamais dans une IPv6 (`::ffff:…`) |
 | `erreur_dns`, `reponse_inattendue` | Panne ou refus passager pour cette ressource ; à suivre si cela dure |
 
 ## Ce que le code vérifie
@@ -46,8 +48,8 @@ ressource a été lue. Il faut au moins un domaine d'envoi ou une IP déclarée,
 - **L'adresse** est privée ou locale, et n'est pas le relais de Docker.
 - **La preuve**, à chaque passage et pour chaque liste : le point de test toujours listé répond « listé », le nom jamais listé répond
   « absent ». Un résolveur qui transmet à un résolveur public échoue ici, car la liste lui répond `127.255.255.254`.
-- **Les réponses** : seul « ce nom n'existe pas » (NXDOMAIN) veut dire « non listé ». Une erreur, une réponse vide, tronquée ou
+- **Les réponses** : seul « ce nom n'existe pas » (NXDOMAIN), sans aucune adresse, veut dire « non listé ». Une erreur, une réponse vide, tronquée ou
   étrangère à la question donne « non fiable ».
-- **Les délais** : 2 secondes par essai, 2 essais par question.
+- **Les délais** : 2 secondes par essai, 2 essais par question, 3 minutes par passage.
 
 Retour arrière : vider la variable et recréer les conteneurs. Le contrôle redevient rouge : rien ne peut partir.

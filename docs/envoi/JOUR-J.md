@@ -322,6 +322,8 @@ témoins : aucun nouveau feu vert ne pourra être accordé.
 | `HORS SERVICE` | serveur désactivé, laissé en pause | rien, sauf s'il doit resservir |
 
   Elle se relance autant de fois que nécessaire, même quand « Tout arrêter » n'est plus armé, et ne touche que `<ID_ESPACE>`.
+- **Un arrêt demandé après le début d'une reprise gagne toujours**, qu'il vise cet espace ou un autre : la reprise est refusée, ou une pause est renvoyée au
+  serveur. Le rejeu automatique suit la même règle. Relancer `envoi:reprendre` quand l'arrêt n'est plus voulu.
 - **« Tout arrêter » met en pause le serveur de TOUS les espaces.** Chaque autre espace se reprend par sa propre commande `envoi:reprendre`.
 - Une pause `plafond` posée par le serveur d'envoi lui-même n'est pas visible d'ici : voir « Après une pause `plafond` ».
 
@@ -336,7 +338,8 @@ php artisan envoi:boite-lever-pause <ID_ESPACE> <ID_BOITE> --auteur=<QUI> --moti
 
 - Refus (code 1, raisons affichées, rien n'est changé) si : « Tout arrêter » est armé ; le DNS n'est pas vert ou son contrôle a plus de 26 heures ; le
   domaine ou une IP déclarée de l'espace est listé, non fiable ou contrôlé depuis plus de 75 minutes ; le domaine dépasse encore un seuil (rebonds,
-  plaintes, refus, « STOP ») ; pour une boîte, son domaine est en pause ou son serveur vient de refuser (dix minutes).
+  plaintes, refus, « STOP » ; rebonds et refus du jour comptés sur 24 heures glissantes) ; **les retours ne sont plus lus** : événements d'un serveur actif
+  arrêtés ou vieux de plus de 45 minutes, boîte du domaine à accès IMAP non relevée depuis 45 minutes, domaine relié sans serveur actif ; pour une boîte, son domaine est en pause ou son serveur vient de refuser (dix minutes).
 - Un message arrivé en indésirables chez un témoin ne se mesure pas : le motif doit dire ce qui a été vérifié.
 - Une suspension faite à la main se lève aussi par l'écran ou `envoi:boite-reprendre`. Une pause de tout l'espace : `envoi:lever-pause`.
 - Contrôle : code 0 ; la levée est au journal (`pause_domaine_levee`, `pause_boite_levee`) avec l'auteur et le motif.

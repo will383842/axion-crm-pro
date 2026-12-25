@@ -8,6 +8,7 @@ use App\Envoi\Contrat\EvenementEnvoi;
 use App\Envoi\Contrat\LotEvenements;
 use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Contrat\RenvoiParMemeCle;
+use App\Envoi\Contrat\RepriseDatee;
 use App\Envoi\Contrat\ResultatInjection;
 use App\Envoi\Contrat\SanteServeur;
 use App\Envoi\Contrat\ServeurEnvoi;
@@ -58,7 +59,7 @@ use Throwable;
  *  - Tout est cloisonné par espace (registre : clés, pause, compteur de 5xx, séquence des événements).
  * L'état d'injection est écrit AVANT le réseau. Aucun suivi d'ouverture.
  */
-final class ServeurEnvoiKumo implements RenvoiParMemeCle, ServeurEnvoi
+final class ServeurEnvoiKumo implements RenvoiParMemeCle, RepriseDatee, ServeurEnvoi
 {
     public const SEUIL_5XX = 3;
 
@@ -473,9 +474,18 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, ServeurEnvoi
 
     public function reprise(): void
     {
-        $this->commander('reprise'); // si elle échoue, la pause reste posée
-        if (! $this->registre->leverPause($this->workspaceId, $this->source)) {
-            throw ServeurEnvoiRefuse::motif('une pause a été demandée pendant la reprise, ou reste sans réponse depuis moins de deux minutes : le registre local reste en pause.');
+        $this->reprendreDepuis($this->registre->repere($this->workspaceId));
+    }
+
+    public function reprendreDepuis(int $repere): void
+    {
+        $issue = (new DemandeReprise($this->commandeur, $this->registre))->executer($this->workspaceId, $this->source, (string) Str::uuid(), $repere);
+        if ($issue !== 'repris') {
+            throw ServeurEnvoiRefuse::motif(match ($issue) {
+                'depassee' => 'un arrêt a été demandé depuis le début de cette reprise : rien n’a été envoyé au serveur, tout reste en pause.',
+                'arretee' => 'un arrêt a été demandé pendant la reprise : il l’emporte, une pause a été renvoyée au serveur.',
+                default => 'une pause reste sans réponse depuis moins de deux minutes et peut encore arriver au serveur : le registre local reste en pause.',
+            });
         }
     }
 

@@ -8,7 +8,9 @@
 use App\Envoi\Chauffe\DecisionFrein;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\Imap\DepotAccesImap;
 use App\Envoi\JourEnvoi;
+use App\Envoi\Serveur\TirageEvenements;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -81,6 +83,29 @@ function lplRebonds(string $ws, string $domaine, int $n): void
     }
 }
 
+/** Serveur actif ; `$lu` : ses événements viennent d'être lus jusqu'au bout. */
+function lplServeur(string $ws, bool $lu): void
+{
+    DB::table('envoi_serveurs')->insert(['workspace_id' => $ws, 'source' => 'srv1', 'url_base' => 'https://zz.invalid']);
+    $lu && lplLu($ws, '1 minute');
+}
+
+function lplLu(string $ws, string $age): void
+{
+    DB::insert('INSERT INTO envoi_journal_commandes (workspace_id, commande, auteur, details, cree_le) VALUES (?, ?, ?, ?, now() - ?::interval)', [$ws, TirageEvenements::A_JOUR, 'tirage', '{"source": "srv1"}', $age]);
+}
+
+/** Rebonds reçus il y a `$age`, datés de l'avant-veille civile : seule l'heure réelle de réception peut les retenir. */
+function lplRebondsIlYa(string $ws, string $domaine, int $n, string $age, string $colonne = 'rebonds_durs'): void
+{
+    for ($i = 0; $i < $n; $i++) {
+        DB::insert(
+            "INSERT INTO envoi_journal_commandes (workspace_id, commande, auteur, details, jour, cle_idempotence, cree_le) VALUES (?, 'retour_applique', 'retours', ?, CURRENT_DATE - 2, ?, now() - ?::interval)",
+            [$ws, json_encode(['colonne' => $colonne, 'domaine' => $domaine]), 'evt-' . Str::random(12), $age],
+        );
+    }
+}
+
 /** Sous le rôle applicatif et sans contexte d'espace, comme en service. @return array{0: int, 1: string} */
 function lplLancer(string $commande, array $args): array
 {
@@ -123,6 +148,12 @@ function lplCause(string $cas, string $ws, string $d): void
         'rebonds' => lplRebonds($ws, $d, 3),
         'dns' => lplDns($ws, $d, false, false, 'now'),
         'dns_pause' => lplDns($ws, $d, true, true, 'now'),
+        'evenements_arretes' => [lplServeur($ws, true), DB::table('envoi_serveurs')->where('workspace_id', $ws)->update(['tirage_bloque_le' => now()->modify('-3 days')])],
+        'evenements_jamais_lus' => lplServeur($ws, false),
+        'evenements_vieux' => [lplServeur($ws, false), lplLu($ws, '46 minutes')],
+        'sans_serveur' => WorkspaceContext::run($ws, fn () => DB::selectOne('SELECT envoi_domaine_adaptateur_changer(?, ?, ?, ?)', [$ws, $d, 'kumo', 'test'])),
+        'refus_hier_soir' => lplRebondsIlYa($ws, $d, 3, '23 hours', 'refus_5_7x'),
+        'rebonds_hier_soir' => lplRebondsIlYa($ws, $d, 5, '23 hours'),
         'arret_general' => app(DepotSocle::class)->armerToutArreter($ws, 'test'),
     };
 }
@@ -131,6 +162,9 @@ dataset('causes', [
     'domaine listé' => ['liste', 'listage'], 'contrôle de liste non fiable' => ['non_fiable', 'pas de contrôle récent et fiable'],
     'IP de l’espace listée' => ['ip_listee', '192.0.2.10'], 'IP jamais contrôlée' => ['ip_jamais_controlee', '192.0.2.11'],
     'rebonds du jour' => ['rebonds', DecisionFrein::DOMAINE_REBONDS], 'DNS pas prêt' => ['dns', 'envoi:controle-dns'], 'DNS en pause' => ['dns_pause', 'envoi:controle-dns'],
+    'événements arrêtés depuis trois jours' => ['evenements_arretes', 'est arrêtée'], 'événements jamais lus' => ['evenements_jamais_lus', 'ne sont pas lus'], 'événements lus il y a trop longtemps' => ['evenements_vieux', 'ne sont pas lus'],
+    'domaine relié sans serveur actif' => ['sans_serveur', 'aucun serveur n’est actif'], 'rebonds de moins de 24 heures' => ['rebonds_hier_soir', DecisionFrein::DOMAINE_REBONDS],
+    'refus 5.7 de moins de 24 heures' => ['refus_hier_soir', DecisionFrein::DOMAINE_REFUS_57X],
     '« Tout arrêter » armé' => ['arret_general', 'Tout arrêter'],
 ]);
 
@@ -309,4 +343,24 @@ test('course (deux connexions) : la levée d’une boîte attend la mise en paus
         $proprio->table('workspaces')->where('id', $ws)->delete();
         $proprio->disconnect();
     }
+});
+
+test('mesure à jour ⇒ levée : événements lus récemment, rebonds de plus de 24 heures ; la mesure d’un serveur désactivé ne compte pas', function () {
+    lplServeur($this->ws, true);
+    DB::table('envoi_serveurs')->insert(['workspace_id' => $this->ws, 'source' => 'srv0', 'url_base' => 'https://zz.invalid', 'actif' => false, 'tirage_bloque_le' => now()]);
+    lplRebondsIlYa($this->ws, $this->domaine, 5, '25 hours');
+    lplPauser($this->ws, $this->domaine);
+    [$code, $sortie] = lplLancer('envoi:domaine-lever-pause', ['workspace' => $this->ws, 'domaine' => $this->domaine]);
+    expect($code)->toBe(0, $sortie)->and(lplLancer('envoi:boite-lever-pause', ['workspace' => $this->ws, 'boite' => $this->boite])[0])->toBe(0);
+});
+
+test('boîte avec accès IMAP jamais ou plus relevée ⇒ retours inconnus ⇒ refus ; relevée à l’instant ⇒ levée', function () {
+    app(DepotAccesImap::class)->poser($this->ws, $this->boite, 'imap.gmail.com', 'compte@releve.example.test', 'secret-fictif');
+    lplPauser($this->ws, $this->domaine);
+    $lever = fn (): array => lplLancer('envoi:domaine-lever-pause', ['workspace' => $this->ws, 'domaine' => $this->domaine]);
+    expect($lever()[0])->toBe(1)->and($lever()[1])->toContain('n’a pas été relevée');
+    DB::table('envoi_curseurs_imap')->insert(['workspace_id' => $this->ws, 'boite' => $this->boite, 'uid_validity' => 1, 'dernier_uid' => 1, 'maj_le' => now()->modify('-46 minutes')]);
+    expect($lever()[0])->toBe(1);
+    DB::table('envoi_curseurs_imap')->where('boite', $this->boite)->update(['maj_le' => now()]);
+    expect($lever()[0])->toBe(0);
 });

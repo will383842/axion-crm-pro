@@ -4,9 +4,11 @@ namespace App\Envoi\Chauffe;
 
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\FeuVert\ListeFeuVert;
+use App\Envoi\Imap\DepotAccesImap;
 use App\Envoi\JourEnvoi;
 use App\Envoi\ListesNoires\GardeListes;
 use App\Envoi\Sante\DepotSante;
+use App\Envoi\Serveur\TirageEvenements;
 use App\Envoi\Smtp\AdaptateurSmtp;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Carbon;
@@ -21,10 +23,14 @@ final class CausesDePause
 {
     private const TOLERANCE_FUTUR_SECONDES = 300;
 
+    /** Âge maximal de la dernière lecture complète des retours (événements notés au plus tous les quarts d'heure, relève chaque minute). */
+    private const MESURE_MAX_MINUTES = 45;
+
     public function __construct(
         private readonly DepotChauffe $chauffe,
         private readonly DepotSocle $socle,
         private readonly DepotSante $sante,
+        private readonly DepotAccesImap $acces,
     ) {}
 
     /** @return list<string> phrases à afficher ; vide : aucune cause constatée */
@@ -52,7 +58,12 @@ final class CausesDePause
             }
         }
 
-        $frein = FreinsDomaine::decider($this->chauffe->mesuresDomaine($ws, $domaine, JourEnvoi::de()));
+        $causes = [...$causes, ...$this->mesureInconnue($ws, $domaine)];
+        // Seuils du frein inchangés, mais les règles « du jour » portent ici sur 24 heures glissantes : minuit n'efface pas les rebonds du soir.
+        $m = $this->chauffe->mesuresDomaine($ws, $domaine, JourEnvoi::de());
+        $m['rebondsJour'] = max($m['rebondsJour'], $this->chauffe->signauxRecents($ws, $domaine, 'rebonds_durs', 24));
+        $m['refus57x24h'] = max($m['refus57x24h'], $this->chauffe->signauxRecents($ws, $domaine, 'refus_5_7x', 24));
+        $frein = FreinsDomaine::decider($m);
         if ($frein !== null) {
             $causes[] = "frein : {$domaine} dépasse encore un seuil sur ses derniers jours ({$frein}). Attendre que la mesure redescende.";
         }
@@ -126,5 +137,45 @@ final class CausesDePause
         $age = Carbon::now()->getTimestamp() - Carbon::parse($date)->getTimestamp();
 
         return $age <= $maxSecondes && $age >= -self::TOLERANCE_FUTUR_SECONDES;
+    }
+
+    /**
+     * Rebonds, plaintes et « STOP » sont-ils encore lus ? Sans preuve récente, une mesure basse ne prouve rien : cause inconnue. Deux canaux :
+     * les événements de chaque serveur actif de l'espace, et la relève de chaque boîte de ce domaine qui a un accès IMAP.
+     *
+     * @return list<string>
+     */
+    private function mesureInconnue(string $ws, string $domaine): array
+    {
+        $causes = [];
+        $serveurs = WorkspaceContext::run($ws, fn () => DB::select(
+            "SELECT s.source, s.tirage_bloque_le IS NOT NULL AS bloque, EXISTS (
+                SELECT 1 FROM envoi_journal_commandes j WHERE j.workspace_id = s.workspace_id AND j.commande = ? AND j.details::jsonb ->> 'source' = s.source
+                  AND j.cree_le > now() - make_interval(mins => ?)) AS a_jour
+             FROM envoi_serveurs s WHERE s.workspace_id = ? AND s.actif ORDER BY s.source",
+            [TirageEvenements::A_JOUR, self::MESURE_MAX_MINUTES, $ws],
+        ));
+        if ($serveurs === [] && $this->chauffe->adaptateurDuDomaine($ws, $domaine) === 'kumo') {
+            $causes[] = "mesure : {$domaine} est relié au serveur d’envoi, mais aucun serveur n’est actif : ses rebonds ne sont pas lus.";
+        }
+        foreach ($serveurs as $s) {
+            if ($s->bloque) {
+                $causes[] = "mesure : la lecture des événements du serveur « {$s->source} » est arrêtée, les rebonds ne sont plus comptés. Lancer envoi:tirer-evenements {$ws} --reprendre={$s->source}.";
+            } elseif (! $s->a_jour) {
+                $causes[] = "mesure : les événements du serveur « {$s->source} » ne sont pas lus jusqu’au bout depuis " . self::MESURE_MAX_MINUTES . ' minutes, les rebonds peuvent manquer. Vérifier envoi:tirer-evenements.';
+            }
+        }
+        $boites = WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('workspace_id', $ws)->whereRaw("split_part(lower(adresse), '@', 2) = ?", [$domaine])->orderBy('id')->pluck('id'));
+        foreach ($boites as $boite) {
+            if ($this->acces->decrire($ws, (string) $boite) === null) {
+                continue;
+            }
+            $releve = $this->sante->dernierReleveImap($ws, (string) $boite);
+            if ($releve === null || ! self::recent($releve->format('c'), self::MESURE_MAX_MINUTES * 60)) {
+                $causes[] = "mesure : la boîte {$boite} de ce domaine n’a pas été relevée depuis " . self::MESURE_MAX_MINUTES . ' minutes, des rebonds ou des plaintes peuvent manquer. Vérifier envoi:releve-imap.';
+            }
+        }
+
+        return $causes;
     }
 }

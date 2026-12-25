@@ -42,7 +42,7 @@ class EnvoiReprendre extends Command
             $e->bloque() ? $this->error($ligne) : $this->line($ligne);
         }
         if ($bilan->arretRearme) {
-            $this->error('« Tout arrêter » a été de nouveau armé pendant la reprise : rien ne part. Relancer cette commande quand l’arrêt n’est plus voulu.');
+            $this->error('« Tout arrêter » a été de nouveau armé pendant la reprise : aucun nouveau message ne part ; l’état du serveur est celui dit ci-dessus. Relancer cette commande quand l’arrêt n’est plus voulu.');
         }
         if (! $bilan->complete()) {
             $this->error('Reprise INCOMPLÈTE. Suivre les indications ci-dessus, puis relancer la même commande (sans danger, autant de fois que nécessaire).');

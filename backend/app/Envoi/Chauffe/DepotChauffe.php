@@ -487,6 +487,14 @@ final class DepotChauffe
         });
     }
 
+    /** Signaux de ce domaine reçus depuis $heures heures GLISSANTES (heure réelle de réception), là où {@see self::mesuresDomaine()} compte par jour civil. */
+    public function signauxRecents(string $ws, string $domaine, string $colonne, int $heures): int
+    {
+        return (int) WorkspaceContext::run($ws, fn () => DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->where('commande', 'retour_applique')
+            ->whereRaw('cree_le > now() - make_interval(hours => ?)', [$heures])
+            ->whereRaw("details::jsonb->>'colonne' = ?", [$colonne])->whereRaw("lower(details::jsonb->>'domaine') = ?", [strtolower($domaine)])->count());
+    }
+
     /** Motif de la pause de ce domaine, ou null s'il n'est pas en pause (la dernière ligne gagne : pause_domaine / pause_domaine_levee). */
     public function domaineEnPause(string $ws, string $domaine): ?string
     {

@@ -8,6 +8,7 @@ use App\Envoi\Contrat\EtatReprise;
 use App\Envoi\Contrat\EtatServeur;
 use App\Envoi\Contrat\LotEvenements;
 use App\Envoi\Contrat\MessageAEnvoyer;
+use App\Envoi\Contrat\RepriseDatee;
 use App\Envoi\Contrat\RepriseEspace;
 use App\Envoi\Contrat\ResultatInjection;
 use App\Envoi\Contrat\SanteServeur;
@@ -15,6 +16,7 @@ use App\Envoi\Contrat\ServeurEnvoi;
 use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\FeuVert\ListeFeuVert;
 use App\Envoi\JourEnvoi;
+use App\Envoi\Serveur\Kumo\RegistreInjections;
 use App\Envoi\Smtp\DepotBoites;
 use App\Support\WorkspaceContext;
 use Closure;
@@ -154,11 +156,8 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, ServeurEnvoi
                 continue;
             }
             $vus[$cle] = true;
-            try {
-                $this->adaptateur($c['adaptateur'], $c['workspace_id'], $c['domaine'])->pause();
-            } catch (Throwable $e) {
-                $premiere ??= $e; // le stop gagne : les autres couples sont tout de même interrogés
-            }
+            $echec = $this->pauserCouple($c);
+            $premiere ??= $echec; // le stop gagne : les autres couples sont tout de même interrogés
         }
         if ($premiere !== null) {
             throw $premiere;
@@ -185,16 +184,57 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, ServeurEnvoi
      * l'envoi (porte, feu vert, DNS) : lever la pause du serveur laisserait partir ce qu'il garde en file. Si l'une manque, aucune commande
      * n'est envoyée et ce qui reste en pause est dit. Une boîte n'est jamais reprise ici : sa cause doit être vérifiée.
      */
-    public function reprendreEspace(): array
+    public function reprendreEspace(int $repere): array
     {
         $ws = WorkspaceContext::require('reprise de l’envoi d’un espace');
         $this->faux->reprise();
         [$serveurs, $registre] = $this->etatKumo($ws);
         $enCause = array_filter($serveurs, static fn (array $s): bool => $s['actif'] && in_array($s['etat'], ['pause', 'inconnu'], true));
+
+        return $this->constater($ws, $registre || $enCause !== [], $registre || $enCause !== [] ? $this->reprendreKumo($ws, $repere) : null);
+    }
+
+    public function repauserEspace(): array
+    {
+        $ws = WorkspaceContext::require('pause de l’envoi d’un espace');
+        $this->faux->pause();
+        foreach ($this->couples() as $c) {
+            if ($c['workspace_id'] === $ws && $c['adaptateur'] === 'kumo') {
+                $this->pauserCouple($c);
+                break; // un seul serveur par espace
+            }
+        }
+
+        return $this->constater($ws, true, 'arrêt demandé pendant la reprise.');
+    }
+
+    /** @param array{workspace_id: string, domaine: string, adaptateur: string} $c */
+    private function pauserCouple(array $c): ?Throwable
+    {
+        try {
+            $this->adaptateur($c['adaptateur'], $c['workspace_id'], $c['domaine'])->pause();
+
+            return null;
+        } catch (Throwable $e) {
+            if ($c['adaptateur'] === 'kumo') {
+                // Adaptateur impossible à construire (serveur ambigu, clé absente) : l'arrêt est au moins posé, et daté, au registre local.
+                try {
+                    app(RegistreInjections::class)->fixerPause($c['workspace_id'], true);
+                } catch (Throwable $x) {
+                    Log::critical('envoi.pause_registre_en_echec', ['workspace_id' => $c['workspace_id'], 'classe' => $x::class]);
+                }
+            }
+
+            return $e;
+        }
+    }
+
+    /** @return list<EtatReprise> état lu en base ; `$raison` : pourquoi ce n'est pas repris */
+    private function constater(string $ws, bool $kumo, ?string $raison): array
+    {
+        [$serveurs, $registre] = $this->etatKumo($ws);
         $etats = [];
-        if ($registre || $enCause !== []) {
-            $raison = $this->reprendreKumo($ws);
-            [$serveurs, $registre] = $this->etatKumo($ws);
+        if ($kumo) {
             foreach ($serveurs as $s) {
                 if ($s['actif'] && ! ($s['etat'] === 'aucune' && $raison === null)) {
                     $etats[] = new EtatReprise("serveur « {$s['source']} »", match ($s['etat']) {
@@ -217,7 +257,7 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, ServeurEnvoi
     }
 
     /** @return string|null raison (et geste) si la reprise n'a pas été menée à bien, null si la commande est passée */
-    private function reprendreKumo(string $ws): ?string
+    private function reprendreKumo(string $ws, int $repere): ?string
     {
         if (! ($this->porte)()) {
             return 'envoi réel éteint, aucune commande n’a été envoyée au serveur. Quand le responsable du projet aura rallumé ENVOI_REEL_ACTIF, relancer envoi:reprendre.';
@@ -235,7 +275,8 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, ServeurEnvoi
                 continue;
             }
             try {
-                $this->adaptateur('kumo', $ws, (string) $domaine)->reprise(); // un seul serveur par espace : le premier domaine vert suffit
+                $adaptateur = $this->adaptateur('kumo', $ws, (string) $domaine); // un seul serveur par espace : le premier domaine vert suffit
+                $adaptateur instanceof RepriseDatee ? $adaptateur->reprendreDepuis($repere) : $adaptateur->reprise();
 
                 return null;
             } catch (EnvoiRefuse|ServeurEnvoiRefuse $e) { // messages sans secret ni extrait de réponse

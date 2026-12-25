@@ -485,3 +485,17 @@ test('--reprendre sur une nouvelle époque : les événements de plus de 30 jour
 
     expect(tirageNombre($this->ws))->toBe(15);
 });
+
+test('preuve que la mesure est à jour : une ligne après une lecture complète, même sans événement ; aucune en panne', function () {
+    $n = fn (): int => DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', TirageEvenements::A_JOUR)->count();
+    $panne = true;
+    Http::fake(['*' => function (Request $r) use (&$panne) {
+        return $panne ? Http::response('boom', 500) : tiragePasserelle(0, 0)($r);
+    }]);
+    $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws])->assertFailed();
+    expect($n())->toBe(0);
+    $panne = false;
+    $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws])->assertSuccessful();
+    $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws])->assertSuccessful();
+    expect($n())->toBe(1); // au plus une par quart d'heure
+});

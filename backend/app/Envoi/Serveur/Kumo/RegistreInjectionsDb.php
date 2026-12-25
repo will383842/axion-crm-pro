@@ -99,17 +99,28 @@ final class RegistreInjectionsDb implements RegistreInjections
     public function fixerPause(string $workspaceId, bool $pause): void
     {
         $this->dans($workspaceId, fn () => DB::transaction(function () use ($workspaceId, $pause): void {
-            self::verrouPause($workspaceId);
+            JournalCommandes::verrouPause($workspaceId);
             $this->ecrirePause($workspaceId, $pause);
+            $pause && $this->journal()->marquerPause($workspaceId); // même déjà en pause : c'est un arrêt de plus, plus récent
         }));
     }
 
-    public function leverPause(string $workspaceId, string $source): bool
+    public function repere(string $workspaceId): int
     {
-        return $this->dans($workspaceId, fn (): bool => DB::transaction(function () use ($workspaceId, $source): bool {
-            self::verrouPause($workspaceId);
-            $repris = array_filter((new JournalCommandes)->etatServeurs($workspaceId), static fn (array $s): bool => $s['source'] === $source && $s['etat'] === 'repris');
-            if ($repris === [] || (bool) DB::table('envoi_drapeaux')->where('workspace_id', $workspaceId)->value('tout_arreter')) {
+        return $this->journal()->repere($workspaceId);
+    }
+
+    public function arretDepuis(string $workspaceId, int $repere): bool
+    {
+        return $this->journal()->arretDepuis($workspaceId, $repere);
+    }
+
+    public function leverPause(string $workspaceId, string $source, int $repere): bool
+    {
+        return $this->dans($workspaceId, fn (): bool => DB::transaction(function () use ($workspaceId, $source, $repere): bool {
+            JournalCommandes::verrouPause($workspaceId);
+            $repris = array_filter($this->journal()->etatServeurs($workspaceId), static fn (array $s): bool => $s['source'] === $source && $s['etat'] === 'repris');
+            if ($repris === [] || $this->arretDepuis($workspaceId, $repere)) {
                 return false;
             }
             $this->ecrirePause($workspaceId, false);
@@ -119,10 +130,9 @@ final class RegistreInjectionsDb implements RegistreInjections
         }));
     }
 
-    /** Verrou de transaction par espace : la relecture du journal et la levée ne se croisent pas avec la pose d'une pause. */
-    private static function verrouPause(string $workspaceId): void
+    private function journal(): JournalCommandes
     {
-        DB::select("SELECT pg_advisory_xact_lock(hashtextextended('envoi_kumo_pause|' || ?, 0))", [$workspaceId]);
+        return new JournalCommandes;
     }
 
     private function ecrirePause(string $workspaceId, bool $pause): void

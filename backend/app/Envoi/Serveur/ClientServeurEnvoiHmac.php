@@ -2,7 +2,7 @@
 
 namespace App\Envoi\Serveur;
 
-use App\Envoi\Serveur\Contrat\CommandeurServeur;
+use App\Envoi\Serveur\Contrat\CommandeurReprise;
 use App\Envoi\Serveur\Contrat\EvenementSuivi;
 use App\Envoi\Serveur\Contrat\LotSuivi;
 use App\Envoi\Serveur\Contrat\TireurEvenements;
@@ -27,7 +27,7 @@ use Throwable;
  * Chaque source a SA configuration (URL, secret) : sinon refus, aucun repli global. TLS mutuel + AC privée
  * obligatoires (voir GardeHoteServeur::optionsHttp). Le client ne garde aucun état (non singleton).
  */
-final class ClientServeurEnvoiHmac implements CommandeurServeur, TireurEvenements
+final class ClientServeurEnvoiHmac implements CommandeurReprise, TireurEvenements
 {
     public const MAX_EVENEMENTS = 500;
 
@@ -251,14 +251,40 @@ final class ClientServeurEnvoiHmac implements CommandeurServeur, TireurEvenement
         self::controlerCibles($commande, $cibles);
         // Intention journalisée (avec sa source) AVANT le réseau : si l'appel échoue, la commande reste « non
         // acquittée » et sera rejouée avec le MÊME commande_id (le serveur est idempotent). Jamais perdue.
-        $corps = self::corps($commandeId, $commande, $cibles);
         $this->journal->enregistrer($workspaceId, $commandeId, $commande, $source, $cibles);
+
+        return $this->emettre($prep, $workspaceId, $commandeId, $commande, $cibles);
+    }
+
+    /** La préparation (hôte résolu, TLS) peut durer : l'arrêt est recherché APRÈS elle, sous le verrou qui écrit l'intention. */
+    public function reprendre(string $workspaceId, string $source, string $commandeId, int $repere): bool
+    {
+        $prep = $this->preparer($workspaceId, $source);
+        if (! SignatureEnvoi::estUuid($commandeId)) {
+            throw ServeurEnvoiRefuse::motif('commande_id : UUID aléatoire exigé.');
+        }
+        if (! $this->journal->enregistrerReprise($workspaceId, $commandeId, $source, $repere)) {
+            return false;
+        }
+        $this->emettre($prep, $workspaceId, $commandeId, 'reprise', []);
+
+        return true;
+    }
+
+    /**
+     * @param  array{secret: string, cle: string, cible: array{base: string, hote: string, port: int, ip: string}, options: array<string, mixed>}  $prep
+     * @param  list<string>  $cibles
+     * @return bool faux : déjà acquittée, rien n'est renvoyé
+     */
+    private function emettre(array $prep, string $workspaceId, string $commandeId, string $commande, array $cibles): bool
+    {
         if ($this->journal->estAcquittee($workspaceId, $commandeId)) {
             return false;
         }
+        $corps = self::corps($commandeId, $commande, $cibles);
         ['json' => $json] = $this->appeler($prep, $workspaceId, 'POST', SignatureEnvoi::PREFIXE_COMMANDES . $commande, $corps, $corps);
         // Une reprise ne se présume pas : sans « ok » explicite pour CETTE commande, elle reste sans acquittement (état inconnu, rejouée).
-        if ($commande === 'reprise' && (($json['statut'] ?? null) !== 'ok' || ($json['commande_id'] ?? $commandeId) !== $commandeId)) {
+        if ($commande === 'reprise' && (($json['statut'] ?? null) !== 'ok' || ($json['commande_id'] ?? null) !== $commandeId)) {
             throw ServeurEnvoiRefuse::motif('réponse invalide (reprise non confirmée).');
         }
         $this->journal->acquitter($workspaceId, $commandeId);

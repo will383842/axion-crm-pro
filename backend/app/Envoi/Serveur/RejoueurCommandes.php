@@ -2,7 +2,6 @@
 
 namespace App\Envoi\Serveur;
 
-use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Serveur\Contrat\CommandeurServeur;
 use App\Envoi\Serveur\Kumo\RegistreInjections;
 use Illuminate\Support\Facades\DB;
@@ -23,7 +22,6 @@ final class RejoueurCommandes
         private readonly CommandeurServeur $commandeur,
         private readonly JournalCommandes $journal,
         private readonly RegistreInjections $registre,
-        private readonly DepotSocle $depot,
     ) {}
 
     /** @return array{rejouees: int, echecs: int} */
@@ -36,13 +34,11 @@ final class RejoueurCommandes
         foreach (DB::table('workspaces')->whereNull('deleted_at')->orderBy('id')->pluck('id') as $espace) {
             foreach ($this->journal->nonAcquittees((string) $espace, self::LIMITE_PAR_ESPACE) as $i) {
                 try {
-                    if ($i['commande'] !== 'retrait' && ! $this->encoreDue((string) $espace, $i)) {
+                    if ($i['commande'] !== 'retrait' && ! $this->encoreDue((string) $espace, $i['commande_id'])) {
                         continue;
                     }
-                    if ($this->commandeur->commander((string) $espace, $i['source'], $i['commande_id'], $i['commande'], $i['commande'] === 'retrait' ? ($this->journal->cibles((string) $espace, $i['commande_id']) ?? []) : [])) {
+                    if ($i['commande'] === 'reprise' ? $this->reprendre((string) $espace, $i) : $this->commandeur->commander((string) $espace, $i['source'], $i['commande_id'], $i['commande'], $i['commande'] === 'retrait' ? ($this->journal->cibles((string) $espace, $i['commande_id']) ?? []) : [])) {
                         $bilan['rejouees']++;
-                        // La reprise demandée par un humain a enfin sa réponse : sans cela, le registre local resterait en pause pour toujours.
-                        $i['commande'] === 'reprise' && $this->registre->leverPause((string) $espace, $i['source']);
                     }
                 } catch (Throwable $e) {
                     $bilan['echecs']++;
@@ -54,15 +50,22 @@ final class RejoueurCommandes
         return $bilan;
     }
 
+    /** Relu juste avant l'envoi : le lot peut durer, et une pause ou une reprise plus récente a pu arriver depuis. */
+    private function encoreDue(string $espace, string $commandeId): bool
+    {
+        return in_array($commandeId, array_column($this->journal->nonAcquittees($espace, self::LIMITE_PAR_ESPACE), 'commande_id'), true);
+    }
+
     /**
-     * Relu juste avant l'envoi : le lot peut durer, et une pause ou une reprise plus récente a pu arriver. Une reprise n'est jamais
-     * renvoyée tant que « Tout arrêter » est armé, même si la pause correspondante n'a pas pu être écrite au journal.
+     * Une reprise demandée par un humain et restée sans réponse. Même règle que la commande : dépassée dès qu'un arrêt est postérieur à SA
+     * demande (repère écrit avec l'intention), elle n'est plus jamais renvoyée. Sinon, le registre local est levé avec le serveur.
      *
      * @param  array{commande_id: string, commande: string, source: string}  $intention
      */
-    private function encoreDue(string $espace, array $intention): bool
+    private function reprendre(string $espace, array $intention): bool
     {
-        return in_array($intention['commande_id'], array_column($this->journal->nonAcquittees($espace, self::LIMITE_PAR_ESPACE), 'commande_id'), true)
-            && ! ($intention['commande'] === 'reprise' && $this->depot->toutArreter($espace));
+        $repere = $this->journal->repereDe($espace, $intention['commande_id']);
+
+        return $repere !== null && (new DemandeReprise($this->commandeur, $this->registre))->executer($espace, $intention['source'], $intention['commande_id'], $repere) !== 'depassee';
     }
 }

@@ -368,9 +368,19 @@ test('deux workers, même clé, lecture périmée : un seul envoi', function () 
             $this->r->fixerPause($workspaceId, $pause);
         }
 
-        public function leverPause(string $workspaceId, string $source): bool
+        public function repere(string $workspaceId): int
         {
-            return $this->r->leverPause($workspaceId, $source);
+            return $this->r->repere($workspaceId);
+        }
+
+        public function arretDepuis(string $workspaceId, int $repere): bool
+        {
+            return $this->r->arretDepuis($workspaceId, $repere);
+        }
+
+        public function leverPause(string $workspaceId, string $source, int $repere): bool
+        {
+            return $this->r->leverPause($workspaceId, $source, $repere);
         }
 
         public function noter5xx(string $workspaceId, int $instant): void

@@ -311,10 +311,10 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
     }
 
     /** L'aiguilleur constate lui-même, porte fermée comprise (il ne contacte alors personne) : une pause restante n'est jamais tue. */
-    public function reprendreEspace(): array
+    public function reprendreEspace(int $repere): array
     {
         if ($this->serveur instanceof RepriseEspace) {
-            return $this->serveur->reprendreEspace();
+            return $this->serveur->reprendreEspace($repere);
         }
         if (! $this->reel() || ! $this->serveur->etat()->enPause) {
             return [];
@@ -323,6 +323,16 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
         $enPause = $this->serveur->etat()->enPause;
 
         return [new EtatReprise('serveur d’envoi', $enPause ? EtatReprise::EN_PAUSE : EtatReprise::REPRIS, $enPause ? 'le serveur se dit toujours en pause.' : '')];
+    }
+
+    public function repauserEspace(): array
+    {
+        if ($this->serveur instanceof RepriseEspace) {
+            return $this->serveur->repauserEspace();
+        }
+        $this->pause();
+
+        return [new EtatReprise('serveur d’envoi', $this->etat()->enPause ? EtatReprise::EN_PAUSE : EtatReprise::INCONNU, 'arrêt demandé pendant la reprise.')];
     }
 
     public function modeTemoins(): bool

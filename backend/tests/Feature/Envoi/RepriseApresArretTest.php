@@ -8,6 +8,7 @@
 
 use App\Envoi\Chauffe\ToutArreter;
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\FeuVert\DepotPreuves;
 use App\Envoi\FeuVert\ListeFeuVert;
 use App\Envoi\Sante\DepotSante;
@@ -39,30 +40,40 @@ final class PasserelleRepriseSimulee
     /** @var list<string> « espace commande » reçus */
     public array $recus = [];
 
-    /** ok | perdue | signature | sans_statut | echec */
+    /** ok | perdue | signature | sans_statut | sans_commande | autre_commande | echec */
     public string $reponse = 'ok';
 
     public ?Closure $pendantReprise = null;
+
+    public ?Closure $pendantPause = null;
+
+    public ?Closure $pendantRetrait = null;
 
     public function __invoke(Request $r): mixed
     {
         $ws = $r->header('X-Envoi-Workspace')[0];
         $commande = basename($r->url());
         $this->recus[] = $ws . ' ' . $commande;
-        if ($commande === 'reprise' && $this->pendantReprise !== null) {
-            $f = $this->pendantReprise;
-            $this->pendantReprise = null;
+        $crochet = 'pendant' . ucfirst($commande);
+        if ($this->{$crochet} !== null) {
+            $f = $this->{$crochet};
+            $this->{$crochet} = null;
             $f();
         }
         if ($this->reponse === 'echec') {
             return $this->signer($r, ['statut' => 'echec'], 502);
         }
-        $this->suspendu[$ws] = $commande === 'pause';
+        $commande === 'retrait' || $this->suspendu[$ws] = $commande === 'pause';
         if ($this->reponse === 'perdue') {
             throw new ConnectionException('délai dépassé');
         }
 
-        return $this->signer($r, $this->reponse === 'sans_statut' ? [] : ['statut' => 'ok', 'resultat' => []], 200, $this->reponse === 'signature' ? 'autre-secret' : 'secret-de-test');
+        $donnees = match ($this->reponse) {
+            'sans_statut' => [], 'sans_commande' => ['statut' => 'ok', 'commande_id' => null], 'autre_commande' => ['statut' => 'ok', 'commande_id' => (string) Str::uuid()],
+            default => ['statut' => 'ok', 'resultat' => []],
+        };
+
+        return $this->signer($r, $donnees, 200, $this->reponse === 'signature' ? 'autre-secret' : 'secret-de-test');
     }
 
     private function signer(Request $r, array $donnees, int $statut, string $secret = 'secret-de-test'): mixed
@@ -117,11 +128,11 @@ afterEach(function () {
     @unlink($this->pki);
 });
 
-function rprEspace(string $adaptateur = 'kumo', bool $dns = true): string
+function rprEspace(string $adaptateur = 'kumo', bool $dns = true, ?string $id = null): string
 {
-    $ws = (string) Str::uuid();
-    DB::table('workspaces')->insert(['id' => $ws, 'name' => 'Rpr', 'slug' => 'rpr-' . substr($ws, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
-    $domaine = 'd-' . substr($ws, 0, 8) . '.example.test';
+    $ws = $id ?? (string) Str::uuid();
+    DB::table('workspaces')->insert(['id' => $ws, 'name' => 'Rpr', 'slug' => 'rpr-' . substr($ws, -8), 'created_at' => now(), 'updated_at' => now()]);
+    $domaine = 'd-' . substr($ws, -8) . '.example.test';
     WorkspaceContext::run($ws, function () use ($ws, $domaine, $adaptateur, $dns): void {
         DB::table('envoi_serveurs')->insert(['workspace_id' => $ws, 'source' => 'srv1', 'url_base' => 'https://zz.invalid']);
         DB::table('envoi_domaines')->insert(['workspace_id' => $ws, 'nom' => $domaine, 'achete_le' => '2026-01-01']);
@@ -250,7 +261,7 @@ test('réponse perdue, illisible ou en échec : état INCONNU, jamais « repris 
     $this->serveur->reponse = 'ok';
     expect(app(RejoueurCommandes::class)->rejouer())->toBe(['rejouees' => 1, 'echecs' => 0])
         ->and($this->serveur->suspendu[$this->ws])->toBeFalse()->and(rprRegistreEnPause($this->ws))->toBeFalse();
-})->with(['perdue', 'signature', 'sans_statut', 'echec']);
+})->with(['perdue', 'signature', 'sans_statut', 'sans_commande', 'autre_commande', 'echec']);
 
 test('le rejoueur ne renvoie jamais une reprise vers un espace dont « Tout arrêter » est de nouveau armé', function () {
     rprLancer('envoi:tout-arreter', $this->ws);
@@ -320,7 +331,7 @@ test('pause dont la réponse arrive APRÈS la demande de reprise : l’ordre au 
     $j->enregistrer($this->ws, $reprise, 'reprise', 'srv1');
     $j->acquitter($this->ws, $pause);
     $j->acquitter($this->ws, $reprise);
-    expect(app(RegistreInjections::class)->leverPause($this->ws, 'srv1'))->toBeFalse()->and(rprRegistreEnPause($this->ws))->toBeTrue()
+    expect(app(RegistreInjections::class)->leverPause($this->ws, 'srv1', PHP_INT_MAX))->toBeFalse()->and(rprRegistreEnPause($this->ws))->toBeTrue()
         ->and($j->etatServeurs($this->ws))->toBe([['source' => 'srv1', 'actif' => true, 'etat' => 'inconnu']]);
 });
 
@@ -363,10 +374,104 @@ test('verrou réel (deux connexions) : la levée du registre et la pose d’une 
     try {
         DB::statement("SET LOCAL lock_timeout = '300ms'");
         $r = app(RegistreInjections::class);
-        expect(fn () => DB::transaction(fn () => $geste === 'lever' ? $r->leverPause($this->ws, 'srv1') : $r->fixerPause($this->ws, true)))
+        expect(fn () => DB::transaction(fn () => match ($geste) {
+            'lever' => $r->leverPause($this->ws, 'srv1', PHP_INT_MAX),
+            'poser' => $r->fixerPause($this->ws, true),
+            'repère' => $r->repere($this->ws),
+            'inscrire' => app(JournalCommandes::class)->enregistrerReprise($this->ws, (string) Str::uuid(), 'srv1', PHP_INT_MAX),
+        }))
             ->toThrow(QueryException::class, 'lock timeout');
     } finally {
         $proprio->rollBack();
         $proprio->disconnect();
     }
-})->with(['lever', 'poser']);
+})->with(['lever', 'poser', 'repère', 'inscrire']);
+
+test('pause posée au registre SEUL pendant la reprise (connexion refusée, 401) : elle n’est pas effacée, et le serveur est remis en pause', function () {
+    rprLancer('envoi:tout-arreter', $this->ws);
+    $this->serveur->pendantReprise = fn () => app(RegistreInjections::class)->fixerPause($this->ws, true);
+    [$code, $sortie] = rprLancer('envoi:reprendre', $this->ws);
+    expect($code)->toBe(1)->and($sortie)->not->toContain('REPRIS —')->and(rprRegistreEnPause($this->ws))->toBeTrue()
+        ->and(end($this->serveur->recus))->toBe($this->ws . ' pause')->and($this->serveur->suspendu[$this->ws])->toBeTrue();
+});
+
+test('réponse de reprise perdue ALORS qu’un arrêt est arrivé : la pause est renvoyée au serveur, et le rejoueur ne relance rien', function () {
+    rprLancer('envoi:tout-arreter', $this->ws);
+    $this->serveur->reponse = 'perdue';
+    $this->serveur->pendantReprise = fn () => app(DepotSocle::class)->armerToutArreter($this->ws, 'écran');
+    expect(rprLancer('envoi:reprendre', $this->ws)[0])->toBe(1)->and($this->serveur->suspendu[$this->ws])->toBeTrue();
+    $this->serveur->reponse = 'ok';
+    app(RejoueurCommandes::class)->rejouer();
+    expect(array_count_values($this->serveur->recus)[$this->ws . ' reprise'])->toBe(1)->and($this->serveur->suspendu[$this->ws])->toBeTrue();
+});
+
+test('« Tout arrêter » armé juste APRÈS la levée : le serveur est remis en pause avant de répondre', function () {
+    rprLancer('envoi:tout-arreter', $this->ws);
+    $autre = rprEspace(id: '00000000-0000-4000-8000-0000000000a1'); // premier dans l'ordre des couples : ne doit rien recevoir
+    // Dernière écriture de la reprise : la remise à zéro des 5xx. L'arrêt vient de l'écran, qui n'envoie rien au serveur.
+    $arme = false;
+    DB::listen(function ($q) use (&$arme): void {
+        if (! $arme && str_contains($q->sql, 'remise_5xx_le') && str_starts_with(ltrim($q->sql), 'INSERT')) {
+            $arme = true;
+            app(DepotSocle::class)->armerToutArreter($this->ws, 'écran');
+        }
+    });
+    [$code, $sortie] = rprLancer('envoi:reprendre', $this->ws);
+    expect($arme)->toBeTrue()->and($code)->toBe(1)->and($sortie)->toContain('de nouveau armé')->not->toContain('rien ne part')->not->toContain('REPRIS —')
+        ->and($this->serveur->suspendu[$this->ws])->toBeTrue()->and(rprRegistreEnPause($this->ws))->toBeTrue()
+        ->and($this->serveur->recus)->not->toContain($autre . ' pause')->and(rprRegistreEnPause($autre))->toBeFalse();
+});
+
+test('la pause est datée AUSSI après sa commande : une reprise dont le repère tombe entre les deux est refusée', function () {
+    $registre = app(RegistreInjections::class);
+    $repere = null;
+    $this->serveur->pendantPause = function () use ($registre, &$repere): void {
+        $repere = $registre->repere($this->ws);
+    };
+    rprLancer('envoi:tout-arreter', $this->ws);
+    app(DepotSocle::class)->leverToutArreter($this->ws, 'test'); // seule la date de la pause doit suffire
+    expect($repere)->toBeInt()->and($registre->arretDepuis($this->ws, $repere))->toBeTrue()->and($registre->arretDepuis($this->ws, $registre->repere($this->ws)))->toBeFalse();
+});
+
+test('rejoueur : une pause périmée pendant le lot n’est plus envoyée (relecture juste avant l’envoi)', function () {
+    $b = rprEspace();
+    $j = app(JournalCommandes::class);
+    $cible = (string) Str::uuid();
+    $j->enregistrer($b, (string) Str::uuid(), 'retrait', 'srv1', [$cible]);
+    $j->enregistrer($b, (string) Str::uuid(), 'pause', 'srv1');
+    $this->serveur->pendantRetrait = function () use ($j, $b): void {
+        $id = (string) Str::uuid();
+        $j->enregistrerReprise($b, $id, 'srv1', $j->repere($b)); // reprise plus récente, arrivée pendant le lot
+        $j->acquitter($b, $id);
+    };
+    app(RejoueurCommandes::class)->rejouer();
+    expect($this->serveur->recus)->toBe([$b . ' retrait']);
+});
+
+test('rejoueur : une reprise sans repère (écrite avant cette règle) n’est jamais renvoyée', function () {
+    app(JournalCommandes::class)->enregistrer($this->ws, (string) Str::uuid(), 'reprise', 'srv1');
+    expect(app(RejoueurCommandes::class)->rejouer())->toBe(['rejouees' => 0, 'echecs' => 0])->and($this->serveur->recus)->toBe([]);
+});
+
+test('le drapeau d’un AUTRE espace ne retient pas la reprise, même sans RLS (filtre explicite, rôle propriétaire)', function () {
+    $b = rprEspace();
+    app(DepotSocle::class)->armerToutArreter($b, 'test');
+    $r = app(RegistreInjections::class);
+    expect($r->arretDepuis($this->ws, $r->repere($this->ws)))->toBeFalse()->and($r->arretDepuis($b, $r->repere($b)))->toBeTrue();
+});
+
+test('« Tout arrêter » avec un serveur ambigu : la pause est au moins posée et datée au registre', function () {
+    WorkspaceContext::run($this->ws, fn () => DB::table('envoi_serveurs')->insert(['workspace_id' => $this->ws, 'source' => 'srv2', 'url_base' => 'https://zz.invalid']));
+    $repere = app(RegistreInjections::class)->repere($this->ws);
+    expect(fn () => app(ToutArreter::class)->armer($this->ws, 'test'))->toThrow(EnvoiRefuse::class)
+        ->and(rprRegistreEnPause($this->ws))->toBeTrue()->and(DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('id', '>', $repere)->where('commande', JournalCommandes::PAUSE_REGISTRE)->count())->toBe(1);
+});
+
+test('une pause acquittée reste « en pause », même si une pause plus ancienne est sans réponse', function () {
+    $j = app(JournalCommandes::class);
+    $id = (string) Str::uuid();
+    $j->enregistrer($this->ws, (string) Str::uuid(), 'pause', 'srv1');
+    $j->enregistrer($this->ws, $id, 'pause', 'srv1');
+    $j->acquitter($this->ws, $id);
+    expect($j->etatServeurs($this->ws)[0]['etat'])->toBe('pause');
+});

@@ -73,7 +73,9 @@ function envoiReponseSignee(array $donnees, ?string $ws = null, string $secret =
         $espace = $ws ?? $r->header('X-Envoi-Workspace')[0];
         // Audit #461 : la passerelle répond TOUJOURS avec son époque ; `'epoque' => null` explicite la retire.
         $donnees = array_key_exists('evenements', $donnees) ? $donnees + ['epoque' => ENVOI_EPOQUE_A] : $donnees;
-        $corps = json_encode($donnees + ['workspace_id' => $espace], JSON_THROW_ON_ERROR);
+        // Comme la vraie passerelle : la réponse à une commande porte son commande_id.
+        $commandeId = json_decode($r->body(), true)['commande_id'] ?? null;
+        $corps = json_encode($donnees + ['workspace_id' => $espace] + ($commandeId === null ? [] : ['commande_id' => $commandeId]), JSON_THROW_ON_ERROR);
         $sig = SignatureEnvoi::signer($secret, SignatureEnvoi::chargeReponse($r->header('X-Envoi-Nonce')[0], $espace, $statut, $corps));
 
         return Http::response($corps, $statut, ['X-Envoi-Signature' => SignatureEnvoi::entete('1', $sig)]);

@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Serveur;
 
+use App\Envoi\Chauffe\CausesDePause;
 use App\Envoi\Contrat\EvenementEnvoi;
 use App\Envoi\Imap\AdresseParEmpreinteCrm;
 use App\Envoi\Imap\RegistreMessagesEnvoyesDb;
@@ -27,6 +28,9 @@ final class TirageEvenements
 {
     public const TYPES = ['reception', 'livre', 'rebond_dur', 'rebond_mou', 'report', 'inconnu', 'alerte_config'];
 
+    /** Commande du journal : « événements de cette source lus jusqu'au bout ». */
+    public const A_JOUR = 'evenements_a_jour';
+
     /** Lots au plus par passage : le suivant (une minute après) continue. */
     private const LOTS_MAX = 10;
 
@@ -44,6 +48,7 @@ final class TirageEvenements
             for ($lot = 0; $lot < self::LOTS_MAX; $lot++) {
                 [$recus, $nouveaux] = $this->unLot($ws, $source, false, $signaux);
                 if ($nouveaux === 0 || $recus < ClientServeurEnvoiHmac::MAX_EVENEMENTS) {
+                    $this->noterAJour($ws, $source);
                     break;
                 }
             }
@@ -132,6 +137,19 @@ final class TirageEvenements
         }
 
         return [count($evenements), $nouveaux];
+    }
+
+    /**
+     * Preuve que la mesure est à jour : tout le retard est lu, même sans événement nouveau. Au plus une ligne par quart d'heure et par
+     * source. Absente ou vieille, la mesure des rebonds est INCONNUE ({@see CausesDePause}).
+     */
+    private function noterAJour(string $ws, string $source): void
+    {
+        WorkspaceContext::run($ws, fn () => DB::statement(
+            "INSERT INTO envoi_journal_commandes (workspace_id, commande, auteur, details)
+             SELECT ?, ?, 'tirage', ? WHERE NOT EXISTS (SELECT 1 FROM envoi_journal_commandes WHERE workspace_id = ? AND commande = ? AND details::jsonb ->> 'source' = ? AND cree_le > now() - interval '15 minutes')",
+            [$ws, self::A_JOUR, json_encode(['source' => $source], JSON_THROW_ON_ERROR), $ws, self::A_JOUR, $source],
+        ));
     }
 
     /** @param array<string, int> $signaux */

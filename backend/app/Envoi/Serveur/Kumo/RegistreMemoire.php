@@ -17,6 +17,9 @@ final class RegistreMemoire implements RegistreInjections
     /** @var array<string, bool> */
     private array $pause = [];
 
+    /** @var array<string, int> nombre de pauses posées, jamais remis à zéro (repère) */
+    private array $pausesPosees = [];
+
     /** @var array<string, list<int>> */
     private array $cinqCents = [];
 
@@ -78,11 +81,25 @@ final class RegistreMemoire implements RegistreInjections
     {
         self::garde();
         $this->pause[$workspaceId] = $pause;
+        $this->pausesPosees[$workspaceId] = ($this->pausesPosees[$workspaceId] ?? 0) + ($pause ? 1 : 0);
     }
 
-    /** En mémoire (banc et tests) : ni journal ni drapeau à relire. */
-    public function leverPause(string $workspaceId, string $source): bool
+    public function repere(string $workspaceId): int
     {
+        return $this->pausesPosees[$workspaceId] ?? 0;
+    }
+
+    /** En mémoire (banc et tests) : le drapeau « Tout arrêter » n'est pas relu ici. */
+    public function arretDepuis(string $workspaceId, int $repere): bool
+    {
+        return $this->repere($workspaceId) > $repere;
+    }
+
+    public function leverPause(string $workspaceId, string $source, int $repere): bool
+    {
+        if ($this->arretDepuis($workspaceId, $repere)) {
+            return false;
+        }
         $this->fixerPause($workspaceId, false);
         $this->reinitialiser5xx($workspaceId);
 

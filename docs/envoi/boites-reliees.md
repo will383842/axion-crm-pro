@@ -33,6 +33,8 @@ présents dans le CRM. Code : `backend/app/Crm/SuiviBoites/`. Écran : « Mon co
 | Hôtes | `imap.gmail.com`, `imap.zoho.eu`, `imappro.zoho.eu`, `imap.zoho.com`, `imappro.zoho.com` ; port 993, certificat vérifié |
 | Mot de passe | chiffré par `CRM_SUIVI_BOITES_KEY`, lu en mémoire au moment de la connexion, jamais rendu ni journalisé ; effacé au débranchement |
 | Destinataires | inconnu du CRM, opposé ou effacé : rien n'est écrit, pas même dans un journal |
+| Qui voit quoi | le titulaire de la boîte voit l'objet et le texte ; toute autre personne, propriétaire de l'espace compris, n'a ni l'un ni l'autre |
+| Demande d'accès | l'export fait par une autre personne que le titulaire montre la ligne sans l'objet : pour répondre à la personne, le titulaire doit fournir l'objet |
 | Doublons | clé `sha256(message_id \| empreinte_destinataire)`, unique par espace |
 | Envois | rien ne part, aucun plafond consommé, aucune séquence touchée |
 | Mot de passe refusé | arrêt jusqu'à une nouvelle saisie |

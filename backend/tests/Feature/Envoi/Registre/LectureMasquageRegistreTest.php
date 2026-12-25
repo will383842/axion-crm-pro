@@ -78,9 +78,13 @@ test('403 sans contacts.view_pii, aucune ligne de journal', function () {
     expect(DB::table('envoi_lectures_contenu')->count())->toBe(0);
 });
 
-test('le propriétaire ne voit que l\'objet d\'une boîte externe, l\'auteur voit tout', function () {
+test('boîte externe : l\'objet et le texte pour son seul titulaire, la ligne sans objet pour le propriétaire, sans déchiffrement', function () {
     $c = lmrEnvoi($this->ws, $this->operateur, 'boite_externe');
-    lmrLire($this, $this->owner, $c)->assertOk()->assertJsonPath('data.objet', 'Objet de test')->assertJsonPath('data.texte', null);
+    lmrLire($this, $this->owner, $c)->assertOk()->assertJsonPath('data.statut', 'masque')->assertJsonPath('data.message', LectureRegistre::RESERVE)
+        ->assertJsonPath('data.objet', null)->assertJsonPath('data.texte', null);
+    lmrLire($this, $this->owner, $c, 'relecture', 'autre@exemple.test')->assertNotFound();
+    lmrLire($this, $this->admin, $c)->assertForbidden();
+    expect(DB::table('envoi_lectures_contenu')->count())->toBe(0);
     lmrLire($this, $this->operateur, $c)->assertOk()->assertJsonPath('data.texte', fn ($t) => str_contains((string) $t, 'Voici l\'offre'));
     lmrLire($this, $this->lecteur, $c)->assertForbidden();
 });
@@ -122,7 +126,8 @@ test('export d\'accès conforme à l\'openapi, limité à la personne, droits pa
     $r = lmrExporter($this, $this->owner)->assertOk();
     expect($r->json('data'))->toHaveCount(2)
         ->and(ContratOpenApiEnvoi::ecartsReponse('registre.yaml', '/envoi/registre/export', 'post', 200, $r->json()))->toBe([])
-        ->and(collect($r->json('data'))->pluck('objet')->all())->toBe(['Objet de test', 'Objet de test']);
+        ->and(collect($r->json('data'))->pluck('objet', 'origine')->all())->toBe(['campagne' => 'Objet de test', 'boite_externe' => null])
+        ->and(collect($r->json('data'))->pluck('statut', 'origine')->all())->toBe(['campagne' => 'ok', 'boite_externe' => 'sans_droit']);
     $lu = lmrLire($this, $this->owner, lmrEnvoi($this->ws, $this->operateur))->assertOk()->json();
     expect(ContratOpenApiEnvoi::ecartsReponse('registre.yaml', '/envoi/registre/contenus/{id}/lecture', 'post', 200, $lu))->toBe([]);
 });
@@ -194,7 +199,8 @@ test('chiffré illisible : statut illisible (pas de 500), aucune ligne de journa
 
 test('l\'export ne lit que l\'objet : toutes les lignes du journal ont la portée « objet », même avec le droit sur le texte', function () {
     lmrEnvoi($this->ws, $this->operateur);                    // campagne : le propriétaire a le droit sur le texte
-    lmrEnvoi($this->ws, $this->operateur, 'boite_externe');   // boîte externe : le propriétaire n'a que l'objet
+    lmrEnvoi($this->ws, $this->owner, 'boite_externe');       // sa propre boîte : objet lu
+    lmrEnvoi($this->ws, $this->operateur, 'boite_externe');   // la boîte d'un autre : rien n'est déchiffré, donc rien au journal
     lmrExporter($this, $this->owner)->assertOk();
     expect(DB::table('envoi_lectures_contenu')->pluck('portee')->all())->toBe(['objet', 'objet']);
     lmrLire($this, $this->owner, lmrEnvoi($this->ws, $this->operateur))->assertOk();   // une lecture unitaire garde sa portée complète

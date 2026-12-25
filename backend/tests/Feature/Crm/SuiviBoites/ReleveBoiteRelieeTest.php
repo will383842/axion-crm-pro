@@ -174,14 +174,15 @@ test('RGPD : accès, masquage et effacement voient ces lignes comme les autres d
     [$l] = ($this->lignes)();
     $proprietaire = $this->compte($this->ws, 'owner');
     expect($registre->exporter($proprietaire, $this->ws->id, RBR_CONTACT))->toHaveCount(1)
-        ->and($registre->exporter($proprietaire, $this->ws->id, RBR_CONTACT)[0])->toMatchArray(['origine' => 'boite_externe', 'statut' => 'ok', 'objet' => 'Proposition']);
+        ->and($registre->exporter($proprietaire, $this->ws->id, RBR_CONTACT)[0])->toMatchArray(['origine' => 'boite_externe', 'statut' => 'sans_droit', 'objet' => null])
+        ->and($registre->exporter($this->moi, $this->ws->id, RBR_CONTACT)[0])->toMatchArray(['statut' => 'ok', 'objet' => 'Proposition']);
     app(MasquageRegistre::class)->masquer($this->ws->id, $l->contenu_id, $proprietaire->id, 'demande de la personne');
     expect($registre->lire($this->moi, $this->ws->id, $l->contenu_id, RBR_CONTACT, 'essai')['statut'])->toBe('masque');
 
     BoiteReliee::deposer(6, RBR_CONTACT, 'm6@zz-boite.test');
     ($this->relever)((string) $this->depot->lire($this->ws->id, $this->moi->id)->id);
     app(CoffreClesPersonnes::class)->detruire($this->ws->id, RBR_CONTACT, 'décision fictive', 'test');
-    expect(collect($registre->exporter($proprietaire, $this->ws->id, RBR_CONTACT))->pluck('statut')->sort()->values()->all())->toBe(['cle_detruite', 'masque']);
+    expect(collect($registre->exporter($this->moi, $this->ws->id, RBR_CONTACT))->pluck('statut')->sort()->values()->all())->toBe(['cle_detruite', 'masque']);
 });
 
 test('rien ne part, aucun plafond ni séquence n’est touché ; un message déjà au registre par le CRM n’est pas doublé', function () {

@@ -146,6 +146,9 @@ Sans cette étape, tout envoi par `kumo` est refusé (`source_ambigue`) : il fau
   adresse e-mail. L'adresse doit être celle de `ENVOI_SERVEUR_URLS`. Jamais le secret en argument. Rejouer la commande ne crée pas de doublon.
 - Contrôle : `php artisan envoi:serveur <ID_ESPACE> lister` montre une seule ligne « actif », configuration « complète ». Cela ne prouve pas que le
   serveur répond (aucune connexion) : c'est le rôle du contrôle signé de `/v1/sante` ci-dessus.
+- `desactiver` est **refusée tant que des demandes de retrait attendent** (oppositions) : elles partiraient vers le serveur suivant, alors que le
+  message est peut-être dans la file de celui-ci. Lancer `php artisan envoi:retraits:envoyer`, puis recommencer. Serveur perdu ou injoignable
+  seulement : ajouter `--malgre-retraits` (le nombre de demandes est consigné au journal), et vider ou couper la file de l'ancien serveur.
 - Retour arrière : `php artisan envoi:serveur <ID_ESPACE> desactiver <SOURCE> --auteur=<AUTEUR>`. Rien n'est supprimé ; `inscrire` réactive. Si l'envoi
   réel tourne déjà, `php artisan envoi:tout-arreter <ID_ESPACE>` d'abord : un serveur inactif ne remonte plus ni livraisons ni rebonds.
 
@@ -289,10 +292,12 @@ remplit. Un onglet vide la veille ne prouve donc rien ; le contrôle se fait à 
    - Autres motifs : corriger le message, ou autoriser le lien **et** ajouter son hôte à `hotes_liens`. L'autorisation est refusée (409) tant que
      l'hôte est suspendu, injoignable ou pas encore contrôlé.
 9. **Sortie du mode témoins**, seulement quand le contrôle ci-dessous est vert : `php artisan envoi:temoins-off <ID_ESPACE> --auteur=<QUI>`.
-   Jusque-là, seuls les témoins peuvent recevoir. Geste humain, local, journalisé avec le feu vert qui l'autorise, refusé sans feu vert accordé.
+   Jusque-là, seuls les témoins peuvent recevoir. Geste humain, local, journalisé avec le feu vert qui l'autorise. Refusé, raisons affichées, si aucun
+   feu vert n'est en vigueur, si un point du groupe « témoins » **n'est plus vert** (six témoins, trois jours verts et alignés, relève branchée, arrivée
+   prouvée), ou si le feu vert date d'avant le dernier retour aux témoins. Sortir le jour même de l'accord, ou garder la journée des témoins à jour.
 - Contrôle : première injection de 1 message à une adresse témoin ; plafonds `ENVOI_PLAFOND_JOUR` respectés ; la réception
   est confirmée par `php artisan envoi:temoins-lister <ID_ESPACE>`.
-- Retour arrière : voir « Coupure ». Pour un domaine seulement : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> faux`.
+- Retour arrière : `php artisan envoi:temoins-on` (section « Revenir aux témoins ») ou « Coupure ». Pour un domaine seulement : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> faux`.
 
 ## Après la sortie des témoins : ce qui doit rester vrai chaque jour
 Accorder n'est plus demandé ; **continuer** l'est, à chaque cycle et à chaque message (`PLAN-FIN-ENVOI.md`, D12 bis). L'envoi s'arrête seul si :
@@ -304,9 +309,19 @@ Accorder n'est plus demandé ; **continuer** l'est, à chaque cycle et à chaque
 La raison est dans le journal du CRM : « envoi.cycle : espace sauté », champ `points`. La journée des six témoins n'est plus à saisir chaque jour
 pour continuer ; un message en indésirables chez un témoin met toujours en pause.
 
+## Revenir aux témoins (à tout moment)
+`php artisan envoi:temoins-on <ID_ESPACE> --auteur=<QUI> --motif="<10 à 500 caractères, sans adresse>"`
+
+- Toujours permis, sans condition de fond, et rejouable. Plus aucun message ne part du CRM vers un vrai destinataire, même déjà en file dans le CRM :
+  ces messages attendent, rien n'est perdu. Les témoins reçoivent encore.
+- Contrôle : **code 0**. La commande attend la fin des envois déjà commencés (60 secondes ; `--attente=` de 0 à 600). Code 1 et « encore en route » : le mode
+  témoins est actif, mais l'issue d'un envoi n'est pas connue ; la relancer jusqu'au code 0. Code 1 et « NON FAIT » : rien n'est changé ; relancer.
+- **Un message déjà remis au serveur d'envoi n'est pas rappelé.** Pour le retenir : `php artisan envoi:tout-arreter <ID_ESPACE>`.
+- Ressortir : accorder un **nouveau** feu vert (tous les points verts, batterie de moins de 15 minutes), puis `envoi:temoins-off`. L'ancien ne suffit plus,
+  même si la commande a été lancée alors que le mode témoins était déjà actif.
+
 ## Coupure (à tout moment)
-**Arrêt provisoire : « Tout arrêter ». « Retirer » le feu vert après la sortie des témoins est définitif** tant qu'aucune commande ne remet le mode
-témoins : aucun nouveau feu vert ne pourra être accordé.
+**Arrêt provisoire : « Tout arrêter ».** Après avoir « retiré » le feu vert, un nouvel accord exige d'abord de revenir aux témoins (section ci-dessus).
 1. **« Tout arrêter » d'abord** : `php artisan envoi:tout-arreter <ID_ESPACE>` (ou le bouton à l'écran).
 2. Le drapeau ensuite : remettre `ENVOI_REEL_ACTIF=false`, redémarrer (`PLAN-FIN-ENVOI.md`, section 9).
 3. Reprise : commande locale seule (jamais par l'écran), **après** avoir rallumé `ENVOI_REEL_ACTIF` (le fondateur) et redémarré :
@@ -343,7 +358,10 @@ php artisan envoi:boite-lever-pause <ID_ESPACE> <ID_BOITE> --auteur=<QUI> --moti
 - Un message arrivé en indésirables chez un témoin ne se mesure pas : le motif doit dire ce qui a été vérifié.
 - Une suspension faite à la main se lève aussi par l'écran ou `envoi:boite-reprendre`. Une pause de tout l'espace : `envoi:lever-pause`.
 - Contrôle : code 0 ; la levée est au journal (`pause_domaine_levee`, `pause_boite_levee`) avec l'auteur et le motif.
-- Ligne « RESTE BLOQUÉ » : la pause de **liste noire** tient encore après le retrait de la liste, et aucune commande ne la lève (`PLAN-FIN-ENVOI.md`, section 9).
+- **Pause de liste noire** (domaine, ou IP déclarée de l'espace) : `envoi:domaine-lever-pause` la lève aussi, avec n'importe quel domaine sain de l'espace pour
+  une IP. Il faut que le retrait soit constaté : au moins deux contrôles complets « non listé », à une heure d'écart, sans échec ni réponse illisible entre
+  les deux, et le dernier de moins de 75 minutes. Compter donc un peu plus d'une heure après le retrait. Journal : `pause_liste_noire_levee`.
+- Ligne « RESTE BLOQUÉ » : la pause du domaine est levée, mais le retrait d'une liste noire n'est pas encore constaté. Relancer plus tard.
 
 ## Tableau de suivi (modèle à copier HORS dépôt)
 Copier ce tableau dans un fichier privé (jamais dans une PR) ; remplacer les marqueurs par les vraies valeurs **là seulement**.

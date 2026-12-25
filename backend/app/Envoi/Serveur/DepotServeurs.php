@@ -55,13 +55,18 @@ final class DepotServeurs
         });
     }
 
-    /** @return bool faux si la source était déjà inactive (rien changé) */
-    public function desactiver(string $ws, string $source, string $auteur): bool
+    /**
+     * Refus tant que des retraits attendent : ils partent vers la source active du moment, donc vers le PROCHAIN serveur, alors que le
+     * message est peut-être dans la file de celui-ci.
+     *
+     * @return bool faux si la source était déjà inactive (rien changé)
+     */
+    public function desactiver(string $ws, string $source, string $auteur, bool $malgreRetraits = false): bool
     {
         $this->exigerAuteur($auteur);
         $this->exigerSource($source);
 
-        return $this->sousVerrou($ws, function (string $ws) use ($source, $auteur): bool {
+        return $this->sousVerrou($ws, function (string $ws) use ($source, $auteur, $malgreRetraits): bool {
             $actif = DB::table('envoi_serveurs')->where('workspace_id', $ws)->where('source', $source)->value('actif');
             if ($actif === null) {
                 throw new InvalidArgumentException('source inconnue dans cet espace');
@@ -69,11 +74,21 @@ final class DepotServeurs
             if (! $actif) {
                 return false;
             }
+            $attente = $this->retraitsEnAttente($ws);
+            if ($attente > 0 && ! $malgreRetraits) {
+                throw new InvalidArgumentException("{$attente} demande(s) de retrait attendent encore de partir vers ce serveur. Lancer envoi:retraits:envoyer, vérifier, puis recommencer ; si le serveur est perdu, ajouter --malgre-retraits");
+            }
             DB::table('envoi_serveurs')->where('workspace_id', $ws)->where('source', $source)->update(['actif' => false]);
-            $this->journal->journaliser($ws, 'serveur_envoi_desactive', $auteur, ['source' => $source]);
+            $this->journal->journaliser($ws, 'serveur_envoi_desactive', $auteur, ['source' => $source] + ($attente > 0 ? ['retraits_en_attente' => $attente] : []));
 
             return true;
         });
+    }
+
+    /** Demandes de retrait (oppositions) de cet espace pas encore envoyées : `EnvoiRetraitsDemandes` les adresse à la source active du moment. */
+    public function retraitsEnAttente(string $ws): int
+    {
+        return WorkspaceContext::run($ws, fn (): int => DB::table('envoi_retraits_demandes')->where('workspace_id', $ws)->where('statut', 'en_attente')->count());
     }
 
     /** @return list<array{source: string, actif: bool, tirage_arrete: bool, manque: list<string>, cree_le: string}> */

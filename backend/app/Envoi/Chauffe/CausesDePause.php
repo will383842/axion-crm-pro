@@ -26,6 +26,9 @@ final class CausesDePause
     /** Âge maximal de la dernière lecture complète des retours (événements notés au plus tous les quarts d'heure, relève chaque minute). */
     private const MESURE_MAX_MINUTES = 45;
 
+    /** Retrait d'une liste noire : écart minimal entre deux contrôles complets concordants (un état inchangé n'est réécrit qu'une fois par heure). */
+    private const RETRAIT_CONSTATE_SECONDES = 3600;
+
     public function __construct(
         private readonly DepotChauffe $chauffe,
         private readonly DepotSocle $socle,
@@ -49,7 +52,7 @@ final class CausesDePause
         }
 
         $listes = $this->listes($ws);
-        foreach (['domaine:' . $domaine, ...$this->ipsDeclarees($ws)] as $r) {
+        foreach ($this->ressources($ws, $domaine) as $r) {
             $l = $listes[$r] ?? null;
             if ($l === null || $l['statut'] === 'non_fiable' || ! self::recent($l['controle_le'], ListeFeuVert::CONTINUER_LISTES_SECONDES)) {
                 $causes[] = "listage : pas de contrôle récent et fiable de {$r}. Lancer envoi:listes-noires:controler.";
@@ -91,16 +94,39 @@ final class CausesDePause
     }
 
     /**
-     * Pauses de listage encore portées par ces ressources alors qu'elles ne sont plus listées : le contrôle les reporte (« tant qu'un
-     * humain ne l'a pas levée ») et elles bloquent l'envoi. À dire après une levée, qui ne les touche pas.
+     * Pauses de listage portées par ce domaine et par les IP déclarées de l'espace : le contrôle les reporte tant qu'un humain ne les a pas
+     * levées, et elles bloquent l'envoi.
      *
-     * @return list<string>
+     * @return list<string> « type:ressource »
      */
     public function pausesDeListage(string $ws, string $domaine): array
     {
         $listes = $this->listes($ws);
 
-        return array_values(array_filter(['domaine:' . $domaine, ...$this->ipsDeclarees($ws)], static fn (string $r): bool => ($listes[$r]['pause'] ?? false) === true));
+        return array_values(array_filter($this->ressources($ws, $domaine), static fn (string $r): bool => ($listes[$r]['pause'] ?? false) === true));
+    }
+
+    /** @return list<string> « type:ressource » : ce domaine, puis les IP déclarées de l'espace */
+    public function ressources(string $ws, string $domaine): array
+    {
+        return ['domaine:' . $domaine, ...$this->ipsDeclarees($ws)];
+    }
+
+    /**
+     * Le retrait de la liste est-il constaté ? Depuis le dernier contrôle qui n'était pas « non listé partout » (listé, en échec, partiel ou
+     * illisible), au moins deux contrôles complets concordants, à une heure d'écart. La fraîcheur du dernier est vérifiée par {@see self::domaine()}.
+     */
+    public function retraitConstate(string $ws, string $ressource): bool
+    {
+        [$type, $valeur] = explode(':', $ressource, 2);
+        $r = WorkspaceContext::run($ws, fn () => DB::selectOne(
+            "SELECT extract(epoch FROM max(controle_le) - min(controle_le)) AS duree FROM envoi_controles_listes c
+             WHERE workspace_id = ? AND type = ? AND ressource = ? AND id > COALESCE((SELECT max(id) FROM envoi_controles_listes n
+                WHERE n.workspace_id = c.workspace_id AND n.type = c.type AND n.ressource = c.ressource AND NOT (n.statut = 'non_liste' AND n.zone = '*')), 0)",
+            [$ws, $type, $valeur],
+        ));
+
+        return (float) ($r->duree ?? 0) >= self::RETRAIT_CONSTATE_SECONDES;
     }
 
     /** @return array<string, array{statut: string, pause: bool, controle_le: string}> « type:ressource » => dernier contrôle */

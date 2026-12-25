@@ -19,6 +19,11 @@
     "avec le chiffre ou la sortie mesuree, et il nomme la reparation attendue."
   ],
   "exclues": {
+    "recette-pile-v1-v2.spec.ts": {
+      "depuis": "2026-12-25",
+      "motif": "Cette suite parle a la VRAIE pile, sans aucune reponse simulee : API Laravel sous le role applicatif, PostgreSQL, Redis et console construite sur une seule origine locale, avec quatre comptes fictifs (`E2E_PASSWORD`) et une entreprise fictive en base. Un runner GitHub ne monte rien de tout cela, et la suite ecrit en base. Jouee a la main le 2026-12-25 : 7 cas verts en 25 s. Montage : docs/recettes/RECETTE-V1-V2.md, paragraphe 8.5.",
+      "reparation_attendue": "Un job qui monte PostgreSQL, Redis, l'API et la console avec un jeu fictif seme ; cabler alors cette suite dans ce job, jamais dans celui qui ne sert qu'un build statique."
+    },
     "console-locale.spec.ts": {
       "depuis": "2026-08-20",
       "motif": "Cette suite n'est pas un test de composant : elle exige la PILE LOCALE COMPLETE. Elle ouvre https://app.localhost servi par Caddy avec un certificat `tls internal`, se connecte avec le compte de verification `console-locale@axion-ia.test` qui doit exister en base, franchit l'ecran 2FA en calculant un code TOTP, et va lire le secret via `docker exec axion-crm-api php artisan tinker` quand `E2E_TOTP_SECRET` n'est pas pose. Aucun de ces elements n'existe sur un runner GitHub : ni le conteneur `axion-crm-api`, ni la base peuplee, ni l'origine `app.localhost`. La cabler la rendrait rouge a chaque execution sans jamais rien mesurer. C'est une PREUVE LOCALE, jouee a la main, documentee par `_REPORTS/RUNBOOK-CONSOLE-LOCALE.md`.",

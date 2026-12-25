@@ -242,3 +242,45 @@ test('K16-D5 (13) garde statique : commande locale seulement, jamais appelée pa
         expect(preg_match('/DepotServeurs\b|EnvoiServeur\b|envoi:serveur(?![-\w])/', (string) file_get_contents($f)))->toBe(0, $f);
     }
 });
+
+function srvRetrait(string $ws, string $statut = 'en_attente'): void
+{
+    $final = $statut === 'en_attente' ? [] : ['statut' => $statut, 'traite_le' => now()];
+    $id = DB::table('envoi_retraits_demandes')->insertGetId(['workspace_id' => $ws, 'empreinte_adresse' => hash('sha256', Str::random())]);
+    if ($final !== []) {
+        DB::table('envoi_retraits_demandes')->where('id', $id)->update($final);
+    }
+}
+
+test('K16-D5 (14) desactiver refuse tant que des retraits attendent, sauf option explicite, consignée avec leur nombre', function (string $mode) {
+    $ws = srvEspace();
+    srvInscrire($mode, $ws);
+    srvRetrait($ws);
+    srvRetrait($ws);
+    srvRetrait($ws, 'envoye'); // déjà parti : ne compte pas
+    expect(srvAppeler($mode, $ws, 'desactiver', ['source' => 'srv-a']))->toBe(1);
+    expect(Artisan::output())->toContain('2 demande(s) de retrait')->toContain('--malgre-retraits')->toContain('envoi:retraits:envoyer');
+    expect(srvLignes($ws))->toBe(['srv-a' => true])->and(srvJournal($ws))->toBe(['serveur_envoi_inscrit']);
+
+    expect(srvAppeler($mode, $ws, 'desactiver', ['source' => 'srv-a', '--malgre-retraits' => true]))->toBe(0);
+    expect(Artisan::output())->toContain('2 demande(s) de retrait')->and(srvLignes($ws))->toBe(['srv-a' => false]);
+    $j = DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->where('commande', 'serveur_envoi_desactive')->sole();
+    expect(json_decode($j->details, true))->toBe(['source' => 'srv-a', 'retraits_en_attente' => 2])
+        ->and(DB::table('envoi_retraits_demandes')->where('workspace_id', $ws)->where('statut', 'en_attente')->count())->toBe(2); // rien n'est effacé
+    expect(srvAppeler($mode, $ws, 'desactiver', ['source' => 'srv-a']))->toBe(0); // déjà inactif : rien à refuser
+
+    // Le serveur suivant recevrait ces retraits : dit à l'inscription. Réinscrire le même serveur ne prévient pas.
+    srvInscrire($mode, $ws, 'srv-b', 'https://envoi-b.example.test');
+    expect(Artisan::output())->toContain('2 demande(s) de retrait');
+})->with('roles_srv');
+
+test('K16-D5 (15) les retraits d’un AUTRE espace, ou déjà traités, ne bloquent rien ; première inscription sans avertissement', function (string $mode) {
+    [$ws, $autre] = [srvEspace(), srvEspace()];
+    srvRetrait($autre);
+    srvRetrait($ws, 'sans_objet');
+    srvInscrire($mode, $ws);
+    expect(srvAppeler($mode, $ws, 'desactiver', ['source' => 'srv-a']))->toBe(0)->and(Artisan::output())->not->toContain('retrait');
+    expect(json_decode(DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->where('commande', 'serveur_envoi_desactive')->sole()->details, true))->toBe(['source' => 'srv-a']);
+    srvInscrire($mode, $autre);
+    expect(Artisan::output())->not->toContain('retrait'); // aucun autre serveur n'a existé : ces retraits sont bien pour celui-ci
+})->with('roles_srv');

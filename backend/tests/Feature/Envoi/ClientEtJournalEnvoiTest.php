@@ -73,7 +73,9 @@ function envoiReponseSignee(array $donnees, ?string $ws = null, string $secret =
         $espace = $ws ?? $r->header('X-Envoi-Workspace')[0];
         // Audit #461 : la passerelle répond TOUJOURS avec son époque ; `'epoque' => null` explicite la retire.
         $donnees = array_key_exists('evenements', $donnees) ? $donnees + ['epoque' => ENVOI_EPOQUE_A] : $donnees;
-        $corps = json_encode($donnees + ['workspace_id' => $espace], JSON_THROW_ON_ERROR);
+        // Comme la vraie passerelle : la réponse à une commande porte son commande_id.
+        $commandeId = json_decode($r->body(), true)['commande_id'] ?? null;
+        $corps = json_encode($donnees + ['workspace_id' => $espace] + ($commandeId === null ? [] : ['commande_id' => $commandeId]), JSON_THROW_ON_ERROR);
         $sig = SignatureEnvoi::signer($secret, SignatureEnvoi::chargeReponse($r->header('X-Envoi-Nonce')[0], $espace, $statut, $corps));
 
         return Http::response($corps, $statut, ['X-Envoi-Signature' => SignatureEnvoi::entete('1', $sig)]);
@@ -325,7 +327,7 @@ test('m5 : source inactive, adresse absente ou hôte refusé = AUCUNE intention 
 ]);
 
 test('m1 : liste blanche des commandes, nom réservé « injection » interdit', function (string $nom, bool $ok) {
-    Http::fake(['*' => envoiReponseSignee([])]);
+    Http::fake(['*' => envoiReponseSignee(['statut' => 'ok'])]);
     // Contrat v3 (C3-3) : un retrait porte ses cibles ; les autres commandes n'en ont jamais.
     $appel = fn () => app(CommandeurServeur::class)->commander($this->ws, 'srv1', envoiCmd(), $nom, $nom === 'retrait' ? [(string) Str::uuid()] : []);
     if ($ok) {
@@ -391,7 +393,7 @@ test('M4 : la source est enregistrée dans l’intention du journal', function (
 
 test('M4 : rejeu des intentions non acquittées, idempotent par commande_id', function () {
     $panne = true;
-    $ok = envoiReponseSignee([]);
+    $ok = envoiReponseSignee(['statut' => 'ok']); // réponse réelle de la passerelle : une reprise n'est acquittée que sur « ok »
     Http::fake(['*' => function (Request $r) use (&$panne, $ok) {
         return $panne ? Http::response('boom', 500) : $ok($r);
     }]);

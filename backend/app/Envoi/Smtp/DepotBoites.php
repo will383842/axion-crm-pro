@@ -69,8 +69,26 @@ final class DepotBoites
             ->update(['etat' => 'active', 'pause_motif' => null, 'maj_le' => now()]));
     }
 
+    /**
+     * À appeler dans une transaction : verrouille la ligne, une mise en pause concurrente attend ou est déjà visible.
+     *
+     * @return array{motif: ?string, domaine: string}|null null : boîte absente de cet espace, ou pas en pause
+     */
+    public function verrouillerPause(string $workspaceId, string $boiteId): ?array
+    {
+        $b = WorkspaceContext::run($workspaceId, fn () => DB::selectOne(
+            'SELECT etat, pause_motif, split_part(lower(adresse), \'@\', 2) AS domaine FROM envoi_boites WHERE workspace_id = ? AND id = ? FOR UPDATE',
+            [$workspaceId, $boiteId],
+        ));
+
+        return $b === null || $b->etat !== 'en_pause' ? null : ['motif' => $b->pause_motif, 'domaine' => (string) $b->domaine];
+    }
+
     /** Motif posé par une suspension faite à la main (le seul que `reactiver` lève). Tout autre motif est une pause automatique. */
     public const MOTIF_SUSPENSION_MANUELLE = 'suspension_manuelle';
+
+    /** Motif posé par « Tout arrêter » (adaptateur SMTP). */
+    public const MOTIF_TOUT_ARRETER = 'manuelle';
 
     /**
      * Boîtes de l'espace pour l'écran : aucune colonne secrète n'est lue. Lecture bornée (la page n'a ni pagination ni filtre au contrat).

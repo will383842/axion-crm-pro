@@ -61,8 +61,7 @@ function fvsPlanifier(?Closure $evaluer = null, bool $releve = true): void
 function fvsEspaceChauffe(): string
 {
     $id = fvsEspace();
-    AccordFeuVert::poser($id); // la sortie des témoins exige un feu vert accordé
-    Artisan::call('envoi:temoins-off', ['workspace' => $id, '--auteur' => 'test']);
+    AccordFeuVert::sortirDesTemoins($id);
 
     return $id;
 }

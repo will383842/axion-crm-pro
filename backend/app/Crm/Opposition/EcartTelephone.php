@@ -4,6 +4,7 @@ namespace App\Crm\Opposition;
 
 use App\Crm\Collecte\NumeroOppose;
 use App\Crm\Collecte\OppositionParCanal;
+use App\Crm\Console\ConsoleAccess;
 use App\Crm\Fiche\CanauxContact;
 use App\Crm\Presse\LienJournalisteContact;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
@@ -281,13 +282,18 @@ final class EcartTelephone
             $ids = array_merge([], ...array_map(static fn (PersonneDuRefus $p): array => $p->ids(), $personnes));
             $cles = array_merge([], ...array_map(static fn (PersonneDuRefus $p): array => $p->cles(), $personnes));
             $places = $cles === [] ? 'NULL' : implode(', ', array_fill(0, count($cles), '?'));
-            foreach ($ids === [] && $cles === [] ? [] : $espaces as $espace) { // un seul passage par espace : l'ordre des verrous
-                self::dans($espace, static fn (): int => self::marquer($espace, "(id = ANY(?::bigint[]) OR person_key IN ({$places}))", ['{' . implode(',', $ids) . '}', ...$cles]));
-            }
-            foreach ($personnes as $p) {
-                foreach ($espaces as $espace) {
-                    self::dans($espace, static fn () => LienJournalisteContact::marquerFichesDe($espace, $p, array_values(array_unique(array_merge([], ...array_map(self::chiffres(...), [...$numeros, ...$p->numeros()]))))));
-                }
+            $presse = self::opposesDe($personnes, $numeros);
+            // Un seul passage par espace : l'ordre des verrous. Le vivier n'a pas de fiche à elle, mais la console peut y avoir créé une fiche presse.
+            $vivier = $presse === [] || $workspaceId !== null ? [] : array_filter([ConsoleAccess::vivierWorkspaceId()]);
+            foreach ($ids === [] && $cles === [] && $presse === [] ? [] : [...$espaces, ...$vivier] as $espace) {
+                self::dans($espace, static function () use ($espace, $vivier, $places, $ids, $cles, $personnes, $presse): void {
+                    if (($ids !== [] || $cles !== []) && ! in_array($espace, $vivier, true)) {
+                        self::marquer($espace, "(id = ANY(?::bigint[]) OR person_key IN ({$places}))", ['{' . implode(',', $ids) . '}', ...$cles]);
+                    }
+                    foreach ($presse as $i => $opposes) {
+                        LienJournalisteContact::marquerFichesDe($espace, $personnes[$i], $opposes);
+                    }
+                });
             }
             foreach ($espaces as $espace) {
                 $aFermer = array_merge([], ...array_map(static fn (PersonneDuRefus $p): array => self::dans($espace, static fn (): array => self::aFermer($espace, $p, $porteurs[$espace], $aInscrire ? [] : $numeros)), $personnes));
@@ -409,6 +415,22 @@ final class EcartTelephone
                 $p->reconnaitre(array_merge([], ...array_values($porteurs[$espace])), $espace);
             }
         } while ($p->taille() > $avant);
+    }
+
+    /**
+     * Les numéros de chacune qui sont dans `opt_out`, avec ceux que donne la demande : une seule lecture, quel que soit le nombre d'espaces. Rien à lire
+     * dans la presse pour qui n'en a aucun.
+     *
+     * @param  list<PersonneDuRefus>  $personnes
+     * @param  list<string>  $numeros
+     * @return array<int, list<string>> rang de la personne => ses numéros opposés
+     */
+    private static function opposesDe(array $personnes, array $numeros): array
+    {
+        $chiffres = array_map(static fn (PersonneDuRefus $p): array => array_values(array_unique(array_merge([], ...array_map(self::chiffres(...), [...$numeros, ...$p->numeros()])))), $personnes);
+        $opposes = LienJournalisteContact::numerosOpposes(array_values(array_unique(array_merge([], ...$chiffres))));
+
+        return array_filter(array_map(static fn (array $c): array => array_values(array_unique(array_intersect_key($opposes, array_flip($c)))), $chiffres));
     }
 
     /**

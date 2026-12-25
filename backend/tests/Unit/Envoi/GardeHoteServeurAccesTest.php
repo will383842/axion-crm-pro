@@ -129,7 +129,7 @@ test('forme de l’accès : secret trop court, AC qui n’en est pas une, clé d
     'AC illisible' => [fn (array $v) => ['ac' => 'pas un certificat'] + $v, 'ac_invalide'],
     'AC = simple certificat' => [fn (array $v) => ['ac' => $v['certificat']] + $v, 'ac_invalide'],
     'clé collée avec le certificat' => [fn (array $v) => ['certificat' => $v['certificat'] . $v['cle_privee']] + $v, 'certificat_invalide'],
-    'certificat périmé' => [fn (array $v) => ['certificat' => PkiDeTest::creer(-1)['certificat']] + $v, 'certificat_invalide'],
+    'certificat périmé' => [fn (array $v) => ['certificat' => PkiDeTest::creer(0)['certificat']] + $v, 'certificat_invalide'],
     'clé d’un autre certificat' => [fn (array $v) => ['cle_privee' => PkiDeTest::creer()['cle_privee']] + $v, 'cle_privee_invalide'],
     'clé sous mot de passe' => [function (array $v) {
         openssl_pkey_export($v['cle_privee'], $chiffree, 'mot-de-passe-fictif');

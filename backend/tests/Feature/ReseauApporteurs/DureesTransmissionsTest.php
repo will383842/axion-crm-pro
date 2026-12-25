@@ -6,9 +6,13 @@
  */
 
 use App\Crm\Ingest\AnnulerLotEnrichissement;
+use App\Crm\Ingest\AppliquerEnrichissement;
+use App\Crm\Ingest\EnrichissementRefuse;
+use App\Crm\Ingest\RefuserEnrichissement;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
 use App\Crm\Rgpd\DureesTransmissions;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
+use App\Support\ListeSuppression;
 use Carbon\Carbon;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -145,11 +149,12 @@ test('--confirmer sans CRM_PURGE_ENABLED : refus en clair, code non nul, rien d�
     expect($code)->toBe(1)->and($sortie)->toContain('CRM_PURGE_ENABLED')->toContain('rien n’a été écrit')->and(B::photo($this->ws))->toBe($avant);
 })->with(['faux' => false, 'absent' => null, 'un texte n’ouvre pas' => 'false', 'ni un nombre' => 1]);
 
-test('le service refuse aussi d’écrire, quel que soit l’appelant', function () {
+test('le service refuse aussi d’écrire, quel que soit l’appelant : seul un vrai « vrai » ouvre', function (mixed $drapeau) {
+    config(['crm.purges_enabled' => $drapeau]);
     dtLigne('validee', '2025-01-01 12:00:00');
     $avant = B::photo($this->ws);
     expect(fn () => app(DureesTransmissions::class)->passer($this->ws, true))->toThrow(LogicException::class)->and(B::photo($this->ws))->toBe($avant);
-});
+})->with(['faux' => false, 'absent' => null, 'texte' => 'true', 'nombre' => 1]);
 
 test('le drapeau est faux par défaut', function () {
     expect(file_get_contents(config_path('crm.php')))->toContain("'purges_enabled' => env('CRM_PURGE_ENABLED', false)")
@@ -224,6 +229,21 @@ test('par petits lots : plus de lignes qu’un lot, une transaction et un verrou
     expect(DureesTransmissions::LOT)->toBeLessThanOrEqual(500)->and(dtCompte($sortie, 'refusées'))->toBe($n)->and(dtCompte($sortie, 'journal'))->toBe($n)->and($verrous)->toBeGreaterThanOrEqual(4);
 });
 
+test('en écriture, chaque ligne est verrouillée avant d’être lue ; à blanc, aucune', function () {
+    dtLigne('refusee', '2026-01-01 12:00:00');
+    $lectures = [];
+    DB::listen(function ($q) use (&$lectures): void {
+        if (str_starts_with($q->sql, 'select "id", "charge" from "reseau_enrichissements"')) {
+            $lectures[] = str_ends_with($q->sql, 'for update');
+        }
+    });
+    dtJouer();
+    expect($lectures)->not->toBe([])->not->toContain(true);
+    $lectures = [];
+    dtJouer(true, true);
+    expect($lectures)->not->toBe([])->not->toContain(false);
+});
+
 test('jamais planifiée, et rien d’autre ne la lance', function () {
     Artisan::call('list');
     expect(array_keys(Artisan::all()))->toContain(DT_COMMANDE);
@@ -295,3 +315,70 @@ test('une demande RGPD ouverte, dans n’importe quel espace, retient toute écr
     B::dans($ws, fn () => DB::table('rgpd_requests')->where('id', $demande)->update(['status' => 'done']));
     expect(dtJouer(true, true)[0])->toBe(0)->and(B::photo($this->ws))->not->toBe($avant);
 })->with([['opposition', 'pending', false], ['erasure', 'processing', true], ['access', 'pending', false]]);
+
+/** Reçue par la vraie réception, entreprise au SIREN donné. */
+function dtRecevoir(string $carnet, int $sequence, string $email, ?string $telephone, string $siren): int
+{
+    $id = (string) Str::uuid();
+    B::dans(test()->ws, fn (): string => app(ReseauEnrichissementIngest::class)->recevoir(test()->ws, ['event_id' => $id, 'subject_ref' => 'site:transmission:' . $id, 'carnet_ref' => $carnet, 'apporteur_ref' => B::APPORTEUR,
+        'sequence' => $sequence, 'entreprise' => ['siren' => $siren, 'denomination' => 'Exemple SAS ' . $siren, 'est_media' => false],
+        'personne' => ['prenom' => 'Jeanne', 'nom' => 'Exemple', 'email' => $email, 'telephone' => $telephone, 'fonction' => null], 'information_art14' => ['version' => 'information-article-14/v5']]));
+
+    return (int) B::lire(test()->ws, 'reseau_enrichissements', ['event_id' => $id])->id;
+}
+
+/** @return string 'acceptee', ou le motif du refus ; refusée dès l'arrivée, elle est déjà opposée */
+function dtValider(int $id, int $entreprise): string
+{
+    if (dtLire($id)->statut === 'opposee') {
+        return EnrichissementRefuse::OPPOSEE;
+    }
+    try {
+        app(AppliquerEnrichissement::class)->appliquer(test()->ws, $id, DT_PAR, ['entreprise_id' => $entreprise, 'creer_nouvelle' => true]);
+    } catch (EnrichissementRefuse $e) {
+        return $e->motif;
+    }
+
+    return 'acceptee';
+}
+
+test('un refus ne se perd pas : opposée après la décision, puis passage, la personne retransmise ailleurs est toujours refusée', function (string $statut, string $siren, string $refus) {
+    Carbon::setTestNow('2025-01-10 12:00:00');
+    $fiches = [B::SIREN => B::fiche($this->ws), '732829320' => B::fiche($this->ws, ['siren' => '732829320', 'denomination' => 'Autre SAS'])];
+    $carnet = 'site:carnet-interlocuteur:' . Str::uuid();
+    $id = dtRecevoir($carnet, 1, 'ancienne@example.test', '+33600000010', B::SIREN);
+    $statut === 'validee' ? expect(dtValider($id, $fiches[B::SIREN]))->toBe('acceptee') : app(RefuserEnrichissement::class)->refuser($this->ws, $id, DT_PAR);
+    if ($refus !== 'témoin') {
+        DB::table('opt_out')->insert(['scope' => 'business', 'source' => 'test', 'reason' => 'gdpr_art21'] + ($refus === 'adresse' ? ['email_hash' => ListeSuppression::empreinte('ancienne@example.test')] : ['phone' => '+33600000010']));
+    }
+    $avant = dtLire($id);
+
+    Carbon::setTestNow('2026-12-15 12:00:00');
+    [$code, $sortie] = dtJouer(true, true);
+    expect($code)->toBe(0);
+    if ($refus === 'témoin') { // sans refus : vidée, et rien n'est retenu
+        expect(dtLire($id)->charge)->toBe('{}')->and($sortie)->not->toContain('gardée(s)');
+
+        return;
+    }
+    expect(dtValider(dtRecevoir($carnet, 2, 'nouvelle@example.test', null, $siren), $fiches[$siren]))->toBe(EnrichissementRefuse::OPPOSEE)
+        ->and(dtLire($id))->toEqual($avant)->and($sortie)->toContain('1 ligne(s) gardée(s)');
+})->with(['refusee', 'validee'])->with(['même SIREN' => B::SIREN, 'autre SIREN' => '732829320'])->with(['adresse', 'numéro', 'témoin']);
+
+test('la version corrigée compte aussi : son adresse refusée garde la ligne entière', function () {
+    $id = dtLigne('validee', '2025-01-01 12:00:00');
+    B::dans($this->ws, fn () => DB::update('UPDATE reseau_enrichissements SET charge = charge || ?::jsonb WHERE id = ?', [json_encode(['personne_corrigee' => ['prenom' => 'Jeanne', 'nom' => 'Exemple', 'email' => 'corrigee@example.test']]), $id]));
+    DB::table('opt_out')->insert(['scope' => 'business', 'source' => 'test', 'email_hash' => ListeSuppression::empreinte('corrigee@example.test')]);
+    $avant = dtLire($id);
+    expect(dtJouer(true, true)[1])->toContain('1 ligne(s) gardée(s)')->and(dtLire($id))->toEqual($avant);
+});
+
+test('refus illisibles : la ligne est gardée entière, comptée, et le passage continue', function () {
+    $id = dtLigne('validee', '2025-01-01 12:00:00');
+    $sansPersonne = dtLigne('refusee', '2025-01-01 12:00:00', personne: null);
+    $avant = dtLire($id);
+    DB::statement('ALTER TABLE opt_out RENAME TO opt_out_illisible');
+    [$code, $sortie] = dtJouer(true, true);
+    expect($code)->toBe(0)->and($sortie)->toContain('1 ligne(s) gardée(s)')->and(dtCompte($sortie, 'refusées'))->toBe(1)
+        ->and(dtLire($id))->toEqual($avant)->and(dtLire($sansPersonne)->charge)->toBe('{}');
+});

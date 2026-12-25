@@ -11,6 +11,7 @@ use DomainException;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use stdClass;
+use Throwable;
 
 /**
  * MC-18 — les contenus transmis par les apporteurs qui ont dépassé leur durée. COMPTE par défaut ; ne vide que si on le demande ET si
@@ -18,9 +19,10 @@ use stdClass;
  *
  * Vider : le contenu part (`charge`, `candidats`, valeurs du journal), la ligne, son statut et ses dates restent. Rien n'est supprimé.
  *
- * AUCUNE OPPOSITION N'EST TOUCHÉE. Une ligne vidée par une opposition n'a plus de contenu : elle n'est ni comptée ni écrite. Une ligne mise à l'écart par un
- * effacement garde sa marque, et son nom y devient l'empreinte que la réception sait déjà lire ({@see TransmissionsDuDemandeur::traceDuNom()}) :
- * retransmise, la personne reste refusée. Si une seule empreinte n'y suffit pas, la ligne est gardée entière et comptée à part.
+ * AUCUN REFUS NE SE PERD. Une ligne vidée par une opposition n'a plus de contenu : elle n'est ni comptée ni écrite. Une ligne dont une version de la personne est
+ * refusée aujourd'hui (adresse ou numéro, liste d'un effacement comprise) est GARDÉE ENTIÈRE et comptée à part : son ancienne adresse relie parfois seule le carnet
+ * au refus. Refus illisibles : gardée aussi. Sinon, une ligne mise à l'écart par un effacement garde sa marque, et son nom y devient l'empreinte que la réception
+ * sait déjà lire ({@see TransmissionsDuDemandeur::traceDuNom()}) ; si une seule empreinte n'y suffit pas, la ligne est gardée entière.
  * Une demande RGPD ouverte retient l'écriture : ces lignes sont parfois seules à relier la personne à ses autres coordonnées.
  *
  * @phpstan-type Comptes array{validees: int, refusees: int, opposees: int, journal: int, gardees: int}
@@ -39,6 +41,8 @@ final class DureesTransmissions
     private const PREUVES = [TransmissionsDuDemandeur::MARQUE, 'nom_efface', 'doute', 'confirmation_humaine'];
 
     private const VALEURS = "(valeur_avant <> '[effacé]' OR valeur_apres <> '[effacé]')";
+
+    public function __construct(private readonly ReseauEnrichissementIngest $reception) {}
 
     /** @return list<string> tous les espaces, corbeille comprise : une durée y court aussi */
     public function espaces(): array
@@ -128,7 +132,7 @@ final class DureesTransmissions
         return [(int) end($ids), $n];
     }
 
-    /** @return array{0: ?int, 1: int, 2: int} dernier numéro vu, lignes échues, lignes gardées pour leur preuve */
+    /** @return array{0: ?int, 1: int, 2: int} dernier numéro vu, lignes échues, lignes gardées entières */
     private function lignes(string $espace, string $statut, string $avant, int $apres, bool $ecrire): array
     {
         // Une ligne opposée n'a souvent pas de date de décision : la sienne est celle de son dernier changement, l'opposition.
@@ -141,7 +145,8 @@ final class DureesTransmissions
         }
         $gardees = 0;
         foreach ($lignes as $l) {
-            $reste = self::reste(json_decode((string) $l->charge, true, 512, JSON_THROW_ON_ERROR));
+            $charge = json_decode((string) $l->charge, true, 512, JSON_THROW_ON_ERROR);
+            $reste = $this->refusee($espace, $charge) ? null : self::reste($charge);
             if ($reste === null) {
                 $gardees++;
             } elseif ($ecrire) {
@@ -151,6 +156,29 @@ final class DureesTransmissions
         }
 
         return [(int) $lignes->last()->id, $lignes->count() - $gardees, $gardees];
+    }
+
+    /**
+     * Une version de la personne, reçue ou corrigée, est-elle refusée aujourd'hui ? Au doute (lecture impossible), oui.
+     *
+     * @param  array<string, mixed>  $charge
+     */
+    private function refusee(string $espace, array $charge): bool
+    {
+        try {
+            // Transaction imbriquée : une lecture en erreur ne condamne pas celle du lot.
+            return DB::transaction(function () use ($espace, $charge): bool {
+                foreach (AppliquerEnrichissement::personnes($charge) as $p) {
+                    if ($this->reception->estOppose($espace, $p['email'] ?? null, $p['telephone'] ?? null)) {
+                        return true;
+                    }
+                }
+
+                return false;
+            });
+        } catch (Throwable) {
+            return true;
+        }
     }
 
     /**

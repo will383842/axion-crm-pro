@@ -57,7 +57,7 @@ class TransmissionsDurees extends Command
         $this->table(['Espace', 'Durée', $ecrire ? 'Vidées' : 'Échues'], $lignes);
         $this->line(array_sum(array_column($lignes, 2)) . ($ecrire ? ' contenu(s) vidé(s) ; les lignes restent.' : ' contenu(s) échu(s). À blanc : rien n’a été écrit.'));
         if ($gardees > 0) {
-            $this->warn("{$gardees} ligne(s) gardée(s) entière(s) : leur contenu porte seul la preuve d’une demande d’effacement. À regarder à la main.");
+            $this->warn("{$gardees} ligne(s) gardée(s) entière(s) : les vider pourrait faire perdre un refus ou une demande d’effacement. À regarder à la main.");
         }
         if (! $ecrire && $demandes > 0) {
             $this->warn("{$demandes} demande(s) RGPD à traiter avant toute écriture.");

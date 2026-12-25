@@ -162,3 +162,21 @@ test('la règle de lecture des espaces désignés par leur nom est annoncée, av
     Artisan::call('crm:droits:verifier');
     expect(Artisan::output())->toContain('Espace principal absent');
 });
+
+test('l’espace principal sans propriétaire ACTIF fait échouer la commande, avec le remède ; un propriétaire qui peut entrer suffit', function (string $cas) {
+    config(['crm.ingest.business_workspace' => 'ws-droits']);
+    compteDroits($this->espace->id, 'admin');
+    $u = $cas === 'aucun' ? null : compteDroits($this->espace->id, 'owner');
+    if ($cas === 'compte fermé') {
+        DB::table('users')->where('id', $u->id)->update(['deleted_at' => now()]);
+    } elseif ($cas === 'invité sans mot de passe') {
+        DB::table('users')->where('id', $u->id)->update(['password_hash' => null]);
+    }
+    $attendu = $cas === 'actif' ? 0 : 1;
+    foreach (['axion', 'axion_app'] as $role) { // en production, le rôle applicatif lit ces tables sans contexte d'espace
+        DB::statement("SET LOCAL ROLE {$role}");
+        $code = Artisan::call('crm:droits:verifier');
+        $sortie = Artisan::output();
+        expect($code)->toBe($attendu)->and(str_contains($sortie, 'n’a aucun propriétaire actif'))->toBe($attendu === 1)->and($sortie)->not->toContain('@example.test');
+    }
+})->with(['aucun', 'compte fermé', 'invité sans mot de passe', 'actif']);

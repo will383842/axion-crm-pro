@@ -18,9 +18,10 @@ use stdClass;
  * « DOUBLONS À VÉRIFIER » — la file de `duplicate_flags` (chantier 5).
  *
  * Chaque ligne : la paire, son motif, les deux fiches côte à côte (celle qu'on
- * GARDERAIT, celle qui serait ABSORBÉE), et deux gestes :
+ * GARDERAIT, celle qui serait ABSORBÉE), et ces gestes :
  *  - « Fusionner » (`companies.delete` : la fiche absorbée part à la
- *    corbeille) — même service que la commande, même journal, annulable ;
+ *    corbeille) — même service que la commande, même journal, annulable
+ *    (« Annuler la fusion », même droit) ;
  *  - « Ce ne sont pas des doublons » (`companies.update`) — la paire n'est
  *    plus jamais reproposée.
  * Aucune coordonnée nominative n'est rendue : nom de l'organisation, SIREN ou
@@ -29,6 +30,9 @@ use stdClass;
 class DoublonsController extends ApiController
 {
     private const PAR_PAGE_MAX = 100;
+
+    /** Fusions annulables annoncées à l'écran. Au-delà : `crm:doublons:fusionner --annuler`. */
+    private const FUSIONS_RECENTES = 20;
 
     public function index(Request $request): JsonResponse
     {
@@ -80,7 +84,8 @@ class DoublonsController extends ApiController
                 'par_motif' => $parMotif,
                 'adresses_partagees' => $adresses,
                 'motifs' => array_map(static fn (array $m): string => $m[1], Rapprochement::MOTIFS),
-            ],
+            ] + ($request->user()?->can('companies.delete') === true
+                ? ['fusions_recentes' => FusionFiches::annulables($ws, self::FUSIONS_RECENTES)] : []),
         ]);
     }
 
@@ -116,6 +121,36 @@ class DoublonsController extends ApiController
         ATraiterController::oublier($ws);
 
         return $this->ok(['fusion_id' => $id]);
+    }
+
+    /** `a_blanc` : le même chemin, puis tout est défait. L'écran sait ainsi, avant de demander confirmation, ce qui reviendrait. */
+    public function annuler(Request $request, int $fusion, FusionFiches $fusions): JsonResponse
+    {
+        $ws = $this->espace();
+        if ($ws === null) {
+            return $this->ok(['error' => 'workspace required'], 422);
+        }
+        $aBlanc = (bool) ($request->validate(['a_blanc' => ['sometimes', 'boolean']])['a_blanc'] ?? false);
+        $garde = DB::table('fusions_fiches AS ff')->leftJoin('companies AS fg', 'fg.id', '=', 'ff.garde_id')
+            ->where('ff.workspace_id', $ws)->where('ff.id', $fusion)->first(['ff.annulee_at', 'fg.deleted_at']);
+        if ($garde === null) {
+            abort(404);
+        }
+        $user = $request->user()?->getAuthIdentifier();
+        try {
+            // Les personnes seraient restées plus haut : la commande l'accepte, l'écran non.
+            if ($garde->annulee_at === null && $garde->deleted_at !== null) {
+                throw new RefusFusion('gardee_a_la_corbeille');
+            }
+            $bilan = $fusions->annuler($ws, $fusion, 'console', $aBlanc, $user === null ? null : (string) $user);
+        } catch (RefusFusion $r) {
+            return $this->ok(['error' => $r->raison, 'message' => $r->getMessage()], 409);
+        }
+        if (! $aBlanc) {
+            ATraiterController::oublier($ws); // la paire revient dans la file
+        }
+
+        return $this->ok(['ok' => true, 'bilan' => $bilan]);
     }
 
     public function ignorer(Request $request, int $paire): JsonResponse

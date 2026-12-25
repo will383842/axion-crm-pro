@@ -7,6 +7,7 @@ import {
   Champ,
   CompaniesTableSkeleton,
   EmptyState,
+  LinkedinMasque,
   PageHeader,
   QueryErrorState,
   SearchInput,
@@ -37,6 +38,8 @@ interface Contact {
   email_score?: number | null;
   phone?: string | null;
   linkedin_url?: string | null;
+  /** Le profil existe, mais ce compte ne voit pas les coordonnées (le lien vaut alors `null`). */
+  linkedin_masque?: boolean;
   discovery_source?: string | null;
   company_id?: number | null;
   company?: { id: number; denomination?: string | null } | null;
@@ -397,7 +400,7 @@ export function ContactsListPage() {
                       >
                         <Linkedin className="h-3.5 w-3.5" />
                       </a>
-                    ) : null}
+                    ) : c.linkedin_masque === true ? <LinkedinMasque /> : null}
                     <span className="truncate">{c.discovery_source ?? '—'}</span>
                   </div>
                 </div>

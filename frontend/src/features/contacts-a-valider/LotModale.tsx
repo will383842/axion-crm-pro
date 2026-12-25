@@ -18,6 +18,7 @@ export function LotModale({ lignes, onFermer }: { lignes: Array<{ id: number; no
   const [etape, setEtape] = useState<Etape>({ nom: 'lecture', fait: 0, total: lignes.length, attente: false });
   const [annuler, setAnnuler] = useState<string | null>(null);
   const arrete = useRef(false);
+  const [arretDemande, setArretDemande] = useState(false);
   const choisies = useRef(lignes);
   const suivi = {
     arrete: () => arrete.current,
@@ -57,20 +58,22 @@ export function LotModale({ lignes, onFermer }: { lignes: Array<{ id: number; no
 
   if (etape.nom === 'lecture' || etape.nom === 'envoi') {
     const envoi = etape.nom === 'envoi';
+    // Le lot lit la référence ; l'écran le dit tout de suite, sans attendre la fin de la pause ou de la ligne en cours.
+    const arreter = (): void => { if (envoi) { arrete.current = true; setArretDemande(true); } else onFermer(); };
     return (
       <Modal
         open
         closeOnOverlay={false}
-        onClose={() => { if (envoi) arrete.current = true; else onFermer(); }}
+        onClose={arreter}
         title={envoi ? 'Validation en cours' : 'Lecture des lignes choisies'}
-        footer={<Button variant="secondary" className="max-md:h-11" onClick={() => { if (envoi) arrete.current = true; else onFermer(); }}>{envoi ? 'Arrêter après cette ligne' : 'Fermer'}</Button>}
+        footer={<Button variant="secondary" className="max-md:h-11" onClick={arreter}>{envoi ? 'Arrêter après cette ligne' : 'Fermer'}</Button>}
       >
         <p>{etape.fait} sur {etape.total}</p>
         <div role="progressbar" aria-label="Avancement" aria-valuemin={0} aria-valuemax={etape.total} aria-valuenow={etape.fait} aria-valuetext={`${etape.fait} sur ${etape.total}`} className="my-3 h-2 overflow-hidden rounded-full bg-slate-200">
           <div className="h-full bg-produit" style={{ width: `${(etape.fait / Math.max(1, etape.total)) * 100}%` }} />
         </div>
         <p role="status" className="text-sm text-slate-600 dark:text-slate-300">
-          {etape.attente ? 'Le serveur demande une courte pause. La suite repart toute seule.' : envoi ? 'Gardez cette page ouverte.' : 'Rien n’est encore validé.'}
+          {arretDemande ? 'Arrêt demandé. Aucune autre ligne ne partira.' : etape.attente ? 'Le serveur demande une courte pause. La suite repart toute seule.' : envoi ? 'Gardez cette page ouverte.' : 'Rien n’est encore validé.'}
         </p>
       </Modal>
     );

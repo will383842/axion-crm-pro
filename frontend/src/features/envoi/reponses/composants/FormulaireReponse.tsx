@@ -6,7 +6,7 @@ import { Button, useEcranQuitte } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { messageErreur } from '../../infrastructure/composants/format';
 import { garderBrouillon, lireBrouillon, useBrouillonGarde, type Brouillon } from './brouillons';
-import { FICHE_RELIEE, GESTE_HORS_LIGNE, PERDU_ENVOI, PREMIER_INCERTAIN, type Reponse } from './libelles';
+import { FICHE_RELIEE, GESTE_HORS_LIGNE, PERDU_ENVOI, PREMIER_INCERTAIN, RELIEE_AILLEURS, type Reponse } from './libelles';
 import { ModaleNouvelleFiche } from './ModaleNouvelleFiche';
 import { EnvoiRetenu, HorsLigne, pasParti, useEnvois, useRaccourcis, useRepondre } from './requetes';
 
@@ -24,7 +24,7 @@ export function FormulaireReponse({ id, reponse, partie = false, onEchec }: { id
   const premierIncertain = pasParti(dernier?.erreur) && envois.some((e) => e.statut === 'error' && !pasParti(e.erreur));
   /** Refus du serveur que relier la réponse à la fiche de la personne peut lever. */
   const aRelier = reponse !== undefined && isAxiosError<{ error?: string }>(dernier?.erreur) && dernier.erreur.response?.data.error === 'origine_introuvable';
-  const [relier, setRelier] = useState<'ouvert' | 'fait' | null>(null);
+  const [relier, setRelier] = useState<'ouvert' | 'fait' | 'ailleurs' | null>(null);
   /** Fiche rouverte : le texte déjà écrit, envoyé ou non, y reprend sa place. */
   const [{ corps, raccourciId, collegue }, setSaisie] = useState<Brouillon>(() => lireBrouillon(client, id) ?? { corps: '', raccourciId: undefined, collegue: '' });
   function saisir(change: { corps?: string; raccourciId?: string; collegue?: string }) {
@@ -120,12 +120,13 @@ export function FormulaireReponse({ id, reponse, partie = false, onEchec }: { id
           </div>
         </div>
       ) : null}
-      {dernier?.statut === 'error' && relier !== 'fait' ? <p role="alert" className="text-sm text-rose-700">{texteEchec(dernier.erreur)}{premierIncertain ? ` ${PREMIER_INCERTAIN}` : ''}</p> : null}
+      {dernier?.statut === 'error' && relier !== 'fait' && relier !== 'ailleurs' ? <p role="alert" className="text-sm text-rose-700">{texteEchec(dernier.erreur)}{premierIncertain ? ` ${PREMIER_INCERTAIN}` : ''}</p> : null}
+      {aRelier && relier === 'ailleurs' ? <p role="alert" className="text-sm text-rose-700">{RELIEE_AILLEURS}</p> : null}
       {aRelier && relier !== 'fait' ? <Button type="button" variant="secondary" className="max-md:h-11" onClick={() => setRelier('ouvert')}>Relier à une fiche</Button> : null}
       {relier === 'fait' ? <p role="status" className="text-sm text-slate-700">{FICHE_RELIEE}</p> : null}
     </form>
     {/* Hors du formulaire : valider la fiche n'envoie pas la réponse. */}
-    {aRelier && relier === 'ouvert' ? <ModaleNouvelleFiche reponse={reponse} ouverte leverDoute bloquee={false} onFermer={() => setRelier(null)} onPerdue={() => undefined} onCreee={() => { setRelier('fait'); formulaire.current?.focus(); }} /> : null}
+    {aRelier && relier === 'ouvert' ? <ModaleNouvelleFiche reponse={reponse} ouverte leverDoute bloquee={false} onFermer={() => setRelier(null)} onPerdue={() => undefined} onCreee={(r) => { setRelier(r.doute_leve === false ? 'ailleurs' : 'fait'); formulaire.current?.focus(); }} /> : null}
     </>
   );
 }

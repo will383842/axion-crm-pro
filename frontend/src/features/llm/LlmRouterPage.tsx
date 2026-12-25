@@ -25,6 +25,8 @@ import { formaterEuros } from '@/lib/monnaie';
 interface UseCase {
   id: number;
   slug: string;
+  /** Réglage partagé par tous les espaces (D6). */
+  commun?: boolean;
   description?: string | null;
   primary_provider: string;
   model: string;
@@ -62,7 +64,7 @@ export function LlmRouterPage() {
 
   const useCases = useQuery({
     queryKey: ['llm', 'use-cases'],
-    queryFn: async () => (await api.get<{ data: UseCase[] }>('/llm/use-cases')).data.data,
+    queryFn: async () => (await api.get<{ data: UseCase[]; meta?: { communs_modifiables: boolean } }>('/llm/use-cases')).data,
     enabled: tab === 'use_cases' || tab === 'prompts',
   });
 
@@ -72,7 +74,8 @@ export function LlmRouterPage() {
     enabled: tab === 'usage',
   });
 
-  const useCasesData = useCases.data ?? [];
+  const useCasesData = useCases.data?.data ?? [];
+  const communs = useCasesData.some((u) => u.commun === true);
 
   const tabItems = useMemo<Array<TabItem<TabKey>>>(() => {
     return TABS.map((t) =>
@@ -92,6 +95,14 @@ export function LlmRouterPage() {
       <div className="mb-6">
         <Tabs items={tabItems} value={tab} onChange={setTab} />
       </div>
+
+      {communs && (tab === 'use_cases' || tab === 'prompts') && (
+        <p role="note" className="mb-4 rounded-lg bg-sky-50 p-3 text-sm text-sky-900 ring-1 ring-sky-200">
+          {useCases.data?.meta?.communs_modifiables === true
+            ? 'Des réglages sont communs à tous les espaces : un changement vaut pour tous les espaces. Cet écran les affiche, il ne les modifie pas.'
+            : 'Des réglages sont communs à tous les espaces. Ils sont ici en lecture seule : seul le propriétaire de l’espace principal peut les modifier.'}
+        </p>
+      )}
 
       {tab === 'use_cases' && (
         useCases.error !== null && useCases.data === undefined ? (
@@ -133,8 +144,9 @@ export function LlmRouterPage() {
                   className="grid items-center gap-3 px-4 py-3 text-sm transition hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
                   style={{ gridTemplateColumns: USE_CASES_GRID }}
                 >
-                  <div role="cell" className="truncate font-mono text-xs text-slate-700 dark:text-slate-200">
-                    {u.slug}
+                  <div role="cell" className="min-w-0 text-xs text-slate-700 dark:text-slate-200">
+                    <span className="block truncate font-mono">{u.slug}</span>
+                    {u.commun === true && <span className="text-slate-600 dark:text-slate-400">Commun à tous les espaces</span>}
                   </div>
                   <div role="cell" className="capitalize text-slate-700 dark:text-slate-200">
                     {u.primary_provider}

@@ -340,12 +340,13 @@ describe('6 bis. adresse d’origine introuvable', () => {
   const message = 'Reliez cette réponse à la bonne fiche et confirmez, puis renvoyez-la.';
   const corps: Array<Record<string, unknown>> = [];
   const LEVER = 'Relier et lever le contrôle';
-  const refuser = async (valeurs: Partial<Reponse> = {}) => {
+  const refuser = async (valeurs: Partial<Reponse> = {}, doutesLeves: boolean[] = []) => {
+    const rendus = [...doutesLeves];
     corps.length = 0;
     semer(1, { traitee: false, classement: 'question', ...valeurs });
     await monter('/envoi/reponses', [
       http.post(apiUrl('/envoi/reponses/rep-t-1/repondre'), () => (corps.length > 0 ? undefined : HttpResponse.json({ error: 'origine_introuvable', message }, { status: 409 }))),
-      http.post(apiUrl('/envoi/reponses/rep-t-1/creer-fiche'), async ({ request }) => { corps.push(await request.json() as Record<string, unknown>); return HttpResponse.json({ ...demoDb.reponses.trouver('rep-t-1')!, resume_crm: null }); }),
+      http.post(apiUrl('/envoi/reponses/rep-t-1/creer-fiche'), async ({ request }) => { corps.push(await request.json() as Record<string, unknown>); return HttpResponse.json({ ...demoDb.reponses.trouver('rep-t-1')!, resume_crm: null, doute_leve: rendus.shift() ?? true }); }),
     ]);
     await fiche(1);
     expect(screen.queryByRole('button', { name: 'Relier à une fiche' })).toBeNull();
@@ -380,6 +381,23 @@ describe('6 bis. adresse d’origine introuvable', () => {
     await userEvent.click(fenetre.getByRole('button', { name: LEVER }));
     expect(await screen.findByText(/Fiche reliée/)).toBeVisible();
     expect(corps).toEqual([expect.objectContaining({ lever_doute: true })]);
+  });
+
+  it('un collègue vient de relier ailleurs : l’écran ne dit pas que la confirmation est enregistrée, et permet de confirmer de nouveau', async () => {
+    const confirmer = async (fenetre: Awaited<ReturnType<typeof refuser>>) => {
+      await userEvent.click(fenetre.getByRole('checkbox', { name: /Je sais qui est cette personne/ }));
+      await userEvent.click(fenetre.getByRole('button', { name: LEVER }));
+    };
+    await confirmer(await refuser({}, [false, true]));
+    expect(await screen.findByText('Un collègue vient de relier cette réponse à une autre fiche : vérifiez-la, puis confirmez.')).toHaveAttribute('role', 'alert');
+    expect(screen.queryByText(/Fiche reliée/)).toBeNull();
+    expect(screen.queryByText(message)).toBeNull();
+    expect(champ()).toHaveValue('Texte fictif');
+    await cliquer('Relier à une fiche');
+    await confirmer(within(await screen.findByRole('dialog')));
+    expect(await screen.findByText(/Fiche reliée/)).toHaveAttribute('role', 'status');
+    expect(screen.queryByText(/Un collègue vient de relier/)).toBeNull();
+    expect(corps).toHaveLength(2);
   });
 });
 

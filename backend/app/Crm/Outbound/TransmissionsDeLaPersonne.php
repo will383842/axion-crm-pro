@@ -237,6 +237,19 @@ final class TransmissionsDeLaPersonne
     }
 
     /**
+     * Les noms de TOUTES les lignes de l'espace à cette adresse, vides compris : fiches, autres tables, file.
+     *
+     * @return list<string>
+     */
+    public function nomsALAdresseMeme(string $ws, string $adresse, PersonneDuRefus $p): array
+    {
+        return WorkspaceContext::run($ws, fn (): array => array_map(
+            static fn (stdClass $l): string => trim((string) $l->nom),
+            [...PersonneDuRefus::aLAdresse($ws, $adresse), ...$this->aLAdresse($ws, [ListeSuppression::empreinte($adresse)], $p)],
+        ));
+    }
+
+    /**
      * Seul le nom a été corrigé : à cette adresse ou à ce numéro, ses deux versions ne font pas deux personnes. La corrigée suffit, sauf pour qui porte
      * justement le nom reçu.
      *

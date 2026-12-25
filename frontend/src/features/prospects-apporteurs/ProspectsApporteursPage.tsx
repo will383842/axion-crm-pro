@@ -13,7 +13,7 @@ import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
 export interface ProspectApporteur {
   id: string;
   site_id: string;
-  url: string;
+  url: string | null;
   nom: string | null;
   telephone: string | null;
   code_postal: string | null;

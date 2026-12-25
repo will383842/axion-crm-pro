@@ -101,6 +101,11 @@ export COMPOSE_FILE="docker-compose.yml:docker-compose.prod.yml"
 # `reset --hard origin/main`, qui était non déterministe. Le SHA servi est
 # ensuite relu et comparé ; s'il diffère, le job échoue.
 git fetch --all --prune
+# Le verrou d'abord, tenu jusqu'à la fin : un déploiement annulé finit (22 min au plus) avant que le code bouge.
+# Le script est lu dans le commit attendu, pas dans la copie du serveur.
+APF_SCRIPT="$(git show "$EXPECTED_SHA:infra/scripts/arret-propre-files.sh")"
+eval "$APF_SCRIPT"
+verrouiller_mise_en_ligne
 git reset --hard "$EXPECTED_SHA"
 
 # Clé des téléphones opposés (`CRM_OPT_OUT_PHONE_HMAC_KEY`) : jamais écrasée,
@@ -134,9 +139,8 @@ docker compose build api app horizon scheduler
 # Puis, API toujours en ligne : Horizon finit ses travaux (930 s au plus), le
 # planificateur ses tâches (300 s au plus). Délai dépassé : coupés, un
 # avertissement le dit, le déploiement continue. En cas d'échec avant la fin du
-# `up`, les deux sont relancés, et `api` et `app` s'ils ne tournent plus. Un
-# verrou fait attendre (22 min au plus) la fin d'un déploiement annulé. Détail : `infra/scripts/arret-propre-files.sh`.
-. "$PROJECT_PATH/infra/scripts/arret-propre-files.sh"
+# `up`, les deux sont relancés, et `api` et `app` s'ils ne tournent plus.
+# Docker muet : erreur claire, l'API n'est pas touchée. Détail : `infra/scripts/arret-propre-files.sh`.
 arreter_files_avant_maj axion-crm-horizon axion-crm-scheduler
 docker compose up -d --build --force-recreate --no-deps api app horizon scheduler
 desarmer_relance_files

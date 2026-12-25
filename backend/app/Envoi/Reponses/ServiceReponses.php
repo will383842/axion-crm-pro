@@ -228,7 +228,9 @@ final class ServiceReponses
 
     /**
      * Les adresses (empreintes) des réponses liées à l'une de ces fiches : celle qui a répondu, celle à qui on avait écrit. Jamais l'adresse
-     * générale d'une entreprise, ni par le message qu'elle a reçu au nom de cette personne : elle ne parle pas pour elle.
+     * générale d'une entreprise, ni par le message qu'elle a reçu au nom de cette personne : elle ne parle pas pour elle. Mais une
+     * adresse où l'une de ces fiches a été inscrite en son nom (inscription ordinaire) est la sienne, même générale, quel que soit le message
+     * auquel elle répond.
      *
      * @param  list<int>  $contacts
      * @return list<string>
@@ -243,11 +245,11 @@ final class ServiceReponses
             }
         }
 
-        $empreintes = array_values(array_unique(array_filter(array_map(trim(...), $empreintes))));
-        $generales = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('empreinte_adresse', $empreintes)->where('repli_generique', true)
-            ->pluck('empreinte_adresse')->map(static fn ($e): string => trim((string) $e))->all();
+        $empreintes = array_filter(array_map(trim(...), $empreintes));
+        $inscrites = static fn (bool $repli, string $colonne, array $valeurs): array => DB::table('envoi_inscriptions')->where('workspace_id', $ws)
+            ->where('repli_generique', $repli)->whereIn($colonne, $valeurs)->pluck('empreinte_adresse')->map(static fn ($e): string => trim((string) $e))->all();
 
-        return array_values(array_diff($empreintes, $generales));
+        return array_values(array_unique([...array_diff($empreintes, $inscrites(true, 'empreinte_adresse', array_values($empreintes))), ...$inscrites(false, 'contact_id', $contacts)]));
     }
 
     /** @return array<string, mixed>|null  null = réponse inconnue de cet espace */
@@ -521,23 +523,26 @@ final class ServiceReponses
      * (base légale : intérêt légitime B2B, art. 14 — provenance gardée), dans une organisation DÉJÀ connue.
      *
      * `$leverDoute` : cette personne confirme répondre bien que l'adresse d'origine soit introuvable. Noté seulement si ce doute existe
-     * (`DOUTE_LEVE`, avec son auteur) ; une réponse déjà reliée garde alors sa fiche. Rejouable.
+     * (`DOUTE_LEVE`, avec son auteur) ; une réponse déjà reliée garde alors sa fiche. Rejouable. Fiche et doute se lisent sous le verrou :
+     * si un collègue vient de relier ailleurs, son choix est gardé et le doute n'est pas levé (personne n'a confirmé pour cette fiche-là).
+     * Demandé, `doute_leve` le dit : faux si le doute retient encore la réponse.
      *
      * @return array{0: string, 1: ?array<string, mixed>} [état, résultat] : ok | inconnue | organisation_inconnue
      */
     public function creerFiche(string $ws, string $userId, int $id, string $prenom, string $nom, ?string $organisation, string $provenance, bool $leverDoute = false): array
     {
-        $doute = $leverDoute && $this->refusDeRepondre($ws, $id) === 'origine_introuvable';
-
-        return WorkspaceContext::run($ws, function () use ($ws, $userId, $id, $prenom, $nom, $organisation, $provenance, $leverDoute, $doute): array {
-            $l = $this->ligne($ws, $id);
-            if ($l === null) {
+        return WorkspaceContext::run($ws, function () use ($ws, $userId, $id, $prenom, $nom, $organisation, $provenance, $leverDoute): array {
+            $avant = $this->ligne($ws, $id);
+            if ($avant === null) {
                 return ['inconnue', null];
             }
-            $email = mb_strtolower(trim(Crypt::decryptString($l->expediteur_chiffre)));
+            $email = mb_strtolower(trim(Crypt::decryptString($avant->expediteur_chiffre)));
 
-            return DB::transaction(function () use ($ws, $userId, $id, $prenom, $nom, $organisation, $provenance, $leverDoute, $doute, $email, $l): array {
+            return DB::transaction(function () use ($ws, $userId, $id, $prenom, $nom, $organisation, $provenance, $leverDoute, $email, $avant): array {
                 $this->verrou($ws, $id);
+                $l = $this->ligne($ws, $id) ?? $avant;
+                $retenue = $leverDoute && $this->refusDeRepondre($ws, $id) === 'origine_introuvable';
+                $doute = $retenue && $l->contact_id === $avant->contact_id;
                 $contactId = $leverDoute && $l->contact_id !== null ? $l->contact_id : DB::table('contacts')->where('workspace_id', $ws)->where('email', $email)->orderBy('id')->value('id');
                 if ($contactId === null) {
                     $societe = $organisation === null ? null : DB::table('companies')->where('workspace_id', $ws)
@@ -577,7 +582,7 @@ final class ServiceReponses
                     ]);
                 }
 
-                return ['ok', $this->resumeDe($ws, $id) + ['resume_crm' => null]];
+                return ['ok', $this->resumeDe($ws, $id) + ['resume_crm' => null] + ($leverDoute ? ['doute_leve' => ! $retenue || $doute] : [])];
             });
         });
     }

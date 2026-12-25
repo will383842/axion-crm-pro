@@ -1,6 +1,6 @@
 import { BadgeOpposee } from '@/features/crm-console/BadgeOpposee';
 import type { OppositionStatut } from '@/features/crm-console/types';
-import { Avatar, Card, CardHeader, CardTitle, StatusPill, mapStatusToTone } from '@/components/ui';
+import { Avatar, Card, CardHeader, CardTitle, LinkedinMasque, StatusPill, mapStatusToTone } from '@/components/ui';
 
 export interface ContactItem {
   id: number;
@@ -12,6 +12,8 @@ export interface ContactItem {
   email_score?: number | null;
   phone?: string | null;
   linkedin_url?: string | null;
+  /** Le profil existe, mais ce compte ne voit pas les coordonnées (le lien vaut alors `null`). */
+  linkedin_masque?: boolean;
   discovery_source?: string | null;
   /** Lu par le serveur : une personne opposée reste visible, sans lien pour lui écrire. */
   opposition?: OppositionStatut;
@@ -76,7 +78,9 @@ export function ContactsCard({ contacts }: { contacts: ContactItem[] }) {
                       <StatusPill tone={tone}>{translateEmailStatus(ct.email_status)}</StatusPill>
                     </div>
                   ) : null}
-                  {ct.linkedin_illisible === true && ct.opposition?.opposee !== true ? (
+                  {ct.linkedin_masque === true ? (
+                    <p className="mt-0.5"><LinkedinMasque /></p>
+                  ) : ct.linkedin_illisible === true && ct.opposition?.opposee !== true ? (
                     <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">Lien LinkedIn non vérifiable</p>
                   ) : ct.linkedin_url && ct.opposition?.opposee !== true ? (
                     <a

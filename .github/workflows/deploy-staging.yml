@@ -236,6 +236,12 @@ jobs:
 
           cd "$CHEMIN"
           git fetch --depth 50 origin main
+          # UN SEUL déploiement à la fois, dès ICI : le code, le `.env`, les doublons et les images ne bougent que verrou tenu, jusqu'à la
+          # fin du script. Le script qui le prend est lu dans le COMMIT attendu (déjà récupéré), jamais dans la copie du serveur,
+          # encore à l'ancienne version. Commit introuvable ou verrou tenu : on s'arrête, rien n'a bougé.
+          APF_SCRIPT="$(git show "$EXPECTED_SHA:infra/scripts/arret-propre-files.sh")"
+          eval "$APF_SCRIPT"
+          verrouiller_mise_en_ligne
           git reset --hard "$EXPECTED_SHA"
           echo "HEAD = $(git rev-parse --short HEAD)"
 
@@ -251,9 +257,8 @@ jobs:
           # remplacement, et une construction en echec n'arrete personne.
           docker compose build api app horizon scheduler
           # Horizon et le planificateur finissent leur travail AVANT le `up`, pendant que api et app servent. Bornes, issue au journal,
-          # relance en cas d'echec : voir le script. Les migrations restent APRES : l'ancien Horizon ne voit jamais le nouveau schema.
+          # relance en cas d'echec : voir infra/scripts/arret-propre-files.sh. Les migrations restent APRES : l'ancien Horizon ne voit jamais le nouveau schema.
           echo "::group::arret propre d'Horizon et du planificateur"
-          . "$CHEMIN/infra/scripts/arret-propre-files.sh"
           arreter_files_avant_maj axion-crm-staging-horizon axion-crm-staging-scheduler
           echo "::endgroup::"
           docker compose up -d --build --force-recreate --no-deps api app horizon scheduler

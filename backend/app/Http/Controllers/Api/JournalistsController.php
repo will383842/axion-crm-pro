@@ -466,7 +466,7 @@ class JournalistsController extends ApiController
                 return $this->ok([
                     'error' => 'doublon_probable',
                     'message' => 'Une ou plusieurs fiches ressemblent à celle-ci. Vérifiez avant de créer.',
-                    'candidats' => $doublons,
+                    'candidats' => MasquageCoordonnees::masquerSiRequis($doublons),
                     // Le client renvoie la même requête avec ?force=1 s'il
                     // s'agit bien d'une personne différente (homonyme).
                     'force_param' => 'force=1',
@@ -494,7 +494,7 @@ class JournalistsController extends ApiController
         // ligne peut avoir disparu entre-temps) et l'enchaîner sur `->load()`
         // était un appel sur null en puissance. `refresh()` recharge en place et
         // rend `$this` — même effet, sans le trou.
-        return $this->ok(['data' => $journalist->refresh()->load('media')], 201);
+        return $this->ok(['data' => MasquageCoordonnees::masquerSiRequis($journalist->refresh()->load('media'))], 201);
     }
 
     /**
@@ -548,7 +548,7 @@ class JournalistsController extends ApiController
         $journalist->update($data);
 
         // Même raison qu'en `store()` : `fresh()` peut rendre null.
-        return $this->ok(['data' => $journalist->refresh()->load('media')]);
+        return $this->ok(['data' => MasquageCoordonnees::masquerSiRequis($journalist->refresh()->load('media'))]);
     }
 
     /**

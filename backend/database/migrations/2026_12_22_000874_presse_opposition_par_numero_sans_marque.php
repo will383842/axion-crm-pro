@@ -8,8 +8,8 @@ use Illuminate\Support\Facades\DB;
  * presse d'un confrère au même fixe. Les deux déclencheurs de `2026_10_01_000010` gardent le seul refus par ADRESSE (la sienne, ou celle du contact
  * relié) ; la fiche de la personne qui s'oppose est marquée par l'application (`LienJournalisteContact::marquerFichesDe()`).
  *
- * Sa fiche qui arrive ou change APRÈS le refus est marquée par `journalists_opposition_existante` : numéro opposé, et une fiche presse opposée ou un
- * contact marqué y porte le MÊME nom entier (deux mots entiers au moins, sans accent, dans un ordre ou l'autre : la règle de
+ * Sa fiche qui arrive ou change APRÈS le refus est marquée par `journalists_opposition_existante` : numéro opposé, et une fiche presse opposée, un
+ * contact marqué ou une ligne `personnes` opposée y porte le MÊME nom entier (deux mots entiers au moins, sans accent, dans un ordre ou l'autre : la règle de
  * `PersonneDuRefus::sonNomEntier()`, figée ici). Au doute (autre nom, initiale, un seul mot, sans nom), personne n'est marqué. Le déclencheur suit
  * donc aussi le nom : une initiale complétée après coup dit enfin qui c'est.
  *
@@ -20,6 +20,12 @@ return new class extends Migration
 {
     /** `%s` : la ligne. L'expression de `PersonneDuRefus::nomSql()`, figée. */
     private const NOM = "btrim(normalize_name(regexp_replace(concat_ws(' ', %1\$s.first_name, %1\$s.last_name), '[-_.''’‐‑–]+', ' ', 'g')))";
+
+    /** Ce qui peut séparer les chiffres d'un même numéro. */
+    private const ENTRE = "[[:space:]\u{00A0}\u{202F}.()-]*";
+
+    /** Un numéro français ou d'outre-mer dans un champ libre. Lus de gauche à droite, sans recouvrement : la fin de l'un n'est jamais collée au suivant. */
+    private const NUMERO = '((?:(?:[+]|00)' . self::ENTRE . '(?:33|262|590|594|596|508)' . self::ENTRE . '(?:0' . self::ENTRE . ')?|33' . self::ENTRE . '(?:0' . self::ENTRE . ')?|0' . self::ENTRE . ')[1-9](?:' . self::ENTRE . '[0-9]){8})';
 
     public function up(): void
     {
@@ -129,16 +135,22 @@ return new class extends Migration
      * Les déclarations, puis le bloc qui marque la fiche de la personne déjà opposée à ce numéro. Un numéro est celui de la fiche, ou celui du contact
      * relié s'il porte le même nom.
      *
+     * Le champ de qui a refusé peut contenir plusieurs numéros, un poste, une fin abrégée (« … 70 / 71 ») : le numéro y est cherché, entier.
+     *
      * @return array{string, string}
      */
     private function memePersonne(): array
     {
-        [$nouvelle, $fiche, $contact] = array_map(static fn (string $t): string => sprintf(self::NOM, $t), ['NEW', 'j', 'c']);
+        [$nouvelle, $fiche, $contact, $personne] = array_map(static fn (string $t): string => sprintf(self::NOM, $t), ['NEW', 'j', 'c', 'p']);
         // La même suite de mots, où que soit la coupure entre nom et prénom.
         $meme = static fn (string $nom): string => "(length({$nom}) = length(v_nom) AND strpos(' ' || v_nom || ' ' || v_nom || ' ', ' ' || {$nom} || ' ') > 0)";
 
+        [$entre, $numero, $suite] = [self::ENTRE, self::NUMERO, '[[:space:]]*[/;,|&-][[:space:]]*'];
+        $porte = static fn (string $t): string => "(public.presse_telephone_national({$t}.phone) = ANY(v_tels) OR {$t}.phone ~ ANY(v_abreges)
+                                    OR EXISTS (SELECT 1 FROM regexp_matches({$t}.phone, '{$numero}', 'g') AS m WHERE right(regexp_replace(m[1], '[^0-9]', '', 'g'), 9) = ANY(v_fins)))";
+
         return [
-            "DECLARE\n        v_nom TEXT := {$nouvelle};\n        v_tels TEXT[];",
+            "DECLARE\n        v_nom TEXT := {$nouvelle};\n        v_tels TEXT[];\n        v_fins TEXT[]; -- les neuf derniers chiffres\n        v_abreges TEXT[];",
             <<<SQL
 
 
@@ -148,17 +160,22 @@ return new class extends Migration
                                 SELECT public.presse_telephone_national(NEW.phone) AS tel
                                 UNION SELECT public.presse_telephone_national(c.phone) FROM public.contacts c WHERE c.id = NEW.contact_id AND {$meme($contact)}
                             ) n
-                             WHERE EXISTS (SELECT 1 FROM public.opt_out o WHERE COALESCE(o.scope, 'business') = 'business' AND public.presse_telephone_national(o.phone) = n.tel));
+                             WHERE n.tel IS NOT NULL AND EXISTS (SELECT 1 FROM public.opt_out o WHERE COALESCE(o.scope, 'business') = 'business' AND public.presse_telephone_national(o.phone) = n.tel));
+                        v_fins := ARRAY(SELECT right(t, 9) FROM unnest(v_tels) AS t WHERE t ~ '^(0|(00)?(262|590|594|596|508)0?)[1-9][0-9]{8}$');
+                        v_abreges := ARRAY(SELECT '(?:0|33){$entre}' || regexp_replace(left(f, 7), '(.)', '\\1{$entre}', 'g')
+                            || '[0-9][0-9](?:{$suite}[0-9]{2})*{$suite}' || right(f, 2) || '(?![[:space:].]*[0-9])' FROM unnest(v_fins) AS f);
 
                         IF v_tels <> '{}' AND (EXISTS (
                             SELECT 1 FROM public.journalists j LEFT JOIN public.contacts c ON c.id = j.contact_id AND {$meme($contact)}
                              WHERE j.opt_out AND j.id <> NEW.id
-                               AND (public.presse_telephone_national(j.phone) = ANY(v_tels) OR public.presse_telephone_national(c.phone) = ANY(v_tels))
+                               AND ({$porte('j')} OR {$porte('c')})
                                AND {$meme($fiche)}
                         ) OR EXISTS (
                             SELECT 1 FROM public.contacts c
                              WHERE COALESCE(c.metadata ->> 'telephone_ecarte_le', c.metadata ->> 'opposition_presse_le') IS NOT NULL
-                               AND public.presse_telephone_national(c.phone) = ANY(v_tels) AND {$meme($contact)}
+                               AND {$porte('c')} AND {$meme($contact)}
+                        ) OR EXISTS (
+                            SELECT 1 FROM public.personnes p WHERE p.opposition_at IS NOT NULL AND {$porte('p')} AND {$meme($personne)}
                         )) THEN
                             NEW.opt_out := true;
                         END IF;

@@ -186,6 +186,71 @@ test('par les routes de la console : la fiche recréée d’une personne opposé
     expect(array_map(pnpMarquee(...), [$nouvelle, $corrigee, $confrere]))->toBe([true, false, false])->and(pnpExport($this))->toEqual(['Bob' => '', 'Eve' => '']);
 })->with('roles');
 
+test('sa fiche opposée porte un second numéro ou un poste : sa nouvelle fiche est quand même marquée et sort de l’export, pas celle d’un confrère', function (string $champ, string $porteur, string $refus, string $role) {
+    pnpConsole($this);
+    $a = $porteur === 'fiche' ? pnpJournaliste('Ada', ['phone' => $champ]) : pnpJournaliste('Ada', ['phone' => null, 'contact_id' => pnpContact('Ada', ['phone' => $champ])]);
+    $creer = fn (string $prenom): int => (int) $this->postJson('/api/v1/journalists', ['first_name' => $prenom, 'last_name' => 'Fictif', 'phone' => PNP_FIXE, 'email' => strtolower($prenom) . '.bis@redaction.example.test', 'media_raw' => 'Autre titre'])->assertCreated()->json('data.id');
+    $ids = pnpSous($role, function () use ($a, $refus, $creer): array {
+        $refus === 'suppression' ? $this->deleteJson("/api/v1/journalists/{$a}")->assertNoContent() : $this->postJson("/api/v1/journalists/{$a}/opt-out")->assertOk();
+
+        return [$creer('Ada'), $creer('Bob')];
+    });
+
+    expect(array_map(pnpMarquee(...), $ids))->toBe([true, false])->and(pnpExport($this))->toBe(['Bob' => '']);
+})->with(['01 99 00 00 70 / 06 99 00 00 71', '06 99 00 00 71;+33(0)199000070', '01 99 00 00 70 poste 12'])->with(['fiche', 'contact relié'])->with(['refus à l’écran', 'suppression'])->with('roles');
+
+test('la personne connue de la seule table personnes : sa fiche presse créée après l’effacement est marquée et sort de l’export, pas celle d’un confrère', function (string $champ, string $role) {
+    pnpConsole($this);
+    DB::table('personnes')->insert(['workspace_id' => $this->ws, 'person_key' => 'p-Ada', 'email' => 'ada@perso.example.test', 'email_hash' => ListeSuppression::empreinte('ada@perso.example.test'), 'first_name' => 'Ada', 'last_name' => 'Fictif',
+        'phone' => $champ, 'premiere_source' => 'test', 'premiere_source_at' => now(), 'derniere_interaction_at' => now(), 'legal_basis' => 'consent']);
+    $ids = pnpSous($role, static function (): array {
+        app(GdprErasureService::class)->erase('ada@perso.example.test');
+
+        return [pnpJournaliste('Ada'), pnpJournaliste('Bob')];
+    });
+
+    expect(array_map(pnpMarquee(...), $ids))->toBe([true, false])->and(pnpExport($this))->toBe(['Bob' => '']);
+})->with(['01 99 00 00 70', '01 99 00 00 70 / 06 99 00 00 71'])->with('roles');
+
+test('une personne du même nom qui n’a rien refusé, ou qui a refusé à un autre numéro, ne fait marquer personne', function (array $champs) {
+    DB::table('personnes')->insert($champs + ['workspace_id' => $this->ws, 'person_key' => 'p-Ada', 'first_name' => 'Ada', 'last_name' => 'Fictif', 'phone' => PNP_FIXE,
+        'premiere_source' => 'test', 'premiere_source_at' => now(), 'derniere_interaction_at' => now(), 'legal_basis' => 'consent']);
+    DB::table('opt_out')->insert(['phone' => '0199000070', 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
+
+    expect(pnpMarquee(pnpJournaliste('Ada')))->toBeFalse();
+})->with(['rien refusé' => [[]], 'autre numéro' => [['phone' => '01 99 00 00 78', 'opposition_at' => '2026-12-01']]]);
+
+test('le second numéro du contact marqué, ou du contact relié à la fiche opposée, compte aussi', function (string $porteur) {
+    $contact = pnpContact('Ada', ['phone' => '06 99 00 00 71 / 01 99 00 00 70', 'metadata' => json_encode($porteur === 'marqué' ? ['telephone_ecarte_le' => '2026-12-01'] : [])]);
+    $porteur === 'relié' && pnpJournaliste('Ada', ['phone' => null, 'contact_id' => $contact, 'opt_out' => true]);
+    DB::table('opt_out')->insert(['phone' => '0199000070', 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
+
+    expect(array_map(pnpMarquee(...), [pnpJournaliste('Ada', ['media_id' => null]), pnpJournaliste('Bob')]))->toBe([true, false]);
+})->with(['marqué', 'relié']);
+
+test('dans un champ, seuls des numéros entiers comptent : jamais la fin de l’un collée au début du suivant', function (string $champ, string $numero, bool $marquee) {
+    pnpJournaliste('Ada', ['opt_out' => true, 'phone' => $champ, 'media_id' => null]);
+    DB::table('opt_out')->insert(['phone' => $numero, 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
+
+    expect(pnpMarquee(pnpJournaliste('Ada', ['phone' => $numero])))->toBe($marquee);
+})->with([
+    'à cheval, barre' => ['01 99 01 00 70 / 06 99 00 00 71', '0100700699', false],
+    'à cheval, espaces seuls' => ['01 99 01 00 70 06 99 00 00 71', '0100700699', false],
+    'à cheval, sans séparation' => ['01990100700699000071', '0100700699', false],
+    'le premier, sans séparation' => ['01990100700699000071', '0199010070', true],
+    'le second, sans séparation' => ['01990100700699000071', '+33699000071', true],
+    'le second, tiret' => ['01 99 00 00 70 - 06 99 00 00 71', '06.99.00.00.71', true],
+    'le second, espaces insécables' => ["01 99 00 00 70/+33\u{00A0}6\u{202F}99\u{00A0}00\u{00A0}00\u{00A0}71", '0699000071', true],
+    'outre-mer' => ['0199000070 / +262 639 00 00 71', '+262639000071', true],
+    'fin abrégée' => ['01 99 00 00 70 / 71', '0199000071', true],
+    'seconde fin abrégée' => ['01.99.00.00.70/71/72', '+33199000072', true],
+    'début d’un autre numéro, pas une fin' => ['01 99 00 00 70 / 71 23 45', '0199000071', false],
+    'poste, pas une fin' => ['01 99 00 00 70 poste 71', '0199000071', false],
+    'étranger, seul' => ['+41 79 123 45 67', '+41791234567', true],
+    'étranger, même fin' => ['01 99 00 00 70 / 07 91 23 45 67', '+41791234567', false],
+    'autre numéro' => ['01 99 00 00 70 / 06 99 00 00 71', '0699000072', false],
+]);
+
 test('au numéro opposé, le même nom entier est reconnu quelle que soit son écriture ; un doute ne marque personne', function (array $refuse, array $arrive, bool $marquee) {
     $nom = static fn (array $n): array => ['first_name' => $n[0], 'last_name' => $n[1], 'media_id' => null];
     LienJournalisteContact::opposer(pnpJournaliste('x', $nom($refuse)));
@@ -267,7 +332,7 @@ test('sa fiche presse créée dans l’espace du vivier est marquée aussi, pas 
 
 test('le déclencheur compare les noms comme l’application', function () {
     $corps = (string) DB::selectOne("SELECT prosrc FROM pg_proc WHERE proname = 'journalists_opposition_existante'")->prosrc;
-    foreach (['NEW', 'j', 'c'] as $t) {
+    foreach (['NEW', 'j', 'c', 'p'] as $t) {
         expect($corps)->toContain(PersonneDuRefus::nomSql("concat_ws(' ', {$t}.first_name, {$t}.last_name)"));
     }
 });

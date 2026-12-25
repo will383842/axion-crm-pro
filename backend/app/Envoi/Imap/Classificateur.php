@@ -17,13 +17,12 @@ namespace App\Envoi\Imap;
  *  3c. auto-réponse devinée (objet « absent », « congé », « accusé de réception » ; `Precedence: bulk/junk`) dont le
  *     texte est LONG (plus de 40 caractères) : classée en absence AVANT la recherche d'un STOP, car un message
  *     d'absence ou un accusé cite souvent « se désinscrire » dans son pied de page, et un faux STOP arrêterait toute
- *     l'entreprise (D1). Un texte COURT (« STOP ») sous un objet d'absence reste un STOP : prudence. Un mot d'arrêt dans un texte
- *     long est un DOUTE si l'objet a dû être décodé, si rien dans ce texte ne parle d'une absence, ou si le STOP s'adresse à nous ;
- *     L'objet d'une RÉPONSE (« Re: »…) reprend le nôtre : ses mots n'opposent jamais et ne font pas une auto-réponse ;
+ *     l'entreprise (D1). Un texte COURT (« STOP ») sous un objet d'absence reste un STOP : prudence. Tout mot d'arrêt d'un texte long,
+ *     hors des formules connues d'un pied de page, est un DOUTE ;
  *  4. STOP / désinscription (mots-clés fr/en, texte ÉCRIT par la personne seulement, voir `Citation`) : STOP PRIME ;
  *  5. hostile (menace, avocat, « porter plainte »…) — traité comme une plainte ;
- *  5b. doute : mot d'arrêt dans une zone dont on ne sait pas si elle est citée, ou seulement dans un objet repris ou décodé
- *     = réponse humaine (relecture, relance suspendue) ;
+ *  5b. DOUTE : un mot d'arrêt qu'on ne peut attribuer avec certitude, ni à la personne ni à nous (citation, notre objet, objet repris ou
+ *     décodé) = réponse humaine, relue par une personne, relances suspendues. Mieux vaut un doute de trop qu'une règle de plus ;
  *  6. auto-réponse devinée (mêmes indices, texte court) : heuristique FAIBLE, donc après 4 et 5 ;
  *  7. sinon : réponse humaine.
  *
@@ -54,12 +53,12 @@ final class Classificateur
         'accuse de reception', 'accuse reception', 'delivery receipt', 'read receipt',
     ];
 
-    /** Objet ENTIER d'une demande par le lien `mailto:` (le nôtre est « STOP » ; certaines messageries écrivent le leur). */
-    private const OBJET_LIEN = '/^(stop|unsubscribe|desinscription|se desinscrire|desabonnement|se desabonner|remove)$/';
+    /** Demande EXACTE : l'objet entier (le lien `mailto:` écrit « STOP », certaines messageries le leur) ou tout le texte écrit. */
+    private const DEMANDE = '/^(stop|unsubscribe( me)?|desinscription|((me|se) )?desinscrire|desinscrivez.moi|desabonnement|((me|se) )?desabonner|desabonnez.moi|remove( me)?)( svp| merci| please)*$/';
 
     /**
      * Notre lien de pied de page : TOUJOURS avec son adresse, celle de la page de désinscription (route `envoi.desinscription.page`, parfois
-     * réécrite par une passerelle : « %2F »). Elle peut être à la ligne suivante, après « : » ou « < » seulement. Tout autre
+     * réécrite par une passerelle : « %2F »). Elle peut être à la ligne suivante, introduite par « : » ou « < » seulement. Tout autre
      * « Se désinscrire », même suivi du site d'une signature, a pu être écrit par la personne.
      */
     private const PIED = self::LIEN . '\S*?(?:/|%2f)desinscription(?:/|%2f)\S+[^a-z0-9\n]*$#m';
@@ -67,20 +66,25 @@ final class Classificateur
     /** Le même avec n'importe quelle adresse (passerelle qui réécrit tout) : hors citation reconnue, un doute au lieu d'un STOP. */
     private const PIED_PROBABLE = self::LIEN . '\S+[^a-z0-9\n]*$#m';
 
-    private const LIEN = '#^[^a-z0-9\n]*+se desinscrire(?:[^a-z0-9\n]*+|[^a-z0-9\n:<]*+[:<][^a-z0-9\n]*+\n[^a-z0-9\n]*+)https?:';
+    private const LIEN = '#^[^a-z0-9\n]*+se desinscrire(?:[^a-z0-9\n]*+|[^a-z0-9\n:<]*+[:<][^a-z0-9\n]*+\n[^a-z0-9\n]*+|[^a-z0-9\n]*+\n[^a-z0-9\n:<]*+[:<][^a-z0-9\n]*+)https?:';
 
-    /** Objet d'une réponse ou d'un transfert, après d'éventuelles étiquettes de passerelle (« [EXTERNE] »). */
-    private const OBJET_REPRIS = '/^\s*(\[[^\]]{1,40}\]\s*)*(re|rep|ref|reponse|aw|antw|sv|tr|wg|fwd?)(\[\d+\])?\s*:/u';
+    /** Objet d'une réponse ou d'un transfert : une étiquette de quatre lettres au plus (« Re: », « RES: », « TR: »), après celles d'une passerelle. */
+    private const OBJET_REPRIS = '/^\W*((\[[^\]]{0,40}\]|\([^)]{0,40}\)|extern\w*|spam)\W*)*([a-z]{1,4}|reponse)(\[\d+\])? ?:/';
 
-    /** Ce qu'écrit une vraie réponse automatique : sans rien de tel, un texte long sous un objet d'absence est d'une personne. */
+    /** Ce qu'écrit une vraie réponse automatique : un objet décodé, seul, ne suffit pas à en faire une. */
     private const MOTS_ABSENCE = [
         'absen', 'conge', 'vacance', 'de retour', 'mon retour', 'bien ete recu', 'bien recu', 'automati', 'away', 'out of', 'on leave', 'vacation',
         'holiday', 'be back', 'return', 'received', 'maternite', 'deplacement',
     ];
 
-    /** Un STOP qui s'adresse à nous (texte normalisé, ligne à ligne) : aucune réponse automatique ne l'écrit, au contraire de « pour vous désinscrire ». */
-    private const STOP_DIRECT = '/^\W*(stop|se desinscrire|unsubscribe)(\W*$|\W+(svp|merci|please|ne|me)\b)|ne m ecrivez plus|ne me contactez plus|ne plus (me contacter|m ecrire)'
-        . '|(retirez|desinscrivez|desabonnez).moi|(retirez|supprimez) mon|\bme (desinscrire|desabonner)|arretez|cessez de|(souhaite|veux) plus|(remove|unsubscribe) me|take me off/m';
+    /** Formules de pied de page d'une réponse automatique (D1) : elles parlent de SES lettres, pas de nos envois. Rien d'autre n'est toléré. */
+    private const FORMULES_PIED = '/\b(pour vous (desinscrire|desabonner)|to unsubscribe|vous pouvez demander a ne plus recevoir|please stop by)\b|\bunsubscribe ?: ?(?=https?:)/';
+
+    /** Ce qu'une messagerie ajoute seule sous une demande : cela n'est pas « écrit ». */
+    private const AJOUTS_MESSAGERIE = '/^(envoye (de|depuis|a partir de) |sent from |get outlook |telecharge[rz] outlook |--$|.*(automatically generated|genere automatiquement))[^\n]*$/m';
+
+    /** Taille au-delà de laquelle un objet n'apprend plus rien. */
+    private const OBJET_MAX = 1000;
 
     /** Au-delà, un message à objet d'absence est une vraie réponse automatique (D1) ; en dessous, c'est peut-être un STOP. */
     private const TEXTE_COURT_MAX = 40;
@@ -91,70 +95,98 @@ final class Classificateur
      */
     public static function classer(MessageBrut $m, array $nosDomaines = []): ClasseRetour
     {
-        try {
-            return self::verdict($m, $nosDomaines)[0];
-        } catch (EchecAnalyse) {
-            return ClasseRetour::Desinscription; // prudence : jamais « réponse humaine » sur un échec d'analyse
-        }
+        return self::juger($m, $nosDomaines)['classe'];
     }
 
     /**
-     * Un mot d'arrêt dont on ne sait pas s'il est de la personne : à relire, relances suspendues. Sur une désinscription, le doute dit que
-     * SEUL l'objet la porte, au-dessus d'un autre texte : elle vaut pour un envoi reconnu, pas pour en deviner un.
-     */
-    public static function doute(MessageBrut $m): bool
-    {
-        try {
-            return self::verdict($m, [])[1];
-        } catch (EchecAnalyse) {
-            return false; // classé STOP
-        }
-    }
-
-    /**
+     * Le jugement complet. `doute` (toujours avec « réponse humaine ») : à relire, relances suspendues. `exact` : la personne n'a écrit QUE sa
+     * demande d'arrêt ; sans envoi reconnu, c'est la seule désinscription qui oppose.
+     *
      * @param  list<string>  $nosDomaines
-     * @return array{0: ClasseRetour, 1: bool} la classe, et s'il y a un doute ({@see self::doute()})
+     * @return array{classe: ClasseRetour, doute: bool, exact: bool}
      */
-    private static function verdict(MessageBrut $m, array $nosDomaines): array
+    public static function juger(MessageBrut $m, array $nosDomaines = []): array
     {
-        $classe = self::parEnTetes($m, $nosDomaines);
-        if ($classe !== null) {
-            return [$classe, false];
+        try {
+            $classe = self::parEnTetes($m, $nosDomaines);
+            [$classe, $doute] = $classe !== null ? [$classe, false] : self::parTexte($m);
+
+            return ['classe' => $classe, 'doute' => $doute, 'exact' => $classe === ClasseRetour::Desinscription && ! $m->analyseEchouee && self::demandeExacte($m)];
+        } catch (EchecAnalyse) {
+            return ['classe' => ClasseRetour::Desinscription, 'doute' => false, 'exact' => false]; // prudence : jamais « réponse humaine » sur un échec d'analyse
         }
+    }
+
+    /** @return array{0: ClasseRetour, 1: bool} */
+    private static function parTexte(MessageBrut $m): array
+    {
         if (! mb_check_encoding($m->corps . $m->sujet, 'UTF-8')) {
             throw new EchecAnalyse('Texte non UTF-8.');
         }
-        [$lignes, $citeDouteux] = self::lire($m->corps, $m->sujet);
+        [$lignes, $citeDouteux] = self::lire($m->corps);
         $ecrit = Citation::normaliser($lignes);
-        $objet = Citation::normaliser($m->sujet);
+        $objet = self::objet($m);
         $repris = self::objetRepris($m->sujet);
-        $parleDAbsence = self::contient($ecrit, self::MOTS_ABSENCE);
         $arret = self::motDArret($ecrit);
-        // Un objet encodé vient souvent de nous : seul, face à un texte ordinaire, il ne fait pas une absence.
-        $absence = ! $repris && self::contient($objet, self::OBJETS_AUTO) && (! $m->objetDecode || $parleDAbsence || $arret || $citeDouteux);
+        $absence = ! $repris && self::contient($objet, self::OBJETS_AUTO)
+            && (! $m->objetDecode || $arret || $citeDouteux || self::contient($ecrit, self::MOTS_ABSENCE));
         $masse = in_array(strtolower(trim($m->enTetes['precedence'] ?? '')), ['bulk', 'junk'], true);
 
         if (($absence || $masse) && mb_strlen(trim($ecrit)) > self::TEXTE_COURT_MAX) {
             // Absence / accusé : jamais un STOP ni une plainte (D1), au pire un doute.
-            $doute = ! $masse && ($citeDouteux || ($arret && ($m->objetDecode || ! $parleDAbsence || Pcre::correspond(self::STOP_DIRECT, $lignes))));
+            $doute = $citeDouteux || ($m->objetDecode ? $arret : self::motDArret(Pcre::remplacer(self::FORMULES_PIED, ' ', $ecrit)));
 
             return [$doute ? ClasseRetour::ReponseHumaine : ClasseRetour::AutoReponse, $doute];
         }
-        // L'objet ne parle pour la personne que si elle l'a écrit, en clair : repris ou décodé, il ne vaut qu'un doute.
+        // Un mot d'arrêt écrit oppose, sauf s'il peut venir de notre objet. L'objet ne parle pour la personne que si elle l'a écrit, en clair.
+        $sien = self::sansNotreObjet($ecrit, $objet);
         $objetEcrit = $repris || $absence || $m->objetDecode ? '' : $objet;
         foreach ([[self::MOTS_STOP, ClasseRetour::Desinscription], [self::MOTS_HOSTILES, ClasseRetour::Hostile]] as [$mots, $classe]) {
-            if (self::contient($ecrit, $mots)) {
+            if (self::contient($sien, $mots) || self::contient($objetEcrit, $mots)) {
                 return [$classe, false];
             }
-            if (self::contient($objetEcrit, $mots)) {
-                return [$classe, trim($ecrit) !== ''];
-            }
         }
-        if ($citeDouteux || self::motDArret($objet)) {
+        if ($citeDouteux || $arret || self::motDArret($objet)) {
             return [ClasseRetour::ReponseHumaine, true];
         }
 
         return [$absence || $masse ? ClasseRetour::AutoReponse : ClasseRetour::ReponseHumaine, false];
+    }
+
+    private static function objet(MessageBrut $m): string
+    {
+        return Citation::normaliser(mb_substr($m->sujet, 0, self::OBJET_MAX));
+    }
+
+    /**
+     * Le texte écrit, sans les suites de deux mots qui figurent aussi dans l'objet : quels que soient le préfixe, l'en-tête ou la coupure de
+     * ligne qui l'entourent, un mot d'arrêt qui disparaît ici peut venir de nous. Sert à cette seule question : rien n'est retiré ailleurs.
+     */
+    private static function sansNotreObjet(string $ecrit, string $objet): string
+    {
+        $mots = Pcre::decouper('/[^a-z0-9]+/', trim($ecrit));
+        $nous = Pcre::decouper('/[^a-z0-9]+/', trim($objet));
+        $paires = [];
+        foreach ($nous as $i => $mot) {
+            $paires[$mot . ' ' . ($nous[$i + 1] ?? '')] = true;
+        }
+        $a_nous = [];
+        foreach ($mots as $i => $mot) {
+            if (isset($mots[$i + 1], $paires[$mot . ' ' . $mots[$i + 1]])) {
+                $a_nous[$i] = $a_nous[$i + 1] = true;
+            }
+        }
+
+        return implode(' ', array_map(static fn (string $mot, int $i): string => isset($a_nous[$i]) ? '|' : $mot, $mots, array_keys($mots)));
+    }
+
+    /** Tout ce que la personne a écrit est une demande d'arrêt : le texte entier, ou l'objet entier sans autre texte que celui de la messagerie. */
+    private static function demandeExacte(MessageBrut $m): bool
+    {
+        $texte = trim(Citation::normaliser(Pcre::remplacer(self::AJOUTS_MESSAGERIE, '', self::lire($m->corps)[0])), ' .!_-');
+
+        return Pcre::correspond(self::DEMANDE, $texte)
+            || (self::demandeParLien($m) && ($texte === '' || self::estAutoReponseDeclaree($m)));
     }
 
     /**
@@ -227,7 +259,7 @@ final class Classificateur
     /** Objet d'une RÉPONSE (« Re: », « RE : », « Rép : », « AW: », « TR: », « [EXTERNE] RE: »…) : il reprend le nôtre. */
     public static function objetRepris(string $objet): bool
     {
-        return Pcre::correspond(self::OBJET_REPRIS, Citation::normaliser($objet));
+        return Pcre::correspond(self::OBJET_REPRIS, Citation::normaliser(mb_substr($objet, 0, self::OBJET_MAX)));
     }
 
     private static function estAutoReponseDeclaree(MessageBrut $m): bool
@@ -249,7 +281,7 @@ final class Classificateur
     /** L'objet entier est une demande de désinscription : c'est le lien `mailto:` de `List-Unsubscribe` (jamais une réponse « Re: »). */
     public static function demandeParLien(MessageBrut $m): bool
     {
-        return Pcre::correspond(self::OBJET_LIEN, trim(Citation::normaliser($m->sujet), ' .!'));
+        return Pcre::correspond(self::DEMANDE, trim(self::objet($m), ' .!'));
     }
 
     /**
@@ -283,23 +315,14 @@ final class Classificateur
         return self::contient(Citation::normaliser($texte), [...self::MOTS_STOP, ...self::MOTS_HOSTILES]);
     }
 
-    /**
-     * Ce que la personne a écrit (lignes normalisées, sans notre pied de page), et s'il y a un doute. L'objet, s'il est donné, est retiré des
-     * lignes qui le recopient après une étiquette (« Betreff: … ») : un en-tête de citation d'une langue inconnue n'est pas de la personne.
-     *
-     * @return array{0: string, 1: bool}
-     */
-    private static function lire(string $corps, string $objet = ''): array
+    /** @return array{0: string, 1: bool} ce que la personne a écrit (lignes normalisées, sans notre pied de page), et s'il y a un doute */
+    private static function lire(string $corps): array
     {
         $parties = Citation::separer(mb_substr($corps, 0, ExtraitTexte::LIMITE));
         $ecrit = self::lignes($parties['ecrit']);
         $sansPied = Pcre::remplacer(self::PIED_PROBABLE, '', $ecrit);
-        $nu = trim(Pcre::remplacer(self::OBJET_REPRIS, '', Citation::normaliser($objet)));
 
-        return [
-            $nu === '' ? $sansPied : Pcre::remplacer('/^[^:\n]{1,20}:[^\n]{0,40}' . preg_quote($nu, '/') . '$/m', '', $sansPied),
-            $sansPied !== $ecrit || self::motDArret(Pcre::remplacer(self::PIED, '', self::lignes($parties['incertain']))),
-        ];
+        return [$sansPied, $sansPied !== $ecrit || self::motDArret(Pcre::remplacer(self::PIED, '', self::lignes($parties['incertain'])))];
     }
 
     /** Lignes normalisées, sans marque de citation ni ligne vide. */

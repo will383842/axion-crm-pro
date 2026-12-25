@@ -5,9 +5,16 @@
  * conteneur, sous le rôle applicatif (RLS) ET le propriétaire. Données fictives (`*.example.test`), aucun réseau, aucun envoi réel.
  */
 
+use App\Envoi\Imap\Classificateur;
+use App\Envoi\Imap\FabriqueLecteurs;
 use App\Envoi\Imap\LecteurBoiteWebklex;
 use App\Envoi\Imap\MessageBrut;
+use App\Envoi\Imap\RecepteurRetours;
+use App\Envoi\Imap\RecepteurSansEnvoi;
 use App\Envoi\Imap\RegistreMessagesEnvoyes;
+use App\Envoi\Imap\ReleveImap;
+use App\Envoi\Imap\ReleveIncomplete;
+use App\Envoi\Imap\RetourDetecte;
 use App\Envoi\Reponses\ServiceReponses;
 use App\Support\ListeSuppression;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -249,3 +256,70 @@ test('tirage croisé objet × corps, jusqu\'à J+10 : aucun STOP écrit ne laiss
         DB::rollBack();
     }
 })->with(['rattaché' => [true], 'non rattaché' => [false]]);
+
+test('panne quelconque du classement : relecture humaine, relances de l\'adresse suspendues, et le STOP suivant est lu', function (bool $rattache) {
+    $panne = static fn (MessageBrut $m, array $domaines): array => str_contains($m->corps, 'piégé') ? throw new TypeError('panne') : Classificateur::juger($m, $domaines);
+    app()->bind(ReleveImap::class, fn ($app) => new ReleveImap($app->make(FabriqueLecteurs::class), $app->make(RegistreMessagesEnvoyes::class), $app->make(RecepteurRetours::class), null, $panne));
+    $b = $this->banc->inscriptionDe(2);
+    $de = $rattache ? 'alias.zoe@ailleurs.example.test' : $this->adresse; // rattaché : l'adresse ÉCRITE est suspendue, même si une autre répond
+    $this->banc->releve(
+        rsoLire($de, 'Re: Objet 1', 'message piégé, pas intéressé', $rattache ? "In-Reply-To: <{$this->banc->messageId($this->a->id)}>\r\n" : ''),
+        rsoLire($this->banc->adresseInscrite($b), 'Re: Objet 1', 'STOP', "In-Reply-To: <{$this->banc->messageId($b->id)}>\r\n"),
+    );
+    expect($this->banc->inscriptionDe(1)->motif_arret)->toBe('reponse')->and($this->banc->inscriptionDe(2)->motif_arret)->toBe('opposition')
+        ->and(DB::table('envoi_echecs_releve')->count())->toBe(0)
+        ->and(DB::table('envoi_oppositions')->count())->toBe(1)
+        ->and(ServiceReponses::nonTraitees($this->banc->ws))->toBeGreaterThanOrEqual(1);
+})->with(['rattaché' => [true], 'non rattaché' => [false]]);
+
+test('objet de 36 000 caractères : lu, et la boîte continue', function () {
+    $long = rsoLire('inconnu@ailleurs.example.test', implode("\r\n ", array_fill(0, 600, str_repeat('a', 60))), 'Bonjour');
+    expect(mb_strlen($long->sujet))->toBeLessThanOrEqual(2000);
+    $this->banc->releve(
+        $long,
+        rsoLire($this->adresse, 'Re: Objet 1', 'STOP', "In-Reply-To: <{$this->banc->messageId($this->a->id)}>\r\n"),
+    );
+    expect(rsoOpposee($this->adresse))->toBeTrue()->and(DB::table('envoi_echecs_releve')->count())->toBe(0);
+});
+
+test('mise à l\'écart après trois échecs d\'un maillon : relances de l\'adresse suspendues, sans dépendre du classement', function () {
+    $chaine = app(RecepteurRetours::class);
+    $enPanne = new class($chaine) implements RecepteurRetours, RecepteurSansEnvoi
+    {
+        public function __construct(private readonly RecepteurRetours&RecepteurSansEnvoi $chaine) {}
+
+        public function recevoir(string $workspaceId, RetourDetecte $retour): void
+        {
+            throw new RuntimeException('maillon en panne');
+        }
+
+        public function recevoirSansEnvoi(string $workspaceId, string $adresse, bool $stop): void
+        {
+            $this->chaine->recevoirSansEnvoi($workspaceId, $adresse, $stop);
+        }
+    };
+    app()->instance(RecepteurRetours::class, $enPanne);
+    $m = rsoLire($this->adresse, 'Re: Objet 1', 'Merci de ne plus me contacter.', "In-Reply-To: <{$this->banc->messageId($this->a->id)}>\r\n");
+    foreach ([1, 2] as $essai) {
+        expect(fn () => $this->banc->releve(...($essai === 1 ? [$m] : [])))->toThrow(ReleveIncomplete::class);
+    }
+    $this->banc->releve();
+    expect($this->banc->inscriptionDe(1)->motif_arret)->toBe('reponse')->and(DB::table('envoi_evenements')->value('statut'))->toBe('a_rattacher');
+});
+
+test('sans envoi reconnu : seule une demande exacte oppose, tout autre mot d\'arrêt suspend et attend une personne', function (string $sujet, string $corps, bool $oppose) {
+    $this->banc->releve(rsoLire($this->adresse, $sujet, $corps));
+    expect(rsoOpposee($this->adresse))->toBe($oppose)->and($this->banc->inscriptionDe(1)->statut)->toBe('arretee')
+        ->and(ServiceReponses::nonTraitees($this->banc->ws))->toBe(1);
+})->with([
+    ['Re: Objet 1', 'Se désinscrire', true], ['Re: Objet 1', 'Merci de ne plus me contacter.', false],
+    ['RES: Stop aux impayes', "Bonjour, avec plaisir, appelez-moi mardi.\r\n\r\nObjet\r\nStop aux impayes", false],
+    ['Re: Vos mails', 'Réponse : stop à vos mails', false],
+    ['(Externe) RE: Absence au travail : nos solutions', 'Bonjour, je rentre de congés, merci de supprimer mon adresse de votre fichier.', false],
+]);
+
+test('menace ou doute sans expéditeur lisible : une personne est prévenue', function () {
+    Log::spy();
+    $this->banc->releve(rsoLire('A <a@societe.example.test>, B <b@societe.example.test>', 'Bonjour', 'Je vais porter plainte'));
+    Log::shouldHaveReceived('critical')->once();
+});

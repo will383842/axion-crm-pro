@@ -37,7 +37,7 @@ final class ExtraitTexte
         $html = substr($html, 0, 200_000);
         $html = self::sansBlocs(str_replace([self::CITE, self::RETRAIT, self::FIN, "\r\n", "\r"], ['', '', '', "\n", "\n"], $html));
         // Les motifs ci-dessous s'arrêtent au « < » suivant : temps linéaire, même sans le JIT de PCRE.
-        $html = Pcre::remplacer('#<(https?://[^<>\s]+)>#i', ' $1 ', $html); // adresse entre chevrons (texte d'Outlook) : pas une balise
+        $html = Pcre::remplacer('#<(https?://[^<>\s]+)>#i', ' : $1 ', $html); // adresse entre chevrons (texte d'Outlook) : pas une balise
         // Notre lien de pied garde son adresse : c'est elle qui le distingue d'un « Se désinscrire » écrit par la personne.
         $html = Pcre::remplacerPar('#<a\b([^<>]*)>((?:[^<]|<(?!/?a\b)){0,500}+)</a#i', static function (array $m): string {
             $lien = Pcre::groupes('#\bhref\s*=\s*["\']?\s*(https?://[^"\'\s]+)#i', $m[1]);

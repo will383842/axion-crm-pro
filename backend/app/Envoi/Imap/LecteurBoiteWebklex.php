@@ -39,6 +39,9 @@ final class LecteurBoiteWebklex implements LecteurBoite
     /** Au-delà : message écarté (« à rattacher », sans effet), jamais téléchargé. */
     public const MAX_OCTETS = 262_144;
 
+    /** Objet gardé, en caractères : au-delà (message fabriqué), le reste n'est pas lu. */
+    private const OBJET_MAX = 2000;
+
     /** Délai réseau (secondes) : connexion ET lecture du flux (un seul réglage dans la bibliothèque). */
     public const DELAI_RESEAU_SECONDES = 15;
 
@@ -162,7 +165,7 @@ final class LecteurBoiteWebklex implements LecteurBoite
             }
             $entete = (string) ($message->getHeader()->raw ?? '');
             $references = array_values(array_filter(Pcre::decouper('/[\s,]+/', trim(self::texte($message->getReferences()) ?? '')), static fn (string $r): bool => $r !== ''));
-            $sujetRecu = self::texte($message->getSubject()) ?? '';
+            $sujetRecu = mb_substr(self::texte($message->getSubject()) ?? '', 0, self::OBJET_MAX);
             $sujet = self::decoder($sujetRecu);
             try {
                 $enTetes = AnalyseDsn::enTetes($entete);

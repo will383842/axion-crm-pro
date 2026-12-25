@@ -3,7 +3,9 @@
 use App\Envoi\Liens\ControleurLiens;
 use App\Envoi\Liens\MotifLien;
 use App\Envoi\Liens\TypeCampagne;
+use App\Envoi\Message\ComposeurMessage;
 use App\Envoi\Message\ControleurContenu;
+use App\Envoi\Message\SignatureDkim;
 
 /**
  * Recette V3-V4, R7 (décision prise, plan d'envoi lot 5 bis) : le NOM du site écrit en toutes lettres est permis dès le premier message ;
@@ -109,5 +111,64 @@ test('écritures simples toujours permises', function (string $texte) {
     'signature' => ["Bien à vous,\nClaire\naxion-ia.com"], 'tiret et barre verticale' => ['Claire | axion-ia.com | conseil'], 'puce' => ["• axion-ia.com\n• autre"], 'tiret long' => ['axion-ia.com — conseil'],
     'point puis phrase' => ['Je suis chez axion-ia.com. Merci'], 'virgule' => ['axion-ia.com, votre conseil'], 'deux-points et nombre' => ['axion-ia.com : 3 idées'], 'question' => ['Vous connaissez axion-ia.com ? Oui'],
     'guillemets' => ['« axion-ia.com »'], 'flèche' => ['→ axion-ia.com'], 'une barre ailleurs' => ['Conseil et/ou formation chez axion-ia.com'], 'mot finissant par « at »' => ['Un contrat axion-ia.com'],
+    'option (a)' => ['Option (a) : axion-ia.com'], 'suite de page' => ["axion-ia.com\n…/…"], 'suite de page en points' => ["Je suis chez axion-ia.com.\n\n.../...\nSuite"],
     'variable à côté' => ['Bonjour {{prenom|vous}}, ici axion-ia.com'], 'autre lien loin du nom' => ['Voir https://exemple-envoi.test/x puis axion-ia.com'],
+]);
+
+// ── Suites de #1156 (verdict du 24/12, 19:44) ───────────────────────────────
+
+test('autres formes déguisées refusées', function (string $texte) {
+    foreach ([$texte, $texte . "\nBonne journée"] as $t) {
+        expect(MotifLien::depuis(ndsMotifs($t)[0] ?? ''))->toBe(MotifLien::SitePrincipal);
+    }
+})->with([
+    'arrobase' => ['contact arrobase axion-ia.com'], '[arrobase]' => ['contact[arrobase]axion-ia.com'], '(a)' => ['contact(a)axion-ia.com'], '( a ) espacé' => ['contact ( a ) axion-ia.com'], '[a]' => ['contact[a]axion-ia.com'],
+    'www2' => ['www2. axion-ia.com'], 'w w w' => ['w w w . axion-ia.com'], 'www dot' => ['www dot axion-ia.com'], 'www (dot)' => ['www (dot) axion-ia.com'], 'www point' => ['www point axion-ia.com'], 'sous-domaine dot' => ['blog dot axion-ia.com'],
+    '(@)' => ['contact(@)axion-ia.com'], '[ @ ] espacé' => ['contact [ @ ] axion-ia.com'], '(@) après' => ['axion-ia.com(@)contact'], 'arobaze' => ['contact arobaze axion-ia.com'], 'arrobaze entre tirets' => ['contact-arrobaze-axion-ia.com'],
+    'chemin après « …/… »' => ["axion-ia.com\n…/…\n/offre"], 'points puis chemin' => ["axion-ia.com\n…/offre"], '« …/… » collé au nom' => ['axion-ia.com…/…'],
+    '[.] avant' => ['blog[.]axion-ia.com'], '[.] espacé' => ['blog [ . ] axion-ia.com'], '(.) avant' => ['blog(.)axion-ia.com'], '[.] après' => ['axion-ia.com[.]exemple.test'], '[.] dans le nom' => ['axion-ia[.]com'], '(dot) dans le nom' => ['axion-ia (dot) com'],
+    'chemin après parenthèse' => ['(axion-ia.com)/offre'], 'chemin après point' => ['axion-ia.com. /offre'], 'chemin après virgule' => ['axion-ia.com, /offre'], 'chemin après barre verticale' => ['axion-ia.com|/offre'],
+    'chemin après crochet' => ['[axion-ia.com](/offre)'], 'chemin après guillemet' => ['« axion-ia.com » /offre'], 'antislash après virgule' => ['axion-ia.com, \\offre'],
+]);
+
+test('signature « Prénom Nom / site » et « site / téléphone » : permises', function (string $texte) {
+    foreach ([[$texte, null], [$texte . "\nBonne journée", null], ['', '<p>Bien à vous<br>' . $texte . '</p><hr><p>Suite</p>']] as [$t, $html]) {
+        expect(ndsMotifs($t, $html))->toBe([]);
+        $r = (new ControleurLiens([], 'axion-ia.com'))->analyser("Subject: x\r\n\r\n" . ($html ?? $t), 'envoi.example.test', TypeCampagne::ProspectionFroid, 1);
+        expect($r['bloquants'])->toBe([])->and($r['forcables'])->toBe([]);
+    }
+})->with([
+    'nom' => ['Claire Martin / axion-ia.com'], 'nom composé' => ['Jean-Élie D’Exemple Martin / Axion-IA.com'], 'téléphone' => ['axion-ia.com / 01 00 00 00 00'], 'téléphone collé' => ['axion-ia.com / 0100000000'],
+    'téléphone +33' => ['axion-ia.com / +33 1 00 00 00 00'], 'les deux' => ['Claire Martin / axion-ia.com / 01.00.00.00.00'],
+]);
+
+test('la barre de signature n’ouvre aucune forme de lien', function (string $texte) {
+    expect(MotifLien::depuis(ndsMotifs($texte)[0] ?? ''))->toBe(MotifLien::SitePrincipal);
+})->with([
+    'un seul mot' => ['Voir / axion-ia.com'], 'minuscules' => ['voir ici / axion-ia.com'], 'collée au site' => ['Claire Martin /axion-ia.com'], 'collée au nom' => ['Claire Martin/axion-ia.com'], 'double' => ['Claire Martin / / axion-ia.com'],
+    'schéma' => ['Voir Https / axion-ia.com'], 'schéma et barres' => ['https:// Claire Martin // axion-ia.com'], 'www' => ['Claire Www / axion-ia.com'], 'arobase' => ['Claire At / axion-ia.com'], 'à la ligne' => ["Claire Martin\n/ axion-ia.com"],
+    'chemin en lettres' => ['axion-ia.com / offre'], 'chemin en chiffres' => ['axion-ia.com / 2026'], 'téléphone collé à la barre' => ['axion-ia.com /0100000000'], 'chemin après le téléphone' => ['axion-ia.com / 01 00 00 00 00/offre'],
+    'requête après le téléphone' => ['axion-ia.com / 0100000000?a=1'], 'nom puis chemin' => ['Claire Martin / axion-ia.com/offre'], 'nom venu d’une variable' => ['{{organisation|Claire Martin}} / axion-ia.com'],
+]);
+
+test('le refus nomme le signe en cause', function (string $texte, string $attendu) {
+    $motif = ndsMotifs($texte)[0] ?? '';
+    expect($motif)->toStartWith(MotifLien::CONTENU_SITE_PRINCIPAL)->toContain($attendu)->not->toContain('SECRET')
+        // Relu depuis l'inscription : ni un hôte (« … »), ni deux motifs.
+        ->not->toContain('«')->not->toContain(MotifLien::SEPARATEUR);
+})->with([
+    ['Conseil / axion-ia.com', 'En cause : “/” juste avant le nom.'], ['SECRET @ axion-ia.com', 'En cause : “@” juste avant le nom.'], ['Voir www. axion-ia.com', 'En cause : “www.” juste avant le nom.'], ['Voir https:// axion-ia.com', 'En cause : “https://” juste avant le nom.'],
+    ['site = axion-ia.com', 'En cause : “=” juste avant le nom.'], ['axion-ia.com /SECRET', 'En cause : “/” juste après le nom.'], ['axion-ia.com #IA', 'En cause : “#” juste après le nom.'], ['axion-ia.com, /offre', 'En cause : “, /” juste après le nom.'],
+    ['{{ville|https://}} axion-ia.com', 'En cause : “https://” juste avant le nom.'], ['Site web:axion-ia.com', 'En cause : “:” collé avant le nom.'], ['axion-ia.com, ; /offre', 'En cause : “, /” juste après le nom.'], ['axion-ia.com_SECRET', 'En cause : “_” collé après le nom.'],
+]);
+
+test('une valeur de la base collée au nom du site laisse sa place au repli, les autres valeurs restent', function (string $gabarit, array $valeurs, array $gardees) {
+    expect(ndsMotifs($gabarit))->toBe([]);   // accepté à la rédaction
+    $c = new ComposeurMessage('envoi.example.test', null, SignatureDkim::Serveur);
+    $sures = $c->valeursSures([$gabarit], $valeurs);
+    expect($sures)->toBe($gardees)->and(ndsMotifs($c->rendre($gabarit, $sures)))->toBe([]);
+})->with([
+    'point' => ['{{prenom|Bonjour}}, axion-ia.com {{organisation|votre société}}', ['prenom' => 'Zoé', 'organisation' => '.NET Conseil'], ['prenom' => 'Zoé']], 'dièse' => ['axion-ia.com {{organisation|votre société}}', ['organisation' => '#1 Conseil'], []],
+    'AT' => ['{{organisation|votre société}}, axion-ia.com', ['organisation' => 'SARL AT'], []], 'deux valeurs ensemble' => ['{{prenom|vous}}{{nom|ici}} axion-ia.com', ['prenom' => 'W', 'nom' => 'WW'], []],
+    'sans danger' => ['{{organisation|votre société}}, axion-ia.com', ['organisation' => 'ZZ Conseil'], ['organisation' => 'ZZ Conseil']], 'loin du nom' => ['Bonjour {{organisation|vous}}, ici axion-ia.com', ['organisation' => '.NET Conseil'], ['organisation' => '.NET Conseil']],
 ]);

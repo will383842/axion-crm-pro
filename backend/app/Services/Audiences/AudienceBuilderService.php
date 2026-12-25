@@ -153,6 +153,9 @@ class AudienceBuilderService
 
     private const BATCH_CHUNK_SIZE = 5000;
 
+    /** Le délai de CHAQUE requête de la clôture, qui tient le verrou du segment ; loin sous les 600 s de la tâche. */
+    private const DELAI_CLOTURE_MS = 120_000;
+
     private static function seuilLot(): int
     {
         return max(1, (int) config('crm.audiences.seuil_lot', self::BATCH_THRESHOLD));
@@ -570,7 +573,8 @@ class AudienceBuilderService
     {
         WorkspaceContext::run($espace, function () use ($batch, $audienceId, $empreinte): void {
             $perime = false;
-            $audience = DB::transaction(function () use ($batch, $audienceId, $empreinte, &$perime): ?EmailAudience {
+            $dater = function () use ($batch, $audienceId, $empreinte, &$perime): ?EmailAudience {
+                DB::statement('SET LOCAL statement_timeout = ' . max(1, (int) config('crm.audiences.delai_cloture_ms', self::DELAI_CLOTURE_MS)));
                 $audience = EmailAudience::whereKey($audienceId)->lockForUpdate()->first();
                 // Un lot annulé : un autre calcul l'a remplacé.
                 if ($audience === null || DB::table('job_batches')->where('id', $batch->id)->whereNotNull('cancelled_at')->exists()) {
@@ -587,7 +591,14 @@ class AudienceBuilderService
                     + ['member_count' => AudienceMember::where('audience_id', $audience->id)->count()]);
 
                 return $audience;
-            });
+            };
+            try {
+                $audience = DB::transaction($dater);
+            } catch (\Throwable $e) {
+                // Verrou rendu, rien n'est daté. Lot annulé : l'écran dit aussitôt « pas complet, cliquez », sans attendre la fin de la clôture.
+                $this->annuler('id', $batch->id);
+                throw $e;   // Laravel la met au journal
+            }
             if ($audience === null) {
                 Log::info('Audience refresh via Bus::batch : lot remplacé, ou audience disparue', ['audience_id' => $audienceId, 'batch_id' => $batch->id]);
 
@@ -617,19 +628,22 @@ class AudienceBuilderService
      * Juste avant de dater, sous le verrou de la ligne : ajoute les fiches du segment qui n'y sont pas (entrées dans une plage déjà lue, ou
      * morceau pas encore joué que Laravel croit fini : un worker tué après l'enregistrement fait compter le sien deux fois), puis retire
      * les doubles « fiche sans contact », que l'unicité laisse passer (`contact_id` NULL) quand un morceau est rejoué.
+     *
+     * Jamais de jointure sur `audience_members` : un segment neuf est inconnu des statistiques, Postgres l'estime à une ligne et relirait tout
+     * le segment pour CHAQUE fiche, sous le verrou. `EXCEPT` et une fenêtre ne lisent le segment qu'une fois, quel que soit le plan choisi.
      */
     private function completer(EmailAudience $audience): void
     {
-        $manquantes = $this->buildQuery($audience->workspace_id, $audience->criteria ?? [])
-            ->whereNotExists(static fn ($q) => $q->selectRaw('1')->from('audience_members as am')
-                ->where('am.audience_id', $audience->id)->whereColumn('am.company_id', 'companies.id'))
-            ->pluck('companies.id')->map(static fn ($id): int => (int) $id)->all();
-        foreach (array_chunk($manquantes, self::REFRESH_CHUNK_SIZE) as $ids) {
-            $this->insererMembres($this->lignesMembres($audience, $ids));
+        $fiches = $this->buildQuery($audience->workspace_id, $audience->criteria ?? [])->select('companies.id')->toBase();
+        $manquantes = DB::select("SELECT f.id FROM ({$fiches->toSql()}) f EXCEPT SELECT company_id FROM audience_members WHERE audience_id = ?", [...$fiches->getBindings(), $audience->id]);
+        foreach (array_chunk($manquantes, self::REFRESH_CHUNK_SIZE) as $lignes) {
+            $this->insererMembres($this->lignesMembres($audience, array_map(intval(...), array_column($lignes, 'id'))));
         }
-        DB::delete('DELETE FROM audience_members a USING audience_members b
-            WHERE a.audience_id = ? AND b.audience_id = a.audience_id AND b.company_id = a.company_id
-              AND a.contact_id IS NULL AND (b.contact_id IS NOT NULL OR b.id < a.id)', [$audience->id]);
+        $doubles = DB::select('SELECT id FROM (SELECT id, contact_id, row_number() OVER (PARTITION BY company_id ORDER BY contact_id NULLS LAST, id) AS rang
+            FROM audience_members WHERE audience_id = ?) m WHERE contact_id IS NULL AND rang > 1', [$audience->id]);
+        foreach (array_chunk($doubles, self::MEMBRES_PAR_INSERTION) as $lignes) {
+            AudienceMember::whereIn('id', array_column($lignes, 'id'))->delete();
+        }
     }
 
     /** Les critères ont changé pendant ce calcul, ou un code plus ancien l'a lancé : il est annulé et refait, une seule fois même si plusieurs morceaux le voient ensemble. */

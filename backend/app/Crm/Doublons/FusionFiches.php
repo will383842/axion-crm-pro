@@ -1349,8 +1349,8 @@ final class FusionFiches
                 $remettre('companies', (string) $col, $gardeId, $v, 'champs.' . $col);
             }
         }
-        // Un profil LinkedIn refusé vaut pour toute la personne : le retirer de la gardée rouvrirait son adresse et son numéro. Il y reste.
-        $refuses = self::profilsRefuses($ws, DB::table('contacts')->where('workspace_id', $ws)->whereIn('id', array_values(self::paires($journal['jumeaux'] ?? [])))->pluck('linkedin_url', 'id')->all());
+        // Un profil LinkedIn refusé vaut pour toute la personne : le retirer de la gardée rouvrirait son adresse et son numéro. Il y reste, corbeille comprise.
+        $refuses = self::profilsRefuses($ws, array_column(DB::table('contacts')->where('workspace_id', $ws)->whereIn('id', array_values(self::paires($journal['jumeaux'] ?? [])))->get(['id', 'linkedin_url', 'deleted_at'])->all(), 'linkedin_url', 'id'));
         foreach (array_values((array) ($journal['jumeaux'] ?? [])) as $rang => $j) {
             if (! is_array($j)) {
                 continue;

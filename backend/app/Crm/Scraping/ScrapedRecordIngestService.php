@@ -2,10 +2,14 @@
 
 namespace App\Crm\Scraping;
 
+use App\Crm\Contacts\MetadonneesContact;
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\Identite\CleDePersonne;
+use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Personnes\NatureEmail;
 use App\Crm\Taxonomy;
+use App\Exceptions\OppositionsIllisibles;
 use App\Models\Company;
 use App\Services\Tags\AutoTaggerService;
 use App\Support\ListeSuppression;
@@ -75,7 +79,11 @@ final class ScrapedRecordIngestService
     private ?array $ancresRenvoi = null;
 
     /**
+     * Retour de robot ou import à la main : organisation, adresses et numéros sont relus dans les oppositions juste avant
+     * l'écriture (`GardeCoordonnees`), en un seul lot par message.
+     *
      * @throws ScrapeIngestRejection
+     * @throws OppositionsIllisibles registre illisible ou clé des numéros absente : rien n'est écrit
      */
     public function ingest(ScrapedRecord $record, bool $dryRun = false): ScrapeIngestOutcome
     {
@@ -153,7 +161,11 @@ final class ScrapedRecordIngestService
         }
 
         $this->ancresRenvoi = null;
-        [$companyId, $status, $fieldsWritten] = $this->upsertCompany($record, $workspaceId);
+        $existing = $this->ficheVisee($record, $workspaceId);
+        $personnes = count($record->persons);
+        $record = $this->sansOpposees($record, $workspaceId, $existing);
+        $optedOut = $personnes - count($record->persons);
+        [$companyId, $status, $fieldsWritten] = $this->upsertCompany($record, $workspaceId, $existing);
         // Chantier 5 — les fiches ABSORBÉES dans la fiche visée : une personne
         // retirée de l'une d'elles avant la fusion ne revient pas par l'ancre
         // de la fiche gardée (réserve C, #260).
@@ -166,7 +178,6 @@ final class ScrapedRecordIngestService
         // ── Personnes ───────────────────────────────────────────────────────
         $created = 0;
         $updated = 0;
-        $optedOut = 0;
         $badMx = 0;
         /** @var array<string, int> $skipped motif => nombre de personnes écartées */
         $skipped = [];
@@ -260,10 +271,23 @@ final class ScrapedRecordIngestService
 
     // ── Entreprise ──────────────────────────────────────────────────────────
 
-    /**
-     * @return array{0: int, 1: string, 2: list<string>}
-     */
-    private function upsertCompany(ScrapedRecord $record, string $workspaceId): array
+    /** Le message, moins ce que les oppositions interdisent d'écrire : tout si la fiche visée est opposée, sinon les seules valeurs opposées. */
+    private function sansOpposees(ScrapedRecord $record, string $workspaceId, ?\stdClass $existing): ScrapedRecord
+    {
+        $permis = GardeCoordonnees::filtrer(
+            $workspaceId,
+            array_values(array_filter([$record->companyFields['email_generic'] ?? null, ...$record->channelEmails, ...array_column($record->persons, 'email')])),
+            array_values(array_filter([$record->companyFields['phone'] ?? null, ...$record->channelPhones, ...array_column($record->persons, 'phone')])),
+            $existing->siren ?? $record->siren,
+            $existing->email_generic ?? null,
+            $existing === null ? null : (int) $existing->id,
+        );
+
+        return $record->limiteA($permis['opposee'], $permis['adresses'], $permis['numeros']);
+    }
+
+    /** La fiche visée par le message, ou null s'il faut la créer. */
+    private function ficheVisee(ScrapedRecord $record, string $workspaceId): ?\stdClass
     {
         // Recherche par l'ancre effectivement portée par le message : SIREN
         // (France) ou (pays, foreign_id) pour une entité étrangère. Chercher
@@ -293,6 +317,14 @@ final class ScrapedRecordIngestService
             }
         }
 
+        return $existing;
+    }
+
+    /**
+     * @return array{0: int, 1: string, 2: list<string>}
+     */
+    private function upsertCompany(ScrapedRecord $record, string $workspaceId, ?\stdClass $existing): array
+    {
         if ($existing === null) {
             // Fiche née de la collecte : FROIDE par définition (règle B.2).
             $insert = [
@@ -640,6 +672,10 @@ final class ScrapedRecordIngestService
             if ($id <= 0) {
                 return 'skipped_insert_failed';
             }
+            // Ces sources ne cherchent l'adresse que dans l'organisation : la même personne peut avoir une autre fiche, avec son refus.
+            if (in_array($record->source, self::SOURCES_DEDUP_PAR_ORGANISATION, true)) {
+                EcartTelephone::suivreCreation($workspaceId, $id, CleDePersonne::pour($email), $person['phone'] ?? null, 'ingestion');
+            }
 
             return $emailRejete ? 'created_bad_mx' : 'created';
         }
@@ -656,6 +692,7 @@ final class ScrapedRecordIngestService
         // dédup a pu retrouver cette fiche par `normalized_hash` (nom +
         // entreprise), auquel cas l'adresse entrante n'est pas forcément la
         // sienne.
+        $cle = null;
         if (($existing->person_key ?? null) === null) {
             $cle = CleDePersonne::pour(
                 is_string($existing->email ?? null) && $existing->email !== '' ? $existing->email : $email,
@@ -691,10 +728,7 @@ final class ScrapedRecordIngestService
                 $update['email_status'] = 'invalid';
             }
             if (NatureEmail::de((string) $update['email']) === 'perso') {
-                $metadata = json_decode(is_string($existing->metadata ?? null) ? $existing->metadata : '{}', true);
-                $metadata = is_array($metadata) ? $metadata : [];
-                $metadata['email_nature'] = 'perso';
-                $update['metadata'] = json_encode($metadata, JSON_THROW_ON_ERROR);
+                $update['metadata'] = MetadonneesContact::fusion(['email_nature' => 'perso']);
             }
         }
 
@@ -705,6 +739,8 @@ final class ScrapedRecordIngestService
         }
 
         if ($update === []) {
+            EcartTelephone::suivreCorrection($workspaceId, (int) $existing->id, $existing, $cle === null ? [] : ['person_key' => $cle], 'ingestion');
+
             return $emailRejete ? 'skipped_no_change_bad_mx' : 'skipped_no_change';
         }
 
@@ -712,6 +748,7 @@ final class ScrapedRecordIngestService
         $update['updated_at'] = now();
 
         DB::table('contacts')->where('id', $existing->id)->update($update);
+        EcartTelephone::suivreCorrection($workspaceId, (int) $existing->id, $existing, $update + ($cle === null ? [] : ['person_key' => $cle]), 'ingestion');
 
         return $emailRejete ? 'updated_bad_mx' : 'updated';
     }

@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Services\Audit\AuditHashChain;
+use App\Services\Audit\EchecsJournal;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
@@ -70,6 +71,8 @@ class AuditHashChainLogger
 
     public function handle(Request $request, Closure $next): Response
     {
+        // Lu AVANT : à la déconnexion, le compte n'est plus là après.
+        $auteurAvant = $request->user();
         $response = $next($request);
 
         if (! self::doitJournaliser($request)) {
@@ -82,8 +85,13 @@ class AuditHashChainLogger
         }
 
         try {
-            $userId = optional($request->user())->id;
-            $wsId = app()->bound('workspace.id') ? app('workspace.id') : null;
+            $auteur = $request->user() ?? $auteurAvant;
+            $userId = $auteur?->id;
+            // À la connexion, l'espace n'est pas encore posé (`SetCurrentWorkspace` est passé avant le contrôleur) : sans
+            // celui du compte, la ligne n'aurait aucun espace et aucun écran ne la montrerait.
+            // Idem si le compte a changé pendant la requête (connexion par-dessus une session ouverte).
+            $memeAuteur = $auteur?->id === $auteurAvant?->id;
+            $wsId = $memeAuteur && app()->bound('workspace.id') ? app('workspace.id') : $auteur?->current_workspace_id;
 
             $this->chain->record([
                 // audit_logs.workspace_id et user_id sont typés UUID en Postgres.
@@ -107,12 +115,8 @@ class AuditHashChainLogger
                 'payload_hash' => self::empreinteDuCorps(self::corpsAuditable($request)),
             ]);
         } catch (\Throwable $e) {
-            // Ne pas casser la requête sur erreur d'audit ; logger sentry/glitchtip.
-            // report() peut lui-même lever si Sentry mal configuré : on swallow tout.
-            try {
-                report($e);
-            } catch (\Throwable) { /* swallow */
-            }
+            // La requête n'est pas cassée, mais l'échec est compté et visible (sans SQL ni valeur : ils citent l'adresse).
+            EchecsJournal::noter($e);
         }
 
         return $response;
@@ -121,14 +125,21 @@ class AuditHashChainLogger
     /**
      * Corps haché dans la ligne générique. Import des listes de refus : `contenu` (fichier d'adresses) et `jeton`
      * sont EXCLUS, sinon un refus 401/403 d'un fichier d'une seule adresse serait testable par dictionnaire.
+     * Canal « espace apporteur » : corps ENTIER exclu, accepté ou refusé, pour la même raison (SIRET, critères).
      *
      * @return array<array-key,mixed>
      */
     private static function corpsAuditable(Request $request): array
     {
+        if (EspaceApporteurEteint::vise($request->decodedPath())) {
+            return [];
+        }
         $corps = $request->all();
         if ($request->is('api/v1/envoi/opposition/import')) {
             unset($corps['contenu'], $corps['jeton']);
+        }
+        if ($request->is('api/v1/envoi/opposition', 'api/v1/envoi/opposition/apercu-numero')) {
+            unset($corps['valeur']); // une adresse, ou un numéro : l'espace des numéros s'inverse en quelques minutes
         }
 
         return $corps;
@@ -187,6 +198,11 @@ class AuditHashChainLogger
 
         if (! $route instanceof Route) {
             return $chemin;
+        }
+
+        // Canal « espace apporteur », adresse inexacte : elle peut porter un SIRET ou un critère.
+        if ($route->getName() === 'internal.espace-apporteur.absente') {
+            return EspaceApporteurEteint::PREFIXE . '/{reste}';
         }
 
         foreach ($route->parameters() as $nom => $valeur) {
@@ -283,7 +299,7 @@ class AuditHashChainLogger
      */
     public static function empreinteDuCorps(array $corps): string
     {
-        return hash('sha256', json_encode(self::masquer($corps), JSON_THROW_ON_ERROR));
+        return hash('sha256', json_encode(self::masquer($corps), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
     }
 
     /**

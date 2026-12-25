@@ -79,7 +79,7 @@ function zone() {
           derniere_synchro_le: ilYa(0, 9, 12),
           contacts_vus: 0,
           ce_qui_passe: [
-            'Les destinataires viennent de vos audiences, étiquettes et listes du CRM Pro.',
+            'Les destinataires viennent de vos segments, étiquettes et listes du CRM Pro.',
             'Les désinscriptions et plaintes reviennent au CRM : un contact opposé n’y reçoit plus rien.',
             'Les réponses sont rattachées à la fiche du contact.',
           ],
@@ -199,6 +199,23 @@ const REGEX_ADRESSE = /^[^\s@]+@[a-z0-9.-]+\.[a-z]{2,}$/;
 /** Domaines de messagerie grand public : refusés en portée « domaine » (le serveur fait de même). */
 const DOMAINES_GRAND_PUBLIC = ['gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.fr', 'hotmail.com', 'hotmail.fr', 'outlook.com', 'outlook.fr', 'orange.fr', 'wanadoo.fr', 'free.fr', 'sfr.fr', 'laposte.net'];
 
+/** Un numéro français saisi, en forme internationale ; null s'il ne se lit pas (le serveur lit plus d'écritures). */
+function numeroDemo(saisie: string): string | null {
+  const c = saisie.replace(/[\s.()-]/g, '').replace(/^00/, '+');
+  const m = /^(?:0|\+33)([1-9]\d{8})$/.exec(c);
+  return m ? `+33${m[1]!}` : null;
+}
+
+/** Comme le serveur : 4 premiers signes et 2 derniers. */
+const masquerNumero = (n: string) => `${n.slice(0, 4)}${'*'.repeat(n.length - 6)}${n.slice(-2)}`;
+const NUMERO_ILLISIBLE = 'Numéro illisible. Exemple : 01 99 00 00 00.';
+
+/** Fiches de la démo qui portent ce numéro : les entreprises, les contacts de la démo n'ont pas de téléphone. */
+function apercuNumero(numero: string): S['ApercuNumero'] {
+  const fiches = demoDb.entreprises.tous().filter((e) => numeroDemo(e.phone) === numero).length;
+  return { fiches, partage: fiches > 0, entreprise: fiches > 0, autres_numeros: 0, autres_partages: 0 };
+}
+
 const REPONSE_SUCCES = () => HttpResponse.json({ ok: true, message: 'Enregistré.' });
 
 export const handlers: HttpHandler[] = [
@@ -225,19 +242,32 @@ export const handlers: HttpHandler[] = [
   http.post(api('/envoi/opposition'), async ({ request }) => {
     await delai();
     const corps = (await request.json()) as { portee?: Opposition['portee']; valeur?: string; motif?: string };
-    const valeur = (corps.valeur ?? '').trim().toLowerCase();
+    let valeur = (corps.valeur ?? '').trim().toLowerCase();
     const motifTexte = (corps.motif ?? '').trim();
-    if (valeur === '' || corps.portee === undefined) return erreur(422, 'validation', 'Indiquez une adresse, une organisation ou un domaine.');
+    if (valeur === '' || corps.portee === undefined) return erreur(422, 'validation', 'Indiquez une adresse, une organisation, un domaine ou un numéro.');
     if (motifTexte === '' || motifTexte.length > 500 || motifTexte.includes('@')) {
       return erreur(422, 'validation', 'Le motif compte 1 à 500 caractères et ne contient aucune adresse e-mail.');
     }
     if (corps.portee === 'domaine' && DOMAINES_GRAND_PUBLIC.some((d) => valeur === d || valeur.endsWith(`.${d}`))) {
       return erreur(422, 'validation', 'Domaine de messagerie grand public : l’inscrire bloquerait des personnes sans rapport. Inscrivez plutôt les adresses concernées.');
     }
+    if (corps.portee === 'telephone') {
+      const numero = numeroDemo(valeur);
+      if (numero === null) return erreur(422, 'validation', NUMERO_ILLISIBLE);
+      valeur = masquerNumero(numero); // le numéro entier n'est jamais rendu
+    }
     // Déjà inscrite (même portée, même valeur) : 200 et la ligne existante, aucun doublon (comme le serveur).
     const existante = demoDb.opposition.tous().find((o) => o.portee === corps.portee && o.valeur.toLowerCase() === valeur);
     if (existante) return HttpResponse.json(existante, { status: 200 });
     return HttpResponse.json(inscrire(corps.portee, valeur, motifTexte, 'manuel'), { status: 201 });
+  }),
+
+  // POST de lecture : rien n'est écrit, aucun nom n'est rendu.
+  http.post(api('/envoi/opposition/apercu-numero'), async ({ request }) => {
+    await delai();
+    const corps = (await request.json().catch(() => ({}))) as { valeur?: unknown };
+    const numero = typeof corps.valeur === 'string' ? numeroDemo(corps.valeur) : null;
+    return numero === null ? erreur(422, 'validation', NUMERO_ILLISIBLE) : HttpResponse.json(apercuNumero(numero));
   }),
 
   http.post(api('/envoi/opposition/import'), async ({ request }) => {

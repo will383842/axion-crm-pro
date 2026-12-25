@@ -1,16 +1,24 @@
 <?php
 
 use App\Exceptions\DelaiRequeteDepassee;
+use App\Exceptions\Gestionnaire;
+use App\Http\Controllers\Api\Crm\ReseauApporteursController;
 use App\Http\Middleware\AuditHashChainLogger;
 use App\Http\Middleware\EnforceFirstLoginSetup;
 use App\Http\Middleware\EnsureCrmConsoleV2;
 use App\Http\Middleware\EnsureProduitEnvoi;
 use App\Http\Middleware\EnsureTwoFactorPassed;
+use App\Http\Middleware\EspaceApporteurEteint;
+use App\Http\Middleware\ExigerConfirmationForte;
 use App\Http\Middleware\LimiteDureeRequetesSql;
+use App\Http\Middleware\RefuserCaractereNul;
+use App\Http\Middleware\SessionsRevoquees;
 use App\Http\Middleware\SetCurrentWorkspace;
 use App\Http\Middleware\TrimStringsSaufImportOpposition;
 use App\Services\Auth\AuthService;
 use App\Support\DelaiRequeteSql;
+use App\Support\Pannes\RapportPanne;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -22,17 +30,25 @@ use Spatie\Permission\Exceptions\UnauthorizedException;
 use Spatie\Permission\Middleware\PermissionMiddleware;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
-return Application::configure(basePath: dirname(__DIR__))
+$application = Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__ . '/../routes/web.php',
         api: __DIR__ . '/../routes/api.php',
         commands: __DIR__ . '/../routes/console.php',
-        channels: __DIR__ . '/../routes/channels.php',
         health: '/up',
+    )
+    // Canaux de diffusion : `withRouting(channels:)` poserait `/broadcasting/auth` avec le seul groupe
+    // `web`, sans la garde de révocation (L8-05). On l'enregistre donc ici, avec la garde.
+    ->withBroadcasting(
+        __DIR__ . '/../routes/channels.php',
+        ['middleware' => ['web', 'auth:sanctum', SessionsRevoquees::class]],
     )
     ->withMiddleware(function (Middleware $middleware) {
         // Import des listes de refus : le champ `contenu` n'est jamais rogné (voir la classe).
         $middleware->replace(TrimStrings::class, TrimStringsSaufImportOpposition::class);
+
+        // V4-02 : canal « espace apporteur » éteint = 404 vide, avant la maintenance, le CORS et le routeur.
+        $middleware->prepend(EspaceApporteurEteint::class);
 
         // (A) CETTE API N'A PAS D'ECRAN DE CONNEXION COTE SERVEUR.
         //
@@ -115,10 +131,11 @@ return Application::configure(basePath: dirname(__DIR__))
         // d'authentification elles-memes. Cf. `App\Support\DelaiRequeteSql`,
         // garde : tests/Feature/Infra/DelaiRequetesWebTest.php.
         $middleware->api(
-            prepend: [LimiteDureeRequetesSql::class],
+            prepend: [LimiteDureeRequetesSql::class, RefuserCaractereNul::class],
             remove: [SubstituteBindings::class],
             append: [
                 SetCurrentWorkspace::class,
+                SessionsRevoquees::class,
                 SubstituteBindings::class,
                 EnforceFirstLoginSetup::class,
                 EnsureTwoFactorPassed::class,
@@ -137,6 +154,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'crm-console' => EnsureCrmConsoleV2::class,
             // Lot R00 : 404 si l'espace n'a pas le produit Envoi (source : ProduitsEspace).
             'produit-envoi' => EnsureProduitEnvoi::class,
+            // ENV-L4B : droit fin + code de double authentification propre au geste (`confirmation-forte:envoi.lancer`).
+            'confirmation-forte' => ExigerConfirmationForte::class,
             // Delai SQL elargi pour une route qui en a besoin (exports en flux) :
             // `delai-sql:300`, en secondes.
             'delai-sql' => LimiteDureeRequetesSql::class,
@@ -148,6 +167,14 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
+        // (I) Le rapport global, pour le web, l'API, les commandes, la file et le planificateur : un repère sobre à la place du message.
+        // `false` arrête là l'écriture par défaut ; `journaliser` ne lève jamais et a sa propre voie de secours.
+        $exceptions->report(function (Throwable $e): bool {
+            RapportPanne::journaliser($e);
+
+            return false;
+        });
+
         // (B) TOUT CE QUI VIT SOUS /api REPOND EN JSON, quel que soit l'en-tete
         // `Accept` du client.
         //
@@ -178,6 +205,10 @@ return Application::configure(basePath: dirname(__DIR__))
         // (G) 403 des routes d'envoi : forme du contrat commun.yaml#Erreur ({error, message}, en français).
         // Limité à /api/*/envoi/* : les autres routes gardent le rendu par défaut de Spatie.
         $exceptions->render(function (UnauthorizedException $e, Request $request) {
+            // V2-31b : le lien du réseau ne dit jamais si une fiche existe, même sans droit.
+            if ($request->routeIs('crm.reseau.lien')) {
+                return ReseauApporteursController::introuvable();
+            }
             if (! $request->is('api/*/envoi/*')) {
                 return null;
             }
@@ -209,4 +240,24 @@ return Application::configure(basePath: dirname(__DIR__))
                 'message' => DelaiRequeteSql::MESSAGE,
             ], 503);
         });
+
+        // (H) UN IDENTIFIANT IMPOSSIBLE N'EST PAS UNE PANNE. `/companies/abc` ou un nombre trop grand : PostgreSQL refuse la
+        // conversion (22P02, 22003). 404, mais SEULEMENT si la valeur refusée est un paramètre de l'adresse.
+        $exceptions->render(function (QueryException $e, Request $request) {
+            if (! $request->is('api/*') || ! in_array((string) $e->getCode(), ['22P02', '22003'], true)) {
+                return null;
+            }
+            foreach ($request->route()?->originalParameters() ?? [] as $valeur) {
+                if ($valeur !== '' && str_contains((string) $e->getPrevious()?->getMessage(), '"' . $valeur . '"')) {
+                    return response()->json(['error' => 'introuvable', 'message' => 'Ressource introuvable.'], 404);
+                }
+            }
+
+            return null;
+        });
     })->create();
+
+// Avant tout fournisseur : l'habillage de développement des commandes enveloppe le gestionnaire déjà en place.
+$application->singleton(ExceptionHandler::class, Gestionnaire::class);
+
+return $application;

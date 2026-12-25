@@ -8,10 +8,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Button, EmptyState, Modal, QueryErrorState } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useMesPermissions } from '@/lib/permissions';
 import { dateFr, messageServeur, type CorbeilleLigne } from '../ajout-rapide/types';
 
 export function CorbeilleContacts({ open, onClose }: { open: boolean; onClose: () => void }) {
   const client = useQueryClient();
+  const lectureSeule = useMesPermissions().refuse('supprimer');
   const liste = useQuery<{ data: CorbeilleLigne[] }>({
     queryKey: ['crm', 'contacts-corbeille'],
     enabled: open,
@@ -32,7 +34,7 @@ export function CorbeilleContacts({ open, onClose }: { open: boolean; onClose: (
   const lignes = liste.data?.data ?? [];
 
   return (
-    <Modal open={open} onClose={onClose} title="Corbeille" description="Les personnes retirées ne sont jamais supprimées : vous pouvez les restaurer à tout moment." size="lg">
+    <Modal open={open} onClose={onClose} title="Corbeille" description={`Les personnes retirées ne sont jamais supprimées. ${lectureSeule ? 'Seuls le propriétaire et l’administrateur peuvent les restaurer : demandez-leur.' : 'Vous pouvez les restaurer à tout moment.'}`} size="lg">
       {liste.error !== null && liste.data === undefined ? (
         <QueryErrorState error={liste.error} contexte="la corbeille" onRetry={() => void liste.refetch()} />
       ) : liste.isLoading ? (
@@ -52,6 +54,7 @@ export function CorbeilleContacts({ open, onClose }: { open: boolean; onClose: (
                 </div>
               </div>
               <Button
+                droit="supprimer"
                 variant="secondary"
                 size="sm"
                 className="h-11 md:h-8"

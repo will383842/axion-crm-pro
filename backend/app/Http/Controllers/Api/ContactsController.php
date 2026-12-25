@@ -3,15 +3,17 @@
 namespace App\Http\Controllers\Api;
 
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Opposition\StatutTelephone;
+use App\Crm\Telephone\EtatAppel;
 use App\Http\Controllers\Api\Crm\ContactsGestesController;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\Contact;
 use App\Support\ContactQueryFilters;
 use App\Support\EntreprisesFermees;
 use App\Support\MasquageCoordonnees;
+use App\Support\PanneSansCoordonnee;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Spatie\QueryBuilder\QueryBuilder;
 
@@ -83,13 +85,15 @@ class ContactsController extends ApiController
             }
             $oppositions = (new StatutOpposition)->pourLignes($workspaceId, $lignes);
 
+            // V4-15 : pas de lien d'appel vers une personne qui refuse d'être appelée. Lu par lot, sur toutes ses fiches.
+            $telephones = (new EtatAppel)->pourContacts($workspaceId, array_values(array_map(static fn (Contact $c): int => $c->id, $page->items())));
+
             return $this->ok([
-                'data' => array_map(fn (Contact $c): array => $this->present($c, $masquer, $oppositions[$c->id] ?? null), $page->items()),
+                'data' => array_map(fn (Contact $c): array => $this->present($c, $masquer, $oppositions[$c->id] ?? null) + ['etat_telephone' => $telephones[$c->id] ?? StatutTelephone::INCONNU], $page->items()),
                 'meta' => $this->meta($page->total(), $page->perPage(), $page->currentPage(), $page->lastPage()),
             ]);
         } catch (\Throwable $e) {
-            Log::error('contacts.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('contacts.index failed', $e);
 
             return $this->ok([
                 'data' => [],
@@ -132,7 +136,7 @@ class ContactsController extends ApiController
             'joignabilite' => $c->getAttribute('joignabilite'),
             'email_score' => $c->email_score,
             'phone' => $masquer ? MasquageCoordonnees::telephone($c->phone) : $c->phone,
-            'linkedin_url' => $c->linkedin_url,
+            ...MasquageCoordonnees::lienDePersonne($c->linkedin_url, $masquer),
             'discovery_source' => $c->discovery_source,
             'company_id' => $c->company_id,
             'company' => $c->company === null ? null : [

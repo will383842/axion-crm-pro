@@ -38,7 +38,7 @@ export function MesAudiences() {
     <Card padding="lg" className="flex min-w-0 flex-col gap-3.5">
       <div className="flex items-center justify-between gap-3">
         <h2 id="titre-mes-audiences" className="text-base font-bold text-slate-900">
-          Mes audiences
+          Mes segments
         </h2>
         <Link to="/audiences" className="text-sm font-semibold text-brand-600 hover:text-brand-700">
           Tout voir
@@ -52,17 +52,18 @@ export function MesAudiences() {
           ))}
         </div>
       ) : echec ? (
-        <QueryErrorState error={error} contexte="vos audiences" onRetry={() => void refetch()} />
+        <QueryErrorState error={error} contexte="vos segments" onRetry={() => void refetch()} />
       ) : data?.degraded === true ? (
         <p className="text-sm text-slate-600" data-testid="audiences-indisponibles">
           Chiffre indisponible pour le moment.
         </p>
       ) : audiences.length === 0 ? (
-        <p className="text-sm text-slate-600">Aucune audience pour l’instant.</p>
+        <p className="text-sm text-slate-600">Aucun segment pour l’instant.</p>
       ) : (
         <ul className="flex flex-col gap-2.5" aria-labelledby="titre-mes-audiences">
           {audiences.map((a) => {
             const calculee = a.refreshed_at !== null;
+            const enCours = Boolean(a.calcul_en_cours_depuis);
             const membres = a.member_count.toLocaleString('fr-FR');
             return (
               <li key={a.id}>
@@ -73,11 +74,11 @@ export function MesAudiences() {
                   aria-label={
                     calculee
                       ? `${a.name} : ${membres} membre${a.member_count > 1 ? 's' : ''}`
-                      : `${a.name} : pas encore calculée`
+                      : `${a.name} : ${enCours ? 'calcul en cours' : 'nombre pas encore connu'}`
                   }
                 >
                   <span className="min-w-0 truncate font-semibold">{a.name}</span>
-                  <span className="shrink-0 font-bold tabular-nums">{calculee ? membres : '—'}</span>
+                  <span className="shrink-0 font-bold tabular-nums">{calculee ? membres : enCours ? 'Calcul en cours' : '—'}</span>
                 </Link>
               </li>
             );
@@ -85,7 +86,7 @@ export function MesAudiences() {
         </ul>
       )}
 
-      <p className="text-xs text-slate-500">Mises à jour chaque nuit</p>
+      <p className="text-xs text-slate-500">Mis à jour chaque nuit</p>
     </Card>
   );
 }

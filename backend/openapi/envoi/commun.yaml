@@ -73,7 +73,7 @@ components:
       enum: [brouillon, a_valider, programmee, en_cours, en_pause, terminee, arretee]
     TypeCible:
       type: string
-      enum: [liste, audience, etiquette, carnet]
+      enum: [liste, audience, etiquette, carnet, tous]
     CibleCampagne:
       type: object
       required: [type, reference, libelle, total]
@@ -310,6 +310,22 @@ components:
             classement: { $ref: '#/components/schemas/ClassementReponse' }
             confiance: { type: integer, minimum: 0, maximum: 100 }
         traitee: { type: boolean }
+        extension_stop: { $ref: '#/components/schemas/ExtensionStop' }
+    ExtensionStop:
+      type: object
+      description: |
+        Ce que donnerait un STOP étendu à toute l'organisation, avant de le demander. Présent dans le détail d'une réponse, et dans la
+        liste pour une réponse traitée classée « stop ».
+      required: [etat, exclue, organisation]
+      properties:
+        etat:
+          type: string
+          enum: [possible, enregistree, entreprise_inconnue, sans_siren, inconnu]
+          description: |
+            `enregistree` : un STOP sans date de fin vaut déjà pour cette entreprise. `entreprise_inconnue` (aucune entreprise certaine,
+            ou plusieurs possibles) et `sans_siren` : l'extension est impossible. `inconnu` : l'état n'a pas pu être lu.
+        exclue: { type: [boolean, 'null'], description: L'entreprise est exclue des campagnes aujourd'hui (STOP ou liste du site). Nul si l'état est `inconnu`. }
+        organisation: { oneOf: [{ type: string }, { type: 'null' }], description: Entreprise visée (fiche gardée après une fusion). }
     VersionMessage:
       type: object
       required: [numero, objet, corps, modifie_le]
@@ -405,8 +421,12 @@ components:
         id: { $ref: '#/components/schemas/Identifiant' }
         portee:
           type: string
-          enum: [adresse, organisation, domaine]
-        valeur: { type: string }
+          enum: [adresse, organisation, domaine, telephone]
+          description: |
+            `telephone` : numéro fermé aux appels et aux SMS, depuis une fiche ou depuis l'écran des oppositions.
+        valeur:
+          type: string
+          description: Forme montrable ; une adresse ou un numéro est toujours masqué.
         motif: { type: string }
         inscrite_le: { $ref: '#/components/schemas/Horodatage' }
         source: { $ref: '#/components/schemas/SourceDesinscription' }
@@ -469,6 +489,7 @@ components:
           properties:
             business: { type: boolean }
             vivier: { type: boolean }
+            apporteurs: { type: boolean, description: Le compte peut lire les apporteurs sous contrat. }
         produits:
           type: object
           required: [crm, envoi]

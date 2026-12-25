@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Workspace;
+use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -92,6 +93,12 @@ class ImportMediaFromArcom extends Command
             return self::FAILURE;
         }
 
+        // Sous le rôle applicatif, la RLS refuse toute écriture hors espace courant (42501).
+        return WorkspaceContext::run((string) $workspaceId, fn (): int => $this->importer((string) $workspaceId));
+    }
+
+    private function importer(string $workspaceId): int
+    {
         $url = (string) ($this->option('url') ?: self::DEFAULT_URL);
         $this->info("Téléchargement du fichier ARCOM …\n  {$url}");
 
@@ -119,7 +126,7 @@ class ImportMediaFromArcom extends Command
         $this->info(count($matrix) . ' lignes lues dans le fichier.');
 
         $now = now();
-        $result = self::mapAndDedup($matrix, (string) $workspaceId, $now);
+        $result = self::mapAndDedup($matrix, $workspaceId, $now);
         $rows = $result['rows'];
         $duplicates = $result['duplicates'];
         $skipped = $result['skipped'];
@@ -165,7 +172,7 @@ class ImportMediaFromArcom extends Command
 
         // ── Rattachement company (optionnel, best-effort, une seule requête) ──
         if ($this->option('match-companies')) {
-            $matched = $this->matchCompanies($rows, (string) $workspaceId);
+            $matched = $this->matchCompanies($rows, $workspaceId);
             $this->info("  Rattachement company : {$matched} médias associés à une entreprise.");
         }
 
@@ -185,7 +192,7 @@ class ImportMediaFromArcom extends Command
 
         $stats = $this->mergeMediaRows(
             sourceTag: 'arcom',
-            workspaceId: (string) $workspaceId,
+            workspaceId: $workspaceId,
             rows: $rows,
             // Clé naturelle : l'`arcom_id` synthétique et déterministe
             // (nom + type + catégorie normalisés, cf. self::arcomStableId()) — même

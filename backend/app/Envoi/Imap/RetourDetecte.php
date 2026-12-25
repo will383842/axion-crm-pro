@@ -18,5 +18,7 @@ final class RetourDetecte
         public readonly string $cle,
         public readonly ?string $objet = null,
         public readonly ?string $extrait = null,
+        /** Code DSN d'un rapport de remise (ex. 5.7.1) : sert aux freins par domaine (refus de politique). */
+        public readonly ?string $codeDsn = null,
     ) {}
 }

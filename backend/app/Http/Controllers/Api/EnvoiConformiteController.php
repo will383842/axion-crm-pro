@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Opposition\SansCoordonnees;
 use App\Envoi\Conformite\LecteurAdressesEcartees;
 use App\Envoi\Conformite\LecteurOppositions;
 use App\Support\MasquageCoordonnees;
@@ -18,7 +19,7 @@ class EnvoiConformiteController extends ApiController
     public function desinscriptions(Request $request, LecteurOppositions $lecteur): JsonResponse
     {
         [$ws, $q, $page, $parPage] = $this->entree($request);
-        $r = $lecteur->page($ws, $q, $page, $parPage, ! MasquageCoordonnees::requis());
+        $r = SansCoordonnees::executer(static fn (): array => $lecteur->page($ws, $q, $page, $parPage, ! MasquageCoordonnees::requis(), liensSeuls: true), 'lecture des désinscriptions');
 
         return response()->json([
             'data' => array_map(static fn (array $l): array => [
@@ -36,18 +37,18 @@ class EnvoiConformiteController extends ApiController
     public function opposition(Request $request, LecteurOppositions $lecteur): JsonResponse
     {
         [$ws, $q, $page, $parPage] = $this->entree($request);
-        $r = $lecteur->page($ws, $q, $page, $parPage, ! MasquageCoordonnees::requis());
+        $r = SansCoordonnees::executer(static fn (): array => $lecteur->page($ws, $q, $page, $parPage, ! MasquageCoordonnees::requis()), 'lecture du registre'); // la recherche peut être une adresse
 
         return response()->json([
             'data' => array_map(static fn (array $l): array => [
                 'id' => $l['id'],
-                'portee' => 'adresse',
+                'portee' => $l['portee'],
                 'valeur' => $l['adresse_masquee'],
-                'motif' => $l['canal'] === 'one_click'
+                'motif' => $l['motif'] ?? ($l['canal'] === 'one_click'
                     ? 'Désinscription en un clic depuis l’en-tête du message'
-                    : 'Désinscription depuis le lien du message',
+                    : 'Désinscription depuis le lien du message'),
                 'inscrite_le' => $l['survenue_le'],
-                'source' => LecteurOppositions::SOURCE,
+                'source' => $l['source'],
             ], $r['data']),
             'meta' => $this->meta($page, $parPage, $r['total']),
             'resume' => $lecteur->resume($ws),
@@ -59,7 +60,7 @@ class EnvoiConformiteController extends ApiController
     {
         $v = $request->validate(['motif' => ['nullable', 'string', 'in:' . implode(',', LecteurAdressesEcartees::MOTIFS)]]);
         [$ws, $q, $page, $parPage] = $this->entree($request);
-        $r = $lecteur->page($ws, $v['motif'] ?? null, $q, $page, $parPage, ! MasquageCoordonnees::requis());
+        $r = SansCoordonnees::executer(static fn (): array => $lecteur->page($ws, $v['motif'] ?? null, $q, $page, $parPage, ! MasquageCoordonnees::requis()), 'lecture des adresses écartées');
 
         return response()->json([
             'data' => $r['data'],

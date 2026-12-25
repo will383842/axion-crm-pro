@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ShieldCheck, ShieldOff, UserMinus, UserPlus, Users as UsersIcon } from 'lucide-react';
+import { Link } from '@tanstack/react-router';
+import { LogOut, ShieldCheck, ShieldOff, UserMinus, UserPlus, Users as UsersIcon } from 'lucide-react';
 import {
   Avatar,
   Button,
@@ -14,8 +15,12 @@ import {
   StatusPill,
   cn,
   TableScroll,
+  useFermetureRetenue,
 } from '@/components/ui';
-import { api } from '@/lib/api';
+import { CREATION_PERDUE, api, messageApiLisible, qualifierErreur, reponsePerdue } from '@/lib/api';
+import { P, useMesPermissions } from '@/lib/permissions';
+import { ConfirmerDeconnexion } from '@/features/auth/sessions/ConfirmerDeconnexion';
+import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 import { toast } from 'sonner';
 
 interface UserRow {
@@ -33,9 +38,9 @@ interface UserRow {
 
 const ROLE_OPTIONS = [
   { value: 'viewer', label: 'Lecteur (lecture seule)' },
-  { value: 'operator', label: 'Opérateur (édition)' },
+  { value: 'operator', label: 'Opérateur (peut créer et modifier, sans supprimer)' },
   { value: 'admin', label: 'Administrateur (gère l’équipe)' },
-  { value: 'owner', label: 'Propriétaire' },
+  { value: 'owner', label: 'Propriétaire (accès total)' },
 ];
 
 // 🔴 X39-038 — SIXIEME COLONNE : les actions. Les routes `PUT /users/{user}` et
@@ -138,8 +143,14 @@ export function UsersPage() {
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteName, setInviteName] = useState('');
   const [inviteRole, setInviteRole] = useState('operator');
+  /** Une invitation abandonnée ne revient pas à l'ouverture suivante. */
+  const ouvrirInvitation = () => { setInviteEmail(''); setInviteName(''); setInviteRole('operator'); setOpen(true); };
   // La confirmation de fermeture : on ne ferme jamais un compte sur un seul clic.
   const [aFermer, setAFermer] = useState<UserRow | null>(null);
+  // L8-08 — déconnecter partout : le serveur protège le propriétaire (403) ; ici on n'offre pas le geste.
+  const [aDeconnecter, setADeconnecter] = useState<UserRow | null>(null);
+  const peutGerer = useMesPermissions().a(P.gererUtilisateurs);
+  const { console_v2: consoleOuverte } = useConsoleFeatures();
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['users'],
@@ -203,8 +214,13 @@ export function UsersPage() {
       setInviteRole('operator');
       qc.invalidateQueries({ queryKey: ['users'] });
     },
-    onError: () => toast.error('Impossible de créer le compte'),
+    // Un 422 dit pourquoi (adresse déjà prise, adresse invalide) ; les autres refus gardent la phrase générique.
+    onError: (e) => {
+      if (reponsePerdue(e)) void qc.invalidateQueries({ queryKey: ['users'] });
+      toast.error(reponsePerdue(e) ? CREATION_PERDUE : (qualifierErreur(e).status === 422 ? messageApiLisible(e) : null) ?? 'Impossible de créer le compte');
+    },
   });
+  const invitation = useFermetureRetenue(inviteMut.isPending, () => setOpen(false), inviteMut.isPaused);
 
   // 🔑 CHANGER LE ROLE. `PUT /users/{user}` accepte `name`, `locale`, `timezone`
   // et `role` — jamais `email`, qui est l'identifiant de connexion (le
@@ -222,7 +238,8 @@ export function UsersPage() {
       toast.success('Rôle mis à jour');
       void qc.invalidateQueries({ queryKey: ['users'] });
     },
-    onError: () => toast.error('Impossible de changer le rôle'),
+    // 422 : le serveur dit pourquoi (dernier propriétaire de l'espace).
+    onError: (e) => toast.error((qualifierErreur(e).status === 422 ? messageApiLisible(e) : null) ?? 'Impossible de changer le rôle'),
   });
 
   // Accès par produit (CRM Pro / Envoi) : une case par produit et par personne.
@@ -242,12 +259,13 @@ export function UsersPage() {
   const fermerMut = useMutation({
     mutationFn: async (id: string) =>
       (await api.delete<{ closed: string }>(`/users/${id}`)).data,
-    onSuccess: () => {
+    onSuccess: (_rendu, id) => {
       toast.success('Compte fermé');
-      setAFermer(null);
+      // La réponse de A ne ferme pas la fenêtre ouverte depuis sur B.
+      setAFermer((ouverte) => (ouverte?.id === id ? null : ouverte));
       void qc.invalidateQueries({ queryKey: ['users'] });
     },
-    onError: () => toast.error('Impossible de fermer ce compte'),
+    onError: (e) => toast.error((qualifierErreur(e).status === 422 ? messageApiLisible(e) : null) ?? 'Impossible de fermer ce compte'),
   });
 
   const rows = data?.data ?? [];
@@ -293,13 +311,16 @@ export function UsersPage() {
         // La vraie garde est cote serveur, et c'est elle qui protege.
         actions={
           echec ? null : (
-            <Button
-              variant="primary"
-              iconLeft={<UserPlus className="h-3.5 w-3.5" />}
-              onClick={() => setOpen(true)}
-            >
-              Inviter un utilisateur
-            </Button>
+            <>
+              {consoleOuverte && peutGerer ? <Link to="/console/droits" className="text-sm font-medium text-produit underline">Droits par rôle</Link> : null}
+              <Button
+                variant="primary"
+                iconLeft={<UserPlus className="h-3.5 w-3.5" />}
+                onClick={ouvrirInvitation}
+              >
+                Inviter un utilisateur
+              </Button>
+            </>
           )
         }
       />
@@ -318,7 +339,7 @@ export function UsersPage() {
           title="Aucun utilisateur"
           description="Aucun autre utilisateur pour l’instant."
           action={
-            <Button variant="primary" iconLeft={<UserPlus className="h-3.5 w-3.5" />} onClick={() => setOpen(true)}>
+            <Button variant="primary" iconLeft={<UserPlus className="h-3.5 w-3.5" />} onClick={ouvrirInvitation}>
               Inviter
             </Button>
           }
@@ -328,7 +349,7 @@ export function UsersPage() {
           {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 1020 px
               de largeur minimale de ce tableau etaient coupes net par le
               `overflow-hidden` de la Card, sans aucun moyen de les atteindre. */}
-          <TableScroll template={GRID}>
+          <TableScroll aria-label="Utilisateurs" template={GRID}>
           <div
             className={cn(
               'sticky top-0 z-10 grid items-center gap-3 border-b border-slate-200 bg-slate-50/80 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-slate-600 backdrop-blur',
@@ -360,7 +381,7 @@ export function UsersPage() {
                 <div className="space-y-1.5">
                 <div className="flex flex-wrap gap-1">
                   {(u.roles ?? []).length === 0 ? (
-                    <span className="text-xs text-slate-400">—</span>
+                    <span className="text-xs text-slate-500">—</span>
                   ) : (
                     (u.roles ?? []).map((r) => (
                       <StatusPill key={r} tone={roleToneFor(r)}>
@@ -425,9 +446,9 @@ export function UsersPage() {
                     responsable qui se verrouille dehors ne peut plus etre
                     rouvert PAR LE PRODUIT. L'ecran cesse simplement d'offrir
                     une action vouee au refus. */}
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {moi?.user.id === u.id ? (
-                    <span className="text-xs text-slate-400">Vous</span>
+                    <span className="text-xs text-slate-600">Vous</span>
                   ) : (
                     <>
                       <select
@@ -435,7 +456,7 @@ export function UsersPage() {
                         value={(u.roles ?? [])[0] ?? 'viewer'}
                         onChange={(e) => roleMut.mutate({ id: u.id, role: e.target.value })}
                         disabled={roleMut.isPending}
-                        className="h-8 rounded-lg bg-white px-2 text-xs text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+                        className="h-8 max-w-full rounded-lg bg-white px-2 text-xs text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
                       >
                         {ROLE_OPTIONS.map((o) => (
                           <option key={o.value} value={o.value}>
@@ -450,6 +471,16 @@ export function UsersPage() {
                       >
                         Fermer
                       </Button>
+                      {peutGerer && !(u.roles ?? []).includes('owner') ? (
+                        <Button
+                          variant="secondary"
+                          aria-label={`Déconnecter ${u.name} partout`}
+                          onClick={() => setADeconnecter(u)}
+                          iconLeft={<LogOut className="h-3.5 w-3.5" />}
+                        >
+                          Déconnecter
+                        </Button>
+                      ) : null}
                     </>
                   )}
                 </div>
@@ -462,7 +493,7 @@ export function UsersPage() {
 
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={invitation.fermer}
         title="Inviter un utilisateur"
         // 🔴 X39-027 / D25-001 — cette phrase a annonce, tour a tour, un envoi
         // qui n'avait pas lieu (« Un email d'invitation sera envoye ») puis une
@@ -477,7 +508,7 @@ export function UsersPage() {
         description="Le compte est créé immédiatement, sans mot de passe. La personne reçoit un lien pour en choisir un — et vous saurez, juste après, s’il est réellement parti."
         footer={
           <>
-            <Button variant="secondary" onClick={() => setOpen(false)}>
+            <Button variant="secondary" onClick={invitation.fermer}>
               Annuler
             </Button>
             <Button
@@ -493,7 +524,7 @@ export function UsersPage() {
           </>
         }
       >
-        <div className="space-y-4">
+        <fieldset disabled={inviteMut.isPending} className="min-w-0 space-y-4">
           <label className="block text-sm">
             <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">Email</span>
             <Input
@@ -531,8 +562,19 @@ export function UsersPage() {
               ))}
             </select>
           </label>
-        </div>
+        </fieldset>
+        {invitation.avis}
       </Modal>
+
+      {aDeconnecter !== null ? (
+        <ConfirmerDeconnexion
+          titre="Déconnecter cet utilisateur ?"
+          description={`Toutes les sessions de ${aDeconnecter.name} seront fermées, sur tous ses appareils. Son compte reste ouvert : une nouvelle connexion est possible.`}
+          succes="Sessions fermées sur tous ses appareils."
+          geste={() => api.post(`/users/${aDeconnecter.id}/sessions/fermer`)}
+          onClose={() => setADeconnecter(null)}
+        />
+      ) : null}
 
       {/* 🔑 UNE FERMETURE NE SE FAIT PAS SUR UN CLIC. Le geste est reversible
           cote base (`revoked_at` + suppression douce), mais il coupe l'acces a

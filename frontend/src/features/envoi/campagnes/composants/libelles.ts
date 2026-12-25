@@ -33,6 +33,7 @@ export const PHRASES_BLOCAGE: Record<string, string> = {
   reglage_non_applique: 'boîtes ou plafond choisis, pas encore appliqués par l’envoi',
   preparation_bloquee: 'la préparation de la liste est bloquée',
   aucun_destinataire: 'aucun destinataire retenu',
+  segment_incomplet: 'en attente : le segment n’est pas complet',
   frein_arret_general: 'arrêt général armé',
   frein_pause_automatique: 'pause automatique active',
   sequence_en_pause: 'séquence en pause',
@@ -88,6 +89,16 @@ export function pourcentage(valeur: number, decimales = 1): string {
 
 export function nombre(n: number): string {
   return n.toLocaleString('fr-FR');
+}
+
+/** « 8 / 12 personnes » : personnes ayant reçu au moins un message, sur les personnes inscrites. */
+export function personnesTouchees(touches: number, total: number): string {
+  return `${nombre(touches)} / ${nombre(total)} ${total > 1 ? 'personnes' : 'personne'}`;
+}
+
+/** « 10 messages » : un compte à part, jamais rapporté aux personnes. */
+export function messagesEnvoyes(n: number): string {
+  return `${nombre(n)} ${n > 1 ? 'messages' : 'message'}`;
 }
 
 const heure = new Intl.DateTimeFormat('fr-FR', { timeZone: FUSEAU, hour: '2-digit', minute: '2-digit' });

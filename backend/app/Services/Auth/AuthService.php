@@ -2,10 +2,14 @@
 
 namespace App\Services\Auth;
 
+use App\Crm\Journal\JournalActions;
 use App\Models\User;
 use App\Services\Auth\CodeCourriel\CodesConnexionCourriel;
+use App\Support\EmpreinteIp;
+use App\Support\WorkspaceContext;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
@@ -176,6 +180,9 @@ class AuthService
 
         Auth::login($user, $remember);
         $request->session()->regenerate();
+        // L8-05 : marque d'ouverture, comparée à `users.sessions_valides_depuis`.
+        $request->session()->put('connecte_le', now()->getTimestamp());
+        self::journaliserConnexion('mot_de_passe', $request, $user);
 
         return [
             'user' => $user->fresh(),
@@ -233,6 +240,53 @@ class AuthService
             'ip' => $request->ip(),
             'failed_login_count' => $user?->failed_login_count,
         ] + $extra);
+    }
+
+    /**
+     * L8-07 — une ligne `connexion` dans le journal métier à chaque connexion réussie (l'éventuel
+     * second facteur vient APRÈS). NON BLOQUANT, à l'inverse de L8-03 : un journal en panne ne ferme
+     * pas la porte. La transaction isole l'échec, le contexte d'espace sert la RLS. Ni IP ni
+     * navigateur en clair : une empreinte, et un libellé tiré d'une liste fermée.
+     */
+    public static function journaliserConnexion(string $methode, Request $request, User $user): void
+    {
+        $espace = WorkspaceContext::validIdOrNull($user->current_workspace_id);
+        if ($espace === null) {
+            return; // une ligne du journal appartient toujours à un espace
+        }
+
+        try {
+            WorkspaceContext::run($espace, fn () => DB::transaction(
+                fn () => app(JournalActions::class)->ecrire('connexion', 'user', (string) $user->getKey(), [
+                    'methode' => $methode,
+                    'appareil' => self::appareil((string) $request->userAgent()),
+                    'empreinte_ip' => EmpreinteIp::de($request->ip()),
+                ]),
+            ));
+        } catch (\Throwable $e) {
+            Log::warning('auth.login.journal_indisponible', ['user_id' => $user->id, 'exception' => $e::class]);
+        }
+    }
+
+    /** « Navigateur sur système », tiré de listes fermées : l'en-tête brut est un texte libre d'un tiers. */
+    private static function appareil(string $agent): string
+    {
+        $trouver = static function (array $motifs) use ($agent): ?string {
+            foreach ($motifs as $motif => $nom) {
+                if (preg_match('/' . $motif . '/i', $agent) === 1) {
+                    return $nom;
+                }
+            }
+
+            return null;
+        };
+
+        // L'ordre compte : Edge et Opera s'annoncent aussi « Chrome », Chrome aussi « Safari »,
+        // un iPhone aussi « Mac OS X », Android aussi « Linux ».
+        $navigateur = $trouver(['Edg' => 'Edge', 'OPR\/' => 'Opera', 'Firefox|FxiOS' => 'Firefox', 'Chrome|CriOS' => 'Chrome', 'Safari' => 'Safari']);
+        $systeme = $trouver(['iPhone|iPad' => 'iOS', 'Android' => 'Android', 'Windows' => 'Windows', 'Mac OS X' => 'macOS', 'Linux' => 'Linux']);
+
+        return ($navigateur ?? 'Navigateur inconnu') . ' sur ' . ($systeme ?? 'système inconnu');
     }
 
     public function logout(Request $request): void

@@ -9,6 +9,7 @@ export const commandes: CommandeRecherche[] = [
     id: 'tags-campagne-vers-etiquette',
     libelle: 'Lancer une campagne vers une étiquette',
     produit: 'envoi',
+    droit: 'gererEspace',
     motsCles: ['étiquette', 'campagne', 'cible', 'envoi', 'e-mails'],
     aller: '/tags',
   },

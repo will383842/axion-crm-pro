@@ -13,7 +13,9 @@ import { OngletsSante } from './OngletsSante';
 import { Chargement, Panne, Vide } from './composants/Etats';
 import { Feu, libelleFeu, type EtatFeu } from './composants/Feu';
 import { libelleMotifPause } from '@/features/envoi/conformite/composants/typesAlerte';
-import { MessageEnvoiFerme } from './composants/EnvoiFerme';
+import { MessageEnvoiFerme, estEnvoiFerme } from './composants/EnvoiFerme';
+import { messageErreur } from '../infrastructure/composants/format';
+import { TableauControles } from './composants/TableauControles';
 import { TemoinsFournisseurs, type LigneTemoins } from './composants/TemoinsFournisseurs';
 import { formaterHeure, formaterNombre, formaterPourcent, part } from './composants/formats';
 
@@ -60,6 +62,11 @@ export function SantePage() {
         actions={<Button variant="primary" className="min-h-11 md:min-h-9" iconLeft={<FlaskConical className="h-4 w-4" aria-hidden />} loading={test.isPending} onClick={() => test.mutate()}>Lancer un test</Button>}
       />
       <OngletsSante />
+      {/* Le retour du test se lit dans tous les états, écran vide compris. */}
+      <MessageEnvoiFerme erreur={test.error} />
+      {test.isError && !estEnvoiFerme(test.error) ? (
+        <p role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{messageErreur(test.error, 'Le test n’a pas pu être lancé. Réessayez dans un instant.')}</p>
+      ) : null}
       <div className="mt-4">
         {requete.isLoading ? <Chargement libelle="Chargement de la santé des envois" /> : requete.isError && s === undefined ? (
           <Panne titre="État des envois inconnu" description="Chiffres illisibles. Par prudence, pas de vert." onReessayer={() => void requete.refetch()} />
@@ -86,7 +93,6 @@ export function SantePage() {
                 ))}
               </ul>
             ) : null}
-            <MessageEnvoiFerme erreur={test.error} />
             {test.isSuccess ? <p role="status" className="text-sm text-emerald-700">Test lancé à {formaterHeure(test.data.le)} : les boîtes témoins ont répondu.</p> : null}
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -95,6 +101,16 @@ export function SantePage() {
               <Card><div className="text-xs text-slate-600">Test du matin</div><div className="text-2xl font-bold">{s.test_du_matin.temoins_ok}<small className="text-sm font-normal text-slate-600"> / {s.test_du_matin.temoins_total} témoins</small></div><div className="mt-2"><Feu etat={s.test_du_matin.etat} /></div></Card>
               <Card><div className="text-xs text-slate-600">Alertes ouvertes</div><div className="text-2xl font-bold">{s.alertes}</div><div className="mt-2 text-xs text-slate-600">dans la cloche et par e-mail</div></Card>
             </div>
+
+            <section aria-labelledby="h-controles">
+              <h2 id="h-controles" className="mb-3 text-lg font-bold text-slate-900">Contrôles</h2>
+              <TableauControles donnees={s} />
+              <nav aria-label="Voir aussi" className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                <Link to="/envoi/domaines" className="text-produit hover:underline">Domaines et listes noires</Link>
+                <Link to="/envoi/chauffe" className="text-produit hover:underline">Chauffe</Link>
+                <Link to="/envoi/alertes" className="text-produit hover:underline">Arrêts et alertes</Link>
+              </nav>
+            </section>
 
             <section aria-labelledby="h-temoins">
               <h2 id="h-temoins" className="mb-3 text-lg font-bold text-slate-900">Témoins par fournisseur (14 jours)</h2>
@@ -120,7 +136,7 @@ export function SantePage() {
 
             <section aria-labelledby="h-boites">
               <h2 id="h-boites" className="mb-3 text-lg font-bold text-slate-900">Feux par boîte</h2>
-              <div className="overflow-x-auto">
+              <div role="group" aria-label="Boîtes d’envoi, tableau défilant" tabIndex={0} className="overflow-x-auto">
                 <table className="w-full min-w-[560px] text-left text-sm">
                   <caption className="sr-only">Boîtes d’envoi</caption>
                   <thead className="text-xs text-slate-600"><tr><th scope="col" className="py-2 pr-3">Boîte</th><th scope="col" className="py-2 pr-3">État</th><th scope="col" className="py-2 pr-3 text-right">Aujourd’hui</th><th scope="col" className="py-2 pr-3 text-right">Refus (7 j)</th><th scope="col" className="py-2 text-right">Réponses (7 j)</th></tr></thead>
@@ -134,7 +150,7 @@ export function SantePage() {
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
               <section aria-labelledby="h-rythme">
                 <h2 id="h-rythme" className="mb-3 text-lg font-bold text-slate-900">Rythme par messagerie</h2>
-                <div className="overflow-x-auto">
+                <div role="group" aria-label="Rythme par messagerie, tableau défilant" tabIndex={0} className="overflow-x-auto">
                   <table className="w-full min-w-[420px] text-left text-sm">
                     <caption className="sr-only">Rythme par messagerie destinataire</caption>
                     <thead className="text-xs text-slate-600"><tr><th scope="col" className="py-2 pr-3">Messagerie</th><th scope="col" className="py-2 pr-3 text-right">Envoyés</th><th scope="col" className="py-2 pr-3 text-right">Rythme</th><th scope="col" className="py-2">État</th></tr></thead>

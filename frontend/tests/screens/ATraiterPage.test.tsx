@@ -112,6 +112,66 @@ describe('À traiter — compteur illisible et titres', () => {
   });
 });
 
+describe('À traiter — compteurs réservés au propriétaire', () => {
+  // Le serveur rend `null` pour ces deux compteurs à tout autre rôle : ce n'est pas une panne de lecture.
+  const RESERVES = { doublons: 0, a_rattacher: 0, propositions: null, demandes_rgpd: null };
+
+  it('NON PROPRIÉTAIRE : « Rien à traiter », sans alerte de compteur illisible', async () => {
+    await monter({ handlers: [getJson('/crm/a-traiter/compteurs', RESERVES), getJson('/auth/me', VIEWER)] });
+    expect(await screen.findByText('Rien à traiter pour le moment.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(/pastille du menu est partielle/)).toBeNull();
+  });
+
+  it('NON PROPRIÉTAIRE : un compteur de SES files en échec reste signalé', async () => {
+    await monter({ handlers: [getJson('/crm/a-traiter/compteurs', { ...RESERVES, doublons: null }), getJson('/auth/me', VIEWER)] });
+    expect(await screen.findByRole('alert')).toHaveTextContent('la pastille du menu est partielle');
+  });
+
+  it('PROPRIÉTAIRE : un compteur réservé en panne est signalé', async () => {
+    await monter({ handlers: [getJson('/crm/a-traiter/compteurs', RESERVES), getJson('/auth/me', OWNER)] });
+    expect(await screen.findByRole('alert')).toHaveTextContent('la pastille du menu est partielle');
+    expect(screen.queryByText('Rien à traiter pour le moment.')).toBeNull();
+  });
+
+  it('RÔLE ILLISIBLE (panne de /auth/me) : le doute est signalé, jamais « Rien à traiter »', async () => {
+    await monter({ handlers: [getJson('/crm/a-traiter/compteurs', RESERVES), getStatus('/auth/me', 500)] });
+    expect(await screen.findByRole('alert')).toHaveTextContent('la pastille du menu est partielle');
+    expect(screen.queryByText('Rien à traiter pour le moment.')).toBeNull();
+  });
+
+  it('RÔLE ENCORE ATTENDU : « Lecture des chiffres… », ni alerte ni « Rien à traiter »', async () => {
+    await monter({ handlers: [getJson('/crm/a-traiter/compteurs', { ...RESERVES, doublons: 4 }), http.get(apiUrl('/auth/me'), () => new Promise(() => {}))] });
+    // La pastille de l'onglet prouve que les compteurs, eux, sont arrivés.
+    expect(await screen.findByRole('tab', { name: /^Doublons\s*4$/ })).toBeInTheDocument();
+    expect(screen.getAllByText('Lecture des chiffres…').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(/éléments à traiter/)).toBeNull();
+  });
+});
+
+describe('À traiter — files sans objet (univers vivier)', () => {
+  // Le serveur nomme les files qui n'existent pas dans cet univers : leur `null` n'est pas une panne.
+  const VIVIER = { doublons: 0, a_rattacher: null, propositions: null, demandes_rgpd: 0, sans_objet: ['a_rattacher', 'propositions'] };
+
+  it.each([['propriétaire', OWNER], ['lecteur', VIEWER]])('SANS OBJET, %s : « Rien à traiter », sans alerte', async (_role, moi) => {
+    await monter({ handlers: [getJson('/crm/a-traiter/compteurs', { ...VIVIER, ...(moi === VIEWER ? { demandes_rgpd: null } : {}) }), getJson('/auth/me', moi)] });
+    expect(await screen.findByText('Rien à traiter pour le moment.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('PANNE dans le même univers : l’alerte reste', async () => {
+    await monter({ handlers: [getJson('/crm/a-traiter/compteurs', { ...VIVIER, doublons: null }), getJson('/auth/me', OWNER)] });
+    expect(await screen.findByRole('alert')).toHaveTextContent('la pastille du menu est partielle');
+    expect(screen.queryByText('Rien à traiter pour le moment.')).toBeNull();
+  });
+
+  it('ANCIEN SERVEUR ou liste illisible : le doute reste signalé', async () => {
+    await monter({ handlers: [getJson('/crm/a-traiter/compteurs', { ...VIVIER, sans_objet: 'a_rattacher' }), getJson('/auth/me', OWNER)] });
+    expect(await screen.findByRole('alert')).toHaveTextContent('la pastille du menu est partielle');
+  });
+});
+
 describe('À traiter — les onglets', () => {
   it('l’adresse choisit l’onglet ; une valeur inconnue retombe sur « Doublons »', async () => {
     expect(ongletDeLAdresse('arbitrage')).toBe('arbitrage');

@@ -7,6 +7,7 @@ import {
   Champ,
   CompaniesTableSkeleton,
   EmptyState,
+  LinkedinMasque,
   PageHeader,
   QueryErrorState,
   SearchInput,
@@ -37,10 +38,14 @@ interface Contact {
   email_score?: number | null;
   phone?: string | null;
   linkedin_url?: string | null;
+  /** Le profil existe, mais ce compte ne voit pas les coordonnées (le lien vaut alors `null`). */
+  linkedin_masque?: boolean;
   discovery_source?: string | null;
   company_id?: number | null;
   company?: { id: number; denomination?: string | null } | null;
   opposition?: OppositionStatut;
+  // V4-15 — seul « ouvert » donne un lien d'appel : absent ou inconnu, on ne sait pas si la personne refuse.
+  etat_telephone?: 'ouvert' | 'oppose' | 'inconnu';
 }
 
 interface ContactsResponse {
@@ -264,7 +269,7 @@ export function ContactsListPage() {
           {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 1062 px
               de largeur minimale de ce tableau etaient coupes net par le
               `overflow-hidden` de la Card, sans aucun moyen de les atteindre. */}
-          <TableScroll template={GRID}>
+          <TableScroll aria-label="Contacts" template={GRID}>
           <div
             role="row"
             className={cn(
@@ -344,7 +349,7 @@ export function ContactsListPage() {
                           href={`mailto:${c.email}`}
                           className="inline-flex items-center gap-1.5 truncate text-slate-900 hover:underline dark:text-slate-200"
                         >
-                          <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <Mail className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                           <span className="truncate">{c.email}</span>
                         </a>
                         {c.email_status ? (
@@ -354,23 +359,30 @@ export function ContactsListPage() {
                         ) : null}
                       </div>
                     ) : (
-                      <span className="text-slate-400">—</span>
+                      <span className="text-slate-500">—</span>
                     )}
                   </div>
                   <div>
                     {scoreTone && c.email_score !== null && c.email_score !== undefined ? (
                       <StatusPill tone={scoreTone as StatusTone}>{c.email_score}</StatusPill>
                     ) : (
-                      <span className="text-slate-400">—</span>
+                      <span className="text-slate-500">—</span>
                     )}
                   </div>
                   <div className="truncate text-slate-600 dark:text-slate-300">
-                    {c.phone ? (
+                    {c.phone && c.etat_telephone !== 'ouvert' ? (
+                      <>
+                        <div className="truncate">{c.phone}</div>
+                        <div className="whitespace-normal text-xs text-rose-800 dark:text-rose-200">
+                          {c.etat_telephone === 'oppose' ? 'Ne pas appeler : refus enregistré' : 'Ne pas appeler : oppositions illisibles'}
+                        </div>
+                      </>
+                    ) : c.phone ? (
                       <a
                         href={`tel:${c.phone}`}
                         className="inline-flex items-center gap-1.5 hover:underline"
                       >
-                        <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        <Phone className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                         {c.phone}
                       </a>
                     ) : (
@@ -388,7 +400,7 @@ export function ContactsListPage() {
                       >
                         <Linkedin className="h-3.5 w-3.5" />
                       </a>
-                    ) : null}
+                    ) : c.linkedin_masque === true ? <LinkedinMasque /> : null}
                     <span className="truncate">{c.discovery_source ?? '—'}</span>
                   </div>
                 </div>

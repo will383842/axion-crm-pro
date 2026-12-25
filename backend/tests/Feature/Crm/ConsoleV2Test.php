@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Tests\Support\OriginesJeu;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -89,6 +90,8 @@ function consoleMembership(string $userId, string $workspaceId, string $role = '
         'invited_at' => now(),
         'joined_at' => now(),
     ]);
+    // Le rôle se donne DANS l'espace rattaché : c'est lui qui en ouvre la lecture.
+    OriginesJeu::rattacher(User::query()->findOrFail($userId), $workspaceId, $role, membre: false);
 }
 
 /** @param  array<string, mixed>  $overrides */
@@ -211,6 +214,24 @@ test('drapeau ouvert : /config/features annonce les univers accessibles', functi
         ->assertJsonPath('universes.vivier', false);
 });
 
+test('/config/features annonce les lectures fermées : l’écran ne les demande plus (R1, R2)', function () {
+    $lectures = fn () => $this->getJson('/api/v1/config/features')->assertOk()->json('lectures');
+    config(['prospection_linkedin.active' => false, 'origines.lecture_enabled' => false]);
+    expect($lectures())->toBe(['linkedin' => false, 'origines' => false, 'a_valider' => false]);
+
+    // Interrupteurs allumés : il faut encore le droit (LinkedIn) et la fonction de l'espace (origines).
+    config(['prospection_linkedin.active' => true, 'origines.lecture_enabled' => true]);
+    $this->user->syncRoles(['viewer']);
+    expect($lectures())->toBe(['linkedin' => false, 'origines' => false, 'a_valider' => false]);
+
+    $this->user->syncRoles(['owner']);
+    OriginesJeu::ouvrir($this->workspace->id);
+    expect($lectures())->toBe(['linkedin' => true, 'origines' => true, 'a_valider' => false]);
+    // Ce qui est annoncé ouvert répond vraiment : l'annonce et les gardes ne se contredisent pas.
+    $this->getJson('/api/v1/crm/origines/apercu')->assertOk();
+    $this->getJson('/api/v1/prospection-linkedin/file')->assertOk();
+});
+
 // ── 2. HUB DE CONTACTS ──────────────────────────────────────────────────────
 
 test('contacts-hub liste les entreprises du workspace et filtre par type', function () {
@@ -305,6 +326,27 @@ test('etancheite : un membre du vivier lit le vivier', function () {
         ->assertOk()
         ->assertJsonCount(0, 'data');
 });
+
+test('vivier : la suite ne saute aucun candidat, même seconde ou date absente', function (string $tri) {
+    consoleMembership($this->user->id, $this->vivierId, 'admin');
+    $attendus = [];
+    for ($i = 0; $i < 7; $i++) {
+        $date = '2026-12-01 10:00:00.' . (900000 - $i * 1000) . '+00';
+        $attendus[] = consoleCandidate($this->vivierId, 'ZZ ' . (9 - $i), ['derniere_interaction_at' => $i < 4 && $tri === 'recent' ? null : $date, 'created_at' => $date]);
+    }
+    if ($tri === 'recent') { // sans date : en tête, la plus récente fiche d'abord
+        $attendus = [...array_reverse(array_slice($attendus, 0, 4)), ...array_slice($attendus, 4)];
+    }
+    $vus = [];
+    $suite = '';
+    do {
+        $r = $this->getJson("/api/v1/crm/candidates?per_page=2&sort={$tri}{$suite}")->assertOk();
+        array_push($vus, ...array_column($r->json('data'), 'id'));
+        $suite = '&cursor=' . urlencode((string) $r->json('meta.next_cursor'));
+    } while ($r->json('meta.has_more') === true && count($vus) < 20);
+
+    expect($vus)->toBe($attendus);
+})->with(['recent', 'created', 'nom']);
 
 test('etancheite : une appartenance REVOQUEE ne donne plus acces au vivier', function () {
     consoleMembership($this->user->id, $this->vivierId, 'admin');

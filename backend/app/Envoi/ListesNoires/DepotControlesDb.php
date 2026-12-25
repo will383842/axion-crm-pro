@@ -13,7 +13,8 @@ final class DepotControlesDb implements DepotControles
 
     public function enregistrer(Ressource $r, StatutListe $statut, string $zone, ?string $reponse, bool $pause, DateTimeImmutable $controleLe, ?DateTimeImmutable $pauseLe = null): bool
     {
-        return WorkspaceContext::run($r->workspaceId, function () use ($r, $statut, $zone, $reponse, $pause, $controleLe, $pauseLe): bool {
+        return WorkspaceContext::run($r->workspaceId, fn (): bool => DB::transaction(function () use ($r, $statut, $zone, $reponse, $pause, $controleLe, $pauseLe): bool {
+            $this->verrouiller($r);
             $dernier = $this->dernier($r);
             // Un « listé » dont la pause est déjà posée n'est pas réécrit chaque minute (1 440 lignes/jour).
             if ($dernier !== null && $dernier->statut === $statut->value && $dernier->zone === $zone
@@ -21,7 +22,7 @@ final class DepotControlesDb implements DepotControles
                 && $controleLe->getTimestamp() - strtotime((string) $dernier->controle_le) < self::RAFRAICHISSEMENT_S) {
                 return false;
             }
-            // La pause reste active tant qu'un humain ne l'a pas levée (lot ultérieur) : on la reporte.
+            // La pause reste active tant qu'un humain ne l'a pas levée (`envoi:domaine-lever-pause`) : on la reporte.
             $pauseActive = $pause || ($dernier !== null && (bool) $dernier->pause);
             DB::table('envoi_controles_listes')->insert([
                 'workspace_id' => $r->workspaceId, 'type' => $r->type, 'ressource' => $r->valeur,
@@ -31,7 +32,27 @@ final class DepotControlesDb implements DepotControles
             ]);
 
             return true;
-        });
+        }));
+    }
+
+    /** Verrou de la ressource jusqu'à la fin de la transaction : une levée et un contrôle se suivent, un « listé » n'est jamais recouvert par une levée. */
+    public function verrouiller(Ressource $r): void
+    {
+        DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['envoi_controles_listes|' . strtolower($r->workspaceId) . "|{$r->type}:{$r->valeur}"]);
+    }
+
+    /**
+     * Levée HUMAINE de la pause, à appeler sous {@see self::verrouiller()} et une fois le retrait constaté. Table en ajout seul : le dernier
+     * contrôle est recopié sans sa pause. Sa DATE est gardée, car une levée n'est pas un contrôle et ne doit pas en rajeunir un.
+     */
+    public function leverPause(Ressource $r): void
+    {
+        WorkspaceContext::run($r->workspaceId, fn () => DB::insert(
+            "INSERT INTO envoi_controles_listes (workspace_id, type, ressource, statut, zone, reponse, pause, controle_le)
+             SELECT workspace_id, type, ressource, statut, zone, 'pause_levee', false, controle_le FROM envoi_controles_listes
+             WHERE workspace_id = ? AND type = ? AND ressource = ? ORDER BY id DESC LIMIT 1",
+            [$r->workspaceId, $r->type, $r->valeur],
+        ));
     }
 
     public function dernierStatut(Ressource $r): ?StatutListe

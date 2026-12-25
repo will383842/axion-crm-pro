@@ -74,7 +74,7 @@ test('entrées refusées en 422 : portée inconnue, motif vide/trop long/avec ad
     $this->actingAs($this->proprio)->postJson(R13_URI, $corps)->assertUnprocessable();
     expect(DB::table('envoi_oppositions_registre')->count())->toBe(0);
 })->with([
-    'portée inconnue' => [['portee' => 'telephone', 'valeur' => '0102030405', 'motif' => 'x']],
+    'portée inconnue' => [['portee' => 'fax', 'valeur' => '0102030405', 'motif' => 'x']],
     'motif vide' => [['portee' => 'domaine', 'valeur' => 'zz-a.example.invalid', 'motif' => '']],
     'motif trop long' => [['portee' => 'domaine', 'valeur' => 'zz-a.example.invalid', 'motif' => str_repeat('a', 501)]],
     'motif avec adresse' => [['portee' => 'domaine', 'valeur' => 'zz-a.example.invalid', 'motif' => 'écrit par jean@zz-a.example.invalid']],

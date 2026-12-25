@@ -19,21 +19,26 @@ import { fileURLToPath } from 'node:url';
 import { renderScreen } from '../helpers/renderScreen';
 import { FEATURES_ENVOI_SEUL, FEATURES_LES_DEUX_PRODUITS, getJson, handlersEnvoi } from '../msw/handlers';
 
-/** Les 10 entrées d'Envoi, dans l'ordre des maquettes validées (campagnes.html). */
+/**
+ * Les entrées d'Envoi dans le menu à deux niveaux (rubrique « E-mails », structure validée le 20/12), dans l'ordre.
+ *
+ * Filet modifié : pourquoi — le nouveau menu fait foi (décision du responsable du projet). Il ne montre plus les
+ * 10 entrées plates d'avant : Boîtes, Domaines, Serveurs, Chauffe et Alertes ne sont plus des entrées du menu
+ * (elles s'ouvrent depuis Santé des envois et les réglages d'Envoi). Les 5 autres restent, et « Séquences » (« Relances auto » jusqu'au 24/12/2026),
+ * « Messages types » et « Résultats » s'ajoutent. Même garantie : passer à Envoi montre EXACTEMENT les entrées
+ * d'Envoi attendues dans l'ordre, et rien du CRM dans le panneau ouvert.
+ */
 const ENTREES_ENVOI: ReadonlyArray<readonly [string, string]> = [
   ['/envoi/campagnes', 'Campagnes'],
+  ['/envoi/sequences', 'Séquences'],
+  ['/envoi/campagnes/messages', 'Messages types'],
   ['/envoi/reponses', 'Réponses'],
-  ['/envoi/boites', 'Boîtes d’envoi'],
-  ['/envoi/domaines', 'Domaines'],
-  ['/envoi/serveurs', 'Serveurs et adresses IP'],
-  ['/envoi/chauffe', 'Chauffe'],
+  ['/envoi/campagnes/resultats', 'Résultats'],
   ['/envoi/sante', 'Santé des envois'],
   ['/envoi/desinscriptions', 'Désinscriptions'],
-  ['/envoi/alertes', 'Alertes d’envoi'],
-  ['/envoi/reglages', 'Réglages d’envoi'],
 ];
 
-const ATTERRISSAGES = ['/', '/companies', '/envoi/campagnes', '/envoi/domaines'];
+const ATTERRISSAGES = ['/', '/companies', '/envoi/campagnes', '/envoi/campagnes/messages'];
 
 function racineDeLaCoquille(): HTMLElement {
   const racine = document.querySelector<HTMLElement>('[data-coquille]');
@@ -86,7 +91,7 @@ describe('Sélecteur de produit', () => {
     expect(crm.querySelector('[data-pastille-produit]')?.textContent).toBe('C');
   });
 
-  it('passer à Envoi montre les 10 entrées et l’identité turquoise', async () => {
+  it('passer à Envoi montre les entrées d’Envoi (rubrique E-mails) et l’identité turquoise', async () => {
     const vue = await monter('/companies', FEATURES_LES_DEUX_PRODUITS);
     expect(racineDeLaCoquille()).toHaveAttribute('data-produit', 'crm');
 
@@ -96,14 +101,17 @@ describe('Sélecteur de produit', () => {
     await waitFor(() => expect(vue.router.state.location.pathname).toBe('/envoi/campagnes'));
     await waitFor(() => expect(racineDeLaCoquille()).toHaveAttribute('data-produit', 'envoi'));
 
-    const nav = screen.getByRole('navigation', { name: 'Navigation principale' });
-    const liens = within(nav).getAllByRole('link');
-    expect(liens.map((a) => a.getAttribute('href'))).toEqual(ENTREES_ENVOI.map(([to]) => to));
+    // La rubrique « E-mails » s'ouvre seule selon l'URL : son panneau porte exactement les entrées d'Envoi.
+    const panneau = await screen.findByRole('navigation', { name: 'E-mails' });
+    const liens = within(panneau).getAllByRole('link');
+    // Le bloc d'état des envois (pied du panneau) est un lien de plus, vers Santé des envois : on le met de côté.
+    const entrees = liens.filter((a) => !a.closest('[data-testid="bloc-etat-envois"]'));
+    expect(entrees.map((a) => a.getAttribute('href'))).toEqual(ENTREES_ENVOI.map(([to]) => to));
     for (const [, libelle] of ENTREES_ENVOI) {
-      expect(within(nav).getByText(libelle)).toBeInTheDocument();
+      expect(within(panneau).getByText(libelle)).toBeInTheDocument();
     }
-    // Aucun reste du menu du CRM dans l'espace Envoi.
-    expect(within(nav).queryByText('Entreprises')).toBeNull();
+    // Aucun reste du menu du CRM dans le panneau ouvert.
+    expect(within(panneau).queryByText('Entreprises')).toBeNull();
 
     // La teinte d'Envoi est bien celle des maquettes validées.
     const css = readFileSync(
@@ -122,9 +130,11 @@ describe('Sélecteur de produit', () => {
     await waitFor(() => expect(vue.router.state.location.pathname).toBe('/envoi/campagnes'));
 
     // Dans Envoi, on ouvre une autre page : elle sera rendue au retour.
-    const nav = screen.getByRole('navigation', { name: 'Navigation principale' });
-    await userEvent.click(within(nav).getByRole('link', { name: /Domaines/ }));
-    await waitFor(() => expect(vue.router.state.location.pathname).toBe('/envoi/domaines'));
+    // Filet modifié : pourquoi — « Domaines » n'est plus une entrée du menu ; « Messages types » joue le même rôle
+    // (une autre page d'Envoi que celle d'arrivée, qui doit être rendue au retour).
+    const panneau = await screen.findByRole('navigation', { name: 'E-mails' });
+    await userEvent.click(within(panneau).getByRole('link', { name: /Messages types/ }));
+    await waitFor(() => expect(vue.router.state.location.pathname).toBe('/envoi/campagnes/messages'));
 
     const selecteurEnvoi = screen.getByRole('navigation', { name: 'Choisir le produit' });
     await userEvent.click(within(selecteurEnvoi).getByRole('link', { name: /CRM Pro/ }));
@@ -134,6 +144,6 @@ describe('Sélecteur de produit', () => {
     // Et l'aller suivant vers Envoi rend la dernière page d'Envoi.
     const selecteurCrm = screen.getByRole('navigation', { name: 'Choisir le produit' });
     await userEvent.click(within(selecteurCrm).getByRole('link', { name: /Envoi/ }));
-    await waitFor(() => expect(vue.router.state.location.pathname).toBe('/envoi/domaines'));
+    await waitFor(() => expect(vue.router.state.location.pathname).toBe('/envoi/campagnes/messages'));
   });
 });

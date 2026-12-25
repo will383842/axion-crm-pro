@@ -9,6 +9,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -20,6 +21,7 @@ uses(TestCase::class, RefreshDatabase::class);
 beforeEach(function () {
     $this->seed(PermissionsAndRolesSeeder::class);
     Carbon::setTestNow('2026-12-16 10:00:00');
+    Sleep::fake(); // attente entre deux requêtes notée au lieu d'être dormie ; vraie attente : TransportRythmeTest
     Http::preventStrayRequests();
 });
 
@@ -97,6 +99,8 @@ test('recette assistée : propriétaire 201, version ajoutée (origine claude, c
     expect($l->origine)->toBe('claude')->and((int) $l->cout_claude_micro)->toBeGreaterThan(0)->and($l->workspace_id)->toBe($e);
     Queue::assertPushed(EssaiRecetteJob::class, fn ($j) => $j->siteId === $s && $j->version === 1 && $j->espaceCible === $e);
     Http::assertSent(fn ($q) => $q->url() !== 'https://api.anthropic.com/v1/messages' || (! str_contains($q->body(), '0400000002') && str_contains($q->body(), 'tel:')));
+
+    Sleep::assertSequence(array_fill(0, 1, Sleep::for(1000)->milliseconds())); // politesse : robots.txt, puis la page
 
     [, $op, $s2] = anEspaceEtSite('operator');
     $this->actingAs($op)->postJson("/api/v1/collecte/sites/{$s2}/recette-assistee", $url)->assertForbidden();

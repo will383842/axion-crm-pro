@@ -1,14 +1,15 @@
 /**
  * V1-32 — Collecte, « Vue d'ensemble » : une carte par système du registre.
- * États : chargé / exécuteur pas installé / jamais lancé / anomalie, et panne de l'API
+ * États : chargé / exécuteur pas installé / aucun passage enregistré / déjà lancé / anomalie, et panne de l'API
  * (`QueryErrorState` : une panne ne se lit JAMAIS « aucun système »).
  */
 import { Link } from '@tanstack/react-router';
 import { Card, EmptyState, PageHeader, QueryErrorState, Skeleton, StatusPill, type StatusTone } from '@/components/ui';
-import { etatDeCarte, formaterDate, LIBELLE_ETAT_CARTE, type EtatCarte, type SystemeCollecte } from './types';
+import { CollectesGithub } from '@/features/collecte-github/CollectesGithub';
+import { dernierPassageConnu, etatDeCarte, formaterDate, LIBELLE_ETAT_CARTE, type EtatCarte, type SystemeCollecte } from './types';
 import { useSystemesCollecte } from './useCollecte';
 
-const TON: Record<EtatCarte, StatusTone> = { charge: 'success', pas_installe: 'neutral', jamais_lance: 'info', anomalie: 'danger', arrete: 'warning', ferme: 'warning' };
+const TON: Record<EtatCarte, StatusTone> = { charge: 'success', pas_installe: 'neutral', sans_passage: 'neutral', deja_lance: 'info', anomalie: 'danger', arrete: 'warning', ferme: 'warning' };
 
 export function CarteSysteme({ systeme }: { systeme: SystemeCollecte }) {
   const etat = etatDeCarte(systeme);
@@ -22,7 +23,7 @@ export function CarteSysteme({ systeme }: { systeme: SystemeCollecte }) {
       </div>
       <dl className="grid grid-cols-2 gap-x-3 gap-y-1 px-4 pb-4 text-sm text-slate-600 dark:text-slate-300">
         <dt>Dernier passage</dt>
-        <dd>{systeme.dernier_passage ? formaterDate(systeme.dernier_passage.debut_le) : 'Aucun'}</dd>
+        <dd>{dernierPassageConnu(systeme)}</dd>
         <dt>Prochain passage</dt>
         <dd>{systeme.prochain_passage ? formaterDate(systeme.prochain_passage) : 'Non planifié'}</dd>
       </dl>
@@ -58,6 +59,7 @@ export function CollecteVueEnsemblePage() {
           ))}
         </div>
       )}
+      <CollectesGithub />
     </div>
   );
 }

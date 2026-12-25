@@ -9,6 +9,7 @@
  *  · les 4 états, l'accessibilité et le 360 px.
  */
 import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import { controleAxe, ouvrirDemo, passage360 } from './outils';
 
 test.describe('DM2-REP — réponses', () => {
@@ -53,6 +54,123 @@ test.describe('DM2-REP — réponses', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Réponses traitées' })).toBeVisible();
     await expect(page.getByText('Paul Morin').first()).toBeVisible();
   });
+
+  for (const largeur of [1280, 360]) {
+    test(`un STOP déjà classé s’étend à l’organisation, au clavier, à ${largeur} px ; contraste et axe`, async ({ page }) => {
+      const axe = async () => {
+        // Fenêtre encore en train d'apparaître : ses couleurs seraient mesurées à demi transparentes.
+        await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished)));
+        const { violations } = await new AxeBuilder({ page }).include('main, [role="dialog"]').analyze();
+        expect(violations.filter((v) => v.impact === 'critical' || v.impact === 'serious').flatMap((v) => v.nodes.map((n) => `${v.id} ${n.html}`))).toEqual([]);
+      };
+      await page.setViewportSize({ width: largeur, height: 800 });
+      await ouvrirDemo(page, '/envoi/reponses', { offre: 'envoi' });
+      await page.getByRole('list', { name: 'Réponses à traiter' }).getByRole('button', { name: /Paul Morin/ }).click();
+      await expect(page.getByRole('list', { name: 'Fil de la conversation' })).toBeVisible();
+      await axe();
+      await page.getByRole('button', { name: /STOP/ }).click();
+      await expect(page.getByRole('dialog').getByRole('checkbox', { name: /Étendre à toute l’organisation/ })).not.toBeChecked();
+      await axe();
+      await page.getByRole('dialog').getByRole('button', { name: 'Confirmer le STOP' }).click();
+      await page.getByRole('link', { name: /Traitées/ }).click();
+      const etendre = page.getByRole('button', { name: 'Étendre à toute l’organisation le STOP de Paul Morin' });
+      await expect(etendre).toBeVisible();
+      await axe();
+      await etendre.press('Enter');
+      const fenetre = page.getByRole('dialog');
+      await axe();
+      await fenetre.getByRole('button', { name: 'Étendre à toute l’organisation' }).press('Enter');
+      await expect(page.getByText('L’entreprise n’est plus à démarcher')).toBeVisible();
+      await expect(etendre).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    });
+  }
+
+  for (const largeur of [1280, 360]) {
+    test(`plus de 100 réponses : la page suivante au clavier, puis un classement hors ligne, à ${largeur} px ; axe`, async ({ page, context }) => {
+      const verifier = async () => {
+        const { violations } = await new AxeBuilder({ page }).include('main').analyze();
+        expect(violations.filter((v) => v.impact === 'critical' || v.impact === 'serious').flatMap((v) => v.nodes.map((n) => `${v.id} ${n.html}`))).toEqual([]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+      };
+      // Réponses fictives ajoutées au journal de la démo, comme des gestes déjà faits : 120 STOP traités, 120 réponses à traiter.
+      await page.addInitScript(() => {
+        if (sessionStorage.getItem('axion-demo:journal') !== null) return;
+        const gestes = ['stop', 'question'].flatMap((classement) => Array.from({ length: 120 }, (_, n) => ({ sorte: 'ajouter', collection: 'reponses', valeur: {
+          id: `rep-e2e-${classement}-${n}`, recue_le: new Date(Date.UTC(2020, 0, 2) - n * 60_000).toISOString(), campagne_id: null, destinataire_id: null, boite_id: 'boi-claire', de: `e${n}@essai.example`,
+          prenom: 'Essai', nom: `${classement}-${n}`, organisation: 'Boulangerie des Tilleuls', objet: 'RE: essai', extrait: 'Texte fictif.', classement, suggestion: { classement, confiance: 90 }, traitee: classement === 'stop' } })));
+        sessionStorage.setItem('axion-demo:journal', JSON.stringify({ version: 1, gestes }));
+      });
+      await page.setViewportSize({ width: largeur, height: 800 });
+      const pages = page.getByRole('navigation', { name: 'Pages des réponses' });
+
+      await ouvrirDemo(page, '/envoi/reponses/traitees', { offre: 'envoi' });
+      await expect(pages).toContainText(/Page 1 sur 2 · 1\d\d réponses/);
+      await expect(page.getByRole('listitem', { name: 'Réponse de Essai stop-119' })).toHaveCount(0);
+      await verifier();
+      await pages.getByRole('button', { name: 'Suivant' }).press('Enter');
+      await expect(pages).toContainText('Page 2 sur 2');
+      await expect(page.getByRole('button', { name: 'Étendre à toute l’organisation le STOP de Essai stop-119' })).toBeVisible();
+      await verifier();
+
+      await page.getByRole('link', { name: /À traiter/ }).click();
+      await expect(pages).toContainText('Page 1 sur 2');
+      await pages.getByRole('button', { name: 'Suivant' }).press('Enter');
+      await expect(pages).toContainText('Page 2 sur 2');
+      await expect(page.getByRole('article', { name: /^Réponse de Essai question-/ })).toBeVisible();
+      await context.setOffline(true);
+      await page.keyboard.press('1');
+      await expect(page.getByRole('alert').filter({ hasText: 'Vous êtes hors ligne : rien n’est parti' })).toBeVisible();
+      await verifier();
+      await context.setOffline(false);
+    });
+  }
+
+  for (const largeur of [1280, 360]) {
+    test(`hors ligne, répondre et créer une fiche : dit, la saisie reste ; recherche par adresse exacte, à ${largeur} px ; axe`, async ({ page, context }) => {
+      const horsLigne = page.getByRole('alert').filter({ hasText: 'Vous êtes hors ligne : rien n’est parti' });
+      const verifier = async () => {
+        await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished)));
+        const { violations } = await new AxeBuilder({ page }).include('main, [role="dialog"]').analyze();
+        expect(violations.filter((v) => v.impact === 'critical' || v.impact === 'serious').flatMap((v) => v.nodes.map((n) => `${v.id} ${n.html}`))).toEqual([]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+      };
+      await page.setViewportSize({ width: largeur, height: 800 });
+      await ouvrirDemo(page, '/envoi/reponses', { offre: 'envoi' });
+      const zone = page.getByRole('textbox', { name: 'Votre réponse' });
+      await zone.fill('Texte fictif.');
+      await context.setOffline(true);
+      await page.getByRole('button', { name: 'Envoyer la réponse' }).click();
+      await expect(horsLigne).toBeVisible();
+      await expect(zone).toHaveValue('Texte fictif.');
+      await verifier();
+      await context.setOffline(false);
+
+      await ouvrirDemo(page, '/envoi/reponses/a-rattacher', { offre: 'envoi' });
+      await page.getByRole('button', { name: /Créer une nouvelle fiche/ }).first().click();
+      await context.setOffline(true);
+      await page.getByRole('dialog').getByRole('button', { name: 'Créer la fiche' }).click();
+      await expect(horsLigne).toBeVisible();
+      await verifier();
+      await context.setOffline(false);
+      await expect(page.getByRole('dialog')).toBeVisible();
+
+      await ouvrirDemo(page, '/envoi/reponses/traitees', { offre: 'envoi' });
+      await page.getByRole('searchbox', { name: 'Rechercher une adresse e-mail exacte' }).fill('absente@essai.example');
+      await expect(page.getByText('seulement l’adresse e-mail exacte')).toBeVisible();
+      await verifier();
+      // Comme le serveur : le nom d'une réponse listée ne la trouve pas, son adresse entière si.
+      const champ = page.getByRole('searchbox', { name: 'Rechercher une adresse e-mail exacte' });
+      await champ.fill('');
+      const ligne = page.getByRole('listitem', { name: /^Réponse de / }).first();
+      const nom = (await ligne.getAttribute('aria-label'))!.replace('Réponse de ', '');
+      const adresse = (await ligne.innerText()).match(/\S+@\S+/)![0];
+      await champ.fill(nom);
+      await expect(page.getByText('seulement l’adresse e-mail exacte')).toBeVisible();
+      await champ.fill(adresse);
+      await expect(page.getByRole('listitem', { name: `Réponse de ${nom}` }).first()).toBeVisible();
+    });
+  }
 
   test('à rattacher : rattacher une réponse à une fiche', async ({ page }) => {
     await ouvrirDemo(page, '/envoi/reponses/a-rattacher', { offre: 'envoi' });

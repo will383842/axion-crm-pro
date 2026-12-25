@@ -12,6 +12,7 @@ import {
   type FicheBoite,
   type ReglagesBoite,
 } from './composants/api';
+import { AccesReleveBoite } from './composants/AccesReleveBoite';
 import { Entete } from './composants/Entete';
 import { messageDroits, PERMISSION_REACTIVER, PERMISSION_SUSPENDRE, useDroitsBoites } from './composants/permissions';
 import { Etats } from './composants/Etats';
@@ -192,6 +193,7 @@ export function BoitePage() {
       {boite && droits.charges && !permis ? <p className="mb-3 text-xs text-slate-600">{raison}</p> : null}
       {erreurGeste ? <div className="mb-3"><MessageErreur>{erreurGeste}</MessageErreur></div> : null}
       <Etats requete={requete} contexte="cette boîte d’envoi">{(fiche) => <Contenu fiche={fiche} />}</Etats>
+      {boite && droits.reactiver ? <AccesReleveBoite boiteId={boite.id} /> : null}
     </div>
   );
 }

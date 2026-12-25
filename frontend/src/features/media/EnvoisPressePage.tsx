@@ -4,8 +4,9 @@ import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Card, EmptyState, Input, KpiCard, PageHeader, Spinner } from "@/components/ui";
 import { useProduits } from "@/features/socle/produits/useProduits";
+import { useMesPermissions } from "@/lib/permissions";
 import { api } from "@/lib/api";
-import { KINDS, dateFr, libelleKind } from "./JournalPresse";
+import { dateFr, libelleKind } from "./JournalPresse";
 
 /**
  * REGISTRE DES ENVOIS PRESSE — « à qui a-t-on envoyé quoi, et quand ».
@@ -58,10 +59,25 @@ interface EnvoisResponse {
   };
 }
 
+/**
+ * Pastilles de la maquette. « Appel » reste absent : le serveur ne le range pas dans le registre presse
+ * (registre vide sans explication) — ESCALADE dans la PR.
+ */
+const PASTILLES: Array<{ value: string; libelle: string }> = [
+  { value: "", libelle: "Tout" },
+  { value: "press_release_sent", libelle: "Communiqué" },
+  { value: "press_followup", libelle: "Relance" },
+  { value: "press_reply", libelle: "Réponse" },
+  { value: "press_coverage", libelle: "Retombée" },
+  { value: "linkedin_message", libelle: "LinkedIn" },
+];
+
 export function EnvoisPressePage() {
   // « Envoyer un communiqué » ouvre une campagne d'Envoi : seulement si le
   // produit Envoi est actif pour cet espace (absent en production).
   const produits = useProduits();
+  // Créer une campagne est réservé par le serveur (`workspaces.manage`) : pas de bouton qui mènerait à un refus.
+  const { refuse } = useMesPermissions();
   const [kind, setKind] = useState<string>("");
   const [q, setQ] = useState("");
 
@@ -76,17 +92,13 @@ export function EnvoisPressePage() {
     },
   });
 
-  // Seules les natures listées par le back sont acceptées en filtre : proposer
-  // « Appel » ici renverrait un registre vide sans expliquer pourquoi.
-  const naturesFiltrables = KINDS.filter((k) => k.value.startsWith("press_"));
-
   return (
     <div>
       <PageHeader
         title="Envois et retombées"
         subtitle="Ce qui est parti à la presse, à qui, et quand — envois, relances, réponses et retombées."
         actions={
-          produits.envoi === "actif" ? (
+          produits.envoi === "actif" && !refuse("gererEspace") ? (
             <Link to="/envoi/campagnes/nouvelle">
               <Button variant="primary" size="md">Envoyer un communiqué</Button>
             </Link>
@@ -109,19 +121,20 @@ export function EnvoisPressePage() {
       ) : null}
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <select
-          aria-label="Geste"
-          value={kind}
-          onChange={(e) => setKind(e.target.value)}
-          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-        >
-          <option value="">Tous les gestes presse</option>
-          {naturesFiltrables.map((k) => (
-            <option key={k.value} value={k.value}>
-              {k.label}
-            </option>
+        <div role="radiogroup" aria-label="Geste" className="flex flex-wrap gap-2">
+          {PASTILLES.map((p) => (
+            <button
+              key={p.value}
+              type="button"
+              role="radio"
+              aria-checked={kind === p.value}
+              onClick={() => setKind(p.value)}
+              className={`min-h-9 rounded-full border px-3 text-sm font-medium ${kind === p.value ? "border-brand-600 bg-brand-600 text-white" : "border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"}`}
+            >
+              {p.libelle}
+            </button>
           ))}
-        </select>
+        </div>
         <Input
           aria-label="Recherche"
           value={q}
@@ -150,7 +163,8 @@ export function EnvoisPressePage() {
         />
       ) : (
         <Card padding="none" className="overflow-hidden">
-          <table className="w-full text-sm">
+          <div role="group" aria-label="Tableau des envois" tabIndex={0} className="overflow-x-auto">
+          <table className="w-full min-w-[720px] text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-xs uppercase text-slate-500 dark:border-slate-800">
                 <th className="px-4 py-2 text-left">Date</th>
@@ -200,6 +214,7 @@ export function EnvoisPressePage() {
               ))}
             </tbody>
           </table>
+          </div>
         </Card>
       )}
     </div>

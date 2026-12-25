@@ -1,10 +1,12 @@
 /**
  * V1-33 — fiche source d'un système de collecte : état, dernier et prochain passage, journal.
- * Le bouton « Lancer » est INACTIF, avec son motif écrit, tant que le lancement n'est pas sûr.
+ * Seules les collectes de la liste blanche du serveur se lancent (V3-12) ; sinon « Lancer » reste INACTIF, motif écrit.
  */
 import { Link, useParams } from '@tanstack/react-router';
 import { Button, Card, EmptyState, PageHeader, QueryErrorState, Skeleton, StatusPill } from '@/components/ui';
-import { estArrete, etatDeCarte, formaterDate, LIBELLE_ETAT_CARTE, LIBELLE_ISSUE } from './types';
+import { LancerCollecte } from './LancerCollecte';
+import { libelleEtat, phraseMotif } from './motifs';
+import { dernierPassageConnu, estArrete, etatDeCarte, formaterDate, LIBELLE_ETAT_CARTE, LIBELLE_ISSUE } from './types';
 import { usePassagesDuSysteme, useSystemesCollecte } from './useCollecte';
 
 export const MOTIF_LANCEMENT_FERME =
@@ -17,6 +19,7 @@ export function CollecteSystemePage() {
   const systeme = systemes.data?.data.find((s) => s.cle === cle);
   const echecSysteme = systemes.error !== null && systemes.data === undefined;
   const echecJournal = passages.error !== null && passages.data === undefined;
+  const lancements = passages.data?.lancements ?? [];
 
   return (
     <div data-testid="collecte-systeme">
@@ -24,7 +27,7 @@ export function CollecteSystemePage() {
         title={systeme?.libelle ?? 'Système de collecte'}
         subtitle={<Link to="/collecte" className="underline">Retour à la vue d’ensemble</Link>}
         actions={
-          <div className="flex flex-col items-end gap-1">
+          lancements.length > 0 ? null : <div className="flex flex-col items-end gap-1">
             <Button variant="secondary" size="sm" disabled aria-describedby="motif-lancer" data-testid="bouton-lancer">
               Lancer
             </Button>
@@ -46,7 +49,7 @@ export function CollecteSystemePage() {
             <dt>Exécuteur</dt>
             <dd>{estArrete(systeme) ? 'Arrêté' : systeme.etat === 'en_marche' ? 'En marche' : 'Au repos entre deux passages'}{systeme.version ? ` (version ${systeme.version})` : ''}</dd>
             <dt>Dernier passage</dt>
-            <dd>{systeme.dernier_passage ? formaterDate(systeme.dernier_passage.debut_le) : 'Aucun'}</dd>
+            <dd>{dernierPassageConnu(systeme)}</dd>
             <dt>Prochain passage</dt>
             <dd>{systeme.prochain_passage ? formaterDate(systeme.prochain_passage) : 'Non planifié'}</dd>
           </dl>
@@ -54,21 +57,25 @@ export function CollecteSystemePage() {
         </Card>
       )}
 
+      {lancements.length > 0 ? (
+        <LancerCollecte cle={cle} lancements={lancements} enCours={passages.data?.en_cours ?? false} passages={passages.data?.data ?? []} />
+      ) : null}
+
       <h2 className="mb-2 text-lg font-semibold">Journal des passages</h2>
       {echecJournal ? (
         <QueryErrorState error={passages.error} contexte="le journal des passages" onRetry={() => void passages.refetch()} />
       ) : passages.isLoading ? (
         <Skeleton className="h-24" />
       ) : (passages.data?.data ?? []).length === 0 ? (
-        <EmptyState title="Aucun passage enregistré" description="Ce système n’a encore rien journalisé dans cet espace." />
+        <EmptyState title="Aucun passage enregistré" description="Le journal des passages ne contient rien pour ce système dans cet espace. Un import plus ancien que ce journal peut ne pas y figurer." />
       ) : (
         <ul className="divide-y rounded-xl border bg-white dark:bg-slate-900" data-testid="journal-passages">
           {(passages.data?.data ?? []).map((p) => (
             <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm">
               <span>{formaterDate(p.debut_le)}</span>
               <span>{p.mode === 'essai' ? 'Essai' : 'Réel'}</span>
-              <StatusPill tone={p.issue === 'reussi' ? 'success' : p.issue === 'en_cours' ? 'running' : p.issue === 'echec' ? 'danger' : 'warning'}>{LIBELLE_ISSUE[p.issue] ?? p.issue}</StatusPill>
-              {p.motif_arret ? <span className="text-xs text-slate-500">{p.motif_arret}</span> : null}
+              <StatusPill tone={p.issue === 'reussi' ? 'success' : p.issue === 'en_cours' ? 'running' : p.issue === 'echec' ? 'danger' : 'warning'}>{libelleEtat(LIBELLE_ISSUE, p.issue, p.motif_arret)}</StatusPill>
+              {phraseMotif(p.motif_arret) ? <span className="text-xs text-slate-500">{phraseMotif(p.motif_arret)}</span> : null}
             </li>
           ))}
         </ul>

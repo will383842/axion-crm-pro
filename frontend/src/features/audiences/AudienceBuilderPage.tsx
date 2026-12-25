@@ -5,7 +5,7 @@
  * À chaque changement, on POST /audiences/preview et on affiche {companies, contacts}.
  * Création : POST /audiences → redirect /audiences/:id.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useForm } from 'react-hook-form';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -15,6 +15,8 @@ import {
   Newspaper, Ban,
 } from 'lucide-react';
 import { api, messageApiLisible } from '@/lib/api';
+import { SegmentContactsCarte } from './SegmentContactsCarte';
+import { ApporteursSegmentCarte } from './apporteurs/ApporteursSegmentCarte';
 import {
   JOIGNABILITES,
   NATURES,
@@ -31,8 +33,9 @@ import {
   Input,
   PageHeader,
   QueryErrorState,
-  Spinner,
   StatusPill,
+  EmptyState,
+  Spinner,
 } from '@/components/ui';
 import type {
   AudienceCondition,
@@ -75,6 +78,7 @@ import {
   LIFECYCLE_LABELS,
   RELATION_TYPE_LABELS,
 } from '@/features/crm-console/types';
+import { useMesPermissions } from '@/lib/permissions';
 
 // ---------------------------------------------------------------------------
 // Presets
@@ -146,7 +150,20 @@ interface PreviewResponse {
 // ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
+/** R6 — en lecture seule, le serveur refuse l'aperçu ET la création : un seul message, aucun appel. */
 export function AudienceBuilderPage() {
+  const { enAttente, refuse } = useMesPermissions();
+  if (!refuse('modifier')) return <CreationAudience droitsAttendus={enAttente} />;
+  return (
+    <div>
+      <PageHeader title="Nouveau segment" breadcrumbs={[{ label: 'Segments', to: '/audiences' }, { label: 'Nouveau' }]} />
+      <EmptyState title="Création réservée" description="Votre compte est en lecture seule : vous pouvez consulter les segments, pas en créer." />
+    </div>
+  );
+}
+
+/** `droitsAttendus` : aucun aperçu demandé tant qu'on ne sait pas si le compte y a droit. */
+function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
   const navigate = useNavigate();
   const { register, handleSubmit, watch, formState: { errors } } = useForm<BuilderForm>({
     defaultValues: { name: '', description: '' },
@@ -279,6 +296,7 @@ export function AudienceBuilderPage() {
       setApercuDestErreur(null);
       return;
     }
+    if (droitsAttendus) return;
     const timer = setTimeout(() => {
       api
         .post<{ data: ApercuDestinataires }>('/audiences/apercu-destinataires', { criteria, ...reglageVersApi(reglage) })
@@ -292,7 +310,7 @@ export function AudienceBuilderPage() {
         });
     }, 500);
     return () => { clearTimeout(timer); };
-  }, [criteria, aDesCriteres, reglage]);
+  }, [criteria, aDesCriteres, reglage, droitsAttendus]);
 
   // Preview live (debounced 500ms)
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
@@ -319,14 +337,15 @@ export function AudienceBuilderPage() {
       setPreviewError(null);
       return;
     }
+    if (droitsAttendus) return;
     const timer = setTimeout(() => { void fetchPreview(criteria); }, 500);
     return () => { clearTimeout(timer); };
-  }, [criteria, aDesCriteres, fetchPreview]);
+  }, [criteria, aDesCriteres, fetchPreview, droitsAttendus]);
 
   // Create mutation
   const createMutation = useMutation({
     mutationFn: async (payload: Record<string, unknown>) =>
-      (await api.post<{ data: EmailAudience }>('/audiences', payload)).data,
+      (await api.post<{ data: EmailAudience; avertissement?: string }>('/audiences', payload)).data,
   });
 
   const onSubmit = handleSubmit(async (form) => {
@@ -343,7 +362,9 @@ export function AudienceBuilderPage() {
         auto_refresh: false,
         ...reglageVersApi(reglage),
       });
-      toast.success('Audience créée');
+      // Créé, mais son calcul n'a pas démarré : la phrase du serveur dit quoi faire.
+      if (res.avertissement) toast.warning(`Segment créé. ${res.avertissement}`, { duration: 15_000 });
+      else toast.success('Segment créé');
       void navigate({ to: '/audiences/$audienceId', params: { audienceId: String(res.data.id) } });
     } catch (err) {
       toast.error(extractApiMessage(err) ?? 'Création impossible');
@@ -359,11 +380,11 @@ export function AudienceBuilderPage() {
   return (
     <div>
       <PageHeader
-        title="Nouvelle audience"
+        title="Nouveau segment"
         subtitle="Le nombre de fiches se met à jour à chaque choix."
         breadcrumbs={[
           { label: 'Segments', to: '/audiences' },
-          { label: 'Nouvelle' },
+          { label: 'Nouveau' },
         ]}
       />
 
@@ -408,7 +429,7 @@ export function AudienceBuilderPage() {
             </Field>
             <Field label="Description (optionnel)">
               <textarea
-                className="min-h-[70px] w-full rounded-lg bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+                className="min-h-[70px] w-full rounded-lg bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
                 placeholder="Pour quelle campagne ? Quel objectif ?"
                 maxLength={500}
                 aria-describedby="compteur-description-audience"
@@ -421,7 +442,7 @@ export function AudienceBuilderPage() {
           {/* Géographie */}
           <Card padding="md" className="space-y-4">
             <SectionHeading icon={<MapPin className="h-4 w-4" />} title="Géographie" />
-            <Field label="Départements">
+            <Field groupe label="Départements">
               <ChipsMultiSelect
                 options={DEPT_PRESETS}
                 selected={departments}
@@ -429,7 +450,7 @@ export function AudienceBuilderPage() {
                 placeholder="Aucun département"
               />
             </Field>
-            <Field label="Régions">
+            <Field groupe label="Régions">
               <ChipsMultiSelect
                 options={REGION_PRESETS}
                 selected={regions}
@@ -454,7 +475,7 @@ export function AudienceBuilderPage() {
           {/* Relation et joignabilité (chantiers B et D) */}
           <Card padding="md" className="space-y-4">
             <SectionHeading icon={<Users2 className="h-4 w-4" />} title="Relation et joignabilité" />
-            <Field label="Types de relation visés">
+            <Field groupe label="Types de relation visés">
               <ChipsMultiSelect
                 options={RELATION_PRESETS}
                 selected={relationsVisees}
@@ -463,7 +484,7 @@ export function AudienceBuilderPage() {
                 masquerCode
               />
             </Field>
-            <Field label="Types de relation EXCLUS">
+            <Field groupe label="Types de relation EXCLUS">
               <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">
                 Clients, partenaires, presse, fournisseurs et investisseurs sont exclus par défaut d’une prospection, décochez pour les inclure.
               </p>
@@ -475,7 +496,7 @@ export function AudienceBuilderPage() {
                 masquerCode
               />
             </Field>
-            <Field label="Étapes visées">
+            <Field groupe label="Étapes visées">
               <ChipsMultiSelect
                 options={ETAPE_PRESETS}
                 selected={etapesVisees}
@@ -484,7 +505,7 @@ export function AudienceBuilderPage() {
                 masquerCode
               />
             </Field>
-            <Field label="Étapes exclues">
+            <Field groupe label="Étapes exclues">
               <ChipsMultiSelect
                 options={ETAPE_PRESETS}
                 selected={etapesExclues}
@@ -493,7 +514,7 @@ export function AudienceBuilderPage() {
                 masquerCode
               />
             </Field>
-            <Field label="Joignabilité visée">
+            <Field groupe label="Joignabilité visée">
               <ChipsMultiSelect
                 options={JOIGNABILITE_PRESETS}
                 selected={joignabilitesVisees}
@@ -502,7 +523,7 @@ export function AudienceBuilderPage() {
                 masquerCode
               />
             </Field>
-            <Field label="Joignabilité exclue">
+            <Field groupe label="Joignabilité exclue">
               <ChipsMultiSelect
                 options={JOIGNABILITE_PRESETS}
                 selected={joignabilitesExclues}
@@ -516,7 +537,7 @@ export function AudienceBuilderPage() {
           {/* Taille / Secteur */}
           <Card padding="md" className="space-y-4">
             <SectionHeading icon={<Building className="h-4 w-4" />} title="Taille et secteur" />
-            <Field label="Tailles d'entreprise">
+            <Field groupe label="Tailles d'entreprise">
               <ChipsMultiSelect
                 options={SIZE_PRESETS}
                 selected={sizes}
@@ -524,7 +545,7 @@ export function AudienceBuilderPage() {
                 placeholder="Toutes tailles"
               />
             </Field>
-            <Field label="Secteurs">
+            <Field groupe label="Secteurs">
               <ChipsMultiSelect
                 options={SECTOR_PRESETS}
                 selected={sectors}
@@ -532,7 +553,7 @@ export function AudienceBuilderPage() {
                 placeholder="Tous secteurs"
               />
             </Field>
-            <Field label="Natures d'organisation">
+            <Field groupe label="Natures d'organisation">
               <ChipsMultiSelect
                 options={NATURE_PRESETS}
                 selected={natures}
@@ -553,14 +574,14 @@ export function AudienceBuilderPage() {
                 className="h-4 w-4 rounded accent-sky-600"
                 aria-describedby="aide-audience-presse"
               />
-              Audience presse
+              Segment presse
             </label>
             <p id="aide-audience-presse" className="text-xs text-slate-500 dark:text-slate-400">
               {audiencePresse
-                ? 'Cette audience vise uniquement la presse : seuls la géographie, les étiquettes et les critères ci-dessous s’appliquent. Seules les adresses de provenance fiable sont retenues (jamais une adresse tirée d’un site deviné).'
-                : 'Sans cette case, aucune fiche de presse n’entre dans l’audience : ces critères visent alors les fiches de média non protégées (production audiovisuelle…).'}
+                ? 'Ce segment vise uniquement la presse : seuls la géographie, les étiquettes et les critères ci-dessous s’appliquent. Seules les adresses de provenance fiable sont retenues (jamais une adresse tirée d’un site deviné).'
+                : 'Sans cette case, aucune fiche de presse n’entre dans le segment : ces critères visent alors les fiches de média non protégées (production audiovisuelle…).'}
             </p>
-            <Field label="Types de média">
+            <Field groupe label="Types de média">
               <ChipsMultiSelect
                 options={TYPE_MEDIA_PRESETS}
                 selected={typesMedia}
@@ -569,7 +590,7 @@ export function AudienceBuilderPage() {
                 masquerCode
               />
             </Field>
-            <Field label="Zones de diffusion">
+            <Field groupe label="Zones de diffusion">
               <ChipsMultiSelect
                 options={ZONE_MEDIA_PRESETS}
                 selected={zonesMedia}
@@ -578,7 +599,7 @@ export function AudienceBuilderPage() {
                 masquerCode
               />
             </Field>
-            <Field label="Thèmes (lecture du site)">
+            <Field groupe label="Thèmes (lecture du site)">
               <ChipsMultiSelect
                 options={THEME_MEDIA_PRESETS}
                 selected={themesMedia}
@@ -587,7 +608,7 @@ export function AudienceBuilderPage() {
                 masquerCode
               />
             </Field>
-            <Field label="Secteur couvert">
+            <Field groupe label="Secteur couvert">
               <ChipsMultiSelect
                 options={SECTEUR_MEDIA_PRESETS}
                 selected={secteursMedia}
@@ -596,7 +617,7 @@ export function AudienceBuilderPage() {
                 masquerCode
               />
             </Field>
-            <Field label="Publics visés">
+            <Field groupe label="Publics visés">
               <ChipsMultiSelect
                 options={PUBLIC_MEDIA_PRESETS}
                 selected={publicsMedia}
@@ -605,7 +626,7 @@ export function AudienceBuilderPage() {
                 masquerCode
               />
             </Field>
-            <Field label="Formats TV">
+            <Field groupe label="Formats TV">
               <ChipsMultiSelect
                 options={FORMAT_MEDIA_PRESETS}
                 selected={formatsMedia}
@@ -627,7 +648,7 @@ export function AudienceBuilderPage() {
             >
               Prospection : rétablir l’exclusion des relations établies
             </Button>
-            <Field label="Natures exclues">
+            <Field groupe label="Natures exclues">
               <ChipsMultiSelect
                 options={NATURE_PRESETS}
                 selected={exclNatures}
@@ -635,7 +656,7 @@ export function AudienceBuilderPage() {
                 placeholder="Aucune nature exclue"
               />
             </Field>
-            <Field label="Types de média exclus">
+            <Field groupe label="Types de média exclus">
               <ChipsMultiSelect
                 options={TYPE_MEDIA_PRESETS}
                 selected={exclTypesMedia}
@@ -649,7 +670,7 @@ export function AudienceBuilderPage() {
           {/* Métiers (chantier 2) */}
           <Card padding="md" className="space-y-4">
             <SectionHeading icon={<Building className="h-4 w-4" />} title="Métiers" />
-            <Field label="Métiers (depuis le code NAF de la fiche)">
+            <Field groupe label="Métiers (depuis le code NAF de la fiche)">
               <ChipsMultiSelect
                 options={METIER_PRESETS}
                 selected={metiers}
@@ -664,7 +685,7 @@ export function AudienceBuilderPage() {
           {/* Qualité */}
           <Card padding="md" className="space-y-4">
             <SectionHeading icon={<Layers className="h-4 w-4" />} title="Qualité et statut" />
-            <Field label="Statuts prospection">
+            <Field groupe label="Statuts prospection">
               <ChipsMultiSelect
                 options={STATUS_PRESETS}
                 selected={statuses}
@@ -682,7 +703,7 @@ export function AudienceBuilderPage() {
                 onChange={(e) => setQualityMin(Number(e.target.value))}
                 className="w-full accent-sky-600"
               />
-              <div className="flex justify-between text-xs text-slate-400">
+              <div className="flex justify-between text-xs text-slate-500">
                 <span>0</span><span>25</span><span>50</span><span>75</span><span>100</span>
               </div>
             </Field>
@@ -693,7 +714,7 @@ export function AudienceBuilderPage() {
                 onChange={(e) => setHasEmail(e.target.checked)}
                 className="h-4 w-4 rounded accent-sky-600"
               />
-              <Mail className="h-4 w-4 text-slate-400" />
+              <Mail className="h-4 w-4 text-slate-500" />
               A au moins un contact avec email
             </label>
           </Card>
@@ -705,7 +726,7 @@ export function AudienceBuilderPage() {
             {listes.error !== null && listes.data === undefined ? (
               <QueryErrorState error={listes.error} contexte="vos listes" onRetry={() => void listes.refetch()} />
             ) : null}
-            <Field label="Membres de ces listes (au moins une)">
+            <Field groupe label="Membres de ces listes (au moins une)">
               <ChipsMultiSelect
                 options={LISTE_PRESETS}
                 selected={listesIncluses}
@@ -714,7 +735,7 @@ export function AudienceBuilderPage() {
                 masquerCode
               />
             </Field>
-            <Field label="Sauf les membres de ces listes">
+            <Field groupe label="Sauf les membres de ces listes">
               <ChipsMultiSelect
                 options={LISTE_PRESETS}
                 selected={listesExclues}
@@ -803,9 +824,9 @@ export function AudienceBuilderPage() {
                 <ul className="space-y-1">
                   {conditionsRecap.map(({ bloc, c }, i) => (
                     <li key={i} className="rounded-md bg-slate-50 px-2 py-1 text-xs font-mono text-slate-600 dark:bg-slate-800/60 dark:text-slate-400">
-                      <span className="text-slate-400">{bloc}</span>{' '}
+                      <span className="text-slate-500">{bloc}</span>{' '}
                       <span className="text-slate-900 dark:text-white">{c.field}</span>{' '}
-                      <span className="text-slate-400">{c.op}</span>{' '}
+                      <span className="text-slate-500">{c.op}</span>{' '}
                       <span className="text-sky-700 dark:text-sky-300">
                         {Array.isArray(c.value)
                           ? `[${c.value.length}]`
@@ -829,7 +850,7 @@ export function AudienceBuilderPage() {
                 loading={createMutation.isPending}
                 disabled={!canCreate}
               >
-                Créer l'audience
+                Créer le segment
               </Button>
               <Button
                 type="button"
@@ -850,6 +871,11 @@ export function AudienceBuilderPage() {
           </Card>
         </aside>
       </form>
+
+      {/* V2-14 — segment de contacts (commerciaux collectés) avec choix du canal. */}
+      <SegmentContactsCarte />
+      {/* V2-14b — segment d'apporteurs, critères du registre. */}
+      <ApporteursSegmentCarte />
     </div>
   );
 }
@@ -890,7 +916,7 @@ function ChipsMultiSelect({
   return (
     <div className="space-y-2">
       {selected.length === 0 && placeholder ? (
-        <div className="text-xs italic text-slate-400">{placeholder}</div>
+        <div className="text-xs italic text-slate-500">{placeholder}</div>
       ) : null}
       {filtre !== undefined ? (
         <Input
@@ -903,19 +929,22 @@ function ChipsMultiSelect({
       <div className="flex flex-wrap gap-1.5">
         {visibles.map((opt) => {
           const active = selected.includes(opt.code);
+          const codeVisible = !masquerCode && !opt.code.startsWith('__');
           return (
             <button
               key={opt.code}
               type="button"
+              aria-pressed={active}
+              aria-label={codeVisible ? `${opt.code} ${opt.label}` : opt.label}
               onClick={() => toggle(opt.code)}
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition',
                 active
-                  ? 'bg-sky-500 text-white ring-1 ring-sky-600 shadow-sm'
+                  ? 'bg-sky-700 text-white ring-1 ring-sky-700 shadow-sm'
                   : 'bg-slate-100 text-slate-700 ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-slate-700',
               )}
             >
-              {masquerCode || opt.code.startsWith('__') ? null : <span className="font-mono text-xs opacity-70">{opt.code}</span>}
+              {!codeVisible ? null : <span className="font-mono text-xs">{opt.code}</span>}
               <span>{opt.label}</span>
               {active ? <X className="h-3 w-3" /> : null}
             </button>
@@ -951,23 +980,27 @@ function PreviewStat({ label, value, tone }: { label: string; value: number; ton
 function SectionHeading({ icon, title }: { icon?: React.ReactNode; title: string }) {
   return (
     <div className="flex items-center gap-2">
-      {icon ? <span className="text-slate-400">{icon}</span> : null}
+      {icon ? <span className="text-slate-500">{icon}</span> : null}
       <h2 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-white">{title}</h2>
     </div>
   );
 }
 
 function Field({
-  label, required, error, children,
+  label, required, error, groupe = false, children,
 }: {
   label: string;
+  /** Plusieurs boutons (puces) : un groupe nommé. Dans un `<label>`, la première puce prendrait le nom de toutes. */
+  groupe?: boolean;
   required?: boolean;
   error?: string | undefined;
   children: React.ReactNode;
 }) {
+  const id = useId();
+  const Cadre = groupe ? 'div' : 'label';
   return (
-    <label className="block">
-      <span className="mb-1 inline-block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+    <Cadre className="block" {...(groupe ? { role: 'group', 'aria-labelledby': id } : {})}>
+      <span id={id} className="mb-1 inline-block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
         {label} {required ? <span className="text-rose-500">*</span> : null}
       </span>
       {children}
@@ -976,7 +1009,7 @@ function Field({
           <StatusPill tone="danger">{error}</StatusPill>
         </span>
       ) : null}
-    </label>
+    </Cadre>
   );
 }
 

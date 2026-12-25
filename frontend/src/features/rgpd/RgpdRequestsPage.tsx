@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ClipboardList, Download, FilePlus2, ShieldCheck } from 'lucide-react';
 import {
@@ -15,10 +15,13 @@ import {
   mapStatusToTone,
   cn,
   TableScroll,
+  useFermetureRetenue,
 } from '@/components/ui';
-import { api } from '@/lib/api';
+import { CREATION_PERDUE, api, messageApiLisible, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { RESERVE_AU_PROPRIETAIRE } from '@/lib/permissions';
 import { useDroits } from '@/features/origines/droits';
+import { Pagination } from '@/features/companies/components/Pagination';
+import { LiensAVerifier, LignesAVerifier, lignesDuBilan } from '@/features/contacts-a-valider/LignesAVerifier';
 import { toast } from 'sonner';
 
 type RgpdType = 'access' | 'portability' | 'erasure' | 'rectification' | 'opposition';
@@ -59,11 +62,21 @@ interface RgpdRequest {
    * `en_attente` tant qu'elle n'a pas tourné, `incomplete` si des coordonnées
    * restent, `echec` si elle a échoué — la demande reste alors « En traitement », avec le motif.
    */
-  metadata?: { verification?: string; motif?: string } | null;
+  metadata?: { verification?: string; motif?: string; result?: unknown; prospection_arretee_le?: string } | null;
+}
+
+/** Page de Laravel ; `degraded` : le serveur n'a pas pu lire la base (réponse 200, liste vide). */
+interface ReponseListe {
+  data: RgpdRequest[];
+  last_page?: number;
+  total?: number;
+  degraded?: boolean;
+  export_oppositions?: boolean;
 }
 
 function verificationEffacement(r: RgpdRequest): string | null {
   if (r.type !== 'erasure') return null;
+  if (r.status === 'pending' && r.metadata?.prospection_arretee_le) return 'Prospection arrêtée. L’effacement attend un autre propriétaire.';
   const verification = r.metadata?.verification;
   if (verification === 'incomplete') {
     return r.metadata?.motif ?? 'Effacement incomplet : coordonnées encore présentes.';
@@ -108,6 +121,8 @@ export function RgpdRequestsPage() {
   const [newType, setNewType] = useState<RgpdType>('erasure');
   const [newEmail, setNewEmail] = useState('');
   const [processNote, setProcessNote] = useState('');
+  /** MC-07 — ce que le dernier effacement traité laisse à vérifier. */
+  const [aVerifier, setAVerifier] = useState({ total: 0, ids: [] as number[] });
 
   // Registre des oppositions : un fichier CSV (la liste de ceux à qui on n'écrit plus).
   const exportMut = useMutation({
@@ -120,11 +135,22 @@ export function RgpdRequestsPage() {
     onError: () => toast.error('L’export n’a pas pu aboutir. Réessayez dans un instant.'),
   });
 
+  // Le serveur rend 25 demandes par page et filtre lui-même par type : filtrer ici ne lirait que la page reçue.
+  const [page, setPage] = useState(1);
   const list = useQuery({
-    queryKey: ['rgpd-requests'],
+    queryKey: ['rgpd-requests', 'liste', typeFilter, page],
     queryFn: async () =>
-      (await api.get<{ data: RgpdRequest[]; export_oppositions?: boolean }>('/rgpd/requests')).data,
+      (await api.get<ReponseListe>('/rgpd/requests', { params: { page, ...(typeFilter === 'all' ? {} : { type: typeFilter }) } })).data,
   });
+
+  // Dernières bornes lues pour ce filtre : la pagination reste pendant un chargement ou une panne de page.
+  const [bornes, setBornes] = useState<{ type: RgpdType | 'all'; derniere: number; total: number | undefined } | null>(null);
+  if (list.data !== undefined && list.data.degraded !== true) {
+    const derniere = list.data.last_page ?? 1;
+    const total = list.data.total;
+    if (bornes?.type !== typeFilter || bornes.derniere !== derniere || bornes.total !== total) setBornes({ type: typeFilter, derniere, total });
+  }
+  const connues = bornes?.type === typeFilter ? bornes : null;
 
   // DM1-COM : l'export du registre des oppositions n'est proposé que si le serveur
   // l'annonce (`export_oppositions: true` dans la réponse de `/rgpd/requests`). La
@@ -153,14 +179,23 @@ export function RgpdRequestsPage() {
         .data,
     onSuccess: () => {
       toast.success('Requête RGPD créée');
-      setNewOpen(false);
-      setNewEmail('');
-      setNewType('erasure');
+      fermerCreation();
       qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
     },
-    onError: () => toast.error('Erreur création requête'),
+    onError: (e) => {
+      toast.error(reponsePerdue(e) ? CREATION_PERDUE : 'Erreur création requête');
+      if (reponsePerdue(e)) void qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
+    },
   });
 
+  /** La réponse de la demande A ne ferme pas la fenêtre ouverte depuis sur B. */
+  const fermerTraitement = (id: number) => {
+    if (processOpen?.id !== id) return;
+    setProcessOpen(null);
+    setProcessNote('');
+  };
+  const fermerCreation = () => { setNewOpen(false); setNewEmail(''); setNewType('erasure'); };
+  const creation = useFermetureRetenue(createMut.isPending, fermerCreation, createMut.isPaused);
   const processMut = useMutation({
     // H46-008 — mesure du 2026-08-22, `RgpdRequestsController::process()` :
     // `return $this->ok(['request' => $req->fresh(), 'result' => $result])`.
@@ -175,19 +210,27 @@ export function RgpdRequestsPage() {
           { note: processNote },
         )
       ).data,
-    onSuccess: () => {
+    onSuccess: (rendu, id) => {
+      setAVerifier(rendu.request.type === 'erasure' ? lignesDuBilan(rendu.result) : { total: 0, ids: [] });
       toast.success('Requête traitée');
-      setProcessOpen(null);
-      setProcessNote('');
+      fermerTraitement(id);
       qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
     },
-    onError: () => toast.error('Erreur traitement'),
+    onError: (e, id) => {
+      if ((e as { response?: { data?: { prospection_arretee?: boolean } } }).response?.data?.prospection_arretee === true) {
+        toast.warning(messageApiLisible(e), { duration: 15_000 });
+        fermerTraitement(id);
+        void qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
+        return;
+      }
+      if (!reponsePerdue(e)) { toast.error((qualifierErreur(e).status === 422 ? messageApiLisible(e) : null) ?? 'Erreur traitement'); return; }
+      toast.error('La réponse du serveur s’est perdue : la demande est peut-être traitée. Vérifiez son statut dans la liste avant de recommencer.');
+      fermerTraitement(id);
+      void qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
+    },
   });
 
-  const rows = useMemo(() => {
-    const all = list.data?.data ?? [];
-    return typeFilter === 'all' ? all : all.filter((r) => r.type === typeFilter);
-  }, [list.data, typeFilter]);
+  const rows = list.data?.data ?? [];
 
   return (
     <div>
@@ -223,19 +266,37 @@ export function RgpdRequestsPage() {
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <SegmentedControl
+          className="max-w-full flex-wrap max-md:rounded-2xl"
           options={TYPE_OPTIONS.map((t) => ({
             id: t.id,
             label: t.article ? `${t.label} · ${t.article}` : t.label,
           }))}
           value={typeFilter}
-          onChange={(v) => setTypeFilter(v)}
+          onChange={(v) => { setTypeFilter(v); setPage(1); }}
         />
       </div>
 
+      <div role="status" className={aVerifier.total > 0 ? 'mb-4' : undefined}><LignesAVerifier {...aVerifier} /></div>
+      {list.isRefetchError ? (
+        <div role="alert" className="mb-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+          La liste n’a pas pu être relue : ce qui est affiché peut dater d’avant. <Button size="sm" variant="secondary" onClick={() => void list.refetch()}>Relire les demandes</Button>
+        </div>
+      ) : null}
       {list.error !== null && list.data === undefined ? (
         <QueryErrorState error={list.error} contexte="les demandes RGPD" onRetry={() => void list.refetch()} />
       ) : list.isLoading ? (
         <CompaniesTableSkeleton rows={5} />
+      ) : list.data?.degraded === true ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+          <span>Le serveur n’a pas pu lire les demandes : il y en a peut-être. Réessayez dans un instant.</span>
+          <Button size="sm" variant="secondary" loading={list.isFetching} onClick={() => void list.refetch()}>Réessayer</Button>
+        </div>
+      ) : rows.length === 0 && typeFilter !== 'all' ? (
+        <EmptyState
+          icon={<ClipboardList className="h-10 w-10" />}
+          title="Aucune demande de ce type"
+          description="Choisissez « Toutes » pour voir les autres demandes."
+        />
       ) : rows.length === 0 ? (
         <EmptyState
           icon={<ClipboardList className="h-10 w-10" />}
@@ -258,7 +319,7 @@ export function RgpdRequestsPage() {
           {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 1102 px
               de largeur minimale de ce tableau etaient coupes net par le
               `overflow-hidden` de la Card, sans aucun moyen de les atteindre. */}
-          <TableScroll tableau template={GRID}>
+          <TableScroll aria-label="Demandes RGPD" tableau template={GRID}>
           <div
             role="row"
             className={cn(
@@ -295,6 +356,7 @@ export function RgpdRequestsPage() {
                       {verificationEffacement(r)}
                     </p>
                   ) : null}
+                  {r.type === 'erasure' ? <LiensAVerifier {...lignesDuBilan(r.metadata?.result)} /> : null}
                 </div>
                 <div role="cell" className="text-xs text-slate-500">
                   {new Date(r.requested_at).toLocaleString('fr-FR')}
@@ -310,14 +372,14 @@ export function RgpdRequestsPage() {
                       size="sm"
                       disabled={!peutTraiter}
                       title={peutTraiter ? undefined : RESERVE_AU_PROPRIETAIRE}
-                      onClick={() => setProcessOpen(r)}
+                      onClick={() => { setProcessNote(''); setProcessOpen(r); }}
                     >
                       Traiter
                     </Button>
                     {!peutTraiter && <span className="mt-1 block text-xs text-slate-600">{RESERVE_AU_PROPRIETAIRE}</span>}
                     </>
                   ) : (
-                    <span className="text-xs text-slate-400">—</span>
+                    <span className="text-xs text-slate-500">—</span>
                   )}
                 </div>
               </div>
@@ -326,16 +388,17 @@ export function RgpdRequestsPage() {
           </TableScroll>
         </Card>
       )}
+      <Pagination page={page} lastPage={connues?.derniere ?? 1} total={connues?.total} onChange={setPage} />
 
       {/* Modal nouvelle requête */}
       <Modal
         open={newOpen}
-        onClose={() => setNewOpen(false)}
+        onClose={creation.fermer}
         title="Nouvelle demande RGPD"
         description="Enregistrer à la main une demande faite par une personne."
         footer={
           <>
-            <Button variant="secondary" onClick={() => setNewOpen(false)}>
+            <Button variant="secondary" onClick={creation.fermer}>
               Annuler
             </Button>
             <Button
@@ -349,7 +412,7 @@ export function RgpdRequestsPage() {
           </>
         }
       >
-        <div className="space-y-4">
+        <fieldset disabled={createMut.isPending} className="min-w-0 space-y-4">
           <label className="block text-sm">
             <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">Type</span>
             <select
@@ -376,7 +439,8 @@ export function RgpdRequestsPage() {
               required
             />
           </label>
-        </div>
+        </fieldset>
+        {creation.avis}
       </Modal>
 
       {/* Modal process */}
@@ -388,7 +452,7 @@ export function RgpdRequestsPage() {
         }}
         title="Traiter la demande"
         description={
-          processOpen ? `${processOpen.type.toUpperCase()} · ${processOpen.subject_email}` : undefined
+          processOpen ? `${translateRgpdType(processOpen.type)} · ${processOpen.subject_email}` : undefined
         }
         footer={
           <>

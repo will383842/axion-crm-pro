@@ -5,15 +5,32 @@ namespace App\Crm\Doublons;
 use App\Crm\Campagnes\AdressePresseFiable;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\FichesProtegees;
+use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\FormesAdresse;
+use App\Crm\Opposition\GardeCoordonnees;
+use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Presse\ClassementMedia;
 use App\Crm\Presse\DoublonsPresse;
 use App\Crm\Presse\SiteMedia;
+use App\Crm\Propositions\ValeurOpposee;
+use App\Envoi\Conformite\RegistreOppositionLinkedin;
+use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Services\Audit\AuditHashChain;
+use App\Support\CodeErreurSql;
+use App\Support\DelaiRequeteSql;
+use App\Support\LinkedinSlug;
 use App\Support\TotalListe;
+use App\Support\WorkspaceContext;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\DeadlockException;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
+use RuntimeException;
 use stdClass;
 
 /**
@@ -25,8 +42,9 @@ use stdClass;
  * Une fusion, dans UNE transaction courte (jamais plusieurs fusions dans la
  * même : le nombre de verrous reste celui d'une seule fusion) :
  *
- *  1. verrouille les deux fiches (ordre des identifiants : pas d'interblocage)
- *     et la paire de la file ;
+ *  1. verrouille les deux fiches, la paire de la file, puis les contacts en
+ *     cause — même ordre à l'annulation, identifiants croissants : deux
+ *     opérations simultanées s'attendent, sans interblocage ;
  *  2. refuse — sans rien écrire — deux SIREN différents, une fiche à la
  *     corbeille, une paire déjà traitée, deux fédérations, un lien de réseau
  *     entre les deux, des homonymes aux coordonnées contradictoires, et, en
@@ -152,6 +170,32 @@ final class FusionFiches
     /** Coordonnées d'une personne recopiées sur son homonyme de la fiche gardée. */
     private const CHAMPS_PERSONNE = ['email', 'email_status', 'phone', 'linkedin_url'];
 
+    /**
+     * `contacts.metadata` : les homonymes qu'une fusion lui a reconnus (identifiants, jamais une coordonnée). Posée des deux côtés à chaque fusion,
+     * refus ou pas, et JAMAIS retirée : le refus de l'un, même tardif, ferme les numéros du groupe sur les fiches de tous, quel que soit l'ordre
+     * des annulations ({@see ValeurOpposee::fichesRefusees()}). Elle ne marque personne.
+     */
+    public const CLE_HOMONYMES = 'homonymes_fusion';
+
+    /** `companies.metadata` : les contacts qu'une annulation n'a pas pu rendre à cette fiche (repartis plus haut) : leur refus y compte toujours. */
+    public const CLE_NON_RENDUS = 'contacts_non_rendus';
+
+    /**
+     * `contacts.metadata` : la date (UTC) du dernier refus reçu par cette personne sous une autre adresse que la sienne d'aujourd'hui : son homonyme l'a reçu
+     * ({@see self::suivreLesRefus()}), ou elle-même avant une correction. Les anciennes marques n'ont qu'un jour.
+     */
+    public const CLE_REFUS_ADRESSE = 'refus_adresse_suivi_le';
+
+    /** `contacts.metadata` : la date (UTC) du dernier refus déjà inscrit à son adresse quand on l'a saisie : il ne dit rien d'elle. */
+    public const CLE_REFUS_DEJA_LA = 'refus_deja_la_a_la_saisie';
+
+    /** Les contacts d'une fiche absorbée et leurs homonymes de la gardée. Valeurs : gardée, espace, absorbée. */
+    private const HOMONYMES_SQL = "FROM contacts ct_abs
+             JOIN contacts ct_gar
+               ON ct_gar.workspace_id = ct_abs.workspace_id
+              AND ct_gar.normalized_hash = encode(digest(normalize_name(coalesce(ct_abs.first_name, '') || '_' || ct_abs.last_name) || '_' || CAST(? AS BIGINT)::TEXT, 'sha256'), 'hex')
+             WHERE ct_abs.workspace_id = ? AND ct_abs.company_id = ?";
+
     /** Bornes de `ancresAbsorbees` : niveaux de chaîne, fiches absorbées. */
     public const ANCRES_NIVEAUX_MAX = 16;
 
@@ -211,6 +255,42 @@ final class FusionFiches
         }
 
         return $fusions === [] ? null : ['garde' => $courant, 'fusions' => $fusions];
+    }
+
+    /**
+     * `gardeDe` pour plusieurs fiches à la fois, une requête par niveau de fusion : même lien suivi, même limite de 16. Au-delà, la fiche
+     * rendue n'est pas la dernière : `$tronquee` passe à vrai.
+     *
+     * @param  list<int>  $fiches
+     *
+     * @param-out bool $tronquee
+     *
+     * @return array<int, int> fiche => fiche gardée (elle-même sans fusion en cours)
+     */
+    public static function gardesDe(string $ws, array $fiches, ?bool &$tronquee = null): array
+    {
+        $tronquee = false;
+        if ($fiches === []) {
+            return [];
+        }
+        $gardes = array_combine($fiches, $fiches);
+        for ($pas = 0; $pas <= self::ANCRES_NIVEAUX_MAX; $pas++) {
+            $liens = array_column(DB::select(
+                'SELECT DISTINCT ON (absorbee_id) absorbee_id, garde_id FROM fusions_fiches
+                  WHERE absorbee_id = ANY(?::bigint[]) AND annulee_at IS NULL AND workspace_id = ? ORDER BY absorbee_id, id DESC',
+                ['{' . implode(',', array_unique($gardes)) . '}', $ws],
+            ), 'garde_id', 'absorbee_id');
+            if ($liens === []) {
+                break;
+            }
+            if ($pas === self::ANCRES_NIVEAUX_MAX) {
+                $tronquee = true; // il restait un niveau à remonter
+                break;
+            }
+            $gardes = array_map(static fn (int $g): int => (int) ($liens[$g] ?? $g), $gardes);
+        }
+
+        return $gardes;
     }
 
     /**
@@ -375,16 +455,59 @@ final class FusionFiches
             });
         } catch (FusionABlanc) {
             return 0;
-        } catch (QueryException $e) {
+        } catch (QueryException|DeadlockException $e) {
             // Un déclencheur (boucle de réseau, espace incohérent) ou une clé a
             // refusé : la transaction est annulée en entier. Seul le code
             // d'état part : le message SQL peut citer des valeurs.
-            throw new RefusFusion('erreur_base', 'SQLSTATE ' . $e->getCode());
+            throw self::refusDeLaBase($e);
         }
 
         TotalListe::oublier($workspaceId);
 
         return $id;
+    }
+
+    /**
+     * Les dernières fusions que {@see self::annuler()} accepterait et qui rendraient tout, la plus récente d'abord : fiche absorbée telle que
+     * la fusion l'a laissée, fiche gardée hors corbeille (fusionnée à son tour, la fusion suivante s'annule d'abord), aucun refus depuis.
+     *
+     * @return list<array{id: int, garde: ?string, absorbee: ?string, faite_le: string}>
+     */
+    public static function annulables(string $workspaceId, int $limite): array
+    {
+        $lignes = DB::select(
+            'SELECT ff.id, ff.created_at, ff.absorbee_supprimee_le, fg.denomination AS garde, fa.denomination AS absorbee, fg.siren AS siren_garde, fa.siren AS siren_absorbee
+               FROM fusions_fiches ff
+               JOIN companies fg ON fg.id = ff.garde_id AND fg.workspace_id = ff.workspace_id AND fg.deleted_at IS NULL
+               JOIN companies fa ON fa.id = ff.absorbee_id AND fa.workspace_id = ff.workspace_id AND fa.deleted_at = ff.absorbee_supprimee_le
+              WHERE ff.workspace_id = ? AND ff.annulee_at IS NULL ORDER BY ff.id DESC LIMIT ?',
+            [$workspaceId, $limite],
+        );
+        $annulables = [];
+        foreach ($lignes as $l) {
+            if ($l instanceof stdClass && ! self::opposeeDepuis($workspaceId, $l->siren_garde, $l->siren_absorbee, (string) $l->absorbee_supprimee_le)) {
+                $annulables[] = ['id' => (int) $l->id, 'garde' => self::texte($l->garde), 'absorbee' => self::texte($l->absorbee), 'faite_le' => Carbon::parse((string) $l->created_at)->toIso8601String()];
+            }
+        }
+
+        return $annulables;
+    }
+
+    /** L'organisation gardée a-t-elle refusé tout contact depuis la fusion, par un SIREN que l'absorbée n'a pas ? Rendue, celle-ci serait rouverte. `$depuis` : l'heure de la base. */
+    private static function opposeeDepuis(string $ws, mixed $sirenGarde, mixed $sirenAbsorbee, string $depuis): bool
+    {
+        $siren = self::texte($sirenGarde);
+
+        if ($siren === null || $siren === self::texte($sirenAbsorbee)) {
+            return false;
+        }
+        try {
+            return DB::table('envoi_oppositions_registre')->where('workspace_id', $ws)
+                ->where('portee', 'organisation')->where('empreinte', RegistreOppositionManuel::empreinte($siren))
+                ->whereRaw('cree_le > CAST(? AS timestamptz)', [$depuis])->exists();
+        } catch (QueryException $e) {
+            throw self::refusDeLaBase($e, 'oppositions_illisibles');
+        }
     }
 
     /**
@@ -394,11 +517,11 @@ final class FusionFiches
      *
      * @throws RefusFusion
      */
-    public function annuler(string $workspaceId, int $fusionId, string $operateur = '?', bool $aBlanc = false): array
+    public function annuler(string $workspaceId, int $fusionId, string $operateur = '?', bool $aBlanc = false, ?string $userId = null): array
     {
         try {
-            $bilan = DB::transaction(function () use ($workspaceId, $fusionId, $operateur, $aBlanc): array {
-                $bilan = $this->defaire($workspaceId, $fusionId, $operateur);
+            $bilan = DB::transaction(function () use ($workspaceId, $fusionId, $operateur, $aBlanc, $userId): array {
+                $bilan = $this->defaire($workspaceId, $fusionId, $operateur, $userId);
                 $this->mesurerVerrous();
                 if ($aBlanc) {
                     throw new FusionABlanc(0, $bilan);
@@ -408,13 +531,25 @@ final class FusionFiches
             });
         } catch (FusionABlanc $blanc) {
             return $blanc->bilan;
-        } catch (QueryException $e) {
-            throw new RefusFusion('erreur_base', 'SQLSTATE ' . $e->getCode());
+        } catch (QueryException|DeadlockException $e) {
+            throw self::refusDeLaBase($e);
         }
 
         TotalListe::oublier($workspaceId);
 
         return $bilan;
+    }
+
+    /** Interblocage, sérialisation, verrou non obtenu : recommencer suffit. `$sinon` : le motif des autres erreurs. */
+    private static function refusDeLaBase(RuntimeException $e, string $sinon = 'erreur_base'): RefusFusion
+    {
+        $code = CodeErreurSql::de($e);
+
+        return new RefusFusion(match ($code) {
+            '40P01', '40001', '55P03' => 'concurrence',
+            DelaiRequeteSql::SQLSTATE_ANNULEE => 'delai_depasse',
+            default => $sinon,
+        }, $code === null ? null : 'SQLSTATE ' . $code);
     }
 
     // ── La fusion ───────────────────────────────────────────────────────────
@@ -470,6 +605,7 @@ final class FusionFiches
             }
         }
         $this->refuserLiensDeReseau($ws, $gardeId, $absorbeeId);
+        $this->verrouillerContacts($ws, 'SELECT id FROM contacts WHERE workspace_id = ? AND company_id = ? UNION ALL SELECT ct_gar.id ' . self::HOMONYMES_SQL, [$ws, $absorbeeId, $gardeId, $ws, $absorbeeId]);
         $jumeaux = $this->jumeaux($ws, $gardeId, $absorbeeId);
 
         $etaitProtegee = $this->estProtegee($ws, $absorbeeId);
@@ -483,7 +619,11 @@ final class FusionFiches
             . ' RETURNING id',
             array_merge([$gardeId, $ws, $absorbeeId], $idsJumeaux === [] ? [] : [self::tableau($idsJumeaux)]),
         ), 'id');
-        $jumeauxJournal = $this->completerJumeaux($ws, $jumeaux);
+        // Après le rattachement (un numéro refusé par une personne rattachée compte) et les liens entre homonymes, avant la première recopie.
+        self::lierHomonymes($ws, $jumeaux);
+        $permis = $this->permis($ws, $garde, $absorbee, $jumeaux);
+        $jumeauxPermis = array_map(static fn (array $j): array => ['champs' => self::sansOpposes($j['champs'], $permis)] + $j, $jumeaux);
+        $jumeauxJournal = $this->completerJumeaux($ws, $jumeauxPermis);
 
         $deplacements['company_tag'] = $this->ids(DB::select(
             'UPDATE company_tag ct_abs SET company_id = ?
@@ -648,6 +788,8 @@ final class FusionFiches
                 $avants[$col] = $avant === null ? null : '';
             }
         }
+        $candidats = $valeurs;
+        $valeurs = self::sansOpposes($valeurs, $permis);
         $champs = [];
         if ($valeurs !== []) {
             $sets = implode(', ', array_map(static fn (string $c): string => "{$c} = ?", array_keys($valeurs)));
@@ -664,7 +806,8 @@ final class FusionFiches
         }
 
         // ── Reporter les métadonnées de la presse ───────────────────────────
-        $metadonnees = $this->reporterMetadonnees($ws, $gardeId, $absorbeeId, $garde->metadata, $absorbee->metadata);
+        $metaEcartees = 0;
+        $metadonnees = $this->reporterMetadonnees($ws, $gardeId, $absorbeeId, $garde->metadata, $absorbee->metadata, $permis, $metaEcartees);
 
         // ── La corbeille, jamais plus loin ──────────────────────────────────
         $corbeille = DB::selectOne(
@@ -709,22 +852,165 @@ final class FusionFiches
         $this->auditer($ws, $userId, $operateur, 'FUSION_FICHES', [
             'fusion' => $fusionId, 'garde' => $gardeId, 'absorbee' => $absorbeeId, 'motif' => $motif, 'mode' => $mode,
             'deplacements' => $deplacements, 'champs' => array_keys($champs), 'jumeaux' => count($jumeauxJournal),
-            'metadonnees' => array_keys($metadonnees),
+            'metadonnees' => array_keys($metadonnees), 'non_recopies_opposition' => [
+                'champs' => array_keys(array_diff_key($candidats, $valeurs)),
+                'homonymes' => self::coordonnees($jumeaux) - self::coordonnees($jumeauxPermis),
+                'metadonnees' => $metaEcartees,
+            ],
         ], "fusion {$fusionId} : fiche {$absorbeeId} dans {$gardeId}");
 
         return $fusionId;
     }
 
-    /** @return array<int, stdClass> identifiant => fiche */
-    private function verrouillerFiches(string $ws, int $a, int $b): array
+    /**
+     * Ce qui peut être recopié sur la fiche gardée, lu UNE fois pour toutes les recopies (fiche, métadonnées de presse, homonymes).
+     * Sans SIREN sur la gardée, celui de l'absorbée compte : c'est la même organisation.
+     *
+     * @param  list<array{absorbee_contact: int, garde_contact: int, champs: array<string, mixed>}>  $jumeaux
+     * @return array{opposee: bool, adresses: list<string>, numeros: list<string>, profils: list<string>}
+     */
+    private function permis(string $ws, stdClass $garde, stdClass $absorbee, array $jumeaux): array
+    {
+        $champs = array_column($jumeaux, 'champs');
+        $liste = self::objetJson($absorbee->metadata)[AdressePresseFiable::CLE_EMAILS_LISTE] ?? [];
+        $adresses = [$absorbee->email_generic, ...array_column($champs, 'email'), ...(is_array($liste) ? array_values($liste) : [])];
+        $numeros = [$absorbee->phone, ...array_column($champs, 'phone')];
+        $textes = static fn (array $v): array => array_values(array_unique(array_filter($v, static fn (mixed $x): bool => is_string($x) && ! self::vide($x))));
+        try {
+            $permis = GardeCoordonnees::filtrer($ws, $textes($adresses), $textes($numeros), self::texte($garde->siren) ?? self::texte($absorbee->siren), self::texte($garde->email_generic), (int) $garde->id);
+            if (! $permis['opposee']) {
+                // Un homonyme RESTE sur la fiche absorbée, son refus aussi (marque seule, rien au registre : un standard). Fusions en chaîne :
+                // il peut être resté plus haut, et la marque portée par son jumeau n'a pas de numéro. On écarte le NUMÉRO, sans marquer personne.
+                // La gardée et ce qu'elle a absorbé viennent d'être lus par `filtrer`.
+                $refuses = ValeurOpposee::refusesParContacts($ws, [(int) $absorbee->id], $permis['numeros']);
+                $permis['numeros'] = array_values(array_diff($permis['numeros'], $refuses));
+            }
+            // Un profil illisible n'est pas une opposition : seuls les profils reconnus sont demandés.
+            $profils = array_values(array_filter($textes(array_column($champs, 'linkedin_url')), static fn (string $p): bool => LinkedinSlug::normalize($p) !== null));
+
+            return $permis + ['profils' => array_map('strval', array_keys(array_filter((new StatutOpposition)->profilsOpposes($ws, $profils))))];
+        } catch (RuntimeException $e) { // `OppositionsIllisibles` et les erreurs PDO en sont : jamais de fusion sans cette lecture, mais le vrai motif
+            throw self::refusDeLaBase($e, 'oppositions_illisibles');
+        }
+    }
+
+    /**
+     * Les homonymes au journal des fusions en cours qui touchent ces fiches, de proche en proche, au-dessous comme au-dessus.
+     * `OFFSET 0` impose une recherche par fiche dans l'index, jamais la lecture de toutes les fusions en cours.
+     *
+     * @param  list<int>  $fiches
+     * @return list<array{absorbee_contact: int, garde_contact: int}>
+     */
+    private static function jumeauxEnCours(string $ws, array $fiches): array
+    {
+        return array_map(static fn (stdClass $l): array => ['absorbee_contact' => (int) $l->absorbe, 'garde_contact' => (int) $l->garde], array_values(DB::select(
+            "WITH RECURSIVE ch(fiche) AS (SELECT unnest(?::bigint[])
+                UNION SELECT v.fiche FROM ch CROSS JOIN LATERAL (
+                    SELECT absorbee_id AS fiche FROM fusions_fiches WHERE garde_id = ch.fiche AND workspace_id = ? AND annulee_at IS NULL
+                    UNION ALL SELECT garde_id FROM fusions_fiches WHERE absorbee_id = ch.fiche AND workspace_id = ? AND annulee_at IS NULL OFFSET 0) v)
+             SELECT j ->> 'absorbee_contact' AS absorbe, j ->> 'garde_contact' AS garde
+               FROM ch CROSS JOIN LATERAL (SELECT journal FROM fusions_fiches WHERE garde_id = ch.fiche AND workspace_id = ? AND annulee_at IS NULL OFFSET 0) ff
+              CROSS JOIN LATERAL jsonb_array_elements(ff.journal -> 'jumeaux') j",
+            [self::tableau($fiches), $ws, $ws, $ws],
+        )));
+    }
+
+    /**
+     * Relie les homonymes d'une fusion ({@see self::CLE_HOMONYMES}), déjà verrouillés. Rejouable : un lien déjà là n'est pas réécrit.
+     *
+     * @param  list<array{absorbee_contact: int, garde_contact: int, ...}>  $jumeaux
+     */
+    private static function lierHomonymes(string $ws, array $jumeaux): void
+    {
+        $absorbes = array_column($jumeaux, 'absorbee_contact');
+        $gardes = array_column($jumeaux, 'garde_contact');
+        if ($absorbes === []) {
+            return;
+        }
+        $de = self::tableau([...$absorbes, ...$gardes]);
+        $cle = self::CLE_HOMONYMES;
+        DB::update(
+            "UPDATE contacts SET metadata = CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END
+                    || jsonb_build_object('{$cle}', COALESCE(metadata -> '{$cle}', '[]'::jsonb) || l.ajout)
+               FROM (SELECT de, jsonb_agg(DISTINCT vers) AS ajout FROM unnest(?::bigint[], ?::bigint[]) AS u(de, vers) GROUP BY de) l
+              WHERE workspace_id = ? AND id = l.de AND NOT COALESCE(metadata -> '{$cle}' @> l.ajout, false)",
+            [$de, self::tableau([...$gardes, ...$absorbes]), $ws],
+        );
+    }
+
+    /**
+     * Après avoir rendu les contacts : ceux qui sont repartis plus haut (une fusion suivante, pas encore annulée) sont retenus par la fiche.
+     *
+     * @param  list<int>  $contacts  déplacés par la fusion
+     */
+    private static function retenirNonRendus(string $ws, int $absorbeeId, array $contacts): void
+    {
+        if ($contacts === []) {
+            return; // rien à retenir ; et jamais de recherche sur un tableau vide, voir `verrouillerFiches`
+        }
+        $cle = self::CLE_NON_RENDUS;
+        DB::update(
+            "UPDATE companies SET metadata = CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END
+                    || jsonb_build_object('{$cle}', COALESCE(metadata -> '{$cle}', '[]'::jsonb) || p.ids)
+               FROM (SELECT jsonb_agg(c.id) AS ids FROM contacts c WHERE c.workspace_id = ? AND c.id = ANY(?::bigint[]) AND c.company_id IS DISTINCT FROM ?) p
+              WHERE workspace_id = ? AND id = ? AND p.ids IS NOT NULL",
+            [$ws, self::tableau($contacts), $absorbeeId, $ws, $absorbeeId],
+        );
+    }
+
+    /**
+     * Coordonnées à recopier sur les homonymes (le statut d'une adresse n'en est pas une).
+     *
+     * @param  list<array{absorbee_contact: int, garde_contact: int, champs: array<string, mixed>}>  $jumeaux
+     */
+    private static function coordonnees(array $jumeaux): int
+    {
+        return array_sum(array_map(static fn (array $j): int => count(array_diff_key($j['champs'], ['email_status' => true])), $jumeaux));
+    }
+
+    /**
+     * Les champs sans leurs coordonnées opposées : elles restent sur la fiche absorbée. `first_info_at` n'est pas une coordonnée.
+     *
+     * @param  array<string, mixed>  $champs  d'une fiche ou d'une personne
+     * @param  array{opposee: bool, adresses: list<string>, numeros: list<string>, profils: list<string>}  $permis
+     * @return array<string, mixed>
+     */
+    private static function sansOpposes(array $champs, array $permis): array
+    {
+        if ($permis['opposee']) {
+            return array_intersect_key($champs, ['first_info_at' => true]);
+        }
+        if (isset($champs['linkedin_url']) && in_array($champs['linkedin_url'], $permis['profils'], true)) {
+            unset($champs['linkedin_url']);
+        }
+        foreach (['email_generic' => 'adresses', 'email' => 'adresses', 'phone' => 'numeros'] as $champ => $permises) {
+            if (isset($champs[$champ]) && ! in_array($champs[$champ], $permis[$permises], true)) {
+                unset($champs[$champ]);
+                if ($champ === 'email') {
+                    unset($champs['email_status']); // jamais un statut sans son adresse
+                }
+            }
+        }
+
+        return $champs;
+    }
+
+    /**
+     * @param  list<int>  $contacts  leurs fiches du moment sont prises aussi
+     * @return array<int, stdClass> identifiant => fiche
+     */
+    private function verrouillerFiches(string $ws, int $a, int $b, array $contacts = []): array
     {
         $cols = implode(', ', array_merge(
             ['id', 'siren', 'country_code', 'foreign_id', 'denomination_normalized', 'postcode', 'website', 'discovery_source', 'deleted_at', 'metadata'],
             array_diff(self::CHAMPS_FICHE, ['website']),
         ));
+        // Sans contact, pas de sous-requête : pour `id = ANY('{}')`, PostgreSQL juge tout index partiel utilisable, et son choix varie.
+        [$deLeursContacts, $valeurs] = $contacts === [] ? ['', []]
+            : [' || ARRAY(SELECT company_id FROM contacts WHERE workspace_id = ? AND id = ANY(?::bigint[]))', [$ws, self::tableau($contacts)]];
         $lignes = DB::select(
-            "SELECT {$cols} FROM companies WHERE workspace_id = ? AND id IN (?, ?) ORDER BY id FOR UPDATE",
-            [$ws, min($a, $b), max($a, $b)],
+            "SELECT {$cols} FROM companies WHERE workspace_id = ? AND id = ANY(?::bigint[]{$deLeursContacts}) ORDER BY id FOR UPDATE",
+            [$ws, self::tableau([$a, $b]), ...$valeurs],
         );
         $fiches = [];
         foreach ($lignes as $l) {
@@ -734,6 +1020,17 @@ final class FusionFiches
         }
 
         return $fiches;
+    }
+
+    /**
+     * Les contacts qu'une fusion ou son annulation va écrire, pris EN UNE FOIS par identifiant croissant, APRÈS les fiches. Toute autre
+     * prise suivrait l'ordre physique de la table : deux opérations simultanées pourraient s'attendre l'une l'autre.
+     *
+     * @param  list<int|string>  $valeurs
+     */
+    private function verrouillerContacts(string $ws, string $ids, array $valeurs): void
+    {
+        DB::select("SELECT id FROM contacts WHERE workspace_id = ? AND id = ANY(ARRAY({$ids})) ORDER BY id FOR NO KEY UPDATE", [$ws, ...$valeurs]);
     }
 
     private function verrouillerPaire(string $ws, int $flagId, int $gardeId, int $absorbeeId): void
@@ -800,13 +1097,7 @@ final class FusionFiches
             $cols[] = "ct_gar.{$c} AS gar_{$c}";
         }
         $lignes = DB::select(
-            'SELECT ct_abs.id AS absorbee_contact, ct_gar.id AS garde_contact, ' . implode(', ', $cols) . '
-             FROM contacts ct_abs
-             JOIN contacts ct_gar
-               ON ct_gar.workspace_id = ct_abs.workspace_id
-              AND ct_gar.normalized_hash = encode(digest(normalize_name(coalesce(ct_abs.first_name, \'\') || \'_\' || ct_abs.last_name) || \'_\' || CAST(? AS BIGINT)::TEXT, \'sha256\'), \'hex\')
-             WHERE ct_abs.workspace_id = ? AND ct_abs.company_id = ?
-             ORDER BY ct_abs.id',
+            'SELECT ct_abs.id AS absorbee_contact, ct_gar.id AS garde_contact, ' . implode(', ', $cols) . ' ' . self::HOMONYMES_SQL . ' ORDER BY ct_abs.id',
             [$gardeId, $ws, $absorbeeId],
         );
 
@@ -891,6 +1182,10 @@ final class FusionFiches
                     $champs[$c] = ['avant' => $ancienne === null ? null : ''];
                 }
             }
+            // V4-15 : le refus d'être appelé suit la personne. L'annulation ne le retire pas : une opposition ne se lève jamais.
+            if (EcartTelephone::marquee($ws, $j['absorbee_contact'])) {
+                EcartTelephone::marquerFiche($ws, $j['garde_contact']);
+            }
             $journal[] = ['absorbee_contact' => $j['absorbee_contact'], 'garde_contact' => $j['garde_contact'], 'champs' => $champs];
         }
 
@@ -900,21 +1195,26 @@ final class FusionFiches
     // ── L'annulation ────────────────────────────────────────────────────────
 
     /** @return array<string, int> */
-    private function defaire(string $ws, int $fusionId, string $operateur): array
+    private function defaire(string $ws, int $fusionId, string $operateur, ?string $userId): array
     {
-        $fusion = DB::selectOne(
-            'SELECT * FROM fusions_fiches WHERE workspace_id = ? AND id = ? FOR UPDATE',
-            [$ws, $fusionId],
-        );
+        $lire = 'SELECT * FROM fusions_fiches WHERE workspace_id = ? AND id = ?';
+        $fusion = DB::selectOne($lire, [$ws, $fusionId]);
+        if (! $fusion instanceof stdClass) {
+            throw new RefusFusion('fusion_introuvable');
+        }
+        $gardeId = (int) $fusion->garde_id;
+        $absorbeeId = (int) $fusion->absorbee_id;
+        // Reprendre une adresse recopiée recalcule le score de la fiche où l'homonyme se trouve MAINTENANT : prise ici, avec les deux autres.
+        $aReprendre = array_filter((array) (json_decode((string) $fusion->journal, true)['jumeaux'] ?? []), static fn (mixed $j): bool => isset($j['champs']['email_status']));
+        $fiches = $this->verrouillerFiches($ws, $gardeId, $absorbeeId, array_map('intval', array_column($aReprendre, 'garde_contact')));
+        // Relue APRÈS les fiches : un import tient la fiche avant d'écrire au journal (`noterRattachement`).
+        $fusion = DB::selectOne("{$lire} FOR UPDATE", [$ws, $fusionId]);
         if (! $fusion instanceof stdClass) {
             throw new RefusFusion('fusion_introuvable');
         }
         if ($fusion->annulee_at !== null) {
             throw new RefusFusion('deja_annulee');
         }
-        $gardeId = (int) $fusion->garde_id;
-        $absorbeeId = (int) $fusion->absorbee_id;
-        $fiches = $this->verrouillerFiches($ws, $gardeId, $absorbeeId);
         if (! isset($fiches[$gardeId])) {
             throw new RefusFusion('gardee_introuvable');
         }
@@ -924,15 +1224,33 @@ final class FusionFiches
             || (string) $absorbee->deleted_at !== (string) $fusion->absorbee_supprimee_le) {
             throw new RefusFusion('absorbee_modifiee');
         }
+        $auDessus = self::auDessus($ws, $gardeId);
+        $refuserSiOpposee = static function () use ($ws, $fiches, $gardeId, $fusion, $auDessus, $absorbee): void {
+            foreach ([['siren' => $fiches[$gardeId]->siren, 'supprimee_le' => (string) $fusion->absorbee_supprimee_le], ...$auDessus] as $plusHaut) {
+                if (self::opposeeDepuis($ws, $plusHaut['siren'], $absorbee->siren, $plusHaut['supprimee_le'])) {
+                    throw new RefusFusion('opposition_depuis');
+                }
+            }
+        };
+        $refuserSiOpposee();
 
         $journal = json_decode((string) $fusion->journal, true, 512, JSON_THROW_ON_ERROR);
         $journal = is_array($journal) ? $journal : [];
         $deplacements = is_array($journal['deplacements'] ?? null) ? $journal['deplacements'] : [];
-        $bilan = ['remis' => 0, 'non_retrouves' => 0, 'champs_remis' => 0, 'champs_modifies_depuis' => 0];
+        $bilan = ['remis' => 0, 'non_retrouves' => 0, 'champs_remis' => 0, 'champs_modifies_depuis' => 0, 'taches_suivies' => 0, 'refus_suivis' => 0, 'adresses_partagees' => 0, 'personnes_retirees' => 0];
         $compter = static function (int $remis, int $attendus) use (&$bilan): void {
             $bilan['remis'] += $remis;
             $bilan['non_retrouves'] += max(0, $attendus - $remis);
         };
+
+        // Une fusion d'avant `CLE_HOMONYMES` n'a pas relié ses homonymes : fait ici, pour celle-ci et toutes celles en cours qui la touchent.
+        $jumeaux = self::jumeauxEnCours($ws, [$gardeId, $absorbeeId]);
+        $this->verrouillerContacts($ws, 'SELECT unnest(?::bigint[])', [self::tableau([
+            ...self::liste($deplacements['contacts'] ?? []), ...array_column($jumeaux, 'absorbee_contact'), ...array_column($jumeaux, 'garde_contact'),
+        ])]);
+        self::lierHomonymes($ws, $jumeaux);
+        $suivreLesRefus = static fn (): array => self::suivreLesRefus($ws, self::paires($journal['jumeaux'] ?? []), self::liste($deplacements['contacts'] ?? []), (string) $fusion->absorbee_supprimee_le, $auDessus);
+        ['suivis' => $suivis, 'adresses' => $fermees, 'personnes' => $suivies] = $suivreLesRefus();
 
         // La fiche absorbée sort de la corbeille EN PREMIER : ses lignes y
         // reviennent ensuite.
@@ -970,6 +1288,7 @@ final class FusionFiches
                 [$absorbeeId, $ws, $gardeId, self::tableau($ids)],
             ), count($ids));
         }
+        self::retenirNonRendus($ws, $absorbeeId, self::liste($deplacements['contacts'] ?? []));
         // IDCC / OPCO échangés (priorité saisie > siro) : l'échange est refait,
         // si aucune des deux lignes n'a bougé depuis la fusion.
         foreach ((array) ($deplacements['companies_opco_echanges'] ?? []) as $e) {
@@ -1029,6 +1348,7 @@ final class FusionFiches
                 [$absorbeeId, $ws, $gardeId, self::tableau($activites)],
             ), count($activites));
         }
+        $bilan['taches_suivies'] = self::suivreLesTaches($ws, $gardeId, $absorbeeId, (string) $fusion->created_at);
         $evenementsMetier = self::liste($deplacements['business_events'] ?? []);
         if ($evenementsMetier !== []) {
             $compter(DB::update(
@@ -1062,12 +1382,14 @@ final class FusionFiches
                 $remettre('companies', (string) $col, $gardeId, $v, 'champs.' . $col);
             }
         }
+        // Un profil LinkedIn refusé vaut pour toute la personne : le retirer de la gardée rouvrirait son adresse et son numéro. Il y reste, corbeille comprise.
+        $refuses = self::profilsRefuses($ws, array_column(DB::table('contacts')->where('workspace_id', $ws)->whereIn('id', array_values(self::paires($journal['jumeaux'] ?? [])))->get(['id', 'linkedin_url', 'deleted_at'])->all(), 'linkedin_url', 'id'));
         foreach (array_values((array) ($journal['jumeaux'] ?? [])) as $rang => $j) {
             if (! is_array($j)) {
                 continue;
             }
             foreach ((array) ($j['champs'] ?? []) as $col => $v) {
-                if (in_array($col, self::CHAMPS_PERSONNE, true)) {
+                if (in_array($col, self::CHAMPS_PERSONNE, true) && ! ($col === 'linkedin_url' && isset($refuses[(int) ($j['garde_contact'] ?? 0)]))) {
                     $remettre('contacts', (string) $col, (int) ($j['garde_contact'] ?? 0), $v, 'jumeaux.' . $rang . '.' . $col);
                 }
             }
@@ -1081,6 +1403,12 @@ final class FusionFiches
             is_array($journal['metadonnees'] ?? null) ? $journal['metadonnees'] : [],
             $bilan,
         );
+        // Un refus enregistré PENDANT l'annulation compte aussi : tout est relu juste avant de valider.
+        $refuserSiOpposee();
+        $relus = $suivreLesRefus();
+        $bilan['refus_suivis'] = count(array_unique([...$suivis, ...$relus['suivis']]));
+        $bilan['adresses_partagees'] = self::autresPorteurs($ws, array_values(array_unique([...$fermees, ...$relus['adresses']])), $suivies); // chacun a repris ses coordonnées
+        $bilan['personnes_retirees'] = self::retireesQuiReviennent($ws, self::paires($journal['jumeaux'] ?? []));
 
         if ($fusion->flag_id !== null) {
             // La paire revient dans la file — et n'en repartira jamais seule :
@@ -1096,9 +1424,269 @@ final class FusionFiches
             [$operateur, $ws, $fusionId],
         );
 
-        $this->auditer($ws, null, $operateur, 'FUSION_FICHES_ANNULEE', ['fusion' => $fusionId, 'bilan' => $bilan], "annulation de la fusion {$fusionId}");
+        $this->auditer($ws, $userId, $operateur, 'FUSION_FICHES_ANNULEE', ['fusion' => $fusionId, 'bilan' => $bilan], "annulation de la fusion {$fusionId}");
 
         return $bilan;
+    }
+
+    /**
+     * Les fusions en cours au-dessus de cette fiche, de proche en proche : ce qu'une fiche plus haute a refusé vaut pour celle qui revient.
+     *
+     * @return list<array{garde: int, siren: mixed, supprimee_le: string, jumeaux: array<int, int>}> `jumeaux` : absorbé => gardé
+     *
+     * @throws RefusFusion
+     */
+    private static function auDessus(string $ws, int $gardeId): array
+    {
+        $chaine = self::gardeDe($ws, $gardeId);
+        if ($chaine === null) {
+            return [];
+        }
+        if (self::gardeDe($ws, $chaine['garde']) !== null) { // `gardeDe` s'arrête à 16 niveaux
+            throw new RefusFusion('chaine_trop_longue');
+        }
+
+        return array_map(static fn (stdClass $l): array => [
+            'garde' => (int) $l->garde_id, 'siren' => $l->siren, 'supprimee_le' => (string) $l->absorbee_supprimee_le,
+            'jumeaux' => self::paires(json_decode((string) $l->journal, true)['jumeaux'] ?? []),
+        ], array_values(DB::select(
+            'SELECT ff.garde_id, ff.absorbee_supprimee_le, ff.journal, c.siren FROM unnest(?::bigint[]) WITH ORDINALITY AS o(id, rang)
+               JOIN fusions_fiches ff ON ff.id = o.id AND ff.workspace_id = ? LEFT JOIN companies c ON c.id = ff.garde_id AND c.workspace_id = ff.workspace_id ORDER BY o.rang',
+            [self::tableau($chaine['fusions']), $ws],
+        )));
+    }
+
+    /** @return array<int, int> homonyme absorbé => homonyme gardé */
+    private static function paires(mixed $jumeaux): array
+    {
+        $jumeaux = is_array($jumeaux) ? $jumeaux : [];
+
+        return array_combine(array_map(intval(...), array_column($jumeaux, 'absorbee_contact')), array_map(intval(...), array_column($jumeaux, 'garde_contact')));
+    }
+
+    /**
+     * Un refus reçu par la personne gardée vaut aussi pour celle qui revient : pendant la fusion, elle seule était visible. La personne est suivie jusqu'en
+     * haut de la chaîne.
+     *
+     *  - Une MARQUE (téléphone, presse, mise à l'écart) suit si elle date de la fusion ou d'après. Elle n'a qu'un jour : celui de
+     *    la fusion compte (dans le doute, on ferme). Une marque déjà là n'est jamais réécrite.
+     *  - Un refus par ADRESSE ne vit que sur l'adresse. Il suit s'il date de la fusion ou d'après, et s'il est arrivé alors que la personne gardée portait déjà
+     *    cette adresse ({@see self::CLE_REFUS_DEJA_LA}) ; corrigée depuis, sa date est dans {@see self::CLE_REFUS_ADRESSE}. L'adresse qui revient entre alors au
+     *    registre. Sans date lisible, il suit. Un rebond ne suit pas, il ne dit rien de la personne.
+     *  - Un refus par PROFIL LinkedIn, de la fusion ou d'après, vaut pour toute la personne ({@see StatutOpposition::liensRefuses()}) : son adresse entre au registre et son propre
+     *    profil aussi ; sans profil, elle reçoit celui qui a refusé, seul moyen de fermer aussi son numéro sans toucher au standard.
+     *
+     * @param  array<int, int>  $jumeaux  absorbé => gardé, dans cette fusion
+     * @param  list<int>  $deplaces  personnes que cette fusion a passées sur la fiche gardée
+     * @param  string  $depuis  l'heure de la fusion, prise par la base comme celle des refus
+     * @param  list<array{garde: int, siren: mixed, supprimee_le: string, jumeaux: array<int, int>}>  $auDessus
+     * @return array{suivis: list<int>, adresses: list<string>, personnes: list<int>} personnes que ce refus vient de fermer ; adresses entrées au registre ; toutes
+     *                                                                                les fiches de ces personnes, d'un bout à l'autre de la chaîne
+     *
+     * @throws RefusFusion
+     */
+    private static function suivreLesRefus(string $ws, array $jumeaux, array $deplaces, string $depuis, array $auDessus): array
+    {
+        $absorbes = $personnes = $dates = [];
+        $suivre = static function (int $absorbe, int $personne, string $date) use (&$absorbes, &$personnes, &$dates): void {
+            [$absorbes[], $personnes[], $dates[]] = [$absorbe, $personne, $date];
+        };
+        foreach ($jumeaux + array_combine($deplaces, $deplaces) as $absorbe => $personne) {
+            if ($personne !== $absorbe) {
+                $suivre($absorbe, $personne, $depuis);
+            }
+            foreach ($auDessus as $fusion) {
+                $plusHaut = $fusion['jumeaux'][$personne] ?? $personne;
+                if ($plusHaut !== $personne) {
+                    $suivre($absorbe, $personne = $plusHaut, $fusion['supprimee_le']);
+                }
+            }
+        }
+        if ($absorbes === []) {
+            return ['suivis' => [], 'adresses' => [], 'personnes' => []];
+        }
+
+        $adresses = [];
+        $objet = static fn (string $colonne): string => "CASE WHEN jsonb_typeof({$colonne}) = 'object' THEN {$colonne} ELSE '{}'::jsonb END";
+        $adresse = self::CLE_REFUS_ADRESSE;
+        $fermes = array_column(DB::select(
+            "UPDATE contacts a SET deleted_at = CASE WHEN r.marques ->> 'mis_a_l_ecart_le' IS NULL THEN a.deleted_at ELSE COALESCE(a.deleted_at, now()) END,
+                    metadata = r.marques || {$objet('a.metadata')}
+               FROM (SELECT j.absorbe, jsonb_object_agg(m.cle, m.valeur ORDER BY m.valeur DESC)
+                            || COALESCE(jsonb_object_agg('motif', g.metadata ->> 'motif') FILTER (WHERE m.cle = 'mis_a_l_ecart_le' AND g.metadata ->> 'motif' IS NOT NULL), '{}'::jsonb) AS marques
+                       FROM unnest(?::bigint[], ?::bigint[], ?::timestamptz[]) AS j(absorbe, personne, depuis)
+                       JOIN contacts g ON g.id = j.personne AND g.workspace_id = ?
+                      CROSS JOIN LATERAL jsonb_each_text({$objet('g.metadata')}) AS m(cle, valeur)
+                      WHERE m.cle IN ('telephone_ecarte_le', 'opposition_presse_le', 'mis_a_l_ecart_le')
+                        AND m.valeur >= to_char(j.depuis AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD')
+                      GROUP BY j.absorbe) r
+              WHERE a.workspace_id = ? AND a.id = r.absorbe AND NOT jsonb_exists_all({$objet('a.metadata')}, ARRAY(SELECT jsonb_object_keys(r.marques)))
+              RETURNING a.id",
+            [self::tableau($absorbes), self::tableau($personnes), '{"' . implode('","', $dates) . '"}', $ws, $ws],
+        ), 'id');
+
+        try {
+            // Corbeille comprise (`deleted_at` nommé, jamais filtré) : le refus d'une personne retirée depuis compte aussi.
+            $lignes = DB::table('contacts')->where('workspace_id', $ws)->whereIn('id', [...$absorbes, ...$personnes])
+                ->get(['id', 'email', 'linkedin_url', 'deleted_at', DB::raw("metadata ->> '{$adresse}' AS marque"), DB::raw("metadata ->> '" . self::CLE_REFUS_DEJA_LA . "' AS deja_la")])->keyBy('id');
+            $opposees = (new StatutOpposition)->pourLignes($ws, $lignes->map(static fn (stdClass $c): array => ['email' => self::texte($c->email), 'siren' => null])->all(), sansRebondsDurs: true);
+            $profils = self::profilsRefuses($ws, $lignes->map(static fn (stdClass $c): mixed => $c->linkedin_url)->all());
+            $refus = (new StatutOpposition)->derniersRefus($ws, $lignes->map(static fn (stdClass $c): ?string => self::texte($c->email))->all(), $lignes->map(static fn (stdClass $c): ?string => self::texte($c->linkedin_url))->all());
+            $maintenant = now('UTC')->format('Y-m-d\TH:i:s.u'); // un refus que rien ne date suit
+            $aFermer = $parProfil = [];
+            foreach ($absorbes as $i => $absorbe) {
+                $id = $personnes[$i];
+                $suit = array_filter([
+                    'marque' => $lignes[$id]->marque ?? null,
+                    'adresse' => ($opposees[$id]['opposee'] ?? false) && (($le = $refus['adresses'][$id] ?? null) === null || $le > ($lignes[$id]->deja_la ?? null)) ? $le ?? $maintenant : null,
+                    'profil' => isset($profils[$id]) ? $refus['liens'][$id] ?? $maintenant : null,
+                ], static fn (?string $le): bool => $le !== null && self::dateDepuis($le, $dates[$i]));
+                if ($suit === [] || ! isset($lignes[$absorbe])) {
+                    continue;
+                }
+                $aFermer[$absorbe] = max($aFermer[$absorbe] ?? '', ...array_values($suit));
+                // Marquée depuis la fusion, avec un profil refusé même avant : son dernier refus a pu venir d'un profil, il en ferme autant.
+                if (isset($profils[$id]) && (isset($suit['profil']) || isset($suit['marque'])) && ! isset($profils[$absorbe])) {
+                    $parProfil[$absorbe] = [self::texte($lignes[$absorbe]->linkedin_url), $lignes[$id]->linkedin_url ?? null];
+                }
+            }
+            foreach ($parProfil as $id => [$sien, $refuse]) {
+                $fermes[] = $id;
+                if ($sien === null) {
+                    DB::update('UPDATE contacts SET linkedin_url = ? WHERE workspace_id = ? AND id = ?', [$refuse, $ws, $id]);
+                } elseif (LinkedinSlug::normalize($sien) !== null) { // une page d'entreprise n'est à personne
+                    (new RegistreOppositionLinkedin)->inscrire($ws, $sien, 'Refus reçu sous un autre profil pendant une fusion', 'annulation_fusion', 'manuel');
+                }
+            }
+            foreach ($aFermer as $id => $le) {
+                // Même déjà fermée : une fusion plus basse, annulée ensuite, lira cette date. La plus récente reste.
+                DB::update(
+                    "UPDATE contacts SET metadata = {$objet('metadata')} || jsonb_build_object('{$adresse}', ?::text) WHERE workspace_id = ? AND id = ? AND COALESCE(metadata ->> '{$adresse}', '') COLLATE \"C\" < ?",
+                    [$le, $ws, $id, $le],
+                );
+                if ($opposees[$id]['opposee']) {
+                    continue;
+                }
+                $fermes[] = $id;
+                $email = self::texte($lignes->get($id)?->email);
+                if ($email !== null && filter_var(mb_strtolower($email), FILTER_VALIDATE_EMAIL) !== false) { // une adresse invalide ne reçoit rien
+                    (new RegistreOppositionManuel)->inscrire($ws, 'adresse', $email, 'Refus reçu sous une autre adresse pendant une fusion', 'annulation_fusion');
+                    $adresses[] = $email;
+                }
+            }
+        } catch (RuntimeException $e) { // les erreurs PDO en sont : jamais d'annulation sans cette lecture
+            throw self::refusDeLaBase($e, 'oppositions_illisibles');
+        }
+
+        return ['suivis' => array_values(array_unique(array_map(intval(...), $fermes))), 'adresses' => $adresses, 'personnes' => array_values(array_unique([...$absorbes, ...$personnes]))];
+    }
+
+    /** Cette date (UTC, ou le seul jour de Paris) est-elle celle de la fusion, ou d'après ? À la seconde, la précision du moins fin des registres. */
+    private static function dateDepuis(string $le, string $fusion): bool
+    {
+        $f = CarbonImmutable::parse($fusion);
+
+        return $le >= (strlen($le) === 10 ? $f->setTimezone('Europe/Paris')->toDateString() : $f->utc()->format('Y-m-d\TH:i:s'));
+    }
+
+    /**
+     * Combien de personnes retirées à la main de la fiche gardée reviennent par leur homonyme, toujours visible sur l'absorbée. Retirer n'est pas refuser :
+     * rien n'est fermé, l'écran le dit.
+     *
+     * @param  array<int, int>  $jumeaux  absorbé => gardé
+     */
+    private static function retireesQuiReviennent(string $ws, array $jumeaux): int
+    {
+        return $jumeaux === [] ? 0 : (int) DB::scalar(
+            "SELECT count(*) FROM unnest(?::bigint[], ?::bigint[]) AS j(absorbe, garde)
+               JOIN contacts a ON a.id = j.absorbe AND a.workspace_id = ? AND a.deleted_at IS NULL
+               JOIN contacts g ON g.id = j.garde AND g.workspace_id = a.workspace_id AND g.deleted_at IS NOT NULL
+                AND jsonb_exists(g.metadata, 'retire_console_le')",
+            [self::tableau(array_keys($jumeaux)), self::tableau(array_values($jumeaux)), $ws],
+        );
+    }
+
+    /**
+     * Ceux de ces profils qui ont refusé. Registre illisible : l'annulation est refusée.
+     *
+     * @param  array<int, mixed>  $liens
+     * @return array<int, true>
+     *
+     * @throws RefusFusion
+     */
+    private static function profilsRefuses(string $ws, array $liens): array
+    {
+        try {
+            return (new StatutOpposition)->liensRefuses($ws, $liens);
+        } catch (RuntimeException $e) {
+            throw self::refusDeLaBase($e, 'oppositions_illisibles');
+        }
+    }
+
+    /**
+     * Combien d'AUTRES fiches de l'espace (personnes, journalistes, organisations) portent ces adresses qui viennent de se fermer : un nombre, jamais
+     * qui. Un journaliste relié à une personne déjà comptée ne compte pas deux fois. Compte toute écriture que le registre ferme avec elles (alias, point
+     * final, espace, {@see FormesAdresse::variantes()}).
+     *
+     * @param  list<string>  $adresses
+     * @param  list<int>  $personnes  celles que le refus concerne
+     */
+    private static function autresPorteurs(string $ws, array $adresses, array $personnes): int
+    {
+        if ($adresses === []) {
+            return 0;
+        }
+        $fermees = array_map(static fn (string $a): string => mb_strtolower(trim($a)), $adresses);
+        $formes = array_values(array_unique(array_merge(...array_map(FormesAdresse::sansAlias(...), $adresses))));
+        $motifs = array_map(static fn (string $f): string => '%' . implode('%', array_map(static fn (string $c): string => addcslashes($c, '%_\\'), mb_str_split($f))) . '%', $formes);
+        // Le motif d'abord : simple, il écarte presque toutes les lignes avant la mise en forme.
+        $relire = static fn (Builder $q, string $colonne): Builder => $q->where(static function (Builder $q) use ($motifs, $colonne): void {
+            foreach ($motifs as $motif) {
+                $q->orWhereRaw("lower({$colonne}::text) LIKE ?", [$motif]);
+            }
+        })->whereIn(DB::raw(FormesAdresse::sansAliasSql($colonne)), $formes);
+        // Contacts et organisations : par l'index, que la RLS interdit à une requête ordinaire ; leurs lignes sont relues ici, sous elle. Le code est en service AVANT la
+        // fin de la migration `000873` : sans sa fonction, l'ancienne lecture, lente mais juste. Demandé au catalogue : une erreur SQL annulerait toute la transaction.
+        $trouvees = null;
+        if ((bool) DB::selectOne("SELECT to_regprocedure('public.fiches_a_l_adresse(uuid,text[])') IS NOT NULL AS p")?->p) {
+            $places = implode(', ', array_fill(0, count($formes), '?'));
+            $trouvees = ['contacts' => [], 'companies' => []];
+            foreach (WorkspaceContext::run($ws, static fn (): array => DB::select("SELECT genre, id FROM public.fiches_a_l_adresse(?::uuid, ARRAY[{$places}]::text[])", [$ws, ...$formes])) as $f) {
+                $trouvees[$f->genre][] = (int) $f->id;
+            }
+        }
+        $porteurs = static fn (Builder $q, string $genre, string $colonne): Builder => $trouvees === null ? $relire($q, $colonne) : $q->whereIntegerInRaw('id', $trouvees[$genre]);
+        /** @var \Closure(Builder, string, string=): Collection<int, stdClass> $lire */
+        $lire = static fn (Builder $q, string $colonne, string $personne = 'id'): Collection => $q->where('workspace_id', $ws)->get(["{$personne} as personne", "{$colonne} as adresse"])
+            ->filter(static fn (stdClass $l): bool => array_intersect(FormesAdresse::variantes((string) $l->adresse), $fermees) !== []);
+        $contacts = $lire($porteurs(DB::table('contacts')->whereNull('deleted_at'), 'contacts', 'email'), 'email')->pluck('personne')->diff($personnes);
+        $journalistes = $lire($relire(DB::table('journalists')->whereNull('deleted_at'), 'email'), 'email', 'contact_id')->pluck('personne');
+
+        return $contacts->count() + $journalistes->diff([...$contacts, ...$personnes])->count()
+            + $lire($porteurs(DB::table('companies')->whereNull('deleted_at'), 'companies', 'email_generic'), 'email_generic')->count();
+    }
+
+    /**
+     * Une tâche créée depuis la fusion reste sur la fiche où elle a été créée : rien ne dit qu'elle concerne l'absorbée. Sauf si elle vise une
+     * personne qui se retrouve sous l'absorbée (rendue, ou homonyme jamais parti) : elle la suit. La personne est lue dans `contact_id`, ou
+     * dans le contenu de la tâche (réponse classée). Fusions en chaîne : la tâche a été créée sur la fiche du haut, et la personne peut être
+     * restée plus bas. Une tâche qui a la personne pour sujet la suit d'elle-même. `OFFSET 0` : l'index par fiche, jamais toutes les tâches de l'espace.
+     */
+    private static function suivreLesTaches(string $ws, int $gardeId, int $absorbeeId, string $depuis): int
+    {
+        return DB::update(
+            "WITH RECURSIVE sous(fiche) AS (SELECT ?::bigint
+                UNION SELECT ff.absorbee_id FROM fusions_fiches ff JOIN sous ON ff.garde_id = sous.fiche WHERE ff.workspace_id = ? AND ff.annulee_at IS NULL),
+             haut(fiche) AS (SELECT ?::bigint
+                UNION SELECT ff.garde_id FROM fusions_fiches ff JOIN haut ON ff.absorbee_id = haut.fiche WHERE ff.workspace_id = ? AND ff.annulee_at IS NULL)
+             UPDATE activities a SET subject_id = ?
+               FROM haut CROSS JOIN LATERAL (SELECT id, kind, created_at, contact_id, payload FROM activities
+                                              WHERE workspace_id = ? AND subject_type = 'company' AND subject_id = haut.fiche OFFSET 0) t
+               JOIN contacts c ON c.id = COALESCE(t.contact_id, CASE WHEN t.payload ->> 'contact_id' ~ '^[0-9]{1,18}$' THEN CAST(t.payload ->> 'contact_id' AS bigint) END)
+              WHERE a.workspace_id = ? AND a.id = t.id AND t.kind = 'task' AND t.created_at >= CAST(? AS timestamptz)
+                AND c.workspace_id = a.workspace_id AND c.company_id IN (SELECT fiche FROM sous)",
+            [$absorbeeId, $ws, $gardeId, $ws, $absorbeeId, $ws, $ws, $depuis],
+        );
     }
 
     /**
@@ -1125,10 +1713,12 @@ final class FusionFiches
      * Reporte sur la fiche gardée les métadonnées de la presse de la fiche
      * absorbée (`CLES_METADONNEES`). Rend le journal : la clé recopiée
      * (`recopiee`), ou les rangs des adresses ajoutées — jamais une valeur.
+     * Fiche opposée : ni site ni adresse ; sinon les seules adresses permises. `$ecartees` : combien ne le sont pas.
      *
+     * @param  array{opposee: bool, adresses: list<string>, numeros: list<string>, profils: list<string>}  $permis
      * @return array<string, mixed>
      */
-    private function reporterMetadonnees(string $ws, int $gardeId, int $absorbeeId, mixed $metaGarde, mixed $metaAbsorbee): array
+    private function reporterMetadonnees(string $ws, int $gardeId, int $absorbeeId, mixed $metaGarde, mixed $metaAbsorbee, array $permis, int &$ecartees): array
     {
         $g = self::objetJson($metaGarde);
         $a = self::objetJson($metaAbsorbee);
@@ -1139,6 +1729,11 @@ final class FusionFiches
         $journal = [];
         foreach ([SiteMedia::CLE, ClassementMedia::CLE] as $cle) {
             if (array_key_exists($cle, $g) || ($a[$cle] ?? null) === null) {
+                continue;
+            }
+            if ($permis['opposee'] && $cle === SiteMedia::CLE) {
+                $ecartees++;
+
                 continue;
             }
             // Recopiée par la base, octet pour octet (un objet vide reste un objet).
@@ -1160,10 +1755,16 @@ final class FusionFiches
         $listeG = is_array($g[$cle] ?? null) ? array_values($g[$cle]) : [];
         $rangs = [];
         foreach ($listeA as $rang => $e) {
-            if (is_string($e) && $e !== '' && ! in_array($e, $listeG, true)) {
-                $listeG[] = $e;
-                $rangs[] = $rang;
+            if (! is_string($e) || $e === '' || in_array($e, $listeG, true)) {
+                continue;
             }
+            if (! in_array($e, $permis['adresses'], true)) {
+                $ecartees++;
+
+                continue;
+            }
+            $listeG[] = $e;
+            $rangs[] = $rang;
         }
         if ($rangs !== []) {
             $n = DB::update(

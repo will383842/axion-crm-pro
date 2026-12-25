@@ -4,13 +4,14 @@
  * Les réponses sont l'indicateur principal : aucune mesure de clic ici.
  */
 import { useDeferredValue, useMemo, useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
-import { Plus } from 'lucide-react';
-import { Button, EmptyState, KpiCard, PageHeader, QueryErrorState, SearchInput, Skeleton, Tabs } from '@/components/ui';
+import { EmptyState, KpiCard, PageHeader, QueryErrorState, RelecturePerdue, SearchInput, Skeleton, Tabs } from '@/components/ui';
+import { reponsePerdue } from '@/lib/api';
+import { useMesPermissions } from '@/lib/permissions';
 import { OngletsCampagnes } from './OngletsCampagnes';
 import { useCampagnes, type StatutCampagne } from './api';
 import { TableauCampagnes } from './composants/TableauCampagnes';
-import { dateRelative, nombre } from './composants/libelles';
+import { BandeauEnvoiFerme } from './composants/BandeauEnvoiFerme';
+import { dateRelative, nombre, personnesTouchees } from './composants/libelles';
 
 type Filtre = 'toutes' | 'en_cours' | 'programmee' | 'a_valider' | 'en_pause' | 'terminees' | 'brouillon';
 
@@ -34,9 +35,9 @@ const LIBELLE_FILTRE: Record<Filtre, string> = {
 };
 
 export function CampagnesPage() {
-  const navigate = useNavigate();
   const [recherche, setRecherche] = useState('');
   const [filtre, setFiltre] = useState<Filtre>('toutes');
+  const sansDroit = useMesPermissions().refuse('gererEspace');
   const requete = useCampagnes(useDeferredValue(recherche));
   const donnees = requete.data;
 
@@ -61,7 +62,7 @@ export function CampagnesPage() {
     const recentes = toutes.filter((c) => new Date(c.cree_le).getTime() >= limite);
     return {
       enCours,
-      envoyes: enCours.reduce((n, c) => n + c.envoyes, 0),
+      touches: enCours.reduce((n, c) => n + c.touches, 0),
       total: enCours.reduce((n, c) => n + c.total, 0),
       prochaine: programmees[0],
       programmees: programmees.length,
@@ -80,36 +81,34 @@ export function CampagnesPage() {
         title="Campagnes"
         surTitre="Envoi"
         subtitle="Vos envois en cours, programmés et terminés. Les réponses sont l’indicateur qui compte."
-        actions={
-          <Button iconLeft={<Plus className="h-4 w-4" aria-hidden />} className="max-md:h-11" onClick={() => void navigate({ to: '/envoi/campagnes/nouvelle' })}>
-            Nouvelle campagne
-          </Button>
-        }
       />
       <OngletsCampagnes />
 
       {requete.isPending ? (
-        <div role="status" aria-busy="true" aria-label="Chargement des campagnes" className="mt-4 space-y-2">
+        <div role="status" aria-busy="true" aria-label="Chargement des campagnes…" className="mt-4 space-y-2">
+          <p className="text-sm text-slate-600">Chargement des campagnes…</p>
           <Skeleton className="h-24 w-full" />
           <Skeleton className="h-12 w-full" />
           <Skeleton className="h-12 w-full" />
           <Skeleton className="h-12 w-full" />
         </div>
-      ) : requete.isError ? (
+      ) : requete.isError && (donnees === undefined || !reponsePerdue(requete.error)) ? (
         <div className="mt-4">
           <QueryErrorState error={requete.error} contexte="la liste des campagnes" onRetry={() => void requete.refetch()} />
         </div>
       ) : aucune ? (
         <div className="mt-4">
-          <EmptyState title="Aucune campagne pour l’instant" description="Choisissez une étiquette, une audience ou une liste, puis créez votre première campagne." />
+          <EmptyState title="Aucune campagne pour l’instant" description={sansDroit ? 'Seul le propriétaire peut en créer une.' : 'Créez la première avec « Nouvelle campagne » en haut de la page.'} />
         </div>
       ) : (
         <>
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {requete.isError ? <RelecturePerdue onRetry={() => void requete.refetch()} /> : null}
+          {donnees?.data.some((c) => c.envoi_ferme) ? <div className="mt-4"><BandeauEnvoiFerme /></div> : null}
+          <div data-testid="tuiles-campagnes" className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <KpiCard
               label="En cours"
               value={tuiles.enCours.length}
-              sublabel={tuiles.enCours.length > 0 ? `${nombre(tuiles.envoyes)} / ${nombre(tuiles.total)} envoyés` : 'Aucun envoi en cours'}
+              sublabel={tuiles.enCours.length > 0 ? personnesTouchees(tuiles.touches, tuiles.total) : 'Aucun envoi en cours'}
             />
             <KpiCard
               label="Programmées"
@@ -120,7 +119,8 @@ export function CampagnesPage() {
             <KpiCard
               label="Réponses (30 j)"
               value={nombre(tuiles.reponses)}
-              sublabel={`${nombre(tuiles.interessees)} intéressées · campagnes des 30 derniers jours`}
+              // « 30 j » = réponses des campagnes CRÉÉES dans les 30 derniers jours (pas de date par réponse) : à dire.
+              sublabel={`${nombre(tuiles.interessees)} ${tuiles.interessees > 1 ? 'intéressés' : 'intéressé'} · campagnes des 30 derniers jours`}
             />
           </div>
 

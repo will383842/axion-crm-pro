@@ -163,6 +163,24 @@ it('opposition sur le numéro ou l\'e-mail : fiche écartée', function () {
     expect($sortie)->toContain('écartés pour opposition : 2');
 });
 
+it('organisation opposée par son seul SIREN : fiche écartée, jamais celle d\'un autre espace', function () {
+    $espace = F::espace();
+    $a = ficheOsm($espace, ['siren' => '940000001', 'phone' => '0140000001']);
+    $b = ficheOsm($espace, ['siren' => '940000002', 'phone' => '0140000002']);
+    F::opposerOrganisation($espace, '940000001');
+    F::opposerOrganisation(F::espace(), '940000002');
+
+    $sortie = lancerOsm($espace, csvOsm([
+        ['telephone' => '0140000001', 'email' => 'contact@a.zz.test', 'site' => 'www.a.zz.test'],
+        ['telephone' => '0140000002', 'email' => 'contact@b.zz.test'],
+    ]));
+
+    $c = DB::table('companies')->where('id', $a)->first();
+    expect($c->email_generic)->toBeNull()->and($c->website)->toBeNull();
+    expect(DB::table('companies')->where('id', $b)->value('email_generic'))->toBe('contact@b.zz.test');
+    expect($sortie)->toContain('écartés pour opposition : 1');
+});
+
 it('essai à blanc par défaut : totaux seulement, rien d\'écrit', function () {
     $espace = F::espace();
     $id = ficheOsm($espace, ['phone' => '0140000001']);
@@ -385,4 +403,41 @@ it('ecrire respecte la garde field_origins declared ou manual', function () {
 
     expect($n)->toBe([0, 0, 1])
         ->and(DB::table('companies')->whereIn('id', [$declaree, $manuelle])->whereNotNull('email_generic')->count())->toBe(0);
+});
+
+it('numéro au registre de l\'espace : fiche écartée, jamais pour le refus d\'un autre espace', function () {
+    $espace = F::espace();
+    $ids = [ficheOsm($espace, ['phone' => '0140000001']), ficheOsm($espace, ['phone' => '0140000002'])];
+    F::opposerNumero($espace, '0140000001');
+    F::opposerNumero(F::espace(), '0140000002');
+
+    lancerOsm($espace, csvOsm([['telephone' => '0140000001', 'email' => 'contact@a.zz.test'], ['telephone' => '0140000002', 'email' => 'contact@b.zz.test']]));
+
+    expect(DB::table('companies')->whereIn('id', $ids)->orderBy('id')->pluck('email_generic')->all())->toBe([null, 'contact@b.zz.test']);
+});
+
+it('adresse lue sur OSM : domaine opposé, fiche écartée ; rebond dur, seule l\'adresse l\'est ; un autre espace ne compte pas', function () {
+    $espace = F::espace();
+    foreach (['refus', 'rebond', 'ailleurs'] as $i => $cas) {
+        $ids[] = ficheOsm($espace, ['phone' => "014000000{$i}"]);
+        $lignes[] = ['telephone' => "014000000{$i}", 'email' => "contact@{$cas}.zz.test", 'site' => "www.{$cas}.zz.test"];
+    }
+    F::opposerDomaine($espace, 'refus.zz.test');
+    F::opposerDomaine(F::espace(), 'ailleurs.zz.test');
+    ListeSuppression::inscrire('contact@rebond.zz.test', ListeSuppression::REBOND_DUR, 'test');
+
+    lancerOsm($espace, csvOsm($lignes));
+
+    expect(DB::table('companies')->whereIn('id', $ids)->orderBy('id')->get(['email_generic', 'website'])->map(fn ($c): array => array_values((array) $c))->all())
+        ->toBe([[null, null], [null, 'http://www.rebond.zz.test'], ['contact@ailleurs.zz.test', 'http://www.ailleurs.zz.test']]);
+});
+
+it('numéro refusé par un contact resté sur une fiche absorbée : cette fiche seule est écartée', function () {
+    $espace = F::espace();
+    $ids = [ficheOsm($espace, ['phone' => '0140000001']), ficheOsm($espace, ['phone' => '0140000002'])];
+    F::refusChezUneAbsorbee($espace, $ids[0], '01 40 00 00 01');
+
+    lancerOsm($espace, csvOsm([['telephone' => '0140000001', 'email' => 'contact@a.zz.test'], ['telephone' => '0140000002', 'email' => 'contact@b.zz.test']]));
+
+    expect(DB::table('companies')->whereIn('id', $ids)->orderBy('id')->pluck('email_generic')->all())->toBe([null, 'contact@b.zz.test']);
 });

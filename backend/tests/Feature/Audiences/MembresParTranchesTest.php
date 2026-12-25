@@ -9,6 +9,7 @@ use App\Services\Audiences\AudienceBuilderService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\SansDeclencheurDeScore;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -36,11 +37,11 @@ beforeEach(function () {
         'siren' => '95' . str_pad((string) random_int(0, 9999999), 7, '0', STR_PAD_LEFT),
         'department_code' => '38',
     ]);
-    DB::statement(<<<'SQL'
+    SansDeclencheurDeScore::pendant(fn () => DB::statement(<<<'SQL'
         INSERT INTO contacts (workspace_id, company_id, last_name, email, email_status, sources, metadata)
         SELECT ?, ?, 'ZZ Tranche ' || g, 'zz.tranche.' || g || '@example.invalid', 'valid', '[]'::jsonb, '{}'::jsonb
           FROM generate_series(1, 13200) AS g
-    SQL, [$this->ws->id, $this->fiche->id]);
+    SQL, [$this->ws->id, $this->fiche->id]));
 
     $this->audience = EmailAudience::create([
         'workspace_id' => $this->ws->id,
@@ -67,7 +68,7 @@ test('le rafraichissement en ligne insere les 13 200 membres sans erreur', funct
 })->group('slow');
 
 test('le job de lot insere les 13 200 membres sans erreur', function () {
-    (new RefreshAudienceChunkJob(audienceId: (int) $this->audience->id, offset: 0, limit: 5000))
+    (new RefreshAudienceChunkJob(audienceId: (int) $this->audience->id))
         ->pourEspace((string) $this->ws->id)
         ->handle($this->service);
 

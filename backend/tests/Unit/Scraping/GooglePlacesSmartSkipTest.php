@@ -41,6 +41,7 @@ beforeEach(function () {
 
     Cache::flush();
     Config::set('services.google.places.api_key', 'fake-key');
+    Config::set('crm.provenance_tiers.cle_empreinte_telephone', str_repeat('cle-fictive-', 4)); // sans elle, aucun appel payé
     Config::set('services.google.places.smart_skip', true);
 });
 

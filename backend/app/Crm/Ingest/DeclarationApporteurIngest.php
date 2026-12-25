@@ -2,6 +2,7 @@
 
 namespace App\Crm\Ingest;
 
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Propositions\Propositions;
 use App\Support\ListeSuppression;
 use DateTimeImmutable;
@@ -17,7 +18,7 @@ use stdClass;
  *    proposition (`Propositions::proposer`, origine `apporteur`), jamais une écriture.
  *  - CONTACT d'origine apporteur : la référence de la déclaration est gardée dans
  *    `contacts_provenances_tiers.reference_externe` (aucune colonne neuve) ; `apporteur:déclaration` (deux apporteurs peuvent réutiliser la même référence) retrouve le même contact.
- *    Une personne opposée (univers business) n'est ni créée ni modifiée.
+ *    Une personne opposée (univers business), ou dont l'organisation est opposée par son SIREN, n'est ni créée ni modifiée.
  *  - Aucun e-mail envoyé, aucune commission calculée (garde V2-19), rien n'est supprimé.
  */
 final class DeclarationApporteurIngest
@@ -49,6 +50,14 @@ final class DeclarationApporteurIngest
             return 'fiche_a_la_corbeille';
         }
 
+        // Organisation opposée par son SIREN : la déclaration est gardée, sans téléphone (fiche créée ou connue) ni personne.
+        // Numéro de l'entreprise opposé : lui seul est retiré. Oppositions illisibles : 500 non mémorisé, l'émetteur renverra.
+        $permis = GardeCoordonnees::filtrer($workspaceId, [], array_filter([(string) ($e['phone'] ?? '')]), $siren, null, $fiche === null ? null : (int) $fiche->id);
+        $opposee = $permis['opposee'];
+        if ($permis['numeros'] === []) {
+            unset($e['phone']);
+        }
+
         if ($fiche === null) {
             $id = $this->creer($workspaceId, $siren, $siret, $e, $quand);
             $statut = 'entreprise_creee';
@@ -63,7 +72,7 @@ final class DeclarationApporteurIngest
             }
         }
 
-        return $statut . ':' . $this->contact($workspaceId, $id, $d, $quand);
+        return $statut . ':' . $this->contact($workspaceId, $id, $d, $quand, $opposee);
     }
 
     /** @param array<string, mixed> $e */
@@ -89,14 +98,17 @@ final class DeclarationApporteurIngest
     }
 
     /** @param array<string, mixed> $d */
-    private function contact(string $workspaceId, int $companyId, array $d, DateTimeImmutable $quand): string
+    private function contact(string $workspaceId, int $companyId, array $d, DateTimeImmutable $quand, bool $organisationOpposee): string
     {
         $c = $d['contact'] ?? null;
         if (! is_array($c)) {
             return 'sans_contact';
         }
+        if ($organisationOpposee) {
+            return 'contact_oppose';
+        }
         $ref = (string) $d['declaration_ref'];
-        $refExterne = $this->referenceExterne((string) $d['apporteur_ref'], $ref);
+        $refExterne = self::referenceExterne((string) $d['apporteur_ref'], $ref);
         $version = $d['information_version'] ?? null;
 
         $deja = DB::table('contacts_provenances_tiers')->where('workspace_id', $workspaceId)->where('origine', self::ORIGINE)
@@ -167,7 +179,7 @@ final class DeclarationApporteurIngest
     }
 
     /** Colonne `reference_externe` ≤ 200 : `apporteur:déclaration`, la déclaration étant condensée (SHA-256) si l'ensemble est trop long. */
-    private function referenceExterne(string $apporteur, string $declaration): string
+    public static function referenceExterne(string $apporteur, string $declaration): string
     {
         $ref = $apporteur . ':' . $declaration;
 

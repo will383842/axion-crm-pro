@@ -1,7 +1,7 @@
 /** V4-14 — éditeur de recette à l'écran : formulaire vers « recette.v2 ». Enregistre par l'import existant (nouvelle version). */
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Button, Input } from '@/components/ui';
+import { Button, Input, useFermetureRetenue } from '@/components/ui';
 import { messageApiLisible } from '@/lib/api';
 import { importerRecette } from './api';
 import { CHAMPS, DECODEURS, EXTRACTEURS, MODES, construireRecette, formDepuis, type Champ, type FormRecette } from './recetteForm';
@@ -20,10 +20,12 @@ export function RecetteEditeur({ id, domaine, courante, peutRegler, onFini }: { 
       onFini();
     },
   });
+  const retenue = useFermetureRetenue(enregistrer.isPending, onFini, enregistrer.isPaused);
   const erreurs = (enregistrer.error as { response?: { data?: { erreurs?: Record<string, string> } } } | null)?.response?.data?.erreurs;
   const pagine = f.mode === 'pagination' || f.mode === 'api_json';
   return (
     <form aria-label="Éditeur de recette" className="space-y-3" onSubmit={(e) => { e.preventDefault(); enregistrer.mutate(); }}>
+      <fieldset disabled={enregistrer.isPending} className="min-w-0 space-y-3">
       <label className="block text-sm font-medium">Moteur
         <select className="mt-1 block w-full rounded-lg border border-slate-300 p-2" value={f.moteur} onChange={(e) => maj({ moteur: e.target.value as FormRecette['moteur'] })}>
           <option value="http">Lecture simple (http)</option><option value="navigateur">Navigateur</option>
@@ -74,11 +76,13 @@ export function RecetteEditeur({ id, domaine, courante, peutRegler, onFini }: { 
         </div>
         <label className="block text-sm">Seuil de casse (%)<Input type="number" value={f.seuil} onChange={(e) => maj({ seuil: e.target.value })} /></label>
       </fieldset>
+      </fieldset>
       {erreurs ? <ul role="alert" className="text-sm text-rose-700">{Object.entries(erreurs).map(([c, m]) => <li key={c}>{c} : {m}</li>)}</ul>
         : enregistrer.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(enregistrer.error) ?? 'La recette n’a pas pu être enregistrée.'}</p> : null}
+      {retenue.avis}
       <div className="flex gap-2">
         <Button type="submit" disabled={!peutRegler} loading={enregistrer.isPending}>Enregistrer une nouvelle version</Button>
-        <Button type="button" variant="secondary" onClick={onFini}>Annuler</Button>
+        <Button type="button" variant="secondary" onClick={retenue.fermer}>Annuler</Button>
       </div>
     </form>
   );

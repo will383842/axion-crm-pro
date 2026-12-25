@@ -7,15 +7,19 @@ use App\Crm\Campagnes\GardePresse;
 use App\Crm\Campagnes\ReglageDestinataires;
 use App\Crm\Campagnes\ResolveurDestinataires;
 use App\Crm\Campagnes\Segments;
+use App\Crm\Opposition\ExportRefuse;
+use App\Crm\Opposition\OppositionsExport;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Http\Requests\StoreEmailAudienceRequest;
 use App\Http\Resources\EmailAudienceResource;
 use App\Models\EmailAudience;
 use App\Services\Audiences\AudienceBuilderService;
+use App\Services\Audiences\CalculNonLance;
 use App\Services\Audiences\CritereAudienceInvalide;
 use App\Support\DelaiRequeteSql;
 use App\Support\MasquageCoordonnees;
+use App\Support\TracePanne;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -27,7 +31,7 @@ class AudiencesController extends ApiController
     use VerrouOptimiste;
 
     /** Le refus d'afficher une audience presse quand le segment presse est fermé (vouvoiement). */
-    public const MESSAGE_PRESSE_FERMEE = 'Le segment presse est fermé : les membres de cette audience presse ne sont pas affichés. '
+    public const MESSAGE_PRESSE_FERMEE = 'Le segment presse est fermé : les membres de ce segment ne sont pas affichés. '
         . 'Rouvrez le segment presse pour les consulter.';
 
     public function __construct(private readonly AudienceBuilderService $builder) {}
@@ -50,9 +54,9 @@ class AudiencesController extends ApiController
                 $q->where('workspace_id', $workspaceId);
             }
 
-            return $this->ok(['data' => EmailAudienceResource::collection($q->limit(200)->get())]);
+            return $this->ok(['data' => EmailAudienceResource::liste($q->limit(200)->get())]);
         } catch (\Throwable $e) {
-            Log::error('audiences.index failed', ['error' => $e->getMessage()]);
+            Log::error('audiences.index failed', TracePanne::de($e));
 
             return $this->ok(['data' => [], 'degraded' => true]);
         }
@@ -82,13 +86,17 @@ class AudiencesController extends ApiController
         ] + self::reglageAEcrire($data));
 
         // First refresh inline (rapide pour audience nouvelle)
+        $avertissement = [];
         try {
             $this->builder->refresh($audience);
         } catch (\Throwable $e) {
-            Log::warning('audience initial refresh failed', ['id' => $audience->id, 'error' => $e->getMessage()]);
+            Log::warning('audience initial refresh failed', ['id' => $audience->id] + TracePanne::de($e));
+            if ($e instanceof CalculNonLance) {
+                $avertissement = ['avertissement' => CalculNonLance::MESSAGE];   // le segment est créé : dit sans échec
+            }
         }
 
-        return $this->ok(['data' => new EmailAudienceResource($audience->fresh())], 201);
+        return $this->ok(['data' => new EmailAudienceResource($audience->fresh())] + $avertissement, 201);
     }
 
     public function show(EmailAudience $audience): JsonResponse
@@ -179,7 +187,7 @@ class AudiencesController extends ApiController
             if (DelaiRequeteSql::estDepassement($e)) {
                 throw $e;
             }
-            Log::warning('audiences.preview failed', ['error' => $e->getMessage()]);
+            Log::warning('audiences.preview failed', TracePanne::de($e));
 
             return $this->ok([
                 'error' => 'preview_failed',
@@ -259,7 +267,7 @@ class AudiencesController extends ApiController
             // ⚠️ `QueryException` EST une `RuntimeException` (via
             // `PDOException`) : sans ce garde, un dépassement du délai SQL
             // sortait en 422 avec le texte SQL brut. Il remonte en 503.
-            if (DelaiRequeteSql::estDepassement($e)) {
+            if (DelaiRequeteSql::estDepassement($e) || $e instanceof ExportRefuse) {
                 throw $e;
             }
 
@@ -330,7 +338,10 @@ class AudiencesController extends ApiController
             if (DelaiRequeteSql::estDepassement($e)) {
                 throw $e;
             }
-            Log::error('audiences.refresh failed', ['id' => $audience->id, 'error' => $e->getMessage()]);
+            Log::error('audiences.refresh failed', ['id' => $audience->id] + TracePanne::de($e));
+            if ($e instanceof CalculNonLance) {
+                return $this->ok(['error' => 'calcul_non_lance', 'message' => CalculNonLance::MESSAGE], 503);
+            }
 
             return $this->ok(['error' => 'refresh failed'], 500);
         }
@@ -375,7 +386,9 @@ class AudiencesController extends ApiController
                 'am.id',
                 'am.added_at',
                 'c.id as company_id',
+                'c.id as fiche_id',
                 'c.denomination',
+                'c.siren',
                 'c.department_code',
                 'c.size_category',
                 'c.sector_main',
@@ -383,10 +396,16 @@ class AudiencesController extends ApiController
                 'ct.first_name',
                 'ct.last_name',
                 'ct.email',
+                'ct.linkedin_url',
             )
             ->orderByDesc('am.added_at')
             ->limit($limit)
             ->get();
+
+        // Un membre opposé depuis le dernier rafraîchissement ne se lit plus : ni la personne, ni l'organisation (`OppositionsExport`).
+        $rows = (new OppositionsExport((string) $audience->workspace_id))->fermerLignes($rows)->each(static function (\stdClass $l): void {
+            unset($l->siren, $l->linkedin_url, $l->fiche_id);
+        });
 
         // 🔴 SITE JUMEAU de B12-002 / F36-006, et le plus volumineux : `limit`
         // monte jusqu'a 500, et une audience est PRECISEMENT une selection de

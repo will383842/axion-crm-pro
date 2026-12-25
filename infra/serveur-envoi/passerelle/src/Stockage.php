@@ -132,6 +132,16 @@ CREATE TABLE IF NOT EXISTS injections (
   PRIMARY KEY (workspace_id, id_injection)) WITHOUT ROWID;
 CREATE TRIGGER IF NOT EXISTS injections_no_delete BEFORE DELETE ON injections
   BEGIN SELECT RAISE(ABORT, 'injections en ajout seul'); END;
+CREATE TABLE IF NOT EXISTS compteurs_abus (
+  workspace_id TEXT NOT NULL, id_injection TEXT NOT NULL, domaine TEXT NOT NULL, instant INTEGER NOT NULL, rendu INTEGER NOT NULL,
+  PRIMARY KEY (workspace_id, id_injection)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS compteurs_abus_instant ON compteurs_abus (instant);
+CREATE TRIGGER IF NOT EXISTS compteurs_abus_no_delete BEFORE DELETE ON compteurs_abus
+  BEGIN SELECT RAISE(ABORT, 'compteurs en ajout seul'); END;
+CREATE TABLE IF NOT EXISTS pauses_abus (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL, motif TEXT NOT NULL, pose_le INTEGER NOT NULL, leve_le INTEGER);
+CREATE TRIGGER IF NOT EXISTS pauses_abus_no_delete BEFORE DELETE ON pauses_abus
+  BEGIN SELECT RAISE(ABORT, 'pauses en ajout seul'); END;
 CREATE TABLE IF NOT EXISTS retraits (
   workspace_id TEXT NOT NULL, id_injection TEXT NOT NULL, retire_le INTEGER NOT NULL,
   PRIMARY KEY (workspace_id, id_injection)) WITHOUT ROWID;
@@ -148,6 +158,7 @@ CREATE TRIGGER IF NOT EXISTS suspensions_levee_seule BEFORE UPDATE ON suspension
   WHEN OLD.levee_le IS NOT NULL OR NEW.levee_le IS NULL OR NEW.workspace_id <> OLD.workspace_id
     OR NEW.id_kumo <> OLD.id_kumo OR NEW.note_le <> OLD.note_le
   BEGIN SELECT RAISE(ABORT, 'une suspension se leve une fois, rien d autre'); END;
+CREATE TABLE IF NOT EXISTS sources_vues (nom TEXT PRIMARY KEY, vu_le INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS purge_etat (ouverte INTEGER NOT NULL);
 INSERT INTO purge_etat SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM purge_etat);
 CREATE TRIGGER IF NOT EXISTS evenements_no_update BEFORE UPDATE ON evenements
@@ -268,13 +279,15 @@ SQL);
      * Réserve l'id_injection AVANT tout appel à KumoMTA (même schéma que les commandes). La table ne garde ni adresse ni
      * message : seulement l'empreinte du corps exact. « executer » = cette requête appelle le moteur ; « attendre » = une
      * autre est en cours ; « rejouer » = réponse déjà connue (un état « incertain » n'est JAMAIS ré-exécuté) ;
-     * « conflit » = même id, autre corps.
+     * « conflit » = même id, autre corps ; « incertaine » = réservation abandonnée (processus disparu, peut-être après
+     * l'appel du moteur) : jamais ré-exécutée. Seule une réservation RENDUE (instant = 0 : rien n'est parti) se reprend, avec
+     * le corps présenté, même recomposé (le CRM change Message-ID et date à chaque passage).
      *
-     * @return array{action:'executer'|'attendre'|'conflit'|'rejouer',statut?:int,reponse?:string}
+     * @return array{action:'executer'|'attendre'|'conflit'|'rejouer'|'incertaine',statut?:int,reponse?:string}
      */
     public function reserverInjection(string $ws, string $id, string $empreinte): array
     {
-        /** @var array{action:'executer'|'attendre'|'conflit'|'rejouer',statut?:int,reponse?:string} */
+        /** @var array{action:'executer'|'attendre'|'conflit'|'rejouer'|'incertaine',statut?:int,reponse?:string} */
         return $this->transaction(function () use ($ws, $id, $empreinte): array {
             $st = $this->pdo->prepare('SELECT empreinte, etat, statut, reponse, instant FROM injections WHERE workspace_id=? AND id_injection=?');
             $st->execute([$ws, $id]);
@@ -285,20 +298,20 @@ SQL);
 
                 return ['action' => 'executer'];
             }
+            if ($r['etat'] === 'en_cours' && (int) $r['instant'] === 0) {
+                $this->pdo->prepare("UPDATE injections SET instant=?, empreinte=? WHERE workspace_id=? AND id_injection=? AND etat='en_cours' AND instant=0")
+                    ->execute([$this->now(), $empreinte, $ws, $id]);
+
+                return ['action' => 'executer'];
+            }
             if (! hash_equals((string) $r['empreinte'], $empreinte)) {
                 return ['action' => 'conflit'];
             }
             if ($r['etat'] !== 'en_cours') {
                 return ['action' => 'rejouer', 'statut' => (int) ($r['statut'] ?? 200), 'reponse' => (string) ($r['reponse'] ?? '{}')];
             }
-            if ($this->now() - (int) $r['instant'] <= self::DELAI_RESERVATION) {
-                return ['action' => 'attendre'];
-            }
-            // Réservation abandonnée (processus disparu) ou rendue : on reprend.
-            $this->pdo->prepare("UPDATE injections SET instant=? WHERE workspace_id=? AND id_injection=? AND etat='en_cours'")
-                ->execute([$this->now(), $ws, $id]);
 
-            return ['action' => 'executer'];
+            return ['action' => $this->now() - (int) $r['instant'] <= self::DELAI_RESERVATION ? 'attendre' : 'incertaine'];
         });
     }
 
@@ -309,11 +322,72 @@ SQL);
             ->execute([$etat, $statut, $reponse, $this->now(), $ws, $id]);
     }
 
-    /** Rend la réservation (panne avant acceptation) sans rien effacer : elle devient immédiatement reprenable. */
+    /** Rend la réservation sans rien effacer : reprenable tout de suite. SEULEMENT s'il est certain que rien n'est parti. */
     public function rendreInjection(string $ws, string $id): void
     {
         $this->pdo->prepare("UPDATE injections SET instant=0 WHERE workspace_id=? AND id_injection=? AND etat='en_cours'")
             ->execute([$ws, $id]);
+    }
+
+    /**
+     * ENV-L1B : compte la place AVANT l'appel du moteur, en UNE transaction immédiate (pas de course entre requêtes).
+     * Un plafond atteint pose la pause de l'espace ; seul `leverPauseAbus` (console du serveur) la lève.
+     *
+     * @param array{jour:int,heure:int,domaine_jour:int,global_jour:int} $plafonds
+     * @return 'pause_abus'|'plafond'|'debit'|null motif du refus ; null : place prise
+     */
+    public function prendrePlace(string $ws, string $id, string $domaine, array $plafonds, int $debitMinute): ?string
+    {
+        return $this->transaction(function () use ($ws, $id, $domaine, $plafonds, $debitMinute): ?string {
+            $st = $this->pdo->prepare('SELECT 1 FROM pauses_abus WHERE workspace_id=? AND leve_le IS NULL');
+            $st->execute([$ws]);
+            if ($st->fetchColumn() !== false) {
+                return 'pause_abus';
+            }
+            $st = $this->pdo->prepare('SELECT 1 FROM compteurs_abus WHERE workspace_id=? AND id_injection=? AND rendu=0');
+            $st->execute([$ws, $id]);
+            if ($st->fetchColumn() !== false) {
+                return null; // réservation reprise : déjà comptée
+            }
+            $n = $this->now();
+            $jour = (new \DateTimeImmutable('@'.$n))->setTimezone(new \DateTimeZone('Europe/Paris'))->setTime(0, 0)->getTimestamp();
+            $compte = function (int $depuis, string $filtre = '1', array $args = []): int {
+                $st = $this->pdo->prepare('SELECT COUNT(*) FROM compteurs_abus WHERE rendu=0 AND instant >= ? AND '.$filtre);
+                $st->execute([$depuis, ...$args]);
+
+                return (int) $st->fetchColumn();
+            };
+            if ($compte($jour, 'workspace_id=?', [$ws]) >= $plafonds['jour']
+                || $compte($n - $n % 3600, 'workspace_id=?', [$ws]) >= $plafonds['heure']
+                || $compte($jour, 'domaine=?', [$domaine]) >= $plafonds['domaine_jour']
+                || $compte($jour) >= $plafonds['global_jour']) {
+                $this->pdo->prepare("INSERT INTO pauses_abus (workspace_id, motif, pose_le) VALUES (?,'plafond',?)")->execute([$ws, $n]);
+
+                return 'plafond';
+            }
+            if ($compte($n - 59) >= $debitMinute) {
+                return 'debit';
+            }
+            $this->pdo->prepare('INSERT INTO compteurs_abus (workspace_id, id_injection, domaine, instant, rendu) VALUES (?,?,?,?,0)
+                ON CONFLICT (workspace_id, id_injection) DO UPDATE SET domaine=excluded.domaine, instant=excluded.instant, rendu=0')
+                ->execute([$ws, $id, $domaine, $n]);
+
+            return null;
+        });
+    }
+
+    /** Rien n'a été accepté par le moteur : la place est rendue (la ligne reste). */
+    public function rendrePlace(string $ws, string $id): void
+    {
+        $this->pdo->prepare('UPDATE compteurs_abus SET rendu=1 WHERE workspace_id=? AND id_injection=?')->execute([$ws, $id]);
+    }
+
+    public function leverPauseAbus(string $ws): int
+    {
+        $st = $this->pdo->prepare('UPDATE pauses_abus SET leve_le=? WHERE workspace_id=? AND leve_le IS NULL');
+        $st->execute([$this->now(), $ws]);
+
+        return $st->rowCount();
     }
 
     /**
@@ -334,6 +408,15 @@ SQL);
         });
     }
 
+    /** Vrai si CET espace a réservé cette injection (quel qu'en soit l'état). */
+    public function injectionConnue(string $ws, string $id): bool
+    {
+        $st = $this->pdo->prepare('SELECT 1 FROM injections WHERE workspace_id=? AND id_injection=?');
+        $st->execute([$ws, $id]);
+
+        return $st->fetchColumn() !== false;
+    }
+
     /** Note l'identifiant de suspension rendu par KumoMTA pour CET espace (C4-A). */
     public function noterSuspension(string $ws, string $idKumo): void
     {
@@ -343,6 +426,28 @@ SQL);
 
             return null;
         });
+    }
+
+    /**
+     * Retient chaque nom d'une liste de sources VALIDE (ajout seul) : la pause les suspend même si le fichier devient faux.
+     *
+     * @param list<string> $noms
+     */
+    public function noterSources(array $noms): void
+    {
+        $st = $this->pdo->prepare('INSERT OR IGNORE INTO sources_vues (nom, vu_le) VALUES (?,?)');
+        foreach (array_diff($noms, $this->sourcesVues()) as $nom) { // aucune écriture si tout est déjà connu
+            $st->execute([$nom, $this->now()]);
+        }
+    }
+
+    /** @return list<string> */
+    public function sourcesVues(): array
+    {
+        $st = $this->pdo->prepare('SELECT nom FROM sources_vues ORDER BY nom');
+        $st->execute();
+
+        return array_values(array_map('strval', $st->fetchAll(PDO::FETCH_COLUMN)));
     }
 
     /** @return list<string> suspensions notées et non levées de CET espace, jamais celles d'un autre */

@@ -3,15 +3,19 @@
  * Les mêmes appels servent en démo (faux serveur dans le navigateur) et, plus
  * tard, avec le vrai serveur : aucun écran ne change.
  */
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import { api } from '@/lib/api';
+import { toast } from 'sonner';
+import { useEcranQuitte } from '@/components/ui';
+import { api, GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import type { components, operations } from '@/features/envoi/api/campagnes';
 
 export type Campagne = components['schemas']['CampagneSuivi'];
 export type Destinataire = components['schemas']['Destinataire'];
 export type EtatDestinataire = components['schemas']['EtatDestinataire'];
 export type StatutCampagne = components['schemas']['StatutCampagne'];
+export type LiensCampagne = components['schemas']['LiensCampagne'];
+export type LiensRetenus = components['schemas']['LiensRetenus'];
 export type EvenementEnvoi = components['schemas']['EvenementEnvoi'];
 
 type Reponse<K extends keyof operations> = operations[K] extends { responses: { 200: { content: { 'application/json': infer R } } } } ? R : never;
@@ -79,6 +83,33 @@ export function useDestinataires(id: string, params: ParamsDestinataires, actif:
   });
 }
 
+/** ENV-L5B — messages retenus par le contrôle des liens et autorisations passées. */
+export function useLiensCampagne(id: string) {
+  return useQuery({
+    queryKey: [...CLE, 'liens', id],
+    queryFn: async () => (await api.get<LiensCampagne>(`/envoi/campagnes/${encodeURIComponent(id)}/liens`)).data,
+    retry: false,
+  });
+}
+
+/** « Autoriser ces liens » : `hotes` est l'ensemble EXACT rendu par la lecture. Le code de confirmation est demandé par `api.ts`. */
+export function useAutoriserLiens(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (corps: { motif: string; hotes: string[] }) =>
+      (await api.post<{ hotes: string[]; avertissement: string }>(`/envoi/campagnes/${encodeURIComponent(id)}/forcer-liens`, corps)).data,
+    // L'autorisation est acquise : on la montre tout de suite, sans attendre le rechargement (lent ou en échec, il ferait taire le succès).
+    onSuccess: ({ hotes }) => {
+      const vises = [...hotes].sort().join('|');
+      client.setQueryData<LiensCampagne>([...CLE, 'liens', id], (avant) => avant && {
+        ...avant,
+        retenus: avant.retenus.map((g) => (g.autorisable && [...g.hotes].sort().join('|') === vises ? { ...g, autorise: true } : g)),
+      });
+      void client.invalidateQueries({ queryKey: [...CLE, 'liens', id] });
+    },
+  });
+}
+
 export interface CorpsDuplication {
   nom: string;
   garder_cible: boolean;
@@ -122,31 +153,47 @@ export function texteRefus(erreur: unknown, preparation: PreparationCampagne = n
   }
 }
 
+/** « Lancer » cliqué sans réseau : rien n'est parti, et rien ne partira tout seul. */
+export class LancementHorsLigne extends Error {}
+
 /** Les gestes sur une campagne. Chacun rafraîchit tout ce qui touche aux campagnes. */
 export function useGestesCampagne() {
   const client = useQueryClient();
-  const apres = () => client.invalidateQueries({ queryKey: ['envoi'] });
+  const quitte = useEcranQuitte();
+  // Jamais attendue : la réussite se dit et la fenêtre se ferme sans attendre la relecture.
+  const relire = () => { void client.invalidateQueries({ queryKey: ['envoi'] }); };
+  // Réponse perdue : l'état relu dit si le geste est fait.
+  const apres = { onSuccess: relire, onError: (e: unknown) => { if (reponsePerdue(e)) relire(); } };
   const poster = async <T,>(chemin: string, corps?: unknown, cle?: string): Promise<T> =>
     (await api.post<T>(chemin, corps, cle === undefined ? undefined : { headers: { 'Idempotency-Key': cle } })).data;
   return {
     lancer: useMutation({
-      mutationFn: ({ id, cle }: { id: string; cle: string }) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/lancer`, undefined, cle),
-      onSuccess: apres,
+      // Hors ligne, un lancement ne se met jamais en attente : il partirait seul au retour du réseau.
+      networkMode: 'always',
+      mutationFn: ({ id, cle }: { id: string; cle: string }) => {
+        if (!onlineManager.isOnline()) throw new LancementHorsLigne();
+        return poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/lancer`, undefined, cle);
+      },
+      ...apres,
     }),
     arreter: useMutation({
       mutationFn: ({ id, cle }: { id: string; cle: string }) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/arreter`, undefined, cle),
-      onSuccess: apres,
+      onSuccess: relire,
+      onError: (e: unknown) => {
+        apres.onError(e);
+        if (quitte()) toast.error(reponsePerdue(e) ? `Arrêt d’une campagne. ${GESTE_PERDU} Retournez dans « Campagnes » et regardez son état : si elle n’est pas arrêtée, recommencez.` : 'La campagne n’a pas été arrêtée. Retournez dans « Campagnes » et recommencez.');
+      },
     }),
-    pause: useMutation({ mutationFn: (id: string) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/pause`), onSuccess: apres }),
-    reprise: useMutation({ mutationFn: (id: string) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/reprise`), onSuccess: apres }),
-    terminer: useMutation({ mutationFn: (id: string) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/terminer`), onSuccess: apres }),
+    pause: useMutation({ mutationFn: (id: string) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/pause`), ...apres }),
+    reprise: useMutation({ mutationFn: (id: string) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/reprise`), ...apres }),
+    terminer: useMutation({ mutationFn: (id: string) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/terminer`), ...apres }),
     dupliquer: useMutation({
       mutationFn: ({ id, corps }: { id: string; corps: CorpsDuplication }) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/dupliquer`, corps),
-      onSuccess: apres,
+      ...apres,
     }),
     date: useMutation({
       mutationFn: ({ id, le }: { id: string; le: string }) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/date`, { le }),
-      onSuccess: apres,
+      ...apres,
     }),
   };
 }

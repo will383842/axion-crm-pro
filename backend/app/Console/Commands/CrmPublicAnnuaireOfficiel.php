@@ -135,7 +135,7 @@ class CrmPublicAnnuaireOfficiel extends Command
         $this->line(sprintf('  rapprochés par SIRET : %d', $b['rapproches_siret']));
         $this->line(sprintf('  rapprochés par SIREN : %d', $b['rapproches_siren']));
         $this->line(sprintf('  rapprochés par commune : %d', $b['rapproches_commune']));
-        $this->line(sprintf('  non rapprochés : %d (ambigus : %d, fiche déjà servie : %d, hors secteur public : %d, non diffusibles : %d)', $b['non_rapproches'], $b['ambigus'], $b['doublons'], $b['hors_secteur_public'], $b['exclues_non_diffusibles']));
+        $this->line(sprintf('  non rapprochés : %d (ambigus : %d, fiche déjà servie : %d, hors secteur public : %d, non diffusibles : %d, opposées : %d)', $b['non_rapproches'], $b['ambigus'], $b['doublons'], $b['hors_secteur_public'], $b['exclues_non_diffusibles'], $b['exclues_opposees']));
         $verbe = $essai ? 'à ajouter' : 'ajoutés';
         $this->line(sprintf('  e-mails %s : %d (mis à jour : %d)', $verbe, $b['emails_ajoutes'], $b['emails_mis_a_jour']));
         $this->line(sprintf('  téléphones %s : %d (mis à jour : %d)', $verbe, $b['telephones_ajoutes'], $b['telephones_mis_a_jour']));

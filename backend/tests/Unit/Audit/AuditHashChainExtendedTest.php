@@ -4,6 +4,7 @@ use App\Services\Audit\AuditHashChain;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\AuditLogsSansGarde;
 
 uses(RefreshDatabase::class);
 
@@ -118,7 +119,7 @@ test('AuditHashChain verifyChain détecte tampering manuel', function () {
     $chain->record(['method' => 'GET', 'path' => '/b', 'status' => 200]);
 
     // Tamper : modifier le status du 1er record
-    DB::table('audit_logs')->where('path', '/a')->update(['status_code' => 999]);
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->where('path', '/a')->update(['status_code' => 999]));
 
     expect($chain->verifyChain())->toBeFalse();
 });
@@ -149,7 +150,7 @@ test('AuditHashChain enchaine prev_hash correctement', function () {
 });
 
 test('AuditHashChain premier record a prev_hash = 0*64', function () {
-    DB::table('audit_logs')->truncate();
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->truncate());
     $chain = new AuditHashChain;
     $id = $chain->record(['method' => 'GET', 'path' => '/first', 'status' => 200]);
     $row = DB::table('audit_logs')->find($id);

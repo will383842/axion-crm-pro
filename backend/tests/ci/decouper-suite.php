@@ -6,8 +6,11 @@
  * Usage (depuis backend/) :  php tests/ci/decouper-suite.php <part> <total>
  *
  * - liste les *Test.php de tests/Unit et tests/Feature, tries ;
- * - les repartit par taille de fichier (glouton : le plus gros d'abord, dans la
- *   part la moins chargee) — deterministe, sans dependance au hasard ;
+ * - les repartit par DUREE (glouton : le plus long d'abord, dans la part la moins
+ *   chargee) — deterministe, sans dependance au hasard. Les fichiers lents ont leur
+ *   duree mesuree dans tests/ci/durees.json ; les autres, et tout fichier nouveau,
+ *   recoivent la duree moyenne : un releve perime desequilibre, il n'oublie rien ;
+ * - la part 1 part avec une charge d'avance : elle seule joue PHPStan et Pint ;
  * - VERIFIE lui-meme que les parts ne se recoupent pas et couvrent tous les
  *   fichiers (sinon : exit 1, la CI rougit) ;
  * - ecrit phpunit-part.xml : copie de phpunit-ci.xml dont SEUL le bloc
@@ -38,6 +41,57 @@ function decoupageListerFichiers(string $racineBackend): array
     ksort($fichiers, SORT_STRING);
 
     return $fichiers;
+}
+
+/** Nombre de parts de la CI : le meme que la matrice du job `backend` (garde : tests/Unit/DecoupageSuiteCiTest.php). */
+const DECOUPAGE_PARTS_CI = 4;
+
+/** Cle du releve qui porte la duree moyenne des fichiers non releves (les rapides), en secondes. */
+const DECOUPAGE_CLE_MOYENNE = '(moyenne des autres fichiers)';
+
+/** Un fichier est releve nommement a partir de cette duree, en secondes. */
+const DECOUPAGE_SEUIL_SECONDES = 4;
+
+/**
+ * Temps que la part 1 passe hors Pest (PHPStan, Pint, liste des tests), rapporte a la duree de TOUTE la suite :
+ * 3,8 % en moyenne sur 10 CI du 2026-12-24. Une proportion, pour rester juste si le releve vient d'une autre machine.
+ */
+const DECOUPAGE_HORS_PEST_PART_1 = 0.038;
+
+/** Moyenne de secours si le releve manque : elle est la meme pour tous, le decoupage se fait alors au nombre de fichiers. */
+const DECOUPAGE_MOYENNE_DE_SECOURS = 1.0;
+
+/** @return array<string, int|float> chemin => secondes ; vide si le releve manque ou est illisible */
+function decoupageLireDurees(string $racineBackend): array
+{
+    $durees = json_decode((string) @file_get_contents($racineBackend . '/tests/ci/durees.json'), true);
+
+    return is_array($durees) ? array_filter($durees, fn ($d) => (is_int($d) || is_float($d)) && $d > 0) : [];
+}
+
+/**
+ * Le poids de chaque fichier LISTE, en millisecondes. La liste vient du disque, jamais du releve : un fichier absent du
+ * releve recoit la duree moyenne, une ligne du releve sans fichier est ignoree.
+ *
+ * @param  array<string, int>  $tailles
+ * @param  array<string, int|float>  $durees
+ * @return array<string, int>
+ */
+function decoupagePoids(array $tailles, array $durees): array
+{
+    $moyenne = $durees[DECOUPAGE_CLE_MOYENNE] ?? DECOUPAGE_MOYENNE_DE_SECOURS;
+    $poids = [];
+    foreach (array_keys($tailles) as $chemin) {
+        $poids[$chemin] = max(1, (int) round(1000 * ($durees[$chemin] ?? $moyenne)));
+    }
+
+    return $poids;
+}
+
+/** @param  array<string, int>  $poids */
+function decoupageChargePart1(array $poids): int
+{
+    return (int) round(array_sum($poids) * DECOUPAGE_HORS_PEST_PART_1);
 }
 
 /**
@@ -90,18 +144,19 @@ function decoupageContientIncompatible(array $part, array $unite, array $incompa
 }
 
 /**
- * @param  array<string, int>  $fichiers
+ * @param  array<string, int>  $fichiers  chemin => poids (duree en ms, cf. decoupagePoids)
  * @param  list<list<string>>|null  $incompatibles  par defaut : decoupageFichiersIncompatibles()
+ * @param  int  $chargePart1  charge deja portee par la part 1, dans l'unite des poids
  * @return array<int, list<string>> numero de part (1..N) => fichiers
  */
-function decoupageRepartir(array $fichiers, int $total, ?array $incompatibles = null): array
+function decoupageRepartir(array $fichiers, int $total, ?array $incompatibles = null, int $chargePart1 = 0): array
 {
     $incompatibles ??= decoupageFichiersIncompatibles();
     $parts = [];
     $poids = [];
     for ($i = 1; $i <= $total; $i++) {
         $parts[$i] = [];
-        $poids[$i] = 0;
+        $poids[$i] = $i === 1 ? $chargePart1 : 0;
     }
 
     // Unites de repartition : un fichier seul, ou un groupe indissociable present.
@@ -223,6 +278,7 @@ function decoupageGenererXml(string $xmlCi, array $fichiers): string
     return $genere;
 }
 
+/** @param  list<string>  $argv */
 function decoupageMain(array $argv): int
 {
     $part = (int) ($argv[1] ?? 0);
@@ -241,7 +297,8 @@ function decoupageMain(array $argv): int
         return 1;
     }
 
-    $parts = decoupageRepartir($fichiers, $total);
+    $poids = decoupagePoids($fichiers, decoupageLireDurees($racine));
+    $parts = decoupageRepartir($poids, $total, null, decoupageChargePart1($poids));
     $erreurs = decoupageVerifier($parts, array_keys($fichiers));
     if ($erreurs !== []) {
         fwrite(STDERR, "Partition INVALIDE :\n  - " . implode("\n  - ", $erreurs) . "\n");
@@ -252,7 +309,7 @@ function decoupageMain(array $argv): int
     $xml = decoupageGenererXml((string) file_get_contents($racine . '/phpunit-ci.xml'), $parts[$part]);
     file_put_contents($racine . '/phpunit-part.xml', $xml);
 
-    fwrite(STDOUT, sprintf("Part %d/%d : %d fichiers sur %d.\n", $part, $total, count($parts[$part]), count($fichiers)));
+    fwrite(STDOUT, sprintf("Part %d/%d : %d fichiers sur %d, environ %d s.\n", $part, $total, count($parts[$part]), count($fichiers), array_sum(array_intersect_key($poids, array_flip($parts[$part]))) / 1000));
 
     return 0;
 }

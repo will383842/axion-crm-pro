@@ -9,7 +9,7 @@ use RuntimeException;
 
 class AuditVerifyChain extends Command
 {
-    protected $signature = 'audit:verify-chain {--max=}';
+    protected $signature = 'audit:verify-chain {--max= : ne contrôle que les N premières lignes (au moins 1)}';
 
     protected $description = 'Vérifie l\'intégrité de la chaîne cryptographique des audit_logs.';
 
@@ -64,31 +64,41 @@ class AuditVerifyChain extends Command
      */
     public function handle(AuditHashChain $chain): int
     {
-        $max = $this->option('max') !== null ? (int) $this->option('max') : null;
+        $max = $this->option('max');
+        // Refusé avant toute lecture : `0` ou un texte lisait zéro ligne, et annonçait un journal vide, alerte comprise.
+        if ($max !== null && (! ctype_digit((string) $max) || (int) $max === 0)) {
+            $this->error('--max attend un nombre entier de lignes, au moins 1. Rien n’a été contrôlé.');
 
-        // Cas 1 — on ne PEUT PAS verifier. Ce n'est pas une falsification, et
-        // ce n'est pas non plus « tout va bien » : c'est un controle aveugle,
-        // et il doit reveiller quelqu'un aussi surement qu'une rupture.
-        if (! $chain->secretEstUtilisable()) {
-            $message = self::PREFIXE_ALERTE . " : la chaine d'audit n'est pas verifiable. "
-                . $chain->raisonSecretInutilisable();
-
-            $this->error($message);
-            $this->alerter($message);
-
-            return self::FAILURE;
+            return self::INVALID;
         }
 
-        // Cas 2 — verification reelle.
-        if ($chain->verifyChain($max)) {
-            $this->info('Audit hash chain OK — aucune anomalie détectée.');
+        $bilan = $chain->controler($max === null ? null : (int) $max);
+
+        if ($bilan['etat'] === 'intacte') {
+            $this->info('Audit hash chain OK — aucune anomalie détectée'
+                . ($max === null ? '.' : " sur les {$bilan['lignes']} premières lignes. Les suivantes, s’il y en a, n’ont pas été lues."));
 
             return self::SUCCESS;
         }
 
-        $message = self::PREFIXE_ALERTE . " : la chaine d'audit est rompue. "
-            . 'Un maillon ne correspond plus a son condense : falsification ou perte de lignes. '
-            . "N'effacez rien, ne relancez pas de purge, et gelez l'etat courant.";
+        // Pas un succès du contrôle : une partie n'est pas prouvée. Dit ici et au journal d'application, sans l'alerte
+        // de rupture ni l'échec de 03:00, qui sonneraient chaque nuit pour un état durable.
+        if ($bilan['etat'] === 'partielle') {
+            $message = "Chaîne d'audit, {$bilan['non_verifiables']} ligne(s) sur {$bilan['lignes']}. {$bilan['raison']}";
+            $this->warn($message);
+            Log::warning($message);
+
+            return self::SUCCESS;
+        }
+
+        // Rupture constatée, ou contrôle aveugle (secret, règle de la base, journal vide) : les deux réveillent
+        // quelqu'un, mais seul le premier parle de rupture.
+        $premier = $bilan['premier_maillon'];
+        $message = self::PREFIXE_ALERTE . ($premier !== null
+            ? " : la chaine d'audit est rompue. Premier maillon en cause : n° {$premier['id']} du {$premier['date']} ({$premier['nature']}). "
+                . 'Falsification, perte de lignes ou secret change : `audit:diagnostic` aide a trancher. '
+                . "N'effacez rien, ne relancez pas de purge, et gelez l'etat courant."
+            : " : la chaine d'audit n'est pas verifiable. " . $bilan['raison']);
 
         $this->error($message);
         $this->alerter($message);

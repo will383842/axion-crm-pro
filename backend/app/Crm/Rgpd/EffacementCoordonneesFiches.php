@@ -4,6 +4,7 @@ namespace App\Crm\Rgpd;
 
 use App\Crm\Ingest\PersonnesIngestService;
 use App\Crm\Taxonomy;
+use App\Crm\Telephone\NumerosDuChamp;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
@@ -63,7 +64,7 @@ use LogicException;
 final class EffacementCoordonneesFiches
 {
     /** Empreinte du nom d'une fiche personne, NON salée : comparée dans la même requête, jamais stockée. */
-    private const CLE_NOM = "encode(digest(normalize_name(coalesce(first_name, '') || '_' || last_name), 'sha256'), 'hex')";
+    public const CLE_NOM = "encode(digest(normalize_name(coalesce(first_name, '') || '_' || last_name), 'sha256'), 'hex')";
 
     /**
      * Prédicat des deux index partiels des canaux. `jsonb_exists` et non
@@ -165,7 +166,7 @@ final class EffacementCoordonneesFiches
     {
         $email = mb_strtolower(trim($email));
         $personnels = [];
-        foreach (array_values(array_unique($telephones)) as $telephone) {
+        foreach (self::numeroParNumero($telephones) as $telephone) {
             $variantes = self::variantes([$telephone]);
             if ($variantes === []) {
                 continue;
@@ -183,23 +184,58 @@ final class EffacementCoordonneesFiches
                 continue;
             }
 
-            $portable = false;
-            foreach ($variantes as $v) {
-                if (preg_match('/^0[67]\d{8}$/', $v) === 1) {
-                    $portable = true;
-                }
-            }
-            // Le STANDARD d'une organisation : son téléphone, ou un téléphone
-            // de ses canaux (E2) — les deux disent « joindre l'organisation ».
-            $standard = self::existe(self::fichesAuNumero($variantes, $workspaceId))
-                || self::existe(self::fichesAuxCanaux([], $variantes, $workspaceId));
-
-            if ($portable || ! $standard) {
+            if (self::numeroDUnePersonne($telephone, $workspaceId)) {
                 $personnels[] = $telephone;
             }
         }
 
         return $personnels;
+    }
+
+    /** Ce numéro peut-il être celui d'une personne : un portable, ou un numéro qui n'est le standard d'aucune organisation ? */
+    public static function numeroDUnePersonne(string $telephone, ?string $workspaceId = null): bool
+    {
+        $variantes = self::variantes([$telephone]);
+        if ($variantes === []) {
+            return false; // trop court : il viserait n'importe qui
+        }
+        foreach ($variantes as $v) {
+            if (preg_match('/^0[67]\d{8}$/', $v) === 1) {
+                return true;
+            }
+        }
+
+        // Le STANDARD d'une organisation : son téléphone, ou un téléphone
+        // de ses canaux (E2) — les deux disent « joindre l'organisation ».
+        return ! self::existe(self::fichesAuNumero($variantes, $workspaceId))
+            && ! self::existe(self::fichesAuxCanaux([], $variantes, $workspaceId));
+    }
+
+    /**
+     * Les entreprises de cet espace dont c'est le téléphone, ou un téléphone de leurs canaux.
+     *
+     * @return list<int>
+     */
+    public static function entreprisesAuNumero(string $telephone, string $workspaceId): array
+    {
+        $variantes = self::variantes([$telephone]);
+
+        return $variantes === [] ? [] : array_values(array_unique(array_map('intval', [
+            ...self::fichesAuNumero($variantes, $workspaceId)->pluck('id')->all(),
+            ...self::fichesAuxCanaux([], $variantes, $workspaceId)->pluck('id')->all(),
+        ])));
+    }
+
+    /**
+     * V4-15 — un champ qui porte plusieurs numéros (« 01 99 00 00 72 - 70 ») est jugé numéro par numéro : l'un peut être un standard et
+     * l'autre non, et l'inscription à `opt_out` ôte espaces et tirets, ce qui les collerait.
+     *
+     * @param  list<string>  $telephones
+     * @return list<string>
+     */
+    private static function numeroParNumero(array $telephones): array
+    {
+        return array_values(array_unique(array_merge([], ...array_map(NumerosDuChamp::separes(...), $telephones))));
     }
 
     /**
@@ -212,7 +248,7 @@ final class EffacementCoordonneesFiches
     public static function presents(array $telephones, ?string $workspaceId = null): array
     {
         $presents = [];
-        foreach (array_values(array_unique($telephones)) as $telephone) {
+        foreach (self::numeroParNumero($telephones) as $telephone) {
             $variantes = self::variantes([$telephone]);
             if ($variantes === []) {
                 continue;
@@ -351,10 +387,13 @@ final class EffacementCoordonneesFiches
      * d'une fiche trouvée par ses canaux appartiennent à un TIERS : ils ne
      * sortent pas (art. 15 § 4).
      *
+     * V4-15 — un champ qui porte plusieurs numéros est lu numéro par numéro, et seul celui de la personne sort. Il se retrouve quand
+     * l'une de ses fiches porte le même champ, ou sur l'entreprise d'une de ses fiches : le chercher partout lirait toute la table.
+     *
      * @param  list<string>  $telephonesPersonnels
      * @return list<array{id: int, denomination: ?string, emplacements: list<array{emplacement: string, valeur: string}>}>
      */
-    public static function fichesPortant(string $email, array $telephonesPersonnels = [], ?string $workspaceId = null): array
+    public static function fichesPortant(string $email, array $telephonesPersonnels = [], ?string $workspaceId = null, ?string $personKey = null): array
     {
         $email = mb_strtolower(trim($email));
         $variantes = self::variantes($telephonesPersonnels);
@@ -366,13 +405,20 @@ final class EffacementCoordonneesFiches
         // Trois recherches indexées, réunies par identifiant (un OR entre
         // elles empêcherait chacune de servir son index).
         $ids = [];
+        $cherchees = $variantes;
         if ($email !== '') {
             $ids = array_merge($ids, self::fichesALAdresse($email, $workspaceId)->pluck('id')->all());
         }
         if ($variantes !== []) {
-            $ids = array_merge($ids, self::fichesAuNumero($variantes, $workspaceId)->pluck('id')->all());
+            $doubles = array_filter(self::telephonesDesContacts($email, $workspaceId, $personKey), static fn (string $t): bool => self::numerosVises($t, $variantes) !== []);
+            $cherchees = array_values(array_unique([...$variantes, ...self::variantes(array_values($doubles))]));
+            $ids = array_merge(
+                $ids,
+                self::fichesAuNumero($cherchees, $workspaceId)->pluck('id')->all(),
+                self::contactsDeLaPersonne($email, $personKey, $workspaceId)?->pluck('company_id')->all() ?? [],
+            );
         }
-        $ids = array_merge($ids, self::fichesAuxCanaux($adresses, $variantes, $workspaceId)->pluck('id')->all());
+        $ids = array_merge($ids, self::fichesAuxCanaux($adresses, $cherchees, $workspaceId)->pluck('id')->all());
         $ids = array_values(array_unique(array_map('intval', $ids)));
         if ($ids === []) {
             return [];
@@ -384,8 +430,8 @@ final class EffacementCoordonneesFiches
             if ($email !== '' && is_string($f->email_generic) && mb_strtolower(trim($f->email_generic)) === $email) {
                 $emplacements[] = ['emplacement' => 'companies.email_generic', 'valeur' => $email];
             }
-            if (is_string($f->phone) && self::telephoneVise($f->phone, $variantes)) {
-                $emplacements[] = ['emplacement' => 'companies.phone', 'valeur' => $f->phone];
+            foreach (is_string($f->phone) ? self::numerosVises($f->phone, $variantes) : [] as $numero) {
+                $emplacements[] = ['emplacement' => 'companies.phone', 'valeur' => $numero];
             }
             $signals = json_decode((string) $f->signals, true);
             $canaux = is_array($signals) && is_array($signals['contact_channels'] ?? null) ? $signals['contact_channels'] : [];
@@ -395,8 +441,8 @@ final class EffacementCoordonneesFiches
                 }
             }
             foreach (is_array($canaux['phones'] ?? null) ? $canaux['phones'] : [] as $t) {
-                if (is_string($t) && self::telephoneVise($t, $variantes)) {
-                    $emplacements[] = ['emplacement' => 'companies.signals.contact_channels.phones', 'valeur' => $t];
+                foreach (is_string($t) ? self::numerosVises($t, $variantes) : [] as $numero) {
+                    $emplacements[] = ['emplacement' => 'companies.signals.contact_channels.phones', 'valeur' => $numero];
                 }
             }
             if ($emplacements !== []) {
@@ -744,6 +790,17 @@ final class EffacementCoordonneesFiches
 
         // `strval` : PHP convertit une clé « 33612345678 » en entier.
         return array_map('strval', array_keys($variantes));
+    }
+
+    /**
+     * Les numéros de ce champ qui sont visés : le champ tel quel s'il n'en porte qu'un, sinon chacun de ceux qui le sont.
+     *
+     * @param  list<string>  $variantes
+     * @return list<string>
+     */
+    private static function numerosVises(string $champ, array $variantes): array
+    {
+        return array_values(array_filter(NumerosDuChamp::separes($champ), static fn (string $n): bool => self::telephoneVise($n, $variantes)));
     }
 
     /** @param  list<string>  $variantes */

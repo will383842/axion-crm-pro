@@ -49,8 +49,13 @@ nmap -Pn -sU -p <port-wg> <ip-gestion>   # WireGuard ne répond pas sans clé (o
 ## Redémarrer proprement
 `systemctl restart kumomta-envoi` : arrêt (`compose down`, 60 s de grâce pour vider les files), puis relance. L'unité est `Type=simple` (compose au premier plan) avec `Restart=on-failure`, et le conteneur `restart: unless-stopped` : deux niveaux cohérents. Ordre garanti après `wg0` et `nftables`. Vérifier : `curl -s http://127.0.0.1:8000/api/check-liveness/`.
 
-## Vérifier le durcissement (`cap_drop: ALL`)
-Au premier démarrage : `docker inspect --format '{{.HostConfig.CapDrop}}' <conteneur>` doit afficher `[ALL]`, puis la liveness ci-dessus doit répondre. Si KumoMTA refuse de démarrer sans une capacité précise, la nommer dans une PR dédiée (jamais `privileged`).
+## Vérifier le durcissement (`cap_drop: ALL` + trois capacités)
+Au premier démarrage : `docker inspect --format '{{.HostConfig.CapDrop}} {{.HostConfig.CapAdd}}' <conteneur>` doit afficher `[ALL]` et les seules `SETGID`, `SETUID`, `NET_BIND_SERVICE` (le lanceur démarre en root puis passe à `kumod`), puis la liveness ci-dessus doit répondre. Toute autre capacité : PR dédiée (jamais `privileged`).
+
+## Suspensions : en mémoire du moteur
+Les suspensions (« tout arrêter ») sont **perdues au redémarrage de KumoMTA**. La passerelle les garde notées et refuse toujours les nouveaux envois (503 `espace_en_pause`), mais **les messages déjà en file ne sont plus retenus**. Après tout redémarrage pendant une pause : relancer la commande `pause` (elle repose la suspension), puis vérifier la file.
+
+Si `pause` répond 502 et que la passerelle alerte `sources_invalides` : les sources lisibles ou déjà vues sont suspendues, mais `/etc/axion-envoi/sources.json` est faux. Le corriger, relancer `pause`, puis vérifier la file.
 
 ## `flush ruleset`
 `nftables.conf` commence par `flush ruleset` : il efface **tout** le jeu de règles, y compris celles de Docker (iptables-nft). Sans impact ici (`network_mode: host`, aucun port publié). Si un port est publié un jour, relancer docker après le chargement du pare-feu.
@@ -72,9 +77,27 @@ Le serveur signe seul (`kumomta/dkim.lua`, chargé par `init.lua`) ; le CRM ne d
 - **I3 (banc)** : la sur-signature KumoMTA (liste `h=` répétée) est à valider au banc avec un vérificateur DKIM indépendant, version de KumoMTA figée.
 - **M3 (lots K4)** : tout lot K4 qui touche `smtp_server_message_received` / `http_message_generated` doit se greffer sur `kumomta/dkim.lua` (pas de second handler concurrent qui court-circuiterait la signature).
 
+## Passerelle : nginx, php-fpm et AC privée (`passerelle/deploiement/`)
+
+Deux écoutes, jamais d'adresse générique :
+- `<ip-gestion>:443` (D7) : TLS 1.3 et certificat client obligatoires, même avec `ENVOI_REEL_ACTIF=false`. Le pare-feu n'y admet que `<ip-crm-prod>`. Sans certificat, avec un certificat d'une autre AC ou expiré : 401 de nginx, PHP n'est pas appelé.
+- `127.0.0.1:8081` : le relais du log hook y dépose rebonds et livraisons (`loghook/INSTALLATION.md`). Sans lui, aucun retour ne remonterait au CRM. Il exige le secret partagé.
+
+- **Installer** (après `./installer.sh --oui`) : `passerelle/deploiement/installer-passerelle.sh` (à blanc), puis `--oui`. Relançable : rien ne redémarre si rien n'a changé.
+  Il masque `nginx.service` et `php8.3-fpm.service` d'Ubuntu et pose deux unités dédiées : `axion-passerelle` (php-fpm, compte `axion-passerelle` sans droits) et `axion-passerelle-web` (nginx).
+- **Secrets**, créés sur le serveur, jamais dans Git : `/etc/passerelle/passerelle.env` (`0600 root`, jamais réécrit), `ac/ac.key`, `tls/serveur.key`, `client/client.key`.
+  Poser `PASSERELLE_CLES` dans `passerelle.env` avec un éditeur (`openssl rand -hex 32`, même clé dans `ENVOI_SERVEUR_SECRETS`), puis `systemctl restart axion-passerelle`.
+- **À remettre au CRM**, par le tunnel d'administration : `tls/ac.pem` (`ENVOI_SERVEUR_CA_PATH`), `client/client.pem` et `client/client.key` (`..._CLIENT_CERT_PATH`, `..._CLIENT_KEY_PATH`). Effacer ensuite `client/client.key` du serveur.
+- **Vérifier** : `--verifier` ne change rien ; code 1 s'il y a un « DEFAUT » ou un certificat expiré. Il se sert d'un certificat jetable de 5 minutes, effacé aussitôt : la clé du CRM n'est pas nécessaire. Si `PASSERELLE_CLES` est posée, il envoie aussi une vraie requête signée.
+- **Revenir en arrière** : `--retour` remet la version précédente ; si elle ne fonctionne pas, l'actuelle est gardée. Une mise à jour dont le contrôle échoue revient seule. Relancer la même version la répare sans rien retirer. Après une première pose, ou pour tout arrêter : `systemctl disable --now axion-passerelle-web axion-passerelle`.
+- **Journaux** : `journalctl -t axion_passerelle` (route, code, durée, taille) et `-t axion_passerelle_php` (alertes) ; ni adresse, ni paramètre, ni contenu.
+- **Certificats** : AC 10 ans, certificats 1 an. À moins de 30 jours, `--verifier` avertit (sans jamais annuler une mise à jour) ; `/v1/sante` donne `certificat_jours`. Renouveler :
+  `--renouveler serveur` (même clé : une empreinte épinglée reste bonne) ; `--renouveler client` (clé neuve à remettre au CRM ; l'ancien certificat reste accepté jusqu'à son échéance). L'ancien fichier reste en `.precedent`.
+- **Clé compromise** : aucun mécanisme de révocation. Déplacer `ac/`, `tls/` et `client/` hors de `/etc/passerelle`, relancer `--oui` (nouvelle AC), puis tout remettre au CRM.
+
 ## Brancher la passerelle sur KumoMTA (`PASSERELLE_KUMO_URL`)
 
-À poser dans l'environnement de la **passerelle** (sur le serveur d'envoi, jamais dans le dépôt), après l'installation et le DKIM :
+À poser dans `/etc/passerelle/passerelle.env` (serveur d'envoi, jamais dans le dépôt), après la passerelle (section précédente) et `limites.json`, puis `systemctl restart axion-passerelle` :
 
 ```
 PASSERELLE_KUMO_URL=<URL_KUMO_LOCALE>
@@ -83,9 +106,9 @@ ENVOI_REEL_ACTIF=<true_ou_false_decide_par_le_fondateur>
 
 - `<URL_KUMO_LOCALE>` : l'API d'administration de KumoMTA, **locale seulement** (`http://127.0.0.1:8000`, voir « Surface exposée »). Un hôte non local est refusé au démarrage.
 - La passerelle n'utilise KumoMTA (`KumoHttp`) que si `PASSERELLE_KUMO_URL` est non vide **et** `ENVOI_REEL_ACTIF` vaut exactement `true` ; sinon elle reste inactive (`KumoInactif`). Tant que le fondateur n'a pas posé `true`, rien ne part.
-- Contrôle : `curl -s http://127.0.0.1:8000/api/check-liveness/` répond, puis `curl -s https://<ip-gestion>/v1/sante` répond depuis `<ip-crm-prod>`.
-- Retour arrière : vider `PASSERELLE_KUMO_URL` (ou remettre `ENVOI_REEL_ACTIF` à autre chose que `true`), puis `systemctl restart kumomta-envoi`.
+- Contrôle : `curl -s http://127.0.0.1:8000/api/check-liveness/` répond, puis, depuis `<ip-crm-prod>`, le contrôle **signé** de `/v1/sante` avec le certificat client (`docs/envoi/JOUR-J.md`, section `limites.json`) rend 200. Un simple `curl` sans certificat est refusé : c'est voulu.
+- Retour arrière : vider `PASSERELLE_KUMO_URL` (ou remettre `ENVOI_REEL_ACTIF` à autre chose que `true`), puis `systemctl restart axion-passerelle` (c'est elle qui lit ces variables).
 - Suite : `docs/envoi/JOUR-J.md` (procédure complète du jour J).
 
 ## Hors périmètre K3 (restant)
-Passerelle HTTPS HMAC elle-même (écoute 443) et son **AC privée** (autorité de certification interne qui signe le certificat de la passerelle et que le CRM épingle : non livrée ici), injection CRM→KumoMTA, DKIM/SPF/DMARC, réputation et chauffe de l'IP, supervision.
+(La passerelle et son AC privée sont livrées : section « Passerelle ».) Injection CRM→KumoMTA, DKIM/SPF/DMARC, réputation et chauffe de l'IP, supervision.

@@ -2,8 +2,10 @@ import { Newspaper } from 'lucide-react';
 import { useParams, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Card, EmptyState, Spinner, Tabs, cn, type TabItem } from "@/components/ui";
-import { api } from "@/lib/api";
+import { Card, EmptyState, QueryErrorState, Spinner, Tabs, cn, type TabItem } from "@/components/ui";
+import { api, qualifierErreur } from "@/lib/api";
+import { rechercheDeLaListe } from "@/hooks/useEtatListe";
+import { lienSite } from "@/features/evenements/libelles";
 import { MEDIA_TYPE_OPTIONS, type MediaItem } from "./MediaListPage";
 import { ConsignerEchange, HistoriqueEchanges, type TimelineItem } from "./JournalPresse";
 
@@ -52,6 +54,9 @@ interface ShowResponse {
   timeline: TimelineItem[];
 }
 
+/** État de la recherche de coordonnées (`media.enrich_status`). */
+const ETAT_RECHERCHE: Record<string, string> = { pending: "à faire", enriched: "faite" };
+
 function typeLabel(v: string | null): string {
   return MEDIA_TYPE_OPTIONS.find((o) => o.value === v)?.label ?? v ?? "—";
 }
@@ -62,7 +67,7 @@ export function MediaDetailPage() {
   const { mediaId } = useParams({ strict: false });
   const [onglet, setOnglet] = useState<OngletFiche>("tout");
 
-  const { data: reponse, isLoading, isError } = useQuery<ShowResponse>({
+  const { data: reponse, isLoading, error, refetch } = useQuery<ShowResponse>({
     queryKey: ["media", mediaId],
     queryFn: async () => {
       const r = await api.get<ShowResponse>(`/media/${mediaId}`);
@@ -78,7 +83,11 @@ export function MediaDetailPage() {
       </div>
     );
   }
-  if (isError || !reponse?.data) {
+  // Une panne ou un refus ne prouve pas que la fiche n'existe pas : « introuvable » est réservé au vrai 404.
+  if (!reponse?.data && error !== null && qualifierErreur(error).nature !== "introuvable") {
+    return <QueryErrorState error={error} contexte="la fiche de ce média" onRetry={() => void refetch()} />;
+  }
+  if (!reponse?.data) {
     return (
       <div>
         <EmptyState icon={<Newspaper />} title="Média introuvable" description="Ce média n'existe pas ou a été supprimé." />
@@ -122,7 +131,7 @@ export function MediaDetailPage() {
   return (
     <div>
       <div className="mb-4 text-sm text-slate-500">
-        <Link to="/media" className="hover:text-slate-900 dark:hover:text-white">
+        <Link to="/media" search={rechercheDeLaListe("/media")} className="hover:text-slate-900 dark:hover:text-white">
           Médias
         </Link>{" "}
         / <span className="text-slate-700 dark:text-slate-200">{data.name}</span>
@@ -145,7 +154,7 @@ export function MediaDetailPage() {
             </Link>
           </span>
         ) : null}
-        {data.enrich_status ? <span className="text-xs">enrichissement : {data.enrich_status}</span> : null}
+        {data.enrich_status ? <span className="text-xs">recherche des coordonnées : {ETAT_RECHERCHE[data.enrich_status] ?? data.enrich_status}</span> : null}
         {data.company ? (
           <span className="text-xs">
             Fiche CRM :{" "}
@@ -184,12 +193,12 @@ export function MediaDetailPage() {
             <li>
               <span className="text-xs text-slate-500">Site web</span>
               <br />
-              {data.website ? (
-                <a href={data.website} target="_blank" rel="noreferrer" className="text-brand-600 hover:underline dark:text-brand-400">
+              {lienSite(data.website) ? (
+                <a href={lienSite(data.website) ?? undefined} target="_blank" rel="noreferrer" className="text-brand-600 hover:underline dark:text-brand-400">
                   {data.website}
                 </a>
               ) : (
-                <span className="text-slate-400">—</span>
+                <span className="text-slate-500">{data.website || "—"}</span>
               )}
             </li>
             <li>

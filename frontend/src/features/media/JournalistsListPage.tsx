@@ -2,8 +2,9 @@ import { Mic } from 'lucide-react';
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Card, EmptyState, KpiCard, PageHeader, QueryErrorState, SearchInput } from "@/components/ui";
-import { api } from "@/lib/api";
+import { Button, Card, Chiffre, EmptyState, KpiCard, PageHeader, QueryErrorState, SearchInput } from "@/components/ui";
+import { api, messageExport } from "@/lib/api";
+import { refuserDegrade } from "@/lib/lecture";
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { toast } from "sonner";
 
@@ -75,14 +76,14 @@ export function JournalistsListPage() {
       a.remove();
       URL.revokeObjectURL(url);
       toast.success("Export CSV téléchargé");
-    } catch {
-      toast.error("Erreur lors de l'export");
+    } catch (e) {
+      toast.error(messageExport(e, "Erreur lors de l'export"));
     } finally {
       setExporting(false);
     }
   }
 
-  const { data, isLoading, error, refetch } = useQuery<JournalistsResponse>({
+  const { data, isLoading, isPlaceholderData, error, refetch } = useQuery<JournalistsResponse>({
     queryKey: ["journalists", page, rechercheDifferee, personnes],
     queryFn: async () => {
       const params = new URLSearchParams({
@@ -93,15 +94,19 @@ export function JournalistsListPage() {
         ...(rechercheDifferee ? { "filter[last_name]": rechercheDifferee } : {}),
       });
       const r = await api.get<JournalistsResponse>(`/journalists?${params.toString()}`);
-      return r.data;
+      return refuserDegrade(r.data);
     },
     placeholderData: (prev) => prev,
   });
 
   const rows = useMemo(() => data?.data ?? [], [data]);
-  const total = data?.meta.total ?? 0;
+  const total = data?.meta.total ?? null;
+  const totalAttendu = data === undefined && error === null;
   const lastPage = data?.meta.last_page ?? 1;
   const stats = data?.meta.stats;
+  const ecartees = stats?.ecartees ?? 0;
+  // Ce compteur porte sur tout l'espace, pas sur la recherche : on ne le propose que sans recherche.
+  const proposerEcartees = personnes === "true" && search === "" && ecartees > 0;
 
   return (
     <div>
@@ -111,14 +116,14 @@ export function JournalistsListPage() {
           <>
             Contacts rédaction ·{" "}
             <span className="font-semibold text-slate-700 tabular-nums dark:text-slate-200">
-              {total.toLocaleString("fr-FR")}
+              <Chiffre valeur={total} enAttente={totalAttendu} />
             </span>{" "}
             journalistes
           </>
         }
         actions={
           <div className="flex flex-col items-end gap-1">
-            <Button variant="secondary" size="md" onClick={() => void exportCsv()} disabled={exporting}>
+            <Button droit="exporter" variant="secondary" size="md" onClick={() => void exportCsv()} disabled={exporting}>
               {exporting ? "Export…" : "Exporter CSV"}
             </Button>
             {/* Relecture A09 : l'export suit la sélection affichée. */}
@@ -134,7 +139,7 @@ export function JournalistsListPage() {
       />
 
       <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <KpiCard tone="sky" label="Total" value={total.toLocaleString("fr-FR")} sublabel={`Page ${page}`} />
+        <KpiCard tone="sky" label="Total" value={<Chiffre valeur={total} enAttente={totalAttendu} />} sublabel={`Page ${page}`} />
         <KpiCard
           tone="violet"
           label="Avec email"
@@ -153,13 +158,13 @@ export function JournalistsListPage() {
         />
       </div>
 
-      <div className="mb-4 flex items-center gap-2">
+      <div className="mb-4 flex flex-wrap items-center gap-2">
         <SearchInput label="Rechercher un journaliste par nom" value={search} onChange={(v) => { setSearch(v); setPage(1); }} placeholder="Rechercher par nom…" className="w-72" />
         <select
           value={personnes}
           onChange={(e) => { setPersonnes(e.target.value); setPage(1); }}
           aria-label="Type de lignes"
-          className="h-9 rounded-lg bg-white px-2 pr-7 text-sm text-slate-900 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+          className="h-9 max-w-full rounded-lg bg-white px-2 pr-7 text-sm text-slate-900 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
         >
           {PERSONNES_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>{o.label}</option>
@@ -170,17 +175,28 @@ export function JournalistsListPage() {
       {/* P0-3 — une panne n'est jamais une liste vide. */}
       {error !== null && data === undefined ? (
         <QueryErrorState error={error} contexte="la liste des journalistes" onRetry={() => void refetch()} />
-      ) : isLoading ? (
+      ) : isLoading || (isPlaceholderData && rows.length === 0) ? (
         <Card className="p-10 text-center text-sm text-slate-500">Chargement…</Card>
       ) : rows.length === 0 ? (
         <EmptyState
           icon={<Mic />}
           title="Aucun journaliste"
-          description="Aucun journaliste pour ces filtres."
+          description={
+            search !== ""
+              ? "Aucun journaliste ne porte ce nom."
+              : proposerEcartees
+                ? `${ecartees.toLocaleString("fr-FR")} ligne(s) à vérifier ne sont pas montrées : émissions, chaînes ou noms mal découpés.`
+                : "Aucun journaliste dans cette liste."
+          }
+          action={
+            proposerEcartees ? (
+              <Button variant="secondary" onClick={() => { setPersonnes("false"); setPage(1); }}>Voir les lignes à vérifier</Button>
+            ) : null
+          }
         />
       ) : (
         <Card padding="none" className="overflow-hidden">
-          <div className="overflow-x-auto">
+          <div role="group" aria-label="Tableau des journalistes" tabIndex={0} className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold tracking-wider text-slate-600 uppercase dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400">

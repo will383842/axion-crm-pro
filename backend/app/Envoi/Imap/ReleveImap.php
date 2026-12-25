@@ -2,6 +2,8 @@
 
 namespace App\Envoi\Imap;
 
+use App\Crm\Doublons\VerrousContacts;
+use App\Envoi\Depot\PreuveLecture;
 use App\Envoi\Reponses\StockerReponse;
 use App\Socle\Alertes\Alerte;
 use App\Support\ListeSuppression;
@@ -96,11 +98,22 @@ final class ReleveImap
 
             $lot = $lecteur->lire($boite, $uidApres, null, self::LIMITE_LOT);
             $bilan->lotPlein = $lot->suite;
+            if ($lot->suite) {
+                PreuveLecture::noter($workspaceId, PreuveLecture::RELEVE, $boite, false); // il en reste : à dire AVANT de traiter ce lot
+            }
             // Délai de grâce : les messages trop récents (et ceux qui les suivent) sont relus au passage suivant.
             $messages = $lot->messages;
             $curseurCible = $lot->dernierUid;
+            $ancienReporte = false;
+            $futur = false;
             foreach ($messages as $i => $m) {
                 if (self::tropRecent($m->recuLe)) {
+                    // Un message plus ancien resté derrière (ordre des UID) attend aussi : la boîte n'est pas lue jusqu'au bout.
+                    foreach (array_slice($messages, $i) as $reporte) {
+                        $ancienReporte = $ancienReporte || ! self::tropRecent($reporte->recuLe);
+                        // Au-delà du délai de grâce, ce n'est plus un petit écart d'horloge : on ne sait pas quand il est arrivé.
+                        $futur = $futur || (self::tropRecent($reporte->recuLe) && $reporte->recuLe->getTimestamp() > now()->getTimestamp() + self::DELAI_GRACE_SECONDES);
+                    }
                     $messages = array_slice($messages, 0, $i);
                     $curseurCible = max($uidApres, $m->uid - 1);
                     break;
@@ -109,6 +122,8 @@ final class ReleveImap
             $premierEchec = $this->traiter($workspaceId, $boite, $validite, $messages, $bilan, false);
             // Le curseur ne dépasse jamais le premier message en échec : il sera relu.
             $this->poserCurseur($workspaceId, $boite, $validite, $premierEchec !== null ? max($uidApres, $premierEchec - 1) : $curseurCible);
+            // Un message mis à l'écart ou sans effet compte comme un échec de CE passage ; le suivant, sans lui, prouvera la lecture.
+            PreuveLecture::noter($workspaceId, PreuveLecture::RELEVE, $boite, ! $lot->suite && ! $ancienReporte && ! $futur && $premierEchec === null && $bilan->enErreur === 0, $futur);
             if ($premierEchec !== null) {
                 throw new ReleveIncomplete($bilan);
             }
@@ -194,7 +209,13 @@ final class ReleveImap
             $bilan->lus++;
             try {
                 try {
-                    $r = DB::transaction(fn (): array => $this->appliquer($workspaceId, $boite, $validite, $m, $rattrapage));
+                    // Deux STOP qui se croisent : la base annule l'un d'eux en entier. Il est rejoué aussitôt, sans compter comme un échec.
+                    $r = VerrousContacts::rejouer(fn (): array => DB::transaction(function () use ($workspaceId, $boite, $validite, $m, $rattrapage): array {
+                        $r = $this->appliquer($workspaceId, $boite, $validite, $m, $rattrapage);
+                        DB::select('SELECT 1'); // un interblocage avalé en route : la base validerait du vide sans rien dire, le message serait perdu
+
+                        return $r;
+                    }), VerrousContacts::STOP_PERDU);
                 } catch (RetourInapplicable) {
                     // Isolé PAR MESSAGE : sans effet, à rattacher (revue humaine), la boîte continue.
                     $r = DB::transaction(fn (): array => $this->noterSansEffet($workspaceId, $boite, $validite, $m));
@@ -317,6 +338,7 @@ final class ReleveImap
                 self::empreinteMessage($m), // clé STABLE (ni UID, ni UIDVALIDITY) : un retour n'est compté qu'une fois
                 $m->sujet,
                 $m->corps,
+                $m->statutDsn,
             ));
         }
 

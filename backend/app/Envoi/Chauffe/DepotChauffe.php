@@ -482,9 +482,17 @@ final class DepotChauffe
             return [
                 'envoyes7j' => $envoyes, 'plaintes7j' => $signal('plaintes', $debut, $fin), 'rebonds7j' => $signal('rebonds_durs', $debut, $fin),
                 'rebondsJour' => $signal('rebonds_durs', $fin, $fin), 'refus57x24h' => $signal('refus_5_7x', $fin, $fin), 'stop7j' => $signal('stop', $debut, $fin),
-                'temoin' => false,
+                'temoin' => false, // le constat « témoin en indésirables » ne se mesure pas ici : il pose la pause directement ({@see GardeChauffe::indesirableTemoinParInjection})
             ];
         });
+    }
+
+    /** Signaux de ce domaine reçus depuis $heures heures GLISSANTES (heure réelle de réception), là où {@see self::mesuresDomaine()} compte par jour civil. */
+    public function signauxRecents(string $ws, string $domaine, string $colonne, int $heures): int
+    {
+        return (int) WorkspaceContext::run($ws, fn () => DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->where('commande', 'retour_applique')
+            ->whereRaw('cree_le > now() - make_interval(hours => ?)', [$heures])
+            ->whereRaw("details::jsonb->>'colonne' = ?", [$colonne])->whereRaw("lower(details::jsonb->>'domaine') = ?", [strtolower($domaine)])->count());
     }
 
     /** Motif de la pause de ce domaine, ou null s'il n'est pas en pause (la dernière ligne gagne : pause_domaine / pause_domaine_levee). */
@@ -508,27 +516,43 @@ final class DepotChauffe
         }
 
         return WorkspaceContext::run($ws, function () use ($ws, $domaine, $motif, $auteur, $jour): bool {
-            DB::transaction(function () use ($ws, $domaine, $motif, $auteur, $jour): void {
+            return DB::transaction(function () use ($ws, $domaine, $motif, $auteur, $jour): bool {
+                // Verrou de transaction PAR domaine, puis relecture SOUS verrou : deux évaluations simultanées n'écrivent qu'UNE pause (et une alerte).
+                $this->verrouillerPauseDomaine($ws, $domaine);
+                if ($this->domaineEnPause($ws, $domaine) !== null) {
+                    return false;
+                }
                 DB::table('envoi_journal_commandes')->insert(['workspace_id' => $ws, 'commande' => 'pause_domaine', 'auteur' => $auteur,
                     'details' => json_encode(['domaine' => strtolower($domaine), 'motif' => $motif], JSON_THROW_ON_ERROR), 'jour' => $jour->format('Y-m-d')]);
                 DB::table('envoi_pool_membres')->where('workspace_id', $ws)->where('type', 'domaine')->where('domaine_nom', strtolower($domaine))
                     ->where('etat', 'actif')->update(['etat' => 'pause']);
-            });
 
-            return true;
+                return true;
+            });
         });
     }
 
-    /** Levée HUMAINE d'une pause de domaine (le pool n'est pas rouvert ici : décision à part). */
-    public function leverPauseDomaine(string $ws, string $domaine, string $par, DateTimeImmutable $jour): bool
+    /** Verrou de transaction PAR domaine, commun à la pose et à la levée (réentrant). */
+    public function verrouillerPauseDomaine(string $ws, string $domaine): void
     {
-        if ($this->domaineEnPause($ws, $domaine) === null) {
-            return false;
-        }
-        WorkspaceContext::run($ws, fn () => DB::table('envoi_journal_commandes')->insert(['workspace_id' => $ws, 'commande' => 'pause_domaine_levee', 'auteur' => $par,
-            'details' => json_encode(['domaine' => strtolower($domaine)], JSON_THROW_ON_ERROR), 'jour' => $jour->format('Y-m-d')]));
+        DB::select('SELECT pg_advisory_xact_lock(hashtext(?))', ['pause_domaine:' . $ws . ':' . strtolower($domaine)]);
+    }
 
-        return true;
+    /** Levée HUMAINE d'une pause de domaine (le pool n'est pas rouvert ici : décision à part). La cause est vérifiée par {@see LeveePauses}. */
+    public function leverPauseDomaine(string $ws, string $domaine, string $par, DateTimeImmutable $jour, ?string $motif = null): bool
+    {
+        return DB::transaction(function () use ($ws, $domaine, $par, $jour, $motif): bool {
+            $this->verrouillerPauseDomaine($ws, $domaine);
+            $pause = $this->domaineEnPause($ws, $domaine);
+            if ($pause === null) {
+                return false;
+            }
+            $details = ['domaine' => strtolower($domaine)] + ($motif === null ? [] : ['motif' => $motif, 'pause_motif' => $pause]);
+            WorkspaceContext::run($ws, fn () => DB::table('envoi_journal_commandes')->insert(['workspace_id' => $ws, 'commande' => 'pause_domaine_levee', 'auteur' => $par,
+                'details' => json_encode($details, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'jour' => $jour->format('Y-m-d')]));
+
+            return true;
+        });
     }
 
     /**

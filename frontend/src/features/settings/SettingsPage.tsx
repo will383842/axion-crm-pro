@@ -73,12 +73,14 @@ import {
   Tabs,
   type TabItem,
 } from '@/components/ui';
+import { RESERVE_AU_PROPRIETAIRE, useMesPermissions } from '@/lib/permissions';
 import { useProduits } from '@/features/socle/produits/useProduits';
 import { useConsoleFeaturesQuery } from '@/features/crm-console/useConsoleFeatures';
 import { api, qualifierErreur } from '@/lib/api';
 import { appliquerDensite, lireDensite, type Densite } from '@/lib/densite';
 import { toast } from 'sonner';
 import { ChangerMotDePasse } from './ChangerMotDePasse';
+import { FileContactReglages } from './FileContactReglages';
 
 interface Workspace {
   id: string;
@@ -136,6 +138,7 @@ function EchecEnregistrement({ erreur }: { erreur: unknown }) {
 }
 
 export function SettingsPage() {
+  const lectureSeule = useMesPermissions().refuse('gererEspace');
   const qc = useQueryClient();
   const [tab, setTab] = useState<TabKey>('workspace');
   // DM1-COM : carte « Envoi : activer depuis la console » seulement quand le serveur
@@ -275,7 +278,7 @@ export function SettingsPage() {
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block text-sm">
                   <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">Nom</span>
-                  <Input name="name" defaultValue={ws.data.name} required />
+                  <Input name="name" disabled={lectureSeule} defaultValue={ws.data.name} required />
                 </label>
                 {/* Lot 2 UX — l'« adresse courte » interne (slug) n'est plus
                     affichée : non modifiable, elle n'apprenait rien. */}
@@ -285,8 +288,12 @@ export function SettingsPage() {
                   </span>
                   <Input
                     name="cost_cap_eur"
+                    disabled={lectureSeule}
                     type="number"
                     step="0.01"
+                    min="0"
+                    // Champ vide = `Number('')` = 0 : l'IA serait coupée sans que personne l'ait demandé.
+                    required
                     defaultValue={String(ws.data.cost_cap_eur)}
                   />
                   <span className="mt-1 block text-xs text-slate-500">
@@ -300,7 +307,8 @@ export function SettingsPage() {
               ) : null}
 
               <div className="flex justify-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
-                <Button type="submit" variant="primary" loading={updateMut.isPending}>
+                {lectureSeule ? <p className="text-sm text-slate-600">{RESERVE_AU_PROPRIETAIRE}</p> : null}
+                <Button droit="gererEspace" type="submit" variant="primary" loading={updateMut.isPending}>
                   Enregistrer
                 </Button>
               </div>
@@ -329,6 +337,8 @@ export function SettingsPage() {
           </p>
         </Card>
       ) : null}
+
+      {tab === 'workspace' && <FileContactReglages />}
 
       {tab === 'compte' && <ChangerMotDePasse />}
 

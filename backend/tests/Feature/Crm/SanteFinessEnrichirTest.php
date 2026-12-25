@@ -8,6 +8,7 @@
 
 use App\Crm\Pharmacies\TelephonesFiness;
 use App\Crm\Sante\EnrichissementFinessSante;
+use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
@@ -277,6 +278,20 @@ it('opposition : numéro à ajouter, numéro déjà présent ou e-mail génériq
     expect(DB::table('companies')->where('id', $a)->value('phone'))->toBeNull();
     expect(DB::table('companies')->where('id', $c)->value('phone'))->toBeNull();
     expect($r['opposition'])->toBe(3)->and($r['fiches_enrichies'])->toBe(0);
+});
+
+it('organisation opposée par son seul SIREN : fiche écartée, jamais celle d\'un autre espace', function () {
+    $espace = F::espace();
+    [$a, $sa, $sirenA] = ficheSante($espace);
+    [$b, $sb, $sirenB] = ficheSante($espace);
+    F::opposerOrganisation($espace, $sirenA);
+    F::opposerOrganisation(F::espace(), $sirenB);
+
+    $r = bilanSante($espace, csvSante([ligneSante($sa), ligneSante($sb)]));
+
+    expect(DB::table('companies')->where('id', $a)->value('phone'))->toBeNull();
+    expect(DB::table('companies')->where('id', $b)->value('phone'))->toBe('0140000001');
+    expect($r['opposition'])->toBe(1)->and($r['fiches_enrichies'])->toBe(1);
 });
 
 it('respecte l\'isolation par espace de travail', function () {
@@ -567,4 +582,37 @@ it('--classer sans --apply via Artisan : rien n\'est écrit, sortie en totaux se
     expect($code)->toBe(0)->and(metaSante($id))->not->toHaveKey('finess_categorie');
     expect(DB::table('companies')->where('id', $id)->value('phone'))->toBeNull();
     expect($sortie)->toContain('ESSAI À BLANC')->toContain('fiches à classer : 1')->not->toContain('01 40 00 00 01')->not->toContain($siret);
+});
+
+it('numéro au registre de l\'espace : fiche écartée, jamais pour le refus d\'un autre espace', function () {
+    $espace = F::espace();
+    [[$a, $sa], [$b, $sb]] = [ficheSante($espace), ficheSante($espace)];
+    F::opposerNumero($espace, '0140000001');
+    F::opposerNumero(F::espace(), '0140000002');
+
+    $r = bilanSante($espace, csvSante([ligneSante($sa), ['telephone' => '01 40 00 00 02'] + ligneSante($sb)]));
+
+    expect(DB::table('companies')->whereIn('id', [$a, $b])->orderBy('id')->pluck('phone')->all())->toBe([null, '0140000002'])->and($r['opposition'])->toBe(1);
+});
+
+it('adresse connue : opposée par son domaine, la fiche est écartée ; en rebond dur, elle est complétée', function () {
+    $espace = F::espace();
+    [[$a, $sa], [$b, $sb]] = [ficheSante($espace, ['email_generic' => 'contact@zz-refus.example.invalid']), ficheSante($espace, ['email_generic' => 'contact@zz-rebond.example.invalid'])];
+    F::opposerDomaine($espace, 'zz-refus.example.invalid');
+    ListeSuppression::inscrire('contact@zz-rebond.example.invalid', ListeSuppression::REBOND_DUR, 'test');
+
+    bilanSante($espace, csvSante([ligneSante($sa), ligneSante($sb)]));
+
+    expect(DB::table('companies')->whereIn('id', [$a, $b])->orderBy('id')->pluck('phone')->all())->toBe([null, '0140000001']);
+});
+
+it('numéro refusé par un contact de la fiche, ou resté sur une fiche absorbée : écarté pour cette fiche seulement', function () {
+    $espace = F::espace();
+    [[$a, $sa], [$b, $sb], [$c, $sc]] = [ficheSante($espace), ficheSante($espace), ficheSante($espace)];
+    F::contact($espace, $a, 'Zoe', 'ZZREFUS', ['phone' => '01 40 00 00 01', 'metadata' => json_encode(['telephone_ecarte_le' => '2026-10-01'])]);
+    F::refusChezUneAbsorbee($espace, $b, '01 40 00 00 01');
+
+    $r = bilanSante($espace, csvSante([ligneSante($sa), ligneSante($sb), ligneSante($sc)]));
+
+    expect(DB::table('companies')->whereIn('id', [$a, $b, $c])->orderBy('id')->pluck('phone')->all())->toBe([null, null, '0140000001'])->and($r['opposition'])->toBe(2);
 });

@@ -49,6 +49,7 @@ final class SiteSyncIngestService
         private readonly PersonnesIngestService $personnes,
         private readonly DossierClientIngest $dossiers,
         private readonly LimiteOrigines $limiteOrigines,
+        private readonly EcartsReseauApporteur $ecartsReseau,
     ) {}
 
     public function ingest(SiteSyncEvent $event): IngestOutcome
@@ -153,6 +154,16 @@ final class SiteSyncIngestService
             return $this->dossiers->ingerer($event, $workspaceId, $activityRef);
         }
 
+        // V2-32 : un apporteur opposé que le site réinscrit à la lettre. L'opposition gagne : écart noté, rien d'écrit.
+        if ($this->reinscritUnApporteurOppose($event)) {
+            $reseau = EcartsReseauApporteur::espace();
+            if ($reseau !== null) {
+                $this->ecartsReseau->noter($reseau, EcartsReseauApporteur::OPPOSITION_CONTRADICTOIRE, $event->subjectRef, 'newsletter_reseau');
+            }
+
+            return new IngestOutcome(status: IngestOutcome::OPTED_OUT);
+        }
+
         // Lot L4-C — la lettre et le guide vers `personnes`, AVANT
         // `upsertBusiness` : sans cela, un abonné sans SIREN retombait dans
         // l'arbitrage. Drapeau fermé : cette branche est sautée et tout ce qui
@@ -162,6 +173,13 @@ final class SiteSyncIngestService
         }
 
         $scope = $this->oppositionScope($event, $universe);
+
+        // V2-26 : le STOP de la lettre du réseau d'apporteurs ne passe JAMAIS par l'arbitrage business : l'apporteur vit
+        // dans `reseau_apporteurs` (ADR V2-18), pas dans le fichier de prospection. On enregistre l'opposition, rien d'autre.
+        if ($scope === 'reseau' && $this->isOppositionEvent($event)) {
+            return $this->enregistrerOppositionReseau($event, $workspaceId, $activityRef);
+        }
+
         if (! $this->isOppositionEvent($event) && $this->hasOpposed($event, $scope)) {
             return new IngestOutcome(status: IngestOutcome::OPTED_OUT);
         }
@@ -204,6 +222,43 @@ final class SiteSyncIngestService
             tags: $tags,
             tagsIgnores: $tagsIgnores,
         );
+    }
+
+    /**
+     * STOP de la lettre réseau : une ligne `opt_out` (hash seul, jamais l'adresse) et une activité MINIMALE servant
+     * d'accusé et d'idempotence. Sans sujet, sans `pending_match` (donc hors de la file d'arbitrage), sans adresse,
+     * téléphone, nom ni `person_key` : la minimisation vaut aussi pour la timeline. Aucun événement vers le site.
+     */
+    private function enregistrerOppositionReseau(SiteSyncEvent $event, string $workspaceId, string $activityRef): IngestOutcome
+    {
+        // Sans adresse exploitable, `recordOpposition()` ne pose AUCUNE ligne : accuser `opted_out` serait mentir au
+        // site et perdre le STOP en silence. On refuse (422 : l'outbox marque `gave_up` et alerte), sans rien écrire.
+        if ($event->emailHash() === null) {
+            throw SiteSyncRejection::invalid(
+                'reseau_stop_sans_adresse',
+                'STOP de la lettre réseau sans adresse : aucune opposition ne peut être enregistrée.',
+                ['subject_ref' => $event->subjectRef],
+            );
+        }
+
+        $this->recordOpposition($event, 'reseau');
+
+        $activityId = (int) DB::table('activities')->insertGetId([
+            'workspace_id' => $workspaceId,
+            'contact_id' => null,
+            'type' => 'opt_out',
+            'kind' => 'opt_out',
+            'occurred_at' => $event->occurredAt,
+            'person_key' => null,
+            'external_ref' => $activityRef,
+            'subject_type' => null,
+            'subject_id' => null,
+            'title' => 'Opposition — lettre réseau',
+            'payload' => json_encode(['scope' => 'reseau', 'source_slug' => $event->sourceSlug], JSON_THROW_ON_ERROR),
+            'created_at' => now(),
+        ]);
+
+        return new IngestOutcome(status: IngestOutcome::OPTED_OUT, activityId: $activityId);
     }
 
     // ── Univers BUSINESS ────────────────────────────────────────────────────
@@ -313,6 +368,8 @@ final class SiteSyncIngestService
         $lifecycle = $this->classifier->lifecycleStage($event);
         $legalBasis = $this->classifier->legalBasis($event);
 
+        // RÈGLE : pas de `GardeCoordonnees` ici. La personne DÉCLARE elle-même ces données ; une opposition à la prospection
+        // ne les bloque pas (elle bloque toujours les envois).
         $declared = array_filter([
             'denomination' => $event->str('company', 'name'),
             'postcode' => $event->str('company', 'postcode'),
@@ -707,9 +764,29 @@ final class SiteSyncIngestService
             if ($declared === 'vivier' && $viseVivier) {
                 return 'vivier';
             }
+
+            // V2-26 : STOP de la lettre du réseau d'apporteurs. Même double exigence : portée déclarée ET
+            // subject_ref `site:apporteur:<uuid>`. Le payload ne choisit pas sa destination.
+            if ($declared === 'reseau' && self::viseUnApporteur($event)) {
+                return 'reseau';
+            }
         }
 
         return $universe === 'vivier' ? 'vivier' : 'business';
+    }
+
+    private static function viseUnApporteur(SiteSyncEvent $event): bool
+    {
+        return preg_match('/^site:apporteur:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iD', $event->subjectRef) === 1;
+    }
+
+    /** Un événement qui porte LUI-MÊME une opposition ne contredit rien : il suit son chemin, qui l'enregistre. */
+    private function reinscritUnApporteurOppose(SiteSyncEvent $event): bool
+    {
+        return $event->eventType === 'newsletter_optin'
+            && self::viseUnApporteur($event)
+            && $event->contenusAccords?->oppose() !== true
+            && ($this->hasOpposed($event, 'reseau') || $this->hasOpposed($event, 'business'));
     }
 
     private function hasOpposed(SiteSyncEvent $event, string $scope): bool
@@ -875,7 +952,7 @@ final class SiteSyncIngestService
 
     /**
      * Titre LISIBLE d'un rendez-vous dont le site a précisé le type ou le
-     * besoin (2026-10-04) : « Rendez-vous pris — Diagnostic IA · Besoin :
+     * besoin (2026-10-04) : « Rendez-vous pris — Premier échange · Besoin :
      * audit ». C'est le titre que la console affiche dans l'historique de la
      * fiche (personne, timeline 360°). Sans aucun des deux champs : null, et
      * le titre reste celui d'avant (« calendly booked »).

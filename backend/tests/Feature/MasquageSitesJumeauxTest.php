@@ -57,6 +57,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route as RoutageFacade;
 use Illuminate\Support\Str;
 use Spatie\Permission\PermissionRegistrar;
+use Tests\Support\OriginesJeu;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -76,8 +77,12 @@ const JUM_MAIL_CANDIDAT = 'alex.candidat@jumeaux-vivier.test';
 const JUM_TEL_CANDIDAT = '+33655555555';
 const JUM_MAIL_ORPHELIN = 'orphelin@jumeaux-arbitrage.test';
 const JUM_TEL_ORPHELIN = '+33666666666';
+// V2-08 : téléphone d'un prospect apporteur d'affaires (fictif).
+const JUM_TEL_PROSPECT = '+33677777777';
 // Lot L4-C — une personne de la lettre, SANS entreprise.
 const JUM_MAIL_PERSONNE = 'lettre.abonne@jumeaux-lettre.test';
+// Les profils LinkedIn de PERSONNES suivent la règle de l'adresse e-mail (fictifs).
+const JUM_PROFILS = ['zz-jumeaux-contact', 'zz-jumeaux-journaliste', 'zz-jumeaux-prospect', 'zz-jumeaux-canal'];
 
 /** @return list<string> toutes les valeurs en clair, d'un bloc */
 function jumeauxValeursEnClair(): array
@@ -90,6 +95,8 @@ function jumeauxValeursEnClair(): array
         JUM_MAIL_CANDIDAT, JUM_TEL_CANDIDAT,
         JUM_MAIL_ORPHELIN, JUM_TEL_ORPHELIN,
         JUM_MAIL_PERSONNE,
+        JUM_TEL_PROSPECT,
+        ...JUM_PROFILS,
     ];
 }
 
@@ -145,9 +152,12 @@ function jumeauxUtilisateur(string $workspaceId, ?string $vivierId, ?string $rol
         $u->assignRole($role);
     }
 
-    // La console v2 exige une APPARTENANCE (`user_workspaces`), pas un rôle :
-    // sans elle, `/crm/*` répond 403 et le test mesurerait le refus d'accès,
-    // pas le masquage.
+    // La console v2 exige une APPARTENANCE (`user_workspaces`) et, pour un
+    // espace lu par son nom, le rôle DANS cet espace : sans eux, `/crm/*`
+    // répond 403 et le test mesurerait le refus d'accès, pas le masquage.
+    foreach ($role === null ? [] : array_filter([$vivierId, (string) DB::table('workspaces')->where('slug', 'reseau-apporteurs')->value('id')]) as $ws) {
+        OriginesJeu::rattacher($u, $ws, $role);
+    }
     foreach (array_filter([$workspaceId, $vivierId]) as $ws) {
         DB::table('user_workspaces')->insertOrIgnore([
             'user_id' => $u->id,
@@ -187,7 +197,7 @@ beforeEach(function () {
         'denomination' => 'ZZ JUMEAUX',
         'email_generic' => JUM_MAIL_ENTREPRISE,
         'phone' => JUM_TEL_ENTREPRISE,
-        'signals' => [], 'metadata' => [],
+        'signals' => ['contact_channels' => ['linkedin' => ['https://www.linkedin.com/in/zz-jumeaux-canal']]], 'metadata' => [],
     ]);
     $this->companyId = (int) $entreprise->id;
 
@@ -198,7 +208,8 @@ beforeEach(function () {
         'last_name' => 'DURAND',
         'email' => JUM_MAIL_CONTACT,
         'phone' => JUM_TEL_CONTACT,
-        'sources' => [], 'metadata' => [],
+        'linkedin_url' => 'https://www.linkedin.com/in/zz-jumeaux-contact',
+        'sources' => [['url' => 'https://fr.linkedin.com/in/zz-jumeaux-contact']], 'metadata' => [],
     ]);
     $this->contactId = (int) $contact->id;
 
@@ -261,6 +272,8 @@ beforeEach(function () {
         'last_name' => 'MARTIN',
         'email' => JUM_MAIL_JOURNALISTE,
         'phone' => JUM_TEL_JOURNALISTE,
+        'linkedin_slug' => 'zz-jumeaux-journaliste',
+        'source_url' => 'https://www.linkedin.com/in/zz-jumeaux-journaliste/',
         'created_at' => now(), 'updated_at' => now(),
     ]);
 
@@ -289,6 +302,25 @@ beforeEach(function () {
         'company_id' => $this->companyId,
         'contact_id' => $this->contactId,
         'workspace_id' => $this->workspace->id,
+    ]);
+
+    // V2-08 : un prospect apporteur d'affaires (site de collecte + fiche avec téléphone).
+    $siteProspect = (string) Str::uuid();
+    DB::table('collecte_sites')->insert(['id' => $siteProspect, 'workspace_id' => $this->workspace->id, 'domaine' => 'prospect.exemple.test']);
+    $this->prospectId = (string) Str::uuid();
+    DB::table('commerciaux_collectes')->insert([
+        'id' => $this->prospectId, 'workspace_id' => $this->workspace->id, 'site_id' => $siteProspect,
+        'url' => 'https://www.linkedin.com/in/zz-jumeaux-prospect', 'moteur' => 'http', 'nom' => 'ZZ PROSPECT', 'telephone' => JUM_TEL_PROSPECT,
+    ]);
+
+    // V2-16b : une recette de collecte réelle, pour que le balayage visite `/collecte/recettes/{recette}/reparation`
+    // (réglages de lecture, taux et dépense ; aucune coordonnée de personne).
+    $definition = json_encode(['format' => 'recette.v2']);
+    $this->recetteId = (string) Str::uuid();
+    DB::table('collecte_recettes')->insert([
+        'id' => $this->recetteId, 'workspace_id' => $this->workspace->id, 'site_id' => $siteProspect, 'version' => 1,
+        'definition' => $definition, 'empreinte' => hash('sha256', $definition), 'moteur' => 'http',
+        'etat' => 'brouillon', 'origine' => 'developpeur', 'auteur' => 'test',
     ]);
 
     // 2026-09-30 : une LISTE MANUELLE qui porte la fiche ET la personne, pour
@@ -591,7 +623,22 @@ test('BALAYAGE : aucune route GET de l API ne sert une coordonnee en clair a un 
         'id' => 1,
         // V1-42 : sites de collecte (réglages et passages d'un site ; aucune coordonnée de contact). Identifiant inconnu : 404, route jouée.
         'site' => '00000000-0000-4000-8000-000000000042',
+        // V2-08 : un prospect apporteur d'affaires, son téléphone doit être masqué au viewer.
+        'prospect' => $this->prospectId,
+        // V2-16b : réparation d'une recette de collecte (identifiant réel, réponse 200).
+        'recette' => $this->recetteId,
+        // Lot 3 F4 : texte lu depuis la fiche (appel ou note). Identifiant 1 inconnu : refus ou 404, route jouée ; le plafond des routes non visitées reste à 10.
+        'genre' => 'note',
+        // L8-07 : l'historique des connexions d'un compte de l'espace.
+        'user' => (string) $this->owner->id,
+        // V2-31b : lien du site vers un apporteur (fiche réelle, réponse 200 : l'identifiant seul).
+        'uuid' => '00000000-0000-4000-8000-0000000000a1',
     ];
+    DB::table('reseau_apporteurs')->insert([
+        'workspace_id' => DB::table('workspaces')->where('slug', 'reseau-apporteurs')->value('id'),
+        'reference_externe' => 'site:apporteur:' . $substitutions['uuid'], 'type' => 'societe', 'statut' => 'actif',
+    ]);
+    $this->actingAs($this->owner)->getJson('/api/v1/crm/reseau/lien/' . $substitutions['uuid'])->assertOk();
 
     $cibles = [];
     $nonRemplies = [];

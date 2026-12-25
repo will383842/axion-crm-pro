@@ -26,6 +26,9 @@ final class RefusFusion extends RuntimeException
         'personnes_homonymes_en_conflit' => 'Deux personnes homonymes, une sur chaque fiche, ont des coordonnées différentes : à régler à la main d\'abord.',
         'protection_perdue' => "La fiche gardée n'hériterait pas de la protection de la fiche absorbée.",
         'erreur_base' => 'La base a refusé une écriture : rien n\'a été fait.',
+        'concurrence' => "Une autre opération touchait sans doute ces fiches au même moment : rien n'a été fait, rien n'est perdu. Il suffit de recommencer.",
+        'delai_depasse' => "La base a mis trop de temps à répondre : rien n'a été fait, rien n'est perdu. Recommencez plus tard ; si cela se répète, ce n'est pas passager.",
+        'oppositions_illisibles' => "Les oppositions n'ont pas pu être lues : dans le doute, rien n'a été fait. Recommencez plus tard.",
         'presse_pas_stricte' => 'Ces deux fiches de presse ne sont plus un doublon strict sur les données du moment (SIREN, type, département, adresses, relation saisie à la main) : la paire va dans la file de vérification.',
         'presse_decision_humaine' => 'Cette paire de presse est déjà dans la file de vérification, a été écartée, ou une fusion entre les deux a été annulée : elle ne se fusionne jamais automatiquement.',
         'presse_verification_humaine' => 'Une fiche de presse ne se fusionne jamais automatiquement : la paire reste dans la file de vérification.',
@@ -33,6 +36,9 @@ final class RefusFusion extends RuntimeException
         'fusion_introuvable' => 'Fusion introuvable dans cet espace.',
         'deja_annulee' => 'Cette fusion est déjà annulée.',
         'absorbee_modifiee' => "La fiche absorbée n'est plus dans l'état laissé par la fusion (sortie de la corbeille ?) : annulation refusée.",
+        'gardee_a_la_corbeille' => "La fiche gardée est elle-même à la corbeille. Si elle a été fusionnée depuis, annulez d'abord cette fusion plus récente ; sinon, restaurez-la.",
+        'opposition_depuis' => "Depuis la fusion, l'organisation gardée, ou celle qui l'a reprise ensuite, a refusé tout contact. Annuler rouvrirait la fiche absorbée : annulation refusée.",
+        'chaine_trop_longue' => "Trop de fusions se sont enchaînées au-dessus de celle-ci pour vérifier tous les refus : annulez d'abord les plus récentes. Rien n'a été fait.",
         'gardee_introuvable' => "La fiche gardée n'existe plus : annulation impossible.",
     ];
 

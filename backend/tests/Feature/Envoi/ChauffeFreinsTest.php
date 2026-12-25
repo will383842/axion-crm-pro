@@ -36,6 +36,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Tests\Support\AccordFeuVert;
 use Tests\Support\ServeurEspion;
 use Tests\TestCase;
 
@@ -65,7 +66,7 @@ function espaceChauffe(bool $valide = true): string
 {
     $id = (string) Str::uuid();
     DB::table('workspaces')->insert(['id' => $id, 'name' => 'Chauffe', 'slug' => 'chauffe-' . substr($id, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
-    Artisan::call('envoi:temoins-off', ['workspace' => $id, '--auteur' => 'test']);
+    AccordFeuVert::sortirDesTemoins($id);
     if ($valide) {
         validerTableauLe($id, '2026-11-10 08:00:00');
     }

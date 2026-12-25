@@ -48,6 +48,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
+use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
@@ -135,6 +136,12 @@ function aigSimuler(array $rouges = []): void
             parent::__construct($p, $s);
         }
 
+        /** Conditions propres à continuer (contrôles récents, sortie des témoins) : prouvées sur la vraie liste dans FeuVertContinuerTest. */
+        protected function conditionsPropresAContinuer(string $ws, int $decision): array
+        {
+            return [];
+        }
+
         public function points(string $ws): array
         {
             $r = [];
@@ -192,7 +199,7 @@ function aigMessage(string $ws, string $domaine, string $cle = 'cle-1', ?string 
  */
 function aigMontage(string $adaptateur = 'kumo', bool $porte = true, bool $accorde = true, bool $dns = true): array
 {
-    $ws = F::espace('zz-aig');
+    $ws = AuteurRegistre::espace('zz-aig');
     $domaine = 'aig-' . Str::lower(Str::random(6)) . '.example.test';
     DB::table('envoi_domaines')->insert(['workspace_id' => $ws, 'nom' => $domaine, 'achete_le' => '2026-01-01']);
     if ($adaptateur !== 'faux') {
@@ -514,7 +521,7 @@ function aigCommitte(string $domaine = 'k.example.test'): array
 function aigNettoyer(string $ws): void
 {
     $o = DB::connection('pgsql_owner');
-    foreach (['envoi_journal_commandes', 'envoi_drapeaux'] as $t) {
+    foreach (['envoi_journal_commandes', 'envoi_drapeaux', 'envoi_kumo_etat'] as $t) { // registre : une pause dont l'adaptateur échoue y est posée
         $o->transaction(function () use ($o, $t, $ws): void {
             $o->statement("ALTER TABLE {$t} DISABLE TRIGGER USER");
             $o->table($t)->where('workspace_id', $ws)->delete();

@@ -202,9 +202,9 @@ const ECRANS: CasEcran[] = [
     rendre: () => <MesAudiences />,
     path: '/',
     vide: { '/audiences': { data: [] } },
-    // « Aucune audience pour l’instant. » — sans apostrophe ; le titre du bloc
+    // « Aucun segment pour l’instant. » — sans apostrophe ; le titre du bloc
     // (« Mes audiences ») ne contient pas « Aucune ».
-    texteVide: 'Aucune audience pour',
+    texteVide: 'Aucun segment pour',
   },
   {
     // P0-3 (audit UX 02/10) — sous une panne, l'écran affichait « Aucune

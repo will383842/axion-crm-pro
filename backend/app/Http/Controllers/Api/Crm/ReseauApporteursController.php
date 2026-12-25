@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Api\Crm;
 
+use App\Crm\Console\ConsoleAccess;
+use App\Crm\Outbound\ReseauApporteurOutbound;
 use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
@@ -11,7 +13,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * V2-31 — LECTURE des apporteurs sous contrat (ADR V2-18) : liste et fiche (identité, contrat, synchronisation).
  * Aucune écriture, aucune activité, aucune commission (garde V2-19). L'espace « reseau-apporteurs » est inactif et
- * hors des espaces de l'utilisateur : la lecture s'y fait sous `WorkspaceContext` (RLS) + filtre explicite.
+ * n'est pas l'espace courant : la lecture s'y fait sous `WorkspaceContext` (RLS) + filtre explicite, pour ses membres qui y ont
+ * `companies.view` et le propriétaire de l'espace principal ({@see ConsoleAccess::espaceLisible()}). Pour les autres, la réponse est celle d'un espace absent.
  * Colonnes listées une à une : rien d'autre ne peut sortir.
  */
 class ReseauApporteursController extends ConsoleController
@@ -48,14 +51,38 @@ class ReseauApporteursController extends ConsoleController
                 : null;
 
             return $ligne === null ? response()->json(['erreur' => 'introuvable'], 404) : response()->json(['data' => $ligne]);
-        });
+        }, self::introuvable());
     }
 
-    private function dansEspace(callable $fn): JsonResponse
+    /**
+     * V2-31b — lien « Voir dans le CRM Pro » du site : uuid (minuscules) => identifiant de la fiche, rien d'autre. La casse de la référence gardée ne compte pas.
+     * Inconnu, mal formé, espace absent ou sans droit (`bootstrap/app.php`) : le même 404.
+     */
+    public function lien(string $uuid): JsonResponse
     {
-        $espace = DB::table('workspaces')->where('slug', ReseauApporteurSynchroController::ESPACE_SLUG)->whereNull('deleted_at')->value('id');
-        if (! is_string($espace)) {
-            return response()->json(['data' => [], 'meta' => ['total' => 0]]);
+        if (preg_match('/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/D', $uuid) !== 1) {
+            return self::introuvable();
+        }
+
+        return $this->dansEspace(function (string $espace) use ($uuid): JsonResponse {
+            $id = DB::table('reseau_apporteurs')->where('workspace_id', $espace)
+                ->whereRaw('lower(reference_externe) = ?', [ReseauApporteurOutbound::PREFIXE_REF . $uuid]) // la synchro garde la casse reçue
+                ->orderByRaw('reference_externe = ? DESC', [ReseauApporteurOutbound::PREFIXE_REF . $uuid])->orderBy('cree_le')->value('id');
+
+            return $id === null ? self::introuvable() : response()->json(['data' => ['id' => $id]]);
+        }, self::introuvable());
+    }
+
+    public static function introuvable(): JsonResponse
+    {
+        return response()->json(['erreur' => 'introuvable'], 404);
+    }
+
+    private function dansEspace(callable $fn, ?JsonResponse $siAbsent = null): JsonResponse
+    {
+        $espace = ConsoleAccess::espaceLisible($this->currentUser(request()), ReseauApporteurSynchroController::ESPACE_SLUG);
+        if ($espace === null) {
+            return $siAbsent ?? response()->json(['data' => [], 'meta' => ['total' => 0, 'lisible' => false]]); // l'écran ne dit pas « aucun apporteur »
         }
 
         return WorkspaceContext::run($espace, fn (): JsonResponse => $fn($espace));

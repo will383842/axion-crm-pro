@@ -101,6 +101,25 @@ describe('MesTachesPage', () => {
     expect(screen.getByRole('link', { name: /Affaires/ })).toBeVisible();
   });
 
+  it('une tâche prévue après dimanche se voit dans « Plus tard », avec sa date', async () => {
+    // Mardi 12 janvier 2027 : la semaine finit le dimanche 17.
+    const tache = (id: string, titre: string, echeance: string) => ({ id, titre, contexte: '', origine: 'manuelle', genre: 'tache', echeance, heure: null, faite: false, faite_le: null });
+    await renderScreen(<MesTachesPage />, {
+      path: PATH,
+      handlers: [http.get(apiUrl('/crm/taches'), () => HttpResponse.json({ aujourdhui: '2027-01-12', rappel_matin: false, data: [tache('2', 'Bilan de mars', '2027-03-01'), tache('1', 'Tâche du lundi suivant', '2027-01-18')] }))],
+    });
+
+    const plusTard = await screen.findByRole('region', { name: /Plus tard/ });
+    expect(within(plusTard).getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)).toEqual([
+      expect.stringContaining('Tâche du lundi suivant'),
+      expect.stringContaining('Bilan de mars'),
+    ]);
+    expect(within(plusTard).getByText(/Lundi 18 janv\./)).toBeVisible();
+    // Rien aujourd'hui, mais tout n'est pas fait : l'écran ne doit pas le prétendre.
+    expect(screen.getByText(/Rien à faire aujourd.hui/)).toBeVisible();
+    expect(screen.queryByText(/Toutes vos tâches sont faites/)).toBeNull();
+  });
+
   it('état vide : « Rien à faire aujourd’hui »', async () => {
     window.sessionStorage.setItem('axion-demo:etat', 'vide');
     try {

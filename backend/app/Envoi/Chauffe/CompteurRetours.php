@@ -18,7 +18,8 @@ use DateTimeImmutable;
 final class CompteurRetours implements AppliquerRetour
 {
     /** type d'événement de retour => colonne du compteur. Liste FERMÉE. */
-    public const TYPES = ['rebond_dur' => 'rebonds_durs', 'plainte' => 'plaintes', 'reponse' => 'reponses', 'refus_5_7x' => 'refus_5_7x', 'reponse_stop' => 'stop'];
+    public const TYPES = ['rebond_dur' => 'rebonds_durs', 'plainte' => 'plaintes', 'reponse' => 'reponses', 'refus_5_7x' => 'refus_5_7x', 'reponse_stop' => 'stop', 'desinscription' => 'stop'];
+    // `desinscription` (STOP / désinscription reçue) compte comme signal STOP du domaine : UN seul événement par retour, une seule fois (journal).
 
     public function __construct(
         private readonly DepotChauffe $depot,
@@ -29,7 +30,7 @@ final class CompteurRetours implements AppliquerRetour
     public function appliquer(string $workspaceId, EvenementEnvoi $evenement): void
     {
         $colonne = self::TYPES[$evenement->type] ?? null;
-        if ($colonne === null || $evenement->observation) { // observation (K7) : aucun frein tant que le responsable n'a pas décidé
+        if ($colonne === null || $evenement->observation) { // observation (K7) : ignoré ici ; le tirage du serveur, lui, ne pose pas ce drapeau (freins dès le premier, décision K7-D3)
             return;
         }
         $instant = $this->maintenant === null ? now()->toDateTimeImmutable() : DateTimeImmutable::createFromInterface(($this->maintenant)());

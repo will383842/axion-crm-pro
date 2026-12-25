@@ -2,6 +2,8 @@
 
 namespace Tests\Support;
 
+use App\Crm\ProvenanceTiers\EmpreinteTelephone;
+use App\Envoi\Conformite\RegistreOppositionManuel;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -35,6 +37,33 @@ final class DoublonsFixtures
         self::$seq++;
 
         return '94' . str_pad((string) (self::$seq % 10000000), 7, '0', STR_PAD_LEFT);
+    }
+
+    /** Oppose une organisation de l'espace par son seul SIREN (registre des oppositions). */
+    public static function opposerOrganisation(string $espace, string $siren): void
+    {
+        DB::table('envoi_oppositions_registre')->insert([
+            'workspace_id' => $espace, 'portee' => 'organisation', 'empreinte' => RegistreOppositionManuel::empreinte($siren),
+            'valeur' => $siren, 'motif' => 'test', 'auteur' => 'test',
+        ]);
+    }
+
+    /** Oppose un domaine d'adresses dans un espace (registre des oppositions). */
+    public static function opposerDomaine(string $espace, string $domaine): void
+    {
+        DB::table('envoi_oppositions_registre')->insert([
+            'workspace_id' => $espace, 'portee' => 'domaine', 'empreinte' => RegistreOppositionManuel::empreinte($domaine),
+            'valeur' => $domaine, 'motif' => 'test', 'auteur' => 'test',
+        ]);
+    }
+
+    /** Oppose un numéro dans un espace (registre des oppositions, par empreinte). */
+    public static function opposerNumero(string $espace, string $numero): void
+    {
+        DB::table('envoi_oppositions_registre')->insert([
+            'workspace_id' => $espace, 'portee' => 'telephone', 'empreinte' => EmpreinteTelephone::de($numero), 'valeur_chiffree' => 'fictif',
+            'motif' => 'test', 'auteur' => 'test',
+        ]);
     }
 
     /** @param  array<string, mixed>  $attrs */
@@ -98,6 +127,15 @@ final class DoublonsFixtures
             'workspace_id' => $espace, 'company_id' => $companyId, 'first_name' => $prenom, 'last_name' => $nom,
             'created_at' => now(), 'updated_at' => now(),
         ], $attrs));
+    }
+
+    /** Une fiche déjà absorbée par celle-ci, où est resté un contact qui refuse les appels à ce numéro. */
+    public static function refusChezUneAbsorbee(string $espace, int $gardeId, string $numero): void
+    {
+        $absorbee = self::sansSiren($espace, 'ZZ Absorbee', ['deleted_at' => now()]);
+        self::contact($espace, $absorbee, 'Zed', 'ZZRESTE', ['phone' => $numero, 'metadata' => json_encode(['telephone_ecarte_le' => '2026-10-01'])]);
+        DB::table('fusions_fiches')->insert(['workspace_id' => $espace, 'garde_id' => $gardeId, 'absorbee_id' => $absorbee,
+            'motif' => 'nom_cp', 'mode' => 'manuel', 'absorbee_supprimee_le' => now()]);
     }
 
     /** Les étiquettes d'une fiche, triées. @return list<string> */

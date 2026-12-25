@@ -101,6 +101,51 @@ final class ScrapedRecord
     ) {}
 
     /**
+     * Le même message, réduit aux coordonnées permises (`GardeCoordonnees`). Une personne dont l'adresse OU le numéro est opposé
+     * est retirée entière. Organisation opposée : ni site, ni coordonnée, ni personne ; l'identité et l'adresse postale restent.
+     *
+     * @param  list<string>  $adresses
+     * @param  list<string>  $numeros
+     */
+    public function limiteA(bool $organisationOpposee, array $adresses, array $numeros): self
+    {
+        $permise = static fn (array $porteur, string $cle, array $permises): bool => ! isset($porteur[$cle]) || in_array($porteur[$cle], $permises, true);
+        $champs = $this->companyFields;
+        if ($organisationOpposee) {
+            unset($champs['website'], $champs['linkedin_url'], $champs['contact_form_url']);
+        }
+        if (! $permise($champs, 'email_generic', $adresses)) {
+            unset($champs['email_generic']);
+        }
+        if (! $permise($champs, 'phone', $numeros)) {
+            unset($champs['phone']);
+        }
+        $personnes = $organisationOpposee ? [] : array_values(array_filter(
+            $this->persons,
+            static fn (array $p): bool => $permise($p, 'email', $adresses) && $permise($p, 'phone', $numeros),
+        ));
+
+        return new self(
+            $this->source,
+            $this->runId,
+            $this->fetchedAt,
+            $this->status,
+            $this->siren,
+            $this->foreignId,
+            $this->countryCode,
+            $this->entityNature,
+            $this->matchHint,
+            $champs,
+            $this->implantations,
+            $personnes,
+            array_values(array_intersect($this->channelEmails, $adresses)),
+            array_values(array_intersect($this->channelPhones, $numeros)),
+            $this->evidence,
+            $this->confidence,
+        );
+    }
+
+    /**
      * @param  array<mixed>  $raw
      *
      * @throws ScrapeIngestRejection

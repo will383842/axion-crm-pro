@@ -7,14 +7,18 @@
  */
 import { useState, type ReactNode } from 'react';
 import { Link, useParams } from '@tanstack/react-router';
-import { Card, EmptyState, KpiCard, PageHeader, QueryErrorState, Skeleton, StatusPill, Tabs } from '@/components/ui';
-import { useCampagne, type FicheCampagne } from './api';
+import { Card, EmptyState, KpiCard, PageHeader, QueryErrorState, RelecturePerdue, Skeleton, StatusPill, Tabs } from '@/components/ui';
+import { reponsePerdue } from '@/lib/api';
+import { useCampagne, useLiensCampagne, type FicheCampagne } from './api';
+import { BandeauEnvoiFerme } from './composants/BandeauEnvoiFerme';
 import { BarreProgression } from './composants/BarreProgression';
+import { CompteursRepli, type RepliCompteurs } from './composants/CompteursRepli';
 import { GestesCampagne } from './composants/GestesCampagne';
+import { BandeauLiens, LiensRetenus } from './composants/LiensRetenus';
 import { TableauDestinataires } from './composants/TableauDestinataires';
-import { dateRelative, jourEtMois, nombre, pourcentage, STATUT_LIBELLE, STATUT_TON } from './composants/libelles';
+import { dateRelative, jourEtMois, messagesEnvoyes, nombre, pourcentage, STATUT_LIBELLE, STATUT_TON } from './composants/libelles';
 
-type Onglet = 'progression' | 'destinataires' | 'ab' | 'message' | 'boite';
+type Onglet = 'progression' | 'destinataires' | 'ab' | 'message' | 'boite' | 'liens';
 
 const jourCourt = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', weekday: 'short' });
 
@@ -95,29 +99,33 @@ function CartesCompteurs({ compteurs: k }: { compteurs: FicheCampagne['compteurs
 
 function Progression({ fiche }: { fiche: FicheCampagne }) {
   const { campagne: c, compteurs, par_jour: parJour, derniers_evenements: evenements, maintenant } = fiche;
+  const touchees = c.touches > 1 ? 'personnes touchées' : 'personne touchée';
   const maxJour = Math.max(1, ...parJour.map((j) => j.envoyes));
+  // Le serveur rend des parts de 0 à 1 ; rien de parti = « — » ; une limite à 0 veut dire « non fournie ».
+  const taux = (valeur: number, sur: number) => (sur === 0 ? '—' : pourcentage(valeur * 100));
   return (
     <div className="space-y-6">
       <CartesCompteurs compteurs={compteurs} />
+      <CompteursRepli repli={(compteurs as { repli?: RepliCompteurs | null }).repli} />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Tuile id="tuile-envoyes">
-          <KpiCard label="Envoyés" value={nombre(c.envoyes)} sublabel={`sur ${nombre(c.total)} · ${pourcentage(c.total === 0 ? 0 : (c.envoyes / c.total) * 100, 0)}`} />
+          <KpiCard label="Envoyés" value={nombre(c.envoyes)} sublabel={`${nombre(c.touches)} ${touchees} sur ${nombre(c.total)} · ${pourcentage(c.total === 0 ? 0 : (c.touches / c.total) * 100, 0)}`} />
         </Tuile>
         <Tuile id="tuile-reponses">
           <KpiCard label="Réponses" value={nombre(c.reponses)} sublabel={`${nombre(c.reponses_interessees)} ${c.reponses_interessees > 1 ? 'intéressées' : 'intéressée'}`} tone="emerald" />
         </Tuile>
         <Tuile id="tuile-refus">
-          <KpiCard label="Refusés" value={nombre(compteurs.refuses)} sublabel={`${pourcentage(compteurs.taux_refus)} · limite ${pourcentage(compteurs.limite_refus, 0)}`} tone={compteurs.taux_refus > compteurs.limite_refus ? 'rose' : 'slate'} />
+          <KpiCard label="Refusés" value={nombre(compteurs.refuses)} sublabel={`${taux(compteurs.taux_refus, compteurs.envoyes + compteurs.refuses)}${compteurs.limite_refus > 0 ? ` · limite ${pourcentage(compteurs.limite_refus * 100, 0)}` : ''}`} tone={compteurs.limite_refus > 0 && compteurs.taux_refus > compteurs.limite_refus ? 'rose' : 'slate'} />
         </Tuile>
         <Tuile id="tuile-desinscriptions">
-          <KpiCard label="Désinscriptions" value={nombre(compteurs.desinscrits)} sublabel={pourcentage(compteurs.taux_desinscription)} tone="slate" />
+          <KpiCard label="Désinscriptions" value={nombre(compteurs.desinscrits)} sublabel={taux(compteurs.taux_desinscription, compteurs.touches)} tone="slate" />
         </Tuile>
       </div>
 
       <Card className="p-4">
         <h2 className="text-lg font-bold text-slate-900">Progression</h2>
         <div className="mt-3">
-          <BarreProgression envoyes={c.envoyes} total={c.total} nom={c.nom} />
+          <BarreProgression touches={c.touches} total={c.total} nom={c.nom} />
         </div>
         <h3 className="mt-6 text-sm font-semibold text-slate-900">Envoyés par jour</h3>
         <ul className="mt-3 flex h-28 items-end gap-2" aria-label="Messages envoyés ces sept derniers jours">
@@ -320,6 +328,17 @@ function BandeauPreparation({ fiche }: { fiche: FicheCampagne }) {
   );
 }
 
+/** Personnes écartées à la préparation parce qu'elles ont déjà reçu le premier message. */
+function BandeauDejaRecu({ fiche }: { fiche: FicheCampagne }) {
+  const n = fiche.preparation?.deja_recu ?? 0;
+  if (n === 0) return null;
+  return (
+    <p data-testid="bandeau-deja-recu" role="status" className="mb-4 rounded-lg bg-slate-50 px-4 py-2 text-sm text-slate-800">
+      <strong className="font-semibold">Ont déjà reçu ce message :</strong> {nombre(n)} {n > 1 ? 'personnes, écartées' : 'personne, écartée'} de la préparation.
+    </p>
+  );
+}
+
 /** Compteurs du repli sur l'adresse générale (sous-comptes de la préparation) : affichés dès qu'ils ne sont pas nuls. */
 export function BandeauRepli({ fiche }: { fiche: FicheCampagne }) {
   const r = fiche.preparation?.repli;
@@ -336,6 +355,7 @@ export function CampagneSuiviPage() {
   const { campagneId } = useParams({ strict: false });
   const [onglet, setOnglet] = useState<Onglet>('progression');
   const requete = useCampagne(campagneId ?? '');
+  const liens = useLiensCampagne(campagneId ?? '');
   if (requete.isPending) {
     return (
       <div role="status" aria-busy="true" aria-label="Chargement de la campagne" className="space-y-3">
@@ -345,7 +365,8 @@ export function CampagneSuiviPage() {
       </div>
     );
   }
-  if (requete.isError) {
+  // Relecture perdue : la page reste, avec la fenêtre du geste et son message.
+  if (requete.isError && (requete.data === undefined || !reponsePerdue(requete.error))) {
     return (
       <div>
         <PageHeader title="Suivi de la campagne" surTitre="Envoi" />
@@ -363,6 +384,7 @@ export function CampagneSuiviPage() {
     ...(fiche.ab !== null ? [{ id: 'ab' as const, label: 'Test A/B' }] : []),
     { id: 'message', label: 'Par message' },
     { id: 'boite', label: 'Par boîte' },
+    { id: 'liens', label: 'Liens', ...(liens.data !== undefined && liens.data.total_retenus > 0 ? { count: liens.data.total_retenus } : {}) },
   ];
 
   return (
@@ -371,7 +393,7 @@ export function CampagneSuiviPage() {
         title={c.nom}
         surTitre="Envoi"
         badge={<StatusPill tone={STATUT_TON[c.statut]} pulse={c.statut === 'en_cours'}>{STATUT_LIBELLE[c.statut]}</StatusPill>}
-        subtitle={`${nombre(c.envoyes)} envoyés sur ${nombre(c.total)} · ${nombre(c.reponses)} ${c.reponses > 1 ? 'réponses' : 'réponse'}${fiche.fin_prevue_le !== null ? ` · fin prévue le ${jourEtMois(fiche.fin_prevue_le)}` : ''}`}
+        subtitle={`${nombre(c.touches)} ${c.touches > 1 ? 'personnes touchées' : 'personne touchée'} sur ${nombre(c.total)} · ${messagesEnvoyes(c.envoyes)} ${c.envoyes > 1 ? 'envoyés' : 'envoyé'} · ${nombre(c.reponses)} ${c.reponses > 1 ? 'réponses' : 'réponse'}${fiche.fin_prevue_le !== null ? ` · fin prévue le ${jourEtMois(fiche.fin_prevue_le)}` : ''}`}
         actions={
           <GestesCampagne
             campagne={c}
@@ -394,14 +416,13 @@ export function CampagneSuiviPage() {
           />
         }
       />
-      {c.envoi_ferme ? (
-        <p data-testid="bandeau-envoi-ferme" className="mb-4 rounded-lg bg-slate-100 px-4 py-2 text-sm font-medium text-slate-800">
-          Envoi réel fermé : rien ne part.
-        </p>
-      ) : null}
+      {requete.isError ? <RelecturePerdue onRetry={() => void requete.refetch()} /> : null}
+      {c.envoi_ferme ? <BandeauEnvoiFerme /> : null}
       {blocage !== null ? <BandeauBlocage blocage={blocage} /> : null}
       <BandeauPreparation fiche={fiche} />
+      <BandeauDejaRecu fiche={fiche} />
       <BandeauRepli fiche={fiche} />
+      {onglet === 'liens' ? null : <BandeauLiens liens={liens.data} onVoir={() => setOnglet('liens')} />}
       <div className="mb-4 max-w-full overflow-x-auto">
         <Tabs items={onglets} value={onglet} onChange={setOnglet} />
       </div>
@@ -410,6 +431,7 @@ export function CampagneSuiviPage() {
       {onglet === 'ab' ? <TestAB fiche={fiche} /> : null}
       {onglet === 'message' ? <ParMessage fiche={fiche} /> : null}
       {onglet === 'boite' ? <ParBoite fiche={fiche} /> : null}
+      {onglet === 'liens' ? <LiensRetenus campagneId={String(c.id)} requete={liens} /> : null}
     </div>
   );
 }

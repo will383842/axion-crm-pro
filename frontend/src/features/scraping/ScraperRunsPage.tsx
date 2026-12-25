@@ -3,9 +3,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { api, messageApiLisible } from '@/lib/api';
+import { useAttente } from '@/hooks/useAttente';
+import { misAJour } from '@/lib/fraicheur';
+import { refuserDegrade, relireSiBesoin, totalARelire, type MetaDatee } from '@/lib/lecture';
 import {
   Button,
   Card,
+  Chiffre,
   cn,
   Drawer,
   DropdownMenu,
@@ -27,6 +31,7 @@ import {
   type TabItem,
   TableScroll,
 } from '@/components/ui';
+import { useMesPermissions } from '@/lib/permissions';
 
 /**
  * D30-002 — le gabarit de colonnes, en UN seul endroit.
@@ -81,11 +86,13 @@ interface Run {
   error?: string | null;
   started_at?: string | null;
   finished_at?: string | null;
+  /** Date d'écriture en base : la seule qui existe toujours. */
+  created_at?: string | null;
   request_payload?: RequestPayload | null;
   response_payload?: ResponsePayload | null;
 }
 
-interface ApiList { data: Run[]; meta?: { total?: number; per_page?: number; current_page?: number; last_page?: number } }
+interface ApiList { data: Run[]; meta?: MetaDatee & { per_page?: number; current_page?: number; last_page?: number } }
 
 type Filter = 'all' | 'running' | 'pending' | 'success' | 'failed' | 'cancelled';
 
@@ -113,6 +120,15 @@ function getZone(run: Run): string {
   const payload = run.request_payload ?? {};
   if (payload.department) return String(payload.department);
   return '—';
+}
+
+/**
+ * La date à montrer. Un passage reçu d'un fichier (les événements, par exemple) n'a pas d'heure de départ : on montre
+ * celle de son enregistrement, en le DISANT, plutôt qu'une case vide. Aucune date n'est devinée.
+ */
+export function datePassage(run: Pick<Run, 'started_at' | 'finished_at' | 'created_at'>): { iso: string | null; nature: 'demarre' | 'enregistre' } {
+  if (run.started_at) return { iso: run.started_at, nature: 'demarre' };
+  return { iso: run.finished_at ?? run.created_at ?? null, nature: 'enregistre' };
 }
 
 function getCompaniesStat(run: Run): { created: number; target: number } | null {
@@ -252,7 +268,7 @@ export function ScraperRunsPage() {
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['scraper-runs'],
-    queryFn: async () => (await api.get<ApiList>('/scraper-runs?per_page=50')).data,
+    queryFn: async () => refuserDegrade((await api.get<ApiList>('/scraper-runs?per_page=50')).data),
     /**
      * G41-012 — la scrutation SUSPEND, elle ne disparaît pas.
      *
@@ -266,11 +282,13 @@ export function ScraperRunsPage() {
      * collecte tourne serait une régression, pas une économie.
      */
     refetchInterval: (requete) =>
-      uneCourseEnMouvement(requete.state.data?.data ?? []) ? 10_000 : false,
+      uneCourseEnMouvement(requete.state.data?.data ?? []) ? 10_000 : relireSiBesoin(requete, totalARelire(requete.state.data?.meta)),
     // Onglet en arrière-plan : personne ne regarde. C'est déjà le défaut de
     // React Query ; on l'écrit pour que l'intention reste lisible.
     refetchIntervalInBackground: false,
   });
+
+  const totalAttendu = useAttente(['scraper-runs']);
 
   const runs = useMemo<Run[]>(() => data?.data ?? [], [data]);
 
@@ -297,7 +315,8 @@ export function ScraperRunsPage() {
 
   const successRate = useMemo(() => {
     const finished = counts.success + counts.failed + counts.cancelled;
-    if (finished === 0) return 0;
+    // Aucun passage terminé : il n'y a pas de taux, et surtout pas « 0 % ».
+    if (finished === 0) return null;
     return Math.round((counts.success / finished) * 100);
   }, [counts]);
 
@@ -345,10 +364,11 @@ export function ScraperRunsPage() {
       const resp = await api.post<Run>(`/scraper-runs/${id}/cancel`);
       return resp.data;
     },
-    onSuccess: (run) => {
+    onSuccess: (run, id) => {
       toast.success(`Passage n° ${run.id} annulé`);
       void qc.invalidateQueries({ queryKey: ['scraper-runs'] });
-      setConfirmCancel(null);
+      // La réponse de A ne ferme pas la confirmation ouverte depuis sur B.
+      setConfirmCancel((ouverte) => (ouverte?.id === id ? null : ouverte));
     },
     onError: (err: unknown) => {
       const msg = extractApiMessage(err) ?? 'Annulation impossible';
@@ -371,14 +391,21 @@ export function ScraperRunsPage() {
     },
   });
 
-  const tabs: Array<TabItem<Filter>> = [
+  // Rien reçu (chargement, panne) : aucun chiffre n'est connu, donc aucun zéro.
+  const lus = data !== undefined;
+  const enAttente = !lus && error === null;
+  const clos = counts.success + counts.failed + counts.cancelled;
+  const surLesDerniers = lus ? `sur ${counts.all > 1 ? `les ${counts.all} derniers` : 'le dernier'}` : 'sur les derniers';
+  const total = data?.meta?.total;
+
+  const tabs: Array<TabItem<Filter>> = ([
     { id: 'all',       label: 'Tous',       count: counts.all },
     { id: 'running',   label: 'En cours',   count: counts.running },
     { id: 'pending',   label: 'En attente', count: counts.pending },
     { id: 'success',   label: 'Terminés',   count: counts.success },
     { id: 'failed',    label: 'Échec',      count: counts.failed },
     { id: 'cancelled', label: 'Annulés',    count: counts.cancelled },
-  ];
+  ] as Array<TabItem<Filter> & { count: number }>).map(({ count, ...onglet }) => (lus ? { ...onglet, count } : onglet));
 
   return (
     <div data-testid="scraper-runs-page">
@@ -407,27 +434,27 @@ export function ScraperRunsPage() {
         <KpiCard
           tone="sky"
           label="Total"
-          value={counts.all}
-          sublabel="passages sur la période"
+          value={<Chiffre valeur={total} enAttente={enAttente || (total === null && totalAttendu)} />}
+          sublabel={['passages enregistrés', typeof total === 'number' ? misAJour(data?.meta?.calcule_le) : null].filter(Boolean).join(' · ')}
         />
         <KpiCard
           tone="violet"
           label="En cours"
-          value={counts.running}
-          sublabel={counts.pending > 0 ? `+ ${counts.pending} en attente` : 'en cours'}
+          value={<Chiffre valeur={lus ? counts.running : null} enAttente={enAttente} />}
+          sublabel={counts.pending > 0 ? `+ ${counts.pending} en attente` : surLesDerniers}
         />
         <KpiCard
           tone="emerald"
           label="Taux de succès"
-          value={`${successRate}%`}
-          sublabel={`${counts.success} OK / ${counts.success + counts.failed + counts.cancelled} clos`}
-          progress={successRate}
+          value={<Chiffre valeur={successRate} enAttente={enAttente} suffixe="%" />}
+          sublabel={!lus ? surLesDerniers : clos === 0 ? 'aucun passage terminé' : `${counts.success} OK / ${clos} clos, ${surLesDerniers}`}
+          {...(successRate === null ? {} : { progress: successRate })}
         />
         <KpiCard
           tone="rose"
           label="Échecs"
-          value={counts.failed}
-          sublabel={counts.failed > 0 ? 'à relancer' : 'aucun échec'}
+          value={<Chiffre valeur={lus ? counts.failed : null} enAttente={enAttente} />}
+          sublabel={!lus ? surLesDerniers : counts.failed > 0 ? `à relancer, ${surLesDerniers}` : `aucun échec ${surLesDerniers}`}
         />
       </div>
 
@@ -447,7 +474,7 @@ export function ScraperRunsPage() {
         }
         right={
           <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            {filtered.length} passage{filtered.length > 1 ? 's' : ''}
+            {lus ? <>{filtered.length} passage{filtered.length > 1 ? 's' : ''} affiché{filtered.length > 1 ? 's' : ''}</> : null}
           </span>
         }
       />
@@ -487,7 +514,7 @@ export function ScraperRunsPage() {
           {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 876 px
               de largeur minimale de ce tableau etaient coupes net par le
               `overflow-hidden` de la Card, sans aucun moyen de les atteindre. */}
-          <TableScroll template={RUNS_GRID}>
+          <TableScroll aria-label="Passages" template={RUNS_GRID}>
           {/* Header (sticky) */}
           <div
             className="sticky top-0 z-10 grid gap-3 border-b border-slate-200/70 bg-slate-50/80 px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-slate-500 backdrop-blur dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400"
@@ -521,7 +548,7 @@ export function ScraperRunsPage() {
             <div className="flex items-center justify-between border-t border-slate-100 bg-white/60 px-4 py-3 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-400">
               <span>
                 Page {currentPage} / {totalPages}
-                <span className="mx-2 text-slate-300 dark:text-slate-700">·</span>
+                <span className="mx-2 text-slate-500 dark:text-slate-700">·</span>
                 {filtered.length} passages
               </span>
               <div className="flex items-center gap-1">
@@ -626,9 +653,11 @@ function RunRow({
   onRetry: () => void;
   retryLoading: boolean;
 }) {
-  const cancellable = isCancellable(run.status);
-  const retryable = isRetryable(run.status);
+  const agir = !useMesPermissions().refuse('lancerCollecte');
+  const cancellable = agir && isCancellable(run.status);
+  const retryable = agir && isRetryable(run.status);
   const stat = getCompaniesStat(run);
+  const date = datePassage(run);
 
   return (
     <div
@@ -664,14 +693,14 @@ function RunRow({
         {stat ? (
           <>
             <span className="font-medium">{stat.created}</span>
-            <span className="text-slate-400">/{stat.target || '?'}</span>
+            <span className="text-slate-500">/{stat.target || '?'}</span>
           </>
         ) : (
-          <span className="text-slate-400">—</span>
+          <span className="text-slate-500">—</span>
         )}
       </div>
-      <Tooltip content={formatAbsolute(run.started_at)}>
-        <span className="text-xs text-slate-600 dark:text-slate-400">{formatRelative(run.started_at)}</span>
+      <Tooltip content={date.iso === null ? 'Date inconnue' : `${date.nature === 'demarre' ? 'Démarré' : 'Heure de départ inconnue ; enregistré'} le ${formatAbsolute(date.iso)}`}>
+        <span className="text-xs text-slate-600 dark:text-slate-400">{date.nature === 'enregistre' && date.iso !== null ? 'enregistré ' : ''}{formatRelative(date.iso)}</span>
       </Tooltip>
       <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
         {cancellable ? (
@@ -734,12 +763,12 @@ function RunDrawerContent({ run }: { run: Run }) {
           Source · Zone
         </div>
         <div className="mt-1 text-base font-medium text-slate-900 dark:text-white">
-          {run.source} <span className="text-slate-400 dark:text-slate-500">·</span> {getZone(run)}
+          {run.source} <span className="text-slate-500">·</span> {getZone(run)}
         </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3">
-        <DataItem label="Démarré" value={formatAbsolute(run.started_at)} hint={formatRelative(run.started_at)} />
+        <DataItem label="Démarré" value={run.started_at ? formatAbsolute(run.started_at) : 'Heure inconnue'} hint={run.started_at ? formatRelative(run.started_at) : `enregistré le ${formatAbsolute(datePassage(run).iso)}`} />
         <DataItem label="Terminé" value={formatAbsolute(run.finished_at)} hint={run.finished_at ? formatRelative(run.finished_at) : 'en cours'} />
         <DataItem
           label="Entreprises"
@@ -753,7 +782,7 @@ function RunDrawerContent({ run }: { run: Run }) {
           <div className="text-xs font-semibold uppercase tracking-wider text-rose-700 dark:text-rose-300">
             Erreur
           </div>
-          <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-rose-800 dark:text-rose-200">
+          <pre role="group" aria-label="Détail de l’erreur" tabIndex={0} className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-rose-800 dark:text-rose-200">
             {run.error}
           </pre>
         </div>
@@ -764,7 +793,7 @@ function RunDrawerContent({ run }: { run: Run }) {
           <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Données envoyées
           </summary>
-          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-slate-700 dark:text-slate-300">
+          <pre role="group" aria-label="Données envoyées" tabIndex={0} className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-slate-700 dark:text-slate-300">
             {JSON.stringify(payload, null, 2)}
           </pre>
         </details>
@@ -775,7 +804,7 @@ function RunDrawerContent({ run }: { run: Run }) {
           <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Données reçues
           </summary>
-          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-slate-700 dark:text-slate-300">
+          <pre role="group" aria-label="Données reçues" tabIndex={0} className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-slate-700 dark:text-slate-300">
             {JSON.stringify(response, null, 2)}
           </pre>
         </details>

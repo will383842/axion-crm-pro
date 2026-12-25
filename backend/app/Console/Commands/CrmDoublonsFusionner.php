@@ -73,6 +73,13 @@ class CrmDoublonsFusionner extends Command
             return $this->annuler($fusion, $ws, (int) $annuler, $operateur, $dryRun);
         }
 
+        // Défaire une fusion reste possible dans un espace inactif ; en faire de nouvelles, non.
+        if (trim((string) $designation) !== '' && ! EspaceProspection::estActif($ws)) {
+            $this->error("Espace inactif : « {$designation} ». Rien n'a été fusionné.");
+
+            return self::FAILURE;
+        }
+
         $lot = max(1, min(1000, (int) $this->option('lot')));
         $dernier = max(0, (int) $this->option('depuis-id'));
         $maxLots = max(0, (int) $this->option('max-lots'));
@@ -116,6 +123,9 @@ class CrmDoublonsFusionner extends Command
                             );
                             $compteurs['fusionnees']++;
                         } catch (RefusFusion $r) {
+                            if ($r->raison === 'oppositions_illisibles') {
+                                throw $r; // panne passagère : arrêt en échec, reprise à cette paire
+                            }
                             $compteurs['refusees']++;
                             $refus[$r->raison] = ($refus[$r->raison] ?? 0) + 1;
                         }
@@ -160,8 +170,13 @@ class CrmDoublonsFusionner extends Command
         foreach ($refus as $raison => $n) {
             $lignes[] = ["refus_{$raison}", $n];
         }
+        $aRelancer = ($refus['concurrence'] ?? 0) + ($refus['delai_depasse'] ?? 0);
+        $lignes[] = ['a_relancer', $aRelancer];
         $this->table(['compteur', 'nombre'], $lignes);
         $this->line("Verrous tenus au plus pendant une fusion : {$fusion->verrousMax} (dont {$fusion->verrousTxMax} d'identifiants de transaction)");
+        if ($aRelancer > 0) {
+            $this->warn("{$aRelancer} paire(s) refusée(s) par un verrou ou un délai de la base, restée(s) dans la file : à relancer sans --depuis-id.");
+        }
         if ($dryRun) {
             $this->line('MESURÉ : chaque fusion prise seule, sur le même chemin que l\'exécution réelle, puis annulée — une fusion à blanc ne voit pas les précédentes.');
         }

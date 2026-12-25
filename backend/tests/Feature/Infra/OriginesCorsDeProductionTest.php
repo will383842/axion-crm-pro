@@ -169,3 +169,9 @@ test('F37-005 — la surcouche locale declare bien son origine, sinon le correct
         . 'de `config/cors.php`, qui s applique a la production. Constat F37-005.',
     );
 });
+
+test('l’écran peut lire le nombre de personnes écartées d’un export, depuis l’adresse de la console', function () {
+    config(['cors.allowed_origins' => ['https://console.example.test']]);
+    $exposes = (string) $this->get('/sanctum/csrf-cookie', ['Origin' => 'https://console.example.test'])->assertNoContent()->headers->get('Access-Control-Expose-Headers');
+    expect($exposes)->toContain('X-Lignes-Exclues')->toContain('X-Request-Id');
+});

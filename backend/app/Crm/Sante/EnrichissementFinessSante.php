@@ -3,10 +3,11 @@
 namespace App\Crm\Sante;
 
 use App\Crm\FichesProtegees;
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Pharmacies\FicheFiness;
 use App\Crm\Pharmacies\ImportFiness;
 use App\Crm\Pharmacies\TelephonesFiness;
-use App\Support\ListeSuppression;
+use App\Crm\Propositions\ValeurOpposee;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -285,10 +286,9 @@ final class EnrichissementFinessSante
             $locale = ['gps_hors_france' => 0];
             $invalides = 0;
 
-            /** @var array<string, array{tel: ?string, ajouts: array<string, mixed>, email: string, existant: list<string>, cat: string, ligne: array<string, string>, classer: bool}> $plans */
+            /** @var array<string, array{tel: ?string, ajouts: array<string, mixed>, cat: string, ligne: array<string, string>, classer: bool}> $plans */
             $plans = [];
-            $variantes = [];
-            $emails = [];
+            $numeros = [];
             foreach ($lot as $siren => $etablissements) {
                 $siren = (string) $siren;
                 $premiere = (string) (array_values($etablissements)[0]['categorie'] ?? array_values($partages[$siren] ?? [])[0] ?? '');
@@ -368,25 +368,28 @@ final class EnrichissementFinessSante
                     continue;
                 }
                 if ($tel !== null) {
-                    array_push($variantes, ...ListeSuppression::variantesTelephone($tel));
+                    $numeros[] = $tel;
                 }
-                $existant = $phoneVide ? [] : ListeSuppression::variantesTelephone($f->phone);
-                array_push($variantes, ...$existant);
-                if ($extra[$siren]['email'] !== '') {
-                    $emails[] = $extra[$siren]['email'];
+                if (! $phoneVide) {
+                    $numeros[] = $f->phone;
                 }
-                $plans[$siren] = ['tel' => $tel, 'ajouts' => $ajouts, 'email' => $extra[$siren]['email'], 'existant' => $existant, 'cat' => $cat, 'ligne' => $ligne, 'classer' => $aClasser];
+                $plans[$siren] = ['tel' => $tel, 'ajouts' => $ajouts, 'cat' => $cat, 'ligne' => $ligne, 'classer' => $aClasser];
             }
 
-            $opposes = $tf->opposes(array_values(array_unique($variantes)));
-            $emailsOpposes = $tf->emailsOpposes(array_values(array_unique($emails)));
+            $opposes = TelephonesFiness::opposes($workspaceId, $numeros);
+            // SIREN et adresse connue ; un rebond (dur ou répété) ou une syntaxe invalide ferme l'adresse, pas la fiche.
+            $adresses = $parFiche = [];
+            foreach ($plans as $siren => $p) {
+                $parFiche[$fiches[$siren]->id] = [$p['tel'], $fiches[$siren]->phone];
+                $adresses[$siren] = ['email' => $extra[$siren]['email'], 'siren' => (string) $siren];
+            }
+            $opposees = GardeCoordonnees::fichesOpposees($workspaceId, $adresses);
+            $refusees = ValeurOpposee::fichesRefusees($workspaceId, $parFiche);
 
             foreach ($plans as $siren => $p) {
                 $id = $fiches[$siren]->id;
-                // Numéro à ajouter, numéro déjà présent OU e-mail générique en opposition : la fiche entière est écartée.
-                if (($p['tel'] !== null && array_intersect(ListeSuppression::variantesTelephone($p['tel']), $opposes) !== [])
-                    || array_intersect($p['existant'], $opposes) !== []
-                    || ($p['email'] !== '' && isset($emailsOpposes[mb_strtolower($p['email'])]))) {
+                // Organisation (SIREN), numéro à ajouter, numéro déjà présent OU e-mail générique en opposition : la fiche entière est écartée.
+                if (isset($opposees[$siren]) || isset($refusees[$id]) || ($p['tel'] !== null && isset($opposes[$p['tel']])) || isset($opposes[$fiches[$siren]->phone])) {
                     // Le classement passe après le test d'opposition : une fiche en opposition n'est jamais classée.
                     if ($p['tel'] !== null || $p['ajouts'] !== []) {
                         $compte($p['cat'], 'opposition');

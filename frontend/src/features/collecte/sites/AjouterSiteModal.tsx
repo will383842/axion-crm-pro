@@ -7,7 +7,7 @@
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, Input, Modal } from '@/components/ui';
+import { Button, Input, Modal, useFermetureRetenue } from '@/components/ui';
 import { messageApiLisible } from '@/lib/api';
 import {
   ASSISTANCE_DISPONIBLE, ESSAI_DISPONIBLE, MOTIF_ASSISTANCE, MOTIF_ESSAI, ajouterSite, analyserSite, creerAvecClaude, lancerEssai, lireDepense, useDroitsSites,
@@ -42,15 +42,17 @@ export function AjouterSiteModal({ open, onClose }: { open: boolean; onClose: ()
   const claude = useMutation({ mutationFn: () => creerAvecClaude(cree!.id, urlExemple.trim()), onSuccess: (r) => setInfo(`Claude prépare la version ${r.version} de la recette.`) });
 
   const fermer = () => { setDomaine(''); setNom(''); setCree(null); setInfo(null); setUrlExemple(''); analyse.reset(); ajout.reset(); essai.reset(); claude.reset(); onClose(); };
+  const retenue = useFermetureRetenue(ajout.isPending || analyse.isPending || essai.isPending || claude.isPending, fermer, ajout.isPaused || analyse.isPaused || essai.isPaused || claude.isPaused);
   const vide = domaine.trim() === '';
   const bloqueAnalyse = !ASSISTANCE_DISPONIBLE || !droits.essayer;
   const bloqueEssai = !ESSAI_DISPONIBLE || !droits.essayer;
   const bloqueClaude = !ASSISTANCE_DISPONIBLE || !droits.regler || urlExemple.trim() === '';
 
   return (
-    <Modal open={open} onClose={fermer} title="Ajouter un site" description="Donnez le nom du site, sans « http:// » ni chemin. Exemple : exemple.test" size="md">
+    <Modal open={open} onClose={retenue.fermer} title="Ajouter un site" description="Donnez le nom du site, sans « http:// » ni chemin. Exemple : exemple.test" size="md">
       {cree === null ? (
         <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (!vide) ajout.mutate(); }}>
+          <fieldset disabled={ajout.isPending} className="min-w-0 space-y-4">
           <label className="block text-sm font-medium text-slate-800">
             Nom de domaine
             <Input value={domaine} onChange={(e) => { setDomaine(e.target.value); ajout.reset(); }} placeholder="exemple.test" />
@@ -59,6 +61,7 @@ export function AjouterSiteModal({ open, onClose }: { open: boolean; onClose: ()
             Nom affiché (facultatif)
             <Input value={nom} onChange={(e) => setNom(e.target.value)} maxLength={200} />
           </label>
+          </fieldset>
           {ajout.isError ? <p role="alert" className="text-sm text-rose-700">{messageErreur(ajout.error, 'Le site n’a pas pu être ajouté. Réessayez.')}</p> : null}
           <div className="flex flex-wrap justify-end gap-2">
             <Button type="submit" disabled={vide || !droits.regler} loading={ajout.isPending}>Ajouter le site</Button>
@@ -70,7 +73,7 @@ export function AjouterSiteModal({ open, onClose }: { open: boolean; onClose: ()
           <p role="status" className="text-sm text-emerald-800">Le site {cree.domaine} est ajouté. Il reste en brouillon : rien n’est lu pour l’instant.</p>
           <label className="block text-sm font-medium text-slate-800">
             Adresse d’une page d’exemple du site (pour « Créer avec Claude »)
-            <Input value={urlExemple} onChange={(e) => setUrlExemple(e.target.value)} placeholder="https://exemple.test/fiche" />
+            <Input value={urlExemple} readOnly={claude.isPending} onChange={(e) => setUrlExemple(e.target.value)} placeholder="https://exemple.test/fiche" />
           </label>
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" disabled={bloqueAnalyse} aria-describedby="motif-assistance" loading={analyse.isPending} onClick={() => analyse.mutate()}>Analyser le site</Button>
@@ -90,10 +93,11 @@ export function AjouterSiteModal({ open, onClose }: { open: boolean; onClose: ()
           {claude.isError ? <p role="alert" className="text-sm text-rose-700">{messageErreur(claude.error, 'Claude n’a pas pu préparer la recette.')}</p> : null}
           <div className="flex justify-end gap-2">
             <Link to="/collecte/sites/$siteId" params={{ siteId: cree.id }} onClick={fermer} className="text-sm font-medium text-sky-700 underline">Ouvrir la fiche du site</Link>
-            <Button variant="ghost" onClick={fermer}>Fermer</Button>
+            <Button variant="ghost" onClick={retenue.fermer}>Fermer</Button>
           </div>
         </div>
       )}
+      {retenue.avis}
     </Modal>
   );
 }

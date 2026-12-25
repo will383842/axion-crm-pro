@@ -77,6 +77,33 @@ final class MasquageCoordonnees
     private const CHAMPS_TELEPHONE = ['phone'];
 
     /**
+     * Colonnes qui peuvent porter le profil LinkedIn d'une PERSONNE. Masqué, il vaut `null` (jamais un lien mort) et `linkedin_masque`
+     * dit qu'il existe, opposition ou pas. La page LinkedIn d'une entreprise reste visible.
+     */
+    private const CHAMPS_LIEN = ['linkedin_url', 'linkedin_slug', 'url', 'source_url', 'lien_evenement', 'lien_inscription'];
+
+    /** Colonne libre des journalistes et des médias : mêmes emplacements que `signals`. */
+    private const COLONNE_RESEAUX = 'socials';
+
+    /** Clés qui, dans une donnée annexe, portent le profil sous n'importe quelle forme, identifiant nu compris. */
+    private const CLES_PROFIL = ['linkedin', 'linkedin_url', 'linkedin_slug', 'linkedin_profile', 'profil_linkedin'];
+
+    /**
+     * Le lien d'une personne, sous toutes ses formes : profil public, ancien `/pub/`, `profile/view`, outils de vente et de recrutement, versions mobile
+     * et courriel, adresse encodée dans une autre. Une publication ou un article porte
+     * l'identifiant de son auteur ; un lien court ne dit pas où il mène : masqués aussi. Le sous-domaine est
+     * borné : sans borne, un long texte sans espace coûterait le carré de sa longueur. Jamais `/company/`, `/school/`, `/showcase/`.
+     */
+    private const PROFIL = '~(?:https?(?::|%3A)(?:/|%2F){2})?(?:(?:[\w-]{1,63}\.){0,4}linkedin\.com(?::\d+)?(?:/|%2F)+(?:(?:mwlite|comm|m|[a-z]{2})(?:/|%2F)+)*'
+        . '(?:in|pub|profile|posts|pulse|today/(?:author|posts)|sales/(?:lead|people|profile)|(?:talent|recruiter)/profile)(?:/|%2F)|lnkd\.in(?:/|%2F))[^\s"\'<>]*~i';
+
+    /** Adresses qu'une recherche ne parcourt pas sans le droit : tout ce que {@see self::PROFIL} peut masquer (expression Postgres). */
+    public const HOTES_PROFIL = '(linkedin\.com|lnkd\.in)';
+
+    /** Ce qu'on lit à la place d'un profil, là où la réponse rend du texte. */
+    public const PROFIL_MASQUE = 'linkedin.com/in/***';
+
+    /**
      * L'utilisateur courant doit-il voir des coordonnées masquées ?
      *
      * Ferme par DÉFAUT : sans utilisateur ou sans droit, on masque. Une garde
@@ -141,6 +168,29 @@ final class MasquageCoordonnees
         }
 
         return mb_substr($valeur, 0, 4) . str_repeat('*', max(1, $longueur - 6)) . mb_substr($valeur, -2);
+    }
+
+    /** Un texte, sans les profils LinkedIn de personnes qu'il contient. */
+    public static function sansProfil(string $texte): string
+    {
+        return preg_replace(self::PROFIL, self::PROFIL_MASQUE, $texte) ?? self::PROFIL_MASQUE;
+    }
+
+    /**
+     * Le lien d'une personne, pour une réponse projetée à la main.
+     *
+     * @return array{linkedin_url: ?string, linkedin_masque?: true}
+     */
+    public static function lienDePersonne(?string $lien, bool $masquer): array
+    {
+        return $masquer && self::aMasquer('linkedin_url', $lien, true) ? ['linkedin_url' => null, 'linkedin_masque' => true] : ['linkedin_url' => $lien];
+    }
+
+    /** @param  bool  $personne  la ligne est une personne (elle porte `last_name`) : son lien est masqué quelle que soit sa forme */
+    private static function aMasquer(string $champ, mixed $valeur, bool $personne): bool
+    {
+        return is_string($valeur) && trim($valeur) !== ''
+            && ($champ === 'linkedin_slug' || ($personne && $champ === 'linkedin_url') || preg_match(self::PROFIL, $valeur) !== 0);   // `false` : le motif a abandonné, on masque
     }
 
     /**
@@ -221,14 +271,15 @@ final class MasquageCoordonnees
             return $donnees;
         }
 
-        return self::masquerTableau($donnees, 0);
+        return self::masquerTableau($donnees, 0, '');
     }
 
     /**
      * @param  array<array-key, mixed>  $donnees
+     * @param  int|string  $parent  la clé qui porte ce tableau : les éléments d'une liste la gardent
      * @return array<array-key, mixed>
      */
-    private static function masquerTableau(array $donnees, int $profondeur): array
+    private static function masquerTableau(array $donnees, int $profondeur, int|string $parent): array
     {
         // Un tableau ne peut pas boucler sur lui-même en PHP (copie à
         // l'affectation), mais une charge absurdement imbriquée coûterait la
@@ -238,7 +289,7 @@ final class MasquageCoordonnees
         }
 
         foreach ($donnees as $cle => $valeur) {
-            if ($cle === self::COLONNE_SIGNAUX) {
+            if ($cle === self::COLONNE_SIGNAUX || $cle === self::COLONNE_RESEAUX) {
                 $donnees[$cle] = self::signaux($valeur);
 
                 continue;
@@ -254,7 +305,7 @@ final class MasquageCoordonnees
                 continue;
             }
             if (is_array($valeur)) {
-                $donnees[$cle] = self::masquerTableau($valeur, $profondeur + 1);
+                $donnees[$cle] = self::masquerTableau($valeur, $profondeur + 1, is_string($cle) ? $cle : $parent);
 
                 continue;
             }
@@ -268,14 +319,17 @@ final class MasquageCoordonnees
                 continue;
             }
 
-            if (! is_string($cle)) {
-                continue;
-            }
-
             if (in_array($cle, self::CHAMPS_EMAIL, true)) {
                 $donnees[$cle] = self::email(self::enTexte($valeur));
             } elseif (in_array($cle, self::CHAMPS_TELEPHONE, true)) {
                 $donnees[$cle] = self::telephone(self::enTexte($valeur));
+            } elseif (in_array($cle, self::CHAMPS_LIEN, true)) {
+                if (self::aMasquer($cle, $valeur, array_key_exists('last_name', $donnees))) {
+                    $donnees[$cle] = null;
+                    $donnees['linkedin_masque'] = true;
+                }
+            } elseif (is_string($valeur)) {
+                $donnees[$cle] = self::annexe(is_string($cle) ? $cle : $parent, $valeur);
             }
         }
 
@@ -325,11 +379,26 @@ final class MasquageCoordonnees
                 }
             }
 
-            if (property_exists($noeud, self::COLONNE_SIGNAUX)) {
-                $noeud->{self::COLONNE_SIGNAUX} = self::signaux($noeud->{self::COLONNE_SIGNAUX});
+            foreach (self::CHAMPS_LIEN as $champ) {
+                if (self::aMasquer($champ, $noeud->{$champ} ?? null, property_exists($noeud, 'last_name'))) {
+                    $noeud->{$champ} = null;
+                    $noeud->linkedin_masque = true;
+                }
+            }
+
+            foreach ([self::COLONNE_SIGNAUX, self::COLONNE_RESEAUX] as $colonne) {
+                if (property_exists($noeud, $colonne)) {
+                    $noeud->{$colonne} = self::signaux($noeud->{$colonne});
+                }
             }
             if (property_exists($noeud, self::COLONNE_METADONNEES)) {
                 $noeud->{self::COLONNE_METADONNEES} = self::metadonnees($noeud->{self::COLONNE_METADONNEES});
+            }
+            // Tout autre texte : titre, contenu ou note d'un échange, message d'erreur, charge JSON.
+            foreach (get_object_vars($noeud) as $champ => $valeur) {
+                if (is_string($valeur)) {
+                    $noeud->{$champ} = self::texteOuJson($valeur);
+                }
             }
 
             return;
@@ -362,11 +431,26 @@ final class MasquageCoordonnees
             }
         }
 
+        foreach (self::CHAMPS_LIEN as $champ) {
+            if (self::aMasquer($champ, $attributs[$champ] ?? null, array_key_exists('last_name', $attributs))) {
+                $noeud->setAttribute($champ, null);
+                $noeud->setAttribute('linkedin_masque', true);
+            }
+        }
+        // Toute autre colonne, texte ou JSON : la valeur brute, comme pour une ligne brute.
+        $noeud->setRawAttributes(array_map(static fn (mixed $brut): mixed => match (true) {
+            is_string($brut) => self::texteOuJson($brut),
+            is_array($brut) => self::sansProfils($brut),
+            default => $brut,
+        }, $noeud->getAttributes()));
+
         // Relations DÉJÀ chargées uniquement — `getRelations()` ne déclenche
         // aucune requête. `tags` n'a aucune colonne de coordonnée : la descente
         // y est un passage à vide, pas une erreur.
-        if (array_key_exists(self::COLONNE_SIGNAUX, $attributs)) {
-            $noeud->setAttribute(self::COLONNE_SIGNAUX, self::signaux($noeud->getAttribute(self::COLONNE_SIGNAUX)));
+        foreach ([self::COLONNE_SIGNAUX, self::COLONNE_RESEAUX] as $colonne) {
+            if (array_key_exists($colonne, $attributs)) {
+                $noeud->setAttribute($colonne, self::signaux($noeud->getAttribute($colonne)));
+            }
         }
         if (array_key_exists(self::COLONNE_METADONNEES, $attributs)) {
             $noeud->setAttribute(self::COLONNE_METADONNEES, self::metadonnees($noeud->getAttribute(self::COLONNE_METADONNEES)));
@@ -386,6 +470,7 @@ final class MasquageCoordonnees
     private static function signaux(mixed $valeur): mixed
     {
         return self::surJson($valeur, static function (array $signals): array {
+            $signals = self::sansProfils($signals);
             if (array_key_exists(self::CLE_VERIFICATION_GENERIQUE, $signals)) {
                 $signals[self::CLE_VERIFICATION_GENERIQUE] = self::sansEmpreinte($signals[self::CLE_VERIFICATION_GENERIQUE]);
             }
@@ -423,12 +508,79 @@ final class MasquageCoordonnees
     private static function metadonnees(mixed $valeur): mixed
     {
         return self::surJson($valeur, static function (array $meta): array {
+            $meta = self::sansProfils($meta);
             if (array_key_exists('email_verification', $meta)) {
                 $meta['email_verification'] = self::sansEmpreinte($meta['email_verification']);
             }
 
             return $meta;
         });
+    }
+
+    /**
+     * Une donnée annexe (colonne JSON, détail du journal) sans aucun profil, à toute profondeur.
+     *
+     * @param  array<array-key, mixed>  $donnees
+     * @param  int|string  $parent  la clé qui porte ce tableau : les éléments d'une liste la gardent
+     * @return array<array-key, mixed>
+     */
+    public static function sansProfils(array $donnees, int|string $parent = ''): array
+    {
+        foreach ($donnees as $cle => $v) {
+            $porteuse = is_string($cle) ? $cle : $parent;
+            $donnees[$cle] = match (true) {
+                is_array($v) => self::sansProfils($v, $porteuse),
+                is_string($v) => self::annexe($porteuse, $v),
+                default => $v,
+            };
+        }
+
+        return $donnees;
+    }
+
+    /** Un texte rangé sous cette clé : l'identifiant nu y est masqué comme le lien complet. */
+    private static function annexe(int|string $cle, string $valeur): string
+    {
+        return in_array(strtolower((string) $cle), self::CLES_PROFIL, true) && LinkedinSlug::normalize($valeur) !== null ? self::PROFIL_MASQUE : self::sansProfil($valeur);
+    }
+
+    /** Une valeur brute de la base : du JSON y est lu comme du JSON, et rendu tel quel si rien n'y est masqué. */
+    private static function texteOuJson(string $valeur): string
+    {
+        // En objets d'abord : `{}` reste `{}`. PHP y refuse une clé qui commence par un caractère nul : second essai en tableaux.
+        $lu = preg_match('/^\s*[\[{"]/', $valeur) === 1 ? (json_decode($valeur) ?? json_decode($valeur, true)) : null;
+        if ($lu === null) {
+            return self::sansProfil($valeur);
+        }
+        $change = false;
+        $masque = self::noeudJson($lu, '', $change);
+
+        return $change ? (json_encode($masque, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION) ?: self::PROFIL_MASQUE) : $valeur;
+    }
+
+    /** Un nœud de JSON décodé, clés comprises. Un nombre hors limites, que JSON ne sait pas réécrire, devient `null`. */
+    private static function noeudJson(mixed $noeud, string $parent, bool &$change): mixed
+    {
+        if (is_string($noeud)) {
+            $masque = self::annexe($parent, $noeud);
+            $change = $change || $masque !== $noeud;
+
+            return $masque;
+        }
+        if (! is_array($noeud) && ! $noeud instanceof \stdClass) {
+            return is_float($noeud) && is_infinite($noeud) ? null : $noeud;
+        }
+        $lu = [];
+        foreach ((array) $noeud as $cle => $element) {
+            $nom = $base = is_int($cle) ? $cle : self::sansProfil($cle);
+            $change = $change || $nom !== $cle;
+            for ($n = 2; array_key_exists($nom, $lu); $n++) {
+                $nom = "{$base} ({$n})";   // deux clés masquées pareil : aucune valeur perdue
+            }
+            $lu[$nom] = self::noeudJson($element, is_int($cle) ? $parent : $cle, $change);
+        }
+
+        return is_array($noeud) ? $lu : (object) $lu;
     }
 
     /** Une fiche de vérification, sans son `empreinte`. */

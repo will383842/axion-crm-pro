@@ -2,20 +2,23 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Taxonomy;
 use App\Models\Media;
-use App\Support\EligibiliteCampagne;
+use App\Support\CelluleCsv;
+use App\Support\FichierCsv;
 use App\Support\MasquageCoordonnees;
+use App\Support\PanneSansCoordonnee;
 use App\Support\PlafondExport;
 use App\Support\TriNomMedia;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use RuntimeException;
@@ -72,8 +75,7 @@ class MediaController extends ApiController
                 ],
             ]);
         } catch (\Throwable $e) {
-            Log::error('media.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('media.index failed', $e);
 
             return $this->ok([
                 'data' => [],
@@ -291,35 +293,7 @@ class MediaController extends ApiController
 
         // Scope EXPLICITE workspace (défense principale contre fuite inter-tenants).
         //
-        // 🔴 Et les portes d'opposition, qui manquaient entièrement ici.
-        // Cet export sort « Email rédaction » et « Téléphone » ; il ne
-        // consultait NI `opt_out` NI `email_suppressions`. Une rédaction qui
-        // s'est opposée y figurait quand même. Constaté le 2026-08-16 — c'est
-        // le seul des trois exports qui n'avait aucun filtre d'opposition,
-        // même approximatif.
-        // 🔴 `getEloquentBuilder()` N'EST PAS UN DÉTAIL DE STYLE — c'est la
-        // cause du 500. Constat F36-008 (S1), mesuré le 2026-08-20 :
-        //
-        //   TypeError: App\Support\EligibiliteCampagne::exclureOpposes():
-        //   Argument #1 ($query) must be of type
-        //   Illuminate\Database\Eloquent\Builder,
-        //   Spatie\QueryBuilder\QueryBuilder given, called in
-        //   .../MediaController.php on line 114
-        //
-        // `buildFilteredQuery()` rend un `Spatie\QueryBuilder\QueryBuilder`, qui
-        // en v6 N'ÉTEND PLUS `Eloquent\Builder` : c'est une enveloppe qui
-        // reforwarde ses appels (`__call`), et `->where(...)` lui renvoie donc
-        // `$this` — l'enveloppe, pas le Builder. `GET /media/export` rendait
-        // ainsi 500 à TOUS les comptes habilités (owner, admin, opérateur).
-        //
-        // Le défaut vivait ici depuis l'ajout de la garde d'opposition
-        // (2026-08-16) et personne ne l'a vu : la seule garde posée sur cette
-        // route vérifiait le REFUS opposé au `viewer`, et un 403 n'entre jamais
-        // dans le contrôleur. « La garde est la seule partie qui fonctionne. »
-        //
-        // `getEloquentBuilder()` rend le sujet réel, celui que
-        // `allowedFilters()` a DÉJÀ modifié (Spatie applique les filtres à la
-        // construction, pas à l'exécution) : aucun filtre n'est perdu.
+        // 🔴 Et les oppositions, lues par lot à l'écriture (`OppositionsExport`) : adresse, organisation de la fiche liée, numéro.
         // ⚠️ ON NE CHAINE PAS `->where(...)->getEloquentBuilder()`, ET CE N'EST
         // PAS UN GOUT. `Spatie\QueryBuilder\QueryBuilder` porte
         // `@mixin EloquentBuilder<TModel>` : pour l'analyse statique, `->where()`
@@ -332,55 +306,45 @@ class MediaController extends ApiController
         $filtree = $this->buildFilteredQuery();
         $filtree->where('workspace_id', $workspaceId);
 
-        $query = EligibiliteCampagne::exclureOpposes(
-            $filtree->getEloquentBuilder(),
-            'media.email',
-        );
+        $query = $filtree->getEloquentBuilder();
         // 🔴 QUARANTAINE (lot N5, `QuarantaineSite::mediaSql`) : l'adresse
         // d'un média au site deviné non vérifié ne sort JAMAIS (la ligne sort,
         // sans l'adresse ; rien n'est effacé). Expression de la liste de
         // sélection : une lecture de `companies` par clé primaire par ligne.
         $query->select('media.*')
-            ->selectRaw(QuarantaineSite::mediaSql('media') . ' AS email_en_quarantaine');
+            ->selectRaw(QuarantaineSite::mediaSql('media') . ' AS email_en_quarantaine')
+            ->selectRaw('(SELECT c.siren FROM companies c WHERE c.id = media.company_id) AS siren_lie')
+            ->selectRaw('media.company_id AS fiche_id, media.id AS media_ref');
 
-        return response()->streamDownload(function () use ($query, $header) {
-            $out = fopen('php://output', 'w');
-            if ($out === false) {
-                // `php://output` ne s'ouvre pas : il n'y a aucun flux ou ecrire. On LEVE
-                // plutot que de poursuivre — `fputcsv(false, ...)` est une TypeError en
-                // PHP 8, et le telechargement rendrait un fichier vide ou tronque sans
-                // que l'operateur puisse savoir que son export est incomplet. C'est le
-                // defaut meme que le plafond partage (G41-007) sert a rendre VISIBLE.
-                throw new RuntimeException("Export CSV : impossible d'ouvrir php://output.");
-            }
-            fwrite($out, "\xEF\xBB\xBF"); // BOM UTF-8 → Excel FR lit les accents
+        return FichierCsv::preparer((string) $workspaceId, $filename, function ($out, OppositionsExport $oppositions) use ($query, $header): void {
             fputcsv($out, $header);
             // Plafond partagé (constat G41-007) : cf. App\Support\PlafondExport.
-            $tronque = PlafondExport::parcourirBorne($query, function ($m) use ($out) {
-                fputcsv($out, [
-                    $m->name,
-                    $m->media_type,
-                    $m->media_family === 'audiovisual_production' ? 'Production audiovisuelle' : 'Rédactionnel',
-                    $m->periodicity,
-                    $m->editorial_theme,
-                    $m->diffusion_zone,
-                    $m->department_code,
-                    $m->region_code,
-                    $m->city,
-                    $m->publisher,
-                    $m->website,
-                    $m->getAttribute('email_en_quarantaine') ? null : $m->email,
-                    $m->getAttribute('email_en_quarantaine') ? null : $m->email_confidence,
-                    $m->phone,
-                    $m->cppap_number,
-                    $m->arcom_id,
-                ]);
+            $tronque = PlafondExport::parcourirParLots($query, function (Collection $lot) use ($out, $oppositions): void {
+                foreach ($oppositions->fermerLignes($lot, numeros: true) as $m) {
+                    fputcsv($out, CelluleCsv::ligne([
+                        $m->name,
+                        $m->media_type,
+                        $m->media_family === 'audiovisual_production' ? 'Production audiovisuelle' : 'Rédactionnel',
+                        $m->periodicity,
+                        $m->editorial_theme,
+                        $m->diffusion_zone,
+                        $m->department_code,
+                        $m->region_code,
+                        $m->city,
+                        $m->publisher,
+                        $m->website,
+                        $m->getAttribute('email_en_quarantaine') ? null : $m->email,
+                        $m->getAttribute('email_en_quarantaine') ? null : $m->email_confidence,
+                        $m->phone,
+                        $m->cppap_number,
+                        $m->arcom_id,
+                    ]));
+                }
             });
             if ($tronque) {
                 PlafondExport::ecrireAvertissement($out, count($header));
             }
-            fclose($out);
-        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8'] + PlafondExport::entetes());
+        }, PlafondExport::entetes());
     }
 
     public function show(Media $media): JsonResponse
@@ -584,6 +548,6 @@ class MediaController extends ApiController
                 : null;
         }
 
-        return $lignes;
+        return MasquageCoordonnees::masquerSiRequis($lignes);
     }
 }

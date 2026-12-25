@@ -40,7 +40,7 @@ use Tests\TestCase;
 uses(TestCase::class, RefreshDatabase::class);
 
 beforeEach(function () {
-    config(['crm.console_v2' => true]);
+    config(['crm.console_v2' => true, 'crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('cle-fictive-', 4)]);
     Cache::flush();
     $this->audits = [];
     $audits = &$this->audits;
@@ -395,8 +395,15 @@ test('compteur « À traiter » : l owner voit le nombre de propositions, les au
 });
 
 test('rien n est branché à Partners : les routes de propositions sont authentifiées et derrière la console', function () {
-    $routes = collect(Route::getRoutes()->getRoutes())
-        ->filter(static fn ($r): bool => str_contains($r->uri(), 'propositions'));
+    // V2-04 (#1035) : deux routes de plus, celles des prospects apporteurs, authentifiées et derrière une permission ; aucune autre.
+    [$prospects, $routes] = collect(Route::getRoutes()->getRoutes())
+        ->filter(static fn ($r): bool => str_contains($r->uri(), 'propositions'))
+        ->partition(static fn ($r): bool => str_starts_with($r->uri(), 'api/v1/prospects-apporteurs/propositions'));
+    expect($prospects)->toHaveCount(2);
+    foreach ($prospects as $route) {
+        expect($route->gatherMiddleware())->toContain('auth:sanctum')
+            ->and(preg_grep('/^permission:companies\.(view|update)$/', $route->gatherMiddleware()))->toHaveCount(1);
+    }
 
     expect($routes)->toHaveCount(3);
     foreach ($routes as $route) {

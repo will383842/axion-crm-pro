@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
 import { cn } from './cn';
 
-export interface Crumb { label: string; to?: string; icon?: ReactNode }
+export interface Crumb { label: string; to?: string; search?: object; icon?: ReactNode }
 
 /**
  * `tone` — ce composant sert sur DEUX fonds : clair (en-tête de page, fiches)
@@ -38,6 +38,7 @@ export function Breadcrumbs({
             {c.to && !last ? (
               <Link
                 to={c.to}
+                {...(c.search === undefined ? {} : { search: c.search as never })}
                 className={cn(
                   'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5',
                   inverse
@@ -61,7 +62,7 @@ export function Breadcrumbs({
               </span>
             )}
             {!last ? (
-              <span aria-hidden className={inverse ? 'text-white/30' : 'text-slate-300 dark:text-slate-600'}>
+              <span aria-hidden className={inverse ? 'text-white/30' : 'text-slate-500 dark:text-slate-600'}>
                 /
               </span>
             ) : null}

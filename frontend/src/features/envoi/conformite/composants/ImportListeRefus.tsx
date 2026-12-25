@@ -2,16 +2,16 @@
  * F-LN — importer une liste de refus (adresses ou domaines à ne plus écrire), en deux temps visibles :
  * simulation (compte rendu chiffré), puis confirmation. Réservé au propriétaire (`workspaces.manage`).
  *
- * Le fichier est lu par le navigateur (`File.text()`) et envoyé en TEXTE dans un corps JSON : jamais de `FormData`.
+ * Le fichier est lu par le navigateur (`lireTexte`, même lecture d'encodage que les autres imports) et envoyé en TEXTE dans un corps JSON : jamais de `FormData`.
  * Aucune adresse du fichier n'est réaffichée : seuls des comptes et des numéros de ligne le sont.
  * Contrat : `POST /envoi/opposition/import` (`backend/openapi/envoi/conformite.yaml`). Un fichier est définitif : rien ne s'efface.
  */
 import { useEffect, useId, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { Upload } from 'lucide-react';
-import { api } from '@/lib/api';
+import { CARACTERES_ILLISIBLES, aDesIllisibles, lireTexte } from '@/features/contacts/import/lireFichier';
+import { api, reponsePerdue } from '@/lib/api';
 import { Button, Modal } from '@/components/ui';
-import { PERMISSION_GERER_ESPACE, permissionsDe } from '@/features/origines/droits';
 import type { components } from '@/features/envoi/api/conformite';
 import { Annonce, CLASSE_BOUTON_MOBILE, CLASSE_CHAMP, Etiquette, messageDErreur } from './commun';
 
@@ -20,25 +20,13 @@ type Reponse = components['schemas']['ImportOppositionsReponse'];
 /** Limites du contrat : 1 048 576 octets (le serveur compte en UTF-8 et fait foi). */
 export const OCTETS_MAX = 1_048_576;
 
-function useProprietaire(): boolean {
-  const { data } = useQuery({
-    queryKey: ['auth', 'me'],
-    queryFn: async () => (await api.get<{ roles?: string[]; permissions?: string[] }>('/auth/me')).data,
-    retry: false,
-    staleTime: 5 * 60 * 1000,
-  });
-  return permissionsDe(data).has(PERMISSION_GERER_ESPACE);
-}
-
 const pluriel = (n: number, un: string, plusieurs: string) => `${n} ${n > 1 ? plusieurs : un}`;
 
 export function BoutonImporterListe() {
-  const proprietaire = useProprietaire();
   const [ouvert, setOuvert] = useState(false);
-  if (!proprietaire) return null;
   return (
     <>
-      <Button variant="secondary" iconLeft={<Upload className="h-4 w-4" aria-hidden />} className={CLASSE_BOUTON_MOBILE} onClick={() => setOuvert(true)}>
+      <Button droit="gererEspace" variant="secondary" iconLeft={<Upload className="h-4 w-4" aria-hidden />} className={CLASSE_BOUTON_MOBILE} onClick={() => setOuvert(true)}>
         Importer une liste de refus
       </Button>
       {ouvert && <FenetreImport onClose={() => setOuvert(false)} />}
@@ -58,6 +46,9 @@ function FenetreImport({ onClose }: { onClose: () => void }) {
   const [confirmation, setConfirmation] = useState<Reponse | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
   const [enCours, setEnCours] = useState(false);
+  /** Fermeture demandée pendant la confirmation : la fenêtre reste, pour que l'échec se voie. */
+  const [attente, setAttente] = useState(false);
+  const fermer = () => { if (enCours && simulation !== null) setAttente(true); else onClose(); };
   /** Vrai quand le focus doit revenir sur le champ fichier, dès qu'il est de nouveau actif. */
   const [focusChamp, setFocusChamp] = useState(false);
 
@@ -92,7 +83,7 @@ function FenetreImport({ onClose }: { onClose: () => void }) {
       return;
     }
     try {
-      const texte = await fichier.text();
+      const texte = await lireTexte(fichier);
       if (numero !== courante.current) return;
       if (texte.trim() === '') setErreur('Le fichier est vide. Choisissez un fichier contenant une adresse ou un domaine par ligne.');
       else setContenu(texte);
@@ -105,6 +96,7 @@ function FenetreImport({ onClose }: { onClose: () => void }) {
     if (contenu === null) return;
     const numero = ++courante.current;
     setErreur(null);
+    setAttente(false);
     setEnCours(true);
     try {
       const corps = etape === 'simulation' ? { etape, contenu } : { etape, contenu, jeton: simulation?.jeton };
@@ -118,7 +110,9 @@ function FenetreImport({ onClose }: { onClose: () => void }) {
       }
     } catch (e) {
       if (numero !== courante.current) return;
-      setErreur(messageDErreur(e, 'L’import a échoué. Réessayez.'));
+      const perdue = etape === 'confirmation' && reponsePerdue(e);
+      if (perdue) void client.invalidateQueries({ queryKey: ['envoi', 'opposition'] });
+      setErreur(perdue ? 'La réponse du serveur s’est perdue : nous ne savons pas si la liste est inscrite. Recommencez l’import : une adresse déjà inscrite ne l’est pas deux fois.' : messageDErreur(e, 'L’import a échoué. Réessayez.'));
       if (etape === 'confirmation' && (e as { response?: { status?: number } } | null)?.response?.status === 409) {
         // Jeton refusé (409) : retour à l'étape de simulation, contenu vidé, le même fichier doit pouvoir être re-choisi.
         // Les autres erreurs gardent l'état (simulation et fichier) : on peut réessayer.
@@ -136,12 +130,12 @@ function FenetreImport({ onClose }: { onClose: () => void }) {
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={fermer}
       title="Importer une liste de refus"
       description="Un fichier d’une colonne : une adresse ou un domaine par ligne. Les lignes inscrites ne pourront jamais être retirées."
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>{confirmation === null ? 'Annuler' : 'Fermer'}</Button>
+          <Button variant="secondary" onClick={fermer}>{confirmation === null ? 'Annuler' : 'Fermer'}</Button>
           {confirmation === null && simulation === null && (
             <Button disabled={contenu === null || enCours} loading={enCours} onClick={() => void envoyer('simulation')}>Simuler l’import</Button>
           )}
@@ -157,6 +151,8 @@ function FenetreImport({ onClose }: { onClose: () => void }) {
           <input ref={champ} id={idFichier} type="file" disabled={enCours} accept=".csv,.txt,text/csv,text/plain" className={CLASSE_CHAMP} onChange={(e) => void choisir(e.target.files?.[0])} />
         </div>
         <Annonce message={erreur} ton="erreur" />
+        <Annonce message={attente && enCours && simulation !== null ? 'Inscription en cours : cette fenêtre reste ouverte jusqu’à la réponse du serveur, pour qu’aucun refus ne se perde.' : null} />
+        {contenu !== null && confirmation === null && aDesIllisibles(contenu) ? <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{CARACTERES_ILLISIBLES}</p> : null}
         {compte !== null && (
           <div ref={compteRendu} tabIndex={-1} role="status" className="space-y-2 text-sm text-slate-700 focus:outline-none">
             <p className="font-medium text-slate-900">

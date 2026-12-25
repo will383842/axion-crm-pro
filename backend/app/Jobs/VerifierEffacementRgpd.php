@@ -3,7 +3,9 @@
 namespace App\Jobs;
 
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
+use App\Exceptions\ErreurDeLaBase;
 use App\Jobs\Concerns\RunsInWorkspace;
+use App\Support\CodeErreurSql;
 use App\Support\WorkspaceContext;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
@@ -49,8 +51,8 @@ class VerifierEffacementRgpd implements ShouldBeEncrypted, ShouldQueue
     public int $tries = 3;
 
     /**
-     * SOUS le `retry_after` de la connexion `redis` (600 s,
-     * `config/queue.php`), relecture R1 : au-delà, la file croit la tâche
+     * SOUS le `retry_after` de la connexion `redis`
+     * (`config/queue.php`), relecture R1 : au-delà, la file croit la tâche
      * perdue et en relance une seconde copie pendant que la première tourne —
      * jusqu'à trois preuves simultanées sur 4,3 M de fiches. Garde :
      * `TimeoutsDesJobsSousRetryAfterTest`. Une preuve plus longue échoue,
@@ -188,7 +190,7 @@ class VerifierEffacementRgpd implements ShouldBeEncrypted, ShouldQueue
             }
         }
 
-        return new RuntimeException('VerifierEffacementRgpd : requete en echec (SQLSTATE ' . (string) $e->getCode() . ') a ' . $endroit . '.');
+        return new ErreurDeLaBase('VerifierEffacementRgpd : requete en echec (SQLSTATE ' . (string) $e->getCode() . ') a ' . $endroit . '.', CodeErreurSql::de($e));
     }
 
     /**

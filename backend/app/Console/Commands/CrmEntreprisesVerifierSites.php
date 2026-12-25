@@ -6,8 +6,10 @@ use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Sites\CurseurTraitement;
+use App\Crm\Sites\FiltreMetier;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\Sites\VerificationSite;
+use App\Services\Audiences\SuiviCalcul;
 use App\Services\Domain\DomainFinderService;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonInterface;
@@ -67,6 +69,7 @@ class CrmEntreprisesVerifierSites extends Command
 
     protected $signature = 'crm:entreprises:verifier-sites
                             {--dry-run : Essai à blanc : les sites sont lus, rien n\'est écrit (ni marqueur, ni curseur)}
+                            {--metier= : Seulement les fiches de ce métier (clé, ex. experts-comptables) ; curseur propre au métier}
                             {--limite= : Ne traiter que N fiches au plus}
                             {--audience= : Seulement les fiches de l\'audience N (priorité : 1)}
                             {--jusqua= : Arrêt propre à HH:MM, heure de Paris (19:00 au plus sans --forcer)}
@@ -117,6 +120,12 @@ class CrmEntreprisesVerifierSites extends Command
 
     public function handle(DomainFinderService $finder): int
     {
+        $metier = $this->option('metier');
+        if (! FiltreMetier::valide($metier)) {
+            $this->error(FiltreMetier::REFUS);
+
+            return self::FAILURE;
+        }
         $dryRun = (bool) $this->option('dry-run');
         $forcer = (bool) $this->option('forcer');
         $limite = $this->entier('limite', 1, PHP_INT_MAX);
@@ -180,7 +189,8 @@ class CrmEntreprisesVerifierSites extends Command
 
     private function parcourir(DomainFinderService $finder, bool $dryRun, ?int $limite, ?int $audience, int $paquet, LecturePageAccueil $lecteur, ?CarbonInterface $fin): int
     {
-        $cle = VerificationSite::cleCurseur($audience);
+        $metier = $this->option('metier');
+        $cle = VerificationSite::cleCurseur($audience, $metier);
         $this->bilan = array_fill_keys(array_keys(self::LIBELLES), 0);
         $this->cache = [];
 
@@ -208,8 +218,13 @@ class CrmEntreprisesVerifierSites extends Command
                 if ($combien <= 0) {
                     break;
                 }
-                [$sql, $liaisons] = VerificationSite::selectionSql($this->workspaceId, $curseur, $combien, $audience);
+                [$sql, $liaisons] = VerificationSite::selectionSql($this->workspaceId, $curseur, $combien, $audience, $metier);
                 $fiches = DB::select($sql, $liaisons);
+                // Lu APRÈS le paquet : un segment vidé par un calcul ferait croire le parcours fini, et ses fiches seraient sautées.
+                if ($audience !== null && ($incomplet = SuiviCalcul::incomplets($this->workspaceId, [$audience])) !== []) {
+                    $this->error($incomplet[$audience]);
+                    throw new \RuntimeException('segment incomplet');
+                }
                 if ($fiches === []) {
                     $termine = true;
                     break;
@@ -223,7 +238,7 @@ class CrmEntreprisesVerifierSites extends Command
         $apres = $this->compterFiches($depart, $plafond);
 
         Log::info('crm.entreprises.verifier_sites', $this->bilan + [
-            'dry_run' => $dryRun, 'audience' => $audience, 'curseur' => $curseur, 'lignes_avant' => $avant['toutes'], 'lignes_apres' => $apres['toutes'],
+            'dry_run' => $dryRun, 'audience' => $audience, 'metier' => $metier, 'curseur' => $curseur, 'lignes_avant' => $avant['toutes'], 'lignes_apres' => $apres['toutes'],
             'vivantes_avant' => $avant['vivantes'], 'vivantes_apres' => $apres['vivantes'],
         ]);
         $this->info($dryRun ? '[À BLANC] les sites ont été lus, rien n\'a été écrit (ni marqueur, ni curseur).' : 'Vérification appliquée.');
@@ -236,7 +251,7 @@ class CrmEntreprisesVerifierSites extends Command
         $lignes[] = ['fiches vivantes avant', $avant['vivantes']];
         $lignes[] = ['fiches vivantes après', $apres['vivantes']];
         $this->table(['compteur', 'nombre'], $lignes);
-        $this->line("Curseur : fiche {$depart} → fiche {$curseur}" . ($audience !== null ? " (audience {$audience})" : '') . '.');
+        $this->line("Curseur : fiche {$depart} → fiche {$curseur}" . ($audience !== null ? " (audience {$audience})" : '') . ($metier !== null ? " (métier {$metier})" : '') . '.');
         if ($arretHeure && $fin !== null) {
             $this->warn('Arrêt à ' . $fin->format('H:i') . " (heure de Paris) : {$this->bilan['paquets']} paquet(s) validé(s), reprise au curseur au prochain lancement.");
         } elseif ($termine) {

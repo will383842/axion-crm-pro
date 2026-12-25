@@ -8,6 +8,7 @@ import {
   CardTitle,
   CompaniesTableSkeleton,
   Drawer,
+  Chiffre,
   EmptyState,
   KpiCard,
   PageHeader,
@@ -18,6 +19,7 @@ import {
   TableScroll,
 } from '@/components/ui';
 import { api } from '@/lib/api';
+import { refuserDegrade } from '@/lib/lecture';
 
 type RiskClass = 'prohibited' | 'high' | 'limited' | 'minimal';
 
@@ -63,7 +65,7 @@ export function AiActRegisterPage() {
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['ai-act-register'],
-    queryFn: async () => (await api.get<{ data: AiActEntry[] }>('/ai-act/register')).data,
+    queryFn: async () => refuserDegrade((await api.get<{ data: AiActEntry[] }>('/ai-act/register')).data),
   });
 
   // DETTE 2026-08-13 (Gate 0 CI) : `rows` change d'identité à chaque rendu, ce
@@ -83,6 +85,7 @@ export function AiActRegisterPage() {
       .pop();
     return { total, high, prod, lastReview };
   }, [rows]);
+  const chiffre = (n: number) => <Chiffre valeur={data === undefined ? null : n} enAttente={error === null} />;
 
   return (
     <div>
@@ -102,18 +105,18 @@ export function AiActRegisterPage() {
       </div>
 
       <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard tone="slate" label="Total registres" value={kpis.total} icon={<Bot className="h-4 w-4" />} />
+        <KpiCard tone="slate" label="Total registres" value={chiffre(kpis.total)} icon={<Bot className="h-4 w-4" />} />
         <KpiCard
           tone="rose"
           label="Risque élevé"
-          value={kpis.high}
+          value={chiffre(kpis.high)}
           sublabel="dont prohibés"
           icon={<ShieldAlert className="h-4 w-4" />}
         />
         <KpiCard
           tone="emerald"
           label="En production"
-          value={kpis.prod}
+          value={chiffre(kpis.prod)}
           sublabel={kpis.total ? `${Math.round((kpis.prod / kpis.total) * 100)}% des systèmes` : '—'}
         />
         <KpiCard
@@ -139,7 +142,7 @@ export function AiActRegisterPage() {
           {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 1002 px
               de largeur minimale de ce tableau etaient coupes net par le
               `overflow-hidden` de la Card, sans aucun moyen de les atteindre. */}
-          <TableScroll tableau template={GRID}>
+          <TableScroll aria-label="Registre de l’IA" tableau template={GRID}>
           <div
             role="row"
             className={cn(
@@ -190,7 +193,7 @@ export function AiActRegisterPage() {
                   {e.status ? (
                     <StatusPill tone={STATUS_TONE[e.status] ?? 'neutral'}>{e.status}</StatusPill>
                   ) : (
-                    <span className="text-xs text-slate-400">—</span>
+                    <span className="text-xs text-slate-500">—</span>
                   )}
                 </div>
                 <div role="cell" className="truncate text-slate-600 dark:text-slate-300">
@@ -268,7 +271,7 @@ export function AiActRegisterPage() {
                   <CardTitle className="mt-1 text-base">DPIA complet</CardTitle>
                 </div>
               </CardHeader>
-              <pre className="overflow-auto rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/60">
+              <pre role="group" aria-label="Détail technique" tabIndex={0} className="overflow-auto rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/60">
                 {JSON.stringify(selected.impact_assessment, null, 2)}
               </pre>
             </Card>

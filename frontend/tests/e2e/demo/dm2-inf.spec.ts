@@ -120,17 +120,17 @@ test.describe('DM2-INF — infrastructure d’envoi', () => {
     await expect(page.getByRole('button', { name: /Réessayer/ })).toBeVisible();
   });
 
-  // Captures de la PR (1440 et 360 px), déposées par `demo.yml` en artefact « captures-demo ».
-  test('captures 1440 et 360 px des sept pages', async ({ page }) => {
-    for (const [largeur, hauteur] of [[1440, 900], [360, 780]] as const) {
-      await page.setViewportSize({ width: largeur, height: hauteur });
-      for (const [chemin, titre] of PAGES) {
+  // Captures de la PR (1440 et 360 px), déposées par `demo.yml` en artefact « captures-demo ». Un test par page et par largeur : chacun a ses 30 s.
+  for (const [largeur, hauteur] of [[1440, 900], [360, 780]] as const) {
+    for (const [chemin, titre] of PAGES) {
+      test(`capture ${largeur} px de ${chemin}`, async ({ page }) => {
+        await page.setViewportSize({ width: largeur, height: hauteur });
         await ouvrirDemo(page, chemin, { offre: 'envoi' });
         await expect(page.getByRole('heading', { level: 1, name: titre })).toBeVisible();
         await page.waitForLoadState('networkidle');
         const nom = chemin.replace(/^\/envoi\//, '').replace(/\//g, '-');
         await page.screenshot({ path: `captures-demo/dm2-inf-${nom}-${largeur}.png`, fullPage: true });
-      }
+      });
     }
-  });
+  }
 });

@@ -3,12 +3,15 @@
 namespace App\Console\Commands;
 
 use App\Crm\FichesProtegees;
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Sites\CandidatsSite;
 use App\Crm\Sites\CurseurTraitement;
+use App\Crm\Sites\FiltreMetier;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\Sites\VerificationSite;
+use App\Services\Audiences\SuiviCalcul;
 use App\Services\Domain\DomainFinderService;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonInterface;
@@ -68,6 +71,7 @@ class CrmEntreprisesChercherSiteProuve extends Command
 {
     protected $signature = 'crm:entreprises:chercher-site-prouve
                             {--dry-run : Essai à blanc : les sites sont lus, rien n\'est écrit (ni marqueur, ni site, ni curseur)}
+                            {--metier= : Seulement les fiches de ce métier (clé, ex. experts-comptables) ; curseur propre au métier}
                             {--limite= : Ne traiter que N fiches au plus}
                             {--audience= : Seulement les fiches de l\'audience N}
                             {--jusqua= : Arrêt propre à HH:MM, heure de Paris (fin de fenêtre au plus sans --forcer)}
@@ -109,6 +113,7 @@ class CrmEntreprisesChercherSiteProuve extends Command
         'proteges' => 'sites saisis, de source connue ou fiches protégées : jamais remplacés',
         'erreurs' => 'erreurs (non marquées)',
         'ecartes' => 'écartés (fiche modifiée pendant la lecture)',
+        'opposees' => 'organisations opposées : ni lues, ni écrites',
         'paquets' => 'paquets validés',
     ];
 
@@ -124,6 +129,12 @@ class CrmEntreprisesChercherSiteProuve extends Command
 
     public function handle(DomainFinderService $finder): int
     {
+        $metier = $this->option('metier');
+        if (! FiltreMetier::valide($metier)) {
+            $this->error(FiltreMetier::REFUS);
+
+            return self::FAILURE;
+        }
         $dryRun = (bool) $this->option('dry-run');
         $forcer = (bool) $this->option('forcer');
         $limite = $this->entier('limite', 1, PHP_INT_MAX);
@@ -188,7 +199,8 @@ class CrmEntreprisesChercherSiteProuve extends Command
 
     private function parcourir(DomainFinderService $finder, bool $dryRun, ?int $limite, ?int $audience, int $paquet, LecturePageAccueil $lecteur, ?CarbonInterface $fin): int
     {
-        $cle = CandidatsSite::cleCurseur($audience);
+        $metier = $this->option('metier');
+        $cle = CandidatsSite::cleCurseur($audience, $metier);
         $this->bilan = array_fill_keys(array_keys(self::LIBELLES), 0);
         $this->cache = [];
 
@@ -212,8 +224,13 @@ class CrmEntreprisesChercherSiteProuve extends Command
                 if ($combien <= 0) {
                     break;
                 }
-                [$sql, $liaisons] = CandidatsSite::selectionSql($this->workspaceId, $curseur, $combien, $audience);
+                [$sql, $liaisons] = CandidatsSite::selectionSql($this->workspaceId, $curseur, $combien, $audience, $metier);
                 $fiches = DB::select($sql, $liaisons);
+                // Lu APRÈS le paquet : un segment vidé par un calcul ferait croire le parcours fini, et ses fiches seraient sautées.
+                if ($audience !== null && ($incomplet = SuiviCalcul::incomplets($this->workspaceId, [$audience])) !== []) {
+                    $this->error($incomplet[$audience]);
+                    throw new \RuntimeException('segment incomplet');
+                }
                 if ($fiches === []) {
                     $termine = true;
                     break;
@@ -232,7 +249,7 @@ class CrmEntreprisesChercherSiteProuve extends Command
         $apres = $this->compterFiches($depart, $plafond);
 
         Log::info('crm.entreprises.chercher_site_prouve', $this->bilan + [
-            'dry_run' => $dryRun, 'audience' => $audience, 'curseur' => $curseur, 'lignes_avant' => $avant['toutes'], 'lignes_apres' => $apres['toutes'],
+            'dry_run' => $dryRun, 'audience' => $audience, 'metier' => $metier, 'curseur' => $curseur, 'lignes_avant' => $avant['toutes'], 'lignes_apres' => $apres['toutes'],
             'vivantes_avant' => $avant['vivantes'], 'vivantes_apres' => $apres['vivantes'],
         ]);
         $this->info($dryRun ? '[À BLANC] les sites ont été lus, rien n\'a été écrit (ni marqueur, ni site, ni curseur).' : 'Recherche appliquée.');
@@ -245,7 +262,7 @@ class CrmEntreprisesChercherSiteProuve extends Command
         $lignes[] = ['fiches vivantes avant', $avant['vivantes']];
         $lignes[] = ['fiches vivantes après', $apres['vivantes']];
         $this->table(['compteur', 'nombre'], $lignes);
-        $this->line("Curseur : fiche {$depart} → fiche {$curseur}" . ($audience !== null ? " (audience {$audience})" : '') . '.');
+        $this->line("Curseur : fiche {$depart} → fiche {$curseur}" . ($audience !== null ? " (audience {$audience})" : '') . ($metier !== null ? " (métier {$metier})" : '') . '.');
         if ($arretHeure && $fin !== null) {
             $this->warn('Arrêt à ' . $fin->format('H:i') . " (heure de Paris) : {$this->bilan['paquets']} paquet(s) validé(s), reprise au curseur au prochain lancement.");
         } elseif ($termine) {
@@ -300,6 +317,8 @@ class CrmEntreprisesChercherSiteProuve extends Command
     {
         $delta = [];
         $aujourdhui = Carbon::parse($this->aujourdhui, VerificationSite::FUSEAU);
+        $dernier = (int) $fiches[count($fiches) - 1]->id;
+        $fiches = $this->sansOpposees($fiches, $delta);
 
         // 0. Ce que chaque fiche demande.
         $aReessayer = [];
@@ -344,6 +363,9 @@ class CrmEntreprisesChercherSiteProuve extends Command
         // 2. Candidats.
         $this->chercher($aChercher, $lecteur, $finder);
 
+        // Une opposition a pu arriver pendant la lecture des sites.
+        $fiches = $this->sansOpposees($fiches, $delta);
+
         // 3. Écrire, dans UNE transaction par paquet, avec le curseur. À blanc :
         // AUCUNE écriture, ni transaction — un `SELECT count(*)` au même WHERE.
         if (! $dryRun) {
@@ -385,7 +407,7 @@ class CrmEntreprisesChercherSiteProuve extends Command
                 }
             }
             if (! $dryRun) {
-                CurseurTraitement::ecrire($this->workspaceId, $cle, (int) $fiches[count($fiches) - 1]->id);
+                CurseurTraitement::ecrire($this->workspaceId, $cle, $dernier);
                 DB::commit();
             }
         } catch (Throwable $e) {
@@ -399,6 +421,21 @@ class CrmEntreprisesChercherSiteProuve extends Command
             $this->bilan[$k] = ($this->bilan[$k] ?? 0) + $n;
         }
         $this->bilan['paquets']++;
+    }
+
+    /**
+     * Le paquet sans les organisations opposées par leur SIREN : une lecture pour tout le paquet.
+     *
+     * @param  list<stdClass>  $fiches
+     * @param  array<string, int>  $delta
+     * @return list<stdClass>
+     */
+    private function sansOpposees(array $fiches, array &$delta): array
+    {
+        $opposees = GardeCoordonnees::organisationsOpposees($this->workspaceId, array_filter(array_column($fiches, 'siren', 'id')));
+        $delta['opposees'] = ($delta['opposees'] ?? 0) + count($opposees);
+
+        return array_values(array_filter($fiches, static fn (stdClass $f): bool => ! isset($opposees[$f->id])));
     }
 
     /**

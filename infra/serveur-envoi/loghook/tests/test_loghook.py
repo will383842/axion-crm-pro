@@ -165,9 +165,11 @@ class Chaine(unittest.TestCase):
                 corps = self.rfile.read(int(self.headers["Content-Length"]))
                 if etat["code"] == 200:
                     recus.append(json.loads(corps))
+                corps = b'{"statut":"ingere"}' if etat["code"] == 200 else b""  # contrat de loghook.php
                 self.send_response(etat["code"])
-                self.send_header("Content-Length", "0")
+                self.send_header("Content-Length", str(len(corps)))
                 self.end_headers()
+                self.wfile.write(corps)
 
             def log_message(self, *a):
                 pass
@@ -375,9 +377,11 @@ class PasserelleRefuse(unittest.TestCase):
             def do_POST(self):
                 self.rfile.read(int(self.headers["Content-Length"]))
                 entetes.append(self.headers.get("X-Axion-Loghook-Secret"))
+                corps = b'{"statut":"ingere"}' if code == 200 else b""  # contrat de loghook.php
                 self.send_response(code)
-                self.send_header("Content-Length", "0")
+                self.send_header("Content-Length", str(len(corps)))
                 self.end_headers()
+                self.wfile.write(corps)
 
             def log_message(self, *a):
                 pass
@@ -794,7 +798,16 @@ class HookLuaDurci(unittest.TestCase):
         self.assertRegex(self.LUA, r"#secret < 32")
 
     def test_i2_get_queue_config_rend_une_config_pour_les_autres_files(self):
-        self.assertIn("return kumo.make_queue_config {}", self.LUA)
+        # ENV-POOL-C : un SEUL handler `get_queue_config`, celui d'init.lua (loghook.lua n'en enregistre plus).
+        # Il doit demander la file du hook a loghook.config_file(), puis rendre une configuration pour toutes les autres files.
+        init = (RACINE.parent / "kumomta" / "init.lua").read_text()
+        self.assertEqual(init.count("kumo.on('get_queue_config'"), 1)
+        self.assertEqual(self.LUA.count("kumo.on('get_queue_config'"), 0)
+        self.assertIn("loghook.config_file(domain)", init)
+        self.assertIn("function M.config_file(domain)", self.LUA)
+        handler = init.split("kumo.on('get_queue_config'", 1)[1].split("\nend)", 1)[0]
+        self.assertRegex(handler, r"return kumo\.make_queue_config \{ egress_pool = source \}")
+        self.assertNotRegex(handler, r"return nil")
 
     def test_i2_file_du_hook_a_une_expiration(self):
         self.assertRegex(self.LUA, r"max_age\s*=")

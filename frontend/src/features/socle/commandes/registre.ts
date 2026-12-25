@@ -17,6 +17,7 @@
  */
 import type { Produit } from '../produit/useProduitCourant';
 import type { EspaceProduit } from '../produit/dernierePage';
+import type { Droit } from '@/lib/permissions';
 
 export interface CommandeRecherche {
   /** Identifiant stable, unique dans tout le registre (préfixé par la zone). */
@@ -27,6 +28,8 @@ export interface CommandeRecherche {
   produit: Produit;
   /** Autres mots qui doivent trouver la commande. */
   motsCles: readonly string[];
+  /** Droit exigé par le serveur : la commande disparaît pour un compte qui ne l'a pas. */
+  droit?: Droit;
   /** Chemin interne où mener. */
   aller?: string;
   /** Ou : une action immédiate. */
@@ -82,12 +85,13 @@ export function filtrerCommandes(
   commandes: readonly CommandeRecherche[],
   recherche: string,
   visibles: Record<EspaceProduit, boolean>,
+  refuse: (droit: Droit) => boolean = () => false,
 ): CommandeRecherche[] {
   const q = normaliser(recherche);
   if (q === '') return [];
   return commandes.filter((c) => {
     const produitVisible = c.produit === 'commun' ? visibles.crm || visibles.envoi : visibles[c.produit];
-    if (!produitVisible) return false;
+    if (!produitVisible || (c.droit !== undefined && refuse(c.droit))) return false;
     return [c.libelle, ...c.motsCles].some((mot) => normaliser(mot).includes(q));
   });
 }

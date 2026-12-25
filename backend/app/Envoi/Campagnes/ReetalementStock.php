@@ -4,7 +4,6 @@ namespace App\Envoi\Campagnes;
 
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Orchestration\PorteEnvoiReelle;
-use App\Envoi\PasserelleLocale;
 use App\Envoi\Sequence\FenetreHoraire;
 use App\Envoi\Sequence\JoursOuvres;
 use App\Support\WorkspaceContext;
@@ -29,7 +28,7 @@ final class ReetalementStock
     /** @return int nombre d'échéances déplacées */
     public function reetaler(string $ws, DateTimeImmutable $maintenant): int
     {
-        $p = min((int) config('envoi.plafond_jour'), $this->socle->plafondEspace($ws), PasserelleLocale::PLAFOND_MAX);
+        $p = min((int) config('envoi.plafond_jour'), $this->socle->plafondEspace($ws), $this->socle->plafondDur($ws));
         if ($p <= 0) {
             return 0;
         }

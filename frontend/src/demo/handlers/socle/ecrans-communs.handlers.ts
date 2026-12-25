@@ -114,7 +114,7 @@ const mauvaisCode = () =>
 
 /** Le CSV du registre des oppositions (en-têtes en français, une ligne par inscription). */
 export function csvOppositions(): string {
-  const portees = { adresse: 'Adresse', organisation: 'Organisation', domaine: 'Domaine' } as const;
+  const portees = { adresse: 'Adresse', organisation: 'Organisation', domaine: 'Domaine', telephone: 'Téléphone' } as const;
   const guillemets = (v: string) => `"${v.replace(/"/g, '""')}"`;
   const lignes = demoDb.opposition.tous().map((o) =>
     [o.valeur, portees[o.portee], o.motif, o.inscrite_le].map(guillemets).join(';'),
@@ -249,6 +249,30 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json({ closed: id });
   }),
 
+  // ── Sessions et droits (L8-08) ──────────────────────────────────────────
+  http.get(api('/auth/connexions'), async () => {
+    await delai();
+    const appareils = ['Firefox sur Windows', 'Safari sur iPhone', 'Chrome sur macOS'];
+    return HttpResponse.json({ data: appareils.map((appareil, i) => ({ id: 3 - i, le: ilYa(i * 2, 8, 40), methode: i === 1 ? 'lien_magique' : 'mot_de_passe', appareil })) });
+  }),
+  http.post(api('/auth/sessions/fermer-toutes'), async () => {
+    await delai();
+    return HttpResponse.json({ fermees: 1 });
+  }),
+  http.post(api('/users/:id/sessions/fermer'), async () => {
+    await delai();
+    return HttpResponse.json({ fermees: 1 });
+  }),
+  http.get(api('/crm/droits'), async ({ request }) => {
+    await delai();
+    const force = await repondreEtatForce(request, { roles: [], permissions: [] });
+    if (force) return force;
+    const droits = [['companies.view', 'Voir les entreprises'], ['companies.update', 'Modifier les entreprises'], ['users.manage', 'Gérer les utilisateurs'], ['workspaces.manage', 'Gérer les espaces']] as const;
+    const noms = droits.map(([nom]) => nom);
+    const roles = [['owner', 'Propriétaire : accès total', 4], ['admin', 'Administrateur : gère l’équipe', 3], ['operator', 'Opérateur : peut créer et modifier, sans supprimer', 2], ['viewer', 'Lecteur : lecture seule', 1]] as const;
+    return HttpResponse.json({ roles: roles.map(([nom, libelle, n]) => ({ nom, libelle, permissions: noms.slice(0, n) })), permissions: droits.map(([nom, libelle]) => ({ nom, libelle })) });
+  }),
+
   // ── Paramètres ──────────────────────────────────────────────────────────
   http.get(api('/workspace'), async ({ request }) => {
     await delai();
@@ -325,6 +349,6 @@ export const handlers: HttpHandler[] = [
   }),
   http.get(api('/audit-logs/verify-chain'), async () => {
     await delai();
-    return HttpResponse.json({ valid: true });
+    return HttpResponse.json({ valid: true, etat: 'intacte', raison: null, premier_maillon: null, verifie_le: new Date().toISOString() });
   }),
 ];

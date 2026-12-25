@@ -80,6 +80,7 @@ final class RecepteurRetoursSequence implements RecepteurRetours
                 if ($retour->adresseExpediteur !== null && $retour->adresseExpediteur !== '') {
                     $empreintes[] = ListeSuppression::empreinte($retour->adresseExpediteur);
                 }
+                sort($empreintes); // un seul ordre de verrous pour deux STOP qui se croisent
                 foreach (array_unique($empreintes) as $empreinte) {
                     $opposer->executer($workspaceId, $empreinte, EnregistrerOpposition::CANAL_RELEVE);
                 }

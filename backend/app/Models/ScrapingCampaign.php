@@ -2,10 +2,12 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Sprint 19.7 — Campagnes de scraping.
@@ -54,6 +56,90 @@ class ScrapingCampaign extends Model
         'started_at', 'paused_at', 'finished_at', 'paused_reason',
     ];
 
+    /**
+     * L'écran envoie de l'UTC (`…Z`) ; Laravel écrit l'heure sans fuseau, que PostgreSQL relit à l'heure de Paris : une
+     * collecte programmée partait 1 h (hiver) ou 2 h (été) trop tôt. On ramène donc au fuseau de l'application avant d'écrire.
+     *
+     * @param  mixed  $value
+     */
+    public function fromDateTime($value): ?string
+    {
+        return empty($value) ? null : parent::fromDateTime($this->asDateTime($value)->setTimezone((string) config('app.timezone')));
+    }
+
+    /**
+     * Jeton du départ en cours : l'instant `started_at` RELU en base, à la seconde, à l'heure de l'application. Une collecte
+     * relancée en change. L'heure est écrite sans fuseau, et PostgreSQL la lit au fuseau de sa session : l'instant relu peut
+     * différer de l'instant écrit. Après une écriture, prendre donc `jetonEnBase()`, jamais l'heure qu'on vient d'écrire.
+     */
+    public function jetonDepart(): ?string
+    {
+        return $this->fromDateTime($this->started_at);
+    }
+
+    public static function jetonEnBase(int $id): ?string
+    {
+        return self::query()->find($id, ['id', 'started_at'])?->jetonDepart();
+    }
+
+    /**
+     * Ce jeton désigne-t-il le départ en cours ? Sans jeton (tâche d'avant les jetons) : oui. L'ancien jeton était l'heure ÉCRITE :
+     * relue, elle correspond à l'heure au fuseau de la session (celle de la valeur lue) ou, si la session a changé depuis, en UTC.
+     */
+    public function estDuDepart(?string $jeton): bool
+    {
+        return $jeton === null || $jeton === $this->jetonDepart() || ($this->started_at !== null
+            && in_array($jeton, [$this->started_at->format('Y-m-d H:i:s'), $this->started_at->copy()->utc()->format('Y-m-d H:i:s')], true));
+    }
+
+    /**
+     * Cette collecte, si elle est toujours en cours sur le départ lu. Instant comparé avec son décalage : le fuseau de la session n'y change rien.
+     *
+     * @return Builder<self>
+     */
+    public function departEnCours(): Builder
+    {
+        return self::query()->whereKey($this->id)->where('status', 'running')
+            ->where('started_at', $this->started_at?->format('Y-m-d H:i:s.uP'));
+    }
+
+    /**
+     * Donnée interne du départ en cours : `pauses_s` (secondes passées en pause), `prochain_depart` (heure Unix de la prochaine place
+     * libre pour une zone), `suivi` (jeton du suivi actif). Rangée dans `per_source_limits`, sous une clé que l'API ne montre pas,
+     * faute de colonne dédiée. Notée pour un autre départ, elle ne vaut plus rien.
+     */
+    public function donneeDeSuivi(string $cle): int|string|null
+    {
+        $suivi = $this->per_source_limits[self::CLE_SUIVI] ?? null;
+
+        return is_array($suivi) && ($suivi['depart'] ?? null) === $this->jetonDepart() ? ($suivi[$cle] ?? null) : null;
+    }
+
+    /** @param  array<string, int|string>  $donnees  ajoutées aux données du départ en cours, sous verrou ; les limites par source restent telles quelles */
+    public static function noterSuivi(int $id, array $donnees): void
+    {
+        DB::transaction(static function () use ($id, $donnees): void {
+            $campaign = self::query()->lockForUpdate()->findOrFail($id);
+            $limites = $campaign->per_source_limits ?? [];
+            $depart = $campaign->jetonDepart();
+            $deja = is_array($limites[self::CLE_SUIVI] ?? null) && ($limites[self::CLE_SUIVI]['depart'] ?? null) === $depart ? $limites[self::CLE_SUIVI] : [];
+            $limites[self::CLE_SUIVI] = $donnees + $deja + ['depart' => $depart];
+            self::query()->whereKey($id)->update(['per_source_limits' => json_encode($limites, JSON_THROW_ON_ERROR)]);
+        });
+    }
+
+    /** @return array<array-key, mixed>|null les limites par source, sans les données de suivi */
+    public function limitesParSource(): ?array
+    {
+        $limites = $this->per_source_limits;
+        if ($limites === null || ! array_key_exists(self::CLE_SUIVI, $limites)) {
+            return $limites;
+        }
+        unset($limites[self::CLE_SUIVI]);
+
+        return $limites === [] ? null : $limites;
+    }
+
     protected function casts(): array
     {
         return [
@@ -87,8 +173,16 @@ class ScrapingCampaign extends Model
 
     public const ALLOWED_ZONE_TYPES = ['department', 'region', 'city'];
 
+    private const CLE_SUIVI = '_suivi';
+
+    /** Date de départ dépassée de plus de 24 h : jamais démarrée d'elle-même, l'opérateur la reprend ou l'annule. */
+    public const PAUSE_DEPART_DEPASSE = 'depart_depasse';
+
+    /** La tâche de lancement est morte avant d'avoir fait partir toutes les zones : « Reprendre » fait partir la suite. */
+    public const PAUSE_LANCEMENT_INTERROMPU = 'lancement_interrompu';
+
     public const ALLOWED_PAUSED_REASONS = [
-        'quota_companies', 'quota_duration', 'manual', 'rate_limit',
+        'quota_companies', 'quota_duration', 'manual', 'rate_limit', self::PAUSE_DEPART_DEPASSE, self::PAUSE_LANCEMENT_INTERROMPU,
     ];
 
     // ------------------------------------------------------------------
@@ -130,16 +224,17 @@ class ScrapingCampaign extends Model
     }
 
     /**
-     * Minutes écoulées depuis started_at (live si running, figé sinon).
+     * Minutes écoulées depuis started_at (live si running, figé sinon), sans le temps passé en pause.
      */
     public function getElapsedMinutesAttribute(): int
     {
         if (! $this->started_at) {
             return 0;
         }
-        $end = $this->finished_at ?? now();
+        // `paused_at` est vidé à la reprise : présent, la collecte est en pause, ou a été annulée pendant une pause.
+        $end = ($this->status === 'running' ? null : $this->paused_at) ?? $this->finished_at ?? now();
 
-        return max(0, (int) $this->started_at->diffInMinutes($end, false));
+        return max(0, intdiv((int) $this->started_at->diffInSeconds($end, false) - (int) $this->donneeDeSuivi('pauses_s'), 60));
     }
 
     public function getRemainingMinutesAttribute(): int

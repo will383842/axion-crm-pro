@@ -180,6 +180,22 @@ export interface components {
             survenu_le: components["schemas"]["Horodatage"];
             type: components["schemas"]["TypeEvenementEnvoi"];
         };
+        /**
+         * @description Ce que donnerait un STOP étendu à toute l'organisation, avant de le demander. Présent dans le détail d'une réponse, et dans la
+         *     liste pour une réponse traitée classée « stop ».
+         */
+        ExtensionStop: {
+            /**
+             * @description `enregistree` : un STOP sans date de fin vaut déjà pour cette entreprise. `entreprise_inconnue` (aucune entreprise certaine,
+             *     ou plusieurs possibles) et `sans_siren` : l'extension est impossible. `inconnu` : l'état n'a pas pu être lu.
+             * @enum {string}
+             */
+            etat: "possible" | "enregistree" | "entreprise_inconnue" | "sans_siren" | "inconnu";
+            /** @description L'entreprise est exclue des campagnes aujourd'hui (STOP ou liste du site). Nul si l'état est `inconnu`. */
+            exclue: boolean | null;
+            /** @description Entreprise visée (fiche gardée après une fusion). */
+            organisation: string | null;
+        };
         Features: {
             console_v2: boolean;
             produits: {
@@ -187,6 +203,8 @@ export interface components {
                 envoi: components["schemas"]["EtatProduit"];
             };
             universes: {
+                /** @description Le compte peut lire les apporteurs sous contrat. */
+                apporteurs?: boolean;
                 business: boolean;
                 vivier: boolean;
             };
@@ -231,9 +249,13 @@ export interface components {
             id: components["schemas"]["Identifiant"];
             inscrite_le: components["schemas"]["Horodatage"];
             motif: string;
-            /** @enum {string} */
-            portee: "adresse" | "organisation" | "domaine";
+            /**
+             * @description `telephone` : numéro fermé aux appels et aux SMS, depuis une fiche ou depuis l'écran des oppositions.
+             * @enum {string}
+             */
+            portee: "adresse" | "organisation" | "domaine" | "telephone";
             source: components["schemas"]["SourceDesinscription"];
+            /** @description Forme montrable ; une adresse ou un numéro est toujours masqué. */
             valeur: string;
         };
         Pagination: {
@@ -266,6 +288,7 @@ export interface components {
             /** Format: email */
             de: string;
             destinataire_id: components["schemas"]["Identifiant"] | null;
+            extension_stop?: components["schemas"]["ExtensionStop"];
             extrait: string;
             id: components["schemas"]["Identifiant"];
             nom: string | null;
@@ -310,7 +333,7 @@ export interface components {
          */
         TypeAlerte: "taux_refus" | "plainte" | "liste_noire" | "boite_ralentie" | "test_matin" | "reponse_interessee" | "quota_atteint" | "temoin_indesirable" | "reponses_en_baisse" | "reports_en_hausse" | "homme_mort" | "sante_silencieuse" | "reponses_non_traitees" | "reputation_mauvaise";
         /** @enum {string} */
-        TypeCible: "liste" | "audience" | "etiquette" | "carnet";
+        TypeCible: "liste" | "audience" | "etiquette" | "carnet" | "tous";
         /** @enum {string} */
         TypeEvenementEnvoi: "remis" | "rebond_dur" | "rebond_mou" | "plainte" | "desinscription" | "reponse";
         VersionMessage: {

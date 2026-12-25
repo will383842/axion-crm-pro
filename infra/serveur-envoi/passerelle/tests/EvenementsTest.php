@@ -186,6 +186,44 @@ final class EvenementsTest extends PasserelleTestCase
         $this->assertSame(1, $r['json']['curseur_minimal']);
     }
 
+    // --- reprise signée après un 410 (ENV-L1-EVT) ---
+
+    public function test_reprise_sert_tout_le_retard_au_dela_de_72h_par_lots(): void
+    {
+        $t = 1_800_000_000;
+        $this->maintenant = $t - 80 * 3600;
+        $this->ajouter(1300);
+        $this->maintenant = $t;
+        $this->assertSame(410, $this->lire('?curseur=600')['statut'], 'sans reprise, la règle des 72 h reste');
+        $lus = [];
+        for ($curseur = 600; $curseur < 1300; $curseur = (int) $r['json']['curseur_suivant']) {
+            $r = $this->lire('?curseur='.$curseur.'&limite=500&reprise=1');
+            $this->assertSame(200, $r['statut']);
+            $lus = [...$lus, ...$this->seqs($r)];
+        }
+        $this->assertSame(range(601, 1300), $lus);
+    }
+
+    public function test_reprise_bornee_a_la_purge_et_valeur_stricte(): void
+    {
+        $this->activerPurge();
+        $t = $this->maintenant;
+        $this->maintenant = $t - 40 * 86400;
+        $this->ajouter(3);
+        $this->maintenant = $t;
+        $this->stockage->purger();
+        $this->ajouter(2);
+        $r = $this->lire('?curseur=2&reprise=1');
+        $this->assertSame(410, $r['statut'], 'jamais un 200 qui saute des numéros purgés');
+        $this->assertSame(3, $r['json']['curseur_minimal']);
+        $this->assertSame([4, 5], $this->seqs($this->lire('?curseur=3&reprise=1')));
+        $this->assertSame(409, $this->lire('?curseur=9&reprise=1')['statut']);
+        foreach (['0', '', 'true', '1&reprise=1'] as $v) {
+            $this->assertSame(400, $this->lire('?curseur=3&reprise='.$v)['statut'], $v);
+        }
+        $this->assertSame(400, $this->lire('?curseur=3&reprise[]=1')['statut']);
+    }
+
     // --- (8) purge inactive par défaut ---
 
     public function test_purge_inactive_par_defaut_ne_supprime_rien(): void

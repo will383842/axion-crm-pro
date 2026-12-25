@@ -5,10 +5,12 @@
  * On n'écrase jamais : « Enregistrer la version » ajoute une version, les
  * anciennes restent. Une version doit être validée pour servir en campagne.
  */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { Plus, Send, X } from 'lucide-react';
-import { Button, PageHeader, QueryErrorState, Skeleton } from '@/components/ui';
+import { toast } from 'sonner';
+import { Button, PageHeader, QueryErrorState, RelecturePerdue, Skeleton } from '@/components/ui';
+import { CREATION_PERDUE, GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { Bloc, CHAMP, Interrupteur } from '../creation/composants';
 import { useGestesMessages, useMessagesTypes, useMessageType, type MessageTypeEtat } from '../creation/api';
@@ -39,6 +41,7 @@ function depuisMessage(m: MessageTypeEtat | null): Brouillon {
 function Editeur({
   message,
   occupe,
+  fige,
   onEnregistrer,
   onRestaurer,
   onValider,
@@ -47,6 +50,8 @@ function Editeur({
 }: {
   message: MessageTypeEtat | null;
   occupe: boolean;
+  /** Envoi ou relecture de CE message en cours : ce qui serait tapé serait perdu à la réponse. */
+  fige: boolean;
   onEnregistrer: (b: Brouillon) => void;
   onRestaurer: (numero: number) => void;
   onValider: (numero: number) => void;
@@ -91,7 +96,7 @@ function Editeur({
       {infoTest ? <p role="status" className="mb-3 rounded-lg bg-sky-50 p-3 text-sm text-slate-900 ring-1 ring-sky-200">{infoTest}</p> : null}
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <div className="min-w-0 space-y-4">
+        <fieldset disabled={fige} className="min-w-0 space-y-4">
           <Bloc titre={message ? `Message · v${message.version_courante}` : 'Nouveau message'} etiquette="Message">
             <div className="space-y-4">
               <div>
@@ -138,7 +143,7 @@ function Editeur({
             </div>
           </Bloc>
           <BlocsReutilisables blocs={blocs.data?.blocs ?? []} onInserer={inserer} />
-        </div>
+        </fieldset>
 
         <div className="min-w-0 space-y-4">
           <ApercuMessage objet={b.objet} corps={b.corps} blocInformation={b.bloc} />
@@ -159,34 +164,61 @@ export function MessageEditeurPage() {
   const nouveau = messageId === undefined || messageId === 'nouveau';
   const lecture = useMessageType(nouveau ? null : (messageId ?? null));
   const gestes = useGestesMessages();
-  const [info, setInfo] = useState<string | null>(null);
-  const [erreur, setErreur] = useState<string | null>(null);
+  // L'écran n'est pas remonté d'un message à l'autre : chaque annonce porte son message, et se perd quand on en ouvre un autre.
+  const ici = nouveau ? 'nouveau' : messageId;
+  const affiche = useRef<string | null>(ici);
+  useEffect(() => { affiche.current = ici; return () => { affiche.current = null; }; }, [ici]);
+  const [annonce, setAnnonce] = useState<{ de: string; ton: 'info' | 'erreur'; texte: string } | null>(null);
+  const [vu, setVu] = useState(ici);
+  if (vu !== ici) {
+    setVu(ici);
+    if (annonce !== null && annonce.de !== ici) setAnnonce(null);
+  }
+  const info = annonce?.de === ici && annonce.ton === 'info' ? annonce.texte : null;
+  const erreur = annonce?.de === ici && annonce.ton === 'erreur' ? annonce.texte : null;
   const occupe = gestes.creer.isPending || gestes.enregistrer.isPending || gestes.restaurer.isPending || gestes.valider.isPending || gestes.archiver.isPending;
   const message = nouveau ? null : (lecture.data ?? null);
+  const [perdu, setPerdu] = useState<string | null>(null);
+  const envoiDici = nouveau ? gestes.creer.isPending : [gestes.enregistrer, gestes.restaurer, gestes.valider, gestes.archiver].some((g) => g.isPending && g.variables?.id === messageId);
+  const fige = envoiDici || (perdu === ici && lecture.isFetching);
 
-  const surErreur = (e: unknown) => {
+  const effacerErreur = () => { setPerdu(null); setAnnonce((a) => (a?.ton === 'erreur' ? null : a)); };
+  /** Réponse arrivée quand un autre message est affiché : elle se dit à part, avec le nom du sien. */
+  const dire = (de: string, nom: string, ton: 'info' | 'erreur', texte: string) => {
+    if (affiche.current === de) setAnnonce({ de, ton, texte });
+    else (ton === 'erreur' ? toast.error : toast.success)(`« ${nom} » : ${texte}`);
+  };
+  const surErreur = (de: string, nom: string) => (e: unknown) => {
+    if (reponsePerdue(e)) {
+      setPerdu(de);
+      dire(de, nom, 'erreur', de === 'nouveau' ? CREATION_PERDUE.replace('la liste', '« Tous les messages types »') : `${GESTE_PERDU} Regardez les versions et l’état du message avant de recommencer.`);
+      return;
+    }
     const corps = (e as { response?: { data?: { message?: string } } }).response?.data;
-    setErreur(corps?.message ?? 'Le geste n’a pas pu être fait. Réessayez dans un instant.');
+    dire(de, nom, 'erreur', corps?.message ?? 'Le geste n’a pas pu être fait. Réessayez dans un instant.');
   };
 
   const enregistrer = (b: Brouillon) => {
-    setErreur(null);
+    effacerErreur();
     const saisie = { nom: b.nom, objet: b.objet, objet_b: b.objetB !== null && b.objetB.trim() !== '' ? b.objetB : null, corps: b.corps, bloc_information: b.bloc };
     if (message === null) {
       gestes.creer.mutate(saisie, {
         onSuccess: (m) => {
-          setInfo(`Version 1 enregistrée. Validez-la pour pouvoir l’utiliser dans une campagne.`);
+          const texte = 'Version 1 enregistrée. Validez-la pour pouvoir l’utiliser dans une campagne.';
+          // Parti sur un autre message entre-temps : on ne l'en retire pas.
+          if (affiche.current !== 'nouveau') { dire(m.id, b.nom, 'info', texte); return; }
+          setAnnonce({ de: m.id, ton: 'info', texte });
           void navigate({ to: '/envoi/campagnes/messages/$messageId', params: { messageId: m.id }, replace: true });
         },
-        onError: surErreur,
+        onError: surErreur('nouveau', b.nom),
       });
       return;
     }
     gestes.enregistrer.mutate(
       { id: message.id, saisie },
       {
-        onSuccess: (m) => { setInfo(`Version ${m.version_courante} enregistrée (la version ${m.version_courante - 1} est gardée).`); },
-        onError: surErreur,
+        onSuccess: (m) => { dire(message.id, message.nom, 'info', `Version ${m.version_courante} enregistrée (la version ${m.version_courante - 1} est gardée).`); },
+        onError: surErreur(message.id, message.nom),
       },
     );
   };
@@ -200,7 +232,8 @@ export function MessageEditeurPage() {
     />
   );
 
-  if (!nouveau && lecture.isError) {
+  // Relecture perdue : l'éditeur reste, avec le texte tapé.
+  if (!nouveau && lecture.isError && (lecture.data === undefined || !reponsePerdue(lecture.error))) {
     return (
       <div>
         {entete}
@@ -223,24 +256,26 @@ export function MessageEditeurPage() {
   return (
     <div>
       {entete}
+      {!nouveau && lecture.isError ? <RelecturePerdue onRetry={() => { void lecture.refetch(); }} /> : null}
       {erreur ? <p role="alert" className="mb-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-800 ring-1 ring-rose-200">{erreur}</p> : null}
       <Editeur
         key={`${message?.id ?? 'nouveau'}:${message?.version_courante ?? 0}:${message?.versions.length ?? 0}`}
         message={message}
-        occupe={occupe}
+        occupe={occupe || fige}
+        fige={fige}
         retourInfo={info}
         onEnregistrer={enregistrer}
         onRestaurer={(numero) => {
-          setErreur(null);
-          if (message) gestes.restaurer.mutate({ id: message.id, numero }, { onSuccess: (m) => { setInfo(`La version ${numero} est restaurée : c’est la version ${m.version_courante}.`); }, onError: surErreur });
+          effacerErreur();
+          if (message) gestes.restaurer.mutate({ id: message.id, numero }, { onSuccess: (m) => { dire(message.id, message.nom, 'info', `La version ${numero} est restaurée : c’est la version ${m.version_courante}.`); }, onError: surErreur(message.id, message.nom) });
         }}
         onValider={(numero) => {
-          setErreur(null);
-          if (message) gestes.valider.mutate({ id: message.id, numero }, { onSuccess: () => { setInfo(`La version ${numero} est validée : elle peut servir dans une campagne.`); }, onError: surErreur });
+          effacerErreur();
+          if (message) gestes.valider.mutate({ id: message.id, numero }, { onSuccess: () => { dire(message.id, message.nom, 'info', `La version ${numero} est validée : elle peut servir dans une campagne.`); }, onError: surErreur(message.id, message.nom) });
         }}
         onArchiver={(archive) => {
-          setErreur(null);
-          if (message) gestes.archiver.mutate({ id: message.id, archive }, { onSuccess: () => { setInfo(archive ? 'Message archivé : il n’apparaît plus dans les choix, mais rien n’est perdu.' : 'Message désarchivé.'); }, onError: surErreur });
+          effacerErreur();
+          if (message) gestes.archiver.mutate({ id: message.id, archive }, { onSuccess: () => { dire(message.id, message.nom, 'info', archive ? 'Message archivé : il n’apparaît plus dans les choix, mais rien n’est perdu.' : 'Message désarchivé.'); }, onError: surErreur(message.id, message.nom) });
         }}
       />
     </div>

@@ -10,6 +10,7 @@ use App\Crm\Collecte\Moteur\Transport;
 use Carbon\Carbon;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 
 const ROBOTS_OK = "User-agent: *\nAllow: /";
 
@@ -104,6 +105,35 @@ test('délai = le plus long du réglage et du Crawl-delay ; sans Crawl-delay, co
     // robots.txt + 5 pages = 6 requêtes, par fenêtres de 2 : 2 attentes.
     expect($attentes)->toBe([1000, 1000])
         ->and(rythmeTest(['delai_ms' => 8000])->delaiMs(5.0))->toBe(8000);
+});
+
+/** Lit deux pages au rythme par défaut : aucune attente donnée, comme dans les jobs ; robots.txt absent. */
+function rythmeParDefaut(int $delaiMs): void
+{
+    Carbon::setTestNow('2026-12-16 10:00:00');
+    Http::fake([
+        'https://exemple.test/robots.txt' => Http::response('', 404),
+        '*' => Http::response('<p>ok</p>', 200, ['Content-Type' => 'text/html']),
+    ]);
+    $t = new Transport('exemple.test');
+    $r = new Rythme(['delai_ms' => $delaiMs, 'concurrence' => 2]);
+    foreach (['a', 'b'] as $page) {
+        expect($r->lire($t, "https://exemple.test/$page")['corps'])->toBe('<p>ok</p>');
+    }
+}
+
+test('sans attente donnée (les jobs), le site attend VRAIMENT le délai réglé', function () {
+    $debut = hrtime(true);
+    rythmeParDefaut(700); // robots.txt + 2 pages, par fenêtres de 2 : une attente
+
+    expect((hrtime(true) - $debut) / 1e6)->toBeGreaterThanOrEqual(700.0);
+});
+
+test('sans attente donnée, l\'attente passe par `Sleep` : même durée demandée, remplaçable en test', function () {
+    Sleep::fake();
+    rythmeParDefaut(1500);
+
+    Sleep::assertSequence([Sleep::for(1500)->milliseconds()]);
 });
 
 test('Crawl-delay : imposé entre DEUX requêtes (robots.txt compris), la concurrence ne fait pas de rafale', function () {

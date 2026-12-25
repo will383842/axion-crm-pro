@@ -12,8 +12,11 @@ import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/PageHeader";
-import { api } from "@/lib/api";
+import { QueryErrorState } from "@/components/ui";
+import { api, qualifierErreur } from "@/lib/api";
 import { COMPTEURS_A_TRAITER_KEY } from "@/features/a-traiter/compteurs";
+import { RelanceEnLecture } from "./RelanceEnLecture";
+import { useMesPermissions } from "@/lib/permissions";
 
 import type { EvenementResume } from "./EvenementsPage";
 import { Pastille } from "./Pastille";
@@ -28,6 +31,7 @@ import {
   libelle,
   quand,
   jour,
+  lienSite,
   lienSur,
   tonIntervention,
 } from "./libelles";
@@ -90,11 +94,13 @@ function Lien({ href, children }: { href: string | null; children: ReactNode }) 
 export function EvenementDetailPage() {
   const { eventId } = useParams({ strict: false });
   const qc = useQueryClient();
+  const lectureSeule = useMesPermissions().refuse("modifier");
 
   const {
     data: e,
     isLoading,
-    isError,
+    error,
+    refetch,
   } = useQuery({
     queryKey: ["evenement", eventId],
     enabled: Boolean(eventId),
@@ -137,7 +143,10 @@ export function EvenementDetailPage() {
   });
 
   if (isLoading) return <p className="text-sm text-slate-500">Chargement…</p>;
-  if (isError || !e)
+  // Une panne ou un refus ne prouve pas que la fiche n'existe pas : « introuvable » est réservé au vrai 404.
+  if (!e && error !== null && qualifierErreur(error).nature !== "introuvable")
+    return <QueryErrorState error={error} contexte="la fiche de cet événement" onRetry={() => void refetch()} />;
+  if (!e)
     return <p className="text-sm text-red-600">Événement introuvable.</p>;
 
   return (
@@ -208,7 +217,7 @@ export function EvenementDetailPage() {
                       {o.city ? ` · ${o.city}` : ""}
                     </span>
                     <div className="mt-1 flex gap-4 text-xs">
-                      {o.website ? <Lien href={o.website}>Site</Lien> : null}
+                      {o.website ? <Lien href={lienSite(o.website)}>Site</Lien> : null}
                       {o.contact_form_url ? (
                         <Lien href={o.contact_form_url}>Formulaire de contact</Lien>
                       ) : null}
@@ -232,7 +241,8 @@ export function EvenementDetailPage() {
                 {libelle(INTERVENTIONS, e.intervention)}
               </Pastille>
             </div>
-            {form && (
+            {lectureSeule && <RelanceEnLecture relance={e.prochaine_relance_at} note={e.demarche_note} />}
+            {form && !lectureSeule && (
               <form
                 className="space-y-3"
                 onSubmit={(ev) => {

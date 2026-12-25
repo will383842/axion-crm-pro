@@ -109,18 +109,18 @@ interface DefCampagne {
 }
 
 const CAMPAGNES: ReadonlyArray<DefCampagne> = [
-  { nom: 'Organisateurs Rhône-Alpes', statut: 'en_cours', cible: { type: 'audience', reference: '2', libelle: 'Audience · Organisateurs Rhône-Alpes', total: 290 }, envoyes: 168, etapes: 3, ab: true, prochain: ilYa(0, 14, 0), depuis: 9, duree: 9, boites: ['boi-claire', 'boi-camille', 'boi-paul'], reponses: 9, interessees: 3 },
+  { nom: 'Organisateurs Rhône-Alpes', statut: 'en_cours', cible: { type: 'audience', reference: '2', libelle: 'Segment · Organisateurs Rhône-Alpes', total: 290 }, envoyes: 168, etapes: 3, ab: true, prochain: ilYa(0, 14, 0), depuis: 9, duree: 9, boites: ['boi-claire', 'boi-camille', 'boi-paul'], reponses: 9, interessees: 3 },
   { nom: 'Fédérations — début d’année', statut: 'programmee', cible: { type: 'etiquette', reference: 'salon-artisans-2026', libelle: 'Étiquette · salon-artisans-2026', total: 388 }, envoyes: 0, etapes: 2, ab: false, prochain: '2027-01-13T08:00:00.000Z', depuis: 0, duree: 0, boites: ['boi-claire', 'boi-sophie', 'boi-lucie'], reponses: 0, interessees: 0 },
-  { nom: 'Presse régionale AURA', statut: 'a_valider', cible: { type: 'audience', reference: '3', libelle: 'Audience · Audience presse AURA', total: 186 }, envoyes: 0, etapes: 1, ab: false, prochain: null, depuis: 0, duree: 0, boites: ['boi-sophie'], reponses: 0, interessees: 0 },
+  { nom: 'Presse régionale AURA', statut: 'a_valider', cible: { type: 'audience', reference: '3', libelle: 'Segment · Segment presse AURA', total: 186 }, envoyes: 0, etapes: 1, ab: false, prochain: null, depuis: 0, duree: 0, boites: ['boi-sophie'], reponses: 0, interessees: 0 },
   { nom: 'Commerces de Vienne', statut: 'en_pause', cible: { type: 'liste', reference: '1', libelle: 'Liste · Invités salon', total: 127 }, envoyes: 64, etapes: 2, ab: false, prochain: null, depuis: 12, duree: 6, boites: ['boi-lucie'], reponses: 4, interessees: 1 },
-  { nom: 'Clubs d’entreprises Savoie', statut: 'terminee', cible: { type: 'audience', reference: '4', libelle: 'Audience · Clubs d’entreprises Savoie', total: 212 }, envoyes: 212, etapes: 3, ab: false, prochain: null, depuis: 28, duree: 16, boites: ['boi-claire', 'boi-sophie'], reponses: 17, interessees: 6 },
+  { nom: 'Clubs d’entreprises Savoie', statut: 'terminee', cible: { type: 'audience', reference: '4', libelle: 'Segment · Clubs d’entreprises Savoie', total: 212 }, envoyes: 212, etapes: 3, ab: false, prochain: null, depuis: 28, duree: 16, boites: ['boi-claire', 'boi-sophie'], reponses: 17, interessees: 6 },
   { nom: 'Relance printemps', statut: 'brouillon', cible: { type: 'etiquette', reference: 'relance-printemps', libelle: 'Étiquette · relance-printemps', total: 96 }, envoyes: 0, etapes: 2, ab: false, prochain: null, depuis: 0, duree: 0, boites: [], reponses: 0, interessees: 0 },
-  { nom: 'Artisans du Pilat', statut: 'terminee', cible: { type: 'audience', reference: '5', libelle: 'Audience · Artisans du Pilat', total: 140 }, envoyes: 140, etapes: 2, ab: false, prochain: null, depuis: 26, duree: 10, boites: ['boi-nina'], reponses: 8, interessees: 2 },
-  { nom: 'Salon des artisans de Vienne — exposants', statut: 'en_cours', cible: { type: 'audience', reference: '6', libelle: 'Audience · Exposants potentiels du salon', total: 180 }, envoyes: 75, etapes: 3, ab: true, prochain: ilYa(0, 10, 30), depuis: 5, duree: 5, boites: ['boi-sophie', 'boi-hugo'], reponses: 5, interessees: 2 },
-  { nom: 'Traiteurs et événements', statut: 'arretee', cible: { type: 'audience', reference: '7', libelle: 'Audience · Traiteurs et événements', total: 120 }, envoyes: 40, etapes: 2, ab: false, prochain: null, depuis: 15, duree: 3, boites: ['boi-camille'], reponses: 1, interessees: 0 },
+  { nom: 'Artisans du Pilat', statut: 'terminee', cible: { type: 'audience', reference: '5', libelle: 'Segment · Artisans du Pilat', total: 140 }, envoyes: 140, etapes: 2, ab: false, prochain: null, depuis: 26, duree: 10, boites: ['boi-nina'], reponses: 8, interessees: 2 },
+  { nom: 'Salon des artisans de Vienne — exposants', statut: 'en_cours', cible: { type: 'audience', reference: '6', libelle: 'Segment · Exposants potentiels du salon', total: 180 }, envoyes: 75, etapes: 3, ab: true, prochain: ilYa(0, 10, 30), depuis: 5, duree: 5, boites: ['boi-sophie', 'boi-hugo'], reponses: 5, interessees: 2 },
+  { nom: 'Traiteurs et événements', statut: 'arretee', cible: { type: 'audience', reference: '7', libelle: 'Segment · Traiteurs et événements', total: 120 }, envoyes: 40, etapes: 2, ab: false, prochain: null, depuis: 15, duree: 3, boites: ['boi-camille'], reponses: 1, interessees: 0 },
   { nom: 'Partenaires 2026 — vœux', statut: 'terminee', cible: { type: 'liste', reference: '3', libelle: 'Liste · Partenaires 2026', total: 96 }, envoyes: 96, etapes: 1, ab: false, prochain: null, depuis: 8, duree: 2, boites: ['boi-claire'], reponses: 11, interessees: 3 },
   { nom: 'Presse spécialisée artisanat', statut: 'programmee', cible: { type: 'liste', reference: '5', libelle: 'Liste · Presse spécialisée artisanat', total: 64 }, envoyes: 0, etapes: 1, ab: false, prochain: '2027-01-19T08:30:00.000Z', depuis: 0, duree: 0, boites: ['boi-nina'], reponses: 0, interessees: 0 },
-  { nom: 'Nouveaux commerces de Lyon', statut: 'brouillon', cible: { type: 'audience', reference: '8', libelle: 'Audience · Nouveaux commerces de Lyon', total: 150 }, envoyes: 0, etapes: 1, ab: false, prochain: null, depuis: 0, duree: 0, boites: [], reponses: 0, interessees: 0 },
+  { nom: 'Nouveaux commerces de Lyon', statut: 'brouillon', cible: { type: 'audience', reference: '8', libelle: 'Segment · Nouveaux commerces de Lyon', total: 150 }, envoyes: 0, etapes: 1, ab: false, prochain: null, depuis: 0, duree: 0, boites: [], reponses: 0, interessees: 0 },
 ];
 
 const idCampagne = (i: number) => `cmp-${String(i + 1).padStart(2, '0')}`;
@@ -344,6 +344,8 @@ export function genererEnvoi(contacts: Contact[], entreprises: Entreprise[]): En
       opposition.push({ id: `opp-${String(opposition.length + 1).padStart(2, '0')}`, portee: 'organisation', valeur: organisation ?? de, motif: 'Réponse « stop » (toute l’organisation)', inscrite_le: recue, source: 'reponse_stop' });
     }
   }
+  // Un numéro opposé (mise à l'écart depuis une fiche) : comme le serveur, seule sa forme masquée est donnée.
+  opposition.push({ id: `opp-${String(opposition.length + 1).padStart(2, '0')}`, portee: 'telephone', valeur: '+336******78', motif: 'Mise à l’écart depuis la fiche', inscrite_le: ilYa(12, 10, 0), source: 'manuel' });
   // Une réponse intéressée toute fraîche pour la cloche (« il y a 25 min »).
   const fraiche = reponses.find((r) => r.campagne_id === 'cmp-01' && r.classement === 'interesse' && r.prenom !== 'Paul');
   if (fraiche) {

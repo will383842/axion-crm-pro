@@ -2,7 +2,9 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Medias\MediasOpposes;
 use App\Models\Workspace;
+use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -46,11 +48,21 @@ class ImportMediaBlogs extends Command
             return self::FAILURE;
         }
 
+        // Sous le rôle applicatif, la RLS refuse toute écriture hors espace courant (42501).
+        return WorkspaceContext::run((string) $workspaceId, fn (): int => $this->importer((string) $workspaceId, $rows));
+    }
+
+    /** @param  array<array-key, mixed>  $rows */
+    private function importer(string $workspaceId, array $rows): int
+    {
         $dry = (bool) $this->option('dry-run');
         $inserted = 0;
         $skipped = 0;
+        $ecartes = 0;
+        // Un blog dont l'entrée donne le SIREN (facultatif) d'une organisation opposée n'est pas importé.
+        $opposes = MediasOpposes::sirens($workspaceId, array_map(static fn (mixed $r): string => (string) ($r['siren'] ?? ''), $rows));
 
-        foreach ($rows as $r) {
+        foreach ($rows as $cle => $r) {
             $name = trim((string) ($r['name'] ?? ''));
             $website = trim((string) ($r['website'] ?? ''));
             if ($name === '' || $website === '') {
@@ -65,6 +77,12 @@ class ImportMediaBlogs extends Command
                 ->exists();
             if ($exists) {
                 $skipped++;
+
+                continue;
+            }
+
+            if ($opposes[$cle]) {
+                $ecartes++;
 
                 continue;
             }
@@ -97,7 +115,7 @@ class ImportMediaBlogs extends Command
             $inserted++;
         }
 
-        $this->info("Blogs importés : {$inserted}, ignorés (déjà présents/invalides) : {$skipped}.");
+        $this->info("Blogs importés : {$inserted}, ignorés (déjà présents/invalides) : {$skipped}, écartés (opposition) : {$ecartes}.");
 
         return self::SUCCESS;
     }

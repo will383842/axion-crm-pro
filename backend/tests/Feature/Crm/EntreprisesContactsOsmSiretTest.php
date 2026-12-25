@@ -7,6 +7,7 @@
  */
 
 use App\Crm\FichesProtegees;
+use App\Support\ListeSuppression;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -79,6 +80,23 @@ it('écarte la fiche dont le numéro est sur la liste d\'opposition', function (
     expect($sortie)->toContain('écartés pour opposition : 1');
 });
 
+it('écarte l\'organisation opposée par son seul SIREN, jamais celle d\'un autre espace', function () {
+    $espace = F::espace();
+    [$a, $b] = array_map(fn (string $s): int => F::fiche($espace, 'ZZ ENTREPRISE', ['siren' => $s, 'siret' => $s . '00012', 'legal_form' => '5499']), ['940000001', '940000002']);
+    F::opposerOrganisation($espace, '940000001');
+    F::opposerOrganisation(F::espace(), '940000002');
+
+    $sortie = lancerSiret($espace, F::csvSiret([
+        ['siret' => '94000000100012', 'telephone' => '01 40 00 00 01', 'email' => 'contact@zz-a.test', 'site' => 'www.zz-a.test'],
+        ['siret' => '94000000200012', 'telephone' => '01 40 00 00 02'],
+    ]));
+
+    $c = DB::table('companies')->where('id', $a)->first();
+    expect($c->phone)->toBeNull()->and($c->email_generic)->toBeNull()->and((string) $c->metadata)->not->toContain('site_candidat');
+    expect(DB::table('companies')->where('id', $b)->value('phone'))->toBe('0140000002');
+    expect($sortie)->toContain('écartés pour opposition : 1');
+});
+
 it('ne touche pas une fiche protégée', function () {
     $espace = F::espace();
     $id = F::fiche($espace, 'ZZ ENTREPRISE', ['siret' => '94000000000012', 'naf' => '62.01Z', 'legal_form' => '5499']);
@@ -131,4 +149,41 @@ it('ne compte pas de site à noter quand le site de la fiche est déjà renseign
     $sortie = lancerSiret($espace, F::csvSiret([['siret' => '94000000000012', 'site' => 'www.zz-entreprise.test']]), false);
 
     expect($sortie)->toContain('sites candidats à noter : 0');
+});
+
+it('numéro au registre de l\'espace : fiche écartée, jamais pour le refus d\'un autre espace', function () {
+    $espace = F::espace();
+    $ids = array_map(fn (string $s): int => F::fiche($espace, 'ZZ ENTREPRISE', ['siren' => $s, 'siret' => $s . '00012', 'legal_form' => '5499']), ['940000001', '940000002']);
+    F::opposerNumero($espace, '0140000001');
+    F::opposerNumero(F::espace(), '0140000002');
+
+    lancerSiret($espace, F::csvSiret([['siret' => '94000000100012', 'telephone' => '01 40 00 00 01'], ['siret' => '94000000200012', 'telephone' => '01 40 00 00 02']]));
+
+    expect(DB::table('companies')->whereIn('id', $ids)->orderBy('id')->pluck('phone')->all())->toBe([null, '0140000002']);
+});
+
+it('adresse lue sur OSM : domaine opposé, fiche écartée ; rebond dur, seule l\'adresse l\'est ; un autre espace ne compte pas', function () {
+    $espace = F::espace();
+    foreach (['refus', 'rebond', 'ailleurs'] as $i => $cas) {
+        $ids[] = F::fiche($espace, 'ZZ ENTREPRISE', ['siren' => "94000001{$i}", 'siret' => "94000001{$i}00012", 'legal_form' => '5499']);
+        $lignes[] = ['siret' => "94000001{$i}00012", 'telephone' => "014000000{$i}", 'email' => "contact@{$cas}.zz.test"];
+    }
+    F::opposerDomaine($espace, 'refus.zz.test');
+    F::opposerDomaine(F::espace(), 'ailleurs.zz.test');
+    ListeSuppression::inscrire('contact@rebond.zz.test', ListeSuppression::REBOND_DUR, 'test');
+
+    lancerSiret($espace, F::csvSiret($lignes));
+
+    expect(DB::table('companies')->whereIn('id', $ids)->orderBy('id')->get(['email_generic', 'phone'])->map(fn ($c): array => array_values((array) $c))->all())
+        ->toBe([[null, null], [null, '0140000001'], ['contact@ailleurs.zz.test', '0140000002']]);
+});
+
+it('numéro refusé par un contact resté sur une fiche absorbée : cette fiche seule est écartée', function () {
+    $espace = F::espace();
+    $ids = array_map(fn (string $s): int => F::fiche($espace, 'ZZ ENTREPRISE', ['siren' => $s, 'siret' => $s . '00012', 'legal_form' => '5499']), ['940000001', '940000002']);
+    F::refusChezUneAbsorbee($espace, $ids[0], '01 40 00 00 01');
+
+    lancerSiret($espace, F::csvSiret([['siret' => '94000000100012', 'telephone' => '01 40 00 00 01'], ['siret' => '94000000200012', 'telephone' => '01 40 00 00 01']]));
+
+    expect(DB::table('companies')->whereIn('id', $ids)->orderBy('id')->pluck('phone')->all())->toBe([null, '0140000001']);
 });

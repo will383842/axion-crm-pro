@@ -23,7 +23,9 @@
  */
 
 use App\Crm\Doublons\FusionFiches;
+use App\Crm\Doublons\Rapprochement;
 use App\Crm\FichesProtegees;
+use App\Crm\Propositions\ValeurOpposee;
 use App\Services\Audit\AuditHashChain;
 use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -184,6 +186,21 @@ function dsiDefauts(array $requetes, array &$vus): array
 }
 
 /**
+ * Les requêtes émises avec un tableau VIDE. `id = ANY('{}')` ne rend rien, mais PostgreSQL en déduit que TOUT index partiel convient
+ * (« aucune ligne » implique n'importe quelle condition). Entre la clé primaire et un index partiel vide, le moins cher change avec
+ * l'état physique de la table : le plan n'est pas stable, et peut lire un index pour tout l'espace. Une telle requête ne s'émet pas.
+ *
+ * @param  list<array{sql: string, bindings: array<int, mixed>}>  $requetes
+ * @return list<string>
+ */
+function dsiTableauxVides(array $requetes): array
+{
+    $vides = array_filter($requetes, static fn (array $r): bool => in_array('{}', $r['bindings'], true) && str_contains($r['sql'], 'ANY(?::bigint[]'));
+
+    return array_values(array_map(static fn (array $r): string => (string) preg_replace('/\s+/', ' ', $r['sql']), $vides));
+}
+
+/**
  * `DSI_VOLUME` fiches ordinaires, et une ligne par fiche dans chaque table que
  * la fusion rattache — pour que le planificateur choisisse comme il le ferait
  * en production.
@@ -225,8 +242,9 @@ function dsiSemerVolume(string $ws): void
          SELECT c.workspace_id, 'ZZ Media ' || c.id::text, 'blog', c.id {$volume}",
         "INSERT INTO health_practitioners (workspace_id, company_id, nom, rpps)
          SELECT c.workspace_id, c.id, 'ZZ Praticien ' || c.id::text, '8' || lpad(c.id::text, 10, '0') {$volume}",
-        "INSERT INTO personnes (workspace_id, company_id, person_key, premiere_source, premiere_source_at, legal_basis)
-         SELECT c.workspace_id, c.id, encode(digest('zz-volume-' || c.id::text, 'sha256'), 'hex'), 'newsletter', now(), 'consent' {$volume}",
+        // Avec leur empreinte d'adresse : sans elle, l'index PARTIEL (`email_hash IS NOT NULL`) des oppositions est vide et ne prouve rien.
+        "INSERT INTO personnes (workspace_id, company_id, person_key, email_hash, premiere_source, premiere_source_at, legal_basis)
+         SELECT c.workspace_id, c.id, encode(digest('zz-volume-' || c.id::text, 'sha256'), 'hex'), encode(digest('zz-mail-' || c.id::text, 'sha256'), 'hex'), 'newsletter', now(), 'consent' {$volume}",
         // Des paires DÉJÀ traitées et des fusions annulées : la file et le
         // journal ont du volume, sans rien proposer.
         "INSERT INTO duplicate_flags (workspace_id, entity_type, entity_a_id, entity_b_id, similarity, motif, reviewed_at, resolution)
@@ -267,6 +285,9 @@ test('détection, fusion et annulation : chaque requête est servie par un index
     // un index lu pour tout l'espace coûte aussi peu que le bon, et le
     // planificateur hésite.
     dsiSemerVolume($ws);
+    // Des fusions EN COURS aussi : l'annulation remonte leur chaîne, et des index partiels vides se valent tous.
+    DB::update('UPDATE fusions_fiches SET annulee_at = NULL WHERE workspace_id = ? AND garde_id % 2 = 0', [$ws]);
+    DB::statement('ANALYZE fusions_fiches');
 
     $requetes = dsiCapturer(function () use ($ws): void {
         // Des lots de 100 sur 3 000 fiches : la proportion d'un lot sur la
@@ -274,10 +295,11 @@ test('détection, fusion et annulation : chaque requête est servie par un index
         Artisan::call('crm:doublons:detecter', ['--workspace' => $ws, '--lot' => 100]);
         Artisan::call('crm:doublons:fusionner', ['--workspace' => $ws]);
     });
-    $fusion = (int) DB::table('fusions_fiches')->where('workspace_id', $ws)->whereNull('annulee_at')->value('id');
+    $fusion = (int) DB::table('fusions_fiches')->where('workspace_id', $ws)->where('absorbee_id', $absorbee)->whereNull('annulee_at')->value('id');
     expect($fusion)->toBeGreaterThan(0);
     $requetes = array_merge($requetes, dsiCapturer(fn () => WorkspaceContext::run($ws, fn () => app(FusionFiches::class)->annuler($ws, $fusion, 'test'))));
 
+    expect(dsiTableauxVides($requetes))->toBe([]);
     DB::statement('SET LOCAL enable_seqscan = off');
     $vus = [];
     $defauts = dsiDefauts($requetes, $vus);
@@ -286,6 +308,41 @@ test('détection, fusion et annulation : chaque requête est servie par un index
     foreach (DSI_INDEX_ATTENDUS as $groupe) {
         expect(array_intersect($groupe, array_keys($vus)))->not->toBe([], 'aucun de ces index n a servi : ' . implode(', ', $groupe));
     }
+});
+
+test('contrôle d’un numéro après une fusion, puis après son annulation : servi par les index existants, avec des fusions en cours en volume', function () {
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('cle-fictive-', 4)]);
+    $this->mock(AuditHashChain::class)->shouldReceive('record')->andReturn(1);
+    $ws = F::espace('zz-doublons-numero');
+    $garde = F::fiche($ws, 'ZZ Numero');
+    $absorbee = F::sansSiren($ws, 'ZZ Numero');
+    F::contact($ws, $garde, 'Zed', 'ZZJUMEAU');
+    F::contact($ws, $absorbee, 'Zed', 'ZZJUMEAU', ['phone' => '0400000010', 'metadata' => json_encode(['telephone_ecarte_le' => '2026-12-01'])]);
+    dsiSemerVolume($ws);
+    DB::update('UPDATE fusions_fiches SET annulee_at = NULL WHERE workspace_id = ? AND garde_id % 2 = 0', [$ws]);
+    DB::statement('ANALYZE fusions_fiches');
+    $controle = function () use ($ws, $garde): void {
+        expect(WorkspaceContext::run($ws, fn (): array => ValeurOpposee::telephones($ws, $garde, ['0400000010', '0400000099'], null)))->toBe(['0400000010']);
+    };
+    $fusions = app(FusionFiches::class);
+    $id = WorkspaceContext::run($ws, fn (): int => $fusions->fusionner($ws, $garde, $absorbee, Rapprochement::NOM_CP, FusionFiches::MODE_MANUEL));
+
+    $requetes = array_merge(dsiCapturer($controle), dsiCapturer(fn () => WorkspaceContext::run($ws, fn () => $fusions->annuler($ws, $id))), dsiCapturer($controle));
+
+    expect(dsiTableauxVides($requetes))->toBe([]);
+    DB::statement('SET LOCAL enable_seqscan = off');
+    $vus = [];
+    expect(dsiDefauts($requetes, $vus))->toBe([]);
+    // `dsiDefauts` ne lit pas les requêtes qui commencent par WITH : les chaînes de fusions sont demandées ici.
+    $chaines = array_values(array_filter($requetes, static fn (array $r): bool => str_starts_with($r['sql'], 'WITH RECURSIVE')));
+    // Suites 9 (2026-12-24) : 3 -> 4, l'annulation cherche aussi les tâches à rendre ; son plan est contrôlé comme les autres.
+    expect($chaines)->toHaveCount(4);
+    foreach ($chaines as $r) {
+        $defauts = [];
+        dsiVerifier(dsiPlan($r['sql'], $r['bindings']), $vus, $defauts);
+        expect($defauts)->toBe([]);
+    }
+    expect($vus)->toHaveKey('idx_fusions_fiches_garde');
 });
 
 test('TÉMOIN — la sonde refuse un index lu pour TOUT L ESPACE', function () {
@@ -300,6 +357,20 @@ test('TÉMOIN — la sonde refuse un index lu pour TOUT L ESPACE', function () {
     ]], $vus);
 
     expect($defauts)->not->toBe([]);
+});
+
+test('TÉMOIN — la sonde refuse le verrou des fiches si ses contacts ne sont pas cherchés par un index', function () {
+    $ws = F::espace('zz-doublons-temoin-contacts');
+    F::contact($ws, F::fiche($ws, 'ZZ Temoin'), 'Zed', 'ZZTEMOIN');
+    DB::statement('SET LOCAL enable_seqscan = off');
+    $vus = [];
+
+    $defauts = dsiDefauts([[
+        'sql' => 'SELECT id FROM companies WHERE workspace_id = ? AND id = ANY(?::bigint[] || ARRAY(SELECT company_id FROM contacts WHERE workspace_id = ? AND discovery_source = ?)) ORDER BY id FOR UPDATE',
+        'bindings' => [$ws, '{1,2}', $ws, 'zz'],
+    ]], $vus);
+
+    expect(implode("\n", $defauts))->toContain(' sur contacts');
 });
 
 test('TÉMOIN — la sonde refuse une recherche non indexée (le domaine du site, calculé)', function () {

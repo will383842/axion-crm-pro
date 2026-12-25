@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -22,6 +23,7 @@ uses(TestCase::class, RefreshDatabase::class);
 
 beforeEach(function () {
     Carbon::setTestNow('2026-12-16 10:00:00');
+    Sleep::fake(); // attente entre deux requêtes notée au lieu d'être dormie ; vraie attente : TransportRythmeTest
     Queue::fake();
     config(['crm.enrichissement.payant_actif' => true, 'services.anthropic.modele' => 'claude-haiku-5-5', 'services.anthropic.version_api' => '2023-06-01',
         'services.anthropic.cles' => ['compte_a' => 'sk-test-AAAA-secret'], 'services.anthropic.cles_enrichissement' => ['compte_a'], 'services.anthropic.plafond_recettes_mois_usd' => null]);
@@ -66,6 +68,7 @@ test('B1 dépense payée comptée même si la sortie est hors schéma, la recett
     expect($leve)->not->toBeNull()
         ->and((int) Cache::get($cle, 0))->toBeGreaterThan(0)
         ->and(DB::table('collecte_recettes')->count())->toBe(0);
+    Sleep::assertSequence(array_fill(0, 1, Sleep::for(1000)->milliseconds())); // politesse : robots.txt, puis la page
 })->with([
     'hors schéma' => ['bonjour'],
     'recette non JSON' => ['{"recette":"pas du json"}'],

@@ -59,7 +59,8 @@ class CollecteSitesController extends ApiController
         $reglages = $this->reglages->lire($espace, $site);
         abort_if($reglages === null, 404);
 
-        return response()->json(['data' => $reglages]);
+        // L'écran lit l'interrupteur ici : il n'en suppose jamais l'état.
+        return response()->json(['data' => $reglages + ['reel_ouvert' => config('collecte.sites_reel_enabled') === true]]);
     }
 
     public function store(Request $r): JsonResponse

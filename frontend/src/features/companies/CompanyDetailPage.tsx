@@ -10,9 +10,8 @@ import {
   CardEyebrow,
   CardHeader,
   CardTitle,
-  DropdownMenu,
   EmptyState,
-  IconButton,
+  LinkedinMasque,
   PageShell,
   QualityBadge,
   QueryErrorState,
@@ -21,10 +20,12 @@ import {
   cn,
 } from '@/components/ui';
 import { api, qualifierErreur } from '@/lib/api';
+import { rechercheDeLaListe } from '@/hooks/useEtatListe';
 import { ContactsCard, type ContactItem } from './components/ContactsCard';
 import { RecuDeLaConsoleCard, type ContactAvecRole, type RecuConsole } from './components/RecuDeLaConsoleCard';
 import { QualityScoreCard } from './components/QualityScoreCard';
 import { EnrichmentTimeline, deriveTimelineFromSignals } from './components/EnrichmentTimeline';
+import { ApporteursEchangesCard } from './components/ApporteursEchangesCard';
 import { EvenementsCard } from './components/EvenementsCard';
 import { TachesCrmCard } from './components/TachesCrmCard';
 import { EtiquettesCard, type EtiquetteFiche } from './components/EtiquettesCard';
@@ -36,6 +37,7 @@ import { libelleActivite } from '@/lib/naf-divisions';
 import { libelleEffectif } from './effectif';
 import { LibelleEtCode } from './components/LibelleEtCode';
 import { libelleFermeture } from './fermees';
+import { lienSite } from '@/features/evenements/libelles';
 import { useProduits } from '@/features/socle/produits/useProduits';
 import { SuiviCommercialCard, type AffaireFiche } from './components/SuiviCommercialCard';
 import { HistoriqueCard, type LigneHistorique } from './components/HistoriqueCard';
@@ -59,6 +61,8 @@ interface CompanyDetail {
   website?: string | null;
   phone?: string | null;
   linkedin_url?: string | null;
+  /** Le lien enregistré est le profil d'une personne, que ce compte ne voit pas. */
+  linkedin_masque?: boolean;
   quality_score?: number | null;
   quality_breakdown?: {
     email?: number | null;
@@ -172,7 +176,7 @@ export function CompanyDetailPage() {
     <div>
       <Breadcrumbs
         items={[
-          { label: 'Entreprises', to: '/companies' },
+          { label: 'Entreprises', to: '/companies', search: rechercheDeLaListe('/companies') },
           { label: name },
         ]}
         className="mb-3"
@@ -221,6 +225,7 @@ export function CompanyDetailPage() {
 
         <div className="flex items-center gap-2">
           <Button
+            droit="modifier"
             variant="secondary"
             size="md"
             loading={enrichMut.isPending}
@@ -228,29 +233,10 @@ export function CompanyDetailPage() {
           >
             {enrichMut.isPending ? 'Enrichissement…' : 'Enrichir maintenant'}
           </Button>
-          <Button variant="secondary" size="md">Exporter</Button>
-          <DropdownMenu
-            align="right"
-            trigger={
-              <IconButton label="Plus d'actions" variant="outline" size="md">
-                <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden>
-                  <circle cx="4" cy="10" r="1.5" />
-                  <circle cx="10" cy="10" r="1.5" />
-                  <circle cx="16" cy="10" r="1.5" />
-                </svg>
-              </IconButton>
-            }
-            items={[
-              { id: 'vcf', label: 'Exporter en vCard (VCF)' },
-              { id: 'dup', label: 'Marquer doublon' },
-              { id: 'sep', label: '', divider: true },
-              { id: 'obsolete', label: 'Marquer obsolète', destructive: true },
-            ]}
-          />
         </div>
       </header>
 
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* LEFT COLUMN (2/3) */}
         <div className="space-y-6 lg:col-span-2">
           <Card padding="md">
@@ -312,11 +298,11 @@ export function CompanyDetailPage() {
               ) : null}
               <Item label="Adresse" wide>{addressLine}</Item>
               <Item label="Site web">
-                {c.website ? (
-                  <a className="text-brand-600 hover:underline dark:text-sky-400" href={c.website} target="_blank" rel="noopener noreferrer">
+                {lienSite(c.website) ? (
+                  <a className="text-brand-600 hover:underline dark:text-sky-400" href={lienSite(c.website) ?? undefined} target="_blank" rel="noopener noreferrer">
                     {c.website}
                   </a>
-                ) : '—'}
+                ) : (c.website || '—')}
               </Item>
               <Item label="Téléphone">{c.phone ? <span className="tabular-nums">{c.phone}</span> : '—'}</Item>
               <Item label="LinkedIn">
@@ -324,7 +310,7 @@ export function CompanyDetailPage() {
                   <a className="text-brand-600 hover:underline dark:text-sky-400" href={c.linkedin_url} target="_blank" rel="noopener noreferrer">
                     Voir le profil →
                   </a>
-                ) : '—'}
+                ) : c.linkedin_masque === true ? <LinkedinMasque /> : '—'}
               </Item>
               <Item label="Date création">
                 {c.created_at ? new Date(c.created_at).toLocaleDateString('fr-FR') : '—'}
@@ -336,6 +322,9 @@ export function CompanyDetailPage() {
           </Card>
 
           <EnrichmentTimeline steps={timeline} />
+
+          {/* V4-13 — propriétaire seul : la carte ne rend rien pour un autre rôle. */}
+          <ApporteursEchangesCard companyId={c.id} />
 
           {/* DM1-ENT — ces cartes ne s'affichent que si le serveur fournit le
               champ : le vrai `GET /companies/{id}` ne les sert pas encore, et une
@@ -357,7 +346,7 @@ export function CompanyDetailPage() {
               </div>
               <svg
                 viewBox="0 0 20 20"
-                className={cn('h-4 w-4 text-slate-400 transition-transform', showRaw && 'rotate-180')}
+                className={cn('h-4 w-4 text-slate-500 transition-transform', showRaw && 'rotate-180')}
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="2"
@@ -368,7 +357,7 @@ export function CompanyDetailPage() {
             </button>
             {showRaw ? (
               c.signals && Object.keys(c.signals).length > 0 ? (
-                <pre className="mt-3 max-h-80 overflow-auto rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-700 ring-1 ring-slate-200 dark:bg-slate-950 dark:text-slate-300 dark:ring-slate-800">
+                <pre role="group" aria-label="Données brutes" tabIndex={0} className="mt-3 max-h-80 overflow-auto rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-700 ring-1 ring-slate-200 dark:bg-slate-950 dark:text-slate-300 dark:ring-slate-800">
                   {JSON.stringify(c.signals, null, 2)}
                 </pre>
               ) : (
@@ -412,6 +401,7 @@ export function CompanyDetailPage() {
             </CardHeader>
             <div className="flex flex-col gap-2">
               <Button
+                droit="modifier"
                 variant="secondary"
                 size="md"
                 full
@@ -436,7 +426,7 @@ export function CompanyDetailPage() {
 
 function Item({ label, children, wide }: { label: string; children: React.ReactNode; wide?: boolean }) {
   return (
-    <div className={wide ? 'col-span-2' : ''}>
+    <div className={`min-w-0 break-words ${wide ? 'col-span-2' : ''}`}>
       <dt className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
         {label}
       </dt>
@@ -446,5 +436,5 @@ function Item({ label, children, wide }: { label: string; children: React.ReactN
 }
 
 function Dot() {
-  return <span aria-hidden className="text-slate-300 dark:text-slate-600">·</span>;
+  return <span aria-hidden className="text-slate-500 dark:text-slate-600">·</span>;
 }

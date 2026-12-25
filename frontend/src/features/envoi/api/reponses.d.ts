@@ -164,6 +164,22 @@ export interface components {
             message: string;
         };
         /**
+         * @description Ce que donnerait un STOP étendu à toute l'organisation, avant de le demander. Présent dans le détail d'une réponse, et dans la
+         *     liste pour une réponse traitée classée « stop ».
+         */
+        ExtensionStop: {
+            /**
+             * @description `enregistree` : un STOP sans date de fin vaut déjà pour cette entreprise. `entreprise_inconnue` (aucune entreprise certaine,
+             *     ou plusieurs possibles) et `sans_siren` : l'extension est impossible. `inconnu` : l'état n'a pas pu être lu.
+             * @enum {string}
+             */
+            etat: "possible" | "enregistree" | "entreprise_inconnue" | "sans_siren" | "inconnu";
+            /** @description L'entreprise est exclue des campagnes aujourd'hui (STOP ou liste du site). Nul si l'état est `inconnu`. */
+            exclue: boolean | null;
+            /** @description Entreprise visée (fiche gardée après une fusion). */
+            organisation: string | null;
+        };
+        /**
          * Format: date-time
          * @description Date et heure ISO 8601 (UTC).
          */
@@ -174,10 +190,22 @@ export interface components {
          */
         Identifiant: string;
         MessageFil: {
-            corps: string;
+            /** @description Texte à lire par `POST /envoi/registre/contenus/{id}/lecture` (lecture journalisée) ; nul s'il n'est pas lisible d'ici. */
+            contenu_id?: string | null;
+            /** @description Nul pour un message envoyé dont le texte ne sort pas ici (voir `contenu_id`). */
+            corps: string | null;
             de: string;
+            /** @description Rang du message dans la séquence ; nul pour une réponse envoyée depuis l'outil. */
+            etape?: number | null;
+            /**
+             * @description Message envoyé seulement. `parti` : remis au serveur d'envoi, remise à la personne inconnue ; `livre` : accepté par la messagerie de la
+             *     personne ; `non_remis` : rejeté ; `a_verifier` : départ jamais confirmé ; `en_attente` : reporté ; `non_parti` : ne partira pas.
+             * @enum {string}
+             */
+            etat?: "parti" | "livre" | "non_remis" | "a_verifier" | "en_attente" | "non_parti";
             id: components["schemas"]["Identifiant"];
             le: components["schemas"]["Horodatage"];
+            /** @description Vide pour un message envoyé dont le texte se lit à la demande. */
             objet: string;
             /** @enum {string} */
             sens: "envoye" | "recu";
@@ -198,6 +226,7 @@ export interface components {
             /** Format: email */
             de: string;
             destinataire_id: components["schemas"]["Identifiant"] | null;
+            extension_stop?: components["schemas"]["ExtensionStop"];
             extrait: string;
             id: components["schemas"]["Identifiant"];
             nom: string | null;
@@ -217,6 +246,12 @@ export interface components {
          */
         ResumeCrm: {
             classement: components["schemas"]["ClassementReponse"];
+            /**
+             * @description Présent seulement si `toute_organisation` a été demandé. Autre que `enregistree` : le STOP de la personne est enregistré,
+             *     mais pas l'extension (aucune entreprise certaine liée à la réponse, ou entreprise sans SIREN).
+             * @enum {string}
+             */
+            extension_organisation?: "enregistree" | "entreprise_inconnue" | "sans_siren";
             le: components["schemas"]["Horodatage"];
             /** @description Lien vers la réponse dans Envoi. */
             lien: string;
@@ -273,6 +308,11 @@ export interface operations {
         parameters: {
             query?: {
                 classement?: components["schemas"]["ClassementReponse"];
+                /**
+                 * @description Ne rend que les réponses de ce contact (id d'injection de l'événement, dernier rattachement manuel, ou geste « fiche »).
+                 *     Les comptes `par_file` et `par_classement` suivent le filtre. Contact d'un autre espace : liste vide.
+                 */
+                contact_id?: number;
                 file?: "a_traiter" | "a_rattacher" | "traitees";
                 page?: components["parameters"]["Page"];
                 par_page?: components["parameters"]["ParPage"];
@@ -306,6 +346,15 @@ export interface operations {
                     };
                 };
             };
+            /** @description `contact_id` invalide (entier strictement positif attendu). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Erreur"];
+                };
+            };
         };
     };
     lireReponse: {
@@ -327,6 +376,11 @@ export interface operations {
                 content: {
                     "application/json": {
                         fil: components["schemas"]["MessageFil"][];
+                        /**
+                         * @description Faux si des messages déjà envoyés n'ont pas pu être lus, ou s'il y en a trop. Le fil est alors incomplet.
+                         * @default true
+                         */
+                        fil_complet: boolean;
                         reponse: components["schemas"]["ReponseResume"];
                         suggestions_rattachement: components["schemas"]["SuggestionRattachement"][];
                     };
@@ -385,7 +439,9 @@ export interface operations {
                     /** @default false */
                     creer_tache?: boolean;
                     /**
-                     * @description Pour « stop » — opposition étendue à toute l'organisation.
+                     * @description Pour « stop » seulement (422 sinon, ou si ce n'est pas un booléen). L'entreprise liée à la réponse n'est plus à
+                     *     démarcher, sans date de fin ; aucune autre personne n'est opposée. Vaut aussi pour un STOP déjà classé.
+                     *     Le résultat est dans `resume_crm.extension_organisation`.
                      * @default false
                      */
                     toute_organisation?: boolean;
@@ -396,6 +452,15 @@ export interface operations {
             200: components["responses"]["Reponse"];
             /** @description Le classement courant est un STOP (`stop_definitif`), qui ne se corrige pas. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Erreur"];
+                };
+            };
+            /** @description Classement inconnu, `toute_organisation` non booléen, ou demandé pour un autre classement que « stop ». */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -417,6 +482,11 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /**
+                     * @description Après un refus `origine_introuvable` : la personne connectée confirme savoir à qui elle répond. Noté avec son auteur. Une
+                     *     réponse déjà reliée garde sa fiche ; les autres champs sont alors ignorés.
+                     */
+                    lever_doute?: boolean;
                     nom: string;
                     organisation?: string | null;
                     prenom: string;
@@ -425,7 +495,21 @@ export interface operations {
             };
         };
         responses: {
-            200: components["responses"]["Reponse"];
+            /** @description Réponse après le geste. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReponseApresGeste"] & {
+                        /**
+                         * @description Seulement si `lever_doute` est demandé. Vrai : la confirmation est enregistrée au nom de la personne connectée. Faux : la
+                         *     réponse a changé entre-temps (collègue, opposition), rien n'est annoncé à son nom ; `repondre` peut encore refuser.
+                         */
+                        doute_leve?: boolean;
+                    };
+                };
+            };
         };
     };
     rattacherReponse: {
@@ -464,6 +548,13 @@ export interface operations {
                 "application/json": {
                     /** @description Collègue à qui la suite est confiée (facultatif). */
                     attribuer_a?: string | null;
+                    /**
+                     * Format: uuid
+                     * @description La même clé redemande le MÊME envoi (réponse du serveur perdue) : déjà parti, 200 sans rien renvoyer ; départ jamais
+                     *     confirmé, 409 `depart_non_confirme` ; autre texte sous la même clé, 409 `cle_autre_contenu`. Un nouveau texte prend une nouvelle clé. Quand les envois seront permis, le départ se
+                     *     réserve sous `envoi_departs.cle_depart = reponse-<id>-<clé>` (unique par espace) avant tout appel au serveur d'envoi.
+                     */
+                    cle_rejeu?: string;
                     corps: string;
                     raccourci_id?: components["schemas"]["Identifiant"];
                 };
@@ -471,6 +562,30 @@ export interface operations {
         };
         responses: {
             200: components["responses"]["Reponse"];
+            /**
+             * @description Rien n'est parti, `message` dit pourquoi : `envoi_ferme_palier_0` ; `depart_non_confirme` (déjà tenté sous cette clé, jamais renvoyé) ;
+             *     `cle_autre_contenu` ; `personne_opposee`, `adresse_fermee`, `organisation_ecartee` (adresse qui a répondu, celle de la fiche, celle
+             *     d'origine ; un STOP reçu d'une autre adresse compte si les deux réponses sont liées à la même fiche de personne) ;
+             *     `origine_introuvable` (l'adresse à qui on avait écrit n'est plus dans aucune fiche : relier la réponse à la bonne fiche avec `lever_doute`) ;
+             *     `opposition_illisible` (l'opposition n'a pas pu être vérifiée : refus).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Erreur"];
+                };
+            };
+            /** @description `cle_rejeu` mal formée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Erreur"];
+                };
+            };
         };
     };
     listerRaccourcis: {

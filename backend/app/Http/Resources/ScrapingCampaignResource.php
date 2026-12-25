@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Models\ScrapingCampaign;
+use App\Support\MasquageCoordonnees;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -14,7 +15,7 @@ class ScrapingCampaignResource extends JsonResource
     /** @return array<string, mixed> */
     public function toArray(Request $request): array
     {
-        return [
+        return MasquageCoordonnees::masquerTableauSiRequis([
             'id' => $this->id,
             'workspace_id' => $this->workspace_id,
             'created_by' => $this->created_by,
@@ -30,7 +31,7 @@ class ScrapingCampaignResource extends JsonResource
             'max_companies' => $this->max_companies,
             'max_duration_minutes' => $this->max_duration_minutes,
             'max_requests_per_minute' => $this->max_requests_per_minute,
-            'per_source_limits' => $this->per_source_limits,
+            'per_source_limits' => $this->limitesParSource(),
 
             // Planning
             'scheduled_at' => $this->scheduled_at,
@@ -73,8 +74,8 @@ class ScrapingCampaignResource extends JsonResource
                     'started_at' => $r->started_at,
                     'finished_at' => $r->finished_at,
                     'error' => $r->error,
-                ]);
+                ])->all(); // un tableau : la règle commune n'entre pas dans une collection de tableaux
             }),
-        ];
+        ]);
     }
 }

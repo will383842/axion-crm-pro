@@ -62,8 +62,14 @@ interface DepotSocle
     public function plafondEspace(string $workspaceId): int;
 
     /**
+     * ENV-PLAFOND : plafond DUR de l'espace (ligne `plafond.dur_max` de `envoi_reglages`, posée par le seul responsable du projet).
+     * Absent ou illisible : 300 (inchangé). Jamais au-dessus de 5000. Lecture seule.
+     */
+    public function plafondDur(string $workspaceId): int;
+
+    /**
      * À appeler SOUS le verrou, en DERNIER contrôle juste avant `reserverInjection`, dans la même transaction : butée en base
-     * (`envoi_compteur_espace`, D7). Vrai = une place d'espace est prise ; faux = plafond (borné à 300) atteint ou nul, rien d'écrit.
+     * (`envoi_compteur_espace`, D7). Vrai = une place d'espace est prise ; faux = plafond (borné au plafond dur) atteint ou nul, rien d'écrit.
      * Une réservation libérée rend sa place par `envoi_injection_liberer`.
      */
     public function reserverPlaceEspace(string $workspaceId, DateTimeImmutable $jour, int $plafond): bool;
@@ -83,11 +89,13 @@ interface DepotSocle
      * Conclut la réservation en cours : `acceptee` | `liberee` (la place est rendue) | `a_verifier` (elle compte toujours).
      * Une seule conclusion par réservation : vrai la première fois, faux ensuite (rien ne change).
      * Seule transition permise ensuite : `a_verifier` -> `acceptee` (renvoi confirmé), une seule fois.
+     * `$reservation` ({@see self::cleReservation()}) : CETTE place et elle seule, même si un autre processus en a pris une depuis.
      */
-    public function concluireInjection(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence, string $statut, ?string $idInjection = null): bool;
+    public function concluireInjection(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence, string $statut, ?string $idInjection = null, ?string $reservation = null): bool;
 
     /**
-     * À appeler SOUS le verrou : toute réservation restée `reservee` depuis avant $avant passe en `a_verifier`.
+     * À appeler SOUS le verrou : toute réservation restée `reservee` depuis avant $avant passe en `a_verifier`, sauf si son appel n'a
+     * jamais commencé : sa place est alors rendue, sans être listée ici.
      *
      * @return list<string> clés passées en `a_verifier`
      */
@@ -103,8 +111,35 @@ interface DepotSocle
     /** À appeler SOUS le verrou. Une même clé ne compte qu'une fois. */
     public function noterInjection(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence): void;
 
-    /** Commande locale uniquement (artisan). */
-    public function eteindreTemoins(string $workspaceId, string $auteur): void;
+    /** Commande locale uniquement (artisan). `$decision` : feu vert accordé qui autorise la sortie, écrit au journal ; sans lui, l'envoi ne continue pas. */
+    public function eteindreTemoins(string $workspaceId, string $auteur, ?int $decision = null): void;
+
+    /** Commande locale : retour au mode témoins, journalisé avec le feu vert alors en vigueur (il ne permettra plus de sortie). Vrai s'il était déjà actif. */
+    public function rallumerTemoins(string $workspaceId, string $auteur, string $motif, ?int $decision): bool;
+
+    /** Clé au journal de la réservation en cours (`<clé>`, puis `<clé>~2`… après une place rendue). */
+    public function cleReservation(string $workspaceId, string $cleIdempotence): string;
+
+    /**
+     * Repère écrit et validé juste AVANT l'appel au serveur : à partir de là, le message a pu partir. `$reservation` : {@see self::cleReservation()}
+     * lue en réservant, jamais relue ici. Faux : cette place a été rendue entre-temps, NE PAS appeler le serveur.
+     */
+    public function debuterAppel(string $workspaceId, string $reservation): bool;
+
+    /**
+     * Rend la place d'une réservation dont l'appel n'a JAMAIS commencé. Vrai : rendue, et son premier processus, s'il vit encore, n'appellera plus.
+     * Faux, rien ne change : appel commencé ou en train de l'être, déjà conclue, ou réservation d'avant ce repère.
+     */
+    public function libererSansAppel(string $workspaceId, string $reservation): bool;
+
+    /** À appeler SOUS le verrou d'injection : un rejeu va rappeler le serveur pour cette clé. Rend le jeton à passer à {@see self::finirRejeu()}. */
+    public function debuterRejeu(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence): string;
+
+    /** Le serveur a répondu (ou refusé) : ce rejeu n'est plus en route. */
+    public function finirRejeu(string $workspaceId, DateTimeImmutable $jour, string $jeton): void;
+
+    /** Appels au serveur commencés et pas finis : réservations sans issue, tous jours confondus, et rejeux de moins d'une heure. Ils ont pu partir ou partir encore. */
+    public function injectionsSansIssue(string $workspaceId): int;
 
     /**
      * Commande locale : ajoute un témoin (empreinte HMAC seulement, jamais l'adresse), journalisé dans la MÊME

@@ -93,12 +93,34 @@ export function versLignes(fichier: FichierLu, correspondance: readonly ChampImp
   });
 }
 
-/** Lit un `File` en texte (FileReader : marche aussi sous jsdom). */
-export function lireTexte(fichier: File): Promise<string> {
+/** Un caractère que le décodage n'a pas su lire (U+FFFD) : prévenir, sans bloquer. */
+export const CARACTERES_ILLISIBLES = 'Certains caractères de ce fichier sont illisibles : ils apparaissent comme « \uFFFD ». Vérifiez les noms accentués, ou enregistrez de nouveau le fichier au format « CSV UTF-8 ». Vous pouvez aussi continuer.';
+export const aDesIllisibles = (texte: string): boolean => texte.includes('\uFFFD');
+
+const MARQUES: ReadonlyArray<readonly [string, readonly number[]]> = [['utf-8', [0xef, 0xbb, 0xbf]], ['utf-16le', [0xff, 0xfe]], ['utf-16be', [0xfe, 0xff]]];
+
+/**
+ * Lit un `File` en texte (FileReader : marche aussi sous jsdom). Le CSV « séparateur : point-virgule » d'Excel est en
+ * Windows-1252 : lu en UTF-8, « Lefèvre » perdait son accent pour toujours. Une marque d'encodage en tête fait foi (« Texte Unicode »
+ * d'Excel : UTF-16) ; sinon UTF-8 strict d'abord, Windows-1252 à défaut.
+ */
+export function lireTexte(fichier: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const lecteur = new FileReader();
-    lecteur.onload = () => resolve(typeof lecteur.result === 'string' ? lecteur.result : '');
+    lecteur.onload = () => {
+      const octets = new Uint8Array(lecteur.result as ArrayBuffer);
+      const marque = MARQUES.find(([, tete]) => tete.every((octet, i) => octets[i] === octet));
+      if (marque !== undefined) {
+        resolve(new TextDecoder(marque[0]).decode(octets));
+        return;
+      }
+      try {
+        resolve(new TextDecoder('utf-8', { fatal: true }).decode(octets));
+      } catch {
+        resolve(new TextDecoder('windows-1252').decode(octets));
+      }
+    };
     lecteur.onerror = () => reject(lecteur.error ?? new Error('Lecture impossible'));
-    lecteur.readAsText(fichier, 'utf-8');
+    lecteur.readAsArrayBuffer(fichier);
   });
 }

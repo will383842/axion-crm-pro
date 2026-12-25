@@ -84,8 +84,7 @@ function RechercheMedia({ mediaRaw, peutRattacher, enCours, onRattacher }: {
 export function JournalistesARattacherPage() {
   const [pile, setPile] = useState<Pile>('b');
   const [page, setPage] = useState(1);
-  const { a } = useMesPermissions();
-  const peutRattacher = a('companies.update');
+  const peutRattacher = !useMesPermissions().refuse('modifier');
   const qc = useQueryClient();
   const requete = useQuery<Reponse>({
     queryKey: ['journalistes', 'rattachement', pile, page],

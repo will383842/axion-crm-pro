@@ -3,7 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Crm\Console\ConsoleAccess;
+use App\Crm\Ingest\ReseauEnrichissementIngest;
+use App\Crm\ProvenanceTiers\ProvenanceTiers;
+use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
 use App\Models\User;
+use App\Socle\Espace\FonctionsEspace;
 use App\Socle\Produits\ProduitsEspace;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -36,15 +40,34 @@ class FeaturesController extends ApiController
         $user = $request->user();
         $vivier = false;
         $business = false;
+        $apporteurs = false;
+        $affaires = null;
 
         if ($user instanceof User) {
             $vivier = ConsoleAccess::canAccessVivier($user);
-            $business = ConsoleAccess::businessWorkspaceId($user) !== null;
+            $affaires = ConsoleAccess::businessWorkspaceId($user);
+            $business = $affaires !== null;
+            // La question même que pose la route : le menu ne propose jamais une liste que ce compte verrait vide faute de droit.
+            $apporteurs = ConsoleAccess::espaceLisible($user, ReseauApporteurSynchroController::ESPACE_SLUG) !== null;
         }
 
         // Droits par produit (contrat `Features.produits`). Même source que la garde `produit-envoi` : ProduitsEspace.
         // CRM : produit d'origine, toujours actif ; Envoi : `workspaces.settings` (fermé par défaut, y compris sans session).
         $espace = $user instanceof User ? $user->current_workspace_id : null;
+
+        // Lectures que l'écran peut demander : fermée ou refusée ⇒ false, et l'écran n'appelle pas une route qui
+        // répondrait 403 ou 404. Mêmes portes que `prospection-linkedin/file` et que `GardeOrigines` ; le serveur reste juge.
+        $lectures = [
+            'linkedin' => (bool) config('prospection_linkedin.active', false)
+                && $user instanceof User && $user->can('workspaces.manage'),
+            'origines' => (bool) config('origines.lecture_enabled', false)
+                && $user instanceof User && $affaires !== null && $user->can('companies.view')
+                && ConsoleAccess::isMemberOf($user, $affaires)
+                && FonctionsEspace::ouverte($affaires, FonctionsEspace::ORIGINES_LECTURE),
+            // MC-07 — « Contacts à valider » : mêmes portes que `ReseauAValiderController::ouvrir()`.
+            'a_valider' => $consoleV2 && ReseauEnrichissementIngest::ouverte()
+                && $user instanceof User && $affaires !== null && $user->can('companies.view') && ProvenanceTiers::lisiblePar($user),
+        ];
 
         return $this->ok([
             'console_v2' => $consoleV2,
@@ -55,7 +78,9 @@ class FeaturesController extends ApiController
             'universes' => [
                 'business' => $consoleV2 && $business,
                 'vivier' => $consoleV2 && $vivier,
+                'apporteurs' => $consoleV2 && $apporteurs,
             ],
+            'lectures' => $lectures,
         ]);
     }
 }

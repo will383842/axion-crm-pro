@@ -117,6 +117,13 @@ final class DepotMemoire implements DepotSocle
 
     public int $plafondEspace = 300;
 
+    public int $plafondDur = 300;
+
+    public function plafondDur(string $workspaceId): int
+    {
+        return $this->plafondDur;
+    }
+
     public function plafondEspace(string $workspaceId): int
     {
         return $this->plafondEspace;
@@ -125,7 +132,8 @@ final class DepotMemoire implements DepotSocle
     public function reserverPlaceEspace(string $workspaceId, DateTimeImmutable $jour, int $plafond): bool
     {
         $j = $jour->format('Y-m-d');
-        if (min($plafond, 300) < 1 || ($this->placesEspace[$j] ?? 0) >= min($plafond, 300)) {
+        $m = min($plafond, $this->plafondDur);
+        if ($m < 1 || ($this->placesEspace[$j] ?? 0) >= $m) {
             return false;
         }
         $this->placesEspace[$j] = ($this->placesEspace[$j] ?? 0) + 1;
@@ -173,9 +181,9 @@ final class DepotMemoire implements DepotSocle
         return $this->ids[$this->cleJournal($cleIdempotence)] ?? null;
     }
 
-    public function concluireInjection(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence, string $statut, ?string $idInjection = null): bool
+    public function concluireInjection(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence, string $statut, ?string $idInjection = null, ?string $reservation = null): bool
     {
-        $cle = $this->cleJournal($cleIdempotence);
+        $cle = $reservation ?? $this->cleJournal($cleIdempotence);
         if ($idInjection !== null && $statut === 'acceptee') {
             $this->ids[$cle] = $idInjection;
         }
@@ -287,10 +295,54 @@ final class DepotMemoire implements DepotSocle
         return true;
     }
 
-    public function eteindreTemoins(string $workspaceId, string $auteur): void
+    public function eteindreTemoins(string $workspaceId, string $auteur, ?int $decision = null): void
     {
         $this->temoinsAllumes = false;
         $this->journaliser($workspaceId, 'temoins_off', $auteur);
+    }
+
+    public function rallumerTemoins(string $workspaceId, string $auteur, string $motif, ?int $decision): bool
+    {
+        $deja = $this->temoinsAllumes;
+        $this->temoinsAllumes = true;
+        $this->journaliser($workspaceId, 'temoins_on', $auteur);
+
+        return $deja;
+    }
+
+    /** @var array<string, true> réservations dont l'appel au serveur a commencé */
+    public array $appels = [];
+
+    public function cleReservation(string $workspaceId, string $cleIdempotence): string
+    {
+        return $this->cleJournal($cleIdempotence);
+    }
+
+    public function debuterAppel(string $workspaceId, string $reservation): bool
+    {
+        if (! isset($this->statuts[$reservation])) {
+            return false;
+        }
+
+        return $this->appels[$reservation] = true;
+    }
+
+    public function libererSansAppel(string $workspaceId, string $reservation): bool
+    {
+        return ! isset($this->appels[$reservation]) && ($this->ressourcesReservees[$reservation][DepotSocleDb::REPERE_APPEL] ?? null) === '1'
+            && $this->concluireInjection($workspaceId, new DateTimeImmutable, explode('~', $reservation)[0], 'liberee');
+    }
+
+    public function debuterRejeu(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence): string
+    {
+        return $cleIdempotence;
+    }
+
+    public function finirRejeu(string $workspaceId, DateTimeImmutable $jour, string $jeton): void {}
+
+    public function injectionsSansIssue(string $workspaceId): int
+    {
+        return 0;
     }
 
     public function journaliser(string $workspaceId, string $commande, string $auteur, array $details = [], ?DateTimeImmutable $jour = null): void

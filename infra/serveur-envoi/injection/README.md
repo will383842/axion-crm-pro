@@ -1,5 +1,7 @@
 # Écouteur d'injection (lot K4)
 
+**RETIRÉ (17/12)** : l'écouteur SMTP Python n'est plus un chemin d'injection (code gardé). Le seul chemin est la passerelle PHP.
+
 Écouteur SMTP d'injection du serveur d'envoi. Python **3.11.10 minimum** (3.12.6+, 3.13+ : `email.utils.getaddresses(strict=True)` est exigé ; sans lui l'écouteur refuse de démarrer et tout message est refusé en 550, jamais d'analyseur permissif). Bibliothèque standard seule. **Aucun envoi réel** : la file KumoMTA est une interface (`file_kumo.FileKumo`), seul un faux est fourni.
 
 - Port 2525 sur l'IP du tunnel (`ip_ecoute`, jamais une adresse joker).
@@ -35,3 +37,9 @@ Tests : `cd infra/serveur-envoi/injection && python3 -m unittest discover -s tes
 - Tout refus qui coupe la session (pipelining après STARTTLS, client qui ne lit pas, durée maximale, trop de connexions, fin de ligne invalide) finit par `transport.abort()` après l'écriture de la réponse ; seul `QUIT` ferme proprement.
 - En-têtes `Disposition-Notification-To`, `Return-Receipt-To`, `Errors-To` : refus 550 (ils détourneraient accusés et retours). L'en-tête `From` est EXIGÉ (550 sinon).
 - Une IPv6 « mappée » sur IPv4 (préfixe ffff, 96 bits) vaut son IPv4 : adresse du pair, `ips_autorisees` et `ip_ecoute`, règle anti-joker comprise (le réseau mappé qui couvre tout l'IPv4 est refusé comme un réseau IPv4 complet).
+
+## ENV-POOL-C (source d'envoi)
+- En-tête `X-Envoi-Source: <nom de la source>` = IP de sortie voulue. Contrôlé quand `sources` (config : `{domaine: [sources]}`) est posé : exactement un en-tête, et la source doit être autorisée pour CHAQUE domaine du From, sinon 550 (domaine absent de la table = aucune source).
+- L'en-tête est RETIRÉ (lignes repliées, casse libre ; le corps n'est pas touché) avant le dépôt ; le nom part en meta (`source`) puis en `tenant` KumoMTA, et `kumomta/init.lua` en tire le pool d'IP. Source inconnue de `init.lua` : pas de pool, le message ne part pas.
+- Sans `sources` (mode historique, une seule IP) : l'injection n'exige rien, MAIS KumoMTA ne fait rien partir sans `tenant` (`kumomta/init.lua:45-46`, pool inexistant `axion_sans_source`, aucun repli d'IP), donc en mode historique non plus rien ne part tant que la chaîne n'est pas branchée. L'en-tête éventuel est retiré ET ignoré (jamais transmis en meta ni en `tenant` : le client ne choisit aucune IP). En production à plusieurs IP, `sources` DOIT être posé.
+- **Non branché de bout en bout** : aucune `FileKumo` de production ne recopie `meta["source"]` dans le `tenant` KumoMTA (seules `FileIndisponible` et `FausseFile` existent). Tant que ce n'est pas fait, `tenant` vaut `nil` côté KumoMTA => pool `axion_sans_source` => rien ne part.

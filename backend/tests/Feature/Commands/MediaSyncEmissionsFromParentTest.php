@@ -8,6 +8,9 @@ use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
 
+// Exigée pour comparer un numéro aux oppositions.
+beforeEach(fn () => config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('k', 40)]));
+
 function syncParentWorkspace(): Workspace
 {
     return Workspace::create([

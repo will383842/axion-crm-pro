@@ -14,11 +14,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ShieldCheck } from 'lucide-react';
 import { Button, Card, Modal, PageHeader, SegmentedControl, StatusPill, TableScroll } from '@/components/ui';
-import { api } from '@/lib/api';
+import { api, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { estRefuse, lire } from '@/features/origines/api';
 import { useDroits } from '@/features/origines/droits';
 import { AccesRefuse, Chargement, Erreur, Vide } from '@/features/origines/Etats';
 import { COMPTEURS_A_TRAITER_KEY } from '@/features/a-traiter/compteurs';
+import { LignesAVerifier, lignesDuBilan } from '@/features/contacts-a-valider/LignesAVerifier';
 
 type Groupe = 'ouverte' | 'traitee' | 'toutes';
 type Statut = 'pending' | 'processing' | 'done' | 'rejected' | 'expired';
@@ -59,12 +60,25 @@ const quand = (iso: string): string => {
 const adresse = (d: Demande, voir: boolean): string =>
   voir && typeof d.subject_email === 'string' && d.subject_email !== '' ? d.subject_email : LIBELLE_ADRESSE_MASQUEE;
 
+/** Une panne n'est pas un refus : la demande reste ouverte, et il faut recommencer. */
+function messageEchec(e: unknown): string {
+  const { status } = qualifierErreur(e);
+  if (status === 409) return 'Cette demande est déjà traitée.';
+  if (status === 403) return 'Vous n’avez pas le droit de traiter cette demande : elle est réservée au propriétaire.';
+  if (status === 404) return 'Cette demande est introuvable.';
+  return 'Le serveur n’a pas pu traiter la demande : elle reste ouverte. Réessayez dans un instant.';
+}
+
 export function EffacementsDemandesPage() {
   const droits = useDroits();
   const qc = useQueryClient();
   const [groupe, setGroupe] = useState<Groupe>('ouverte');
   const [aTraiter, setATraiter] = useState<Demande | null>(null);
   const [page, setPage] = useState(1);
+  /** Demande dont la réponse s'est perdue : traitée ou non, on ne l'affirme pas. */
+  const [aVerifier, setAVerifier] = useState<number | null>(null);
+  /** MC-07 — ce que le dernier effacement traité laisse à vérifier. */
+  const [transmis, setTransmis] = useState({ total: 0, ids: [] as number[] });
   const choisirGroupe = (g: Groupe) => { setGroupe(g); setPage(1); };
 
   const q = useQuery({
@@ -73,15 +87,27 @@ export function EffacementsDemandesPage() {
     retry: false,
   });
 
+  const relireEtat = () => {
+    void qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
+    void qc.invalidateQueries({ queryKey: COMPTEURS_A_TRAITER_KEY });
+  };
+  /** La réponse de la demande A ne ferme pas la fenêtre ouverte depuis sur B. */
+  const fermerSi = (id: number) => setATraiter((ouverte) => (ouverte?.id === id ? null : ouverte));
   const traiter = useMutation({
     mutationFn: async (id: number) => (await api.post<{ request: Demande; result: unknown }>(`/rgpd/requests/${id}/process`)).data,
-    onSuccess: () => {
+    onSuccess: (rendu, id) => {
+      setTransmis(lignesDuBilan(rendu.result));
       toast.success('Demande marquée comme traitée : la personne reste à l’écart, rien n’est supprimé.');
-      setATraiter(null);
-      void qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
-      void qc.invalidateQueries({ queryKey: COMPTEURS_A_TRAITER_KEY });
+      fermerSi(id);
+      relireEtat();
     },
-    onError: () => toast.error('Le traitement n’a pas pu aboutir (déjà traitée ou droit manquant).'),
+    onMutate: () => setAVerifier(null),
+    onError: (e, id) => {
+      if (!reponsePerdue(e)) { toast.error(messageEchec(e)); return; }
+      fermerSi(id);
+      setAVerifier(id);
+      relireEtat();
+    },
   });
 
   // Même ordre que le serveur, sur TOUTES les pages : « Ouvertes » = la plus ancienne en haut
@@ -99,7 +125,7 @@ export function EffacementsDemandesPage() {
   else if (q.error !== null && q.data === undefined) {
     corps = estRefuse(q.error) ? (
       <AccesRefuse>
-        Vous n’avez aucun droit sur les demandes d’effacement. Le propriétaire les voit et les traite ; les rôles de lecture (viewer, operator, admin) peuvent seulement consulter la liste. Si vous pensez que c’est une erreur, parlez-en au propriétaire.
+        Vous n’avez aucun droit sur les demandes d’effacement. Le propriétaire les voit et les traite ; les rôles de lecture (lecteur, opérateur, administrateur) peuvent seulement consulter la liste. Si vous pensez que c’est une erreur, parlez-en au propriétaire.
       </AccesRefuse>
     ) : (
       <Erreur onRetry={() => void q.refetch()} />
@@ -114,7 +140,7 @@ export function EffacementsDemandesPage() {
         <p className="px-4 pt-3 text-xs text-slate-500 dark:text-slate-400">{ancienneEnHaut
           ? 'Tri : date de réception croissante sur toutes les pages, la plus ancienne en haut, à cause du délai légal de réponse.'
           : 'Tri : la plus récente en haut, sur toutes les pages.'} 25 demandes par page.</p>
-        <TableScroll template="8rem 1fr 1fr 9rem 22rem">
+        <TableScroll aria-label="Demandes d’effacement" template="8rem 1fr 1fr 9rem 22rem">
           <table className="w-full text-sm">
             <thead><tr className="text-left text-xs uppercase text-slate-500"><th className="px-4 py-2">Demande</th><th>Personne</th><th>Origine</th><th>Statut</th><th>Action</th></tr></thead>
             <tbody>
@@ -176,6 +202,19 @@ export function EffacementsDemandesPage() {
         />
         <p className="mt-1 text-xs text-slate-500">« Ouverte » = à traiter + en cours. « Traitée » = traitée + rejetée + expirée.</p>
       </div>
+      <div role="status" className={transmis.total > 0 ? 'mb-4' : undefined}><LignesAVerifier {...transmis} /></div>
+      {aVerifier !== null && (
+        <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+          <span>La réponse du serveur s’est perdue : nous ne savons pas si la demande {reference(aVerifier)} a été traitée. Vérifiez son statut dans « Toutes » avant de recommencer.{q.isRefetchError ? ' La liste n’a pas pu être relue.' : ''}</span>
+          <Button size="sm" variant="secondary" onClick={() => { choisirGroupe('toutes'); relireEtat(); }}>Relire les demandes</Button>
+        </div>
+      )}
+      {aVerifier === null && q.isRefetchError ? (
+        <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+          <span>La liste n’a pas pu être relue : ce qui est affiché peut dater d’avant.</span>
+          <Button size="sm" variant="secondary" onClick={relireEtat}>Relire les demandes</Button>
+        </div>
+      ) : null}
       {corps}
       <Modal
         open={aTraiter !== null}

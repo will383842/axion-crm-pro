@@ -111,7 +111,7 @@ class EnvoiCampagnesMaterialiser extends Command
 
                         continue;
                     }
-                    $travaillees++;
+                    $travaillees += $e->motif === 'segment_incomplet' ? 0 : 1; // une attente, peut-être longue : elle ne prend pas la place des autres
                     $this->compter($b, $ws, $id, $e, $e->reessayable);
                 } catch (Throwable $e) {
                     $travaillees++;
@@ -161,7 +161,7 @@ class EnvoiCampagnesMaterialiser extends Command
     }
 
     /**
-     * Refus réessayable : compté, pas une erreur. Sinon : erreur, journal SANS adresse (identifiants, classe et motif seulement).
+     * Refus réessayable : compté, pas une erreur (registre ou clé d'empreinte indisponible : une ligne d'avertissement en plus). Sinon : erreur, journal SANS adresse (identifiants, classe et motif seulement).
      *
      * @param  array<string, int>  $b
      */
@@ -169,6 +169,9 @@ class EnvoiCampagnesMaterialiser extends Command
     {
         if ($reessayable) {
             $b['a_reessayer']++;
+            if ($e instanceof MaterialisationRefusee && $e->motif === 'registre_indisponible') {   // ne se règle pas seul : sans cette ligne, la campagne resterait « programmée » sans cause visible
+                Log::warning('envoi.campagnes : campagne en attente.', ['workspace_id' => $ws, 'campagne_id' => $campagne, 'motif' => $e->motif, 'message' => $e->getMessage()]);
+            }
 
             return;
         }

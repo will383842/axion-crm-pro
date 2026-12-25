@@ -2,7 +2,10 @@
 
 namespace App\Crm\Contacts;
 
+use App\Crm\Doublons\FusionFiches;
+use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Identite\CleDePersonne;
+use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\StatutOpposition;
 use App\Models\Contact;
 use App\Support\AuditLogger;
@@ -30,6 +33,7 @@ final class GestesContact
     public function modifier(string $workspaceId, int $contactId, array $champs): array
     {
         return DB::transaction(function () use ($workspaceId, $contactId, $champs): array {
+            VerrousContacts::dePersonne($workspaceId, $contactId, is_string($champs['email'] ?? null) ? $champs['email'] : null);
             $ligne = DB::table('contacts')
                 ->where('workspace_id', $workspaceId)
                 ->where('id', $contactId)
@@ -68,6 +72,9 @@ final class GestesContact
                     $maj['person_key'] = $cle;
                 }
             }
+            if (array_key_exists('email', $maj) && ($refus = self::refusALaCorrection($workspaceId, $ligne, is_string($maj['email']) ? $maj['email'] : null)) !== []) {
+                $maj['metadata'] = MetadonneesContact::fusion($refus);
+            }
             $maj['field_origins'] = json_encode($origines, JSON_THROW_ON_ERROR);
             $maj['updated_at'] = now();
 
@@ -80,6 +87,7 @@ final class GestesContact
                 }
                 throw $e;
             }
+            EcartTelephone::suivreCorrection($workspaceId, $contactId, $ligne, $maj, (string) (auth()->id() ?? 'correction_fiche'));
 
             $contact = Contact::query()->where('workspace_id', $workspaceId)->with('company:id,denomination,siren')->findOrFail($contactId);
             $opposition = ['opposee' => false, 'motifs' => []];
@@ -95,7 +103,25 @@ final class GestesContact
             ]);
 
             return ['etat' => 'ok', 'contact' => $contact, 'champs' => $noms, 'opposition' => $opposition];
-        });
+        }, 3); // annulée par un interblocage : rejouée
+    }
+
+    /**
+     * Ce que l'annulation d'une fusion devra savoir d'une adresse qu'on remplace : la date du refus reçu PENDANT que la personne la portait, et, pour la
+     * nouvelle, celle du refus qui était déjà là (il vient d'avant, ou de quelqu'un d'autre). Des dates, jamais une adresse. La même adresse réenregistrée ne perd rien.
+     *
+     * @return array<string, ?string>
+     */
+    private static function refusALaCorrection(string $workspaceId, \stdClass $ligne, ?string $nouvelle): array
+    {
+        $ancienne = is_string($ligne->email) ? $ligne->email : null;
+        $meta = json_decode(is_string($ligne->metadata) ? $ligne->metadata : '{}', true);
+        $meta = is_array($meta) ? $meta : [];
+        $dejaLa = $meta[FusionFiches::CLE_REFUS_DEJA_LA] ?? null;
+        $refus = (new StatutOpposition)->derniersRefus($workspaceId, ['ancienne' => $ancienne, 'nouvelle' => $nouvelle])['adresses'];
+
+        return ($refus['ancienne'] > max($dejaLa, $meta[FusionFiches::CLE_REFUS_ADRESSE] ?? null) ? [FusionFiches::CLE_REFUS_ADRESSE => $refus['ancienne']] : [])
+            + ($refus['nouvelle'] !== $dejaLa ? [FusionFiches::CLE_REFUS_DEJA_LA => $refus['nouvelle']] : []);
     }
 
     /**
@@ -153,9 +179,10 @@ final class GestesContact
             // `personnes.opposition_at`…) interdit aussi la restauration. Échec FERMÉ : sans verdict, on refuse.
             $entreprise = DB::table('companies')->where('workspace_id', $workspaceId)->where('id', $ligne->company_id)->first(['siren', 'deleted_at']);
             $siren = $entreprise->siren ?? null;
+            // Un simple rebond n'est pas un refus : la fiche se restaure, son adresse reste fermée aux envois.
             $statut = (new StatutOpposition)->pourLignes($workspaceId, [
                 $contactId => ['email' => is_string($ligne->email) ? $ligne->email : null, 'siren' => is_string($siren) ? $siren : null],
-            ]);
+            ], sansRebondsDurs: true);
             if (($statut[$contactId]['opposee'] ?? true) === true) {
                 return ['etat' => 'mis_a_l_ecart'];
             }

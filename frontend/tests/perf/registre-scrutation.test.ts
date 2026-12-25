@@ -136,6 +136,20 @@ const REGISTRE: ReadonlyArray<{ fichier: string; nombre: number; motif: string }
       + 'et aucun evenement de campagne n est diffuse sur laravel-echo. 10 s.',
   },
   {
+    fichier: 'src/features/collecte/sites/ReparationClaude.tsx',
+    nombre: 1,
+    motif:
+      'Essai d une recette proposee : son resultat arrive par un job, sans evenement laravel-echo. 5 s, ' +
+      'et seulement tant que l essai n est pas fini.',
+  },
+  {
+    fichier: 'src/features/collecte/useCollecte.ts',
+    nombre: 1,
+    motif:
+      'V3-12 : voir la fin d un passage lance a l ecran (aucun evenement temps reel). 5 s, '
+      + 'uniquement tant que le serveur le dit en cours.',
+  },
+  {
     fichier: 'src/features/scraping/ScraperRunsPage.tsx',
     nombre: 1,
     motif: 'Journal des executions de scraping, avance en continu. 10 s.',
@@ -160,6 +174,13 @@ const REGISTRE: ReadonlyArray<{ fichier: string; nombre: number; motif: string }
     motif: 'Etat de rafraichissement des audiences. 30 s.',
   },
   {
+    fichier: 'src/features/audiences/AudienceDetailPage.tsx',
+    nombre: 1,
+    motif:
+      'Fin du calcul en file d un grand segment, sans evenement laravel-echo. 30 s, '
+      + 'uniquement tant que le serveur le dit en cours.',
+  },
+  {
     fichier: 'src/features/coverage/CoveragePage.tsx',
     nombre: 1,
     motif: 'Carte de couverture, l ecran annonce « Live · refresh 60s ». 60 s.',
@@ -174,12 +195,20 @@ const REGISTRE: ReadonlyArray<{ fichier: string; nombre: number; motif: string }
   },
   {
     fichier: 'src/features/companies/CompaniesListPage.tsx',
-    nombre: 1,
+    nombre: 2,
     motif:
-      'Indicateurs de l ecran Entreprises : apres un deploiement le cache serveur est vide et le '
+      'Total de la liste, rendu `null` (comptage trop long) ou ancien avec sa date : 4 s, 15 fois au plus '
+      + '(`relireSiBesoin`), s arrete des qu il est connu. Et indicateurs de l ecran Entreprises : apres un deploiement le cache serveur est vide et le '
       + 'calcul se fait apres la reponse (aucun evenement diffuse). 5 s, CONDITIONNELLE : '
       + 's arrete des qu un chiffre arrive ou au bout de 45 s.',
   },
+  ...['src/features/companies/pays.ts', 'src/features/crm-console/ContactsHubPage.tsx', 'src/features/federations/FederationsPage.tsx', 'src/features/tags/TagsManagerPage.tsx'].map((fichier) => ({
+    fichier,
+    nombre: 1,
+    motif:
+      'Compteurs que le serveur finit de calculer APRES la reponse (cache vide, tres grande base), sans evenement diffuse : '
+      + '4 s, CONDITIONNELLE, s arrete des que le chiffre est connu et a jour, et apres 15 relectures (`relireSiBesoin`).',
+  })),
 ];
 
 // ── Lecture du depot ──────────────────────────────────────────────────────

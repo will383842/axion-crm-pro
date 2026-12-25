@@ -8,9 +8,9 @@ use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Depot\DepotSocleDb;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\AccordFeuVert;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -20,7 +20,7 @@ beforeEach(function () {
     Carbon::setTestNow(Carbon::parse('2026-11-10 11:00:00', 'UTC'));
     $this->ws = (string) Str::uuid();
     DB::table('workspaces')->insert(['id' => $this->ws, 'name' => 'FreinsDom', 'slug' => 'fd-' . substr($this->ws, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
-    Artisan::call('envoi:temoins-off', ['workspace' => $this->ws, '--auteur' => 'test']);
+    AccordFeuVert::sortirDesTemoins($this->ws);
     $this->depot = new DepotChauffe;
     $this->garde = new GardeChauffe($this->depot, new DepotSocleDb, new ResolveurEnMemoire(['example.test' => 'gmail']));
     $this->jour = new DateTimeImmutable('2026-11-10 12:00:00', new DateTimeZone('Europe/Paris'));

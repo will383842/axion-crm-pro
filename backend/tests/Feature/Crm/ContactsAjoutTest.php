@@ -297,3 +297,61 @@ test('13. fusionner vers une fiche dont l’entreprise est en corbeille → 404,
     $this->postJson('/api/v1/crm/contacts', ajSaisie(['first_name' => 'Zed', 'email' => 'gamma@example.test', 'doublon' => 'fusionner', 'fusionner_avec' => $vide]))->assertNotFound();
     expect(ajLigne($vide))->toBe($avant);
 });
+
+test('un rebond ferme l’ADRESSE : fiche à compléter acceptée et toujours « ne plus écrire », adresse fermée refusée à la saisie', function (string $motif, bool $libre) {
+    ListeSuppression::inscrire('alice@example.test', $motif, 'test');
+    $this->actingAs(ajActeur($this->espaceA->id, 'operator'));
+
+    $r = $this->postJson('/api/v1/crm/contacts', ajSaisie(['email' => 'autre@example.test', 'fonction' => 'Directrice', 'doublon' => 'fusionner', 'fusionner_avec' => $this->contactA]));
+    $libre ? $r->assertOk()->assertJsonPath('fiche.ne_plus_ecrire', true) : $r->assertStatus(422)->assertJsonPath('error', 'opposition');
+
+    expect(ajLigne($this->contactA)['email'])->toBe('alice@example.test');
+    $this->postJson('/api/v1/crm/contacts', ajSaisie(['email' => 'alice@example.test']))->assertStatus(422)->assertJsonPath('error', 'opposition');
+})->with([
+    'rebond dur' => [ListeSuppression::REBOND_DUR, true],
+    'rebonds temporaires répétés' => [ListeSuppression::REBOND_TEMPORAIRE, true],
+    'syntaxe invalide' => [ListeSuppression::SYNTAXE_INVALIDE, true],
+    'plainte' => [ListeSuppression::PLAINTE, false],
+    'décision humaine' => [ListeSuppression::MANUEL, false],
+]);
+
+test('adresse fermée par un rebond : le message parle de l’adresse, jamais d’un refus de la personne', function (string $motif, bool $rebond) {
+    ListeSuppression::inscrire('nouvelle@example.test', $motif, 'test');
+    $this->actingAs(ajActeur($this->espaceA->id, 'operator'));
+
+    $message = $this->postJson('/api/v1/crm/contacts', ajSaisie(['email' => 'nouvelle@example.test']))->assertStatus(422)->assertJsonPath('error', 'opposition')->json('message');
+
+    expect(str_contains($message, 'demandé à ne plus être contactée'))->toBe(! $rebond)
+        ->and(str_contains($message, 'Cette adresse e-mail ne fonctionne pas'))->toBe($rebond);
+})->with([
+    'rebond dur' => [ListeSuppression::REBOND_DUR, true],
+    'rebonds temporaires répétés' => [ListeSuppression::REBOND_TEMPORAIRE, true],
+    'syntaxe invalide' => [ListeSuppression::SYNTAXE_INVALIDE, true],
+    'plainte' => [ListeSuppression::PLAINTE, false],
+    'décision humaine' => [ListeSuppression::MANUEL, false],
+]);
+
+test('rebond ET opposition sur la même adresse : c’est l’opposition qui est dite', function () {
+    ListeSuppression::inscrire('nouvelle@example.test', ListeSuppression::REBOND_DUR, 'test');
+    DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte('nouvelle@example.test'), 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
+    $this->actingAs(ajActeur($this->espaceA->id, 'operator'));
+
+    expect($this->postJson('/api/v1/crm/contacts', ajSaisie(['email' => 'nouvelle@example.test']))->assertStatus(422)->json('message'))
+        ->toContain('demandé à ne plus être contactée');
+});
+
+test('fiche renvoyée après un ajout : « ne plus écrire » dit sa raison, un simple rebond n’est pas un refus', function (?string $motif, ?string $raison) {
+    if ($motif !== null) {
+        ListeSuppression::inscrire('alice@example.test', $motif, 'test');
+    }
+    $this->actingAs(ajActeur($this->espaceA->id, 'operator'));
+
+    $this->postJson('/api/v1/crm/contacts', ajSaisie(['email' => 'autre@example.test', 'doublon' => 'fusionner', 'fusionner_avec' => $this->contactA]))->assertOk()
+        ->assertJsonPath('fiche.ne_plus_ecrire', $raison !== null)->assertJsonPath('fiche.ne_plus_ecrire_raison', $raison);
+    $this->postJson('/api/v1/crm/contacts', ajSaisie())->assertCreated()
+        ->assertJsonPath('fiche.ne_plus_ecrire', false)->assertJsonStructure(['fiche' => ['ne_plus_ecrire_raison']])->assertJsonPath('fiche.ne_plus_ecrire_raison', null);
+})->with([
+    'rebond dur' => [ListeSuppression::REBOND_DUR, 'adresse_fermee'],
+    'syntaxe invalide' => [ListeSuppression::SYNTAXE_INVALIDE, 'adresse_fermee'],
+    'témoin' => [null, null],
+]);

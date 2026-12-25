@@ -2,6 +2,8 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ParcourtLesEspaces;
+use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -25,7 +27,9 @@ use Illuminate\Support\Facades\DB;
  */
 class MediaLinkEmissionsToChannels extends Command
 {
-    protected $signature = 'media:link-emissions-to-channels {--dry-run : Compte les rattachements sans écrire} {--limit=0 : Nombre max d\'orphelines à traiter (0 = toutes)} {--workspace= : UUID du workspace cible (défaut = tous)}';
+    use ParcourtLesEspaces;
+
+    protected $signature = 'media:link-emissions-to-channels {--dry-run : Compte les rattachements sans écrire} {--limit=0 : Nombre max d\'orphelines à traiter par espace (0 = toutes)} {--workspace= : UUID du workspace cible (défaut = tous)}';
 
     protected $description = 'Rattache les émissions TV/radio orphelines (parent NULL) à leur chaîne (broadcaster + nom normalisé). Reprenable.';
 
@@ -42,9 +46,17 @@ class MediaLinkEmissionsToChannels extends Command
 
     public function handle(): int
     {
+        $seul = $this->option('workspace');
+
+        return is_string($seul) && $seul !== ''
+            ? WorkspaceContext::run($seul, fn (): int => $this->rattacher($seul))
+            : $this->dansChaqueEspace(fn (string $espace): int => $this->rattacher($espace));
+    }
+
+    private function rattacher(string $espace): int
+    {
         $dryRun = (bool) $this->option('dry-run');
         $limit = max(0, (int) $this->option('limit'));
-        $workspaceFilter = $this->option('workspace') ?: null;
 
         if ($dryRun) {
             $this->warn('DRY-RUN : aucune écriture en base.');
@@ -68,7 +80,7 @@ class MediaLinkEmissionsToChannels extends Command
                 ->where('media_type', 'tv_emission')
                 ->whereNull('parent_media_id')
                 ->whereNull('deleted_at')
-                ->when($workspaceFilter, fn ($q) => $q->where('workspace_id', $workspaceFilter))
+                ->where('workspace_id', $espace)
                 ->where('id', '>', $lastId)
                 ->orderBy('id')
                 ->limit($take)
@@ -110,7 +122,7 @@ class MediaLinkEmissionsToChannels extends Command
             ->where('media_type', 'tv_emission')
             ->whereNull('parent_media_id')
             ->whereNull('deleted_at')
-            ->when($workspaceFilter, fn ($q) => $q->where('workspace_id', $workspaceFilter))
+            ->where('workspace_id', $espace)
             ->count();
 
         $label = $dryRun ? 'DRY-RUN (aucune écriture)' : 'Terminé';

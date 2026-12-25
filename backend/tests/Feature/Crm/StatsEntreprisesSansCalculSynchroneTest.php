@@ -14,6 +14,7 @@
 
 use App\Http\Controllers\Api\CompaniesController;
 use App\Models\User;
+use App\Support\ChiffreLent;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Defer\DeferredCallbackCollection;
@@ -79,6 +80,23 @@ test('cache vide : réponse immédiate total null, un seul calcul même avec 3 a
     // Le calcul différé a rempli le cache : l'appel suivant rend les chiffres, sans recalcul.
     $apres = $this->getJson('/api/v1/companies/stats')->assertOk();
     expect($apres->json('total'))->toBe(1);
+});
+
+test('calcul après la réponse : une minute par requête, et moins en tout que la place réservée', function () {
+    $delais = [];
+    DB::listen(function ($q) use (&$delais): void {
+        if (preg_match('/from "?companies/i', $q->sql) === 1) {
+            $delais[] = (int) DB::connection()->getPdo()->query("SELECT setting FROM pg_settings WHERE name = 'statement_timeout'")->fetchColumn();
+        }
+    });
+    $this->getJson('/api/v1/companies/stats')->assertOk();
+    app(DeferredCallbackCollection::class)->invoke();
+
+    // Petite base : l'échantillon est recompté, c'est donc le plus grand nombre de requêtes possible. Zéro voudrait dire « sans limite ».
+    expect(count($delais))->toBe(6)
+        ->and(min($delais))->toBeGreaterThan(0)
+        ->and(max($delais))->toBeLessThanOrEqual(ChiffreLent::DELAI_COMPLET_MS)
+        ->and(array_sum($delais))->toBeLessThan(ChiffreLent::PLACE_SECONDES * 1000);
 });
 
 test('calcul déjà en cours (verrou pris) : aucun second calcul', function () {

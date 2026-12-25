@@ -20,6 +20,16 @@
         "sauts": 1
     },
     {
+        "tache": "audiences:full-refresh --non-rafraichis-depuis=20",
+        "horaire": "30 7 * * *",
+        "fuseau": "Europe/Paris",
+        "verrou_minutes": 120,
+        "en_arriere_plan": false,
+        "un_seul_serveur": true,
+        "conditions": 0,
+        "sauts": 1
+    },
+    {
         "tache": "audit:verify-chain",
         "horaire": "0 3 * * *",
         "fuseau": "Europe/Paris",
@@ -37,11 +47,21 @@
         "en_arriere_plan": false,
         "un_seul_serveur": false,
         "conditions": 0,
-        "sauts": 1
+        "sauts": 2
     },
     {
         "tache": "closure:collecte-sites-passages",
-        "horaire": "0 2 * * *",
+        "horaire": "0 * * * *",
+        "fuseau": "Europe/Paris",
+        "verrou_minutes": 60,
+        "en_arriere_plan": false,
+        "un_seul_serveur": true,
+        "conditions": 0,
+        "sauts": 2
+    },
+    {
+        "tache": "closure:collecte-sites-repassage",
+        "horaire": "0 * * * *",
         "fuseau": "Europe/Paris",
         "verrou_minutes": 60,
         "en_arriere_plan": false,
@@ -240,6 +260,26 @@
         "sauts": 1
     },
     {
+        "tache": "envoi:liens:listes",
+        "horaire": "*/15 * * * *",
+        "fuseau": "Europe/Paris",
+        "verrou_minutes": 14,
+        "en_arriere_plan": false,
+        "un_seul_serveur": true,
+        "conditions": 1,
+        "sauts": 1
+    },
+    {
+        "tache": "envoi:liens:sonde",
+        "horaire": "7 * * * *",
+        "fuseau": "Europe/Paris",
+        "verrou_minutes": 55,
+        "en_arriere_plan": true,
+        "un_seul_serveur": true,
+        "conditions": 1,
+        "sauts": 1
+    },
+    {
         "tache": "envoi:listes-noires:controler",
         "horaire": "* * * * *",
         "fuseau": "Europe/Paris",
@@ -324,6 +364,16 @@
         "horaire": "50 4 * * *",
         "fuseau": "Europe/Paris",
         "verrou_minutes": 60,
+        "en_arriere_plan": false,
+        "un_seul_serveur": true,
+        "conditions": 0,
+        "sauts": 1
+    },
+    {
+        "tache": "envoi:tirer-evenements",
+        "horaire": "* * * * *",
+        "fuseau": "Europe/Paris",
+        "verrou_minutes": 10,
         "en_arriere_plan": false,
         "un_seul_serveur": true,
         "conditions": 0,
@@ -460,7 +510,7 @@
         "sauts": 1
     },
     {
-        "tache": "media:link-to-companies",
+        "tache": "media:link-to-companies --limit=2000",
         "horaire": "0 4 * * 0",
         "fuseau": "Europe/Paris",
         "verrou_minutes": 360,
@@ -530,10 +580,20 @@
         "sauts": 2
     },
     {
-        "tache": "prospection:score-email-confidence",
+        "tache": "prospection:score-email-confidence --limit=20000",
         "horaire": "45 4 * * *",
         "fuseau": "Europe/Paris",
         "verrou_minutes": 60,
+        "en_arriere_plan": false,
+        "un_seul_serveur": true,
+        "conditions": 0,
+        "sauts": 1
+    },
+    {
+        "tache": "reseau:alerter-ecarts",
+        "horaire": "40 7 * * *",
+        "fuseau": "Europe/Paris",
+        "verrou_minutes": 30,
         "en_arriere_plan": false,
         "un_seul_serveur": true,
         "conditions": 0,
@@ -568,6 +628,16 @@
         "un_seul_serveur": false,
         "conditions": 0,
         "sauts": 0
+    },
+    {
+        "tache": "rgpd:empreintes-ip-connexions",
+        "horaire": "35 4 * * *",
+        "fuseau": "Europe/Paris",
+        "verrou_minutes": 60,
+        "en_arriere_plan": false,
+        "un_seul_serveur": true,
+        "conditions": 0,
+        "sauts": 1
     },
     {
         "tache": "rgpd:verifications-en-attente",

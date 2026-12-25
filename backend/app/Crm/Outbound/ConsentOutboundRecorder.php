@@ -89,7 +89,11 @@ final class ConsentOutboundRecorder
      */
     public const EVENT_TYPES_SANS_PRODUCTEUR = ['consent_optin'];
 
-    public const SCOPES = ['business', 'vivier'];
+    /**
+     * V2-26 : `reseau` = lettre du réseau d'apporteurs (ADR V2-18). Le CHECK SQL l'admet depuis V2-26m. Le site ne l'accepte
+     * qu'après V2-27 (ordre : récepteur CRM, puis émetteur site) ; tant que `CRM_OUTBOUND_ENABLED` est faux rien ne part.
+     */
+    public const SCOPES = ['business', 'vivier', 'reseau'];
 
     /** Le CRM n'émet que ce dont il est l'origine. Voir OutboundRejection::originNotCrm(). */
     public const ORIGIN_CRM = 'crm';
@@ -155,6 +159,8 @@ final class ConsentOutboundRecorder
                 ->where('email_hash', $emailHash)
                 ->where('scope', $scope)
                 ->whereIn('status', ['pending', 'failed'])
+                // Portée réseau : deux apporteurs peuvent partager une adresse, chacun garde son événement.
+                ->when(isset($payload['subject_ref']), fn ($q) => $q->whereRaw("COALESCE(payload ->> 'subject_ref', ?) = ?", [$payload['subject_ref'], $payload['subject_ref']]))
                 ->lockForUpdate()
                 ->first(['event_id', 'payload']);
 

@@ -39,7 +39,37 @@ final class AdresseParEmpreinteCrm
 
     public static function trouver(string $workspaceId, string $empreinte): ?string
     {
-        foreach (DB::select(self::requeteSql(), [$workspaceId, $empreinte]) as $ligne) {
+        return self::premiere(self::requeteSql(), $workspaceId, $empreinte);
+    }
+
+    /**
+     * Même recherche dans la corbeille de la console, pour REFUSER seulement (jamais pour écrire) : le prédicat est celui de
+     * `idx_contacts_corbeille_console`, mot pour mot. Les fiches écartées autrement (fusion, nettoyage) n'ont pas d'index : non cherchées.
+     */
+    public static function trouverEnCorbeille(string $workspaceId, string $empreinte): ?string
+    {
+        return self::premiere("SELECT email FROM contacts WHERE workspace_id = ? AND deleted_at IS NOT NULL AND metadata ?? 'retire_console_le' AND email IS NOT NULL AND "
+            . self::EXPRESSION_SQL . ' = ? ORDER BY id LIMIT ' . self::MAX_CANDIDATS, $workspaceId, $empreinte);
+    }
+
+    /**
+     * Toutes les fiches qui portent cette adresse, vivantes ou dans la corbeille de la console, pour REFUSER seulement. Mêmes index que ci-dessus.
+     *
+     * @return list<int>
+     */
+    public static function fiches(string $workspaceId, string $empreinte): array
+    {
+        $commun = 'SELECT id FROM contacts WHERE workspace_id = ? AND email IS NOT NULL AND ' . self::EXPRESSION_SQL . ' = ? AND ';
+
+        return array_map(intval(...), array_column(DB::select(
+            "{$commun} deleted_at IS NULL UNION ALL {$commun} deleted_at IS NOT NULL AND metadata ?? 'retire_console_le'",
+            [$workspaceId, $empreinte, $workspaceId, $empreinte],
+        ), 'id'));
+    }
+
+    private static function premiere(string $sql, string $workspaceId, string $empreinte): ?string
+    {
+        foreach (DB::select($sql, [$workspaceId, $empreinte]) as $ligne) {
             $adresse = (string) $ligne->email;
             if (ListeSuppression::empreinte($adresse) === $empreinte) { // la fonction PHP fait foi
                 return $adresse;

@@ -19,6 +19,7 @@ const CODES: Array<Blocage['code']> = [
   'reglage_non_applique',
   'preparation_bloquee',
   'aucun_destinataire',
+  'segment_incomplet',
   'frein_arret_general',
   'frein_pause_automatique',
   'sequence_en_pause',
@@ -26,7 +27,7 @@ const CODES: Array<Blocage['code']> = [
 
 function campagne(id: string, nom: string, blocage: Campagne['blocage']): Campagne {
   const base = demoDb.campagnes.tous().find((c) => c.statut === 'en_cours')!;
-  return { ...base, id, nom, statut: 'en_cours', envoi_ferme: false, version: 1, blocage } as unknown as Campagne;
+  return { ...base, touches: base.envoyes, id, nom, statut: 'en_cours', envoi_ferme: false, version: 1, blocage } as unknown as Campagne;
 }
 
 async function monter(liste: Campagne[]) {
@@ -54,7 +55,7 @@ describe('B8-B — liste : pastille « Bloquée » et raison en texte', () => {
     expect(l).not.toHaveTextContent(code);
   });
 
-  it('chaque code a sa propre phrase (7 libellés exigés : 6 codes connus + repli générique)', () => {
+  it('chaque code a sa propre phrase (8 libellés exigés : 7 codes connus + repli générique)', () => {
     const phrases = CODES.map((c) => PHRASES_BLOCAGE[c]);
     expect(new Set(phrases).size).toBe(CODES.length);
     expect(PHRASE_BLOCAGE_GENERIQUE).not.toBe('');

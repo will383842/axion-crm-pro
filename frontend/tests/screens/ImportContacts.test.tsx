@@ -7,11 +7,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse, type HttpHandler } from 'msw';
 
 import { ImportContacts } from '@/features/contacts/import/ImportContacts';
 import { demoDb } from '@/demo/base';
 import { handlers } from '@/demo/handlers/crm/contacts.handlers';
 import { renderScreen } from '../helpers/renderScreen';
+import { apiUrl } from '../msw/handlers';
 
 const PATH = '/console/contacts';
 
@@ -29,12 +31,12 @@ function fichier(contenu: string, nom = 'contacts-factices.csv'): File {
   return new File([contenu], nom, { type: 'text/csv' });
 }
 
-async function monter() {
+async function monter(avant: HttpHandler[] = []) {
   return renderScreen(<ImportContacts open onClose={() => undefined} intervalleMs={5} />, {
     path: PATH,
     url: PATH,
     consoleFeatures: 'open',
-    handlers,
+    handlers: [...avant, ...handlers],
   });
 }
 
@@ -62,6 +64,17 @@ describe('ImportContacts', () => {
     expect(within(rapport).getByText(/10 lignes refusées/)).toBeInTheDocument();
     expect(within(rapport).getByText(/5 doublons/)).toBeInTheDocument();
     expect(within(rapport).getByText(/15 lignes sans provenance/)).toBeInTheDocument();
+  });
+
+  it('une adresse en rebond n’est pas dite « personne opposée »', async () => {
+    const user = userEvent.setup();
+    const bilan = { total: 1, a_creer: 0, refusees: [{ ligne: 2, raison: 'adresse_fermee' }], doublons: [], sans_provenance: [] };
+    await monter([http.post(apiUrl('/crm/contacts/import/controle'), () => HttpResponse.json(bilan))]);
+    await user.upload(await screen.findByLabelText(/Fichier à importer/), fichier(csvDeCentLignes()));
+    await user.click(await screen.findByRole('button', { name: 'Contrôler le fichier' }));
+
+    expect(await screen.findByText(/Ligne 2 : adresse e-mail qui ne fonctionne pas/)).toBeInTheDocument();
+    expect(screen.queryByText(/personne opposée/)).toBeNull();
   });
 
   it('aucune fiche n’est créée sans provenance', async () => {

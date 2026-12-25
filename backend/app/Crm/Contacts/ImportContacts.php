@@ -2,6 +2,7 @@
 
 namespace App\Crm\Contacts;
 
+use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Opposition\StatutOpposition;
 use App\Support\AuditLogger;
 use Illuminate\Support\Facades\Cache;
@@ -10,7 +11,7 @@ use Illuminate\Support\Str;
 
 /**
  * Import de contacts (G1-D). Réutilise `AjoutContact` (entreprise, doublons, création) : aucune logique copiée,
- * sauf le verdict d'opposition affiché en deux codes distincts (`opposition`, `retire_auparavant`).
+ * sauf le verdict d'opposition affiché en codes distincts (`opposition`, `adresse_fermee`, `retire_auparavant`).
  *
  * - `controle` n'écrit RIEN.
  * - `importer` rejoue le contrôle de CHAQUE ligne dans la transaction de son paquet (100 lignes), puis crée par
@@ -54,6 +55,7 @@ final class ImportContacts
         $vus = [];
         foreach (array_chunk($lignes, self::PAQUET) as $paquet) {
             $crees += DB::transaction(function () use ($workspaceId, $paquet, $userId, &$bilan, &$vus): int {
+                VerrousContacts::adresse(...array_map(static fn (array $l): ?string => is_string($l['email'] ?? null) ? $l['email'] : null, $paquet));
                 $n = 0;
                 // Chaque ligne est contrôlée puis créée tout de suite : une ligne identique plus bas dans le fichier voit la première.
                 $this->evaluer($workspaceId, $paquet, $bilan, function (array $l, array $entreprise) use ($workspaceId, $userId, &$bilan, &$n): void {
@@ -71,7 +73,7 @@ final class ImportContacts
                     if ($r['etat'] === 'doublons' || $r['etat'] === 'doublon') {
                         $bilan['doublons'][] = ['ligne' => $l['ligne'], 'existant' => (string) ($r['doublons'][0]['id'] ?? '')];
                     } else {
-                        $bilan['refusees'][] = ['ligne' => $l['ligne'], 'raison' => $r['etat'] === 'opposition' ? 'opposition' : 'refusee'];
+                        $bilan['refusees'][] = ['ligne' => $l['ligne'], 'raison' => in_array($r['etat'], ['opposition', 'adresse_fermee'], true) ? $r['etat'] : 'refusee'];
                     }
                 }, $vus);
 
@@ -169,9 +171,10 @@ final class ImportContacts
             }
 
             // Opposition puis registre des retraits : échec fermé (verdict absent = refus).
-            $statut = (new StatutOpposition)->pourLignes($workspaceId, [0 => ['email' => $l['email'], 'siren' => $entreprise['siren']]]);
+            $ligne = [0 => ['email' => $l['email'], 'siren' => $entreprise['siren']]];
+            $statut = (new StatutOpposition)->pourLignes($workspaceId, $ligne);
             $verdict = $statut[0] ?? ['opposee' => true, 'motifs' => ['verdict_absent']];
-            if ($verdict['opposee'] !== false) {
+            if ($verdict['opposee'] !== false && ! (new StatutOpposition)->adresseSeuleFermee($workspaceId, $ligne[0])) {
                 $refus('opposition');
 
                 continue;
@@ -183,6 +186,11 @@ final class ImportContacts
 
                     continue;
                 }
+            }
+            if ($verdict['opposee'] !== false) { // dit après le retrait : corriger l'adresse ne ferait pas passer une personne retirée
+                $refus('adresse_fermee');
+
+                continue;
             }
 
             $doublons = $ajout->doublons($workspaceId, $l['email'], $l['prenom'], $l['nom'], $entreprise['id']);

@@ -13,7 +13,11 @@ export function ApercuMessage({ objet, corps, blocInformation }: { objet: string
   const [rendu, setRendu] = useState<{ objet: string; corps: string; de: string } | null>(null);
   const [erreur, setErreur] = useState(false);
 
+  // Objet ou texte vide : le serveur refuse (422). On n'appelle pas et on dit quoi faire.
+  const vide = objet.trim() === '' || corps.trim() === '';
+
   useEffect(() => {
+    if (vide) return;
     let annule = false;
     const minuterie = window.setTimeout(() => {
       apercuMessage({ objet, corps, bloc_information: blocInformation, ...(exempleId ? { destinataire_exemple_id: exempleId } : {}) })
@@ -21,7 +25,7 @@ export function ApercuMessage({ objet, corps, blocInformation }: { objet: string
         .catch(() => { if (!annule) setErreur(true); });
     }, 250);
     return () => { annule = true; window.clearTimeout(minuterie); };
-  }, [objet, corps, blocInformation, exempleId]);
+  }, [vide, objet, corps, blocInformation, exempleId]);
 
   return (
     <Bloc titre="Aperçu réel" etiquette="Aperçu réel">
@@ -36,7 +40,9 @@ export function ApercuMessage({ objet, corps, blocInformation }: { objet: string
         data-format={format}
         className={cn('mt-3 rounded-xl bg-slate-50 p-4 text-sm text-slate-900 ring-1 ring-slate-200', format === 'telephone' && 'mx-auto max-w-[320px]')}
       >
-        {erreur ? (
+        {vide ? (
+          <p className="text-slate-600">Écrivez l’objet et le texte pour voir l’aperçu.</p>
+        ) : erreur ? (
           <p role="alert" className="text-rose-800">L’aperçu n’a pas pu être préparé. Réessayez dans un instant.</p>
         ) : rendu === null ? (
           <p className="text-slate-600">Préparation de l’aperçu…</p>

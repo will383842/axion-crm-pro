@@ -7,10 +7,12 @@
  * demande la raison dans une liste courte. Le montant total de chaque colonne
  * est affiché ; la chance de réussite et la signature prévue sont sur la carte.
  */
+import { toast } from 'sonner';
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Briefcase, CalendarClock, CheckCheck, TrendingUp } from 'lucide-react';
-import { Button, Card, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton } from '@/components/ui';
+import { Button, Card, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton, SiDroit, useFermetureRetenue } from '@/components/ui';
+import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { OngletsTableauDeBord } from '@/features/dashboard/OngletsTableauDeBord';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { useAffaires, useDeplacerAffaire } from './api';
@@ -52,6 +54,7 @@ function CarteAffaire({ affaire, onDeplacer }: { affaire: Affaire; onDeplacer: (
       {affaire.etape === 'perdu' && affaire.raison_perte !== null ? (
         <p className="text-xs text-rose-700">Raison : {affaire.raison_perte}</p>
       ) : null}
+      <SiDroit droit="modifier">
       <select
         aria-label={`Déplacer ${affaire.entreprise} vers…`}
         className={CLASSE_CHAMP}
@@ -67,6 +70,7 @@ function CarteAffaire({ affaire, onDeplacer }: { affaire: Affaire; onDeplacer: (
           </option>
         ))}
       </select>
+      </SiDroit>
     </li>
   );
 }
@@ -76,10 +80,12 @@ function FenetreRaison({ affaire, onFermer }: { affaire: Affaire | null; onFerme
   const [raison, setRaison] = useState('');
   function fermer() {
     setRaison('');
+    deplacer.reset();
     onFermer();
   }
+  const retenue = useFermetureRetenue(deplacer.isPending, fermer, deplacer.isPaused);
   return (
-    <Modal open={affaire !== null} onClose={fermer} title="Perdre cette affaire ?" description={affaire ? `${affaire.entreprise} passera en « Perdu ». Rien n’est supprimé.` : undefined}>
+    <Modal open={affaire !== null} onClose={retenue.fermer} title="Perdre cette affaire ?" description={affaire ? `${affaire.entreprise} passera en « Perdu ». Rien n’est supprimé.` : undefined}>
       <div className="flex flex-col gap-3">
         <label className="flex flex-col gap-1 text-sm font-medium text-slate-900">
           Raison de la perte
@@ -92,9 +98,10 @@ function FenetreRaison({ affaire, onFermer }: { affaire: Affaire | null; onFerme
             ))}
           </select>
         </label>
-        {deplacer.isError ? <p role="alert" className="text-sm text-rose-700">Le déplacement n’a pas pu être enregistré. Réessayez.</p> : null}
+        {deplacer.isError ? <p role="alert" className="text-sm text-rose-700">{reponsePerdue(deplacer.error) ? `${GESTE_PERDU} Regardez la colonne « Perdu » avant de recommencer.` : 'Le déplacement n’a pas pu être enregistré. Réessayez.'}</p> : null}
+        {retenue.avis}
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="secondary" onClick={fermer}>
+          <Button type="button" variant="secondary" onClick={retenue.fermer}>
             Annuler
           </Button>
           <Button
@@ -116,7 +123,7 @@ function FenetreRaison({ affaire, onFermer }: { affaire: Affaire | null; onFerme
 function AffairesPageDemo() {
   const produit = useProduitCourant();
   const { data, isLoading, error, refetch } = useAffaires();
-  const deplacer = useDeplacerAffaire();
+  const deplacer = useDeplacerAffaire((e) => toast.error(reponsePerdue(e) ? `${GESTE_PERDU} Regardez où se trouve l’affaire avant de recommencer.` : 'L’affaire n’a pas été déplacée.'));
   const [aPerdre, setAPerdre] = useState<Affaire | null>(null);
 
   function onDeplacer(affaire: Affaire, etape: EtapeAffaire) {
@@ -162,7 +169,7 @@ function AffairesPageDemo() {
           </div>
 
           {/* Téléphone : les colonnes s'empilent (aucun défilement horizontal de la page). */}
-          <div className="grid grid-cols-1 gap-4 md:auto-cols-[16rem] md:grid-flow-col md:overflow-x-auto md:pb-2">
+          <div className="grid grid-cols-1 gap-4 md:auto-cols-[16rem] md:grid-cols-none md:grid-flow-col md:overflow-x-auto md:pb-2">
             {ETAPES.map((etape) => {
               const cartes = data.data.filter((a) => a.etape === etape.valeur);
               const id = `colonne-${etape.valeur}`;

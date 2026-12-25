@@ -36,6 +36,8 @@ const LABELS: Record<string, string> = {
   '/': 'Accueil',
   // À traiter (V1-30 : un écran à onglets ; les anciennes adresses redirigent mais gardent leur mot)
   '/a-traiter': 'À traiter',
+  '/contacts-a-valider': 'Contacts à valider',
+  '/contacts-a-valider/journal': 'Journal des contacts validés',
   '/doublons': 'Doublons à vérifier',
   '/console/arbitrage': 'Personnes à rattacher',
   '/console/propositions': 'Propositions à valider',
@@ -45,6 +47,8 @@ const LABELS: Record<string, string> = {
   '/console/contacts': 'Contacts',
   '/console/lettre-et-guide': 'Newsletter et guide',
   '/console/vivier': 'Candidats',
+  '/prospects-apporteurs': 'Prospects apporteurs d’affaires',
+  '/prospects-apporteurs/a-verifier': 'Informations à vérifier',
   '/apporteurs': 'Apporteurs sous contrat',
   // Presse
   '/media': 'Médias',
@@ -56,7 +60,7 @@ const LABELS: Record<string, string> = {
   '/evenements': 'Événements',
   // Ciblage
   '/audiences': 'Segments',
-  '/audiences/new': 'Nouvelle audience',
+  '/audiences/new': 'Nouveau segment',
   '/listes': 'Listes',
   // Alimenter la base
   '/collectes': 'Collectes d’entreprises',
@@ -85,6 +89,8 @@ const LABELS: Record<string, string> = {
   '/llm/rotations': 'Rotation des accès',
   '/rgpd/ai-act': 'Registre de l’IA',
   '/audit-logs': 'Journal des actions',
+  '/console/journal': 'Journal du CRM',
+  '/console/droits': 'Droits par rôle',
   // Ma base (rangée là après la revue A09)
   // 2026-08-23 — §8.2 de `10_NAVIGATION-CIBLE.md` : ces deux adresses ne
   // montent plus d'écran, elles redirigent vers `/pas-encore-livre?lot=L7`.
@@ -124,6 +130,7 @@ const LABELS: Record<string, string> = {
   '/envoi/sante': 'Santé des envois',
   '/envoi/sante/chercher': 'Chercher un envoi',
   '/envoi/sante/feu-vert': 'Feu vert',
+  '/envoi/sante/mise-en-route': 'Mise en route',
   '/envoi/sante/reputation': 'Réputation',
   '/envoi/sante/reputation/lot': 'Saisie groupée',
   '/envoi/desinscriptions/ecartees': 'Adresses écartées',
@@ -131,7 +138,7 @@ const LABELS: Record<string, string> = {
   '/envoi/desinscriptions': 'Désinscriptions',
   '/envoi/alertes': 'Alertes d’envoi',
   '/envoi/reglages': 'Réglages d’envoi',
-  '/envoi/reglages/identite': 'Identité',
+  '/envoi/reglages/identite': 'Identité de l’expéditeur',
   '/envoi/reglages/alertes': 'Alertes et avis',
   '/envoi/reglages/regles': 'Règles et horaires',
   '/envoi/reglages/connexion-crm': 'Connexion au CRM',
@@ -162,6 +169,9 @@ const SEGMENTS_SANS_ECRAN: ReadonlySet<string> = new Set([
   '/presse',
   '/reglages',
   '/collecte/systemes',
+  // V2-31b : `/reseau/lien/$uuid` ne fait que mener à la fiche de l'apporteur.
+  '/reseau',
+  '/reseau/lien',
 ]);
 
 /** Exposé pour la garde : segments omis du fil. */
@@ -187,6 +197,16 @@ export function libelleDeChemin(pathname: string): string {
   const parent = `/${segments.slice(0, -1).join('/')}`;
   if (segments.length > 1 && (LABELS[parent] !== undefined || SEGMENTS_SANS_ECRAN.has(parent))) return 'Fiche';
   return humanize(segments[segments.length - 1] ?? '');
+}
+
+/** Pour une fiche : le nom de sa liste (« Entreprises » pour `/companies/42`), sinon `null`. */
+export function listeDeLaFiche(pathname: string): string | null {
+  if (LABELS[pathname] !== undefined || libelleDeChemin(pathname) !== 'Fiche') return null;
+  for (let parent = pathname; (parent = parent.slice(0, parent.lastIndexOf('/'))) !== ''; ) {
+    const libelle = LABELS[parent];
+    if (libelle !== undefined) return libelle;
+  }
+  return null;
 }
 
 function humanize(segment: string): string {

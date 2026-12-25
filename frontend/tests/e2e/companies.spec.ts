@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { sain, session } from './outils-ecran';
 
 test.describe('Companies list', () => {
   test('renders empty state when no companies', async ({ page }) => {
@@ -62,3 +63,79 @@ test.describe('Companies list', () => {
     await page.waitForRequest((req) => decodeURIComponent(req.url()).includes('filter[denomination]=acme'));
   });
 });
+
+// Recette V1-V2 : à 360 px, les dernières colonnes de trois tableaux étaient coupées, sans moyen de les atteindre.
+test.describe('Tableaux à 360 px : la dernière colonne s’atteint au clavier', () => {
+  const PROSPECT = { id: 'p1', site_id: 's1', url: 'https://annuaire-fictif.example/1', nom: 'Prospect fictif', telephone: '+33699100001', code_postal: '69003', departement: '69', region: null };
+  const CAS = [
+    { page: '/listes', api: '**/api/v1/listes-manuelles*', zone: 'Tableau des listes', corps: { data: [{ id: 1, nom: 'Liste fictive', description: 'Une description assez longue pour élargir', organisations: 12, personnes: 30, created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z', deleted_at: null }] } },
+    { page: '/presse/envois', api: '**/api/v1/presse/envois*', zone: 'Tableau des envois', corps: { data: [{ id: 1, kind: 'press_release_sent', title: 'Objet fictif', cible: 'Média fictif', cible_type: 'redaction', subject_id: 1, redaction: 'Rédaction fictive', occurred_at: '2026-12-01T00:00:00Z', created_at: '2026-12-01T00:00:00Z' }], meta: { total: 1, per_page: 50, current_page: 1, last_page: 1 } } },
+    { page: '/prospects-apporteurs', api: '**/api/v1/prospects-apporteurs?*', zone: 'Tableau des prospects', corps: { data: [PROSPECT], sites: [{ id: 's1', domaine: 'annuaire-fictif.example', total: 1 }], page: 1, limite: 50, total: 1 } },
+  ];
+  for (const cas of CAS) {
+    test(cas.page, async ({ page }) => {
+      await page.setViewportSize({ width: 360, height: 740 });
+      await page.route(cas.api, (route) => route.fulfill({ json: cas.corps }));
+      await page.goto(cas.page);
+      const zone = page.getByRole('group', { name: cas.zone });
+      const derniere = page.getByRole('columnheader').last();
+      await expect(derniere).toBeAttached();
+      await zone.focus({ timeout: 3_000 });
+      for (let i = 0; i < 25; i++) await page.keyboard.press('ArrowRight');
+      await expect(derniere).toBeInViewport({ ratio: 1 });
+    });
+  }
+});
+
+const FICHE = { siren: null, identifiant: null, code_postal: '69001', ville: 'VILLE', site: null, source: 'insee', nb_contacts: 1, protegee: false };
+const META = { page: 1, per_page: 50, motifs: {}, adresses_partagees: {} };
+const PAIRE = { id: 1, motif: 'nom_cp', motif_libelle: 'Même nom', score: 0.8, fusion_auto: false, garde: { ...FICHE, id: 7, denomination: 'ZZ Garde' }, absorbee: { ...FICHE, id: 9, denomination: 'ZZ Absorbee' } };
+const LONG = 'ZZ Association Départementale Des Exemples Et Des Essais Réunis';
+
+for (const width of [1280, 360]) {
+  test.describe(`Doublons (D1), ${width} px`, () => {
+    test.use({ viewport: { width, height: 740 } });
+
+    test('annuler une fusion, au clavier', async ({ page }) => {
+      await session(page);
+      let annulee = false;
+      const corps: unknown[] = [];
+      await page.route('**/api/v1/doublons?*', (route) =>
+        route.fulfill({ json: { data: annulee ? [PAIRE] : [], meta: { ...META, total: annulee ? 1 : 0, par_motif: {}, fusions_recentes: annulee ? [] : [{ id: 5, garde: LONG, absorbee: `${LONG} (antenne)`, faite_le: '2026-12-20T09:00:00Z' }] } } }),
+      );
+      await page.route('**/api/v1/doublons/fusions/5/annuler', (route) => {
+        const recu = route.request().postDataJSON() as { a_blanc?: boolean };
+        corps.push(recu);
+        annulee = recu.a_blanc !== true;
+        return route.fulfill({ json: { ok: true, bilan: { remis: 12, non_retrouves: 2, champs_remis: 1, champs_modifies_depuis: 1, taches_suivies: 1, refus_suivis: 1, adresses_partagees: 2 } } });
+      });
+      await page.goto('/doublons');
+      const ouvrir = page.getByRole('button', { name: 'Annuler la fusion n° 5' });
+      await expect(ouvrir).toBeVisible();
+      await sain(page);
+
+      await ouvrir.focus();
+      await page.keyboard.press('Enter');
+      const dialogue = page.getByRole('dialog', { name: 'Annuler la fusion n° 5 ?' });
+      await expect(dialogue.getByRole('list', { name: 'Ce qui ne revient pas' })).toBeVisible();
+      await expect(dialogue.getByText(/2 autres fiches la portent/)).toBeVisible();
+      const confirmer = dialogue.getByRole('button', { name: 'Annuler la fusion' });
+      await expect(confirmer).toBeInViewport({ ratio: 1 });
+      await sain(page);
+
+      await page.keyboard.press('Escape');
+      await expect(dialogue).toHaveCount(0);
+      await expect(ouvrir).toBeFocused();
+      expect(corps).toEqual([{ a_blanc: true }]);
+
+      await page.keyboard.press('Enter');
+      await expect(confirmer).toBeVisible();
+      for (let i = 0; i < 6 && !(await confirmer.evaluate((b) => b === document.activeElement)); i++) await page.keyboard.press('Tab');
+      await expect(confirmer).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('paire-1')).toBeVisible();
+      await expect(ouvrir).toHaveCount(0);
+      await expect(page.getByRole('group', { name: 'Doublons à vérifier et fusions récentes' })).toBeFocused();
+    });
+  });
+}

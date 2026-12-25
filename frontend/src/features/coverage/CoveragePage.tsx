@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { api } from '@/lib/api';
@@ -16,7 +16,7 @@ import { toast } from 'sonner';
 // Deux consequences a garder en tete si l'apparence surprend : la version du
 // systeme ajoute les classes `dark:` (c'est le correctif) et `tabular-nums`
 // sur la valeur (les chiffres ne dansent plus quand le compteur change).
-import { Button, LiveBadge, Modal, PageHeader, QueryErrorState, Stat } from '@/components/ui';
+import { Button, Chiffre, LiveBadge, Modal, PageHeader, QueryErrorState, Stat, SiDroit } from '@/components/ui';
 
 // G42-003 — la carte est chargee A LA DEMANDE, sur ce seul ecran.
 //
@@ -34,6 +34,8 @@ import { Button, LiveBadge, Modal, PageHeader, QueryErrorState, Stat } from '@/c
 // mene, Rollup en fait une dependance statique de l'entree et Vite la
 // prefetche. Seul `import()` coupe l'arete.
 
+import { RaccourcisCarte } from './RaccourcisCarte';
+import { refuserDegrade } from '@/lib/lecture';
 import { scoreAffichable, statsCouverture, type Cell, type Level } from './statsCouverture';
 
 const FranceCoverageMap = lazy(async () => ({
@@ -92,7 +94,7 @@ export function CoveragePage() {
     queryKey: ['coverage', level],
     queryFn: async () => {
       const r = await api.get<{ cells: Cell[]; quality_a_recalculer_pct?: number | null }>('/coverage', { params: { level } });
-      return r.data;
+      return refuserDegrade(r.data);
     },
     refetchInterval: 60_000,
   });
@@ -118,11 +120,19 @@ export function CoveragePage() {
   // V1-11 — hors niveau « Départements », la carte dépend de cette seconde
   // lecture : si elle échoue, on le dit au lieu de dessiner une France sans couverture.
   const echecCarte = level !== 'department' && departements.error !== null && departements.data === undefined;
+  const etatCellules = echecCarte
+    ? 'erreur'
+    : level === 'department'
+      ? data === undefined ? 'chargement' : 'pret'
+      : departements.data === undefined ? 'chargement' : 'pret';
   const scoreVisible = scoreAffichable(data?.quality_a_recalculer_pct);
   // P0-3 — une panne n'est pas une France vide : la carte cède la place à l'erreur.
   const echec = error !== null && data === undefined;
 
   const stats = useMemo(() => statsCouverture(cells, level), [cells, level]);
+
+  const lues = data !== undefined;
+  const chiffre = (n: number, suffixe = '') => <Chiffre valeur={lues ? n : null} enAttente={error === null} suffixe={suffixe} />;
 
   const selectedCell = selected ? cells.find((c) => c.code === selected) ?? null : null;
 
@@ -198,14 +208,14 @@ export function CoveragePage() {
       <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3">
         <KpiCard
           label="Couverture"
-          value={`${stats.pct}%`}
-          sublabel={`${stats.covered} / ${stats.denom} ${level === 'department' ? 'dépts' : level === 'region' ? 'régions' : 'villes'}`}
+          value={chiffre(stats.pct, '%')}
+          sublabel={`${lues ? `${stats.covered} / ${stats.denom} ` : ''}${level === 'department' ? 'dépts' : level === 'region' ? 'régions' : 'villes'}`}
           tone="sky"
-          progress={stats.pct}
+          {...(lues ? { progress: stats.pct } : {})}
         />
         <KpiCard
           label="Entreprises trouvées"
-          value={stats.totalAll.toLocaleString('fr-FR')}
+          value={chiffre(stats.totalAll)}
           sublabel={
             scoreVisible
               ? `dont ${stats.withScore.toLocaleString('fr-FR')} au score de qualité ≥ 50`
@@ -216,7 +226,7 @@ export function CoveragePage() {
         <KpiCard
           label="Niveau"
           value={LEVELS.find((l) => l.id === level)?.label ?? '—'}
-          sublabel={`${cells.length} zones`}
+          sublabel={lues ? `${cells.length} zones` : 'zones'}
           tone="amber"
         />
       </div>
@@ -306,6 +316,16 @@ export function CoveragePage() {
           ) : (
             <HintCard />
           )}
+
+          <RaccourcisCarte
+            cells={cellulesCarte}
+            etatCellules={etatCellules}
+            selected={selected}
+            onSelect={(code) => {
+              setLevel('department');
+              setSelected(code);
+            }}
+          />
 
           <TopList top={stats.top} selected={selected} onSelect={setSelected} />
         </aside>
@@ -422,7 +442,7 @@ function KpiCard({
   progress,
 }: {
   label: string;
-  value: string;
+  value: ReactNode;
   sublabel?: string;
   tone: Tone;
   progress?: number;
@@ -476,7 +496,7 @@ function SelectionCard({
         </div>
         <button
           onClick={onClose}
-          className="rounded-full p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+          className="rounded-full p-1 text-slate-500 transition hover:bg-slate-100 hover:text-slate-700"
           aria-label="Désélectionner"
         >
           <svg viewBox="0 0 20 20" className="h-4 w-4"><path d="M6 6l8 8M14 6l-8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
@@ -494,6 +514,7 @@ function SelectionCard({
       {estDepartement ? (
         <div className="mt-4 flex flex-col gap-2">
           {/* Étape 1 — Récupérer (découverte seule), APRÈS confirmation. */}
+          <SiDroit droit="lancerCollecte">
           <Button onClick={onRecuperer}>
             Récupérer {VOLUME_COLLECTE} entreprises de ce département
           </Button>
@@ -505,6 +526,7 @@ function SelectionCard({
           >
             Enrichir (emails · téléphones · dirigeants)
           </button>
+          </SiDroit>
           {/* Lot 4 — voir la liste déjà filtrée sur ce département. */}
           <Link
             to="/companies"
@@ -553,7 +575,7 @@ function TopList({
     <div className="rounded-2xl bg-white/80 p-4 ring-1 ring-slate-200/60 shadow-[var(--shadow-card)] backdrop-blur-sm">
       <div className="mb-3 flex items-center justify-between">
         <div className="text-sm font-semibold text-slate-900">Top zones</div>
-        <div className="text-xs font-medium uppercase tracking-wider text-slate-400">Triées · entreprises</div>
+        <div className="text-xs font-medium uppercase tracking-wider text-slate-500">Triées · entreprises</div>
       </div>
       {!hasData ? (
         <div className="rounded-xl bg-slate-50 p-4 text-center">

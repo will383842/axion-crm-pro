@@ -96,12 +96,24 @@ final class DepotSanteDb implements DepotSante
         return array_values(array_map(static fn ($r): array => ['type' => (string) $r->type, 'ressource' => (string) $r->ressource, 'statut' => (string) $r->statut, 'pause' => (bool) $r->pause], $l));
     }
 
-    /** @return list<array{0: string, 1: string}> */
+    /**
+     * Lu espace par espace : `envoi_serveurs` est sous RLS forcée, une lecture sans espace ne rend aucune ligne sous `axion_app`.
+     * Espaces à la corbeille compris : un serveur resté actif doit rester surveillé.
+     *
+     * @return list<array{0: string, 1: string}>
+     */
     public function serveursActifs(): array
     {
-        $l = WorkspaceContext::runWithoutScope('supervision de santé : parcourt les serveurs d’envoi de tous les espaces', fn () => DB::table('envoi_serveurs')->where('actif', true)->orderBy('workspace_id')->orderBy('source')->get(['workspace_id', 'source']));
+        $serveurs = [];
+        foreach (DB::table('workspaces')->orderBy('id')->pluck('id') as $espace) {
+            $ws = (string) $espace;
+            $sources = WorkspaceContext::run($ws, fn () => DB::table('envoi_serveurs')->where('workspace_id', $ws)->where('actif', true)->orderBy('source')->pluck('source'));
+            foreach ($sources as $source) {
+                $serveurs[] = [$ws, (string) $source];
+            }
+        }
 
-        return array_values(array_map(static fn ($r): array => [(string) $r->workspace_id, (string) $r->source], $l->all()));
+        return $serveurs;
     }
 
     public function dernierReleveImap(string $ws, ?string $boite = null): ?DateTimeImmutable

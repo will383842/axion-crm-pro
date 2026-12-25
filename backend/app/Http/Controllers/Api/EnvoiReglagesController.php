@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Envoi\Conformite\LecteurOppositions;
 use App\Envoi\Reglages\AssouplissementRefuse;
 use App\Envoi\Reglages\DepotAlertes;
 use App\Envoi\Reglages\DepotReglages;
@@ -9,7 +10,6 @@ use App\Envoi\Reglages\ReglesPrudence;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 /**
  * R14b : réglages d'envoi (contrat openapi/envoi/conformite.yaml). On ne peut que DURCIR (sens porté par ReglesPrudence).
@@ -21,6 +21,9 @@ class EnvoiReglagesController extends ApiController
 
     private const CHAMPS_REGLES = ['pause_si_refus_pct', 'pause_si_plaintes_pour_mille', 'test_du_matin_bloquant', 'frein_reponses_par_jour',
         'pression_max_par_organisation_30j', 'heure_de', 'heure_a', 'jours_ouvres_seulement'];
+
+    /** Champ facultatif en écriture (anciens clients), toujours présent en lecture. */
+    private const CHAMP_DELAI = 'delai_recontact_jours';
 
     public function __construct(private readonly DepotReglages $depot) {}
 
@@ -38,7 +41,7 @@ class EnvoiReglagesController extends ApiController
             return $this->erreur('validation', $faute);
         }
 
-        return $this->durcir(array_intersect_key($d, array_flip(self::CHAMPS_REGLES)), $r, fn () => $this->vueRegles());
+        return $this->durcir(array_intersect_key($d, array_flip([...self::CHAMPS_REGLES, self::CHAMP_DELAI])), $r, fn () => $this->vueRegles());
     }
 
     public function reglages(): JsonResponse
@@ -69,7 +72,8 @@ class EnvoiReglagesController extends ApiController
         $ws = $this->ws();
         $regles = $alertes->regles($ws);
         $canaux = array_values(array_unique(array_merge(...array_map(fn (array $x): array => $x['actif'] ? $x['canaux'] : [], $regles))));
-        $oppositions = (int) WorkspaceContext::run($ws, fn () => DB::table('envoi_oppositions')->where('workspace_id', $ws)->count());
+        // Le même compte que le registre (lien, manuel et import).
+        $oppositions = WorkspaceContext::run($ws, fn (): int => app(LecteurOppositions::class)->resume($ws)['total']);
         // Aucune source automatique ne confirme ces boucles : elles restent « à faire » (jamais un faux « fait »).
         $boucles = array_map(
             fn (string $n): array => ['nom' => $n, 'etat' => 'a_faire', 'detail' => 'À confirmer par le responsable du projet : aucune source automatique ne le vérifie.'],
@@ -105,6 +109,10 @@ class EnvoiReglagesController extends ApiController
     {
         $d = $r->json()->all();
         foreach (['raison_sociale' => 200, 'forme' => 50, 'adresse_postale' => 500, 'signature' => 2000, 'bloc_information' => 4000] as $c => $max) {
+            // Le middleware global change « » en `null` : un champ envoyé vide reste un texte vide.
+            if (array_key_exists($c, $d)) {
+                $d[$c] ??= '';
+            }
             if (! is_string($d[$c] ?? null) || mb_strlen($d[$c]) > $max) {
                 return $this->erreur('validation', "« {$c} » doit être un texte d’au plus {$max} caractères.");
             }
@@ -152,7 +160,7 @@ class EnvoiReglagesController extends ApiController
     /** @return array<string, mixed> */
     private function vueRegles(): array
     {
-        return array_intersect_key($this->depot->effectives($this->ws()), array_flip(self::CHAMPS_REGLES));
+        return array_intersect_key($this->depot->effectives($this->ws()), array_flip([...self::CHAMPS_REGLES, self::CHAMP_DELAI]));
     }
 
     /** @return array<string, mixed> */

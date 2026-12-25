@@ -11,9 +11,9 @@ use App\Envoi\Depot\DepotSocle;
 use App\Support\WorkspaceContext;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\AccordFeuVert;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -41,7 +41,7 @@ function ripgEspace(): string
 {
     $id = (string) Str::uuid();
     DB::table('workspaces')->insert(['id' => $id, 'name' => 'Ripg', 'slug' => 'ripg-' . substr($id, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
-    Artisan::call('envoi:temoins-off', ['workspace' => $id, '--auteur' => 'test']);
+    AccordFeuVert::sortirDesTemoins($id);
     WorkspaceContext::run($id, fn () => DB::table('envoi_journal_commandes')->insert([
         'workspace_id' => $id, 'commande' => 'tableau_valide', 'auteur' => 'test', 'details' => '{}',
         'jour' => '2026-11-10', 'cree_le' => '2026-11-10 08:00:00+01',

@@ -21,13 +21,14 @@ import {
   Card,
   Champ,
   EmptyState,
+  Chiffre,
   KpiCard,
   PageHeader,
   QueryErrorState,
   SearchInput,
   Toolbar,
 } from '@/components/ui';
-import { api } from '@/lib/api';
+import { api, messageExport } from '@/lib/api';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { FERMEES_INCLURE } from '@/features/companies/fermees';
 import { useReseauxOrigine } from '@/features/envoi/creation/api';
@@ -130,8 +131,8 @@ function PersonnesContent() {
       a.remove();
       URL.revokeObjectURL(url);
       toast.success('Export CSV téléchargé');
-    } catch {
-      toast.error('Export impossible : droit d’export requis.');
+    } catch (e) {
+      toast.error(messageExport(e, 'Export impossible : droit d’export requis.'));
     } finally {
       setExporting(false);
     }
@@ -139,6 +140,7 @@ function PersonnesContent() {
 
   const rows = list.data?.data ?? [];
   const c = counts.data;
+  const chiffre = (n: number | undefined) => <Chiffre valeur={c === undefined ? null : (n ?? 0)} enAttente />;
   const sources = Object.keys(c?.by_source ?? {});
   // Un 422 (filtre refusé) est affiché tel quel, même quand la liste précédente reste à l'écran.
   const refus =
@@ -170,10 +172,10 @@ function PersonnesContent() {
       ) : (
         <>
           <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <KpiCard label="Abonnés à la newsletter" value={c?.by_statut_lettre.abonne ?? 0} tone="sky" />
-            <KpiCard label="Demandeurs du guide sans abonnement" value={c?.by_statut_lettre.aucun ?? 0} tone="violet" />
-            <KpiCard label="À rattacher" value={c?.non_rattachees ?? 0} tone="amber" />
-            <KpiCard label="Désabonnés" value={c?.by_statut_lettre.desabonne ?? 0} tone="slate" />
+            <KpiCard label="Abonnés à la newsletter" value={chiffre(c?.by_statut_lettre.abonne)} tone="sky" />
+            <KpiCard label="Demandeurs du guide sans abonnement" value={chiffre(c?.by_statut_lettre.aucun)} tone="violet" />
+            <KpiCard label="À rattacher" value={chiffre(c?.non_rattachees)} tone="amber" />
+            <KpiCard label="Désabonnés" value={chiffre(c?.by_statut_lettre.desabonne)} tone="slate" />
           </div>
 
           <Toolbar
@@ -245,7 +247,7 @@ function PersonnesContent() {
               </>
             }
             right={
-              <Button variant="secondary" size="sm" disabled={exporting} onClick={() => void exporter()}>
+              <Button droit="exporter" variant="secondary" size="sm" disabled={exporting} onClick={() => void exporter()}>
                 {exporting ? 'Export…' : 'Exporter le segment (CSV)'}
               </Button>
             }

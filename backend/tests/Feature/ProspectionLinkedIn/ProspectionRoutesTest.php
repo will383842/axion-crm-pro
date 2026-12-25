@@ -2,7 +2,9 @@
 
 namespace Tests\Feature\ProspectionLinkedIn;
 
+use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Envoi\Conformite\RegistreOppositionLinkedin;
+use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
@@ -133,6 +135,121 @@ test('opposition avec fiche rattachée ⇒ registre LinkedIn + registre adresse 
     }
 });
 
+test('opposition, même profil sur plusieurs contacts : l\'adresse de chacun est inscrite, jamais une adresse portée par quelqu\'un d\'autre', function () {
+    foreach (LIC_MODES as $mode) {
+        $ws = $this->espace->id;
+        $slug = "exemple.multi-{$mode}";
+        $lien = "https://www.linkedin.com/in/{$slug}/";
+        $contact = function (string $nom, ?string $email, ?string $lien, array $fiche = []) use ($ws): int {
+            $org = DB::table('companies')->insertGetId($fiche + ['workspace_id' => $ws, 'siren' => (string) random_int(900000000, 999999999), 'denomination' => "Societe {$nom}", 'created_at' => now(), 'updated_at' => now()]);
+
+            return DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => $org, 'last_name' => $nom, 'email' => $email, 'linkedin_url' => $lien, 'created_at' => now(), 'updated_at' => now()]);
+        };
+        $adresse = fn (string $x): string => "{$x}-{$mode}@example.test";
+        $contact('Un', $adresse('un'), $lien);
+        $contact('Deux', $adresse('deux'), "https://fr.linkedin.com/in/{$slug}?trk=x");
+        $contact('Voisin', $adresse('voisin'), "https://www.linkedin.com/in/{$slug}-autre");        // un autre profil, au début semblable
+        $contact('Partage', $adresse('partage'), $lien);
+        $contact('Collegue', $adresse('partage'), null);                                               // la même adresse, sans qu'on sache que c'est elle
+        $contact('Boite', $adresse('boite'), $lien, ['email_generic' => $adresse('boite')]);           // l'adresse générale d'une fiche
+        $p = licProspect($ws, $this->proprio->id, ['linkedin_slug' => $slug]);
+        licSous($mode);
+        $this->actingAs($this->proprio)->postJson(LIC_BASE . "/prospects/{$p}/gestes", ['geste' => 'opposition'], ['Idempotency-Key' => licCle()])->assertOk()->assertJsonPath('etat', 'ecarte');
+        DB::statement('RESET ROLE');
+
+        $inscrite = fn (string $x): bool => DB::table('envoi_oppositions_registre')->where('workspace_id', $ws)->where('portee', 'adresse')->where('empreinte', ListeSuppression::empreinte($adresse($x)))->exists();
+        expect(array_map($inscrite, ['un', 'deux', 'voisin', 'partage', 'boite']))->toBe([true, true, false, false, false], $mode);
+    }
+});
+
+/** Un contact sur sa propre fiche. */
+function licContact(string $ws, string $nom, ?string $email, ?string $lien): int
+{
+    $org = DB::table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => (string) random_int(900000000, 999999999), 'denomination' => "Societe {$nom}", 'created_at' => now(), 'updated_at' => now()]);
+
+    return DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => $org, 'last_name' => $nom, 'email' => $email, 'linkedin_url' => $lien, 'created_at' => now(), 'updated_at' => now()]);
+}
+
+function licInscrit(string $ws, string $slug, ?string $email = null): bool
+{
+    return $email === null
+        ? DB::table('envoi_oppositions_linkedin')->where('workspace_id', $ws)->where('empreinte', RegistreOppositionLinkedin::empreinte($slug))->exists()
+        : DB::table('envoi_oppositions_registre')->where('workspace_id', $ws)->where('portee', 'adresse')->where('empreinte', ListeSuppression::empreinte($email))->exists();
+}
+
+test('opposition : une adresse que le registre n\'accepte pas est écartée, le refus est toujours enregistré', function (string $mode, bool $relie) {
+    foreach (['jérôme@example.test', 'jean@société.test', 'a@example.test, b@example.test', 'jean@'] as $i => $adresse) {
+        $ws = $this->espace->id;
+        $slug = "exemple-invalide-{$i}";
+        $contact = licContact($ws, "Invalide {$i}", $adresse, "https://www.linkedin.com/in/{$slug}");
+        licContact($ws, "Valide {$i}", "valide-{$i}@example.test", "https://www.linkedin.com/in/{$slug}/");
+        $p = licProspect($ws, $this->proprio->id, ['linkedin_slug' => $slug, 'contact_id' => $relie ? $contact : null]);
+        licSous($mode);
+        $this->actingAs($this->proprio)->postJson(LIC_BASE . "/prospects/{$p}/gestes", ['geste' => 'opposition'], ['Idempotency-Key' => licCle()])->assertOk()->assertJsonPath('etat', 'ecarte');
+        DB::statement('RESET ROLE');
+        expect(licInscrit($ws, $slug))->toBeTrue($adresse)->and(licInscrit($ws, $slug, "valide-{$i}@example.test"))->toBeTrue($adresse)->and(licInscrit($ws, $slug, $adresse))->toBeFalse($adresse);
+    }
+})->with(['app', 'proprio'])->with(['contact relié' => true, 'autre contact' => false]);
+
+test('opposition : la recherche des adresses, ou leur inscription, échoue ⇒ le refus du profil reste enregistré, et un rejeu complète', function (string $panne) {
+    $ws = $this->espace->id;
+    licContact($ws, 'Panne', 'panne@example.test', 'https://www.linkedin.com/in/exemple-panne');
+    $p = licProspect($ws, $this->proprio->id, ['linkedin_slug' => 'exemple-panne']);
+    [$casser, $reparer] = $panne === 'recherche'
+        ? ['ALTER TABLE media RENAME TO media_x', 'ALTER TABLE media_x RENAME TO media']
+        : ["CREATE FUNCTION lic_panne2() RETURNS trigger AS \$f\$ BEGIN RAISE EXCEPTION 'panne'; END \$f\$ LANGUAGE plpgsql; CREATE TRIGGER lic_panne2 BEFORE INSERT ON envoi_oppositions_registre FOR EACH ROW EXECUTE FUNCTION lic_panne2()", 'DROP TRIGGER lic_panne2 ON envoi_oppositions_registre'];
+    $cle = licCle();
+    $opposer = fn () => $this->actingAs($this->proprio)->postJson(LIC_BASE . "/prospects/{$p}/gestes", ['geste' => 'opposition'], ['Idempotency-Key' => $cle])->assertOk()->assertJsonPath('etat', 'ecarte');
+
+    DB::unprepared($casser);
+    $opposer();
+    expect(licInscrit($ws, 'exemple-panne'))->toBeTrue()->and(licInscrit($ws, '', 'panne@example.test'))->toBeFalse();
+    DB::unprepared($reparer);
+    $opposer();
+    expect(licInscrit($ws, '', 'panne@example.test'))->toBeTrue();
+})->with(['recherche', 'inscription']);
+
+test('opposition : une adresse partagée est reconnue malgré une espace, la casse ou un alias', function () {
+    foreach (['espace' => ' zoe@example.test', 'casse' => 'ZOE@Example.Test', 'insécable' => "zoe\u{00A0}@example.test", 'alias' => 'zoe+salon@example.test', 'point' => 'zoe@example.test.'] as $cas => $ecriture) {
+        $x = Str::slug($cas);
+        $ws = $this->espace->id;
+        licContact($ws, "Zoe {$x}", "zoe-{$x}+perso@example.test", "https://www.linkedin.com/in/exemple-{$x}");
+        licContact($ws, "Collegue {$x}", str_ireplace('zoe', "zoe-{$x}", $ecriture), null);
+        $p = licProspect($ws, $this->proprio->id, ['linkedin_slug' => "exemple-{$x}"]);
+        $this->actingAs($this->proprio)->postJson(LIC_BASE . "/prospects/{$p}/gestes", ['geste' => 'opposition'], ['Idempotency-Key' => licCle()])->assertOk();
+        expect(licInscrit($ws, "exemple-{$x}"))->toBeTrue($cas)->and(licInscrit($ws, '', "zoe-{$x}+perso@example.test"))->toBeFalse($cas);
+    }
+});
+
+test('opposition : adresse partagée dans un champ à deux adresses, ou sous un domaine accentué en majuscules, reconnue ; une voisine ne l\'est pas', function (string $sienne, string $collegue, bool $inscrite) {
+    foreach (LIC_MODES as $mode) {
+        $ws = $this->espace->id;
+        $x = Str::lower(Str::random(6));
+        [$sienne2, $collegue2] = [str_replace('zoe', "zoe{$x}", $sienne), str_ireplace('zoe', "zoe{$x}", $collegue)];
+        licContact($ws, "Zoe {$x}", $sienne2, "https://www.linkedin.com/in/exemple-{$x}");
+        licContact($ws, "Collegue {$x}", $collegue2, null);
+        $p = licProspect($ws, $this->proprio->id, ['linkedin_slug' => "exemple-{$x}"]);
+        licSous($mode);
+        $this->actingAs($this->proprio)->postJson(LIC_BASE . "/prospects/{$p}/gestes", ['geste' => 'opposition'], ['Idempotency-Key' => licCle()])->assertOk();
+        DB::statement('RESET ROLE');
+        expect(licInscrit($ws, "exemple-{$x}"))->toBeTrue($mode)->and(licInscrit($ws, '', $sienne2))->toBe($inscrite, $mode);
+    }
+})->with([
+    'deux adresses' => ['zoe@example.test', 'accueil@example.test, zoe@example.test', false],
+    'deux adresses, espace insécable' => ['zoe@example.test', "Zoe@Example.test\u{00A0}accueil@example.test", false],
+    'domaine accentué en majuscules' => ['zoe@xn--socit-esab.test', 'ZOE@SOCIÉTÉ.TEST', false],
+    'témoin : une voisine dans le champ' => ['zoe@example.test', 'accueil@example.test, zoe.b@example.test', true],
+    'témoin : accents retirés, un autre domaine' => ['zoe@socit.test', 'zoe@société.test', true],
+]);
+
+test('opposition : l\'adresse du contact relié est nettoyée de ses espaces, jamais collée au mot qui la précède', function (string $brute, ?string $attendue) {
+    $ws = $this->espace->id;
+    $p = licProspect($ws, $this->proprio->id, ['linkedin_slug' => 'exemple-espace', 'contact_id' => licContact($ws, 'Espace', $brute, null)]);
+    $this->actingAs($this->proprio)->postJson(LIC_BASE . "/prospects/{$p}/gestes", ['geste' => 'opposition'], ['Idempotency-Key' => licCle()])->assertOk();
+    expect(licInscrit($ws, 'exemple-espace'))->toBeTrue()
+        ->and(DB::table('envoi_oppositions_registre')->where('workspace_id', $ws)->pluck('empreinte')->all())->toBe($attendue === null ? [] : [ListeSuppression::empreinte($attendue)]);
+})->with([["zed\u{00A0}@example.test\u{00A0}", 'zed@example.test'], ["\u{FEFF}zed@example.test", 'zed@example.test'], ["\u{00A0}zed@example.test", 'zed@example.test'], ["Nom\u{00A0}zed@example.test", null]]);
+
 test('opposition sans adresse connue ⇒ registre LinkedIn seul, 0 événement', function () {
     foreach (LIC_MODES as $mode) {
         $p = licProspect($this->espace->id, $this->proprio->id, ['linkedin_slug' => 'exemple-sans-adresse-' . $mode]);
@@ -204,6 +321,52 @@ test('file : un opposé n\'est jamais proposé ; registre illisible ⇒ rien pro
     DB::statement('ALTER TABLE envoi_oppositions_linkedin RENAME TO envoi_oppositions_linkedin_x');
     $r = $this->actingAs($this->proprio)->getJson(LIC_BASE . '/file')->assertOk();
     expect($r->json('prospects'))->toBe([]);
+});
+
+test('entreprise à ne pas démarcher depuis la mise en file ⇒ plus proposée, geste 409, ni écart ni arrêt', function () {
+    foreach (LIC_MODES as $mode) {
+        $this->espace = $this->espace(true);
+        $this->proprio = $this->compte($this->espace, 'owner');
+        $ws = $this->espace->id;
+        $p = licProspect($ws, $this->proprio->id, ['siren' => '920000007']);
+        NePasDemarcher::recevoir($ws, [['siren' => '920000007', 'siret' => null, 'fin_le' => null]]);
+        licSous($mode);
+        expect($this->actingAs($this->proprio)->getJson(LIC_BASE . '/file')->assertOk()->json('prospects'))->toBe([], $mode);
+        $this->actingAs($this->proprio)->postJson(LIC_BASE . "/prospects/{$p}/gestes", ['geste' => 'invitation_faite'], ['Idempotency-Key' => licCle()])
+            ->assertStatus(409)->assertJsonPath('refus', 'ne_pas_demarcher');
+        expect(licVoir($ws, 'pl_prospects', ['id' => $p, 'etat' => 'en_file']))->toBe(1, $mode)->and(licVoir($ws, 'pl_arret'))->toBe(0, $mode)
+            ->and(licVoir($ws, 'pl_journal', ['prospect_id' => $p, 'evenement' => 'invitation_faite']))->toBe(0, $mode);
+    }
+});
+
+test('SIREN de la fiche rattachée refusé, celui du prospect libre ⇒ ni proposé ni gestes (registre, puis à ne pas démarcher)', function () {
+    foreach (LIC_MODES as $mode) {
+        foreach (['oppose' => '123456782', 'ne_pas_demarcher' => '930000005'] as $refus => $sirenFiche) {
+            $this->espace = $this->espace(true);
+            $this->proprio = $this->compte($this->espace, 'owner');
+            $ws = $this->espace->id;
+            $poser = function (string $slug) use ($ws, $sirenFiche): string {
+                $societe = DB::table('companies')->where('workspace_id', $ws)->where('siren', $sirenFiche)->value('id')
+                    ?? DB::table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => $sirenFiche, 'denomination' => 'Societe lic', 'created_at' => now(), 'updated_at' => now()]);
+                $contact = DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => $societe, 'last_name' => 'Nom ' . $slug, 'created_at' => now(), 'updated_at' => now()]);
+
+                return licProspect($ws, $this->proprio->id, ['siren' => '920000007', 'contact_id' => $contact]);
+            };
+            [$lu, $clique] = [$poser('lu'), $poser('clique')];
+            WorkspaceContext::run($ws, fn () => $refus === 'oppose'
+                ? (new RegistreOppositionManuel)->inscrire($ws, 'organisation', $sirenFiche, 'test', 'le fondateur')
+                : NePasDemarcher::exclureSansFin($ws, $sirenFiche));
+            licSous($mode);
+            // Le geste d'abord : la lecture de la file écarte les opposés, elle masquerait ce que le geste contrôle.
+            $this->actingAs($this->proprio)->postJson(LIC_BASE . "/prospects/{$clique}/gestes", ['geste' => 'invitation_faite'], ['Idempotency-Key' => licCle()])
+                ->assertStatus(409)->assertJsonPath('refus', $refus);
+            DB::statement('RESET ROLE');
+            DB::table('pl_arret')->insert(['workspace_id' => $ws, 'expediteur_user_id' => $this->proprio->id, 'geste' => 'reprise', 'motif' => 'reprise du test fictif', 'auteur' => 'test', 'declencheur' => 'humain']);
+            licSous($mode);
+            expect(array_column($this->actingAs($this->proprio)->getJson(LIC_BASE . '/file')->assertOk()->json('prospects'), 'id'))->not->toContain($lu);
+            expect(licVoir($ws, 'pl_journal', ['evenement' => 'invitation_faite']))->toBe(0, $mode);
+        }
+    }
 });
 
 test('aucune route ne supprime ; aucune requête sortante', function () {

@@ -12,7 +12,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { toast } from 'sonner';
-import { Button, Card, CardTitle, EmptyState, Input, PageHeader, QueryErrorState, StatusPill } from '@/components/ui';
+import { Button, Card, CardTitle, EmptyState, Input, PageHeader, QueryErrorState, StatusPill, SiDroit } from '@/components/ui';
 import { api, messageApiLisible } from '@/lib/api';
 import { BadgeOpposee } from './BadgeOpposee';
 import { ContenusAccordsCard } from './ContenusAccordsCard';
@@ -156,13 +156,13 @@ function PersonneDetailContent() {
         <div className="flex flex-col gap-4">
           <Card>
             <CardTitle>Identité</CardTitle>
-            <dl className="mt-2 flex flex-col gap-1 text-xs text-slate-600 dark:text-slate-300">
+            <div className="mt-2 flex flex-col gap-1 text-xs text-slate-600 dark:text-slate-300">
               <div>
                 {personne.email ?? '—'} <BadgeOpposee opposition={personne.opposition} />
               </div>
-              <div className="text-slate-400">{NATURE_EMAIL_LABELS[personne.email_nature]}</div>
-              <div className="text-slate-400">Base légale : {baseLegale(personne.legal_basis)}</div>
-              <div className="text-slate-400">Conservée : aucune suppression automatique</div>
+              <div className="text-slate-500">{NATURE_EMAIL_LABELS[personne.email_nature]}</div>
+              <div className="text-slate-500">Base légale : {baseLegale(personne.legal_basis)}</div>
+              <div className="text-slate-500">Conservée : aucune suppression automatique</div>
               <Link
                 to="/console/personnes/$personKey"
                 params={{ personKey: personne.person_key }}
@@ -170,7 +170,7 @@ function PersonneDetailContent() {
               >
                 Tout l’historique de cette personne
               </Link>
-            </dl>
+            </div>
           </Card>
 
           <Card>
@@ -187,7 +187,7 @@ function PersonneDetailContent() {
                   {abonnement.desabonne_at !== null && <div>Désabonné le {formatDate(abonnement.desabonne_at)}</div>}
                 </>
               )}
-              <p className="mt-1 text-xs text-slate-400">
+              <p className="mt-1 text-xs text-slate-500">
                 Copie du consentement : la preuve (texte, horodatage, double confirmation) reste sur le site.
               </p>
             </div>
@@ -203,13 +203,14 @@ function PersonneDetailContent() {
               </p>
             ) : !personne.prospection_autorisee ? (
               <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                Non rattachée. Le rattachement est fermé : il ferait entrer la personne dans le hub et les audiences, qui
+                Non rattachée. Le rattachement est fermé : il ferait entrer la personne dans le hub et les segments, qui
                 servent à la prospection.
               </p>
             ) : (
+              <SiDroit droit="modifier" sinon={<p className="mt-2 text-xs text-slate-500">Non rattachée.</p>}>
               <div className="mt-2 flex flex-col gap-2">
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Non rattachée. Une fois rattachée, elle rejoint le hub de contacts et les audiences.
+                  Non rattachée. Une fois rattachée, elle rejoint le hub de contacts et les segments.
                 </p>
                 <ChoixEntreprise
                   valeur={entrepriseChoisie}
@@ -241,6 +242,7 @@ function PersonneDetailContent() {
                   Rattacher à cette entreprise
                 </Button>
               </div>
+              </SiDroit>
             )}
           </Card>
         </div>
@@ -248,6 +250,7 @@ function PersonneDetailContent() {
         <div className="flex flex-col gap-4">
           <Card>
             <CardTitle>Tâches et relances</CardTitle>
+            <SiDroit droit="modifier">
             <div className="mt-2 flex flex-wrap items-end gap-2">
               <Input
                 value={titre}
@@ -261,17 +264,18 @@ function PersonneDetailContent() {
                 Poser
               </Button>
             </div>
+            </SiDroit>
             {taches.length === 0 ? (
               <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Aucune tâche.</p>
             ) : (
               <ul className="mt-3 flex flex-col gap-2">
                 {taches.map((t) => (
                   <li key={t.id} className="flex items-center justify-between gap-2 text-xs">
-                    <span className={t.done_at !== null ? 'text-slate-400 line-through' : 'text-slate-800 dark:text-slate-100'}>
+                    <span className={t.done_at !== null ? 'text-slate-500 line-through' : 'text-slate-800 dark:text-slate-100'}>
                       {t.title} {t.due_at !== null && <>· échéance {formatDate(t.due_at)}</>}
                     </span>
                     {t.done_at === null && (
-                      <Button variant="secondary" size="sm" disabled={terminer.isPending} onClick={() => terminer.mutate(t.id)}>
+                      <Button droit="modifier" variant="secondary" size="sm" disabled={terminer.isPending} onClick={() => terminer.mutate(t.id)}>
                         Terminer
                       </Button>
                     )}
@@ -291,7 +295,7 @@ function PersonneDetailContent() {
               <ol className="mt-3 flex flex-col gap-3">
                 {timeline.map((entry) => (
                   <li key={entry.id} className="border-l-2 border-slate-200 pl-3 dark:border-slate-700">
-                    <div className="text-xs text-slate-400">{formatDate(entry.occurred_at)}</div>
+                    <div className="text-xs text-slate-500">{formatDate(entry.occurred_at)}</div>
                     <div className="text-sm text-slate-900 dark:text-white">{entry.title ?? entry.kind}</div>
                   </li>
                 ))}

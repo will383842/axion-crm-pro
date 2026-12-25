@@ -12,12 +12,14 @@ import { toast } from 'sonner';
 import {
   Users2, Plus, RefreshCw, Power, Trash2, MoreVertical, Clock,
 } from 'lucide-react';
-import { api, messageApiLisible } from '@/lib/api';
-import { AUDIENCES_KEY, chargerAudiences } from './listeAudiences';
+import { api, LectureDegradee, messageApiLisible } from '@/lib/api';
+import { AlerteMiseAJour } from './AlerteMiseAJour';
+import { AUDIENCES_KEY, chargerAudiences, derniereConnue, messageApresClic } from './listeAudiences';
 import {
   Button,
   Card,
   DropdownMenu,
+  Chiffre,
   EmptyState,
   KpiCard,
   PageHeader,
@@ -26,6 +28,7 @@ import {
   StatusPill,
   type MenuItem,
 } from '@/components/ui';
+import { useMesPermissions } from '@/lib/permissions';
 
 // ---------------------------------------------------------------------------
 // Types (locaux — gardés ici tant que features/audiences/types.ts n'existe pas)
@@ -51,6 +54,10 @@ export interface EmailAudience {
   auto_refresh: boolean;
   member_count: number;
   refreshed_at: string | null;
+  /** Le début du calcul en file d'un grand segment (`refreshed_at` est alors vide). */
+  calcul_en_cours_depuis?: string | null;
+  /** La date du segment, sinon celle du journal ; null : pas connue. */
+  derniere_mise_a_jour_connue?: string | null;
   created_at: string;
   /** 2026-09-30 — à qui écrire dans chaque organisation. */
   destinataires?: ReglageDestinataires;
@@ -65,6 +72,7 @@ export interface EmailAudience {
 // Page
 // ---------------------------------------------------------------------------
 export function AudiencesListPage() {
+  const lectureSeule = useMesPermissions().refuse('modifier');
   const navigate = useNavigate();
   const qc = useQueryClient();
 
@@ -76,7 +84,10 @@ export function AudiencesListPage() {
 
   const audiences = useMemo<EmailAudience[]>(() => data?.data ?? [], [data]);
   // P0-3 — une panne n'est pas une liste vide : sans `data`, l'échec s'affiche.
-  const echec = error !== null && data === undefined;
+  // Une réponse « dégradée » (le serveur n'a pas pu lire) en est une aussi.
+  const degrade = data?.degraded === true;
+  const echec = degrade || (error !== null && data === undefined);
+  const chiffre = (n: number) => <Chiffre valeur={data === undefined ? null : n} enAttente />;
 
   const totals = useMemo(() => {
     let active = 0;
@@ -90,7 +101,7 @@ export function AudiencesListPage() {
 
   const refreshMutation = useMutation({
     mutationFn: async (id: number) => (await api.post<{ data: EmailAudience }>(`/audiences/${id}/refresh`)).data,
-    onSuccess: () => { toast.success('Audience rafraîchie'); void qc.invalidateQueries({ queryKey: ['audiences'] }); },
+    onSuccess: (r) => { toast.success(messageApresClic(r.data)); void qc.invalidateQueries({ queryKey: ['audiences'] }); },
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Mise à jour impossible'),
   });
   const toggleMutation = useMutation({
@@ -101,7 +112,7 @@ export function AudiencesListPage() {
   });
   const deleteMutation = useMutation({
     mutationFn: async (id: number) => api.delete(`/audiences/${id}`),
-    onSuccess: () => { toast.success('Audience supprimée'); void qc.invalidateQueries({ queryKey: ['audiences'] }); },
+    onSuccess: () => { toast.success('Segment supprimé'); void qc.invalidateQueries({ queryKey: ['audiences'] }); },
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Suppression impossible'),
   });
 
@@ -112,41 +123,43 @@ export function AudiencesListPage() {
         subtitle="Des listes d'entreprises et de contacts mises à jour chaque nuit, prêtes pour un envoi."
         actions={
           <Button
+            droit="modifier"
             variant="primary"
             size="md"
             iconLeft={<Plus className="h-4 w-4" />}
             onClick={() => { void navigate({ to: '/audiences/new' }); }}
           >
-            Nouvelle audience
+            Nouveau segment
           </Button>
         }
       />
 
       {/* KPIs — masqués en cas d'échec : des zéros y seraient inventés. */}
       {echec ? null : <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3">
-        <KpiCard tone="sky"     label="Total audiences" value={totals.all}     sublabel="segments configurés" />
-        <KpiCard tone="emerald" label="Actives"         value={totals.active}  sublabel="mises à jour chaque nuit" />
-        <KpiCard tone="violet"  label="Membres cumul"   value={totals.members.toLocaleString('fr-FR')} sublabel="entreprises × audiences" />
+        <KpiCard tone="sky"     label="Total" value={chiffre(totals.all)}     sublabel="segments créés" />
+        <KpiCard tone="emerald" label="Actifs"          value={chiffre(totals.active)}  sublabel="mis à jour chaque nuit" />
+        <KpiCard tone="violet"  label="Membres cumul"   value={chiffre(totals.members)} sublabel="entreprises × segments" />
       </div>}
 
       {/* Body */}
       {echec ? (
-        <QueryErrorState error={error} contexte="les audiences" onRetry={() => void refetch()} />
+        <QueryErrorState error={degrade ? new LectureDegradee() : error} contexte="les segments" onRetry={() => void refetch()} />
       ) : isLoading ? (
         <ListSkeleton />
       ) : audiences.length === 0 ? (
         <EmptyState
           icon={<Users2 className="h-8 w-8" />}
-          title="Aucune audience pour l'instant"
-          description="Créez une audience pour cibler des entreprises par département, taille ou secteur."
+          title="Aucun segment pour l'instant"
+          description={lectureSeule ? 'Les segments créés par votre équipe apparaîtront ici.' : 'Créez un segment pour cibler des entreprises par département, taille ou secteur.'}
           action={
             <Button
+              droit="modifier"
               variant="primary"
               size="md"
               iconLeft={<Plus className="h-4 w-4" />}
               onClick={() => { void navigate({ to: '/audiences/new' }); }}
             >
-              Créer une audience
+              Créer un segment
             </Button>
           }
         />
@@ -159,7 +172,7 @@ export function AudiencesListPage() {
               onRefresh={() => refreshMutation.mutate(a.id)}
               onToggle={() => toggleMutation.mutate(a)}
               onDelete={() => {
-                if (window.confirm(`Supprimer l'audience « ${a.name} » ?`)) {
+                if (window.confirm(`Supprimer le segment « ${a.name} » ?`)) {
                   deleteMutation.mutate(a.id);
                 }
               }}
@@ -185,9 +198,14 @@ function AudienceCard({
   onToggle: () => void;
   onDelete: () => void;
 }) {
-  const menuItems: MenuItem[] = [
+  const { refuse } = useMesPermissions();
+  const derniere = derniereConnue(audience);
+  const modifier: MenuItem[] = refuse('modifier') ? [] : [
     { id: 'refresh', label: 'Rafraîchir', icon: <RefreshCw className="h-3.5 w-3.5" />, onSelect: onRefresh },
     { id: 'toggle',  label: audience.is_active ? 'Désactiver' : 'Activer', icon: <Power className="h-3.5 w-3.5" />, onSelect: onToggle },
+  ];
+  const menuItems: MenuItem[] = refuse('supprimer') ? modifier : [
+    ...modifier,
     { id: 'div',     label: '', divider: true },
     { id: 'delete',  label: 'Supprimer', icon: <Trash2 className="h-3.5 w-3.5" />, destructive: true, onSelect: onDelete },
   ];
@@ -207,23 +225,23 @@ function AudienceCard({
             <p className="mt-0.5 line-clamp-2 text-xs text-slate-500 dark:text-slate-400">{audience.description}</p>
           ) : null}
         </Link>
-        <DropdownMenu
+        {menuItems.length > 0 ? <DropdownMenu
           trigger={
             <button
               type="button"
               aria-label="Actions"
-              className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+              className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
             >
               <MoreVertical className="h-4 w-4" />
             </button>
           }
           items={menuItems}
-        />
+        /> : null}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <StatusPill tone={audience.is_active ? 'success' : 'neutral'} pulse={audience.is_active}>
-          {audience.is_active ? 'Active' : 'Inactive'}
+          {audience.is_active ? 'Actif' : 'Inactif'}
         </StatusPill>
         {audience.auto_refresh ? (
           <StatusPill tone="info">Mise à jour auto</StatusPill>
@@ -247,14 +265,16 @@ function AudienceCard({
         Dernière mise à jour :{' '}
         <span
           className="font-medium text-slate-700 dark:text-slate-300"
-          title={audience.refreshed_at ? new Date(audience.refreshed_at).toLocaleString('fr-FR') : undefined}
+          title={derniere ? new Date(derniere).toLocaleString('fr-FR') : undefined}
         >
-          {audience.refreshed_at ? formatRelative(audience.refreshed_at) : 'pas encore faite'}
+          {derniere ? formatRelative(derniere) : 'date inconnue'}
         </span>
       </div>
+      <AlerteMiseAJour segment={audience} />
 
       <div className="mt-1 flex items-center gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
         <Button
+          droit="modifier"
           variant="ghost"
           size="sm"
           iconLeft={<RefreshCw className="h-3.5 w-3.5" />}

@@ -292,6 +292,8 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
     // `Pharmacies\TelephonesFiness` lit `opt_out` en portée `business` pour ne
     // jamais poser un téléphone en opposition sur une fiche. Il n'écrit rien
     // dans cette table, et ne lit pas le vivier.
+    // Filet modifié : pourquoi (2026-12-24) : -1. `Pharmacies\TelephonesFiness` ne lit plus ces tables lui-même : il passe par
+    // `GardeCoordonnees` et `NumeroOppose`, qui lisent davantage de listes.
     // STOP-T4-CRM (2026-11-14) : +1. `Outbound\OppositionSortante` LIT `opt_out`
     // (portée business ou vivier, passée par l'appelant) pour ne signaler au site
     // que les oppositions nées au CRM (liste blanche de sources). Il n'écrit rien
@@ -314,22 +316,53 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
     // Filet modifié : pourquoi — V2-46/47 (#883, 2026-12-16) : +1. `Crm\Collecte\OppositionParCanal` LIT `opt_out`
     // (adresse et téléphone, même vérification que les campagnes) avant d'accepter une fiche collectée. Lecture
     // seule : il n'écrit, n'efface ni ne modifie rien dans cette table.
+    // Filet modifié : pourquoi — V2-49 (#922, 2026-12-17) : +1. `Crm\Campagnes\Segments` LIT `opt_out` et
+    // `email_suppressions` en portée `business` (jamais le vivier), par empreinte, pour EXCLURE d'un segment toute
+    // fiche opposée sur le canal choisi. Lecture seule : il n'écrit, n'efface ni ne modifie rien dans ces tables.
     // Filet modifié : pourquoi — V3-06 : +1. `Crm\Ingest\DeclarationApporteurIngest` LIT `opt_out` (adresse et
     // téléphone, portée `business`, même requête que `DossierClientIngest`) : une personne opposée n'est ni créée ni
     // modifiée par une déclaration d'apporteur. Lecture seule : il n'écrit, n'efface ni ne modifie rien dans cette table.
+    // Filet modifié : pourquoi — MC-03 : +1. `Crm\Ingest\ReseauEnrichissementIngest` LIT `opt_out` par TÉLÉPHONE seulement
+    // (portée `business`) ; l'adresse et le SIREN passent par `StatutOpposition`. Une personne opposée n'est jamais mise en
+    // file. Lecture seule : il n'écrit, n'efface ni ne modifie rien dans cette table.
+    // Filet modifié : pourquoi — Lot 3 F5 (#982, 2026-12-22) : +1. `Crm\Fiche\CanauxContact` LIT `opt_out` en portées
+    // `lettre` et `reseau`, par empreinte, pour afficher l'état de chaque canal. L'effacement n'écrit PAS ces deux portées
+    // (il pose `business` et `vivier`) : le service oppose donc lui-même tous les canaux d'une personne effacée ou en
+    // art. 21 (prouvé dans `CanauxContactTest`). Lecture seule : il n'écrit, n'efface ni ne modifie rien dans cette table.
+    // Filet modifié : pourquoi — V2-04 (#1035, 2026-12-23) : -1. `Crm\Collecte\OppositionParCanal` ne filtre plus aucun univers :
+    // son contrôle du téléphone est passé à `Crm\Collecte\NumeroOppose`, qui lit `opt_out` dans TOUTES les portées (un refus du
+    // vivier ferme aussi un prospect, prouvé dans `ProspectsOppositionNumeroTest`). Plus protecteur, jamais moins.
+    // Filet modifié : pourquoi — V4-03 (#1026, 2026-12-23) : +1. `Crm\EspaceApporteur\OppositionsEntreprise` LIT `opt_out`
+    // (`business`, `lettre`, `reseau`) et `email_suppressions` (`business`) par la seule empreinte d'une adresse, pour écarter de
+    // l'annuaire une fiche reliée à une personne opposée. L'effacement pose `business`, donc y est vu. Lecture seule : il n'écrit,
+    // n'efface ni ne modifie rien dans ces tables, et ne lit pas le vivier.
+    // Filet modifié : pourquoi — V2-26 (#1073, 2026-12-23) : +1. `crm:outbound-rattraper` LIT `opt_out` en portées `business`, `vivier` et
+    // `reseau`, par empreinte, pour retrouver les oppositions générales d'un apporteur restées sans ligne `reseau`. L'effacement pose
+    // `business` et `vivier`, donc y est vu. La commande n'écrit pas elle-même : `Outbound\OppositionSortante`, déjà inscrit, AJOUTE
+    // désormais la ligne `reseau` d'une opposition générale (jamais de modification ni de suppression).
+    // Filet modifié : pourquoi — MC-08 (2026-12-24) : +1. `Outbound\RattrapageTransmissions` LIT `opt_out` en portée `business`, par empreinte, pour
+    // retrouver l'opposition d'une personne transmise par un apporteur que la file a manquée. L'effacement pose `business`, donc y est vu. Lecture
+    // seule : il n'écrit, n'efface ni ne modifie rien dans cette table, et ne lit pas le vivier (une transmission n'y entre jamais).
     expect($fichiers)->toBe([
         'app/Console/Commands/CrmEmailsVerifier.php',
+        'app/Console/Commands/CrmOutboundRattraper.php',
         'app/Console/Commands/CrmPersonnesRattacherDepuisDossiers.php',
-        'app/Crm/Collecte/OppositionParCanal.php',
+        // Filet modifié : pourquoi. Nouveau point de lecture (rebonds observés), portée « business » seule, déjà couverte par
+        // l'effacement. La lecture n'écrit rien ; seul « --appliquer » ajoute des rebonds durs, par ListeSuppression. Rien n'est effacé.
+        'app/Console/Commands/EnvoiRebondsObserves.php',
+        'app/Crm/Campagnes/Segments.php',
+        'app/Crm/EspaceApporteur/OppositionsEntreprise.php',
+        'app/Crm/Fiche/CanauxContact.php',
         'app/Crm/Ingest/DeclarationApporteurIngest.php',
         'app/Crm/Ingest/DossierClientIngest.php',
         'app/Crm/Ingest/PersonnesIngestService.php',
+        'app/Crm/Ingest/ReseauEnrichissementIngest.php',
         'app/Crm/Ingest/SiteSyncIngestService.php',
         'app/Crm/Joignabilite/Joignabilite.php',
         'app/Crm/Opposition/StatutOpposition.php',
         'app/Crm/Outbound/OppositionSortante.php',
+        'app/Crm/Outbound/RattrapageTransmissions.php',
         'app/Crm/Personnes/Abonnements.php',
-        'app/Crm/Pharmacies/TelephonesFiness.php',
         'app/Crm/Presse/LienJournalisteContact.php',
         'app/Crm/Rgpd/SiteGdprService.php',
         'app/Crm/Scraping/ScrapedRecordIngestService.php',

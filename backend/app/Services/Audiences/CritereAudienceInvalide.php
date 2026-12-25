@@ -38,6 +38,6 @@ final class CritereAudienceInvalide extends \InvalidArgumentException
      */
     public static function parce(string $motif): self
     {
-        return new self("Critere d'audience invalide : {$motif}. Une audience dont les criteres ne se compilent pas viserait le workspace entier ; elle est refusee.");
+        return new self("Critère de segment invalide : {$motif}. Un segment dont les critères ne se lisent pas viserait l'espace entier ; il est refusé.");
     }
 }

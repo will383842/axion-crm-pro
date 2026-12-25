@@ -4,7 +4,7 @@
 --
 -- DETTE K7-D2 (à prouver au banc K10) : ce fichier est ecrit d'apres la documentation de reference de KumoMTA
 -- (configure_log_hook, should_enqueue_log_record, get_queue_config, custom_lua), sans KumoMTA reel ici : seul un test
--- STATIQUE le garde. A prouver au banc K10 : (1) un seul handler `get_queue_config` coexiste avec ceux d'init.lua,
+-- STATIQUE le garde. A prouver au banc K10 : (1) le handler `get_queue_config` UNIQUE d'init.lua appelle bien M.config_file(),
 -- (2) la garde anti-boucle suffit, (3) le 451 declenche bien un nouvel essai, (4) la meta `espace` arrive au relais.
 local kumo = require 'kumo'
 
@@ -14,7 +14,7 @@ local FILE = 'axion_loghook'
 -- en-tete. Le relais le compare AVANT de lire le corps (403 sinon). Absent ou < 32 caracteres : rien n'est envoye.
 local FICHIER_SECRET = '/etc/axion-envoi/loghook/relais.secret'
 
--- INTERRUPTEUR : le hook est DESACTIVE par defaut (le relais n'a ni main ni unite systemd : K7-D5). Il ne s'active que si
+-- INTERRUPTEUR : le hook est DESACTIVE par defaut (relais : axion-loghook.service). Il ne s'active que si
 -- AXION_LOGHOOK_ACTIF=1 est pose pour le conteneur (docker-compose.yml ; installer.sh seulement avec --avec-loghook).
 local ACTIF = os.getenv('AXION_LOGHOOK_ACTIF') == '1'
 
@@ -53,6 +53,23 @@ function M.configurer()
   }
 end
 
+-- ENV-POOL-C : configuration de la file du log hook, APPELEE par l'unique handler `get_queue_config` d'init.lua.
+-- Renvoie la configuration pour la file `axion_loghook` (hook actif seulement), sinon nil : init.lua applique alors son propre choix.
+function M.config_file(domain)
+  if not ACTIF or domain ~= FILE then
+    return nil
+  end
+  return kumo.make_queue_config {
+    protocol = { custom_lua = { constructor = 'make.axion_loghook' } },
+    -- Expiration : un enregistrement que le relais n'accepte jamais ne reste pas en file indefiniment.
+    -- PERTE ASSUMEE (K7-D11) : passe 2 jours, un enregistrement non livre au relais EXPIRE sans alerte cote hook (la file
+    -- du hook n'est pas journalisee : garde anti-boucle). Surveiller la profondeur de la file `axion_loghook` (metrique
+    -- KumoMTA scheduled_count{queue="axion_loghook"}) au banc K10 ; voir README.
+    max_age = '2 days',
+    max_retry_interval = '10 minutes',
+  }
+end
+
 if ACTIF then
   -- Renvoie TOUJOURS true ou false (jamais nil). Garde anti-boucle : un enregistrement de la file du hook lui-meme
   -- n'est jamais re-journalise vers le hook.
@@ -68,20 +85,7 @@ if ACTIF then
     return false
   end)
 
-  kumo.on('get_queue_config', function(domain, tenant, campaign, routing_domain)
-    if domain == FILE then
-      return kumo.make_queue_config {
-        protocol = { custom_lua = { constructor = 'make.axion_loghook' } },
-        -- Expiration : un enregistrement que le relais n'accepte jamais ne reste pas en file indefiniment.
-        -- PERTE ASSUMEE (K7-D11) : passe 2 jours, un enregistrement non livre au relais EXPIRE sans alerte cote hook (la file
-        -- du hook n'est pas journalisee : garde anti-boucle). Surveiller la profondeur de la file `axion_loghook` (metrique
-        -- KumoMTA scheduled_count{queue="axion_loghook"}) au banc K10 ; voir README.
-        max_age = '2 days',
-        max_retry_interval = '10 minutes',
-      }
-    end
-    return kumo.make_queue_config {} -- toutes les autres files : configuration par defaut
-  end)
+  -- (ENV-POOL-C) PAS de handler `get_queue_config` ici : un seul existe, celui d'init.lua, qui appelle M.config_file().
 
   kumo.on('make.axion_loghook', function(domain, tenant, campaign)
     local connection = {}

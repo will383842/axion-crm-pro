@@ -9,8 +9,6 @@
  */
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useRouterState } from '@tanstack/react-router';
-import { useQuery } from '@tanstack/react-query';
-import { api } from '@/lib/api';
 import {
   LayoutDashboard,
   Building2,
@@ -51,17 +49,20 @@ import {
   List,
   UserX,
   Handshake,
+  UserSearch,
   History,
   Gauge,
+  UserCheck,
 } from 'lucide-react';
 import { cn, Tooltip } from '@/components/ui';
-import { fileLinkedinDisponible } from './useDrapeauxMenu';
+import { fileLinkedinDisponible, useFileLinkedin } from './useDrapeauxMenu';
+import { espaceDeLaBarre } from './espaceDeLaBarre';
 import { WorkspaceSelector } from './WorkspaceSelector';
 import { SelecteurProduit, PastilleProduit } from './SelecteurProduit';
 import { construireMenu, DRAPEAUX_FERMES, type DrapeauxMenu } from './navigationRegistre';
 import { sectionsEnvoi, LIBELLES_COMPTEUR_ENVOI, type CleCompteurEnvoi } from './navigationEnvoi';
-import { useProduitCourant, type Produit } from '@/features/socle/produit/useProduitCourant';
-import { dernierEspace, type EspaceProduit } from '@/features/socle/produit/dernierePage';
+import { useProduitCourant } from '@/features/socle/produit/useProduitCourant';
+import { dernierEspace } from '@/features/socle/produit/dernierePage';
 import { useProduitsVisibles } from '@/features/socle/produits/useProduits';
 import { PointDeFeu, feuAffiche, useCompteursEnvoi, useEtatEnvois, type CompteursEnvoi, type FeuEnvois } from '@/features/socle/EtatEnvois';
 import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
@@ -144,9 +145,9 @@ const icone = (I: typeof LayoutDashboard) => <I className="h-4 w-4" />;
 
 /** Icône de chaque clé du registre (`navigationRegistre.ts`) : UNE icône distincte par entrée (test navigation-registre). */
 export const ICONES: Record<string, typeof LayoutDashboard> = {
-  accueil: LayoutDashboard, taches: ListChecks, affaires: Briefcase, doublons: CopyCheck, arbitrage: Scale,
+  accueil: LayoutDashboard, taches: ListChecks, affaires: Briefcase, doublons: CopyCheck, arbitrage: Scale, 'a-valider': UserCheck,
   propositions: Inbox, effacements: UserX, entreprises: Building2, contacts: Users2, 'contacts-ancien': UsersIcon,
-  lettre: Mail, origines: Compass, candidats: GraduationCap, apporteurs: Handshake, collectes: Megaphone,
+  lettre: Mail, origines: Compass, candidats: GraduationCap, apporteurs: Handshake, 'prospects-apporteurs': UserSearch, collectes: Megaphone,
   carte: MapIcon, 'vue-ensemble': Gauge, passages: History, sites: Store, segments: Target, listes: List, linkedin: Linkedin, medias: Newspaper,
   journalistes: Mic, envois: Send, federations: Landmark, evenements: CalendarDays, parametres: SettingsIcon,
   utilisateurs: UserCog, etiquettes: Hash, rgpd: ShieldCheck, sante: Activity, moteurs: Bot, relais: Network,
@@ -164,7 +165,7 @@ export function sectionsDeNavigation(
   features: ConsoleFeatures,
   owner = false,
   linkedin = false,
-  autres: Partial<Pick<DrapeauxMenu, 'envoi' | 'apporteurs_reseau' | 'medias_ecrans'>> = {},
+  autres: Partial<Pick<DrapeauxMenu, 'envoi' | 'apporteurs_reseau' | 'medias_ecrans' | 'a_valider'>> = {},
   /** V1-29 — les droits du compte. Absent : pas de filtre (gardes) ; présent, même vide : seules les entrées permises. */
   permissions?: ReadonlySet<string>,
 ): NavSection[] {
@@ -187,17 +188,7 @@ export function sectionsDeNavigation(
 
 export { fileLinkedinDisponible };
 
-/**
- * DM0-COQ — l'espace dont la barre montre le menu (ADR-14 : un produit à la
- * fois). Un écran COMMUN (utilisateurs, journal, RGPD, compte) garde la barre
- * du dernier produit parcouru.
- */
-export function espaceDeLaBarre(produit: Produit, visibles: Record<EspaceProduit, boolean>, dernier: EspaceProduit | null): EspaceProduit {
-  if (produit === 'envoi' && visibles.envoi) return 'envoi';
-  if (produit === 'commun' && dernier !== null && visibles[dernier]) return dernier;
-  if (visibles.crm) return 'crm';
-  return visibles.envoi ? 'envoi' : 'crm';
-}
+export { espaceDeLaBarre } from './espaceDeLaBarre';
 
 export interface SidebarProps {
   collapsed: boolean;
@@ -227,24 +218,8 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
   const espace = espaceDeLaBarre(produitCourant, visibles, dernierEspace());
   const identite = visibles.envoi;
   const deuxProduits = visibles.crm && visibles.envoi;
-  // UI-LI — la réponse de la sonde dépend de l'espace : la clé le porte (jamais de réponse d'un espace pour un autre),
-  // et sans espace connu on ne sonde pas. `staleTime` : la file n'est pas rechargée à chaque rendu.
-  const { data: moi } = useQuery<{ user?: { current_workspace_id?: string | null } }>({
-    queryKey: ['auth', 'me'],
-    queryFn: async () => (await api.get<{ user?: { current_workspace_id?: string | null } }>('/auth/me')).data,
-    retry: false,
-    staleTime: 5 * 60_000,
-  });
-  const espaceCourant = moi?.user?.current_workspace_id ?? null;
-  const { data: linkedin } = useQuery({
-    queryKey: ['menu', 'prospection-linkedin-disponible', espaceCourant],
-    queryFn: fileLinkedinDisponible,
-    enabled: espace !== 'envoi' && espaceCourant !== null,
-    retry: false,
-    staleTime: 5 * 60_000,
-    refetchOnWindowFocus: false,
-  });
-  const sections = espace === 'envoi' ? sectionsEnvoi(features) : sectionsDeNavigation(features, owner, linkedin === true, { envoi: visibles.envoi }, permissions);
+  const linkedin = useFileLinkedin(espace !== 'envoi');
+  const sections = espace === 'envoi' ? sectionsEnvoi(features) : sectionsDeNavigation(features, owner, linkedin, { envoi: visibles.envoi, a_valider: features.lectures?.a_valider === true }, permissions);
   const dansEnvoi = espace === 'envoi' && visibles.envoi;
   const { data: compteursEnvoi } = useCompteursEnvoi(dansEnvoi);
   const { data: etatEnvois } = useEtatEnvois(dansEnvoi);

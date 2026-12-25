@@ -5,7 +5,10 @@ namespace App\Http\Controllers\Api\Crm;
 use App\Crm\Contacts\AjoutContact;
 use App\Crm\Contacts\GestesContact;
 use App\Crm\Contacts\ImportContacts;
+use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Opposition\StatutTelephone;
+use App\Crm\Telephone\EtatAppel;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\Contact;
 use App\Support\AuditLogger;
@@ -114,6 +117,8 @@ class ContactsGestesController extends ConsoleController
             'organisation_ambigue' => response()->json(['error' => 'organisation_ambigue', 'message' => 'Plusieurs entreprises portent ce nom : choisissez-la dans la recherche.'], 422),
             'organisation_introuvable' => response()->json(['error' => 'organisation_introuvable', 'message' => 'Entreprise introuvable : choisissez une entreprise existante.'], 422),
             'opposition' => response()->json(['error' => 'opposition', 'message' => 'Cette adresse a demandé à ne plus être contactée.'], 422),
+            // Même code d'erreur qu'avant pour l'écran ; seul le message change : un rebond ferme l'adresse, personne n'a rien refusé.
+            'adresse_fermee' => response()->json(['error' => 'opposition', 'message' => 'Cette adresse e-mail ne fonctionne pas (message revenu en erreur, ou adresse invalide). Indiquez-en une autre, ou laissez-la vide.'], 422),
             'fusion_invalide' => response()->json(['error' => 'fusion_invalide', 'message' => 'Indiquez la fiche à compléter.'], 422),
             default => response()->json(['error' => 'introuvable', 'message' => 'Contact introuvable.'], 404),
         };
@@ -178,8 +183,10 @@ class ContactsGestesController extends ConsoleController
     /**
      * G1-E — le contact actif d'une personne, pour un geste (appel, rappel). Échec FERMÉ : introuvable, mis à l'écart,
      * retiré, opposé ou verdict d'opposition impossible → `null` (l'appelant rend 404, jamais d'oracle).
+     * V4-15 : une personne qui refuse d'être appelée, ou dont on ne peut pas le savoir, rend la raison ({@see StatutTelephone}) ; la note
+     * et la modification restent possibles.
      */
-    private function contactPourGeste(string $workspaceId, string $personKey): ?\stdClass
+    private function contactPourGeste(string $workspaceId, string $personKey): \stdClass|string|null
     {
         if (preg_match('/^[0-9a-f]{64}$/', $personKey) !== 1) {
             return null;
@@ -201,12 +208,50 @@ class ContactsGestesController extends ConsoleController
         try {
             $v = (new StatutOpposition)->pourLignes($workspaceId, [
                 $c->id => ['email' => is_string($c->email) ? $c->email : null, 'siren' => is_string($c->siren) ? $c->siren : null],
-            ]);
+            ], sansRebondsDurs: true); // appel ou rappel : un rebond ne ferme que l'adresse
         } catch (\Throwable) {
             return null;
         }
 
-        return ($v[$c->id]['opposee'] ?? true) === true ? null : $c;
+        if (($v[$c->id]['opposee'] ?? true) === true) {
+            return null;
+        }
+        $telephone = (new EtatAppel)->pourContact($workspaceId, (int) $c->id);
+
+        return $telephone['etat'] === StatutTelephone::OUVERT ? $c : $telephone['motif'] ?? $telephone['etat'];
+    }
+
+    /** Le refus d'un appel ou d'un rappel, en clair. */
+    private function gesteRefuse(?string $raison): JsonResponse
+    {
+        return match ($raison) {
+            null => response()->json(['error' => 'introuvable', 'message' => 'Personne introuvable.'], 404),
+            StatutTelephone::NUMERO => response()->json(['error' => 'telephone_oppose', 'message' => 'Ce numéro ne doit pas être appelé : aucun appel ni rappel possible. Vous pouvez ajouter une note.'], 409),
+            StatutTelephone::PERSONNE => response()->json(['error' => 'telephone_oppose', 'message' => 'Cette personne refuse d’être appelée : aucun appel ni rappel possible. Vous pouvez ajouter une note.'], 409),
+            default => response()->json(['error' => 'telephone_inconnu', 'message' => 'Les oppositions au téléphone sont illisibles : aucun appel ni rappel possible pour le moment. Vous pouvez ajouter une note.'], 409),
+        };
+    }
+
+    /**
+     * F10 — le contact d'une personne pour une NOTE interne. Distinct de `contactPourGeste()` : une note n'écrit à personne, elle est donc
+     * permise sur un contact OPPOSÉ ; elle reste refusée sur un contact mis à l'écart (`ecarte`) ou effacé (`efface`).
+     * Rend le contact, ou le code d'erreur (`introuvable`, `ecarte`, `efface`).
+     */
+    private function contactPourNote(string $workspaceId, string $personKey): \stdClass|string
+    {
+        if (preg_match('/^[0-9a-f]{64}$/', $personKey) !== 1) {
+            return 'introuvable';
+        }
+        $ecart = DB::selectOne("SELECT metadata->>'motif' AS motif FROM contacts WHERE workspace_id = ? AND person_key = ? AND metadata ?? 'mis_a_l_ecart_le' ORDER BY id DESC LIMIT 1", [$workspaceId, $personKey]);
+        if ($ecart !== null) {
+            return $ecart->motif === 'demande_effacement' ? 'efface' : 'ecarte';
+        }
+        $c = DB::selectOne(
+            'SELECT id, person_key FROM contacts WHERE workspace_id = ? AND person_key = ? AND deleted_at IS NULL ORDER BY id DESC LIMIT 1',
+            [$workspaceId, $personKey],
+        );
+
+        return $c ?? 'introuvable';
     }
 
     /**
@@ -234,8 +279,8 @@ class ContactsGestesController extends ConsoleController
 
         return WorkspaceContext::run($workspaceId, function () use ($workspaceId, $personKey, $d, $userId): JsonResponse {
             $c = $this->contactPourGeste($workspaceId, $personKey);
-            if ($c === null) {
-                return response()->json(['error' => 'introuvable', 'message' => 'Personne introuvable.'], 404);
+            if (! $c instanceof \stdClass) {
+                return $this->gesteRefuse($c);
             }
             [$id, $cree] = $this->consigner($workspaceId, 'console:contact:' . $c->id . ':call:' . now()->format('Y-m-d\TH:i') . ':' . substr(sha1((string) $d['compte_rendu']), 0, 12), [
                 'user_id' => $userId, 'contact_id' => $c->id, 'person_key' => $c->person_key, 'type' => 'call', 'kind' => 'call',
@@ -244,6 +289,32 @@ class ContactsGestesController extends ConsoleController
             ]);
 
             return response()->json(['activity_id' => $id, 'deja_consignee' => ! $cree], $cree ? 201 : 200);
+        });
+    }
+
+    /** Consigner une note interne (kind `note`) sur la fiche d'une personne. Le texte n'est jamais renvoyé ni journalisé. */
+    public function note(Request $request, string $personKey): JsonResponse
+    {
+        Gate::forUser($this->currentUser($request))->authorize('modifier', Contact::class);
+        $workspaceId = $this->businessWorkspace($request);
+        $d = $request->validate(['texte' => ['required', 'string', 'min:1', 'max:5000']]);
+        $userId = $this->currentUser($request)->getKey();
+
+        return WorkspaceContext::run($workspaceId, function () use ($workspaceId, $personKey, $d, $userId): JsonResponse {
+            $c = $this->contactPourNote($workspaceId, $personKey);
+            if ($c === 'introuvable') {
+                return response()->json(['error' => 'introuvable', 'message' => 'Personne introuvable.'], 404);
+            }
+            if (is_string($c)) {
+                return response()->json(['error' => $c, 'message' => $c === 'efface' ? 'Cette personne a été effacée : aucune note possible.' : 'Cette personne a été mise à l’écart : aucune note possible.'], 409);
+            }
+            [$id, $cree] = $this->consigner($workspaceId, 'console:contact:' . $c->id . ':note:' . now()->format('Y-m-d\TH:i') . ':' . substr(sha1((string) $d['texte']), 0, 12), [
+                'user_id' => $userId, 'contact_id' => $c->id, 'person_key' => $c->person_key, 'type' => 'note', 'kind' => 'note',
+                'subject_type' => 'contact', 'subject_id' => $c->id, 'title' => 'Note', 'content' => (string) $d['texte'],
+                'payload' => json_encode(['surface' => 'fiche:note'], JSON_THROW_ON_ERROR),
+            ]);
+
+            return response()->json(['id' => $id], $cree ? 201 : 200);
         });
     }
 
@@ -260,8 +331,8 @@ class ContactsGestesController extends ConsoleController
 
         return WorkspaceContext::run($workspaceId, function () use ($workspaceId, $personKey, $d, $userId, $note, $echeance): JsonResponse {
             $c = $this->contactPourGeste($workspaceId, $personKey);
-            if ($c === null) {
-                return response()->json(['error' => 'introuvable', 'message' => 'Personne introuvable.'], 404);
+            if (! $c instanceof \stdClass) {
+                return $this->gesteRefuse($c);
             }
             [$id, $cree] = $this->consigner($workspaceId, 'console:contact:' . $c->id . ':rappel:' . now()->format('Y-m-d\TH:i') . ':' . substr(sha1($d['le'] . '|' . $note), 0, 12), [
                 'user_id' => $userId, 'contact_id' => $c->id, 'person_key' => $c->person_key, 'type' => 'task', 'kind' => 'task',
@@ -305,18 +376,12 @@ class ContactsGestesController extends ConsoleController
                 ->where('c.workspace_id', $workspaceId)->whereNull('c.deleted_at')->whereNull('e.deleted_at')
                 ->where(fn ($q) => $q->whereIn('c.id', $contacts ?: [0])->orWhereIn('c.company_id', $entreprises ?: [0]))
                 ->orderBy('c.id')->limit(10001)
-                ->get(['c.id', 'c.first_name', 'c.last_name', 'c.email', 'c.role', 'e.denomination', 'e.siren']);
+                ->get(['c.id', 'c.first_name', 'c.last_name', 'c.email', 'c.role', 'c.linkedin_url', 'c.company_id as fiche_id', 'e.denomination', 'e.siren']);
             if ($lignes->count() > 10000) {
                 return response()->json(['error' => 'trop_de_lignes', 'message' => 'Choisissez moins de fiches.'], 422);
             }
-            $verdicts = (new StatutOpposition)->pourLignes($workspaceId, $lignes->mapWithKeys(fn ($l) => [
-                $l->id => ['email' => is_string($l->email) ? $l->email : null, 'siren' => is_string($l->siren) ? $l->siren : null],
-            ])->all());
             $sortie = [];
-            foreach ($lignes as $l) {
-                if (($verdicts[$l->id]['opposee'] ?? true) === true) {
-                    continue;
-                }
+            foreach ((new OppositionsExport($workspaceId))->fermerLignes($lignes) as $l) {
                 $sortie[] = [$l->first_name, $l->last_name, $l->email, $l->role, $l->denomination];
             }
             AuditLogger::log('contacts.export', ['workspace_id' => $workspaceId, 'resource_type' => 'contact', 'lignes' => count($sortie)]);
@@ -400,7 +465,7 @@ class ContactsGestesController extends ConsoleController
             'joignabilite' => $c->getAttribute('joignabilite'),
             'email_score' => $c->email_score,
             'phone' => $masquer ? MasquageCoordonnees::telephone($c->phone) : $c->phone,
-            'linkedin_url' => $c->linkedin_url,
+            ...MasquageCoordonnees::lienDePersonne($c->linkedin_url, $masquer),
             'discovery_source' => $c->discovery_source,
             'company_id' => $c->company_id,
             'company' => $c->company === null ? null : ['id' => $c->company->id, 'denomination' => $c->company->denomination],

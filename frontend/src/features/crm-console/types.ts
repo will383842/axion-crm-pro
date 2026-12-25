@@ -101,9 +101,13 @@ export interface CursorResponse<T> {
 }
 
 export interface CountsResponse {
-  total: number;
-  by_relation_type: Record<string, number>;
-  by_lifecycle_stage: Record<string, number>;
+  /** Hub : tout vaut `null` tant que le serveur compte encore (`calcul_en_cours`). */
+  total: number | null;
+  by_relation_type: Record<string, number> | null;
+  by_lifecycle_stage: Record<string, number> | null;
+  calcul_en_cours?: boolean;
+  /** Hub : anciens (recalcul en cours) ou inconnus, à redemander. */
+  a_relire?: boolean;
   /**
    * Compteurs du hub uniquement (pas ceux du vivier) : ils sont servis depuis un
    * cache court côté serveur — le calcul balayait `companies` en entier, mesuré
@@ -323,7 +327,7 @@ export interface ContenusAccords {
  * `Taxonomy::RENDEZ_VOUS_TYPES` côté API : étiquette `rdv:<valeur>` → libellé.
  */
 export const RENDEZ_VOUS_LABELS: Record<string, string> = {
-  diagnostic: 'Diagnostic IA',
+  diagnostic: 'Premier échange',
   'echange-projet': 'Échange projet',
   salon: 'Salon',
 };
@@ -349,4 +353,25 @@ export function tagLabel(slug: string): string {
   };
 
   return `${namespaces[namespace ?? ''] ?? namespace ?? ''} · ${value}`;
+}
+
+// ── Lot 3 F8 — chronologie de la fiche (contrat : backend/openapi/crm/fiche-contact.yaml) ──
+
+export type GenreTexte = 'appel' | 'note' | 'reponse';
+
+export interface EntreeChronologie {
+  id: string;
+  genre: 'envoi' | 'reponse' | 'rebond' | 'opposition' | 'appel' | 'note' | 'tache' | 'etat';
+  univers: 'business' | 'vivier';
+  le: string;
+  titre?: string;
+  etat?: string;
+  campagne?: string;
+  reponse_id?: number;
+  texte_disponible: boolean;
+}
+
+export interface ReponseChronologie {
+  data: EntreeChronologie[];
+  suivant: string | null;
 }

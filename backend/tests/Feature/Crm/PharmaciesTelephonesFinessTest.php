@@ -6,6 +6,7 @@
  * opposition et numéro invalide écartés ; isolation par espace.
  */
 
+use App\Support\ListeSuppression;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -103,6 +104,20 @@ it('écarte un numéro en liste d\'opposition, quelle que soit son écriture', f
     $sortie = lancerTel($espace, csvTel([['siret' => $siret, 'telephone' => '01 40 00 00 01']]));
 
     expect(DB::table('companies')->where('id', $id)->value('phone'))->toBeNull();
+    expect($sortie)->toContain('écartés pour opposition : 1');
+});
+
+it('écarte l\'organisation opposée par son seul SIREN, jamais celle d\'un autre espace', function () {
+    $espace = F::espace();
+    [$a, $sa] = ficheTel($espace);
+    [$b, $sb] = ficheTel($espace);
+    F::opposerOrganisation($espace, substr($sa, 0, 9));
+    F::opposerOrganisation(F::espace(), substr($sb, 0, 9));
+
+    $sortie = lancerTel($espace, csvTel([['siret' => $sa, 'telephone' => '0140000001'], ['siret' => $sb, 'telephone' => '0140000002']]));
+
+    expect(DB::table('companies')->where('id', $a)->value('phone'))->toBeNull();
+    expect(DB::table('companies')->where('id', $b)->value('phone'))->toBe('0140000002');
     expect($sortie)->toContain('écartés pour opposition : 1');
 });
 
@@ -461,4 +476,44 @@ it('la colonne commune numérique (code) est ignorée : le libellé vient de com
 
     $c = DB::table('companies')->where('id', $id)->first();
     expect($c->city)->toBe('ZZBOURG')->and($c->city_name)->toBe('ZZBOURG')->and($c->postcode)->toBe('99002');
+});
+
+it('numéro au registre de l\'espace : écarté, qu\'il soit à ajouter ou déjà présent ; le refus d\'un autre espace ne compte pas', function () {
+    $espace = F::espace();
+    [[$a, $sa], [$b, $sb], [$c, $sc]] = [ficheTel($espace), ficheTel($espace, ['phone' => '01 40 00 00 02']), ficheTel($espace)];
+    F::opposerNumero($espace, '0140000001');
+    F::opposerNumero($espace, '0140000002');
+    F::opposerNumero(F::espace(), '0140000003');
+
+    $sortie = lancerTel($espace, csvTel([['siret' => $sa, 'telephone' => '01 40 00 00 01'], ['siret' => $sb, 'numero_voie' => '3', 'code_postal' => '99003'], ['siret' => $sc, 'telephone' => '01 40 00 00 03']]));
+
+    expect(DB::table('companies')->whereIn('id', [$a, $b, $c])->orderBy('id')->pluck('phone')->all())->toBe([null, '01 40 00 00 02', '0140000003'])
+        ->and(DB::table('companies')->where('id', $b)->value('address'))->toBeNull()
+        ->and($sortie)->toContain('écartés pour opposition : 2');
+});
+
+it('adresse connue : opposée par son domaine, la fiche est écartée ; en rebond dur ou opposée ailleurs, elle est complétée', function () {
+    $espace = F::espace();
+    foreach (['refus', 'rebond', 'ailleurs'] as $cas) {
+        [$ids[], $lignes[]['siret']] = ficheTel($espace, ['email_generic' => "contact@zz-{$cas}.example.invalid"]);
+    }
+    F::opposerDomaine($espace, 'zz-refus.example.invalid');
+    F::opposerDomaine(F::espace(), 'zz-ailleurs.example.invalid');
+    ListeSuppression::inscrire('contact@zz-rebond.example.invalid', ListeSuppression::REBOND_DUR, 'test');
+
+    lancerTel($espace, csvTel(array_map(fn (array $l, int $i): array => $l + ['telephone' => '014000000' . $i], $lignes, [1, 2, 3])));
+
+    expect(DB::table('companies')->whereIn('id', $ids)->orderBy('id')->pluck('phone')->all())->toBe([null, '0140000002', '0140000003']);
+});
+
+it('numéro refusé par un contact de la fiche, ou resté sur une fiche absorbée : écarté pour cette fiche seulement', function () {
+    $espace = F::espace();
+    [[$a, $sa], [$b, $sb], [$c, $sc]] = [ficheTel($espace), ficheTel($espace), ficheTel($espace)];
+    F::contact($espace, $a, 'Zoe', 'ZZREFUS', ['phone' => '01 40 00 00 01', 'metadata' => json_encode(['telephone_ecarte_le' => '2026-10-01'])]);
+    F::refusChezUneAbsorbee($espace, $b, '01 40 00 00 01');
+
+    $sortie = lancerTel($espace, csvTel(array_map(static fn (string $s): array => ['siret' => $s, 'telephone' => '0140000001'], [$sa, $sb, $sc])));
+
+    expect(DB::table('companies')->whereIn('id', [$a, $b, $c])->orderBy('id')->pluck('phone')->all())->toBe([null, null, '0140000001'])
+        ->and($sortie)->toContain('écartés pour opposition : 2');
 });

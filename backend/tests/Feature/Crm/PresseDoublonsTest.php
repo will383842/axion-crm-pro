@@ -23,6 +23,7 @@ use App\Crm\Doublons\Rapprochement;
 use App\Crm\Doublons\RefusFusion;
 use App\Support\WorkspaceContext;
 use Database\Seeders\ScrapingSourcesSeeder;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -453,3 +454,43 @@ test('🔴 A09 — import : la seule fiche au département exact porte un SIREN 
     expect($r['sortie'])->toContain('rapprochement_ambigu : 1')
         ->and(DB::table('companies')->where('foreign_id', 'presse:zz:edition-siren')->exists())->toBeFalse();
 });
+
+test('oppositions illisibles : arrêt en échec, rien déposé dans la file ; la paire est fusionnée au passage suivant', function () {
+    pddMedia($this->espace, ['name' => 'ZZ Chaîne Panne', 'source' => 'arcom']);
+    pddMedia($this->espace, ['name' => 'ZZ Chaîne Panne', 'source' => 'press-kit', 'email' => 'redaction@zz-panne.example.invalid']);
+    Artisan::call('crm:presse:harmoniser');
+    $panne = true;
+    DB::listen(function ($q) use (&$panne): void {
+        if ($panne && str_contains($q->sql, 'envoi_oppositions_registre')) {
+            throw new RuntimeException('panne');
+        }
+    });
+
+    expect(fn () => pddDoublons(['--appliquer' => true]))->toThrow(RefusFusion::class, RefusFusion::MESSAGES['oppositions_illisibles'])
+        ->and(DB::table('duplicate_flags')->count())->toBe(0)
+        ->and(DB::table('fusions_fiches')->count())->toBe(0);
+
+    $panne = false;
+    expect(pddCompteur(pddDoublons(['--appliquer' => true])['sortie'], 'fusionnees'))->toBe(1);
+});
+
+test('verrou refusé ou délai dépassé : la paire n’est pas déposée dans la file, elle est fusionnée au passage suivant', function (string $code) {
+    pddMedia($this->espace, ['name' => 'ZZ Chaîne Verrou', 'source' => 'arcom']);
+    pddMedia($this->espace, ['name' => 'ZZ Chaîne Verrou', 'source' => 'press-kit', 'email' => 'redaction@zz-verrou.example.invalid']);
+    Artisan::call('crm:presse:harmoniser');
+    $panne = true;
+    DB::connection()->beforeExecuting(function (string $sql) use (&$panne, $code): void {
+        if ($panne && str_contains($sql, 'FROM companies') && str_contains($sql, 'FOR UPDATE')) {
+            $e = new PDOException('verrou simulé');
+            (new ReflectionProperty(Exception::class, 'code'))->setValue($e, $code);
+            throw new QueryException('pgsql', $sql, [], $e);
+        }
+    });
+
+    $sortie = pddDoublons(['--appliquer' => true])['sortie'];
+    expect(pddCompteur($sortie, 'fusions_refusees'))->toBe(1)->and(pddCompteur($sortie, 'a_relancer'))->toBe(1)
+        ->and(DB::table('duplicate_flags')->count())->toBe(0);
+
+    $panne = false;
+    expect(pddCompteur(pddDoublons(['--appliquer' => true])['sortie'], 'fusionnees'))->toBe(1);
+})->with(['55P03', '57014']);

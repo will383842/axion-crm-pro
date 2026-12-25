@@ -1,9 +1,14 @@
 <?php
 
+use App\Jobs\RefreshAudienceChunkJob;
+use App\Models\EmailAudience;
+use App\Services\Audiences\AudienceBuilderService;
 use App\Support\WorkspaceContext;
 use Illuminate\Bus\BatchRepository;
 use Illuminate\Bus\DatabaseBatchRepository;
 use Illuminate\Database\Connection;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -80,7 +85,11 @@ function jbNettoyer(string $espace, int $audience): void
     $owner->table('job_batches')->where('name', "audience-refresh-{$audience}")->delete();
     $owner->table('audience_members')->where('workspace_id', $espace)->delete();
     $owner->table('email_audiences')->where('workspace_id', $espace)->delete();
-    $owner->table('business_events')->where('workspace_id', $espace)->delete();
+    $owner->transaction(function () use ($owner, $espace): void {
+        $owner->statement('ALTER TABLE business_events DISABLE TRIGGER USER');
+        $owner->table('business_events')->where('workspace_id', $espace)->delete();
+        $owner->statement('ALTER TABLE business_events ENABLE TRIGGER USER');
+    });
     $owner->table('companies')->where('workspace_id', $espace)->delete();
     $owner->table('workspaces')->where('id', $espace)->delete();
 }
@@ -214,6 +223,63 @@ test('le rappel finally du lot survit a une lecture SANS contexte d espace, comm
         $ligne = jbProprio()->table('email_audiences')->where('id', $audience)->first();
         expect($ligne->refreshed_at)->not->toBeNull()
             ->and((int) $ligne->member_count)->toBe(2);
+    } finally {
+        jbNettoyer($espace, $audience);
+    }
+});
+
+/** Vrai si une AUTRE connexion obtient aussitôt ce verrou sur la ligne du segment. */
+function jbLigneLibre(int $audience, string $verrou): bool
+{
+    try {
+        jbProprio()->select("SELECT id FROM email_audiences WHERE id = ? FOR {$verrou} NOWAIT", [$audience]);
+
+        return true;
+    } catch (QueryException $e) {
+        return $e->getCode() === '55P03' ? false : throw $e;
+    }
+}
+
+test('verrous vus d une autre connexion : rien n entre pendant qu on vide, qu on insère, qu on date, ni avant que le lot existe', function () {
+    [$espace, $audience] = jbSemer(2);
+    $cle = "audience-refresh-{$audience}";
+    $libre = [];
+
+    try {
+        jbLotsSousRoleApplicatif();
+        config(['queue.connections.zz_nulle' => ['driver' => 'null'], 'queue.default' => 'zz_nulle']);
+        DB::listen(function (QueryExecuted $q) use (&$libre, $audience, $cle): void {
+            if ($q->connectionName !== 'pgsql_app') {
+                return;
+            }
+            if (str_starts_with($q->sql, 'select exists(select * from "job_batches" where "id"')) {
+                $libre['dater'] = jbLigneLibre($audience, 'SHARE');   // sans ce verrou, un clic viderait entre cette relecture et la date
+            } elseif (str_starts_with($q->sql, 'delete from "audience_members"')) {
+                $libre['vider'] = jbLigneLibre($audience, 'SHARE');
+            } elseif (str_starts_with($q->sql, 'insert into "audience_members"')) {
+                $libre['inserer'] = jbLigneLibre($audience, 'NO KEY UPDATE');   // la clé étrangère, seule, le laisserait passer
+            } elseif (str_starts_with($q->sql, 'insert into "job_batches"')) {
+                $libre['second clic'] = jbProprio()->selectOne('SELECT pg_try_advisory_lock(hashtext(?)) AS ok', [$cle])->ok;
+            }
+        });
+
+        $precedente = DB::getDefaultConnection();
+        try {
+            DB::setDefaultConnection('pgsql_app');
+            $builder = app(AudienceBuilderService::class);
+            WorkspaceContext::run($espace, fn () => $builder->refresh(EmailAudience::findOrFail($audience)));
+            $empreinte = WorkspaceContext::run($espace, fn () => AudienceBuilderService::empreinte(EmailAudience::findOrFail($audience)));
+            $lot = (string) DB::table('job_batches')->where('name', $cle)->value('id');
+            (new RefreshAudienceChunkJob($audience, empreinte: $empreinte))->pourEspace($espace)->withBatchId($lot)->handle($builder);
+            $fin = app(BatchRepository::class)->find($lot);
+            ($fin->options['finally'][0])($fin);
+        } finally {
+            DB::setDefaultConnection($precedente);
+        }
+
+        expect($libre)->toEqual(['vider' => false, 'second clic' => false, 'inserer' => false, 'dater' => false])
+            // Rendu dès que le lot existe : le clic suivant le voit et l'annule.
+            ->and(jbProprio()->selectOne('SELECT pg_try_advisory_lock(hashtext(?)) AS ok', [$cle])->ok)->toBeTrue();
     } finally {
         jbNettoyer($espace, $audience);
     }

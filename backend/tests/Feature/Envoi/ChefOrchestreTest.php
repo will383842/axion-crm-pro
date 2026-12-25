@@ -36,6 +36,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
@@ -87,6 +88,12 @@ function orchListe(array $decisions, array $rouges = []): ListeFeuVert
         public function derniereDecision(string $ws): ?array
         {
             return isset($this->d[$ws]) ? ['id' => 1, 'decision' => $this->d[$ws], 'motif' => 'test', 'le' => '2026-11-16T09:00:00Z'] : null;
+        }
+
+        /** Conditions propres à continuer (contrôles récents, sortie des témoins) : prouvées sur la vraie liste dans FeuVertContinuerTest. */
+        protected function conditionsPropresAContinuer(string $ws, int $decision): array
+        {
+            return [];
         }
 
         public function points(string $ws): array
@@ -336,7 +343,7 @@ test('le conteneur fournit un chef d\'orchestre, jamais partagé', function () {
 function orchEspaceComplet(?string $flux = 'prospection', ?DateTimeImmutable $lundi = null): string
 {
     $lundi ??= new DateTimeImmutable('2026-11-16 10:00:00', new DateTimeZone('Europe/Paris'));
-    $ws = F::espace('zz-orch-complet');
+    $ws = AuteurRegistre::espace('zz-orch-complet');
     DB::table('workspaces')->where('id', $ws)->update(['settings' => json_encode(['produits' => ['envoi' => 'actif']])]);
     config(['envoi.cle_desinscription' => str_repeat('k', 40), 'envoi.desinscription_hote' => 'app', 'envoi.desinscription_hotes' => ['app' => 'https://app.example.test', 'api' => 'https://api.example.test']]);
     FonctionsEspace::regler($ws, 'federations', true);

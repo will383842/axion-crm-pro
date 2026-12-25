@@ -10,8 +10,9 @@ name: Deploy direct SSH Hetzner
 # `php artisan migrate --force || true` laissait un déploiement VERT alors que
 # la migration avait échoué (piège consigné en mémoire).
 # MAINTENANT :
-#   1. le job `ci` (workflow réutilisable `ci.yml`) doit être VERT — `needs`
-#      + `if: needs.ci.result == 'success'` sur le job `deploy` ;
+#   1. la porte `ci` doit être VERTE — `needs: [ci]` + `needs.ci.result == 'success'`
+#      sur `deploy`. Elle exige `ci.yml` vert (job `ci-complete`) OU la preuve que
+#      cette CI complète a déjà réussi sur le MÊME arbre git (job `decision`) ;
 #   2. le serveur est remis EXACTEMENT sur le SHA qui a passé la CI (plus de
 #      `reset --hard origin/main` non déterministe), et le SHA servi est vérifié ;
 #   3. `migrate --force` est BLOQUANT : migration en échec = déploiement en échec ;
@@ -27,6 +28,9 @@ name: Deploy direct SSH Hetzner
 #   - HETZNER_HOST             → IP ou hostname (valeur dans le secret, jamais écrite dans ce dépôt public)
 #   - HETZNER_USER             → utilisateur SSH (par défaut root)
 #   - HETZNER_PROJECT_PATH     → chemin du repo sur le serveur (par défaut /opt/axion-crm-pro)
+# Secret facultatif :
+#   - CONSOLE_SITE_URL         → adresse de base de la console du site (absent = .env du serveur non touché)
+#   - CRM_PARTNERS_SITE_SECRETS → clés du site sur le canal Partners, `kid:secret[,kid:secret]` (absent = .env non touché). N'allume rien.
 
 on:
   push:
@@ -40,6 +44,9 @@ on:
       - '**/*.md'
       # Un changement purement CI/workflow ne doit pas redéployer l'app.
       - '.github/workflows/**'
+      # Les tests NE SONT PAS ignorés : `ci.yml` ne tourne sur main que d'ici, et
+      # un correctif de test doit débloquer un déploiement refusé. De plus
+      # l'application lit un fichier sous backend/tests/. Garde : CiCapaciteTest.php
   workflow_dispatch:
     inputs:
       skip_migrate:
@@ -51,10 +58,94 @@ permissions:
   contents: read
 
 concurrency:
+  # JAMAIS d'annulation d'un déploiement en cours (migration à moitié jouée).
   group: deploy-direct-ssh
   cancel-in-progress: false
 
 jobs:
+  # ---------------------------------------------------------------------------
+  # DÉCISION (lot E1) — la CI complète a-t-elle DÉJÀ réussi sur ce même arbre git ?
+  # « oui » seulement si tout est prouvé : poussée sur main, PR fusionnée de ce
+  # dépôt, dernier run `ci.yml` de sa tête vert, artefact `ci-complete-<arbre>`
+  # non expiré (publié par `preuve-ci-complete`, donc jamais en brouillon ni avec
+  # des tests workers allégés). Tout le reste (erreur, doute, absence) = CI complète.
+  # Retour arrière SANS code : variable de dépôt CI_REUTILISATION_DESACTIVEE=true.
+  # Aucun secret, lecture seule. Garde : backend/tests/Feature/Infra/CiReutilisationTest.php
+  # ---------------------------------------------------------------------------
+  decision:
+    name: Décision — CI déjà prouvée sur cet arbre ?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      reutilisable: ${{ steps.decider.outputs.reutilisable }}
+    steps:
+      - id: decider
+        name: Décider (« non » dans le doute)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPOT: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          EVENEMENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DESACTIVEE: ${{ vars.CI_REUTILISATION_DESACTIVEE }}
+          ATTENTE: '10'
+        run: |
+          set -uo pipefail
+          finir() { # finir <oui|non> <motif>
+            echo "reutilisable=$1" >> "$GITHUB_OUTPUT"
+            echo "CI réutilisable : $1 — $2" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          api() { timeout 20 gh api "$@" 2>/dev/null; }
+          sha_valide() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+
+          case "${DESACTIVEE}" in ''|false) ;; *) finir non "désactivée par la variable de dépôt" ;; esac
+          if [ "$EVENEMENT" != "push" ] || [ "$REF" != "refs/heads/main" ]; then
+            finir non "pas une poussée sur main"
+          fi
+          arbre="$(api "repos/$DEPOT/git/commits/$SHA" | jq -r '.tree.sha')" || finir non "arbre illisible"
+          sha_valide "$arbre" || finir non "arbre illisible"
+
+          # La PR dont la fusion a produit CE commit (l'API peut avoir quelques secondes de retard),
+          # puis le DERNIER run ci.yml de sa tête, attendu s'il se termine (2 min au plus).
+          tete=""; run=""; motif="aucune PR fusionnée de ce dépôt pour ce commit"
+          for essai in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            if [ -z "$tete" ]; then
+              tete="$(api "repos/$DEPOT/commits/$SHA/pulls" | jq -r --arg sha "$SHA" --arg depot "$DEPOT" \
+                '[.[] | select(.merged_at != null and .merge_commit_sha == $sha and .base.ref == "main" and .head.repo.full_name == $depot)]
+                 | if length == 1 then .[0].head.sha else "" end')" || tete=""
+              sha_valide "$tete" || tete=""
+            fi
+            if [ -n "$tete" ]; then
+              dernier="$(api "repos/$DEPOT/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$tete&per_page=100" \
+                | jq -c '.workflow_runs | max_by(.run_number) // empty')" || finir non "runs illisibles"
+              [ -n "$dernier" ] || finir non "aucun run ci.yml pour la tête de la PR"
+              if [ "$(jq -r '.status' <<< "$dernier")" = "completed" ]; then
+                run="$(jq -r --arg tete "$tete" --arg depot "$DEPOT" \
+                  'select(.path == ".github/workflows/ci.yml" and .event == "pull_request" and .conclusion == "success"
+                     and .head_sha == $tete and .repository.full_name == $depot and .head_repository.full_name == $depot) | .id' <<< "$dernier")"
+                [[ "$run" =~ ^[0-9]+$ ]] || finir non "dernier run ci.yml de la PR non conforme ou non vert"
+                break
+              fi
+              motif="run ci.yml de la PR encore en cours"
+            elif [ "$essai" -ge 3 ]; then
+              break
+            fi
+            sleep "$ATTENTE"
+          done
+          [ -n "$run" ] || finir non "$motif"
+
+          # La preuve : l'artefact de CE run, au nom de l'arbre EXACT de main.
+          nom="ci-complete-$arbre"
+          valides="$(api "repos/$DEPOT/actions/runs/$run/artifacts?name=$nom&per_page=100" \
+            | jq -r --arg nom "$nom" '[.artifacts[] | select(.name == $nom and .expired == false)] | length')" || finir non "artefacts illisibles"
+          [ "$valides" = "1" ] || finir non "pas de preuve valide pour l'arbre $arbre (run $run)"
+          finir oui "arbre $arbre, CI complète verte du run $run"
+
   # ---------------------------------------------------------------------------
   # GATE — la CI complète (Pest + PHPStan + Pint + front + workers) doit passer
   # AVANT toute action sur la production. `needs` ne fonctionnant qu'à
@@ -72,8 +163,11 @@ jobs:
   # ⚠️ Ce job-ci N'A PAS de `timeout-minutes` et NE PEUT PAS en avoir : GitHub
   # refuse la cle sur un job qui appelle un workflow reutilisable (`uses:`).
   # Les bornes des six jobs de `ci.yml` s'appliquent a sa place.
-  ci:
+  # Sautée UNIQUEMENT si `decision` a réussi ET répondu « oui ».
+  ci-complete:
     name: CI (gate bloquant)
+    needs: [decision]
+    if: ${{ !cancelled() && (needs.decision.result != 'success' || needs.decision.outputs.reutilisable != 'oui') }}
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
@@ -82,53 +176,47 @@ jobs:
       pull-requests: read
     secrets: inherit
 
+  # LA PORTE — tourne toujours et ÉCHOUE sauf dans deux cas : CI jouée et verte, ou
+  # CI sautée PARCE QUE la réutilisation est prouvée. Un simple « skipped » est refusé.
+  ci:
+    name: Porte — CI verte ou réutilisation prouvée
+    needs: [decision, ci-complete]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Vérifier la porte (BLOQUANT)
+        env:
+          RESULTAT_CI: ${{ needs.ci-complete.result }}
+          RESULTAT_DECISION: ${{ needs.decision.result }}
+          REUTILISABLE: ${{ needs.decision.outputs.reutilisable }}
+        run: |
+          set -uo pipefail
+          echo "ci-complete=${RESULTAT_CI} decision=${RESULTAT_DECISION} reutilisable=${REUTILISABLE}"
+          if [ "$RESULTAT_CI" = "success" ]; then
+            echo "CI complète verte."; exit 0
+          fi
+          if [ "$RESULTAT_CI" = "skipped" ] && [ "$RESULTAT_DECISION" = "success" ] && [ "$REUTILISABLE" = "oui" ]; then
+            echo "CI déjà verte sur cet arbre : réutilisée."; exit 0
+          fi
+          echo "::error::Ni CI verte, ni réutilisation prouvée : aucun déploiement."
+          exit 1
+
   deploy:
     name: SSH Hetzner + pull + migrate + restart
-    timeout-minutes: 60  # F38-008 (SSH + pull + migrate + redemarrage + sante)
+    timeout-minutes: 60  # F38-008 (SSH + pull + migrate + redemarrage + sante ; dont 20 min 30 au plus pour finir les travaux en cours, et 22 pour un job annule)
     needs: [ci]
-    if: ${{ needs.ci.result == 'success' }}
+    # `!cancelled()` : sans fonction d'état, GitHub ajoute un `success()` implicite qui
+    # remonte TOUTE la chaîne et sauterait ce job quand `ci-complete` est sautée.
+    if: ${{ !cancelled() && needs.ci.result == 'success' }}
     runs-on: ubuntu-24.04
-    # Permissions du job (lecture seule) : `contents: read` pour le dépôt, `actions: read`
-    # pour la mesure E1 (lecture des artefacts). Aucune écriture.
     permissions:
       contents: read
-      actions: read
     environment:
       name: production-direct-ssh
       url: https://app.axion-crm-pro.com
     steps:
-      # Lot E1 « CI allégée » — OBSERVATION SEULE : n'influence ni `needs: [ci]`
-      # ni `if`, ne bloque jamais (continue-on-error), ne lit aucun secret.
-      # Retour arrière : retirer cette étape et le bloc `permissions` ci-dessus.
-      - name: Mesure E1 — la CI réutilisable pour cet arbre ? (observation)
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.sha }}
-        run: |
-          set -u
-          reponse="non"
-          detail="aucun artefact trouvé"
-          arbre="$(gh api "repos/${GITHUB_REPOSITORY}/git/commits/${SHA}" --jq '.tree.sha' 2>/dev/null || true)"
-          if [ -n "${arbre}" ]; then
-            detail="arbre ${arbre} : aucun artefact trouvé"
-            lignes="$(gh api -X GET "repos/${GITHUB_REPOSITORY}/actions/artifacts" -f name="ci-arbre-${arbre}" -f per_page=30 \
-              --jq '.artifacts[] | select(.expired == false) | .workflow_run.id' 2>/dev/null || true)"
-            for run_id in ${lignes}; do
-              ok="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" --jq \
-                'select(.path == ".github/workflows/ci.yml" and .event == "pull_request" and .conclusion == "success" and .head_repository.full_name == "'"${GITHUB_REPOSITORY}"'") | .id' 2>/dev/null || true)"
-              if [ -n "${ok}" ]; then
-                reponse="oui"; detail="arbre ${arbre} : run ci.yml vert n°${ok}"; break
-              fi
-              detail="arbre ${arbre} : artefact trouvé mais run non conforme"
-            done
-          fi
-          echo "Mesure E1 : la CI aurait pu être réutilisée : ${reponse} (${detail})"
-          {
-            echo "### Mesure E1 (observation, rien n'est décidé ici)"
-            echo "la CI aurait pu être réutilisée : ${reponse} — ${detail}"
-          } >> "$GITHUB_STEP_SUMMARY"
-
       - name: Validate secrets present
         run: |
           set -e
@@ -172,6 +260,10 @@ jobs:
           ORIGINES_LECTURE_ENABLED: ${{ vars.ORIGINES_LECTURE_ENABLED }}
           ORIGINES_MASQUAGE_COMMENTAIRE_REF_ENABLED: ${{ vars.ORIGINES_MASQUAGE_COMMENTAIRE_REF_ENABLED }}
           CRM_GUIDE_LIEN_ENABLED: ${{ vars.CRM_GUIDE_LIEN_ENABLED }}
+          # Adresse de la console du site : secret facultatif. Jamais affichée, jamais en argument (voir `envoyer_script`).
+          CONSOLE_SITE_URL: ${{ secrets.CONSOLE_SITE_URL }}
+          # Clés du site sur le canal Partners : secret facultatif, mêmes précautions.
+          CRM_PARTNERS_SITE_SECRETS: ${{ secrets.CRM_PARTNERS_SITE_SECRETS }}
           # Jeton EPHEMERE du run, pour que le serveur puisse lire un depot
           # PRIVE. Il expire a la fin du job ; rien n'est ecrit sur le disque
           # du serveur (voir le bloc `git fetch` plus bas).
@@ -251,7 +343,57 @@ jobs:
             fi
           done
           unset val
-          ssh -o StrictHostKeyChecking=no \
+          # Adresse de la console du site : une ligne de commande se lit par tous (`ps`), la valeur part donc par l'entrée standard,
+          # en tête du script. Contrôlée ici (https, ni blanc, ni retour à la ligne, ni identifiant, ni paramètre) ; refusée ou
+          # absente, elle part vide et le serveur ne touche à rien. Messages FIXES, et rien ici n'arrête le déploiement.
+          if [ -z "${CONSOLE_SITE_URL:-}" ]; then
+            CONSOLE_SITE_URL=''
+            echo "CONSOLE_SITE_URL : secret GitHub absent"
+          elif ! [[ "$CONSOLE_SITE_URL" =~ ^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$ ]]; then
+            CONSOLE_SITE_URL=''
+            echo "::warning::CONSOLE_SITE_URL : secret GitHub refusé (attendu : https, sans blanc, retour à la ligne, identifiant ni paramètre)"
+          fi
+          # Clés du site (CRM_PARTNERS_SITE_SECRETS) : même chemin. Une valeur mal formée ferait REFUSER LE DÉMARRAGE du CRM : contrôlée ici
+          # avec les règles de App\Support\Partners\ConfigurationCanalPartners, plus trois refus : blanc ou caractère non ASCII, barre
+          # oblique inverse, apostrophe mêlée à $ " ou ` (lus autrement par Laravel ou docker compose). Trace du shell coupée d'abord.
+          { set +xv; } 2>/dev/null
+          cles_site_valides() {
+            local LC_ALL=C reste="$1," entree kid secret vus prefixe i nombre=0 kids=' ' premier='' imprimable='^[!-~]+$' motif_kid='^[a-z0-9-]{1,32}$'
+            [[ "$1" =~ $imprimable ]] || return 1
+            case "$1" in *\\*) return 1 ;; *\'*) case "$1" in *[\$\"\`]*) return 1 ;; esac ;; esac
+            while [ -n "$reste" ]; do
+              entree="${reste%%,*}"; reste="${reste#*,}"; nombre=$((nombre + 1))
+              kid="${entree%%:*}"; secret="${entree#*:}"; vus=''
+              if [ "$nombre" -gt 2 ] || [ "$kid" = "$entree" ] || ! [[ "$kid" =~ $motif_kid ]] || [ "${#secret}" -lt 32 ]; then return 1; fi
+              if [[ "$kids" == *" $kid "* ]] || [ "$secret" = "$premier" ]; then return 1; fi
+              for ((i = 0; i < ${#secret}; i++)); do [[ "$vus" == *"${secret:i:1}"* ]] || vus+="${secret:i:1}"; done
+              [ "${#vus}" -ge 12 ] || return 1
+              for prefixe in dev test changeme change-me change_me example exemple placeholder dummy fake todo xxx secret password; do
+                [[ "${secret,,}" != "$prefixe"* ]] || return 1
+              done
+              kids+="$kid "; premier="$secret"
+            done
+          }
+          # GitHub masque déjà la valeur entière ; chaque morceau (8 caractères au moins, sinon tout le journal serait masqué) l'est aussi.
+          masquer_cles_site() {
+            local morceau
+            while IFS= read -r morceau || [ -n "$morceau" ]; do
+              if [ "${#morceau}" -ge 8 ]; then printf '::add-mask::%s\n' "${morceau//%/%25}"; fi
+              if [[ "$morceau" == *:????????* ]]; then morceau="${morceau#*:}"; printf '::add-mask::%s\n' "${morceau//%/%25}"; fi
+            done < <(printf '%s\n' "${1//$'\r'/$'\n'}" "${1//[,[:space:]]/$'\n'}" "${1//[,:[:space:]]/$'\n'}")
+          }
+          if [ -z "${CRM_PARTNERS_SITE_SECRETS:-}" ]; then
+            CRM_PARTNERS_SITE_SECRETS=''
+            echo "CRM_PARTNERS_SITE_SECRETS : secret GitHub absent"
+          else
+            masquer_cles_site "$CRM_PARTNERS_SITE_SECRETS"
+            if ! cles_site_valides "$CRM_PARTNERS_SITE_SECRETS"; then
+              CRM_PARTNERS_SITE_SECRETS=''
+              echo "::warning::CRM_PARTNERS_SITE_SECRETS : secret GitHub refusé (attendu : kid:secret[,kid:secret], règles dans _AUDIT/DEPLOY-PIPELINE.md)"
+            fi
+          fi
+          envoyer_script() { { printf '{ set +xv; } 2>/dev/null\nCONSOLE_SITE_URL=%q\nCRM_PARTNERS_SITE_SECRETS=%q\n' "$CONSOLE_SITE_URL" "$CRM_PARTNERS_SITE_SECRETS"; cat; } | ssh "$@"; }
+          envoyer_script -o StrictHostKeyChecking=no \
               -o ServerAliveInterval=30 \
               -o ServerAliveCountMax=10 \
               "$USER@$HOST" 'bash -s' -- \
@@ -358,6 +500,12 @@ jobs:
             echo "::warning::aucun jeton de lecture fourni — fetch anonyme (ne marche que si le depot est public)"
             git fetch --all --prune
           fi
+          # UN SEUL déploiement à la fois, dès ICI : le code, le `.env`, les doublons et les images ne bougent que verrou tenu, jusqu'à la
+          # fin du script. Le script qui le prend est lu dans le COMMIT attendu (déjà récupéré), jamais dans la copie du serveur,
+          # encore à l'ancienne version. Commit introuvable ou verrou tenu : on s'arrête, rien n'a bougé.
+          APF_SCRIPT="$(git show "$EXPECTED_SHA:infra/scripts/arret-propre-files.sh")"
+          eval "$APF_SCRIPT"
+          verrouiller_mise_en_ligne
           # On déploie EXACTEMENT le commit qui vient de passer la CI.
           git reset --hard "$EXPECTED_SHA"
           DEPLOYED_SHA="$(git rev-parse HEAD)"
@@ -417,6 +565,136 @@ jobs:
           fi
           echo "::endgroup::"
 
+          echo "::group::cle CRM_OPT_OUT_PHONE_HMAC_KEY (créée sur le serveur si absente ou vide, et sans empreinte en base)"
+          # Sans cette clé, aucun téléphone opposé ne se lit et aucun appel n'est proposé. Une AUTRE clé rendrait muettes les
+          # oppositions déjà inscrites : on n'écrase jamais, et on ne crée que si la base ne porte encore aucune empreinte.
+          # La valeur n'est JAMAIS affichée (ni écho, ni mode trace, ni argument SSH, ni secret GitHub). Rien ici n'arrête le déploiement.
+          if [ -f .env ]; then
+            LIGNE_TEL='^[[:space:]]*(export[[:space:]]+)?CRM_OPT_OUT_PHONE_HMAC_KEY[[:space:]]*='
+            VIDE_TEL="${LIGNE_TEL}[[:space:]]*(\"\"|'')?([[:space:]]+#.*)?[[:space:]]*\$"
+            PLEINES_TEL=$(grep -E "$LIGNE_TEL" .env | grep -Evc "$VIDE_TEL" || true)
+            if [ "$PLEINES_TEL" != 0 ]; then
+              CLE_TEL=$(grep -E "$LIGNE_TEL" .env | grep -Ev "$VIDE_TEL" | tail -n 1 | sed -E "s/${LIGNE_TEL}//; s/[[:space:]]+#.*\$//; s/^[[:space:]]+//; s/[[:space:]]+\$//; s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/")
+              if [ "${#CLE_TEL}" -lt 32 ]; then
+                echo "::warning::CRM_OPT_OUT_PHONE_HMAC_KEY : trop courte (32 caractères au moins), rien écrit ; aucun appel ne sera proposé"
+              elif [ "$(grep -E "$LIGNE_TEL" .env | tail -n 1 | grep -Ec "$VIDE_TEL" || true)" != 0 ]; then
+                echo "::warning::CRM_OPT_OUT_PHONE_HMAC_KEY : présente, mais une ligne vide la suit et l'annule, rien écrit"
+              else
+                echo "CRM_OPT_OUT_PHONE_HMAC_KEY : présente"
+              fi
+              unset CLE_TEL
+            else
+              if grep -Eq "$LIGNE_TEL" .env; then echo "CRM_OPT_OUT_PHONE_HMAC_KEY : vide"; else echo "CRM_OPT_OUT_PHONE_HMAC_KEY : absente"; fi
+              # Lecture seule, un nombre et rien d'autre. Un rôle soumis au cloisonnement ne verrait pas tout : il rend une réponse vide, donc un échec.
+              EMPREINTES_TEL=$(timeout 60 docker compose exec -T -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=20000' postgres \
+                psql -X -U axion -d axion_crm -v ON_ERROR_STOP=1 -tAc "SELECT CASE WHEN (SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user) THEN (SELECT count(*) FROM opt_out WHERE phone_hash IS NOT NULL) + (SELECT count(*) FROM envoi_oppositions_registre WHERE portee = 'telephone') END" </dev/null 2>/dev/null || echo "echec")
+              case "$EMPREINTES_TEL" in
+                0)
+                  CLE_TEL=$(openssl rand -hex 32 || true)
+                  if [ "${#CLE_TEL}" -ne 64 ]; then
+                    echo "::warning::CRM_OPT_OUT_PHONE_HMAC_KEY : génération échouée, .env non touché"
+                  else
+                    sed -i --follow-symlinks -E "/${VIDE_TEL}/d" .env
+                    if [ -s .env ] && [ -n "$(tail -c1 .env)" ]; then printf '\n' >> .env; fi
+                    printf 'CRM_OPT_OUT_PHONE_HMAC_KEY=%s\n' "$CLE_TEL" >> .env
+                    echo "CRM_OPT_OUT_PHONE_HMAC_KEY : créée (64 caractères hexadécimaux)"
+                  fi
+                  unset CLE_TEL
+                  ;;
+                ''|*[!0-9]*) echo "::warning::CRM_OPT_OUT_PHONE_HMAC_KEY : empreintes de téléphone illisibles en base, rien créé ; aucun appel ne sera proposé" ;;
+                *) echo "::warning::CRM_OPT_OUT_PHONE_HMAC_KEY : ${EMPREINTES_TEL} empreinte(s) de téléphone déjà en base, rien créé : remettre la clé d'origine" ;;
+              esac
+            fi
+          else
+            echo "CRM_OPT_OUT_PHONE_HMAC_KEY : .env absent, rien fait"
+          fi
+          echo "::endgroup::"
+
+          echo "::group::adresse CONSOLE_SITE_URL (posée ou mise à jour depuis le secret GitHub)"
+          # La valeur est déjà contrôlée, arrive par l'entrée standard et n'est JAMAIS affichée ni passée à une commande. Le .env est
+          # réécrit à côté, avec ses droits et son propriétaire, puis remplacé d'un coup : un échec le laisse intact, et le déploiement continue.
+          # Sous-shell : la copie, qui porte tous les secrets du .env, est retirée à la sortie, même sur un signal.
+          poser_ligne_env() ( # poser_ligne_env <nom> <ligne complète>
+            NEUF=''
+            trap 'if [ -n "$NEUF" ]; then rm -f "$NEUF"; fi' EXIT
+            trap 'exit 1' HUP INT TERM
+            MOTIF="^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*="
+            ACTUEL=$(readlink -f .env)
+            NEUF=$(mktemp "${ACTUEL}.XXXXXX" || true)
+            if [ -n "$NEUF" ] && cp -p "$ACTUEL" "$NEUF" \
+              && [ "$(stat -c '%u:%g:%a' "$NEUF")" = "$(stat -c '%u:%g:%a' "$ACTUEL")" ] \
+              && (
+                VUE=non
+                while IFS= read -r LIGNE || [ -n "$LIGNE" ]; do
+                  if [[ "$LIGNE" =~ $MOTIF ]]; then LIGNE="$2"; VUE=oui; fi
+                  printf '%s\n' "$LIGNE" || exit 1
+                done < "$ACTUEL"
+                [ "$VUE" = oui ] || printf '%s\n' "$2"
+              ) > "$NEUF"; then
+              if cmp -s "$NEUF" "$ACTUEL"; then
+                echo "$1 : déjà à jour"
+              elif ! [ "$(wc -l < "$NEUF")" -ge "$(wc -l < "$ACTUEL")" ]; then
+                echo "::warning::$1 : nouveau fichier plus court que l'ancien, .env non touché"
+              elif mv -f "$NEUF" "$ACTUEL"; then
+                echo "$1 : posée ou mise à jour"
+              else
+                echo "::warning::$1 : remplacement échoué, .env non touché"
+              fi
+            else
+              echo "::warning::$1 : écriture échouée, .env non touché"
+            fi
+          )
+          if [ -z "${CONSOLE_SITE_URL:-}" ]; then
+            echo "CONSOLE_SITE_URL : aucune valeur reçue, .env non touché"
+          elif [ ! -f .env ]; then
+            echo "CONSOLE_SITE_URL : .env absent, rien fait"
+          else
+            poser_ligne_env CONSOLE_SITE_URL "CONSOLE_SITE_URL=$CONSOLE_SITE_URL" || echo "::warning::CONSOLE_SITE_URL : pose interrompue, .env non touché"
+          fi
+          unset CONSOLE_SITE_URL
+          echo "::endgroup::"
+
+          echo "::group::cles CRM_PARTNERS_SITE_SECRETS (posées ou mises à jour depuis le secret GitHub)"
+          # Même pose que ci-dessus, valeur déjà contrôlée. Reste ce que seul le .env dit : le CRM refuse de démarrer si une de ces clés sert
+          # déjà ailleurs (secret, sa copie en base64, ou identifiant d'une autre liste). Au moindre doute, rien n'est écrit. N'ALLUME RIEN :
+          # ni le mode du canal, ni ses routes, ni un autre interrupteur ne sont touchés.
+          { set +xv; } 2>/dev/null
+          cles_site_libres() {
+            local LC_ALL=C ligne nue valeur entree secret copie reste
+            local propre='^[[:space:]]*(export[[:space:]]+)?CRM_PARTNERS_SITE_SECRETS[[:space:]]*='
+            local listes='^[[:space:]]*(export[[:space:]]+)?CRM_(PARTNERS_(ENTRANT_SECRETS|SORTANT_SECRETS|API3_TOKENS)|ESPACE_APPORTEUR_ENTRANT_SECRETS)[[:space:]]*='
+            reste="$CRM_PARTNERS_SITE_SECRETS,"
+            while [ -n "$reste" ]; do
+              entree="${reste%%,*}"; reste="${reste#*,}"; secret="${entree#*:}"
+              copie=$(printf '%s' "$secret" | base64 -w0) || return 1
+              copie="${copie%%=*}"
+              [ -n "$copie" ] || return 1
+              while IFS= read -r ligne || [ -n "$ligne" ]; do
+                if [[ "$ligne" =~ ^[[:space:]]*# ]] || [[ "$ligne" =~ $propre ]]; then continue; fi
+                nue="${ligne//\\/}"
+                if [[ "${nue,,}" == *"${secret,,}"* ]] || [[ "${nue,,}" == *"${copie,,}"* ]]; then return 1; fi
+                if [[ "$ligne" =~ $listes ]]; then
+                  valeur="${nue#*=}"; valeur=",${valeur//[\"\'[:space:]]/},"
+                  if [[ "$valeur" == *",${entree%%:*}:"* ]] || [[ "$valeur" == *",${entree%%:*},"* ]]; then return 1; fi
+                fi
+              done < .env || return 1
+            done
+          }
+          if [ -z "${CRM_PARTNERS_SITE_SECRETS:-}" ]; then
+            echo "CRM_PARTNERS_SITE_SECRETS : aucune valeur reçue, .env non touché"
+          elif [ ! -f .env ]; then
+            echo "CRM_PARTNERS_SITE_SECRETS : .env absent, rien fait"
+          elif ! cles_site_libres; then
+            echo "::warning::CRM_PARTNERS_SITE_SECRETS : secret ou identifiant déjà utilisé par un autre réglage (ou .env illisible), .env non touché"
+          else
+            # Entre apostrophes, $ # = et " sont lus tels quels par Laravel comme par docker compose ; entre guillemets si la valeur porte une apostrophe.
+            case "$CRM_PARTNERS_SITE_SECRETS" in *\'*) CADRE='"' ;; *) CADRE="'" ;; esac
+            poser_ligne_env CRM_PARTNERS_SITE_SECRETS "CRM_PARTNERS_SITE_SECRETS=${CADRE}${CRM_PARTNERS_SITE_SECRETS}${CADRE}" \
+              || echo "::warning::CRM_PARTNERS_SITE_SECRETS : pose interrompue, .env non touché"
+          fi
+          unset CRM_PARTNERS_SITE_SECRETS
+          echo "::endgroup::"
+
           echo "::group::docker compose build + up"
           # Best effort : les services construits localement n'ont pas d'image à
           # tirer, un échec de pull ne doit pas arrêter le déploiement.
@@ -460,28 +738,37 @@ jobs:
           # (`11768d02a99c_axion-crm-scheduler`), qui entrait alors en conflit de
           # NOM avec le zombie. Deux conteneurs pour un nom, aucun ne demarre.
           #
-          # 🔑 CE BLOC RETIRE DE FORCE CE QUI TIENT UN NOM EN OTAGE, et rien
-          # d'autre :
-          #   - les doublons prefixes d'un hash (`<hash>_axion-crm-*`), qui ne
-          #     sont JAMAIS legitimes : compose les fabrique en dernier recours ;
-          #   - le scheduler lui-meme, parce que `up --force-recreate` s'apprete
-          #     de toute facon a le remplacer. Le retirer d'avance n'enleve rien
-          #     de plus, et evite que son retrait echoue AU MILIEU du cycle.
+          # 🔑 CE BLOC RETIRE DE FORCE les doublons prefixes d'un hash
+          # de la PRODUCTION. Compose donne ce nom un instant, pendant un `up` ;
+          # ici, verrou tenu, aucun `up` de deploiement ne tourne sur cette
+          # pile : c'est donc le reste d'un `up` interrompu.
+          # Le scheduler lui-meme n'est plus retire
+          # de force tant qu'il tourne : `arret-propre-files.sh` (plus bas) attend
+          # ses taches, l'arrete, et garde le `rm -f` pour le cas de l'incident.
           #
-          # ⚠️ ON NE TOUCHE PAS a `postgres`, `redis` ni `caddy` : ils portent
-          # l'etat et ne sont pas dans la liste de `--force-recreate`.
+          # ⚠️ ON NE TOUCHE PAS aux VRAIS conteneurs `postgres`, `redis` et `caddy` :
+          # ils portent l'etat et ne sont pas dans la liste de `--force-recreate`.
+          # Seuls leurs DOUBLONS prefixes d'un hash sont retires, comme les autres.
+          #
+          # ⚠️ LISTE FERMEE : les services de `docker-compose.yml`, et eux seuls (un test le verifie). Ni la preproduction
+          # ni l'observation, sur le meme serveur : retirer leur doublon pendant leur propre `up` le ferait echouer.
           echo "::group::deblocage des conteneurs coinces"
-          for fantome in $(docker ps -a --format '{{.Names}}' | grep -E '^[0-9a-f]+_axion-crm-' || true); do
+          for fantome in $(docker ps -a --format '{{.Names}}' | grep -E '^[0-9a-f]+_axion-crm-(postgres|redis|api|horizon|reverb|scheduler|app|caddy)$' || true); do
             echo "doublon prefixe d'un hash : $fantome — retrait force"
             docker rm -f "$fantome" || true
           done
-          if docker ps -a --format '{{.Names}}' | grep -qx 'axion-crm-scheduler'; then
-            echo "scheduler present — retrait force avant recreation"
-            docker rm -f axion-crm-scheduler || true
-          fi
           echo "::endgroup::"
 
+          # Construire D'ABORD, tout en marche : Horizon n'est arrete que le temps du
+          # remplacement, et une construction en echec n'arrete personne.
+          docker compose build api app horizon scheduler
+          # Horizon et le planificateur finissent leur travail AVANT le `up`, pendant que api et app servent. Bornes, issue au journal,
+          # relance en cas d'echec : voir infra/scripts/arret-propre-files.sh. Les migrations restent APRES : l'ancien Horizon ne voit jamais le nouveau schema.
+          echo "::group::arret propre d'Horizon et du planificateur"
+          arreter_files_avant_maj axion-crm-horizon axion-crm-scheduler
+          echo "::endgroup::"
           docker compose up -d --build --force-recreate --no-deps api app horizon scheduler
+          desarmer_relance_files
 
           # 🔴 F40-005 (2026-08-20) — LE PIÈGE 18, RÉPARÉ POUR LA PRÉPRODUCTION
           # LE 19/08 (`deploy-staging.yml:143`) ET JAMAIS RÉTROPORTÉ ICI.

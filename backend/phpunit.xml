@@ -104,6 +104,10 @@
              du serveur et dans l'environnement de la CI, jamais ici. -->
         <env name="DB_APP_USERNAME" value="axion_app"/>
         <env name="DB_APP_PASSWORD" value="axion_app_test_only"/>
+        <!-- Clé FICTIVE du registre des départs (PR-8) : sans clé, le séquenceur refuse tout départ. -->
+        <env name="ENVOI_CLE_EMPREINTE_PERSONNES" value="cle-fictive-de-test-0123456789-abcdef" force="true"/>
+        <!-- Clé FICTIVE des oppositions par numéro : le déploiement la crée ; sans elle, aucun import n'écrit de numéro. -->
+        <env name="CRM_OPT_OUT_PHONE_HMAC_KEY" value="cle-fictive-de-test-0123456789-abcdef" force="true"/>
         <env name="SESSION_DRIVER" value="array" force="true"/>
         <env name="QUEUE_CONNECTION" value="sync" force="true"/>
         <env name="MAIL_MAILER" value="array"/>

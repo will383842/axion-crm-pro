@@ -194,10 +194,16 @@ return [
         ))),
         'modele' => 'claude-haiku-5-5',
         'version_api' => '2023-06-01',
-        'domaines_bloques' => array_values(array_filter(array_map(
+        // Jamais le site d'une entreprise : annuaires et réseaux sociaux, 30 au plus. La variable, si elle est posée, remplace la liste.
+        'domaines_bloques' => array_slice(array_values(array_filter(array_map(
             'trim',
             explode(',', (string) env('CRM_CLAUDE_DOMAINES_BLOQUES', '')),
-        ))),
+        ))) ?: [
+            'societe.com', 'pappers.fr', 'verif.com', 'infogreffe.fr', 'manageo.fr', 'annuaire-entreprises.data.gouv.fr', 'bodacc.fr',
+            'pagesjaunes.fr', 'kompass.com', 'europages.fr', 'societe.ninja', 'infonet.fr', 'rubypayeur.com', 'corporama.com', 'score3.fr',
+            'entreprises.lefigaro.fr', 'northdata.com', 'dnb.com', 'mappy.com', '118000.fr', 'hoodspot.fr', 'cylex-locale.fr',
+            'facebook.com', 'linkedin.com', 'instagram.com', 'twitter.com', 'x.com', 'youtube.com', 'tiktok.com', 'pinterest.com',
+        ], 0, 30),
         // Plafond total : source unique. 0 ou négatif ferme tout ; vide ou non numérique = plafond codé en dur
         // (une valeur non numérique est signalée au journal par `BudgetClaude`).
         'plafond_total_usd' => is_numeric(env('CRM_CLAUDE_PLAFOND_TOTAL_USD')) ? (float) env('CRM_CLAUDE_PLAFOND_TOTAL_USD') : null,

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Collecte\Recette\RecetteCourante;
 use App\Jobs\PassageRecetteJob;
 use App\Services\Audit\AuditHashChain;
 use Illuminate\Http\JsonResponse;
@@ -23,6 +24,8 @@ use Illuminate\Support\Str;
  */
 class CollectePassagesController extends ApiController
 {
+    private const COLLECTE_FERMEE = 'la collecte réelle (COLLECTE_SITES_REEL_ENABLED) est fermée';
+
     public function __construct(private readonly AuditHashChain $audit, private readonly CollecteSitesController $sites) {}
 
     public function lancer(Request $r, string $site): JsonResponse
@@ -55,7 +58,7 @@ class CollectePassagesController extends ApiController
             if ($motif !== null) {
                 return response()->json(['message' => 'Passage refusé.', 'motif' => $motif], 409);
             }
-            $version = (int) DB::table('collecte_recettes')->where('workspace_id', $espace)->where('site_id', $site)->max('version');
+            $version = (int) RecetteCourante::requete($espace, $site)->max('version');
             $id = (string) Str::uuid();
             DB::table('collecte_passages')->insert([
                 'id' => $id, 'workspace_id' => $espace, 'systeme' => 'sites', 'site_id' => $site, 'recette_version' => $version,
@@ -105,6 +108,10 @@ class CollectePassagesController extends ApiController
             if (! in_array($p->issue, $depuis, true)) {
                 return response()->json(['message' => 'Action refusée.', 'motif' => 'le passage est « ' . $p->issue . ' » : ' . $action . ' impossible'], 409);
             }
+            // Collecte éteinte : le job clôrait aussitôt le passage pour de bon. Refusé ici, il reste en pause et pourra repartir.
+            if ($action === 'reprise' && config('collecte.sites_reel_enabled') !== true) {
+                return response()->json(['message' => 'Reprise refusée.', 'motif' => self::COLLECTE_FERMEE], 409);
+            }
             DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passage)->update($champs);
             $this->journal($espace, $auteur, $methode, 'collecte/passages/' . $passage . '/' . $action, 200, $passage);
             if ($action === 'reprise') {
@@ -126,14 +133,14 @@ class CollectePassagesController extends ApiController
         $technique = PassageRecetteJob::refus($site);
         if ($technique !== null) {
             return match ($technique) {
-                'interrupteur_ferme' => 'la collecte réelle (COLLECTE_SITES_REEL_ENABLED) est fermée',
+                'interrupteur_ferme' => self::COLLECTE_FERMEE,
                 'notice_absente' => 'la notice d\'information publique est absente',
                 'registre_absent' => 'la mention au registre des traitements est absente',
                 'site_non_actif' => 'le site n\'est pas actif',
                 default => $technique,
             };
         }
-        $recette = DB::table('collecte_recettes')->where('workspace_id', $espace)->where('site_id', $site->id)->orderByDesc('version')->first(['version']);
+        $recette = RecetteCourante::requete($espace, (string) $site->id)->orderByDesc('version')->first(['version', 'version_parente', 'auteur']);
         if ($recette === null) {
             return 'aucune recette pour ce site';
         }
@@ -142,7 +149,10 @@ class CollectePassagesController extends ApiController
         if ((clone $passages)->where('mode', 'reel')->where('issue', 'arrete_recette_cassee')->exists()) {
             return 'la recette est à réparer (version ' . $version . ')';
         }
-        if (! (clone $passages)->where('mode', 'essai')->where('issue', 'reussi')->exists()) {
+        // V2-16b : une réparation validée a été essayée sous le numéro de sa proposition (même définition).
+        $essayees = str_starts_with((string) $recette->auteur, RecetteCourante::VALIDEE) ? [$version, (int) $recette->version_parente] : [$version];
+        if (! DB::table('collecte_passages')->where('workspace_id', $espace)->where('site_id', $site->id)->whereIn('recette_version', $essayees)
+            ->where('mode', 'essai')->where('issue', 'reussi')->exists()) {
             return 'l\'essai de la recette (version ' . $version . ') n\'est pas validé';
         }
         if (DB::table('collecte_passages')->where('workspace_id', $espace)->where('site_id', $site->id)->where('mode', 'reel')->whereIn('issue', ['en_cours', 'pause'])->exists()) {

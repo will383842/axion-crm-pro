@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Scraping\EtapesCollecte;
 use App\Events\ScraperRunCancelled;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Http\Requests\StoreScrapingCampaignRequest;
@@ -12,6 +13,9 @@ use App\Jobs\LaunchCampaignJob;
 use App\Jobs\LaunchZoneScrapingJob;
 use App\Jobs\MonitorCampaignProgressJob;
 use App\Models\ScrapingCampaign;
+use App\Support\MasquageCoordonnees;
+use App\Support\PanneSansCoordonnee;
+use App\Support\TracePanne;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -30,7 +34,7 @@ use Illuminate\Support\Facades\Schema;
  *  DELETE /campaigns/{id}           → soft delete
  *  POST   /campaigns/{id}/start     → status=running, dispatch LaunchCampaignJob
  *  POST   /campaigns/{id}/pause     → status=paused
- *  POST   /campaigns/{id}/resume    → status=running, dispatch monitor
+ *  POST   /campaigns/{id}/resume    → status=running, dispatch LaunchCampaignJob (zones restantes) ou monitor
  *  POST   /campaigns/{id}/cancel    → status=cancelled, cancel runs en cours
  *  GET    /campaigns/{id}/stats     → live aggregation
  */
@@ -86,10 +90,13 @@ class ScrapingCampaignsController extends ApiController
                     $query->whereNull('archived_at');
                 }
             }
-            if ($search = $r->query('search')) {
-                $query->where(function ($q) use ($search) {
-                    $q->where('name', 'ILIKE', "%{$search}%")
-                        ->orWhere('description', 'ILIKE', "%{$search}%");
+            if (is_string($search = $r->query('search')) && trim($search) !== '') {
+                $motif = '%' . addcslashes(mb_substr(trim($search), 0, 100), '\\%_') . '%';
+                $voir = ! MasquageCoordonnees::requis(); // ce qui est masqué ne se cherche pas, comme pour les prospects
+                $query->where(function ($q) use ($motif, $voir) {
+                    foreach (['name', 'description'] as $colonne) {
+                        $q->orWhere(fn ($x) => $x->where($colonne, 'ILIKE', $motif)->when(! $voir, fn ($y) => $y->where($colonne, '!~*', MasquageCoordonnees::HOTES_PROFIL)));
+                    }
                 });
             }
 
@@ -105,8 +112,7 @@ class ScrapingCampaignsController extends ApiController
                 ],
             ]);
         } catch (\Throwable $e) {
-            Log::error('campaigns.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('campaigns.index failed', $e);
 
             return $this->ok(['data' => [], 'meta' => ['total' => 0], 'degraded' => true]);
         }
@@ -249,17 +255,7 @@ class ScrapingCampaignsController extends ApiController
             ], 422);
         }
 
-        $campaign->update([
-            'status' => 'running',
-            'started_at' => $campaign->started_at ?? now(),
-            'paused_reason' => null,
-            'paused_at' => null,
-        ]);
-
-        dispatch((new LaunchCampaignJob($campaign->id))
-            ->pourEspace((string) $campaign->workspace_id));
-
-        return $this->ok(new ScrapingCampaignResource($campaign->fresh()));
+        return $this->partir($campaign, 'démarrer', nouveauDepart: true);
     }
 
     /**
@@ -313,18 +309,10 @@ class ScrapingCampaignsController extends ApiController
             ], 422);
         }
 
-        $campaign->update([
-            'status' => 'running',
-            'paused_at' => null,
-            'paused_reason' => null,
-        ]);
-
+        // Jamais partie (date de départ dépassée) : reprendre, c'est la lancer. Le suivi seul ne créerait aucune collecte.
         // Si auto-pause sur quota_companies/duration, refuser le resume implicite
         // serait plus prudent, mais pour le MVP on autorise (l'user reprend en connaissance de cause).
-        dispatch((new MonitorCampaignProgressJob($campaign->id))
-            ->pourEspace((string) $campaign->workspace_id));
-
-        return $this->ok(new ScrapingCampaignResource($campaign->fresh()));
+        return $this->partir($campaign, 'reprendre', nouveauDepart: $campaign->paused_reason === ScrapingCampaign::PAUSE_DEPART_DEPASSE);
     }
 
     /**
@@ -438,7 +426,7 @@ class ScrapingCampaignsController extends ApiController
                 } catch (\Throwable $e) {
                     Log::warning('campaigns.cancel: Redis flag failed', [
                         'run_id' => $runId,
-                        'exception' => $e->getMessage(),
+                        ...TracePanne::de($e),
                     ]);
                 }
                 event(new ScraperRunCancelled(
@@ -489,7 +477,7 @@ class ScrapingCampaignsController extends ApiController
         } catch (\Throwable $e) {
             Log::warning('campaigns.stats failed', [
                 'campaign_id' => $campaign->id,
-                'exception' => $e->getMessage(),
+                ...TracePanne::de($e),
             ]);
         }
 
@@ -510,7 +498,7 @@ class ScrapingCampaignsController extends ApiController
             'campaign' => new ScrapingCampaignResource($campaign->fresh()),
             'per_source' => $perSource,
             'per_zone' => $perZone,
-            'last_events' => $lastEvents,
+            'last_events' => MasquageCoordonnees::masquerSiRequis($lastEvents),
             'companies_per_minute' => $companiesLastMinute,
         ]);
     }
@@ -518,6 +506,80 @@ class ScrapingCampaignsController extends ApiController
     // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
+
+    /**
+     * « Démarrer » et « Reprendre ». L'état lu est revérifié par l'écriture (comme `campaigns:start-scheduled`) : changée
+     * entre-temps, la collecte ne part pas deux fois. Un nouveau départ met en file le lancement, avec son jeton. Une reprise aussi,
+     * avec le MÊME jeton et sans toucher au curseur, s'il reste des zones à faire partir (jamais parties, ou reportées par la pause) ;
+     * sinon, le suivi seul.
+     */
+    private function partir(ScrapingCampaign $campaign, string $geste, bool $nouveauDepart): JsonResponse
+    {
+        $depart = $nouveauDepart ? now() : $campaign->started_at;
+        [$prise, $jeton] = DB::transaction(static function () use ($campaign, $nouveauDepart, $depart): array {
+            $prise = ScrapingCampaign::query()->whereKey($campaign->id)
+                ->where('status', $campaign->status)->where('paused_reason', $campaign->paused_reason)->where('paused_at', $campaign->paused_at?->format('Y-m-d H:i:s.uP'))
+                ->update(['status' => 'running', 'paused_at' => null, 'paused_reason' => null] + ($nouveauDepart ? ['started_at' => $depart, 'runs_total' => 0] : []));
+            // La pause qui s'achève ne compte pas dans la durée maximale.
+            if ($prise === 1 && ! $nouveauDepart && $campaign->paused_at !== null) {
+                $pause = max(0, (int) $campaign->paused_at->diffInSeconds(now(), false));
+                ScrapingCampaign::noterSuivi($campaign->id, ['pauses_s' => (int) $campaign->donneeDeSuivi('pauses_s') + $pause]);
+            }
+
+            return [$prise, ScrapingCampaign::jetonEnBase($campaign->id)];
+        });
+        if ($prise === 0) {
+            $statut = ScrapingCampaign::query()->whereKey($campaign->id)->value('status') ?? $campaign->status;
+
+            return response()->json([
+                'error' => 'invalid_state',
+                'message' => "Impossible de {$geste} une campagne au statut '{$statut}'.",
+                'status' => $statut,
+            ], 422);
+        }
+
+        try {
+            $espace = (string) $campaign->workspace_id;
+            $lancement = (new LaunchCampaignJob($campaign->id))->pourEspace($espace)->auDepart($jeton);
+            $lancement->relanceLeSuivi = ! $nouveauDepart && $campaign->runs_total >= count(EtapesCollecte::prevues($campaign));
+            $suiviSeul = $lancement->relanceLeSuivi && ! EtapesCollecte::reportees($campaign->id)->exists();
+            dispatch($suiviSeul ? (new MonitorCampaignProgressJob($campaign->id))->devenirLeSuiviActif()->pourEspace($espace) : $lancement);
+        } catch (\Throwable $e) {
+            return $this->rendreApresEchecDeFile($campaign, $geste, $depart, $nouveauDepart, $e);
+        }
+
+        return $this->ok(new ScrapingCampaignResource($campaign->fresh()));
+    }
+
+    /**
+     * Pas en file : « en cours » serait faux. La collecte retrouve l'état lu avant le clic, sauf si quelqu'un l'a changée depuis,
+     * ou si la tâche a déjà commencé (`runs_total`) : la file l'avait reçue malgré l'erreur. Même règle que
+     * `campaigns:start-scheduled`. `$campaign` porte encore l'état lu : l'écriture n'est pas passée par le modèle.
+     */
+    private function rendreApresEchecDeFile(ScrapingCampaign $campaign, string $geste, ?\DateTimeInterface $depart, bool $nouveauDepart, \Throwable $e): JsonResponse
+    {
+        $rendue = DB::transaction(static function () use ($campaign, $depart, $nouveauDepart): bool {
+            $rendue = ScrapingCampaign::query()->whereKey($campaign->id)->where('status', 'running')->where('started_at', $depart)
+                ->whereNull('paused_at')->whereNull('paused_reason')
+                ->when($nouveauDepart, static fn ($q) => $q->where('runs_total', 0))
+                ->update($campaign->only(['status', 'paused_at', 'paused_reason']) + ($nouveauDepart ? $campaign->only(['started_at', 'runs_total']) : [])) === 1;
+            if ($rendue && ! $nouveauDepart) {
+                // La pause continue : elle sera comptée à la vraie reprise.
+                ScrapingCampaign::noterSuivi($campaign->id, ['pauses_s' => (int) $campaign->donneeDeSuivi('pauses_s')]);
+            }
+
+            return $rendue;
+        });
+        Log::error('Collecte : mise en file impossible.', ['geste' => $geste, 'workspace_id' => (string) $campaign->workspace_id,
+            'campaign_id' => $campaign->id, 'exception' => $e::class, 'rendue' => $rendue]);
+
+        return response()->json([
+            'error' => 'mise_en_file_impossible',
+            'message' => "La collecte n'a pas pu {$geste} : la file de travail ne répond pas. "
+                . ($rendue ? 'Elle a retrouvé son état précédent, réessayez dans quelques minutes.' : 'Elle a été modifiée entre-temps, vérifiez son état.'),
+            'status' => $rendue ? $campaign->status : ScrapingCampaign::query()->whereKey($campaign->id)->value('status'),
+        ], 503);
+    }
 
     /**
      * 🔴 CONSTAT B12-001 / F36-005. Cette methode etait FAIL-OPEN : elle rendait

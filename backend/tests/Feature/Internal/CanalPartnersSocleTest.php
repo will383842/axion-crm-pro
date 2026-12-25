@@ -597,6 +597,24 @@ test('le message de refus ne recopie jamais le secret', function () {
     }
 });
 
+test('paire écrite à l’envers (secret:kid) : le refus nomme l’entrée par son numéro, jamais par sa valeur', function (string $suite) {
+    // 32 caractères hexadécimaux : la valeur a aussi la forme d'un identifiant valide.
+    $secret = substr(hash('sha256', 'n11-envers'), 0, 32);
+    n11Configurer('actif', $secret . ':' . str_replace('SECRET', $secret, $suite), '');
+
+    try {
+        n11Demarrer();
+        $this->fail('Le démarrage aurait dû être refusé.');
+    } catch (RuntimeException $e) {
+        expect($e->getMessage())->toContain('CRM_PARTNERS_ENTRANT_SECRETS — entrée n°')->not->toContain($secret);
+    }
+})->with([
+    'trop court' => ['prod-1'],
+    'trop pauvre' => [str_repeat('ab', 20)],
+    'préfixe de développement' => ['dev-' . hash('sha256', 'n11-dev')],
+    'en double' => [hash('sha256', 'n11-a') . ',SECRET:' . hash('sha256', 'n11-b')],
+]);
+
 test('TÉMOIN : off sans aucun secret démarre ; essai et actif bien configurés démarrent', function () {
     n11Configurer('off', '', '');
     n11Demarrer();
@@ -617,8 +635,9 @@ test('le contrôle de démarrage est enregistré parmi les fournisseurs', functi
 // ─── Aucune lecture par une route ────────────────────────────────────────
 
 // Filet modifié : pourquoi — V2-21 ajoute la route métier `reseau-apporteur-synchro` (ADR V2-18) ; la liste des routes Partners
-// reste FERMÉE (ping + les réceptions signées), chacune en POST, limiteur dédié puis vérificateur.
-test('les routes sous partners sont connues : le ping et deux réceptions signées, en POST, limiteur dédié puis vérificateur', function () {
+// (V3-05 : et `reseau-apporteur-dementi`) reste FERMÉE (ping + les réceptions signées), chacune en POST, limiteur dédié puis vérificateur.
+// Filet modifié : pourquoi — MC-03 ajoute la réception signée `reseau-enrichissement-contact` (drapeau fermé = 503).
+test('les routes sous partners sont connues : le ping et cinq réceptions signées, en POST, limiteur dédié puis vérificateur', function () {
     $routes = collect(Route::getRoutes()->getRoutes())
         ->filter(fn ($route) => str_contains($route->uri(), 'partners'))
         ->values();
@@ -626,7 +645,11 @@ test('les routes sous partners sont connues : le ping et deux réceptions signé
     expect($routes->map(fn ($route) => $route->uri())->sort()->values()->all())->toBe([
         'api/internal/partners/v1/ping',
         'api/internal/partners/v1/reseau-apporteur-declaration',
+        'api/internal/partners/v1/reseau-apporteur-dementi',
+        'api/internal/partners/v1/reseau-apporteur-indicateurs',
         'api/internal/partners/v1/reseau-apporteur-synchro',
+        'api/internal/partners/v1/reseau-complement-entreprise',
+        'api/internal/partners/v1/reseau-enrichissement-contact',
     ]);
     foreach ($routes as $route) {
         expect($route->methods())->toBe(['POST'])

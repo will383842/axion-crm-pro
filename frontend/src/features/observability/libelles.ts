@@ -54,7 +54,7 @@ export interface ElementConcerne {
 /** Noms des types d'éléments écrits dans `business_events.resource_type`. */
 const TYPES: Readonly<Record<string, string>> = {
   company: 'Entreprise',
-  audience: 'Audience',
+  audience: 'Segment',
   liste_manuelle: 'Liste',
 };
 

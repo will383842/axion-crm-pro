@@ -2,6 +2,8 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ParcourtLesEspaces;
+use App\Crm\Medias\MediasOpposes;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -26,44 +28,63 @@ use Illuminate\Support\Facades\DB;
  */
 class MediaSyncEmissionsFromParent extends Command
 {
+    use ParcourtLesEspaces;
+
     protected $signature = 'media:sync-emissions-from-parent {--dry-run : Compte les héritages sans écrire en base}';
 
     protected $description = 'Fait hériter les émissions TV/radio (email/site/tél) de leur chaîne parente (anti-divergence).';
 
     public function handle(): int
     {
+        return $this->dansChaqueEspaceActif(fn (string $espace): int => $this->heriter($espace));
+    }
+
+    private function heriter(string $espace): int
+    {
         $dryRun = (bool) $this->option('dry-run');
+
+        // L'émission, sa chaîne ou leurs fiches opposées (SIREN, adresse, numéro) : rien n'est hérité.
+        $manque = implode(' OR ', array_map(static fn (string $c): string => "(COALESCE(m.{$c}, '') = '' AND p.{$c} <> '')", ['email', 'website', 'phone']));
+        $porteurs = ['m' => 'email', 'p' => 'email', 'cm' => 'email_generic', 'cp' => 'email_generic'];
+        $de = 'FROM media m JOIN media p ON p.id = m.parent_media_id LEFT JOIN companies cm ON cm.id = m.company_id LEFT JOIN companies cp ON cp.id = p.company_id';
+        $candidates = "{$de} WHERE m.workspace_id = ? AND m.media_type = 'tv_emission' AND m.deleted_at IS NULL AND ({$manque})";
+        $libre = MediasOpposes::clause('m.workspace_id', ['m.siren', 'p.siren'], ['m.company_id', 'p.company_id']);
 
         if ($dryRun) {
             $this->warn('DRY-RUN : aucune écriture en base.');
+            [$opposees, $fermees] = MediasOpposes::identifiants($espace, 'm.id', $porteurs, $candidates, [$espace], 'p');
+            $exclus = MediasOpposes::tableau($opposees);
+            $libre .= ' AND m.id <> ALL(?::bigint[])';
 
-            $emails = $this->countInheritable('email');
-            $sites = $this->countInheritable('website');
-            $phones = $this->countInheritable('phone');
+            $emails = $this->countInheritable($espace, 'email', $libre, MediasOpposes::tableau([...$opposees, ...$fermees]));
+            $sites = $this->countInheritable($espace, 'website', $libre, $exclus);
+            $phones = $this->countInheritable($espace, 'phone', $libre, $exclus);
 
-            $this->info("→ Hériteraient : {$emails} emails, {$sites} sites, {$phones} téléphones.");
+            $this->info("→ Hériteraient : {$emails} emails, {$sites} sites, {$phones} téléphones, " . count($opposees) . ' écartées (opposition).');
 
             return self::SUCCESS;
         }
+        $libre .= ' AND m.id = ANY(?::bigint[])';
 
         // Email : hérité uniquement si l'émission n'en a pas et que la chaîne en a un.
-        $emailSynced = DB::affectingStatement(<<<'SQL'
+        $email = <<<SQL
             UPDATE media m
             SET email = COALESCE(NULLIF(m.email, ''), p.email),
                 enrich_status = 'enriched',
                 enriched_at = COALESCE(m.enriched_at, now()),
                 updated_at = now()
             FROM media p
-            WHERE m.media_type = 'tv_emission'
+            WHERE m.workspace_id = ? AND m.media_type = 'tv_emission'
               AND m.parent_media_id = p.id
               AND m.deleted_at IS NULL
               AND (m.email IS NULL OR m.email = '')
               AND p.email IS NOT NULL AND p.email <> ''
               AND m.email IS DISTINCT FROM p.email
-        SQL);
+              AND {$libre}
+        SQL;
 
         // Site web : hérité uniquement si l'émission n'en a pas et que la chaîne en a un.
-        $siteSynced = DB::affectingStatement(<<<'SQL'
+        $site = <<<SQL
             UPDATE media m
             SET website = COALESCE(NULLIF(m.website, ''), p.website),
                 website_status = COALESCE(m.website_status, p.website_status, 'found'),
@@ -72,29 +93,46 @@ class MediaSyncEmissionsFromParent extends Command
                 enriched_at = COALESCE(m.enriched_at, now()),
                 updated_at = now()
             FROM media p
-            WHERE m.media_type = 'tv_emission'
+            WHERE m.workspace_id = ? AND m.media_type = 'tv_emission'
               AND m.parent_media_id = p.id
               AND m.deleted_at IS NULL
               AND (m.website IS NULL OR m.website = '')
               AND p.website IS NOT NULL AND p.website <> ''
               AND m.website IS DISTINCT FROM p.website
-        SQL);
+              AND {$libre}
+        SQL;
 
         // Téléphone : hérité uniquement si l'émission n'en a pas et que la chaîne en a un.
-        $phoneSynced = DB::affectingStatement(<<<'SQL'
+        $phone = <<<SQL
             UPDATE media m
             SET phone = COALESCE(NULLIF(m.phone, ''), p.phone),
                 updated_at = now()
             FROM media p
-            WHERE m.media_type = 'tv_emission'
+            WHERE m.workspace_id = ? AND m.media_type = 'tv_emission'
               AND m.parent_media_id = p.id
               AND m.deleted_at IS NULL
               AND (m.phone IS NULL OR m.phone = '')
               AND p.phone IS NOT NULL AND p.phone <> ''
               AND m.phone IS DISTINCT FROM p.phone
-        SQL);
+              AND {$libre}
+        SQL;
 
-        $this->info("✓ Héritage émission←chaîne : {$emailSynced} emails, {$siteSynced} sites, {$phoneSynced} téléphones hérités.");
+        [$opposees, $lignes] = MediasOpposes::ecrireParLots(
+            $espace,
+            'm.id',
+            $porteurs,
+            $candidates,
+            [$espace],
+            $de,
+            static fn (string $permises, string $fermees): array => array_map(
+                static fn (string $sql): int => DB::affectingStatement($sql, [$espace, $permises]),
+                [MediasOpposes::sansAdresseFermee($email, 'm.id', 'p.email', $fermees), $site, $phone],
+            ),
+            'p',
+        );
+        [$emailSynced, $siteSynced, $phoneSynced] = $lignes + [0, 0, 0];
+
+        $this->info("✓ Héritage émission←chaîne : {$emailSynced} emails, {$siteSynced} sites, {$phoneSynced} téléphones hérités, " . count($opposees) . ' écartées (opposition).');
 
         return self::SUCCESS;
     }
@@ -103,10 +141,11 @@ class MediaSyncEmissionsFromParent extends Command
      * Compte (dry-run) les émissions qui hériteraient de la colonne donnée,
      * sans rien écrire. Miroir exact des conditions de l'UPDATE.
      */
-    private function countInheritable(string $column): int
+    private function countInheritable(string $espace, string $column, string $libre, string $exclus): int
     {
         return (int) DB::table('media as m')
             ->join('media as p', 'm.parent_media_id', '=', 'p.id')
+            ->where('m.workspace_id', $espace)
             ->where('m.media_type', 'tv_emission')
             ->whereNull('m.deleted_at')
             ->where(function ($q) use ($column) {
@@ -114,6 +153,7 @@ class MediaSyncEmissionsFromParent extends Command
             })
             ->whereNotNull("p.{$column}")
             ->where("p.{$column}", '<>', '')
+            ->whereRaw($libre, [$exclus])
             ->count();
     }
 }

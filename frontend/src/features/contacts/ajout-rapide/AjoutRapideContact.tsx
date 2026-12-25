@@ -8,8 +8,8 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Button, Modal, QueryErrorState } from '@/components/ui';
-import { api } from '@/lib/api';
+import { Button, Modal, QueryErrorState, useFermetureRetenue } from '@/components/ui';
+import { api, CREATION_PERDUE, reponsePerdue } from '@/lib/api';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { ChampSaisie } from './ChampSaisie';
 import { PROVENANCES, erreursDeChamps, messageServeur, type AjoutReponse, type DoublonPropose, type DoublonsReponse } from './types';
@@ -68,10 +68,13 @@ export function AjoutRapideContact({ open, onClose }: { open: boolean; onClose: 
       onClose();
     },
     onError: (e) => {
+      if (reponsePerdue(e)) { setErreurs([CREATION_PERDUE]); void client.invalidateQueries({ queryKey: ['crm'] }); return; }
       const liste = erreursDeChamps(e);
       setErreurs(liste.length > 0 ? liste : [messageServeur(e) ?? 'L’ajout n’a pas pu être enregistré.']);
     },
   });
+
+  const retenue = useFermetureRetenue(envoyer.isPending, onClose, envoyer.isPaused);
 
   const verifier = (): boolean => {
     const liste: string[] = [];
@@ -91,13 +94,13 @@ export function AjoutRapideContact({ open, onClose }: { open: boolean; onClose: 
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={retenue.fermer}
       title="Ajouter un contact"
       description="Une fiche en quelques secondes. La provenance est obligatoire."
       size="lg"
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" onClick={retenue.fermer}>
             Annuler
           </Button>
           <Button variant="primary" loading={envoyer.isPending} onClick={() => ajouter(premier ? { doublon: 'garder' } : {})}>
@@ -114,6 +117,7 @@ export function AjoutRapideContact({ open, onClose }: { open: boolean; onClose: 
         }}
         noValidate
       >
+        <fieldset disabled={envoyer.isPending} className="contents">
         <ChampSaisie label="Prénom">{(id, cls) => <input id={id} className={cls} value={saisie.first_name} onChange={(e) => modifier('first_name', e.target.value)} autoComplete="off" />}</ChampSaisie>
         <ChampSaisie label="Nom" obligatoire>{(id, cls) => <input id={id} className={cls} value={saisie.last_name} onChange={(e) => modifier('last_name', e.target.value)} autoComplete="off" />}</ChampSaisie>
         <ChampSaisie label="E-mail" obligatoire>{(id, cls) => <input id={id} type="email" className={cls} value={saisie.email} onChange={(e) => modifier('email', e.target.value)} autoComplete="off" />}</ChampSaisie>
@@ -169,7 +173,9 @@ export function AjoutRapideContact({ open, onClose }: { open: boolean; onClose: 
         <button type="submit" className="sr-only" tabIndex={-1} aria-hidden>
           Valider
         </button>
+        </fieldset>
       </form>
+      {retenue.avis}
     </Modal>
   );
 }

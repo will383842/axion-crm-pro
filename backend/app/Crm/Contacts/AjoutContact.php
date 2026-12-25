@@ -2,7 +2,9 @@
 
 namespace App\Crm\Contacts;
 
+use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Identite\CleDePersonne;
+use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\StatutOpposition;
 use App\Support\AuditLogger;
 use App\Support\MasquageCoordonnees;
@@ -25,8 +27,8 @@ final class AjoutContact
 
     /**
      * @param  array<string, mixed>  $d  entrée déjà validée
-     * @return array<string, mixed> `etat` : cree, fusionne, doublons (+ `doublons`), doublon, opposition, introuvable,
-     *                              fusion_invalide, organisation_introuvable, organisation_ambigue ; `fiche` pour cree/fusionne
+     * @return array<string, mixed> `etat` : cree, fusionne, doublons (+ `doublons`), doublon, opposition, adresse_fermee (rebond ou
+     *                              syntaxe invalide, sans opposition), introuvable, fusion_invalide, organisation_introuvable, organisation_ambigue ; `fiche` pour cree/fusionne
      */
     public function ajouter(string $workspaceId, array $d, string $userId): array
     {
@@ -41,10 +43,11 @@ final class AjoutContact
             $provenance = (string) ($d['provenance'] ?? '');
             $siren = $entreprise['siren'];
 
+            VerrousContacts::adresse($email); // une opposition en cours sur cette adresse est attendue, puis lue
             // 1. Opposition / effacement : refus avant toute écriture, y compris pour « garder » et « fusionner ».
             $verdict = $this->opposition($workspaceId, $email, $siren, $prenom, $nom);
             if ($verdict['opposee']) {
-                return ['etat' => 'opposition'];
+                return ['etat' => $this->opposition($workspaceId, $email, $siren, $prenom, $nom, true)['opposee'] ? 'opposition' : 'adresse_fermee'];
             }
 
             $choix = $d['doublon'] ?? null;
@@ -102,7 +105,7 @@ final class AjoutContact
             ]);
 
             return ['etat' => 'cree', 'fiche' => $this->fiche($workspaceId, $id, $entreprise, $provenance, $verdict)];
-        });
+        }, 3); // annulé par un interblocage : rejoué
     }
 
     /**
@@ -211,9 +214,9 @@ final class AjoutContact
      *
      * @return array{opposee: bool, motifs: list<string>}
      */
-    private function opposition(string $workspaceId, ?string $email, ?string $siren, ?string $prenom, string $nom): array
+    private function opposition(string $workspaceId, ?string $email, ?string $siren, ?string $prenom, string $nom, bool $sansRebonds = false): array
     {
-        $statut = (new StatutOpposition)->pourLignes($workspaceId, [0 => ['email' => $email, 'siren' => $siren]]);
+        $statut = (new StatutOpposition)->pourLignes($workspaceId, [0 => ['email' => $email, 'siren' => $siren]], $sansRebonds);
         $verdict = $statut[0] ?? ['opposee' => true, 'motifs' => ['verdict_absent']];
         if ($verdict['opposee'] !== false) {
             return ['opposee' => true, 'motifs' => $verdict['motifs']];
@@ -235,6 +238,7 @@ final class AjoutContact
      */
     private function fusionner(string $workspaceId, int $cibleId, array $entreprise, ?string $prenom, ?string $email, ?string $fonction, string $provenance, array $verdict): array
     {
+        VerrousContacts::dePersonne($workspaceId, $cibleId, $email);
         $cible = DB::table('contacts')->where('workspace_id', $workspaceId)->where('id', $cibleId)->whereNull('deleted_at')->lockForUpdate()->first();
         if ($cible === null) {
             return ['etat' => 'introuvable'];
@@ -246,10 +250,11 @@ final class AjoutContact
         }
         $siren = $ligneCible->siren;
         $nomCible = (string) $cible->last_name;
-        $v = $this->opposition($workspaceId, is_string($cible->email) ? $cible->email : null, is_string($siren) ? $siren : null, is_string($cible->first_name) ? $cible->first_name : null, $nomCible);
-        if ($v['opposee']) {
+        $juger = fn (bool $sansRebonds): array => $this->opposition($workspaceId, is_string($cible->email) ? $cible->email : null, is_string($siren) ? $siren : null, is_string($cible->first_name) ? $cible->first_name : null, $nomCible, $sansRebonds);
+        if ($juger(true)['opposee']) {
             return ['etat' => 'opposition'];
         }
+        $v = $juger(false); // un rebond laisse compléter la fiche, mais « ne plus écrire » reste dit
 
         $vide = fn (?string $v) => $v === null || trim($v) === '';
         $maj = [];
@@ -285,6 +290,7 @@ final class AjoutContact
             }
             throw $e;
         }
+        EcartTelephone::suivreCorrection($workspaceId, $cibleId, $cible, $maj, (string) (auth()->id() ?? 'ajout_contact'));
         AuditLogger::log('contact.ajoute', [
             'workspace_id' => $workspaceId, 'resource_type' => 'contact', 'resource_id' => $cibleId, 'provenance' => $provenance, 'fusion' => true,
         ]);
@@ -320,6 +326,8 @@ final class AjoutContact
             'person_key' => (string) ($c->person_key ?? ''),
             'retire_le' => null,
             'ne_plus_ecrire' => $verdict['opposee'],
+            // Une personne opposée est refusée avant d'arriver ici : il ne reste que l'adresse fermée par un rebond ou une syntaxe invalide.
+            'ne_plus_ecrire_raison' => $verdict['opposee'] ? 'adresse_fermee' : null,
             'verifie_il_y_a_jours' => null,
             'rappel_le' => null,
             'rappel_note' => null,

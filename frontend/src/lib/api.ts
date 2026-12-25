@@ -1,5 +1,7 @@
 import axios, { isAxiosError } from 'axios';
 import type { AxiosError } from 'axios';
+import { memoriserArrivee } from './arrivee-console';
+import { demanderConfirmation, ENTETE_CONFIRMATION } from './confirmation-forte';
 
 const baseURL = import.meta.env['VITE_API_BASE_URL'] ?? 'https://api.localhost';
 
@@ -14,7 +16,7 @@ export const api = axios.create({
 let csrfFetched = false;
 export async function ensureCsrf(): Promise<void> {
   if (csrfFetched) return;
-  await axios.get(`${baseURL}/sanctum/csrf-cookie`, { withCredentials: true });
+  await axios.get(`${baseURL}/sanctum/csrf-cookie`, { withCredentials: true, timeout: 30_000 });
   csrfFetched = true;
 }
 
@@ -28,7 +30,11 @@ export async function rafraichirCsrf(): Promise<void> {
   await ensureCsrf();
 }
 
+/** Un export est écrit EN ENTIER côté serveur avant de partir (jamais un fichier partiel) : le même délai que sa route (`delai-sql:300`). */
+export const DELAI_EXPORT = 300_000;
+
 api.interceptors.request.use(async (config) => {
+  if (/\/export(\?|$)/.test(config.url ?? '')) config.timeout = DELAI_EXPORT;
   if (['post', 'put', 'patch', 'delete'].includes((config.method ?? '').toLowerCase())) {
     await ensureCsrf();
   }
@@ -44,13 +50,47 @@ api.interceptors.request.use(async (config) => {
 // Ce n'est pas une coquetterie de typage : sans forme déclarée, rien
 // n'empêchait de lire `data.errors` (au pluriel) ou `data.code` et de croire
 // que la redirection marchait. Le contrat du serveur est écrit ici, une fois.
-type ReponseErreurApi = { error?: string };
+type ReponseErreurApi = { error?: string; message?: string; methode?: string };
+
+function texteDe(blob: Blob): Promise<unknown> {
+  return new Promise((resolve) => {
+    const lecteur = new FileReader();
+    lecteur.onloadend = () => resolve(lecteur.result);
+    lecteur.readAsText(blob);
+  });
+}
+
+/** Un export refusé répond en JSON à une requête qui attendait un fichier : le corps est relu, pour que l'écran dise la vraie raison. */
+async function lireRefusDExport(reponse: { data: unknown }): Promise<void> {
+  const texte = reponse.data instanceof Blob ? await texteDe(reponse.data) : reponse.data;
+  if (typeof texte !== 'string' || !texte.startsWith('{')) return;
+  try {
+    reponse.data = JSON.parse(texte) as unknown;
+  } catch {
+    // Pas du JSON : le corps reste tel quel, l'écran dit son message par défaut.
+  }
+}
+
+/** La raison d'un export refusé, dite par le serveur ; sinon la phrase de l'écran. */
+export function messageExport(erreur: unknown, defaut: string): string {
+  const corps: unknown = isAxiosError(erreur) ? erreur.response?.data : undefined;
+  return typeof corps === 'object' && corps !== null && 'message' in corps && typeof corps.message === 'string' ? corps.message : defaut;
+}
 
 api.interceptors.response.use(
   (resp) => resp,
-  (error: unknown) => {
+  async (error: unknown) => {
     const erreur = isAxiosError(error) ? (error as AxiosError<ReponseErreurApi>) : null;
+    if (erreur?.response !== undefined) await lireRefusDExport(erreur.response);
     const status = erreur?.response?.status;
+    // Traduit ICI, une fois : plusieurs écrans affichent `message` tel quel.
+    const corps = erreur?.response?.data;
+    if (status === 403 && corps?.message !== undefined && REFUS_EN_ANGLAIS.has(corps.message)) {
+      corps.message = MESSAGE_REFUS;
+    }
+    // Phrases par défaut de Laravel, jamais montrées en anglais. Panne : le message est retiré, l'écran dit le sien.
+    if (corps?.message === 'Server Error') delete corps.message;
+    if (status === 429 && corps?.message === 'Too Many Attempts.') corps.message = MESSAGE_TROP_DE_DEMANDES;
     const code = erreur?.response?.data?.error;
 
     // `prefer-promise-reject-errors` : on rejette avec une valeur dont le type
@@ -66,6 +106,7 @@ api.interceptors.response.use(
       window.location.pathname.startsWith(p),
     );
     if (status === 401 && !pageAuth) {
+      memoriserArrivee();
       window.location.assign('/login');
       return Promise.reject(rejet);
     }
@@ -76,6 +117,7 @@ api.interceptors.response.use(
     // resterait devant un ecran en erreur sans savoir quoi faire - alors que
     // l'etape suivante tient en six chiffres.
     if (status === 403 && code === 'two_factor_required' && !window.location.pathname.startsWith('/2fa')) {
+      memoriserArrivee();
       window.location.assign('/2fa');
       return Promise.reject(rejet);
     }
@@ -83,8 +125,18 @@ api.interceptors.response.use(
     // Meme raisonnement pour la premiere connexion : le serveur renvoie vers
     // l'enrolement, l'interface doit y conduire.
     if (status === 403 && code === 'first_login_required' && !window.location.pathname.startsWith('/2fa')) {
+      memoriserArrivee();
       window.location.assign('/2fa');
       return Promise.reject(rejet);
+    }
+
+    // ENV-L4B : geste sensible d'envoi. Le refus arrive AVANT le geste : rejouer la même requête avec le code est sans risque de doublon.
+    if (status === 403 && erreur?.config !== undefined) {
+      const saisi = await demanderConfirmation(erreur.response?.data);
+      if (saisi !== null) {
+        erreur.config.headers.set(ENTETE_CONFIRMATION, saisi);
+        return api.request(erreur.config);
+      }
     }
 
     return Promise.reject(rejet);
@@ -165,7 +217,16 @@ function natureDuStatut(status: number): NatureErreurApi {
  * ⚠️ `status: null` et non `0` quand il n'y a pas eu de réponse : un écran qui
  * afficherait « code HTTP 0 » ferait croire que le serveur a parlé.
  */
+/** Le serveur a répondu 200 en disant qu'il n'a pas pu lire (`degraded`) : une panne, pas une liste vide. */
+export class LectureDegradee extends Error {
+  constructor() {
+    super('Le serveur n’a pas pu lire les données.');
+    this.name = 'LectureDegradee';
+  }
+}
+
 export function qualifierErreur(error: unknown): ErreurQualifiee {
+  if (error instanceof LectureDegradee) return { nature: 'panne', status: 200, code: null };
   if (!isAxiosError(error)) return { nature: 'inconnue', status: null, code: null };
 
   const erreur = error as AxiosError<ReponseErreurApi>;
@@ -191,6 +252,21 @@ export function qualifierErreur(error: unknown): ErreurQualifiee {
 }
 
 /**
+ * Un geste est parti et sa réponse s'est perdue (coupure, délai dépassé, relais en 502, 504 ou 520 à 524) : le serveur l'a PEUT-ÊTRE fait.
+ * L'écran ne dit alors ni « fait » ni « rien n'est fait » : il relit l'état et invite à vérifier.
+ */
+export function reponsePerdue(error: unknown): boolean {
+  const { nature, status } = qualifierErreur(error);
+  return nature === 'reseau' || (status !== null && (status === 502 || status === 504 || (status >= 520 && status <= 524)));
+}
+
+/** À dire d'un geste dont la réponse s'est perdue, avec ce qu'il faut regarder ensuite. */
+export const GESTE_PERDU = 'La réponse du serveur s’est perdue : nous ne savons pas si c’est fait.';
+
+/** À dire quand la création depuis une liste a perdu sa réponse. */
+export const CREATION_PERDUE = 'La réponse du serveur s’est perdue : nous ne savons pas si c’est enregistré. Vérifiez la liste avant de recommencer.';
+
+/**
  * Lot 2 UX (audit du 02/10/2026) — le message d'erreur du serveur, LISIBLE.
  *
  * Huit écrans recopiaient `data.message ?? data.error` et affichaient donc tel
@@ -213,6 +289,11 @@ export const MESSAGES_DES_CODES: Readonly<Record<string, string>> = {
     'Les étiquettes automatiques ou proposées par l’IA ne se suppriment pas : elles reviendraient seules.',
   requete_trop_longue: 'La recherche prend trop de temps. Affinez les filtres.',
 };
+
+/** Les deux refus 403 que le serveur écrit en anglais (Spatie et les politiques Laravel). */
+const REFUS_EN_ANGLAIS = new Set(['User does not have the right permissions.', 'This action is unauthorized.']);
+const MESSAGE_TROP_DE_DEMANDES = 'Trop de demandes à la suite. Patientez une minute, puis réessayez.';
+export const MESSAGE_REFUS = 'Vous n’avez pas les droits pour cette action.';
 
 export function messageApiLisible(err: unknown): string | null {
   if (typeof err !== 'object' || err === null) return null;

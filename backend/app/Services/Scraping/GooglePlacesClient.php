@@ -106,7 +106,7 @@ class GooglePlacesClient
             return null;
         }
 
-        $cacheKey = 'gplaces:searchText:' . md5($query . '|' . ($regionCode ?? ''));
+        $cacheKey = $this->cleCache($query, $regionCode);
         $cached = Cache::get($cacheKey);
         if ($cached !== null) {
             return $cached === '__null__' ? null : $cached;
@@ -190,6 +190,18 @@ class GooglePlacesClient
 
             return null;
         }
+    }
+
+    /** `searchText($query)` peut-il partir chez Google, et donc coûter ? Faux : simulacre, clé absente, quota épuisé ou réponse déjà en cache. */
+    public function appelPayant(string $query, ?string $regionCode = 'FR'): bool
+    {
+        return ! config('services.scrapers.mock', true) && config('services.google.places.api_key') && trim($query) !== ''
+            && ! $this->isQuotaExceeded() && ! Cache::has($this->cleCache(trim($query), $regionCode));
+    }
+
+    private function cleCache(string $query, ?string $regionCode): string
+    {
+        return 'gplaces:searchText:' . md5($query . '|' . ($regionCode ?? ''));
     }
 
     /**

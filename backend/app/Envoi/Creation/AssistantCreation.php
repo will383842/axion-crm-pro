@@ -3,12 +3,18 @@
 namespace App\Envoi\Creation;
 
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\ReseauSegments\Criteres;
 use App\Envoi\Campagnes\DepotCampagnes;
+use App\Envoi\Campagnes\ExclusionsLibres;
 use App\Envoi\Campagnes\FiltreOrigine;
 use App\Envoi\Campagnes\FiltreOrigineContenu;
+use App\Envoi\Campagnes\RaisonBlocage;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Campagnes\SelectionRefusee;
+use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
+use App\Envoi\PasserelleLocale;
+use App\Services\Audiences\SuiviCalcul;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
@@ -24,8 +30,16 @@ final class AssistantCreation
 {
     public const ETAPES_MAX = 5;
 
-    /** Clés lues par chaque étape ; les autres sont ignorées. */
-    private const CLES = [1 => ['nom', 'cible'], 2 => ['sequence', 'repli'], 3 => ['boites', 'plafond_jour'], 4 => ['depart_immediat', 'debut_le', 'jours', 'heures'], 5 => []];
+    /** Clés de chaque étape, telles que l'écran les envoie ; toute autre est REFUSÉE : l'ignorer perdrait une saisie sans le dire. */
+    private const CLES = [1 => ['nom', 'cible', 'reseau', 'exclure_deja_recus'], 2 => ['sequence', 'repli'], 3 => [...self::CLES_DEPART, 'boites', 'plafond_jour'], 4 => [], 5 => []];
+
+    private const CLES_DEPART = ['depart_immediat', 'debut_le', 'jours', 'heures'];
+
+    /** V2-36e — publics qui passent par le flux « reseau » ; le brouillon les garde, sans cible de prospection. */
+    private const PUBLICS_RESEAU = ['apporteurs' => 'Apporteurs du réseau', 'tout_le_monde' => 'Tout le monde'];
+
+    /** Colonne d'un brouillon sans cible : « liste 0 » ne désigne personne. */
+    private const CIBLE_VIDE = ['type' => 'liste', 'reference' => '0'];
 
     private const JOURS = ['lun', 'mar', 'mer', 'jeu', 'ven', 'sam', 'dim'];
 
@@ -47,12 +61,13 @@ final class AssistantCreation
         private readonly ?\Closure $horloge = null,
         private readonly int $lignesMax = self::LIGNES_MAX,
         private readonly ?SelectionDestinataires $selection = null,
+        private readonly ?DepotSocle $socle = null,
     ) {}
 
     /** @return array<string, mixed> */
     public function creer(string $ws, string $auteur, string $nom): array
     {
-        $id = $this->depot->sousVerrou($ws, null, fn () => $this->depot->creer($ws, $nom, ['type' => 'liste', 'reference' => '0', 'libelle' => 'À choisir'], [], 1, ['contenu' => [], 'etapes_faites' => []], $auteur));
+        $id = $this->depot->sousVerrou($ws, null, fn () => $this->depot->creer($ws, $nom, self::CIBLE_VIDE + ['libelle' => 'À choisir'], [], 1, ['contenu' => [], 'etapes_faites' => []], $auteur));
 
         return $this->presenter($this->lire($ws, $id));
     }
@@ -64,9 +79,10 @@ final class AssistantCreation
 
     /**
      * @param  array<string, mixed>  $corps
+     * @param  string|null  $auteur  qui enregistre : l'auteur d'une campagne « à valider » dont la date est passée la rend au brouillon en la corrigeant
      * @return array{0: array<string, mixed>, 1: int}
      */
-    public function enregistrerEtape(string $ws, string $id, int $etape, ?int $version, array $corps): array
+    public function enregistrerEtape(string $ws, string $id, int $etape, ?int $version, array $corps, ?string $auteur = null): array
     {
         if ($etape < 1 || $etape > self::ETAPES_MAX) {
             throw ErreurCreation::introuvable();
@@ -75,22 +91,34 @@ final class AssistantCreation
             throw new ErreurCreation('version_requise', 'L\'en-tête If-Match (version du brouillon lue) est obligatoire.', 428);
         }
 
-        return $this->depot->sousVerrou($ws, $id, fn () => $this->enregistrerEtapeVerrouillee($ws, $id, $etape, $version, $corps));
+        return $this->depot->sousVerrou($ws, $id, fn () => $this->enregistrerEtapeVerrouillee($ws, $id, $etape, $version, $corps, $auteur));
     }
 
     /**
      * @param  array<string, mixed>  $corps
      * @return array{0: array<string, mixed>, 1: int}
      */
-    private function enregistrerEtapeVerrouillee(string $ws, string $id, int $etape, int $version, array $corps): array
+    private function enregistrerEtapeVerrouillee(string $ws, string $id, int $etape, int $version, array $corps, ?string $auteur): array
     {
         $c = $this->lire($ws, $id);
-        if ($c->statut !== 'brouillon') {
-            throw ErreurCreation::conflit('campagne_figee', 'Seul un brouillon se modifie : cette campagne est en cours de validation.');
-        }
         $saisie = json_decode($c->saisie, true) ?: [];
         $contenu = $saisie['contenu'] ?? [];
+        // « À valider » (code demandé) mais date de départ passée : elle ne peut plus être validée. Son auteur la corrige donc, ce qui la rend au
+        // brouillon ; sinon elle resterait coincée après un rechargement de la page. Date encore à venir, ou autre compte : figée, comme avant.
+        $aValider = $c->statut === 'a_valider' && $auteur !== null && $c->cree_par === $auteur && DateDepart::motifPassee(is_array($contenu) ? $contenu : []) !== null;
+        if ($c->statut !== 'brouillon' && ! $aValider) {
+            throw ErreurCreation::conflit('campagne_figee', 'Seul un brouillon se modifie : cette campagne est en cours de validation.');
+        }
         $changes = [];
+        // Nom effacé à l'écran (« '' » arrive à null) : le dernier nom reste. Refuser l'étape entière garderait l'ANCIENNE cible,
+        // que l'écran ne montre plus.
+        if (in_array($corps['nom'] ?? null, [null, ''], true)) {
+            unset($corps['nom']);
+        }
+        $etrangeres = array_diff(array_keys($corps), self::CLES[$etape]);
+        if ($etrangeres !== []) {
+            throw ErreurCreation::invalide('validation', 'Réglage inconnu à l\'étape ' . $etape . ' : ' . mb_substr(implode(', ', $etrangeres), 0, 200) . '. Rien n\'a été enregistré.');
+        }
         foreach (self::CLES[$etape] as $cle) {
             if (array_key_exists($cle, $corps)) {
                 $contenu[$cle] = $corps[$cle];
@@ -107,23 +135,71 @@ final class AssistantCreation
                 }
                 $this->refuserOpposes($ws, $contenu['cible']);
                 $changes['cible'] = array_intersect_key($contenu['cible'], array_flip(['type', 'reference', 'libelle']));
+                unset($contenu['reseau']);
             }
-        } elseif ($etape === 2 && array_key_exists('sequence', $corps)) {
-            $changes['nb_etapes'] = $this->sequence($corps['sequence']);
+            if (array_key_exists('reseau', $corps)) {
+                unset($contenu['reseau']);
+                if ($corps['reseau'] !== null) {
+                    $contenu['reseau'] = $this->reseau($corps['reseau']);
+                }
+                // V2-36e : un public au réseau, ou plus aucune cible choisie, ne laisse AUCUNE cible de prospection.
+                if ($corps['reseau'] !== null || ! array_key_exists('cible', $corps)) {
+                    unset($contenu['cible']);
+                    $changes['cible'] = self::CIBLE_VIDE + ['libelle' => isset($contenu['reseau']) ? self::PUBLICS_RESEAU[$contenu['reseau']['public']] : 'À choisir'];
+                    if (($c->filtre_origine ?? null) !== null || ($c->filtre_origine_contenu ?? null) !== null) {
+                        $changes['filtre_origine'] = $changes['filtre_origine_contenu'] = null;
+                    }
+                }
+            }
+        } elseif ($etape === 2) {
+            if (array_key_exists('sequence', $corps)) {
+                $changes['nb_etapes'] = $this->sequence($corps['sequence']);
+            }
+            if (array_key_exists('repli', $corps)) {
+                $contenu['repli'] = $this->repli($corps['repli']);
+            }
         } elseif ($etape === 3) {
             if (array_key_exists('boites', $corps)) {
                 $changes['boites'] = array_values((array) $corps['boites']);
             }
-            if (array_key_exists('plafond_jour', $corps) && (! is_int($corps['plafond_jour']) || $corps['plafond_jour'] < 1 || $corps['plafond_jour'] > 300)) {
-                throw ErreurCreation::invalide('validation', 'Le plafond par jour est un entier de 1 à 300.');
+            // ENV-PLAFOND : même borne que la passerelle (plafond dur de l'espace, 300 tant que rien n'est posé).
+            $dur = $this->socle?->plafondDur($ws) ?? PasserelleLocale::PLAFOND_MAX;
+            if (array_key_exists('plafond_jour', $corps) && (! is_int($corps['plafond_jour']) || $corps['plafond_jour'] < 1 || $corps['plafond_jour'] > $dur)) {
+                throw ErreurCreation::invalide('validation', 'Le plafond par jour est un entier de 1 à ' . $dur . '.');
             }
-        } elseif ($etape === 4) {
             $this->programmation($corps);
+            // Valeur effacée à l'écran (null), ou départ immédiat : la date d'avant ne reste pas, la préparation la suivrait.
+            foreach (self::CLES_DEPART as $cle) {
+                if (($contenu[$cle] ?? null) === null || ($cle === 'debut_le' && ($contenu['depart_immediat'] ?? false) === true)) {
+                    unset($contenu[$cle]);
+                }
+            }
+            $passee = DateDepart::motifPassee($contenu);
+            if ($passee !== null) {
+                throw ErreurCreation::invalide('depart_passe', $passee . ' Rien n\'a été enregistré.');
+            }
+        }
+        // « Exclure ceux qui ont déjà reçu » : rangé hors de `contenu`, là où la matérialisation le lit ; seul « false » est écrit (absent = exclure).
+        if ($etape === 1 && array_key_exists('exclure_deja_recus', $corps)) {
+            if (! is_bool($corps['exclure_deja_recus'])) {
+                throw ErreurCreation::invalide('validation', '« exclure_deja_recus » doit être vrai ou faux.');
+            }
+            unset($saisie['exclure_deja_recus'], $contenu['exclure_deja_recus']);
+            if ($corps['exclure_deja_recus'] === false) {
+                $saisie['exclure_deja_recus'] = false;
+            }
         }
         $saisie['contenu'] = $contenu;
         $saisie['etapes_faites'] = array_values(array_unique([...($saisie['etapes_faites'] ?? []), $etape]));
         sort($saisie['etapes_faites']);
+        $saisie['etape_courante'] = $etape;
         $changes['saisie'] = $saisie;
+        if ($aValider) {
+            if ($version !== (int) $c->version) {
+                throw ErreurCreation::conflit('conflit_version', 'Cette campagne a changé depuis que vous l\'avez ouverte : rechargez-la.');
+            }
+            $version = $this->rouvrir($ws, $c, (string) $auteur);
+        }
         try {
             $nouvelle = $this->depot->modifier($ws, $id, $version, $changes);
         } catch (CampagneRefusee $e) {
@@ -131,6 +207,20 @@ final class AssistantCreation
         }
 
         return [$this->presenter($this->lire($ws, $id)), $nouvelle];
+    }
+
+    /** « À valider » → « brouillon », journalisé ; les codes déjà envoyés meurent avec (`DepotCampagnes::transitionner`). Rend la nouvelle version. */
+    private function rouvrir(string $ws, \stdClass $c, string $auteur): int
+    {
+        try {
+            if (! $this->depot->transitionner($ws, $c->id, 'brouillon', (int) $c->version, $auteur, 'Date de départ passée, étape corrigée : retour au brouillon', "etape:{$c->id}:{$c->version}")) {
+                throw ErreurCreation::conflit('conflit_version', 'Cette campagne a changé depuis que vous l\'avez ouverte : rechargez-la.');
+            }
+        } catch (CampagneRefusee $e) {
+            throw new ErreurCreation($e->getCode() === 409 ? 'conflit_version' : 'validation', $e->getMessage(), $e->getCode());
+        }
+
+        return (int) $c->version + 1;
     }
 
     /**
@@ -142,22 +232,56 @@ final class AssistantCreation
     {
         $saisie = json_decode($c->saisie, true) ?: [];
         $fait = $saisie['etapes_faites'] ?? [];
-        $valide = in_array($c->statut, ['a_valider', 'programmee'], true);
+        $valide = $c->statut === 'programmee'; // « à valider » n'est pas validée : l'écran rouvert annoncerait à tort « Campagne programmée »
         $limite = $c->statut === 'programmee' ? $this->finAnnulation($c) : null;
         $contenu = $saisie['contenu'] ?? [];
-        if (isset($contenu['cible']) && is_array($contenu['cible'])) {
+        if (isset($contenu['reseau']) && is_array($contenu['reseau'])) {
+            $r = $contenu['reseau'];
+            $contenu['reseau'] = ['public' => $r['public'], 'criteres' => $r['criteres'] === [] ? (object) [] : $r['criteres'], 'periode' => $r['periode'], 'texte' => $r['texte']];
+        } else {
+            unset($contenu['reseau']);
+        }
+        if (isset($contenu['repli'])) {
+            $contenu['repli'] = (object) $contenu['repli'];
+        }
+        $contenu['cible'] = $this->cibleAffichee($c, $contenu);
+        if ($contenu['cible'] === null) {
+            unset($contenu['cible']);
+        } else {
             // La COLONNE fait foi : la saisie ne sert qu'à l'écran et n'est jamais relue pour décider (ni ici, ni à la sélection).
             $contenu['cible']['origine'] = $this->origineDesColonnes($c);
+            unset($contenu['cible']['reverifier_anciennes']);
+        }
+
+        if (($saisie['exclure_deja_recus'] ?? true) === false) {
+            $contenu['exclure_deja_recus'] = false;
         }
 
         return [
             'id' => $c->id, 'nom' => $c->nom, 'version' => (int) $c->version, 'statut' => $c->statut,
-            'etape_courante' => min(self::ETAPES_MAX, ($fait === [] ? 0 : max($fait)) + 1), 'etapes_faites' => $fait,
+            // Brouillon : la dernière étape enregistrée, on rouvre là où l'on était (l'enregistrement est automatique, il ne vaut pas « Continuer »).
+            'etape_courante' => ($c->statut === 'brouillon' ? $saisie['etape_courante'] ?? null : null) ?? min(self::ETAPES_MAX, ($fait === [] ? 0 : max($fait)) + 1), 'etapes_faites' => $fait,
             'contenu' => (object) $contenu,
             'mis_a_jour_le' => Carbon::parse($c->maj_le)->toIso8601String(),
             'campagne_id' => $valide ? $c->id : null,
             'annulable_jusqua' => $limite?->toIso8601String(),
         ];
+    }
+
+    /**
+     * Cible montrée ET contrôlée : celle de la saisie, seulement si la COLONNE (seule lue à l'envoi) désigne la même. Sinon aucune :
+     * on ne valide jamais une autre cible que celle affichée.
+     *
+     * @param  array<string, mixed>  $contenu
+     * @return array<string, mixed>|null
+     */
+    private function cibleAffichee(\stdClass $c, array $contenu): ?array
+    {
+        $saisie = $contenu['cible'] ?? null;
+        $colonne = json_decode((string) $c->cible, true);
+
+        return is_array($saisie) && is_array($colonne) && ($saisie['type'] ?? null) === ($colonne['type'] ?? null)
+            && (string) ($saisie['reference'] ?? '') === (string) ($colonne['reference'] ?? '') ? $saisie : null;
     }
 
     /** Fin de la fenêtre d'annulation (5 minutes après la validation), lue dans le journal. */
@@ -169,15 +293,49 @@ final class AssistantCreation
         return $le === null ? null : Carbon::parse($le)->addMinutes(ValidationCampagne::ANNULATION_MINUTES);
     }
 
+    /**
+     * Brouillon au réseau : forme fermée. Les valeurs des critères sont jugées à l'aperçu et à la validation (saisie en cours).
+     *
+     * @return array{public: string, criteres: array<mixed>, periode: array<mixed>|null, texte: string}
+     */
+    private function reseau(mixed $r): array
+    {
+        $refus = static fn (): ErreurCreation => ErreurCreation::invalide('validation', 'Public au réseau : public (apporteurs ou tout_le_monde), critères du registre, période et texte.');
+        if (! is_array($r) || array_diff(array_keys($r), ['public', 'criteres', 'periode', 'texte']) !== []) {
+            throw $refus();
+        }
+        $public = $r['public'] ?? null;
+        $criteres = $r['criteres'] ?? [];
+        $periode = $r['periode'] ?? null;
+        $texte = $r['texte'] ?? '';
+        if (! is_string($public) || ! isset(self::PUBLICS_RESEAU[$public]) || ! is_array($criteres)
+            || array_diff_key($criteres, Criteres::REGISTRE) !== [] || ($periode !== null && ! is_array($periode))
+            || ! is_string($texte) || mb_strlen($texte) > 20000) {
+            throw $refus();
+        }
+
+        // Borne vide : le cadre l'a changée en null, le contrat et l'écran attendent un texte.
+        $periode = $periode === null ? null : array_map(static fn (mixed $v): mixed => $v ?? '', $periode);
+
+        return ['public' => $public, 'criteres' => $criteres, 'periode' => $periode, 'texte' => $texte];
+    }
+
     /** @return array<string, mixed> */
     private function cible(mixed $cible): array
     {
-        if (! is_array($cible) || ! in_array($cible['type'] ?? null, ['liste', 'audience', 'etiquette', 'carnet'], true)
+        if (! is_array($cible) || ! in_array($cible['type'] ?? null, ['liste', 'audience', 'etiquette', 'carnet', 'tous'], true)
             || ! is_string($cible['reference'] ?? null) || trim($cible['reference']) === '') {
-            throw ErreurCreation::invalide('validation', 'La cible a un type connu (liste, audience, etiquette, carnet) et une référence.');
+            throw ErreurCreation::invalide('validation', 'La cible a un type connu (liste, segment, étiquette, entreprise, tous) et une référence.');
+        }
+        // Ancien réglage d'écran, sans effet : toute adresse vue il y a plus de 20 jours est revérifiée d'office (`EcrivainVerdicts`).
+        unset($cible['reverifier_anciennes']);
+        try {
+            ExclusionsLibres::depuisListe($cible['exclusions_libres'] ?? null);
+        } catch (\InvalidArgumentException $e) {
+            throw ErreurCreation::invalide('exclusions_illisibles', $e->getMessage() . ' Rien n\'a été enregistré.');
         }
         if (str_contains(json_encode($cible, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), '@')) {
-            throw ErreurCreation::invalide('validation', 'La cible ne contient aucune adresse e-mail : choisissez une liste, une audience ou une étiquette.');
+            throw ErreurCreation::invalide('validation', 'La cible ne contient aucune adresse e-mail : choisissez une liste, un segment ou une étiquette.');
         }
         $cible['libelle'] = is_string($cible['libelle'] ?? null) && trim($cible['libelle']) !== '' ? $cible['libelle'] : $cible['reference'];
 
@@ -246,13 +404,28 @@ final class AssistantCreation
         return count($sequence);
     }
 
+    /**
+     * Valeurs de repli par champ. Une valeur vide arrive à null : elle est gardée vide, comme saisie.
+     *
+     * @return array<string, string>
+     */
+    private function repli(mixed $repli): array
+    {
+        $repli = is_array($repli) ? array_map(static fn (mixed $v): mixed => $v ?? '', $repli) : null;
+        if ($repli === null || array_filter($repli, static fn (mixed $v): bool => ! is_string($v)) !== []) {
+            throw ErreurCreation::invalide('validation', 'Chaque valeur de repli est un texte.');
+        }
+
+        return $repli;
+    }
+
     /** @param array<string, mixed> $c */
     private function programmation(array $c): void
     {
         $ok = (! isset($c['jours']) || (is_array($c['jours']) && array_diff($c['jours'], self::JOURS) === []))
             && (! isset($c['heures']) || (is_array($c['heures']) && preg_match('/^\d{2}:\d{2}$/', (string) ($c['heures']['de'] ?? '')) && preg_match('/^\d{2}:\d{2}$/', (string) ($c['heures']['a'] ?? ''))))
             && (! isset($c['depart_immediat']) || is_bool($c['depart_immediat']))
-            && (! isset($c['debut_le']) || (is_string($c['debut_le']) && strtotime($c['debut_le']) !== false));
+            && (! isset($c['debut_le']) || DateDepart::lire($c['debut_le']) !== null);
         if (! $ok) {
             throw ErreurCreation::invalide('validation', 'Programmation invalide : jours (lun…dim), heures HH:MM, début daté.');
         }
@@ -272,6 +445,9 @@ final class AssistantCreation
             if ($vraie !== null) {
                 return $vraie;
             }
+        }
+        if (($incomplet = $this->segmentIncomplet($ws, $cible)) !== null) {
+            throw ErreurCreation::conflit('segment_incomplet', $incomplet);
         }
         [$total, $opposees] = $this->mesurer($ws, (string) ($cible['type'] ?? ''), (string) ($cible['reference'] ?? ''));
 
@@ -295,11 +471,12 @@ final class AssistantCreation
         $reference = (string) ($cible['reference'] ?? '');
         $c = $this->lire($ws, $id);
         $enregistree = json_decode((string) $c->cible, true);
-        if (! in_array($type, ['liste', 'audience', 'etiquette'], true) || ! is_array($enregistree)
+        $saisie = json_decode((string) $c->saisie, true);
+        // « tous » et une fiche seule gardent l'ancienne mesure, sauf avec « Exclure aussi » : elle ne connaît pas ces exclusions.
+        if ((! in_array($type, ['liste', 'audience', 'etiquette'], true) && ! $this->aDesExclusions($saisie)) || ! is_array($enregistree)
             || ($enregistree['type'] ?? null) !== $type || (string) ($enregistree['reference'] ?? '') !== $reference) {
             return null;
         }
-        $saisie = json_decode((string) $c->saisie, true);
         $ids = is_array($saisie) && is_array($saisie['contenu'] ?? null) && is_array($saisie['contenu']['cible'] ?? null) ? ($saisie['contenu']['cible']['contact_ids'] ?? null) : null;
         if (is_array($ids) && $ids !== []) {
             return null;
@@ -308,6 +485,10 @@ final class AssistantCreation
         $echeance = $this->maintenant() + self::ECHEANCE_SECONDES * 1_000_000_000;
         $selection = $this->selection ?? new SelectionDestinataires;
         $somme = array_fill_keys([...SelectionDestinataires::MOTIFS, 'sans_contact_generique_disponible', 'adresse_invalide', 'adresse_risquee'], 0);
+        $elements = $this->elementsExclus($saisie);
+        $effets = array_fill(0, count($elements), 0);
+        $touchees = []; // entreprise => rangs des éléments qui y écartent une adresse, tous lots confondus
+        $contactees = []; // entreprises dont au moins une adresse reçoit le message, même au titre d'une autre fiche
         $total = 0;
         $retenus = 0;
         $apres = 0;
@@ -321,6 +502,12 @@ final class AssistantCreation
             } catch (SelectionRefusee $e) {
                 if ($e->motif === 'filtre_origine_inactif') {
                     throw ErreurCreation::conflit('filtre_origine_inactif', 'Le filtre par réseau d\'origine est inactif dans cet espace : retirez-le ou attendez son ouverture.');
+                }
+                if ($e->motif === 'exclusions_illisibles') {
+                    throw ErreurCreation::invalide('exclusions_illisibles', $e->getMessage());
+                }
+                if ($e->motif === 'segment_incomplet') {
+                    throw ErreurCreation::conflit($e->motif, $e->getMessage());
                 }
                 if ($e->motif === 'lecture_trop_longue') {
                     throw new ErreurCreation('estimation_trop_longue', 'L\'estimation a pris trop de temps : réessayez ou choisissez une cible plus petite.', 503);
@@ -336,6 +523,14 @@ final class AssistantCreation
                     $somme[$cle] += $v;
                 }
             }
+            foreach ($lot->effetsExclusions as $i => $ecartees) { // jamais `$n` : c'est le compteur de lots
+                if (isset($effets[$i])) { // liste raccourcie entre deux lots : on ne prête pas un effet à un autre élément
+                    $effets[$i] += $ecartees;
+                }
+            }
+            foreach ($lot->entreprisesTouchees as $entreprise => $rangs) {
+                $touchees[$entreprise] = ($touchees[$entreprise] ?? []) + array_fill_keys($rangs, true);
+            }
             $total += $lot->compteurs['membres'];
             $verdicts = $this->verdictsExistants($ws, array_map(static fn ($d): string => $d->empreinte, $lot->destinataires));
             foreach ($lot->destinataires as $d) {
@@ -346,6 +541,8 @@ final class AssistantCreation
                     $somme['adresse_risquee']++;
                 } else {
                     $retenus++;
+                    $contactees[$d->entrepriseId] = true;
+                    $contactees += array_fill_keys($lot->entreprisesDoublons[$d->empreinte] ?? [], true); // même adresse, portée aussi par ces fiches
                 }
             }
             if ($lot->curseurSuivant === null) {
@@ -355,7 +552,53 @@ final class AssistantCreation
             $apres = $lot->curseurSuivant;
         }
 
-        return ['total' => $total, 'exclus' => $total - $retenus, 'restant' => $retenus, 'exclusions' => $somme, 'estimation' => true, 'exclusions_evaluees' => true, 'complet' => $complet];
+        // Une adresse exclue n'écarte pas l'entreprise si une autre de ses adresses est retenue : à dire, sinon on la croit écartée.
+        $restent = array_fill(0, count($elements), 0);
+        foreach (array_intersect_key($touchees, $contactees) as $rangs) {
+            foreach (array_keys($rangs) as $rang) {
+                if (isset($restent[$rang])) {
+                    $restent[$rang]++;
+                }
+            }
+        }
+
+        return ['total' => $total, 'exclus' => $total - $retenus, 'restant' => $retenus, 'exclusions' => $somme, 'estimation' => true, 'exclusions_evaluees' => true, 'complet' => $complet]
+            + ($elements === [] ? [] : ['exclusions_par_element' => array_map(static fn (string $e, int $n, int $r): array => ['element' => $e, 'ecartees' => $n, 'restent_contactees' => $r], $elements, $effets, $restent)]);
+    }
+
+    /**
+     * La phrase à dire quand la cible est un segment en calcul, ou dont le dernier calcul n'est pas allé au bout ; sinon null.
+     *
+     * @param  array<string, mixed>|null  $cible
+     */
+    private function segmentIncomplet(string $ws, ?array $cible): ?string
+    {
+        $ref = (string) ($cible['reference'] ?? '');
+        if (($cible['type'] ?? null) !== 'audience' || ! ctype_digit($ref) || strlen($ref) >= 18) {
+            return null;
+        }
+
+        return WorkspaceContext::run($ws, static fn (): ?string => SuiviCalcul::incomplets($ws, [(int) $ref])[(int) $ref] ?? null);
+    }
+
+    /** Des exclusions sont saisies (lisibles ou non). */
+    private function aDesExclusions(mixed $saisie): bool
+    {
+        try {
+            return ! ExclusionsLibres::deSaisie($saisie)->vide();
+        } catch (\InvalidArgumentException) {
+            return true;
+        }
+    }
+
+    /** @return list<string> éléments de « Exclure aussi », dans l'ordre ; illisibles : aucun (la sélection les refuse aussitôt) */
+    private function elementsExclus(mixed $saisie): array
+    {
+        try {
+            return ExclusionsLibres::deSaisie($saisie)->elements();
+        } catch (\InvalidArgumentException) {
+            return [];
+        }
     }
 
     /**
@@ -436,6 +679,9 @@ final class AssistantCreation
             $type === 'etiquette' => $this->requeteEtiquette($ws, $reference),
             $type === 'carnet' && $numerique => DB::table('companies')->where('workspace_id', $ws)->where('id', (int) $reference)
                 ->select(['id as cle', 'email_generic as email', DB::raw('NULL as email2'), 'siren as siren']), // G4-ENVOI : une opposition survit à la corbeille, cette lecture ignore deleted_at volontairement
+            // V2-36a : « tous » = fiches de l'espace hors corbeille (même périmètre que le comptage), adresse générique + SIREN
+            $type === 'tous' => DB::table('companies')->where('workspace_id', $ws)->whereNull('deleted_at')
+                ->select(['id as cle', 'email_generic as email', DB::raw('NULL as email2'), 'siren as siren']),
             default => null,
         };
         if ($requete === null) {
@@ -443,7 +689,7 @@ final class AssistantCreation
         }
         if ($type === 'etiquette') {
             $colonneCle = 'company_tag.company_id';
-        } elseif ($type === 'carnet') {
+        } elseif ($type === 'carnet' || $type === 'tous') {
             $colonneCle = 'id';
         }
 
@@ -555,51 +801,61 @@ final class AssistantCreation
             $type === 'audience' && $numerique => DB::table('audience_members')->where('workspace_id', $ws)->where('audience_id', (int) $reference)->count(),
             $type === 'etiquette' => DB::table('company_tag')->join('tags', 'tags.id', '=', 'company_tag.tag_id')->where('tags.workspace_id', $ws)->where('tags.slug', $reference)->count(),
             $type === 'carnet' && $numerique => DB::table('companies')->where('workspace_id', $ws)->where('id', (int) $reference)->count(),
+            $type === 'tous' => DB::table('companies')->where('workspace_id', $ws)->whereNull('deleted_at')->count(),
             default => 0,
         };
     }
 
     /**
-     * Les 7 contrôles. Un contrôle non évalué ici est « attention », jamais « ok » : le constat peut freiner, jamais libérer.
+     * Les 7 contrôles (et, s'il y a lieu, départ, « Exclure aussi » et filtre d'origine). Un contrôle non évalué ici est « attention », jamais « ok » : le constat peut freiner, jamais libérer.
      *
+     * @param  array{version: int, total: int, opposes: int|null, exclusions: array{string, string}|null, retenus: int|null, aucun_sur: int|null, complet: bool}|null  $mesure  lue avant (`mesurerCible`) ; null = lue ici
      * @return array{controles: list<array<string, string|null>>, bloquants: int}
      */
-    public function controles(string $ws, \stdClass $c): array
+    public function controles(string $ws, \stdClass $c, ?array $mesure = null): array
     {
+        if ($mesure !== null && $mesure['version'] !== (int) $c->version) {
+            throw new \LogicException('mesure d\'une autre version de la campagne');
+        }
+        ['total' => $total, 'opposes' => $opposes, 'exclusions' => $exclusions, 'retenus' => $retenus, 'aucun_sur' => $aucunSur, 'complet' => $complet] = $mesure ?? $this->mesurerCible($ws, $c);
         $contenu = (json_decode($c->saisie, true) ?: [])['contenu'] ?? [];
         $c7 = static fn (string $code, string $libelle, string $etat, ?string $detail = null): array => compact('code', 'libelle', 'etat', 'detail');
         $nonEvalue = 'Contrôle fait par la porte d\'envoi au moment du départ ; non évalué à la création.';
 
-        $cible = $contenu['cible'] ?? null;
-        $total = 0;
-        $opposes = null; // null = non évalué (estimation trop longue)
-        if ($cible !== null) {
-            try {
-                [$total, $opposes] = $this->mesurer($ws, $cible['type'], $cible['reference']);
-            } catch (ErreurCreation) {
-                $total = $this->compter($ws, $cible['type'], $cible['reference']);
-            }
-        }
-        $restant = $total - ($opposes ?? 0);
-        $boites = $this->boitesChoisies($ws, trim((string) $c->boites, '{}') === '' ? [] : explode(',', trim((string) $c->boites, '{}')));
+        // Lecture partielle qui ne garde personne : la suite n'est pas lue, ce n'est donc pas « vide ».
+        $incomplet = $this->segmentIncomplet($ws, $this->cibleAffichee($c, $contenu));
+        $restant = $retenus ?? ($aucunSur !== null ? $total : $total - ($opposes ?? 0));
+        $idsBoites = trim((string) $c->boites, '{}') === '' ? [] : explode(',', trim((string) $c->boites, '{}'));
+        $boites = $this->boitesChoisies($ws, $idsBoites);
         $plafond = $contenu['plafond_jour'] ?? null;
         $capacite = array_sum(array_column($boites['trouvees'], 'limite_jour'));
 
         $liste = [
-            $c7('cible_non_vide', 'La cible contient des personnes', $restant > 0 ? 'ok' : 'bloquant', $restant > 0 ? null : 'Choisissez une cible qui n\'est pas vide (les personnes opposées ne comptent pas).'),
+            $c7('cible_non_vide', 'La cible contient des personnes', match (true) {
+                $restant <= 0 => 'bloquant',
+                $incomplet !== null => 'attention', // nombre provisoire : la préparation attendra un segment complet
+                $aucunSur !== null => 'attention', // la suite de la cible n'a pas été lue : ni un « ok », ni un refus
+                default => 'ok',
+            }, match (true) {
+                $incomplet !== null => $incomplet,
+                $restant > 0 && $aucunSur !== null && $exclusions !== null => 'Aucune des ' . $aucunSur . ' premières personnes examinées ne reste après « Exclure aussi » et les retraits d\'office. La suite de la cible n\'a pas été examinée : vérifiez vos exclusions, l\'envoi pourrait ne toucher personne.',
+                $restant > 0 && $aucunSur !== null => 'Aucune des ' . $aucunSur . ' premières personnes examinées n\'est joignable. La suite de la cible n\'a pas été examinée : l\'envoi pourrait ne toucher personne.',
+                $restant > 0 => null,
+                isset($contenu['reseau']) => 'Campagne adressée au réseau : elle ne se valide pas ici. La partie apporteurs se valide à l\'étape 1, au journal du réseau.',
+                $retenus !== null && $exclusions !== null => 'Il ne reste personne après « Exclure aussi » et les retraits d\'office : allégez vos exclusions ou élargissez la cible.',
+                $retenus !== null && $total > 0 => 'Personne n\'est joignable dans cette cible, comme l\'étape 1 l\'indique : choisissez-en une autre.',
+                default => 'Choisissez une cible qui n\'est pas vide (les personnes opposées ne comptent pas).',
+            }),
             match (true) {
                 $opposes === null || $total === 0 => $c7('opposition_retiree', 'Les oppositions sont retirées', 'attention', $nonEvalue),
-                $opposes === 0 => $c7('opposition_retiree', 'Les oppositions sont retirées', 'ok'),
-                default => $c7('opposition_retiree', 'Les oppositions sont retirées', 'attention', $opposes . ' personne(s) opposée(s) dans la cible : elles sont écartées de l\'envoi.'),
+                $opposes === 0 && $complet => $c7('opposition_retiree', 'Les oppositions sont retirées', 'ok'),
+                default => $c7('opposition_retiree', 'Les oppositions sont retirées', 'attention', $opposes . ($opposes > 1 ? ' personnes opposées' : ' personne opposée')
+                    . ($complet ? ' dans la cible' : ' parmi les ' . $total . ' premières examinées ; la suite est vérifiée à la préparation')
+                    . ($opposes === 0 ? '.' : ($opposes > 1 ? ' : elles sont écartées de l\'envoi.' : ' : elle est écartée de l\'envoi.'))),
             },
             $c7('lien_desinscription', 'Lien de désinscription présent', 'attention', $nonEvalue),
             $c7('identite_expediteur', 'Identité de l\'expéditeur', 'attention', $nonEvalue),
-            $c7(
-                'boites_pretes',
-                'Boîtes d\'envoi prêtes',
-                $boites['manquantes'] === 0 && $boites['trouvees'] !== [] && $boites['actives'] ? 'ok' : 'bloquant',
-                $boites['trouvees'] === [] ? 'Choisissez au moins une boîte.' : ($boites['manquantes'] > 0 || ! $boites['actives'] ? 'Une boîte choisie est introuvable ou en pause.' : null),
-            ),
+            $c7('boites_pretes', 'Boîtes d\'envoi prêtes', ...$this->controleBoites($ws, $idsBoites, $boites)),
             $c7('domaines_sains', 'Domaines sains', 'attention', $nonEvalue),
             $c7(
                 'plafond_respecte',
@@ -609,9 +865,91 @@ final class AssistantCreation
             ),
         ];
 
+        // Programmée sans date : la préparation partirait aussitôt, alors que l'écran n'affiche aucun départ.
+        if (($contenu['depart_immediat'] ?? null) === false && ! isset($contenu['debut_le'])) {
+            $liste[] = $c7('depart_a_choisir', 'Jour de départ', 'bloquant', 'Choisissez le jour de départ, ou « Dès la validation ».');
+        }
+        $passee = DateDepart::motifPassee($contenu);
+        if ($passee !== null) {
+            $liste[] = $c7('depart_passe', 'Date de départ', 'bloquant', $passee);
+        }
+        if ($exclusions !== null) {
+            $liste[] = $c7('exclusions_saisies', 'Vos exclusions (« Exclure aussi »)', ...$exclusions);
+        }
         array_push($liste, ...$this->controlesFiltreOrigine($ws, $c, $c7));
 
         return ['controles' => $liste, 'bloquants' => count(array_filter($liste, static fn (array $x): bool => $x['etat'] === 'bloquant'))];
+    }
+
+    /**
+     * La partie LONGUE des contrôles : lecture de la cible (jusqu'à 3 s). Elle ne dépend que du contenu de la
+     * campagne, désigné par sa version : elle se lit donc AVANT le verrou de l'espace, qui n'a jamais figé ni les listes ni les oppositions.
+     *
+     * @return array{version: int, total: int, opposes: int|null, exclusions: array{string, string}|null, retenus: int|null, aucun_sur: int|null, complet: bool} `opposes` null = non évalué (trop long) ; `aucun_sur` = nombre de membres examinés quand la lecture s'est arrêtée sans en garder un seul
+     */
+    public function mesurerCible(string $ws, \stdClass $c): array
+    {
+        $contenu = (json_decode($c->saisie, true) ?: [])['contenu'] ?? [];
+        $cible = $this->cibleAffichee($c, $contenu);
+        $mesure = ['version' => (int) $c->version, 'total' => 0, 'opposes' => null, 'exclusions' => null, 'retenus' => null, 'aucun_sur' => null, 'complet' => true];
+        if ($cible === null) {
+            return $mesure;
+        }
+        $refus = null;
+        try {
+            // La MÊME estimation que l'étape 1 : un seul nombre d'opposés, un seul nombre de joignables dans tout l'assistant.
+            $e = $this->estimer($ws, $cible, $c->id);
+        } catch (ErreurCreation $x) {
+            $refus = $x;
+            $e = null;
+        }
+        $evaluee = $e !== null && $e['exclusions_evaluees'] ? $e : null;
+        if ($e === null) {
+            $mesure['total'] = $this->compter($ws, $cible['type'], $cible['reference']);
+        } else {
+            $mesure['total'] = (int) $e['total'];
+            $mesure['opposes'] = (int) $e['exclusions']['opposition'];
+        }
+        if ($evaluee !== null) {
+            $mesure['complet'] = (bool) $evaluee['complet'];
+            $mesure['retenus'] = $evaluee['complet'] ? (int) $evaluee['restant'] : null;
+            $mesure['aucun_sur'] = ! $evaluee['complet'] && (int) $evaluee['restant'] === 0 ? (int) $evaluee['total'] : null;
+        }
+        if ($this->aDesExclusions(json_decode((string) $c->saisie, true))) {
+            $mesure['exclusions'] = $refus?->erreur === 'exclusions_illisibles' ? ['bloquant', $refus->getMessage()] : $this->controleExclusions($evaluee);
+        }
+
+        return $mesure;
+    }
+
+    /**
+     * État et détail du contrôle « Exclure aussi », d'après l'estimation de la sélection réelle ; null = non mesuré.
+     *
+     * @param  array<string, mixed>|null  $e
+     * @return array{string, string}
+     */
+    private function controleExclusions(?array $e): array
+    {
+        if ($e === null) {
+            return ['attention', 'Effet non mesuré ici ; vos exclusions s\'appliquent à la préparation de l\'envoi.'];
+        }
+        $n = (int) $e['exclusions']['saisies'];
+        $sur = $e['complet'] ? '' : ' parmi les ' . $e['total'] . ' premières examinées';
+
+        // Élément par élément : un seul sans effet, ou une entreprise encore contactée par une autre adresse, suffit à avertir.
+        $parElement = $e['exclusions_par_element'] ?? [];
+        $detail = implode(' ', array_map(static fn (array $x): string => $x['ecartees'] > 0
+            ? '« ' . $x['element'] . ' » : ' . $x['ecartees'] . ($x['restent_contactees'] > 0 ? ', mais ' . $x['restent_contactees'] . ' entreprise(s) reste(nt) contactée(s) par une autre adresse que celle exclue' : '') . '.'
+            : '« ' . $x['element'] . ' » n\'écarte personne : vérifiez son écriture.', $parElement));
+        $sansEffet = in_array(0, array_column($parElement, 'ecartees'), true);
+        $autreAdresse = array_sum(array_column($parElement, 'restent_contactees')) > 0;
+        $resume = match (true) {
+            $n > 0 => $n . ' personne(s) écartée(s) de plus',
+            $autreAdresse => 'Des adresses sont écartées, mais aucune entreprise ne l\'est en entier',
+            default => 'Personne de plus n\'est écarté',
+        };
+
+        return [$sansEffet || $autreAdresse ? 'attention' : 'ok', $resume . $sur . '. ' . $detail];
     }
 
     /**
@@ -657,6 +995,30 @@ final class AssistantCreation
     }
 
     /**
+     * Sans boîte choisie : tant que l'envoi ne sait pas appliquer ce choix (`RaisonBlocage::reglagesAppliques`), l'écran grise les boîtes et le
+     * séquenceur prend lui-même une boîte active de l'espace. Il en faut donc une, sinon rien ne pourrait partir. Ce contrôle n'ouvre aucun envoi :
+     * la porte (`ENVOI_REEL_ACTIF`, feu vert, pauses, chauffe) reste seule juge. Une boîte CHOISIE garde toutes ses règles.
+     *
+     * @param  list<string>  $ids
+     * @param  array{trouvees: list<array<string, mixed>>, manquantes: int, actives: bool}  $boites
+     * @return array{string, string|null} [état, détail]
+     */
+    private function controleBoites(string $ws, array $ids, array $boites): array
+    {
+        if ($ids !== []) {
+            return $boites['manquantes'] > 0 || ! $boites['actives'] ? ['bloquant', 'Une boîte choisie est introuvable ou en pause.'] : ['ok', null];
+        }
+        if (RaisonBlocage::reglagesAppliques()) {
+            return ['bloquant', 'Choisissez au moins une boîte.'];
+        }
+        $n = (int) WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('workspace_id', $ws)->where('etat', 'active')->count());
+
+        return $n === 0
+            ? ['bloquant', 'Aucune boîte active dans cet espace : ajoutez une boîte ou reprenez celle qui est en pause, dans « Boîtes d\'envoi ».']
+            : ['attention', 'Le choix des boîtes n\'est pas encore pris en charge : au moment du départ, l\'envoi prendra une boîte active de cet espace (' . $n . ($n > 1 ? ' boîtes actives' : ' boîte active') . ' aujourd\'hui).'];
+    }
+
+    /**
      * @param  list<string>  $ids
      * @return array{trouvees: list<array<string, mixed>>, manquantes: int, actives: bool}
      */
@@ -679,7 +1041,7 @@ final class AssistantCreation
             if ($audience !== null && ctype_digit($audience) && strlen($audience) < 18) {
                 $demandee = DB::table('email_audiences')->where('workspace_id', $ws)->whereNull('deleted_at')->where('is_active', true)->where('id', (int) $audience)->first(['id', 'name', 'member_count']);
                 if ($demandee !== null) {
-                    $sortie[] = ['type' => 'audience', 'reference' => (string) $demandee->id, 'libelle' => $demandee->name, 'total' => (int) $demandee->member_count, 'joignables' => null];
+                    $sortie[] = ['type' => 'audience', 'reference' => (string) $demandee->id, 'libelle' => $demandee->name, 'total' => (int) $demandee->member_count, 'joignables' => null, 'provisoire' => SuiviCalcul::incomplets($ws, [(int) $demandee->id]) !== []];
                 }
             }
             $listes = $filtre(DB::table('listes_manuelles')->where('workspace_id', $ws)->whereNull('deleted_at'), 'nom')->orderBy('nom')->limit(50)->get(['id', 'nom']);
@@ -688,11 +1050,12 @@ final class AssistantCreation
                 $sortie[] = ['type' => 'liste', 'reference' => (string) $l->id, 'libelle' => $l->nom, 'total' => $n, 'joignables' => null];
             }
             $audiences = $filtre(DB::table('email_audiences')->where('workspace_id', $ws)->whereNull('deleted_at')->where('is_active', true), 'name')->orderBy('name')->limit(50)->get(['id', 'name', 'member_count']);
+            $incomplets = SuiviCalcul::incomplets($ws, array_values($audiences->map(static fn (\stdClass $a): int => (int) $a->id)->all()));
             foreach ($audiences as $a) {
                 if ($demandee !== null && (int) $a->id === (int) $demandee->id) {
                     continue;
                 }
-                $sortie[] = ['type' => 'audience', 'reference' => (string) $a->id, 'libelle' => $a->name, 'total' => (int) $a->member_count, 'joignables' => null];
+                $sortie[] = ['type' => 'audience', 'reference' => (string) $a->id, 'libelle' => $a->name, 'total' => (int) $a->member_count, 'joignables' => null, 'provisoire' => isset($incomplets[(int) $a->id])];
             }
             $etiquettes = $filtre(DB::table('tags')->where('workspace_id', $ws), 'name')->orderBy('name')->limit(50)->get(['slug', 'name']);
             foreach ($etiquettes as $t) {

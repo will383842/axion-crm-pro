@@ -11,16 +11,17 @@ import { createPortal } from 'react-dom';
 import { useNavigate } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { messageErreur as messageErreurServeur } from '../../infrastructure/composants/format';
-import { isAxiosError } from 'axios';
 import { Ban, CalendarClock, Copy, Pause, Play, Rocket, Square } from 'lucide-react';
-import { Button, Modal } from '@/components/ui';
+import { Button, Modal, useConfirmeParRelecture, useFermetureRetenue } from '@/components/ui';
+import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { cn } from '@/components/ui/cn';
-import { nouvelleCleIdempotence, texteRefus, useGestesCampagne, type Campagne, type PreparationCampagne } from '../api';
+import { LancementHorsLigne, nouvelleCleIdempotence, texteRefus, useGestesCampagne, type Campagne, type PreparationCampagne } from '../api';
+import { CaseDejaRecus } from './CaseDejaRecus';
 import { ajouterJours, dateRelative, jourDe, parisVersIso, prochainLundi } from './libelles';
 
 type Dialogue = 'pause' | 'reprise' | 'date' | 'dupliquer' | 'terminer' | 'arreter' | null;
 
-/** Clés de rejeu : une par clic, gardées seulement tant que le serveur n'a pas répondu (panne réseau = on rejoue la même). */
+/** Clés de rejeu : une par clic, gardées seulement tant que la réponse est perdue (on rejoue alors la même). */
 type Geste = 'lancer' | 'arreter';
 interface Cles {
   prendre: (geste: Geste) => string;
@@ -56,7 +57,9 @@ export function gestesPermis(statut: Campagne['statut']) {
 }
 
 const REPLI_GESTE = 'Le geste n’a pas abouti. Rien n’a changé : réessayez dans un instant.';
-const messageErreur = (e: unknown): string => messageErreurServeur(e, REPLI_GESTE);
+const PERDU = `${GESTE_PERDU} Regardez l’état de la campagne : s’il n’a pas changé, recommencez.`;
+const LANCER_HORS_LIGNE = 'Vous êtes hors ligne : rien n’est parti et la campagne n’est pas lancée. Cliquez de nouveau sur « Lancer » au retour de la connexion.';
+const messageErreur = (e: unknown): string => (e instanceof LancementHorsLigne ? LANCER_HORS_LIGNE : reponsePerdue(e) ? PERDU : messageErreurServeur(e, REPLI_GESTE));
 
 const TACTILE = 'max-md:h-11 max-md:text-sm';
 
@@ -82,7 +85,7 @@ export function GestesCampagne({ campagne, maintenant, variante, avant, preparat
           toast.success(c.envoi_ferme ? `« ${campagne.nom} » est lancée. L’envoi réel est fermé : rien ne part.` : `« ${campagne.nom} » est lancée.`);
         },
         onError: (e) => {
-          if (isAxiosError(e) && e.response !== undefined) cles.oublier('lancer');
+          if (!reponsePerdue(e)) cles.oublier('lancer');
           setRefus(texteRefus(e, preparation) ?? messageErreur(e));
         },
         onSettled: () => {
@@ -109,7 +112,7 @@ export function GestesCampagne({ campagne, maintenant, variante, avant, preparat
       <div ref={conteneur} tabIndex={-1} className={cn('flex flex-wrap items-center gap-2 outline-none', entete ? 'justify-end' : 'justify-start')}>
         {avant}
         {permis.lancer ? (
-          <Button className={TACTILE} iconLeft={<Rocket className="h-4 w-4" aria-hidden />} aria-label={nom('Lancer')} data-geste="lancer" disabled={blocage !== null || lancer.isPending} aria-describedby={blocage?.idRaison} loading={lancer.isPending} onClick={lancerCampagne}>
+          <Button className={TACTILE} iconLeft={<Rocket className="h-4 w-4" aria-hidden />} aria-label={nom('Lancer')} data-geste="lancer" disabled={blocage !== null || lancer.isPending || lancer.isSuccess} aria-describedby={blocage?.idRaison} loading={lancer.isPending} onClick={lancerCampagne}>
             Lancer
           </Button>
         ) : null}
@@ -183,25 +186,27 @@ function PiedDialogue({ annuler, children }: { annuler: () => void; children: Re
   );
 }
 
-function Erreur({ erreur }: { erreur: unknown }) {
+function Erreur({ erreur, perdu = PERDU }: { erreur: unknown; perdu?: string }) {
   if (!erreur) return null;
   return (
     <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
-      {texteRefus(erreur) ?? messageErreur(erreur)}
+      {reponsePerdue(erreur) ? perdu : texteRefus(erreur) ?? messageErreur(erreur)}
     </p>
   );
 }
 
 function DialoguePause({ campagne, onClose }: { campagne: Campagne; onClose: () => void }) {
   const { pause } = useGestesCampagne();
+  const retenue = useFermetureRetenue(pause.isPending, onClose, pause.isPaused);
+  useConfirmeParRelecture(pause, campagne.statut === 'en_pause', () => { toast.success('C’est confirmé : la campagne est en pause.'); onClose(); });
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={retenue.fermer}
       size="sm"
       title="Mettre en pause ?"
       footer={
-        <PiedDialogue annuler={onClose}>
+        <PiedDialogue annuler={retenue.fermer}>
           <Button className={TACTILE} loading={pause.isPending} onClick={() => pause.mutate(String(campagne.id), {
                 onSuccess: () => {
                   toast.success(`« ${campagne.nom} » est en pause.`);
@@ -217,20 +222,23 @@ function DialoguePause({ campagne, onClose }: { campagne: Campagne; onClose: () 
         <strong className="font-semibold text-slate-900">{campagne.nom}</strong> s’arrête tout de suite. Rien n’est perdu : reprise quand vous voulez.
       </p>
       <Erreur erreur={pause.error} />
+      {retenue.avis}
     </Modal>
   );
 }
 
 function DialogueReprise({ campagne, onClose, onFait }: { campagne: Campagne; onClose: () => void; onFait: () => void }) {
   const { reprise } = useGestesCampagne();
+  const retenue = useFermetureRetenue(reprise.isPending, onClose, reprise.isPaused);
+  useConfirmeParRelecture(reprise, campagne.statut === 'en_cours', () => { toast.success('C’est confirmé : la campagne a repris.'); onClose(); onFait(); });
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={retenue.fermer}
       size="sm"
       title="Reprendre la campagne ?"
       footer={
-        <PiedDialogue annuler={onClose}>
+        <PiedDialogue annuler={retenue.fermer}>
           <Button
             className={TACTILE}
             loading={reprise.isPending}
@@ -253,20 +261,23 @@ function DialogueReprise({ campagne, onClose, onFait }: { campagne: Campagne; on
         Les envois de <strong className="font-semibold text-slate-900">{campagne.nom}</strong> repartent dès que possible, dans les limites du jour.
       </p>
       <Erreur erreur={reprise.error} />
+      {retenue.avis}
     </Modal>
   );
 }
 
 function DialogueTerminer({ campagne, onClose }: { campagne: Campagne; onClose: () => void }) {
   const { terminer } = useGestesCampagne();
+  const retenue = useFermetureRetenue(terminer.isPending, onClose, terminer.isPaused);
+  useConfirmeParRelecture(terminer, campagne.statut === 'terminee', () => { toast.success('C’est confirmé : la campagne est terminée.'); onClose(); });
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={retenue.fermer}
       size="sm"
       title="Terminer définitivement ?"
       footer={
-        <PiedDialogue annuler={onClose}>
+        <PiedDialogue annuler={retenue.fermer}>
           <Button variant="destructive" className={TACTILE} loading={terminer.isPending} onClick={() => terminer.mutate(String(campagne.id), {
                 onSuccess: () => {
                   toast.success(`« ${campagne.nom} » est terminée.`);
@@ -285,12 +296,15 @@ function DialogueTerminer({ campagne, onClose }: { campagne: Campagne; onClose: 
         Irréversible : les personnes déjà prévues ne recevront rien. <span className="font-normal text-slate-600">On ne peut pas la relancer (mais on peut la dupliquer).</span>
       </p>
       <Erreur erreur={terminer.error} />
+      {retenue.avis}
     </Modal>
   );
 }
 
 function DialogueArreter({ campagne, cles, onClose }: { campagne: Campagne; cles: Cles; onClose: () => void }) {
   const { arreter } = useGestesCampagne();
+  const retenue = useFermetureRetenue(arreter.isPending, onClose, arreter.isPaused);
+  useConfirmeParRelecture(arreter, campagne.statut === 'arretee', () => { toast.success('C’est confirmé : la campagne est arrêtée.'); onClose(); });
   const enCours = useRef(false);
   const confirmer = () => {
     if (enCours.current) return;
@@ -304,7 +318,7 @@ function DialogueArreter({ campagne, cles, onClose }: { campagne: Campagne; cles
           onClose();
         },
         onError: (e) => {
-          if (isAxiosError(e) && e.response !== undefined) cles.oublier('arreter');
+          if (!reponsePerdue(e)) cles.oublier('arreter');
         },
         onSettled: () => {
           enCours.current = false;
@@ -315,11 +329,11 @@ function DialogueArreter({ campagne, cles, onClose }: { campagne: Campagne; cles
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={retenue.fermer}
       size="sm"
       title="Arrêter définitivement ?"
       footer={
-        <PiedDialogue annuler={onClose}>
+        <PiedDialogue annuler={retenue.fermer}>
           <Button variant="destructive" className={TACTILE} loading={arreter.isPending} onClick={confirmer}>
             Arrêter la campagne
           </Button>
@@ -333,6 +347,7 @@ function DialogueArreter({ campagne, cles, onClose }: { campagne: Campagne; cles
         Irréversible : les personnes déjà prévues ne recevront rien. <span className="font-normal text-slate-600">On ne peut pas la relancer (mais on peut la dupliquer).</span>
       </p>
       <Erreur erreur={arreter.error} />
+      {retenue.avis}
     </Modal>
   );
 }
@@ -360,6 +375,7 @@ function Case({ valeur, onChange, children }: { valeur: boolean; onChange: (v: b
 
 function DialogueDate({ campagne, maintenant, onClose }: { campagne: Campagne; maintenant: string; onClose: () => void }) {
   const { date } = useGestesCampagne();
+  const retenue = useFermetureRetenue(date.isPending, onClose, date.isPaused);
   const aujourdhui = jourDe(maintenant);
   const demain = parisVersIso(ajouterJours(aujourdhui, 1), '09:00');
   const lundi = parisVersIso(prochainLundi(aujourdhui), '09:00');
@@ -373,12 +389,12 @@ function DialogueDate({ campagne, maintenant, onClose }: { campagne: Campagne; m
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={retenue.fermer}
       size="sm"
       title="Changer la date"
       description={`${campagne.nom} · liste et messages inchangés.`}
       footer={
-        <PiedDialogue annuler={onClose}>
+        <PiedDialogue annuler={retenue.fermer}>
           <Button
             className={TACTILE}
             disabled={!valide}
@@ -430,26 +446,28 @@ function DialogueDate({ campagne, maintenant, onClose }: { campagne: Campagne; m
         <p className="mt-2 text-xs text-slate-500">Choisissez un jour et une heure à venir.</p>
       ) : null}
       <Erreur erreur={date.error} />
+      {retenue.avis}
     </Modal>
   );
 }
 
 function DialogueDupliquer({ campagne, onClose }: { campagne: Campagne; onClose: () => void }) {
   const { dupliquer } = useGestesCampagne();
+  const retenue = useFermetureRetenue(dupliquer.isPending, onClose, dupliquer.isPaused);
   const naviguer = useNavigate();
   const [nom, setNom] = useState(`${campagne.nom} (copie)`);
   const [garderCible, setGarderCible] = useState(true);
   const [garderMessages, setGarderMessages] = useState(true);
-  const [exclure, setExclure] = useState(false);
+  const [exclure, setExclure] = useState(true);
 
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={retenue.fermer}
       size="sm"
       title="Dupliquer la campagne"
       footer={
-        <PiedDialogue annuler={onClose}>
+        <PiedDialogue annuler={retenue.fermer}>
           <Button
             className={TACTILE}
             disabled={nom.trim() === ''}
@@ -483,11 +501,10 @@ function DialogueDupliquer({ campagne, onClose }: { campagne: Campagne; onClose:
         <Case valeur={garderMessages} onChange={setGarderMessages}>
           Garder les messages
         </Case>
-        <Case valeur={exclure} onChange={setExclure}>
-          Exclure ceux qui ont déjà reçu
-        </Case>
+        <CaseDejaRecus libelle="Exclure ceux qui ont déjà reçu" valeur={exclure} onChange={setExclure} />
       </div>
-      <Erreur erreur={dupliquer.error} />
+      <Erreur erreur={dupliquer.error} perdu={`${GESTE_PERDU} Regardez la liste des campagnes avant de recommencer.`} />
+      {retenue.avis}
     </Modal>
   );
 }

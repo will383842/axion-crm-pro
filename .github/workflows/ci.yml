@@ -616,31 +616,31 @@ jobs:
           exit "$code"
 
   # ═══════════════════════════════════════════════════════════════════════════
-  # BACKEND EN 2 PARTS + VERDICT.
+  # BACKEND EN 4 PARTS + VERDICT.
   #
-  # `backend` est une MATRICE de 2 parts (la suite Pest durait ~9 min en un seul
-  # processus). Il n'a volontairement AUCUN `needs` : un job dont le `needs` est
+  # `backend` est une MATRICE de 4 parts (avec 2, la plus lente durait 15 à 26 min
+  # et toute la CI l'attendait). Il n'a volontairement AUCUN `needs` : un job dont le `needs` est
   # rouge est « skipped », et un job sauté compte comme RÉUSSI pour un check
   # exigé par la protection de branche — une PR au filet rouge était fusionnable.
   # Le contexte exigé « Backend Laravel (install + PHPStan + Pint + Pest) » est
   # désormais le `name:` du job `backend-verdict` (en fin de ce bloc), qui tourne
-  # TOUJOURS (`if: always()`) et ne passe au vert que si le filet ET les 2 parts
+  # TOUJOURS (`if: always()`) et ne passe au vert que si le filet ET les 4 parts
   # sont verts et que tous les tests ont bien été joués. La protection de branche
   # ne change pas. Les parts se nomment « Pest part N » : jamais le nom du verdict.
   # ═══════════════════════════════════════════════════════════════════════════
   backend:
-    name: Pest part ${{ matrix.part }}/2
+    name: Pest part ${{ matrix.part }}/4
     # Lot G (#680) : sauté (donc vert) tant que la PR est en brouillon ; tourne au « prêt pour relecture ».
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3, 4]
     runs-on: ubuntu-24.04
-    # F38-008 — plafond anti-gel. Durée mesurée ≈ 6-11 min par part (Postgres + 1/2 de la
-    # suite Pest) : 20 min = environ 2× la durée de la part la plus longue (≈ 10 min),
-    # sans laisser un gel durer 1 h.
-    timeout-minutes: 20
+    # F38-008 — plafond anti-gel. Cible : 12 min au plus par part (Postgres + 1/4 de la suite Pest).
+    # 45 min = marge : le 24/12/2026, deux runs à 2 parts ont été coupés à 30 min avec 0 test rouge
+    # (machines jusqu'à 1,6 fois plus lentes), sans laisser un gel durer 1 h.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -817,7 +817,7 @@ jobs:
           docker logs axion-ci-postgres | tail -50
           exit 1
 
-      - name: Pest part ${{ matrix.part }}/2 (BLOQUANT)
+      - name: Pest part ${{ matrix.part }}/4 (BLOQUANT)
         working-directory: backend
         env:
           APP_ENV: testing
@@ -852,15 +852,16 @@ jobs:
         # pour qu'un gate ne change pas d'avis à code constant. L'ordre
         # aléatoire reste actif en local pour débusquer le couplage.
         #
-        # LA PART : `tests/ci/decouper-suite.php` répartit les *Test.php par taille,
-        # VÉRIFIE lui-même que les 2 parts couvrent tout sans recouvrement (sinon
+        # LA PART : `tests/ci/decouper-suite.php` répartit les *Test.php selon leur durée
+        # (`tests/ci/durees.json` ; un fichier sans durée relevée reçoit la moyenne),
+        # VÉRIFIE lui-même que les 4 parts couvrent tout sans recouvrement (sinon
         # il échoue) et écrit `phpunit-part.xml` = `phpunit-ci.xml` dont seul le
         # bloc <testsuites> change (le bloc <php> reste identique).
         # La part 1 écrit aussi le nombre TOTAL de tests de la suite entière
         # (`parts/total.txt`) : `backend-verdict` le compare à la somme jouée.
         run: |
           set -euo pipefail
-          php tests/ci/decouper-suite.php "${{ matrix.part }}" 2
+          php tests/ci/decouper-suite.php "${{ matrix.part }}" 4
           if [ "${{ matrix.part }}" = "1" ]; then
             mkdir -p parts
             php vendor/bin/pest --list-tests --configuration phpunit-ci.xml > parts/liste.txt
@@ -973,7 +974,7 @@ jobs:
           pattern: pest-part-*
           path: artefacts
 
-      - name: Verdict (filet vert + 2 parts vertes + tous les tests joués)
+      - name: Verdict (filet vert + 4 parts vertes + tous les tests joués)
         if: always()
         env:
           RESULTAT_FILET: ${{ needs.filet-non-regression.result }}
@@ -981,19 +982,24 @@ jobs:
         run: |
           set -uo pipefail
           echo "filet-non-regression : ${RESULTAT_FILET}"
-          echo "backend (2 parts)    : ${RESULTAT_BACKEND}"
+          echo "backend (4 parts)    : ${RESULTAT_BACKEND}"
           ko=0
           if [ "${RESULTAT_FILET}" != "success" ]; then
             echo "::error::Le filet de non-régression n'est pas « success » (${RESULTAT_FILET})."; ko=1
           fi
           if [ "${RESULTAT_BACKEND}" != "success" ]; then
-            echo "::error::Le job backend (2 parts) n'est pas « success » (${RESULTAT_BACKEND})."; ko=1
+            echo "::error::Le job backend (4 parts) n'est pas « success » (${RESULTAT_BACKEND})."; ko=1
           fi
-          # Les parts : exactement 2 junit, au moins un test chacun.
+          # Les parts : exactement les junit 1 à 4, au moins un test chacun.
           mapfile -t junits < <(find artefacts -name 'junit-*.xml' | sort)
-          if [ "${#junits[@]}" -ne 2 ]; then
-            echo "::error::${#junits[@]} fichier(s) junit trouvé(s), exactement 2 attendus."; ko=1
+          if [ "${#junits[@]}" -ne 4 ]; then
+            echo "::error::${#junits[@]} fichier(s) junit trouvé(s), exactement 4 attendus."; ko=1
           fi
+          for p in 1 2 3 4; do
+            if ! find artefacts -name "junit-${p}.xml" | grep -q .; then
+              echo "::error::Part ${p} absente : junit-${p}.xml introuvable."; ko=1
+            fi
+          done
           # Chaque part doit avoir joué au moins un test, et l'égalité « somme jouée =
           # total listé » est BLOQUANTE (étalonnée sur un vrai run : 4544 = 4544).
           somme=0
@@ -1014,37 +1020,6 @@ jobs:
             echo "::error::parts/total.txt introuvable ou non numérique (part 1) : total non vérifiable."; ko=1
           fi
           exit "$ko"
-
-      # Lot E1 « CI allégée » — OBSERVATION SEULE. Sur PR, après un verdict vert,
-      # on publie un artefact minuscule nommé d'après l'arbre git testé. La mise
-      # en ligne (`deploy-direct-ssh.yml`) cherche celui de l'arbre de `main` et
-      # l'ÉCRIT dans son résumé ; elle n'en tire AUCUNE décision (la CI y reste
-      # rejouée). Retour arrière : retirer ces deux étapes.
-      - name: Récupérer l'arbre testé
-        continue-on-error: true  # observation : une panne ne rougit jamais le verdict
-        if: github.event_name == 'pull_request' && success()
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Calculer l'empreinte de l'arbre testé
-        continue-on-error: true  # observation : une panne ne rougit jamais le verdict
-        id: arbre
-        if: github.event_name == 'pull_request' && success()
-        run: |
-          set -euo pipefail
-          arbre="$(git rev-parse HEAD^{tree})"
-          echo "arbre=${arbre}" >> "$GITHUB_OUTPUT"
-          echo "${arbre}" > arbre.txt
-
-      - name: Publier ci-arbre-<empreinte de l'arbre>
-        continue-on-error: true  # observation : une panne ne rougit jamais le verdict
-        if: github.event_name == 'pull_request' && success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ci-arbre-${{ steps.arbre.outputs.arbre }}
-          path: arbre.txt
-          retention-days: 7
 
   frontend:
     name: Frontend React/Vite
@@ -1091,6 +1066,8 @@ jobs:
   # ni ce workflow. JAMAIS de `paths:` sur ce fichier : un workflow non déclenché
   # laisserait les 4 contrôles exigés « en attente » pour toujours. Hors PR (mise
   # en ligne par `workflow_call`, push, manuel) la réponse est toujours « oui ».
+  # Depuis l'usage du lot E1, elle l'est aussi sur PR, sauf si la variable de dépôt
+  # CI_REUTILISATION_DESACTIVEE est posée (voir `preuve-ci-complete`).
   # Sans checkout : liste des fichiers de la PR par l'API. Erreur, réponse vide ou
   # 3000 fichiers ou plus : « oui, tout a changé ». Le frontend n'est PAS filtré
   # (décision D1 du fondateur). Garde : backend/tests/Feature/Infra/CiWorkersSeulementSiWorkersChangentTest.php
@@ -1111,6 +1088,7 @@ jobs:
           DEPOT: ${{ github.repository }}
           EVENEMENT: ${{ github.event_name }}
           PR: ${{ github.event.pull_request.number }}
+          REUTILISATION_DESACTIVEE: ${{ vars.CI_REUTILISATION_DESACTIVEE }}
         run: |
           set -uo pipefail
           if [ "$EVENEMENT" != "pull_request" ]; then
@@ -1126,7 +1104,12 @@ jobs:
           if printf '%s\n' "$FICHIERS" | grep -Eq '^workers/|^Dockerfile\.worker$|^\.github/workflows/ci\.yml$|^backend/app/Jobs/LaunchZoneScrapingJob\.php$'; then
             echo "workers=true" >> "$GITHUB_OUTPUT"
           else
-            echo "workers=false" >> "$GITHUB_OUTPUT"
+            # Lot E1 : la mise en ligne ne réutilise qu'une CI COMPLÈTE. On joue donc aussi les
+            # workers (≈ 20 s) ; l'allègement ne revient que si la réutilisation est désactivée.
+            case "$REUTILISATION_DESACTIVEE" in
+              ''|false) echo "workers=true" >> "$GITHUB_OUTPUT" ;;
+              *) echo "workers=false" >> "$GITHUB_OUTPUT" ;;
+            esac
           fi
 
   workers:
@@ -1220,3 +1203,48 @@ jobs:
         if: ${{ needs.changements.result != 'success' || needs.changements.outputs.workers == 'true' || github.event_name != 'pull_request' }}
         working-directory: workers
         run: pnpm build
+
+  # LOT E1 — LA PREUVE. Publie `ci-complete-<arbre git testé>`, que la mise en ligne
+  # (`deploy-direct-ssh.yml`, job `decision`) exige pour ne pas rejouer la CI.
+  # `needs` = TOUS les autres jobs, sans `if` de job : un seul rouge, annulé ou sauté
+  # (brouillon) et ce job est sauté, donc pas de preuve. Les conditions d'étape excluent
+  # en plus les forks et une CI aux workers allégés. Une panne de publication ne rougit
+  # rien : sans preuve, la mise en ligne rejoue la CI complète.
+  preuve-ci-complete:
+    name: Preuve de CI complète (arbre testé)
+    needs: [filet-non-regression, gardes-infra, donnees-personnelles, backend, backend-verdict, frontend, changements, workers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Cette CI est-elle une preuve réutilisable ?
+        id: complete
+        if: >-
+          github.event_name == 'pull_request'
+          && github.event.pull_request.draft == false
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && needs.changements.outputs.workers == 'true'
+        run: echo "oui=true" >> "$GITHUB_OUTPUT"
+      - name: Récupérer l'arbre testé
+        if: steps.complete.outputs.oui == 'true'
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Calculer l'empreinte de l'arbre testé
+        id: arbre
+        if: steps.complete.outputs.oui == 'true'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          arbre="$(git rev-parse 'HEAD^{tree}')"
+          echo "${arbre}" > arbre.txt
+          echo "arbre=${arbre}" >> "$GITHUB_OUTPUT"
+      - name: Publier ci-complete-<empreinte de l'arbre>
+        if: steps.complete.outputs.oui == 'true' && steps.arbre.outputs.arbre != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-complete-${{ steps.arbre.outputs.arbre }}
+          path: arbre.txt
+          retention-days: 7
+          overwrite: true

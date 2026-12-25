@@ -9,6 +9,8 @@ use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\AuteurRegistre;
+use Tests\Support\EspaceValide;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -37,6 +39,7 @@ function concPreparer(int $etapes): array
     $ws = (string) Str::uuid();
     $owner->table('workspaces')->insert(['id' => $ws, 'name' => 'ConcSeq', 'slug' => 'concseq-' . substr($ws, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
     try {
+        AuteurRegistre::pour($ws, 'pgsql_owner');
         $owner->select('SELECT set_config(?, ?, false)', ['app.current_workspace_id', $ws]);
 
         $entreprise = (int) $owner->table('companies')->insertGetId([
@@ -92,34 +95,10 @@ function concPreparer(int $etapes): array
     }
 }
 
-/** Retire tout ce que le test a écrit en auto-commit (journal des commandes : ajout seul, il reste, sans donnée de personne). */
+/** Retire tout ce que le test et ses ouvriers ont écrit en auto-commit, registres en ajout seul compris : d'autres fichiers les comptent. */
 function concNettoyer(string $ws, string $jour): void
 {
-    $owner = DB::connection('pgsql_owner');
-    $owner->select('SELECT set_config(?, ?, false)', ['app.current_workspace_id', $ws]);
-    // Une fiche « fédérations » est PROTÉGÉE : sa suppression physique est refusée par la base
-    // (déclencheurs). Levée volontaire, dans la transaction seulement (patron de DoublonsSousRlsTest).
-    $owner->transaction(function () use ($owner, $ws): void {
-        $owner->statement("SET LOCAL app.autoriser_suppression_protegee = 'on'");
-        $owner->statement("SET LOCAL app.autoriser_suppression_absorbee = 'on'");
-        foreach (['envoi_messages', 'envoi_inscriptions', 'envoi_sequence_etapes', 'envoi_sequences', 'envoi_verdicts_adresse', 'envoi_domaines', 'envoi_temoins', 'envoi_drapeaux'] as $table) {
-            $owner->table($table)->where('workspace_id', $ws)->delete();
-        }
-        $owner->table('fonctions_espace')->where('espace_id', $ws)->delete();
-        foreach (['company_tag', 'contacts'] as $table) {
-            $owner->table($table)->where('workspace_id', $ws)->delete();
-        }
-        $owner->table('companies')->where('workspace_id', $ws)->delete();
-        $owner->table('contacts_retires')->where('workspace_id', $ws)->delete();
-        $owner->table('tags')->where('workspace_id', $ws)->delete();
-    });
-    $owner->select('SELECT set_config(?, ?, false)', ['app.current_workspace_id', '']);
-    // L8-COMPO : `envoi_messages_envoyes` et `envoi_injections_locales` sont en ajout seul (empreintes, aucune adresse) et
-    // référencent l'espace : si le séquenceur y a écrit, l'espace reste (identifiant aléatoire, sans donnée de personne).
-    if (! $owner->table('envoi_messages_envoyes')->where('workspace_id', $ws)->exists() && ! $owner->table('envoi_injections_locales')->where('workspace_id', $ws)->exists()) {
-        $owner->table('workspaces')->where('id', $ws)->delete();
-    }
-    $owner->table('envoi_compteur_global')->where('jour', $jour)->delete(); // compteur agrégé, sans donnée de personne
+    EspaceValide::retirer($ws, $jour);
 }
 
 /**

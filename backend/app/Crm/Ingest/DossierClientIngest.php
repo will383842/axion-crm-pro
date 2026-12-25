@@ -2,8 +2,10 @@
 
 namespace App\Crm\Ingest;
 
+use App\Crm\Contacts\MetadonneesContact;
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\FichesProtegees;
+use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Taxonomy;
 use App\Support\ListeSuppression;
 use Database\Seeders\GovernedTagsSeeder;
@@ -419,6 +421,8 @@ final class DossierClientIngest
      */
     private function appliquerSurFiche(string $workspaceId, stdClass $fiche, string $ref, DossierClient $dossier, array $entreprise, DateTimeImmutable $quand, ?string $activityRef = null): array
     {
+        // RÈGLE : pas de `GardeCoordonnees` pour l'entreprise. C'est une relation client, pas de la prospection ; une opposition
+        // à la prospection ne bloque pas son téléphone. Les personnes, elles, restent contrôlées (`estOppose`).
         $proposes = [
             'address' => $dossier->rue,
             'phone' => $dossier->telephone,
@@ -636,6 +640,8 @@ final class DossierClientIngest
                     'created_at' => now(),
                     'updated_at' => now(),
                 ], $origines, $valeurs));
+                // La recherche s'arrête à l'entreprise : la même personne peut avoir une autre fiche, avec son refus.
+                EcartTelephone::suivreCreation($workspaceId, $contactId, $c['person_key'], $c['telephone'], 'ingestion');
                 $bilan['crees'][] = $contactId;
                 $this->lierPersonne($bilan, $workspaceId, $companyId, $contactId, $c, $activityRef);
 
@@ -659,12 +665,7 @@ final class DossierClientIngest
                 }
             }
 
-            $meta['console_ref'] = $refContact;
-            if ($c['role_decision'] !== null) {
-                $meta['role_decision'] = $c['role_decision'];
-            }
-            $meta[self::CLE_RECU] = $recus;
-            $maj['metadata'] = json_encode($meta, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            $maj['metadata'] = MetadonneesContact::fusion(['console_ref' => $refContact, self::CLE_RECU => $recus] + ($c['role_decision'] !== null ? ['role_decision' => $c['role_decision']] : []));
             if (($existant->person_key ?? null) === null && $c['person_key'] !== null) {
                 $maj['person_key'] = $c['person_key'];
             }
@@ -674,6 +675,7 @@ final class DossierClientIngest
             $maj['updated_at'] = now();
 
             DB::table('contacts')->where('id', $existant->id)->update($maj);
+            EcartTelephone::suivreCorrection($workspaceId, (int) $existant->id, $existant, $maj, 'ingestion');
 
             $bilan['mis_a_jour'][] = (int) $existant->id;
             $this->lierPersonne($bilan, $workspaceId, $companyId, (int) $existant->id, $c, $activityRef, $existant->person_key ?? null);

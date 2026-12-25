@@ -87,7 +87,7 @@ test.describe('Navigation smoke', () => {
 
   test('sidebar : médias et journalistes sous « Presse »', async ({ page }) => {
     await page.goto('/');
-    await ouvrir(page, 'Presse et réseaux');
+    await ouvrir(page, 'Presse');
     await expect(page.getByRole('link', { name: 'Médias', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Journalistes' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Envois et retombées' })).toBeVisible();
@@ -98,45 +98,36 @@ test.describe('Navigation smoke', () => {
     await expect(page.getByRole('heading', { name: 'Médias', exact: true })).toBeVisible();
   });
 
-  test('sidebar : audiences et listes sous « Ciblage »', async ({ page }) => {
+  // CRM2-01 — menu à deux niveaux : « Ciblage » n'existe plus, les listes vivent sous « Ma base ».
+  test('sidebar : listes sous « Ma base »', async ({ page }) => {
     await page.goto('/');
-    await ouvrir(page, 'Ciblage');
-    await expect(page.getByRole('link', { name: 'Segments', exact: true })).toBeVisible();
+    await ouvrir(page, 'Ma base');
     await expect(page.getByRole('link', { name: 'Listes', exact: true })).toBeVisible();
   });
 
-  test('sidebar : carte de France et collectes sous « Collecte »', async ({ page }) => {
+  test('sidebar : recherches sous « Collecte », carte de France sous « Rapports »', async ({ page }) => {
     await page.goto('/');
     await ouvrir(page, 'Collecte');
-    await expect(page.getByRole('link', { name: 'Carte de France' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Collectes d’entreprises', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Campagnes' })).toHaveCount(0);
+    await ouvrir(page, 'Rapports');
+    await expect(page.getByRole('link', { name: 'Carte de France' })).toBeVisible();
   });
 
-  test('sidebar : « Administration technique » est REPLIÉE à l’arrivée, et parle français', async ({ page }) => {
+  test('sidebar : « Technique » sous « Réglages », en français', async ({ page }) => {
     await page.goto('/');
-    const technique = page.getByRole('button', { name: 'Administration technique', exact: true });
-    await expect(technique).toHaveAttribute('aria-expanded', 'false');
-    await expect(page.getByRole('link', { name: 'Moteurs d’IA' })).toBeHidden();
-    await ouvrir(page, 'Administration technique');
-    await expect(page.getByRole('link', { name: 'Moteurs d’IA' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Serveurs relais' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'État des serveurs du CRM' })).toBeVisible();
+    await ouvrir(page, 'Réglages');
+    await expect(page.getByRole('link', { name: 'État des serveurs du CRM', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Utilisateurs' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Paramètres' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Demandes RGPD' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'LLM Router' })).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Proxies' })).toHaveCount(0);
   });
 
-  test('sidebar : Réglages', async ({ page }) => {
+  test('sidebar : rangée (CRM2-01) — rubriques du niveau 1, aucun cadenas', async ({ page }) => {
     await page.goto('/');
-    await ouvrir(page, 'Réglages et conformité');
-    await expect(page.getByRole('link', { name: 'Utilisateurs' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Paramètres' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Demandes RGPD' })).toBeVisible();
-  });
-
-  test('sidebar : rangée (lot 2 UX) — sections + Technique, aucun cadenas', async ({ page }) => {
-    await page.goto('/');
-    const sections = ['À traiter', 'Ma base', 'Collecte', 'Ciblage', 'Presse et réseaux', 'Réglages et conformité', 'Administration technique'];
+    const sections = ['À faire', 'Ma base', 'Presse', 'Collecte', 'Rapports', 'Réglages'];
     for (const titre of sections) {
       await expect(page.getByRole('button', { name: titre, exact: true })).toBeVisible();
     }

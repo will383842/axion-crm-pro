@@ -27,14 +27,37 @@ export function capacitesDe(contexte: unknown): Capacites {
   return { ab: c?.ab === true, boites: c?.boites === true, plafond: c?.plafond === true };
 }
 
+export type PublicVise = 'tout' | 'apporteurs' | 'contacts' | 'segment';
+
+export const CIBLE_TOUS = { type: 'tous', reference: 'tous', libelle: 'Tous les contacts du CRM' } as const;
+
+/** Vrai quand la campagne vise le réseau : elle ne porte alors aucune cible de prospection. */
+export function estReseau(s: Pick<Saisie, 'public' | 'criteres'>): boolean {
+  return s.public === 'tout' || s.public === 'apporteurs' || (s.public === 'segment' && Object.keys(s.criteres).length > 0);
+}
+
+/** Les critères valent pour « segment » et « apporteurs » (V2-36f) ; « tout le monde » prend tous les apporteurs. */
+export function segmentDe(s: Pick<Saisie, 'public' | 'criteres' | 'periode'>): { criteres: Record<string, unknown>; periode: { du: string; au: string } } {
+  return s.public === 'segment' || s.public === 'apporteurs' ? { criteres: s.criteres, periode: s.periode } : { criteres: {}, periode: { du: '', au: '' } };
+}
+
 export interface Saisie {
   /** Capacités de l'envoi ; ne vient jamais d'un brouillon. */
   capacites: Capacites;
   nom: string;
   nomModifie: boolean;
   cible: { type: Cible['type']; reference: string; libelle: string } | null;
+  /** V2-36e — à qui l'on écrit. Avec des critères, « segment » vise les apporteurs (flux « reseau »). */
+  public: PublicVise;
+  criteres: Record<string, unknown>;
+  periode: { du: string; au: string };
+  /** Texte de la lettre du réseau. */
+  texte: string;
   exclusionsLibres: string;
-  reverifier: boolean;
+  /** Écarter ceux qui ont déjà reçu le premier message (coché par défaut). */
+  exclureDejaRecus: boolean;
+  /** Vrai dès que la personne a touché à la case : sans cela, la clé n'est pas renvoyée (le serveur garde son réglage). */
+  exclureModifie: boolean;
   /** Réseaux d'origine retenus (filtre de la cible) ; vide = pas de filtre. */
   reseaux: string[];
   /** Vrai dès que la personne a touché au filtre : sans cela, on ne renvoie pas la clé (le serveur garde la colonne). */
@@ -56,18 +79,26 @@ export interface Saisie {
   plafond: number;
 }
 
+/** Étape neuve : aucun message choisi. Seule valeur que l'écran remplit seul ; un message déjà choisi ne se remplace jamais en silence. */
+export const MESSAGE_A_CHOISIR = '';
+
 export const SAISIE_INITIALE: Saisie = {
   capacites: CAPACITES_REFUSEES,
   nom: '',
   nomModifie: false,
   cible: null,
+  public: 'segment',
+  criteres: {},
+  periode: { du: '', au: '' },
+  texte: '',
   exclusionsLibres: '',
-  reverifier: true,
+  exclureDejaRecus: true,
+  exclureModifie: false,
   reseaux: [],
   reseauxModifies: false,
   mots: [],
   guides: [],
-  sequence: [{ message_id: 'msg-1', delai_jours: 0 }],
+  sequence: [{ message_id: MESSAGE_A_CHOISIR, delai_jours: 0 }],
   ab: false,
   objetB: '',
   repli: {},
@@ -80,10 +111,19 @@ export const SAISIE_INITIALE: Saisie = {
   plafond: 80,
 };
 
+/**
+ * Une modification de la saisie. Sans cible (public réseau, ou rien de choisi), le serveur efface aussi le filtre d'origine : la cible
+ * suivante doit donc le renvoyer, tel qu'affiché.
+ */
+export function appliquer(s: Saisie, patch: Partial<Saisie>): Saisie {
+  const suite = { ...s, ...patch };
+  return estReseau(suite) || suite.cible === null ? { ...suite, reseauxModifies: true } : suite;
+}
+
 export function cibleDeContrat(s: Saisie): Cible | null {
   if (s.cible === null) return null;
   const libres = s.exclusionsLibres.split(/[,;\n]/).map((x) => x.trim()).filter((x) => x !== '');
-  return { type: s.cible.type, reference: s.cible.reference, libelle: s.cible.libelle, reverifier_anciennes: s.reverifier, ...(libres.length > 0 ? { exclusions_libres: libres } : {}) };
+  return { type: s.cible.type, reference: s.cible.reference, libelle: s.cible.libelle, ...(libres.length > 0 ? { exclusions_libres: libres } : {}) };
 }
 
 /** Trié, sans doublon, 10 au plus : la forme exacte que le serveur normalise. */
@@ -113,13 +153,30 @@ export function sequenceDeContrat(s: Saisie): EtapeSequence[] {
   }));
 }
 
-/** Les clés de l'étape, et seulement elles (le serveur ne lit que celles-là). */
+/** Ce qui empêche d'enregistrer l'étape telle quelle, à dire à la personne ; `null` : rien. */
+export function motifIncomplet(etape: number, s: Saisie): string | null {
+  return etape === 3 && s.depart === 'programme' && s.jour !== '' && s.heure === '' ? 'Indiquez l’heure de départ : tant qu’elle manque, cette étape n’est pas enregistrée.' : null;
+}
+
+/** Étape neuve sans aucun message validé à proposer : il n'y a rien à enregistrer (le serveur refuserait un message vide). */
+export function sansMessage(etape: number, s: Saisie): boolean {
+  return etape === 2 && s.sequence.some((l) => l.message_id === MESSAGE_A_CHOISIR);
+}
+
+/** Les clés de l'étape, et seulement elles (le serveur refuse les autres). */
 export function contenuEtape(etape: number, s: Saisie): ContenuEtape {
   if (etape === 1) {
+    if (estReseau(s)) {
+      const { criteres, periode } = segmentDe(s);
+      const complete = periode.du !== '' || periode.au !== '';
+      return { nom: s.nom, reseau: { public: s.public === 'tout' ? 'tout_le_monde' : 'apporteurs', criteres, periode: complete ? periode : null, texte: s.texte } };
+    }
     const cible = cibleDeContrat(s);
     const origine = origineDeContrat(s);
     // `origine` ne part qu'ici (étape 1) : l'estimation et les champs gardent la cible sans filtre.
-    return { nom: s.nom, ...(cible ? { cible: { ...cible, ...(origine !== undefined ? { origine } : {}) } } : {}) };
+    // Sans cible choisie, `reseau: null` seul : le serveur ne garde ni public réseau, ni cible, ni filtre.
+    const exclure = s.exclureModifie ? { exclure_deja_recus: s.exclureDejaRecus } : {};
+    return { nom: s.nom, ...exclure, ...(cible ? { cible: { ...cible, ...(origine !== undefined ? { origine } : {}) } } : { reseau: null }) };
   }
   if (etape === 2) {
     return { sequence: sequenceDeContrat(s), repli: s.repli };
@@ -129,7 +186,8 @@ export function contenuEtape(etape: number, s: Saisie): ContenuEtape {
     const jours: Array<'lun' | 'mar' | 'mer' | 'jeu' | 'ven'> = ['lun', 'mar', 'mer', 'jeu', 'ven'];
     return {
       depart_immediat: s.depart === 'immediat',
-      ...(s.depart === 'programme' && s.jour !== '' ? { debut_le: parisVersIso(s.jour, s.heure) } : {}),
+      // `null` : la date enregistrée avant (effacée, ou remplacée par un départ immédiat) ne doit pas rester sur le serveur.
+      debut_le: s.depart === 'programme' && s.jour !== '' && s.heure !== '' ? parisVersIso(s.jour, s.heure) : null,
       jours,
       heures: { de: fenetre.de, a: fenetre.a },
       ...(s.capacites.boites ? { boites: s.boites } : {}),
@@ -142,14 +200,23 @@ export function contenuEtape(etape: number, s: Saisie): ContenuEtape {
 /** Reprend un brouillon enregistré. */
 export function saisieDepuis(b: Brouillon): Saisie {
   const c = b.contenu;
-  const s: Saisie = { ...SAISIE_INITIALE, nom: b.nom, nomModifie: true };
+  const s: Saisie = { ...SAISIE_INITIALE, nom: b.nom, nomModifie: true, exclureDejaRecus: c.exclure_deja_recus !== false };
+  if (c.reseau) {
+    const { criteres, periode } = c.reseau;
+    s.criteres = Array.isArray(criteres) ? {} : criteres;
+    s.periode = { du: periode?.du ?? '', au: periode?.au ?? '' };
+    s.texte = c.reseau.texte;
+    s.public = c.reseau.public === 'tout_le_monde' ? 'tout' : Object.keys(s.criteres).length > 0 ? 'segment' : 'apporteurs';
+  }
+  if (c.cible?.type === 'tous') s.public = 'contacts';
   if (c.cible) {
     s.cible = { type: c.cible.type, reference: c.cible.reference, libelle: c.cible.libelle ?? c.cible.reference };
     s.exclusionsLibres = (c.cible.exclusions_libres ?? []).join(', ');
-    s.reverifier = c.cible.reverifier_anciennes !== false;
     s.reseaux = reseauxNormalises(c.cible.origine?.reseaux ?? []);
     s.mots = reseauxNormalises(c.cible.origine?.mots ?? []);
     s.guides = reseauxNormalises(c.cible.origine?.guides ?? []);
+  } else {
+    s.reseauxModifies = true;
   }
   if (c.sequence && c.sequence.length > 0) {
     s.sequence = c.sequence.map((e) => ({ message_id: e.message_id, delai_jours: e.delai_jours }));

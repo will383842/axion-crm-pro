@@ -21,14 +21,14 @@ describe('passages d’un site', () => {
   });
 
   it('un opérateur voit « Lancer maintenant » grisé avec sa raison', async () => {
-    await renderScreen(<PassagesPage siteId={SITE} />, { path: '/collecte/sites/x', handlers: [moi(['operator']), getJson(`/collecte/sites/${SITE}/passages`, LISTE)] });
+    await renderScreen(<PassagesPage siteId={SITE} reelOuvert />, { path: '/collecte/sites/x', handlers: [moi(['operator']), getJson(`/collecte/sites/${SITE}/passages`, LISTE)] });
     expect(await screen.findByTestId(`passage-${PASSAGE}`)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Lancer maintenant/ })).toBeDisabled();
     expect(screen.getAllByText('Réservé au propriétaire').length).toBeGreaterThan(0);
   });
 
   it('le propriétaire lance ; un refus 409 affiche son motif', async () => {
-    await renderScreen(<PassagesPage siteId={SITE} />, {
+    await renderScreen(<PassagesPage siteId={SITE} reelOuvert />, {
       path: '/collecte/sites/x',
       handlers: [
         moi(['owner']),
@@ -39,15 +39,16 @@ describe('passages d’un site', () => {
     const bouton = await screen.findByRole('button', { name: /Lancer maintenant/ });
     await waitFor(() => expect(bouton).toBeEnabled());
     await userEvent.click(bouton);
-    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('button', { name: 'Lancer le passage réel' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Passage refusé : l’essai de la recette (version 1) n’est pas validé.');
   });
 
   it('une panne n’est pas présentée comme une liste vide', async () => {
-    await renderScreen(<PassagesPage siteId={SITE} />, {
+    await renderScreen(<PassagesPage siteId={SITE} reelOuvert />, {
       path: '/collecte/sites/x',
       handlers: [moi(['owner']), http.get(apiUrl(`/collecte/sites/${SITE}/passages`), () => HttpResponse.json({ message: 'panne' }, { status: 500 }))],
     });
     expect(await screen.findByText(/les passages de ce site/)).toBeInTheDocument();
-    expect(screen.queryByText('Aucun passage pour l’instant')).not.toBeInTheDocument();
+    expect(screen.queryByText('Aucun passage')).not.toBeInTheDocument();
   });
 });

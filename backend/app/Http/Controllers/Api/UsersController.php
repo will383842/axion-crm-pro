@@ -2,9 +2,13 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Journal\JournalActions;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\User;
+use App\Services\Auth\DeconnexionPartout;
+use App\Services\Auth\DernierProprietaire;
+use App\Support\PanneSansCoordonnee;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -60,8 +64,7 @@ class UsersController extends ApiController
                 'last_login_at' => $u->last_login_at,
             ])->all()]);
         } catch (\Throwable $e) {
-            Log::error('users.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('users.index failed', $e);
 
             return $this->ok(['data' => [], 'degraded' => true]);
         }
@@ -184,6 +187,13 @@ class UsersController extends ApiController
             setPermissionsTeamId($espace);
             $compte->assignRole($valide['role']);
 
+            // L8-03 : journal strict, dans la transaction. Adresse : empreinte seule.
+            $journal = app(JournalActions::class);
+            $journal->ecrire('compte.invite', 'user', (string) $compte->id, [
+                'role' => $valide['role'],
+                'empreinte_adresse' => $journal->empreinte($valide['email']),
+            ]);
+
             return $compte;
         });
 
@@ -304,11 +314,7 @@ class UsersController extends ApiController
             // On journalise SANS le lien : il vaut mot de passe pendant une
             // heure, et les journaux sont lus par plus de monde qu'une boite aux
             // lettres.
-            Log::error('invitation.envoi_echoue', [
-                'user_id' => $compte->id,
-                'exception' => $e->getMessage(),
-            ]);
-            report($e);
+            PanneSansCoordonnee::journaliser('invitation.envoi_echoue', $e, ['user_id' => $compte->id]);
 
             return false;
         }
@@ -370,6 +376,9 @@ class UsersController extends ApiController
         $espace = (string) $user->current_workspace_id;
 
         DB::transaction(function () use ($user, $valide, $espace): void {
+            if (($valide['role'] ?? 'owner') !== 'owner') {
+                DernierProprietaire::exigerUnAutre((string) $user->id, $espace, $espace);
+            }
             foreach (['name', 'locale', 'timezone'] as $champ) {
                 if (array_key_exists($champ, $valide)) {
                     $user->{$champ} = $valide[$champ];
@@ -380,6 +389,10 @@ class UsersController extends ApiController
             if (! array_key_exists('role', $valide)) {
                 return;
             }
+
+            $avant = DB::table('user_workspaces')
+                ->where('user_id', $user->id)->where('workspace_id', $espace)->value('role_slug')
+                ?? $user->getRoleNames()->first();
 
             // Le role vit a DEUX endroits — `user_workspaces.role_slug`, qui
             // est la verite du schema, et les tables de Spatie, qui portent les
@@ -392,6 +405,14 @@ class UsersController extends ApiController
 
             setPermissionsTeamId($espace);
             $user->syncRoles([$valide['role']]);
+
+            // L8-03 : journal strict ; s'il échoue (503), tout le geste est annulé.
+            if ($avant !== $valide['role']) {
+                app(JournalActions::class)->ecrire('role.change', 'user', (string) $user->id, [
+                    'avant' => $avant,
+                    'apres' => $valide['role'],
+                ]);
+            }
         });
 
         return $this->ok(['data' => $this->vue($user->refresh())]);
@@ -439,6 +460,8 @@ class UsersController extends ApiController
         $espace = (string) $user->current_workspace_id;
 
         DB::transaction(function () use ($user, $espace): void {
+            DernierProprietaire::exigerUnAutre((string) $user->id, null, $espace); // le compte se ferme dans tous ses espaces
+
             // L'appartenance est revoquee, pas supprimee : `revoked_at` existe
             // dans le schema precisement pour garder trace de qui est passe.
             DB::table('user_workspaces')
@@ -447,6 +470,11 @@ class UsersController extends ApiController
                 ->update(['revoked_at' => now()]);
 
             $user->delete();
+
+            app(JournalActions::class)->ecrire('compte.ferme', 'user', (string) $user->id);
+
+            // L8-06 : un compte fermé ne garde ni jeton ni session.
+            app(DeconnexionPartout::class)->revoquerAcces($user);
         });
 
         return $this->ok(['closed' => (string) $user->getKey()]);

@@ -67,6 +67,12 @@ final class SiteFiable
     /** Devinette, 2e passage (`prospection:find-websites --retry`, candidats étendus). */
     public const METHODE_DEVINEE_ETENDUE = 'guess2';
 
+    /** Site proposé par un automatisme puis accepté (V3-15) : non vérifié tant que son SIREN n'est pas prouvé. */
+    public const METHODE_PROPOSEE = 'guess-propose';
+
+    /** Statut du marqueur d'un tel site quand l'ancien était vérifié : jamais une vérification. */
+    public const STATUT_A_VERIFIER = 'a-verifier';
+
     /** La méthode de découverte est une devinette (préfixe `guess`). */
     public static function estMethodeDevinee(?string $methode): bool
     {

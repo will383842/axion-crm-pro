@@ -11,11 +11,13 @@ import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ListChecks, Plus, RotateCcw } from 'lucide-react';
-import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner } from '@/components/ui';
+import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useMesPermissions } from '@/lib/permissions';
 import { chargerListes, creerListe, messageServeur, type ListeManuelle } from './listes';
 
 export function ListesManuellesPage() {
+  const lectureSeule = useMesPermissions().refuse('modifier');
   const qc = useQueryClient();
   const [corbeille, setCorbeille] = useState(false);
   const [nom, setNom] = useState('');
@@ -52,9 +54,10 @@ export function ListesManuellesPage() {
     <div>
       <PageHeader
         title="Listes"
-        subtitle="Des fiches choisies à la main, sous un nom — pour viser (ou exclure) exactement ces organisations et ces personnes dans une audience."
+        subtitle="Des fiches choisies à la main, sous un nom — pour viser (ou exclure) exactement ces organisations et ces personnes dans un segment."
       />
 
+      <SiDroit droit="modifier">
       <Card padding="md" className="mb-6">
         <form
           className="flex flex-wrap items-end gap-3"
@@ -94,6 +97,7 @@ export function ListesManuellesPage() {
           </Button>
         </form>
       </Card>
+      </SiDroit>
 
       <div className="mb-3 flex items-center gap-2 text-sm">
         <Button size="sm" variant={corbeille ? 'ghost' : 'secondary'} onClick={() => setCorbeille(false)} aria-pressed={!corbeille}>
@@ -117,12 +121,15 @@ export function ListesManuellesPage() {
           description={
             corbeille
               ? 'Une liste mise à la corbeille reste ici, avec ses fiches, et peut en sortir.'
-              : 'Créez une liste, puis cochez des fiches dans Entreprises ou Contacts, ou importez un fichier.'
+              : lectureSeule
+                ? 'Les listes créées par votre équipe apparaîtront ici.'
+                : 'Créez une liste, puis cochez des fiches dans Entreprises ou Contacts, ou importez un fichier.'
           }
         />
       ) : (
         <Card padding="none" className="overflow-hidden">
-          <table className="w-full text-sm">
+          <div role="group" aria-label="Tableau des listes" tabIndex={0} className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-sm">
             <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
               <tr>
                 <th className="px-4 py-2.5">Liste</th>
@@ -159,6 +166,7 @@ export function ListesManuellesPage() {
                   {corbeille ? (
                     <td className="px-4 py-2.5 text-right">
                       <Button
+                        droit="supprimer"
                         size="sm"
                         variant="secondary"
                         iconLeft={<RotateCcw className="h-3.5 w-3.5" />}
@@ -173,6 +181,7 @@ export function ListesManuellesPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </Card>
       )}
     </div>

@@ -7,6 +7,7 @@ package.path = '/opt/kumomta/etc/policy/?.lua;' .. package.path
 require 'dkim'
 -- K7 : log hook vers le relais local (classification des rebonds). loghook.lua est monte ET installe comme dkim.lua.
 local loghook = require 'loghook'
+local sources = require 'sources'
 
 kumo.on('init', function()
   kumo.define_spool {
@@ -27,10 +28,38 @@ kumo.on('init', function()
   }
 end)
 
--- Adresse source = l'IP d'envoi dediee (marqueur remplace a l'installation).
+-- ENV-L1-ETIQ : l'IP de sortie vient de la source portee par `tenant` = espace.source (etiquettes.lua) et de la liste
+-- unique sources.json (hors depot). AUCUN repli : source absente ou liste invalide = pas de pool, le message ne part pas.
+-- UN SEUL handler `get_queue_config` (jamais un second dans loghook.lua) : la file du log hook d'abord, puis la source.
+kumo.on('get_queue_config', function(domain, tenant, campaign, routing_domain)
+  local file_hook = loghook.config_file(domain)
+  if file_hook ~= nil then
+    return file_hook -- file du log hook (hook actif) : jamais un message d'envoi
+  end
+  local source = sources.du_tenant(tenant)
+  if source == nil then
+    return kumo.make_queue_config { egress_pool = 'axion_sans_source' } -- pool inexistant : refus, pas de repli
+  end
+  return kumo.make_queue_config { egress_pool = source }
+end)
+
+local function ip_de(nom)
+  local liste = sources.charger()
+  if liste == nil or liste[nom] == nil then
+    error('source de sortie inconnue : ' .. tostring(nom))
+  end
+  return liste[nom]
+end
+
+kumo.on('get_egress_pool', function(pool_name)
+  ip_de(pool_name)
+  return kumo.make_egress_pool { name = pool_name, entries = { { name = pool_name } } }
+end)
+
+-- Adresse source = l'IP d'envoi dediee de la source demandee.
 kumo.on('get_egress_source', function(source_name)
   return kumo.make_egress_source {
     name = source_name,
-    source_address = '<ip-envoi>',
+    source_address = ip_de(source_name),
   }
 end)

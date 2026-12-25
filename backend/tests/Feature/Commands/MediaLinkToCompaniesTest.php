@@ -1,5 +1,6 @@
 <?php
 
+use App\Console\Commands\MediaLinkToCompanies;
 use App\Models\Workspace;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -95,4 +96,56 @@ it('est idempotent et --dry-run n\'écrit rien', function () {
     $this->artisan('media:link-to-companies')->assertExitCode(0);
     $this->artisan('media:link-to-companies')->assertExitCode(0);
     expect((int) DB::table('media')->where('id', $mediaId)->value('company_id'))->toBe($companyId);
+});
+
+/** @return list<array{methode: string, liens: list<array{media: int, entreprise: int}>}> */
+function liensJournalises(string $ws): array
+{
+    return DB::table('business_events')->where('workspace_id', $ws)->where('action', MediaLinkToCompanies::EVENEMENT_RATTACHEMENT)
+        ->orderBy('id')->pluck('context')->map(static fn ($c): array => json_decode((string) $c, true))->all();
+}
+
+it('journalise les liens par paquets bornés', function () {
+    $ws = linkWorkspace();
+    $companyId = insertCompany($ws->id, '777777777', 'Editeur Epsilon');
+    $n = MediaLinkToCompanies::LIENS_PAR_LIGNE + 1;
+    $ids = array_map(fn (int $i): int => insertAutonomousMedia($ws->id, ['name' => "Titre {$i}", 'siren' => '777777777']), range(1, $n));
+
+    $this->artisan('media:link-to-companies')->assertExitCode(0);
+
+    $lignes = liensJournalises($ws->id);
+    $liens = array_merge(...array_column($lignes, 'liens'));
+    expect(array_map(static fn (array $l): int => count($l['liens']), $lignes))->toBe([$n - 1, 1])
+        ->and(collect($liens)->pluck('media')->sort()->values()->all())->toBe($ids)
+        ->and(array_unique(array_column($liens, 'entreprise')))->toBe([$companyId]);
+});
+
+it('ne journalise rien à blanc, ni pour une ligne que la base n\'a pas écrite', function () {
+    $ws = linkWorkspace();
+    insertCompany($ws->id, '888888888', 'Editeur Zeta');
+    $ecrit = insertAutonomousMedia($ws->id, ['name' => 'Titre écrit', 'siren' => '888888888']);
+    $refuse = insertAutonomousMedia($ws->id, ['name' => 'Titre non écrit', 'siren' => '888888888']);
+
+    $this->artisan('media:link-to-companies', ['--dry-run' => true])->assertExitCode(0);
+    expect(liensJournalises($ws->id))->toBe([]);
+
+    // Déclencheur d'essai (annulé avec la transaction du test) : l'écriture de ce média est ignorée par la base.
+    DB::unprepared("CREATE FUNCTION zz_lien_ignore() RETURNS trigger AS \$f\$ BEGIN IF NEW.id = {$refuse} THEN RETURN NULL; END IF; RETURN NEW; END \$f\$ LANGUAGE plpgsql;
+        CREATE TRIGGER zz_lien_ignore BEFORE UPDATE ON media FOR EACH ROW EXECUTE FUNCTION zz_lien_ignore();");
+    $this->artisan('media:link-to-companies')->assertExitCode(0);
+
+    expect(DB::table('media')->where('id', $refuse)->value('company_id'))->toBeNull()
+        ->and(array_column(array_merge(...array_column(liensJournalises($ws->id), 'liens')), 'media'))->toBe([$ecrit]);
+});
+
+it('ne pose aucun lien si le journal est en panne', function () {
+    $ws = linkWorkspace();
+    insertCompany($ws->id, '999999999', 'Editeur Eta');
+    $mediaId = insertAutonomousMedia($ws->id, ['name' => 'Titre Eta', 'siren' => '999999999']);
+    DB::unprepared("CREATE FUNCTION zz_journal_panne() RETURNS trigger AS \$f\$ BEGIN RAISE EXCEPTION 'panne simulée'; END \$f\$ LANGUAGE plpgsql;
+        CREATE TRIGGER zz_journal_panne BEFORE INSERT ON business_events FOR EACH ROW EXECUTE FUNCTION zz_journal_panne();");
+
+    $this->artisan('media:link-to-companies')->assertExitCode(1);
+
+    expect(DB::table('media')->where('id', $mediaId)->value('company_id'))->toBeNull();
 });

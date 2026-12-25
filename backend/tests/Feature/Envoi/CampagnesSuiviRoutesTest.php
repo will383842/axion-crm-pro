@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Symfony\Component\Yaml\Yaml;
+use Tests\Support\ConfirmationForteAccordee;
 use Tests\Support\ContratOpenApiEnvoi;
 use Tests\Support\LienCampagneSequence;
 use Tests\TestCase;
@@ -20,6 +21,7 @@ use Tests\TestCase;
 uses(TestCase::class, RefreshDatabase::class)->group('envoi');
 
 beforeEach(function () {
+    ConfirmationForteAccordee::poser($this->app); // ENV-L4B : jouée pour de vrai dans ConfirmationForteEnvoiTest
     $this->seed(PermissionsAndRolesSeeder::class);
 });
 
@@ -368,7 +370,7 @@ test('L6-B 1 fiche : compteurs réels = CompteursCampagne::pour, réponse confor
         expect($k['partis'])->toBe($attendu['touches'])->and($k['ont_repondu'])->toBe($attendu['reponses'])->and($k['desinscrits'])->toBe($attendu['oppositions'])
             ->and($k['exclus'])->toBe(2)->and($k['en_file'])->toBe($attendu['actives'])->and($k['refuses'])->toBe(1)->and($k['en_pause_absence'])->toBe(0)->and($k['limite_refus'])->toBe(0)
             ->and($k['oppositions'])->toBe(1)->and($k['arretes_campagne'])->toBe(1)->and($camp)->not->toBe($stop);
-        expect($r->json('campagne.envoyes'))->toBe(5)->and($r->json('campagne.total'))->toBe(7)->and($r->json('campagne.reponses'))->toBe(1)
+        expect($r->json('campagne.envoyes'))->toBe(5)->and($r->json('campagne.touches'))->toBe(4)->and($r->json('campagne.total'))->toBe(7)->and($r->json('campagne.reponses'))->toBe(1)
             ->and(ContratOpenApiEnvoi::ecartsReponse('campagnes.yaml', '/envoi/campagnes/{id}', 'get', 200, $r->json()))->toBe([]);
     }
 });
@@ -405,7 +407,8 @@ test('L6-B 2 liste de 25 campagnes : envoyés, total, réponses exacts ; nombre 
         $r = cpbSous($mode, fn () => $this->actingAs($u)->getJson(SUIV_BASE . '?par_page=25'))->assertOk();
         expect($r->json('data'))->toHaveCount(25);
         foreach ($r->json('data') as $ligne) {
-            expect(['envoyes' => $ligne['envoyes'], 'total' => $ligne['total'], 'reponses' => $ligne['reponses']])->toBe($attendu[$ligne['id']], "$mode {$ligne['id']}")
+            expect($ligne['touches'])->toBe($attendu[$ligne['id']]['envoyes'])   // un seul message par personne ici
+                ->and(['envoyes' => $ligne['envoyes'], 'total' => $ligne['total'], 'reponses' => $ligne['reponses']])->toBe($attendu[$ligne['id']], "$mode {$ligne['id']}")
                 ->and(ContratOpenApiEnvoi::ecarts('campagnes.yaml', 'CampagneSuivi', $ligne))->toBe([]);
         }
         $nombres = [];

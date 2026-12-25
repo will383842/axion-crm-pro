@@ -2,8 +2,10 @@
 
 namespace App\Crm\Pharmacies;
 
+use App\Crm\Collecte\NumeroOppose;
 use App\Crm\FichesProtegees;
-use App\Support\ListeSuppression;
+use App\Crm\Opposition\GardeCoordonnees;
+use App\Crm\Propositions\ValeurOpposee;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -18,7 +20,7 @@ use Throwable;
  *    jamais par SIRET seul sur `companies` ;
  *  - `companies.phone` n'est écrit que s'il est NULL ou vide (condition portée par l'UPDATE) ;
  *  - forme stockée : 10 chiffres « 0XXXXXXXXX », comme les autres collectes du CRM ;
- *  - numéros en liste d'opposition (`opt_out`, mêmes variantes que l'ingestion) et numéros
+ *  - numéros opposés (`NumeroOppose`, toutes listes) et numéros
  *    invalides écartés ;
  *  - fiches protégées (FichesProtegees), fermées ou non diffusibles à l'INSEE, `non_officine` ou écartées : jamais touchées
  *    (SELECT et chaque UPDATE) ; numéro ou e-mail générique en opposition : fiche entière écartée ;
@@ -190,21 +192,21 @@ final class TelephonesFiness
     /** Fiches ouvertes, non protégées, de l'espace (≤ 500 ids par requête) : id → fiche et SIRET / e-mail générique. */
     /**
      * @param  list<int>  $ids
-     * @return array{0: array<int, FicheFiness>, 1: array<int, array{siret: string, email: string}>}
+     * @return array{0: array<int, FicheFiness>, 1: array<int, array{siren: string, siret: string, email: string}>}
      */
     private function fiches(string $workspaceId, array $ids): array
     {
         /** @var array<int, FicheFiness> $fiches */
         $fiches = [];
-        /** @var array<int, array{siret: string, email: string}> $extra */
+        /** @var array<int, array{siren: string, siret: string, email: string}> $extra */
         $extra = [];
         foreach (array_chunk($ids, self::IDS_PAR_REQUETE) as $morceau) {
             $q = DB::table('companies')->where('workspace_id', $workspaceId)->whereNull('deleted_at')->whereIn('id', $morceau);
             $this->ouvertes($q);
             FichesProtegees::exclure($q);
-            foreach ($q->get(['id', 'siret', 'email_generic', 'phone', 'legal_form', 'metadata', 'address', 'postcode', 'city', 'city_name', 'lat', 'lon']) as $c) {
+            foreach ($q->get(['id', 'siren', 'siret', 'email_generic', 'phone', 'legal_form', 'metadata', 'address', 'postcode', 'city', 'city_name', 'lat', 'lon']) as $c) {
                 $fiches[(int) $c->id] = FicheFiness::depuisLigne($c);
-                $extra[(int) $c->id] = ['siret' => trim((string) $c->siret), 'email' => trim((string) $c->email_generic)];
+                $extra[(int) $c->id] = ['siren' => (string) $c->siren, 'siret' => trim((string) $c->siret), 'email' => trim((string) $c->email_generic)];
             }
         }
 
@@ -261,10 +263,9 @@ final class TelephonesFiness
             [$fiches, $extra] = $this->fiches($workspaceId, array_keys($lot));
 
             // Plan par fiche, puis une seule requête d'opposition pour tout le paquet.
-            /** @var array<int, array{tel: ?string, source: string, ajouts: array<string, mixed>, email: string, existant: list<string>}> $plans */
-            $plans = [];
-            $variantes = [];
-            $emails = [];
+            /** @var array<int, array{tel: ?string, source: string, ajouts: array<string, mixed>}> $plans */
+            $plans = $parFiche = [];
+            $numeros = [];
             $locale = ['trouvees' => 0, 'exclues' => 0, 'exclues_non_diffusibles' => 0, 'personnes_physiques_traitees' => 0, 'pp_sans_repli_ej' => 0, 'pp_adresse_sans_lieu_dit' => 0, 'deja_renseignees' => 0, 'invalides' => 0, 'gps_hors_france' => 0];
             $absentes = array_values(array_diff(array_keys($lot), array_keys($fiches)));
             if ($absentes !== []) {
@@ -319,26 +320,25 @@ final class TelephonesFiness
                     continue;
                 }
                 if ($tel !== null) {
-                    array_push($variantes, ...ListeSuppression::variantesTelephone($tel));
+                    $numeros[] = $tel;
                 }
                 // Téléphone déjà présent sur la fiche : également contrôlé contre l'opposition.
-                $existant = $phoneVide ? [] : ListeSuppression::variantesTelephone($f->phone);
-                array_push($variantes, ...$existant);
-                if ($extra[$id]['email'] !== '') {
-                    $emails[] = $extra[$id]['email'];
+                if (! $phoneVide) {
+                    $numeros[] = $f->phone;
                 }
-                $plans[$id] = ['tel' => $tel, 'source' => $source, 'ajouts' => $ajouts, 'email' => $extra[$id]['email'], 'existant' => $existant];
+                $plans[$id] = ['tel' => $tel, 'source' => $source, 'ajouts' => $ajouts];
+                $parFiche[$id] = [$tel, $f->phone];
             }
-            $opposes = $this->opposes(array_values(array_unique($variantes)));
-            $emailsOpposes = $this->emailsOpposes(array_values(array_unique($emails)));
+            $opposes = self::opposes($workspaceId, $numeros);
+            // SIREN et adresse connue ; un rebond (dur ou répété) ou une syntaxe invalide ferme l'adresse, pas la fiche.
+            $opposees = GardeCoordonnees::fichesOpposees($workspaceId, array_map(static fn (array $x): array => ['email' => $x['email'], 'siren' => $x['siren']], array_intersect_key($extra, $plans)))
+                + ValeurOpposee::fichesRefusees($workspaceId, $parFiche);
 
             $n = ['a_ajouter' => 0, 'ajoutees' => 0, 'ej_a_ajouter' => 0, 'ej_ajoutees' => 0, 'opposition' => 0,
                 'adr_a_ajouter' => 0, 'adr_ajoutees' => 0, 'gps_a_ajouter' => 0, 'gps_ajoutees' => 0, 'date_a_ajouter' => 0, 'date_ajoutees' => 0];
             foreach ($plans as $id => $p) {
-                // Numéro à ajouter, numéro déjà présent OU e-mail générique en opposition : la fiche entière est écartée.
-                if (($p['tel'] !== null && array_intersect(ListeSuppression::variantesTelephone($p['tel']), $opposes) !== [])
-                    || array_intersect($p['existant'], $opposes) !== []
-                    || ($p['email'] !== '' && isset($emailsOpposes[mb_strtolower($p['email'])]))) {
+                // Organisation (SIREN), numéro à ajouter, numéro déjà présent OU e-mail générique en opposition : la fiche entière est écartée.
+                if (isset($opposees[$id]) || ($p['tel'] !== null && isset($opposes[$p['tel']])) || isset($opposes[$fiches[$id]->phone])) {
                     $n['opposition']++;
 
                     continue;
@@ -528,44 +528,32 @@ final class TelephonesFiness
     }
 
     /**
-     * @param  list<string>  $variantes
-     * @return list<string> variantes (chiffres) présentes en liste d'opposition business
+     * @internal réutilisé par EnrichissementFinessSante, ContactsOsm et ContactsOsmSiret
+     *
+     * @param  list<string>  $numeros  tels qu'écrits ; un seul appel par paquet
+     * @return array<string, true> ceux qui sont opposés (`NumeroOppose` : toutes listes, toutes écritures). Lève si on ne sait pas : paquet en échec.
      */
-    public function opposes(array $variantes): array
+    public static function opposes(string $workspaceId, array $numeros): array
     {
-        if ($variantes === []) {
-            return [];
-        }
-        $in = implode(', ', array_fill(0, count($variantes), '?'));
-
-        return array_values(array_map('strval', DB::table('opt_out')->where('scope', 'business')
-            ->whereRaw("regexp_replace(phone, '[^0-9]', '', 'g') IN ({$in})", $variantes)
-            ->selectRaw("regexp_replace(phone, '[^0-9]', '', 'g') AS chiffres")->pluck('chiffres')->all()));
+        return array_fill_keys(NumeroOppose::lesquels($workspaceId, $numeros), true);
     }
 
     /**
-     * @param  list<string>  $emails
-     * @return array<string, true> e-mails (minuscules) en opposition ou supprimés, univers business
+     * Les adresses d'un paquet OSM. Fiche opposée (SIREN, adresse connue) ou adresse trouvée opposée : fiche entière écartée, comme avant.
+     * Adresse trouvée fermée par un rebond (dur ou répété) ou une syntaxe invalide : elle n'est pas écrite, le reste l'est.
+     *
+     * @internal réutilisé par ContactsOsm et ContactsOsmSiret
+     *
+     * @param  array<int, array{email: ?string, siren: ?string}>  $fiches
+     * @param  array<int, string>  $trouvees  fiche → adresse trouvée
+     * @return array{ecartees: array<int|string, true>, permises: list<string>}
      */
-    public function emailsOpposes(array $emails): array
+    public static function adressesOsm(string $workspaceId, array $fiches, array $trouvees): array
     {
-        $opposes = [];
-        $parHash = [];
-        foreach ($emails as $e) {
-            $parHash[ListeSuppression::empreinte($e)] = mb_strtolower(trim($e));
-        }
-        foreach (array_chunk(array_keys($parHash), 1000) as $hashes) {
-            foreach (DB::table('opt_out')->where('scope', 'business')->whereIn('email_hash', $hashes)->pluck('email_hash') as $h) {
-                $opposes[$parHash[(string) $h]] = true;
-            }
-        }
-        foreach ($parHash as $email) {
-            if (! isset($opposes[$email]) && ListeSuppression::estSupprimee($email)) {
-                $opposes[$email] = true;
-            }
-        }
+        $ecartees = GardeCoordonnees::fichesOpposees($workspaceId, $fiches)
+            + GardeCoordonnees::fichesOpposees($workspaceId, array_map(static fn (string $e): array => ['email' => $e, 'siren' => null], $trouvees));
 
-        return $opposes;
+        return ['ecartees' => $ecartees, 'permises' => GardeCoordonnees::filtrer($workspaceId, array_values($trouvees), [], null, null, null)['adresses']];
     }
 
     /**

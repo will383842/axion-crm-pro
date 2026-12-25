@@ -2,7 +2,7 @@
 import { useEffect } from 'react';
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { Button, QueryErrorState, Skeleton } from '@/components/ui';
-import { Bloc, ListeControles } from './composants';
+import { Bloc, BoutonRaisonne, ListeControles } from './composants';
 import { useControles } from './api';
 
 export function EtapeControles({
@@ -23,6 +23,11 @@ export function EtapeControles({
   const controles = useControles(brouillonId, empreinte);
   const d = controles.data;
   const bloquants = d?.bloquants ?? null;
+  const aSurveiller = d?.controles.filter((c) => c.etat === 'attention').length ?? 0;
+  const raison =
+    d === undefined ? (controles.isError ? 'Les contrôles n’ont pas pu être lus : réessayez.' : 'Contrôles en cours…')
+    : d.bloquants > 0 ? 'Corrigez d’abord ce qui est marqué « Bloquant ».'
+    : null;
   useEffect(() => {
     onBloquants(bloquants);
   }, [bloquants, onBloquants]);
@@ -43,7 +48,9 @@ export function EtapeControles({
             <p className="text-sm font-semibold text-slate-900">
               {d.bloquants > 0
                 ? `${d.bloquants} ${d.bloquants > 1 ? 'contrôles' : 'contrôle'} à corriger`
-                : 'Tous les contrôles sont au vert'}
+                : aSurveiller > 0
+                  ? `Rien ne bloque · ${aSurveiller} ${aSurveiller > 1 ? 'points' : 'point'} à surveiller`
+                  : 'Tous les contrôles sont au vert'}
             </p>
           </div>
           <div className="mt-3">
@@ -52,7 +59,7 @@ export function EtapeControles({
         </>
       )}
       <div className="mt-6 flex flex-wrap gap-2">
-        <Button variant="primary" disabled={d === undefined || d.bloquants > 0} onClick={suite}>Continuer : lancement</Button>
+        <BoutonRaisonne variant="primary" raison={raison} onClick={suite}>Continuer : lancement</BoutonRaisonne>
         <Button variant="ghost" onClick={retour}>Retour</Button>
         <Button variant="secondary" onClick={() => { void controles.refetch(); }}>Revérifier</Button>
       </div>

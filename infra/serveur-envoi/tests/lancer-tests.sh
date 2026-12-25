@@ -86,7 +86,9 @@ nochk "aucun tag mobile (latest/:tag)"   grep -Eq 'image: *[^@ ]+:[A-Za-z0-9._-]
 chk  "M2 compose: restart unless-stopped" grep -Eq '^ *restart: *(unless-stopped|"unless-stopped")$' "$D/docker-compose.yml"
 nochk "M2 compose: pas de restart no"    grep -Eq '^ *restart: *"?no"?' "$D/docker-compose.yml"
 chk  "m6 compose: cap_drop ALL"          grep -Eq '^ *cap_drop: *\[ *ALL *\]' "$D/docker-compose.yml"
-nochk "m6 compose: ni cap_add ni privileged" grep -Eq '^ *(cap_add|privileged)' "$D/docker-compose.yml"
+chk  "m6 compose: cap_add = SETGID, SETUID, NET_BIND_SERVICE seulement" grep -Eq '^ *cap_add: *\[ *SETGID, *SETUID, *NET_BIND_SERVICE *\]' "$D/docker-compose.yml"
+chk  "m6 compose: un seul cap_add"  test "$(grep -c 'cap_add:' "$D/docker-compose.yml")" = 1
+nochk "m6 compose: pas de privileged" grep -Eq '^ *privileged' "$D/docker-compose.yml"
 nochk "compose: aucun port publie"       grep -Eq '^ *ports:' "$D/docker-compose.yml"
 S="$D/kumomta-envoi.service"
 chk  "M2 systemd: Type=simple (processus au premier plan)" grep -Eq '^Type=simple$' "$S"
@@ -111,6 +113,17 @@ ecouteurs_ok() { # refuse tout listener autre que http 127.0.0.1:8000, IPv6 et t
   return 0
 }
 chk "API locale: seul listener http 127.0.0.1:8000" ecouteurs_ok "$D/kumomta/init.lua"
+# ENV-POOL-C : l'IP de sortie vient d'une table de sources, jamais d'un repli ; init.lua ne lit pas l'en-tete (retire en amont).
+chk "ENV-POOL-C: source inconnue = erreur, pas d'IP par defaut" bash -c "grep -Eq 'source_address = ip_de\(source_name\)' '$D/kumomta/init.lua' && grep -Eq 'source de sortie inconnue' '$D/kumomta/init.lua'"
+if command -v lua5.4 >/dev/null; then chk "ENV-L1-ETIQ: etiquettes et liste des sources (faux kumo)" lua5.4 "$T/etiquettes_test.lua" "$D"
+else echo "skip etiquettes_test.lua (lua5.4 absent)"; fi
+nochk "ENV-POOL-C: init.lua ne lit pas X-Envoi-Source" grep -Eiq 'x-envoi-source[^ ]*\)|get_first_named_header' "$D/kumomta/init.lua"
+# ENV-POOL-C : UN SEUL handler get_queue_config dans tous les .lua (un second rendrait une file SANS egress_pool = IP par defaut).
+nb_gqc() { cat "$@" | grep -Ec "kumo\.on\(['\"]get_queue_config['\"]"; }
+chk "ENV-POOL-C: un seul handler get_queue_config" test "$(nb_gqc "$D"/kumomta/*.lua)" = 1
+chk "ENV-POOL-C: ce handler est dans init.lua et appelle loghook.config_file" bash -c "grep -Eq \"kumo\\.on\\(['\\\"]get_queue_config\" '$D/kumomta/init.lua' && grep -Eq 'loghook\\.config_file\\(' '$D/kumomta/init.lua'"
+cp "$D/kumomta/init.lua" "$tmp.gq.lua"; printf "kumo.on('get_queue_config', function() return kumo.make_queue_config {} end)\n" >>"$tmp.gq.lua"
+nochk "temoin: un 2e handler get_queue_config est detecte" test "$(nb_gqc "$tmp.gq.lua" "$D/kumomta/loghook.lua")" = 1
 for v in "listen = \"${V6ANY}:8000\"," "listen = \"[${COL}${COL}1]:8000\"," "listen = \"${Z4}:8000\"," 'listen = "192.0.2.3:8000",' 'listen = "127.0.0.1:9000",'; do
   sed "s|^\( *\)listen = .*|\1$v|" "$D/kumomta/init.lua" >"$tmp.lua"; nochk "temoin: listener refuse ($v)" ecouteurs_ok "$tmp.lua"
 done
@@ -201,6 +214,49 @@ refus_hors_root() {
 }
 refus_hors_root; r=$?
 if [[ $r == 99 ]]; then echo "skip refus hors root (setpriv absent)"; elif [[ $r == 0 ]]; then ok "installer --oui hors root : echec reel 'root requis'"; else bad "installer --oui hors root : n'a pas echoue avec 'root requis'"; fi
+# Relais du log hook (K7-D5) : secrets compares sans jamais etre affiches, relais interroge avant d'activer le hook.
+# shellcheck source=../lib/loghook.sh
+source "$D/lib/loghook.sh"
+S1="$(printf 'a%.0s' {1..40})"; S2="$(printf 'b%.0s' {1..40})"
+secrets() { # secrets <lua> <relais> <relais->passerelle> [copie passerelle] ; sortie dans $out, code dans $rc
+  local r; r="$(mktemp -d -p "$tmpd")"; mkdir -p "$r/etc/axion-envoi/loghook" "$r/etc/axion-loghook" "$r/etc/passerelle"
+  printf "$1" >"$r/etc/axion-envoi/loghook/relais.secret"; printf "$2" >"$r/etc/axion-loghook/relais.secret"
+  printf "$3" >"$r/etc/axion-loghook/passerelle.secret"; [[ $# -lt 4 ]] || printf "$4" >"$r/etc/passerelle/loghook.secret"
+  out="$( { set -x; verifier_secrets_loghook "$r"; } 2>&1 )"; rc=$?
+}
+juge() { # juge <nom> <code attendu> <texte attendu> : le secret ne sort jamais, meme sous bash -x
+  if [[ $rc == "$2" && "$out" == *"$3"* && "$out" != *aaaaaaaa* && "$out" != *bbbbbbbb* ]]; then ok "$1"; else bad "$1 (rc=$rc)"; fi
+}
+secrets "$S1" "$S1\n" "$S2";              juge "loghook: copies egales (saut de ligne final compris) acceptees" 0 ""
+secrets "$S1" "$S2" "$S2";                 juge "loghook: deux copies DIFFERENTES du secret refusees" 1 "secrets DIFFERENTS"
+secrets "$S1" "${S1}b" "$S2";              juge "loghook: copie collee avec un caractere de trop refusee" 1 "secrets DIFFERENTS"
+secrets "$S1" "$S1" "$S2" "$S2\n";         juge "loghook: copie de la passerelle egale acceptee" 0 ""
+secrets "$S1" "$S1" "$S2" "$S1";           juge "loghook: copie de la passerelle differente refusee" 1 "/etc/passerelle/loghook.secret"
+secrets "${S1:0:31}" "${S1:0:31}" "$S2";   juge "loghook: secret de moins de 32 caracteres refuse" 1 "secret invalide"
+secrets "$S1" "$S1" "${S2:0:31}\n\n";      juge "loghook: les blancs de fin ne comptent pas dans les 32" 1 "axion-loghook/passerelle.secret"
+secrets " $S1" " $S1" "$S2";               juge "loghook: blanc de tete refuse" 1 "secret invalide"
+secrets "$S1\351" "$S1\351" "$S2";         juge "loghook: secret non ASCII refuse" 1 "secret invalide"
+secrets "$S1" "" "$S2";                    juge "loghook: secret absent refuse" 1 "secret absent"
+sonde() { # sonde <code> <corps> : faux relais sur un port libre, puis attendre_relais
+  local port p; : >"$tmpd/port"
+  python3 -c '
+import http.server, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(int(sys.argv[1])); self.send_header("Content-Length", str(len(sys.argv[2]))); self.end_headers(); self.wfile.write(sys.argv[2].encode())
+    def log_message(self, *a): pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H); print(s.server_port, flush=True); s.serve_forever()' "$1" "$2" >"$tmpd/port" & p=$!
+  for _ in {1..50}; do [[ -s "$tmpd/port" ]] && break; sleep 0.1; done
+  port="$(cat "$tmpd/port")"; out="$(attendre_relais "http://127.0.0.1:$port/sante" 1 2>&1)"; rc=$?
+  kill "$p"; wait "$p" 2>/dev/null
+}
+sonde 200 '{"statut":"ok"}';      juge "loghook: relais qui repond" 0 "relais du log hook : ok"
+sonde 503 '{"statut":"degrade"}'; juge "loghook: relais degrade signale sans bloquer" 0 "AVERTISSEMENT"
+sonde 200 '<html>';               juge "loghook: un autre service sur le port ne compte pas" 1 ""
+out="$(attendre_relais http://127.0.0.1:1/sante 1 2>&1)"; rc=$?; juge "loghook: relais muet = echec" 1 ""
+ligne() { grep -nF -- "$1" "$I" | head -1 | cut -d: -f1; }
+l1="$(ligne 'verifier_secrets_loghook || exit 1')"; l2="$(ligne 'systemctl restart axion-loghook.service')"; l3="$(ligne 'attendre_relais ||')"; l4="$(ligne 'agir apt-get update')"; l5="$(ligne 'AXION_LOGHOOK_ACTIF=$LOGHOOK')"
+[[ -n $l1 && -n $l2 && -n $l3 && -n $l4 && -n $l5 && $l1 -lt $l2 && $l2 -lt $l3 && $l3 -lt $l4 && $l4 -lt $l5 ]] && ok "installer: secrets verifies, relais demarre puis interroge, AVANT le reste et l'activation du hook" || bad "installer: ordre du relais ($l1 $l2 $l3 $l4 $l5)"
 chk  "runbook present"                   test -s "$D/RUNBOOK.md"
 chk  "runbook: sonde externe (ports hors 443/WireGuard)" bash -c "grep -qi 'sonde externe' '$D/RUNBOOK.md' && grep -q 'nmap' '$D/RUNBOOK.md'"
 chk  "runbook: NTP/horloge HMAC"         grep -qi 'ntp' "$D/RUNBOOK.md"
@@ -319,5 +375,8 @@ nochk "M-N1 dossier temporaire unique : plus de pr\$RANDOM (mktemp)" grep -q 'pr
 chk "K5: tests DKIM serveur" bash "$D/dkim/tests-dkim.sh"
 # K16 : reconstruction du serveur (refus sans marqueurs remplaces, a blanc, idempotence, shellcheck).
 if sortie_k16="$(bash "$D/reconstruction/tests-reconstruction.sh" 2>&1)"; then ok "K16: tests de la reconstruction"; else bad "K16: tests de la reconstruction"; grep -v "^ok" <<<"$sortie_k16"; fi
+# K16-D4 : passerelle deployee (vrais nginx et php-fpm, certificats jetables ; dit « skip » si un outil manque).
+if sortie_d4="$(bash "$D/passerelle/deploiement/tests-deploiement.sh" 2>&1)"; then ok "K16-D4: passerelle deployee ($(tail -1 <<<"$sortie_d4"))"; grep '^skip' <<<"$sortie_d4" || true
+else bad "K16-D4: passerelle deployee"; grep -v '^ok' <<<"$sortie_d4"; fi
 echo "--- $n verifications, $([[ $ko = 0 ]] && echo VERT || echo ROUGE)"
 exit "$ko"

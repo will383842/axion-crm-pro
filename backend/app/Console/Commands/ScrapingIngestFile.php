@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Crm\Scraping\ScrapedRecord;
 use App\Crm\Scraping\ScrapedRecordIngestService;
 use App\Crm\Scraping\ScrapeIngestRejection;
+use App\Exceptions\OppositionsIllisibles;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -111,6 +112,10 @@ class ScrapingIngestFile extends Command
                 } catch (ScrapeIngestRejection $e) {
                     $errors++;
                     $this->warn("ligne {$line} : {$e->errorCode} — {$e->getMessage()}");
+                } catch (OppositionsIllisibles) {
+                    $this->error("ligne {$line} : oppositions illisibles (registre ou clé des numéros), import refusé à partir de cette ligne.");
+
+                    return self::FAILURE;
                 } catch (Throwable $e) {
                     $errors++;
                     // Le message d'une erreur SQL peut citer une valeur de la

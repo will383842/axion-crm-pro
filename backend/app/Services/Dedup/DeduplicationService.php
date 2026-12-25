@@ -2,6 +2,9 @@
 
 namespace App\Services\Dedup;
 
+use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\PersonneDuRefus;
+use App\Crm\Telephone\NumerosDuChamp;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Models\ScraperRun;
@@ -310,6 +313,7 @@ class DeduplicationService
      *
      * @param  list<string>  $scopes  Univers d'opposition. Les DEUX par défaut :
      *                                un effacement console est total.
+     * @param  bool  $marquer  faux : l'appelant marque lui-même les fiches de la personne, une seule fois pour tous ses numéros
      */
     public function addOptOut(
         ?string $email,
@@ -317,6 +321,7 @@ class DeduplicationService
         string $source,
         ?string $reason = null,
         array $scopes = self::UNIVERS_OPPOSITION,
+        bool $marquer = true,
     ): void {
         // `ListeSuppression::empreinte()` et non `hash('sha256', strtolower(…))` :
         // le SSOT emploie `mb_strtolower`, comme `SiteSyncEvent::emailHash()`
@@ -324,7 +329,7 @@ class DeduplicationService
         // empreintes — donc une opposition écrite ici que la garde du site ne
         // heurterait jamais, et réciproquement.
         $empreinte = $email !== null && trim($email) !== '' ? ListeSuppression::empreinte($email) : null;
-        $this->addOptOutParEmpreinte($empreinte, $phone, $source, $reason, $scopes);
+        $this->addOptOutParEmpreinte($empreinte, $phone, $source, $reason, $scopes, PersonneDuRefus::parAdresse($email), $marquer);
     }
 
     /**
@@ -339,11 +344,15 @@ class DeduplicationService
         string $source,
         ?string $reason = null,
         array $scopes = self::UNIVERS_OPPOSITION,
+        ?PersonneDuRefus $personne = null,
+        bool $marquer = true,
     ): void {
         if ($empreinte !== null && preg_match('/^[0-9a-f]{64}$/', $empreinte) !== 1) {
             throw new \InvalidArgumentException('Empreinte invalide : 64 caractères hexadécimaux minuscules attendus.');
         }
-        $telephone = $phone ? preg_replace('/[\s.-]/', '', $phone) : null;
+        // Un champ peut porter plusieurs numéros : séparés AVANT d'ôter espaces et tirets, qui les colleraient.
+        $telephones = $phone ? array_map(static fn (string $n): string => (string) preg_replace('/[\s.-]/', '', $n), NumerosDuChamp::separes($phone)) : [];
+        $telephone = $telephones[0] ?? null;
 
         if ($empreinte === null && $telephone === null) {
             // Rien à opposer : une ligne sans empreinte ni téléphone ne
@@ -355,25 +364,32 @@ class DeduplicationService
             // Idempotence par (univers, identifiant) — l'écriture du voisin
             // (`SiteGdprService::optOut`) fait exactement ce contrôle, faute de
             // contrainte d'unicité en base.
-            $dejaOppose = DB::table('opt_out')
-                ->where('scope', $scope)
-                ->when($empreinte !== null, fn ($q) => $q->where('email_hash', $empreinte))
-                ->when($empreinte === null, fn ($q) => $q->where('phone', $telephone))
-                ->exists();
-
-            if ($dejaOppose) {
-                continue;
+            $inscrit = static fn (string $colonne, string $valeur): bool => DB::table('opt_out')->where('scope', $scope)->where($colonne, $valeur)->exists();
+            $lignes = [];
+            if ($empreinte !== null && ! $inscrit('email_hash', $empreinte)) {
+                $lignes[] = [$empreinte, $telephone];
+            }
+            // Un numéro n'est jamais perdu parce que l'adresse était déjà opposée, ni parce qu'il est le second du champ.
+            foreach ($lignes === [] ? $telephones : array_slice($telephones, 1) as $numero) {
+                if (! $inscrit('phone', $numero)) {
+                    $lignes[] = [null, $numero];
+                }
             }
 
-            DB::table('opt_out')->insert([
-                'email' => null,
-                'email_hash' => $empreinte,
-                'phone' => $telephone,
-                'scope' => $scope,
-                'source' => $source,
-                'reason' => $reason,
-                'created_at' => now(),
-            ]);
+            foreach ($lignes as [$hash, $numero]) {
+                DB::table('opt_out')->insert([
+                    'email' => null,
+                    'email_hash' => $hash,
+                    'phone' => $numero,
+                    'scope' => $scope,
+                    'source' => $source,
+                    'reason' => $reason,
+                    'created_at' => now(),
+                ]);
+            }
+        }
+        if ($marquer && $telephones !== []) { // un refus d'e-mail seul n'est pas un refus d'appel
+            EcartTelephone::marquerPorteurs($telephones, null, $personne ?? PersonneDuRefus::parEmpreinte($empreinte));
         }
     }
 

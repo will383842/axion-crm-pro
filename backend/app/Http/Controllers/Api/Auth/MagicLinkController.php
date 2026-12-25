@@ -81,6 +81,11 @@ class MagicLinkController extends ApiController
         // obtient « se souvenir » d'une simple case cochée.
         Auth::login($user, true);
         $request->session()->regenerate();
+        // L8-05 : marque d'ouverture, comparée à `users.sessions_valides_depuis`
+        // (comme `AuthService::attemptLogin`). Sans elle, la session serait refusée dès
+        // que la colonne est posée. Une session recréée par le seul cookie « se souvenir »
+        // n'a PAS cette marque : elle est refusée après révocation (voulu, échec fermé).
+        $request->session()->put('connecte_le', now()->getTimestamp());
 
         // Même trace qu'une connexion par mot de passe (`AuthService::attemptLogin`).
         $user->forceFill([
@@ -88,6 +93,8 @@ class MagicLinkController extends ApiController
             'last_login_ip' => $request->ip(),
             'last_login_user_agent' => substr((string) $request->userAgent(), 0, 255),
         ])->save();
+
+        AuthService::journaliserConnexion('lien_magique', $request, $user); // L8-07
 
         // Pendant 30 minutes, cette session peut changer le mot de passe sans
         // l'ancien (cf. `PasswordChangeController`).

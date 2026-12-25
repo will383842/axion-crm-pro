@@ -15,7 +15,7 @@ final class Regroupement
     public function dejaVue(string $titre, string $produit, string $gravite): bool
     {
         $minutes = max(1, (int) config('alertes.regroupement_minutes', 15));
-        $cle = 'alertes:regroupement:' . sha1($produit . '|' . $gravite . '|' . $titre);
+        $cle = self::cle($titre, $produit, $gravite);
 
         if (Cache::add($cle, 1, now()->addMinutes($minutes))) {
             return false;
@@ -28,5 +28,16 @@ final class Regroupement
         }
 
         return true;
+    }
+
+    /** L'alerte n'est pas partie : la fenêtre est rouverte, sinon le nouvel essai serait absorbé comme un doublon. */
+    public function oublier(string $titre, string $produit, string $gravite): void
+    {
+        Cache::forget(self::cle($titre, $produit, $gravite));
+    }
+
+    private static function cle(string $titre, string $produit, string $gravite): string
+    {
+        return 'alertes:regroupement:' . sha1($produit . '|' . $gravite . '|' . $titre);
     }
 }

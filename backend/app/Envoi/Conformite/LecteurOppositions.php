@@ -2,50 +2,83 @@
 
 namespace App\Envoi\Conformite;
 
+use App\Crm\Collecte\OppositionParCanal;
+use App\Crm\Telephone\NormaliseurTelephone;
 use App\Support\MasquageCoordonnees;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 /**
- * Lecture SEULE du registre d'opposition d'un espace (lot R05) : `envoi_oppositions` + `envoi_liens_desinscription`.
+ * Lecture SEULE du registre d'opposition d'un espace (lot R05) : les désinscriptions par lien (`envoi_oppositions` +
+ * `envoi_liens_desinscription`) ET les inscriptions manuelles ou importées (`envoi_oppositions_registre`, R13).
  *
- * L'opposition ne garde qu'une EMPREINTE de l'adresse. L'adresse n'est retrouvée que par la fiche du CRM de l'espace
+ * L'opposition par lien ne garde qu'une EMPREINTE de l'adresse. L'adresse n'est retrouvée que par la fiche du CRM de l'espace
  * (contact dont l'adresse actuelle donne la même empreinte) ET si le compte peut voir les coordonnées ; sinon `null`
- * et une forme masquée. Ni empreinte, ni jeton, ni référence de lien ne sortent. Aucune écriture, aucune suppression.
+ * et une forme masquée. Un NUMÉRO opposé (portée « telephone ») ne sort jamais en clair, et jamais comme une adresse. Ni empreinte, ni jeton, ni référence de lien ne sortent. Aucune écriture, aucune suppression.
  */
 final class LecteurOppositions
 {
     /** Canal d'enregistrement → source du contrat (page et en-tête « un clic » sont deux gestes du même lien). */
     public const SOURCE = 'lien';
 
-    /** @return array{data: list<array<string, mixed>>, total: int} */
-    public function page(string $workspaceId, ?string $recherche, int $page, int $parPage, bool $voirAdresses): array
+    /**
+     * @param  bool  $liensSeuls  vrai : seulement les désinscriptions par lien (`GET /envoi/desinscriptions`), jamais le registre manuel
+     * @return array{data: list<array<string, mixed>>, total: int}
+     */
+    public function page(string $workspaceId, ?string $recherche, int $page, int $parPage, bool $voirAdresses, bool $liensSeuls = false): array
     {
-        $base = $this->base($workspaceId);
+        $liens = $this->base($workspaceId)->selectRaw(
+            "o.id AS numero, 'adresse' AS portee, NULL::text AS valeur, NULL::text AS valeur_chiffree, c.email::text AS email_fiche, o.canal, NULL::text AS motif, 'lien' AS source, o.enregistree_le AS survenue_le",
+        );
+        $manuel = DB::table('envoi_oppositions_registre')->where('workspace_id', $workspaceId)->selectRaw(
+            'id AS numero, portee, valeur, valeur_chiffree, NULL::text AS email_fiche, NULL::text AS canal, motif, source, cree_le AS survenue_le',
+        );
         $recherche = $recherche === null ? null : mb_strtolower(trim($recherche));
         if ($recherche !== null && $recherche !== '') {
             // Chercher par adresse sans le droit de la voir ferait de la recherche un oracle : aucun résultat.
-            $voirAdresses
-                ? $base->whereRaw('lower(c.email::text) LIKE ?', ['%' . addcslashes($recherche, '%_\\') . '%'])
-                : $base->whereRaw('false');
+            if ($voirAdresses) {
+                $motif = '%' . addcslashes($recherche, '%_\\') . '%';
+                $liens->whereRaw('lower(c.email::text) LIKE ?', [$motif]);
+                // Une adresse manuelle ou un numéro est chiffré : il ne se retrouve que saisi en entier (par son empreinte).
+                $manuel->where(fn (Builder $q) => $q->whereRaw('lower(valeur) LIKE ?', [$motif])
+                    ->orWhereIn('empreinte', self::empreintesDe($recherche)));
+            } else {
+                $liens->whereRaw('false');
+                $manuel->whereRaw('false');
+            }
         }
-        $total = (clone $base)->count();
-        $lignes = $base->selectRaw('o.id, o.canal, o.enregistree_le, l.id AS lien_id, c.email AS email_fiche')
-            ->orderByDesc('o.enregistree_le')->orderByDesc('o.id')
-            ->forPage($page, $parPage)->get();
+        $tout = DB::query()->fromSub($liensSeuls ? $liens : $liens->unionAll($manuel), 'r');
+        $total = (clone $tout)->count();
+        $lignes = $tout->orderByDesc('survenue_le')->orderByDesc('numero')->forPage($page, $parPage)->get();
 
         $data = [];
         foreach ($lignes as $l) {
+            $lien = $l->source === self::SOURCE;
             $email = $l->email_fiche === null ? null : (string) $l->email_fiche;
+            $numero = null;
+            if (! $lien && $l->valeur_chiffree !== null) {
+                $clair = Crypt::decryptString((string) $l->valeur_chiffree);
+                $l->portee === 'telephone' ? $numero = $clair : $email = $clair;
+            }
+            $masquee = match (true) {
+                $numero !== null => (string) MasquageCoordonnees::telephone($numero),
+                $email !== null => (string) MasquageCoordonnees::email($email),
+                $lien => 'Adresse non conservée (désinscription n° ' . $l->numero . ')',
+                default => (string) $l->valeur,
+            };
             $data[] = [
-                'id' => (string) $l->id,
+                // Deux tables, deux séquences : les inscriptions manuelles sont préfixées.
+                'id' => $lien ? (string) $l->numero : 'manuel-' . $l->numero,
+                'portee' => (string) $l->portee,
                 'adresse' => $voirAdresses ? $email : null,
-                'adresse_masquee' => $email === null
-                    ? 'Adresse non conservée (désinscription n° ' . $l->id . ')'
-                    : (string) MasquageCoordonnees::email($email),
-                'canal' => (string) $l->canal,
-                'survenue_le' => Carbon::parse((string) $l->enregistree_le)->toIso8601String(),
+                'adresse_masquee' => $masquee,
+                'motif' => $l->motif === null ? null : (string) $l->motif,
+                'source' => (string) $l->source,
+                'canal' => $l->canal === null ? null : (string) $l->canal,
+                'survenue_le' => Carbon::parse((string) $l->survenue_le)->toIso8601String(),
             ];
         }
 
@@ -56,15 +89,34 @@ final class LecteurOppositions
     public function resume(string $workspaceId): array
     {
         $debutDuMois = Carbon::now()->startOfMonth();
-        $total = DB::table('envoi_oppositions')->where('workspace_id', $workspaceId)->count();
-        $ceMois = DB::table('envoi_oppositions')->where('workspace_id', $workspaceId)->where('enregistree_le', '>=', $debutDuMois)->count();
-
-        // R13 : portées « domaine » et « organisation » du registre manuel (les adresses restent comptées dans `total`).
+        $liens = DB::table('envoi_oppositions')->where('workspace_id', $workspaceId);
         $manuel = DB::table('envoi_oppositions_registre')->where('workspace_id', $workspaceId);
-        $domaines = (clone $manuel)->where('portee', 'domaine')->count();
-        $organisations = (clone $manuel)->where('portee', 'organisation')->count();
+        $ceMoisParLien = (clone $liens)->where('enregistree_le', '>=', $debutDuMois)->count();
 
-        return ['total' => $total, 'ce_mois' => $ceMois, 'ce_mois_par_lien' => $ceMois, 'domaines_entiers' => $domaines, 'organisations' => $organisations];
+        return [
+            'total' => (clone $liens)->count() + (clone $manuel)->count(),
+            'ce_mois' => $ceMoisParLien + (clone $manuel)->where('cree_le', '>=', $debutDuMois)->count(),
+            'ce_mois_par_lien' => $ceMoisParLien,
+            'domaines_entiers' => (clone $manuel)->where('portee', 'domaine')->count(),
+            'organisations' => (clone $manuel)->where('portee', 'organisation')->count(),
+        ];
+    }
+
+    /** @return list<string> empreintes sous lesquelles une saisie entière (adresse, domaine, SIREN ou numéro) peut être au registre */
+    private static function empreintesDe(string $recherche): array
+    {
+        $empreintes = [RegistreOppositionManuel::empreinte($recherche)];
+        try {
+            // Lecture d'avant V4-15 comprise : une empreinte déjà inscrite reste trouvable.
+            foreach (NormaliseurTelephone::formesInternationales($recherche) as $forme) {
+                $empreintes[] = hash('sha256', $forme); // ancien format, lecture seulement
+                $empreintes[] = OppositionParCanal::empreinteTelephone($forme);
+            }
+        } catch (RuntimeException) {
+            // Pas un numéro, ou clé d'empreinte absente : le numéro ne se cherche pas, le reste si.
+        }
+
+        return $empreintes;
     }
 
     private function base(string $workspaceId): Builder

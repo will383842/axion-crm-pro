@@ -33,6 +33,7 @@ use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\TraitementsLourds;
 use App\Models\User;
+use App\Support\ListeSuppression;
 use Carbon\CarbonImmutable;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Console\Scheduling\Schedule;
@@ -53,6 +54,7 @@ const ANNUAIRE_DANS_LA_FENETRE = '2026-10-07 10:00:00';
 
 beforeEach(function () {
     $this->travelTo(CarbonImmutable::parse(ANNUAIRE_DANS_LA_FENETRE, 'Europe/Paris'));
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('cle-fictive-', 4)]);
 });
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
@@ -305,6 +307,84 @@ test('hors secteur public et non diffusible : jamais enrichis', function () {
         ->and(annuaireLigne($nd['id'])['email_generic'])->toBeNull()
         ->and($sortie)->toContain('hors secteur public : 1')
         ->and($sortie)->toContain('non diffusibles : 1');
+});
+
+// ── Oppositions ───────────────────────────────────────────────────────────
+
+test('organisme OPPOSÉ (SIREN, adresse ou numéro, connu ou de l’annuaire) : rien d’écrit ni de proposé, compté', function (string $cas) {
+    $ws = F::espace('zz-annuaire');
+    $a = annuaireFiche($ws, 'ZZ OPPOSE', ['email_generic' => $cas === 'adresse connue' ? 'connue@zz-a.example' : null, 'phone' => '01 99 00 00 09']);
+    $temoin = annuaireFiche($ws, 'ZZ LIBRE');
+    match ($cas) {
+        'siren' => F::opposerOrganisation($ws, $a['siren']),
+        'adresse connue' => ListeSuppression::inscrire('connue@zz-a.example', ListeSuppression::MANUEL, 'test'),
+        'adresse de l’annuaire' => ListeSuppression::inscrire('accueil@zz-a.example', ListeSuppression::MANUEL, 'test'),
+        'numéro connu' => DB::table('opt_out')->insert(['phone' => '+33199000009', 'scope' => 'reseau', 'source' => 'test', 'created_at' => now()]),
+        'numéro de l’annuaire' => DB::table('opt_out')->insert(['phone' => '+33199000001', 'scope' => 'reseau', 'source' => 'test', 'created_at' => now()]),
+        'contact de la fiche' => F::contact($ws, $a['id'], 'Zoe', 'ZZREFUS', ['phone' => '+33199000001', 'metadata' => json_encode(['telephone_ecarte_le' => '2026-10-01'])]),
+        'contact resté sur une fiche absorbée' => F::refusChezUneAbsorbee($ws, $a['id'], '+33199000001'),
+    };
+    annuaireSource([
+        annuaireOrganisme('zz-1', ['siret' => $a['siret']], 'accueil@zz-a.example', '01 99 00 00 01', 'https://www.zz-a.example'),
+        annuaireOrganisme('zz-2', ['siret' => $temoin['siret']], 'accueil@zz-b.example', '01 99 00 00 02', 'https://www.zz-b.example'),
+    ]);
+    $avant = annuaireLigne($a['id']);
+
+    [, $blanc] = annuaireLancer($ws, ['--dry-run' => true]);
+    [$code, $sortie] = annuaireLancer($ws);
+
+    expect($code)->toBe(0)
+        ->and(annuaireLigne($a['id']))->toBe($avant)
+        ->and(DB::table('propositions_champs')->where('workspace_id', $ws)->count())->toBe(0)
+        ->and($blanc)->toContain('opposées : 1')
+        ->and($sortie)->toContain('opposées : 1')
+        ->and(annuaireCompteur($sortie, 'rapprochés par SIRET'))->toBe(1)
+        ->and(annuaireLigne($temoin['id'])['phone'])->toBe('01 99 00 00 02');
+})->with(['siren', 'adresse connue', 'adresse de l’annuaire', 'numéro connu', 'numéro de l’annuaire', 'contact de la fiche', 'contact resté sur une fiche absorbée']);
+
+test('MAIRIE rapprochée par la commune : l’opposition est lue sur le SIREN de la FICHE', function () {
+    $ws = F::espace('zz-annuaire');
+    $siren = F::siren();
+    $commune = F::fiche($ws, 'ZZ COMMUNE', ['siren' => $siren, 'legal_form' => '7210', 'insee' => '99902']);
+    F::opposerOrganisation($ws, $siren);
+    annuaireSource([annuaireMairie('zz-m', '99902', 'mairie@zz-commune.example', '01 99 00 00 02')]);
+
+    [, $sortie] = annuaireLancer($ws);
+
+    expect($sortie)->toContain('opposées : 1')
+        ->and(annuaireLigne($commune)['email_generic'])->toBeNull()
+        ->and(annuaireLigne($commune)['phone'])->toBeNull();
+});
+
+test('opposition inscrite dans un AUTRE espace : la fiche est enrichie', function () {
+    $ws = F::espace('zz-annuaire');
+    $a = annuaireFiche($ws, 'ZZ LIBRE ICI');
+    F::opposerOrganisation(F::espace('zz-autre'), $a['siren']);
+    annuaireSource([annuaireOrganisme('zz-1', ['siret' => $a['siret']], null, '01 99 00 00 01')]);
+
+    [, $sortie] = annuaireLancer($ws);
+
+    expect($sortie)->toContain('opposées : 0')->and(annuaireLigne($a['id'])['phone'])->toBe('01 99 00 00 01');
+});
+
+test('l’opposition est lue UNE fois par paquet, jamais par fiche', function () {
+    $ws = F::espace('zz-annuaire');
+    $organismes = [];
+    foreach (range(1, 5) as $i) {
+        $organismes[] = annuaireOrganisme("zz-{$i}", ['siret' => annuaireFiche($ws, "ZZ {$i}")['siret']], null, "01 99 00 00 1{$i}");
+    }
+    annuaireSource($organismes);
+    // Deux registres lus : organisations et adresses d'un côté, numéros (portée « telephone ») de l'autre. Une fois chacun.
+    $lectures = ['fiches' => 0, 'numeros' => 0];
+    DB::listen(function ($q) use (&$lectures): void {
+        if (str_contains($q->sql, 'envoi_oppositions_registre')) {
+            $lectures[in_array('telephone', $q->bindings, true) ? 'numeros' : 'fiches']++;
+        }
+    });
+
+    annuaireLancer($ws);
+
+    expect($lectures)->toBe(['fiches' => 1, 'numeros' => 1]);
 });
 
 // ── Jamais d'écrasement ───────────────────────────────────────────────────
@@ -751,3 +831,30 @@ test('lecture : colonnes JSON en texte ou décodées, valeurs au format inattend
         ->and($o->site)->toBe('https://www.zz.example')
         ->and(OrganismeAnnuaire::depuisLigne('{pas du json'))->toBeNull();
 });
+
+test('un rebond ferme l’ADRESSE, connue ou de l’annuaire, pas la fiche ; une vraie opposition ferme la fiche', function (string $motif, bool $libre) {
+    $ws = F::espace('zz-annuaire');
+    $connue = annuaireFiche($ws, 'ZZ CONNUE', ['email_generic' => 'connue@zz-a.example']);
+    $publiee = annuaireFiche($ws, 'ZZ PUBLIEE');
+    foreach (['connue@zz-a.example', 'accueil@zz-b.example'] as $adresse) {
+        ListeSuppression::inscrire($adresse, $motif, 'test');
+    }
+    annuaireSource([
+        annuaireOrganisme('zz-1', ['siret' => $connue['siret']], null, '01 99 00 00 01'),
+        annuaireOrganisme('zz-2', ['siret' => $publiee['siret']], 'accueil@zz-b.example', '01 99 00 00 02'),
+    ]);
+
+    annuaireLancer($ws);
+
+    expect(annuaireLigne($connue['id'])['phone'])->toBe($libre ? '01 99 00 00 01' : null)
+        ->and(annuaireLigne($connue['id'])['email_generic'])->toBe('connue@zz-a.example')
+        ->and(annuaireLigne($publiee['id'])['phone'])->toBe($libre ? '01 99 00 00 02' : null)
+        ->and(annuaireLigne($publiee['id'])['email_generic'])->toBeNull()
+        ->and(DB::table('propositions_champs')->where('workspace_id', $ws)->count())->toBe(0);
+})->with([
+    'rebond dur' => [ListeSuppression::REBOND_DUR, true],
+    'rebonds temporaires répétés' => [ListeSuppression::REBOND_TEMPORAIRE, true],
+    'syntaxe invalide' => [ListeSuppression::SYNTAXE_INVALIDE, true],
+    'plainte' => [ListeSuppression::PLAINTE, false],
+    'décision humaine' => [ListeSuppression::MANUEL, false],
+]);

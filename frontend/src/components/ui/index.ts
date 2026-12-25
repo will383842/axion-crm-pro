@@ -8,6 +8,7 @@ export { cn } from './cn';
 
 // Foundation primitives
 export { Button, type ButtonProps, type ButtonVariant, type ButtonSize } from './Button';
+export { SiDroit } from './SiDroit';
 export { IconButton, type IconButtonProps } from './IconButton';
 // D27-001 — `CardFooter` ne figure plus ici : il n'a jamais eu d'appelant
 // (mesure du 2026-08-22). La raison du retrait est ecrite dans `Card.tsx`.
@@ -29,12 +30,14 @@ export {
 } from './TableScroll';
 // D28-003 — le piège de focus qui tient la promesse de `aria-modal="true"`.
 export { usePiegeFocus, elementsFocalisables, type OptionsPiegeFocus } from './useFocusTrap';
+export { HORS_LIGNE, useConfirmeParRelecture, useEcranQuitte, useFermetureRetenue } from './useFermetureRetenue';
 export { DropdownMenu, type MenuItem } from './DropdownMenu';
 export { Breadcrumbs, type Crumb } from './Breadcrumbs';
 export { PageHeader, LiveBadge, TitreDansOngletContext, type PageHeaderProps } from './PageHeader';
 export { Toolbar, SearchInput } from './Toolbar';
 export { Avatar } from './Avatar';
 export { Stat } from './Stat';
+export { LinkedinMasque } from './LinkedinMasque';
 export { Input, type InputProps } from './Input';
 // D26-010 — le compteur qui rend visible une troncature jusque-là silencieuse.
 export { CompteurDeSaisie, type CompteurDeSaisieProps } from './CompteurDeSaisie';
@@ -47,7 +50,7 @@ export { EmptyState } from './EmptyState';
 // D25-001 — l'état d'échec, DISTINCT de l'état vide. `EmptyState` dit « il n'y
 // a rien » ; `QueryErrorState` dit « on n'a pas pu savoir, et voici pourquoi ».
 // Les confondre, c'était le défaut mesuré sur 31 écrans sur 35.
-export { QueryErrorState, type QueryErrorStateProps } from './QueryErrorState';
+export { QueryErrorState, RelecturePerdue, type QueryErrorStateProps } from './QueryErrorState';
 // D25-004 — le troisième cas, que `QueryErrorState` ne peut PAS décrire faute
 // d'objet `error` : le serveur répond 200 avec un corps vide. React Query tient
 // la requête pour RÉUSSIE et `data` reste absente — sans cette branche, l'écran
@@ -58,3 +61,4 @@ export { Skeleton, CompaniesTableSkeleton } from './Skeleton';
 export { FormField } from './FormField';
 export { Champ } from './Champ';
 export { GlobalSearch } from './GlobalSearch';
+export { Chiffre } from './Chiffre';

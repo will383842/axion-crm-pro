@@ -4,8 +4,8 @@ namespace App\Crm\Pharmacies;
 
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\FichesProtegees;
+use App\Crm\Propositions\ValeurOpposee;
 use App\Crm\Taxonomy;
-use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
 use SplFileObject;
@@ -41,7 +41,7 @@ use Throwable;
  *    fiche entière écartée ;
  *  - aucune suppression, aucun envoi ; seuls des totaux sont retournés.
  *
- * @phpstan-type Fiche array{tel: ?string, phone: string, email: string, website: string, cp: string, lat: ?float, lon: ?float, origines: array<mixed>, eligible: bool}
+ * @phpstan-type Fiche array{siren: string, tel: ?string, phone: string, email: string, website: string, cp: string, lat: ?float, lon: ?float, origines: array<mixed>, eligible: bool}
  */
 final class ContactsOsm
 {
@@ -256,7 +256,7 @@ final class ContactsOsm
             ->where('workspace_id', $workspaceId)
             ->whereNull('deleted_at')
             ->whereIn('naf', ['47.73Z', '4773Z'])
-            ->select(['id', 'phone', 'email_generic', 'website', 'postcode', 'lat', 'lon', 'legal_form', 'metadata', 'field_origins', 'insee_ferme_le'])
+            ->select(['id', 'siren', 'phone', 'email_generic', 'website', 'postcode', 'lat', 'lon', 'legal_form', 'metadata', 'field_origins', 'insee_ferme_le'])
             ->selectRaw('CASE WHEN ' . FichesProtegees::conditionSql('companies.id', null, 'companies.workspace_id') . ' THEN 1 ELSE 0 END AS non_protegee')
             ->lazyById(2000, 'id');
         foreach ($lignes as $c) {
@@ -265,6 +265,7 @@ final class ContactsOsm
             $origines = json_decode((string) $c->field_origins, true);
             $phone = trim((string) $c->phone);
             $fiches[(int) $c->id] = [
+                'siren' => (string) $c->siren,
                 'tel' => $phone === '' ? null : TelephonesFiness::normaliser($phone),
                 'phone' => $phone,
                 'email' => trim((string) $c->email_generic),
@@ -317,34 +318,29 @@ final class ContactsOsm
     private function traiter(string $workspaceId, array $lot, array $fiches, bool $appliquer, array &$bilan): void
     {
         WorkspaceContext::run($workspaceId, function () use ($workspaceId, $lot, $fiches, $appliquer, &$bilan): void {
-            $variantes = [];
-            $emails = [];
+            $numeros = [];
+            $connues = $trouvees = $parFiche = [];
             foreach ($lot as $id => $ajouts) {
-                foreach ([$ajouts['phone'] ?? null, $fiches[$id]['phone']] as $tel) {
+                $parFiche[$id] = [$ajouts['phone'] ?? null, $fiches[$id]['phone']];
+                foreach ($parFiche[$id] as $tel) {
                     if (is_string($tel) && $tel !== '') {
-                        array_push($variantes, ...ListeSuppression::variantesTelephone($tel));
+                        $numeros[] = $tel;
                     }
                 }
-                foreach ([$ajouts['email_generic'] ?? null, $fiches[$id]['email']] as $mail) {
-                    if (is_string($mail) && $mail !== '') {
-                        $emails[] = $mail;
-                    }
+                $connues[$id] = ['email' => $fiches[$id]['email'], 'siren' => $fiches[$id]['siren']];
+                if (isset($ajouts['email_generic'])) {
+                    $trouvees[$id] = $ajouts['email_generic'];
                 }
             }
-            $liste = new TelephonesFiness;
-            $opposes = $liste->opposes(array_values(array_unique($variantes)));
-            $emailsOpposes = $liste->emailsOpposes(array_values(array_unique($emails)));
+            $opposes = TelephonesFiness::opposes($workspaceId, $numeros);
+            ['ecartees' => $ecartees, 'permises' => $permises] = TelephonesFiness::adressesOsm($workspaceId, $connues, $trouvees);
+            $ecartees += ValeurOpposee::fichesRefusees($workspaceId, $parFiche);
 
             foreach ($lot as $id => $ajouts) {
                 $f = $fiches[$id];
-                $bloque = false;
+                $bloque = isset($ecartees[$id]);
                 foreach ([$ajouts['phone'] ?? null, $f['phone']] as $tel) {
-                    if (is_string($tel) && $tel !== '' && array_intersect(ListeSuppression::variantesTelephone($tel), $opposes) !== []) {
-                        $bloque = true;
-                    }
-                }
-                foreach ([$ajouts['email_generic'] ?? null, $f['email']] as $mail) {
-                    if (is_string($mail) && $mail !== '' && isset($emailsOpposes[mb_strtolower(trim($mail))])) {
+                    if (is_string($tel) && isset($opposes[$tel])) {
                         $bloque = true;
                     }
                 }
@@ -352,6 +348,9 @@ final class ContactsOsm
                     $bilan['opposition']++;
 
                     continue;
+                }
+                if (isset($trouvees[$id]) && ! in_array($trouvees[$id], $permises, true)) {
+                    unset($ajouts['email_generic']); // rebond (dur ou répété), syntaxe invalide : l'adresse seule
                 }
                 foreach (['email_generic' => 'emails', 'website' => 'sites', 'phone' => 'telephones'] as $col => $nom) {
                     if (! isset($ajouts[$col])) {

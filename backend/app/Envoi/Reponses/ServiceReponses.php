@@ -4,8 +4,11 @@ namespace App\Envoi\Reponses;
 
 use App\Crm\Ingest\ContactUpserter;
 use App\Crm\Ingest\IngestOutcome;
+use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Envoi\Desinscription\EnregistrerOpposition;
 use App\Envoi\Desinscription\OpposerAdresse;
+use App\Envoi\Desinscription\VerrouDuRefus;
+use App\Envoi\Registre\EmpreinteRegistre;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
@@ -18,12 +21,24 @@ use Illuminate\Support\Facades\DB;
  * Un geste humain « stop » met l'adresse à l'écart (`EnregistrerOpposition` puis ses effets), sans rien effacer.
  * Chaque geste prend un verrou consultatif PAR RÉPONSE : deux gestes simultanés se suivent.
  *
- * @phpstan-type LigneReponse object{id: int, recue_le: string, expediteur_chiffre: string, objet_chiffre: string, extrait_chiffre: string, contact_id: int|null, boite_id: string|null, empreinte_expediteur: string, classement: string, sug_classement: string, sug_confiance: int|string, auteur: string, evenement_id: int, emp_evt: string|null, emp_dest: string|null, rattachee: bool}
+ * @phpstan-type LigneReponse object{id: int, recue_le: string, expediteur_chiffre: string, objet_chiffre: string, extrait_chiffre: string, contact_id: int|null, boite_id: string|null, empreinte_expediteur: string, classement: string, sug_classement: string, sug_confiance: int|string, auteur: string, evenement_id: int, emp_evt: string|null, emp_dest: string|null, rattachee: bool, doute_leve: bool|null}
  */
 final class ServiceReponses
 {
     /** Message de l'exception levée quand un classement « stop » est corrigé : une opposition ne se lève jamais depuis l'écran. */
     public const STOP_DEFINITIF = 'stop_definitif';
+
+    /** Geste « fiche » : confiance qui note que son auteur a levé le doute sur l'adresse d'origine ({@see RefusDeRepondre}). */
+    public const DOUTE_LEVE = 0;
+
+    /** Journal des commandes : ce départ a été confirmé, il est peut-être parti. */
+    private const CONFIRMEE = 'reponse_confirmee';
+
+    /** Attente la plus longue d'un verrou pendant une réservation ou une confirmation. */
+    private const ATTENTE_MAX = '1s';
+
+    /** Réservé aux tests : niveau de transaction englobante toléré (celui de RefreshDatabase). Ignoré hors APP_ENV=testing. */
+    public static int $niveauTolere = 0;
 
     public const CLASSEMENTS = ['interesse', 'pas_maintenant', 'question', 'refus', 'stop', 'absence'];
 
@@ -31,6 +46,7 @@ final class ServiceReponses
         private readonly EnregistrerOpposition $opposition,
         private readonly ContactUpserter $contacts,
         private readonly EffetsClassement $effets = new EffetsClassement,
+        private readonly EchangesEnvoyes $echanges = new EchangesEnvoyes,
     ) {}
 
     private const BASE = <<<'SQL'
@@ -39,7 +55,7 @@ final class ServiceReponses
                CASE WHEN c.geste = 'annulation' THEN COALESCE(s.classement, 'a_rattacher') ELSE c.classement END AS classement,
                CASE WHEN c.geste = 'annulation' THEN 'classificateur' ELSE c.auteur END AS auteur,
                COALESCE(s.classement, 'a_rattacher') AS sug_classement, COALESCE(s.confiance, 0) AS sug_confiance,
-               f.contact_id,
+               f.contact_id, f.doute_leve,
                (e.statut = 'rattache' OR f.contact_id IS NOT NULL
                 OR EXISTS (SELECT 1 FROM envoi_rattachements t WHERE t.workspace_id = r.workspace_id AND t.evenement_id = e.id)) AS rattachee,
                (SELECT b.id FROM envoi_boites b WHERE b.workspace_id = r.workspace_id AND (b.adresse = e.boite OR b.id::text = e.boite) ORDER BY b.cree_le LIMIT 1) AS boite_id
@@ -49,18 +65,19 @@ final class ServiceReponses
                       WHERE reponse_id = r.id AND geste IN ('classement', 'annulation') ORDER BY id DESC LIMIT 1) c ON true
         LEFT JOIN LATERAL (SELECT classement, confiance FROM envoi_reponses_classements
                       WHERE reponse_id = r.id AND geste = 'classement' AND auteur = 'classificateur' ORDER BY id DESC LIMIT 1) s ON true
-        LEFT JOIN LATERAL (SELECT contact_id FROM envoi_reponses_classements
+        LEFT JOIN LATERAL (SELECT contact_id, (auteur_id IS NOT NULL AND confiance = 0) AS doute_leve FROM envoi_reponses_classements
                       WHERE reponse_id = r.id AND geste = 'fiche' ORDER BY id DESC LIMIT 1) f ON true
         WHERE r.workspace_id = ?
         SQL;
 
     /** @return array{data: array<array<string, mixed>>, meta: array<string, int>, par_file: array<string, int>, par_classement: array<string, int>} */
-    public function lister(string $ws, string $file, ?string $classement, ?string $recherche, int $page, int $parPage): array
+    public function lister(string $ws, string $file, ?string $classement, ?string $recherche, int $page, int $parPage, ?int $contactId = null): array
     {
-        return WorkspaceContext::run($ws, function () use ($ws, $file, $classement, $recherche, $page, $parPage): array {
+        return WorkspaceContext::run($ws, function () use ($ws, $file, $classement, $recherche, $page, $parPage, $contactId): array {
             $filtre = self::filtreFile($file);
-            $params = [$ws];
-            $sql = 'SELECT * FROM (' . self::BASE . ') x WHERE ' . $filtre;
+            [$condContact, $paramsContact] = self::filtreContact($ws, $contactId);
+            $params = [$ws, ...$paramsContact];
+            $sql = 'SELECT * FROM (' . self::BASE . ') x WHERE ' . $filtre . $condContact;
             if ($classement !== null) {
                 $sql .= ' AND classement = ?';
                 $params[] = $classement;
@@ -76,17 +93,20 @@ final class ServiceReponses
                 'SELECT count(*) FILTER (WHERE ' . self::filtreFile('a_traiter') . ') AS a_traiter,
                         count(*) FILTER (WHERE ' . self::filtreFile('a_rattacher') . ') AS a_rattacher,
                         count(*) FILTER (WHERE ' . self::filtreFile('traitees') . ') AS traitees
-                 FROM (' . self::BASE . ') x',
-                [$ws],
+                 FROM (' . self::BASE . ') x WHERE true' . $condContact,
+                [$ws, ...$paramsContact],
             );
 
             $classes = DB::select(
-                'SELECT classement, count(*) AS n FROM (' . self::BASE . ') x WHERE ' . $filtre . ' GROUP BY classement',
-                [$ws],
+                'SELECT classement, count(*) AS n FROM (' . self::BASE . ') x WHERE ' . $filtre . $condContact . ' GROUP BY classement',
+                [$ws, ...$paramsContact],
             );
 
+            $fiches = $this->fiches($ws, $lignes);
+            $etats = $this->extensionsStop($ws, array_values(array_filter($lignes, static fn ($l): bool => $l->auteur === 'humain' && $l->classement === 'stop')));
+
             return [
-                'data' => array_map(fn ($l): array => $this->resume($ws, $l), $lignes),
+                'data' => array_map(fn ($l): array => $this->resume($ws, $l, $fiches) + (isset($etats[$l->id]) ? ['extension_stop' => $etats[$l->id]] : []), $lignes),
                 'meta' => ['page' => $page, 'par_page' => $parPage, 'total' => $total, 'pages' => (int) ceil($total / $parPage)],
                 'par_file' => ['a_traiter' => (int) $compte->a_traiter, 'a_rattacher' => (int) $compte->a_rattacher, 'traitees' => (int) $compte->traitees],
                 // Décompte par classe dans la file demandée (filtre de l'écran) : ajout, le contrat existant n'est pas touché.
@@ -121,12 +141,35 @@ final class ServiceReponses
                 return;
             }
             if ($classement === 'stop') {
-                foreach (array_unique(array_filter([$l->emp_evt, $l->emp_dest])) as $empreinte) {
-                    $this->opposer($ws, (string) $empreinte);
+                foreach (self::aOpposer($l) as $empreinte) {
+                    $this->opposer($ws, $empreinte);
                 }
             }
             $this->effets->appliquer($ws, $l, $classement, false);
         });
+    }
+
+    /**
+     * Lot 3 F11 — restreint la file aux réponses d'UN contact, par les trois chemins de rattachement : l'id d'injection de l'événement,
+     * le DERNIER rattachement manuel de l'événement, le dernier geste « fiche ». Espace posé sur chaque table : un contact d'un autre
+     * espace ne rend rien. Sans contact : aucune condition (comportement inchangé).
+     *
+     * @return array{0: string, 1: list<int|string>} condition à suffixer (commence par « AND ») et ses paramètres
+     */
+    private static function filtreContact(string $ws, ?int $contactId, bool $sansRepli = false): array
+    {
+        if ($contactId === null) {
+            return ['', []];
+        }
+        $messages = 'JOIN envoi_messages m ON m.workspace_id = %1$s.workspace_id AND m.id_injection = %1$s.id_injection::text
+                     JOIN envoi_inscriptions i ON i.workspace_id = m.workspace_id AND i.id = m.inscription_id' . ($sansRepli ? ' AND NOT i.repli_generique' : '');
+        $sql = ' AND (x.contact_id = ?
+            OR x.evenement_id IN (SELECT e.id FROM envoi_evenements e ' . sprintf($messages, 'e') . ' WHERE e.workspace_id = ? AND i.contact_id = ?)
+            OR x.evenement_id IN (SELECT t.evenement_id FROM envoi_rattachements t ' . sprintf($messages, 't') . '
+                                  WHERE t.workspace_id = ? AND i.contact_id = ?
+                                    AND t.id = (SELECT max(t2.id) FROM envoi_rattachements t2 WHERE t2.workspace_id = t.workspace_id AND t2.evenement_id = t.evenement_id)))';
+
+        return [$sql, [$contactId, $ws, $contactId, $ws, $contactId]];
     }
 
     private static function filtreFile(string $file): string
@@ -147,16 +190,171 @@ final class ServiceReponses
                 return null;
             }
 
+            $recu = ['id' => 'r' . $l->id, 'sens' => 'recu', 'de' => Crypt::decryptString($l->expediteur_chiffre), 'le' => self::iso($l->recue_le),
+                'objet' => Crypt::decryptString($l->objet_chiffre), 'corps' => Crypt::decryptString($l->extrait_chiffre)];
+            [$envoyes, $complet] = $this->echangesEnvoyes($ws, $l, $recu['de']);
+
             return [
-                'reponse' => $this->resume($ws, $l),
-                'fil' => [[
-                    'id' => 'r' . $l->id, 'sens' => 'recu', 'de' => Crypt::decryptString($l->expediteur_chiffre),
-                    'le' => self::iso($l->recue_le), 'objet' => Crypt::decryptString($l->objet_chiffre),
-                    'corps' => Crypt::decryptString($l->extrait_chiffre),
-                ]],
+                'reponse' => $this->resume($ws, $l) + ['extension_stop' => $this->extensionsStop($ws, [$l])[$l->id]],
+                'fil' => collect([$recu, ...$envoyes])->sortBy('le')->values()->all(),
+                'fil_complet' => $complet,
                 'suggestions_rattachement' => [],
             ];
         });
+    }
+
+    /**
+     * Les messages déjà envoyés dans cette conversation. Illisibles : la réponse reste lisible (point de reprise), le fil se dit incomplet.
+     *
+     * @param  LigneReponse  $l
+     * @return array{0: list<array<string, mixed>>, 1: bool}
+     */
+    private function echangesEnvoyes(string $ws, object $l, string $de): array
+    {
+        try {
+            return DB::transaction(function () use ($ws, $l, $de): array {
+                $boite = DB::table('envoi_boites')->where('workspace_id', $ws)->where('id', $l->boite_id)->value('adresse');
+
+                return $this->echanges->pour($ws, $l->id, $this->effets->conversation($ws, $l), $de, is_string($boite) ? $boite : 'Boîte d’envoi');
+            });
+        } catch (\Throwable $e) {
+            report($e);
+
+            return [[], false];
+        }
+    }
+
+    /** Ce qu'est devenu l'envoi de cette clé de rejeu : `parti`, `en_cours`, `abandonne`, `autre_contenu` ; null : jamais vu. Lecture seule. */
+    public function envoiDejaVu(string $ws, int $id, string $cleRejeu, string $corps): ?string
+    {
+        return WorkspaceContext::run($ws, static fn (): ?string => EchangesEnvoyes::issue($ws, $id, $cleRejeu, $corps));
+    }
+
+    /**
+     * Réserve le départ d'une réponse : contrôle d'opposition et départ `en_cours` dans la MÊME transaction, sous les verrous des refus de
+     * cette personne ({@see VerrouDuRefus}). N'envoie rien, et rien ne l'appelle tant que les envois sont fermés. À l'ouverture : l'appeler, puis
+     * {@see self::confirmerDepart()} juste avant l'injection : un STOP arrivé pendant la réservation attend son tour, et ne se voit que là.
+     *
+     * @return array{0: string, 1: ?string} [`reserve`, clé du départ], ou [issue déjà connue de cette clé | code de `RefusDeRepondre::PHRASES`, null]
+     *
+     * @throws \LogicException appelée dans une transaction déjà ouverte
+     */
+    public function reserverDepart(string $ws, string $userId, int $id, string $cleRejeu, string $corps): array
+    {
+        return $this->sousVerrou($ws, $id, function () use ($ws, $userId, $id, $cleRejeu, $corps): array {
+            $issue = EchangesEnvoyes::issue($ws, $id, $cleRejeu, $corps);
+            if ($issue !== null && $issue !== 'abandonne') {
+                return [$issue, null];
+            }
+            $refus = $this->refusDeRepondre($ws, $id, verrouiller: true);
+            $l = $this->ligne($ws, $id);
+            if ($refus !== null || $l === null) {
+                return [$refus ?? RefusDeRepondre::ILLISIBLE, null];
+            }
+            $cles = EchangesEnvoyes::essais($id, $cleRejeu);
+            $libre = array_values(array_diff($cles, DB::table('envoi_departs')->where('workspace_id', $ws)->whereIn('cle_depart', $cles)->pluck('cle_depart')->all()))[0] ?? null;
+            if ($libre === null) {
+                return ['abandonne', null];
+            }
+            DB::table('envoi_departs')->insert(['workspace_id' => $ws, 'user_id' => $userId, 'cle_depart' => $libre, 'empreinte_message' => EchangesEnvoyes::empreinteTexte($cles[0], $corps),
+                'empreinte_destinataire' => EmpreinteRegistre::calculer($ws, Crypt::decryptString($l->expediteur_chiffre))]);
+
+            return ['reserve', $libre];
+        }) ?? [RefusDeRepondre::ILLISIBLE, null];
+    }
+
+    /**
+     * Dernier regard sur un départ réservé, juste avant l'injection. Un refus arrivé depuis l'emporte : le départ est abandonné, rien ne part.
+     * `null` ne se rend qu'UNE fois par départ : la confirmation est notée au journal des commandes (ajout seul).
+     *
+     * @return string|null null : il peut partir ; `deja_confirme` : il est peut-être déjà parti ; sinon le code de `RefusDeRepondre::PHRASES`
+     *
+     * @throws \LogicException appelée dans une transaction déjà ouverte
+     */
+    public function confirmerDepart(string $ws, int $id, string $cleDepart): ?string
+    {
+        $rendu = $this->sousVerrou($ws, $id, function () use ($ws, $id, $cleDepart): string {
+            $depart = DB::table('envoi_departs')->where('workspace_id', $ws)->where('cle_depart', $cleDepart)->where('issue', 'en_cours');
+            if (! str_starts_with($cleDepart, EchangesEnvoyes::cleReponse($id, '')) || ! $depart->exists()) {
+                return RefusDeRepondre::ILLISIBLE;
+            }
+            if (DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->where('commande', self::CONFIRMEE)->where('cle_idempotence', $cleDepart)->exists()) {
+                return 'deja_confirme';
+            }
+            $refus = $this->refusDeRepondre($ws, $id, verrouiller: true);
+            if ($refus !== null) {
+                $depart->update(['issue' => 'abandonne', 'motif_abandon' => $refus]);
+
+                return $refus;
+            }
+            DB::table('envoi_journal_commandes')->insert(['workspace_id' => $ws, 'commande' => self::CONFIRMEE, 'auteur' => 'systeme', 'cle_idempotence' => $cleDepart]);
+
+            return 'confirme';
+        }) ?? RefusDeRepondre::ILLISIBLE;
+
+        return $rendu === 'confirme' ? null : $rendu;
+    }
+
+    /**
+     * Une transaction à elle, sous le verrou de la réponse, qui n'attend jamais longtemps : un STOP peut attendre la fin de celle-ci.
+     *
+     * @template T
+     *
+     * @param  \Closure(): T  $geste
+     * @return T|null null : un verrou s'est fait trop attendre, rien n'est écrit
+     */
+    private function sousVerrou(string $ws, int $id, \Closure $geste): mixed
+    {
+        if (DB::transactionLevel() > (app()->environment('testing') ? self::$niveauTolere : 0)) {
+            throw new \LogicException('Un départ ne se réserve ni ne se confirme dans une transaction déjà ouverte : ses verrous y resteraient, et le STOP avec eux.');
+        }
+        try {
+            return WorkspaceContext::run($ws, fn (): mixed => DB::transaction(function () use ($ws, $id, $geste): mixed {
+                DB::statement("SET LOCAL lock_timeout = '" . self::ATTENTE_MAX . "'");
+                $this->verrou($ws, $id);
+
+                return $geste();
+            }));
+        } catch (QueryException $e) {
+            if ($e->getCode() !== '55P03') {
+                throw $e;
+            }
+
+            return null;
+        }
+    }
+
+    /** Pourquoi on ne peut pas écrire à cette personne ({@see RefusDeRepondre}) ; null : rien ne s'y oppose. Lecture seule. */
+    public function refusDeRepondre(string $ws, int $id, bool $verrouiller = false): ?string
+    {
+        return WorkspaceContext::run($ws, fn (): ?string => ($l = $this->ligne($ws, $id)) === null
+            ? RefusDeRepondre::ILLISIBLE : (new RefusDeRepondre($this->effets))->motif($ws, $l, fn (array $personnes): array => $this->adressesDesPersonnes($ws, $personnes), $verrouiller));
+    }
+
+    /**
+     * Les adresses (empreintes) des réponses liées à l'une de ces fiches : celle qui a répondu, celle à qui on avait écrit. Jamais l'adresse
+     * générale d'une entreprise, ni par le message qu'elle a reçu au nom de cette personne : elle ne parle pas pour elle. Mais une
+     * adresse où l'une de ces fiches a été inscrite en son nom (inscription ordinaire) est la sienne, même générale, quel que soit le message
+     * auquel elle répond.
+     *
+     * @param  list<int>  $contacts
+     * @return list<string>
+     */
+    private function adressesDesPersonnes(string $ws, array $contacts): array
+    {
+        $empreintes = [];
+        foreach ($contacts as $contact) {
+            [$cond, $params] = self::filtreContact($ws, $contact, sansRepli: true);
+            foreach (DB::select('SELECT DISTINCT emp_evt, emp_dest FROM (' . self::BASE . ') x WHERE true' . $cond, [$ws, ...$params]) as $l) {
+                array_push($empreintes, (string) $l->emp_evt, (string) $l->emp_dest);
+            }
+        }
+
+        $empreintes = array_filter(array_map(trim(...), $empreintes));
+        $inscrites = static fn (bool $repli, string $colonne, array $valeurs): array => DB::table('envoi_inscriptions')->where('workspace_id', $ws)
+            ->where('repli_generique', $repli)->whereIn($colonne, $valeurs)->pluck('empreinte_adresse')->map(static fn ($e): string => trim((string) $e))->all();
+
+        return array_values(array_unique([...array_diff($empreintes, $inscrites(true, 'empreinte_adresse', array_values($empreintes))), ...$inscrites(false, 'contact_id', $contacts)]));
     }
 
     /** @return array<string, mixed>|null  null = réponse inconnue de cet espace */
@@ -172,14 +370,27 @@ final class ServiceReponses
     }
 
     /**
+     * Les fiches liées à ces réponses, en une requête.
+     *
+     * @param  list<LigneReponse>  $lignes
+     * @return array<int, \stdClass> contact => prénom, nom, organisation
+     */
+    private function fiches(string $ws, array $lignes): array
+    {
+        return DB::table('contacts as c')
+            ->leftJoin('companies as o', 'o.id', '=', 'c.company_id')
+            ->where('c.workspace_id', $ws)->whereIn('c.id', array_filter(array_column($lignes, 'contact_id')))
+            ->get(['c.id', 'c.first_name', 'c.last_name', 'o.denomination'])->keyBy('id')->all();
+    }
+
+    /**
      * @param  LigneReponse  $l
+     * @param  array<int, \stdClass>|null  $fiches  déjà lues pour toute la liste
      * @return array<string, mixed> forme `ReponseResume` du contrat
      */
-    private function resume(string $ws, object $l): array
+    private function resume(string $ws, object $l, ?array $fiches = null): array
     {
-        $fiche = $l->contact_id === null ? null : DB::table('contacts as c')
-            ->leftJoin('companies as o', 'o.id', '=', 'c.company_id')
-            ->where('c.workspace_id', $ws)->where('c.id', $l->contact_id)->first(['c.first_name', 'c.last_name', 'o.denomination']);
+        $fiche = $l->contact_id === null ? null : (($fiches ?? $this->fiches($ws, [$l]))[$l->contact_id] ?? null);
 
         return [
             'id' => (string) $l->id,
@@ -203,15 +414,19 @@ final class ServiceReponses
      * Classement HUMAIN. « stop » : opposition d'abord (idempotente), puis la ligne de classement.
      * Rejouer le même geste ne crée ni seconde opposition ni seconde ligne ; un rejeu de « stop » refait les effets.
      *
+     * `$touteOrganisation` (STOP seulement) : l'entreprise liée à la réponse n'est plus à démarcher (`NePasDemarcher`, sans date de fin),
+     * dans la même transaction ; aucune autre personne n'est opposée. Vaut aussi pour un STOP déjà classé. Impossible : le STOP est
+     * gardé et `resume_crm.extension_organisation` le dit.
+     *
      * Corriger depuis « Traitées » : permis, sauf si le classement courant est « stop » et le nouveau ne l'est pas.
      *
      * @return array<string, mixed>|null
      *
      * @throws \DomainException `stop_definitif` (aucune ligne écrite) ; la route RR-6B le traduit en 409
      */
-    public function classer(string $ws, string $userId, int $id, string $classement, bool $creerTache = false): ?array
+    public function classer(string $ws, string $userId, int $id, string $classement, bool $creerTache = false, bool $touteOrganisation = false): ?array
     {
-        return WorkspaceContext::run($ws, function () use ($ws, $userId, $id, $classement, $creerTache): ?array {
+        return WorkspaceContext::run($ws, function () use ($ws, $userId, $id, $classement, $creerTache, $touteOrganisation): ?array {
             $l = $this->ligne($ws, $id);
             if ($l === null) {
                 return null;
@@ -220,12 +435,13 @@ final class ServiceReponses
                 throw new \DomainException(self::STOP_DEFINITIF);
             }
             if ($classement === 'stop') {
-                foreach (array_unique(array_filter([$l->emp_evt, $l->emp_dest])) as $empreinte) {
-                    $this->opposer($ws, (string) $empreinte);
+                foreach (self::aOpposer($l) as $empreinte) {
+                    $this->opposer($ws, $empreinte);
                 }
             }
             // Ligne de classement, puis arrêts, puis tâche : une seule transaction (rien d'écrit si la tâche échoue ; le rejeu refait tout).
-            $tache = DB::transaction(function () use ($ws, $userId, $id, $classement, $creerTache, $l): ?string {
+            $extension = null;
+            $tache = DB::transaction(function () use ($ws, $userId, $id, $classement, $creerTache, $touteOrganisation, $l, &$extension): ?string {
                 $this->verrou($ws, $id);
                 $courant = $this->courant($ws, $id);
                 if ($courant !== null && $courant['geste'] === 'classement' && $courant['auteur'] === 'humain' && $courant['classement'] === 'stop' && $classement !== 'stop') {
@@ -237,15 +453,86 @@ final class ServiceReponses
                         'confiance' => 100, 'auteur' => 'humain', 'auteur_id' => $userId, 'cree_le' => now(),
                     ]);
                 }
+                if ($touteOrganisation && $classement === 'stop') {
+                    $extension = $this->etendre($ws, $l);
+                }
 
                 return $this->effets->appliquer($ws, $l, $classement, $creerTache);
             });
 
             return $this->resumeDe($ws, $id) + [
                 'resume_crm' => ['classement' => $classement, 'le' => now()->utc()->format('Y-m-d\TH:i:s\Z'),
-                    'lien' => '/envoi/reponses/' . $id, 'tache' => $tache, 'opposition' => $classement === 'stop'],
+                    'lien' => '/envoi/reponses/' . $id, 'tache' => $tache, 'opposition' => $classement === 'stop']
+                    + ($extension === null ? [] : ['extension_organisation' => $extension]),
             ];
         });
+    }
+
+    /**
+     * L'entreprise qu'un STOP étendu viserait. Plusieurs possibles : on ne devine pas.
+     *
+     * @param  array<int, string>  $entreprises  fiche => SIREN
+     * @return array{0: string, 1: int|null, 2: string} [possible | entreprise_inconnue | sans_siren, fiche, SIREN]
+     */
+    private static function cible(array $entreprises): array
+    {
+        if (count($entreprises) !== 1) {
+            return ['entreprise_inconnue', null, ''];
+        }
+        $siren = (string) reset($entreprises);
+
+        return [preg_match('/^[0-9]{9}$/D', $siren) === 1 ? 'possible' : 'sans_siren', array_key_first($entreprises), $siren];
+    }
+
+    /**
+     * L'entreprise de la réponse n'est plus à démarcher.
+     *
+     * @param  LigneReponse  $l
+     * @return string enregistree | entreprise_inconnue | sans_siren
+     */
+    private function etendre(string $ws, object $l): string
+    {
+        [$etat, , $siren] = self::cible($this->effets->entreprises($ws, $l));
+        if ($etat !== 'possible') {
+            return $etat;
+        }
+        NePasDemarcher::exclureSansFin($ws, $siren);
+
+        return 'enregistree';
+    }
+
+    /**
+     * Ce que l'écran dit AVANT le geste : même issue que `etendre`, aucune écriture, un nombre borné de requêtes. `exclue` : aujourd'hui,
+     * STOP ou liste du site. État illisible : `inconnu`, jamais « non exclue », et les réponses restent lisibles (point de reprise).
+     *
+     * @param  list<LigneReponse>  $lignes
+     * @return array<int, array{etat: string, exclue: bool|null, organisation: string|null}> par réponse
+     */
+    private function extensionsStop(string $ws, array $lignes): array
+    {
+        if ($lignes === []) {
+            return [];
+        }
+        try {
+            return DB::transaction(function () use ($ws, $lignes): array {
+                $entreprises = $this->effets->entreprisesParLot($ws, $lignes);
+                $cibles = array_map(static fn ($l): array => self::cible($entreprises[$l->id] ?? []), array_column($lignes, null, 'id'));
+                $noms = DB::table('companies')->where('workspace_id', $ws)->whereIn('id', array_filter(array_column($cibles, 1)))->get(['id', 'denomination', 'deleted_at'])->keyBy('id');
+                $sirens = array_values(array_unique(array_column(array_filter($cibles, static fn (array $c): bool => $c[0] === 'possible'), 2)));
+                $stops = NePasDemarcher::stopsEnVigueur($sirens);
+                $exclues = NePasDemarcher::exclues($ws, $sirens);
+
+                return array_map(static fn (array $c): array => [
+                    'etat' => $c[0] === 'possible' && isset($stops[$c[2]]) ? 'enregistree' : $c[0],
+                    'exclue' => $c[0] === 'possible' && isset($exclues[$c[2]]),
+                    'organisation' => $c[1] === null ? null : $noms->get($c[1])?->denomination,
+                ], $cibles);
+            });
+        } catch (\Throwable $e) {
+            report($e);
+
+            return array_fill_keys(array_column($lignes, 'id'), ['etat' => 'inconnu', 'exclue' => null, 'organisation' => null]);
+        }
     }
 
     /**
@@ -295,6 +582,20 @@ final class ServiceReponses
         return $l === null ? null : ['geste' => (string) $l->geste, 'classement' => (string) $l->classement, 'auteur' => (string) $l->auteur];
     }
 
+    /**
+     * Les adresses qu'un STOP ferme, dans un seul ordre : deux STOP qui se croisent prennent leurs verrous de la même façon.
+     *
+     * @param  LigneReponse  $l
+     * @return list<string>
+     */
+    private static function aOpposer(object $l): array
+    {
+        $empreintes = array_unique(array_filter([(string) $l->emp_evt, (string) $l->emp_dest]));
+        sort($empreintes);
+
+        return $empreintes;
+    }
+
     /** Un lien par adresse (réutilisé au rejeu) → UNE opposition, mise à l'écart sans effacement. */
     private function opposer(string $ws, string $empreinte): void
     {
@@ -340,20 +641,28 @@ final class ServiceReponses
      * Fiche existante (même adresse) renvoyée telle quelle, sans modification. Sinon création par le service CRM
      * (base légale : intérêt légitime B2B, art. 14 — provenance gardée), dans une organisation DÉJÀ connue.
      *
+     * `$leverDoute` : cette personne confirme répondre bien que l'adresse d'origine soit introuvable. Noté seulement si ce doute existe
+     * (`DOUTE_LEVE`, avec son auteur) ; une réponse déjà reliée garde alors sa fiche. Rejouable. Fiche et doute se lisent sous le verrou :
+     * si un collègue vient de relier ailleurs, son choix est gardé et le doute n'est pas levé (personne n'a confirmé pour cette fiche-là).
+     * Demandé, `doute_leve` le dit : vrai seulement si le doute est levé au nom de cette personne et qu'aucun autre refus n'est arrivé entre-temps.
+     *
      * @return array{0: string, 1: ?array<string, mixed>} [état, résultat] : ok | inconnue | organisation_inconnue
      */
-    public function creerFiche(string $ws, int $id, string $prenom, string $nom, ?string $organisation, string $provenance): array
+    public function creerFiche(string $ws, string $userId, int $id, string $prenom, string $nom, ?string $organisation, string $provenance, bool $leverDoute = false): array
     {
-        return WorkspaceContext::run($ws, function () use ($ws, $id, $prenom, $nom, $organisation, $provenance): array {
-            $l = $this->ligne($ws, $id);
-            if ($l === null) {
+        return WorkspaceContext::run($ws, function () use ($ws, $userId, $id, $prenom, $nom, $organisation, $provenance, $leverDoute): array {
+            $avant = $this->ligne($ws, $id);
+            if ($avant === null) {
                 return ['inconnue', null];
             }
-            $email = mb_strtolower(trim(Crypt::decryptString($l->expediteur_chiffre)));
+            $email = mb_strtolower(trim(Crypt::decryptString($avant->expediteur_chiffre)));
 
-            return DB::transaction(function () use ($ws, $id, $prenom, $nom, $organisation, $provenance, $email): array {
+            return DB::transaction(function () use ($ws, $userId, $id, $prenom, $nom, $organisation, $provenance, $leverDoute, $email, $avant): array {
                 $this->verrou($ws, $id);
-                $contactId = DB::table('contacts')->where('workspace_id', $ws)->where('email', $email)->orderBy('id')->value('id');
+                $l = $this->ligne($ws, $id) ?? $avant;
+                $refus = $leverDoute ? $this->refusDeRepondre($ws, $id) : null;
+                $doute = $refus === 'origine_introuvable' && $l->contact_id === $avant->contact_id;
+                $contactId = $leverDoute && $l->contact_id !== null ? $l->contact_id : DB::table('contacts')->where('workspace_id', $ws)->where('email', $email)->orderBy('id')->value('id');
                 if ($contactId === null) {
                     $societe = $organisation === null ? null : DB::table('companies')->where('workspace_id', $ws)
                         ->whereRaw('lower(denomination) = ?', [mb_strtolower(trim($organisation))])->orderBy('id')->value('id');
@@ -385,14 +694,18 @@ final class ServiceReponses
                 }
                 $courant = DB::table('envoi_reponses_classements')->where('reponse_id', $id)->where('geste', 'classement')->orderByDesc('id')->first();
                 $deja = DB::table('envoi_reponses_classements')->where('reponse_id', $id)->where('geste', 'fiche')->orderByDesc('id')->value('contact_id');
-                if ($courant !== null && (int) $deja !== (int) $contactId) {
+                if ($courant !== null && ($doute || (int) $deja !== (int) $contactId)) {
                     DB::table('envoi_reponses_classements')->insert([
                         'workspace_id' => $ws, 'reponse_id' => $id, 'geste' => 'fiche', 'classement' => $courant->classement,
-                        'confiance' => $courant->confiance, 'auteur' => 'humain', 'contact_id' => $contactId, 'cree_le' => now(),
+                        'confiance' => $doute ? self::DOUTE_LEVE : 100, 'auteur' => 'humain', 'auteur_id' => $userId, 'contact_id' => $contactId, 'cree_le' => now(),
                     ]);
                 }
 
-                return ['ok', $this->resumeDe($ws, $id) + ['resume_crm' => null]];
+                // Le dernier geste, relu : sa propre confirmation, notée à l'instant ou déjà avant (rejeu) ; jamais celle d'un collègue.
+                $aSonNom = $leverDoute && in_array($refus, [null, 'origine_introuvable'], true) && ($g = DB::table('envoi_reponses_classements')->where('reponse_id', $id)
+                    ->where('geste', 'fiche')->orderByDesc('id')->first(['auteur_id', 'confiance'])) !== null && $g->auteur_id === $userId && (int) $g->confiance === self::DOUTE_LEVE;
+
+                return ['ok', $this->resumeDe($ws, $id) + ['resume_crm' => null] + ($leverDoute ? ['doute_leve' => $aSonNom] : [])];
             });
         });
     }

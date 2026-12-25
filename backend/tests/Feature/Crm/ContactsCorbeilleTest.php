@@ -10,6 +10,7 @@
 use App\Crm\Contacts\GestesContact;
 use App\Crm\Identite\CleDePersonne;
 use App\Crm\Ingest\ContactUpserter;
+use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Rgpd\MiseAEcart;
 use App\Models\User;
 use App\Models\Workspace;
@@ -321,3 +322,20 @@ test('15. sans opposition, restaurer fonctionne toujours (témoin du contrôle)'
 
     expect($r['etat'])->toBe('ok')->and(cbLigne($this->contactA)['deleted_at'])->toBeNull();
 });
+
+test('15. rebond après le retrait : la fiche se restaure, son adresse reste fermée aux envois ; un refus, lui, interdit la restauration', function (string $motif, bool $libre) {
+    $ws = $this->espaceA->id;
+    $g = new GestesContact;
+    WorkspaceContext::run($ws, fn () => $g->retirer($ws, $this->contactA, (string) Str::uuid()));
+    ListeSuppression::inscrire('alice@example.test', $motif, 'test');
+
+    expect(WorkspaceContext::run($ws, fn () => $g->restaurer($ws, $this->contactA))['etat'])->toBe($libre ? 'ok' : 'mis_a_l_ecart')
+        ->and(cbLigne($this->contactA)['deleted_at'] === null)->toBe($libre)
+        ->and((new StatutOpposition)->pourLignes($ws, [['email' => 'alice@example.test', 'siren' => null]])[0]['opposee'])->toBeTrue();
+})->with([
+    'rebond dur' => [ListeSuppression::REBOND_DUR, true],
+    'rebonds temporaires répétés' => [ListeSuppression::REBOND_TEMPORAIRE, true],
+    'syntaxe invalide' => [ListeSuppression::SYNTAXE_INVALIDE, true],
+    'plainte' => [ListeSuppression::PLAINTE, false],
+    'décision humaine' => [ListeSuppression::MANUEL, false],
+]);

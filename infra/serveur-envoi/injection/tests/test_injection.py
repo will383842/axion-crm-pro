@@ -748,3 +748,65 @@ class TestAbortSurRefus(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSourceEnvoi(Base):
+    """ENV-POOL-C : en-tête X-Envoi-Source (choix de l'IP de sortie), contrôlé puis retiré avant le départ."""
+
+    def setUp(self):
+        self.file = FausseFile()
+        self.s = Session(cfg(sources={"envoi.example.test": ["ip-1", "ip-2"], "autre.example.test": ["ip-3"]}), self.file, IP_OK)
+        self.s.accueil()
+
+    def deposer(self, source, mf="a@envoi.example.test", user="alice", extra=""):
+        self.auth(user)
+        ligne = "" if source is None else "X-Envoi-Source: %s\r\n" % source
+        return self.envoyer(mf, "From: %s\r\n%s%sSubject: x\r\n\r\ncorps\r\n" % (mf, ligne, extra))[-1]
+
+    def test_source_autorisee_acceptee_retiree_et_portee_par_la_meta(self):
+        self.assertTrue(self.deposer("ip-2").startswith("250"))
+        d = self.file.depots[0]
+        self.assertNotIn(b"x-envoi-source", d["message"].lower())
+        self.assertEqual(d["meta"]["source"], "ip-2")
+
+    def test_source_non_autorisee_pour_ce_domaine_refusee_en_5xx(self):
+        self.assertTrue(self.deposer("ip-3").startswith("550"))      # ip-3 est celle de l'autre domaine
+        self.assertEqual(self.file.depots, [])
+
+    def test_source_absente_ou_inconnue_refusee(self):
+        self.assertTrue(self.deposer(None).startswith("550"))
+        self.assertEqual(self.file.depots, [])
+
+    def test_source_inconnue_refusee(self):
+        self.assertTrue(self.deposer("ip-9").startswith("550"))
+
+    def test_deux_en_tetes_source_refuses(self):
+        self.assertTrue(self.deposer("ip-1", extra="X-Envoi-Source: ip-2\r\n").startswith("550"))
+
+    def test_en_tete_replie_et_casse_differente_retires(self):
+        self.auth()
+        corps = "From: a@envoi.example.test\r\nx-ENVOI-source :\r\n ip-1\r\nSubject: s\r\n\r\nX-Envoi-Source: dans-le-corps\r\n"
+        self.assertTrue(self.envoyer(corps=corps)[-1].startswith("250"))
+        tete, _, corps_sortie = self.file.depots[0]["message"].partition(b"\r\n\r\n")
+        self.assertNotIn(b"envoi-source", tete.lower())
+        self.assertNotIn(b"ip-1", tete)
+        self.assertIn(b"dans-le-corps", corps_sortie)
+
+    def test_domaine_absent_de_la_table_refuse(self):
+        s = Session(cfg(sources={"autre.example.test": ["ip-3"]}), FausseFile(), IP_OK)
+        s.authc = "alice"
+        self.assertTrue(s._controle_entetes(b"From: a@envoi.example.test\r\nX-Envoi-Source: ip-3\r\n\r\nx").startswith("550"))
+
+    def test_mode_historique_sans_table_l_en_tete_est_retire(self):
+        f = FausseFile()
+        s = Session(cfg(), f, IP_OK)
+        s.accueil(); s.tls_etabli(); s.authc = "alice"
+        s.mail_from, s.rcpt = "a@envoi.example.test", "d@dest.example.test"
+        s.ligne(b"DATA\r\n")
+        for l in (b"From: a@envoi.example.test\r\n", b"X-Envoi-Source: ip-1\r\n", b"\r\n", b"x\r\n"):
+            s.ligne(l)
+        self.assertTrue(s.ligne(b".\r\n")[0][0].startswith("250"))
+        self.assertNotIn(b"envoi-source", f.depots[0]["message"].lower())
+        # Sans table `sources`, l'en-tete n'est PAS transmis : ni dans la meta ni dans le tenant (aucun choix d'IP par le client).
+        self.assertNotIn("source", f.depots[0]["meta"])
+        self.assertNotIn("tenant", f.depots[0]["meta"])

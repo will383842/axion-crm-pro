@@ -9,8 +9,12 @@ use App\Contracts\InseeClient;
 use App\Contracts\LLMClient;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\FichesProtegees;
+use App\Crm\Insee\FusionFicheInsee;
+use App\Crm\Opposition\GardeCoordonnees;
+use App\Crm\Taxonomy;
 use App\Data\LLM\LLMRequestData;
 use App\Data\Sources\GeocodeResult;
+use App\Exceptions\OppositionsIllisibles;
 use App\Jobs\DispatchScrapeJob;
 use App\Models\AudienceMember;
 use App\Models\Company;
@@ -87,6 +91,35 @@ class WaterfallOrchestrator
      */
     private bool $coupePayant = false;
 
+    /**
+     * true quand la fiche en cours est opposée (SIREN ou adresse connue) : aucune coordonnée cherchée ni écrite (étapes 3b, 3c, 3d, 4, 7,
+     * dirigeants de l'étape 2), aucun appel payé (10 comprise), aucune audience (12). Le reste de la cascade est fait.
+     */
+    private bool $coordonneesInterdites = false;
+
+    /** true quand le site de la fiche en cours portait une adresse qu'on n'a pas le droit d'écrire (étape 3c) : cf. étape 3d. */
+    private bool $adresseEcartee = false;
+
+    /** Relit les oppositions : à appeler juste avant d'écrire ou de payer, un refus a pu arriver pendant la lecture d'une source. */
+    private function relireOpposition(Company $company): bool
+    {
+        return $this->coordonneesInterdites = $this->coordonneesInterdites
+            || GardeCoordonnees::ficheOpposee((string) $company->workspace_id, $company->siren, $company->email_generic);
+    }
+
+    /**
+     * @param  list<string>  $adresses
+     * @param  list<string>  $numeros
+     * @return array{opposee: bool, adresses: list<string>, numeros: list<string>}
+     */
+    private function filtrer(Company $company, array $adresses, array $numeros): array
+    {
+        $permis = GardeCoordonnees::filtrer((string) $company->workspace_id, $adresses, $numeros, $company->siren, $company->email_generic, (int) $company->id);
+        $this->coordonneesInterdites = $this->coordonneesInterdites || $permis['opposee'];
+
+        return $permis;
+    }
+
     private function payantCoupe(): bool
     {
         return $this->sansPayant || $this->coupePayant;
@@ -122,13 +155,51 @@ class WaterfallOrchestrator
         // PR 0 : interrupteur fermé (défaut) = jamais d'étape payante, même par
         // les chemins qui appellent `enrich()` en mode normal.
         $payantActif = (bool) config('crm.enrichissement.payant_actif', false);
+        // En TÊTE, avant toute recherche, toute écriture et toute dépense : sans la clé d'empreinte, le premier numéro trouvé arrêterait la
+        // cascade à mi-chemin, une fois la recherche payée. Une fiche qui ne paierait rien n'est pas arrêtée ICI : les oppositions et la clé
+        // sont relues avant chaque écriture, et la clé avant l'appel payé.
+        if ($payantActif && ! $this->sansPayant && $this->peutPayerUnNumero($company)) {
+            try {
+                GardeCoordonnees::exigerCle();
+            } catch (OppositionsIllisibles $e) {
+                Log::error('Waterfall arrêté avant toute recherche : clé d\'empreinte des numéros absente. Rien cherché, rien payé, rien écrit.', ['company_id' => $company->id]);
+                throw $e;
+            }
+        }
         $precedentCoupe = $this->coupePayant;
         $this->coupePayant = ! $payantActif;
+        $precedentInterdites = $this->coordonneesInterdites;
+        $this->coordonneesInterdites = $this->adresseEcartee = false;
         try {
             $this->enrichirEtapes($company);
         } finally {
             $this->coupePayant = $precedentCoupe;
+            $this->coordonneesInterdites = $precedentInterdites;
         }
+    }
+
+    /** Un appel payé qui mène à un numéro peut-il partir : Google Places, ou Brave (dont le site trouvé est lu ensuite) ? */
+    private function peutPayerUnNumero(Company $company): bool
+    {
+        return ($this->googlePlaces !== null && ! $this->placesDejaFait($company) && ! $this->placesSuperflu($company) && $this->googlePlaces->appelPayant($this->requetePlaces($company)))
+            || (! $company->website && filled(config('services.brave.api_key')) && (int) config('crm.brave.quotas.enrichissement', 0) > 0);
+    }
+
+    /** L'étape Google Places n'a rien à demander : pas de nom à chercher, ou fiche déjà complétée par elle. */
+    private function placesDejaFait(Company $company): bool
+    {
+        return ! $company->denomination || ! empty(($company->signals ?? [])['google_places']['enriched_at']);
+    }
+
+    /** L'étape Google Places est économisée : la fiche a déjà une adresse exploitable (Sprint H14). */
+    private function placesSuperflu(Company $company): bool
+    {
+        return config('services.google.places.smart_skip', true) && $this->hasEssentialData($company);
+    }
+
+    private function requetePlaces(Company $company): string
+    {
+        return trim($company->denomination . ' ' . ($company->city_name ?? $company->city ?? ''));
     }
 
     private function enrichirEtapes(Company $company): void
@@ -152,20 +223,29 @@ class WaterfallOrchestrator
             Log::warning('step1 insee failed (skipped)', ['company_id' => $company->id, 'error' => $e->getMessage()]);
         }
 
+        // Hors de tout `catch` : registre illisible = on s'arrête là, `enriched_at` n'est pas posé et la fiche sera reprise.
+        $this->relireOpposition($company);
+
         $this->safe(fn () => $this->step2_annuaire($company), 'step2_annuaire', $company);
         $this->safe(fn () => $this->step3_bodacc($company), 'step3_bodacc', $company);
-        $this->step3b_find_domain($company);
-        $this->step3c_mentions_legales($company);
-        if (! $this->payantCoupe()) {
+        if (! $this->coordonneesInterdites) {
+            $this->step3b_find_domain($company);
+        }
+        if (! $this->coordonneesInterdites) {
+            $this->step3c_mentions_legales($company);
+        }
+        if (! $this->payantCoupe() && ! $this->relireOpposition($company)) {
             $this->step3d_google_places($company);
         }
-        $this->step4_dispatch_node_scrapes($company);
-        if (! $this->payantCoupe()) {
+        if (! $this->relireOpposition($company)) {
+            $this->step4_dispatch_node_scrapes($company);
+        }
+        if (! $this->payantCoupe() && ! $this->coordonneesInterdites) {
             $this->step7_email_finder($company);
         }
         $this->safe(fn () => $this->step8_geocode($company), 'step8_geocode', $company);
         $this->step9_france_travail($company);
-        if (! $this->payantCoupe()) {
+        if (! $this->payantCoupe() && ! $this->coordonneesInterdites) {
             $this->step10_classify($company);
         }
         $this->step10b_auto_classify($company);
@@ -174,7 +254,7 @@ class WaterfallOrchestrator
             $this->step11_triage_auto($company);
         }
         $this->step11b_recompute_quality($company);
-        if (! $this->sansPayant) {
+        if (! $this->sansPayant && ! $this->coordonneesInterdites) {
             $this->step12_auto_segment($company);
         }
 
@@ -205,10 +285,17 @@ class WaterfallOrchestrator
             return ($data->etatAdministratif !== null && $data->etatAdministratif !== 'A') ? 'archived' : 'ok';
         }
 
+        // Fiche déjà connue : jamais de vide, de retouche ni de fiche protégée écrasés.
+        $valeurs = FichesProtegees::estProtegee((int) $company->id) ? [] : FusionFicheInsee::aEcrire($company, [
+            'denomination' => $data->denomination,
+            'naf' => $data->naf,
+            'legal_form' => $data->legalForm,
+            'effectif_range' => $data->effectifRange,
+        ]);
+
         // Sprint H3 — Garde-fou état admin : entreprise radiée → archived_no_email + reason
         if ($data->etatAdministratif !== null && $data->etatAdministratif !== 'A') {
-            $company->forceFill([
-                'denomination' => $data->denomination ?? $company->denomination,
+            $company->forceFill(array_intersect_key($valeurs, ['denomination' => true]) + [
                 'prospection_status' => 'archived_no_email',
                 'archive_reason' => 'entreprise_radiee',
             ])->save();
@@ -217,12 +304,7 @@ class WaterfallOrchestrator
             return 'archived';
         }
 
-        $company->forceFill([
-            'denomination' => $data->denomination ?? $company->denomination,
-            'naf' => $data->naf ?? $company->naf,
-            'legal_form' => $data->legalForm ?? $company->legal_form,
-            'effectif_range' => $data->effectifRange ?? $company->effectif_range,
-        ])->save();
+        $company->forceFill($valeurs)->save();
         $this->recordRun($company, 'insee', 'success');
 
         return 'ok';
@@ -234,13 +316,15 @@ class WaterfallOrchestrator
         if (! $data) {
             return;
         }
+        // Relue AVANT la première écriture : les noms des dirigeants d'une fiche opposée ne vont ni dans `signals`, ni dans `contacts`.
+        $opposee = $this->relireOpposition($company);
         $signals = $company->signals ?: [];
+        $dirigeantsConnus = array_intersect_key(is_array($signals['legal'] ?? null) ? $signals['legal'] : [], ['dirigeants' => true]);
         $signals['legal'] = [
             'ca' => $data->chiffreAffaires,
             'resultat_net' => $data->resultatNet,
             'bilans_last_year' => $data->bilansLastYear,
-            'dirigeants' => $data->representatives,
-        ];
+        ] + ($opposee ? $dirigeantsConnus : ['dirigeants' => $data->representatives]);
         $company->signals = $signals;
 
         // Backfill adresse du siège quand la collecte INSEE n'a rien posé —
@@ -260,7 +344,7 @@ class WaterfallOrchestrator
 
         $company->save();
 
-        foreach ($data->representatives as $rep) {
+        foreach ($opposee ? [] : $data->representatives as $rep) {
             try {
                 DB::table('contacts')->insertOrIgnore([[
                     'workspace_id' => $company->workspace_id,
@@ -308,13 +392,14 @@ class WaterfallOrchestrator
             // site deviné (`guess`) posé sans méthode passait pour fiable
             // (`SiteFiable`), alors qu'il n'est pas vérifié.
             $trouve = $this->domainFinder->findAvecMethode($company, $this->payantCoupe(), $this->sansPayant);
-            if ($trouve !== null) {
-                $company->website = $trouve['url'];
-                $company->website_method = $trouve['methode'];
-                $company->save();
-                $this->recordRun($company, 'domain-finder', 'success');
+            if ($trouve !== null && ! $this->relireOpposition($company)) {
+                $pose = EcritureSiInchangee::poser($company, ['website' => $trouve['url']], ['website_method' => $trouve['methode']]);
+                $this->recordRun($company, 'domain-finder', $pose ? 'success' : 'partial'); // partiel : un site a été saisi entre-temps
             }
         } catch (\Throwable $e) {
+            if (GardeCoordonnees::sansReponse($e)) {
+                throw $e;
+            }
             WaterfallSentry::capture($company, 'domain-finder', $e);
             Log::warning('domain finder failed', ['company_id' => $company->id, 'error' => $e->getMessage()]);
             $this->recordRun($company, 'domain-finder', 'failed');
@@ -328,8 +413,12 @@ class WaterfallOrchestrator
         }
         try {
             $found = $this->mentionsLegales->scrape($company);
+            $this->adresseEcartee = $this->mentionsLegales->adresseEcartee;
             $this->recordRun($company, 'mentions-legales', $found ? 'success' : 'partial');
         } catch (\Throwable $e) {
+            if (GardeCoordonnees::sansReponse($e)) {
+                throw $e;
+            }
             WaterfallSentry::capture($company, 'mentions-legales', $e);
             Log::warning('mentions-legales scrape failed', ['company_id' => $company->id, 'error' => $e->getMessage()]);
             $this->recordRun($company, 'mentions-legales', 'failed');
@@ -353,19 +442,17 @@ class WaterfallOrchestrator
      */
     private function step3d_google_places(Company $company): void
     {
-        if ($this->googlePlaces === null || ! $company->denomination) {
+        if ($this->googlePlaces === null || $this->placesDejaFait($company)) {
             return;
         }
-        // Skip si déjà enrichi
         $existingSignals = $company->signals ?? [];
-        if (! empty($existingSignals['google_places']['enriched_at'])) {
-            return;
-        }
         // Sprint H14 — Smart skip : l'entreprise a-t-elle déjà toutes les données vitales ?
-        if (config('services.google.places.smart_skip', true) && $this->hasEssentialData($company)) {
+        // Une adresse trouvée mais écartée (opposition, rebond dur) évitait déjà l'appel payé quand elle était écrite : elle l'évite encore.
+        $essentiel = $this->placesSuperflu($company);
+        if ($essentiel || (config('services.google.places.smart_skip', true) && $this->adresseEcartee)) {
             $signals = $existingSignals;
             $signals['google_places_skipped'] = [
-                'reason' => 'has_essential_data',
+                'reason' => $essentiel ? 'has_essential_data' : 'adresse_ecartee',
                 'at' => now()->toIso8601String(),
             ];
             unset($signals['google_places_pending']);
@@ -375,9 +462,11 @@ class WaterfallOrchestrator
             return;
         }
         try {
-            $ville = $company->city_name ?? $company->city ?? '';
-            $query = trim($company->denomination . ' ' . $ville);
+            $query = $this->requetePlaces($company);
             $reason = null;
+            if ($this->googlePlaces->appelPayant($query)) {
+                GardeCoordonnees::exigerCle(); // déjà contrôlée en tête ; relue car l'INSEE ou l'annuaire ont pu changer la requête, donc le cache
+            }
             $place = $this->googlePlaces->searchText($query, 'FR', $reason);
 
             // Sprint H12 — Quota épuisé → on marque pending pour retraitement plus tard
@@ -411,12 +500,17 @@ class WaterfallOrchestrator
                 return;
             }
             $data = $this->googlePlaces->flatten($place);
+            $permis = $this->filtrer($company, [], array_filter([$data['phone']]));
+            if ($permis['opposee']) {
+                return;
+            }
+            $data['phone'] = $permis['numeros'][0] ?? null;
 
             // Backfill UNIQUEMENT les champs vides (on n'écrase pas l'existant)
             $touched = false;
+            $trouves = [];
             if (! $company->phone && $data['phone']) {
-                $company->phone = $data['phone'];
-                $touched = true;
+                $trouves['phone'] = $data['phone'];
             }
             if (! $company->website && $data['website']) {
                 // ── C19-001 — SITE JUMEAU NON PORTE (mesure du 2026-08-20) ──
@@ -443,8 +537,7 @@ class WaterfallOrchestrator
                 // sauter toute l'etape ne serait pas un correctif, ce serait une
                 // panne.
                 if (SsrfGuard::check((string) $data['website'])['ok']) {
-                    $company->website = $data['website'];
-                    $touched = true;
+                    $trouves['website'] = $data['website'];
                 } else {
                     Log::warning('google-places: websiteUri refuse par la garde SSRF', [
                         'company_id' => $company->id,
@@ -452,6 +545,7 @@ class WaterfallOrchestrator
                     ]);
                 }
             }
+            EcritureSiInchangee::poser($company, $trouves);
             if (! $company->address && $data['address']) {
                 $company->address = $data['address'];
                 $touched = true;
@@ -490,6 +584,9 @@ class WaterfallOrchestrator
             }
             $this->recordRun($company, 'google-places', 'success');
         } catch (\Throwable $e) {
+            if (GardeCoordonnees::sansReponse($e)) {
+                throw $e;
+            }
             WaterfallSentry::capture($company, 'google-places', $e);
             Log::warning('google-places failed', [
                 'company_id' => $company->id,
@@ -563,7 +660,8 @@ class WaterfallOrchestrator
      *  - ou si la fiche d'organisation est PROTÉGÉE (organisateurs,
      *    fédérations, GOFAB : des coordonnées importées, que Will a demandé de
      *    ne jamais perdre).
-     * Une personne SANS adresse reste cherchée partout.
+     * Une personne SANS adresse reste cherchée partout, sauf si le champ a été
+     * vidé ou saisi à la main (`field_origins`). L'écriture repasse par ici.
      */
     public static function contactsARechercher(int $companyId): Builder
     {
@@ -576,6 +674,7 @@ class WaterfallOrchestrator
                         ->whereRaw(FichesProtegees::conditionSql('contacts.company_id'));
                 });
             })
+            ->whereRaw("COALESCE(field_origins ->> 'email', '') NOT IN ('" . implode("', '", Taxonomy::FIELD_ORIGINS_PROTEGEES) . "')")
             ->whereNotNull('last_name');
     }
 
@@ -589,6 +688,7 @@ class WaterfallOrchestrator
 
         $contacts = self::contactsARechercher((int) $company->id)->limit(20)->get();
 
+        $trouves = $lues = [];
         foreach ($contacts as $c) {
             try {
                 $results = $this->emailFinder->find(
@@ -596,11 +696,23 @@ class WaterfallOrchestrator
                     (string) $c->last_name,
                     (string) $domain,
                 );
-                if (empty($results)) {
-                    continue;
+                if (! empty($results)) {
+                    $trouves[(int) $c->id] = $results[0];
+                    $lues[(int) $c->id] = $c->email;
                 }
-                $best = $results[0];
-                DB::table('contacts')->where('id', $c->id)->update([
+            } catch (\Throwable $e) {
+                WaterfallSentry::capture($company, 'email-finder', $e);
+                Log::warning('email finder failed', ['contact_id' => $c->id, 'error' => $e->getMessage()]);
+            }
+        }
+        $permises = $trouves === [] ? [] : $this->filtrer($company, array_values(array_map(static fn ($r): string => $r->email, $trouves)), [])['adresses'];
+        foreach ($trouves as $contactId => $best) {
+            if (! in_array($best->email, $permises, true)) {
+                continue;
+            }
+            try {
+                // Seulement si la personne est ENCORE à chercher et son adresse inchangée : une saisie a pu arriver pendant l'appel.
+                self::contactsARechercher((int) $company->id)->where('id', $contactId)->whereRaw('email IS NOT DISTINCT FROM ?::citext', [$lues[$contactId]])->update([
                     'email' => $best->email,
                     'email_status' => $best->status,
                     'email_score' => $best->score,
@@ -610,7 +722,7 @@ class WaterfallOrchestrator
                 ]);
             } catch (\Throwable $e) {
                 WaterfallSentry::capture($company, 'email-finder', $e);
-                Log::warning('email finder failed', ['contact_id' => $c->id, 'error' => $e->getMessage()]);
+                Log::warning('email finder failed', ['contact_id' => $contactId, 'error' => $e->getMessage()]);
             }
         }
         $this->recordRun($company, 'email-finder', 'success');
@@ -861,6 +973,9 @@ class WaterfallOrchestrator
         try {
             $fn();
         } catch (\Throwable $e) {
+            if (GardeCoordonnees::sansReponse($e)) {
+                throw $e;
+            }
             Log::warning("{$step} failed (skipped)", [
                 'company_id' => $company->id,
                 'error' => $e->getMessage(),

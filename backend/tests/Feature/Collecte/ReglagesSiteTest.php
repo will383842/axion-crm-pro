@@ -413,3 +413,14 @@ test('22 sans changement, refusé ou invalide : aucune ligne de journal ; si l a
 
     expect(rsJournal($ws, $site))->toBe([]);
 });
+
+test('23 une plage sans aucune heure pile est refusée avec un message clair, rien écrit', function () {
+    foreach (['09:15-09:45', '09:15-10:00', '23:01-23:59'] as $plage) {
+        expect(ReglagesSite::valider(['plage_horaire' => $plage]))->toBe(['plage_horaire' => ReglagesSite::PLAGE_SANS_HEURE_PILE]);
+    }
+    foreach (['09:00-09:30', '09:59-10:01', '00:00-00:01', '23:00-23:59'] as $plage) {
+        expect(ReglagesSite::valider(['plage_horaire' => $plage]))->toBe([]);
+    }
+    expect(ReglagesSite::PLAGE_SANS_HEURE_PILE)->toContain('heure pile')
+        ->and(ReglagesSite::valider(['plage_horaire' => '19:00-09:00']))->toBe(['plage_horaire' => 'plage HH:MM-HH:MM, début avant fin']);
+});

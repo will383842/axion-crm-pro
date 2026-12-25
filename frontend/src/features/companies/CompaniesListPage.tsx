@@ -7,6 +7,7 @@ import {
   Button,
   Card,
   Champ,
+  Chiffre,
   CompaniesTableSkeleton,
   EmptyState,
   KpiCard,
@@ -15,9 +16,15 @@ import {
   SearchInput,
   cn,
   TableScroll,
+  SiDroit,
 } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, messageExport } from "@/lib/api";
+import { misAJour } from "@/lib/fraicheur";
+import { useAttente } from "@/hooks/useAttente";
+import { relireSiBesoin, totalARelire } from "@/lib/lecture";
+import { useMesPermissions } from "@/lib/permissions";
 import { useAntiRebond } from "@/hooks/useAntiRebond";
+import { pageLue, retenirListe, usePageBornee } from "@/hooks/useEtatListe";
 import {
   versOptions,
   type ReferentielsGeo,
@@ -49,7 +56,7 @@ import { Pagination } from "./components/Pagination";
 import { FERMEES_INCLURE, FERMEES_SEULES } from "./fermees";
 import { AjouterAUneListe } from "@/features/listes/AjouterAUneListe";
 import { ExporterLaSelection } from "./export/ExporterLaSelection";
-import { exportSelectionAnnonce } from "./export/exporterSelection";
+import { SELECTION_MAX, exportSelectionAnnonce } from "./export/exporterSelection";
 import { VuesSauvegardees } from "./vues/VuesSauvegardees";
 import { usePaysOptions } from "./pays";
 
@@ -61,9 +68,17 @@ interface CompaniesResponse {
   data: Company[];
   /** Le serveur n'a pas pu lire : 200 avec une liste vide qui n'est PAS « aucune entreprise ». */
   degraded?: boolean;
+  /** Posé par l'écran sur une page gardée d'un autre filtre. */
+  autre_filtre?: boolean;
   meta: {
-    total: number;
-    last_page: number;
+    /** `null` : pas encore compté (très grande base) ; la page, elle, est là. */
+    total: number | null;
+    last_page: number | null;
+    /** Date du comptage : un total peut dater, l'écran le dit. */
+    calcule_le?: string | null;
+    a_relire?: boolean;
+    /** Rendu à la place du nombre de pages tant qu'il est inconnu. */
+    suite?: boolean;
     current_page?: number;
     per_page?: number;
     /** DM1-ENT — le serveur sait exporter une sélection (`filter[ids]`). */
@@ -98,6 +113,7 @@ export function CompaniesListPage() {
   // cochée par mégarde deviendrait irréversible.
   const queryClient = useQueryClient();
   const [selection, setSelection] = useState<Set<number>>(new Set());
+  const [tropDeFiches, setTropDeFiches] = useState<string | null>(null);
   const [tagAction, setTagAction] = useState("");
   const [messageMasse, setMessageMasse] = useState<string | null>(null);
 
@@ -126,13 +142,27 @@ export function CompaniesListPage() {
     },
   });
 
+  // Aucune action possible sur une sélection (ni étiquette, ni liste, ni export) : cases grisées.
+  const { refuse } = useMesPermissions();
+  const cochable = !(refuse("modifier") && refuse("exporter"));
   const basculerSelection = (id: number) => {
-    setSelection((actuelle) => {
-      const suivante = new Set(actuelle);
-      if (suivante.has(id)) suivante.delete(id);
-      else suivante.add(id);
-      return suivante;
-    });
+    if (selection.has(id)) retirer([id]);
+    else ajouter([id]);
+  };
+  const retirer = (ids: number[]) => {
+    setTropDeFiches(null);
+    setSelection(new Set([...selection].filter((id) => !ids.includes(id))));
+  };
+  /** Au-delà du plafond, le serveur refuserait TOUTE la sélection : on n'ajoute pas, on garde ce qui est coché et on le dit. */
+  const ajouter = (ids: number[]) => {
+    const suivante = new Set([...selection, ...ids]);
+    const nouvelles = suivante.size - selection.size;
+    if (suivante.size > SELECTION_MAX) {
+      setTropDeFiches(`${SELECTION_MAX} fiches au plus à la fois : ${nouvelles > 1 ? `les ${nouvelles} fiches de cette page n’ont pas été ajoutées` : "cette fiche n’a pas été ajoutée"}. Vos ${selection.size} fiches déjà cochées sont gardées : traitez-les d’abord, puis continuez.`);
+      return;
+    }
+    setTropDeFiches(null);
+    setSelection(suivante);
   };
 
   const optionsRegions = versOptions(geo.data?.regions ?? [], "Toutes régions");
@@ -147,9 +177,10 @@ export function CompaniesListPage() {
     () => filtreDepuisRecherche(rechercheUrl as Record<string, unknown>),
     [rechercheUrl],
   );
-  const cleUrl = JSON.stringify(filtreUrl);
+  const pageUrl = pageLue((rechercheUrl as Record<string, unknown>)["page"]);
+  const cleUrl = JSON.stringify([filtreUrl, pageUrl]);
 
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(pageUrl);
   const [filter, setFilter] = useState<Filter>(filtreUrl);
   const optionsPaysListe = usePaysOptions(filter.country_code);
   // Le dernier état IMPOSÉ d'un bloc (adresse, « Effacer les filtres »). Tant
@@ -186,26 +217,45 @@ export function CompaniesListPage() {
   // porter). Elle évite la boucle : l'écran écrit l'adresse, l'adresse change,
   // l'écran ne la relit PAS comme un ordre venu d'ailleurs.
   const derniereCleConnue = useRef(cleUrl);
+  // Écrites par nous, pas encore toutes arrivées (deux clics rapides) : ce ne sont pas des ordres venus d'ailleurs.
+  const enVol = useRef(new Set<string>());
 
   // Filtres → adresse. On écrit la valeur DIFFÉRÉE (300 ms pour les saisies
   // libres) et en remplacement : pas une entrée d'historique par lettre.
   useEffect(() => {
-    const recherche = rechercheDepuisFiltre(filtreInterroge);
-    const cle = JSON.stringify(filtreDepuisRecherche(recherche));
+    const recherche = { ...rechercheDepuisFiltre(filtreInterroge), ...(page > 1 ? { page } : {}) };
+    retenirListe("/companies", recherche);
+    const cle = JSON.stringify([filtreDepuisRecherche(recherche), page]);
     if (cle === derniereCleConnue.current) return;
     derniereCleConnue.current = cle;
+    enVol.current.add(cle);
     void navigate({ to: "/companies", search: recherche, replace: true });
-  }, [filtreInterroge, navigate]);
+  }, [filtreInterroge, page, navigate]);
 
   // Adresse → filtres, quand elle change d'AILLEURS (lien du tableau de bord
   // ou du menu suivi alors que l'écran est déjà ouvert).
   useEffect(() => {
-    if (cleUrl === derniereCleConnue.current) return;
+    if (cleUrl === derniereCleConnue.current) {
+      enVol.current.clear();
+      return;
+    }
+    if (enVol.current.has(cleUrl)) return;
     derniereCleConnue.current = cleUrl;
     setFilter(filtreUrl);
     setFiltreImpose(filtreUrl);
-    setPage(1);
-  }, [cleUrl, filtreUrl]);
+    setPage(pageUrl);
+  }, [cleUrl, filtreUrl, pageUrl]);
+
+  // Changer un filtre vide la sélection : l'étiquette partait sur des fiches devenues invisibles. Changer de page la garde.
+  const cleFiltres = JSON.stringify(filtreInterroge);
+  const filtresDeLaSelection = useRef(cleFiltres);
+  useEffect(() => {
+    if (filtresDeLaSelection.current === cleFiltres) return;
+    filtresDeLaSelection.current = cleFiltres;
+    if (selection.size === 0) return;
+    setSelection(new Set());
+    setMessageMasse(`Filtres changés : la sélection (${selection.size} fiche${selection.size > 1 ? "s" : ""}) a été vidée.`);
+  }, [cleFiltres, selection]);
 
   // Construit les mêmes params de filtre que la liste (hors pagination).
   //
@@ -240,6 +290,7 @@ export function CompaniesListPage() {
       ...(filter.cree_avant ? { "filter[cree_avant]": filter.cree_avant } : {}),
       ...(filter.entity_nature ? { "filter[entity_nature]": filter.entity_nature } : {}),
       ...(filter.joignabilite ? { "filter[joignabilite]": filter.joignabilite } : {}),
+      ...(filter.fermees ? { fermees: filter.fermees } : {}),
     });
   }
 
@@ -259,14 +310,14 @@ export function CompaniesListPage() {
       a.remove();
       URL.revokeObjectURL(url);
       toast.success("Export CSV téléchargé");
-    } catch {
-      toast.error("Erreur lors de l'export");
+    } catch (e) {
+      toast.error(messageExport(e, "Erreur lors de l'export"));
     } finally {
       setExporting(false);
     }
   }
 
-  const { data, isLoading, error, refetch } = useQuery<CompaniesResponse>({
+  const { data, isLoading, isPlaceholderData, error, refetch } = useQuery<CompaniesResponse>({
     // ⚠️ `filtreInterroge`, PAS `filter` : c'est ici que se joue G42-010. La
     // clé porte la valeur DIFFÉRÉE, donc elle ne change pas à chaque touche.
     queryKey: ["companies", page, filtreInterroge],
@@ -307,12 +358,19 @@ export function CompaniesListPage() {
       const r = await api.get<CompaniesResponse>(`/companies?${params.toString()}`);
       return r.data;
     },
-    placeholderData: (prev) => prev,
+    // La page d'avant reste le temps de charger ; si elle vient d'un AUTRE filtre, elle le dit : son total n'est pas celui-ci.
+    placeholderData: (prev, avant) => prev && { ...prev, autre_filtre: JSON.stringify(avant?.queryKey[2]) !== JSON.stringify(filtreInterroge) },
+    refetchInterval: (q) => relireSiBesoin(q, q.state.data?.degraded !== true && totalARelire(q.state.data?.meta)),
   });
 
   const rows = useMemo(() => data?.data ?? [], [data]);
-  const total = data?.meta.total;
-  const lastPage = data?.meta.last_page ?? 1;
+  // Inconnu (chargement, panne, comptage en cours) n'est pas zéro. Une page gardée d'un autre filtre ne prête pas son total.
+  const enCours = useAttente(["companies", page, filtreInterroge]);
+  const illisible = data?.degraded === true || (error !== null && data === undefined);
+  const total = data?.autre_filtre === true || data?.degraded === true ? null : (data?.meta.total ?? null);
+  const totalAttendu = !illisible && enCours;
+  const lastPage = data?.meta.last_page ?? (data?.meta.suite === true ? page + 1 : page);
+  usePageBornee(page, isPlaceholderData || data?.degraded === true ? undefined : (data?.meta.last_page ?? undefined), setPage);
 
   const parentRef = useRef<HTMLDivElement | null>(null);
   const rowVirtualizer = useVirtualizer({
@@ -373,7 +431,7 @@ export function CompaniesListPage() {
         subtitle={
           <>
             <span className="font-semibold text-slate-700 tabular-nums dark:text-slate-200">
-              {(total ?? 0).toLocaleString("fr-FR")}
+              <Chiffre valeur={total} enAttente={totalAttendu} />
             </span>{" "}
             {filter.fermees === FERMEES_SEULES
               ? "entreprises fermées"
@@ -385,6 +443,7 @@ export function CompaniesListPage() {
         actions={
           <div className="flex items-center gap-2">
             <Button
+              droit="exporter"
               variant="secondary"
               size="md"
               iconLeft={<DownloadIcon />}
@@ -408,8 +467,8 @@ export function CompaniesListPage() {
         <KpiCard
           tone="sky"
           label="Total"
-          value={(total ?? 0).toLocaleString("fr-FR")}
-          sublabel={`Page ${page} · ${rows.length} affichées`}
+          value={<Chiffre valeur={total} enAttente={totalAttendu} />}
+          sublabel={data === undefined || illisible ? `Page ${page}` : [`Page ${page} · ${rows.length} affichées`, total === null ? null : misAJour(data.meta.calcule_le)].filter(Boolean).join(' · ')}
         />
         <KpiCard
           tone="violet"
@@ -649,7 +708,7 @@ export function CompaniesListPage() {
                 maxLength={LONGUEUR_MAX_NAF}
                 onChange={(e) => setFilterAndReset({ naf: e.target.value })}
                 placeholder="68.31Z"
-                className="h-9 w-28 rounded-lg bg-white px-3 font-mono text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-400 focus:ring-2 focus:ring-slate-300 focus:outline-none"
+                className="h-9 w-28 rounded-lg bg-white px-3 font-mono text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:ring-2 focus:ring-slate-300 focus:outline-none"
               />
             </Champ>
             {/* Retrouver un SEGMENT constitué (campagne, import, sélection) :
@@ -662,7 +721,7 @@ export function CompaniesListPage() {
                 maxLength={LONGUEUR_MAX_ETIQUETTE}
                 onChange={(e) => setFilterAndReset({ tag: e.target.value })}
                 placeholder="implantation-ro…"
-                className="h-9 w-44 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-400 focus:ring-2 focus:ring-slate-300 focus:outline-none"
+                className="h-9 w-44 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:ring-2 focus:ring-slate-300 focus:outline-none"
               />
             </Champ>
             {/* « Ce qui est arrivé depuis lundi » — la question la plus
@@ -733,11 +792,15 @@ export function CompaniesListPage() {
         <Card padding="none" className="overflow-hidden">
           {/* Barre d'action de masse — n'apparaît QUE s'il y a une sélection.
               Toujours visible, elle inviterait à cliquer sans savoir sur quoi. */}
+          {selection.size > 0 && tropDeFiches !== null ? (
+            <p role="alert" className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">{tropDeFiches}</p>
+          ) : null}
           {selection.size > 0 && (
             <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-brand-50/60 px-4 py-2 text-sm dark:border-slate-800 dark:bg-slate-800/60">
               <span className="font-medium text-slate-700 dark:text-slate-200">
                 {selection.size} sélectionnée{selection.size > 1 ? "s" : ""}
               </span>
+              <SiDroit droit="modifier">
               <input
                 type="text"
                 value={tagAction}
@@ -761,11 +824,12 @@ export function CompaniesListPage() {
               >
                 Retirer
               </Button>
+              </SiDroit>
               {/* 2026-09-30 — les fiches cochées vont dans une liste manuelle. */}
               <AjouterAUneListe companyIds={[...selection]} onAjoute={() => setSelection(new Set())} />
               {/* DM1-ENT — un CSV des seules fiches cochées, seulement si le
                   serveur annonce `filter[ids]` : sinon l'export rendrait toute la liste. */}
-              {exportSelectionAnnonce(data?.meta) ? <ExporterLaSelection ids={[...selection]} /> : null}
+              {exportSelectionAnnonce(data?.meta) ? <SiDroit droit="exporter"><ExporterLaSelection ids={[...selection]} /></SiDroit> : null}
               <Button size="sm" variant="ghost" onClick={() => setSelection(new Set())}>
                 Annuler la sélection
               </Button>
@@ -795,10 +859,9 @@ export function CompaniesListPage() {
             <div role="columnheader" className="flex items-center justify-center">
               <input
                 type="checkbox"
+                disabled={!cochable}
                 checked={rows.length > 0 && rows.every((r) => selection.has(r.id))}
-                onChange={(e) =>
-                  setSelection(e.target.checked ? new Set(rows.map((r) => r.id)) : new Set())
-                }
+                onChange={(e) => (e.target.checked ? ajouter : retirer)(rows.map((r) => r.id))}
                 aria-label="Sélectionner toutes les fiches affichées"
                 className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500 dark:border-slate-600"
               />
@@ -839,7 +902,7 @@ export function CompaniesListPage() {
                     <CompanyRow
                       company={c}
                       selectionnee={selection.has(c.id)}
-                      onBasculerSelection={basculerSelection}
+                      onBasculerSelection={cochable ? basculerSelection : undefined}
                       rangAria={vrow.index + 2}
                     />
                   </div>
@@ -851,7 +914,7 @@ export function CompaniesListPage() {
         </Card>
       )}
 
-      <Pagination page={page} lastPage={lastPage} total={total} onChange={setPage} />
+      <Pagination page={page} lastPage={lastPage} total={total ?? undefined} inconnu={data?.meta.last_page === null} onChange={setPage} />
     </div>
   );
 }

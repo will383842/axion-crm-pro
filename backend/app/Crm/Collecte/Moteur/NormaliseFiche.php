@@ -85,7 +85,7 @@ final class NormaliseFiche
             $international = null;
         }
         if ($international !== null) {
-            return strlen($international) >= 8 && strlen($international) <= 15 ? '+' . $international : null;
+            return NormaliseurTelephone::internationale($v); // longueur du pays, « +262 0692… » compris
         }
 
         return preg_match('/^0[1-9]\d{8}$/D', $chiffres) === 1 ? NormaliseurTelephone::internationale($chiffres) : null; // DOM : leur indicatif (+262, +590…)

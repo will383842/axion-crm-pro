@@ -55,11 +55,24 @@
         ]
     },
     {
+        "methode": "PUT",
+        "uri": "api/v1/envoi/boites/{id}/acces-imap",
+        "middlewares": [
+            "api",
+            "auth:sanctum",
+            "first-login",
+            "permission:workspaces.manage",
+            "throttle:envoi-infra-ecriture",
+            "workspace"
+        ]
+    },
+    {
         "methode": "POST",
         "uri": "api/v1/envoi/boites/{id}/reactiver",
         "middlewares": [
             "api",
             "auth:sanctum",
+            "confirmation-forte:envoi.forcer",
             "first-login",
             "permission:workspaces.manage",
             "workspace"

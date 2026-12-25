@@ -18,11 +18,15 @@ import {
   INTERVENTIONS,
   PARTICIPATIONS,
   jour,
+  lienSite,
   lienSur,
   quand,
   tonIntervention,
 } from "@/features/evenements/libelles";
-import { api } from "@/lib/api";
+import { LinkedinMasque, QueryErrorState } from "@/components/ui";
+import { api, qualifierErreur } from "@/lib/api";
+import { RelanceEnLecture } from "@/features/evenements/RelanceEnLecture";
+import { useMesPermissions } from "@/lib/permissions";
 
 import type { FederationResume } from "./FederationsPage";
 import {
@@ -56,6 +60,8 @@ type Fiche = FederationResume & {
   sector_main: string | null;
   website: string | null;
   linkedin_url: string | null;
+  /** Le profil existe, mais ce compte ne voit pas les coordonnées (le lien vaut alors `null`). */
+  linkedin_masque?: boolean;
   phone: string | null;
   email_generic: string | null;
   contact_form_url: string | null;
@@ -81,6 +87,7 @@ type Fiche = FederationResume & {
     email: string | null;
     phone: string | null;
     linkedin_url: string | null;
+    linkedin_masque?: boolean;
     informe: boolean;
   }[];
   evenements: {
@@ -137,8 +144,9 @@ function VersFiche({ noeud }: { noeud: { id: number; denomination: string | null
 export function FederationDetailPage() {
   const { companyId } = useParams({ strict: false });
   const qc = useQueryClient();
+  const lectureSeule = useMesPermissions().refuse("modifier");
 
-  const { data: f, isLoading, isError } = useQuery({
+  const { data: f, isLoading, error, refetch } = useQuery({
     queryKey: ["federation", companyId],
     enabled: Boolean(companyId),
     queryFn: async () => (await api.get<Fiche>(`/federations/${companyId}`)).data,
@@ -183,7 +191,10 @@ export function FederationDetailPage() {
   });
 
   if (isLoading) return <p className="text-sm text-slate-500">Chargement…</p>;
-  if (isError || !f) return <p className="text-sm text-red-600">Organisme introuvable.</p>;
+  // Une panne ou un refus ne prouve pas que la fiche n'existe pas : « introuvable » est réservé au vrai 404.
+  if (!f && error !== null && qualifierErreur(error).nature !== "introuvable")
+    return <QueryErrorState error={error} contexte="la fiche de cet organisme" onRetry={() => void refetch()} />;
+  if (!f) return <p className="text-sm text-red-600">Organisme introuvable.</p>;
 
   // La racine d'abord : « FFB › FFB Auvergne-Rhône-Alpes › (cette fiche) ».
   const chaine = [...f.ascendants].reverse();
@@ -230,10 +241,10 @@ export function FederationDetailPage() {
               )}
               <Ligne label="Création">{jour(f.date_creation)}</Ligne>
               <Ligne label="Site">
-                <Lien href={f.website}>Ouvrir</Lien>
+                <Lien href={lienSite(f.website)}>Ouvrir</Lien>
               </Ligne>
               <Ligne label="LinkedIn">
-                <Lien href={f.linkedin_url}>Ouvrir</Lien>
+                {f.linkedin_masque === true ? <LinkedinMasque /> : <Lien href={f.linkedin_url}>Ouvrir</Lien>}
               </Ligne>
               <Ligne label="Formulaire">
                 <Lien href={f.contact_form_url}>Ouvrir</Lien>
@@ -337,7 +348,7 @@ export function FederationDetailPage() {
             {f.contacts.length === 0 ? (
               <p className="text-sm text-slate-500">Aucune personne connue.</p>
             ) : (
-              <div className="overflow-x-auto">
+              <div role="group" aria-label="Contacts de la fédération" tabIndex={0} className="overflow-x-auto">
                 <table className="min-w-full text-sm">
                   <thead className="text-left text-xs text-slate-500 uppercase">
                     <tr>
@@ -355,7 +366,7 @@ export function FederationDetailPage() {
                         <td className="py-1.5 pr-3 text-slate-600">{c.role ?? "—"}</td>
                         <td className="py-1.5 pr-3 text-slate-600">{c.email ?? "—"}</td>
                         <td className="py-1.5 pr-3">
-                          <Lien href={c.linkedin_url}>Profil</Lien>
+                          {c.linkedin_masque === true ? <LinkedinMasque /> : <Lien href={c.linkedin_url}>Profil</Lien>}
                         </td>
                         <td className="py-1.5 pr-3 text-slate-600">
                           {c.informe ? "Oui" : "Non — mention au premier message"}
@@ -410,7 +421,8 @@ export function FederationDetailPage() {
             <div className="mb-3">
               <Pastille ton={tonPartenariat(f.partenariat)}>{libelle(PARTENARIATS, f.partenariat)}</Pastille>
             </div>
-            {form && (
+            {lectureSeule && <RelanceEnLecture relance={f.partenariat_relance_at} note={f.partenariat_note} />}
+            {form && !lectureSeule && (
               <form
                 className="space-y-3"
                 onSubmit={(ev) => {

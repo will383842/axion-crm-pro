@@ -6,10 +6,12 @@ use App\Crm\Evenements\EvenementAVenir;
 use App\Crm\Federations\EtiquettesFederation;
 use App\Crm\Taxonomy;
 use App\Support\MasquageCoordonnees;
+use App\Support\PageDeListe;
 use App\Support\TotalListe;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
@@ -65,24 +67,17 @@ class FederationsController extends ApiController
         // chaud, plusieurs secondes à froid) ; la page, elle, en lit 50. Le
         // total est servi depuis le cache de `TotalListe`, comme la liste
         // Entreprises.
-        $total = TotalListe::pour($requete, $workspaceId);
+        $compte = TotalListe::date($requete, $workspaceId);
         $parPage = (int) ($filtres['per_page'] ?? 50);
         $page = (int) ($filtres['page'] ?? 1);
 
-        $lignes = $requete
-            // Les plus utiles d'abord : pertinence, puis niveau (national avant
-            // local), puis le nom.
-            ->orderByRaw("CASE f.pertinence WHEN 'haute' THEN 0 WHEN 'moyenne' THEN 1 ELSE 2 END")
-            ->orderByRaw("CASE f.niveau WHEN 'national' THEN 0 WHEN 'regional' THEN 1 WHEN 'departemental' THEN 2 ELSE 3 END")
-            ->orderBy('c.denomination')
-            ->orderBy('c.id')
-            ->forPage($page, $parPage)
-            ->get([
-                'c.id', 'c.denomination', 'c.city', 'c.department_code', 'c.region_code', 'c.entity_nature',
-                'f.sigle', 'f.famille', 'f.niveau', 'f.secteurs', 'f.tailles_adherents', 'f.pertinence',
-                'f.contactabilite', 'f.certitude', 'f.partenariat', 'f.partenariat_relance_at',
-                'f.parent_company_id', 't.denomination AS tete_denomination',
-            ]);
+        // Une fiche de plus que la page : dit s'il y a une suite quand le total n'est pas encore connu.
+        $lues = $this->lignesTriees($requete, $workspaceId, ($page - 1) * $parPage, $parPage + 1, array_diff_key($filtres, ['page' => 1, 'per_page' => 1]) === []);
+        $meta = PageDeListe::meta($compte, $page, $parPage, $lues->count());
+        if ($meta['total'] === null && $compte['total'] !== null) {
+            TotalListe::recompterApres($requete, $workspaceId);
+        }
+        $lignes = $lues->take($parPage);
 
         $ids = array_values($lignes->pluck('id')->map(fn ($id): int => (int) $id)->all());
         $antennes = $this->compterAntennes($workspaceId, $ids);
@@ -90,8 +85,14 @@ class FederationsController extends ApiController
 
         return $this->ok([
             'data' => $lignes->map(fn (\stdClass $l): array => $this->resume($l, $antennes[(int) $l->id] ?? 0, isset($avenir[(int) $l->id])))->values(),
-            'meta' => ['total' => $total, 'page' => $page, 'per_page' => $parPage],
+            'meta' => ['total' => $meta['total'], 'page' => $page, 'per_page' => $parPage, 'suite' => $meta['suite'], 'calcule_le' => $meta['calcule_le'], 'a_relire' => $meta['a_relire']],
         ]);
+    }
+
+    /** Le total de la liste sans filtre, pour le réchauffage : même requête et même clé que `index()`. */
+    public static function rechaufferTotal(string $workspaceId): bool
+    {
+        return TotalListe::rechauffer((new self)->base($workspaceId), $workspaceId);
     }
 
     public function show(int $federation): JsonResponse
@@ -190,6 +191,49 @@ class FederationsController extends ApiController
     }
 
     // ── Construction ────────────────────────────────────────────────────────
+
+    /**
+     * Les lignes dans l'ordre d'affichage : pertinence, niveau, nom, identifiant.
+     *
+     * Le nom vit sur `companies` : trier TOUTES les fédérations obligeait à lire leurs dizaines de milliers de fiches une
+     * par une, pour en montrer 50. Or les deux premiers critères sont sur `federations` seule : sans filtre, on ne joint
+     * que les premiers groupes, assez pour remplir la page. S'il en manque (fiches à la corbeille), on relit tout.
+     *
+     * @return Collection<int, \stdClass>
+     */
+    private function lignesTriees(Builder $requete, string $workspaceId, int $debut, int $nombre, bool $sansFiltre): Collection
+    {
+        $rang = "(CASE f.pertinence WHEN 'haute' THEN 0 WHEN 'moyenne' THEN 1 ELSE 2 END) * 4
+            + (CASE f.niveau WHEN 'national' THEN 0 WHEN 'regional' THEN 1 WHEN 'departemental' THEN 2 ELSE 3 END)";
+        $lire = static fn (?int $dernierRang): Collection => (clone $requete)
+            ->when($dernierRang !== null, static fn (Builder $q): Builder => $q->whereRaw("({$rang}) <= ?", [$dernierRang]))
+            // Les plus utiles d'abord : pertinence, puis niveau (national avant local), puis le nom.
+            ->orderByRaw($rang)
+            ->orderBy('c.denomination')
+            ->orderBy('c.id')
+            ->offset($debut)
+            ->limit($nombre)
+            ->get([
+                'c.id', 'c.denomination', 'c.city', 'c.department_code', 'c.region_code', 'c.entity_nature',
+                'f.sigle', 'f.famille', 'f.niveau', 'f.secteurs', 'f.tailles_adherents', 'f.pertinence',
+                'f.contactabilite', 'f.certitude', 'f.partenariat', 'f.partenariat_relance_at',
+                'f.parent_company_id', 't.denomination AS tete_denomination',
+            ]);
+
+        if ($sansFiltre) {
+            // Le groupe de la dernière ligne voulue, lu sans rien compter ni toucher aux fiches.
+            $dernier = DB::table('federations as f')->where('f.workspace_id', $workspaceId)
+                ->selectRaw("({$rang}) AS rang")->orderByRaw($rang)->offset($debut + $nombre - 1)->limit(1)->value('rang');
+            if (is_numeric($dernier)) {
+                $lignes = $lire((int) $dernier);
+                if ($lignes->count() === $nombre) {
+                    return $lignes;
+                }
+            }
+        }
+
+        return $lire(null);
+    }
 
     private function base(string $workspaceId): Builder
     {
@@ -513,23 +557,12 @@ class FederationsController extends ApiController
         $masquee = MasquageCoordonnees::masquerTableauSiRequis($fiche);
 
         // Relecture sécurité R5 : au-delà des e-mails et téléphones, un compte
-        // en lecture seule ne reçoit ni le LinkedIn nominatif des personnes, ni
-        // l'adresse postale de la fiche (souvent le domicile du président d'une
-        // petite association). Le lien LinkedIn de l'ORGANISATION reste visible.
+        // en lecture seule ne reçoit pas l'adresse postale de la fiche (souvent
+        // le domicile du président d'une petite association). Le LinkedIn des
+        // personnes est déjà masqué ci-dessus, comme partout.
         if (MasquageCoordonnees::requis()) {
             $masquee['address'] = null;
             $masquee['postcode'] = null;
-            $contacts = is_array($masquee['contacts'] ?? null) ? $masquee['contacts'] : [];
-            foreach (array_keys($contacts) as $i) {
-                if (is_array($contacts[$i])) {
-                    $contacts[$i]['linkedin_url'] = null;
-                }
-            }
-            $masquee['contacts'] = $contacts;
-            // Le LinkedIn de la fiche elle-même, s'il désigne une PERSONNE.
-            if (is_string($masquee['linkedin_url'] ?? null) && preg_match('#linkedin\.com/in/#i', $masquee['linkedin_url']) === 1) {
-                $masquee['linkedin_url'] = null;
-            }
             $masquee['canaux'] = self::masquerCanaux(is_array($masquee['canaux'] ?? null) ? $masquee['canaux'] : []);
         }
 
@@ -539,9 +572,9 @@ class FederationsController extends ApiController
     /**
      * Les canaux d'une fiche, pour un compte en lecture seule — masqués par
      * TYPE de donnée, pas par nom de clé (relecture S2) : toute adresse
-     * (nominative ou générique) et tout téléphone sont masqués, un lien
-     * LinkedIn de PERSONNE (`/in/`) est retiré ; les sites et les pages
-     * d'organisation restent.
+     * (nominative ou générique) et tout téléphone sont masqués. Le lien d'une
+     * PERSONNE, déjà masqué par la règle commune, est retiré ; les sites et
+     * les pages d'organisation restent.
      *
      * @param  array<mixed>  $canaux
      * @return array<string, list<mixed>>
@@ -561,16 +594,16 @@ class FederationsController extends ApiController
                 $telephones[] = ['phone' => MasquageCoordonnees::telephone(is_string($t['phone'] ?? null) ? $t['phone'] : null)];
             }
         }
-        $linkedin = array_values(array_filter(
-            is_array($canaux['linkedin'] ?? null) ? $canaux['linkedin'] : [],
-            static fn (mixed $u): bool => is_string($u) && preg_match('#linkedin\.com/in/#i', $u) !== 1,
+        $liens = static fn (string $canal): array => array_values(array_filter(
+            is_array($canaux[$canal] ?? null) ? $canaux[$canal] : [],
+            static fn (mixed $u): bool => is_string($u) && ! str_contains($u, MasquageCoordonnees::PROFIL_MASQUE),
         ));
 
         return [
             'emails' => $emails,
             'telephones' => $telephones,
-            'sites' => array_values(is_array($canaux['sites'] ?? null) ? $canaux['sites'] : []),
-            'linkedin' => $linkedin,
+            'sites' => $liens('sites'),
+            'linkedin' => $liens('linkedin'),
         ];
     }
 

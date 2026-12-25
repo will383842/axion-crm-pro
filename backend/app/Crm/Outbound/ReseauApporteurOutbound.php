@@ -24,11 +24,22 @@ final class ReseauApporteurOutbound
 
     public function __construct(private readonly ConsentOutboundRecorder $recorder) {}
 
-    /** @return string l'event_id (le même pour deux changements encore en attente : le plus récent gagne) */
-    public function abonnementLettreChange(string $apporteurUuid, bool $abonne): string
+    /** L'uuid d'une référence `site:apporteur:<uuid>`, en minuscules ; null pour toute autre forme. */
+    public static function uuidDe(string $reference): ?string
     {
-        $uuid = strtolower(trim($apporteurUuid));
-        if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/', $uuid) !== 1) {
+        return preg_match('/^site:apporteur:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/D', strtolower($reference), $m) === 1 ? $m[1] : null;
+    }
+
+    /**
+     * Appelé par {@see OppositionSortante}, dans la transaction de l'opposition : c'est le SEUL changement d'abonnement que le CRM
+     * sache faire (aucun écran n'abonne, et une opposition ne se lève jamais ici). Une réception du site ne passe jamais par là.
+     *
+     * @param  ?string  $opposition  empreinte de l'adresse opposée : trace LOCALE, jamais émise ({@see self::corps()})
+     * @return string l'event_id (le même pour deux changements encore en attente : le plus récent gagne) */
+    public function abonnementLettreChange(string $apporteurUuid, bool $abonne, ?string $opposition = null): string
+    {
+        $uuid = self::uuidDe(self::PREFIXE_REF . trim($apporteurUuid));
+        if ($uuid === null) {
             throw new OutboundRejection('invalid_apporteur_ref', 'Identifiant d\'apporteur invalide (uuid attendu).');
         }
         $ref = self::PREFIXE_REF . $uuid;
@@ -38,8 +49,14 @@ final class ReseauApporteurOutbound
             hash('sha256', $ref),
             'business',
             $ref,
-            ['newsletter_reseau' => $abonne],
+            ['newsletter_reseau' => $abonne] + ($opposition === null ? [] : [self::cleOpposition($opposition) => true]),
         );
+    }
+
+    /** Une clé par opposition : le recorder fusionne les clés d'un message en attente, qui porte alors toutes les oppositions qu'il sert. */
+    public static function cleOpposition(string $empreinte): string
+    {
+        return 'opposition:' . $empreinte;
     }
 
     /** @return array<string, mixed> corps émis : aucune adresse, aucun téléphone. */

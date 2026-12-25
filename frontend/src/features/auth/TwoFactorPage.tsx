@@ -6,6 +6,7 @@ import { Button } from '@/components/ui';
 import { AuthShell } from './LoginPage';
 import { CodeEmailPage } from './CodeEmailPage';
 import { api } from '@/lib/api';
+import { prendreRetour } from '@/lib/arrivee-console';
 import { toast } from 'sonner';
 
 /**
@@ -38,6 +39,8 @@ import { toast } from 'sonner';
 type Etape = 'chargement' | 'enrolement' | 'code-a-saisir' | 'codes-de-secours' | 'code-email';
 
 interface ReponseMoi {
+  /** Le vrai serveur l'annonce ici ; la démo, dans `user`. */
+  two_factor_method?: 'email' | 'totp' | null;
   user?: { totp_enabled_at?: string | null; two_factor_method?: 'email' | 'totp' };
 }
 
@@ -60,7 +63,7 @@ export function TwoFactorPage() {
       .get<ReponseMoi>('/auth/me')
       .then(({ data }) => {
         if (annule) return;
-        setEtape(data.user?.two_factor_method === 'email' || import.meta.env.VITE_DEMO === '1' ? 'code-email' : data.user?.totp_enabled_at ? 'code-a-saisir' : 'enrolement');
+        setEtape((data.two_factor_method ?? data.user?.two_factor_method) === 'email' || import.meta.env.VITE_DEMO === '1' ? 'code-email' : data.user?.totp_enabled_at ? 'code-a-saisir' : 'enrolement');
       })
       .catch(() => {
         if (!annule) setEtape('enrolement');
@@ -104,9 +107,9 @@ export function TwoFactorPage() {
     setLoading(true);
     try {
       await api.post('/auth/2fa/verify', { code });
-      navigate({ to: '/' });
+      navigate(prendreRetour());
     } catch {
-      toast.error('Code invalide');
+      toast.error('Code incorrect ou déjà utilisé. Attendez le code suivant.');
     } finally {
       setLoading(false);
     }
@@ -172,7 +175,7 @@ export function TwoFactorPage() {
           >
             {copie ? 'Copiés' : 'Copier les codes'}
           </Button>
-          <Button type="button" variant="primary" full onClick={() => void navigate({ to: '/' })}>
+          <Button type="button" variant="primary" full onClick={() => void navigate(prendreRetour())}>
             J&apos;ai noté mes codes, continuer
           </Button>
         </div>

@@ -3,7 +3,14 @@
 namespace App\Http\Controllers\Api\Crm;
 
 use App\Crm\Console\ConsoleAccess;
+use App\Crm\Fiche\CanauxContact;
+use App\Crm\Fiche\EnvoisContact;
+use App\Crm\Fiche\EtatProspection;
+use App\Crm\Ingest\DementiPresentation;
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Opposition\StatutTelephone;
+use App\Crm\Rgpd\MiseAEcart;
+use App\Crm\Telephone\EtatAppel;
 use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
@@ -46,7 +53,7 @@ class PersonTimelineController extends ConsoleController
 
         $business = ConsoleAccess::businessWorkspaceId($user);
         $vivier = ConsoleAccess::vivierWorkspaceId();
-        $vivierAccessible = $vivier !== null && ConsoleAccess::isMemberOf($user, $vivier);
+        $vivierAccessible = $vivier !== null && ConsoleAccess::peutLire($user, $vivier);
 
         if ($business === null && ! $vivierAccessible) {
             abort(403, 'Aucun univers accessible.');
@@ -74,6 +81,12 @@ class PersonTimelineController extends ConsoleController
         });
 
         $fiche = $business === null ? null : $this->fiche($business, $personKey);
+
+        // Personne effacée (art. 17) : la ligne existe, mais aucune identité ne sort, ni par la fiche ni par `subjects` / `data`.
+        if (($fiche['efface'] ?? false) === true) {
+            $subjects = [];
+            $activities = [];
+        }
 
         return $this->ok(($fiche === null ? [] : ['fiche' => $fiche]) + [
             'person_key' => $personKey,
@@ -104,33 +117,76 @@ class PersonTimelineController extends ConsoleController
 
     /**
      * G1-E — la fiche d'action de la personne (contact business), y compris RETIRÉ par la console (pour le restaurer).
-     * Absente si la personne a été mise à l'écart (RGPD) ou n'a aucun contact utilisable : aucun geste proposé.
-     * Aucune table `envoi_*` n'est lue (`envois` reste vide, à brancher par un lot Envoi).
+     * Lot 3 F7 : une personne mise à l'écart ou effacée garde sa fiche (jamais de disparition) ; `ecart` / `efface` disent
+     * pourquoi, et toutes les actions se ferment. `envois` (5 derniers), `canaux` et `etat_prospection` sont LUS, jamais stockés.
      *
      * @return array<string, mixed>|null
      */
     private function fiche(string $workspaceId, string $personKey): ?array
     {
         return WorkspaceContext::run($workspaceId, function () use ($workspaceId, $personKey): ?array {
-            $ecart = DB::selectOne("SELECT 1 AS x FROM contacts WHERE workspace_id = ? AND person_key = ? AND metadata ?? 'mis_a_l_ecart_le' LIMIT 1", [$workspaceId, $personKey]);
-            if ($ecart !== null) {
-                return null;
-            }
             $c = DB::selectOne(
-                "SELECT c.id, c.first_name, c.last_name, c.email::text AS email, c.role, c.discovery_source, c.deleted_at,
+                "SELECT c.id, c.first_name, c.last_name, c.email::text AS email, c.role, c.discovery_source, c.deleted_at, c.company_id,
                         e.denomination, e.siren, e.lifecycle_stage
                  FROM contacts c LEFT JOIN companies e ON e.id = c.company_id AND e.workspace_id = c.workspace_id
-                 WHERE c.workspace_id = ? AND c.person_key = ? AND (c.deleted_at IS NULL OR c.metadata ?? 'retire_console_le')
-                 ORDER BY (c.deleted_at IS NOT NULL), c.id DESC LIMIT 1",
+                 WHERE c.workspace_id = ? AND c.person_key = ?
+                   AND (c.deleted_at IS NULL OR c.metadata ?? 'retire_console_le' OR c.metadata ?? 'mis_a_l_ecart_le')
+                 ORDER BY (c.deleted_at IS NOT NULL), (c.metadata ?? 'mis_a_l_ecart_le'), c.id DESC LIMIT 1",
                 [$workspaceId, $personKey],
             );
             if ($c === null) {
                 return null;
             }
+            // État RGPD, lu sur TOUTES les lignes du person_key : `efface` l'emporte sur `ecart`.
+            $efface = false;
+            $ecart = null;
+            $lignes = DB::select(
+                "SELECT COALESCE(metadata ->> 'mis_a_l_ecart_le', metadata ->> 'presentation_dementie_le') AS le,
+                        CASE WHEN metadata ?? 'mis_a_l_ecart_le' THEN metadata ->> 'motif' ELSE ? END AS motif FROM contacts
+                 WHERE workspace_id = ? AND person_key = ? AND (metadata ?? 'mis_a_l_ecart_le' OR metadata ?? 'presentation_dementie_le') ORDER BY id DESC",
+                [DementiPresentation::MOTIF, $workspaceId, $personKey],
+            );
+            foreach ($lignes as $l) {
+                if ($l->motif === MiseAEcart::MOTIF_EFFACEMENT) {
+                    $efface = true;
+                } elseif ($ecart === null) {
+                    $ecart = ['le' => (string) $l->le, 'motif' => (string) ($l->motif ?? '')];
+                }
+            }
+            $retire = DB::selectOne("SELECT to_char(deleted_at AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD\"T\"HH24:MI:SS') AS le FROM contacts WHERE workspace_id = ? AND id = ? AND deleted_at IS NOT NULL", [$workspaceId, $c->id]);
+            $cliente = $c->lifecycle_stage === 'client';
+
+            if ($efface) {
+                return [
+                    'contact_id' => (int) $c->id,
+                    'first_name' => '',
+                    'last_name' => 'Personne effacée',
+                    'email' => '',
+                    'fonction' => '',
+                    'organisation' => '',
+                    'etape' => '',
+                    'provenance' => '',
+                    'retire_le' => $retire?->le,
+                    'droit_ecrire' => ['verdict' => 'non', 'raison' => 'efface'],
+                    'envois' => [],
+                    'canaux' => [],
+                    'etat_telephone' => StatutTelephone::OPPOSE,
+                    'motif_telephone' => StatutTelephone::PERSONNE,
+                    'rappel_le' => null,
+                    'rappel_note' => null,
+                    'ecart' => null,
+                    'efface' => true,
+                    'etat_prospection' => EtatProspection::pour(true, false, $cliente, false, false, false, false),
+                ];
+            }
+
             $courriel = is_string($c->email) ? $c->email : null;
+            $adresseFermee = false;
             try {
-                $v = (new StatutOpposition)->pourLignes($workspaceId, [$c->id => ['email' => $courriel, 'siren' => is_string($c->siren) ? $c->siren : null]]);
+                $ligne = ['email' => $courriel, 'siren' => is_string($c->siren) ? $c->siren : null];
+                $v = (new StatutOpposition)->pourLignes($workspaceId, [$c->id => $ligne]);
                 $oppose = ($v[$c->id]['opposee'] ?? true) === true; // sans verdict : échec fermé
+                $adresseFermee = $oppose && (new StatutOpposition)->adresseSeuleFermee($workspaceId, $ligne);
             } catch (\Throwable) {
                 $oppose = true;
             }
@@ -140,7 +196,14 @@ class PersonTimelineController extends ConsoleController
                    AND payload ->> 'surface' = 'fiche:rappel' AND due_at IS NOT NULL ORDER BY due_at, id LIMIT 1",
                 [$workspaceId, $c->id],
             );
-            $retire = DB::selectOne("SELECT to_char(deleted_at AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD\"T\"HH24:MI:SS') AS le FROM contacts WHERE workspace_id = ? AND id = ? AND deleted_at IS NOT NULL", [$workspaceId, $c->id]);
+            $canaux = app(CanauxContact::class)->lire($workspaceId, $personKey)['canaux'];
+            $historique = app(EnvoisContact::class)->pour($workspaceId, $personKey);
+            $etats = array_column($historique['envois'], 'etat');
+            $classements = array_column($historique['reponses'], 'classement');
+            $affaire = $c->company_id !== null && DB::table('deals')->where('workspace_id', $workspaceId)->where('company_id', $c->company_id)
+                ->whereIn('etape', ['rendez_vous', 'devis', 'gagne'])->exists();
+            $telephone = (new EtatAppel)->pourContact($workspaceId, (int) $c->id);
+            $toutOppose = $canaux !== [] && count(array_filter($canaux, static fn (array $k): bool => $k['etat'] === 'oppose')) === count($canaux);
 
             return [
                 'contact_id' => (int) $c->id,
@@ -152,12 +215,31 @@ class PersonTimelineController extends ConsoleController
                 'etape' => (string) ($c->lifecycle_stage ?? 'nouveau'),
                 'provenance' => (string) ($c->discovery_source ?? ''),
                 'retire_le' => $retire?->le,
-                'droit_ecrire' => $oppose
-                    ? ['verdict' => 'non', 'raison' => 'opposition']
-                    : ['verdict' => 'prudence', 'raison' => 'verifier_avant_envoi'],
-                'envois' => [],
+                'droit_ecrire' => match (true) {
+                    $ecart !== null => ['verdict' => 'non', 'raison' => 'ecarte'],
+                    $adresseFermee => ['verdict' => 'non', 'raison' => 'adresse_fermee'],
+                    $oppose => ['verdict' => 'non', 'raison' => 'opposition'],
+                    default => ['verdict' => 'prudence', 'raison' => 'verifier_avant_envoi'],
+                },
+                'envois' => array_slice($historique['envois'], 0, 5),
+                'canaux' => $canaux,
+                // Le verdict même que l'appel et le rappel recevront : l'écran ne propose pas ce que le serveur refuserait (409).
+                'etat_telephone' => $telephone['etat'],
+                // `numero` : seul ce numéro est opposé, on ne dit pas que la personne a refusé.
+                'motif_telephone' => $telephone['motif'],
                 'rappel_le' => $rappel?->le,
                 'rappel_note' => $rappel?->title,
+                'ecart' => $ecart,
+                'efface' => false,
+                'etat_prospection' => EtatProspection::pour(
+                    false,
+                    $ecart !== null || $toutOppose,
+                    $cliente,
+                    $affaire || array_intersect($classements, ['interesse', 'question']) !== [],
+                    $classements !== [],
+                    in_array('parti', $etats, true),
+                    in_array('en_file', $etats, true),
+                ),
             ];
         });
     }

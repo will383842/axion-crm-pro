@@ -45,6 +45,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/envoi/boites/{id}/acces-imap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Poser l'accès de relève (IMAP) d'une boîte
+         * @description Permission requise, `workspaces.manage` (403 sinon). ÉCRITURE SEULE : le mot de passe est chiffré,
+         *     jamais relu, jamais renvoyé ni journalisé ; aucune connexion IMAP n'est ouverte. Hôte de la liste
+         *     fermée, port 993. Boîte d'un autre espace : 404.
+         */
+        put: operations["poserAccesImapBoite"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/envoi/boites/{id}/reactiver": {
         parameters: {
             query?: never;
@@ -58,6 +80,8 @@ export interface paths {
          * Réactiver une boîte suspendue
          * @description Permission requise, `workspaces.manage` (403 sinon). Refusée (409) tant
          *     qu'une pause de frein ou une pause automatique est active.
+         *     ENV-L4B : en-tête `X-Code-Confirmation` exigé (code de double authentification, à usage unique) ; 403 `double_auth_requise`,
+         *     `confirmation_requise` ou `confirmation_refusee`, 429 `trop_d_essais`.
          */
         post: operations["reactiverBoite"];
         delete?: never;
@@ -357,7 +381,7 @@ export interface paths {
         put?: never;
         /**
          * Vérifier les enregistrements DNS
-         * @description R15 — propriétaire seul. Lecture par le résolveur local, limitée à 6 appels par minute et par compte (429 au-delà).
+         * @description R15 — propriétaire seul. Lit en base le dernier résultat du contrôle DNS (écrit par la tâche planifiée `envoi:controle-dns`) : aucun appel réseau dans la requête. Limitée à 6 appels par minute et par compte (429 au-delà).
          *     N'interroge que les domaines de l'espace courant : domaine d'un autre espace ou inconnu = 404.
          */
         post: operations["verifierDns"];
@@ -376,6 +400,23 @@ export interface paths {
         };
         /** Présence des domaines et adresses IP sur les listes noires */
         get: operations["listerListesNoires"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/envoi/mise-en-route": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Mise en route de l'envoi, étape par étape (lecture seule, sans réseau) */
+        get: operations["lireMiseEnRoute"];
         put?: never;
         post?: never;
         delete?: never;
@@ -463,6 +504,17 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Accès de relève d'une boîte. Écriture seule ; le mot de passe n'est jamais relu. */
+        AccesImapBoite: {
+            /** @enum {string} */
+            hote: "imap.gmail.com" | "imap.mail.yahoo.com" | "imap.orange.fr" | "outlook.office365.com";
+            /** Format: email */
+            identifiant: string;
+            /** @enum {integer} */
+            port: 993;
+            /** Format: password */
+            secret: string;
+        };
         AdresseEnvoi: {
             adresse: string;
             /** @description Identifiant de la ressource de chauffe à reculer (`domaine:<nom>`). */
@@ -590,6 +642,19 @@ export interface components {
             /** @description Phrase en français, au vouvoiement, affichable telle quelle. */
             message: string;
         };
+        EtapeMiseEnRoute: {
+            /** @enum {string} */
+            code: "domaine" | "dns" | "signature" | "boite" | "serveur" | "chauffe" | "test";
+            detail: string;
+            /** @enum {string} */
+            etat: "pret" | "a_faire" | "a_verifier";
+            lien: {
+                libelle: string;
+                vers: string;
+            } | null;
+            que_faire: string | null;
+            titre: string;
+        };
         /**
          * @description Feu de santé (vert bon, ambre attention, rouge arrêté, bleu en montée, gris inconnu).
          * @enum {string}
@@ -607,6 +672,22 @@ export interface components {
             libelle: string | null;
             survenu_le: components["schemas"]["Horodatage"];
             type: components["schemas"]["TypeEvenementEnvoi"];
+        };
+        /**
+         * @description Ce que donnerait un STOP étendu à toute l'organisation, avant de le demander. Présent dans le détail d'une réponse, et dans la
+         *     liste pour une réponse traitée classée « stop ».
+         */
+        ExtensionStop: {
+            /**
+             * @description `enregistree` : un STOP sans date de fin vaut déjà pour cette entreprise. `entreprise_inconnue` (aucune entreprise certaine,
+             *     ou plusieurs possibles) et `sans_siren` : l'extension est impossible. `inconnu` : l'état n'a pas pu être lu.
+             * @enum {string}
+             */
+            etat: "possible" | "enregistree" | "entreprise_inconnue" | "sans_siren" | "inconnu";
+            /** @description L'entreprise est exclue des campagnes aujourd'hui (STOP ou liste du site). Nul si l'état est `inconnu`. */
+            exclue: boolean | null;
+            /** @description Entreprise visée (fiche gardée après une fusion). */
+            organisation: string | null;
         };
         /** @enum {string} */
         FluxEnvoi: "prospection" | "lettre";
@@ -646,6 +727,20 @@ export interface components {
             que_faire: string | null;
             verifie_le: components["schemas"]["Horodatage"];
         };
+        MiseEnRoute: {
+            domaine_id: string | null;
+            domaines: {
+                id: string;
+                nom: string;
+            }[];
+            envois_reels_actifs: boolean;
+            etapes: components["schemas"]["EtapeMiseEnRoute"][];
+            resume: {
+                a_faire: number;
+                a_verifier: number;
+                prets: number;
+            };
+        };
         /** @description Pendant l'absence, la boîte n'envoie plus et les réponses automatiques sont mises de côté. */
         ModeAbsence: {
             actif: boolean;
@@ -676,6 +771,7 @@ export interface components {
             /** Format: email */
             de: string;
             destinataire_id: components["schemas"]["Identifiant"] | null;
+            extension_stop?: components["schemas"]["ExtensionStop"];
             extrait: string;
             id: components["schemas"]["Identifiant"];
             nom: string | null;
@@ -903,6 +999,39 @@ export interface operations {
             404: components["responses"]["Erreur"];
         };
     };
+    poserAccesImapBoite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Identifiant"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccesImapBoite"];
+            };
+        };
+        responses: {
+            /** @description Accès posé (la dernière ligne fait foi). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        acces: "pose";
+                    };
+                };
+            };
+            403: components["responses"]["Erreur"];
+            404: components["responses"]["Erreur"];
+            422: components["responses"]["Erreur"];
+            429: components["responses"]["Erreur"];
+        };
+    };
     reactiverBoite: {
         parameters: {
             query?: never;
@@ -918,6 +1047,7 @@ export interface operations {
             403: components["responses"]["Erreur"];
             404: components["responses"]["Erreur"];
             409: components["responses"]["Erreur"];
+            429: components["responses"]["Erreur"];
         };
     };
     enregistrerReglagesBoite: {
@@ -1220,7 +1350,8 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    flux: components["schemas"]["FluxEnvoi"];
+                    /** @enum {string} */
+                    flux: "prospection" | "lettre" | "reseau";
                     nom: string;
                 };
             };
@@ -1343,8 +1474,17 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /**
+                         * @description État du dernier contrôle : jamais (jamais contrôlé), perime (plus de 48 h), incomplet (un enregistrement non contrôlé), ko (point bloquant).
+                         * @enum {string}
+                         */
+                        controle: "ok" | "ko" | "jamais" | "perime" | "incomplet";
+                        /** Format: date-time */
+                        controle_le: string | null;
                         dns: components["schemas"]["EnregistrementDns"][];
+                        message: string;
                         pause: boolean;
+                        /** @description Vrai seulement si tous les enregistrements du plan ont été contrôlés, sans point bloquant en échec, il y a moins de 48 h. */
                         pret: boolean;
                     };
                 };
@@ -1374,6 +1514,31 @@ export interface operations {
                     };
                 };
             };
+        };
+    };
+    lireMiseEnRoute: {
+        parameters: {
+            query?: {
+                domaine_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Les sept étapes pour le domaine choisi. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MiseEnRoute"];
+                };
+            };
+            401: components["responses"]["Erreur"];
+            403: components["responses"]["Erreur"];
+            404: components["responses"]["Erreur"];
         };
     };
     listerServeurs: {

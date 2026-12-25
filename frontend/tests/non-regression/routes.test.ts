@@ -58,18 +58,15 @@ const PHOTO = resolve(RACINE, '../backend/tests/Feature/NonRegression/instantane
 // Filet modifié : pourquoi. DM1-COM : code reçu par e-mail, appareils de confiance, codes de secours et export du
 // registre des oppositions. Servis par le faux serveur de la démo ; les routes serveur sont prévues aux lots S3 et
 // S12 (authentification par code e-mail) et au lot RGPD, qui retireront ces lignes.
-// Filet modifié : pourquoi. DM1-ATR (#393) : « Annuler la fusion » des doublons. Cet appel ne part que si la
-// liste des doublons annonce `meta.fusions_recentes`, ce que le vrai serveur n'envoie pas (il annule par la
-// commande `crm:doublons:fusionner --annuler`) : en production, aucun bouton ne l'appelle ; la démo le sert
-// (`src/demo/handlers/crm/a-traiter.handlers.ts`). La route serveur est prévue au lot serveur du CRM, qui
-// retirera cette ligne. La liste reste FERMÉE : tout autre appel sans route fait toujours rougir.
+// Filet modifié : pourquoi. D1 : « Annuler la fusion » a sa route serveur (`POST /doublons/fusions/{fusion}/annuler`, photo NR-20) ; l'écart de DM1-ATR (#393) est retiré.
 // Filet modifié : pourquoi. F-SEQ : liste, fiche, pause et reprise des séquences d'Envoi. Ces appels ne partent que
 // si Envoi est actif (absent en production) et sont servis par le faux serveur de la démo ; les routes serveur
 // existent (T-SEQ) mais la photo NR-20 n'est pas régénérée (elle ne liste aucune route Envoi). Les quatre lignes
 // restent. La liste reste FERMÉE : tout autre appel sans route fait toujours rougir.
 // Filet modifié : pourquoi. ENV-ECARTEES et ENV-REPUTATION-N : écran Adresses écartées (lecture) et saisie groupée de réputation (lot). Les routes serveur existent (conformite.php, reputation.php) mais la photo NR-20 ne liste aucune route Envoi (module absent en production), mêmes raisons que R18. Liste toujours fermée, aucune ligne retirée.
+// Filet modifié : pourquoi. Lot 4 (Accueil) : « Réponses sur 30 jours » lit `GET /envoi/resultats/courbe`. La route serveur existe (`backend/routes/envoi/resultats.php`, `users.manage`) mais la photo NR-20 ne liste aucune route Envoi (module absent en production), mêmes raisons que `GET /envoi/resultats`. Une ligne ajoutée, aucune retirée ; la liste reste FERMÉE.
+// Filet modifié : pourquoi. Opposer un numéro : l'écran demande d'abord combien de fiches le portent (`POST /envoi/opposition/apercu-numero`, `backend/routes/envoi/conformite.php`). La photo NR-20 ne liste aucune route Envoi (module absent en production). Une ligne ajoutée, aucune retirée ; la liste reste FERMÉE.
 const ECARTS_CONNUS: string[] = [
-  'POST /api/v1/doublons/fusions/{p}/annuler',
   // DM2-CAM — liste, calendrier et suivi des campagnes.
   'GET /api/v1/envoi/campagnes',
   'GET /api/v1/envoi/campagnes/calendrier',
@@ -99,6 +96,7 @@ const ECARTS_CONNUS: string[] = [
   'GET /api/v1/envoi/envois/chercher',
   'GET /api/v1/envoi/feu-vert',
   'GET /api/v1/envoi/resultats',
+  'GET /api/v1/envoi/resultats/courbe',
   'GET /api/v1/envoi/sante',
   'POST /api/v1/envoi/feu-vert/{p}/fait',
   'POST /api/v1/envoi/sante/test',
@@ -158,6 +156,7 @@ const ECARTS_CONNUS: string[] = [
   'POST /api/v1/envoi/feu-vert/decision',
   // F-LN — import des listes de refus : appel littéral dans ImportListeRefus.tsx ; la route serveur est la PR #573 (P1-LN-B).
   // Filet modifié : pourquoi — un nouvel appel littéral à une route absente du filet d'origine, servi par le faux serveur de la démo.
+  'POST /api/v1/envoi/opposition/apercu-numero',
   'POST /api/v1/envoi/opposition/import',
   // F3-B2 — ajout d'une boîte (code puis mot de passe) : appels littéraux dans AjoutBoite.tsx ; routes servies par F3-B1 (#705).
   // Filet modifié : pourquoi — écart décidé par le pilotage (escalade de #680, tranchée par le fondateur), deux entrées seulement.

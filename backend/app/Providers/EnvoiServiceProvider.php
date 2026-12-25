@@ -33,6 +33,7 @@ use App\Envoi\Imap\RecepteurRetours;
 use App\Envoi\Imap\RecepteurRetoursCrm;
 use App\Envoi\Imap\RecepteurRetoursEnChaine;
 use App\Envoi\Imap\RecepteurRetoursFreins;
+use App\Envoi\Imap\RecepteurRetoursInformation;
 use App\Envoi\Imap\RecepteurRetoursReponses;
 use App\Envoi\Imap\RecepteurRetoursSequence;
 use App\Envoi\Imap\RegistreMessagesEnvoyes;
@@ -41,7 +42,7 @@ use App\Envoi\Imap\ReleveImap;
 use App\Envoi\ListesNoires\AlerteurJournal;
 use App\Envoi\ListesNoires\DepotControles;
 use App\Envoi\ListesNoires\DepotControlesDb;
-use App\Envoi\ListesNoires\ResolveurSysteme;
+use App\Envoi\ListesNoires\ResolveurDedie;
 use App\Envoi\ListesNoires\SourceRessources;
 use App\Envoi\ListesNoires\SourceRessourcesDb;
 use App\Envoi\ListesNoires\SurveillanceListes;
@@ -116,10 +117,11 @@ class EnvoiServiceProvider extends ServiceProvider
             $app->make(CommandeurServeur::class),
             (array) config('envoi.sante'),
         ));
+        $this->app->bind(\App\Envoi\ListesNoires\ResolveurDns::class, static fn (): ResolveurDedie => new ResolveurDedie((string) config('envoi.listes_noires.resolveur')));
         $this->app->singleton(DepotControles::class, DepotControlesDb::class);
         $this->app->singleton(SourceRessources::class, SourceRessourcesDb::class);
         $this->app->singleton(SurveillanceListes::class, fn ($app) => new SurveillanceListes(
-            new ResolveurSysteme,
+            $app->make(\App\Envoi\ListesNoires\ResolveurDns::class),
             $app->make(DepotControles::class),
             new AlerteurJournal($app->make(DepotSocle::class)),
             array_values(array_map('strval', (array) config('envoi.listes_noires.zones_ip'))),
@@ -140,6 +142,8 @@ class EnvoiServiceProvider extends ServiceProvider
             fn (): ?string => WorkspaceContext::current(),
             $app->make(GardeChauffe::class),
             $app->make(DepotTentatives::class),
+            null,
+            (int) config('envoi.plafond_global_borne'),
         ));
 
         // M3 — relève IMAP branchée. Ordre de la chaîne (docs/envoi/rebonds-plaintes-k11.md) : 1. CRM (arrêts permanents,
@@ -148,6 +152,7 @@ class EnvoiServiceProvider extends ServiceProvider
         // Aucune écriture dans `envoi_drapeaux`. Tout reste derrière ENVOI_RELEVE_ACTIF (faux) et ENVOI_REEL_ACTIF (faux).
         $this->app->bind(RecepteurRetours::class, fn ($app) => new RecepteurRetoursEnChaine(
             new RecepteurRetoursCrm,
+            new RecepteurRetoursInformation, // art. 14 ; avant les freins : même ordre de verrous que `TirageEvenements`
             new RecepteurRetoursFreins($app->make(AppliquerRetour::class)),
             RecepteurRetoursSequence::parDefaut(),
             $app->make(RecepteurRetoursReponses::class),

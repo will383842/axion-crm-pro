@@ -22,6 +22,12 @@ final class SelectionRefusee extends \RuntimeException
         return new self('cible_introuvable', false, 'La cible de la campagne est introuvable.');
     }
 
+    /** Segment en calcul, ou dernier calcul pas allé au bout : ses membres sont vides ou partiels. */
+    public static function segmentIncomplet(string $message): self
+    {
+        return new self('segment_incomplet', true, $message);
+    }
+
     public static function cibleNonSupportee(): self
     {
         return new self('cible_non_supportee', false, 'Une cible par identifiants de contacts n\'est pas prise en charge.');
@@ -42,6 +48,11 @@ final class SelectionRefusee extends \RuntimeException
         return new self('filtre_origine_inactif', false, 'Le filtre par réseau d\'origine est inactif dans cet espace : rien n\'est sélectionné.');
     }
 
+    public static function exclusionsIllisibles(string $message = ExclusionsLibres::MESSAGE): self
+    {
+        return new self('exclusions_illisibles', false, $message);
+    }
+
     public static function lectureOrigineImpossible(\Throwable $prev): self
     {
         return new self('lecture_origine_impossible', true, 'Les origines n\'ont pas pu être lues : aucun destinataire n\'est rendu.', $prev);
@@ -55,5 +66,10 @@ final class SelectionRefusee extends \RuntimeException
     public static function tailleInvalide(): self
     {
         return new self('taille_invalide', false, 'La taille du lot est de 1 à 500 et le curseur positif ou nul.');
+    }
+
+    public static function adressesApporteursIndisponibles(): self
+    {
+        return new self('adresses_apporteurs_indisponibles', false, 'Aucune source d\'adresses des apporteurs n\'est branchée : la lettre du réseau ne part vers personne.');
     }
 }

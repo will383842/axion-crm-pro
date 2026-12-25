@@ -1,7 +1,9 @@
 <?php
 
+use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\ProspectionLinkedIn\Arret;
+use App\ProspectionLinkedIn\ControlesProspect;
 use App\ProspectionLinkedIn\FileDuJour;
 use App\ProspectionLinkedIn\Plafonds;
 use App\Support\ListeSuppression;
@@ -10,6 +12,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
 /*
@@ -168,6 +171,53 @@ test('opposition par SIREN d\'une fiche rattachée ⇒ écarté', function () {
         WorkspaceContext::run($ws, static fn () => (new RegistreOppositionManuel)->inscrire($ws, 'organisation', '123456782', 'test', 'le fondateur'));
         fdjSous($mode, $ws, function () use ($ws, $exp, $oppose, $mode) {
             expect((new FileDuJour)->construire($ws, $exp, fdjJeudi())['prospects'])->toBe([], $mode)->and(fdjEtat($ws, $oppose))->toBe('ecarte');
+        });
+    }
+});
+
+test('entreprise à ne pas démarcher (liste du site ou STOP étendu) ⇒ refusée sans être écartée ; la levée du site la rend, jamais un STOP', function () {
+    foreach (FDJ_MODES as $mode) {
+        $ws = fdjEspace();
+        $exp = fdjExpediteur();
+        $site = fdjProspect($ws, $exp, ['siren' => '920000007']);
+        $stop = fdjProspect($ws, $exp, ['contact_id' => fdjContact($ws, 'collegue@example.test', '930000005')]);
+        $libre = fdjProspect($ws, $exp, ['score' => 70]);
+        $lignes = fn (): array => array_values(DB::table('pl_prospects')->where('workspace_id', $ws)->orderBy('id')->get()->all());
+        NePasDemarcher::recevoir($ws, [['siren' => '920000007', 'siret' => null, 'fin_le' => null]]);
+        WorkspaceContext::run($ws, static fn () => NePasDemarcher::exclureSansFin($ws, '930000005'));
+
+        fdjSous($mode, $ws, function () use ($ws, $exp, $site, $stop, $libre, $mode, $lignes) {
+            expect((new FileDuJour)->construire($ws, $exp, fdjJeudi())['prospects'])->toBe([$libre], $mode)
+                ->and(fdjEtat($ws, $site))->toBe('qualifie')->and(fdjEtat($ws, $stop))->toBe('qualifie');   // une exclusion se lève : rien de définitif
+            $motifs = array_map(static fn (object $l): string => json_decode((string) $l->details, true)['motif'], fdjJournal($ws, 'controle_refuse'));
+            expect($motifs)->toBe(['ne_pas_demarcher', 'ne_pas_demarcher'])
+                ->and((new ControlesProspect)->aNePasDemarcher($ws, WorkspaceContext::run($ws, $lignes)))->toEqualCanonicalizing([$site, $stop]);
+        });
+
+        // Le site lève les deux : seule celle qu'il avait posée redevient libre.
+        NePasDemarcher::recevoir($ws, [['siren' => '920000007', 'siret' => null, 'fin_le' => '2026-01-01'], ['siren' => '930000005', 'siret' => null, 'fin_le' => '2026-01-01']]);
+        fdjSous($mode, $ws, function () use ($ws, $exp, $site, $libre, $mode) {
+            expect((new FileDuJour)->construire($ws, $exp, fdjJeudi())['prospects'])->toEqualCanonicalizing([$site, $libre], $mode);
+        });
+    }
+});
+
+test('deux SIREN différents (prospect et fiche rattachée) : un seul refusé suffit, dans un sens comme dans l\'autre', function () {
+    foreach (FDJ_MODES as $mode) {
+        $ws = fdjEspace();
+        $exp = fdjExpediteur();
+        [$registre, $exclue] = ['123456782', '930000005'];
+        $prospect = static fn (string $saisi, string $fiche, string $email): string => fdjProspect($ws, $exp, ['siren' => $saisi, 'contact_id' => fdjContact($ws, $email, $fiche)]);
+        $opposes = [$prospect('920000007', $registre, 'a@example.test'), $prospect($registre, '920000015', 'b@example.test')];
+        $exclus = [$prospect('920000023', $exclue, 'c@example.test'), $prospect($exclue, '920000031', 'd@example.test')];
+        $libre = $prospect('920000049', '920000056', 'e@example.test');
+        WorkspaceContext::run($ws, static function () use ($ws, $registre, $exclue): void {
+            (new RegistreOppositionManuel)->inscrire($ws, 'organisation', $registre, 'test', 'le fondateur');
+            NePasDemarcher::exclureSansFin($ws, $exclue);
+        });
+        fdjSous($mode, $ws, function () use ($ws, $exp, $opposes, $exclus, $libre, $mode) {
+            expect((new FileDuJour)->construire($ws, $exp, fdjJeudi())['prospects'])->toBe([$libre], $mode)
+                ->and(array_map(static fn (string $id): string => fdjEtat($ws, $id), [...$opposes, ...$exclus]))->toBe(['ecarte', 'ecarte', 'qualifie', 'qualifie'], $mode);
         });
     }
 });
@@ -336,6 +386,26 @@ test('opposition posée PENDANT la construction ⇒ relue avant l\'UPDATE : éca
     }
 });
 
+test('« à ne pas démarcher » posé PENDANT la construction ⇒ relu avant l\'UPDATE : pas en file, pas écarté ; illisible ⇒ file vide', function () {
+    foreach (FDJ_MODES as $mode) {
+        $ws = fdjEspace();
+        $exp = fdjExpediteur();
+        $p = fdjProspect($ws, $exp, ['siren' => '940000003']);
+        $libre = fdjProspect($ws, $exp, ['score' => 70]);
+        fdjSous($mode, $ws, function () use ($ws, $exp, $p, $libre, $mode) {
+            $file = new FileDuJour(avantEcriture: static fn () => NePasDemarcher::recevoir($ws, [['siren' => '940000003', 'siret' => null, 'fin_le' => null]]));
+            expect($file->construire($ws, $exp, fdjJeudi())['prospects'])->toBe([$libre], $mode)
+                ->and(fdjEtat($ws, $p))->toBe('qualifie');   // une exclusion se lève : rien de définitif
+        });
+        fdjSous($mode, $ws, function () use ($ws, $exp, $p, $mode) {
+            $r = (new FileDuJour(avantEcriture: static fn () => fdjCasser($mode, 'entreprises_ne_pas_demarcher')))->construire($ws, $exp, fdjJeudi());
+            expect($r['prospects'])->toBe([], $mode)->and($r['raison'])->toBe('controle_illisible');
+            DB::statement('RESET ROLE');
+            expect(fdjEtat($ws, $p))->toBe('qualifie');
+        });
+    }
+});
+
 test('opposition posée PENDANT la construction + registre illisible à la relecture ⇒ file vide, alerte, état inchangé', function () {
     foreach (FDJ_MODES as $mode) {
         $ws = fdjEspace();
@@ -401,3 +471,18 @@ test('aucune suppression : la file ne retire ni prospect ni journal', function (
         . file_get_contents(base_path('app/ProspectionLinkedIn/Plafonds.php')) . file_get_contents(base_path('app/ProspectionLinkedIn/Arret.php'));
     expect($sources)->not->toContain('->delete(')->not->toContain('DELETE FROM')->not->toContain('TRUNCATE')->not->toContain('Http::');
 });
+
+test('un rebond de l’adresse ne marque jamais le prospect opposé ; un refus, si', function (string $motif, bool $libre) {
+    $ws = F::espace();
+    $contact = F::contact($ws, F::fiche($ws, 'ZZ LIBRE'), 'Zed', 'Zz-Prospect', ['email' => 'zed@zz-a.example']);
+    ListeSuppression::inscrire('zed@zz-a.example', $motif, 'test');
+    $prospect = (object) ['id' => (string) Str::uuid(), 'linkedin_slug' => 'zz-prospect-fictif', 'contact_id' => $contact, 'siren' => null];
+
+    expect((new ControlesProspect)->opposes($ws, [$prospect]))->toBe($libre ? [] : [$prospect->id]);
+})->with([
+    'rebond dur' => [ListeSuppression::REBOND_DUR, true],
+    'rebonds temporaires répétés' => [ListeSuppression::REBOND_TEMPORAIRE, true],
+    'syntaxe invalide' => [ListeSuppression::SYNTAXE_INVALIDE, true],
+    'plainte' => [ListeSuppression::PLAINTE, false],
+    'décision humaine' => [ListeSuppression::MANUEL, false],
+]);

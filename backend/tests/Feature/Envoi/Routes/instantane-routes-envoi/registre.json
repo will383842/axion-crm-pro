@@ -1,0 +1,4 @@
+[
+    {"methode": "POST", "uri": "api/v1/envoi/registre/contenus/{id}/lecture", "middlewares": ["api", "auth:sanctum", "first-login", "permission:companies.view", "workspace"]},
+    {"methode": "POST", "uri": "api/v1/envoi/registre/export", "middlewares": ["api", "auth:sanctum", "first-login", "permission:data.export", "workspace"]}
+]

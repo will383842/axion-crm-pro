@@ -3,11 +3,13 @@
 namespace App\Services\Legal;
 
 use App\Crm\Identite\CleDePersonne;
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Models\Company;
 use App\Services\Email\EmailConfidenceService;
 use App\Services\Email\MxEmailValidator;
 use App\Services\Http\SsrfGuard;
+use App\Services\Waterfall\EcritureSiInchangee;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -100,7 +102,7 @@ class MentionsLegalesScraperService
      *
      * @var array<string, array<int, string>>
      */
-    private const SERVICE_ROLE_MAP = [
+    public const SERVICE_ROLE_MAP = [
         'Commercial' => ['commercial', 'commerciale', 'sales', 'vente', 'ventes', 'devis'],
         'Comptabilité' => ['compta', 'comptabilite', 'facturation', 'facture', 'billing', 'finance', 'finances'],
         'Ressources humaines' => ['rh', 'recrut', 'recrutement', 'emploi', 'job', 'jobs', 'career', 'careers', 'candidature'],
@@ -111,6 +113,9 @@ class MentionsLegalesScraperService
         'Achats' => ['achat', 'achats', 'purchasing', 'procurement', 'fournisseur', 'fournisseurs'],
         'Contact général' => ['contact', 'info', 'infos', 'information', 'accueil', 'hello', 'bonjour', 'welcome', 'mail', 'societe'],
     ];
+
+    /** Le dernier `scrape()` a lu une adresse opposée ou en rebond dur : elle n'est pas écrite. */
+    public bool $adresseEcartee = false;
 
     public function __construct(
         private readonly ?MxEmailValidator $emailValidator = null,
@@ -142,6 +147,7 @@ class MentionsLegalesScraperService
      */
     public function scrape(Company $company): bool
     {
+        $this->adresseEcartee = false;
         if (! $company->website) {
             return false;
         }
@@ -151,8 +157,20 @@ class MentionsLegalesScraperService
             return false;
         }
 
-        $emails = $this->extractAllUsableEmails($body);
-        $phones = $this->extractAllPhones($body);
+        // UN filtre pour tout ce qui suit (contacts, email_generic, phone, contact_channels), relu APRÈS la lecture du site.
+        $lues = $this->extractAllUsableEmails($body);
+        ['opposee' => $opposee, 'adresses' => $emails, 'numeros' => $phones] = GardeCoordonnees::filtrer(
+            (string) $company->workspace_id,
+            $lues,
+            $this->extractAllPhones($body),
+            $company->siren,
+            $company->email_generic,
+            (int) $company->id,
+        );
+        $this->adresseEcartee = count($emails) < count($lues);
+        if ($opposee) {
+            return false;
+        }
 
         $signals = $company->signals ?? [];
         $dirigeants = $signals['legal']['dirigeants'] ?? [];
@@ -189,13 +207,11 @@ class MentionsLegalesScraperService
             $genericEmail = $acceptedEmails[0];
         }
 
-        // Backfill company-level — n'écrase jamais l'existant.
-        if (! $company->email_generic && $genericEmail) {
-            $company->email_generic = $genericEmail;
-        }
-        if (! $company->phone && ! empty($phones)) {
-            $company->phone = $phones[0];
-        }
+        // Backfill company-level — n'écrase jamais l'existant, ni une saisie arrivée pendant la lecture du site.
+        EcritureSiInchangee::poser($company, array_filter([
+            'email_generic' => $company->email_generic ? null : $genericEmail,
+            'phone' => $company->phone ? null : ($phones[0] ?? null),
+        ]));
 
         // Liste COMPLETE conservée — aucun email/téléphone perdu.
         $channels = $signals['contact_channels'] ?? [];

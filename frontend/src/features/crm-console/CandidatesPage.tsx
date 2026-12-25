@@ -9,11 +9,11 @@
  * Aucune suppression automatique (L3c-0) : `purge_prevue_le` vaut toujours
  * `null` et n'est plus affiché.
  */
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
   Card,
+  Chiffre,
   EmptyState,
   KpiCard,
   PageHeader,
@@ -24,7 +24,9 @@ import {
 } from '@/components/ui';
 import type { TabItem } from '@/components/ui';
 import { api } from '@/lib/api';
+import { AfficherLaSuite } from '@/components/listes/AfficherLaSuite';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
+import { useEtatListe } from '@/hooks/useEtatListe';
 import { ConsoleGate, ConsoleListSkeleton } from './ConsoleGate';
 import {
   CANDIDATE_FAMILIES,
@@ -57,8 +59,9 @@ export function CandidatesPage() {
 }
 
 function CandidatesContent() {
-  const [tab, setTab] = useState<TabId>('tous');
-  const [search, setSearch] = useState('');
+  const { etat, page, filtrer, allerPage } = useEtatListe({ type: 'tous', recherche: '' }, { permis: { type: ['tous', ...CANDIDATE_FAMILIES] }, prives: ['recherche'] });
+  const tab = etat.type as TabId;
+  const search = etat.recherche;
   // G42-010 — anti-rebond de 300 ms AVANT la requete.
   //
   // Mesure du 2026-08-20 sur `/companies`, meme cablage (voir
@@ -74,12 +77,16 @@ function CandidatesContent() {
     queryFn: async () => (await api.get<CountsResponse>('/crm/candidates/counts')).data,
   });
 
-  const list = useQuery<CursorResponse<CandidateRow>>({
+  // Le serveur rend 50 candidats et un curseur : sans la suite, le 51e était inatteignable.
+  const list = useInfiniteQuery({
     queryKey: ['crm', 'candidates', tab, rechercheDifferee],
-    queryFn: async () => {
+    initialPageParam: '',
+    getNextPageParam: (derniere: CursorResponse<CandidateRow>) => derniere.meta.next_cursor ?? undefined,
+    queryFn: async ({ pageParam }) => {
       const params = new URLSearchParams({ per_page: '50' });
       if (tab !== 'tous') params.set('relation_type', tab);
       if (rechercheDifferee.trim().length > 0) params.set('q', rechercheDifferee.trim());
+      if (pageParam !== '') params.set('cursor', pageParam);
       return (await api.get<CursorResponse<CandidateRow>>(`/crm/candidates?${params.toString()}`)).data;
     },
     placeholderData: (previous) => previous,
@@ -88,16 +95,20 @@ function CandidatesContent() {
   const byFamily = counts.data?.by_relation_type ?? {};
   const byStage = counts.data?.by_lifecycle_stage ?? {};
 
+  // Tant que les compteurs ne sont pas lus, aucun « 0 » : ce serait affirmer un vivier traité.
+  const compteursLus = counts.data !== undefined;
+  const etape = (n: number | undefined) => <Chiffre valeur={compteursLus ? (n ?? 0) : null} enAttente />;
+
   const tabs: Array<TabItem<TabId>> = [
-    { id: 'tous', label: 'Tous les candidats', count: counts.data?.total ?? 0 },
+    { id: 'tous', label: 'Tous les candidats', ...(compteursLus ? { count: counts.data.total ?? 0 } : {}) },
     ...CANDIDATE_FAMILIES.map((family) => ({
       id: family,
       label: CANDIDATE_FAMILY_LABELS[family],
-      count: byFamily[family] ?? 0,
+      ...(compteursLus ? { count: byFamily[family] ?? 0 } : {}),
     })),
   ];
 
-  const rows = list.data?.data ?? [];
+  const rows = list.data?.pages.flatMap((p) => p.data) ?? [];
 
   /**
    * 🔴 D25-001 — « À qualifier : 0 » est un mensonge quand rien n'a été lu.
@@ -145,17 +156,17 @@ function CandidatesContent() {
       <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {/* « À qualifier » est le SEUL compteur qui appelle une action : c'est
             l'écran anti-« 71 candidatures jamais triées ». */}
-        <KpiCard label="À qualifier" value={byStage['nouveau'] ?? 0} tone="amber" />
-        <KpiCard label="Présélection" value={byStage['preselection'] ?? 0} tone="sky" />
-        <KpiCard label="Entretien" value={byStage['entretien'] ?? 0} tone="violet" />
-        <KpiCard label="Conservés en vivier" value={byStage['vivier'] ?? 0} tone="slate" />
+        <KpiCard label="À qualifier" value={etape(byStage['nouveau'])} tone="amber" />
+        <KpiCard label="Présélection" value={etape(byStage['preselection'])} tone="sky" />
+        <KpiCard label="Entretien" value={etape(byStage['entretien'])} tone="violet" />
+        <KpiCard label="Conservés en vivier" value={etape(byStage['vivier'])} tone="slate" />
       </div>
 
-      <Tabs items={tabs} value={tab} onChange={setTab} className="mb-4" />
+      <Tabs items={tabs} value={tab} onChange={(type) => filtrer({ type })} className="mb-4" />
 
       <Toolbar
         left={
-          <SearchInput label="Rechercher un candidat" value={search} onChange={setSearch} placeholder="Nom, prénom, e-mail…" className="w-72" />
+          <SearchInput label="Rechercher un candidat" value={search} onChange={(recherche) => filtrer({ recherche })} placeholder="Nom, prénom, e-mail…" className="w-72" />
         }
       />
 
@@ -227,6 +238,7 @@ function CandidatesContent() {
                 </li>
               ))}
             </ul>
+            <AfficherLaSuite liste={list} page={page} allerPage={allerPage} affichees={rows.length} />
           </Card>
         )}
       </div>

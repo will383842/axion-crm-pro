@@ -12,7 +12,7 @@
  *  5. dans le menu, la pastille est sur la bonne entrée, et seulement là.
  */
 import { describe, it, expect, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 
@@ -47,7 +47,7 @@ const {
 } = await import('@/features/a-traiter/compteurs');
 import { TOUS_LES_DROITS } from '../helpers/droits-menu';
 
-const { Sidebar } = await import('@/components/layout/Sidebar');
+const { MenuLateral } = await import('@/components/layout/MenuDeuxNiveaux');
 const { CONSOLE_FEATURES_KEY } = await import('@/features/crm-console/useConsoleFeatures');
 
 describe('PastilleCompteur', () => {
@@ -109,20 +109,21 @@ describe('Le menu', () => {
     client.setQueryData(COMPTEURS_A_TRAITER_KEY, compteurs);
     return render(
       <QueryClientProvider client={client}>
-        <Sidebar collapsed={false} onToggleCollapse={() => {}} />
+        <MenuLateral />
       </QueryClientProvider>,
     );
   }
 
   // V1-30 : une seule entrée « À traiter » ; sa pastille est la SOMME des files (doublons, personnes à rattacher, propositions, effacements).
+  // Menu à deux niveaux : la même somme est portée par la rubrique « À faire » (niveau 1) et par l'entrée (niveau 2).
   it('la pastille de l’entrée « À traiter » est la somme des files connues', () => {
     afficher({ doublons: 12, a_rattacher: null });
 
     const entree = screen.getByRole('link', { name: /À traiter/ });
     expect(within(entree).getByRole('img', { name: '12 éléments à traiter' })).toHaveTextContent('12');
 
-    // Une seule pastille dans tout le menu.
-    expect(document.querySelectorAll('[data-pastille-compteur]')).toHaveLength(1);
+    // Deux pastilles seulement : la rubrique et l'entrée, jamais ailleurs.
+    expect(document.querySelectorAll('[data-pastille-compteur]')).toHaveLength(2);
   });
 
   it('zéro partout : aucune pastille', () => {
@@ -166,41 +167,38 @@ describe('Section « À traiter » repliée (03/10/2026)', () => {
     client.setQueryData(COMPTEURS_A_TRAITER_KEY, compteurs);
     return render(
       <QueryClientProvider client={client}>
-        <Sidebar collapsed={false} onToggleCollapse={() => {}} />
+        <MenuLateral />
       </QueryClientProvider>,
     );
   }
 
-  // V1-28 : les sections sont ouvertes à l'arrivée ; on plie d'abord « À traiter » pour voir le total sur son titre.
-  it('repliée : le titre porte le total (doublons + à rattacher)', () => {
+  // Menu à deux niveaux : sur une autre page, le panneau « À faire » est fermé et le total reste sur la rubrique.
+  it('panneau fermé : la rubrique « À faire » porte le total (doublons + à rattacher)', () => {
     afficherAilleurs({ doublons: 275, a_rattacher: 3 });
-    fireEvent.click(screen.getByRole('button', { name: /À traiter/ }));
-    const titre = screen.getByRole('button', { name: /À traiter/ });
-    expect(titre).toHaveAttribute('aria-expanded', 'false');
-    expect(within(titre).getByRole('img', { name: '278 éléments à traiter' })).toHaveTextContent('278');
+    const rubrique = screen.getByRole('button', { name: /À faire/ });
+    expect(rubrique).toHaveAttribute('aria-expanded', 'false');
+    expect(within(rubrique).getByRole('img', { name: '278 à traiter' })).toHaveTextContent('278');
   });
 
-  it('repliée, un compteur inconnu est ignoré', () => {
+  it('un compteur inconnu est ignoré', () => {
     afficherAilleurs({ doublons: null, a_rattacher: 4 });
-    fireEvent.click(screen.getByRole('button', { name: /À traiter/ }));
-    const titre = screen.getByRole('button', { name: /À traiter/ });
-    expect(within(titre).getByRole('img', { name: '4 éléments à traiter' })).toBeInTheDocument();
+    const rubrique = screen.getByRole('button', { name: /À faire/ });
+    expect(within(rubrique).getByRole('img', { name: '4 à traiter' })).toBeInTheDocument();
   });
 
-  it('repliée, rien de connu ou zéro : pas de pastille sur le titre', () => {
+  it('rien de connu ou zéro : pas de pastille sur la rubrique', () => {
     const { unmount } = afficherAilleurs({ doublons: null, a_rattacher: null });
-    expect(within(screen.getByRole('button', { name: /À traiter/ })).queryByRole('img')).toBeNull();
+    expect(within(screen.getByRole('button', { name: /À faire/ })).queryByRole('img')).toBeNull();
     unmount();
     afficherAilleurs({ doublons: 0, a_rattacher: 0 });
-    expect(within(screen.getByRole('button', { name: /À traiter/ })).queryByRole('img')).toBeNull();
+    expect(within(screen.getByRole('button', { name: /À faire/ })).queryByRole('img')).toBeNull();
   });
 
-  it('dépliée : pas de total sur le titre, les pastilles sont sur les entrées', () => {
+  it('panneau ouvert : le total est aussi sur l’entrée « À traiter »', () => {
     afficherAilleurs({ doublons: 275, a_rattacher: 3 }, '/a-traiter');
-    const titre = screen.getByRole('button', { name: /À traiter/ });
-    expect(titre).toHaveAttribute('aria-expanded', 'true');
-    expect(within(titre).queryByRole('img')).toBeNull();
-    expect(screen.getByRole('img', { name: '278 éléments à traiter' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /À faire/ })).toHaveAttribute('aria-expanded', 'true');
+    const entree = screen.getByRole('link', { name: /À traiter/ });
+    expect(within(entree).getByRole('img', { name: '278 éléments à traiter' })).toBeInTheDocument();
   });
 });
 

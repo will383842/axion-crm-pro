@@ -23,9 +23,12 @@ Route::get('/envoi/opposition/export', EnvoiOppositionExportController::class)
 Route::post('/envoi/puis-je-ecrire', EnvoiPuisJeEcrireController::class)
     ->middleware(['permission:users.manage', 'throttle:envoi-puis-je-ecrire']);
 
-// R13 : inscription MANUELLE au registre d'opposition (adresse, organisation, domaine). Propriétaire seul ; n'envoie rien.
+// R13 : inscription MANUELLE au registre d'opposition (adresse, organisation, domaine, téléphone). Propriétaire seul ; n'envoie rien.
 Route::post('/envoi/opposition', EnvoiOppositionManuelleController::class)
     ->middleware('permission:workspaces.manage');
+// Avant d'opposer un numéro : combien de fiches le portent. POST de LECTURE : le numéro voyage dans le corps, jamais dans l'URL.
+Route::post('/envoi/opposition/apercu-numero', [EnvoiOppositionManuelleController::class, 'apercuNumero'])
+    ->middleware(['permission:workspaces.manage', 'throttle:envoi-opposition-apercu']);
 
 // P1-LN-B (D8) : import des listes de refus, en deux temps (simulation puis confirmation). Corps JSON, jamais multipart. Propriétaire seul.
 Route::post('/envoi/opposition/import', EnvoiOppositionImportController::class)

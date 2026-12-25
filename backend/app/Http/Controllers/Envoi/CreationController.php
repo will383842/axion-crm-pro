@@ -42,10 +42,10 @@ final class CreationController extends Controller
 
     public function etape(Request $r, string $id, int $etape): JsonResponse
     {
-        $version = preg_match('/^"?(\d+)"?$/', (string) $r->header('If-Match'), $m) ? (int) $m[1] : null;
+        $version = $this->version($r);
 
         return $this->garde(function () use ($r, $id, $etape, $version): JsonResponse {
-            [$b] = $this->assistant->enregistrerEtape($this->ws($r), $id, $etape, $version, (array) $r->json()->all());
+            [$b] = $this->assistant->enregistrerEtape($this->ws($r), $id, $etape, $version, (array) $r->json()->all(), (string) $r->user()?->id);
             $this->audit($r, 'envoi.brouillon.etape', $id, ['etape' => $etape]);
 
             return $this->brouillon($b);
@@ -54,7 +54,7 @@ final class CreationController extends Controller
 
     public function estimation(Request $r, string $id): JsonResponse
     {
-        $cible = $r->validate(['type' => ['required', 'in:liste,audience,etiquette,carnet'], 'reference' => ['required', 'string', 'max:200']]);
+        $cible = $r->validate(['type' => ['required', 'in:liste,audience,etiquette,carnet,tous'], 'reference' => ['required', 'string', 'max:200']]);
 
         return $this->garde(function () use ($r, $id, $cible): JsonResponse {
             $this->assistant->lire($this->ws($r), $id);
@@ -92,7 +92,7 @@ final class CreationController extends Controller
     public function code(Request $r, string $id): JsonResponse
     {
         return $this->garde(function () use ($r, $id): JsonResponse {
-            $res = $this->validation->demanderCode($this->ws($r), (string) $r->user()?->id, (string) $r->user()?->email, $id, $this->cle($r));
+            $res = $this->validation->demanderCode($this->ws($r), (string) $r->user()?->id, (string) $r->user()?->email, $id, $this->cle($r), $this->version($r));
             $this->audit($r, 'envoi.brouillon.code', $id);
 
             return response()->json($res);
@@ -156,6 +156,12 @@ final class CreationController extends Controller
         return (string) $r->user()?->current_workspace_id;
     }
 
+    /** Version du brouillon lue par l'écran (`If-Match`, avec ou sans guillemets). */
+    private function version(Request $r): ?int
+    {
+        return preg_match('/^"?(\d+)"?$/', (string) $r->header('If-Match'), $m) ? (int) $m[1] : null;
+    }
+
     private function cle(Request $r): ?string
     {
         $cle = (string) $r->header('Idempotency-Key');
@@ -182,7 +188,12 @@ final class CreationController extends Controller
             return $f();
         } catch (ErreurCreation $e) {
             return response()->json(['error' => $e->erreur, 'message' => $e->getMessage()], $e->statut);
-        } catch (SelectionRefusee $e) {   // échec fermé : aucune liste partielle, jamais le détail technique
+        } catch (SelectionRefusee $e) {
+            if ($e->motif === 'segment_incomplet') {   // 409 : l'écran montre la phrase (il la cache pour un 5xx)
+                return response()->json(['error' => $e->motif, 'message' => $e->getMessage()], 409);
+            }
+
+            // échec fermé : aucune liste partielle, jamais le détail technique
             return response()->json(['error' => $e->reessayable ? 'indisponible' : 'non_trouve', 'message' => $e->getMessage()], $e->reessayable ? 503 : 404);
         } catch (MessageRefuse $e) {
             return response()->json(['error' => 'contenu_refuse', 'message' => implode(' ', $e->motifs)], 422);

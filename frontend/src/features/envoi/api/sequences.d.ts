@@ -71,6 +71,8 @@ export interface paths {
          * Reprendre une séquence en pause
          * @description Permission requise, `workspaces.manage` (403 sinon). Refusée (409) tant
          *     qu'un frein, l'arrêt général ou une pause automatique est actif.
+         *     ENV-L4B : en-tête `X-Code-Confirmation` exigé (code de double authentification, à usage unique) ; 403 `double_auth_requise`,
+         *     `confirmation_requise` ou `confirmation_refusee`, 429 `trop_d_essais`.
          */
         post: operations["reprendreSequence"];
         delete?: never;
@@ -254,6 +256,7 @@ export interface operations {
             403: components["responses"]["Erreur"];
             404: components["responses"]["Erreur"];
             409: components["responses"]["Erreur"];
+            429: components["responses"]["Erreur"];
         };
     };
 }

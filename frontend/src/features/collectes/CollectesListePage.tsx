@@ -19,6 +19,7 @@ import {
   Card,
   cn,
   DropdownMenu,
+  Chiffre,
   EmptyState,
   Input,
   KpiCard,
@@ -31,6 +32,8 @@ import {
   type MenuItem,
   type TabItem,
 } from '@/components/ui';
+import { formaterDate } from '@/features/collecte/types';
+import { useMesPermissions } from '@/lib/permissions';
 import {
   type Campaign,
   type CampaignStatus,
@@ -41,6 +44,7 @@ import {
   statusToTone,
   uneCampagneEnMouvement,
 } from './types';
+import { refuserDegrade } from '@/lib/lecture';
 
 type Filter = 'all' | CampaignStatus;
 
@@ -74,9 +78,9 @@ export function CollectesListePage() {
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['campaigns', { search: rechercheDifferee, voirArchivees }],
     queryFn: async () =>
-      (await api.get<CampaignsListResponse>('/collectes', {
+      refuserDegrade((await api.get<CampaignsListResponse>('/collectes', {
         params: { per_page: 50, search: rechercheDifferee || undefined, archivees: voirArchivees ? 'tous' : undefined },
-      })).data,
+      })).data),
     /**
      * G41-012 — la scrutation SUSPEND, elle ne disparaît pas.
      *
@@ -152,10 +156,14 @@ export function CollectesListePage() {
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Suppression impossible'),
   });
 
+  // Rien reçu (chargement, panne) : aucun chiffre n'est connu, donc aucun zéro.
+  const lues = data !== undefined;
+  const chiffre = (n: number) => <Chiffre valeur={lues ? n : null} enAttente={!lues && error === null} />;
+
   const tabs: Array<TabItem<Filter>> = FILTER_TABS.map((t) => ({
     id: t.id,
     label: t.label,
-    count: counts[t.id],
+    ...(lues ? { count: counts[t.id] } : {}),
   }));
 
   return (
@@ -166,6 +174,7 @@ export function CollectesListePage() {
         badge={<LiveBadge label="En direct" refreshLabel="Mis à jour toutes les 10 secondes" />}
         actions={
           <Button
+            droit="lancerCollecte"
             variant="primary"
             size="md"
             iconLeft={<Plus className="h-4 w-4" />}
@@ -178,10 +187,10 @@ export function CollectesListePage() {
 
       {/* KPIs */}
       <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <KpiCard tone="sky"     label="Total"               value={counts.all}      sublabel="collectes" />
-        <KpiCard tone="violet"  label="En cours"            value={counts.running}  sublabel={counts.paused ? `+ ${counts.paused} en pause` : 'en exécution'} />
-        <KpiCard tone="emerald" label="Terminées"           value={counts.completed} sublabel="succès complets" />
-        <KpiCard tone="amber"   label="Entreprises créées"  value={totalCompanies.toLocaleString('fr-FR')} sublabel="cumul toutes collectes" />
+        <KpiCard tone="sky"     label="Total"               value={chiffre(counts.all)}      sublabel="collectes" />
+        <KpiCard tone="violet"  label="En cours"            value={chiffre(counts.running)}  sublabel={counts.paused ? `+ ${counts.paused} en pause` : 'en exécution'} />
+        <KpiCard tone="emerald" label="Terminées"           value={chiffre(counts.completed)} sublabel="succès complets" />
+        <KpiCard tone="amber"   label="Entreprises créées"  value={chiffre(totalCompanies)} sublabel="cumul toutes collectes" />
       </div>
 
       {/* Filters + search */}
@@ -227,6 +236,7 @@ export function CollectesListePage() {
               </Button>
             ) : (
               <Button
+                droit="lancerCollecte"
                 variant="primary"
                 size="md"
                 iconLeft={<Plus className="h-4 w-4" />}
@@ -243,6 +253,7 @@ export function CollectesListePage() {
             <CampaignCard
               key={c.id}
               campaign={c}
+              enCours={pauseMutation.isPending || resumeMutation.isPending || cancelMutation.isPending}
               onPause={() => pauseMutation.mutate(c.id)}
               onResume={() => resumeMutation.mutate(c.id)}
               onCancel={() => cancelMutation.mutate(c.id)}
@@ -261,6 +272,7 @@ export function CollectesListePage() {
 // ---------------------------------------------------------------------------
 function CampaignCard({
   campaign,
+  enCours,
   onPause,
   onResume,
   onCancel,
@@ -268,6 +280,8 @@ function CampaignCard({
   onArchive,
 }: {
   campaign: Campaign;
+  /** Un geste est parti : un second clic donnerait « repris » ET « impossible de reprendre ». */
+  enCours: boolean;
   onPause: () => void;
   onResume: () => void;
   onCancel: () => void;
@@ -284,21 +298,23 @@ function CampaignCard({
   const menuItems: MenuItem[] = [
     { id: 'open', label: 'Voir détails', onSelect: () => { window.location.assign(`/collectes/${campaign.id}`); } },
   ];
-  if (campaign.can_pause) {
+  const { refuse } = useMesPermissions();
+  const agir = !refuse('lancerCollecte');
+  if (agir && campaign.can_pause) {
     menuItems.push({ id: 'pause', label: 'Mettre en pause', onSelect: onPause });
   }
-  if (campaign.can_resume) {
+  if (agir && campaign.can_resume) {
     menuItems.push({ id: 'resume', label: 'Reprendre', onSelect: onResume });
   }
-  if (campaign.can_cancel) {
+  if (agir && campaign.can_cancel) {
     menuItems.push({ id: 'cancel', label: 'Annuler', destructive: true, onSelect: onCancel });
   }
-  if (campaign.archived_at) {
+  if (agir && campaign.archived_at) {
     menuItems.push({ id: 'unarchive', label: 'Désarchiver', onSelect: () => onArchive(false) });
-  } else if (['draft', 'completed', 'cancelled', 'failed'].includes(campaign.status)) {
+  } else if (agir && ['draft', 'completed', 'cancelled', 'failed'].includes(campaign.status)) {
     menuItems.push({ id: 'archive', label: 'Archiver (masquer de la liste)', onSelect: () => onArchive(true) });
   }
-  if (campaign.status === 'draft') {
+  if (campaign.status === 'draft' && !refuse('supprimer')) {
     menuItems.push({ id: 'div', divider: true, label: '' });
     menuItems.push({ id: 'delete', label: 'Supprimer', destructive: true, onSelect: onDelete });
   }
@@ -323,7 +339,7 @@ function CampaignCard({
             <button
               type="button"
               aria-label="Actions"
-              className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+              className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
             >
               <MoreVertical className="h-4 w-4" />
             </button>
@@ -336,6 +352,9 @@ function CampaignCard({
         <StatusPill tone={tone} pulse={isLive}>{STATUS_LABEL[campaign.status]}</StatusPill>
         {campaign.archived_at ? (
           <span className="text-xs font-medium text-slate-500 dark:text-slate-400">· archivée</span>
+        ) : null}
+        {campaign.status === 'scheduled' && campaign.scheduled_at ? (
+          <span className="text-xs text-slate-500 dark:text-slate-400">· prévue le {formaterDate(campaign.scheduled_at)}</span>
         ) : null}
         {isPaused && campaign.paused_reason ? (
           <span className="text-xs text-slate-500 dark:text-slate-400">
@@ -364,7 +383,7 @@ function CampaignCard({
 
       {/* Zones */}
       <div className="flex flex-wrap items-center gap-1.5">
-        <MapIcon className="h-3 w-3 text-slate-400" />
+        <MapIcon className="h-3 w-3 text-slate-500" />
         {(campaign.zones ?? []).slice(0, 6).map((z, i) => (
           <span
             key={`${z.type}-${z.code}-${i}`}
@@ -386,7 +405,7 @@ function CampaignCard({
           </span>
           <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
             <span className="font-semibold text-slate-900 dark:text-white">{campaign.companies_created}</span>
-            <span className="text-slate-400"> / {campaign.max_companies}</span>
+            <span className="text-slate-500"> / {campaign.max_companies}</span>
           </span>
         </div>
         <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
@@ -408,7 +427,7 @@ function CampaignCard({
           </span>
           <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
             <span className="font-semibold text-slate-900 dark:text-white">{campaign.elapsed_minutes}</span>
-            <span className="text-slate-400"> / {campaign.max_duration_minutes} min</span>
+            <span className="text-slate-500"> / {campaign.max_duration_minutes} min</span>
           </span>
         </div>
         <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
@@ -421,17 +440,17 @@ function CampaignCard({
 
       <div className="mt-1 flex items-center gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
         {campaign.can_pause ? (
-          <Button variant="ghost" size="sm" iconLeft={<Pause className="h-3.5 w-3.5" />} onClick={onPause}>
+          <Button droit="lancerCollecte" variant="ghost" size="sm" iconLeft={<Pause className="h-3.5 w-3.5" />} disabled={enCours} onClick={onPause}>
             Pause
           </Button>
         ) : null}
         {campaign.can_resume ? (
-          <Button variant="ghost" size="sm" iconLeft={<Play className="h-3.5 w-3.5" />} onClick={onResume}>
+          <Button droit="lancerCollecte" variant="ghost" size="sm" iconLeft={<Play className="h-3.5 w-3.5" />} disabled={enCours} onClick={onResume}>
             Reprendre
           </Button>
         ) : null}
         {campaign.can_cancel ? (
-          <Button variant="ghost" size="sm" iconLeft={<X className="h-3.5 w-3.5" />} onClick={onCancel}>
+          <Button droit="lancerCollecte" variant="ghost" size="sm" iconLeft={<X className="h-3.5 w-3.5" />} disabled={enCours} onClick={onCancel}>
             Annuler
           </Button>
         ) : null}

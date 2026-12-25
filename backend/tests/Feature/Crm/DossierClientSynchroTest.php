@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -867,3 +868,12 @@ test('questionnaire.attendus : les bornes 1 et 1000 sont acceptées', function (
 
     expect(json_decode(dcsFiche()->metadata, true)['console']['questionnaire']['attendus'])->toBe($n);
 })->with([1, 1000]);
+
+test('RÈGLE : le téléphone d un client (relation en cours) n est pas bloqué par une opposition à la prospection', function () {
+    F::opposerOrganisation($this->espace, '900000777');
+    F::opposerNumero($this->espace, '0140000001');
+
+    dcsPost(dcsEvenement())->assertSuccessful();
+
+    expect(dcsFiche()->phone)->toBe('+33140000001');
+});

@@ -16,8 +16,11 @@ import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Building, Download, FileUp, Pencil, Trash2, User } from 'lucide-react';
-import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner } from '@/components/ui';
+import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
+import { CARACTERES_ILLISIBLES, aDesIllisibles, lireTexte } from '@/features/contacts/import/lireFichier';
 import { api } from '@/lib/api';
+import { useMesPermissions } from '@/lib/permissions';
+import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
 import {
   MOTIFS_REJET,
   chargerTousLesMembres,
@@ -37,7 +40,7 @@ export function ListeManuelleDetailPage() {
   const lisible = Number.isFinite(id) && id > 0;
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [page, setPage] = useState(1);
+  const { page, allerPage: setPage } = useEtatListe({});
   const [cochees, setCochees] = useState<Set<number>>(new Set());
   const [edition, setEdition] = useState<{ nom: string; description: string } | null>(null);
 
@@ -57,9 +60,13 @@ export function ListeManuelleDetailPage() {
     enabled: lisible,
   });
 
+  usePageBornee(page, membres.data === undefined ? undefined : Math.ceil(membres.data.meta.total / PAR_PAGE), setPage);
+
   // DM1-CIB — l'export (liste, sélection) ne paraît que si le serveur l'annonce
   // (`meta.gestes_ciblage`) ; le vrai serveur ne l'envoie pas : page d'avant.
   const exportVisible = membres.data?.meta.gestes_ciblage === true;
+
+  const cochable = !useMesPermissions().refuse('modifier') || exportVisible;
 
   const rafraichir = () => {
     void qc.invalidateQueries({ queryKey: ['liste-manuelle', id] });
@@ -87,6 +94,8 @@ export function ListeManuelleDetailPage() {
     },
     onSuccess: (b) => {
       toast.success(`${b.retires} fiche(s) retirée(s) de la liste — les fiches elles-mêmes sont intactes.`);
+      // Toute la dernière page retirée : revenir à la précédente, sinon l'écran affirmait « Aucune fiche dans cette liste ».
+      if (page > 1 && page * PAR_PAGE >= (membres.data?.meta.total ?? 0) && cochees.size >= (membres.data?.data.length ?? 0)) setPage(page - 1);
       setCochees(new Set());
       rafraichir();
     },
@@ -96,12 +105,11 @@ export function ListeManuelleDetailPage() {
   // DM1-CIB — export de la liste entière (tous les membres, page après page).
   const exportListe = useMutation({
     mutationFn: async () => {
-      const tous = await chargerTousLesMembres(id);
-      exporterMembres(`liste-${id}.csv`, tous);
-      return tous.length;
+      const { membres: tous, total: compte } = await chargerTousLesMembres(id);
+      return exporterMembres(`liste-${id}.csv`, tous, compte);
     },
-    onSuccess: (n) => toast.success(`${n} fiche(s) exportée(s).`),
-    onError: (e) => toast.error(messageServeur(e) ?? 'Export impossible.'),
+    onSuccess: (bilan) => toast.success(bilan),
+    onError: (e) => toast.error(messageServeur(e) ?? (e instanceof Error && !('response' in e) ? e.message : 'Export impossible.')),
   });
 
   const corbeille = useMutation({
@@ -141,6 +149,12 @@ export function ListeManuelleDetailPage() {
   const total = membres.data?.meta.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAR_PAGE));
 
+  // La sélection ne porte que sur la page affichée : gardée d'une page à l'autre, elle annonçait des fiches jamais retirées.
+  const allerPage = (cible: number) => {
+    setPage(cible);
+    setCochees(new Set());
+  };
+
   const basculer = (membreId: number) => {
     setCochees((actuelles) => {
       const suivantes = new Set(actuelles);
@@ -159,6 +173,7 @@ export function ListeManuelleDetailPage() {
         actions={
           <>
             <Button
+              droit="modifier"
               variant="secondary"
               size="md"
               iconLeft={<Pencil className="h-4 w-4" />}
@@ -178,6 +193,7 @@ export function ListeManuelleDetailPage() {
               </Button>
             ) : null}
             <Button
+              droit="supprimer"
               variant="destructive"
               size="md"
               iconLeft={<Trash2 className="h-4 w-4" />}
@@ -226,13 +242,16 @@ export function ListeManuelleDetailPage() {
         </Card>
       ) : null}
 
-      <ImportFichier listeId={id} onImporte={rafraichir} />
+      <SiDroit droit="modifier">
+        <ImportFichier listeId={id} onImporte={rafraichir} />
+      </SiDroit>
 
       <Card padding="none" className="overflow-hidden">
         {cochees.size > 0 ? (
           <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-brand-50/60 px-4 py-2 text-sm dark:border-slate-800 dark:bg-slate-800/60">
             <span className="font-medium text-slate-700 dark:text-slate-200">{cochees.size} cochée(s)</span>
             <Button
+              droit="modifier"
               size="sm"
               variant="secondary"
               loading={retrait.isPending}
@@ -249,8 +268,11 @@ export function ListeManuelleDetailPage() {
                 size="sm"
                 variant="secondary"
                 onClick={() => {
-                  exporterMembres(`liste-${id}-selection.csv`, lignes.filter((m) => cochees.has(m.id)));
-                  toast.success(`${cochees.size} fiche(s) exportée(s).`);
+                  try {
+                    toast.success(exporterMembres(`liste-${id}-selection.csv`, lignes.filter((m) => cochees.has(m.id))));
+                  } catch (e) {
+                    toast.error(e instanceof Error ? e.message : 'Export impossible.');
+                  }
                 }}
               >
                 Exporter la sélection
@@ -279,6 +301,7 @@ export function ListeManuelleDetailPage() {
                 <th className="w-10 px-4 py-2.5">
                   <input
                     type="checkbox"
+                    disabled={!cochable}
                     aria-label="Cocher toute la page"
                     checked={lignes.every((m) => cochees.has(m.id))}
                     onChange={(e) => setCochees(e.target.checked ? new Set(lignes.map((m) => m.id)) : new Set())}
@@ -296,6 +319,7 @@ export function ListeManuelleDetailPage() {
                   <td className="px-4 py-2.5">
                     <input
                       type="checkbox"
+                      disabled={!cochable}
                       aria-label={`Cocher ${m.type === 'personne' ? `${m.first_name ?? ''} ${m.last_name ?? ''}` : (m.denomination ?? 'la fiche')}`}
                       checked={cochees.has(m.id)}
                       onChange={() => basculer(m.id)}
@@ -303,7 +327,7 @@ export function ListeManuelleDetailPage() {
                   </td>
                   <td className="px-4 py-2.5">
                     <span className="inline-flex items-center gap-1.5">
-                      {m.type === 'personne' ? <User className="h-3.5 w-3.5 text-slate-400" /> : <Building className="h-3.5 w-3.5 text-slate-400" />}
+                      {m.type === 'personne' ? <User className="h-3.5 w-3.5 text-slate-500" /> : <Building className="h-3.5 w-3.5 text-slate-500" />}
                       {m.type === 'personne' ? `${m.first_name ?? ''} ${m.last_name ?? ''}`.trim() : 'Organisation'}
                       {m.role !== null && m.role !== '' ? <span className="text-xs text-slate-500">· {m.role}</span> : null}
                     </span>
@@ -336,10 +360,10 @@ export function ListeManuelleDetailPage() {
               Page {page} / {pages} — {total.toLocaleString('fr-FR')} fiche(s)
             </span>
             <span className="flex gap-2">
-              <Button size="sm" variant="ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+              <Button size="sm" variant="ghost" disabled={page <= 1} onClick={() => allerPage(page - 1)}>
                 Précédente
               </Button>
-              <Button size="sm" variant="ghost" disabled={page >= pages} onClick={() => setPage(page + 1)}>
+              <Button size="sm" variant="ghost" disabled={page >= pages} onClick={() => allerPage(page + 1)}>
                 Suivante
               </Button>
             </span>
@@ -350,16 +374,6 @@ export function ListeManuelleDetailPage() {
   );
 }
 
-/** Lit un fichier en texte (`FileReader`, disponible partout, y compris en test). */
-function lireTexte(f: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const lecteur = new FileReader();
-    lecteur.onload = () => resolve(typeof lecteur.result === 'string' ? lecteur.result : '');
-    lecteur.onerror = () => reject(lecteur.error ?? new Error('Lecture du fichier impossible.'));
-    lecteur.readAsText(f);
-  });
-}
-
 /**
  * Importer un fichier : ANALYSER (à blanc, rien n'est écrit), lire le bilan,
  * puis IMPORTER. Le bilan ne montre que des numéros de ligne, jamais les
@@ -368,6 +382,7 @@ function lireTexte(f: File): Promise<string> {
 function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () => void }) {
   const [fichier, setFichier] = useState<File | null>(null);
   const [bilan, setBilan] = useState<BilanImport | null>(null);
+  const [illisibles, setIllisibles] = useState(false);
 
   const envoi = useMutation({
     mutationFn: async (aBlanc: boolean) => {
@@ -375,6 +390,7 @@ function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () 
       // Le fichier est lu ICI et envoyé en texte (`contenu`) : même contrôle
       // serveur (5 Mo, 20 000 lignes), et aucune dépendance au multipart.
       const contenu = await lireTexte(fichier);
+      setIllisibles(aDesIllisibles(contenu));
       return (
         await api.post<{ data: BilanImport }>(`/listes-manuelles/${listeId}/import`, { contenu, a_blanc: aBlanc })
       ).data.data;
@@ -395,7 +411,7 @@ function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () 
   return (
     <Card padding="md" className="mb-6">
       <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-        <FileUp className="h-4 w-4 text-slate-400" /> Importer un fichier
+        <FileUp className="h-4 w-4 text-slate-500" /> Importer un fichier
       </div>
       <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
         CSV ou JSONL : une ligne par fiche — SIREN, identifiant CRM (<code>organisation:123</code>, <code>contact:45</code>, colonnes
@@ -410,6 +426,7 @@ function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () 
           onChange={(e) => {
             setFichier(e.target.files?.[0] ?? null);
             setBilan(null);
+            setIllisibles(false);
           }}
           className="text-xs"
         />
@@ -425,6 +442,7 @@ function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () 
           Importer {bilan !== null && bilan.a_blanc ? `${bilan.rapprochees} ligne(s)` : ''}
         </Button>
       </div>
+      {illisibles ? <p role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">{CARACTERES_ILLISIBLES}</p> : null}
       {bilan !== null ? (
         <div role="status" data-testid="bilan-import" className="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-700 dark:bg-slate-800/40 dark:text-slate-200">
           <div className="font-semibold">{bilan.a_blanc ? 'Analyse (rien n’a été écrit)' : 'Import terminé'}</div>

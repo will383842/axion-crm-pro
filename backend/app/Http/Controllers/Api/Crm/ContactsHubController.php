@@ -14,6 +14,7 @@ use Illuminate\Contracts\Database\Eloquent\Builder as BuilderContract;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Spatie\QueryBuilder\QueryBuilder;
 
@@ -90,7 +91,9 @@ class ContactsHubController extends ConsoleController
         // ligne à l'autre.
         $masquer = MasquageCoordonnees::requis();
 
-        $page = $query->cursorPaginate($perPage);
+        // Dates lues telles que la base les rend : converties, elles perdaient leurs microsecondes dans le curseur, et la page
+        // suivante sautait toutes les fiches modifiées dans la même seconde (import, action de masse).
+        $page = $query->withCasts(['updated_at' => 'string', 'created_at' => 'string'])->cursorPaginate($perPage);
 
         return $this->ok([
             'data' => array_map(
@@ -122,8 +125,15 @@ class ContactsHubController extends ConsoleController
     {
         $workspaceId = $this->businessWorkspace($request);
 
-        return $this->ok(CompteursHub::pour($workspaceId) + [
+        $aRelire = CompteursHub::aRelire($workspaceId);
+        $lus = CompteursHub::pourOuInconnu($workspaceId);
+        $compteurs = $lus
+            ?? ['total' => null, 'by_relation_type' => null, 'by_lifecycle_stage' => null, 'computed_at' => null, 'calcul_en_cours' => true];
+
+        return $this->ok($compteurs + [
             'fresh_for_seconds' => CompteursHub::FRAIS_SECONDES,
+            // Anciens (recalcul parti après cette réponse) ou inconnus : à redemander.
+            'a_relire' => $lus === null || ($aRelire && CompteursHub::aRelire($workspaceId)),
             // G1-E : les gestes « Contacts » (fiche, appel, rappel, export) existent côté serveur.
             'gestes_fiches' => true,
         ]);
@@ -500,7 +510,7 @@ class ContactsHubController extends ConsoleController
             'email_generic' => $masquer
                 ? MasquageCoordonnees::email($company->email_generic)
                 : $company->email_generic,
-            'updated_at' => $company->updated_at,
+            'updated_at' => $company->updated_at === null ? null : Carbon::parse($company->updated_at),
             'tags' => $company->tags->pluck('slug')->values()->all(),
             'contacts' => $company->contacts->map(static fn (Contact $contact): array => [
                 'id' => $contact->id,

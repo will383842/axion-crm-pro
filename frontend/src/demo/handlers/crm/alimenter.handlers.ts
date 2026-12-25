@@ -324,6 +324,16 @@ export const handlersOrigines: HttpHandler[] = [
     const page = Math.max(1, Number(url.searchParams.get('page') ?? '1'));
     return HttpResponse.json({ actif: true, data: lignes.slice((page - 1) * 25, page * 25), meta: { per_page: 25, page, total: lignes.length, has_more: page * 25 < lignes.length } });
   }),
+  http.get(api('/crm/origines/par-guide'), async ({ request }) => {
+    await delai();
+    const url = new URL(request.url);
+    const e = entreesOrigines(url).filter((x) => x.o.guide !== null);
+    const lignes = [...grouper(e, (x) => x.o.guide ?? '').entries()]
+      .map(([guide, l]) => ({ guide, demandes: l.length, personnes: distinctes(l) }))
+      .sort((a, b) => b.demandes - a.demandes || a.guide.localeCompare(b.guide));
+    const page = Math.max(1, Number(url.searchParams.get('page') ?? '1'));
+    return HttpResponse.json({ actif: true, data: lignes.slice((page - 1) * 25, page * 25), meta: { per_page: 25, page, total: lignes.length, has_more: page * 25 < lignes.length } });
+  }),
   http.get(api('/crm/origines/tendance'), async ({ request }) => {
     await delai();
     const url = new URL(request.url);
@@ -549,6 +559,16 @@ export const handlers: HttpHandler[] = [
       .filtrer((c) => c.level === level)
       .map(({ id: _id, level: _niveau, ...cellule }) => cellule);
     return HttpResponse.json({ cells, quality_a_recalculer_pct: 8 });
+  }),
+
+  // Prochaine zone conseillée (lot 4) : en démo, le premier département métropolitain encore sans entreprise.
+  http.get(api('/coverage/next-zone'), async () => {
+    await delai();
+    const zone = couverture()
+      .filtrer((c) => c.level === 'department' && c.total === 0 && c.code.length === 2)
+      .map((c) => c.code)
+      .sort()[0];
+    return HttpResponse.json({ zone: zone === undefined ? null : { department: zone } });
   }),
 
   http.post(api('/coverage/launch'), async ({ request }) => {

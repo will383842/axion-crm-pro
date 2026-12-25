@@ -127,7 +127,7 @@ describe('V1-44 — fiche d’un site', () => {
     await monterDetail([moi(TOUT), ...base]);
     const b = await screen.findByRole('button', { name: 'Lancer en réel' });
     expect(b).toBeDisabled();
-    expect(screen.getByText(/collecte réelle est fermée/)).toBeInTheDocument();
+    expect(screen.getByText(/collecte réelle est éteinte/)).toBeInTheDocument();
   });
 
   it('site introuvable : état d’erreur', async () => {
@@ -184,7 +184,7 @@ describe('V1-44 — fiche d’un site', () => {
     const lignes = issues.map((issue, i) => ({ id: `p${i}`, systeme: 'sites', recette_version: 1, mode: 'essai', moteur: 'http', declencheur: 'ecran', debut_le: '2027-01-10T10:00:00Z', fin_le: null, issue, compteurs: null, motif_arret: null }));
     await monterDetail([moi(TOUT), ...base, http.get(apiUrl(`/collecte/sites/${ID}/passages`), () => HttpResponse.json({ data: lignes }))]);
     await userEvent.setup().click(await screen.findByRole('tab', { name: 'Passages' }));
-    const liste = await screen.findByRole('list');
+    const liste = await screen.findByRole('table');
     for (const attendu of ['En cours', 'Réussi', 'Échec', 'plafond du jour atteint', 'plafond du passage atteint', 'le site refuse la lecture', 'la recette ne fonctionne plus', 'Arrêté à la main', 'En pause', 'Issue inconnue (nouvelle_issue)']) {
       expect(within(liste).getByText(new RegExp(attendu.replace(/[()]/g, '\\$&')))).toBeInTheDocument();
     }
@@ -223,6 +223,47 @@ describe('V1-44 — fiche d’un site', () => {
     await userEvent.setup().click(await screen.findByRole('tab', { name: 'Réglages' }));
     await waitFor(() => expect(screen.getByLabelText(/Fiches au plus par passage/)).toBeEnabled());
     expect(screen.getByLabelText(/Respecter le fichier robots.txt/)).toBeEnabled();
+  });
+
+  it('réglages : une plage sans heure pile est refusée à l’écran, sans appel ; une plage correcte part au serveur', async () => {
+    const recus: Array<Record<string, unknown>> = [];
+    await monterDetail([moi(TOUT), ...base, http.put(apiUrl(`/collecte/sites/${ID}/reglages`), async ({ request }) => {
+      recus.push((await request.json()) as Record<string, unknown>);
+      return HttpResponse.json({ data: reglages() });
+    })]);
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole('tab', { name: 'Réglages' }));
+    const champ = screen.getByLabelText(/Plage horaire/);
+    await waitFor(() => expect(champ).toBeEnabled());
+    const saisir = async (v: string) => { await u.clear(champ); await u.type(champ, v); };
+    for (const refusee of ['09:15-09:45', '09:15-10:00']) {
+      await saisir(refusee);
+      expect(screen.getByRole('alert')).toHaveTextContent('aucune heure pile');
+      expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
+    }
+    await saisir('19:00-09:00');
+    expect(screen.getByRole('alert')).toHaveTextContent('début avant la fin');
+    await u.type(champ, '{Enter}');
+    expect(recus).toEqual([]);
+
+    await saisir('09:15-10:01');
+    expect(screen.queryByRole('alert')).toBeNull();
+    await u.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => expect(recus).toHaveLength(1));
+    expect(recus[0]).toMatchObject({ plage_horaire: '09:15-10:01' });
+  });
+
+  it('réglages : une plage déjà enregistrée sans heure pile est signalée, sans bloquer les autres réglages', async () => {
+    const recus: Array<Record<string, unknown>> = [];
+    await monterDetail([moi(TOUT), http.get(apiUrl(`/collecte/sites/${ID}`), () => HttpResponse.json({ data: reglages({ plage_horaire: '09:15-09:45' }) })),
+      http.put(apiUrl(`/collecte/sites/${ID}/reglages`), async ({ request }) => { recus.push((await request.json()) as Record<string, unknown>); return HttpResponse.json({ data: reglages() }); })]);
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole('tab', { name: 'Réglages' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('aucune heure pile');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeEnabled());
+    await u.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => expect(recus).toHaveLength(1));
+    expect(recus[0]).not.toHaveProperty('plage_horaire');
   });
 
   it('panne de /auth/me : dite comme une panne, pas comme une permission manquante', async () => {

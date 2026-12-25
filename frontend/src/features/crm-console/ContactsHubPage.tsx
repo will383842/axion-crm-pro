@@ -11,8 +11,7 @@
  * on change de vue, on ne coche pas une case.
  */
 import { useEffect, useId, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
   Button,
   Card,
@@ -28,25 +27,30 @@ import {
 } from '@/components/ui';
 import type { TabItem } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useMesPermissions } from '@/lib/permissions';
 import { usePaysOptions } from '@/features/companies/pays';
+import { AfficherLaSuite } from '@/components/listes/AfficherLaSuite';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
+import { useEtatListe } from '@/hooks/useEtatListe';
 import { PROSPECTION_STATUS_OPTIONS } from '@/lib/prospection-referentiels';
 import { ConsoleGate, ConsoleListSkeleton } from './ConsoleGate';
 import { AjouterAUneListe } from '@/features/listes/AjouterAUneListe';
 import { AjoutRapideContact } from '@/features/contacts/ajout-rapide/AjoutRapideContact';
 import { CorbeilleContacts } from '@/features/contacts/corbeille/CorbeilleContacts';
 import { ImportContacts } from '@/features/contacts/import/ImportContacts';
+import { TableContacts } from '@/features/contacts/TableContacts';
 import { exporterSelection } from '@/features/contacts/ajout-rapide/exporter';
 import {
-  LIFECYCLE_LABELS,
   RELATION_TYPES,
   RELATION_TYPE_LABELS,
-  tagLabel,
   type CountsResponse,
   type CursorResponse,
   type HubCompany,
   type RelationType,
 } from './types';
+import { misAJour } from '@/lib/fraicheur';
+import { useAttente } from '@/hooks/useAttente';
+import { relireSiBesoin, totalARelire } from '@/lib/lecture';
 
 const SELECT_CLS =
   'h-9 rounded-lg bg-white px-3 text-xs text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
@@ -68,10 +72,32 @@ export function ContactsHubPage() {
   );
 }
 
+/** Une vue vide dit pourquoi elle l'est et comment en sortir (« Contacts actifs » est la vue par défaut). */
+function VueVide({ filtree, base, onEffacer, onToutVoir }: { filtree: boolean; base: Temperature; onEffacer: () => void; onToutVoir: () => void }) {
+  const actifs = base === 'actifs';
+  const description = filtree
+    ? 'Aucune fiche ne correspond à ces filtres.'
+    : actifs
+      ? 'Cette vue montre les fiches qui vous ont contacté ou dont l’étape a avancé. Les fiches collectées et encore « nouvelles » n’apparaissent pas ici.'
+      : 'Les fiches arrivent du site (formulaires, rendez-vous, avis), de la collecte et des imports.';
+  const action = filtree ? (
+    <Button variant="secondary" onClick={onEffacer}>Effacer les filtres</Button>
+  ) : actifs ? (
+    <Button variant="secondary" onClick={onToutVoir}>Voir toute la base</Button>
+  ) : null;
+  return <EmptyState title="Aucun contact dans cette vue" description={description} action={action} />;
+}
+
 function ContactsHubContent() {
-  const [tab, setTab] = useState<TabId>('tous');
-  const [temperature, setTemperature] = useState<Temperature>('actifs');
-  const [search, setSearch] = useState('');
+  const { refuse } = useMesPermissions();
+  const cochable = !(refuse('modifier') && refuse('exporter'));
+  const { etat, page, filtrer, allerPage } = useEtatListe(
+    { type: 'tous', base: 'actifs', recherche: '', pays: '', prospection: '' },
+    { permis: { type: ['tous', ...RELATION_TYPES], base: TEMPERATURES.map((t) => t.id), prospection: PROSPECTION_STATUS_OPTIONS.map((o) => o.value) }, prives: ['recherche'] },
+  );
+  const tab = etat.type as TabId;
+  const temperature = etat.base as Temperature;
+  const { recherche: search, pays: country, prospection } = etat;
   // G42-010 — anti-rebond de 300 ms AVANT la requete.
   //
   // Mesure du 2026-08-20 sur `/companies`, meme cablage (voir
@@ -84,9 +110,7 @@ function ContactsHubContent() {
   // Pays et statut de prospection : l'API les acceptait DÉJÀ
   // (`CompanyQueryFilters`), seul l'écran ne les proposait pas — donc les
   // fiches étrangères restaient introuvables depuis la console.
-  const [country, setCountry] = useState('');
   const optionsPaysListe = usePaysOptions(country);
-  const [prospection, setProspection] = useState('');
   const idf = useId();
   // 2026-09-30 — cocher des organisations ou des PERSONNES pour les mettre dans
   // une liste manuelle (« seulement certains contacts »). Des identifiants
@@ -102,7 +126,9 @@ function ContactsHubContent() {
   }, []);
   const fermerFenetre = () => {
     setFenetre(null);
-    if (window.location.search !== '') window.history.replaceState(window.history.state, '', window.location.pathname);
+    const adresse = new URL(window.location.href);
+    for (const cle of ['ajouter', 'importer', 'corbeille']) adresse.searchParams.delete(cle);
+    if (adresse.search !== window.location.search) window.history.replaceState(window.history.state, '', adresse.pathname + adresse.search);
   };
   const [orgsCochees, setOrgsCochees] = useState<Set<number>>(new Set());
   const [personnesCochees, setPersonnesCochees] = useState<Set<number>>(new Set());
@@ -126,16 +152,22 @@ function ContactsHubContent() {
     queryKey: ['crm', 'contacts-hub', 'counts'],
     queryFn: async ({ signal }) =>
       (await api.get<CountsResponse>('/crm/contacts-hub/counts', { signal })).data,
+    // Très grande base, cache serveur vide : les compteurs arrivent un peu après la page.
+    refetchInterval: (q) => relireSiBesoin(q, totalARelire(q.state.data)),
   });
 
-  const list = useQuery<CursorResponse<HubCompany>>({
+  // Le serveur rend 50 fiches et un curseur : sans la suite, la 51e fiche était inatteignable.
+  const list = useInfiniteQuery({
     queryKey: ['crm', 'contacts-hub', tab, temperature, rechercheDifferee, country, prospection],
-    queryFn: async ({ signal }) => {
+    initialPageParam: '',
+    getNextPageParam: (page: CursorResponse<HubCompany>) => page.meta.next_cursor ?? undefined,
+    queryFn: async ({ signal, pageParam }) => {
       const params = new URLSearchParams({ temperature, per_page: '50' });
       if (tab !== 'tous') params.set('relation_type', tab);
       if (rechercheDifferee.trim().length > 0) params.set('q', rechercheDifferee.trim());
       if (country) params.set('filter[country_code]', country);
       if (prospection) params.set('filter[prospection_status]', prospection);
+      if (pageParam !== '') params.set('cursor', pageParam);
       return (
         await api.get<CursorResponse<HubCompany>>(`/crm/contacts-hub?${params.toString()}`, { signal })
       ).data;
@@ -147,8 +179,10 @@ function ContactsHubContent() {
   const byStage = counts.data?.by_lifecycle_stage ?? {};
   // Tant que les compteurs ne sont pas là, on n'affiche PAS « 0 » : ce serait
   // affirmer une base vide. Pastille absente, vignette « … ».
-  const compteursLus = counts.data !== undefined;
-  const valeurKpi = (n: number | undefined): number | string => (compteursLus ? (n ?? 0) : '…');
+  const compteursLus = counts.data !== undefined && counts.data.total !== null;
+  const attendus = useAttente(['crm', 'contacts-hub', 'counts']);
+  const compteursDates = compteursLus ? misAJour(counts.data.computed_at) : null;
+  const valeurKpi = (n: number | undefined): number | string => (compteursLus ? (n ?? 0) : attendus ? '…' : '—');
 
   const tabs: Array<TabItem<TabId>> = [
     { id: 'tous', label: 'Tous', ...(compteursLus ? { count: counts.data?.total ?? 0 } : {}) },
@@ -159,7 +193,7 @@ function ContactsHubContent() {
     })),
   ];
 
-  const rows = list.data?.data ?? [];
+  const rows = list.data?.pages.flatMap((page) => page.data) ?? [];
   const temperatureLabel = TEMPERATURES.find((t) => t.id === temperature)?.label ?? '';
 
   /**
@@ -205,10 +239,10 @@ function ContactsHubContent() {
             <Button variant="secondary" onClick={() => setFenetre('corbeille')}>
               Corbeille
             </Button>
-            <Button variant="secondary" onClick={() => setFenetre('importer')}>
+            <Button droit="creer" variant="secondary" onClick={() => setFenetre('importer')}>
               Importer
             </Button>
-            <Button variant="primary" onClick={() => setFenetre('ajouter')}>
+            <Button droit="creer" variant="primary" onClick={() => setFenetre('ajouter')}>
               Ajouter un contact
             </Button>
           </>
@@ -231,7 +265,8 @@ function ContactsHubContent() {
           </button>
         </p>
       ) : (
-        <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <>
+        <div className="mb-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <KpiCard label="Clients" value={valeurKpi(byType['client'])} tone="emerald" />
           <KpiCard label="Prospects" value={valeurKpi(byType['prospect'])} tone="sky" />
           <KpiCard label="Opportunités" value={valeurKpi(byStage['opportunite'])} tone="violet" />
@@ -239,9 +274,11 @@ function ContactsHubContent() {
               pastille rouge (conception §2.3). */}
           <KpiCard label="Dormants" value={valeurKpi(byStage['dormant'])} tone="slate" />
         </div>
+        <p className="mb-6 min-h-4 text-xs text-slate-600">{compteursDates === null ? '' : `Compteurs ${compteursDates}`}</p>
+        </>
       )}
 
-      <Tabs items={tabs} value={tab} onChange={setTab} className="mb-4" />
+      <Tabs items={tabs} value={tab} onChange={(type) => filtrer({ type })} className="mb-4" />
 
       <Toolbar
         left={
@@ -250,7 +287,7 @@ function ContactsHubContent() {
               <SearchInput
                 label="Rechercher une entreprise, un SIREN ou une personne"
                 value={search}
-                onChange={setSearch}
+                onChange={(recherche) => filtrer({ recherche })}
                 placeholder="Nom d'entreprise, SIREN, personne…"
                 className="w-72"
               />
@@ -258,7 +295,7 @@ function ContactsHubContent() {
             <Champ label="Pays" htmlFor={`${idf}-pays`}>
               <select
                 value={country}
-                onChange={(e) => setCountry(e.target.value)}
+                onChange={(e) => filtrer({ pays: e.target.value })}
                 id={`${idf}-pays`}
                 className={SELECT_CLS}
               >
@@ -272,7 +309,7 @@ function ContactsHubContent() {
             <Champ label="Statut de prospection" htmlFor={`${idf}-prospection`}>
               <select
                 value={prospection}
-                onChange={(e) => setProspection(e.target.value)}
+                onChange={(e) => filtrer({ prospection: e.target.value })}
                 id={`${idf}-prospection`}
                 className={SELECT_CLS}
               >
@@ -291,7 +328,7 @@ function ContactsHubContent() {
               <button
                 key={option.id}
                 type="button"
-                onClick={() => setTemperature(option.id)}
+                onClick={() => filtrer({ base: option.id })}
                 className={cn(
                   'rounded-lg px-3 py-1.5 text-xs font-medium transition',
                   temperature === option.id
@@ -327,9 +364,11 @@ function ContactsHubContent() {
         {echecListe ? null : list.isLoading || list.isPlaceholderData ? (
           <ConsoleListSkeleton />
         ) : rows.length === 0 ? (
-          <EmptyState
-            title="Aucun contact dans cette vue"
-            description="Les fiches arrivent automatiquement depuis le site (formulaires, RDV, avis) — rien à créer ici."
+          <VueVide
+            filtree={search !== '' || country !== '' || prospection !== '' || tab !== 'tous'}
+            base={temperature}
+            onEffacer={() => filtrer({ type: 'tous', recherche: '', pays: '', prospection: '' })}
+            onToutVoir={() => filtrer({ base: 'tous' })}
           />
         ) : (
           <Card padding="none" className="overflow-hidden">
@@ -348,6 +387,7 @@ function ContactsHubContent() {
                 />
                 {gestes ? (
                   <Button
+                    droit="exporter"
                     variant="secondary"
                     size="sm"
                     className="h-11 md:h-8"
@@ -358,82 +398,15 @@ function ContactsHubContent() {
                 ) : null}
               </div>
             ) : null}
-            <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-              {rows.map((company) => (
-                <li key={company.id} className="px-4 py-3">
-                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                    <input
-                      type="checkbox"
-                      className="self-center"
-                      aria-label={`Cocher l’organisation ${company.denomination ?? company.id}`}
-                      checked={orgsCochees.has(company.id)}
-                      onChange={() => setOrgsCochees((e) => basculer(e, company.id))}
-                    />
-                    <span className="text-sm font-semibold text-slate-900 dark:text-white">
-                      {company.denomination ?? company.siren ?? `Fiche ${company.id}`}
-                    </span>
-                    <span className="text-xs text-slate-500 dark:text-slate-400">
-                      {RELATION_TYPE_LABELS[company.relation_type]} ·{' '}
-                      {LIFECYCLE_LABELS[company.lifecycle_stage]}
-                    </span>
-                    {company.city_name !== null && (
-                      <span className="text-xs text-slate-400 dark:text-slate-500">{company.city_name}</span>
-                    )}
-                  </div>
-
-                  {/* D25-011 — `?.` sur une donnee d'API, pas sur un type.
-                      `types.ts` declare `contacts` et `tags` obligatoires, mais
-                      c'est une promesse de COMPILATION sur une reponse HTTP que
-                      personne ne valide a l'execution : une clef absente jette,
-                      et emporte l'ecran entier. Mesure du 2026-08-22 : cinq
-                      lectures imbriquees sans garde sur la console. */}
-                  {(company.contacts?.length ?? 0) > 0 && (
-                    <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-slate-600 dark:text-slate-300">
-                      {company.contacts.slice(0, 3).map((contact) => (
-                        <span key={contact.id} className="inline-flex items-center gap-1">
-                          <input
-                            type="checkbox"
-                            aria-label={`Cocher ${contact.first_name ?? ''} ${contact.last_name}`}
-                            checked={personnesCochees.has(contact.id)}
-                            onChange={() => setPersonnesCochees((e) => basculer(e, contact.id))}
-                          />
-                          {contact.person_key !== null ? (
-                            <Link
-                              to="/console/personnes/$personKey"
-                              params={{ personKey: contact.person_key }}
-                              className="underline decoration-dotted underline-offset-2 hover:text-brand-600"
-                            >
-                              {contact.first_name} {contact.last_name}
-                            </Link>
-                          ) : (
-                            <>
-                              {contact.first_name} {contact.last_name}
-                            </>
-                          )}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* D25-011 — meme raison qu'au-dessus. */}
-                  {(company.tags?.length ?? 0) > 0 && (
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      {company.tags.slice(0, 3).map((slug) => (
-                        <span
-                          key={slug}
-                          className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                        >
-                          {tagLabel(slug)}
-                        </span>
-                      ))}
-                      {(company.tags?.length ?? 0) > 3 && (
-                        <span className="text-xs text-slate-400">+{(company.tags?.length ?? 0) - 3}</span>
-                      )}
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <TableContacts
+              lignes={rows}
+              cochable={cochable}
+              orgsCochees={orgsCochees}
+              personnesCochees={personnesCochees}
+              onBasculerOrg={(id) => setOrgsCochees((e) => basculer(e, id))}
+              onBasculerPersonne={(id) => setPersonnesCochees((e) => basculer(e, id))}
+            />
+            <AfficherLaSuite liste={list} page={page} allerPage={allerPage} affichees={rows.length} />
           </Card>
         )}
       </div>

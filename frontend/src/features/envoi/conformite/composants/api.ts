@@ -3,7 +3,7 @@
  * Un seul fichier d'accès : les écrans n'écrivent jamais une adresse d'API.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '@/lib/api';
+import { api, reponsePerdue } from '@/lib/api';
 import type { components, operations } from '@/features/envoi/api/conformite';
 import type { components as commun } from '@/features/envoi/api/commun';
 
@@ -61,7 +61,15 @@ export function useInscrireOpposition() {
     mutationFn: async (corps: { portee: Opposition['portee']; valeur: string; motif: string }) =>
       (await api.post<Opposition>('/envoi/opposition', corps)).data,
     onSuccess: () => client.invalidateQueries({ queryKey: ['envoi', 'opposition'] }),
+    onError: (e) => { if (reponsePerdue(e)) void client.invalidateQueries({ queryKey: ['envoi', 'opposition'] }); },
   });
+}
+
+export type ApercuNumero = S['ApercuNumero'];
+
+/** Lecture seule, avant d'inscrire : combien de fiches portent ce numéro. Le numéro voyage dans le corps, jamais dans l'URL. */
+export function useApercuNumero() {
+  return useMutation({ mutationFn: async (valeur: string) => (await api.post<ApercuNumero>('/envoi/opposition/apercu-numero', { valeur })).data });
 }
 
 export async function demanderPuisJeEcrire(adresse: string): Promise<PuisJeEcrire> {
@@ -179,6 +187,7 @@ export function useAjouterAuCarnet() {
   return useMutation({
     mutationFn: async (corps: { adresse: string; prenom?: string; nom?: string; organisation?: string }) =>
       (await api.post<EntreeCarnet>('/envoi/carnet', corps)).data,
-    onSuccess: () => client.invalidateQueries({ queryKey: ['envoi', 'carnet'] }),
+    // Sans attendre la relecture : l'échec se dit tout de suite.
+    onSettled: () => { void client.invalidateQueries({ queryKey: ['envoi', 'carnet'] }); },
   });
 }

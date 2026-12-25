@@ -4,13 +4,14 @@ namespace App\Envoi\Campagnes;
 
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Depot\DepotSocle;
+use App\Services\Audiences\SuiviCalcul;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
 
 /**
  * B8-A — « campagne bloquée, pourquoi ». LECTURE SEULE : aucune écriture, aucun geste. À appeler DANS un `WorkspaceContext::run`.
  * Une campagne `programmee`, `en_cours` ou `en_pause` reçoit au plus UNE raison, la première vraie dans cet ordre fermé :
- * reglage_non_applique, preparation_bloquee, aucun_destinataire, frein_arret_general, frein_pause_automatique, sequence_en_pause.
+ * reglage_non_applique, preparation_bloquee, aucun_destinataire, segment_incomplet, frein_arret_general, frein_pause_automatique, sequence_en_pause.
  * Tout autre statut : null. Un nombre CONSTANT de requêtes par page (matérialisations, derniers gestes, freins : une lecture chacun).
  * Aucune adresse, aucun nom de personne dans les messages.
  */
@@ -23,6 +24,8 @@ final class RaisonBlocage
      * Lue par `reglageNonApplique` (donc par la matérialisation) ET par `GET /envoi/creation/contexte` (capacités de l'assistant).
      */
     public const REGLAGES_APPLIQUES = false;
+
+    public const REPRISE_SEULE = ' La campagne attend et reprendra seule quand le segment sera complet.';
 
     private const MESSAGES_MOTIF = [
         'cible_introuvable' => 'La cible de la campagne est introuvable : choisissez une autre cible.',
@@ -54,7 +57,7 @@ final class RaisonBlocage
     }
 
     /**
-     * @param  list<\stdClass>  $campagnes  lignes `envoi_campagnes` (id, statut, boites, saisie, sequence_id) d'UN seul espace
+     * @param  list<\stdClass>  $campagnes  lignes `envoi_campagnes` (id, statut, cible, boites, saisie, sequence_id) d'UN seul espace
      * @return array<string, array{code: string, message: string}|null> identifiant => blocage
      */
     public function pour(string $ws, array $campagnes): array
@@ -88,6 +91,15 @@ final class RaisonBlocage
                 $dernier[$g->sequence_id] = $g->geste;
             }
         }
+        $segments = [];
+        foreach ($concernees as $c) {
+            $cible = json_decode((string) $c->cible, true);
+            $ref = is_array($cible) && ($cible['type'] ?? null) === 'audience' ? (string) ($cible['reference'] ?? '') : '';
+            if (($mat[$c->id] ?? null)?->etat !== 'terminee' && ctype_digit($ref) && strlen($ref) < 18) {
+                $segments[$c->id] = (int) $ref;
+            }
+        }
+        $incomplets = SuiviCalcul::incomplets($ws, array_values(array_unique($segments)));
         $freins = null;   // lus une seule fois, et seulement si une campagne en a besoin
         foreach ($concernees as $c) {
             $m = $mat[$c->id] ?? null;
@@ -106,6 +118,16 @@ final class RaisonBlocage
 
                 continue;
             }
+            if ($m?->etat !== 'terminee' && ! self::exclusionsLisibles($c)) {
+                $sortie[$c->id] = ['code' => 'preparation_bloquee', 'message' => ExclusionsLibres::MESSAGE . ' Rien n’est préparé : dupliquez la campagne et corrigez la copie.'];
+
+                continue;
+            }
+            if (isset($segments[$c->id], $incomplets[$segments[$c->id]])) {
+                $sortie[$c->id] = ['code' => 'segment_incomplet', 'message' => $incomplets[$segments[$c->id]] . self::REPRISE_SEULE];
+
+                continue;
+            }
             $freins ??= $this->freins($ws);
             if ($freins['arret_general']) {
                 $sortie[$c->id] = ['code' => 'frein_arret_general', 'message' => 'L’arrêt général est armé pour cet espace : rien ne part tant qu’il n’est pas levé.'];
@@ -117,6 +139,17 @@ final class RaisonBlocage
         }
 
         return $sortie;
+    }
+
+    private static function exclusionsLisibles(\stdClass $c): bool
+    {
+        try {
+            ExclusionsLibres::deSaisie(json_decode((string) $c->saisie, true));
+
+            return true;
+        } catch (\InvalidArgumentException) {
+            return false;
+        }
     }
 
     /** Phrase selon le motif ; un motif inconnu reçoit une phrase générique, sans code. */

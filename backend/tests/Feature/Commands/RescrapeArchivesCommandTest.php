@@ -7,6 +7,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Tests\Support\DoublonsFixtures;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -90,6 +91,7 @@ it('dispatches only companies older than --age-days threshold', function () {
     $exitCode = $this->artisan('companies:rescrape-archives', [
         '--limit' => 100,
         '--age-days' => 30,
+        '--appliquer' => true,
     ])->run();
 
     expect($exitCode)->toBe(0);
@@ -110,7 +112,7 @@ it('respects --workspace filter', function () {
         );
     }
 
-    $this->artisan('companies:rescrape-archives', ['--workspace' => $wsA->id])->assertExitCode(0);
+    $this->artisan('companies:rescrape-archives', ['--workspace' => $wsA->id, '--appliquer' => true])->assertExitCode(0);
     Queue::assertPushed(EnrichCompanyJob::class, 1);
 });
 
@@ -121,7 +123,7 @@ it('--dry-run does not push any job', function () {
 
     // La company EST éligible (40 j > 30 j) : sans --dry-run elle serait
     // dispatchée. Le test ne vaut donc que parce que la sélection est non vide.
-    $this->artisan('companies:rescrape-archives', ['--dry-run' => true])->assertExitCode(0);
+    $this->artisan('companies:rescrape-archives', ['--dry-run' => true, '--appliquer' => true])->assertExitCode(0);
     Queue::assertNothingPushed();
 });
 
@@ -130,4 +132,20 @@ it('rejects invalid limit / reason', function () {
         ->assertExitCode(2);  // self::INVALID
     $this->artisan('companies:rescrape-archives', ['--reason' => 'invalid-foo'])
         ->assertExitCode(2);
+});
+
+it('exclut les organisations opposées de l’espace, sans perdre leur place dans la limite', function () {
+    Queue::fake();
+    $ws = makeRescrapeWorkspace();
+    $autre = makeRescrapeWorkspace();
+    $opposees = [makeArchivedCompany($ws, '940000001', 'ZZ OPPOSEE 1', 60), makeArchivedCompany($ws, '940000002', 'ZZ OPPOSEE 2', 59)];
+    $libres = [makeArchivedCompany($ws, '940000003', 'ZZ LIBRE', 50), makeArchivedCompany($autre, '940000001', 'ZZ AUTRE ESPACE', 49)];
+    foreach ($opposees as $c) {
+        DoublonsFixtures::opposerOrganisation((string) $ws->id, (string) $c->siren);
+    }
+
+    $this->artisan('companies:rescrape-archives', ['--limit' => 2, '--appliquer' => true])->assertSuccessful();
+
+    expect(Queue::pushed(EnrichCompanyJob::class)->map(fn (EnrichCompanyJob $j): int => $j->companyId)->sort()->values()->all())
+        ->toBe(array_map(fn (Company $c): int => (int) $c->id, $libres));
 });

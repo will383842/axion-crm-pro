@@ -7,6 +7,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { PageHeader } from '@/components/ui';
 import { Chargement, Erreur, Vide } from '@/features/origines/Etats';
+import { useConsoleFeaturesQuery } from '@/features/crm-console/useConsoleFeatures';
+import { useMesPermissions } from '@/lib/permissions';
 import { BoutonArret } from './BoutonArret';
 import { CarteProspect } from './CarteProspect';
 import { lireFile, poserArret, poserGeste, refusDe, statutHttp, type FileDuJour, type Geste } from './api';
@@ -17,18 +19,24 @@ export function FileLinkedinPage() {
   const qc = useQueryClient();
   const [retires, setRetires] = useState<ReadonlySet<string>>(new Set());
   const [bandeau, setBandeau] = useState<string | null>(null);
-  const file = useQuery({ queryKey: CLE_FILE, queryFn: lireFile, retry: false });
+  // R1 — refus ou module éteint déjà connus : même message, sans appel qui échouerait.
+  const { enAttente, refuse } = useMesPermissions();
+  const features = useConsoleFeaturesQuery();
+  const refusConnu = refuse('gererEspace') ? 403 : features.data?.lectures?.linkedin === false ? 404 : null;
+  const file = useQuery({ queryKey: CLE_FILE, queryFn: lireFile, retry: false, enabled: refusConnu === null && !enAttente && !features.isPending });
 
   const geste = useMutation({
     mutationFn: (v: { id: string; geste: Geste; cle: string }) => poserGeste(v.id, v.geste, v.cle),
     onSuccess: (_r, v) => setRetires((s) => new Set(s).add(v.id)),
     onError: (e, v) => {
       const refus = refusDe(e);
-      if (statutHttp(e) === 409 && (refus === 'oppose' || refus === 'arret')) {
+      if (statutHttp(e) === 409 && (refus === 'oppose' || refus === 'arret' || refus === 'ne_pas_demarcher')) {
         setRetires((s) => new Set(s).add(v.id));
         setBandeau(refus === 'oppose'
           ? 'Une personne opposée figurait dans la file : arrêt automatique posé. Rien n’a été fait pour elle.'
-          : 'L’arrêt est actif : aucun geste n’est enregistré.');
+          : refus === 'ne_pas_demarcher'
+            ? 'Cette entreprise est à ne pas démarcher : elle sort de la file, aucun geste n’est enregistré.'
+            : 'L’arrêt est actif : aucun geste n’est enregistré.');
         void qc.invalidateQueries({ queryKey: CLE_FILE });
       } else {
         toast.error('Geste non enregistré. Vous pouvez réessayer : la même clé est rejouée, rien ne sera compté deux fois.');
@@ -41,21 +49,30 @@ export function FileLinkedinPage() {
     onError: () => toast.error('Arrêt ou reprise non enregistré.'),
   });
 
-  if (file.isPending) return <Chargement texte="Chargement de la file…" />;
-  if (file.isError) {
-    const s = statutHttp(file.error);
+  if (enAttente) return <Chargement texte="Chargement de la file…" />;
+  if (refusConnu !== null || file.isError) {
+    const s = refusConnu ?? statutHttp(file.error);
     if (s === 404 || s === 403) {
       return (
+        <div className="space-y-4">
+        <PageHeader title="À contacter sur LinkedIn" />
         <div role="alert" className="rounded-xl border-2 border-dashed border-amber-200 px-6 py-12 text-center dark:border-amber-900">
           <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{s === 404 ? 'Module éteint' : 'Accès réservé'}</h2>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
             {s === 404 ? 'Le module de prospection LinkedIn n’est pas activé pour cet espace.' : 'Seul le propriétaire de l’espace peut ouvrir cette file.'}
           </p>
         </div>
+        </div>
       );
     }
-    return <Erreur onRetry={() => void file.refetch()} />;
+    return (
+      <div className="space-y-4">
+        <PageHeader title="À contacter sur LinkedIn" />
+        <Erreur onRetry={() => void file.refetch()} />
+      </div>
+    );
   }
+  if (file.isPending) return <Chargement texte="Chargement de la file…" />;
   const d: FileDuJour = file.data;
   const cartes = d.prospects.filter((p) => !retires.has(p.id));
   const arretActif = d.arret || bandeau !== null;

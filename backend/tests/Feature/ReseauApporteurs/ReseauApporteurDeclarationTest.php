@@ -7,10 +7,12 @@
  */
 
 use App\Providers\CanalPartnersServiceProvider;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -178,6 +180,37 @@ test('V3-06 une personne opposée n’est pas créée', function () {
     expect(DB::table('contacts')->count())->toBe(0)->and(DB::table('contacts_provenances_tiers')->count())->toBe(0);
 });
 
+test('V3-06 organisation opposée par son seul SIREN : déclaration gardée, ni téléphone ni personne', function (bool $connue) {
+    F::opposerOrganisation(decEspace(), '123456789');
+    if ($connue) {
+        DB::table('companies')->insert(['workspace_id' => decEspace(), 'siren' => '123456789', 'denomination' => 'Société Fictive Test', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
+    }
+
+    decAppel(decCorps(['phone' => '0199000001']))->assertOk()
+        ->assertJsonPath('resultat', ($connue ? 'entreprise_rapprochee' : 'entreprise_creee') . ':contact_oppose');
+
+    $e = DB::table('companies')->first();
+    expect($e->siret)->toBe('12345678900012')->and($e->city)->toBe('Lyon')->and($e->phone)->toBeNull()
+        ->and((string) $e->field_origins)->not->toContain('phone')
+        ->and(DB::table('contacts')->count())->toBe(0)
+        ->and(DB::table('contacts_provenances_tiers')->count())->toBe(0)
+        ->and(DB::table('propositions_champs')->count())->toBe(0);
+})->with(['fiche absente' => [false], 'fiche connue, téléphone vide' => [true]]);
+
+test('V3-06 organisation opposée, déclaration sans contact : le résultat reste « sans_contact »', function () {
+    F::opposerOrganisation(decEspace(), '123456789');
+
+    decAppel(['contact' => null] + decCorps())->assertOk()->assertJsonPath('resultat', 'entreprise_creee:sans_contact');
+});
+
+test('V3-06 organisation opposée dans un AUTRE espace : téléphone et contact écrits', function () {
+    F::opposerOrganisation(F::espace(), '123456789');
+
+    decAppel(decCorps(['phone' => '0199000001']))->assertOk()->assertJsonPath('resultat', 'entreprise_creee:contact_cree');
+
+    expect(DB::table('companies')->value('phone'))->toBe('0199000001');
+});
+
 test('V3-06 deux apporteurs avec la même référence de déclaration visent deux personnes distinctes', function () {
     decApporteur('apporteur-fixture-0002');
     decAppel(decCorps())->assertOk();
@@ -236,3 +269,40 @@ test('V3-06 version d’information absente ou insuffisante : le contact est cr�
     decAppel(decCorps(plus: ['information_version' => 'information-article-14/v4']))->assertOk();
     expect(DB::table('contacts_provenances_tiers')->value('information_tiers_version'))->toBe('information-article-14/v4');
 });
+
+/**
+ * V3-06b — « deux fiches possibles pour un même SIREN » est INATTEIGNABLE sur le vrai schéma : `UNIQUE (workspace_id, siren)`
+ * (`2026_05_16_000003`) vaut aussi pour les fiches à la corbeille. Aucune branche d'arbitrage n'est donc écrite. Si cette
+ * unicité disparaît un jour, ce test rougit : il faudra alors un arbitrage humain (jamais de choix ni de fusion automatique).
+ */
+test('V3-06b vrai schéma : deux fiches du même SIREN ne coexistent jamais, même l’une à la corbeille', function () {
+    DB::table('companies')->insert(['workspace_id' => decEspace(), 'siren' => '123456789', 'siret' => '12345678900099', 'denomination' => 'À la corbeille', 'deleted_at' => now(), 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
+
+    $doublon = fn () => DB::transaction(fn () => DB::table('companies')->insert(['workspace_id' => decEspace(), 'siren' => '123456789', 'siret' => '12345678900012', 'denomination' => 'Vivante', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']));
+
+    expect($doublon)->toThrow(QueryException::class, 'companies_workspace_id_siren_key');
+    expect(DB::table('companies')->count())->toBe(1);
+});
+
+test('V3-06b déclaration d’un autre établissement (SIRET) d’un SIREN connu : va sur la seule fiche, sans écrasement ni fusion', function () {
+    $fiche = (int) DB::table('companies')->insertGetId(['workspace_id' => decEspace(), 'siren' => '123456789', 'siret' => '12345678900012', 'denomination' => 'Siège', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
+
+    decAppel(decCorps(['siret' => '12345678900099', 'siren' => '123456789', 'denomination' => 'Autre Nom']))->assertOk();
+
+    expect(DB::table('companies')->count())->toBe(1)
+        ->and(DB::table('companies')->where('id', $fiche)->value('denomination'))->toBe('Siège')
+        ->and(DB::table('propositions_champs')->where('champ', 'denomination')->value('valeur_proposee'))->toBe('Autre Nom');
+});
+
+test('téléphone d’entreprise opposé par son seul numéro : retiré, déclaration et contact gardés', function (bool $connue, bool $memeEspace) {
+    F::opposerNumero($memeEspace ? decEspace() : F::espace(), '0199000001');
+    if ($connue) {
+        DB::table('companies')->insert(['workspace_id' => decEspace(), 'siren' => '123456789', 'denomination' => 'Société Fictive Test', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
+    }
+
+    decAppel(decCorps(['phone' => '01 99 00 00 01']))->assertOk()
+        ->assertJsonPath('resultat', ($connue ? 'entreprise_rapprochee' : 'entreprise_creee') . ':contact_cree');
+
+    $e = DB::table('companies')->first();
+    expect($e->phone)->toBe($memeEspace ? null : '01 99 00 00 01')->and($e->city)->toBe('Lyon')->and(DB::table('contacts')->count())->toBe(1);
+})->with(['fiche absente' => [false], 'fiche connue' => [true]])->with(['opposé' => [true], 'témoin, autre espace' => [false]]);

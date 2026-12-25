@@ -18,6 +18,7 @@
     "notifications",
     "opt_out",
     "password_reset_tokens",
+    "personne_origines_archive",
     "personnes",
     "propositions_champs",
     "rgpd_requests",

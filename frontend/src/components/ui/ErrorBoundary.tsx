@@ -13,6 +13,8 @@ import { Component, type ReactNode } from 'react';
 interface Props {
   children: ReactNode;
   fallback?: ReactNode;
+  /** Écran propre à certaines erreurs (elles ne sont pas des bogues de rendu) ; `null` : l'encadré habituel. */
+  rendu?: (erreur: Error) => ReactNode;
   level?: 'root' | 'page' | 'block';
   /**
    * Rearme la frontiere quand la valeur change (en pratique : le chemin
@@ -72,6 +74,10 @@ export class ErrorBoundary extends Component<Props, State> {
   override render(): ReactNode {
     if (!this.state.hasError) {
       return this.props.children;
+    }
+    const rendu = this.state.error === undefined ? null : (this.props.rendu?.(this.state.error) ?? null);
+    if (rendu !== null) {
+      return rendu;
     }
     if (this.props.fallback) {
       return this.props.fallback;

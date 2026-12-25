@@ -85,6 +85,10 @@ final class EnvoiAutorise
 
     public const DATE_FUTURE = 'date_de_collecte_dans_le_futur';
 
+    public const FLUX_INCONNU = 'flux_envoi_inconnu';
+
+    public const DOMAINE_AUTRE_FLUX = 'domaine_envoi_autre_flux';
+
     public const FUSEAU = 'Europe/Paris';
 
     /**
@@ -157,14 +161,21 @@ final class EnvoiAutorise
     {
         $maintenant = DateTimeImmutable::createFromInterface($maintenant ?? new DateTimeImmutable);
         $alertes = [];
+        if (! in_array($d->flux, DemandeEnvoi::FLUX, true)) {
+            return new VerdictEnvoi(self::FLUX_INCONNU);
+        }
+        $reseau = $d->flux === DemandeEnvoi::FLUX_RESEAU;
 
         if (($m = self::garderPays($d)) !== null) {
             return new VerdictEnvoi($m);
         }
-        if ($d->premierContact && self::estWebmail($d->email)) {
+        if (! $reseau && $d->premierContact && self::estWebmail($d->email)) {
             return new VerdictEnvoi(self::WEBMAIL_PREMIER_CONTACT);
         }
-        if (($m = EligibiliteAdresse::motif(mb_strtolower(trim($d->email)), $d->occurrences, $d->nonInformes)) !== null) {
+        // Flux réseau : seul le motif « personnelle » est levé. `motif` l'examine APRÈS toutes les exclusions de fiche ; l'opposition, qu'il
+        // lirait ensuite, est relue juste dessous, et `nonInformes` n'a pas de sens pour un apporteur.
+        $m = EligibiliteAdresse::motif(mb_strtolower(trim($d->email)), $d->occurrences, $d->nonInformes);
+        if ($m !== null && ! ($reseau && $m === EligibiliteAdresse::PERSONNELLE)) {
             return new VerdictEnvoi($m);
         }
         if (EligibiliteCampagne::peutRecevoir($d->email, 'business') === false) {
@@ -179,7 +190,7 @@ final class EnvoiAutorise
         if (($m = self::garderListesNoires($d)) !== null) {
             return new VerdictEnvoi($m);
         }
-        if (($m = self::garderArt14($d, $maintenant, $alertes)) !== null) {
+        if (! $reseau && ($m = self::garderArt14($d, $maintenant, $alertes)) !== null) {
             return new VerdictEnvoi($m, $alertes);
         }
         if ($d->entiteLegaleExpeditrice === null || trim($d->entiteLegaleExpeditrice) === '') {
@@ -233,6 +244,8 @@ final class EnvoiAutorise
             in_array('art21', $motifs, true) => self::OPPOSITION_ART21,
             in_array('stop', $motifs, true) => self::OPPOSITION_STOP,
             in_array('liste_refus', $motifs, true) => self::OPPOSITION_LISTE_REFUS,
+            // Un refus donné par le profil LinkedIn vaut partout : une seule personne portant cette adresse suffit.
+            WorkspaceContext::run($d->workspaceId, fn (): array => app(StatutOpposition::class)->liensRefuses($d->workspaceId, array_column($d->occurrences, 'linkedin_url'))) !== [] => self::OPPOSITION_REGISTRE,
             default => null,
         };
     }
@@ -310,6 +323,10 @@ final class EnvoiAutorise
             ->first();
         if ($dom === null) {
             return self::DOMAINE_INCONNU;
+        }
+        // V2-36d : le domaine du réseau et lui seul pour le réseau, jamais pour la prospection (flux NULL ou « lettre » : inchangé).
+        if (($d->flux === DemandeEnvoi::FLUX_RESEAU) !== ($dom->flux === DemandeEnvoi::FLUX_RESEAU)) {
+            return self::DOMAINE_AUTRE_FLUX;
         }
 
         if (filter_var($dom->liste_noire ?? false, FILTER_VALIDATE_BOOLEAN)) {

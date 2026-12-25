@@ -224,6 +224,8 @@ beforeEach(function () {
     // le chemin reel doit en sortir explicitement, jamais en heriter en silence.
     Config::set('services.scrapers.mock', false);
     Config::set('services.google.places.api_key', 'fausse-cle');
+    // Cree par le deploiement ; sans elle, les oppositions par numero sont illisibles et rien n'est ecrit (`GardeCoordonnees`).
+    Config::set('crm.provenance_tiers.cle_empreinte_telephone', str_repeat('cle-fictive-', 4));
     // On desactive le smart-skip H16 : sinon l'etape peut se terminer avant
     // meme d'appeler Google, et le test serait vert sans avoir rien mesure.
     Config::set('services.google.places.smart_skip', false);

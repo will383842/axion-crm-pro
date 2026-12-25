@@ -2,9 +2,10 @@ import { Newspaper } from 'lucide-react';
 import { useId, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Button, Card, Champ, EmptyState, KpiCard, PageHeader, QueryErrorState, SearchInput, cn } from "@/components/ui";
-import { api } from "@/lib/api";
+import { Button, Card, Champ, Chiffre, EmptyState, KpiCard, PageHeader, QueryErrorState, SearchInput, cn } from "@/components/ui";
+import { api, messageExport } from "@/lib/api";
 import { useAntiRebond } from "@/hooks/useAntiRebond";
+import { useEtatListe, usePageBornee } from "@/hooks/useEtatListe";
 import { toast } from "sonner";
 import { misAJour } from "@/lib/fraicheur";
 
@@ -43,12 +44,16 @@ interface MediaStats {
 }
 
 interface MediaResponse {
+  degraded?: boolean;
   data: MediaItem[];
   meta: { total: number; last_page: number; current_page?: number; per_page?: number };
 }
 
 export const MEDIA_TYPE_OPTIONS = [
   { value: "", label: "Tous types" },
+  { value: "presse_quotidien", label: "Presse quotidienne" },
+  { value: "presse_hebdo", label: "Presse hebdomadaire" },
+  { value: "presse_mensuel", label: "Presse mensuelle" },
   { value: "presse_journal", label: "Journal" },
   { value: "presse_revue", label: "Revue / périodique" },
   { value: "presse_autre", label: "Autre presse" },
@@ -102,7 +107,7 @@ const CONFIDENCE_OPTIONS = [
   { value: "C", label: "C · boîte grand public" },
 ];
 
-interface Filter {
+type Filter = {
   search: string;
   media_type: string;
   media_family: string;
@@ -112,7 +117,7 @@ interface Filter {
   has_website: string;
   has_email: string;
   email_confidence: string;
-}
+};
 
 const EMPTY_FILTER: Filter = {
   search: "",
@@ -126,6 +131,12 @@ const EMPTY_FILTER: Filter = {
   email_confidence: "",
 };
 
+const valeurs = (options: ReadonlyArray<{ value: string }>) => options.map((o) => o.value);
+const FILTRES_PERMIS = {
+  media_type: valeurs(MEDIA_TYPE_OPTIONS), media_family: valeurs(FAMILY_OPTIONS), periodicity: valeurs(PERIODICITY_OPTIONS),
+  has_website: valeurs(SITE_OPTIONS), has_email: valeurs(EMAIL_OPTIONS), email_confidence: valeurs(CONFIDENCE_OPTIONS),
+};
+
 function typeLabel(v: string | null): string {
   return MEDIA_TYPE_OPTIONS.find((o) => o.value === v)?.label ?? v ?? "—";
 }
@@ -137,8 +148,8 @@ const CONFIDENCE_STYLE: Record<string, string> = {
 };
 
 export function MediaListPage() {
-  const [page, setPage] = useState(1);
-  const [filter, setFilter] = useState<Filter>(EMPTY_FILTER);
+  const { etat, page, filtrer: setFilterAndReset, allerPage } = useEtatListe<Filter>(EMPTY_FILTER, { permis: FILTRES_PERMIS });
+  const filter = useMemo<Filter>(() => ({ ...EMPTY_FILTER, ...Object.fromEntries(Object.entries(etat).filter(([cle]) => cle !== "page")) }), [etat]);
   const [exporting, setExporting] = useState(false);
   const idDepartement = useId();
 
@@ -189,14 +200,14 @@ export function MediaListPage() {
       a.remove();
       URL.revokeObjectURL(url);
       toast.success("Export CSV téléchargé");
-    } catch {
-      toast.error("Erreur lors de l'export");
+    } catch (e) {
+      toast.error(messageExport(e, "Erreur lors de l'export"));
     } finally {
       setExporting(false);
     }
   }
 
-  const { data, isLoading, error, refetch } = useQuery<MediaResponse>({
+  const { data, isLoading, isPlaceholderData, error, refetch } = useQuery<MediaResponse>({
     queryKey: ["media", page, filtreInterroge],
     queryFn: async () => {
       const params = new URLSearchParams({ page: String(page), per_page: "100", ...filterParams(filtreInterroge) });
@@ -207,8 +218,10 @@ export function MediaListPage() {
   });
 
   const rows = useMemo(() => data?.data ?? [], [data]);
-  const total = data?.meta.total ?? 0;
+  const total = data?.degraded === true ? null : (data?.meta.total ?? null);
+  const totalAttendu = data === undefined && error === null;
   const lastPage = data?.meta.last_page ?? 1;
+  usePageBornee(page, isPlaceholderData || data?.degraded === true ? undefined : data?.meta.last_page, allerPage);
 
   // Lot 3 — indicateurs sur TOUTE la sélection (serveur), plus sur la page.
   const statsQuery = useQuery<MediaStats>({
@@ -234,10 +247,6 @@ export function MediaListPage() {
     };
   }, [stats]);
 
-  const setFilterAndReset = (next: Partial<Filter>) => {
-    setFilter((f) => ({ ...f, ...next }));
-    setPage(1);
-  };
   const hasActiveFilter =
     filter.search ||
     filter.media_type ||
@@ -257,13 +266,13 @@ export function MediaListPage() {
           <>
             Base médias & presse ·{" "}
             <span className="font-semibold text-slate-700 tabular-nums dark:text-slate-200">
-              {total.toLocaleString("fr-FR")}
+              <Chiffre valeur={total} enAttente={totalAttendu} />
             </span>{" "}
             médias
           </>
         }
         actions={
-          <Button variant="secondary" size="md" onClick={() => void exportCsv()} disabled={exporting}>
+          <Button droit="exporter" variant="secondary" size="md" onClick={() => void exportCsv()} disabled={exporting}>
             {exporting ? "Export…" : "Exporter CSV"}
           </Button>
         }
@@ -275,7 +284,7 @@ export function MediaListPage() {
         </div>
       ) : null}
       <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard tone="sky" label="Total" value={total.toLocaleString("fr-FR")} sublabel={`Page ${page} · ${rows.length} affichés`} />
+        <KpiCard tone="sky" label="Total" value={<Chiffre valeur={total} enAttente={totalAttendu} />} sublabel={total === null ? `Page ${page}` : `Page ${page} · ${rows.length} affichés`} />
         <KpiCard
           tone="violet"
           label="Avec site vérifié"
@@ -325,11 +334,11 @@ export function MediaListPage() {
             value={filter.department_code}
             onChange={(e) => setFilterAndReset({ department_code: e.target.value.toUpperCase().slice(0, 3) })}
             placeholder="ex. 75"
-            className="h-9 w-24 rounded-lg bg-white px-3 font-mono text-xs text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-400 focus:ring-2 focus:ring-slate-300 focus:outline-none dark:bg-slate-900 dark:text-white dark:ring-slate-700 dark:focus:ring-slate-600"
+            className="h-9 w-24 rounded-lg bg-white px-3 font-mono text-xs text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:ring-2 focus:ring-slate-300 focus:outline-none dark:bg-slate-900 dark:text-white dark:ring-slate-700 dark:focus:ring-slate-600"
           />
         </Champ>
         {hasActiveFilter ? (
-          <Button variant="ghost" size="sm" onClick={() => { setFilter(EMPTY_FILTER); setPage(1); }}>
+          <Button variant="ghost" size="sm" onClick={() => setFilterAndReset(EMPTY_FILTER)}>
             Réinitialiser
           </Button>
         ) : null}
@@ -352,7 +361,7 @@ export function MediaListPage() {
         />
       ) : (
         <Card padding="none" className="overflow-hidden">
-          <div className="overflow-x-auto">
+          <div role="group" aria-label="Tableau des médias" tabIndex={0} className="overflow-x-auto">
             <table className="w-full min-w-[860px] text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold tracking-wider text-slate-600 uppercase dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400">
@@ -387,7 +396,7 @@ export function MediaListPage() {
                           {m.email_confidence}
                         </span>
                       ) : (
-                        <span className="text-slate-400">—</span>
+                        <span className="text-slate-500">—</span>
                       )}
                     </td>
                     <td className="px-4 py-2.5 font-mono text-xs text-slate-500 dark:text-slate-400">{m.phone ?? "—"}</td>
@@ -401,13 +410,13 @@ export function MediaListPage() {
 
       <div className="mt-4 flex items-center justify-between">
         <span className="text-xs text-slate-500">
-          Page {page} / {lastPage} · {total.toLocaleString("fr-FR")} médias
+          {total === null ? <>Page {page}</> : <>Page {page} / {lastPage} · {total.toLocaleString("fr-FR")} médias</>}
         </span>
         <div className="flex gap-2">
-          <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+          <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => allerPage(page - 1)}>
             ← Précédent
           </Button>
-          <Button variant="secondary" size="sm" disabled={page >= lastPage} onClick={() => setPage((p) => Math.min(lastPage, p + 1))}>
+          <Button variant="secondary" size="sm" disabled={page >= lastPage} onClick={() => allerPage(page + 1)}>
             Suivant →
           </Button>
         </div>
@@ -466,10 +475,10 @@ export function SiteMedia({ media }: { media: Pick<MediaItem, "website" | "site_
   }
   if (media.website) {
     return (
-      <span className="text-xs text-slate-400" title="Site deviné ou non confirmé : à vérifier avant usage">
+      <span className="text-xs text-slate-500" title="Site deviné ou non confirmé : à vérifier avant usage">
         <span className="line-through">{media.website.replace(/^https?:\/\//, "").slice(0, 24)}</span> · non vérifié
       </span>
     );
   }
-  return <span className="text-slate-400">—</span>;
+  return <span className="text-slate-500">—</span>;
 }

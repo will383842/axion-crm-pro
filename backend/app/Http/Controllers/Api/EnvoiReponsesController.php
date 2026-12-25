@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Envoi\Reponses\RefusDeRepondre;
 use App\Envoi\Reponses\ServiceReponses;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 /**
  * Réponses (contrat backend/openapi/envoi/reponses.yaml, lot R12). Lecture : `users.manage` ; gestes : `workspaces.manage`.
@@ -26,6 +28,11 @@ class EnvoiReponsesController extends ApiController
         }
         $parPage = min(100, max(1, (int) $request->query('par_page', 25)));
         $q = $request->query('q');
+        // Lot 3 F11 : filtre optionnel sur un contact (entier strictement positif, au plus 18 chiffres : tient dans un bigint).
+        $contact = $request->query('contact_id');
+        if ($request->has('contact_id') && (! is_string($contact) || preg_match('/^[1-9][0-9]{0,17}$/', $contact) !== 1)) {
+            return $this->erreur('validation', 'Le contact demandé n’est pas valide.', 422);
+        }
 
         return response()->json($this->service->lister(
             $this->espace(),
@@ -34,6 +41,7 @@ class EnvoiReponsesController extends ApiController
             is_string($q) ? $q : null,
             max(1, (int) $request->query('page', 1)),
             $parPage,
+            $contact === null ? null : (int) $contact,
         ));
     }
 
@@ -50,8 +58,13 @@ class EnvoiReponsesController extends ApiController
         if (! is_string($classement) || ! in_array($classement, ServiceReponses::CLASSEMENTS, true)) {
             return $this->erreur('validation', 'Ce classement n’existe pas.', 422);
         }
+        // Booléen strict, et pour un STOP seulement : une extension demandée n'est jamais ignorée en silence.
+        $etendre = $request->json()->has('toute_organisation') ? $request->json('toute_organisation') : false;
+        if (! is_bool($etendre) || ($etendre && $classement !== 'stop')) {
+            return $this->erreur('validation', 'L’extension à toute l’organisation se demande par vrai ou faux, et pour un STOP seulement.', 422);
+        }
         try {
-            $r = ctype_digit($id) ? $this->service->classer($this->espace(), (string) $request->user()?->getAuthIdentifier(), (int) $id, $classement, $request->json('creer_tache') === true) : null;
+            $r = ctype_digit($id) ? $this->service->classer($this->espace(), (string) $request->user()?->getAuthIdentifier(), (int) $id, $classement, $request->json('creer_tache') === true, $etendre) : null;
         } catch (\DomainException $e) {
             if ($e->getMessage() === ServiceReponses::STOP_DEFINITIF) {
                 return $this->stopDefinitif();
@@ -106,11 +119,15 @@ class EnvoiReponsesController extends ApiController
                 return $this->erreur('validation', 'Le prénom, le nom et la provenance sont obligatoires.', 422);
             }
         }
+        $leverDoute = $d['lever_doute'] ?? false;
+        if (! is_bool($leverDoute)) {
+            return $this->erreur('validation', 'Lever le contrôle se demande par vrai ou faux.', 422);
+        }
         $organisation = is_string($d['organisation'] ?? null) && trim($d['organisation']) !== '' ? $d['organisation'] : null;
         if (! ctype_digit($id)) {
             return $this->introuvable();
         }
-        [$etat, $res] = $this->service->creerFiche($this->espace(), (int) $id, trim($d['prenom']), trim($d['nom']), $organisation, trim($d['provenance']));
+        [$etat, $res] = $this->service->creerFiche($this->espace(), (string) $request->user()?->getAuthIdentifier(), (int) $id, trim($d['prenom']), trim($d['nom']), $organisation, trim($d['provenance']), $leverDoute);
 
         return match ($etat) {
             'ok' => response()->json($res),
@@ -119,11 +136,35 @@ class EnvoiReponsesController extends ApiController
         };
     }
 
-    public function repondre(string $id): JsonResponse
+    public function repondre(Request $request, string $id): JsonResponse
     {
         // Seule une lecture : la réponse d'un autre espace reste introuvable. Au palier 0 rien ne part, aucune écriture.
-        if (! ctype_digit($id) || $this->service->resumeDe($this->espace(), (int) $id) === null) {
+        $r = ctype_digit($id) ? $this->service->resumeDe($this->espace(), (int) $id) : null;
+        if ($r === null) {
             return $this->introuvable();
+        }
+        if ($request->json()->has('cle_rejeu')) {
+            $cle = $request->json()->all()['cle_rejeu'];
+            if (! is_string($cle) || ! Str::isUuid($cle)) {
+                return $this->erreur('validation', 'La clé de rejeu n’est pas valide.', 422);
+            }
+            // Le même envoi, redemandé après une réponse perdue : il est reconnu, il ne repart jamais.
+            $issue = $this->service->envoiDejaVu($this->espace(), (int) $id, $cle, is_string($corps = $request->json('corps')) ? $corps : '');
+            if ($issue === 'autre_contenu') {
+                return $this->erreur('cle_autre_contenu', 'Un autre texte a déjà été envoyé ou tenté sous cette clé : celui-ci n’est pas parti. Regardez les échanges de cette réponse avant de recommencer.', 409);
+            }
+            if ($issue === 'parti') {
+                return response()->json($r + ['resume_crm' => null]);
+            }
+            if ($issue === 'en_cours') {
+                return $this->erreur('depart_non_confirme', 'Ce message est peut-être déjà parti : il ne sera pas renvoyé. Regardez les échanges de cette réponse.', 409);
+            }
+        }
+
+        // Dernier contrôle avant tout effet. À l'ouverture des envois : `ServiceReponses::reserverDepart` puis `confirmerDepart`, qui le refont.
+        $refus = $this->service->refusDeRepondre($this->espace(), (int) $id);
+        if ($refus !== null) {
+            return $this->erreur($refus, RefusDeRepondre::PHRASES[$refus], 409);
         }
 
         return $this->erreur('envoi_ferme_palier_0', 'L’envoi est fermé pour le moment : votre réponse n’est pas partie.', 409);

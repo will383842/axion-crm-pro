@@ -52,9 +52,15 @@ maintenant tenue par une garde.
 ```
 push sur main
    │
-   ├─ job « ci » : .github/workflows/ci.yml appelé en workflow_call
+   ├─ job « decision » : la CI complète a-t-elle déjà réussi sur ce MÊME arbre git ?
+   │     (« non » dans le doute ; variable de dépôt CI_REUTILISATION_DESACTIVEE=true
+   │      pour toujours rejouer la CI)
+   │
+   ├─ job « ci-complete » (sauté si « oui ») : .github/workflows/ci.yml en workflow_call
    │     6 jobs BLOQUANTS — config-prod · caddyfile-valide · scripts-executables
    │                      · backend (PHPStan 8 + Pint + Pest) · frontend · workers
+   │
+   ├─ job « ci », la porte : échoue sauf CI verte OU réutilisation prouvée
    │
    └─ job « deploy » — needs: [ci]  +  if: needs.ci.result == 'success'
          │  (aucun déploiement ne part sur une CI rouge : c'est le durcissement
@@ -65,6 +71,8 @@ push sur main
          │     ├─ export COMPOSE_FILE  ← l'overlay de production, pour TOUT le script
          │     ├─ git fetch + git reset --hard sur le SHA validé par la CI
          │     ├─ upsert INSEE_API_KEY dans le .env du serveur
+         │     ├─ clé des téléphones opposés : créée si absente ou vide et sans empreinte en base
+         │     ├─ adresse de la console du site : posée depuis le secret, s'il existe
          │     ├─ pull + up (services applicatifs, puis postgres/redis)
          │     ├─ migrate --force  (BLOQUANT)
          │     ├─ cache:clear
@@ -93,13 +101,49 @@ export COMPOSE_FILE="docker-compose.yml:docker-compose.prod.yml"
 # `reset --hard origin/main`, qui était non déterministe. Le SHA servi est
 # ensuite relu et comparé ; s'il diffère, le job échoue.
 git fetch --all --prune
+# Le verrou d'abord, tenu jusqu'à la fin : un déploiement annulé finit (22 min au plus) avant que le code bouge.
+# Le script est lu dans le commit attendu, pas dans la copie du serveur.
+APF_SCRIPT="$(git show "$EXPECTED_SHA:infra/scripts/arret-propre-files.sh")"
+eval "$APF_SCRIPT"
+verrouiller_mise_en_ligne
 git reset --hard "$EXPECTED_SHA"
+
+# Clé des téléphones opposés (`CRM_OPT_OUT_PHONE_HMAC_KEY`) : jamais écrasée,
+# jamais affichée. Créée seulement si elle est absente ou vide ET si cette
+# lecture (seule) rend 0 empreinte. Échec de lecture : rien n'est créé, et le
+# déploiement continue. AVANT `up` : les conteneurs recréés la lisent.
+EMPREINTES_TEL=$(timeout 60 docker compose exec -T -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=20000' postgres \
+  psql -X -U axion -d axion_crm -v ON_ERROR_STOP=1 -tAc "SELECT CASE WHEN (SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user) THEN (SELECT count(*) FROM opt_out WHERE phone_hash IS NOT NULL) + (SELECT count(*) FROM envoi_oppositions_registre WHERE portee = 'telephone') END" </dev/null 2>/dev/null || echo "echec")
+
+# Adresse de la console du site (`CONSOLE_SITE_URL`) : si le secret GitHub du
+# même nom existe, sa ligne est posée ou mise à jour dans le `.env` ; sinon rien
+# n'est touché, et le journal le dit. Jamais affichée ni passée en argument :
+# elle arrive par l'entrée standard. Refusée si elle n'est pas en https ou porte
+# un blanc, un retour à la ligne, un identifiant ou un paramètre. Le `.env` est
+# remplacé d'un coup, droits et propriétaire gardés ; un échec le laisse intact.
+# Retirer le secret n'efface pas la ligne : la vider à la main sur le serveur.
+# La copie temporaire est toujours retirée, même si la pose est interrompue, et
+# le remplacement est refusé si le nouveau fichier a moins de lignes que l'ancien.
+
+# Clés du site sur le canal Partners (`CRM_PARTNERS_SITE_SECRETS`) : même pose,
+# mêmes gardes, et elle N'ALLUME RIEN. Détail : « Clés du site », plus bas.
 
 # Les services applicatifs. `--build` reconstruit aussi le frontend.
 # `--no-deps` empêche d'emporter postgres et redis par `depends_on`.
 # `reverb` est VOLONTAIREMENT absent : l'ajouter le DÉMARRERAIT.
 docker compose pull --ignore-pull-failures || true
+
+# Construire d'abord, tout en marche : une construction en échec n'arrête personne.
+docker compose build api app horizon scheduler
+
+# Puis, API toujours en ligne : Horizon finit ses travaux (930 s au plus), le
+# planificateur ses tâches (300 s au plus). Délai dépassé : coupés, un
+# avertissement le dit, le déploiement continue. En cas d'échec avant la fin du
+# `up`, les deux sont relancés, et `api` et `app` s'ils ne tournent plus.
+# Docker muet : erreur claire, l'API n'est pas touchée. Détail : `infra/scripts/arret-propre-files.sh`.
+arreter_files_avant_maj axion-crm-horizon axion-crm-scheduler
 docker compose up -d --build --force-recreate --no-deps api app horizon scheduler
+desarmer_relance_files
 
 # La base et le cache, SANS `--force-recreate` (F40-005, 2026-08-20).
 # `up -d` ne recrée un conteneur que si sa configuration fusionnée a changé :
@@ -207,6 +251,8 @@ Secrets (`Settings` → `Secrets and variables` → `Actions` → *New repositor
 | `HETZNER_HOST` | IP ou nom d'hôte Hetzner | ✅ le job échoue si absent |
 | `HETZNER_USER` | Utilisateur SSH | ❌ défaut `root` |
 | `HETZNER_PROJECT_PATH` | Chemin du dépôt sur le serveur | ❌ défaut `/opt/axion-crm-pro` |
+| `CONSOLE_SITE_URL` | Adresse de base de la console du site (jamais écrite dans ce dépôt) | ❌ absent = `.env` du serveur non touché |
+| `CRM_PARTNERS_SITE_SECRETS` | Clés du site sur le canal Partners, `kid:secret[,kid:secret]` | ❌ absent = `.env` du serveur non touché |
 | `INSEE_API_KEY` | Clé INSEE, réinjectée dans le `.env` du serveur à chaque déploiement | ❌ le pas est sauté si vide |
 
 Les deux premiers sont vérifiés par une étape dédiée **avant** toute connexion.
@@ -219,6 +265,34 @@ Variables (onglet *Variables*) :
 |---|---|
 | `HEALTH_URL` | `https://api.axion-crm-pro.com/up` |
 | `APP_URL` | `https://app.axion-crm-pro.com` |
+
+### Clés du site (`CRM_PARTNERS_SITE_SECRETS`)
+
+Une valeur mal formée ferait refuser le démarrage du CRM dès que le canal n'est
+plus `off`. Le déploiement la contrôle donc avant d'écrire ; au moindre doute, le
+`.env` n'est pas touché, un avertissement le dit et le déploiement continue :
+
+- une ou deux paires `kid:secret`, séparées par une virgule ; `kid` : 1 à 32
+  lettres minuscules, chiffres ou tirets ; ni `kid` ni secret en double ;
+- secret : 32 octets au moins, 12 caractères distincts, sans préfixe de
+  développement (`dev`, `test`, `changeme`…). Conseillé : `openssl rand -hex 32` ;
+- ni blanc, ni retour à la ligne, ni caractère non ASCII, ni barre oblique
+  inverse, ni apostrophe mêlée à `$`, `"` ou un accent grave ;
+- ni secret (même en base64) ni `kid` déjà utilisé par un autre réglage du `.env`.
+
+Le journal ne montre jamais la valeur, son `kid` ni sa longueur. Il ne dit pas
+non plus quelle règle a échoué. Les conteneurs, recréés juste après, lisent la
+nouvelle valeur, puis refont leur cache de configuration.
+
+L'étape n'allume rien : `CRM_PARTNERS_MODE`, `CRM_PARTNERS_SITE_ROUTES` et les
+autres interrupteurs restent tels quels.
+
+**Retour arrière**, dans cet ordre :
+
+1. supprimer le secret GitHub, sinon le prochain déploiement repose la ligne ;
+2. sur le serveur, retirer la ligne `CRM_PARTNERS_SITE_SECRETS=` du `.env` ;
+3. relancer le déploiement (*Run workflow*) : les conteneurs sont recréés sans la
+   clé, et le site reçoit alors un 401 sur ce canal.
 
 ### Préparer la clé SSH dédiée
 

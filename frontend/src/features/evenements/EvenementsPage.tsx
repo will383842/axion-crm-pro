@@ -30,7 +30,7 @@ import {
   libelle,
   quand,
   jour,
-  lienSur,
+  lienSite,
   tonIntervention,
   type Option,
 } from "./libelles";
@@ -103,7 +103,7 @@ function TableEvenements({ rows }: { rows: EvenementResume[] }) {
     );
   }
   return (
-    <div className="overflow-x-auto rounded-lg border border-slate-200">
+    <div role="group" aria-label="Tableau des événements" tabIndex={0} className="overflow-x-auto rounded-lg border border-slate-200">
       <table className="min-w-full text-sm">
         <thead className="bg-slate-50 text-left text-xs text-slate-500 uppercase">
           <tr>
@@ -142,7 +142,7 @@ function TableEvenements({ rows }: { rows: EvenementResume[] }) {
               </td>
               <td className="px-3 py-2">
                 {e.organisateurs.length === 0 ? (
-                  <span className="text-slate-400">—</span>
+                  <span className="text-slate-500">—</span>
                 ) : (
                   e.organisateurs.map((o) => (
                     <div key={o.id}>
@@ -398,7 +398,7 @@ function OngletOrganisateurs() {
               description="Aucun organisateur pour cette nature."
             />
           ) : (
-          <div className="overflow-x-auto rounded-lg border border-slate-200">
+          <div role="group" aria-label="Tableau des organisateurs" tabIndex={0} className="overflow-x-auto rounded-lg border border-slate-200">
             <table className="min-w-full text-sm">
               <thead className="bg-slate-50 text-left text-xs text-slate-500 uppercase">
                 <tr>
@@ -427,9 +427,9 @@ function OngletOrganisateurs() {
                     <td className="px-3 py-2 text-slate-600">{r.city ?? "—"}</td>
                     <td className="px-3 py-2 text-slate-600">{r.email_generic ?? "—"}</td>
                     <td className="px-3 py-2">
-                      {lienSur(r.website) ? (
+                      {lienSite(r.website) ? (
                         <a
-                          href={lienSur(r.website) ?? undefined}
+                          href={lienSite(r.website) ?? undefined}
                           target="_blank"
                           rel="noreferrer noopener"
                           className="text-sky-700 hover:underline"

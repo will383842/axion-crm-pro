@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Rgpd\SignalementDemandeEffacement;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -20,6 +21,9 @@ use Illuminate\Support\Facades\Log;
  *
  * Espace par espace, dans le contexte de chacun : `rgpd_requests` porte une
  * RLS forcée.
+ *
+ * Au passage, une demande ouverte dont le signalement a été manqué, en tout ou en partie, est signalée
+ * une fois (`SignalementDemandeEffacement::rattraper()`) ; sans effet sur le code de sortie.
  */
 class RgpdVerificationsEnAttente extends Command
 {
@@ -47,6 +51,10 @@ class RgpdVerificationsEnAttente extends Command
                 ->map(static fn ($id): int => (int) $id)
                 ->all());
             $enRetard = array_merge($enRetard, $ids);
+
+            if (SignalementDemandeEffacement::rattraper((string) $espace)) {
+                $this->info("Signalement manque relance pour l'espace {$espace}.");
+            }
         }
 
         if ($enRetard === []) {

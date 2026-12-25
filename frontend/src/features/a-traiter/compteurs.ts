@@ -13,7 +13,7 @@
  * autre rôle, donc aucune pastille.
  *
  * Règles d'affichage :
- *  - un compteur `null` (échec, file inexistante dans cet univers) ou absent
+ *  - un compteur `null` (échec, ou file sans objet dans cet univers : `sans_objet`) ou absent
  *    n'affiche RIEN — jamais un 0 inventé ;
  *  - 0 n'affiche rien non plus : une pastille dit « il y a quelque chose » ;
  *  - au-delà de 999, la pastille dit « 999+ » ; le libellé lu par les
@@ -43,6 +43,8 @@ export type CompteursATraiter = Record<'doublons' | 'a_rattacher', number | null
   demandes_rgpd?: number | null;
   /** V1-30 : somme des quatre files de l'écran « À traiter » (calculée ici, jamais envoyée par le serveur). */
   a_traiter?: number | null;
+  /** Files qui n'existent pas dans cet univers (vivier) : leur `null` n'est pas une panne. Absent : aucune, ou ancien serveur. */
+  sans_objet?: readonly string[];
 };
 
 /**
@@ -79,6 +81,7 @@ export function normaliserCompteurs(brut: unknown): CompteursATraiter {
     ...('propositions' in objet ? { propositions: entierOuNull(objet['propositions']) } : {}),
     ...('taches_en_retard' in objet ? { taches_en_retard: entierOuNull(objet['taches_en_retard']) } : {}),
     ...('demandes_rgpd' in objet ? { demandes_rgpd: entierOuNull(objet['demandes_rgpd']) } : {}),
+    ...(Array.isArray(objet['sans_objet']) ? { sans_objet: objet['sans_objet'].filter((c): c is string => typeof c === 'string') } : {}),
   };
 }
 
@@ -133,7 +136,7 @@ export const LIBELLES_COMPTEUR: Record<CleCompteur, (n: number) => string> = {
  * pastille), jamais un 0 inventé.
  */
 export function totalDesCompteurs(
-  compteurs: CompteursATraiter | undefined,
+  compteurs: Omit<CompteursATraiter, 'sans_objet'> | undefined,
   cles: ReadonlyArray<CleCompteur>,
 ): number | null {
   if (compteurs === undefined) return null;
@@ -156,7 +159,7 @@ export function totalATraiterCrm(compteurs: CompteursATraiter | undefined): numb
 }
 
 /** Ajoute le total de l'écran « À traiter » (`a_traiter`) aux compteurs lus ; `null` si aucun n'est connu. */
-export function avecTotalATraiter(compteurs: CompteursATraiter | undefined): CompteursATraiter | undefined {
+export function avecTotalATraiter(compteurs: CompteursATraiter | undefined): Omit<CompteursATraiter, 'sans_objet'> | undefined {
   if (compteurs === undefined) return undefined;
   return { ...compteurs, a_traiter: totalDesCompteurs(compteurs, CLES_ONGLETS_A_TRAITER) };
 }

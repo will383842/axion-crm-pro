@@ -7,10 +7,13 @@ use App\Models\Workspace;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\ConfirmationForteAccordee;
 use Tests\Support\ContratOpenApiEnvoi;
 use Tests\Support\NonServiAuPalier0;
 
 uses(BaseRoutesEnvoi::class)->group('envoi');
+
+beforeEach(fn () => ConfirmationForteAccordee::poser($this->app)); // ENV-L4B : jouée pour de vrai dans ConfirmationForteEnvoiTest
 
 const MARQUEURS_SECRETS_BOITES = ['IDENTIFIANT-CHIFFRE-BOITE', 'HOTE-SMTP-BOITE', 'utilisateur-smtp-secret'];
 

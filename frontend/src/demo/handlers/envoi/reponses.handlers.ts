@@ -16,7 +16,7 @@ import type { components } from '@/features/envoi/api/reponses';
 import type { components as communs } from '@/features/envoi/api/commun';
 import { demoDb } from '../../base';
 import { ilYa, maintenant } from '../../horloge';
-import { api, delai, erreur, filtrerTexte, lireRecherche, paginer, repondreEtatForce } from '../../outils';
+import { api, delai, erreur, paginer, repondreEtatForce } from '../../outils';
 import { masquerAdresse } from '@/features/envoi/conformite/composants/format';
 
 type Reponse = communs['schemas']['ReponseResume'];
@@ -28,6 +28,7 @@ type ReponseApresGeste = components['schemas']['ReponseApresGeste'];
 
 interface MessageEnvoye extends MessageFil {
   reponse_id: string;
+  cle_rejeu: string | null;
 }
 interface TacheCrm {
   id: string;
@@ -52,6 +53,11 @@ interface Provenance {
   id: string;
   contact_id: number;
   texte: string;
+}
+/** STOP étendu à l'organisation : comme le serveur, une ligne par SIREN, sans date de fin. Aucune personne n'y figure. */
+interface NePasDemarcher {
+  id: string;
+  siren: string;
 }
 interface Raccourci {
   id: string;
@@ -144,6 +150,7 @@ function fabrique() {
     attributions: [] as Attribution[],
     rattachements: [] as Rattachement[],
     provenances: [] as Provenance[],
+    ne_pas_demarcher: [] as NePasDemarcher[],
   };
 }
 
@@ -160,6 +167,7 @@ function zone() {
     attributions: demoDb.zone<Attribution>('reponses', 'attributions'),
     rattachements: demoDb.zone<Rattachement>('reponses', 'rattachements'),
     provenances: demoDb.zone<Provenance>('reponses', 'provenances'),
+    nePasDemarcher: demoDb.zone<NePasDemarcher>('reponses', 'ne_pas_demarcher'),
   };
 }
 
@@ -232,6 +240,8 @@ function filDe(r: Reponse): MessageFil[] {
   const initial: MessageFil = {
     id: `msg-${String(r.id)}-1`,
     sens: 'envoye',
+    etat: 'livre',
+    etape: 1,
     de: boite?.adresse ?? 'envoi@prospection-a.example',
     le: new Date(recue - 3 * 86_400_000).toISOString(),
     objet: r.objet.replace(/^RE:\s*/i, ''),
@@ -240,12 +250,37 @@ function filDe(r: Reponse): MessageFil[] {
   const recu: MessageFil = { id: `msg-${String(r.id)}-2`, sens: 'recu', de: r.de, le: r.recue_le, objet: r.objet, corps: r.extrait };
   const siens = zone()
     .messages.filtrer((m) => m.reponse_id === String(r.id))
-    .map<MessageFil>(({ reponse_id: _ignore, ...m }) => m);
+    .map<MessageFil>(({ reponse_id: _ignore, cle_rejeu: _cle, ...m }) => m);
   return [initial, recu, ...siens];
 }
 
 function resume(r: Reponse, classement: Classement, tache: string | null, opposition = false): ResumeCrm {
   return { classement, le: maintenant().toISOString(), lien: lien(r), tache, opposition };
+}
+
+/** Comme le serveur : l'entreprise de la fiche, sinon celle de l'envoi rattaché. */
+function entrepriseDe(r: Reponse) {
+  const envoi = r.destinataire_id !== null ? demoDb.destinataires.trouver(r.destinataire_id) : undefined;
+  const cherchee = (r.organisation ?? envoi?.organisation ?? '').trim().toLowerCase();
+  return cherchee === '' ? undefined : demoDb.entreprises.tous().find((e) => e.denomination.trim().toLowerCase() === cherchee);
+}
+
+/** Avant le geste : l'entreprise visée, et si elle est déjà exclue. */
+function avecExtension(r: Reponse): Reponse {
+  const entreprise = entrepriseDe(r);
+  const exclue = Boolean(entreprise?.siren && zone().nePasDemarcher.trouver(entreprise.siren));
+  const etat = !entreprise ? 'entreprise_inconnue' : !entreprise.siren ? 'sans_siren' : exclue ? 'enregistree' : 'possible';
+  return { ...r, extension_stop: { etat, exclue, organisation: entreprise?.denomination ?? null } };
+}
+
+/** Mêmes issues que le serveur : entreprise inconnue, sans SIREN, ou enregistrée (sans doublon au rejeu). */
+function etendre(r: Reponse): NonNullable<ResumeCrm['extension_organisation']> {
+  const entreprise = entrepriseDe(r);
+  if (!entreprise) return 'entreprise_inconnue';
+  if (!entreprise.siren) return 'sans_siren';
+  const { nePasDemarcher } = zone();
+  if (!nePasDemarcher.trouver(entreprise.siren)) nePasDemarcher.ajouter({ id: entreprise.siren, siren: entreprise.siren });
+  return 'enregistree';
 }
 
 function apresGeste(r: Reponse, resumeCrm: ResumeCrm | null): ReponseApresGeste {
@@ -291,13 +326,10 @@ export const handlers: HttpHandler[] = [
     const classement = url.searchParams.get('classement');
     let liste = demoDb.reponses.tous().filter(FILES[file] ?? FILES.a_traiter);
     if (classement) liste = liste.filter((r) => r.classement === classement);
-    const texte = filtrerTexte(
-      liste.map((r) => ({ ...r, nom_complet: nomComplet(r) })),
-      lireRecherche(request),
-      ['nom_complet', 'de', 'organisation', 'extrait', 'objet'],
-    );
-    const ordonnee = texte
-      .map(({ nom_complet: _n, ...r }) => r)
+    // Comme le serveur : l'adresse EXACTE seulement (casse et espaces autour indifférents), jamais un nom ni un bout de texte.
+    const adresse = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+    if (adresse !== '') liste = liste.filter((r) => r.de.trim().toLowerCase() === adresse);
+    const ordonnee = [...liste]
       .sort((a, b) => {
         if (file === 'a_traiter') {
           const ia = a.suggestion.classement === 'interesse' ? 0 : 1;
@@ -306,7 +338,8 @@ export const handlers: HttpHandler[] = [
         }
         return Date.parse(b.recue_le) - Date.parse(a.recue_le);
       });
-    return HttpResponse.json({ ...paginer(ordonnee, request), par_file: parFile() });
+    const page = paginer(ordonnee, request);
+    return HttpResponse.json({ ...page, data: page.data.map((r) => (r.traitee && r.classement === 'stop' ? avecExtension(r) : r)), par_file: parFile() });
   }),
 
   http.get(api('/envoi/reponses/:id'), async ({ params }) => {
@@ -314,7 +347,7 @@ export const handlers: HttpHandler[] = [
     zone();
     const r = demoDb.reponses.trouver(String(params['id']));
     if (!r) return erreur(404, 'introuvable', 'Cette réponse n’existe pas.');
-    return HttpResponse.json({ reponse: r, fil: filDe(r), suggestions_rattachement: r.classement === 'a_rattacher' ? suggestionsPour(r) : [] });
+    return HttpResponse.json({ reponse: avecExtension(r), fil: filDe(r), suggestions_rattachement: r.classement === 'a_rattacher' ? suggestionsPour(r) : [] });
   }),
 
   http.post(api('/envoi/reponses/:id/classer'), async ({ params, request }) => {
@@ -325,6 +358,8 @@ export const handlers: HttpHandler[] = [
     const corps = await lireCorps(request);
     const classement = corps['classement'] as Classement | undefined;
     if (!classement) return erreur(422, 'classement_manquant', 'Choisissez un classement.');
+    const toute = corps['toute_organisation'] ?? false;
+    if (typeof toute !== 'boolean' || (toute && classement !== 'stop')) return erreur(422, 'validation', 'L’extension à toute l’organisation se demande par vrai ou faux, et pour un STOP seulement.');
     const maj = demoDb.reponses.modifier(r.id, { classement, traitee: true }) ?? r;
 
     // Arrêter la séquence : la personne ne reçoit plus de relance (elle a répondu).
@@ -337,13 +372,10 @@ export const handlers: HttpHandler[] = [
       if (!demoDb.opposition.filtrer((o) => o.portee === 'adresse' && o.valeur === maj.de).length) {
         demoDb.opposition.ajouter({ id: `opp-rep-${String(maj.id)}`, portee: 'adresse', valeur: maj.de, motif: 'Réponse « stop »', inscrite_le: instant, source: 'reponse_stop' });
       }
-      if (corps['toute_organisation'] === true && maj.organisation) {
-        demoDb.opposition.ajouter({ id: `opp-org-${String(maj.id)}`, portee: 'organisation', valeur: maj.organisation, motif: 'Réponse « stop » étendue à l’organisation', inscrite_le: instant, source: 'reponse_stop' });
-      }
-      demoDb.desinscriptions.ajouter({ id: `des-rep-${String(maj.id)}`, adresse: maj.de, adresse_masquee: masquerAdresse(maj.de), survenue_le: instant, source: 'reponse_stop', campagne_id: maj.campagne_id });
+      if (!demoDb.desinscriptions.filtrer((d) => d.source === 'reponse_stop' && d.adresse === maj.de).length) demoDb.desinscriptions.ajouter({ id: `des-rep-${String(maj.id)}`, adresse: maj.de, adresse_masquee: masquerAdresse(maj.de), survenue_le: instant, source: 'reponse_stop', campagne_id: maj.campagne_id });
       const contact = demoDb.contacts.filtrer((c) => c.email === maj.de)[0];
       if (contact) demoDb.contacts.modifier(contact.id, { ne_plus_ecrire: true });
-      return HttpResponse.json(apresGeste(maj, resume(maj, classement, null, true)));
+      return HttpResponse.json(apresGeste(maj, { ...resume(maj, classement, null, true), ...(toute ? { extension_organisation: etendre(maj) } : {}) }));
     }
 
     let tache: string | null = null;
@@ -420,13 +452,19 @@ export const handlers: HttpHandler[] = [
     const modele = typeof corps['raccourci_id'] === 'string' ? z.raccourcis.trouver(corps['raccourci_id']) : undefined;
     const texte = (typeof corps['corps'] === 'string' ? corps['corps'] : '').trim() || modele?.corps || '';
     if (texte === '') return erreur(422, 'message_vide', 'Écrivez votre réponse avant de l’envoyer.');
+    // Comme le serveur : la même clé redemande le même envoi, déjà fait.
+    const cle = typeof corps['cle_rejeu'] === 'string' ? corps['cle_rejeu'] : null;
+    if (cle !== null && z.messages.filtrer((m) => m.reponse_id === String(r.id) && m.cle_rejeu === cle).length > 0) return HttpResponse.json(apresGeste(r, null));
     const boite = demoDb.boites.trouver(r.boite_id);
     const instant = maintenant().toISOString();
     // Même fil, même boîte. Rien ne part pour de vrai : le message reste dans la base de démo.
     z.messages.ajouter({
       id: `msg-${String(r.id)}-s${z.messages.compter() + 1}`,
       reponse_id: String(r.id),
+      cle_rejeu: cle,
       sens: 'envoye',
+      etat: 'parti',
+      etape: null,
       de: boite?.adresse ?? 'envoi@prospection-a.example',
       le: instant,
       objet: r.objet,

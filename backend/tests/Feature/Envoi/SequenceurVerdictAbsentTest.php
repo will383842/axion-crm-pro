@@ -26,6 +26,7 @@ use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
@@ -36,7 +37,7 @@ const SVA_MODES = ['app', 'proprio'];
 const SVA_ALERTE = 'envoi.verdict_absent_persistant';
 
 beforeEach(function () {
-    $this->ws = F::espace('zz-sva-a');
+    $this->ws = AuteurRegistre::espace('zz-sva-a');
     $this->lundi = new DateTimeImmutable('2026-11-16 10:00:00', new DateTimeZone('Europe/Paris'));
     $this->maintenant = $this->lundi;
     FonctionsEspace::regler($this->ws, 'federations', true);

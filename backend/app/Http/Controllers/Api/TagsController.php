@@ -5,12 +5,12 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Http\Resources\TagResource;
 use App\Models\Tag;
-use App\Support\WorkspaceContext;
+use App\Support\ChiffreLent;
+use App\Support\PanneSansCoordonnee;
+use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
@@ -18,8 +18,13 @@ class TagsController extends ApiController
 {
     use VerrouOptimiste;
 
-    /** Borne de la liste (854 étiquettes en production le 2026-10-02). */
+    /** Borne de la liste demandée sans pagination. */
     public const LIMITE_LISTE = 5000;
+
+    public const PAR_PAGE_MAX = 200;
+
+    /** Fraîcheur du nombre de fiches par étiquette. */
+    public const COMPTES_FRAIS_S = 600;
 
     public static function cleComptes(string $espace): string
     {
@@ -27,38 +32,22 @@ class TagsController extends ApiController
     }
 
     /**
-     * Nombre de fiches par étiquette de l'espace, mis en cache : frais 10 min,
-     * servi périmé jusqu'à 1 jour pendant qu'UN recalcul part après la
-     * réponse (`Cache::flexible`, même mécanique que `CompteursHub`).
+     * Nombre de fiches par étiquette de l'espace, mis en cache : frais 10 min, servi ancien pendant qu'UN recalcul part
+     * après la réponse. `null` : pas encore compté (cf. `ChiffreLent`).
      *
-     * @return array{comptes: array<string, int>, computed_at: ?string}
+     * @return array{comptes: array<int, int>, computed_at: ?string}|null
      */
-    public static function comptesParEtiquette(string $espace): array
+    public static function comptesParEtiquette(string $espace): ?array
     {
-        /** @var mixed $charge */
-        $charge = Cache::flexible(self::cleComptes($espace), [600, 86400], static function () use ($espace): array {
-            return WorkspaceContext::run($espace, static function () use ($espace): array {
-                $comptes = DB::table('company_tag as ct')
-                    ->join('tags as t', 't.id', '=', 'ct.tag_id')
-                    ->where('t.workspace_id', $espace)
-                    ->groupBy('ct.tag_id')
-                    ->selectRaw('ct.tag_id, count(*) AS c')
-                    ->pluck('c', 'tag_id')
-                    ->mapWithKeys(static fn ($c, $id): array => [(string) $id => (int) $c])
-                    ->all();
-
-                return ['comptes' => $comptes, 'computed_at' => now()->utc()->toIso8601ZuluString()];
-            });
-        }, lock: ['seconds' => 60]);
-
+        $charge = ChiffreLent::lire(self::cleComptes($espace), $espace, self::COMPTES_FRAIS_S, self::calculComptes($espace));
         if (! is_array($charge) || ! is_array($charge['comptes'] ?? null)) {
-            return ['comptes' => [], 'computed_at' => null];
+            return null;
         }
 
         // Valeur relue du cache (`mixed`) : on la remet en forme, typée.
         $comptes = [];
         foreach ($charge['comptes'] as $id => $n) {
-            $comptes[(string) $id] = (int) $n;
+            $comptes[(int) $id] = (int) $n;
         }
 
         return [
@@ -68,12 +57,32 @@ class TagsController extends ApiController
     }
 
     /**
+     * On compte `company_tag` SEULE, puis on garde les étiquettes de l'espace. La jointure d'avant se faisait étiquette
+     * par étiquette : la règle de cloisonnement fait croire au planificateur qu'il y en a une trentaine.
+     *
+     * @return Closure(): array{comptes: array<int, int>, computed_at: string}
+     */
+    public static function calculComptes(string $espace): Closure
+    {
+        return static function () use ($espace): array {
+            $comptes = DB::query()
+                ->fromSub(DB::table('company_tag')->groupBy('tag_id')->selectRaw('tag_id, count(*) AS c'), 'ct')
+                ->whereIn('ct.tag_id', DB::table('tags')->where('workspace_id', $espace)->select('id'))
+                ->pluck('c', 'tag_id')
+                ->mapWithKeys(static fn ($c, $id): array => [(int) $id => (int) $c])
+                ->all();
+
+            return ['comptes' => $comptes, 'computed_at' => now()->utc()->toIso8601ZuluString()];
+        };
+    }
+
+    /**
      * Oublie les comptes de l'espace : appelé après un étiquetage en masse,
      * pour que la page Étiquettes ne montre pas un compte périmé de 10 min.
      */
     public static function oublierComptes(string $espace): void
     {
-        Cache::forget(self::cleComptes($espace));
+        ChiffreLent::oublier(self::cleComptes($espace));
     }
 
     /**
@@ -90,52 +99,75 @@ class TagsController extends ApiController
 
         try {
             $workspaceId = app()->bound('workspace.id') ? app('workspace.id') : null;
-            $q = Tag::query()->orderBy('category')->orderBy('name');
+            $q = Tag::query()->orderBy('category')->orderBy('name')->orderBy('id');
             if ($workspaceId) {
                 $q->where('workspace_id', $workspaceId);
             }
-            if ($category = $r->query('category')) {
+
+            // Les vrais nombres de TOUT l'espace, par nature et par rubrique :
+            // l'écran les déduisait des lignes reçues, donc plafonnées et mal
+            // réparties. Quelques milliers de lignes : compté à chaque fois.
+            $parNature = ['auto' => 0, 'manual' => 0, 'llm' => 0];
+            $parRubrique = [];
+            foreach ((clone $q)->reorder()->toBase()->groupBy('kind', 'category')->selectRaw('kind, category, count(*) AS n')->get() as $groupe) {
+                $parNature[(string) $groupe->kind] = ($parNature[(string) $groupe->kind] ?? 0) + (int) $groupe->n;
+                $parRubrique[(string) $groupe->category] = ($parRubrique[(string) $groupe->category] ?? 0) + (int) $groupe->n;
+            }
+
+            $category = $r->query('category');
+            if (is_string($category) && $category !== '') {
                 $q->where('category', $category);
             }
-            if ($kind = $r->query('kind')) {
+            $kind = $r->query('kind');
+            if (is_string($kind) && $kind !== '') {
                 $q->where('kind', $kind);
             }
+            // Recherche par nom (index trigramme `idx_tags_name_trgm`) : jokers
+            // de l'utilisateur échappés.
+            $recherche = $r->query('q');
+            if (is_string($recherche) && trim($recherche) !== '') {
+                $q->where('name', 'ILIKE', '%' . addcslashes(mb_substr(trim($recherche), 0, 120), '\\%_') . '%');
+            }
+            // Celles qu'on peut poser à la main sur une fiche : ni verrouillées, ni de provenance (`src:`).
+            if ($r->boolean('posables')) {
+                $q->where('is_locked', false)->where('slug', 'not like', 'src:%');
+            }
 
-            // Ajoute count companies par tag (left join optimisé)
-            // Lot 3 (2026-10-02) — « liste tronquée à 500, 3,6 s ».
-            //  - la borne passe à LIMITE_LISTE : la production porte 854
-            //    étiquettes, la page en montrait 500 sans le dire ;
-            //  - le nombre de fiches par étiquette compte `company_tag`
-            //    (20,8 M de lignes, ≈ 7 s à froid sous le rôle applicatif) :
-            //    il est servi depuis un cache par espace (`comptesParEtiquette`),
-            //    recalculé APRÈS la réponse quand il a plus de 10 min.
-            $tags = $q->limit(self::LIMITE_LISTE)->get();
-            $comptes = $workspaceId
-                ? self::comptesParEtiquette((string) $workspaceId)
-                : ['comptes' => [], 'computed_at' => null];
-            $counts = collect($comptes['comptes']);
+            $total = $q->toBase()->getCountForPagination();
+            // Sans `page` ni `per_page`, la liste entière (bornée) : contrat d'origine.
+            $pagine = $r->has('page') || $r->has('per_page');
+            $brutParPage = $r->query('per_page', '100');
+            $parPage = $pagine ? min(self::PAR_PAGE_MAX, max(1, is_numeric($brutParPage) ? (int) $brutParPage : 100)) : self::LIMITE_LISTE;
+            $brutPage = $r->query('page', '1');
+            $page = $pagine && is_numeric($brutPage) ? max(1, min(100000, (int) $brutPage)) : 1;
+            $tags = $q->offset(($page - 1) * $parPage)->limit($parPage)->get();
+
+            // `sans_comptes` : la recherche de la fiche n'affiche pas le nombre
+            // de fiches, elle ne le demande pas.
+            $comptes = $workspaceId && ! $r->boolean('sans_comptes') ? self::comptesParEtiquette((string) $workspaceId) : null;
 
             return $this->ok([
-                'data' => TagResource::collection($tags->map(function ($t) use ($counts) {
+                'data' => TagResource::collection($tags->map(static function (Tag $t) use ($comptes): Tag {
                     // `companies_count` n'est pas une colonne : c'est l'attribut
-                    // que `withCount('companies')` produirait. On l'écrit via
-                    // setAttribute() — strictement équivalent à `$t->x = …`
-                    // (Model::__set délègue à setAttribute) — parce que
-                    // l'affectation directe est vue par PHPStan comme l'écriture
-                    // d'une propriété de comptage de relation, en lecture seule.
-                    $t->setAttribute('companies_count', (int) $counts->get((string) $t->id, 0));
+                    // que `withCount('companies')` produirait. `null` : le nombre
+                    // de fiches n'est pas encore connu, ce n'est pas zéro.
+                    $t->setAttribute('companies_count', $comptes === null ? null : ($comptes['comptes'][$t->id] ?? 0));
 
                     return $t;
                 })),
                 'meta' => [
-                    'total' => $tags->count(),
-                    'tronquee' => $tags->count() >= self::LIMITE_LISTE,
-                    'comptes_calcules_le' => $comptes['computed_at'],
+                    'total' => $total,
+                    'per_page' => $parPage,
+                    'current_page' => $page,
+                    'last_page' => max(1, (int) ceil($total / $parPage)),
+                    'tronquee' => ! $pagine && $total > self::LIMITE_LISTE,
+                    'par_nature' => $parNature,
+                    'par_rubrique' => (object) $parRubrique,
+                    'comptes_calcules_le' => $comptes['computed_at'] ?? null,
                 ],
             ]);
         } catch (\Throwable $e) {
-            Log::error('tags.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('tags.index failed', $e);
 
             return $this->ok(['data' => [], 'degraded' => true]);
         }

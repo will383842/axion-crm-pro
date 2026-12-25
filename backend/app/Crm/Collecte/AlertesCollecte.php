@@ -51,7 +51,7 @@ final class AlertesCollecte
             $emises = [];
 
             if ($p->issue === 'arrete_recette_cassee') {
-                $emises[] = $this->emettre('Collecte : recette à réparer — ' . $domaine, 'Le passage s\'est arrêté : la recette ne lit plus ce site comme avant (motif : ' . ($p->motif_arret ?? 'inconnu') . '). Rien n\'a été ingéré de la dernière tranche.');
+                $emises[] = $this->emettre('Collecte : recette à réparer — ' . $domaine, 'Le passage s\'est arrêté : la recette ne lit plus ce site comme avant (motif : ' . ($p->motif_arret ?? 'inconnu') . '). Rien n\'a été ingéré de la dernière tranche. Réparation : fiche du site, onglet Recette, « Réparer avec Claude ».');
             }
             $requetes = $compteurs['requetes'] ?? 0;
             $refus = $compteurs['refus'] ?? 0;

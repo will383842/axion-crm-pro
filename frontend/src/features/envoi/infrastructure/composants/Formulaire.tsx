@@ -4,7 +4,7 @@ import { useId } from 'react';
 import { cn } from '@/components/ui';
 
 export const CLASSE_CHAMP =
-  'h-11 w-full rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-300 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-produit md:h-9';
+  'h-11 w-full rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-300 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-produit md:h-9';
 /** Boutons : 44 px au téléphone. */
 export const BOUTON_TACTILE = 'max-md:h-11';
 

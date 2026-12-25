@@ -297,6 +297,20 @@ final class AppliquerEnrichissement
         return $this->opposee($espace, [], [...$actuelles, ...$anciennes]);
     }
 
+    /**
+     * MC-18, avant de vider une ligne : quelqu'un de ce carnet est-il refusé, par ses transmissions, leur journal ou sa fiche ? Les règles de la validation
+     * ({@see self::dansTransaction()}), sans transmission à décider : ce qu'elle refuserait aujourd'hui grâce à ce carnet. LECTURE SEULE, sans verrou.
+     */
+    public function refusConnu(string $espace, string $carnet): bool
+    {
+        $autres = $this->autresDuCarnet($espace, 0, $carnet, []);
+        $connues = $this->reconnaitre($espace, [], $autres, [], verrou: false);
+
+        return $connues === null || array_filter($connues, static fn (stdClass $c): bool => $c->aRecreer && $c->deleted_at !== null) !== []
+            || $this->personneOpposee($espace, array_column($autres, 'personne'), array_column($autres, 'transmise'), self::pourOpposition($connues))
+            || $this->autreRetiree($espace, $autres, []);
+    }
+
     /** Mise à l'écart, opposition de presse ou effacement, notés sur la fiche. */
     private static function marqueeOpposee(stdClass $x): bool
     {
@@ -387,7 +401,7 @@ final class AppliquerEnrichissement
      * @return ?array<int, stdClass> `parNumero` vrai : seul le numéro la relie · `memePersonne` vrai : même nom, ou même carnet ·
      *                               `aRecreer` vrai : la décision créerait une seconde fiche à côté d'elle
      */
-    private function reconnaitre(string $espace, array $ecritures, array $autres, array $entreprises): ?array
+    private function reconnaitre(string $espace, array $ecritures, array $autres, array $entreprises, bool $verrou = true): ?array
     {
         $cibles = array_values(array_filter(array_column($autres, 'cible')));
         $validees = array_values(array_filter(array_column(array_filter($autres, static fn (array $a): bool => $a['validee']), 'cible')));
@@ -409,7 +423,7 @@ final class AppliquerEnrichissement
             }
         }
         $ids = array_values(array_unique([...$sures, ...$ids]));
-        $fiches = $ids === [] ? [] : DB::table('contacts')->where('workspace_id', $espace)->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get(['*', 'deleted_at'])->keyBy('id')->all();
+        $fiches = $ids === [] ? [] : DB::table('contacts')->where('workspace_id', $espace)->whereIn('id', $ids)->orderBy('id')->when($verrou, static fn (Builder $q): Builder => $q->lockForUpdate())->get(['*', 'deleted_at'])->keyBy('id')->all();
         if (array_diff($elle, array_keys($fiches)) !== []) {
             return null;
         }

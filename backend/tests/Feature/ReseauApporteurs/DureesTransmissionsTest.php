@@ -39,9 +39,12 @@ afterEach(fn () => Carbon::setTestNow());
 /** Une ligne décidée à cette date. Opposée : jamais décidée, la date est celle de son dernier changement. */
 function dtLigne(string $statut, string $le, array $plus = [], ?array $personne = [], ?string $ws = null): int
 {
+    $ws ??= test()->ws;
+    $entreprise = (int) (B::lire($ws, 'companies', ['workspace_id' => $ws, 'siren' => B::SIREN])->id ?? B::fiche($ws));
+    $jeanne = (int) (B::lire($ws, 'contacts', ['company_id' => $entreprise])->id ?? B::contact($ws, $entreprise)); // une vraie fiche : absente, elle vaudrait refus
     $decidee = in_array($statut, ['validee', 'refusee'], true) ? ['decidee_par' => DT_PAR, 'decidee_le' => $le] : [];
 
-    return B::file($ws ?? test()->ws, $plus + $decidee + ['statut' => $statut, 'updated_at' => $le, 'candidats' => B::candidats(1, 2)], $personne);
+    return B::file($ws, $plus + $decidee + ['statut' => $statut, 'updated_at' => $le, 'candidats' => B::candidats($entreprise, $jeanne)], $personne);
 }
 
 function dtJournal(int $ligne, string $le, array $plus = [], ?string $ws = null): int
@@ -163,7 +166,8 @@ test('le drapeau est faux par défaut', function () {
 
 test('confirmée et ouverte : le contenu échu est vidé, la ligne et sa décision restent, le reste ne bouge pas ; rejouable', function (bool $sousRls) {
     $lot = (string) Str::uuid();
-    $echues = [dtLigne('validee', '2025-12-01 12:00:00', ['lot_id' => $lot, 'cible_entreprise_id' => 7, 'cible_contact_id' => 8]), dtLigne('refusee', '2026-09-01 12:00:00'), dtLigne('opposee', '2026-09-01 12:00:00')];
+    $cible = B::contact($this->ws, $e = B::fiche($this->ws));
+    $echues = [dtLigne('validee', '2025-12-01 12:00:00', ['lot_id' => $lot, 'cible_entreprise_id' => $e, 'cible_contact_id' => $cible]), dtLigne('refusee', '2026-09-01 12:00:00'), dtLigne('opposee', '2026-09-01 12:00:00')];
     $gardees = [dtLigne('validee', '2026-06-01 12:00:00'), dtLigne('refusee', '2026-12-01 12:00:00')];
     foreach (['a_valider', 'a_arbitrer', 'remplacee', 'annulee'] as $statut) { // aucune durée décidée
         $gardees[] = dtLigne($statut, '2020-01-01 12:00:00');
@@ -381,4 +385,90 @@ test('refus illisibles : la ligne est gardée entière, comptée, et le passage 
     [$code, $sortie] = dtJouer(true, true);
     expect($code)->toBe(0)->and($sortie)->toContain('1 ligne(s) gardée(s)')->and(dtCompte($sortie, 'refusées'))->toBe(1)
         ->and(dtLire($id))->toEqual($avant)->and(dtLire($sansPersonne)->charge)->toBe('{}');
+});
+
+test('un refus porté par la fiche ou connu du seul journal ne se perd pas : la ligne est gardée, la personne retransmise reste refusée', function (string $refus, array $passages) {
+    Carbon::setTestNow('2025-01-10 12:00:00');
+    $e = B::fiche($this->ws);
+    $autre = B::fiche($this->ws, ['siren' => '732829320', 'denomination' => 'Autre SAS']);
+    $carnet = 'site:carnet-interlocuteur:' . Str::uuid();
+    $id = dtRecevoir($carnet, 1, 'ancienne@example.test', '+33600000010', B::SIREN);
+    expect(dtValider($id, $e))->toBe('acceptee');
+    $fiche = (int) dtLire($id)->cible_contact_id;
+    dtJournal($id, '2025-01-10 12:00:00', ['champ' => 'email', 'entite_id' => $fiche, 'valeur_avant' => 'journal@example.test', 'valeur_apres' => 'ancienne@example.test']);
+    // Corrigée dans le CRM : la transmission ne dit plus ses coordonnées d'aujourd'hui.
+    $changer = fn (array $v): int => B::dans($this->ws, fn (): int => DB::table('contacts')->where('id', $fiche)->update($v));
+    $changer(['email' => 'actuelle@example.test', 'phone' => '+33600000020', 'person_key' => null]);
+    $opposer = fn (array $v): bool => DB::table('opt_out')->insert($v + ['scope' => 'business', 'source' => 'test', 'reason' => 'gdpr_art21']);
+    match ($refus) {
+        'adresse actuelle' => $opposer(['email_hash' => ListeSuppression::empreinte('actuelle@example.test')]),
+        'numéro actuel' => $opposer(['phone' => '+33600000020']),
+        'mise à l’écart' => $changer(['metadata' => json_encode(['mis_a_l_ecart_le' => '2025-02-01'])]),
+        'corbeille' => $changer(['deleted_at' => '2025-02-01 12:00:00']),
+        'adresse du journal' => $opposer(['email_hash' => ListeSuppression::empreinte('journal@example.test')]),
+        'témoin' => null,
+    };
+    $avant = [dtLire($id), B::journal($this->ws, (string) dtLire($id)->lot_id)];
+    $valeurs = fn (): array => B::dans($this->ws, fn (): array => DB::table('reseau_enrichissements_journal')->where('champ', 'email')->pluck('valeur_avant')->all());
+
+    $gardees = [];
+    foreach ($passages as $quand) {
+        Carbon::setTestNow($quand);
+        $aBlanc = dtJouer()[1];
+        [$code, $sortie] = dtJouer(true, true);
+        $gardees[] = str_contains($sortie, '1 ligne(s) gardée(s)');
+        expect($code)->toBe(0)->and(str_contains($aBlanc, '1 ligne(s) gardée(s)'))->toBe(end($gardees));
+    }
+    if ($refus === 'témoin') {
+        // En un passage : vidée. Journal déjà effacé à 90 jours : l'ancienne adresse n'est plus lisible, la preuve manque, la ligne reste.
+        expect($valeurs())->toContain('[effacé]')->not->toContain('journal@example.test')->and($gardees)->toBe(count($passages) === 1 ? [false] : [false, true])
+            ->and(dtLire($id)->charge)->toBe(count($passages) === 1 ? '{}' : $avant[0]->charge);
+
+        return;
+    }
+    $retransmise = dtRecevoir($carnet, 2, 'troisieme@example.test', null, '732829320');
+    expect(dtValider($retransmise, $autre))->toBe($refus === 'corbeille' ? EnrichissementRefuse::CONFLIT_IDENTIFIANT : EnrichissementRefuse::OPPOSEE)
+        ->and(dtLire($id))->toEqual($avant[0])->and(B::journal($this->ws, (string) $avant[0]->lot_id))->toEqual($avant[1])->and($valeurs())->toContain('journal@example.test')->and($gardees)->not->toContain(false);
+})->with(['adresse actuelle', 'numéro actuel', 'mise à l’écart', 'corbeille', 'adresse du journal', 'témoin'])->with(['à 12 mois' => [['2026-12-15 12:00:00']], 'à 90 jours, puis à 12 mois' => [['2025-06-15 12:00:00', '2026-12-15 12:00:00']]]);
+
+test('témoin : validée avec sa fiche et son journal lisible, sans aucun refus, la ligne est vidée', function () {
+    Carbon::setTestNow('2025-01-10 12:00:00');
+    $e = B::fiche($this->ws);
+    $id = dtRecevoir('site:carnet-interlocuteur:' . Str::uuid(), 1, 'ancienne@example.test', '+33600000010', B::SIREN);
+    dtValider($id, $e);
+    dtJournal($id, '2025-01-10 12:00:00');
+    Carbon::setTestNow('2026-12-15 12:00:00');
+    [$code, $sortie] = B::sousRls(fn (): array => dtJouer(true, true));
+    expect($code)->toBe(0)->and($sortie)->not->toContain('gardée(s)')->and(dtLire($id)->charge)->toBe('{}')->and(dtCompte($sortie, 'validées'))->toBe(1)->and(dtCompte($sortie, 'journal'))->toBeGreaterThan(0);
+});
+
+test('autres refus que la validation connaît : la ligne est gardée entière', function (string $refus) {
+    $id = dtLigne('refusee', '2026-01-01 12:00:00', $refus === 'fiche candidate absente' ? ['candidats' => B::candidats(999999991, 999999992)] : []);
+    match ($refus) {
+        'retirée du CRM' => B::dans($this->ws, fn () => DB::statement('INSERT INTO contacts_retires (workspace_id, siren, cle_nom) VALUES (?, ?, contacts_retires_empreinte(?, ?))', [$this->ws, B::SIREN, 'Jeanne', 'Exemple'])),
+        'marque d’effacement et adresse refusée' => [dtMarquer($id, [0]), DB::table('opt_out')->insert(['scope' => 'business', 'source' => 'test', 'email_hash' => ListeSuppression::empreinte('jeanne@exemple.test')])],
+        default => null,
+    };
+    $avant = dtLire($id);
+    expect(dtJouer(true, true)[1])->toContain('1 ligne(s) gardée(s)')->and(dtLire($id))->toEqual($avant);
+})->with(['retirée du CRM', 'fiche candidate absente', 'marque d’effacement et adresse refusée']);
+
+test('journal effacé en partie, sans refus : la suite s’efface à son tour', function () {
+    $id = dtLigne('validee', '2026-08-01 12:00:00');
+    dtJournal($id, '2026-08-01 12:00:00', ['valeur_avant' => '[effacé]', 'valeur_apres' => '[effacé]']);
+    dtJournal($id, '2026-08-02 12:00:00');
+    [, $sortie] = dtJouer(true, true);
+    expect(dtCompte($sortie, 'journal'))->toBe(1)->and($sortie)->not->toContain('gardée(s)');
+});
+
+test('la recherche des refus ne verrouille aucune fiche', function () {
+    dtLigne('refusee', '2026-01-01 12:00:00');
+    $fiches = [];
+    DB::listen(function ($q) use (&$fiches): void {
+        if (str_contains($q->sql, 'from "contacts"')) {
+            $fiches[] = str_contains($q->sql, 'for update');
+        }
+    });
+    dtJouer();
+    expect($fiches)->not->toBe([])->not->toContain(true);
 });

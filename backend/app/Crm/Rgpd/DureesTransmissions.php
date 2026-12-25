@@ -5,6 +5,7 @@ namespace App\Crm\Rgpd;
 use App\Crm\Ingest\AnnulerLotEnrichissement;
 use App\Crm\Ingest\AppliquerEnrichissement;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
+use App\Crm\Propositions\Propositions;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
 use DomainException;
@@ -19,9 +20,9 @@ use Throwable;
  *
  * Vider : le contenu part (`charge`, `candidats`, valeurs du journal), la ligne, son statut et ses dates restent. Rien n'est supprimé.
  *
- * AUCUN REFUS NE SE PERD. Une ligne vidée par une opposition n'a plus de contenu : elle n'est ni comptée ni écrite. Une ligne dont une version de la personne est
- * refusée aujourd'hui (adresse ou numéro, liste d'un effacement comprise) est GARDÉE ENTIÈRE et comptée à part : son ancienne adresse relie parfois seule le carnet
- * au refus. Refus illisibles : gardée aussi. Sinon, une ligne mise à l'écart par un effacement garde sa marque, et son nom y devient l'empreinte que la réception
+ * AUCUN REFUS NE SE PERD. Une ligne vidée par une opposition n'a plus de contenu : elle n'est ni comptée ni écrite. Une ligne n'est vidée que si l'on a la PREUVE
+ * qu'aucun refus connu ce jour ne touche la personne : ni sur ses transmissions, ni sur leur journal, ni sur sa fiche ({@see AppliquerEnrichissement::refusConnu()}).
+ * Sinon, ou au doute (lecture impossible, ancienne adresse déjà effacée du journal), elle est GARDÉE ENTIÈRE, son journal aussi, et comptée à part. Sinon, une ligne mise à l'écart par un effacement garde sa marque, et son nom y devient l'empreinte que la réception
  * sait déjà lire ({@see TransmissionsDuDemandeur::traceDuNom()}) ; si une seule empreinte n'y suffit pas, la ligne est gardée entière.
  * Une demande RGPD ouverte retient l'écriture : ces lignes sont parfois seules à relier la personne à ses autres coordonnées.
  *
@@ -42,7 +43,7 @@ final class DureesTransmissions
 
     private const VALEURS = "(valeur_avant <> '[effacé]' OR valeur_apres <> '[effacé]')";
 
-    public function __construct(private readonly ReseauEnrichissementIngest $reception) {}
+    public function __construct(private readonly AppliquerEnrichissement $appliquer) {}
 
     /** @return list<string> tous les espaces, corbeille comprise : une durée y court aussi */
     public function espaces(): array
@@ -67,19 +68,21 @@ final class DureesTransmissions
     {
         return WorkspaceContext::run($espace, function () use ($espace, $ecrire): array {
             $maintenant = CarbonImmutable::now();
-            $n = ['journal' => $this->parLots($espace, $ecrire, fn (int $apres): array => $this->journal($espace, $maintenant->subDays(self::JOURNAL_JOURS)->toIso8601String(), $apres, $ecrire)), 'gardees' => 0];
+            [$n, $gardees] = [[], []]; // une transmission gardée ne compte qu'une fois, ligne et journal
             foreach (self::MOIS as $statut => $mois) {
                 // Sans débordement : trois mois avant le 31 mai, c'est fin février, pas début mars.
                 $avant = $maintenant->subMonthsNoOverflow($mois)->toIso8601String();
-                $n[$statut] = $this->parLots($espace, $ecrire, function (int $apres) use ($espace, $statut, $avant, $ecrire, &$n): array {
-                    [$dernier, $faites, $gardees] = $this->lignes($espace, $statut, $avant, $apres, $ecrire);
-                    $n['gardees'] += $gardees;
-
-                    return [$dernier, $faites];
+                $n[$statut] = $this->parLots($espace, $ecrire, function (int $apres) use ($espace, $statut, $avant, $ecrire, &$gardees): array {
+                    return $this->lignes($espace, $statut, $avant, $apres, $ecrire, $gardees);
                 });
             }
+            // Après les lignes : tant qu'il se lit, le journal prouve ce qu'elles peuvent perdre.
+            $avant = $maintenant->subDays(self::JOURNAL_JOURS)->toIso8601String();
+            $n['journal'] = $this->parLots($espace, $ecrire, function (int $apres) use ($espace, $avant, $ecrire, &$gardees): array {
+                return $this->journal($espace, $avant, $apres, $ecrire, $gardees);
+            });
 
-            return ['validees' => $n['validee'], 'refusees' => $n['refusee'], 'opposees' => $n['opposee'], 'journal' => $n['journal'], 'gardees' => $n['gardees']];
+            return ['validees' => $n['validee'], 'refusees' => $n['refusee'], 'opposees' => $n['opposee'], 'journal' => $n['journal'], 'gardees' => count($gardees)];
         });
     }
 
@@ -116,24 +119,40 @@ final class DureesTransmissions
         return DB::table('rgpd_requests')->where('workspace_id', $espace)->whereIn('status', ['pending', 'processing'])->count();
     }
 
-    /** @return array{0: ?int, 1: int} par transmission : la fonction de la table, seule à pouvoir réécrire le journal, n'en prend qu'une */
-    private function journal(string $espace, string $avant, int $apres, bool $ecrire): array
+    /**
+     * Par transmission : la fonction de la table, seule à pouvoir réécrire le journal, n'en prend qu'une.
+     *
+     * @param  array<int, true>  $gardees
+     * @return array{0: ?int, 1: int}
+     */
+    private function journal(string $espace, string $avant, int $apres, bool $ecrire, array &$gardees): array
     {
         $echues = static fn (): Builder => DB::table('reseau_enrichissements_journal')->where('workspace_id', $espace)->where('le', '<', $avant)->whereRaw(self::VALEURS);
         $ids = $echues()->where('enrichissement_id', '>', $apres)->distinct()->orderBy('enrichissement_id')->limit(self::LOT)->pluck('enrichissement_id')->all();
         if ($ids === []) {
             return [null, 0];
         }
-        $n = $echues()->whereIn('enrichissement_id', $ids)->count();
-        foreach ($ecrire ? $ids : [] as $id) {
+        $aEffacer = [];
+        foreach (DB::table('reseau_enrichissements')->where('workspace_id', $espace)->whereIn('id', $ids)->orderBy('id')->get(['id', 'charge']) as $l) {
+            if ($this->refusee($espace, self::charge($l))) {
+                $gardees[(int) $l->id] = true;
+            } else {
+                $aEffacer[] = (int) $l->id;
+            }
+        }
+        $n = $echues()->whereIn('enrichissement_id', $aEffacer)->count();
+        foreach ($ecrire ? $aEffacer : [] as $id) {
             DB::select('SELECT reseau_enrichissements_journal_effacer(?::timestamptz, ?::bigint)', [$avant, $id]);
         }
 
         return [(int) end($ids), $n];
     }
 
-    /** @return array{0: ?int, 1: int, 2: int} dernier numéro vu, lignes échues, lignes gardées entières */
-    private function lignes(string $espace, string $statut, string $avant, int $apres, bool $ecrire): array
+    /**
+     * @param  array<int, true>  $gardees
+     * @return array{0: ?int, 1: int} dernier numéro vu, lignes échues
+     */
+    private function lignes(string $espace, string $statut, string $avant, int $apres, bool $ecrire, array &$gardees): array
     {
         // Une ligne opposée n'a souvent pas de date de décision : la sienne est celle de son dernier changement, l'opposition.
         $date = $statut === 'opposee' ? 'GREATEST(decidee_le, updated_at)' : 'decidee_le';
@@ -141,40 +160,52 @@ final class DureesTransmissions
             ->whereRaw("(candidats <> '[]'::jsonb OR charge - ?::text[] <> '{}'::jsonb)", ['{' . implode(',', [...self::PREUVES, 'carnet_ref']) . '}'])
             ->orderBy('id')->limit(self::LOT)->when($ecrire, static fn (Builder $q): Builder => $q->lockForUpdate())->get(['id', 'charge']);
         if ($lignes->isEmpty()) {
-            return [null, 0, 0];
+            return [null, 0];
         }
-        $gardees = 0;
+        $n = 0;
         foreach ($lignes as $l) {
-            $charge = json_decode((string) $l->charge, true, 512, JSON_THROW_ON_ERROR);
-            $reste = $this->refusee($espace, $charge) ? null : self::reste($charge);
+            $charge = self::charge($l);
+            $reste = $this->refusee($espace, $charge, (int) $l->id) ? null : self::reste($charge);
             if ($reste === null) {
-                $gardees++;
-            } elseif ($ecrire) {
+                $gardees[(int) $l->id] = true;
+
+                continue;
+            }
+            $n++;
+            if ($ecrire) {
                 // `updated_at` ne bouge pas : sur une ligne opposée, il date l'opposition.
                 DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $l->id)->update(['charge' => json_encode((object) $reste, JSON_THROW_ON_ERROR), 'candidats' => '[]']);
             }
         }
 
-        return [(int) $lignes->last()->id, $lignes->count() - $gardees, $gardees];
+        return [(int) $lignes->last()->id, $n];
+    }
+
+    /** @return array<string, mixed> */
+    private static function charge(stdClass $ligne): array
+    {
+        return json_decode((string) $ligne->charge, true, 512, JSON_THROW_ON_ERROR);
     }
 
     /**
-     * Une version de la personne, reçue ou corrigée, est-elle refusée aujourd'hui ? Au doute (lecture impossible), oui.
+     * Un refus touche-t-il la personne aujourd'hui ? Au doute, oui.
      *
      * @param  array<string, mixed>  $charge
+     * @param  ?int  $aVider  la ligne qu'on s'apprête à vider : son journal doit encore dire toutes les anciennes coordonnées
      */
-    private function refusee(string $espace, array $charge): bool
+    private function refusee(string $espace, array $charge, ?int $aVider = null): bool
     {
+        if (AppliquerEnrichissement::personnes($charge) === []) {
+            return false; // entreprise seule, ou déjà vidée : personne à relier
+        }
+        if (! is_string($charge['carnet_ref'] ?? null)) {
+            return true;
+        }
         try {
             // Transaction imbriquée : une lecture en erreur ne condamne pas celle du lot.
-            return DB::transaction(function () use ($espace, $charge): bool {
-                foreach (AppliquerEnrichissement::personnes($charge) as $p) {
-                    if ($this->reception->estOppose($espace, $p['email'] ?? null, $p['telephone'] ?? null)) {
-                        return true;
-                    }
-                }
-
-                return false;
+            return DB::transaction(function () use ($espace, $charge, $aVider): bool {
+                return ($aVider !== null && DB::table('reseau_enrichissements_journal')->where('workspace_id', $espace)->where('enrichissement_id', $aVider)->where('entite', 'personne')
+                    ->whereIn('champ', ['email', 'phone'])->where('valeur_avant', Propositions::EFFACE)->exists()) || $this->appliquer->refusConnu($espace, $charge['carnet_ref']);
             });
         } catch (Throwable) {
             return true;

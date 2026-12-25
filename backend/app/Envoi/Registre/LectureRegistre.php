@@ -16,16 +16,14 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 /**
  * SEULE porte de déchiffrement du registre (un test d'architecture le prouve). Droits :
  *  - campagne, séquence, individuel, presse : `contacts.view_pii` (objet et texte) ;
- *  - boîte externe : son titulaire (l'auteur du départ) voit tout ; le propriétaire de l'espace (`workspaces.manage`) voit la ligne, jamais l'objet
- *    ni le texte, et rien n'est déchiffré pour lui.
+ *  - boîte externe : seul l'auteur du départ, titulaire de la boîte, voit l'objet et le texte. Toute autre personne, propriétaire de l'espace compris,
+ *    est refusée à la lecture ; l'export lui montre la ligne sans l'objet. Rien n'est déchiffré pour elle.
  * Chaque déchiffrement écrit une ligne dans `envoi_lectures_contenu` (sans texte). Un contenu masqué n'est jamais déchiffré.
  * La personne est retrouvée par EmpreinteRegistre (HMAC à clé dédiée par espace), jamais par un sha256 nu de son adresse.
  */
 final class LectureRegistre
 {
     public const MASQUE = 'contenu masqué';
-
-    public const RESERVE = 'objet réservé au titulaire de la boîte';
 
     private const LIEN = '~(?:<)?(?:https?://|mailto:)[^\s<>"]*(?:d[ée]sinscription|unsubscribe)[^\s<>"]*(?:>)?~iu';
 
@@ -49,15 +47,12 @@ final class LectureRegistre
         if (! hash_equals((string) $ligne->empreinte_destinataire, EmpreinteRegistre::calculer($ws, $personne))) {
             throw new NotFoundHttpException;
         }
-        if ($objetSeul && $droit === 'texte') {
+        if ($objetSeul) {
             $droit = 'objet';   // l'export ne rend que l'objet : on ne déchiffre ni ne journalise le texte
         }
         $sortie = ['contenu_id' => $contenuId, 'statut' => 'masque', 'message' => self::MASQUE, 'objet' => null, 'texte' => null];
         if ($ligne->masque_le !== null) {
             return $sortie;
-        }
-        if ($droit === 'ligne') {
-            return ['message' => self::RESERVE] + $sortie;
         }
         try {
             $sortie['objet'] = $this->coffre->dechiffrer($ws, $personne, (string) $ligne->objet_chiffre);
@@ -87,7 +82,7 @@ final class LectureRegistre
             ->where('r.empreinte_destinataire', EmpreinteRegistre::calculer($ws, $personne))->orderBy('r.parti_le')->get());
         $sortie = [];
         foreach ($lignes as $l) {
-            $lu = $l->contenu_id === null ? null : (in_array($this->droit($user, $l), [null, 'ligne'], true)
+            $lu = $l->contenu_id === null ? null : ($this->droit($user, $l) === null
                 ? ['statut' => 'sans_droit', 'objet' => null]
                 : $this->lire($user, $ws, (string) $l->contenu_id, $personne, 'export d\'accès', true));
             $sortie[] = [
@@ -133,7 +128,7 @@ final class LectureRegistre
     private function droit(User $user, \stdClass $ligne): ?string
     {
         if ($ligne->origine === 'boite_externe') {
-            return (string) $ligne->user_id === (string) $user->id ? 'texte' : ($user->can('workspaces.manage') ? 'ligne' : null);
+            return (string) $ligne->user_id === (string) $user->id ? 'texte' : null;
         }
 
         return $user->can(MasquageCoordonnees::PERMISSION) ? 'texte' : null;

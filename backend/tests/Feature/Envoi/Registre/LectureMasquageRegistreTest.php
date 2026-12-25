@@ -78,11 +78,10 @@ test('403 sans contacts.view_pii, aucune ligne de journal', function () {
     expect(DB::table('envoi_lectures_contenu')->count())->toBe(0);
 });
 
-test('boîte externe : l\'objet et le texte pour son seul titulaire, la ligne sans objet pour le propriétaire, sans déchiffrement', function () {
+test('boîte externe : l\'objet et le texte pour son seul titulaire, refus pour tout autre, propriétaire compris, sans déchiffrement', function () {
     $c = lmrEnvoi($this->ws, $this->operateur, 'boite_externe');
-    lmrLire($this, $this->owner, $c)->assertOk()->assertJsonPath('data.statut', 'masque')->assertJsonPath('data.message', LectureRegistre::RESERVE)
-        ->assertJsonPath('data.objet', null)->assertJsonPath('data.texte', null);
-    lmrLire($this, $this->owner, $c, 'relecture', 'autre@exemple.test')->assertNotFound();
+    lmrLire($this, $this->owner, $c)->assertForbidden();
+    lmrLire($this, $this->owner, $c, 'relecture', 'autre@exemple.test')->assertForbidden(); // même réponse : on ne teste pas d'adresses
     lmrLire($this, $this->admin, $c)->assertForbidden();
     expect(DB::table('envoi_lectures_contenu')->count())->toBe(0);
     lmrLire($this, $this->operateur, $c)->assertOk()->assertJsonPath('data.texte', fn ($t) => str_contains((string) $t, 'Voici l\'offre'));

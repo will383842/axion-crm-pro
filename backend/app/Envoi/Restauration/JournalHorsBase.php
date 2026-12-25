@@ -14,7 +14,7 @@ use Throwable;
 /**
  * Journal HORS BASE, en ajout seul, de ce qu'une restauration ferait oublier : les départs (notés AVANT le réseau) et les oppositions.
  * Une ligne = un objet JSON chiffré (`APP_KEY`) : aucune empreinte ni aucun numéro lisible dans le fichier.
- *  - Départ non noté = message non envoyé (`noter` lève).
+ *  - Départ non noté = message non envoyé (`noter` lève), verrou du fichier tenu trop longtemps par un processus figé compris.
  *  - Opposition non notée = opposition quand même enregistrée en base, alerte critique : un refus n'est jamais bloqué.
  * Les refus sont captés à la source par `CaptureRefus`.
  */
@@ -26,9 +26,14 @@ final class JournalHorsBase
 
     private const CLE_MARQUE = 'envoi:restauration:journal-incomplet';
 
+    /** Bornes de l'attente du verrou (`envoi.journal_verrou_secondes`) : jamais sans fin, jamais nulle. */
+    private const VERROU_MIN_SECONDES = 1;
+
+    private const VERROU_MAX_SECONDES = 30;
+
     private static int $muet = 0;
 
-    public function __construct(private readonly string $dossier) {}
+    public function __construct(private readonly string $dossier, private readonly int $verrouSecondes = 5) {}
 
     /**
      * Rien n'est noté pendant $f : rejeu du journal lui-même, essai à blanc.
@@ -53,7 +58,11 @@ final class JournalHorsBase
         return is_file($this->chemin());
     }
 
-    /** @param  array<string, mixed>  $donnees */
+    /**
+     * @param  array<string, mixed>  $donnees
+     *
+     * @throws JournalOccupe verrou non obtenu à temps ; rien n'est écrit
+     */
     public function noter(string $type, array $donnees = []): void
     {
         if (self::$muet > 0) {
@@ -65,9 +74,7 @@ final class JournalHorsBase
             throw new RuntimeException('Journal hors base impossible à ouvrir.');
         }
         try {
-            if (! flock($f, LOCK_EX)) {
-                throw new RuntimeException('Journal hors base verrouillé.');
-            }
+            $this->verrouiller($f);
             $texte = $this->ligne($type, $donnees);
             if ((fstat($f)['size'] ?? 0) === 0) {
                 TemoinBase::proteger($this->chemin());
@@ -82,6 +89,41 @@ final class JournalHorsBase
         } finally {
             fclose($f);
         }
+    }
+
+    /**
+     * Attente BORNÉE : un processus figé (ni mort, ni vivant) garde son verrou pour toujours, il bloquerait tous les envois sans rien dire.
+     * Horloge monotone : ni l'heure du système ni celle des tests n'allongent l'attente.
+     *
+     * @param  resource  $f
+     */
+    private function verrouiller($f): void
+    {
+        $secondes = max(self::VERROU_MIN_SECONDES, min(self::VERROU_MAX_SECONDES, $this->verrouSecondes));
+        $fin = hrtime(true) + $secondes * 1_000_000_000;
+        while (! flock($f, LOCK_EX | LOCK_NB, $occupe)) {
+            if ($occupe !== 1) {
+                throw new RuntimeException('Journal hors base impossible à verrouiller.');
+            }
+            if (hrtime(true) >= $fin) {
+                $this->alerterOccupe();
+                throw new JournalOccupe($secondes);
+            }
+            usleep(10_000);
+        }
+    }
+
+    /** Une alerte par heure : le blocage dure, et chaque message le rencontre. */
+    private function alerterOccupe(): void
+    {
+        try {
+            if (! Cache::add('envoi:restauration:journal-occupe', 1, 3600)) {
+                return;
+            }
+        } catch (Throwable) {
+            // cache en panne : prévenir deux fois plutôt que se taire
+        }
+        self::alerter('envoi.journal hors base : verrou tenu trop longtemps, aucun message ne part. Chercher un processus figé du CRM (runbook-restauration.md, « Dossier hors base »).', []);
     }
 
     /**
@@ -123,12 +165,14 @@ final class JournalHorsBase
     public function marquerIncomplet(string $table, Throwable $e): void
     {
         self::alerter('envoi.journal hors base : un refus est en base mais pas dans le journal, une restauration le perdrait.', ['table' => $table, 'erreur' => $e::class]);
-        try {
-            $this->noter('inconnue', ['table' => $table]);
+        if (! $e instanceof JournalOccupe) { // verrou tenu : inutile d'attendre une seconde fois, la marque suffit
+            try {
+                $this->noter('inconnue', ['table' => $table]);
 
-            return;
-        } catch (Throwable) {
-            // le journal lui-même ne s'écrit plus
+                return;
+            } catch (Throwable) {
+                // le journal lui-même ne s'écrit plus
+            }
         }
         @file_put_contents($this->dossier . '/' . self::MARQUE, now()->format('c'));
         try {

@@ -220,8 +220,19 @@ cherche aussi dans les contacts transmis, corrigés ou non, appliqués ou non, e
   sont comptées à vérifier, sans dire où ; le site n'en est pas informé. Une ligne douteuse à l'une de ces adresses (sans nom, un seul mot, une
   initiale, adresse générique d'une entreprise ou d'un média) suffit : l'adresse est comptée à vérifier, jamais opposée, et cette ligne n'est pas marquée.
 - **Une demande d'opposition compte dès son dépôt** : la réception, la validation ou l'annulation qui la voit vide les transmissions de la personne. Juste
-  avant, dans la même transaction, elle ferme ce que ces lignes seules reliaient à elle (fiches, autres adresses) : le traitement, plus tard, ne le
-  pourrait plus. Aucune coordonnée n'est gardée pour cela. Au doute, rien n'est marqué ; le nombre va au journal technique.
+  avant, dans la même transaction, elle ferme ce que ces lignes seules reliaient à elle (fiches, autres adresses, numéros) : le traitement, plus tard, ne le
+  pourrait plus. Aucune coordonnée n'est gardée pour cela. Au doute, rien n'est marqué ; le nombre va au journal technique. Un numéro que
+  porte quelqu'un d'autre (candidat ou média compris), ou un standard, n'est pas refusé : il est compté aussi. Un candidat ou un média n'empêche
+  jamais de refuser un numéro lu sur une fiche de la personne (contact, `personnes`, fiche presse, candidature), dans
+  n'importe quel espace. Une fiche presse ou une candidature à son adresse est un doute sous un autre nom, sous une
+  initiale, ou dès que deux noms y sont connus sans qu'une transmission dise le sien : comptée, rien n'est refusé à cause d'elle. Quand une transmission est vidée ou refusée avant le
+  traitement, la demande d'opposition le retient par deux oui ou non (`transmission_videe`, `autre_nom_a_l_adresse`), sans nom ni coordonnée : une fiche presse ou une
+  candidature créée après la demande est alors un doute, et toutes le sont si un autre nom était connu à l'adresse ; le numéro que donne une transmission encore en
+  file aussi. Dès qu'une transmission a disparu, le numéro qu'apporte la suivante, vidée ou refusée, est compté, jamais refusé, même si c'est la même personne.
+  Vidée à une adresse encore ouverte, la ligne garde seulement le numéro interne des fiches presse et candidatures de cette adresse qui portent un autre nom
+  (`fiches_d_un_autre_nom`, ni nom ni coordonnée) : si l'adresse est opposée plus tard, ces fiches sont un doute, compté. **Limite connue** : une fiche créée, ou une
+  transmission arrivée, après cette disparition n'est pas couverte ; seule connue à l'adresse, elle passe pour celle de la personne.
+  Sans demande où le retenir (adresse liée à la personne, demande d'un autre espace, personne mise à l'écart), c'est un doute dès la première.
   Si cette fermeture échoue, tout est annulé (`panne_interne`) : la ligne n'est pas vidée, le même envoi refait le geste. Limite : un carnet déjà fermé ne
   dit plus qui s'est opposé ; une transmission qui y arrive ensuite sous une autre adresse est refusée, mais elle ne ferme rien de plus.
 - **Rebond ou syntaxe invalide** : l'adresse est fermée, pas la personne. La transmission est mise en file entière ; à la validation, l'adresse n'est

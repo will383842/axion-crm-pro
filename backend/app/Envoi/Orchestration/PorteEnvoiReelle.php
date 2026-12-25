@@ -22,10 +22,24 @@ final class PorteEnvoiReelle
 
     public function ouverte(): bool
     {
-        return (bool) config('envoi.reel_actif')
-            && ! ($this->resoudre(RetraitEnvoisEnFile::class) instanceof RetraitEnvoisEnFileAbsent)
-            && ! ($this->resoudre(ArretParEntreprise::class) instanceof ArretParEntrepriseAbsent)
-            && $this->baseConstatee();
+        return $this->motifFermeture() === null;
+    }
+
+    /** Pourquoi la porte est fermée, en clair et sans donnée ; null : ouverte. */
+    public function motifFermeture(): ?string
+    {
+        if (! (bool) config('envoi.reel_actif')) {
+            return 'ENVOI_REEL_ACTIF éteint';
+        }
+        if ($this->resoudre(RetraitEnvoisEnFile::class) instanceof RetraitEnvoisEnFileAbsent || $this->resoudre(ArretParEntreprise::class) instanceof ArretParEntrepriseAbsent) {
+            return 'retrait des envois en file ou arrêt par entreprise non branché';
+        }
+
+        return match ($raison = $this->raisonBase()) {
+            null => null,
+            TemoinBase::REPRISE_FUTURE => 'base restaurée, date de reprise confirmée pas encore atteinte : attendre',
+            default => "base restaurée ou jamais constatée saine ({$raison}) : lancer envoi:restauration-rattraper, runbook-restauration.md",
+        };
     }
 
     /**
@@ -37,14 +51,14 @@ final class PorteEnvoiReelle
         return (bool) config('envoi.reel_actif');
     }
 
-    private function baseConstatee(): bool
+    private function raisonBase(): ?string
     {
         $raison = $this->app->make(TemoinBase::class)->ferme();
         if ($raison !== null && Cache::add('envoi:restauration:ferme', 1, 3600)) { // une alerte par heure
             Log::critical('envoi.restauration_non_rattrapee : envoi fermé, lancer envoi:restauration-rattraper (docs/envoi/runbook-restauration.md).', ['raison' => $raison]);
         }
 
-        return $raison === null;
+        return $raison;
     }
 
     /** Type volontairement opaque : la liaison réelle dépend du conteneur, pas de la valeur par défaut que voit l'analyse statique. */

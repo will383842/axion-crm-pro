@@ -15,6 +15,33 @@ valeur sur le serveur, jamais dans une PR. Exemples : `*.example.test`, `192.0.2
 Les gestes répétés se font **en lot** (section « Commandes en lot ») et se cochent dans le **tableau de suivi** (section finale,
 à copier HORS dépôt).
 
+## Avant de commencer : deux machines, et comment taper les commandes
+
+- **Serveur d'envoi** : en root, commandes `systemctl` et `installer-passerelle.sh`.
+- **Serveur du CRM** : le CRM y tourne en **conteneurs**. À chaque session, coller d'abord ce bloc (en root). Toutes les commandes `php artisan` et
+  `recreer` de ce document s'y collent ensuite telles quelles :
+
+```bash
+cd /opt/axion-crm-pro
+export COMPOSE_FILE="docker-compose.yml:docker-compose.prod.yml"   # sans lui, une recréation publierait les ports de la base
+php() { if [ -t 0 ]; then docker compose exec api php "$@"; else docker compose exec -T api php "$@"; fi; }
+recreer() ( set -e   # fait relire .env ; mêmes gestes qu'un déploiement, sans changer de version
+  . infra/scripts/arret-propre-files.sh
+  verrouiller_mise_en_ligne
+  arreter_files_avant_maj axion-crm-horizon axion-crm-scheduler
+  docker compose up -d --no-build --force-recreate --no-deps api horizon scheduler
+  desarmer_relance_files
+  docker compose restart caddy
+)
+docker compose exec -T postgres psql -U axion -d axion_crm -c 'select id, name from workspaces where deleted_at is null'   # <ID_ESPACE>
+```
+
+- **`.env`** : `/opt/axion-crm-pro/.env`. Il n'est lu qu'à la **création** des conteneurs : après **chaque** modification, lancer `recreer`, seul sur sa
+  ligne. Vider le cache de configuration ne suffit pas. Coupure de quelques secondes ; l'attente des travaux en cours peut durer 20 minutes.
+- Contrôle après chaque `recreer`, pour chaque variable non secrète changée (jamais un secret : il s'afficherait) :
+  `for s in api horizon scheduler; do docker compose exec -T $s printenv ENVOI_REEL_ACTIF; done` : trois fois la valeur voulue.
+- Un déploiement garde les réglages `ENVOI_*` de `.env` et le volume `storage`. Il **efface tout autre fichier** posé dans un conteneur.
+
 ## À ACHETER / À FAIRE PAR LE FONDATEUR
 
 Aucun prix, aucun secret, aucune référence d'achat dans cette liste. Cocher chaque ligne (hors dépôt) avant l'étape citée.
@@ -30,18 +57,18 @@ Aucun prix, aucun secret, aucune référence d'achat dans cette liste. Cocher ch
 | 7 | S'inscrire à **Postmaster Tools** (Google) et à **SNDS / JMRP** (Microsoft) pour les 12 domaines et les 3 IP | — | J-21 |
 | 8 | Créer les **boîtes témoins** chez les fournisseurs à tester (jamais d'adresse dans le dépôt) | `<FOURNISSEUR_TEMOIN>` | J-20 |
 | 9 | Prendre la **décision juridique D11** (adresses générales, repli) : écrite, datée ; sans elle `envoi.repli_generique` reste éteint | — | avant J0 |
-| 10 | Poser `ENVOI_REEL_ACTIF=true` soi-même, **mode témoins actif** (voir « Écrire aux témoins AVANT le feu vert ») ; puis, trois jours verts plus tard, donner le **feu vert écrit** à l'écran « Feu vert » | — | J-3, puis J0 |
+| 10 | Poser `ENVOI_REEL_ACTIF=true` soi-même, **sur les deux serveurs** (passerelle, puis CRM), **mode témoins actif** (voir « Écrire aux témoins AVANT le feu vert ») ; puis, trois jours verts plus tard, donner le **feu vert écrit** à l'écran « Feu vert » | — | J-3, puis J0 |
 
 Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais dans le dépôt ; le modèle est `.env.example`) :
 `ENVOI_REEL_ACTIF`, `ENVOI_PLAFOND_JOUR`, `ENVOI_RELEVE_ACTIF`, `ENVOI_FOURRE_TOUT_ESPACE`, `ENVOI_FOURRE_TOUT_BOITES`, `ENVOI_TEMOINS_RELEVE_ACTIF`,
-`ENVOI_PLAFOND_GLOBAL_JOUR`, `ENVOI_PLAFOND_GLOBAL_BORNE`, `ENVOI_CHAUFFE_PLAFOND_DOMAINE_JOUR`, `ENVOI_CHAUFFE_PLAFOND_IP_JOUR`, `ENVOI_CLE_EMPREINTE`, `ENVOI_CLE_EMPREINTE_PERSONNES`, `ENVOI_CLES_CODES_CAMPAGNE`, `ENVOI_CLE_CODES_CAMPAGNE_VERSION`,
+`ENVOI_PLAFOND_GLOBAL_JOUR`, `ENVOI_PLAFOND_GLOBAL_BORNE`, `ENVOI_JOURNAL_VERROU_SECONDES`, `ENVOI_CHAUFFE_PLAFOND_DOMAINE_JOUR`, `ENVOI_CHAUFFE_PLAFOND_IP_JOUR`, `ENVOI_CLE_EMPREINTE`, `ENVOI_CLE_EMPREINTE_PERSONNES`, `ENVOI_CLES_CODES_CAMPAGNE`, `ENVOI_CLE_CODES_CAMPAGNE_VERSION`,
 `ENVOI_CLE_DESINSCRIPTION`, `ENVOI_DESINSCRIPTION_VALIDITE_JOURS`, `ENVOI_DESINSCRIPTION_HOTE`,
 `ENVOI_DESINSCRIPTION_URL_APP`, `ENVOI_DESINSCRIPTION_URL_API`, `ENVOI_CONTACT_DESINSCRIPTION`, `ENVOI_K1_ACTIF`,
 `ENVOI_SERVEUR_URLS`, `ENVOI_SERVEUR_SECRETS`, `ENVOI_SERVEUR_CLE_ID`, `ENVOI_SERVEUR_CLE_IDS`,
 `ENVOI_SERVEUR_CA_PATH`, `ENVOI_SERVEUR_CLIENT_CERT_PATH`, `ENVOI_SERVEUR_CLIENT_KEY_PATH`,
 `ENVOI_SERVEUR_EMPREINTE_CLE`, `ENVOI_SERVEUR_CONNECT_TIMEOUT`, `ENVOI_SERVEUR_TIMEOUT`, `ENVOI_SERVEUR_ACCES_CLE`,
 `ENVOI_SMTP_DELAI_4XX_MINUTES`, `ENVOI_SMTP_DELAI_BOITE_BLOQUEE_MINUTES`, `ENVOI_DNS_DOMAINES`,
-`ENVOI_LISTES_NON_FIABLE_BLOQUE_APRES_MINUTES`, `ENVOI_LISTES_IPS`, `ENVOI_SANTE_ACTIF`.
+`ENVOI_LISTES_NON_FIABLE_BLOQUE_APRES_MINUTES`, `ENVOI_LISTES_IPS`, `LISTES_NOIRES_RESOLVEUR`, `ENVOI_SANTE_ACTIF`.
 
 ## J-30 — achats (le fondateur)
 - Geste : lignes 1 à 4 du tableau ci-dessus.
@@ -64,10 +91,25 @@ Le pare-feu n'y admet que le CRM. Détail : `infra/serveur-envoi/RUNBOOK.md`, «
 1. Sur le serveur d'envoi, en root, depuis `infra/serveur-envoi/passerelle/deploiement` : `./installer-passerelle.sh` (à blanc), puis `./installer-passerelle.sh --oui`.
 2. Créer la clé HMAC de l'espace (`openssl rand -hex 32`) et l'écrire avec un éditeur dans `/etc/passerelle/passerelle.env` :
    `PASSERELLE_CLES='{"<ID_ESPACE>":"<CLE_HMAC>"}'`, puis `systemctl restart axion-passerelle`. Laisser `PASSERELLE_KUMO_URL` vide et `ENVOI_REEL_ACTIF=false`.
-3. Copier sur le serveur du CRM, par le poste d'administration, `/etc/passerelle/tls/ac.pem`, `/etc/passerelle/client/client.pem` et
-   `/etc/passerelle/client/client.key`, lisibles par le seul compte du CRM. Puis, sur le serveur d'envoi : `rm /etc/passerelle/client/client.key`.
+3. Copier par le poste d'administration, dans `/root/passerelle-crm/` (dossier `0700`) du serveur du CRM : `/etc/passerelle/tls/ac.pem`,
+   `/etc/passerelle/client/client.pem` et `/etc/passerelle/client/client.key`.
+4. Sur le serveur du CRM, les poser dans le volume `storage`, le seul que voient `api`, `horizon` et `scheduler` (dossier `0700`, fichiers `0600`,
+   compte `www-data` du conteneur). Ailleurs sur l'hôte, le CRM ne les voit pas ; ailleurs dans le conteneur, un déploiement les efface :
+
+```bash
+docker compose exec -T -u root api install -d -m 0700 -o www-data -g www-data storage/envoi-serveur
+for f in ac.pem client.pem client.key; do
+  docker compose exec -T api sh -c "umask 077; cat >storage/envoi-serveur/$f.tmp && mv storage/envoi-serveur/$f.tmp storage/envoi-serveur/$f" </root/passerelle-crm/$f
+done
+for s in api horizon scheduler; do docker compose exec -T $s sh -c 'cd storage/envoi-serveur && cat ac.pem client.pem client.key >/dev/null' && echo "$s : lisibles"; done
+```
+
+   Attendu : trois fois « lisibles ». Effacer ensuite **toutes** les copies de passage : `/root/passerelle-crm/`, les fichiers restés sur le
+   poste d'administration (`client.key` surtout) et, sur le serveur d'envoi, `/etc/passerelle/client/client.key`.
+   Ces fichiers ne sont pas dans la sauvegarde de la base : volume perdu (`down -v`, serveur refait) = `--renouveler client`, puis cette étape.
 - Contrôle, sur le serveur d'envoi : `./installer-passerelle.sh --verifier` rend le code 0, avec « requete signee acceptee ». Seul avertissement admis ici : `limites.json` absent.
-- Contrôle, depuis le serveur du CRM : `curl -sS --cacert <CHEMIN_AC> https://<IP_GESTION>/v1/sante` affiche `{"erreur":"certificat_client_requis"}`.
+- Contrôle, depuis un conteneur du CRM : `docker compose exec -T api curl -sS --cacert storage/envoi-serveur/ac.pem https://<IP_GESTION>/v1/sante`
+  affiche `{"erreur":"certificat_client_requis"}`.
   La passerelle est joignable et refuse un appel sans certificat, comme prévu. Aucune réponse : pare-feu ou `IP_CRM_PROD` faux.
 - Retour arrière après une **première pose** : `systemctl disable --now axion-passerelle-web axion-passerelle` (les secrets restent dans `/etc/passerelle`).
   Après une mise à jour : `./installer-passerelle.sh --retour`.
@@ -112,14 +154,15 @@ stat -c '%U:%G %a' /etc/axion-envoi/passerelle/limites.json   # attendu : root:r
 Le fichier est relu à chaque requête : aucun redémarrage. Un autre chemin se donne par `PASSERELLE_LIMITES`. Dans un conteneur : montage en lecture seule.
 
 **3. Contrôler** `limites_version` dans une réponse **signée** de `/v1/sante` (une réponse sans signature est un 401 et ne prouve rien).
-Depuis le serveur du CRM, seul admis par le pare-feu ; la clé est saisie à l'invite, jamais en argument. Le CRM lui-même n'interroge pas
-le serveur tant que `ENVOI_REEL_ACTIF` est faux :
+Depuis un **conteneur** du CRM : ouvrir `docker compose exec api bash`, y coller ce bloc, puis `exit`. Un contrôle depuis l'hôte peut être vert alors
+que le CRM ne voit pas ses fichiers. La clé est saisie à l'invite. Le CRM lui-même n'interroge pas le serveur tant que `ENVOI_REEL_ACTIF` est faux :
 
 ```bash
+D=/var/www/html/storage/envoi-serveur
 read -rsp 'Clé HMAC de la source : ' CLE; export CLE; echo
 WS=<ID_ESPACE>; TS=$(date +%s); NONCE=$(cat /proc/sys/kernel/random/uuid)
 SIG=$(printf 'GET\n/v1/sante\n%s\n%s\n%s\n' "$TS" "$NONCE" "$WS" | php -r 'echo hash_hmac("sha256", stream_get_contents(STDIN), getenv("CLE"));')
-curl -sS --cacert <CHEMIN_AC> --cert <CHEMIN_CERTIFICAT_CLIENT> --key <CHEMIN_CLE_CLIENT> \
+curl -sS --cacert $D/ac.pem --cert $D/client.pem --key $D/client.key \
   -H "X-Envoi-Workspace: $WS" -H "X-Envoi-Timestamp: $TS" -H "X-Envoi-Nonce: $NONCE" -H "X-Envoi-Signature: k=1,sha256=$SIG" \
   -D - https://<IP_GESTION>/v1/sante; unset CLE
 ```
@@ -154,12 +197,22 @@ Sans lui, ni les rebonds ni les livraisons ne remontent au CRM. Désactivé par 
 - Geste, dans le `.env` du serveur du CRM :
   - `ENVOI_SERVEUR_URLS` = `{"<SOURCE>":"https://<IP_GESTION>"}` et `ENVOI_SERVEUR_SECRETS` = `{"<SOURCE>":"<CLE_HMAC>"}` (la clé de `PASSERELLE_CLES`).
     `<SOURCE>` : 1 à 64 caractères, a-z, 0-9, `_`, `-` ;
-  - `ENVOI_SERVEUR_CA_PATH`, `ENVOI_SERVEUR_CLIENT_CERT_PATH`, `ENVOI_SERVEUR_CLIENT_KEY_PATH` : les trois fichiers copiés à l'étape « passerelle » ;
+  - les trois fichiers posés à l'étape « passerelle », par leur chemin **dans le conteneur** :
+    `ENVOI_SERVEUR_CA_PATH=/var/www/html/storage/envoi-serveur/ac.pem`,
+    `ENVOI_SERVEUR_CLIENT_CERT_PATH=/var/www/html/storage/envoi-serveur/client.pem`,
+    `ENVOI_SERVEUR_CLIENT_KEY_PATH=/var/www/html/storage/envoi-serveur/client.key` ;
   - à laisser par défaut sauf besoin : `ENVOI_SERVEUR_CLE_ID`, `ENVOI_SERVEUR_CLE_IDS`, `ENVOI_SERVEUR_EMPREINTE_CLE`, `ENVOI_SERVEUR_CONNECT_TIMEOUT`,
     `ENVOI_SERVEUR_TIMEOUT`.
-- Puis `php artisan config:clear`.
-- Contrôle : relancer le contrôle signé de `/v1/sante` (section `limites.json`) avec ces trois chemins et cette clé : statut 200.
-- Retour arrière : retirer `<SOURCE>` de `ENVOI_SERVEUR_URLS` et de `ENVOI_SERVEUR_SECRETS`, puis `php artisan config:clear`.
+- Dans le même `.env`, tout de suite (l'ajout d'une boîte et celui d'un témoin échouent sans ces clés) : `ENVOI_CONTACT_DESINSCRIPTION`, `ENVOI_CLE_DESINSCRIPTION`, `ENVOI_DESINSCRIPTION_HOTE`,
+  `ENVOI_DESINSCRIPTION_URL_APP`, `ENVOI_DESINSCRIPTION_URL_API`, `ENVOI_DESINSCRIPTION_VALIDITE_JOURS`,
+  `ENVOI_CLE_EMPREINTE`, `ENVOI_CLE_EMPREINTE_PERSONNES` (clé dédiée des empreintes de personnes du coffre de clés : secrète, 32 caractères au moins, stable, jamais `APP_KEY` ; la changer rend les clés existantes introuvables ; vide, le coffre refuse), `ENVOI_CLES_CODES_CAMPAGNE`, `ENVOI_CLE_CODES_CAMPAGNE_VERSION`,
+  `ENVOI_SMTP_DELAI_4XX_MINUTES`, `ENVOI_SMTP_DELAI_BOITE_BLOQUEE_MINUTES`, `ENVOI_PLAFOND_JOUR`, `ENVOI_PLAFOND_GLOBAL_JOUR`,
+  `ENVOI_JOURNAL_VERROU_SECONDES` (5 ; attente du verrou du journal hors base, 30 au plus),
+  `ENVOI_PLAFOND_GLOBAL_BORNE` (300, borne du plafond global ; jamais plus de 5000 ; la relever est une décision du responsable du projet).
+- Puis `recreer`.
+- Contrôle : `for s in api horizon scheduler; do docker compose exec -T $s sh -c 'cat "$ENVOI_SERVEUR_CA_PATH" "$ENVOI_SERVEUR_CLIENT_CERT_PATH" "$ENVOI_SERVEUR_CLIENT_KEY_PATH" >/dev/null && echo lisibles'; done` :
+  trois fois « lisibles ». Puis relancer le contrôle signé de `/v1/sante` (section `limites.json`) : statut 200.
+- Retour arrière : retirer `<SOURCE>` de `ENVOI_SERVEUR_URLS` et de `ENVOI_SERVEUR_SECRETS`, puis `recreer`.
 
 ## J-21 — serveur d'envoi inscrit dans le CRM
 Sans cette étape, tout envoi par `kumo` est refusé (`source_ambigue`) : il faut **exactement un** serveur actif par espace.
@@ -175,8 +228,10 @@ Sans cette étape, tout envoi par `kumo` est refusé (`source_ambigue`) : il fau
   réel tourne déjà, `php artisan envoi:tout-arreter <ID_ESPACE>` d'abord : un serveur inactif ne remonte plus ni livraisons ni rebonds.
 
 ## J-21 — DNS publiés
+- Avant : ajouter chaque domaine dans le CRM, écran Envoi, « Domaines », « Ajouter un domaine » (il affiche les enregistrements à créer), puis ses boîtes
+  d'envoi, « Boîtes », « Ajouter une boîte ». Un domaine absent du CRM ne peut être ni contrôlé, ni relié à une IP.
 - Geste : publier SPF, DKIM, DMARC, PTR et HELO (lignes 5 et 6 du tableau) ; poser `ENVOI_DNS_DOMAINES`
-  (`{"<DOMAINE_ENVOI_1>":{"selecteur":"<SELECTEUR_DKIM>","helo":"<HELO_1>","ip":"<IP_ENVOI_1>"}}`).
+  (`{"<DOMAINE_ENVOI_1>":{"selecteur":"<SELECTEUR_DKIM>","helo":"<HELO_1>","ip":"<IP_ENVOI_1>"}}`), puis `recreer`.
 - Commande : `php artisan envoi:controle-dns` (sans argument : elle lit `ENVOI_DNS_DOMAINES` et contrôle tous les domaines d'envoi ; elle est aussi planifiée chaque jour).
 - Contrôle : tous les contrôles DNS verts, aucun écart signalé. Un seul rouge : ne pas poursuivre.
 - Retour arrière : retirer les enregistrements chez le registraire ; vider `ENVOI_DNS_DOMAINES`.
@@ -189,23 +244,33 @@ Sans cette étape, tout envoi par `kumo` est refusé (`source_ambigue`) : il fau
   aussi être dans `IP_ENVOI` et `sources.json` du serveur d'envoi, et dans `ENVOI_LISTES_IPS`.
 - Une IP inscrite par un espace, même mise hors service, est refusée à tous les autres.
 - Poser `ENVOI_LISTES_IPS` (`<IP_ENVOI_1>@<ID_ESPACE>`) et `ENVOI_LISTES_NON_FIABLE_BLOQUE_APRES_MINUTES`.
+- Poser le résolveur dédié et `LISTES_NOIRES_RESOLVEUR=<IP_PRIVEE_RESOLVEUR>` (`docs/envoi/resolveur-listes-noires.md`), puis `recreer`. Sans lui, le contrôle
+  reste rouge et le feu vert fermé.
+  - **À prévoir plusieurs jours avant** : selon Spamhaus, ses miroirs publics refusent aussi les questions venant d'une IP au nom inverse générique, ce qui
+    est courant chez les hébergeurs. Un résolveur bien posé donne alors `sonde_ko`. Donner d'abord à l'IP de sortie du résolveur un nom inverse propre.
+  - Si cela ne suffit pas, il reste leur service DQS, que le CRM ne sait pas encore interroger. Sa clé fait partie du nom demandé : elle ne doit aller ni
+    dans la base, ni au journal. C'est un lot à part, pas un réglage.
 - Contrôle : chaque IP d'envoi est inscrite, chaque domaine est relié à une IP, puis
-  `php artisan envoi:listes-noires:controler` ne signale aucune IP listée.
+  `php artisan envoi:listes-noires:controler` rend le code 0, avec `listés=0` et `non_fiables=0`.
 - Retour arrière : « Tout arrêter » (`php artisan envoi:tout-arreter <ID_ESPACE>`). Ne PAS vider `ENVOI_LISTES_IPS` : une IP non déclarée n'est plus surveillée par la garde des listes noires (`GardeListes.php:12`), vider la liste ouvre la garde au lieu de la fermer.
 
 ## Commandes en lot (12 domaines, 3 IP)
-À lancer depuis `backend/` sur le serveur du CRM, **après** avoir remplacé les marqueurs. Chaque commande est répétée sans variante :
-elle refuse seule un doublon ou une IP inconnue. S'arrêter à la première erreur (`set -e`), jamais « passer au suivant ».
+D'abord, sur le serveur d'envoi, avec plusieurs IP : dans `/etc/axion-envoi/valeurs.env`, `IP_ENVOI=<IP_ENVOI_1>,<IP_ENVOI_2>,<IP_ENVOI_3>` (sans espace), puis
+`installer.sh --oui` (avec `--avec-loghook` si le log hook est posé). `/etc/axion-envoi/sources.json` doit contenir les mêmes IP ; s'il existait déjà, le corriger à la main,
+puis `systemctl restart kumomta-envoi.service`. Chaque domaine part ensuite par l'IP qui lui est reliée ci-dessous ; un domaine sans IP n'envoie rien.
+
+À lancer sur le serveur du CRM, après le bloc du début, **une fois** les marqueurs remplacés. Chaque commande est répétée sans variante :
+elle refuse seule un doublon ou une IP inconnue. S'arrêter à la première erreur (`set -e`, entre parenthèses pour ne pas fermer la session), jamais « passer au suivant ».
 Les listes ci-dessous sont des exemples : les vraies valeurs ne sont que dans le terminal du serveur.
 
 ```bash
-set -e
+( set -e
 ESPACE=<ID_ESPACE>
 IPS="<IP_ENVOI_1> <IP_ENVOI_2> <IP_ENVOI_3>"
 # Inscrire les 3 IP (prospection).
-for ip in $IPS; do php artisan envoi:ip-inventaire "$ESPACE" ajouter "$ip" --flux=prospection; done
+for ip in $IPS; do php artisan envoi:ip-inventaire "$ESPACE" ajouter "$ip" --flux=prospection </dev/null; done
 # Relier chaque domaine à son IP : 4 domaines par IP (paires « domaine ip »).
-while read -r domaine ip; do php artisan envoi:domaine-ip "$ESPACE" "$domaine" "$ip"; done <<'PAIRES'
+while read -r domaine ip; do php artisan envoi:domaine-ip "$ESPACE" "$domaine" "$ip" </dev/null; done <<'PAIRES'
 <DOMAINE_ENVOI_1> <IP_ENVOI_1>
 <DOMAINE_ENVOI_2> <IP_ENVOI_1>
 <DOMAINE_ENVOI_3> <IP_ENVOI_1>
@@ -219,6 +284,7 @@ while read -r domaine ip; do php artisan envoi:domaine-ip "$ESPACE" "$domaine" "
 <DOMAINE_ENVOI_11> <IP_ENVOI_3>
 <DOMAINE_ENVOI_12> <IP_ENVOI_3>
 PAIRES
+)
 ```
 
 - `ENVOI_LISTES_IPS` : une entrée par IP, `<IP_ENVOI_1>@<ID_ESPACE>,<IP_ENVOI_2>@<ID_ESPACE>,<IP_ENVOI_3>@<ID_ESPACE>`.
@@ -227,7 +293,7 @@ PAIRES
   (aucune des 3 IP listée). Un seul rouge : ne pas poursuivre, corriger la ligne du tableau de suivi.
 - Retour arrière du lot : `php artisan envoi:ip-inventaire <ID_ESPACE> retirer <IP_ENVOI_n>` pour une IP, après
   « Tout arrêter » ; ne pas vider `ENVOI_LISTES_IPS` (voir plus haut).
-- Bascule du J0, en lot : après le feu vert et la pose de `ENVOI_REEL_ACTIF=true` par le fondateur, **un domaine d'abord** ;
+- Bascule du J0, en lot : après le feu vert et la pose de `ENVOI_REEL_ACTIF=true` par le fondateur sur les deux serveurs, **un domaine d'abord** ;
   les 11 autres seulement après la confirmation de réception du premier :
 
 ```bash
@@ -250,68 +316,71 @@ Ne jamais changer le préfixe ni retirer un CNAME ensuite : les liens déjà env
 même pour un domaine qu'on n'utilise plus.
 
 ## J-20 — attestation du serveur réel et preuves des 22 points
-- Commande : `php artisan envoi:serveur-reel-attester <ID_ESPACE> atteste --motif="<motif de 10 à 500 caractères, sans adresse>"`,
+- Commande : `php artisan envoi:serveur-reel-attester <ID_ESPACE> atteste --auteur=<AUTEUR> --motif="<10 à 500 caractères, sans adresse>"`,
   puis fournir les preuves des 22 points à l'écran « Feu vert ».
-- Contrôle : la liste de feu vert est complète sauf le feu vert final.
-- Retour arrière : `php artisan envoi:serveur-reel-attester <ID_ESPACE> retire` ; le feu vert reste refusé.
+- Contrôle : à l'écran, chaque preuve déposée est « fait ». Restent normalement rouges à cette date : les témoins, l'essai à blanc, la batterie fraîche.
+- Retour arrière : `php artisan envoi:serveur-reel-attester <ID_ESPACE> retire --auteur=<AUTEUR> --motif="<10 à 500 caractères, sans adresse>"` ; le feu vert reste refusé.
 
 ## J-20 — boîtes fourre-tout
 - Une boîte fourre-tout par domaine d'envoi (12 au plus), relevée par la même relève IMAP que les témoins (mêmes interrupteurs, éteints par défaut).
 - Dans le `.env` du serveur uniquement : `ENVOI_FOURRE_TOUT_ESPACE` (identifiant de l'espace) et `ENVOI_FOURRE_TOUT_BOITES`
-  (JSON `{"domaine":"identifiant-de-boîte"}`). Jamais de valeur réelle dans le dépôt ; les accès IMAP restent chiffrés (`DepotAccesImap`).
+  (JSON `{"domaine":"identifiant-de-boîte"}`). Jamais de valeur réelle dans le dépôt ; les accès IMAP restent chiffrés : `php artisan envoi:boite-secret <ID_ESPACE> <ID_BOITE> <HOTE_IMAP>`. Puis `recreer`.
 - Variables vides : aucune boîte relevée.
 
 ## J-20 — témoins
 - Commandes : `php artisan envoi:temoin-ajouter <ID_ESPACE> <FOURNISSEUR_TEMOIN>` puis
   `php artisan envoi:temoins-acces <ID_ESPACE> <FOURNISSEUR_TEMOIN>` (adresse et mot de passe saisis à l'invite, jamais en argument).
-- Poser ensuite `ENVOI_TEMOINS_RELEVE_ACTIF=true`, `ENVOI_RELEVE_ACTIF=true`, `ENVOI_SANTE_ACTIF=true`
-  (la route `/v1/sante` doit répondre).
-- Contrôle : `php artisan envoi:temoins-lister <ID_ESPACE>` montre chaque témoin ; `php artisan envoi:sante` est vert.
-- Retour arrière : remettre les trois interrupteurs à `false`. **Jamais `envoi:temoins-off` ici** : cette commande ouvre l'envoi aux vrais destinataires (étape 9 du J0) ; elle est refusée sans feu vert accordé.
+  Une fois par fournisseur, **six en tout** : `gmail`, `google_workspace`, `outlook_com`, `microsoft_365`, `yahoo`, `orange`.
+- Poser ensuite `ENVOI_TEMOINS_RELEVE_ACTIF=true`, `ENVOI_RELEVE_ACTIF=true`, `ENVOI_SANTE_ACTIF=true`, puis `recreer`.
+  Sans effet tant que `ENVOI_REEL_ACTIF` est faux.
+- Contrôle : `php artisan envoi:temoins-lister <ID_ESPACE>` montre les six témoins. `php artisan envoi:sante` répond « KO : aucun adaptateur
+  réel » tant que `ENVOI_REEL_ACTIF` est éteint : c'est normal. Il doit passer au vert dès l'allumage de J-3, les essais aux témoins en ont besoin.
+- Retour arrière : remettre les trois interrupteurs à `false`, puis `recreer`. **Jamais `envoi:temoins-off` ici** : cette commande ouvre l'envoi aux vrais destinataires (étape 9 du J0) ; elle est refusée sans feu vert accordé.
 
 ## J-3 — trois jours témoins verts
-- Commande, chaque jour : `php artisan envoi:temoins-journee <ID_ESPACE> <FOURNISSEUR_TEMOIN> --reception=inbox --auth-alignee --bouton-vu --post-effectif`
+Les messages de ces trois jours partent par la section « Écrire aux témoins AVANT le feu vert ». Ne jamais saisir une journée sans message réellement
+reçu : ces saisies ouvrent l'envoi.
+- Commande, chaque jour, pour chacun des six fournisseurs : `php artisan envoi:temoins-journee <ID_ESPACE> <FOURNISSEUR_TEMOIN> --reception=inbox --auth-alignee --bouton-vu --post-effectif`
   (retirer l'option qui n'est pas constatée ; `--reception=indesirables` ou `absent` si le message n'est pas en boîte de réception).
-- Contrôle : journée verte trois jours de suite, vue avec `php artisan envoi:temoins-lister <ID_ESPACE>`.
+- Contrôle : écran « Feu vert », le point « Les 6 témoins sont verts 3 jours de suite » est « fait ».
 - Retour arrière : toute journée rouge remet le compte à zéro ; ne pas poursuivre.
-- Poser aussi `ENVOI_CONTACT_DESINSCRIPTION`, `ENVOI_CLE_DESINSCRIPTION`, `ENVOI_DESINSCRIPTION_HOTE`,
-  `ENVOI_DESINSCRIPTION_URL_APP`, `ENVOI_DESINSCRIPTION_URL_API`, `ENVOI_DESINSCRIPTION_VALIDITE_JOURS`,
-  `ENVOI_CLE_EMPREINTE`, `ENVOI_CLE_EMPREINTE_PERSONNES` (clé dédiée des empreintes de personnes du coffre de clés : secrète, 32 caractères au moins, stable, jamais `APP_KEY` ; la changer rend les clés existantes introuvables ; vide, le coffre refuse), `ENVOI_CLES_CODES_CAMPAGNE`, `ENVOI_CLE_CODES_CAMPAGNE_VERSION`,
-  `ENVOI_SMTP_DELAI_4XX_MINUTES`, `ENVOI_SMTP_DELAI_BOITE_BLOQUEE_MINUTES`, `ENVOI_PLAFOND_JOUR`, `ENVOI_PLAFOND_GLOBAL_JOUR`,
-  `ENVOI_PLAFOND_GLOBAL_BORNE` (300, borne du plafond global ; jamais plus de 5000 ; la relever est une décision du responsable du projet).
-- Contrôle de la pose : chaque variable est présente dans le `.env` du serveur du CRM (jamais dans le dépôt).
 
 ## J-1 — essai à blanc
-- Commandes : `php artisan envoi:valider-tableau <ID_ESPACE>` puis `php artisan envoi:essai-a-blanc <ID_ESPACE>`, campagne témoin,
+- Commandes : `php artisan envoi:valider-tableau <ID_ESPACE>` puis `php artisan envoi:essai-a-blanc <ID_ESPACE>` (données fictives, faux serveur).
   À faire **avant** de poser `ENVOI_REEL_ACTIF` (J-3) : un essai vaut 7 jours. Au-delà, le refaire ; il n'emprunte jamais le vrai serveur.
-- Contrôle : aucune injection réelle dans le journal ; tout est « ATTENTE ».
-- Retour arrière : rien n'est parti ; ne rien supprimer, mettre la campagne en pause.
+- Contrôle : « Essai à blanc réussi », code 0.
+- Retour arrière : aucun, rien n'est parti ni conservé.
 
 ## J-1 — contrôle des liens en « bloquer »
 Le blocage s'impose de lui-même dès que `ENVOI_REEL_ACTIF` est vrai. **L'onglet « Liens » reste vide jusque-là** : seul un vrai cycle d'envoi le
 remplit. Un onglet vide la veille ne prouve donc rien ; le contrôle se fait à la main.
 1. Relire les liens de chaque campagne prête : chaque hôte est voulu et figure dans `hotes_liens` (`limites.json`).
-2. Allumer `ENVOI_LIENS_SURVEILLANCE_ACTIVE` **et** `ENVOI_LIENS_SONDE_ACTIVE` au moins une heure avant (voir « Contrôle des liens »), puis
+2. Allumer `ENVOI_LIENS_SURVEILLANCE_ACTIVE` **et** `ENVOI_LIENS_SONDE_ACTIVE` au moins une heure avant (voir « Contrôle des liens »), `recreer`, puis
    lancer `php artisan envoi:liens:listes` et `php artisan envoi:liens:sonde`. Attendu : `listés=0 douteux=0`, puis `sans_réponse=0`. Le code 0
    seul ne suffit pas, et « éteinte » n'est pas un contrôle.
    Elles contrôlent d'avance **tous** les hôtes des messages à venir des campagnes **programmées** (validées, pas seulement en brouillon) : corps,
    pied de message et lien de désinscription. Sous les compteurs, elles nomment les hôtes `listés`, `douteux` ou `sans réponse`, avec la raison.
    Une ligne « lien de désinscription non calculable » : corriger `ENVOI_DESINSCRIPTION_*`, ou activer une boîte sur un domaine de prospection, puis relancer.
    Pied de message, réglage de désinscription ou boîte modifiés ensuite, ou campagne validée ensuite : relancer les deux commandes.
-3. Poser `ENVOI_CONTROLE_LIENS=bloquer`, puis `php artisan config:clear && php artisan queue:restart`.
+3. Poser `ENVOI_CONTROLE_LIENS=bloquer`, puis `recreer`.
 - Contrôle : l'onglet « Liens » n'affiche plus la mention du mode « avertir » ; les compteurs de l'étape 2 sont à zéro.
 - Retour arrière : `ENVOI_CONTROLE_LIENS=avertir`, sans effet une fois `ENVOI_REEL_ACTIF` vrai.
 
 ## J0 — bascule (le fondateur, lui seul)
 0. Relire `limites_version` (réponse signée de `/v1/sante`, section « garde-fous ») : absente ou inattendue, stop.
-1. Avant tout : la ligne 9 (décision juridique D11) et la ligne 10 (feu vert écrit) du tableau sont faites. Sinon, stop.
+1. Avant tout : la ligne 9 du tableau (décision juridique D11) est faite et les trois jours de témoins (J-3) sont verts. Sinon, stop. Le feu vert écrit se donne à l'étape 3.
 2. Relancer la batterie des preuves à l'écran « Feu vert » (moins de 15 minutes avant le feu vert) : tout vert.
 3. Accorder le feu vert à l'écran.
-   **Une seule fois, au tout premier démarrage**, si la base n'a jamais été restaurée et n'a jamais envoyé :
-   `php artisan envoi:restauration-rattraper --premiere-pose --auteur=<QUI>`. Sans ce témoin, l'envoi reste fermé (`runbook-restauration.md`).
-4. Poser `ENVOI_REEL_ACTIF=true` et `ENVOI_K1_ACTIF=true` dans le `.env` du serveur du CRM, **par le fondateur**.
-5. Redémarrer les services (`php artisan config:clear && php artisan queue:restart`).
-6. Commande : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo`.
+4. **Le fondateur allume, dans cet ordre.** Fait dès J-3 pour les témoins : au J0, refaire seulement les contrôles.
+   - **Une seule fois, au tout premier démarrage**, si la base n'a jamais été restaurée et n'a jamais envoyé :
+     `php artisan envoi:restauration-rattraper --premiere-pose --auteur=<QUI>`. Sans ce témoin, l'envoi reste fermé, essais aux témoins compris (`runbook-restauration.md`).
+   - Ensuite la passerelle, puis le CRM. Passerelle éteinte, chaque message est refusé (503) : rien ne part, rien n'est perdu.
+   - Serveur d'envoi : la ligne exactement `ENVOI_REEL_ACTIF=true`, une seule fois et sans espace, dans `/etc/passerelle/passerelle.env`, puis `systemctl restart axion-passerelle`. Contrôle :
+     `./installer-passerelle.sh --verifier` rend 0 et affiche « envoi reel : ALLUME », sans avertissement sur `PASSERELLE_KUMO_URL`.
+     « a reecrire » : corriger les lignes citées. « redemarrage a faire » : relancer le service. À J-3, rien ne part encore : le CRM est éteint. Au J0, il est déjà allumé.
+   - Serveur du CRM : `ENVOI_REEL_ACTIF=true` et `ENVOI_K1_ACTIF=true` dans `.env`.
+5. Sur le serveur du CRM : `recreer`, puis le contrôle des trois conteneurs (début du document) pour ces deux variables.
+6. Commande : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo`. Puis `php artisan envoi:sante` : « OK ».
 7. Premier cycle : `php artisan envoi:cycle` (il tourne ensuite chaque minute, planifié, tant que la porte est ouverte).
 8. Aussitôt après ce premier cycle, onglet « Liens » de chaque campagne active. Un message retenu n'est pas perdu : il est réessayé plus tard.
    - Motif « n'a pas de contrôle récent » : **anormal** pour une campagne déjà programmée à la veille, même au premier cycle, car ses hôtes sont contrôlés
@@ -324,7 +393,7 @@ remplit. Un onglet vide la veille ne prouve donc rien ; le contrôle se fait à 
    feu vert n'est en vigueur, si un point du groupe « témoins » **n'est plus vert** (six témoins, trois jours verts et alignés, relève branchée, arrivée
    prouvée), ou si le feu vert date d'avant le dernier retour aux témoins. Sortir le jour même de l'accord, ou garder la journée des témoins à jour.
 - Contrôle : première injection de 1 message à une adresse témoin ; plafonds `ENVOI_PLAFOND_JOUR` respectés ; la réception
-  est confirmée par `php artisan envoi:temoins-lister <ID_ESPACE>`.
+  est constatée dans la boîte du témoin.
 - Retour arrière : `php artisan envoi:temoins-on` (section « Revenir aux témoins ») ou « Coupure ». Pour un domaine seulement : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> faux`.
 
 ## Après la sortie des témoins : ce qui doit rester vrai chaque jour
@@ -362,7 +431,8 @@ jamais planifié, jamais à l'écran. Un prospect, un contact ou une adresse opp
 - Toujours permis, sans condition de fond, et rejouable. Plus aucun message ne part du CRM vers un vrai destinataire, même déjà en file dans le CRM :
   ces messages attendent, rien n'est perdu. Les témoins reçoivent encore.
 - Contrôle : **code 0**. La commande attend la fin des envois déjà commencés (60 secondes ; `--attente=` de 0 à 600). Code 1 et « encore en route » : le mode
-  témoins est actif, mais l'issue d'un envoi n'est pas connue ; la relancer jusqu'au code 0. Code 1 et « NON FAIT » : rien n'est changé ; relancer.
+  témoins est actif, mais l'issue d'un envoi n'est pas connue ; la relancer jusqu'au code 0. Toujours « encore en route » après 60 minutes (envoi tué en plein
+  travail) : `php artisan envoi:perimer-reservations`, puis la relancer. Code 1 et « NON FAIT » : rien n'est changé ; relancer.
 - **Un message déjà remis au serveur d'envoi n'est pas rappelé.** Pour le retenir : `php artisan envoi:tout-arreter <ID_ESPACE>`.
 - Ressortir : accorder un **nouveau** feu vert (tous les points verts, batterie de moins de 15 minutes), puis `envoi:temoins-off`. L'ancien ne suffit plus,
   même si la commande a été lancée alors que le mode témoins était déjà actif.
@@ -370,8 +440,12 @@ jamais planifié, jamais à l'écran. Un prospect, un contact ou une adresse opp
 ## Coupure (à tout moment)
 **Arrêt provisoire : « Tout arrêter ».** Après avoir « retiré » le feu vert, un nouvel accord exige d'abord de revenir aux témoins (section ci-dessus).
 1. **« Tout arrêter » d'abord** : `php artisan envoi:tout-arreter <ID_ESPACE>` (ou le bouton à l'écran).
-2. Le drapeau ensuite : remettre `ENVOI_REEL_ACTIF=false`, redémarrer (`PLAN-FIN-ENVOI.md`, section 9).
-3. Reprise : commande locale seule (jamais par l'écran), **après** avoir rallumé `ENVOI_REEL_ACTIF` (le fondateur) et redémarré :
+   Toujours en premier : une fois un drapeau éteint, la demande de pause n'atteint plus le serveur, et ce qu'il a en file part quand même.
+2. Les drapeaux ensuite, dans cet ordre : CRM (`ENVOI_REEL_ACTIF=false` dans `.env`, `recreer`), puis passerelle (`ENVOI_REEL_ACTIF=false` dans
+   `/etc/passerelle/passerelle.env`, `systemctl restart axion-passerelle` ; `./installer-passerelle.sh --verifier` affiche « envoi reel : ETEINT »). Tout de suite et sans le CRM : `systemctl stop kumomta-envoi` sur le
+   serveur d'envoi ; sa file est gardée. Le faire aussi si KumoMTA doit redémarrer passerelle éteinte : il oublie sa pause.
+3. Reprise : commande locale seule (jamais par l'écran), **après** que le fondateur a rallumé `ENVOI_REEL_ACTIF` sur la passerelle, puis sur le CRM
+   (J0, étapes 4 et 5), et relancé `kumomta-envoi` s'il était arrêté :
    `php artisan envoi:reprendre <ID_ESPACE> --auteur=<QUI>`.
 - Contrôle de l'arrêt : plus aucune injection dans le journal.
 - Contrôle de la reprise : **code 0 et « Reprise complète »**. La commande relit l'état du serveur et du registre local, ligne par ligne :
@@ -440,7 +514,7 @@ Une ligne par IP, à part : `<IP_ENVOI_1>`, `<IP_ENVOI_2>`, `<IP_ENVOI_3>` — i
 - `ENVOI_CONTROLE_LIENS` : `avertir` (défaut, journalise) ou `bloquer`. Dès que `ENVOI_REEL_ACTIF` est vrai, le blocage s'impose, quelle que soit cette valeur.
 - `ENVOI_LIENS_SITE_PRINCIPAL`, `ENVOI_LIENS_HOTES_LISTES` (hôtes signalés), `ENVOI_LIENS_DOMAINES_CLIENTS` (domaines réservés aux clients).
 - `ENVOI_OPERATEURS_PLATEFORME` : identifiants des opérateurs autorisés à forcer (vide = personne).
-- `ENVOI_LIENS_SURVEILLANCE_ACTIVE` (faux) : DBL et SURBL toutes les 15 minutes, site principal compris. Hôte listé = messages qui le portent suspendus, alerte, reprise manuelle par un opérateur. L'éteindre ne lève pas une suspension et rend la reprise impossible : une alerte critique le rappelle tant que des messages attendent ; la rallumer, attendre un passage favorable, puis reprendre. Exige un résolveur DNS LOCAL (ni le relais DNS de Docker, ni un résolveur public) : sinon tout est « douteux » et les messages avec lien attendent. À allumer au moins une heure avant le premier départ, puis vérifier `envoi:liens:listes` (code 0). Un passage en échec donne une alerte critique (une par heure au plus) ; si plus aucun contrôle favorable n'arrive, le séquenceur alerte aussi quand des messages attendent, en citant les hôtes de tous les messages retenus du cycle.
+- `ENVOI_LIENS_SURVEILLANCE_ACTIVE` (faux) : DBL et SURBL toutes les 15 minutes, site principal compris. Hôte listé = messages qui le portent suspendus, alerte, reprise manuelle par un opérateur. L'éteindre ne lève pas une suspension et rend la reprise impossible : une alerte critique le rappelle tant que des messages attendent ; la rallumer, attendre un passage favorable, puis reprendre. Exige le résolveur dédié (`LISTES_NOIRES_RESOLVEUR`, section « IP inscrites ») : sinon tout est « douteux » et les messages avec lien attendent. À allumer au moins une heure avant le premier départ, puis vérifier `envoi:liens:listes` (code 0). Un passage en échec donne une alerte critique (une par heure au plus) ; si plus aucun contrôle favorable n'arrive, le séquenceur alerte aussi quand des messages attendent, en citant les hôtes de tous les messages retenus du cycle.
 - `ENVOI_LIENS_SONDE_ACTIVE` (faux) : sonde HTTP horaire (`envoi:liens:sonde`). `ENVOI_LIENS_SONDE_ECHECS_MAX` (3) échecs de suite = « lien injoignable », alerte critique (une par panne, puis une par campagne qui attend cet hôte), nouvel essai toutes les 2 heures. Un lien de DÉSINSCRIPTION injoignable retient le message même en `avertir`. Un passage dure dix minutes au plus ; au-delà, les hôtes restants passent les premiers au suivant.
 - Éteindre la surveillance ne lève PAS une suspension : seule la reprise manuelle le fait, et elle exige un contrôle favorable de moins de 45 minutes, postérieur à la suspension : la surveillance doit donc être allumée.
 

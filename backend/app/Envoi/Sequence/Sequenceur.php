@@ -34,6 +34,7 @@ use App\Envoi\Message\VariablesMessage;
 use App\Envoi\Registre\EmpreinteRegistre;
 use App\Envoi\Registre\GardeDepart;
 use App\Envoi\Restauration\JournalHorsBase;
+use App\Envoi\Restauration\JournalOccupe;
 use App\Envoi\Serveur\ServeurEnvoiRefuse;
 use App\Envoi\Smtp\EnvoiSmtpRefuse;
 use App\Models\User;
@@ -177,6 +178,7 @@ final class Sequenceur
             if ($this->sequenceEnPause($ws, (string) $id)) {
                 continue;
             }
+            $occupe = false;
             try {
                 $r = $this->traiter($ws, (string) $id, $maintenant);
             } catch (RefusContenu $e) {
@@ -186,8 +188,12 @@ final class Sequenceur
                 // définitif repris ailleurs) : aucune issue incertaine ici (celle-ci arrête l'inscription sans exception).
                 // La ligne « reserve » éventuelle est reprise plus tard par le rejeu. On note l'échec HORS de toute transaction.
                 $r = $this->echec($ws, (string) $id, $e, $maintenant);
+                $occupe = $e instanceof JournalOccupe;
             }
             $bilan[$r] = ($bilan[$r] ?? 0) + 1;
+            if ($occupe) {
+                break; // chaque inscription suivante attendrait le même verrou pour rien : elles restent échues, le prochain cycle les reprend
+            }
         }
 
         return $bilan;

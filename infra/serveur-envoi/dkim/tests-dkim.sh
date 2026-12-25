@@ -161,9 +161,18 @@ printf 'x' >"$S/autre.test/a2.pem"; poser --domaine autre.test --oui >/dev/null 
 printf '../../x\n' >"$S/autre.test/secours"; poser --domaine autre.test --oui >/dev/null && bad "EM-14 selecteur hors du dossier" || ok "EM-14 selecteur hors du dossier refuse"
 for d in ../x 'a b.test' /etc ''; do poser --domaine "$d" --oui >/dev/null && bad "EM-14 domaine accepte ($d)" || ok "EM-14 domaine refuse ($d)"; done
 [[ ! -e "$C/autre.test" ]] && ok "EM-14 rien de pose apres un refus" || bad "EM-14 pose partielle"
+# Tube nomme a la place d'un fichier (passerelle compromise) : refus en quelques secondes, jamais une attente sans fin
+for f in principal axion.pem; do
+  cle_console "tube-$f.test" principal axion; cle_console "tube-$f.test" secours axion-2; rm -- "$S/tube-$f.test/$f"; mkfifo "$S/tube-$f.test/$f"
+  out="$(timeout -k 1 25 bash "$PO" --source "$S" --repertoire "$C" --groupe "$MONGRP" --compte "$MOI" --domaine "tube-$f.test" --oui 2>&1)"; rc=$?
+  [[ $rc == 1 && "$out" == *REFUS* && ! -e "$C/tube-$f.test" ]] && ok "EM-14 tube nomme ($f) : refuse, sans attendre" || bad "EM-14 tube nomme ($f) (rc=$rc $out)"
+done
 grep -q 'runuser -u "\$COMPTE" -- cat' "$PO" && ok "EM-14 dossier de la passerelle lu avec SON compte, jamais en root" || bad "EM-14 lecture en root"
 if [[ $EUID == 0 ]] && id nobody >/dev/null 2>&1; then # en root seulement : un lien vers un fichier que le compte ne peut pas lire
   mkdir -p "$tmpd/n/$DOM"; ln -s "$S/$DOM/axion.pem" "$tmpd/n/$DOM/axion.pem"; printf 'axion\n' >"$tmpd/n/$DOM/principal"; chmod 755 "$tmpd" "$tmpd/n" "$tmpd/n/$DOM"; chmod 644 "$tmpd/n/$DOM/principal"
   out="$(bash "$PO" --source "$tmpd/n" --repertoire "$tmpd/nc" --groupe "$MONGRP" --compte nobody --domaine "$DOM" --oui 2>&1)" && bad "EM-14 lien suivi en root" || { [[ "$out" == *incomplete* ]] && ok "EM-14 lien vers une cle d'autrui : illisible, refuse" || bad "EM-14 lien ($out)"; }
+  rm -- "$tmpd/n/$DOM/principal"; mkfifo -m 644 "$tmpd/n/$DOM/principal"
+  timeout -k 1 25 bash "$PO" --source "$tmpd/n" --repertoire "$tmpd/nc" --groupe "$MONGRP" --compte nobody --domaine "$DOM" --oui >/dev/null 2>&1; rc=$?
+  [[ $rc == 1 ]] && ok "EM-14 tube nomme lu avec un autre compte : refuse, sans attendre" || bad "EM-14 tube nomme, autre compte (rc=$rc)"
 fi
 exit $ko

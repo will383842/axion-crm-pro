@@ -8,10 +8,10 @@ use Illuminate\Support\Facades\Route;
 // Aucune route d'écriture ici. `{id}` numérique : tout autre format est un 404 (et un id d'un autre espace aussi, via la RLS).
 Route::middleware('permission:users.manage')->group(function () {
     Route::get('/envoi/domaines', [EnvoiInfrastructureController::class, 'domaines']);
-    Route::get('/envoi/domaines/{id}', [EnvoiInfrastructureController::class, 'domaine'])->whereNumber('id');
+    Route::get('/envoi/domaines/{id}', [EnvoiInfrastructureController::class, 'domaine'])->where('id', '[0-9]{1,18}');
     Route::get('/envoi/listes-noires', [EnvoiInfrastructureController::class, 'listesNoires']);
     Route::get('/envoi/serveurs', [EnvoiInfrastructureController::class, 'serveurs']);
-    Route::get('/envoi/serveurs/{id}/sante', [EnvoiInfrastructureController::class, 'santeServeur'])->whereNumber('id');
+    Route::get('/envoi/serveurs/{id}/sante', [EnvoiInfrastructureController::class, 'santeServeur'])->where('id', '[0-9]{1,18}');
     Route::get('/envoi/configuration', [EnvoiInfrastructureController::class, 'configuration']);
     Route::get('/envoi/mise-en-route', [EnvoiInfrastructureController::class, 'miseEnRoute']);
 });

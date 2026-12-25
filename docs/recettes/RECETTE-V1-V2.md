@@ -6,7 +6,7 @@ un compte par rôle. Collectes et courriels simulés ; `ENVOI_REEL_ACTIF` est re
 Aucun interrupteur du dépôt n'a changé : la console suit le réglage local déjà écrit dans `docker-compose.local.yml`.
 
 **Conclusion : les flux V1 et V2 se jouent de bout en bout. Aucun défaut bloquant.** Un défaut grave, six moyens et un mineur sont corrigés ici ;
-dix points sont décrits, dont un moyen (annuler une fusion à l'écran), prévu dans une autre PR.
+dix points sont décrits ; D1 (moyen, annuler une fusion à l'écran), D6 et D10 ont été corrigés depuis.
 
 ## 1. Flux joués
 
@@ -72,22 +72,22 @@ Mesuré sur toutes les routes V1-V2 (hors `envoi` et authentification), sous le 
 
 ## 4. Points décrits, non corrigés
 
-- **D1. Moyen, tranché : une fusion ne s'annule pas à l'écran.** L'annulation à l'écran sera ajoutée, dans une autre PR. `frontend/src/features/doublons/DoublonsPage.tsx:162` n'offre « Annuler » que si le serveur annonce
-  `fusions_recentes`, ce que seule la démo fait. L'écran promet pourtant « annulable ». Aujourd'hui :
-  `php artisan crm:doublons:fusionner --annuler=<n°> --workspace=<espace>` (joué, correct). Proposé : une route d'annulation sur le même service, réservée à
-  `companies.delete`, puis l'annonce dans `DoublonsController::index`.
+- **D1. Corrigé ensuite : une fusion s'annule à l'écran.** « Doublons à vérifier » liste les 20 dernières fusions encore annulables, au seul compte qui peut
+  supprimer. La fenêtre de confirmation dit ce qui revient et ce qui ne revient pas, d'après un essai à blanc du serveur. Un refus reçu depuis la fusion, même
+  sous une adresse corrigée ou plus haut dans une chaîne de fusions, suit la personne qui revient. Les fusions plus anciennes : `php artisan crm:doublons:fusionner --annuler=<n°> --workspace=<espace>`.
 - **D2. Mineur : panne dite sans alerte ni « Réessayer ».** `EvenementsPage.tsx:311` et `:387`, `FederationsPage.tsx:233`, `EnvoisPressePage.tsx:156`. Proposé : `QueryErrorState`.
 - **D3. Mineur : l'opposition d'un journaliste n'a pas de bouton.** La route `POST /journalists/{id}/opt-out` existe, aucun écran ne l'appelle. Proposé : un bouton
   confirmé dans `JournalistDetailPage.tsx`.
 - **D4. Mineur : « Collectes GitHub » demande un rôle à un propriétaire.** Hors de l'espace de prospection, le refus dit « demandez le rôle manquant »
   (`CollectesGithub.tsx:147`). Proposé : ne pas montrer ce bloc, ou dire « réservé à l'espace de prospection ».
 - **D5. Mineur : critères affichés en code** (`department_code in [1]`) dans l'aperçu d'un segment, `AudienceBuilderPage.tsx:824`. Proposé : réutiliser `criteres-lisibles.ts`.
-- **D6. Mineur, tranché : les réglages d'IA communs** seront réservés au propriétaire de l'espace principal, dans une autre PR.
+- **D6. Corrigé ensuite : les réglages d'IA communs** ne se modifient que par le propriétaire de l'espace principal ; l'écran « Moteurs d'IA » les montre et dit
+  pourquoi ils sont en lecture seule. Un espace ne peut plus perdre son dernier propriétaire : le serveur refuse le geste et dit quoi faire.
 - **D7. Mineur : quatre tests ont besoin du réseau.** `GardesAuthentificationAgent35Test` (F35-005, F35-006) interroge le vrai service de mots de passe compromis ; sans
   réseau, il rougit. Proposé : simuler la réponse, comme dans les autres tests.
 - **D8. Lecture des apporteurs selon l'espace** : corrigé par #1155, dans `main` depuis.
 - **D9. Exports et valeurs opposées** : traité par #1159, non touché ici.
-- **D10. Mineur : cinq routes d'`envoi/`** (`routes/envoi/creation.php:23`, `:24`, `:38` ; `infrastructure.php:11`, `:14`) acceptent encore un numéro sans borne. Proposé : le motif de C8.
+- **D10. Corrigé ensuite : les cinq routes d'`envoi/`** bornent leur numéro ; la garde de C8 couvre désormais toutes les routes.
 
 ## 5. Écrans non atteints, et pourquoi
 

@@ -6,19 +6,21 @@
  * serait ABSORBÉE à droite. Deux gestes par paire :
  *  - « Fusionner » : la fiche absorbée part à la CORBEILLE (jamais supprimée),
  *    ses personnes, étiquettes, événements et démarches sont rattachés à la
- *    fiche gardée ; la fusion s'annule par `crm:doublons:fusionner --annuler` ;
+ *    fiche gardée ; la fusion s'annule (voir plus bas) ;
  *  - « Ce ne sont pas des doublons » : la paire n'est plus jamais proposée.
  * Une adresse e-mail partagée ne fait JAMAIS une paire (cabinet comptable,
  * domiciliation) : l'en-tête ne fait que les compter.
  *
- * Démo (DM1-ATR) : le bilan (paires, fusionnées, écartées) et la liste des
- * « Fusions récentes » viennent du champ optionnel `meta.bilan` /
- * `meta.fusions_recentes` ; un serveur qui ne les envoie pas n'affiche ni l'un
- * ni l'autre. Chaque fusion se défait d'un clic (« Annuler la fusion »).
+ * « Fusions récentes » (`meta.fusions_recentes`, D1) : envoyées au seul compte
+ * qui peut supprimer. « Annuler la fusion » ouvre une confirmation qui dit ce
+ * qui revient et ce qui ne revient pas. Les plus anciennes s'annulent par
+ * `crm:doublons:fusionner --annuler`.
+ * Démo (DM1-ATR) : le bilan vient du champ optionnel `meta.bilan`, que le
+ * vrai serveur n'envoie pas.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { CheckCircle2, Copy, MailWarning, X } from "lucide-react";
@@ -31,6 +33,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { api } from "@/lib/api";
 import { COMPTEURS_A_TRAITER_KEY } from "@/features/a-traiter/compteurs";
 import { useProduitsVisibles } from "@/features/socle/produits/useProduits";
+import { DialogueAnnulerFusion, type FusionRecente } from "./DialogueAnnulerFusion";
 
 export type FicheDoublon = {
   id: number;
@@ -72,8 +75,8 @@ type Liste = {
       ecartees: number;
       adresses_partagees: number;
     };
-    /** Fusions faites et encore annulables, la plus récente d'abord. */
-    fusions_recentes?: Array<{ id: number; garde: string | null; absorbee: string | null }>;
+    /** Fusions encore annulables, la plus récente d'abord ; absent sans le droit de supprimer. */
+    fusions_recentes?: FusionRecente[];
   };
 };
 
@@ -139,25 +142,20 @@ export function DoublonsPage() {
   };
 
   const rafraichir = () => {
-    void qc.invalidateQueries({ queryKey: ["doublons"] });
     void qc.invalidateQueries({ queryKey: COMPTEURS_A_TRAITER_KEY });
+    return qc.invalidateQueries({ queryKey: ["doublons"] });
   };
 
-  // Annulation d'une fusion : la route `POST /doublons/fusions/{id}/annuler`
-  // n'existe aujourd'hui que dans le faux serveur de la démo (le serveur réel
-  // annule par `crm:doublons:fusionner --annuler`). L'écran ne la propose QUE si
-  // la liste annonce `meta.fusions_recentes`, ce que le vrai serveur n'envoie
-  // pas : en production, aucun bouton n'appelle cette route. Écart déclaré dans
-  // le filet NR-20 (`ECARTS_CONNUS`), à retirer avec la route serveur.
-  const annuler = useMutation({
-    mutationFn: async (fusionId: number) =>
-      (await api.post<{ ok: boolean }>(`/doublons/fusions/${fusionId}/annuler`)).data,
-    onSuccess: () => {
-      rafraichir();
-      toast.success("Fusion annulée : les deux fiches sont rétablies.");
-    },
-    onError: (err: unknown) => toast.error(erreur(err, "La fusion n'a pas été annulée.")),
-  });
+  // D1 : le serveur n'annonce `fusions_recentes` qu'à un compte qui peut supprimer, et seulement les fusions qui s'annulent vraiment.
+  const [aAnnuler, setAAnnuler] = useState<FusionRecente | null>(null);
+  const refPage = useRef<HTMLDivElement>(null);
+  const annulee = async () => {
+    await rafraichir();
+    setAAnnuler(null);
+    toast.success("Fusion annulée : les deux fiches sont rétablies.");
+    // Le bouton qui a ouvert la fenêtre a disparu avec sa ligne.
+    requestAnimationFrame(() => refPage.current?.focus());
+  };
 
   const annulationOfferte = data?.meta.fusions_recentes !== undefined;
   // Le sur-titre « CRM Pro » ne sert qu'à distinguer les deux produits : sans
@@ -167,11 +165,13 @@ export function DoublonsPage() {
   const fusionner = useMutation({
     mutationFn: async (p: PaireDoublon) =>
       (await api.post<{ fusion_id: number }>(`/doublons/${p.id}/fusionner`)).data,
-    onSuccess: (r) => {
-      rafraichir();
+    onSuccess: (r, p) => {
+      void rafraichir();
       toast.success(
         `Fiches fusionnées (fusion n° ${r.fusion_id}, annulable).`,
-        annulationOfferte ? { action: { label: "Annuler", onClick: () => annuler.mutate(r.fusion_id) } } : undefined,
+        annulationOfferte
+          ? { action: { label: "Annuler", onClick: () => setAAnnuler({ id: r.fusion_id, garde: p.garde.denomination, absorbee: p.absorbee.denomination }) } }
+          : undefined,
       );
     },
     onError: (err: unknown) => toast.error(erreur(err, "La fusion n'a pas été faite.")),
@@ -181,7 +181,7 @@ export function DoublonsPage() {
     mutationFn: async (p: PaireDoublon) =>
       (await api.post<{ ok: boolean }>(`/doublons/${p.id}/ignorer`)).data,
     onSuccess: () => {
-      rafraichir();
+      void rafraichir();
       toast.success("Paire écartée : elle ne sera plus proposée.");
     },
     onError: (err: unknown) => toast.error(erreur(err, "La paire n'a pas été écartée.")),
@@ -194,15 +194,15 @@ export function DoublonsPage() {
   const adresses = Object.entries(data?.meta.adresses_partagees ?? {});
   const bilan = data?.meta.bilan;
   const fusionsRecentes = data?.meta.fusions_recentes ?? [];
-  const occupe = fusionner.isPending || ignorer.isPending || annuler.isPending;
+  const occupe = fusionner.isPending || ignorer.isPending;
   const echec = error !== null && data === undefined;
 
   return (
-    <div>
+    <div ref={refPage} tabIndex={-1} role="group" aria-label="Doublons à vérifier et fusions récentes" className="focus:outline-none">
       <PageHeader
         title="Doublons à vérifier"
         surTitre={envoiVisible ? "CRM Pro" : undefined}
-        subtitle="Des fiches qui se ressemblent. Fusionner met la fiche de droite à la corbeille (jamais supprimée) et rattache tout à celle de gauche ; la fusion reste annulable."
+        subtitle="Des fiches qui se ressemblent. Fusionner met la fiche de droite à la corbeille (jamais supprimée) et rattache tout à celle de gauche ; une fusion peut s'annuler."
       />
 
       {bilan && (
@@ -333,15 +333,17 @@ export function DoublonsPage() {
 
       {fusionsRecentes.length > 0 && (
         <section className="mt-6" aria-label="Fusions récentes">
-          <h2 className="mb-2 text-lg font-bold text-slate-900">Fusions récentes</h2>
+          <h2 className="text-lg font-bold text-slate-900">Fusions récentes</h2>
+          <p className="mb-2 text-sm text-slate-600">Les plus récentes qui peuvent encore être annulées, 20 au plus.</p>
           <ul className="flex flex-col gap-2">
             {fusionsRecentes.map((f) => (
               <li
                 key={f.id}
                 className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-3 text-sm"
               >
-                <span>
-                  Fusion n° {f.id} : « {f.absorbee ?? "Fiche"} » est à la corbeille, tout est rattaché à «{" "}
+                <span className="min-w-0 break-words">
+                  Fusion n° {f.id}
+                  {f.faite_le ? ` du ${new Date(f.faite_le).toLocaleDateString("fr-FR")}` : ""} : « {f.absorbee ?? "Fiche"} » est à la corbeille, tout est rattaché à «{" "}
                   {f.garde ?? "Fiche"} ».
                 </span>
                 <Button
@@ -349,7 +351,7 @@ export function DoublonsPage() {
                   variant="secondary"
                   disabled={occupe}
                   className="max-md:h-11"
-                  onClick={() => annuler.mutate(f.id)}
+                  onClick={() => setAAnnuler(f)}
                   aria-label={`Annuler la fusion n° ${f.id}`}
                 >
                   Annuler la fusion
@@ -358,6 +360,10 @@ export function DoublonsPage() {
             ))}
           </ul>
         </section>
+      )}
+
+      {aAnnuler && (
+        <DialogueAnnulerFusion fusion={aAnnuler} messageErreur={erreur} onFermer={() => setAAnnuler(null)} onAnnulee={annulee} />
       )}
 
       {pages > 1 && (

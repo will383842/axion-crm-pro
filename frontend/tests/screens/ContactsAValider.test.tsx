@@ -183,6 +183,20 @@ describe('Quitter pendant un lot', () => {
     expect(r).toEqual({ lot: null, validees: 0, restees: [1, 2].map((id) => ({ id, nom: `Ligne ${id}`, raison: 'Pas envoyée : le lot s’est arrêté avant.' })) });
   });
 
+  it.each([['une attente demandée par le serveur', '60'], ['l’envoi d’une ligne', null]])('« Arrêter après cette ligne » pendant %s : « Arrêt demandé » tout de suite, annoncé', async (_nom, delai) => {
+    await ouvrirListe([getJson(BASE, page([ligne(1)])), getJson(`${BASE}/1`, { data: detail(1) }), http.post(apiUrl(`${BASE}/1/valider`), () => (delai === null ? new Promise<Response>(() => undefined) : HttpResponse.json({}, { status: 429, headers: { 'Retry-After': delai } })))]);
+    await userEvent.click(await screen.findByRole('checkbox', { name: /^Tout choisir/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Valider le lot' }));
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Valider 1 ligne ?' })).getByRole('button', { name: 'Valider' }));
+    const envoi = within(await screen.findByRole('dialog', { name: 'Validation en cours' }));
+    const annonce = await envoi.findByText(delai === null ? 'Gardez cette page ouverte.' : /La suite repart toute seule/);
+    await userEvent.click(envoi.getByRole('button', { name: 'Arrêter après cette ligne' }));
+    // La même zone d'annonce, déjà dans la page : un lecteur d'écran lit le changement.
+    expect(envoi.getByRole('status')).toBe(annonce);
+    expect(annonce).toHaveTextContent('Arrêt demandé');
+    expect(annonce).not.toHaveTextContent(/repart|Gardez/);
+  });
+
   /** Un lot dont l'envoi reste en vol. */
   async function enVol(): Promise<{ vue: ScreenView; finir: () => void }> {
     let finir!: () => void;

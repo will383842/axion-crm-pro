@@ -92,7 +92,7 @@ function listeDoublons(request: Request) {
         .reverse()
         .map((f) => {
           const paire = z.paires.trouver(f.paire_id)!;
-          return { id: f.id, garde: paire.garde.denomination, absorbee: paire.absorbee.denomination };
+          return { id: f.id, garde: paire.garde.denomination, absorbee: paire.absorbee.denomination, faite_le: f.faite_le };
         }),
     },
   };
@@ -177,15 +177,17 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json({ fusion_id: fusionId });
   }),
 
-  http.post(api('/doublons/fusions/:id/annuler'), async ({ params }) => {
+  http.post(api('/doublons/fusions/:id/annuler'), async ({ params, request }) => {
     await delai();
     const z = zone();
     const fusion = z.fusions.trouver(paramId(params['id']));
     if (!fusion || fusion.annulee) return erreur(404, 'non_trouve', 'Cette fusion n’existe plus ou est déjà annulée.');
+    const bilan = { remis: 3, non_retrouves: 0, champs_remis: 1, champs_modifies_depuis: 0, taches_suivies: 0, refus_suivis: 0 };
+    if (((await request.json()) as { a_blanc?: boolean }).a_blanc) return HttpResponse.json({ ok: true, bilan });
     z.fusions.modifier(fusion.id, { annulee: true });
     const paire = z.paires.trouver(fusion.paire_id);
     if (paire) z.paires.modifier(paire.id, { statut: 'en_attente', absorbee: { ...paire.absorbee, a_la_corbeille: false } });
-    return HttpResponse.json({ ok: true });
+    return HttpResponse.json({ ok: true, bilan });
   }),
 
   http.post(api('/doublons/:id/ignorer'), async ({ params }) => {

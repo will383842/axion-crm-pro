@@ -12,20 +12,37 @@ final class TracePanne
 {
     private const APPELS = 5;
 
-    /** @return array{exception: class-string<Throwable>, code: string, lieu: string, causes: list<string>, appels: list<string>} */
+    private const CAUSES = 5;
+
+    /** @return array{exception: string, code: string, lieu: string, causes: list<string>, appels: list<string>} */
     public static function de(Throwable $e): array
     {
         $causes = [];
         for ($origine = $e; ($cause = $origine->getPrevious()) !== null; $origine = $cause) {
-            $causes[] = $cause::class . ' (' . (CodeErreurSql::de($cause) ?? $cause->getCode()) . ')';
+            $causes[] = self::classe($cause) . ' (' . self::code($cause) . ')';
         }
 
         return [
-            'exception' => $e::class, 'code' => CodeErreurSql::de($e) ?? (string) $e->getCode(),
+            'exception' => self::classe($e), 'code' => self::code($e),
             // Une erreur SQL naît dans le cadre : le premier fichier de `app/` dit d'où la requête est partie.
             'lieu' => basename(self::appels($e)[0] ?? $e->getFile() . ':' . $e->getLine()),
-            'causes' => $causes, 'appels' => array_slice(self::appels($origine), 0, self::APPELS), // depuis la première cause : le chemin le plus long
+            'causes' => array_slice($causes, -self::CAUSES), 'appels' => array_slice(self::appels($origine), 0, self::APPELS), // depuis la première cause : le chemin le plus long
         ];
+    }
+
+    /** Le nom d'une classe anonyme porte, après un caractère nul, le chemin complet de son fichier. */
+    private static function classe(Throwable $e): string
+    {
+        return explode("\0", $e::class)[0];
+    }
+
+    /** Un entier ou un code court ; sinon rien : une exception peut mettre n'importe quoi dans son code, même un tableau. */
+    private static function code(Throwable $e): string
+    {
+        /** @var mixed $code */
+        $code = CodeErreurSql::de($e) ?? $e->getCode();
+
+        return is_int($code) || (is_string($code) && preg_match('/^[A-Z0-9_]{1,8}$/D', $code) === 1) ? (string) $code : '';
     }
 
     /** @return list<string> les appels de `app/`, du plus profond au plus haut, en `app/…/Fichier.php:ligne` */

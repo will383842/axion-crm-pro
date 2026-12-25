@@ -52,6 +52,21 @@ final class AdresseParEmpreinteCrm
             . self::EXPRESSION_SQL . ' = ? ORDER BY id LIMIT ' . self::MAX_CANDIDATS, $workspaceId, $empreinte);
     }
 
+    /**
+     * Toutes les fiches qui portent cette adresse, vivantes ou dans la corbeille de la console, pour REFUSER seulement. Mêmes index que ci-dessus.
+     *
+     * @return list<int>
+     */
+    public static function fiches(string $workspaceId, string $empreinte): array
+    {
+        $commun = 'SELECT id FROM contacts WHERE workspace_id = ? AND email IS NOT NULL AND ' . self::EXPRESSION_SQL . ' = ? AND ';
+
+        return array_map(intval(...), array_column(DB::select(
+            "{$commun} deleted_at IS NULL UNION ALL {$commun} deleted_at IS NOT NULL AND metadata ?? 'retire_console_le'",
+            [$workspaceId, $empreinte, $workspaceId, $empreinte],
+        ), 'id'));
+    }
+
     private static function premiere(string $sql, string $workspaceId, string $empreinte): ?string
     {
         foreach (DB::select($sql, [$workspaceId, $empreinte]) as $ligne) {

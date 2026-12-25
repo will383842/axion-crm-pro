@@ -481,23 +481,57 @@ test('adresse d’origine sur une fiche mise à la corbeille : le doute reste, e
     refRepondre($this, $id, 'personne_opposee');
 });
 
-test('adresse d’origine en corbeille : elle sert à refuser, jamais à lever le doute sur ce qui n’y a pas été jugé', function (string $cas) {
+test('adresse d’origine sans inscription : son entreprise, ses alias et ses autres réponses ferment la réponse, fiche vivante ou en corbeille, même une fois le doute levé', function (string $cas, string $code, bool $corbeille) {
     $b = F::fiche($this->ws->id, 'ZZ Origine B');
+    // Deux fiches portent l'adresse : la première seule ne suffit pas.
+    F::contact($this->ws->id, F::fiche($this->ws->id, 'ZZ Origine A'), 'Zoe', 'ZZPREMIERE', ['email' => 'zoe.partie@b-exemple.test']);
     $origine = F::contact($this->ws->id, $b, 'Zoe', 'ZZPARTIE', ['email' => 'zoe.partie@b-exemple.test']);
     $id = refReponse($this->ws, 'zoe.partie@b-exemple.test');
-    if ($cas === 'alias') {
-        F::contact($this->ws->id, $b, 'Zoe', 'ZZALIAS', ['email' => 'zoe.partie+salon@b-exemple.test']);
-        DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte('zoe.partie+salon@b-exemple.test'), 'scope' => 'business', 'reason' => 'unsubscribe', 'source' => 'test']);
-    } elseif ($cas === 'STOP d’une autre adresse') {
-        refLier($this->ws, $stop = refReponse($this->ws, null, 'zoe.autre@exemple.test'), $origine);
-        $this->actingAs($this->owner)->postJson("/api/v1/envoi/reponses/{$stop}/classer", ['classement' => 'stop'])->assertOk();
-    } else {
-        NePasDemarcher::exclureSansFin($this->ws->id, (string) DB::table('companies')->where('id', $b)->value('siren'));
-        $cas === 'entreprise, réponse reliée ailleurs' && refLier($this->ws, $id, $this->contact);
+    $cas === 'entreprise, réponse reliée ailleurs' && refLier($this->ws, $id, $this->contact);
+    F::contact($this->ws->id, $b, 'Zoe', 'ZZALIAS', ['email' => 'zoe.partie+salon@b-exemple.test']);
+    refLier($this->ws, $stop = refReponse($this->ws, null, 'zoe.autre@exemple.test'), $origine);
+    $corbeille && refJeter('zoe.partie@b-exemple.test');
+    refRepondre($this, $id, $corbeille ? 'origine_introuvable' : 'envoi_ferme_palier_0'); // la corbeille ne lève jamais le doute
+    if ($corbeille) {
+        refRelier($this, $id, true);
+        refRepondre($this, $id, 'envoi_ferme_palier_0');
     }
-    refJeter('zoe.partie@b-exemple.test');
-    refRepondre($this, $id, 'origine_introuvable');
-})->with(['entreprise', 'entreprise, réponse reliée ailleurs', 'alias', 'STOP d’une autre adresse']);
+    match ($cas) {
+        'alias' => DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte('zoe.partie+salon@b-exemple.test'), 'scope' => 'business', 'reason' => 'unsubscribe', 'source' => 'test']),
+        'STOP d’une autre adresse' => $this->actingAs($this->owner)->postJson("/api/v1/envoi/reponses/{$stop}/classer", ['classement' => 'stop'])->assertOk(),
+        default => NePasDemarcher::exclureSansFin($this->ws->id, (string) DB::table('companies')->where('id', $b)->value('siren')),
+    };
+    refRepondre($this, $id, $code);
+})->with([
+    ['entreprise', 'organisation_ecartee'], ['entreprise, réponse reliée ailleurs', 'organisation_ecartee'], ['alias', 'personne_opposee'], ['STOP d’une autre adresse', 'personne_opposee'],
+])->with(['vivante' => [false], 'en corbeille' => [true]]);
+
+test('témoin : écrit à l’adresse générale par une inscription, la fiche nommée qui porte aussi cette adresse ne transmet pas son STOP', function () {
+    DB::table('envoi_reglages')->insert(['workspace_id' => $this->ws->id, 'cle' => 'envoi.repli_generique', 'valeur' => 'true', 'auteur' => 'fondateur']);
+    $entreprise = F::sansSiren($this->ws->id, 'ZZ Accueil');
+    $nommee = F::contact($this->ws->id, $entreprise, 'Zoe', 'ZZACCUEIL', ['email' => 'contact@accueil.test']);
+    refInscrire($this->ws, $entreprise, F::contact($this->ws->id, $entreprise, 'Alex', 'ZZREPLI'), 'contact@accueil.test', true);
+    refLier($this->ws, $stop = refReponse($this->ws, null, 'zoe.autre@exemple.test'), $nommee);
+    $this->actingAs($this->owner)->postJson("/api/v1/envoi/reponses/{$stop}/classer", ['classement' => 'stop'])->assertOk();
+    refRepondre($this, refReponse($this->ws, 'contact@accueil.test', 'contact@accueil.test'), 'envoi_ferme_palier_0');
+});
+
+test('profil LinkedIn opposé sur l’homonyme d’une fusion : la réponse liée à l’autre est fermée, rien n’est inscrit ; témoins : homonyme jamais relié, page d’entreprise', function (bool $fusion, string $profil, string $code) {
+    [$gardee, $absorbee] = [F::sansSiren($this->ws->id, 'ZZ Jumelle'), F::sansSiren($this->ws->id, 'ZZ Jumelle')];
+    [$garde, $reste] = [F::contact($this->ws->id, $gardee, 'Alex', 'ZZJUMEAU'), F::contact($this->ws->id, $absorbee, 'Alex', 'ZZJUMEAU')];
+    $fusion && refFusionner($this->ws, $gardee, $absorbee);
+    DB::table('contacts')->where('id', $reste)->update(['linkedin_url' => $profil]); // sur l'homonyme seul
+    refLier($this->ws, $id = refReponse($this->ws), $garde);
+    refRepondre($this, $id, 'envoi_ferme_palier_0');
+    (new RegistreOppositionLinkedin)->inscrire($this->ws->id, 'https://www.linkedin.com/in/zz.jumeau', 'fictive', 'test', 'manuel');
+    refRepondre($this, $id, $code);
+    expect(DB::table('envoi_oppositions_linkedin')->count())->toBe(1)->and(DB::table('opt_out')->count())->toBe(0)
+        ->and(DB::table('contacts')->where('id', $garde)->value('linkedin_url'))->toBeNull();
+    DB::statement('ALTER TABLE envoi_oppositions_linkedin RENAME COLUMN empreinte TO zz_empreinte');
+    refRepondre($this, $id, $code === 'personne_opposee' ? 'opposition_illisible' : $code); // registre illisible : refus, s'il y a un profil à y chercher
+})->with([
+    [true, 'https://fr.linkedin.com/in/zz.jumeau?trk=x', 'personne_opposee'], [false, 'https://fr.linkedin.com/in/zz.jumeau?trk=x', 'envoi_ferme_palier_0'], [true, 'https://www.linkedin.com/company/zz.jumeau/', 'envoi_ferme_palier_0'],
+]);
 
 test('homonymes d’une fusion annulée depuis : le STOP de l’un ferme encore la réponse liée à l’autre', function () {
     [$gardee, $absorbee] = [F::sansSiren($this->ws->id, 'ZZ Jumelle'), F::sansSiren($this->ws->id, 'ZZ Jumelle')];

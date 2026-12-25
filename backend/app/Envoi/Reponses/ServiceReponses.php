@@ -7,6 +7,7 @@ use App\Crm\Ingest\IngestOutcome;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Envoi\Desinscription\EnregistrerOpposition;
 use App\Envoi\Desinscription\OpposerAdresse;
+use App\Envoi\Registre\EmpreinteRegistre;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
@@ -219,11 +220,64 @@ final class ServiceReponses
         return WorkspaceContext::run($ws, static fn (): ?string => EchangesEnvoyes::issue($ws, $id, $cleRejeu, $corps));
     }
 
+    /**
+     * Réserve le départ d'une réponse : contrôle d'opposition et départ `en_cours` dans la MÊME transaction, sous le verrou du STOP de ses
+     * adresses. N'envoie rien, et rien ne l'appelle tant que les envois sont fermés. À l'ouverture : l'appeler hors transaction, puis
+     * {@see self::confirmerDepart()} juste avant l'injection : un STOP arrivé pendant la réservation attend son tour, et ne se voit que là.
+     *
+     * @return array{0: string, 1: ?string} [`reserve`, clé du départ], ou [issue déjà connue de cette clé | code de `RefusDeRepondre::PHRASES`, null]
+     */
+    public function reserverDepart(string $ws, string $userId, int $id, string $cleRejeu, string $corps): array
+    {
+        return WorkspaceContext::run($ws, fn (): array => DB::transaction(function () use ($ws, $userId, $id, $cleRejeu, $corps): array {
+            $this->verrou($ws, $id);
+            $issue = EchangesEnvoyes::issue($ws, $id, $cleRejeu, $corps);
+            if ($issue !== null && $issue !== 'abandonne') {
+                return [$issue, null];
+            }
+            $refus = $this->refusDeRepondre($ws, $id, verrouiller: true);
+            $l = $this->ligne($ws, $id);
+            if ($refus !== null || $l === null) {
+                return [$refus ?? RefusDeRepondre::ILLISIBLE, null];
+            }
+            $cles = EchangesEnvoyes::essais($id, $cleRejeu);
+            $libre = array_values(array_diff($cles, DB::table('envoi_departs')->where('workspace_id', $ws)->whereIn('cle_depart', $cles)->pluck('cle_depart')->all()))[0] ?? null;
+            if ($libre === null) {
+                return ['abandonne', null];
+            }
+            DB::table('envoi_departs')->insert(['workspace_id' => $ws, 'user_id' => $userId, 'cle_depart' => $libre, 'empreinte_message' => EchangesEnvoyes::empreinteTexte($cles[0], $corps),
+                'empreinte_destinataire' => EmpreinteRegistre::calculer($ws, Crypt::decryptString($l->expediteur_chiffre))]);
+
+            return ['reserve', $libre];
+        }));
+    }
+
+    /**
+     * Dernier regard sur un départ réservé, juste avant l'injection. Un refus arrivé depuis l'emporte : le départ est abandonné, rien ne part.
+     *
+     * @return string|null null : il peut partir ; sinon le code de `RefusDeRepondre::PHRASES`
+     */
+    public function confirmerDepart(string $ws, int $id, string $cleDepart): ?string
+    {
+        return WorkspaceContext::run($ws, fn (): ?string => DB::transaction(function () use ($ws, $id, $cleDepart): ?string {
+            $depart = DB::table('envoi_departs')->where('workspace_id', $ws)->where('cle_depart', $cleDepart)->where('issue', 'en_cours');
+            if (! $depart->exists()) {
+                return RefusDeRepondre::ILLISIBLE;
+            }
+            $refus = $this->refusDeRepondre($ws, $id, verrouiller: true);
+            if ($refus !== null) {
+                $depart->update(['issue' => 'abandonne', 'motif_abandon' => $refus]);
+            }
+
+            return $refus;
+        }));
+    }
+
     /** Pourquoi on ne peut pas écrire à cette personne ({@see RefusDeRepondre}) ; null : rien ne s'y oppose. Lecture seule. */
-    public function refusDeRepondre(string $ws, int $id): ?string
+    public function refusDeRepondre(string $ws, int $id, bool $verrouiller = false): ?string
     {
         return WorkspaceContext::run($ws, fn (): ?string => ($l = $this->ligne($ws, $id)) === null
-            ? RefusDeRepondre::ILLISIBLE : (new RefusDeRepondre($this->effets))->motif($ws, $l, fn (array $personnes): array => $this->adressesDesPersonnes($ws, $personnes)));
+            ? RefusDeRepondre::ILLISIBLE : (new RefusDeRepondre($this->effets))->motif($ws, $l, fn (array $personnes): array => $this->adressesDesPersonnes($ws, $personnes), $verrouiller));
     }
 
     /**

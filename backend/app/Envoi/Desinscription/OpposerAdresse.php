@@ -24,7 +24,7 @@ final class OpposerAdresse
     public function executer(string $ws, string $empreinte, string $canal): void
     {
         $reference = DB::transaction(function () use ($ws, $empreinte): string {
-            DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['envoi_stop|' . $ws . '|' . $empreinte]);
+            DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [EnregistrerOpposition::cleVerrou($ws, $empreinte)]);
             $lien = DB::table('envoi_liens_desinscription')->where('workspace_id', $ws)->where('empreinte_adresse', $empreinte)->orderBy('id')->first();
             if ($lien !== null) {
                 return (string) $lien->reference;

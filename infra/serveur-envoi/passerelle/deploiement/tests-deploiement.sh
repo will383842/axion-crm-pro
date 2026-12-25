@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Essais de la passerelle deployee : VRAIS nginx et php-fpm sur 127.0.0.1, AC et certificats jetables, aucun envoi, aucun systeme touche.
+# Les outils absents sont dits « skip ». Code 0 = vert.
+# shellcheck disable=SC2317  # fonctions appelees par chk, donc indirectement
+set -uo pipefail
+D="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; P="$D/.."; I="$D/installer-passerelle.sh"
+ko=0; n=0
+chk() { local nom="$1"; shift; n=$((n+1)); if "$@" >/dev/null 2>&1; then echo "ok   $nom"; else ko=1; echo "ROUGE $nom"; fi; }
+non() { ! "$@"; }
+dit() { [[ "$1" == *"$2"* ]]; }   # dit <sortie> <texte attendu>
+refuse2() { bash "$I" "$@"; [[ $? == 2 ]]; }
+fin() { echo "--- passerelle deployee : $n verifications, $([[ $ko = 0 ]] && echo VERT || echo ROUGE)"; exit "$ko"; }
+t="$(mktemp -d)"; pids=(); trap 'kill "${pids[@]}" 2>/dev/null; wait 2>/dev/null; rm -rf "${t:?}"' EXIT
+
+# --- Statique et a blanc (prefixes de documentation assembles : le scanner de lancer-tests.sh interdit les adresses ecrites).
+A1=192.0.2; A2=198.51.100; A3=203.0.113
+printf 'IP_ENVOI=%s.10\nIP_GESTION=%s.11\nIP_CRM_PROD=%s.20\nIP_RESOLVEUR=%s.53\nIP_TUNNEL=%s.1\nIP_TUNNEL_ADMIN=%s.2\nPORT_WG=51820\nCLE_PUBLIQUE_ADMIN=%s=\n' \
+  "$A1" "$A1" "$A2" "$A1" "$A3" "$A3" "$(printf 'B%.0s' {1..43})" >"$t/valeurs.env"
+echo 'ID=ubuntu' >"$t/os"
+blanc() { AXION_VALEURS="$t/valeurs.env" OS_RELEASE="$t/os" bash "$I" 2>&1; }
+for f in "$I" "$D/pki.sh" "${BASH_SOURCE[0]}"; do chk "bash -n ${f##*/}" bash -n "$f"; done
+if command -v shellcheck >/dev/null; then chk "shellcheck" shellcheck -x -P SCRIPTDIR "$I" "$D/pki.sh" "${BASH_SOURCE[0]}"; else echo "skip shellcheck"; fi
+o1="$(blanc)"; o2="$(blanc)"
+chk "a blanc : rendu, IP du tunnel seulement" dit "$o1" "$A3.1:443 seulement"
+chk "a blanc : deux passages identiques" test "$o1" = "$o2"
+chk "options inconnues ou en trop refusees" eval "refuse2 --bizarre && refuse2 --oui x && refuse2 --renouveler autre"
+chk "une seule ecoute, sur le tunnel" test "$(grep -E '^ *listen ' "$D/nginx.conf.modele" | tr -s ' ')" = " listen <ip-tunnel>:443 ssl;"
+chk "aucun envoi active, trace coupee" non grep -Eq 'ENVOI_REEL_ACTIF *= *true|set -x' "$I"
+for c in 'TAILLE_MAX_INJECTION_BRUTE = 1_500_000;' 'TAILLE_MAX_CORPS = 65536;'; do chk "tailles nginx = tailles du code ($c)" grep -qF "$c" "$P/src/Passerelle.php"; done
+
+for o in nginx php-fpm8.3 php openssl curl; do command -v "$o" >/dev/null || PATH="$PATH:/usr/sbin" command -v "$o" >/dev/null || { echo "skip bout en bout ($o absent)"; fin; }; done
+PATH="$PATH:/usr/sbin"
+if [[ ! -d $P/vendor ]]; then   # dependances posees dans une copie jetable, jamais dans le depot
+  cp -r "$P" "$t/p"; COMPOSER_ALLOW_SUPERUSER=1 composer install -q -d "$t/p" --no-dev --no-scripts --no-plugins --no-interaction || { echo "skip bout en bout (composer absent ou sans reseau)"; fin; }
+  P="$t/p"
+fi
+
+# --- Certificats jetables, par les fonctions de l'installateur.
+# shellcheck source=pki.sh
+source "$D/pki.sh"
+for r in etc autre; do mkdir -p "$t/$r"/{ac,tls,client}; pki_ac "$t/$r"; pki_cert "$t/$r" serveur "127.0.0.1"; pki_cert "$t/$r" client ""; done
+E="$t/etc"
+avant="$(sha256sum "$E/ac/ac.key" "$E/tls/ac.pem")"; pki_ac "$E"
+chk "AC jamais ecrasee au second passage" test "$avant" = "$(sha256sum "$E/ac/ac.key" "$E/tls/ac.pem")"
+chk "cles en 0600" test "$(stat -c %a "$E/ac/ac.key" "$E/tls/serveur.key" "$E/client/client.key" | sort -u)" = 600
+cp "$E/client/client.key" "$t/k"; cp "$E/tls/serveur.key" "$t/ks"; pki_cert "$E" client ""; pki_cert "$E" serveur "127.0.0.1"
+chk "renouveler client : cle neuve" non cmp -s "$t/k" "$E/client/client.key"
+chk "renouveler client : ancienne cle gardee" cmp -s "$t/k" "$E/client/client.key.precedent"
+chk "renouveler serveur : meme cle (epinglage du CRM)" cmp -s "$t/ks" "$E/tls/serveur.key"
+mkdir -p "$t/seule"/{ac,tls}; : >"$t/seule/tls/ac.pem"
+chk "AC incomplete : refus" non pki_ac "$t/seule"
+chk "AC incomplete : aucune cle creee" test ! -e "$t/seule/ac/ac.key"
+
+# --- Vraie configuration ; seuls les chemins, le port et le compte changent.
+port="${PASSERELLE_PORT:-18443}"; mkdir -p "$t/run" "$t/web" "$t/base"; chmod 755 "$t" "$t/run" "$t/web"
+adapter() { sed -e "s|<ip-tunnel>:443|127.0.0.1:$port|" -e "s|/etc/passerelle/|$E/|" -e "s|/run/axion-passerelle-web/|$t/web/|" -e "s|/run/axion-passerelle/|$t/run/|" \
+  -e "s|/opt/axion-envoi/passerelle/public|$(cd "$P" && pwd)/public|" -e "s|= syslog$|= $t/fpm.log|" -e "s|unix:/dev/log|unix:$t/journal.sock|" -e "s|^user www-data;|user $(id -un);|" -e "s|^group = .*|group = $(id -gn)|" \
+  -e "s|^user = .*|user = $(id -un)|" -e "s|^listen.group = .*|listen.group = $(id -gn)|" "$1" >"$t/$2"; }
+adapter "$D/nginx.conf.modele" nginx.conf; adapter "$D/fastcgi.conf" fastcgi.conf; adapter "$D/fpm.conf" fpm.conf
+root=(); [[ $EUID -ne 0 ]] || root=(-R)   # le compte jetable peut etre root ; en service, jamais (unite systemd)
+python3 -c '
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); s.bind(sys.argv[1])
+while True:
+    open(sys.argv[2], "ab").write(s.recv(65536) + b"\n")' "$t/journal.sock" "$t/journal" & pids+=($!)
+for _ in {1..50}; do [[ -S $t/journal.sock ]] && break; sleep 0.1; done
+chk "nginx -t" nginx -t -q -e stderr -c "$t/nginx.conf"
+chk "php-fpm -t" php-fpm8.3 "${root[@]}" -t --fpm-config "$t/fpm.conf"
+ws=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa; hmac="cle-de-test-deploiement-0123456789abcdef"
+env PASSERELLE_BASE="$t/base/p.sqlite" PASSERELLE_CLES="{\"$ws\":\"$hmac\"}" PASSERELLE_CERTIFICAT="$E/tls/serveur.pem" ENVOI_REEL_ACTIF=false \
+  php-fpm8.3 "${root[@]}" --nodaemonize --fpm-config "$t/fpm.conf" 2>/dev/null & pids+=($!)
+nginx -e stderr -c "$t/nginx.conf" -g 'daemon off;' 2>"$t/nginx.log" & pids+=($!)
+for _ in {1..50}; do [[ -S $t/run/fpm.sock ]] && (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && break; sleep 0.1; done
+
+u="https://127.0.0.1:$port"; base=(curl -s --noproxy '*' --max-time 15 --cacert "$E/tls/ac.pem" -w ' %{http_code}')
+crm=("${base[@]}" --cert "$E/client/client.pem" --key "$E/client/client.key")
+signe() { # signe <methode> <chemin> <corps> : requete signee comme le CRM
+  local ts nonce sig; ts="$(date +%s)"; nonce="$(cat /proc/sys/kernel/random/uuid)"
+  sig="$(printf '%s\n%s\n%s\n%s\n%s\n%s' "$1" "$2" "$ts" "$nonce" "$ws" "$3" | CLE="$hmac" php -r 'echo hash_hmac("sha256", stream_get_contents(STDIN), getenv("CLE"));')"
+  "${crm[@]}" -X "$1" -H "X-Envoi-Workspace: $ws" -H "X-Envoi-Timestamp: $ts" -H "X-Envoi-Nonce: $nonce" -H "X-Envoi-Signature: k=1,sha256=$sig" ${3:+--data-binary "$3"} "$u$2"; }
+sans='{"erreur":"certificat_client_requis"} 401'
+chk "sans certificat : refuse par nginx (meme ENVOI_REEL_ACTIF=false)" test "$("${base[@]}" "$u/v1/sante")" = "$sans"
+chk "certificat d'une autre AC : refuse" test "$("${base[@]}" --cert "$t/autre/client/client.pem" --key "$t/autre/client/client.key" "$u/v1/sante")" = "$sans"
+chk "certificat du serveur presente comme client : refuse" test "$("${base[@]}" --cert "$E/tls/serveur.pem" --key "$E/tls/serveur.key" "$u/v1/sante")" = "$sans"
+chk "serveur d'une autre AC refuse par le client" non curl -s --noproxy '*' --cacert "$t/autre/tls/ac.pem" "$u/"
+chk "TLS 1.2 refuse" non "${crm[@]}" --tls-max 1.2 "$u/v1/sante"
+chk "certificat sans signature : refuse par le PHP" test "$("${crm[@]}" "$u/v1/sante")" = '{"erreur":"non_autorise"} 401'
+r="$(signe GET /v1/sante '')"
+chk "certificat et signature : 200" dit "$r" "\"workspace_id\":\"$ws\""
+chk "echeance du certificat mesuree" dit "$r" "\"certificat_jours\":36"
+corps="$(printf '{"id_injection":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","mail_from":"rb-%042d@bounce.client.example.test","rcpt_to":"temoin-secret@client.example.test","message":"%s"}' 0 "$(sed "s/$/\r/" "$P/tests/contrat/message-composeur.eml" | base64 -w0)")"
+chk "injection sans limites.json : 503, rien ne part" dit "$(signe POST /v1/injections "$corps")" " 503"
+chk "route inconnue : 404 sans PHP" test "$("${crm[@]}" "$u/loghook.php/temoin-secret@client.example.test")" = '{"erreur":"introuvable"} 404'
+head -c 140000 /dev/zero >"$t/g1"; head -c 1500001 /dev/zero >"$t/g2"
+chk "commande de plus de 131072 octets : 413" dit "$("${crm[@]}" --data-binary "@$t/g1" "$u/v1/commandes/pause")" " 413"
+chk "injection de 140000 octets : atteint le PHP" test "$("${crm[@]}" --data-binary "@$t/g1" "$u/v1/injections")" = '{"erreur":"non_autorise"} 401'
+chk "injection de plus de 1500000 octets : 413" dit "$("${crm[@]}" --data-binary "@$t/g2" "$u/v1/injections")" " 413"
+chk "alerte de derive visible" dit "$(signe POST /v1/commandes/eteindre_temoins '{}')" " 403"
+rafale="$(seq 80 | xargs -P 80 -I@@ "${crm[@]}" -o /dev/null "$u/v1/sante" | tr ' ' '\n' | sort | uniq -c)"
+chk "rafale de 80 : une partie attend et passe" dit "$rafale" " 401"
+chk "rafale de 80 : le reste recoit 429" dit "$rafale" " 429"
+sleep 0.5
+for m in "sante 200" "autre 404" "injections 503"; do chk "journal : $m" grep -q "$m" "$t/journal"; done
+chk "journaux : ni adresse, ni chemin libre, ni contenu, ni cle" non grep -Eq "127\.0\.0\.1|temoin-secret|example|$hmac|loghook" "$t/journal" "$t/nginx.log" "$t/fpm.log"
+chk "alerte sortie par php-fpm, sans adresse" grep -q 'ALERTE derive commande_interdite' "$t/fpm.log"
+chk "base en 0600" test "$(stat -c %a "$t/base/p.sqlite")" = 600
+[[ $ko == 0 ]] || { echo "$rafale"; head -20 "$t/nginx.log" "$t/fpm.log" "$t/journal"; }
+fin

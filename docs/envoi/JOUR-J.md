@@ -61,6 +61,16 @@ Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais da
   `curl -s http://127.0.0.1:8000/api/check-liveness/` répond.
 - Retour arrière : arrêter le service sur le serveur ; `ENVOI_SERVEUR_URLS` reste vide.
 
+## J-21 — passerelle (nginx, php-fpm, AC privée)
+
+**Décision requise avant de continuer** : la passerelle livrée n'écoute que l'interface d'administration `wg0`. Le CRM ne peut donc pas la joindre (décision D7 : pas de
+tunnel vers le CRM). Voir `infra/serveur-envoi/RUNBOOK.md`, « Passerelle ». Tant que ce n'est pas tranché, les contrôles faits depuis le CRM échoueront.
+- Geste, sur le serveur d'envoi, depuis `infra/serveur-envoi/passerelle/deploiement` : `./installer-passerelle.sh` (à blanc), puis `./installer-passerelle.sh --oui`.
+  Poser `PASSERELLE_CLES` dans `/etc/passerelle/passerelle.env`, puis `systemctl restart axion-passerelle`. `ENVOI_REEL_ACTIF` y vaut `false` : ne pas y toucher.
+- Remettre au CRM `ac.pem`, `client.pem` et `client.key`, puis effacer `client.key` du serveur d'envoi.
+- Contrôle : `./installer-passerelle.sh --verifier` rend le code 0 et aucun « DEFAUT ». Compte : `axion-passerelle` ; base : `/var/lib/passerelle/passerelle.sqlite`.
+- Retour arrière : `./installer-passerelle.sh --retour` (version précédente).
+
 ## J-21 — garde-fous du serveur d'envoi (`limites.json`), AVANT `PASSERELLE_KUMO_URL`
 
 Le serveur d'envoi refuse seul ce qui sort de ce fichier, même si le CRM se trompe. Sans lui, ou s'il est invalide, il répond 503

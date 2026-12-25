@@ -89,8 +89,27 @@ ENVOI_REEL_ACTIF=<true_ou_false_decide_par_le_fondateur>
 - `<URL_KUMO_LOCALE>` : l'API d'administration de KumoMTA, **locale seulement** (`http://127.0.0.1:8000`, voir « Surface exposée »). Un hôte non local est refusé au démarrage.
 - La passerelle n'utilise KumoMTA (`KumoHttp`) que si `PASSERELLE_KUMO_URL` est non vide **et** `ENVOI_REEL_ACTIF` vaut exactement `true` ; sinon elle reste inactive (`KumoInactif`). Tant que le fondateur n'a pas posé `true`, rien ne part.
 - Contrôle : `curl -s http://127.0.0.1:8000/api/check-liveness/` répond, puis `curl -s https://<ip-gestion>/v1/sante` répond depuis `<ip-crm-prod>`.
-- Retour arrière : vider `PASSERELLE_KUMO_URL` (ou remettre `ENVOI_REEL_ACTIF` à autre chose que `true`), puis `systemctl restart kumomta-envoi`.
+- Retour arrière : vider `PASSERELLE_KUMO_URL` (ou remettre `ENVOI_REEL_ACTIF` à autre chose que `true`), puis `systemctl restart axion-passerelle` (c'est elle qui lit ces variables).
 - Suite : `docs/envoi/JOUR-J.md` (procédure complète du jour J).
 
+## Passerelle : nginx, php-fpm et AC privée (`passerelle/deploiement/`)
+
+**Limite à trancher avant tout envoi.** nginx n'écoute que `<ip-tunnel>:443` (`wg0`). Or D7 interdit tout tunnel vers le CRM, le pare-feu n'accepte le 443 que
+vers `<ip-gestion>` (et seulement le 22 par `wg0`), et le CRM refuse une adresse non publique (`GardeHoteServeur`). **En l'état le CRM ne peut donc pas joindre
+la passerelle** : elle s'installe et se contrôle sur le serveur, rien de plus. Pour l'ouvrir selon D7 : une PR qui remplace `<ip-tunnel>` par `<ip-gestion>` dans
+la ligne `listen` de `nginx.conf.modele` et adapte `--verifier` et les tests. Le certificat du serveur couvre déjà les deux adresses, le pare-feu est déjà prêt.
+
+- **Installer** (après `./installer.sh --oui`) : `passerelle/deploiement/installer-passerelle.sh` (à blanc), puis `--oui`. Relançable : rien ne redémarre si rien n'a changé.
+  Il masque `nginx.service` et `php8.3-fpm.service` d'Ubuntu et pose deux unités dédiées : `axion-passerelle` (php-fpm, compte `axion-passerelle` sans droits) et `axion-passerelle-web` (nginx).
+- **Secrets**, créés sur le serveur, jamais dans Git : `/etc/passerelle/passerelle.env` (`0600 root`, jamais réécrit), `ac/ac.key`, `tls/serveur.key`, `client/client.key`.
+  Poser `PASSERELLE_CLES` dans `passerelle.env` avec un éditeur (`openssl rand -hex 32`, même clé dans `ENVOI_SERVEUR_SECRETS`), puis `systemctl restart axion-passerelle`.
+- **À remettre au CRM**, par le tunnel d'administration : `tls/ac.pem` (`ENVOI_SERVEUR_CA_PATH`), `client/client.pem` et `client/client.key` (`..._CLIENT_CERT_PATH`, `..._CLIENT_KEY_PATH`). Effacer ensuite `client/client.key` du serveur.
+- **Vérifier** : `--verifier` (lecture seule, code 1 au premier défaut : droits, certificats, écoute, refus sans certificat).
+- **Revenir en arrière** : `--retour` remet la version précédente. Une mise à jour dont le contrôle échoue revient seule. Tout arrêter : `systemctl disable --now axion-passerelle-web axion-passerelle`.
+- **Journaux** : `journalctl -t axion_passerelle` (route, code, durée, taille) et `-t axion_passerelle_php` (alertes) ; ni adresse, ni paramètre, ni contenu.
+- **Certificats** : AC 10 ans, certificats 1 an. `--verifier` échoue et `/v1/sante` (`certificat_jours`) baisse à moins de 30 jours. Renouveler :
+  `--renouveler serveur` (même clé : une empreinte épinglée reste bonne) ; `--renouveler client` (clé neuve à remettre au CRM ; l'ancien certificat reste accepté jusqu'à son échéance). L'ancien fichier reste en `.precedent`.
+- **Clé compromise** : aucun mécanisme de révocation. Déplacer `ac/`, `tls/` et `client/` hors de `/etc/passerelle`, relancer `--oui` (nouvelle AC), puis tout remettre au CRM.
+
 ## Hors périmètre K3 (restant)
-Passerelle HTTPS HMAC elle-même (écoute 443) et son **AC privée** (autorité de certification interne qui signe le certificat de la passerelle et que le CRM épingle : non livrée ici), injection CRM→KumoMTA, DKIM/SPF/DMARC, réputation et chauffe de l'IP, supervision.
+Ouverture de la passerelle au CRM (elle et son AC privée sont livrées, section « Passerelle », mais n'écoutent que `wg0`), serveur local du log hook (`127.0.0.1:8081`), injection CRM→KumoMTA, DKIM/SPF/DMARC, réputation et chauffe de l'IP, supervision.

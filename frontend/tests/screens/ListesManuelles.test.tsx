@@ -19,6 +19,7 @@ import userEvent from '@testing-library/user-event';
 import { ListesManuellesPage } from '@/features/listes/ListesManuellesPage';
 import { ListeManuelleDetailPage } from '@/features/listes/ListeManuelleDetailPage';
 import { AjouterAUneListe } from '@/features/listes/AjouterAUneListe';
+import { lireTexte } from '@/features/contacts/import/lireFichier';
 import { renderScreen } from '../helpers/renderScreen';
 import { apiUrl, getJson, http, HttpResponse, recordPost, type HttpHandler } from '../msw/handlers';
 
@@ -187,6 +188,26 @@ describe('export de liste (DM1-CIB)', () => {
     await userEvent.click(within(screen.getByTestId('membre-101')).getByRole('checkbox'));
     expect(screen.queryByRole('button', { name: 'Exporter la sélection' })).toBeNull();
   });
+
+  it.each([
+    [5001, /5\s000 fiche\(s\) exportée\(s\)\. Fichier incomplet : la liste compte 5\s001 fiches, seules les 5\s000 dernières ajoutées ont été lues\./, true],
+    [5000, /5\s000 fiche\(s\) exportée\(s\)\.$/, false],
+  ])('une liste de %i fiches : coupée à 5 000, le message et le fichier le disent ; entière, non', async (total, message, coupee) => {
+    const fichiers: Blob[] = [];
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: (b: Blob) => (fichiers.push(b), 'blob:zz'), revokeObjectURL: () => undefined }));
+    const page = Array.from({ length: 100 }, (_, i) => ({ ...MEMBRES.data[0], id: 1000 + i, export: 'ouverte' }));
+    await renderScreen(<ListeManuelleDetailPage />, {
+      path: '/listes/$listeId',
+      url: '/listes/7',
+      handlers: [getJson('/listes-manuelles/7', { data: LISTE }), getJson('/listes-manuelles/7/membres', { data: page, meta: { total, gestes_ciblage: true } })],
+      landingRoutes: ['/listes', '/companies', '/companies/$companyId'],
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Exporter la liste' }));
+    await waitFor(() => expect(notes.succes).toHaveBeenCalledWith(expect.stringMatching(message)), { timeout: 8000 });
+    const contenu = await lireTexte(fichiers[0] as Blob);
+    expect(contenu.includes('EXPORT TRONQUE')).toBe(coupee);
+    expect(contenu.trim().split('\r\n')).toHaveLength(coupee ? 5002 : 5001);
+  }, 15000);
 
   it('le serveur l’annonce (`meta.gestes_ciblage`) : les deux exports paraissent', async () => {
     await renderScreen(<ListeManuelleDetailPage />, {

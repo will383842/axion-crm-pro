@@ -1217,16 +1217,19 @@ final class FusionFiches
             throw new RefusFusion('absorbee_modifiee');
         }
         $auDessus = self::auDessus($ws, $gardeId);
-        foreach ([['siren' => $fiches[$gardeId]->siren, 'supprimee_le' => (string) $fusion->absorbee_supprimee_le], ...$auDessus] as $plusHaut) {
-            if (self::opposeeDepuis($ws, $plusHaut['siren'], $absorbee->siren, $plusHaut['supprimee_le'])) {
-                throw new RefusFusion('opposition_depuis');
+        $refuserSiOpposee = static function () use ($ws, $fiches, $gardeId, $fusion, $auDessus, $absorbee): void {
+            foreach ([['siren' => $fiches[$gardeId]->siren, 'supprimee_le' => (string) $fusion->absorbee_supprimee_le], ...$auDessus] as $plusHaut) {
+                if (self::opposeeDepuis($ws, $plusHaut['siren'], $absorbee->siren, $plusHaut['supprimee_le'])) {
+                    throw new RefusFusion('opposition_depuis');
+                }
             }
-        }
+        };
+        $refuserSiOpposee();
 
         $journal = json_decode((string) $fusion->journal, true, 512, JSON_THROW_ON_ERROR);
         $journal = is_array($journal) ? $journal : [];
         $deplacements = is_array($journal['deplacements'] ?? null) ? $journal['deplacements'] : [];
-        $bilan = ['remis' => 0, 'non_retrouves' => 0, 'champs_remis' => 0, 'champs_modifies_depuis' => 0, 'taches_suivies' => 0, 'refus_suivis' => 0, 'adresses_partagees' => 0];
+        $bilan = ['remis' => 0, 'non_retrouves' => 0, 'champs_remis' => 0, 'champs_modifies_depuis' => 0, 'taches_suivies' => 0, 'refus_suivis' => 0, 'adresses_partagees' => 0, 'personnes_retirees' => 0];
         $compter = static function (int $remis, int $attendus) use (&$bilan): void {
             $bilan['remis'] += $remis;
             $bilan['non_retrouves'] += max(0, $attendus - $remis);
@@ -1238,7 +1241,8 @@ final class FusionFiches
             ...self::liste($deplacements['contacts'] ?? []), ...array_column($jumeaux, 'absorbee_contact'), ...array_column($jumeaux, 'garde_contact'),
         ])]);
         self::lierHomonymes($ws, $jumeaux);
-        ['suivis' => $bilan['refus_suivis'], 'adresses' => $fermees, 'personnes' => $suivies] = self::suivreLesRefus($ws, self::paires($journal['jumeaux'] ?? []), self::liste($deplacements['contacts'] ?? []), (string) $fusion->created_at, $auDessus);
+        $suivreLesRefus = static fn (): array => self::suivreLesRefus($ws, self::paires($journal['jumeaux'] ?? []), self::liste($deplacements['contacts'] ?? []), (string) $fusion->created_at, $auDessus);
+        ['suivis' => $suivis, 'adresses' => $fermees, 'personnes' => $suivies] = $suivreLesRefus();
 
         // La fiche absorbée sort de la corbeille EN PREMIER : ses lignes y
         // reviennent ensuite.
@@ -1391,7 +1395,12 @@ final class FusionFiches
             is_array($journal['metadonnees'] ?? null) ? $journal['metadonnees'] : [],
             $bilan,
         );
-        $bilan['adresses_partagees'] = self::autresPorteurs($ws, $fermees, $suivies); // chacun a repris ses coordonnées
+        // Un refus enregistré PENDANT l'annulation compte aussi : tout est relu juste avant de valider.
+        $refuserSiOpposee();
+        $relus = $suivreLesRefus();
+        $bilan['refus_suivis'] = count(array_unique([...$suivis, ...$relus['suivis']]));
+        $bilan['adresses_partagees'] = self::autresPorteurs($ws, array_values(array_unique([...$fermees, ...$relus['adresses']])), $suivies); // chacun a repris ses coordonnées
+        $bilan['personnes_retirees'] = self::retireesQuiReviennent($ws, self::paires($journal['jumeaux'] ?? []));
 
         if ($fusion->flag_id !== null) {
             // La paire revient dans la file — et n'en repartira jamais seule :
@@ -1461,8 +1470,8 @@ final class FusionFiches
      * @param  array<int, int>  $jumeaux  absorbé => gardé, dans cette fusion
      * @param  list<int>  $deplaces  personnes que cette fusion a passées sur la fiche gardée
      * @param  list<array{garde: int, siren: mixed, faite_le: string, supprimee_le: string, jumeaux: array<int, int>}>  $auDessus
-     * @return array{suivis: int, adresses: list<string>, personnes: list<int>} personnes que ce refus vient de fermer ; adresses entrées au registre ; toutes
-     *                                                                          les fiches de ces personnes, d'un bout à l'autre de la chaîne
+     * @return array{suivis: list<int>, adresses: list<string>, personnes: list<int>} personnes que ce refus vient de fermer ; adresses entrées au registre ; toutes
+     *                                                                                les fiches de ces personnes, d'un bout à l'autre de la chaîne
      *
      * @throws RefusFusion
      */
@@ -1484,7 +1493,7 @@ final class FusionFiches
             }
         }
         if ($absorbes === []) {
-            return ['suivis' => 0, 'adresses' => [], 'personnes' => []];
+            return ['suivis' => [], 'adresses' => [], 'personnes' => []];
         }
 
         $adresses = [];
@@ -1545,7 +1554,24 @@ final class FusionFiches
             throw self::refusDeLaBase($e, 'oppositions_illisibles');
         }
 
-        return ['suivis' => count(array_unique(array_map(intval(...), $fermes))), 'adresses' => $adresses, 'personnes' => array_values(array_unique([...$absorbes, ...$personnes]))];
+        return ['suivis' => array_values(array_unique(array_map(intval(...), $fermes))), 'adresses' => $adresses, 'personnes' => array_values(array_unique([...$absorbes, ...$personnes]))];
+    }
+
+    /**
+     * Combien de personnes retirées à la main de la fiche gardée reviennent par leur homonyme, toujours visible sur l'absorbée. Retirer n'est pas refuser :
+     * rien n'est fermé, l'écran le dit.
+     *
+     * @param  array<int, int>  $jumeaux  absorbé => gardé
+     */
+    private static function retireesQuiReviennent(string $ws, array $jumeaux): int
+    {
+        return $jumeaux === [] ? 0 : (int) DB::scalar(
+            "SELECT count(*) FROM unnest(?::bigint[], ?::bigint[]) AS j(absorbe, garde)
+               JOIN contacts a ON a.id = j.absorbe AND a.workspace_id = ? AND a.deleted_at IS NULL
+               JOIN contacts g ON g.id = j.garde AND g.workspace_id = a.workspace_id AND g.deleted_at IS NOT NULL
+                AND jsonb_exists(g.metadata, 'retire_console_le')",
+            [self::tableau(array_keys($jumeaux)), self::tableau(array_values($jumeaux)), $ws],
+        );
     }
 
     /**

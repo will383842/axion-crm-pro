@@ -8,6 +8,7 @@ use App\Crm\Contacts\ImportContacts;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Opposition\StatutTelephone;
+use App\Crm\Telephone\EtatAppel;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\Contact;
 use App\Support\AuditLogger;
@@ -215,7 +216,7 @@ class ContactsGestesController extends ConsoleController
         if (($v[$c->id]['opposee'] ?? true) === true) {
             return null;
         }
-        $telephone = (new StatutTelephone)->pourContact($workspaceId, (int) $c->id);
+        $telephone = (new EtatAppel)->pourContact($workspaceId, (int) $c->id);
 
         return $telephone['etat'] === StatutTelephone::OUVERT ? $c : $telephone['motif'] ?? $telephone['etat'];
     }

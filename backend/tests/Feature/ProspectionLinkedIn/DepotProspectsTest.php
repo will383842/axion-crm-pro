@@ -1,6 +1,7 @@
 <?php
 
 use App\Envoi\Conformite\RegistreOppositionLinkedin;
+use App\ProspectionLinkedIn\ControlesProspect;
 use App\ProspectionLinkedIn\DepotProspects;
 use App\ProspectionLinkedIn\JournalProspection;
 use App\Support\WorkspaceContext;
@@ -111,6 +112,22 @@ test('profil opposé (quelle que soit la forme d\'URL) ⇒ refus « oppose », a
             $r = dptAjouter($ws, $exp, 'https://www.linkedin.com/in/' . DPT_PROFIL . '/');
             expect($r['refus'])->toBe('oppose', $mode)->and($r['prospect_id'])->toBeNull()->and($r['cree'])->toBeFalse();
             expect(dptNbProspects($ws))->toBe(0, $mode)->and(dptJournal($ws))->toBe([]);
+        });
+    }
+});
+
+test('profil dont l\'identifiant contient un point : déposé, contacté et proposé tant que personne ne s\'oppose ; opposé, plus jamais', function () {
+    foreach (DPT_MODES as $mode) {
+        [$ws, $exp] = [dptEspace(), dptExpediteur()];
+        dptSous($mode, $ws, function () use ($ws, $exp, $mode) {
+            $r = dptAjouter($ws, $exp, 'https://www.linkedin.com/in/exemple.point-0a1b/');
+            expect($r['refus'])->toBeNull($mode)->and((new DepotProspects)->appliquerGeste($ws, $r['prospect_id'], 'invitation_faite', 'cle-point-fictive-0001', 'le fondateur')['rejeu'])->toBeFalse($mode);
+            $lire = fn (): array => WorkspaceContext::run($ws, static fn (): array => DB::table('pl_prospects')->where('workspace_id', $ws)->get()->all());
+            expect((new ControlesProspect)->opposes($ws, $lire()))->toBe([], $mode)->and((new ControlesProspect)->verifier($ws, $lire())['ok'])->toBe([$r['prospect_id']], $mode);
+
+            (new RegistreOppositionLinkedin)->inscrire($ws, 'https://fr.linkedin.com/in/exemple.point-0a1b', 'opposition fictive', 'le fondateur', 'manuel');
+            expect((new ControlesProspect)->opposes($ws, $lire()))->toBe([$r['prospect_id']], $mode)
+                ->and(dptAjouter($ws, dptExpediteur(), 'linkedin.com/in/exemple.point-0a1b')['refus'])->toBe('oppose', $mode);
         });
     }
 });

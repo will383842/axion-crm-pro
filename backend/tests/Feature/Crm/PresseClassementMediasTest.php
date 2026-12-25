@@ -195,7 +195,7 @@ test('theme detecte, PLUSIEURS themes, public dirigeants : lus sur la page d acc
         ->and(pcmSlugs($id))->toContain('media-sujet:economie-entreprise', 'media-sujet:pme-entrepreneurs', 'media-public:dirigeants')
         ->and(pcmCompteur($r['sortie'], 'sites_lus'))->toBe(1);
     Http::assertSent(fn (Request $q): bool => $q->url() === 'https://eco-pme.test/'
-        && str_starts_with($q->header('User-Agent')[0] ?? '', 'AxionCRM-ClassementMedias/'));
+        && str_starts_with($q->header('User-Agent')[0] ?? '', 'AxionCRM/'));
 });
 
 test('sans signal suffisant : inconnu (theme et public) — on n invente rien', function () {

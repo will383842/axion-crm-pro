@@ -746,8 +746,11 @@ jobs:
           #
           # ⚠️ ON NE TOUCHE PAS a `postgres`, `redis` ni `caddy` : ils portent
           # l'etat et ne sont pas dans la liste de `--force-recreate`.
+          #
+          # ⚠️ NI A LA PREPRODUCTION (`<hash>_axion-crm-staging-*`), sur le meme serveur : la, ce nom est
+          # celui que son propre `up` donne un instant ; le retirer fait echouer son deploiement.
           echo "::group::deblocage des conteneurs coinces"
-          for fantome in $(docker ps -a --format '{{.Names}}' | grep -E '^[0-9a-f]+_axion-crm-' || true); do
+          for fantome in $(docker ps -a --format '{{.Names}}' | grep -E '^[0-9a-f]+_axion-crm-' | grep -vE '^[0-9a-f]+_axion-crm-staging-' || true); do
             echo "doublon prefixe d'un hash : $fantome — retrait force"
             docker rm -f "$fantome" || true
           done

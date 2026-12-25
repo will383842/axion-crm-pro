@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Serveur;
 
+use App\Envoi\Conformite\InformationDonnee;
 use App\Envoi\Contrat\EvenementEnvoi;
 use App\Envoi\Imap\AdresseParEmpreinteCrm;
 use App\Envoi\Imap\RegistreMessagesEnvoyesDb;
@@ -231,12 +232,18 @@ final class TirageEvenements
             if ($inseres === 0) {
                 return null;
             }
+            // Art. 14 : livré = personne informée ; rebond = elle ne l'a pas été. Après la mise à l'écart et avant les freins, comme la relève.
             if ($type === 'rebond_dur') {
                 if ($sha !== null && ! $e->observation) {
                     ListeSuppression::inscrireEmpreinte($sha, ListeSuppression::REBOND_DUR, 'serveur-envoi:' . $source);
                 }
+                (new InformationDonnee)->rebond($ws, $e->idInjection);
                 // Freins DÈS LE PREMIER rebond, observation comprise (décision du responsable du projet) : un frein est réversible.
                 $this->freins->appliquer($ws, new EvenementEnvoi($e->id, 'rebond_dur', $e->idInjection, $adresse ?? ''));
+            } elseif (in_array($e->type, ['rebond_mou', 'inconnu', 'alerte_config'], true)) { // « inconnu » : échec sans règle ; pas un type futur
+                (new InformationDonnee)->rebond($ws, $e->idInjection);
+            } elseif ($type === 'livre') {
+                (new InformationDonnee)->livre($ws, $e->idInjection);
             }
 
             return array_keys(array_filter([

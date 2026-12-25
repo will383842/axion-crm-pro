@@ -67,6 +67,7 @@ export function useDrapeauxMenu(actif = true): { drapeaux: DrapeauxMenu; permiss
       linkedin,
       envoi: visibles.envoi,
       apporteurs_reseau: features.universes?.apporteurs === true,
+      a_valider: features.lectures?.a_valider === true,
     },
     permissions,
   };

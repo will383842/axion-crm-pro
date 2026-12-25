@@ -6,6 +6,7 @@ use App\Crm\Doublons\AdressesPartagees;
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\Listes\ListesManuelles;
+use App\Crm\Opposition\OppositionsExport;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
@@ -57,7 +58,7 @@ use RuntimeException;
  * exclue pour `site_devine`, `journaliste_sans_acces` ou
  * `journaliste_retire`, comptée et dite à l'écran.
  *
- * @phpstan-type Candidat array{email: string, classe: string, crm_ref: string, fonction: ?string, status: ?string, verification: ?string, perso: bool, deja_informe: bool, entreprise_individuelle: bool, non_diffusible?: bool, entreprise_fermee?: bool, site_non_verifie: bool, information_tiers_insuffisante: bool, email_source?: ?string, ecartee: ?string, provenance?: string, provenance_fiable?: bool, journaliste_retire?: bool}
+ * @phpstan-type Candidat array{email: string, classe: string, crm_ref: string, fonction: ?string, status: ?string, verification: ?string, perso: bool, deja_informe: bool, entreprise_individuelle: bool, non_diffusible?: bool, entreprise_fermee?: bool, site_non_verifie: bool, information_tiers_insuffisante: bool, email_source?: ?string, siren?: ?string, linkedin_url?: ?string, ecartee: ?string, provenance?: string, provenance_fiable?: bool, journaliste_retire?: bool}
  */
 final class ResolveurDestinataires
 {
@@ -117,7 +118,7 @@ final class ResolveurDestinataires
         /** @var array<string, list<Candidat>> $occurrences */
         $occurrences = [];
 
-        $query->select(['companies.id', 'companies.denomination', 'companies.email_generic', 'companies.first_info_at', 'companies.signals', 'companies.legal_form', 'companies.website', 'companies.insee_non_diffusible_le', 'companies.insee_ferme_le'])
+        $query->select(['companies.id', 'companies.siren', 'companies.denomination', 'companies.email_generic', 'companies.first_info_at', 'companies.signals', 'companies.legal_form', 'companies.website', 'companies.insee_non_diffusible_le', 'companies.insee_ferme_le'])
             // Quarantaine (lot N5) : calculée sur les fiches DÉJÀ retenues par
             // l'audience — une expression de la liste de sélection, pas une
             // condition : aucun balayage de plus sur `companies`.
@@ -153,7 +154,7 @@ final class ResolveurDestinataires
                     ->when(! $presse, static fn ($q) => $q->whereRaw(GardePresse::conditionContactsSql('contacts')))
                     ->when($presse, static fn ($q) => $q->whereRaw(GardePresse::estContactPresseSql('contacts')))
                     ->orderBy('id')
-                    ->select(['id', 'company_id', 'email', 'role', 'email_status', 'metadata', 'first_info_at', 'discovery_source'])
+                    ->select(['id', 'company_id', 'email', 'linkedin_url', 'role', 'email_status', 'metadata', 'first_info_at', 'discovery_source'])
                     // Personne apportée par un tiers sans information
                     // suffisante (`EligibiliteAdresse`, motif 0 ter).
                     ->selectRaw(ProvenanceTiers::informationInsuffisanteSql('contacts') . ' AS information_tiers_insuffisante')
@@ -173,7 +174,7 @@ final class ResolveurDestinataires
                     }
                     $organisations[$id] = ['nom' => (string) $f->getAttribute('denomination'), 'candidats' => $candidats];
                     foreach ($candidats as $c) {
-                        $occurrences[$c['email']][] = $c;
+                        $occurrences[$c['email']][] = $c + ['siren' => $f->siren];
                     }
                 }
             }, 'companies.id', 'id');
@@ -192,6 +193,12 @@ final class ResolveurDestinataires
         foreach ($occurrences as $email => $occ) {
             $verdicts[(string) $email] = ($presse ? self::motifProvenance($occ) : null)
                 ?? EligibiliteAdresse::motif((string) $email, $occ);
+        }
+        // Registre (adresse, domaine, SIREN, profil LinkedIn) et « ne pas démarcher » : par lots, pour les seules adresses encore éligibles. UNE organisation
+        // opposée derrière une adresse partagée suffit à la fermer. Même compteur que l'opposition, ici comme dans la liste en fichier.
+        $restantes = array_intersect_key($occurrences, array_filter($verdicts, static fn (?string $m): bool => $m === null));
+        foreach (array_keys((new OppositionsExport($ws))->adresses(...array_map(static fn (string $cle): array => array_map(static fn (array $occ): array => array_column($occ, $cle), $restantes), ['siren', 'linkedin_url']))) as $e) {
+            $verdicts[(string) $e] = EligibiliteAdresse::OPPOSITION;
         }
         // Clients de la console du site (25/10/2026) : jamais destinataires,
         // quel que soit le réglage (`GardeConsoleClient`, sous le contexte
@@ -470,6 +477,7 @@ final class ResolveurDestinataires
                 'verification' => VerificationEmail::statutDe($meta['email_verification'] ?? null, $e),
                 'perso' => ($meta['email_nature'] ?? null) === 'perso',
                 'deja_informe' => ($c->first_info_at ?? null) !== null,
+                'linkedin_url' => is_string($c->linkedin_url ?? null) ? $c->linkedin_url : null,
                 'entreprise_individuelle' => $ei,
                 'non_diffusible' => $nd,
                 'entreprise_fermee' => $fermee,

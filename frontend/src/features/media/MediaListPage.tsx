@@ -3,7 +3,7 @@ import { useId, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button, Card, Champ, Chiffre, EmptyState, KpiCard, PageHeader, QueryErrorState, SearchInput, cn } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, messageExport } from "@/lib/api";
 import { useAntiRebond } from "@/hooks/useAntiRebond";
 import { useEtatListe, usePageBornee } from "@/hooks/useEtatListe";
 import { toast } from "sonner";
@@ -200,8 +200,8 @@ export function MediaListPage() {
       a.remove();
       URL.revokeObjectURL(url);
       toast.success("Export CSV téléchargé");
-    } catch {
-      toast.error("Erreur lors de l'export");
+    } catch (e) {
+      toast.error(messageExport(e, "Erreur lors de l'export"));
     } finally {
       setExporting(false);
     }

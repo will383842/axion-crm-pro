@@ -52,6 +52,7 @@ import {
   UserSearch,
   History,
   Gauge,
+  UserCheck,
 } from 'lucide-react';
 import { cn, Tooltip } from '@/components/ui';
 import { fileLinkedinDisponible, useFileLinkedin } from './useDrapeauxMenu';
@@ -144,7 +145,7 @@ const icone = (I: typeof LayoutDashboard) => <I className="h-4 w-4" />;
 
 /** Icône de chaque clé du registre (`navigationRegistre.ts`) : UNE icône distincte par entrée (test navigation-registre). */
 export const ICONES: Record<string, typeof LayoutDashboard> = {
-  accueil: LayoutDashboard, taches: ListChecks, affaires: Briefcase, doublons: CopyCheck, arbitrage: Scale,
+  accueil: LayoutDashboard, taches: ListChecks, affaires: Briefcase, doublons: CopyCheck, arbitrage: Scale, 'a-valider': UserCheck,
   propositions: Inbox, effacements: UserX, entreprises: Building2, contacts: Users2, 'contacts-ancien': UsersIcon,
   lettre: Mail, origines: Compass, candidats: GraduationCap, apporteurs: Handshake, 'prospects-apporteurs': UserSearch, collectes: Megaphone,
   carte: MapIcon, 'vue-ensemble': Gauge, passages: History, sites: Store, segments: Target, listes: List, linkedin: Linkedin, medias: Newspaper,
@@ -164,7 +165,7 @@ export function sectionsDeNavigation(
   features: ConsoleFeatures,
   owner = false,
   linkedin = false,
-  autres: Partial<Pick<DrapeauxMenu, 'envoi' | 'apporteurs_reseau' | 'medias_ecrans'>> = {},
+  autres: Partial<Pick<DrapeauxMenu, 'envoi' | 'apporteurs_reseau' | 'medias_ecrans' | 'a_valider'>> = {},
   /** V1-29 — les droits du compte. Absent : pas de filtre (gardes) ; présent, même vide : seules les entrées permises. */
   permissions?: ReadonlySet<string>,
 ): NavSection[] {
@@ -218,7 +219,7 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
   const identite = visibles.envoi;
   const deuxProduits = visibles.crm && visibles.envoi;
   const linkedin = useFileLinkedin(espace !== 'envoi');
-  const sections = espace === 'envoi' ? sectionsEnvoi(features) : sectionsDeNavigation(features, owner, linkedin, { envoi: visibles.envoi }, permissions);
+  const sections = espace === 'envoi' ? sectionsEnvoi(features) : sectionsDeNavigation(features, owner, linkedin, { envoi: visibles.envoi, a_valider: features.lectures?.a_valider === true }, permissions);
   const dansEnvoi = espace === 'envoi' && visibles.envoi;
   const { data: compteursEnvoi } = useCompteursEnvoi(dansEnvoi);
   const { data: etatEnvois } = useEtatEnvois(dansEnvoi);

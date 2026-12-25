@@ -13,6 +13,7 @@ export const handlers: HttpHandler[] = [
       console_v2: produits.crm === 'actif',
       universes: { business: produits.crm === 'actif', vivier: false, apporteurs: produits.crm === 'actif' },
       produits,
+      lectures: { a_valider: produits.crm === 'actif' },
     });
   }),
 ];

@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Card, Chiffre, EmptyState, KpiCard, PageHeader, QueryErrorState, SearchInput } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, messageExport } from "@/lib/api";
 import { refuserDegrade } from "@/lib/lecture";
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { toast } from "sonner";
@@ -76,8 +76,8 @@ export function JournalistsListPage() {
       a.remove();
       URL.revokeObjectURL(url);
       toast.success("Export CSV téléchargé");
-    } catch {
-      toast.error("Erreur lors de l'export");
+    } catch (e) {
+      toast.error(messageExport(e, "Erreur lors de l'export"));
     } finally {
       setExporting(false);
     }

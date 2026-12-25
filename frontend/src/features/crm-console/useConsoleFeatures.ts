@@ -41,7 +41,7 @@ export interface ConsoleFeatures {
    * R1, R2 — lectures que ce compte peut demander dans cet espace. `false` : la route répondrait 403 ou 404, on ne
    * l'appelle pas. ABSENT (ancien serveur) : on ne sait pas, on demande comme avant.
    */
-  lectures?: { linkedin?: boolean; origines?: boolean };
+  lectures?: { linkedin?: boolean; origines?: boolean; /** MC-07 : module allumé ET droit présent. Absent ou `false` : pas d'entrée de menu. */ a_valider?: boolean };
 }
 
 /** Sans `produits` côté serveur : le CRM seul, comme aujourd'hui. */

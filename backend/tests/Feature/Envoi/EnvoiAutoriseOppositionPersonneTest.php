@@ -9,8 +9,10 @@
  */
 
 use App\Crm\Opposition\StatutOpposition;
+use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Envoi\Gardes\DemandeEnvoi;
 use App\Envoi\Gardes\EnvoiAutorise as P;
+use App\Envoi\Sequence\LecteurFicheDb;
 use App\Socle\Espace\FonctionsEspace;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -192,4 +194,25 @@ test('P0 — échec fermé : une erreur de lecture de `opt_out` fait ÉCHOUER la
     DB::statement('ALTER TABLE opt_out RENAME TO opt_out_zz_panne');
 
     expect(fn () => oppStatut($ws, OPP_ADRESSE))->toThrow(QueryException::class);
+});
+
+test('profil LinkedIn opposé : la porte refuse le départ, lu sur la fiche ; profil libre ou lien illisible : rien ne change ; registre illisible : rien ne part', function () {
+    $now = new DateTimeImmutable('2026-12-01 10:00:00', new DateTimeZone('Europe/Paris'));
+    $ws = oppEspace($now);
+    $org = F::fiche($ws, 'ZZ', ['siren' => '732829320', 'country_code' => 'FR']);
+    $contact = F::contact($ws, $org, 'Zed', 'Zz', ['email' => OPP_ADRESSE, 'email_status' => 'valid', 'linkedin_url' => 'https://www.linkedin.com/company/zz/']);
+    $demande = function () use ($ws, $contact, $now): DemandeEnvoi {
+        $f = WorkspaceContext::run($ws, fn () => (new LecteurFicheDb)->lire($ws, $contact));
+
+        return new DemandeEnvoi($ws, $f->email, $f->occurrences, 'FR', null, OPP_DOMAINE, 'ZZ Expediteur SAS', $now->modify('-5 days'), null, 'federations', true);
+    };
+    expect(P::verifier($demande(), $now)->refus)->toBeNull();
+    DB::table('contacts')->where('id', $contact)->update(['linkedin_url' => 'https://fr.linkedin.com/in/zz.cible?trk=x']);
+    expect(P::verifier($demande(), $now)->refus)->toBeNull();
+
+    WorkspaceContext::run($ws, fn () => (new RegistreOppositionLinkedin)->inscrire($ws, 'https://www.linkedin.com/in/zz.cible', 'fictive', 'test', 'manuel'));
+    expect(P::verifier($demande(), $now)->refus)->toBe(P::OPPOSITION_REGISTRE)->and(P::oppositionSeule($demande()))->toBe(P::OPPOSITION_REGISTRE);
+
+    DB::statement('ALTER TABLE envoi_oppositions_linkedin RENAME TO zz_registre');
+    expect(fn () => P::verifier($demande(), $now))->toThrow(RuntimeException::class);
 });

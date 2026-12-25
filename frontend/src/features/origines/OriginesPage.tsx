@@ -14,6 +14,7 @@ import { Link } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { Button, Card, PageHeader, Tabs, TableScroll } from '@/components/ui';
 import { useConsoleFeaturesQuery } from '@/features/crm-console/useConsoleFeatures';
+import { messageExport } from '@/lib/api';
 import {
   FILTRES_VIDES, erreurFiltres, estRefuse, exporterCsv, filtresActifs, lire, parametres, statutHttp,
   type Apercu, type Filtres, type LignePersonne, type LigneMot, type LigneReseau, type PointTendance,
@@ -303,7 +304,7 @@ function Personnes({ params, filtres, total }: { params: Record<string, string>;
       const a = document.createElement('a');
       a.href = url; a.download = 'origines.csv'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
     },
-    onError: () => toast.error('L’export n’a pas pu aboutir. Réessayez dans un instant.'),
+    onError: (e) => toast.error(messageExport(e, 'L’export n’a pas pu aboutir. Réessayez dans un instant.')),
   });
   return (
     <Etat q={q}>

@@ -112,6 +112,12 @@ interface DepotSocle
     /** Commande locale uniquement (artisan). `$decision` : feu vert accordé qui autorise la sortie, écrit au journal ; sans lui, l'envoi ne continue pas. */
     public function eteindreTemoins(string $workspaceId, string $auteur, ?int $decision = null): void;
 
+    /** Commande locale : retour au mode témoins, journalisé avec le feu vert alors en vigueur (il ne permettra plus de sortie). Vrai s'il était déjà actif. */
+    public function rallumerTemoins(string $workspaceId, string $auteur, string $motif, ?int $decision): bool;
+
+    /** Injections réservées dont l'issue n'est pas encore écrite, tous jours confondus : elles ont pu partir ou partir encore. */
+    public function injectionsSansIssue(string $workspaceId): int;
+
     /**
      * Commande locale : ajoute un témoin (empreinte HMAC seulement, jamais l'adresse), journalisé dans la MÊME
      * transaction. Idempotent : un doublon n'est pas une erreur. Vrai si le témoin est nouveau.

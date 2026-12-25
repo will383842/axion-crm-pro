@@ -49,7 +49,7 @@ use Throwable;
  *      et JAMAIS de renvoi automatique sauf serveur dédoublonnant par clé (RenvoiParMemeCle). Deux workers ne
  *      peuvent pas dépasser le plafond : la réservation est comptée sous le même verrou.
  * Le jour est le jour civil d'Europe/Paris (JourEnvoi).
- * Le mode témoins ne s'éteint que par `envoi:temoins-off` (voir DepotSocle).
+ * Le mode témoins ne s'éteint que par `envoi:temoins-off` et se rallume par `envoi:temoins-on` (voir DepotSocle).
  */
 final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, ServeurEnvoi
 {
@@ -186,7 +186,7 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
 
         // (B) HORS de toute transaction : le seul endroit où le serveur est appelé.
         try {
-            $resultat = $this->serveur->injecter($message);
+            $resultat = $this->remettre($message);
         } catch (EnvoiRefuse|RefusDefinitifServeur $e) {
             // Refus CERTAIN (porte du serveur, 5xx définitif) : rien n'est parti, la place est rendue, pas d'alerte « incertaine ».
             $this->conclure($ws, $jour, $message, 'liberee', $fournisseur, null, $e instanceof RefusDefinitifServeur ? DepotTentatives::REFUSEE : null, $e instanceof RefusDefinitifServeur ? $e->codeSmtp : null);
@@ -228,6 +228,19 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
     }
 
     /**
+     * SEUL appel au serveur. Le mode témoins est relu ici, hors verrou : `envoi:temoins-on` a pu passer depuis la réservation. Refus
+     * CERTAIN (rien n'est parti). Ce qui passe malgré tout entre cette lecture et l'appel est attendu par la commande.
+     */
+    private function remettre(MessageAEnvoyer $message): ResultatInjection
+    {
+        if ($this->depot->modeTemoins($message->workspaceId) && ! $this->depot->estTemoin($message->workspaceId, $message->destinataire)) {
+            throw EnvoiRefuse::horsTemoins();
+        }
+
+        return $this->serveur->injecter($message);
+    }
+
+    /**
      * Rejeu d'une clé déjà réservée.
      *   - `acceptee` : le message est parti, le serveur n'est PAS rappelé (l'identifiant conservé est rendu) ;
      *   - `reservee` / `a_verifier` : renvoi seulement si le serveur dédoublonne lui-même (Kumo, simulateur), sinon JAMAIS ;
@@ -247,7 +260,7 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
             throw EnvoiRefuse::issueIncertaine($alerteDejaEmise); // `reservee` ou `a_verifier` en SMTP direct : on perd plutôt que de doubler
         }
         try {
-            $resultat = $this->serveur->injecter($message);
+            $resultat = $this->remettre($message);
         } catch (EnvoiRefuse|RefusDefinitifServeur|EnvoiSmtpRefuse|ServeurEnvoiRefuse $e) {
             // Refus CERTAIN d'un rejeu depuis `reservee` : la place est rendue. Depuis `a_verifier`, l'envoi précédent est
             // peut-être parti : la place reste prise.

@@ -344,6 +344,27 @@ final class DepotSocleDb implements DepotSocle
         });
     }
 
+    public function rallumerTemoins(string $workspaceId, string $auteur, string $motif, ?int $decision): bool
+    {
+        return DB::transaction(function () use ($workspaceId, $auteur, $motif, $decision): bool {
+            $deja = $this->modeTemoins($workspaceId);
+            $this->journaliser($workspaceId, 'temoins_on', $auteur, ['motif' => $motif, 'decision' => $decision, 'deja_actif' => $deja]);
+            $this->ecrireDrapeaux($workspaceId, false, fn () => DB::statement(
+                'INSERT INTO envoi_drapeaux (workspace_id, mode_temoins) VALUES (?, true)
+                 ON CONFLICT (workspace_id) DO UPDATE SET mode_temoins = true, mis_a_jour_le = now()',
+                [$workspaceId],
+            ));
+
+            return $deja;
+        });
+    }
+
+    public function injectionsSansIssue(string $workspaceId): int
+    {
+        return WorkspaceContext::run($workspaceId, fn (): int => DB::table('envoi_journal_commandes')->where('workspace_id', $workspaceId)
+            ->where('commande', 'injection')->where('statut', 'reservee')->whereNotExists(fn ($q) => $this->conclusion($q, null))->count());
+    }
+
     public function ajouterTemoin(string $workspaceId, string $adresse, string $fournisseur, string $libelle, string $auteur): bool
     {
         $empreinte = EmpreinteTemoin::pourDecision($adresse);

@@ -10,7 +10,6 @@ use App\Envoi\Depot\DepotSocle;
 use App\Support\WorkspaceContext;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\AccordFeuVert;
@@ -40,8 +39,7 @@ function xaEspace(): string
 {
     $id = (string) Str::uuid();
     DB::table('workspaces')->insert(['id' => $id, 'name' => 'Xa', 'slug' => 'xa-' . substr($id, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
-    AccordFeuVert::poser($id); // la sortie des témoins exige un feu vert accordé
-    Artisan::call('envoi:temoins-off', ['workspace' => $id, '--auteur' => 'test']);
+    AccordFeuVert::sortirDesTemoins($id);
     WorkspaceContext::run($id, fn () => DB::table('envoi_journal_commandes')->insert([
         'workspace_id' => $id, 'commande' => 'tableau_valide', 'auteur' => 'test', 'details' => '{}',
         'jour' => '2026-11-10', 'cree_le' => '2026-11-10 08:00:00+01',

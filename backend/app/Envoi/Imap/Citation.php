@@ -5,7 +5,8 @@ namespace App\Envoi\Imap;
 /**
  * Sépare ce que la personne a ÉCRIT du message d'origine cité (Outlook, Gmail, Apple Mail, Thunderbird, Yahoo, mobiles ; fr et en). Fonction pure.
  *
- *  - Ligne marquée « > » (le HTML `<blockquote>` cité y est ramené par `ExtraitTexte`) : citée, frontière CERTAINE.
+ *  - Ligne marquée « > » (le HTML `<blockquote>` cité y est ramené par `ExtraitTexte`) : citée, donc jamais attribuée à la personne ;
+ *    elle a pourtant pu écrire DANS la citation : ces lignes sont `incertain` elles aussi. Ce qui suit n'est plus cité.
  *  - En-tête de citation (« De : / Envoyé : », « Le … a écrit : », « -----Message d'origine----- ») suivi de lignes NON marquées :
  *    rien ne dit où la citation finit. Tout ce qui suit est `incertain`, en-tête compris : ni ignoré, ni attribué à la personne.
  */
@@ -29,6 +30,8 @@ final class Citation
         $ecrit = $incertain = [];
         for ($i = 0, $n = count($lignes); $i < $n; $i++) {
             if (self::marquee($lignes[$i])) {
+                $incertain[] = $lignes[$i];
+
                 continue;
             }
             $entete = self::entete($lignes, $i);
@@ -43,7 +46,7 @@ final class Citation
                 $i++;
             }
             if ($i < $n && ! self::marquee($lignes[$i])) {
-                array_push($incertain, ...array_filter(array_slice($lignes, $i), static fn (string $l): bool => ! self::marquee($l)));
+                array_push($incertain, ...array_slice($lignes, $i));
                 break;
             }
             $i--;

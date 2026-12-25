@@ -35,18 +35,46 @@ final class ExtraitTexte
         // On borne AVANT d'analyser (un HTML énorme ne doit pas coûter cher), mais
         // assez large pour que les balises <style>/<head> n'occupent pas tout le budget.
         $html = substr($html, 0, 200_000);
-        $html = Pcre::remplacer('#<(script|style|head)\b[^>]*>.*?</\1\s*>#is', ' ', $html);
-        $html = str_replace([self::CITE, self::RETRAIT, self::FIN], '', $html);
+        $html = self::sansBlocs(str_replace([self::CITE, self::RETRAIT, self::FIN, "\r\n", "\r"], ['', '', '', "\n", "\n"], $html));
+        // Les motifs ci-dessous s'arrêtent au « < » suivant : temps linéaire, même sans le JIT de PCRE.
+        $html = Pcre::remplacer('#<(https?://[^<>\s]+)>#i', ' $1 ', $html); // adresse entre chevrons (texte d'Outlook) : pas une balise
+        // Notre lien de pied garde son adresse : c'est elle qui le distingue d'un « Se désinscrire » écrit par la personne.
+        $html = Pcre::remplacerPar('#<a\b([^<>]*)>((?:[^<]|<(?!/?a\b)){0,500}+)</a#i', static function (array $m): string {
+            $lien = Pcre::groupes('#\bhref\s*=\s*["\']?\s*(https?://[^"\'\s]+)#i', $m[1]);
+            $texte = trim(Citation::normaliser(html_entity_decode(strip_tags($m[2]), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+
+            return $lien !== null && $texte === 'se desinscrire' ? "<a>{$m[2]} : {$lien[0]}</a" : $m[0];
+        }, $html);
         // Un `<blockquote>` nu n'est qu'un retrait : la personne a pu y écrire. Seul celui que la messagerie déclare cité est une citation.
-        $html = Pcre::remplacer('#<blockquote\b[^>]*(type\s*=\s*["\']?cite|\bcite\s*=|gmail_quote|protonmail_quote)[^>]*>#i', "\n" . self::CITE . "\n", $html);
-        $html = Pcre::remplacer('#<blockquote\b[^>]*>#i', "\n" . self::RETRAIT . "\n", $html);
+        $html = Pcre::remplacerPar('#<blockquote\b([^<>]*)>#i', static fn (array $m): string => "\n"
+            . (Pcre::correspond('#type\s*=\s*["\']?cite|\bcite\s*=|gmail_quote|protonmail_quote#i', $m[1]) ? self::CITE : self::RETRAIT) . "\n", $html);
         $html = Pcre::remplacer('#</blockquote\s*>#i', "\n" . self::FIN . "\n", $html);
         $html = Pcre::remplacer('#<br\s*/?>|</?(p|div|li|tr|h[1-6]|hr)\b[^>]*>#i', "\n", $html);
         $texte = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        $texte = Pcre::remplacer('/[ \t\x{00A0}]+/u', ' ', $texte);
+        $texte = Pcre::remplacer('/[ \t\f\x0B\x{00A0}]+/u', ' ', $texte);
         $texte = Pcre::remplacer('/\s*\n\s*/u', "\n", $texte);
 
         return self::borner(self::marquerCitations(trim($texte)));
+    }
+
+    /** Retire `<script>`, `<style>` et `<head>` avec leur contenu. Chaque fermeture n'est cherchée qu'une fois : temps linéaire. */
+    private static function sansBlocs(string $html): string
+    {
+        foreach (['script', 'style', 'head'] as $nom) {
+            $sortie = '';
+            $ici = 0;
+            while (preg_match("#<{$nom}\\b[^<>]*>#i", $html, $debut, PREG_OFFSET_CAPTURE, $ici) === 1
+                && preg_match("#</{$nom}\\s*+>#i", $html, $fin, PREG_OFFSET_CAPTURE, $debut[0][1]) === 1) {
+                $sortie .= substr($html, $ici, $debut[0][1] - $ici) . ' ';
+                $ici = $fin[0][1] + strlen($fin[0][0]);
+            }
+            if (preg_last_error() !== PREG_NO_ERROR) {
+                throw new EchecAnalyse('preg_match : ' . preg_last_error_msg());
+            }
+            $html = $sortie . substr($html, $ici);
+        }
+
+        return $html;
     }
 
     /** Trop long : les lignes citées (« > ») partent d'abord, pour garder ce que la personne a écrit SOUS la citation. */
@@ -54,8 +82,8 @@ final class ExtraitTexte
     {
         if (mb_strlen($texte) > self::LIMITE) {
             $lignes = Pcre::decouper('/\R/u', $texte);
-            // Une ligne par citation reste : c'est elle qui prouve que la suite n'est plus citée.
-            $texte = implode("\n", array_filter($lignes, static fn (string $l, int $i): bool => ! Citation::marquee($l) || ! Citation::marquee($lignes[$i - 1] ?? ''), ARRAY_FILTER_USE_BOTH));
+            // Restent la première ligne de chaque citation (elle prouve que la suite n'est plus citée) et tout mot d'arrêt (un doute à garder).
+            $texte = implode("\n", array_filter($lignes, static fn (string $l, int $i): bool => ! Citation::marquee($l) || ! Citation::marquee($lignes[$i - 1] ?? '') || Classificateur::motDArret($l), ARRAY_FILTER_USE_BOTH));
         }
 
         return mb_substr($texte, 0, self::LIMITE);

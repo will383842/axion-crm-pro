@@ -8,6 +8,7 @@
 use App\Envoi\Imap\LecteurBoiteWebklex;
 use App\Envoi\Imap\MessageBrut;
 use App\Envoi\Imap\RegistreMessagesEnvoyes;
+use App\Envoi\Reponses\ServiceReponses;
 use App\Support\ListeSuppression;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -148,3 +149,30 @@ test('lettre d\'information d\'un prospect (« se désinscrire » en pied, en-t�
     expect(rsoEvenement($this->banc->ws)->statut)->toBe('a_rattacher')->and(DB::table('envoi_oppositions')->count())->toBe(0)
         ->and($this->banc->inscriptionDe(1)->motif_arret)->toBe('reponse');
 });
+
+test('STOP tapé dans la citation, sous « pas intéressé », « absent » ou « en congés » : aucune relance, un humain tranche', function (string $haut, bool $rattache) {
+    $fil = $rattache ? "In-Reply-To: <{$this->banc->messageId($this->a->id)}>\r\n" : '';
+    $texte = "{$haut}\r\n\r\nDe : Banc <contact@banc.example.test>\r\nEnvoyé : lundi\r\nObjet : Objet 1\r\n\r\nCorps 1\r\nSe désinscrire : https://app.example.test/d/abc\r\n\r\nSe désinscrire";
+    $html = "<p>{$haut}</p><blockquote type=\"cite\">Le 16 nov. 2026 à 10:00, Banc a écrit :<br>Corps 1<p>STOP, ne m'écrivez plus</p><a href=\"https://app.example.test/d/abc\">Se désinscrire</a></blockquote>";
+    foreach (['text/plain' => $texte, 'text/html' => $html] as $type => $corps) {
+        DB::beginTransaction();
+        $this->banc->lecteur = null; // une boîte neuve par forme
+        $this->banc->releve(rsoLire($this->adresse, 'RE: Objet 1', $corps, $fil, $type));
+        expect($this->banc->inscriptionDe(1)->motif_arret)->toBe('reponse', $type)
+            ->and(DB::table('envoi_reponses_classements')->where('workspace_id', $this->banc->ws)->pluck('classement')->all())->toBe(['a_rattacher'], $type)
+            ->and(ServiceReponses::nonTraitees($this->banc->ws))->toBe(1, $type);
+        $this->banc->tic(BancCampagne::jour('10:00', 3));
+        expect(DB::table('envoi_messages')->where('inscription_id', $this->a->id)->count())->toBe(1, $type);
+        DB::rollBack();
+    }
+})->with(['Pas intéressé.', "Je suis absent jusqu'au 30 novembre.", 'Je suis en congés.'])->with(['rattaché' => [true], 'non rattaché' => [false]]);
+
+test('objet encodé (RFC 2047) : décodé avant lecture, la demande par le lien est reconnue', function (string $objet, string $lu) {
+    $m = rsoLire($this->adresse, $objet, 'Message automatique de la messagerie.', "Auto-Submitted: auto-generated\r\n");
+    expect($m->sujet)->toBe($lu);
+    $this->banc->releve($m);
+    expect(rsoOpposee($this->adresse))->toBeTrue();
+})->with([
+    ['=?UTF-8?Q?D=C3=A9sinscription?=', 'Désinscription'], ['=?utf-8?Q?STOP?=', 'STOP'], ['=?iso-8859-1?B?ROlzaW5zY3JpcHRpb24=?=', 'Désinscription'],
+    ["=?UTF-8?Q?D=C3=A9sins?=\r\n =?UTF-8?Q?cription?=", 'Désinscription'],
+]);

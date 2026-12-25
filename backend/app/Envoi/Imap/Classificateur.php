@@ -54,8 +54,11 @@ final class Classificateur
     /** Objet ENTIER d'une demande par le lien `mailto:` (le nôtre est « STOP » ; certaines messageries écrivent le leur). */
     private const OBJET_LIEN = '/^(stop|unsubscribe|desinscription|se desinscrire|desabonnement|se desabonner|remove)$/';
 
-    /** Notre lien de pied de page, seul sur sa ligne ; le groupe 1 est son adresse (elle peut manquer en HTML). */
-    private const LIGNE_PIED = '/^\W*se desinscrire\s*:?\s*([<(\[]?\s*https?:\S+)?\W*$/';
+    /**
+     * Notre lien de pied de page : TOUJOURS avec son adresse (le HTML la garde, voir `ExtraitTexte`), parfois rejetée à la ligne suivante.
+     * « Se désinscrire » sans adresse n'est donc pas notre pied : la personne a pu l'écrire.
+     */
+    private const PIED = '/^[^a-z0-9\n]*+se desinscrire[^a-z0-9]*+https?:\S+[^a-z0-9\n]*$/m';
 
     /** Au-delà, un message à objet d'absence est une vraie réponse automatique (D1) ; en dessous, c'est peut-être un STOP. */
     private const TEXTE_COURT_MAX = 40;
@@ -197,8 +200,8 @@ final class Classificateur
     }
 
     /**
-     * Un STOP figure là où l'on ne sait pas qui parle (sous un en-tête de citation sans marques, ou notre pied de page recopié sans
-     * en-tête), et la personne n'en a pas écrit d'autre : une personne doit lire, jamais une règle.
+     * Un STOP (ou une menace) figure là où l'on ne sait pas qui parle : sous un en-tête de citation, dans une citation, ou près de notre pied
+     * recopié sans en-tête. Si la personne n'a pas écrit d'autre STOP, une personne doit lire, jamais une règle.
      */
     public static function stopIncertain(string $corps): bool
     {
@@ -211,36 +214,29 @@ final class Classificateur
         }
     }
 
-    /** @return array{0: string, 1: bool} ce que la personne a écrit (normalisé, sans notre lien de pied de page), et s'il y a un doute */
+    /** Un mot de STOP ou de menace figure dans ce texte. */
+    public static function motDArret(string $texte): bool
+    {
+        return self::contient(Citation::normaliser($texte), [...self::MOTS_STOP, ...self::MOTS_HOSTILES]);
+    }
+
+    /** @return array{0: string, 1: bool} ce que la personne a écrit (normalisé, sans notre pied de page), et s'il y a un doute */
     private static function lire(string $corps): array
     {
         $parties = Citation::separer(mb_substr($corps, 0, ExtraitTexte::LIMITE));
-        [$ecrit, $piedEcrit] = self::sansPied($parties['ecrit'], false);
-        [$incertain] = self::sansPied($parties['incertain'], true);
+        $ecrit = self::lignes($parties['ecrit']);
+        $sansPied = Pcre::remplacer(self::PIED, '', $ecrit);
 
-        return [$ecrit, $piedEcrit || self::contient($incertain, self::MOTS_STOP)];
+        return [
+            Citation::normaliser($sansPied),
+            $sansPied !== $ecrit || self::motDArret(Pcre::remplacer(self::PIED, '', self::lignes($parties['incertain']))),
+        ];
     }
 
-    /**
-     * Retire les lignes de notre pied de page. Sans adresse, « Se désinscrire » seul a pu être ÉCRIT par la personne : gardé hors citation.
-     *
-     * @return array{0: string, 1: bool} texte normalisé, et si une ligne a été retirée
-     */
-    private static function sansPied(string $texte, bool $cite): array
+    /** Lignes normalisées, sans marque de citation ni ligne vide. */
+    private static function lignes(string $texte): string
     {
-        $gardees = [];
-        $retiree = false;
-        foreach (explode("\n", $texte) as $ligne) {
-            $ligne = trim(Citation::normaliser($ligne));
-            $pied = Pcre::groupes(self::LIGNE_PIED, $ligne);
-            if ($pied !== null && ($cite || ($pied[0] ?? '') !== '')) {
-                $retiree = true;
-            } else {
-                $gardees[] = $ligne;
-            }
-        }
-
-        return [implode(' ', $gardees), $retiree];
+        return implode("\n", array_filter(array_map(static fn (string $l): string => trim(Citation::normaliser($l), ' >'), explode("\n", $texte)), static fn (string $l): bool => $l !== ''));
     }
 
     /** @param list<string> $mots */

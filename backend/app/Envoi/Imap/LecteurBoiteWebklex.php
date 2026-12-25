@@ -162,7 +162,7 @@ final class LecteurBoiteWebklex implements LecteurBoite
             }
             $entete = (string) ($message->getHeader()->raw ?? '');
             $references = array_values(array_filter(Pcre::decouper('/[\s,]+/', trim(self::texte($message->getReferences()) ?? '')), static fn (string $r): bool => $r !== ''));
-            $sujet = self::texte($message->getSubject()) ?? '';
+            $sujet = self::decoder(self::texte($message->getSubject()) ?? '');
             try {
                 $enTetes = AnalyseDsn::enTetes($entete);
                 $dsn = ['statut' => null, 'messageId' => null, 'destinataire' => null];
@@ -340,6 +340,14 @@ final class LecteurBoiteWebklex implements LecteurBoite
     private function config(): Config
     {
         return $this->config ??= Config::make();
+    }
+
+    /** Objet encodé (RFC 2047, `=?UTF-8?Q?…?=`) : la bibliothèque le rend tel quel. Indécodable : gardé tel quel. */
+    private static function decoder(string $sujet): string
+    {
+        $lu = str_contains($sujet, '=?') ? @iconv_mime_decode($sujet, ICONV_MIME_DECODE_CONTINUE_ON_ERROR, 'UTF-8') : false;
+
+        return is_string($lu) && trim($lu) !== '' ? trim($lu) : $sujet;
     }
 
     private static function texte(mixed $attribut): ?string

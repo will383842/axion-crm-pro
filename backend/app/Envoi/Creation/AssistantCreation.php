@@ -334,7 +334,7 @@ final class AssistantCreation
             throw ErreurCreation::invalide('exclusions_illisibles', $e->getMessage() . ' Rien n\'a été enregistré.');
         }
         if (str_contains(json_encode($cible, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), '@')) {
-            throw ErreurCreation::invalide('validation', 'La cible ne contient aucune adresse e-mail : choisissez une liste, une audience ou une étiquette.');
+            throw ErreurCreation::invalide('validation', 'La cible ne contient aucune adresse e-mail : choisissez une liste, un segment ou une étiquette.');
         }
         $cible['libelle'] = is_string($cible['libelle'] ?? null) && trim($cible['libelle']) !== '' ? $cible['libelle'] : $cible['reference'];
 

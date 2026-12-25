@@ -75,13 +75,13 @@ describe('AudienceBuilderPage — rendu', () => {
   it('affiche les cinq blocs de critères, et la création est VERROUILLÉE à l’arrivée', async () => {
     await renderScreen(<AudienceBuilderPage />, { path: PATH, landingRoutes: LANDING });
 
-    expect(screen.getByRole('heading', { name: 'Nouvelle audience' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Nouveau segment' })).toBeVisible();
     for (const titre of ['Informations', 'Géographie', 'Taille et secteur', 'Qualité et statut', 'Étiquettes personnalisées']) {
       expect(screen.getByRole('heading', { name: titre })).toBeVisible();
     }
 
     // Sans nom, on ne peut pas créer — et l'écran DIT pourquoi.
-    expect(screen.getByRole('button', { name: /Créer l'audience/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Créer le segment' })).toBeDisabled();
     expect(
       screen.getByText('Donnez un nom et au moins un critère.'),
     ).toBeVisible();
@@ -179,7 +179,7 @@ describe('AudienceBuilderPage — parcours', () => {
       handlers: [apercu.handler, creation.handler],
     });
 
-    const bouton = screen.getByRole('button', { name: /Créer l'audience/ });
+    const bouton = screen.getByRole('button', { name: 'Créer le segment' });
     expect(bouton).toBeDisabled();
 
     await user.type(screen.getByPlaceholderText(/PME Île-de-France IT/), 'PME IDF — prêtes outreach');

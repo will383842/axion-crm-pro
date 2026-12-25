@@ -60,7 +60,7 @@ const LABELS: Record<string, string> = {
   '/evenements': 'Événements',
   // Ciblage
   '/audiences': 'Segments',
-  '/audiences/new': 'Nouvelle audience',
+  '/audiences/new': 'Nouveau segment',
   '/listes': 'Listes',
   // Alimenter la base
   '/collectes': 'Collectes d’entreprises',

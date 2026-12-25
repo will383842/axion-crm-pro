@@ -45,7 +45,7 @@ export function NouvelleCampagnePage() {
       surTitre={NOM_DU_PRODUIT[produit]}
       subtitle={
         <>
-          Étiquette, audience ou liste · 5 étapes · <strong className="font-semibold text-slate-700">rien ne part seul</strong>.
+          Étiquette, segment ou liste · 5 étapes · <strong className="font-semibold text-slate-700">rien ne part seul</strong>.
         </>
       }
     />
@@ -85,10 +85,10 @@ export function NouvelleCampagnePage() {
         <EmptyState
           icon={<Tags />}
           title="Rien à cibler"
-          description="Créez une audience, une liste ou une étiquette dans le CRM pour pouvoir écrire à des personnes."
+          description="Créez un segment, une liste ou une étiquette dans le CRM pour pouvoir écrire à des personnes."
           action={
             <div className="flex flex-wrap justify-center gap-2">
-              <Link to="/audiences" className="inline-flex h-9 items-center rounded-lg bg-produit px-4 text-sm font-medium text-white hover:bg-produit-fonce">Ouvrir les audiences</Link>
+              <Link to="/audiences" className="inline-flex h-9 items-center rounded-lg bg-produit px-4 text-sm font-medium text-white hover:bg-produit-fonce">Ouvrir les segments</Link>
               <Button variant="secondary" onClick={() => { setAuReseau(true); }}>Écrire aux apporteurs</Button>
             </div>
           }

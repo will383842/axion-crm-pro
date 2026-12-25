@@ -251,6 +251,13 @@ Schedule::command('audiences:full-refresh')
     ->withoutOverlapping(120)
     ->onOneServer();
 
+// Rattrapage : la nuit peut être coupée (déploiement, panne). Seulement les segments non rafraîchis depuis plus de 20 h ;
+// jamais en même temps que le passage de 04:00 (verrou pris par la commande elle-même).
+Schedule::command('audiences:full-refresh --non-rafraichis-depuis=20')
+    ->dailyAt('08:30')
+    ->withoutOverlapping(120)
+    ->onOneServer();
+
 // Sprint Pipeline 360° — Re-scrape mensuel companies archivées sans email
 //
 // A09-012 / B17-007 (audit 360) : le commentaire qui tenait ici renvoyait la

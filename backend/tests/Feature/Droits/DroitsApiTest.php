@@ -2,6 +2,7 @@
 
 use App\Models\User;
 use App\Models\Workspace;
+use App\Support\LibellesDroits;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -32,19 +33,36 @@ function l810Compte(string $espaceId, string $role): User
     return $u;
 }
 
-test('la réponse a exactement la forme du contrat, avec les libellés français du seeder', function () {
+test('la réponse a exactement la forme du contrat, avec des libellés en mots simples', function () {
     $r = $this->actingAs(l810Compte($this->espace->id, 'owner'))->getJson('/api/v1/crm/droits')->assertOk()->json();
 
     expect(array_keys($r))->toBe(['roles', 'permissions'])
         ->and(array_column($r['roles'], 'nom'))->toBe(['owner', 'admin', 'operator', 'viewer'])
-        ->and($r['roles'][3]['libelle'])->toBe('Lecture seule')
-        ->and($r['permissions'])->toContain(['nom' => 'users.manage', 'libelle' => 'Gérer utilisateurs']);
+        ->and($r['roles'][3]['libelle'])->toBe('Lecteur : lecture seule')
+        ->and($r['permissions'])->toContain(['nom' => 'users.manage', 'libelle' => 'Gérer les utilisateurs']);
     foreach ($r['roles'] as $role) {
         expect(array_keys($role))->toBe(['nom', 'libelle', 'permissions'])->and($role['permissions'])->toBeList();
     }
     foreach ($r['permissions'] as $permission) {
         expect(array_keys($permission))->toBe(['nom', 'libelle']);
     }
+});
+
+test('aucun mot technique à l’écran, et chaque droit de la base a son libellé simple', function () {
+    $r = $this->actingAs(l810Compte($this->espace->id, 'owner'))->getJson('/api/v1/crm/droits')->assertOk()->json();
+    $libelles = [...array_column($r['roles'], 'libelle'), ...array_column($r['permissions'], 'libelle')];
+
+    expect(implode(' | ', $libelles))->not->toMatch('/audit|log|llm|router|usage|prox|scrap|workspace|crud|pii/i')
+        ->toContain('Voir le journal des actions', 'peut créer et modifier, sans supprimer', 'Configurer les serveurs relais')
+        ->and(array_values(array_diff(array_column($r['permissions'], 'nom'), array_keys(LibellesDroits::PERMISSIONS))))->toBe([]);
+});
+
+test('un droit ajouté plus tard, sans libellé simple, garde sa description', function () {
+    DB::table('permissions')->insert(['name' => 'zz.essai', 'guard_name' => 'web', 'description' => 'Droit d’essai', 'created_at' => now(), 'updated_at' => now()]);
+
+    $r = $this->actingAs(l810Compte($this->espace->id, 'owner'))->getJson('/api/v1/crm/droits')->assertOk();
+
+    expect($r->json('permissions'))->toContain(['nom' => 'zz.essai', 'libelle' => 'Droit d’essai']);
 });
 
 test('la matrice rendue est celle de la base, y compris après un retrait et pour un rôle sans droit', function () {

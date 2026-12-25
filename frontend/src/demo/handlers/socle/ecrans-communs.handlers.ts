@@ -267,9 +267,9 @@ export const handlers: HttpHandler[] = [
     await delai();
     const force = await repondreEtatForce(request, { roles: [], permissions: [] });
     if (force) return force;
-    const droits = [['companies.view', 'Voir entreprises'], ['companies.update', 'Éditer entreprises'], ['users.manage', 'Gérer utilisateurs'], ['workspaces.manage', 'Gérer workspaces']] as const;
+    const droits = [['companies.view', 'Voir les entreprises'], ['companies.update', 'Modifier les entreprises'], ['users.manage', 'Gérer les utilisateurs'], ['workspaces.manage', 'Gérer les espaces']] as const;
     const noms = droits.map(([nom]) => nom);
-    const roles = [['owner', 'Propriétaire', 4], ['admin', 'Administrateur', 3], ['operator', 'Opérateur', 2], ['viewer', 'Lecture seule', 1]] as const;
+    const roles = [['owner', 'Propriétaire : accès total', 4], ['admin', 'Administrateur : gère l’équipe', 3], ['operator', 'Opérateur : peut créer et modifier, sans supprimer', 2], ['viewer', 'Lecteur : lecture seule', 1]] as const;
     return HttpResponse.json({ roles: roles.map(([nom, libelle, n]) => ({ nom, libelle, permissions: noms.slice(0, n) })), permissions: droits.map(([nom, libelle]) => ({ nom, libelle })) });
   }),
 

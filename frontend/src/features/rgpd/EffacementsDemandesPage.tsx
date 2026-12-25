@@ -125,7 +125,7 @@ export function EffacementsDemandesPage() {
   else if (q.error !== null && q.data === undefined) {
     corps = estRefuse(q.error) ? (
       <AccesRefuse>
-        Vous n’avez aucun droit sur les demandes d’effacement. Le propriétaire les voit et les traite ; les rôles de lecture (viewer, operator, admin) peuvent seulement consulter la liste. Si vous pensez que c’est une erreur, parlez-en au propriétaire.
+        Vous n’avez aucun droit sur les demandes d’effacement. Le propriétaire les voit et les traite ; les rôles de lecture (lecteur, opérateur, administrateur) peuvent seulement consulter la liste. Si vous pensez que c’est une erreur, parlez-en au propriétaire.
       </AccesRefuse>
     ) : (
       <Erreur onRetry={() => void q.refetch()} />

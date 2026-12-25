@@ -120,7 +120,7 @@ export function SegmentContactsCarte() {
 
       <div className="flex flex-wrap items-center gap-3">
         <Button type="button" variant="secondary" loading={voir.isPending} onClick={() => voir.mutate()}>Aperçu</Button>
-        <Button type="button" disabled={motif !== null || creer.isPending} onClick={() => creer.mutate()}>Créer le segment</Button>
+        <Button type="button" disabled={motif !== null || creer.isPending} onClick={() => creer.mutate()}>Créer le segment de contacts</Button>
         {motif !== null && <span className="text-sm text-slate-500">{motif}</span>}
       </div>
     </Card>

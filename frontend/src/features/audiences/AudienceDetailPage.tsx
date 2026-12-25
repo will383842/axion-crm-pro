@@ -28,6 +28,7 @@ import {
   Tabs,
   type TabItem,
 } from '@/components/ui';
+import { AlerteMiseAJour } from './AlerteMiseAJour';
 import type { EmailAudience } from './AudiencesListPage';
 import { criteresLisibles } from './criteres-lisibles';
 import { useProduitsVisibles } from '@/features/socle/produits/useProduits';
@@ -136,7 +137,7 @@ export function AudienceDetailPage() {
   const refreshMutation = useMutation({
     mutationFn: async () => (await api.post<{ data: EmailAudience }>(`/audiences/${id}/refresh`)).data.data,
     onSuccess: () => {
-      toast.success('Audience rafraîchie');
+      toast.success('Segment mis à jour');
       void qc.invalidateQueries({ queryKey: ['audience', id] });
       void qc.invalidateQueries({ queryKey: ['audience-members', id] });
     },
@@ -146,7 +147,7 @@ export function AudienceDetailPage() {
   const deleteMutation = useMutation({
     mutationFn: async () => api.delete(`/audiences/${id}`),
     onSuccess: () => {
-      toast.success('Audience supprimée');
+      toast.success('Segment supprimé');
       void qc.invalidateQueries({ queryKey: ['audiences'] });
       void navigate({ to: '/audiences' });
     },
@@ -174,9 +175,9 @@ export function AudienceDetailPage() {
     return (
       <div>
         <EmptyState
-          title="Adresse d’audience invalide"
-          description={`L’adresse ne contient pas d’identifiant d’audience lisible (« ${String(audienceId ?? '')} »). Le lien est probablement tronqué.`}
-          action={<Link to="/audiences"><Button variant="secondary" size="sm">Retour aux audiences</Button></Link>}
+          title="Adresse de segment invalide"
+          description={`L’adresse ne contient pas d’identifiant de segment lisible (« ${String(audienceId ?? '')} »). Le lien est probablement tronqué.`}
+          action={<Link to="/audiences"><Button variant="secondary" size="sm">Retour aux segments</Button></Link>}
         />
       </div>
     );
@@ -184,7 +185,7 @@ export function AudienceDetailPage() {
   if (echecLecture) {
     return (
       <div>
-        <QueryErrorState error={error} contexte="cette audience" onRetry={() => void refetch()} />
+        <QueryErrorState error={error} contexte="ce segment" onRetry={() => void refetch()} />
       </div>
     );
   }
@@ -194,7 +195,7 @@ export function AudienceDetailPage() {
   if (!audience) {
     return (
       <div>
-        <ReponseVideState contexte="cette audience" onRetry={() => void refetch()} />
+        <ReponseVideState contexte="ce segment" onRetry={() => void refetch()} />
       </div>
     );
   }
@@ -211,7 +212,7 @@ export function AudienceDetailPage() {
         badge={
           <div className="flex items-center gap-2">
             <StatusPill tone={audience.is_active ? 'success' : 'neutral'} pulse={audience.is_active}>
-              {audience.is_active ? 'Active' : 'Inactive'}
+              {audience.is_active ? 'Actif' : 'Inactif'}
             </StatusPill>
             {audience.auto_refresh ? <StatusPill tone="info">Mise à jour auto</StatusPill> : null}
           </div>
@@ -235,7 +236,7 @@ export function AudienceDetailPage() {
               iconLeft={<Trash2 className="h-4 w-4" />}
               loading={deleteMutation.isPending}
               onClick={() => {
-                if (window.confirm(`Supprimer l'audience « ${audience.name} » ?`)) {
+                if (window.confirm(`Supprimer le segment « ${audience.name} » ?`)) {
                   deleteMutation.mutate();
                 }
               }}
@@ -245,6 +246,8 @@ export function AudienceDetailPage() {
           </>
         }
       />
+
+      <div className="mb-4 empty:hidden"><AlerteMiseAJour segment={audience} /></div>
 
       {/* KPIs */}
       <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -269,8 +272,8 @@ export function AudienceDetailPage() {
         <KpiCard
           tone={audience.is_active ? 'emerald' : 'slate'}
           label="Statut"
-          value={audience.is_active ? 'Active' : 'Inactive'}
-          sublabel={audience.is_active ? 'mise à jour chaque nuit' : 'jamais mise à jour seule'}
+          value={audience.is_active ? 'Actif' : 'Inactif'}
+          sublabel={audience.is_active && audience.auto_refresh ? 'mis à jour chaque nuit' : 'jamais mis à jour seul'}
         />
         <KpiCard
           tone={audience.auto_refresh ? 'amber' : 'slate'}
@@ -334,7 +337,7 @@ function MembersTab({
   // l'intention lisible et protège d'une inversion future.
   if (error !== null && error !== undefined && members.length === 0) {
     return (
-      <QueryErrorState error={error} contexte="les membres de cette audience" onRetry={onRetry} />
+      <QueryErrorState error={error} contexte="les membres de ce segment" onRetry={onRetry} />
     );
   }
   if (loading) {
@@ -460,11 +463,11 @@ function DestinatairesTab({ audience }: { audience: EmailAudience }) {
         {apercu.isLoading ? (
           <div className="flex h-24 items-center justify-center"><Spinner /></div>
         ) : apercu.error !== null ? (
-          <QueryErrorState error={apercu.error} contexte="les destinataires de cette audience" onRetry={() => void apercu.refetch()} />
+          <QueryErrorState error={apercu.error} contexte="les destinataires de ce segment" onRetry={() => void apercu.refetch()} />
         ) : apercu.data ? (
           <ApercuDestinatairesCarte apercu={apercu.data} />
         ) : (
-          <ReponseVideState contexte="les destinataires de cette audience" onRetry={() => void apercu.refetch()} />
+          <ReponseVideState contexte="les destinataires de ce segment" onRetry={() => void apercu.refetch()} />
         )}
       </Card>
     </div>
@@ -486,11 +489,11 @@ function CriteriaTab({ audience }: { audience: EmailAudience }) {
   return (
     <div className="space-y-3">
       <Card padding="md">
-        <h3 className="mb-3 text-sm font-semibold text-slate-900 dark:text-white">Critères de l’audience</h3>
+        <h3 className="mb-3 text-sm font-semibold text-slate-900 dark:text-white">Critères du segment</h3>
         {lignes.length === 0 ? (
           <p className="text-sm text-slate-500 dark:text-slate-400">Aucun critère : toutes les fiches sont retenues, sauf les fiches protégées et la presse.</p>
         ) : (
-          <ul className="space-y-1.5" aria-label="Critères de l’audience">
+          <ul className="space-y-1.5" aria-label="Critères du segment">
             {lignes.map((l, i) => (
               <li key={i} className="text-sm text-slate-700 dark:text-slate-300">
                 {l.bloc === 'Doit correspondre' ? null : (
@@ -520,7 +523,7 @@ function CampaignPlaceholderTab() {
           <h3 className="text-base font-semibold text-slate-900 dark:text-white">Bientôt : l’envoi d’e-mails</h3>
         </div>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          L’envoi d’e-mails à cette audience arrivera plus tard, avec le suivi des ouvertures
+          L’envoi d’e-mails à ce segment arrivera plus tard, avec le suivi des ouvertures
           et les relances automatiques.
         </p>
       </div>
@@ -599,7 +602,7 @@ function PreparationCampagneTab({ audience }: { audience: EmailAudience }) {
         ) : envoiVisible ? (
           <>
             <p className="text-sm text-slate-600">
-              L’assistant d’Envoi démarre avec cette audience comme cible. Rien ne part avant votre validation.
+              L’assistant d’Envoi démarre avec ce segment comme cible. Rien ne part avant votre validation.
             </p>
             <Link
               to="/envoi/campagnes/nouvelle"

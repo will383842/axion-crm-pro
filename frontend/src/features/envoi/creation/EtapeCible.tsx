@@ -21,7 +21,7 @@ const PUBLICS: { id: PublicVise; libelle: string }[] = [
   { id: 'segment', libelle: 'Un segment' },
 ];
 
-const LIBELLE_TYPE: Record<TypeAffiche, string> = { etiquette: 'Étiquette', audience: 'Audience', liste: 'Liste', carnet: 'Entreprise', tous: 'Tous les contacts' };
+const LIBELLE_TYPE: Record<TypeAffiche, string> = { etiquette: 'Étiquette', audience: 'Segment', liste: 'Liste', carnet: 'Entreprise', tous: 'Tous les contacts' };
 
 type EffetExclusion = NonNullable<NonNullable<ReturnType<typeof useEstimation>['data']>['exclusions_par_element']>[number];
 
@@ -214,7 +214,7 @@ export function EtapeCible({
           />
 
           <div className="mt-6 flex flex-wrap gap-2">
-            <BoutonRaisonne variant="primary" raison={saisie.cible === null ? 'Choisissez d’abord qui reçoit : une étiquette, une audience ou une liste.' : null} onClick={suite}>
+            <BoutonRaisonne variant="primary" raison={saisie.cible === null ? 'Choisissez d’abord qui reçoit : une étiquette, un segment ou une liste.' : null} onClick={suite}>
               Continuer : message
             </BoutonRaisonne>
           </div>

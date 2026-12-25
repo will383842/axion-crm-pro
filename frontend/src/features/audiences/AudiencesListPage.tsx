@@ -13,6 +13,7 @@ import {
   Users2, Plus, RefreshCw, Power, Trash2, MoreVertical, Clock,
 } from 'lucide-react';
 import { api, LectureDegradee, messageApiLisible } from '@/lib/api';
+import { AlerteMiseAJour } from './AlerteMiseAJour';
 import { AUDIENCES_KEY, chargerAudiences } from './listeAudiences';
 import {
   Button,
@@ -96,7 +97,7 @@ export function AudiencesListPage() {
 
   const refreshMutation = useMutation({
     mutationFn: async (id: number) => (await api.post<{ data: EmailAudience }>(`/audiences/${id}/refresh`)).data,
-    onSuccess: () => { toast.success('Audience rafraîchie'); void qc.invalidateQueries({ queryKey: ['audiences'] }); },
+    onSuccess: () => { toast.success('Segment mis à jour'); void qc.invalidateQueries({ queryKey: ['audiences'] }); },
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Mise à jour impossible'),
   });
   const toggleMutation = useMutation({
@@ -107,7 +108,7 @@ export function AudiencesListPage() {
   });
   const deleteMutation = useMutation({
     mutationFn: async (id: number) => api.delete(`/audiences/${id}`),
-    onSuccess: () => { toast.success('Audience supprimée'); void qc.invalidateQueries({ queryKey: ['audiences'] }); },
+    onSuccess: () => { toast.success('Segment supprimé'); void qc.invalidateQueries({ queryKey: ['audiences'] }); },
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Suppression impossible'),
   });
 
@@ -124,28 +125,28 @@ export function AudiencesListPage() {
             iconLeft={<Plus className="h-4 w-4" />}
             onClick={() => { void navigate({ to: '/audiences/new' }); }}
           >
-            Nouvelle audience
+            Nouveau segment
           </Button>
         }
       />
 
       {/* KPIs — masqués en cas d'échec : des zéros y seraient inventés. */}
       {echec ? null : <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3">
-        <KpiCard tone="sky"     label="Total audiences" value={chiffre(totals.all)}     sublabel="segments configurés" />
-        <KpiCard tone="emerald" label="Actives"         value={chiffre(totals.active)}  sublabel="mises à jour chaque nuit" />
-        <KpiCard tone="violet"  label="Membres cumul"   value={chiffre(totals.members)} sublabel="entreprises × audiences" />
+        <KpiCard tone="sky"     label="Total" value={chiffre(totals.all)}     sublabel="segments créés" />
+        <KpiCard tone="emerald" label="Actifs"          value={chiffre(totals.active)}  sublabel="mis à jour chaque nuit" />
+        <KpiCard tone="violet"  label="Membres cumul"   value={chiffre(totals.members)} sublabel="entreprises × segments" />
       </div>}
 
       {/* Body */}
       {echec ? (
-        <QueryErrorState error={degrade ? new LectureDegradee() : error} contexte="les audiences" onRetry={() => void refetch()} />
+        <QueryErrorState error={degrade ? new LectureDegradee() : error} contexte="les segments" onRetry={() => void refetch()} />
       ) : isLoading ? (
         <ListSkeleton />
       ) : audiences.length === 0 ? (
         <EmptyState
           icon={<Users2 className="h-8 w-8" />}
-          title="Aucune audience pour l'instant"
-          description={lectureSeule ? 'Les audiences créées par votre équipe apparaîtront ici.' : 'Créez une audience pour cibler des entreprises par département, taille ou secteur.'}
+          title="Aucun segment pour l'instant"
+          description={lectureSeule ? 'Les segments créés par votre équipe apparaîtront ici.' : 'Créez un segment pour cibler des entreprises par département, taille ou secteur.'}
           action={
             <Button
               droit="modifier"
@@ -154,7 +155,7 @@ export function AudiencesListPage() {
               iconLeft={<Plus className="h-4 w-4" />}
               onClick={() => { void navigate({ to: '/audiences/new' }); }}
             >
-              Créer une audience
+              Créer un segment
             </Button>
           }
         />
@@ -167,7 +168,7 @@ export function AudiencesListPage() {
               onRefresh={() => refreshMutation.mutate(a.id)}
               onToggle={() => toggleMutation.mutate(a)}
               onDelete={() => {
-                if (window.confirm(`Supprimer l'audience « ${a.name} » ?`)) {
+                if (window.confirm(`Supprimer le segment « ${a.name} » ?`)) {
                   deleteMutation.mutate(a.id);
                 }
               }}
@@ -235,7 +236,7 @@ function AudienceCard({
 
       <div className="flex flex-wrap items-center gap-2">
         <StatusPill tone={audience.is_active ? 'success' : 'neutral'} pulse={audience.is_active}>
-          {audience.is_active ? 'Active' : 'Inactive'}
+          {audience.is_active ? 'Actif' : 'Inactif'}
         </StatusPill>
         {audience.auto_refresh ? (
           <StatusPill tone="info">Mise à jour auto</StatusPill>
@@ -264,6 +265,7 @@ function AudienceCard({
           {audience.refreshed_at ? formatRelative(audience.refreshed_at) : 'pas encore faite'}
         </span>
       </div>
+      <AlerteMiseAJour segment={audience} />
 
       <div className="mt-1 flex items-center gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
         <Button

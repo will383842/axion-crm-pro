@@ -258,6 +258,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_22_000760_reseau_apporteurs_indicateurs.php',
     // Filet modifié : pourquoi — colonne `origine` de la liste à ne pas démarcher (lecture par origine) ; la retirer effacerait l'origine et rendrait au site le pouvoir d'annuler un STOP ; down() inerte, up() rejouable.
     '2026_12_22_000870_ne_pas_demarcher_origine.php',
+    // Filet modifié : pourquoi — EM-12 : une fonction seule (« cette IP est-elle à un autre espace ? »), aucune table ; la retirer laisserait deux espaces inscrire la même IP ; down() inerte, up() rejouable.
+    '2026_12_25_000880_envoi_ip_un_seul_espace.php',
 ];
 
 /**

@@ -18,6 +18,7 @@ use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\Feature\Envoi\Routes\BaseRoutesEnvoi;
+use Tests\Support\EspaceValide;
 
 /**
  * P1-LN-B — POST /envoi/opposition/import (D8) : simulation puis confirmation, corps JSON, propriétaire seul.
@@ -304,6 +305,9 @@ test('deux confirmations avec le même jeton : une connexion déjà passée ⇒ 
     $owner = DB::connection('pgsql_owner');
     $ws = (string) Str::uuid();
     $owner->table('workspaces')->insert(['id' => $ws, 'name' => 'Conc', 'slug' => 'conc-' . substr($ws, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
+    // Une ligne d'import oubliée serait lue par « confirmation : écrit registre… », qui prend la première de la table. APRÈS l'annulation de la
+    // transaction du test : si la seconde confirmation passait, cette transaction tiendrait l'espace, et le nettoyage l'attendrait sans fin.
+    $this->beforeApplicationDestroyed(static fn () => EspaceValide::retirer($ws));
     $owner->select('SELECT set_config(?, ?, false)', ['app.current_workspace_id', $ws]);
     $csv = "a@clients.example.test\n";
     $jeton = (string) Str::uuid();

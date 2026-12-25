@@ -7,6 +7,7 @@ use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use RuntimeException;
 use Tests\Support\RolesPartages;
+use Tests\Support\TemoinDeTest;
 
 abstract class TestCase extends BaseTestCase
 {
@@ -29,6 +30,7 @@ abstract class TestCase extends BaseTestCase
 
         // État statique : un test qui échoue entre set() et clear() ne doit pas imposer son espace aux suivants.
         WorkspaceContext::clear();
+        TemoinDeTest::poser($this->app);
 
         $base = (string) $this->app['db']->connection()->getDatabaseName();
 

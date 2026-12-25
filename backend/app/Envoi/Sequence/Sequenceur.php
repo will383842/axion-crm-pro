@@ -9,6 +9,7 @@ use App\Envoi\Chiffrement\CoffreClesPersonnes;
 use App\Envoi\Contrat\ConsultationAcceptation;
 use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Contrat\NatureReport;
+use App\Envoi\Contrat\ResultatInjection;
 use App\Envoi\Contrat\ServeurEnvoi;
 use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\Exceptions\InjectionIncertaine;
@@ -29,6 +30,7 @@ use App\Envoi\Message\ValeursVariables;
 use App\Envoi\Message\VariablesMessage;
 use App\Envoi\Registre\EmpreinteRegistre;
 use App\Envoi\Registre\GardeDepart;
+use App\Envoi\Restauration\JournalHorsBase;
 use App\Envoi\Serveur\ServeurEnvoiRefuse;
 use App\Envoi\Smtp\EnvoiSmtpRefuse;
 use App\Models\User;
@@ -231,7 +233,7 @@ final class Sequenceur
         }
 
         try {
-            $res = $this->serveur->injecter($plan['message']);
+            $res = $this->injecterEnNotant($plan['ins'], $plan['rang'], $plan['message']);
         } catch (EnvoiRefuse $e) {
             if ($e->getCode() === EnvoiRefuse::ISSUE_INCERTAINE) {
                 // Issue d'une injection précédente incertaine : JAMAIS de report (il reboucherait chaque jour). Inscription arrêtée
@@ -304,6 +306,29 @@ final class Sequenceur
 
             return self::ENVOYE;
         }, $maintenant);
+    }
+
+    /**
+     * Le départ est noté HORS BASE avant le réseau (une restauration l'oublierait et le message repartirait) ; impossible à noter : rien ne
+     * part. Un refus CERTAIN est noté ensuite ; toute autre issue, plantage compris, laisse le message tenu pour parti.
+     */
+    private function injecterEnNotant(\stdClass $ins, int $rang, MessageAEnvoyer $message): ResultatInjection
+    {
+        $journal = app(JournalHorsBase::class);
+        $tentative = $journal->noterDepart($message->workspaceId, $message->cleIdempotence, $ins, $rang);
+        try {
+            $res = $this->serveur->injecter($message);
+        } catch (EnvoiRefuse|RefusDefinitifServeur|EnvoiSmtpRefuse|ServeurEnvoiRefuse $e) {
+            if (! ($e instanceof EnvoiRefuse && $e->getCode() === EnvoiRefuse::ISSUE_INCERTAINE)) {
+                $journal->noterRefus($tentative);
+            }
+            throw $e;
+        }
+        if (! $res->accepte && ! $res->incertain) {
+            $journal->noterRefus($tentative);
+        }
+
+        return $res;
     }
 
     /**

@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Envoi\Chauffe\ToutArreter;
 use App\Envoi\Chiffrement\CoffreClesPersonnes;
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\Restauration\TemoinBase;
 use App\Envoi\Serveur\ClientServeurEnvoiHmac;
 use App\Envoi\Serveur\SequenceServeurPerdue;
 use App\Envoi\Serveur\ServeurEnvoiRefuse;
@@ -64,6 +65,11 @@ class EnvoiTirerEvenements extends Command
             }
 
             return $code ?? self::FAILURE;
+        }
+        if (app(TemoinBase::class)->ferme() !== null) { // lu avant le rattrapage, un retour serait rangé sans son message d'origine, donc sans effet
+            $this->warn('Tirage en attente : base restaurée ou jamais constatée (envoi:restauration-rattraper).');
+
+            return self::SUCCESS;
         }
         $total = 0;
         $echecs = 0;

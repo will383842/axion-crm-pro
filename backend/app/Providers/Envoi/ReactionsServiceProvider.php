@@ -2,6 +2,10 @@
 
 namespace App\Providers\Envoi;
 
+use App\Envoi\Restauration\JournalHorsBase;
+use App\Envoi\Restauration\TemoinBase;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -12,11 +16,13 @@ class ReactionsServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        // Aucune liaison pour l'instant.
+        // Reprise après restauration : deux fichiers HORS BASE, sur le volume partagé `storage`.
+        $this->app->bind(TemoinBase::class, fn () => new TemoinBase((string) config('envoi.hors_base_dossier')));
+        $this->app->bind(JournalHorsBase::class, fn () => new JournalHorsBase((string) config('envoi.hors_base_dossier')));
     }
 
     public function boot(): void
     {
-        // Rien à démarrer pour l'instant.
+        DB::listen(fn (QueryExecuted $q) => $this->app->make(JournalHorsBase::class)->capter($q));
     }
 }

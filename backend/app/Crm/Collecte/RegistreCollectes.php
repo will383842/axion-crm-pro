@@ -267,6 +267,8 @@ final class RegistreCollectes
         'envoi:releve-imap' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:releve-fourre-tout' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:reprendre' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:restauration-declarer' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:restauration-rattraper' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:retraits:envoyer' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:sante' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:serveur' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',

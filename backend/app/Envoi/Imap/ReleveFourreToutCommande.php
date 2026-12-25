@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Imap;
 
+use App\Envoi\Restauration\TemoinBase;
 use Illuminate\Console\Command;
 
 /**
@@ -23,6 +24,11 @@ final class ReleveFourreToutCommande extends Command
     {
         if (config('envoi.reel_actif') !== true || config('envoi.releve_actif') !== true) {
             $this->info('Relève inerte (ENVOI_REEL_ACTIF et ENVOI_RELEVE_ACTIF doivent tous deux être vrais).');
+
+            return self::SUCCESS;
+        }
+        if (app(TemoinBase::class)->ferme() !== null) { // lu avant le rattrapage, un retour serait rangé sans son message d'origine, donc sans effet
+            $this->warn('Relève en attente : base restaurée ou jamais constatée (envoi:restauration-rattraper).');
 
             return self::SUCCESS;
         }

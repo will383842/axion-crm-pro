@@ -240,7 +240,7 @@ function jbLigneLibre(int $audience, string $verrou): bool
     }
 }
 
-test('verrous vus d une autre connexion : rien n entre pendant qu on vide, qu on insère, ni avant que le lot existe', function () {
+test('verrous vus d une autre connexion : rien n entre pendant qu on vide, qu on insère, qu on date, ni avant que le lot existe', function () {
     [$espace, $audience] = jbSemer(2);
     $cle = "audience-refresh-{$audience}";
     $libre = [];
@@ -252,7 +252,9 @@ test('verrous vus d une autre connexion : rien n entre pendant qu on vide, qu on
             if ($q->connectionName !== 'pgsql_app') {
                 return;
             }
-            if (str_starts_with($q->sql, 'delete from "audience_members"')) {
+            if (str_starts_with($q->sql, 'select exists(select * from "job_batches" where "id"')) {
+                $libre['dater'] = jbLigneLibre($audience, 'SHARE');   // sans ce verrou, un clic viderait entre cette relecture et la date
+            } elseif (str_starts_with($q->sql, 'delete from "audience_members"')) {
                 $libre['vider'] = jbLigneLibre($audience, 'SHARE');
             } elseif (str_starts_with($q->sql, 'insert into "audience_members"')) {
                 $libre['inserer'] = jbLigneLibre($audience, 'NO KEY UPDATE');   // la clé étrangère, seule, le laisserait passer
@@ -266,13 +268,16 @@ test('verrous vus d une autre connexion : rien n entre pendant qu on vide, qu on
             DB::setDefaultConnection('pgsql_app');
             $builder = app(AudienceBuilderService::class);
             WorkspaceContext::run($espace, fn () => $builder->refresh(EmailAudience::findOrFail($audience)));
+            $empreinte = WorkspaceContext::run($espace, fn () => AudienceBuilderService::empreinte(EmailAudience::findOrFail($audience)));
             $lot = (string) DB::table('job_batches')->where('name', $cle)->value('id');
-            (new RefreshAudienceChunkJob($audience, 0, 2))->pourEspace($espace)->withBatchId($lot)->handle($builder);
+            (new RefreshAudienceChunkJob($audience, empreinte: $empreinte))->pourEspace($espace)->withBatchId($lot)->handle($builder);
+            $fin = app(BatchRepository::class)->find($lot);
+            ($fin->options['finally'][0])($fin);
         } finally {
             DB::setDefaultConnection($precedente);
         }
 
-        expect($libre)->toEqual(['vider' => false, 'second clic' => false, 'inserer' => false])
+        expect($libre)->toEqual(['vider' => false, 'second clic' => false, 'inserer' => false, 'dater' => false])
             // Rendu dès que le lot existe : le clic suivant le voit et l'annule.
             ->and(jbProprio()->selectOne('SELECT pg_try_advisory_lock(hashtext(?)) AS ok', [$cle])->ok)->toBeTrue();
     } finally {

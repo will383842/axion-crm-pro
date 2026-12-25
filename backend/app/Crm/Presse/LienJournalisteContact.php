@@ -30,9 +30,9 @@ use Illuminate\Support\Facades\DB;
  *  - dans l'autre sens, c'est la BASE qui le garantit, quel que soit le
  *    chemin : la suppression d'un contact atteint la ligne `journalists` liée
  *    (opposée, coordonnées vidées, à la corbeille), et toute opposition
- *    inscrite dans `opt_out` atteint les journalistes dont l'adresse ou le
- *    téléphone — ou ceux du contact lié — y correspondent (déclencheurs de la
- *    migration `2026_10_01_000010`).
+ *    inscrite dans `opt_out` atteint les journalistes dont l'ADRESSE, ou celle du contact lié, y correspond (déclencheurs de `2026_10_01_000010`).
+ *    Un NUMÉRO se partage (fixe d'une rédaction) : il est fermé pour tous par la lecture du registre, et seules les fiches de la personne qui
+ *    s'oppose sont marquées ({@see self::marquerFichesDe()}).
  */
 final class LienJournalisteContact
 {
@@ -121,6 +121,28 @@ final class LienJournalisteContact
                 'deleted_at' => now(),
                 'metadata' => DB::raw("COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('mis_a_l_ecart_le', to_char(now(), 'YYYY-MM-DD'), 'motif', " . DB::getPdo()->quote($motif) . ')'),
             ]);
+    }
+
+    /**
+     * Un numéro vient d'entrer dans `opt_out` : passe `opt_out` les fiches presse de la personne qui s'oppose, corbeille comprise (`deleted_at`), qui
+     * portent ce numéro ou dont le contact relié le porte. Jamais celles d'un confrère ; au doute (relié à un contact d'un autre nom), le numéro seul est fermé.
+     *
+     * @param  list<string>  $chiffres  toutes les écritures de ses numéros
+     */
+    public static function marquerFichesDe(string $workspaceId, PersonneDuRefus $personne, array $chiffres): void
+    {
+        $siennes = array_filter($chiffres === [] ? [] : DB::select(
+            'SELECT j.id AS journaliste, j.contact_id AS id, NULL AS person_key, j.phone, j.email::text AS email, NULL AS empreinte, ' . PersonneDuRefus::nomSql("concat_ws(' ', j.first_name, j.last_name)") . ' AS nom, ' . PersonneDuRefus::nomSql("concat_ws(' ', c.first_name, c.last_name)") . " AS nom_du_contact
+             FROM journalists j LEFT JOIN contacts c ON c.id = j.contact_id
+             WHERE j.workspace_id = ? AND NOT j.opt_out AND EXISTS (SELECT 1 FROM opt_out o WHERE COALESCE(o.scope, 'business') = 'business'
+                AND regexp_replace(o.phone, '[^0-9]', '', 'g') = ANY(?::text[])
+                AND presse_telephone_national(o.phone) IN (presse_telephone_national(j.phone), presse_telephone_national(c.phone)))",
+            [$workspaceId, '{' . implode(',', $chiffres) . '}'],
+        ), static fn (\stdClass $l): bool => $personne->estSienne($l) && ! PersonneDuRefus::nomsDifferents((string) $l->nom, (string) $l->nom_du_contact));
+
+        if ($siennes !== []) {
+            DB::table('journalists')->whereIn('id', array_column($siennes, 'journaliste'))->update(['opt_out' => true, 'updated_at' => now()]);
+        }
     }
 
     private static function opposerEmail(string $email): void

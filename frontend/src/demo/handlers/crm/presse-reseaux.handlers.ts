@@ -170,6 +170,7 @@ function ligneJournaliste(j: FicheJournaliste) {
     beat: j.beat,
     email: j.email,
     phone: j.phone,
+    etat_telephone: j.opt_out ? 'oppose' : 'ouvert',
     opt_out: j.opt_out,
     personne_reelle: j.personne_reelle,
     media: media ? { id: media.id, name: media.name } : null,

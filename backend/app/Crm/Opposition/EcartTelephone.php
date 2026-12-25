@@ -5,6 +5,7 @@ namespace App\Crm\Opposition;
 use App\Crm\Collecte\NumeroOppose;
 use App\Crm\Collecte\OppositionParCanal;
 use App\Crm\Fiche\CanauxContact;
+use App\Crm\Presse\LienJournalisteContact;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Crm\Telephone\NormaliseurTelephone;
@@ -282,6 +283,11 @@ final class EcartTelephone
             $places = $cles === [] ? 'NULL' : implode(', ', array_fill(0, count($cles), '?'));
             foreach ($ids === [] && $cles === [] ? [] : $espaces as $espace) { // un seul passage par espace : l'ordre des verrous
                 self::dans($espace, static fn (): int => self::marquer($espace, "(id = ANY(?::bigint[]) OR person_key IN ({$places}))", ['{' . implode(',', $ids) . '}', ...$cles]));
+            }
+            foreach ($personnes as $p) {
+                foreach ($espaces as $espace) {
+                    self::dans($espace, static fn () => LienJournalisteContact::marquerFichesDe($espace, $p, array_values(array_unique(array_merge([], ...array_map(self::chiffres(...), [...$numeros, ...$p->numeros()]))))));
+                }
             }
             foreach ($espaces as $espace) {
                 $aFermer = array_merge([], ...array_map(static fn (PersonneDuRefus $p): array => self::dans($espace, static fn (): array => self::aFermer($espace, $p, $porteurs[$espace], $aInscrire ? [] : $numeros)), $personnes));

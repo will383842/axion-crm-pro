@@ -229,6 +229,9 @@ cherche aussi dans les contacts transmis, corrigés ou non, appliqués ou non, e
   traitement, la demande d'opposition le retient par deux oui ou non (`transmission_videe`, `autre_nom_a_l_adresse`), sans nom ni coordonnée : une fiche presse ou une
   candidature créée après la demande est alors un doute, et toutes le sont si un autre nom était connu à l'adresse ; le numéro que donne une transmission encore en
   file aussi. Dès qu'une transmission a disparu, le numéro qu'apporte la suivante, vidée ou refusée, est compté, jamais refusé, même si c'est la même personne.
+  Vidée à une adresse encore ouverte, la ligne garde seulement le numéro interne des fiches presse et candidatures de cette adresse qui portent un autre nom
+  (`fiches_d_un_autre_nom`, ni nom ni coordonnée) : si l'adresse est opposée plus tard, ces fiches sont un doute, compté. **Limite connue** : une fiche créée, ou une
+  transmission arrivée, après cette disparition n'est pas couverte ; seule connue à l'adresse, elle passe pour celle de la personne.
   Sans demande où le retenir (adresse liée à la personne, demande d'un autre espace, personne mise à l'écart), c'est un doute dès la première.
   Si cette fermeture échoue, tout est annulé (`panne_interne`) : la ligne n'est pas vidée, le même envoi refait le geste. Limite : un carnet déjà fermé ne
   dit plus qui s'est opposé ; une transmission qui y arrive ensuite sous une autre adresse est refusée, mais elle ne ferme rien de plus.

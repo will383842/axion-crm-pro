@@ -282,12 +282,21 @@ class GdprErasureService
         $parties = self::verrouillerFiches($email, $vues, $transmissions);
         $releves = $transmissions->releves();
         // Le vivier aussi : `releverPartout()` ne le lit pas, et sous le rôle de l'application rien d'autre ne l'a lu.
-        $auVivier = array_merge([], ...array_map(static fn (string $ws): array => WorkspaceContext::run($ws, static fn (): array => EffacementCoordonneesFiches::telephonesDesContacts($email, $ws)), TransmissionsDuDemandeur::vivier()));
+        $auVivier = [];
+        foreach (TransmissionsDuDemandeur::vivier() as $ws) {
+            WorkspaceContext::run($ws, static function () use ($ws, $email, $vues, &$auVivier): void {
+                array_push($auVivier, ...EffacementCoordonneesFiches::telephonesDesContacts($email, $ws));
+                $vues->traces[$ws] = DB::select(...TransmissionsDuDemandeur::traces($ws, $email))[0];
+            });
+        }
+        $depuis = array_filter(array_column($vues->traces, 'depuis'));
+        $traces = ['depuis' => $depuis === [] ? null : (string) min($depuis), 'autre_nom' => in_array(true, array_column($vues->traces, 'autre_nom'), true), 'ecartee' => in_array(true, array_column($vues->traces, 'ecartee'), true)];
+        $ecrits = static fn (array $champs): array => array_merge([], ...array_map(PersonneDuRefus::numerosDe(...), $champs)); // une seule écriture
         $noms = array_values(array_unique(array_merge([], ...array_column($releves, 'noms'))));
         // Sans transmission à elle, le relevé rend le nom lu à l'adresse dans cet espace : il ne dit pas qui parle.
         $donnes = array_values(array_unique(array_merge([], ...array_column(array_filter($releves, static fn (array $r): bool => $r['siennes'] !== []), 'noms'))));
-        $autresFiches = TransmissionsDuDemandeur::autresFiches($email, $donnes, [...array_values($vues->presse), ...TransmissionsDuDemandeur::candidatures($email)]);
         $transmis = array_merge([], ...array_column($releves, 'telephones'));
+        $autresFiches = TransmissionsDuDemandeur::autresFiches($email, $donnes, [...array_values($vues->presse), ...TransmissionsDuDemandeur::candidatures($email)], $ecrits($transmis), $traces);
         $telephones = array_values(array_unique([...$vues->telephones, ...$auVivier, ...$autresFiches['siens'], ...$transmis]));
         $clesNom = array_values(array_unique(array_merge($vues->clesNom, ...array_column($releves, 'cles_nom'))));
         $opposables = EffacementCoordonneesFiches::releverPartout($email, $telephones, $clesNom)['opposables'];
@@ -299,11 +308,10 @@ class GdprErasureService
             $reliees = $releve['fiches'] === [] ? [] : WorkspaceContext::run((string) $espace, static fn (): array => PersonneDuRefus::lire((string) $espace, 'id = ANY(?::bigint[])', ['{' . implode(',', $releve['fiches']) . '}']));
             array_push($surSesFiches, ...array_map(static fn (stdClass $f): string => (string) $f->phone, $reliees));
         }
-        $ecrits = static fn (array $champs): array => array_merge([], ...array_map(PersonneDuRefus::numerosDe(...), $champs)); // une seule écriture
         $deSesFiches = $ecrits($surSesFiches);
         $laisses = TransmissionsDuDemandeur::auxCandidatsOuMedias($email, $noms, array_values(array_filter($opposables, static fn (string $n): bool => array_intersect(PersonneDuRefus::numerosDe($n), $deSesFiches) === [])));
         // Et si l'autre personne transmise à cette adresse a déjà disparu, on ne sait plus à laquelle est la transmission qui reste.
-        $douteux = TransmissionsDuDemandeur::transmisDouteux($email, array_values(array_diff($ecrits($transmis), $deSesFiches)));
+        $douteux = TransmissionsDuDemandeur::transmisDouteux($email, array_values(array_diff($ecrits($transmis), $deSesFiches)), $traces['autre_nom']);
         array_push($laisses, ...array_filter($opposables, static fn (string $n): bool => array_intersect(PersonneDuRefus::numerosDe($n), $douteux) !== []));
         $opposables = array_values(array_diff($opposables, $laisses));
         // À vérifier, une fois chacun : ce que les transmissions seules donnaient et qui reste ouvert, et ce que porte à son adresse une fiche peut-être à un autre.
@@ -351,8 +359,12 @@ class GdprErasureService
                 $memeCle = $personKey === null ? [] : array_column(PersonneDuRefus::lire($espace, 'person_key = ?', [$personKey]), 'id');
 
                 $siennes = [...$vues->ids($espace), ...$memeCle, ...$transmissions->relever($espace, $email)['fiches']];
-                $presse = DB::select('SELECT id, contact_id, phone, created_at, email = ?::citext AND deleted_at IS NULL AS relie, ' . PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)") . ' AS nom FROM journalists
-                    WHERE workspace_id = ? AND (email = ?::citext OR contact_id = ANY(?::bigint[]))', [$email, $espace, $email, '{' . implode(',', $siennes) . '}']);
+                [$traces, $valeurs] = TransmissionsDuDemandeur::traces($espace, $email);
+                // Jointe aux traces de l'espace, une ligne toujours présente : une seule lecture par espace pour les deux.
+                $lues = DB::select("SELECT t.*, j.* FROM ({$traces}) t LEFT JOIN (SELECT id, 'presse:' || id AS repere, contact_id, phone, created_at, email = ?::citext AND deleted_at IS NULL AS relie, " . PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)") . ' AS nom
+                    FROM journalists WHERE workspace_id = ? AND (email = ?::citext OR contact_id = ANY(?::bigint[]))) j ON true', [...$valeurs, $email, $espace, $email, '{' . implode(',', $siennes) . '}']);
+                $vues->traces[$espace] = $lues[0];
+                $presse = array_values(array_filter($lues, static fn (stdClass $l): bool => $l->id !== null));
                 $vues->presse = array_column($presse, null, 'id') + $vues->presse;
                 $liees = array_filter(array_map(static fn (stdClass $j): ?int => $j->relie ? $j->contact_id : null, $presse));
 

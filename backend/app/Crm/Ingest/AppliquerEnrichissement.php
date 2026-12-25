@@ -558,8 +558,8 @@ final class AppliquerEnrichissement
         if ($corrigee !== null) { // le temps de cette transaction : vidée avec le reste
             DB::update('UPDATE reseau_enrichissements SET charge = charge || ?::jsonb WHERE workspace_id = ? AND id = ?', [json_encode([self::CORRIGEE => $corrigee], JSON_THROW_ON_ERROR), $espace, $id]);
         }
-        TransmissionsDuDemandeur::avantDeVider($espace, $carnet, $id, $connues);
-        DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $id)->update(['statut' => 'opposee', 'charge' => '{}', 'candidats' => '[]',
+        $reste = TransmissionsDuDemandeur::avantDeVider($espace, $carnet, $id, $connues);
+        DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $id)->update(['statut' => 'opposee', 'charge' => json_encode((object) $reste, JSON_THROW_ON_ERROR), 'candidats' => '[]',
             'lot_id' => $carnet === null ? null : ReseauEnrichissementIngest::empreinteCarnet($carnet), 'updated_at' => now()]);
         if ($carnet !== null) {
             $this->reception->ecarterCarnet($espace, $carnet);

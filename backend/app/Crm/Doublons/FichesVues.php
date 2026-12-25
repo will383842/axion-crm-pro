@@ -16,6 +16,9 @@ final class FichesVues
     /** @var array<int, stdClass> fiches presse à cette adresse, ou reliées à l'une de ces fiches, corbeille comprise (`phone`, `nom`, `created_at`) : peut-être celles d'un autre */
     public array $presse = [];
 
+    /** @var array<string, stdClass> par espace, ce qu'il retient des transmissions disparues de cette adresse (`depuis`, `autre_nom`, `ecartee`) */
+    public array $traces = [];
+
     /** @var list<string> */
     public array $telephones = [];
 

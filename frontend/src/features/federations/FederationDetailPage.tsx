@@ -18,6 +18,7 @@ import {
   INTERVENTIONS,
   PARTICIPATIONS,
   jour,
+  lienSite,
   lienSur,
   quand,
   tonIntervention,
@@ -240,7 +241,7 @@ export function FederationDetailPage() {
               )}
               <Ligne label="Création">{jour(f.date_creation)}</Ligne>
               <Ligne label="Site">
-                <Lien href={f.website}>Ouvrir</Lien>
+                <Lien href={lienSite(f.website)}>Ouvrir</Lien>
               </Ligne>
               <Ligne label="LinkedIn">
                 {f.linkedin_masque === true ? <LinkedinMasque /> : <Lien href={f.linkedin_url}>Ouvrir</Lien>}

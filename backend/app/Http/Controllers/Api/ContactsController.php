@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Opposition\StatutTelephone;
+use App\Crm\Telephone\EtatAppel;
 use App\Http\Controllers\Api\Crm\ContactsGestesController;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\Contact;
@@ -85,7 +86,7 @@ class ContactsController extends ApiController
             $oppositions = (new StatutOpposition)->pourLignes($workspaceId, $lignes);
 
             // V4-15 : pas de lien d'appel vers une personne qui refuse d'être appelée. Lu par lot, sur toutes ses fiches.
-            $telephones = (new StatutTelephone)->pourContacts($workspaceId, array_values(array_map(static fn (Contact $c): int => $c->id, $page->items())));
+            $telephones = (new EtatAppel)->pourContacts($workspaceId, array_values(array_map(static fn (Contact $c): int => $c->id, $page->items())));
 
             return $this->ok([
                 'data' => array_map(fn (Contact $c): array => $this->present($c, $masquer, $oppositions[$c->id] ?? null) + ['etat_telephone' => $telephones[$c->id] ?? StatutTelephone::INCONNU], $page->items()),

@@ -268,6 +268,62 @@ test('adresse corrigée depuis la fusion, puis opposée : la personne qui revien
         ->and(daaStatut($this->ws, $this->seule)['opposee'])->toBeFalse();
 })->with(['desinscription', 'plainte', 'registre']);
 
+test('adresse déjà opposée saisie par erreur pendant la fusion, puis corrigée : personne n’a refusé, rien ne se ferme', function (string $portee, string $ensuite, bool $chaine) {
+    $faute = 'autre@zz-oppose.example.invalid'; // celle de quelqu'un d'autre, opposée avant
+    WorkspaceContext::run($this->ws, fn () => app(RegistreOppositionManuel::class)->inscrire($this->ws, $portee, $portee === 'domaine' ? 'zz-oppose.example.invalid' : $faute, 'test', 'test'));
+    $gardee = $this->jumelleGarde;
+    $fusions = [$this->fusion];
+    if ($chaine) {
+        $c = F::sansSiren($this->ws, 'ZZ Haute', ['postcode' => '69200']);
+        $gardee = F::contact($this->ws, $c, 'Zed', 'ZZJUMEAU', ['person_key' => hash('sha256', 'zz-zed-haut')]);
+        array_unshift($fusions, daaFusionner($this->ws, $c, $this->garde));
+    }
+    config(['crm.console_v2' => true, 'crm.ingest.business_workspace' => F::slug($this->ws)]);
+    $this->actingAs(daaCompte($this->ws, 'admin'));
+    foreach ([$faute, $ensuite] as $email) {
+        $this->patchJson("/api/v1/crm/contacts/{$gardee}", ['email' => $email])->assertOk()->assertJsonPath('data.opposition.opposee', $email === $faute);
+    }
+
+    foreach ($fusions as $fusion) {
+        ($this->annuler)($fusion)->assertOk()->assertJsonPath('bilan.refus_suivis', 0);
+    }
+    foreach ([DAA_ADRESSE, $ensuite] as $email) {
+        expect((new StatutOpposition)->pourLignes($this->ws, [['email' => $email, 'siren' => null]])[0]['opposee'])->toBeFalse($email);
+    }
+})->with(['adresse', 'domaine'])->with(['la bonne remise' => [DAA_ADRESSE], 'une troisième' => [DAA_NEUVE]])->with(['simple' => [false], 'chaîne' => [true]]);
+
+test('refus enregistré pendant l’annulation : relu juste avant de valider', function (string $qui) {
+    DB::table('contacts')->where('id', $this->jumelleGarde)->update(['email' => DAA_NEUVE]);
+    $fait = false;
+    DB::listen(function ($requete) use (&$fait, $qui) {
+        if ($fait || ! str_starts_with($requete->sql, 'UPDATE companies SET deleted_at = NULL')) {
+            return;
+        }
+        $fait = true;
+        $qui === 'organisation' ? daaOpposer($this->ws, $this->garde, now()->addMinute()) : app(RegistreOppositionManuel::class)->inscrire($this->ws, 'adresse', DAA_NEUVE, 'test', 'test');
+    });
+
+    if ($qui === 'organisation') {
+        expect(fn () => daaAnnuler($this->ws, $this->fusion))->toThrow(RefusFusion::class, RefusFusion::MESSAGES['opposition_depuis'])
+            ->and(daaCorbeille($this->absorbee))->toBeTrue();
+    } else {
+        expect(daaAnnuler($this->ws, $this->fusion)['refus_suivis'])->toBe(1)->and(daaStatut($this->ws, $this->jumelleAbsorbee)['opposee'])->toBeTrue();
+    }
+    expect($fait)->toBeTrue();
+})->with(['organisation', 'personne']);
+
+test('personne retirée à la main de la fiche gardée : l’annulation annonce qu’elle revient, sans rien fermer', function (bool $ecartee) {
+    WorkspaceContext::run($this->ws, fn () => (new GestesContact)->retirer($this->ws, $this->jumelleGarde, 'test'));
+    if ($ecartee) { // TÉMOIN : elle a refusé, elle ne revient pas
+        DB::table('contacts')->where('id', $this->jumelleGarde)->update(['metadata' => DB::raw("metadata || jsonb_build_object('mis_a_l_ecart_le', '" . now('Europe/Paris')->toDateString() . "')")]);
+    }
+    $this->actingAs(daaCompte($this->ws, 'admin'));
+
+    ($this->annuler)(null, ['a_blanc' => true])->assertOk()->assertJsonPath('bilan.personnes_retirees', $ecartee ? 0 : 1);
+    ($this->annuler)()->assertOk()->assertJsonPath('bilan.refus_suivis', $ecartee ? 1 : 0);
+    expect(DB::table('contacts')->where('id', $this->jumelleAbsorbee)->value('deleted_at') !== null)->toBe($ecartee);
+})->with(['retirée' => [false], 'témoin : mise à l’écart' => [true]]);
+
 test('TÉMOIN : un rebond à l’adresse corrigée ne concerne que cette adresse', function () {
     DB::table('contacts')->where('id', $this->jumelleGarde)->update(['email' => DAA_NEUVE]);
     daaRetour($this->ws, 'rebond_dur', DAA_NEUVE);

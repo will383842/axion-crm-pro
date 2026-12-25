@@ -70,6 +70,9 @@ final class PersonneDuRefus
     /** @var ?Closure(string, list<string>): list<stdClass> lecture stricte ({@see self::stricte()}) : les lignes d'une autre source à ces empreintes */
     private ?Closure $enPlus = null;
 
+    /** @var array<string, true> adresses, leurs empreintes et leurs clés, qui ne mènent à personne ({@see self::sansSuivre()}) */
+    private array $ignorees = [];
+
     /** @var array<string, array<string, true>> espace → numéros des lignes dont on ne sait pas si elles sont à elle */
     private array $douteux = [];
 
@@ -110,6 +113,20 @@ final class PersonneDuRefus
             foreach ($fiches as $f) {
                 $this->enAttente[] = [$f, (string) $espace];
             }
+        }
+
+        return $this;
+    }
+
+    /**
+     * Ces adresses sont sur ses fiches, mais une ligne douteuse les porte aussi : elles ne font reconnaître personne d'autre. À poser avant toute recherche.
+     *
+     * @param  list<string>  $adresses
+     */
+    public function sansSuivre(array $adresses): self
+    {
+        foreach ($adresses as $a) {
+            $this->ignorees += array_fill_keys(array_filter([mb_strtolower(trim($a)), ListeSuppression::empreinte($a), (string) CleDePersonne::pour($a)]), true);
         }
 
         return $this;
@@ -234,6 +251,16 @@ final class PersonneDuRefus
     public static function lire(string $workspaceId, string $condition, array $valeurs): array
     {
         return array_values(DB::select('SELECT ' . self::COLONNES . " FROM contacts WHERE workspace_id = ? AND {$condition}", [$workspaceId, ...$valeurs]));
+    }
+
+    /**
+     * Toutes les lignes de l'espace qui portent cette adresse, fiches et autres tables, corbeille comprise, quel que soit leur nom.
+     *
+     * @return list<stdClass>
+     */
+    public static function aLAdresse(string $workspaceId, string $adresse): array
+    {
+        return [...self::lire($workspaceId, 'email = ?::citext', [$adresse]), ...self::lireAilleurs($workspaceId, 'email', [$adresse]), ...self::lireAilleurs($workspaceId, 'empreinte', [ListeSuppression::empreinte($adresse)])];
     }
 
     /**
@@ -425,6 +452,12 @@ final class PersonneDuRefus
     public function memeNom(string $nom): bool
     {
         return isset($this->noms[self::cleNom($nom)]);
+    }
+
+    /** Son nom, en entier : sans nom, un seul mot ou une initiale ne le disent pas. */
+    public function sonNomEntier(string $nom): bool
+    {
+        return $this->memeNom($nom) && count(array_filter(self::mots($nom), static fn (string $m): bool => mb_strlen($m) > 1)) > 1;
     }
 
     /** Un nom connu, et ce n'est aucun des siens, même à une initiale près. */
@@ -653,7 +686,7 @@ final class PersonneDuRefus
         $adresse = mb_strtolower(trim((string) $adresse));
         foreach (['cles' => [trim((string) $cle)], 'adresses' => [$adresse], 'empreintes' => [trim((string) $empreinte), $adresse === '' ? '' : ListeSuppression::empreinte($adresse)], 'noms' => [self::cleNom((string) $nom)]] as $genre => $valeurs) {
             foreach ($valeurs as $valeur) {
-                if ($valeur !== '') {
+                if ($valeur !== '' && ($genre === 'noms' || ! isset($this->ignorees[$valeur]))) {
                     $this->{$genre}[$valeur] = true;
                 }
             }

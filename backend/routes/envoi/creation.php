@@ -20,8 +20,8 @@ Route::middleware('permission:users.manage')->group(function () {
 Route::middleware('permission:workspaces.manage')->group(function () {
     Route::post('/envoi/messages', [EnvoiMessagesController::class, 'store']);
     Route::put('/envoi/messages/{id}', [EnvoiMessagesController::class, 'update']);
-    Route::post('/envoi/messages/{id}/versions/{numero}/restaurer', [EnvoiMessagesController::class, 'restaurer'])->whereNumber('numero');
-    Route::post('/envoi/messages/{id}/versions/{numero}/valider', [EnvoiMessagesController::class, 'valider'])->whereNumber('numero');
+    Route::post('/envoi/messages/{id}/versions/{numero}/restaurer', [EnvoiMessagesController::class, 'restaurer'])->where('numero', '[0-9]{1,9}');
+    Route::post('/envoi/messages/{id}/versions/{numero}/valider', [EnvoiMessagesController::class, 'valider'])->where('numero', '[0-9]{1,9}');
     Route::post('/envoi/messages/{id}/archivage', [EnvoiMessagesController::class, 'archivage']);
 });
 
@@ -35,7 +35,7 @@ Route::get('/envoi/brouillons/{id}/controles', [CreationController::class, 'cont
 Route::post('/envoi/brouillons/{id}/cible/estimation', [CreationController::class, 'estimation'])->whereUuid('id')->middleware('permission:users.manage');
 Route::post('/envoi/brouillons/{id}/apercu', [CreationController::class, 'apercu'])->whereUuid('id')->middleware('permission:users.manage');
 Route::post('/envoi/brouillons', [CreationController::class, 'creer'])->middleware('permission:workspaces.manage');
-Route::put('/envoi/brouillons/{id}/etapes/{etape}', [CreationController::class, 'etape'])->whereUuid('id')->whereNumber('etape')->middleware('permission:workspaces.manage');
+Route::put('/envoi/brouillons/{id}/etapes/{etape}', [CreationController::class, 'etape'])->whereUuid('id')->where('etape', '[0-9]{1,9}')->middleware('permission:workspaces.manage');
 Route::post('/envoi/brouillons/{id}/test', [CreationController::class, 'test'])->whereUuid('id')->middleware('permission:workspaces.manage');
 Route::post('/envoi/brouillons/{id}/validation/code', [CreationController::class, 'code'])->whereUuid('id')->middleware('permission:workspaces.manage');
 Route::post('/envoi/brouillons/{id}/valider', [CreationController::class, 'valider'])->whereUuid('id')->middleware('permission:workspaces.manage');

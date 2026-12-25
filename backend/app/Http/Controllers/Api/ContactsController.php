@@ -136,7 +136,7 @@ class ContactsController extends ApiController
             'joignabilite' => $c->getAttribute('joignabilite'),
             'email_score' => $c->email_score,
             'phone' => $masquer ? MasquageCoordonnees::telephone($c->phone) : $c->phone,
-            'linkedin_url' => $c->linkedin_url,
+            ...MasquageCoordonnees::lienDePersonne($c->linkedin_url, $masquer),
             'discovery_source' => $c->discovery_source,
             'company_id' => $c->company_id,
             'company' => $c->company === null ? null : [

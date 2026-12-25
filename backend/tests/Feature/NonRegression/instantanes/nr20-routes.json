@@ -261,6 +261,7 @@
     "POST /api/v1/crm/reseau/a-valider/{id}/refuser | api,auth,crm-console,first-login,permission,workspace",
     "POST /api/v1/crm/reseau/a-valider/{id}/valider | api,auth,crm-console,first-login,permission,workspace",
     "POST /api/v1/crm/taches | api,auth,crm-console,first-login,permission,workspace",
+    "POST /api/v1/doublons/fusions/{fusion}/annuler | api,auth,first-login,permission,workspace",
     "POST /api/v1/doublons/{paire}/fusionner | api,auth,first-login,permission,workspace",
     "POST /api/v1/doublons/{paire}/ignorer | api,auth,first-login,permission,workspace",
     "POST /api/v1/envoi/campagnes/{id}/forcer-liens | api,auth,first-login,permission,produit-envoi,workspace",

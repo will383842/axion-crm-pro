@@ -19,7 +19,7 @@ type Vue = 'a_decider' | 'plus_tard';
 export interface FicheProposee {
   id: string;
   site: string;
-  url: string;
+  url: string | null;
   premiere_vue_le: string;
   champs: Record<ChampVerifie, ValeurVue | null>;
   /** Canaux fermés, y compris par le seul numéro (registres) : `appel`, `email`, `sms`. */

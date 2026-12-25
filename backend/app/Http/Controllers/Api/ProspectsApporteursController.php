@@ -277,13 +277,14 @@ class ProspectsApporteursController extends ApiController
         });
     }
 
-    /** Téléphone masqué pour un compte sans `contacts.view_pii` (la porte du dépôt ne connaît que la clé `phone`). */
+    /** Téléphone et profil LinkedIn masqués pour un compte sans `contacts.view_pii` (la porte du dépôt ne connaît pas la clé `telephone`). */
     private function masque(\stdClass $l): \stdClass
     {
         $a = MasquageCoordonnees::masquerTableauSiRequis(['phone' => $l->telephone] + (array) $l);
-        $l->telephone = $a['phone'];
+        $a['telephone'] = $a['phone'];
+        unset($a['phone']);
 
-        return $l;
+        return (object) $a;
     }
 
     /** Une cellule qui commencerait par = + - @ (ou tabulation) serait lue comme une formule : on la préfixe. */

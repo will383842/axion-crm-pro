@@ -2,7 +2,7 @@ import { useId, useState, type FormEvent } from 'react';
 import { Button, Modal, useFermetureRetenue } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { GESTE_HORS_LIGNE, nomComplet } from './libelles';
-import { HorsLigne, useCreerFiche, type ReponseApresGeste, type ReponseResume } from './requetes';
+import { HorsLigne, useCreerFiche, type FicheReliee, type ReponseResume } from './requetes';
 
 interface Props {
   reponse: ReponseResume;
@@ -12,7 +12,7 @@ interface Props {
   /** Après un refus « adresse d'origine introuvable » : relier la réponse lève ce contrôle, donc cela se confirme. */
   leverDoute?: boolean;
   onFermer: () => void;
-  onCreee: (r: ReponseApresGeste) => void;
+  onCreee: (r: FicheReliee) => void;
   onPerdue: () => void;
 }
 

@@ -7,14 +7,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
-import { Button, Card, HORS_LIGNE, Input, Modal, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
+import { Button, Card, HORS_LIGNE, Input, LinkedinMasque, Modal, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
 import { api, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { LIBELLES_CHAMPS, LigneOrigine, type Champ, type ValeurVue } from './origines';
 
 interface Fiche {
   id: string;
   site_id: string;
-  url: string;
+  /** `null` : le profil LinkedIn d'une personne, que ce compte ne voit pas. */
+  url: string | null;
   nom: string | null;
   telephone: string | null;
   code_postal: string | null;
@@ -28,7 +29,7 @@ interface Fiche {
   /** V2-04 — d'où vient chaque information ; `retenue` faux : vue ailleurs, jamais écrite sur la fiche. */
   origines?: (ValeurVue & { champ: Champ; retenue: boolean })[];
   a_decider?: number;
-  sources: { site_id: string; url: string; vu_le: string | null }[];
+  sources: { site_id: string; url: string | null; vu_le: string | null }[];
 }
 
 const CANAUX: { cle: 'email' | 'sms' | 'appel'; libelle: string }[] = [
@@ -147,8 +148,8 @@ export function ProspectFichePage() {
         {f.absente_depuis ? <p className="mb-2 text-sm text-amber-800">N’est plus sur le site depuis le {jour(f.absente_depuis)}</p> : null}
         <h3 className="mb-1 text-xs font-semibold">Pages où la fiche a été vue</h3>
         <ul className="text-sm">
-          {f.sources.map((s) => (<li key={`${s.site_id}-${s.url}`}>{s.url}</li>))}
-          {f.sources.length === 0 && <li>{f.url}</li>}
+          {f.sources.map((s) => (<li key={`${s.site_id}-${s.url}`}>{s.url ?? <LinkedinMasque />}</li>))}
+          {f.sources.length === 0 && <li>{f.url ?? <LinkedinMasque />}</li>}
         </ul>
       </Card>
 

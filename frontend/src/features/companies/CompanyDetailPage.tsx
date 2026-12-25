@@ -11,6 +11,7 @@ import {
   CardHeader,
   CardTitle,
   EmptyState,
+  LinkedinMasque,
   PageShell,
   QualityBadge,
   QueryErrorState,
@@ -59,6 +60,8 @@ interface CompanyDetail {
   website?: string | null;
   phone?: string | null;
   linkedin_url?: string | null;
+  /** Le lien enregistré est le profil d'une personne, que ce compte ne voit pas. */
+  linkedin_masque?: boolean;
   quality_score?: number | null;
   quality_breakdown?: {
     email?: number | null;
@@ -306,7 +309,7 @@ export function CompanyDetailPage() {
                   <a className="text-brand-600 hover:underline dark:text-sky-400" href={c.linkedin_url} target="_blank" rel="noopener noreferrer">
                     Voir le profil →
                   </a>
-                ) : '—'}
+                ) : c.linkedin_masque === true ? <LinkedinMasque /> : '—'}
               </Item>
               <Item label="Date création">
                 {c.created_at ? new Date(c.created_at).toLocaleDateString('fr-FR') : '—'}

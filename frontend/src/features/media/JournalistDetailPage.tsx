@@ -1,7 +1,7 @@
 import { Mic } from 'lucide-react';
 import { Link, useParams } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Card, EmptyState, PageHeader, QueryErrorState, Spinner, StatusPill } from "@/components/ui";
+import { Button, Card, EmptyState, LinkedinMasque, PageHeader, QueryErrorState, Spinner, StatusPill } from "@/components/ui";
 import { api, qualifierErreur } from "@/lib/api";
 // Saisie et historique viennent du panneau partagé : cette page n'en détient
 // plus de copie. Cf. l'en-tête de `JournalPresse.tsx`.
@@ -40,6 +40,8 @@ interface JournalistDetail {
   media?: { id: number; name: string } | null;
   acces: string | null;
   linkedin_slug: string | null;
+  /** Le profil existe, mais ce compte ne voit pas les coordonnées (le lien vaut alors `null`). */
+  linkedin_masque?: boolean;
   lien_linkedin: string;
   lien_linkedin_le: string | null;
   priorite: number | null;
@@ -209,7 +211,7 @@ export function JournalistDetailPage() {
                     >
                       /in/{j.linkedin_slug}
                     </a>
-                  ) : (
+                  ) : j.linkedin_masque === true ? <LinkedinMasque /> : (
                     <span className="text-slate-500">—</span>
                   )}
                 </dd>

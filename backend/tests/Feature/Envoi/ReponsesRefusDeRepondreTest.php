@@ -157,7 +157,10 @@ test('registre illisible : refus, et le journal ne porte aucune adresse', functi
 /** « Relier à une fiche » ; `$lever` : la personne connectée confirme lever le contrôle de l'adresse d'origine. */
 function refRelier(object $t, int $id, bool $lever): void
 {
-    $t->actingAs($t->owner)->postJson("/api/v1/envoi/reponses/{$id}/creer-fiche", ['prenom' => 'Alex', 'nom' => 'ZZRELIE', 'organisation' => 'ZZ Entreprise', 'provenance' => 'test'] + ($lever ? ['lever_doute' => true] : []))->assertOk();
+    $r = $t->actingAs($t->owner)->postJson("/api/v1/envoi/reponses/{$id}/creer-fiche", ['prenom' => 'Alex', 'nom' => 'ZZRELIE', 'organisation' => 'ZZ Entreprise', 'provenance' => 'test'] + ($lever ? ['lever_doute' => true] : []))->assertOk();
+    // Sans demande de lever le doute, le champ n'y est pas ; demandé, et personne n'a relié ailleurs entre-temps : vrai.
+    expect($r->json('doute_leve'))->toBe($lever ? true : null)
+        ->and(ContratOpenApiEnvoi::ecartsReponse('reponses.yaml', '/envoi/reponses/{id}/creer-fiche', 'post', 200, $r->json()))->toBe([]);
 }
 
 /** Les gestes « fiche » de cette réponse : auteur, contact, doute levé. */
@@ -275,6 +278,16 @@ test('vraie fusion, homonyme resté sur l’absorbée : l’opposition de la gar
     refRepondre($this, $id, 'organisation_ecartee');
 })->with(['949999903', '949999904']);
 
+/** La réponse est la suite du message parti à l'adresse générale. */
+function refMessageGeneral(Workspace $ws, int $reponse, string $de): void
+{
+    $injection = (string) DB::table('envoi_injections_locales')->insertGetId(['workspace_id' => $ws->id, 'cle_idempotence' => 'zz-1', 'adaptateur' => 'faux'], 'id_injection');
+    DB::table('envoi_messages')->insert(['workspace_id' => $ws->id, 'inscription_id' => DB::table('envoi_inscriptions')->where('workspace_id', $ws->id)->where('repli_generique', true)->value('id'),
+        'etape' => 1, 'statut' => 'envoye', 'message_id' => '<zz@exemple.test>', 'id_injection' => $injection, 'maj_le' => now()]);
+    DB::table('envoi_rattachements')->insert(['workspace_id' => $ws->id, 'evenement_id' => DB::table('envoi_reponses')->where('id', $reponse)->value('evenement_id'), 'id_injection' => $injection,
+        'empreinte_destinataire' => ListeSuppression::empreinte($de), 'decide_par' => 'test']);
+}
+
 test('STOP reçu de l’adresse générale : il ne se transmet pas à la personne nommée ; reçu de sa propre adresse, si', function (string $stopDe, string $lien, string $code) {
     DB::table('envoi_reglages')->insert(['workspace_id' => $this->ws->id, 'cle' => 'envoi.repli_generique', 'valeur' => 'true', 'auteur' => 'fondateur']);
     $entreprise = F::sansSiren($this->ws->id, 'ZZ Accueil');
@@ -282,11 +295,7 @@ test('STOP reçu de l’adresse générale : il ne se transmet pas à la personn
     refInscrire($this->ws, $entreprise, $personne, 'contact@accueil.test', true);
     $stop = refReponse($this->ws, null, $stopDe);
     if ($lien === 'message') {
-        $injection = (string) DB::table('envoi_injections_locales')->insertGetId(['workspace_id' => $this->ws->id, 'cle_idempotence' => 'zz-1', 'adaptateur' => 'faux'], 'id_injection');
-        DB::table('envoi_messages')->insert(['workspace_id' => $this->ws->id, 'inscription_id' => DB::table('envoi_inscriptions')->value('id'), 'etape' => 1, 'statut' => 'envoye',
-            'message_id' => '<zz@exemple.test>', 'id_injection' => $injection, 'maj_le' => now()]);
-        DB::table('envoi_rattachements')->insert(['workspace_id' => $this->ws->id, 'evenement_id' => DB::table('envoi_reponses')->where('id', $stop)->value('evenement_id'), 'id_injection' => $injection,
-            'empreinte_destinataire' => ListeSuppression::empreinte($stopDe), 'decide_par' => 'test']);
+        refMessageGeneral($this->ws, $stop, $stopDe);
     } else {
         refLier($this->ws, $stop, $personne);
     }
@@ -299,6 +308,57 @@ test('STOP reçu de l’adresse générale : il ne se transmet pas à la personn
     'message envoyé à l’adresse générale, un collègue répond' => ['un.collegue@exemple.test', 'message', 'envoi_ferme_palier_0'],
     'réponse reliée à la main' => ['contact@accueil.test', 'fiche', 'envoi_ferme_palier_0'],
     'témoin : sa propre adresse, reliée à la main' => ['alex.perso@exemple.test', 'fiche', 'personne_opposee'],
+]);
+
+test('adresse à la fois propre et générale : le STOP reçu d’elle compte pour qui y était inscrit en son nom, même si sa fiche en a changé depuis', function (bool $inscriteEnSonNom, string $lien, string $code) {
+    DB::table('envoi_reglages')->insert(['workspace_id' => $this->ws->id, 'cle' => 'envoi.repli_generique', 'valeur' => 'true', 'auteur' => 'fondateur']);
+    $entreprise = F::sansSiren($this->ws->id, 'ZZ Accueil');
+    $personne = F::contact($this->ws->id, $entreprise, 'Alex', 'ZZNOMMEE');
+    $collegue = F::contact($this->ws->id, $entreprise, 'Zoe', 'ZZCOLLEGUE');
+    refInscrire($this->ws, $entreprise, $inscriteEnSonNom ? $personne : $collegue, 'contact@accueil.test');
+    DB::table('envoi_inscriptions')->update(['statut' => 'terminee']);
+    refInscrire($this->ws, $entreprise, $personne, 'contact@accueil.test', true);
+    $stop = refReponse($this->ws, null, 'contact@accueil.test');
+    $lien === 'message général' ? refMessageGeneral($this->ws, $stop, 'contact@accueil.test') : refLier($this->ws, $stop, $personne);
+    $id = refReponse($this->ws, null, 'alex.soi@exemple.test');
+    refLier($this->ws, $id, $personne);
+    refRepondre($this, $id, 'envoi_ferme_palier_0');
+    $this->actingAs($this->owner)->postJson("/api/v1/envoi/reponses/{$stop}/classer", ['classement' => 'stop'])->assertOk();
+    refRepondre($this, $id, $code);
+})->with([
+    'inscrite en son nom, STOP relié à la main' => [true, 'fiche', 'personne_opposee'],
+    'inscrite en son nom, STOP au message général' => [true, 'message général', 'personne_opposee'],
+    'témoin : seul un collègue y était inscrit en son nom, STOP relié à la main' => [false, 'fiche', 'envoi_ferme_palier_0'],
+    'témoin : seul un collègue y était inscrit en son nom, STOP au message général' => [false, 'message général', 'envoi_ferme_palier_0'],
+]);
+
+/** Fusions écrites au journal seulement (garde <- absorbée) : aucune clé étrangère, des identifiants fictifs suffisent. @param list<array{int, int}> $paires */
+function refJournal(Workspace $ws, array $paires): void
+{
+    DB::table('fusions_fiches')->insert(array_map(static fn (array $p): array => ['workspace_id' => $ws->id, 'garde_id' => $p[0], 'absorbee_id' => $p[1],
+        'motif' => 'nom_cp', 'mode' => 'manuel', 'absorbee_supprimee_le' => now()], $paires));
+}
+
+test('fusions trop nombreuses pour être toutes lues : refus ; juste sous la borne : rien ne change', function (int $absorbees, string $code) {
+    $id = refReponse($this->ws);
+    refLier($this->ws, $id, $this->contact);
+    refJournal($this->ws, array_map(fn (int $i): array => [$this->entreprise, 910_000_000 + $i], range(1, $absorbees)));
+    refRepondre($this, $id, $code);
+})->with([[FusionFiches::ANCRES_FICHES_MAX, 'envoi_ferme_palier_0'], [FusionFiches::ANCRES_FICHES_MAX + 1, 'opposition_illisible']]);
+
+test('chaîne de fusions trop haute pour être remontée : refus ; juste sous la borne : l’opposition du sommet est lue', function (int $niveaux, bool $opposee, string $code) {
+    $id = refReponse($this->ws);
+    refLier($this->ws, $id, $this->contact);
+    $sommet = F::fiche($this->ws->id, 'ZZ Sommet', ['siren' => '949999905']);
+    $chaine = [$this->entreprise, ...array_map(static fn (int $i): int => 920_000_000 + $i, range(1, $niveaux - 1)), $sommet];
+    refJournal($this->ws, array_map(static fn (int $i): array => [$chaine[$i + 1], $chaine[$i]], range(0, $niveaux - 1)));
+    $opposee && NePasDemarcher::exclureSansFin($this->ws->id, '949999905');
+    refRepondre($this, $id, $code);
+})->with([
+    [FusionFiches::ANCRES_NIVEAUX_MAX, false, 'envoi_ferme_palier_0'],
+    [FusionFiches::ANCRES_NIVEAUX_MAX, true, 'organisation_ecartee'],
+    [FusionFiches::ANCRES_NIVEAUX_MAX + 1, false, 'opposition_illisible'],
+    [FusionFiches::ANCRES_NIVEAUX_MAX + 1, true, 'opposition_illisible'],
 ]);
 
 test('profil LinkedIn opposé : refus par la fiche, l’inscription ou l’adresse ; profil libre, ou page d’entreprise : rien ne change ; registre illisible : refus', function (string $lien) {

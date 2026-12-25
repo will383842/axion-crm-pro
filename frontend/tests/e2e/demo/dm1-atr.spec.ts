@@ -23,7 +23,8 @@ test.describe('démo : À traiter', () => {
     // Fusion, puis annulation : la paire revient.
     await page.getByRole('button', { name: 'Fusionner' }).first().click();
     await expect(paires).toHaveCount(11);
-    await page.getByRole('button', { name: /Annuler la fusion/ }).click();
+    await page.getByRole('button', { name: /Annuler la fusion n°/ }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Annuler la fusion' }).click();
     await expect(paires).toHaveCount(12);
 
     // Fusion définitive, puis refus d'une autre paire.

@@ -552,13 +552,13 @@ test('relevé deux fois : ce qui a été vu à elle le reste, même si le lien d
     DB::table('contacts')->where('id', $fiche)->update(['email' => DDT_AUTRE]);
     $t = new TransmissionsDuDemandeur;
     $vu = $t->relever($this->ws, DDT_AUTRE);
-    expect(array_column($vu['siennes'], 'id'))->toBe([$id])->and($vu['adresses'])->toEqualCanonicalizing([DDT_ELLE, DDT_CORRIGEE])->and($vu['adresses_a_verifier'])->toBe(0);
+    expect(array_column($vu['siennes'], 'id'))->toBe([$id])->and($vu['adresses'])->toEqualCanonicalizing([DDT_ELLE, DDT_CORRIGEE])->and($vu['douteuses'])->toBe([]);
 
     DB::table('contacts')->where('id', $fiche)->update(['email' => 'ailleurs@example.test']);
     $relu = $t->relever($this->ws, DDT_AUTRE);
     expect((new TransmissionsDuDemandeur)->relever($this->ws, DDT_AUTRE)['siennes'])->toBe([])
         ->and(array_column($relu['siennes'], 'id'))->toBe([$id])->and($relu['fiches'])->toBe([$fiche])->and($relu['telephones'])->toBe($vu['telephones'])->and($relu['noms'])->toBe($vu['noms'])
-        ->and($relu['adresses'])->toBe([])->and($relu['adresses_a_verifier'])->toBe(2)->and($t->releves())->toBe([$this->ws => $relu]);
+        ->and($relu['adresses'])->toBe([])->and($relu['douteuses'])->toEqualCanonicalizing([DDT_ELLE, DDT_CORRIGEE])->and($t->releves())->toBe([$this->ws => $relu]);
 });
 
 test('une vraie opposition ferme et vide toujours tout le carnet, même à côté d’un effacement', function () {

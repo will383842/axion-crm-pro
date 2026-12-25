@@ -67,7 +67,7 @@ class ProspectsPropositionsController extends ApiController
             return $commun + ['proposee' => ['valeur' => $this->masquer($p->champ, $p->valeur)] + ($proposee === null ? [] : OriginesCommerciaux::rendre($proposee))];
         })->all();
 
-        return response()->json(['data' => $data, 'totaux' => $totaux, 'page' => $page, 'pages' => max(1, (int) ceil($totaux[$vue] / self::LIMITE))]);
+        return response()->json(['data' => MasquageCoordonnees::masquerTableauSiRequis($data), 'totaux' => $totaux, 'page' => $page, 'pages' => max(1, (int) ceil($totaux[$vue] / self::LIMITE))]);
     }
 
     public function decider(Request $r, string $proposition): JsonResponse

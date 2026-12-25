@@ -4,10 +4,10 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\ProxyProvider;
+use App\Support\PanneSansCoordonnee;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 
@@ -56,8 +56,7 @@ class ProxyProvidersController extends ApiController
                 )
                 ->orderBy('slug')->limit(50)->get()]);
         } catch (\Throwable $e) {
-            Log::error('proxy-providers.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('proxy-providers.index failed', $e);
 
             return $this->ok(['data' => [], 'degraded' => true]);
         }

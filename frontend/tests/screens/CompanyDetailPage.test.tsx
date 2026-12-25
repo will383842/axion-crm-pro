@@ -21,6 +21,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { CompanyDetailPage } from '@/features/companies/CompanyDetailPage';
+import { lienSite } from '@/features/evenements/libelles';
 import { renderScreen } from '../helpers/renderScreen';
 import { getJson, getStatus, recordGet, recordPost } from '../msw/handlers';
 
@@ -89,6 +90,20 @@ describe('CompanyDetailPage — rendu', () => {
   it('un site masqué se lit sans être un lien', async () => {
     await renderScreen(<CompanyDetailPage />, { path: PATH, url: URL_VISITEE, landingRoutes: LANDING, handlers: [getJson('/companies/42', { ...FICHE, website: 'linkedin.com/in/***' })] });
     expect((await screen.findByText('linkedin.com/in/***')).closest('a')).toBeNull();
+  });
+
+  it('un site écrit sans « https:// » est cliquable, et s’affiche tel qu’il est écrit', async () => {
+    await renderScreen(<CompanyDetailPage />, { path: PATH, url: URL_VISITEE, landingRoutes: LANDING, handlers: [getJson('/companies/42', { ...FICHE, website: 'zz-societe.example.test' })] });
+    expect(await screen.findByRole('link', { name: 'zz-societe.example.test' })).toHaveAttribute('href', 'https://zz-societe.example.test');
+  });
+
+  it.each([
+    ['https://zz.example.test/a', 'https://zz.example.test/a'],
+    [' www.zz-societe.example.test ', 'https://www.zz-societe.example.test'],
+    ['linkedin.com/in/***', null], ['p***@example.test', null], ['***.example.test', null], ['zz@example.test', null],
+    ['javascript:alert(1)', null], ['zz.example.test/page', null], ['non communiqué', null], ['', null], [null, null],
+  ])('lien d’un site « %s » : %s', (site, lien) => {
+    expect(lienSite(site)).toBe(lien);
   });
 
   it('le panneau « Données brutes » est REPLIÉ à l’arrivée', async () => {

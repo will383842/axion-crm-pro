@@ -58,8 +58,11 @@ describe('MediaDetailPage — fiche harmonisée', () => {
     const vue = await rendre('linkedin.com/in/***');
     expect((await screen.findByText('linkedin.com/in/***')).closest('a')).toBeNull();
     vue.unmount();
-    await rendre('https://zz-gazette.example.test');
+    const complet = await rendre('https://zz-gazette.example.test');
     expect(await screen.findByRole('link', { name: 'https://zz-gazette.example.test' })).toHaveAttribute('href', 'https://zz-gazette.example.test');
+    complet.unmount();
+    await rendre('zz-gazette.example.test');
+    expect(await screen.findByRole('link', { name: 'zz-gazette.example.test' })).toHaveAttribute('href', 'https://zz-gazette.example.test');
   });
 
   it('un média harmonisé montre le lien vers sa fiche CRM, et le lien y mène', async () => {

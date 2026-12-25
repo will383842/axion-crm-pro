@@ -1,9 +1,10 @@
 /** Segments : le mot « segment » partout, et la nuit manquée dite clairement (liste et fiche). Données fictives. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { HttpHandler } from 'msw';
 
+import { AlerteMiseAJour } from '@/features/audiences/AlerteMiseAJour';
 import { AudienceBuilderPage } from '@/features/audiences/AudienceBuilderPage';
 import { AudienceDetailPage } from '@/features/audiences/AudienceDetailPage';
 import { AudiencesListPage } from '@/features/audiences/AudiencesListPage';
@@ -77,6 +78,50 @@ describe('grand segment : la date est vidée pendant le calcul', () => {
     const { container } = await rendre(segment({ refreshed_at: null, calcul_en_cours_depuis: null, derniere_mise_a_jour_connue: null }));
     expect(await screen.findByText(/La date de la dernière mise à jour n’est pas connue/)).toBeVisible();
     expect(container.textContent).not.toMatch(FAUX);
+  });
+
+  it.each(ecrans)('la %s, tout premier calcul pas allé au bout : dit aussitôt, même sans mise à jour automatique', async (_nom, rendre) => {
+    await rendre(segment({ refreshed_at: null, created_at: ilYa(1), auto_refresh: false, calcul_en_cours_depuis: null, derniere_mise_a_jour_connue: null }));
+    const phrase = (await screen.findByText(/Le segment n’est pas complet/)).closest('p');
+    expect(phrase).toHaveTextContent(/n’a pas encore eu lieu, ou n’est pas allé au bout. Relancez la mise à jour/);
+    expect(phrase?.textContent).not.toMatch(FAUX);
+  });
+
+  it.each(ecrans)('la %s, segment créé à l’instant, sans date : le calcul est peut-être en cours, rien n’est affirmé', async (_nom, rendre) => {
+    await rendre(segment({ refreshed_at: null, created_at: ilYa(0.1), calcul_en_cours_depuis: null, derniere_mise_a_jour_connue: null }));
+    expect((await screen.findByText(/Le segment n’est pas encore complet/)).closest('p')).toHaveTextContent(/peut-être encore en cours. S’il n’avance pas d’ici quelques minutes, relancez la mise à jour/);
+  });
+
+  describe('page laissée ouverte : la phrase change seule, à données égales', () => {
+    afterEach(() => { vi.useRealTimers(); });
+    const passer = (minutes: number) => act(() => vi.advanceTimersByTimeAsync(minutes * 60_000));
+
+    it.each(ecrans)('la %s : la phrase douce laisse place à la phrase ferme 15 minutes après la création', async (_nom, rendre) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      await rendre(segment({ refreshed_at: null, created_at: ilYa(0.1), calcul_en_cours_depuis: null, derniere_mise_a_jour_connue: null }));
+      expect(await screen.findByText(/Le segment n’est pas encore complet/)).toBeVisible();
+      await passer(8);
+      expect(screen.getByText(/Le segment n’est pas encore complet/)).toBeVisible();
+      await passer(2);
+      expect(screen.getByText(/Le segment n’est pas complet/)).toBeVisible();
+      expect(screen.queryByText(/n’est pas encore complet/)).not.toBeInTheDocument();
+    });
+
+    it.each(ecrans)('la %s : « en cours » laisse place à « pas encore terminée » après 3 heures', async (_nom, rendre) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      await rendre(segment({ refreshed_at: null, calcul_en_cours_depuis: ilYa(2.9) }));
+      expect(await screen.findByText(/^Mise à jour en cours/)).toBeVisible();
+      await passer(7);
+      expect(screen.getByText(/pas encore terminée/)).toBeVisible();
+    });
+
+    it('le minuteur s’arrête quand la page est quittée', () => {
+      vi.useFakeTimers();
+      const { unmount } = render(<AlerteMiseAJour segment={segment({ refreshed_at: null, created_at: ilYa(0.1) })} />);
+      expect(vi.getTimerCount()).toBe(1);
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 
   it.each([['liste', liste, 'Actualiser'], ['fiche', fiche, 'Mettre à jour']] as const)('la %s : un clic lance le calcul, sans phrase fausse', async (_nom, rendre, bouton) => {

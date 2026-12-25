@@ -5,6 +5,7 @@ use App\Models\AudienceMember;
 use App\Models\EmailAudience;
 use App\Models\User;
 use App\Services\Audiences\AudienceBuilderService;
+use App\Services\Audiences\CalculNonLance;
 use App\Services\Audiences\SuiviCalcul;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Bus\Batch;
@@ -12,6 +13,7 @@ use Illuminate\Bus\BatchRepository;
 use Illuminate\Bus\DatabaseBatchRepository;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -255,18 +257,86 @@ test('clôture trop longue : elle s\'arrête, le segment reste sans date et le d
     msComplet($this->fiches);
 });
 
-test('file injoignable juste après le vidage : dit à la personne, segment sans date, aucun lot fantôme', function () {
-    $this->seed(PermissionsAndRolesSeeder::class);
-    $u = User::create(['id' => (string) Str::uuid(), 'email' => 'zz-ms@example.invalid', 'name' => 'ZZ op', 'password_hash' => 'x', 'current_workspace_id' => $this->ws, 'first_login_completed_at' => now()]);
-    setPermissionsTeamId($this->ws);
-    $u->assignRole('operator');
+/** Un worker tué pendant la fin du lot : Laravel a noté le lot fini, sa fin n'a rien écrit et n'a rien rattrapé. */
+function msMortALaCloture(Closure $dernierGeste): void
+{
+    app()->bind(AudienceBuilderService::class, fn () => new class extends AudienceBuilderService
+    {
+        public function cloturer(Batch $batch, int $audienceId, string $espace, string $empreinte): void {}
+    });
+    $dernierGeste();
+    app()->offsetUnset(AudienceBuilderService::class);
+}
+
+test('worker tué pendant la clôture : segment sans date, dit incomplet deux minutes après au plus, puis repris par le rattrapage', function (bool $echec) {
+    $this->segment->update(['is_active' => true, 'auto_refresh' => true]);
+    $taches = msCalculer();
+    msJouer(...array_slice($taches, 0, 3));
+    msMortALaCloture(fn () => $echec
+        ? $taches[3]->batch()->recordFailedJob((string) Str::uuid(), new RuntimeException('Panne fictive'))
+        : msJouer($taches[3]));
+    msJouer($taches[3]);   // la file redonne la tâche du worker tué : la fin du lot n'est pas rappelée pour autant
+
+    $this->travel(3)->minutes();
+    expect($this->segment->fresh()->refreshed_at)->toBeNull()
+        ->and(SuiviCalcul::incomplets($this->ws, [(int) $this->segment->id]))->toBe([(int) $this->segment->id => SuiviCalcul::COUPE]);
+
+    Artisan::call('audiences:full-refresh', ['--non-rafraichis-depuis' => 20]);
+    expect(msDernieres()[0]->batchId)->not->toBe($taches[0]->batchId);
+    msJouer(...msDernieres());
+    msComplet($this->fiches);
+})->with(['lot réussi' => [false], 'un morceau en échec' => [true]]);
+
+test('retour arrière : la fin d\'un lot lancé par une autre version n\'existe pas ici ; le segment reste sans date et recliquer le complète', function () {
+    $id = (int) $this->segment->id;
+    $tache = new RefreshAudienceChunkJob($id, empreinte: AudienceBuilderService::empreinte($this->segment->fresh()));
+    Bus::batch([$tache])->name("audience-refresh-{$id}")->allowFailures()
+        ->finally(static fn (Batch $lot) => app(AudienceBuilderService::class)->{'finDUneAutreVersion'}($lot))->dispatch();
+    msJouer(...msDernieres());
+    expect($this->segment->fresh()->refreshed_at)->toBeNull();
+
     msJouer(...msCalculer());
+    msComplet($this->fiches);
+});
+
+test('double clic sur un grand segment : chaque fiche comptée une fois, même si les tâches du premier clic passent pendant et après le second', function () {
+    $premier = msCalculer();
+    msJouer($premier[0]);
+    $second = msCalculer();
+    msJouer($premier[1], $second[0], $second[1], $premier[2], $second[2]);
+    expect(msMembres())->toBe(array_slice($this->fiches, 0, 3));   // avant tout contrôle final
+
+    msJouer($second[3], $premier[3]);
+    msComplet($this->fiches);
+});
+
+/** Une personne qui peut lancer un calcul, et une file en panne. */
+function msFileEnPanne(): User
+{
+    test()->seed(PermissionsAndRolesSeeder::class);
+    $u = User::create(['id' => (string) Str::uuid(), 'email' => 'zz-ms@example.invalid', 'name' => 'ZZ op', 'password_hash' => 'x', 'current_workspace_id' => test()->ws, 'first_login_completed_at' => now()]);
+    setPermissionsTeamId(test()->ws);
+    $u->assignRole('operator');
     Queue::shouldReceive('connection')->andThrow(new RuntimeException('Connection refused'));
     app()->forgetInstance(BatchRepository::class);
     app()->forgetInstance(DatabaseBatchRepository::class);
 
-    $this->actingAs($u)->postJson("/api/v1/audiences/{$this->segment->id}/refresh")->assertStatus(503)
-        ->assertJsonPath('message', 'Le calcul n’a pas pu démarrer : la file des calculs ne répond pas. Le segment est vide pour l’instant, et aucune campagne ne l’utilisera tant qu’il n’est pas recalculé. Réessayez dans quelques minutes avec « Mettre à jour ».');
+    return $u;
+}
+
+test('file injoignable juste après le vidage : dit à la personne, segment sans date, aucun lot fantôme', function () {
+    msJouer(...msCalculer());
+    $this->actingAs(msFileEnPanne())->postJson("/api/v1/audiences/{$this->segment->id}/refresh")->assertStatus(503)
+        ->assertJsonPath('message', 'Le calcul n’a pas pu démarrer. Le segment est vide pour l’instant, et aucune campagne ne l’utilisera tant qu’il n’est pas recalculé. Réessayez dans quelques minutes avec « Mettre à jour ».');
     expect($this->segment->fresh()->refreshed_at)->toBeNull()->and(msMembres())->toBe([])
         ->and(SuiviCalcul::incomplets($this->ws, [(int) $this->segment->id]))->toBe([(int) $this->segment->id => SuiviCalcul::COUPE]);
+});
+
+test('création d\'un segment, file injoignable : il est créé, sans date, et la réponse dit que le calcul n\'a pas démarré', function () {
+    $this->actingAs(msFileEnPanne());
+    $this->postJson('/api/v1/audiences', ['name' => 'ZZ neuf', 'criteria' => msRegion('84')])->assertCreated()->assertJsonPath('data.refreshed_at', null)
+        ->assertJsonPath('avertissement', CalculNonLance::MESSAGE);
+
+    config(['crm.audiences.seuil_lot' => 100]);   // petit segment : aucune file, aucun avertissement
+    $this->postJson('/api/v1/audiences', ['name' => 'ZZ petit', 'criteria' => msRegion('84')])->assertCreated()->assertJsonMissingPath('avertissement')->assertJsonPath('data.member_count', 4);
 });

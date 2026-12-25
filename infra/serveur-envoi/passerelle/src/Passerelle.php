@@ -56,6 +56,7 @@ final class Passerelle
      * @param Sante\Mesureur|null $mesureur mesures de GET /v1/sante ; défaut : `horloge_unix` seulement
      * @param string|null $limites chemin de limites.json (ENV-L1B) ; null ou fichier refusé : aucune injection
      * @param int|null $compte compte (UID) du processus : un limites.json qui lui appartient est refusé ; null = non contrôlé
+     * @param Dkim\CreationCles|null $dkim création des clés DKIM (EM-14) ; null = fonction éteinte (503)
      */
     public function __construct(
         private readonly Stockage|\Closure $base,
@@ -68,6 +69,7 @@ final class Passerelle
         private readonly ?string $limites = null,
         ?Sources $sources = null,
         private readonly ?int $compte = null,
+        private readonly ?Dkim\CreationCles $dkim = null,
     ) {
         $this->sources = $sources ?? new Sources(getenv('PASSERELLE_SOURCES') ?: Sources::FICHIER);
         if ($kumo->delaiMaximal() >= Stockage::DELAI_RESERVATION || $kumo->delaiMaximal() > Kumo::DELAI_MAX_SECONDES) {
@@ -251,11 +253,14 @@ final class Passerelle
 
             return Reponse::erreur(403, 'interdit');
         }
-        if (! in_array($operation, self::OPERATIONS, true)) {
+        if (! in_array($operation, self::OPERATIONS, true) && $operation !== 'dkim_generer') {
             return Reponse::erreur(404, 'introuvable');
         }
         if (strlen($corps) > self::TAILLE_MAX_CORPS) {
             return Reponse::erreur(413, 'trop_gros');
+        }
+        if ($operation === 'dkim_generer') {
+            return $this->genererDkim($ws, $corps);
         }
         // Corps K1 : exactement {commande_id, commande} ; un retrait (v3) y ajoute `cibles`. L'espace vient de la signature.
         $d = json_decode($corps, true, 4);
@@ -287,22 +292,9 @@ final class Passerelle
         }
         $empreinte = self::empreinte($operation, $id, $cibles);
 
-        // Réservation AVANT l'appel Kumo : une seule requête exécute ; les concurrentes attendent puis rejouent la réponse.
-        for ($essai = 0; ; $essai++) {
-            $res = $this->stockage()->reserverCommande($ws, $id, $operation, $empreinte);
-            if ($res['action'] === 'conflit') {
-                return Reponse::erreur(409, 'commande_id_deja_utilise');
-            }
-            if ($res['action'] === 'rejouer') {
-                return new Reponse($res['statut'] ?? 200, $res['reponse'] ?? '{}', ['Content-Type' => 'application/json']);
-            }
-            if ($res['action'] === 'executer') {
-                break;
-            }
-            if ($essai >= self::ATTENTES) {
-                return Reponse::erreur(503, 'commande_en_cours'); // réessayable avec le même commande_id
-            }
-            ($this->dormir)(self::PAUSE_MS);
+        $connue = $this->reserver($ws, $id, $operation, $empreinte);
+        if ($connue !== null) {
+            return $connue;
         }
 
         // Retrait : la liste est inscrite AVANT l'appel du moteur. Un moteur en panne n'empêche pas de refuser les injections à venir.
@@ -334,6 +326,67 @@ final class Passerelle
         $this->stockage()->terminerCommande($ws, $id, $operation, $rep->statut, $rep->corps);
 
         return $rep;
+    }
+
+    /** Réservation AVANT l'action : une seule requête exécute (null) ; les concurrentes attendent puis rejouent la réponse. */
+    private function reserver(string $ws, string $id, string $operation, string $empreinte): ?Reponse
+    {
+        for ($essai = 0; ; $essai++) {
+            $res = $this->stockage()->reserverCommande($ws, $id, $operation, $empreinte);
+            if ($res['action'] === 'conflit') {
+                return Reponse::erreur(409, 'commande_id_deja_utilise');
+            }
+            if ($res['action'] === 'rejouer') {
+                return new Reponse($res['statut'] ?? 200, $res['reponse'] ?? '{}', ['Content-Type' => 'application/json']);
+            }
+            if ($res['action'] === 'executer') {
+                return null;
+            }
+            if ($essai >= self::ATTENTES) {
+                return Reponse::erreur(503, 'commande_en_cours'); // réessayable avec le même commande_id
+            }
+            ($this->dormir)(self::PAUSE_MS);
+        }
+    }
+
+    /**
+     * POST /v1/commandes/dkim_generer (EM-14). KumoMTA n'est pas appelé. La réponse, gardée pour le rejeu, ne porte que le sélecteur
+     * et la clé PUBLIQUE. Un refus laisse le commande_id rejouable.
+     */
+    private function genererDkim(string $ws, string $corps): Reponse
+    {
+        $d = json_decode($corps, true, 3);
+        $cles = ['commande_id', 'commande', 'domaine', 'selecteur', 'role'];
+        if (! is_array($d) || count($d) !== count($cles) || array_diff($cles, array_keys($d)) !== [] || array_filter($d, is_string(...)) !== $d
+            || ! Signature::estUuid($d['commande_id']) || $d['commande'] !== 'dkim_generer'
+            || ! Dkim\CreationCles::formeValide($d['domaine'], $d['selecteur'], $d['role'])) {
+            return Reponse::erreur(400, 'corps');
+        }
+        if ($this->dkim === null) {
+            return Reponse::erreur(503, 'dkim_non_disponible');
+        }
+        ['commande_id' => $id, 'domaine' => $domaine, 'selecteur' => $selecteur, 'role' => $role] = $d;
+        $connue = $this->reserver($ws, $id, 'dkim_generer', hash('sha256', implode("\n", ['dkim_generer', $id, $domaine, $selecteur, $role])));
+        if ($connue !== null) {
+            return $connue;
+        }
+        try {
+            $publique = $this->dkim->creer($ws, $id, $domaine, $selecteur, $role);
+            $rep = Reponse::json(200, ['workspace_id' => $ws, 'commande_id' => $id, 'statut' => 'ok', 'resultat' => ['selecteur' => $selecteur, 'publique' => $publique]]);
+            $this->stockage()->terminerCommande($ws, $id, 'dkim_generer', $rep->statut, $rep->corps);
+
+            return $rep;
+        } catch (Dkim\RefusDkim $e) {
+            $this->stockage()->echouerCommande($ws, $id);
+            if ($e->getMessage() === 'domaine_non_autorise') {
+                $this->alerteSilencieuse('dkim_domaine_non_autorise', ['workspace_id' => $ws]);
+            }
+
+            return Reponse::erreur($e->getCode(), $e->getMessage());
+        } catch (\Throwable $e) {
+            $this->stockage()->echouerCommande($ws, $id);
+            throw $e;
+        }
     }
 
     /**

@@ -59,6 +59,7 @@ final class SemeurTablesScopees
         'envoi_boites_codes_ajout',
         'envoi_cles_personnes',
         'envoi_evenements_serveur',
+        'envoi_dkim_publiques',
         // CRM v2 L8-01 : journal métier, ajout seul (déclencheur DELETE/TRUNCATE/UPDATE) + FK workspaces.
         'business_events',
         'envoi_departs',
@@ -336,6 +337,8 @@ final class SemeurTablesScopees
         'envoi_evenements',
         // ENV-L1-EVT : événements tirés du serveur d'envoi (FK workspaces).
         'envoi_evenements_serveur',
+        // EM-14 : clés DKIM publiques (jamais supprimées + FK workspaces : APPEND_SEUL_AVEC_FK).
+        'envoi_dkim_publiques',
         'envoi_curseurs_imap',
         'envoi_rattachements',
         // Envoi R12 : texte chiffré des réponses et leurs classements (ajout seul + FK workspaces).
@@ -1326,6 +1329,9 @@ final class SemeurTablesScopees
 
         $inserer('envoi_evenements_serveur', [
             'source' => 'semeur', 'epoque' => str_repeat('a', 16), 'sequence' => 1, 'event_id' => 'semeur:1', 'type' => 'livre', 'id_injection' => '',
+        ]);
+        $inserer('envoi_dkim_publiques', [
+            'domaine' => 'zz-dkim.example.invalid', 'role' => 'principal', 'selecteur' => 'zz', 'commande_id' => (string) Str::uuid(), 'demande_par' => (string) Str::uuid(),
         ]);
         $id['envoi_evenements'] = $insererAvecId('envoi_evenements', [
             'boite' => 'zz-' . $marque,

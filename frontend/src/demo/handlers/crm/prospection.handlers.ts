@@ -26,7 +26,7 @@ const SITES = [
   { id: 'site-2', domaine: 'reseau-modele.test', total: 2 },
 ];
 
-const PROSPECTS: ProspectApporteur[] = [
+const PROSPECTS: Array<ProspectApporteur & { url: string }> = [
   { id: 'pa-1', site_id: 'site-1', url: 'https://commerciaux-exemple.test/fiche/1', nom: 'Camille Exemple', telephone: '01 00 00 00 01', code_postal: '75001', departement: '75', region: 'Île-de-France' },
   { id: 'pa-2', site_id: 'site-1', url: 'https://commerciaux-exemple.test/fiche/2', nom: 'Dominique Modèle', telephone: '01 00 00 00 02', code_postal: '69001', departement: '69', region: 'Auvergne-Rhône-Alpes' },
   { id: 'pa-3', site_id: 'site-1', url: 'https://commerciaux-exemple.test/fiche/3', nom: null, telephone: null, code_postal: '13001', departement: '13', region: 'Provence-Alpes-Côte d’Azur' },

@@ -77,6 +77,17 @@ final class MasquageCoordonnees
     private const CHAMPS_TELEPHONE = ['phone'];
 
     /**
+     * Colonnes qui peuvent porter le profil LinkedIn d'une PERSONNE. Masqué, il vaut `null` (jamais un lien mort) et `linkedin_masque`
+     * dit qu'il existe, opposition ou pas. La page LinkedIn d'une entreprise reste visible.
+     */
+    private const CHAMPS_LIEN = ['linkedin_url', 'linkedin_slug', 'url', 'source_url'];
+
+    private const PROFIL = '~(?:https?://)?(?:[\w-]+\.)*linkedin\.com/(?:in|pub)/[^\s"\'<>]*~i';
+
+    /** Ce qu'on lit à la place d'un profil, là où la réponse rend du texte. */
+    public const PROFIL_MASQUE = 'linkedin.com/in/***';
+
+    /**
      * L'utilisateur courant doit-il voir des coordonnées masquées ?
      *
      * Ferme par DÉFAUT : sans utilisateur ou sans droit, on masque. Une garde
@@ -141,6 +152,29 @@ final class MasquageCoordonnees
         }
 
         return mb_substr($valeur, 0, 4) . str_repeat('*', max(1, $longueur - 6)) . mb_substr($valeur, -2);
+    }
+
+    /** Un texte, sans les profils LinkedIn de personnes qu'il contient. */
+    public static function sansProfil(string $texte): string
+    {
+        return preg_replace(self::PROFIL, self::PROFIL_MASQUE, $texte) ?? self::PROFIL_MASQUE;
+    }
+
+    /**
+     * Le lien d'une personne, pour une réponse projetée à la main.
+     *
+     * @return array{linkedin_url: ?string, linkedin_masque?: true}
+     */
+    public static function lienDePersonne(?string $lien, bool $masquer): array
+    {
+        return $masquer && self::aMasquer('linkedin_url', $lien, true) ? ['linkedin_url' => null, 'linkedin_masque' => true] : ['linkedin_url' => $lien];
+    }
+
+    /** @param  bool  $personne  la ligne est une personne (elle porte `last_name`) : son lien est masqué quelle que soit sa forme */
+    private static function aMasquer(string $champ, mixed $valeur, bool $personne): bool
+    {
+        return is_string($valeur) && trim($valeur) !== ''
+            && ($champ === 'linkedin_slug' || ($personne && $champ === 'linkedin_url') || preg_match(self::PROFIL, $valeur) === 1);
     }
 
     /**
@@ -276,6 +310,9 @@ final class MasquageCoordonnees
                 $donnees[$cle] = self::email(self::enTexte($valeur));
             } elseif (in_array($cle, self::CHAMPS_TELEPHONE, true)) {
                 $donnees[$cle] = self::telephone(self::enTexte($valeur));
+            } elseif (in_array($cle, self::CHAMPS_LIEN, true) && self::aMasquer($cle, $valeur, array_key_exists('last_name', $donnees))) {
+                $donnees[$cle] = null;
+                $donnees['linkedin_masque'] = true;
             }
         }
 
@@ -325,6 +362,13 @@ final class MasquageCoordonnees
                 }
             }
 
+            foreach (self::CHAMPS_LIEN as $champ) {
+                if (self::aMasquer($champ, $noeud->{$champ} ?? null, property_exists($noeud, 'last_name'))) {
+                    $noeud->{$champ} = null;
+                    $noeud->linkedin_masque = true;
+                }
+            }
+
             if (property_exists($noeud, self::COLONNE_SIGNAUX)) {
                 $noeud->{self::COLONNE_SIGNAUX} = self::signaux($noeud->{self::COLONNE_SIGNAUX});
             }
@@ -362,6 +406,16 @@ final class MasquageCoordonnees
             }
         }
 
+        foreach (self::CHAMPS_LIEN as $champ) {
+            if (self::aMasquer($champ, $attributs[$champ] ?? null, array_key_exists('last_name', $attributs))) {
+                $noeud->setAttribute($champ, null);
+                $noeud->setAttribute('linkedin_masque', true);
+            }
+        }
+        if (array_key_exists('sources', $attributs)) {
+            $noeud->setAttribute('sources', self::surJson($noeud->getAttribute('sources'), self::sansProfils(...)));
+        }
+
         // Relations DÉJÀ chargées uniquement — `getRelations()` ne déclenche
         // aucune requête. `tags` n'a aucune colonne de coordonnée : la descente
         // y est un passage à vide, pas une erreur.
@@ -386,6 +440,7 @@ final class MasquageCoordonnees
     private static function signaux(mixed $valeur): mixed
     {
         return self::surJson($valeur, static function (array $signals): array {
+            $signals = self::sansProfils($signals);
             if (array_key_exists(self::CLE_VERIFICATION_GENERIQUE, $signals)) {
                 $signals[self::CLE_VERIFICATION_GENERIQUE] = self::sansEmpreinte($signals[self::CLE_VERIFICATION_GENERIQUE]);
             }
@@ -423,12 +478,26 @@ final class MasquageCoordonnees
     private static function metadonnees(mixed $valeur): mixed
     {
         return self::surJson($valeur, static function (array $meta): array {
+            $meta = self::sansProfils($meta);
             if (array_key_exists('email_verification', $meta)) {
                 $meta['email_verification'] = self::sansEmpreinte($meta['email_verification']);
             }
 
             return $meta;
         });
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $donnees
+     * @return array<array-key, mixed>
+     */
+    private static function sansProfils(array $donnees): array
+    {
+        array_walk_recursive($donnees, static function (mixed &$v): void {
+            $v = is_string($v) ? self::sansProfil($v) : $v;
+        });
+
+        return $donnees;
     }
 
     /** Une fiche de vérification, sans son `empreinte`. */

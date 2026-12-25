@@ -4,7 +4,7 @@ namespace App\Crm\Origines;
 
 /**
  * Garantit UNE seule ligne d'audit par export : écrite normalement par `terminer()` (finally),
- * ou, si le script meurt avant, par la fonction d'arrêt (`__invoke`) avec le marqueur « interrompu ».
+ * ou, si une erreur l'arrête ou si le script meurt avant, par `__invoke` avec le marqueur « interrompu ».
  * Ne manipule que des volumes : aucune donnée de personne.
  */
 final class GardeAuditExport
@@ -25,7 +25,7 @@ final class GardeAuditExport
         ($this->ecrire)(min($this->etat->lues, $this->plafond), false);
     }
 
-    /** Fonction d'arrêt : n'écrit que si rien n'a été écrit. */
+    /** Erreur en route, ou fonction d'arrêt : n'écrit que si rien n'a été écrit. */
     public function __invoke(): void
     {
         if ($this->ecrit) {

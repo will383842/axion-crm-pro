@@ -277,6 +277,9 @@ class OriginesController extends ConsoleController
                 if ($etat->tronque) {
                     PlafondExport::ecrireAvertissement($out, count($entete));
                 }
+            } catch (\Throwable $e) {
+                $garde(); // aucun fichier ne part : la ligne d'audit dit « interrompu »
+                throw $e;
             } finally {
                 $garde->terminer();
             }

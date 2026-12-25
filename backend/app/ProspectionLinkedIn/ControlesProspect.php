@@ -255,7 +255,8 @@ final class ControlesProspect
     {
         $opposition = $this->opposition ?? new StatutOpposition;
         $slugs = array_values(array_unique(array_map(static fn (\stdClass $p): string => (string) $p->linkedin_slug, $prospects)));
-        $parProfil = $opposition->profilsOpposes($workspaceId, $slugs);
+        // Par son adresse complète : un identifiant déjà normalisé qui contient un point serait lu comme un nom de site, donc « opposé ».
+        $parProfil = $opposition->profilsOpposes($workspaceId, array_map(self::adresseDuProfil(...), $slugs));
 
         $lignes = [];
         foreach ($prospects as $p) {
@@ -269,7 +270,7 @@ final class ControlesProspect
 
         $opposes = [];
         foreach ($prospects as $p) {
-            if ((bool) ($parProfil[(string) $p->linkedin_slug] ?? true)) { // absent : opposé
+            if ((bool) ($parProfil[self::adresseDuProfil((string) $p->linkedin_slug)] ?? true)) { // absent : opposé
                 $opposes[(string) $p->id] = true;
             }
         }
@@ -380,6 +381,12 @@ final class ControlesProspect
         } catch (Throwable) {
             // L'alerte elle-même a échoué : rien n'est proposé de toute façon (échec fermé).
         }
+    }
+
+    /** Le profil tel que le registre l'inscrit ({@see OpposerProspect}). */
+    public static function adresseDuProfil(string $slug): string
+    {
+        return 'https://www.linkedin.com/in/' . $slug;
     }
 
     private static function vrai(mixed $v): bool

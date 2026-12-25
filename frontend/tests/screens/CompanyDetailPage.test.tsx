@@ -86,6 +86,11 @@ describe('CompanyDetailPage — rendu', () => {
     );
   });
 
+  it('un site masqué se lit sans être un lien', async () => {
+    await renderScreen(<CompanyDetailPage />, { path: PATH, url: URL_VISITEE, landingRoutes: LANDING, handlers: [getJson('/companies/42', { ...FICHE, website: 'linkedin.com/in/***' })] });
+    expect((await screen.findByText('linkedin.com/in/***')).closest('a')).toBeNull();
+  });
+
   it('le panneau « Données brutes » est REPLIÉ à l’arrivée', async () => {
     await renderScreen(<CompanyDetailPage />, {
       path: PATH,

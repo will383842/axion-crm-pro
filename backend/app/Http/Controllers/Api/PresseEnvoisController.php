@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Support\MasquageCoordonnees;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -98,7 +99,7 @@ class PresseEnvoisController extends ApiController
         $this->resoudreCibles($lignes);
 
         return $this->ok([
-            'data' => $lignes,
+            'data' => MasquageCoordonnees::masquerSiRequis($lignes),
             'meta' => [
                 'total' => $total,
                 'per_page' => $perPage,

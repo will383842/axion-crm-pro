@@ -8,6 +8,7 @@
 
 use App\Crm\Identite\CleDePersonne;
 use App\Crm\Taxonomy;
+use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Rgpd\GdprPortabilityService;
@@ -233,6 +234,19 @@ test('5c. personne opposée : appel et rappel refusés (404), rien écrit', func
     DB::table('opt_out')->insert(['email' => 'alice@example.test', 'email_hash' => ListeSuppression::empreinte('alice@example.test'), 'source' => 'test', 'reason' => 'gdpr_art21', 'scope' => 'business', 'created_at' => now()]);
     $this->postJson("/api/v1/crm/persons/{$this->cle}/appels", ['compte_rendu' => 'Appel'])->assertNotFound();
     $this->postJson("/api/v1/crm/persons/{$this->cle}/rappel", ['le' => '2027-01-12'])->assertNotFound();
+    expect(DB::table('activities')->count())->toBe(0);
+});
+
+test('5d. personne qui a refusé par son profil LinkedIn : la fiche et la liste le disent, appel et rappel refusés (409), rien écrit', function () {
+    $this->actingAs(fgActeur($this->espaceA->id, 'operator'));
+    DB::table('contacts')->where('id', $this->contactA)->update(['linkedin_url' => 'https://www.linkedin.com/in/fg-refus-fictif']);
+    expect(fgTimeline($this, $this->cle)['fiche']['etat_telephone'])->toBe('ouvert'); // témoin
+    (new RegistreOppositionLinkedin)->inscrire($this->espaceA->id, 'https://www.linkedin.com/in/fg-refus-fictif', 'test fictif', 'test', 'manuel');
+
+    expect(fgTimeline($this, $this->cle)['fiche']['etat_telephone'])->toBe('oppose')
+        ->and(collect($this->getJson('/api/v1/contacts')->assertOk()->json('data'))->firstWhere('id', $this->contactA)['etat_telephone'])->toBe('oppose');
+    $this->postJson("/api/v1/crm/persons/{$this->cle}/appels", ['compte_rendu' => 'Appel'])->assertStatus(409)->assertJsonPath('error', 'telephone_oppose');
+    $this->postJson("/api/v1/crm/persons/{$this->cle}/rappel", ['le' => '2027-01-12'])->assertStatus(409);
     expect(DB::table('activities')->count())->toBe(0);
 });
 

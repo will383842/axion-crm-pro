@@ -171,7 +171,7 @@ describe("production : un serveur qui n'annonce rien ne montre rien de nouveau (
 
 describe("Annuler une fusion (D1)", () => {
   const FUSION = { id: 5, garde: "ZZ Gardee", absorbee: "ZZ Absorbee", faite_le: "2026-12-20T09:00:00+00:00" };
-  const BILAN = { remis: 3, non_retrouves: 0, champs_remis: 1, champs_modifies_depuis: 0, taches_suivies: 0, refus_suivis: 0, adresses_partagees: 0 };
+  const BILAN = { remis: 3, non_retrouves: 0, champs_remis: 1, champs_modifies_depuis: 0, taches_suivies: 0, refus_suivis: 0, adresses_partagees: 0, personnes_retirees: 0 };
   const AVEC = { ...LISTE, meta: { ...LISTE.meta, fusions_recentes: [FUSION] } };
   const annuler = (bilan: object = BILAN) => recordPost("/doublons/fusions/5/annuler", { ok: true, bilan });
 
@@ -219,6 +219,11 @@ describe("Annuler une fusion (D1)", () => {
   ])("prévient que l'ancienne adresse sera fermée pour tous : %i autre(s)", async (adresses_partagees, phrase) => {
     const dialogue = await ouvrir([annuler({ ...BILAN, refus_suivis: 1, adresses_partagees }).handler]);
     expect(await dialogue.findByText(phrase)).toBeVisible();
+  });
+
+  it("dit qu'une personne retirée à la main de la fiche gardée revient par l'autre", async () => {
+    const dialogue = await ouvrir([annuler({ ...BILAN, personnes_retirees: 1 }).handler]);
+    expect(await dialogue.findByText(/1 personne que vous aviez retirée à la main de « ZZ Gardee » sera de nouveau visible sur « ZZ Absorbee »/)).toBeVisible();
   });
 
   it("ne parle pas d'adresse partagée quand personne d'autre ne la porte", async () => {

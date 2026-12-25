@@ -19,6 +19,9 @@ return [
     'reel_actif' => filter_var(env('ENVOI_REEL_ACTIF', false), FILTER_VALIDATE_BOOLEAN) === true,
     // Bornés à [0, 300] en V0 (App\Envoi\PasserelleLocale::PLAFOND_MAX) : au-delà, injection refusée.
     'plafond_jour' => (int) env('ENVOI_PLAFOND_JOUR', 20),
+    // Message d'information seul (art. 14 RGPD) aux personnes gardées 30 jours ou plus sans avoir été informées. Interrupteur PROPRE, faux par
+    // défaut, EN PLUS de `reel_actif` et de la notice validée (config/notice.php) : docs/envoi/message-information.md.
+    'information_active' => filter_var(env('ENVOI_INFORMATION_ACTIVE', false), FILTER_VALIDATE_BOOLEAN) === true,
     // L8-F12 — relève IMAP planifiée (`envoi:releve-imap`, chaque minute). Interrupteur PROPRE, faux par défaut, EN PLUS de
     // `reel_actif` (les deux doivent être vrais) : éteint, aucun lecteur IMAP n'est instancié, aucune connexion n'est tentée.
     'releve_actif' => filter_var(env('ENVOI_RELEVE_ACTIF', false), FILTER_VALIDATE_BOOLEAN) === true,

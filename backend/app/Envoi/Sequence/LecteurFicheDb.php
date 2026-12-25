@@ -101,6 +101,7 @@ final class LecteurFicheDb implements LecteurFiche
             ->selectRaw("o.metadata->>'email_source' AS email_source")
             ->selectRaw(QuarantaineSite::personneSql('c', 'o') . ' AS site_non_verifie')
             ->selectRaw(ProvenanceTiers::informationInsuffisanteSql('c') . ' AS information_tiers_insuffisante')
+            ->selectRaw(ProvenanceTiers::transmisSql('c') . ' AS transmis_par_un_tiers')
             ->get();
 
         $occurrences = [];
@@ -125,6 +126,7 @@ final class LecteurFicheDb implements LecteurFiche
                 'entreprise_fermee' => $l->insee_ferme_le !== null,
                 'site_non_verifie' => (bool) $l->site_non_verifie,
                 'information_tiers_insuffisante' => (bool) $l->information_tiers_insuffisante,
+                'transmis_par_un_tiers' => (bool) $l->transmis_par_un_tiers,
                 'email_source' => is_string($l->email_source ?? null) ? $l->email_source : null,
                 'linkedin_url' => $l->linkedin_url, // jugé par la porte : un profil opposé ferme l'envoi
             ];

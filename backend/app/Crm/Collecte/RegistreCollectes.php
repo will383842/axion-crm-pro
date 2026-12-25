@@ -256,6 +256,7 @@ final class RegistreCollectes
         'envoi:domaine-lever-pause' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:essai-a-blanc' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:evaluer-freins' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:information' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:ip-inventaire' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:lever-pause' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:liens:listes' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',

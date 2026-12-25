@@ -43,6 +43,9 @@ final class EnvoiAutorise
 
     public const ART14_LIMITE_JOURS = 30;
 
+    /** Informée en retard, une personne n'est prospectée qu'après ce nombre de jours PLEINS (le jour de l'information ne compte pas). */
+    public const ART14_DELAI_JOURS = 15;
+
     public const PAYS_HORS_FRANCE = 'pays_hors_france';
 
     public const PAYS_INCONNU = 'pays_inconnu';
@@ -62,6 +65,12 @@ final class EnvoiAutorise
     public const ART14_ALERTE = 'art14_alerte_j21';
 
     public const ART14_DATE_INCONNUE = 'art14_date_de_collecte_inconnue';
+
+    public const ART14_DELAI = 'art14_information_moins_de_15_jours';
+
+    public const ART14_TIERS_NON_INFORME = 'art14_contact_transmis_non_informe';
+
+    public const INFORMATION_DEJA_DONNEE = 'information_deja_donnee';
 
     public const ENTITE_ABSENTE = 'entite_legale_expeditrice_absente';
 
@@ -363,22 +372,47 @@ final class EnvoiAutorise
         return app(GardeListes::class)->ipEnPause($d->workspaceId) ? self::IP_LISTE_NOIRE : null;
     }
 
+    /** À cet instant, la personne est-elle gardée depuis 30 jours ou plus ? */
+    public static function informationTardive(DateTimeInterface $collectee, DateTimeImmutable $instant): bool
+    {
+        return self::joursDepuisCollecte($collectee, $instant) >= self::ART14_LIMITE_JOURS;
+    }
+
+    private static function joursDepuisCollecte(DateTimeInterface $collectee, DateTimeImmutable $instant): int
+    {
+        $debut = DateTimeImmutable::createFromInterface($collectee)->setTimezone($instant->getTimezone())->setTime(0, 0);
+
+        return (int) $debut->diff($instant->setTime(0, 0))->format('%r%a');
+    }
+
     /** @param  list<string>  $alertes */
     private static function garderArt14(DemandeEnvoi $d, DateTimeImmutable $maintenant, array &$alertes): ?string
     {
         if ($d->donneesCollecteesLe !== null && $d->donneesCollecteesLe->getTimestamp() > $maintenant->getTimestamp()) {
             return self::DATE_FUTURE;
         }
+        if ($d->information) {
+            // Le message d'information : le retard est sa raison d'être, rien d'autre n'est levé.
+            return $d->premiereInfoLe !== null ? self::INFORMATION_DEJA_DONNEE : ($d->donneesCollecteesLe === null ? self::ART14_DATE_INCONNUE : null);
+        }
         // Une « première information » datée du FUTUR n'a pas eu lieu : elle ne vaut pas information donnée.
         if ($d->premiereInfoLe !== null && $d->premiereInfoLe->getTimestamp() <= $maintenant->getTimestamp()) {
-            return null;
+            $info = DateTimeImmutable::createFromInterface($d->premiereInfoLe)->setTimezone($maintenant->getTimezone());
+            $tardive = $d->donneesCollecteesLe === null || self::informationTardive($d->donneesCollecteesLe, $info);
+
+            return $tardive && self::joursCalendaires($info, $maintenant) <= self::ART14_DELAI_JOURS ? self::ART14_DELAI : null;
+        }
+        // Contact transmis par un tiers : hors campagnes tant que NOTRE message ne lui a pas été livré, même avant 30 jours.
+        foreach ($d->occurrences as $o) {
+            if (($o['transmis_par_un_tiers'] ?? false) === true && ($o['deja_informe'] ?? false) !== true) {
+                return self::ART14_TIERS_NON_INFORME;
+            }
         }
         if ($d->donneesCollecteesLe === null) {
             return self::ART14_DATE_INCONNUE;
         }
 
-        $debut = DateTimeImmutable::createFromInterface($d->donneesCollecteesLe)->setTimezone($maintenant->getTimezone())->setTime(0, 0);
-        $jours = (int) $debut->diff($maintenant->setTime(0, 0))->format('%r%a');
+        $jours = self::joursDepuisCollecte($d->donneesCollecteesLe, $maintenant);
         if ($jours >= self::ART14_LIMITE_JOURS) {
             return self::ART14_DEPASSE;
         }

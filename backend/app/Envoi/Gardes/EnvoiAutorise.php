@@ -226,6 +226,12 @@ final class EnvoiAutorise
         return self::garderOppositions($d);
     }
 
+    /** Mêmes contrôles d'opposition pour une adresse seule, sans fiche ni entreprise (essai aux témoins). Fermée en cas d'erreur. */
+    public static function adresseOpposee(string $ws, string $adresse): bool
+    {
+        return self::oppositionSeule(new DemandeEnvoi($ws, $adresse, [], null, null, '', null, null, null)) !== null;
+    }
+
     /**
      * Relit, AU DÉPART, ce que le filtre de création de campagne lit déjà (`StatutOpposition`, lecture seule) : demande
      * d'opposition art. 21 en cours, STOP, liste de refus. Le contexte d'espace est posé ICI : sous le rôle applicatif, la

@@ -1,7 +1,7 @@
 # Message d'information seul (article 14 du RGPD)
 
 Un contact professionnel gardé depuis 30 jours ou plus sans avoir été informé reste fermé à la prospection. Ce lot permet de lui envoyer
-**un** message qui l'informe, et rien d'autre. **Tout est éteint par défaut**, rien n'est planifié, aucune migration.
+**un** message qui l'informe, et rien d'autre. **Tout est éteint par défaut**, rien n'est planifié. Une migration : une fonction de lecture, aucune table touchée.
 
 ## Ce que fait le code
 
@@ -17,6 +17,8 @@ Un contact professionnel gardé depuis 30 jours ou plus sans avoir été inform�
   un rebond, un refus ou une adresse corrigée.
 - **La prospection s'ouvre** après la livraison et 15 jours pleins : le jour de l'information ne compte pas, elle rouvre le 16e jour suivant.
   Une personne informée avant son 30e jour garde la règle d'avant (aucun délai). Date de collecte inconnue : traitée comme un retard.
+- **Le délai vaut pour l'adresse**, quelle que soit la fiche ou l'espace. Message parti sans preuve de livraison, ou revenu en rebond : l'adresse
+  reste fermée. Lecture impossible : l'envoi commercial attend.
 - **Restent fermés, sans message** : opposition à quelque titre que ce soit (toutes portées, registres de tous les espaces, numéro, profil, demande
   RGPD en cours), entreprise à ne pas démarcher, plus de trois ans sans échange, adresse générique ou déduite, messagerie grand public,
   entreprise individuelle, presse, client de la console, commercial collecté sur un site d'annonces, **source inconnue**.

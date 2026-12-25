@@ -181,6 +181,17 @@ final class EligibiliteInformation
     }
 
     /**
+     * Un message d'information est parti à cette adresse, par n'importe quelle fiche de n'importe quel espace, et la prospection n'est pas encore
+     * ouverte : 15 jours pas passés, ou livraison pas prouvée. UNE requête, sans changer d'espace. Aucune exception attrapée.
+     */
+    public function informationRecente(string $email, DateTimeImmutable $maintenant): bool
+    {
+        $l = DB::selectOne('SELECT public.envoi_information_ferme(?::text[], ?::timestamptz) AS ferme', ['{' . implode(',', self::empreintes($email)) . '}', $maintenant->format('c')]);
+
+        return $l === null || $l->ferme !== false;
+    }
+
+    /**
      * Deux mises en file de la même adresse, même de deux espaces, passent l'une après l'autre. À prendre DANS une transaction, avant
      * `dejaDestinataire`.
      */

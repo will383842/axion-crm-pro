@@ -8,6 +8,7 @@ use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Personnes\NatureEmail;
 use App\Envoi\Campagnes\RepliGenerique;
 use App\Envoi\Conformite\RegistreOppositionManuel;
+use App\Envoi\Information\EligibiliteInformation;
 use App\Envoi\ListesNoires\GardeListes;
 use App\Socle\Espace\FonctionsEspace;
 use App\Support\EligibiliteCampagne;
@@ -201,6 +202,10 @@ final class EnvoiAutorise
         }
         if (! $reseau && ($m = self::garderArt14($d, $maintenant, $alertes)) !== null) {
             return new VerdictEnvoi($m, $alertes);
+        }
+        // Le délai vaut pour l'ADRESSE : `garderArt14` ne connaît que la fiche visée. Fermée en cas d'erreur : aucune exception attrapée.
+        if (! $reseau && ! $d->information && app(EligibiliteInformation::class)->informationRecente($d->email, $maintenant)) {
+            return new VerdictEnvoi(self::ART14_DELAI, $alertes);
         }
         if ($d->entiteLegaleExpeditrice === null || trim($d->entiteLegaleExpeditrice) === '') {
             return new VerdictEnvoi(self::ENTITE_ABSENTE, $alertes);

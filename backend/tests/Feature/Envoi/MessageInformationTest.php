@@ -397,6 +397,114 @@ function miProspection(object $t, int $contact): string
     });
 }
 
+/** Une fiche B, collectée il y a 5 jours, à la même adresse : sans le message d'information, son message commercial partirait. */
+function miFicheB(object $t, ?string $ws = null, string $adresse = 'dest@client.example.test'): int
+{
+    return miContact($t, $adresse, 5, ws: $ws, verdict: ($ws ?? $t->ws) !== $t->ws || $adresse !== 'dest@client.example.test');
+}
+
+test('BLOQUANT : après un message d\'information, aucun commercial vers la même ADRESSE, quelle que soit la fiche ou l\'espace', function (string $cas, string $mode) {
+    $a = miContact($this, 'dest@client.example.test');
+    miFile($this);
+    miCycle($this);
+    if ($cas !== 'non livrée') {
+        miLivre($this, $a);
+    }
+    $ws = $cas === 'autre espace' ? miEspace() : $this->ws;
+    if ($cas === 'fiche recréée') {
+        DB::table('contacts')->where('id', $a)->update(['deleted_at' => now()]);
+    }
+    $t = (object) ['ws' => $ws, 'lundi' => $this->lundi];
+    $ins = miProspection($t, $cas === 'témoin' ? $a : miFicheB($this, $ws));
+    [$bilan, $recus] = BancCampagne::sous($mode, fn () => miCycle($this, $cas === 'non livrée' ? $this->lundi->modify('+2 hours') : $this->lundi->modify('+1 day'), $ws));
+    expect($recus)->toBe([]);
+    $l = DB::table('envoi_inscriptions')->where('id', $ins)->first();
+    expect($bilan)->toBe(['reporte' => 1])->and($l->statut)->toBe('active')->and((int) $l->reports)->toBe(0)->and(DB::table('envoi_messages')->where('inscription_id', $ins)->value('refus'))->toBe(EnvoiAutorise::ART14_DELAI);
+})->with(['même espace', 'autre espace', 'fiche recréée', 'non livrée', 'témoin'])->with(['proprio', 'app']);
+
+test('même adresse, autre fiche : fermée jusqu\'au 15e jour à minuit (Paris), ouverte ensuite ; une adresse voisine n\'est jamais concernée', function () {
+    $a = miContact($this, 'dest@client.example.test');
+    $voisine = miFicheB($this, adresse: 'dest2@client.example.test');
+    miFile($this);
+    miCycle($this);
+    miLivre($this, $a);
+    $b = miFicheB($this);
+    $jour = fn (int $j, int $h, int $m, string $fuseau = 'Europe/Paris'): DateTimeImmutable => $this->lundi->setTime(0, 0)->modify("+{$j} days")->setTime($h, $m)->setTimezone(new DateTimeZone($fuseau));
+    foreach (['Europe/Paris', 'UTC'] as $fuseau) {
+        expect(miPorte($this, $b, $jour(15, 23, 59, $fuseau)))->toBe(EnvoiAutorise::ART14_DELAI)->and(miPorte($this, $b, $jour(16, 0, 0, $fuseau)))->toBeNull();
+    }
+    expect(miPorte($this, $voisine, $this->lundi->modify('+1 day')))->toBeNull();
+});
+
+test('même adresse : partie sans preuve de livraison, ou revenue en rebond, elle reste fermée après les 15 jours ; sous un alias aussi', function (string $cas) {
+    $a = miContact($this, 'dest@client.example.test');
+    miFile($this);
+    miCycle($this);
+    if ($cas === 'rebond') {
+        miLivre($this, $a);
+        miLivre($this, $a, 'rebond');
+    }
+    $b = miFicheB($this, adresse: $cas === 'alias' ? 'dest+salon@client.example.test' : 'dest@client.example.test');
+    expect(miPorte($this, $b, $this->lundi->modify('+20 days')))->toBe(EnvoiAutorise::ART14_DELAI);
+})->with(['sans preuve', 'rebond', 'alias']);
+
+test('issue inconnue (« reserve ») : l\'adresse reste fermée ; refusé avant tout départ : elle n\'est pas concernée', function () {
+    miContact($this, 'dest@client.example.test');
+    miFile($this);
+    miCycle($this);
+    $b = miFicheB($this);
+    DB::table('envoi_messages')->update(['statut' => 'reserve']);
+    expect(miPorte($this, $b, $this->lundi->modify('+1 day')))->toBe(EnvoiAutorise::ART14_DELAI);
+    DB::table('envoi_messages')->update(['statut' => 'refuse']);
+    expect(miPorte($this, $b, $this->lundi->modify('+1 day')))->toBeNull();
+});
+
+test('informée à temps et livrée (contact transmis) : aucun délai pour une autre fiche de la même adresse', function () {
+    $a = miContact($this, 'dest@client.example.test', 3);
+    miTransmis($this, $a);
+    miFile($this);
+    miCycle($this);
+    miLivre($this, $a);
+    expect(miPorte($this, miFicheB($this), $this->lundi->modify('+1 day')))->toBeNull();
+});
+
+test('le contrôle par adresse coûte UNE requête, quel que soit le nombre d\'espaces, et laisse l\'espace courant en place', function () {
+    miEspace();
+    miEspace();
+    $b = miFicheB($this, adresse: 'seule@client.example.test');
+    $compte = function (bool $information) use ($b): array {
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        expect(miPorte($this, $b, information: $information))->toBeNull();
+        $sql = array_column(DB::getQueryLog(), 'query');
+        DB::disableQueryLog();
+
+        return $sql;
+    };
+    [$commercial, $information] = [$compte(false), $compte(true)];
+    expect(count($commercial) - count($information))->toBe(1)->and(array_values(array_filter($commercial, fn (string $q): bool => str_contains($q, 'envoi_information_ferme'))))->toHaveCount(1);
+    WorkspaceContext::run($this->ws, function (): void {
+        app(EligibiliteInformation::class)->informationRecente('dest@client.example.test', $this->lundi);
+        expect(WorkspaceContext::current())->toBe($this->ws)->and(DB::selectOne("SELECT current_setting('app.current_workspace_id') AS v")->v)->toBe($this->ws);
+    });
+});
+
+test('lecture impossible : rien ne part, l\'inscription commerciale reste active et repassera', function () {
+    $ins = miProspection($this, miFicheB($this, adresse: 'seule@client.example.test'));
+    DB::statement('ALTER FUNCTION public.envoi_information_ferme(text[], timestamptz) RENAME TO envoi_information_ferme_absente');
+    [$bilan, $recus] = miCycle($this);
+    expect($recus)->toBe([])->and($bilan)->toBe(['erreur' => 1])->and(DB::table('envoi_inscriptions')->where('id', $ins)->value('statut'))->toBe('active');
+    DB::statement('ALTER FUNCTION public.envoi_information_ferme_absente(text[], timestamptz) RENAME TO envoi_information_ferme');
+    expect(miCycle($this, $this->lundi->modify('+2 hours'))[1])->toHaveCount(1);
+});
+
+test('réponse vide de la lecture par adresse : tenue pour « fermé »', function () {
+    $b = miFicheB($this, adresse: 'seule@client.example.test');
+    expect(miPorte($this, $b))->toBeNull();
+    DB::statement('CREATE OR REPLACE FUNCTION public.envoi_information_ferme(empreintes text[], maintenant timestamptz) RETURNS boolean LANGUAGE sql AS $f$ SELECT NULL::boolean $f$');
+    expect(miPorte($this, $b))->toBe(EnvoiAutorise::ART14_DELAI);
+});
+
 // ── 4. Exclus ───────────────────────────────────────────────────────────────
 
 test('exclus : ils restent fermés, comptés avec leur motif, et rien n\'est mis en file', function (string $motif, Closure $preparer) {

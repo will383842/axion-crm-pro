@@ -63,7 +63,7 @@ final class MessageInformation
     /** Contact transmis par un tiers (`ProvenanceTiers`). */
     public const TIERS = 'apporteur';
 
-    /** Espace de noms figé : le changer donnerait d'autres séquences, donc un second message aux mêmes personnes. */
+    /** Espace de noms figé (recopié dans la fonction SQL `envoi_information_ferme`) : le changer donnerait d'autres séquences, donc un second message aux mêmes personnes. */
     private const ESPACE_DE_NOMS = '6f0d1c52-3a0e-5b8b-9b0a-1e4c14a50005';
 
     /** Identifiant de LA séquence d'information de cet espace. */

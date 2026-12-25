@@ -162,7 +162,8 @@ final class LecteurBoiteWebklex implements LecteurBoite
             }
             $entete = (string) ($message->getHeader()->raw ?? '');
             $references = array_values(array_filter(Pcre::decouper('/[\s,]+/', trim(self::texte($message->getReferences()) ?? '')), static fn (string $r): bool => $r !== ''));
-            $sujet = self::decoder(self::texte($message->getSubject()) ?? '');
+            $sujetRecu = self::texte($message->getSubject()) ?? '';
+            $sujet = self::decoder($sujetRecu);
             try {
                 $enTetes = AnalyseDsn::enTetes($entete);
                 $dsn = ['statut' => null, 'messageId' => null, 'destinataire' => null];
@@ -211,6 +212,7 @@ final class LecteurBoiteWebklex implements LecteurBoite
                 $arf['type'],
                 $arf['destinataire'],
                 [...AnalyseArf::adressesDesEnTetes($enTetes), ...$arf['adresses']],
+                $sujet !== $sujetRecu,
             );
         } catch (EchecAnalyse) {
             return new MessageBrut($uid, null, null, [], '', $recuLe, '', '', [], null, null, null, null, $empreinte, true);
@@ -342,12 +344,16 @@ final class LecteurBoiteWebklex implements LecteurBoite
         return $this->config ??= Config::make();
     }
 
-    /** Objet encodé (RFC 2047, `=?UTF-8?Q?…?=`) : la bibliothèque le rend tel quel. Indécodable : gardé tel quel. */
+    /** Mots encodés (RFC 2047, `=?UTF-8?Q?…?=`) de l'objet : la bibliothèque les rend tels quels. Le reste, et l'indécodable, sont gardés. */
     private static function decoder(string $sujet): string
     {
-        $lu = str_contains($sujet, '=?') ? @iconv_mime_decode($sujet, ICONV_MIME_DECODE_CONTINUE_ON_ERROR, 'UTF-8') : false;
+        $mot = '=\?[^?\s]{1,60}\?[bq]\?[^?]*\?=';
 
-        return is_string($lu) && trim($lu) !== '' ? trim($lu) : $sujet;
+        return trim(Pcre::remplacerPar("/{$mot}(?:\s*{$mot})*/i", static function (array $m): string {
+            $lu = @iconv_mime_decode($m[0], 0, 'UTF-8');
+
+            return is_string($lu) && trim($lu) !== '' ? $lu : $m[0];
+        }, $sujet));
     }
 
     private static function texte(mixed $attribut): ?string

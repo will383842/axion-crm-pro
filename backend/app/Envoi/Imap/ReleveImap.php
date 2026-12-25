@@ -298,7 +298,7 @@ final class ReleveImap
             $origine = $this->registre->retrouver($workspaceId, self::identifiantsCandidats($m));
         }
         $expediteur = self::adresseDe($m->expediteur); // null si multiple, accentuée ou mal formée
-        if ($origine === null && $expediteur !== null && $classe === ClasseRetour::Desinscription && self::identifiantsCandidats($m) === [] && ! self::envoiDeMasse($m)) {
+        if ($origine === null && $expediteur !== null && $classe === ClasseRetour::Desinscription && self::identifiantsCandidats($m) === [] && ! self::envoiDeMasse($m) && ! Classificateur::doute($m)) {
             $origine = $this->registre->dernierEnvoiA($workspaceId, $expediteur, $boite); // lien `mailto:` : aucun Message-ID cité
         }
 
@@ -345,8 +345,8 @@ final class ReleveImap
     }
 
     /**
-     * Réponse sans envoi connu : un STOP met à l'écart l'adresse de l'expéditeur, un doute suspend ses relances. Rien d'autre n'a d'effet
-     * (ni plainte devinée, ni rapport ARF ou de remise). L'expéditeur n'est pas prouvé : au pire, on n'écrit plus à quelqu'un.
+     * Réponse sans envoi connu : un STOP met à l'écart l'adresse de l'expéditeur, un doute ou une menace suspend ses relances. Rien d'autre n'a
+     * d'effet (ni rapport ARF ou de remise). L'expéditeur n'est pas prouvé : au pire, on n'écrit plus à quelqu'un.
      *
      * @return bool vrai si un STOP nouveau n'a pu fermer aucune adresse : une personne doit le savoir
      */
@@ -355,8 +355,9 @@ final class ReleveImap
         if ($m->ecarte !== null || $m->typeArf !== null || $m->statutDsn !== null || (! $insere && ! $rattrapage)) {
             return false;
         }
-        $stop = $classe === ClasseRetour::Desinscription->value && ! self::envoiDeMasse($m);
-        $doute = ! $stop && ($classe === ClasseRetour::Desinscription->value || ($classe === ClasseRetour::ReponseHumaine->value && Classificateur::stopIncertain($m->corps)));
+        $stop = $classe === ClasseRetour::Desinscription->value && ! self::envoiDeMasse($m) && ! Classificateur::doute($m);
+        $doute = ! $stop && (in_array($classe, [ClasseRetour::Desinscription->value, ClasseRetour::Hostile->value], true)
+            || ($classe === ClasseRetour::ReponseHumaine->value && Classificateur::doute($m)));
         if (! $stop && ! $doute) {
             return false;
         }

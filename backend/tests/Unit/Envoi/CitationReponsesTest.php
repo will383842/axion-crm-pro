@@ -9,7 +9,7 @@ use App\Envoi\Imap\MessageBrut;
 use App\Envoi\Reponses\ClasseurReponses;
 use Symfony\Component\Process\Process;
 
-const CIT_PIED = "Bonjour,\nCorps du message.\n\n-- \nBanc Expediteur SAS\n1 rue de l'Exemple, 00000 Ville-Test\n\nSe désinscrire : https://app.example.test/d/abc123";
+const CIT_PIED = "Bonjour,\nCorps du message.\n\n-- \nBanc Expediteur SAS\n1 rue de l'Exemple, 00000 Ville-Test\n\nSe désinscrire : https://app.example.test/desinscription/abc123";
 
 function citMsg(string $corps, string $sujet = 'Re: Objet 1', array $h = [], ?string $irt = 'e1@banc.example.test'): MessageBrut
 {
@@ -20,7 +20,7 @@ function citMsg(string $corps, string $sujet = 'Re: Objet 1', array $h = [], ?st
 function citFormes(): array
 {
     $marque = '> ' . str_replace("\n", "\n> ", CIT_PIED);
-    $html = nl2br(str_replace('Se désinscrire : https://app.example.test/d/abc123', '<a href="https://app.example.test/d/abc123">Se désinscrire</a>', CIT_PIED));
+    $html = nl2br(str_replace('Se désinscrire : https://app.example.test/desinscription/abc123', '<a href="https://app.example.test/desinscription/abc123">Se désinscrire</a>', CIT_PIED));
     $qui = 'Banc <contact@banc.example.test>';
     $quiHtml = 'Banc &lt;contact@banc.example.test&gt;';
 
@@ -97,6 +97,48 @@ test('un doute n\'est jamais classé « refus » par les règles : une personne 
         ->and(ClasseurReponses::classer('Re: Objet 1', 'Pas intéressé.' . $entete . $citation . "\nNe me contactez plus.", 'reponse_humaine'))->toBeNull();
 });
 
+test('sous un objet de réponse, nos mots ne sont pas ceux de la personne', function (string $objet) {
+    foreach (["{$objet} Arrêtez de perdre du temps", "{$objet} Prévention du harcèlement"] as $sujet) {
+        $m = citMsg("Bonjour, cela m'intéresse.", $sujet);
+        expect(Classificateur::classer($m))->toBe(ClasseRetour::ReponseHumaine, $sujet)->and(Classificateur::doute($m))->toBeTrue($sujet)
+            ->and(ClasseurReponses::classer($sujet, 'Pas intéressé.', 'reponse_humaine'))->toBeNull($sujet);
+    }
+    $conges = citMsg('Merci, bien vu.', "{$objet} Partez en congés");
+    expect(Classificateur::classer($conges))->toBe(ClasseRetour::ReponseHumaine)->and(Classificateur::doute($conges))->toBeFalse()
+        ->and(ClasseurReponses::classer("{$objet} Partez en congés", 'Merci, bien vu.', 'reponse_humaine'))->toBeNull();
+})->with(['Re:', 'RE :', 'Rép :', '[EXTERNE] RE:', 'TR:', 'Re[2]:']);
+
+test('objet écrit par la personne : effet de `main` en clair, doute s\'il a fallu le décoder ; auto-réponse à notre objet : doute', function () {
+    $decode = static fn (string $sujet, string $corps, bool $decode = true): MessageBrut => new MessageBrut(1, 'r1@mx.example.test', null, [], 'zoe@societe.example.test', new DateTimeImmutable('2026-11-16'), $sujet, $corps, objetDecode: $decode);
+    expect(Classificateur::classer(citMsg('Bonjour', 'STOP à vos messages')))->toBe(ClasseRetour::Desinscription)
+        ->and(Classificateur::classer(citMsg('Bonjour', 'Je vais porter plainte')))->toBe(ClasseRetour::Hostile)
+        ->and(Classificateur::doute($decode('Arrêtez vos messages', 'Bonjour')))->toBeTrue()
+        ->and(Classificateur::classer($decode('STOP à tout', 'Bonjour')))->toBe(ClasseRetour::ReponseHumaine)
+        ->and(Classificateur::classer(citMsg("Ja, gerne.\nVon: Banc\nCorps\nSe désinscrire : https://passerelle.example.test/x9")))->toBe(ClasseRetour::ReponseHumaine) // lien réécrit
+        ->and(Classificateur::classer(citMsg("Se désinscrire\nhttps://www.societe.example.test")))->toBe(ClasseRetour::Desinscription)
+        ->and(Classificateur::classer(citMsg("Ja, gerne.\nVon: Banc\nBetreff: Arrêtez de perdre du temps\nCorps", 'Re: Arrêtez de perdre du temps')))->toBe(ClasseRetour::ReponseHumaine) // notre objet recopié
+        ->and(Classificateur::classer(citMsg('De retour lundi.', 'Réponse automatique : Arrêtez de perdre du temps')))->toBe(ClasseRetour::ReponseHumaine)
+        ->and(Classificateur::doute(citMsg('De retour lundi.', 'Réponse automatique : Arrêtez de perdre du temps')))->toBeTrue();
+});
+
+test('objet d\'absence et STOP long : doute si l\'objet a été décodé, ou si le texte n\'a rien d\'une absence ; sinon la règle D1', function () {
+    $stop = "STOP, ne m'écrivez plus et retirez-moi de votre liste, merci d'avance.";
+    $absent = "Je suis absent jusqu'au 15 décembre. Pour vous désinscrire de nos lettres, cliquez ici.";
+    $lire = static fn (string $corps, bool $decode, array $h = []): MessageBrut => new MessageBrut(1, 'r1@mx.example.test', null, [], 'zoe@societe.example.test', new DateTimeImmutable('2026-11-16'), 'Absence de réponse', $corps, $h, objetDecode: $decode);
+    foreach ([[$stop, true], [$stop, false], ['Merci de faire le nécessaire pour le désabonnement de cette adresse.', false], [$absent, true], ["{$absent}\nNe m'écrivez plus.", false]] as [$corps, $decode]) {
+        expect(Classificateur::classer($lire($corps, $decode)))->toBe(ClasseRetour::ReponseHumaine)->and(Classificateur::doute($lire($corps, $decode)))->toBeTrue();
+    }
+    expect(Classificateur::doute($lire("Je suis absent jusqu'au 15 décembre, à bientôt.\n> STOP", false)))->toBeTrue()
+        ->and(ClasseurReponses::classer('Absence', "Pas intéressé.\n> Corps\nArrêtez vos envois.", 'reponse_humaine'))->toBeNull(); // STOP sous la citation
+    $sous = $lire('Je vous réponds dès mon retour, merci de votre patience et à bientôt.' . implode('', citFormes()['Outlook fr']) . "\nSTOP", true);
+    expect(Classificateur::doute($sous))->toBeTrue()
+        ->and(Classificateur::classer($lire($absent, false)))->toBe(ClasseRetour::AutoReponse)
+        ->and(Classificateur::classer($lire('Je suis absent, je vous réponds lundi.', true)))->toBe(ClasseRetour::AutoReponse)
+        ->and(Classificateur::classer($lire("Bonjour, cela m'intéresse, rappelez-moi jeudi matin.", true)))->toBe(ClasseRetour::ReponseHumaine) // notre objet, sans « Re: »
+        ->and(Classificateur::classer($lire($stop, true, ['precedence' => 'bulk'])))->toBe(ClasseRetour::AutoReponse)
+        ->and(ClasseurReponses::classer('Absence', 'Je suis absent. Arrêtez vos messages.', 'auto_reponse'))->toBeNull(); // un humain lit
+});
+
 test('demande par le lien mailto : reconnue même générée par la messagerie ; une auto-réponse ordinaire ne l\'est pas', function () {
     foreach (['STOP', 'unsubscribe', 'Désinscription'] as $sujet) {
         expect(Classificateur::classer(citMsg('This message was automatically generated by the mail app.', $sujet, ['auto-submitted' => 'auto-generated'], null)))->toBe(ClasseRetour::Desinscription, $sujet);
@@ -109,7 +151,7 @@ function citStopsCaches(): array
 {
     [$entete, $citation] = citFormes()['Outlook fr'];
     [$gmail, $marque] = citFormes()['Gmail fr, attribution coupée'];
-    $html = '<blockquote type="cite">Le 16 nov. 2026 à 10:00, Banc a écrit :<br>Corps<br>%s<a href="https://app.example.test/d/abc"><span>Se désinscrire</span></a>%s</blockquote>';
+    $html = '<blockquote type="cite">Le 16 nov. 2026 à 10:00, Banc a écrit :<br>Corps<br>%s<a href="https://app.example.test/desinscription/abc"><span>Se désinscrire</span></a>%s</blockquote>';
 
     return [
         'sous notre pied (texte)' => "{$entete}{$citation}\nSe désinscrire",
@@ -117,6 +159,9 @@ function citStopsCaches(): array
         'blockquote, avant le pied' => sprintf($html, '<p>STOP, ne m\'écrivez plus</p>', ''),
         'blockquote, après le pied' => sprintf($html, '', '<p>Se désinscrire</p>'),
         'texte marqué' => "{$gmail}{$marque}\n> STOP",
+        'site de signature à la ligne' => "{$entete}{$citation}\nSe désinscrire\nhttps://www.societe.example.test",
+        'site de signature après « : »' => "{$entete}{$citation}\nSe désinscrire :\nhttps://www.societe.example.test",
+        'site de signature, blockquote' => sprintf($html, '', '<p>Se désinscrire</p><p>https://www.societe.example.test/desinscription/x</p>'),
         'plainte sous la citation' => "{$entete}{$citation}\nJe vais porter plainte.",
     ];
 }
@@ -132,15 +177,15 @@ test('STOP pris dans la citation : doute, et aucune règle (refus, absence) ne t
 
 test('notre pied seul ne lève pas de doute, même coupé ou relu après stockage', function () {
     [$entete] = citFormes()['Outlook fr'];
-    foreach (["Se désinscrire :\nhttps://app.example.test/d/abc", 'Se désinscrire<https://app.example.test/d/abc>'] as $pied) {
+    foreach (["Se désinscrire :\nhttps://app.example.test/desinscription/abc", 'Se désinscrire<https://app.example.test/desinscription/abc>'] as $pied) {
         $corps = "Cela m'intéresse.{$entete}Corps\n{$pied}";
         expect(Classificateur::stopIncertain($corps))->toBeFalse($pied)->and(Classificateur::stopIncertain(ExtraitTexte::depuisHtml($corps)))->toBeFalse($pied);
     }
-    expect(Classificateur::stopIncertain("Oui.\n-----Message d'origine-----\nCorps\nSe désinscrire : https://app.example.test/d/abc"))->toBeFalse(); // séparateur seul
+    expect(Classificateur::stopIncertain("Oui.\n-----Message d'origine-----\nCorps\nSe désinscrire : https://app.example.test/desinscription/abc"))->toBeFalse(); // séparateur seul
 });
 
 test('en-tête de citation d\'une langue inconnue, en HTML : le lien « Se désinscrire » est un doute, pas une opposition', function () {
-    $corps = ExtraitTexte::choisir('', '<p>Ja, gerne.</p><div><b>Von:</b> Banc<br><b>Gesendet:</b> Montag<br><b>Betreff:</b> O</div><p>Corps</p><a href="https://app.example.test/d/abc">Se désinscrire</a>');
+    $corps = ExtraitTexte::choisir('', '<p>Ja, gerne.</p><div><b>Von:</b> Banc<br><b>Gesendet:</b> Montag<br><b>Betreff:</b> O</div><p>Corps</p><a href="https://app.example.test/desinscription/abc">Se désinscrire</a>');
     expect(Classificateur::classer(citMsg($corps)))->toBe(ClasseRetour::ReponseHumaine)->and(Classificateur::stopIncertain($corps))->toBeTrue();
 });
 
@@ -149,5 +194,6 @@ test('HTML piégé : lu en temps linéaire, même sans le JIT de PCRE', function
         $t = microtime(true); App\Envoi\Imap\ExtraitTexte::depuisHtml(str_repeat($m, intdiv(192000, strlen($m))) . ">"); echo $m, " ", round(microtime(true) - $t, 2), "\n"; if (microtime(true) - $t > 2) { exit(1); } }';
     $p = new Process([PHP_BINARY, '-d', 'pcre.jit=0', '-r', $code, dirname(__DIR__, 3) . '/vendor/autoload.php'], timeout: 30);
     expect($p->run())->toBe(0, $p->getOutput() . $p->getErrorOutput());
+    expect(ExtraitTexte::depuisHtml('<a href="https://x.example.test">Notre site</a>'))->toBe('Notre site'); // seul notre pied garde son adresse
     expect(ExtraitTexte::depuisHtml('<head><title>x</title></head><header>Bonjour</header><style>a{}</style>STOP'))->toBe('Bonjour STOP');
 });

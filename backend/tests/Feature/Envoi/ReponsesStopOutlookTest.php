@@ -129,8 +129,8 @@ test('réponse intéressée d\'Outlook (texte, HTML) : aucune opposition, séque
         ->and($this->banc->inscriptionDe(1)->motif_arret)->toBe('reponse')
         ->and(DB::table('envoi_reponses_classements')->where('workspace_id', $this->banc->ws)->orderByDesc('id')->value('classement'))->toBe('interesse');
 })->with([
-    'texte' => ['text/plain', "Bonjour, cela m'intéresse.\r\n\r\nDe : Banc <contact@banc.example.test>\r\nEnvoyé : lundi 16 novembre 2026 10:00\r\nÀ : Zoe\r\nObjet : Objet 1\r\n\r\nCorps 1\r\n\r\nSe désinscrire : https://app.example.test/d/abc"],
-    'html' => ['text/html', "<p>Bonjour, cela m'intéresse.</p><div><p><b>From:</b> Banc<br><b>Sent:</b> Monday, November 16, 2026<br><b>To:</b> Zoe<br><b>Subject:</b> Objet 1</p></div><p>Corps 1</p><p><a href=\"https://app.example.test/d/abc\">Se désinscrire</a></p>"],
+    'texte' => ['text/plain', "Bonjour, cela m'intéresse.\r\n\r\nDe : Banc <contact@banc.example.test>\r\nEnvoyé : lundi 16 novembre 2026 10:00\r\nÀ : Zoe\r\nObjet : Objet 1\r\n\r\nCorps 1\r\n\r\nSe désinscrire : https://app.example.test/desinscription/abc"],
+    'html' => ['text/html', "<p>Bonjour, cela m'intéresse.</p><div><p><b>From:</b> Banc<br><b>Sent:</b> Monday, November 16, 2026<br><b>To:</b> Zoe<br><b>Subject:</b> Objet 1</p></div><p>Corps 1</p><p><a href=\"https://app.example.test/desinscription/abc\">Se désinscrire</a></p>"],
 ]);
 
 test('cas ambigu : relu par une personne, relance suspendue même sans rattachement, aucune opposition', function (bool $rattache) {
@@ -152,8 +152,8 @@ test('lettre d\'information d\'un prospect (« se désinscrire » en pied, en-t�
 
 test('STOP tapé dans la citation, sous « pas intéressé », « absent » ou « en congés » : aucune relance, un humain tranche', function (string $haut, bool $rattache) {
     $fil = $rattache ? "In-Reply-To: <{$this->banc->messageId($this->a->id)}>\r\n" : '';
-    $texte = "{$haut}\r\n\r\nDe : Banc <contact@banc.example.test>\r\nEnvoyé : lundi\r\nObjet : Objet 1\r\n\r\nCorps 1\r\nSe désinscrire : https://app.example.test/d/abc\r\n\r\nSe désinscrire";
-    $html = "<p>{$haut}</p><blockquote type=\"cite\">Le 16 nov. 2026 à 10:00, Banc a écrit :<br>Corps 1<p>STOP, ne m'écrivez plus</p><a href=\"https://app.example.test/d/abc\">Se désinscrire</a></blockquote>";
+    $texte = "{$haut}\r\n\r\nDe : Banc <contact@banc.example.test>\r\nEnvoyé : lundi\r\nObjet : Objet 1\r\n\r\nCorps 1\r\nSe désinscrire : https://app.example.test/desinscription/abc\r\n\r\nSe désinscrire";
+    $html = "<p>{$haut}</p><blockquote type=\"cite\">Le 16 nov. 2026 à 10:00, Banc a écrit :<br>Corps 1<p>STOP, ne m'écrivez plus</p><a href=\"https://app.example.test/desinscription/abc\">Se désinscrire</a></blockquote>";
     foreach (['text/plain' => $texte, 'text/html' => $html] as $type => $corps) {
         DB::beginTransaction();
         $this->banc->lecteur = null; // une boîte neuve par forme
@@ -176,3 +176,76 @@ test('objet encodé (RFC 2047) : décodé avant lecture, la demande par le lien 
     ['=?UTF-8?Q?D=C3=A9sinscription?=', 'Désinscription'], ['=?utf-8?Q?STOP?=', 'STOP'], ['=?iso-8859-1?B?ROlzaW5zY3JpcHRpb24=?=', 'Désinscription'],
     ["=?UTF-8?Q?D=C3=A9sins?=\r\n =?UTF-8?Q?cription?=", 'Désinscription'],
 ]);
+
+test('mot d\'arrêt dans le seul objet, sans envoi reconnu : relance suspendue, pas d\'opposition ; corps vide : STOP', function () {
+    $this->banc->releve(rsoLire($this->adresse, 'Arretez de perdre du temps', "Bonjour, cela m'intéresse."));
+    expect($this->banc->inscriptionDe(1)->motif_arret)->toBe('reponse')->and(DB::table('envoi_oppositions')->count())->toBe(0);
+    $this->banc->releve(rsoLire($this->adresse, 'STOP merci', ''));
+    expect(rsoOpposee($this->adresse))->toBeTrue();
+});
+
+test('objet hors norme : seuls les mots encodés sont décodés', function (string $objet, string $lu, bool $decode) {
+    $m = rsoLire($this->adresse, $objet, 'Bonjour');
+    expect($m->sujet)->toBe($lu)->and($m->objetDecode)->toBe($decode);
+})->with([
+    ['Désinscription =?UTF-8?Q?=C3=A0_faire?=', 'Désinscription à faire', true],
+    ['Prix =? et STOP', 'Prix =? et STOP', false],
+    ['=?inconnu-9?Q?STOP?=', '=?inconnu-9?Q?STOP?=', false], ['=?UTF-8?Q?abc=FF?=', '=?UTF-8?Q?abc=FF?=', false],
+]);
+
+test('tirage croisé objet × corps, jusqu\'à J+10 : aucun STOP écrit ne laisse partir une relance, aucun intérêt n\'est opposé', function (bool $rattache) {
+    $sujets = ['Objet 1', 'Vos congés simplifiés', 'Absence de réponse à vos messages', 'Arrêtez de perdre du temps', 'Prévention du harcèlement'];
+    $cite = "\r\n\r\nDe : Banc <contact@banc.example.test>\r\nEnvoyé : lundi\r\nObjet : Objet 1\r\n\r\nCorps 1\r\nSe désinscrire : https://app.example.test/desinscription/abc";
+    $corps = [
+        'stop long' => ["STOP, ne m'écrivez plus et retirez-moi de votre liste, merci d'avance.", true], 'stop court' => ['STOP', true],
+        'sous la citation' => ["Pas intéressé.{$cite}\r\nSe désinscrire\r\nhttps://www.societe.example.test", true],
+        'intérêt' => ["Bonjour, cela m'intéresse, rappelez-moi jeudi matin si possible.{$cite}", false],
+    ];
+    $cas = [];
+    foreach ($sujets as $sujet) {
+        foreach (['', 'Re: ', 'Rép : '] as $prefixe) {
+            foreach ([false, true] as $encode) {
+                foreach ($corps as $nom => [$texte, $stop]) {
+                    $cas[] = ["{$prefixe}{$sujet}", $encode, $nom, $texte, $stop, $prefixe !== '' || $encode];
+                }
+            }
+        }
+    }
+    config(['envoi.plafond_jour' => 50]);
+    foreach (array_chunk($cas, 24) as $lot) {
+        DB::beginTransaction();
+        Carbon::setTestNow();
+        $banc = BancCampagne::espace();
+        $banc->lancer($banc->campagne(count($lot) + 1)); // le dernier ne répond pas : il doit recevoir sa relance
+        $journee = function (int $jour) use ($banc): void { // les départs sont lissés sur la journée
+            for ($minute = 5; $minute < 480; $minute += 25) {
+                $banc->tic(BancCampagne::jour(sprintf('%02d:%02d', 9 + intdiv($minute, 60), $minute % 60), $jour));
+            }
+        };
+        $journee(0);
+        expect($banc->messagesEnvoyes(1))->toHaveCount(count($lot) + 1);
+        Carbon::setTestNow(BancCampagne::jour('18:00'));
+        $suivi = [];
+        foreach ($lot as $i => [$objet, $encode, $nom, $texte, $stop, $repris]) {
+            $ins = $banc->inscriptionDe($i + 1);
+            $adresse = $banc->adresseInscrite($ins);
+            $fil = $rattache ? "In-Reply-To: <{$banc->messageId($ins->id)}>\r\n" : '';
+            $banc->releve(rsoLire($adresse, $encode ? '=?UTF-8?B?' . base64_encode($objet) . '?=' : $objet, $texte, $fil));
+            $suivi[] = [$ins->id, $adresse, "{$objet} | " . ($encode ? 'encodé' : 'clair') . " | {$nom}", $stop, $repris];
+        }
+        foreach ([3, 4, 7, 8, 10] as $j) {
+            $journee($j);
+        }
+        $envois = DB::table('envoi_messages')->where('workspace_id', $banc->ws)->where('statut', 'envoye')->selectRaw('inscription_id, count(*) AS n')->groupBy('inscription_id')->pluck('n', 'inscription_id');
+        expect($envois[$banc->inscriptionDe(count($lot) + 1)->id])->toBe(2);
+        foreach ($suivi as [$ins, $adresse, $quoi, $stop, $repris]) {
+            if ($stop) {
+                expect($envois[$ins])->toBe(1, $quoi);
+            } elseif ($repris) { // sans « Re: », un objet en clair est celui de la personne
+                expect(ListeSuppression::estSupprimee($adresse))->toBeFalse($quoi);
+                $rattache && expect($envois[$ins])->toBe(1, $quoi);
+            }
+        }
+        DB::rollBack();
+    }
+})->with(['rattaché' => [true], 'non rattaché' => [false]]);

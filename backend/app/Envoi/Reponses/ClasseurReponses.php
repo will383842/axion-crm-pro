@@ -49,11 +49,11 @@ final class ClasseurReponses
             return new ResultatClassement('stop', self::CONFIANCE_REGLES, true, 'stop_strict');
         }
 
-        if (Classificateur::stopIncertain($corps)) {
-            return null; // un STOP peut-être écrit sous la citation : une personne lit, aucune règle ne tranche
+        if (Classificateur::stopIncertain($corps) || Classificateur::motDArret($objet)) {
+            return null; // un mot d'arrêt dont on ne sait pas qui l'a écrit (citation, objet) : une personne lit, aucune règle ne tranche
         }
 
-        $vue = $objetN . "\n" . $texte;
+        $vue = (Classificateur::objetRepris($objet) ? '' : $objetN) . "\n" . $texte; // l'objet d'une réponse est le nôtre
         $stopLibre = preg_match(self::STOP_LIBRE, $texte) === 1;
         $refus = preg_match(self::REFUS, $texte) === 1;
         $absenceTexte = preg_match(self::ABSENCE, $vue) === 1;
@@ -70,6 +70,9 @@ final class ClasseurReponses
         }
         if ($stopLibre) {
             return new ResultatClassement('stop', self::CONFIANCE_STOP_LIBRE, false, 'stop_libre');
+        }
+        if (($refus || $absence) && Classificateur::arretEcrit($corps)) {
+            return null; // mot d'arrêt que `STOP_LIBRE` ne connaît pas, ou écrit sous la citation
         }
         if ($refus) {
             return new ResultatClassement('refus', self::CONFIANCE_REGLES, true, 'refus_clair');

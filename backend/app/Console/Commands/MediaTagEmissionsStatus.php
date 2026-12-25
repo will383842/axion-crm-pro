@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Collecte\AgentCollecte;
 use App\Models\Workspace;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
@@ -38,8 +39,6 @@ class MediaTagEmissionsStatus extends Command
     protected $description = 'Marque les émissions Wikidata actuelles/disparues via la date de fin P582 (SPARQL).';
 
     private const SPARQL_ENDPOINT = 'https://query.wikidata.org/sparql';
-
-    private const USER_AGENT = 'AxionCRM/1.0 (contact@axion-ia.com)';
 
     /** QID récupérés par requête SPARQL (VALUES). */
     private const BATCH_SIZE = 200;
@@ -172,7 +171,7 @@ class MediaTagEmissionsStatus extends Command
 
         try {
             $resp = Http::withHeaders([
-                'User-Agent' => self::USER_AGENT,
+                'User-Agent' => AgentCollecte::userAgent(),
                 'Accept' => 'application/sparql-results+json',
             ])->timeout(90)->retry(3, 3000, throw: false)->get(self::SPARQL_ENDPOINT, [
                 'query' => $query,

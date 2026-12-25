@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Envoi\Contrat\SanteServeur;
+use App\Envoi\Contrat\SanteTemoins;
 use App\Envoi\Contrat\ServeurEnvoi;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
@@ -34,7 +35,11 @@ class EnvoiSante extends Command
         }
         $tousOk = true;
         foreach ($espaces as $ws) {
-            $s = WorkspaceContext::run($ws, fn (): SanteServeur => $serveur->sante());
+            $s = WorkspaceContext::run($ws, function () use ($serveur): SanteServeur {
+                $s = $serveur->sante();
+
+                return ! $s->ok && $serveur instanceof SanteTemoins ? $serveur->santeAvantFeuVert() : $s; // journées de témoins : le battement est nécessaire avant le feu vert
+            });
             $tousOk = $this->afficher($s, $ws) && $tousOk;
         }
 

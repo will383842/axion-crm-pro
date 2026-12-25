@@ -23,6 +23,7 @@ final class MessageBrut
      * @param  ?string  $typeArf  Feedback-Type d'un rapport ARF (« abuse », « fraud », « not-spam »…) ; son Message-ID cité est dans `messageIdDsn`
      * @param  ?string  $destinataireArf  Original-Rcpt-To du rapport ARF
      * @param  list<string>  $adressesLocales  adresses du message reçu et Original-Mail-From : VERP, abuse@
+     * @param  bool  $objetDecode  l'objet reçu était encodé (RFC 2047) ; `sujet` est sa forme lisible
      * @param  ?string  $ecarte  « taille » ou « illisible » : message non lu, classé « à rattacher » sans effet
      */
     public function __construct(
@@ -44,5 +45,6 @@ final class MessageBrut
         public readonly ?string $typeArf = null,
         public readonly ?string $destinataireArf = null,
         public readonly array $adressesLocales = [],
+        public readonly bool $objetDecode = false,
     ) {}
 }

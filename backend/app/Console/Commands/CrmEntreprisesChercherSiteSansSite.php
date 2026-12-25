@@ -170,7 +170,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
                     if ($ms > 0) {
                         Sleep::usleep($ms * 1000);
                     }
-                }, CrmEntreprisesVerifierSites::USER_AGENT);
+                });
 
                 return $this->parcourir($lot, $limite, $paquet, new PreuveSiren($lecteur, $finder), $fin);
             } finally {

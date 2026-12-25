@@ -19,5 +19,7 @@ final class DemandeComposition
         public readonly ?string $inReplyTo,
         public readonly array $references,
         public readonly array $variables = [],
+        /** Essai aux témoins seulement : le lien de désinscription est un lien d'essai (`LienEssai`), qui n'oppose personne. */
+        public readonly ?string $cleEssai = null,
     ) {}
 }

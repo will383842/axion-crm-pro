@@ -1,10 +1,19 @@
 <?php
 
+use App\Crm\Collecte\AgentCollecte;
+
 /*
  * Collecte par site (V1-35 à V1-42). Interrupteur FERMÉ par défaut : tant qu'il l'est,
  * aucun site ne passe « actif » et aucun passage réel n'est accepté.
  */
 return [
+    // V1-17 : identité du robot, dite à chaque site visité et cherchée dans robots.txt. Une seule source : `AgentCollecte`.
+    'robot' => [
+        'nom' => env('COLLECTE_ROBOT_NOM', AgentCollecte::NOM),
+        'version' => env('COLLECTE_ROBOT_VERSION', AgentCollecte::VERSION),
+        'url' => env('COLLECTE_ROBOT_URL', AgentCollecte::URL),
+        'contact' => env('COLLECTE_ROBOT_CONTACT', AgentCollecte::CONTACT),
+    ],
     'sites_reel_enabled' => (bool) env('COLLECTE_SITES_REEL_ENABLED', false),
     // V2-16b : réparation d'une recette avec Claude. FERMÉE par défaut ; s'ajoute à l'interrupteur payant et au plafond « recettes ».
     'recettes_claude_enabled' => (bool) env('COLLECTE_RECETTES_CLAUDE_ENABLED', false),

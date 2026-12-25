@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Collecte\AgentCollecte;
 use App\Models\Workspace;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
@@ -43,8 +44,6 @@ class ImportMediaEmissionsFromWikidata extends Command
     protected $description = 'Importe les émissions TV/radio FR + présentateurs/producteurs depuis Wikidata (SPARQL).';
 
     private const SPARQL_ENDPOINT = 'https://query.wikidata.org/sparql';
-
-    private const USER_AGENT = 'AxionCRM/1.0 (contact@axion-ia.com)';
 
     /** Nombre d'émissions (DISTINCT ?prog) récupérées par requête SPARQL. */
     private const PAGE_SIZE = 200;
@@ -167,7 +166,7 @@ class ImportMediaEmissionsFromWikidata extends Command
 
         try {
             $resp = Http::withHeaders([
-                'User-Agent' => self::USER_AGENT,
+                'User-Agent' => AgentCollecte::userAgent(),
                 'Accept' => 'application/sparql-results+json',
             ])->timeout(90)->retry(3, 3000, throw: false)->get(self::SPARQL_ENDPOINT, [
                 'query' => $query,

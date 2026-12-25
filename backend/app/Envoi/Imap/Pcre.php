@@ -18,6 +18,17 @@ final class Pcre
         return $r;
     }
 
+    /** @param callable(array<string>): string $f */
+    public static function remplacerPar(string $motif, callable $f, string $sujet): string
+    {
+        $r = preg_replace_callback($motif, $f, $sujet);
+        if (! is_string($r)) {
+            throw new EchecAnalyse('preg_replace_callback : ' . preg_last_error_msg());
+        }
+
+        return $r;
+    }
+
     /** @return list<string> */
     public static function decouper(string $motif, string $sujet): array
     {

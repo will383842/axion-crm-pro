@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Serveur;
 
+use App\Envoi\Serveur\Acces\AccesServeur;
 use App\Envoi\Smtp\GardeHoteSmtp;
 use App\Envoi\Smtp\ResolveurHote;
 
@@ -71,6 +72,25 @@ final class GardeHoteServeur
     }
 
     /**
+     * Accès ENREGISTRÉ dans le CRM (ADR K0, D7 bis) : mêmes contrôles, port 443 seulement, et aucune IP déguisée en nom
+     * (« 2130706433 », « 127.1 », « 0x7f.1 » : cURL les lirait comme des adresses). Rejoué à chaque connexion.
+     *
+     * @return array{base: string, hote: string, port: int, ip: string}
+     */
+    public static function controlerAccesEnregistre(#[\SensitiveParameter] string $url, ResolveurHote $resolveur): array
+    {
+        $forme = self::forme($url);
+        if ($forme['port'] !== 443) {
+            throw ServeurEnvoiRefuse::motif('port 443 exigé.');
+        }
+        if (filter_var($forme['hote'], FILTER_VALIDATE_IP) === false && preg_match('/(^|\.)(\d+|0x[0-9a-f]*)$/', $forme['hote']) === 1) {
+            throw ServeurEnvoiRefuse::motif('nom d’hôte invalide.');
+        }
+
+        return self::controler($url, $resolveur);
+    }
+
+    /**
      * Options Guzzle : adresse épinglée (CURLOPT_RESOLVE, SNI et vérification du certificat restent sur le nom),
      * IPv4 forcée, AUCUNE redirection, vérification TLS toujours active.
      * ÉPINGLAGE STRICT : AUCUNE autorité publique du système n'est acceptée (CURLOPT_CAPATH = dossier vide ; l'AC
@@ -78,10 +98,13 @@ final class GardeHoteServeur
      * (CURLOPT_PINNEDPUBLICKEY). Dès que `reel_actif` est vrai, l'AC privée ET le TLS mutuel (certificat + clé
      * client, existants et lisibles) sont OBLIGATOIRES : sinon REFUS, jamais de repli.
      *
+     * Avec un accès ENREGISTRÉ, certificats et clé restent en MÉMOIRE (blobs cURL, aucun fichier), sont toujours obligatoires, aucun
+     * mandataire n'est suivi (il résoudrait le nom à notre place) et les délais sont plafonnés à 5 et 10 secondes.
+     *
      * @param  array{hote: string, port: int, ip: string}  $cible
      * @return array<string, mixed>
      */
-    public static function optionsHttp(array $cible): array
+    public static function optionsHttp(array $cible, ?AccesServeur $acces = null): array
     {
         $curl = [
             CURLOPT_RESOLVE => [$cible['hote'] . ':' . $cible['port'] . ':' . $cible['ip']],
@@ -95,6 +118,15 @@ final class GardeHoteServeur
                 throw ServeurEnvoiRefuse::motif('empreinte de clé publique invalide.');
             }
             $curl[CURLOPT_PINNEDPUBLICKEY] = $empreinte;
+        }
+
+        if ($acces !== null) {
+            return [
+                'proxy' => '',
+                'connect_timeout' => max(1, min(5, (int) config('envoi.serveur.connect_timeout', 5))),
+                'timeout' => max(1, min(10, (int) config('envoi.serveur.timeout', 10))),
+                'curl' => $curl + [CURLOPT_CAINFO_BLOB => $acces->ac, CURLOPT_SSLCERT_BLOB => $acces->certificat, CURLOPT_SSLKEY_BLOB => $acces->clePrivee],
+            ] + $options;
         }
 
         $ac = (string) config('envoi.serveur.ca_path', '');

@@ -389,6 +389,67 @@ paths:
       summary: Tester la connexion au CRM
       responses:
         '200': { $ref: '#/components/responses/ConnexionCrm' }
+  /envoi/reglages/serveur-acces:
+    get:
+      operationId: lireAccesServeur
+      summary: État de l'accès au serveur d'envoi (jamais l'adresse, le secret ni un certificat)
+      responses:
+        '200':
+          description: État des accès au serveur d'envoi.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccesServeurs' }
+  /envoi/reglages/serveur-acces/code:
+    post:
+      operationId: demanderCodeAccesServeur
+      summary: Préparer un accès (ou son retrait) et envoyer un code au propriétaire
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source, geste]
+              properties:
+                source: { type: string, pattern: '^[a-z0-9_-]{1,64}$' }
+                geste: { type: string, enum: [pose, retire] }
+                url: { type: string, maxLength: 300, writeOnly: true }
+                secret: { type: string, minLength: 32, maxLength: 512, writeOnly: true }
+                ac: { type: string, maxLength: 16384, writeOnly: true }
+                certificat: { type: string, maxLength: 16384, writeOnly: true }
+                cle_privee: { type: string, maxLength: 16384, writeOnly: true }
+      responses:
+        '202':
+          description: Code envoyé, valable 10 minutes. Rien n'a encore changé.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [demande_id, expire_le]
+                properties:
+                  demande_id: { type: string, format: uuid }
+                  expire_le: { $ref: './commun.yaml#/components/schemas/Horodatage' }
+  /envoi/reglages/serveur-acces/{id}/confirmer:
+    post:
+      operationId: confirmerAccesServeur
+      summary: Confirmer la demande avec le code reçu (retire le feu vert)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, pattern: '^[0-9]{6}$' }
+      responses:
+        '200':
+          description: État des accès au serveur d'envoi.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccesServeurs' }
   /envoi/carnet:
     get:
       operationId: listerCarnet
@@ -673,6 +734,24 @@ components:
             - $ref: './commun.yaml#/components/schemas/Horodatage'
             - type: 'null'
         contacts_vus: { type: integer, minimum: 0 }
+    AccesServeurs:
+      type: object
+      required: [cle_posee, serveurs]
+      properties:
+        cle_posee: { type: boolean }
+        serveurs:
+          type: array
+          items:
+            type: object
+            required: [source, actif, acces, enregistre_le]
+            properties:
+              source: { type: string }
+              actif: { type: boolean }
+              acces: { type: string, enum: [enregistre, illisible, environnement, aucun] }
+              enregistre_le:
+                oneOf:
+                  - $ref: './commun.yaml#/components/schemas/Horodatage'
+                  - type: 'null'
     EntreeCarnet:
       type: object
       required: [id, adresse, prenom, nom, organisation, etiquettes, ajoute_le]

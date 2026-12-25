@@ -271,6 +271,42 @@ test('ligne brute : une colonne JSON reste lisible une fois masquee, identifiant
         ->and($lire('{"vide": {}, "n": 1.0}'))->toBe('{"vide": {}, "n": 1.0}');
 });
 
+test('ligne brute : cles relues, nombres et objets vides conserves, jamais de reponse vide', function (string $json, string $attendu) {
+    $this->actingAs(mllCompte($this->ws, 'viewer'));
+    expect(MasquageCoordonnees::masquerSiRequis((object) ['charge' => $json])->charge)->toBe($attendu);
+})->with([
+    'objet vide et 1.0' => ['{"linkedin":"zz-mll-nu","vide":{},"liste":[],"n":1.0}', '{"linkedin":"linkedin.com\/in\/***","vide":{},"liste":[],"n":1.0}'],
+    'cle, deux fois le meme masque' => ['{"lnkd.in/zz-mll-a":1,"lnkd.in/zz-mll-b":2}', '{"linkedin.com\/in\/***":1,"linkedin.com\/in\/*** (2)":2}'],
+    'nombre hors limites' => ['{"n":1e999,"linkedin":["zz-mll-nu"]}', '{"n":null,"linkedin":["linkedin.com\/in\/***"]}'],
+    'nombre hors limites, rien a masquer' => ['{"n": 1e999}', '{"n": 1e999}'],
+    'liste a cles numeriques' => ['{"linkedin":{"1":"zz-mll-nu"}}', '{"linkedin":{"1":"linkedin.com\/in\/***"}}'],
+]);
+
+test('modele : un identifiant nu est masque dans toute colonne JSON, le reste ne bouge pas', function () {
+    $this->actingAs(mllCompte($this->ws, 'viewer'));
+    $passage = MasquageCoordonnees::masquerSiRequis(new ScraperRun(['source' => 'zz', 'request_payload' => ['linkedin' => ['zz-mll-nu'], 'n' => 2], 'response_payload' => ['mots' => ['zz-ordinaire']]]));
+    expect($passage->request_payload)->toBe(['linkedin' => [MasquageCoordonnees::PROFIL_MASQUE], 'n' => 2])->and($passage->response_payload)->toBe(['mots' => ['zz-ordinaire']])->and($passage->source)->toBe('zz');
+});
+
+test('un lien que le motif abandonne est masque, pas rendu', function () {
+    $this->actingAs(mllCompte($this->ws, 'viewer'));
+    $lien = 'https://www.linkedin.com' . str_repeat('/', 20_000) . 'zz-mll';
+    expect(MasquageCoordonnees::masquerSiRequis((object) ['url' => $lien])->url)->toBeNull()->and(MasquageCoordonnees::masquerTableauSiRequis(['url' => $lien])['url'])->toBeNull();
+});
+
+test('recherche des collectes : un lien masque ne se cherche pas ; un mot ordinaire, si, et « % » n est pas un joker', function () {
+    foreach (['Vu https://www.linkedin.com/in/zz-mll-cherche', 'zz-ordinaire'] as $i => $texte) {
+        DB::table('scraping_campaigns')->insert(['workspace_id' => $this->ws, 'created_by' => mllCompte($this->ws, 'owner')->id, 'name' => "ZZ {$i}", 'description' => $texte]);
+    }
+    DB::table('scraping_campaigns')->insert(['workspace_id' => $this->ws, 'created_by' => mllCompte($this->ws, 'owner')->id, 'name' => 'Nom https://lnkd.in/zz-mll-cherche']);
+    foreach (['owner' => 2, 'viewer' => 0] as $role => $trouves) {
+        $this->actingAs(mllCompte($this->ws, $role));
+        foreach (['mll-cherche' => $trouves, ' zz-ordinaire ' => 1, 'zz%ordinaire' => 0] as $mot => $attendus) {
+            expect($this->getJson('/api/v1/campaigns?' . http_build_query(['search' => $mot]))->assertOk()->json('meta.total'))->toBe($attendus, "{$role} {$mot}");
+        }
+    }
+});
+
 test('un tres long texte sans espace se lit en temps lineaire, et un lien y est encore masque', function (string $motif) {
     $debut = hrtime(true);
     $lu = MasquageCoordonnees::sansProfil(str_repeat($motif, intdiv(100_000, strlen($motif))) . '%2Ffr.linkedin.com/in/zz-mll-loin');

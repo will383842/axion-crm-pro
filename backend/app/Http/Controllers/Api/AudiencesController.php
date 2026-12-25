@@ -86,13 +86,17 @@ class AudiencesController extends ApiController
         ] + self::reglageAEcrire($data));
 
         // First refresh inline (rapide pour audience nouvelle)
+        $avertissement = [];
         try {
             $this->builder->refresh($audience);
         } catch (\Throwable $e) {
             Log::warning('audience initial refresh failed', ['id' => $audience->id] + TracePanne::de($e));
+            if ($e instanceof CalculNonLance) {
+                $avertissement = ['avertissement' => $e->getMessage()];   // le segment est créé : dit sans échec
+            }
         }
 
-        return $this->ok(['data' => new EmailAudienceResource($audience->fresh())], 201);
+        return $this->ok(['data' => new EmailAudienceResource($audience->fresh())] + $avertissement, 201);
     }
 
     public function show(EmailAudience $audience): JsonResponse

@@ -30,8 +30,13 @@ function messageMiseAJour(s: SuiviMiseAJour): { titre: string; detail: string } 
   if (s.refreshed_at === null && derniere !== null) {
     return { titre: 'La dernière mise à jour n’est pas allée au bout.', detail: `Le nombre de membres n’est pas définitif. Dernière mise à jour complète : ${dateLisible(derniere)}.` };
   }
+  // Ni date, ni trace, ni calcul en cours : dit tout de suite, sans attendre une nuit manquée. Même sens que `SuiviCalcul::COUPE`.
+  if (derniere === null) {
+    return {
+      titre: nuitManquee(s) ? 'La date de la dernière mise à jour n’est pas connue.' : 'Le segment n’est pas complet.',
+      detail: 'Son calcul n’a pas encore eu lieu, ou n’est pas allé au bout. Relancez la mise à jour.',
+    };
+  }
   if (!nuitManquee(s)) return null;
-  return derniere === null
-    ? { titre: 'La date de la dernière mise à jour n’est pas connue.', detail: '' }
-    : { titre: 'La mise à jour de cette nuit n’a pas eu lieu.', detail: `Dernière mise à jour : ${dateLisible(derniere)}.` };
+  return { titre: 'La mise à jour de cette nuit n’a pas eu lieu.', detail: `Dernière mise à jour : ${dateLisible(derniere)}.` };
 }

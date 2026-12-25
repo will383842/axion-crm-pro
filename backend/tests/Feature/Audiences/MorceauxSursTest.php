@@ -5,6 +5,7 @@ use App\Models\AudienceMember;
 use App\Models\EmailAudience;
 use App\Models\User;
 use App\Services\Audiences\AudienceBuilderService;
+use App\Services\Audiences\CalculNonLance;
 use App\Services\Audiences\SuiviCalcul;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Bus\Batch;
@@ -196,6 +197,22 @@ test('morceaux de plusieurs fiches : chacun commence à la première fiche de so
         ->toBe([[0, $this->fiches[2]], [$this->fiches[2], $cinquieme], [$cinquieme, null]]);
 });
 
+test('contrôle final : une fiche garde tous ses contacts, sans la ligne sans contact en trop ; une fiche absente déjà membre d\'un autre segment est ajoutée', function () {
+    [$a, $b, $c, $d] = msCalculer();
+    msJouer($a, $b, $c);
+    $membre = fn (int $segment, int $fiche, ?int $contact = null) => DB::table('audience_members')->insert(['audience_id' => $segment, 'company_id' => $fiche, 'contact_id' => $contact, 'workspace_id' => $this->ws]);
+    $contacts = array_map(fn (string $nom): int => (int) DB::table('contacts')->insertGetId(['workspace_id' => $this->ws, 'company_id' => $this->fiches[0], 'last_name' => $nom]), ['ZZ UN', 'ZZ DEUX']);
+    foreach ($contacts as $contact) {   // la ligne sans contact, écrite par le morceau, est maintenant en trop
+        $membre((int) $this->segment->id, $this->fiches[0], $contact);
+    }
+    DB::table('audience_members')->where(['audience_id' => $this->segment->id, 'company_id' => $this->fiches[1]])->delete();
+    $membre((int) EmailAudience::create(['workspace_id' => $this->ws, 'name' => 'ZZ autre', 'criteria' => []])->id, $this->fiches[1]);
+    msJouer($d);
+
+    msComplet([$this->fiches[0], ...$this->fiches]);
+    expect(AudienceMember::where(['audience_id' => $this->segment->id, 'company_id' => $this->fiches[0]])->orderBy('contact_id')->pluck('contact_id')->all())->toBe($contacts);
+});
+
 test('clôture d\'un segment inconnu des statistiques : chaque ligne lue un petit nombre de fois, jamais tout le segment par fiche', function (bool $analysee) {
     $n = 2000;
     DB::statement("INSERT INTO companies (workspace_id, siren, denomination, region_code, discovery_source)
@@ -240,18 +257,33 @@ test('clôture trop longue : elle s\'arrête, le segment reste sans date et le d
     msComplet($this->fiches);
 });
 
-test('file injoignable juste après le vidage : dit à la personne, segment sans date, aucun lot fantôme', function () {
-    $this->seed(PermissionsAndRolesSeeder::class);
-    $u = User::create(['id' => (string) Str::uuid(), 'email' => 'zz-ms@example.invalid', 'name' => 'ZZ op', 'password_hash' => 'x', 'current_workspace_id' => $this->ws, 'first_login_completed_at' => now()]);
-    setPermissionsTeamId($this->ws);
+/** Une personne qui peut lancer un calcul, et une file en panne. */
+function msFileEnPanne(): User
+{
+    test()->seed(PermissionsAndRolesSeeder::class);
+    $u = User::create(['id' => (string) Str::uuid(), 'email' => 'zz-ms@example.invalid', 'name' => 'ZZ op', 'password_hash' => 'x', 'current_workspace_id' => test()->ws, 'first_login_completed_at' => now()]);
+    setPermissionsTeamId(test()->ws);
     $u->assignRole('operator');
-    msJouer(...msCalculer());
     Queue::shouldReceive('connection')->andThrow(new RuntimeException('Connection refused'));
     app()->forgetInstance(BatchRepository::class);
     app()->forgetInstance(DatabaseBatchRepository::class);
 
-    $this->actingAs($u)->postJson("/api/v1/audiences/{$this->segment->id}/refresh")->assertStatus(503)
+    return $u;
+}
+
+test('file injoignable juste après le vidage : dit à la personne, segment sans date, aucun lot fantôme', function () {
+    msJouer(...msCalculer());
+    $this->actingAs(msFileEnPanne())->postJson("/api/v1/audiences/{$this->segment->id}/refresh")->assertStatus(503)
         ->assertJsonPath('message', 'Le calcul n’a pas pu démarrer : la file des calculs ne répond pas. Le segment est vide pour l’instant, et aucune campagne ne l’utilisera tant qu’il n’est pas recalculé. Réessayez dans quelques minutes avec « Mettre à jour ».');
     expect($this->segment->fresh()->refreshed_at)->toBeNull()->and(msMembres())->toBe([])
         ->and(SuiviCalcul::incomplets($this->ws, [(int) $this->segment->id]))->toBe([(int) $this->segment->id => SuiviCalcul::COUPE]);
+});
+
+test('création d\'un segment, file injoignable : il est créé, sans date, et la réponse dit que le calcul n\'a pas démarré', function () {
+    $this->actingAs(msFileEnPanne());
+    $this->postJson('/api/v1/audiences', ['name' => 'ZZ neuf', 'criteria' => msRegion('84')])->assertCreated()->assertJsonPath('data.refreshed_at', null)
+        ->assertJsonPath('avertissement', CalculNonLance::MESSAGE);
+
+    config(['crm.audiences.seuil_lot' => 100]);   // petit segment : aucune file, aucun avertissement
+    $this->postJson('/api/v1/audiences', ['name' => 'ZZ petit', 'criteria' => msRegion('84')])->assertCreated()->assertJsonMissingPath('avertissement')->assertJsonPath('data.member_count', 4);
 });

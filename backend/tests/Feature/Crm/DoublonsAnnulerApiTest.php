@@ -268,40 +268,29 @@ test('adresse corrigée depuis la fusion, puis opposée : la personne qui revien
         ->and(daaStatut($this->ws, $this->seule)['opposee'])->toBeFalse();
 })->with(['desinscription', 'plainte', 'registre']);
 
-test('adresse opposée, puis corrigée une seconde fois : le refus suit quand même ; un rebond, non', function (string $type, int $suivis) {
-    $corriger = fn (string $email): array => WorkspaceContext::run($this->ws, fn (): array => (new GestesContact)->modifier($this->ws, $this->jumelleGarde, ['email' => $email]));
-    $corriger(DAA_NEUVE);
-    daaRetour($this->ws, $type, DAA_NEUVE);
-    expect($corriger('zed.encore@zz-annuler.example.invalid')['opposition']['opposee'])->toBeFalse(); // la nouvelle adresse n'est pas marquée
-
-    expect(daaAnnuler($this->ws, $this->fusion)['refus_suivis'])->toBe($suivis)
-        ->and(daaStatut($this->ws, $this->jumelleAbsorbee)['opposee'])->toBe($suivis === 1)
-        ->and(daaStatut($this->ws, $this->seule)['opposee'])->toBeFalse();
-})->with([['desinscription', 1], ['rebond_dur', 0]]);
-
-test('adresse opposée corrigée à la main : AVANT la fusion, personne n’a refusé pendant ; seule la personne gardée, corrigée PENDANT, fait suivre', function (string $qui, bool $avant, int $suivis) {
-    daaAnnuler($this->ws, $this->fusion);
-    DB::table('contacts')->whereIn('id', [$this->jumelleGarde, $this->jumelleAbsorbee])->update(['email' => null, 'phone' => null]);
-    $id = $qui === 'gardée' ? $this->jumelleGarde : $this->jumelleAbsorbee;
-    $corriger = fn (string $email): array => WorkspaceContext::run($this->ws, fn (): array => (new GestesContact)->modifier($this->ws, $id, ['email' => $email]));
-    $geste = function () use ($corriger): void {
-        $corriger('faute@zz-annuler.example.invalid');
-        daaRetour($this->ws, 'desinscription', 'faute@zz-annuler.example.invalid');
-        $corriger(DAA_NEUVE);
-    };
-    if ($avant) {
-        $geste();
+test('adresse déjà opposée saisie par erreur pendant la fusion, puis corrigée : personne n’a refusé, rien ne se ferme', function (string $portee, string $ensuite, bool $chaine) {
+    $faute = 'autre@zz-oppose.example.invalid'; // celle de quelqu'un d'autre, opposée avant
+    WorkspaceContext::run($this->ws, fn () => app(RegistreOppositionManuel::class)->inscrire($this->ws, $portee, $portee === 'domaine' ? 'zz-oppose.example.invalid' : $faute, 'test', 'test'));
+    $gardee = $this->jumelleGarde;
+    $fusions = [$this->fusion];
+    if ($chaine) {
+        $c = F::sansSiren($this->ws, 'ZZ Haute', ['postcode' => '69200']);
+        $gardee = F::contact($this->ws, $c, 'Zed', 'ZZJUMEAU', ['person_key' => hash('sha256', 'zz-zed-haut')]);
+        array_unshift($fusions, daaFusionner($this->ws, $c, $this->garde));
     }
-    $fusion = daaFusionner($this->ws, $this->garde, $this->absorbee);
-    if ($avant) { // une seule transaction par test : la fusion est datée d'après le geste, le même jour
-        DB::statement('UPDATE fusions_fiches SET created_at = clock_timestamp() WHERE id = ?', [$fusion]);
-    } else {
-        $geste();
+    config(['crm.console_v2' => true, 'crm.ingest.business_workspace' => F::slug($this->ws)]);
+    $this->actingAs(daaCompte($this->ws, 'admin'));
+    foreach ([$faute, $ensuite] as $email) {
+        $this->patchJson("/api/v1/crm/contacts/{$gardee}", ['email' => $email])->assertOk()->assertJsonPath('data.opposition.opposee', $email === $faute);
     }
 
-    expect(daaAnnuler($this->ws, $fusion)['refus_suivis'])->toBe($suivis)
-        ->and((new StatutOpposition)->pourLignes($this->ws, [['email' => DAA_NEUVE, 'siren' => null]])[0]['opposee'])->toBeFalse(); // la nouvelle adresse reste ouverte
-})->with(['absorbée, avant' => ['absorbée', true, 0], 'gardée, avant, le même jour' => ['gardée', true, 0], 'gardée, pendant' => ['gardée', false, 1]]);
+    foreach ($fusions as $fusion) {
+        ($this->annuler)($fusion)->assertOk()->assertJsonPath('bilan.refus_suivis', 0);
+    }
+    foreach ([DAA_ADRESSE, $ensuite] as $email) {
+        expect((new StatutOpposition)->pourLignes($this->ws, [['email' => $email, 'siren' => null]])[0]['opposee'])->toBeFalse($email);
+    }
+})->with(['adresse', 'domaine'])->with(['la bonne remise' => [DAA_ADRESSE], 'une troisième' => [DAA_NEUVE]])->with(['simple' => [false], 'chaîne' => [true]]);
 
 test('refus enregistré pendant l’annulation : relu juste avant de valider', function (string $qui) {
     DB::table('contacts')->where('id', $this->jumelleGarde)->update(['email' => DAA_NEUVE]);

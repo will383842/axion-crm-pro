@@ -181,9 +181,6 @@ final class FusionFiches
     /** `contacts.metadata` : le jour où un refus reçu sous une autre adresse a suivi cette personne ({@see self::suivreLesRefus()}). */
     public const CLE_REFUS_ADRESSE = 'refus_adresse_suivi_le';
 
-    /** `contacts.metadata` : l'instant (heure de la base) où une adresse opposée a été remplacée à la main. Ne ferme rien ; lu sur la seule personne gardée. */
-    public const CLE_REFUS_CORRIGE = 'refus_adresse_corrigee_le';
-
     /** Les contacts d'une fiche absorbée et leurs homonymes de la gardée. Valeurs : gardée, espace, absorbée. */
     private const HOMONYMES_SQL = "FROM contacts ct_abs
              JOIN contacts ct_gar
@@ -1465,8 +1462,8 @@ final class FusionFiches
      *
      *  - Une MARQUE (téléphone, presse, mise à l'écart, {@see self::CLE_REFUS_ADRESSE}) suit si elle date de la fusion ou d'après. Elle n'a qu'un jour : celui de
      *    la fusion compte (dans le doute, on ferme). Une marque déjà là n'est jamais réécrite.
-     *  - Un refus par ADRESSE ne vit que sur l'adresse. Celle de la personne gardée a pu être corrigée depuis : si elle est opposée, ou si une adresse
-     *    opposée y a été remplacée depuis la fusion ({@see self::CLE_REFUS_CORRIGE}), l'adresse qui revient entre au registre. Un rebond ne suit pas, il ne dit rien de la personne.
+     *  - Un refus par ADRESSE ne vit que sur l'adresse. Celle de la personne gardée a pu être corrigée depuis : si elle est opposée, l'adresse qui revient
+     *    entre au registre. Un rebond ne suit pas, il ne dit rien de la personne.
      *  - Un refus par PROFIL LinkedIn vaut pour toute la personne ({@see StatutOpposition::liensRefuses()}) : son adresse entre au registre et son propre
      *    profil aussi ; sans profil, elle reçoit celui qui a refusé, seul moyen de fermer aussi son numéro sans toucher au standard.
      *
@@ -1524,14 +1521,9 @@ final class FusionFiches
                 ->get(['id', 'email', 'linkedin_url', 'deleted_at', DB::raw("metadata ->> '{$adresse}' IS NOT NULL AS suivi")])->keyBy('id');
             $opposees = (new StatutOpposition)->pourLignes($ws, $lignes->map(static fn (stdClass $c): array => ['email' => self::texte($c->email), 'siren' => null])->all(), sansRebondsDurs: true);
             $profils = self::profilsRefuses($ws, $lignes->map(static fn (stdClass $c): mixed => $c->linkedin_url)->all());
-            $corriges = array_flip(array_column(DB::select(
-                "SELECT j.absorbe FROM unnest(?::bigint[], ?::bigint[], ?::timestamptz[]) AS j(absorbe, personne, depuis)
-                   JOIN contacts g ON g.id = j.personne AND g.workspace_id = ? AND CAST(g.metadata ->> '" . self::CLE_REFUS_CORRIGE . "' AS timestamptz) >= j.depuis",
-                [self::tableau($absorbes), self::tableau($personnes), '{"' . implode('","', $dates) . '"}', $ws],
-            ), 'absorbe'));
             $aFermer = $parProfil = [];
             foreach ($absorbes as $i => $absorbe) {
-                if (($opposees[$personnes[$i]]['opposee'] ?? false) || ($lignes[$absorbe]->suivi ?? false) || isset($corriges[$absorbe]) || isset($profils[$personnes[$i]])) {
+                if (($opposees[$personnes[$i]]['opposee'] ?? false) || ($lignes[$absorbe]->suivi ?? false) || isset($profils[$personnes[$i]])) {
                     $aFermer[$absorbe] = $absorbe;
                 }
                 if (isset($profils[$personnes[$i]], $lignes[$absorbe]) && ! isset($profils[$absorbe])) {

@@ -274,8 +274,9 @@ final class TransmissionsDuDemandeur
         $laisses = [];
         if ($releve['telephones'] !== [] && $releve['noms'] !== []) {
             $horsFiches = EcartTelephone::marquerPorteurs($releve['telephones'], null, PersonneDuRefus::parNoms($releve['noms'], [$email])->sansSuivre($releve['douteuses']), aInscrire: $videe !== null, videe: $videe);
+            $aDAutres = self::auxCandidatsOuMedias($email, $releve['noms'], array_map('strval', array_keys(array_filter($horsFiches))));
             foreach ($horsFiches as $numero => $seul) { // la ligne vidée, plus rien ne le garderait : opposé partout, comme quand la demande est traitée avant
-                if ($seul && ! self::candidatOuMedia($email, $releve['noms'], (string) $numero)
+                if ($seul && ! in_array((string) $numero, $aDAutres, true)
                     && array_filter(EffacementCoordonneesFiches::espaces(), static fn (string $ws): bool => self::donneAUnAutre($ws, (string) $numero, $releve['noms'])) === []) {
                     app(DeduplicationService::class)->addOptOut(null, (string) $numero, source: OppositionSortante::SOURCE_ADRESSE_LIEE, reason: 'gdpr_art21', marquer: false);
                 } else {
@@ -288,20 +289,25 @@ final class TransmissionsDuDemandeur
     }
 
     /**
-     * Un candidat d'un autre nom, ou un média, porte-t-il ce numéro, dans n'importe quel espace, vivier compris ? Refusé, il le serait pour eux aussi.
+     * Ceux de ces numéros que porte un candidat d'un autre nom, ou un média, dans n'importe quel espace, vivier compris. Refusés, ils le seraient pour eux aussi.
      *
      * @param  list<string>  $noms  les siens
+     * @param  list<string>  $numeros
+     * @return list<string>
      */
-    public static function candidatOuMedia(string $email, array $noms, string $numero): bool
+    public static function auxCandidatsOuMedias(string $email, array $noms, array $numeros): array
     {
+        if ($numeros === []) {
+            return [];
+        }
         $elle = PersonneDuRefus::parNoms($noms, [$email]);
+        $portes = [];
         foreach ([...EffacementCoordonneesFiches::espaces(), ...self::vivier()] as $ws) {
-            if (WorkspaceContext::run($ws, static fn (): bool => $elle->autreCandidatOuMedia($ws, $numero))) {
-                return true;
-            }
+            $reste = array_values(array_diff($numeros, $portes));
+            $portes = $reste === [] ? $portes : [...$portes, ...WorkspaceContext::run($ws, static fn (): array => $elle->autresCandidatsOuMedias($ws, $reste))];
         }
 
-        return false;
+        return $portes;
     }
 
     /** @return list<string> l'espace du vivier, que `espaces()` ne rend pas ; corbeille comprise */

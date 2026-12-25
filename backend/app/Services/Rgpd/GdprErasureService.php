@@ -287,8 +287,14 @@ class GdprErasureService
         $douteuses = array_values(array_unique(array_merge([], ...array_column($releves, 'douteuses'))));
         // Connu des seules transmissions, un numéro qu'un candidat ou un média porte aussi reste ouvert : même règle que si la ligne avait été vidée avant.
         $noms = array_values(array_unique(array_merge([], ...array_column($releves, 'noms'))));
-        $deSesFiches = array_merge([], ...array_map(PersonneDuRefus::numerosDe(...), $vues->telephones));
-        $laisses = array_values(array_filter($opposables, static fn (string $n): bool => array_intersect(PersonneDuRefus::numerosDe($n), $deSesFiches) === [] && TransmissionsDuDemandeur::candidatOuMedia($email, $noms, $n)));
+        // Lu sur l'une de ses fiches, trouvée par son adresse ou reliée par une transmission, corbeille comprise, il est à elle : toujours opposé.
+        $surSesFiches = $vues->telephones;
+        foreach ($releves as $espace => $releve) {
+            $reliees = $releve['fiches'] === [] ? [] : WorkspaceContext::run((string) $espace, static fn (): array => PersonneDuRefus::lire((string) $espace, 'id = ANY(?::bigint[])', ['{' . implode(',', $releve['fiches']) . '}']));
+            array_push($surSesFiches, ...array_map(static fn (stdClass $f): string => (string) $f->phone, $reliees));
+        }
+        $deSesFiches = array_merge([], ...array_map(PersonneDuRefus::numerosDe(...), $surSesFiches));
+        $laisses = TransmissionsDuDemandeur::auxCandidatsOuMedias($email, $noms, array_values(array_filter($opposables, static fn (string $n): bool => array_intersect(PersonneDuRefus::numerosDe($n), $deSesFiches) === [])));
         $opposables = array_values(array_diff($opposables, $laisses));
         $this->opposerNumeros($email, $telephones, $opposables, $source, $reason, $parties, $douteuses);
 

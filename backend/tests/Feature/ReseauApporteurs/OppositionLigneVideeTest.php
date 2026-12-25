@@ -517,3 +517,56 @@ test('la même question dans deux espaces n’a pas la même réponse, qui reço
         expect($ou()->e)->toBe($this->ws)->and(LecturesDuReleve::lire("SELECT current_setting('app.current_workspace_id', true) AS f", [])[0]->f)->toBe($this->ws);
     }));
 });
+
+// ── (6) Un numéro partagé reste ouvert, et lui seul ─────────────────────────
+
+/** @return list<string> les numéros opposés, dans les deux portées */
+function olvNumerosOpposes(): array
+{
+    return DB::table('opt_out')->whereNotNull('phone')->groupBy('phone')->havingRaw('count(DISTINCT scope) = 2')->orderBy('phone')->pluck('phone')->all();
+}
+
+test('numéro lu sur SA fiche : opposé même si un candidat ou un média le porte aussi', function (string $lien, string $cas, bool $rls) {
+    $tel = $cas === 'un média' ? '+33199000010' : OLV_TEL;
+    if ($lien === 'trouvée par l’adresse') {
+        $fiche = olvFiche('Zoe Exemple', OLV_ANCIENNE, $tel);
+        olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, $tel), 1768903200001);
+    } else { // l'humain a corrigé l'adresse : la fiche ne porte que la nouvelle
+        $ligne = olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, $tel), 1768903200001);
+        olvValider((int) $ligne->id, ['valeurs' => ['personne' => ['email' => OLV_NOUVELLE]]]);
+        $fiche = (int) olvLigne($ligne)->cible_contact_id;
+        $lien === 'à la corbeille' && DB::table('contacts')->where('id', $fiche)->update(['deleted_at' => now()]);
+    }
+    olvPorteurHorsFiches($cas, $tel);
+    $demande = olvDeposer(OLV_ANCIENNE);
+    $bilan = $rls ? B::sousRls(fn (): array => olvTraiter($demande)) : olvTraiter($demande);
+    expect(olvNumerosOpposes())->toBe([$tel])->and(olvMarquee($fiche))->toBeTrue()->and($bilan['transmissions_a_verifier'])->toBe(0);
+})->with(['trouvée par l’adresse', 'reliée par une transmission validée', 'à la corbeille'])->with(['un candidat du vivier', 'un média'])->with('olv_roles');
+
+test('un numéro laissé ouvert n’empêche jamais d’opposer les autres', function (string $geste, string $partage) {
+    [$sien, $autre] = $partage === 'le premier' ? ['+33600000022', '+33600000011'] : ['+33600000011', '+33600000022'];
+    olvPorteurHorsFiches('un candidat du vivier', $autre);
+    olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, '+33600000011'), 1768903200001);
+    $ligne = olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, '+33600000022'), 1768903200002);
+    $demande = olvDeposer(OLV_ANCIENNE);
+    $geste === 'traitement' ? olvTraiter($demande) : olvVider('validation', $ligne, []);
+    expect(olvNumerosOpposes())->toBe([$sien]);
+})->with(['traitement', 'ligne vidée'])->with(['le premier', 'le second']);
+
+test('un numéro laissé ouvert compte une fois, même si deux adresses de la personne s’opposent', function () {
+    olvPorteurHorsFiches('un candidat du vivier', OLV_TEL);
+    olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, OLV_TEL), 1768903200001);
+    $ligne = olvRecevoir(olvPersonne('Zoe Exemple', OLV_LIEE, OLV_TEL), 1768903200002);
+    olvDeposer(OLV_ANCIENNE);
+    olvDeposer(OLV_LIEE);
+    $comptes = [];
+    Log::listen(function (MessageLogged $e) use (&$comptes): void {
+        $e->message === 'rgpd.transmissions_a_verifier' && $comptes[] = $e->context['transmissions'];
+    });
+    olvVider('validation', $ligne, []);
+    expect($comptes)->toBe([1])->and(olvNumerosOpposes())->toBe([]);
+});
+
+test('erreur SQL pendant un relevé : c’est elle qui remonte, pas l’échec de l’espace qu’on rend', function () {
+    expect(fn () => LecturesDuReleve::pendant(fn () => LecturesDuReleve::dans($this->ws, fn (): array => LecturesDuReleve::lire('SELECT 1 / 0', []))))->toThrow(QueryException::class, 'division by zero');
+});

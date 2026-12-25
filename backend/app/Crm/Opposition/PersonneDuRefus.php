@@ -294,22 +294,29 @@ final class PersonneDuRefus
     }
 
     /**
-     * Un candidat d'un autre nom, ou un média, porte-t-il ce numéro ? Deux tables que les autres recherches ne lisent pas ; à demander aussi au vivier.
-     * Un champ à plusieurs numéros est lu numéro par numéro. Corbeille comprise.
+     * Ceux de ces numéros que porte un candidat d'un autre nom, ou un média. Deux tables que les autres recherches ne lisent pas ; à demander aussi au vivier.
+     * Sans index sur ces numéros : une seule lecture pour tous. Un champ à plusieurs numéros est lu numéro par numéro. Corbeille comprise.
+     *
+     * @param  list<string>  $numeros
+     * @return list<string>
      */
-    public function autreCandidatOuMedia(string $workspaceId, string $numero): bool
+    public function autresCandidatsOuMedias(string $workspaceId, array $numeros): array
     {
-        $formes = array_merge([], ...array_map(static fn (string $e164): array => array_filter([$e164, NormaliseurTelephone::equivalente($e164)]), NumerosDuChamp::lire($numero)));
-        $chiffres = array_values(array_unique(array_merge([], ...array_map(NumerosDuChamp::chiffres(...), $formes))));
+        $formes = [];
+        foreach ($numeros as $n) {
+            $formes[$n] = array_merge([], ...array_map(static fn (string $e164): array => array_filter([$e164, NormaliseurTelephone::equivalente($e164)]), NumerosDuChamp::lire($n)));
+        }
+        $chiffres = array_unique(array_merge([], ...array_map(NumerosDuChamp::chiffres(...), array_merge([], ...array_values($formes)))));
         if ($chiffres === []) {
-            return false;
+            return [];
         }
         $condition = "WHERE workspace_id = ? AND phone IS NOT NULL AND (regexp_replace(phone, '[^0-9]', '', 'g') = ANY(?::text[]) OR " . NormaliseurTelephone::irregulierSql('phone') . ')';
         $lot = '{' . implode(',', $chiffres) . '}';
         $lignes = DB::select('SELECT NULL AS id, person_key, phone, email::text AS email, NULL AS empreinte, FALSE AS media, ' . self::nomSql("concat_ws(' ', first_name, last_name)") . " AS nom FROM candidates {$condition}
             UNION ALL SELECT NULL, NULL, phone, NULL, NULL, TRUE, '' FROM media {$condition}", [$workspaceId, $lot, $workspaceId, $lot]);
+        $portes = array_merge([], ...array_map(fn (stdClass $l): array => $l->media || ! $this->estSienne($l) ? NumerosDuChamp::lire((string) $l->phone) : [], $lignes));
 
-        return array_filter($lignes, fn (stdClass $l): bool => array_intersect(NumerosDuChamp::lire((string) $l->phone), $formes) !== [] && ($l->media || ! $this->estSienne($l))) !== [];
+        return array_values(array_filter($numeros, static fn (string $n): bool => array_intersect($formes[$n], $portes) !== []));
     }
 
     /** Sait-on de qui il s'agit ? Sinon il n'y a que le numéro. */

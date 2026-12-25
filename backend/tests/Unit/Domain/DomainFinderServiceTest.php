@@ -49,6 +49,7 @@ it('falls back to Pages Jaunes when MOCK_SCRAPERS=false and Brave empty', functi
     Config::set('services.brave.api_key', null);
     Config::set('services.scrapers.mock', false);
     Http::fake([
+        'www.pagesjaunes.fr/robots.txt' => Http::response('', 404), // V1-17 : robots.txt est lu d'abord
         'www.pagesjaunes.fr/recherche/*' => Http::response(
             '<a class="company-website" href="https://www.realsite.fr/">site</a>',
             200,

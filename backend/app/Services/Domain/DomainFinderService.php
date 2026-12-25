@@ -4,11 +4,14 @@ namespace App\Services\Domain;
 
 use App\Crm\Brave\QuotaBrave;
 use App\Crm\Brave\RechercheBrave;
+use App\Crm\Collecte\AgentCollecte;
+use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Sites\SiteFiable;
 use App\Models\Company;
 use App\Models\Media;
 use App\Services\Http\ProxiedHttpClient;
 use App\Services\Http\SsrfGuard;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -76,8 +79,6 @@ class DomainFinderService
         'scm', 'sca', 'earl', 'gie', 'sccv', 'ste', 'societe', 'ets', 'etablissements', 'association', 'groupe',
         'holding', 'au', 'aux', 'en', 'et', 'la', 'le', 'les', 'l', 'de', 'du', 'des', 'd',
     ];
-
-    private const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
     /**
      * `$brave` null (le cas du conteneur : un paramètre nullable à défaut
@@ -292,6 +293,12 @@ class DomainFinderService
         }
 
         foreach (array_chunk($reqs, 400, true) as $chunk) {
+            // V1-17 : robots.txt d'abord ; un domaine absent échoue ici, une page interdite n'est jamais demandée.
+            $robots = $this->lireRobots(array_map(static fn (array $it): string => "https://{$it['domain']}/", $chunk));
+            $chunk = array_filter($chunk, fn (array $it, string $key): bool => $this->robotsPermet($robots[$key] ?? null, '/'), ARRAY_FILTER_USE_BOTH);
+            if ($chunk === []) {
+                continue;
+            }
             $responses = Http::pool(function ($pool) use ($chunk) {
                 $out = [];
                 foreach ($chunk as $key => $it) {
@@ -310,7 +317,7 @@ class DomainFinderService
                         // appartenir à n'importe qui et répondre
                         // `302 → 169.254.169.254`. Elle, on la vérifie.
                         ->withOptions(SsrfGuard::redirectOptions())
-                        ->withHeaders(['User-Agent' => self::USER_AGENT])
+                        ->withHeaders(['User-Agent' => AgentCollecte::userAgent()])
                         ->get("https://{$it['domain']}/");
                 }
 
@@ -342,8 +349,8 @@ class DomainFinderService
     /**
      * PASSE 3 — RE-VALIDATION concurrente des sites déjà trouvés (Http::pool).
      *
-     * Re-teste l'URL EXISTANTE `$company->website` de chaque entreprise (1 requête
-     * par entreprise) pour détecter les sites disparus (domaine expiré, hébergement
+     * Re-teste le site EXISTANT `$company->website` de chaque entreprise (1 requête
+     * par entreprise, sur son robots.txt) pour détecter les sites disparus (domaine expiré, hébergement
      * coupé). Même pattern concurrent + timeouts courts que `guessDomainsBatch`.
      *
      * RÈGLE « vivant » CONSERVATRICE : l'entreprise est VIVANTE dès qu'on obtient
@@ -393,21 +400,9 @@ class DomainFinderService
         }
 
         foreach (array_chunk($reqs, 400, true) as $chunk) {
-            $responses = Http::pool(function ($pool) use ($chunk) {
-                $out = [];
-                foreach ($chunk as $key => $it) {
-                    $out[] = $pool->as($key)
-                        ->timeout(self::GUESS_TIMEOUT)
-                        ->connectTimeout(self::GUESS_CONNECT_TIMEOUT)
-                        // C19-003 — l'URL de départ a été contrôlée plus haut ;
-                        // chaque saut de redirection l'est ici.
-                        ->withOptions(SsrfGuard::redirectOptions())
-                        ->withHeaders(['User-Agent' => self::USER_AGENT])
-                        ->get($it['url']);
-                }
-
-                return $out;
-            });
+            // V1-17 : seul robots.txt est demandé. Toute réponse prouve que le serveur vit, et c'est le
+            // seul fichier qu'un site qui refuse les robots leur ouvre : il n'est donc ni visité, ni dit mort.
+            $responses = $this->lireRobots(array_map(static fn (array $it): string => $it['url'], $chunk));
 
             foreach ($chunk as $key => $it) {
                 $resp = $responses[$key] ?? null;
@@ -419,6 +414,47 @@ class DomainFinderService
         }
 
         return $result;
+    }
+
+    /**
+     * robots.txt de chaque URL, en parallèle (redirections revérifiées par la garde SSRF).
+     *
+     * @param  array<string, string>  $urls  clé → URL du site
+     * @return array<string, mixed> clé → réponse, ou l'exception levée
+     */
+    private function lireRobots(array $urls): array
+    {
+        return Http::pool(static function ($pool) use ($urls): array {
+            $out = [];
+            foreach ($urls as $key => $url) {
+                $out[] = $pool->as($key)
+                    ->timeout(self::GUESS_TIMEOUT)
+                    ->connectTimeout(self::GUESS_CONNECT_TIMEOUT)
+                    ->withOptions(SsrfGuard::redirectOptions())
+                    ->withHeaders(['User-Agent' => AgentCollecte::userAgent()])
+                    ->get(LecturePageAccueil::origine($url) . '/robots.txt');
+            }
+
+            return $out;
+        });
+    }
+
+    /**
+     * La réponse à robots.txt permet-elle `$chemin` à notre robot ? Mêmes règles que `LecturePageAccueil` : absent (4xx) = permis ;
+     * injoignable ou en erreur = interdit. Un refus est accepté : la page n'est pas demandée. Au-delà de `ROBOTS_MAX`, la suite
+     * n'est pas lue (RFC 9309).
+     */
+    private function robotsPermet(mixed $reponse, string $chemin): bool
+    {
+        if (! $reponse instanceof Response || (! $reponse->successful() && ! $reponse->clientError())) {
+            return false;
+        }
+
+        return $reponse->clientError() || LecturePageAccueil::robotsAutorise(
+            substr($reponse->body(), 0, LecturePageAccueil::ROBOTS_MAX),
+            AgentCollecte::jetonRobots(),
+            $chemin,
+        )['autorise'];
     }
 
     /**
@@ -435,7 +471,7 @@ class DomainFinderService
     }
 
     /**
-     * La page d'accueil `https://{domaine}/`, ou null (échec, réponse non 2xx).
+     * La page d'accueil `https://{domaine}/`, ou null (refus de robots.txt, échec, réponse non 2xx).
      *
      * Extraite de `verifyCandidate()` (2026-09-29) pour que
      * `crm:federations:trouver-sites` lise le MÊME corps que `verifyBody()`
@@ -447,13 +483,16 @@ class DomainFinderService
      */
     public function recupererAccueil(string $domain): ?string
     {
+        if (! $this->robotsPermet($this->lireRobots(['r' => "https://{$domain}/"])['r'] ?? null, '/')) {
+            return null;
+        }
         try {
             $resp = Http::timeout(self::GUESS_TIMEOUT)
                 ->connectTimeout(self::GUESS_CONNECT_TIMEOUT)
                 // C19-003 — site jumeau séquentiel de `guessDomainsBatch()` :
                 // même domaine deviné, même redirection possible, même garde.
                 ->withOptions(SsrfGuard::redirectOptions())
-                ->withHeaders(['User-Agent' => self::USER_AGENT])
+                ->withHeaders(['User-Agent' => AgentCollecte::userAgent()])
                 ->get("https://{$domain}/");
         } catch (\Throwable $e) {
             return null;
@@ -813,10 +852,18 @@ class DomainFinderService
         $url = sprintf('https://www.pagesjaunes.fr/recherche/%s/%s', $villeSlug, $denomSlug);
 
         try {
+            // V1-17 : si robots.txt interdit la recherche, elle n'est pas demandée.
+            $robots = app(ProxiedHttpClient::class)->request(self::HTTP_TIMEOUT_SECONDS)
+                ->withHeaders(['User-Agent' => AgentCollecte::userAgent()])
+                ->get('https://www.pagesjaunes.fr/robots.txt');
+            if (! $this->robotsPermet($robots, LecturePageAccueil::cheminRobots($url))) {
+                return null;
+            }
+
             // Sprint H1 — Webshare proxy si activé (évite blacklist IP Hetzner sur PJ)
             $response = app(ProxiedHttpClient::class)->request(self::HTTP_TIMEOUT_SECONDS)
                 ->withHeaders([
-                    'User-Agent' => self::USER_AGENT,
+                    'User-Agent' => AgentCollecte::userAgent(),
                     'Accept' => 'text/html,application/xhtml+xml',
                 ])
                 ->get($url);

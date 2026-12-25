@@ -117,12 +117,13 @@ test('une ancienne connexion sans espace se montre au seul espace de son auteur,
 
 test('la réduction des adresses de plus de 30 jours ne rompt plus la chaîne', function () {
     jaeEcrire(3);
-    jaeEcrire(1, ['ip' => '2001:DB8:0:0::1']);
+    jaeEcrire(1, ['ip' => '2001:DB8:0:0::1', 'path' => 'jae/ipv6']); // un chemin à elle : deux lignes « jae/1 » se liraient sans ordre
     jaeVieillir(31);
     expect((new AuditHashChain)->controler()['etat'])->toBe('intacte');
 
     Artisan::call('rgpd:anonymize-ips');
-    expect(DB::table('audit_logs')->where('path', 'jae/1')->value('ip'))->toBe('203.0.113.0')
+    expect(DB::table('audit_logs')->where('path', 'jae/1')->sole()->ip)->toBe('203.0.113.0')
+        ->and(DB::table('audit_logs')->where('path', 'jae/ipv6')->sole()->ip)->toBe('2001:db8::')
         ->and((new AuditHashChain)->controler()['etat'])->toBe('intacte');
 });
 

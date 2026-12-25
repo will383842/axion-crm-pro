@@ -8,6 +8,7 @@ use App\Jobs\LaunchZoneScrapingJob;
 use App\Models\Company;
 use App\Services\Dedup\DeduplicationService;
 use App\Services\Rotations\ZoneRotator;
+use App\Support\PanneSansCoordonnee;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -145,12 +146,7 @@ class CoverageController extends ApiController
             });
         } catch (\Throwable $e) {
             // Sprint 18.9 — log + fallback empty plutôt que 500 (RLS denied, PostGIS missing, etc.)
-            Log::error('coverage.index failed', [
-                'workspace_id' => $workspaceId,
-                'level' => $level,
-                'exception' => $e->getMessage(),
-            ]);
-            report($e);
+            PanneSansCoordonnee::journaliser('coverage.index failed', $e, ['workspace_id' => $workspaceId, 'level' => $level]);
 
             return $this->ok(['level' => $level, 'cells' => [], 'degraded' => true]);
         }
@@ -228,8 +224,7 @@ class CoverageController extends ApiController
 
             return $this->ok(['zone' => $zone]);
         } catch (\Throwable $e) {
-            Log::error('coverage.nextZone failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('coverage.nextZone failed', $e);
 
             return $this->ok(['zone' => null, 'degraded' => true]);
         }

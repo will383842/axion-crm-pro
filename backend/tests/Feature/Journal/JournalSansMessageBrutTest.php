@@ -5,7 +5,10 @@
  * numéro), et un refus de contrat y recopie ce que l'émetteur a envoyé. La classe, le code et l'endroit du code suffisent à chercher.
  */
 
+use App\Models\User;
+use App\Support\PanneSansCoordonnee;
 use App\Support\TracePanne;
+use Database\Seeders\PermissionsAndRolesSeeder;
 use Database\Seeders\ScrapingSourcesSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -114,19 +117,51 @@ final class JsmLecteur
     }
 }
 
-test('garde : aucun contrôleur ne journalise un message brut, sauf ceux qui signalent l erreur entière par `report`', function () {
-    $fautifs = $signales = [];
-    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(app_path('Http/Controllers'), FilesystemIterator::SKIP_DOTS)) as $fichier) {
-        $source = (string) file_get_contents((string) $fichier);
-        // Un appel `Log::…(…);` complet, parenthèses équilibrées, et ce qui le suit.
-        preg_match_all('/Log::\w+(\((?:[^()]++|(?1))*\));\s*(report\(\$)?/', $source, $appels, PREG_SET_ORDER);
-        foreach ($appels as $appel) {
-            if (str_contains($appel[1], 'getMessage()')) {
-                isset($appel[2]) ? $signales[] = basename((string) $fichier) : $fautifs[] = basename((string) $fichier);
-            }
-        }
+test('écran en panne : la cause technique est au journal, une seule fois, sans la valeur cherchée', function () {
+    Log::spy();
+    try {
+        jsmPanne();
+    } catch (QueryException $e) {
+        PanneSansCoordonnee::journaliser('contacts.index failed', $e, ['level' => 'zz']);
     }
 
-    // Avec `report($e)`, Laravel écrit de toute façon le message : à traiter au gestionnaire d'exceptions, pas ici. La liste ne doit pas grandir.
-    expect($fautifs)->toBe([])->and(count($signales))->toBeGreaterThan(0)->toBeLessThanOrEqual(25);
+    Log::shouldHaveReceived('error')->once()->withArgs(fn (string $titre, array $c): bool => $titre === 'contacts.index failed' && $c['level'] === 'zz'
+        && $c['exception'] === QueryException::class && $c['code'] === '42703' && preg_match('/^[A-Za-z]+\.php:\d+$/', $c['lieu']) === 1 && ! str_contains(json_encode($c), JSM_ADRESSE));
+});
+
+test('écran Contacts en panne pendant une recherche : le journal ne recopie pas l adresse cherchée', function () {
+    $this->seed(PermissionsAndRolesSeeder::class);
+    $ws = (string) DB::table('workspaces')->where('slug', 'zz-jsm')->value('id');
+    $compte = User::create(['id' => (string) Str::uuid(), 'email' => 'zz.jsm.compte@example.invalid', 'name' => 'ZZ', 'password_hash' => 'x', 'current_workspace_id' => $ws, 'first_login_completed_at' => now()]);
+    setPermissionsTeamId($ws);
+    $compte->assignRole('owner');
+    DB::statement('ALTER TABLE contacts RENAME COLUMN last_name TO zz_nom');
+
+    $this->actingAs($compte)->getJson('/api/v1/contacts?filter[last_name]=' . urlencode(JSM_ADRESSE))->assertOk()->assertJsonPath('meta.degraded', true);
+
+    expect(implode("\n", $this->journal))->toContain('contacts.index failed')->toContain('42703')->not->toContain(JSM_ADRESSE);
+});
+
+/** Contrôleurs qui remettent encore une exception entière au gestionnaire (`report`), sans journalisation à eux : liste à vider, jamais à allonger. */
+const JSM_REPORT_RESTANTS = ['CollecteGithubController' => 1, 'EnvoiOppositionExportController' => 1, 'EnvoiOppositionManuelleController' => 2, 'ObservabilityController' => 1,
+    'OriginesController' => 1, 'PasswordChangeController' => 1, 'ProspectionLinkedInController' => 1];
+
+test('garde : aucun contrôleur ne journalise un message brut, ni ne remet l erreur entière au gestionnaire, qui l écrirait', function () {
+    $fautifs = $signales = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(app_path('Http/Controllers'), FilesystemIterator::SKIP_DOTS)) as $fichier) {
+        // Le code seul : un commentaire peut parler de `report($e)`.
+        $source = implode('', array_map(static fn (PhpToken $t): string => $t->is([T_COMMENT, T_DOC_COMMENT]) ? '' : $t->text, PhpToken::tokenize((string) file_get_contents((string) $fichier))));
+        $nom = basename((string) $fichier, '.php');
+        // Un appel `Log::…(…)` ou `journaliser(…)` complet, parenthèses équilibrées.
+        preg_match_all('/(?:Log::\w+|::journaliser)(\((?:[^()]++|(?1))*\))/', $source, $appels);
+        if (str_contains(implode('', $appels[1]), 'getMessage()')) {
+            $fautifs[] = $nom;
+        }
+        if (($n = preg_match_all('/(?<![\w>:])report\s*\(\s*\$/', $source)) > 0) {
+            $signales[$nom] = $n;
+        }
+    }
+    ksort($signales);
+
+    expect($fautifs)->toBe([])->and($signales)->toBe(JSM_REPORT_RESTANTS);
 });

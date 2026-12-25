@@ -447,3 +447,39 @@ test('l’opposition d’un autre espace ne se lit pas ici', function () {
     WorkspaceContext::run($etranger->id, fn () => F::opposerDomaine($etranger->id, 'exemple.test'));
     refRepondre($this, $id, 'envoi_ferme_palier_0');
 });
+
+test('homonymes d’une vraie fusion : le STOP de l’un, par sa réponse ou par sa fiche, ferme la réponse liée à l’autre ; témoin : un homonyme jamais relié', function (string $chemin, bool $fusion, string $code) {
+    [$gardee, $absorbee] = [F::sansSiren($this->ws->id, 'ZZ Jumelle'), F::sansSiren($this->ws->id, 'ZZ Jumelle')];
+    $garde = F::contact($this->ws->id, $gardee, 'Alex', 'ZZJUMEAU');
+    $reste = F::contact($this->ws->id, $absorbee, 'Alex', 'ZZJUMEAU', $chemin === 'fiche' ? ['email' => 'alex.jumeau@exemple.test'] : []);
+    $fusion && refFusionner($this->ws, $gardee, $absorbee);
+    $id = refReponse($this->ws);
+    refLier($this->ws, $id, $garde);
+    refRepondre($this, $id, 'envoi_ferme_palier_0');
+    if ($chemin === 'fiche') {
+        DB::table('contacts')->where('id', $garde)->update(['email' => null]); // la fusion a pu recopier l'adresse
+        DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte('alex.jumeau@exemple.test'), 'scope' => 'business', 'reason' => 'unsubscribe', 'source' => 'test']);
+    } else {
+        $stop = refReponse($this->ws, null, 'alex.autre@exemple.test');
+        refLier($this->ws, $stop, $reste);
+        $this->actingAs($this->owner)->postJson("/api/v1/envoi/reponses/{$stop}/classer", ['classement' => 'stop'])->assertOk();
+    }
+    refRepondre($this, $id, $code);
+})->with(['réponse', 'fiche'])->with([[true, 'personne_opposee'], [false, 'envoi_ferme_palier_0']]);
+
+test('adresse d’origine sur une fiche mise à la corbeille : retrouvée, et son domaine opposé ferme la réponse', function () {
+    $id = refReponse($this->ws, REF_ORIGINE);
+    DB::table('contacts')->where('email', REF_ORIGINE)->update(['deleted_at' => now(), 'metadata' => json_encode(['retire_console_le' => now()->toIso8601String()])]);
+    refRepondre($this, $id, 'envoi_ferme_palier_0');
+    F::opposerDomaine($this->ws->id, 'origine-exemple.test');
+    refRepondre($this, $id, 'personne_opposee');
+});
+
+test('opposition posée sur un alias : elle ferme l’adresse sans alias d’une fiche de la même entreprise ; témoins : autre personne, autre entreprise', function (string $alias, bool $memeEntreprise, string $code) {
+    $id = refReponse($this->ws);
+    refLier($this->ws, $id, $this->contact);
+    F::contact($this->ws->id, $memeEntreprise ? $this->entreprise : F::fiche($this->ws->id, 'ZZ Autre'), 'A', 'ZZALIAS', ['email' => $alias]);
+    refRepondre($this, $id, 'envoi_ferme_palier_0');
+    DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte($alias), 'scope' => 'business', 'reason' => 'unsubscribe', 'source' => 'test']);
+    refRepondre($this, $id, $code);
+})->with([['Alex.Repond+salon@exemple.test', true, 'personne_opposee'], ['alex.repond.fils+salon@exemple.test', true, 'envoi_ferme_palier_0'], ['alex.repond+salon@exemple.test', false, 'envoi_ferme_palier_0']]);

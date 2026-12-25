@@ -746,8 +746,9 @@ jobs:
           # de force tant qu'il tourne : `arret-propre-files.sh` (plus bas) attend
           # ses taches, l'arrete, et garde le `rm -f` pour le cas de l'incident.
           #
-          # ⚠️ ON NE TOUCHE PAS a `postgres`, `redis` ni `caddy` : ils portent
-          # l'etat et ne sont pas dans la liste de `--force-recreate`.
+          # ⚠️ ON NE TOUCHE PAS aux VRAIS conteneurs `postgres`, `redis` et `caddy` :
+          # ils portent l'etat et ne sont pas dans la liste de `--force-recreate`.
+          # Seuls leurs DOUBLONS prefixes d'un hash sont retires, comme les autres.
           #
           # ⚠️ LISTE FERMEE : les services de `docker-compose.yml`, et eux seuls (un test le verifie). Ni la preproduction
           # ni l'observation, sur le meme serveur : retirer leur doublon pendant leur propre `up` le ferait echouer.

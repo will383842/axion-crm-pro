@@ -224,7 +224,8 @@ cherche aussi dans les contacts transmis, corrigés ou non, appliqués ou non, e
   pourrait plus. Aucune coordonnée n'est gardée pour cela. Au doute, rien n'est marqué ; le nombre va au journal technique. Un numéro que
   porte quelqu'un d'autre (candidat ou média compris), ou un standard, n'est pas refusé : il est compté aussi. Un candidat ou un média n'empêche
   jamais de refuser un numéro lu sur une fiche de la personne (contact, `personnes`, fiche presse, candidature), dans
-  n'importe quel espace. Une fiche presse ou une candidature à son adresse, mais sous un autre nom, est un doute : comptée, rien n'est refusé à cause d'elle.
+  n'importe quel espace. Une fiche presse ou une candidature à son adresse est un doute sous un autre nom, sous une
+  initiale, ou dès que deux noms y sont connus sans qu'une transmission dise le sien : comptée, rien n'est refusé à cause d'elle.
   Si cette fermeture échoue, tout est annulé (`panne_interne`) : la ligne n'est pas vidée, le même envoi refait le geste. Limite : un carnet déjà fermé ne
   dit plus qui s'est opposé ; une transmission qui y arrive ensuite sous une autre adresse est refusée, mais elle ne ferme rien de plus.
 - **Rebond ou syntaxe invalide** : l'adresse est fermée, pas la personne. La transmission est mise en file entière ; à la validation, l'adresse n'est

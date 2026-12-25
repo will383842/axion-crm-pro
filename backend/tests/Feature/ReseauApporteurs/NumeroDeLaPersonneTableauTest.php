@@ -15,8 +15,10 @@ use App\Crm\Taxonomy;
 use App\Models\Workspace;
 use App\Support\ListeSuppression;
 use Database\Seeders\PermissionsAndRolesSeeder;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Tests\Support\BancMicroCrm as B;
 use Tests\Support\CasNombreux;
@@ -195,3 +197,107 @@ test('numéro de la seule transmission, qu’un contact d’un autre nom porte :
     expect(nptTraiter($demande, $role)['transmissions_a_verifier'])->toBe(1)->and(DB::table('opt_out')->whereNotNull('phone')->exists())->toBeFalse()
         ->and(DB::table('contacts')->where('id', $paul)->value('metadata'))->not->toContain('telephone_ecarte_le');
 })->with(['propriétaire', 'applicatif']);
+
+// ── Une adresse que deux personnes partagent (rédaction, couple) ────────────
+
+const NPT_PAUL = '+33600000020';
+const NPT_MARIE = '+33600000021';
+
+function nptPersonneVivier(string $nom, string $tel): void
+{
+    [$prenom, $famille] = explode(' ', $nom);
+    B::dans(test()->vivier, fn () => DB::table('personnes')->insert(['workspace_id' => test()->vivier, 'person_key' => CleDePersonne::pour(NPT_ADRESSE), 'email' => NPT_ADRESSE, 'email_hash' => ListeSuppression::empreinte(NPT_ADRESSE), 'first_name' => $prenom, 'last_name' => $famille, 'phone' => $tel,
+        'premiere_source' => 'test', 'premiere_source_at' => now(), 'derniere_interaction_at' => now(), 'legal_basis' => 'consent']));
+}
+
+test('adresse partagée, rien ne dit qui s’oppose : le numéro de l’autre n’est jamais opposé, il est compté', function (string $cas, string $geste, string $role) {
+    $ws = $this->espaces['courant'];
+    [$opposes, $comptes] = match ($cas) {
+        'presse de Paul, candidature de Marie' => (function () use ($ws): array {
+            nptJournaliste($ws, 'Paul Voisin', NPT_ADRESSE, NPT_PAUL);
+            nptCandidature('Marie Exemple', NPT_ADRESSE, NPT_MARIE);
+
+            return [[], 2];
+        })(),
+        'presse de Paul dans un autre espace et à la corbeille, candidature de Marie' => (function (): array {
+            nptJournaliste($this->espaces['autre'], 'Paul Voisin', NPT_ADRESSE, NPT_PAUL, true);
+            nptCandidature('Marie Exemple', NPT_ADRESSE, NPT_MARIE);
+
+            return [[], 2];
+        })(),
+        'presse de Paul, candidature de Marie sans numéro' => (function () use ($ws): array {
+            nptJournaliste($ws, 'Paul Voisin', NPT_ADRESSE, NPT_PAUL);
+            nptCandidature('Marie Exemple', NPT_ADRESSE, '');
+
+            return [[], 1];
+        })(),
+        'presse de Paul, Marie dans `personnes` au vivier' => (function () use ($ws): array {
+            nptJournaliste($ws, 'Paul Voisin', NPT_ADRESSE, NPT_PAUL);
+            nptPersonneVivier('Marie Exemple', '');
+
+            return [[], 1];
+        })(),
+        'deux candidatures, celle de Marie sans numéro' => (function (): array {
+            nptCandidature('Paul Voisin', NPT_ADRESSE, NPT_PAUL);
+            nptCandidature('Marie Exemple', NPT_ADRESSE, '');
+
+            return [[], 1];
+        })(),
+        'candidature de Paul, Marie dans `personnes` au vivier' => (function (): array {
+            nptCandidature('Paul Voisin', NPT_ADRESSE, NPT_PAUL);
+            nptPersonneVivier('Marie Exemple', NPT_MARIE); // `personnes` à l'adresse demandée : opposé, comme avant
+
+            return [[NPT_MARIE], 1];
+        })(),
+    };
+    $ligne = $geste === 'traitée' ? null : B::file($ws, [], ['prenom' => 'Marie', 'nom' => 'Exemple', 'email' => NPT_ADRESSE, 'telephone' => null, 'fonction' => null]);
+    $demande = nptPoser('demande seule', 'courant', false, false, '')['demande'];
+    $vider = fn () => expect(fn () => app(AppliquerEnrichissement::class)->appliquer($ws, (int) $ligne, (string) $this->par->id))->toThrow(EnrichissementRefuse::class);
+    $geste === 'traitée' || ($role === 'applicatif' ? B::sousRls($vider) : $vider());
+    expect(DB::table('opt_out')->where('phone', NPT_PAUL)->exists())->toBeFalse();
+    $bilan = nptTraiter($demande, $role);
+    expect(DB::table('opt_out')->whereNotNull('phone')->distinct()->pluck('phone')->all())->toBe($opposes)->and($bilan['transmissions_a_verifier'])->toBe($comptes)
+        ->and(DB::table('opt_out')->where('email_hash', ListeSuppression::empreinte(NPT_ADRESSE))->distinct()->count('scope'))->toBe(2);
+})->with(['presse de Paul, candidature de Marie', 'presse de Paul dans un autre espace et à la corbeille, candidature de Marie', 'presse de Paul, candidature de Marie sans numéro', 'presse de Paul, Marie dans `personnes` au vivier', 'deux candidatures, celle de Marie sans numéro', 'candidature de Paul, Marie dans `personnes` au vivier'])
+    ->with(['traitée', 'ligne de Marie vidée avant'])->with(['propriétaire', 'applicatif']);
+
+test('presse ou candidature sous une initiale, à son adresse : un doute, compté, pas opposé', function (string $lieu, string $role) {
+    $ws = $this->espaces['courant'];
+    B::contact($ws, B::fiche($ws), ['first_name' => 'Zoe', 'email' => NPT_ADRESSE, 'person_key' => CleDePersonne::pour(NPT_ADRESSE)]);
+    $lieu === 'presse' ? nptJournaliste($ws, 'Z Exemple', NPT_ADRESSE, NPT_PAUL) : nptCandidature('Z Exemple', NPT_ADRESSE, NPT_PAUL);
+    $demande = nptPoser('demande seule', 'courant', false, false, '')['demande'];
+    expect(nptTraiter($demande, $role)['transmissions_a_verifier'])->toBe(1)->and(DB::table('opt_out')->whereNotNull('phone')->exists())->toBeFalse();
+})->with(['presse', 'candidature'])->with(['propriétaire', 'applicatif']);
+
+test('ligne vidée : la candidature d’un AUTRE nom à la même adresse ne rend pas le numéro à la personne', function (string $role) {
+    nptCandidature('Paul Voisin', NPT_ADRESSE, NPT_PAUL);
+    ['ligne' => $ligne] = nptPoser('transmission seule', 'courant', false, false, NPT_PAUL);
+    $comptes = [];
+    Log::listen(function (MessageLogged $e) use (&$comptes): void {
+        $e->message === 'rgpd.transmissions_a_verifier' && $comptes[] = $e->context['transmissions'];
+    });
+    $vider = fn () => expect(fn () => app(AppliquerEnrichissement::class)->appliquer($this->espaces['courant'], (int) $ligne, (string) $this->par->id))->toThrow(EnrichissementRefuse::class);
+    $role === 'applicatif' ? B::sousRls($vider) : $vider();
+    expect($comptes)->toBe([1])->and(DB::table('opt_out')->whereNotNull('phone')->exists())->toBeFalse();
+})->with(['propriétaire', 'applicatif']);
+
+test('candidature trouvée par la seule clé qui vient de son adresse : elle est à elle', function (string $role) {
+    $id = nptCandidature('Zoe Exemple', 'ailleurs@example.test', NPT_PAUL);
+    B::dans($this->vivier, fn () => DB::table('candidates')->where('id', $id)->update(['email' => null, 'person_key' => CleDePersonne::pour(NPT_ADRESSE)]));
+    $demande = nptPoser('demande seule', 'courant', false, false, '')['demande'];
+    nptTraiter($demande, $role);
+    expect(DB::table('opt_out')->where('phone', NPT_PAUL)->distinct()->count('scope'))->toBe(2);
+})->with(['propriétaire', 'applicatif']);
+
+test('fiche presse à la corbeille : son contact relié n’est pas verrouillé ; vivante, il l’est', function (bool $corbeille) {
+    $ws = $this->espaces['courant'];
+    $contact = B::contact($ws, B::fiche($ws), ['first_name' => 'Zoe', 'email' => 'autre@example.test']);
+    nptJournaliste($ws, 'Zoe Exemple', NPT_ADRESSE, NPT_PAUL, $corbeille, $contact);
+    $demande = nptPoser('demande seule', 'courant', false, false, '')['demande'];
+    $verrous = [];
+    DB::listen(function ($q) use (&$verrous): void {
+        str_ends_with($q->sql, 'AND id = ANY(?::bigint[]) ORDER BY id FOR NO KEY UPDATE') && str_contains($q->sql, 'FROM contacts') && $verrous[] = $q->bindings[1];
+    });
+    nptTraiter($demande, 'propriétaire');
+    expect($verrous)->not->toBe([])->and(in_array('{' . $contact . '}', $verrous, true))->toBe(! $corbeille);
+})->with(['corbeille' => true, 'vivante' => false]);

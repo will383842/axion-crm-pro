@@ -15,6 +15,7 @@ use App\Crm\Outbound\TransmissionsDeLaPersonne;
 use App\Crm\Propositions\Propositions;
 use App\Crm\Taxonomy;
 use App\Services\Dedup\DeduplicationService;
+use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -312,7 +313,7 @@ final class TransmissionsDuDemandeur
         if ($portes === []) {
             return []; // le cas ordinaire : pas une lecture de plus
         }
-        $candidatures = array_filter(self::candidatures($email), static fn (stdClass $c): bool => $elle->memeNom((string) $c->nom));
+        $candidatures = array_filter(self::candidatures($email), static fn (stdClass $c): bool => $elle->sonNomEntier((string) $c->nom));
         $siens = [...self::numerosDeSesFiches($email), ...array_merge([], ...array_map(static fn (stdClass $c): array => PersonneDuRefus::numerosDe((string) $c->phone), $candidatures))];
 
         return array_values(array_filter($portes, static fn (string $n): bool => array_intersect(PersonneDuRefus::numerosDe($n), $siens) === []));
@@ -345,8 +346,10 @@ final class TransmissionsDuDemandeur
     }
 
     /**
-     * Fiches presse et candidatures à son adresse : à elle si elles portent son nom ; sous un autre nom, sans nom, ou si plusieurs personnes partagent
-     * l'adresse, c'est un doute. Aucune lecture s'il n'y a rien à juger.
+     * Fiches presse et candidatures à son adresse : à elle si elles portent son nom entier ; sous un autre nom, une initiale ou sans nom, c'est un doute.
+     *
+     * Ses transmissions donnent son nom. Sinon, on ne sait pas qui parle : dès que deux noms différents sont connus à l'adresse, où que ce soit et même sur une
+     * fiche sans numéro, tout est un doute. Aucune lecture s'il n'y a aucun numéro à juger.
      *
      * @param  list<string>  $noms  ceux que ses transmissions lui donnent
      * @param  list<stdClass>  $lignes  `phone`, `nom`
@@ -355,20 +358,39 @@ final class TransmissionsDuDemandeur
     public static function autresFiches(string $email, array $noms, array $lignes): array
     {
         $r = ['siens' => [], 'douteux' => []];
-        $lignes = array_filter($lignes, static fn (stdClass $l): bool => trim((string) $l->phone) !== '');
-        if ($lignes === []) {
+        $aJuger = array_filter($lignes, static fn (stdClass $l): bool => trim((string) $l->phone) !== '');
+        if ($aJuger === []) {
             return $r;
         }
-        $elle = $noms !== [] ? PersonneDuRefus::parNoms($noms, []) : LecturesDuReleve::pendant(static fn (): PersonneDuRefus => (new TransmissionsDeLaPersonne)->entiere(PersonneDuRefus::parAdresse($email, CleDePersonne::pour($email)), []));
-        $connus = array_values(array_unique(array_map(static fn (stdClass $l): string => (string) $l->nom, $lignes)));
-        if (! $elle->nommee() && ! $elle->ambigue() && count($connus) === 1) {
-            $elle = PersonneDuRefus::parNoms($connus, []); // un seul nom connu à cette adresse : le sien
-        }
-        foreach ($lignes as $l) {
-            $r[! $elle->ambigue() && $elle->memeNom((string) $l->nom) ? 'siens' : 'douteux'][] = (string) $l->phone;
+        $elle = $noms === [] ? self::seulNomALAdresse($email, array_map(static fn (stdClass $l): string => (string) $l->nom, $lignes)) : PersonneDuRefus::parNoms($noms, []);
+        foreach ($aJuger as $l) {
+            $r[$elle?->sonNomEntier((string) $l->nom) === true ? 'siens' : 'douteux'][] = (string) $l->phone;
         }
 
         return $r;
+    }
+
+    /**
+     * La personne de cette adresse, si un seul nom y est connu : contacts, presse, `personnes`, file, candidatures, vivier compris. Null si deux y répondent.
+     *
+     * @param  list<string>  $noms  ceux de ses fiches presse et de ses candidatures
+     */
+    private static function seulNomALAdresse(string $email, array $noms): ?PersonneDuRefus
+    {
+        $cle = CleDePersonne::pour($email);
+        $elle = LecturesDuReleve::pendant(static fn (): PersonneDuRefus => (new TransmissionsDeLaPersonne)->entiere(PersonneDuRefus::parAdresse($email, $cle), [])); // ne lit ni les candidatures, ni le vivier
+        foreach (self::vivier() as $ws) {
+            array_push($noms, ...array_column(WorkspaceContext::run($ws, static fn (): array => DB::select('SELECT ' . PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)") . ' AS nom FROM personnes
+                WHERE workspace_id = ? AND (email = ?::citext OR email_hash = ? OR person_key = ?)', [$ws, $email, ListeSuppression::empreinte($email), $cle])), 'nom'));
+        }
+        $noms = array_values(array_unique(array_filter([...$elle->noms(), ...$noms], static fn (string $n): bool => trim($n) !== '')));
+        foreach ($noms as $a) {
+            if ($elle->ambigue() || array_filter($noms, static fn (string $b): bool => PersonneDuRefus::nomsDifferents($a, $b)) !== []) {
+                return null;
+            }
+        }
+
+        return PersonneDuRefus::parNoms($noms, []);
     }
 
     /** @return list<string> l'espace du vivier, que `espaces()` ne rend pas ; corbeille comprise */

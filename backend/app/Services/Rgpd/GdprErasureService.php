@@ -284,7 +284,9 @@ class GdprErasureService
         // Le vivier aussi : `releverPartout()` ne le lit pas, et sous le rôle de l'application rien d'autre ne l'a lu.
         $auVivier = array_merge([], ...array_map(static fn (string $ws): array => WorkspaceContext::run($ws, static fn (): array => EffacementCoordonneesFiches::telephonesDesContacts($email, $ws)), TransmissionsDuDemandeur::vivier()));
         $noms = array_values(array_unique(array_merge([], ...array_column($releves, 'noms'))));
-        $autresFiches = TransmissionsDuDemandeur::autresFiches($email, $noms, [...array_values($vues->presse), ...TransmissionsDuDemandeur::candidatures($email)]);
+        // Sans transmission à elle, le relevé rend le nom lu à l'adresse dans cet espace : il ne dit pas qui parle.
+        $donnes = array_values(array_unique(array_merge([], ...array_column(array_filter($releves, static fn (array $r): bool => $r['siennes'] !== []), 'noms'))));
+        $autresFiches = TransmissionsDuDemandeur::autresFiches($email, $donnes, [...array_values($vues->presse), ...TransmissionsDuDemandeur::candidatures($email)]);
         $transmis = array_merge([], ...array_column($releves, 'telephones'));
         $telephones = array_values(array_unique([...$vues->telephones, ...$auVivier, ...$autresFiches['siens'], ...$transmis]));
         $clesNom = array_values(array_unique(array_merge($vues->clesNom, ...array_column($releves, 'cles_nom'))));

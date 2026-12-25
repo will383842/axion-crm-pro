@@ -5,18 +5,28 @@ namespace Tests\Feature\Envoi\Routes;
 use App\Envoi\Dkim\ClesDkim;
 use App\Envoi\Dkim\CodeProprietaire;
 use App\Envoi\Dkim\CodeProprietaireAbsent;
+use App\Envoi\Dkim\RefusDkim;
 use App\Envoi\FeuVert\ListeFeuVert;
+use App\Envoi\FeuVert\PointFeuVert;
+use App\Envoi\Serveur\Acces\ChangementAccesServeur;
+use App\Envoi\Serveur\ClientServeurEnvoiHmac;
 use App\Envoi\Serveur\SignatureEnvoi;
 use App\Envoi\Smtp\ResolveurHote;
 use App\Models\User;
+use App\Socle\Alertes\CourrielTransactionnel;
 use App\Support\WorkspaceContext;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Client\Request;
 use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Tests\Support\AccordFeuVert;
 use Tests\Support\ContratOpenApiEnvoi;
+use Tests\Support\EspaceValide;
 
 /*
  * EM-14 — clés DKIM créées sur le serveur d'envoi, à la demande de la console. Faux serveur (`Http::fake`), clés jetables tirées ici,
@@ -40,7 +50,7 @@ final class CodeDeTest implements CodeProprietaire
         return true;
     }
 
-    public function envoyer(string $workspaceId, string $userId, string $geste): bool
+    public function envoyer(string $workspaceId, string $userId, string $geste, string $quoi): bool
     {
         $this->envois[] = $geste;
 
@@ -53,6 +63,73 @@ final class CodeDeTest implements CodeProprietaire
 
         return $code === '123456' && array_count_values($this->verifies)[$geste] <= array_count_values($this->envois)[$geste];
     }
+}
+
+/** Le vrai code (EM-13), lu dans le faux courriel. */
+function dkVraiCode(): void
+{
+    app()->forgetInstance(CodeProprietaire::class);
+    Mail::fake();
+}
+
+function dkCode(): string
+{
+    preg_match('/ : (\d{6})\n/', Mail::sent(CourrielTransactionnel::class)->last()->corps, $m);
+
+    return $m[1];
+}
+
+/** Un code de six chiffres qui n'est pas celui-là. */
+function dkFaux(string $code): string
+{
+    return $code === '000000' ? '000001' : '000000';
+}
+
+function dkDemander(object $t, string $role = 'principal', ?User $u = null, ?string $url = null)
+{
+    return $t->actingAs($u ?? $t->owner)->postJson(($url ?? $t->url) . '/code', ['role' => $role]);
+}
+
+function dkConfirmer(object $t, string $code, string $role = 'principal', ?User $u = null, ?string $url = null)
+{
+    return $t->actingAs($u ?? $t->owner)->postJson($url ?? $t->url, ['role' => $role], ['X-Code-Confirmation' => $code]);
+}
+
+/** Test seulement : modifie des lignes protégées par leurs déclencheurs. */
+function dkVieillir(string $table, string $colonne, string $duree): void
+{
+    DB::statement("ALTER TABLE {$table} DISABLE TRIGGER USER");
+    DB::statement("UPDATE {$table} SET {$colonne} = {$colonne} - interval '{$duree}'");
+    DB::statement("ALTER TABLE {$table} ENABLE TRIGGER USER");
+}
+
+/** Les clés reçues et les demandes déjà notées vieillissent de tant de minutes. */
+function dkReculer(int $minutes): void
+{
+    dkVieillir('envoi_dkim_publiques', 'recue_le', "{$minutes} minutes");
+    dkVieillir('envoi_journal_commandes', 'cree_le', "{$minutes} minutes");
+}
+
+function dkEssai(string $ws, string $debut): void
+{
+    WorkspaceContext::run($ws, fn () => DB::table('envoi_essais_blanc')->insert(['workspace_id' => $ws, 'auteur' => 'essai', 'debut' => now()->modify($debut)->format('c'), 'fin' => now()->modify($debut)->format('c'), 'reussi' => true, 'etapes' => '{}']));
+}
+
+/** Mise en service déclarée sur l'écran du feu vert (ou déclaration retirée). */
+function dkPosee(string $ws, string $le, bool $fait = true): void
+{
+    WorkspaceContext::run($ws, fn () => DB::table('envoi_feu_vert_preuves')->insert(['workspace_id' => $ws, 'code' => ListeFeuVert::POINT_DKIM_POSEE, 'preuve' => 'Clés posées, preuve fictive de test', 'auteur' => 'essai', 'fait' => $fait, 'cree_le' => now()->modify($le)->format('c')]));
+}
+
+function dkPoint(string $ws, string $code = 'auto.essai_a_blanc_recent'): PointFeuVert
+{
+    return collect(app(ListeFeuVert::class)->points($ws))->firstWhere('code', $code);
+}
+
+/** @return array{decision: string, motif: string}|null */
+function dkDecision(string $ws): ?array
+{
+    return app(ListeFeuVert::class)->derniereDecision($ws);
 }
 
 /** @return array{privee: string, publique: string} */
@@ -136,16 +213,19 @@ test('livré éteint : la console dit que ce n’est pas disponible, aucun appel
     expect(DB::table('envoi_dkim_publiques')->count())->toBe(0);
 });
 
-test('serveur configuré mais code à usage unique non livré : l’interface liée REFUSE toujours', function () {
+test('le code ne peut pas être émis (courriel absent, inconnu ou écrit dans un journal) : l’interface liée REFUSE toujours', function (?string $transport) {
     dkAllumer($this);
-    app()->forgetInstance(CodeProprietaire::class);
+    dkVraiCode();
+    config(['mail.auth_mailer' => $transport]);
     $livre = app(CodeProprietaire::class);
     expect($livre)->toBeInstanceOf(CodeProprietaireAbsent::class)->and($livre->disponible())->toBeFalse()
-        ->and($livre->envoyer($this->ws->id, $this->owner->id, 'g'))->toBeFalse()->and($livre->verifier($this->ws->id, $this->owner->id, 'g', '123456'))->toBeFalse();
+        ->and($livre->envoyer($this->ws->id, $this->owner->id, 'g', 'q'))->toBeFalse()->and($livre->verifier($this->ws->id, $this->owner->id, 'g', '123456'))->toBeFalse();
     expect($this->actingAs($this->owner)->getJson($this->url)->json('raison'))->toBe('code_non_disponible');
     dkCreer($this)->assertStatus(409)->assertJson(['error' => 'dkim_non_disponible']);
     Http::assertNothingSent();
-});
+    Mail::assertNothingSent();
+    expect(DB::table('envoi_serveurs_acces')->count())->toBe(0);
+})->with([[null], ['log'], ['mailer-inconnu']]);
 
 test('chaque réglage manquant rend la fonction indisponible', function (string $cle, mixed $valeur, string $raison) {
     dkAllumer($this);
@@ -199,7 +279,7 @@ test('le sélecteur suit la configuration des contrôles DNS', function () {
     expect(dkCreer($this)->assertCreated()->json('cles.0.selecteur'))->toBe('k5a');
     config(['envoi.dns.domaines' => [DK_DOMAINE => ['selecteur' => '../x']]]);
     dkCreer($this, 'secours')->assertCreated(); // le secours suit le principal déjà créé
-    expect(DB::table('envoi_dkim_publiques')->pluck('selecteur')->all())->toBe(['k5a', 'k5a-2']);
+    expect(DB::table('envoi_dkim_publiques')->orderBy('id')->pluck('selecteur')->all())->toBe(['k5a', 'k5a-2']);
 });
 
 test('sélecteur configuré hors forme : refusé avant tout appel', function () {
@@ -235,7 +315,8 @@ test('code : exigé, lié au domaine et à la clé, refusé s’il est faux ; ri
     $this->actingAs($this->owner)->postJson($this->url, ['role' => 'principal'])->assertForbidden()->assertJson(['error' => 'code_requis']);
     $this->actingAs($this->owner)->postJson($this->url, ['role' => 'tertiaire'], ['X-Code-Confirmation' => '123456'])->assertStatus(422);
     Http::assertNothingSent();
-    expect($code->envois)->toBe(["dkim|{$this->domaine}|principal"])->and($code->verifies)->toBe(["dkim|{$this->domaine}|principal"])
+    $geste = "dkim|{$this->domaine}|" . DK_DOMAINE . '|principal|axion';
+    expect($code->envois)->toBe([$geste])->and($code->verifies)->toBe([$geste])
         ->and(DB::table('envoi_dkim_publiques')->count())->toBe(0);
 });
 
@@ -339,35 +420,64 @@ test('réponse qui ne correspond pas à la demande : refusée, rien n’est gard
     'sans résultat' => [fn (array $d) => array_diff_key($d, ['resultat' => 1])],
 ]);
 
-test('une nouvelle clé retire le feu vert et exige un NOUVEL essai à blanc', function () {
+test('une nouvelle clé retire le feu vert ; un essai à blanc ne compte qu’APRÈS la mise en service déclarée', function () {
     dkAllumer($this);
     Http::fake(['*' => dkOk(dkPaire()['publique'])]);
     $ws = $this->ws->id;
-    $essai = fn (string $debut) => DB::table('envoi_essais_blanc')->insert(['workspace_id' => $ws, 'auteur' => 'essai', 'debut' => $debut, 'fin' => $debut, 'reussi' => true, 'etapes' => '{}']);
-    $point = fn (): bool => collect(app(ListeFeuVert::class)->points($ws))->firstWhere('code', 'auto.essai_a_blanc_recent')->fait;
-    $essai(now()->subMinutes(5)->format('c'));
-    DB::table('envoi_feu_vert_decisions')->insert(['workspace_id' => $ws, 'decision' => 'accorde', 'auteur' => 'essai', 'motif' => 'accord fictif de test', 'empreinte_liste' => str_repeat('a', 64), 'points' => '{}']);
-    expect($point())->toBeTrue()->and(app(ListeFeuVert::class)->derniereDecision($ws)['decision'])->toBe('accorde');
+    dkEssai($ws, '-90 minutes');
+    AccordFeuVert::poser($ws);
+    expect(dkPoint($ws)->fait)->toBeTrue()->and(dkDecision($ws)['decision'])->toBe('accorde');
 
     dkCreer($this)->assertCreated();
-    $d = app(ListeFeuVert::class)->derniereDecision($ws);
-    expect($d['decision'])->toBe('retire')->and($d['motif'])->toContain('DKIM')->and($point())->toBeFalse();
+    expect(dkDecision($ws)['decision'])->toBe('retire')->and(dkDecision($ws)['motif'])->toContain('DKIM')->and(dkPoint($ws)->fait)->toBeFalse();
+    dkReculer(60); // la clé a une heure
 
-    $this->travel(2)->minutes();
-    $essai(now()->format('c'));
-    expect($point())->toBeTrue();
-    // Une clé de plus alors que le feu vert est déjà retiré : pas de seconde décision, mais l'essai redevient nécessaire.
-    $this->travel(2)->minutes();
+    // Clé reçue, pas encore posée : un essai récent ne suffit pas, et l'écran dit quoi faire.
+    dkEssai($ws, '-50 minutes');
+    expect(dkPoint($ws)->fait)->toBeFalse()->and(dkPoint($ws)->detail)->toContain('mise en service');
+    // Mise en service déclarée : l'essai d'avant ne compte toujours pas, seul un essai d'après.
+    dkPosee($ws, '-40 minutes');
+    expect(dkPoint($ws)->fait)->toBeFalse();
+    dkEssai($ws, '-30 minutes');
+    expect(dkPoint($ws)->fait)->toBeTrue();
+    // Preuve retirée : de nouveau fermé.
+    dkPosee($ws, '-25 minutes', false);
+    dkEssai($ws, '-22 minutes');
+    expect(dkPoint($ws)->fait)->toBeFalse();
+    dkPosee($ws, '-20 minutes');
+    dkEssai($ws, '-10 minutes');
+    expect(dkPoint($ws)->fait)->toBeTrue();
+
+    // Une clé de plus alors que le feu vert est déjà retiré : pas de seconde décision, mais l'ancienne déclaration ne vaut plus.
     dkCreer($this, 'secours')->assertCreated();
-    expect(DB::table('envoi_feu_vert_decisions')->count())->toBe(2)->and($point())->toBeFalse();
+    expect(DB::table('envoi_feu_vert_decisions')->count())->toBe(2)->and(dkPoint($ws)->fait)->toBeFalse();
+    dkReculer(5);
+    dkEssai($ws, '-1 minute');
+    expect(dkPoint($ws)->fait)->toBeFalse();
+});
+
+test('déclaration de mise en service : antérieure à la clé, le point est à revalider ; sans clé de la console, rien ne change', function () {
+    dkAllumer($this);
+    Http::fake(['*' => dkOk(dkPaire()['publique'])]);
+    $ws = $this->ws->id;
+    WorkspaceContext::run($ws, fn () => DB::statement("INSERT INTO envoi_attestations_serveur_reel (workspace_id, geste, auteur, motif, le) VALUES (?, 'atteste', 'test', 'Serveur fictif de test', now() - interval '3 hours')", [$ws]));
+    dkPosee($ws, '-2 hours');
+    expect(dkPoint($ws, ListeFeuVert::POINT_DKIM_POSEE)->fait)->toBeTrue();
+    dkCreer($this)->assertCreated();
+    dkReculer(60);
+    $p = dkPoint($ws, ListeFeuVert::POINT_DKIM_POSEE);
+    expect($p->fait)->toBeFalse()->and($p->bloquant)->toBeTrue()->and($p->detail)->toContain('à revalider');
+    dkPosee($ws, '-30 minutes');
+    expect(dkPoint($ws, ListeFeuVert::POINT_DKIM_POSEE)->fait)->toBeTrue();
 });
 
 test('une demande refusée par le serveur ne retire pas le feu vert', function () {
     dkAllumer($this);
     Http::fake(['*' => dkServeur(fn () => [422, ['erreur' => 'domaine_non_autorise']])]);
-    DB::table('envoi_feu_vert_decisions')->insert(['workspace_id' => $this->ws->id, 'decision' => 'accorde', 'auteur' => 'essai', 'motif' => 'accord fictif de test', 'empreinte_liste' => str_repeat('a', 64), 'points' => '{}']);
+    dkEssai($this->ws->id, '-5 minutes');
+    AccordFeuVert::poser($this->ws->id);
     dkCreer($this)->assertStatus(409);
-    expect(DB::table('envoi_feu_vert_decisions')->count())->toBe(1);
+    expect(DB::table('envoi_feu_vert_decisions')->count())->toBe(1)->and(dkPoint($this->ws->id)->fait)->toBeTrue();
 });
 
 test('la clé d’un autre espace n’exige pas d’essai ici et n’est pas lue ici', function () {
@@ -379,3 +489,289 @@ test('la clé d’un autre espace n’exige pas d’essai ici et n’est pas lue
     $id = (int) DB::table('envoi_domaines')->where('workspace_id', $autre->id)->value('id');
     expect(app(ClesDkim::class)->etat($autre->id, $id)['cles'])->toBe([]);
 });
+
+// ───────────────────────── Le vrai code du propriétaire (EM-13) ─────────────────────────
+
+test('code réel : le propriétaire le reçoit, le courriel dit exactement ce qu’il autorise, il crée la clé une seule fois', function () {
+    dkAllumer($this);
+    dkVraiCode();
+    Http::fake(['*' => dkOk(dkPaire()['publique'])]);
+    expect($this->actingAs($this->owner)->getJson($this->url)->json('disponible'))->toBeTrue();
+    dkDemander($this)->assertStatus(202)->assertExactJson(['envoye' => true]); // ni le code ni l'identifiant de la demande
+    Http::assertNothingSent();
+    $m = Mail::sent(CourrielTransactionnel::class);
+    expect($m)->toHaveCount(1)->and($m[0]->hasTo($this->owner->email))->toBeTrue()
+        ->and($m[0]->corps)->toContain('clé DKIM principale')->toContain(DK_DOMAINE)->toContain('« axion »')->toContain('10 minutes');
+    $code = dkCode();
+    dkConfirmer($this, dkFaux($code))->assertForbidden()->assertJson(['error' => 'code_refuse']);
+    dkConfirmer($this, '')->assertForbidden()->assertJson(['error' => 'code_requis']);
+    Http::assertNothingSent();
+    expect(DB::table('envoi_dkim_publiques')->count())->toBe(0);
+
+    expect(dkConfirmer($this, $code)->assertCreated()->json('cles.0'))->toMatchArray(['selecteur' => 'axion', 'etat' => 'creee']);
+    Http::assertSentCount(1);
+    $l = DB::table('envoi_serveurs_acces')->get();
+    expect($l)->toHaveCount(1)->and($l[0]->etat)->toBe('clos')->and($l[0]->confirme_le)->not->toBeNull()->and($l[0]->acces_chiffre)->toBeNull();
+    dkConfirmer($this, $code, 'secours')->assertForbidden();
+    Http::assertSentCount(1);
+    $traces = DB::table('business_events')->get()->toJson() . DB::table('audit_logs')->get()->toJson() . DB::table('envoi_journal_commandes')->get()->toJson() . $l->toJson();
+    expect(preg_match('/(?<![0-9a-f])' . $code . '(?![0-9a-f])/', $traces))->toBe(0);
+});
+
+test('code réel : déjà servi, il ne ressert pas, même si le serveur n’a pas répondu', function () {
+    dkAllumer($this);
+    dkVraiCode();
+    Http::fake(['*' => Http::failedConnection()]);
+    dkDemander($this)->assertStatus(202);
+    $code = dkCode();
+    dkConfirmer($this, $code)->assertStatus(503);
+    dkConfirmer($this, $code)->assertForbidden();
+    Http::assertSentCount(1);
+});
+
+test('code réel : il ne vaut que pour cet espace, ce domaine, cette clé, ce sélecteur et cette personne', function (\Closure $essayer) {
+    dkAllumer($this);
+    dkVraiCode();
+    Http::fake(['*' => dkOk(dkPaire()['publique'])]);
+    dkDemander($this)->assertStatus(202);
+    \Closure::bind($essayer, $this, $this::class)($this, dkCode())->assertForbidden()->assertJson(['error' => 'code_refuse']);
+    Http::assertNothingSent();
+    expect(DB::table('envoi_dkim_publiques')->count())->toBe(0);
+})->with([
+    'autre clé' => [fn ($t, $c) => dkConfirmer($t, $c, 'secours')],
+    'autre domaine' => [function ($t, $c) {
+        $id = WorkspaceContext::run($t->ws->id, fn () => DB::table('envoi_domaines')->insertGetId(['workspace_id' => $t->ws->id, 'nom' => 'autre-dkim-fictif.fr', 'achete_le' => '2026-10-01', 'flux' => 'prospection']));
+
+        return dkConfirmer($t, $c, url: "/api/v1/envoi/domaines/{$id}/dkim");
+    }],
+    'autre sélecteur' => [function ($t, $c) {
+        config(['envoi.dns.domaines' => [DK_DOMAINE => ['selecteur' => 'k5a']]]);
+
+        return dkConfirmer($t, $c);
+    }],
+    'autre propriétaire' => [fn ($t, $c) => dkConfirmer($t, $c, u: $t->compte($t->ws, 'owner'))],
+    'autre espace, même domaine' => [function ($t, $c) {
+        $autre = $t->espace(true);
+        $id = WorkspaceContext::run($autre->id, function () use ($autre) {
+            DB::table('envoi_serveurs')->insert(['workspace_id' => $autre->id, 'source' => 'srv1', 'url_base' => 'https://zz.invalid']);
+
+            return DB::table('envoi_domaines')->insertGetId(['workspace_id' => $autre->id, 'nom' => DK_DOMAINE, 'achete_le' => '2026-10-01', 'flux' => 'prospection']);
+        });
+
+        return dkConfirmer($t, $c, u: $t->compte($autre, 'owner'), url: "/api/v1/envoi/domaines/{$id}/dkim");
+    }],
+    'suivi d’un texte' => [fn ($t, $c) => dkConfirmer($t, $c . '|dkim')],
+]);
+
+test('code réel : celui d’un autre geste est refusé ici, et celui-ci est refusé ailleurs', function () {
+    dkAllumer($this);
+    dkVraiCode();
+    Http::fake();
+    $ip = ['geste' => 'ip_ajoutee', 'ip' => '93.184.216.34', 'flux' => 'prospection'];
+    $reglages = '/api/v1/envoi/reglages/';
+    // Un code « adresse IP » en cours, seul puis à côté d'une demande de clé.
+    $this->actingAs($this->owner)->postJson($reglages . 'ip-domaines/code', $ip)->assertStatus(202);
+    $codeIp = dkCode();
+    dkConfirmer($this, $codeIp)->assertForbidden();
+    dkDemander($this)->assertStatus(202);
+    $code = dkCode();
+    if ($codeIp !== $code) {
+        dkConfirmer($this, $codeIp)->assertForbidden();
+    }
+    // Le code de la clé, avec l'identifiant de SA demande, n'ouvre aucun autre réglage.
+    $id = DB::table('envoi_serveurs_acces')->where('source', 'cles-dkim')->value('id');
+    $this->actingAs($this->owner)->postJson($reglages . "ip-domaines/{$id}/confirmer", $ip + ['code' => $code])->assertStatus(409)->assertJsonPath('error', 'code_invalide');
+    $this->actingAs($this->owner)->postJson($reglages . "serveur-acces/{$id}/confirmer", ['code' => $code])->assertStatus(409)->assertJsonPath('error', 'code_invalide');
+    expect(DB::table('envoi_ips')->count())->toBe(0);
+    Http::assertNothingSent();
+});
+
+test('code réel : dix minutes, cinq essais, le dernier demandé seulement', function () {
+    dkAllumer($this);
+    dkVraiCode();
+    Http::fake(['*' => dkOk(dkPaire()['publique'])]);
+    dkDemander($this)->assertStatus(202);
+    $premier = dkCode();
+    dkDemander($this)->assertStatus(202);
+    $code = dkCode();
+    if ($premier !== $code) {
+        dkConfirmer($this, $premier)->assertForbidden();
+    }
+    expect((int) DB::selectOne("SELECT round(extract(epoch FROM expire_le - cree_le)) AS s FROM envoi_serveurs_acces WHERE etat = 'en_attente'")->s)->toBe(600);
+    dkVieillir('envoi_serveurs_acces', 'expire_le', '11 minutes');
+    dkConfirmer($this, $code)->assertForbidden();
+    dkDemander($this)->assertStatus(202);
+    $code = dkCode();
+    // 10 demandes par compte en 10 minutes : la limite de fréquence n'est pas l'objet ici.
+    $this->withoutMiddleware(ThrottleRequests::class);
+    for ($i = 0; $i < 5; $i++) {
+        dkConfirmer($this, dkFaux($code))->assertForbidden();
+    }
+    dkConfirmer($this, $code)->assertForbidden();
+    Http::assertNothingSent();
+});
+
+test('code réel : trois codes par quart d’heure, tous réglages d’envoi confondus', function () {
+    dkAllumer($this);
+    dkVraiCode();
+    $this->actingAs($this->owner)->postJson('/api/v1/envoi/reglages/ip-domaines/code', ['geste' => 'ip_ajoutee', 'ip' => '93.184.216.34', 'flux' => 'prospection'])->assertStatus(202);
+    dkDemander($this)->assertStatus(202);
+    dkDemander($this, 'secours')->assertStatus(202);
+    $r = dkDemander($this)->assertStatus(429)->assertJson(['error' => 'code_trop_frequent']);
+    expect($r->json('message'))->toContain('Trois codes');
+    Mail::assertSentCount(3);
+});
+
+test('code réel : le courriel ne part pas, la demande est refermée et l’écran le dit', function () {
+    dkAllumer($this);
+    dkVraiCode();
+    $this->owner->forceFill(['email' => 'adresse-invalide'])->save();
+    dkDemander($this)->assertStatus(503)->assertJson(['error' => 'courriel_indisponible']);
+    expect(DB::table('envoi_serveurs_acces')->pluck('etat')->all())->toBe(['clos'])
+        ->and(DB::table('business_events')->where('action', 'envoi.dkim.code_demande')->count())->toBe(0);
+});
+
+test('code réel : il part à un propriétaire en fonction, jamais à un autre compte', function () {
+    dkAllumer($this);
+    dkVraiCode();
+    $second = $this->compte($this->ws, 'owner');
+    dkDemander($this, u: $second)->assertStatus(202);
+    expect(Mail::sent(CourrielTransactionnel::class)->last()->hasTo($second->email))->toBeTrue();
+    // Qui demande n'est pas propriétaire (droit donné à part) : jamais à lui. Aucun propriétaire en fonction : refus clair.
+    $admin = $this->compte($this->ws, 'admin');
+    expect(fn () => app(CodeProprietaire::class)->envoyer($this->ws->id, $admin->id, 'g', 'un essai'))->toThrow(RefusDkim::class, 'Aucun propriétaire');
+    Mail::assertSentCount(1);
+    DB::table('user_workspaces')->insert(['user_id' => $this->owner->id, 'workspace_id' => $this->ws->id, 'role_slug' => 'owner', 'joined_at' => now()]);
+    app(CodeProprietaire::class)->envoyer($this->ws->id, $admin->id, 'g', 'un essai');
+    expect(Mail::sent(CourrielTransactionnel::class)->last()->hasTo($this->owner->email))->toBeTrue();
+});
+
+test('code réel, en même temps : le même bon code ne passe qu’une fois (vrais processus, rôle applicatif, RLS armée)', function () {
+    $owner = DB::connection('pgsql_owner');
+    $avant = DB::getDefaultConnection();
+    [$ws, $u] = [(string) Str::uuid(), (string) Str::uuid()];
+    Mail::fake();
+    try {
+        $owner->statement("INSERT INTO workspaces (id, name, slug, settings, created_at, updated_at) VALUES (?, 'DKC', ?, '{}', now(), now())", [$ws, 'dkc-' . substr($ws, 0, 8)]);
+        $owner->statement("INSERT INTO users (id, email, name, password_hash, current_workspace_id, created_at, updated_at) VALUES (?, ?, 'Compte', 'x', ?, now(), now())", [$u, 'dkc-' . substr($u, 0, 8) . '@example.test', $ws]);
+        DB::setDefaultConnection('pgsql_app');
+        app(ChangementAccesServeur::class)->emettre($ws, $u, 'proprio@example.test', 'cles-dkim', 'retire', ['acces_chiffre' => null, 'cle_empreinte' => null], 'geste-de-test', 'un essai', static function (): void {});
+        $depart = sprintf('%.4F', microtime(true) + 3);
+        $procs = $tubes = $sorties = [];
+        for ($i = 0; $i < 4; $i++) {
+            $procs[$i] = proc_open([PHP_BINARY, base_path('tests/Support/dkim-code-concurrent.php'), $ws, $u, 'geste-de-test', dkCode(), $depart], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $tubes[$i], base_path(), ['CRM_DB_APP_ROLE_ENABLED' => 'true'] + getenv());
+        }
+        foreach ($procs as $i => $p) {
+            $sorties[] = stream_get_contents($tubes[$i][1]) . stream_get_contents($tubes[$i][2]);
+            proc_close($p);
+        }
+        sort($sorties);
+        expect($sorties)->toBe(['accepte', 'refuse', 'refuse', 'refuse']);
+    } finally {
+        DB::setDefaultConnection($avant);
+        DB::connection('pgsql_app')->disconnect();
+        EspaceValide::retirer($ws);
+        $owner->table('users')->where('id', $u)->delete();
+        $owner->disconnect();
+    }
+});
+
+// ───────────────────────── Réponse perdue ─────────────────────────
+
+test('issue inconnue : le feu vert est retiré tout de suite, et un ancien essai ne suffit plus', function (\Closure $reponse) {
+    dkAllumer($this);
+    Http::fake(['*' => $reponse]);
+    $ws = $this->ws->id;
+    dkEssai($ws, '-5 minutes');
+    dkPosee($ws, '-6 minutes');
+    AccordFeuVert::poser($ws);
+    $r = dkCreer($this)->assertStatus(503)->assertJson(['error' => 'serveur_injoignable']);
+    expect($r->json('message'))->toContain('feu vert')->and(dkDecision($ws)['decision'])->toBe('retire')->and(dkDecision($ws)['motif'])->toContain('DKIM')
+        ->and(dkPoint($ws)->fait)->toBeFalse()->and(DB::table('envoi_dkim_publiques')->whereNotNull('publique')->count())->toBe(0);
+    // Deuxième réponse perdue : rien à retirer de plus.
+    dkCreer($this)->assertStatus(503);
+    expect(DB::table('envoi_feu_vert_decisions')->count())->toBe(2);
+})->with([
+    'coupure' => [fn () => Http::failedConnection()],
+    'erreur du serveur' => [fn () => Http::response('panne', 500)],
+    'réponse non signée' => [fn () => Http::response('{"statut":"ok"}', 200)],
+    'mot inconnu' => [fn () => dkServeur(fn () => [503, ['erreur' => 'dkim_occupe']])],
+    'clé illisible' => [fn () => dkOk('abc')],
+]);
+
+test('panne inattendue pendant l’appel : le feu vert est retiré avant que l’erreur ne remonte', function () {
+    dkAllumer($this);
+    AccordFeuVert::poser($this->ws->id);
+    // Base en panne une fois, à la première lecture qui suit la demande notée : une erreur que le client ne reconnaît pas.
+    $notee = $levee = false;
+    DB::listen(function (QueryExecuted $q) use (&$notee, &$levee) {
+        if ($notee && ! $levee && str_contains($q->sql, 'envoi_serveurs')) {
+            $levee = true;
+            throw new \RuntimeException('panne fictive');
+        }
+        $notee = $notee || (str_contains($q->sql, 'insert into "envoi_journal_commandes"') && in_array(ListeFeuVert::DKIM_DEMANDEE, $q->bindings, true));
+    });
+    dkCreer($this)->assertStatus(500);
+    expect($levee)->toBeTrue()->and(dkDecision($this->ws->id)['decision'])->toBe('retire');
+    Http::assertNothingSent();
+});
+
+test('dès le départ de la demande, avant toute réponse : l’envoi est déjà arrêté (arrêt brutal du CRM compris)', function () {
+    dkAllumer($this);
+    $ws = $this->ws->id;
+    dkEssai($ws, '-5 minutes');
+    AccordFeuVert::poser($ws);
+    $pendant = null;
+    $refus = dkServeur(fn () => [422, ['erreur' => 'domaine_non_autorise']]);
+    Http::fake(['*' => function (Request $r) use ($ws, $refus, &$pendant) {
+        $pendant = [dkPoint($ws)->fait, in_array('auto.essai_a_blanc_recent', app(ListeFeuVert::class)->motifsDeNePasContinuer($ws), true)];
+
+        return $refus($r);
+    }]);
+    dkCreer($this)->assertStatus(409);
+    // Refus certain : cette demande n'a rien créé, tout redevient comme avant.
+    expect($pendant)->toBe([false, true])->and(dkPoint($ws)->fait)->toBeTrue()->and(dkDecision($ws)['decision'])->toBe('accorde');
+});
+
+test('réponse perdue puis refus certain : la première demande a pu créer une clé, l’envoi reste fermé', function () {
+    dkAllumer($this);
+    $ws = $this->ws->id;
+    dkEssai($ws, '-5 minutes');
+    $n = 0;
+    $refus = dkServeur(fn () => [422, ['erreur' => 'domaine_non_autorise']]);
+    Http::fake(['*' => function (Request $r) use (&$n, $refus) {
+        return ++$n === 1 ? Http::failedConnection()($r) : $refus($r);
+    }]);
+    dkCreer($this)->assertStatus(503);
+    dkCreer($this)->assertStatus(409);
+    expect(dkPoint($ws)->fait)->toBeFalse();
+});
+
+test('déclaration faite entre la demande et la réponse : elle ne vaut pas pour la clé reçue ensuite', function () {
+    dkAllumer($this);
+    Http::fake(['*' => dkOk(dkPaire()['publique'])]);
+    $ws = $this->ws->id;
+    dkCreer($this)->assertCreated();
+    dkVieillir('envoi_journal_commandes', 'cree_le', '60 minutes'); // demandée il y a une heure, reçue maintenant
+    dkPosee($ws, '-30 minutes');
+    dkEssai($ws, '-20 minutes');
+    expect(dkPoint($ws)->fait)->toBeFalse();
+});
+
+test('code réel : rien ne peut glisser du geste vers le code', function () {
+    dkAllumer($this);
+    dkVraiCode();
+    $c = app(CodeProprietaire::class);
+    expect($c->envoyer($this->ws->id, $this->owner->id, 'dkim|a|b', 'un essai'))->toBeTrue();
+    expect($c->verifier($this->ws->id, $this->owner->id, 'b', dkCode() . '|dkim|a'))->toBeFalse()
+        ->and($c->verifier($this->ws->id, $this->owner->id, 'dkim|a|b', dkCode()))->toBeTrue();
+});
+
+test('mot d’erreur du serveur : seul un mot simple sort du client, tout le reste devient « inconnu »', function (mixed $erreur, ?string $attendu) {
+    dkAllumer($this);
+    Http::fake(['*' => dkServeur(fn () => [409, ['erreur' => $erreur]])]);
+    expect(app(ClientServeurEnvoiHmac::class)->genererDkim($this->ws->id, 'srv1', (string) Str::uuid(), DK_DOMAINE, 'axion', 'principal'))->toBe(['erreur' => $attendu]);
+})->with([
+    'mot connu' => ['cle_deja_presente', 'cle_deja_presente'], 'phrase' => ['une phrase', null], 'majuscules' => ['ERREUR', null], 'saut de ligne' => ["mot\n", null],
+    'trop long' => [str_repeat('a', 41), null], 'vide' => ['', null], 'liste' => [['mot'], null], 'début de clé privée' => ['-----BEGIN ' . 'PRIVATE KEY-----', null],
+]);

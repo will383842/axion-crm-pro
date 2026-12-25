@@ -25,13 +25,15 @@ refus() { echo "REFUS : $*" >&2; exit 1; }
 getent group -- "$GRP" >/dev/null || refus "groupe $GRP absent (RUNBOOK, « DKIM (K5) »)"
 
 # Le dossier source appartient au compte de la passerelle : tout y est lu AVEC ce compte, jamais en root. Un lien pose la
-# par une passerelle compromise ne peut donc rien faire lire de plus.
-lire() { if [[ "$(id -un)" == "$COMPTE" ]]; then cat -- "$SRC/$DOM/$1"; else runuser -u "$COMPTE" -- cat -- "$SRC/$DOM/$1"; fi 2>/dev/null; }
+# par une passerelle compromise ne peut donc rien faire lire de plus. Un tube nomme y ferait attendre sans fin : lecture bornee,
+# par un `timeout` lance en root (hors de portee du compte de la passerelle, qui ne peut pas l'arreter).
+DELAI=5
+lire() { if [[ "$(id -un)" == "$COMPTE" ]]; then timeout -k 1 "$DELAI" cat -- "$SRC/$DOM/$1"; else timeout -k 1 "$DELAI" runuser -u "$COMPTE" -- cat -- "$SRC/$DOM/$1"; fi 2>/dev/null; }
 
 tmpd="$(mktemp -d)"; POSE=""
 trap 'rm -rf -- "${tmpd:?}"; [[ -z "$POSE" ]] || rm -rf -- "${POSE:?}"' EXIT
 for role in principal secours; do
-  s="$(lire "$role")" || refus "cle « $role » absente : la creer d'abord dans la console"
+  s="$(lire "$role")" || refus "cle « $role » absente ou illisible : la creer d'abord dans la console"
   [[ "$s" =~ ^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$ ]] || refus "selecteur « $role » invalide"
   lire "$s.pem" >"$tmpd/$s.pem" || refus "cle « $role » incomplete : refaire la demande dans la console"
   [[ "$(openssl rsa -in "$tmpd/$s.pem" -noout -text 2>/dev/null | head -1)" == *"2048 bit"* ]] || refus "cle « $role » illisible ou pas RSA 2048"
@@ -63,4 +65,4 @@ chgrp -R -- "$GRP" "$POSE"; chmod 0644 "$POSE"/*; chmod 0640 "$POSE"/*.pem; chmo
 mv -T -n -- "$POSE" "$REP/$DOM"
 [[ ! -e "$POSE" ]] || refus "$REP/$DOM vient d'apparaitre : rien n'est ecrase"
 POSE=""
-echo "pose : $REP/$DOM (0640, groupe $GRP). Dans la console : nouvel essai a blanc, puis nouveau feu vert."
+echo "pose : $REP/$DOM (0640, groupe $GRP). Dans la console, dans cet ordre : page « Feu vert », marquer fait le point « Cles DKIM » ; nouvel essai a blanc ; nouveau feu vert."

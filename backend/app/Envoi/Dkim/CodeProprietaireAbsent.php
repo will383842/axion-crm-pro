@@ -2,7 +2,7 @@
 
 namespace App\Envoi\Dkim;
 
-/** Seule mise en œuvre livrée : REFUSE toujours. La création de clé reste donc fermée tant qu'EM-13 n'est pas raccordée. */
+/** Repli quand le code ne peut pas être émis (`TransportServiceProvider`) : REFUSE toujours, la création de clé reste donc fermée. */
 final class CodeProprietaireAbsent implements CodeProprietaire
 {
     public function disponible(): bool
@@ -10,7 +10,7 @@ final class CodeProprietaireAbsent implements CodeProprietaire
         return false;
     }
 
-    public function envoyer(string $workspaceId, string $userId, string $geste): bool
+    public function envoyer(string $workspaceId, string $userId, string $geste, string $quoi): bool
     {
         return false;
     }

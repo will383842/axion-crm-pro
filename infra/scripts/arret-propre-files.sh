@@ -40,15 +40,17 @@
 : "${APF_RELANCE_PAUSE:=10}" # entre deux essais, pendant la relance
 : "${APF_RELANCE_MAX:=150}"  # tous les essais, pauses comprises
 
-# Rend vide si le conteneur est absent ; ÉCHOUE si Docker ne répond pas (`timeout` : 124, ou 137 s'il a fallu tuer).
+# Rend vide si Docker DIT que le conteneur est absent ; ÉCHOUE s'il est muet (`timeout` : 124 ou 137), s'il refuse la connexion ou
+# pour toute autre erreur. Pendant la RELANCE, seul le silence échoue : après un refus on tente quand même de démarrer, sinon ÉTEINT est dit.
 apf_inspecter() { # <format> <conteneur>
-  local code=0
-  timeout -k 5 "$APF_DOCKER_MAX" docker container inspect -f "$1" "$2" 2>/dev/null </dev/null || code=$?
-  [ "$code" -lt 124 ]
+  local code=0 erreur
+  { erreur="$(timeout -k 5 "$APF_DOCKER_MAX" docker container inspect -f "$1" "$2" 2>&1 >&3 3>&- </dev/null)" || code=$?; } 3>&1
+  [ "$code" != 0 ] || return 0
+  [ "$code" -lt 124 ] && { [ -n "${APF_RELANCE:-}" ] || [[ "${erreur,,}" == *'no such container'* ]]; }
 }
 apf_lire() { apf_inspecter "{{.State.$2}}" "$1"; }
 apf_id() { apf_inspecter '{{.Id}} {{.State.StartedAt}}' "$1"; }
-# Docker muet = « tourne encore » : on ne croit jamais arrêté ce qu'on n'a pas pu lire.
+# Docker muet, ou qui refuse = « tourne encore » : on ne croit jamais arrêté ce qu'on n'a pas pu lire.
 apf_tourne() {
   local etat
   etat="$(apf_lire "$1" Status)" || return 0
@@ -64,7 +66,7 @@ apf_exiger_docker() {
 
 apf_muet() { echo "::error::$1 : Docker ne répond plus, déploiement arrêté avant de toucher à l'API."; }
 
-apf_a_arreter() { # <libellé> <conteneur> ; rend 1 : rien à arrêter ; 2 : Docker muet
+apf_a_arreter() { # <libellé> <conteneur> ; rend 1 : rien à arrêter ; 2 : Docker muet, ou qui refuse
   local etat
   if ! etat="$(apf_lire "$2" Status)"; then apf_muet "$1"; return 2; fi
   if [ -z "$etat" ]; then echo "$1 : absent, rien à arrêter"; return 1; fi
@@ -173,7 +175,7 @@ apf_attendre_docker() {
 
 # `docker start` d'abord : c'est l'ancien conteneur, tel qu'il tournait. `compose up` seulement s'il a déjà été retiré.
 apf_relancer() {
-  local code=$? service nom id
+  local code=$? service nom id APF_RELANCE=oui
   trap - EXIT
   trap '' HUP INT TERM PIPE # connexion perdue : écrire ne doit pas interrompre la relance
   set +e

@@ -247,21 +247,33 @@ final class FusionFiches
     }
 
     /**
-     * `gardeDe` pour plusieurs fiches à la fois, une requête par niveau de fusion : même lien suivi, même limite de 16.
+     * `gardeDe` pour plusieurs fiches à la fois, une requête par niveau de fusion : même lien suivi, même limite de 16. Au-delà, la fiche
+     * rendue n'est pas la dernière : `$tronquee` passe à vrai.
      *
      * @param  list<int>  $fiches
+     *
+     * @param-out bool $tronquee
+     *
      * @return array<int, int> fiche => fiche gardée (elle-même sans fusion en cours)
      */
-    public static function gardesDe(string $ws, array $fiches): array
+    public static function gardesDe(string $ws, array $fiches, ?bool &$tronquee = null): array
     {
+        $tronquee = false;
+        if ($fiches === []) {
+            return [];
+        }
         $gardes = array_combine($fiches, $fiches);
-        for ($pas = 0; $pas < 16; $pas++) {
+        for ($pas = 0; $pas <= self::ANCRES_NIVEAUX_MAX; $pas++) {
             $liens = array_column(DB::select(
                 'SELECT DISTINCT ON (absorbee_id) absorbee_id, garde_id FROM fusions_fiches
                   WHERE absorbee_id = ANY(?::bigint[]) AND annulee_at IS NULL AND workspace_id = ? ORDER BY absorbee_id, id DESC',
                 ['{' . implode(',', array_unique($gardes)) . '}', $ws],
             ), 'garde_id', 'absorbee_id');
             if ($liens === []) {
+                break;
+            }
+            if ($pas === self::ANCRES_NIVEAUX_MAX) {
+                $tronquee = true; // il restait un niveau à remonter
                 break;
             }
             $gardes = array_map(static fn (int $g): int => (int) ($liens[$g] ?? $g), $gardes);
@@ -922,6 +934,9 @@ final class FusionFiches
      */
     private static function retenirNonRendus(string $ws, int $absorbeeId, array $contacts): void
     {
+        if ($contacts === []) {
+            return; // rien à retenir ; et jamais de recherche sur un tableau vide, voir `verrouillerFiches`
+        }
         $cle = self::CLE_NON_RENDUS;
         DB::update(
             "UPDATE companies SET metadata = CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END
@@ -979,9 +994,12 @@ final class FusionFiches
             ['id', 'siren', 'country_code', 'foreign_id', 'denomination_normalized', 'postcode', 'website', 'discovery_source', 'deleted_at', 'metadata'],
             array_diff(self::CHAMPS_FICHE, ['website']),
         ));
+        // Sans contact, pas de sous-requête : pour `id = ANY('{}')`, PostgreSQL juge tout index partiel utilisable, et son choix varie.
+        [$deLeursContacts, $valeurs] = $contacts === [] ? ['', []]
+            : [' || ARRAY(SELECT company_id FROM contacts WHERE workspace_id = ? AND id = ANY(?::bigint[]))', [$ws, self::tableau($contacts)]];
         $lignes = DB::select(
-            "SELECT {$cols} FROM companies WHERE workspace_id = ? AND id = ANY(?::bigint[] || ARRAY(SELECT company_id FROM contacts WHERE workspace_id = ? AND id = ANY(?::bigint[]))) ORDER BY id FOR UPDATE",
-            [$ws, self::tableau([$a, $b]), $ws, self::tableau($contacts)],
+            "SELECT {$cols} FROM companies WHERE workspace_id = ? AND id = ANY(?::bigint[]{$deLeursContacts}) ORDER BY id FOR UPDATE",
+            [$ws, self::tableau([$a, $b]), ...$valeurs],
         );
         $fiches = [];
         foreach ($lignes as $l) {

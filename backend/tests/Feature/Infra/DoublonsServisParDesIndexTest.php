@@ -186,6 +186,21 @@ function dsiDefauts(array $requetes, array &$vus): array
 }
 
 /**
+ * Les requêtes émises avec un tableau VIDE. `id = ANY('{}')` ne rend rien, mais PostgreSQL en déduit que TOUT index partiel convient
+ * (« aucune ligne » implique n'importe quelle condition). Entre la clé primaire et un index partiel vide, le moins cher change avec
+ * l'état physique de la table : le plan n'est pas stable, et peut lire un index pour tout l'espace. Une telle requête ne s'émet pas.
+ *
+ * @param  list<array{sql: string, bindings: array<int, mixed>}>  $requetes
+ * @return list<string>
+ */
+function dsiTableauxVides(array $requetes): array
+{
+    $vides = array_filter($requetes, static fn (array $r): bool => in_array('{}', $r['bindings'], true) && str_contains($r['sql'], 'ANY(?::bigint[]'));
+
+    return array_values(array_map(static fn (array $r): string => (string) preg_replace('/\s+/', ' ', $r['sql']), $vides));
+}
+
+/**
  * `DSI_VOLUME` fiches ordinaires, et une ligne par fiche dans chaque table que
  * la fusion rattache — pour que le planificateur choisisse comme il le ferait
  * en production.
@@ -284,6 +299,7 @@ test('détection, fusion et annulation : chaque requête est servie par un index
     expect($fusion)->toBeGreaterThan(0);
     $requetes = array_merge($requetes, dsiCapturer(fn () => WorkspaceContext::run($ws, fn () => app(FusionFiches::class)->annuler($ws, $fusion, 'test'))));
 
+    expect(dsiTableauxVides($requetes))->toBe([]);
     DB::statement('SET LOCAL enable_seqscan = off');
     $vus = [];
     $defauts = dsiDefauts($requetes, $vus);
@@ -313,6 +329,7 @@ test('contrôle d’un numéro après une fusion, puis après son annulation : s
 
     $requetes = array_merge(dsiCapturer($controle), dsiCapturer(fn () => WorkspaceContext::run($ws, fn () => $fusions->annuler($ws, $id))), dsiCapturer($controle));
 
+    expect(dsiTableauxVides($requetes))->toBe([]);
     DB::statement('SET LOCAL enable_seqscan = off');
     $vus = [];
     expect(dsiDefauts($requetes, $vus))->toBe([]);
@@ -340,6 +357,20 @@ test('TÉMOIN — la sonde refuse un index lu pour TOUT L ESPACE', function () {
     ]], $vus);
 
     expect($defauts)->not->toBe([]);
+});
+
+test('TÉMOIN — la sonde refuse le verrou des fiches si ses contacts ne sont pas cherchés par un index', function () {
+    $ws = F::espace('zz-doublons-temoin-contacts');
+    F::contact($ws, F::fiche($ws, 'ZZ Temoin'), 'Zed', 'ZZTEMOIN');
+    DB::statement('SET LOCAL enable_seqscan = off');
+    $vus = [];
+
+    $defauts = dsiDefauts([[
+        'sql' => 'SELECT id FROM companies WHERE workspace_id = ? AND id = ANY(?::bigint[] || ARRAY(SELECT company_id FROM contacts WHERE workspace_id = ? AND discovery_source = ?)) ORDER BY id FOR UPDATE',
+        'bindings' => [$ws, '{1,2}', $ws, 'zz'],
+    ]], $vus);
+
+    expect(implode("\n", $defauts))->toContain(' sur contacts');
 });
 
 test('TÉMOIN — la sonde refuse une recherche non indexée (le domaine du site, calculé)', function () {

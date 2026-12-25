@@ -92,10 +92,18 @@ function esiConditionServie(array $noeud): bool
     return $exigee === null || str_contains((string) $noeud['Index Cond'], $exigee);
 }
 
-function esiPeupler(): string
+/**
+ * `$desordre` : le pire état physique mesuré (rouge de CI du 2026-12-25). Les lignes de chaque espace se suivent sur le disque, mais leurs
+ * numéros y sont en désordre. L'index de l'espace paraît alors bon marché (coût 188) et celui des numéros cher (229) : PostgreSQL ignore
+ * les statistiques d'une expression indexée par un index PARTIEL, et compte 15 lignes par numéro au lieu d'une, chacune sur une page au hasard.
+ */
+function esiPeupler(bool $desordre = false): string
 {
+    if ($desordre) {
+        DB::statement('CLUSTER contacts USING contacts_pkey'); // ôte les pages mortes des tests d'avant, qui changeraient aussi les coûts
+    }
     config(['crm.ingest.business_workspace' => 'axion-ia']);
-    $espace = (string) (DB::table('workspaces')->where('slug', 'axion-ia')->value('id') ?? Str::uuid());
+    $espace = (string) (DB::table('workspaces')->where('slug', 'axion-ia')->value('id') ?? ($desordre ? '00000000-0000-4000-8000-000000000001' : Str::uuid()));
     if (! DB::table('workspaces')->where('id', $espace)->exists()) {
         DB::table('workspaces')->insert([
             'id' => $espace, 'slug' => 'axion-ia', 'name' => 'Axion-IA', 'settings' => '{}',
@@ -117,12 +125,13 @@ function esiPeupler(): string
           FROM generate_series(1, ?) g
     ", [$espace, ESI_VOLUME]);
     SansDeclencheurDeScore::pendant(fn () => DB::statement("
-        INSERT INTO contacts (workspace_id, company_id, first_name, last_name, email, phone, person_key, created_at, updated_at)
-        SELECT c.workspace_id, c.id, 'Zz', 'ZZVOLUME' || g::text, 'p' || g::text || '@zz-volume.example.invalid',
+        INSERT INTO contacts (id, workspace_id, company_id, first_name, last_name, email, phone, person_key, created_at, updated_at)
+        SELECT 1000000000 + g, c.workspace_id, c.id, 'Zz', 'ZZVOLUME' || g::text, 'p' || g::text || '@zz-volume.example.invalid',
                '03' || lpad(g::text, 8, '0'), 'zz-pk-' || g::text, now(), now()
           FROM generate_series(1, ?) g
           JOIN companies c ON c.workspace_id = ? AND c.siren = lpad((800000000 + g)::text, 9, '0')
-    ", [ESI_VOLUME, $espace]));
+         ORDER BY " . ($desordre ? 'md5(g::text)' : 'g') . '
+    ', [ESI_VOLUME, $espace]));
 
     // La personne cherchée, à tous ses emplacements.
     $fiche = (int) DB::table('companies')->insertGetId([
@@ -145,7 +154,7 @@ function esiPeupler(): string
     // défaut « index étranger à l'effacement ». En production aucun espace n'est vide de
     // cette façon. On donne donc à chaque autre espace du volume (sans aucun email ni
     // téléphone cherché), pour que `workspace_id` y soit peu sélectif, comme dans `$espace`.
-    foreach (DB::table('workspaces')->where('id', '!=', $espace)->pluck('id') as $autre) {
+    foreach (DB::table('workspaces')->where('id', '!=', $espace)->orderBy('id')->pluck('id') as $autre) {
         DB::statement("
             INSERT INTO companies (workspace_id, denomination, siren, signals, created_at, updated_at)
             SELECT ?, 'ZZ Autre ' || g::text, lpad((700000000 + g)::text, 9, '0'), '{}'::jsonb, now(), now()
@@ -161,8 +170,13 @@ function esiPeupler(): string
         ", [$autre]);
     }
 
-    DB::statement('ANALYZE companies');
-    DB::statement('ANALYZE contacts');
+    // L'ordre des lignes sur le disque dépend des tests joués avant (pages libérées puis reprises), et le coût estimé avec lui : le choix de
+    // l'index changeait d'un passage à l'autre. Les deux tables sont donc réécrites dans l'ordre des identifiants, celui de la collecte ;
+    // annulé avec le test. Aucun index n'est favorisé : sans celui des numéros, la garde rougit toujours (témoin plus bas).
+    foreach (['companies', 'contacts'] as $table) {
+        DB::statement("CLUSTER {$table} USING {$table}_pkey");
+        DB::statement("ANALYZE {$table}");
+    }
 
     return $espace;
 }
@@ -299,10 +313,10 @@ function esiDefauts(array $requetes, array &$vus): array
     return $defauts;
 }
 
-test('P1 — effacement et export, site ET console : chaque requete sur companies et contacts est servie par un index', function () {
+test('P1 — effacement et export, site ET console : chaque requete sur companies et contacts est servie par un index', function (bool $desordre) {
     $this->mock(AuditHashChain::class)->shouldReceive('record')->andReturn(1);
     Queue::fake();
-    esiPeupler();
+    esiPeupler($desordre);
 
     // Les exports d'abord : l'effacement vide les données qu'ils lisent.
     $requetes = array_merge(
@@ -330,6 +344,20 @@ test('P1 — effacement et export, site ET console : chaque requete sur companie
     ] as $index) {
         expect($vus)->toHaveKey($index);
     }
+})->with(['lignes dans l ordre' => [false], 'lignes laissees en desordre avant le rangement' => [true]]);
+
+test('temoin : sans l index des numeros, la recherche par numero lit tout l espace, et la sonde le refuse', function () {
+    $espace = esiPeupler();
+    DB::statement('SET LOCAL enable_seqscan = off');
+    $recherche = [[
+        'sql' => 'select count(*) as aggregate from "contacts" where "workspace_id" = ? and "phone" is not null and regexp_replace(phone, \'[^0-9]\', \'\', \'g\') IN (?, ?, ?, ?, ?)',
+        'bindings' => [$espace, '0600000077', '33600000077', '0033600000077', '330600000077', '00330600000077'],
+    ]];
+    $vus = [];
+    expect(esiDefauts($recherche, $vus))->toBe([])->and($vus)->toHaveKey('idx_contacts_telephone_chiffres');
+
+    DB::statement('DROP INDEX idx_contacts_telephone_chiffres');
+    expect(esiDefauts($recherche, $vus))->toHaveCount(1);
 });
 
 test('P1 — temoin : la sonde refuse une recherche non indexee (l ancienne recherche dans les canaux)', function () {

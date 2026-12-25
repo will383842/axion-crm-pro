@@ -3,6 +3,9 @@ import { derniereConnue, nuitManquee, type SuiviMiseAJour } from './listeAudienc
 /** Un calcul plus long que cela n'est peut-être plus vivant : on ne promet plus qu'il avance. */
 const HEURES_CALCUL_NORMAL = 3;
 
+/** Juste après la création, un premier calcul peut tourner sans que le serveur le sache (petit segment, longue clôture). */
+const MINUTES_PREMIER_CALCUL = 15;
+
 const dateLisible = (iso: string) => new Date(iso).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' });
 
 /** Une mise à jour en cours, coupée, ou manquée cette nuit ; rien à l'écran sinon. */
@@ -32,6 +35,9 @@ function messageMiseAJour(s: SuiviMiseAJour): { titre: string; detail: string } 
   }
   // Ni date, ni trace, ni calcul en cours : dit tout de suite, sans attendre une nuit manquée. Même sens que `SuiviCalcul::COUPE`.
   if (derniere === null) {
+    if (Date.now() - new Date(s.created_at).getTime() < MINUTES_PREMIER_CALCUL * 60_000) {
+      return { titre: 'Le segment n’est pas encore complet.', detail: 'Son calcul est peut-être encore en cours. S’il n’avance pas d’ici quelques minutes, relancez la mise à jour.' };
+    }
     return {
       titre: nuitManquee(s) ? 'La date de la dernière mise à jour n’est pas connue.' : 'Le segment n’est pas complet.',
       detail: 'Son calcul n’a pas encore eu lieu, ou n’est pas allé au bout. Relancez la mise à jour.',

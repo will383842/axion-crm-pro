@@ -125,6 +125,21 @@ test('morceau rejoué après un worker tué : ni double, ni segment daté sans l
     msComplet($this->fiches);
 });
 
+test('contrôle final : une fiche à deux contacts les garde tous les deux, sans ligne en trop ; une fiche absente est ajoutée même si un autre segment l\'a', function () {
+    [$double, $absente] = $this->fiches;
+    $contacts = array_map(fn (int $i): int => (int) DB::table('contacts')->insertGetId(['workspace_id' => $this->ws, 'company_id' => $double, 'last_name' => "Nom{$i}",
+        'email' => "nom{$i}@societe.example.test", 'email_status' => 'valid']), [1, 2]);
+    $autre = EmailAudience::create(['workspace_id' => $this->ws, 'name' => 'ZZ autre', 'criteria' => []]);
+    $taches = msCalculer();
+    msJouer(...array_slice($taches, 0, 3));
+    DB::table('audience_members')->insert(['audience_id' => $this->segment->id, 'company_id' => $double, 'workspace_id' => $this->ws]);
+    AudienceMember::where('company_id', $absente)->update(['audience_id' => $autre->id]);
+    msJouer($taches[3]);
+
+    msComplet([$double, ...$this->fiches]);
+    expect(AudienceMember::where('company_id', $double)->orderBy('contact_id')->pluck('contact_id')->all())->toBe($contacts);
+});
+
 test('critères changés pendant le calcul : il est refait avec les nouveaux, jamais daté avec les anciens', function (int $jouees) {
     $autres = [msFiche('11'), msFiche('11')];
     $anciennes = msCalculer();
@@ -197,22 +212,6 @@ test('morceaux de plusieurs fiches : chacun commence à la première fiche de so
         ->toBe([[0, $this->fiches[2]], [$this->fiches[2], $cinquieme], [$cinquieme, null]]);
 });
 
-test('contrôle final : une fiche garde tous ses contacts, sans la ligne sans contact en trop ; une fiche absente déjà membre d\'un autre segment est ajoutée', function () {
-    [$a, $b, $c, $d] = msCalculer();
-    msJouer($a, $b, $c);
-    $membre = fn (int $segment, int $fiche, ?int $contact = null) => DB::table('audience_members')->insert(['audience_id' => $segment, 'company_id' => $fiche, 'contact_id' => $contact, 'workspace_id' => $this->ws]);
-    $contacts = array_map(fn (string $nom): int => (int) DB::table('contacts')->insertGetId(['workspace_id' => $this->ws, 'company_id' => $this->fiches[0], 'last_name' => $nom]), ['ZZ UN', 'ZZ DEUX']);
-    foreach ($contacts as $contact) {   // la ligne sans contact, écrite par le morceau, est maintenant en trop
-        $membre((int) $this->segment->id, $this->fiches[0], $contact);
-    }
-    DB::table('audience_members')->where(['audience_id' => $this->segment->id, 'company_id' => $this->fiches[1]])->delete();
-    $membre((int) EmailAudience::create(['workspace_id' => $this->ws, 'name' => 'ZZ autre', 'criteria' => []])->id, $this->fiches[1]);
-    msJouer($d);
-
-    msComplet([$this->fiches[0], ...$this->fiches]);
-    expect(AudienceMember::where(['audience_id' => $this->segment->id, 'company_id' => $this->fiches[0]])->orderBy('contact_id')->pluck('contact_id')->all())->toBe($contacts);
-});
-
 test('clôture d\'un segment inconnu des statistiques : chaque ligne lue un petit nombre de fois, jamais tout le segment par fiche', function (bool $analysee) {
     $n = 2000;
     DB::statement("INSERT INTO companies (workspace_id, siren, denomination, region_code, discovery_source)
@@ -274,7 +273,7 @@ function msFileEnPanne(): User
 test('file injoignable juste après le vidage : dit à la personne, segment sans date, aucun lot fantôme', function () {
     msJouer(...msCalculer());
     $this->actingAs(msFileEnPanne())->postJson("/api/v1/audiences/{$this->segment->id}/refresh")->assertStatus(503)
-        ->assertJsonPath('message', 'Le calcul n’a pas pu démarrer : la file des calculs ne répond pas. Le segment est vide pour l’instant, et aucune campagne ne l’utilisera tant qu’il n’est pas recalculé. Réessayez dans quelques minutes avec « Mettre à jour ».');
+        ->assertJsonPath('message', 'Le calcul n’a pas pu démarrer. Le segment est vide pour l’instant, et aucune campagne ne l’utilisera tant qu’il n’est pas recalculé. Réessayez dans quelques minutes avec « Mettre à jour ».');
     expect($this->segment->fresh()->refreshed_at)->toBeNull()->and(msMembres())->toBe([])
         ->and(SuiviCalcul::incomplets($this->ws, [(int) $this->segment->id]))->toBe([(int) $this->segment->id => SuiviCalcul::COUPE]);
 });

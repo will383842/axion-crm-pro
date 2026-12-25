@@ -92,7 +92,7 @@ class AudiencesController extends ApiController
         } catch (\Throwable $e) {
             Log::warning('audience initial refresh failed', ['id' => $audience->id] + TracePanne::de($e));
             if ($e instanceof CalculNonLance) {
-                $avertissement = ['avertissement' => $e->getMessage()];   // le segment est créé : dit sans échec
+                $avertissement = ['avertissement' => CalculNonLance::MESSAGE];   // le segment est créé : dit sans échec
             }
         }
 
@@ -338,9 +338,9 @@ class AudiencesController extends ApiController
             if (DelaiRequeteSql::estDepassement($e)) {
                 throw $e;
             }
-            Log::error('audiences.refresh failed', ['id' => $audience->id] + TracePanne::de($e->getPrevious() ?? $e));
+            Log::error('audiences.refresh failed', ['id' => $audience->id] + TracePanne::de($e));
             if ($e instanceof CalculNonLance) {
-                return $this->ok(['error' => 'calcul_non_lance', 'message' => $e->getMessage()], 503);
+                return $this->ok(['error' => 'calcul_non_lance', 'message' => CalculNonLance::MESSAGE], 503);
             }
 
             return $this->ok(['error' => 'refresh failed'], 500);

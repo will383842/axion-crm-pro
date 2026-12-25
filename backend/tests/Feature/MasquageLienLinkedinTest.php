@@ -275,11 +275,13 @@ test('ligne brute : cles relues, nombres et objets vides conserves, jamais de re
     $this->actingAs(mllCompte($this->ws, 'viewer'));
     expect(MasquageCoordonnees::masquerSiRequis((object) ['charge' => $json])->charge)->toBe($attendu);
 })->with([
-    'objet vide et 1.0' => ['{"linkedin":"zz-mll-nu","vide":{},"liste":[],"n":1.0}', '{"linkedin":"linkedin.com\/in\/***","vide":{},"liste":[],"n":1.0}'],
-    'cle, deux fois le meme masque' => ['{"lnkd.in/zz-mll-a":1,"lnkd.in/zz-mll-b":2}', '{"linkedin.com\/in\/***":1,"linkedin.com\/in\/*** (2)":2}'],
-    'nombre hors limites' => ['{"n":1e999,"linkedin":["zz-mll-nu"]}', '{"n":null,"linkedin":["linkedin.com\/in\/***"]}'],
+    'objet vide et 1.0' => ['{"linkedin":"zz-mll-nu","vide":{},"liste":[],"n":1.0}', '{"linkedin":"linkedin.com/in/***","vide":{},"liste":[],"n":1.0}'],
+    'cle, deux fois le meme masque' => ['{"lnkd.in/zz-mll-a":1,"lnkd.in/zz-mll-b":2}', '{"linkedin.com/in/***":1,"linkedin.com/in/*** (2)":2}'],
+    'nombre hors limites' => ['{"n":1e999,"linkedin":["zz-mll-nu"]}', '{"n":null,"linkedin":["linkedin.com/in/***"]}'],
     'nombre hors limites, rien a masquer' => ['{"n": 1e999}', '{"n": 1e999}'],
-    'liste a cles numeriques' => ['{"linkedin":{"1":"zz-mll-nu"}}', '{"linkedin":{"1":"linkedin.com\/in\/***"}}'],
+    'liste a cles numeriques' => ['{"linkedin":{"1":"zz-mll-nu"}}', '{"linkedin":{"1":"linkedin.com/in/***"}}'],
+    'texte entre guillemets' => ['"vu sur https://lnkd.in/zz-mll-a"', '"vu sur linkedin.com/in/***"'],
+    'cle que PHP ne lit pas en objet' => ['{"\u0000a":{"linkedin":["zz-mll-nu"],"n":1.0}}', '{"\u0000a":{"linkedin":["linkedin.com/in/***"],"n":1.0}}'],
 ]);
 
 test('modele : un identifiant nu est masque dans toute colonne JSON, le reste ne bouge pas', function () {

@@ -86,6 +86,11 @@ describe('grand segment : la date est vidée pendant le calcul', () => {
     expect(phrase?.textContent).not.toMatch(FAUX);
   });
 
+  it.each(ecrans)('la %s, segment créé à l’instant, sans date : le calcul est peut-être en cours, rien n’est affirmé', async (_nom, rendre) => {
+    await rendre(segment({ refreshed_at: null, created_at: ilYa(0.1), calcul_en_cours_depuis: null, derniere_mise_a_jour_connue: null }));
+    expect((await screen.findByText(/Le segment n’est pas encore complet/)).closest('p')).toHaveTextContent(/peut-être encore en cours. S’il n’avance pas d’ici quelques minutes, relancez la mise à jour/);
+  });
+
   it.each([['liste', liste, 'Actualiser'], ['fiche', fiche, 'Mettre à jour']] as const)('la %s : un clic lance le calcul, sans phrase fausse', async (_nom, rendre, bouton) => {
     let etat: object = segment({ refreshed_at: ilYa(5), derniere_mise_a_jour_connue: ilYa(5) });
     const { container } = await rendre(etat, [

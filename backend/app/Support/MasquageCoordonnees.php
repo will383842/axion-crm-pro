@@ -547,15 +547,15 @@ final class MasquageCoordonnees
     /** Une valeur brute de la base : du JSON y est lu comme du JSON, et rendu tel quel si rien n'y est masqué. */
     private static function texteOuJson(string $valeur): string
     {
-        // Objets et non tableaux : `{}` reste `{}`.
-        $lu = preg_match('/^\s*[\[{"]/', $valeur) === 1 ? json_decode($valeur) : null;
+        // En objets d'abord : `{}` reste `{}`. PHP y refuse une clé qui commence par un caractère nul : second essai en tableaux.
+        $lu = preg_match('/^\s*[\[{"]/', $valeur) === 1 ? (json_decode($valeur) ?? json_decode($valeur, true)) : null;
         if ($lu === null) {
             return self::sansProfil($valeur);
         }
         $change = false;
         $masque = self::noeudJson($lu, '', $change);
 
-        return $change ? (json_encode($masque, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION) ?: self::PROFIL_MASQUE) : $valeur;
+        return $change ? (json_encode($masque, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION) ?: self::PROFIL_MASQUE) : $valeur;
     }
 
     /** Un nœud de JSON décodé, clés comprises. Un nombre hors limites, que JSON ne sait pas réécrire, devient `null`. */
@@ -567,27 +567,20 @@ final class MasquageCoordonnees
 
             return $masque;
         }
-        if (is_array($noeud)) {
-            foreach ($noeud as $i => $element) {
-                $noeud[$i] = self::noeudJson($element, $parent, $change);
-            }
-
-            return $noeud;
-        }
-        if (! $noeud instanceof \stdClass) {
+        if (! is_array($noeud) && ! $noeud instanceof \stdClass) {
             return is_float($noeud) && is_infinite($noeud) ? null : $noeud;
         }
         $lu = [];
-        foreach (get_object_vars($noeud) as $cle => $element) {
-            $nom = $base = self::sansProfil((string) $cle);
-            $change = $change || $nom !== (string) $cle;
+        foreach ((array) $noeud as $cle => $element) {
+            $nom = $base = is_int($cle) ? $cle : self::sansProfil($cle);
+            $change = $change || $nom !== $cle;
             for ($n = 2; array_key_exists($nom, $lu); $n++) {
                 $nom = "{$base} ({$n})";   // deux clés masquées pareil : aucune valeur perdue
             }
             $lu[$nom] = self::noeudJson($element, is_int($cle) ? $parent : $cle, $change);
         }
 
-        return (object) $lu;
+        return is_array($noeud) ? $lu : (object) $lu;
     }
 
     /** Une fiche de vérification, sans son `empreinte`. */

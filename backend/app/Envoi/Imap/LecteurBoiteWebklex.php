@@ -165,7 +165,7 @@ final class LecteurBoiteWebklex implements LecteurBoite
             }
             $entete = (string) ($message->getHeader()->raw ?? '');
             $references = array_values(array_filter(Pcre::decouper('/[\s,]+/', trim(self::texte($message->getReferences()) ?? '')), static fn (string $r): bool => $r !== ''));
-            $sujetRecu = self::texte($message->getSubject()) ?? '';
+            $sujetRecu = self::objetBrut($entete);
             // Accents mal encodés : `mb_substr` les remplacerait par « ? » et le contrôle UTF-8 du classement ne les verrait plus.
             $sujetRecu = mb_check_encoding($sujetRecu, 'UTF-8') ? mb_substr($sujetRecu, 0, self::OBJET_MAX) : substr($sujetRecu, 0, self::OBJET_MAX);
             $sujet = self::decoder($sujetRecu);
@@ -349,7 +349,18 @@ final class LecteurBoiteWebklex implements LecteurBoite
         return $this->config ??= Config::make();
     }
 
-    /** Mots encodés (RFC 2047, `=?UTF-8?Q?…?=`) de l'objet : la bibliothèque les rend tels quels. Le reste, et l'indécodable, sont gardés. */
+    /**
+     * L'objet tel qu'il a été envoyé, lignes dépliées. Lu dans l'en-tête brut : `getSubject()` le rend décodé ou non selon que l'extension PHP
+     * `imap` est installée (elle l'est sur la CI, pas en production), et l'on ne saurait plus s'il était encodé.
+     */
+    private static function objetBrut(string $entete): string
+    {
+        $objet = Pcre::groupes('/^subject:([^\r\n]*+(?:\r?\n[ \t][^\r\n]*+)*+)/mi', $entete)[0] ?? '';
+
+        return trim(Pcre::remplacer('/\r?\n[ \t]+/', ' ', $objet));
+    }
+
+    /** Mots encodés (RFC 2047, `=?UTF-8?Q?…?=`) de l'objet. Le reste, et l'indécodable, sont gardés. */
     private static function decoder(string $sujet): string
     {
         $mot = '=\?[^?\s]{1,60}\?[bq]\?[^?]*\?=';

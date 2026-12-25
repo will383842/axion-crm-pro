@@ -112,7 +112,8 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
 
         // (A) Transaction COURTE sous le verrou du jour : portes, chauffe, plafonds, puis RÉSERVATION (elle compte). COMMIT.
         $perimee = false; // la réservation de CETTE clé vient d'être périmée ici (alerte déjà émise : le séquenceur n'en émet pas une seconde)
-        $decision = $this->depot->sousVerrouInjection($jour, function () use ($message, $ws, $jour, $plafond, $global, $dur, $fournisseur, &$perimee): ResultatInjection|string {
+        $rejeu = null; // jeton du rejeu commencé sous le verrou : `envoi:temoins-on` l'attend, comme une réservation
+        $decision = $this->depot->sousVerrouInjection($jour, function () use ($message, $ws, $jour, $plafond, $global, $dur, $fournisseur, &$perimee, &$rejeu): ResultatInjection|string {
             $perimee = false;
             // (D) Réservation restée `reservee` trop longtemps (même horloge que la réservation) : issue inconnue => `a_verifier`
             // (compte toujours). L'alerte ne part qu'APRÈS le COMMIT de cette conclusion.
@@ -146,6 +147,9 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
                 // comptée : on n'applique que les portes, sans recompter les quotas. Une porte fermée = attente, serveur non appelé.
                 if ($etat !== 'acceptee' && $this->serveur instanceof RenvoiParMemeCle && $this->chauffe?->portes($message, $this->instant(), $fournisseur) !== null) {
                     return ResultatInjection::reporte($jour->modify('+1 day'));
+                }
+                if ($this->serveur instanceof RenvoiParMemeCle) {
+                    $rejeu = $this->depot->debuterRejeu($ws, $jour, $message->cleIdempotence);
                 }
 
                 return $etat;
@@ -181,7 +185,11 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
             return $decision;
         }
         if ($decision !== self::RESERVEE) {
-            return $this->rejouer($message, $decision, $ws, $jour, $fournisseur, $perimee);
+            try {
+                return $this->rejouer($message, $decision, $ws, $jour, $fournisseur, $perimee);
+            } finally {
+                $this->finirRejeu($ws, $jour, $rejeu);
+            }
         }
 
         // (B) HORS de toute transaction : le seul endroit où le serveur est appelé.
@@ -229,15 +237,37 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
 
     /**
      * SEUL appel au serveur. Le mode témoins est relu ici, hors verrou : `envoi:temoins-on` a pu passer depuis la réservation. Refus
-     * CERTAIN (rien n'est parti). Ce qui passe malgré tout entre cette lecture et l'appel est attendu par la commande.
+     * CERTAIN (rien n'est parti), base en échec comprise : la place est rendue, jamais `a_verifier`. Ce qui passe malgré tout entre cette
+     * lecture et l'appel est attendu par la commande.
      */
     private function remettre(MessageAEnvoyer $message): ResultatInjection
     {
-        if ($this->depot->modeTemoins($message->workspaceId) && ! $this->depot->estTemoin($message->workspaceId, $message->destinataire)) {
+        try {
+            $retenu = $this->depot->modeTemoins($message->workspaceId) && ! $this->depot->estTemoin($message->workspaceId, $message->destinataire);
+        } catch (EnvoiRefuse $e) {
+            throw $e;
+        } catch (Throwable $e) { // classe seulement : un message d'exception peut contenir une donnée de personne
+            Log::error('envoi.temoins_illisibles : mode témoins illisible juste avant l’appel, rien n’est parti.', ['workspace_id' => $message->workspaceId, 'erreur' => $e::class]);
+            throw EnvoiRefuse::lectureImpossible('mode témoins');
+        }
+        if ($retenu) {
             throw EnvoiRefuse::horsTemoins();
         }
 
         return $this->serveur->injecter($message);
+    }
+
+    /** Fin non écrite (base en échec) : jamais une erreur de l'envoi lui-même. Le rejeu reste compté une heure, sens sûr. */
+    private function finirRejeu(string $ws, DateTimeImmutable $jour, ?string $jeton): void
+    {
+        if ($jeton === null) {
+            return;
+        }
+        try {
+            $this->depot->finirRejeu($ws, $jour, $jeton);
+        } catch (Throwable $e) {
+            Log::warning('envoi.rejeu_fin_non_ecrite', ['workspace_id' => $ws, 'erreur' => $e::class]);
+        }
     }
 
     /**

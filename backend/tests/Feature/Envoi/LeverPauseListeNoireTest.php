@@ -16,6 +16,9 @@ use App\Envoi\ListesNoires\ResolveurDns;
 use App\Envoi\ListesNoires\Ressource;
 use App\Envoi\ListesNoires\StatutListe;
 use App\Envoi\ListesNoires\SurveillanceListes;
+use App\Envoi\Serveur\JournalCommandes;
+use App\Envoi\Serveur\Kumo\RegistreInjectionsDb;
+use App\Envoi\Serveur\TirageEvenements;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -170,6 +173,29 @@ test('retrait PAS constaté ⇒ refus, pause intacte, rien au journal', function
     'relisté au milieu' => [fn ($r) => [llnControle($r, 90), llnControle($r, 40, ['127.0.1.2']), llnControle($r, 5)]],
     'contrôles trop vieux' => [fn ($r) => [llnControle($r, 200), llnControle($r, 80)]],
     'contrôle daté du futur' => [fn ($r) => [llnControle($r, 90), llnControle($r, -30)]],
+    'première date trop ancienne (horloge en retard, puis corrigée)' => [fn ($r) => [llnControle($r, 200), llnControle($r, 5)]],
+    'dates qui reculent' => [function ($r): void {
+        foreach ([5, 70, 4] as $m) {
+            DB::table('envoi_controles_listes')->insert(['workspace_id' => $r->workspaceId, 'type' => $r->type, 'ressource' => $r->valeur, 'statut' => 'non_liste', 'zone' => '*', 'pause' => true, 'controle_le' => now()->subMinutes($m)->format('c')]);
+        }
+    }],
+    'daté d’avant le dernier listage' => [function ($r): void {
+        llnControle($r, 40, ['127.0.1.2']);
+        foreach ([70, 5] as $m) {
+            DB::table('envoi_controles_listes')->insert(['workspace_id' => $r->workspaceId, 'type' => $r->type, 'ressource' => $r->valeur, 'statut' => 'non_liste', 'zone' => '*', 'pause' => true, 'controle_le' => now()->subMinutes($m)->format('c')]);
+        }
+    }],
+    'contrôle « non fiable » toutes zones au milieu' => [function ($r): void {
+        foreach ([['non_liste', 90], ['non_fiable', 40], ['non_liste', 5]] as [$statut, $m]) {
+            DB::table('envoi_controles_listes')->insert(['workspace_id' => $r->workspaceId, 'type' => $r->type, 'ressource' => $r->valeur, 'statut' => $statut, 'zone' => '*', 'pause' => true, 'controle_le' => now()->subMinutes($m)->format('c')]);
+        }
+    }],
+    'seul un AUTRE domaine a une heure de contrôles' => [function ($r): void {
+        $autre = new Ressource($r->workspaceId, Ressource::DOMAINE, 'autre-' . $r->valeur);
+        llnControle($autre, 75);
+        llnControle($autre, 10);
+        llnControle($r, 5);
+    }],
     'ligne « non listé » d’une seule zone' => [function ($r): void {
         foreach ([70, 5] as $m) {
             DB::table('envoi_controles_listes')->insert(['workspace_id' => $r->workspaceId, 'type' => $r->type, 'ressource' => $r->valeur, 'statut' => 'non_liste', 'zone' => 'a.example.test', 'pause' => true, 'controle_le' => now()->subMinutes($m)->format('c')]);
@@ -234,4 +260,25 @@ test('course (deux connexions) : levée et contrôle d’une même ressource se 
         $autre->disconnect();
     }
     expect(llnLignes($this->r))->toBe($n)->and(llnEnPause($this->r))->toBeTrue()->and(WorkspaceContext::current())->toBeNull();
+});
+
+test('surveillance interrompue pendant le retrait : la suite repart après le trou, la pause redevient levable', function () {
+    llnControle($this->r, 400, ['127.0.1.2']);
+    foreach ([300, 75, 10] as $m) { // trou de 225 minutes, puis une heure de contrôles suivis
+        llnControle($this->r, $m);
+    }
+    expect(llnLever($this->ws, $this->d)[0])->toBe(0)->and(llnEnPause($this->r))->toBeFalse();
+});
+
+test('événements du serveur pas lus ⇒ refus, même retrait constaté ; lus ⇒ levée, sans toucher à la pause du registre ni à ses traces', function () {
+    llnRetrait($this->r);
+    DB::table('envoi_serveurs')->insert(['workspace_id' => $this->ws, 'source' => 'srv1', 'url_base' => 'https://srv1.example.test']);
+    (new RegistreInjectionsDb)->fixerPause($this->ws, true);
+    $traces = fn (): array => DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', JournalCommandes::PAUSE_REGISTRE)->pluck('id')->all();
+    $avant = $traces();
+    [$code, $sortie] = llnLever($this->ws, $this->d);
+    expect($code)->toBe(1)->and($sortie)->toContain('mesure :')->and(llnEnPause($this->r))->toBeTrue()->and($avant)->toHaveCount(1);
+    DB::table('envoi_journal_commandes')->insert(['workspace_id' => $this->ws, 'commande' => TirageEvenements::A_JOUR, 'auteur' => 'tirage', 'details' => '{"source": "srv1"}']);
+    [$code, $sortie] = llnLever($this->ws, $this->d);
+    expect($code)->toBe(0, $sortie)->and(llnEnPause($this->r))->toBeFalse()->and((new RegistreInjectionsDb)->enPause($this->ws))->toBeTrue()->and($traces())->toBe($avant);
 });

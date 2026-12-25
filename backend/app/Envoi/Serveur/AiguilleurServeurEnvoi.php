@@ -64,7 +64,7 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, ServeurEnvoi
             throw EnvoiRefuse::autreEspace();
         }
         $domaine = Fournisseur::domaine($message->expediteur);
-        $adaptateur = $this->adaptateurDuDomaine($ws, $domaine);
+        $adaptateur = self::lue('domaine d’envoi', fn (): ?string => $this->adaptateurDuDomaine($ws, $domaine));
         if ($adaptateur === null) {
             throw EnvoiRefuse::conditionNonRemplie('domaine_inconnu');
         }
@@ -82,7 +82,7 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, ServeurEnvoi
         if (! $this->feuVertAccorde($ws)) {
             throw EnvoiRefuse::conditionNonRemplie('feu_vert_non_accorde');
         }
-        if (! $this->dnsVertDuJour($ws, $domaine)) {
+        if (! self::lue('contrôle DNS', fn (): bool => $this->dnsVertDuJour($ws, $domaine))) {
             throw EnvoiRefuse::conditionNonRemplie('dns_non_vert');
         }
 
@@ -373,6 +373,24 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, ServeurEnvoi
             static fn ($l): array => ['workspace_id' => (string) $l->workspace_id, 'domaine' => (string) $l->domaine, 'adaptateur' => (string) $l->adaptateur],
             DB::select('SELECT workspace_id, domaine, adaptateur FROM envoi_couples_reels_portes()'),
         ));
+    }
+
+    /**
+     * Lecture AVANT tout appel à l'adaptateur : en échec, rien n'est parti. Attente, jamais « issue incertaine ».
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $lecture
+     * @return T
+     */
+    private static function lue(string $quoi, Closure $lecture): mixed
+    {
+        try {
+            return $lecture();
+        } catch (Throwable $e) {
+            Log::error('envoi.aiguilleur : lecture impossible, aucun envoi.', ['lecture' => $quoi, 'exception' => $e::class]);
+            throw EnvoiRefuse::lectureImpossible($quoi);
+        }
     }
 
     private function adaptateurDuDomaine(string $ws, string $domaine): ?string

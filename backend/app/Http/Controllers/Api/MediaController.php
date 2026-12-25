@@ -548,6 +548,6 @@ class MediaController extends ApiController
                 : null;
         }
 
-        return $lignes;
+        return MasquageCoordonnees::masquerSiRequis($lignes);
     }
 }

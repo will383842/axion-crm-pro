@@ -68,7 +68,7 @@ test('le rafraichissement en ligne insere les 13 200 membres sans erreur', funct
 })->group('slow');
 
 test('le job de lot insere les 13 200 membres sans erreur', function () {
-    (new RefreshAudienceChunkJob(audienceId: (int) $this->audience->id, offset: 0, limit: 5000))
+    (new RefreshAudienceChunkJob(audienceId: (int) $this->audience->id))
         ->pourEspace((string) $this->ws->id)
         ->handle($this->service);
 

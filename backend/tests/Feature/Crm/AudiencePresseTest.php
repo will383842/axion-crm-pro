@@ -231,7 +231,7 @@ test('RefreshAudienceChunkJob (audiences > 5 000 fiches) : sur une audience pres
     $audience = EmailAudience::create([
         'workspace_id' => $this->ws, 'name' => 'ZZ presse chunk', 'criteria' => AP_CRITERES, 'is_active' => true, 'auto_refresh' => false,
     ]);
-    (new RefreshAudienceChunkJob(audienceId: (int) $audience->id, offset: 0, limit: 100))
+    (new RefreshAudienceChunkJob(audienceId: (int) $audience->id))
         ->pourEspace($this->ws)
         ->handle($this->service);
     $parJob = apMembres((int) $audience->id);

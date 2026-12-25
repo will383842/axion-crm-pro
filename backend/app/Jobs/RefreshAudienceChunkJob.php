@@ -4,7 +4,6 @@ namespace App\Jobs;
 
 use App\Crm\Campagnes\GardePresse;
 use App\Jobs\Concerns\RunsInWorkspace;
-use App\Models\Company;
 use App\Models\EmailAudience;
 use App\Services\Audiences\AudienceBuilderService;
 use App\Support\WaterfallSentry;
@@ -23,6 +22,8 @@ use Illuminate\Support\Facades\Log;
  * Dispatched par AudienceBuilderService::refresh() via Bus::batch() pour audiences
  * > 5000 companies. Idempotent : INSERT ... ON CONFLICT DO NOTHING.
  *
+ * Une plage d'identifiants, de `debut` compris à `fin` exclue (null : sans fin). `empreinte` : les critères au lancement.
+ *
  * Queue dédiée : audiences-refresh (max 10 workers en prod).
  */
 class RefreshAudienceChunkJob implements ShouldQueue
@@ -33,11 +34,20 @@ class RefreshAudienceChunkJob implements ShouldQueue
 
     public int $timeout = 600;
 
+    /** Hors du constructeur : une tâche mise en file par un code plus ancien, relue sans ces champs, prend ces valeurs au lieu d'échouer. */
+    public int $debut = 0;
+
+    public ?int $fin = null;
+
+    public ?string $empreinte = null;
+
     public function __construct(
         public readonly int $audienceId,
-        public readonly int $offset,
-        public readonly int $limit,
+        int $debut = 0,
+        ?int $fin = null,
+        ?string $empreinte = null,
     ) {
+        [$this->debut, $this->fin, $this->empreinte] = [$debut, $fin, $empreinte];
         $this->onQueue('audiences-refresh');
     }
 
@@ -51,7 +61,7 @@ class RefreshAudienceChunkJob implements ShouldQueue
      */
     public function handle(AudienceBuilderService $builder): void
     {
-        if ($this->batch()?->cancelled()) {
+        if ($this->perime()) {
             return;
         }
 
@@ -68,6 +78,14 @@ class RefreshAudienceChunkJob implements ShouldQueue
         $this->inWorkspace($espace, fn () => $this->rafraichir($builder));
     }
 
+    /** Lot annulé, retiré, ou déjà clos : ce morceau n'a plus rien à écrire, ses fiches sont dans un autre calcul ou ajoutées à la clôture. */
+    private function perime(): bool
+    {
+        $lot = $this->batch();
+
+        return $this->batchId !== null && ($lot === null || $lot->cancelled() || $lot->finished());
+    }
+
     private function rafraichir(AudienceBuilderService $builder): void
     {
         $audience = EmailAudience::find($this->audienceId);
@@ -78,23 +96,25 @@ class RefreshAudienceChunkJob implements ShouldQueue
         }
 
         try {
+            // Critères changés depuis le lancement, ou tâche d'un code plus ancien (sans empreinte) : le calcul est refait.
+            if ($this->batchId !== null && $this->empreinte !== AudienceBuilderService::empreinte($audience)) {
+                $builder->refaire($audience, $this->batchId);
+
+                return;
+            }
             $criteria = is_array($audience->criteria) ? $audience->criteria : [];
 
-            // Récupère le chunk de company IDs (offset+limit sur companies workspace)
-            // On utilise une sub-query du builder pour respecter le DSL criteria.
+            // Les fiches de la plage, lues par la clé primaire. On utilise une sub-query du builder pour respecter le DSL criteria.
             $companyQuery = $builder->buildPublicQuery($audience->workspace_id, $criteria);
 
-            // ORDER BY obligatoire (2026-10-02) : sans lui, OFFSET/LIMIT ne
-            // découpe pas un ordre STABLE. Les lots tournent en parallèle et
-            // Postgres peut lire la table dans un ordre différent d'une requête
-            // à l'autre (balayages synchronisés, plans parallèles) : des fiches
-            // tombaient dans deux lots, d'autres dans aucun.
+            // Jamais OFFSET/LIMIT : une fiche sortie du segment entre deux
+            // morceaux décalait les suivantes, et l'une d'elles n'était lue
+            // par aucun.
             $companyIds = $companyQuery
-                ->select('companies.id')
-                ->reorder('companies.id')
-                ->skip($this->offset)
-                ->take($this->limit)
-                ->pluck('id')
+                ->where('companies.id', '>=', $this->debut)
+                ->when($this->fin !== null, fn ($q) => $q->where('companies.id', '<', $this->fin))
+                ->pluck('companies.id')
+                ->map(static fn ($id): int => (int) $id)
                 ->all();
 
             if (empty($companyIds)) {
@@ -109,14 +129,18 @@ class RefreshAudienceChunkJob implements ShouldQueue
             // peut dépasser 13 107 personnes, donc les 65 535 paramètres
             // qu'accepte Postgres pour une seule requête. Les tranches d'un
             // même lot forment UNE transaction : un job tué entre deux
-            // tranches puis relancé ne laisse rien à moitié — les lignes
-            // « fiche sans contact » (`contact_id` NULL) échappent à
-            // l'unicité, elles seraient sinon insérées deux fois.
-            $lignes = $builder->lignesMembres($audience, array_map(static fn ($id): int => (int) $id, $companyIds));
+            // tranches puis relancé ne laisse rien à moitié. Rejoué après
+            // l'écriture, il double les lignes « fiche sans contact »
+            // (`contact_id` NULL, hors unicité) : la clôture les retire.
+            // Une plage a pu grossir depuis le découpage : lue par paquets.
+            $lignes = array_merge(...array_map(
+                static fn (array $ids): array => $builder->lignesMembres($audience, $ids),
+                array_chunk($companyIds, 5000),
+            ));
             // Verrou partagé (les tranches restent parallèles), puis relecture : un calcul relancé entre-temps a annulé ce lot.
             DB::transaction(function () use ($builder, $lignes): void {
                 EmailAudience::whereKey($this->audienceId)->sharedLock()->first(['id']);
-                if (! $this->batch()?->cancelled()) {
+                if (! $this->perime()) {
                     $builder->insererMembres($lignes);
                 }
             });

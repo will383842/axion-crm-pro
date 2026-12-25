@@ -250,7 +250,7 @@ final class PersonneDuRefus
      */
     public static function lire(string $workspaceId, string $condition, array $valeurs): array
     {
-        return array_values(DB::select('SELECT ' . self::COLONNES . " FROM contacts WHERE workspace_id = ? AND {$condition}", [$workspaceId, ...$valeurs]));
+        return LecturesDuReleve::lire('SELECT ' . self::COLONNES . " FROM contacts WHERE workspace_id = ? AND {$condition}", [$workspaceId, ...$valeurs]);
     }
 
     /**
@@ -276,7 +276,7 @@ final class PersonneDuRefus
             return [];
         }
         $lignes = self::fichesAilleurs($workspaceId, $chiffres);
-        array_push($lignes, ...DB::select("SELECT NULL AS id, NULL AS person_key, NULL AS email, email_hash AS empreinte, '' AS nom FROM opt_out WHERE email_hash IS NOT NULL AND regexp_replace(phone, '[^0-9]', '', 'g') IN (" . self::places($chiffres) . ')', $chiffres));
+        array_push($lignes, ...LecturesDuReleve::lire("SELECT NULL AS id, NULL AS person_key, NULL AS email, email_hash AS empreinte, '' AS nom FROM opt_out WHERE email_hash IS NOT NULL AND regexp_replace(phone, '[^0-9]', '', 'g') IN (" . self::places($chiffres) . ')', $chiffres));
 
         return array_values(array_filter($lignes, static fn (stdClass $l): bool => trim($l->person_key . $l->email . $l->empreinte . $l->nom) !== ''));
     }
@@ -709,7 +709,7 @@ final class PersonneDuRefus
             }
         }
 
-        return array_values(DB::select(implode(' UNION ALL ', $requetes), $liees));
+        return LecturesDuReleve::lire(implode(' UNION ALL ', $requetes), $liees);
     }
 
     /** `id` : le contact relié, jamais l'identifiant de la ligne. */

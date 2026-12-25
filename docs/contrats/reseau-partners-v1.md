@@ -220,8 +220,9 @@ cherche aussi dans les contacts transmis, corrigés ou non, appliqués ou non, e
   sont comptées à vérifier, sans dire où ; le site n'en est pas informé. Une ligne douteuse à l'une de ces adresses (sans nom, un seul mot, une
   initiale, adresse générique d'une entreprise ou d'un média) suffit : l'adresse est comptée à vérifier, jamais opposée, et cette ligne n'est pas marquée.
 - **Une demande d'opposition compte dès son dépôt** : la réception, la validation ou l'annulation qui la voit vide les transmissions de la personne. Juste
-  avant, dans la même transaction, elle ferme ce que ces lignes seules reliaient à elle (fiches, autres adresses) : le traitement, plus tard, ne le
-  pourrait plus. Aucune coordonnée n'est gardée pour cela. Au doute, rien n'est marqué ; le nombre va au journal technique.
+  avant, dans la même transaction, elle ferme ce que ces lignes seules reliaient à elle (fiches, autres adresses, numéros) : le traitement, plus tard, ne le
+  pourrait plus. Aucune coordonnée n'est gardée pour cela. Au doute, rien n'est marqué ; le nombre va au journal technique. Un numéro que
+  porte quelqu'un d'autre, ou un standard, n'est pas refusé : il est compté aussi.
   Si cette fermeture échoue, tout est annulé (`panne_interne`) : la ligne n'est pas vidée, le même envoi refait le geste. Limite : un carnet déjà fermé ne
   dit plus qui s'est opposé ; une transmission qui y arrive ensuite sous une autre adresse est refusée, mais elle ne ferme rien de plus.
 - **Rebond ou syntaxe invalide** : l'adresse est fermée, pas la personne. La transmission est mise en file entière ; à la validation, l'adresse n'est

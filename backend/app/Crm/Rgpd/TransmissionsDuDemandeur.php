@@ -7,6 +7,7 @@ use App\Crm\Identite\CleDePersonne;
 use App\Crm\Ingest\AppliquerEnrichissement;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
 use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\LecturesDuReleve;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Outbound\OppositionSortante;
@@ -40,7 +41,7 @@ use stdClass;
  * rebondi, ou un humain l'a corrigée).
  *
  * @phpstan-type Sienne array{id: int, ref: string, statut: string, charge: array<string, mixed>, versions: array<int, array<string, mixed>>, partagee: bool, appliquee: bool, cible: ?int, recu_le: string, information: ?string}
- * @phpstan-type Releve array{siennes: list<Sienne>, a_verifier: int, a_verifier_ids: list<int>, fiches: list<int>, telephones: list<string>, adresses: list<string>, douteuses: list<string>, cles_nom: list<string>, noms: list<string>}
+ * @phpstan-type Releve array{siennes: list<Sienne>, a_verifier: int, a_verifier_ids: list<int>, fiches: list<int>, telephones: list<string>, adresses: list<string>, douteuses: list<string>, cles_nom: list<string>, noms: list<string>, partages: list<string>}
  */
 final class TransmissionsDuDemandeur
 {
@@ -133,6 +134,7 @@ final class TransmissionsDuDemandeur
      * À relever AVANT de masquer quoi que ce soit : ses transmissions, et les numéros et le nom qu'elles lui donnent (anti-réinsertion).
      * Un numéro qu'une autre transmission donne à un autre nom n'est pas rendu, ni une adresse qu'un autre nom porte aussi, dans N'IMPORTE QUEL espace :
      * une adresse opposée l'est partout. `douteuses` : ces adresses, à compter sans dire où ; jamais opposées, et elles ne font marquer personne.
+     * `partages` : ces numéros.
      *
      * @return Releve
      */
@@ -152,15 +154,24 @@ final class TransmissionsDuDemandeur
             }
             $fiches = array_keys($siennesFiches);
             $numeros = $valeurs('telephone', $siennes, $siennesFiches);
-            $lecture = new TransmissionsDeLaPersonne;
-            $aUnAutre = static fn (string $n): bool => array_filter($elle->noms(), static fn (string $nom): bool => ! $lecture->autreNomAuNumero($espace, [$n], $nom)) === [];
+            $partages = array_values(array_filter($numeros, static fn (string $n): bool => self::donneAUnAutre($espace, $n, $elle->noms())));
 
-            return ['siennes' => $siennes, 'a_verifier' => $aVerifier, 'a_verifier_ids' => $lignesAVerifier, 'fiches' => $fiches, 'telephones' => array_values(array_filter($numeros, static fn (string $n): bool => ! $aUnAutre($n))),
+            return ['siennes' => $siennes, 'a_verifier' => $aVerifier, 'a_verifier_ids' => $lignesAVerifier, 'fiches' => $fiches, 'telephones' => array_values(array_diff($numeros, $partages)), 'partages' => $partages,
                 'adresses' => $adresses, 'douteuses' => array_values(array_diff($autresAdresses, $adresses)),
                 'cles_nom' => $fiches === [] ? [] : array_values(array_map('strval', DB::table('contacts')->where('workspace_id', $espace)->whereIn('id', $fiches)
                     ->whereRaw('(deleted_at IS NULL OR deleted_at IS NOT NULL)')->selectRaw('DISTINCT ' . EffacementCoordonneesFiches::CLE_NOM . ' AS cle')->pluck('cle')->all())),
                 'noms' => $noms];
         });
+    }
+
+    /**
+     * La file de cet espace donne-t-elle ce numéro à quelqu'un d'autre, sous chacun de ses noms ?
+     *
+     * @param  list<string>  $noms
+     */
+    private static function donneAUnAutre(string $espace, string $numero, array $noms): bool
+    {
+        return array_filter($noms, static fn (string $nom): bool => ! (new TransmissionsDeLaPersonne)->autreNomAuNumero($espace, [$numero], $nom)) === [];
     }
 
     /**
@@ -188,7 +199,7 @@ final class TransmissionsDuDemandeur
      */
     public function relever(string $espace, string $email, ?string $personKey = null): array
     {
-        $lu = $this->lire($espace, $email, $personKey);
+        $lu = LecturesDuReleve::pendant(fn (): array => $this->lire($espace, $email, $personKey));
         $vu = $this->releves[$espace] ?? null;
         if ($vu !== null) {
             $lu['siennes'] = array_values(array_column($lu['siennes'], null, 'id') + array_column($vu['siennes'], null, 'id'));
@@ -196,7 +207,7 @@ final class TransmissionsDuDemandeur
             $lu['douteuses'] = array_values(array_unique([...$lu['douteuses'], ...$vu['douteuses'], ...array_diff($vu['adresses'], $lu['adresses'])]));
             $lu['adresses'] = array_values(array_diff($lu['adresses'], $lu['douteuses']));
             $lu['fiches'] = array_values(array_unique([...$lu['fiches'], ...$vu['fiches']]));
-            foreach (['a_verifier_ids', 'telephones', 'cles_nom', 'noms'] as $cle) {
+            foreach (['a_verifier_ids', 'telephones', 'cles_nom', 'noms', 'partages'] as $cle) {
                 $lu[$cle] = array_values(array_unique([...$lu[$cle], ...$vu[$cle]]));
             }
         }
@@ -255,13 +266,24 @@ final class TransmissionsDuDemandeur
      * Ses numéros connus des seules transmissions : ses fiches qui les portent refusent aussi les appels. Son nom est donné : jamais celles d'un autre.
      *
      * @param  array{telephones: list<string>, noms: list<string>, douteuses: list<string>, ...}  $releve
-     * @param  bool  $derniereChance  vrai : rien ne repassera après. Ces numéros entrent aussi au registre, et toute erreur est relancée
+     * @param  ?string  $videe  l'espace d'une transmission qu'on va vider : rien ne repassera après. Ces numéros entrent aussi au registre, et toute erreur est relancée
+     * @return int numéros que cette transmission seule donnait, et laissés ouverts : quelqu'un d'autre les porte, ou c'est un standard
      */
-    public function fermerSesNumeros(string $email, array $releve, bool $derniereChance = false): void
+    public function fermerSesNumeros(string $email, array $releve, ?string $videe = null): int
     {
+        $laisses = 0;
         if ($releve['telephones'] !== [] && $releve['noms'] !== []) {
-            EcartTelephone::marquerPorteurs($releve['telephones'], null, PersonneDuRefus::parNoms($releve['noms'], [$email])->sansSuivre($releve['douteuses']), aInscrire: $derniereChance, relancer: $derniereChance);
+            $horsFiches = EcartTelephone::marquerPorteurs($releve['telephones'], null, PersonneDuRefus::parNoms($releve['noms'], [$email])->sansSuivre($releve['douteuses']), aInscrire: $videe !== null, videe: $videe);
+            foreach ($horsFiches as $numero => $seul) { // la ligne vidée, plus rien ne le garderait : opposé partout, comme quand la demande est traitée avant
+                if ($seul && array_filter(EffacementCoordonneesFiches::espaces(), static fn (string $ws): bool => self::donneAUnAutre($ws, (string) $numero, $releve['noms'])) === []) {
+                    app(DeduplicationService::class)->addOptOut(null, (string) $numero, source: OppositionSortante::SOURCE_ADRESSE_LIEE, reason: 'gdpr_art21', marquer: false);
+                } else {
+                    $laisses++;
+                }
+            }
         }
+
+        return $laisses;
     }
 
     // ── L'opposition (art. 21) ──────────────────────────────────────────────
@@ -270,18 +292,20 @@ final class TransmissionsDuDemandeur
      * Ferme ce que ses transmissions relient à elle : ses autres adresses, si personne d'autre ne les porte, et ses fiches, qui refusent les appels.
      *
      * @param  Releve  $releve
+     * @return int voir {@see self::fermerSesNumeros()}
      */
-    public function opposer(string $espace, string $email, array $releve, string $source, string $reason, bool $derniereChance = false): void
+    public function opposer(string $espace, string $email, array $releve, string $source, string $reason, bool $avantDeVider = false): int
     {
         foreach ($releve['adresses'] as $adresse) {
             app(DeduplicationService::class)->addOptOut($adresse, null, source: $source, reason: $reason, scopes: DeduplicationService::UNIVERS_OPPOSITION);
         }
-        WorkspaceContext::run($espace, static function () use ($espace, $releve): void {
+        $releve['fiches'] === [] || WorkspaceContext::run($espace, static function () use ($espace, $releve): void {
             foreach ($releve['fiches'] as $fiche) {
                 EcartTelephone::marquerFiche($espace, $fiche);
             }
         });
-        $this->fermerSesNumeros($email, $releve, $derniereChance);
+
+        return $this->fermerSesNumeros($email, $releve, $avantDeVider ? $espace : null);
     }
 
     /**
@@ -308,12 +332,13 @@ final class TransmissionsDuDemandeur
                 continue;
             }
             $t = new self(opposition: true);
-            $releve = $t->relever($espace, $adresse);
-            if ($arrivee !== null && mb_strtolower(trim((string) ($arrivee['email'] ?? ''))) === $adresse) {
-                $releve = self::avecArrivee($releve, $adresse, $arrivee);
-            }
-            $t->opposer($espace, $adresse, $releve, OppositionSortante::SOURCE_ADRESSE_LIEE, 'gdpr_art21', derniereChance: true);
-            $aVerifier = $releve['a_verifier'] + count($releve['douteuses']);
+            $releve = LecturesDuReleve::pendant(static function () use ($t, $espace, $adresse, $arrivee): array {
+                $releve = $t->relever($espace, $adresse);
+
+                return $arrivee !== null && mb_strtolower(trim((string) ($arrivee['email'] ?? ''))) === $adresse ? self::avecArrivee($releve, $adresse, $arrivee) : $releve;
+            });
+            $laisses = $t->opposer($espace, $adresse, $releve, OppositionSortante::SOURCE_ADRESSE_LIEE, 'gdpr_art21', avantDeVider: true);
+            $aVerifier = $releve['a_verifier'] + count($releve['douteuses']) + count($releve['partages']) + $laisses;
             if ($aVerifier > 0) { // aucune coordonnée au journal
                 Log::warning('rgpd.transmissions_a_verifier', ['workspace_id' => $espace, 'transmissions' => $aVerifier, 'motif' => 'gdpr_art21']);
             }

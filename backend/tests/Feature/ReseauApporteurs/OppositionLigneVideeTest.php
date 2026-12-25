@@ -15,10 +15,15 @@ use App\Crm\Ingest\AnnulerLotEnrichissement;
 use App\Crm\Ingest\AppliquerEnrichissement;
 use App\Crm\Ingest\EnrichissementRefuse;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
+use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\LecturesDuReleve;
+use App\Crm\Opposition\PersonneDuRefus;
+use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Crm\Taxonomy;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Models\Workspace;
 use App\Support\ListeSuppression;
+use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -302,3 +307,151 @@ test('opposition par la console : le registre s’écrit après les verrous, com
     olvTraiter($demande);
     expect(array_slice(array_values(array_unique($ordre)), 0, 3))->toBe(['adresse', 'fiches', 'registre'])->and(olvOpposee(OLV_ANCIENNE))->toBeTrue();
 })->with(['opposition', 'erasure']);
+
+// ── (5) Suites du verdict de #1176 ──────────────────────────────────────────
+
+test('numéro connu de la seule ligne vidée : refusé partout, une fiche importée plus tard ne sera pas appelée, et rien ne reste sur la ligne', function (string $geste, bool $rls, bool $ailleurs) {
+    $autre = B::espace();
+    $ailleurs && B::contact($autre, B::fiche($autre), ['first_name' => 'Zoe', 'last_name' => 'Exemple', 'phone' => OLV_TEL]); // sa fiche, mais pas dans l'espace de la ligne
+    $ligne = olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, '06 00 00 00 10'), 1768903200001);
+    olvDeposer(OLV_ANCIENNE);
+    $vider = fn () => olvVider($geste, $ligne, olvPersonne('Zoe Exemple', OLV_ANCIENNE));
+    $rls ? B::sousRls($vider) : $vider();
+    foreach ([$this->ws, $autre] as $ws) {
+        expect(B::dans($ws, fn (): bool => NumeroOppose::parmi($ws, [OLV_TEL])))->toBeTrue();
+    }
+    expect(DB::table('opt_out')->where('phone', OLV_TEL)->orderBy('scope')->pluck('scope')->all())->toBe(['business', 'vivier'])
+        ->and(json_encode(DB::table('reseau_enrichissements')->get()))->not->toContain('Zoe')->not->toContain('00 00 10')->not->toContain('000010')->not->toContain('example.test');
+})->with('olv_gestes')->with(['propriétaire' => false, 'rôle applicatif' => true])->with(['aucune fiche' => false, 'fiche ailleurs' => true]);
+
+test('numéro de la ligne vidée qu’une autre personne porte : jamais refusé, compté à vérifier, et l’autre n’est pas marquée', function (string $cas, bool $rls) {
+    [$paul, $tel] = [null, $cas === 'standard d’une entreprise' ? '+33199000010' : OLV_TEL];
+    $ailleurs = B::espace();
+    match ($cas) {
+        'sa fiche' => $paul = olvFiche('Paul Voisin', 'paul@example.test', $tel),
+        'sa fiche dans un autre espace' => $paul = B::contact($ailleurs, B::fiche($ailleurs), ['first_name' => 'Paul', 'last_name' => 'Voisin', 'phone' => $tel]),
+        'un journaliste' => B::dans($this->ws, fn () => DB::table('journalists')->insert(['workspace_id' => $this->ws, 'first_name' => 'Paul', 'last_name' => 'Voisin', 'phone' => $tel, 'created_at' => now(), 'updated_at' => now()])),
+        'une autre transmission' => olvRecevoir(olvPersonne('Paul Voisin', 'paul@example.test', $tel), 1768903200001, 'site:carnet-interlocuteur:' . Str::uuid()),
+        'une transmission d’un autre espace' => B::file($ailleurs, [], olvPersonne('Paul Voisin', 'paul@example.test', $tel)),
+        'standard d’une entreprise' => B::dans($this->ws, fn () => DB::table('companies')->where('id', $this->entreprise)->update(['phone' => $tel])),
+    };
+    $ligne = olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, $tel), 1768903200002);
+    olvDeposer(OLV_ANCIENNE);
+    $comptes = [];
+    Log::listen(function (MessageLogged $e) use (&$comptes): void {
+        $e->message === 'rgpd.transmissions_a_verifier' && $comptes[] = $e->context['transmissions'];
+    });
+    $vider = fn () => olvVider('validation', $ligne, []);
+    $rls ? B::sousRls($vider) : $vider();
+    expect($comptes)->toBe([1])->and(DB::table('opt_out')->whereNotNull('phone')->exists())->toBeFalse()
+        ->and(DB::table('envoi_oppositions_registre')->where('portee', 'telephone')->exists())->toBeFalse()->and($paul !== null && olvMarquee($paul))->toBeFalse();
+})->with(['sa fiche', 'sa fiche dans un autre espace', 'un journaliste', 'une autre transmission', 'une transmission d’un autre espace', 'standard d’une entreprise'])->with(['propriétaire' => false, 'rôle applicatif' => true]);
+
+/**
+ * `DB::transaction()` ne rejoue qu'une transaction de premier niveau. Celle du test en est déjà une, et ces lignes ne se suppriment jamais : le geste se croit
+ * donc au premier niveau, sur un point de sauvegarde.
+ */
+function olvAuPremierNiveau(Closure $geste): void
+{
+    $vrai = DB::connection()->getPdo();
+    DB::connection()->setPdo(new class($vrai) extends PDO
+    {
+        public function __construct(private readonly PDO $vrai) {}
+
+        public function beginTransaction(): bool
+        {
+            return $this->vrai->exec('SAVEPOINT olv_haut') !== false;
+        }
+
+        public function commit(): bool
+        {
+            return $this->vrai->exec('RELEASE SAVEPOINT olv_haut') !== false;
+        }
+
+        public function rollBack(): bool
+        {
+            return $this->vrai->exec('ROLLBACK TO SAVEPOINT olv_haut') !== false;
+        }
+
+        public function inTransaction(): bool
+        {
+            return true;
+        }
+
+        public function exec(string $statement): int|false
+        {
+            return $this->vrai->exec($statement);
+        }
+
+        public function prepare(string $query, array $options = []): PDOStatement|false
+        {
+            return $this->vrai->prepare($query, $options);
+        }
+    });
+    try {
+        $geste();
+    } finally {
+        DB::connection()->setPdo($vrai);
+        (fn () => $this->transactions = 1)->call(DB::connection());
+    }
+}
+
+test('interblocage pendant une validation : elle est rejouée seule, et aboutit', function (string $ou) {
+    $zoe = olvFiche('Zoe Exemple', OLV_NOUVELLE, OLV_TEL);
+    $validee = ['statut' => 'validee', 'cible_contact_id' => $zoe, 'cible_entreprise_id' => $this->entreprise, 'decidee_le' => now(), 'decidee_par' => (string) Str::uuid(), 'lot_id' => (string) Str::uuid()];
+    $ou === 'fiche déjà validée' && B::file($this->ws, $validee, olvPersonne('Zoe Exemple', OLV_ANCIENNE, OLV_TEL)); // sa fiche est alors marquée en premier
+    $ligne = olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, OLV_TEL), 1768903200001);
+    olvDeposer(OLV_ANCIENNE);
+    DB::unprepared("CREATE SEQUENCE olv_essais; CREATE FUNCTION pg_temp.olv_blocage() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN IF nextval('olv_essais') = 1 THEN RAISE EXCEPTION 'deadlock detected' USING ERRCODE = '40P01'; END IF; RETURN NEW; END \$\$;
+        CREATE TRIGGER olv_blocage BEFORE UPDATE ON contacts FOR EACH ROW EXECUTE FUNCTION pg_temp.olv_blocage()");
+    olvAuPremierNiveau(fn () => olvVider('validation', $ligne, []));
+    expect(olvMarquee($zoe))->toBeTrue()->and((int) DB::selectOne('SELECT last_value AS n FROM olv_essais')->n)->toBeGreaterThan(1);
+})->with(['fiche au même numéro', 'fiche déjà validée']);
+
+test('interblocage pendant la dernière marque : la cause elle-même remonte, à toute porte', function () {
+    olvFiche('Zoe Exemple', OLV_NOUVELLE, OLV_TEL);
+    DB::unprepared("CREATE FUNCTION pg_temp.olv_blocage() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'deadlock detected' USING ERRCODE = '40P01'; END \$\$;
+        CREATE TRIGGER olv_blocage BEFORE UPDATE ON contacts FOR EACH ROW EXECUTE FUNCTION pg_temp.olv_blocage()");
+    $erreur = rescue(fn () => DB::transaction(fn () => EcartTelephone::marquerPorteurs([OLV_TEL], null, PersonneDuRefus::parNoms(['Zoe Exemple'], [OLV_ANCIENNE]), videe: $this->ws)), fn (Throwable $e): Throwable => $e, report: false);
+    expect($erreur->getMessage())->toContain('deadlock detected');
+});
+
+test('refusée parce qu’une fiche connue s’oppose, la ligne corrigée par l’humain ferme aussi l’adresse corrigée', function () {
+    olvFiche('Zoe Exemple', OLV_ANCIENNE, OLV_TEL);
+    $ligne = olvRecevoir(olvPersonne('Zoe Exemple', OLV_LIEE, OLV_TEL), 1768903200001);
+    $demande = olvDeposer(OLV_ANCIENNE);
+    expect(fn () => olvValider((int) $ligne->id, ['valeurs' => ['personne' => ['email' => OLV_NOUVELLE]]]))->toThrow(EnrichissementRefuse::class);
+    olvTraiter($demande);
+    expect([olvOpposee(OLV_LIEE), olvOpposee(OLV_NOUVELLE)])->toBe([true, true]);
+});
+
+test('nombre de requêtes plafonné, quel que soit le geste', function (string $geste, int $espaces, int $plafond) {
+    olvFiche('Zoe Exemple', OLV_NOUVELLE, OLV_TEL);
+    for ($i = 1; $i < $espaces; $i++) {
+        B::espace();
+    }
+    olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, OLV_TEL), 1768903200001);
+    $demande = olvDeposer(OLV_ANCIENNE);
+    $geste === 'effacement' && DB::table('rgpd_requests')->where('id', $demande)->update(['type' => 'erasure']);
+    $n = 0;
+    DB::listen(function () use (&$n): void {
+        $n++;
+    });
+    $geste === 'réception' ? olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, OLV_TEL), 1768903200009) : olvTraiter($demande);
+    expect($n)->toBeLessThanOrEqual($plafond);
+})->with([ // avant : 383, 911 et 2 891 ; 565, 1 369 et 4 384 ; 593, 1 425 et 4 545
+    ['réception', 1, 200], ['réception', 5, 450], ['réception', 20, 1400], ['opposition', 1, 350], ['opposition', 5, 900], ['opposition', 20, 3000],
+    ['effacement', 1, 380], ['effacement', 5, 970], ['effacement', 20, 3200],
+]);
+
+test('une lecture ne sert qu’à son relevé : ce qui est écrit entre deux relevés est vu, et l’espace est rendu', function () {
+    $ligne = olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, OLV_TEL), 1768903200001);
+    $relever = fn (): array => (new TransmissionsDuDemandeur(opposition: true))->relever($this->ws, OLV_ANCIENNE);
+    expect($relever()['adresses'])->toBe([]);
+    olvRecevoir(olvPersonne('Zoe Exemple', OLV_LIEE, OLV_TEL), 1768903200002);
+    expect($relever()['adresses'])->toBe([OLV_LIEE])->and(WorkspaceContext::current())->toBeNull();
+    // Une panne pendant le relevé : rien ne reste en mémoire, l'espace est rendu, la transaction de l'appelant sert encore.
+    expect(fn () => LecturesDuReleve::pendant(fn () => LecturesDuReleve::dans($this->ws, fn (): array => LecturesDuReleve::lire('SELECT 1 / 0', []))))->toThrow(QueryException::class);
+    expect(LecturesDuReleve::enCours())->toBeFalse()->and(WorkspaceContext::current())->toBeNull()
+        ->and(DB::selectOne("SELECT current_setting('app.current_workspace_id', true) AS e")->e)->toBe('')->and(olvLigne($ligne)->statut)->toBe('remplacee');
+});

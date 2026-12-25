@@ -13,7 +13,7 @@ use InvalidArgumentException;
  */
 class EnvoiServeur extends Command
 {
-    protected $signature = 'envoi:serveur {workspace : identifiant du workspace} {action : inscrire|lister|desactiver} {source? : nom de la source, comme dans ENVOI_SERVEUR_URLS} {url? : adresse https du serveur (inscrire)} {--auteur= : qui agit (obligatoire pour inscrire et desactiver)}';
+    protected $signature = 'envoi:serveur {workspace : identifiant du workspace} {action : inscrire|lister|desactiver} {source? : nom de la source, comme dans ENVOI_SERVEUR_URLS} {url? : adresse https du serveur (inscrire)} {--auteur= : qui agit (obligatoire pour inscrire et desactiver)} {--malgre-retraits : désactiver même si des demandes de retrait attendent}';
 
     protected $description = 'Inscrit, liste ou désactive le serveur d\'envoi d\'un espace (local, journalisé, jamais par API)';
 
@@ -45,7 +45,12 @@ class EnvoiServeur extends Command
             'reactive' => "Serveur « {$source} » réactivé (journalisé).",
             default => "Serveur « {$source} » déjà inscrit et actif : rien n’est changé.",
         });
-        foreach ($depot->lister($ws) as $s) {
+        $serveurs = $depot->lister($ws);
+        $attente = count($serveurs) > 1 ? $depot->retraitsEnAttente($ws) : 0;
+        if ($attente > 0) {
+            $this->warn("{$attente} demande(s) de retrait en attente partiront vers CE serveur : un message resté dans la file d’un ancien serveur ne sera pas retiré.");
+        }
+        foreach ($serveurs as $s) {
             if ($s['source'] !== $source) {
                 continue;
             }
@@ -62,9 +67,14 @@ class EnvoiServeur extends Command
 
     private function desactiver(DepotServeurs $depot, string $ws, string $source, string $auteur): int
     {
-        $this->warn($depot->desactiver($ws, $source, $auteur)
+        $fait = $depot->desactiver($ws, $source, $auteur, (bool) $this->option('malgre-retraits'));
+        $this->warn($fait
             ? "Serveur « {$source} » désactivé (journalisé, ligne conservée). Ses événements ne sont plus tirés et l’espace n’a plus de serveur d’envoi actif."
             : "Serveur « {$source} » déjà inactif : rien n’est changé.");
+        $attente = $fait ? $depot->retraitsEnAttente($ws) : 0;
+        if ($attente > 0) {
+            $this->warn("{$attente} demande(s) de retrait n’ont pas été envoyées à ce serveur : les messages encore dans sa file peuvent partir. Vider ou couper sa file.");
+        }
 
         return self::SUCCESS;
     }

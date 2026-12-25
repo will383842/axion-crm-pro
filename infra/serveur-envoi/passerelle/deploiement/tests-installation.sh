@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Joue le VRAI installateur (--oui, --retour, --renouveler, --verifier) en root, avec les vrais nginx, php-fpm et nftables.conf
+# COMPLET, dans des espaces de noms isoles : /etc est une copie, /opt, /run et /var/lib sont vides, le reseau et les processus
+# sont separes. La machine n'est jamais modifiee. Simules : systemctl (il lit les vraies unites), apt-get et composer.
+# Lance par tests-deploiement.sh : tests-installation.sh <dossier des dependances composer>. Code 0 = vert.
+# shellcheck disable=SC2317  # fonctions appelees par chk, donc indirectement
+set -uo pipefail
+D="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; SRC="$(cd "$D/../.." && pwd)"
+if [[ "${2:-}" != --isole ]]; then
+  t="$(mktemp -d)"; chmod 755 "$t"; trap 'rmdir "$t"' EXIT   # tout vit dans un tmpfs, disparu avec les espaces de noms
+  AXION_T="$t" unshare --mount --net --pid --fork --kill-child --mount-proc bash "${BASH_SOURCE[0]}" "$1" --isole; exit
+fi
+[[ $$ == 1 && -n "${AXION_T:-}" ]] || { echo "REFUS : hors des espaces de noms isoles" >&2; exit 1; }
+VENDOR="$1"; t="$AXION_T"
+mount -t tmpfs tmpfs "$t" && chmod 755 "$t" && mkdir "$t"/{etc,bin,etat,crm,ancien} && cp -a /etc/. "$t/etc/" && mount --bind "$t/etc" /etc || exit 1
+for d in /opt /run /var/lib; do mount -t tmpfs tmpfs "$d" || exit 1; done
+mkdir -p /etc/passerelle /etc/axion-envoi; mount -t tmpfs tmpfs /etc/passerelle; mount -t tmpfs tmpfs /etc/axion-envoi
+ko=0; n=0
+chk() { local nom="$1"; shift; n=$((n+1)); if "$@" >/dev/null 2>&1; then echo "ok   $nom"; else ko=1; echo "ROUGE $nom"; fi; }
+non() { ! "$@"; }
+
+cat >"$t/bin/systemctl" <<'E'
+#!/usr/bin/env bash
+# systemctl d'essai : lance les vrais binaires d'apres les unites posees (ExecStart, EnvironmentFile, User, capacites, Requires).
+S="$AXION_T/etat"; a=(); for x in "$@"; do [[ $x == --* ]] || a+=("$x"); done
+val() { sed -n "s/^$2=//p" "/etc/systemd/system/$1"; }
+actif() { [[ -s $S/$1.pid ]] && kill -0 "$(cat "$S/$1.pid")" 2>/dev/null; }
+arreter() { if actif "$1"; then kill -QUIT "$(cat "$S/$1.pid")"; for _ in {1..80}; do actif "$1" || break; sleep .05; done; fi; : >"$S/$1.pid"; }
+lancer() {
+  local u="$1" usr f k w l; local -a envs=() pp cmd pre
+  if [[ " $(val "$u" Requires) " == *' nftables.service '* ]]; then nft list table inet filtre >/dev/null 2>&1 || return 1; fi
+  usr="$(val "$u" User)"; install -d -o "${usr:-root}" "/run/$(val "$u" RuntimeDirectory)"
+  read -ra pre <<<"$(val "$u" ExecStartPre)"; [[ ${#pre[@]} == 0 ]] || "${pre[@]}" || return 1
+  f="$(val "$u" EnvironmentFile)"
+  if [[ -n $f ]]; then while IFS= read -r l; do [[ -z $l || $l == \#* ]] && continue; k="${l%%=*}"; w="${l#*=}"; w="${w#\'}"; envs+=("$k=${w%\'}"); done <"$f"; fi
+  if [[ -n $usr ]]; then pp=(setpriv --reuid "$usr" --regid "$usr" --groups "$(getent group www-data | cut -d: -f3)" --bounding-set=-all --no-new-privs)
+  else pp=(setpriv --bounding-set=-all,+net_bind_service,+setuid,+setgid,+chown,+kill --no-new-privs); fi
+  eval "cmd=($(val "$u" ExecStart))"
+  env -i PATH="$PATH" "${envs[@]}" "${pp[@]}" "${cmd[@]}" >>"$S/$u.log" 2>&1 </dev/null & echo $! >"$S/$u.pid"
+  sleep .4; actif "$u"
+}
+r=0
+case "${a[0]}" in
+  is-active) actif "${a[1]}"; exit ;;
+  restart) for u in "${a[@]:1}"; do arreter "$u"; done; for u in "${a[@]:1}"; do lancer "$u" || r=1; done ;;
+  disable) for u in "${a[@]:1}"; do arreter "$u"; done ;;
+  reload) if [[ -s $S/couper-reload ]]; then : >"$S/couper-reload"; exit 1; fi; kill -HUP "$(cat "$S/${a[1]}.pid")" ;;
+esac
+exit "$r"
+E
+printf '#!/bin/sh\nexit 0\n' >"$t/bin/apt-get"
+# composer install -d <dossier> ... : pas de reseau ici, les dependances ont ete preparees par tests-deploiement.sh.
+# shellcheck disable=SC2016  # "$3" est pour le script ecrit
+printf '#!/bin/sh\ncp -r "%s" "$3/vendor"\n' "$VENDOR" >"$t/bin/composer"
+chmod 755 "$t"/bin/*; export PATH="$t/bin:$PATH:/usr/sbin:/sbin"
+
+# --- Valeurs de documentation, et le nftables.conf du depot, entier.
+A1=192.0.2; A2=198.51.100; A3=203.0.113; G="$A1.11"
+printf 'IP_ENVOI=%s.10\nIP_GESTION=%s\nIP_CRM_PROD=%s.20\nIP_RESOLVEUR=%s.53\nIP_TUNNEL=%s.1\nIP_TUNNEL_ADMIN=%s.2\nPORT_WG=51820\nCLE_PUBLIQUE_ADMIN=%s=\n' \
+  "$A1" "$G" "$A2" "$A1" "$A3" "$A3" "$(printf 'B%.0s' {1..43})" >/etc/axion-envoi/valeurs.env
+printf 'ID=ubuntu\n' >"$t/os"; export OS_RELEASE="$t/os"
+ip link set lo up; ip addr add "$G/32" dev lo
+# shellcheck source=../../lib/rendu.sh
+( source "$SRC/lib/rendu.sh"; charger_valeurs /etc/axion-envoi/valeurs.env; rendre "$SRC/nftables.conf" "$t/nft.conf" )
+
+# Copie de travail : les versions fautives ne touchent jamais le depot.
+W="$t/depot"; mkdir -p "$W/passerelle"; cp -r "$SRC/lib" "$W/"; cp -r "$D/.."/{bin,public,src,composer.json,composer.lock,deploiement} "$W/passerelle/"
+I="$W/passerelle/deploiement/installer-passerelle.sh"; L=/opt/axion-envoi/passerelle; E=/etc/passerelle; P="$W/passerelle"
+lance() { bash "$I" "$@" >"$t/sortie" 2>&1; rc=$?; }      # code dans $rc, sortie dans $t/sortie
+attendu() { # attendu <nom> <code> <texte de la sortie>
+  n=$((n+1)); if [[ $rc == "$2" ]] && grep -qF -- "$3" "$t/sortie"; then echo "ok   $1"; else ko=1; echo "ROUGE $1 (rc=$rc)"; grep -vE '^ok' "$t/sortie" | tail -12; fi; }
+liens() { chk "$1" test "$(readlink "$L" || true) $(readlink "$L.precedente" || true)" = "$2 $3"; }
+api() { curl -s --noproxy '*' --max-time 10 --cacert "$E/tls/ac.pem" "$@" "https://$G/v1/sante"; }
+sans='{"erreur":"certificat_client_requis"}'; php='{"erreur":"non_autorise"}'
+
+lance --oui; attendu "sans pare-feu : pose refusee" 1 "pare-feu absent"
+nft -f "$t/nft.conf" || { echo "ROUGE nftables.conf non charge"; exit 1; }
+# Avec le jeu COMPLET, « nft | grep -q » echouait une fois sur six.
+eval "$(grep '^pare_feu()' "$I")"; rates=0; for _ in {1..300}; do pare_feu || rates=$((rates+1)); done
+chk "pare-feu complet : reconnu 300 fois sur 300 ($rates echecs)" test "$rates" = 0
+nft 'flush ruleset; table inet filtre { chain input { type filter hook input priority 0; policy accept; }; }'
+chk "temoin : une politique ouverte n'est pas acceptee" non pare_feu; nft -f "$t/nft.conf"
+
+# --- Premiere pose.
+echo '<?php syntaxe fautive(' >"$t/fautif.php"; cp "$P/public/index.php" "$t/index.bon"; cp "$P/src/Stockage.php" "$t/stockage.bon"
+cp "$t/fautif.php" "$P/public/index.php"
+lance --oui; attendu "premiere pose cassee : arretee" 1 "ECHEC : passerelle arretee"; liens "premiere pose cassee : aucun lien" "" ""
+chk "premiere pose cassee : plus rien n'ecoute" test -z "$(ss -Hltn)"
+cp "$t/index.bon" "$P/public/index.php"
+lance --oui; attendu "premiere pose" 0 "aucun envoi active"; v1="$(readlink "$L")"
+chk "passerelle.env : 0600 root, envoi reel ferme" test "$(stat -c '%U:%G %a' "$E/passerelle.env") $(grep -c '^ENVOI_REEL_ACTIF=false$' "$E/passerelle.env")" = "root:root 600 1"
+chk "php-fpm sous son compte, jamais en root" test "$(ps -C php-fpm8.3 -o user:32= | sort -u)" = axion-passerelle
+lance --retour; attendu "--retour apres une premiere pose : refuse, avec la marche a suivre" 1 "systemctl disable --now"
+cp "$E/client/client.pem" "$t/crm/"; mv "$E/client/client.key" "$t/crm/"      # etat normal en service : la cle est chez le CRM
+pids="$(cat "$t"/etat/*.pid)"
+lance --oui; attendu "relance" 0 "aucun redemarrage"; chk "relance : memes processus" test "$pids" = "$(cat "$t"/etat/*.pid)"
+ws=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa; sed -i "s|^PASSERELLE_CLES=.*|PASSERELLE_CLES='{\"$ws\":\"cle-d-essai-installation-0123456789abcdef\"}'|" "$E/passerelle.env"
+systemctl restart axion-passerelle.service
+lance --verifier; attendu "--verifier : requete signee acceptee" 0 "ok     requete signee acceptee"
+
+# --- Mises a jour, sans la cle du CRM sur le serveur.
+cp "$t/fautif.php" "$P/public/index.php"
+lance --oui; attendu "index.php casse : annule" 1 "retour a la version d'avant"; liens "index.php casse : liens d'avant" "$v1" ""
+cp "$t/index.bon" "$P/public/index.php"; cp "$t/fautif.php" "$P/src/Stockage.php"
+lance --oui; attendu "classe cassee, vue par la requete signee : annule" 1 "retour a la version d'avant"; liens "classe cassee : liens d'avant" "$v1" ""
+lance --verifier; attendu "la version d'avant sert toujours" 0 "ok     requete signee acceptee"; cp "$t/stockage.bon" "$P/src/Stockage.php"
+
+# --- Echeances : elles avertissent, elles n'annulent rien.
+expirer() { openssl req -new -key "$E/tls/serveur.key" -subj /CN=essai | openssl x509 -req -CA "$E/tls/ac.pem" -CAkey "$E/ac/ac.key" -days "$1" \
+  -extfile <(printf 'subjectAltName=IP:%s\nextendedKeyUsage=serverAuth\n' "$G") -out "$E/tls/serveur.pem" 2>/dev/null; }
+expirer 10; echo '// v2' >>"$P/src/Kumo.php"
+lance --oui; attendu "mise a jour avec un certificat a 10 jours : passe et avertit" 0 "expire dans moins de 30 jours"; v2="$(readlink "$L")"; liens "mise a jour : precedente gardee" "$v2" "$v1"
+expirer -1; systemctl disable axion-passerelle.service axion-passerelle-web.service
+lance --oui; attendu "certificat expire et services arretes : relances, rien n'est annule" 0 "EXPIRE"; liens "reparation : liens intacts" "$v2" "$v1"
+lance --verifier; attendu "--verifier : code 1 si un certificat est expire" 1 "EXPIRE"
+cp "$E/tls/serveur.key" "$t/ks"
+lance --renouveler serveur; attendu "--renouveler serveur" 0 "ok     requete signee acceptee"; chk "--renouveler serveur : meme cle" cmp -s "$t/ks" "$E/tls/serveur.key"
+
+# --- Retour.
+lance --retour; attendu "--retour" 0 "version precedente en place"; liens "--retour : liens echanges" "$v1" "$v2"
+cp "$t/fautif.php" "$v2/public/index.php"
+lance --retour; attendu "--retour vers une version cassee : garde l'actuelle" 1 "retour a l'actuelle"; liens "--retour casse : les deux versions restent retrouvables" "$v1" "$v2"
+lance --verifier; attendu "--retour casse : l'actuelle sert" 0 "ok     requete signee acceptee"
+cp "$t/index.bon" "$v2/public/index.php"
+lance --retour; attendu "--retour de nouveau possible" 0 "version precedente en place"
+
+# --- Client, puis AC changee par un passage coupe avant le rechargement de nginx.
+crm=(--cert "$t/crm/client.pem" --key "$t/crm/client.key")
+chk "certificat du CRM accepte" test "$(api "${crm[@]}")" = "$php"
+lance --renouveler client; attendu "--renouveler client" 0 "la cle du CRM est encore ici"
+chk "nouveau certificat client accepte" test "$(api --cert "$E/client/client.pem" --key "$E/client/client.key")" = "$php"
+mv "$E/ac" "$E/tls" "$E/client" "$t/ancien/"; echo 1 >"$t/etat/couper-reload"
+lance --oui; chk "temoin : passage coupe avant le rechargement" test "$rc" != 0 -a ! -s "$t/etat/couper-reload"
+chk "temoin : nginx sert encore l'ancienne AC" test "$(curl -s --insecure --noproxy '*' "${crm[@]}" "https://$G/v1/sante")" = "$php"
+lance --oui; attendu "nouvelle AC : la relance recharge nginx" 0 "aucun redemarrage"
+chk "ancienne AC refusee apres la relance" test "$(api "${crm[@]}")" = "$sans"
+
+# --- Droits, pare-feu.
+chmod 644 "$E/passerelle.env"; lance --verifier; attendu "--verifier voit passerelle.env lisible par tous" 1 "DEFAUT droits $E/passerelle.env"; chmod 600 "$E/passerelle.env"
+nft flush ruleset; lance --verifier; attendu "--verifier voit le pare-feu absent" 1 "DEFAUT pare-feu charge"
+chk "nginx ne demarre pas sans pare-feu" non systemctl restart axion-passerelle-web.service
+echo "--- installation reelle isolee : $n verifications, $([[ $ko = 0 ]] && echo VERT || echo ROUGE)"
+exit "$ko"

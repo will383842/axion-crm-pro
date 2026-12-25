@@ -16,17 +16,7 @@ Trajet : KumoMTA → relais `127.0.0.1:2580` → **file sur disque** → passere
 | relais → passerelle | `/etc/axion-loghook/passerelle.secret` | `0600 axion-loghook` |
 | le même, côté passerelle | `/etc/passerelle/loghook.secret` | `0600`, compte php-fpm de la passerelle |
 
-3. Servir `loghook.php` **en local seulement** (à adapter ; non essayé sous nginx) :
-```
-server {
-  listen 127.0.0.1:8081;
-  location = /loghook.php {
-    include fastcgi_params;
-    fastcgi_param SCRIPT_FILENAME <dossier-passerelle>/public/loghook.php;
-    fastcgi_pass unix:<socket-php-fpm-de-la-passerelle>;
-  }
-}
-```
+3. `loghook.php` est servi **en local seulement** (`127.0.0.1:8081`) par la passerelle déployée : `passerelle/deploiement/installer-passerelle.sh --oui`, à lancer avant ces étapes. Compte php-fpm : `axion-passerelle`.
 4. Réglages facultatifs dans `/etc/axion-loghook/relais.env` : `AXION_LOGHOOK_PUITS_URL` (défaut `http://127.0.0.1:8081/loghook.php`, `127.0.0.1` imposé), `AXION_LOGHOOK_SOURCE` (défaut `kumo-envoi`, à lister dans `PASSERELLE_LOGHOOK_SOURCES`), `AXION_LOGHOOK_CARTE` (**chemin** d'un fichier JSON `{"étiquette":"uuid d'espace"}`, lisible par `axion-loghook`, K7-D8 ; inutile avec `etiquettes.lua`, qui donne déjà l'UUID).
 5. `./installer.sh --oui --avec-loghook`. Il s'arrête **avant toute modification** si les deux copies d'un même secret diffèrent (celle de la passerelle n'est comparée qu'à `/etc/passerelle/loghook.secret`), ou si un secret fait moins de 32 caractères ASCII ; aucun secret n'est affiché. Il démarre ensuite le relais et attend sa réponse : relais muet = installation arrêtée, hook non activé. **Garder `--avec-loghook` à chaque relance** : sans lui le hook est désactivé et le relais n'est pas mis à jour.
 

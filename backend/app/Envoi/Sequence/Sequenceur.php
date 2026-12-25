@@ -6,6 +6,7 @@ use App\Crm\Campagnes\EligibiliteAdresse;
 use App\Crm\Emails\QualificationEmail;
 use App\Envoi\Campagnes\RepliGenerique;
 use App\Envoi\Chiffrement\CoffreClesPersonnes;
+use App\Envoi\Conformite\InformationDonnee;
 use App\Envoi\Contrat\ConsultationAcceptation;
 use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Contrat\NatureReport;
@@ -494,6 +495,10 @@ final class Sequenceur
         ));
         // ENV-L5B : sur le message FINAL, à chaque départ. Refus = transaction défaite, inscription reportée, jamais écartée.
         (new GardeLiens)->exiger($ws, $ins, $rang, $brut, $this->expedition->domaine, $variables);
+        // Art. 14 : le message final porte-t-il la mention ? Relu à la livraison pour dater `first_info_at`.
+        if ($this->composeur instanceof MentionAttendue) {
+            InformationDonnee::noterDepart($ws, $cle, $fiche->email, $brut, $this->composeur->mentionAttendue(), $maintenant);
+        }
 
         return [
             'ins' => $ins, 'rang' => $rang, 'version' => $version, 'messageId' => $messageId, 'references' => $references, 'fenetre' => $fenetre,

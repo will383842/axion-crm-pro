@@ -201,6 +201,30 @@ class ListeFeuVert
     }
 
     /**
+     * SORTIR du mode témoins (`envoi:temoins-off`, sous le verrou des décisions) : codes des motifs de refus, vide = sortie permise.
+     * L'accord peut dater : les points des témoins (tout le groupe « temoins » du catalogue) doivent être ENCORE verts. Un feu vert déjà
+     * en vigueur lors du dernier retour aux témoins ne vaut plus : en accorder un nouveau revérifie toutes les conditions.
+     *
+     * @return list<string>
+     */
+    public function motifsDeNePasSortirDesTemoins(string $ws): array
+    {
+        $decision = $this->derniereDecision($ws);
+        if ($decision === null || $decision['decision'] !== 'accorde') {
+            return ['feu_vert_non_accorde'];
+        }
+        $retour = WorkspaceContext::run($ws, fn () => DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->where('commande', 'temoins_on')->orderByDesc('id')->value('details'));
+        $motifs = $retour !== null && (json_decode((string) $retour, true)['decision'] ?? null) === $decision['id'] ? ['feu_vert_anterieur_au_retour'] : [];
+        foreach ($this->points($ws) as $p) {
+            if ($p->groupe === 'temoins' && $p->bloquant) {
+                $motifs[] = $p->code;
+            }
+        }
+
+        return $motifs;
+    }
+
+    /**
      * Aucun arrêt général ; témoins encore actifs, ou éteints par la commande locale SOUS la décision en vigueur (journal `temoins_off`) ;
      * chaque domaine et chaque IP déclarée de l'espace a un contrôle DNS et listes assez récent pour sa fréquence.
      *

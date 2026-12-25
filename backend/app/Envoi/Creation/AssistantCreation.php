@@ -14,6 +14,7 @@ use App\Envoi\Campagnes\SelectionRefusee;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
 use App\Envoi\PasserelleLocale;
+use App\Services\Audiences\SuiviCalcul;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
@@ -445,6 +446,9 @@ final class AssistantCreation
                 return $vraie;
             }
         }
+        if (($incomplet = $this->segmentIncomplet($ws, $cible)) !== null) {
+            throw ErreurCreation::conflit('segment_incomplet', $incomplet);
+        }
         [$total, $opposees] = $this->mesurer($ws, (string) ($cible['type'] ?? ''), (string) ($cible['reference'] ?? ''));
 
         // Les autres exclusions ne sont pas évaluées : `exclusions_evaluees` reste faux (booléen global du contrat), jamais un zéro
@@ -502,6 +506,9 @@ final class AssistantCreation
                 if ($e->motif === 'exclusions_illisibles') {
                     throw ErreurCreation::invalide('exclusions_illisibles', $e->getMessage());
                 }
+                if ($e->motif === 'segment_incomplet') {
+                    throw ErreurCreation::conflit($e->motif, $e->getMessage());
+                }
                 if ($e->motif === 'lecture_trop_longue') {
                     throw new ErreurCreation('estimation_trop_longue', 'L\'estimation a pris trop de temps : réessayez ou choisissez une cible plus petite.', 503);
                 }
@@ -557,6 +564,21 @@ final class AssistantCreation
 
         return ['total' => $total, 'exclus' => $total - $retenus, 'restant' => $retenus, 'exclusions' => $somme, 'estimation' => true, 'exclusions_evaluees' => true, 'complet' => $complet]
             + ($elements === [] ? [] : ['exclusions_par_element' => array_map(static fn (string $e, int $n, int $r): array => ['element' => $e, 'ecartees' => $n, 'restent_contactees' => $r], $elements, $effets, $restent)]);
+    }
+
+    /**
+     * La phrase à dire quand la cible est un segment en calcul, ou dont le dernier calcul n'est pas allé au bout ; sinon null.
+     *
+     * @param  array<string, mixed>|null  $cible
+     */
+    private function segmentIncomplet(string $ws, ?array $cible): ?string
+    {
+        $ref = (string) ($cible['reference'] ?? '');
+        if (($cible['type'] ?? null) !== 'audience' || ! ctype_digit($ref) || strlen($ref) >= 18) {
+            return null;
+        }
+
+        return WorkspaceContext::run($ws, static fn (): ?string => SuiviCalcul::incomplets($ws, [(int) $ref])[(int) $ref] ?? null);
     }
 
     /** Des exclusions sont saisies (lisibles ou non). */
@@ -801,6 +823,7 @@ final class AssistantCreation
         $nonEvalue = 'Contrôle fait par la porte d\'envoi au moment du départ ; non évalué à la création.';
 
         // Lecture partielle qui ne garde personne : la suite n'est pas lue, ce n'est donc pas « vide ».
+        $incomplet = $this->segmentIncomplet($ws, $this->cibleAffichee($c, $contenu));
         $restant = $retenus ?? ($aucunSur !== null ? $total : $total - ($opposes ?? 0));
         $idsBoites = trim((string) $c->boites, '{}') === '' ? [] : explode(',', trim((string) $c->boites, '{}'));
         $boites = $this->boitesChoisies($ws, $idsBoites);
@@ -810,9 +833,11 @@ final class AssistantCreation
         $liste = [
             $c7('cible_non_vide', 'La cible contient des personnes', match (true) {
                 $restant <= 0 => 'bloquant',
+                $incomplet !== null => 'attention', // nombre provisoire : la préparation attendra un segment complet
                 $aucunSur !== null => 'attention', // la suite de la cible n'a pas été lue : ni un « ok », ni un refus
                 default => 'ok',
             }, match (true) {
+                $incomplet !== null => $incomplet,
                 $restant > 0 && $aucunSur !== null && $exclusions !== null => 'Aucune des ' . $aucunSur . ' premières personnes examinées ne reste après « Exclure aussi » et les retraits d\'office. La suite de la cible n\'a pas été examinée : vérifiez vos exclusions, l\'envoi pourrait ne toucher personne.',
                 $restant > 0 && $aucunSur !== null => 'Aucune des ' . $aucunSur . ' premières personnes examinées n\'est joignable. La suite de la cible n\'a pas été examinée : l\'envoi pourrait ne toucher personne.',
                 $restant > 0 => null,
@@ -1016,7 +1041,7 @@ final class AssistantCreation
             if ($audience !== null && ctype_digit($audience) && strlen($audience) < 18) {
                 $demandee = DB::table('email_audiences')->where('workspace_id', $ws)->whereNull('deleted_at')->where('is_active', true)->where('id', (int) $audience)->first(['id', 'name', 'member_count']);
                 if ($demandee !== null) {
-                    $sortie[] = ['type' => 'audience', 'reference' => (string) $demandee->id, 'libelle' => $demandee->name, 'total' => (int) $demandee->member_count, 'joignables' => null];
+                    $sortie[] = ['type' => 'audience', 'reference' => (string) $demandee->id, 'libelle' => $demandee->name, 'total' => (int) $demandee->member_count, 'joignables' => null, 'provisoire' => SuiviCalcul::incomplets($ws, [(int) $demandee->id]) !== []];
                 }
             }
             $listes = $filtre(DB::table('listes_manuelles')->where('workspace_id', $ws)->whereNull('deleted_at'), 'nom')->orderBy('nom')->limit(50)->get(['id', 'nom']);
@@ -1025,11 +1050,12 @@ final class AssistantCreation
                 $sortie[] = ['type' => 'liste', 'reference' => (string) $l->id, 'libelle' => $l->nom, 'total' => $n, 'joignables' => null];
             }
             $audiences = $filtre(DB::table('email_audiences')->where('workspace_id', $ws)->whereNull('deleted_at')->where('is_active', true), 'name')->orderBy('name')->limit(50)->get(['id', 'name', 'member_count']);
+            $incomplets = SuiviCalcul::incomplets($ws, array_values($audiences->map(static fn (\stdClass $a): int => (int) $a->id)->all()));
             foreach ($audiences as $a) {
                 if ($demandee !== null && (int) $a->id === (int) $demandee->id) {
                     continue;
                 }
-                $sortie[] = ['type' => 'audience', 'reference' => (string) $a->id, 'libelle' => $a->name, 'total' => (int) $a->member_count, 'joignables' => null];
+                $sortie[] = ['type' => 'audience', 'reference' => (string) $a->id, 'libelle' => $a->name, 'total' => (int) $a->member_count, 'joignables' => null, 'provisoire' => isset($incomplets[(int) $a->id])];
             }
             $etiquettes = $filtre(DB::table('tags')->where('workspace_id', $ws), 'name')->orderBy('name')->limit(50)->get(['slug', 'name']);
             foreach ($etiquettes as $t) {

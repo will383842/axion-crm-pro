@@ -46,6 +46,7 @@ const BLOCAGES_DEMO: Record<string, { statut: Campagne['statut']; blocage: { cod
       ['reglage_non_applique', 'programmee', 'Boîtes ou plafond choisis : l’envoi ne sait pas encore les appliquer. Renvoyez la campagne à valider et recréez-la sans eux.'],
       ['preparation_bloquee', 'programmee', 'La préparation de la campagne est bloquée.'],
       ['aucun_destinataire', 'programmee', 'La préparation est terminée mais aucun destinataire n’est retenu : élargissez la cible.'],
+      ['segment_incomplet', 'programmee', 'Le segment choisi est en cours de calcul : son nombre de membres est provisoire. La campagne attend et reprendra seule quand le segment sera complet.'],
       ['frein_arret_general', 'en_cours', 'L’arrêt général est armé pour cet espace : rien ne part tant qu’il n’est pas levé.'],
       ['frein_pause_automatique', 'en_cours', 'Une pause automatique est active (réputation ou chauffe) : rien ne part tant qu’elle n’est pas levée.'],
       ['sequence_en_pause', 'en_cours', 'La séquence de la campagne est en pause : reprenez la campagne pour relancer les envois.'],

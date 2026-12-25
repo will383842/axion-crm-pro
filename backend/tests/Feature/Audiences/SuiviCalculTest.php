@@ -2,8 +2,10 @@
 
 use App\Models\EmailAudience;
 use App\Models\User;
+use App\Services\Audiences\AudienceBuilderService;
 use App\Support\AuditLogger;
 use Database\Seeders\PermissionsAndRolesSeeder;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -181,4 +183,24 @@ test('lot annulé : ni en cours, ni en clôture', function () {
     DB::table('job_batches')->where('name', 'audience-refresh-' . $s->id)->update(['cancelled_at' => now()->getTimestamp()]);
 
     expect(suiviLu($s)['calcul_en_cours_depuis'])->toBeNull();
+});
+
+test('calcul direct : le journal garde l\'heure du DÉBUT, pas celle de la fin (un lot lancé entre les deux n\'est pas dépassé)', function () {
+    config(['crm.audiences.seuil_lot' => 5000]);
+    $s = segmentSuivi($this->ws);
+    $this->freezeTime();
+    $debut = now()->getTimestamp();
+    $avance = false;
+    DB::listen(function (QueryExecuted $q) use (&$avance): void {   // le calcul dure 10 minutes, dès le comptage des fiches
+        if (! $avance && str_contains($q->sql, 'count(*)') && str_contains($q->sql, '"companies"')) {
+            $avance = true;
+            $this->travel(10)->minutes();
+        }
+    });
+
+    app(AudienceBuilderService::class)->refresh($s);
+
+    $contexte = DB::table('business_events')->where('resource_id', (string) $s->id)->where('action', 'audience.refreshed')->value('context');
+    expect($avance)->toBeTrue()->and(json_decode((string) $contexte, true)['commence_le'])->toBe($debut)
+        ->and($s->fresh()->refreshed_at->getTimestamp())->toBe($debut + 600);
 });

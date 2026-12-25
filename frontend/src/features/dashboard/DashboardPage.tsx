@@ -80,7 +80,7 @@ export function raisonAudience(raison: RaisonAudience | null | undefined): strin
     case 'audience_inactive':
       return `Le segment « ${AUDIENCE_JOIGNABLES} » n’est plus mis à jour chaque nuit`;
     case 'audience_non_calculee':
-      return `Le segment « ${AUDIENCE_JOIGNABLES} » n’a pas encore été calculé`;
+      return `Le segment « ${AUDIENCE_JOIGNABLES} » n’est pas complet : son calcul est en cours, ou n’est pas allé au bout`;
     default:
       return null;
   }

@@ -152,7 +152,7 @@ test('audience de 2 entreprises dont une adresse générique en STOP ⇒ exclus 
     $ws = $this->ws->id;
     $a = oppEntreprise($this, 'info1@ent.example.test', '552100554');
     $b = oppEntreprise($this, 'info2@ent.example.test', '732829320');
-    $audience = (int) DB::table('email_audiences')->insertGetId(['workspace_id' => $ws, 'name' => 'Aud ' . Str::random(4)]);
+    $audience = (int) DB::table('email_audiences')->insertGetId(['workspace_id' => $ws, 'name' => 'Aud ' . Str::random(4), 'refreshed_at' => now()]);
     DB::table('audience_members')->insert([['workspace_id' => $ws, 'audience_id' => $audience, 'company_id' => $a], ['workspace_id' => $ws, 'audience_id' => $audience, 'company_id' => $b]]);
     $lien = DB::table('envoi_liens_desinscription')->insertGetId(['workspace_id' => $ws, 'empreinte_adresse' => oppHash('info1@ent.example.test'), 'portee' => 'business']);
     DB::table('envoi_oppositions')->insert(['workspace_id' => $ws, 'lien_id' => $lien, 'empreinte_adresse' => oppHash('info1@ent.example.test'), 'canal' => 'one_click']);
@@ -235,7 +235,7 @@ test('audience : un contact nominatif en STOP compte dans exclus (entreprise pro
     DB::statement('SET session_replication_role = replica');
     $contact = (int) DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => $a, 'first_name' => 'N', 'last_name' => 'M', 'email' => 'nominatif@propre.example.test']);
     DB::statement('SET session_replication_role = origin');
-    $audience = (int) DB::table('email_audiences')->insertGetId(['workspace_id' => $ws, 'name' => 'Aud ' . Str::random(4)]);
+    $audience = (int) DB::table('email_audiences')->insertGetId(['workspace_id' => $ws, 'name' => 'Aud ' . Str::random(4), 'refreshed_at' => now()]);
     DB::table('audience_members')->insert(['workspace_id' => $ws, 'audience_id' => $audience, 'company_id' => $a, 'contact_id' => $contact]);
     (new RegistreOppositionManuel)->inscrire($ws, 'adresse', 'nominatif@propre.example.test', 'test', 'test');
     [$id] = oppBrouillon($this);

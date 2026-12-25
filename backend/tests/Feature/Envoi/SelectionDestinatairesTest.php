@@ -465,7 +465,7 @@ test('X1-L2 10 liste : membre retiré ignoré, liste à la corbeille introuvable
 test('X1-L2 10 audience : inactive ou supprimée introuvable ; contact_id NULL suit E7 ; déjà couverte', function () {
     foreach (SDX_MODES as $mode) {
         $ws = sdxEspace();
-        $audience = static fn (array $plus = []): int => (int) DB::table('email_audiences')->insertGetId(['workspace_id' => $ws, 'name' => 'Audience ' . sdxN()] + $plus);
+        $audience = static fn (array $plus = []): int => (int) DB::table('email_audiences')->insertGetId(['workspace_id' => $ws, 'name' => 'Audience ' . sdxN(), 'refreshed_at' => now()] + $plus);
         $a = $audience();
         $e1 = sdxEntreprise($ws);
         $c1 = sdxContact($ws, $e1, 'audrey.cible@a.example.test');

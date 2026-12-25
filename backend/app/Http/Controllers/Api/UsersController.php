@@ -8,6 +8,7 @@ use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\User;
 use App\Services\Auth\DeconnexionPartout;
 use App\Services\Auth\DernierProprietaire;
+use App\Support\PanneSansCoordonnee;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -63,8 +64,7 @@ class UsersController extends ApiController
                 'last_login_at' => $u->last_login_at,
             ])->all()]);
         } catch (\Throwable $e) {
-            Log::error('users.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('users.index failed', $e);
 
             return $this->ok(['data' => [], 'degraded' => true]);
         }
@@ -314,11 +314,7 @@ class UsersController extends ApiController
             // On journalise SANS le lien : il vaut mot de passe pendant une
             // heure, et les journaux sont lus par plus de monde qu'une boite aux
             // lettres.
-            Log::error('invitation.envoi_echoue', [
-                'user_id' => $compte->id,
-                'exception' => $e->getMessage(),
-            ]);
-            report($e);
+            PanneSansCoordonnee::journaliser('invitation.envoi_echoue', $e, ['user_id' => $compte->id]);
 
             return false;
         }

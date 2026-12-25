@@ -523,6 +523,8 @@ export interface components {
             /** @description Nul = non estimé (jamais égal à `total` par défaut) ; l'estimation vraie se lit par la route d'estimation. */
             joignables: number | null;
             libelle: string;
+            /** @description Présent pour un segment. Vrai pendant son calcul, ou si le dernier n'est pas allé au bout ; `total` est alors incomplet et l'estimation répond 409 `segment_incomplet`. */
+            provisoire?: boolean;
             reference: string;
             total: number;
             type: components["schemas"]["TypeCible"];

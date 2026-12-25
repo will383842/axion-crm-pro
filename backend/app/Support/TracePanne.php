@@ -5,24 +5,39 @@ namespace App\Support;
 use Throwable;
 
 /**
- * Ce qu'on journalise d'une exception : sa classe, son code et l'endroit de l'application d'où elle vient. JAMAIS son message : celui
- * d'une erreur SQL recopie la requête et ses valeurs (adresse, numéro).
+ * Ce qu'on journalise d'une exception : sa classe, son code, l'endroit de l'application d'où elle vient, ses causes (classe et code) et les
+ * derniers appels de `app/`. JAMAIS un message ni un argument : ceux d'une erreur SQL recopient la requête et ses valeurs (adresse, numéro).
  */
 final class TracePanne
 {
-    /** @return array{exception: class-string<Throwable>, code: string, lieu: string} */
+    private const APPELS = 5;
+
+    /** @return array{exception: class-string<Throwable>, code: string, lieu: string, causes: list<string>, appels: list<string>} */
     public static function de(Throwable $e): array
     {
-        // Une erreur SQL naît dans le cadre : le premier fichier de `app/` dit d'où la requête est partie.
-        $lieu = $e->getFile() . ':' . $e->getLine();
+        $causes = [];
+        for ($origine = $e; ($cause = $origine->getPrevious()) !== null; $origine = $cause) {
+            $causes[] = $cause::class . ' (' . (CodeErreurSql::de($cause) ?? $cause->getCode()) . ')';
+        }
+
+        return [
+            'exception' => $e::class, 'code' => CodeErreurSql::de($e) ?? (string) $e->getCode(),
+            // Une erreur SQL naît dans le cadre : le premier fichier de `app/` dit d'où la requête est partie.
+            'lieu' => basename(self::appels($e)[0] ?? $e->getFile() . ':' . $e->getLine()),
+            'causes' => $causes, 'appels' => array_slice(self::appels($origine), 0, self::APPELS), // depuis la première cause : le chemin le plus long
+        ];
+    }
+
+    /** @return list<string> les appels de `app/`, du plus profond au plus haut, en `app/…/Fichier.php:ligne` */
+    private static function appels(Throwable $e): array
+    {
+        $appels = [];
         foreach ([['file' => $e->getFile(), 'line' => $e->getLine()], ...$e->getTrace()] as $appel) {
-            $fichier = $appel['file'] ?? '';
-            if (str_starts_with($fichier, app_path())) {
-                $lieu = $fichier . ':' . ($appel['line'] ?? 0);
-                break;
+            if (str_starts_with($appel['file'] ?? '', app_path() . DIRECTORY_SEPARATOR)) {
+                $appels[] = 'app/' . substr($appel['file'], strlen(app_path()) + 1) . ':' . ($appel['line'] ?? 0);
             }
         }
 
-        return ['exception' => $e::class, 'code' => CodeErreurSql::de($e) ?? (string) $e->getCode(), 'lieu' => basename($lieu)];
+        return $appels;
     }
 }

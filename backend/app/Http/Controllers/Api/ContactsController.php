@@ -10,9 +10,9 @@ use App\Models\Contact;
 use App\Support\ContactQueryFilters;
 use App\Support\EntreprisesFermees;
 use App\Support\MasquageCoordonnees;
+use App\Support\PanneSansCoordonnee;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Spatie\QueryBuilder\QueryBuilder;
 
@@ -92,8 +92,7 @@ class ContactsController extends ApiController
                 'meta' => $this->meta($page->total(), $page->perPage(), $page->currentPage(), $page->lastPage()),
             ]);
         } catch (\Throwable $e) {
-            Log::error('contacts.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('contacts.index failed', $e);
 
             return $this->ok([
                 'data' => [],

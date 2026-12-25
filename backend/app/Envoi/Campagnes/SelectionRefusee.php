@@ -22,6 +22,12 @@ final class SelectionRefusee extends \RuntimeException
         return new self('cible_introuvable', false, 'La cible de la campagne est introuvable.');
     }
 
+    /** Segment en calcul, ou dernier calcul pas allé au bout : ses membres sont vides ou partiels. */
+    public static function segmentIncomplet(string $message): self
+    {
+        return new self('segment_incomplet', true, $message);
+    }
+
     public static function cibleNonSupportee(): self
     {
         return new self('cible_non_supportee', false, 'Une cible par identifiants de contacts n\'est pas prise en charge.');

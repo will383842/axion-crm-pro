@@ -5,6 +5,7 @@ namespace App\Services\Audiences;
 use App\Models\EmailAudience;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -22,6 +23,40 @@ final class SuiviCalcul
 
     /** Laravel marque le lot fini juste AVANT le rappel qui écrit la date : entre les deux, le calcul n'est pas coupé. */
     private const CLOTURE_SECONDES = 120;
+
+    /** Au-delà, l'écran ne promet plus que le calcul avance (même durée que `AlerteMiseAJour`). */
+    public const LONG_HEURES = 3;
+
+    public const EN_COURS = 'Le segment choisi est en cours de calcul : son nombre de membres est provisoire.';
+
+    public const LONG = 'Le calcul du segment choisi dure plus longtemps que prévu, son nombre de membres est provisoire. S’il n’avance plus, ouvrez le segment et cliquez sur « Mettre à jour ».';
+
+    public const COUPE = 'Le segment choisi n’est pas complet : son calcul n’a pas encore eu lieu, ou n’est pas allé au bout. Ouvrez le segment et cliquez sur « Mettre à jour ».';
+
+    /**
+     * Les segments à la composition INCOMPLÈTE, avec la phrase à dire ; un segment absent de la réponse est complet. `refreshed_at` seul fait foi :
+     * vidé dans la transaction qui vide les membres, posé seulement quand un calcul est allé au bout. À appeler dans le contexte de l'espace.
+     *
+     * @param  list<int>  $ids
+     * @return array<int, string>
+     */
+    public static function incomplets(string $ws, array $ids): array
+    {
+        $sansDate = $ids === [] ? [] : array_values(DB::table('email_audiences')->where('workspace_id', $ws)->whereIn('id', $ids)
+            ->whereNull('refreshed_at')->whereNull('deleted_at')->pluck('id')->map(static fn ($id): int => (int) $id)->all());
+        $enCours = $sansDate === [] ? [] : self::enCalcul($sansDate, $sansDate);
+        $phrases = [];
+        foreach ($sansDate as $id) {
+            $debut = $enCours[$id] ?? null;
+            $phrases[$id] = match (true) {
+                $debut === null => self::COUPE,
+                $debut->lt(now()->subHours(self::LONG_HEURES)) => self::LONG,
+                default => self::EN_COURS,
+            };
+        }
+
+        return $phrases;
+    }
 
     /**
      * Le début du calcul en cours, par segment. Seul le DERNIER lot compte : un lot plus ancien, même non fini, est dépassé.
@@ -98,6 +133,27 @@ final class SuiviCalcul
             ->all();
     }
 
+    /**
+     * Les calculs en cours, et ceux en clôture : lot fini à l'instant, date pas encore écrite. Un lot annulé n'est ni l'un ni l'autre.
+     *
+     * @param  list<int>  $ids
+     * @param  list<int>  $sansDate  ceux de `$ids` qui n'ont pas de date
+     * @return array<int, Carbon>
+     */
+    private static function enCalcul(array $ids, array $sansDate): array
+    {
+        $lots = self::derniersLots($ids);
+        $enCours = self::vivants($lots);
+        foreach ($sansDate as $id) {
+            $lot = $lots[$id] ?? null;
+            if ($lot?->fini_le !== null && $lot->fini_le >= now()->getTimestamp() - self::CLOTURE_SECONDES) {
+                $enCours[$id] = self::instant($lot->debut);
+            }
+        }
+
+        return $enCours;
+    }
+
     private static function instant(int $secondes): Carbon
     {
         return Carbon::createFromTimestamp($secondes, config('app.timezone'));
@@ -112,15 +168,9 @@ final class SuiviCalcul
     public static function pour(iterable $segments): array
     {
         $segments = collect($segments)->keyBy('id');
-        $lots = self::derniersLots(array_values($segments->map(static fn (EmailAudience $s): int => $s->id)->all()));
-        $enCours = self::vivants($lots);
+        $ids = static fn (Collection $liste): array => array_values($liste->map(static fn (EmailAudience $s): int => $s->id)->all());
         $sansDate = $segments->whereNull('refreshed_at');
-        foreach ($sansDate as $s) {
-            $lot = $lots[$s->id] ?? null;
-            if ($lot?->fini_le !== null && $lot->fini_le >= now()->getTimestamp() - self::CLOTURE_SECONDES) {
-                $enCours[$s->id] = self::instant($lot->debut);
-            }
-        }
+        $enCours = self::enCalcul($ids($segments), $ids($sansDate));
         $journal = $sansDate->isEmpty() ? collect() : DB::table('business_events')
             ->whereIn('workspace_id', $sansDate->pluck('workspace_id')->unique()->values())
             ->where('resource_type', 'audience')

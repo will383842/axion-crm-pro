@@ -22,7 +22,7 @@ import {
   quand,
   tonIntervention,
 } from "@/features/evenements/libelles";
-import { QueryErrorState } from "@/components/ui";
+import { LinkedinMasque, QueryErrorState } from "@/components/ui";
 import { api, qualifierErreur } from "@/lib/api";
 import { RelanceEnLecture } from "@/features/evenements/RelanceEnLecture";
 import { useMesPermissions } from "@/lib/permissions";
@@ -59,6 +59,8 @@ type Fiche = FederationResume & {
   sector_main: string | null;
   website: string | null;
   linkedin_url: string | null;
+  /** Le profil existe, mais ce compte ne voit pas les coordonnées (le lien vaut alors `null`). */
+  linkedin_masque?: boolean;
   phone: string | null;
   email_generic: string | null;
   contact_form_url: string | null;
@@ -84,6 +86,7 @@ type Fiche = FederationResume & {
     email: string | null;
     phone: string | null;
     linkedin_url: string | null;
+    linkedin_masque?: boolean;
     informe: boolean;
   }[];
   evenements: {
@@ -240,7 +243,7 @@ export function FederationDetailPage() {
                 <Lien href={f.website}>Ouvrir</Lien>
               </Ligne>
               <Ligne label="LinkedIn">
-                <Lien href={f.linkedin_url}>Ouvrir</Lien>
+                {f.linkedin_masque === true ? <LinkedinMasque /> : <Lien href={f.linkedin_url}>Ouvrir</Lien>}
               </Ligne>
               <Ligne label="Formulaire">
                 <Lien href={f.contact_form_url}>Ouvrir</Lien>
@@ -362,7 +365,7 @@ export function FederationDetailPage() {
                         <td className="py-1.5 pr-3 text-slate-600">{c.role ?? "—"}</td>
                         <td className="py-1.5 pr-3 text-slate-600">{c.email ?? "—"}</td>
                         <td className="py-1.5 pr-3">
-                          <Lien href={c.linkedin_url}>Profil</Lien>
+                          {c.linkedin_masque === true ? <LinkedinMasque /> : <Lien href={c.linkedin_url}>Profil</Lien>}
                         </td>
                         <td className="py-1.5 pr-3 text-slate-600">
                           {c.informe ? "Oui" : "Non — mention au premier message"}

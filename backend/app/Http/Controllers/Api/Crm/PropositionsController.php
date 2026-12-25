@@ -188,6 +188,7 @@ class PropositionsController extends ConsoleController
         return match ($champ) {
             'phone' => MasquageCoordonnees::telephone($valeur),
             'email_generic' => MasquageCoordonnees::email($valeur),
+            'linkedin_url' => $valeur === null ? null : MasquageCoordonnees::sansProfil($valeur),
             default => $valeur,
         };
     }

@@ -37,6 +37,7 @@ export { PageHeader, LiveBadge, TitreDansOngletContext, type PageHeaderProps } f
 export { Toolbar, SearchInput } from './Toolbar';
 export { Avatar } from './Avatar';
 export { Stat } from './Stat';
+export { LinkedinMasque } from './LinkedinMasque';
 export { Input, type InputProps } from './Input';
 // D26-010 — le compteur qui rend visible une troncature jusque-là silencieuse.
 export { CompteurDeSaisie, type CompteurDeSaisieProps } from './CompteurDeSaisie';

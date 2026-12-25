@@ -113,6 +113,8 @@ class LectureJournal
                 $d[$cle] = '***';
             } elseif (is_string($valeur) && str_contains($valeur, '@')) {
                 $d[$cle] = MasquageCoordonnees::email($valeur);
+            } elseif (is_string($valeur)) {
+                $d[$cle] = MasquageCoordonnees::sansProfil($valeur);
             }
         }
 

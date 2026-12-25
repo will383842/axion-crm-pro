@@ -6,6 +6,8 @@ use App\Crm\Doublons\FusionFiches;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\StatutOpposition;
+use App\Envoi\Conformite\RegistreOppositionLinkedin;
+use App\Envoi\Desinscription\VerrouDuRefus;
 use App\Envoi\Imap\AdresseParEmpreinteCrm;
 use App\Support\LinkedinSlug;
 use App\Support\ListeSuppression;
@@ -17,20 +19,25 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * Peut-on écrire à la personne de cette réponse ? LECTURE SEULE, avec les règles des campagnes (`StatutOpposition`, `NePasDemarcher`), sur :
- *  - ses adresses : celle qui a répondu, celle de la fiche (geste « fiche » ou inscription), celle à qui on avait écrit ;
- *  - un STOP reçu d'une AUTRE adresse, si sa réponse est liée à la même fiche de personne (même règle que l'écran ; le registre, lui, n'oppose
- *    que des adresses) ou à son homonyme d'une fusion. Une fiche sans nom, ou l'adresse générale d'une entreprise, n'est pas une personne ;
- *  - le profil LinkedIn de ces fiches, et de toute fiche qui porte une de ces adresses : opposé, il ferme la personne partout ;
+ *  - ses adresses : celle qui a répondu, celle de la fiche (geste « fiche », inscription, ou à défaut l'adresse à qui on avait écrit), celle à qui on avait écrit ;
+ *  - un STOP reçu d'une AUTRE adresse, si sa réponse est liée à la même fiche de personne ou à son homonyme d'une fusion (même règle que l'écran ; le registre, lui, n'oppose
+ *    que des adresses). Une fiche sans nom, ou l'adresse générale d'une entreprise, n'est pas une personne ;
+ *  - le profil LinkedIn de ces fiches, de leurs homonymes, et de toute fiche qui porte une de ces adresses : opposé, il ferme la personne partout ;
  *  - ses organisations : celles des fiches et des inscriptions, avec toutes les fiches fusionnées avec elles.
  * Une opposition au téléphone (`NumeroOppose`) ne ferme que l'appel et le SMS (ADR-V2-canaux) : elle ne compte pas ici.
  * Échec fermé : une lecture impossible vaut refus. Adresse d'origine introuvable en clair : jugée par son empreinte ; le doute restant (alias,
  * domaine) vaut refus tant qu'une personne connectée ne l'a pas levé expressément (`ServiceReponses::DOUTE_LEVE`), même réponse déjà reliée.
  *
  * @phpstan-import-type LigneReponse from ServiceReponses
+ *
+ * @phpstan-type Qui array{adresses: array<int|string, array{email: ?string, siren: null, empreinte?: string}>, proches: list<array{email: string, siren: null}>, autres: list<string>, profils: list<string>, sirens: list<string>, doute: bool}
  */
 final class RefusDeRepondre
 {
     public const ILLISIBLE = 'opposition_illisible';
+
+    /** Lectures de la liste (adresses, profils, SIREN) à verrouiller : elle a pu changer pendant qu'on prenait les verrous. */
+    public const LECTURES = 4;
 
     public const PHRASES = [
         'personne_opposee' => 'Cette personne est à l’écart des envois : on ne lui écrit plus. Votre réponse n’est pas partie.',
@@ -47,12 +54,13 @@ final class RefusDeRepondre
      *
      * @param  LigneReponse  $l
      * @param  \Closure(list<int>): list<string>  $adressesDesPersonnes  fiches => empreintes des adresses de leurs réponses
+     * @param  bool  $verrouiller  pour réserver un départ : prend, jusqu'à la fin de la transaction, les verrous de tous ces refus ({@see VerrouDuRefus})
      * @return key-of<self::PHRASES>|null
      */
-    public function motif(string $ws, object $l, \Closure $adressesDesPersonnes): ?string
+    public function motif(string $ws, object $l, \Closure $adressesDesPersonnes, bool $verrouiller = false): ?string
     {
         try {
-            return DB::transaction(fn (): ?string => $this->lire($ws, $l, $adressesDesPersonnes)); // point de reprise : une lecture en échec n'avorte rien d'autre
+            return DB::transaction(fn (): ?string => $this->lire($ws, $l, $adressesDesPersonnes, $verrouiller)); // point de reprise : une lecture en échec n'avorte rien d'autre
         } catch (\Throwable $e) {
             // Le message d'une erreur SQL porte les adresses lues : seule sa classe est notée.
             Log::error('envoi.repondre_opposition_illisible : réponse refusée par défaut.', ['workspace_id' => $ws, 'classe' => $e::class]);
@@ -66,16 +74,58 @@ final class RefusDeRepondre
      * @param  \Closure(list<int>): list<string>  $adressesDesPersonnes
      * @return key-of<self::PHRASES>|null
      */
-    private function lire(string $ws, object $l, \Closure $adressesDesPersonnes): ?string
+    private function lire(string $ws, object $l, \Closure $adressesDesPersonnes, bool $verrouiller): ?string
+    {
+        $qui = $this->aJuger($ws, $l, $adressesDesPersonnes);
+        // Les verrous d'abord, les registres ensuite. La liste est relue sous ses verrous, jusqu'à ne plus changer.
+        for ($pris = [], $lectures = 1; $verrouiller && ($manquants = array_diff(self::cles($ws, $qui), $pris)) !== []; $lectures++) {
+            if ($lectures >= self::LECTURES) {
+                throw new \RuntimeException('Les adresses de cette personne changent sans cesse.');
+            }
+            foreach ($manquants as $cle) {
+                VerrouDuRefus::essayer($cle) || throw new \RuntimeException('Un refus de cette personne est en train de s’écrire.');
+            }
+            $pris = [...$pris, ...$manquants];
+            $qui = $this->aJuger($ws, $l, $adressesDesPersonnes);
+        }
+
+        $statut = app(StatutOpposition::class);
+        $adresses = $qui['adresses'];
+        if (self::uneOpposee($statut->pourLignes($ws, [...array_values($adresses), ...$qui['proches']], sansRebondsDurs: true)) || in_array(true, $statut->profilsOpposes($ws, $qui['profils']), true) || self::unStop($ws, $qui['autres'])) {
+            return 'personne_opposee';
+        }
+        if (self::uneOpposee($statut->pourLignes($ws, array_map(static fn (string $s): array => ['email' => null, 'siren' => $s], $qui['sirens']))) || NePasDemarcher::exclues($ws, $qui['sirens']) !== []) {
+            return 'organisation_ecartee';
+        }
+        if (self::uneOpposee($statut->pourLignes($ws, $adresses))) {
+            return 'adresse_fermee'; // seuls restent les rebonds et la syntaxe
+        }
+
+        return $qui['doute'] && ! $l->doute_leve ? 'origine_introuvable' : null;
+    }
+
+    /**
+     * Tout ce dont un refus fermerait cette réponse. Aucun registre d'opposition n'est lu ici.
+     *
+     * @param  LigneReponse  $l
+     * @param  \Closure(list<int>): list<string>  $adressesDesPersonnes
+     * @return Qui
+     */
+    private function aJuger(string $ws, object $l, \Closure $adressesDesPersonnes): array
     {
         $inscriptions = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('id', $this->effets->conversation($ws, $l))
             ->get(['contact_id', 'entreprise_id', 'empreinte_adresse', 'repli_generique']);
+        $liees = array_filter([$l->contact_id, ...$inscriptions->pluck('contact_id')->all()]);
+        // Adresse d'origine sans inscription : aucune ne dit de qui elle est. Les fiches qui la portent comptent alors comme liées (entreprise, alias, autres réponses).
+        $origine = trim((string) $l->emp_dest);
+        $inscrite = $inscriptions->contains(static fn (object $i): bool => trim((string) $i->empreinte_adresse) === $origine);
+        $porteuses = $origine === '' || $inscrite ? [] : array_values(array_diff(AdresseParEmpreinteCrm::fiches($ws, $origine), $liees));
         // Corbeille comprise : une opposition y survit.
-        $fiches = DB::table('contacts')->where('workspace_id', $ws)->whereIn('id', array_filter([$l->contact_id, ...$inscriptions->pluck('contact_id')->all()]))
+        $fiches = DB::table('contacts')->where('workspace_id', $ws)->whereIn('id', [...$liees, ...$porteuses])
             ->get(['id', 'email', 'linkedin_url', 'company_id', 'first_name', 'last_name', 'deleted_at']);
 
         $adresses = []; // empreinte => adresse
-        foreach ([Crypt::decryptString($l->expediteur_chiffre), ...$fiches->pluck('email')->filter()->all()] as $adresse) {
+        foreach ([Crypt::decryptString($l->expediteur_chiffre), ...$fiches->whereNotIn('id', $porteuses)->pluck('email')->filter()->all()] as $adresse) {
             $adresses[ListeSuppression::empreinte((string) $adresse)] = ['email' => (string) $adresse, 'siren' => null];
         }
         $doute = false;
@@ -83,43 +133,43 @@ final class RefusDeRepondre
             $empreinte = trim((string) $empreinte);
             if (! isset($adresses[$empreinte])) {
                 $vivante = AdresseParEmpreinteCrm::trouver($ws, $empreinte);
-                // La corbeille sert à refuser, jamais à lever le doute : l'entreprise et les autres réponses de cette fiche ne sont pas lues ici.
+                // La corbeille sert à refuser, jamais à lever le doute.
                 $clair = $vivante ?? AdresseParEmpreinteCrm::trouverEnCorbeille($ws, $empreinte);
                 $adresses[$empreinte] = ['email' => $clair, 'siren' => null] + ($clair === null ? ['empreinte' => $empreinte] : []);
                 $doute = $doute || $vivante === null;
             }
         }
 
-        $personnes = self::avecHomonymes($ws, self::personnes($l, $inscriptions, $fiches));
+        $personnes = self::avecHomonymes($ws, self::personnes($l, $inscriptions, $fiches, $porteuses));
+        $autres = $adressesDesPersonnes($personnes);
         $clairs = array_values(array_filter(array_column($adresses, 'email')));
         $proches = self::adressesProches($ws, $personnes, $clairs, $fiches->pluck('company_id')->filter()->all());
-        $statut = app(StatutOpposition::class);
-        $profils = [...$fiches->pluck('linkedin_url')->all(), ...DB::table('contacts')->where('workspace_id', $ws)->whereIn('email', $clairs)
+        $profils = [...$fiches->pluck('linkedin_url')->all(), ...DB::table('contacts')->where('workspace_id', $ws)
+            ->where(static fn (Builder $q) => $q->whereIn('email', $clairs)->orWhereIn('id', $personnes)) // `$personnes` : l'homonyme compte aussi
             ->whereNotNull('linkedin_url')->select(['linkedin_url', 'deleted_at'])->pluck('linkedin_url')->all()];
-        if (self::uneOpposee($statut->pourLignes($ws, [...array_values($adresses), ...$proches], sansRebondsDurs: true)) || self::profilOppose($ws, $statut, $profils) || self::unStop($ws, $adressesDesPersonnes($personnes))) {
-            return 'personne_opposee';
-        }
+        // Un lien illisible (page d'entreprise…) n'est la preuve d'aucun refus : `profilsOpposes` seul le compterait opposé.
+        $profils = array_values(array_filter($profils, static fn (mixed $p): bool => is_string($p) && LinkedinSlug::normalize($p) !== null));
         $sirens = self::sirens($ws, [...$inscriptions->pluck('entreprise_id')->all(), ...$fiches->pluck('company_id')->all()]);
-        if (self::uneOpposee($statut->pourLignes($ws, array_map(static fn (string $s): array => ['email' => null, 'siren' => $s], $sirens))) || NePasDemarcher::exclues($ws, $sirens) !== []) {
-            return 'organisation_ecartee';
-        }
-        if (self::uneOpposee($statut->pourLignes($ws, $adresses))) {
-            return 'adresse_fermee'; // seuls restent les rebonds et la syntaxe
-        }
 
-        return $doute && ! $l->doute_leve ? 'origine_introuvable' : null;
+        return ['adresses' => $adresses, 'proches' => $proches, 'autres' => $autres, 'profils' => $profils, 'sirens' => $sirens, 'doute' => $doute];
     }
 
     /**
-     * Un lien illisible (page d'entreprise…) n'est la preuve d'aucun refus : `profilsOpposes` seul le compterait opposé.
+     * Les verrous des refus qui fermeraient cette réponse.
      *
-     * @param  array<int, mixed>  $liens
+     * @param  Qui  $qui
+     * @return list<string>
      */
-    private static function profilOppose(string $ws, StatutOpposition $statut, array $liens): bool
+    private static function cles(string $ws, array $qui): array
     {
-        $lisibles = array_values(array_filter($liens, static fn (mixed $l): bool => is_string($l) && LinkedinSlug::normalize($l) !== null));
+        $clairs = array_filter(array_column([...array_values($qui['adresses']), ...$qui['proches']], 'email'));
+        $formes = array_map(ListeSuppression::empreinte(...), array_merge([], ...array_map(FormesAdresse::variantes(...), array_values($clairs))));
 
-        return in_array(true, $statut->profilsOpposes($ws, $lisibles), true);
+        return array_values(array_unique([
+            ...array_map(static fn (int|string $e): string => VerrouDuRefus::adresse($ws, (string) $e), [...array_keys($qui['adresses']), ...$qui['autres'], ...$formes]),
+            ...array_map(static fn (string $p): string => VerrouDuRefus::profil($ws, RegistreOppositionLinkedin::empreinte((string) LinkedinSlug::normalize($p))), $qui['profils']),
+            ...array_map(VerrouDuRefus::siren(...), $qui['sirens']),
+        ]));
     }
 
     /**
@@ -138,12 +188,13 @@ final class RefusDeRepondre
      * @param  LigneReponse  $l
      * @param  Collection<int, \stdClass>  $inscriptions
      * @param  Collection<int, \stdClass>  $fiches
+     * @param  list<int>  $porteuses  fiches qui portent l'adresse d'origine
      * @return list<int> les fiches de personne (nommées) liées à cette réponse, hors adresse générale
      */
-    private static function personnes(object $l, Collection $inscriptions, Collection $fiches): array
+    private static function personnes(object $l, Collection $inscriptions, Collection $fiches, array $porteuses): array
     {
         $nommees = $fiches->filter(static fn (object $f): bool => trim($f->first_name . $f->last_name) !== '')->pluck('id');
-        $liees = $inscriptions->where('repli_generique', false)->pluck('contact_id')->push($l->contact_id)->filter();
+        $liees = $inscriptions->where('repli_generique', false)->pluck('contact_id')->push($l->contact_id, ...$porteuses)->filter();
 
         return array_values(array_map(intval(...), $nommees->intersect($liees)->all()));
     }

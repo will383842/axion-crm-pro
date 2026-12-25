@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Desinscription;
 
+use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Outbound\TransmissionsSortantes;
@@ -55,7 +56,8 @@ final class EnregistrerOpposition
                 return false;
             }
 
-            DB::transaction(function () use ($inscription, $workspaceId, $canal): void {
+            VerrousContacts::rejouer(fn () => DB::transaction(function () use ($inscription, $workspaceId, $canal): void {
+                VerrouDuRefus::prendre(VerrouDuRefus::adresse($workspaceId, (string) $inscription->empreinte_adresse));
                 $inseree = DB::affectingStatement(
                     'INSERT INTO envoi_oppositions (workspace_id, lien_id, empreinte_adresse, canal)
                      VALUES (?, ?, ?, ?) ON CONFLICT (lien_id) DO NOTHING',
@@ -80,7 +82,7 @@ final class EnregistrerOpposition
                 if ($portee === 'business') { // MC-08 : ses transmissions d'apporteur, dans la transaction du geste (`TerminerEffetsOpposition` reprend)
                     (new TransmissionsSortantes)->signalerSansBloquer(PersonneDuRefus::parEmpreinte($empreinte), 'desinscription_lien', $canal);
                 }
-            });
+            }), VerrousContacts::STOP_PERDU);
 
             $opposition = DB::table('envoi_oppositions')->where('workspace_id', $workspaceId)->where('lien_id', $inscription->id)->first();
             if ($opposition !== null) {

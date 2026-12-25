@@ -19,11 +19,13 @@ final class CodeErreurSql
     {
         $code = null;
         for ($cause = $e; $cause !== null; $cause = $cause->getPrevious()) {
+            /** @var mixed $brut */
+            $brut = $cause->getCode(); // une exception peut y mettre n'importe quoi, même un tableau
             $lu = match (true) {
                 $cause instanceof ErreurDeLaBase, $cause instanceof OppositionsIllisibles => $cause->sqlstate,
                 $cause instanceof DelaiRequeteDepassee => DelaiRequeteSql::SQLSTATE_ANNULEE,
                 $cause instanceof DeadlockException => '40P01', // Laravel y perd le code ; la cause, plus loin, le redonne
-                $cause instanceof PDOException => (string) $cause->getCode(),
+                $cause instanceof PDOException && is_scalar($brut) => (string) $brut,
                 default => null,
             };
             if ($lu !== null && preg_match('/^[0-9A-Z]{5}$/', $lu) === 1 && ($code === null || $lu !== self::TRANSACTION_ANNULEE)) {

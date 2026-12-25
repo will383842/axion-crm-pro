@@ -235,6 +235,7 @@ final class ReseauEnrichissementIngest
             $efface = ! $this->carnetOppose($espace, $carnet) && CauseEffacement::seule($espace, [self::siren($d['entreprise'])], [AppliquerEnrichissement::enPersonne($personne), ...$connues], $effacee);
             // Il en reste alors une empreinte à clé du nom : retransmise dans ce carnet sous une autre adresse, elle est reconnue.
             $trace = $efface && $personne !== null ? TransmissionsDuDemandeur::traceDuNom($carnet, $personne, $effacee || $this->estLaPersonneEffacee($espace, $personne, $connues)) : [];
+            $efface || TransmissionsDuDemandeur::avantDeVider($espace, $carnet, null, $connues, $personne);
             $this->inserer($base + ['charge' => json_encode((object) $trace, JSON_THROW_ON_ERROR), 'candidats' => '[]', 'action_proposee' => 'a_arbitrer', 'statut' => 'opposee', 'lot_id' => $efface ? self::empreinteEffacement($carnet) : self::empreinteCarnet($carnet)]);
             $efface || $this->ecarterCarnet($espace, $carnet);
 

@@ -5,12 +5,14 @@ namespace App\Http\Controllers\Internal;
 use App\Crm\Ingest\RapprochementApporteur;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
 use App\Http\Controllers\Controller;
+use App\Support\PanneSansCoordonnee;
 use App\Support\Partners\IdempotencePartners;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Throwable;
 
 /**
  * MC-03 — `POST /api/internal/partners/v1/reseau-enrichissement-contact` : contact transmis par un apporteur (plan 14 §3).
@@ -93,6 +95,16 @@ class ReseauEnrichissementContactController extends Controller
             return response()->json(['erreur' => 'hors_perimetre'], 422); // v1 : pas de journaliste personne
         }
 
+        try {
+            return $this->recevoir($request, $d);
+        } catch (Throwable $e) {
+            return PanneSansCoordonnee::repondre($e, 'reseau-enrichissement-contact en erreur'); // rien n'est mémorisé : la même clé retente
+        }
+    }
+
+    /** @param  array<string, mixed>  $d  corps validé */
+    private function recevoir(Request $request, array $d): JsonResponse
+    {
         $cible = DB::table('workspaces')->where('slug', (string) config('crm.ingest.business_workspace'))->value('id');
         if (! is_string($cible)) {
             return response()->json(['erreur' => 'espace_absent'], 503);

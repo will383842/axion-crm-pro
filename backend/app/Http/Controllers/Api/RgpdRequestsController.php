@@ -400,9 +400,11 @@ class RgpdRequestsController extends ApiController
         // « demande_site » (hors liste blanche CRM) → rien n'est émis, ni à chaud ni par le rattrapage.
         // Annulée par un interblocage, elle est rejouée entière : jamais perdue, un seul avis.
         $vues = new FichesVues;
-        $transmissions = new TransmissionsDuDemandeur;
+        $transmissions = new TransmissionsDuDemandeur(opposition: true);
         $transmises = VerrousContacts::rejouer(fn (): array => DB::transaction(function () use ($email, $demandeDuSite, $vues, $transmissions): array {
             $source = $demandeDuSite ? OppositionSortante::SOURCE_DEMANDE_SITE : 'gdpr_art21_console';
+            // Les verrous d'abord, comme pour un effacement ou une opposition reçue du site ; le registre ensuite, dans la même transaction : tout ou rien.
+            $transmises = $this->erasure->opposerAuTelephone($email, $source, 'gdpr_art21', $vues, $transmissions);
             $this->dedup->addOptOut(
                 $email,
                 null,
@@ -410,7 +412,6 @@ class RgpdRequestsController extends ApiController
                 reason: 'gdpr_art21',
                 scopes: DeduplicationService::UNIVERS_OPPOSITION,
             );
-            $transmises = $this->erasure->opposerAuTelephone($email, $source, 'gdpr_art21', $vues, $transmissions);
 
             if ($demandeDuSite) {
                 return $transmises;

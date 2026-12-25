@@ -91,7 +91,7 @@ return [
     // Identifiants (UUID) des opérateurs plateforme, seuls à pouvoir forcer. Vide = personne.
     'operateurs_plateforme' => array_values(array_filter(array_map('trim', explode(',', (string) env('ENVOI_OPERATEURS_PLATEFORME', ''))))),
     // K1 — serveur d'envoi (ADR K0 D3/D7). TOUT vient de l'environnement ; jamais de fichier ni de secret dans le
-    // dépôt. L'adresse n'est PAS lue en base. Appels réels bloqués tant que `reel_actif` est faux.
+    // dépôt. Un accès enregistré depuis le CRM (D7 bis, `envoi_serveurs_acces`) passe devant, pour SA source. Appels réels bloqués tant que `reel_actif` est faux.
     // Interrupteur PROPRE à K1 (faux par défaut), en plus de `reel_actif` : les deux doivent être vrais.
     'k1_actif' => filter_var(env('ENVOI_K1_ACTIF', false), FILTER_VALIDATE_BOOLEAN) === true,
     'serveur' => [
@@ -100,6 +100,9 @@ return [
         'secrets' => (array) json_decode((string) env('ENVOI_SERVEUR_SECRETS', '{}'), true), // {"source":"secret"}
         'cle_id' => (string) env('ENVOI_SERVEUR_CLE_ID', '1'),              // identifiant « k= » par défaut (pas un secret)
         'cles' => (array) json_decode((string) env('ENVOI_SERVEUR_CLE_IDS', '{}'), true),
+        // EM-13 (D7 bis) — clé de chiffrement SÉPARÉE des accès enregistrés depuis le CRM : « base64: » + 32 octets, jamais APP_KEY.
+        // Absente ou invalide => aucun enregistrement. La changer rend les accès enregistrés illisibles (appels refusés, à ressaisir).
+        'acces_cle' => (string) env('ENVOI_SERVEUR_ACCES_CLE', ''),
         // TLS mutuel + AC privée : OBLIGATOIRES dès que `reel_actif` est vrai (refus sinon, aucun repli public).
         'ca_path' => (string) env('ENVOI_SERVEUR_CA_PATH', ''),             // AC privée épinglée (chemin)
         'client_cert_path' => (string) env('ENVOI_SERVEUR_CLIENT_CERT_PATH', ''),

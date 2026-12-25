@@ -187,6 +187,24 @@
 - Charge du tirage : négligeable.
 - Latence des retraits : inchangée (commande `retirer` directe).
 
+## D7 bis. L'accès au serveur d'envoi peut se régler dans le CRM (avenant)
+- Statut : ACCEPTÉ par le responsable du projet. Date : 25/12/2026 (fiche EM-13).
+- Remplace, pour ces quatre valeurs seulement, « Le CRM n'a besoin que de variables d'environnement » (D7) et « l'URL vient de la configuration d'environnement uniquement » (section 11, K1). Le reste de D7 est inchangé.
+
+**Décision.** L'URL du serveur, le secret HMAC, l'AC épinglée et le certificat client (avec sa clé) peuvent être enregistrés en base, par espace et par source.
+
+**Règles**
+1. **Chiffrement.** Ces valeurs sont chiffrées par une clé d'application SÉPARÉE, `ENVOI_SERVEUR_ACCES_CLE`, différente de `APP_KEY`. Clé absente ou invalide : l'enregistrement est refusé avec une phrase claire. Les valeurs ne sont jamais relues par l'API ni journalisées. Les certificats restent en mémoire, jamais sur le disque.
+2. **Changement.** Créer, modifier ou retirer exige `workspaces.manage` ET un code à usage unique envoyé au propriétaire de l'espace : 10 minutes, 5 essais au plus, comptés même en parallèle. Tout changement retire le feu vert, dans la même transaction.
+3. **Anti-SSRF, tout obligatoire.** https et port 443 seulement ; IPv4 forcée ; nom résolu puis vérifié à la saisie ET à chaque connexion (adresses privées, boucle locale, lien local, CGNAT, multidiffusion et réservées refusées) ; adresse résolue épinglée pour la connexion ; aucune redirection ; aucun mandataire ; délai court (5 s pour se connecter, 10 s en tout).
+4. **Hors de portée de la console.** `ENVOI_REEL_ACTIF`, la clé séparée et la liste des domaines DKIM autorisés restent dans l'environnement.
+5. **Repli.** Sans accès en base, le comportement par l'environnement est inchangé. Un accès en base illisible (clé perdue ou changée) est un REFUS, jamais un retour silencieux à l'environnement.
+6. **Lecture.** L'écran « Mise en route » lit l'état en base, sans aucun appel réseau dans la requête.
+
+**Risques**
+- Clé séparée perdue : les accès enregistrés sont illisibles et les appels refusés. Parade : sauvegarder la clé à part, ou retirer l'accès (possible sans la clé) et le saisir de nouveau.
+- Compte et messagerie du propriétaire volés ensemble : l'attaquant peut changer le serveur. Parade : le feu vert est retiré, rien ne part sans un nouvel accord.
+
 ## 7. Effets sur les lots (plan 33)
 - **K1** : la route de réception des lots poussés est retirée. On ajoute :
   - le client HTTPS (TLS mutuel, épinglage, IPv4) ;

@@ -184,6 +184,7 @@ final class RegistreCollectes
      * @var array<string, string>
      */
     public const HORS_COLLECTE = [
+        'crm:suivi-boites-relever' => 'boîte e-mail reliée par son propre titulaire : lit ses messages envoyés à des contacts déjà connus, ne collecte personne',
         'crm:collecte:verifier-avant-allumage' => 'contrôle en lecture seule des interrupteurs de collecte : ne lit aucune source tierce, n’écrit rien',
         'crm:volume-fictif' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:volume-mesurer' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',

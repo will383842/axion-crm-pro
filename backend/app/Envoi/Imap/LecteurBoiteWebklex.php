@@ -269,7 +269,7 @@ final class LecteurBoiteWebklex implements LecteurBoite
      *
      * @param  array<int|string, mixed>  $valeurs
      */
-    private static function dateInterne(array $valeurs): ?DateTimeImmutable
+    public static function dateInterne(array $valeurs): ?DateTimeImmutable
     {
         $brut = $valeurs['INTERNALDATE'] ?? null;
         if (! is_string($brut)) {

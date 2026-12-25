@@ -31,6 +31,7 @@ interface EntreeJournal {
   actor: string; target: string | null; severity: 'info' | 'warning' | 'error' | 'critical';
 }
 interface Reglage { id: string; name: string; slug: string; cost_cap_eur: number; settings: Record<string, unknown> }
+interface BoiteDemo { id: string; adresse: string; hote: string; avec_texte: boolean; etat: string; point_rouge: boolean; branchee_le: string; derniere_lecture_le: string | null }
 interface Secours { id: string; restants: number }
 
 const STATUTS_OUVERTS = ['pending', 'processing'];
@@ -39,6 +40,12 @@ const STATUTS_OUVERTS = ['pending', 'processing'];
 export function nombreEffacementsOuverts(): number {
   donnees();
   return demoDb.zone<DemandeRgpd>('ecrans-communs', 'rgpd').filtrer((d) => d.type === 'erasure' && STATUTS_OUVERTS.includes(d.status)).length;
+}
+
+function boiteReliee() {
+  donnees();
+  const b = demoDb.zone<BoiteDemo>('ecrans-communs', 'boite').trouver('boite');
+  return HttpResponse.json({ data: { disponible: true, boite: b === undefined || b.etat === 'debranchee' ? null : b } });
 }
 
 const empreinte = (n: number) => `d${String(n).padStart(3, '0')}a9c4e17b2f06835d`;
@@ -84,7 +91,7 @@ function donnees() {
       { id: 'ws', name: 'Axion (démo)', slug: 'axion-demo', cost_cap_eur: 50, settings: {} },
     ];
     const secours: Secours[] = [{ id: 'secours', restants: 8 }];
-    return { acces, appareils, rgpd, journal, reglages, secours, etat: [{ id: 'renvois', n: 0 }] };
+    return { acces, appareils, rgpd, journal, reglages, secours, etat: [{ id: 'renvois', n: 0 }], boite: [] as BoiteDemo[] };
   });
 }
 
@@ -187,6 +194,30 @@ export const handlers: HttpHandler[] = [
     donnees();
     const ok = demoDb.zone<Appareil>('ecrans-communs', 'appareils').modifier(String(params['id']), { retire: true });
     return ok ? HttpResponse.json({ ok: true }) : erreur(404, 'introuvable', 'Appareil introuvable.');
+  }),
+  // Boîte e-mail reliée : rien n'est joint, le mot de passe saisi est ignoré.
+  http.get(api('/compte/boite'), async () => {
+    await delai();
+    return boiteReliee();
+  }),
+  http.post(api('/compte/boite'), async ({ request }) => {
+    await delai();
+    const c = await corps<{ hote: string; adresse: string; avec_texte: boolean }>(request);
+    const zone = demoDb.zone<BoiteDemo>('ecrans-communs', 'boite');
+    const boite = { adresse: c.adresse ?? '', hote: c.hote ?? '', avec_texte: c.avec_texte === true, etat: 'branchee', point_rouge: false, branchee_le: maintenant().toISOString(), derniere_lecture_le: maintenant().toISOString() };
+    if (zone.trouver('boite') === undefined) zone.ajouter({ id: 'boite', ...boite });
+    else zone.modifier('boite', boite);
+    return boiteReliee();
+  }),
+  http.post(api('/compte/boite/lire'), async () => {
+    await delai();
+    demoDb.zone<BoiteDemo>('ecrans-communs', 'boite').modifier('boite', { derniere_lecture_le: maintenant().toISOString() });
+    return boiteReliee();
+  }),
+  http.delete(api('/compte/boite'), async () => {
+    await delai();
+    demoDb.zone<BoiteDemo>('ecrans-communs', 'boite').modifier('boite', { etat: 'debranchee' });
+    return boiteReliee();
   }),
   http.get(api('/compte/codes-secours'), async () => {
     await delai();

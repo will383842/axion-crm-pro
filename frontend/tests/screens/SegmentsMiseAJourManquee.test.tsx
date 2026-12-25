@@ -1,13 +1,18 @@
 /** Segments : le mot « segment » partout, et la nuit manquée dite clairement (liste et fiche). Données fictives. */
-import { describe, expect, it } from 'vitest';
-import { screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { HttpHandler } from 'msw';
 
 import { AudienceBuilderPage } from '@/features/audiences/AudienceBuilderPage';
 import { AudienceDetailPage } from '@/features/audiences/AudienceDetailPage';
 import { AudiencesListPage } from '@/features/audiences/AudiencesListPage';
 import { nuitManquee } from '@/features/audiences/listeAudiences';
 import { renderScreen } from '../helpers/renderScreen';
-import { getJson } from '../msw/handlers';
+import { apiUrl, getJson, http, HttpResponse } from '../msw/handlers';
+
+const notes = vi.hoisted(() => ({ succes: vi.fn() }));
+vi.mock('sonner', () => ({ toast: { success: notes.succes, error: vi.fn() } }));
 
 const ilYa = (heures: number) => new Date(Date.now() - heures * 3_600_000).toISOString();
 const segment = (plus: object = {}) => ({
@@ -15,9 +20,9 @@ const segment = (plus: object = {}) => ({
   member_count: 3, refreshed_at: ilYa(31), created_at: ilYa(500), ...plus,
 });
 const MANQUEE = /La mise à jour de cette nuit n’a pas eu lieu/;
-const liste = (s: object) => renderScreen(<AudiencesListPage />, { path: '/audiences', handlers: [getJson('/audiences', { data: [s] })] });
-const fiche = (s: object) => renderScreen(<AudienceDetailPage />, {
-  path: '/audiences/$audienceId', url: '/audiences/7', handlers: [getJson('/audiences/7', { data: s }), getJson('/audiences/7/members', { data: [] })],
+const liste = (s: object, plus: HttpHandler[] = []) => renderScreen(<AudiencesListPage />, { path: '/audiences', handlers: [...plus, getJson('/audiences', { data: [s] })] });
+const fiche = (s: object, plus: HttpHandler[] = []) => renderScreen(<AudienceDetailPage />, {
+  path: '/audiences/$audienceId', url: '/audiences/7', handlers: [...plus, getJson('/audiences/7', { data: s }), getJson('/audiences/7/members', { data: [] })],
 });
 
 describe('nuit manquée', () => {
@@ -42,6 +47,52 @@ describe('nuit manquée', () => {
     await rendre(segment({ refreshed_at: ilYa(5) }));
     expect((await screen.findAllByText('Segment fictif')).length).toBeGreaterThan(0);
     expect(screen.queryByText(MANQUEE)).not.toBeInTheDocument();
+  });
+});
+
+describe('grand segment : la date est vidée pendant le calcul', () => {
+  const FAUX = /n’a pas eu lieu|jamais|pas encore faite/i;
+  const CONNUE = '2026-01-15T12:00:00Z';
+  const ecrans = [['liste', liste], ['fiche', fiche]] as const;
+
+  it.each(ecrans)('la %s, calcul en cours : « Mise à jour en cours », aucune phrase fausse', async (_nom, rendre) => {
+    const { container } = await rendre(segment({ refreshed_at: null, calcul_en_cours_depuis: ilYa(1), derniere_mise_a_jour_connue: CONNUE }));
+    expect(await screen.findByText(/^Mise à jour en cours/)).toBeVisible();
+    expect(container.textContent).not.toMatch(FAUX);
+  });
+
+  it.each(ecrans)('la %s, calcul commencé il y a plus de 3 h : dit qu’il n’est pas terminé', async (_nom, rendre) => {
+    const { container } = await rendre(segment({ refreshed_at: null, calcul_en_cours_depuis: ilYa(4), derniere_mise_a_jour_connue: null }));
+    expect(await screen.findByText(/pas encore terminée/)).toBeVisible();
+    expect(container.textContent).not.toMatch(FAUX);
+  });
+
+  it.each(ecrans)('la %s, calcul coupé : la dernière date connue', async (_nom, rendre) => {
+    const { container } = await rendre(segment({ refreshed_at: null, calcul_en_cours_depuis: null, derniere_mise_a_jour_connue: CONNUE }));
+    expect((await screen.findByText(/n’est pas allée au bout/)).closest('p')).toHaveTextContent('15 janvier 2026');
+    expect(container.textContent).not.toMatch(FAUX);
+  });
+
+  it.each(ecrans)('la %s, calcul coupé sans trace : la date n’est pas connue', async (_nom, rendre) => {
+    const { container } = await rendre(segment({ refreshed_at: null, calcul_en_cours_depuis: null, derniere_mise_a_jour_connue: null }));
+    expect(await screen.findByText(/La date de la dernière mise à jour n’est pas connue/)).toBeVisible();
+    expect(container.textContent).not.toMatch(FAUX);
+  });
+
+  it.each([['liste', liste, 'Actualiser'], ['fiche', fiche, 'Mettre à jour']] as const)('la %s : un clic lance le calcul, sans phrase fausse', async (_nom, rendre, bouton) => {
+    let etat: object = segment({ refreshed_at: ilYa(5), derniere_mise_a_jour_connue: ilYa(5) });
+    const { container } = await rendre(etat, [
+      http.get(apiUrl('/audiences'), () => HttpResponse.json({ data: [etat] })),
+      http.get(apiUrl('/audiences/7'), () => HttpResponse.json({ data: etat })),
+      http.post(apiUrl('/audiences/7/refresh'), () => {
+        etat = segment({ refreshed_at: null, calcul_en_cours_depuis: ilYa(0), derniere_mise_a_jour_connue: ilYa(5) });
+        return HttpResponse.json({ data: etat });
+      }),
+    ]);
+    await userEvent.click(await screen.findByRole('button', { name: bouton }));
+    expect(await screen.findByText(/^Mise à jour en cours/)).toBeVisible();
+    await waitFor(() => expect(notes.succes).toHaveBeenCalledWith('Mise à jour lancée'));
+    expect(container.textContent).not.toMatch(FAUX);
   });
 });
 

@@ -252,9 +252,9 @@ Schedule::command('audiences:full-refresh')
     ->onOneServer();
 
 // Rattrapage : la nuit peut être coupée (déploiement, panne). Seulement les segments non rafraîchis depuis plus de 20 h ;
-// jamais en même temps que le passage de 04:00 (verrou pris par la commande elle-même).
+// jamais en même temps que le passage de 04:00 (verrou pris par la commande elle-même). 07:30 : avant les heures de travail.
 Schedule::command('audiences:full-refresh --non-rafraichis-depuis=20')
-    ->dailyAt('08:30')
+    ->dailyAt('07:30')
     ->withoutOverlapping(120)
     ->onOneServer();
 

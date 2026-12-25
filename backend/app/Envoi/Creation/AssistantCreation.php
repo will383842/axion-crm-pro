@@ -324,7 +324,7 @@ final class AssistantCreation
     {
         if (! is_array($cible) || ! in_array($cible['type'] ?? null, ['liste', 'audience', 'etiquette', 'carnet', 'tous'], true)
             || ! is_string($cible['reference'] ?? null) || trim($cible['reference']) === '') {
-            throw ErreurCreation::invalide('validation', 'La cible a un type connu (liste, audience, etiquette, carnet, tous) et une référence.');
+            throw ErreurCreation::invalide('validation', 'La cible a un type connu (liste, segment, étiquette, entreprise, tous) et une référence.');
         }
         // Ancien réglage d'écran, sans effet : toute adresse vue il y a plus de 20 jours est revérifiée d'office (`EcrivainVerdicts`).
         unset($cible['reverifier_anciennes']);

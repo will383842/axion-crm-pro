@@ -716,7 +716,7 @@ class AudienceBuilderService
             }
             if (! Segments::ouvert(Segments::PRESSE)) {
                 throw CritereAudienceInvalide::parce(
-                    $ou . ' : le segment presse est ferme (crm.segments_ouverts) — audience presse refusee',
+                    $ou . ' : le segment presse est ferme (crm.segments_ouverts) — segment refuse',
                 );
             }
         }

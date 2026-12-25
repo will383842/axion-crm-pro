@@ -128,6 +128,8 @@ function versAudience(a: (typeof demoDb.audiences extends { tous(): readonly (in
     auto_refresh: a.auto_refresh,
     member_count: correspondances(criteria).length,
     refreshed_at: a.refreshed_at,
+    calcul_en_cours_depuis: null,
+    derniere_mise_a_jour_connue: a.refreshed_at,
     created_at: a.created_at,
     destinataires: {
       mode: cible?.destinataires_mode ?? 'personne_sinon_generique',

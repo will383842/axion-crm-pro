@@ -174,6 +174,13 @@ const REGISTRE: ReadonlyArray<{ fichier: string; nombre: number; motif: string }
     motif: 'Etat de rafraichissement des audiences. 30 s.',
   },
   {
+    fichier: 'src/features/audiences/AudienceDetailPage.tsx',
+    nombre: 1,
+    motif:
+      'Fin du calcul en file d un grand segment, sans evenement laravel-echo. 30 s, '
+      + 'uniquement tant que le serveur le dit en cours.',
+  },
+  {
     fichier: 'src/features/coverage/CoveragePage.tsx',
     nombre: 1,
     motif: 'Carte de couverture, l ecran annonce « Live · refresh 60s ». 60 s.',

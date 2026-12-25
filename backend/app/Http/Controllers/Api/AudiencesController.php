@@ -53,7 +53,7 @@ class AudiencesController extends ApiController
                 $q->where('workspace_id', $workspaceId);
             }
 
-            return $this->ok(['data' => EmailAudienceResource::collection($q->limit(200)->get())]);
+            return $this->ok(['data' => EmailAudienceResource::liste($q->limit(200)->get())]);
         } catch (\Throwable $e) {
             Log::error('audiences.index failed', TracePanne::de($e));
 

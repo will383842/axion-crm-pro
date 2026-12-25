@@ -4,7 +4,7 @@
  * Détail d'une audience : header + KPI + tabs (Membres / Critères / Préparation campagne).
  * Mettre à jour, Supprimer.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams, useNavigate } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -29,6 +29,7 @@ import {
   type TabItem,
 } from '@/components/ui';
 import { AlerteMiseAJour } from './AlerteMiseAJour';
+import { derniereConnue, messageApresClic } from './listeAudiences';
 import type { EmailAudience } from './AudiencesListPage';
 import { criteresLisibles } from './criteres-lisibles';
 import { useProduitsVisibles } from '@/features/socle/produits/useProduits';
@@ -117,7 +118,12 @@ export function AudienceDetailPage() {
     // ramènerait exactement le faux message d'erreur qu'on vient d'ôter.
     queryFn: async () => enveloppe<EmailAudience>((await api.get(`/audiences/${id}`)).data),
     enabled: idLisible,
+    // Un grand segment se calcule en file : on relit tant que le serveur le dit en cours.
+    refetchInterval: (q) => (q.state.data?.calcul_en_cours_depuis ? 30_000 : false),
   });
+  const enCours = Boolean(audience?.calcul_en_cours_depuis);
+  // À la fin du calcul, les membres affichés sont ceux d'avant : on les relit.
+  useEffect(() => (enCours ? () => { void qc.invalidateQueries({ queryKey: ['audience-members', id] }); } : undefined), [enCours, id, qc]);
 
   const {
     data: members,
@@ -136,8 +142,8 @@ export function AudienceDetailPage() {
 
   const refreshMutation = useMutation({
     mutationFn: async () => (await api.post<{ data: EmailAudience }>(`/audiences/${id}/refresh`)).data.data,
-    onSuccess: () => {
-      toast.success('Segment mis à jour');
+    onSuccess: (r) => {
+      toast.success(messageApresClic(r));
       void qc.invalidateQueries({ queryKey: ['audience', id] });
       void qc.invalidateQueries({ queryKey: ['audience-members', id] });
     },
@@ -200,6 +206,8 @@ export function AudienceDetailPage() {
     );
   }
 
+  const derniere = derniereConnue(audience);
+
   return (
     <div>
       <PageHeader
@@ -260,10 +268,10 @@ export function AudienceDetailPage() {
         <KpiCard
           tone="violet"
           label="Dernière mise à jour"
-          value={audience.refreshed_at ? formatRelative(audience.refreshed_at) : 'Pas encore faite'}
+          value={derniere ? formatRelative(derniere) : 'Date inconnue'}
           sublabel={
-            audience.refreshed_at
-              ? new Date(audience.refreshed_at).toLocaleString('fr-FR')
+            derniere
+              ? new Date(derniere).toLocaleString('fr-FR')
               : audience.auto_refresh
                 ? 'mise à jour automatique chaque nuit à 4 h'
                 : '—'
@@ -292,6 +300,7 @@ export function AudienceDetailPage() {
         <MembersTab
           members={members ?? []}
           calcule={audience.refreshed_at !== null}
+          enCours={enCours}
           loading={membersLoading}
           // Mesure du 2026-08-21 : la fiche pouvait arriver et les MEMBRES
           // échouer. L'onglet affichait alors « Aucun membre pour l'instant.
@@ -320,6 +329,7 @@ export function AudienceDetailPage() {
 function MembersTab({
   members,
   calcule,
+  enCours,
   loading,
   error,
   onRetry,
@@ -327,6 +337,7 @@ function MembersTab({
   members: AudienceMember[];
   /** Le segment a déjà été calculé : une liste vide est alors un résultat, pas une attente. */
   calcule: boolean;
+  enCours: boolean;
   loading: boolean;
   error: unknown;
   onRetry: () => void;
@@ -346,7 +357,9 @@ function MembersTab({
   if (members.length === 0) {
     return (
       <Card padding="lg" className="text-center text-sm text-slate-500 dark:text-slate-400">
-        {calcule
+        {enCours
+          ? 'Les membres s’afficheront ici à la fin du calcul.'
+          : calcule
           ? 'Aucun membre pour l’instant : aucune fiche ne correspond aux critères de ce segment.'
           : 'Aucun membre pour l\'instant. Cliquez sur « Mettre à jour » pour calculer la liste.'}
       </Card>

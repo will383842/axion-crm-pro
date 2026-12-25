@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\EmailAudience;
 use App\Services\Audiences\AudienceBuilderService;
+use App\Services\Audiences\SuiviCalcul;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -27,7 +28,7 @@ use Illuminate\Support\Facades\Log;
  * rafraîchit les audiences de chacun SOUS SON CONTEXTE (`WorkspaceContext::run`),
  * comme `crm:recalculer-quality-score`.
  *
- * RATTRAPAGE (08:30, `--non-rafraichis-depuis=20`) : seulement les segments que la nuit a manqués. Le verrou de
+ * RATTRAPAGE (07:30, `--non-rafraichis-depuis=20`) : seulement les segments que la nuit a manqués. Le verrou de
  * session Postgres interdit deux passages en même temps, et se rend seul si le processus est tué.
  */
 class AudiencesFullRefreshCommand extends Command
@@ -91,8 +92,12 @@ class AudiencesFullRefreshCommand extends Command
                     $query->where(static fn ($q) => $q->whereNull('refreshed_at')->orWhere('refreshed_at', '<', now()->subHours($heures)));
                 }
 
-                foreach ($query->get() as $audience) {
-                    if ($heures !== null && self::calculEnCours((int) $audience->id, $heures)) {
+                $segments = $query->get();
+                // Un grand segment se calcule en file APRÈS la fin de la commande, date vide : ne pas le relancer.
+                $enCours = $heures === null ? [] : SuiviCalcul::enCours(array_values($segments->map(static fn (EmailAudience $a): int => $a->id)->all()));
+
+                foreach ($segments as $audience) {
+                    if (isset($enCours[$audience->id])) {
                         continue;
                     }
                     $vues++;
@@ -112,19 +117,5 @@ class AudiencesFullRefreshCommand extends Command
         $this->info("Audiences vues : {$vues} · rafraîchies : {$ok} · en échec : {$failed}");
 
         return $failed === 0 ? self::SUCCESS : self::FAILURE;
-    }
-
-    /**
-     * Un grand segment se calcule en lot dans la file, APRÈS la fin de la commande, `refreshed_at` vide : ne pas le relancer.
-     * Un lot dont il ne reste que des tâches en échec est fini ; un lot plus vieux que la limite est abandonné.
-     */
-    private static function calculEnCours(int $audienceId, int $heures): bool
-    {
-        return DB::table('job_batches')
-            ->where('name', "audience-refresh-{$audienceId}")
-            ->whereNull('finished_at')->whereNull('cancelled_at')
-            ->whereColumn('pending_jobs', '>', 'failed_jobs')
-            ->where('created_at', '>', now()->subHours($heures)->getTimestamp())
-            ->exists();
     }
 }

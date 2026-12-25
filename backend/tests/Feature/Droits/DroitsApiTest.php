@@ -57,6 +57,37 @@ test('aucun mot technique à l’écran, et chaque droit de la base a son libell
         ->and(array_values(array_diff(array_column($r['permissions'], 'nom'), array_keys(LibellesDroits::PERMISSIONS))))->toBe([]);
 });
 
+test('chaque libellé est sur SA clé : en échanger deux fait rougir', function () {
+    $r = $this->actingAs(l810Compte($this->espace->id, 'owner'))->getJson('/api/v1/crm/droits')->assertOk();
+
+    expect(array_column($r->json('roles'), 'libelle', 'nom'))->toEqual([
+        'owner' => 'Propriétaire : accès total',
+        'admin' => 'Administrateur : gère l’équipe',
+        'operator' => 'Opérateur : peut créer et modifier, sans supprimer',
+        'viewer' => 'Lecteur : lecture seule',
+    ])->and(array_column($r->json('permissions'), 'libelle', 'nom'))->toEqual([
+
+        'companies.view' => 'Voir les entreprises',
+        'companies.create' => 'Créer des entreprises',
+        'companies.update' => 'Modifier les entreprises',
+        'companies.delete' => 'Supprimer des entreprises',
+        'scraping.run' => 'Lancer une collecte',
+        'scraping.config' => 'Configurer les sources de collecte',
+        'scraping.assist' => 'Préparer une collecte avec l’aide de l’IA (payant)',
+        'llm.config' => 'Configurer les moteurs d’IA',
+        'llm.view_usage' => 'Voir la consommation des moteurs d’IA',
+        'proxies.config' => 'Configurer les serveurs relais',
+        'rgpd.view' => 'Voir les demandes RGPD',
+        'rgpd.handle' => 'Traiter les demandes RGPD',
+        'rgpd.view_pii' => 'Voir en clair les demandes d’effacement (adresse, note, jeton)',
+        'workspaces.manage' => 'Gérer les espaces',
+        'users.manage' => 'Gérer les utilisateurs',
+        'audit.view' => 'Voir le journal des actions',
+        'data.export' => 'Exporter les données',
+        'contacts.view_pii' => 'Voir les coordonnées complètes',
+    ]);
+});
+
 test('un droit ajouté plus tard, sans libellé simple, garde sa description', function () {
     DB::table('permissions')->insert(['name' => 'zz.essai', 'guard_name' => 'web', 'description' => 'Droit d’essai', 'created_at' => now(), 'updated_at' => now()]);
 

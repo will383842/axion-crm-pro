@@ -21,7 +21,7 @@
     },
     {
         "tache": "audiences:full-refresh --non-rafraichis-depuis=20",
-        "horaire": "30 8 * * *",
+        "horaire": "30 7 * * *",
         "fuseau": "Europe/Paris",
         "verrou_minutes": 120,
         "en_arriere_plan": false,

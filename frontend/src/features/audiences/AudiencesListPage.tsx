@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { api, LectureDegradee, messageApiLisible } from '@/lib/api';
 import { AlerteMiseAJour } from './AlerteMiseAJour';
-import { AUDIENCES_KEY, chargerAudiences } from './listeAudiences';
+import { AUDIENCES_KEY, chargerAudiences, derniereConnue, messageApresClic } from './listeAudiences';
 import {
   Button,
   Card,
@@ -54,6 +54,10 @@ export interface EmailAudience {
   auto_refresh: boolean;
   member_count: number;
   refreshed_at: string | null;
+  /** Le début du calcul en file d'un grand segment (`refreshed_at` est alors vide). */
+  calcul_en_cours_depuis?: string | null;
+  /** La date du segment, sinon celle du journal ; null : pas connue. */
+  derniere_mise_a_jour_connue?: string | null;
   created_at: string;
   /** 2026-09-30 — à qui écrire dans chaque organisation. */
   destinataires?: ReglageDestinataires;
@@ -97,7 +101,7 @@ export function AudiencesListPage() {
 
   const refreshMutation = useMutation({
     mutationFn: async (id: number) => (await api.post<{ data: EmailAudience }>(`/audiences/${id}/refresh`)).data,
-    onSuccess: () => { toast.success('Segment mis à jour'); void qc.invalidateQueries({ queryKey: ['audiences'] }); },
+    onSuccess: (r) => { toast.success(messageApresClic(r.data)); void qc.invalidateQueries({ queryKey: ['audiences'] }); },
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Mise à jour impossible'),
   });
   const toggleMutation = useMutation({
@@ -195,6 +199,7 @@ function AudienceCard({
   onDelete: () => void;
 }) {
   const { refuse } = useMesPermissions();
+  const derniere = derniereConnue(audience);
   const modifier: MenuItem[] = refuse('modifier') ? [] : [
     { id: 'refresh', label: 'Rafraîchir', icon: <RefreshCw className="h-3.5 w-3.5" />, onSelect: onRefresh },
     { id: 'toggle',  label: audience.is_active ? 'Désactiver' : 'Activer', icon: <Power className="h-3.5 w-3.5" />, onSelect: onToggle },
@@ -260,9 +265,9 @@ function AudienceCard({
         Dernière mise à jour :{' '}
         <span
           className="font-medium text-slate-700 dark:text-slate-300"
-          title={audience.refreshed_at ? new Date(audience.refreshed_at).toLocaleString('fr-FR') : undefined}
+          title={derniere ? new Date(derniere).toLocaleString('fr-FR') : undefined}
         >
-          {audience.refreshed_at ? formatRelative(audience.refreshed_at) : 'pas encore faite'}
+          {derniere ? formatRelative(derniere) : 'date inconnue'}
         </span>
       </div>
       <AlerteMiseAJour segment={audience} />

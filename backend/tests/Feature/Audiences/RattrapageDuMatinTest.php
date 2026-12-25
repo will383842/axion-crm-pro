@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
-/* Mise à jour de nuit des segments : un échec n'arrête pas les autres, et le rattrapage de 08:30. Données fictives. */
+/* Mise à jour de nuit des segments : un échec n'arrête pas les autres, et le rattrapage de 07:30. Données fictives. */
 uses(TestCase::class, RefreshDatabase::class);
 
 const RATTRAPAGE = ['--non-rafraichis-depuis' => 20];

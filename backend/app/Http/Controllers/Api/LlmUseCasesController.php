@@ -6,11 +6,11 @@ use App\Crm\Console\ConsoleAccess;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\LlmUseCase;
 use App\Models\User;
+use App\Support\PanneSansCoordonnee;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 class LlmUseCasesController extends ApiController
@@ -72,8 +72,7 @@ class LlmUseCasesController extends ApiController
                 'meta' => ['communs_modifiables' => $this->peutModifierLesCommuns($r)],
             ]);
         } catch (\Throwable $e) {
-            Log::error('llm.use-cases.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('llm.use-cases.index failed', $e);
 
             return $this->ok(['data' => [], 'degraded' => true]);
         }
@@ -213,11 +212,7 @@ class LlmUseCasesController extends ApiController
                 'active_version' => (int) ($useCase->prompt_version ?? 1),
             ]);
         } catch (\Throwable $e) {
-            Log::error('llm.use-cases.prompts failed', [
-                'use_case_id' => $useCase->getKey(),
-                'exception' => $e->getMessage(),
-            ]);
-            report($e);
+            PanneSansCoordonnee::journaliser('llm.use-cases.prompts failed', $e, ['use_case_id' => $useCase->getKey()]);
 
             return $this->ok(['versions' => [], 'degraded' => true]);
         }

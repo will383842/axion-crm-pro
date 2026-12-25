@@ -10,6 +10,7 @@ use App\Models\Media;
 use App\Support\CelluleCsv;
 use App\Support\FichierCsv;
 use App\Support\MasquageCoordonnees;
+use App\Support\PanneSansCoordonnee;
 use App\Support\PlafondExport;
 use App\Support\TriNomMedia;
 use App\Support\WorkspaceContext;
@@ -18,7 +19,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use RuntimeException;
@@ -75,8 +75,7 @@ class MediaController extends ApiController
                 ],
             ]);
         } catch (\Throwable $e) {
-            Log::error('media.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('media.index failed', $e);
 
             return $this->ok([
                 'data' => [],

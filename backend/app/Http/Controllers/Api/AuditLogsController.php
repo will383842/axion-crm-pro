@@ -5,10 +5,10 @@ namespace App\Http\Controllers\Api;
 use App\Models\AuditLog;
 use App\Models\User;
 use App\Services\Audit\AuditHashChain;
+use App\Support\PanneSansCoordonnee;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 class AuditLogsController extends ApiController
@@ -98,8 +98,7 @@ class AuditLogsController extends ApiController
                 ],
             ]);
         } catch (\Throwable $e) {
-            Log::error('audit-logs.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('audit-logs.index failed', $e);
 
             return $this->ok(['data' => [], 'degraded' => true]);
         }
@@ -131,8 +130,7 @@ class AuditLogsController extends ApiController
                 'verifie_le' => now()->toIso8601String(),
             ]);
         } catch (\Throwable $e) {
-            Log::error('audit-logs.verify-chain failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('audit-logs.verify-chain failed', $e);
 
             return $this->ok([
                 'valid' => false, 'verifiable' => false, 'etat' => 'impossible', 'premier_maillon' => null, 'degraded' => true,

@@ -13,7 +13,7 @@ final class FichesVues
     /** @var array<string, array<int, stdClass>> par espace, les fiches telles que lues la première fois */
     public array $fiches = [];
 
-    /** @var array<int, stdClass> fiches presse à cette adresse, ou reliées à l'une de ces fiches, corbeille comprise (`phone`, `nom`) : peut-être celles d'un autre */
+    /** @var array<int, stdClass> fiches presse à cette adresse, ou reliées à l'une de ces fiches, corbeille comprise (`phone`, `nom`, `created_at`) : peut-être celles d'un autre */
     public array $presse = [];
 
     /** @var list<string> */

@@ -18,6 +18,7 @@ use App\Services\Dedup\DeduplicationService;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use stdClass;
@@ -57,6 +58,14 @@ final class TransmissionsDuDemandeur
      * la personne. Ni le nom, ni rien qui le laisse deviner.
      */
     private const NOM_EFFACE = 'nom_efface';
+
+    /**
+     * Sur la demande d'opposition (`metadata`), quand une transmission de la personne est vidée, ou refusée à l'arrivée, avant le traitement : ce que cette ligne
+     * ne dira plus. Des oui ou non : ni nom, ni coordonnée.
+     */
+    private const TRANSMISSION_VIDEE = 'transmission_videe';
+
+    private const AUTRE_NOM = 'autre_nom_a_l_adresse';
 
     private const EN_FILE = ['a_valider', 'a_arbitrer', 'remplacee'];
 
@@ -268,14 +277,18 @@ final class TransmissionsDuDemandeur
      *
      * @param  array{telephones: list<string>, noms: list<string>, douteuses: list<string>, ...}  $releve
      * @param  ?string  $videe  l'espace d'une transmission qu'on va vider : rien ne repassera après. Ces numéros entrent aussi au registre, et toute erreur est relancée
+     * @param  bool  $doute  avec `$videe` : on ne sait plus qui s'oppose à cette adresse, ces numéros restent ouverts
      * @return list<string> numéros que cette transmission seule donnait, et laissés ouverts : quelqu'un d'autre les porte, ou c'est un standard
      */
-    public function fermerSesNumeros(string $email, array $releve, ?string $videe = null): array
+    public function fermerSesNumeros(string $email, array $releve, ?string $videe = null, bool $doute = false): array
     {
         $laisses = [];
         if ($releve['telephones'] !== [] && $releve['noms'] !== []) {
             $elle = PersonneDuRefus::parNoms($releve['noms'], [$email])->sansSuivre($releve['douteuses']);
             $horsFiches = EcartTelephone::marquerPorteurs($releve['telephones'], null, $elle, aInscrire: $videe !== null, videe: $videe);
+            if ($doute) {
+                return array_map('strval', array_keys($horsFiches));
+            }
             $aDAutres = self::auxCandidatsOuMedias($email, $releve['noms'], array_values(array_diff(array_map('strval', array_keys(array_filter($horsFiches))), $elle->numeros()))); // ceux qu'une fiche à elle porte ailleurs sont à elle
             foreach ($horsFiches as $numero => $seul) { // la ligne vidée, plus rien ne le garderait : opposé partout, comme quand la demande est traitée avant
                 if ($seul && ! in_array((string) $numero, $aDAutres, true)
@@ -335,12 +348,12 @@ final class TransmissionsDuDemandeur
     /**
      * Les candidatures à cette adresse, ou à la clé qui en vient, corbeille comprise : à elle si elles portent son nom.
      *
-     * @return list<stdClass> `phone`, `nom`
+     * @return list<stdClass> `phone`, `nom`, `created_at`
      */
     public static function candidatures(string $email): array
     {
         return array_merge([], ...array_map(static fn (string $ws): array => WorkspaceContext::run($ws, static fn (): array => array_values(DB::select(
-            'SELECT phone, ' . PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)") . ' AS nom FROM candidates WHERE workspace_id = ? AND (email = ?::citext OR person_key = ?)',
+            'SELECT phone, created_at, ' . PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)") . ' AS nom FROM candidates WHERE workspace_id = ? AND (email = ?::citext OR person_key = ?)',
             [$ws, $email, CleDePersonne::pour($email)],
         ))), self::vivier()));
     }
@@ -351,8 +364,11 @@ final class TransmissionsDuDemandeur
      * Ses transmissions donnent son nom. Sinon, on ne sait pas qui parle : dès que deux noms différents sont connus à l'adresse, où que ce soit et même sur une
      * fiche sans numéro, tout est un doute. Aucune lecture s'il n'y a aucun numéro à juger.
      *
+     * Une de ses transmissions a disparu depuis sa demande : si un autre nom était alors connu à l'adresse, tout est un doute ; sinon, seulement les fiches créées
+     * après la demande.
+     *
      * @param  list<string>  $noms  ceux que ses transmissions lui donnent
-     * @param  list<stdClass>  $lignes  `phone`, `nom`
+     * @param  list<stdClass>  $lignes  `phone`, `nom`, `created_at`
      * @return array{siens: list<string>, douteux: list<string>} leurs numéros, tels qu'écrits
      */
     public static function autresFiches(string $email, array $noms, array $lignes): array
@@ -362,9 +378,13 @@ final class TransmissionsDuDemandeur
         if ($aJuger === []) {
             return $r;
         }
-        $elle = $noms === [] ? self::seulNomALAdresse($email, array_map(static fn (stdClass $l): string => (string) $l->nom, $lignes)) : PersonneDuRefus::parNoms($noms, []);
+        // Dans l'espace de la demande, le seul où elle se lit.
+        $videe = DB::selectOne("SELECT min(requested_at) AS depuis, bool_or(metadata @> jsonb_build_object(?::text, true)) AS autre_nom FROM rgpd_requests
+            WHERE type = 'opposition' AND subject_email = ?::citext AND status NOT IN ('rejected', 'expired') AND metadata @> jsonb_build_object(?::text, true)", [self::AUTRE_NOM, $email, self::TRANSMISSION_VIDEE]);
+        $elle = $videe->autre_nom === true ? null : ($noms === [] ? self::seulNomALAdresse($email, array_map(static fn (stdClass $l): string => (string) $l->nom, $lignes)) : PersonneDuRefus::parNoms($noms, []));
         foreach ($aJuger as $l) {
-            $r[$elle?->sonNomEntier((string) $l->nom) === true ? 'siens' : 'douteux'][] = (string) $l->phone;
+            $tropRecente = $videe->depuis !== null && ($l->created_at === null || Carbon::parse($l->created_at)->greaterThan(Carbon::parse($videe->depuis)));
+            $r[! $tropRecente && $elle?->sonNomEntier((string) $l->nom) === true ? 'siens' : 'douteux'][] = (string) $l->phone;
         }
 
         return $r;
@@ -373,15 +393,18 @@ final class TransmissionsDuDemandeur
     /**
      * La personne de cette adresse, si un seul nom y est connu : contacts, presse, `personnes`, file, candidatures, vivier compris. Null si deux y répondent.
      *
-     * @param  list<string>  $noms  ceux de ses fiches presse et de ses candidatures
+     * @param  list<string>  $noms  ceux qu'on tient d'ailleurs : ses fiches presse, la transmission qui va disparaître
      */
     private static function seulNomALAdresse(string $email, array $noms): ?PersonneDuRefus
     {
         $cle = CleDePersonne::pour($email);
         $elle = LecturesDuReleve::pendant(static fn (): PersonneDuRefus => (new TransmissionsDeLaPersonne)->entiere(PersonneDuRefus::parAdresse($email, $cle), [])); // ne lit ni les candidatures, ni le vivier
-        foreach (self::vivier() as $ws) {
-            array_push($noms, ...array_column(WorkspaceContext::run($ws, static fn (): array => DB::select('SELECT ' . PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)") . ' AS nom FROM personnes
-                WHERE workspace_id = ? AND (email = ?::citext OR email_hash = ? OR person_key = ?)', [$ws, $email, ListeSuppression::empreinte($email), $cle])), 'nom'));
+        $nom = PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)") . ' AS nom';
+        foreach (self::vivier() as $ws) { // les deux tables en une lecture
+            array_push($noms, ...array_map(static fn (stdClass $l): string => (string) $l->nom, WorkspaceContext::run($ws, static fn (): array => DB::select(
+                "SELECT {$nom} FROM personnes WHERE workspace_id = ? AND (email = ?::citext OR email_hash = ? OR person_key = ?) UNION SELECT {$nom} FROM candidates WHERE workspace_id = ? AND (email = ?::citext OR person_key = ?)",
+                [$ws, $email, ListeSuppression::empreinte($email), $cle, $ws, $email, $cle],
+            ))));
         }
         $noms = array_values(array_unique(array_filter([...$elle->noms(), ...$noms], static fn (string $n): bool => trim($n) !== '')));
         foreach ($noms as $a) {
@@ -408,7 +431,7 @@ final class TransmissionsDuDemandeur
      * @param  Releve  $releve
      * @return list<string> voir {@see self::fermerSesNumeros()}
      */
-    public function opposer(string $espace, string $email, array $releve, string $source, string $reason, bool $avantDeVider = false): array
+    public function opposer(string $espace, string $email, array $releve, string $source, string $reason, bool $avantDeVider = false, bool $doute = false): array
     {
         foreach ($releve['adresses'] as $adresse) {
             app(DeduplicationService::class)->addOptOut($adresse, null, source: $source, reason: $reason, scopes: DeduplicationService::UNIVERS_OPPOSITION);
@@ -419,7 +442,7 @@ final class TransmissionsDuDemandeur
             }
         });
 
-        return $this->fermerSesNumeros($email, $releve, $avantDeVider ? $espace : null);
+        return $this->fermerSesNumeros($email, $releve, $avantDeVider ? $espace : null, $doute);
     }
 
     /**
@@ -447,12 +470,15 @@ final class TransmissionsDuDemandeur
                 continue;
             }
             $t = new self(opposition: true);
-            $releve = LecturesDuReleve::pendant(static function () use ($t, $espace, $adresse, $arrivee): array {
+            [$releve, $autreNom] = LecturesDuReleve::pendant(static function () use ($t, $espace, $adresse, $arrivee, $personnes): array {
                 $releve = $t->relever($espace, $adresse);
+                $noms = array_merge([], ...array_map(static fn (array $p): array => self::parNom($p)->noms(), $personnes));
+                $autreNom = self::seulNomALAdresse($adresse, $noms) === null;
 
-                return $arrivee !== null && mb_strtolower(trim((string) ($arrivee['email'] ?? ''))) === $adresse ? self::avecArrivee($releve, $adresse, $arrivee) : $releve;
+                return $arrivee !== null && mb_strtolower(trim((string) ($arrivee['email'] ?? ''))) === $adresse ? [self::avecArrivee($releve, $adresse, $arrivee), $autreNom] : [$releve, $autreNom];
             });
-            $laisses = $t->opposer($espace, $adresse, $releve, OppositionSortante::SOURCE_ADRESSE_LIEE, 'gdpr_art21', avantDeVider: true);
+            $doute = self::noterVidage($espace, $adresse, $autreNom);
+            $laisses = $t->opposer($espace, $adresse, $releve, OppositionSortante::SOURCE_ADRESSE_LIEE, 'gdpr_art21', avantDeVider: true, doute: $doute);
             $ouverts = array_diff(array_unique([...$laisses, ...array_merge([], ...array_map(PersonneDuRefus::numerosDe(...), $releve['partages']))]), $comptes);
             $comptes = [...$comptes, ...$ouverts];
             $aVerifier = $releve['a_verifier'] + count($releve['douteuses']) + count($ouverts);
@@ -460,6 +486,24 @@ final class TransmissionsDuDemandeur
                 Log::warning('rgpd.transmissions_a_verifier', ['workspace_id' => $espace, 'transmissions' => $aVerifier, 'motif' => 'gdpr_art21']);
             }
         }
+    }
+
+    /**
+     * Le traitement ne verra plus cette ligne : la demande retient qu'elle a existé, et si un autre nom était alors connu à l'adresse.
+     *
+     * @return bool un autre nom y avait déjà été vu, sur une ligne disparue depuis : on ne sait plus qui s'oppose
+     */
+    private static function noterVidage(string $espace, string $adresse, bool $autreNom): bool
+    {
+        $marques = [self::TRANSMISSION_VIDEE => true] + ($autreNom ? [self::AUTRE_NOM => true] : []);
+        // Une demande sans détail peut porter « [] », qui ne garderait pas la clé.
+        $notees = DB::select(
+            "WITH d AS (SELECT id, metadata @> ?::jsonb AS deja FROM rgpd_requests WHERE workspace_id = ? AND type = 'opposition' AND subject_email = ?::citext AND status NOT IN ('rejected', 'expired') ORDER BY id FOR UPDATE)
+            UPDATE rgpd_requests r SET metadata = CASE WHEN jsonb_typeof(r.metadata) = 'object' THEN r.metadata ELSE '{}'::jsonb END || ?::jsonb FROM d WHERE r.id = d.id RETURNING d.deja",
+            [json_encode([self::AUTRE_NOM => true], JSON_THROW_ON_ERROR), $espace, $adresse, json_encode($marques, JSON_THROW_ON_ERROR)],
+        );
+
+        return in_array(true, array_column($notees, 'deja'), true);
     }
 
     /**

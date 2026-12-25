@@ -348,7 +348,7 @@ class GdprErasureService
                 $memeCle = $personKey === null ? [] : array_column(PersonneDuRefus::lire($espace, 'person_key = ?', [$personKey]), 'id');
 
                 $siennes = [...$vues->ids($espace), ...$memeCle, ...$transmissions->relever($espace, $email)['fiches']];
-                $presse = DB::select('SELECT id, contact_id, phone, email = ?::citext AND deleted_at IS NULL AS relie, ' . PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)") . ' AS nom FROM journalists
+                $presse = DB::select('SELECT id, contact_id, phone, created_at, email = ?::citext AND deleted_at IS NULL AS relie, ' . PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)") . ' AS nom FROM journalists
                     WHERE workspace_id = ? AND (email = ?::citext OR contact_id = ANY(?::bigint[]))', [$email, $espace, $email, '{' . implode(',', $siennes) . '}']);
                 $vues->presse = array_column($presse, null, 'id') + $vues->presse;
                 $liees = array_filter(array_map(static fn (stdClass $j): ?int => $j->relie ? $j->contact_id : null, $presse));

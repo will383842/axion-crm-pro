@@ -275,6 +275,67 @@ final class StatutOpposition
         return array_map(static fn (): bool => true, array_filter($lisibles, static fn (string $l): bool => $opposes[$l] ?? true));
     }
 
+    /**
+     * Le jour et l'heure (UTC, « 2026-01-31T10:00:00.000000 ») du DERNIER refus de chaque adresse et de chaque profil, dans les registres que lisent
+     * {@see self::pourLignes()} (`sansRebondsDurs`) et {@see self::profilsOpposes()}. Null : aucun refus daté. Un registre peut ne garder que la seconde, ou que
+     * la première inscription. LECTURE SEULE, DEUX requêtes.
+     *
+     * @template K of array-key
+     * @template L of array-key
+     *
+     * @param  array<K, ?string>  $adresses
+     * @param  array<L, ?string>  $liens
+     * @return array{adresses: array<K, ?string>, liens: array<L, ?string>}
+     */
+    public function derniersRefus(string $workspaceId, array $adresses, array $liens = []): array
+    {
+        $formes = [];
+        $cles = ['adresses' => [], 'liens' => []]; // clé de l'appelant => clés cherchées, préfixées par leur sorte
+        foreach ($adresses as $cle => $adresse) {
+            $cles['adresses'][$cle] = [];
+            foreach (trim((string) $adresse) === '' ? [] : FormesAdresse::variantes((string) $adresse) as $forme) {
+                $formes[] = $forme;
+                array_push($cles['adresses'][$cle], 'a' . ListeSuppression::empreinte($forme), 'r' . $forme);
+                foreach (self::domainesEtParents($forme) as $domaine) {
+                    $cles['adresses'][$cle][] = 'd' . RegistreOppositionManuel::empreinte($domaine);
+                }
+            }
+        }
+        foreach ($liens as $cle => $lien) {
+            $slug = LinkedinSlug::normalize((string) $lien);
+            $cles['liens'][$cle] = $slug === null ? [] : ['l' . RegistreOppositionLinkedin::empreinte($slug)];
+        }
+        $cherchees = array_merge([], ...array_values($cles['adresses']), ...array_values($cles['liens']));
+        $dates = [];
+        if ($cherchees !== []) {
+            $de = static fn (string $sorte): string => '{' . implode(',', array_unique(array_map(static fn (string $c): string => substr($c, 1), array_filter($cherchees, static fn (string $c): bool => $c[0] === $sorte)))) . '}';
+            $rebonds = implode(', ', array_map(static fn (string $r): string => DB::getPdo()->quote($r), ListeSuppression::FERMENT_L_ADRESSE_SEULE));
+            foreach (DB::select(
+                "SELECT cle, to_char(max(le) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US') AS le FROM (
+                    SELECT 'a' || empreinte_adresse::text AS cle, enregistree_le AS le FROM envoi_oppositions WHERE workspace_id = ? AND empreinte_adresse = ANY(?::bpchar[])
+                    UNION ALL SELECT 'a' || email_hash, created_at FROM opt_out WHERE scope IN ('business', 'lettre', 'reseau') AND email_hash = ANY(?::text[])
+                    UNION ALL SELECT 'a' || email_hash, opposition_at FROM personnes WHERE workspace_id = ? AND opposition_at IS NOT NULL AND email_hash = ANY(?::text[])
+                    UNION ALL SELECT 'a' || email_hash, last_seen_at FROM email_suppressions WHERE scope = 'business' AND reason NOT IN ({$rebonds}) AND email_hash = ANY(?::text[])
+                    UNION ALL SELECT left(portee, 1) || empreinte, cree_le FROM envoi_oppositions_registre WHERE workspace_id = ?
+                        AND ((portee = 'adresse' AND empreinte = ANY(?::text[])) OR (portee = 'domaine' AND empreinte = ANY(?::text[])))
+                    UNION ALL SELECT 'l' || empreinte, cree_le FROM envoi_oppositions_linkedin WHERE workspace_id = ? AND empreinte = ANY(?::text[])
+                 ) AS refus GROUP BY cle",
+                [$workspaceId, $a = $de('a'), $a, $workspaceId, $a, $a, $workspaceId, $a, $de('d'), $workspaceId, $de('l')],
+            ) as $l) {
+                $dates[$l->cle] = $l->le;
+            }
+        }
+        foreach ($formes === [] ? [] : DB::table('rgpd_requests')->where('workspace_id', $workspaceId)->where('type', 'opposition') // à part : par adresse, comme `pourLignes()`
+            ->whereNotIn('status', ['rejected', 'expired'])->whereIn('subject_email', $formes)
+            ->get(['subject_email', DB::raw("to_char(requested_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US') AS le")]) as $l) {
+            $cle = 'r' . mb_strtolower(trim((string) $l->subject_email));
+            $dates[$cle] = max($dates[$cle] ?? '', $l->le);
+        }
+        $dernier = static fn (array $c): ?string => max([null, ...array_values(array_intersect_key($dates, array_flip($c)))]);
+
+        return ['adresses' => array_map($dernier, $cles['adresses']), 'liens' => array_map($dernier, $cles['liens'])];
+    }
+
     /** @return list<string> le domaine et ses parents (sans le TLD seul) */
     private static function domainesEtParents(string $adresse): array
     {

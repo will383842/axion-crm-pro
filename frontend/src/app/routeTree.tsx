@@ -17,6 +17,9 @@ import { EvenementDetailPage } from '@/features/evenements/EvenementDetailPage';
 import { FederationsPage } from '@/features/federations/FederationsPage';
 import { FederationDetailPage } from '@/features/federations/FederationDetailPage';
 import { ATraiterPage, ongletDeLAdresse, type OngletATraiter } from '@/features/a-traiter/ATraiterPage';
+import { ContactsAValiderPage } from '@/features/contacts-a-valider/ListePage';
+import { TransmissionPage } from '@/features/contacts-a-valider/DetailPage';
+import { JournalAValiderPage } from '@/features/contacts-a-valider/JournalPage';
 import { ProspectsApporteursPage } from '@/features/prospects-apporteurs/ProspectsApporteursPage';
 import { ProspectFichePage } from '@/features/prospects-apporteurs/ProspectFichePage';
 import { PropositionsProspectsPage } from '@/features/prospects-apporteurs/PropositionsProspectsPage';
@@ -219,6 +222,10 @@ const aTraiterRoute = createRoute({
   validateSearch: (recherche: Record<string, unknown>): { onglet?: OngletATraiter } =>
     recherche.onglet === undefined ? {} : { onglet: ongletDeLAdresse(recherche.onglet) },
 });
+// MC-07 — contacts transmis par les apporteurs (E-34) et leur journal (E-34b).
+const contactsAValiderRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/contacts-a-valider', component: ContactsAValiderPage });
+const journalAValiderRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/contacts-a-valider/journal', component: JournalAValiderPage });
+const transmissionRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/contacts-a-valider/$transmissionId', component: TransmissionPage });
 function versOnglet(onglet: OngletATraiter) {
   return () => {
     // eslint-disable-next-line @typescript-eslint/only-throw-error
@@ -573,6 +580,9 @@ export const routeTree = rootRoute.addChildren([
     federationsRoute,
     federationDetailRoute,
     aTraiterRoute,
+    contactsAValiderRoute,
+    journalAValiderRoute,
+    transmissionRoute,
     doublonsRoute,
     listesRoute,
     prospectsApporteursRoute,

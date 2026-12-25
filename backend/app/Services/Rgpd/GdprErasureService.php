@@ -51,7 +51,7 @@ class GdprErasureService
      * le site) : source `gdpr_erasure_demande_site`, hors liste blanche, donc RIEN n'est émis (anti-boucle).
      *
      * @param  ?array{motif: string, canal: string}  $signalement
-     * @return array{deleted: array<string,int>, opt_out_added: bool, verification: string, personnels: list<string>}
+     * @return array{deleted: array<string,int>, opt_out_added: bool, verification: string, personnels: list<string>, a_verifier: array<string, list<int>>} `a_verifier` : par espace, les transmissions qu'un humain doit regarder
      */
     public function erase(
         string $subjectEmail,
@@ -255,7 +255,8 @@ class GdprErasureService
             // tables entières. Le journal ne porte JAMAIS l'adresse en clair.
             Log::info('GDPR erasure request executed as masking (nothing deleted)', ['email_hash' => hash('sha256', $email), 'deleted' => $deleted]);
 
-            return ['deleted' => $deleted, 'opt_out_added' => true, 'verification' => 'aucune', 'personnels' => $personnels];
+            return ['deleted' => $deleted, 'opt_out_added' => true, 'verification' => 'aucune', 'personnels' => $personnels,
+                'a_verifier' => array_map(static fn (array $r): array => $r['a_verifier_ids'], $relevesTransmis)];
         }));
     }
 

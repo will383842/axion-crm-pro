@@ -30,7 +30,11 @@ export async function rafraichirCsrf(): Promise<void> {
   await ensureCsrf();
 }
 
+/** Un export est écrit EN ENTIER côté serveur avant de partir (jamais un fichier partiel) : le même délai que sa route (`delai-sql:300`). */
+export const DELAI_EXPORT = 300_000;
+
 api.interceptors.request.use(async (config) => {
+  if (/\/export(\?|$)/.test(config.url ?? '')) config.timeout = DELAI_EXPORT;
   if (['post', 'put', 'patch', 'delete'].includes((config.method ?? '').toLowerCase())) {
     await ensureCsrf();
   }

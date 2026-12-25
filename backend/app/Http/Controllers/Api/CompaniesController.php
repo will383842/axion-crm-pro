@@ -3,10 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Crm\Campagnes\GardePresse;
+use App\Crm\Emails\VerificationEmail;
 use App\Crm\FichesProtegees;
 use App\Crm\Ingest\OriginesDesChamps;
+use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opco\LectureOpco;
+use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Referentiels\LibellesNaf;
@@ -17,10 +20,11 @@ use App\Jobs\EnrichCompanyJob;
 use App\Models\Company;
 use App\Services\Email\EmailConfidenceService;
 use App\Services\Waterfall\WaterfallOrchestrator;
+use App\Support\CelluleCsv;
 use App\Support\ChiffreLent;
 use App\Support\CompanyQueryFilters;
-use App\Support\EligibiliteCampagne;
 use App\Support\EntreprisesFermees;
+use App\Support\FichierCsv;
 use App\Support\LinkedinSlug;
 use App\Support\MasquageCoordonnees;
 use App\Support\PageDeListe;
@@ -28,6 +32,7 @@ use App\Support\PlafondExport;
 use App\Support\TotalListe;
 use App\Support\WorkspaceContext;
 use Closure;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\JsonResponse;
@@ -484,24 +489,10 @@ class CompaniesController extends ApiController
 
         // Scope EXPLICITE par workspace (défense principale : pas de fuite entre
         // tenants, indépendamment de l'état RLS pendant le streaming).
-        // 🔴 LES CONTACTS OPPOSÉS NE SORTENT PAS DANS LE CSV.
-        //
-        // Cet export embarquait `nom prénom (rôle) email téléphone` de CHAQUE
-        // contact, y compris ceux inscrits en `opt_out` ou en
-        // `email_suppressions` — sur 4,29 M de fiches. La garde d'éligibilité
-        // existait (`EligibiliteCampagne`) mais n'était appliquée que si
-        // l'appelant passait `filter[eligible_campagne]` ; l'export ne le
-        // passait pas. Constaté le 2026-08-16.
-        //
-        // Exporter un CSV de prospects EST un usage de prospection : une
-        // personne qui s'y est opposée ne doit pas y figurer, même sans son
-        // adresse. On filtre donc au chargement de la relation.
-        // La fermeture reçoit une `HasMany`, pas un `Builder` : on passe donc
-        // `getQuery()`, qui EST la requête de la relation — les contraintes
-        // s'y appliquent bien. C'est aussi ce qui rend le type générique
-        // résoluble par l'analyse statique.
+        // 🔴 AUCUNE VALEUR OPPOSÉE NE SORT (R2 de la recette V3-V4) : organisations, personnes, adresses générales et numéros sont jugés lot
+        // par lot, à l'écriture, par `OppositionsExport` (la même lecture que l'écran et la porte d'envoi).
         $chargeContacts = static function (Relation $relation): void {
-            EligibiliteCampagne::exclureOpposes($relation->getQuery(), 'contacts.email');
+            $relation->getQuery()->orderBy('contacts.id'); // même base, même fichier
             // Les personnes de la presse ne sortent que par l'export presse
             // dédié, segment presse ouvert ou non (`GardePresse`).
             GardePresse::exclureContacts($relation->getQuery(), 'contacts');
@@ -541,36 +532,16 @@ class CompaniesController extends ApiController
         // l'export ; `fermees=inclure|seules` les remet. Rien n'est effacé.
         EntreprisesFermees::appliquer($filtree, EntreprisesFermees::mode($r->query('fermees')));
         $filtree->with($hasSante
-            ? ['contacts' => $chargeContacts, 'healthPractitioners']
+            ? ['contacts' => $chargeContacts, 'healthPractitioners' => static fn (Relation $r) => $r->getQuery()->orderBy('id')]
             : ['contacts' => $chargeContacts]);
 
         $query = $filtree->getEloquentBuilder();
 
         $confidenceScorer = new EmailConfidenceService;
 
-        // `$hasSante` doit traverser les DEUX fermetures : il est décidé ici
-        // (la table `health_practitioners` existe-t-elle ?) mais relu tout au
-        // fond, à la ligne des spécialités. Il manquait des deux `use` : la
-        // colonne « Spécialité(s) santé » était donc TOUJOURS vide à l'export,
-        // et PHP lisait une variable indéfinie à chaque ligne.
-        return response()->streamDownload(function () use ($query, $header, $confidenceScorer, $hasSante) {
-            $out = fopen('php://output', 'w');
-            if ($out === false) {
-                // `php://output` ne s'ouvre pas : il n'y a aucun flux ou ecrire. On LEVE
-                // plutot que de poursuivre — `fputcsv(false, ...)` est une TypeError en
-                // PHP 8, et le telechargement rendrait un fichier vide ou tronque sans
-                // que l'operateur puisse savoir que son export est incomplet. C'est le
-                // defaut meme que le plafond partage (G41-007) sert a rendre VISIBLE.
-                throw new RuntimeException("Export CSV : impossible d'ouvrir php://output.");
-            }
-            fwrite($out, "\xEF\xBB\xBF"); // BOM UTF-8 → Excel FR lit les accents
+        return FichierCsv::preparer((string) $workspaceId, $filename, function ($out, OppositionsExport $oppositions) use ($query, $header, $confidenceScorer, $hasSante): void {
             fputcsv($out, $header);
-            // 🔴 PLAFOND (constat G41-007, S1). `chunkById(1000)` était stable
-            // en mémoire, mais SANS BORNE : au volume mesuré — 4 295 349 fiches
-            // — cela fait 4 296 allers-retours SQL et gèle un worker PHP-FPM au
-            // moins deux minutes. Le plafond rend le pire cas FINI, et le
-            // fichier DIT qu'il est coupé. Cf. App\Support\PlafondExport.
-            $tronque = PlafondExport::parcourirBorne($query, function ($c) use ($out, $confidenceScorer, $hasSante) {
+            $ecrire = function (Company $c) use ($out, $confidenceScorer, $hasSante): void {
                 // 🔴 QUARANTAINE (lot N5, `QuarantaineSite`) : une adresse
                 // venue d'un site deviné non vérifié ne sort JAMAIS du
                 // fichier. La fiche et la personne sortent, sans l'adresse —
@@ -611,7 +582,7 @@ class CompaniesController extends ApiController
                         . rawurlencode(trim(($c->address ?? '') . ', ' . ($c->postcode ?? '') . ' ' . ($c->city_name ?? $c->city ?? '')));
                 }
                 $generique = $c->email_generic;
-                fputcsv($out, [
+                fputcsv($out, CelluleCsv::ligne([
                     $c->siren,
                     $c->denomination,
                     $c->enseigne,
@@ -626,13 +597,15 @@ class CompaniesController extends ApiController
                     $mapsUrl,
                     $contacts,
                     $specialites,
-                ]);
-            });
-            if ($tronque) {
+                ]));
+            };
+            // 🔴 PLAFOND (constat G41-007, S1) : le pire cas est FINI, et le fichier DIT qu'il est coupé. Cf. App\Support\PlafondExport.
+            if (PlafondExport::parcourirParLots($query, function (Collection $lot) use ($oppositions, $ecrire): void {
+                $oppositions->fermerFiches($lot->whereInstanceOf(Company::class))->each($ecrire);
+            })) {
                 PlafondExport::ecrireAvertissement($out, count($header));
             }
-            fclose($out);
-        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8'] + PlafondExport::entetes());
+        }, PlafondExport::entetes());
     }
 
     /**
@@ -798,7 +771,10 @@ class CompaniesController extends ApiController
         return $this->ok(MasquageCoordonnees::masquerSiRequis($company));
     }
 
-    /** Pose `opposition` sur chaque contact chargé, AVANT tout masquage : la fiche ne propose pas d'écrire à qui l'a refusé. Lecture seule. */
+    /**
+     * Pose `opposition` sur chaque contact chargé, AVANT tout masquage : la fiche ne propose pas d'écrire à qui l'a refusé, et ne dit plus
+     * « part en campagne » d'une entreprise opposée depuis le dernier calcul (R11). Lecture seule.
+     */
     private function direLesOppositions(Company $company): void
     {
         $ws = (string) $company->workspace_id;
@@ -806,23 +782,34 @@ class CompaniesController extends ApiController
         $lignes = $liens = [];
         foreach ($company->contacts as $c) {
             if (is_string($c->linkedin_url) && trim($c->linkedin_url) !== '') {
-                $liens[$c->id] = LinkedinSlug::normalize($c->linkedin_url);
+                $liens[$c->id] = $c->linkedin_url;
             }
             $lignes[$c->id] = ['email' => is_string($c->email) ? $c->email : null, 'siren' => $siren];
         }
+        $generique = trim((string) $company->email_generic);
+        if ($generique !== '') {
+            $lignes['generique'] = ['email' => $generique, 'siren' => $siren];
+        }
         $opposition = new StatutOpposition;
         $statuts = $opposition->pourLignes($ws, $lignes);
-        $lisibles = array_filter($liens, is_string(...)); // un lien illisible ne prouve aucun refus : signalé à part
+        $lisibles = array_filter($liens, static fn (string $l): bool => LinkedinSlug::normalize($l) !== null); // un lien illisible ne prouve aucun refus : signalé à part
         $profils = $opposition->profilsOpposes($ws, array_values($lisibles));
         $exclue = $lignes !== [] && NePasDemarcher::exclues($ws, [$siren]) !== [];
+        $adresses = $generique === '' ? [] : [['email' => $generique, 'statut' => null, 'perso' => false, 'opposee' => $exclue || $statuts['generique']['opposee'],
+            'verification' => VerificationEmail::statutDe(((array) $company->signals)['email_generic_verification'] ?? null, $generique)]];
         foreach ($company->contacts as $c) {
             $profil = isset($lisibles[$c->id]) && ($profils[$lisibles[$c->id]] ?? true);
             $c->setAttribute('opposition', [
                 'opposee' => $exclue || $profil || $statuts[$c->id]['opposee'],
                 'motifs' => [...$statuts[$c->id]['motifs'], ...($profil ? ['profil_linkedin'] : []), ...($exclue ? ['ne_pas_demarcher'] : [])],
             ]);
-            $c->setAttribute('linkedin_illisible', array_key_exists($c->id, $liens) && $liens[$c->id] === null);
+            $c->setAttribute('linkedin_illisible', isset($liens[$c->id]) && ! isset($lisibles[$c->id]));
+            if (trim((string) $c->email) !== '') {
+                $adresses[] = ['email' => (string) $c->email, 'statut' => $c->email_status, 'perso' => ($c->metadata['email_nature'] ?? null) === 'perso',
+                    'opposee' => $exclue || $profil || $statuts[$c->id]['opposee'], 'verification' => VerificationEmail::statutDe($c->metadata['email_verification'] ?? null, (string) $c->email)];
+            }
         }
+        $company->setAttribute('joignabilite', Joignabilite::apresOppositions($company->getAttribute('joignabilite'), $adresses));
     }
 
     /**

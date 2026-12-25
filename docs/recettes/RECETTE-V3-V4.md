@@ -7,7 +7,7 @@ aucun accès au réseau. Un faux site local signait les appels et recevait les �
 
 Chaque flux est joué **éteint** (configuration par défaut), puis **allumé** dans l'environnement local seulement.
 
-**Conclusion : ne rien allumer encore.** L'assistant ne peut pas créer de campagne (R1) ; export : règles à aligner sur l'écran, correction en cours (R2).
+**Conclusion : ne rien allumer encore.** R1 (créer une campagne à l'écran, #1156), R2, R3 et R11 ont été corrigés depuis cette recette.
 
 ## 1. Flux joués
 
@@ -59,6 +59,13 @@ O = canal encore ouvert, x = coupé, mesuré sous le rôle applicatif, correctif
 | Effacement demandé par le site | x | x | x | x | x | non (il vient du site) |
 | Ne pas démarcher, STOP étendu | x | x | x | x (C1) | x | sans objet |
 
+**Refus par le profil LinkedIn.** Décision du responsable du projet (24/12/2026) : une personne qui refuse par son profil LinkedIn est opposée **partout**, pas
+seulement sur LinkedIn. Elle sort des exports, des listes et des audiences, de la liste des destinataires, et la porte d'envoi la refuse
+(`opposition_registre_manuel`). Une seule personne opposée derrière une adresse suffit à la fermer. Registre illisible : rien ne part. Un lien illisible
+(page d'entreprise) ne prouve aucun refus. Dans les fichiers, l'adresse et le numéro de cette personne ne ressortent ni par sa fiche ni sous le nom d'un
+collègue. Le geste « opposition » de la file LinkedIn inscrit aussi l'adresse des autres contacts du même profil, sauf si quelqu'un d'autre la porte. Le refus du profil est enregistré d'abord :
+une adresse que le registre n'accepte pas, ou une recherche trop lente, ne l'annule jamais.
+
 **Levées.** Une levée du site rend l'entreprise que lui seul excluait. Elle n'annule ni un STOP reçu, ni une adresse ou un SIREN au registre, ni un STOP
 étendu à l'organisation : vérifié pour chacun, avec les bons codes de réponse.
 
@@ -86,13 +93,15 @@ vers lui reste refusé. L'étape 14 du tableau ci-dessous garde ses autres condi
 Proposé : tant que `reglagesAppliques()` est faux, aucune boîte choisie et au moins une boîte active dans l'espace = « à surveiller » ; aucune boîte
 active = toujours bloquant. Non corrigé ici : c'est un verrou de l'envoi, il demande une relecture dédiée.
 
-**R2. Grave.** Export : règles à aligner sur l'écran, correction en cours.
+**R2. Grave : l'export des entreprises ne suivait pas les règles de l'écran. CORRIGÉ depuis.**
+Tous les exports passent par `OppositionsExport`, par lots de 500 : organisation ou personne opposée = retirée ; adresse ou numéro opposé = vidé. Le fichier
+est écrit en entier avant de partir : oppositions illisibles = refus en 503 avec sa raison, jamais un fichier partiel. **Condition** : la clé
+`CRM_OPT_OUT_PHONE_HMAC_KEY` doit être posée, sinon les exports d'entreprises, de médias et de journalistes qui contiennent un numéro sont refusés.
+Mesuré : 50 000 fiches et 75 000 contacts fictifs en 36 s, contre 8 s avant.
 
-**R3. Moyen : les audiences gardent une organisation opposée.**
-`EligibiliteAdresse::motif` (`backend/app/Crm/Campagnes/EligibiliteAdresse.php:202`) ne lit ni le registre (SIREN, domaine) ni « ne pas démarcher ».
-L'aperçu d'une audience et `crm:campagne:destinataires`, qui écrit un fichier d'adresses, les comptent donc. La porte d'envoi les refuse au départ, le
-fichier non. Constaté sur la requête d'éligibilité et par lecture du code ; le fichier lui-même n'a pas été produit. Proposé : ajouter
-`StatutOpposition` et `NePasDemarcher` par lots dans `ResolveurDestinataires` et dans la commande.
+**R3. Moyen : les audiences gardaient une organisation opposée. CORRIGÉ depuis.**
+L'aperçu d'une audience et `crm:campagne:destinataires` lisent le registre (adresse, domaine, SIREN, profil LinkedIn) et « ne pas démarcher », avec la même
+fonction, et les comptent sous `opposition`. Les membres déjà inscrits par un rafraîchissement restent en base ; ils ne se lisent plus.
 
 **R4. Moyen (dossier `reponses`, non touché) : une réponse reconnue paraît inconnue.**
 `backend/app/Envoi/Reponses/ServiceReponses.php:221` ne lit que le rattachement fait à la main : une réponse reliée par son message s'affiche sans nom,
@@ -116,7 +125,8 @@ texte dès le premier message. Ce contrôle bloque aussi quand `ENVOI_CONTROLE_L
 
 **R10. Mineur : le tableau des coûts d'enrichissement n'a pas d'écran.** Il ne se lit que par commande.
 
-**R11. Mineur : la joignabilité ne suit pas l'opposition.** Une entreprise opposée affiche encore « part en campagne » jusqu'au prochain calcul.
+**R11. Mineur : la joignabilité ne suivait pas l'opposition. CORRIGÉ depuis, sur la fiche** : l'état affiché tient compte des oppositions du moment, et le
+calcul lit aussi le registre et « ne pas démarcher ». La liste des entreprises et son filtre lisent encore l'état du dernier calcul.
 
 ## 4. Conditions avant d'allumer, dans l'ordre
 

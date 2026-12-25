@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Outbound\TransmissionsSortantes;
@@ -12,7 +13,8 @@ use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Http\Requests\StoreJournalistRequest;
 use App\Http\Requests\UpdateJournalistRequest;
 use App\Models\Journalist;
-use App\Support\EligibiliteCampagne;
+use App\Support\CelluleCsv;
+use App\Support\FichierCsv;
 use App\Support\LinkedinSlug;
 use App\Support\MasquageCoordonnees;
 use App\Support\PlafondExport;
@@ -215,21 +217,7 @@ class JournalistsController extends ApiController
         // est aussi journaliste, SORTAIT dans ce CSV avec nom, email et
         // téléphone. Constaté le 2026-08-16.
         //
-        // On garde le filtre local (il dit quelque chose de vrai) et on ajoute
-        // les deux portes partagées.
-        // 🔴 `getEloquentBuilder()` — MÊME DÉFAUT QU'EN `MediaController`, et
-        // c'est le patron A-011 du dépôt : le même geste faux recopié à deux
-        // endroits. Constat F36-008 (S1), mesuré le 2026-08-20 :
-        //
-        //   TypeError: App\Support\EligibiliteCampagne::exclureOpposes():
-        //   Argument #1 ($query) must be of type
-        //   Illuminate\Database\Eloquent\Builder,
-        //   Spatie\QueryBuilder\QueryBuilder given
-        //
-        // `Spatie\QueryBuilder\QueryBuilder` v6 n'étend plus `Eloquent\Builder`
-        // (enveloppe à `__call`) : `->where(...)` rend l'enveloppe.
-        // `GET /journalists/export` rendait donc 500 à tous les ayants droit.
-        // `getEloquentBuilder()` rend le sujet réel, filtres déjà appliqués.
+        // On garde le filtre local (il dit quelque chose de vrai) ; toutes les listes sont lues par lot à l'écriture (`OppositionsExport`).
         // ⚠️ ON NE CHAINE PAS `->where(...)->getEloquentBuilder()`, ET CE N'EST
         // PAS UN GOUT. `Spatie\QueryBuilder\QueryBuilder` porte
         // `@mixin EloquentBuilder<TModel>` : pour l'analyse statique, `->where()`
@@ -243,48 +231,40 @@ class JournalistsController extends ApiController
         $filtree->where('workspace_id', $workspaceId);
         $filtree->where('opt_out', false);
 
-        $query = EligibiliteCampagne::exclureOpposes(
-            $filtree->getEloquentBuilder(),
-            'journalists.email',
-        )->with('media');
+        $query = $filtree->getEloquentBuilder()->with('media');
         // 🔴 QUARANTAINE (lot N5, `QuarantaineSite::journalisteSql`) : un
         // journaliste relevé sur le site deviné non vérifié de son média sort
         // SANS son adresse (rien n'est effacé). Expression de la liste de
         // sélection : média puis fiche, par clé primaire.
         $query->select('journalists.*')
-            ->selectRaw(QuarantaineSite::journalisteSql('journalists') . ' AS email_en_quarantaine');
+            ->selectRaw(QuarantaineSite::journalisteSql('journalists') . ' AS email_en_quarantaine')
+            ->selectRaw('(SELECT m.siren FROM media m WHERE m.id = journalists.media_id) AS siren')
+            ->selectRaw('(SELECT c.siren FROM media m JOIN companies c ON c.id = m.company_id WHERE m.id = journalists.media_id) AS siren_lie')
+            ->selectRaw("'https://www.linkedin.com/in/' || journalists.linkedin_slug AS linkedin_url")
+            ->selectRaw('journalists.company_id AS fiche_id, (SELECT m.company_id FROM media m WHERE m.id = journalists.media_id) AS fiche_liee, journalists.media_id AS media_ref');
 
-        return response()->streamDownload(function () use ($query, $header) {
-            $out = fopen('php://output', 'w');
-            if ($out === false) {
-                // `php://output` ne s'ouvre pas : il n'y a aucun flux ou ecrire. On LEVE
-                // plutot que de poursuivre — `fputcsv(false, ...)` est une TypeError en
-                // PHP 8, et le telechargement rendrait un fichier vide ou tronque sans
-                // que l'operateur puisse savoir que son export est incomplet. C'est le
-                // defaut meme que le plafond partage (G41-007) sert a rendre VISIBLE.
-                throw new RuntimeException("Export CSV : impossible d'ouvrir php://output.");
-            }
-            fwrite($out, "\xEF\xBB\xBF");
+        return FichierCsv::preparer((string) $workspaceId, $filename, function ($out, OppositionsExport $oppositions) use ($query, $header): void {
             fputcsv($out, $header);
             // Plafond partagé (constat G41-007) : cf. App\Support\PlafondExport.
-            $tronque = PlafondExport::parcourirBorne($query, function ($j) use ($out) {
-                fputcsv($out, [
-                    $j->first_name,
-                    $j->last_name,
-                    $j->role,
-                    $j->beat,
-                    $j->getAttribute('email_en_quarantaine') ? null : $j->email,
-                    $j->phone,
-                    $j->media?->name,
-                    $j->opt_out ? 'oui' : 'non',
-                    $j->source,
-                ]);
+            $tronque = PlafondExport::parcourirParLots($query, function (Collection $lot) use ($out, $oppositions): void {
+                foreach ($oppositions->fermerLignes($lot, numeros: true) as $j) {
+                    fputcsv($out, CelluleCsv::ligne([
+                        $j->first_name,
+                        $j->last_name,
+                        $j->role,
+                        $j->beat,
+                        $j->getAttribute('email_en_quarantaine') ? null : $j->email,
+                        $j->phone,
+                        $j->media?->name,
+                        $j->opt_out ? 'oui' : 'non',
+                        $j->source,
+                    ]));
+                }
             });
             if ($tronque) {
                 PlafondExport::ecrireAvertissement($out, count($header));
             }
-            fclose($out);
-        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8'] + PlafondExport::entetes());
+        }, PlafondExport::entetes());
     }
 
     /**

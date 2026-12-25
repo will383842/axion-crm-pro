@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Api;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\Listes\ImportListe;
 use App\Crm\Listes\ListesManuelles;
+use App\Crm\Opposition\ExportRefuse;
+use App\Crm\Opposition\OppositionsExport;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\EmailAudience;
 use App\Models\ListeManuelle;
@@ -15,6 +17,7 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -211,7 +214,7 @@ class ListesManuellesController extends ApiController
                 'm.id', 'm.origine', 'm.ajoute_le', 'm.company_id', 'm.contact_id',
                 'c.id as organisation_id', 'c.denomination', 'c.siren', 'c.email_generic',
                 'c.deleted_at as organisation_supprimee_le',
-                'ct.first_name', 'ct.last_name', 'ct.role', 'ct.email', 'ct.deleted_at as personne_supprimee_le',
+                'ct.first_name', 'ct.last_name', 'ct.role', 'ct.email', 'ct.linkedin_url', 'ct.deleted_at as personne_supprimee_le',
             ])
             ->map(static function (\stdClass $l): \stdClass {
                 $l->type = $l->contact_id !== null ? 'personne' : 'organisation';
@@ -219,10 +222,47 @@ class ListesManuellesController extends ApiController
                 return $l;
             });
 
+        self::direCeQuiSExporte((string) $liste->workspace_id, $lignes);
+
         return $this->ok([
             'data' => MasquageCoordonnees::masquerSiRequis($lignes),
             'meta' => ['total' => $total, 'page' => $page, 'per_page' => $parPage],
         ]);
+    }
+
+    /**
+     * Le fichier de cette liste se fait dans le navigateur : chaque ligne dit donc ce qu'il a le droit d'emporter. `retiree` : organisation ou
+     * personne opposée ; `adresse_fermee` : la ligne sort sans son adresse ; `illisible` : l'écran s'affiche, l'export est refusé.
+     *
+     * @param  Collection<int, \stdClass>  $lignes
+     */
+    private static function direCeQuiSExporte(string $espace, Collection $lignes): void
+    {
+        $juger = [];
+        foreach ($lignes as $i => $l) {
+            $juger["r{$i}"] = ['email' => $l->email, 'siren' => $l->siren];
+            $juger["g{$i}"] = ['email' => $l->email === null ? $l->email_generic : null, 'siren' => null];
+        }
+        try {
+            $oppositions = new OppositionsExport($espace);
+            $opposees = $oppositions->opposees($juger) + $oppositions->profils($lignes->mapWithKeys(static fn (\stdClass $l, int $i): array => ["r{$i}" => $l->linkedin_url])->all());
+            $refus = $oppositions->refusDesFiches($lignes->pluck('organisation_id')->all());
+            foreach ($lignes as $i => $l) {
+                $fiche = $l->organisation_id === null ? [] : [(int) $l->organisation_id];
+                $opposees += array_filter(["r{$i}" => $refus->adresse($l->email, $fiche), "g{$i}" => $refus->adresse($juger["g{$i}"]['email'], $fiche)]);
+            }
+        } catch (ExportRefuse) {
+            $opposees = null;
+        }
+        foreach ($lignes as $i => $l) {
+            unset($l->linkedin_url); // lu pour juger, jamais rendu
+            $l->export = match (true) {
+                $opposees === null => 'illisible',
+                isset($opposees["r{$i}"]) => 'retiree',
+                isset($opposees["g{$i}"]) => 'adresse_fermee',
+                default => 'ouverte',
+            };
+        }
     }
 
     /** POST /listes-manuelles/{liste}/membres — cocher des fiches. */

@@ -244,6 +244,8 @@ final class EnvoiAutorise
             in_array('art21', $motifs, true) => self::OPPOSITION_ART21,
             in_array('stop', $motifs, true) => self::OPPOSITION_STOP,
             in_array('liste_refus', $motifs, true) => self::OPPOSITION_LISTE_REFUS,
+            // Un refus donné par le profil LinkedIn vaut partout : une seule personne portant cette adresse suffit.
+            WorkspaceContext::run($d->workspaceId, fn (): array => app(StatutOpposition::class)->liensRefuses($d->workspaceId, array_column($d->occurrences, 'linkedin_url'))) !== [] => self::OPPOSITION_REGISTRE,
             default => null,
         };
     }

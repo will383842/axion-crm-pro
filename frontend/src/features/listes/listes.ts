@@ -35,6 +35,8 @@ export interface MembreListe {
   last_name: string | null;
   role: string | null;
   email: string | null;
+  /** Ce que le fichier a le droit d'emporter, dit par le serveur (oppositions, « ne pas démarcher »). Absent = inconnu : rien ne sort. */
+  export?: 'ouverte' | 'adresse_fermee' | 'retiree' | 'illisible';
 }
 
 export interface BilanAjout {
@@ -135,9 +137,12 @@ export function resumerAjout(b: BilanAjout): string {
   return `${morceaux.join(', ')}.`;
 }
 
-/** Télécharge un CSV (séparateur « ; », BOM pour Excel) — rien ne quitte le navigateur. */
+/**
+ * Télécharge un CSV (séparateur « ; », BOM pour Excel) — rien ne quitte le navigateur. Une cellule qui s'ouvrirait comme une formule est
+ * précédée d'une apostrophe : même règle que `CelluleCsv` côté serveur.
+ */
 export function telechargerCsv(nom: string, entetes: string[], lignes: string[][]): void {
-  const cellule = (v: string) => `"${v.replace(/"/g, '""')}"`;
+  const cellule = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`;
   const corps = [entetes, ...lignes].map((l) => l.map(cellule).join(';')).join('\r\n');
   telechargerBlob(nom, new Blob([`\uFEFF${corps}`], { type: 'text/csv;charset=utf-8' }));
 }
@@ -156,21 +161,30 @@ export function telechargerBlob(nom: string, blob: Blob): void {
 
 const ENTETES_EXPORT = ['Type', 'Organisation', 'SIREN', 'Prénom', 'Nom', 'Fonction', 'E-mail'];
 
-/** Les fiches d'une liste (ou d'une sélection) en CSV : une ligne par fiche. */
-export function exporterMembres(nom: string, membres: readonly MembreListe[]): void {
+/**
+ * Les fiches d'une liste (ou d'une sélection) en CSV : une ligne par fiche, sans les opposées ni les adresses fermées. Rend le compte réel, en
+ * clair. Oppositions inconnues : refusé, jamais un fichier partiel.
+ */
+export function exporterMembres(nom: string, membres: readonly MembreListe[]): string {
+  if (membres.some((m) => m.export === undefined || m.export === 'illisible')) {
+    throw new Error('Les oppositions n’ont pas pu être lues : l’export est refusé, aucun fichier n’est produit.');
+  }
+  const gardes = membres.filter((m) => m.export !== 'retiree');
   telechargerCsv(
     nom,
     ENTETES_EXPORT,
-    membres.map((m) => [
+    gardes.map((m) => [
       m.type === 'organisation' ? 'Organisation' : 'Personne',
       m.denomination ?? '',
       m.siren ?? '',
       m.first_name ?? '',
       m.last_name ?? '',
       m.role ?? '',
-      m.email ?? m.email_generic ?? '',
+      m.export === 'adresse_fermee' ? '' : (m.email ?? m.email_generic ?? ''),
     ]),
   );
+  const exclues = membres.length - gardes.length;
+  return `${gardes.length} fiche(s) exportée(s)${exclues > 0 ? `, ${exclues} opposée(s) écartée(s)` : ''}.`;
 }
 
 /** Toutes les fiches de la liste, page après page (200 par appel). */

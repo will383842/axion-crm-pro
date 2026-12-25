@@ -155,6 +155,9 @@ function cftRefuser(): void
 test('numéro refusé par le groupe d’homonymes : la personne est créée sans lui, ni opposée ni marquée ; sans refus, il est écrit', function (bool $refus) {
     $garde = cftGroupe($refus);
     [, $l] = cftRecevoir();
+    // L'écran l'annonce avant : dans cette entreprise, pas pour une nouvelle.
+    $d = B::dans($this->ws, fn (): ?array => app(SituationEnrichissement::class)->detail($this->ws, (int) $l->id));
+    expect($d['entreprises_candidates'][0]['coordonnees_fermees'])->toBe($refus ? ['telephone'] : [])->and($d['coordonnees_fermees'])->toBe([]);
     cftAppliquer((int) $l->id, ['entreprise_id' => $garde, 'creer_nouvelle' => true]);
     $c = DB::table('contacts')->where('last_name', 'Exemple')->sole();
     expect($c->phone)->toBe($refus ? null : CFT_TEL)->and($c->email)->toBe(CFT_EMAIL)->and($c->metadata === null || ! str_contains($c->metadata, 'telephone_ecarte_le'))->toBeTrue()

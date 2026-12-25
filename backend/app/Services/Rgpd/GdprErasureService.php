@@ -285,13 +285,18 @@ class GdprErasureService
         $clesNom = array_values(array_unique(array_merge($vues->clesNom, ...array_column($releves, 'cles_nom'))));
         $opposables = EffacementCoordonneesFiches::releverPartout($email, $telephones, $clesNom)['opposables'];
         $douteuses = array_values(array_unique(array_merge([], ...array_column($releves, 'douteuses'))));
+        // Connu des seules transmissions, un numéro qu'un candidat ou un média porte aussi reste ouvert : même règle que si la ligne avait été vidée avant.
+        $noms = array_values(array_unique(array_merge([], ...array_column($releves, 'noms'))));
+        $deSesFiches = array_merge([], ...array_map(PersonneDuRefus::numerosDe(...), $vues->telephones));
+        $laisses = array_values(array_filter($opposables, static fn (string $n): bool => array_intersect(PersonneDuRefus::numerosDe($n), $deSesFiches) === [] && TransmissionsDuDemandeur::candidatOuMedia($email, $noms, $n)));
+        $opposables = array_values(array_diff($opposables, $laisses));
         $this->opposerNumeros($email, $telephones, $opposables, $source, $reason, $parties, $douteuses);
 
         $adresses = array_unique(array_merge([], ...array_column($releves, 'adresses')));
         foreach ($releves as $espace => $releve) {
             $transmissions->opposer((string) $espace, $email, $releve, $source === OppositionSortante::SOURCE_DEMANDE_SITE ? $source : OppositionSortante::SOURCE_ADRESSE_LIEE, $reason);
         }
-        $aVerifier = array_sum(array_column($releves, 'a_verifier')) + count($douteuses);
+        $aVerifier = array_sum(array_column($releves, 'a_verifier')) + count($douteuses) + count(array_unique(array_merge([], ...array_map(PersonneDuRefus::numerosDe(...), $laisses))));
         if ($aVerifier > 0) { // aucune coordonnée au journal
             Log::warning('rgpd.transmissions_a_verifier', ['transmissions' => $aVerifier, 'motif' => $reason]);
         }

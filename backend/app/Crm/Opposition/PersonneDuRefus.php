@@ -3,6 +3,7 @@
 namespace App\Crm\Opposition;
 
 use App\Crm\Identite\CleDePersonne;
+use App\Crm\Telephone\NormaliseurTelephone;
 use App\Crm\Telephone\NumerosDuChamp;
 use App\Support\ListeSuppression;
 use Closure;
@@ -290,6 +291,25 @@ final class PersonneDuRefus
     public static function fichesAilleurs(string $workspaceId, array $chiffres): array
     {
         return $chiffres === [] ? [] : self::lireAilleurs($workspaceId, 'telephone', $chiffres);
+    }
+
+    /**
+     * Un candidat d'un autre nom, ou un média, porte-t-il ce numéro ? Deux tables que les autres recherches ne lisent pas ; à demander aussi au vivier.
+     * Un champ à plusieurs numéros est lu numéro par numéro. Corbeille comprise.
+     */
+    public function autreCandidatOuMedia(string $workspaceId, string $numero): bool
+    {
+        $formes = array_merge([], ...array_map(static fn (string $e164): array => array_filter([$e164, NormaliseurTelephone::equivalente($e164)]), NumerosDuChamp::lire($numero)));
+        $chiffres = array_values(array_unique(array_merge([], ...array_map(NumerosDuChamp::chiffres(...), $formes))));
+        if ($chiffres === []) {
+            return false;
+        }
+        $condition = "WHERE workspace_id = ? AND phone IS NOT NULL AND (regexp_replace(phone, '[^0-9]', '', 'g') = ANY(?::text[]) OR " . NormaliseurTelephone::irregulierSql('phone') . ')';
+        $lot = '{' . implode(',', $chiffres) . '}';
+        $lignes = DB::select('SELECT NULL AS id, person_key, phone, email::text AS email, NULL AS empreinte, FALSE AS media, ' . self::nomSql("concat_ws(' ', first_name, last_name)") . " AS nom FROM candidates {$condition}
+            UNION ALL SELECT NULL, NULL, phone, NULL, NULL, TRUE, '' FROM media {$condition}", [$workspaceId, $lot, $workspaceId, $lot]);
+
+        return array_filter($lignes, fn (stdClass $l): bool => array_intersect(NumerosDuChamp::lire((string) $l->phone), $formes) !== [] && ($l->media || ! $this->estSienne($l))) !== [];
     }
 
     /** Sait-on de qui il s'agit ? Sinon il n'y a que le numéro. */

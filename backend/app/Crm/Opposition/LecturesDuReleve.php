@@ -5,6 +5,7 @@ namespace App\Crm\Opposition;
 use App\Support\WorkspaceContext;
 use Closure;
 use Illuminate\Support\Facades\DB;
+use PDOException;
 use stdClass;
 
 /**
@@ -54,7 +55,7 @@ final class LecturesDuReleve
 
     /**
      * {@see WorkspaceContext::run()}, mais pendant un relevé on n'entre dans l'espace qu'à la première lecture nouvelle. Le travail ne lit donc QUE par
-     * {@see self::lire()}. Une panne ne rend pas l'espace ici : {@see self::pendant()} le fait, une fois la panne annulée.
+     * {@see self::lire()}. Une panne SQL ne rend pas l'espace ici : {@see self::pendant()} le fait, une fois la panne annulée.
      *
      * @template T
      *
@@ -68,13 +69,18 @@ final class LecturesDuReleve
         }
         [$avant, $vouluAvant] = [WorkspaceContext::current(), self::$voulu];
         self::$voulu = $espace;
-        $r = $travail();
-        self::$voulu = $vouluAvant;
-        if (WorkspaceContext::current() !== $avant) {
-            WorkspaceContext::set($avant);
+        $panneSql = false;
+        try {
+            return $travail();
+        } catch (PDOException $e) {
+            $panneSql = true;
+            throw $e;
+        } finally {
+            self::$voulu = $vouluAvant;
+            if (! $panneSql && WorkspaceContext::current() !== $avant) {
+                WorkspaceContext::set($avant);
+            }
         }
-
-        return $r;
     }
 
     /**

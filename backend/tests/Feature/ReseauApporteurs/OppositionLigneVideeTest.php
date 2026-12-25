@@ -90,6 +90,24 @@ function olvValider(int $id, array $choix = []): void
     app(AppliquerEnrichissement::class)->appliquer(test()->ws, $id, (string) test()->par->id, $choix + ['entreprise_id' => test()->entreprise, 'creer_nouvelle' => true]);
 }
 
+/** Un porteur que les fiches et la file ne connaissent pas : un candidat (la base ne les admet qu'au vivier), ou un média. */
+function olvPorteurHorsFiches(string $cas, string $tel, string $nom = 'Paul Voisin'): void
+{
+    $vivier = fn (): string => (string) (DB::table('workspaces')->where('slug', Taxonomy::VIVIER_WORKSPACE_SLUG)->value('id') ?? Workspace::create(['id' => (string) Str::uuid(), 'slug' => Taxonomy::VIVIER_WORKSPACE_SLUG, 'name' => 'V', 'settings' => []])->id);
+    $ws = match (true) {
+        str_contains($cas, 'vivier') => $vivier(),
+        str_contains($cas, 'autre espace') => B::espace(),
+        default => test()->ws,
+    };
+    $quand = ['created_at' => now(), 'updated_at' => now()];
+    B::dans($ws, fn () => str_contains($cas, 'média')
+        ? DB::table('media')->insert(['workspace_id' => $ws, 'name' => 'Média exemple', 'media_type' => 'presse_hebdo', 'phone' => $tel] + $quand)
+        : DB::table('candidates')->insert(['workspace_id' => $ws, 'first_name' => explode(' ', $nom)[0], 'last_name' => explode(' ', $nom)[1], 'phone' => $tel, 'relation_type' => 'candidat_commercial', 'lifecycle_stage' => 'nouveau'] + $quand));
+}
+
+dataset('olv_hors_fiches', ['un candidat du vivier', 'un candidat du vivier, champ à deux numéros', 'un média', 'un média d’un autre espace']);
+dataset('olv_roles', ['propriétaire' => false, 'rôle applicatif' => true]);
+
 /** L'étape qui voit la demande déposée, et vide la ligne. */
 function olvVider(string $geste, stdClass $ligne, array $personne): void
 {
@@ -325,7 +343,7 @@ test('numéro connu de la seule ligne vidée : refusé partout, une fiche import
 })->with('olv_gestes')->with(['propriétaire' => false, 'rôle applicatif' => true])->with(['aucune fiche' => false, 'fiche ailleurs' => true]);
 
 test('numéro de la ligne vidée qu’une autre personne porte : jamais refusé, compté à vérifier, et l’autre n’est pas marquée', function (string $cas, bool $rls) {
-    [$paul, $tel] = [null, $cas === 'standard d’une entreprise' ? '+33199000010' : OLV_TEL];
+    [$paul, $tel] = [null, $cas === 'standard d’une entreprise' || str_contains($cas, 'média') ? '+33199000010' : OLV_TEL];
     $ailleurs = B::espace();
     match ($cas) {
         'sa fiche' => $paul = olvFiche('Paul Voisin', 'paul@example.test', $tel),
@@ -334,6 +352,7 @@ test('numéro de la ligne vidée qu’une autre personne porte : jamais refusé,
         'une autre transmission' => olvRecevoir(olvPersonne('Paul Voisin', 'paul@example.test', $tel), 1768903200001, 'site:carnet-interlocuteur:' . Str::uuid()),
         'une transmission d’un autre espace' => B::file($ailleurs, [], olvPersonne('Paul Voisin', 'paul@example.test', $tel)),
         'standard d’une entreprise' => B::dans($this->ws, fn () => DB::table('companies')->where('id', $this->entreprise)->update(['phone' => $tel])),
+        default => olvPorteurHorsFiches($cas, str_contains($cas, 'deux numéros') || str_contains($cas, 'autre espace') ? '01 99 00 00 99 / 0' . substr($tel, 3) : '0033' . substr($tel, 3)), // seul ou au milieu d'un champ
     };
     $ligne = olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, $tel), 1768903200002);
     olvDeposer(OLV_ANCIENNE);
@@ -345,7 +364,35 @@ test('numéro de la ligne vidée qu’une autre personne porte : jamais refusé,
     $rls ? B::sousRls($vider) : $vider();
     expect($comptes)->toBe([1])->and(DB::table('opt_out')->whereNotNull('phone')->exists())->toBeFalse()
         ->and(DB::table('envoi_oppositions_registre')->where('portee', 'telephone')->exists())->toBeFalse()->and($paul !== null && olvMarquee($paul))->toBeFalse();
-})->with(['sa fiche', 'sa fiche dans un autre espace', 'un journaliste', 'une autre transmission', 'une transmission d’un autre espace', 'standard d’une entreprise'])->with(['propriétaire' => false, 'rôle applicatif' => true]);
+})->with(['sa fiche', 'sa fiche dans un autre espace', 'un journaliste', 'une autre transmission', 'une transmission d’un autre espace', 'standard d’une entreprise', 'un candidat du vivier', 'un candidat du vivier, champ à deux numéros', 'un média', 'un média d’un autre espace'])->with(['propriétaire' => false, 'rôle applicatif' => true]);
+
+test('demande traitée AVANT que la ligne soit vidée : le numéro qu’un candidat ou un média porte aussi n’est pas refusé, il est compté ; l’opposition est écrite', function (string $cas, bool $rls) {
+    $tel = str_contains($cas, 'média') ? '+33199000010' : OLV_TEL;
+    olvPorteurHorsFiches($cas, $tel);
+    olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, $tel), 1768903200001);
+    $demande = olvDeposer(OLV_ANCIENNE);
+    $bilan = $rls ? B::sousRls(fn (): array => olvTraiter($demande)) : olvTraiter($demande);
+    expect($bilan['transmissions_a_verifier'])->toBe(1)->and(DB::table('opt_out')->whereNotNull('phone')->exists())->toBeFalse()->and(olvOpposee(OLV_ANCIENNE))->toBeTrue();
+})->with('olv_hors_fiches')->with('olv_roles');
+
+test('sa propre candidature au même numéro ne le laisse pas ouvert', function (bool $avant) {
+    olvPorteurHorsFiches('un candidat du vivier', OLV_TEL, 'Zoe Exemple');
+    $ligne = olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, OLV_TEL), 1768903200001);
+    $demande = olvDeposer(OLV_ANCIENNE);
+    $avant ? olvTraiter($demande) : olvVider('validation', $ligne, []);
+    expect(DB::table('opt_out')->where('phone', OLV_TEL)->count())->toBe(2);
+})->with(['traitée avant' => true, 'ligne vidée' => false]);
+
+test('un même numéro laissé ouvert n’est compté qu’une fois, même si la transmission qui arrive l’apporte aussi', function () {
+    olvRecevoir(olvPersonne('Paul Voisin', 'paul@example.test', OLV_TEL), 1768903200001, 'site:carnet-interlocuteur:' . Str::uuid());
+    olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, '06 00 00 00 10'), 1768903200002);
+    olvDeposer(OLV_ANCIENNE);
+    $comptes = [];
+    Log::listen(function (MessageLogged $e) use (&$comptes): void {
+        $e->message === 'rgpd.transmissions_a_verifier' && $comptes[] = $e->context['transmissions'];
+    });
+    expect(olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, OLV_TEL), 1768903200009)->charge)->toBe('{}')->and($comptes)->toBe([1]);
+});
 
 /**
  * `DB::transaction()` ne rejoue qu'une transaction de premier niveau. Celle du test en est déjà une, et ces lignes ne se suppriment jamais : le geste se croit
@@ -454,4 +501,19 @@ test('une lecture ne sert qu’à son relevé : ce qui est écrit entre deux rel
     expect(fn () => LecturesDuReleve::pendant(fn () => LecturesDuReleve::dans($this->ws, fn (): array => LecturesDuReleve::lire('SELECT 1 / 0', []))))->toThrow(QueryException::class);
     expect(LecturesDuReleve::enCours())->toBeFalse()->and(WorkspaceContext::current())->toBeNull()
         ->and(DB::selectOne("SELECT current_setting('app.current_workspace_id', true) AS e")->e)->toBe('')->and(olvLigne($ligne)->statut)->toBe('remplacee');
+});
+
+test('la même question dans deux espaces n’a pas la même réponse, qui reçoit une ligne n’en change pas la mémoire, et un échec avalé rend l’espace', function () {
+    $autre = B::espace();
+    $ou = fn (): stdClass => LecturesDuReleve::lire("SELECT current_setting('app.current_workspace_id', true) AS e", [])[0];
+    B::dans($this->ws, fn () => LecturesDuReleve::pendant(function () use ($autre, $ou): void {
+        expect($ou()->e)->toBe($this->ws)->and(LecturesDuReleve::dans($autre, $ou)->e)->toBe($autre)->and($ou()->e)->toBe($this->ws);
+        $ou()->e = 'changée';
+        expect($ou()->e)->toBe($this->ws);
+        rescue(fn () => LecturesDuReleve::dans($autre, function (): never {
+            LecturesDuReleve::lire('SELECT 1 AS neuve', []);
+            throw new RuntimeException('avalée');
+        }), report: false);
+        expect($ou()->e)->toBe($this->ws)->and(LecturesDuReleve::lire("SELECT current_setting('app.current_workspace_id', true) AS f", [])[0]->f)->toBe($this->ws);
+    }));
 });

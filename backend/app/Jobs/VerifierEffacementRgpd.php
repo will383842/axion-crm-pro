@@ -3,7 +3,9 @@
 namespace App\Jobs;
 
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
+use App\Exceptions\ErreurDeLaBase;
 use App\Jobs\Concerns\RunsInWorkspace;
+use App\Support\CodeErreurSql;
 use App\Support\WorkspaceContext;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
@@ -188,7 +190,7 @@ class VerifierEffacementRgpd implements ShouldBeEncrypted, ShouldQueue
             }
         }
 
-        return new RuntimeException('VerifierEffacementRgpd : requete en echec (SQLSTATE ' . (string) $e->getCode() . ') a ' . $endroit . '.');
+        return new ErreurDeLaBase('VerifierEffacementRgpd : requete en echec (SQLSTATE ' . (string) $e->getCode() . ') a ' . $endroit . '.', CodeErreurSql::de($e));
     }
 
     /**

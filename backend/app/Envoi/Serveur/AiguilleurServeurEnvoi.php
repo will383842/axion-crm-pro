@@ -17,6 +17,7 @@ use App\Support\WorkspaceContext;
 use Closure;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -24,7 +25,7 @@ use Throwable;
  * Aiguilleur par domaine (D11) : serveur interne de `PasserelleLocale`. Choisit l'adaptateur selon le domaine de l'expéditeur
  * (`envoi_domaines.adaptateur` : faux, kumo, smtp). Un adaptateur RÉEL n'est atteint que si LES TROIS conditions valent :
  *   1. `PorteEnvoiReelle::ouverte()` ;
- *   2. dernière décision de feu vert = « accorde » ET aucun point bloquant rouge MAINTENANT (hors `auto.reel_actif_faux`) ;
+ *   2. dernière décision de feu vert = « accorde » ET conditions pour CONTINUER remplies MAINTENANT (`ListeFeuVert::motifsDeNePasContinuer`) ;
  *   3. dernier contrôle DNS du jour (Europe/Paris) du domaine : `pret = true` et `pause = false`, lu en base, jamais résolu.
  * Sinon : `EnvoiRefuse` de code ATTENTE (report sans compteur), JAMAIS de repli silencieux sur le faux serveur.
  * N'implémente PAS `RenvoiParMemeCle` : un rejeu de clé `reservee` ou `a_verifier` n'est jamais renvoyé, quel que soit l'adaptateur.
@@ -282,21 +283,19 @@ final class AiguilleurServeurEnvoi implements ServeurEnvoi
         return $actifs;
     }
 
-    /** Dernière décision = « accorde » ET aucun point bloquant rouge maintenant, hors `auto.reel_actif_faux` (D12). Aucune empreinte comparée. */
+    /**
+     * Le feu vert vaut encore maintenant (`ListeFeuVert::motifsDeNePasContinuer`, même règle que le chef d'orchestre). Lecture impossible :
+     * refus CERTAIN (attente), rien n'a été transmis ; laisser remonter l'exception classerait à tort le message « issue incertaine ».
+     */
     private function feuVertAccorde(string $ws): bool
     {
-        $liste = ($this->liste)();
-        $decision = $liste->derniereDecision($ws);
-        if ($decision === null || $decision['decision'] !== 'accorde') {
+        try {
+            return ($this->liste)()->motifsDeNePasContinuer($ws) === [];
+        } catch (Throwable $e) {
+            Log::critical('envoi.aiguilleur : feu vert illisible, aucun envoi.', ['workspace_id' => $ws, 'exception' => $e::class]);
+
             return false;
         }
-        foreach ($liste->points($ws) as $p) {
-            if ($p->bloquant && $p->code !== ListeFeuVert::POINT_EXPLOITATION) {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     /** Dernière ligne du domaine pour le jour Europe/Paris : `pret = true` et `pause = false`. Lue en base, jamais résolue. */

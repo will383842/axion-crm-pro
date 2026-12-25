@@ -295,7 +295,7 @@ final class DepotMemoire implements DepotSocle
         return true;
     }
 
-    public function eteindreTemoins(string $workspaceId, string $auteur): void
+    public function eteindreTemoins(string $workspaceId, string $auteur, ?int $decision = null): void
     {
         $this->temoinsAllumes = false;
         $this->journaliser($workspaceId, 'temoins_off', $auteur);

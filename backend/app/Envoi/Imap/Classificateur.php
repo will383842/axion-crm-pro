@@ -11,14 +11,16 @@ namespace App\Envoi\Imap;
  *  1. rapport de remise (DSN) : 5.7.x = politique/réputation (PAS une adresse morte : aucun effet),
  *     autres 5.x.x = rebond dur, 4.x.x = rebond mou ;
  *  2. analyse échouée (UTF-8 invalide, limite PCRE) : STOP par prudence, jamais « réponse humaine » ;
+ *  2b. demande par le lien `mailto:` de désinscription (`demandeParLien`), même « Auto-Submitted » : désinscription ;
  *  3. auto-réponse déclarée par en-tête normalisé (RFC 3834 : Auto-Submitted, X-Autoreply, Precedence: auto_reply) ;
  *  3b. message reçu sur abuse@ : plainte ;
  *  3c. auto-réponse devinée (objet « absent », « congé », « accusé de réception » ; `Precedence: bulk/junk`) dont le
  *     texte est LONG (plus de 40 caractères) : classée en absence AVANT la recherche d'un STOP, car un message
  *     d'absence ou un accusé cite souvent « se désinscrire » dans son pied de page, et un faux STOP arrêterait toute
  *     l'entreprise (D1). Un texte COURT (« STOP ») sous un objet d'absence reste un STOP : prudence ;
- *  4. STOP / désinscription (mots-clés fr/en, texte NON cité seulement) : STOP PRIME ;
+ *  4. STOP / désinscription (mots-clés fr/en, texte ÉCRIT par la personne seulement, voir `Citation`) : STOP PRIME ;
  *  5. hostile (menace, avocat, « porter plainte »…) — traité comme une plainte ;
+ *  5b. doute (`stopIncertain`) : STOP dans une zone dont on ne sait pas si elle est citée = réponse humaine (relecture, relance suspendue) ;
  *  6. auto-réponse devinée (mêmes indices, texte court) : heuristique FAIBLE, donc après 4 et 5 ;
  *  7. sinon : réponse humaine.
  *
@@ -48,6 +50,12 @@ final class Classificateur
         'auto-reply', 'reponse automatique', 'reponse automatique', 'conge', 'vacation',
         'accuse de reception', 'accuse reception', 'delivery receipt', 'read receipt',
     ];
+
+    /** Objet ENTIER d'une demande par le lien `mailto:` (le nôtre est « STOP » ; certaines messageries écrivent le leur). */
+    private const OBJET_LIEN = '/^(stop|unsubscribe|desinscription|se desinscrire|desabonnement|se desabonner|remove)$/';
+
+    /** Notre lien de pied de page, seul sur sa ligne ; le groupe 1 est son adresse (elle peut manquer en HTML). */
+    private const LIGNE_PIED = '/^\W*se desinscrire\s*:?\s*([<(\[]?\s*https?:\S+)?\W*$/';
 
     /** Au-delà, un message à objet d'absence est une vraie réponse automatique (D1) ; en dessous, c'est peut-être un STOP. */
     private const TEXTE_COURT_MAX = 40;
@@ -93,6 +101,10 @@ final class Classificateur
             return ClasseRetour::Desinscription;
         }
 
+        if (self::demandeParLien($m)) {
+            return ClasseRetour::Desinscription;
+        }
+
         if (self::estAutoReponseDeclaree($m)) {
             return ClasseRetour::AutoReponse;
         }
@@ -104,8 +116,9 @@ final class Classificateur
         if (! mb_check_encoding($m->corps . $m->sujet, 'UTF-8')) {
             throw new EchecAnalyse('Texte non UTF-8.');
         }
-        $texte = self::normaliser(self::texteNonCite($m->corps) . ' ' . $m->sujet);
-        if (self::estAutoReponseDevineeForte($m) && mb_strlen(trim(self::normaliser(self::texteNonCite($m->corps)))) > self::TEXTE_COURT_MAX) {
+        [$ecrit, $doute] = self::lire($m->corps);
+        $texte = $ecrit . ' ' . Citation::normaliser($m->sujet);
+        if (self::estAutoReponseDevineeForte($m) && mb_strlen(trim($ecrit)) > self::TEXTE_COURT_MAX) {
             return ClasseRetour::AutoReponse; // absence / accusé : jamais un STOP ni une plainte (D1)
         }
         if (self::contient($texte, self::MOTS_STOP)) {
@@ -113,6 +126,9 @@ final class Classificateur
         }
         if (self::contient($texte, self::MOTS_HOSTILES)) {
             return ClasseRetour::Hostile;
+        }
+        if ($doute) {
+            return ClasseRetour::ReponseHumaine;
         }
         if (self::estAutoReponseDevinee($m)) {
             return ClasseRetour::AutoReponse;
@@ -145,7 +161,7 @@ final class Classificateur
     {
         // Objet d'une RÉPONSE humaine (« Re: », « RE : », « Réf: », « AW: », « SV: », « TR: », « Fwd: ») : il reprend notre objet,
         // ses mots ne prouvent rien sur l'expéditeur.
-        if (Pcre::correspond('/^\s*(re|ref|aw|sv|tr|fwd?)\s*:/iu', self::normaliser($m->sujet))) {
+        if (Pcre::correspond('/^\s*(re|ref|aw|sv|tr|fwd?)\s*:/iu', Citation::normaliser($m->sujet))) {
             return in_array(strtolower(trim($m->enTetes['precedence'] ?? '')), ['bulk', 'junk'], true);
         }
 
@@ -154,7 +170,7 @@ final class Classificateur
 
     private static function estAutoReponseDevinee(MessageBrut $m): bool
     {
-        return self::contient(self::normaliser($m->sujet), self::OBJETS_AUTO)
+        return self::contient(Citation::normaliser($m->sujet), self::OBJETS_AUTO)
             || in_array(strtolower(trim($m->enTetes['precedence'] ?? '')), ['bulk', 'junk'], true);
     }
 
@@ -174,30 +190,57 @@ final class Classificateur
         return false;
     }
 
-    /** Retire les lignes citées (« > … ») : on classe ce que la personne a ÉCRIT. */
-    private static function texteNonCite(string $corps): string
+    /** L'objet entier est une demande de désinscription : c'est le lien `mailto:` de `List-Unsubscribe` (jamais une réponse « Re: »). */
+    public static function demandeParLien(MessageBrut $m): bool
     {
-        $gardees = [];
-        foreach (Pcre::decouper('/\R/u', mb_substr($corps, 0, 4000)) as $ligne) {
-            if (str_starts_with(ltrim($ligne), '>')) {
-                continue;
-            }
-            $gardees[] = $ligne;
-        }
-
-        return implode("\n", $gardees);
+        return Pcre::correspond(self::OBJET_LIEN, trim(Citation::normaliser($m->sujet), ' .!'));
     }
 
-    private static function normaliser(string $t): string
+    /**
+     * Un STOP figure là où l'on ne sait pas qui parle (sous un en-tête de citation sans marques, ou notre pied de page recopié sans
+     * en-tête), et la personne n'en a pas écrit d'autre : une personne doit lire, jamais une règle.
+     */
+    public static function stopIncertain(string $corps): bool
     {
-        $t = mb_strtolower($t);
-        $t = strtr($t, [
-            'à' => 'a', 'â' => 'a', 'ä' => 'a', 'é' => 'e', 'è' => 'e', 'ê' => 'e', 'ë' => 'e',
-            'î' => 'i', 'ï' => 'i', 'ô' => 'o', 'ö' => 'o', 'ù' => 'u', 'û' => 'u', 'ü' => 'u',
-            'ç' => 'c', '’' => ' ', "'" => ' ',
-        ]);
+        try {
+            [$ecrit, $doute] = self::lire($corps);
 
-        return Pcre::remplacer('/\s+/u', ' ', $t);
+            return $doute && ! self::contient($ecrit, self::MOTS_STOP);
+        } catch (EchecAnalyse) {
+            return true;
+        }
+    }
+
+    /** @return array{0: string, 1: bool} ce que la personne a écrit (normalisé, sans notre lien de pied de page), et s'il y a un doute */
+    private static function lire(string $corps): array
+    {
+        $parties = Citation::separer(mb_substr($corps, 0, ExtraitTexte::LIMITE));
+        [$ecrit, $piedEcrit] = self::sansPied($parties['ecrit'], false);
+        [$incertain] = self::sansPied($parties['incertain'], true);
+
+        return [$ecrit, $piedEcrit || self::contient($incertain, self::MOTS_STOP)];
+    }
+
+    /**
+     * Retire les lignes de notre pied de page. Sans adresse, « Se désinscrire » seul a pu être ÉCRIT par la personne : gardé hors citation.
+     *
+     * @return array{0: string, 1: bool} texte normalisé, et si une ligne a été retirée
+     */
+    private static function sansPied(string $texte, bool $cite): array
+    {
+        $gardees = [];
+        $retiree = false;
+        foreach (explode("\n", $texte) as $ligne) {
+            $ligne = trim(Citation::normaliser($ligne));
+            $pied = Pcre::groupes(self::LIGNE_PIED, $ligne);
+            if ($pied !== null && ($cite || ($pied[0] ?? '') !== '')) {
+                $retiree = true;
+            } else {
+                $gardees[] = $ligne;
+            }
+        }
+
+        return [implode(' ', $gardees), $retiree];
     }
 
     /** @param list<string> $mots */

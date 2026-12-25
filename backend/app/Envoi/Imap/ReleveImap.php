@@ -22,8 +22,9 @@ use Illuminate\Support\Facades\Log;
  *    écarte ce qui était déjà enregistré : ni doublon, ni perte.
  *  - RATTACHEMENT d'un rapport d'abus ARF : jeton VERP signé SEUL (jamais le Message-ID cité).
  *  - RATTACHEMENT par In-Reply-To / References / Message-ID cité par le DSN,
- *    via le registre des messages envoyés. Non rattaché = « à rattacher »
- *    (revue humaine) : AUCUN effet, jamais d'opposition automatique.
+ *    via le registre des messages envoyés ; une désinscription qui ne cite RIEN (lien `mailto:`) se rattache au dernier
+ *    envoi fait à son expéditeur. Non rattaché = « à rattacher » (revue humaine), sans effet, SAUF :
+ *    un STOP met à l'écart l'adresse de son expéditeur (et elle seule) ; un doute suspend ses relances ({@see self::sansEnvoi()}).
  *  - Seuls l'empreinte, la classe et des identifiants techniques sont écrits :
  *    ni corps, ni adresse en clair. Aucune mesure d'ouverture.
  *  - Chaque message est traité dans UNE transaction : l'événement et son effet
@@ -204,7 +205,14 @@ final class ReleveImap
                     }), VerrousContacts::STOP_PERDU);
                 } catch (RetourInapplicable) {
                     // Isolé PAR MESSAGE : sans effet, à rattacher (revue humaine), la boîte continue.
-                    $r = DB::transaction(fn (): array => $this->noterSansEffet($workspaceId, $boite, $validite, $m));
+                    $r = DB::transaction(function () use ($workspaceId, $boite, $validite, $m, $rattrapage): array {
+                        $r = $this->noterSansEffet($workspaceId, $boite, $validite, $m);
+
+                        return ['stopPerdu' => $this->sansEnvoi($workspaceId, $m, $r['classe'], $r['insere'], $rattrapage)] + $r;
+                    });
+                }
+                if ($r['stopPerdu'] ?? false) {
+                    $this->alerterSiOppositionPerdue($m, $boite, 'Un STOP a été reçu sans envoi connu ni adresse d\'expéditeur lisible : il est dans la file « à rattacher », SANS effet. À traiter à la main avant tout nouvel envoi.');
                 }
             } catch (Exception $e) {
                 // Erreur PROPRE à ce message (le lecteur, lui, a déjà tout livré) : isoler, compter, passer au suivant.
@@ -245,7 +253,7 @@ final class ReleveImap
      * Un STOP / une plainte que le CRM n'a pas pu appliquer après MAX_TENTATIVES dort dans la file « à rattacher » :
      * il faut qu'un humain le sache (jamais d'adresse ni de contenu dans l'alerte).
      */
-    private function alerterSiOppositionPerdue(MessageBrut $m, string $boite): void
+    private function alerterSiOppositionPerdue(MessageBrut $m, string $boite, ?string $corps = null): void
     {
         if (! in_array(Classificateur::classer($m), self::CLASSES_OPPOSITION, true)) {
             return;
@@ -253,7 +261,7 @@ final class ReleveImap
         try {
             ($this->alerte ?? app(Alerte::class))->envoyer(
                 'Relève IMAP : un STOP n\'a pas pu être appliqué',
-                'Une opposition (STOP ou plainte) a échoué ' . self::MAX_TENTATIVES . ' fois côté CRM : elle est dans la file « à rattacher », SANS effet. À traiter à la main avant tout nouvel envoi.',
+                $corps ?? 'Une opposition (STOP ou plainte) a échoué ' . self::MAX_TENTATIVES . ' fois côté CRM : elle est dans la file « à rattacher », SANS effet. À traiter à la main avant tout nouvel envoi.',
                 'envoi',
                 'critique',
                 null,
@@ -264,7 +272,7 @@ final class ReleveImap
         }
     }
 
-    /** @return array{insere: bool, classe: string, rattache: bool, enErreur: bool} */
+    /** @return array{insere: bool, classe: string, rattache: bool, enErreur: bool, stopPerdu?: bool} */
     private function appliquer(string $workspaceId, string $boite, int $validite, MessageBrut $m, bool $rattrapage): array
     {
         if ($m->ecarte !== null) {
@@ -290,6 +298,9 @@ final class ReleveImap
             $origine = $this->registre->retrouver($workspaceId, self::identifiantsCandidats($m));
         }
         $expediteur = self::adresseDe($m->expediteur); // null si multiple, accentuée ou mal formée
+        if ($origine === null && $expediteur !== null && $classe === ClasseRetour::Desinscription && self::identifiantsCandidats($m) === [] && ! self::envoiDeMasse($m)) {
+            $origine = $this->registre->dernierEnvoiA($workspaceId, $expediteur, $boite); // lien `mailto:` : aucun Message-ID cité
+        }
 
         if ($origine !== null && in_array($classe, self::CLASSES_REBOND, true)) {
             // Un rebond dont le Final-Recipient n'est pas l'adresse à laquelle on a écrit (alias, redirection),
@@ -328,7 +339,42 @@ final class ReleveImap
             ));
         }
 
-        return ['insere' => $insere, 'classe' => $classe->value, 'rattache' => $origine !== null, 'enErreur' => false];
+        $stopPerdu = $origine === null && $this->sansEnvoi($workspaceId, $m, $classe->value, $insere, $rattrapage);
+
+        return ['insere' => $insere, 'classe' => $classe->value, 'rattache' => $origine !== null, 'enErreur' => false, 'stopPerdu' => $stopPerdu];
+    }
+
+    /**
+     * Réponse sans envoi connu : un STOP met à l'écart l'adresse de l'expéditeur, un doute suspend ses relances. Rien d'autre n'a d'effet
+     * (ni plainte devinée, ni rapport ARF ou de remise). L'expéditeur n'est pas prouvé : au pire, on n'écrit plus à quelqu'un.
+     *
+     * @return bool vrai si un STOP nouveau n'a pu fermer aucune adresse : une personne doit le savoir
+     */
+    private function sansEnvoi(string $workspaceId, MessageBrut $m, string $classe, bool $insere, bool $rattrapage): bool
+    {
+        if ($m->ecarte !== null || $m->typeArf !== null || $m->statutDsn !== null || (! $insere && ! $rattrapage)) {
+            return false;
+        }
+        $stop = $classe === ClasseRetour::Desinscription->value && ! self::envoiDeMasse($m);
+        $doute = ! $stop && ($classe === ClasseRetour::Desinscription->value || ($classe === ClasseRetour::ReponseHumaine->value && Classificateur::stopIncertain($m->corps)));
+        if (! $stop && ! $doute) {
+            return false;
+        }
+        $expediteur = self::adresseDe($m->expediteur);
+        if ($expediteur === null) {
+            return $stop && $insere;
+        }
+        if ($this->recepteur instanceof RecepteurSansEnvoi) {
+            $this->recepteur->recevoirSansEnvoi($workspaceId, $expediteur, $stop);
+        }
+
+        return false;
+    }
+
+    /** Lettre d'information reçue d'un prospect : son « se désinscrire » parle de SA liste, pas de nos envois. */
+    private static function envoiDeMasse(MessageBrut $m): bool
+    {
+        return isset($m->enTetes['list-unsubscribe']) && ! Classificateur::demandeParLien($m);
     }
 
     /** @var array<string, list<string>> */

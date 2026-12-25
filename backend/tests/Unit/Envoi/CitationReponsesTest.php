@@ -1,0 +1,102 @@
+<?php
+
+/** Texte cité d'une réponse : un intérêt n'est jamais une opposition, un STOP écrit n'est jamais raté. Fonctions pures, données FICTIVES. */
+
+use App\Envoi\Imap\ClasseRetour;
+use App\Envoi\Imap\Classificateur;
+use App\Envoi\Imap\ExtraitTexte;
+use App\Envoi\Imap\MessageBrut;
+use App\Envoi\Reponses\ClasseurReponses;
+
+const CIT_PIED = "Bonjour,\nCorps du message.\n\n-- \nBanc Expediteur SAS\n1 rue de l'Exemple, 00000 Ville-Test\n\nSe désinscrire : https://app.example.test/d/abc123";
+
+function citMsg(string $corps, string $sujet = 'Re: Objet 1', array $h = [], ?string $irt = 'e1@banc.example.test'): MessageBrut
+{
+    return new MessageBrut(1, 'r1@mx.example.test', $irt, [], 'zoe@societe.example.test', new DateTimeImmutable('2026-11-16'), $sujet, $corps, $h);
+}
+
+/** @return array<string, array{0: string, 1: string}> forme => [avant la citation, citation] */
+function citFormes(): array
+{
+    $marque = '> ' . str_replace("\n", "\n> ", CIT_PIED);
+    $html = nl2br(str_replace('Se désinscrire : https://app.example.test/d/abc123', '<a href="https://app.example.test/d/abc123">Se désinscrire</a>', CIT_PIED));
+    $qui = 'Banc <contact@banc.example.test>';
+    $quiHtml = 'Banc &lt;contact@banc.example.test&gt;';
+
+    return [
+        'Outlook fr' => ["\n\n________________________________\nDe : {$qui}\nEnvoyé : lundi 16 novembre 2026 10:00\nÀ : zoe@societe.example.test\nObjet : Objet 1\n\n", CIT_PIED],
+        'Outlook en' => ["\n\nFrom: {$qui}\nSent: Monday, November 16, 2026 10:00 AM\nTo: zoe@societe.example.test\nSubject: Objet 1\n\n", CIT_PIED],
+        'Outlook ancien' => ["\n\n-----Message d'origine-----\nDe : {$qui}\nEnvoyé : lundi 16 novembre 2026 10:00\nObjet : Objet 1\n\n", CIT_PIED],
+        'Outlook html' => ['<div>&nbsp;</div><div style="border-top:solid #E1E1E1 1.0pt"><p class="MsoNormal"><b>De&nbsp;:</b> ' . $quiHtml . '<br><b>Envoyé&nbsp;:</b> lundi 16 novembre 2026 10:00<br><b>À&nbsp;:</b> zoe<br><b>Objet&nbsp;:</b> Objet 1</p></div>', "<div>{$html}</div>"],
+        'Outlook iOS html' => ['<div id="ms-outlook-mobile-signature">Envoyé à partir de Outlook pour iOS</div><hr><div id="divRplyFwdMsg"><b>From:</b> ' . $quiHtml . '<br><b>Sent:</b> Monday<br><b>Subject:</b> Objet 1</div>', "<div>{$html}</div>"],
+        'Gmail fr, attribution coupée' => ["\n\nLe lun. 16 nov. 2026 à 10:00, Banc Expediteur <contact@banc.example.test>\na écrit :\n\n", $marque],
+        'Gmail html' => ['<br><div class="gmail_quote"><div class="gmail_attr">On Mon, Nov 16, 2026 at 10:00 AM ' . $quiHtml . ' wrote:<br></div><blockquote class="gmail_quote">', "{$html}</blockquote></div>"],
+        'Apple Mail en' => ["\n\nOn 16 Nov 2026, at 10:00, {$qui} wrote:\n\n", $marque],
+        'iPhone html' => ['<br><div dir="ltr">Envoyé de mon iPhone</div><blockquote type="cite">Le 16 nov. 2026 à 10:00, ' . $quiHtml . ' a écrit&nbsp;:<br>', "{$html}</blockquote>"],
+        'Thunderbird html' => ['<div class="moz-cite-prefix">Le 16/11/2026 à 10:00, Banc a écrit&nbsp;:<br></div><blockquote type="cite" cite="mid:e1@banc.example.test">', "{$html}</blockquote>"],
+        'Samsung' => ["\n\n-------- Message d'origine --------\nDe : {$qui}\nDate : 16/11/2026 10:00 (GMT+01:00)\nÀ : zoe@societe.example.test\nObjet : Objet 1\n\n", CIT_PIED],
+        'Yahoo sans marques' => ["\n\nLe lundi 16 novembre 2026 à 10:00:00 UTC+1, {$qui} a écrit :\n\n", CIT_PIED],
+    ];
+}
+
+function citTexte(string $s): string
+{
+    return str_contains($s, '</') ? ExtraitTexte::choisir('', $s) : ExtraitTexte::choisir($s, '');
+}
+
+test('intérêt au-dessus de la citation : réponse humaine ; STOP au même endroit : désinscription', function (string $entete, string $citation) {
+    $interet = citTexte("Oui, cela m'intéresse, rappelez-moi jeudi." . $entete . $citation);
+    expect(Classificateur::classer(citMsg($interet)))->toBe(ClasseRetour::ReponseHumaine)
+        ->and(Classificateur::stopIncertain($interet))->toBeFalse()
+        ->and(Classificateur::classer(citMsg(citTexte('STOP' . $entete . $citation))))->toBe(ClasseRetour::Desinscription);
+})->with(fn () => citFormes());
+
+test('STOP écrit SOUS la citation : jamais raté (désinscription, ou doute relu par une personne)', function (string $entete, string $citation) {
+    $bas = citTexte('Bonjour,' . $entete . $citation . (str_contains($entete, '</') ? '<p>Merci de ne plus me contacter.</p>' : "\n\nMerci de ne plus me contacter."));
+    $classe = Classificateur::classer(citMsg($bas));
+    expect($classe === ClasseRetour::Desinscription || ($classe === ClasseRetour::ReponseHumaine && Classificateur::stopIncertain($bas)))->toBeTrue($classe->value);
+    if (str_contains($bas, "\n> ")) {
+        expect($classe)->toBe(ClasseRetour::Desinscription); // citation marquée : la frontière est certaine
+    }
+})->with(fn () => citFormes());
+
+test('frontière inconnue : le pied recopié sans en-tête est un doute, pas une opposition ; une phrase qui ressemble à une attribution ne cache rien', function () {
+    $sansEntete = "Oui, volontiers.\n\n" . CIT_PIED;
+    expect(Classificateur::classer(citMsg($sansEntete)))->toBe(ClasseRetour::ReponseHumaine)
+        ->and(Classificateur::stopIncertain($sansEntete))->toBeTrue()
+        ->and(Classificateur::classer(citMsg("Le 3 nov. je vous ai dit stop.\nMerci.\nLe 16 nov. 2026 à 10:00, Banc a écrit :\n> Corps")))->toBe(ClasseRetour::Desinscription)
+        ->and(Classificateur::classer(citMsg("De : ma part, stop.\nCordialement")))->toBe(ClasseRetour::Desinscription)
+        ->and(Classificateur::classer(citMsg("De : Zoe\nObjet : devis\nSTOP")))->toBe(ClasseRetour::Desinscription) // un seul champ : pas un en-tête
+        ->and(Classificateur::classer(citMsg('Se désinscrire')))->toBe(ClasseRetour::Desinscription)
+        ->and(Classificateur::classer(citMsg("Merci de me de\u{0301}sinscrire")))->toBe(ClasseRetour::Desinscription) // accents décomposés (Apple)
+        ->and(Classificateur::classer(citMsg(ExtraitTexte::choisir('', '<blockquote style="margin-left:40px">STOP</blockquote>'))))->toBe(ClasseRetour::Desinscription) // simple retrait
+        ->and(Classificateur::classer(citMsg(ExtraitTexte::choisir('', 'Bonjour<div>STOP</div>'))))->toBe(ClasseRetour::Desinscription) // Gmail : première ligne nue, puis <div>
+        ->and(Classificateur::classer(citMsg("Oui, volontiers.\nLe 16 nov. 2026, Banc a écrit :\nCorps\nSe désinscrire")))->toBe(ClasseRetour::ReponseHumaine);
+});
+
+test('un STOP dans l\'en-tête, dans une citation HTML mal fermée ou sous un objet d\'absence reste un doute', function () {
+    $malFermee = ExtraitTexte::choisir('', '<p>Oui</p><blockquote type="cite">Le 16 nov. 2026 à 10:00, Banc a écrit :<p>Corps</p><p>STOP</p>');
+    $dansEntete = "Oui\nDe : Zoe\nObjet : stop\nÀ : Banc\n\nCorps";
+    $absence = citMsg("Ok\nDe : Banc\nEnvoyé : lundi\nObjet : O\n\nCorps\nSTOP", 'Absence');
+    expect(Classificateur::stopIncertain($malFermee))->toBeTrue()->and(Classificateur::stopIncertain($dansEntete))->toBeTrue()
+        ->and(Classificateur::stopIncertain("Le mail de 10:00 est de trop, stop\nBanc a écrit :\n> Corps"))->toBeTrue() // avalé par l'attribution
+        ->and(Classificateur::classer($absence))->toBe(ClasseRetour::ReponseHumaine);
+});
+
+test('citation marquée de plus de 4 000 caractères : le STOP écrit dessous est gardé', function () {
+    $long = "Bonjour,\nLe 16/11/2026 à 10:00, Banc a écrit :\n" . str_repeat("> une ligne citée assez longue pour remplir l'extrait\n", 120) . "\nSTOP";
+    expect(Classificateur::classer(citMsg(ExtraitTexte::choisir($long, ''))))->toBe(ClasseRetour::Desinscription);
+});
+
+test('un doute n\'est jamais classé « refus » par les règles : une personne lit', function () {
+    [$entete, $citation] = citFormes()['Outlook fr'];
+    expect(ClasseurReponses::classer('Re: Objet 1', 'Pas intéressé.' . $entete . $citation, 'reponse_humaine')?->classement)->toBe('refus')
+        ->and(ClasseurReponses::classer('Re: Objet 1', 'Pas intéressé.' . $entete . $citation . "\nNe me contactez plus.", 'reponse_humaine'))->toBeNull();
+});
+
+test('demande par le lien mailto : reconnue même générée par la messagerie ; une auto-réponse ordinaire ne l\'est pas', function () {
+    foreach (['STOP', 'unsubscribe', 'Désinscription'] as $sujet) {
+        expect(Classificateur::classer(citMsg('This message was automatically generated by the mail app.', $sujet, ['auto-submitted' => 'auto-generated'], null)))->toBe(ClasseRetour::Desinscription, $sujet);
+    }
+    expect(Classificateur::classer(citMsg('Je suis absent.', 'Réponse automatique : STOP', ['auto-submitted' => 'auto-replied'], null)))->toBe(ClasseRetour::AutoReponse);
+});

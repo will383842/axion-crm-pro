@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Reponses;
 
+use App\Envoi\Imap\Classificateur;
 use Illuminate\Support\Str;
 
 /**
@@ -46,6 +47,10 @@ final class ClasseurReponses
         $stop = $texte !== '' && mb_strlen($texte) <= self::STOP_LONGUEUR_MAX && preg_match(self::STOP, trim($texte, " .!\n")) === 1;
         if ($stop) {
             return new ResultatClassement('stop', self::CONFIANCE_REGLES, true, 'stop_strict');
+        }
+
+        if (Classificateur::stopIncertain($corps)) {
+            return null; // un STOP peut-être écrit sous la citation : une personne lit, aucune règle ne tranche
         }
 
         $vue = $objetN . "\n" . $texte;

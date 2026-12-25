@@ -21,6 +21,7 @@ use App\Support\DelaiRequeteSql;
 use App\Support\LinkedinSlug;
 use App\Support\TotalListe;
 use App\Support\WorkspaceContext;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\DeadlockException;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
@@ -179,8 +180,14 @@ final class FusionFiches
     /** `companies.metadata` : les contacts qu'une annulation n'a pas pu rendre à cette fiche (repartis plus haut) : leur refus y compte toujours. */
     public const CLE_NON_RENDUS = 'contacts_non_rendus';
 
-    /** `contacts.metadata` : le jour où un refus reçu sous une autre adresse a suivi cette personne ({@see self::suivreLesRefus()}). */
+    /**
+     * `contacts.metadata` : la date (UTC) du dernier refus reçu par cette personne sous une autre adresse que la sienne d'aujourd'hui : son homonyme l'a reçu
+     * ({@see self::suivreLesRefus()}), ou elle-même avant une correction. Les anciennes marques n'ont qu'un jour.
+     */
     public const CLE_REFUS_ADRESSE = 'refus_adresse_suivi_le';
+
+    /** `contacts.metadata` : la date (UTC) du dernier refus déjà inscrit à son adresse quand on l'a saisie : il ne dit rien d'elle. */
+    public const CLE_REFUS_DEJA_LA = 'refus_deja_la_a_la_saisie';
 
     /** Les contacts d'une fiche absorbée et leurs homonymes de la gardée. Valeurs : gardée, espace, absorbée. */
     private const HOMONYMES_SQL = "FROM contacts ct_abs
@@ -1242,7 +1249,7 @@ final class FusionFiches
             ...self::liste($deplacements['contacts'] ?? []), ...array_column($jumeaux, 'absorbee_contact'), ...array_column($jumeaux, 'garde_contact'),
         ])]);
         self::lierHomonymes($ws, $jumeaux);
-        $suivreLesRefus = static fn (): array => self::suivreLesRefus($ws, self::paires($journal['jumeaux'] ?? []), self::liste($deplacements['contacts'] ?? []), (string) $fusion->created_at, $auDessus);
+        $suivreLesRefus = static fn (): array => self::suivreLesRefus($ws, self::paires($journal['jumeaux'] ?? []), self::liste($deplacements['contacts'] ?? []), (string) $fusion->absorbee_supprimee_le, $auDessus);
         ['suivis' => $suivis, 'adresses' => $fermees, 'personnes' => $suivies] = $suivreLesRefus();
 
         // La fiche absorbée sort de la corbeille EN PREMIER : ses lignes y
@@ -1425,7 +1432,7 @@ final class FusionFiches
     /**
      * Les fusions en cours au-dessus de cette fiche, de proche en proche : ce qu'une fiche plus haute a refusé vaut pour celle qui revient.
      *
-     * @return list<array{garde: int, siren: mixed, faite_le: string, supprimee_le: string, jumeaux: array<int, int>}> `jumeaux` : absorbé => gardé
+     * @return list<array{garde: int, siren: mixed, supprimee_le: string, jumeaux: array<int, int>}> `jumeaux` : absorbé => gardé
      *
      * @throws RefusFusion
      */
@@ -1440,10 +1447,10 @@ final class FusionFiches
         }
 
         return array_map(static fn (stdClass $l): array => [
-            'garde' => (int) $l->garde_id, 'siren' => $l->siren, 'faite_le' => (string) $l->created_at, 'supprimee_le' => (string) $l->absorbee_supprimee_le,
+            'garde' => (int) $l->garde_id, 'siren' => $l->siren, 'supprimee_le' => (string) $l->absorbee_supprimee_le,
             'jumeaux' => self::paires(json_decode((string) $l->journal, true)['jumeaux'] ?? []),
         ], array_values(DB::select(
-            'SELECT ff.garde_id, ff.created_at, ff.absorbee_supprimee_le, ff.journal, c.siren FROM unnest(?::bigint[]) WITH ORDINALITY AS o(id, rang)
+            'SELECT ff.garde_id, ff.absorbee_supprimee_le, ff.journal, c.siren FROM unnest(?::bigint[]) WITH ORDINALITY AS o(id, rang)
                JOIN fusions_fiches ff ON ff.id = o.id AND ff.workspace_id = ? LEFT JOIN companies c ON c.id = ff.garde_id AND c.workspace_id = ff.workspace_id ORDER BY o.rang',
             [self::tableau($chaine['fusions']), $ws],
         )));
@@ -1461,16 +1468,18 @@ final class FusionFiches
      * Un refus reçu par la personne gardée vaut aussi pour celle qui revient : pendant la fusion, elle seule était visible. La personne est suivie jusqu'en
      * haut de la chaîne.
      *
-     *  - Une MARQUE (téléphone, presse, mise à l'écart, {@see self::CLE_REFUS_ADRESSE}) suit si elle date de la fusion ou d'après. Elle n'a qu'un jour : celui de
+     *  - Une MARQUE (téléphone, presse, mise à l'écart) suit si elle date de la fusion ou d'après. Elle n'a qu'un jour : celui de
      *    la fusion compte (dans le doute, on ferme). Une marque déjà là n'est jamais réécrite.
-     *  - Un refus par ADRESSE ne vit que sur l'adresse. Celle de la personne gardée a pu être corrigée depuis : si elle est opposée, l'adresse qui revient
-     *    entre au registre. Un rebond ne suit pas, il ne dit rien de la personne.
-     *  - Un refus par PROFIL LinkedIn vaut pour toute la personne ({@see StatutOpposition::liensRefuses()}) : son adresse entre au registre et son propre
+     *  - Un refus par ADRESSE ne vit que sur l'adresse. Il suit s'il date de la fusion ou d'après, et s'il est arrivé alors que la personne gardée portait déjà
+     *    cette adresse ({@see self::CLE_REFUS_DEJA_LA}) ; corrigée depuis, sa date est dans {@see self::CLE_REFUS_ADRESSE}. L'adresse qui revient entre alors au
+     *    registre. Sans date lisible, il suit. Un rebond ne suit pas, il ne dit rien de la personne.
+     *  - Un refus par PROFIL LinkedIn, de la fusion ou d'après, vaut pour toute la personne ({@see StatutOpposition::liensRefuses()}) : son adresse entre au registre et son propre
      *    profil aussi ; sans profil, elle reçoit celui qui a refusé, seul moyen de fermer aussi son numéro sans toucher au standard.
      *
      * @param  array<int, int>  $jumeaux  absorbé => gardé, dans cette fusion
      * @param  list<int>  $deplaces  personnes que cette fusion a passées sur la fiche gardée
-     * @param  list<array{garde: int, siren: mixed, faite_le: string, supprimee_le: string, jumeaux: array<int, int>}>  $auDessus
+     * @param  string  $depuis  l'heure de la fusion, prise par la base comme celle des refus
+     * @param  list<array{garde: int, siren: mixed, supprimee_le: string, jumeaux: array<int, int>}>  $auDessus
      * @return array{suivis: list<int>, adresses: list<string>, personnes: list<int>} personnes que ce refus vient de fermer ; adresses entrées au registre ; toutes
      *                                                                                les fiches de ces personnes, d'un bout à l'autre de la chaîne
      *
@@ -1489,7 +1498,7 @@ final class FusionFiches
             foreach ($auDessus as $fusion) {
                 $plusHaut = $fusion['jumeaux'][$personne] ?? $personne;
                 if ($plusHaut !== $personne) {
-                    $suivre($absorbe, $personne = $plusHaut, $fusion['faite_le']);
+                    $suivre($absorbe, $personne = $plusHaut, $fusion['supprimee_le']);
                 }
             }
         }
@@ -1508,7 +1517,7 @@ final class FusionFiches
                        FROM unnest(?::bigint[], ?::bigint[], ?::timestamptz[]) AS j(absorbe, personne, depuis)
                        JOIN contacts g ON g.id = j.personne AND g.workspace_id = ?
                       CROSS JOIN LATERAL jsonb_each_text({$objet('g.metadata')}) AS m(cle, valeur)
-                      WHERE m.cle IN ('telephone_ecarte_le', 'opposition_presse_le', 'mis_a_l_ecart_le', '{$adresse}')
+                      WHERE m.cle IN ('telephone_ecarte_le', 'opposition_presse_le', 'mis_a_l_ecart_le')
                         AND m.valeur >= to_char(j.depuis AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD')
                       GROUP BY j.absorbe) r
               WHERE a.workspace_id = ? AND a.id = r.absorbe AND NOT jsonb_exists_all({$objet('a.metadata')}, ARRAY(SELECT jsonb_object_keys(r.marques)))
@@ -1519,16 +1528,26 @@ final class FusionFiches
         try {
             // Corbeille comprise (`deleted_at` nommé, jamais filtré) : le refus d'une personne retirée depuis compte aussi.
             $lignes = DB::table('contacts')->where('workspace_id', $ws)->whereIn('id', [...$absorbes, ...$personnes])
-                ->get(['id', 'email', 'linkedin_url', 'deleted_at', DB::raw("metadata ->> '{$adresse}' IS NOT NULL AS suivi")])->keyBy('id');
+                ->get(['id', 'email', 'linkedin_url', 'deleted_at', DB::raw("metadata ->> '{$adresse}' AS marque"), DB::raw("metadata ->> '" . self::CLE_REFUS_DEJA_LA . "' AS deja_la")])->keyBy('id');
             $opposees = (new StatutOpposition)->pourLignes($ws, $lignes->map(static fn (stdClass $c): array => ['email' => self::texte($c->email), 'siren' => null])->all(), sansRebondsDurs: true);
             $profils = self::profilsRefuses($ws, $lignes->map(static fn (stdClass $c): mixed => $c->linkedin_url)->all());
+            $refus = (new StatutOpposition)->derniersRefus($ws, $lignes->map(static fn (stdClass $c): ?string => self::texte($c->email))->all(), $lignes->map(static fn (stdClass $c): ?string => self::texte($c->linkedin_url))->all());
+            $maintenant = now('UTC')->format('Y-m-d\TH:i:s.u'); // un refus que rien ne date suit
             $aFermer = $parProfil = [];
             foreach ($absorbes as $i => $absorbe) {
-                if (($opposees[$personnes[$i]]['opposee'] ?? false) || ($lignes[$absorbe]->suivi ?? false) || isset($profils[$personnes[$i]])) {
-                    $aFermer[$absorbe] = $absorbe;
+                $id = $personnes[$i];
+                $suit = array_filter([
+                    'marque' => $lignes[$id]->marque ?? null,
+                    'adresse' => ($opposees[$id]['opposee'] ?? false) && (($le = $refus['adresses'][$id] ?? null) === null || $le > ($lignes[$id]->deja_la ?? null)) ? $le ?? $maintenant : null,
+                    'profil' => isset($profils[$id]) ? $refus['liens'][$id] ?? $maintenant : null,
+                ], static fn (?string $le): bool => $le !== null && self::dateDepuis($le, $dates[$i]));
+                if ($suit === [] || ! isset($lignes[$absorbe])) {
+                    continue;
                 }
-                if (isset($profils[$personnes[$i]], $lignes[$absorbe]) && ! isset($profils[$absorbe])) {
-                    $parProfil[$absorbe] = [self::texte($lignes[$absorbe]->linkedin_url), $lignes[$personnes[$i]]->linkedin_url ?? null];
+                $aFermer[$absorbe] = max($aFermer[$absorbe] ?? '', ...array_values($suit));
+                // Marquée depuis la fusion, avec un profil refusé même avant : son dernier refus a pu venir d'un profil, il en ferme autant.
+                if (isset($profils[$id]) && (isset($suit['profil']) || isset($suit['marque'])) && ! isset($profils[$absorbe])) {
+                    $parProfil[$absorbe] = [self::texte($lignes[$absorbe]->linkedin_url), $lignes[$id]->linkedin_url ?? null];
                 }
             }
             foreach ($parProfil as $id => [$sien, $refuse]) {
@@ -1539,12 +1558,16 @@ final class FusionFiches
                     (new RegistreOppositionLinkedin)->inscrire($ws, $sien, 'Refus reçu sous un autre profil pendant une fusion', 'annulation_fusion', 'manuel');
                 }
             }
-            foreach (array_filter($aFermer, static fn (int $id): bool => isset($opposees[$id]) && ! $opposees[$id]['opposee']) as $id) {
-                $fermes[] = $id;
+            foreach ($aFermer as $id => $le) {
+                // Même déjà fermée : une fusion plus basse, annulée ensuite, lira cette date. La plus récente reste.
                 DB::update(
-                    "UPDATE contacts SET metadata = {$objet('metadata')} || jsonb_build_object('{$adresse}', ?::text) WHERE workspace_id = ? AND id = ? AND metadata ->> '{$adresse}' IS NULL",
-                    [now('Europe/Paris')->toDateString(), $ws, $id],
+                    "UPDATE contacts SET metadata = {$objet('metadata')} || jsonb_build_object('{$adresse}', ?::text) WHERE workspace_id = ? AND id = ? AND COALESCE(metadata ->> '{$adresse}', '') COLLATE \"C\" < ?",
+                    [$le, $ws, $id, $le],
                 );
+                if ($opposees[$id]['opposee']) {
+                    continue;
+                }
+                $fermes[] = $id;
                 $email = self::texte($lignes->get($id)?->email);
                 if ($email !== null && filter_var(mb_strtolower($email), FILTER_VALIDATE_EMAIL) !== false) { // une adresse invalide ne reçoit rien
                     (new RegistreOppositionManuel)->inscrire($ws, 'adresse', $email, 'Refus reçu sous une autre adresse pendant une fusion', 'annulation_fusion');
@@ -1556,6 +1579,14 @@ final class FusionFiches
         }
 
         return ['suivis' => array_values(array_unique(array_map(intval(...), $fermes))), 'adresses' => $adresses, 'personnes' => array_values(array_unique([...$absorbes, ...$personnes]))];
+    }
+
+    /** Cette date (UTC, ou le seul jour de Paris) est-elle celle de la fusion, ou d'après ? À la seconde, la précision du moins fin des registres. */
+    private static function dateDepuis(string $le, string $fusion): bool
+    {
+        $f = CarbonImmutable::parse($fusion);
+
+        return $le >= (strlen($le) === 10 ? $f->setTimezone('Europe/Paris')->toDateString() : $f->utc()->format('Y-m-d\TH:i:s'));
     }
 
     /**

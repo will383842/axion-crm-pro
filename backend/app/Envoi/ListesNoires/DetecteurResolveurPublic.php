@@ -22,6 +22,8 @@ final class DetecteurResolveurPublic
         'resolveur_public' => 'LISTES_NOIRES_RESOLVEUR désigne une adresse publique, que les listes refusent : donner un résolveur dédié, privé ou local',
         'sonde_ko' => 'le résolveur de LISTES_NOIRES_RESOLVEUR ne lit pas la liste (son point de test ne répond pas « listé ») : il est muet, refusé par la liste, ou transmet à un résolveur public',
         'sonde_negative_ko' => 'le résolveur de LISTES_NOIRES_RESOLVEUR n’est pas fidèle (il ne répond pas « absent » pour un nom jamais listé)',
+        'passage_trop_long' => 'le résolveur de LISTES_NOIRES_RESOLVEUR répond trop lentement ou pas du tout : le passage s’est arrêté avant de tout contrôler',
+        'ressource_invalide' => 'domaine vide, ou entrée de ENVOI_LISTES_IPS qui n’est pas une adresse IP utilisable (une IPv4 s’écrit en IPv4, jamais dans une IPv6)',
     ];
 
     /**

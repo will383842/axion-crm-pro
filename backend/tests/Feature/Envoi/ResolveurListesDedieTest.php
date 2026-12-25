@@ -99,8 +99,9 @@ test('réponse d’erreur de la liste : jamais « non listé »', function (stri
 test('lecture directe : NXDOMAIN = liste vide ; toute autre issue = exception, dans un délai borné', function () {
     $r = new ResolveurDedie(($this->demarrer)(), delaiMs: 150, essais: 2);
     expect($r->interroger('absent.example.test'))->toBe([])
+        ->and($r->interroger('alias.example.test'))->toBe([]) // NXDOMAIN derrière un alias : toujours aucune adresse
         ->and($r->interroger('LISTE.example.test'))->toBe(['127.0.1.2']);
-    foreach (['servfail', 'refuse', 'vide', 'tronque', 'illisible', 'autre-id', 'autre-question', 'muet', 'accentué'] as $nom) {
+    foreach (['servfail', 'refuse', 'vide', 'tronque', 'illisible', 'autre-id', 'autre-question', 'autre-classe', 'autre-opcode', 'contredit', 'muet', 'accentué'] as $nom) {
         $debut = hrtime(true);
         expect(fn () => $r->interroger($nom . '.example.test'))->toThrow(RuntimeException::class);
         expect((hrtime(true) - $debut) / 1e6)->toBeLessThan(1000, $nom);

@@ -24,6 +24,7 @@ final class RejeuRefus
         $f = fn (): bool => match ($table) {
             'envoi_oppositions' => $this->stop($l),
             'opt_out' => $this->ajouterSiAbsente($table, $l, ['scope', 'email_hash', 'phone', 'phone_hash']),
+            'email_suppressions' => $this->suppression($l),
             'rgpd_requests' => $this->demande($l),
             'personnes' => $this->personne($l),
             'envoi_inscriptions' => DB::table($table)->where('workspace_id', $l['workspace_id'])->where('id', $l['id'])->where('statut', 'active')
@@ -35,6 +36,22 @@ final class RejeuRefus
         };
 
         return isset($l['workspace_id']) ? WorkspaceContext::run((string) $l['workspace_id'], $f) : $f();
+    }
+
+    /**
+     * Adresse déjà en liste : seul son motif peut avoir été aggravé.
+     *
+     * @param  array<string, mixed>  $l
+     */
+    private function suppression(array $l): bool
+    {
+        if (DB::table('email_suppressions')->insertOrIgnore(array_diff_key($l, ['id' => 1])) > 0) {
+            return true;
+        }
+        $connue = DB::table('email_suppressions')->where('scope', $l['scope'])->where('email_hash', $l['email_hash'])->first(['id', 'reason']);
+        $motif = $connue === null ? null : ListeSuppression::raisonLaPlusGrave((string) $connue->reason, (string) $l['reason']);
+
+        return $connue !== null && $motif !== $connue->reason && DB::table('email_suppressions')->where('id', $connue->id)->update(['reason' => $motif]) > 0;
     }
 
     /** @param  array<string, mixed>  $l */

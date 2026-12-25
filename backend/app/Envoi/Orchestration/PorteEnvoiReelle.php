@@ -28,6 +28,15 @@ final class PorteEnvoiReelle
             && $this->baseConstatee();
     }
 
+    /**
+     * Peut-on demander une PAUSE au serveur ? L'interrupteur suffit : ni le témoin de restauration ni aucune autre condition d'envoi ne doit
+     * empêcher d'arrêter.
+     */
+    public function arretPossible(): bool
+    {
+        return (bool) config('envoi.reel_actif');
+    }
+
     private function baseConstatee(): bool
     {
         $raison = $this->app->make(TemoinBase::class)->ferme();

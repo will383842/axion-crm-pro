@@ -14,6 +14,7 @@ class EnvoiRestaurationRattraper extends Command
     private const VERROU = 'envoi:restauration-rattraper';
 
     private const LIBELLES = [
+        'temoins_allumes' => 'espace(s) en mode témoins : aucun vrai destinataire. Pour en ressortir, un nouveau feu vert puis envoi:temoins-off',
         'campagnes_en_pause' => 'campagne(s) remise(s) en pause : chacune se relève à la main',
         'sequences_en_pause' => 'séquence(s) sans campagne remise(s) en pause : chacune se relève à la main',
         'lignes_reprises' => 'refus et lien(s) de désinscription repris du journal hors base',

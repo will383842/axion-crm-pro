@@ -111,17 +111,18 @@ final class JournalHorsBase
         try {
             $this->noter('refus', ['tentative' => $tentative]);
         } catch (Throwable $e) {
-            Log::critical('envoi.journal hors base : refus non noté.', ['erreur' => $e::class]);
+            self::alerter('envoi.journal hors base : refus non noté.', ['erreur' => $e::class]);
         }
     }
 
     /**
      * Un refus est en base mais pas au journal : une restauration le perdrait. Marque posée HORS du journal (qui ne s'écrit peut-être plus) :
      * au journal si possible, sinon dans le dossier, sinon dans le cache, lui aussi hors de PostgreSQL. Elle devient un trou au rattrapage.
+     * NE LÈVE JAMAIS, disque plein et journaux de l'application compris : une exception ici annulerait le refus lui-même.
      */
     public function marquerIncomplet(string $table, Throwable $e): void
     {
-        Log::critical('envoi.journal hors base : un refus est en base mais pas dans le journal, une restauration le perdrait.', ['table' => $table, 'erreur' => $e::class]);
+        self::alerter('envoi.journal hors base : un refus est en base mais pas dans le journal, une restauration le perdrait.', ['table' => $table, 'erreur' => $e::class]);
         try {
             $this->noter('inconnue', ['table' => $table]);
 
@@ -137,12 +138,33 @@ final class JournalHorsBase
         }
     }
 
-    /** Date de la dernière marque « incomplet » posée hors du journal. */
+    /** @param  array<string, string>  $contexte */
+    private static function alerter(string $message, array $contexte): void
+    {
+        try {
+            Log::critical($message, $contexte);
+        } catch (Throwable) {
+            @error_log($message); // les journaux partagent le volume du journal hors base : dernier recours, la sortie du processus
+        }
+    }
+
+    /**
+     * Date de la dernière marque « incomplet » posée hors du journal. Fichier vide, coupé ou illisible (disque plein : le nom s'écrit, pas le
+     * contenu) : la marque vaut quand même, à la date du fichier.
+     */
     public function incompletLe(): ?DateTimeImmutable
     {
-        $dates = array_filter([@file_get_contents($this->dossier . '/' . self::MARQUE), Cache::get(self::CLE_MARQUE)], static fn (mixed $d): bool => is_string($d) && $d !== '');
+        $fichier = $this->dossier . '/' . self::MARQUE;
+        $dates = array_filter([is_file($fichier) ? self::date(@file_get_contents($fichier)) ?? new DateTimeImmutable('@' . (int) filemtime($fichier)) : null, self::date(Cache::get(self::CLE_MARQUE))]);
 
-        return $dates === [] ? null : max(array_map(static fn (string $d): DateTimeImmutable => new DateTimeImmutable($d), array_values($dates)));
+        return $dates === [] ? null : max($dates);
+    }
+
+    private static function date(mixed $texte): ?DateTimeImmutable
+    {
+        $d = is_string($texte) ? DateTimeImmutable::createFromFormat(DATE_ATOM, $texte) : false;
+
+        return $d === false ? null : $d;
     }
 
     public static function estMuet(): bool

@@ -32,11 +32,17 @@ class EnvoiRestaurationDeclarer extends Command
         $temoin->declarer($date, $auteur); // hors base d'abord : vaut même si la base est déjà injoignable
         $this->warn('Restauration déclarée : l’envoi est FERMÉ jusqu’à la réussite de envoi:restauration-rattraper.');
         try {
+            $echecs = 0;
             foreach (DB::table('workspaces')->whereNull('deleted_at')->pluck('id') as $ws) {
-                $arret->armer((string) $ws, $auteur);
+                try {
+                    $arret->armer((string) $ws, $auteur);
+                } catch (Throwable) { // un espace ou un serveur en panne n'empêche pas d'arrêter les autres
+                    $echecs++;
+                }
             }
+            $echecs > 0 && $this->warn("« Tout arrêter » ou la pause du serveur d’envoi en échec pour {$echecs} espace(s) : aucun nouveau message ne part (déclaration), le rattrapage recommencera.");
         } catch (Throwable $e) {
-            $this->warn('« Tout arrêter » non armé partout (' . class_basename($e) . ') : l’envoi reste fermé par la déclaration, le rattrapage l’armera.');
+            $this->warn('« Tout arrêter » non armé (' . class_basename($e) . ') : l’envoi reste fermé par la déclaration, le rattrapage l’armera.');
         }
 
         return self::SUCCESS;

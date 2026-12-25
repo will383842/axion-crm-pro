@@ -20,7 +20,7 @@ Date de la sauvegarde : elle est dans le nom de l'archive (`axion_crm_20260131T0
 ```bash
 php artisan envoi:restauration-declarer --sauvegarde-le=2026-01-31T03:00:00Z --auteur=<qui>
 ```
-Ferme l'envoi et arme « Tout arrêter ». Oubliée avant une restauration complète : l'étape 4 rattrape l'oubli.
+Ferme l'envoi, arme « Tout arrêter » et met le serveur d'envoi en pause. Un avertissement (« en échec pour N espace(s) ») n'empêche pas de continuer : l'envoi est fermé, l'étape 4 recommencera. Oubliée avant une restauration complète : l'étape 4 rattrape l'oubli.
 
 > **Toute la machine revient en arrière** : le témoin et le journal hors base reviennent avec elle. Déclarer alors APRÈS le retour, avant de rallumer l'API, les files et le planificateur (`docker compose run --rm --no-deps api php artisan …`), puis ajouter `--machine-entiere` à l'étape 4 : le journal sera compté comme un trou.
 
@@ -39,7 +39,7 @@ La relève et le serveur d'envoi doivent être joignables, donc `ENVOI_REEL_ACTI
 php artisan envoi:restauration-rattraper --auteur=<qui>        # ajouter --sauvegarde-le=… si l'étape 1 a été sautée
 ```
 La commande, dans cet ordre :
-1. met en pause toutes les campagnes en cours et toutes les séquences actives ;
+1. dans chaque espace, arme « Tout arrêter », redemande la pause du serveur d'envoi, **rallume le mode témoins** (un retour aux témoins fait après la sauvegarde serait oublié), puis met en pause toutes les campagnes en cours et toutes les séquences actives ;
 2. reprend le journal hors base : les refus lus par la porte d'envoi (désinscriptions, oppositions, article 21, LinkedIn, entreprises à ne pas démarcher, réponses et arrêts) et les messages partis ;
 3. relit les boîtes IMAP depuis 30 jours avant la sauvegarde ;
 4. relit les événements du serveur d'envoi.
@@ -54,6 +54,8 @@ Elle peut être relancée autant de fois que nécessaire.
 | non suivi depuis la sauvegarde | revoir à la main la liste ci-dessous, puis relancer avec `--reste-verifie` |
 | boîte non relue | rétablir l'accès IMAP, relancer |
 | serveur d'envoi non relu | rétablir le serveur, relancer |
+| serveur d'envoi non mis en pause | rétablir le serveur, relancer |
+| mode témoins non rallumé, « Tout arrêter » non armé | un autre geste est en cours ou la base refuse : relancer |
 | tirage arrêté | `envoi:tirer-evenements <espace> --reprendre=<source>`, relancer |
 | réponses hostiles ou plaintes sans message retrouvé | les traiter dans la file « à rattacher » (opposer l'adresse), relancer |
 | campagne ou séquence : pause impossible | la mettre en pause à l'écran, relancer |
@@ -64,6 +66,8 @@ Elle peut être relancée autant de fois que nécessaire.
 - fiches retirées ou corrigées à la main ;
 - entreprises fermées, non diffusibles ou devenues clientes : relancer les synchronisations habituelles ;
 - étiquettes, et fiches apportées par un tiers ;
+- demandes RGPD autres que l'opposition (accès, effacement, portabilité, rectification) : elles ne sont pas au journal, les ressaisir ;
+- refus écrits hors de l'application (directement en SQL) : le journal ne les voit pas ;
 - rendez-vous pris ;
 - domaines, boîtes et freins mis en pause ; adresses jugées invalides ;
 - réglages abaissés, segments fermés.
@@ -82,9 +86,12 @@ php artisan envoi:restauration-rattraper --auteur=<qui> --reste-verifie --ecarte
 ### 6. Rouvrir, le LENDEMAIN au plus tôt
 Les compteurs de chauffe et de plafond du jour ne sont pas tous reconstruits : attendre le jour suivant.
 1. `php artisan envoi:reprendre <espace> --auteur=<qui>`
-2. Relever **chaque campagne une par une**, à l'écran. Avant chacune, vérifier qu'elle n'avait pas été arrêtée ou mise en pause après la sauvegarde : la base ne le sait plus.
+2. Sortir du mode témoins, si l'envoi réel était ouvert : le rattrapage l'a rallumé partout, jusque-là aucun vrai destinataire ne reçoit rien. Il faut un **nouveau** feu vert, puis `php artisan envoi:temoins-off <espace> --auteur=<qui>` (`JOUR-J.md`, « Revenir aux témoins »).
+3. Relever **chaque campagne une par une**, à l'écran. Avant chacune, vérifier qu'elle n'avait pas été arrêtée ou mise en pause après la sauvegarde : la base ne le sait plus.
 
 ## L'envoi est fermé alors que rien n'a été restauré
+Arrêter reste possible dans tous les cas : `envoi:tout-arreter` met le serveur d'envoi en pause même quand la porte est fermée.
+
 La raison est dans l'alerte critique du journal (`envoi.restauration_non_rattrapee`).
 
 | Raison | Cause probable | Quoi faire |
@@ -113,6 +120,8 @@ Sans cela, l'envoi reste fermé. Des refus déjà reçus n'empêchent rien. La c
 `storage/app/envoi-hors-base` :
 - `temoin-base.json` : identité de la base, sans donnée personnelle ;
 - `journal.chiffre` : ajout seul, chiffré avec `APP_KEY`, environ 3 Ko par message. Il contient des adresses, des empreintes et des numéros de personnes qui ont refusé, sans limite de durée : **à inscrire au registre des traitements** ;
-- `journal-incomplet` : présent seulement si un refus n'a pas pu être noté ce jour-là.
+- `journal-incomplet` : présent seulement si un refus n'a pas pu être noté ce jour-là. Vide (disque plein), il compte quand même, à la date du fichier. Le refus lui-même est bien dans la base ; c'est sa copie hors base qui manque.
+
+Ce dossier n'entre jamais dans une image Docker (`.dockerignore`).
 
 Ne jamais supprimer ni modifier ces fichiers à la main. Serveur entier perdu = volume perdu : le journal manque, et seule la mise à l'écart permet de rouvrir. Une copie de ce dossier hors de la machine réglerait la cause ; elle n'existe pas aujourd'hui.

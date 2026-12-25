@@ -33,7 +33,7 @@ uses(TestCase::class, RefreshDatabase::class);
 /** Ni refus ni pause : le compteur, le journal des commandes, et l'arrêt général que le rattrapage arme lui-même. */
 const SOURCES_SANS_REFUS = [
     'workspaces' => 'identité de l\'espace',
-    'envoi_drapeaux' => 'arrêt général armé par le rattrapage ; mode témoins allumé par défaut',
+    'envoi_drapeaux' => 'arrêt général armé et mode témoins rallumé, par le rattrapage, dans chaque espace',
     'envoi_temoins' => 'liste blanche : la perdre ferme',
     'envoi_journal_commandes' => 'places du jour, rendues par les départs du journal',
     'envoi_compteur_global' => 'places du jour, rendues par les départs du journal',

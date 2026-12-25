@@ -11,14 +11,17 @@ use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Rgpd\MiseAEcart;
 use App\Envoi\Chauffe\ResolveurEnMemoire;
 use App\Envoi\Chauffe\ResolveurFournisseur;
+use App\Envoi\Chauffe\ToutArreter;
 use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Contrat\ResultatInjection;
+use App\Envoi\Contrat\ServeurEnvoi;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Depot\DepotSocleDb;
 use App\Envoi\Desinscription\EnregistrerOpposition;
 use App\Envoi\Desinscription\InscriptionsEnvoi;
+use App\Envoi\Desinscription\JetonDesinscription;
 use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\Exceptions\InjectionIncertaine;
 use App\Envoi\Imap\LecteurBoiteMemoire;
@@ -30,6 +33,7 @@ use App\Envoi\Orchestration\EssaiABlanc;
 use App\Envoi\Orchestration\PorteEnvoiReelle;
 use App\Envoi\PasserelleLocale;
 use App\Envoi\Reglages\DepotReglages;
+use App\Envoi\Restauration\CaptureRefus;
 use App\Envoi\Restauration\JournalHorsBase;
 use App\Envoi\Restauration\TemoinBase;
 use App\Envoi\Sequence\DepotSequences;
@@ -47,11 +51,15 @@ use App\Socle\Espace\FonctionsEspace;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Carbon\Carbon;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Monolog\Handler\AbstractProcessingHandler;
+use Monolog\LogRecord;
 use Tests\Support\AuteurRegistre;
 use Tests\Support\BancCampagne;
 use Tests\Support\DoublonsFixtures as F;
@@ -166,9 +174,10 @@ function restRattraper(array $options = []): array
     return [$code, Artisan::output()];
 }
 
-/** Gestes humains après le rattrapage : lever « Tout arrêter », puis relever la séquence. */
+/** Gestes humains après le rattrapage : sortir du mode témoins, lever « Tout arrêter », puis relever la séquence. */
 function restReprendre(object $t): void
 {
+    app(DepotSocle::class)->eteindreTemoins($t->ws, 'test');
     app(DepotSocle::class)->leverToutArreter($t->ws, 'test');
     app(DepotSequences::class)->geste($t->ws, $t->sequence, 'reprise', 'test');
 }
@@ -619,6 +628,7 @@ test('les pauses : séquence et campagne actives repartent en pause, c\'est dit,
     restRestaurer($this, fn () => app(DepotSequences::class)->geste($this->ws, $this->sequence, 'pause', 'test'));
     [$code, $sortie] = restRattraper();
     expect($code)->toBe(0, $sortie)->and($sortie)->toContain('1 séquence(s) sans campagne remise(s) en pause')->toContain('mise en pause après la sauvegarde');
+    app(DepotSocle::class)->eteindreTemoins($this->ws, 'test');
     app(DepotSocle::class)->leverToutArreter($this->ws, 'test');
     restCycle($this, '2026-02-03 13:00:00');
     expect($this->serveur->appels)->toBe(0);
@@ -832,4 +842,291 @@ test('écarter des personnes n\'accepte ni l\'attestation manquante ni une pause
     [$code, $sortie] = restRattraper($ecarter + ['--reste-verifie' => false]);
     expect($code)->toBe(1)->and($sortie)->toContain('--reste-verifie')->and(restOuverte())->toBeFalse();
     expect(restRattraper($ecarter)[0])->toBe(0)->and(restOuverte())->toBeTrue();
+});
+
+/** Espaces vivants : ceux du test, et ceux que posent les migrations. */
+function restEspaces(): int
+{
+    return DB::table('workspaces')->whereNull('deleted_at')->count();
+}
+
+/** Serveur d'envoi espion : compte les pauses reçues derrière la vraie passerelle, porte de production comprise. */
+function restEspionPause(?Closure $pause = null): stdClass
+{
+    $vu = (object) ['pauses' => 0];
+    app()->instance('envoi.serveur_interne', new class($vu, $pause) extends ServeurEspion
+    {
+        public function __construct(private readonly stdClass $vu, private readonly ?Closure $quand)
+        {
+            parent::__construct(fn () => throw new LogicException('aucun envoi attendu'));
+        }
+
+        public function pause(): void
+        {
+            $this->vu->pauses++;
+            $this->quand !== null && ($this->quand)();
+        }
+    });
+    foreach ([ServeurEnvoi::class, ToutArreter::class] as $lie) {
+        app()->forgetInstance($lie);
+    }
+
+    return $vu;
+}
+
+/** Journal hors base, journaux de l'application et cache : tout ce qui n'est pas la base est en panne. */
+function restPannes(bool $cache = false): void
+{
+    config([
+        'envoi.hors_base_dossier' => '/proc/zz-impossible', 'logging.default' => 'zz',
+        'logging.channels.zz' => ['driver' => 'monolog', 'handler' => PanneDeJournal::class],
+    ]);
+    if ($cache) {
+        config(['cache.default' => 'zz', 'cache.stores.zz' => ['driver' => 'zz']]);
+        Cache::extend('zz', fn () => throw new RuntimeException('cache en panne'));
+    }
+}
+
+final class PanneDeJournal extends AbstractProcessingHandler
+{
+    protected function write(LogRecord $record): void
+    {
+        throw new UnexpectedValueException('disque plein');
+    }
+}
+
+test('arrêter reste toujours possible : la pause atteint le serveur quel que soit le témoin', function (string $role, string $cas) {
+    $vu = restEspionPause();
+    $arreter = fn (): int => Artisan::call('envoi:tout-arreter', ['workspace' => $this->ws, '--auteur' => 'test']);
+    $declarer = fn (): int => Artisan::call('envoi:restauration-declarer', ['--sauvegarde-le' => REST_SAUVEGARDE, '--auteur' => 'test']);
+    $ouverte = $cas === 'témoin sain';
+    match ($cas) {
+        'témoin sain', 'interrupteur éteint' => null,
+        'base restaurée, puis arrêt', 'pendant le rattrapage' => restRestaurer($this, fn () => null),
+        'témoin absent' => unlink($this->dossier . '/' . TemoinBase::FICHIER),
+        'date de reprise à venir' => app(TemoinBase::class)->constater('test', new DateTimeImmutable('2026-03-01T00:00:00Z')),
+        'après la déclaration' => $declarer(),
+        'à la déclaration' => null,
+    };
+    $cas === 'interrupteur éteint' && config(['envoi.reel_actif' => false]);
+    expect(restOuverte())->toBe($ouverte || $cas === 'à la déclaration');
+    $vu->pauses = 0;
+    match ($cas) {
+        'à la déclaration' => $declarer(),
+        'pendant le rattrapage' => restRattraper(),
+        default => $arreter(),
+    };
+    expect($vu->pauses)->toBe(match ($cas) {
+        'interrupteur éteint' => 0,
+        'à la déclaration', 'pendant le rattrapage' => restEspaces(), // une demande par espace
+        default => 1,
+    });
+})->with(['témoin sain', 'à la déclaration', 'après la déclaration', 'base restaurée, puis arrêt', 'pendant le rattrapage', 'témoin absent', 'date de reprise à venir', 'interrupteur éteint']);
+
+test('serveur injoignable au moment de l\'arrêt : chaque espace est armé, le rattrapage le dit et retente à chaque passage', function () {
+    $panne = true;
+    $vu = restEspionPause(function () use (&$panne): void {
+        $panne && throw new RuntimeException('injoignable');
+    });
+    $autre = restPreparer(fn (): string => AuteurRegistre::espace('zz-rest-2'));
+    expect(Artisan::call('envoi:restauration-declarer', ['--sauvegarde-le' => REST_SAUVEGARDE, '--auteur' => 'test']))->toBe(0)
+        ->and(Artisan::output())->toContain('en échec pour ' . restEspaces() . ' espace(s)');
+    foreach ([$this->ws, $autre] as $ws) {
+        expect(WorkspaceContext::run($ws, fn (): bool => app(DepotSocle::class)->toutArreter($ws)))->toBeTrue();
+    }
+    foreach ([1, 2] as $passage) {
+        [$code, $sortie] = restRattraper();
+        expect($code)->toBe(1)->and($sortie)->toContain("espace {$autre} : serveur d’envoi non mis en pause");
+    }
+    $panne = false;
+    $vu->pauses = 0;
+    expect(restRattraper()[0])->toBe(0)->and($vu->pauses)->toBe(restEspaces());
+});
+
+test('disque plein, journaux compris : le clic de désinscription répond 200 et le refus est en base', function (string $role, bool $cache) {
+    $adresse = 'clic@client.example.test';
+    $ref = InscriptionsEnvoi::creer($this->ws, $adresse);
+    $jeton = JetonDesinscription::emettre($this->ws, $ref);
+    $dossier = $this->dossier;
+    restPannes($cache);
+    expect(fn () => Log::critical('zz'))->toThrow(UnexpectedValueException::class); // l'instrument : les journaux sont bien en panne
+    $this->post('/desinscription/' . $jeton)->assertOk();
+    expect(DB::table('opt_out')->where('email_hash', ListeSuppression::empreinte($adresse))->count())->toBe(1);
+    config(['envoi.hors_base_dossier' => $dossier]);
+})->with(['cache vivant' => false, 'cache en panne aussi' => true]);
+
+test('rien ne lève : ni la marque, ni le refus d\'une tentative, ni un journal impossible à construire', function () {
+    restPannes(true);
+    $j = new JournalHorsBase('/proc/zz-impossible');
+    $j->marquerIncomplet('opt_out', new RuntimeException);
+    $j->noterRefus('zz');
+    $capture = new CaptureRefus(fn (): JournalHorsBase => throw new RuntimeException('zz'));
+    $capture->apres(new QueryExecuted('insert into "opt_out" ("scope") values (?)', ['business'], 1.0, DB::connection()));
+    $capture->avant('update "personnes" set "opposition_at" = ? where "id" = ?', [now(), 0], DB::connection());
+    $capture->avant('WITH x AS (SELECT 1) UPDATE opt_out SET scope = ?', ['business'], DB::connection());
+    expect(DB::selectOne('SELECT 1 AS un')->un)->toBe(1);
+});
+
+test('témoins éteints dans la sauvegarde, rallumés ensuite : le rattrapage les rallume et le dit, aucun vrai message ne part', function () {
+    $ins = restInscrire($this, 'vraie@client.example.test');
+    $temoins = fn (): bool => WorkspaceContext::run($this->ws, fn (): bool => app(DepotSocle::class)->modeTemoins($this->ws));
+    restRestaurer($this, fn () => Artisan::call('envoi:temoins-on', ['workspace' => $this->ws, '--auteur' => 'test', '--motif' => 'frein posé après la sauvegarde', '--attente' => 0]));
+    expect($temoins())->toBeFalse();
+    [$code, $sortie] = restRattraper();
+    expect($code)->toBe(0)->and($sortie)->toContain(restEspaces() . ' espace(s) en mode témoins')->and($temoins())->toBeTrue();
+    app(DepotSocle::class)->leverToutArreter($this->ws, 'test');
+    app(DepotSequences::class)->geste($this->ws, $this->sequence, 'reprise', 'test');
+    restCycle($this, '2026-02-02 13:00:00');
+    expect($this->serveur->appels)->toBe(0)->and(restMessage($this, $ins)?->id_injection)->toBeNull();
+    // Déjà allumés : redemandé et journalisé quand même, pour qu'un feu vert de la base restaurée ne permette pas d'en sortir.
+    $lignes = fn (): int => WorkspaceContext::run($this->ws, fn (): int => DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', 'temoins_on')->count());
+    $avant = $lignes();
+    expect(restRattraper()[1])->toContain(restEspaces() . ' espace(s) en mode témoins')->and($avant)->toBe(1)->and($lignes())->toBe(2);
+});
+
+test('témoins impossibles à rallumer : toujours fermé, même en écartant des personnes', function () {
+    restPreparer(fn () => DB::unprepared("CREATE FUNCTION zz_refuser() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN IF NEW.commande = ''temoins_on'' THEN RAISE EXCEPTION ''zz''; END IF; RETURN NEW; END'; CREATE TRIGGER zz_refuser BEFORE INSERT ON envoi_journal_commandes FOR EACH ROW EXECUTE FUNCTION zz_refuser()"));
+    restRestaurer($this, fn () => null);
+    [$code, $sortie] = restRattraper(['--ecarter-personnes-touchees' => true, '--reprise-le' => now()->format('c')]);
+    expect($code)->toBe(1)->and($sortie)->toContain('mode témoins non rallumé')->toContain('  0 espace(s) en mode témoins')->and(restOuverte())->toBeFalse();
+});
+
+test('marque « incomplet » vide ou coupée par un disque plein : trou, à la date du fichier', function (string $role, string $contenu) {
+    $marque = $this->dossier . '/' . JournalHorsBase::MARQUE;
+    restRestaurer($this, fn () => null);
+    file_put_contents($marque, $contenu);
+    touch($marque, now()->addHour()->getTimestamp());
+    [$code, $sortie] = restRattraper();
+    expect($code)->toBe(1)->and($sortie)->toContain('ne sont pas au journal')->and(restOuverte())->toBeFalse();
+    touch($marque, now()->subDay()->getTimestamp()); // d'avant la sauvegarde : le refus est dans la base restaurée
+    clearstatcache();
+    expect(restRattraper()[0])->toBe(0);
+})->with(['vide' => '', 'coupée' => '2026-02-0x']);
+
+test('écriture d\'un refus sous une forme que la capture ne relit pas : « inconnue », jamais un silence', function (string $role, string $sql) {
+    $h = str_repeat('b', 64);
+    restPreparer(fn () => DB::table('opt_out')->insert(['email_hash' => str_repeat('c', 64), 'scope' => 'lettre', 'source' => 'zz', 'created_at' => now()]));
+    restRestaurer($this, fn () => restPreparer(fn () => DB::statement(str_replace(':h', "'{$h}'", $sql))));
+    [$code, $sortie] = restRattraper();
+    expect($code)->toBe(1)->and($sortie)->toContain('ne sont pas au journal (opt_out)');
+})->with([
+    'WITH … INSERT' => "WITH v AS (SELECT :h::text AS h) INSERT INTO opt_out (scope, source, email_hash) SELECT 'business', 'zz', h FROM v",
+    'INSERT dans un WITH' => "WITH v AS (INSERT INTO public.opt_out (scope, source, email_hash) VALUES ('business', 'zz', :h) RETURNING id) SELECT * FROM v",
+    'UPDATE opt_out' => "UPDATE opt_out SET scope = 'business'",
+    'UPDATE de la table qualifiée' => "UPDATE \"public\".\"opt_out\" SET scope = 'business'",
+    'WITH … UPDATE' => "WITH v AS (SELECT 1) UPDATE opt_out SET scope = 'business'",
+    'MERGE' => "MERGE INTO opt_out o USING (SELECT :h::text AS h) v ON o.email_hash = v.h WHEN NOT MATCHED THEN INSERT (scope, source, email_hash) VALUES ('business', 'zz', v.h)",
+]);
+
+test('espace en tête ou table qualifiée : le refus est repris comme les autres', function (string $role, string $sql) {
+    $h = str_repeat('b', 64);
+    restRestaurer($this, fn () => DB::insert($sql, ['business', 'zz', $h]));
+    expect(restRattraper()[0])->toBe(0)->and(DB::table('opt_out')->where('email_hash', $h)->count())->toBe(1);
+})->with(["\n  INSERT INTO opt_out (scope, source, email_hash) VALUES (?, ?, ?)", 'insert into "public"."opt_out" ("scope", "source", "email_hash") values (?, ?, ?)', 'INSERT INTO public.opt_out (scope, source, email_hash) VALUES (?, ?, ?)']);
+
+test('ce qui n\'est pas un refus ne fait pas de trou : définition de fonction, effets terminés, échéance reportée', function () {
+    restRestaurer($this, function (): void {
+        restPreparer(fn () => DB::unprepared("-- zz\nCREATE FUNCTION zz_f() RETURNS void LANGUAGE sql AS 'UPDATE opt_out SET scope = scope; INSERT INTO opt_out (scope) VALUES (NULL)'"));
+        WorkspaceContext::run($this->ws, function (): void {
+            DB::table('envoi_oppositions')->where('workspace_id', $this->ws)->update(['effets_termines_le' => now()]);
+            DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->update(['prochaine_echeance' => now()]);
+        });
+        DB::select('SELECT id FROM opt_out FOR UPDATE');
+    });
+    expect(restRattraper()[0])->toBe(0);
+});
+
+test('adresse déjà en liste, motif aggravé après la sauvegarde : le motif le plus grave est repris', function () {
+    ListeSuppression::inscrire('grave@client.example.test', ListeSuppression::REBOND_DUR, 'zz');
+    restRestaurer($this, fn () => ListeSuppression::inscrire('grave@client.example.test', ListeSuppression::PLAINTE, 'zz'));
+    $motif = fn (): string => (string) DB::table('email_suppressions')->where('email_hash', ListeSuppression::empreinte('grave@client.example.test'))->value('reason');
+    expect($motif())->toBe(ListeSuppression::REBOND_DUR)->and(restRattraper()[0])->toBe(0)->and($motif())->toBe(ListeSuppression::PLAINTE);
+});
+
+/** @return list<array<string, mixed>> lignes du journal pour cette table */
+function restNotees(string $table): array
+{
+    $lignes = [];
+    app(JournalHorsBase::class)->lire(function (string $type, array $d) use (&$lignes, $table): void {
+        $type === 'ligne' && $d['table'] === $table && $lignes[] = $d['ligne'];
+    });
+
+    return $lignes;
+}
+
+/** @return list<string> tables notées « inconnue » */
+function restInconnues(): array
+{
+    $tables = [];
+    app(JournalHorsBase::class)->lire(function (string $type, array $d) use (&$tables): void {
+        $type === 'inconnue' && $tables[] = $d['table'];
+    });
+
+    return $tables;
+}
+
+test('demandes RGPD : seule l\'opposition est notée, à la création comme au changement de statut', function () {
+    WorkspaceContext::run($this->ws, function (): void {
+        foreach (['access', 'portability', 'erasure', 'rectification', 'opposition'] as $type) {
+            $d = RgpdRequest::create(['workspace_id' => $this->ws, 'type' => $type, 'status' => 'pending', 'subject_email' => "{$type}@client.example.test", 'requested_at' => now(), 'metadata' => []]);
+            $d->update(['status' => 'done']);
+        }
+    });
+    expect(array_column(restNotees('rgpd_requests'), 'type'))->toBe(['opposition', 'opposition'])->and(restInconnues())->toBe([]);
+});
+
+test('relecture en échec dans une transaction : le refus reste, la transaction aussi, et le trou est noté', function () {
+    restPreparer(fn () => DB::statement('ALTER TABLE rgpd_requests RENAME COLUMN metadata TO metadata_zz')); // l'insertion passe, la relecture échoue
+    WorkspaceContext::run($this->ws, fn () => DB::transaction(function (): void {
+        DB::table('rgpd_requests')->insert(['workspace_id' => $this->ws, 'type' => 'opposition', 'status' => 'pending', 'subject_email' => 'relue@client.example.test', 'requested_at' => now()]);
+        expect(DB::table('rgpd_requests')->where('subject_email', 'relue@client.example.test')->count())->toBe(1);
+    }));
+    expect(restInconnues())->toBe(['rgpd_requests']);
+});
+
+test('ligne écrite introuvable à la relecture : « inconnue », jamais un silence', function () {
+    restPreparer(fn () => DB::unprepared("CREATE FUNCTION zz_changer() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN NEW.subject_email := ''zz-'' || NEW.subject_email; RETURN NEW; END'; CREATE TRIGGER zz_changer BEFORE INSERT ON rgpd_requests FOR EACH ROW EXECUTE FUNCTION zz_changer()"));
+    WorkspaceContext::run($this->ws, fn () => DB::table('rgpd_requests')->insert(['workspace_id' => $this->ws, 'type' => 'opposition', 'status' => 'pending', 'subject_email' => 'x@client.example.test', 'requested_at' => now()]));
+    expect(restInconnues())->toBe(['rgpd_requests'])->and(restNotees('rgpd_requests'))->toBe([]);
+});
+
+test('entreprise reçue plusieurs fois : c\'est la dernière ligne reçue qui est notée', function () {
+    $dates = ['2027-01-01', '2027-02-01', '2027-03-01', '2027-04-01', '2027-05-01', '2027-06-01', '2027-07-01', '2027-08-01'];
+    foreach ($dates as $rang => $fin) {
+        // Heure donnée : dans la transaction d'un test, toutes les lignes auraient la même.
+        WorkspaceContext::run($this->ws, fn () => DB::table('entreprises_ne_pas_demarcher')->insert(['workspace_id' => $this->ws, 'siren' => '100000009', 'siret' => null, 'fin_le' => $fin, 'empreinte' => NePasDemarcher::empreinte('100000009', null, $fin), 'origine' => 'site', 'recu_le' => now()->addMinutes($rang)]));
+    }
+    $notees = array_values(array_filter(restNotees('entreprises_ne_pas_demarcher'), fn (array $l): bool => $l['fin_le'] !== null));
+    expect(array_column($notees, 'fin_le'))->toBe($dates);
+});
+
+test('modification de plus de 500 lignes : toutes sont notées', function () {
+    WorkspaceContext::run($this->ws, function (): void {
+        $lignes = array_map(fn (int $n): array => ['workspace_id' => $this->ws, 'email_hash' => hash('sha256', "zz{$n}"), 'person_key' => "zz-{$n}", 'premiere_source' => 'zz', 'premiere_source_at' => now(), 'legal_basis' => 'legitimate_interest_b2b'], range(1, 501));
+        DB::table('personnes')->insert($lignes);
+        expect(DB::table('personnes')->where('workspace_id', $this->ws)->update(['opposition_at' => now()]))->toBe(501);
+    });
+    expect(array_unique(array_column(restNotees('personnes'), 'email_hash')))->toHaveCount(501);
+});
+
+test('commande lancée en root : témoin et journal sont rendus au propriétaire de « storage »', function () {
+    $racine = sys_get_temp_dir() . '/axion-storage-' . Str::random(8);
+    mkdir($racine);
+    $root = posix_geteuid() === 0;
+    $root && chown($racine, 65534);
+    $attendu = $root ? 65534 : posix_geteuid();
+    $avant = storage_path();
+    app()->useStoragePath($racine);
+    try {
+        (new TemoinBase("{$racine}/hors-base"))->declarer(now()->toDateTimeImmutable(), 'test');
+        (new JournalHorsBase("{$racine}/hors-base"))->noter('pose');
+        foreach (['', '/' . TemoinBase::FICHIER, '/' . JournalHorsBase::FICHIER] as $f) {
+            expect(fileowner("{$racine}/hors-base{$f}"))->toBe($attendu, $f);
+        }
+    } finally {
+        app()->useStoragePath($avant);
+        array_map(unlink(...), glob("{$racine}/hors-base/*") ?: []);
+        rmdir("{$racine}/hors-base");
+        rmdir($racine);
+    }
 });

@@ -15,6 +15,7 @@ use App\Envoi\Sequence\DepotSequences;
 use App\Envoi\Sequence\Sequenceur;
 use App\Envoi\Serveur\ClientServeurEnvoiHmac;
 use App\Envoi\Serveur\TirageEvenements;
+use App\Envoi\Temoins\RetourTemoins;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use DateTimeImmutable;
@@ -52,6 +53,7 @@ final class Rattrapage
         private readonly GestesCampagne $campagnes,
         private readonly TirageEvenements $tirage,
         private readonly ClientServeurEnvoiHmac $client,
+        private readonly RetourTemoins $temoins,
     ) {}
 
     /**
@@ -70,12 +72,11 @@ final class Rattrapage
             $this->bloquants[] = 'non suivi depuis la sauvegarde, à revoir à la main puis à attester par --reste-verifie : ' . implode(', ', array_unique(CaptureRefus::NON_SUIVIES));
         }
         $this->nonRejoues = [];
-        $this->compte = ['campagnes_en_pause' => 0, 'sequences_en_pause' => 0, 'lignes_reprises' => 0, 'departs_retrouves' => 0, 'departs_sans_inscription' => 0, 'espaces_disparus' => 0, 'boites_relues' => 0, 'stop_sans_message_opposes' => 0, 'evenements_serveur' => 0];
+        $this->compte = ['temoins_allumes' => 0, 'campagnes_en_pause' => 0, 'sequences_en_pause' => 0, 'lignes_reprises' => 0, 'departs_retrouves' => 0, 'departs_sans_inscription' => 0, 'espaces_disparus' => 0, 'boites_relues' => 0, 'stop_sans_message_opposes' => 0, 'evenements_serveur' => 0];
         $espaces = $this->espaces();
         foreach ($espaces as $ws) {
-            if (! $this->depot->toutArreter($ws)) {
-                $this->arret->armer($ws, $auteur);
-            }
+            $this->arreter($ws, $auteur);
+            $this->rallumerTemoins($ws, $auteur);
             WorkspaceContext::run($ws, fn () => $this->mettreEnPause($ws, $auteur));
         }
         $this->rejouerJournal($sauvegardeLe, $espaces);
@@ -104,6 +105,34 @@ final class Rattrapage
         }
 
         return ['trous' => $trous, 'compte' => $this->compte, 'ouvert' => $ouvert];
+    }
+
+    /**
+     * « Tout arrêter », et la pause du serveur redemandée à CHAQUE passage : la base restaurée ne sait plus si elle a été posée, et
+     * `envoi:reprendre` ne lève que ce que la base connaît. Serveur injoignable : un trou, le drapeau en base arrête déjà les nouveaux départs.
+     */
+    private function arreter(string $ws, string $auteur): void
+    {
+        try {
+            $this->depot->toutArreter($ws) ? $this->arret->pauserServeur($ws) : $this->arret->armer($ws, $auteur);
+        } catch (Throwable $e) {
+            $arme = $this->depot->toutArreter($ws);
+            $arme ? $this->trous[] = "espace {$ws} : serveur d’envoi non mis en pause (" . class_basename($e) . ')' : $this->bloquants[] = "espace {$ws} : « Tout arrêter » non armé (" . class_basename($e) . ')';
+        }
+    }
+
+    /**
+     * Le mode témoins est un frein : rallumé après la sauvegarde, il serait oublié. Rallumé partout, même déjà allumé : le feu vert de la base restaurée ne
+     * permet alors plus d'en sortir, il en faut un nouveau.
+     */
+    private function rallumerTemoins(string $ws, string $auteur): void
+    {
+        try {
+            $this->temoins->activer($ws, $auteur, 'rattrapage après restauration de la base', 10);
+            $this->compte['temoins_allumes']++;
+        } catch (Throwable $e) {
+            $this->bloquants[] = "espace {$ws} : mode témoins non rallumé (" . class_basename($e) . ')';
+        }
     }
 
     /**

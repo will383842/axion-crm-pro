@@ -418,14 +418,14 @@ class JournalistsController extends ApiController
             return [];
         }
 
-        return DB::table('activities')
+        return MasquageCoordonnees::masquerSiRequis(DB::table('activities')
             ->where('workspace_id', $workspaceId)
             ->where('subject_type', 'journalist')
             ->where('subject_id', $journalist->id)
             ->orderByRaw('coalesce(occurred_at, created_at) DESC')
             ->limit(200)
             ->get(['id', 'kind', 'type', 'title', 'content', 'occurred_at', 'created_at'])
-            ->all();
+            ->all());
     }
 
     /**

@@ -5,6 +5,7 @@
 use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Models\Company;
 use App\Models\Contact;
+use App\Models\ScraperRun;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Support\MasquageCoordonnees;
@@ -190,3 +191,88 @@ test('recherche des prospects : un lien masque ne se cherche pas plus qu un tele
         }
     }
 });
+
+test('fiche d une federation : les canaux suivent la regle commune ; qui a le droit les lit tels quels', function () {
+    $profils = ['https://www.linkedin.com/pub/zz-mll-a/1/2', 'https://www.linkedin.com/sales/lead/zz-mll-b,NAME', 'https://lnkd.in/zz-mll-c', 'linkedin.com%2Fin%2Fzz-mll-d', 'https://fr.linkedin.com/in/zz-mll-e',
+        'https://www.linkedin.com/posts/zz-mll-f_titre-activity-1', 'zz-mll-nu'];
+    $canaux = ['linkedin' => [MLL_PAGE, ...$profils], 'sites' => ['https://zz-ordinaire.example.test', 'https://www.linkedin.com/profile/view?id=zz-mll-g']];
+    DB::table('companies')->where('id', $this->entreprise)->update(['signals' => json_encode(['contact_channels' => $canaux])]);
+
+    $this->actingAs(mllCompte($this->ws, 'operator'));
+    expect($this->getJson("/api/v1/federations/{$this->entreprise}")->assertOk()->json('canaux'))->toMatchArray($canaux);
+    $this->actingAs(mllCompte($this->ws, 'viewer'));
+    $r = $this->getJson("/api/v1/federations/{$this->entreprise}")->assertOk();
+    expect($r->json('canaux.linkedin'))->toBe([MLL_PAGE])->and($r->json('canaux.sites'))->toBe(['https://zz-ordinaire.example.test'])->and((string) $r->getContent())->not->toContain('zz-mll');
+});
+
+test('formes rares : publication, article et identifiant nu dans une liste sont masques ; les publications d une page restent', function (array $annexe) {
+    $annexe += ['page' => MLL_PAGE . 'posts/', 'mots' => ['zz-ordinaire']];
+    DB::table('contacts')->where('id', $this->libre)->update(['metadata' => json_encode($annexe)]);
+    DB::table('business_events')->insert(['workspace_id' => $this->ws, 'action' => 'zz.essai', 'resource_type' => 'contact', 'resource_id' => '1', 'context' => json_encode($annexe)]);
+    foreach (['owner' => true, 'viewer' => false] as $role => $voit) {
+        $this->actingAs(mllCompte($this->ws, $role, 'audit.view'));
+        foreach (["/contacts/{$this->libre}" => 'metadata', '/crm/journal' => 'data.0.details'] as $url => $cle) {
+            $lu = $this->getJson('/api/v1' . $url)->assertOk()->json($cle);
+            expect(str_contains((string) json_encode($lu), 'zz-mll'))->toBe($voit, "{$role} {$url}")->and($lu)->toMatchArray($voit ? $annexe : ['page' => MLL_PAGE . 'posts/', 'mots' => ['zz-ordinaire']]);
+        }
+    }
+    $this->actingAs(mllCompte($this->ws, 'viewer'));
+    expect(json_encode(MasquageCoordonnees::masquerTableauSiRequis(['attributes' => $annexe])))->not->toContain('zz-mll');
+})->with([
+    'publication' => [['vu' => 'https://www.linkedin.com/posts/zz-mll-a_un-titre-activity-712-x?utm=1']],
+    'article' => [['vu' => 'https://fr.linkedin.com/pulse/un-titre-zz-mll-b-x1y2/']],
+    'articles d un auteur' => [['vu' => 'https://www.linkedin.com/today/author/zz-mll-c']],
+    'identifiants nus en liste' => [['linkedin' => ['zz-mll-d', 'zz-mll-e']]],
+    'liste sous une autre casse' => [['reseaux' => ['LinkedIn' => ['zz-mll-f']]]],
+]);
+
+test('listes, fiches et journaux qui rendent un texte ou un lien suivent la meme regle', function () {
+    $lien = 'https://www.linkedin.com/in/zz-mll-texte';
+    $activite = fn (string $type, int $id, string $genre, array $plus = []) => DB::table('activities')->insert($plus + ['workspace_id' => $this->ws, 'subject_type' => $type, 'subject_id' => $id, 'type' => $genre, 'kind' => $genre,
+        'title' => "Vu {$lien}", 'content' => "Note {$lien}", 'occurred_at' => now()]);
+    $activite('journalist', $this->journaliste, 'press_reply');
+    $activite('media', $this->media, 'press_reply');
+    $activite('company', $this->entreprise, 'task', ['payload' => json_encode(['contexte' => $lien])]);
+    $evenement = (int) DB::table('events')->insertGetId(['workspace_id' => $this->ws, 'external_ref' => 'zz-salon', 'nom' => 'ZZ SALON', 'type' => 'salon', 'source_url' => $lien, 'lien_evenement' => $lien, 'lien_inscription' => 'https://zz-ordinaire.example.test/', 'notes' => "Note {$lien}"]);
+    $campagne = (int) DB::table('scraping_campaigns')->insertGetId(['workspace_id' => $this->ws, 'created_by' => mllCompte($this->ws, 'owner')->id, 'name' => 'ZZ', 'description' => "Vu {$lien}", 'paused_reason' => "Vu {$lien}"]);
+    $passage = (int) DB::table('scraper_runs')->insertGetId(['workspace_id' => $this->ws, 'campaign_id' => $campagne, 'source' => 'zz', 'status' => 'failed', 'error' => "Refus {$lien}", 'request_payload' => json_encode(['url' => $lien])]);
+    DB::table('media')->where('id', $this->media)->update(['email' => 'zz-mll-redac@exemple.test']);
+    DB::table('journalists')->insert(['workspace_id' => $this->ws, 'last_name' => 'SANS MEDIA', 'media_raw' => 'ZZ GAZETTE']);
+    $urls = ["/journalists/{$this->journaliste}", "/media/{$this->media}", '/presse/envois', "/companies/{$this->entreprise}/taches", '/crm/taches', "/evenements/{$evenement}",
+        '/scraper-runs', "/scraper-runs/{$passage}", '/campaigns', "/campaigns/{$campagne}", "/campaigns/{$campagne}/stats", '/journalists/rattachement'];
+    foreach (['operator' => true, 'viewer' => false] as $role => $voit) {
+        $this->actingAs(mllCompte($this->ws, $role));
+        $visibles = array_values(array_filter($urls, fn (string $url): bool => str_contains((string) $this->getJson('/api/v1' . $url)->assertOk()->getContent(), str_ends_with($url, 'rattachement') ? 'zz-mll-redac' : 'zz-mll-texte')));
+        expect($visibles)->toBe($voit ? $urls : [], $role);
+    }
+    // Un modèle pas encore relu en base : son JSON porte des barres échappées.
+    expect(MasquageCoordonnees::masquerSiRequis(new ScraperRun(['request_payload' => ['url' => $lien]]))->request_payload)->toBe(['url' => MasquageCoordonnees::PROFIL_MASQUE]);
+    expect($this->getJson("/api/v1/evenements/{$evenement}")->json())->toMatchArray(['lien_evenement' => null, 'lien_inscription' => 'https://zz-ordinaire.example.test/', 'notes' => 'Note linkedin.com/in/***']);
+});
+
+test('annuler ou relancer un passage repond selon la meme regle', function () {
+    $lien = 'https://www.linkedin.com/in/zz-mll-geste';
+    $passage = fn (string $statut): int => (int) DB::table('scraper_runs')->insertGetId(['workspace_id' => $this->ws, 'source' => 'zz', 'status' => $statut, 'error' => "Refus {$lien}", 'request_payload' => json_encode(['url' => $lien])]);
+    foreach (['operator' => true, 'viewer' => false] as $role => $voit) {
+        $this->actingAs(mllCompte($this->ws, $role, 'scraping.run'));
+        foreach ([$this->postJson('/api/v1/scraper-runs/' . $passage('pending') . '/cancel')->assertOk(), $this->postJson('/api/v1/scraper-runs/' . $passage('failed') . '/retry')->assertCreated()] as $r) {
+            expect($r->json('request_payload.url'))->toBe($voit ? $lien : MasquageCoordonnees::PROFIL_MASQUE, $role);
+        }
+    }
+    // La base garde la valeur, le passage relancé compris.
+    expect(DB::table('scraper_runs')->pluck('request_payload')->filter(fn (string $j): bool => ! str_contains($j, 'zz-mll-geste'))->all())->toBe([]);
+});
+
+test('ligne brute : une colonne JSON reste lisible une fois masquee, identifiant nu compris', function () {
+    $this->actingAs(mllCompte($this->ws, 'viewer'));
+    $lire = fn (string $json): string => MasquageCoordonnees::masquerSiRequis((object) ['charge' => $json])->charge;
+    $lu = $lire((string) json_encode(['linkedin' => ['zz-mll-nu'], 'note' => 'dit "https://www.linkedin.com/in/zz-mll-cite" hier']));
+    expect(json_decode($lu, true))->toBe(['linkedin' => [MasquageCoordonnees::PROFIL_MASQUE], 'note' => 'dit "' . MasquageCoordonnees::PROFIL_MASQUE . '" hier'])
+        ->and($lire('{"vide": {}, "n": 1.0}'))->toBe('{"vide": {}, "n": 1.0}');
+});
+
+test('un tres long texte sans espace se lit en temps lineaire, et un lien y est encore masque', function (string $motif) {
+    $debut = hrtime(true);
+    $lu = MasquageCoordonnees::sansProfil(str_repeat($motif, intdiv(100_000, strlen($motif))) . '%2Ffr.linkedin.com/in/zz-mll-loin');
+    expect((hrtime(true) - $debut) / 1e9)->toBeLessThan(1.0)->and($lu)->not->toContain('zz-mll');
+})->with(['lettres' => ['a'], 'points' => ['a.'], 'tirets' => ['-'], 'domaine' => ['linkedin.com/m/']]);

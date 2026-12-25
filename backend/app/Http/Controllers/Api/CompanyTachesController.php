@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Models\Company;
+use App\Support\MasquageCoordonnees;
 use DateTimeImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -36,14 +37,14 @@ class CompanyTachesController extends ApiController
             ->limit(200)
             ->get(['id', 'title', 'content', 'due_at', 'done_at']);
 
-        return $this->ok(['data' => $lignes->map(static fn (\stdClass $t): array => [
+        return $this->ok(['data' => MasquageCoordonnees::masquerTableauSiRequis($lignes->map(static fn (\stdClass $t): array => [
             'id' => (int) $t->id,
             'title' => (string) $t->title,
             'content' => $t->content,
             'due_at' => $t->due_at,
             'done_at' => $t->done_at,
             'done' => $t->done_at !== null,
-        ])->values()]);
+        ])->values()->all())]);
     }
 
     public function store(Request $request, Company $company): JsonResponse

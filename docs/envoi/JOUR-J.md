@@ -112,10 +112,11 @@ docker compose exec -T -u root api install -d -m 0700 -o www-data -g www-data st
 for f in ac.pem client.pem client.key; do
   docker compose exec -T api sh -c "umask 077; cat >storage/envoi-serveur/$f.tmp && mv storage/envoi-serveur/$f.tmp storage/envoi-serveur/$f" </root/passerelle-crm/$f
 done
-for s in api horizon scheduler; do docker compose exec -T $s sh -c 'cat storage/envoi-serveur/*.pem storage/envoi-serveur/client.key >/dev/null' && echo "$s : lisibles"; done
+for s in api horizon scheduler; do docker compose exec -T $s sh -c 'cd storage/envoi-serveur && cat ac.pem client.pem client.key >/dev/null' && echo "$s : lisibles"; done
 ```
 
-   Attendu : trois fois « lisibles ». Effacer ensuite `/root/passerelle-crm/` et, sur le serveur d'envoi, `/etc/passerelle/client/client.key`.
+   Attendu : trois fois « lisibles ». Effacer ensuite **toutes** les copies de passage : `/root/passerelle-crm/`, les fichiers restés sur le
+   poste d'administration (`client.key` surtout) et, sur le serveur d'envoi, `/etc/passerelle/client/client.key`.
    Ces fichiers ne sont pas dans la sauvegarde de la base : volume perdu (`down -v`, serveur refait) = `--renouveler client`, puis cette étape.
 - Contrôle, sur le serveur d'envoi : `./installer-passerelle.sh --verifier` rend le code 0, avec « requete signee acceptee ». Seul avertissement admis ici : `limites.json` absent.
 - Contrôle, depuis un conteneur du CRM : `docker compose exec -T api curl -sS --cacert storage/envoi-serveur/ac.pem https://<IP_GESTION>/v1/sante`
@@ -367,8 +368,8 @@ remplit. Un onglet vide la veille ne prouve donc rien ; le contrôle se fait à 
 3. Accorder le feu vert à l'écran.
 4. **Le fondateur allume, dans cet ordre.** Sans le premier geste, la passerelle refuse chaque message (503) : rien ne part, rien n'est perdu.
    - Serveur d'envoi : `ENVOI_REEL_ACTIF=true` dans `/etc/passerelle/passerelle.env`, puis `systemctl restart axion-passerelle`. Contrôle :
-     `tr '\0' '\n' </proc/$(systemctl show -p MainPID --value axion-passerelle)/environ | grep ENVOI_REEL_ACTIF` affiche `ENVOI_REEL_ACTIF=true`,
-     et `./installer-passerelle.sh --verifier` rend 0. Rien ne part encore : le CRM est éteint.
+     `./installer-passerelle.sh --verifier` rend 0 et affiche « envoi reel : ALLUME », sans avertissement sur `PASSERELLE_KUMO_URL`.
+     « redemarrage a faire » : le fichier a changé depuis le démarrage, relancer le service. Rien ne part encore : le CRM est éteint.
    - Serveur du CRM : `ENVOI_REEL_ACTIF=true` et `ENVOI_K1_ACTIF=true` dans `.env`.
 5. Sur le serveur du CRM : `recreer`, puis le contrôle des trois conteneurs (début du document) pour ces deux variables.
 6. Commande : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo`. Puis `php artisan envoi:sante` : « OK ».
@@ -403,7 +404,8 @@ pour continuer ; un message en indésirables chez un témoin met toujours en pau
 - Toujours permis, sans condition de fond, et rejouable. Plus aucun message ne part du CRM vers un vrai destinataire, même déjà en file dans le CRM :
   ces messages attendent, rien n'est perdu. Les témoins reçoivent encore.
 - Contrôle : **code 0**. La commande attend la fin des envois déjà commencés (60 secondes ; `--attente=` de 0 à 600). Code 1 et « encore en route » : le mode
-  témoins est actif, mais l'issue d'un envoi n'est pas connue ; la relancer jusqu'au code 0. Code 1 et « NON FAIT » : rien n'est changé ; relancer.
+  témoins est actif, mais l'issue d'un envoi n'est pas connue ; la relancer jusqu'au code 0. Toujours « encore en route » après 60 minutes (envoi tué en plein
+  travail) : `php artisan envoi:perimer-reservations`, puis la relancer. Code 1 et « NON FAIT » : rien n'est changé ; relancer.
 - **Un message déjà remis au serveur d'envoi n'est pas rappelé.** Pour le retenir : `php artisan envoi:tout-arreter <ID_ESPACE>`.
 - Ressortir : accorder un **nouveau** feu vert (tous les points verts, batterie de moins de 15 minutes), puis `envoi:temoins-off`. L'ancien ne suffit plus,
   même si la commande a été lancée alors que le mode témoins était déjà actif.
@@ -413,7 +415,7 @@ pour continuer ; un message en indésirables chez un témoin met toujours en pau
 1. **« Tout arrêter » d'abord** : `php artisan envoi:tout-arreter <ID_ESPACE>` (ou le bouton à l'écran).
    Toujours en premier : une fois un drapeau éteint, la demande de pause n'atteint plus le serveur, et ce qu'il a en file part quand même.
 2. Les drapeaux ensuite, dans cet ordre : CRM (`ENVOI_REEL_ACTIF=false` dans `.env`, `recreer`), puis passerelle (`ENVOI_REEL_ACTIF=false` dans
-   `/etc/passerelle/passerelle.env`, `systemctl restart axion-passerelle`). Tout de suite et sans le CRM : `systemctl stop kumomta-envoi` sur le
+   `/etc/passerelle/passerelle.env`, `systemctl restart axion-passerelle` ; `./installer-passerelle.sh --verifier` affiche « envoi reel : ETEINT »). Tout de suite et sans le CRM : `systemctl stop kumomta-envoi` sur le
    serveur d'envoi ; sa file est gardée. Le faire aussi si KumoMTA doit redémarrer passerelle éteinte : il oublie sa pause.
 3. Reprise : commande locale seule (jamais par l'écran), **après** que le fondateur a rallumé `ENVOI_REEL_ACTIF` sur la passerelle, puis sur le CRM
    (J0, étapes 4 et 5), et relancé `kumomta-envoi` s'il était arrêté :

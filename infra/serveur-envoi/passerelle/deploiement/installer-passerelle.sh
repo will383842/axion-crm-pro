@@ -32,9 +32,18 @@ os_ubuntu || refus "Ubuntu requis"
 charger_valeurs "$VALEURS"; valider_valeurs || refus "valeurs non conformes"
 tmpd="$(umask 077; mktemp -d)"; trap 'rm -r -- "${tmpd:?}"' EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM   # sortie normale : le dossier temporaire est toujours efface
-case "$mode" in --oui|--retour|--renouveler)
-  exec 9>/run/axion-passerelle-installation.lock; flock -n 9 || refus "un autre passage est en cours" ;;
-esac
+verrouiller() { exec 9>/run/axion-passerelle-installation.lock; flock -n 9 || refus "un autre passage est en cours : attendre sa fin, puis relancer"; }
+avant_bascule=()   # les deux liens d'avant une bascule coupee, lus dans le temoin
+lire_temoin() { # refuse un temoin vide ou faux (coupure de courant) AVANT de toucher a quoi que ce soit
+  local l; [[ -e $TEMOIN ]] || return 0
+  mapfile -t avant_bascule <"$TEMOIN"
+  if [[ ${#avant_bascule[@]} == 2 && ( -n ${avant_bascule[0]} || -z ${avant_bascule[1]} ) ]]; then
+    for l in "${avant_bascule[@]}"; do [[ -z $l || ( $l == "$VERSIONS"/* && -d $l ) ]] || avant_bascule=(); done
+    [[ ${#avant_bascule[@]} == 0 ]] || return 0
+  fi
+  refus "temoin de bascule illisible ($TEMOIN), rien n'est touche. Verifier les deux liens (ls -l $LIEN $LIEN.precedente), effacer ce fichier, puis systemctl restart ${UNITES[*]} et --verifier"
+}
+case "$mode" in --oui|--retour|--renouveler) verrouiller; lire_temoin ;; esac
 
 preparer() { # preparer <dossier> : code et configuration rendue, sans dependances ni secret
   mkdir -p "$1/deploiement"
@@ -53,7 +62,7 @@ lien() { readlink "$1" 2>/dev/null || true; }
 basculer() {
   local u
   if [[ ! -e $TEMOIN ]]; then
-    printf '%s\n' "$(lien "$LIEN")" "$(lien "$LIEN.precedente")" >"$TEMOIN.tmp" && mv -T "$TEMOIN.tmp" "$TEMOIN" || return 1
+    printf '%s\n' "$(lien "$LIEN")" "$(lien "$LIEN.precedente")" >"$TEMOIN.tmp" && sync "$TEMOIN.tmp" && mv -T "$TEMOIN.tmp" "$TEMOIN" || return 1
   fi
   lier "$1" "$LIEN" || return 1
   if [[ -n $2 ]]; then lier "$2" "$LIEN.precedente" || return 1; fi
@@ -64,10 +73,10 @@ basculer() {
 bascule_finie() { rm -f -- "$TEMOIN"; }
 interrompue=0   # 1 = un passage precedent a ete coupe : ce qui tourne ne correspond peut-etre pas aux liens, il faut redemarrer
 reprendre_bascule() {
-  local -a l; [[ -e $TEMOIN ]] || return 0
-  mapfile -t l <"$TEMOIN"; interrompue=1; echo "bascule interrompue auparavant : liens d'avant remis"
-  if [[ -n ${l[0]:-} ]]; then lier "${l[0]}" "$LIEN"; else rm -f -- "$LIEN"; fi
-  if [[ -n ${l[1]:-} ]]; then lier "${l[1]}" "$LIEN.precedente"; else rm -f -- "$LIEN.precedente"; fi
+  local -a l=("${avant_bascule[@]}"); [[ ${#l[@]} == 2 ]] || return 0
+  interrompue=1; echo "bascule interrompue auparavant : liens d'avant remis"
+  if [[ -n ${l[0]} ]]; then lier "${l[0]}" "$LIEN"; else rm -f -- "$LIEN"; fi
+  if [[ -n ${l[1]} ]]; then lier "${l[1]}" "$LIEN.precedente"; else rm -f -- "$LIEN.precedente"; fi
 }
 
 # Pose par installer.sh. Sortie lue en entier AVANT de comparer : « nft | grep -q » echoue au hasard (SIGPIPE et pipefail).
@@ -88,6 +97,21 @@ entetes_signes() { # entetes_signes <fichier 0600> ; la cle ne passe ni en argum
     $t = time(); $n = trim((string) file_get_contents("/proc/sys/kernel/random/uuid"));
     $s = hash_hmac("sha256", "GET\n/v1/sante\n$t\n$n\n$ws\n", $cle);
     echo "X-Envoi-Workspace: $ws\nX-Envoi-Timestamp: $t\nX-Envoi-Nonce: $n\nX-Envoi-Signature: k=$id,sha256=$s\n";' 3>&1 >"$1" 2>&3
+}
+
+# Dit si l'envoi reel est allume, d'apres passerelle.env lu comme systemd (derniere ligne, guillemets retires) et la seule valeur admise par
+# public/index.php : « true ». Code 1 si le fichier a change depuis le demarrage du service : il ne dit alors rien de ce qui tourne.
+# (/proc/<pid>/environ ne peut pas servir : php-fpm ecrit son titre par-dessus.) %z suit aussi un remplacement par une copie ancienne.
+reglage() { sed -nE "s/^[[:space:]]*$1=//p" "$ETC/passerelle.env" | tail -1 | sed -E "s/[[:space:]]+\$//; s/^'(.*)'\$/\1/; s/^\"(.*)\"\$/\1/"; }
+envoi_reel() {
+  local debut change
+  systemctl is-active --quiet axion-passerelle.service || { echo "DEFAUT envoi reel : service arrete, rien a en dire"; return 1; }
+  debut="$(date -d "$(systemctl show -p ExecMainStartTimestamp --value --timestamp=us+utc axion-passerelle.service)" +%s%6N 2>/dev/null)" || debut=0
+  change="$(date -d "$(stat -c %z "$ETC/passerelle.env")" +%s%6N)" || return 1
+  if ((change >= debut)); then echo "DEFAUT passerelle.env modifie, redemarrage a faire : systemctl restart axion-passerelle"; return 1; fi
+  if [[ $(reglage ENVOI_REEL_ACTIF) != true ]]; then echo "envoi reel : ETEINT (passerelle)"; return 0; fi
+  echo "envoi reel : ALLUME (passerelle)"
+  [[ -n $(reglage PASSERELLE_KUMO_URL) ]] || echo "AVERTISSEMENT : PASSERELLE_KUMO_URL est vide : toute injection reste refusee (503)"
 }
 
 echu=0   # 1 = un certificat est expire : --verifier le signale par son code, mais aucune version n'est annulee pour cela
@@ -130,6 +154,7 @@ EOF
   juge "php-fpm ne tourne jamais en root" test -z "$(pgrep -u root -x 'php-fpm8\.3')"
   juge "pare-feu charge" pare_feu
   juge "log hook : refuse sans secret" test "$(curl -sS --noproxy '*' --max-time 10 -X POST http://127.0.0.1:8081/loghook.php 2>/dev/null)" = '{"erreur":"interdit"}'
+  envoi_reel || ko=1
   [[ ! -e $ETC/client/client.key ]] || echo "AVERTISSEMENT : la cle du CRM est encore ici ($ETC/client/client.key) : l'effacer apres transfert"
   [[ -e /etc/axion-envoi/passerelle/limites.json ]] || echo "AVERTISSEMENT : limites.json absent : toute injection est refusee (503)"
   return "$ko"
@@ -137,6 +162,7 @@ EOF
 
 case "$mode" in
   --verifier)
+    if [[ -e $TEMOIN ]]; then verrouiller; fi   # temoin et verrou pris : c'est un passage en cours, pas une coupure
     if [[ -e $TEMOIN ]]; then verifier || true; echo "DEFAUT bascule interrompue : relancer --oui, ou --retour pour la version d'avant"; exit 1; fi
     verifier; exit "$echu" ;;
   --retour)

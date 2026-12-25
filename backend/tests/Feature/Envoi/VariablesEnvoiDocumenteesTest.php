@@ -178,6 +178,35 @@ it('allume la passerelle avant le CRM au J0, et la coupe après « Tout arrêter
         ->and(strpos($coupure, 'envoi:tout-arreter'))->toBeLessThan(strpos($coupure, '/etc/passerelle/passerelle.env'));
 });
 
+it('pose les certificats en 0700 et 0600, contrôle les trois par leur nom et fait effacer toutes les copies de la clé', function () {
+    $texte = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
+    $etape = (string) strstr((string) strstr($texte, '## J-21 — passerelle'), '- Retour arrière', true);
+
+    expect($etape)->toContain('install -d -m 0700 -o www-data -g www-data storage/envoi-serveur')
+        ->toContain('sh -c "umask 077; cat >')
+        ->toContain('cat ac.pem client.pem client.key >/dev/null')
+        ->toContain('poste d\'administration (`client.key` surtout)')
+        ->not->toContain('*.pem');
+});
+
+it('garde l’ordre qui protège les vrais destinataires : témoins avant reprise, « Tout arrêter » avant les drapeaux', function () {
+    $runbook = (string) file_get_contents(x9Racine() . '/docs/envoi/runbook-serveur-perdu.md');
+    $etape5 = (string) strstr((string) strstr($runbook, '### 5. '), '### 6. ', true);
+    $coupure = (string) strstr((string) strstr((string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md'), '## Coupure'), '## Lever la pause', true);
+
+    expect($etape5)->toMatch('/^1\. `php artisan envoi:temoins-on .*code 0.*\n(?: .*\n)*2\. .*ENVOI_REEL_ACTIF=true.*\n3\. `php artisan envoi:reprendre /mu')
+        ->toContain('envoi:perimer-reservations')
+        ->and($coupure)->toMatch('/^1\. .*`php artisan envoi:tout-arreter .*\n(?: .*\n)*2\. .*`ENVOI_REEL_ACTIF=false`/mu');
+});
+
+it('contrôle l’envoi réel de la passerelle par --verifier, jamais par /proc (php-fpm l’écrase)', function () {
+    $texte = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
+
+    expect($texte)->not->toContain('/environ')
+        ->and((string) strstr((string) strstr($texte, '## J0 '), '## Après', true))->toContain('« envoi reel : ALLUME »')
+        ->and((string) strstr((string) strstr($texte, '## Coupure'), '## Lever', true))->toContain('« envoi reel : ETEINT »');
+});
+
 it('ne cite que des commandes envoi:* dont les arguments et options existent', function () {
     $texte = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
     preg_match_all('/php artisan (envoi:[^`\n#&|;]+)/', $texte, $m);

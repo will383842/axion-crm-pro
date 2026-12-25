@@ -62,7 +62,7 @@ Sur le nouveau serveur, en root. Gestes, contrôles et retours arrière détaill
 
 ### 5. Mode témoins d'abord (après les étapes 4 bis et 4 ter)
 « Tout arrêter » retient aussi les messages aux témoins, et la passerelle neuve est éteinte. Dans cet ordre :
-1. `php artisan envoi:temoins-on <espace> --auteur=<qui> --motif="<motif>"`, jusqu'au **code 0** : plus aucun vrai destinataire ne peut recevoir ;
+1. `php artisan envoi:temoins-on <espace> --auteur=<qui> --motif="<motif>"`, jusqu'au **code 0** : plus aucun vrai destinataire ne peut recevoir. Toujours code 1, « encore en route », plus de 60 minutes après l'arrêt : un envoi a été tué en plein travail, et rien ne le périme tant que `ENVOI_REEL_ACTIF` est faux ; lancer `php artisan envoi:perimer-reservations`, puis relancer ;
 2. **le fondateur, lui seul**, pose `ENVOI_REEL_ACTIF=true` dans `/etc/passerelle/passerelle.env` du nouveau serveur, `systemctl restart axion-passerelle`, puis dans le `.env` du CRM, `recreer` (contrôles : `docs/envoi/JOUR-J.md`, J0, étapes 4 et 5) ;
 3. `php artisan envoi:reprendre <espace> --auteur=<qui>` : lève « Tout arrêter » **pour les témoins seulement**, le mode témoins restant actif. Faire l'étape 7 avant l'étape 8 reste obligatoire.
 - Vérifier : en-tête `Received` avec `<ip-envoi>` et jamais `<ip-gestion>`, SPF/DKIM/DMARC verts sur un message témoin, injection d'un message déjà signé refusée.

@@ -35,14 +35,16 @@ lancer() {
   if [[ -n $f ]]; then while IFS= read -r l; do [[ -z $l || $l == \#* ]] && continue; k="${l%%=*}"; w="${l#*=}"; w="${w#\'}"; envs+=("$k=${w%\'}"); done <"$f"; fi
   if [[ -n $usr ]]; then pp=(setpriv --reuid "$usr" --regid "$usr" --groups "$(getent group www-data | cut -d: -f3)" --bounding-set=-all --no-new-privs)
   else pp=(setpriv --bounding-set=-all,+net_bind_service,+setuid,+setgid,+chown,+kill --no-new-privs); fi
-  eval "cmd=($(val "$u" ExecStart))"
+  eval "cmd=($(val "$u" ExecStart))"; date -u '+%a %Y-%m-%d %H:%M:%S.%6N UTC' >"$S/$u.debut"
   env -i PATH="$PATH" "${envs[@]}" "${pp[@]}" "${cmd[@]}" >>"$S/$u.log" 2>&1 </dev/null 9>&- & echo $! >"$S/$u.pid"
   sleep .4; actif "$u"
 }
 r=0
 case "${a[0]}" in
+  show) cat "$S/${a[*]: -1}.debut"; exit ;;   # -p ExecMainStartTimestamp --value, au format du vrai (--timestamp=us+utc)
   is-active) actif "${a[1]}"; exit ;;
-  restart) if [[ -n ${COUPE:-} && -e $S/couper-restart ]]; then rm "$S/couper-restart"; kill -TERM 0; exit 1; fi
+  restart) if [[ -n ${COUPE:-} && -e $S/couper-restart ]]; then   # contient le numero du redemarrage a couper
+      if [[ $(cat "$S/couper-restart") == 2 ]]; then echo 1 >"$S/couper-restart"; else rm "$S/couper-restart"; kill -TERM 0; exit 1; fi; fi
     for u in "${a[@]:1}"; do arreter "$u"; done; for u in "${a[@]:1}"; do lancer "$u" || r=1; done ;;
   disable) for u in "${a[@]:1}"; do arreter "$u"; done ;;
   reload) if [[ -s $S/couper-reload ]]; then : >"$S/couper-reload"; exit 1; fi; kill -HUP "$(cat "$S/${a[1]}.pid")" ;;
@@ -84,7 +86,8 @@ I="$W/passerelle/deploiement/installer-passerelle.sh"; L=/opt/axion-envoi/passer
 lance() { TMPDIR="$t/tmp" bash "$I" "$@" >"$t/sortie" 2>&1; rc=$?; }      # code dans $rc, sortie dans $t/sortie
 # Dans son propre groupe, pour les coupures. $rc negatif : tue par le signal ; positif : sorti de lui-meme apres le signal.
 lance_groupe() { rc="$(COUPE=1 TMPDIR="$t/tmp" python3 -c '
-import subprocess, sys
+import signal, subprocess, sys
+signal.signal(signal.SIGINT, signal.SIG_DFL)  # ignore d office si ces essais sont lances en arriere-plan
 print(subprocess.run(sys.argv[2:], stdout=open(sys.argv[1], "w"), stderr=subprocess.STDOUT, start_new_session=True).returncode)' "$t/sortie" bash "$I" "$@")"; }
 propre() { [[ -z "$(ls -A "$t/tmp")" ]]; }
 fpm() { cat "$t/etat/axion-passerelle.service.pid"; }
@@ -133,6 +136,20 @@ attendu "espace a cle trop courte puis bon espace : requete signee essayee" 0 "o
 cles "{\"$ws\":\"courte\"}"; attendu "aucune bonne cle : toute requete est refusee" 0 "toute requete est refusee"
 cp -p "$t/env.bon" "$E/passerelle.env"; systemctl restart axion-passerelle.service
 
+# --- « Envoi reel » : lu dans passerelle.env, et prouve par un redemarrage posterieur. Vrai php-fpm : son titre ecrase /proc/<pid>/environ.
+reel() { sed -i '/ENVOI_REEL_ACTIF=/d' "$E/passerelle.env"; printf '%b' "$1" >>"$E/passerelle.env"; }
+chk "temoin : /proc/<pid>/environ du vrai php-fpm ne dit rien" non grep -qa ENVOI_REEL_ACTIF "/proc/$(fpm)/environ"
+lance --verifier; attendu "envoi reel ferme : dit eteint" 0 "envoi reel : ETEINT"
+reel 'ENVOI_REEL_ACTIF=true\n'; lance --verifier; attendu "allume sans redemarrage : refuse" 1 "DEFAUT passerelle.env modifie, redemarrage a faire"
+chk "... et n'annonce ni allume ni eteint" non grep -Eq 'ALLUME|ETEINT' "$t/sortie"
+systemctl restart axion-passerelle.service; lance --verifier; attendu "allume puis redemarre : dit allume" 0 "envoi reel : ALLUME"
+chk "allume sans PASSERELLE_KUMO_URL : signale" grep -q 'PASSERELLE_KUMO_URL est vide' "$t/sortie"
+for v in "'true'\n:ALLUME" '"true"\n:ALLUME' 'true  \n:ALLUME' 'false\nENVOI_REEL_ACTIF=true\n:ALLUME' 'true\nENVOI_REEL_ACTIF=false\n:ETEINT' 'TRUE\n:ETEINT' '1\n:ETEINT' '\n:ETEINT'; do
+  reel "ENVOI_REEL_ACTIF=${v%:*}"; systemctl restart axion-passerelle.service; lance --verifier; attendu "valeur ${v%:*} : ${v##*:}" 0 "envoi reel : ${v##*:}"
+done
+cp -p "$t/env.bon" "$E/passerelle.env"; lance --verifier; attendu "fichier remplace par une copie datee d'avant : redemarrage exige" 1 "redemarrage a faire"
+systemctl restart axion-passerelle.service
+
 # --- Ce que --verifier doit voir : un autre serveur sur l'adresse, une ecoute en trop.
 # shellcheck source=pki.sh
 cp -a "$E/tls" "$t/tls.bon"; rm "$E/tls/serveur.key"; ( source "$D/pki.sh"; pki_cert "$E" serveur "$G" )
@@ -162,6 +179,7 @@ expirer() { openssl req -new -key "$E/tls/serveur.key" -subj /CN=essai | openssl
 expirer 10; echo '// v2' >>"$P/src/Kumo.php"
 lance --oui; attendu "mise a jour avec un certificat a 10 jours : passe et avertit" 0 "expire dans moins de 30 jours"; v2="$(readlink "$L")"; liens "mise a jour : precedente gardee" "$v2" "$v1"
 expirer -1; systemctl disable axion-passerelle.service axion-passerelle-web.service
+lance --verifier; chk "service arrete : ni allume, ni eteint" non grep -Eq 'ALLUME|ETEINT' "$t/sortie"
 lance --oui; attendu "certificat expire et services arretes : relances, rien n'est annule" 0 "EXPIRE"; liens "reparation : liens intacts" "$v2" "$v1"
 lance --verifier; attendu "--verifier : code 1 si un certificat est expire" 1 "EXPIRE"
 cp "$E/tls/serveur.key" "$t/ks"
@@ -180,18 +198,31 @@ sain() { lance --verifier; attendu "$1" 0 "ok     requete signee acceptee"; }
 [[ $(readlink "$L") == "$v2" ]] || echo "ROUGE point de depart des coupures"; echo '// v3' >>"$P/src/Kumo.php"
 for ou in "mv $L" "mv $L.precedente" restart; do
   rm -f "$t"/etat/couper-*
-  if [[ $ou == restart ]]; then : >"$t/etat/couper-restart"; else echo "${ou#mv }" >"$t/etat/couper-mv"; fi
+  if [[ $ou == restart ]]; then echo 1 >"$t/etat/couper-restart"; else echo "${ou#mv }" >"$t/etat/couper-mv"; fi
   avant="$(fpm)"; lance_groupe --oui; chk "coupure ($ou) : temoin, passage coupe avant le redemarrage" test "$rc" = 143 -a "$avant" = "$(fpm)"
   lance --verifier; attendu "coupure ($ou) : --verifier la signale" 1 "bascule interrompue"
   lance --retour; attendu "coupure ($ou) : --retour remet la version d'avant" 0 "bascule interrompue annulee"; liens "coupure ($ou) : liens d'avant, tous les deux" "$v2" "$v1"
   chk "coupure ($ou) : php-fpm redemarre" test "$avant" != "$(fpm)"; sain "coupure ($ou) : de nouveau sain"
 done
-: >"$t/etat/couper-restart"; lance_groupe --oui; lance --oui; attendu "coupure puis relance : mise a jour menee au bout" 0 "aucun envoi active"
+echo 1 >"$t/etat/couper-restart"; lance_groupe --oui; lance --oui; attendu "coupure puis relance : mise a jour menee au bout" 0 "aucun envoi active"
 v3="$(readlink "$L")"; liens "coupure puis relance : la version d'avant reste la precedente" "$v3" "$v2"; chk "coupure puis relance : version neuve" test "$v3" != "$v2"
-: >"$t/etat/couper-restart"; lance_groupe --retour; avant="$(fpm)"
+echo 1 >"$t/etat/couper-restart"; lance_groupe --retour; avant="$(fpm)"
 lance --oui; attendu "retour coupe, puis meme version relancee : redemarree" 0 "relance"; chk "... php-fpm redemarre" test "$avant" != "$(fpm)"; liens "... liens d'avant" "$v3" "$v2"
 sain "apres les coupures : sain"
-exec 8>/run/axion-passerelle-installation.lock; flock 8; lance --oui; attendu "deux passages a la fois : le second est refuse" 1 "un autre passage est en cours"; exec 8>&-
+# Version cassee, puis coupure pendant le retour automatique : les liens d'avant sont ceux du debut, pas ceux de la version cassee.
+cp "$t/fautif.php" "$P/public/index.php"; echo 2 >"$t/etat/couper-restart"; lance_groupe --oui; cp "$t/index.bon" "$P/public/index.php"
+chk "coupure pendant le retour automatique : temoin" test "$rc" = 143 -a ! -e "$t/etat/couper-restart"
+lance --retour; attendu "... --retour remet la version d'avant" 0 "bascule interrompue annulee"; liens "... liens d'avant" "$v3" "$v2"
+# Temoin illisible (coupure de courant) : tout est refuse, rien n'est touche.
+T=/opt/axion-envoi/passerelle-versions/.bascule; avant="$(fpm)"
+for c in '' "$v3\n" "$v3\n$v2\n$v1\n" "/absente\n$v2\n" "${v3%/*}/absente\n$v2\n" "\n$v2\n"; do printf '%b' "$c" >"$T"
+  for m in --retour --oui; do lance "$m"; attendu "temoin illisible (${c:-vide}), $m : refuse" 1 "temoin de bascule illisible"; liens "... liens intacts" "$v3" "$v2"; done
+done
+chk "... rien n'a redemarre, temoin garde" test "$avant" = "$(fpm)" -a -e "$T"
+printf '%s\n' "$v3" "$v2" >"$T"
+exec 8>/run/axion-passerelle-installation.lock; flock 8; lance --verifier; attendu "--verifier pendant un --oui : ne parle pas d'interruption" 1 "un autre passage est en cours"
+chk "... ni defaut" non grep -q 'interrompue' "$t/sortie"; rm "$T"
+lance --oui; attendu "deux passages a la fois : le second est refuse" 1 "un autre passage est en cours"; exec 8>&-
 chk "dossier temporaire toujours efface" propre
 
 # --- Client, puis AC changee par un passage coupe avant le rechargement de nginx.

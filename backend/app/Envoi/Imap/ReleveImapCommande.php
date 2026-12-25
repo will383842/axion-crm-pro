@@ -39,7 +39,7 @@ final class ReleveImapCommande extends Command
 
             return self::SUCCESS;
         }
-        if (app(TemoinBase::class)->ferme() !== null) { // lu avant le rattrapage, un retour serait rangé sans son message d'origine, donc sans effet
+        if (app(TemoinBase::class)->aRattraper()) { // lu avant le rattrapage, un retour serait rangé sans son message d'origine, donc sans effet
             $this->warn('Relève en attente : base restaurée ou jamais constatée (envoi:restauration-rattraper).');
 
             return self::SUCCESS;

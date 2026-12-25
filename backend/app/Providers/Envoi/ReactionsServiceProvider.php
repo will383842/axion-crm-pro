@@ -2,10 +2,14 @@
 
 namespace App\Providers\Envoi;
 
+use App\Envoi\Restauration\CaptureRefus;
 use App\Envoi\Restauration\JournalHorsBase;
 use App\Envoi\Restauration\TemoinBase;
+use Illuminate\Database\Connection;
+use Illuminate\Database\Events\ConnectionEstablished;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -23,6 +27,17 @@ class ReactionsServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
-        DB::listen(fn (QueryExecuted $q) => $this->app->make(JournalHorsBase::class)->capter($q));
+        // Une seule instance : elle garde la modification en cours entre « avant » et « après ».
+        $capture = new CaptureRefus(fn (): JournalHorsBase => $this->app->make(JournalHorsBase::class));
+        $branchees = new \WeakMap; // une reconnexion annonce de nouveau la même connexion
+        $brancher = static function (Connection $c) use ($capture, $branchees): void {
+            if (! isset($branchees[$c])) {
+                $branchees[$c] = true;
+                $c->beforeExecuting(static fn (string $sql, array $valeurs, Connection $c) => $capture->avant($sql, $valeurs, $c));
+            }
+        };
+        array_map($brancher, DB::getConnections());
+        Event::listen(ConnectionEstablished::class, static fn (ConnectionEstablished $e) => $brancher($e->connection));
+        Event::listen(QueryExecuted::class, static fn (QueryExecuted $q) => $capture->apres($q));
     }
 }

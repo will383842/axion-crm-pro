@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Restauration;
 
+use App\Envoi\Campagnes\GestesCampagne;
 use App\Envoi\Chauffe\ToutArreter;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Desinscription\EnregistrerOpposition;
@@ -10,6 +11,7 @@ use App\Envoi\Imap\BoitesFourreTout;
 use App\Envoi\Imap\ClasseRetour;
 use App\Envoi\Imap\ReleveImap;
 use App\Envoi\JourEnvoi;
+use App\Envoi\Sequence\DepotSequences;
 use App\Envoi\Sequence\Sequenceur;
 use App\Envoi\Serveur\ClientServeurEnvoiHmac;
 use App\Envoi\Serveur\TirageEvenements;
@@ -30,6 +32,9 @@ final class Rattrapage
     /** @var list<string> phrases sans donnée personnelle */
     private array $trous = [];
 
+    /** @var list<string> trous que la mise à l'écart de personnes ne règle pas : toujours fermé */
+    private array $bloquants = [];
+
     /** @var array<string, int> */
     private array $compte = [];
 
@@ -42,26 +47,38 @@ final class Rattrapage
         private readonly DepotSocle $depot,
         private readonly ToutArreter $arret,
         private readonly OpposerAdresse $opposer,
+        private readonly RejeuRefus $refus,
+        private readonly DepotSequences $sequences,
+        private readonly GestesCampagne $campagnes,
         private readonly TirageEvenements $tirage,
         private readonly ClientServeurEnvoiHmac $client,
     ) {}
 
     /**
+     * @param  ?DateTimeImmutable  $repriseLe  non nul : l'opérateur accepte les trous restants. Toute personne connue qui a pu recevoir ou refuser est mise à
+     *                                         l'écart, et l'envoi reste fermé jusqu'à cette date
      * @param  bool  $machineEntiere  le disque entier est revenu en arrière : le journal hors base a l'air complet mais ne l'est pas
+     * @param  bool  $resteVerifie  l'opérateur atteste avoir revu ce qui n'est pas suivi (`CaptureRefus::NON_SUIVIES`)
      * @return array{trous: list<string>, compte: array<string, int>, ouvert: bool}
      */
-    public function executer(DateTimeImmutable $sauvegardeLe, string $auteur, bool $ecarter, bool $machineEntiere = false): array
+    public function executer(DateTimeImmutable $sauvegardeLe, string $auteur, ?DateTimeImmutable $repriseLe = null, bool $machineEntiere = false, bool $resteVerifie = false): array
     {
+        $ecarter = $repriseLe !== null;
         $this->trous = $machineEntiere ? ['toute la machine est revenue en arrière : le journal hors base a perdu la même période que la base'] : [];
+        $this->bloquants = [];
+        if (! $resteVerifie) {
+            $this->bloquants[] = 'non suivi depuis la sauvegarde, à revoir à la main puis à attester par --reste-verifie : ' . implode(', ', array_unique(CaptureRefus::NON_SUIVIES));
+        }
         $this->nonRejoues = [];
-        $this->compte = ['lignes_reprises' => 0, 'departs_retrouves' => 0, 'departs_sans_inscription' => 0, 'boites_relues' => 0, 'stop_sans_message_opposes' => 0, 'evenements_serveur' => 0];
+        $this->compte = ['campagnes_en_pause' => 0, 'sequences_en_pause' => 0, 'lignes_reprises' => 0, 'departs_retrouves' => 0, 'departs_sans_inscription' => 0, 'espaces_disparus' => 0, 'boites_relues' => 0, 'stop_sans_message_opposes' => 0, 'evenements_serveur' => 0];
         $espaces = $this->espaces();
         foreach ($espaces as $ws) {
             if (! $this->depot->toutArreter($ws)) {
                 $this->arret->armer($ws, $auteur);
             }
+            WorkspaceContext::run($ws, fn () => $this->mettreEnPause($ws, $auteur));
         }
-        $this->rejouerJournal($sauvegardeLe);
+        $this->rejouerJournal($sauvegardeLe, $espaces);
         $relire = $this->nonRejoues === [] || $ecarter;
         if (! $relire) { // lue sans son message d'origine, une réponse serait rangée sans effet pour toujours
             $this->trous[] = 'boîtes et serveur d’envoi non relus : reprendre d’abord les messages partis ci-dessus';
@@ -76,39 +93,78 @@ final class Rattrapage
         if ($ecarter && $this->trous !== []) {
             $this->compte['personnes_ecartees'] = array_sum(array_map($this->ecarter(...), $espaces));
         }
-        $ouvert = $this->trous === [] || $ecarter;
+        $ouvert = $this->bloquants === [] && ($this->trous === [] || $ecarter);
+        $trous = [...$this->bloquants, ...$this->trous];
         foreach ($espaces as $ws) {
-            $this->depot->journaliser($ws, 'restauration_rattrapage', $auteur, ['sauvegarde_le' => $sauvegardeLe->format('c'), 'trous' => $this->trous, 'ecarter' => $ecarter] + $this->compte);
+            $this->depot->journaliser($ws, 'restauration_rattrapage', $auteur, ['sauvegarde_le' => $sauvegardeLe->format('c'), 'trous' => $trous, 'ecarter' => $ecarter] + $this->compte);
         }
-        Log::warning('[ENVOI] rattrapage après restauration.', ['trous' => count($this->trous), 'ouvert' => $ouvert] + $this->compte);
+        Log::warning('[ENVOI] rattrapage après restauration.', ['trous' => count($trous), 'ouvert' => $ouvert] + $this->compte);
         if ($ouvert) {
-            $this->temoin->constater($auteur);
+            $this->temoin->constater($auteur, $repriseLe);
         }
 
-        return ['trous' => $this->trous, 'compte' => $this->compte, 'ouvert' => $ouvert];
+        return ['trous' => $trous, 'compte' => $this->compte, 'ouvert' => $ouvert];
     }
 
-    private function rejouerJournal(DateTimeImmutable $sauvegardeLe): void
+    /**
+     * Les pauses posées après la sauvegarde sont perdues : tout ce qui est actif repart en pause, et chaque campagne se relève à la main.
+     */
+    private function mettreEnPause(string $ws, string $auteur): void
+    {
+        foreach (DB::table('envoi_campagnes')->where('workspace_id', $ws)->where('statut', 'en_cours')->orderBy('id')->pluck('id') as $id) {
+            $ok = $this->tenter(fn () => $this->campagnes->pause($ws, (string) $id, $auteur, null)); // le déclencheur met aussi sa séquence en pause
+            $ok ? $this->compte['campagnes_en_pause']++ : $this->bloquants[] = "campagne {$id} : mise en pause impossible";
+        }
+        $actives = DB::select("SELECT s.id FROM envoi_sequences s WHERE s.workspace_id = ? AND COALESCE((SELECT g.geste FROM envoi_sequences_gestes g
+            WHERE g.workspace_id = s.workspace_id AND g.sequence_id = s.id ORDER BY g.cree_le DESC, g.id DESC LIMIT 1), 'reprise') <> 'pause'
+            AND EXISTS (SELECT 1 FROM envoi_sequence_etapes e WHERE e.workspace_id = s.workspace_id AND e.sequence_id = s.id) ORDER BY s.id", [$ws]);
+        foreach ($actives as $s) {
+            $ok = $this->tenter(fn () => $this->sequences->geste($ws, (string) $s->id, 'pause', $auteur));
+            $ok ? $this->compte['sequences_en_pause']++ : $this->bloquants[] = "séquence {$s->id} : mise en pause impossible";
+        }
+    }
+
+    /** @param  list<string>  $espaces */
+    private function rejouerJournal(DateTimeImmutable $sauvegardeLe, array $espaces): void
     {
         $depuis = $sauvegardeLe->modify('-' . ReleveImap::FENETRE_RATTRAPAGE_JOURS . ' days');
         $debut = null;
-        $departs = [];
+        $departs = $inconnues = $disparus = [];
         $lignesPerdues = 0;
-        $illisibles = $this->journal->lire(function (string $type, array $d, DateTimeImmutable $le) use ($depuis, &$debut, &$departs, &$lignesPerdues): void {
+        $vivants = array_flip($espaces);
+        $illisibles = $this->journal->lire(function (string $type, array $d, DateTimeImmutable $le) use ($depuis, $sauvegardeLe, $vivants, &$debut, &$departs, &$lignesPerdues, &$inconnues, &$disparus): void {
             if ($type === 'debut') {
                 $debut ??= $le;
             }
             if ($le < $depuis) {
                 return;
             }
+            $ws = $d['ws'] ?? $d['ligne']['workspace_id'] ?? null;
+            if ($ws !== null && ! isset($vivants[$ws])) {
+                $disparus[(string) $ws] = true; // espace né après la sauvegarde : il n'existe plus, rien ne peut en partir
+
+                return;
+            }
             if ($type === 'depart') {
                 $departs[(string) ($d['tentative'] ?? '')] = [$d, $le];
             } elseif ($type === 'refus') {
                 unset($departs[(string) ($d['tentative'] ?? '')]);
-            } elseif ($type === 'ligne' && ! $this->tenter(fn () => $this->rejouerLigne((string) $d['table'], (array) $d['ligne']))) {
-                $lignesPerdues++;
+            } elseif ($type === 'inconnue' && $le >= $sauvegardeLe) {
+                $inconnues[(string) $d['table']] = true;
+            } elseif ($type === 'ligne') {
+                $change = false;
+                $ok = $this->tenter(function () use ($d, &$change): void {
+                    $change = $this->refus->rejouer((string) $d['table'], (array) $d['ligne']);
+                });
+                $this->compte['lignes_reprises'] += $change ? 1 : 0;
+                $lignesPerdues += $ok ? 0 : 1;
             }
-        });
+        }, $depuis);
+        $this->compte['espaces_disparus'] = count($disparus);
+        $incomplet = $this->journal->incompletLe();
+        if ($inconnues !== [] || ($incomplet !== null && $incomplet >= $sauvegardeLe)) {
+            $this->trous[] = 'des refus écrits depuis la sauvegarde ne sont pas au journal (' . (implode(', ', array_keys($inconnues)) ?: 'écriture impossible ce jour-là') . ')';
+        }
         if ($debut === null || $debut > $sauvegardeLe) {
             $this->trous[] = 'journal hors base absent ou commencé après la sauvegarde : des messages partis et des désinscriptions par le lien peuvent manquer';
         }
@@ -116,7 +172,7 @@ final class Rattrapage
             $this->trous[] = "journal hors base : {$illisibles} ligne(s) illisible(s)";
         }
         if ($lignesPerdues > 0) {
-            $this->trous[] = "{$lignesPerdues} opposition(s) du journal non reprise(s)";
+            $this->trous[] = "{$lignesPerdues} refus du journal non repris";
         }
         $perdus = 0;
         foreach ($departs as [$d, $le]) {
@@ -129,28 +185,6 @@ final class Rattrapage
         if ($perdus > 0) {
             $this->trous[] = "{$perdus} message(s) parti(s) non repris au registre";
         }
-    }
-
-    /** @param  array<string, mixed>  $l */
-    private function rejouerLigne(string $table, array $l): void
-    {
-        if ($table === 'envoi_oppositions') {
-            [$ws, $empreinte] = [(string) $l['workspace_id'], trim((string) $l['empreinte_adresse'])];
-            $connue = WorkspaceContext::run($ws, fn (): bool => DB::table($table)->where('workspace_id', $ws)->where('empreinte_adresse', $empreinte)->exists());
-            $this->opposer->executer($ws, $empreinte, (string) $l['canal']); // avec tous ses effets
-            $this->compte['lignes_reprises'] += $connue ? 0 : 1;
-
-            return;
-        }
-        unset($l['id'], $l['import_id']); // l'import lui-même peut avoir disparu avec la base
-        if ($table === 'opt_out') { // aucune unicité en base
-            $cles = array_intersect_key($l, array_flip(['scope', 'email_hash', 'phone', 'phone_hash']));
-            $n = DB::table($table)->where($cles)->exists() ? 0 : DB::table($table)->insertOrIgnore($l);
-        } else {
-            $inserer = fn (): int => DB::table($table)->insertOrIgnore($l);
-            $n = isset($l['workspace_id']) ? WorkspaceContext::run((string) $l['workspace_id'], $inserer) : $inserer();
-        }
-        $this->compte['lignes_reprises'] += $n;
     }
 
     /**
@@ -169,8 +203,10 @@ final class Rattrapage
         DB::table('envoi_injections_locales')->insertOrIgnore(['workspace_id' => $ws, 'cle_idempotence' => $cle . '~parti', 'id_injection' => $id, 'adaptateur' => $d['injection']['adaptateur'] ?? 'smtp']);
         if ($inscrite) {
             DB::table('envoi_messages')->insertOrIgnore($message);
+            // Inscription déjà close au journal : le séquenceur n'y reviendra pas, le message est conclu ici.
+            $conclu = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('id', $ins->id)->where('statut', '<>', 'active')->exists();
             DB::table('envoi_messages')->where('inscription_id', $ins->id)->where('etape', $d['rang'])->whereIn('statut', ['reserve', 'reporte'])
-                ->update(['statut' => 'reserve', 'refus' => null, 'message_id' => $message['message_id'], 'in_reply_to' => $message['in_reply_to'], 'maj_le' => $message['maj_le']]);
+                ->update(['statut' => $conclu ? 'envoye' : 'reserve', 'id_injection' => $conclu ? $id : null, 'refus' => null, 'message_id' => $message['message_id'], 'in_reply_to' => $message['in_reply_to'], 'maj_le' => $message['maj_le']]);
         } else {
             $this->compte['departs_sans_inscription']++;
         }
@@ -263,16 +299,16 @@ final class Rattrapage
     }
 
     /**
-     * Trou accepté par un humain : toute personne à qui l'espace a écrit, ou a pu écrire pendant le trou, est mise à l'écart pour de bon.
-     * Rien n'est effacé ; la source « restauration » distingue ces lignes d'une vraie opposition.
+     * Trous acceptés par un humain : toute personne connue de la base restaurée qui a pu recevoir un message ou refuser depuis la sauvegarde, donc
+     * toute personne inscrite un jour à une séquence ou porteuse d'un lien, est mise à l'écart pour de bon. Rien n'est effacé ; la source
+     * « restauration » distingue ces lignes d'un vrai refus. Les personnes INCONNUES de cette base ne peuvent pas l'être : c'est la date de reprise,
+     * confirmée par l'opérateur, qui garde l'envoi fermé pour elles.
      */
     private function ecarter(string $ws): int
     {
         return WorkspaceContext::run($ws, function () use ($ws): int {
             $empreintes = DB::table('envoi_liens_desinscription')->where('workspace_id', $ws)->select('empreinte_adresse')
-                ->union(DB::table('envoi_inscriptions as i')->where('i.workspace_id', $ws)->select('i.empreinte_adresse')
-                    ->where(fn ($q) => $q->where(fn ($a) => $a->where('i.statut', 'active')->where('i.prochaine_echeance', '<=', now()->format('c')))
-                        ->orWhereExists(fn ($m) => $m->selectRaw('1')->from('envoi_messages as m')->whereColumn('m.inscription_id', 'i.id'))))
+                ->union(DB::table('envoi_inscriptions')->where('workspace_id', $ws)->select('empreinte_adresse'))
                 ->pluck('empreinte_adresse')->map(fn ($e): string => trim((string) $e))->merge(array_keys($this->nonRejoues[$ws] ?? []))->unique();
             foreach ($empreintes as $e) {
                 ListeSuppression::inscrireEmpreinte($e, ListeSuppression::MANUEL, 'restauration');

@@ -18,6 +18,8 @@ final class TemoinBase
 {
     public const FICHIER = 'temoin-base.json';
 
+    public const REPRISE_FUTURE = 'reprise_future';
+
     private const SAIN = 'sain';
 
     private const RESTAURATION = 'restauration';
@@ -37,10 +39,20 @@ final class TemoinBase
                 return 'rattrapage_a_faire';
             }
 
-            return hash_equals($t['identite'], $this->identite()) ? null : 'base_changee';
+            if (! hash_equals($t['identite'], $this->identite())) {
+                return 'base_changee';
+            }
+
+            return isset($t['ouvre_le']) && now() < new DateTimeImmutable((string) $t['ouvre_le']) ? self::REPRISE_FUTURE : null;
         } catch (Throwable) {
             return 'temoin_illisible';
         }
+    }
+
+    /** Faut-il rattraper ? Une simple date de reprise à venir n'empêche pas de relever les boîtes. */
+    public function aRattraper(): bool
+    {
+        return ! in_array($this->ferme(), [null, self::REPRISE_FUTURE], true);
     }
 
     public function existe(): bool
@@ -67,9 +79,30 @@ final class TemoinBase
         $this->ecrire(['etat' => self::RESTAURATION, 'sauvegarde_le' => ($deja === null ? $sauvegardeLe : min($deja, $sauvegardeLe))->format('c'), 'auteur' => $auteur, 'le' => now()->format('c')]);
     }
 
-    public function constater(string $auteur): void
+    /** @param  ?DateTimeImmutable  $ouvreLe  date de reprise confirmée par l'opérateur : fermé jusque-là */
+    public function constater(string $auteur, ?DateTimeImmutable $ouvreLe = null): void
     {
-        $this->ecrire(['etat' => self::SAIN, 'identite' => $this->identite(), 'auteur' => $auteur, 'le' => now()->format('c')]);
+        $this->ecrire(['etat' => self::SAIN, 'identite' => $this->identite(), 'auteur' => $auteur, 'le' => now()->format('c')] + ($ouvreLe === null ? [] : ['ouvre_le' => $ouvreLe->format('c')]));
+    }
+
+    public static function preparer(string $dossier): void
+    {
+        if (! is_dir($dossier) && @mkdir($dossier, 0700, true)) {
+            self::rendre($dossier);
+        }
+    }
+
+    public static function proteger(string $fichier): bool
+    {
+        return @chmod($fichier, 0600) && self::rendre($fichier);
+    }
+
+    /** Commande lancée en root : le fichier est rendu au propriétaire de `storage`, sinon l'application ne pourrait plus y écrire. */
+    private static function rendre(string $chemin): bool
+    {
+        $proprietaire = function_exists('posix_geteuid') && posix_geteuid() === 0 ? @fileowner(storage_path()) : false;
+
+        return $proprietaire === false || @chown($chemin, $proprietaire);
     }
 
     private function identite(): string
@@ -98,10 +131,10 @@ final class TemoinBase
     /** @param  array<string, string>  $t */
     private function ecrire(array $t): void
     {
-        is_dir($this->dossier) || @mkdir($this->dossier, 0700, true);
+        self::preparer($this->dossier);
         // Remplacement atomique : un lecteur voit l'ancien ou le nouveau, jamais un fichier à moitié écrit.
         $provisoire = $this->chemin() . '.' . getmypid();
-        if (@file_put_contents($provisoire, json_encode($t, JSON_THROW_ON_ERROR)) === false || ! @chmod($provisoire, 0600) || ! @rename($provisoire, $this->chemin())) {
+        if (@file_put_contents($provisoire, json_encode($t, JSON_THROW_ON_ERROR)) === false || ! self::proteger($provisoire) || ! @rename($provisoire, $this->chemin())) {
             throw new RuntimeException('Témoin de restauration impossible à écrire (dossier hors base).');
         }
     }

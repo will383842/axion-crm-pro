@@ -53,6 +53,18 @@ class EnvoiRestaurationDeclarer extends Command
         return $d !== null && $d <= Carbon::now() ? $d : null;
     }
 
+    /** Date de reprise : aujourd'hui ou plus tard. */
+    public static function reprise(string $texte): ?DateTimeImmutable
+    {
+        try {
+            $d = trim($texte) === '' ? null : new DateTimeImmutable($texte, new DateTimeZone('UTC'));
+        } catch (Throwable) {
+            return null;
+        }
+
+        return $d !== null && $d >= Carbon::now('UTC')->startOfDay() ? $d : null;
+    }
+
     public static function auteur(string $texte): ?string
     {
         $texte = trim($texte);

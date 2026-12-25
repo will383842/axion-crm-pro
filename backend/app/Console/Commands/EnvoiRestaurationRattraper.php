@@ -14,9 +14,12 @@ class EnvoiRestaurationRattraper extends Command
     private const VERROU = 'envoi:restauration-rattraper';
 
     private const LIBELLES = [
-        'lignes_reprises' => 'opposition(s) et lien(s) de désinscription repris du journal hors base',
+        'campagnes_en_pause' => 'campagne(s) remise(s) en pause : chacune se relève à la main',
+        'sequences_en_pause' => 'séquence(s) sans campagne remise(s) en pause : chacune se relève à la main',
+        'lignes_reprises' => 'refus et lien(s) de désinscription repris du journal hors base',
         'departs_retrouves' => 'message(s) déjà parti(s) retrouvé(s) : jamais renvoyé(s)',
         'departs_sans_inscription' => 'dont inscription née après la sauvegarde : campagne à recréer, ce message ne repartira pas vers ces personnes',
+        'espaces_disparus' => 'espace(s) né(s) après la sauvegarde, disparu(s) : à recréer',
         'boites_relues' => 'boîte(s) relue(s)',
         'stop_sans_message_opposes' => 'STOP sans message retrouvé, expéditeur opposé',
         'evenements_serveur' => 'événement(s) du serveur d’envoi repris',
@@ -26,7 +29,9 @@ class EnvoiRestaurationRattraper extends Command
     protected $signature = 'envoi:restauration-rattraper
         {--sauvegarde-le= : date et heure UTC de la sauvegarde restaurée (inutile si déjà déclarée)}
         {--auteur= : qui lance}
-        {--ecarter-personnes-touchees : accepte les trous restants en mettant à l’écart toute personne à qui un message a pu partir}
+        {--reste-verifie : atteste que ce qui n’est pas suivi (fiches, freins, réglages…) a été revu à la main}
+        {--ecarter-personnes-touchees : accepte les trous restants en mettant à l’écart toute personne connue qui a pu recevoir ou refuser}
+        {--reprise-le= : avec --ecarter-personnes-touchees, date de reprise confirmée (UTC) ; l’envoi reste fermé jusque-là}
         {--machine-entiere : toute la machine (disque compris) est revenue en arrière, pas seulement la base}
         {--premiere-pose : tout premier démarrage, base jamais restaurée et n’ayant jamais envoyé}';
 
@@ -50,6 +55,13 @@ class EnvoiRestaurationRattraper extends Command
 
             return self::FAILURE;
         }
+        $ecarter = (bool) $this->option('ecarter-personnes-touchees');
+        $reprise = $ecarter ? EnvoiRestaurationDeclarer::reprise((string) $this->option('reprise-le')) : null;
+        if ($ecarter && $reprise === null) {
+            $this->error('--ecarter-personnes-touchees exige --reprise-le (aujourd’hui ou plus tard, en UTC). Les personnes nées après la sauvegarde sont inconnues de cette base : elles peuvent avoir refusé, ou déjà reçu ce message. Confirmer cette date, c’est accepter ce risque après avoir relu les boîtes, le site et le serveur d’envoi.');
+
+            return self::FAILURE;
+        }
         if (! (bool) DB::selectOne('SELECT pg_try_advisory_lock(hashtextextended(?, 0)) AS ok', [self::VERROU])->ok) {
             $this->error('Un rattrapage est déjà en cours : attendre sa fin.');
 
@@ -57,7 +69,7 @@ class EnvoiRestaurationRattraper extends Command
         }
         try {
             $temoin->declarer($date, $auteur); // fermé pendant tout le rattrapage, et après s'il est interrompu
-            $bilan = $rattrapage->executer($temoin->sauvegardeDeclaree() ?? $date, $auteur, (bool) $this->option('ecarter-personnes-touchees'), (bool) $this->option('machine-entiere'));
+            $bilan = $rattrapage->executer($temoin->sauvegardeDeclaree() ?? $date, $auteur, $reprise, (bool) $this->option('machine-entiere'), (bool) $this->option('reste-verifie'));
         } finally {
             DB::select('SELECT pg_advisory_unlock(hashtextextended(?, 0))', [self::VERROU]);
         }
@@ -68,11 +80,13 @@ class EnvoiRestaurationRattraper extends Command
             $this->error("TROU : {$trou}");
         }
         $this->line('Jamais retrouvés par cette commande : contacts, campagnes, boîtes et réponses écrites à la main nés après la sauvegarde.');
+        $this->line('Avant de relever une campagne : vérifier qu’elle n’avait pas été arrêtée ou mise en pause après la sauvegarde.');
         if (! $bilan['ouvert']) {
             $this->error('L’envoi RESTE FERMÉ. Corriger chaque trou puis relancer la même commande (docs/envoi/runbook-restauration.md).');
 
             return self::FAILURE;
         }
+        $reprise !== null && $this->warn('Trous acceptés : l’envoi reste fermé jusqu’au ' . $reprise->format('d/m/Y H:i') . ' UTC.');
         $this->info('Rattrapage constaté. « Tout arrêter » reste armé : le lever le LENDEMAIN au plus tôt, espace par espace (envoi:reprendre).');
 
         return self::SUCCESS;
@@ -80,9 +94,14 @@ class EnvoiRestaurationRattraper extends Command
 
     private function premierePose(TemoinBase $temoin, JournalHorsBase $journal, string $auteur): int
     {
+        // Des refus au journal n'empêchent rien (il s'écrit dès le déploiement) ; un départ, si : cette installation a déjà envoyé.
+        $parti = false;
+        $illisibles = $journal->lire(function (string $type) use (&$parti): void {
+            $parti = $parti || $type === 'depart';
+        });
         // Le rôle applicatif ne voit pas le journal des espaces sans contexte : le compteur global, lui, n'est pas cloisonné.
-        if ($temoin->existe() || $journal->existe() || DB::table('envoi_compteur_global')->where('n', '>', 0)->exists()) {
-            $this->error('Première pose refusée : un témoin ou un journal existe, ou cette base a déjà envoyé. Lancer le rattrapage.');
+        if ($temoin->existe() || $parti || $illisibles > 0 || DB::table('envoi_compteur_global')->where('n', '>', 0)->exists()) {
+            $this->error('Première pose refusée : un témoin existe, ou cette installation a déjà envoyé. Lancer le rattrapage (runbook, « L’envoi est fermé alors que rien n’a été restauré »).');
 
             return self::FAILURE;
         }

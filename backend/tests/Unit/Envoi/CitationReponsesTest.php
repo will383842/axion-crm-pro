@@ -263,3 +263,15 @@ test('mots d\'arrêt à trait d\'union : toujours une désinscription, même à 
 test('objet fait pour égarer la recherche de préfixe : aucune désinscription par échec d\'analyse', function () {
     expect(Classificateur::classer(citMsg('Bonjour', str_repeat('extern', 40) . ' bonjour : y')))->toBe(ClasseRetour::ReponseHumaine);
 });
+
+test('mise en valeur : retirée par paire entière, sur une seule ligne et hors d\'un mot ; sinon un doute, jamais une opposition', function () {
+    $juger = static fn (string $corps): array => Classificateur::juger(citMsg($corps));
+    foreach (['Merci de ne _plus_ me contacter.', 'Don´t contact me'] as $corps) {
+        expect($juger($corps)['classe'])->toBe(ClasseRetour::Desinscription, $corps);
+    }
+    foreach (['Merci de ne *plus *me contacter.', 'Je ne veux *plus *de vos messages.', 'Merci de *ne plus *me contacter.', "Merci de ne *plus me\ncontacter*"] as $corps) {
+        expect($juger($corps))->toBe(['classe' => ClasseRetour::ReponseHumaine, 'doute' => true, 'exact' => false], $corps);
+    }
+    expect($juger('*STOP*')['exact'])->toBeTrue()
+        ->and($juger('Bonjour, voir s*t*op.'))->toBe(['classe' => ClasseRetour::ReponseHumaine, 'doute' => false, 'exact' => false]);
+});

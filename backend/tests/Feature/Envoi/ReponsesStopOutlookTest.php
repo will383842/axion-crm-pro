@@ -352,6 +352,17 @@ test('STOP au mot mis en valeur, à l\'apostrophe ou au trait d\'union inhabitue
 })->with([['Merci de ne *plus* me contacter.'], ['Je ne veux *plus* de vos messages.'], ['Merci de ne plus m`écrire'], ["Retirez\u{2011}moi de vos envois."]])
     ->with(['rattaché' => [true], 'non rattaché' => [false]]);
 
+test('gras posé avec l\'espace, ou coupé en fin de ligne : doute, relance suspendue, une personne lit', function (string $texte, bool $rattache) {
+    $this->banc->releve(rsoLire($this->adresse, 'Re: Objet 1', $texte, $rattache ? "In-Reply-To: <{$this->banc->messageId($this->a->id)}>\r\n" : ''));
+    expect(rsoEvenement($this->banc->ws)->classe)->toBe('reponse_humaine')->and($this->banc->inscriptionDe(1)->motif_arret)->toBe('reponse')
+        ->and(DB::table('envoi_oppositions')->count())->toBe(0)->and(ServiceReponses::nonTraitees($this->banc->ws))->toBe(1);
+    $this->banc->tic(BancCampagne::jour('10:00', 10));
+    expect(DB::table('envoi_messages')->where('inscription_id', $this->a->id)->count())->toBe(1);
+})->with([
+    ['Merci de ne *plus *me contacter.'], ['Je ne veux *plus *de vos messages.'], ['Merci de *ne plus *me contacter.'], ["Merci de ne *plus me\r\ncontacter*"],
+    ["Je ne souhaite *plus *recevoir vos mails.\r\n\r\n*De :* Banc <contact@banc.example.test>\r\n*Envoyé :* lundi\r\n*Objet :* Objet 1\r\n\r\nCorps 1\r\nSe désinscrire : https://app.example.test/desinscription/abc"],
+])->with(['rattaché' => [true], 'non rattaché' => [false]]);
+
 test('mise à l\'écart sans aucune adresse lisible : rien n\'a pu être suspendu, une personne est prévenue', function () {
     rsoChaineEnPanne(new RuntimeException('maillon en panne'));
     $origine = new MessageOrigine($this->banc->idInjectionRegistre($this->a->id), $this->adresse);

@@ -148,7 +148,8 @@ final class Classificateur
                 return [$classe, false];
             }
         }
-        if ($citeDouteux || $arret || self::motDArret($objet)) {
+        // Dernier regard sans les signes de mise en valeur (« ne *plus *me contacter ») : n'oppose jamais. « , . ; : » restent.
+        if ($citeDouteux || $arret || self::motDArret($objet) || self::motDArret(Pcre::remplacer('~[*_/"«»“”‘ʼ\x{200B}\x{2010}-\x{2015}]+~u', ' ', $ecrit))) {
             return [ClasseRetour::ReponseHumaine, true];
         }
 

@@ -117,6 +117,19 @@ test('À, Cc et Cci : une ligne par contact connu', function () {
         ->and(app(LectureRegistre::class)->exporter($this->moi, $this->ws->id, 'cam@zz-client.test')[0]['objet'])->toBe('Réponse');
 });
 
+test('l’objet garde ses accents, codé, déjà décodé (extension imap présente) ou écrit tel quel', function (string $ecrit, string $lu) {
+    BoiteReliee::deposer(5, RBR_CONTACT, 'm5@zz-boite.test', $ecrit);
+    ($this->relever)(($this->brancher)());
+    expect(app(LectureRegistre::class)->exporter($this->moi, $this->ws->id, RBR_CONTACT)[0]['objet'])->toBe($lu);
+})->with([
+    'codé' => ['=?UTF-8?Q?R=C3=A9ponse?=', 'Réponse'],
+    'codé en latin' => ['=?ISO-8859-1?Q?R=E9ponse?=', 'Réponse'],
+    'codé en deux morceaux' => ['=?UTF-8?Q?R=C3=A9ponse_au?= =?UTF-8?B?IGRldmlz?=', 'Réponse au devis'],
+    'codé au milieu' => ['Re: =?UTF-8?B?w6l0w6k=?= 2026', 'Re: été 2026'],
+    'déjà lisible' => ['Réponse été', 'Réponse été'],
+    'lisible et codé' => ['Été =?UTF-8?Q?=C3=A0_venir?=', 'Été à venir'],
+]);
+
 test('relire donne une seule ligne : même curseur, UIDVALIDITY changé, dossier renommé', function () {
     foreach ([5, 6] as $n) {
         BoiteReliee::deposer($n, RBR_CONTACT, "m{$n}@zz-boite.test", "Objet {$n}");

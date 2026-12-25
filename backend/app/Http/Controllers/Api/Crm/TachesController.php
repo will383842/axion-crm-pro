@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Crm;
 
 use App\Crm\Taches\MesTaches;
 use App\Models\Company;
+use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -25,7 +26,7 @@ class TachesController extends ConsoleController
 
         $data = WorkspaceContext::run($ws, fn (): array => MesTaches::liste($ws, $moi, $maintenant));
 
-        return $this->ok(['aujourdhui' => MesTaches::aujourdhui($maintenant), 'data' => $data, 'rappel_matin' => false]);
+        return $this->ok(['aujourdhui' => MesTaches::aujourdhui($maintenant), 'data' => MasquageCoordonnees::masquerTableauSiRequis($data), 'rappel_matin' => false]);
     }
 
     public function store(Request $request): JsonResponse

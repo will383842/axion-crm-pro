@@ -162,7 +162,7 @@ it('--dry-run avec --metier : ne lit que le métier et n\'écrit ni fiche ni cur
 it('--audience avec --metier : l\'intersection seulement, avec son propre curseur', function (string $commande, string $traitement, ?string $statut) {
     $ids = epmFiches($this->espace, $statut);
     $audience = (int) DB::table('email_audiences')->insertGetId([
-        'workspace_id' => $this->espace, 'name' => 'ZZ audience', 'criteria' => '{}', 'created_at' => now(), 'updated_at' => now(),
+        'workspace_id' => $this->espace, 'name' => 'ZZ audience', 'criteria' => '{}', 'refreshed_at' => now(), 'created_at' => now(), 'updated_at' => now(),
     ]);
     foreach (['autre', 'ancien'] as $nom) {
         DB::table('audience_members')->insert(['audience_id' => $audience, 'company_id' => $ids[$nom], 'workspace_id' => $this->espace]);

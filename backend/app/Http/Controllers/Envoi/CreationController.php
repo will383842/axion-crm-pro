@@ -188,7 +188,12 @@ final class CreationController extends Controller
             return $f();
         } catch (ErreurCreation $e) {
             return response()->json(['error' => $e->erreur, 'message' => $e->getMessage()], $e->statut);
-        } catch (SelectionRefusee $e) {   // échec fermé : aucune liste partielle, jamais le détail technique
+        } catch (SelectionRefusee $e) {
+            if ($e->motif === 'segment_incomplet') {   // 409 : l'écran montre la phrase (il la cache pour un 5xx)
+                return response()->json(['error' => $e->motif, 'message' => $e->getMessage()], 409);
+            }
+
+            // échec fermé : aucune liste partielle, jamais le détail technique
             return response()->json(['error' => $e->reessayable ? 'indisponible' : 'non_trouve', 'message' => $e->getMessage()], $e->reessayable ? 503 : 404);
         } catch (MessageRefuse $e) {
             return response()->json(['error' => 'contenu_refuse', 'message' => implode(' ', $e->motifs)], 422);

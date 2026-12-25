@@ -99,7 +99,7 @@ test('OE 3 ter — flux interrompu par une exception : la ligne d’audit existe
 
     $lignes = DB::table('audit_logs')->where('path', 'like', '%origines/export%')->get();
     expect($lignes)->toHaveCount(1)
-        ->and($lignes[0]->path)->toContain('lignes=0')->toContain('reseau=instagram')
+        ->and($lignes[0]->path)->toContain('lignes=0')->toContain('reseau=instagram')->toContain('interrompu=oui')
         ->and(json_encode($lignes[0]))->not->toContain('oe.ok@example.invalid');
 });
 

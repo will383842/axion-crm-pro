@@ -67,7 +67,8 @@ final class DepotProspects
         }
 
         // Échec fermé : une exception ici (registre illisible) remonte, rien n'est créé. Un opposé n'est JAMAIS réinscrit.
-        if (($this->opposition ?? new StatutOpposition)->profilsOpposes($workspaceId, [$slug])[$slug] ?? true) {
+        $adresse = ControlesProspect::adresseDuProfil($slug); // jamais l'identifiant seul : avec un point, il serait lu comme un nom de site
+        if (($this->opposition ?? new StatutOpposition)->profilsOpposes($workspaceId, [$adresse])[$adresse] ?? true) {
             return self::refus('oppose');
         }
 

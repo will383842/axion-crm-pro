@@ -14,6 +14,7 @@ use App\Events\NotificationCreated;
 use App\Models\User;
 use App\Services\Audit\AuditHashChain;
 use App\Socle\Alertes\AlerteMail;
+use App\Support\DelaiRequeteSql;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Connection;
 use Illuminate\Foundation\Http\Events\RequestHandled;
@@ -400,6 +401,29 @@ test('route du site : opposition écrite et réponse prête AVANT l’alerte, m�
 
     expect($etapes)->toBe(['réponse', 'alerte, opposition écrite'])->and(serNotifications($ws))->toBe(1);
 })->with(['effacement complet' => false, 'panne après l’opposition' => true]);
+
+test('après la réponse, le signalement garde le délai SQL des écrans, puis le rend : une base bloquée ne retient pas le processus', function () {
+    config(['database.statement_timeout_web_ms' => 12000]);
+    $ws = serEspace();
+    $delais = [];
+    Event::listen(NotificationCreated::class, function () use (&$delais): void {
+        $delais[] = DelaiRequeteSql::courantMs();
+    });
+
+    serPosterSite($ws, 'zz.ser@example.invalid')->assertOk();
+
+    expect($delais)->toBe([12000])->and(DelaiRequeteSql::courantMs())->toBe(0);
+});
+
+test('délai SQL des écrans : il ne rallonge jamais un délai plus court, et rend toujours celui d’avant', function (int $avant, int $pendant) {
+    config(['database.statement_timeout_web_ms' => 12000]);
+    DelaiRequeteSql::poser($avant);
+    $lu = null;
+    DelaiRequeteSql::borner(function () use (&$lu): void {
+        $lu = DelaiRequeteSql::courantMs();
+    });
+    expect([$lu, DelaiRequeteSql::courantMs()])->toBe([$pendant, $avant]);
+})->with(['plus court' => [300, 300], 'plus long' => [60000, 12000], 'aucun' => [0, 12000]]);
 
 test('route de la console : la réponse n’attend pas l’alerte', function () {
     $ws = serEspace();

@@ -315,3 +315,19 @@ test('lot fini, date pas encore écrite : toujours « en cours », puis « pas c
     DB::table('job_batches')->where('id', $lot)->update(['finished_at' => time() - 600]);
     expect($phrase())->toBe([SuiviCalcul::COUPE]);
 });
+
+test('« Mettre à jour » écrit la fin du lot annulé : jamais pris pour une clôture ni pour un calcul en cours', function (bool $dejaFini) {
+    $lot = cscCalculer();
+    if ($dejaFini) {
+        DB::table('job_batches')->where('id', $lot)->update(['pending_jobs' => 0, 'finished_at' => time()]);
+    }
+    $neuf = cscCalculer();
+    DB::table('job_batches')->where('id', $neuf)->delete();   // l'instant entre le vidage et la création du lot
+    $ligne = DB::table('job_batches')->where('id', $lot)->first();
+    $segment = $this->segment->fresh();
+
+    expect($ligne->cancelled_at)->not->toBeNull()->and((int) $ligne->finished_at)->toBeGreaterThan(time() - 60)
+        ->and(SuiviCalcul::enCours([(int) $segment->id]))->toBe([])
+        ->and(SuiviCalcul::pour([$segment])[$segment->id]['calcul_en_cours_depuis'])->toBeNull()
+        ->and(array_values(SuiviCalcul::incomplets($this->ws, [(int) $segment->id])))->toBe([SuiviCalcul::COUPE]);
+})->with(['lot vivant' => [false], 'lot déjà marqué fini' => [true]]);

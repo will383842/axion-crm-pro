@@ -8,10 +8,16 @@
 use App\Console\Commands\EnvoiTemoinsEnvoyer;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Chauffe\GardeChauffe;
+use App\Envoi\Conformite\ExporteurOppositions;
+use App\Envoi\Conformite\LecteurOppositions;
+use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Contrat\ResultatInjection;
 use App\Envoi\Contrat\ServeurEnvoi;
 use App\Envoi\Depot\DepotSocleDb;
+use App\Envoi\Desinscription\EnregistrerOpposition;
+use App\Envoi\Desinscription\InscriptionsEnvoi;
+use App\Envoi\Desinscription\JetonDesinscription;
 use App\Envoi\EmpreinteTemoin;
 use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\FeuVert\CatalogueManuels;
@@ -24,6 +30,7 @@ use App\Envoi\PasserelleLocale;
 use App\Envoi\Serveur\Kumo\RegistreInjections;
 use App\Envoi\Temoins\DepotAccesTemoins;
 use App\Envoi\Temoins\LecteurIndesirablesMemoire;
+use App\Envoi\Temoins\LienEssai;
 use App\Envoi\Temoins\PorteTemoins;
 use App\Envoi\Temoins\ReleveTemoins;
 use App\Support\ListeSuppression;
@@ -164,8 +171,7 @@ test('trois jours réels : envoi, POST de désinscription, journée ; le feu ver
         [$code, $sortie] = etLancer($this->ws);
         expect($code)->toBe(0, "jour {$n} : {$sortie}")->and($this->recus)->toHaveCount(6)->and(etAccorder($this->ws))->toBe(409); // des messages partis ne sont pas une journée
         foreach ($this->recus as $r) { // le bouton de la messagerie : un vrai POST sur le lien du message
-            preg_match('~<https://app\.example\.test(/desinscription/[^>\s]+)>~', preg_replace("/\r\n[ \t]+/", ' ', $r['message']), $lien);
-            $this->post($lien[1], ['List-Unsubscribe' => 'One-Click'])->assertOk();
+            $this->post(etLien($r['message']), ['List-Unsubscribe' => 'One-Click'])->assertOk();
         }
         expect(substr_count(etLancer($this->ws)[1], 'désinscription reçue à'))->toBe(6);
         foreach (DepotSocleDb::FOURNISSEURS_TEMOINS as $f) {
@@ -175,20 +181,75 @@ test('trois jours réels : envoi, POST de désinscription, journée ; le feu ver
     }
 });
 
-test('le lien de l’essai oppose une adresse fictive, jamais le témoin ; un témoin vraiment opposé ne reçoit plus rien', function () {
-    etLancer($this->ws);
-    $liens = DB::table('envoi_liens_desinscription')->where('workspace_id', $this->ws)->pluck('empreinte_adresse')->map(trim(...))->all();
-    expect($liens)->toHaveCount(6);
-    foreach (DepotSocleDb::FOURNISSEURS_TEMOINS as $f) {
-        expect($liens)->not->toContain(ListeSuppression::empreinte(EspaceTemoins::adresse($f)));
+/** Chemin du lien de désinscription d'un message. */
+function etLien(string $message): string
+{
+    preg_match('~<https://app\.example\.test(/desinscription/[^>\s]+)>~', (string) preg_replace("/\r\n[ \t]+/", ' ', $message), $lien);
+
+    return $lien[1];
+}
+
+/** @return array<string, int> lignes qu'un refus écrit d'ordinaire, tous espaces confondus, et ce qu'en disent l'écran et l'export */
+function etTracesDeRefus(string $ws): array
+{
+    $n = [];
+    foreach (['envoi_oppositions', 'opt_out', 'email_suppressions', 'envoi_retraits_demandes', 'crm_outbound_events', 'envoi_oppositions_registre'] as $t) {
+        $n[$t] = DB::table($t)->count();
     }
-    Carbon::setTestNow(now()->addDay());
-    EspaceTemoins::routine($this->ws);
-    Artisan::call('envoi:sante');
-    ListeSuppression::inscrireEmpreinte(ListeSuppression::empreinte(EspaceTemoins::adresse('gmail')), ListeSuppression::MANUEL, 'test');
-    $this->recus = [];
-    [$code, $sortie] = etLancer($this->ws);
-    expect($code)->toBe(1)->and($sortie)->toContain('Opposition constatée')->and($this->recus)->toHaveCount(5)->and(array_column($this->recus, 'a'))->not->toContain(EspaceTemoins::adresse('gmail'));
+    $flux = fopen('php://memory', 'w+');
+
+    return $n + WorkspaceContext::run($ws, fn () => ['export' => (new ExporteurOppositions)->ecrire($ws, $flux, true), 'page' => (new LecteurOppositions)->page($ws, null, 1, 50, true)['total'],
+        'page_liens' => (new LecteurOppositions)->page($ws, null, 1, 50, true, true)['total']] + (new LecteurOppositions)->resume($ws));
+}
+
+test('le vrai POST d’un essai est noté, et rien d’autre : ni opposition, ni suppression, ni retrait, ni événement, ni compte, ni export', function () {
+    etLancer($this->ws);
+    $avant = etTracesDeRefus($this->ws);
+    foreach ($this->recus as $n => $r) {
+        $this->get(etLien($r['message']))->assertOk(); // un GET seul ne note rien
+        $this->post(etLien($r['message']), $n % 2 === 0 ? ['List-Unsubscribe' => 'One-Click'] : [])->assertOk();
+        $this->post(etLien($r['message']), ['List-Unsubscribe' => 'One-Click'])->assertOk(); // rejeu
+        expect(DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', 'temoins_desinscription')->count())->toBe($n + 1);
+    }
+    Artisan::call('envoi:relancer-effets-opposition');
+    expect($this->recus)->toHaveCount(6)->and(array_sum($avant))->toBe(0)->and(etTracesDeRefus($this->ws))->toBe($avant)->and(substr_count(etLancer($this->ws)[1], 'désinscription reçue à'))->toBe(6);
+});
+
+test('un vrai lien n’est jamais pris pour un essai, même si le journal le désigne ; le refus est enregistré', function (string $cas) {
+    etLancer($this->ws);
+    $adresse = 'dest@client.example.test';
+    $reference = InscriptionsEnvoi::creer($this->ws, $adresse);
+    $cle = 'temoin-2026-12-25-' . str_repeat('a', 32);
+    $marque = fn (string $ref, string $c) => DB::table('envoi_journal_commandes')->insert(['workspace_id' => $this->ws, 'commande' => 'temoins_lien', 'auteur' => 'systeme', 'details' => json_encode(['cle' => $c, 'reference' => $ref])]);
+    match ($cas) {
+        'lien ordinaire' => null,
+        'marque posée à tort' => $marque($reference, $cle),
+        'marque sans clé d’essai' => $marque($reference, $adresse),
+        'marque d’un autre lien' => $marque((string) Str::uuid(), $cle),
+        'journal illisible' => DB::connection()->beforeExecuting(fn (string $sql, array $b) => in_array('temoins_lien', $b, true) ? throw new RuntimeException('base en panne') : null),
+    };
+    $this->post(parse_url(JetonDesinscription::url($this->ws, $reference), PHP_URL_PATH), ['List-Unsubscribe' => 'One-Click'])->assertOk();
+    expect(DB::table('envoi_oppositions')->where('workspace_id', $this->ws)->count())->toBe(1)->and(ListeSuppression::estSupprimee($adresse))->toBeTrue()
+        ->and(DB::table('envoi_journal_commandes')->where('commande', 'temoins_desinscription')->count())->toBe(0);
+})->with(['lien ordinaire', 'marque posée à tort', 'marque sans clé d’essai', 'marque d’un autre lien', 'journal illisible']);
+
+test('un lien d’essai sans sa marque au journal redevient un vrai refus ; la marque d’un autre espace ne compte pas', function () {
+    $cle = 'temoin-2026-12-25-' . str_repeat('a', 32);
+    $reference = InscriptionsEnvoi::creer($this->ws, $cle . '@temoins.invalid');
+    $autre = EspaceTemoins::creer();
+    DB::table('envoi_journal_commandes')->insert(['workspace_id' => $autre, 'commande' => 'temoins_lien', 'auteur' => 'systeme', 'details' => json_encode(['cle' => $cle, 'reference' => $reference])]);
+    $this->post(parse_url(JetonDesinscription::url($this->ws, $reference), PHP_URL_PATH))->assertOk();
+    expect(DB::table('envoi_oppositions')->where('workspace_id', $this->ws)->count())->toBe(1);
+});
+
+test('un message ordinaire garde un vrai lien : seul l’essai en demande un autre', function () {
+    $marquent = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(app_path())) as $f) {
+        if ($f->isFile() && preg_match('/cleEssai\s*:/', (string) file_get_contents($f->getPathname())) === 1) {
+            $marquent[] = $f->getFilename();
+        }
+    }
+    expect($marquent)->toBe(['EssaiTemoins.php'])->and(fn () => LienEssai::creer($this->ws, 'dest@client.example.test'))->toThrow(InvalidArgumentException::class);
 });
 
 // ── Chaque condition, seule rouge, suffit à tout retenir ─────────────────────
@@ -245,6 +306,29 @@ test('arrêt général nommé par la liste ; points illisibles ⇒ aucun message
     expect($code)->toBe(1)->and($sortie)->toContain('points_illisibles')->and($this->recus)->toBe([])->and(etPlaces($this->ws))->toBe(0);
 });
 
+test('l’exemption ne vaut que pour l’essai : ces points, rouges après l’accord, arrêtent les campagnes', function (string $rouge) {
+    $liste = new class($rouge) extends ListeFeuVert
+    {
+        public function __construct(private readonly string $rouge) {}
+
+        public function derniereDecision(string $ws): ?array
+        {
+            return ['id' => 1, 'decision' => 'accorde', 'motif' => 'test', 'le' => '2100-01-01T00:00:00Z'];
+        }
+
+        protected function conditionsPropresAContinuer(string $ws, int $decision): array
+        {
+            return [];
+        }
+
+        public function points(string $ws): array
+        {
+            return array_map(fn (string $c) => new PointFeuVert($c, '', true, $c !== $this->rouge, '', '', CatalogueManuels::POINTS[$c]['groupe'], ''), CatalogueManuels::codes());
+        }
+    };
+    expect($liste->motifsDeNePasEcrireAuxTemoins($this->ws))->toBe([])->and($liste->motifsDeNePasContinuer($this->ws))->toBe([$rouge]);
+})->with(EspaceTemoins::NON_PROUVES);
+
 test('un point automatique ou manuel redevenu rouge retient l’essai, par la vraie chaîne', function (string $code, Closure $casser) {
     $casser($this->ws);
     [$sortieCode, $sortie] = etLancer($this->ws);
@@ -267,14 +351,15 @@ test('un message marqué « essai » vers une adresse qui n’est pas témoin es
     expect(etInjecter($this->ws, EspaceTemoins::adresse('gmail'), true))->toContain('hors de la liste')->and(etInjecter($autre, EspaceTemoins::adresse('gmail'), true))->toBe('accepte');
 });
 
-test('l’adresse d’une fiche du CRM inscrite témoin par erreur ne reçoit rien, corbeille comprise ; les autres témoins, si', function (string $table, array $valeurs) {
+test('l’adresse d’une fiche du CRM inscrite témoin par erreur ne reçoit rien, corbeille comprise, dans CET espace ou un autre ; les autres témoins, si', function (string $table, array $valeurs, bool $ailleurs) {
     $a = EspaceTemoins::adresse('orange');
-    $commun = ['workspace_id' => $this->ws];
+    $ws = $ailleurs ? etAutreEspace() : $this->ws;
+    $commun = ['workspace_id' => $ws];
     DB::statement("SET LOCAL session_replication_role = 'replica'"); // la fiche seule importe : ni parents, ni déclencheurs
-    $entreprise = DoublonsFixtures::fiche($this->ws, 'ZZ Entreprise', $table === 'companies' ? ['email_generic' => ' ' . Str::upper($a)] : []);
+    $entreprise = DoublonsFixtures::fiche($ws, 'ZZ Entreprise', $table === 'companies' ? ['email_generic' => ' ' . Str::upper($a)] : []);
     if ($table !== 'companies') {
         $valeurs = array_map(fn ($v) => match ($v) {
-            '#adresse' => Str::ucfirst($a), '#empreinte' => ListeSuppression::empreinte($a), '#entreprise' => $entreprise, '#uuid' => (string) Str::uuid(), default => $v
+            '#adresse' => Str::ucfirst($a), '#espaces' => " {$a}\t", '#insecable' => $a . "\u{00A0}", '#alias' => str_replace('@', '+essai@', $a), '#empreinte' => ListeSuppression::empreinte($a), '#entreprise' => $entreprise, '#uuid' => (string) Str::uuid(), default => $v
         }, $valeurs);
         DB::table($table)->insert($valeurs + $commun);
     }
@@ -291,8 +376,32 @@ test('l’adresse d’une fiche du CRM inscrite témoin par erreur ne reçoit ri
     'praticien' => ['health_practitioners', ['email' => '#adresse', 'nom' => 'Dupont-test', 'rpps' => '90000000001']],
     'candidat' => ['candidates', ['email' => '#adresse', 'last_name' => 'Dupont-test', 'relation_type' => 'candidat_autre']],
     'prospect collecté' => ['commerciaux_collectes', ['id' => '#uuid', 'site_id' => '#uuid', 'url' => 'https://zz.exemple.test/agent', 'moteur' => 'http', 'email_empreinte' => '#empreinte']],
+    'personne réduite à son empreinte' => ['personnes', ['email' => null, 'email_hash' => '#empreinte', 'person_key' => '#empreinte', 'premiere_source' => 'newsletter', 'premiere_source_at' => '2026-01-01', 'legal_basis' => 'consent']],
+    'contact, espaces autour' => ['contacts', ['company_id' => '#entreprise', 'last_name' => 'Dupont-test', 'email' => '#espaces']],
+    'journaliste, espace insécable' => ['journalists', ['email' => '#insecable', 'last_name' => 'Dupont-test']],
+    'contact, sous-adresse' => ['contacts', ['company_id' => '#entreprise', 'last_name' => 'Dupont-test', 'email' => '#alias']],
     'inscription' => ['envoi_inscriptions', ['sequence_id' => '#uuid', 'contact_id' => 1, 'entreprise_id' => '#entreprise', 'empreinte_adresse' => '#empreinte', 'version_figee' => '{}', 'prochaine_echeance' => '2100-01-01']],
-]);
+])->with(['cet espace' => false, 'un autre espace' => true]);
+
+/** Un second espace, sans rien de l'envoi ; `$supprime` : à la corbeille. */
+function etAutreEspace(bool $supprime = false): string
+{
+    $ws = (string) Str::uuid();
+    DB::table('workspaces')->insert(['id' => $ws, 'name' => 'Autre', 'slug' => 'zz-autre-' . substr($ws, 0, 8), 'created_at' => now(), 'updated_at' => now(), 'deleted_at' => $supprime ? now() : null]);
+
+    return $ws;
+}
+
+test('une adresse opposée, dans cet espace ou un autre, ne reçoit rien', function (Closure $opposer, string $ou) {
+    $a = EspaceTemoins::adresse('orange');
+    $opposer($ou === 'cet espace' ? $this->ws : etAutreEspace($ou === 'espace à la corbeille'), $a);
+    [$code, $sortie] = etLancer($this->ws);
+    expect($code)->toBe(1)->and($sortie)->toContain('Opposition constatée')->and($this->recus)->toHaveCount(5)->and(array_column($this->recus, 'a'))->not->toContain($a);
+})->with([
+    'article 21 en attente' => [fn (string $ws, string $a) => DB::table('rgpd_requests')->insert(['workspace_id' => $ws, 'type' => 'opposition', 'status' => 'pending', 'subject_email' => Str::upper($a)])],
+    'registre manuel' => [fn (string $ws, string $a) => WorkspaceContext::run($ws, fn () => (new RegistreOppositionManuel)->inscrire($ws, 'adresse', $a, 'Opposition de test', 'systeme'))],
+    'STOP par un vrai lien' => [fn (string $ws, string $a) => app(EnregistrerOpposition::class)->executer($ws, InscriptionsEnvoi::creer($ws, $a), EnregistrerOpposition::CANAL_PAGE)],
+])->with(['cet espace', 'un autre espace', 'espace à la corbeille']);
 
 test('seul un témoin inscrit est servi : ni un accès resté après un remplacement, ni un accès sans témoin', function () {
     DB::table('envoi_temoins')->where('workspace_id', $this->ws)->where('fournisseur', 'yahoo')->update(['empreinte' => EmpreinteTemoin::pourDecision('nouveau@boites.example.test')]);

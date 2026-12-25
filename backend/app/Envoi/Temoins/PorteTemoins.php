@@ -2,12 +2,14 @@
 
 namespace App\Envoi\Temoins;
 
+use App\Crm\Opposition\FormesAdresse;
 use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Contrat\ResultatInjection;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\Exceptions\TemoinRefuse;
 use App\Envoi\FeuVert\DecisionFeuVert;
+use App\Envoi\Gardes\EnvoiAutorise;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Closure;
@@ -74,32 +76,44 @@ final class PorteTemoins
         if (! $this->depot->estTemoin($ws, $adresse)) {
             throw EnvoiRefuse::horsTemoins();
         }
-        if ($this->depot->adresseOpposee($ws, $adresse)) {
-            throw EnvoiRefuse::opposition();
-        }
-        if (self::connueDuCrm($ws, $adresse)) {
-            throw EnvoiRefuse::conditionNonRemplie('l’adresse du témoin est aussi celle d’une fiche du CRM');
+        // Tous les espaces, corbeille comprise, chacun sous son contexte (RLS) : une personne connue ou opposée ailleurs l'est aussi ici.
+        $espaces = WorkspaceContext::runWithoutScope('essai aux témoins : liste des espaces à interroger', fn (): array => DB::table('workspaces')->orderBy('id')->pluck('id')->map(strval(...))->all());
+        foreach (array_unique([$ws, ...$espaces]) as $espace) {
+            WorkspaceContext::run($espace, function () use ($espace, $adresse): void {
+                if ($this->depot->adresseOpposee($espace, $adresse) || EnvoiAutorise::adresseOpposee($espace, $adresse)) {
+                    throw EnvoiRefuse::opposition();
+                }
+                if (self::connueDuCrm($espace, $adresse)) {
+                    throw EnvoiRefuse::conditionNonRemplie('l’adresse du témoin est aussi celle d’une fiche du CRM');
+                }
+            });
         }
     }
 
     /**
-     * Une adresse du CRM inscrite témoin par erreur ne reçoit rien : contact, entreprise, personne, presse, santé, vivier, prospect collecté,
-     * inscription à une campagne. Fiches à la corbeille comprises. Lectures par index, dans l'espace.
+     * Une adresse du CRM inscrite témoin par erreur ne reçoit rien : contact, entreprise, personne (même réduite à son empreinte), presse, santé,
+     * vivier, prospect collecté, inscription à une campagne. Fiches à la corbeille comprises. Comparée sans espaces ni alias (`x+y@`).
      */
     private static function connueDuCrm(string $ws, string $adresse): bool
     {
-        $a = mb_strtolower(trim($adresse));
-        $e = ListeSuppression::empreinte($a);
-        $clair = ['contacts', 'personnes', 'journalists', 'media', 'health_practitioners', 'candidates'];
-        $sql = array_map(static fn (string $t): string => "SELECT 1 FROM {$t} WHERE workspace_id = ? AND email = ?::citext", $clair);
-        $sql[] = "SELECT 1 FROM companies WHERE workspace_id = ? AND email_generic IS NOT NULL AND email_generic <> '' AND lower(btrim(email_generic)) = ?";
-        $sql[] = 'SELECT 1 FROM commerciaux_collectes WHERE workspace_id = ? AND email_empreinte = ?';
-        $sql[] = 'SELECT 1 FROM envoi_inscriptions WHERE workspace_id = ? AND empreinte_adresse = ?';
-        $valeurs = [];
-        foreach ([...array_fill(0, count($clair) + 1, $a), $e, $e] as $v) {
-            array_push($valeurs, $ws, $v);
+        $formes = FormesAdresse::sansAlias($adresse);
+        $empreintes = array_map(ListeSuppression::empreinte(...), array_values(array_unique([...FormesAdresse::variantes($adresse), ...$formes])));
+        $sources = [
+            'contacts' => 'email', 'companies' => 'email_generic', 'personnes' => 'email', 'journalists' => 'email', 'media' => 'email',
+            'health_practitioners' => 'email', 'candidates' => 'email',
+        ];
+        foreach ($sources as $table => $colonne) {
+            // `strpos` : la condition des index `*_adresse_sans_alias` (contacts, companies).
+            if (DB::table($table)->where('workspace_id', $ws)->whereRaw("strpos({$colonne}::text, '@') > 0")->whereIn(DB::raw(FormesAdresse::sansAliasSql($colonne)), $formes)->exists()) {
+                return true;
+            }
+        }
+        foreach (['personnes' => 'email_hash', 'commerciaux_collectes' => 'email_empreinte', 'envoi_inscriptions' => 'empreinte_adresse'] as $table => $colonne) {
+            if (DB::table($table)->where('workspace_id', $ws)->whereIn($colonne, $empreintes)->exists()) {
+                return true;
+            }
         }
 
-        return WorkspaceContext::run($ws, fn (): bool => DB::select('SELECT 1 WHERE EXISTS (' . implode(') OR EXISTS (', $sql) . ')', $valeurs) !== []);
+        return false;
     }
 }

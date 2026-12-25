@@ -81,13 +81,10 @@ final class EssaiTemoins
             $inj = (new RegistreInjectionsSequence)->reserver($ws, $cle, $exp->domaine) ?? throw new RuntimeException('Domaine d’envoi non relié au serveur d’envoi.');
             // Dérivé de l'injection : le même à chaque reprise de la clé, le registre retrouve donc toujours le message parti.
             $messageId = '<' . substr(hash('sha256', 'essai-temoin:' . $inj['id']), 0, 32) . '@' . $exp->domaine . '>';
-            // Le POST de désinscription est réel, mais il oppose cette adresse fictive du jour : sinon un témoin serait opposé dès le premier jour,
-            // et trois jours de POST effectif seraient impossibles. « STOP » par retour de courriel, lui, oppose vraiment le témoin.
-            $fictive = $cle . '@temoins.invalid';
             if ($this->serveur instanceof ConsultationAcceptation && $this->serveur->dejaAccepte($ws, $cle) !== null) {
                 $this->noterParti($ws, $messageId, $inj['id'], $a->adresse);
 
-                return [self::DEJA, $this->desinscription($ws, $fictive)];
+                return [self::DEJA, $this->desinscription($ws, $cle)];
             }
             $brut = $this->expedition->composeurPour($ws, self::FLUX)->composer(new DemandeComposition(
                 $ws,
@@ -98,7 +95,7 @@ final class EssaiTemoins
                 $messageId,
                 null,
                 [],
-                adresseDuLien: $fictive,
+                cleEssai: $cle,
             ));
             try {
                 $r = $this->serveur->injecter(new MessageAEnvoyer($ws, $a->adresse, $exp->expediteur, self::SUJET, $brut, $cle, $inj['id'], $inj['cheminRetour'], essaiTemoin: true));
@@ -141,13 +138,10 @@ final class EssaiTemoins
         }
     }
 
-    private function desinscription(string $ws, string $fictive): string
+    private function desinscription(string $ws, string $cle): string
     {
-        $l = DB::selectOne(
-            "SELECT to_char(min(enregistree_le) AT TIME ZONE 'Europe/Paris', 'HH24:MI:SS') AS le FROM envoi_oppositions WHERE workspace_id = ? AND empreinte_adresse = ? AND canal IN ('page', 'one_click')",
-            [$ws, ListeSuppression::empreinte($fictive)],
-        );
+        $le = LienEssai::recueA($ws, $cle);
 
-        return $l?->le === null ? 'désinscription pas encore reçue.' : "désinscription reçue à {$l->le}.";
+        return $le === null ? 'désinscription pas encore reçue.' : "désinscription reçue à {$le}.";
     }
 }

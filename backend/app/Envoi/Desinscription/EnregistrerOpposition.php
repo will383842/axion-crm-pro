@@ -6,6 +6,7 @@ use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Outbound\TransmissionsSortantes;
+use App\Envoi\Temoins\LienEssai;
 use App\Services\Dedup\DeduplicationService;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -54,6 +55,12 @@ final class EnregistrerOpposition
             $inscription = DB::table('envoi_liens_desinscription')->where('workspace_id', $workspaceId)->where('reference', $reference)->first();
             if ($inscription === null) {
                 return false;
+            }
+            $essai = LienEssai::cle($workspaceId, $reference, (string) $inscription->empreinte_adresse);
+            if ($essai !== null) { // essai aux témoins : la réception est notée, personne n'est opposé
+                LienEssai::noterReception($workspaceId, $essai, $canal);
+
+                return true;
             }
 
             VerrousContacts::rejouer(fn () => DB::transaction(function () use ($inscription, $workspaceId, $canal): void {

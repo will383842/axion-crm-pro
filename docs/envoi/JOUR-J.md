@@ -30,7 +30,7 @@ Aucun prix, aucun secret, aucune référence d'achat dans cette liste. Cocher ch
 | 7 | S'inscrire à **Postmaster Tools** (Google) et à **SNDS / JMRP** (Microsoft) pour les 12 domaines et les 3 IP | — | J-21 |
 | 8 | Créer les **boîtes témoins** chez les fournisseurs à tester (jamais d'adresse dans le dépôt) | `<FOURNISSEUR_TEMOIN>` | J-20 |
 | 9 | Prendre la **décision juridique D11** (adresses générales, repli) : écrite, datée ; sans elle `envoi.repli_generique` reste éteint | — | avant J0 |
-| 10 | Donner le **feu vert écrit** à l'écran « Feu vert », puis poser `ENVOI_REEL_ACTIF=true` soi-même | — | J0 |
+| 10 | Poser `ENVOI_REEL_ACTIF=true` soi-même, **mode témoins actif** (voir « Écrire aux témoins AVANT le feu vert ») ; puis, trois jours verts plus tard, donner le **feu vert écrit** à l'écran « Feu vert » | — | J-3, puis J0 |
 
 Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais dans le dépôt ; le modèle est `.env.example`) :
 `ENVOI_REEL_ACTIF`, `ENVOI_PLAFOND_JOUR`, `ENVOI_RELEVE_ACTIF`, `ENVOI_FOURRE_TOUT_ESPACE`, `ENVOI_FOURRE_TOUT_BOITES`, `ENVOI_TEMOINS_RELEVE_ACTIF`,
@@ -279,7 +279,7 @@ même pour un domaine qu'on n'utilise plus.
 
 ## J-1 — essai à blanc
 - Commandes : `php artisan envoi:valider-tableau <ID_ESPACE>` puis `php artisan envoi:essai-a-blanc <ID_ESPACE>`, campagne témoin,
-  `ENVOI_REEL_ACTIF` toujours `false`.
+  À faire **avant** de poser `ENVOI_REEL_ACTIF` (J-3) : un essai vaut 7 jours. Au-delà, le refaire ; il n'emprunte jamais le vrai serveur.
 - Contrôle : aucune injection réelle dans le journal ; tout est « ATTENTE ».
 - Retour arrière : rien n'est parti ; ne rien supprimer, mettre la campagne en pause.
 
@@ -336,13 +336,15 @@ pour continuer ; un message en indésirables chez un témoin met toujours en pau
 jamais planifié, jamais à l'écran. Un prospect, un contact ou une adresse opposée ne reçoit rien par ce chemin, et les campagnes attendent toujours le feu vert.
 
 1. Une fois, avant le premier jour : tous les points de l'écran « Feu vert » verts, **sauf** ceux que seuls ces messages prouvent (trois journées, arrivée en
-   boîte, bouton de désinscription, rapports DMARC) ; `php artisan envoi:essai-a-blanc <ID_ESPACE>` (il vaut 7 jours) ; aucune fiche du CRM à l'adresse d'un témoin.
+   boîte, bouton de désinscription, rapports DMARC) ; `php artisan envoi:essai-a-blanc <ID_ESPACE>` (il vaut 7 jours) ; aucune fiche du CRM, dans aucun espace, à l'adresse d'un témoin.
 2. `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo`. Puis **le fondateur** pose `ENVOI_REEL_ACTIF=true` et `ENVOI_K1_ACTIF=true`, comme au J0
-   (étapes 4 et 5). Le mode témoins reste actif : ne pas lancer `envoi:temoins-off`. Attendre cinq minutes (premier contrôle `envoi:sante`).
+   (étapes 4 et 5 ; ce jour-là, elles seront déjà faites). Le mode témoins reste actif : ne pas lancer `envoi:temoins-off`. Attendre cinq minutes (premier contrôle `envoi:sante`).
+   **Cet interrupteur allume aussi, dès maintenant** : la relève des boîtes, des fourre-tout et des témoins, le tirage des événements et la supervision (chacun si
+   le sien est posé), le blocage des liens, les **vrais courriels de code de connexion**, et la **prospection LinkedIn réelle** si son propre interrupteur est allumé. Vérifier ce dernier avant.
 3. Chaque jour, entre 8 h et 19 h : `php artisan envoi:controle-dns && php artisan envoi:listes-noires:controler`, puis la commande **dans les 15 minutes**.
 4. Dans chaque boîte : dossier de réception, authentification, bouton de désinscription, **cliquer**. Relancer la commande : elle ne renvoie rien et donne l'heure de
-   chaque désinscription reçue. Puis saisir la journée réelle (`envoi:temoins-journee`, section « J-3 »). Ce clic n'oppose pas le témoin, qui doit recevoir le
-   lendemain ; répondre « STOP », si.
+   chaque désinscription reçue. Puis saisir la journée réelle (`envoi:temoins-journee`, section « J-3 »). Ce clic est noté au journal et n'oppose personne : le témoin
+   doit recevoir le lendemain, et le registre d'opposition ne compte que de vraies personnes. Répondre « STOP », en revanche, oppose vraiment le témoin.
 - Contrôle : **code 0**, six lignes « envoyé ». Sinon le tableau dit la raison ; corriger et relancer, un témoin déjà servi ne reçoit pas deux fois.
 - Ces messages ne comptent ni comme prospection, ni comme information donnée, ni dans la montée en charge ; ils comptent dans le plafond du jour.
 - Limite : seul le premier domaine de prospection avec une boîte active est éprouvé, celui par lequel partent les campagnes.

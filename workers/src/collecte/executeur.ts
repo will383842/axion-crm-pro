@@ -1,4 +1,5 @@
 import { createHmac, randomUUID } from 'node:crypto';
+import { jetonRobots } from '../config/agent';
 
 /**
  * V2-17c — exécuteur de collecte (canal signé collecte/v1).
@@ -55,11 +56,18 @@ function motifRobots(chemin: string): RegExp {
   return new RegExp(`^${corps}${fin ? '$' : ''}`);
 }
 
-/** Groupe « * » : des lignes User-agent successives forment UN groupe, qui vaut si l'une d'elles est « * ». */
-function groupeEtoile(txt: string): { regles: Regle[]; delai: number } {
-  const regles: Regle[] = [];
-  let delai = 0;
-  let actif = false;
+interface Groupe { regles: Regle[]; delai: number }
+
+/**
+ * Le groupe qui nomme notre robot, sinon le groupe « * ». Des lignes User-agent successives forment UN groupe, qui vaut pour
+ * chacun des noms cités.
+ */
+function groupeRetenu(txt: string): Groupe {
+  const jeton = jetonRobots();
+  const etoile: Groupe = { regles: [], delai: 0 };
+  const nomme: Groupe = { regles: [], delai: 0 };
+  let trouve = false;
+  let actifs = new Set<Groupe>();
   let enTete = false; // la ligne précédente était un User-agent
   for (const brute of txt.split(/\r?\n/)) {
     const ligne = brute.replace(/#.*/, '').trim();
@@ -68,26 +76,32 @@ function groupeEtoile(txt: string): { regles: Regle[]; delai: number } {
     const cle = ligne.slice(0, i).trim().toLowerCase();
     const val = ligne.slice(i + 1).trim();
     if (cle === 'user-agent') {
-      actif = enTete ? actif || val === '*' : val === '*';
+      if (!enTete) actifs = new Set();
       enTete = true;
+      if (val === '*') actifs.add(etoile);
+      else if (val !== '' && jeton.includes(val.toLowerCase())) {
+        actifs.add(nomme);
+        trouve = true;
+      }
       continue;
     }
     enTete = false;
-    if (!actif) continue;
-    if (cle === 'disallow' && val !== '') regles.push({ autorise: false, chemin: val, motif: motifRobots(val) });
-    else if (cle === 'allow' && val !== '') regles.push({ autorise: true, chemin: val, motif: motifRobots(val) });
-    else if (cle === 'crawl-delay') {
-      const n = Number(val);
-      if (Number.isFinite(n) && n > 0) delai = Math.round(n * 1000);
+    for (const g of actifs) {
+      if (cle === 'disallow' && val !== '') g.regles.push({ autorise: false, chemin: val, motif: motifRobots(val) });
+      else if (cle === 'allow' && val !== '') g.regles.push({ autorise: true, chemin: val, motif: motifRobots(val) });
+      else if (cle === 'crawl-delay') {
+        const n = Number(val);
+        if (Number.isFinite(n) && n > 0) g.delai = Math.round(n * 1000);
+      }
     }
   }
-  return { regles, delai };
+  return trouve ? nomme : etoile;
 }
 
-/** La règle la plus longue gagne ; à égalité, « autorisé ». Jokers * et $ gérés. Aucun groupe « * » = tout est permis. */
+/** La règle la plus longue gagne ; à égalité, « autorisé ». Jokers * et $ gérés. Aucun groupe pour nous = tout est permis. */
 export function robotsAutorise(txt: string, chemin: string): boolean {
   let meilleure: Regle | null = null;
-  for (const r of groupeEtoile(txt).regles) {
+  for (const r of groupeRetenu(txt).regles) {
     if (!r.motif.test(chemin)) continue;
     if (meilleure === null || r.chemin.length > meilleure.chemin.length || (r.chemin.length === meilleure.chemin.length && r.autorise)) meilleure = r;
   }
@@ -95,7 +109,7 @@ export function robotsAutorise(txt: string, chemin: string): boolean {
 }
 
 export function crawlDelay(txt: string): number {
-  return groupeEtoile(txt).delai;
+  return groupeRetenu(txt).delai;
 }
 
 /** Lit les chemins d'UN domaine public. Chaque URL passe par l'anti-SSRF AVANT toute lecture. */

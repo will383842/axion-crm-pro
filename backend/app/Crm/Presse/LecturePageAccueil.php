@@ -2,6 +2,7 @@
 
 namespace App\Crm\Presse;
 
+use App\Crm\Collecte\AgentCollecte;
 use App\Services\Http\SsrfGuard;
 use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\UriResolver;
@@ -22,7 +23,7 @@ use Psr\Http\Message\ResponseInterface;
  *
  *   1. `robots.txt` de chaque ORIGINE (schéma + hôte + port), une requête par
  *      origine. Chaque URL n'est lue que si `robots.txt` autorise SON chemin
- *      pour notre agent (`AGENT_ROBOTS`) ou pour `*` — correspondance la plus
+ *      pour notre agent (`AgentCollecte::jetonRobots`) ou pour `*` — correspondance la plus
  *      longue, `Allow` gagnant à égalité (RFC 9309). robots.txt absent (4xx) :
  *      autorisé ; serveur en erreur (5xx), robots.txt illisible ou trop gros,
  *      ou `Crawl-delay` supérieur à `CRAWL_DELAY_MAX` s : interdit (prudence).
@@ -32,7 +33,7 @@ use Psr\Http\Message\ResponseInterface;
  *      donc jamais interrogé deux fois à la fois.
  *
  * Chaque requête :
- *   - User-Agent IDENTIFIABLE (`USER_AGENT`) ; ports 80 et 443 seulement ;
+ *   - User-Agent IDENTIFIABLE (`AgentCollecte::userAgent`) ; ports 80 et 443 seulement ;
  *   - garde SSRF (`SsrfGuard::verifier`, IPv4 ET IPv6, toutes les adresses A
  *     et AAAA) et IP vérifiée ÉPINGLÉE sur la connexion (CURLOPT_RESOLVE) —
  *     curl ne résout pas le nom une seconde fois (rebinding) ;
@@ -56,11 +57,6 @@ use Psr\Http\Message\ResponseInterface;
  */
 final class LecturePageAccueil
 {
-    public const USER_AGENT = 'AxionCRM-ClassementMedias/1.0 (+https://axion-ia.com; contact@axion-ia.com)';
-
-    /** Jeton cherché dans les groupes `User-agent` de robots.txt (minuscules). */
-    public const AGENT_ROBOTS = 'axioncrm';
-
     public const CRAWL_DELAY_MAX = 10.0;
 
     /** Plafond d'une page, en octets reçus ET en octets décompressés. */
@@ -125,16 +121,12 @@ final class LecturePageAccueil
 
     /**
      * @param  callable(int): void|null  $dormir  attente en millisecondes (remplaçable en test)
-     * @param  string  $userAgent  User-Agent identifiable envoyé (défaut : `USER_AGENT`) ;
-     *                             robots.txt est évalué pour `$agentRobots` (défaut : `AGENT_ROBOTS`)
      */
     public function __construct(
         private readonly int $concurrence = 4,
         private readonly int $timeout = 6,
         private readonly int $delaiMs = 1000,
         ?callable $dormir = null,
-        private readonly string $userAgent = self::USER_AGENT,
-        private readonly string $agentRobots = self::AGENT_ROBOTS,
     ) {
         $this->dormir = $dormir ?? static function (int $ms): void {
             if ($ms > 0) {
@@ -319,7 +311,7 @@ final class LecturePageAccueil
             } elseif ($r['code'] >= 200 && $r['code'] < 300) {
                 $contenu = $r['corps'];
             }
-            $delai = $statutOrigine === null ? self::robotsAutorise($contenu, $this->agentRobots, '/')['delai'] : 0.0;
+            $delai = $statutOrigine === null ? self::robotsAutorise($contenu, AgentCollecte::jetonRobots(), '/')['delai'] : 0.0;
             if ($delai > self::CRAWL_DELAY_MAX) {
                 $statutOrigine = self::STATUT_ROBOTS;
             }
@@ -335,7 +327,7 @@ final class LecturePageAccueil
             foreach ($parOrigine[$origine] as $cible) {
                 if ($statutOrigine !== null) {
                     $resultats[$cible] = self::echec($statutOrigine, $cause);
-                } elseif (! self::robotsAutorise($contenu, $this->agentRobots, self::cheminRobots($cible))['autorise']) {
+                } elseif (! self::robotsAutorise($contenu, AgentCollecte::jetonRobots(), self::cheminRobots($cible))['autorise']) {
                     $resultats[$cible] = self::echec(self::STATUT_ROBOTS);
                 } else {
                     $files[$origine][] = $cible;
@@ -441,7 +433,7 @@ final class LecturePageAccueil
                                 },
                             ] + SsrfGuard::optionsEpinglage($l['url'], $l['ip']))
                             ->withHeaders([
-                                'User-Agent' => $this->userAgent,
+                                'User-Agent' => AgentCollecte::userAgent(),
                                 'Accept' => $xml ? 'application/xml,text/xml;q=0.9,application/gzip;q=0.8' : ($html ? 'text/html,application/xhtml+xml;q=0.9' : 'text/plain,*/*;q=0.1'),
                                 'Accept-Encoding' => 'gzip, deflate',
                             ])

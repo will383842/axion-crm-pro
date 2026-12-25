@@ -140,7 +140,7 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, RepriseDatee, ServeurE
 
             return $this->incertain($cle, $id, $jeton);
         } catch (InjectionEnAttente $a) {
-            // La passerelle demande d'attendre : rien n'est parti. Sans échéance, la même clé repart au prochain
+            // La passerelle demande d'attendre, ou l'IP du domaine n'est pas connue : rien n'est parti. Sans échéance, la même clé repart au prochain
             // passage ; report d'ATTENTE, donc jamais de compteur ni d'arrêt de l'inscription.
             $this->noter($cle, $id, 'reporte', $jeton);
             $this->alerterAttente($a->motif);
@@ -379,8 +379,8 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, RepriseDatee, ServeurE
             app(EmetteurAlerteSante::class)->alerter($this->workspaceId, $this->source, new Constat(
                 'injection_en_attente_' . $motif,
                 Constat::ATTENTION,
-                'Le serveur d\'envoi demande d\'attendre (' . $motif . '). Rien n\'est parti et aucun contact n\'est écarté : '
-                . 'les envois repartiront seuls une fois la cause levée. Vérifier le serveur d\'envoi.',
+                'Envoi en attente (' . $motif . '). Rien n\'est parti et aucun contact n\'est écarté : '
+                . 'les envois repartiront seuls une fois la cause levée. ' . (InjectionEnAttente::CONSIGNES[$motif] ?? 'Vérifier le serveur d\'envoi.'),
             ));
         } catch (Throwable $e) {
             Log::error('envoi.kumo_alerte_attente_en_panne', ['workspace_id' => $this->workspaceId, 'motif' => $motif, 'classe' => $e::class]);
@@ -485,7 +485,7 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, RepriseDatee, ServeurE
                 'depassee' => 'un arrêt a été demandé depuis le début de cette reprise : rien n’a été envoyé au serveur, tout reste en pause.',
                 'arretee' => 'un arrêt a été demandé pendant la reprise : il l’emporte, une pause a été renvoyée au serveur.',
                 'arret_non_confirme' => 'un arrêt a été demandé pendant la reprise : il l’emporte, mais le serveur n’a pas confirmé la pause renvoyée ; il a pu repartir et vider sa file. La pause sera renvoyée automatiquement.',
-                'remplacee' => 'un arrêt puis une reprise plus récente ont été demandés pendant celle-ci : la plus récente fait foi.',
+                'remplacee' => 'un arrêt puis une reprise plus récente ont été demandés pendant celle-ci : la plus récente fait foi. Si elle a échoué, le serveur a pu repartir alors que l’espace reste en pause ici : se fier à l’état affiché, puis relancer.',
                 default => 'une autre commande (pause ou reprise) vers ce serveur est sans réponse, ou a répondu trop tard pour en connaître l’ordre : relancer dans deux minutes.',
             });
         }

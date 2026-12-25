@@ -28,7 +28,7 @@ kumo.on('init', function()
   }
 end)
 
--- ENV-L1-ETIQ : l'IP de sortie vient de la source portee par `tenant` = espace.source (etiquettes.lua) et de la liste
+-- ENV-L1-ETIQ : l'IP de sortie vient de la source portee par `tenant` = espace.source.ip (etiquettes.lua) et de la liste
 -- unique sources.json (hors depot). AUCUN repli : source absente ou liste invalide = pas de pool, le message ne part pas.
 -- UN SEUL handler `get_queue_config` (jamais un second dans loghook.lua) : la file du log hook d'abord, puis la source.
 kumo.on('get_queue_config', function(domain, tenant, campaign, routing_domain)
@@ -43,12 +43,13 @@ kumo.on('get_queue_config', function(domain, tenant, campaign, routing_domain)
   return kumo.make_queue_config { egress_pool = source }
 end)
 
+-- Le nom du pool et de la source porte l'IP (« ip-1.192-0-2-1 ») : un nom garde en cache ne peut pas designer une autre IP.
 local function ip_de(nom)
-  local liste = sources.charger()
-  if liste == nil or liste[nom] == nil then
+  local ip = sources.ip(nom)
+  if ip == nil then
     error('source de sortie inconnue : ' .. tostring(nom))
   end
-  return liste[nom]
+  return ip
 end
 
 kumo.on('get_egress_pool', function(pool_name)

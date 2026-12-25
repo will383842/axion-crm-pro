@@ -15,6 +15,7 @@ use App\Envoi\Simulateur\FauxServeurEnvoi;
 use App\Envoi\Smtp\EnvoiSmtpRefuse;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -465,4 +466,158 @@ test('bloquant 2 (jumeau) : réservation de 12 h rejouée à 20 h => périmée e
     expect($r->accepte)->toBeFalse()->and($r->nature)->toBe(NatureReport::Attente)
         ->and($faux->appels)->toBe(0)->and($this->depot->etatInjection($this->ws, 'k1'))->toBe('a_verifier');
     Log::shouldHaveReceived('critical')->once();
+});
+
+/** Le serveur est tué, ou la base tombe, avant l'appel : la place n'est ni conclue ni rendue. */
+function ricPanneAvantAppel(object $t, string $cle = 'k1'): ServeurEspion
+{
+    $serveur = new ServeurEspion(fn () => ResultatInjection::accepte('id-1'));
+    $panne = true;
+    $reservee = false;
+    DB::connection()->beforeExecuting(function (string $sql, array $b) use (&$panne, &$reservee, $cle): void {
+        if ($panne && $reservee && (str_contains($sql, 'envoi_drapeaux') || str_contains($sql, 'envoi_injection_liberer'))) {
+            throw new RuntimeException('base en panne');
+        }
+        $reservee = $reservee || (str_contains($sql, "'injection', 'passerelle'") && in_array($cle, $b, true));
+    });
+    expect(fn () => ($t->passerelle)($serveur)->injecter(($t->msg)($cle)))->toThrow(RuntimeException::class, 'base en panne');
+    $panne = false;
+    expect($serveur->appels)->toBe(0)->and($t->depot->etatInjection($t->ws, $cle))->toBe('reservee');
+
+    return $serveur;
+}
+
+test('repère d’appel : base en panne avant l’appel, place non rendue ⇒ l’essai suivant la rend et envoie, une seule fois, une place comptée', function () {
+    Log::spy();
+    $serveur = ricPanneAvantAppel($this);
+    expect(($this->passerelle)($serveur)->injecter(($this->msg)())->accepte)->toBeTrue()->and($serveur->appels)->toBe(1)
+        ->and($this->depot->etatInjection($this->ws, 'k1'))->toBe('acceptee')->and($this->depot->injectesLe($this->ws, $this->jour))->toBe(1)->and(($this->compteur)())->toBe(1);
+    Log::shouldNotHaveReceived('critical');
+});
+
+test('repère d’appel : une réservation périmée est rendue si l’appel n’a jamais commencé, « à vérifier » sinon', function () {
+    ricPanneAvantAppel($this);
+    $this->depot->reserverInjection($this->ws, $this->jour, 'k2', $this->jour, ['repere_appel' => '1']);
+    expect($this->depot->debuterAppel($this->ws, 'k2'))->toBeTrue();
+    expect($this->depot->perimerReservations($this->ws, new DateTimeImmutable('2030-01-01')))->toBe(['k2'])
+        ->and($this->depot->etatInjection($this->ws, 'k1'))->toBeNull()->and($this->depot->etatInjection($this->ws, 'k2'))->toBe('a_verifier')
+        ->and($this->depot->injectesLe($this->ws, $this->jour))->toBe(1)->and(($this->compteur)())->toBe(1);
+});
+
+test('repère d’appel : l’appel commencé puis coupé net reste incertain, jamais renvoyé', function () {
+    $serveur = new ServeurEspion(fn () => throw new RuntimeException('coupure'));
+    $panne = false;
+    DB::connection()->beforeExecuting(function (string $sql, array $b) use (&$panne): void {
+        if ($panne && str_contains($sql, "'injection_issue'") && in_array('a_verifier', $b, true)) {
+            throw new RuntimeException('processus tué');
+        }
+    });
+    $panne = true;
+    expect(fn () => ($this->passerelle)($serveur)->injecter(($this->msg)()))->toThrow(RuntimeException::class);
+    $panne = false;
+    expect($this->depot->etatInjection($this->ws, 'k1'))->toBe('reservee')
+        ->and(fn () => ($this->passerelle)($serveur)->injecter(($this->msg)()))->toThrow(EnvoiRefuse::class, 'aucun renvoi automatique')->and($serveur->appels)->toBe(1);
+});
+
+test('repère d’appel impossible à écrire : le serveur n’est pas appelé, la place est rendue', function () {
+    $serveur = new ServeurEspion(fn () => ResultatInjection::accepte('id-1'));
+    DB::connection()->beforeExecuting(fn (string $sql, array $b) => in_array('injection_appel', $b, true) && str_starts_with(strtolower(ltrim($sql)), 'insert') ? throw new RuntimeException('base en panne') : null);
+    try {
+        ($this->passerelle)($serveur)->injecter(($this->msg)());
+        $this->fail('EnvoiRefuse attendue');
+    } catch (EnvoiRefuse $e) {
+        expect($e->estAttente())->toBeTrue();
+    }
+    expect($serveur->appels)->toBe(0)->and($this->depot->etatInjection($this->ws, 'k1'))->toBeNull()->and(($this->compteur)())->toBe(0);
+});
+
+test('repère d’appel : deux ouvriers sur la même clé, le second reprend la place du premier avant son appel ⇒ un seul message part', function (bool $secondAFini) {
+    $serveur = new ServeurEspion(fn () => ResultatInjection::accepte('id-1'));
+    $second = null;
+    $reservee = false;
+    DB::connection()->beforeExecuting(function (string $sql, array $b) use (&$second, &$reservee, $serveur, $secondAFini): void {
+        if ($reservee && $second === null && str_contains($sql, 'envoi_drapeaux')) { // le premier a réservé, pas encore appelé
+            $second = false;
+            if ($secondAFini) {
+                $second = ($this->passerelle)($serveur)->injecter(($this->msg)())->accepte;
+            } else { // le second a réservé à son tour, et n'a pas encore appelé
+                expect($this->depot->libererSansAppel($this->ws, 'k1'))->toBeTrue();
+                $second = $this->depot->reserverInjection($this->ws, $this->jour, 'k1', $this->jour, ['repere_appel' => '1']);
+            }
+        }
+        $reservee = $reservee || (str_contains($sql, "'injection', 'passerelle'") && in_array('k1', $b, true));
+    });
+    try {
+        ($this->passerelle)($serveur)->injecter(($this->msg)());
+        $this->fail('EnvoiRefuse attendue');
+    } catch (EnvoiRefuse $e) {
+        expect($e->estAttente())->toBeTrue();
+    }
+    // La place du second n'est ni rendue ni marquée par le premier.
+    expect($second)->toBeTrue()->and($serveur->appels)->toBe($secondAFini ? 1 : 0)->and(($this->compteur)())->toBe(1)
+        ->and($this->depot->etatInjection($this->ws, 'k1'))->toBe($secondAFini ? 'acceptee' : 'reservee')
+        ->and($secondAFini || $this->depot->libererSansAppel($this->ws, 'k1~2'))->toBeTrue();
+})->with(['second déjà parti' => [true], 'second encore en route' => [false]]);
+
+test('repère d’appel : l’ouvrier dont la place a été reprise est refusé pour une autre raison ⇒ il ne rend pas la place du second', function () {
+    $serveur = new ServeurEspion(fn () => ResultatInjection::accepte('id-1'));
+    $fait = $reservee = false;
+    DB::connection()->beforeExecuting(function (string $sql, array $b) use (&$fait, &$reservee): void {
+        if ($reservee && ! $fait && str_contains($sql, 'envoi_drapeaux')) {
+            $fait = true;
+            $this->depot->libererSansAppel($this->ws, 'k1');
+            $this->depot->reserverInjection($this->ws, $this->jour, 'k1', $this->jour, ['repere_appel' => '1']);
+            $this->depot->debuterAppel($this->ws, 'k1~2'); // le second est en plein appel
+            $this->depot->rallumerTemoins($this->ws, 'test', 'Doute sur un message.', null);
+        }
+        $reservee = $reservee || (str_contains($sql, "'injection', 'passerelle'") && in_array('k1', $b, true));
+    });
+    expect(fn () => ($this->passerelle)($serveur)->injecter(($this->msg)()))->toThrow(EnvoiRefuse::class, 'témoins');
+    expect($fait)->toBeTrue()->and($this->depot->cleReservation($this->ws, 'k1'))->toBe('k1~2')
+        ->and($this->depot->etatInjection($this->ws, 'k1'))->toBe('reservee')->and(($this->compteur)())->toBe(1);
+});
+
+test('à cheval sur minuit (deux verrous de jour) : la réservation prise entre-temps par un autre ouvrier ⇒ pas d’appel, rien n’est compté en trop', function () {
+    $serveur = new ServeurEspion(fn () => ResultatInjection::accepte('id-1'));
+    $fait = false;
+    DB::connection()->beforeExecuting(function (string $sql) use (&$fait): void {
+        if (! $fait && str_contains($sql, "'injection', 'passerelle'")) { // la clé était libre à l'instant ; l'autre jour la prend juste avant l'écriture
+            $fait = true;
+            $this->depot->reserverInjection($this->ws, $this->jour->modify('+1 day'), 'k1', $this->jour, ['repere_appel' => '1']);
+        }
+    });
+    try {
+        ($this->passerelle)($serveur)->injecter(($this->msg)());
+        $this->fail('EnvoiRefuse attendue');
+    } catch (EnvoiRefuse $e) {
+        expect($e->estAttente())->toBeTrue();
+    }
+    expect($fait)->toBeTrue()->and($serveur->appels)->toBe(0)->and((int) DB::table('envoi_compteur_espace')->where('workspace_id', $this->ws)->where('jour', '2026-11-17')->sum('n'))->toBe(0);
+});
+
+test('repère d’appel : pendant qu’un ouvrier l’écrit (autre connexion), la place n’est jamais rendue ; une réservation d’avant ce repère non plus', function () {
+    $this->depot->reserverInjection($this->ws, $this->jour, 'k1', $this->jour, ['repere_appel' => '1']);
+    $autre = DB::connection('pgsql_owner');
+    $autre->beginTransaction();
+    try {
+        $autre->select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ["envoi:appel:{$this->ws}:k1"]);
+        expect($this->depot->libererSansAppel($this->ws, 'k1'))->toBeFalse();
+        DB::transaction(function (): void {
+            DB::statement("SET LOCAL lock_timeout = '300ms'");
+            expect(fn () => $this->depot->debuterAppel($this->ws, 'k1'))->toThrow(QueryException::class, 'lock timeout');
+        });
+    } finally {
+        $autre->rollBack();
+        $autre->disconnect();
+    }
+    expect($this->depot->libererSansAppel($this->ws, 'k1'))->toBeTrue();
+    $this->depot->reserverInjection($this->ws, $this->jour, 'ancienne', $this->jour);
+    expect($this->depot->libererSansAppel($this->ws, 'ancienne'))->toBeFalse()->and($this->depot->libererSansAppel($this->ws, 'inconnue'))->toBeFalse();
+});
+
+test('repère d’appel : rejeu d’une place jamais appelée par un serveur qui dédoublonne ⇒ même place, repère écrit, un appel', function () {
+    ricPanneAvantAppel($this);
+    $serveur = new ServeurEspionDedoublonneur(fn () => throw new RuntimeException('coupure'));
+    expect(fn () => ($this->passerelle)($serveur)->injecter(($this->msg)()))->toThrow(RuntimeException::class);
+    expect($serveur->appels)->toBe(1)->and($this->depot->cleReservation($this->ws, 'k1'))->toBe('k1')->and($this->depot->libererSansAppel($this->ws, 'k1'))->toBeFalse()->and(($this->compteur)())->toBe(1);
 });

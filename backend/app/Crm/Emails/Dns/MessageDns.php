@@ -20,6 +20,10 @@ final class MessageDns
 
     public const TYPE_AAAA = 28;
 
+    public const CLASSE_IN = 1;
+
+    public const OPCODE_QUESTION = 0;
+
     public const RCODE_OK = 0;
 
     public const RCODE_NXDOMAIN = 3;
@@ -40,7 +44,7 @@ final class MessageDns
     }
 
     /**
-     * @return array{id: int, reponse: bool, tronque: bool, rcode: int, question: string, qtype: int, enregistrements: list<array{type: int, cible: ?string}>}
+     * @return array{id: int, reponse: bool, opcode: int, tronque: bool, rcode: int, question: string, qtype: int, qclasse: int, enregistrements: list<array{type: int, cible: ?string}>}
      */
     public static function lire(string $paquet): array
     {
@@ -56,12 +60,14 @@ final class MessageDns
 
         $question = '';
         $qtype = 0;
+        $qclasse = 0;
         for ($i = 0; $i < (int) $entete['qd']; $i++) {
             [$nom, $position] = self::nom($paquet, $position);
             $q = self::entiers($paquet, $position, 'ntype/nclasse', 4);
             if ($i === 0) {
                 $question = $nom;
                 $qtype = $q['type'];
+                $qclasse = $q['classe'];
             }
             $position += 4;
         }
@@ -80,6 +86,11 @@ final class MessageDns
                     throw new RuntimeException('Enregistrement MX illisible.');
                 }
                 [$cible] = self::nom($paquet, $position + 2);
+            } elseif ($rr['type'] === self::TYPE_A) {
+                if ($rr['longueur'] !== 4) {
+                    throw new RuntimeException('Enregistrement A illisible.');
+                }
+                $cible = implode('.', array_map('ord', str_split(substr($paquet, $position, 4))));
             }
             $enregistrements[] = ['type' => $rr['type'], 'cible' => $cible];
             $position += $rr['longueur'];
@@ -88,10 +99,12 @@ final class MessageDns
         return [
             'id' => (int) $entete['id'],
             'reponse' => ($drapeaux & 0x8000) !== 0,
+            'opcode' => ($drapeaux >> 11) & 0x0F,
             'tronque' => ($drapeaux & 0x0200) !== 0,
             'rcode' => $drapeaux & 0x000F,
             'question' => $question,
             'qtype' => $qtype,
+            'qclasse' => $qclasse,
             'enregistrements' => $enregistrements,
         ];
     }

@@ -2,13 +2,14 @@
 
 namespace App\Envoi\ListesNoires;
 
+use Closure;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\Log;
 
 /**
  * Frein « listage » : une réponse « listé » met la ressource en pause TOUT DE SUITE
  * (même passage de contrôle) et alerte à la transition. Planifié chaque minute.
- * Aucune mesure d'ouverture. Résolveur public/relayé, sonde muette, erreur ou code inconnu
+ * Aucune mesure d'ouverture. Résolveur public/relayé, preuve par les points de test manquée, erreur ou code inconnu
  * => « non fiable », jamais vert ; « non fiable » trop longtemps => bloqué (voir DepotControles::enPause).
  *
  * Codes de listage retenus (Spamhaus) : ZEN 127.0.0.2–127.0.0.11, DBL 127.0.1.2–127.0.1.106.
@@ -16,15 +17,40 @@ use Illuminate\Support\Facades\Log;
  */
 final class SurveillanceListes
 {
-    /** Point de test de Spamhaus : doit répondre « listé » (127.0.0.x), sinon le résolveur est inutilisable. */
-    public const NOM_SONDE = '2.0.0.127.zen.spamhaus.org';
+    /**
+     * Points de test permanents, demandés à CHAQUE zone avant tout verdict : le premier est toujours listé, le second jamais (RFC 5782,
+     * et `dbltest.com` pour DBL). Un résolveur qui passe par un résolveur public reçoit 127.255.255.254 au premier.
+     */
+    private const POINTS_DE_TEST = [
+        Ressource::IP => ['2.0.0.127', '1.0.0.127'],
+        Ressource::DOMAINE => ['dbltest.com', 'invalid'],
+    ];
 
     private const CODE_LISTAGE = '/^127\.0\.(?:0\.(?:[2-9]|1[01])|1\.(?:[2-9]|[1-9]\d|10[0-6]))$/';
+
+    /**
+     * Au-delà, un passage ne pose plus de question : ce qui reste est « non fiable ». Un résolveur muet coûte 4 secondes par question ; sans
+     * borne, le passage dépasserait son verrou de 5 minutes (`routes/console.php`) et le suivant démarrerait par-dessus.
+     */
+    public const DUREE_MAX_S = 180;
+
+    /** IPv6 qui cachent une IPv4 (projetée, compatible, traduite, NAT64, 6to4, Teredo) : la liste ne serait pas lue pour cette IPv4. */
+    private const IPV4_CACHEE = '/^(?:0{16}|0064ff9b|2002|20010000)/';
+
+    /** @var array<string, string> « type:zone » => raison (vide : preuve faite), pour UN passage */
+    private array $preuves = [];
+
+    private ?string $raisonAdresse = null;
+
+    private float $debut = 0.0;
+
+    private bool $tropLong = false;
 
     /**
      * @param  list<string>  $zonesIp
      * @param  list<string>  $zonesDomaine
      * @param  callable(): DateTimeImmutable  $horloge
+     * @param  ?Closure(): float  $chrono  secondes écoulées depuis un repère quelconque ; défaut : horloge monotone
      */
     public function __construct(
         private readonly ResolveurDns $resolveur,
@@ -33,15 +59,16 @@ final class SurveillanceListes
         private readonly array $zonesIp,
         private readonly array $zonesDomaine,
         private $horloge,
+        private readonly ?Closure $chrono = null,
     ) {}
 
     /** @return array<string, StatutListe> clé « type:valeur » */
     public function controler(SourceRessources $source): array
     {
-        $raison = $this->raisonResolveurNonFiable();
+        $this->ouvrirPassage();
         $bilan = [];
         foreach ($source->toutes() as $r) {
-            $bilan[$r->type . ':' . $r->valeur] = $this->controlerIsole($r, $raison);
+            $bilan[$r->type . ':' . $r->valeur] = $this->controlerIsole($r);
         }
 
         return $bilan;
@@ -49,14 +76,35 @@ final class SurveillanceListes
 
     public function controlerUne(Ressource $r): StatutListe
     {
-        return $this->appliquer($r, $this->raisonResolveurNonFiable());
+        $this->ouvrirPassage();
+
+        return $this->appliquer($r);
+    }
+
+    /** @return list<string> ce qui a empêché le dernier passage de se fier au résolveur (clés de `DetecteurResolveurPublic::EXPLICATIONS`) */
+    public function raisonsResolveur(): array
+    {
+        return array_values(array_unique(array_filter([(string) $this->raisonAdresse, ...array_values($this->preuves), $this->tropLong ? 'passage_trop_long' : ''])));
+    }
+
+    private function ouvrirPassage(): void
+    {
+        $this->preuves = [];
+        $this->debut = $this->secondes();
+        $this->tropLong = false;
+        $this->raisonAdresse = DetecteurResolveurPublic::raison($this->resolveur->adresses());
+    }
+
+    private function secondes(): float
+    {
+        return $this->chrono !== null ? ($this->chrono)() : hrtime(true) / 1e9;
     }
 
     /** Une ressource qui plante ne doit ni arrêter les autres ni rester « vert ». */
-    private function controlerIsole(Ressource $r, ?string $raison): StatutListe
+    private function controlerIsole(Ressource $r): StatutListe
     {
         try {
-            return $this->appliquer($r, $raison);
+            return $this->appliquer($r);
         } catch (\Throwable $e) {
             Log::error('[ENVOI] contrôle des listes noires en échec pour ' . $r->type . ' ' . $r->valeur . ' : ' . $e->getMessage());
             try {
@@ -73,35 +121,53 @@ final class SurveillanceListes
         }
     }
 
-    /** Résolveur inutilisable (public, relayé, absent, ou sonde non « listé ») => raison ; sinon null. */
-    private function raisonResolveurNonFiable(): ?string
+    /** Preuve que le résolveur lit VRAIMENT cette zone, une fois par passage. Vide : preuve faite ; sinon la raison. */
+    private function preuve(string $type, string $zone): string
     {
-        if (! DetecteurResolveurPublic::estFiable($this->resolveur->adresses())) {
-            return 'resolveur_public';
-        }
+        return $this->preuves[$type . ':' . $zone] ??= $this->eprouver($zone, ...self::POINTS_DE_TEST[$type]);
+    }
+
+    private function eprouver(string $zone, string $positif, string $negatif): string
+    {
         try {
-            $codes = $this->resolveur->interroger(self::NOM_SONDE);
+            if (preg_grep(self::CODE_LISTAGE, $this->resolveur->interroger($positif . '.' . $zone)) === []) {
+                return 'sonde_ko';
+            }
         } catch (\Throwable) {
             return 'sonde_ko';
         }
-
-        return array_filter($codes, static fn (string $c): bool => preg_match(self::CODE_LISTAGE, $c) === 1) !== [] ? null : 'sonde_ko';
+        try {
+            return $this->resolveur->interroger($negatif . '.' . $zone) === [] ? '' : 'sonde_negative_ko';
+        } catch (\Throwable) {
+            return 'sonde_negative_ko';
+        }
     }
 
-    private function appliquer(Ressource $r, ?string $raisonResolveur): StatutListe
+    private function appliquer(Ressource $r): StatutListe
     {
         $maintenant = ($this->horloge)();
-        if ($raisonResolveur !== null) {
-            return $this->nonFiable($r, '-', $raisonResolveur, $maintenant);
+        if ($this->raisonAdresse !== null) {
+            return $this->nonFiable($r, '-', $this->raisonAdresse, $maintenant);
         }
         $nom = $this->nomRequete($r);
         if ($nom === null) {
             return $this->nonFiable($r, '-', 'ressource_invalide', $maintenant);
         }
+        if ($this->tropLong = $this->tropLong || $this->secondes() - $this->debut >= self::DUREE_MAX_S) {
+            return $this->nonFiable($r, '-', 'passage_trop_long', $maintenant);
+        }
         $zones = $r->type === Ressource::IP ? $this->zonesIp : $this->zonesDomaine;
         $final = StatutListe::NonListe;
         $alerteNonFiable = null;
         foreach ($zones as $zone) {
+            $preuve = $this->preuve($r->type, $zone);
+            if ($preuve !== '') {
+                $ecrit = $this->depot->enregistrer($r, StatutListe::NonFiable, $zone, $preuve, false, $maintenant);
+                $alerteNonFiable = ($ecrit || $alerteNonFiable !== null) ? $preuve : null;
+                $final = StatutListe::NonFiable;
+
+                continue;
+            }
             try {
                 $codes = $this->resolveur->interroger($nom . '.' . $zone);
             } catch (\Throwable) {
@@ -162,7 +228,9 @@ final class SurveillanceListes
             return null;
         }
         if (str_contains($ip, ':')) {
-            return implode('.', array_reverse(str_split(bin2hex((string) inet_pton($ip)))));
+            $hexa = bin2hex((string) inet_pton($ip));
+
+            return preg_match(self::IPV4_CACHEE, $hexa) === 1 ? null : implode('.', array_reverse(str_split($hexa)));
         }
 
         return implode('.', array_reverse(explode('.', $ip)));

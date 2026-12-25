@@ -55,6 +55,8 @@ Au premier démarrage : `docker inspect --format '{{.HostConfig.CapDrop}} {{.Hos
 ## Suspensions : en mémoire du moteur
 Les suspensions (« tout arrêter ») sont **perdues au redémarrage de KumoMTA**. La passerelle les garde notées et refuse toujours les nouveaux envois (503 `espace_en_pause`), mais **les messages déjà en file ne sont plus retenus**. Après tout redémarrage pendant une pause : relancer la commande `pause` (elle repose la suspension), puis vérifier la file.
 
+**Après tout changement de `/etc/axion-envoi/sources.json`** : `systemctl restart kumomta-envoi.service`. D'ici là, les envois concernés attendent. Envoi arrêté : relancer `pause` juste après (`envoi:tout-arreter` côté CRM), car ce redémarrage efface les suspensions du moteur.
+
 Si `pause` répond 502 et que la passerelle alerte `sources_invalides` : les sources lisibles ou déjà vues sont suspendues, mais `/etc/axion-envoi/sources.json` est faux. Le corriger, relancer `pause`, puis vérifier la file.
 
 ## `flush ruleset`

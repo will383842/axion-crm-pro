@@ -5,6 +5,7 @@ use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\AuteurRegistre;
 use Tests\Support\CasNombreux;
 use Tests\Support\DnsFictif;
 use Tests\Support\EspaceValide;
@@ -83,13 +84,16 @@ test('DNS fictif : un nom ne se résout pas, tout le reste de la garde SSRF tien
         ->and(SsrfGuard::verifier('https://zz-temoin.test:8080/', [80, 443])['reason'])->toBe('deny_port:8080');
 });
 
-test('nettoyage d un espace validé : tenu par la transaction du test, il échoue vite au lieu d attendre sans fin', function () {
+test('nettoyage d un espace validé : tenu par la transaction du test, il échoue vite au lieu d attendre sans fin', function (bool $parSonAuteur) {
     $proprio = DB::connection('pgsql_owner');
     $espace = fn () => $proprio->table('workspaces')->where('id', $this->espace);
     $this->espace = (string) Str::uuid();
     $espace()->insert(['id' => $this->espace, 'name' => 'ZZ Tenu', 'slug' => 'zz-tenu-' . substr($this->espace, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
     try {
-        DB::table('workspaces')->where('id', $this->espace)->lockForUpdate()->first(); // ce que ferait une écriture du test dans cet espace
+        // Ce que ferait une écriture du test dans cet espace, ou sur son auteur fictif, que le nettoyage retire en premier.
+        $parSonAuteur
+            ? DB::table('users')->where('id', AuteurRegistre::pour($this->espace, 'pgsql_owner'))->lockForUpdate()->first()
+            : DB::table('workspaces')->where('id', $this->espace)->lockForUpdate()->first();
         $debut = microtime(true);
         expect(fn () => EspaceValide::retirer($this->espace))->toThrow(QueryException::class, '55P03')
             ->and(microtime(true) - $debut)->toBeLessThan(20.0)->and($espace()->exists())->toBeTrue();
@@ -101,4 +105,4 @@ test('nettoyage d un espace validé : tenu par la transaction du test, il échou
 
     expect($espace()->exists())->toBeFalse()
         ->and($proprio->scalar("SELECT current_setting('lock_timeout') || ' ' || current_setting('session_replication_role')"))->toBe('0 origin'); // réglages rendus
-});
+})->with(['l espace' => [false], 'son auteur' => [true]]);

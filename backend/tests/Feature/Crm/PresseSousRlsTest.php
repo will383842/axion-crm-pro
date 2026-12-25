@@ -7,6 +7,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\EspaceValide;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -44,9 +45,10 @@ test('sous axion_app, l harmonisation cree la fiche protegee, le contact du jour
     $espace = (string) Str::uuid();
     $marque = substr(str_replace('-', '', $espace), 0, 6);
     $slug = 'zz-presse-rls-' . $marque;
+    // Le premier espace créé : c'est là qu'une commande sans `--workspace` range son passage. Il repart ainsi avec l'espace du test.
     $owner->table('workspaces')->insert([
         'id' => $espace, 'slug' => $slug, 'name' => 'ZZ presse RLS', 'settings' => '{}',
-        'cost_cap_eur' => 100, 'is_active' => true, 'created_at' => now(), 'updated_at' => now(),
+        'cost_cap_eur' => 100, 'is_active' => true, 'created_at' => '2000-01-01', 'updated_at' => now(),
     ]);
     config(['crm.ingest.business_workspace' => $slug]);
 
@@ -93,22 +95,6 @@ test('sous axion_app, l harmonisation cree la fiche protegee, le contact du jour
     } finally {
         DB::setDefaultConnection($precedente);
         @unlink($fichier);
-        // Les fiches sont PROTÉGÉES : leur suppression passe par la levée
-        // volontaire du déclencheur, dans une transaction.
-        $owner->transaction(function () use ($owner, $espace): void {
-            $owner->statement("SET LOCAL app.autoriser_suppression_protegee = 'on'");
-            // `business_events` est en ajout seul : déclencheur suspendu le temps du nettoyage (transaction).
-            $owner->statement('ALTER TABLE business_events DISABLE TRIGGER USER');
-            $owner->table('journalists')->where('workspace_id', $espace)->delete();
-            $owner->table('media')->where('workspace_id', $espace)->delete();
-            foreach (['company_tag', 'contacts', 'activities', 'scraper_runs', 'business_events', 'contacts_retires'] as $table) {
-                $owner->table($table)->where('workspace_id', $espace)->delete();
-            }
-            $owner->table('companies')->where('workspace_id', $espace)->delete();
-            $owner->table('contacts_retires')->where('workspace_id', $espace)->delete();
-            $owner->table('tags')->where('workspace_id', $espace)->delete();
-            $owner->table('workspaces')->where('id', $espace)->delete();
-            $owner->statement('ALTER TABLE business_events ENABLE TRIGGER USER');
-        });
+        EspaceValide::retirer($espace);
     }
 });

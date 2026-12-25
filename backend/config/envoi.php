@@ -16,6 +16,9 @@ return [
     // R09 : fenêtre (jours) dans laquelle la date d'un envoi de campagne peut être choisie (demain à +90 jours).
     'campagne_date_fenetre_jours' => 90,
 
+    // Témoin de restauration et journal hors base : HORS de PostgreSQL, sur le volume `storage` commun à l'API, aux files et au planificateur.
+    'hors_base_dossier' => storage_path('app/envoi-hors-base'),
+
     'reel_actif' => filter_var(env('ENVOI_REEL_ACTIF', false), FILTER_VALIDATE_BOOLEAN) === true,
     // Bornés à [0, 300] en V0 (App\Envoi\PasserelleLocale::PLAFOND_MAX) : au-delà, injection refusée.
     'plafond_jour' => (int) env('ENVOI_PLAFOND_JOUR', 20),
@@ -119,11 +122,12 @@ return [
     'dns' => [
         'domaines' => (array) (json_decode((string) env('ENVOI_DNS_DOMAINES', '{}'), true) ?: []),
     ],
-    // K13 : surveillance des listes noires. Les serveurs de noms du SYSTÈME (resolv.conf) doivent
-    // tous être locaux et non relayés (pas 127.0.0.11 de Docker) : Spamhaus refuse les résolveurs
-    // publics, le contrôle est alors « non fiable ». Plus aucun réglage de résolveur ici : on ne
-    // déclare pas ce que `dns_get_record()` n'utiliserait pas.
+    // K13 : surveillance des listes noires. Spamhaus refuse les résolveurs publics, et un conteneur ne voit
+    // que le relais de Docker : le code interroge donc DIRECTEMENT le résolveur dédié donné ici, et lui seul.
     'listes_noires' => [
+        // Adresse PRIVÉE ou LOCALE, « adresse » ou « adresse:port » (docs/envoi/resolveur-listes-noires.md).
+        // Vide (défaut), publique ou relais Docker (127.0.0.11) : contrôle « non fiable », jamais vert.
+        'resolveur' => trim((string) env('LISTES_NOIRES_RESOLVEUR', '')),
         // « Non fiable » sans interruption au-delà de ce délai : domaine/IP traité comme en pause (fail-closed).
         'non_fiable_bloque_apres_minutes' => (int) env('ENVOI_LISTES_NON_FIABLE_BLOQUE_APRES_MINUTES', 30),
         'zones_ip' => ['zen.spamhaus.org'],

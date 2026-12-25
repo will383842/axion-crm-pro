@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Liens;
 
+use App\Crm\Collecte\AgentCollecte;
 use App\Envoi\Dns\ResolveurDns;
 use App\Envoi\Dns\ResolveurDnsSysteme;
 use Illuminate\Support\Facades\Http;
@@ -35,7 +36,7 @@ final class SondeLiens
         $epingle = str_contains($adresses[0], ':') ? '[' . $adresses[0] . ']' : $adresses[0];
         foreach (['https' => 443, 'http' => 80] as $schema => $port) {
             try {
-                $code = Http::connectTimeout(4)->timeout(8)->withoutRedirecting()->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; verification-liens/1.0)'])
+                $code = Http::connectTimeout(4)->timeout(8)->withoutRedirecting()->withHeaders(['User-Agent' => AgentCollecte::userAgent()])
                     ->withOptions(['proxy' => '', 'curl' => [
                         CURLOPT_RESOLVE => [$hote . ':' . $port . ':' . $epingle],
                         CURLOPT_MAXFILESIZE => 65536,

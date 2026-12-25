@@ -580,6 +580,8 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nftables
+          # Sans lua5.4, l'essai « jamais une autre IP » ne se joue pas : lancer-tests.sh le compte rouge.
+          sudo apt-get install -y --no-install-recommends lua5.4
           # Le garde de périmètre compare à origin/main : on s'assure qu'elle existe.
           git fetch --no-tags --prune --unshallow origin 2>/dev/null || true
           git fetch --no-tags origin main:refs/remotes/origin/main

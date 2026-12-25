@@ -2,6 +2,7 @@
 
 namespace App\Crm\Collecte\Recette;
 
+use App\Crm\Collecte\AgentCollecte;
 use App\Crm\Collecte\LecteurHonnete;
 use App\Crm\Collecte\Moteur\Rythme;
 use App\Crm\Collecte\Moteur\Transport;
@@ -102,7 +103,7 @@ final class DetectionAuto
             return [];
         }
         $txt = $r['corps'];
-        $regles = LecturePageAccueil::robotsAutorise($txt, LecturePageAccueil::AGENT_ROBOTS, '/');
+        $regles = LecturePageAccueil::robotsAutorise($txt, AgentCollecte::jetonRobots(), '/');
         $declares = [];
         if (preg_match_all('/^\s*sitemap\s*:\s*(\S+)/im', substr($txt, 0, 100_000), $m) > 0) {
             foreach ($m[1] as $u) {

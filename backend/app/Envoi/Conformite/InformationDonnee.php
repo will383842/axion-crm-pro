@@ -16,7 +16,8 @@ use Illuminate\Support\Facades\DB;
  *
  *  - Au départ (`noterDepart`, transaction de réservation) : le message FINAL est relu ; le journal dit s'il porte la mention entière.
  *  - `livre` : la date est posée. C'est l'état le plus sûr : « accepté » dit seulement que NOTRE serveur a pris le message.
- *    La date est celle du départ (l'événement n'en donne pas, et peut être lu des jours plus tard).
+ *    La date est celle du départ (l'événement n'en donne pas, et peut être lu des jours plus tard). Si la passerelle a noté l'acceptation,
+ *    seules les compositions ANTÉRIEURES comptent : une reprise recompose le message (autre date, devenu témoin, mention perdue), rien ne repart.
  *  - `rebond` (dur, mou, observé ; serveur ou relève) : avant la livraison, il l'empêche ; après, il retire la date posée par CE message
  *    et elle seule. Sans cela, une adresse corrigée rouvrirait une personne jamais informée. La date retirée reste au journal.
  *  - Plusieurs messages livrés : la date la plus ancienne ; au rebond, celle d'un autre message livré prend la place.
@@ -45,9 +46,11 @@ final class InformationDonnee
     public function livre(string $ws, string $idInjection): void
     {
         $d = $this->dossier($ws, $idInjection);
-        $le = $d === null ? null : $this->dateDuDepart($ws, $d);
-        // « reserve » : issue incertaine ou conclusion pas encore écrite ; la livraison prouve le départ. Refusé ou reporté : contradictoire.
-        if ($d === null || $le === null || ! in_array($d->statut, ['envoye', 'reserve'], true)
+        $acceptation = $d === null ? null : $this->acceptation($ws, $d->cle);
+        $le = $d === null ? null : $this->dateDuDepart($ws, $d, $acceptation);
+        // « reserve » : issue incertaine ou conclusion pas encore écrite ; la livraison prouve le départ. Refusé : contradictoire. Reporté :
+        // aussi, sauf si la passerelle a noté l'acceptation (processus arrêté juste après, puis porte refermée : témoins, « Tout arrêter »).
+        if ($d === null || $le === null || ! ($d->statut === 'reporte' ? $acceptation !== null : in_array($d->statut, ['envoye', 'reserve'], true))
             || $this->lignes($ws, [self::REBOND, self::DONNEE], [$d->cle], $d->cree_le)->exists()) {
             return;
         }
@@ -136,10 +139,26 @@ final class InformationDonnee
         return $contact === null ? null : (object) [...(array) $m, ...(array) $contact, 'cle' => $cle];
     }
 
-    /** Date de la DERNIÈRE composition (un message retenu ou repris est recomposé), si toutes portaient la mention et qu'aucune n'allait à un témoin. */
-    private function dateDuDepart(string $ws, \stdClass $d): ?string
+    /** Numéro de la ligne du journal où la passerelle a noté l'acceptation de ce message ; null : aucune, ou issue restée inconnue. */
+    private function acceptation(string $ws, string $cle): ?int
     {
-        $departs = $this->lignes($ws, [self::MENTION], [$d->cle], $d->cree_le)->orderByDesc('id')->pluck('details')
+        $place = app(DepotSocle::class)->cleReservation($ws, $cle);
+        // Une commande par requête : les index uniques sont partiels, un « IN » sur les deux n'en prend aucun et lit toute la commande.
+        $lue = fn (string $commande): mixed => DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->where('commande', $commande)
+            ->where('cle_idempotence', $place)->where('statut', 'acceptee')->value('id');
+        $id = $lue('injection_issue') ?? $lue('injection_confirmee');
+
+        return $id === null ? null : (int) $id;
+    }
+
+    /**
+     * Date de la DERNIÈRE composition (un message retenu ou repris est recomposé), si toutes portaient la mention et qu'aucune n'allait à
+     * un témoin. Acceptation connue : seulement celles d'avant, le message parti est l'une d'elles.
+     */
+    private function dateDuDepart(string $ws, \stdClass $d, ?int $acceptation): ?string
+    {
+        $departs = $this->lignes($ws, [self::MENTION], [$d->cle], $d->cree_le)
+            ->when($acceptation !== null, fn (Builder $q) => $q->where('id', '<', $acceptation))->orderByDesc('id')->pluck('details')
             ->map(fn ($d): array => (array) json_decode((string) $d, true));
         $surs = $departs->every(fn (array $d): bool => $d['complete'] === true && $d['temoin'] === false);
 

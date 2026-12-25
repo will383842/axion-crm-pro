@@ -57,7 +57,7 @@ Aucun prix, aucun secret, aucune référence d'achat dans cette liste. Cocher ch
 | 7 | S'inscrire à **Postmaster Tools** (Google) et à **SNDS / JMRP** (Microsoft) pour les 12 domaines et les 3 IP | — | J-21 |
 | 8 | Créer les **boîtes témoins** chez les fournisseurs à tester (jamais d'adresse dans le dépôt) | `<FOURNISSEUR_TEMOIN>` | J-20 |
 | 9 | Prendre la **décision juridique D11** (adresses générales, repli) : écrite, datée ; sans elle `envoi.repli_generique` reste éteint | — | avant J0 |
-| 10 | Donner le **feu vert écrit** à l'écran « Feu vert », puis poser `ENVOI_REEL_ACTIF=true` soi-même, **sur les deux serveurs** (passerelle, puis CRM) | — | J0 |
+| 10 | Poser `ENVOI_REEL_ACTIF=true` soi-même, **sur les deux serveurs** (passerelle, puis CRM), **mode témoins actif** (voir « Écrire aux témoins AVANT le feu vert ») ; puis, trois jours verts plus tard, donner le **feu vert écrit** à l'écran « Feu vert » | — | J-3, puis J0 |
 
 Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais dans le dépôt ; le modèle est `.env.example`) :
 `ENVOI_REEL_ACTIF`, `ENVOI_PLAFOND_JOUR`, `ENVOI_RELEVE_ACTIF`, `ENVOI_FOURRE_TOUT_ESPACE`, `ENVOI_FOURRE_TOUT_BOITES`, `ENVOI_TEMOINS_RELEVE_ACTIF`,
@@ -328,8 +328,8 @@ même pour un domaine qu'on n'utilise plus.
   Une fois par fournisseur, **six en tout** : `gmail`, `google_workspace`, `outlook_com`, `microsoft_365`, `yahoo`, `orange`.
 - Poser ensuite `ENVOI_TEMOINS_RELEVE_ACTIF=true`, `ENVOI_RELEVE_ACTIF=true`, `ENVOI_SANTE_ACTIF=true`, puis `recreer`.
   Sans effet tant que `ENVOI_REEL_ACTIF` est faux.
-- Contrôle : `php artisan envoi:temoins-lister <ID_ESPACE>` montre les six témoins. `php artisan envoi:sante` répond encore « KO : aucun adaptateur
-  réel » : c'est normal, il ne passe au vert qu'au J0.
+- Contrôle : `php artisan envoi:temoins-lister <ID_ESPACE>` montre les six témoins. `php artisan envoi:sante` répond « KO : aucun adaptateur
+  réel » tant que `ENVOI_REEL_ACTIF` est éteint : c'est normal. Il doit passer au vert dès l'allumage de J-3, les essais aux témoins en ont besoin.
 - Retour arrière : remettre les trois interrupteurs à `false`, puis `recreer`. **Jamais `envoi:temoins-off` ici** : cette commande ouvre l'envoi aux vrais destinataires (étape 9 du J0) ; elle est refusée sans feu vert accordé.
 
 ## J-3 — trois jours témoins verts
@@ -341,8 +341,8 @@ reçu : ces saisies ouvrent l'envoi.
 - Retour arrière : toute journée rouge remet le compte à zéro ; ne pas poursuivre.
 
 ## J-1 — essai à blanc
-- Commandes : `php artisan envoi:valider-tableau <ID_ESPACE>` puis `php artisan envoi:essai-a-blanc <ID_ESPACE>` (données fictives, faux serveur),
-  `ENVOI_REEL_ACTIF` toujours `false`.
+- Commandes : `php artisan envoi:valider-tableau <ID_ESPACE>` puis `php artisan envoi:essai-a-blanc <ID_ESPACE>` (données fictives, faux serveur).
+  À faire **avant** de poser `ENVOI_REEL_ACTIF` (J-3) : un essai vaut 7 jours. Au-delà, le refaire ; il n'emprunte jamais le vrai serveur.
 - Contrôle : « Essai à blanc réussi », code 0.
 - Retour arrière : aucun, rien n'est parti ni conservé.
 
@@ -363,13 +363,16 @@ remplit. Un onglet vide la veille ne prouve donc rien ; le contrôle se fait à 
 
 ## J0 — bascule (le fondateur, lui seul)
 0. Relire `limites_version` (réponse signée de `/v1/sante`, section « garde-fous ») : absente ou inattendue, stop.
-1. Avant tout : la ligne 9 (décision juridique D11) et la ligne 10 (feu vert écrit) du tableau sont faites. Sinon, stop.
+1. Avant tout : la ligne 9 du tableau (décision juridique D11) est faite et les trois jours de témoins (J-3) sont verts. Sinon, stop. Le feu vert écrit se donne à l'étape 3.
 2. Relancer la batterie des preuves à l'écran « Feu vert » (moins de 15 minutes avant le feu vert) : tout vert.
 3. Accorder le feu vert à l'écran.
-4. **Le fondateur allume, dans cet ordre.** Sans le premier geste, la passerelle refuse chaque message (503) : rien ne part, rien n'est perdu.
+4. **Le fondateur allume, dans cet ordre.** Fait dès J-3 pour les témoins : au J0, refaire seulement les contrôles.
+   - **Une seule fois, au tout premier démarrage**, si la base n'a jamais été restaurée et n'a jamais envoyé :
+     `php artisan envoi:restauration-rattraper --premiere-pose --auteur=<QUI>`. Sans ce témoin, l'envoi reste fermé, essais aux témoins compris (`runbook-restauration.md`).
+   - Ensuite la passerelle, puis le CRM. Passerelle éteinte, chaque message est refusé (503) : rien ne part, rien n'est perdu.
    - Serveur d'envoi : la ligne exactement `ENVOI_REEL_ACTIF=true`, une seule fois et sans espace, dans `/etc/passerelle/passerelle.env`, puis `systemctl restart axion-passerelle`. Contrôle :
      `./installer-passerelle.sh --verifier` rend 0 et affiche « envoi reel : ALLUME », sans avertissement sur `PASSERELLE_KUMO_URL`.
-     « a reecrire » : corriger les lignes citées. « redemarrage a faire » : relancer le service. Rien ne part encore : le CRM est éteint.
+     « a reecrire » : corriger les lignes citées. « redemarrage a faire » : relancer le service. À J-3, rien ne part encore : le CRM est éteint. Au J0, il est déjà allumé.
    - Serveur du CRM : `ENVOI_REEL_ACTIF=true` et `ENVOI_K1_ACTIF=true` dans `.env`.
 5. Sur le serveur du CRM : `recreer`, puis le contrôle des trois conteneurs (début du document) pour ces deux variables.
 6. Commande : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo`. Puis `php artisan envoi:sante` : « OK ».
@@ -397,6 +400,25 @@ Accorder n'est plus demandé ; **continuer** l'est, à chaque cycle et à chaque
 
 La raison est dans le journal du CRM : « envoi.cycle : espace sauté », champ `points`. La journée des six témoins n'est plus à saisir chaque jour
 pour continuer ; un message en indésirables chez un témoin met toujours en pause.
+
+## Écrire aux témoins AVANT le feu vert (J-3, trois jours de suite)
+`php artisan envoi:temoins-envoyer <ID_ESPACE> --auteur=<QUI>` : un message d'essai par témoin et par jour (six au plus), par la vraie chaîne. Geste humain :
+jamais planifié, jamais à l'écran. Un prospect, un contact ou une adresse opposée ne reçoit rien par ce chemin, et les campagnes attendent toujours le feu vert.
+
+1. Une fois, avant le premier jour : tous les points de l'écran « Feu vert » verts, **sauf** ceux que seuls ces messages prouvent (trois journées, arrivée en
+   boîte, bouton de désinscription, rapports DMARC) ; `php artisan envoi:essai-a-blanc <ID_ESPACE>` (il vaut 7 jours) ; aucune fiche du CRM, dans aucun espace, à l'adresse d'un témoin.
+2. `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo`. Puis **le fondateur** pose `ENVOI_REEL_ACTIF=true` et `ENVOI_K1_ACTIF=true`, comme au J0
+   (étapes 4 et 5 ; ce jour-là, elles seront déjà faites). Le mode témoins reste actif : ne pas lancer `envoi:temoins-off`. Attendre cinq minutes (premier contrôle `envoi:sante`).
+   **Cet interrupteur allume aussi, dès maintenant** : la relève des boîtes, des fourre-tout et des témoins, le tirage des événements et la supervision (chacun si
+   le sien est posé), le blocage des liens, les **vrais courriels de code de connexion**, et la **prospection LinkedIn réelle** si son propre interrupteur est allumé. Vérifier ce dernier avant.
+3. Chaque jour, entre 8 h et 19 h : `php artisan envoi:controle-dns && php artisan envoi:listes-noires:controler`, puis la commande **dans les 15 minutes**.
+4. Dans chaque boîte : dossier de réception, authentification, bouton de désinscription, **cliquer**. Relancer la commande : elle ne renvoie rien et donne l'heure de
+   chaque désinscription reçue. Puis saisir la journée réelle (`envoi:temoins-journee`, section « J-3 »). Ce clic est noté au journal et n'oppose personne : le témoin
+   doit recevoir le lendemain, et le registre d'opposition ne compte que de vraies personnes. Répondre « STOP », en revanche, oppose vraiment le témoin.
+- Contrôle : **code 0**, six lignes « envoyé ». Sinon le tableau dit la raison ; corriger et relancer, un témoin déjà servi ne reçoit pas deux fois.
+- Ces messages ne comptent ni comme prospection, ni comme information donnée, ni dans la montée en charge ; ils comptent dans le plafond du jour.
+- Limite : seul le premier domaine de prospection avec une boîte active est éprouvé, celui par lequel partent les campagnes.
+- Retour arrière : `php artisan envoi:tout-arreter <ID_ESPACE>`. `envoi:reprendre` fonctionne sans feu vert tant que l'espace n'est jamais sorti des témoins.
 
 ## Revenir aux témoins (à tout moment)
 `php artisan envoi:temoins-on <ID_ESPACE> --auteur=<QUI> --motif="<10 à 500 caractères, sans adresse>"`

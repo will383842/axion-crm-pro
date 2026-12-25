@@ -1,6 +1,8 @@
 import axios from 'axios';
 import type { ScraperImplementation, ScrapeRequestJob } from './base';
 import type { ScrapeResult } from '../bridge/result-sender';
+import { userAgent } from '../config/agent';
+import { jugeRobots } from '../utils/robots';
 import { ensureSsrf } from '../utils/ssrf-guard';
 
 /**
@@ -25,6 +27,11 @@ export class HttpSourceScraper implements ScraperImplementation {
 
     const url = this.buildUrl(siren);
     await ensureSsrf(url);
+
+    // V1-17 : societe.com est un SITE (les autres sources sont des API) : sa page n'est demandée que si robots.txt le permet.
+    if (this.source === 'societe-com' && !(await this.robotsPermet(url))) {
+      return { status: 'failed', payload: {}, emails: [], phones: [], error: 'robots_interdit' };
+    }
 
     try {
       const resp = await axios.get(url, {
@@ -57,6 +64,13 @@ export class HttpSourceScraper implements ScraperImplementation {
     }
   }
 
+  private robotsPermet(url: string): Promise<boolean> {
+    return jugeRobots(async (u) => {
+      const r = await axios.get<string>(u, { timeout: 10_000, maxRedirects: 0, responseType: 'text', headers: { 'User-Agent': userAgent() }, validateStatus: () => true });
+      return { statut: r.status, corps: String(r.data), vers: r.headers['location'] as string | undefined };
+    })(url);
+  }
+
   private buildUrl(siren: string): string {
     switch (this.source) {
       case 'france-travail':
@@ -76,7 +90,7 @@ export class HttpSourceScraper implements ScraperImplementation {
 
   private buildHeaders(): Record<string, string> {
     const headers: Record<string, string> = {
-      'User-Agent': 'Axion-CRM-Pro/1.0 (+https://axion-crm-pro.com)',
+      'User-Agent': userAgent(),
       'Accept': 'application/json',
     };
 

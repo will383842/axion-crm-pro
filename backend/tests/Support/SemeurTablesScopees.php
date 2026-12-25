@@ -37,8 +37,8 @@ use Throwable;
 final class SemeurTablesScopees
 {
     /**
-     * Tables en ajout seul (trigger qui refuse DELETE) : `nettoyer()` les saute.
-     * Leurs lignes de test restent, sans clé étrangère vers `workspaces`.
+     * Tables en ajout seul (trigger qui refuse DELETE), sans clé étrangère vers `workspaces`. `nettoyer()` les vide
+     * comme celles de la liste suivante : rien ne le rappellerait, et d'autres fichiers comptent leurs lignes.
      *
      * @var list<string>
      */
@@ -208,7 +208,7 @@ final class SemeurTablesScopees
         'llm_use_cases',
         'notifications',
         // 2026-11-10 (envoi P0 L0) : socle local d'envoi. Le journal est en AJOUT SEUL
-        // (trigger) : le nettoyage ne peut pas le vider, voir APPEND_SEUL.
+        // (trigger) : voir APPEND_SEUL.
         'envoi_drapeaux',
         'envoi_journal_commandes',
         'envoi_temoins',
@@ -1454,10 +1454,7 @@ final class SemeurTablesScopees
         $owner->select('SELECT set_config(?, ?, false)', ['app.current_workspace_id', '']);
 
         foreach (array_reverse(self::ORDRE) as $table) {
-            if (in_array($table, self::APPEND_SEUL, true)) {
-                continue;
-            }
-            if (in_array($table, self::APPEND_SEUL_AVEC_FK, true)) {
+            if (in_array($table, [...self::APPEND_SEUL, ...self::APPEND_SEUL_AVEC_FK], true)) {
                 $owner->transaction(function () use ($owner, $table, $workspaceIds): void {
                     $owner->statement("ALTER TABLE {$table} DISABLE TRIGGER USER");
                     $owner->table($table)->whereIn('workspace_id', $workspaceIds)->delete();

@@ -27,6 +27,7 @@
 /backend/storage/framework/views/*
 /backend/storage/framework/testing/*
 /backend/storage/app/private/*
+/backend/storage/app/envoi-hors-base/
 .phpunit.cache
 .phpunit.result.cache
 auth.json

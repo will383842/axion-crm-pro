@@ -28,6 +28,8 @@ chk "options inconnues ou en trop refusees" eval "refuse2 --bizarre && refuse2 -
 chk "deux ecoutes : IP de gestion et boucle locale, aucune adresse generique" test "$(grep -E '^ *listen ' "$D/nginx.conf.modele" | tr -s ' ' | tr -d '\n')" = " listen <ip-gestion>:443 ssl; listen 127.0.0.1:8081;"
 chk "unite nginx : exige le pare-feu" grep -qx 'Requires=nftables.service' "$D/axion-passerelle-web.service"
 chk "unite php-fpm : compte sans droits" grep -qx 'User=axion-passerelle' "$D/axion-passerelle.service"
+# shellcheck disable=SC2016  # le texte du script, tel quel
+chk "temoin de bascule force sur le disque avant d'etre pose" grep -q 'sync "$TEMOIN.tmp" && mv -T "$TEMOIN.tmp" "$TEMOIN"' "$I"
 chk "aucun envoi active, trace coupee" non grep -Eq 'ENVOI_REEL_ACTIF *= *true|set -x' "$I"
 for c in 'TAILLE_MAX_INJECTION_BRUTE = 1_500_000;' 'TAILLE_MAX_CORPS = 65536;'; do chk "tailles nginx = tailles du code ($c)" grep -qF "$c" "$P/src/Passerelle.php"; done
 

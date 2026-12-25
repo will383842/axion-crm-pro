@@ -33,7 +33,7 @@ Dépôt public : uniquement des marqueurs (`<domaine-1>`, `<ip-envoi>`, `<ip-ges
 ### 4. Reconstruire sur un VPS vierge
 - Commander/ouvrir le VPS **est une décision d'achat : ESCALADE au responsable du projet** (même hébergeur, projet dédié à l'envoi ; plan B documenté dans l'ADR D1). Le script ne commande rien.
 - Ubuntu 24.04 seulement. **Amener le dépôt sur le VPS vierge** : depuis le poste d'administration, `git clone` du dépôt public (accès HTTPS sortant ouvert avant le pare-feu) puis `git checkout <commit>` où `<commit>` est le commit de `main` désigné par le responsable (relever le hash avec `git rev-parse HEAD` et le comparer à celui annoncé) ; à défaut, archive du même commit copiée par `scp`. Jamais une copie d'un autre serveur. Les valeurs réelles ne sont jamais dans le dépôt.
-- Poser `/etc/axion-envoi/valeurs.env` (hors dépôt, voir `infra/serveur-envoi/RUNBOOK.md`) avec les nouvelles IP.
+- Poser `/etc/axion-envoi/valeurs.env` (hors dépôt, voir `infra/serveur-envoi/RUNBOOK.md`) avec les nouvelles IP, toutes les IP d'envoi dans `IP_ENVOI`.
 - **Répétition à blanc de l'installateur** avant tout : `infra/serveur-envoi/installer.sh` SANS option (valide les valeurs, rend les modèles dans un dossier temporaire, ne modifie rien), puis le script de reconstruction à blanc ci-dessous.
 - Choisir deux **nouveaux** sélecteurs DKIM (jamais un ancien nom), puis, en root sur le nouveau serveur :
   ```

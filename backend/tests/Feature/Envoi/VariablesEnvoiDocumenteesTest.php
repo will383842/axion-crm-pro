@@ -207,6 +207,22 @@ it('contrôle l’envoi réel de la passerelle par --verifier, jamais par /proc 
         ->and((string) strstr((string) strstr($texte, '## Coupure'), '## Lever', true))->toContain('« envoi reel : ETEINT »');
 });
 
+it('dit comment poser le résolveur dédié et plusieurs IP, comment sortir d’un envoi tué, et sous quelle forme écrire passerelle.env', function () {
+    $jourj = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
+    $runbook = (string) file_get_contents(x9Racine() . '/infra/serveur-envoi/RUNBOOK.md');
+    $perdu = (string) file_get_contents(x9Racine() . '/docs/envoi/runbook-serveur-perdu.md');
+    $section = static fn (string $debut, string $fin): string => (string) strstr((string) strstr($jourj, $debut), $fin, true);
+
+    expect($section('## J-21 — IP inscrites', '## Commandes en lot'))->toContain('LISTES_NOIRES_RESOLVEUR=<IP_PRIVEE_RESOLVEUR>')
+        ->toContain('nom inverse')->toContain('DQS')->toContain('`non_fiables=0`')
+        ->and($section('## Commandes en lot', '## Facultatif'))->toContain('IP_ENVOI=<IP_ENVOI_1>,<IP_ENVOI_2>,<IP_ENVOI_3>')->toContain('sources.json')
+        ->and($section('## Revenir aux témoins', '## Coupure'))->toContain('envoi:perimer-reservations')
+        ->and($section('## J0 ', '## Après'))->toContain('exactement `ENVOI_REEL_ACTIF=true`')
+        ->and($jourj)->not->toMatch('/blocages? connus?/i')
+        ->and($runbook)->toContain('2 à 8 séparées par des virgules')->toContain('systemctl reset-failed axion-passerelle')
+        ->and($perdu)->toContain('toutes les IP d\'envoi dans `IP_ENVOI`');
+});
+
 it('ne cite que des commandes envoi:* dont les arguments et options existent', function () {
     $texte = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
     preg_match_all('/php artisan (envoi:[^`\n#&|;]+)/', $texte, $m);

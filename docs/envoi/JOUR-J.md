@@ -42,17 +42,6 @@ docker compose exec -T postgres psql -U axion -d axion_crm -c 'select id, name f
   `for s in api horizon scheduler; do docker compose exec -T $s printenv ENVOI_REEL_ACTIF; done` : trois fois la valeur voulue.
 - Un déploiement garde les réglages `ENVOI_*` de `.env` et le volume `storage`. Il **efface tout autre fichier** posé dans un conteneur.
 
-## Blocages connus : à lever AVANT de fixer une date
-
-Constatés dans le code, non contournables par cette procédure. Ne rien forcer : chacun demande une décision du responsable du projet, puis un lot.
-1. **Trois jours de témoins (J-3).** L'accord du feu vert exige trois jours de témoins verts, mais le CRM n'envoie rien, même à un témoin, avant cet
-   accord. Aucun moyen prévu ne fait donc partir les messages de ces trois jours.
-2. **Listes noires et contrôle des liens (J-21, J-1).** Ils exigent un résolveur DNS local. Dans un conteneur, c'est toujours le relais interne de
-   Docker, jugé non fiable : le contrôle reste rouge, et le feu vert avec lui.
-3. **Une seule IP d'envoi.** Le pare-feu n'en admet qu'une (`IP_ENVOI`), et le CRM ne dit pas laquelle utiliser : avec deux entrées dans
-   `sources.json`, tout message est refusé (`source_requise`). Jusqu'à ce lot, ne passer à `kumo` que les domaines de `<IP_ENVOI_1>` : les autres
-   partiraient de la mauvaise IP.
-
 ## À ACHETER / À FAIRE PAR LE FONDATEUR
 
 Aucun prix, aucun secret, aucune référence d'achat dans cette liste. Cocher chaque ligne (hors dépôt) avant l'étape citée.
@@ -79,7 +68,7 @@ Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais da
 `ENVOI_SERVEUR_CA_PATH`, `ENVOI_SERVEUR_CLIENT_CERT_PATH`, `ENVOI_SERVEUR_CLIENT_KEY_PATH`,
 `ENVOI_SERVEUR_EMPREINTE_CLE`, `ENVOI_SERVEUR_CONNECT_TIMEOUT`, `ENVOI_SERVEUR_TIMEOUT`,
 `ENVOI_SMTP_DELAI_4XX_MINUTES`, `ENVOI_SMTP_DELAI_BOITE_BLOQUEE_MINUTES`, `ENVOI_DNS_DOMAINES`,
-`ENVOI_LISTES_NON_FIABLE_BLOQUE_APRES_MINUTES`, `ENVOI_LISTES_IPS`, `ENVOI_SANTE_ACTIF`.
+`ENVOI_LISTES_NON_FIABLE_BLOQUE_APRES_MINUTES`, `ENVOI_LISTES_IPS`, `LISTES_NOIRES_RESOLVEUR`, `ENVOI_SANTE_ACTIF`.
 
 ## J-30 — achats (le fondateur)
 - Geste : lignes 1 à 4 du tableau ci-dessus.
@@ -249,12 +238,22 @@ Sans cette étape, tout envoi par `kumo` est refusé (`source_ambigue`) : il fau
 ## J-21 — IP inscrites et domaines reliés
 - Commandes : `php artisan envoi:ip-inventaire <ID_ESPACE> ajouter <IP_ENVOI_1> --flux=prospection` (`--flux=lettre` pour une IP de la lettre ; sans `--flux`, la commande refuse), puis
   `php artisan envoi:domaine-ip <ID_ESPACE> <DOMAINE_ENVOI_1> <IP_ENVOI_1>`. Pour 12 domaines et 3 IP : voir « Commandes en lot ».
-- Poser `ENVOI_LISTES_IPS` (`<IP_ENVOI_1>@<ID_ESPACE>`) et `ENVOI_LISTES_NON_FIABLE_BLOQUE_APRES_MINUTES`, puis `recreer`.
+- Poser `ENVOI_LISTES_IPS` (`<IP_ENVOI_1>@<ID_ESPACE>`) et `ENVOI_LISTES_NON_FIABLE_BLOQUE_APRES_MINUTES`.
+- Poser le résolveur dédié et `LISTES_NOIRES_RESOLVEUR=<IP_PRIVEE_RESOLVEUR>` (`docs/envoi/resolveur-listes-noires.md`), puis `recreer`. Sans lui, le contrôle
+  reste rouge et le feu vert fermé.
+  - **À prévoir plusieurs jours avant** : selon Spamhaus, ses miroirs publics refusent aussi les questions venant d'une IP au nom inverse générique, ce qui
+    est courant chez les hébergeurs. Un résolveur bien posé donne alors `sonde_ko`. Donner d'abord à l'IP de sortie du résolveur un nom inverse propre.
+  - Si cela ne suffit pas, il reste leur service DQS, que le CRM ne sait pas encore interroger. Sa clé fait partie du nom demandé : elle ne doit aller ni
+    dans la base, ni au journal. C'est un lot à part, pas un réglage.
 - Contrôle : chaque IP d'envoi est inscrite, chaque domaine est relié à une IP, puis
-  `php artisan envoi:listes-noires:controler` ne signale aucune IP listée. **Rouge en l'état** (`non_fiables`) : blocage connu n° 2.
+  `php artisan envoi:listes-noires:controler` rend le code 0, avec `listés=0` et `non_fiables=0`.
 - Retour arrière : « Tout arrêter » (`php artisan envoi:tout-arreter <ID_ESPACE>`). Ne PAS vider `ENVOI_LISTES_IPS` : une IP non déclarée n'est plus surveillée par la garde des listes noires (`GardeListes.php:12`), vider la liste ouvre la garde au lieu de la fermer.
 
 ## Commandes en lot (12 domaines, 3 IP)
+D'abord, sur le serveur d'envoi, avec plusieurs IP : dans `/etc/axion-envoi/valeurs.env`, `IP_ENVOI=<IP_ENVOI_1>,<IP_ENVOI_2>,<IP_ENVOI_3>` (sans espace), puis
+`installer.sh --oui` (avec `--avec-loghook` si le log hook est posé). `/etc/axion-envoi/sources.json` doit contenir les mêmes IP ; s'il existait déjà, le corriger à la main,
+puis `systemctl restart kumomta-envoi.service`. Chaque domaine part ensuite par l'IP qui lui est reliée ci-dessous ; un domaine sans IP n'envoie rien.
+
 À lancer sur le serveur du CRM, après le bloc du début, **une fois** les marqueurs remplacés. Chaque commande est répétée sans variante :
 elle refuse seule un doublon ou une IP inconnue. S'arrêter à la première erreur (`set -e`, entre parenthèses pour ne pas fermer la session), jamais « passer au suivant ».
 Les listes ci-dessous sont des exemples : les vraies valeurs ne sont que dans le terminal du serveur.
@@ -334,7 +333,8 @@ même pour un domaine qu'on n'utilise plus.
 - Retour arrière : remettre les trois interrupteurs à `false`, puis `recreer`. **Jamais `envoi:temoins-off` ici** : cette commande ouvre l'envoi aux vrais destinataires (étape 9 du J0) ; elle est refusée sans feu vert accordé.
 
 ## J-3 — trois jours témoins verts
-**Impossible en l'état : blocage connu n° 1.** Ne pas saisir une journée sans message réellement reçu : ces saisies ouvrent l'envoi.
+Les messages de ces trois jours partent par la section « Écrire aux témoins AVANT le feu vert ». Ne jamais saisir une journée sans message réellement
+reçu : ces saisies ouvrent l'envoi.
 - Commande, chaque jour, pour chacun des six fournisseurs : `php artisan envoi:temoins-journee <ID_ESPACE> <FOURNISSEUR_TEMOIN> --reception=inbox --auth-alignee --bouton-vu --post-effectif`
   (retirer l'option qui n'est pas constatée ; `--reception=indesirables` ou `absent` si le message n'est pas en boîte de réception).
 - Contrôle : écran « Feu vert », le point « Les 6 témoins sont verts 3 jours de suite » est « fait ».
@@ -351,7 +351,7 @@ Le blocage s'impose de lui-même dès que `ENVOI_REEL_ACTIF` est vrai. **L'ongle
 remplit. Un onglet vide la veille ne prouve donc rien ; le contrôle se fait à la main.
 1. Relire les liens de chaque campagne prête : chaque hôte est voulu et figure dans `hotes_liens` (`limites.json`).
 2. Allumer `ENVOI_LIENS_SURVEILLANCE_ACTIVE` **et** `ENVOI_LIENS_SONDE_ACTIVE` au moins une heure avant (voir « Contrôle des liens »), `recreer`, puis
-   lancer `php artisan envoi:liens:listes` et `php artisan envoi:liens:sonde`. Attendu (`douteux` reste rouge en l'état, blocage connu n° 2) : `listés=0 douteux=0`, puis `sans_réponse=0`. Le code 0
+   lancer `php artisan envoi:liens:listes` et `php artisan envoi:liens:sonde`. Attendu : `listés=0 douteux=0`, puis `sans_réponse=0`. Le code 0
    seul ne suffit pas, et « éteinte » n'est pas un contrôle.
    Elles contrôlent d'avance **tous** les hôtes des messages à venir des campagnes **programmées** (validées, pas seulement en brouillon) : corps,
    pied de message et lien de désinscription. Sous les compteurs, elles nomment les hôtes `listés`, `douteux` ou `sans réponse`, avec la raison.
@@ -367,9 +367,9 @@ remplit. Un onglet vide la veille ne prouve donc rien ; le contrôle se fait à 
 2. Relancer la batterie des preuves à l'écran « Feu vert » (moins de 15 minutes avant le feu vert) : tout vert.
 3. Accorder le feu vert à l'écran.
 4. **Le fondateur allume, dans cet ordre.** Sans le premier geste, la passerelle refuse chaque message (503) : rien ne part, rien n'est perdu.
-   - Serveur d'envoi : `ENVOI_REEL_ACTIF=true` dans `/etc/passerelle/passerelle.env`, puis `systemctl restart axion-passerelle`. Contrôle :
+   - Serveur d'envoi : la ligne exactement `ENVOI_REEL_ACTIF=true`, une seule fois et sans espace, dans `/etc/passerelle/passerelle.env`, puis `systemctl restart axion-passerelle`. Contrôle :
      `./installer-passerelle.sh --verifier` rend 0 et affiche « envoi reel : ALLUME », sans avertissement sur `PASSERELLE_KUMO_URL`.
-     « redemarrage a faire » : le fichier a changé depuis le démarrage, relancer le service. Rien ne part encore : le CRM est éteint.
+     « a reecrire » : corriger les lignes citées. « redemarrage a faire » : relancer le service. Rien ne part encore : le CRM est éteint.
    - Serveur du CRM : `ENVOI_REEL_ACTIF=true` et `ENVOI_K1_ACTIF=true` dans `.env`.
 5. Sur le serveur du CRM : `recreer`, puis le contrôle des trois conteneurs (début du document) pour ces deux variables.
 6. Commande : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo`. Puis `php artisan envoi:sante` : « OK ».
@@ -487,6 +487,6 @@ Une ligne par IP, à part : `<IP_ENVOI_1>`, `<IP_ENVOI_2>`, `<IP_ENVOI_3>` — i
 - `ENVOI_CONTROLE_LIENS` : `avertir` (défaut, journalise) ou `bloquer`. Dès que `ENVOI_REEL_ACTIF` est vrai, le blocage s'impose, quelle que soit cette valeur.
 - `ENVOI_LIENS_SITE_PRINCIPAL`, `ENVOI_LIENS_HOTES_LISTES` (hôtes signalés), `ENVOI_LIENS_DOMAINES_CLIENTS` (domaines réservés aux clients).
 - `ENVOI_OPERATEURS_PLATEFORME` : identifiants des opérateurs autorisés à forcer (vide = personne).
-- `ENVOI_LIENS_SURVEILLANCE_ACTIVE` (faux) : DBL et SURBL toutes les 15 minutes, site principal compris. Hôte listé = messages qui le portent suspendus, alerte, reprise manuelle par un opérateur. L'éteindre ne lève pas une suspension et rend la reprise impossible : une alerte critique le rappelle tant que des messages attendent ; la rallumer, attendre un passage favorable, puis reprendre. Exige un résolveur DNS LOCAL (ni le relais DNS de Docker, ni un résolveur public) : sinon tout est « douteux » et les messages avec lien attendent. À allumer au moins une heure avant le premier départ, puis vérifier `envoi:liens:listes` (code 0). Un passage en échec donne une alerte critique (une par heure au plus) ; si plus aucun contrôle favorable n'arrive, le séquenceur alerte aussi quand des messages attendent, en citant les hôtes de tous les messages retenus du cycle.
+- `ENVOI_LIENS_SURVEILLANCE_ACTIVE` (faux) : DBL et SURBL toutes les 15 minutes, site principal compris. Hôte listé = messages qui le portent suspendus, alerte, reprise manuelle par un opérateur. L'éteindre ne lève pas une suspension et rend la reprise impossible : une alerte critique le rappelle tant que des messages attendent ; la rallumer, attendre un passage favorable, puis reprendre. Exige le résolveur dédié (`LISTES_NOIRES_RESOLVEUR`, section « IP inscrites ») : sinon tout est « douteux » et les messages avec lien attendent. À allumer au moins une heure avant le premier départ, puis vérifier `envoi:liens:listes` (code 0). Un passage en échec donne une alerte critique (une par heure au plus) ; si plus aucun contrôle favorable n'arrive, le séquenceur alerte aussi quand des messages attendent, en citant les hôtes de tous les messages retenus du cycle.
 - `ENVOI_LIENS_SONDE_ACTIVE` (faux) : sonde HTTP horaire (`envoi:liens:sonde`). `ENVOI_LIENS_SONDE_ECHECS_MAX` (3) échecs de suite = « lien injoignable », alerte critique (une par panne, puis une par campagne qui attend cet hôte), nouvel essai toutes les 2 heures. Un lien de DÉSINSCRIPTION injoignable retient le message même en `avertir`. Un passage dure dix minutes au plus ; au-delà, les hôtes restants passent les premiers au suivant.
 - Éteindre la surveillance ne lève PAS une suspension : seule la reprise manuelle le fait, et elle exige un contrôle favorable de moins de 45 minutes, postérieur à la suspension : la surveillance doit donc être allumée.

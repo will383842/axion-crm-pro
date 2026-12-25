@@ -85,7 +85,7 @@ pare_feu() { local r; r="$(nft list chain inet filtre input 2>/dev/null)" && [[ 
 # Ecrit dans <fichier> les en-tetes d'un GET /v1/sante signe avec la premiere cle UTILISABLE de passerelle.env, selon les regles de
 # src/Configuration.php. Affiche le nombre de cles ignorees. Code 1 : aucune cle utilisable.
 entetes_signes() { # entetes_signes <fichier 0600> ; la cle ne passe ni en argument ni a l'ecran
-  local v; v="$(sed -n 's/^PASSERELLE_CLES=//p' "$ETC/passerelle.env" | tail -1)"; v="${v#\'}"; v="${v%\'}"
+  local v; v="$(reglage PASSERELLE_CLES)"
   # shellcheck disable=SC2016  # du PHP, pas du shell
   CLES="$v" php8.3 -r '
     $d = json_decode((string) getenv("CLES"), true); $bon = null; $ko = 0;
@@ -99,13 +99,30 @@ entetes_signes() { # entetes_signes <fichier 0600> ; la cle ne passe ni en argum
     echo "X-Envoi-Workspace: $ws\nX-Envoi-Timestamp: $t\nX-Envoi-Nonce: $n\nX-Envoi-Signature: k=$id,sha256=$s\n";' 3>&1 >"$1" 2>&3
 }
 
-# Dit si l'envoi reel est allume, d'apres passerelle.env lu comme systemd (derniere ligne, guillemets retires) et la seule valeur admise par
-# public/index.php : « true ». Code 1 si le fichier a change depuis le demarrage du service : il ne dit alors rien de ce qui tourne.
+# passerelle.env s'ecrit sous une forme stricte, que systemd et ce script lisent forcement de la meme facon : ENVOI_REEL_ACTIF une seule fois,
+# exactement « =true » ou « =false » (guillemets admis) ; ni ligne finie par une barre oblique inversee, ni retour chariot, ni guillemet
+# ouvert (systemd avalerait les lignes suivantes). Sinon code 1, avec les numeros de ligne, jamais leur contenu.
+env_strict() {
+  local mal
+  mal="$(LC_ALL=C awk -v a="'" '
+    /\r/ || /\\$/ { mal[NR] }
+    /^[ \t]*([#;]|$)/ { next }
+    /ENVOI_REEL_ACTIF/ { if (vu++ || ($0 !~ /^ENVOI_REEL_ACTIF=(true|false|"true"|"false")$/ && $0 !~ ("^ENVOI_REEL_ACTIF=" a "(true|false)" a "$"))) mal[NR] }
+    { v = $0; sub(/^[^=]*=?[ \t]*/, "", v)
+      if (v ~ ("^" a) && v !~ ("^" a "[^" a "]*" a "[ \t]*$")) mal[NR]
+      if (v ~ /^"/ && v !~ /^"([^"\\]|\\.)*"[ \t]*$/) mal[NR] }
+    END { for (i = 1; i <= NR; i++) if (i in mal) l = l " " i; if (!vu) l = l " (ENVOI_REEL_ACTIF absent)"; print substr(l, 2) }' "$ETC/passerelle.env")" || mal="illisible"
+  [[ -n $mal ]] || return 0
+  echo "DEFAUT passerelle.env, ligne(s) $mal a reecrire : ENVOI_REEL_ACTIF une seule fois, sans espace, =true ou =false ; guillemets fermes ; pas de barre oblique inversee en fin de ligne"
+  return 1
+}
+# Dit si l'envoi reel est allume : seule valeur admise par public/index.php, « true ». Code 1 si le fichier a change depuis le demarrage du service : il ne dit alors rien de ce qui tourne.
 # (/proc/<pid>/environ ne peut pas servir : php-fpm ecrit son titre par-dessus.) %z suit aussi un remplacement par une copie ancienne.
-reglage() { sed -nE "s/^[[:space:]]*$1=//p" "$ETC/passerelle.env" | tail -1 | sed -E "s/[[:space:]]+\$//; s/^'(.*)'\$/\1/; s/^\"(.*)\"\$/\1/"; }
+reglage() { sed -nE "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$ETC/passerelle.env" | tail -1 | sed -E "s/[[:space:]]+\$//; s/^'(.*)'\$/\1/; s/^\"(.*)\"\$/\1/"; }
 envoi_reel() {
   local debut change
   systemctl is-active --quiet axion-passerelle.service || { echo "DEFAUT envoi reel : service arrete, rien a en dire"; return 1; }
+  env_strict || return 1
   debut="$(date -d "$(systemctl show -p ExecMainStartTimestamp --value --timestamp=us+utc axion-passerelle.service)" +%s%6N 2>/dev/null)" || debut=0
   change="$(date -d "$(stat -c %z "$ETC/passerelle.env")" +%s%6N)" || return 1
   if ((change >= debut)); then echo "DEFAUT passerelle.env modifie, redemarrage a faire : systemctl restart axion-passerelle"; return 1; fi
@@ -159,6 +176,8 @@ EOF
   [[ -e /etc/axion-envoi/passerelle/limites.json ]] || echo "AVERTISSEMENT : limites.json absent : toute injection est refusee (503)"
   return "$ko"
 }
+
+if [[ $mode == --oui || $mode == --retour ]] && [[ -e $ETC/passerelle.env ]]; then env_strict >&2 || refus "reglages a corriger d'abord, rien n'est touche"; fi
 
 case "$mode" in
   --verifier)

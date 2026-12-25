@@ -19,6 +19,44 @@ ko=0; n=0
 chk() { local nom="$1"; shift; n=$((n+1)); if "$@" >/dev/null 2>&1; then echo "ok   $nom"; else ko=1; echo "ROUGE $nom"; fi; }
 non() { ! "$@"; }
 
+cat >"$t/bin/env-systemd" <<'E'
+#!/usr/bin/env python3
+# Lit un EnvironmentFile comme systemd 255 (src/basic/env-file.c ; compare au vrai sur 257 fichiers). Sortie separee par des octets nuls.
+import sys
+NL, BLANC = '\n\r', ' \t\n\r'
+s = open(sys.argv[1], encoding='utf-8', newline='').read()
+etat, cle, val, env = 'avant', '', '', {}
+def pose():
+    global etat, cle, val
+    env[cle.rstrip(BLANC)] = val.rstrip(BLANC) if etat == 'valeur' else val
+    etat, cle, val = 'avant', '', ''
+for c in s:
+    if etat == 'avant':
+        if c in '#;': etat = 'commentaire'
+        elif c not in BLANC: etat, cle = 'cle', c
+    elif etat == 'cle':
+        if c in NL: etat, cle = 'avant', ''
+        elif c == '=': etat = 'avant_valeur'
+        else: cle += c
+    elif etat in ('avant_valeur', 'valeur'):
+        if c in NL: pose()
+        elif c == '\\': etat = 'echappe'
+        elif etat == 'avant_valeur' and c in '\'"': etat = c
+        elif etat == 'valeur' or c not in BLANC: etat, val = 'valeur', val + c
+    elif etat == 'echappe': etat, val = 'valeur', val + ('' if c in NL else c)
+    elif etat == "'": etat, val = ('avant_valeur', val) if c == "'" else (etat, val + c)
+    elif etat == '"':
+        if c == '"': etat = 'avant_valeur'
+        elif c == '\\': etat = '"\\'
+        else: val += c
+    elif etat == '"\\': etat, val = '"', val + (c if c in '"\\`$' else '' if c == '\n' else '\\' + c)
+    elif etat == 'commentaire':
+        if c == '\\': etat = 'commentaire_echappe'
+        elif c in NL: etat = 'avant'
+    elif etat == 'commentaire_echappe': etat = 'avant' if c in NL else 'commentaire'
+if etat not in ('avant', 'cle') and 'comm' not in etat: pose()
+sys.stdout.write(''.join(f'{k}={v}\0' for k, v in env.items()))
+E
 cat >"$t/bin/systemctl" <<'E'
 #!/usr/bin/env bash
 # systemctl d'essai : lance les vrais binaires d'apres les unites posees (ExecStart, EnvironmentFile, User, capacites, Requires).
@@ -27,12 +65,12 @@ val() { sed -n "s/^$2=//p" "/etc/systemd/system/$1"; }
 actif() { [[ -s $S/$1.pid ]] && kill -0 "$(cat "$S/$1.pid")" 2>/dev/null; }
 arreter() { if actif "$1"; then kill -QUIT "$(cat "$S/$1.pid")"; for _ in {1..80}; do actif "$1" || break; sleep .05; done; fi; : >"$S/$1.pid"; }
 lancer() {
-  local u="$1" usr f k w l; local -a envs=() pp cmd pre
+  local u="$1" usr f; local -a envs=() pp cmd pre
   if [[ " $(val "$u" Requires) " == *' nftables.service '* ]]; then nft list table inet filtre >/dev/null 2>&1 || return 1; fi
   usr="$(val "$u" User)"; install -d -o "${usr:-root}" "/run/$(val "$u" RuntimeDirectory)"
   read -ra pre <<<"$(val "$u" ExecStartPre)"; [[ ${#pre[@]} == 0 ]] || "${pre[@]}" || return 1
   f="$(val "$u" EnvironmentFile)"
-  if [[ -n $f ]]; then while IFS= read -r l; do [[ -z $l || $l == \#* ]] && continue; k="${l%%=*}"; w="${l#*=}"; w="${w#\'}"; envs+=("$k=${w%\'}"); done <"$f"; fi
+  if [[ -n $f ]]; then env-systemd "$f" >"$S/$u.env"; mapfile -d '' -t envs <"$S/$u.env"; fi
   if [[ -n $usr ]]; then pp=(setpriv --reuid "$usr" --regid "$usr" --groups "$(getent group www-data | cut -d: -f3)" --bounding-set=-all --no-new-privs)
   else pp=(setpriv --bounding-set=-all,+net_bind_service,+setuid,+setgid,+chown,+kill --no-new-privs); fi
   eval "cmd=($(val "$u" ExecStart))"; date -u '+%a %Y-%m-%d %H:%M:%S.%6N UTC' >"$S/$u.debut"
@@ -137,16 +175,29 @@ cles "{\"$ws\":\"courte\"}"; attendu "aucune bonne cle : toute requete est refus
 cp -p "$t/env.bon" "$E/passerelle.env"; systemctl restart axion-passerelle.service
 
 # --- « Envoi reel » : lu dans passerelle.env, et prouve par un redemarrage posterieur. Vrai php-fpm : son titre ecrase /proc/<pid>/environ.
-reel() { sed -i '/ENVOI_REEL_ACTIF=/d' "$E/passerelle.env"; printf '%b' "$1" >>"$E/passerelle.env"; }
+reel() { { grep -v ENVOI_REEL_ACTIF "$t/env.bon"; printf '%b' "$1"; } >"$E/passerelle.env"; }
 chk "temoin : /proc/<pid>/environ du vrai php-fpm ne dit rien" non grep -qa ENVOI_REEL_ACTIF "/proc/$(fpm)/environ"
 lance --verifier; attendu "envoi reel ferme : dit eteint" 0 "envoi reel : ETEINT"
 reel 'ENVOI_REEL_ACTIF=true\n'; lance --verifier; attendu "allume sans redemarrage : refuse" 1 "DEFAUT passerelle.env modifie, redemarrage a faire"
 chk "... et n'annonce ni allume ni eteint" non grep -Eq 'ALLUME|ETEINT' "$t/sortie"
 systemctl restart axion-passerelle.service; lance --verifier; attendu "allume puis redemarre : dit allume" 0 "envoi reel : ALLUME"
 chk "allume sans PASSERELLE_KUMO_URL : signale" grep -q 'PASSERELLE_KUMO_URL est vide' "$t/sortie"
-for v in "'true'\n:ALLUME" '"true"\n:ALLUME' 'true  \n:ALLUME' 'false\nENVOI_REEL_ACTIF=true\n:ALLUME' 'true\nENVOI_REEL_ACTIF=false\n:ETEINT' 'TRUE\n:ETEINT' '1\n:ETEINT' '\n:ETEINT'; do
-  reel "ENVOI_REEL_ACTIF=${v%:*}"; systemctl restart axion-passerelle.service; lance --verifier; attendu "valeur ${v%:*} : ${v##*:}" 0 "envoi reel : ${v##*:}"
-done
+# Ce que systemd a VRAIMENT donne au service, compare a ce que dit --verifier : le meme etat, ou un refus qui n'annonce rien.
+dit() { # dit <ALLUME|ETEINT|refus> <lignes>
+  reel "$2"; systemctl restart axion-passerelle.service; lance --verifier
+  local vrai=ETEINT; ! grep -qzx 'ENVOI_REEL_ACTIF=true' "$t/etat/axion-passerelle.service.env" || vrai=ALLUME
+  if [[ $1 == refus ]]; then attendu "refuse : $2" 1 "a reecrire"; chk "... n'annonce rien (en vrai : $vrai)" non grep -Eq 'ALLUME|ETEINT' "$t/sortie"
+  else attendu "$1 : $2" 0 "envoi reel : $1"; chk "... et c'est vrai" test "$vrai" = "$1"; fi
+}
+V=ENVOI_REEL_ACTIF
+dit ALLUME "$V='true'\n"; dit ALLUME "$V=\"true\"\n"; dit ETEINT "$V='false'\n"; dit ETEINT "# $V=true\n$V=false\n"
+dit refus "$V = true\n"; dit refus "$V= true\n"; dit refus "$V=true\n$V = false\n"; dit refus "AUTRE='{\"a\":1}\n$V=true\n"   # verdict du 25/12, 16:44
+dit refus "$V=false\n$V=true\n"; dit refus "$V=true \n"; dit refus " $V=true\n"; dit refus "$V=TRUE\n"; dit refus "$V=1\n"; dit refus "$V=\n"; dit refus ""
+dit refus "AUTRE=x\\\\\n$V=true\n"; dit refus "$V=true\n# note\\\\\n"; dit refus "$V=true\r\n"; dit refus "$V=true\n# note\r$V=false\n"; dit refus "AUTRE=\"x\n$V=true\n"; dit refus "AUTRE='x' 'y\n$V=true\n"
+dit ALLUME "AUTRE=l'an \"2\"\nAUTRE2=\"{\\\\\"a\\\\\":1}\"\n$V=true\n"
+reel "$V = true\n"; lance --verifier; chk "le numero de la ligne fautive est dit" grep -q "ligne(s) $(grep -n "^$V = " "$E/passerelle.env" | cut -d: -f1) a reecrire" "$t/sortie"
+chk "... sans jamais afficher le contenu du fichier" non grep -q 'cle-d-essai' "$t/sortie"
+avant="$(fpm)"; for m in --oui --retour; do lance "$m"; attendu "$m : passerelle.env a reecrire, refuse avant tout" 1 "rien n'est touche"; done; chk "... service non touche" test "$avant" = "$(fpm)"
 cp -p "$t/env.bon" "$E/passerelle.env"; lance --verifier; attendu "fichier remplace par une copie datee d'avant : redemarrage exige" 1 "redemarrage a faire"
 systemctl restart axion-passerelle.service
 

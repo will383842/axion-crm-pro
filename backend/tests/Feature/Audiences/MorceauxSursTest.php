@@ -124,6 +124,21 @@ test('morceau rejoué après un worker tué : ni double, ni segment daté sans l
     msComplet($this->fiches);
 });
 
+test('contrôle final : une fiche à deux contacts les garde tous les deux, sans ligne en trop ; une fiche absente est ajoutée même si un autre segment l\'a', function () {
+    [$double, $absente] = $this->fiches;
+    $contacts = array_map(fn (int $i): int => (int) DB::table('contacts')->insertGetId(['workspace_id' => $this->ws, 'company_id' => $double, 'last_name' => "Nom{$i}",
+        'email' => "nom{$i}@societe.example.test", 'email_status' => 'valid']), [1, 2]);
+    $autre = EmailAudience::create(['workspace_id' => $this->ws, 'name' => 'ZZ autre', 'criteria' => []]);
+    $taches = msCalculer();
+    msJouer(...array_slice($taches, 0, 3));
+    DB::table('audience_members')->insert(['audience_id' => $this->segment->id, 'company_id' => $double, 'workspace_id' => $this->ws]);
+    AudienceMember::where('company_id', $absente)->update(['audience_id' => $autre->id]);
+    msJouer($taches[3]);
+
+    msComplet([$double, ...$this->fiches]);
+    expect(AudienceMember::where('company_id', $double)->orderBy('contact_id')->pluck('contact_id')->all())->toBe($contacts);
+});
+
 test('critères changés pendant le calcul : il est refait avec les nouveaux, jamais daté avec les anciens', function (int $jouees) {
     $autres = [msFiche('11'), msFiche('11')];
     $anciennes = msCalculer();

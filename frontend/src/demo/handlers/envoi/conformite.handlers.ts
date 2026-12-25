@@ -28,6 +28,8 @@ interface Parametres {
   regles: S['Regles'];
   absence: S['ModeAbsence'];
   crm: S['ConnexionCrm'];
+  acces_demande: 'pose' | 'retire';
+  acces_enregistre_le: string | null;
 }
 
 const BLOC_ART_14 =
@@ -88,6 +90,8 @@ function zone() {
             'Aucun contact n’est supprimé : on marque « ne plus écrire ».',
           ],
         },
+        acces_demande: 'pose',
+        acces_enregistre_le: null,
       },
     ] satisfies Parametres[],
   }));
@@ -102,6 +106,11 @@ const ecrire = (patch: Partial<Parametres>): Parametres => {
   zone();
   return parametres().modifier('unique', patch)!;
 };
+
+function accesServeurs(): S['AccesServeurs'] {
+  const le = lire().acces_enregistre_le;
+  return { cle_posee: true, serveurs: [{ source: 'serveur-1', actif: true, acces: le === null ? 'aucun' : 'enregistre', enregistre_le: le }] };
+}
 
 function domaineDe(adresse: string): string {
   return adresse.includes('@') ? adresse.split('@')[1]! : adresse;
@@ -469,6 +478,27 @@ export const handlers: HttpHandler[] = [
   http.post(api('/envoi/reglages/connexion-crm/tester'), async () => {
     await delai();
     return HttpResponse.json({ ...ecrire({ crm: { ...lire().crm, etat: 'vert', derniere_synchro_le: maintenant().toISOString() } }).crm, contacts_vus: demoDb.contacts.compter() });
+  }),
+
+  // EM-13 : en démo, seul le code « 123456 » est accepté ; ce qui est saisi n'est ni gardé ni rendu.
+  http.get(api('/envoi/reglages/serveur-acces'), async () => {
+    await delai();
+    return HttpResponse.json(accesServeurs());
+  }),
+
+  http.post(api('/envoi/reglages/serveur-acces/code'), async ({ request }) => {
+    await delai();
+    const corps = (await request.json()) as { geste: 'pose' | 'retire' };
+    ecrire({ acces_demande: corps.geste });
+    return HttpResponse.json({ demande_id: crypto.randomUUID(), expire_le: new Date(maintenant().getTime() + 10 * 60_000).toISOString() }, { status: 202 });
+  }),
+
+  http.post(api('/envoi/reglages/serveur-acces/:id/confirmer'), async ({ request }) => {
+    await delai();
+    const { code } = (await request.json()) as { code?: unknown };
+    if (code !== '123456') return erreur(409, 'code_invalide', 'Code invalide, expiré, déjà utilisé ou trop d’essais : demandez un nouveau code.');
+    ecrire({ acces_enregistre_le: lire().acces_demande === 'pose' ? maintenant().toISOString() : null });
+    return HttpResponse.json(accesServeurs());
   }),
 
   http.get(api('/envoi/carnet'), async ({ request }) => {

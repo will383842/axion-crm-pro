@@ -228,8 +228,9 @@ final class ServiceReponses
 
     /**
      * Les adresses (empreintes) des réponses liées à l'une de ces fiches : celle qui a répondu, celle à qui on avait écrit. Jamais l'adresse
-     * générale d'une entreprise, ni par le message qu'elle a reçu au nom de cette personne : elle ne parle pas pour elle. Sauf si l'une de
-     * ces fiches y a aussi été inscrite en son nom (inscription ordinaire) : c'est alors également son adresse.
+     * générale d'une entreprise, ni par le message qu'elle a reçu au nom de cette personne : elle ne parle pas pour elle. Mais une
+     * adresse où l'une de ces fiches a été inscrite en son nom (inscription ordinaire) est la sienne, même générale, quel que soit le message
+     * auquel elle répond.
      *
      * @param  list<int>  $contacts
      * @return list<string>
@@ -244,12 +245,11 @@ final class ServiceReponses
             }
         }
 
-        $empreintes = array_values(array_unique(array_filter(array_map(trim(...), $empreintes))));
-        $inscrites = static fn (bool $repli): array => DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('empreinte_adresse', $empreintes)
-            ->where('repli_generique', $repli)->when(! $repli, static fn ($q) => $q->whereIn('contact_id', $contacts))
-            ->pluck('empreinte_adresse')->map(static fn ($e): string => trim((string) $e))->all();
+        $empreintes = array_filter(array_map(trim(...), $empreintes));
+        $inscrites = static fn (bool $repli, string $colonne, array $valeurs): array => DB::table('envoi_inscriptions')->where('workspace_id', $ws)
+            ->where('repli_generique', $repli)->whereIn($colonne, $valeurs)->pluck('empreinte_adresse')->map(static fn ($e): string => trim((string) $e))->all();
 
-        return array_values(array_diff($empreintes, array_diff($inscrites(true), $inscrites(false))));
+        return array_values(array_unique([...array_diff($empreintes, $inscrites(true, 'empreinte_adresse', array_values($empreintes))), ...$inscrites(false, 'contact_id', $contacts)]));
     }
 
     /** @return array<string, mixed>|null  null = réponse inconnue de cet espace */
@@ -525,6 +525,7 @@ final class ServiceReponses
      * `$leverDoute` : cette personne confirme répondre bien que l'adresse d'origine soit introuvable. Noté seulement si ce doute existe
      * (`DOUTE_LEVE`, avec son auteur) ; une réponse déjà reliée garde alors sa fiche. Rejouable. Fiche et doute se lisent sous le verrou :
      * si un collègue vient de relier ailleurs, son choix est gardé et le doute n'est pas levé (personne n'a confirmé pour cette fiche-là).
+     * Demandé, `doute_leve` le dit : faux si le doute retient encore la réponse.
      *
      * @return array{0: string, 1: ?array<string, mixed>} [état, résultat] : ok | inconnue | organisation_inconnue
      */
@@ -540,7 +541,8 @@ final class ServiceReponses
             return DB::transaction(function () use ($ws, $userId, $id, $prenom, $nom, $organisation, $provenance, $leverDoute, $email, $avant): array {
                 $this->verrou($ws, $id);
                 $l = $this->ligne($ws, $id) ?? $avant;
-                $doute = $leverDoute && $l->contact_id === $avant->contact_id && $this->refusDeRepondre($ws, $id) === 'origine_introuvable';
+                $retenue = $leverDoute && $this->refusDeRepondre($ws, $id) === 'origine_introuvable';
+                $doute = $retenue && $l->contact_id === $avant->contact_id;
                 $contactId = $leverDoute && $l->contact_id !== null ? $l->contact_id : DB::table('contacts')->where('workspace_id', $ws)->where('email', $email)->orderBy('id')->value('id');
                 if ($contactId === null) {
                     $societe = $organisation === null ? null : DB::table('companies')->where('workspace_id', $ws)
@@ -580,7 +582,7 @@ final class ServiceReponses
                     ]);
                 }
 
-                return ['ok', $this->resumeDe($ws, $id) + ['resume_crm' => null]];
+                return ['ok', $this->resumeDe($ws, $id) + ['resume_crm' => null] + ($leverDoute ? ['doute_leve' => ! $retenue || $doute] : [])];
             });
         });
     }

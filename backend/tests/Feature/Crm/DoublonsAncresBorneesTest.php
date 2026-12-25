@@ -140,3 +140,11 @@ test('la collecte COMPTE la borne atteinte dans son bilan (et pas quand elle ne 
         ->and($entiere->companyId)->toBe($libre)
         ->and($entiere->chainesFusionTronquees)->toBe(0);
 });
+
+test('remonter les fusions sans aucune fiche : rien à rendre, et aucune requête', function () {
+    DB::enableQueryLog();
+
+    expect(FusionFiches::gardesDe($this->ws, [], $tronquee))->toBe([])
+        ->and($tronquee)->toBeFalse()
+        ->and(DB::getQueryLog())->toBe([]);
+});

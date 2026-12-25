@@ -253,6 +253,9 @@ final class FusionFiches
     public static function gardesDe(string $ws, array $fiches, ?bool &$tronquee = null): array
     {
         $tronquee = false;
+        if ($fiches === []) {
+            return [];
+        }
         $gardes = array_combine($fiches, $fiches);
         for ($pas = 0; $pas <= self::ANCRES_NIVEAUX_MAX; $pas++) {
             $liens = array_column(DB::select(

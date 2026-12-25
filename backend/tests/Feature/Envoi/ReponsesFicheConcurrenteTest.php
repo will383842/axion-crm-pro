@@ -120,7 +120,7 @@ test('un collègue relie ailleurs pendant qu’on lève le doute : son choix est
     $this->tiers->prepare('INSERT INTO envoi_reponses_classements (' . implode(', ', array_keys($l)) . ') VALUES (' . implode(', ', array_fill(0, count($l), '?')) . ')')->execute(array_values($l));
     $this->tiers->commit();
 
-    expect(rfcFinir($geste))->toBe("ok {$choisie}")
+    expect(rfcFinir($geste))->toBe("ok {$choisie} non levé")
         ->and(rfcGestes($this->reponse))->toBe([...($dejaReliee ? [[$vue, false]] : []), [$choisie, false]])
         ->and(app(ServiceReponses::class)->refusDeRepondre($this->ws, $this->reponse))->toBe('origine_introuvable')
         ->and(DB::table('contacts')->where('workspace_id', $this->ws)->count())->toBe(2);
@@ -135,7 +135,7 @@ test('deux personnes lèvent le même doute en même temps : une seule fiche, un
     $rendus = array_map(rfcFinir(...), $gestes);
 
     $contact = (int) DB::table('contacts')->where('workspace_id', $this->ws)->sole()->id;
-    expect($rendus)->toBe(["ok {$contact}", "ok {$contact}"])
+    expect($rendus)->toBe(["ok {$contact} levé", "ok {$contact} levé"])
         ->and(rfcGestes($this->reponse))->toBe([[$contact, true]])
         ->and(app(ServiceReponses::class)->refusDeRepondre($this->ws, $this->reponse))->toBeNull();
 });

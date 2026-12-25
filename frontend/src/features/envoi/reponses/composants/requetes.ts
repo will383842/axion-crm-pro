@@ -16,6 +16,8 @@ import { ECHEC_EXTENSION, ECHEC_STOP, ENVOI_NON_VERIFIE, EXTENSION, EXTENSION_A_
 
 export type ReponseResume = communs['schemas']['ReponseResume'];
 export type ReponseApresGeste = components['schemas']['ReponseApresGeste'];
+/** `doute_leve` : seulement si le lever était demandé ; faux, la confirmation n'est pas enregistrée. */
+export type FicheReliee = ReponseApresGeste & { doute_leve?: boolean };
 export type MessageFil = components['schemas']['MessageFil'];
 export type SuggestionRattachement = components['schemas']['SuggestionRattachement'];
 export type ClassementReponse = communs['schemas']['ClassementReponse'];
@@ -143,11 +145,11 @@ interface SuitesGeste<V> {
 export class HorsLigne extends Error {}
 
 /** Mis en attente, le geste partirait seul au retour du réseau : il échoue tout de suite, et l'écran le dit. */
-function enLigneSeulement<V>(appel: (v: V) => Promise<ReponseApresGeste>) {
+function enLigneSeulement<V, R extends ReponseApresGeste>(appel: (v: V) => Promise<R>) {
   return (v: V) => (onlineManager.isOnline() ? appel(v) : Promise.reject(new HorsLigne()));
 }
 
-function useGeste<V>(appel: (v: V) => Promise<ReponseApresGeste>, suites: SuitesGeste<V> = {}, networkMode: 'online' | 'always' = 'online') {
+function useGeste<V, R extends ReponseApresGeste = ReponseApresGeste>(appel: (v: V) => Promise<R>, suites: SuitesGeste<V> = {}, networkMode: 'online' | 'always' = 'online') {
   const client = useQueryClient();
   return useMutation({
     mutationFn: appel,
@@ -380,6 +382,6 @@ export function useCreerFiche(de: string) {
   const echoue = useEchecQuitte(de);
   return useGeste(enLigneSeulement(async (v: { id: string; prenom: string; nom: string; organisation: string | null; provenance: string; lever_doute?: true }) => {
     const { id, ...corps } = v;
-    return (await api.post<ReponseApresGeste>(`/envoi/reponses/${id}/creer-fiche`, corps)).data;
+    return (await api.post<FicheReliee>(`/envoi/reponses/${id}/creer-fiche`, corps)).data;
   }), { echoue }, 'always');
 }

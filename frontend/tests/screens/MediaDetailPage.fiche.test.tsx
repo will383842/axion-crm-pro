@@ -51,6 +51,17 @@ const MEDIA = {
 };
 
 describe('MediaDetailPage — fiche harmonisée', () => {
+  it('un site masqué se lit sans être un lien ; un vrai site reste un lien', async () => {
+    const rendre = (website: string) => renderScreen(<MediaDetailPage />, {
+      path: '/media/$mediaId', url: '/media/42', handlers: [getJson('/media/42', { data: { ...MEDIA, website }, timeline: [] })],
+    });
+    const vue = await rendre('linkedin.com/in/***');
+    expect((await screen.findByText('linkedin.com/in/***')).closest('a')).toBeNull();
+    vue.unmount();
+    await rendre('https://zz-gazette.example.test');
+    expect(await screen.findByRole('link', { name: 'https://zz-gazette.example.test' })).toHaveAttribute('href', 'https://zz-gazette.example.test');
+  });
+
   it('un média harmonisé montre le lien vers sa fiche CRM, et le lien y mène', async () => {
     const user = userEvent.setup();
     const view = await renderScreen(<MediaDetailPage />, {

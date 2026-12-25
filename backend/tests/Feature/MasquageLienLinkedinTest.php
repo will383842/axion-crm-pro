@@ -234,12 +234,12 @@ test('listes, fiches et journaux qui rendent un texte ou un lien suivent la meme
     $activite('media', $this->media, 'press_reply');
     $activite('company', $this->entreprise, 'task', ['payload' => json_encode(['contexte' => $lien])]);
     $evenement = (int) DB::table('events')->insertGetId(['workspace_id' => $this->ws, 'external_ref' => 'zz-salon', 'nom' => 'ZZ SALON', 'type' => 'salon', 'source_url' => $lien, 'lien_evenement' => $lien, 'lien_inscription' => 'https://zz-ordinaire.example.test/', 'notes' => "Note {$lien}"]);
-    $campagne = (int) DB::table('scraping_campaigns')->insertGetId(['workspace_id' => $this->ws, 'created_by' => mllCompte($this->ws, 'owner')->id, 'name' => 'ZZ']);
+    $campagne = (int) DB::table('scraping_campaigns')->insertGetId(['workspace_id' => $this->ws, 'created_by' => mllCompte($this->ws, 'owner')->id, 'name' => 'ZZ', 'description' => "Vu {$lien}", 'paused_reason' => "Vu {$lien}"]);
     $passage = (int) DB::table('scraper_runs')->insertGetId(['workspace_id' => $this->ws, 'campaign_id' => $campagne, 'source' => 'zz', 'status' => 'failed', 'error' => "Refus {$lien}", 'request_payload' => json_encode(['url' => $lien])]);
     DB::table('media')->where('id', $this->media)->update(['email' => 'zz-mll-redac@exemple.test']);
     DB::table('journalists')->insert(['workspace_id' => $this->ws, 'last_name' => 'SANS MEDIA', 'media_raw' => 'ZZ GAZETTE']);
     $urls = ["/journalists/{$this->journaliste}", "/media/{$this->media}", '/presse/envois', "/companies/{$this->entreprise}/taches", '/crm/taches', "/evenements/{$evenement}",
-        '/scraper-runs', "/scraper-runs/{$passage}", "/campaigns/{$campagne}/stats", '/journalists/rattachement'];
+        '/scraper-runs', "/scraper-runs/{$passage}", '/campaigns', "/campaigns/{$campagne}", "/campaigns/{$campagne}/stats", '/journalists/rattachement'];
     foreach (['operator' => true, 'viewer' => false] as $role => $voit) {
         $this->actingAs(mllCompte($this->ws, $role));
         $visibles = array_values(array_filter($urls, fn (string $url): bool => str_contains((string) $this->getJson('/api/v1' . $url)->assertOk()->getContent(), str_ends_with($url, 'rattachement') ? 'zz-mll-redac' : 'zz-mll-texte')));
@@ -249,3 +249,30 @@ test('listes, fiches et journaux qui rendent un texte ou un lien suivent la meme
     expect(MasquageCoordonnees::masquerSiRequis(new ScraperRun(['request_payload' => ['url' => $lien]]))->request_payload)->toBe(['url' => MasquageCoordonnees::PROFIL_MASQUE]);
     expect($this->getJson("/api/v1/evenements/{$evenement}")->json())->toMatchArray(['lien_evenement' => null, 'lien_inscription' => 'https://zz-ordinaire.example.test/', 'notes' => 'Note linkedin.com/in/***']);
 });
+
+test('annuler ou relancer un passage repond selon la meme regle', function () {
+    $lien = 'https://www.linkedin.com/in/zz-mll-geste';
+    $passage = fn (string $statut): int => (int) DB::table('scraper_runs')->insertGetId(['workspace_id' => $this->ws, 'source' => 'zz', 'status' => $statut, 'error' => "Refus {$lien}", 'request_payload' => json_encode(['url' => $lien])]);
+    foreach (['operator' => true, 'viewer' => false] as $role => $voit) {
+        $this->actingAs(mllCompte($this->ws, $role, 'scraping.run'));
+        foreach ([$this->postJson('/api/v1/scraper-runs/' . $passage('pending') . '/cancel')->assertOk(), $this->postJson('/api/v1/scraper-runs/' . $passage('failed') . '/retry')->assertCreated()] as $r) {
+            expect($r->json('request_payload.url'))->toBe($voit ? $lien : MasquageCoordonnees::PROFIL_MASQUE, $role);
+        }
+    }
+    // La base garde la valeur, le passage relancé compris.
+    expect(DB::table('scraper_runs')->pluck('request_payload')->filter(fn (string $j): bool => ! str_contains($j, 'zz-mll-geste'))->all())->toBe([]);
+});
+
+test('ligne brute : une colonne JSON reste lisible une fois masquee, identifiant nu compris', function () {
+    $this->actingAs(mllCompte($this->ws, 'viewer'));
+    $lire = fn (string $json): string => MasquageCoordonnees::masquerSiRequis((object) ['charge' => $json])->charge;
+    $lu = $lire((string) json_encode(['linkedin' => ['zz-mll-nu'], 'note' => 'dit "https://www.linkedin.com/in/zz-mll-cite" hier']));
+    expect(json_decode($lu, true))->toBe(['linkedin' => [MasquageCoordonnees::PROFIL_MASQUE], 'note' => 'dit "' . MasquageCoordonnees::PROFIL_MASQUE . '" hier'])
+        ->and($lire('{"vide": {}, "n": 1.0}'))->toBe('{"vide": {}, "n": 1.0}');
+});
+
+test('un tres long texte sans espace se lit en temps lineaire, et un lien y est encore masque', function (string $motif) {
+    $debut = hrtime(true);
+    $lu = MasquageCoordonnees::sansProfil(str_repeat($motif, intdiv(100_000, strlen($motif))) . '%2Ffr.linkedin.com/in/zz-mll-loin');
+    expect((hrtime(true) - $debut) / 1e9)->toBeLessThan(1.0)->and($lu)->not->toContain('zz-mll');
+})->with(['lettres' => ['a'], 'points' => ['a.'], 'tirets' => ['-'], 'domaine' => ['linkedin.com/m/']]);

@@ -91,9 +91,10 @@ final class MasquageCoordonnees
     /**
      * Le lien d'une personne, sous toutes ses formes : profil public, ancien `/pub/`, `profile/view`, outils de vente et de recrutement, versions mobile
      * et courriel, adresse encodée dans une autre. Une publication ou un article porte
-     * l'identifiant de son auteur ; un lien court ne dit pas où il mène : masqués aussi. Jamais `/company/`, `/school/`, `/showcase/`.
+     * l'identifiant de son auteur ; un lien court ne dit pas où il mène : masqués aussi. Le sous-domaine est
+     * borné : sans borne, un long texte sans espace coûterait le carré de sa longueur. Jamais `/company/`, `/school/`, `/showcase/`.
      */
-    private const PROFIL = '~(?:https?(?::|%3A)(?:/|%2F){2})?(?:(?:[\w-]+\.)*linkedin\.com(?::\d+)?(?:/|%2F)+(?:(?:mwlite|comm|m|[a-z]{2})(?:/|%2F)+)*'
+    private const PROFIL = '~(?:https?(?::|%3A)(?:/|%2F){2})?(?:(?:[\w-]{1,63}\.){0,4}linkedin\.com(?::\d+)?(?:/|%2F)+(?:(?:mwlite|comm|m|[a-z]{2})(?:/|%2F)+)*'
         . '(?:in|pub|profile|posts|pulse|today/(?:author|posts)|sales/(?:lead|people|profile)|(?:talent|recruiter)/profile)(?:/|%2F)|lnkd\.in(?:/|%2F))[^\s"\'<>]*~i';
 
     /** Adresses qu'une recherche ne parcourt pas sans le droit : tout ce que {@see self::PROFIL} peut masquer (expression Postgres). */
@@ -396,7 +397,7 @@ final class MasquageCoordonnees
             // Tout autre texte : titre, contenu ou note d'un échange, message d'erreur, charge JSON.
             foreach (get_object_vars($noeud) as $champ => $valeur) {
                 if (is_string($valeur)) {
-                    $noeud->{$champ} = self::sansProfil($valeur);
+                    $noeud->{$champ} = self::texteOuJson($valeur);
                 }
             }
 
@@ -542,6 +543,18 @@ final class MasquageCoordonnees
     private static function annexe(int|string $cle, string $valeur): string
     {
         return in_array(strtolower((string) $cle), self::CLES_PROFIL, true) && LinkedinSlug::normalize($valeur) !== null ? self::PROFIL_MASQUE : self::sansProfil($valeur);
+    }
+
+    /** Une colonne de ligne brute : du JSON y est lu comme du JSON, et rendu tel quel si rien n'y est masqué. */
+    private static function texteOuJson(string $valeur): string
+    {
+        $lu = preg_match('/^\s*[\[{]/', $valeur) === 1 ? json_decode($valeur, true) : null;
+        if (! is_array($lu)) {
+            return self::sansProfil($valeur);
+        }
+        $masque = self::sansProfils($lu);
+
+        return $masque === $lu ? $valeur : (string) json_encode($masque, JSON_UNESCAPED_UNICODE);
     }
 
     /** Une fiche de vérification, sans son `empreinte`. */

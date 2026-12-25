@@ -2,7 +2,7 @@
 
 /**
  * Le numéro d'une personne qui s'oppose, quand un candidat ou un média porte le même. Une règle, sur tous les croisements :
- *  - lu sur une fiche à elle, n'importe où (vivier et corbeille compris) : il est opposé, partout ;
+ *  - lu sur une fiche à elle (contact, `personnes`, presse, candidature), n'importe où, vivier et corbeille compris : il est opposé, partout ;
  *  - connu d'une transmission seule : opposé si personne d'autre ne le porte ; sinon laissé ouvert et compté.
  *
  * Joué sous les deux rôles : sous celui de l'application, une lecture faite hors de l'espace ne voit que l'espace courant. Données fictives.
@@ -47,6 +47,20 @@ function nptPorteur(string $porteur, string $tel, string $espace): void
     $porteur === 'média' && B::dans($espace, fn () => DB::table('media')->insert(['workspace_id' => $espace, 'name' => 'Média exemple', 'media_type' => 'presse_hebdo', 'phone' => $tel] + $quand));
 }
 
+function nptJournaliste(string $ws, string $nom, ?string $email, string $tel, bool $corbeille = false, ?int $contact = null): int
+{
+    [$prenom, $famille] = explode(' ', $nom);
+
+    return B::dans($ws, fn (): int => (int) DB::table('journalists')->insertGetId(['workspace_id' => $ws, 'first_name' => $prenom, 'last_name' => $famille, 'email' => $email, 'phone' => $tel, 'contact_id' => $contact, 'deleted_at' => $corbeille ? now() : null, 'created_at' => now(), 'updated_at' => now()]));
+}
+
+function nptCandidature(string $nom, string $email, string $tel, bool $corbeille = false): int
+{
+    [$prenom, $famille] = explode(' ', $nom);
+
+    return B::dans(test()->vivier, fn (): int => (int) DB::table('candidates')->insertGetId(['workspace_id' => test()->vivier, 'first_name' => $prenom, 'last_name' => $famille, 'email' => $email, 'phone' => $tel, 'relation_type' => 'candidat_commercial', 'lifecycle_stage' => 'nouveau', 'deleted_at' => $corbeille ? now() : null, 'created_at' => now(), 'updated_at' => now()]));
+}
+
 /** @return array{demande: int, ligne: ?int} */
 function nptPoser(string $lieu, string $ou, bool $corbeille, bool $transmise, string $tel): array
 {
@@ -54,11 +68,15 @@ function nptPoser(string $lieu, string $ou, bool $corbeille, bool $transmise, st
     $fiche = fn (string $email): int => B::contact($ws, B::fiche($ws), ['first_name' => 'Zoe', 'phone' => $tel, 'email' => $email, 'person_key' => CleDePersonne::pour($email), 'deleted_at' => $corbeille ? now() : null]);
     $ligne = null;
     match ($lieu) {
+        'demande seule' => null,
         'fiche par l’adresse' => $fiche(NPT_ADRESSE),
         // Validée sous une adresse corrigée : la fiche ne porte que la nouvelle.
         'fiche reliée' => B::file($ws, ['statut' => 'validee', 'cible_contact_id' => $fiche('nouvelle@example.test'), 'decidee_le' => now(), 'decidee_par' => (string) test()->par->id, 'lot_id' => (string) Str::uuid()], ['telephone' => $tel] + NPT_ZOE),
         'personnes' => B::dans($ws, fn () => DB::table('personnes')->insert(['workspace_id' => $ws, 'person_key' => CleDePersonne::pour(NPT_ADRESSE), 'email' => NPT_ADRESSE, 'email_hash' => ListeSuppression::empreinte(NPT_ADRESSE), 'first_name' => 'Zoe', 'last_name' => 'Exemple', 'phone' => $tel,
             'premiere_source' => 'test', 'premiere_source_at' => now(), 'derniere_interaction_at' => now(), 'legal_basis' => 'consent'])),
+        'presse' => nptJournaliste($ws, 'Zoe Exemple', NPT_ADRESSE, $tel, $corbeille),
+        'presse reliée' => nptJournaliste($ws, 'Zoe Exemple', null, $tel, $corbeille, B::contact($ws, B::fiche($ws), ['first_name' => 'Zoe', 'email' => NPT_ADRESSE, 'person_key' => CleDePersonne::pour(NPT_ADRESSE)])),
+        'candidature' => nptCandidature('Zoe Exemple', NPT_ADRESSE, $tel, $corbeille),
         'transmission seule' => $ligne = B::file($ws, [], ['telephone' => $tel] + NPT_ZOE),
     };
     $transmise && $ligne = B::file(test()->espaces['courant'], [], ['telephone' => $tel] + NPT_ZOE);
@@ -67,10 +85,10 @@ function nptPoser(string $lieu, string $ou, bool $corbeille, bool $transmise, st
 }
 
 dataset('npt_cas', function (): Generator {
-    $lieux = ['fiche par l’adresse' => ['courant', 'autre'], 'fiche reliée' => ['courant', 'autre'], 'personnes' => ['courant', 'autre', 'vivier'], 'transmission seule' => ['courant', 'autre']];
+    $lieux = ['fiche par l’adresse' => ['courant', 'autre'], 'fiche reliée' => ['courant', 'autre'], 'personnes' => ['courant', 'autre', 'vivier'], 'presse' => ['courant', 'autre'], 'presse reliée' => ['courant', 'autre'], 'candidature' => ['vivier'], 'transmission seule' => ['courant', 'autre']];
     foreach ($lieux as $lieu => $ous) {
         foreach ($ous as $ou) {
-            foreach (str_starts_with($lieu, 'fiche') ? [false, true] : [false] as $corbeille) {
+            foreach (in_array($lieu, ['personnes', 'transmission seule'], true) ? [false] : [false, true] as $corbeille) {
                 foreach (['aucun', 'candidat', 'média'] as $porteur) {
                     // `transmise` : une ligne de l'espace courant donne aussi le numéro ; `vidée` : elle est vidée avant le traitement.
                     foreach ($lieu === 'transmission seule' ? ($ou === 'courant' ? ['traitée', 'vidée'] : ['traitée']) : ['traitée', 'transmise', 'vidée'] as $geste) {
@@ -105,12 +123,12 @@ test('numéro lu sur une fiche de la personne : opposé ; connu d’une transmis
 
 test('ligne vidée, pas encore traitée : le numéro d’une fiche d’un autre espace est déjà opposé', function (string $lieu, string $porteur, string $role) {
     $tel = $porteur === 'média' ? '+33199000010' : '+33600000010';
-    ['ligne' => $ligne] = nptPoser($lieu, 'autre', false, true, $tel);
+    ['ligne' => $ligne] = nptPoser($lieu === 'personnes au vivier' ? 'personnes' : $lieu, $lieu === 'personnes au vivier' ? 'vivier' : 'autre', false, true, $tel);
     nptPorteur($porteur, $tel, $this->espaces['courant']);
     $vider = fn () => expect(fn () => app(AppliquerEnrichissement::class)->appliquer($this->espaces['courant'], (int) $ligne, (string) $this->par->id))->toThrow(EnrichissementRefuse::class);
     $role === 'applicatif' ? B::sousRls($vider) : $vider();
     expect(DB::table('opt_out')->where('phone', $tel)->distinct()->count('scope'))->toBe(2);
-})->with(['fiche par l’adresse', 'fiche reliée', 'personnes'])->with(['candidat', 'média'])->with(['propriétaire', 'applicatif']);
+})->with(['fiche par l’adresse', 'fiche reliée', 'personnes', 'personnes au vivier', 'presse', 'presse reliée', 'candidature'])->with(['candidat', 'média'])->with(['propriétaire', 'applicatif']);
 
 test('deux numéros, portés par deux autres dans deux espaces : les deux restent ouverts', function (string $role) {
     foreach (['candidat' => '+33600000010', 'média' => '+33199000010'] as $porteur => $tel) {
@@ -120,4 +138,60 @@ test('deux numéros, portés par deux autres dans deux espaces : les deux resten
     $traiter = fn (): array => $this->postJson("/api/v1/rgpd/requests/{$demande}/process")->assertOk()->json('result');
     $bilan = $role === 'applicatif' ? B::sousRls($traiter) : $traiter();
     expect(DB::table('opt_out')->whereNotNull('phone')->exists())->toBeFalse()->and($bilan['transmissions_a_verifier'])->toBe(2);
+})->with(['propriétaire', 'applicatif']);
+
+/** Traite la demande sous ce rôle. @return array<string, mixed> le bilan */
+function nptTraiter(int $demande, string $role): array
+{
+    $traiter = fn (): array => test()->postJson("/api/v1/rgpd/requests/{$demande}/process")->assertOk()->json('result');
+
+    return $role === 'applicatif' ? B::sousRls($traiter) : $traiter();
+}
+
+test('deux numéros portés aussi par d’autres, un seul sur sa fiche : lui seul est opposé', function (string $lieu, string $role) {
+    nptPoser($lieu, $lieu === 'candidature' ? 'vivier' : 'autre', false, false, '+33600000010');
+    ['demande' => $demande] = nptPoser('transmission seule', 'courant', false, false, '+33600000011');
+    foreach (['+33600000010', '+33600000011'] as $tel) {
+        nptPorteur('candidat', $tel, $this->espaces['autre']);
+    }
+    expect(nptTraiter($demande, $role)['transmissions_a_verifier'])->toBe(1)
+        ->and(DB::table('opt_out')->whereNotNull('phone')->distinct()->pluck('phone')->all())->toBe(['+33600000010']);
+})->with(['fiche par l’adresse', 'fiche reliée', 'personnes', 'presse', 'candidature'])->with(['propriétaire', 'applicatif']);
+
+test('le numéro de sa fiche écrit autrement que dans la transmission est le même', function (string $lieu, string $ecrit, string $geste) {
+    nptPoser($lieu, $lieu === 'candidature' ? 'vivier' : 'autre', false, false, $ecrit);
+    ['demande' => $demande, 'ligne' => $ligne] = nptPoser('transmission seule', 'courant', false, false, '+33600000010');
+    nptPorteur('candidat', '+33600000010', $this->espaces['autre']);
+    if ($geste === 'vidée') {
+        expect(fn () => app(AppliquerEnrichissement::class)->appliquer($this->espaces['courant'], (int) $ligne, (string) $this->par->id))->toThrow(EnrichissementRefuse::class);
+    } else {
+        expect(nptTraiter($demande, 'applicatif')['transmissions_a_verifier'])->toBe(0);
+    }
+    expect(DB::table('opt_out')->where('phone', '+33600000010')->distinct()->count('scope'))->toBe(2);
+})->with(['fiche par l’adresse', 'personnes', 'presse', 'candidature'])->with(['06 00 00 00 10', '0033600000010'])->with(['traitée', 'vidée']);
+
+test('presse ou candidature d’une AUTRE personne au même numéro : ne suffit pas, et elle n’est jamais marquée', function (string $lieu, string $role) {
+    $ws = $this->espaces['courant'];
+    $paul = B::contact($ws, B::fiche($ws), ['first_name' => 'Paul', 'last_name' => 'Voisin', 'email' => 'paul@example.test']);
+    $lieu === 'presse' ? nptJournaliste($ws, 'Paul Voisin', 'paul@example.test', '+33600000010', false, $paul) : nptCandidature('Paul Voisin', 'paul@example.test', '+33600000010');
+    nptPorteur('média', '+33600000010', $ws);
+    ['demande' => $demande] = nptPoser('transmission seule', 'courant', false, false, '+33600000010');
+    expect(nptTraiter($demande, $role)['transmissions_a_verifier'])->toBe(1)->and(DB::table('opt_out')->whereNotNull('phone')->exists())->toBeFalse()
+        ->and(DB::table('contacts')->where('id', $paul)->value('metadata'))->not->toContain('telephone_ecarte_le');
+})->with(['presse', 'candidature'])->with(['propriétaire', 'applicatif']);
+
+test('à son adresse, une fiche presse ou une candidature d’un autre nom : un doute, compté, pas opposé', function (string $lieu, string $role) {
+    $ws = $this->espaces['courant'];
+    B::contact($ws, B::fiche($ws), ['first_name' => 'Zoe', 'email' => NPT_ADRESSE, 'phone' => '+33600000011', 'person_key' => CleDePersonne::pour(NPT_ADRESSE)]);
+    $lieu === 'presse' ? nptJournaliste($this->espaces['autre'], 'Paul Voisin', NPT_ADRESSE, '+33600000010') : nptCandidature('Paul Voisin', NPT_ADRESSE, '+33600000010');
+    $demande = nptPoser('demande seule', 'courant', false, false, '')['demande'];
+    expect(nptTraiter($demande, $role)['transmissions_a_verifier'])->toBe(1)->and(DB::table('opt_out')->where('phone', '+33600000010')->exists())->toBeFalse();
+})->with(['presse', 'candidature'])->with(['propriétaire', 'applicatif']);
+
+test('numéro de la seule transmission, qu’un contact d’un autre nom porte : ni opposé ni marqué, mais compté', function (string $role) {
+    $ws = $this->espaces['autre'];
+    $paul = B::contact($ws, B::fiche($ws), ['first_name' => 'Paul', 'last_name' => 'Voisin', 'email' => 'paul@example.test', 'phone' => '+33600000010']);
+    ['demande' => $demande] = nptPoser('transmission seule', 'courant', false, false, '+33600000010');
+    expect(nptTraiter($demande, $role)['transmissions_a_verifier'])->toBe(1)->and(DB::table('opt_out')->whereNotNull('phone')->exists())->toBeFalse()
+        ->and(DB::table('contacts')->where('id', $paul)->value('metadata'))->not->toContain('telephone_ecarte_le');
 })->with(['propriétaire', 'applicatif']);

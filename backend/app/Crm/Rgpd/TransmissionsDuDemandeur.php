@@ -312,7 +312,8 @@ final class TransmissionsDuDemandeur
         if ($portes === []) {
             return []; // le cas ordinaire : pas une lecture de plus
         }
-        $siens = self::numerosDeSesFiches($email);
+        $candidatures = array_filter(self::candidatures($email), static fn (stdClass $c): bool => $elle->memeNom((string) $c->nom));
+        $siens = [...self::numerosDeSesFiches($email), ...array_merge([], ...array_map(static fn (stdClass $c): array => PersonneDuRefus::numerosDe((string) $c->phone), $candidatures))];
 
         return array_values(array_filter($portes, static fn (string $n): bool => array_intersect(PersonneDuRefus::numerosDe($n), $siens) === []));
     }
@@ -328,6 +329,46 @@ final class TransmissionsDuDemandeur
         $lus = array_map(static fn (string $ws): array => WorkspaceContext::run($ws, static fn (): array => EffacementCoordonneesFiches::telephonesDesContacts($email, $ws)), [...EffacementCoordonneesFiches::espaces(), ...self::vivier()]);
 
         return array_values(array_unique(array_merge([], ...array_map(PersonneDuRefus::numerosDe(...), array_merge([], ...$lus)))));
+    }
+
+    /**
+     * Les candidatures à cette adresse, ou à la clé qui en vient, corbeille comprise : à elle si elles portent son nom.
+     *
+     * @return list<stdClass> `phone`, `nom`
+     */
+    public static function candidatures(string $email): array
+    {
+        return array_merge([], ...array_map(static fn (string $ws): array => WorkspaceContext::run($ws, static fn (): array => array_values(DB::select(
+            'SELECT phone, ' . PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)") . ' AS nom FROM candidates WHERE workspace_id = ? AND (email = ?::citext OR person_key = ?)',
+            [$ws, $email, CleDePersonne::pour($email)],
+        ))), self::vivier()));
+    }
+
+    /**
+     * Fiches presse et candidatures à son adresse : à elle si elles portent son nom ; sous un autre nom, sans nom, ou si plusieurs personnes partagent
+     * l'adresse, c'est un doute. Aucune lecture s'il n'y a rien à juger.
+     *
+     * @param  list<string>  $noms  ceux que ses transmissions lui donnent
+     * @param  list<stdClass>  $lignes  `phone`, `nom`
+     * @return array{siens: list<string>, douteux: list<string>} leurs numéros, tels qu'écrits
+     */
+    public static function autresFiches(string $email, array $noms, array $lignes): array
+    {
+        $r = ['siens' => [], 'douteux' => []];
+        $lignes = array_filter($lignes, static fn (stdClass $l): bool => trim((string) $l->phone) !== '');
+        if ($lignes === []) {
+            return $r;
+        }
+        $elle = $noms !== [] ? PersonneDuRefus::parNoms($noms, []) : LecturesDuReleve::pendant(static fn (): PersonneDuRefus => (new TransmissionsDeLaPersonne)->entiere(PersonneDuRefus::parAdresse($email, CleDePersonne::pour($email)), []));
+        $connus = array_values(array_unique(array_map(static fn (stdClass $l): string => (string) $l->nom, $lignes)));
+        if (! $elle->nommee() && ! $elle->ambigue() && count($connus) === 1) {
+            $elle = PersonneDuRefus::parNoms($connus, []); // un seul nom connu à cette adresse : le sien
+        }
+        foreach ($lignes as $l) {
+            $r[! $elle->ambigue() && $elle->memeNom((string) $l->nom) ? 'siens' : 'douteux'][] = (string) $l->phone;
+        }
+
+        return $r;
     }
 
     /** @return list<string> l'espace du vivier, que `espaces()` ne rend pas ; corbeille comprise */

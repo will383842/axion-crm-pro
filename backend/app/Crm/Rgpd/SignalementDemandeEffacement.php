@@ -5,6 +5,7 @@ namespace App\Crm\Rgpd;
 use App\Events\NotificationCreated;
 use App\Http\Controllers\Api\Crm\ATraiterController;
 use App\Socle\Alertes\Alerte;
+use App\Support\DelaiRequeteSql;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
@@ -45,11 +46,18 @@ final class SignalementDemandeEffacement
 
     /**
      * Le signalement, une fois la réponse rendue : un serveur d'e-mail muet ne retarde ni l'opposition ni celui qui la demande.
-     * Même si la requête finit en erreur (`always`). Si le processus s'arrête avant, `rattraper()` reprend le lendemain.
+     * Même si la requête finit en erreur (`always`). Si le processus s'arrête avant, ou si la base dépasse le délai des écrans (remis ici, la
+     * réponse l'a retiré), `rattraper()` reprend le lendemain : l'opposition, elle, est déjà écrite.
      */
     public static function signalerApresReponse(string $workspaceId, string $origine): void
     {
-        defer(static fn () => self::signaler($workspaceId, $origine), always: true);
+        defer(static function () use ($workspaceId, $origine): void {
+            try {
+                DelaiRequeteSql::borner(static fn () => self::signaler($workspaceId, $origine));
+            } catch (\Throwable $e) {
+                self::journaliser('signalement en échec', $workspaceId, $e);
+            }
+        }, always: true);
     }
 
     public static function signaler(string $workspaceId, string $origine): void

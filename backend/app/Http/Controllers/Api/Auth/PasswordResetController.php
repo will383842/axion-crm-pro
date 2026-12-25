@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Rules\NotPwnedPassword;
 use App\Services\Auth\AuthService;
 use App\Services\Auth\CodeCourriel\AppareilsConfiance;
+use App\Support\PanneSansCoordonnee;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -109,11 +110,7 @@ class PasswordResetController extends ApiController
                     'mailer' => config('mail.auth_mailer'),
                 ]);
             } catch (\Throwable $e) {
-                \Log::error('password_reset.envoi_echoue', [
-                    'user_id' => $userId,
-                    'exception' => $e->getMessage(),
-                ]);
-                report($e);
+                PanneSansCoordonnee::journaliser('password_reset.envoi_echoue', $e, ['user_id' => $userId]);
             }
         }
 

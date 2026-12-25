@@ -2,10 +2,10 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Support\PanneSansCoordonnee;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -103,8 +103,7 @@ class LlmUsageController extends ApiController
 
             return $this->ok(['data' => $lignes, 'limit' => $plafond]);
         } catch (\Throwable $e) {
-            Log::error('llm.usage.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('llm.usage.index failed', $e);
 
             // `degraded` : on distingue explicitement « rien a montrer » de
             // « je n'ai pas pu regarder ». C'est precisement la distinction que
@@ -190,8 +189,7 @@ class LlmUsageController extends ApiController
 
             return $this->ok(['summary' => $resume]);
         } catch (\Throwable $e) {
-            Log::error('llm.usage.summary failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('llm.usage.summary failed', $e);
 
             return $this->ok(['summary' => array_merge($vide, ['degraded' => true])]);
         }

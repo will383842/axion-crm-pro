@@ -4,10 +4,10 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\SavedView;
+use App\Support\PanneSansCoordonnee;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -100,8 +100,7 @@ class SavedViewsController extends ApiController
 
             return $this->ok(['data' => $lignes]);
         } catch (\Throwable $e) {
-            Log::error('saved-views.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('saved-views.index failed', $e);
 
             return $this->ok(['data' => [], 'degraded' => true]);
         }

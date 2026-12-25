@@ -14,6 +14,7 @@ use App\Jobs\LaunchZoneScrapingJob;
 use App\Jobs\MonitorCampaignProgressJob;
 use App\Models\ScrapingCampaign;
 use App\Support\MasquageCoordonnees;
+use App\Support\PanneSansCoordonnee;
 use App\Support\TracePanne;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -108,8 +109,7 @@ class ScrapingCampaignsController extends ApiController
                 ],
             ]);
         } catch (\Throwable $e) {
-            Log::error('campaigns.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('campaigns.index failed', $e);
 
             return $this->ok(['data' => [], 'meta' => ['total' => 0], 'degraded' => true]);
         }

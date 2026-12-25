@@ -4,10 +4,12 @@ namespace App\Envoi\Reponses;
 
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\NePasDemarcher\NePasDemarcher;
+use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\StatutOpposition;
 use App\Envoi\Imap\AdresseParEmpreinteCrm;
 use App\Support\LinkedinSlug;
 use App\Support\ListeSuppression;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -17,7 +19,7 @@ use Illuminate\Support\Facades\Log;
  * Peut-on écrire à la personne de cette réponse ? LECTURE SEULE, avec les règles des campagnes (`StatutOpposition`, `NePasDemarcher`), sur :
  *  - ses adresses : celle qui a répondu, celle de la fiche (geste « fiche » ou inscription), celle à qui on avait écrit ;
  *  - un STOP reçu d'une AUTRE adresse, si sa réponse est liée à la même fiche de personne (même règle que l'écran ; le registre, lui, n'oppose
- *    que des adresses). Une fiche sans nom, ou l'adresse générale d'une entreprise, n'est pas une personne ;
+ *    que des adresses) ou à son homonyme d'une fusion. Une fiche sans nom, ou l'adresse générale d'une entreprise, n'est pas une personne ;
  *  - le profil LinkedIn de ces fiches, et de toute fiche qui porte une de ces adresses : opposé, il ferme la personne partout ;
  *  - ses organisations : celles des fiches et des inscriptions, avec toutes les fiches fusionnées avec elles.
  * Une opposition au téléphone (`NumeroOppose`) ne ferme que l'appel et le SMS (ADR-V2-canaux) : elle ne compte pas ici.
@@ -80,17 +82,21 @@ final class RefusDeRepondre
         foreach (array_filter([$l->emp_dest, ...$inscriptions->pluck('empreinte_adresse')->all()]) as $empreinte) {
             $empreinte = trim((string) $empreinte);
             if (! isset($adresses[$empreinte])) {
-                $clair = AdresseParEmpreinteCrm::trouver($ws, $empreinte);
+                $vivante = AdresseParEmpreinteCrm::trouver($ws, $empreinte);
+                // La corbeille sert à refuser, jamais à lever le doute : l'entreprise et les autres réponses de cette fiche ne sont pas lues ici.
+                $clair = $vivante ?? AdresseParEmpreinteCrm::trouverEnCorbeille($ws, $empreinte);
                 $adresses[$empreinte] = ['email' => $clair, 'siren' => null] + ($clair === null ? ['empreinte' => $empreinte] : []);
-                $doute = $doute || $clair === null;
+                $doute = $doute || $vivante === null;
             }
         }
 
-        $statut = app(StatutOpposition::class);
+        $personnes = self::avecHomonymes($ws, self::personnes($l, $inscriptions, $fiches));
         $clairs = array_values(array_filter(array_column($adresses, 'email')));
+        $proches = self::adressesProches($ws, $personnes, $clairs, $fiches->pluck('company_id')->filter()->all());
+        $statut = app(StatutOpposition::class);
         $profils = [...$fiches->pluck('linkedin_url')->all(), ...DB::table('contacts')->where('workspace_id', $ws)->whereIn('email', $clairs)
             ->whereNotNull('linkedin_url')->select(['linkedin_url', 'deleted_at'])->pluck('linkedin_url')->all()];
-        if (self::uneOpposee($statut->pourLignes($ws, $adresses, sansRebondsDurs: true)) || self::profilOppose($ws, $statut, $profils) || $this->stopDeLaPersonne($ws, $l, $inscriptions, $fiches, $adressesDesPersonnes)) {
+        if (self::uneOpposee($statut->pourLignes($ws, [...array_values($adresses), ...$proches], sansRebondsDurs: true)) || self::profilOppose($ws, $statut, $profils) || self::unStop($ws, $adressesDesPersonnes($personnes))) {
             return 'personne_opposee';
         }
         $sirens = self::sirens($ws, [...$inscriptions->pluck('entreprise_id')->all(), ...$fiches->pluck('company_id')->all()]);
@@ -119,19 +125,62 @@ final class RefusDeRepondre
     /**
      * Un STOP reçu d'une autre adresse de la même personne.
      *
+     * @param  list<string>  $empreintes
+     */
+    private static function unStop(string $ws, array $empreintes): bool
+    {
+        $lignes = array_map(static fn (string $e): array => ['email' => null, 'siren' => null, 'empreinte' => $e], $empreintes);
+
+        return in_array('stop', array_merge([], ...array_column(app(StatutOpposition::class)->pourLignes($ws, $lignes), 'motifs')), true);
+    }
+
+    /**
      * @param  LigneReponse  $l
      * @param  Collection<int, \stdClass>  $inscriptions
      * @param  Collection<int, \stdClass>  $fiches
-     * @param  \Closure(list<int>): list<string>  $adressesDesPersonnes
+     * @return list<int> les fiches de personne (nommées) liées à cette réponse, hors adresse générale
      */
-    private function stopDeLaPersonne(string $ws, object $l, Collection $inscriptions, Collection $fiches, \Closure $adressesDesPersonnes): bool
+    private static function personnes(object $l, Collection $inscriptions, Collection $fiches): array
     {
         $nommees = $fiches->filter(static fn (object $f): bool => trim($f->first_name . $f->last_name) !== '')->pluck('id');
         $liees = $inscriptions->where('repli_generique', false)->pluck('contact_id')->push($l->contact_id)->filter();
-        $personnes = array_values(array_map(intval(...), $nommees->intersect($liees)->all()));
-        $lignes = array_map(static fn (string $e): array => ['email' => null, 'siren' => null, 'empreinte' => $e], $adressesDesPersonnes($personnes));
 
-        return in_array('stop', array_merge([], ...array_column(app(StatutOpposition::class)->pourLignes($ws, $lignes), 'motifs')), true);
+        return array_values(array_map(intval(...), $nommees->intersect($liees)->all()));
+    }
+
+    /**
+     * Avec leurs homonymes reconnus par une fusion, de proche en proche, même annulée depuis (règle de `ValeurOpposee`) : dans le doute, on n'écrit pas.
+     *
+     * @param  list<int>  $personnes
+     * @return list<int>
+     */
+    private static function avecHomonymes(string $ws, array $personnes): array
+    {
+        for ($aLire = $personnes; $aLire !== []; $personnes = [...$personnes, ...$aLire]) {
+            $liens = DB::table('contacts')->where('workspace_id', $ws)->whereIn('id', $aLire)->selectRaw("metadata ->> '" . FusionFiches::CLE_HOMONYMES . "' AS liens, deleted_at")->pluck('liens');
+            $aLire = array_values(array_diff(array_unique(array_merge([], ...$liens->map(static fn (mixed $j): array => array_map(intval(...), (array) json_decode((string) $j, true))))), $personnes));
+        }
+
+        return $personnes;
+    }
+
+    /**
+     * Les adresses des fiches de ces personnes, et celles de leurs entreprises qui arrivent dans la même boîte (`nom+x@` pour `nom@`) : le registre ne garde
+     * que des empreintes, une opposition sur l'alias ne s'y retrouve pas depuis `nom@`. Ailleurs qu'en ces entreprises, un alias reste inconnu. Corbeille comprise.
+     *
+     * @param  list<int>  $personnes
+     * @param  list<string>  $clairs
+     * @param  array<int, mixed>  $entreprises
+     * @return list<array{email: string, siren: null}>
+     */
+    private static function adressesProches(string $ws, array $personnes, array $clairs, array $entreprises): array
+    {
+        $formes = array_values(array_unique(array_merge(...array_map(FormesAdresse::sansAlias(...), $clairs))));
+        $lues = DB::table('contacts')->where('workspace_id', $ws)->whereNotNull('email')->where(static fn (Builder $q) => $q->whereIn('id', $personnes)
+            ->orWhere(static fn (Builder $q) => $q->whereIn('company_id', $entreprises)->whereIn(DB::raw(FormesAdresse::sansAliasSql('email')), $formes)))
+            ->select(['email', 'deleted_at'])->pluck('email')->all();
+
+        return array_map(static fn (mixed $e): array => ['email' => (string) $e, 'siren' => null], array_values($lues));
     }
 
     /**

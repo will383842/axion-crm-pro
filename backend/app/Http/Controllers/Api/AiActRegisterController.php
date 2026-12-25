@@ -2,10 +2,10 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Support\PanneSansCoordonnee;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 
@@ -94,8 +94,7 @@ class AiActRegisterController extends ApiController
 
             return $this->ok(['data' => $lignes]);
         } catch (\Throwable $e) {
-            Log::error('ai-act.register.index failed', ['exception' => $e->getMessage()]);
-            report($e);
+            PanneSansCoordonnee::journaliser('ai-act.register.index failed', $e);
 
             // `degraded` : on distingue explicitement « rien a montrer » de
             // « je n'ai pas pu regarder ». C'est precisement la distinction que

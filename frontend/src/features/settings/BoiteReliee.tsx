@@ -37,8 +37,8 @@ export function BoiteReliee() {
   const lu = useQuery({
     queryKey: CLE,
     queryFn: async () => (await api.get<{ data: Reponse }>('/compte/boite')).data.data,
-    // La première lecture se fait en arrière-plan : l'écran la suit jusqu'à sa fin.
-    refetchInterval: (q) => (q.state.data?.boite?.etat === 'branchee' && q.state.data.boite.derniere_lecture_le === null ? 5000 : false),
+    // La première lecture se fait en arrière-plan : l'écran la suit jusqu'à sa fin, deux minutes au plus.
+    refetchInterval: (q) => (q.state.data?.boite?.etat === 'branchee' && q.state.data.boite.derniere_lecture_le === null && q.state.dataUpdateCount < 25 ? 5_000 : false),
   });
   const recu = (r: { data: { data: Reponse } }) => qc.setQueryData(CLE, r.data.data);
   const lire = useMutation({

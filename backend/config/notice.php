@@ -6,6 +6,8 @@
  */
 return [
     'responsable' => env('NOTICE_RESPONSABLE', '[nom du responsable de traitement à renseigner]'),
+    // Adresse postale écrite dans le message d'information (`MessageInformation`).
+    'adresse' => env('NOTICE_ADRESSE', '[adresse postale à renseigner]'),
     'contact' => env('NOTICE_CONTACT', '[adresse de contact à renseigner]'),
     'valide' => (bool) env('NOTICE_VALIDEE', false),
     // Valeur à valider par le responsable du projet : la notice reste « non validée » par défaut.

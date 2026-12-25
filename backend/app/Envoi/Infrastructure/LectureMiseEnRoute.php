@@ -4,6 +4,7 @@ namespace App\Envoi\Infrastructure;
 
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Sante\DepotSante;
+use App\Envoi\Serveur\Acces\DepotAccesServeur;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -18,7 +19,7 @@ final class LectureMiseEnRoute
 
     private const FENETRE_CHAUFFE_JOURS = 14;
 
-    public function __construct(private readonly DepotSante $sante, private readonly DepotChauffe $chauffe) {}
+    public function __construct(private readonly DepotSante $sante, private readonly DepotChauffe $chauffe, private readonly DepotAccesServeur $acces) {}
 
     /** @return ?array<string, mixed> null : `domaineId` fourni mais inconnu de cet espace */
     public function lire(string $workspaceId, ?string $domaineId): ?array
@@ -128,9 +129,14 @@ final class LectureMiseEnRoute
         if ($adaptateur === 'smtp') {
             return $this->etape('serveur', 'Serveur', 'a_verifier', 'Ce domaine passe par un serveur SMTP.');
         }
-        $saisi = $adaptateur === 'kumo'
-            && WorkspaceContext::run($ws, fn () => DB::table('envoi_serveurs')->where('workspace_id', $ws)->where('actif', true)->exists())
-            && filled(config('envoi.serveur.urls')) && filled(config('envoi.serveur.secrets')); // booléens seulement, jamais les valeurs
+        $source = $adaptateur !== 'kumo' ? null
+            : WorkspaceContext::run($ws, fn () => DB::table('envoi_serveurs')->where('workspace_id', $ws)->where('actif', true)->value('source'));
+        $acces = $source === null ? DepotAccesServeur::AUCUN : $this->acces->etat($ws, (string) $source)['etat'];
+        if ($acces === DepotAccesServeur::ILLISIBLE) {
+            return $this->etape('serveur', 'Serveur', 'a_faire', 'L’accès enregistré au serveur ne peut pas être lu : sa clé de chiffrement manque ou a changé.', 'Remettre la clé, ou enregistrer l’accès de nouveau.', ['Voir les réglages', '/envoi/reglages']);
+        }
+        $saisi = $source !== null
+            && ($acces === DepotAccesServeur::ENREGISTRE || (filled(config('envoi.serveur.urls')) && filled(config('envoi.serveur.secrets')))); // booléens seulement, jamais les valeurs
         if ($saisi) {
             return $this->etape('serveur', 'Serveur', 'pret', 'Le serveur d’envoi est branché.');
         }

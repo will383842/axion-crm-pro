@@ -39,5 +39,6 @@ final class DemandeEnvoi
         public readonly bool $nonInformes = false,
         public readonly bool $repliGenerique = false, // L5a : repli sur l'adresse générale (un `risque/generique` récent n'est admis que pour lui)
         public readonly string $flux = 'prospection', // V2-36d : voir `FLUX`
+        public readonly bool $information = false, // message d'information seul (`MessageInformation`) : lève le SEUL retard d'information (art. 14)
     ) {}
 }

@@ -88,6 +88,14 @@ final class ProvenanceTiers
             . self::VERSION_INFORMATION_MINIMALE . '))';
     }
 
+    /** Expression SQL booléenne : cette personne a été transmise par un tiers, quelle que soit la version du texte reçue. */
+    public static function transmisSql(string $alias): string
+    {
+        self::identifiant($alias);
+
+        return 'EXISTS (SELECT 1 FROM contacts_provenances_tiers cptr WHERE cptr.contact_id = ' . $alias . '.id)';
+    }
+
     /** Seul le rôle owner lit la provenance tiers. */
     public static function lisiblePar(?User $user): bool
     {

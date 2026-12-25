@@ -8,7 +8,7 @@ use Illuminate\Console\Command;
 use Illuminate\Database\QueryException;
 use InvalidArgumentException;
 
-/** Inventaire des IP d'envoi : commande LOCALE (une IP est une donnée d'infrastructure, pas un geste d'écran). */
+/** Inventaire des IP d'envoi : commande LOCALE. La console a le sien, avec un code au propriétaire (EM-12, `ChangementIpDomaine`). */
 class EnvoiIpInventaire extends Command
 {
     protected $signature = 'envoi:ip-inventaire {workspace : identifiant du workspace} {action : ajouter|retirer} {ip : IPv4 pointée} {--flux= : prospection|lettre|reseau (ajout)} {--auteur= : qui agit}';
@@ -23,7 +23,7 @@ class EnvoiIpInventaire extends Command
         try {
             switch ($this->argument('action')) {
                 case 'ajouter':
-                    $depot->ajouter($ws, $ip, (string) $this->option('flux'), $auteur);
+                    $depot->ajouterSiLibre($ws, $ip, (string) $this->option('flux'), $auteur);
                     $this->info('IP inscrite.');
 
                     return self::SUCCESS;

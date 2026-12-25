@@ -8,6 +8,7 @@ use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Outbound\TransmissionsSortantes;
 use App\Crm\Presse\LienJournalisteContact;
 use App\Crm\Presse\PersonneReelle;
+use App\Crm\Presse\TelephonePresse;
 use App\Crm\Sites\QuarantaineSite;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Http\Requests\StoreJournalistRequest;
@@ -60,6 +61,7 @@ class JournalistsController extends ApiController
                 ->select('journalists.*')
                 ->selectRaw(PersonneReelle::conditionSql('journalists') . ' AS personne_reelle')
                 ->paginate($perPage);
+            TelephonePresse::completer((string) $this->espaceCourantOuNull(), $page->items());
 
             return $this->ok([
                 // 🔴 SITE JUMEAU de B12-002 / F36-006, que l'audit ne nomme pas.
@@ -291,12 +293,20 @@ class JournalistsController extends ApiController
         // rendait la fiche en clair. Sur la table la plus sensible du CRM, le
         // reprendre tel quel aurait rouvert la fuite en croyant n'ajouter
         // qu'une timeline. Les deux apports se cumulent.
-        $fiche = MasquageCoordonnees::masquerSiRequis($journalist->load('media'));
+        $fiche = MasquageCoordonnees::masquerSiRequis($this->avecEtatTelephone($journalist));
 
         return $this->ok([
             'data' => $fiche,
             'timeline' => $this->timeline($journalist),
         ]);
+    }
+
+    /** La fiche telle qu'elle part : son média, et si son numéro peut être appelé. */
+    private function avecEtatTelephone(Journalist $journalist): Journalist
+    {
+        TelephonePresse::completer((string) $journalist->workspace_id, [$journalist]);
+
+        return $journalist->load('media');
     }
 
     /**
@@ -493,7 +503,7 @@ class JournalistsController extends ApiController
         // ligne peut avoir disparu entre-temps) et l'enchaîner sur `->load()`
         // était un appel sur null en puissance. `refresh()` recharge en place et
         // rend `$this` — même effet, sans le trou.
-        return $this->ok(['data' => MasquageCoordonnees::masquerSiRequis($journalist->refresh()->load('media'))], 201);
+        return $this->ok(['data' => MasquageCoordonnees::masquerSiRequis($this->avecEtatTelephone($journalist->refresh()))], 201);
     }
 
     /**
@@ -547,7 +557,7 @@ class JournalistsController extends ApiController
         $journalist->update($data);
 
         // Même raison qu'en `store()` : `fresh()` peut rendre null.
-        return $this->ok(['data' => MasquageCoordonnees::masquerSiRequis($journalist->refresh()->load('media'))]);
+        return $this->ok(['data' => MasquageCoordonnees::masquerSiRequis($this->avecEtatTelephone($journalist->refresh()))]);
     }
 
     /**

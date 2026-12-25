@@ -98,6 +98,40 @@ final class DepotIps
         ])));
     }
 
+    /** {@see self::ajouter()}, sauf si un autre espace a déjà cette IP : voie de la commande locale et de la console (EM-12). */
+    public function ajouterSiLibre(string $ws, string $ip, string $flux, string $auteur): void
+    {
+        WorkspaceContext::run($ws, fn () => DB::transaction(function () use ($ws, $ip, $flux, $auteur): void {
+            if (self::formeValide($ip) && $this->priseAilleurs($ws, $ip)) {
+                throw new InvalidArgumentException('IP déjà inscrite dans un autre espace');
+            }
+            $this->ajouter($ws, $ip, $flux, $auteur);
+        }));
+    }
+
+    /** Un AUTRE espace a-t-il inscrit cette IP, même hors service ? Retient l'IP jusqu'à la fin de la transaction en cours. */
+    public function priseAilleurs(string $ws, string $ip): bool
+    {
+        return (bool) WorkspaceContext::run($ws, fn () => DB::selectOne('SELECT envoi_ip_d_un_autre_espace(?, ?) AS prise', [$ws, $ip])->prise);
+    }
+
+    /** @return ?array{flux: string, retiree: bool} l'IP dans CET espace ; `$tenir` la verrouille jusqu'à la fin de la transaction */
+    public function lire(string $ws, string $ip, bool $tenir = false): ?array
+    {
+        $l = WorkspaceContext::run($ws, fn () => DB::table('envoi_ips')->where('workspace_id', $ws)->where('ref', $ip)
+            ->when($tenir, fn ($q) => $q->lockForUpdate())->first(['flux', 'retiree_le']));
+
+        return $l === null ? null : ['flux' => (string) $l->flux, 'retiree' => $l->retiree_le !== null];
+    }
+
+    /** @return list<string> domaines reliés à cette IP, triés */
+    public function domainesRelies(string $ws, string $ip): array
+    {
+        return WorkspaceContext::run($ws, fn (): array => array_values(DB::table('envoi_domaines as d')
+            ->join('envoi_ips as i', fn ($j) => $j->on('i.workspace_id', '=', 'd.workspace_id')->on('i.id', '=', 'd.ip_id'))
+            ->where('d.workspace_id', $ws)->where('i.ref', $ip)->orderBy('d.nom')->pluck('d.nom')->map(fn ($n): string => (string) $n)->all()));
+    }
+
     /** @return bool faux si l'IP est inconnue ou déjà retirée */
     public function retirer(string $ws, string $ip): bool
     {

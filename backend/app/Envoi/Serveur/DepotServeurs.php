@@ -4,6 +4,7 @@ namespace App\Envoi\Serveur;
 
 use App\Envoi\Chauffe\DepotIps;
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\Serveur\Acces\DepotAccesServeur;
 use App\Envoi\Smtp\GardeHoteSmtp;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
@@ -18,7 +19,7 @@ use InvalidArgumentException;
  */
 final class DepotServeurs
 {
-    public function __construct(private readonly DepotSocle $journal) {}
+    public function __construct(private readonly DepotSocle $journal, private readonly DepotAccesServeur $acces) {}
 
     /** @return string `inscrit` | `reactive` | `inchange` */
     public function inscrire(string $ws, string $source, string $url, string $auteur): string
@@ -101,7 +102,7 @@ final class DepotServeurs
             'source' => (string) $l->source,
             'actif' => (bool) $l->actif,
             'tirage_arrete' => $l->tirage_bloque_le !== null,
-            'manque' => $this->manque((string) $l->source),
+            'manque' => $this->acces->etat($ws, (string) $l->source)['etat'] === DepotAccesServeur::ENREGISTRE ? [] : $this->manque((string) $l->source),
             'cree_le' => (string) $l->cree_le,
         ], $lignes->all()));
     }

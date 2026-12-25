@@ -219,9 +219,9 @@ final class PersonneDuRefus
     /**
      * Les lignes `personnes` et `journalists` OPPOSÉES qui portent ce numéro, corbeille comprise.
      *
-     * `journalists.opt_out` ne dit ni qui a refusé, ni quoi : le déclencheur `opt_out_atteint_journalistes` le pose à tous ceux d'un même numéro ou
-     * d'une même adresse, même pour une simple désinscription d'e-mail. Un journaliste ne compte donc que s'il est effacé (corbeille) ou si le
-     * contact relié est marqué ; ceux d'un numéro déjà fermé ne sont pas lus. Un refus donné à la console presse, lui, inscrit le numéro.
+     * `journalists.opt_out` ne dit ni qui a refusé, ni quoi : le déclencheur `opt_out_atteint_journalistes` le pose à tous ceux d'une même adresse,
+     * même pour une simple désinscription d'e-mail, et l'a posé à ceux d'un même numéro. Un journaliste ne compte donc que s'il est opposé et effacé
+     * (corbeille) ou si le contact relié est marqué, que sa fiche presse le soit ou non ; ceux d'un numéro déjà fermé ne sont pas lus. Un refus donné à la console presse, lui, inscrit le numéro.
      * `doute` : un confrère d'un autre nom partage son adresse.
      *
      * @param  list<string>  $chiffres  toutes les écritures du numéro
@@ -236,8 +236,8 @@ final class PersonneDuRefus
         return $chiffres === [] ? [] : array_values(DB::select(
             'SELECT l.*, FALSE AS doute FROM (' . self::requeteAilleurs('personnes') . " WHERE workspace_id = ? AND opposition_at IS NOT NULL AND {$auNumero}) l
              UNION ALL SELECT l.*, EXISTS (SELECT 1 FROM (" . self::requeteAilleurs('journalists') . ' WHERE workspace_id = ? AND email IS NOT NULL) c WHERE lower(c.email) = lower(l.email) AND c.nom <> l.nom)
-             FROM (' . self::requeteAilleurs('journalists') . " WHERE workspace_id = ? AND opt_out AND {$auNumero}
-                AND (deleted_at IS NOT NULL OR EXISTS (SELECT 1 FROM contacts c WHERE c.id = journalists.contact_id AND COALESCE(c.metadata ->> 'telephone_ecarte_le', c.metadata ->> 'opposition_presse_le') IS NOT NULL))) l",
+             FROM (' . self::requeteAilleurs('journalists') . " WHERE workspace_id = ? AND {$auNumero}
+                AND ((opt_out AND deleted_at IS NOT NULL) OR EXISTS (SELECT 1 FROM contacts c WHERE c.id = journalists.contact_id AND COALESCE(c.metadata ->> 'telephone_ecarte_le', c.metadata ->> 'opposition_presse_le') IS NOT NULL))) l",
             [$workspaceId, $liste($chiffres), $workspaceId, $workspaceId, $liste(array_values(array_diff($chiffres, $fermes)))],
         ));
     }

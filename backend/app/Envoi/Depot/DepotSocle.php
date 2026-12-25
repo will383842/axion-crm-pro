@@ -109,8 +109,8 @@ interface DepotSocle
     /** À appeler SOUS le verrou. Une même clé ne compte qu'une fois. */
     public function noterInjection(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence): void;
 
-    /** Commande locale uniquement (artisan). */
-    public function eteindreTemoins(string $workspaceId, string $auteur): void;
+    /** Commande locale uniquement (artisan). `$decision` : feu vert accordé qui autorise la sortie, écrit au journal ; sans lui, l'envoi ne continue pas. */
+    public function eteindreTemoins(string $workspaceId, string $auteur, ?int $decision = null): void;
 
     /**
      * Commande locale : ajoute un témoin (empreinte HMAC seulement, jamais l'adresse), journalisé dans la MÊME

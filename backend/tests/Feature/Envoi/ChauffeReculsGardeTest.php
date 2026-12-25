@@ -12,6 +12,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\AccordFeuVert;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -38,6 +39,7 @@ function rgEspace(): string
 {
     $id = (string) Str::uuid();
     DB::table('workspaces')->insert(['id' => $id, 'name' => 'Rg', 'slug' => 'rg-' . substr($id, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
+    AccordFeuVert::poser($id); // la sortie des témoins exige un feu vert accordé
     Artisan::call('envoi:temoins-off', ['workspace' => $id, '--auteur' => 'test']);
     WorkspaceContext::run($id, fn () => DB::table('envoi_journal_commandes')->insert([
         'workspace_id' => $id, 'commande' => 'tableau_valide', 'auteur' => 'test', 'details' => '{}',

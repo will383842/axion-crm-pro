@@ -10,6 +10,7 @@ use App\Crm\Ingest\AppliquerEnrichissement;
 use App\Crm\Ingest\EnrichissementRefuse;
 use App\Crm\Ingest\RefuserEnrichissement;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
+use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Rgpd\DureesTransmissions;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Support\ListeSuppression;
@@ -472,3 +473,71 @@ test('la recherche des refus ne verrouille aucune fiche', function () {
     dtJouer();
     expect($fiches)->not->toBe([])->not->toContain(true);
 });
+
+test('les numéros opposés ne sont relus qu’un nombre fixe de fois par lot, quel que soit le nombre de lignes', function (bool $ecrire) {
+    config(['crm.purges_enabled' => true]);
+    $compter = function (int $lignes) use ($ecrire): int {
+        for ($i = 0; $i < $lignes; $i++) {
+            dtLigne('refusee', '2026-01-01 12:00:00', personne: ['email' => "l{$lignes}x{$i}@example.test", 'telephone' => sprintf('+336000%05d', $lignes * 100 + $i)]);
+        }
+        $n = 0;
+        DB::listen(function ($q) use (&$n): void {
+            $n += preg_match('/from "?opt_out"?.*(regexp_replace\\(phone|phone_hash)/s', $q->sql);
+        });
+        $r = app(DureesTransmissions::class)->passer($this->ws, $ecrire);
+        expect($r['refusees'])->toBeGreaterThanOrEqual($lignes)->and($r['gardees'])->toBe(0);
+
+        return $n;
+    };
+    expect($compter(2))->toBeLessThanOrEqual(4)->and($compter(12))->toBeLessThanOrEqual(4);
+})->with(['à blanc' => false, 'en écriture' => true]);
+
+test('la photo des numéros opposés refuse ce que la validation refuse : toutes écritures, toutes portées, registre, champ à plusieurs numéros', function (string $cas) {
+    $id = dtLigne('refusee', '2026-01-01 12:00:00', personne: ['email' => null, 'telephone' => '06 00 00 00 51']);
+    $opposer = fn (array $v): bool => DB::table('opt_out')->insert($v + ['scope' => 'business', 'source' => 'test']);
+    match ($cas) {
+        'international' => $opposer(['phone' => '0033600000051']),
+        'autre portée' => $opposer(['phone' => '+33600000051', 'scope' => 'vivier']),
+        'deux numéros' => $opposer(['phone' => '06 00 00 00 50 / 51']),
+        'empreinte seule' => $opposer(['phone_hash' => EmpreinteTelephone::de('0600000051')]),
+        'registre' => B::dans($this->ws, fn () => DB::table('envoi_oppositions_registre')->insert(['workspace_id' => $this->ws, 'portee' => 'telephone', 'empreinte' => EmpreinteTelephone::de('0600000051'), 'valeur_chiffree' => 'fictive', 'motif' => 'test', 'auteur' => 'test'])),
+        'témoin' => $opposer(['phone' => '+33600000052']),
+    };
+    $sortie = B::sousRls(fn (): array => dtJouer(true, true))[1];
+    expect(str_contains($sortie, '1 ligne(s) gardée(s)'))->toBe($cas !== 'témoin')->and(dtLire($id)->charge === '{}')->toBe($cas === 'témoin');
+})->with(['international', 'autre portée', 'deux numéros', 'empreinte seule', 'registre', 'témoin']);
+
+test('refus écrit juste après la lecture des numéros opposés : le lot le voit avant d’écrire ; une ligne sans personne est vidée quand même', function () {
+    config(['crm.purges_enabled' => true]);
+    $id = dtLigne('refusee', '2026-01-01 12:00:00');
+    $sansPersonne = dtLigne('refusee', '2026-01-01 12:00:00', personne: null);
+    $fait = false;
+    DB::listen(function ($q) use (&$fait): void {
+        if (! $fait && str_contains($q->sql, 'AS chiffres from "opt_out"')) {
+            $fait = DB::table('opt_out')->insert(['scope' => 'business', 'source' => 'test', 'phone' => '0600000000']);
+        }
+    });
+    $n = app(DureesTransmissions::class)->passer($this->ws, true);
+    expect($fait)->toBeTrue()->and($n)->toMatchArray(['refusees' => 1, 'gardees' => 1])->and(dtLire($id)->charge)->not->toBe('{}')->and(dtLire($sansPersonne)->charge)->toBe('{}');
+});
+
+test('un lot lent rend le verrou de l’espace et le suivant reprend, rien n’est sauté ; un refus d’un tiers arrivé pendant le premier ne garde que celui-là', function (bool $refus) {
+    config(['crm.purges_enabled' => true]);
+    foreach (range(1, 5) as $i) {
+        dtLigne('refusee', '2026-01-01 12:00:00');
+    }
+    $debuts = [];
+    DB::listen(function ($q) use (&$debuts, &$refus): void {
+        if (str_contains($q->sql, 'pg_advisory_xact_lock')) {
+            $debuts[] = microtime(true);
+        } elseif (str_contains($q->sql, 'from "companies"')) {
+            usleep(800_000);
+            $refus = $refus && ! DB::table('opt_out')->insert(['scope' => 'business', 'source' => 'test', 'phone' => '0600000099']);
+        }
+    });
+    $attendu = $refus;
+    $n = app(DureesTransmissions::class)->passer($this->ws, true);
+    $durees = array_map(static fn (float $a, float $b): float => $b - $a, array_slice($debuts, 0, -1), array_slice($debuts, 1));
+    expect($n['refusees'] + $n['gardees'])->toBe(5)->and($n['refusees'])->toBeGreaterThan(0)->and($n['gardees'] > 0)->toBe($attendu)
+        ->and(max($durees))->toBeLessThan(DureesTransmissions::SECONDES + 1.5);
+})->with(['sans refus' => false, 'refus d’un tiers' => true]);

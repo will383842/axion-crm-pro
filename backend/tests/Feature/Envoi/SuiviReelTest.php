@@ -267,32 +267,42 @@ test('m5 : « Tester la connexion » lit vraiment les contacts et rend un résul
     expect($tester()->assertOk()->json('etat'))->toBe('rouge');
 });
 
+/** Une personne de la population « personnes », opposée depuis le site (une date, aucun motif), inscrite à la campagne. */
+function srPersonneOpposee(BancCampagne $banc, string $inscriptionModele, string $a): int
+{
+    DB::table('envoi_reglages')->insert(['workspace_id' => $banc->ws, 'cle' => 'envoi.population_personnes', 'valeur' => 'true', 'auteur' => 'test']);
+    $p = (int) DB::table('personnes')->insertGetId(['workspace_id' => $banc->ws, 'person_key' => 'cle-sr', 'email' => $a, 'email_hash' => ListeSuppression::empreinte($a), 'first_name' => 'Zoe', 'last_name' => 'Effacable',
+        'premiere_source' => 'test', 'premiere_source_at' => now(), 'legal_basis' => 'consent', 'opposition_at' => now()->subDay()]);
+    DB::table('envoi_inscriptions')->insert(['workspace_id' => $banc->ws, 'sequence_id' => DB::table('envoi_inscriptions')->where('id', $inscriptionModele)->value('sequence_id'), 'population' => 'personnes', 'personne_id' => $p,
+        'empreinte_adresse' => ListeSuppression::empreinte($a), 'statut' => 'arretee', 'motif_arret' => 'garde:opposition', 'prochaine_echeance' => now(), 'version_figee' => '{}']);
+
+    return $p;
+}
+
 test('U2 : une personne opposée PUIS effacée n’est plus nommée, quelle que soit la trace laissée ; opposée seulement, elle reste listée', function (string $trace) {
     [$banc, $id, $i] = srMonter();
-    DB::table('envoi_reglages')->insert(['workspace_id' => $banc->ws, 'cle' => 'envoi.population_personnes', 'valeur' => 'true', 'auteur' => 'test']);
     $a = 'opposee.effacee@exemple.test';
-    $p = DB::table('personnes')->insertGetId(['workspace_id' => $banc->ws, 'person_key' => 'cle-sr', 'email' => $a, 'email_hash' => ListeSuppression::empreinte($a), 'first_name' => 'Zoe', 'last_name' => 'Effacable',
-        'premiere_source' => 'test', 'premiere_source_at' => now(), 'legal_basis' => 'consent', 'opposition_at' => now()->subDay()]); // opposition du site : une date, aucun motif
-    DB::table('envoi_inscriptions')->insert(['workspace_id' => $banc->ws, 'sequence_id' => DB::table('envoi_inscriptions')->where('id', $i[1]->id)->value('sequence_id'), 'population' => 'personnes', 'personne_id' => $p,
-        'empreinte_adresse' => ListeSuppression::empreinte($a), 'statut' => 'arretee', 'motif_arret' => 'garde:opposition', 'prochaine_echeance' => now(), 'version_figee' => '{}']);
+    $p = srPersonneOpposee($banc, $i[1]->id, $a);
+    $demande = ['workspace_id' => $banc->ws, 'subject_email' => $a];
+    $refus = ['email_hash' => ListeSuppression::empreinte($a), 'scope' => 'business', 'source' => 'gdpr_erasure', 'created_at' => now()];
+    // Ce qui n'est PAS un effacement : demande rejetée, demande d'opposition, opposition (art. 21) de même source.
+    DB::table('rgpd_requests')->insert([$demande + ['type' => 'erasure', 'status' => 'rejected'], $demande + ['type' => 'opposition', 'status' => 'done']]);
+    DB::table('opt_out')->insert($refus + ['reason' => 'gdpr_art21']);
     $u = srCompte($banc->ws, 'owner');
     $lire = fn () => srLire($this, $u, "campagnes/{$id}/destinataires")->assertOk();
     expect($lire()->getContent())->toContain('Effacable')->and($lire()->json('non_affichees'))->toBe(0);
     match ($trace) {
-        'vrai effacement' => app(GdprErasureService::class)->erase($a),
-        'demande traitée' => DB::table('rgpd_requests')->insert(['workspace_id' => $banc->ws, 'type' => 'erasure', 'status' => 'done', 'subject_email' => $a]),
-        'liste des refus' => DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte($a), 'scope' => 'business', 'source' => 'gdpr_erasure', 'reason' => 'gdpr_art17', 'created_at' => now()]),
+        // Comme la console : la demande de l'espace, puis le vrai service. L'adresse étant déjà opposée, il ne laisse ni motif, ni nouvelle ligne de refus.
+        'vrai effacement' => [DB::table('rgpd_requests')->insert($demande + ['type' => 'erasure', 'status' => 'processing']), app(GdprErasureService::class)->erase($a)],
+        'motif de la personne' => DB::table('personnes')->where('id', $p)->update(['opposition_motif' => 'demande_effacement']),
+        'demande traitée' => DB::table('rgpd_requests')->insert($demande + ['type' => 'erasure', 'status' => 'done']),
+        'liste des refus' => DB::table('opt_out')->insert($refus + ['reason' => 'gdpr_art17']),
         'fiche liée' => DB::table('contacts')->where('id', $i[1]->contact_id)->update(['email' => $a, 'deleted_at' => now(), 'metadata' => json_encode(['motif' => 'demande_effacement'])]),
+        'abonnement' => DB::table('abonnements')->insert(['workspace_id' => $banc->ws, 'personne_id' => $p, 'canal' => 'lettre', 'statut' => 'desabonne', 'motif_desabonnement' => 'demande_effacement', 'dernier_evenement_at' => now()]),
     };
     $r = $lire();
     expect($r->getContent())->not->toContain('Effacable')->not->toContain($a)->and($r->json('non_affichees'))->toBe($trace === 'fiche liée' ? 2 : 1);
-})->with(['vrai effacement', 'demande traitée', 'liste des refus', 'fiche liée']);
-
-test('U2 : demande d’effacement rejetée, ou simple opposition à la prospection : la personne reste listée', function () {
-    [$banc, $id, $i, $a] = srMonter();
-    DB::table('rgpd_requests')->insert(['workspace_id' => $banc->ws, 'type' => 'opposition', 'status' => 'done', 'subject_email' => $a[3]]);
-    expect(srLire($this, srCompte($banc->ws, 'owner'), "campagnes/{$id}/destinataires")->json('data.*.id'))->toContain($i[3]->id);
-});
+})->with(['vrai effacement', 'motif de la personne', 'demande traitée', 'liste des refus', 'fiche liée', 'abonnement']);
 
 test('U2 : adresse de la fiche changée depuis : jamais présentée comme l’adresse servie', function () {
     [$banc, $id, $i] = srMonter();

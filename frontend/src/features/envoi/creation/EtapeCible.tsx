@@ -121,6 +121,7 @@ export function EtapeCible({
                     <strong className="min-w-0 break-words text-sm text-slate-900">{c.libelle}</strong>
                   </span>
                   <span className="mt-1 block text-2xl font-semibold tracking-tight text-slate-900">{c.total.toLocaleString('fr-FR')} <span className="text-sm font-normal text-slate-600">{c.total > 1 ? 'membres' : 'membre'}</span></span>
+                  {c.provisoire === true ? <span className="mt-1 block text-xs font-medium text-amber-900">Nombre provisoire : ce segment n’est pas complet.</span> : null}
                 </label>
               );
             })}

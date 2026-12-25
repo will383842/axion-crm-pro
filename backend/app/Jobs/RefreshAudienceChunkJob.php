@@ -113,7 +113,13 @@ class RefreshAudienceChunkJob implements ShouldQueue
             // « fiche sans contact » (`contact_id` NULL) échappent à
             // l'unicité, elles seraient sinon insérées deux fois.
             $lignes = $builder->lignesMembres($audience, array_map(static fn ($id): int => (int) $id, $companyIds));
-            DB::transaction(static fn () => $builder->insererMembres($lignes));
+            // Verrou partagé (les tranches restent parallèles), puis relecture : un calcul relancé entre-temps a annulé ce lot.
+            DB::transaction(function () use ($builder, $lignes): void {
+                EmailAudience::whereKey($this->audienceId)->sharedLock()->first(['id']);
+                if (! $this->batch()?->cancelled()) {
+                    $builder->insererMembres($lignes);
+                }
+            });
         } catch (\Throwable $e) {
             WaterfallSentry::capture(null, 'audience-refresh-chunk', $e);
             throw $e;  // re-throw pour que Horizon mark failed + retry

@@ -63,6 +63,7 @@ export function MesAudiences() {
         <ul className="flex flex-col gap-2.5" aria-labelledby="titre-mes-audiences">
           {audiences.map((a) => {
             const calculee = a.refreshed_at !== null;
+            const enCours = Boolean(a.calcul_en_cours_depuis);
             const membres = a.member_count.toLocaleString('fr-FR');
             return (
               <li key={a.id}>
@@ -73,11 +74,11 @@ export function MesAudiences() {
                   aria-label={
                     calculee
                       ? `${a.name} : ${membres} membre${a.member_count > 1 ? 's' : ''}`
-                      : `${a.name} : pas encore calculé`
+                      : `${a.name} : ${enCours ? 'calcul en cours' : 'nombre pas encore connu'}`
                   }
                 >
                   <span className="min-w-0 truncate font-semibold">{a.name}</span>
-                  <span className="shrink-0 font-bold tabular-nums">{calculee ? membres : '—'}</span>
+                  <span className="shrink-0 font-bold tabular-nums">{calculee ? membres : enCours ? 'Calcul en cours' : '—'}</span>
                 </Link>
               </li>
             );

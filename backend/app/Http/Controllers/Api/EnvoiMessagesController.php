@@ -193,6 +193,10 @@ class EnvoiMessagesController extends ApiController
             try {
                 $comptes = is_string($brouillon) ? $this->apercuReel->compter($ws, $brouillon, $noms) : null;
             } catch (SelectionRefusee $e) {   // échec fermé : pas de compte inventé
+                if ($e->motif === 'segment_incomplet') {
+                    return $this->erreur($e->motif, $e->getMessage(), 409);
+                }
+
                 return $this->erreur($e->reessayable ? 'indisponible' : 'non_trouve', $e->getMessage(), $e->reessayable ? 503 : 404);
             }
             $champs = array_map(static function (string $nom) use ($replis, $comptes): array {

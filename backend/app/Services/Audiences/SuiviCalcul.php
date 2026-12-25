@@ -19,6 +19,40 @@ final class SuiviCalcul
      */
     public const ABANDON_HEURES = 20;
 
+    /** Au-delà, l'écran ne promet plus que le calcul avance (même durée que `AlerteMiseAJour`). */
+    public const LONG_HEURES = 3;
+
+    public const EN_COURS = 'Le segment choisi est en cours de calcul : son nombre de membres est provisoire.';
+
+    public const LONG = 'Le calcul du segment choisi dure plus longtemps que prévu, son nombre de membres est provisoire. S’il n’avance plus, ouvrez le segment et cliquez sur « Mettre à jour ».';
+
+    public const COUPE = 'Le dernier calcul du segment choisi n’est pas allé au bout, son nombre de membres est provisoire : ouvrez le segment et cliquez sur « Mettre à jour ».';
+
+    /**
+     * Les segments à la composition INCOMPLÈTE, avec la phrase à dire ; un segment absent de la réponse est complet. `refreshed_at` seul fait foi :
+     * vidé dans la transaction qui vide les membres, posé seulement quand un calcul est allé au bout. À appeler dans le contexte de l'espace.
+     *
+     * @param  list<int>  $ids
+     * @return array<int, string>
+     */
+    public static function incomplets(string $ws, array $ids): array
+    {
+        $sansDate = $ids === [] ? [] : array_values(DB::table('email_audiences')->where('workspace_id', $ws)->whereIn('id', $ids)
+            ->whereNull('refreshed_at')->whereNull('deleted_at')->pluck('id')->map(static fn ($id): int => (int) $id)->all());
+        $enCours = $sansDate === [] ? [] : self::enCours($sansDate);
+        $phrases = [];
+        foreach ($sansDate as $id) {
+            $debut = $enCours[$id] ?? null;
+            $phrases[$id] = match (true) {
+                $debut === null => self::COUPE,
+                $debut->lt(now()->subHours(self::LONG_HEURES)) => self::LONG,
+                default => self::EN_COURS,
+            };
+        }
+
+        return $phrases;
+    }
+
     /**
      * Le début du calcul en cours, par segment. Un lot dont il ne reste que des tâches en échec est fini.
      *

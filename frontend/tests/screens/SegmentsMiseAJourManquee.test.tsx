@@ -69,7 +69,7 @@ describe('grand segment : la date est vidée pendant le calcul', () => {
 
   it.each(ecrans)('la %s, calcul coupé : la dernière date connue', async (_nom, rendre) => {
     const { container } = await rendre(segment({ refreshed_at: null, calcul_en_cours_depuis: null, derniere_mise_a_jour_connue: CONNUE }));
-    expect((await screen.findByText(/n’est pas allée au bout/)).closest('p')).toHaveTextContent('15 janvier 2026');
+    expect((await screen.findByText(/n’est pas allée au bout/)).closest('p')).toHaveTextContent(/nombre de membres n’est pas définitif.*15 janvier 2026/);
     expect(container.textContent).not.toMatch(FAUX);
   });
 

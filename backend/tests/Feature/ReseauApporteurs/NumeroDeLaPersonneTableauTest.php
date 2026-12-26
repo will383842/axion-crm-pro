@@ -33,6 +33,8 @@ const NPT_ZOE = ['prenom' => 'Zoe', 'nom' => 'Exemple', 'email' => NPT_ADRESSE, 
 
 beforeEach(function (): void {
     B::ouvrir();
+    // Le vidage demande ces tables en `NOWAIT` : un nettoyage automatique de PostgreSQL le ferait garder la ligne, au hasard. Ce verrou l'écarte.
+    DB::statement('LOCK TABLE ' . (new ReflectionClassConstant(DureesTransmissions::class, 'A_FERMER'))->getValue() . ' IN SHARE MODE');
     Http::fake(['*' => Http::response(['ok' => true])]);
     $this->seed(PermissionsAndRolesSeeder::class);
     $espace = static fn (string $slug): string => (string) Workspace::create(['id' => (string) Str::uuid(), 'slug' => $slug, 'name' => $slug, 'settings' => []])->id;

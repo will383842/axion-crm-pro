@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 
@@ -100,31 +101,39 @@ let contexte: Awaited<ReturnType<typeof createContext>>;
 
 /** Le strict nécessaire d'une page pour jouer le script posé : la CI n'a pas de Chromium. Le vrai est joué par `redirection-navigateur`. */
 function fauxDom() {
-  const guetteurs: { racine: Element; f: (c: object[]) => void }[] = [];
+  type Options = { childList?: boolean; subtree?: boolean; attributeFilter?: string[]; attributeOldValue?: boolean };
+  const guetteurs: { racine: Element; f: (c: object[]) => void; o: Options }[] = [];
+  const dedans = (e: Element): Element[] => e.enfants.flatMap((x) => [x, ...dedans(x)]);
   class Element {
+    get nodeType(): number { return this.localName === '#document' ? 9 : this.localName === '#ombre' ? 11 : 1; }
+    options: { mode?: string; clonable?: boolean } = {};
     enfants: Element[] = [];
     parent: Element | null = null;
     shadowRoot: Element | null = null;
     constructor(public localName: string, public type = '') {}
     getAttribute(nom: string): string | null { return nom === 'type' ? this.type : null; }
-    querySelectorAll(): Element[] { return this.enfants.flatMap((e) => [e, ...e.querySelectorAll()]); }
+    querySelectorAll(): Element[] { return dedans(this); }
     remove(): void { this.parent = null; }
-    attachShadow(_o: object): Element { return new Element('#ombre'); }
+    attachShadow(o: object): Element { return Object.assign(new Element('#ombre'), { options: o }); }
   }
+  const racineDe = (e: Element): Element => (e.parent ? racineDe(e.parent) : e);
+  const changerType = (e: Element, type: string): void => {
+    const oldValue = e.type;
+    e.type = type;
+    guetteurs.filter((g) => g.racine === racineDe(e) && g.o.attributeFilter?.includes('type')).forEach((g) => g.f([{ target: e, addedNodes: [], oldValue: g.o.attributeOldValue ? oldValue : null }]));
+  };
   const ajouter = (ou: Element, quoi: string | Element, type = '', annoncer = true): Element => {
     const e = typeof quoi === 'string' ? new Element(quoi, type) : quoi;
     e.parent = ou;
     ou.enfants.push(e);
-    let racine = ou;
-    while (racine.parent) racine = racine.parent;
-    if (annoncer) guetteurs.filter((g) => g.racine === racine).forEach((g) => g.f([{ target: ou, addedNodes: [e] }]));
+    if (annoncer) guetteurs.filter((g) => g.racine === racineDe(ou)).forEach((g) => g.f([{ target: ou, addedNodes: [e] }]));
     return e;
   };
   class Guetteur {
     constructor(private f: (c: object[]) => void) {}
-    observe(racine: Element, o: { childList?: boolean; subtree?: boolean }): void { if (o.childList && o.subtree) guetteurs.push({ racine, f: this.f }); }
+    observe(racine: Element, o: Options): void { if (o.childList && o.subtree) guetteurs.push({ racine, f: this.f, o }); }
   }
-  return { ajouter, document: new Element('#document'), Element, Guetteur };
+  return { ajouter, changerType, document: new Element('#document'), Element, Guetteur };
 }
 
 function sources(dossier: string): string[] {
@@ -151,7 +160,7 @@ describe('un seul nom honnête', () => {
     expect(faux.contexte.userAgent).toBe(ROBOT);
     // Un seul script, exactement celui-ci : il retire les préchargements. Le changer oblige à changer l'empreinte, donc à le relire.
     expect(faux.scripts).toEqual([{ content: SANS_PRECHARGEMENT }]);
-    expect(createHash('sha256').update(SANS_PRECHARGEMENT).digest('hex')).toBe('c52b543499d9cecc43d6a9e8ca678418bb1793fa3826f8b22fd2ec33ae5e8084');
+    expect(createHash('sha256').update(SANS_PRECHARGEMENT).digest('hex')).toBe('f892f0cb05b627ad8128a047dd85acaa0aa811b93e1a758c2f2dbb22756445e8');
     expect(SANS_PRECHARGEMENT).not.toMatch(IDENTITE);
     expect(faux.ordres.map((o) => o.methode).filter((m) => !/^(Page|Fetch)\.enable$/.test(m))).toEqual([]);
     expect(faux.lancement.args?.join(' ')).not.toContain('AutomationControlled');
@@ -251,6 +260,15 @@ describe('robots.txt', () => {
     expect(faux.lancement.args?.filter((a) => a.startsWith('--enable-features='))).toEqual(['--enable-features=CDPScreenshotNewSurface,NoStatePrefetchHoldback']);
   });
 
+  it('PLAYWRIGHT A CHANGÉ SON OPTION ? la nôtre remplace la sienne : la recopier dans `launcher.ts`', async () => {
+    await createContext();
+    const dossier = resolve(dirname(createRequire(createRequire(import.meta.url).resolve('playwright')).resolve('playwright-core/package.json')), 'lib');
+    const fichiers = readdirSync(dossier, { recursive: true, encoding: 'utf-8' }).filter((f) => f.endsWith('.js') && !/electron|vite/.test(f));
+    const siennes = fichiers.flatMap((f) => [...readFileSync(resolve(dossier, f), 'utf-8').matchAll(/--enable-features=?([\w,]*)/g)].map((m) => m[1]));
+    const notre = faux.lancement.args?.find((a) => a.startsWith('--enable-features='))?.slice('--enable-features='.length).split(',') ?? [];
+    expect(siennes).toEqual([notre.filter((o) => o !== 'NoStatePrefetchHoldback').join(',')]);
+  });
+
   it('réponse : seul l’en-tête `Speculation-Rules` est retiré ; sans lui, ou en cas d’échec, rien n’est récrit', async () => {
     contexte = await createContext();
     await contexte.newPage();
@@ -270,7 +288,7 @@ describe('robots.txt', () => {
   it('script posé : retire les balises de préchargement, où qu’elles soient, et rien d’autre', () => {
     const { ajouter, document, Element, Guetteur } = fauxDom();
     const avant = ajouter(document, 'script', 'speculationrules');
-    runInNewContext(SANS_PRECHARGEMENT, { document, Element, WeakSet, MutationObserver: Guetteur });
+    runInNewContext(SANS_PRECHARGEMENT, { document, Element, DocumentFragment: Element, WeakSet, MutationObserver: Guetteur });
     expect(avant.parent).toBeNull();
     const retires = ['speculationrules', ' SpeculationRules\n'].map((t) => ajouter(document, 'script', t));
     const gardes = ['', 'module', 'application/ld+json'].map((t) => ajouter(document, 'script', t));
@@ -291,6 +309,39 @@ describe('robots.txt', () => {
     expect(gardes.map((e) => e.parent)).toEqual([document, document, document]);
   });
 
+  it('script posé : élément venu d’un autre cadre, type changé, fonctions remplacées par la page, copie d’une racine fermée', () => {
+    const { ajouter, changerType, document, Element, Guetteur } = fauxDom();
+    // Un autre cadre a sa propre classe `Element` : `instanceof` y est faux.
+    class ElementDuCadre extends Element { static override [Symbol.hasInstance](): boolean { return false; } }
+    runInNewContext(SANS_PRECHARGEMENT, { document, Element: ElementDuCadre, DocumentFragment: Element, WeakSet, MutationObserver: Guetteur });
+    const venu = ajouter(document, 'script', 'speculationrules');
+    const quitte = ajouter(document, 'script', 'speculationrules', false); // le guetteur ne parle qu'après le changement
+    changerType(quitte, 'x');
+    const devient = ajouter(document, 'script', 'module');
+    changerType(devient, 'speculationrules');
+    const garde = ajouter(document, 'script', 'module');
+    changerType(garde, 'text/plain');
+    const champ = ajouter(document, 'input', 'speculationrules');
+    changerType(champ, 'text');
+    expect([venu, quitte, devient, garde, champ].map((e) => e.parent === null)).toEqual([true, true, true, false, false]);
+    const hote = ajouter(document, 'div');
+    const racine = (options: object) => ElementDuCadre.prototype.attachShadow.call(hote, options).options;
+    const fermee = racine({ mode: 'closed', clonable: true });
+    expect([fermee.mode, fermee.clonable]).toEqual(['closed', false]);
+    expect(racine({ mode: 'open', clonable: true })).toEqual({ mode: 'open', clonable: true });
+    const rien = (): never => { throw new Error('fonction remplacée par la page'); };
+    const bloc = new Element('div');
+    const dedans = ajouter(bloc, 'script', 'speculationrules', false);
+    const ombre = new Element('#ombre');
+    const cache = ajouter(ombre, 'script', 'speculationrules', false);
+    ajouter(bloc, 'div', '', false).shadowRoot = ombre;
+    for (const nom of ['remove', 'getAttribute', 'querySelectorAll'] as const) Element.prototype[nom] = rien;
+    Guetteur.prototype.observe = rien;
+    ajouter(document, bloc);
+    const tard = ajouter(ombre, 'script', 'speculationrules');
+    expect([dedans, cache, tard].map((e) => e.parent === null)).toEqual([true, true, true]);
+  });
+
   it('page partie vers un refus : `goto` échoue aussitôt pendant le chargement, jamais avant ni après', async () => {
     contexte = await createContext();
     faux.robots['https://site.test/robots.txt'] = { statut: 200, corps: 'User-agent: *\nDisallow: /interdit' };
@@ -308,6 +359,12 @@ describe('robots.txt', () => {
     visite = page.goto('https://site.test/b');
     faux.page.framenavigated!('principal');
     faux.page.load!();
+    await refuser();
+    expect(await issue(visite)).toBe('attend');
+    faux.visites.at(-1)!.finir({});
+    expect(await issue(visite)).toBe('lue');
+    visite = page.goto('https://site.test/calme', { waitUntil: 'networkidle' }); // celle-là finit quand même : elle est lue
+    faux.page.framenavigated!('principal');
     await refuser();
     expect(await issue(visite)).toBe('attend');
     faux.visites.at(-1)!.finir({});

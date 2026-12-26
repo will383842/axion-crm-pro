@@ -29,6 +29,13 @@ const PRECHARGEMENTS: Record<string, string> = {
   '/pre/ecrit': `<script>document.write('<script type="speculationrules">' + ${JSON.stringify(regle('ecrit'))} + '</' + 'script>')</script>`,
   '/pre/shadow': `<div id="h"></div>${poser('shadow', 'h.attachShadow({ mode: "open" }).append(s)')}`,
   '/pre/shadow-ferme': `<div id="h"></div>${poser('ferme', 'h.attachShadow({ mode: "closed" }).append(s)')}`,
+  '/pre/venu-d-un-cadre': `<iframe id="f"></iframe>${poser('venu', 'const t = f.contentDocument.createElement("script"); t.type = s.type; t.textContent = s.textContent; document.body.append(t)')}`,
+  '/pre/ferme-par-cadre': `<iframe id="f"></iframe><div id="h"></div>${poser('ferme-cadre', 'f.contentWindow.Element.prototype.attachShadow.call(h, { mode: "closed" }).append(s)')}`,
+  '/pre/ferme-copie': poser('copie', 'const d = document.createElement("div"); d.attachShadow({ mode: "closed", clonable: true }).append(s); document.body.append(d.cloneNode(true))'),
+  '/pre/type-change': poser('type-change', 'document.body.append(s); s.type = "x"'),
+  '/pre/type-ote': poser('type-ote', 'document.body.append(s); s.removeAttribute("type")'),
+  '/pre/sans-remove': poser('sans-remove', 'Element.prototype.remove = () => undefined; document.body.append(s)'),
+  '/pre/sans-observe': `<div id="h"></div>${poser('sans-observe', 'MutationObserver.prototype.observe = () => undefined; h.attachShadow({ mode: "open" }).append(s)')}`,
   '/pre/shadow-balise': `<div><template shadowrootmode="open"><script type="speculationrules">${regle('declaratif')}</script></template></div>`,
   '/pre/piege': `<form><input name="querySelectorAll"><input name="getAttribute"><input name="remove"></form><script type="speculationrules">${regle('piege')}</script>`,
   '/pre/cadre': '<iframe src="/pre/balise"></iframe>',
@@ -42,6 +49,7 @@ const PRECHARGEMENTS: Record<string, string> = {
 const PAGES: Record<string, string> = {
   ...PRECHARGEMENTS,
   '/part': '<script>location.href = "/interdit/part"</script>',
+  '/part-pret': '<script>addEventListener("DOMContentLoaded", () => { location.href = "/interdit/part" })</script>',
   '/part-loin': '<script>location.href = "/a"</script>',
   '/part-image': '<script>setTimeout(() => { location.href = "/interdit/part" }, 50)</script><img src="/lent">',
   '/part-ensuite': '<script>onload = () => setTimeout(() => { location.href = "/interdit/part" }, 50)</script>',
@@ -191,6 +199,15 @@ describe.skipIf(!NAVIGATEUR.chemin)('redirections dans un vrai navigateur', () =
       expect(Date.now() - debut).toBeLessThan(2000);
       expect((await p.goto(`${sites[0]!.origine}/ok`))?.status()).toBe(200);
     });
+  });
+
+  it.each(['/part', '/part-pret', '/part-loin', '/part-image'])('la même page (%s) en attendant le calme du réseau : lue, comme sans la garde, et la suivante aussi', async (chemin) => {
+    await aller('/fiche', async (p) => {
+      expect((await p.goto(sites[0]!.origine + chemin, { waitUntil: 'networkidle', timeout: 5000 }))?.status()).toBe(200);
+      expect(await p.textContent('p')).toBe(`un${chemin}`);
+      expect((await p.goto(`${sites[0]!.origine}/ok`))?.status()).toBe(200);
+    });
+    expect(demandes.filter((d) => d.startsWith('un/interdit'))).toEqual([]);
   });
 
   it('page déjà chargée qui part ensuite vers un refus : toujours lue, même en attendant le calme du réseau', async () => {

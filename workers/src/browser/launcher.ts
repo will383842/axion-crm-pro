@@ -23,29 +23,48 @@ let _browser: Browser | null = null;
  * En texte, pas en fonction : un outil de compilation pourrait y ajouter un appel que la page ne connaît pas.
  */
 export const SANS_PRECHARGEMENT = `(() => {
-  const chercher = Element.prototype.querySelectorAll;
-  const attacher = Element.prototype.attachShadow;
+  // Fonctions gardées dès le départ : la page peut remplacer les siennes.
+  const garder = (f) => Function.prototype.call.bind(f);
+  const chercher = garder(Element.prototype.querySelectorAll);
+  const chercherRacine = garder(DocumentFragment.prototype.querySelectorAll);
+  const lire = garder(Element.prototype.getAttribute);
+  const retirer = garder(Element.prototype.remove);
+  const attacher = garder(Element.prototype.attachShadow);
+  const observer = garder(MutationObserver.prototype.observe);
+  const connue = garder(WeakSet.prototype.has);
+  const retenir = garder(WeakSet.prototype.add);
+  const rogner = garder(String.prototype.trim);
+  const minuscules = garder(String.prototype.toLowerCase);
   const suivies = new WeakSet();
-  const voir = (e) => {
-    if (e.localName === 'script' && (e.getAttribute('type') || '').trim().toLowerCase() === 'speculationrules') e.remove();
-    else if (e.shadowRoot) suivre(e.shadowRoot);
+  const surveiller = { childList: true, subtree: true, attributeFilter: Array.of('type'), attributeOldValue: true };
+  const precharge = (type) => minuscules(rogner(type || '')) === 'speculationrules';
+  const voir = (e, ancien) => {
+    if (e.localName === 'script' && (precharge(lire(e, 'type')) || precharge(ancien))) retirer(e);
+    else if (e.shadowRoot) suivre(e.shadowRoot, chercherRacine(e.shadowRoot, '*'));
   };
+  const voirTous = (liste) => { for (let i = 0; i < liste.length; i++) voir(liste[i]); };
+  // nodeType, pas instanceof : un élément créé par un autre cadre n'est pas un Element d'ici.
   const guetteur = new MutationObserver((changements) => {
-    for (const c of changements) {
-      if (c.target instanceof Element) voir(c.target);
-      for (const n of c.addedNodes) if (n instanceof Element) [n, ...chercher.call(n, '*')].forEach(voir);
+    for (let i = 0; i < changements.length; i++) {
+      const c = changements[i];
+      if (c.target.nodeType === 1) voir(c.target, c.oldValue);
+      for (let j = 0; j < c.addedNodes.length; j++) {
+        const n = c.addedNodes[j];
+        if (n.nodeType === 1) voir(n), voirTous(chercher(n, '*'));
+      }
     }
   });
-  const suivre = (racine) => {
-    if (suivies.has(racine)) return;
-    suivies.add(racine);
-    guetteur.observe(racine, { childList: true, subtree: true });
-    racine.querySelectorAll('*').forEach(voir);
+  const suivre = (racine, contenu) => {
+    if (connue(suivies, racine)) return;
+    retenir(suivies, racine);
+    observer(guetteur, racine, surveiller);
+    voirTous(contenu);
   };
-  suivre(document);
+  suivre(document, document.querySelectorAll('*'));
   Element.prototype.attachShadow = function attachShadow(options) {
-    const racine = attacher.call(this, options);
-    suivre(racine);
+    // La copie d'une racine fermée serait invisible d'ici : pas de copie.
+    const racine = attacher(this, options?.mode === 'closed' ? { __proto__: options, clonable: false } : options);
+    suivre(racine, chercherRacine(racine, '*'));
     return racine;
   };
 })();`;
@@ -54,7 +73,7 @@ export const SANS_PRECHARGEMENT = `(() => {
 interface Garde {
   /** Adresses permises qui ont mené, par redirection, à un refus. */
   detours: number;
-  /** Une page a été refusée : si la page demandée par `goto` se chargeait encore, elle ne finira jamais, `goto` échoue aussitôt. */
+  /** Une page a été refusée : si la page demandée par `goto` se chargeait encore, elle n'aura jamais son `load`, `goto` échoue aussitôt. */
   refus: () => void;
 }
 /** Au-delà, une page qui redemande en boucle une adresse menant à un refus ne demande plus rien, jusqu'au prochain `goto`. */
@@ -77,7 +96,8 @@ function garderPage(page: Page): Garde {
     garde.detours = 0;
     const partie = new Promise<never>((_, echouer) => {
       garde.refus = () => {
-        if (etat === 'chargement') echouer(new Error('page.goto: la page est partie vers une adresse refusée par robots.txt'));
+        // `networkidle` : une telle page finit quand même par se calmer, et elle est lue.
+        if (etat === 'chargement' && options?.waitUntil !== 'networkidle') echouer(new Error('page.goto: la page est partie vers une adresse refusée par robots.txt'));
       };
     });
     return Promise.race([aller(url, options), partie]);

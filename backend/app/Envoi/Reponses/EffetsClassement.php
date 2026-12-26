@@ -3,6 +3,7 @@
 namespace App\Envoi\Reponses;
 
 use App\Crm\Doublons\FusionFiches;
+use App\Envoi\Imap\ConversationCoupee;
 use App\Envoi\Imap\InscriptionsDuRetour;
 use App\Envoi\Sequence\Evenement;
 use App\Envoi\Sequence\Inscriptions;
@@ -86,16 +87,21 @@ final class EffetsClassement
     /**
      * Inscriptions du retour (injection de l'événement, sinon rattachement), à défaut les inscriptions ACTIVES de l'espace
      * pour l'empreinte de l'expéditeur. `$activesSeulement` faux : tous statuts, car un STOP déjà posé a fermé l'inscription.
+     * Conversation coupée : comme sans injection (la relève l'a déjà journalisée en recevant ce message), sauf si `$entiere` l'exige.
      *
      * @param  LigneEffets  $l
      * @return list<string>
      */
-    private function inscriptionsVisees(string $ws, object $l, bool $activesSeulement = true): array
+    private function inscriptionsVisees(string $ws, object $l, bool $activesSeulement = true, bool $entiere = false): array
     {
         $injection = DB::table('envoi_evenements')->where('workspace_id', $ws)->where('id', $l->evenement_id)->value('id_injection')
             ?? DB::table('envoi_rattachements')->where('workspace_id', $ws)->where('evenement_id', $l->evenement_id)->orderByDesc('id')->value('id_injection');
         if (is_string($injection) && $injection !== '') {
-            $ids = (new InscriptionsDuRetour)->pour($ws, $injection);
+            try {
+                $ids = (new InscriptionsDuRetour)->pour($ws, $injection);
+            } catch (ConversationCoupee $e) {
+                $ids = $entiere ? throw $e : [];
+            }
             if ($ids !== []) {
                 return $ids;
             }
@@ -110,10 +116,12 @@ final class EffetsClassement
      *
      * @param  LigneEffets  $l
      * @return list<string>
+     *
+     * @throws ConversationCoupee
      */
     public function conversation(string $ws, object $l): array
     {
-        return $this->inscriptionsVisees($ws, $l, false);
+        return $this->inscriptionsVisees($ws, $l, false, entiere: true);
     }
 
     /**

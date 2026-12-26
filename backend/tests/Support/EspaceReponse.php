@@ -7,9 +7,12 @@ use App\Envoi\Imap\MessageBrut;
 use App\Envoi\Imap\RecepteurRetours;
 use App\Envoi\Imap\RegistreMessagesEnvoyes;
 use App\Envoi\Imap\ReleveImap;
+use App\Envoi\Registre\EmpreinteRegistre;
+use App\Envoi\Reponses\DepartReponse;
 use App\Models\User;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -82,6 +85,37 @@ final class EspaceReponse
         WorkspaceContext::run($ws, fn () => (new ReleveImap($lecteur, app(RegistreMessagesEnvoyes::class), app(RecepteurRetours::class)))->relever($ws, $boite));
 
         return (int) WorkspaceContext::run($ws, fn () => DB::table('envoi_reponses')->where('workspace_id', $ws)->max('id'));
+    }
+
+    /**
+     * Allonge la conversation sans passer par l'envoi : `$n` fois, nous répondons et la personne répond. Mêmes lignes que la vraie chaîne.
+     *
+     * @param  int  $reponse  la dernière réponse reçue
+     * @param  list<string>  $adresses  qui répond, tour à tour
+     * @return array{reponse: int, message_id: string} la dernière réponse reçue, et notre dernier message (auquel elle répond)
+     */
+    public static function allonger(string $ws, string $user, int $reponse, int $n, array $adresses = [self::PERSONNE]): array
+    {
+        return WorkspaceContext::run($ws, fn (): array => DB::transaction(function () use ($ws, $user, $reponse, $n, $adresses): array {
+            $a = Crypt::decryptString((string) DB::table('envoi_reponses')->where('id', $reponse)->value('expediteur_chiffre'));
+            [$objet, $extrait, $mid] = [Crypt::encryptString('Re: Objet ZZ'), Crypt::encryptString('Encore.'), ''];
+            for ($i = 0; $i < $n; $i++) {
+                $vers = $a;
+                $a = $adresses[$i % count($adresses)];
+                $le = now()->subDays(2)->addSeconds($i);
+                DB::table('envoi_departs')->insert(['workspace_id' => $ws, 'user_id' => $user, 'cle_depart' => $cle = "reponse-{$reponse}-" . Str::uuid(), 'empreinte_message' => hash('sha256', $cle),
+                    'empreinte_destinataire' => EmpreinteRegistre::calculer($ws, $vers), 'issue' => 'parti', 'maj_le' => $le]);
+                $injection = (string) DB::table('envoi_injections_locales')->insertGetId(['workspace_id' => $ws, 'cle_idempotence' => $cle, 'adaptateur' => 'kumo'], 'id_injection');
+                DepartReponse::noterMessage($ws, $mid = DepartReponse::messageId($injection, EspaceTemoins::domaine($ws)), $injection, ListeSuppression::empreinte($vers));
+                $evenement = DB::table('envoi_evenements')->insertGetId(['workspace_id' => $ws, 'boite' => self::boite($ws), 'uid_validity' => 9, 'uid' => random_int(1, 2_000_000_000), 'empreinte_message' => hash('sha256', $injection), 'classe' => 'reponse_humaine',
+                    'statut' => 'rattache', 'id_injection' => $injection, 'empreinte_expediteur' => ListeSuppression::empreinte($a), 'empreinte_destinataire' => ListeSuppression::empreinte($vers), 'recu_le' => $le]);
+                $reponse = (int) DB::table('envoi_reponses')->insertGetId(['workspace_id' => $ws, 'evenement_id' => $evenement, 'objet_chiffre' => $objet, 'extrait_chiffre' => $extrait, 'expediteur_chiffre' => Crypt::encryptString($a),
+                    'empreinte_expediteur' => ListeSuppression::empreinte($a), 'recue_le' => $le, 'conserver_jusqu_au' => now()->addYears(5)->toDateString()]);
+                DB::table('envoi_reponses_classements')->insert(['workspace_id' => $ws, 'reponse_id' => $reponse, 'geste' => 'classement', 'classement' => 'question', 'confiance' => 100, 'auteur' => 'humain', 'auteur_id' => $user]);
+            }
+
+            return ['reponse' => $reponse, 'message_id' => $mid];
+        }));
     }
 
     /** @return array<string, string> en-têtes dépliés d'un message brut, noms en minuscules ; `corps` et `html` : les deux versions décodées */

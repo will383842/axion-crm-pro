@@ -45,6 +45,11 @@ final class EnvoiReponse
 
     public const INCONNU = 'depart_non_confirme';
 
+    /** Attente du serveur interrogé : par départ en suspens, puis pour tout le clic. Au-delà, les départs restants gardent leur issue inconnue. */
+    private const ATTENTE_ETAT = 3.0;
+
+    private const ATTENTE_CLIC = 6.0;
+
     /** Refus propres à ce geste, en plus de {@see RefusDeRepondre::PHRASES} et {@see PortesReponse::PHRASES}. */
     public const PHRASES = [
         self::INCONNU => 'Ce message est peut-être déjà parti : il ne sera pas renvoyé. Regardez les échanges avec cette personne.',
@@ -103,9 +108,10 @@ final class EnvoiReponse
     public function verifier(string $ws, int $id, string $corps): void
     {
         WorkspaceContext::run($ws, function () use ($ws, $id, $corps): void {
+            $fin = hrtime(true) + (int) (self::ATTENTE_CLIC * 1e9);
             foreach ($this->reponses->sansIssue($ws, $id, $corps) as $d) {
                 $cle = (string) $d->cle_depart;
-                $etat = $this->socle->etatInjection($ws, $cle) === 'acceptee' ? 'en_file' : $this->etatAuServeur($ws, $cle);
+                $etat = $this->socle->etatInjection($ws, $cle) === 'acceptee' ? 'en_file' : $this->etatAuServeur($ws, $cle, min(self::ATTENTE_ETAT, ($fin - hrtime(true)) / 1e9));
                 if ($etat === 'refuse') {
                     app(JournalHorsBase::class)->noterRefus($cle);
                     $this->abandonner($ws, $cle, 'refus_du_serveur');
@@ -120,16 +126,19 @@ final class EnvoiReponse
         });
     }
 
-    /** L'état de ce départ chez le serveur d'envoi, mot pour mot ; null : rien de sûr. Lecture seule, hors de toute transaction. */
-    private function etatAuServeur(string $ws, string $cle): ?string
+    /** L'état de ce départ chez le serveur d'envoi, mot pour mot ; null : rien de sûr. Lecture seule, hors de toute transaction. `$secondes` : attente la plus longue. */
+    private function etatAuServeur(string $ws, string $cle, float $secondes): ?string
     {
+        if ($secondes <= 0) {
+            return null; // le temps de ce clic est écoulé : ni réseau, ni résolution de nom
+        }
         $injection = DB::table('envoi_injections_locales')->where('workspace_id', $ws)->where('cle_idempotence', $cle)->value('id_injection');
         $sources = DB::table('envoi_serveurs')->where('workspace_id', $ws)->where('actif', true)->pluck('source');
         if (! is_string($injection) || $sources->count() !== 1) {
             return null;
         }
         try {
-            $lu = app(ClientServeurEnvoiHmac::class)->etatInjection($ws, (string) $sources[0], $injection)['json'];
+            $lu = app(ClientServeurEnvoiHmac::class)->etatInjection($ws, (string) $sources[0], $injection, $secondes)['json'];
         } catch (Throwable $e) {
             Log::warning('envoi.repondre_etat_illisible : issue toujours inconnue.', ['workspace_id' => $ws, 'depart' => $cle, 'classe' => $e::class]);
 

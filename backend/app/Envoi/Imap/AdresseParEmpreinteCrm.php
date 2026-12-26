@@ -43,28 +43,44 @@ final class AdresseParEmpreinteCrm
     }
 
     /**
-     * Même recherche dans la corbeille de la console, pour REFUSER seulement (jamais pour écrire) : le prédicat est celui de
-     * `idx_contacts_corbeille_console`, mot pour mot. Les fiches écartées autrement (fusion, nettoyage) n'ont pas d'index : non cherchées.
+     * `trouver` pour plusieurs empreintes, en une requête.
+     *
+     * @param  list<string>  $empreintes
+     * @return array<string, string> empreinte => adresse, absente si introuvable
      */
-    public static function trouverEnCorbeille(string $workspaceId, string $empreinte): ?string
+    public static function trouverLot(string $workspaceId, array $empreintes): array
     {
-        return self::premiere("SELECT email FROM contacts WHERE workspace_id = ? AND deleted_at IS NOT NULL AND metadata ?? 'retire_console_le' AND email IS NOT NULL AND "
-            . self::EXPRESSION_SQL . ' = ? ORDER BY id LIMIT ' . self::MAX_CANDIDATS, $workspaceId, $empreinte);
+        return self::premieres(self::requeteSql(), $workspaceId, $empreintes);
     }
 
     /**
-     * Toutes les fiches qui portent cette adresse, vivantes ou dans la corbeille de la console, pour REFUSER seulement. Mêmes index que ci-dessus.
+     * Même recherche dans la corbeille de la console, pour REFUSER seulement (jamais pour écrire) : le prédicat est celui de
+     * `idx_contacts_corbeille_console`, mot pour mot. Les fiches écartées autrement (fusion, nettoyage) n'ont pas d'index : non cherchées.
      *
-     * @return list<int>
+     * @param  list<string>  $empreintes
+     * @return array<string, string> empreinte => adresse, absente si introuvable
      */
-    public static function fiches(string $workspaceId, string $empreinte): array
+    public static function trouverEnCorbeilleLot(string $workspaceId, array $empreintes): array
+    {
+        return self::premieres("SELECT email FROM contacts WHERE workspace_id = ? AND deleted_at IS NOT NULL AND metadata ?? 'retire_console_le' AND email IS NOT NULL AND "
+            . self::EXPRESSION_SQL . ' = ? ORDER BY id LIMIT ' . self::MAX_CANDIDATS, $workspaceId, $empreintes);
+    }
+
+    /**
+     * Toutes les fiches qui portent chacune de ces adresses, vivantes ou dans la corbeille de la console, pour REFUSER seulement. Mêmes index que ci-dessus.
+     *
+     * @param  list<string>  $empreintes
+     * @return array<string, list<int>> empreinte => fiches, absente s'il n'y en a pas
+     */
+    public static function fichesLot(string $workspaceId, array $empreintes): array
     {
         $commun = 'SELECT id FROM contacts WHERE workspace_id = ? AND email IS NOT NULL AND ' . self::EXPRESSION_SQL . ' = ? AND ';
+        $fiches = [];
+        foreach (self::pourChacune("{$commun} deleted_at IS NULL UNION ALL {$commun} deleted_at IS NOT NULL AND metadata ?? 'retire_console_le'", $workspaceId, $empreintes) as $l) {
+            $fiches[(string) $l->empreinte][] = (int) $l->id;
+        }
 
-        return array_map(intval(...), array_column(DB::select(
-            "{$commun} deleted_at IS NULL UNION ALL {$commun} deleted_at IS NOT NULL AND metadata ?? 'retire_console_le'",
-            [$workspaceId, $empreinte, $workspaceId, $empreinte],
-        ), 'id'));
+        return $fiches;
     }
 
     private static function premiere(string $sql, string $workspaceId, string $empreinte): ?string
@@ -77,5 +93,39 @@ final class AdresseParEmpreinteCrm
         }
 
         return null;
+    }
+
+    /**
+     * @param  list<string>  $empreintes
+     * @return array<string, string> la première adresse que PHP reconnaît, par empreinte
+     */
+    private static function premieres(string $sql, string $workspaceId, array $empreintes): array
+    {
+        $trouvees = [];
+        foreach (self::pourChacune($sql, $workspaceId, $empreintes) as $ligne) {
+            $adresse = (string) $ligne->email;
+            if (ListeSuppression::empreinte($adresse) === $ligne->empreinte) { // la fonction PHP fait foi
+                $trouvees[(string) $ligne->empreinte] ??= $adresse;
+            }
+        }
+
+        return $trouvees;
+    }
+
+    /**
+     * La même recherche pour chaque empreinte. Le `ORDER BY` et le `LIMIT` d'une recherche restent les siens.
+     *
+     * @param  string  $sql  un ou plusieurs couples de paramètres (espace, empreinte)
+     * @param  list<string>  $empreintes
+     * @return list<\stdClass> les lignes de la recherche, avec leur `empreinte`
+     */
+    private static function pourChacune(string $sql, string $workspaceId, array $empreintes): array
+    {
+        if ($empreintes === []) {
+            return [];
+        }
+        $sql = str_replace(['workspace_id = ?', self::EXPRESSION_SQL . ' = ?'], ['workspace_id = :ws', self::EXPRESSION_SQL . ' = v.empreinte'], $sql);
+
+        return array_values(DB::select("SELECT v.empreinte, x.* FROM unnest(CAST(:empreintes AS text[])) WITH ORDINALITY AS v(empreinte, rang) CROSS JOIN LATERAL (SELECT y.*, row_number() OVER () AS place FROM ({$sql}) y) x ORDER BY v.rang, x.place", ['ws' => $workspaceId, 'empreintes' => '{' . implode(',', $empreintes) . '}']));
     }
 }

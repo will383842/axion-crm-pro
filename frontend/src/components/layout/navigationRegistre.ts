@@ -107,7 +107,7 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
   { section: 'a-traiter', to: '/contacts-a-valider', label: 'Contacts à valider', ordre: 2, icone: 'a-valider', drapeaux: ['console_v2', 'a_valider'], permission: 'companies.view', synonymes: ['apporteur', 'transmis', 'validation'] },
 
   { section: 'ma-base', to: '/companies', label: 'Entreprises', ordre: 1, icone: 'entreprises', dataTour: 'nav-companies', permission: 'companies.view', frequente: true, synonymes: ['pays', 'roumanie', 'société', 'siren'] },
-  { section: 'ma-base', to: '/console/contacts', label: 'Contacts', ordre: 2, icone: 'contacts', drapeaux: ['console_v2'], permission: 'companies.view', frequente: true, synonymes: ['personnes', 'e-mail'] },
+  { section: 'ma-base', to: '/console/contacts', label: 'Contacts', ordre: 2, icone: 'contacts', drapeaux: ['console_v2'], permission: 'companies.view', frequente: true, synonymes: ['personnes', 'e-mail', 'corbeille'] },
   { section: 'ma-base', to: '/contacts', label: 'Contacts', ordre: 2, icone: 'contacts-ancien', sauf: 'console_v2', permission: 'companies.view', frequente: true, synonymes: ['personnes', 'e-mail'] },
   { section: 'ma-base', to: '/console/lettre-et-guide', label: 'Newsletter et guide', ordre: 3, icone: 'lettre', drapeaux: ['console_v2'], permission: 'companies.view', synonymes: ['newsletter', 'lettre', 'guide', 'abonnés'] },
   { section: 'ma-base', to: '/origines', label: 'D’où viennent les contacts', ordre: 4, icone: 'origines', drapeaux: ['console_v2'], permission: 'companies.view' },

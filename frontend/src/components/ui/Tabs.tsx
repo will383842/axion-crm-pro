@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { cn } from './cn';
+import { flechesOnglets } from './flechesOnglets';
 
 export interface TabItem<T extends string> { id: T; label: string; count?: number; icon?: ReactNode }
 
@@ -18,7 +19,7 @@ export function Tabs<T extends string>({
 }) {
   if (variant === 'pills') {
     return (
-      <div role="tablist" className={cn('inline-flex flex-wrap items-center gap-1', className)}>
+      <div role="tablist" onKeyDown={flechesOnglets} className={cn('inline-flex flex-wrap items-center gap-1', className)}>
         {items.map((t) => {
           const active = t.id === value;
           return (
@@ -49,7 +50,7 @@ export function Tabs<T extends string>({
   }
 
   return (
-    <div role="tablist" className={cn('flex flex-wrap items-center gap-1 border-b border-slate-200 dark:border-slate-800', className)}>
+    <div role="tablist" onKeyDown={flechesOnglets} className={cn('flex flex-wrap items-center gap-1 border-b border-slate-200 dark:border-slate-800', className)}>
       {items.map((t) => {
         const active = t.id === value;
         return (

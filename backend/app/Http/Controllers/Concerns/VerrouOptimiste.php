@@ -109,7 +109,8 @@ trait VerrouOptimiste
         // 32 hexadecimaux suffisent : on compare des egalites, on ne resiste pas
         // a un adversaire — un client ne gagne rien a forger le jeton de l'etat
         // qu'il est en train d'ecrire.
-        return '"' . substr(hash('sha256', (string) json_encode($attributs)), 0, 32) . '"';
+        // La clé de l'application : le jeton part aussi vers un compte qui voit des coordonnées masquées, il ne doit pas aider à les deviner.
+        return '"' . substr(hash_hmac('sha256', (string) json_encode($attributs), (string) config('app.key')), 0, 32) . '"';
     }
 
     /**

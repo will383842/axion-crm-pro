@@ -1,9 +1,11 @@
+import { Link } from '@tanstack/react-router';
 import { BadgeOpposee } from '@/features/crm-console/BadgeOpposee';
 import type { OppositionStatut } from '@/features/crm-console/types';
 import { Avatar, Card, CardHeader, CardTitle, LinkedinMasque, StatusPill, mapStatusToTone } from '@/components/ui';
 
 export interface ContactItem {
   id: number;
+  person_key?: string | null;
   first_name?: string | null;
   last_name: string;
   role?: string | null;
@@ -52,7 +54,9 @@ export function ContactsCard({ contacts }: { contacts: ContactItem[] }) {
                 <Avatar name={fullName} size="sm" />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <div className="truncate text-sm font-medium text-slate-900 dark:text-white">{fullName}</div>
+                    <div className="truncate text-sm font-medium text-slate-900 dark:text-white">
+                      {ct.person_key ? <Link to="/console/personnes/$personKey" params={{ personKey: ct.person_key }} className="hover:underline">{fullName}</Link> : fullName}
+                    </div>
                     {ct.email_score != null ? (
                       <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-xs font-semibold tabular-nums text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                         {ct.email_score}

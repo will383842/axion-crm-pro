@@ -58,7 +58,7 @@ class CompanyRelationController extends ApiController
         $userId = Auth::id();
 
         /** @var array{0: array<string, string>, 1: array<string, string>} $changement */
-        $changement = DB::transaction(function () use ($company, $valide, $workspaceId, $userId): array {
+        $changement = DB::transaction(function () use ($r, $company, $valide, $workspaceId, $userId): array {
             $lue = DB::table('companies')
                 ->where('id', $company->id)
                 ->where('workspace_id', $workspaceId)
@@ -68,6 +68,8 @@ class CompanyRelationController extends ApiController
             if ($lue === null) {
                 abort(404);
             }
+            // t3 : revérifié ligne verrouillée, deux enregistrements simultanés ne passent pas tous les deux.
+            $this->refuserSiVersionPerimee($r, $company->fresh() ?? $company);
             $avant = ['relation_type' => (string) $lue->relation_type, 'lifecycle_stage' => (string) $lue->lifecycle_stage];
             $apres = array_merge($avant, $valide);
 

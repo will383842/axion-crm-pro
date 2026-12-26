@@ -212,7 +212,7 @@ class GlobalSearchController extends ApiController
                 'contacts',
                 $espace,
                 $ids,
-                ['id', 'first_name', 'last_name', 'email', 'company_id'],
+                ['id', 'first_name', 'last_name', 'email', 'person_key', 'company_id'],
                 // Fermées INSEE (27/10/2026) : le contact d'une fiche fermée est masqué par défaut.
                 static fn (Builder $q) => EntreprisesFermees::appliquerAuxContacts($q, $fermees, 'contacts.company_id'),
             );

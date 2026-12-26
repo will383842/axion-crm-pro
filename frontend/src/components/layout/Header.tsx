@@ -56,9 +56,12 @@ export function Header({ onOpenMobileSidebar, onOpenMobileSearch }: HeaderProps)
       </button>
 
       {/* Titre de la page courante (le fil d'Ariane complet n'est plus affiché ici). */}
-      <p data-titre-page className="min-w-0 flex-1 truncate text-sm font-semibold text-white">
-        {titre}
-      </p>
+      {/* Au téléphone, sous 5 rem de large le titre est masqué plutôt que réduit à une lettre. */}
+      <div className="@container min-w-0 flex-1">
+        <p data-titre-page className="truncate text-sm font-semibold text-white max-md:invisible max-md:@min-[5rem]:visible">
+          {titre}
+        </p>
+      </div>
 
       {/* Recherche desktop */}
       <div data-tour="global-search" className="hidden flex-1 max-w-md md:block">

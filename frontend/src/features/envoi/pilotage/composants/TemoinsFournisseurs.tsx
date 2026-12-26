@@ -17,8 +17,9 @@ export function TemoinsFournisseurs({ lignes }: { lignes: LigneTemoins[] | undef
     return <p className="text-sm text-slate-600">Témoins par fournisseur non mesurés : aucun relevé pour l’instant. Rien n’est considéré comme bon.</p>;
   }
   const jours = lignes[0]!.jours.map((j) => j.jour);
+  // `relative` : sans parent positionné, les textes `sr-only` (position absolue) échappent au défilement et élargissent la page.
   return (
-    <div className="overflow-x-auto">
+    <div className="relative overflow-x-auto">
       <table className="w-full min-w-[640px] text-left text-xs">
         <caption className="sr-only">Témoins par fournisseur sur 14 jours</caption>
         <thead className="text-slate-600">

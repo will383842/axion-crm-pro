@@ -50,7 +50,7 @@ export function CodeEmailPage() {
     setErreur(null);
     try {
       await api.post('/auth/code-email/verifier', { code, appareil_confiance: confiance });
-      void navigate(prendreRetour());
+      void navigate({ ...prendreRetour(), replace: true });
     } catch (err) {
       setErreur(messageErreur(err));
     } finally {

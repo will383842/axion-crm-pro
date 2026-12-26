@@ -147,8 +147,9 @@ export function UsersPage() {
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteName, setInviteName] = useState('');
   const [inviteRole, setInviteRole] = useState('operator');
+  const [erreurEmail, setErreurEmail] = useState<string | null>(null);
   /** Une invitation abandonnée ne revient pas à l'ouverture suivante. */
-  const ouvrirInvitation = () => { setInviteEmail(''); setInviteName(''); setInviteRole('operator'); setOpen(true); };
+  const ouvrirInvitation = () => { setInviteEmail(''); setInviteName(''); setInviteRole('operator'); setErreurEmail(null); setOpen(true); };
   // La confirmation de fermeture : on ne ferme jamais un compte sur un seul clic.
   const [aFermer, setAFermer] = useState<UserRow | null>(null);
   // L8-08 — déconnecter partout : le serveur protège le propriétaire (403) ; ici on n'offre pas le geste.
@@ -521,7 +522,14 @@ export function UsersPage() {
             </Button>
             <Button
               variant="primary"
-              onClick={() => uneInvitation.lancer(() => inviteMut.mutate())}
+              onClick={() => {
+                // Contrôle de forme seulement : le serveur garde le dernier mot (règle `email`).
+                if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(inviteEmail.trim())) {
+                  setErreurEmail('Saisissez une adresse e-mail complète, par exemple prenom.nom@exemple.com.');
+                  return;
+                }
+                uneInvitation.lancer(() => inviteMut.mutate());
+              }}
               loading={inviteMut.isPending}
               // `name` est `required` cote serveur au meme titre que `email` :
               // les deux gardent le bouton, sinon l'appel part pour un 422.
@@ -538,11 +546,13 @@ export function UsersPage() {
             <Input
               type="email"
               value={inviteEmail}
-              onChange={(e) => setInviteEmail(e.target.value)}
+              onChange={(e) => { setInviteEmail(e.target.value); setErreurEmail(null); }}
+              aria-invalid={erreurEmail !== null}
               placeholder="prenom.nom@exemple.com"
               required
             />
           </label>
+          {erreurEmail !== null ? <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{erreurEmail}</p> : null}
           {/* 🔴 X39-027 — champ ABSENT du formulaire alors que le serveur
               l'exige (`'name' => ['required', ...]`). Sans lui, l'appel part
               pour un 422 que l'ecran ne sait pas expliquer. */}

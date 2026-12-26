@@ -4,6 +4,7 @@ namespace App\Envoi\Chauffe;
 
 use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\Exceptions\ReculRefuse;
 use App\Envoi\JourEnvoi;
 use App\Socle\Alertes\Alerte;
 use DateTimeImmutable;
@@ -123,7 +124,8 @@ final class GardeChauffe
      * Plafonds du jour d'une boîte et de son domaine, tels que la porte les applique (sans les envois déjà faits).
      * Sert à la porte ET aux écrans. Jusqu'au palier 3 : boîte = sa courbe, domaine = 3 × boîte, baissés par les reculs.
      * Au-dessus, passé P3 pour le domaine : domaine = sa courbe haute ; la boîte = la plus petite de sa propre courbe,
-     * de 150 et de sa part de ce budget (jamais plus de la moitié).
+     * de 150 et de sa part de ce budget (jamais plus de la moitié). Palier au-dessus de 3 mais domaine encore en P3
+     * ou avant : la boîte reste aussi bornée par sa part du budget P4.
      *
      * @return array{boite: int, domaine: int}
      */
@@ -134,6 +136,7 @@ final class GardeChauffe
         $jourBoite = $this->jourDeChauffe($ws, $boite, $expediteur, $jour, $part, $montee);
         $quota = CourbeChauffe::quotaBoiteEtendu($jourBoite);
         $budget = null;
+        $partP4 = null;
         if ($montee['palier'] > Seuils::PALIER_MAX) {
             $finP3 = (int) CourbeChauffe::PALIERS_ETENDUS[Seuils::PALIER_MAX - 1]['jusqua'];
             $jourDomaine = $this->jourHaut($ws, BudgetChauffe::RESSOURCE_DOMAINE, $domaine, $jour, $part, $montee);
@@ -143,11 +146,15 @@ final class GardeChauffe
                 $quota = min($quota, CourbeChauffe::PLAFOND_BOITE_JOUR, $partage);
             } else {
                 $quota = min($quota, CourbeChauffe::quotaBoiteEtendu($finP3));
+                // Un recul vers P3 ne fait jamais monter une boîte : sa part du budget P4 reste une borne.
+                $p4 = CourbeChauffe::quotaDomaineHaut($finP3 + 1, PlafondsChauffe::DOMAINE_MAX);
+                $partP4 = intdiv($p4, max(2, $this->depot->boitesActives($ws, $domaine)));
             }
         }
         if ($humain === Freins::RALENTI) {
             $quota = (int) floor($quota * Seuils::HUMAIN_FACTEUR_RALENTI);
             $budget = $budget === null ? null : (int) floor($budget * Seuils::HUMAIN_FACTEUR_RALENTI);
+            $partP4 = $partP4 === null ? null : (int) floor($partP4 * Seuils::HUMAIN_FACTEUR_RALENTI);
         }
         if ($budget !== null) {
             return ['boite' => $quota, 'domaine' => $budget]; // les reculs sont déjà comptés dans le jour de chauffe
@@ -157,8 +164,11 @@ final class GardeChauffe
         // Quota du DOMAINE d'envoi : créer des boîtes sur le même domaine ne multiplie pas la montée de chauffe.
         $limiteDomaine = Seuils::DOMAINE_FACTEUR * $quota;
 
+        // La borne P4 ne vaut que pour la boîte : la limite du domaine reste celle d'avant.
+        $quotaBoite = $partP4 === null ? $quota : min($quota, $partP4);
+
         return [
-            'boite' => $plafond === null ? $quota : min($quota, $plafond),
+            'boite' => $plafond === null ? $quotaBoite : min($quotaBoite, $plafond),
             'domaine' => $plafond === null ? $limiteDomaine : min($limiteDomaine, $plafond),
         ];
     }
@@ -525,8 +535,34 @@ final class GardeChauffe
             return false;
         }
         $this->alerte?->envoyer("Envoi en pause pour le domaine {$domaine} : {$motif}", 'Un frein automatique a mis CE domaine en pause ; les autres continuent. Traiter la cause (textes, liste, réputation), puis lever par envoi:domaine-lever-pause.', 'envoi', 'critique');
+        $this->reculerDomaine($ws, strtolower($domaine), $motif, $maintenant);
 
         return true;
+    }
+
+    /**
+     * Réglage au-dessus du palier 3 : le domaine qu'un frein vient de mettre en pause recule aussi d'un palier, une fois
+     * par jour. Le réglage suffit, même sans relèvement journalisé (un recul ne fait jamais monter). En P1, rien à faire.
+     * La pause est déjà posée : un échec ici ne la retire pas et n'empêche pas d'évaluer les autres domaines.
+     */
+    private function reculerDomaine(string $ws, string $domaine, string $motif, DateTimeImmutable $maintenant): void
+    {
+        if ($this->palierRegle() <= Seuils::PALIER_MAX) {
+            return;
+        }
+        $jour = JourEnvoi::de($maintenant);
+        try {
+            // Ensemble : jamais un recul sans sa ligne au journal.
+            DB::transaction(function () use ($ws, $domaine, $motif, $jour): void {
+                if ($this->depot->reculer($ws, BudgetChauffe::RESSOURCE_DOMAINE, $domaine, $motif, 'automatique', $jour)) {
+                    $this->socle->journaliser($ws, 'chauffe_recul_auto', 'automatique', ['domaine' => $domaine, 'motif' => $motif], $jour);
+                }
+            });
+        } catch (ReculRefuse) {
+            // Déjà au palier le plus bas : la pause suffit.
+        } catch (\Throwable $e) {
+            Log::error('[ENVOI] recul automatique non écrit.', ['workspace' => $ws, 'exception' => $e::class]);
+        }
     }
 
     /**

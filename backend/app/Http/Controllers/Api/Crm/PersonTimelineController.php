@@ -199,13 +199,13 @@ class PersonTimelineController extends ConsoleController
                    AND payload ->> 'surface' = 'fiche:rappel' AND due_at IS NOT NULL ORDER BY due_at, id LIMIT 1",
                 [$workspaceId, $c->id],
             );
-            $canaux = app(CanauxContact::class)->lire($workspaceId, $personKey)['canaux'];
+            $telephone = (new EtatAppel)->pourContact($workspaceId, (int) $c->id);
+            $canaux = app(CanauxContact::class)->lire($workspaceId, $personKey, $telephone)['canaux'];
             $historique = app(EnvoisContact::class)->pour($workspaceId, $personKey);
             $etats = array_column($historique['envois'], 'etat');
             $classements = array_column($historique['reponses'], 'classement');
             $affaire = $c->company_id !== null && DB::table('deals')->where('workspace_id', $workspaceId)->where('company_id', $c->company_id)
                 ->whereIn('etape', ['rendez_vous', 'devis', 'gagne'])->exists();
-            $telephone = (new EtatAppel)->pourContact($workspaceId, (int) $c->id);
             // « Écartée » : un refus propre à CHAQUE canal. Un STOP par e-mail ferme l'appel sans être un refus au téléphone : il ne suffit pas ici.
             $toutOppose = $canaux !== [] && count(array_filter($canaux, static fn (array $k): bool => $k['etat'] === 'oppose'
                 && (! in_array($k['canal'], ['appel', 'sms'], true) || array_intersect($k['motifs'], ['registre', 'art21']) !== []))) === count($canaux);

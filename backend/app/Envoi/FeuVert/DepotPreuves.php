@@ -19,6 +19,9 @@ class DepotPreuves
     /** Longueur minimale d'une preuve, après nettoyage. */
     public const MIN = 10;
 
+    /** La même preuve, du même auteur, dans ce délai : un double clic, pas une nouvelle preuve. */
+    private const DOUBLE_CLIC = '1 minute';
+
     /** Libellé neutre quand l'auteur n'a pas de nom affichable (jamais une adresse e-mail). */
     public const AUTEUR_NEUTRE = 'responsable';
 
@@ -69,8 +72,12 @@ class DepotPreuves
         // ne peuvent pas être doublés par une requête concurrente (deux « défaire » simultanés n'en passent qu'un).
         WorkspaceContext::run($workspaceId, fn () => DB::transaction(function () use ($workspaceId, $code, $texte, $auteur, $fait): void {
             DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['envoi_feu_vert_preuves|' . $workspaceId . '|' . $code]);
+            $derniere = self::derniere($workspaceId, $code);
+            if ($derniere !== null && $derniere['recente'] && [$derniere['preuve'], $derniere['par'], $derniere['fait']] === [$texte, $auteur, $fait]) {
+                return;
+            }
             // Défaire : la DERNIÈRE ligne du point doit être « fait » (pas seulement qu'une ligne fait ait existé un jour).
-            if (! $fait && ! (self::derniere($workspaceId, $code)['fait'] ?? false)) {
+            if (! $fait && ! ($derniere['fait'] ?? false)) {
                 throw new InvalidArgumentException('Ce point n’est pas fait actuellement : rien à défaire.');
             }
             DB::table('envoi_feu_vert_preuves')->insert([
@@ -134,25 +141,25 @@ class DepotPreuves
         return $r;
     }
 
-    /** @return array{preuve: string, fait: bool, par: string, le: string}|null dernière ligne d'un code */
+    /** @return array{preuve: string, fait: bool, par: string, le: string, recente: bool}|null dernière ligne d'un code */
     public static function derniere(string $workspaceId, string $code): ?array
     {
         return self::dernieresDe($workspaceId, $code)[$code] ?? null;
     }
 
-    /** @return array<string, array{preuve: string, fait: bool, par: string, le: string}> dernière ligne de chaque code */
+    /** @return array<string, array{preuve: string, fait: bool, par: string, le: string, recente: bool}> dernière ligne de chaque code */
     public function dernieres(string $workspaceId): array
     {
         return self::dernieresDe($workspaceId, null);
     }
 
-    /** @return array<string, array{preuve: string, fait: bool, par: string, le: string}> */
+    /** @return array<string, array{preuve: string, fait: bool, par: string, le: string, recente: bool}> */
     private static function dernieresDe(string $workspaceId, ?string $code): array
     {
         $l = WorkspaceContext::run($workspaceId, fn () => DB::select(
-            'SELECT DISTINCT ON (code) code, preuve, fait, auteur, cree_le FROM envoi_feu_vert_preuves WHERE workspace_id = ?'
+            'SELECT DISTINCT ON (code) code, preuve, fait, auteur, cree_le, cree_le > now() - ?::interval AS recente FROM envoi_feu_vert_preuves WHERE workspace_id = ?'
             . ($code === null ? '' : ' AND code = ?') . ' ORDER BY code, id DESC',
-            $code === null ? [$workspaceId] : [$workspaceId, $code],
+            [self::DOUBLE_CLIC, $workspaceId, ...($code === null ? [] : [$code])],
         ));
         $r = [];
         foreach ($l as $ligne) {
@@ -161,6 +168,7 @@ class DepotPreuves
                 'fait' => (bool) $ligne->fait,
                 'par' => (string) $ligne->auteur,
                 'le' => CarbonImmutable::parse((string) $ligne->cree_le)->utc()->format('Y-m-d\TH:i:s\Z'),
+                'recente' => (bool) $ligne->recente,
             ];
         }
 

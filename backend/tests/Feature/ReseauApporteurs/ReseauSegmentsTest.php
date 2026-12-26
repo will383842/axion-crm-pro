@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Tests\Support\BancMicroCrm as Banc;
 use Tests\Support\OriginesJeu;
 use Tests\TestCase;
 
@@ -265,4 +266,49 @@ test('le journal des validations refuse UPDATE même au rôle propriétaire (G5)
 test('la validation est réservée à qui gère l’espace', function () {
     rsConnecter('viewer');
     $this->postJson(RS_API . '/validations', ['nom' => 'n', 'texte' => 'Bonjour.', 'criteres' => []])->assertStatus(403);
+});
+
+test('n9 : valider deux fois au double clic n’écrit qu’une validation, la même est rendue ; tout changement en écrit une autre', function () {
+    rsConnecter('owner');
+    $corps = ['nom' => 'Lettre de mars', 'texte' => 'Voici les nouvelles du réseau.', 'criteres' => ['etat_contrat' => ['actif']]];
+    $clic = fn (array $plus = []): string => (string) Banc::sousRls(fn () => $this->postJson(RS_API . '/validations', $plus + $corps))->assertStatus(201)->assertJsonPath('data.compte', $plus['compte'] ?? 2)->json('data.id');
+    $n = fn (): int => WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->count());
+
+    $premiere = $clic();
+    expect($clic())->toBe($premiere)->and($n())->toBe(1);
+    foreach ([['nom' => 'Lettre d’avril'], ['texte' => 'Un autre texte.'], ['criteres' => []]] as $i => $plus) {
+        expect($clic($plus))->not->toBe($premiere)->and($n())->toBe($i + 2);
+    }
+    // Un apporteur de plus : ce n'est plus ce qui a été validé.
+    rsApporteur('zz-ref-dddd-0004', 'actif');
+    expect($clic(['compte' => 3]))->not->toBe($premiere)->and($n())->toBe(5);
+    // Une autre personne valide pour elle-même.
+    $autre = OriginesJeu::utilisateur($this->axion->id, 'owner', 'rs.autre@example.invalid');
+    OriginesJeu::rattacher($autre, $this->espace, 'owner');
+    $this->actingAs($autre);
+    $clic(['compte' => 3]);
+    expect($n())->toBe(6);
+});
+
+test('n9 : la même validation refaite plus tard est une nouvelle validation', function () {
+    rsConnecter('owner');
+    $corps = ['nom' => 'n', 'texte' => 'Bonjour.', 'criteres' => []];
+    WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->insert(['workspace_id' => $this->espace, 'nom' => 'n', 'texte' => 'Bonjour.', 'valide_par' => auth()->id(),
+        'criteres' => '{"criteres": {}, "periode": null}', 'destinataires' => 2, 'valide_le' => now()->subMinutes(2)]));
+    $this->postJson(RS_API . '/validations', $corps)->assertStatus(201);
+    expect(WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->count()))->toBe(2);
+});
+
+test('n9 : deux clics vraiment simultanés : le second attend le premier', function () {
+    rsConnecter('owner');
+    $verrou = 'reseau_campagnes_validations|' . $this->espace . '|' . auth()->id();
+    $autre = DB::connection('pgsql_owner');
+    $autre->select('SELECT pg_advisory_lock(hashtextextended(?, 0))', [$verrou]);
+    try {
+        DB::statement("SET LOCAL lock_timeout = '200ms'");
+        $r = DB::transaction(fn () => $this->postJson(RS_API . '/validations', ['nom' => 'n', 'texte' => 'Bonjour.', 'criteres' => []]));
+        expect($r->status())->toBe(500)->and($r->exception?->getMessage())->toContain('lock timeout');
+    } finally {
+        $autre->select('SELECT pg_advisory_unlock(hashtextextended(?, 0))', [$verrou]);
+    }
 });

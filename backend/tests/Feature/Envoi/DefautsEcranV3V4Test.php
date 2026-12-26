@@ -189,3 +189,25 @@ test('n9 : valider deux fois le même message n’est pas une erreur ; une ancie
     devAppeler('PUT', "messages/{$m}", ['nom' => 'ZZ', 'objet' => 'Bonjour', 'corps' => 'Autre', 'bloc_information' => true])->assertOk();
     devAppeler('POST', "messages/{$m}/versions/1/valider")->assertStatus(422);
 });
+
+test('n9 : déposer deux fois la même preuve au double clic n’en écrit qu’une ; retirer deux fois non plus', function () {
+    $clic = fn (string $texte, bool $fait = true) => devAppeler('POST', 'feu-vert/manuel.port25/fait', ['preuve' => $texte, 'fait' => $fait]);
+    $lignes = fn (): array => DB::table('envoi_feu_vert_preuves')->where('code', 'manuel.port25')->orderBy('id')->get()->map(fn ($l): string => ($l->fait ? '+' : '-') . $l->preuve)->all();
+    [$a, $b, $motif] = ['Port 25 ouvert, courriel du 10 novembre.', 'Port 25 ouvert, courriel du 12 novembre.', 'Courriel relu : il parlait d’un autre serveur.'];
+
+    expect($clic($a)->assertOk()->json('preuve'))->toEqual($clic($a)->assertOk()->json('preuve'))->and($lignes())->toBe(["+{$a}"]);
+    $clic($b)->assertOk();  // un autre texte est une autre preuve
+    $clic($motif, false)->assertOk();
+    $clic($motif, false)->assertOk();
+    $clic($b)->assertOk();  // refaite après un retrait
+    $clic($b, false)->assertOk();  // retirée avec les mots de la preuve : un retrait quand même
+    expect($lignes())->toBe(["+{$a}", "+{$b}", "-{$motif}", "+{$b}", "-{$b}"]);
+
+    // Le même texte, plus tard ou d'un autre auteur, est une nouvelle preuve ; un autre point aussi.
+    foreach ([['auteur' => 'Autre Personne'], ['cree_le' => now()->subMinutes(2)]] as $plus) {
+        DB::table('envoi_feu_vert_preuves')->insert($plus + ['workspace_id' => $this->ws->id, 'code' => 'manuel.port25', 'preuve' => $a, 'auteur' => $this->owner->name, 'fait' => true, 'cree_le' => now()]);
+        $avant = count($lignes());
+        $clic($a)->assertOk();
+        expect($lignes())->toHaveCount($avant + 1);
+    }
+});

@@ -34,22 +34,23 @@ beforeEach(function () {
     $this->marie = Banc::contact($this->espace, $this->fiche, ['first_name' => 'Marie', 'last_name' => 'Exemple', 'email' => DEE_SUJET, 'person_key' => 'cle-marie']);
 });
 
-/** Un message parti, au registre, écrit comme le fait le séquenceur. @return array{contenu: string, injection: string} */
-function deeEnvoi(object $t, string $texte, ?int $contact, string $adresse = DEE_SUJET, string $origine = 'campagne', ?string $espace = null, ?int $journaliste = null): array
+/** Un message parti, au registre, écrit comme le fait le séquenceur ; `$suiteDe` : notre réponse à cette réponse-là, sans inscription. @return array{contenu: string, injection: string} */
+function deeEnvoi(object $t, string $texte, ?int $contact, string $adresse = DEE_SUJET, string $origine = 'campagne', ?string $espace = null, ?int $journaliste = null, ?int $suiteDe = null): array
 {
     $ws = $espace ?? $t->espace;
     static $n = 0;
     $le = now()->subDays(3)->addSeconds(++$n);
 
-    return WorkspaceContext::run($ws, function () use ($ws, $t, $texte, $contact, $adresse, $origine, $journaliste, $le): array {
+    return WorkspaceContext::run($ws, function () use ($ws, $t, $texte, $contact, $adresse, $origine, $journaliste, $suiteDe, $le): array {
         $coffre = app(CoffreClesPersonnes::class);
         [$depart, $contenu, $inscription, $sequence] = array_map(fn (): string => (string) Str::uuid(), range(1, 4));
-        $injection = (string) DB::table('envoi_injections_locales')->insertGetId(['workspace_id' => $ws, 'cle_idempotence' => "seq-{$inscription}-1", 'adaptateur' => 'kumo'], 'id_injection');
+        $cle = $suiteDe === null ? "seq-{$inscription}-1" : "reponse-{$suiteDe}-{$inscription}-1";
+        $injection = (string) DB::table('envoi_injections_locales')->insertGetId(['workspace_id' => $ws, 'cle_idempotence' => $cle, 'adaptateur' => 'kumo'], 'id_injection');
         $e = EmpreinteRegistre::calculer($ws, $adresse);
-        DB::table('envoi_departs')->insert(['id' => $depart, 'workspace_id' => $ws, 'user_id' => $t->proprio->id, 'cle_depart' => "seq-{$inscription}-1", 'empreinte_destinataire' => $e, 'empreinte_message' => hash('sha256', $depart)]);
+        DB::table('envoi_departs')->insert(['id' => $depart, 'workspace_id' => $ws, 'user_id' => $t->proprio->id, 'cle_depart' => $cle, 'empreinte_destinataire' => $e, 'empreinte_message' => hash('sha256', $depart)]);
         DB::table('envoi_contenus_envoyes')->insert(['id' => $contenu, 'workspace_id' => $ws, 'depart_id' => $depart, 'objet_chiffre' => $coffre->chiffrer($ws, $adresse, "Objet {$texte}"), 'texte_chiffre' => $coffre->chiffrer($ws, $adresse, $texte)]);
         DB::table('envoi_registre_envois')->insert(['workspace_id' => $ws, 'depart_id' => $depart, 'empreinte_destinataire' => $e, 'contenu_id' => $contenu, 'origine' => $origine, 'contact_id' => $contact, 'journaliste_id' => $journaliste, 'parti_le' => $le]);
-        if ($contact !== null) {
+        if ($contact !== null && $suiteDe === null) {
             DB::table('envoi_sequences')->insert(['id' => $sequence, 'workspace_id' => $ws, 'nom' => 'Sequence ZZ']);
             DB::table('envoi_inscriptions')->insert(['id' => $inscription, 'workspace_id' => $ws, 'sequence_id' => $sequence, 'contact_id' => $contact, 'entreprise_id' => $t->fiche, 'empreinte_adresse' => ListeSuppression::empreinte($adresse),
                 'repli_generique' => false, 'etape_courante' => 2, 'prochaine_echeance' => now()->addDays(3), 'version_figee' => '{"etapes":[]}', 'statut' => 'arretee', 'motif_arret' => 'test', 'arretee_le' => now()]);
@@ -187,4 +188,108 @@ test('sans la clé du registre : le dossier part quand même, et dit que des env
     config(['envoi.cle_empreinte_personnes' => '']);
     $d = deeDossier($this);
     expect($d['messages_envoyes'])->toBe([])->and($d['contacts'])->toHaveCount(1)->and($d['a_verifier']['elements'])->toBe(1);
+});
+
+/** Les échanges retenus. Au doute, le dossier retient aussi la note de chaque demande déjà traitée : elle ne compte pas ici. */
+function deeRetenus(array $dossier): int
+{
+    return $dossier['a_verifier']['elements'] - (count($dossier['rgpd_requests']) - 1);
+}
+
+/** Deux tours : notre message, sa réponse, notre réponse, sa réponse. La seconde ne répond à aucune inscription. */
+function deeConversation(object $t, string $qui, int $contact, ?int $rangeeChez = null): void
+{
+    $premiere = deeReponse($t, "{$qui}, première réponse", DEE_SUJET, deeEnvoi($t, "{$qui}, premier message", $contact)['injection'], $rangeeChez);
+    $suite = deeEnvoi($t, "{$qui}, notre réponse", $rangeeChez ?? $contact, DEE_SUJET, 'individuel', null, null, $premiere);
+    deeReponse($t, "{$qui}, seconde réponse", DEE_SUJET, $suite['injection']);
+}
+
+test('conversation à deux tours : la suite va avec la fiche à qui l’on écrivait, pas avec l’adresse', function () {
+    deeConversation($this, 'Marie', $this->marie);
+    $d = deeDossier($this);
+    expect(array_column($d['reponses_recues'], 'texte'))->toBe(['Marie, première réponse', 'Marie, seconde réponse'])->and($d['messages_envoyes'])->toHaveCount(2)->and($d['a_verifier']['elements'])->toBe(0);
+
+    // L'adresse a d'abord servi à Paul : ses deux tours sont retenus, ceux de Marie restent.
+    $paul = Banc::contact($this->espace, $this->fiche, ['first_name' => 'Paul', 'last_name' => 'Secret', 'email' => 'paul@echanges.test']);
+    deeConversation($this, 'Secret de Paul', $paul);
+    // La première réponse, rangée à la main chez Paul : la suite l'est aussi.
+    deeConversation($this, 'Secret rangé', $this->marie, $paul);
+    $d = deeDossier($this);
+    expect(array_column($d['reponses_recues'], 'texte'))->toBe(['Marie, première réponse', 'Marie, seconde réponse'])
+        ->and(array_column($d['messages_envoyes'], 'texte'))->toBe(['Marie, premier message', 'Marie, notre réponse', 'Secret rangé, premier message'])
+        ->and(deeRetenus($d))->toBe(7)->and(json_encode($d))->not->toContain('Secret de Paul');
+});
+
+test('conversation à deux tours sur une adresse partagée : la seconde réponse de la personne désignée est jointe, celle de l’autre non', function () {
+    $paul = Banc::contact($this->espace, $this->fiche, ['first_name' => 'Paul', 'last_name' => 'Secret', 'email' => DEE_SUJET, 'person_key' => 'cle-marie']);
+    deeConversation($this, 'Marie', $this->marie);
+    deeConversation($this, 'Secret de Paul', $paul);
+
+    $d = deeDossier($this, ["contacts:{$this->marie}"]);
+    expect(array_column($d['reponses_recues'], 'texte'))->toBe(['Marie, première réponse', 'Marie, seconde réponse'])->and($d['messages_envoyes'])->toHaveCount(2)
+        ->and($d['a_verifier']['elements'])->toBe(4)->and(json_encode($d))->not->toContain('Secret');
+});
+
+test('adresse partagée à qui l’on n’a jamais écrit : une réponse sans fiche reste retenue, même la personne désignée', function () {
+    Banc::contact($this->espace, $this->fiche, ['first_name' => 'Paul', 'last_name' => 'Secret', 'email' => DEE_SUJET, 'person_key' => 'cle-marie']);
+    deeReponse($this, 'Secret, sans fiche');
+    $d = deeDossier($this, ["contacts:{$this->marie}"]);
+    expect($d['reponses_recues'])->toBe([])->and(deeRetenus($d))->toBe(1)->and(json_encode($d))->not->toContain('Secret');
+});
+
+test('réponse d’un collègue au second tour : comptée, jamais montrée', function () {
+    $suite = deeEnvoi($this, 'Notre réponse', $this->marie, DEE_SUJET, 'individuel', null, null, deeReponse($this, 'Un', DEE_SUJET, deeEnvoi($this, 'Pour Marie', $this->marie)['injection']));
+    deeReponse($this, 'Secret du collègue', 'collegue@echanges.test', $suite['injection']);
+    $d = deeDossier($this);
+    expect(array_column($d['reponses_recues'], 'texte'))->toBe(['Un'])->and($d['a_verifier']['elements'])->toBe(1)->and(json_encode($d))->not->toContain('Secret');
+});
+
+test('nouveau fil, sans fiche : joint si l’adresse n’a servi qu’à elle ; retenu si le registre la relie à une fiche qui n’est pas livrée', function (string $autre) {
+    deeEnvoi($this, 'Pour Marie', $this->marie);
+    deeEnvoi($this, 'Secret, message sans fiche', null, DEE_SUJET, 'individuel');
+    deeReponse($this, 'Secret, nouveau fil');
+    // Une autre personne à une autre adresse, et la même adresse dans un autre espace, ne changent rien.
+    $paul = Banc::contact($this->espace, $this->fiche, ['first_name' => 'Paul', 'last_name' => 'Secret', 'email' => 'paul@echanges.test']);
+    deeEnvoi($this, 'À Paul', $paul, 'paul@echanges.test');
+    deeEnvoi($this, 'Autre espace', null, DEE_SUJET, 'presse', Banc::espace(), 987654);
+    $d = deeDossier($this);
+    expect(array_column($d['reponses_recues'], 'texte'))->toBe(['Secret, nouveau fil'])->and($d['messages_envoyes'])->toHaveCount(2)->and($d['a_verifier']['elements'])->toBe(0);
+
+    $journaliste = fn (): int => (int) DB::table('journalists')->insertGetId(['workspace_id' => $this->espace, 'first_name' => 'Zoe', 'last_name' => 'Exemple', 'email' => 'zoe@echanges.test', 'source' => 'test', 'created_at' => now(), 'updated_at' => now()]);
+    $autre === 'contact' ? deeEnvoi($this, 'Secret, à Paul', $paul) : deeEnvoi($this, 'Secret, à Zoe', null, DEE_SUJET, 'presse', null, $journaliste());
+    $d = deeDossier($this);
+    expect($d['reponses_recues'])->toBe([])->and(array_column($d['messages_envoyes'], 'texte'))->toBe(['Pour Marie'])->and(deeRetenus($d))->toBe(3)->and(json_encode($d))->not->toContain('Secret');
+})->with(['contact', 'journaliste']);
+
+test('réponse à un message de presse : la fiche du journaliste est lue au registre', function () {
+    $j = fn (string $prenom): int => (int) DB::table('journalists')->insertGetId(['workspace_id' => $this->espace, 'first_name' => $prenom, 'last_name' => 'Exemple', 'email' => DEE_SUJET, 'source' => 'test', 'created_at' => now(), 'updated_at' => now()]);
+    [$marie, $zoe] = [$j('Marie'), $j('Zoe')];
+    deeReponse($this, 'De Marie, presse', DEE_SUJET, deeEnvoi($this, 'Presse, à Marie', null, DEE_SUJET, 'presse', null, $marie)['injection']);
+    $aZoe = deeEnvoi($this, 'Presse, à la seconde', null, DEE_SUJET, 'presse', null, $zoe)['injection'];
+    deeReponse($this, 'Secret de Zoe', DEE_SUJET, $aZoe);
+    deeReponse($this, 'De Marie, rangée à la main', DEE_SUJET, $aZoe, $this->marie); // le geste l'emporte sur le registre
+    $d = deeDossier($this, ["contacts:{$this->marie}", "journalists:{$marie}"]);
+    expect(array_column($d['reponses_recues'], 'texte'))->toBe(['De Marie, presse', 'De Marie, rangée à la main'])->and(array_column($d['messages_envoyes'], 'texte'))->toBe(['Presse, à Marie'])->and(json_encode($d))->not->toContain('Secret');
+});
+
+test('sans la clé du registre : une réponse sans fiche est retenue, celle de sa propre fiche reste jointe', function () {
+    deeReponse($this, 'De Marie', DEE_SUJET, deeEnvoi($this, 'Pour Marie', $this->marie)['injection']);
+    deeReponse($this, 'Secret, sans fiche');
+    config(['envoi.cle_empreinte_personnes' => '']);
+    $d = deeDossier($this);
+    expect(array_column($d['reponses_recues'], 'texte'))->toBe(['De Marie'])->and($d['a_verifier']['elements'])->toBe(2)->and(json_encode($d))->not->toContain('Secret'); // la réponse, et « des envois existent »
+});
+
+test('message envoyé à une ancienne adresse, sur sa propre fiche : compté, jamais montré ; celui d’une autre fiche ne compte pas', function () {
+    $j = (int) DB::table('journalists')->insertGetId(['workspace_id' => $this->espace, 'first_name' => 'Marie', 'last_name' => 'Exemple', 'email' => DEE_SUJET, 'source' => 'test', 'created_at' => now(), 'updated_at' => now()]);
+    deeEnvoi($this, 'Pour Marie', $this->marie, strtoupper(DEE_SUJET));
+    expect(deeDossier($this)['a_verifier']['elements'])->toBe(0);
+    deeEnvoi($this, 'Secret, ancienne adresse', $this->marie, 'marie.avant@echanges.test');
+    deeEnvoi($this, 'Secret, ancienne adresse de presse', null, 'marie.presse@echanges.test', 'presse', null, $j);
+    $d = deeDossier($this);
+    expect(array_column($d['messages_envoyes'], 'texte'))->toBe(['Pour Marie'])->and(deeRetenus($d))->toBe(2)->and(json_encode($d))->not->toContain('Secret');
+
+    $paul = Banc::contact($this->espace, $this->fiche, ['first_name' => 'Paul', 'last_name' => 'Secret', 'email' => DEE_SUJET, 'person_key' => 'cle-marie']);
+    deeEnvoi($this, 'Secret, ancienne adresse de Paul', $paul, 'paul.avant@echanges.test');
+    expect(deeRetenus(deeDossier($this, ["contacts:{$this->marie}", "journalists:{$j}"])))->toBe(2);
 });

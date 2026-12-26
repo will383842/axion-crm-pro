@@ -98,6 +98,27 @@ test('refusée : aucun écran ne dit « ouvert », l’appel et le rappel sont r
     expect(DB::table('activities')->count())->toBe(0);
 })->with(['STOP par lien ou par réponse', 'désinscription', 'droit d’opposition', 'lettre', 'plainte', 'demande en cours', 'entreprise', 'numéro', 'ancienne adresse', 'personne opposée, sans registre']);
 
+test('passée d’une entreprise exclue à une autre : elle reste joignable, l’appel se note', function (bool $ancienneFicheRetiree) {
+    aarRefuser($this, 'entreprise');
+    expect(aarVu($this)['fiche'])->toBe('oppose');
+    $nouvelle = F::contact($this->ws, F::fiche($this->ws, 'ZZ Nouvelle', ['siren' => '223456781']), 'Lea', 'ZZREFUS', ['person_key' => $this->cle, 'email' => 'lea@nouvelle-fictive.test', 'phone' => '+33100000053']);
+    if ($ancienneFicheRetiree) {
+        DB::table('contacts')->where('id', $this->contact)->update(['deleted_at' => now()]);
+    }
+    expect(array_unique(array_values(aarVu($this, $nouvelle))))->toBe(['ouvert']);
+    aarAppeler($this->compte, 'POST', "crm/persons/{$this->cle}/appels", ['compte_rendu' => 'Appel'])->assertCreated();
+})->with(['ancienne fiche à la corbeille' => true, 'ancienne fiche encore là' => false]);
+
+test('la fiche ne lit qu’une fois le verdict de l’appel, et le dit deux fois pareil', function () {
+    aarRefuser($this, 'désinscription');
+    $lectures = 0;
+    DB::listen(function ($q) use (&$lectures): void {
+        $lectures += (int) str_contains($q->sql, 'max(id) FILTER (WHERE vivante)'); // la lecture des oppositions d'EtatAppel
+    });
+    $fiche = aarAppeler($this->compte, 'GET', "crm/persons/{$this->cle}/timeline")->assertOk()->json('fiche');
+    expect($lectures)->toBe(1)->and($fiche['etat_telephone'])->toBe('oppose')->and(array_column($fiche['canaux'], 'etat', 'canal')['appel'])->toBe('oppose');
+});
+
 test('un rebond ne ferme que l’adresse ; le motif du refus se lit sous « Appel »', function () {
     DB::table('email_suppressions')->insert(['email_hash' => ListeSuppression::empreinte(AAR_MAIL), 'scope' => 'business', 'reason' => ListeSuppression::REBOND_DUR, 'source' => 'test', 'first_seen_at' => now(), 'last_seen_at' => now()]);
     expect(array_unique(array_values(aarVu($this))))->toBe(['ouvert']);

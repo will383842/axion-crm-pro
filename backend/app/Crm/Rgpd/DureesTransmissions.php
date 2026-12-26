@@ -63,6 +63,7 @@ final class DureesTransmissions
         UNION ALL SELECT 5, count(*), sum(hashtextextended(xmin::text || ctid::text, 0)) FROM contacts_retires WHERE workspace_id = :ws
         UNION ALL SELECT 6, count(*), sum(hashtextextended(xmin::text || ctid::text, 0)) FROM envoi_oppositions_registre WHERE workspace_id = :ws
         UNION ALL SELECT 7, count(*), sum(hashtextextended(xmin::text || ctid::text, 0)) FROM commerciaux_collectes_oppositions WHERE workspace_id = :ws
+        UNION ALL SELECT 10, count(*), sum(hashtextextended(xmin::text || ctid::text, 0)) FROM commerciaux_collectes_oppositions_canaux WHERE workspace_id = :ws
         UNION ALL SELECT 8, count(*), sum(hashtextextended(id::text, 0)) FROM personnes WHERE workspace_id = :ws AND opposition_at IS NOT NULL
         UNION ALL SELECT 9, count(*), sum(hashtextextended(concat_ws('|', id, deleted_at IS NULL, metadata ->> 'telephone_ecarte_le', metadata ->> 'mis_a_l_ecart_le', metadata ->> 'opposition_presse_le', metadata ->> 'motif'), 0))
             FROM contacts WHERE workspace_id = :ws AND (deleted_at IS NOT NULL OR jsonb_exists_any(metadata, ARRAY['telephone_ecarte_le', 'mis_a_l_ecart_le', 'opposition_presse_le', 'motif']))
@@ -221,7 +222,8 @@ final class DureesTransmissions
         $vidages = [];
         foreach (DB::table('reseau_enrichissements')->where('workspace_id', $espace)->whereIn('id', $ids)->orderBy('id')->get(['id', 'charge']) as $l) {
             [$id, $charge] = [(int) $l->id, self::charge($l)];
-            if ($this->refusee($espace, $charge)) {
+            // Ligne gardée dans ce passage : son journal aussi, sinon la preuve manquerait à la relance.
+            if (isset($gardees[$id]) || $this->refusee($espace, $charge)) {
                 $gardees[$id] = true;
             } else {
                 $vidages[] = ['id' => $id, 'n' => (int) ($n[$id] ?? 0), 'prouvee' => AppliquerEnrichissement::personnes($charge) !== [],
@@ -302,7 +304,11 @@ final class DureesTransmissions
      */
     private static function reste(array $charge): ?array
     {
-        $preuves = array_intersect_key($charge, array_flip(self::PREUVES));
+        try { // la ligne vidée, plus rien ne dira qu'une autre personne était connue à ses adresses
+            $preuves = DB::transaction(static fn (): array => TransmissionsDuDemandeur::fichesDUnAutreNom($charge)) + array_intersect_key($charge, array_flip(self::PREUVES));
+        } catch (QueryException) {
+            return null;
+        }
         if (! isset($charge[TransmissionsDuDemandeur::MARQUE])) {
             return $preuves;
         }

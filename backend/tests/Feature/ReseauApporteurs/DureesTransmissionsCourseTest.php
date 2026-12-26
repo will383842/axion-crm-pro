@@ -9,6 +9,7 @@
 
 use App\Support\ListeSuppression;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Support\BancMicroCrm as B;
 use Tests\Support\EspaceValide;
 use Tests\TestCase;
@@ -90,6 +91,14 @@ test('refus validé pendant le lot, après la lecture des numéros : la ligne es
     B::dans($this->ws, fn () => DB::table('personnes')->insert(['workspace_id' => $this->ws, 'email_hash' => ListeSuppression::empreinte('course0@example.test'), 'person_key' => 'course0',
         'premiere_source' => 'test', 'premiere_source_at' => now(), 'legal_basis' => 'legitimate_interest_b2b']));
     B::contact($this->ws, (int) B::lire($this->ws, 'companies', ['workspace_id' => $this->ws])->id, ['first_name' => 'Jeanne', 'last_name' => 'Exemple0']);
+    $prospect = B::dans($this->ws, function (): string { // un prospect collecté, dont une page a montré le numéro de la première ligne, jamais retenu
+        [$site, $id] = [(string) Str::uuid(), (string) Str::uuid()];
+        DB::table('collecte_sites')->insert(['id' => $site, 'workspace_id' => $this->ws, 'domaine' => 'zz.example.test']);
+        DB::table('commerciaux_collectes')->insert(['id' => $id, 'workspace_id' => $this->ws, 'site_id' => $site, 'url' => "https://zz.example.test/{$id}", 'moteur' => 'http', 'telephone' => '+33199000071']);
+        DB::table('commerciaux_collectes_valeurs')->insert(['workspace_id' => $this->ws, 'commercial_id' => $id, 'champ' => 'telephone', 'valeur' => DTC_NUMEROS[0], 'origine' => 'manuelle']);
+
+        return $id;
+    });
     $this->tiers->beginTransaction();
     $this->tiers->exec('LOCK TABLE companies IN ACCESS EXCLUSIVE MODE');
     $vidage = dtcLancer('vider');
@@ -104,6 +113,7 @@ test('refus validé pendant le lot, après la lecture des numéros : la ligne es
         'demande RGPD' => $espace('rgpd_requests', ['type' => 'opposition', 'status' => 'pending', 'subject_email' => 'course0@example.test', 'metadata' => '{}']),
         'registre' => $espace('envoi_oppositions_registre', ['portee' => 'adresse', 'empreinte' => $empreinte, 'valeur_chiffree' => 'fictive', 'motif' => 'test', 'auteur' => 'test']),
         'collecte' => $espace('commerciaux_collectes_oppositions', ['nature' => 'telephone', 'empreinte' => hash('sha256', DTC_NUMEROS[0])]),
+        'canal d’un prospect' => $espace('commerciaux_collectes_oppositions_canaux', ['commercial_id' => $prospect, 'canal' => 'appel', 'source' => 'fiche']),
         'retrait' => B::dans($this->ws, fn () => DB::statement('INSERT INTO contacts_retires (workspace_id, siren, cle_nom) VALUES (?, ?, contacts_retires_empreinte(?, ?))', [$this->ws, '552100554', 'Zoe', 'Autre'])),
         'personne mise à l’écart' => B::dans($this->ws, fn () => DB::table('personnes')->where('workspace_id', $this->ws)->update(['opposition_at' => now()])),
         'fiche marquée' => B::dans($this->ws, fn () => DB::table('contacts')->where('workspace_id', $this->ws)->update(['metadata' => '{"telephone_ecarte_le": "2026-12-25"}'])),
@@ -120,7 +130,7 @@ test('refus validé pendant le lot, après la lecture des numéros : la ligne es
     expect(dtcEntieres())->toBe([true, true, true]);
     // Une demande RGPD arrête en plus les lots suivants.
     $refus === 'demande RGPD' ? expect($texte)->toContain('demande RGPD attend') : expect($sortie)->toMatchArray(['refusees' => 0, 'gardees' => 3]);
-})->with(['numéro', 'adresse', 'plainte', 'STOP', 'demande RGPD', 'registre', 'collecte', 'retrait', 'personne mise à l’écart', 'fiche marquée', 'aucun']);
+})->with(['numéro', 'adresse', 'plainte', 'STOP', 'demande RGPD', 'registre', 'collecte', 'canal d’un prospect', 'retrait', 'personne mise à l’écart', 'fiche marquée', 'aucun']);
 
 test('refus en cours d’écriture, pas encore validé quand le lot se termine : au doute, tout le lot est gardé, sans attendre ; le passage suivant vide le reste', function () {
     $this->tiers->beginTransaction();

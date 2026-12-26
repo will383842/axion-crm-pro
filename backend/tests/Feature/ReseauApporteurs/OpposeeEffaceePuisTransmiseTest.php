@@ -27,7 +27,8 @@ uses(TestCase::class, RefreshDatabase::class);
 
 const OET_ADRESSE = 'zoe@example.test';
 const OET_TEL = '+33600000010';
-const OET_SECRET = 'secret-de-test-0123456789-abcdef-0123456789';
+// Valeur de banc tirée au hasard à chaque lancement : aucune valeur fixe dans le dépôt.
+define('OET_SECRET', 'oet-' . bin2hex(random_bytes(24)));
 
 beforeEach(function (): void {
     B::ouvrir();

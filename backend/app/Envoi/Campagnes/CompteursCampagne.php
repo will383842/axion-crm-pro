@@ -193,6 +193,12 @@ final class CompteursCampagne
         return rtrim((string) strstr(self::SQL, "\ng AS (", true), " \n,");
     }
 
+    /** Le début de la même définition (population, messages, retours rattachés : CTE `camp` à `lie`), pour le frein par campagne. */
+    public static function sqlDebut(): string
+    {
+        return rtrim((string) strstr(self::SQL, "\nrc AS (", true), " \n,");
+    }
+
     /**
      * Le SQL à placeholders positionnels et ses liaisons, dans l'ordre : l'espace sur CHAQUE table (index utilisables), puis les identifiants.
      *

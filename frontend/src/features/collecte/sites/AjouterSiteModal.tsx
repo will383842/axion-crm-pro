@@ -1,8 +1,8 @@
 /**
  * V1-43 — « Ajouter un site » : domaine et ajout (doublon 409 affiché), puis, sur le site créé, « Analyser le site »,
- * « Essayer sur 5 fiches » et « Créer avec Claude » (avec la dépense du mois). L'analyse de la PR #872 vise un site
- * EXISTANT (`/sites/{id}/analyse`) : elle n'est donc proposée qu'après l'ajout. Ces trois gestes restent grisés,
- * avec leur motif écrit, tant que la PR #872 (moteur et routes) n'est pas intégrée.
+ * « Essayer sur 5 fiches » et « Créer avec Claude » (avec la dépense du mois). L'analyse vise un site EXISTANT
+ * (`/sites/{id}/analyse`) : elle n'est donc proposée qu'après l'ajout. L'essai suit la raison rendue par le serveur
+ * (sans recette, il est impossible) ; analyse et Claude restent grisés, avec leur motif écrit.
  */
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Input, Modal, useFermetureRetenue } from '@/components/ui';
 import { messageApiLisible } from '@/lib/api';
 import {
-  ASSISTANCE_DISPONIBLE, ESSAI_DISPONIBLE, MOTIF_ASSISTANCE, MOTIF_ESSAI, ajouterSite, analyserSite, creerAvecClaude, lancerEssai, lireDepense, useDroitsSites,
+  ASSISTANCE_DISPONIBLE, ESSAI_INCONNU, MOTIF_ASSISTANCE, ajouterSite, analyserSite, creerAvecClaude, lancerEssai, lireDepense, useDroitsSites,
 } from './api';
 import { formaterMicro, type SiteReglages } from './types';
 
@@ -45,7 +45,8 @@ export function AjouterSiteModal({ open, onClose }: { open: boolean; onClose: ()
   const retenue = useFermetureRetenue(ajout.isPending || analyse.isPending || essai.isPending || claude.isPending, fermer, ajout.isPaused || analyse.isPaused || essai.isPaused || claude.isPaused);
   const vide = domaine.trim() === '';
   const bloqueAnalyse = !ASSISTANCE_DISPONIBLE || !droits.essayer;
-  const bloqueEssai = !ESSAI_DISPONIBLE || !droits.essayer;
+  const refusEssai = cree?.essai_refus === undefined ? ESSAI_INCONNU : cree.essai_refus === null ? null : `Essai impossible : ${cree.essai_refus}.`;
+  const bloqueEssai = !droits.essayer || refusEssai !== null;
   const bloqueClaude = !ASSISTANCE_DISPONIBLE || !droits.regler || urlExemple.trim() === '';
 
   return (
@@ -77,11 +78,11 @@ export function AjouterSiteModal({ open, onClose }: { open: boolean; onClose: ()
           </label>
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" disabled={bloqueAnalyse} aria-describedby="motif-assistance" loading={analyse.isPending} onClick={() => analyse.mutate()}>Analyser le site</Button>
-            <Button variant="secondary" disabled={bloqueEssai} aria-describedby="motif-essai-modal" loading={essai.isPending} onClick={() => essai.mutate()}>Essayer sur 5 fiches</Button>
+            <Button variant="secondary" disabled={bloqueEssai} aria-describedby={refusEssai ? 'motif-essai-modal' : undefined} loading={essai.isPending} onClick={() => essai.mutate()}>Essayer sur 5 fiches</Button>
             <Button variant="secondary" disabled={bloqueClaude} aria-describedby="motif-assistance" loading={claude.isPending} onClick={() => claude.mutate()}>Créer avec Claude</Button>
           </div>
           {!ASSISTANCE_DISPONIBLE ? <p id="motif-assistance" className="text-xs text-slate-600">{MOTIF_ASSISTANCE}</p> : null}
-          {!ESSAI_DISPONIBLE ? <p id="motif-essai-modal" className="text-xs text-slate-600">{MOTIF_ESSAI}</p> : null}
+          {refusEssai ? <p id="motif-essai-modal" className="text-xs text-slate-600">{refusEssai}</p> : null}
           {analyse.isError ? <p role="alert" className="text-sm text-rose-700">{messageErreur(analyse.error, 'L’analyse n’a pas pu se faire. Réessayez.')}</p> : null}
           {droits.voirDepense ? (
             <p className="text-sm text-slate-700">

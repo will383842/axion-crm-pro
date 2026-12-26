@@ -143,6 +143,13 @@ const REGISTRE: ReadonlyArray<{ fichier: string; nombre: number; motif: string }
       'et seulement tant que l essai n est pas fini.',
   },
   {
+    fichier: 'src/features/collecte/sites/OngletEssai.tsx',
+    nombre: 1,
+    motif:
+      'Essai lance a l ecran : son resultat arrive par un job, sans evenement laravel-echo. 3 s, ' +
+      'et seulement tant que l essai est en cours (15 minutes au plus).',
+  },
+  {
     fichier: 'src/features/settings/BoiteReliee.tsx',
     nombre: 1,
     motif:

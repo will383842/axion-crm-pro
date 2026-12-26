@@ -3,6 +3,7 @@
 namespace App\Crm\Presse;
 
 use App\Crm\Collecte\AgentCollecte;
+use App\Crm\Collecte\RegleRobots;
 use App\Services\Http\SsrfGuard;
 use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\UriResolver;
@@ -280,58 +281,20 @@ final class LecturePageAccueil
         $origines = array_keys($parOrigine);
 
         // ── 1. robots.txt, une requête par origine ─────────────────────────
-        // Gardé en mémoire pour la vie du lecteur (`ROBOTS_CACHE_MAX` origines,
-        // contenus de `ROBOTS_CACHE_OCTETS` au plus) : un second appel sur la
-        // même origine (mentions légales après l'accueil) ne le redemande pas.
-        $maintenant = time();
-        $juges = array_filter(
-            array_intersect_key($this->robots, array_flip($origines)),
-            static fn (array $j): bool => $maintenant - $j['lu_a'] < self::ROBOTS_CACHE_SECONDES,
-        );
-        $aDemander = array_values(array_filter($origines, static fn (string $o): bool => ! isset($juges[$o])));
-        $robots = $aDemander === [] ? [] : $this->recuperer(array_map(static fn (string $o): string => $o . '/robots.txt', $aDemander), self::ROBOTS_MAX, false);
+        $juges = $this->robotsDe($origines);
         // Le délai court à partir de la FIN de la dernière requête (robots.txt
         // compris), jamais de son début : mesurer au début raccourcirait
         // l'attente de la durée de la requête elle-même.
         $finRobots = hrtime(true);
-        if (count($this->robots) + count($aDemander) > self::ROBOTS_CACHE_MAX) {
-            $this->robots = [];
-        }
-        foreach ($aDemander as $i => $origine) {
-            $r = $robots[$i];
-            $statutOrigine = null;
-            $cause = null;
-            $contenu = '';
-            if ($r['statut'] === self::STATUT_INJOIGNABLE) {
-                $statutOrigine = self::STATUT_INJOIGNABLE;
-                $cause = $r['cause'] ?? null;
-            } elseif ($r['statut'] === self::STATUT_ILLISIBLE || $r['statut'] === self::STATUT_TROP_GROS || $r['code'] >= 500) {
-                $statutOrigine = self::STATUT_ROBOTS;
-                $cause = self::CAUSE_ROBOTS;
-            } elseif ($r['code'] >= 200 && $r['code'] < 300) {
-                $contenu = $r['corps'];
-            }
-            $delai = $statutOrigine === null ? self::robotsAutorise($contenu, AgentCollecte::jetonRobots(), '/')['delai'] : 0.0;
-            if ($delai > self::CRAWL_DELAY_MAX) {
-                $statutOrigine = self::STATUT_ROBOTS;
-            }
-            $juges[$origine] = ['statut' => $statutOrigine, 'cause' => $cause, 'contenu' => $contenu, 'delai' => $delai, 'lu_a' => $maintenant];
-            if (strlen($contenu) <= self::ROBOTS_CACHE_OCTETS) {
-                $this->robots[$origine] = $juges[$origine];
-            }
-        }
         $attenteMs = $this->delaiMs;
         $files = [];
         foreach ($origines as $origine) {
-            ['statut' => $statutOrigine, 'cause' => $cause, 'contenu' => $contenu, 'delai' => $delai] = $juges[$origine];
             foreach ($parOrigine[$origine] as $cible) {
-                if ($statutOrigine !== null) {
-                    $resultats[$cible] = self::echec($statutOrigine, $cause);
-                } elseif (! self::robotsAutorise($contenu, AgentCollecte::jetonRobots(), self::cheminRobots($cible))['autorise']) {
-                    $resultats[$cible] = self::echec(self::STATUT_ROBOTS);
+                if (($refus = self::refusRobots($juges[$origine], $cible)) !== null) {
+                    $resultats[$cible] = self::echec($refus, $juges[$origine]['cause']);
                 } else {
                     $files[$origine][] = $cible;
-                    $attenteMs = max($attenteMs, (int) ceil($delai * 1000));
+                    $attenteMs = max($attenteMs, (int) ceil($juges[$origine]['delai'] * 1000));
                 }
             }
         }
@@ -376,6 +339,64 @@ final class LecturePageAccueil
         }
 
         return $resultats;
+    }
+
+    /**
+     * Le robots.txt jugé de chaque origine, une requête par origine.
+     *
+     * @param  list<string>  $origines
+     * @return array<string, array{statut: ?string, cause: ?string, contenu: string, delai: float, lu_a: int}>
+     */
+    private function robotsDe(array $origines): array
+    {
+        // Gardé en mémoire pour la vie du lecteur (`ROBOTS_CACHE_MAX` origines,
+        // contenus de `ROBOTS_CACHE_OCTETS` au plus) : un second appel sur la
+        // même origine (mentions légales après l'accueil) ne le redemande pas.
+        $maintenant = time();
+        $juges = array_filter(
+            array_intersect_key($this->robots, array_flip($origines)),
+            static fn (array $j): bool => $maintenant - $j['lu_a'] < self::ROBOTS_CACHE_SECONDES,
+        );
+        $aDemander = array_values(array_filter($origines, static fn (string $o): bool => ! isset($juges[$o])));
+        $robots = $aDemander === [] ? [] : $this->recuperer(array_map(static fn (string $o): string => $o . '/robots.txt', $aDemander), self::ROBOTS_MAX, false);
+        if (count($this->robots) + count($aDemander) > self::ROBOTS_CACHE_MAX) {
+            $this->robots = [];
+        }
+        foreach ($aDemander as $i => $origine) {
+            $r = $robots[$i];
+            $statutOrigine = null;
+            $cause = null;
+            $contenu = '';
+            if ($r['statut'] === self::STATUT_INJOIGNABLE) {
+                $statutOrigine = self::STATUT_INJOIGNABLE;
+                $cause = $r['cause'] ?? null;
+            } elseif ($r['statut'] === self::STATUT_ILLISIBLE || $r['statut'] === self::STATUT_TROP_GROS || $r['code'] >= 500) {
+                $statutOrigine = self::STATUT_ROBOTS;
+                $cause = self::CAUSE_ROBOTS;
+            } elseif ($r['code'] >= 200 && $r['code'] < 300) {
+                $contenu = $r['corps'];
+            }
+            $delai = $statutOrigine === null ? self::robotsAutorise($contenu, AgentCollecte::jetonRobots(), '/')['delai'] : 0.0;
+            if ($delai > self::CRAWL_DELAY_MAX) {
+                $statutOrigine = self::STATUT_ROBOTS;
+            }
+            $juges[$origine] = ['statut' => $statutOrigine, 'cause' => $cause, 'contenu' => $contenu, 'delai' => $delai, 'lu_a' => $maintenant];
+            if (strlen($contenu) <= self::ROBOTS_CACHE_OCTETS) {
+                $this->robots[$origine] = $juges[$origine];
+            }
+        }
+
+        return $juges;
+    }
+
+    /**
+     * Pourquoi robots.txt (jugé) interdit cette adresse, ou null.
+     *
+     * @param  array{statut: ?string, cause: ?string, contenu: string, delai: float, lu_a: int}  $juge
+     */
+    private static function refusRobots(array $juge, string $url): ?string
+    {
+        return $juge['statut'] ?? (self::robotsAutorise($juge['contenu'], AgentCollecte::jetonRobots(), self::cheminRobots($url))['autorise'] ? null : self::STATUT_ROBOTS);
     }
 
     /**
@@ -481,12 +502,25 @@ final class LecturePageAccueil
                 } else {
                     $gros = false;
                     $corps = self::corps($r->toPsrResponse(), $max, $gros);
-                    $sorties[$i] = $corps === null
+                    // robots.txt coupé ou vide sans raison : jamais une autorisation. Un transfert interrompu rend ici une réponse
+                    // ordinaire (Laravel, requêtes groupées) : seule l'erreur de curl le dit.
+                    $interrompu = (int) ($r->transferStats?->getHandlerErrorData() ?? 0) !== 0;
+                    $douteux = ! $html && ! $xml && ($interrompu || $r->status() === 206 || self::coupee($r->toPsrResponse()) || self::videSansRaison($r->toPsrResponse()));
+                    $sorties[$i] = $corps === null || $douteux
                         ? ['statut' => $gros ? self::STATUT_TROP_GROS : self::STATUT_ILLISIBLE, 'code' => 0, 'corps' => '']
                         : ['statut' => self::STATUT_LU, 'code' => $r->status(), 'corps' => $corps, 'url' => $l['url']];
                 }
                 if ($id !== null) {
                     FluxBorne::liberer($id);
+                }
+            }
+            // Page ou sitemap : le robots.txt de l'ARRIVÉE est jugé avant chaque saut (robots.txt lui-même se suit librement).
+            $juges = $suivantes === [] || (! $html && ! $xml) ? [] : $this->robotsDe(array_values(array_unique(array_map(self::origine(...), $suivantes))));
+            foreach ($juges === [] ? [] : $suivantes as $i => $url) {
+                $juge = $juges[self::origine($url)];
+                if (($refusSaut = self::refusRobots($juge, $url)) !== null) {
+                    $sorties[$i] = ['statut' => $refusSaut, 'code' => 0, 'corps' => ''] + ($juge['cause'] === null ? [] : ['cause' => $juge['cause']]);
+                    unset($suivantes[$i]);
                 }
             }
             $courantes = $suivantes;
@@ -573,6 +607,51 @@ final class LecturePageAccueil
         return $sortie;
     }
 
+    /**
+     * La réponse (2xx) est-elle arrivée incomplète ? Moins d'octets que la taille annoncée, ou un flux compressé sans sa fin ou en plusieurs membres.
+     * Une réponse simple, sans taille annoncée et fermée par le serveur, ne permet pas de le savoir.
+     */
+    public static function coupee(ResponseInterface $r): bool
+    {
+        if ($r->getStatusCode() < 200 || $r->getStatusCode() >= 300) {
+            return false;
+        }
+        $recu = (string) $r->getBody();
+        $annonce = $r->getHeaderLine('Content-Length');
+        if (ctype_digit($annonce) && strlen($recu) < (int) $annonce) {
+            return true;
+        }
+        $mode = match (strtolower(trim($r->getHeaderLine('Content-Encoding')))) {
+            'gzip', 'x-gzip' => ZLIB_ENCODING_GZIP,
+            'deflate' => ZLIB_ENCODING_DEFLATE,
+            default => null,
+        };
+        $contexte = $mode === null || $recu === '' ? false : @inflate_init($mode);
+        if ($contexte === false) {
+            return false;
+        }
+        $lus = 0;
+        foreach (str_split($recu, self::MORCEAU_DECOMPRESSION) as $morceau) {
+            if (@inflate_add($contexte, $morceau) === false) {
+                return true;
+            }
+            $lus += strlen($morceau);
+            if (inflate_get_status($contexte) === ZLIB_STREAM_END) {
+                break;
+            }
+        }
+
+        // Flux sans fin, ou suivi d'autre chose (plusieurs membres : seul le premier est lu).
+        return inflate_get_status($contexte) !== ZLIB_STREAM_END || $lus < strlen($recu) || inflate_get_read_len($contexte) < $lus;
+    }
+
+    /** Un corps vide que rien n'annonce vide (ni taille 0, ni découpage, ni 204, ni HTTP/2) : peut-être coupé avant le premier octet. */
+    public static function videSansRaison(ResponseInterface $r): bool
+    {
+        return $r->getStatusCode() === 200 && (string) $r->getBody() === '' && str_starts_with($r->getProtocolVersion(), '1')
+            && $r->getHeaderLine('Content-Length') !== '0' && ! $r->hasHeader('Transfer-Encoding');
+    }
+
     /** Une décompression refusée l'est-elle pour la taille (et non un flux corrompu) ? */
     private static function decompresserTropGros(string $brut, int $mode, int $max): bool
     {
@@ -625,97 +704,13 @@ final class LecturePageAccueil
     }
 
     /**
-     * robots.txt autorise-t-il `$chemin` pour l'agent ? Groupes dont la ligne
-     * `User-agent` est contenue dans notre jeton, sinon groupes `*` ; règle de
-     * la correspondance la plus longue, `Allow` gagnant à égalité ; jokers `*`
-     * et `$` (RFC 9309).
+     * robots.txt autorise-t-il `$chemin` pour l'agent ? Voir `RegleRobots`.
      *
      * @return array{autorise: bool, delai: float}
      */
     public static function robotsAutorise(string $contenu, string $agent, string $chemin): array
     {
-        $agent = strtolower($agent);
-        // Trois tableaux parallèles, un indice par groupe `User-agent`.
-        /** @var list<list<string>> $agents */
-        $agents = [];
-        /** @var array<int, list<array{autorise: bool, motif: string}>> $regles */
-        $regles = [];
-        /** @var array<int, float> $delais */
-        $delais = [];
-        $courant = -1;
-        $dansAgents = false;
-        // Fins de ligne CRLF, CR seul ou LF seul (échappements PCRE : jamais
-        // d'octet CR brut dans le source, qu'un outil d'édition perdrait).
-        foreach (preg_split('/\r\n|\r|\n/', $contenu) ?: [] as $ligne) {
-            $ligne = trim((string) preg_replace('/#.*$/', '', $ligne));
-            $deuxPoints = strpos($ligne, ':');
-            if ($ligne === '' || $deuxPoints === false) {
-                continue;
-            }
-            $cle = strtolower(trim(substr($ligne, 0, $deuxPoints)));
-            $valeur = trim(substr($ligne, $deuxPoints + 1));
-            if ($cle === 'user-agent') {
-                if (! $dansAgents || $courant < 0) {
-                    $agents[] = [];
-                    $courant = count($agents) - 1;
-                    $regles[$courant] = [];
-                    $delais[$courant] = 0.0;
-                }
-                $agents[$courant][] = strtolower($valeur);
-                $dansAgents = true;
-
-                continue;
-            }
-            $dansAgents = false;
-            if ($courant < 0) {
-                continue;
-            }
-            if ($cle === 'allow' || $cle === 'disallow') {
-                if ($valeur !== '') {
-                    $regles[$courant][] = ['autorise' => $cle === 'allow', 'motif' => $valeur];
-                }
-            } elseif ($cle === 'crawl-delay' && is_numeric($valeur)) {
-                $delais[$courant] = max(0.0, (float) $valeur);
-            }
-        }
-
-        $retenus = [];
-        foreach ($agents as $i => $liste) {
-            foreach ($liste as $a) {
-                if ($a !== '*' && $a !== '' && str_contains($agent, $a)) {
-                    $retenus[] = $i;
-                    break;
-                }
-            }
-        }
-        if ($retenus === []) {
-            foreach ($agents as $i => $liste) {
-                if (in_array('*', $liste, true)) {
-                    $retenus[] = $i;
-                }
-            }
-        }
-
-        $meilleur = -1;
-        $autorise = true;
-        $delai = 0.0;
-        foreach ($retenus as $i) {
-            $delai = max($delai, $delais[$i] ?? 0.0);
-            foreach ($regles[$i] ?? [] as $regle) {
-                $motif = $regle['motif'];
-                $regex = '#^' . str_replace(['\*', '\$'], ['.*', '$'], preg_quote($motif, '#')) . '#';
-                if (preg_match($regex, $chemin) !== 1) {
-                    continue;
-                }
-                $longueur = strlen($motif);
-                if ($longueur > $meilleur || ($longueur === $meilleur && $regle['autorise'])) {
-                    $meilleur = $longueur;
-                    $autorise = $regle['autorise'];
-                }
-            }
-        }
-
-        return ['autorise' => $autorise, 'delai' => $delai];
+        return RegleRobots::juger($contenu, $agent, $chemin);
     }
 
     /**

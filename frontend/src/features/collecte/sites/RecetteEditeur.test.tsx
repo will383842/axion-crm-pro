@@ -1,12 +1,13 @@
 /** V4-14 — éditeur de recette : le formulaire produit une « recette.v2 » et l'envoie par l'import existant. */
 import { describe, expect, it } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { SiteDetailPage } from './SiteDetailPage';
 import { construireRecette, formDepuis, formVide } from './recetteForm';
 import { renderScreen } from '../../../../tests/helpers/renderScreen';
 import { apiUrl } from '../../../../tests/msw/handlers';
+import { server } from '../../../../tests/msw/server';
 
 const ID = '11111111-1111-4111-8111-111111111111';
 const site = { id: ID, domaine: 'exemple.test', nom: 'Site exemple', reseau: null, statut: 'brouillon', cree_le: '2027-01-10T10:00:00Z', modifie_le: '2027-01-10T10:00:00Z', clic_autorise: false, respect_robots: true, plafond_jour: null, plafond_passage: 2000, delai_ms: 3000, concurrence: 1, plage_horaire: '09:00-19:00' };
@@ -52,6 +53,26 @@ describe('V4-14 — écran', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Enregistrer une nouvelle version' }));
     await waitFor(() => expect(corps).toHaveLength(1));
     expect(corps[0]).toMatchObject({ definition: { format: 'recette.v2', site: 'exemple.test', fiche: { champs: { nom: [{ css: 'h2' }, { jsonld: 'name' }] } } } });
+  });
+
+  it.each([['éditeur', 'Enregistrer une nouvelle version'], ['texte collé', 'Importer']])('double clic, %s : une seule version demandée ; une reprise après échec garde la même clé', async (ou, bouton) => {
+    const cles: Array<string | null> = [];
+    let echec = true;
+    await monter([], RECETTE);
+    server.use(http.post(apiUrl(`/collecte/sites/${ID}/recettes`), ({ request }) => { cles.push(request.headers.get('Idempotency-Key')); return echec ? HttpResponse.json({ message: 'x' }, { status: 500 }) : HttpResponse.json({ data: { version: 2 } }, { status: 201 }); }));
+    if (ou === 'éditeur') await userEvent.click(await screen.findByRole('button', { name: 'Modifier la recette à l’écran' }));
+    else { await userEvent.click(await screen.findByLabelText('Importer une recette (texte collé)')); await userEvent.paste(JSON.stringify(RECETTE)); }
+    const b = await screen.findByRole('button', { name: bouton });
+    await waitFor(() => expect(b).toBeEnabled());
+    act(() => { b.click(); b.click(); });
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(cles).toHaveLength(1);
+    echec = false;
+    await waitFor(() => expect(screen.getByRole('button', { name: bouton })).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', { name: bouton }));
+    await waitFor(() => expect(cles).toHaveLength(2));
+    expect(cles[1]).toBe(cles[0]);
+    expect(cles[0]).toMatch(/^[A-Za-z0-9._-]{8,64}$/);
   });
 
   it('une erreur 422 du serveur affiche le chemin fautif', async () => {

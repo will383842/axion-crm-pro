@@ -140,20 +140,9 @@ class CollectePassagesController extends ApiController
                 default => $technique,
             };
         }
-        $recette = RecetteCourante::requete($espace, (string) $site->id)->orderByDesc('version')->first(['version', 'version_parente', 'auteur']);
-        if ($recette === null) {
-            return 'aucune recette pour ce site';
-        }
-        $version = (int) $recette->version;
-        $passages = DB::table('collecte_passages')->where('workspace_id', $espace)->where('site_id', $site->id)->where('recette_version', $version);
-        if ((clone $passages)->where('mode', 'reel')->where('issue', 'arrete_recette_cassee')->exists()) {
-            return 'la recette est à réparer (version ' . $version . ')';
-        }
-        // V2-16b : une réparation validée a été essayée sous le numéro de sa proposition (même définition).
-        $essayees = str_starts_with((string) $recette->auteur, RecetteCourante::VALIDEE) ? [$version, (int) $recette->version_parente] : [$version];
-        if (! DB::table('collecte_passages')->where('workspace_id', $espace)->where('site_id', $site->id)->whereIn('recette_version', $essayees)
-            ->where('mode', 'essai')->where('issue', 'reussi')->exists()) {
-            return 'l\'essai de la recette (version ' . $version . ') n\'est pas validé';
+        $recette = RecetteCourante::refus($espace, (string) $site->id);
+        if ($recette !== null) {
+            return $recette;
         }
         if (DB::table('collecte_passages')->where('workspace_id', $espace)->where('site_id', $site->id)->where('mode', 'reel')->whereIn('issue', ['en_cours', 'pause'])->exists()) {
             return 'un passage est déjà ouvert pour ce site';

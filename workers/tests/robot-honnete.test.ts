@@ -110,6 +110,7 @@ describe('robots.txt', () => {
     ['interdit à tous', { statut: 200, corps: 'User-agent: *\nDisallow: /equipe' }, 'refusee'],
     ['interdit à notre nom', { statut: 200, corps: 'User-agent: AxionCRM\nDisallow: /\n\nUser-agent: *\nAllow: /' }, 'refusee'],
     ['en erreur', { statut: 503 }, 'refusee'],
+    ['partiel', { statut: 206, corps: 'User-agent: *' }, 'refusee'],
   ])('%s', async (_nom, robots, attendu) => {
     await createContext();
     faux.robots['https://site.test/robots.txt'] = robots;

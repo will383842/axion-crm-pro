@@ -15,7 +15,9 @@ namespace App\Crm\Presse;
  * décompression, plafonnée elle aussi, est faite à part.
  *
  * Usage : `[$ressource, $id] = FluxBorne::ouvrir($max)`, puis
- * `FluxBorne::depasse($id)` et `FluxBorne::liberer($id)`.
+ * `FluxBorne::depasse($id)`, lecture du corps, et SEULEMENT ENSUITE
+ * `FluxBorne::liberer($id)` : lire après lève une exception (B1, 25/12/2026 :
+ * la lecture rendait un corps vide, en silence).
  */
 final class FluxBorne
 {
@@ -93,11 +95,16 @@ final class FluxBorne
 
     public function stream_read(int $combien): string
     {
-        $donnees = self::$etats[$this->id]['donnees'] ?? '';
+        $donnees = $this->donnees();
         $morceau = substr($donnees, $this->position, $combien);
         $this->position += strlen($morceau);
 
         return $morceau;
+    }
+
+    private function donnees(): string
+    {
+        return self::$etats[$this->id]['donnees'] ?? throw new \LogicException('Flux plafonné lu après sa libération.');
     }
 
     public function stream_eof(): bool
@@ -112,7 +119,7 @@ final class FluxBorne
 
     public function stream_seek(int $decalage, int $origine = SEEK_SET): bool
     {
-        $taille = strlen(self::$etats[$this->id]['donnees'] ?? '');
+        $taille = strlen($this->donnees());
         $cible = match ($origine) {
             SEEK_CUR => $this->position + $decalage,
             SEEK_END => $taille + $decalage,

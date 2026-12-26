@@ -37,6 +37,10 @@ export interface SiteReglages {
   plage_horaire: string;
   /** L'interrupteur de la collecte réelle, tel que le serveur le voit. */
   reel_ouvert?: boolean;
+  /** Pourquoi un essai est impossible maintenant (`null` : possible), dit par le serveur. */
+  essai_refus?: string | null;
+  /** Pourquoi le site ne peut pas devenir actif (`null` : il le peut), dit par le serveur. */
+  activation_refus?: string | null;
 }
 
 /**

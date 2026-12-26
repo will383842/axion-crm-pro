@@ -317,6 +317,19 @@ final class DepotChauffe
         return $j === null ? null : new DateTimeImmutable((string) $j, new \DateTimeZone(JourEnvoi::FUSEAU));
     }
 
+    /**
+     * TOUS les jours de plainte de l'espace jusqu'à $jour inclus : la montée tenue se rejoue depuis l'origine.
+     *
+     * @return list<DateTimeImmutable>
+     */
+    public function joursPlainte(string $ws, DateTimeImmutable $jour): array
+    {
+        $jours = WorkspaceContext::run($ws, fn () => $this->lignesChauffe(BudgetChauffe::RESSOURCE_DOMAINE)->where('workspace_id', $ws)->where('plaintes', '>', 0)
+            ->where('jour', '<=', $jour->format('Y-m-d'))->distinct()->orderBy('jour')->pluck('jour'));
+
+        return array_values($jours->map(fn ($j): DateTimeImmutable => new DateTimeImmutable((string) $j, new \DateTimeZone(JourEnvoi::FUSEAU)))->all());
+    }
+
     private function debutFenetre(DateTimeImmutable $jour): DateTimeImmutable
     {
         return $jour->modify('-' . (Seuils::FENETRE_JOURS - 1) . ' days');

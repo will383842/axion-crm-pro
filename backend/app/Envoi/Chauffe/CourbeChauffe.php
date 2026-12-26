@@ -148,10 +148,13 @@ final class CourbeChauffe
      * @param  ?int  $jourMax  le compteur ne dépasse pas ce jour : un recul agit alors depuis le palier réellement appliqué
      * @param  ?DateTimeImmutable  $releve  relèvement du palier maximal : les jours effectifs jusqu'à ce jour INCLUS ne font
      *                                      pas dépasser la fin du palier 3 ; seuls les suivants montent au-dessus
+     * @param  list<DateTimeImmutable>  $plaintes  jours de plainte : du jour même aux 6 suivants, le compteur ne dépasse pas la
+     *                                             fin du palier où il se trouvait ce jour-là ; ensuite la montée reprend
+     * @param  list<array{jusqua: ?int, palier: string, total: int}>|null  $suite  courbe haute de la ressource (null = boîte, P1-P8)
      */
-    public static function jourDeChauffeAvecReculs(array $joursEffectifs, array $reculs, DateTimeImmutable $jour, ?int $jourMax = null, ?DateTimeImmutable $releve = null): int
+    public static function jourDeChauffeAvecReculs(array $joursEffectifs, array $reculs, DateTimeImmutable $jour, ?int $jourMax = null, ?DateTimeImmutable $releve = null, array $plaintes = [], ?array $suite = null): int
     {
-        return self::rejouer(self::PALIERS_ETENDUS, $joursEffectifs, $reculs, $jour, $jourMax, $releve);
+        return self::rejouer(self::PALIERS_ETENDUS, $joursEffectifs, $reculs, $jour, $jourMax, $releve, $plaintes, $suite);
     }
 
     /**
@@ -161,15 +164,17 @@ final class CourbeChauffe
      * @param  array<string, int>  $volumes  'Y-m-d' (Paris) => messages envoyés ce jour-là
      * @param  list<DateTimeImmutable>  $reculs
      * @param  Closure(int): int  $totalDuJour  budget de la ressource pour un jour de chauffe
+     * @param  list<DateTimeImmutable>  $plaintes  compteur tenu, voir {@see self::jourDeChauffeAvecReculs()}
+     * @param  list<array{jusqua: ?int, palier: string, total: int}>|null  $suite
      * @return list<DateTimeImmutable>
      */
-    public static function joursEffectifsHauts(array $volumes, float $part, array $reculs, Closure $totalDuJour, ?int $jourMax, ?DateTimeImmutable $releve = null): array
+    public static function joursEffectifsHauts(array $volumes, float $part, array $reculs, Closure $totalDuJour, ?int $jourMax, ?DateTimeImmutable $releve = null, array $plaintes = [], ?array $suite = null): array
     {
         ksort($volumes);
         $effectifs = [];
         foreach ($volumes as $j => $n) {
             $jour = new DateTimeImmutable($j, new \DateTimeZone(JourEnvoi::FUSEAU));
-            $total = $totalDuJour(self::jourDeChauffeAvecReculs($effectifs, $reculs, $jour, $jourMax, $releve));
+            $total = $totalDuJour(self::jourDeChauffeAvecReculs($effectifs, $reculs, $jour, $jourMax, $releve, $plaintes, $suite));
             if ($n >= max(1, (int) ceil(round($part * $total, 9)))) {
                 $effectifs[] = $jour;
             }
@@ -234,9 +239,10 @@ final class CourbeChauffe
      *
      * @param  array<string, int>  $volumes  'Y-m-d' (Paris) => messages envoyés ce jour-là
      * @param  list<DateTimeImmutable>|null  $reculs  dates des reculs de CETTE ressource
+     * @param  list<DateTimeImmutable>  $plaintes  compteur tenu (ignoré si $reculs est null)
      * @return list<DateTimeImmutable>
      */
-    public static function joursEffectifs(array $volumes, float $part = Seuils::JOUR_EFFECTIF_PART, bool $parRessource = false, ?array $reculs = null, ?DateTimeImmutable $releve = null): array
+    public static function joursEffectifs(array $volumes, float $part = Seuils::JOUR_EFFECTIF_PART, bool $parRessource = false, ?array $reculs = null, ?DateTimeImmutable $releve = null, array $plaintes = []): array
     {
         ksort($volumes);
         $effectifs = [];
@@ -246,7 +252,7 @@ final class CourbeChauffe
                 $base = self::jourDeChauffe($effectifs, $jour);
                 $quota = $parRessource ? self::quotaRessource($base) : self::quotaBoite($base);
             } else {
-                $base = self::jourDeChauffeAvecReculs($effectifs, $reculs, $jour, null, $releve);
+                $base = self::jourDeChauffeAvecReculs($effectifs, $reculs, $jour, null, $releve, $plaintes);
                 $quota = $parRessource ? self::quotaRessourceEtendu($base) : self::quotaBoiteEtendu($base);
             }
             $minimum = max(1, (int) ceil(round($part * $quota, 9)));
@@ -287,8 +293,10 @@ final class CourbeChauffe
      * @param  list<array{jusqua: ?int, palier: string, quota: int, total: int}>  $table
      * @param  list<DateTimeImmutable>  $joursAvecEnvoi
      * @param  list<DateTimeImmutable>  $reculs
+     * @param  list<DateTimeImmutable>  $plaintes
+     * @param  list<array{jusqua: ?int, palier: string, total: int}>|null  $suite
      */
-    private static function rejouer(array $table, array $joursAvecEnvoi, array $reculs, DateTimeImmutable $jour, ?int $jourMax = null, ?DateTimeImmutable $releve = null): int
+    private static function rejouer(array $table, array $joursAvecEnvoi, array $reculs, DateTimeImmutable $jour, ?int $jourMax = null, ?DateTimeImmutable $releve = null, array $plaintes = [], ?array $suite = null): int
     {
         $jour = JourEnvoi::de($jour);
         $releve = $releve === null ? null : JourEnvoi::de($releve);
@@ -305,15 +313,33 @@ final class CourbeChauffe
                 $evenements[$civil->format('Y-m-d') . '#0'] = $civil;
             }
         }
+        foreach ($plaintes as $p) {
+            $civil = JourEnvoi::de($p);
+            if ($civil <= $jour) {
+                $evenements[$civil->format('Y-m-d') . '#0p'] = $civil; // après le recul du jour, avant son envoi
+            }
+        }
         ksort($evenements);
         $effectifs = 0;
         $verts = 0;
+        /** @var list<array{DateTimeImmutable, int}> $tenues [dernier jour tenu, dernier jour de chauffe permis] */
+        $tenues = [];
         $precedent = null;
         foreach ($evenements as $cle => $civil) {
             if (str_ends_with($cle, '#0')) {
                 if ($effectifs !== ($recule = self::reculerUnPalier($table, $effectifs))) {
                     $effectifs = $recule;
                     $verts = self::JOURS_VERTS_APRES_RECUL;
+                }
+
+                continue;
+            }
+            if (str_ends_with($cle, '#0p')) {
+                // Palier de la plainte lu sur le compteur TENU jusqu'ici : une nouvelle plainte ne le relève pas.
+                [$compteur] = $precedent === null ? [$effectifs] : self::apresInactivite($table, $effectifs, $verts, self::ecart($precedent, $civil));
+                $fin = self::finDuPalierTenu($compteur + 1, $suite);
+                if ($fin !== null) {
+                    $tenues[] = [$civil->modify('+' . (Seuils::FENETRE_JOURS - 1) . ' days'), $fin];
                 }
 
                 continue;
@@ -330,6 +356,11 @@ final class CourbeChauffe
                 if ($max !== null) {
                     $effectifs = min($effectifs, $max - 1);
                 }
+                foreach ($tenues as [$jusquau, $fin]) {
+                    if ($civil <= $jusquau) {
+                        $effectifs = min($effectifs, $fin - 1);
+                    }
+                }
             }
             $precedent = $civil;
         }
@@ -338,6 +369,27 @@ final class CourbeChauffe
         }
 
         return $effectifs + 1;
+    }
+
+    /**
+     * Dernier jour de chauffe du palier qui couvre $jourDeChauffe (null = sans fin), courbe haute comprise si $suite.
+     *
+     * @param  list<array{jusqua: ?int, palier: string, total: int}>|null  $suite
+     */
+    private static function finDuPalierTenu(int $jourDeChauffe, ?array $suite): ?int
+    {
+        if ($suite === null) {
+            return self::ligne($jourDeChauffe, self::PALIERS_ETENDUS)['jusqua'];
+        }
+        // P1 à P7 de la table étendue, P8, puis la courbe haute.
+        for ($palier = 1; $palier <= 8 + count($suite); $palier++) {
+            $fin = self::dernierJourDuPalier($palier, $suite);
+            if ($fin === null || $jourDeChauffe <= $fin) {
+                return $fin;
+            }
+        }
+
+        return null;
     }
 
     /**

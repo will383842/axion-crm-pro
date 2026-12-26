@@ -292,8 +292,11 @@ test('U2 : une personne opposée PUIS effacée n’est plus nommée, quelle que 
     $lire = fn () => srLire($this, $u, "campagnes/{$id}/destinataires")->assertOk();
     expect($lire()->getContent())->toContain('Effacable')->and($lire()->json('non_affichees'))->toBe(0);
     match ($trace) {
-        // Comme la console : la demande de l'espace, puis le vrai service. L'adresse étant déjà opposée, il ne laisse ni motif, ni nouvelle ligne de refus.
+        // Comme la console : la demande de l'espace, puis le vrai service. L'adresse étant déjà opposée, il ne laisse aucune nouvelle ligne de refus.
         'vrai effacement' => [DB::table('rgpd_requests')->insert($demande + ['type' => 'erasure', 'status' => 'processing']), app(GdprErasureService::class)->erase($a)],
+        // Demandé dans un AUTRE espace, adresse déjà refusée dans les deux univers : ici ni demande, ni nouveau refus, ni fiche liée, ni abonnement. Seul
+        // le motif posé par `MiseAEcart::personnes` le dit.
+        'vrai effacement, autre espace' => [DB::table('opt_out')->insert(['scope' => 'vivier', 'reason' => 'gdpr_art21'] + $refus), BancCampagne::sous('app', fn () => app(GdprErasureService::class)->erase($a))],
         'motif de la personne' => DB::table('personnes')->where('id', $p)->update(['opposition_motif' => 'demande_effacement']),
         'demande traitée' => DB::table('rgpd_requests')->insert($demande + ['type' => 'erasure', 'status' => 'done']),
         'liste des refus' => DB::table('opt_out')->insert($refus + ['reason' => 'gdpr_art17']),
@@ -302,7 +305,7 @@ test('U2 : une personne opposée PUIS effacée n’est plus nommée, quelle que 
     };
     $r = $lire();
     expect($r->getContent())->not->toContain('Effacable')->not->toContain($a)->and($r->json('non_affichees'))->toBe($trace === 'fiche liée' ? 2 : 1);
-})->with(['vrai effacement', 'motif de la personne', 'demande traitée', 'liste des refus', 'fiche liée', 'abonnement']);
+})->with(['vrai effacement', 'vrai effacement, autre espace', 'motif de la personne', 'demande traitée', 'liste des refus', 'fiche liée', 'abonnement']);
 
 test('U2 : adresse de la fiche changée depuis : jamais présentée comme l’adresse servie', function () {
     [$banc, $id, $i] = srMonter();

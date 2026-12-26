@@ -42,6 +42,13 @@ final class MiseAEcart
         $personnes = DB::table('personnes')->whereIn('id', $ids)->whereNull('opposition_at')
             ->update(['opposition_at' => now(), 'opposition_motif' => $motif, 'updated_at' => now()]);
 
+        // Opposée PUIS effacée : l'effacement l'emporte sur le motif déjà posé, pour que les écrans ne la nomment plus.
+        // La date du refus ne bouge pas et le nombre rendu ne la compte pas : elle était déjà à l'écart.
+        if ($motif === self::MOTIF_EFFACEMENT) {
+            DB::table('personnes')->whereIn('id', $ids)->whereRaw('opposition_motif IS DISTINCT FROM ?', [$motif])
+                ->update(['opposition_motif' => $motif, 'updated_at' => now()]);
+        }
+
         return ['personnes' => $personnes, 'abonnements' => $abonnements];
     }
 

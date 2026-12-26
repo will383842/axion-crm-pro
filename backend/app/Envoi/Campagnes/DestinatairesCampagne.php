@@ -57,7 +57,7 @@ final class DestinatairesCampagne
                 -- LATERAL + LIMIT : une recherche par clé primaire et par personne, jamais un balayage du CRM entier (boucles imbriquées coupées, voir `lire`).
                 LEFT JOIN LATERAL (SELECT id, first_name, last_name, email FROM contacts WHERE workspace_id = :ws AND id = i.contact_id AND deleted_at IS NULL LIMIT 1) c ON true
                 LEFT JOIN LATERAL (SELECT id, denomination, email_generic FROM companies WHERE workspace_id = :ws AND id = i.entreprise_id AND deleted_at IS NULL LIMIT 1) o ON true
-                -- Opposée PUIS effacée : `MiseAEcart` garde le motif de l'opposition. L'effacement se lit donc aussi dans ses autres traces.
+                -- Opposée PUIS effacée avant le correctif de #1241 : le motif est resté celui de l'opposition. L'effacement se lit donc aussi dans ses autres traces.
                 LEFT JOIN LATERAL (SELECT z.id, z.first_name, z.last_name, z.email, z.entreprise_declaree FROM personnes z WHERE z.workspace_id = :ws AND z.id = i.personne_id
                     AND z.opposition_motif IS DISTINCT FROM 'demande_effacement'
                     AND NOT EXISTS (SELECT 1 FROM rgpd_requests q WHERE q.workspace_id = :ws AND q.type = 'erasure' AND q.status NOT IN ('rejected', 'expired') AND q.subject_email = z.email)

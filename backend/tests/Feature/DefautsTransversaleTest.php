@@ -114,6 +114,28 @@ test('t3 : la version d’une personne est revérifiée une fois la ligne verrou
     expect($passe)->toBeTrue()->and(DB::table('contacts')->where('id', $this->contact)->value('role'))->not->toBe('Stagiaire');
 });
 
+test('t3 : une écriture glissée pendant la lecture de la fiche n’est jamais écrasée : valeurs et version vont ensemble', function () {
+    $this->actingAs(dtrCompte($this->espace, 'operator'));
+    // Un autre enregistrement passe juste après la première lecture de la fiche.
+    $neuves = ['first_name' => 'Alicia', 'last_name' => 'Duval', 'role' => 'Directrice', 'email' => 'alicia@example.test'];
+    $passe = false;
+    DB::listen(function ($q) use (&$passe, $neuves): void {
+        if (! $passe && stripos($q->sql, 'FROM contacts c LEFT JOIN companies e') !== false) {
+            $passe = true;
+            DB::table('contacts')->where('id', $this->contact)->update($neuves);
+        }
+    });
+    $fiche = $this->getJson("/api/v1/crm/persons/{$this->cle}/timeline")->assertOk()->json('fiche');
+    expect($passe)->toBeTrue();
+
+    // L'écran renvoie tout ce qu'il a lu, avec la version reçue : accepté ou refusé, l'autre saisie reste.
+    $r = $this->withHeaders(['If-Match' => $fiche['version']])->patchJson("/api/v1/crm/contacts/{$this->contact}", [
+        'first_name' => $fiche['first_name'], 'last_name' => $fiche['last_name'], 'fonction' => $fiche['fonction'], 'email' => $fiche['email'],
+    ]);
+    expect($r->status())->toBeIn([200, 409])
+        ->and((array) DB::table('contacts')->where('id', $this->contact)->first(array_keys($neuves)))->toBe($neuves);
+});
+
 test('t3 : entreprise modifiée entre-temps : 409, la première saisie survit, puis la version relue passe', function () {
     $this->actingAs(dtrCompte($this->espace, 'operator'));
     $lire = fn (): string => (string) $this->getJson("/api/v1/companies/{$this->entreprise}")->assertOk()->json('version');

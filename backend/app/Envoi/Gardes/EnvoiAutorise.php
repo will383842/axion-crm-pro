@@ -422,31 +422,47 @@ final class EnvoiAutorise
             // Le message d'information : le retard est sa raison d'être, rien d'autre n'est levé.
             return $d->premiereInfoLe !== null ? self::INFORMATION_DEJA_DONNEE : ($d->donneesCollecteesLe === null ? self::ART14_DATE_INCONNUE : null);
         }
-        // Une « première information » datée du FUTUR n'a pas eu lieu : elle ne vaut pas information donnée.
-        if ($d->premiereInfoLe !== null && $d->premiereInfoLe->getTimestamp() <= $maintenant->getTimestamp()) {
-            $info = DateTimeImmutable::createFromInterface($d->premiereInfoLe)->setTimezone($maintenant->getTimezone());
-            $tardive = $d->donneesCollecteesLe === null || self::informationTardive($d->donneesCollecteesLe, $info);
-
-            return $tardive && self::joursCalendaires($info, $maintenant) <= self::ART14_DELAI_JOURS ? self::ART14_DELAI : null;
-        }
-        // Contact transmis par un tiers : hors campagnes tant que NOTRE message ne lui a pas été livré, même avant 30 jours.
+        $tiersNonInforme = false;
         foreach ($d->occurrences as $o) {
-            if (($o['transmis_par_un_tiers'] ?? false) === true && ($o['deja_informe'] ?? false) !== true) {
-                return self::ART14_TIERS_NON_INFORME;
-            }
+            $tiersNonInforme = $tiersNonInforme || (($o['transmis_par_un_tiers'] ?? false) === true && ($o['deja_informe'] ?? false) !== true);
         }
-        if ($d->donneesCollecteesLe === null) {
-            return self::ART14_DATE_INCONNUE;
+        if (($m = self::attenteArt14($d->donneesCollecteesLe, $d->premiereInfoLe, $tiersNonInforme, $maintenant)) !== null) {
+            return $m;
         }
-
-        $jours = self::joursDepuisCollecte($d->donneesCollecteesLe, $maintenant);
-        if ($jours >= self::ART14_LIMITE_JOURS) {
-            return self::ART14_DEPASSE;
-        }
-        if ($jours >= self::ART14_ALERTE_JOURS) {
+        if (! self::informee($d->premiereInfoLe, $maintenant) && $d->donneesCollecteesLe !== null
+            && self::joursDepuisCollecte($d->donneesCollecteesLe, $maintenant) >= self::ART14_ALERTE_JOURS) {
             $alertes[] = self::ART14_ALERTE;
         }
 
         return null;
+    }
+
+    /**
+     * Art. 14 : ce qui ferme la prospection tant qu'une information reste due ou trop récente, ou null. Partagé par la porte et par
+     * la sélection des destinataires. Le délai propre à l'ADRESSE (`EligibiliteInformation::informationRecente`) s'y ajoute.
+     */
+    public static function attenteArt14(?DateTimeInterface $collectee, ?DateTimeInterface $premiereInfo, bool $tiersNonInforme, DateTimeImmutable $maintenant): ?string
+    {
+        if ($premiereInfo !== null && self::informee($premiereInfo, $maintenant)) {
+            $info = DateTimeImmutable::createFromInterface($premiereInfo)->setTimezone($maintenant->getTimezone());
+            $tardive = $collectee === null || self::informationTardive($collectee, $info);
+
+            return $tardive && self::joursCalendaires($info, $maintenant) <= self::ART14_DELAI_JOURS ? self::ART14_DELAI : null;
+        }
+        // Contact transmis par un tiers : hors campagnes tant que NOTRE message ne lui a pas été livré, même avant 30 jours.
+        if ($tiersNonInforme) {
+            return self::ART14_TIERS_NON_INFORME;
+        }
+        if ($collectee === null) {
+            return self::ART14_DATE_INCONNUE;
+        }
+
+        return self::informationTardive($collectee, $maintenant) ? self::ART14_DEPASSE : null;
+    }
+
+    /** Une « première information » datée du FUTUR n'a pas eu lieu : elle ne vaut pas information donnée. */
+    private static function informee(?DateTimeInterface $premiereInfo, DateTimeImmutable $maintenant): bool
+    {
+        return $premiereInfo !== null && $premiereInfo->getTimestamp() <= $maintenant->getTimestamp();
     }
 }

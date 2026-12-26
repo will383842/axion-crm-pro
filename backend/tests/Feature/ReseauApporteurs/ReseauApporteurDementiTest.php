@@ -122,6 +122,8 @@ test('sélection d’une campagne : le contact démenti est compté sous son mot
     $campagne = (string) Str::uuid();
     WorkspaceContext::run($this->ws, fn () => DB::table('envoi_campagnes')->insert(['id' => $campagne, 'workspace_id' => $this->ws, 'nom' => 'Campagne fictive', 'nb_etapes' => 1, 'cree_par' => 'test',
         'cible' => json_encode(['type' => 'carnet', 'reference' => (string) $c->company_id, 'libelle' => 'Fiche fictive']), 'saisie' => '{}']));
+    // Contact transmis par un tiers : informé depuis plus de 15 jours, sinon il attendrait l'information (art. 14).
+    DB::table('contacts')->where('id', $c->id)->update(['first_info_at' => now()->subDays(20)]);
     $lot = fn () => (new SelectionDestinataires)->lot($this->ws, $campagne, 'entreprises');
     expect($lot()->destinataires)->toHaveCount(1);
 

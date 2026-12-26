@@ -76,7 +76,16 @@ export interface Saisie {
   boites: string[];
   /** Vrai dès que la personne a coché ou décoché une boîte (sinon : les boîtes prêtes). */
   boitesChoisies: boolean;
+  /** Domaine choisi à l'écran ; champ local : jamais envoyé au serveur, ne vient jamais d'un brouillon. */
+  domaineVoulu: string;
   plafond: number;
+}
+
+export const DOMAINE_SANS_BOITE = 'Cochez au moins une boîte de ce domaine, ou revenez à « Aucun choix ».';
+
+/** Le serveur ne recevrait pas ce domaine et prendrait le premier domaine prêt. */
+export function domaineSansBoite(s: Pick<Saisie, 'capacites' | 'domaineVoulu' | 'boites'>): boolean {
+  return s.capacites.boites && s.domaineVoulu !== '' && s.boites.length === 0;
 }
 
 /** Étape neuve : aucun message choisi. Seule valeur que l'écran remplit seul ; un message déjà choisi ne se remplace jamais en silence. */
@@ -108,6 +117,7 @@ export const SAISIE_INITIALE: Saisie = {
   fenetre: '09-17',
   boites: [],
   boitesChoisies: false,
+  domaineVoulu: '',
   plafond: 80,
 };
 

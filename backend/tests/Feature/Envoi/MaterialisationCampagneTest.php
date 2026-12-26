@@ -317,13 +317,13 @@ test('X1-L4-B 6 E8 : jours hors lundi-vendredi ou objet_b : matérialisation blo
     }
 });
 
-test('X1-L4-B 7 réglage non appliqué : boîtes choisies ou plafond_jour saisi : refus, AUCUNE ligne (ni séquence, ni matérialisation, ni inscription)', function () {
+test('X1-L4-B 7 réglage refusé : boîte choisie introuvable ou plafond_jour saisi : refus, AUCUNE ligne (ni séquence, ni matérialisation, ni inscription)', function () {
     foreach (MAT_MODES as $mode) {
-        foreach ([['boites' => [(string) Str::uuid()], 'contenu' => []], ['boites' => [], 'contenu' => ['plafond_jour' => 10]]] as $cas) {
+        foreach ([['boites' => [(string) Str::uuid()], 'contenu' => [], 'motif' => 'boites_introuvables'], ['boites' => [], 'contenu' => ['plafond_jour' => 10], 'motif' => 'reglage_non_applique']] as $cas) {
             $ws = matEspace();
             $p = matProgrammee($ws, 3, $cas['contenu'], $cas['boites']);
             $avant = matComptes($ws);
-            expect(matMotif(fn () => matRun($mode, $ws, $p['id'])))->toBe('reglage_non_applique', $mode)
+            expect(matMotif(fn () => matRun($mode, $ws, $p['id'])))->toBe($cas['motif'], $mode)
                 ->and(matComptes($ws))->toBe($avant)->and($avant['sequences'])->toBe(0)->and($avant['mats'])->toBe(0)->and($avant['inscriptions'])->toBe(0)
                 ->and(DB::table('envoi_campagnes')->where('id', $p['id'])->value('statut'))->toBe('programmee');
         }

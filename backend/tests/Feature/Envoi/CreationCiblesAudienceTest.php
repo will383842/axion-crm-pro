@@ -90,16 +90,17 @@ test('cau 3 : audience non numérique ou trop longue ⇒ ignorée, 200', functio
     }
 })->with(['app', 'proprio']);
 
-test('cau 4 : capacités toutes fausses, lues des refus du serveur', function (string $mode) {
+test('cau 4 : capacités lues du serveur : boîtes appliquées, A/B et plafond refusés', function (string $mode) {
     $c = cauGet($this, $mode, CAU_CONTEXTE)->assertOk();
-    expect($c->json('capacites'))->toBe(['ab' => false, 'boites' => false, 'plafond' => false])
+    expect($c->json('capacites'))->toBe(['ab' => false, 'boites' => true, 'plafond' => false])
         ->and($c->json())->toHaveKeys(['maintenant', 'fuseau']);
-    // le lien : les valeurs suivent la constante que lit aussi la matérialisation
-    expect($c->json('capacites.boites'))->toBe(RaisonBlocage::REGLAGES_APPLIQUES)
+    // le lien : les valeurs suivent les constantes que lit aussi la matérialisation
+    expect($c->json('capacites.boites'))->toBe(RaisonBlocage::BOITES_APPLIQUEES)
         ->and($c->json('capacites.plafond'))->toBe(RaisonBlocage::REGLAGES_APPLIQUES);
-    // et le prédicat partagé avec la matérialisation refuse bien des boîtes tant que la constante est fausse
-    $c1 = (object) ['saisie' => '{"contenu":{}}', 'boites' => '{"00000000-0000-0000-0000-000000000001"}'];
-    expect(RaisonBlocage::reglageNonApplique($c1))->toBe(! RaisonBlocage::REGLAGES_APPLIQUES);
+    // et le prédicat partagé avec la matérialisation refuse bien un plafond tant que la constante est fausse, jamais des boîtes
+    $c1 = (object) ['saisie' => '{"contenu":{"plafond_jour":10}}', 'boites' => '{}'];
+    $c2 = (object) ['saisie' => '{"contenu":{}}', 'boites' => '{"00000000-0000-0000-0000-000000000001"}'];
+    expect(RaisonBlocage::reglageNonApplique($c1))->toBe(! RaisonBlocage::REGLAGES_APPLIQUES)->and(RaisonBlocage::reglageNonApplique($c2))->toBeFalse();
 })->with(['app', 'proprio']);
 
 test('cau 5 : droits inchangés — sans users.manage ⇒ 403 sur cibles et contexte', function () {

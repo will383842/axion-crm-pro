@@ -41,6 +41,7 @@ function creBrouillon($t, $user = null, string $nom = 'Campagne de test', bool $
     DB::statement('SET session_replication_role = origin');
     $boite = (string) Str::uuid();
     DB::table('envoi_boites')->insert(['id' => $boite, 'workspace_id' => $ws, 'adresse' => 'boite@exemple.test', 'hote' => 'smtp.exemple.test', 'port' => 587, 'identifiants_chiffres' => 'x', 'limite_jour' => 20]);
+    DB::table('envoi_domaines')->insertOrIgnore(['workspace_id' => $ws, 'nom' => 'exemple.test', 'achete_le' => '2026-01-01', 'flux' => 'prospection']); // P-B : domaine déclaré des boîtes choisies
     $v = (int) creEtape($t, $id, $v, 1, ['cible' => ['type' => 'audience', 'reference' => (string) $audience, 'libelle' => 'Audience']])->assertOk()->json('version');
     $v = (int) creEtape($t, $id, $v, 3, ['boites' => [$boite], 'plafond_jour' => 10])->assertOk()->json('version');
 
@@ -264,6 +265,7 @@ test('deux valider CONCURRENTS avec le même code = un seul succès (processus r
     MembreJoignable::dansAudience($ws, (int) $audience, 'pgsql_owner');
     $proprio->statement("SET session_replication_role = 'origin'");
     $proprio->table('envoi_boites')->insert(['id' => $boite, 'workspace_id' => $ws, 'adresse' => 'boite@exemple.test', 'hote' => 'smtp.exemple.test', 'port' => 587, 'identifiants_chiffres' => 'x']);
+    $proprio->table('envoi_domaines')->insertOrIgnore(['workspace_id' => $ws, 'nom' => 'exemple.test', 'achete_le' => '2026-01-01', 'flux' => 'prospection']); // P-B : domaine déclaré des boîtes choisies
     $contenu = ['cible' => ['type' => 'audience', 'reference' => (string) $audience, 'libelle' => 'x'], 'plafond_jour' => 5];
     $proprio->table('envoi_campagnes')->insert(['id' => $camp, 'workspace_id' => $ws, 'nom' => 'x', 'cible' => json_encode(['type' => 'audience', 'reference' => (string) $audience, 'libelle' => 'x']),
         'boites' => '{' . $boite . '}', 'nb_etapes' => 1, 'saisie' => json_encode(['contenu' => $contenu, 'etapes_faites' => [1, 3]]), 'cree_par' => $auteur]);
@@ -289,7 +291,7 @@ test('deux valider CONCURRENTS avec le même code = un seul succès (processus r
     } finally {
         putenv('ENVOI_CLES_CODES_CAMPAGNE');
         $proprio->statement("SET session_replication_role = 'replica'");
-        foreach (['envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_campagnes', 'envoi_boites', 'audience_members', 'email_audiences', 'contacts', 'companies'] as $t) {
+        foreach (['envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_campagnes', 'envoi_boites', 'envoi_domaines', 'audience_members', 'email_audiences', 'contacts', 'companies'] as $t) {
             $proprio->table($t)->where('workspace_id', $ws)->delete();
         }
         $proprio->table('workspaces')->where('id', $ws)->delete();

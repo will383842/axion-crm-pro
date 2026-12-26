@@ -127,10 +127,11 @@ describe('NouvelleCampagnePage', () => {
     await continuer(user, /Continuer : message/);
     await continuer(user, /Continuer : quand/);
     await user.click(await screen.findByRole('button', { name: 'Demain 9:00' }));
-    // Aucune boîte choisie : le contrôle « Boîtes prêtes » est bloquant.
-    for (const boite of await screen.findAllByRole('checkbox', { name: /@prospection-/ })) {
-      if ((boite as HTMLInputElement).checked) await user.click(boite);
-    }
+    // Une boîte suspendue choisie : le contrôle « Boîtes prêtes » est bloquant.
+    const domaine = await screen.findByRole('combobox', { name: 'Domaine d’envoi' });
+    await screen.findByRole('option', { name: 'prospection-d.example' });
+    await user.selectOptions(domaine, 'prospection-d.example');
+    await user.click(screen.getByRole('checkbox', { name: /marc@prospection-d/ }));
     await continuer(user, /Continuer : vérification/);
     const controles = await screen.findByRole('list', { name: 'Contrôles avant lancement' });
     expect(await within(controles).findByText(/Boîtes prêtes/)).toBeVisible();

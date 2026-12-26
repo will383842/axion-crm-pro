@@ -29,6 +29,11 @@ const FREIN = {
   frein: { code: 'rebonds_durs' as const, message: 'Mise en pause par le frein : 3 adresses mortes sur 62 personnes. Vérifiez la liste avant de reprendre.', le: '2027-01-12T09:00:00.000Z' },
   pauses_frein: 2,
 };
+/** U1 — domaine des boîtes de la campagne ; sans boîte, celui de la première boîte de la démo. */
+function domaineDemo(c: Campagne): { nom: string | null; origine: 'boites' | 'repli' } {
+  const boite = demoDb.boites.trouver(c.boites[0] ?? '') ?? demoDb.boites.tous()[0];
+  return { nom: boite?.adresse.split('@')[1] ?? null, origine: c.boites.length > 0 ? 'boites' : 'repli' };
+}
 
 /**
  * Forme `CampagneSuivi` du contrat (R09) : sans `ab_objet`, avec `envoi_ferme` et `version`. La démo simule un serveur dont l'envoi est ouvert,
@@ -40,7 +45,7 @@ function suivi(c: Campagne | undefined) {
   delete reste.ab_objet;
   delete reste.exclure_deja_recus;
   // Démo : un message par personne, sauf relances ; jamais plus de personnes touchées que d'inscrites.
-  return { ...reste, touches: Math.min(c.envoyes, c.total), etapes: Math.min(3, c.etapes), envoi_ferme: envoiFerme(), version: 1, blocage: BLOCAGES_DEMO[String(c.id)]?.blocage ?? null, ...(String(c.id) === FREIN_DEMO ? FREIN : { frein: null, pauses_frein: 0 }) };
+  return { ...reste, touches: Math.min(c.envoyes, c.total), etapes: Math.min(3, c.etapes), domaine: domaineDemo(c), envoi_ferme: envoiFerme(), version: 1, blocage: BLOCAGES_DEMO[String(c.id)]?.blocage ?? null, ...(String(c.id) === FREIN_DEMO ? FREIN : { frein: null, pauses_frein: 0 }) };
 }
 
 /**

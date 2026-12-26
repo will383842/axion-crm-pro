@@ -8,6 +8,7 @@ use App\Envoi\FeuVert\ListeFeuVert;
 use App\Envoi\Gardes\DomainesReserves;
 use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\JourEnvoi;
+use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Services\Audiences\SuiviCalcul;
 use Carbon\CarbonImmutable;
 use DateTimeImmutable;
@@ -24,8 +25,11 @@ final class RaisonBlocage
 {
     public const STATUTS = ['programmee', 'en_cours', 'en_pause'];
 
+    /** Le transport applique les boîtes choisies par campagne (P-B : la campagne part de leur domaine). Lu par les capacités de l'assistant. */
+    public const BOITES_APPLIQUEES = true;
+
     /**
-     * Le transport applique-t-il les boîtes et le plafond du jour choisis par campagne ? Faux : refusés (`reglage_non_applique`).
+     * Le transport applique-t-il AUSSI le plafond du jour choisi par campagne ? Faux : un plafond saisi est refusé (`reglage_non_applique`).
      * Lue par `reglageNonApplique` (donc par la matérialisation) ET par `GET /envoi/creation/contexte` (capacités de l'assistant).
      */
     public const REGLAGES_APPLIQUES = false;
@@ -42,6 +46,10 @@ final class RaisonBlocage
         'etapes_invalides' => 'Les étapes de la séquence ne sont pas valides.',
         'sequence_incoherente' => 'La séquence de la campagne est incohérente.',
         'espace_non_emetteur' => 'Cet espace n’est pas encore autorisé à émettre.',
+        'boites_introuvables' => 'Une boîte choisie est introuvable ou en pause.',
+        'boites_plusieurs_domaines' => 'Les boîtes choisies sont sur plusieurs domaines : une campagne part d’un seul domaine.',
+        'boites_domaine_non_prospection' => 'Le domaine des boîtes choisies n’est pas un domaine de prospection.',
+        'boites_domaine_reserve' => 'Le domaine des boîtes choisies est réservé aux clients : aucune prospection n’en part.',
     ];
 
     /** Interrupteur de code lu par une méthode (et non par une constante dans un `if`) : passe à vrai quand le transport applique boîtes et plafond. */
@@ -50,7 +58,7 @@ final class RaisonBlocage
         return self::REGLAGES_APPLIQUES;
     }
 
-    /** Prédicat UNIQUE (partagé avec `MaterialisationCampagne`) : boîtes non vides ou plafond du jour renseigné. */
+    /** Prédicat UNIQUE (partagé avec `MaterialisationCampagne`) : plafond du jour renseigné. Les boîtes ne bloquent plus (P-B). */
     public static function reglageNonApplique(\stdClass $c): bool
     {
         if (self::reglagesAppliques()) {
@@ -58,7 +66,7 @@ final class RaisonBlocage
         }
         $contenu = json_decode((string) $c->saisie, true)['contenu'] ?? [];
 
-        return trim((string) $c->boites, '{}') !== '' || (is_array($contenu) && ($contenu['plafond_jour'] ?? null) !== null);
+        return is_array($contenu) && ($contenu['plafond_jour'] ?? null) !== null;
     }
 
     /**
@@ -78,7 +86,13 @@ final class RaisonBlocage
         $ids = array_map(static fn (\stdClass $c): string => (string) $c->id, $concernees);
         $mat = [];
         foreach (DB::select(
-            "SELECT campagne_id, etat, motif, compteurs->>'inscrits' AS inscrits FROM envoi_campagnes_materialisations WHERE workspace_id = ? AND campagne_id IN (" . self::marques($ids) . ')',
+            // La préparation ET, pour chaque boîte choisie, son adresse et le flux de son domaine : une seule requête (P-B).
+            "SELECT c.id AS campagne_id, m.etat, m.motif, m.compteurs->>'inscrits' AS inscrits,
+                    (SELECT json_agg(json_build_array(x.id, b.adresse, d.nom, d.flux)) FROM unnest(c.boites) AS x(id)
+                       LEFT JOIN envoi_boites b ON b.workspace_id = c.workspace_id AND b.id = x.id
+                       LEFT JOIN envoi_domaines d ON d.workspace_id = c.workspace_id AND lower(d.nom) = lower(split_part(b.adresse::text, '@', 2))) AS boites
+               FROM envoi_campagnes c LEFT JOIN envoi_campagnes_materialisations m ON m.workspace_id = c.workspace_id AND m.campagne_id = c.id
+              WHERE c.workspace_id = ? AND c.id IN (" . self::marques($ids) . ')',
             [$ws, ...$ids],
         ) as $m) {
             $mat[$m->campagne_id] = $m;
@@ -109,7 +123,7 @@ final class RaisonBlocage
         foreach ($concernees as $c) {
             $m = $mat[$c->id] ?? null;
             if (self::reglageNonApplique($c)) {
-                $sortie[$c->id] = ['code' => 'reglage_non_applique', 'message' => 'Boîtes ou plafond choisis : l’envoi ne sait pas encore les appliquer. Renvoyez la campagne à valider et recréez-la sans eux.'];
+                $sortie[$c->id] = ['code' => 'reglage_non_applique', 'message' => 'Plafond par jour saisi : l’envoi ne sait pas encore l’appliquer. Renvoyez la campagne à valider et recréez-la sans lui.'];
 
                 continue;
             }
@@ -125,6 +139,11 @@ final class RaisonBlocage
             }
             if ($m?->etat !== 'terminee' && ! self::exclusionsLisibles($c)) {
                 $sortie[$c->id] = ['code' => 'preparation_bloquee', 'message' => ExclusionsLibres::MESSAGE . ' Rien n’est préparé : dupliquez la campagne et corrigez la copie.'];
+
+                continue;
+            }
+            if ($m?->etat !== 'terminee' && ($motif = self::refusDesBoites($m?->boites)) !== null) {
+                $sortie[$c->id] = ['code' => 'preparation_bloquee', 'message' => self::messagePreparation($motif)];
 
                 continue;
             }
@@ -148,6 +167,24 @@ final class RaisonBlocage
         }
 
         return $sortie;
+    }
+
+    /** @param  ?string  $lues  JSON `[[id, adresse, domaine, flux], …]` des boîtes choisies ; null : aucune */
+    private static function refusDesBoites(?string $lues): ?string
+    {
+        $ids = [];
+        $faits = ['boites' => [], 'flux' => []];
+        foreach ((array) json_decode((string) $lues, true) as [$id, $adresse, $domaine, $flux]) {
+            $ids[] = (string) $id;
+            if ($adresse !== null) {
+                $faits['boites'][(string) $id] = (string) $adresse;
+            }
+            if ($domaine !== null) {
+                $faits['flux'][mb_strtolower((string) $domaine)] = $flux === null ? null : (string) $flux;
+            }
+        }
+
+        return SourceExpeditionDb::refusDesBoites($ids, $faits);
     }
 
     private static function exclusionsLisibles(\stdClass $c): bool

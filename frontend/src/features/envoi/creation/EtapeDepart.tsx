@@ -1,10 +1,10 @@
-/** Étape 3 — Quand et par où ? Départ, fenêtre d'envoi, boîtes et plafond. */
+/** Étape 3 — Quand et par où ? Départ, fenêtre d'envoi, domaine puis boîtes, plafond. Une campagne part d'un seul domaine. */
 import { useEffect } from 'react';
 import { Button, Skeleton } from '@/components/ui';
 import { Bloc, BoutonRaisonne, CHAMP, Puces } from './composants';
 import { useBoites, useContexte, type BoiteChoix } from './api';
 import { ajouterJours, dateCourte, dateDeFin, FENETRES, jourDeParis, joursNecessaires, pluriel } from './outils';
-import { capacitesDe, type Saisie } from './saisie';
+import { capacitesDe, DOMAINE_SANS_BOITE, domaineSansBoite, type Saisie } from './saisie';
 
 const MOT_STATUT: Record<BoiteChoix['statut'], string> = {
   prete: 'Prête',
@@ -13,6 +13,8 @@ const MOT_STATUT: Record<BoiteChoix['statut'], string> = {
   suspendue: 'Suspendue',
   inconnu: 'État inconnu',
 };
+
+const domaineDe = (adresse: string): string => adresse.slice(adresse.lastIndexOf('@') + 1).toLowerCase();
 
 export function EtapeDepart({
   saisie,
@@ -39,16 +41,15 @@ export function EtapeDepart({
     if (capacites.ab !== saisie.capacites.ab || capacites.boites !== saisie.capacites.boites || capacites.plafond !== saisie.capacites.plafond) modifier({ capacites }, true);
   }, [capacites.ab, capacites.boites, capacites.plafond]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Par défaut : les boîtes prêtes (tant que la personne n'a rien coché ni décoché), seulement si l'envoi sait les appliquer.
-  useEffect(() => {
-    if (capacites.boites && !saisie.boitesChoisies && boites.data) {
-      const pretes = boites.data.filter((b) => b.statut === 'prete').map((b) => b.id);
-      const capacite = boites.data.filter((b) => pretes.includes(b.id)).reduce((n, b) => n + b.quota_jour, 0);
-      modifier({ boites: pretes, plafond: Math.max(1, Math.min(80, capacite)) }, true);
-    }
-    // `modifier` est stable pour un rendu donné ; on ne réagit qu'à l'arrivée des boîtes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boites.data, capacites.boites]);
+  // Aucune boîte n'est cochée d'office. Le domaine est celui des boîtes déjà cochées ; sinon celui que la personne a choisi.
+  const domaines = [...new Set(liste.map((b) => domaineDe(b.adresse)))].sort();
+  const cochesDomaines = [...new Set(liste.filter((b) => saisie.boites.includes(b.id)).map((b) => domaineDe(b.adresse)))];
+  const melange = capacites.boites && cochesDomaines.length > 1;
+  const domaine = melange ? '' : (cochesDomaines[0] ?? saisie.domaineVoulu);
+  const choisirDomaine = (choix: string) => {
+    modifier({ domaineVoulu: choix, boites: [], boitesChoisies: true });
+  };
+  const affichees = capacites.boites ? liste.filter((b) => domaineDe(b.adresse) === domaine) : liste;
 
   const demain = (): string | null => (contexte.data ? ajouterJours(jourDeParis(new Date(contexte.data.maintenant)), 1) : null);
   const aujourdhui = contexte.data ? jourDeParis(new Date(contexte.data.maintenant)) : undefined;
@@ -62,7 +63,13 @@ export function EtapeDepart({
   const jours = joursNecessaires(restant, saisie.plafond);
   const depart = saisie.depart === 'immediat' ? (aujourdhui ?? '') : saisie.jour;
   const fin = depart !== '' && jours > 0 ? dateDeFin(depart, jours) : null;
-  const pret = saisie.depart === 'immediat' || saisie.jour !== '';
+  const blocage = boites.isPending
+    ? 'Lecture des boîtes d’envoi…'
+    : domaineSansBoite(saisie)
+      ? DOMAINE_SANS_BOITE
+      : saisie.depart === 'programme' && saisie.jour === ''
+        ? 'Choisissez d’abord le jour de départ, ou « Dès la validation ».'
+        : null;
 
   return (
     <Bloc titre="Quand et par où ?" mot="Étape 3 sur 5" etiquette="Étape 3">
@@ -143,11 +150,27 @@ export function EtapeDepart({
       <h3 className="mb-2 mt-5 text-sm font-semibold text-slate-900">Boîtes d’envoi</h3>
       {capacites.boites ? null : <p id="boites-refus" className="mb-2 text-xs text-slate-600">{raison}</p>}
       {retires ? <p role="status" className="mb-2 text-xs text-slate-600">Réglages retirés : non pris en charge (boîtes ou plafond d’un ancien brouillon).</p> : null}
+      <div className="mb-3">
+        <label htmlFor="domaine-envoi" className="mb-1 block text-xs font-medium text-slate-600">Domaine d’envoi</label>
+        <select
+          id="domaine-envoi"
+          className={CHAMP}
+          value={capacites.boites ? domaine : ''}
+          disabled={!capacites.boites}
+          aria-describedby="domaine-aide"
+          onChange={(ev) => { choisirDomaine(ev.target.value); }}
+        >
+          <option value="">Aucun choix : l’envoi prend une boîte active au départ</option>
+          {domaines.map((d) => <option key={d} value={d}>{d}</option>)}
+        </select>
+        <span id="domaine-aide" className="mt-1 block text-xs text-slate-600">Une campagne part d’un seul domaine : choisissez-le, puis ses boîtes.</span>
+        {melange ? <p role="alert" className="mt-1 text-xs text-amber-800">Des boîtes de plusieurs domaines sont cochées : choisissez un domaine.</p> : null}
+      </div>
       {boites.isPending ? (
         <Skeleton className="h-24 w-full" />
-      ) : (
+      ) : affichees.length === 0 ? null : (
         <ul className="divide-y divide-slate-100 rounded-xl ring-1 ring-slate-200">
-          {liste.map((b) => (
+          {affichees.map((b) => (
             <li key={b.id}>
               <label htmlFor={`boite-${b.id}`} className="flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2">
                 <input
@@ -186,7 +209,7 @@ export function EtapeDepart({
       </dl>
 
       <div className="mt-6 flex flex-wrap gap-2">
-        <BoutonRaisonne variant="primary" raison={boites.isPending ? 'Lecture des boîtes d’envoi…' : pret ? null : 'Choisissez d’abord le jour de départ, ou « Dès la validation ».'} onClick={suite}>
+        <BoutonRaisonne variant="primary" raison={blocage} onClick={suite}>
           Continuer : vérification
         </BoutonRaisonne>
         <Button variant="ghost" onClick={retour}>Retour</Button>

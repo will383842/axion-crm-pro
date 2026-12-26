@@ -13,7 +13,7 @@ import { EtapeDepart } from './EtapeDepart';
 import { EtapeControles } from './EtapeControles';
 import { EtapeValidation } from './EtapeValidation';
 import { Recapitulatif } from './Recapitulatif';
-import { appliquer, cibleDeContrat, contenuEtape, estReseau, motifIncomplet, premierJourOuvre, saisieDepuis, SAISIE_INITIALE, sansMessage, type Saisie } from './saisie';
+import { appliquer, cibleDeContrat, contenuEtape, DOMAINE_SANS_BOITE, domaineSansBoite, estReseau, motifIncomplet, premierJourOuvre, saisieDepuis, SAISIE_INITIALE, sansMessage, type Saisie } from './saisie';
 import { creerBrouillon, demanderCode, enregistrerEtape, estModifieAilleurs, lireBrouillon, useContexte, useEstimation, useMessagesTypes, type Brouillon, type CibleProposee } from './api';
 import { messageErreur } from '../infrastructure/composants/format';
 import { heureDeParis, jourDeParis } from './outils';
@@ -328,11 +328,14 @@ export function Assistant({
   };
 
   // Au réseau, ou sans cible, tout se joue à l'étape 1 : ni message, ni départ, ni envoi.
-  const accessible = estReseau(saisie) || saisie.cible === null ? 1 : bloquants !== null && bloquants === 0 ? 5 : Math.min(4, plusLoin);
+  // Un domaine voulu sans boîte arrête aussi la frise à l'étape 3, comme « Continuer ».
+  const sansBoite = domaineSansBoite(saisie);
+  const accessible = estReseau(saisie) || saisie.cible === null ? 1 : sansBoite ? Math.min(3, plusLoin) : bloquants !== null && bloquants === 0 ? 5 : Math.min(4, plusLoin);
 
   const raisonGrisees =
     estReseau(saisie) ? 'une campagne au réseau se règle entièrement à l’étape 1.'
     : saisie.cible === null ? 'elles s’ouvrent quand la cible est choisie.'
+    : sansBoite ? DOMAINE_SANS_BOITE.charAt(0).toLowerCase() + DOMAINE_SANS_BOITE.slice(1)
     : bloquants !== null && bloquants > 0 ? 'corrigez d’abord ce qui est marqué « Bloquant » à l’étape 4, Vérification.'
     : 'terminez d’abord les étapes qui précèdent.';
 

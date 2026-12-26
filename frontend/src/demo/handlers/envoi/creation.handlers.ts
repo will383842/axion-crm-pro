@@ -352,12 +352,12 @@ function analyserLesChamps(cible: Cible, sequence: readonly EtapeSequence[]): Ch
   return [...parNom].map(([nom, repli]) => ({ nom, obligatoire: false, manquants: Math.round(restant * (PART_MANQUANTE[nom] ?? 0)), repli, bloquant: !CHAMPS_DEMO.some((c) => c.nom === nom) }));
 }
 
-/** Envoi fermé : le choix des boîtes n'est pas pris en charge, une boîte active de l'espace suffit (règle du vrai serveur). */
+/** Aucune boîte choisie : une boîte active de l'espace suffit, le contrôle est à surveiller, jamais bloquant (règle du vrai serveur). */
 function sansBoiteChoisie(): Controle {
   const n = demoDb.boites.tous().filter((b) => b.statut !== 'suspendue').length;
   return n === 0
     ? { code: 'boites_pretes', libelle: 'Boîtes d’envoi prêtes', etat: 'bloquant', detail: 'Aucune boîte active dans cet espace : ajoutez une boîte ou reprenez celle qui est en pause, dans « Boîtes d’envoi ».' }
-    : { code: 'boites_pretes', libelle: 'Boîtes d’envoi prêtes', etat: 'attention', detail: `Le choix des boîtes n’est pas encore pris en charge : au moment du départ, l’envoi prendra une boîte active de cet espace (${n} ${n > 1 ? 'boîtes actives' : 'boîte active'} aujourd’hui).` };
+    : { code: 'boites_pretes', libelle: 'Boîtes d’envoi prêtes', etat: 'attention', detail: `Aucune boîte choisie : au moment du départ, l’envoi prendra une boîte active de cet espace (${n} ${n > 1 ? 'boîtes actives' : 'boîte active'} aujourd’hui).` };
 }
 
 function controlesDuBrouillon(b: BrouillonDemo): { controles: Controle[]; bloquants: number } {
@@ -390,10 +390,8 @@ function controlesDuBrouillon(b: BrouillonDemo): { controles: Controle[]; bloqua
   const suspendues = boites.filter((x) => x.statut === 'suspendue');
   const prudentes = boites.filter((x) => x.statut === 'en_chauffe' || x.statut === 'ralentie');
   controles.push(
-    vraiesBoites === 0 && envoiFerme()
+    vraiesBoites === 0
       ? sansBoiteChoisie()
-      : vraiesBoites === 0
-      ? { code: 'boites_pretes', libelle: 'Boîtes prêtes : aucune boîte choisie', etat: 'bloquant', detail: 'Cochez au moins une boîte d’envoi à l’étape « Quand ».' }
       : suspendues.length > 0
         ? { code: 'boites_pretes', libelle: `Boîtes prêtes : ${suspendues.length} suspendue${suspendues.length > 1 ? 's' : ''}`, etat: 'bloquant', detail: `${suspendues[0]!.adresse} ne peut pas envoyer.` }
         : prudentes.length > 0
@@ -415,7 +413,7 @@ function controlesDuBrouillon(b: BrouillonDemo): { controles: Controle[]; bloqua
   const capacite = boites.reduce((n, x) => n + x.quota_jour, 0);
   const plafond = c.plafond_jour ?? 0;
   controles.push(
-    plafond > capacite
+    boites.length > 0 && plafond > capacite
       ? { code: 'plafond_respecte', libelle: 'Plafond non respecté', etat: 'bloquant', detail: `${plafond} par jour demandés, ${capacite} possibles avec ces boîtes.` }
       : { code: 'plafond_respecte', libelle: 'Plafond respecté', etat: 'ok', detail: `${plafond} par jour, ${capacite} possibles.` },
   );

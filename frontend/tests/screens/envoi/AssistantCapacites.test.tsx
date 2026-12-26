@@ -149,13 +149,17 @@ describe('B8-F — assistant : contrôles grisés tant que refusés', () => {
     for (const p of puts.filter((x) => x.etape === 2)) expect(JSON.stringify(p.corps)).not.toContain('objet_b');
   });
 
-  it('capacités vraies : comportement d’aujourd’hui (boîtes prêtes pré-sélectionnées et envoyées)', async () => {
+  it('capacités vraies : aucune boîte cochée d’office ; celles du domaine choisi sont envoyées, avec le plafond', async () => {
     const neuf = { ...brouillonAncien(3), contenu: { nom: 'N', cible: { type: 'etiquette', reference: 'x', libelle: 'x' }, depart_immediat: true } } as unknown as Brouillon;
     const { puts, surcharges } = serveur(ACCEPTEES, neuf);
     await ouvrir(surcharges, `${CHEMIN}?brouillon=bro-ancien`);
     const plafond = await screen.findByLabelText('Plafond de cette campagne');
     await waitFor(() => { expect(plafond).toBeEnabled(); });
-    await waitFor(() => { expect(screen.getAllByRole('checkbox').some((c) => (c as HTMLInputElement).checked)).toBe(true); });
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    const domaine = screen.getByRole('combobox', { name: 'Domaine d’envoi' });
+    await waitFor(() => { expect(domaine.querySelectorAll('option').length).toBeGreaterThan(1); });
+    await userEvent.selectOptions(domaine, domaine.querySelectorAll('option')[1]!.value);
+    await userEvent.click(screen.getAllByRole('checkbox')[0]!);
     await userEvent.click(screen.getByRole('button', { name: /Continuer : vérification/ }));
     await waitFor(() => { expect(puts.some((p) => p.etape === 3 && Array.isArray(p.corps['boites']) && (p.corps['boites'] as string[]).length > 0 && 'plafond_jour' in p.corps)).toBe(true); }, { timeout: 4000 });
   });

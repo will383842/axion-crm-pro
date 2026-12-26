@@ -100,9 +100,13 @@ interface DepotSocle
      * À appeler SOUS le verrou : toute réservation restée `reservee` depuis avant $avant passe en `a_verifier`, sauf si son appel n'a
      * jamais commencé : sa place est alors rendue, sans être listée ici.
      *
+     * Par défaut : balayage COMPLET, depuis l'origine (chef d'orchestre et commande). Version courte, réservée à la passerelle :
+     * avec `$depuisJour`, seulement les réservations dont la colonne `jour` est >= `$depuisJour`, plus `$reservationEnCours`
+     * ({@see self::cleReservation()}), retrouvée par égalité quel que soit son âge.
+     *
      * @return list<string> clés passées en `a_verifier`
      */
-    public function perimerReservations(string $workspaceId, DateTimeImmutable $avant): array;
+    public function perimerReservations(string $workspaceId, DateTimeImmutable $avant, ?DateTimeImmutable $depuisJour = null, ?string $reservationEnCours = null): array;
 
     /**
      * Balaie TOUS les espaces : comme `perimerReservations`, pour chacun.

@@ -1072,6 +1072,19 @@ test('adresse déjà en liste, motif aggravé après la sauvegarde : le motif le
     expect($motif())->toBe(ListeSuppression::REBOND_DUR)->and(restRattraper()[0])->toBe(0)->and($motif())->toBe(ListeSuppression::PLAINTE);
 });
 
+test('personne effacée avant la sauvegarde, opposée après : son refus est repris ; sans refus, elle reste seulement effacée', function (string $role, bool $refus) {
+    $c = restPersonne($this, 'refus@client.example.test');
+    WorkspaceContext::run($this->ws, fn () => MiseAEcart::personnes([$c->personne_id], MiseAEcart::MOTIF_EFFACEMENT));
+    $lire = fn (): array => WorkspaceContext::run($this->ws, fn (): array => (array) DB::table('personnes')->where('id', $c->personne_id)->first(['opposition_at', 'opposition_motif']));
+    $avant = $lire();
+    restRestaurer($this, fn () => $refus && MiseAEcart::retenirOppositionPartout(ListeSuppression::empreinte($c->email)));
+    expect($lire())->toBe($avant);
+    foreach ([1, 2] as $passage) { // rejouable
+        [$code, $sortie] = restRattraper();
+        expect($code)->toBe(0, $sortie)->and($lire())->toBe($refus ? array_replace($avant, ['opposition_motif' => MiseAEcart::MOTIF_OPPOSEE_EFFACEE]) : $avant);
+    }
+})->with(['opposée' => [true], 'témoin' => [false]]);
+
 /** @return list<array<string, mixed>> lignes du journal pour cette table */
 function restNotees(string $table): array
 {

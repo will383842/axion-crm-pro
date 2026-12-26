@@ -2,6 +2,9 @@
 
 namespace App\Crm\Rgpd;
 
+use App\Support\WorkspaceContext;
+use Illuminate\Contracts\Database\Query\Expression;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -50,6 +53,37 @@ final class MiseAEcart
         }
 
         return ['personnes' => $personnes, 'abonnements' => $abonnements];
+    }
+
+    /**
+     * Effacée PUIS opposée : sans ce motif, son refus passerait pour un simple effacement et son numéro resterait appelable. Lu dans la ligne au moment
+     * d'écrire : un effacement traité au même instant compte aussi. Tout autre motif reste tel quel.
+     */
+    public static function motifApresOpposition(): Expression
+    {
+        return DB::raw(sprintf("CASE WHEN opposition_motif = '%s' THEN '%s' ELSE opposition_motif END", self::MOTIF_EFFACEMENT, self::MOTIF_OPPOSEE_EFFACEE));
+    }
+
+    /**
+     * Une opposition générale arrive : si la personne avait été effacée dans cet espace, sa fiche retient aussi le refus. À appeler MÊME si l'adresse est déjà
+     * dans `opt_out` : c'est justement l'effacement qui l'y a mise. Aucune condition sur le motif dans le filtre : la ligne tenue par un effacement en cours
+     * serait sautée au lieu d'être attendue. Dans le contexte de l'espace.
+     *
+     * @param  ?string  $cle  `person_key`, quand l'appelant la connaît
+     */
+    public static function retenirOpposition(string $espace, ?string $empreinte, ?string $cle = null): void
+    {
+        DB::table('personnes')->where('workspace_id', $espace)
+            ->where(static fn (Builder $q): Builder => $q->whereIn('email_hash', array_filter([$empreinte]))->orWhereIn('person_key', array_filter([$cle])))
+            ->update(['opposition_motif' => self::motifApresOpposition(), 'updated_at' => DB::raw(sprintf("CASE WHEN opposition_motif = '%s' THEN now() ELSE updated_at END", self::MOTIF_EFFACEMENT))]);
+    }
+
+    /** Une opposition qui vaut pour tous les espaces, comme sa ligne dans `opt_out` : {@see self::retenirOpposition()} dans chacun. */
+    public static function retenirOppositionPartout(string $empreinte): void
+    {
+        foreach (EffacementCoordonneesFiches::espaces() as $espace) {
+            WorkspaceContext::run($espace, static fn () => self::retenirOpposition($espace, $empreinte));
+        }
     }
 
     /**

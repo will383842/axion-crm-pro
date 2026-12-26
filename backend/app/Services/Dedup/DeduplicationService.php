@@ -4,6 +4,7 @@ namespace App\Services\Dedup;
 
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\PersonneDuRefus;
+use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Telephone\NumerosDuChamp;
 use App\Models\Company;
 use App\Models\Contact;
@@ -360,6 +361,7 @@ class DeduplicationService
             return;
         }
 
+        $dejaRefusee = false; // en `business`, avant ce geste
         foreach ($scopes as $scope) {
             // Idempotence par (univers, identifiant) — l'écriture du voisin
             // (`SiteGdprService::optOut`) fait exactement ce contrôle, faute de
@@ -368,6 +370,8 @@ class DeduplicationService
             $lignes = [];
             if ($empreinte !== null && ! $inscrit('email_hash', $empreinte)) {
                 $lignes[] = [$empreinte, $telephone];
+            } elseif ($empreinte !== null && $scope === 'business') {
+                $dejaRefusee = true;
             }
             // Un numéro n'est jamais perdu parce que l'adresse était déjà opposée, ni parce qu'il est le second du champ.
             foreach ($lignes === [] ? $telephones : array_slice($telephones, 1) as $numero) {
@@ -387,6 +391,10 @@ class DeduplicationService
                     'created_at' => now(),
                 ]);
             }
+        }
+        // Art. 21 alors que l'adresse était déjà là : si c'est un effacement qui l'y a mise, rien ici ne dirait le refus. Sinon, la ligne neuve suffit : aucune lecture.
+        if ($dejaRefusee && $reason === 'gdpr_art21') {
+            MiseAEcart::retenirOppositionPartout((string) $empreinte);
         }
         if ($marquer && $telephones !== []) { // un refus d'e-mail seul n'est pas un refus d'appel
             EcartTelephone::marquerPorteurs($telephones, null, $personne ?? PersonneDuRefus::parEmpreinte($empreinte));

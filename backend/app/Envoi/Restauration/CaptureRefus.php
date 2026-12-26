@@ -21,10 +21,10 @@ final class CaptureRefus
     /**
      * table => cles : colonnes de l'insertion qui retrouvent la ligne écrite (vide : les valeurs insérées suffisent) ; si : colonne qui fait le
      * refus à l'insertion ; change : colonne dont la modification compte (sans elle, toute modification est « inconnue », sauf la colonne
-     * anodin) ; type : seul type noté ; photo : colonnes gardées.
+     * anodin) ; aussi : seconde colonne dont la modification compte (effacée puis opposée : seul le motif bouge) ; type : seul type noté ; photo : colonnes gardées.
      * Les liens aussi : sans eux, un clic fait APRÈS la restauration sur un message parti avant elle serait refusé.
      *
-     * @var array<string, array{cles?: list<string>, si?: string, change?: string, anodin?: string, type?: string, photo?: list<string>}>
+     * @var array<string, array{cles?: list<string>, si?: string, change?: string, aussi?: string, anodin?: string, type?: string, photo?: list<string>}>
      */
     public const SUIVIES = [
         'opt_out' => [],
@@ -36,7 +36,7 @@ final class CaptureRefus
         'envoi_inscriptions_evenements' => [],
         'entreprises_ne_pas_demarcher' => ['cles' => ['workspace_id', 'siren', 'siret', 'origine'], 'photo' => ['id', 'workspace_id', 'siren', 'siret', 'fin_le', 'empreinte', 'recu_le', 'origine']],
         'rgpd_requests' => ['cles' => ['workspace_id', 'type', 'subject_email'], 'change' => 'status', 'type' => 'opposition', 'photo' => ['id', 'workspace_id', 'type', 'status', 'subject_email', 'requested_at', 'metadata']],
-        'personnes' => ['cles' => ['workspace_id', 'email_hash'], 'si' => 'opposition_at', 'change' => 'opposition_at', 'photo' => ['id', 'workspace_id', 'email_hash', 'opposition_at', 'opposition_motif']],
+        'personnes' => ['cles' => ['workspace_id', 'email_hash'], 'si' => 'opposition_at', 'change' => 'opposition_at', 'aussi' => 'opposition_motif', 'photo' => ['id', 'workspace_id', 'email_hash', 'opposition_at', 'opposition_motif']],
         'envoi_inscriptions' => ['change' => 'statut', 'photo' => ['id', 'workspace_id', 'statut', 'motif_arret', 'arretee_le']],
     ];
 
@@ -98,7 +98,7 @@ final class CaptureRefus
 
             return;
         }
-        if (preg_match('/(^|[\s,(])"?' . $regle['change'] . '"?\s*=/i', $affectations) !== 1) {
+        if (preg_match('/(^|[\s,(])"?(' . implode('|', array_filter([$regle['change'], $regle['aussi'] ?? null])) . ')"?\s*=/i', $affectations) !== 1) {
             return;
         }
         $table = $m[1];

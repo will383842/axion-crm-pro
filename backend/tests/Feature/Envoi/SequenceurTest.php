@@ -1937,3 +1937,79 @@ test('entreprise_inchangee', function () {
         ->and((int) DB::table('envoi_inscriptions')->where('id', $id)->value('etape_courante'))->toBe(2)
         ->and(seqMessages($id))->toHaveCount(1);
 });
+
+/* ---- E1b : équité entre séquences dans la sélection du cycle ---- */
+
+/**
+ * `$nombre` inscriptions actives et échues d'une séquence, à une seconde d'écart à partir de `$debut`. Fiches absentes : chaque
+ * inscription traitée quitte le statut « active » sans rien envoyer. Retourne les ids dans l'ordre des échéances.
+ *
+ * @return list<string>
+ */
+function seqEchues(object $t, string $sequence, int $nombre, DateTimeImmutable $debut): array
+{
+    $lignes = [];
+    for ($i = 0; $i < $nombre; $i++) {
+        $id = (string) Str::uuid();
+        $lignes[] = [
+            'id' => $id, 'workspace_id' => $t->ws, 'sequence_id' => $sequence, 'contact_id' => random_int(10 ** 6, 10 ** 9), 'entreprise_id' => random_int(10 ** 6, 10 ** 9),
+            'empreinte_adresse' => hash('sha256', $id), 'statut' => 'active', 'prochaine_echeance' => $debut->modify("+{$i} seconds")->format('c'), 'version_figee' => '{}',
+        ];
+    }
+    // Ordre d'insertion mêlé : l'ordre de traitement ne doit rien lui devoir.
+    foreach (collect($lignes)->shuffle()->chunk(200) as $paquet) {
+        DB::table('envoi_inscriptions')->insert($paquet->values()->all());
+    }
+
+    return array_column($lignes, 'id');
+}
+
+/** Nombre d'inscriptions de la séquence que le cycle a traitées. */
+function seqTraitees(string $sequence): int
+{
+    return DB::table('envoi_inscriptions')->where('sequence_id', $sequence)->where('statut', '<>', 'active')->count();
+}
+
+test('une_seule_campagne_ordre_inchange', function () {
+    $ids = seqEchues($this, seqSequence($this), 12, $this->maintenant->modify('-1 day'));
+    $vus = [];
+    DB::listen(function ($requete) use (&$vus, $ids) {
+        foreach (array_intersect($requete->bindings, $ids) as $id) {
+            $vus[$id] = true;
+        }
+    });
+
+    expect(array_sum(($this->seq)()->executer($this->ws, $this->maintenant)))->toBe(12)
+        ->and(array_keys($vus))->toBe($ids);
+});
+
+test('campagne_a_500_echues_campagne_b_10_echues_b_passe_dans_le_meme_cycle', function () {
+    [$a, $b] = [seqSequence($this), seqSequence($this)];
+    seqEchues($this, $a, 500, $this->maintenant->modify('-2 days'));
+    seqEchues($this, $b, 10, $this->maintenant->modify('-1 hour')); // toutes plus récentes que celles de A
+
+    ($this->seq)()->executer($this->ws, $this->maintenant);
+
+    expect(seqTraitees($b))->toBe(10)->and(seqTraitees($a))->toBe(90);
+});
+
+test('sequence_en_pause_toujours_sautee', function () {
+    [$pausee, $libre] = [seqSequence($this), seqSequence($this)];
+    seqEchues($this, $pausee, 5, $this->maintenant->modify('-2 days'));
+    seqEchues($this, $libre, 5, $this->maintenant->modify('-1 hour'));
+    DB::table('envoi_sequences_gestes')->insert(['workspace_id' => $this->ws, 'sequence_id' => $pausee, 'geste' => 'pause', 'auteur' => 'test']);
+
+    ($this->seq)()->executer($this->ws, $this->maintenant);
+
+    expect(seqTraitees($pausee))->toBe(0)->and(seqTraitees($libre))->toBe(5);
+});
+
+test('limite_de_100_respectee', function () {
+    [$a, $b] = [seqSequence($this), seqSequence($this)];
+    seqEchues($this, $a, 80, $this->maintenant->modify('-2 days'));
+    seqEchues($this, $b, 80, $this->maintenant->modify('-1 hour'));
+
+    ($this->seq)()->executer($this->ws, $this->maintenant);
+
+    expect(seqTraitees($a) + seqTraitees($b))->toBe(100);
+});

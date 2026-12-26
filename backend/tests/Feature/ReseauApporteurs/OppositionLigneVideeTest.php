@@ -14,10 +14,12 @@ use App\Crm\Identite\CleDePersonne;
 use App\Crm\Ingest\AnnulerLotEnrichissement;
 use App\Crm\Ingest\AppliquerEnrichissement;
 use App\Crm\Ingest\EnrichissementRefuse;
+use App\Crm\Ingest\PersonnesIngestService;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\LecturesDuReleve;
 use App\Crm\Opposition\PersonneDuRefus;
+use App\Crm\Rgpd\EffacementCoordonneesFiches;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Crm\Taxonomy;
 use App\Envoi\Conformite\RegistreOppositionManuel;
@@ -472,11 +474,26 @@ test('refusée parce qu’une fiche connue s’oppose, la ligne corrigée par l�
     expect([olvOpposee(OLV_LIEE), olvOpposee(OLV_NOUVELLE)])->toBe([true, true]);
 });
 
-test('nombre de requêtes plafonné, quel que soit le geste', function (string $geste, int $espaces, int $plafond) {
+/**
+ * Range la table des espaces : celui de la personne en premier, ou en dernier. `espaces()` les lit sans tri, donc dans l'ordre où PostgreSQL les a rangés, et
+ * un nettoyage automatique de la base le change. Or chaque espace lu avant le sien l'est à nouveau une fois sa transmission connue : 3 requêtes de plus à la
+ * réception, 6 aux deux autres gestes.
+ */
+function olvRangerEspaces(bool $dernier): void
+{
+    $ws = test()->ws;
+    DB::unprepared('CREATE INDEX olv_rang ON workspaces ((id ' . ($dernier ? '=' : '<>') . " '{$ws}'), id); CLUSTER workspaces USING olv_rang");
+    $espaces = EffacementCoordonneesFiches::espaces();
+    expect($dernier ? end($espaces) : $espaces[0])->toBe($ws);
+}
+
+test('nombre de requêtes plafonné, quel que soit le geste', function (string $geste, int $espaces, int $enPremier, int $enDernier, bool $dernier) {
     olvFiche('Zoe Exemple', OLV_NOUVELLE, OLV_TEL);
     for ($i = 1; $i < $espaces; $i++) {
         B::espace();
     }
+    olvRangerEspaces($dernier);
+    PersonnesIngestService::colonnesDemandePresentes(); // deux lectures du catalogue, faites une fois par processus : le premier essai ne les paie plus
     olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, OLV_TEL), 1768903200001);
     $demande = olvDeposer(OLV_ANCIENNE);
     $geste === 'effacement' && DB::table('rgpd_requests')->where('id', $demande)->update(['type' => 'erasure']);
@@ -485,11 +502,11 @@ test('nombre de requêtes plafonné, quel que soit le geste', function (string $
         $n++;
     });
     $geste === 'réception' ? olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, OLV_TEL), 1768903200009) : olvTraiter($demande);
-    expect($n)->toBeLessThanOrEqual($plafond);
-})->with([ // avant : 383, 911 et 2 891 ; 565, 1 369 et 4 384 ; 593, 1 425 et 4 545
-    ['réception', 1, 200], ['réception', 5, 450], ['réception', 20, 1400], ['opposition', 1, 350], ['opposition', 5, 900], ['opposition', 20, 3000],
-    ['effacement', 1, 380], ['effacement', 5, 970], ['effacement', 20, 3200],
-]);
+    expect($n)->toBeLessThanOrEqual(($dernier ? $enDernier : $enPremier) + $espaces - 1); // la marge : moins d'une requête par espace
+})->with([ // nombres mesurés, espace lu en premier puis en dernier ; avant la mémoire du relevé : 383, 911 et 2 891 ; 565, 1 369 et 4 384 ; 593, 1 425 et 4 545
+    ['réception', 1, 197, 200], ['réception', 5, 445, 460], ['réception', 20, 1375, 1435], ['opposition', 1, 337, 343], ['opposition', 5, 893, 923], ['opposition', 20, 2978, 3098],
+    ['effacement', 1, 359, 365], ['effacement', 5, 951, 981], ['effacement', 20, 3171, 3291],
+])->with(['son espace lu en premier' => false, 'son espace lu en dernier' => true]);
 
 test('une lecture ne sert qu’à son relevé : ce qui est écrit entre deux relevés est vu, et l’espace est rendu', function () {
     $ligne = olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, OLV_TEL), 1768903200001);

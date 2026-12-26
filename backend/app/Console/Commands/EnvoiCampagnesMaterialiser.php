@@ -111,7 +111,8 @@ class EnvoiCampagnesMaterialiser extends Command
 
                         continue;
                     }
-                    $travaillees += $e->motif === 'segment_incomplet' ? 0 : 1; // une attente, peut-être longue : elle ne prend pas la place des autres
+                    // Des attentes, peut-être longues : elles ne prennent pas la place des autres (l'horizon plein vaut par domaine).
+                    $travaillees += in_array($e->motif, ['segment_incomplet', 'horizon_plein'], true) ? 0 : 1;
                     $this->compter($b, $ws, $id, $e, $e->reessayable);
                 } catch (Throwable $e) {
                     $travaillees++;

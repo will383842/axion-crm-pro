@@ -49,6 +49,7 @@ function pobUnite(string $ws): array
 {
     $n = pobN();
     $co = (int) DB::table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => F::siren(), 'denomination' => 'Société fictive']);
+    F::lier($ws, $co, F::tag($ws, 'src:scraping-federations-2026')); // segment existant : ce fichier ne juge que l'origine
     $ct = (int) DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => $co, 'first_name' => 'Prenom', 'last_name' => 'Nom' . $n, 'email' => "prenom.nom{$n}@societe.example.test"]);
 
     return [$co, $ct];

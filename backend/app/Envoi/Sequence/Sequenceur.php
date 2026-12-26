@@ -3,6 +3,7 @@
 namespace App\Envoi\Sequence;
 
 use App\Crm\Campagnes\EligibiliteAdresse;
+use App\Crm\Campagnes\Segments;
 use App\Crm\Emails\QualificationEmail;
 use App\Envoi\Campagnes\RepliGenerique;
 use App\Envoi\Chiffrement\CoffreClesPersonnes;
@@ -542,7 +543,9 @@ final class Sequenceur
             $empreinte = trim((string) $ins->empreinte_adresse);
             // Informée en retard, délai pas encore passé : attente datée, traitée comme l'adresse pas encore vérifiée (plus bas), sans compteur.
             // De même pour un domaine réservé aux clients : l'inscription attend le réglage, elle n'est jamais brûlée.
+            // Segment « entreprises » fermé : même attente. Les autres segments fermés gardent leur report plafonné.
             $delai = in_array($motif, RefusSequenceur::SANS_COMPTEUR, true)
+                || ($motif === EnvoiAutorise::SEGMENT_FERME && $fiche->segment === Segments::ENTREPRISES)
                 || ($domaineChoisi && in_array($motif, self::REFUS_DU_DOMAINE_CHOISI, true));
             // Refus PASSAGER (DNS du jour non vérifié, verdict d'adresse périmé) : on reporte, on n'arrête pas.
             if (! $delai && $this->passager($ws, $motif, $empreinte)) {

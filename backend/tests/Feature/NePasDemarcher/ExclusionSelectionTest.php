@@ -7,6 +7,7 @@ use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\EntreprisesOrdinaires as O;
 use Tests\TestCase;
 
 /*
@@ -20,7 +21,7 @@ function npdSel(string $ws, array $sirens): array
     $liste = (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $ws, 'nom' => 'Liste npd']);
     $contacts = [];
     foreach ($sirens as $i => $siren) {
-        $co = (int) DB::table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => $siren, 'denomination' => 'Société fictive ' . $i]);
+        $co = (int) DB::table('companies')->insertGetId(O::fiche($ws, ['workspace_id' => $ws, 'siren' => $siren, 'denomination' => 'Société fictive ' . $i]));
         $contacts[$siren] = (int) DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => $co, 'first_name' => 'Prenom', 'last_name' => 'Nom' . $i, 'email' => "personne{$i}@npd{$i}.example.test"]);
         DB::table('listes_manuelles_membres')->insert(['workspace_id' => $ws, 'liste_id' => $liste, 'company_id' => $co, 'origine' => 'coche']);
     }

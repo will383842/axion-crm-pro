@@ -5,13 +5,13 @@ namespace App\Envoi\Imap;
 use Illuminate\Support\Str;
 
 /**
- * ENV-RELEVE-N : les boîtes fourre-tout (une par domaine d'envoi, DOUZE au plus), lues de la configuration (donc de l'environnement).
- * Une entrée invalide (domaine mal formé, identifiant non UUID, doublon de boîte, au-delà de la 12e) est ÉCARTÉE et comptée,
+ * ENV-RELEVE-N : les boîtes fourre-tout (une par domaine d'envoi, TRENTE au plus), lues de la configuration (donc de l'environnement).
+ * Une entrée invalide (domaine mal formé, identifiant non UUID, doublon de boîte, au-delà de la 30e) est ÉCARTÉE et comptée,
  * jamais devinée : la relève des autres continue. Aucun secret ici : seul le lien domaine -> identifiant de boîte.
  */
 final class BoitesFourreTout
 {
-    public const MAX = 12;
+    public const MAX = 30;
 
     /** @param array<string, string> $boites domaine => identifiant de boîte */
     private function __construct(public readonly array $boites, public readonly int $ecartees) {}

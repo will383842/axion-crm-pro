@@ -3,6 +3,7 @@
 /** Envoi X1-L4-A — étalement pur des échéances (aucune base, aucune horloge interne). */
 
 use App\Envoi\Campagnes\EtalementEcheances;
+use App\Envoi\PasserelleLocale;
 use App\Envoi\Sequence\FenetreHoraire;
 
 function etParis(string $d): DateTimeImmutable
@@ -100,13 +101,45 @@ it('plafonne à 20 jours ouvrés d\'horizon', function () {
     expect(EtalementEcheances::capacite($f, etParis('2026-03-02 07:00'), etParis('2026-03-02 07:00'), 20, []))->toBe(400);
 });
 
-it('refuse un plafond nul ou négatif', function () {
-    EtalementEcheances::repartir(new FenetreHoraire(8, 19), etParis('2026-03-02 07:00'), etParis('2026-03-02 07:00'), 0, [], etCles(1), 'g');
-})->throws(InvalidArgumentException::class);
+it('zero_refuse : un plafond nul ou négatif est refusé', function (int $plafond) {
+    $f = new FenetreHoraire(8, 19);
+    $m = etParis('2026-03-02 07:00');
 
-it('n\'étale jamais au-delà du plafond absolu de 300 par jour', function () {
-    $r = EtalementEcheances::repartir(new FenetreHoraire(8, 19), etParis('2026-03-02 07:00'), etParis('2026-03-02 07:00'), 5000, [], etCles(400), 'g');
-    expect(etParJour($r))->toBe(['2026-03-02' => 300, '2026-03-03' => 100]);
+    expect(fn () => EtalementEcheances::repartir($f, $m, $m, $plafond, [], etCles(1), 'g'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => EtalementEcheances::capacite($f, $m, $m, $plafond, []))->toThrow(InvalidArgumentException::class);
+})->with([0, -1]);
+
+it('defauts_identiques : à 20 et à 300 par jour, les échéances sont les mêmes qu\'avant, à la seconde', function () {
+    $f = new FenetreHoraire(8, 19);
+    $m = etParis('2026-03-02 07:00');
+    $empreinte = fn (array $r): string => hash('sha256', implode("\n", array_map(fn (string $k, DateTimeImmutable $d): string => $k . '=' . $d->format('c'), array_keys($r), $r)));
+
+    $vingt = EtalementEcheances::repartir($f, $m, $m, 20, [], etCles(50), 'g');
+    $troisCents = EtalementEcheances::repartir($f, $m, $m, 300, [], etCles(400), 'g');
+
+    expect(etParJour($vingt))->toBe(['2026-03-02' => 20, '2026-03-03' => 20, '2026-03-04' => 10])
+        ->and(etParJour($troisCents))->toBe(['2026-03-02' => 300, '2026-03-03' => 100])
+        ->and($empreinte($vingt))->toBe('6fcfde1775e8961e40927ab97d44452ef5e7caf0173b22842a626eae31228fb4')
+        ->and($empreinte($troisCents))->toBe('4299e4c9e3cb119831aea9ed97f475506b1cf941f02e604c6974a5d5b6b8e7b9');
+});
+
+it('5000_donne_5000 : un plafond de 5 000 étale 5 000 échéances par jour', function () {
+    $f = new FenetreHoraire(8, 19);
+    $m = etParis('2026-03-02 07:00');
+    $r = EtalementEcheances::repartir($f, $m, $m, 5000, [], etCles(5001), 'g');
+
+    expect(EtalementEcheances::PLAFOND_ABSOLU)->toBe(PasserelleLocale::PLAFOND_ABSOLU)
+        ->and(etParJour($r))->toBe(['2026-03-02' => 5000, '2026-03-03' => 1])
+        ->and(EtalementEcheances::capacite($f, $m, $m, 5000, []))->toBe(20 * 5000);
+});
+
+it('5001_donne_5000 : au-delà de la butée, on reste à 5 000 par jour', function () {
+    $f = new FenetreHoraire(8, 19);
+    $m = etParis('2026-03-02 07:00');
+    $r = EtalementEcheances::repartir($f, $m, $m, 5001, [], etCles(5001), 'g');
+
+    expect(etParJour($r))->toBe(['2026-03-02' => 5000, '2026-03-03' => 1])
+        ->and(EtalementEcheances::capacite($f, $m, $m, 5001, []))->toBe(20 * 5000);
 });
 
 it('ne place jamais une échéance à moins de 5 minutes de maintenant', function () {

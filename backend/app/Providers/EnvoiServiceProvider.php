@@ -7,6 +7,7 @@ use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Chauffe\GardeChauffe;
 use App\Envoi\Chauffe\LecteurReports;
 use App\Envoi\Chauffe\LecteurReportsDb;
+use App\Envoi\Chauffe\PlafondsChauffe;
 use App\Envoi\Chauffe\ResolveurFournisseur;
 use App\Envoi\Chauffe\ResolveurMx;
 use App\Envoi\Chauffe\ToutArreter;
@@ -103,7 +104,7 @@ class EnvoiServiceProvider extends ServiceProvider
         // R06 : source réelle des reports (table vide au palier 0 ; frein NON actif avant T2). `AucunReportConnu` reste pour les tests.
         $this->app->singleton(LecteurReports::class, LecteurReportsDb::class);
         $this->app->singleton(DepotTentatives::class);
-        $this->app->singleton(GardeChauffe::class, fn ($app) => new GardeChauffe($app->make(DepotChauffe::class), $app->make(DepotSocle::class), $app->make(ResolveurFournisseur::class), $app->make(Alerte::class), $app->make(LecteurReports::class)));
+        $this->app->singleton(GardeChauffe::class, fn ($app) => new GardeChauffe($app->make(DepotChauffe::class), $app->make(DepotSocle::class), $app->make(ResolveurFournisseur::class), $app->make(Alerte::class), $app->make(LecteurReports::class), PlafondsChauffe::palierMax()));
         $this->app->singleton(FauxServeurEnvoi::class);
         $this->app->singleton(ToutArreter::class, fn ($app) => new ToutArreter($app->make(DepotSocle::class), $app->make(ServeurEnvoi::class), $app->make(Alerte::class)));
         // K15 supervision : sonde K1, alerte par le Socle (jamais une boîte de prospection).

@@ -61,7 +61,7 @@ Aucun prix, aucun secret, aucune référence d'achat dans cette liste. Cocher ch
 
 Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais dans le dépôt ; le modèle est `.env.example`) :
 `ENVOI_REEL_ACTIF`, `ENVOI_PLAFOND_JOUR`, `ENVOI_RELEVE_ACTIF`, `ENVOI_FOURRE_TOUT_ESPACE`, `ENVOI_FOURRE_TOUT_BOITES`, `ENVOI_TEMOINS_RELEVE_ACTIF`,
-`ENVOI_PLAFOND_GLOBAL_JOUR`, `ENVOI_PLAFOND_GLOBAL_BORNE`, `ENVOI_JOURNAL_VERROU_SECONDES`, `ENVOI_CHAUFFE_PLAFOND_DOMAINE_JOUR`, `ENVOI_CHAUFFE_PLAFOND_IP_JOUR`, `ENVOI_CLE_EMPREINTE`, `ENVOI_CLE_EMPREINTE_PERSONNES`, `ENVOI_CLES_CODES_CAMPAGNE`, `ENVOI_CLE_CODES_CAMPAGNE_VERSION`,
+`ENVOI_PLAFOND_GLOBAL_JOUR`, `ENVOI_PLAFOND_GLOBAL_BORNE`, `ENVOI_JOURNAL_VERROU_SECONDES`, `ENVOI_CHAUFFE_PALIER_MAX`, `ENVOI_CLE_EMPREINTE`, `ENVOI_CLE_EMPREINTE_PERSONNES`, `ENVOI_CLES_CODES_CAMPAGNE`, `ENVOI_CLE_CODES_CAMPAGNE_VERSION`,
 `ENVOI_CLE_DESINSCRIPTION`, `ENVOI_DESINSCRIPTION_VALIDITE_JOURS`, `ENVOI_DESINSCRIPTION_HOTE`,
 `ENVOI_DESINSCRIPTION_URL_APP`, `ENVOI_DESINSCRIPTION_URL_API`, `ENVOI_CONTACT_DESINSCRIPTION`, `ENVOI_K1_ACTIF`,
 `ENVOI_SERVEUR_URLS`, `ENVOI_SERVEUR_SECRETS`, `ENVOI_SERVEUR_CLE_ID`, `ENVOI_SERVEUR_CLE_IDS`,
@@ -322,7 +322,7 @@ même pour un domaine qu'on n'utilise plus.
 - Retour arrière : `php artisan envoi:serveur-reel-attester <ID_ESPACE> retire --auteur=<AUTEUR> --motif="<10 à 500 caractères, sans adresse>"` ; le feu vert reste refusé.
 
 ## J-20 — boîtes fourre-tout
-- Une boîte fourre-tout par domaine d'envoi (12 au plus), relevée par la même relève IMAP que les témoins (mêmes interrupteurs, éteints par défaut).
+- Une boîte fourre-tout par domaine d'envoi (30 au plus), relevée chaque minute, à tour de rôle, par la même relève IMAP que les témoins (mêmes interrupteurs, éteints par défaut).
 - Dans le `.env` du serveur uniquement : `ENVOI_FOURRE_TOUT_ESPACE` (identifiant de l'espace) et `ENVOI_FOURRE_TOUT_BOITES`
   (JSON `{"domaine":"identifiant-de-boîte"}`). Jamais de valeur réelle dans le dépôt ; les accès IMAP restent chiffrés : `php artisan envoi:boite-secret <ID_ESPACE> <ID_BOITE> <HOTE_IMAP>`. Puis `recreer`.
 - Variables vides : aucune boîte relevée.
@@ -424,6 +424,46 @@ jamais planifié, jamais à l'écran. Un prospect, un contact ou une adresse opp
 - Ces messages ne comptent ni comme prospection, ni comme information donnée, ni dans la montée en charge ; ils comptent dans le plafond du jour.
 - Limite : seul le premier domaine de prospection avec une boîte active est éprouvé, celui par lequel partent les campagnes.
 - Retour arrière : `php artisan envoi:tout-arreter <ID_ESPACE>`. `envoi:reprendre` fonctionne sans feu vert tant que l'espace n'est jamais sorti des témoins.
+
+## Monter au-delà de 75 par jour et par domaine (palier maximal)
+
+`ENVOI_CHAUFFE_PALIER_MAX` vaut 3 par défaut (10, 18 puis 25 par boîte ; 75 par domaine). De 4 à 12, le domaine suit sa
+montée jusqu'à 500 par jour et ses boîtes se partagent ce volume ; chaque IP a en permanence son propre plafond, même sans
+recul. Une valeur illisible ou hors de 3 à 12 vaut 3. Réglage du serveur seulement.
+
+**Le réglage se pose UNE fois, à sa valeur finale.** La montée est ensuite automatique et progressive : elle part du jour du
+relèvement journalisé, 5 jours effectifs par palier (100, puis 150, puis 200 par domaine…), l'histoire d'avant ne comptant
+que jusqu'au palier 3 ; il n'y a jamais de saut le jour même. **Tout nouveau relèvement, même de 8 à 12, fait repartir la
+montée de 75 par domaine** : les volumes redescendent puis remontent. **Le jour du relèvement, chaque IP est plafonnée à
+50 par jour**, même si elle envoyait davantage au palier 3 (où elle n'a pas de plafond sans recul). Tant que le relèvement
+n'est pas au journal (ou si le journal est illisible ou incohérent), les volumes restent ceux du palier 3.
+
+Après CHAQUE changement du réglage (`<ID_ESPACE>` : voir « Avant de commencer ») :
+1. `recreer`, puis vérifier que les conteneurs ont bien reçu la valeur ; une ligne absente ou différente = le réglage vaut
+   3 : `for s in api horizon scheduler; do docker compose exec -T $s printenv ENVOI_CHAUFFE_PALIER_MAX </dev/null; done`
+2. lancer l'évaluation des freins, qui journalise le changement :
+   `docker compose exec -T scheduler php artisan envoi:evaluer-freins <ID_ESPACE>`
+3. vérifier la ligne au journal (`apres` doit porter la nouvelle valeur) :
+   `docker compose exec -T postgres psql -U axion -d axion_crm -c "select jour, details from envoi_journal_commandes where workspace_id = '<ID_ESPACE>' and commande = 'chauffe_palier_max' order by id desc limit 1"`
+
+Le tableau donne le plafond **en fin de montée** :
+
+| Palier maximal | Boîte (4 boîtes) | Domaine | IP |
+|---|---|---|---|
+| 3 | 25 | 75 | aucun plafond sans recul |
+| 5 | 37 | 150 | 150 |
+| 8 | 75 | 300 | 300 |
+| 12 | 125 | 500 | 1 500 |
+
+Ces plafonds se relèvent ENSEMBLE, chacun par décision écrite du responsable du projet, après une semaine sans journée
+rouge. Dans cet ordre :
+1. les limites du serveur d'envoi (`limites.json` : jour, heure, domaine, global), au moins égales à la cible, sinon le
+   serveur met l'espace en pause ;
+2. `ENVOI_PLAFOND_JOUR`, `ENVOI_PLAFOND_GLOBAL_JOUR`, `ENVOI_PLAFOND_GLOBAL_BORNE` et le plafond dur de l'espace (300 tant
+   que rien n'est posé) ;
+3. `ENVOI_CHAUFFE_PALIER_MAX`.
+
+Retour arrière : remettre `ENVOI_CHAUFFE_PALIER_MAX=3` rend les plafonds d'origine. Les freins ne changent à aucun palier.
 
 ## Revenir aux témoins (à tout moment)
 `php artisan envoi:temoins-on <ID_ESPACE> --auteur=<QUI> --motif="<10 à 500 caractères, sans adresse>"`

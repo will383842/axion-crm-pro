@@ -44,6 +44,10 @@ function xaEspace(): string
         'workspace_id' => $id, 'commande' => 'tableau_valide', 'auteur' => 'test', 'details' => '{}',
         'jour' => '2026-11-10', 'cree_le' => '2026-11-10 08:00:00+01',
     ]));
+    // Relèvement du palier au journal, avant toute l'histoire de chauffe : sans lui la garde reste au palier 3.
+    WorkspaceContext::run($id, fn () => DB::table('envoi_journal_commandes')->insert([
+        'workspace_id' => $id, 'commande' => 'chauffe_palier_max', 'auteur' => 'test', 'details' => '{"avant":3,"apres":8}', 'jour' => '2026-01-01',
+    ]));
 
     return $id;
 }

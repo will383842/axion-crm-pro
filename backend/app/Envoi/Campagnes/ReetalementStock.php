@@ -24,6 +24,9 @@ final class ReetalementStock
 
     public const LIMITE = 500;
 
+    /** Fenêtre du « déjà prévu », en jours civils : le surplus d'une borne de domaine peut aller bien au-delà de l'horizon. */
+    private const FENETRE_PREVU_JOURS = 36500;
+
     public function __construct(private readonly PorteEnvoiReelle $porte, private readonly DepotSocle $socle, private readonly BorneDomaine $bornes) {}
 
     /** @return int nombre d'échéances déplacées */
@@ -66,7 +69,7 @@ final class ReetalementStock
         }
         $deplaces = array_values(array_map(static fn ($l): string => (string) $l->id, $lignes));
         $deja = $this->dejaParJour($ws, $maintenant, $deplaces);
-        $parDomaine = $this->bornes->prevuParDomaine($ws, $maintenant, $deplaces);
+        $parDomaine = $this->bornes->prevuParDomaine($ws, $maintenant, $deplaces, self::FENETRE_PREVU_JOURS);
         $faits = SourceExpeditionDb::faitsDesBoites($ws);
         $apresHorizon = $this->premierJourApresHorizon($maintenant);
         $deplacees = 0;
@@ -79,6 +82,13 @@ final class ReetalementStock
             $domaine = $borne['domaine'] ?? $this->bornes->domaineDeLaSequence($ws, $sequence, $faits) ?? $this->bornes->domaineParDefaut($ws);
             [$parJour, $prises] = $borne === null ? [$p, $deja] : BorneDomaine::combiner($p, $borne['quota'], $deja, $parDomaine[$domaine] ?? []);
             $nouvelles = $parJour === 0 ? [] : EtalementEcheances::repartir($fenetre, $maintenant, $maintenant, $parJour, $prises, $ids, $sequence);
+            // Borne de domaine : le surplus continue, horizon après horizon, sous les deux mêmes bornes (chaque tour avance : la boucle finit).
+            $depuis = $apresHorizon;
+            while ($borne !== null && $parJour > 0 && count($nouvelles) < count($ids)) {
+                $restantes = array_values(array_diff($ids, array_keys($nouvelles)));
+                $nouvelles += EtalementEcheances::repartir($fenetre, $maintenant, $depuis, $parJour, $prises, $restantes, $sequence);
+                $depuis = $this->premierJourApresHorizon($depuis);
+            }
             foreach ($ids as $id) {
                 // Hors horizon : premier jour ouvré APRÈS l'horizon, à une heure irrégulière (elles seront reprises).
                 $quand = $nouvelles[$id] ?? $this->heureIrreguliere($fenetre, $apresHorizon, $sequence . '|' . $id);
@@ -113,7 +123,7 @@ final class ReetalementStock
             "SELECT to_char(prochaine_echeance AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, count(*) AS n
                FROM envoi_inscriptions WHERE workspace_id = ? AND statut = 'active' AND prochaine_echeance >= ? AND prochaine_echeance < ?
                 AND NOT (id = ANY (?::uuid[])) GROUP BY 1",
-            [$ws, $debut->format('c'), $debut->modify('+60 days')->format('c'), '{' . implode(',', $exclues) . '}'],
+            [$ws, $debut->format('c'), $debut->modify('+' . self::FENETRE_PREVU_JOURS . ' days')->format('c'), '{' . implode(',', $exclues) . '}'],
         );
         foreach ($lignes as $l) {
             $par[(string) $l->jour] = (int) $l->n;

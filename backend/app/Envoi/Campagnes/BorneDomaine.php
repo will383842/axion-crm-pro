@@ -73,22 +73,22 @@ final class BorneDomaine
     }
 
     /**
-     * Inscriptions actives prévues sur 60 jours, par domaine expéditeur puis par jour (Paris). Le domaine d'une inscription : sa boîte
+     * Inscriptions actives prévues sur $jours jours (60 par défaut), par domaine expéditeur puis par jour (Paris). Le domaine d'une inscription : sa boîte
      * figée ; sinon les boîtes de sa campagne ; sinon celui déjà pris par sa séquence ; sinon le premier domaine prêt.
      *
      * @param  list<string>  $exclues  inscriptions à ne pas compter (celles qu'on déplace)
      * @return array<string, array<string, int>>
      */
-    public function prevuParDomaine(string $ws, DateTimeImmutable $depuis, array $exclues = []): array
+    public function prevuParDomaine(string $ws, DateTimeImmutable $depuis, array $exclues = [], int $jours = 60): array
     {
         $debut = $depuis->setTimezone(new DateTimeZone(JoursOuvres::FUSEAU))->setTime(0, 0);
 
-        return WorkspaceContext::run($ws, function () use ($ws, $debut, $exclues): array {
+        return WorkspaceContext::run($ws, function () use ($ws, $debut, $exclues, $jours): array {
             $lignes = DB::select(
                 "SELECT sequence_id, boite_id, to_char(prochaine_echeance AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, count(*) AS n
                    FROM envoi_inscriptions WHERE workspace_id = ? AND statut = 'active' AND prochaine_echeance >= ? AND prochaine_echeance < ?
                     AND NOT (id = ANY (?::uuid[])) GROUP BY 1, 2, 3",
-                [$ws, $debut->format('c'), $debut->modify('+60 days')->format('c'), '{' . implode(',', $exclues) . '}'],
+                [$ws, $debut->format('c'), $debut->modify("+{$jours} days")->format('c'), '{' . implode(',', $exclues) . '}'],
             );
             $par = [];
             $sequences = [];

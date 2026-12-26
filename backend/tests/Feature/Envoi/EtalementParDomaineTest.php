@@ -1,5 +1,6 @@
 <?php
 
+use App\Console\Commands\EnvoiCampagnesMaterialiser;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\MaterialisationCampagne;
 use App\Envoi\Campagnes\ReetalementStock;
@@ -9,6 +10,7 @@ use App\Envoi\Creation\ServiceMessagesTypes;
 use App\Support\WorkspaceContext;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\DoublonsFixtures as F;
@@ -200,4 +202,75 @@ test('l\'assistant annonce le quota du domaine, pas la somme des limites des bo�
 
     expect($plafond['etat'])->toBe('attention')
         ->and($plafond['detail'])->toBe('Aucun plafond saisi. Ce domaine peut expédier 75 messages par jour aujourd\'hui.');
+});
+
+/** Fait échoir tout le stock, puis joue $passages re-étalements. Rend le nombre d'échéances déplacées. */
+function epdReetaler(int $passages): int
+{
+    DB::table('envoi_inscriptions')->where('workspace_id', test()->ws)->update(['prochaine_echeance' => '2026-11-13 10:00:00+01']);
+    $deplacees = 0;
+    for ($i = 0; $i < $passages; $i++) {
+        $deplacees += epdApp(fn () => app(ReetalementStock::class)->reetaler(test()->ws, epdMaintenant()));
+    }
+
+    return $deplacees;
+}
+
+test('le surplus du re-étalement continue jour après jour sous les deux bornes', function () {
+    // 800 inscrits sans borne de domaine (comme avant le lot), puis la campagne a des boîtes : quota 30, espace 80.
+    $boites = epdDomaine(EPD_A, 0);
+    $id = epdMaterialiser(800);
+    // La garde fige les boîtes d'une campagne reliée : on la suspend, le temps de fabriquer ce stock d'avant le lot.
+    DB::statement("SET LOCAL session_replication_role = 'replica'");
+    DB::table('envoi_campagnes')->where('id', $id)->update(['boites' => '{' . implode(',', $boites) . '}']);
+    DB::statement("SET LOCAL session_replication_role = 'origin'");
+    config(['envoi.plafond_jour' => 80]);
+
+    $deplacees = epdReetaler(3);
+    $par = epdParJour($id);
+
+    expect($deplacees)->toBe(800)
+        ->and(array_sum($par))->toBe(800)
+        ->and(max($par))->toBe(30)
+        ->and(count($par))->toBe(27);
+});
+
+test('le surplus du re-étalement voit ce qui est prévu au-delà de 60 jours', function () {
+    $boites = epdDomaine(EPD_A);
+    $loin = epdMaterialiser(1);
+    $id = epdMaterialiser(50, $boites);
+    DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->update(['prochaine_echeance' => '2026-11-13 10:00:00+01']);
+    // Une place déjà prise le 25 janvier, à plus de 60 jours.
+    DB::table('envoi_inscriptions')->where('sequence_id', DB::table('envoi_campagnes')->where('id', $loin)->value('sequence_id'))
+        ->update(['prochaine_echeance' => '2027-01-25 10:00:00+01']);
+    config(['envoi.plafond_jour' => 1]);
+
+    epdApp(fn () => app(ReetalementStock::class)->reetaler($this->ws, epdMaintenant()));
+    $par = epdParJour();
+
+    expect(array_sum($par))->toBe(51)
+        ->and(max($par))->toBe(1)
+        ->and(array_key_last($par) > '2027-01-25')->toBeTrue();
+});
+
+test('des campagnes en attente sur un domaine plein ne bloquent pas un autre domaine', function () {
+    $a = epdDomaine(EPD_A, 0);
+    $b = epdDomaine(EPD_B, 0);
+    epdMaterialiser(600, $a); // 20 jours à 30 : le domaine A est plein sur l'horizon
+    $attente = [];
+    for ($i = 0; $i <= EnvoiCampagnesMaterialiser::CAMPAGNES_PAR_TOUR; $i++) {
+        $attente[] = epdProgrammee(1, $a);
+    }
+    sort($attente);
+    $surB = $attente[EnvoiCampagnesMaterialiser::CAMPAGNES_PAR_TOUR]; // la dernière dans l'ordre de la commande
+    DB::table('envoi_campagnes')->where('id', $surB)->update(['boites' => '{' . implode(',', $b) . '}', 'version' => DB::raw('version + 1')]);
+
+    EnvoiCampagnesMaterialiser::$horloge = static fn (): DateTimeImmutable => epdMaintenant();
+    try {
+        epdApp(fn () => Artisan::call(EnvoiCampagnesMaterialiser::SIGNATURE_PLANIFIEE));
+    } finally {
+        EnvoiCampagnesMaterialiser::$horloge = null;
+    }
+
+    expect(epdParJour($surB))->toBe([EPD_J1 => 1]);
 });

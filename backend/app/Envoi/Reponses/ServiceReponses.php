@@ -76,8 +76,8 @@ final class ServiceReponses
                       WHERE reponse_id = r.id AND geste = 'classement' AND auteur = 'classificateur' ORDER BY id DESC LIMIT 1) s ON true
         LEFT JOIN LATERAL (SELECT contact_id, (auteur_id IS NOT NULL AND confiance = 0) AS doute_leve FROM envoi_reponses_classements
                       WHERE reponse_id = r.id AND geste = 'fiche' ORDER BY id DESC LIMIT 1) f ON true
-        WHERE r.workspace_id = ?
-        SQL;
+        WHERE r.workspace_id = ? AND
+        SQL . ' ' . ValidationsExpediteur::SQL_REPONSE;
 
     /** @return array{data: array<array<string, mixed>>, meta: array<string, int>, par_file: array<string, int>, par_classement: array<string, int>} */
     public function lister(string $ws, string $file, ?string $classement, ?string $recherche, int $page, int $parPage, ?int $contactId = null): array

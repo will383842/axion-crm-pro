@@ -344,7 +344,7 @@ export interface components {
                 /** @description Départ d'une campagne : son nom. */
                 campagne?: string;
                 /** @enum {string} */
-                classe: "depart" | "depart_incertain" | "essai_temoin" | "reponse_humaine" | "auto_reponse" | "desinscription" | "hostile" | "rebond_dur" | "rebond_mou";
+                classe: "depart" | "depart_incertain" | "essai_temoin" | "reponse_humaine" | "auto_reponse" | "desinscription" | "hostile" | "rebond_dur" | "rebond_mou" | "validation_demandee";
                 /** @description Rang du message dans la suite. */
                 etape?: number;
                 recu_le: components["schemas"]["Horodatage"];

@@ -295,8 +295,67 @@ paths:
                         id: { $ref: './commun.yaml#/components/schemas/Identifiant' }
                         nom: { type: string }
                         corps: { type: string }
+  /envoi/validations:
+    get:
+      operationId: listerValidations
+      summary: Messages retenus par un filtre anti-spam, à valider à la main (200 au plus, les plus récents d'abord)
+      responses:
+        '200':
+          description: Demandes sans décision. Le lien n'est JAMAIS ouvert par le serveur ; une personne l'ouvre dans son navigateur.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/ValidationDemandee' }
+  /envoi/validations/{id}/valider:
+    post:
+      operationId: validerValidation
+      summary: "« C'est validé » : les relances reprennent"
+      parameters:
+        - $ref: './commun.yaml#/components/parameters/Identifiant'
+      responses:
+        '200': { $ref: '#/components/responses/Decision' }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '409': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/validations/{id}/abandonner:
+    post:
+      operationId: abandonnerValidation
+      summary: "« Abandonner » : la personne sort de la séquence, rien n'est effacé"
+      parameters:
+        - $ref: './commun.yaml#/components/parameters/Identifiant'
+      responses:
+        '200': { $ref: '#/components/responses/Decision' }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '409': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/validations/{id}/reponse:
+    post:
+      operationId: validationEstUneReponse
+      summary: "« C'est une réponse de la personne » : séquence arrêtée, le message rejoint la file des réponses"
+      parameters:
+        - $ref: './commun.yaml#/components/parameters/Identifiant'
+      responses:
+        '200': { $ref: '#/components/responses/Decision' }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '409': { $ref: './commun.yaml#/components/responses/Erreur' }
 components:
   schemas:
+    ValidationDemandee:
+      type: object
+      required: [id, entreprise, adresse, boite, recue_le, filtre, lien, domaine, texte]
+      properties:
+        id: { type: integer, minimum: 1 }
+        entreprise: { type: [string, 'null'] }
+        adresse: { type: [string, 'null'], description: Adresse visée ; nulle si la fiche ne la porte plus. }
+        boite: { type: string, description: Boîte d'envoi concernée. }
+        recue_le: { $ref: './commun.yaml#/components/schemas/Horodatage' }
+        filtre: { type: string }
+        lien: { type: [string, 'null'], description: "https seulement ; nul si le message n'en donne aucun de sûr." }
+        domaine: { type: [string, 'null'], description: Nom de domaine du lien. }
+        texte: { type: [string, 'null'], description: "Texte du message reçu, sans balise ; nul s'il n'a pas été gardé." }
     ResumeCrm:
       type: object
       description: |
@@ -361,6 +420,16 @@ components:
         libelle: { type: string }
         raison: { type: string }
   responses:
+    Decision:
+      description: Décision enregistrée (rejouer le même geste ne change rien).
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [decision, relances_reprises]
+            properties:
+              relances_reprises: { type: boolean, description: "Faux si la personne est arrêtée, ou sa séquence finie : rien ne repart." }
+              decision: { type: string, enum: [valide, abandonne, reponse] }
     Reponse:
       description: Réponse après le geste, avec le résumé envoyé au CRM.
       content:

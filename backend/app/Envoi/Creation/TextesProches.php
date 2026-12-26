@@ -37,7 +37,7 @@ final class TextesProches
     private function comparer(string $ws, \stdClass $c): ?string
     {
         $autres = DB::table('envoi_campagnes')->where('workspace_id', $ws)->whereIn('statut', self::STATUTS)->where('id', '<>', $c->id)
-            ->orderByDesc('cree_le')->orderBy('id')->limit(self::CAMPAGNES_MAX + 1)->get(['id', 'nom', 'boites', 'saisie', 'sequence_id'])->all();
+            ->orderByDesc('cree_le')->orderBy('id')->limit(self::CAMPAGNES_MAX + 1)->get(['id', 'nom', 'boites'])->all();
         if ($autres === []) {
             return null;
         }
@@ -45,17 +45,21 @@ final class TextesProches
         $autres = array_slice($autres, 0, self::CAMPAGNES_MAX);
         $domaines = $this->domaines($ws, [$c, ...$autres]);
         $mien = $domaines[$c->id];
-        // Même domaine CONNU : un seul expéditeur, rien à dire. Les textes ne sont lus que pour les autres.
-        $autres = array_values(array_filter($autres, static fn (\stdClass $a): bool => $mien === null || $domaines[$a->id] !== $mien));
-        $suites = $this->suites($ws, [$c, ...$autres]);
+        $miennes = $this->suites($ws, $c);
 
         $proches = [];
         $incomparables = [];
         foreach ($autres as $a) {
+            if ($mien !== null && $domaines[$a->id] === $mien) {
+                continue;   // même domaine CONNU : un seul expéditeur, rien à dire ; ses textes ne sont pas lus
+            }
+            // Une campagne à la fois : ses textes sont lus, comparés, puis oubliés.
+            $ligne = DB::table('envoi_campagnes')->where('workspace_id', $ws)->where('id', $a->id)->first(['saisie', 'sequence_id']);
+            $siennes = $ligne === null ? [null] : $this->suites($ws, $ligne);
             $max = 0.0;
             $lisible = true;
-            foreach ($suites[$c->id] as $x) {
-                foreach ($suites[$a->id] as $y) {
+            foreach ($miennes as $x) {
+                foreach ($siennes as $y) {
                     $part = RessemblanceTextes::part($x, $y);
                     $lisible = $lisible && $part !== null;
                     $max = max($max, $part ?? 0.0);
@@ -110,31 +114,29 @@ final class TextesProches
     }
 
     /**
-     * Suites de chaque message de chaque campagne : les étapes figées si la campagne est reliée à sa séquence, sinon la version validée de ses messages.
-     * Un message introuvable donne null (« illisible »), et une campagne a toujours au moins une entrée.
+     * Suites de chaque message d'UNE campagne : les étapes figées si elle est reliée à sa séquence, sinon la version validée de ses messages.
+     * Un message introuvable donne null (« illisible ») ; il y a toujours au moins une entrée.
      *
-     * @param  non-empty-list<\stdClass>  $campagnes
-     * @return array<string, non-empty-list<non-empty-array<string, true>|null>>
+     * @param  \stdClass  $c  au moins `saisie` et `sequence_id`
+     * @return non-empty-list<non-empty-array<string, true>|null>
      */
-    private function suites(string $ws, array $campagnes): array
+    private function suites(string $ws, \stdClass $c): array
     {
-        $sequences = array_values(array_filter(array_column($campagnes, 'sequence_id')));
         $etapes = [];
-        foreach ($sequences === [] ? [] : DB::table('envoi_sequence_etapes')->where('workspace_id', $ws)->whereIn('sequence_id', $sequences)->orderBy('rang')->get(['sequence_id', 'sujet', 'corps']) as $e) {
-            $etapes[$e->sequence_id][] = RessemblanceTextes::suites((string) $e->sujet, (string) $e->corps);
+        foreach ($c->sequence_id === null ? [] : DB::table('envoi_sequence_etapes')->where('workspace_id', $ws)->where('sequence_id', $c->sequence_id)->orderBy('rang')->get(['sujet', 'corps']) as $e) {
+            $etapes[] = RessemblanceTextes::suites((string) $e->sujet, (string) $e->corps);
         }
-        $ids = array_values(array_unique(array_filter(array_merge(...array_map(self::messages(...), $campagnes)))));
+        if ($etapes !== []) {
+            return $etapes;
+        }
+        $messages = self::messages($c);
+        $ids = array_values(array_unique(array_filter($messages)));
         $modeles = $ids === [] ? [] : DB::table('envoi_modeles as m')
             ->join('envoi_modele_versions as v', fn ($j) => $j->on('v.workspace_id', 'm.workspace_id')->on('v.modele_id', 'm.id')->on('v.numero', 'm.version_validee'))
             ->where('m.workspace_id', $ws)->whereIn('m.id', $ids)->get(['m.id', 'v.objet', 'v.corps'])
             ->mapWithKeys(static fn (\stdClass $v): array => [(string) $v->id => RessemblanceTextes::suites((string) $v->objet, (string) $v->corps)])->all();
-        $sortie = [];
-        foreach ($campagnes as $c) {
-            $prevus = array_map(static fn (?string $id): ?array => $modeles[$id ?? ''] ?? null, self::messages($c));
-            $sortie[$c->id] = $etapes[$c->sequence_id ?? ''] ?? ($prevus === [] ? [null] : $prevus);
-        }
 
-        return $sortie;
+        return $messages === [] ? [null] : array_map(static fn (?string $id): ?array => $modeles[$id ?? ''] ?? null, $messages);
     }
 
     /** @return list<string|null> message type de chaque étape saisie ; null = étape illisible */

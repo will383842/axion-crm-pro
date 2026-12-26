@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use RuntimeException;
 use Tests\Support\BancCampagne;
 use Tests\Support\ConfirmationForteAccordee;
 use Tests\Support\EspionneFluxBanc;
@@ -231,9 +232,9 @@ test('la campagne n’est jamais comparée à elle-même', function () {
     expect(app(TextesProches::class)->detail($this->ws, $c))->toBeNull();
 });
 
-test('campagne d’un autre espace : jamais lue', function (bool $roleApplicatif) {
+test('campagne d’un autre espace : jamais lue', function (bool $roleApplicatif, string $statut) {
     $ailleurs = BancCampagne::espace();
-    txpAutre(ws: $ailleurs->ws, boites: [txpBoite($ailleurs->ws, 'ailleurs.example.test')], nom: 'Secret d’un autre espace');
+    txpAutre($statut, ws: $ailleurs->ws, boites: [txpBoite($ailleurs->ws, 'ailleurs.example.test')], nom: 'Secret d’un autre espace');
     txpBrouillon();
     $c = DB::table('envoi_campagnes')->where('id', $this->id)->first();
     if ($roleApplicatif) {   // rôle non-propriétaire : la RLS s'applique. Sans lui, seul le filtre écrit dans la requête protège.
@@ -249,22 +250,56 @@ test('campagne d’un autre espace : jamais lue', function (bool $roleApplicatif
         }
     }
     expect($detail)->toBeNull()->and($temoin)->toContain('Secret d’un autre espace');
-})->with(['rôle axion_app' => true, 'rôle propriétaire' => false]);
+})->with(['rôle axion_app' => true, 'rôle propriétaire' => false])->with(['programmee', 'en_cours']);
 
 // ── Ne rien bloquer ─────────────────────────────────────────────────────────
 
-test('l’alerte ne bloque ni la validation ni le lancement', function () {
-    $modele = DB::table('envoi_campagnes')->where('id', $this->banc->campagne(2, 1))->first();
-    DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->update(['statut' => 'arretee', 'motif_arret' => 'essai']);
+/** Brouillon prêt à valider, sur une vraie liste de 2 entreprises. */
+function txpPret(): string
+{
+    $t = test();
+    $modele = DB::table('envoi_campagnes')->where('id', $t->banc->campagne(2, 1))->first();
+    DB::table('envoi_inscriptions')->where('workspace_id', $t->ws)->update(['statut' => 'arretee', 'motif_arret' => 'essai']);
+
+    return txpBrouillon(boites: [], cible: (array) json_decode((string) $modele->cible, true));
+}
+
+/** Code demandé puis saisi, par les routes. */
+function txpValider(string $id): void
+{
+    test()->postJson(TXP . "/{$id}/validation/code")->assertOk();
+    preg_match('/\b(\d{6})\b/', Mail::sent(CourrielTransactionnel::class)->last()->corps, $m);
+    test()->postJson(TXP . "/{$id}/valider", ['code' => $m[1]])->assertOk();
+    expect(DB::table('envoi_campagnes')->where('id', $id)->value('statut'))->toBe('programmee');
+}
+
+test('la comparaison échoue : alerte prudente à l’écran, et la validation ne l’appelle jamais', function (string $panne) {
     txpAutre();
-    $id = txpBrouillon(boites: [], cible: (array) json_decode((string) $modele->cible, true));
+    $appels = 0;
+    app()->bind(TextesProches::class, function () use (&$appels, $panne): never {
+        $appels++;
+        if ($panne === 'erreur SQL') {
+            DB::select('SELECT 1 / 0');   // annule la transaction en cours si rien ne l'isole
+        }
+        throw new RuntimeException('panne simulée');
+    });
+    $id = txpPret();   // création et étapes
+    expect($appels)->toBe(0);
+    $r = $this->getJson(TXP . "/{$id}/controles")->assertOk()->assertJsonPath('bloquants', 0);
+    $a = array_column($r->json('controles'), null, 'code')['textes_proches'];
+    expect($appels)->toBe(1)->and($a['etat'])->toBe('attention')->and($a['detail'])->toContain('Comparaison impossible')->not->toContain('panne');
+
+    txpValider($id);
+    expect($appels)->toBe(1);
+})->with(['exception', 'erreur SQL']);
+
+test('l’alerte ne bloque ni la validation ni le lancement', function () {
+    txpAutre();
+    $id = txpPret();
     expect(txpAlerte()['etat'] ?? null)->toBe('attention');
     $this->getJson(TXP . "/{$id}/controles")->assertOk()->assertJsonPath('bloquants', 0);
 
-    $this->postJson(TXP . "/{$id}/validation/code")->assertOk();
-    preg_match('/\b(\d{6})\b/', Mail::sent(CourrielTransactionnel::class)->last()->corps, $m);
-    $this->postJson(TXP . "/{$id}/valider", ['code' => $m[1]])->assertOk();
-    expect(DB::table('envoi_campagnes')->where('id', $id)->value('statut'))->toBe('programmee');
+    txpValider($id);
 
     // Les minutes d'annulation se comptent à l'heure de la base : on recule la validation journalisée au lieu d'attendre.
     DB::statement('SET session_replication_role = replica');

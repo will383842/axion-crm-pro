@@ -13,6 +13,9 @@ final class RessemblanceTextes
     /** Mots consécutifs par suite : assez long pour ignorer les tournures courantes, assez court pour survivre à un prénom changé. */
     public const MOTS_PAR_SUITE = 5;
 
+    /** Mots comparés par message, les premiers : un message fait quelques centaines de mots ; au-delà, on borne le calcul et la mémoire. */
+    public const MOTS_MAX = 2000;
+
     /** Part de suites communes à partir de laquelle deux textes sont « presque les mêmes » (décision du lot P-C : 80 %, atteint = alerte). */
     public const SEUIL = 0.8;
 
@@ -23,7 +26,7 @@ final class RessemblanceTextes
      */
     public static function suites(string $objet, string $corps): ?array
     {
-        $mots = self::mots($objet . "\n" . $corps);
+        $mots = array_slice(self::mots($objet . "\n" . $corps), 0, self::MOTS_MAX);
         $suites = [];
         for ($i = 0, $n = count($mots) - self::MOTS_PAR_SUITE; $i <= $n; $i++) {
             $suites[implode(' ', array_slice($mots, $i, self::MOTS_PAR_SUITE))] = true;

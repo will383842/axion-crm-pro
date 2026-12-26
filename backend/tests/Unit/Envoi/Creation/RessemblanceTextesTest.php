@@ -63,3 +63,9 @@ test('le seuil est atteint à 80 % tout juste, pas en dessous', function () {
         // 5 suites, 4 communes : 80 % calculés, et non posés à la main.
         ->and(RessemblanceTextes::proche(RessemblanceTextes::part(array_fill_keys(['a', 'b', 'c', 'd', 'e'], true), array_fill_keys(['a', 'b', 'c', 'd', 'x'], true)) ?? 0.0))->toBeTrue();
 });
+
+test('un texte très long est borné : seuls les premiers mots sont comparés', function () {
+    $long = implode(' ', array_map(static fn (int $i): string => "mot{$i}", range(1, RessemblanceTextes::MOTS_MAX + 500)));
+    expect(RessemblanceTextes::suites('', $long))->toHaveCount(RessemblanceTextes::MOTS_MAX - RessemblanceTextes::MOTS_PAR_SUITE + 1)
+        ->and(RessemblanceTextes::suites('', $long))->not->toHaveKey('mot2001 mot2002 mot2003 mot2004 mot2005');
+});

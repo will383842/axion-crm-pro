@@ -227,3 +227,13 @@ test('verrou de l’espace : une demande de code attend qu’une autre écriture
         $nettoyer();
     }
 });
+
+test('une clé hors format ne s’écrit jamais au journal : personne ne prend d’avance la clé du frein', function () {
+    $id = csPret($this);
+    $prise = "frein:{$id}:99";
+    $code = csCode($this, $id, $prise);
+    $this->actingAs($this->owner)->postJson(CS . "/{$id}/valider", ['code' => $code], ['Idempotency-Key' => "frein:{$id}:100"])->assertOk();
+    $this->actingAs($this->owner)->postJson("/api/v1/envoi/campagnes/{$id}/annuler-validation", [], ['Idempotency-Key' => "frein:{$id}:101"])->assertOk();
+    $cles = DB::table('envoi_campagnes_journal')->where('campagne_id', $id)->pluck('cle_idempotence');
+    expect($cles->count())->toBeGreaterThan(2)->and($cles->filter(fn ($c) => str_starts_with($c, 'frein:'))->values()->all())->toBe([]);
+});

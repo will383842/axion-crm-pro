@@ -96,7 +96,7 @@ final class GestesCampagne
             if ($this->chauffe->pausesActives($ws, new DateTimeImmutable('now')) !== []) {
                 throw CampagneRefusee::frein('frein_pause_automatique', 'Reprise impossible : une pause automatique est active (frein de réputation ou de chauffe).');
             }
-            if ($this->depot->transitionner($ws, $id, 'en_cours', (int) $c->version, $auteur, $motif, $cle ?? "auto-{$motif}-{$id}-{$c->version}")) {
+            if ($this->depot->transitionner($ws, $id, 'en_cours', (int) $c->version, $auteur, $motif, $cle ?? "auto:{$motif}:{$id}:{$c->version}")) {
                 $this->relancerSequence($ws, (string) $c->sequence_id, 'campagne:' . $motif);
             }
 
@@ -217,7 +217,7 @@ final class GestesCampagne
             if ($c->sequence_id !== null) {
                 $this->verrouSequence($ws, (string) $c->sequence_id);   // le déclencheur écrira le geste « pause » de la séquence
             }
-            $fait = $this->depot->transitionner($ws, $id, $vers, (int) $c->version, $auteur, $geste, $cle ?? "auto-{$geste}-{$id}-{$c->version}");
+            $fait = $this->depot->transitionner($ws, $id, $vers, (int) $c->version, $auteur, $geste, $cle ?? "auto:{$geste}:{$id}:{$c->version}");
             if ($fait && $clore) {
                 $this->cloture->clore($ws, $id, new DateTimeImmutable('now'));   // rejeu (false) : déjà fait, rien à fermer ici
             }

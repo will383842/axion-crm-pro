@@ -147,4 +147,12 @@ Dans aucune page ouverte depuis B, un nom de fiche de A n'a été trouvé (reche
 
 - `recette-pile-v1-v2.spec.ts` : contact, panne puis reprise, note, corbeille, retour avec l'historique. 9 verts, deux fois, en 36 s au plus, contre cette pile.
 - `companies.spec.ts` (joué en CI) : la page 2 tient au rechargement et au retour arrière. 18 verts (9 essais, deux fois).
-- Aucun essai rouge n'est poussé pour t1 à t21 : chacun est à écrire avec son correctif.
+- Correctifs : voir § 8.
+
+## 8. Correctifs du 26/12/2026
+
+- **t1, t2, t3 corrigés**, rejoués à l'écran contre la vraie pile (trois essais de plus dans `recette-pile-v1-v2.spec.ts`).
+- Corrigés aussi : t4, t7, t8, t9, t10, t12, t13, t14 (champs cités), t16, t17, t18, t19. Essais : `DefautsTransversaleTest.php`, `DefautsTransversale.test.tsx`.
+- Suites : t5, t6, t11, t15, t20, t21.
+- Même défaut que t3, non traité : réglages de l'espace, liste manuelle, réglage d'un segment, secteurs, réglages d'un site de collecte,
+  démarche d'un événement, démarche d'une fédération.

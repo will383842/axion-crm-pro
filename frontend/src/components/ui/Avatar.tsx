@@ -16,7 +16,7 @@ export function Avatar({
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
-    .map((s) => s[0]?.toUpperCase() ?? '')
+    .map((s) => [...s][0]?.toUpperCase() ?? '')
     .join('') || '?';
 
   // Couleur déterministe depuis le nom (hue 0-360)

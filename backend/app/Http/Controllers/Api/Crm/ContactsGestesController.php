@@ -54,7 +54,13 @@ class ContactsGestesController extends ConsoleController
             $this->refuserSiVersionPerimee($request, $actuel);
         }
 
-        $r = WorkspaceContext::run($workspaceId, fn () => (new GestesContact)->modifier($workspaceId, (int) $contactId, $champs));
+        $r = WorkspaceContext::run($workspaceId, fn () => (new GestesContact)->modifier(
+            $workspaceId,
+            (int) $contactId,
+            $champs,
+            // Revérifié ligne verrouillée : deux enregistrements simultanés ne passent pas tous les deux.
+            fn (Contact $verrouillee) => $this->refuserSiVersionPerimee($request, $verrouillee),
+        ));
 
         if ($r['etat'] === 'ok') {
             return response()->json(['data' => $this->projeter($r['contact'], $r['opposition'])] + ['opposition' => $r['opposition']]);
@@ -467,6 +473,8 @@ class ContactsGestesController extends ConsoleController
         return [
             'opposition' => $opposition,
             'id' => $c->id,
+            // t8 : la clé suit l'adresse ; l'écran s'en sert pour rester sur la fiche.
+            'person_key' => $c->person_key,
             'first_name' => $c->first_name,
             'last_name' => $c->last_name,
             'role' => $c->role,

@@ -7,15 +7,16 @@
  * Une saisie manuelle marque la fiche : l'import du statut de relation
  * (`crm:relations:importer`) ne la touchera plus.
  *
- * L'appelant la monte avec une `key` tirée des valeurs lues : une fiche
- * rechargée remet les deux listes à l'état de la base.
+ * La saisie garde la version de la fiche au PREMIER changement (t3) : une fiche relue entre-temps ne l'efface pas et ne la rajeunit pas ;
+ * le serveur la refuse alors (409) et l'écran propose de recharger.
  */
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
-import { Button, Card, CardEyebrow, CardHeader, CardTitle } from '@/components/ui';
+import { Button, Card, CardEyebrow, CardHeader, CardTitle, FicheModifieeAilleurs } from '@/components/ui';
 import { api } from '@/lib/api';
+import { enteteVersion, estConflitDeVersion } from '@/lib/version';
 import { JOIGNABILITES } from '@/lib/referentiels.generated';
 import {
   LIFECYCLE_LABELS,
@@ -34,27 +35,36 @@ export interface RelationCardProps {
   lifecycleStage: LifecycleStage;
   saisieManuelleLe: string | null | undefined;
   joignabilite: string | null | undefined;
+  version: string | null | undefined;
 }
 
 function statutErreur(err: unknown): number | undefined {
   return (err as { response?: { status?: number } }).response?.status;
 }
 
-export function RelationCard({ companyId, relationType, lifecycleStage, saisieManuelleLe, joignabilite }: RelationCardProps) {
+export function RelationCard({ companyId, relationType, lifecycleStage, saisieManuelleLe, joignabilite, version }: RelationCardProps) {
   const qc = useQueryClient();
   const lectureSeule = useMesPermissions().refuse('modifier');
-  const [type, setType] = useState<RelationType>(relationType);
-  const [etape, setEtape] = useState<LifecycleStage>(lifecycleStage);
+  const lue = { type: relationType, etape: lifecycleStage, version };
+  const [saisie, setSaisie] = useState<typeof lue | null>(null);
+  const { type, etape } = saisie ?? lue;
 
+  const relireFiche = async () => {
+    await qc.invalidateQueries({ queryKey: ['company', String(companyId)] });
+    setSaisie(null);
+  };
+  const recharger = useMutation({ mutationFn: relireFiche, onSuccess: () => enregistrer.reset() });
   const enregistrer = useMutation({
     mutationFn: async (): Promise<void> => {
-      await api.put(`/companies/${companyId}/relation`, { relation_type: type, lifecycle_stage: etape });
+      await api.put(`/companies/${companyId}/relation`, { relation_type: type, lifecycle_stage: etape }, enteteVersion((saisie ?? lue).version));
     },
-    onSuccess: () => {
+    // La fiche relue d'abord, la saisie rendue ensuite : le bouton reste occupé, un second clic n'enverrait pas l'ancienne version.
+    onSuccess: async () => {
       toast.success('Relation enregistrée');
-      void qc.invalidateQueries({ queryKey: ['company', String(companyId)] });
+      await relireFiche();
     },
     onError: (err: unknown) => {
+      if (estConflitDeVersion(err)) return;
       if (statutErreur(err) === 403) {
         toast.error('Droit insuffisant (lecture seule)');
         return;
@@ -82,9 +92,9 @@ export function RelationCard({ companyId, relationType, lifecycleStage, saisieMa
           <select
             aria-label="Type de relation"
             className={SELECT_CLASSES}
-            disabled={lectureSeule}
+            disabled={lectureSeule || enregistrer.isPending}
             value={type}
-            onChange={(e) => setType(e.target.value as RelationType)}
+            onChange={(e) => setSaisie({ ...(saisie ?? lue), type: e.target.value as RelationType })}
           >
             {(Object.keys(RELATION_TYPE_LABELS) as RelationType[]).map((code) => (
               <option key={code} value={code}>{RELATION_TYPE_LABELS[code]}</option>
@@ -98,9 +108,9 @@ export function RelationCard({ companyId, relationType, lifecycleStage, saisieMa
           <select
             aria-label="Étape"
             className={SELECT_CLASSES}
-            disabled={lectureSeule}
+            disabled={lectureSeule || enregistrer.isPending}
             value={etape}
-            onChange={(e) => setEtape(e.target.value as LifecycleStage)}
+            onChange={(e) => setSaisie({ ...(saisie ?? lue), etape: e.target.value as LifecycleStage })}
           >
             {(Object.keys(LIFECYCLE_LABELS) as LifecycleStage[]).map((code) => (
               <option key={code} value={code}>{LIFECYCLE_LABELS[code]}</option>
@@ -112,6 +122,7 @@ export function RelationCard({ companyId, relationType, lifecycleStage, saisieMa
             ? `Posée à la main le ${new Date(saisieManuelleLe).toLocaleString('fr-FR')} : l’import ne la modifiera plus.`
             : 'Jamais posée à la main : l’import du site peut la faire progresser, jamais reculer.'}
         </p>
+        {estConflitDeVersion(enregistrer.error) ? <FicheModifieeAilleurs enCours={recharger.isPending} onRecharger={() => recharger.mutate()} /> : null}
         <Button
           droit="modifier"
           variant="secondary"

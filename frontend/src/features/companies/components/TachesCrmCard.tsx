@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
 import { Button, Card, CardEyebrow, CardHeader, CardTitle, Input } from '@/components/ui';
+import { useUneFois } from '@/hooks/useUneFois';
 import { api, messageApiLisible } from '@/lib/api';
 
 export interface TacheCrm {
@@ -41,7 +42,9 @@ export function TachesCrmCard({ companyId }: { companyId: number }) {
       (await api.get<{ data: TacheCrm[] }>(`/companies/${companyId}/taches`)).data.data,
   });
 
+  const uneFois = useUneFois();
   const ajouter = useMutation({
+    onSettled: () => uneFois.liberer(),
     mutationFn: async () =>
       api.post(`/companies/${companyId}/taches`, {
         title: intitule.trim(),
@@ -132,7 +135,7 @@ export function TachesCrmCard({ companyId }: { companyId: number }) {
           className="mt-3 space-y-2"
           onSubmit={(e) => {
             e.preventDefault();
-            if (intitule.trim().length >= 3) ajouter.mutate();
+            if (intitule.trim().length >= 3) uneFois.lancer(() => ajouter.mutate());
           }}
         >
           <Input

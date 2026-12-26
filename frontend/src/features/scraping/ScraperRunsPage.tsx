@@ -661,27 +661,20 @@ function RunRow({
 
   return (
     <div
-      role="button"
-      tabIndex={0}
+      // t17 : la ligne reste cliquable à la souris ; au clavier, c'est le nom qui ouvre le détail (jamais un bouton dans un bouton).
       onClick={onOpenDetail}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onOpenDetail();
-        }
-      }}
       data-testid={`run-row-${run.id}`}
       data-run-id={run.id}
       className={cn(
         'grid cursor-pointer items-center gap-3 px-4 py-3 text-sm transition-colors',
-        'hover:bg-slate-50 dark:hover:bg-slate-800/40 focus:outline-none focus-visible:bg-slate-50 dark:focus-visible:bg-slate-800/40',
+        'hover:bg-slate-50 dark:hover:bg-slate-800/40',
       )}
       // TABLEAU-DEFILABLE: enferme par ScraperRunsPage.tsx — cette ligne est
       // montee a l'interieur du <TableScroll> de la liste, pas ici.
       style={{ gridTemplateColumns: RUNS_GRID }}
     >
       <div className="min-w-0 truncate font-medium text-slate-900 dark:text-white" title={run.source}>
-        {run.source}
+        <button type="button" className="max-w-full truncate text-left" onClick={(e) => { e.stopPropagation(); onOpenDetail(); }}>{run.source}</button>
       </div>
       <div className="text-xs text-slate-600 tabular-nums dark:text-slate-400">{getZone(run)}</div>
       <div>

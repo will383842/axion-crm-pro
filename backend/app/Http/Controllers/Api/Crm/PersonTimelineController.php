@@ -11,6 +11,8 @@ use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Opposition\StatutTelephone;
 use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Telephone\EtatAppel;
+use App\Http\Controllers\Concerns\VerrouOptimiste;
+use App\Models\Contact;
 use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
@@ -39,6 +41,8 @@ use Illuminate\Support\Facades\DB;
  */
 class PersonTimelineController extends ConsoleController
 {
+    use VerrouOptimiste;
+
     private const MAX_ACTIVITIES = 200;
 
     public function show(Request $request, string $personKey): JsonResponse
@@ -205,8 +209,12 @@ class PersonTimelineController extends ConsoleController
             $telephone = (new EtatAppel)->pourContact($workspaceId, (int) $c->id);
             $toutOppose = $canaux !== [] && count(array_filter($canaux, static fn (array $k): bool => $k['etat'] === 'oppose')) === count($canaux);
 
+            $modele = Contact::withTrashed()->where('workspace_id', $workspaceId)->find((int) $c->id);
+
             return [
                 'contact_id' => (int) $c->id,
+                // t3 : à renvoyer en `If-Match` avec une modification ; périmée, elle est refusée (409).
+                'version' => $modele === null ? null : $this->jetonDeVersion($modele),
                 'first_name' => (string) ($c->first_name ?? ''),
                 'last_name' => (string) $c->last_name,
                 'email' => MasquageCoordonnees::requis() ? (string) MasquageCoordonnees::email($courriel) : (string) $courriel,

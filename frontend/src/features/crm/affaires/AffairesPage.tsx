@@ -157,7 +157,7 @@ function AffairesPageDemo() {
         <QueryErrorState error={error} contexte="vos affaires" onRetry={() => void refetch()} />
       ) : vide ? (
         <Card padding="lg">
-          <EmptyState title="Aucune affaire" description="Passez une entreprise en « Opportunité » pour créer une affaire." icon={<Briefcase />} />
+          <EmptyState title="Aucune affaire" description="Ouvrez une entreprise, passez-la en « Opportunité », puis cliquez sur « Créer une affaire »." icon={<Briefcase />} />
         </Card>
       ) : data !== undefined && resume !== null ? (
         <>

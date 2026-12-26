@@ -12,6 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ListChecks, Plus, RotateCcw } from 'lucide-react';
 import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
+import { useUneFois } from '@/hooks/useUneFois';
 import { api } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
 import { chargerListes, creerListe, messageServeur, type ListeManuelle } from './listes';
@@ -28,7 +29,9 @@ export function ListesManuellesPage() {
     queryFn: () => chargerListes({ corbeille }),
   });
 
+  const uneFois = useUneFois();
   const creation = useMutation({
+    onSettled: () => uneFois.liberer(),
     mutationFn: () => creerListe(nom.trim(), description.trim()),
     onSuccess: (l) => {
       toast.success(`Liste « ${l.nom} » créée.`);
@@ -63,7 +66,7 @@ export function ListesManuellesPage() {
           className="flex flex-wrap items-end gap-3"
           onSubmit={(e) => {
             e.preventDefault();
-            if (nom.trim() !== '') creation.mutate();
+            if (nom.trim() !== '') uneFois.lancer(() => creation.mutate());
           }}
         >
           <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">

@@ -30,6 +30,8 @@ interface UserRow {
   email: string;
   name: string;
   current_workspace_id?: string | null;
+  /** Rendu par le serveur ; la démo donne encore la date (`totp_enabled_at`). */
+  two_factor_enabled?: boolean;
   totp_enabled_at?: string | null;
   first_login_completed_at?: string | null;
   last_login_at?: string | null;
@@ -426,7 +428,7 @@ export function UsersPage() {
                 </div>
                 {large ? (
                   <div>
-                    {u.totp_enabled_at ? (
+                    {u.two_factor_enabled ?? Boolean(u.totp_enabled_at) ? (
                       <StatusPill tone="success">
                         <ShieldCheck className="-ml-0.5 mr-0.5 h-3 w-3" /> Activé
                       </StatusPill>
@@ -457,11 +459,13 @@ export function UsersPage() {
                     <>
                       <select
                         aria-label={`Rôle de ${u.name}`}
-                        value={(u.roles ?? [])[0] ?? 'viewer'}
+                        value={(u.roles ?? [])[0] ?? ''}
                         onChange={(e) => roleMut.mutate({ id: u.id, role: e.target.value })}
                         disabled={roleMut.isPending}
                         className="h-8 max-w-full rounded-lg bg-white px-2 text-xs text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
                       >
+                        {/* Aucun rôle lu : le dire, plutôt qu'afficher « Lecteur ». */}
+                        {(u.roles ?? []).length === 0 ? <option value="" disabled>Aucun rôle</option> : null}
                         {ROLE_OPTIONS.map((o) => (
                           <option key={o.value} value={o.value}>
                             {o.label}

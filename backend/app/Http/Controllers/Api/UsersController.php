@@ -50,19 +50,13 @@ class UsersController extends ApiController
                 // casse. Meme derive de schema que l'enrolement 2FA (F35-002).
                 // On selectionne la colonne qui existe ; l'etat 2FA s'en deduit.
                 ->select(['id', 'email', 'name', 'current_workspace_id', 'first_login_completed_at', 'totp_enabled_at', 'last_login_at'])
+                // Rôles de CET espace (équipe Spatie posée par `SetCurrentWorkspace`), en une requête.
+                ->with('roles')
                 ->orderBy('name')
                 ->limit(200)
                 ->get();
 
-            return $this->ok(['data' => $users->map(fn (User $u) => [
-                'id' => $u->id,
-                'email' => $u->email,
-                'name' => $u->name,
-                'current_workspace_id' => $u->current_workspace_id,
-                'first_login_completed_at' => $u->first_login_completed_at,
-                'two_factor_enabled' => $u->twoFactorEnabled(),
-                'last_login_at' => $u->last_login_at,
-            ])->all()]);
+            return $this->ok(['data' => $users->map(fn (User $u) => $this->vue($u))->all()]);
         } catch (\Throwable $e) {
             PanneSansCoordonnee::journaliser('users.index failed', $e);
 
@@ -499,6 +493,8 @@ class UsersController extends ApiController
             'first_login_completed_at' => $u->first_login_completed_at,
             'two_factor_enabled' => $u->twoFactorEnabled(),
             'last_login_at' => $u->last_login_at,
+            // Les rôles qui s'appliquent vraiment ici, comme dans `/auth/me` ; aucun : liste vide, jamais « Lecteur ».
+            'roles' => $u->getRoleNames()->values()->all(),
         ];
     }
 }

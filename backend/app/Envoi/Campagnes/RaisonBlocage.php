@@ -5,6 +5,8 @@ namespace App\Envoi\Campagnes;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\FeuVert\ListeFeuVert;
+use App\Envoi\Gardes\DomainesReserves;
+use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\JourEnvoi;
 use App\Services\Audiences\SuiviCalcul;
 use Carbon\CarbonImmutable;
@@ -14,7 +16,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * B8-A — « campagne bloquée, pourquoi ». LECTURE SEULE : aucune écriture, aucun geste. À appeler DANS un `WorkspaceContext::run`.
  * Une campagne `programmee`, `en_cours` ou `en_pause` reçoit au plus UNE raison, la première vraie dans cet ordre fermé :
- * reglage_non_applique, preparation_bloquee, aucun_destinataire, segment_incomplet, frein_arret_general, frein_pause_automatique, domaine_non_regle, sequence_en_pause.
+ * reglage_non_applique, preparation_bloquee, aucun_destinataire, segment_incomplet, frein_arret_general, frein_pause_automatique, domaine_non_regle, domaine_reserve_clients, sequence_en_pause.
  * Tout autre statut : null. Un nombre CONSTANT de requêtes par page (matérialisations, derniers gestes, freins : une lecture chacun).
  * Aucune adresse, aucun nom de personne dans les messages.
  */
@@ -138,6 +140,8 @@ final class RaisonBlocage
                 $sortie[$c->id] = ['code' => 'frein_pause_automatique', 'message' => $freins['absence_seule'] ? 'Le mode absence est actif : rien ne part tant qu’il n’est pas levé, dans les réglages d’envoi.' : 'Une pause automatique est active (réputation ou chauffe) : rien ne part tant qu’elle n’est pas levée.'];
             } elseif ($freins['domaines'] !== []) {
                 $sortie[$c->id] = ['code' => 'domaine_non_regle', 'message' => self::messageDomaines($freins['domaines'])];
+            } elseif ($freins['tous_reserves']) {
+                $sortie[$c->id] = ['code' => EnvoiAutorise::DOMAINE_RESERVE_CLIENTS, 'message' => 'Tous vos domaines de prospection sont réservés aux clients : rien ne part, les destinataires attendent. Ajoutez un domaine de prospection (Envoi, Domaines) ou changez le réglage.'];
             } elseif ($c->statut === 'en_cours' && ($dernier[(string) $c->sequence_id] ?? null) === 'pause') {
                 $sortie[$c->id] = ['code' => 'sequence_en_pause', 'message' => 'La séquence de la campagne est en pause : reprenez la campagne pour relancer les envois.'];
             }
@@ -163,16 +167,18 @@ final class RaisonBlocage
         return self::MESSAGES_MOTIF[(string) $motif] ?? 'La préparation de la campagne est bloquée.';
     }
 
-    /** @return array{arret_general: bool, pause_automatique: bool, absence_seule: bool, domaines: list<string>} */
+    /** @return array{arret_general: bool, pause_automatique: bool, absence_seule: bool, domaines: list<string>, tous_reserves: bool} */
     private function freins(string $ws): array
     {
         $pauses = app(DepotChauffe::class)->pausesActives($ws, new DateTimeImmutable('now'));
+        $prospection = DB::table('envoi_domaines')->where('workspace_id', $ws)->where('flux', 'prospection')->pluck('nom');
 
         return [
             'arret_general' => app(DepotSocle::class)->toutArreter($ws),
             'pause_automatique' => $pauses !== [],
             'absence_seule' => array_filter($pauses, static fn (object $p): bool => $p->motif !== 'absence') === [],
             'domaines' => self::domainesNonRegles($ws),
+            'tous_reserves' => $prospection->isNotEmpty() && $prospection->every(static fn (mixed $nom): bool => DomainesReserves::contient((string) $nom)),
         ];
     }
 

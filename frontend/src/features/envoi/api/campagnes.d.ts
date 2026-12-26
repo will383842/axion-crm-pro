@@ -272,12 +272,12 @@ export interface components {
         CampagneSuivi: {
             /**
              * @description « Bloquée, pourquoi » (B8-A) : la première raison vraie, dans l'ordre fermé reglage_non_applique, preparation_bloquee,
-             *     aucun_destinataire, segment_incomplet, frein_arret_general, frein_pause_automatique, domaine_non_regle, sequence_en_pause. Nul hors des statuts
+             *     aucun_destinataire, segment_incomplet, frein_arret_general, frein_pause_automatique, domaine_non_regle, domaine_reserve_clients, sequence_en_pause. Nul hors des statuts
              *     programmee, en_cours et en_pause, et quand rien ne bloque. Le message ne contient ni adresse ni nom de personne.
              */
             blocage?: {
                 /** @enum {string} */
-                code: "reglage_non_applique" | "preparation_bloquee" | "aucun_destinataire" | "segment_incomplet" | "frein_arret_general" | "frein_pause_automatique" | "domaine_non_regle" | "sequence_en_pause";
+                code: "reglage_non_applique" | "preparation_bloquee" | "aucun_destinataire" | "segment_incomplet" | "frein_arret_general" | "frein_pause_automatique" | "domaine_non_regle" | "domaine_reserve_clients" | "sequence_en_pause";
                 message: string;
             } | null;
             boites: components["schemas"]["Identifiant"][];

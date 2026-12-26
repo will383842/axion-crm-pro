@@ -10,6 +10,7 @@ use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Origines\RequetesOrigines;
+use App\Envoi\Gardes\AdressesClientes;
 use App\Services\Audiences\SuiviCalcul;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -42,10 +43,15 @@ final class SelectionDestinataires
 
     public const DELAI_SQL_MS = 3000;
 
-    public const MOTIFS = ['opposition', 'rgpd_en_cours', 'presse', 'client_console', 'deja_en_sequence', 'doublon',
+    /** Fiche au stade client, ou adresse portée par n'importe quelle fiche cliente de l'espace (`AdressesClientes`). */
+    public const CLIENT = 'client';
+
+    public const MOTIFS = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', 'doublon',
         'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', 'hors_reseau'];
 
-    public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', 'client_console', 'deja_en_sequence', 'doublon', DementiPresentation::MOTIF]; // ordre strict
+    public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', 'doublon', DementiPresentation::MOTIF]; // ordre strict
+
+    private const FICHE_CLIENT = "(o.lifecycle_stage IS NOT DISTINCT FROM '" . AdressesClientes::ETAPE . "') AS fiche_client";
 
     /** V3-05 : présentation démentie, compté à part (jamais une opposition). */
     private const DEMENTI = "(c.metadata ->> '" . DementiPresentation::MARQUE . "' IS NOT NULL)";
@@ -339,7 +345,9 @@ final class SelectionDestinataires
                 }
             }
             if ($choisi === null) {
-                if ($u['candidats'] === []) {
+                if ($u['candidats'] === [] && ($u['fiche_client'] ?? false)) {
+                    $this->compter($compteurs, self::CLIENT);
+                } elseif ($u['candidats'] === []) {
                     $this->compter($compteurs, 'sans_contact');
                     if ($u['generique_disponible']) {
                         $compteurs['sans_contact_generique_disponible']++;
@@ -445,7 +453,7 @@ final class SelectionDestinataires
         return ['entreprise_id' => (int) $c->o_id, 'siren' => $c->siren === null ? null : (string) $c->siren, 'ciblee' => true, 'siren_oppose' => false,
             'candidats' => [['contact_id' => (int) $c->id, 'entreprise_id' => (int) $c->o_id, 'email' => (string) $c->email, 'siren' => $c->siren === null ? null : (string) $c->siren,
                 'exclu' => $exclusions->touches([$c->denomination, $c->enseigne], [$c->website, $c->domaine_general], (string) $c->email),
-                'presse' => self::vrai($c->contact_presse) || self::vrai($c->fiche_presse), 'dementi' => self::vrai($c->dementi)]]];
+                'presse' => self::vrai($c->contact_presse) || self::vrai($c->fiche_presse), 'client' => self::vrai($c->fiche_client), 'dementi' => self::vrai($c->dementi)]]];
     }
 
     /**
@@ -467,7 +475,7 @@ final class SelectionDestinataires
         $generiques = [];
         $generique = $e['a_generique_fiche'];
         foreach ($e['contacts'] as $k) {
-            $candidat = ['contact_id' => $k['contact_id'], 'entreprise_id' => $e['id'], 'email' => $k['email'], 'siren' => $e['siren'], 'presse' => $k['contact_presse'] || $e['fiche_presse'], 'dementi' => $k['dementi'],
+            $candidat = ['contact_id' => $k['contact_id'], 'entreprise_id' => $e['id'], 'email' => $k['email'], 'siren' => $e['siren'], 'presse' => $k['contact_presse'] || $e['fiche_presse'], 'client' => $e['fiche_client'], 'dementi' => $k['dementi'],
                 'exclu' => $exclusions->touches($e['noms'], $e['sites'], $k['email'])];
             if (QualificationEmail::type($k['email']) !== 'nominatif') {
                 $generique = true;
@@ -482,7 +490,7 @@ final class SelectionDestinataires
         // Repli seulement sans aucun nommé (même exclu : un générique ne contourne jamais une exclusion) et sans troncature (on ne sait pas).
         $repli = $repliOuvert && $candidats === [] && count($e['contacts']) < self::CONTACTS_PAR_ENTREPRISE ? RepliGenerique::choisir($generiques) : null;
 
-        return ['entreprise_id' => $e['id'], 'siren' => $e['siren'], 'ciblee' => false, 'fiche_presse' => $e['fiche_presse'], 'candidats' => $candidats, 'generique_disponible' => $generique, 'repli' => $repli];
+        return ['entreprise_id' => $e['id'], 'siren' => $e['siren'], 'ciblee' => false, 'fiche_presse' => $e['fiche_presse'], 'fiche_client' => $e['fiche_client'], 'candidats' => $candidats, 'generique_disponible' => $generique, 'repli' => $repli];
     }
 
     /**
@@ -501,6 +509,7 @@ final class SelectionDestinataires
             'opposition' => $personneOpposee || ($ex['opposee']['c' . $id] ?? true), // absent de la réponse : opposée
             'rgpd_en_cours' => array_intersect($formes, array_keys($ex['rgpd'])) !== [],
             'presse' => $c['presse'],
+            self::CLIENT => $c['client'] || isset($ex['clientes'][$c['email']]),
             'client_console' => isset($ex['console'][QualificationEmail::normaliser($c['email'])]),
             'deja_en_sequence' => isset($ex['seq_contacts'][$id]) || isset($ex['seq_empreintes'][ListeSuppression::empreinte($c['email'])]) || (! $u['ciblee'] && isset($ex['seq_entreprises'][$c['entreprise_id']])),
             DementiPresentation::MOTIF => $c['dementi'],
@@ -562,7 +571,7 @@ final class SelectionDestinataires
         $lignes = DB::select(
             'SELECT c.id, c.company_id, c.email::text AS email, (c.deleted_at IS NOT NULL) AS c_supprime,
                     o.id AS o_id, o.siren, o.denomination, o.enseigne, o.website, split_part(o.email_generic, \'@\', 2) AS domaine_general, (o.deleted_at IS NOT NULL) AS o_supprimee,
-                    ' . GardePresse::estContactPresseSql('c') . ' AS contact_presse, NOT ' . GardePresse::conditionSql('o.id') . ' AS fiche_presse, ' . self::DEMENTI . ' AS dementi
+                    ' . GardePresse::estContactPresseSql('c') . ' AS contact_presse, NOT ' . GardePresse::conditionSql('o.id') . ' AS fiche_presse, ' . self::FICHE_CLIENT . ', ' . self::DEMENTI . ' AS dementi
                FROM contacts c LEFT JOIN companies o ON o.id = c.company_id AND o.workspace_id = c.workspace_id
               WHERE c.workspace_id = ? AND c.id = ANY(?::bigint[])',
             [$ws, self::tableau($ids)],
@@ -588,7 +597,7 @@ final class SelectionDestinataires
         }
         $lignes = DB::select(
             'SELECT o.id AS entreprise_id, o.siren, o.denomination, o.enseigne, o.website, split_part(o.email_generic, \'@\', 2) AS domaine_general, (o.deleted_at IS NOT NULL) AS o_supprimee,
-                    NOT ' . GardePresse::conditionSql('o.id') . ' AS fiche_presse,
+                    NOT ' . GardePresse::conditionSql('o.id') . ' AS fiche_presse, ' . self::FICHE_CLIENT . ',
                     (o.email_generic IS NOT NULL AND btrim(o.email_generic) <> \'\') AS a_generique_fiche,
                     k.id AS contact_id, k.email, k.contact_presse, k.dementi
                FROM companies o
@@ -605,7 +614,7 @@ final class SelectionDestinataires
         $par = [];
         foreach ($lignes as $l) {
             $id = (int) $l->entreprise_id;
-            $par[$id] ??= ['id' => $id, 'siren' => $l->siren === null ? null : (string) $l->siren, 'supprimee' => self::vrai($l->o_supprimee), 'fiche_presse' => self::vrai($l->fiche_presse),
+            $par[$id] ??= ['id' => $id, 'siren' => $l->siren === null ? null : (string) $l->siren, 'supprimee' => self::vrai($l->o_supprimee), 'fiche_presse' => self::vrai($l->fiche_presse), 'fiche_client' => self::vrai($l->fiche_client),
                 'a_generique_fiche' => self::vrai($l->a_generique_fiche), 'noms' => [$l->denomination, $l->enseigne], 'sites' => [$l->website, $l->domaine_general], 'contacts' => []];
             if ($l->contact_id !== null) {
                 $par[$id]['contacts'][] = ['contact_id' => (int) $l->contact_id, 'email' => (string) $l->email, 'contact_presse' => self::vrai($l->contact_presse), 'dementi' => self::vrai($l->dementi)];
@@ -616,7 +625,7 @@ final class SelectionDestinataires
     }
 
     /**
-     * Les cinq exclusions, chacune lue UNE fois. Toute exception => `SelectionRefusee` (aucun destinataire).
+     * Les exclusions, chacune lue UNE fois. Toute exception => `SelectionRefusee` (aucun destinataire).
      *
      * @param  array<int, array<string, mixed>>  $candidats  contact_id => candidat
      * @param  array<int, string>  $sirens  entreprise_id => SIREN
@@ -664,6 +673,7 @@ final class SelectionDestinataires
                 }
             }
             $console = $normalisees === [] ? [] : GardeConsoleClient::exclues($ws, $normalisees);
+            $clientes = AdressesClientes::parmi($ws, array_values(array_unique(array_column($candidats, 'email'))));
             // V2-39 : entreprises à ne pas démarcher, par SIREN (candidats et fiches), UNE lecture pour le lot.
             $nePasDemarcher = NePasDemarcher::exclues($ws, array_merge(
                 array_map(static fn (array $c): string => (string) ($c['siren'] ?? ''), array_values($candidats)),
@@ -693,7 +703,7 @@ final class SelectionDestinataires
             throw SelectionRefusee::lectureOppositionImpossible($e);
         }
 
-        return ['opposee' => $opposee, 'entreprise_opposee' => $entrepriseOpposee, 'rgpd' => $rgpd, 'console' => $console, 'ne_pas_demarcher' => $nePasDemarcher,
+        return ['opposee' => $opposee, 'entreprise_opposee' => $entrepriseOpposee, 'rgpd' => $rgpd, 'console' => $console, 'clientes' => $clientes, 'ne_pas_demarcher' => $nePasDemarcher,
             'seq_contacts' => $seqContacts, 'seq_empreintes' => $seqEmpreintes, 'seq_entreprises' => $seqEntreprises,
             'repli_passe' => $replisPasses, 'partagees' => $partagees];
     }

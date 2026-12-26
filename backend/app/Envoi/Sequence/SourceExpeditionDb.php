@@ -4,6 +4,7 @@ namespace App\Envoi\Sequence;
 
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Contrat\ServeurEnvoi;
+use App\Envoi\Gardes\DomainesReserves;
 use App\Envoi\Message\ComposeurMessage;
 use App\Envoi\Message\SignatureDkim;
 use App\Envoi\Reglages\DepotReglages;
@@ -104,7 +105,7 @@ final class SourceExpeditionDb
         return $this->domainesEtBoites($ws, $flux)[0] ?? throw new RuntimeException("Aucun domaine d'envoi avec une boîte active dans l'espace : aucun expéditeur.");
     }
 
-    /** @return list<array{0: string, 1: string}> un domaine et sa plus ancienne boîte active, dans l'ordre des domaines */
+    /** @return list<array{0: string, 1: string}> un domaine et sa plus ancienne boîte active, dans l'ordre des domaines ; jamais un domaine réservé aux clients */
     private function domainesEtBoites(string $ws, ?string $flux): array
     {
         $lignes = WorkspaceContext::run($ws, fn (): array => [
@@ -115,6 +116,9 @@ final class SourceExpeditionDb
         [$domaines, $boites] = $lignes;
         $prets = [];
         foreach ($domaines as $domaine) {
+            if (DomainesReserves::contient((string) $domaine)) {
+                continue;
+            }
             foreach ($boites as $adresse) {
                 if (str_ends_with(mb_strtolower((string) $adresse), '@' . mb_strtolower((string) $domaine))) {
                     $prets[] = [(string) $domaine, (string) $adresse];

@@ -37,6 +37,7 @@ export const PHRASES_BLOCAGE: Record<string, string> = {
   frein_arret_general: 'arrêt général armé',
   frein_pause_automatique: 'pause automatique active',
   domaine_non_regle: 'un domaine d’envoi n’est pas réglé',
+  domaine_reserve_clients: 'tous les domaines de prospection sont réservés aux clients',
   sequence_en_pause: 'séquence en pause',
 };
 

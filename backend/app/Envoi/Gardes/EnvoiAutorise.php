@@ -99,6 +99,9 @@ final class EnvoiAutorise
 
     public const DOMAINE_AUTRE_FLUX = 'domaine_envoi_autre_flux';
 
+    /** Réglage de l'espace, jamais un fait lié à la personne : attente, sans compteur ni arrêt. */
+    public const DOMAINE_RESERVE_CLIENTS = 'domaine_reserve_clients';
+
     public const FUSEAU = 'Europe/Paris';
 
     /**
@@ -217,10 +220,14 @@ final class EnvoiAutorise
         if (RegistreOppositionManuel::refuse($d->workspaceId, $d->email, $d->siren)) {
             return new VerdictEnvoi(self::OPPOSITION_REGISTRE, $alertes);
         }
-        // X7/B10, TOUJOURS EN DERNIER : oppositions art. 21 (`rgpd_requests`), STOP et liste de refus. Placée après R13 pour que
+        // X7/B10, DERNIER contrôle de la personne : oppositions art. 21 (`rgpd_requests`), STOP et liste de refus. Placée après R13 pour que
         // les motifs rendus jusqu'ici restent identiques. Fermée en cas d'erreur : aucune exception n'est attrapée.
         if (($m = self::garderOppositions($d)) !== null) {
             return new VerdictEnvoi($m, $alertes);
+        }
+        // Après TOUT le reste : ce refus passager ne masque jamais une opposition. Pas dans `garderDomaine` : les réponses aux clients y passent.
+        if (! $reseau && DomainesReserves::contient($d->domaineExpediteur)) {
+            return new VerdictEnvoi(self::DOMAINE_RESERVE_CLIENTS, $alertes);
         }
 
         return new VerdictEnvoi(null, $alertes);

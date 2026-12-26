@@ -39,6 +39,7 @@ use App\Envoi\Serveur\ServeurEnvoiRefuse;
 use App\Envoi\Smtp\EnvoiSmtpRefuse;
 use App\Models\User;
 use App\Support\AuditLogger;
+use App\Support\EligibiliteCampagne;
 use App\Support\ListeSuppression;
 use DateTimeImmutable;
 use Illuminate\Database\Query\Builder;
@@ -417,7 +418,7 @@ final class Sequenceur
         // Rendez-vous pris ou entreprise devenue cliente : AVANT la fenêtre et la réservation (rien n'est réservé).
         $this->relation ??= new RelationAvancee;
         if (($m = $this->relation->motif($ws, (int) $ins->entreprise_id, (int) $ins->contact_id, new DateTimeImmutable((string) $ins->inscrite_le))) !== null) {
-            return $this->arreter($ins, $m, $maintenant);
+            return $m === RelationAvancee::MOTIF_ADRESSE_CLIENTE ? $this->arreterAdresseCliente($ws, $ins, $rang, $repli, $information, $maintenant) : $this->arreter($ins, $m, $maintenant);
         }
 
         // R7 (repli) : AVANT la fenêtre et la réservation, rien n'est réservé. Arrêt définitif, jamais un report.
@@ -509,7 +510,8 @@ final class Sequenceur
             $motif = (string) $verdict->refus;
             $empreinte = trim((string) $ins->empreinte_adresse);
             // Informée en retard, délai pas encore passé : attente datée, traitée comme l'adresse pas encore vérifiée (plus bas), sans compteur.
-            $delai = $motif === EnvoiAutorise::ART14_DELAI;
+            // De même pour un domaine réservé aux clients : l'inscription attend le réglage, elle n'est jamais brûlée.
+            $delai = in_array($motif, RefusSequenceur::SANS_COMPTEUR, true);
             // Refus PASSAGER (DNS du jour non vérifié, verdict d'adresse périmé) : on reporte, on n'arrête pas.
             if (! $delai && $this->passager($ws, $motif, $empreinte)) {
                 $parti = $reprise ? $this->dejaParti($ins, $rang, $maintenant) : false;
@@ -1167,6 +1169,22 @@ final class Sequenceur
         DB::table('envoi_inscriptions')->where('id', $ins->id)->update(['reports' => $reports]);
 
         return $this->reporter($ins, $rang, $motif, $fenetre, $maintenant);
+    }
+
+    /**
+     * L'adresse est celle d'un client, l'entreprise de l'inscription non : une opposition doit garder SON motif et sa trace, qui arrêtent aussi
+     * l'adresse et les collègues ; « client » n'arrête que cette inscription.
+     */
+    private function arreterAdresseCliente(string $ws, \stdClass $ins, int $rang, bool $repli, bool $information, DateTimeImmutable $maintenant): string
+    {
+        if ($this->adresseArretee($ws, (string) $ins->empreinte_adresse, (string) $ins->id)) {
+            return $this->arreter($ins, Evenement::MOTIF_ADRESSE, $maintenant);
+        }
+        $fiche = $this->fiches->lire($ws, (int) $ins->contact_id);
+        $opposition = $fiche === null ? null : (EligibiliteCampagne::peutRecevoir($fiche->email, 'business') === false ? EligibiliteAdresse::OPPOSITION
+            : EnvoiAutorise::oppositionSeule($this->demande($ws, $fiche, $rang, (string) $ins->empreinte_adresse, $repli, $information)));
+
+        return $opposition === null ? $this->arreter($ins, RelationAvancee::MOTIF_CLIENT, $maintenant) : $this->refuserSaufDejaParti($ins, $rang, $opposition, true, $maintenant);
     }
 
     /** Issue incertaine : inscription arrêtée (jamais reportée) et UNE alerte critique. */

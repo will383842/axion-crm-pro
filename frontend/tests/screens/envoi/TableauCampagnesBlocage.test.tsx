@@ -22,6 +22,7 @@ const CODES: Array<Blocage['code']> = [
   'segment_incomplet',
   'frein_arret_general',
   'frein_pause_automatique',
+  'domaine_reserve_clients',
   'sequence_en_pause',
 ];
 

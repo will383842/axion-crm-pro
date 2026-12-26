@@ -185,6 +185,15 @@ describe('n5, n6 et n13 : ce que l’écran dit', () => {
     expect(screen.queryByText(/doublons|autres raisons/)).toBeNull();
   });
 
+  it('les fiches clientes sont comptées avec les clients, jamais en « autres raisons », et le total tombe juste', async () => {
+    await renderScreen(<NouvelleCampagnePage />, { path: NOUVELLE, url: `${NOUVELLE}?etiquette=salon-artisans-2026`, landingRoutes: ['/envoi/campagnes'], handlers: [
+      http.post('*/envoi/brouillons/*/cible/estimation', () => HttpResponse.json({ total: 8, exclus: 3, restant: 5, exclusions: { opposition: 0, client: 2, client_console: 1 }, exclusions_evaluees: true, complet: true })), ...handlers] });
+    await userEvent.setup().type(await screen.findByLabelText('Nom de la campagne'), ' ter');
+    expect(await screen.findByText('3 adresses retirées d’office', {}, { timeout: 4000 })).toBeVisible();
+    expect(screen.getByText(/clients et affaires en cours \(3\)/)).toBeVisible();
+    expect(screen.queryByText(/autres raisons/)).toBeNull();
+  });
+
   it('n13 : un seul nombre de points bloquants sur l’écran du feu vert', () => {
     const p = (code: string, fait = false) => ({ code, bloquant: true, fait });
     const quatre = { faits: 1, total: 5, bloquants_restants: 4, points: [p('a'), p('b'), p('c'), p(POINT_DRAPEAU), p('d', true)] };

@@ -6,6 +6,7 @@ use App\Crm\Doublons\FichesVues;
 use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Ingest\PersonnesIngestService;
 use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Taxonomy;
 use App\Services\Audit\AuditHashChain;
@@ -38,7 +39,7 @@ use Illuminate\Support\Facades\DB;
  *
  * ═══════════════════════════════════════════════════════════════════════════
  * C21-001 — POURQUOI LES RECHERCHES PAR E-MAIL DE CE FICHIER S'ÉCRIVENT
- * `->where('email', $email)` ET NON `->whereRaw('lower(email::text) = ?')`.
+ * `->whereIn('email', FormesAdresse::casses($email))` ET NON `->whereRaw('lower(email::text) = ?')`.
  * ═══════════════════════════════════════════════════════════════════════════
  *
  * Les cinq recherches par adresse de ce service s'écrivaient :
@@ -118,7 +119,7 @@ final class SiteGdprService
                     ->where('workspace_id', $businessId)
                     ->where(function ($q) use ($personKey, $email): void {
                         $q->where('person_key', $personKey)
-                            ->orWhere('email', $email);
+                            ->orWhereIn('email', FormesAdresse::casses($email));
                     })
                     ->get(['id', 'first_name', 'last_name', 'email', 'phone', 'role', 'linkedin_url', 'discovery_source', 'sources', 'legal_basis', 'consent_version', 'consent_at', 'created_at'])
                     ->map(fn (object $row): array => (array) $row)
@@ -131,7 +132,7 @@ final class SiteGdprService
                     ->where('workspace_id', $businessId)
                     ->where(function ($q) use ($personKey, $email): void {
                         $q->where('person_key', $personKey)
-                            ->orWhere('email', $email);
+                            ->orWhereIn('email', FormesAdresse::casses($email));
                     })
                     ->get(array_merge(
                         ['id', 'email', 'first_name', 'last_name', 'email_nature', 'locale', 'premiere_source', 'premiere_source_at', 'derniere_interaction_at', 'legal_basis', 'rattachee_at', 'origine_contenu', 'guides_recus', 'consentements', 'opposition_at', 'created_at'],
@@ -174,7 +175,7 @@ final class SiteGdprService
                     ->where('workspace_id', $vivierId)
                     ->where(function ($q) use ($personKey, $email): void {
                         $q->where('person_key', $personKey)
-                            ->orWhere('email', $email);
+                            ->orWhereIn('email', FormesAdresse::casses($email));
                     })
                     ->get(['id', 'first_name', 'last_name', 'email', 'phone', 'relation_type', 'lifecycle_stage', 'source', 'offer_slug', 'legal_basis', 'consent_version', 'consent_at', 'consent_vivier_at', 'attributes', 'experiences', 'cv_ref', 'created_at'])
                     ->map(fn (object $row): array => (array) $row)
@@ -242,7 +243,7 @@ final class SiteGdprService
                             ->where('workspace_id', $businessId)
                             ->where(function ($q) use ($personKey, $email): void {
                                 $q->where('person_key', $personKey)
-                                    ->orWhere('email', $email);
+                                    ->orWhereIn('email', FormesAdresse::casses($email));
                             })
                             ->pluck('id')
                             ->all();
@@ -257,7 +258,7 @@ final class SiteGdprService
 
                         $praticiens = DB::table('health_practitioners')
                             ->where('workspace_id', $businessId)
-                            ->where('email', $email)
+                            ->whereIn('email', FormesAdresse::casses($email))
                             ->whereNull('deleted_at')
                             ->update(['deleted_at' => now()]);
 
@@ -309,7 +310,7 @@ final class SiteGdprService
                             ->where('workspace_id', $vivierId)
                             ->where(function ($q) use ($personKey, $email): void {
                                 $q->where('person_key', $personKey)
-                                    ->orWhere('email', $email);
+                                    ->orWhereIn('email', FormesAdresse::casses($email));
                             })
                             ->pluck('id')
                             ->all();
@@ -420,7 +421,7 @@ final class SiteGdprService
             ->where('workspace_id', $workspaceId)
             ->where('type', 'erasure')
             ->where('status', 'pending')
-            ->where('subject_email', $email)
+            ->whereIn('subject_email', FormesAdresse::casses($email))
             ->value('id');
         if ($existante !== null) {
             return [(int) $existante, false];
@@ -474,7 +475,7 @@ final class SiteGdprService
                 ->where('workspace_id', $workspaceId)
                 ->where(static function ($q) use ($personKey, $email): void {
                     $q->where('person_key', $personKey)
-                        ->orWhere('email', $email);
+                        ->orWhereIn('email', FormesAdresse::casses($email));
                 })
                 ->get(['id'])->keyBy('id')->all());
 

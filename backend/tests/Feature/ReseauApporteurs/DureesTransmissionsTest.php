@@ -424,9 +424,8 @@ test('un refus porté par la fiche ou connu du seul journal ne se perd pas : la 
         expect($code)->toBe(0)->and(str_contains($aBlanc, '1 ligne(s) gardée(s)'))->toBe(end($gardees));
     }
     if ($refus === 'témoin') {
-        // En un passage : vidée. Journal déjà effacé à 90 jours : l'ancienne adresse n'est plus lisible, la preuve manque, la ligne reste.
-        expect($valeurs())->toContain('[effacé]')->not->toContain('journal@example.test')->and($gardees)->toBe(count($passages) === 1 ? [false] : [false, true])
-            ->and(dtLire($id)->charge)->toBe(count($passages) === 1 ? '{}' : $avant[0]->charge);
+        // En un passage ou en deux : vidée. À 90 jours, l'effacement du journal n'a eu lieu qu'une fois prouvé qu'aucun refus ne touchait l'ancienne adresse.
+        expect($valeurs())->toContain('[effacé]')->not->toContain('journal@example.test')->and($gardees)->not->toContain(true)->and(dtLire($id)->charge)->toBe('{}');
 
         return;
     }
@@ -581,3 +580,62 @@ test('gardée à cause d’un refus sans rapport, la ligne garde son journal : l
     expect($passer())->toMatchArray(['validees' => 0, 'refusees' => 0, 'journal' => 0, 'gardees' => 1])->and([dtLire($id), dtLire($journal, 'reseau_enrichissements_journal')])->toEqual($avant)
         ->and($passer())->toMatchArray([$statut . 's' => 1, 'journal' => 1, 'gardees' => 0])->and(dtLire($id)->charge)->toBe('{}');
 })->with(['validee', 'refusee']);
+
+/** Validée le 10/01/2025 : la ligne a remplacé cette coordonnée d'une fiche. @return array{0: int, 1: int} ligne, journal */
+function dtRemplacante(string $champ = 'email'): array
+{
+    $id = dtLigne('validee', '2025-01-10 12:00:00');
+
+    return [$id, dtJournal($id, '2025-01-10 12:00:00', ['champ' => $champ, 'valeur_avant' => $champ === 'email' ? 'journal@example.test' : '0600000077', 'valeur_apres' => $champ === 'email' ? 'jeanne@exemple.test' : '0600000000'])];
+}
+
+/** @return array{validees: int, journal: int, gardees: int} un passage qui écrit, à cette date, sous le rôle de l'application */
+function dtPasser(string $quand): array
+{
+    Carbon::setTestNow($quand);
+    config(['crm.purges_enabled' => true]);
+
+    return array_intersect_key(B::sousRls(fn (): array => app(DureesTransmissions::class)->passer(test()->ws, true)), ['validees' => 1, 'journal' => 1, 'gardees' => 1]);
+}
+
+test('coordonnée remplacée : le journal vidé à 90 jours sans refus, la ligne est vidée à 12 mois, sans rien laisser', function (string $champ) {
+    [$id, $journal] = dtRemplacante($champ);
+    $avant = dtLire($id);
+    expect(dtPasser('2025-06-15 12:00:00'))->toBe(['validees' => 0, 'journal' => 1, 'gardees' => 0])->and(dtLire($journal, 'reseau_enrichissements_journal')->valeur_avant)->toBe('[effacé]')
+        ->and(dtLire($id)->charge)->not->toContain('journal@example.test')->not->toContain('0600000077')->and(dtLire($id)->updated_at)->toBe($avant->updated_at);
+    expect(dtPasser('2025-07-15 12:00:00'))->toBe(['validees' => 0, 'journal' => 0, 'gardees' => 0])
+        ->and(dtPasser('2026-12-15 12:00:00'))->toBe(['validees' => 1, 'journal' => 0, 'gardees' => 0])->and(dtLire($id)->charge)->toBe('{}');
+})->with(['email', 'phone']);
+
+test('coordonnée remplacée : un refus connu à 90 jours garde la ligne et son journal, encore à 12 mois', function (string $champ) {
+    [$id, $journal] = dtRemplacante($champ);
+    DB::table('opt_out')->insert(['scope' => 'business', 'source' => 'test'] + ($champ === 'email' ? ['email_hash' => ListeSuppression::empreinte('journal@example.test')] : ['phone' => '+33600000077']));
+    $avant = [dtLire($id), dtLire($journal, 'reseau_enrichissements_journal')];
+    expect(dtPasser('2025-06-15 12:00:00'))->toBe(['validees' => 0, 'journal' => 0, 'gardees' => 1])->and(dtPasser('2026-12-15 12:00:00'))->toBe(['validees' => 0, 'journal' => 0, 'gardees' => 1])
+        ->and([dtLire($id), dtLire($journal, 'reseau_enrichissements_journal')])->toEqual($avant);
+})->with(['email', 'phone']);
+
+test('coordonnée remplacée : un refus arrivé après les 90 jours sur ce que la ligne dit encore la garde entière', function () {
+    [$id] = dtRemplacante();
+    dtPasser('2025-06-15 12:00:00');
+    DB::table('opt_out')->insert(['scope' => 'business', 'source' => 'test', 'email_hash' => ListeSuppression::empreinte('jeanne@exemple.test')]);
+    $avant = dtLire($id);
+    expect(dtPasser('2026-12-15 12:00:00'))->toBe(['validees' => 0, 'journal' => 0, 'gardees' => 1])->and(dtLire($id))->toEqual($avant);
+});
+
+test('coordonnée remplacée : une valeur effacée hors de ce contrôle, avant ou après lui, reste un doute et garde la ligne', function (string $quand) {
+    [$id] = dtRemplacante();
+    $aLaMain = fn (string $le): int => dtJournal($id, $le, ['champ' => 'email', 'valeur_avant' => '[effacé]', 'valeur_apres' => '[effacé]']);
+    $quand === 'avant' && $aLaMain('2025-01-10 12:00:00');
+    expect(dtPasser('2025-06-15 12:00:00')['journal'])->toBe(1);
+    $quand === 'après' && $aLaMain('2025-06-20 12:00:00');
+    expect(dtPasser('2026-12-15 12:00:00'))->toBe(['validees' => 0, 'journal' => 0, 'gardees' => 1])->and(dtLire($id)->charge)->toContain('Jeanne');
+})->with(['avant', 'après']);
+
+test('coordonnée remplacée : le contrôle à 90 jours ne vaut pas pour un geste plus récent, effacé ensuite sans lui', function () {
+    [$id] = dtRemplacante();
+    dtJournal($id, '2025-06-01 12:00:00', ['champ' => 'email', 'valeur_avant' => 'recente@example.test', 'valeur_apres' => 'jeanne@exemple.test']);
+    expect(dtPasser('2025-06-15 12:00:00')['journal'])->toBe(1);
+    DB::select("SELECT reseau_enrichissements_journal_effacer('2025-06-10 12:00:00'::timestamptz, ?::bigint)", [$id]);
+    expect(dtPasser('2026-12-15 12:00:00'))->toBe(['validees' => 0, 'journal' => 0, 'gardees' => 1])->and(dtLire($id)->charge)->toContain('Jeanne');
+});

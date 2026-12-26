@@ -71,10 +71,16 @@ test('tout est ouvert sans opposition ; l\'adresse générique est à part', fun
     expect($r->json('generique'))->toBe(['valeur' => 'contact@societe-a.example.test', 'dernier_recours' => true]);
 });
 
-test('STOP e-mail : email opposé, appel ouvert', function () {
+test('STOP e-mail : e-mail, appel et SMS opposés (n1 : le serveur refuse l’appel, la fiche ne l’affiche plus « ouvert »)', function () {
     f5Opt('business', 'stop');
     $c = f5Canaux($this);
-    expect($c['email']['etat'])->toBe('oppose')->and($c['email']['motifs'])->toContain('stop')->and($c['appel']['etat'])->toBe('ouvert');
+    foreach (['email', 'appel', 'sms'] as $canal) {
+        expect($c[$canal]['etat'])->toBe('oppose')->and($c[$canal]['motifs'])->toContain('stop');
+    }
+    // Le refus d'être appelée peut encore être inscrit : il protège aussi ce numéro ailleurs.
+    expect($c['appel']['ecartable'])->toBe('telephone')->and($c['appel']['motifs'])->not->toContain('registre');
+    $this->postJson("/api/v1/crm/persons/{$this->cle}/canaux/telephone/ecarter")->assertCreated();
+    expect(f5Canaux($this)['appel']['motifs'])->toContain('registre');
 });
 
 test('registre téléphone : appel ET sms opposés ensemble', function () {

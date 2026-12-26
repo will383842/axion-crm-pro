@@ -49,8 +49,8 @@ class RgpdRequestsController extends ApiController
         'toutes' => null,
     ];
 
-    /** Les fiches désignées comme celles du demandeur, `table:id` ; `FichesDuDemandeur` vérifie qu'elles portent bien son adresse. */
-    private const FICHES = ['fiches' => ['sometimes', 'array', 'max:500'], 'fiches.*' => ['string', 'distinct', 'regex:/^[a-z_]{1,30}:[1-9][0-9]{0,17}$/D'],
+    /** Les fiches, ou les comptes du CRM (`comptes:uuid`), désignés comme ceux du demandeur, `table:id` ; `FichesDuDemandeur` vérifie qu'elles portent bien son adresse. */
+    private const FICHES = ['fiches' => ['sometimes', 'array', 'max:500'], 'fiches.*' => ['string', 'distinct', 'regex:/^(?:[a-z_]{1,30}:[1-9][0-9]{0,17}|comptes:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/D'],
         'empreinte' => ['sometimes', 'string', 'regex:/^[0-9a-f]{64}$/D']];
 
     private const STATUTS_FILTRE = ['ouverte', 'traitee', 'toutes'];
@@ -178,7 +178,7 @@ class RgpdRequestsController extends ApiController
             'workspace_id' => app()->bound('workspace.id') ? app('workspace.id') : null,
             'type' => $validated['type'],
             'status' => 'pending',
-            'subject_email' => $validated['subject_email'],
+            'subject_email' => mb_strtolower(trim($validated['subject_email'])), // comparée partout ainsi ; la base, elle, distingue « É » de « é »
             'requested_at' => now(),
             'metadata' => $validated['metadata'] ?? [],
         ]);
@@ -375,11 +375,11 @@ class RgpdRequestsController extends ApiController
         if (! in_array($req->type, GdprPortabilityService::TYPES_AVEC_EXPORT, true)) {
             return response()->json(['error' => 'demande_sans_dossier'], 409);
         }
-        $lues = FichesDuDemandeur::lire(mb_strtolower(trim($req->subject_email)), (string) $req->workspace_id);
+        $lues = FichesDuDemandeur::lire($req->subject_email, (string) $req->workspace_id);
         $fiches = $lues->aDesigner();
         $dernier = last((array) ($req->metadata['designations'] ?? [])) ?: [];
 
-        return $this->ok(['partagee' => $fiches !== [], 'fiches' => $fiches,
+        return $this->ok(['partagee' => $lues->partagee(), 'fiches' => $fiches,
             'designees' => array_values(array_intersect((array) ($dernier['designees'] ?? []), array_column($fiches, 'ref'))), 'empreinte' => $lues->empreinte()])->header('Cache-Control', 'no-store, private');
     }
 

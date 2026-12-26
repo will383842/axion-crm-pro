@@ -22,11 +22,11 @@ const JEU = JSON.parse(readFileSync(path.resolve(__dirname, '../../../../backend
 };
 /** Corps réellement envoyés : `nom_campagne` du fichier redevient `nom` (voir son `lisez_moi`). */
 const ETAPES = JEU.etapes.map(({ etape, corps: { nom_campagne, ...corps } }) => ({ etape, corps: nom_campagne === undefined ? corps : { ...corps, nom: nom_campagne } }));
-const [M1, M2] = ['0a670dc9-9b95-48c3-935b-86c44317e248', '7c1f3a52-0d0e-4a0b-9a53-2f1f6f0c9b11'] as const;
+const [M1, M2, M3] = ['0a670dc9-9b95-48c3-935b-86c44317e248', '7c1f3a52-0d0e-4a0b-9a53-2f1f6f0c9b11', 'b3e0c1d4-5a6b-4c7d-8e9f-0a1b2c3d4e5f'] as const;
 
-const MESSAGES = [M1, M2].map((id, i) => ({
-  id, nom: `Message ${'AB'[i]!}`, version_courante: 1, utilise_par: 0,
-  versions: [{ numero: 1, objet: 'Bonjour', objet_b: null, corps: 'Bonjour', modifie_le: '2027-01-11T10:00:00.000Z' }],
+const MESSAGES = [M1, M2, M3].map((id, i) => ({
+  id, nom: `Message ${'ABC'[i]!}`, version_courante: 1, utilise_par: 0,
+  versions: [{ numero: 1, objet: 'Bonjour', objet_b: null, corps: `Bonjour ${'ABC'[i]!}`, modifie_le: '2027-01-11T10:00:00.000Z' }],
 }));
 
 type Envoi = { etape: number; corps: ContenuEtape; version: string | null };
@@ -92,7 +92,7 @@ describe('assistant de bout en bout', () => {
     await surEtape('Vérification');
     // Retour sur le message, puis départ immédiat : la date d'avant doit partir du serveur aussi.
     await user.click(frise('Message'));
-    await user.selectOptions(await screen.findByLabelText('Message 1'), M2);
+    await user.selectOptions(await screen.findByLabelText('Message 1'), M3); // M2 est déjà la relance : même texte, donc grisé
     await user.click(frise('Quand'));
     await user.click(await screen.findByRole('button', { name: 'Dès la validation' }));
     await user.click(frise('Vérification'));

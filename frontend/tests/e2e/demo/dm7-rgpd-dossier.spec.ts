@@ -10,9 +10,14 @@ for (const width of [390, 1440]) {
     const ligne = page.getByRole('row', { name: /paul\.morin@example\.test/ });
     await expect(ligne.getByRole('button', { name: 'Traiter' })).toBeEnabled(); // grisé tant que les droits ne sont pas lus
     await ligne.getByRole('button', { name: 'Traiter' }).press('Enter');
-    // Deux noms à cette adresse : l'écran le dit avant la remise, rien n'est coché d'avance.
-    await expect(page.getByText('2 fiches à vérifier : cette adresse porte plusieurs noms')).toBeVisible();
+    // Plusieurs noms à cette adresse : l'écran le dit avant la remise, rien n'est coché d'avance.
+    await expect(page.getByText('2 fiches et 1 compte à vérifier : cette adresse porte plusieurs noms')).toBeVisible();
     await page.getByRole('checkbox', { name: /Paul Morin/ }).press('Space');
+    await expect(page.getByText('1 fiche et 1 compte ne partiront pas. Le dossier le dira.')).toBeVisible();
+    // Le compte porte une initiale : le propriétaire le reconnaît et le coche.
+    const compte = page.getByRole('checkbox', { name: /P\. Morin · Compte du CRM/ });
+    await expect(compte).not.toBeChecked();
+    await compte.press('Space');
     await expect(page.getByText('1 fiche ne partira pas. Le dossier le dira.')).toBeVisible();
     const traiter = page.getByRole('button', { name: 'Marquer comme traitée' });
     await expect(traiter).toBeInViewport({ ratio: 1 });
@@ -39,8 +44,11 @@ for (const width of [390, 1440]) {
     await expect(page.getByText('L’ancien lien cessera de marcher.', { exact: false })).toBeVisible();
     const fabriquer = page.getByRole('button', { name: 'Fabriquer un nouveau lien' });
     await expect(fabriquer).toBeEnabled(); // grisé tant que les fiches ne sont pas lues
+    await expect(page.getByText('2 fiches et 1 compte ne partiront pas. Le dossier le dira.')).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await fabriquer.press('Enter');
     await expect(champ).toBeVisible();
+    await expect(fenetre.getByText(/Dossier incomplet, et il le dit : 2 fiches et 1 autre élément/)).toBeVisible();
     expect(await champ.inputValue()).not.toBe(premier);
   });
 }

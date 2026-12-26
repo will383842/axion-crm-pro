@@ -18,7 +18,15 @@ const GENRE: Record<string, string> = {
   personnes: 'Abonné ou demandeur du site',
   journalists: 'Journaliste',
   health_practitioners: 'Praticien de santé',
+  comptes: 'Compte du CRM',
 };
+
+/** « 2 fiches et 1 compte » */
+function denombrer(fiches: FicheLue[]): string {
+  const comptes = fiches.filter((f) => f.table === 'comptes').length;
+  const dire = (n: number, mot: string) => (n === 0 ? [] : [`${n} ${mot}${n > 1 ? 's' : ''}`]);
+  return [...dire(fiches.length - comptes, 'fiche'), ...dire(comptes, 'compte')].join(' et ');
+}
 
 /** `pret` : les fiches sont lues, l'écran a donc pu prévenir ; pas de remise avant. */
 export function useFichesAVerifier(demande: number | null) {
@@ -60,10 +68,10 @@ export function FichesAVerifier({ lecture, fiches, refs, basculer, bloque }: Ret
   }
   if (lecture.data === undefined) return <p role="status" className="mt-3 text-sm text-slate-700 dark:text-slate-200">Recherche des fiches de cette adresse…</p>;
   if (fiches.length === 0) return null;
-  const retenues = fiches.length - refs.length;
+  const retenues = fiches.filter((f) => !refs.includes(f.ref));
   return (
     <fieldset disabled={bloque} className="mt-3 min-w-0 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200">
-      <legend className="float-left mb-1 font-semibold">{fiches.length} fiches à vérifier : cette adresse porte plusieurs noms</legend>
+      <legend className="float-left mb-1 font-semibold">{denombrer(fiches)} à vérifier : cette adresse porte plusieurs noms</legend>
       <p className="clear-both mb-2">Cochez seulement celles de la personne qui fait la demande. Au doute, ne cochez pas.</p>
       <ul className="max-h-48 space-y-1 overflow-y-auto">
         {fiches.map((f) => (
@@ -80,7 +88,7 @@ export function FichesAVerifier({ lecture, fiches, refs, basculer, bloque }: Ret
         ))}
       </ul>
       <p role="status" className="mt-2 font-medium">
-        {retenues === 0 ? 'Toutes les fiches partiront dans le dossier.' : `${retenues} ${retenues > 1 ? 'fiches ne partiront' : 'fiche ne partira'} pas. Le dossier le dira.`}
+        {retenues.length === 0 ? 'Tout partira dans le dossier.' : `${denombrer(retenues)} ne ${retenues.length > 1 ? 'partiront' : 'partira'} pas. Le dossier le dira.`}
       </p>
     </fieldset>
   );

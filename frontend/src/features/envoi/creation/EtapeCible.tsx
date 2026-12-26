@@ -26,6 +26,20 @@ const LIBELLE_TYPE: Record<TypeAffiche, string> = { etiquette: 'Étiquette', aud
 type EffetExclusion = NonNullable<NonNullable<ReturnType<typeof useEstimation>['data']>['exclusions_par_element']>[number];
 
 /** À relire : l'élément n'écarte personne, ou l'entreprise reste contactée par une autre adresse. */
+/** Les autres raisons du serveur (`SelectionDestinataires::MOTIFS`). Sans elles, le compte des joignables ne tombe pas juste. */
+const RETRAITS: Record<string, string> = {
+  ne_pas_demarcher: 'entreprises à ne pas démarcher', rgpd_en_cours: 'demandes RGPD en cours', presse: 'presse', deja_en_sequence: 'déjà dans une campagne en cours',
+  doublon: 'doublons', sans_contact: 'fiches sans contact', sans_adresse: 'sans adresse e-mail', sans_entreprise: 'sans entreprise', fiche_supprimee: 'fiches à la corbeille',
+  generique_cible: 'adresses génériques', entreprise_deja_couverte: 'entreprise déjà jointe par une autre personne', presentation_dementie: 'présentation démentie', hors_reseau: 'hors du réseau choisi',
+  adresse_invalide: 'adresses invalides', adresse_risquee: 'adresses risquées',
+};
+/** Dites à part, ou sous-compte déjà inclus ailleurs. */
+const DITES_A_PART = new Set(['opposition', 'clients', 'client_console', 'adresses_partagees', 'saisies', 'sans_contact_generique_disponible']);
+
+function autresRetraits(exclusions: Record<string, number>): [string, number][] {
+  return Object.entries(exclusions).filter(([cle, n]) => n > 0 && !DITES_A_PART.has(cle)).map(([cle, n]) => [RETRAITS[cle] ?? 'autres raisons', n]);
+}
+
 const aSignaler = (x: EffetExclusion) => x.ecartees === 0 || (x.restent_contactees ?? 0) > 0;
 
 const resteContactee = (n: number) =>
@@ -53,7 +67,9 @@ export function EtapeCible({
   const visibles = cibles.filter((c) => c.type === typeChoisi);
   const estimation = useEstimation(brouillonId, cibleDeContrat(saisie));
   const e = estimation.data;
-  const dOffice = e ? (e.exclusions['opposition'] ?? 0) + (e.exclusions['clients'] ?? 0) + (e.exclusions['adresses_partagees'] ?? 0) : 0;
+  const autres = autresRetraits(e?.exclusions ?? {});
+  const clients = (e?.exclusions['clients'] ?? 0) + (e?.exclusions['client_console'] ?? 0);
+  const dOffice = (e?.exclusions['opposition'] ?? 0) + clients + (e?.exclusions['adresses_partagees'] ?? 0) + autres.reduce((n, [, v]) => n + v, 0);
   const saisies = e?.exclusions['saisies'] ?? 0;
   const evaluees = e?.exclusions_evaluees !== false;
   const parElement = e?.exclusions_par_element ?? [];
@@ -173,7 +189,7 @@ export function EtapeCible({
                 {!evaluees ? null : <p className="mt-1 text-sm text-slate-900"><strong>{dOffice.toLocaleString('fr-FR')} adresses retirées d’office</strong></p>}
                 {!evaluees ? null : (
                   <p className="mt-0.5 text-xs text-slate-600">
-                    Oppositions ({e.exclusions['opposition'] ?? 0}), clients et affaires en cours ({e.exclusions['clients'] ?? 0}), adresses partagées ({e.exclusions['adresses_partagees'] ?? 0}).
+                    Oppositions ({e.exclusions['opposition'] ?? 0}), clients et affaires en cours ({clients}), adresses partagées ({e.exclusions['adresses_partagees'] ?? 0}){autres.map(([nom, v]) => `, ${nom} (${v.toLocaleString('fr-FR')})`).join('')}.
                   </p>
                 )}
                 {saisie.reseaux.length > 0 ? <p className="mt-1 text-xs text-slate-600">{MENTION_ESTIMATION}</p> : null}

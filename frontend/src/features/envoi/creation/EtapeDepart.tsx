@@ -65,7 +65,15 @@ export function EtapeDepart({
   const jours = joursNecessaires(restant, saisie.plafond);
   const depart = saisie.depart === 'immediat' ? (aujourdhui ?? '') : saisie.jour;
   const fin = depart !== '' && jours > 0 ? dateDeFin(depart, jours) : null;
-  const pret = saisie.depart === 'immediat' || saisie.jour !== '';
+  // Un domaine choisi sans boîte ne vit qu'à l'écran : le serveur ne le recevrait pas et prendrait le premier domaine prêt.
+  const sansBoite = capacites.boites && domaine !== '' && saisie.boites.length === 0;
+  const blocage = boites.isPending
+    ? 'Lecture des boîtes d’envoi…'
+    : sansBoite
+      ? 'Cochez au moins une boîte de ce domaine, ou revenez à « Aucun choix ».'
+      : saisie.depart === 'programme' && saisie.jour === ''
+        ? 'Choisissez d’abord le jour de départ, ou « Dès la validation ».'
+        : null;
 
   return (
     <Bloc titre="Quand et par où ?" mot="Étape 3 sur 5" etiquette="Étape 3">
@@ -205,7 +213,7 @@ export function EtapeDepart({
       </dl>
 
       <div className="mt-6 flex flex-wrap gap-2">
-        <BoutonRaisonne variant="primary" raison={boites.isPending ? 'Lecture des boîtes d’envoi…' : pret ? null : 'Choisissez d’abord le jour de départ, ou « Dès la validation ».'} onClick={suite}>
+        <BoutonRaisonne variant="primary" raison={blocage} onClick={suite}>
           Continuer : vérification
         </BoutonRaisonne>
         <Button variant="ghost" onClick={retour}>Retour</Button>

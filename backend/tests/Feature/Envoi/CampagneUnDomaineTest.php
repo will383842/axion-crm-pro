@@ -321,6 +321,26 @@ it('sans_boite_choisie_comportement_inchange', function () {
     expect((int) udEtat($c)->reports)->toBe(1);
 });
 
+it('campagne_sans_boite_les_suivants_gardent_le_domaine_du_premier_et_attendent_sans_compteur', function (string $cas) {
+    $sequence = udSequence([]); // aucune boîte choisie
+    [$a] = udInscrire($sequence);
+    [$b] = udInscrire($sequence);
+    expect(udTraiter($a))->toBe(Sequenceur::ENVOYE);
+    udToutSurLeDomaine($this->recu->recus[0], UD_A);
+    match ($cas) {
+        'boite suspendue' => DB::table('envoi_boites')->where('id', udBoiteDe(UD_A))->update(['etat' => 'en_pause', 'pause_motif' => 'suspension_manuelle', 'pause_le' => now()]),
+        'liste noire' => DB::table('envoi_domaines')->where('workspace_id', $this->ws)->where('nom', UD_A)->update(['liste_noire' => true]),
+        'sans flux' => DB::table('envoi_domaines')->where('workspace_id', $this->ws)->where('nom', UD_A)->update(['flux' => null]),
+    };
+
+    for ($i = 0; $i < 12; $i++) {
+        udRendreDue($b);
+        udTraiter($b);
+    }
+
+    expect(udEtat($b)->statut)->toBe('active')->and((int) udEtat($b)->reports)->toBe(0)->and($this->recu->appels)->toBe(1);
+})->with(['boite suspendue', 'liste noire', 'sans flux']);
+
 // ── à la validation et à la préparation ─────────────────────────────────────
 
 /** @return array{0: string, 1: object} campagne « programmee » sans lien, avec ces boîtes */

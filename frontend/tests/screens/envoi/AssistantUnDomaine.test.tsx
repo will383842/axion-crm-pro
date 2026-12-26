@@ -2,7 +2,7 @@
  * Étape 3 de l'assistant : une campagne part d'un seul domaine. Aucune boîte n'est cochée d'office ; on choisit un domaine,
  * puis ses boîtes. Faux serveur local, adresses en `example.test`.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -18,11 +18,12 @@ const BOITES = [
 ];
 
 let derniere: Saisie;
+const suite = vi.fn();
 
 function Etape({ initiale }: { initiale: Saisie }) {
   const [saisie, setSaisie] = useState(initiale);
   derniere = saisie;
-  return <EtapeDepart saisie={saisie} modifier={(patch) => { setSaisie((s) => ({ ...s, ...patch })); }} restant={20} suite={() => {}} retour={() => {}} />;
+  return <EtapeDepart saisie={saisie} modifier={(patch) => { setSaisie((s) => ({ ...s, ...patch })); }} restant={20} suite={suite} retour={() => {}} />;
 }
 
 async function ouvrir(initiale: Saisie = SAISIE_INITIALE) {
@@ -39,7 +40,7 @@ async function ouvrir(initiale: Saisie = SAISIE_INITIALE) {
 const cases = (): HTMLInputElement[] => screen.queryAllByRole<HTMLInputElement>('checkbox');
 
 describe('Étape 3 — un seul domaine par campagne', () => {
-  beforeEach(() => { derniere = SAISIE_INITIALE; });
+  beforeEach(() => { derniere = SAISIE_INITIALE; suite.mockClear(); });
 
   it('aucune_boite_preselectionnee', async () => {
     await ouvrir();
@@ -75,5 +76,32 @@ describe('Étape 3 — un seul domaine par campagne', () => {
     await waitFor(() => { expect(domaine).toBeEnabled(); });
     await user.selectOptions(domaine, 'un.example.test');
     expect(derniere.boites).toEqual([]);
+  });
+
+  it('un domaine choisi sans boîte cochée bloque la suite, avec un message', async () => {
+    const user = userEvent.setup();
+    await ouvrir({ ...SAISIE_INITIALE, depart: 'immediat' });
+    const domaine = screen.getByRole('combobox', { name: 'Domaine d’envoi' });
+    await waitFor(() => { expect(domaine).toBeEnabled(); });
+    await user.selectOptions(domaine, 'un.example.test');
+
+    expect(screen.getByText(/Cochez au moins une boîte de ce domaine, ou revenez à « Aucun choix »/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Continuer : vérification/ }));
+    expect(suite).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('checkbox', { name: /contact@un\.example\.test/ }));
+    await user.click(screen.getByRole('button', { name: /Continuer : vérification/ }));
+    expect(suite).toHaveBeenCalledTimes(1);
+  });
+
+  it('« Aucun choix » laisse continuer sans boîte', async () => {
+    const user = userEvent.setup();
+    await ouvrir({ ...SAISIE_INITIALE, depart: 'immediat' });
+    const domaine = screen.getByRole('combobox', { name: 'Domaine d’envoi' });
+    await waitFor(() => { expect(domaine).toBeEnabled(); });
+    await user.selectOptions(domaine, 'un.example.test');
+    await user.selectOptions(domaine, '');
+    await user.click(screen.getByRole('button', { name: /Continuer : vérification/ }));
+    expect(suite).toHaveBeenCalledTimes(1);
   });
 });

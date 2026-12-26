@@ -4,6 +4,7 @@ namespace App\Envoi\Chauffe;
 
 use App\Envoi\JourEnvoi;
 use App\Envoi\PasserelleLocale;
+use Closure;
 use DateTimeImmutable;
 
 /**
@@ -144,10 +145,48 @@ final class CourbeChauffe
      *
      * @param  list<DateTimeImmutable>  $joursEffectifs
      * @param  list<DateTimeImmutable>  $reculs  dates des reculs de CETTE ressource uniquement
+     * @param  ?int  $jourMax  le compteur ne dépasse pas ce jour : un recul agit alors depuis le palier réellement appliqué
      */
-    public static function jourDeChauffeAvecReculs(array $joursEffectifs, array $reculs, DateTimeImmutable $jour): int
+    public static function jourDeChauffeAvecReculs(array $joursEffectifs, array $reculs, DateTimeImmutable $jour, ?int $jourMax = null): int
     {
-        return self::rejouer(self::PALIERS_ETENDUS, $joursEffectifs, $reculs, $jour);
+        return self::rejouer(self::PALIERS_ETENDUS, $joursEffectifs, $reculs, $jour, $jourMax);
+    }
+
+    /**
+     * Jours effectifs quand le palier maximal dépasse 3 : le seuil d'un jour suit le budget RÉEL de la ressource ce
+     * jour-là (courbe haute comprise, au-delà de P8), pas la table P1-P8 arrêtée à 300.
+     *
+     * @param  array<string, int>  $volumes  'Y-m-d' (Paris) => messages envoyés ce jour-là
+     * @param  list<DateTimeImmutable>  $reculs
+     * @param  Closure(int): int  $totalDuJour  budget de la ressource pour un jour de chauffe
+     * @return list<DateTimeImmutable>
+     */
+    public static function joursEffectifsHauts(array $volumes, float $part, array $reculs, Closure $totalDuJour, ?int $jourMax): array
+    {
+        ksort($volumes);
+        $effectifs = [];
+        foreach ($volumes as $j => $n) {
+            $jour = new DateTimeImmutable($j, new \DateTimeZone(JourEnvoi::FUSEAU));
+            $total = $totalDuJour(self::jourDeChauffeAvecReculs($effectifs, $reculs, $jour, $jourMax));
+            if ($n >= max(1, (int) ceil(round($part * $total, 9)))) {
+                $effectifs[] = $jour;
+            }
+        }
+
+        return $effectifs;
+    }
+
+    /**
+     * Dernier jour de chauffe du palier $palier (4 à 12) dans la table P1-P8 prolongée par $suite (null = sans fin).
+     *
+     * @param  list<array{jusqua: ?int, palier: string, total: int}>  $suite
+     */
+    public static function dernierJourDuPalier(int $palier, array $suite): ?int
+    {
+        $table = array_slice(self::PALIERS_ETENDUS, 0, 7);
+        $table[] = ['jusqua' => $suite[0]['jusqua'] - 5]; // P8 finit là où P9 commence (table P1-P8 : sans fin)
+
+        return array_merge($table, $suite)[$palier - 1]['jusqua'];
     }
 
     public static function palierEtendu(int $jourDeChauffe): string
@@ -247,7 +286,7 @@ final class CourbeChauffe
      * @param  list<DateTimeImmutable>  $joursAvecEnvoi
      * @param  list<DateTimeImmutable>  $reculs
      */
-    private static function rejouer(array $table, array $joursAvecEnvoi, array $reculs, DateTimeImmutable $jour): int
+    private static function rejouer(array $table, array $joursAvecEnvoi, array $reculs, DateTimeImmutable $jour, ?int $jourMax = null): int
     {
         $jour = JourEnvoi::de($jour);
         $evenements = [];
@@ -283,6 +322,9 @@ final class CourbeChauffe
                 $verts--;
             } else {
                 $effectifs++;
+                if ($jourMax !== null) {
+                    $effectifs = min($effectifs, $jourMax - 1);
+                }
             }
             $precedent = $civil;
         }

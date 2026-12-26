@@ -15,7 +15,7 @@ use Tests\Support\ContratOpenApiEnvoi;
 uses(BaseRoutesEnvoi::class)->group('envoi');
 
 /*
- * ENV-ECRAN-BOITES — `GET /envoi/boites/adresses` : une ligne par boîte (domaine, palier, envoyés/125, plaintes, rebonds durs,
+ * ENV-ECRAN-BOITES — `GET /envoi/boites/adresses` : une ligne par boîte (domaine, palier, envoyés/quota du jour, plaintes, rebonds durs,
  * état active / en_pause / bloquee / marquee_spam + motif). Lecture seule, aucun serveur d'envoi, cloisonné par espace.
  */
 
@@ -39,7 +39,7 @@ function aeRetour(string $ws, string $colonne, string $domaine, string $cle): vo
     ]));
 }
 
-test('chaque boîte a sa ligne : domaine, palier, envoyés sur 125, plaintes, rebonds durs, état active', function () {
+test('chaque boîte a sa ligne : domaine, palier, envoyés sur le quota de la boîte, plaintes, rebonds durs, état active', function () {
     Http::preventStrayRequests();
     $ws = $this->espace(true);
     aeBoite($ws->id, 'a@ae-un.exemple.test');
@@ -51,7 +51,7 @@ test('chaque boîte a sa ligne : domaine, palier, envoyés sur 125, plaintes, re
     $lignes = $r->json('data');
     expect($lignes)->toHaveCount(2)->and($this->resolutions)->toBe(0);
     foreach ($lignes as $l) {
-        expect($l['domaine'])->toBe('ae-un.exemple.test')->and($l['limite_envoi'])->toBe(125)->and($l['palier'])->toBe('P1')
+        expect($l['domaine'])->toBe('ae-un.exemple.test')->and($l['limite_envoi'])->toBe(10)->and($l['palier'])->toBe('P1')
             ->and($l['plaintes_7j'])->toBe(1)->and($l['rebonds_durs_7j'])->toBe(1)->and($l['etat'])->toBe('active')->and($l['motif'])->toBeNull()
             ->and($l['peut_pauser'])->toBeTrue()->and($l['peut_reculer'])->toBeFalse();
     }

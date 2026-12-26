@@ -400,6 +400,23 @@ final class DepotChauffe
         }));
     }
 
+    /** Boîtes actives d'un domaine d'envoi : au-dessus du palier 3, elles se partagent son budget. */
+    public function boitesActives(string $ws, string $domaine): int
+    {
+        return (int) WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('workspace_id', $ws)->where('etat', 'active')
+            ->whereRaw("split_part(lower(adresse), '@', 2) = ?", [strtolower($domaine)])->count());
+    }
+
+    /** Dernière valeur journalisée du palier maximal, ou null si aucun changement n'a jamais été constaté. */
+    public function dernierPalierJournalise(string $ws): ?int
+    {
+        $details = WorkspaceContext::run($ws, fn () => DB::table('envoi_journal_commandes')
+            ->where('workspace_id', $ws)->where('commande', 'chauffe_palier_max')->orderByDesc('id')->value('details'));
+        $apres = is_string($details) ? (json_decode($details, true)['apres'] ?? null) : null;
+
+        return is_int($apres) ? $apres : null;
+    }
+
     /** Cette commande a-t-elle déjà été journalisée ce jour-là (dédoublonnage des alertes) ? */
     public function dejaJournaliseLe(string $ws, string $commande, DateTimeImmutable $jour): bool
     {

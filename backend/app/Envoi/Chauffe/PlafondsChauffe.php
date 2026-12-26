@@ -5,17 +5,30 @@ namespace App\Envoi\Chauffe;
 use App\Envoi\PasserelleLocale;
 
 /**
- * ENV-COURBE — palier maximal de chauffe, LU d'un réglage posé par le propriétaire (config `envoi.chauffe_plafond_*`,
- * variables d'environnement ENVOI_CHAUFFE_PLAFOND_DOMAINE_JOUR / _IP_JOUR). Défaut : 300 = comportement actuel, inchangé.
- * Valeur absente, illisible ou hors bornes : ramenée dans [300, borne haute] ; jamais en dessous de 300, jamais au-delà
- * de 500 (domaine) ou 2500 (IP). Ce réglage ne relève PAS le plafond dur de la passerelle (PasserelleLocale::PLAFOND_MAX),
- * qui reste une décision séparée du propriétaire. Valeurs hautes = HYPOTHÈSES à confirmer au banc.
+ * Réglages serveur de la chauffe haute. Le seul réglage en service est le palier maximal (`envoi.chauffe_palier_max`,
+ * variable ENVOI_CHAUFFE_PALIER_MAX), lu côté serveur seulement : aucune route ni aucun écran ne le lit ou ne l'écrit.
+ * Il ne relève PAS les plafonds d'envoi de la passerelle (PasserelleLocale), décisions séparées du responsable du projet.
+ *
+ * `domaine()` et `ip()` sont les anciens plafonds, plus aucune variable d'environnement ne les alimente et aucun code
+ * applicatif ne les appelle (seuls des essais) : DOMAINE_MAX et IP_MAX bornent toujours les courbes.
  */
 final class PlafondsChauffe
 {
     public const DOMAINE_MAX = 500;
 
     public const IP_MAX = 2500;
+
+    /** Palier maximal réglable : de 3 (défaut, comportement d'origine) à 12 (domaine à 500 par jour). */
+    public const PALIER_REGLABLE_MAX = 12;
+
+    /** Valeur absente, illisible ou hors bornes : la plus stricte, 3 (jamais ramenée à la borne haute). */
+    public static function palierMax(): int
+    {
+        $v = config('envoi.chauffe_palier_max');
+        $n = is_int($v) || (is_string($v) && preg_match('/^\d{1,2}$/D', $v) === 1) ? (int) $v : Seuils::PALIER_MAX;
+
+        return $n >= Seuils::PALIER_MAX && $n <= self::PALIER_REGLABLE_MAX ? $n : Seuils::PALIER_MAX;
+    }
 
     public static function domaine(): int
     {

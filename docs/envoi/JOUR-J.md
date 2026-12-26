@@ -61,7 +61,7 @@ Aucun prix, aucun secret, aucune référence d'achat dans cette liste. Cocher ch
 
 Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais dans le dépôt ; le modèle est `.env.example`) :
 `ENVOI_REEL_ACTIF`, `ENVOI_PLAFOND_JOUR`, `ENVOI_RELEVE_ACTIF`, `ENVOI_FOURRE_TOUT_ESPACE`, `ENVOI_FOURRE_TOUT_BOITES`, `ENVOI_TEMOINS_RELEVE_ACTIF`,
-`ENVOI_PLAFOND_GLOBAL_JOUR`, `ENVOI_PLAFOND_GLOBAL_BORNE`, `ENVOI_JOURNAL_VERROU_SECONDES`, `ENVOI_CHAUFFE_PLAFOND_DOMAINE_JOUR`, `ENVOI_CHAUFFE_PLAFOND_IP_JOUR`, `ENVOI_CLE_EMPREINTE`, `ENVOI_CLE_EMPREINTE_PERSONNES`, `ENVOI_CLES_CODES_CAMPAGNE`, `ENVOI_CLE_CODES_CAMPAGNE_VERSION`,
+`ENVOI_PLAFOND_GLOBAL_JOUR`, `ENVOI_PLAFOND_GLOBAL_BORNE`, `ENVOI_JOURNAL_VERROU_SECONDES`, `ENVOI_CHAUFFE_PALIER_MAX`, `ENVOI_CLE_EMPREINTE`, `ENVOI_CLE_EMPREINTE_PERSONNES`, `ENVOI_CLES_CODES_CAMPAGNE`, `ENVOI_CLE_CODES_CAMPAGNE_VERSION`,
 `ENVOI_CLE_DESINSCRIPTION`, `ENVOI_DESINSCRIPTION_VALIDITE_JOURS`, `ENVOI_DESINSCRIPTION_HOTE`,
 `ENVOI_DESINSCRIPTION_URL_APP`, `ENVOI_DESINSCRIPTION_URL_API`, `ENVOI_CONTACT_DESINSCRIPTION`, `ENVOI_K1_ACTIF`,
 `ENVOI_SERVEUR_URLS`, `ENVOI_SERVEUR_SECRETS`, `ENVOI_SERVEUR_CLE_ID`, `ENVOI_SERVEUR_CLE_IDS`,
@@ -424,6 +424,30 @@ jamais planifié, jamais à l'écran. Un prospect, un contact ou une adresse opp
 - Ces messages ne comptent ni comme prospection, ni comme information donnée, ni dans la montée en charge ; ils comptent dans le plafond du jour.
 - Limite : seul le premier domaine de prospection avec une boîte active est éprouvé, celui par lequel partent les campagnes.
 - Retour arrière : `php artisan envoi:tout-arreter <ID_ESPACE>`. `envoi:reprendre` fonctionne sans feu vert tant que l'espace n'est jamais sorti des témoins.
+
+## Monter au-delà de 75 par jour et par domaine (palier maximal)
+
+`ENVOI_CHAUFFE_PALIER_MAX` vaut 3 par défaut (10, 18 puis 25 par boîte ; 75 par domaine). De 4 à 12, le domaine suit sa
+montée jusqu'à 500 par jour et ses boîtes se partagent ce volume ; chaque IP a en permanence son propre plafond, même sans
+recul. Une valeur illisible ou hors de 3 à 12 vaut 3. Réglage du serveur seulement : après l'avoir changé, `recreer` les
+conteneurs. Le changement est journalisé par la commande des freins.
+
+| Palier maximal | Boîte (4 boîtes) | Domaine | IP |
+|---|---|---|---|
+| 3 | 25 | 75 | aucun plafond sans recul |
+| 5 | 37 | 150 | 150 |
+| 8 | 75 | 300 | 300 |
+| 12 | 125 | 500 | 1 500 |
+
+Ces plafonds se relèvent ENSEMBLE, chacun par décision écrite du responsable du projet, après une semaine sans journée
+rouge. Dans cet ordre :
+1. les limites du serveur d'envoi (`limites.json` : jour, heure, domaine, global), au moins égales à la cible, sinon le
+   serveur met l'espace en pause ;
+2. `ENVOI_PLAFOND_JOUR`, `ENVOI_PLAFOND_GLOBAL_JOUR`, `ENVOI_PLAFOND_GLOBAL_BORNE` et le plafond dur de l'espace (300 tant
+   que rien n'est posé) ;
+3. `ENVOI_CHAUFFE_PALIER_MAX`.
+
+Retour arrière : remettre `ENVOI_CHAUFFE_PALIER_MAX=3` rend les plafonds d'origine. Les freins ne changent à aucun palier.
 
 ## Revenir aux témoins (à tout moment)
 `php artisan envoi:temoins-on <ID_ESPACE> --auteur=<QUI> --motif="<10 à 500 caractères, sans adresse>"`

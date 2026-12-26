@@ -153,6 +153,42 @@ test('lecteur : aucune création de collecte ni de segment', async ({ browser })
   }
 });
 
+// Recette transversale (V4-24), `docs/recettes/RECETTE-TRANSVERSALE.md`.
+test('contact : serveur en panne puis revenu, corbeille et retour avec son historique', async ({ browser }) => {
+  const page = await ouvrir(browser, 'proprietaire', 390);
+  const nom = `Reprise ${SUFFIXE}`;
+  await page.goto('/console/contacts');
+  await page.getByRole('button', { name: 'Ajouter un contact' }).click();
+  const fenetre = page.getByRole('dialog');
+  await fenetre.getByLabel(/^Nom/).fill(nom);
+  await fenetre.getByLabel(/mail/i).first().fill(`reprise.${SUFFIXE}@exemple.test`);
+  await fenetre.getByLabel(/^Organisation/).fill(process.env['E2E_ENTREPRISE'] ?? 'Société Fictive A07');
+  await fenetre.getByLabel(/^Provenance/).selectOption('salon');
+  // Une seule réponse en panne : la demande n'atteint pas le serveur, la saisie reste, le second envoi passe.
+  await page.route(/\/crm\/contacts$/, (r) => r.fulfill({ status: 500, json: {} }), { times: 1 });
+  const ajouter = fenetre.getByRole('button', { name: 'Ajouter ce contact' });
+  await ajouter.click();
+  await expect(fenetre.getByRole('alert')).toBeVisible();
+  await expect(fenetre.getByLabel(/^Nom/)).toHaveValue(nom);
+  const cree = page.waitForResponse((r) => r.url().endsWith('/crm/contacts') && r.status() === 201);
+  await ajouter.click();
+  const cle = /"person_key":"([0-9a-f]{64})"/.exec(await (await cree).text())?.[1];
+
+  await page.goto(`/console/personnes/${cle}`);
+  await page.getByRole('button', { name: 'Ajouter une note' }).click();
+  await fenetre.getByRole('textbox').fill(`Note été « œuvre » 🎄 ${SUFFIXE}`);
+  await fenetre.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(fenetre).toHaveCount(0);
+  await page.getByRole('button', { name: 'Retirer' }).click();
+  await fenetre.getByRole('button', { name: 'Retirer de la base' }).click();
+  const restaurer = page.getByRole('button', { name: 'Restaurer' });
+  await restaurer.click();
+  await expect(restaurer).toHaveCount(0);
+  await page.reload();
+  await page.getByRole('region', { name: 'Chronologie' }).getByRole('button', { name: 'Lire' }).first().click();
+  await expect(page.getByText(`Note été « œuvre » 🎄 ${SUFFIXE}`)).toBeVisible();
+});
+
 for (const largeur of [390, 1440]) {
   test(`${largeur} px : aucun débordement, aucune erreur du serveur`, async ({ browser }) => {
     const page = await ouvrir(browser, 'proprietaire', largeur);

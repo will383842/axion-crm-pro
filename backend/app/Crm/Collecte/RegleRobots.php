@@ -13,6 +13,11 @@ use GuzzleHttp\Psr7\UriResolver;
  */
 final class RegleRobots
 {
+    /** Espaces de bord d'un mot : blancs ASCII, espaces insécables (UTF-8 ou ISO-8859-1) et BOM. Le même motif, octets à l'envers, juge la fin. */
+    private const BORD = '/^(?:[ \t\x0B\f]|\xC2\xA0|\xE2\x80\xAF|\xEF\xBB\xBF|\xA0)++/';
+
+    private const BORD_INVERSE = '/^(?:[ \t\x0B\f]|\xA0\xC2|\xAF\x80\xE2|\xBF\xBB\xEF|\xA0++(?=[\x00-\x7F]|$))++/';
+
     /**
      * Le groupe qui nous NOMME (nom entier, version ignorée), sinon le groupe `*` ; la règle la plus longue gagne, `Allow` à égalité.
      *
@@ -31,13 +36,13 @@ final class RegleRobots
         $dansAgents = false;
         // Fins de ligne CRLF, CR seul ou LF seul (échappements PCRE : jamais d'octet CR brut dans le source).
         foreach (preg_split('/\r\n|\r|\n/', self::texte($contenu)) ?: [] as $ligne) {
-            $ligne = trim((string) preg_replace('/#.*$/', '', $ligne));
+            $ligne = explode('#', $ligne, 2)[0];
             $deuxPoints = strpos($ligne, ':');
             if ($deuxPoints === false) {
                 continue;
             }
-            $cle = strtolower(trim(substr($ligne, 0, $deuxPoints)));
-            $valeur = trim(substr($ligne, $deuxPoints + 1));
+            $cle = strtolower(self::sansBords(substr($ligne, 0, $deuxPoints)));
+            $valeur = self::sansBords(substr($ligne, $deuxPoints + 1));
             if ($cle === 'user-agent') {
                 $actifs = $dansAgents ? $actifs : [];
                 $dansAgents = true;
@@ -59,10 +64,19 @@ final class RegleRobots
             }
         }
         $retenu = isset($vus['nous']) ? 'nous' : '*';
-        $chemin = self::chemin($chemin);
+        // « /liste? » : selon l'outil, l'adresse part avec ou sans ce « ? » vide. Les deux doivent être permises.
+        $autorise = self::permis($regles[$retenu] ?? [], self::chemin($chemin))
+            && (strpos($chemin, '?') !== strlen($chemin) - 1 || self::permis($regles[$retenu] ?? [], self::chemin(substr($chemin, 0, -1))));
+
+        return ['autorise' => $autorise, 'delai' => $delais[$retenu] ?? 0.0];
+    }
+
+    /** @param list<array{autorise: bool, motif: string}> $regles */
+    private static function permis(array $regles, string $chemin): bool
+    {
         $meilleur = -1;
         $autorise = true;
-        foreach ($regles[$retenu] ?? [] as $regle) {
+        foreach ($regles as $regle) {
             $longueur = strlen(self::forme($regle['motif']));
             if (($longueur > $meilleur || ($longueur === $meilleur && $regle['autorise'])) && self::correspond($regle['motif'], $chemin)) {
                 $meilleur = $longueur;
@@ -70,7 +84,14 @@ final class RegleRobots
             }
         }
 
-        return ['autorise' => $autorise, 'delai' => $delais[$retenu] ?? 0.0];
+        return $autorise;
+    }
+
+    private static function sansBords(string $mot): string
+    {
+        $mot = preg_replace(self::BORD, '', $mot) ?? $mot;
+
+        return strrev(preg_replace(self::BORD_INVERSE, '', strrev($mot)) ?? strrev($mot));
     }
 
     /** Le nom de produit seul : « AxionCRM/1.0 » → « axioncrm ». */
@@ -79,15 +100,25 @@ final class RegleRobots
         return strtolower(substr($agent, 0, strspn($agent, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-')));
     }
 
-    /** UTF-16 (avec ou sans BOM) converti, BOM retiré. */
+    /**
+     * UTF-16 converti, reconnu à la répartition de ses octets nuls. Des octets nuls isolés dans un autre fichier sont ignorés.
+     * Le BOM UTF-8 est retiré avec les espaces de bord.
+     */
     private static function texte(string $contenu): string
     {
-        if (str_contains($contenu, "\0")) {
-            $petit = str_starts_with($contenu, "\xFF\xFE") || (! str_starts_with($contenu, "\xFE\xFF") && ($contenu[0] ?? '') !== "\0");
-            $contenu = (string) mb_convert_encoding($contenu, 'UTF-8', $petit ? 'UTF-16LE' : 'UTF-16BE');
+        $nuls = [0, 0];
+        for ($i = strpos($contenu, "\0"); $i !== false; $i = strpos($contenu, "\0", $i + 1)) {
+            $nuls[$i % 2]++;
+        }
+        $annonce = ["\xFF\xFE" => 'UTF-16LE', "\xFE\xFF" => 'UTF-16BE'][substr($contenu, 0, 2)] ?? null;
+        // Annoncé par un BOM : un dixième d'octets nuls d'un côté suffit ; sinon, la moitié, et presque aucun de l'autre côté.
+        if ($annonce !== null ? max($nuls) * 20 > strlen($contenu) : max($nuls) * 4 > strlen($contenu) && min($nuls) * 4 < max($nuls)) {
+            $contenu = (string) mb_convert_encoding($contenu, 'UTF-8', $annonce ?? ($nuls[1] > $nuls[0] ? 'UTF-16LE' : 'UTF-16BE'));
+        } elseif ($annonce !== null) {
+            $contenu = substr($contenu, 2);
         }
 
-        return str_starts_with($contenu, "\xEF\xBB\xBF") ? substr($contenu, 3) : $contenu;
+        return str_replace("\0", '', $contenu);
     }
 
     private static function chemin(string $chemin): string

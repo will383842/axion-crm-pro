@@ -235,13 +235,13 @@ final class LecturePageAccueil
         return self::urlValide($suivante) ? $suivante : null;
     }
 
-    /** Le chemin (et la requête) qu'évalue robots.txt pour une URL. */
+    /** Le chemin (et la requête, même vide : « /liste? ») qu'évalue robots.txt pour une URL. */
     public static function cheminRobots(string $url): string
     {
         $chemin = (string) (parse_url($url, PHP_URL_PATH) ?? '/');
         $requete = parse_url($url, PHP_URL_QUERY);
 
-        return ($chemin === '' ? '/' : $chemin) . (is_string($requete) && $requete !== '' ? '?' . $requete : '');
+        return ($chemin === '' ? '/' : $chemin) . (is_string($requete) ? '?' . $requete : '');
     }
 
     /**

@@ -6,7 +6,7 @@
  * Note chaque demande dans <dossier>/demandes.log : « n° de connexion <tab> hôte/chemin ».
  */
 $dossier = $argv[1];
-$ecoute = stream_socket_server('tcp://127.0.0.1:0');
+$ecoute = stream_socket_server('tcp://127.0.0.1:0', $e, $m, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, stream_context_create(['ssl' => ['local_cert' => $dossier . '/tls.pem']]));
 $nom = (string) stream_socket_get_name($ecoute, false);
 file_put_contents($dossier . '/port.tmp', substr($nom, (int) strrpos($nom, ':') + 1));
 rename($dossier . '/port.tmp', $dossier . '/port');
@@ -22,6 +22,10 @@ while (is_dir($dossier)) {
         if ($flux === $ecoute) {
             $clients[++$n] = stream_socket_accept($ecoute);
             $tampons[$n] = '';
+            // Premier octet 0x16 : le client parle TLS (https).
+            if (stream_socket_recvfrom($clients[$n], 1, STREAM_PEEK) === "\x16") {
+                stream_socket_enable_crypto($clients[$n], true, STREAM_CRYPTO_METHOD_TLS_SERVER);
+            }
 
             continue;
         }

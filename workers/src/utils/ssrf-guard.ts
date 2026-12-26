@@ -1,5 +1,5 @@
 import { promises as dns } from 'node:dns';
-import { isIP } from 'node:net';
+import { BlockList, isIP } from 'node:net';
 
 /**
  * SSRF guard côté Node — équivalent fonctionnel de backend/app/Services/Http/SsrfGuard.php.
@@ -37,6 +37,11 @@ const DENY_CIDR_V4: Array<[number, number]> = [
   [ipv4ToInt('240.0.0.0')   & 0xf0_00_00_00, 4],
 ]);
 
+/** NAT64 : ces adresses IPv6 cachent une IPv4 quelconque, donc aussi une adresse interne (mêmes plages que `SsrfGuard.php`). */
+const DENY_NAT64 = new BlockList();
+DENY_NAT64.addSubnet('64:ff9b::', 96, 'ipv6');
+DENY_NAT64.addSubnet('64:ff9b:1::', 48, 'ipv6');
+
 function ipv4ToInt(ip: string): number {
   const parts = ip.split('.').map((p) => Number.parseInt(p, 10));
   if (parts.length !== 4 || parts.some((p) => Number.isNaN(p) || p < 0 || p > 255)) {
@@ -48,7 +53,7 @@ function ipv4ToInt(ip: string): number {
 function ipInDenyCidr(ip: string): boolean {
   if (isIP(ip) !== 4) {
     // IPv6 : refusé par défaut sauf adresses publiques connues (fail-closed pour MVP).
-    return ip.startsWith('::') || ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('fe80');
+    return ip.startsWith('::') || ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('fe80') || DENY_NAT64.check(ip, 'ipv6');
   }
   const ipInt = ipv4ToInt(ip);
   return DENY_CIDR_V4.some(([base, bits]) => {

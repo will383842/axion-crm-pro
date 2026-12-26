@@ -11,6 +11,8 @@ use App\Models\Company;
 use App\Models\Media;
 use App\Services\Http\ProxiedHttpClient;
 use App\Services\Http\SsrfGuard;
+use Closure;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -46,6 +48,9 @@ class DomainFinderService
     private const GUESS_TIMEOUT = 4;
 
     private const GUESS_CONNECT_TIMEOUT = 2;
+
+    /** Redirections suivies au plus pour une page (comme `SsrfGuard::redirectOptions()`). */
+    private const REDIRECTIONS_MAX = 5;
 
     /** `website_method` d'un site lu dans `signals.legal.siteweb` (annuaire des entreprises). */
     public const METHODE_ANNUAIRE = 'annuaire';
@@ -294,35 +299,7 @@ class DomainFinderService
 
         foreach (array_chunk($reqs, 400, true) as $chunk) {
             // V1-17 : robots.txt d'abord ; un domaine absent échoue ici, une page interdite n'est jamais demandée.
-            $robots = $this->lireRobots(array_map(static fn (array $it): string => "https://{$it['domain']}/", $chunk));
-            $chunk = array_filter($chunk, fn (array $it, string $key): bool => $this->robotsPermet($robots[$key] ?? null, '/'), ARRAY_FILTER_USE_BOTH);
-            if ($chunk === []) {
-                continue;
-            }
-            $responses = Http::pool(function ($pool) use ($chunk) {
-                $out = [];
-                foreach ($chunk as $key => $it) {
-                    $out[] = $pool->as($key)
-                        ->timeout(self::GUESS_TIMEOUT)
-                        ->connectTimeout(self::GUESS_CONNECT_TIMEOUT)
-                        // C19-003 — pas de contrôle SSRF à l'ENTRÉE ici, et c'est
-                        // un choix mesuré, pas un oubli : `candidateDomains()` ne
-                        // fabrique que des `slug.fr` / `slug.com` construits à
-                        // partir de la dénomination, jamais une IP ni un nom
-                        // interdit — un contrôle d'entrée y serait provablement
-                        // sans effet, et il coûterait ce que le commentaire
-                        // ci-dessus a déjà mesuré : le pré-filtre DNS séquentiel
-                        // DIVISAIT le débit par ~2,5. La redirection, elle, est
-                        // hors de notre contrôle : le domaine deviné peut
-                        // appartenir à n'importe qui et répondre
-                        // `302 → 169.254.169.254`. Elle, on la vérifie.
-                        ->withOptions(SsrfGuard::redirectOptions())
-                        ->withHeaders(['User-Agent' => AgentCollecte::userAgent()])
-                        ->get("https://{$it['domain']}/");
-                }
-
-                return $out;
-            });
+            $responses = $this->lirePages(array_map(static fn (array $it): string => "https://{$it['domain']}/", $chunk));
 
             foreach ($chunk as $key => $it) {
                 $cid = $it['c']->id;
@@ -330,7 +307,7 @@ class DomainFinderService
                     continue; // déjà trouvé pour cette entreprise
                 }
                 $resp = $responses[$key] ?? null;
-                if (! $resp || $resp instanceof \Throwable) {
+                if ($resp === null) {
                     continue;
                 }
                 try {
@@ -440,6 +417,62 @@ class DomainFinderService
     }
 
     /**
+     * Les pages, en parallèle. Les redirections sont suivies UNE À UNE, par tours : garde SSRF, puis robots.txt de l'arrivée, avant chaque
+     * demande. Une page refusée, injoignable ou redirigée plus de `REDIRECTIONS_MAX` fois est absente du résultat.
+     *
+     * C19-003 — pas de contrôle SSRF à l'ENTRÉE ici, et c'est un choix mesuré, pas un oubli : `candidateDomains()` ne fabrique que des
+     * `slug.fr` / `slug.com` construits à partir de la dénomination, jamais une IP ni un nom interdit ; un contrôle d'entrée y serait sans
+     * effet, et le pré-filtre DNS séquentiel DIVISAIT le débit par ~2,5. La redirection, elle, est hors de notre contrôle : le domaine
+     * deviné peut répondre `302 → 169.254.169.254`. Elle, on la vérifie.
+     *
+     * @param  array<string, string>  $urls  clé → URL
+     * @param  (Closure(array<string, string>): array<string, mixed>)|null  $lireRobots  clé → réponse de robots.txt (défaut : `lireRobots`)
+     * @param  (Closure(array<string, string>): array<string, mixed>)|null  $lire  clé → réponse, AUCUNE redirection suivie (défaut : en parallèle)
+     * @return array<string, Response>
+     */
+    private function lirePages(array $urls, ?Closure $lireRobots = null, ?Closure $lire = null): array
+    {
+        $lireRobots ??= $this->lireRobots(...);
+        $lire ??= static fn (array $urls): array => Http::pool(static function ($pool) use ($urls): array {
+            $out = [];
+            foreach ($urls as $key => $url) {
+                $out[] = $pool->as($key)
+                    ->timeout(self::GUESS_TIMEOUT)
+                    ->connectTimeout(self::GUESS_CONNECT_TIMEOUT)
+                    ->withOptions(['allow_redirects' => false])
+                    ->withHeaders(['User-Agent' => AgentCollecte::userAgent()])
+                    ->get($url);
+            }
+
+            return $out;
+        });
+        $robots = [];
+        $lues = [];
+        for ($saut = 0; $urls !== [] && $saut <= self::REDIRECTIONS_MAX; $saut++) {
+            $origines = array_map(LecturePageAccueil::origine(...), $urls);
+            $nouvelles = array_diff_key(array_combine($origines, $origines), $robots);
+            $robots += $nouvelles === [] ? [] : $lireRobots($nouvelles);
+            $urls = array_filter($urls, fn (string $url, string $key): bool => $this->robotsPermet($robots[$origines[$key]] ?? null, LecturePageAccueil::cheminRobots($url)), ARRAY_FILTER_USE_BOTH);
+            $reponses = $urls === [] ? [] : $lire($urls);
+            $suite = [];
+            foreach ($urls as $key => $url) {
+                $r = $reponses[$key] ?? null;
+                if (! $r instanceof Response) {
+                    continue;
+                }
+                if ($r->status() < 300 || $r->status() >= 400 || $r->header('Location') === '') {
+                    $lues[$key] = $r;
+                } elseif (($vers = LecturePageAccueil::resoudre($url, $r->header('Location'))) !== null && SsrfGuard::check($vers)['ok']) {
+                    $suite[$key] = $vers;
+                }
+            }
+            $urls = $suite;
+        }
+
+        return $lues;
+    }
+
+    /**
      * La réponse à robots.txt permet-elle `$chemin` à notre robot ? Mêmes règles que `LecturePageAccueil` : absent (4xx) = permis ;
      * injoignable, en erreur ou partiel (206) = interdit. Un refus est accepté : la page n'est pas demandée. Au-delà de `ROBOTS_MAX`, la suite
      * n'est pas lue (RFC 9309).
@@ -483,22 +516,9 @@ class DomainFinderService
      */
     public function recupererAccueil(string $domain): ?string
     {
-        if (! $this->robotsPermet($this->lireRobots(['r' => "https://{$domain}/"])['r'] ?? null, '/')) {
-            return null;
-        }
-        try {
-            $resp = Http::timeout(self::GUESS_TIMEOUT)
-                ->connectTimeout(self::GUESS_CONNECT_TIMEOUT)
-                // C19-003 — site jumeau séquentiel de `guessDomainsBatch()` :
-                // même domaine deviné, même redirection possible, même garde.
-                ->withOptions(SsrfGuard::redirectOptions())
-                ->withHeaders(['User-Agent' => AgentCollecte::userAgent()])
-                ->get("https://{$domain}/");
-        } catch (\Throwable $e) {
-            return null;
-        }
+        $resp = $this->lirePages(['r' => "https://{$domain}/"])['r'] ?? null;
 
-        return $resp->successful() ? self::tronquer((string) $resp->body()) : null;
+        return $resp?->successful() ? self::tronquer((string) $resp->body()) : null;
     }
 
     /**
@@ -852,23 +872,20 @@ class DomainFinderService
         $url = sprintf('https://www.pagesjaunes.fr/recherche/%s/%s', $villeSlug, $denomSlug);
 
         try {
-            // V1-17 : si robots.txt interdit la recherche, elle n'est pas demandée.
-            $robots = app(ProxiedHttpClient::class)->request(self::HTTP_TIMEOUT_SECONDS)
-                ->withHeaders(['User-Agent' => AgentCollecte::userAgent()])
-                ->get('https://www.pagesjaunes.fr/robots.txt');
-            if (! $this->robotsPermet($robots, LecturePageAccueil::cheminRobots($url))) {
-                return null;
-            }
+            // V1-17 : si robots.txt interdit la recherche, ou l'arrivée d'une redirection, elle n'est pas demandée.
+            // Sprint H1 — Webshare proxy si activé (évite blacklist IP Hetzner sur PJ) ; `ProxiedHttpClient` passe chaque URL à `SsrfGuard`.
+            $client = static fn (): PendingRequest => app(ProxiedHttpClient::class)->request(self::HTTP_TIMEOUT_SECONDS)
+                ->withHeaders(['User-Agent' => AgentCollecte::userAgent()]);
+            $response = $this->lirePages(
+                ['r' => $url],
+                static fn (array $origines): array => array_map(static fn (string $o): Response => $client()->get($o . '/robots.txt'), $origines),
+                static fn (array $urls): array => array_map(static fn (string $u): Response => $client()
+                    ->withHeaders(['Accept' => 'text/html,application/xhtml+xml'])
+                    ->withOptions(['allow_redirects' => false])
+                    ->get($u), $urls),
+            )['r'] ?? null;
 
-            // Sprint H1 — Webshare proxy si activé (évite blacklist IP Hetzner sur PJ)
-            $response = app(ProxiedHttpClient::class)->request(self::HTTP_TIMEOUT_SECONDS)
-                ->withHeaders([
-                    'User-Agent' => AgentCollecte::userAgent(),
-                    'Accept' => 'text/html,application/xhtml+xml',
-                ])
-                ->get($url);
-
-            if (! $response->successful()) {
+            if (! $response?->successful()) {
                 return null;
             }
 

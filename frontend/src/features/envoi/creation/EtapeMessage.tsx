@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react';
 import { Plus, Send, X } from 'lucide-react';
 import { Button, Modal, useFermetureRetenue } from '@/components/ui';
 import { Bloc, CHAMP, Interrupteur } from './composants';
-import { useChamps, useContexte, useMessagesTypes, envoyerTestCampagne, type MessageTypeEtat } from './api';
+import { aCorriger, useChamps, useContexte, useMessagesTypes, envoyerTestCampagne, type MessageTypeEtat } from './api';
+import { ListeACorriger } from '../messages/composants/ListeACorriger';
 import { messageErreur } from '../infrastructure/composants/format';
 import { MESSAGE_A_CHOISIR, capacitesDe, cibleDeContrat, sequenceDeContrat, type Saisie } from './saisie';
 
@@ -44,13 +45,14 @@ export function EtapeMessage({
   // Message déjà choisi mais absent de la liste (archivé, ou au-delà des plus récents) : la personne choisit, jamais l'écran.
   const absent = (id: string) => messages.data !== undefined && id !== MESSAGE_A_CHOISIR && !connu(id);
   const champs = useChamps(connus ? cibleDeContrat(saisie) : null, sequenceDeContrat(saisie), saisie.repli, brouillonId);
+  const corrections = champs.data?.a_corriger ?? [];
   const [erreur, setErreur] = useState<string | null>(null);
   const [testOuvert, setTestOuvert] = useState(false);
   const [retourTest, setRetourTest] = useState<string | null>(null);
   const [envoiTest, setEnvoiTest] = useState(false);
   const retenue = useFermetureRetenue(envoiTest, () => { setTestOuvert(false); });
 
-  const messageRelance = liste.find((m) => m.statut === 'valide');
+  const messageRelance = liste.find((m) => m.statut === 'valide' && !aCorriger(m));
   // Étape neuve seulement : le premier message validé est proposé.
   const neuve = saisie.sequence.some((l) => l.message_id === MESSAGE_A_CHOISIR);
   useEffect(() => {
@@ -71,10 +73,8 @@ export function EtapeMessage({
 
   const continuer = () => {
     setErreur(null);
-    const bloques = (champs.data?.champs ?? []).filter((c) => c.bloquant);
-    if (bloques.length > 0) {
-      const c = bloques[0]!;
-      setErreur(`Champ obligatoire sans valeur : {${c.nom}} (${c.manquants.toLocaleString('fr-FR')} personnes). Indiquez une valeur de repli.`);
+    if (corrections.length > 0) {
+      setErreur('Un champ de vos messages est mal écrit : corrigez le message type, ou choisissez-en un autre.');
       return;
     }
     if (saisie.sequence.some((l) => !liste.find((m) => m.id === l.message_id && m.statut === 'valide'))) {
@@ -122,8 +122,8 @@ export function EtapeMessage({
                 >
                   {messages.data !== undefined && !connu(ligne.message_id) ? <option value={ligne.message_id} disabled>Message à choisir</option> : null}
                   {liste.map((m) => (
-                    <option key={m.id} value={m.id} disabled={m.statut !== 'valide'}>
-                      {m.statut === 'valide' ? `${m.nom} · v${m.version_validee ?? m.version_courante}` : `${m.nom} (pas encore validé)`}
+                    <option key={m.id} value={m.id} disabled={m.statut !== 'valide' || aCorriger(m)}>
+                      {aCorriger(m) ? `${m.nom} (champ à corriger)` : m.statut === 'valide' ? `${m.nom} · v${m.version_validee ?? m.version_courante}` : `${m.nom} (pas encore validé)`}
                     </option>
                   ))}
                 </select>
@@ -214,37 +214,24 @@ export function EtapeMessage({
           {messageErreur(champs.error, 'Les champs utilisés n’ont pas pu être lus. Réessayez dans un instant.')}
         </p>
       ) : null}
+      <div className="mt-4">
+        <ListeACorriger motifs={corrections} titre="Ces messages ne peuvent pas partir :" />
+      </div>
       {champs.data && champs.data.champs.length > 0 ? (
         <div className="mt-5">
           <h3 className="mb-2 text-sm font-semibold text-slate-900">Champs utilisés dans vos messages</h3>
           <ul className="space-y-3">
             {champs.data.champs.map((c) => (
               <li key={c.nom} className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
-                <p className="text-sm text-slate-900">
-                  <code className="font-mono text-xs">{`{${c.nom}}`}</code>
-                  {c.obligatoire ? <span className="ml-2 text-xs font-medium text-slate-600">obligatoire</span> : null}
+                <p className="text-sm text-slate-900"><code className="font-mono text-xs">{c.nom}</code></p>
+                <p className="mt-1 text-xs text-slate-600">
+                  {c.manquants_connus === false
+                    ? 'Le nombre de personnes sans cette valeur sera connu une fois la cible enregistrée.'
+                    : c.manquants === 0
+                      ? 'Renseigné pour toutes les personnes.'
+                      : `Vide pour ${c.partiel === true ? 'au moins ' : ''}${c.manquants.toLocaleString('fr-FR')} ${c.manquants > 1 ? 'personnes' : 'personne'}${c.partiel === true ? ' sur les 5 000 premières' : ''}.`}
                 </p>
-                {c.manquants > 0 ? (
-                  <>
-                    <p className="mt-1 text-xs text-slate-600">
-                      {c.partiel === true ? 'Vide pour au moins ' : 'Vide pour '}{c.manquants.toLocaleString('fr-FR')} {c.manquants > 1 ? 'personnes' : 'personne'}
-                      {c.partiel === true ? ' sur les 5 000 premières' : ''}
-                      {c.obligatoire ? ' : une valeur de repli est nécessaire.' : ' : le message s’écrit sans ce mot.'}
-                    </p>
-                    <label htmlFor={`repli-${c.nom}`} className="mt-2 block text-xs font-medium text-slate-600">{`Valeur de repli : {${c.nom}}`}</label>
-                    <input
-                      id={`repli-${c.nom}`}
-                      type="text"
-                      className={`${CHAMP} mt-1`}
-                      value={saisie.repli[c.nom] ?? ''}
-                      onChange={(ev) => { modifier({ repli: { ...saisie.repli, [c.nom]: ev.target.value } }); }}
-                    />
-                  </>
-                ) : c.manquants_connus === false ? (
-                  <p className="mt-1 text-xs text-slate-600">Le nombre de personnes sans cette valeur sera connu une fois la cible enregistrée.</p>
-                ) : (
-                  <p className="mt-1 text-xs text-slate-600">Renseigné pour toutes les personnes.</p>
-                )}
+                {c.repli !== null ? <p className="mt-1 break-words text-xs text-slate-600">Valeur de repli, écrite dans le message : « {c.repli} ».</p> : null}
               </li>
             ))}
           </ul>

@@ -1,0 +1,19 @@
+{
+  "lisez_moi": "Champs que l'écran insère et message écrit AVEC SES BOUTONS. Écrits par l'écran (MessageChampsU1.test.tsx), rejoués sur les vraies routes jusqu'au faux serveur d'envoi (ChampsMessagesU1Test.php). Données fictives. `champ` et `titre_message` : ce dépôt public refuse la clé courte dans un fichier de données.",
+  "champs": [
+    { "champ": "prenom", "libelle": "Prénom", "insertion": "{{prenom|Madame, Monsieur}}" },
+    { "champ": "nom", "libelle": "Nom", "insertion": "{{nom|Madame, Monsieur}}" },
+    { "champ": "organisation", "libelle": "Entreprise", "insertion": "{{organisation|votre entreprise}}" },
+    { "champ": "ville", "libelle": "Ville", "insertion": "{{ville|votre ville}}" },
+    { "champ": "fonction", "libelle": "Fonction", "insertion": "{{fonction|votre fonction}}" },
+    { "champ": "signature", "libelle": "Signature", "insertion": "{{signature|L’équipe}}" }
+  ],
+  "corps_propose": "Bonjour {{prenom|Madame, Monsieur}},\n\n\n\n{{signature|L’équipe}}",
+  "message": {
+    "titre_message": "Nouveau message",
+    "objet": "Une question",
+    "objet_b": null,
+    "corps": "{{prenom|Madame, Monsieur}}{{nom|Madame, Monsieur}}{{organisation|votre entreprise}}{{ville|votre ville}}{{fonction|votre fonction}}{{signature|L’équipe}}Bonjour {{prenom|Madame, Monsieur}},\n\n\n\n{{signature|L’équipe}}",
+    "bloc_information": true
+  }
+}

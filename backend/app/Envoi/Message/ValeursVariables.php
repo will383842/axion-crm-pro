@@ -12,7 +12,7 @@ use Normalizer;
 final class ValeursVariables
 {
     /** @var array<string, int> longueur maximale par champ */
-    private const MAX = ['prenom' => 40, 'nom' => 40, 'fonction' => 60, 'organisation' => 80, 'ville' => 60];
+    private const MAX = ['prenom' => 40, 'nom' => 40, 'fonction' => 60, 'organisation' => 80, 'ville' => 60, 'signature' => 300];
 
     /** Champs dont une valeur TOUT EN MAJUSCULES ou tout en minuscules passe en casse de titre. */
     private const CASSE_TITRE = ['prenom', 'nom'];
@@ -25,7 +25,7 @@ final class ValeursVariables
     {
         $valeurs = [];
         $ecartees = [];
-        foreach (VariablesMessage::NOMS as $nom) {
+        foreach (VariablesMessage::noms() as $nom) {
             if (! array_key_exists($nom, $brutes)) {
                 continue;
             }
@@ -65,10 +65,14 @@ final class ValeursVariables
 
     private static function suspecte(string $v): bool
     {
-        foreach (['{{', '}}', '@', '<', '>', '://'] as $interdit) {
+        foreach (['@', '<', '>', '://'] as $interdit) {
             if (str_contains($v, $interdit)) {
                 return true;
             }
+        }
+
+        if (VariablesMessage::aUneAccolade($v)) {
+            return true; // elle se lirait comme un champ non rempli
         }
 
         // Écrit à la façon d'un domaine (« exemple.test », « exemple.test/x ») : jamais une valeur de personne ou d'organisation.

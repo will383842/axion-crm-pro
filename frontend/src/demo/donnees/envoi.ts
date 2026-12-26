@@ -381,9 +381,9 @@ function genererMessagesTypes(): MessageType[] {
       version_courante: 3,
       utilise_par: 2,
       versions: [
-        v(1, 'Une idée pour votre prochain salon', 'Bonjour {{prénom}},\n\nNous accompagnons les organisateurs de salons de la région. Pouvons-nous en parler dix minutes ?\n\nClaire', 30),
-        v(2, 'Une idée pour votre prochain salon', 'Bonjour {{prénom}},\n\nNous aidons les organisateurs comme {{organisation}} à remplir leurs allées. Dix minutes cette semaine ?\n\nClaire', 18),
-        v(3, 'Une idée pour votre prochain salon', 'Bonjour {{prénom}},\n\nNous aidons les organisateurs comme {{organisation}} à remplir leurs allées. Seriez-vous disponible dix minutes cette semaine ?\n\nClaire', 11, 'Votre prochain salon : une piste'),
+        v(1, 'Une idée pour votre prochain salon', 'Bonjour {{prenom|Madame, Monsieur}},\n\nNous accompagnons les organisateurs de salons de la région. Pouvons-nous en parler dix minutes ?\n\nClaire', 30),
+        v(2, 'Une idée pour votre prochain salon', 'Bonjour {{prenom|Madame, Monsieur}},\n\nNous aidons les organisateurs comme {{organisation|le vôtre}} à remplir leurs allées. Dix minutes cette semaine ?\n\nClaire', 18),
+        v(3, 'Une idée pour votre prochain salon', 'Bonjour {{prenom|Madame, Monsieur}},\n\nNous aidons les organisateurs comme {{organisation|le vôtre}} à remplir leurs allées. Seriez-vous disponible dix minutes cette semaine ?\n\nClaire', 11, 'Votre prochain salon : une piste'),
       ],
     },
     {
@@ -392,8 +392,8 @@ function genererMessagesTypes(): MessageType[] {
       version_courante: 2,
       utilise_par: 1,
       versions: [
-        v(1, 'Salon des artisans : on en parle ?', 'Bonjour {{prénom}},\n\nLe salon des artisans de Vienne approche. Souhaitez-vous y exposer ?\n\nSophie', 12),
-        v(2, 'Salon des artisans : on en parle ?', 'Bonjour {{prénom}},\n\nLe salon des artisans de Vienne ouvre le 12 mars. Souhaitez-vous y exposer ? Je vous envoie le dossier.\n\nSophie', 6, 'Exposer au salon de Vienne ?'),
+        v(1, 'Salon des artisans : on en parle ?', 'Bonjour {{prenom|Madame, Monsieur}},\n\nLe salon des artisans de Vienne approche. Souhaitez-vous y exposer ?\n\nSophie', 12),
+        v(2, 'Salon des artisans : on en parle ?', 'Bonjour {{prenom|Madame, Monsieur}},\n\nLe salon des artisans de Vienne ouvre le 12 mars. Souhaitez-vous y exposer ? Je vous envoie le dossier.\n\nSophie', 6, 'Exposer au salon de Vienne ?'),
       ],
     },
     {
@@ -401,7 +401,7 @@ function genererMessagesTypes(): MessageType[] {
       nom: 'Relance douce',
       version_courante: 1,
       utilise_par: 3,
-      versions: [v(1, 'Suite à mon message', 'Bonjour {{prénom}},\n\nJe me permets de revenir vers vous. Est-ce le bon moment pour en parler ?\n\nClaire', 25)],
+      versions: [v(1, 'Suite à mon message', 'Bonjour {{prenom|Madame, Monsieur}},\n\nJe me permets de revenir vers vous. Est-ce le bon moment pour en parler ?\n\nClaire', 25)],
     },
     {
       id: 'msg-4',
@@ -409,8 +409,8 @@ function genererMessagesTypes(): MessageType[] {
       version_courante: 2,
       utilise_par: 1,
       versions: [
-        v(1, 'Invitation : salon des artisans de Vienne', 'Bonjour {{prénom}},\n\nNous serions heureux de vous accueillir au salon des artisans de Vienne.\n\nL’équipe Axion (démo)', 20),
-        v(2, 'Invitation presse : salon des artisans de Vienne', 'Bonjour {{prénom}},\n\nNous serions heureux d’accueillir {{organisation}} au salon des artisans de Vienne, le 12 mars.\n\nL’équipe Axion (démo)', 4),
+        v(1, 'Invitation : salon des artisans de Vienne', 'Bonjour {{prenom|Madame, Monsieur}},\n\nNous serions heureux de vous accueillir au salon des artisans de Vienne.\n\nL’équipe Axion (démo)', 20),
+        v(2, 'Invitation presse : salon des artisans de Vienne', 'Bonjour {{prenom|Madame, Monsieur}},\n\nNous serions heureux d’accueillir {{organisation|votre rédaction}} au salon des artisans de Vienne, le 12 mars.\n\nL’équipe Axion (démo)', 4),
       ],
     },
   ];

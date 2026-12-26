@@ -6,6 +6,7 @@
  * anciennes restent. Une version doit être validée pour servir en campagne.
  */
 import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { Plus, Send, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -13,15 +14,14 @@ import { Button, PageHeader, QueryErrorState, RelecturePerdue, Skeleton } from '
 import { CREATION_PERDUE, GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { Bloc, CHAMP, Interrupteur } from '../creation/composants';
-import { useGestesMessages, useMessagesTypes, useMessageType, type MessageTypeEtat } from '../creation/api';
+import { useContexte, useGestesMessages, useMessagesTypes, useMessageType, type MessageTypeEtat } from '../creation/api';
 import { ApercuMessage } from './composants/ApercuMessage';
 import { BlocsReutilisables } from './composants/BlocsReutilisables';
 import { ControlesMessage } from './composants/ControlesMessage';
 import { StatutMessage } from './composants/StatutMessage';
+import { ListeACorriger } from './composants/ListeACorriger';
 import { TestMessage } from './composants/TestMessage';
 import { VersionsMessage } from './composants/VersionsMessage';
-
-const CORPS_NOUVEAU = 'Bonjour {prénom},\n\n\n\n{signature}';
 
 interface Brouillon {
   nom: string;
@@ -32,14 +32,15 @@ interface Brouillon {
   bloc: boolean;
 }
 
-function depuisMessage(m: MessageTypeEtat | null): Brouillon {
-  if (m === null) return { nom: 'Nouveau message', objet: '', objetB: null, corps: CORPS_NOUVEAU, bloc: true };
+function depuisMessage(m: MessageTypeEtat | null, corpsPropose: string): Brouillon {
+  if (m === null) return { nom: 'Nouveau message', objet: '', objetB: null, corps: corpsPropose, bloc: true };
   const v = m.versions.find((x) => x.numero === m.version_courante) ?? m.versions[m.versions.length - 1]!;
   return { nom: m.nom, objet: v.objet, objetB: v.objet_b ?? null, corps: v.corps, bloc: m.bloc_information };
 }
 
 function Editeur({
   message,
+  corpsPropose,
   occupe,
   fige,
   onEnregistrer,
@@ -49,6 +50,8 @@ function Editeur({
   retourInfo,
 }: {
   message: MessageTypeEtat | null;
+  /** Texte d'un nouveau message, écrit par le serveur ; vide s'il n'a pas pu être lu. */
+  corpsPropose: string;
   occupe: boolean;
   /** Envoi ou relecture de CE message en cours : ce qui serait tapé serait perdu à la réponse. */
   fige: boolean;
@@ -58,12 +61,12 @@ function Editeur({
   onArchiver: (archive: boolean) => void;
   retourInfo: string | null;
 }) {
-  const [b, setB] = useState<Brouillon>(() => depuisMessage(message));
+  const [b, setB] = useState<Brouillon>(() => depuisMessage(message, corpsPropose));
   const [testOuvert, setTestOuvert] = useState(false);
   const [infoTest, setInfoTest] = useState<string | null>(null);
   const zoneTexte = useRef<HTMLTextAreaElement>(null);
   const blocs = useMessagesTypes(false);
-  const propre = depuisMessage(message);
+  const propre = depuisMessage(message, corpsPropose);
   const modifie = message === null || JSON.stringify(b) !== JSON.stringify(propre);
   const maj = (patch: Partial<Brouillon>) => { setB((x) => ({ ...x, ...patch })); };
 
@@ -71,8 +74,10 @@ function Editeur({
     const z = zoneTexte.current;
     const debut = z?.selectionStart ?? b.corps.length;
     const fin = z?.selectionEnd ?? debut;
-    maj({ corps: `${b.corps.slice(0, debut)}${texte}${b.corps.slice(fin)}` });
+    // Rendu tout de suite : le curseur se place après le texte inséré, prêt pour la suite.
+    flushSync(() => { maj({ corps: `${b.corps.slice(0, debut)}${texte}${b.corps.slice(fin)}` }); });
     z?.focus();
+    z?.setSelectionRange(debut + texte.length, debut + texte.length);
   };
 
   const saisie = { nom: b.nom, objet: b.objet, objet_b: b.objetB, corps: b.corps, bloc_information: b.bloc };
@@ -94,6 +99,8 @@ function Editeur({
       </div>
       {retourInfo ? <p role="status" className="mb-3 rounded-lg bg-emerald-50 p-3 text-sm text-slate-900 ring-1 ring-emerald-200">{retourInfo}</p> : null}
       {infoTest ? <p role="status" className="mb-3 rounded-lg bg-sky-50 p-3 text-sm text-slate-900 ring-1 ring-sky-200">{infoTest}</p> : null}
+
+      {message ? <ListeACorriger motifs={message.a_corriger} titre={`La version ${message.version_courante} ne peut pas partir. Elle n’a pas été changée : corrigez le texte, puis enregistrez une nouvelle version.`} /> : null}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <fieldset disabled={fige} className="min-w-0 space-y-4">
@@ -163,6 +170,7 @@ export function MessageEditeurPage() {
   const navigate = useNavigate();
   const nouveau = messageId === undefined || messageId === 'nouveau';
   const lecture = useMessageType(nouveau ? null : (messageId ?? null));
+  const contexte = useContexte();
   const gestes = useGestesMessages();
   // L'écran n'est pas remonté d'un message à l'autre : chaque annonce porte son message, et se perd quand on en ouvre un autre.
   const ici = nouveau ? 'nouveau' : messageId;
@@ -194,8 +202,8 @@ export function MessageEditeurPage() {
       dire(de, nom, 'erreur', de === 'nouveau' ? CREATION_PERDUE.replace('la liste', '« Tous les messages types »') : `${GESTE_PERDU} Regardez les versions et l’état du message avant de recommencer.`);
       return;
     }
-    const corps = (e as { response?: { data?: { message?: string } } }).response?.data;
-    dire(de, nom, 'erreur', corps?.message ?? 'Le geste n’a pas pu être fait. Réessayez dans un instant.');
+    const corps = (e as { response?: { data?: { message?: string; details?: { contenu?: string[] } } } }).response?.data;
+    dire(de, nom, 'erreur', corps?.details?.contenu?.join(' ') ?? corps?.message ?? 'Le geste n’a pas pu être fait. Réessayez dans un instant.');
   };
 
   const enregistrer = (b: Brouillon) => {
@@ -241,7 +249,7 @@ export function MessageEditeurPage() {
       </div>
     );
   }
-  if (!nouveau && lecture.isPending) {
+  if (nouveau ? contexte.isPending : lecture.isPending) {
     return (
       <div>
         {entete}
@@ -261,6 +269,7 @@ export function MessageEditeurPage() {
       <Editeur
         key={`${message?.id ?? 'nouveau'}:${message?.version_courante ?? 0}:${message?.versions.length ?? 0}`}
         message={message}
+        corpsPropose={contexte.data?.corps_propose ?? ''}
         occupe={occupe || fige}
         fige={fige}
         retourInfo={info}

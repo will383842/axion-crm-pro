@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Crm\Campagnes\Segments;
 use App\Services\Audit\AuditHashChain;
+use App\Support\UnSeulGeste;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -53,6 +54,21 @@ class ProspectsSegmentsController extends ApiController
             throw ValidationException::withMessages(['nom' => 'Un nom de 1 à 200 caractères est demandé.']);
         }
         $nom = trim($nom);
+
+        // Un double clic rend le segment du premier clic, au lieu de « Un segment porte déjà ce nom ».
+        return UnSeulGeste::executer($r, 'segment-contacts.creer', $espace, function () use ($espace, $auteur, $canal, $criteres, $nom): array {
+            $reponse = $this->enregistrer($espace, $auteur, $canal, $criteres, $nom);
+            $id = $reponse->isSuccessful() ? $reponse->getData(true)['data']['id'] : null;
+
+            return [$reponse, $id];
+        }, fn (string $id): JsonResponse => response()->json(['data' => [
+            'id' => $id, 'nom' => $nom, 'canal' => $canal, 'criteres' => (object) $criteres, 'compte' => $this->compter($espace, $canal, $criteres)['compte'],
+        ]], 201));
+    }
+
+    /** @param  array<string, mixed>  $criteres */
+    private function enregistrer(string $espace, string $auteur, string $canal, array $criteres, string $nom): JsonResponse
+    {
         $apercu = $this->compter($espace, $canal, $criteres);
         if ($apercu['compte'] === 0) {
             return response()->json(['message' => 'Segment non créé.', 'motif' => 'Aucun contact ne correspond : un segment vide ne se crée pas.', 'data' => $apercu], 422);

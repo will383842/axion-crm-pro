@@ -63,9 +63,9 @@ function fabriquerZone(): ZoneCreation {
       { id: 'msg-4', base: 'brouillon', archive: false, version_validee: null, bloc_information: true },
     ],
     blocs: [
-      { id: 'bloc-signature', nom: 'Signature', texte: '{signature}', utilise: 12 },
+      { id: 'bloc-signature', nom: 'Signature', texte: '{{signature|L’équipe}}', utilise: 12 },
       { id: 'bloc-appel', nom: 'Appel : 15 minutes au téléphone', texte: 'Seriez-vous disponible 15 minutes au téléphone cette semaine ?', utilise: 5 },
-      { id: 'bloc-rdv', nom: 'Lien de rendez-vous', texte: 'Choisissez un créneau qui vous convient : {lien_rdv}', utilise: 4 },
+      { id: 'bloc-rdv', nom: 'Lien de rendez-vous', texte: 'Choisissez un créneau qui vous convient : https://rdv.example.test/claire', utilise: 4 },
       { id: 'bloc-revenir', nom: 'Retour en douceur', texte: 'Je me permets de revenir vers vous.', utilise: 7 },
       { id: 'bloc-merci', nom: 'Remerciement', texte: 'Merci d’avance pour votre retour.', utilise: 6 },
       { id: 'bloc-salon', nom: 'Date du salon', texte: 'Le salon des artisans de Vienne ouvre le 12 mars.', utilise: 3 },
@@ -105,6 +105,7 @@ function avecEtat(m: { id: string }): MessageTypeEtat {
     statut: statutDe(e),
     version_validee: e.version_validee,
     bloc_information: e.bloc_information,
+    a_corriger: (() => { const v = message.versions.at(-1); return v ? champsACorriger(v.objet, v.objet_b ?? '', v.corps) : []; })(),
   });
 }
 
@@ -197,40 +198,42 @@ function estimer(cible: Cible): { total: number; exclus: number; restant: number
 
 // ── Champs de fusion, rendu et contrôleur de contenu ──────────────────────
 
-const CHAMPS: Record<string, { source: 'crm' | 'saisie' | 'signature'; obligatoire: boolean; part_manquante: number }> = {
-  prénom: { source: 'crm', obligatoire: false, part_manquante: 0.03 },
-  entreprise: { source: 'crm', obligatoire: true, part_manquante: 0 },
-  ville: { source: 'crm', obligatoire: false, part_manquante: 0.1 },
-  lien_rdv: { source: 'saisie', obligatoire: true, part_manquante: 1 },
-  signature: { source: 'signature', obligatoire: false, part_manquante: 0 },
-  bloc_information: { source: 'signature', obligatoire: false, part_manquante: 0 },
-};
-const ALIAS: Record<string, string> = { prenom: 'prénom', organisation: 'entreprise', societe: 'entreprise', société: 'entreprise' };
+/** Copie de `VariablesMessage::pourEcran()`, tenue égale au serveur par `backend/tests/fixtures/envoi/champs-ecran.json` (test vitest et test PHP). */
+export const CHAMPS_DEMO: S['ChampFusion'][] = [
+  { nom: 'prenom', libelle: 'Prénom', insertion: '{{prenom|Madame, Monsieur}}' },
+  { nom: 'nom', libelle: 'Nom', insertion: '{{nom|Madame, Monsieur}}' },
+  { nom: 'organisation', libelle: 'Entreprise', insertion: '{{organisation|votre entreprise}}' },
+  { nom: 'ville', libelle: 'Ville', insertion: '{{ville|votre ville}}' },
+  { nom: 'fonction', libelle: 'Fonction', insertion: '{{fonction|votre fonction}}' },
+  { nom: 'signature', libelle: 'Signature', insertion: '{{signature|L’équipe}}' },
+];
+export const CORPS_PROPOSE_DEMO = `Bonjour ${CHAMPS_DEMO[0]!.insertion},\n\n\n\n${CHAMPS_DEMO[5]!.insertion}`;
+/** Part des personnes de la démo sans cette valeur. */
+const PART_MANQUANTE: Record<string, number> = { prenom: 0.03, ville: 0.1, fonction: 0.2 };
 
-function nomDeChamp(brut: string): string {
-  const n = brut.trim().toLowerCase();
-  return ALIAS[n] ?? n;
-}
-
-/** `{prénom}`, `{{prénom}}` et `{prénom | Bonjour}` (valeur de repli écrite dans le message). */
-const MOTIF_CHAMP = /\{\{?\s*([\p{L}_]+)\s*(?:\|\s*([^{}]*?)\s*)?\}\}?/gu;
-
-interface ChampTrouve { nom: string; repliEcrit: string | null }
+interface ChampTrouve { nom: string; repli: string | null }
 
 function champsDe(texte: string): ChampTrouve[] {
-  const trouves: ChampTrouve[] = [];
-  for (const m of texte.matchAll(MOTIF_CHAMP)) {
-    trouves.push({ nom: nomDeChamp(m[1]!), repliEcrit: m[2] !== undefined && m[2] !== '' ? m[2] : null });
-  }
-  return trouves;
+  return [...texte.matchAll(/\{\{([^{}|]*)(?:\|([^{}]*))?\}\}/gu)].map((m) => ({ nom: m[1]!.trim(), repli: (m[2] ?? '').trim() || null }));
 }
+
+/** Comme le serveur (`VariablesMessage::refus`, en plus simple) : champ inconnu, sans repli, ou accolade seule. */
+export function champsACorriger(...textes: string[]): string[] {
+  const motifs = textes.flatMap((texte) => [
+    ...champsDe(texte).filter((c) => !CHAMPS_DEMO.some((x) => x.nom === c.nom) || c.repli === null).map((c) => `{{${c.nom}}}`),
+    ...(texte.replace(/\{\{[^{}]*\}\}/gu, ' ').match(/[{}]+(?:[^{}\n]{0,60}[{}]+)?/gu) ?? []),
+  ]).map((extrait) => {
+    const mot = normaliser(extrait.split('|')[0]!).replace(/[^a-z_]/g, '');
+    const champ = CHAMPS_DEMO.find((c) => c.nom === mot || (c.nom === 'organisation' && ['entreprise', 'societe'].includes(mot)));
+    return `Champ à corriger : “${extrait}”. ${champ ? `Écrivez ${champ.insertion} à la place.` : `Retirez les accolades, ou choisissez un champ : ${CHAMPS_DEMO.map((c) => c.nom).join(', ')}.`}`;
+  });
+  return [...new Set(motifs)];
+}
+
+const contenuRefuse = (motifs: string[]) => HttpResponse.json({ error: 'contenu_refuse', message: 'Le contenu est refusé : corrigez les points ci-dessous.', details: { contenu: motifs } }, { status: 422 });
 
 const MOTS_INTERDITS = ['gratuit', 'gagnez', 'urgent', 'dernière chance', 'cliquez ici', 'offre exclusive', 'promo', '100 %'];
 const RACCOURCISSEURS = ['bit.ly', 'tinyurl.com', 't.co', 'goo.gl', 'ow.ly', 'lnkd.in', 'is.gd'];
-
-export const TEXTE_BLOC_INFORMATION =
-  'Vous recevez ce message au titre de votre activité professionnelle. Axion-IA (démo) est responsable du traitement de votre adresse. ' +
-  'Vous pouvez vous opposer à tout nouveau message : se désinscrire en un clic.';
 
 export function controlerContenu(saisie: Pick<SaisieMessage, 'objet' | 'corps'> & { objet_b?: string | null; bloc_information?: boolean }): ControleContenu[] {
   const texte = `${saisie.objet}\n${saisie.objet_b ?? ''}\n${saisie.corps}`;
@@ -269,15 +272,11 @@ export function controlerContenu(saisie: Pick<SaisieMessage, 'objet' | 'corps'> 
       : { code: 'texte_simple', libelle: 'Texte simple, sans pièce jointe', etat: 'ok', detail: null },
   );
 
-  const champs = champsDe(texte);
-  const inconnus = [...new Set(champs.filter((c) => CHAMPS[c.nom] === undefined).map((c) => c.nom))];
-  const sansRepli = [...new Set(champs.filter((c) => CHAMPS[c.nom]?.source === 'saisie' && c.repliEcrit === null).map((c) => c.nom))];
+  const motifs = champsACorriger(texte);
   controles.push(
-    inconnus.length > 0
-      ? { code: 'valeurs_repli', libelle: `Champ inconnu : {${inconnus[0]!}}`, etat: 'bloquant', detail: 'Champs possibles : {prénom}, {entreprise}, {ville}, {lien_rdv}, {signature}.' }
-      : sansRepli.length > 0
-        ? { code: 'valeurs_repli', libelle: `Valeur de repli à prévoir pour {${sansRepli[0]!}}`, etat: 'attention', detail: 'Vous l’indiquerez à la création de la campagne, ou écrivez-la dans le message : {lien_rdv | https://…}.' }
-        : { code: 'valeurs_repli', libelle: 'Valeurs de repli prêtes', etat: 'ok', detail: null },
+    motifs.length > 0
+      ? { code: 'valeurs_repli', libelle: 'Champ mal écrit', etat: 'bloquant', detail: motifs.join(' ') }
+      : { code: 'valeurs_repli', libelle: 'Champs bien écrits, avec leur valeur de repli', etat: 'ok', detail: null },
   );
   return controles;
 }
@@ -298,25 +297,10 @@ function exemples(): Exemple[] {
 
 const SIGNATURE = 'Claire';
 
-/** Rend un texte pour un destinataire exemple ; un champ vide prend sa valeur de repli. */
-export function rendre(texte: string, exemple: Exemple, repli: Record<string, string> = {}): string {
-  const rendu = texte.replace(MOTIF_CHAMP, (_tout, brut: string, ecrit: string | undefined) => {
-    const nom = nomDeChamp(brut);
-    const valeurs: Record<string, string | null> = {
-      prénom: exemple.prenom,
-      entreprise: exemple.organisation,
-      ville: 'Vienne',
-      signature: SIGNATURE,
-      lien_rdv: repli['lien_rdv'] ?? null,
-      bloc_information: '',
-    };
-    const v = valeurs[nom];
-    if (v !== null && v !== undefined && v !== '') return v;
-    if (nom === 'bloc_information') return '';
-    return (ecrit !== undefined && ecrit !== '' ? ecrit : repli[nom]) ?? '';
-  });
-  // « Bonjour , » devient « Bonjour, » quand le prénom manque.
-  return rendu.replace(/[ \t]+([,.;:!?])/g, '$1').replace(/[ \t]{2,}/g, ' ');
+/** Comme le serveur (`ComposeurMessage::rendre`) : la valeur, sinon le repli écrit dans le message. Rien n'est arrangé. */
+export function rendre(texte: string, exemple: Exemple): string {
+  const valeurs: Record<string, string | null> = { prenom: exemple.prenom, organisation: exemple.organisation, ville: 'Vienne', signature: SIGNATURE };
+  return texte.replace(/\{\{([^{}|]*)\|([^{}]*)\}\}/gu, (_tout, nom: string, repli: string) => valeurs[nom.trim()] ?? repli.trim());
 }
 
 // ── Brouillons ────────────────────────────────────────────────────────────
@@ -354,24 +338,18 @@ function versionValidee(messageId: string): S['MessageTypeEtat']['versions'][num
   return message.versions.find((v) => v.numero === numero) ?? message.versions[message.versions.length - 1];
 }
 
-function analyserLesChamps(cible: Cible, sequence: readonly EtapeSequence[], repliGlobal: Record<string, string>): ChampUtilise[] {
-  const restant = estimer(cible).restant;
-  const parNom = new Map<string, string | null>();
-  for (const e of sequence) {
+/** Objets et textes de la séquence, tels qu'ils partiraient. */
+function textesDe(sequence: readonly EtapeSequence[]): string[] {
+  return sequence.flatMap((e) => {
     const v = versionValidee(e.message_id);
-    if (!v) continue;
-    for (const c of champsDe(`${v.objet}\n${e.objet_b ?? v.objet_b ?? ''}\n${v.corps}`)) {
-      if (CHAMPS[c.nom] === undefined || CHAMPS[c.nom]!.source === 'signature') continue;
-      if (!parNom.has(c.nom) || parNom.get(c.nom) === null) parNom.set(c.nom, c.repliEcrit);
-    }
-  }
-  return [...parNom].map(([nom, repliEcrit]) => {
-    const def = CHAMPS[nom]!;
-    const manquants = Math.round(restant * def.part_manquante);
-    const saisi = (repliGlobal[nom] ?? '').trim();
-    const repli = saisi !== '' ? saisi : repliEcrit;
-    return { nom, obligatoire: def.obligatoire, manquants, repli, bloquant: def.obligatoire && manquants > 0 && repli === null };
+    return v ? [v.objet, e.objet_b ?? v.objet_b ?? '', v.corps] : [];
   });
+}
+
+function analyserLesChamps(cible: Cible, sequence: readonly EtapeSequence[]): ChampUtilise[] {
+  const restant = estimer(cible).restant;
+  const parNom = new Map(champsDe(textesDe(sequence).join('\n')).reverse().map((c) => [c.nom, c.repli]));
+  return [...parNom].map(([nom, repli]) => ({ nom, obligatoire: false, manquants: Math.round(restant * (PART_MANQUANTE[nom] ?? 0)), repli, bloquant: !CHAMPS_DEMO.some((c) => c.nom === nom) }));
 }
 
 /** Envoi fermé : le choix des boîtes n'est pas pris en charge, une boîte active de l'espace suffit (règle du vrai serveur). */
@@ -404,6 +382,9 @@ function controlesDuBrouillon(b: BrouillonDemo): { controles: Controle[]; bloqua
       : { code: 'lien_desinscription', libelle: 'Bloc d’information et désinscription en un clic', etat: 'ok', detail: null },
   );
   controles.push({ code: 'identite_expediteur', libelle: 'Identité de l’expéditeur', etat: 'ok', detail: 'Nom, société et adresse figurent dans le bloc d’information.' });
+
+  const mal = champsACorriger(...textesDe(sequence));
+  if (mal.length > 0) controles.push({ code: 'champs_a_corriger', libelle: 'Champs des messages', etat: 'bloquant', detail: mal.join(' ') });
 
   const vraiesBoites = boites.length;
   const suspendues = boites.filter((x) => x.statut === 'suspendue');
@@ -497,7 +478,7 @@ export const handlers: HttpHandler[] = [
   http.get(api('/envoi/creation/contexte'), async () => {
     await delai();
     // La démo simule un envoi qui sait tout appliquer (comportement d'avant B8-F) ; le vrai serveur rend faux tant qu'il refuse ces réglages.
-    return HttpResponse.json({ maintenant: MAINTENANT_ISO, fuseau: 'Europe/Paris', capacites: { ab: !envoiFerme(), boites: !envoiFerme(), plafond: !envoiFerme() } });
+    return HttpResponse.json({ maintenant: MAINTENANT_ISO, fuseau: 'Europe/Paris', capacites: { ab: !envoiFerme(), boites: !envoiFerme(), plafond: !envoiFerme() }, champs: CHAMPS_DEMO, corps_propose: CORPS_PROPOSE_DEMO });
   }),
 
   http.get(api('/envoi/creation/destinataires-exemples'), async () => {
@@ -507,9 +488,9 @@ export const handlers: HttpHandler[] = [
 
   http.post(api('/envoi/creation/champs'), async ({ request }) => {
     await delai();
-    const corps = await lire<{ cible: Cible; sequence: EtapeSequence[]; repli?: Record<string, string> }>(request);
-    const champs = analyserLesChamps(corps.cible, corps.sequence, corps.repli ?? {});
-    return HttpResponse.json({ champs, bloquants: champs.filter((c) => c.bloquant).length });
+    const corps = await lire<{ cible: Cible; sequence: EtapeSequence[] }>(request);
+    const champs = analyserLesChamps(corps.cible, corps.sequence);
+    return HttpResponse.json({ champs, bloquants: champs.filter((c) => c.bloquant).length, a_corriger: champsACorriger(...textesDe(corps.sequence)) });
   }),
 
   // Brouillons.
@@ -595,7 +576,7 @@ export const handlers: HttpHandler[] = [
     if (!e || !v) return erreur(404, 'non_trouve', 'Ce message n’existe pas.');
     const exemple = exemples().find((x) => x.id === corps.destinataire_id) ?? exemples()[0]!;
     const objet = corps.variante === 'b' ? e.objet_b ?? v.objet_b ?? v.objet : v.objet;
-    return HttpResponse.json({ objet: rendre(objet, exemple, b.contenu.repli), corps: rendre(v.corps, exemple, b.contenu.repli), de: 'Claire · Axion (démo)' });
+    return HttpResponse.json({ objet: rendre(objet, exemple), corps: rendre(v.corps, exemple), de: 'Claire · Axion (démo)' });
   }),
 
   // « M'envoyer un test » depuis l'assistant : aucun envoi réel.
@@ -682,6 +663,8 @@ export const handlers: HttpHandler[] = [
   http.post(api('/envoi/messages'), async ({ request }) => {
     await delai();
     const s = await lire<SaisieMessage>(request);
+    const motifs = champsACorriger(s.objet, s.objet_b ?? '', s.corps);
+    if (motifs.length > 0) return contenuRefuse(motifs);
     const id = `msg-${demoDb.messagesTypes.compter() + 1}`;
     demoDb.messagesTypes.ajouter({
       id,
@@ -702,12 +685,13 @@ export const handlers: HttpHandler[] = [
 
   http.post(api('/envoi/messages/apercu'), async ({ request }) => {
     await delai();
-    const s = await lire<{ objet: string; corps: string; bloc_information?: boolean; destinataire_exemple_id?: string }>(request);
+    const s = await lire<{ objet: string; corps: string; destinataire_exemple_id?: string }>(request);
     const exemple = exemples().find((x) => x.id === s.destinataire_exemple_id) ?? exemples()[0]!;
-    const corps = rendre(s.corps, exemple);
+    const motifs = champsACorriger(s.objet, s.corps);
+    if (motifs.length > 0) return contenuRefuse(motifs);
     return HttpResponse.json({
       objet: rendre(s.objet, exemple),
-      corps: s.bloc_information === false ? corps : `${corps}\n\n${TEXTE_BLOC_INFORMATION}`,
+      corps: rendre(s.corps, exemple),
       de: 'Claire · Axion (démo)',
     });
   }),
@@ -725,9 +709,9 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json({
       suggestion: true,
       messages: [
-        { delai_jours: 0, objet: 'Une idée pour votre prochain salon', corps: 'Bonjour {prénom},\n\nNous aidons les organisateurs comme {entreprise} à remplir leurs allées. Auriez-vous dix minutes cette semaine ?\n\n{signature}' },
-        { delai_jours: 4, objet: 'Suite à mon message', corps: 'Bonjour {prénom},\n\nJe me permets de revenir vers vous. Est-ce le bon moment pour en parler ?\n\n{signature}' },
-        { delai_jours: 7, objet: 'Dernier mot', corps: 'Bonjour {prénom},\n\nSans retour de votre part, je ne vous écrirai plus à ce sujet. Merci de votre attention.\n\n{signature}' },
+        { delai_jours: 0, objet: 'Une idée pour votre prochain salon', corps: 'Bonjour {{prenom|Madame, Monsieur}},\n\nNous aidons les organisateurs comme {{organisation|le vôtre}} à remplir leurs allées. Auriez-vous dix minutes cette semaine ?\n\n{{signature|L’équipe}}' },
+        { delai_jours: 4, objet: 'Suite à mon message', corps: 'Bonjour {{prenom|Madame, Monsieur}},\n\nJe me permets de revenir vers vous. Est-ce le bon moment pour en parler ?\n\n{{signature|L’équipe}}' },
+        { delai_jours: 7, objet: 'Dernier mot', corps: 'Bonjour {{prenom|Madame, Monsieur}},\n\nSans retour de votre part, je ne vous écrirai plus à ce sujet. Merci de votre attention.\n\n{{signature|L’équipe}}' },
       ],
     });
   }),
@@ -748,6 +732,8 @@ export const handlers: HttpHandler[] = [
     const m = demoDb.messagesTypes.trouver(id);
     if (!m) return erreur(404, 'non_trouve', 'Ce message n’existe pas.');
     const s = await lire<SaisieMessage>(request);
+    const motifs = champsACorriger(s.objet, s.objet_b ?? '', s.corps);
+    if (motifs.length > 0) return contenuRefuse(motifs);
     const numero = m.version_courante + 1;
     // On n'écrase jamais : la nouvelle version s'ajoute, les anciennes restent.
     demoDb.messagesTypes.modifier(id, {

@@ -19,6 +19,7 @@ import {
   TableScroll,
 } from '@/components/ui';
 import { api } from '@/lib/api';
+import { refuserDegrade } from '@/lib/lecture';
 import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 import { ResultatControle, type Controle } from './ResultatControle';
 
@@ -50,6 +51,9 @@ const SEVERITY_TONE: Record<Severity, StatusTone> = {
   critical: 'danger',
 };
 
+/** Les mêmes mots que le filtre « Gravité ». */
+const NOM_GRAVITE: Record<Severity, string> = { info: 'Info', warning: 'Attention', error: 'Erreur', critical: 'Critique' };
+
 const GRID = '160px 180px minmax(160px,1.2fr) minmax(160px,1fr) 100px 130px 110px';
 /** Avec la colonne « Produit » : seulement quand le serveur envoie le champ `produit`. */
 const GRID_PRODUIT = '160px 180px 100px minmax(160px,1.2fr) minmax(160px,1fr) 100px 130px 110px';
@@ -73,7 +77,7 @@ export function AuditLogsPage() {
 
   const list = useQuery({
     queryKey: ['audit-logs'],
-    queryFn: async () => (await api.get<{ data: AuditLog[] }>('/audit-logs')).data,
+    queryFn: async () => refuserDegrade((await api.get<{ data: AuditLog[] }>('/audit-logs')).data),
   });
 
   // Lancé par le bouton seulement ; gardé en mémoire pour rester affiché, même en revenant sur l'écran.
@@ -235,7 +239,7 @@ export function AuditLogsPage() {
                     {l.actor ?? '—'}
                   </div>
                   <div role="cell">
-                    <StatusPill tone={SEVERITY_TONE[sev]}>{sev}</StatusPill>
+                    <StatusPill tone={SEVERITY_TONE[sev]}>{NOM_GRAVITE[sev]}</StatusPill>
                   </div>
                   <div role="cell" className="truncate text-xs font-mono text-slate-500">
                     {l.ip ?? '—'}

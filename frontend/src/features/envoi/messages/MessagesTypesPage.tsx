@@ -6,12 +6,12 @@ import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Archive, Mail, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton, useConfirmeParRelecture, useFermetureRetenue } from '@/components/ui';
+import { Button, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton, StatusPill, useConfirmeParRelecture, useFermetureRetenue } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { messageErreur } from '../infrastructure/composants/format';
 import { OngletsCampagnes } from '../campagnes/OngletsCampagnes';
-import { useGestesMessages, useMessagesTypes } from '../creation/api';
+import { aCorriger, useGestesMessages, useMessagesTypes } from '../creation/api';
 import { StatutMessage } from './composants/StatutMessage';
 import { SuggestionIA } from './composants/SuggestionIA';
 
@@ -107,7 +107,7 @@ export function MessagesTypesPage() {
                     {m.nom}
                   </Link>
                   <span className="text-sm text-slate-700"><span className="text-xs text-slate-500 md:hidden">Version </span>v{m.version_courante}</span>
-                  <span><StatutMessage statut={m.statut} /></span>
+                  <span className="flex flex-wrap gap-1"><StatutMessage statut={m.statut} />{aCorriger(m) ? <StatusPill tone="danger">Champ à corriger</StatusPill> : null}</span>
                   <span className="text-sm text-slate-700">
                     {m.utilise_par > 0 ? `${m.utilise_par} ${m.utilise_par > 1 ? 'campagnes' : 'campagne'}` : '—'}
                   </span>

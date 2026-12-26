@@ -13,12 +13,15 @@ use App\Models\ListeManuelle;
 use App\Services\Audiences\AudienceBuilderService;
 use App\Support\AuditLogger;
 use App\Support\MasquageCoordonnees;
+use App\Support\UnSeulGeste;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 /**
@@ -316,6 +319,32 @@ class ListesManuellesController extends ApiController
             'contenu' => ['required_without:fichier', 'string', 'max:' . ImportListe::TAILLE_MAX],
             'a_blanc' => ['sometimes', 'boolean'],
         ]);
+        if ($r->boolean('a_blanc')) {
+            return $this->jouerImport($r, $liste);
+        }
+
+        // Un double clic n'ajoute qu'une fois : le second appel rend le bilan du premier (« Ajoutées : 1 », pas « 0 »), gardé une heure.
+        $garde = static fn (string $id): string => 'liste-import:' . $liste->workspace_id . ':' . $id;
+
+        return UnSeulGeste::executer($r, 'liste.importer', (string) $liste->workspace_id, function () use ($r, $liste, $garde): array {
+            $reponse = $this->jouerImport($r, $liste);
+            if (! $reponse->isSuccessful()) {
+                return [$reponse, null];
+            }
+            $id = (string) Str::uuid();
+            Cache::put($garde($id), $reponse->getData(true), 3600);
+
+            return [$reponse, $id];
+        }, function (string $id) use ($garde): JsonResponse {
+            $bilan = Cache::get($garde($id));
+
+            return is_array($bilan) ? $this->ok($bilan)
+                : $this->ok(['error' => 'deja_importe', 'message' => 'Cet import est déjà fait, mais son bilan n’est plus disponible : regardez la liste.'], 409);
+        });
+    }
+
+    private function jouerImport(Request $r, ListeManuelle $liste): JsonResponse
+    {
         $fichier = $r->file('fichier');
         $contenu = $fichier instanceof UploadedFile
             ? (string) file_get_contents((string) $fichier->getRealPath())

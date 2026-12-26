@@ -635,6 +635,8 @@ export interface components {
             criteres: {
                 [key: string]: unknown;
             };
+            /** @description Objet de l'e-mail ; absent d'un brouillon qui n'en a pas encore. */
+            objet?: string;
             periode: {
                 au: string;
                 du: string;

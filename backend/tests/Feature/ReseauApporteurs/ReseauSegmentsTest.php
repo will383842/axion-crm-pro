@@ -160,7 +160,7 @@ test('critère interdit ou inconnu, ou période manquante : 422', function (arra
 test('validation journalisée (G5), avertissement sous 10 (G11), aucun envoi (G15)', function () {
     Queue::fake();
     rsConnecter('owner');
-    $corps = ['nom' => 'Lettre de mars', 'texte' => 'Voici les nouvelles du réseau.', 'criteres' => ['etat_contrat' => ['actif']]];
+    $corps = ['nom' => 'Lettre de mars', 'objet' => 'Nouvelles', 'texte' => 'Voici les nouvelles du réseau.', 'criteres' => ['etat_contrat' => ['actif']]];
 
     $this->postJson(RS_API . '/validations', $corps)->assertStatus(201)->assertJsonPath('data.avertissement', 'moins_de_10_destinataires');
 
@@ -172,7 +172,7 @@ test('validation journalisée (G5), avertissement sous 10 (G11), aucun envoi (G1
 
 test('garde de contenu (G1, G2, G12, G17) : texte refusé, rien n’est journalisé', function (string $texte) {
     rsConnecter('owner');
-    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'texte' => $texte, 'criteres' => []])->assertStatus(422);
+    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'objet' => 'Nouvelles', 'texte' => $texte, 'criteres' => []])->assertStatus(422);
     expect(WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->count()))->toBe(0);
 })->with([
     'Votre objectif : 500 €', 'Vous devez vendre', 'Il faut relancer', 'Un minimum de 2 ventes', 'Une prime vous attend', 'Votre taux évolue', 'Passez au palier 2',
@@ -188,7 +188,7 @@ test('garde de contenu (G1, G2, G12, G17) : texte refusé, rien n’est journali
 
 test('garde de contenu : un fait passé ou une nouvelle reste accepté', function (string $texte) {
     rsConnecter('owner');
-    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'texte' => $texte, 'criteres' => []])->assertStatus(201);
+    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'objet' => 'Nouvelles', 'texte' => $texte, 'criteres' => []])->assertStatus(201);
 })->with([
     'Le réseau a réalisé 500 € de ventes', 'Compte tenu de la saison, le réseau se retrouve en mars.', '<p>Bonjour,</p><p>Le réseau compte 3 nouveaux membres.</p>',
     // Faux refus relevés par le VERDICT de la relecture : « faire » ou « tenu de » sans montant ni vente attendue.
@@ -202,7 +202,7 @@ test('garde de contenu : un fait passé ou une nouvelle reste accepté', functio
 // Contre-épreuve : les mêmes tournures restent refusées dès qu'un montant ou des ventes suivent.
 test('garde de contenu : « faire » et « tenu de » restent refusés devant un montant ou des ventes', function (string $texte) {
     rsConnecter('owner');
-    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'texte' => $texte, 'criteres' => []])->assertStatus(422);
+    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'objet' => 'Nouvelles', 'texte' => $texte, 'criteres' => []])->assertStatus(422);
 })->with([
     'Faites 500 € de ventes en mars', 'Vous allez faire 3 ventes avant le 15 mars', 'Faisons trois nouvelles ventes', 'Vous ferez 5 000 euros en avril',
     'Faire 500 de chiffre d’affaires', 'Vous êtes tenu de 3 ventes', 'Vous êtes tenu de participer', 'La cotisation est tenue d’être payée',
@@ -211,7 +211,7 @@ test('garde de contenu : « faire » et « tenu de » restent refusés devant un
 // Relecture du 23/12 : « faire » suivi d'un nombre est refusé par défaut ; « tenu de » n'excepte qu'une vraie plage horaire.
 test('garde de contenu : phrase du verdict refusée', function (string $texte) {
     rsConnecter('owner');
-    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'texte' => $texte, 'criteres' => []])->assertStatus(422);
+    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'objet' => 'Nouvelles', 'texte' => $texte, 'criteres' => []])->assertStatus(422);
 })->with([
     // Tableau du verdict, phrase par phrase.
     'Vous êtes tenu de 10 heures de présence par mois', 'Vous êtes tenus de 35 heures par semaine', 'Faites 1 000 EUR en avril',
@@ -229,7 +229,7 @@ test('garde de contenu : phrase du verdict refusée', function (string $texte) {
 
 test('garde de contenu : date, heure ou plage horaire acceptée', function (string $texte) {
     rsConnecter('owner');
-    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'texte' => $texte, 'criteres' => []])->assertStatus(201);
+    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'objet' => 'Nouvelles', 'texte' => $texte, 'criteres' => []])->assertStatus(201);
 })->with([
     'Nous allons faire une pause du 24 au 31.', 'Nous allons faire une pause du 24 décembre au 2 janvier 2027.', 'Nous allons faire une pause du 24 au 31 pour les fêtes.',
     'Venez faire connaissance le 1er mars 2027.', 'Faites-nous signe avant le 15.', 'Vous pouvez nous faire signe avant le 15/03/2027.', 'Faire une pause les 3 et 4 mars.', 'Nous allons faire une pause du lundi 24 au vendredi 28 décembre.',
@@ -254,7 +254,7 @@ test('l’aperçu annonce le flux « reseau », choisi par le serveur', function
 
 test('le journal des validations refuse UPDATE même au rôle propriétaire (G5)', function () {
     rsConnecter('owner');
-    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'texte' => 'Bonjour.', 'criteres' => []])->assertStatus(201);
+    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'objet' => 'Nouvelles', 'texte' => 'Bonjour.', 'criteres' => []])->assertStatus(201);
 
     WorkspaceContext::run($this->espace, function () {
         expect(fn () => DB::transaction(fn () => DB::table('reseau_campagnes_validations')->update(['texte' => 'réécrit', 'valide_par' => (string) Str::uuid()])))
@@ -265,12 +265,12 @@ test('le journal des validations refuse UPDATE même au rôle propriétaire (G5)
 
 test('la validation est réservée à qui gère l’espace', function () {
     rsConnecter('viewer');
-    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'texte' => 'Bonjour.', 'criteres' => []])->assertStatus(403);
+    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'objet' => 'Nouvelles', 'texte' => 'Bonjour.', 'criteres' => []])->assertStatus(403);
 });
 
 test('n9 : valider deux fois au double clic n’écrit qu’une validation, la même est rendue ; tout changement en écrit une autre', function () {
     rsConnecter('owner');
-    $corps = ['nom' => 'Lettre de mars', 'texte' => 'Voici les nouvelles du réseau.', 'criteres' => ['etat_contrat' => ['actif']]];
+    $corps = ['nom' => 'Lettre de mars', 'objet' => 'Nouvelles', 'texte' => 'Voici les nouvelles du réseau.', 'criteres' => ['etat_contrat' => ['actif']]];
     $clic = fn (array $plus = []): string => (string) Banc::sousRls(fn () => $this->postJson(RS_API . '/validations', $plus + $corps))->assertStatus(201)->assertJsonPath('data.compte', $plus['compte'] ?? 2)->json('data.id');
     $n = fn (): int => WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->count());
 
@@ -292,8 +292,8 @@ test('n9 : valider deux fois au double clic n’écrit qu’une validation, la m
 
 test('n9 : la même validation refaite plus tard est une nouvelle validation', function () {
     rsConnecter('owner');
-    $corps = ['nom' => 'n', 'texte' => 'Bonjour.', 'criteres' => []];
-    WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->insert(['workspace_id' => $this->espace, 'nom' => 'n', 'texte' => 'Bonjour.', 'valide_par' => auth()->id(),
+    $corps = ['nom' => 'n', 'objet' => 'Nouvelles', 'texte' => 'Bonjour.', 'criteres' => []];
+    WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->insert(['workspace_id' => $this->espace, 'nom' => 'n', 'objet' => 'Nouvelles', 'texte' => 'Bonjour.', 'valide_par' => auth()->id(),
         'criteres' => '{"criteres": {}, "periode": null}', 'destinataires' => 2, 'valide_le' => now()->subMinutes(2)]));
     $this->postJson(RS_API . '/validations', $corps)->assertStatus(201);
     expect(WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->count()))->toBe(2);
@@ -306,7 +306,7 @@ test('n9 : deux clics vraiment simultanés : le second attend le premier', funct
     $autre->select('SELECT pg_advisory_lock(hashtextextended(?, 0))', [$verrou]);
     try {
         DB::statement("SET LOCAL lock_timeout = '200ms'");
-        $r = DB::transaction(fn () => $this->postJson(RS_API . '/validations', ['nom' => 'n', 'texte' => 'Bonjour.', 'criteres' => []]));
+        $r = DB::transaction(fn () => $this->postJson(RS_API . '/validations', ['nom' => 'n', 'objet' => 'Nouvelles', 'texte' => 'Bonjour.', 'criteres' => []]));
         expect($r->status())->toBe(500)->and($r->exception?->getMessage())->toContain('lock timeout');
     } finally {
         $autre->select('SELECT pg_advisory_unlock(hashtextextended(?, 0))', [$verrou]);
@@ -324,4 +324,42 @@ test('n7 : un département qui n’existe pas est refusé et nommé ; la casse e
     foreach (['1', '01', '69', '975', '976'] as $existe) {
         expect(rsCompte(['departement' => [$existe]], null))->toBe(0);
     }
+});
+
+// R1-H : l'objet de l'e-mail est saisi, gardé comme le texte, et enregistré avec la validation.
+test('objet_absent_422 : sans objet, ou objet vide, trop long ou sur deux lignes, rien n’est journalisé', function (array $objet) {
+    rsConnecter('owner');
+    $this->postJson(RS_API . '/validations', $objet + ['nom' => 'n', 'texte' => 'Bonjour.', 'criteres' => []])
+        ->assertStatus(422)->assertJsonValidationErrors(['objet']);
+    expect(WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->count()))->toBe(0);
+})->with([
+    'absent' => [[]], 'vide' => [['objet' => '']], 'espaces' => [['objet' => '   ']],
+    'trop long' => [['objet' => str_repeat('a', 301)]], 'deux lignes' => [['objet' => "Nouvelles\r\nBcc: x"]],
+]);
+
+test('objet_avec_objectif_chiffre_422 : l’objet passe la même garde de contenu que le texte', function (string $objet) {
+    rsConnecter('owner');
+    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'objet' => $objet, 'texte' => 'Bonjour.', 'criteres' => []])
+        ->assertStatus(422)->assertJsonValidationErrors(['objet']);
+    expect(WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->count()))->toBe(0);
+})->with(['Votre objectif : 500 €', 'Visez 3 ventes en mars', 'Une prime vous attend']);
+
+test('la validation enregistrée porte son objet ; le changer en écrit une autre', function () {
+    rsConnecter('owner');
+    $corps = ['nom' => 'n', 'objet' => 'Des nouvelles de mars', 'texte' => 'Bonjour.', 'criteres' => []];
+    $id = fn (array $plus = []) => $this->postJson(RS_API . '/validations', $plus + $corps)->assertStatus(201)->json('data.id');
+
+    $premiere = $id();
+    expect(WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->value('objet')))->toBe($corps['objet'])
+        ->and($id())->toBe($premiere)
+        ->and($id(['objet' => 'Des nouvelles d’avril']))->not->toBe($premiere);
+});
+
+test('colonne_absente_refus_propre : migration pas encore passée, 503 et rien n’est journalisé', function () {
+    rsConnecter('owner');
+    DB::statement('ALTER TABLE reseau_campagnes_validations DROP COLUMN objet');
+
+    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'objet' => 'Nouvelles', 'texte' => 'Bonjour.', 'criteres' => []])
+        ->assertStatus(503)->assertJsonPath('message', 'Mise à jour de la base en attente : rien n’est validé.');
+    expect(WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->count()))->toBe(0);
 });

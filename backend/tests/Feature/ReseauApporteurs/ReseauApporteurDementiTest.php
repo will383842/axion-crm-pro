@@ -21,6 +21,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\Support\DoublonsFixtures as F;
+use Tests\Support\EntreprisesOrdinaires as O;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -117,7 +118,7 @@ test('un démenti écarte le contact de toute campagne, écrit l’historique, n
 
 test('sélection d’une campagne : le contact démenti est compté sous son motif, sans repli sur l’adresse générale', function () {
     $c = demContact();
-    DB::table('companies')->where('id', $c->company_id)->update(['email_generic' => 'contact@societe-fictive.test']);
+    DB::table('companies')->where('id', $c->company_id)->update(O::fiche($this->ws, ['email_generic' => 'contact@societe-fictive.test', 'siren' => O::siren()]));
     $campagne = (string) Str::uuid();
     WorkspaceContext::run($this->ws, fn () => DB::table('envoi_campagnes')->insert(['id' => $campagne, 'workspace_id' => $this->ws, 'nom' => 'Campagne fictive', 'nb_etapes' => 1, 'cree_par' => 'test',
         'cible' => json_encode(['type' => 'carnet', 'reference' => (string) $c->company_id, 'libelle' => 'Fiche fictive']), 'saisie' => '{}']));

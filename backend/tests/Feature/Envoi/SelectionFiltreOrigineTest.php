@@ -47,7 +47,10 @@ function sfoN(): int
 
 function sfoEntreprise(string $ws): int
 {
-    return (int) DB::table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => F::siren(), 'denomination' => 'Société fictive']);
+    $co = (int) DB::table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => F::siren(), 'denomination' => 'Société fictive']);
+    F::lier($ws, $co, F::tag($ws, 'src:scraping-federations-2026')); // segment existant : ce fichier ne juge que l'origine
+
+    return $co;
 }
 
 function sfoContact(string $ws, int $co, ?string $email = null): int

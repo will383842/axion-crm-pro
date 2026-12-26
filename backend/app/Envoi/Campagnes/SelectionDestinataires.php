@@ -2,8 +2,10 @@
 
 namespace App\Envoi\Campagnes;
 
+use App\Crm\Campagnes\EntrepriseOrdinaire;
 use App\Crm\Campagnes\GardeConsoleClient;
 use App\Crm\Campagnes\GardePresse;
+use App\Crm\Campagnes\Segments;
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\Ingest\DementiPresentation;
 use App\Crm\NePasDemarcher\NePasDemarcher;
@@ -11,7 +13,9 @@ use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Origines\RequetesOrigines;
 use App\Envoi\Gardes\AdressesClientes;
+use App\Envoi\Gardes\EnvoiAutorise;
 use App\Services\Audiences\SuiviCalcul;
+use App\Socle\Espace\FonctionsEspace;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
@@ -46,8 +50,14 @@ final class SelectionDestinataires
     /** Fiche au stade client, ou adresse portée par n'importe quelle fiche cliente de l'espace (`AdressesClientes`). */
     public const CLIENT = 'client';
 
+    /** Entreprise ordinaire, segment « entreprises » fermé : pas d'inscription. */
+    public const SEGMENT_FERME = EnvoiAutorise::SEGMENT_FERME;
+
+    /** Ni étiquette d'un segment connu, ni entreprise ordinaire. */
+    public const HORS_SEGMENT = 'hors_segment';
+
     public const MOTIFS = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', 'doublon',
-        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', 'hors_reseau'];
+        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', 'hors_reseau'];
 
     public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', 'doublon', DementiPresentation::MOTIF]; // ordre strict
 
@@ -295,7 +305,7 @@ final class SelectionDestinataires
             $motifs = [];
             $actifs = []; // éléments de « Exclure aussi » qui écartent, seuls, une adresse de cette unité
             foreach ($u['candidats'] as $c) {
-                $m = $this->motifPrioritaire($c, $u, $ex, isset($opposes[$c['contact_id']])) ?? ($c['exclu'] !== [] ? 'saisies' : null);
+                $m = $this->motifPrioritaire($c, $u, $ex, isset($opposes[$c['contact_id']])) ?? self::motifSegment($c, $ex) ?? ($c['exclu'] !== [] ? 'saisies' : null);
                 foreach ($m === 'saisies' ? $c['exclu'] : [] as $i) {
                     $actifs[(int) $i] = true;
                 }
@@ -534,15 +544,34 @@ final class SelectionDestinataires
     private function motifRepli(array $c, array $u, array $ex): ?string
     {
         return $this->motifPrioritaire($c, $u, $ex)
+            ?? self::motifSegment($c, $ex)
             ?? ($c['exclu'] !== [] ? 'saisies' : null)
             ?? (($ex['repli_passe'][$c['entreprise_id']] ?? false) ? 'deja_en_sequence' : null)
             ?? (($ex['partagees'][QualificationEmail::normaliser($c['email'])] ?? false) ? 'sans_contact' : null);
     }
 
+    /**
+     * Segment « entreprises », jugé APRÈS les motifs de PRIORITE. Une fiche étiquetée d'un segment connu n'est pas concernée.
+     *
+     * @param  array<string, mixed>  $c
+     * @param  array<string, mixed>  $ex
+     */
+    private static function motifSegment(array $c, array $ex): ?string
+    {
+        if (isset($ex['segmentees'][$c['entreprise_id']])) {
+            return null;
+        }
+        if (! isset($ex['ordinaires'][$c['contact_id']])) {
+            return self::HORS_SEGMENT;
+        }
+
+        return $ex['entreprises_ouvert'] ? null : self::SEGMENT_FERME;
+    }
+
     /** @param list<string> $motifs non vide */
     private static function plusPrioritaire(array $motifs): string
     {
-        foreach (self::PRIORITE as $motif) {
+        foreach ([...self::PRIORITE, self::SEGMENT_FERME] as $motif) {
             if (in_array($motif, $motifs, true)) {
                 return $motif;
             }
@@ -680,6 +709,21 @@ final class SelectionDestinataires
                 array_map(static fn (mixed $s): string => (string) $s, array_values($sirens)),
             ));
 
+            $ordinaires = EntrepriseOrdinaire::parmi($ws, $contacts);
+            $segmentees = [];
+            if ($candidats !== []) {
+                $etiquettes = array_map(Segments::tag(...), Segments::CONNUS);
+                foreach (DB::select(
+                    'SELECT DISTINCT ct.company_id AS v FROM company_tag ct JOIN tags t ON t.id = ct.tag_id
+                      WHERE t.workspace_id = ? AND ct.company_id = ANY(?::bigint[]) AND lower(t.slug) = ANY(?::text[])',
+                    [$ws, self::tableau(array_values(array_unique(array_column($candidats, 'entreprise_id')))), self::tableau($etiquettes)],
+                ) as $r) {
+                    $segmentees[(int) $r->v] = true;
+                }
+            }
+            // Réglage lu seulement s'il y a une entreprise ordinaire à juger.
+            $entreprisesOuvert = $ordinaires !== [] && FonctionsEspace::ouverte($ws, 'segment.' . Segments::ENTREPRISES);
+
             $seqContacts = $this->inscrits('contact_id', $ws, $contacts, 'bigint');
             $seqEmpreintes = $this->inscrits('empreinte_adresse', $ws, $empreintes, 'text');
             $seqEntreprises = $this->inscrits('entreprise_id', $ws, array_values(array_unique($idsEntreprises)), 'bigint');
@@ -705,7 +749,8 @@ final class SelectionDestinataires
 
         return ['opposee' => $opposee, 'entreprise_opposee' => $entrepriseOpposee, 'rgpd' => $rgpd, 'console' => $console, 'clientes' => $clientes, 'ne_pas_demarcher' => $nePasDemarcher,
             'seq_contacts' => $seqContacts, 'seq_empreintes' => $seqEmpreintes, 'seq_entreprises' => $seqEntreprises,
-            'repli_passe' => $replisPasses, 'partagees' => $partagees];
+            'repli_passe' => $replisPasses, 'partagees' => $partagees,
+            'ordinaires' => $ordinaires, 'segmentees' => $segmentees, 'entreprises_ouvert' => $entreprisesOuvert];
     }
 
     /**

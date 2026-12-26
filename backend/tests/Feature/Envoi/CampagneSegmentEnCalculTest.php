@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\Support\ContratOpenApiEnvoi;
 use Tests\Support\DoublonsFixtures as F;
+use Tests\Support\EntreprisesOrdinaires as O;
 use Tests\TestCase;
 
 /*
@@ -40,7 +41,7 @@ beforeEach(function () {
     $this->fins = new ArrayObject;
     $this->contacts = [];
     foreach (range(1, 4) as $i) {
-        $e = (int) DB::table('companies')->insertGetId(['workspace_id' => $this->ws, 'siren' => F::siren(), 'denomination' => 'Société fictive', 'region_code' => '84', 'discovery_source' => 'insee']);
+        $e = (int) DB::table('companies')->insertGetId(O::fiche($this->ws, ['workspace_id' => $this->ws, 'denomination' => 'Société fictive', 'region_code' => '84', 'discovery_source' => 'insee']));
         $this->contacts[] = (int) DB::table('contacts')->insertGetId(['workspace_id' => $this->ws, 'company_id' => $e, 'first_name' => 'Prenom', 'last_name' => "Nom{$i}",
             'email' => "prenom.nom{$i}@societe{$i}.example.test", 'email_status' => 'valid']);
     }

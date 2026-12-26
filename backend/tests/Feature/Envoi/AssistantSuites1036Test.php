@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Tests\Feature\Envoi\Routes\BaseRoutesEnvoi;
-use Tests\Support\DoublonsFixtures;
+use Tests\Support\EntreprisesOrdinaires as O;
 use Tests\Support\OriginesJeu;
 
 /** Suites de la relecture de #1036 : date de départ passée, et « Exclure aussi » réellement appliqué. Données fictives, aucun envoi. */
@@ -54,7 +54,7 @@ function as36Liste(array $fiches): int
     $ws = test()->ws->id;
     $liste = (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $ws, 'nom' => 'Liste ' . Str::random(5)]);
     foreach ($fiches as $email => $plus) {
-        $co = (int) DB::table('companies')->insertGetId($plus + ['workspace_id' => $ws, 'siren' => DoublonsFixtures::siren(), 'denomination' => 'Autre maison']);
+        $co = (int) DB::table('companies')->insertGetId(O::fiche($ws, $plus + ['workspace_id' => $ws, 'denomination' => 'Autre maison']));
         DB::table('contacts')->insert(['workspace_id' => $ws, 'company_id' => $co, 'first_name' => 'Prenom', 'last_name' => 'Nom' . $co, 'email' => $email]);
         DB::table('listes_manuelles_membres')->insert(['workspace_id' => $ws, 'liste_id' => $liste, 'company_id' => $co, 'origine' => 'coche']);
     }

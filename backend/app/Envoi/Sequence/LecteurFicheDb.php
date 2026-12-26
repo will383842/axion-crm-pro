@@ -3,6 +3,7 @@
 namespace App\Envoi\Sequence;
 
 use App\Crm\Campagnes\EligibiliteAdresse;
+use App\Crm\Campagnes\EntrepriseOrdinaire;
 use App\Crm\Campagnes\GardeConsoleClient;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\Campagnes\Segments;
@@ -61,6 +62,11 @@ final class LecteurFicheDb implements LecteurFiche
                 $segment = $s;
                 break;
             }
+        }
+
+        // Sans étiquette de segment : une entreprise ordinaire relève du segment « entreprises » (fermé par défaut).
+        if ($segment === null && isset(EntrepriseOrdinaire::parmi($workspaceId, [$contactId])[$contactId])) {
+            $segment = Segments::ENTREPRISES;
         }
 
         $exclusion = null;

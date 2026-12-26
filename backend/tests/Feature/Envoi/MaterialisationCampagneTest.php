@@ -17,7 +17,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use Tests\Support\DoublonsFixtures as F;
+use Tests\Support\EntreprisesOrdinaires as O;
 use Tests\Support\OriginesJeu;
 use Tests\TestCase;
 
@@ -62,7 +62,7 @@ function matCible(string $ws, int $n, string $prefixe = 'a'): array
     $liste = (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $ws, 'nom' => 'Liste ' . Str::random(6)]);
     $out = [];
     for ($i = 1; $i <= $n; $i++) {
-        $e = (int) DB::table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => F::siren(), 'denomination' => 'Société fictive', 'discovery_source' => 'insee']);
+        $e = (int) DB::table('companies')->insertGetId(O::fiche($ws, ['workspace_id' => $ws, 'denomination' => 'Société fictive', 'discovery_source' => 'insee']));
         $c = (int) DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => $e, 'first_name' => 'Prenom', 'last_name' => 'Nom' . $i,
             'email' => "prenom.nom{$prefixe}{$i}.{$e}@societe.example.test"]);
         DB::table('listes_manuelles_membres')->insert(['workspace_id' => $ws, 'liste_id' => $liste, 'company_id' => $e, 'origine' => 'coche']);
@@ -419,10 +419,11 @@ test('X1-L4-B 11 concurrence en processus réels : trois materialiser = chaque c
         }
         $liste = (int) $proprio->table('listes_manuelles')->insertGetId(['workspace_id' => $ws, 'nom' => 'Liste']);
         for ($i = 1; $i <= 6; $i++) {
-            $e = (int) $proprio->table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => F::siren(), 'denomination' => 'Société fictive', 'discovery_source' => 'insee']);
+            $e = (int) $proprio->table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => O::siren(), 'denomination' => 'Société fictive', 'discovery_source' => 'insee', 'entity_nature' => 'entreprise', 'legal_form' => '5710']);
             $proprio->table('contacts')->insert(['workspace_id' => $ws, 'company_id' => $e, 'first_name' => 'Prenom', 'last_name' => 'Nom' . $i, 'email' => "prenom.nomc{$i}.{$e}@societe.example.test"]);
             $proprio->table('listes_manuelles_membres')->insert(['workspace_id' => $ws, 'liste_id' => $liste, 'company_id' => $e, 'origine' => 'coche']);
         }
+        $proprio->table('fonctions_espace')->insert(['espace_id' => $ws, 'fonction' => 'segment.entreprises', 'ouverte' => true]);
         $camp = (string) Str::uuid();
         $proprio->table('envoi_campagnes')->insert(['id' => $camp, 'workspace_id' => $ws, 'nom' => 'Campagne concurrente', 'cible' => json_encode(['type' => 'liste', 'reference' => (string) $liste, 'libelle' => 'l']),
             'nb_etapes' => 2, 'saisie' => json_encode(['contenu' => ['sequence' => $sequence], 'etapes_faites' => []]), 'cree_par' => 'r']);
@@ -471,6 +472,7 @@ test('X1-L4-B 11 concurrence en processus réels : trois materialiser = chaque c
             foreach (['envoi_modele_versions', 'envoi_modeles', 'listes_manuelles', 'contacts', 'companies'] as $t) {
                 $proprio->table($t)->where('workspace_id', $ws)->delete();
             }
+            $proprio->table('fonctions_espace')->where('espace_id', $ws)->delete();
             $proprio->table('workspaces')->where('id', $ws)->delete();
         } finally {
             $proprio->statement("SET session_replication_role = 'origin'");

@@ -114,7 +114,7 @@ final class EnvoiAutorise
     public const SEGMENTS_SENSIBLES = ['syndicat', 'sante', 'santé', 'insee', 'roumanie'];
 
     /** Domaines de messagerie grand public, sous-domaines compris (`mail.yahoo.com`). */
-    private static function estWebmail(string $email): bool
+    public static function estWebmail(string $email): bool
     {
         if (NatureEmail::de($email) === 'perso') {
             return true;
@@ -142,7 +142,7 @@ final class EnvoiAutorise
     }
 
     /** SIREN valide = 9 chiffres ET clé de Luhn correcte (et pas « 000000000 »). */
-    private static function sirenValide(?string $siren): bool
+    public static function sirenValide(?string $siren): bool
     {
         $s = $siren === null ? '' : trim($siren);
         if (preg_match('/^\d{9}$/', $s) !== 1 || $s === '000000000') {
@@ -303,7 +303,7 @@ final class EnvoiAutorise
                 return self::SEGMENT_SENSIBLE;
             }
         }
-        if (in_array($segment, Segments::CONNUS, true) === false) {
+        if (in_array($segment, [...Segments::CONNUS, Segments::ENTREPRISES], true) === false) {
             return self::SEGMENT_INCONNU;
         }
 

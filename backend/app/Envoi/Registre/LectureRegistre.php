@@ -16,7 +16,8 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 /**
  * SEULE porte de déchiffrement du registre (un test d'architecture le prouve). Droits :
  *  - campagne, séquence, individuel, presse : `contacts.view_pii` (objet et texte) ;
- *  - boîte externe : l'auteur du départ voit tout ; le propriétaire (`workspaces.manage`) ne voit que l'objet.
+ *  - boîte externe : seul l'auteur du départ, titulaire de la boîte, voit l'objet et le texte. Toute autre personne, propriétaire de l'espace compris,
+ *    est refusée à la lecture ; l'export lui montre la ligne sans l'objet. Rien n'est déchiffré pour elle.
  * Chaque déchiffrement écrit une ligne dans `envoi_lectures_contenu` (sans texte). Un contenu masqué n'est jamais déchiffré.
  * La personne est retrouvée par EmpreinteRegistre (HMAC à clé dédiée par espace), jamais par un sha256 nu de son adresse.
  */
@@ -127,7 +128,7 @@ final class LectureRegistre
     private function droit(User $user, \stdClass $ligne): ?string
     {
         if ($ligne->origine === 'boite_externe') {
-            return (string) $ligne->user_id === (string) $user->id ? 'texte' : ($user->can('workspaces.manage') ? 'objet' : null);
+            return (string) $ligne->user_id === (string) $user->id ? 'texte' : null;
         }
 
         return $user->can(MasquageCoordonnees::PERMISSION) ? 'texte' : null;

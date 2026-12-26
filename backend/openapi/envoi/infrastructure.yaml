@@ -377,10 +377,11 @@ paths:
       summary: Demander au serveur d'envoi de créer une clé DKIM
       description: |
         EM-14 — propriétaire seul (403 sinon), jamais par jeton d'API. En-tête `X-Code-Confirmation` exigé : code à usage unique demandé par
-        `POST /envoi/domaines/{id}/dkim/code`, lié à ce domaine et à cette clé (403 `code_requis` ou `code_refuse`).
+        `POST /envoi/domaines/{id}/dkim/code`, lié à cet espace, ce domaine, cette clé et ce sélecteur (403 `code_requis` ou `code_refuse`).
         La clé privée est créée sur le serveur d'envoi et n'en sort jamais. Une clé existante n'est jamais remplacée (409 `cle_deja_presente`).
         Autres 409 : `dkim_non_disponible`, `domaine_non_autorise`, `selecteur_invalide`. 503 `serveur_injoignable` : refaire la demande, la clé
-        déjà créée est retrouvée. Une nouvelle clé retire le feu vert et exige un nouvel essai à blanc. 10 demandes en 10 minutes (429 au-delà).
+        déjà créée est retrouvée. Une nouvelle clé, ou une demande restée sans réponse, retire le feu vert ; un essai à blanc ne compte ensuite
+        que s'il a commencé après la déclaration de mise en service (`manuel.dkim_secours_publie`). 10 demandes en 10 minutes (429 au-delà).
       parameters:
         - $ref: './commun.yaml#/components/parameters/Identifiant'
       requestBody:
@@ -404,7 +405,9 @@ paths:
     post:
       operationId: demanderCodeDkim
       summary: Envoyer au propriétaire le code qui confirme la création d'une clé
-      description: EM-14 — propriétaire seul, jamais par jeton d'API. 409 si la création n'est pas disponible ou si la clé existe déjà.
+      description: |
+        EM-14 — propriétaire seul, jamais par jeton d'API. Même code que les autres réglages d'envoi : 10 minutes, 5 essais, 3 codes par quart
+        d'heure pour tout l'espace (429 `code_trop_frequent`). 409 si la création n'est pas disponible ou si la clé existe déjà, 503 si le courriel ne part pas.
       parameters:
         - $ref: './commun.yaml#/components/parameters/Identifiant'
       requestBody:

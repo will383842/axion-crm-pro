@@ -6,8 +6,10 @@ use App\Envoi\Desinscription\RetraitEnvoisEnFile;
 use App\Envoi\Desinscription\RetraitEnvoisEnFileServeur;
 use App\Envoi\Dkim\CodeProprietaire;
 use App\Envoi\Dkim\CodeProprietaireAbsent;
+use App\Envoi\Dkim\CodeProprietaireUsageUnique;
 use App\Envoi\Serveur\Kumo\RegistreInjections;
 use App\Envoi\Serveur\Kumo\RegistreInjectionsDb;
+use App\Socle\Alertes\CanalEmail;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -23,8 +25,9 @@ class TransportServiceProvider extends ServiceProvider
         // C3-3 : retrait réel lié (boîte de retraits ; aucun réseau dans la transaction d'opposition). Enregistré APRÈS
         // EnvoiServiceProvider, il remplace la liaison « absente ». La porte d'envoi réel reste fermée (ENVOI_REEL_ACTIF faux).
         $this->app->bind(RetraitEnvoisEnFile::class, RetraitEnvoisEnFileServeur::class);
-        // EM-14 : code à usage unique du propriétaire, fourni par la fiche EM-13. En attendant, refus systématique.
-        $this->app->bind(CodeProprietaire::class, CodeProprietaireAbsent::class);
+        // EM-14 : code à usage unique du propriétaire, celui d'EM-13. S'il ne peut pas être émis (courriel d'authentification absent ou
+        // écrit dans un journal), repli qui REFUSE toujours : aucun réglage ne permet de se passer du code.
+        $this->app->bind(CodeProprietaire::class, static fn ($app): CodeProprietaire => $app->make(CanalEmail::transportSur() ? CodeProprietaireUsageUnique::class : CodeProprietaireAbsent::class));
     }
 
     public function boot(): void

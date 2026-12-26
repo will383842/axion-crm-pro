@@ -184,6 +184,7 @@ final class RegistreCollectes
      * @var array<string, string>
      */
     public const HORS_COLLECTE = [
+        'crm:suivi-boites-relever' => 'boîte e-mail reliée par son propre titulaire : lit ses messages envoyés à des contacts déjà connus, ne collecte personne',
         'crm:collecte:verifier-avant-allumage' => 'contrôle en lecture seule des interrupteurs de collecte : ne lit aucune source tierce, n’écrit rien',
         'crm:volume-fictif' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:volume-mesurer' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
@@ -240,6 +241,7 @@ final class RegistreCollectes
         'crm:sonde-cle-personne' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:sonde-non-diffusibles' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:sonde-personnes' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:transmissions:durees' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'crm:usine:pousser-agregats' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'db:partman-maintenir' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'db:partman-relocaliser' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
@@ -271,6 +273,7 @@ final class RegistreCollectes
         'envoi:releve-fourre-tout' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:reprendre' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:restauration-declarer' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:restauration-file-vide' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:restauration-rattraper' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:retraits:envoyer' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:sante' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',

@@ -67,6 +67,8 @@ final class SemeurTablesScopees
         'envoi_contenus_envoyes',
         'envoi_registre_envois',
         'envoi_lectures_contenu',
+        // EM-15 : boîtes reliées (DELETE et TRUNCATE refusés + FK workspaces et users).
+        'suivi_boites', 'suivi_boites_acces', 'suivi_curseurs',
         // V4-01 : journal des appels de l'annuaire (ajout seul + FK workspaces).
         'espace_apporteur_journal',
     ];
@@ -328,6 +330,10 @@ final class SemeurTablesScopees
         'envoi_contenus_envoyes',
         'envoi_registre_envois',
         'envoi_lectures_contenu',
+        // EM-15 : la boîte reliée AVANT son accès et son curseur.
+        'suivi_boites',
+        'suivi_boites_acces',
+        'suivi_curseurs',
         // ENV-POOL-A : pool d'envoi (ajout seul + FK workspaces) ; APRÈS envoi_ips, envoi_domaines, envoi_boites et envoi_inscriptions.
         'envoi_pools',
         'envoi_pool_membres',
@@ -1298,6 +1304,10 @@ final class SemeurTablesScopees
             'empreinte_destinataire' => hash('sha256', 'zz-dest-' . $marque), 'origine' => 'individuel',
         ]);
         $inserer('envoi_lectures_contenu', ['contenu_id' => $contenuId, 'user_id' => $user, 'portee' => 'objet', 'motif' => 'zz']);
+        $suiviId = (string) Str::uuid();
+        $inserer('suivi_boites', ['id' => $suiviId, 'user_id' => $user, 'fournisseur' => 'gmail', 'hote' => 'imap.gmail.com', 'adresse' => 'zz-' . $marque . '@test.invalid', 'lire_depuis' => '2026-01-01 00:00:00+00']);
+        $inserer('suivi_boites_acces', ['user_id' => $user, 'boite_id' => $suiviId, 'secret_chiffre' => 'zz-chiffre']);
+        $inserer('suivi_curseurs', ['user_id' => $user, 'boite_id' => $suiviId, 'dossier' => 'Sent', 'uid_validity' => 1]);
         $inserer('envoi_boites_codes_ajout', [
             'user_id' => $user,
             'empreinte' => 'zz',

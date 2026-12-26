@@ -37,6 +37,7 @@ function Creation({ domaineId, role, fermer }: { domaineId: string; role: Role; 
       await client.invalidateQueries({ queryKey: ['envoi'] }); // le feu vert a pu changer aussi
       fermer();
     },
+    onError: () => client.invalidateQueries({ queryKey: ['envoi'] }), // réponse perdue : le feu vert est retiré, l'écran doit le montrer
     onSettled: () => setCode(''),
   });
   const retenue = useFermetureRetenue(demander.isPending || creer.isPending, fermer);
@@ -49,7 +50,7 @@ function Creation({ domaineId, role, fermer }: { domaineId: string; role: Role; 
   return (
     <Modal open onClose={retenue.fermer} title={`Créer la ${NOM[role]}`} description="Le serveur d’envoi crée la clé et garde sa partie secrète. Une clé existante n’est jamais remplacée.">
       <form className="space-y-3" onSubmit={envoyer} autoComplete="off">
-        <p className="text-sm text-slate-700">Si un feu vert est en place, il sera retiré : il faudra un nouvel essai à blanc, puis un nouvel accord.</p>
+        <p className="text-sm text-slate-700">Un code part par e-mail au propriétaire. Il ne vaut que pour cette clé et ce domaine. Si un feu vert est en place, il sera retiré.</p>
         {demander.isSuccess ? (
           <ChampTexte label="Code reçu par e-mail" aide="Valable 10 minutes, une seule fois." inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value.trim())} />
         ) : null}
@@ -103,6 +104,7 @@ function Contenu({ etat, domaineId }: { etat: ClesDkim; domaineId: string }) {
             {role === 'secours' ? <p className="mt-1 text-xs text-slate-600">À publier aussi : elle permet de changer de clé sans coupure.</p> : null}
             {e ? (
               <dl className="mt-2 space-y-2 text-sm">
+                <div><dt className="text-xs text-slate-500">Sélecteur</dt><dd><code className="font-semibold text-slate-900">{c.selecteur}</code></dd></div>
                 <div><dt className="text-xs text-slate-500">Type</dt><dd className="font-semibold text-slate-900">{e.type}</dd></div>
                 <div><dt className="text-xs text-slate-500">Nom</dt><dd className="space-y-1"><code className="block break-all rounded bg-slate-50 px-2 py-1 text-xs text-slate-700">{e.nom}</code><Copier texte={e.nom} quoi="le nom" role={role} /></dd></div>
                 <div><dt className="text-xs text-slate-500">Valeur</dt><dd className="space-y-1"><code className="block break-all rounded bg-slate-50 px-2 py-1 text-xs text-slate-700">{e.valeur}</code><Copier texte={e.valeur} quoi="la valeur" role={role} /></dd></div>
@@ -118,10 +120,15 @@ function Contenu({ etat, domaineId }: { etat: ClesDkim; domaineId: string }) {
         );
       })}
       {uneCreee ? (
-        <p className="text-sm text-slate-700">
-          Et ensuite : créez ces enregistrements chez l’hébergeur du domaine, faites mettre les clés en service par le responsable du serveur d’envoi, puis
-          lancez un nouvel essai à blanc avant de redonner le feu vert.
-        </p>
+        <div className="text-sm text-slate-700">
+          <p className="font-semibold">Et ensuite, dans cet ordre :</p>
+          <ol className="list-decimal space-y-1 pl-5">
+            <li>Créez ces enregistrements chez l’hébergeur du domaine.</li>
+            <li>Faites mettre les deux clés en service par le responsable du serveur d’envoi.</li>
+            <li>Page « Feu vert » : marquez fait le point « Clés DKIM ».</li>
+            <li>Lancez un nouvel essai à blanc, puis redonnez le feu vert. Un essai fait avant ne compte pas.</li>
+          </ol>
+        </div>
       ) : null}
       {ouverte ? <Creation domaineId={domaineId} role={ouverte} fermer={() => setOuverte(null)} /> : null}
     </div>

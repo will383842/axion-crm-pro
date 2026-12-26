@@ -19,6 +19,7 @@ use App\Http\Controllers\Api\CompaniesController;
 use App\Http\Controllers\Api\CompanyRelationController;
 use App\Http\Controllers\Api\CompanyTachesController;
 use App\Http\Controllers\Api\CompanyTagsBulkController;
+use App\Http\Controllers\Api\Compte\BoiteRelieeController;
 use App\Http\Controllers\Api\Compte\SecuriteCompteController;
 use App\Http\Controllers\Api\ContactsController;
 use App\Http\Controllers\Api\CoverageController;
@@ -190,6 +191,13 @@ Route::prefix('v1')->group(function () {
         // G3-D : codes de secours (un seul jeu par compte, quelle que soit la méthode).
         Route::get('/compte/codes-secours', [SecuriteCompteController::class, 'codesSecours'])->middleware('throttle:password-change');
         Route::post('/compte/codes-secours/regenerer', [SecuriteCompteController::class, 'regenererCodesSecours'])->middleware('throttle:password-change');
+        // EM-16 : la boîte e-mail reliée du compte connecté (jamais celle d'un autre), éteinte par défaut (crm.suivi_boites.actif).
+        Route::middleware('permission:companies.view')->group(function () {
+            Route::get('/compte/boite', [BoiteRelieeController::class, 'lire']);
+            Route::post('/compte/boite', [BoiteRelieeController::class, 'brancher'])->middleware('throttle:password-change');
+            Route::post('/compte/boite/lire', [BoiteRelieeController::class, 'relever'])->middleware('throttle:password-change');
+            Route::delete('/compte/boite', [BoiteRelieeController::class, 'debrancher'])->middleware('throttle:password-change');
+        });
         // `/search` est declaree PLUS BAS, sur `GlobalSearchController`. Elle
         // l'etait deja : la closure supprimee ici la MASQUAIT, la premiere route
         // qui correspond l'emportant. Deux implementations vides du meme point

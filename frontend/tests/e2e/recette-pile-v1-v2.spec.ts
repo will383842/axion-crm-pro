@@ -76,7 +76,7 @@ test('opposition traitée : la personne est à l’écart sur tous les canaux', 
   const adresse = `refus.${SUFFIXE}@exemple.test`;
   await page.getByRole('button', { name: 'Ajouter un contact' }).click();
   const fenetre = page.getByRole('dialog');
-  await fenetre.getByLabel(/^Nom/).fill('Refusante');
+  await fenetre.getByLabel(/^Nom/).fill(`Refusante ${SUFFIXE}`);
   await fenetre.getByLabel(/mail/i).first().fill(adresse);
   await fenetre.getByLabel(/^Organisation/).fill(process.env['E2E_ENTREPRISE'] ?? 'Société Fictive A07');
   await fenetre.getByLabel(/^Provenance/).selectOption('salon');
@@ -102,6 +102,37 @@ test('opposition traitée : la personne est à l’écart sur tous les canaux', 
   await expect(page.getByText('À l’écart')).toBeVisible();
   await expect(page.locator('main').getByText('Opposé', { exact: true }).first()).toBeVisible();
   await expect(page.locator('main').getByText('Ouvert', { exact: true })).toHaveCount(0);
+});
+
+test('demande d’accès : lien montré une fois, fichier téléchargé sans session, ancien lien fermé', async ({ browser, request }) => {
+  const page = await ouvrir(browser, 'proprietaire');
+  const adresse = `acces.${SUFFIXE}@exemple.test`;
+  await page.goto('/rgpd/requests');
+  await page.getByRole('button', { name: 'Nouvelle requête' }).click();
+  const fenetre = page.getByRole('dialog');
+  await fenetre.getByRole('combobox').selectOption('access');
+  await fenetre.getByRole('textbox').fill(adresse);
+  await fenetre.getByRole('button', { name: 'Créer' }).dblclick();
+  const ligne = page.getByRole('row').filter({ hasText: adresse });
+  await expect(ligne).toHaveCount(1);
+  await ligne.getByRole('button', { name: 'Traiter' }).click();
+  await fenetre.getByRole('button', { name: 'Marquer comme traitée' }).click();
+  const champ = fenetre.getByLabel('Lien du dossier');
+  await expect(champ).toHaveValue(/\/rgpd\/export\/.+/);
+  const premier = await champ.inputValue();
+  // `request` n'a pas de session : c'est la personne qui ouvre son lien.
+  const dossier = await request.get(premier);
+  expect(dossier.status()).toBe(200);
+  expect(dossier.headers()['content-disposition']).toContain('attachment');
+  expect(((await dossier.json()) as { subject: string }).subject).toBe(adresse);
+
+  await fenetre.getByRole('button', { name: 'J’ai gardé le lien, fermer' }).click();
+  await expect(ligne).toContainText('Traitée');
+  await ligne.getByRole('button', { name: 'Refaire le lien' }).click();
+  await fenetre.getByRole('button', { name: 'Fabriquer un nouveau lien' }).click();
+  await expect(champ).toHaveValue(/\/rgpd\/export\/.+/);
+  expect(await champ.inputValue()).not.toBe(premier);
+  expect((await request.get(premier)).status()).toBe(404);
 });
 
 test('journal : la vérification relit tout ; il est fermé à l’opérateur', async ({ browser }) => {

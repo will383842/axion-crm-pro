@@ -5,6 +5,7 @@
  * messages, et un STOP arrivé avant l'appel gagne. Passerelle distante simulée, aucun réseau, données fictives.
  */
 
+use App\Envoi\Reponses\DepartReponse;
 use App\Envoi\Reponses\EnvoiReponse;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -13,6 +14,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\DoublonsFixtures;
 use Tests\Support\EspaceReponse as E;
 use Tests\Support\EspaceTemoins;
 use Tests\TestCase;
@@ -200,3 +202,65 @@ test('deux messages de la même personne : pendant qu’un départ se réserve o
     touch($this->dossier . '/continuer');
     expect(recFinir($lent))->toBe(EnvoiReponse::PARTI)->and(recRecus($this))->toBe(1);
 })->with(['dans_reservation', 'dans_confirmation']);
+
+/** Les variantes d'un même texte : casse, espaces, fins de ligne. */
+const REC_VARIANTES = ["Bonjour Alex.\nÀ demain.", "BONJOUR alex.\nà demain.", "Bonjour  Alex.\r\nÀ demain.\r\n", "Bonjour\u{a0}Alex. À demain."];
+
+function recSecondMessage(object $t): int
+{
+    return E::repond($t->ws, (string) DB::table('envoi_messages')->where('workspace_id', $t->ws)->value('message_id'), 'Vous m’avez lu ?');
+}
+
+test('processus tué pendant l’appel, puis presque le même texte depuis un autre message : jamais un second message', function () {
+    recFinir(recLancer($this, ['point' => 'apres_appel', 'mourir' => true, 'corps' => REC_VARIANTES[0]]));
+    recAttendre($this);
+    $seconde = recSecondMessage($this);
+    $rendus = array_map(recFinir(...), array_map(fn (int $n): array => recLancer($this, ['nom' => "v{$n}", 'reponse' => $seconde, 'cle' => (string) Str::uuid(), 'corps' => REC_VARIANTES[$n]]), [1, 2, 3]));
+    expect(array_diff($rendus, [EnvoiReponse::INCONNU, 'opposition_illisible']))->toBe([])->and($rendus)->toContain(EnvoiReponse::INCONNU)->and(recRecus($this))->toBe(1);
+    expect(recFinir(recLancer($this, ['nom' => 'w', 'reponse' => $seconde, 'cle' => (string) Str::uuid(), 'corps' => 'Bonjour Alex. À jeudi.'])))->toBe(EnvoiReponse::PARTI);
+});
+
+test('presque le même texte depuis deux messages, quatre processus à la fois : un seul arrive au serveur', function (int $essai) {
+    $seconde = recSecondMessage($this);
+    $a = microtime(true) + 1.5;
+    $procs = [];
+    foreach ([$this->reponse, $seconde, $this->reponse, $seconde] as $n => $reponse) {
+        $procs[$n] = recLancer($this, ['depart' => $a, 'nom' => "p{$n}", 'point' => 'pendant_appel', 'reponse' => $reponse, 'cle' => (string) Str::uuid(), 'corps' => REC_VARIANTES[$n]]);
+    }
+    for ($i = 0; $i < 2000 && glob($this->dossier . '/atteint-*') === []; $i++) {
+        usleep(10_000);
+    }
+    $premier = (int) substr(basename((string) glob($this->dossier . '/atteint-*')[0]), 9);
+    // Un second arrivé chez le serveur attendrait lui aussi : il se compte avant de laisser repartir le premier.
+    for ($i = 0; $i < 500 && count(array_filter(array_diff_key($procs, [$premier => 1]), static fn (array $p): bool => proc_get_status($p[0])['running'])) > 0; $i++) {
+        usleep(10_000);
+        expect(glob($this->dossier . '/atteint-*'))->toHaveCount(1);
+    }
+    touch($this->dossier . '/continuer');
+    $rendus = array_map(recFinir(...), $procs);
+    expect($rendus[$premier])->toBe(EnvoiReponse::PARTI)->and(array_diff(array_diff_key($rendus, [$premier => 1]), [EnvoiReponse::INCONNU, 'opposition_illisible']))->toBe([])->and(recRecus($this))->toBe(1);
+})->with([1, 2]);
+
+test('conversation trop longue : deux STOP relevés et deux envois à la fois ; les STOP sont écrits, avec les adresses connues, et rien ne part', function (int $essai) {
+    $autres = ['alexandra.longue@personne.example.test', 'camille.longue@personne.example.test'];
+    foreach ($autres as $n => $adresse) {
+        DoublonsFixtures::contact($this->ws, DoublonsFixtures::fiche($this->ws, "ZZ Longue {$n}", ['siren' => ['949999924', '949999940'][$n]]), 'Alex', "ZZLONGUE{$n}", ['email' => $adresse]);
+    }
+    try {
+        $longue = E::allonger($this->ws, $this->owner->id, $this->reponse, 203, $autres);
+        $dernier = fn (string $a): string => (string) DB::table('envoi_messages_envoyes')->where('workspace_id', $this->ws)->where('empreinte_destinataire', ListeSuppression::empreinte($a))->orderByDesc('id')->value('id_injection');
+        $a = microtime(true) + 1.5;
+        $stop = fn (int $n): array => recLancer($this, ['depart' => $a, 'stop' => DepartReponse::messageId($dernier($autres[$n]), EspaceTemoins::domaine($this->ws)), 'de' => $autres[$n], 'boite' => "releve{$n}@" . EspaceTemoins::domaine($this->ws)]);
+        $envoi = fn (int $n): array => recLancer($this, ['depart' => $a, 'nom' => "e{$n}", 'reponse' => $longue['reponse'], 'cle' => (string) Str::uuid(), 'corps' => "Texte {$n}."]);
+        $rendus = array_map(recFinir(...), [$stop(0), $stop(1), $envoi(0), $envoi(1)]);
+        expect($rendus)->toBe(['1 rattaché, 0 échec', '1 rattaché, 0 échec', 'opposition_illisible', 'opposition_illisible'])->and(recRecus($this))->toBe(0)
+            ->and(DB::table('envoi_oppositions')->where('workspace_id', $this->ws)->pluck('empreinte_adresse')->map(fn ($e): string => trim((string) $e))->unique()->sort()->values()->all())
+            ->toBe(collect($autres)->map(ListeSuppression::empreinte(...))->sort()->values()->all())
+            ->and(DB::table('business_events')->where('workspace_id', $this->ws)->where('action', 'envoi.conversation_coupee')->count())->toBe(2);
+    } finally {
+        $empreintes = array_map(ListeSuppression::empreinte(...), $autres);
+        DB::table('opt_out')->whereIn('email_hash', $empreintes)->delete();
+        DB::table('email_suppressions')->whereIn('email_hash', $empreintes)->delete();
+        DB::table('crm_outbound_events')->whereIn('email_hash', $empreintes)->delete();
+    }
+})->with([1, 2]);

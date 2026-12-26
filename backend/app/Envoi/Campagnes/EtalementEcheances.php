@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Campagnes;
 
+use App\Envoi\PasserelleLocale;
 use App\Envoi\Sequence\FenetreHoraire;
 use App\Envoi\Sequence\JoursOuvres;
 use DateTimeImmutable;
@@ -22,8 +23,11 @@ final class EtalementEcheances
 
     public const ALEA_MAX = 0.90;
 
-    /** Plafond absolu par jour (min(ENVOI_PLAFOND_JOUR, plafond de l'espace, 300) : le min des deux premiers est calculé par l'appelant). */
-    public const PLAFOND_ABSOLU = 300;
+    /**
+     * Butée absolue par jour, la même que celle de la passerelle. Le plafond réel, min(ENVOI_PLAFOND_JOUR, plafond de
+     * l'espace, plafond dur de l'espace), est calculé par l'appelant.
+     */
+    public const PLAFOND_ABSOLU = PasserelleLocale::PLAFOND_ABSOLU;
 
     /**
      * @param  array<string,int>  $dejaParJour  'Y-m-d' (jour civil de Paris) => inscriptions actives déjà prévues

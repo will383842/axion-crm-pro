@@ -4,6 +4,7 @@ namespace App\Envoi\Creation;
 
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\ReseauSegments\Criteres;
+use App\Envoi\Campagnes\BorneDomaine;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\ExclusionsLibres;
 use App\Envoi\Campagnes\FiltreOrigine;
@@ -859,7 +860,10 @@ final class AssistantCreation
         $idsBoites = trim((string) $c->boites, '{}') === '' ? [] : explode(',', trim((string) $c->boites, '{}'));
         $boites = $this->boitesChoisies($ws, $idsBoites);
         $plafond = $contenu['plafond_jour'] ?? null;
-        $capacite = array_sum(array_column($boites['trouvees'], 'limite_jour'));
+        // Des boîtes d'un même domaine : la capacité est le quota de ce domaine aujourd'hui, lu comme la porte le lit.
+        $quota = app(BorneDomaine::class)->pour($ws, (string) $c->boites, now()->toDateTimeImmutable())['quota'] ?? null;
+        $capacite = $quota ?? array_sum(array_column($boites['trouvees'], 'limite_jour'));
+        $phraseQuota = $quota === null ? '' : ' Ce domaine peut expédier ' . $quota . ' messages par jour aujourd\'hui.';
 
         $liste = [
             $c7('cible_non_vide', 'La cible contient des personnes', match (true) {
@@ -892,7 +896,11 @@ final class AssistantCreation
                 'plafond_respecte',
                 'Plafond journalier respecté',
                 $plafond === null ? 'attention' : ($plafond <= $capacite ? 'ok' : 'bloquant'),
-                $plafond === null ? 'Aucun plafond saisi.' : ($plafond <= $capacite ? null : 'Le plafond dépasse la capacité des boîtes choisies.'),
+                match (true) {
+                    $plafond === null => 'Aucun plafond saisi.' . $phraseQuota,
+                    $plafond <= $capacite => null,
+                    default => 'Le plafond dépasse la capacité des boîtes choisies.' . $phraseQuota,
+                },
             ),
         ];
 

@@ -1,0 +1,130 @@
+<?php
+
+namespace App\Envoi\Campagnes;
+
+use App\Envoi\Chauffe\GardeChauffe;
+use App\Envoi\JourEnvoi;
+use App\Envoi\Sequence\JoursOuvres;
+use App\Envoi\Sequence\SourceExpeditionDb;
+use App\Providers\Envoi\OrchestrationServiceProvider;
+use App\Support\WorkspaceContext;
+use DateTimeImmutable;
+use DateTimeZone;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * La seconde borne de l'étalement : celle du DOMAINE d'une campagne à boîtes, en plus de celle de l'espace. Le quota est lu par
+ * {@see GardeChauffe::limites()}, la fonction de la porte d'envoi, au jour d'aujourd'hui (la montée à venir n'est pas anticipée).
+ * Lecture seule. Une campagne sans boîte choisie n'a pas de borne de domaine.
+ */
+final class BorneDomaine
+{
+    public function __construct(private readonly GardeChauffe $garde, private readonly SourceExpeditionDb $expedition) {}
+
+    /**
+     * Domaine et quota du jour des boîtes choisies (le plus strict d'entre elles) ; null : aucune boîte, ou boîtes qui ne désignent
+     * pas un seul domaine de prospection (refusées ailleurs).
+     *
+     * @return array{domaine: string, quota: int}|null
+     */
+    public function pour(string $ws, string $boites, DateTimeImmutable $maintenant): ?array
+    {
+        $ids = SourceExpeditionDb::idsBoites($boites);
+        if ($ids === []) {
+            return null;
+        }
+
+        return WorkspaceContext::run($ws, function () use ($ws, $ids, $maintenant): ?array {
+            $faits = SourceExpeditionDb::faitsDesBoites($ws);
+            if (SourceExpeditionDb::refusDesBoites($ids, $faits) !== null) {
+                return null;
+            }
+            $lignes = DB::table('envoi_boites')->where('workspace_id', $ws)->whereIn('id', $ids)->get(['id', 'adresse', 'etat']);
+            $actives = $lignes->where('etat', 'active');
+            $freins = $this->garde->freinsDesLimites($ws, $maintenant);
+            $jour = JourEnvoi::de($maintenant);
+            $quotas = [];
+            foreach ($actives->isEmpty() ? $lignes : $actives as $b) {
+                $quotas[] = $this->garde->limites($ws, (string) $b->id, (string) $b->adresse, $jour, $freins['humain'], $freins['part'])['domaine'];
+            }
+
+            return $quotas === [] ? null : ['domaine' => self::domaineDe($faits['boites'][mb_strtolower($ids[0])]), 'quota' => max(0, min($quotas))];
+        });
+    }
+
+    /**
+     * Les deux bornes ensemble, sous la forme qu'attend {@see EtalementEcheances} : chaque jour, la place libre est le plus petit de
+     * « plafond de l'espace moins prévu dans l'espace » et « quota du domaine moins prévu sur le domaine ».
+     *
+     * @param  array<string,int>  $espace  jour => inscriptions prévues dans l'espace
+     * @param  array<string,int>  $domaine  jour => inscriptions prévues sur le domaine
+     * @return array{int, array<string,int>} [plafond par jour, places déjà prises par jour] ; plafond 0 : aucune place
+     */
+    public static function combiner(int $plafondEspace, int $quota, array $espace, array $domaine): array
+    {
+        $p = max(0, min($plafondEspace, $quota));
+        $deja = [];
+        foreach (array_keys($espace + $domaine) as $jour) {
+            $libre = max(0, min($plafondEspace - ($espace[$jour] ?? 0), $quota - ($domaine[$jour] ?? 0)));
+            $deja[$jour] = max(0, $p - $libre);
+        }
+
+        return [$p, $deja];
+    }
+
+    /**
+     * Inscriptions actives prévues sur 60 jours, par domaine expéditeur puis par jour (Paris). Le domaine d'une inscription : sa boîte
+     * figée ; sinon les boîtes de sa campagne ; sinon celui déjà pris par sa séquence ; sinon le premier domaine prêt.
+     *
+     * @param  list<string>  $exclues  inscriptions à ne pas compter (celles qu'on déplace)
+     * @return array<string, array<string, int>>
+     */
+    public function prevuParDomaine(string $ws, DateTimeImmutable $depuis, array $exclues = []): array
+    {
+        $debut = $depuis->setTimezone(new DateTimeZone(JoursOuvres::FUSEAU))->setTime(0, 0);
+
+        return WorkspaceContext::run($ws, function () use ($ws, $debut, $exclues): array {
+            $lignes = DB::select(
+                "SELECT sequence_id, boite_id, to_char(prochaine_echeance AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, count(*) AS n
+                   FROM envoi_inscriptions WHERE workspace_id = ? AND statut = 'active' AND prochaine_echeance >= ? AND prochaine_echeance < ?
+                    AND NOT (id = ANY (?::uuid[])) GROUP BY 1, 2, 3",
+                [$ws, $debut->format('c'), $debut->modify('+60 days')->format('c'), '{' . implode(',', $exclues) . '}'],
+            );
+            $par = [];
+            $sequences = [];
+            $faits = SourceExpeditionDb::faitsDesBoites($ws);
+            $defaut = $this->domaineParDefaut($ws);
+            foreach ($lignes as $l) {
+                $sequence = (string) $l->sequence_id;
+                $domaine = isset($faits['boites'][(string) $l->boite_id])
+                    ? self::domaineDe($faits['boites'][(string) $l->boite_id])
+                    : ($sequences[$sequence] ??= $this->domaineDeLaSequence($ws, $sequence, $faits) ?? $defaut);
+                $par[$domaine][(string) $l->jour] = ($par[$domaine][(string) $l->jour] ?? 0) + (int) $l->n;
+            }
+
+            return $par;
+        });
+    }
+
+    /** Domaine qu'utilise une campagne sans boîte choisie (vide : aucun domaine prêt). */
+    public function domaineParDefaut(string $ws): string
+    {
+        return mb_strtolower($this->expedition->domainesPrets($ws, OrchestrationServiceProvider::FLUX)[0] ?? '');
+    }
+
+    /** @param  array{boites: array<string, string>, flux: array<string, ?string>}  $faits */
+    public function domaineDeLaSequence(string $ws, string $sequence, array $faits): ?string
+    {
+        $boite = ($this->expedition->boitesDeLaCampagne($ws, $sequence) ?? [])[0]
+            ?? DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('sequence_id', $sequence)->whereNotNull('boite_id')
+                ->orderBy('inscrite_le')->orderBy('id')->value('boite_id');
+        $adresse = $boite === null ? null : ($faits['boites'][mb_strtolower((string) $boite)] ?? null);
+
+        return $adresse === null ? null : self::domaineDe($adresse);
+    }
+
+    private static function domaineDe(string $adresse): string
+    {
+        return mb_strtolower(substr((string) strrchr($adresse, '@'), 1));
+    }
+}

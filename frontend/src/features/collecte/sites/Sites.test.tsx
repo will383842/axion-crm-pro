@@ -1,5 +1,5 @@
 /**
- * V1-43/44 — écrans « Sites de commerciaux » : les 5 états, doublon 409, « Lancer en réel », essai et activation selon la raison du serveur, analyse et Claude inactifs avec motif,
+ * V1-43/44 — écrans « Sites de commerciaux » : les 5 états, doublon 409, « Lancer en réel », essai, analyse, Claude et activation selon la raison du serveur,
  * recherche et pages côté serveur, issues de passage, droits (propriétaire, panne de /auth/me), archivage.
  */
 import { describe, expect, it } from 'vitest';
@@ -98,7 +98,7 @@ describe('V1-43 — ajouter un site', () => {
   it('après l’ajout : analyse, essai et « Créer avec Claude » grisés avec leur motif, aucun appel', async () => {
     const appels: string[] = [];
     const { u, d } = await ouvrir([
-      http.post(apiUrl('/collecte/sites'), () => HttpResponse.json({ data: reglages({ essai_refus: 'ce site n’a pas encore de recette' }) }, { status: 201 })),
+      http.post(apiUrl('/collecte/sites'), () => HttpResponse.json({ data: reglages({ essai_refus: 'ce site n’a pas encore de recette', analyse_refus: 'site archivé', claude_refus: 'enrichissement payant désactivé' }) }, { status: 201 })),
       http.get(apiUrl('/collecte/depense-claude'), () => HttpResponse.json({ data: { mois: '2027-01', unite: 'micro', total_micro: 1250000 } })),
       http.post(apiUrl(`/collecte/sites/${ID}/passages`), () => { appels.push('passages'); return HttpResponse.json({ data: { id: 'p' } }, { status: 202 }); }),
       http.post(apiUrl(`/collecte/sites/${ID}/analyse`), () => { appels.push('analyse'); return HttpResponse.json({ data: {} }); }),
@@ -106,13 +106,15 @@ describe('V1-43 — ajouter un site', () => {
     ]);
     expect(within(d).queryByRole('button', { name: 'Analyser' })).toBeNull();
     await u.click(within(d).getByRole('button', { name: 'Ajouter le site' }));
-    expect(await within(d).findByText(/Dépense Claude ce mois-ci : 1\s250\s000 micro-unités/)).toBeInTheDocument();
+    expect(await within(d).findByText(/Dépense Claude ce mois-ci : 1,25\s\$/)).toBeInTheDocument();
     for (const nom of ['Analyser le site', 'Essayer sur 5 fiches', 'Créer avec Claude']) {
       const b = within(d).getByRole('button', { name: nom });
       expect(b).toBeDisabled();
       await u.click(b);
     }
-    expect(within(d).getByText(/PR #872 \(moteur de recettes\)/)).toBeInTheDocument();
+    expect(within(d).getByText('Analyse impossible : site archivé.')).toBeInTheDocument();
+    expect(within(d).getByText(/Votre rôle ne permet pas d’utiliser Claude/)).toBeInTheDocument();
+    expect(d.textContent).not.toMatch(/PR #|scraping\./);
     expect(within(d).getByText('Essai impossible : ce site n’a pas encore de recette.')).toBeInTheDocument();
     expect(appels).toEqual([]);
   });
@@ -186,7 +188,7 @@ describe('V1-44 — fiche d’un site', () => {
 
   it.each([
     ['raison du serveur', { essai_refus: 'ce site est archivé' }, TOUT, 'Essai impossible : ce site est archivé.'],
-    ['droit manquant', { essai_refus: null }, ['companies.view'], 'Il vous manque la permission scraping.run.'],
+    ['droit manquant', { essai_refus: null }, ['companies.view'], 'Votre rôle ne permet pas de lancer une lecture : demandez-le au propriétaire de l’espace.'],
     ['serveur muet', {}, TOUT, 'Le serveur ne dit pas si un essai est possible : rechargez la page.'],
   ])('essai impossible, %s : bouton grisé et vraie raison', async (_, etat, droits, texte) => {
     await monterDetail([moi(droits), fiche(etat), http.get(apiUrl(`/collecte/sites/${ID}/passages`), () => HttpResponse.json({ data: [] }))]);
@@ -331,7 +333,7 @@ describe('V1-44 — fiche d’un site', () => {
     await monterDetail([http.get(apiUrl('/auth/me'), () => HttpResponse.json({ message: 'x' }, { status: 500 })), ...base]);
     await userEvent.setup().click(await screen.findByRole('tab', { name: 'Réglages' }));
     expect(await screen.findByText(/droits n’ont pas pu être vérifiés/)).toBeInTheDocument();
-    expect(screen.queryByText(/Il vous manque la permission/)).toBeNull();
+    expect(screen.queryByText(/Votre rôle ne permet pas/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
   });
 });

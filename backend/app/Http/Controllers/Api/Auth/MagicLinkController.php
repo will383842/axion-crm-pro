@@ -43,7 +43,7 @@ class MagicLinkController extends ApiController
         if (AuthService::limiteurCompteActif()) {
             $cleCompte = AuthService::cleCompte('magic-link', (string) $request->input('email'));
             if (RateLimiter::tooManyAttempts($cleCompte, min(3, AuthService::essaisMaxParCompte()))) {
-                return $this->ok(['sent' => true]);
+                return $this->ok(['sent' => true, 'courriels_actifs' => MagicLinkService::courrielsActifs()]);
             }
             RateLimiter::hit($cleCompte, 600);
         }
@@ -51,7 +51,7 @@ class MagicLinkController extends ApiController
         $this->service->issue((string) $request->input('email'), $request->ip());
 
         // Réponse identique que l'email existe ou non (anti enumération).
-        return $this->ok(['sent' => true]);
+        return $this->ok(['sent' => true, 'courriels_actifs' => MagicLinkService::courrielsActifs()]);
     }
 
     /**

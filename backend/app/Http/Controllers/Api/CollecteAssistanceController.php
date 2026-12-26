@@ -30,8 +30,8 @@ class CollecteAssistanceController extends ApiController
     public function analyser(string $site, DetectionAuto $detection): JsonResponse
     {
         $ligne = $this->site($site);
-        if ($ligne->statut === 'archive') {
-            return response()->json(['message' => 'Analyse refusée.', 'motif' => 'site archivé'], 409);
+        if (($motif = DetectionAuto::refus($ligne)) !== null) {
+            return response()->json(['message' => 'Analyse refusée.', 'motif' => $motif], 409);
         }
 
         $espace = (string) $ligne->workspace_id;
@@ -66,8 +66,8 @@ class CollecteAssistanceController extends ApiController
         if (! is_string($url) || strlen($url) > 2000 || ! LecturePageAccueil::urlValide($url)) {
             return response()->json(['message' => 'Données invalides.', 'erreurs' => ['url' => 'adresse http(s) d\'une page d\'exemple du site attendue']], 422);
         }
-        if ($ligne->statut === 'archive') {
-            return response()->json(['message' => 'Création refusée.', 'motif' => 'site archivé'], 409);
+        if (($motif = CreationAssistee::refus((string) $ligne->workspace_id, $ligne)) !== null) {
+            return response()->json(['message' => 'Création refusée.', 'motif' => $motif], 409);
         }
         $auteur = $r->user()?->id;
         abort_if($auteur === null, 401);
@@ -123,7 +123,10 @@ class CollecteAssistanceController extends ApiController
 
         try {
             /** @var array{0: string, 1: string, 2: string} $urls */
-            return response()->json(['data' => $reparation->reparer($espace, $site, $ligne, $urls, (string) $auteur)], 201);
+            $r = $reparation->reparer($espace, $site, $ligne, $urls, (string) $auteur);
+
+            // Second clic : 200, la proposition déjà faite ; 202, la réparation tourne encore. Jamais une erreur, jamais un second appel payant.
+            return response()->json(['data' => $r], $r['deja'] === false ? 201 : ($r['version'] === null ? 202 : 200));
         } catch (ErreurCreation $e) {
             return response()->json(['message' => 'Réparation refusée.', 'motif' => $e->motif, 'erreurs' => $e->erreurs], 422);
         } catch (LockTimeoutException) {

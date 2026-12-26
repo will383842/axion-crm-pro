@@ -17,6 +17,9 @@ const compter = (criteres: Criteres): number => Math.max(0, 24 - 8 * Object.keys
 /** Comme le serveur : un critère sur les ventes demande une période. */
 const PERIODE_DEMANDEE = 'Une période (du, au) est demandée.';
 const sansPeriode = (criteres: Criteres, periode: unknown): boolean => !periode && REGISTRE.some((c) => c.periode && c.nom in criteres);
+/** Comme le serveur : un département qui n'existe pas est refusé et nommé. */
+const DEPARTEMENT = /^(0?[1-9]|1\d|2[1-9]|[3-8]\d|9[0-5]|2[AB]|97[1-6])$/i;
+const inconnus = (criteres: Criteres): string[] => (Array.isArray(criteres['departement']) ? (criteres['departement'] as string[]) : []).filter((d) => !DEPARTEMENT.test(d));
 let validations = 0;
 
 export const handlers: HttpHandler[] = [
@@ -30,6 +33,8 @@ export const handlers: HttpHandler[] = [
     if (force !== null) return force;
     const { criteres = {}, periode } = (await request.json()) as { criteres?: Criteres; periode?: unknown };
     if (sansPeriode(criteres, periode)) return erreur(422, 'validation', PERIODE_DEMANDEE);
+    const faux = inconnus(criteres);
+    if (faux.length > 0) return erreur(422, 'validation', `${faux.length > 1 ? 'Départements inconnus' : 'Département inconnu'} : ${faux.join(', ')}. Exemples : 38, 2A, 971.`);
     const compte = compter(criteres);
     return HttpResponse.json({ data: { compte, avertissement: compte < 10 ? 'moins_de_10_destinataires' : null, flux: 'reseau' } });
   }),

@@ -51,7 +51,7 @@ class PasswordResetController extends ApiController
         if (AuthService::limiteurCompteActif()) {
             $cleCompte = AuthService::cleCompte('password-reset', $email);
             if (RateLimiter::tooManyAttempts($cleCompte, min(3, AuthService::essaisMaxParCompte()))) {
-                return $this->ok(['sent' => true]);
+                return $this->ok(['sent' => true, 'courriels_actifs' => ! config('crm.mock_mail', true)]);
             }
             RateLimiter::hit($cleCompte, 900);
         }
@@ -114,7 +114,7 @@ class PasswordResetController extends ApiController
             }
         }
 
-        return $this->ok(['sent' => true]);
+        return $this->ok(['sent' => true, 'courriels_actifs' => ! config('crm.mock_mail', true)]);
     }
 
     /**

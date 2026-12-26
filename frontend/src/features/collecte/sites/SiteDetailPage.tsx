@@ -9,6 +9,7 @@ import {
 } from './api';
 import { ActivationSite } from './ActivationSite';
 import { OngletEssai } from './OngletEssai';
+import { etatVersion, libelleChemin, libelleReglage } from './motsRecette';
 import { RecetteEditeur } from './RecetteEditeur';
 import { useImportUnique } from './useImportUnique';
 import { ReparationClaude, useReparation } from './ReparationClaude';
@@ -20,6 +21,8 @@ const ONGLETS: Array<{ id: Onglet; label: string }> = [
   { id: 'recette', label: 'Recette' }, { id: 'versions', label: 'Versions' }, { id: 'essai', label: 'Essai' },
   { id: 'reglages', label: 'Réglages' }, { id: 'passages', label: 'Passages' },
 ];
+
+const JOURS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
 
 const Chargement = ({ nom }: { nom: string }) => <div role="status" aria-label={`Chargement : ${nom}`}><Skeleton className="h-24 w-full" /></div>;
 
@@ -108,7 +111,7 @@ function OngletRecette({ id, domaine, versReparation }: { id: string; domaine: s
         <label className="block text-sm font-medium text-slate-800" htmlFor="import-recette">Importer une recette (texte collé)</label>
         <textarea id="import-recette" readOnly={import_.isPending} className="h-32 w-full rounded-lg border border-slate-300 p-2 font-mono text-xs" value={texte} onChange={(e) => setTexte(e.target.value)} />
         {erreurJson ? <p role="alert" className="text-sm text-rose-700">{erreurJson}</p> : null}
-        {erreursImport ? <ul role="alert" className="text-sm text-rose-700">{Object.entries(erreursImport).map(([c, m]) => <li key={c}>{c} : {m}</li>)}</ul> : import_.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(import_.error) ?? 'L’import a échoué.'}</p> : null}
+        {erreursImport ? <ul role="alert" className="text-sm text-rose-700">{Object.entries(erreursImport).map(([c, m]) => <li key={c}>{libelleChemin(c)} : {m}</li>)}</ul> : import_.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(import_.error) ?? 'L’import a échoué.'}</p> : null}
         {import_.isSuccess ? <p role="status" className="text-sm text-emerald-800">Recette importée : une nouvelle version est créée.</p> : null}
         <Button disabled={texte.trim() === '' || !droits.regler} loading={import_.isPending} onClick={importer}>Importer</Button>
         {droits.motif('scraping.config', droits.regler) ? <p className="text-xs text-slate-600">{droits.motif('scraping.config', droits.regler)}</p> : null}
@@ -119,6 +122,9 @@ function OngletRecette({ id, domaine, versReparation }: { id: string; domaine: s
 
 function OngletVersions({ id }: { id: string }) {
   const v = useQuery({ queryKey: ['collecte-versions', id], queryFn: () => listerVersions(id), retry: false });
+  // La même lecture que l'onglet « Recette » : elle dit quelle version la collecte utilise.
+  const recette = useQuery({ queryKey: ['collecte-recette', id], queryFn: () => lireRecette(id), retry: false });
+  const actuelle = recette.data === null ? null : recette.data?.version;
   if (v.error !== null && v.data === undefined) return <QueryErrorState error={v.error} contexte="les versions de la recette" onRetry={() => void v.refetch()} />;
   if (v.isLoading) return <Chargement nom="les versions" />;
   if (!v.data?.length) return <EmptyState title="Aucune version" description="Les versions apparaissent après le premier import." />;
@@ -128,7 +134,7 @@ function OngletVersions({ id }: { id: string }) {
       <tbody>
         {v.data.map((l) => (
           <tr key={l.version} className="border-t border-slate-200">
-            <td>{l.version}</td><td>{l.etat}</td><td>{LIBELLE_ORIGINE[l.origine] ?? l.origine}</td><td>{l.auteur}</td><td>{formaterDate(l.cree_le)}</td>
+            <td>{l.version}</td><td>{etatVersion(l.version, actuelle)}</td><td>{LIBELLE_ORIGINE[l.origine] ?? l.origine}</td><td>{l.auteur}</td><td>{formaterDate(l.cree_le)}</td>
           </tr>
         ))}
       </tbody>
@@ -144,6 +150,9 @@ function OngletReglages({ site }: { site: SiteReglages }) {
   const [plafond, setPlafond] = useState(String(site.plafond_passage));
   const [robots, setRobots] = useState(site.respect_robots);
   const [plage, setPlage] = useState(site.plage_horaire);
+  const [jours, setJours] = useState(site.jours ?? []);
+  const joursChanges = site.jours !== undefined && jours.join() !== site.jours.join();
+  const sansJour = joursChanges && jours.length === 0;
   // Une plage déjà enregistrée et refusée depuis est signalée, mais n'empêche pas de changer les autres réglages.
   const erreurPlage = motifPlage(plage.trim());
   const plageChangee = plage.trim() !== site.plage_horaire;
@@ -152,6 +161,7 @@ function OngletReglages({ site }: { site: SiteReglages }) {
       nom: nom.trim() === '' ? null : nom.trim(),
       delai_ms: Number(delai),
       ...(plageChangee ? { plage_horaire: plage.trim() } : {}),
+      ...(joursChanges ? { jours } : {}),
       // Réservés au propriétaire : un admin ne les envoie pas (le serveur répondrait 403).
       ...(droits.proprietaire ? { plafond_passage: Number(plafond), respect_robots: robots } : {}),
     }),
@@ -164,19 +174,32 @@ function OngletReglages({ site }: { site: SiteReglages }) {
   const erreurs = (maj.error as { response?: { data?: { erreurs?: Record<string, string> } } } | null)?.response?.data?.erreurs;
   const lecture = !droits.regler;
   return (
-    <form className="max-w-md space-y-3" onSubmit={(e) => { e.preventDefault(); if (!(plageChangee && erreurPlage)) maj.mutate(); }}>
+    <form className="max-w-md space-y-3" onSubmit={(e) => { e.preventDefault(); if (!(plageChangee && erreurPlage) && !sansJour) maj.mutate(); }}>
       <label className="block text-sm font-medium">Nom affiché<Input value={nom} disabled={lecture} onChange={(e) => setNom(e.target.value)} /></label>
       <label className="block text-sm font-medium">Pause entre deux pages (millisecondes)<Input type="number" value={delai} disabled={lecture} onChange={(e) => setDelai(e.target.value)} /></label>
       <label className="block text-sm font-medium">Plage horaire de lecture (heure de Paris)<Input value={plage} disabled={lecture} invalid={erreurPlage !== null} aria-invalid={erreurPlage !== null} aria-describedby={erreurPlage ? 'erreur-plage' : undefined} placeholder="09:00-19:00" onChange={(e) => setPlage(e.target.value)} /></label>
       {erreurPlage ? <p id="erreur-plage" role="alert" className="text-sm text-rose-700">{erreurPlage}</p> : null}
+      {site.jours === undefined ? null : (
+        <fieldset disabled={lecture} aria-describedby={sansJour ? 'erreur-jours' : undefined}>
+          <legend className="text-sm font-medium">Jours de lecture</legend>
+          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-2">
+            {JOURS.map((nom, i) => (
+              <label key={nom} className="flex min-h-6 items-center gap-2 text-sm">
+                <input type="checkbox" checked={jours.includes(i + 1)} onChange={(e) => setJours(e.target.checked ? [...jours, i + 1].sort((a, b) => a - b) : jours.filter((j) => j !== i + 1))} />{nom}
+              </label>
+            ))}
+          </div>
+          {sansJour ? <p id="erreur-jours" role="alert" className="text-sm text-rose-700">Choisissez au moins un jour.</p> : null}
+        </fieldset>
+      )}
       <label className="block text-sm font-medium">Fiches au plus par passage<Input type="number" value={plafond} disabled={lecture || !droits.proprietaire} onChange={(e) => setPlafond(e.target.value)} /></label>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={robots} disabled={lecture || !droits.proprietaire} onChange={(e) => setRobots(e.target.checked)} />Respecter le fichier robots.txt du site</label>
       {droits.charges && !lecture && !droits.proprietaire ? <p className="text-xs text-slate-600">Les champs grisés (fiches par passage, robots.txt) sont réservés au propriétaire de l’espace.</p> : null}
-      {erreurs ? <ul role="alert" className="text-sm text-rose-700">{Object.entries(erreurs).map(([c, m]) => <li key={c}>{c} : {m}</li>)}</ul> : maj.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(maj.error) ?? 'Les réglages n’ont pas pu être enregistrés.'}</p> : null}
+      {erreurs ? <ul role="alert" className="text-sm text-rose-700">{Object.entries(erreurs).map(([c, m]) => <li key={c}>{libelleReglage(c)} : {m}</li>)}</ul> : maj.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(maj.error) ?? 'Les réglages n’ont pas pu être enregistrés.'}</p> : null}
       {archive.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(archive.error) ?? 'Le site n’a pas pu être archivé.'}</p> : null}
       {maj.isSuccess ? <p role="status" className="text-sm text-emerald-800">Réglages enregistrés.</p> : null}
       <div className="flex gap-2">
-        <Button type="submit" disabled={lecture || (plageChangee && erreurPlage !== null)} loading={maj.isPending}>Enregistrer</Button>
+        <Button type="submit" disabled={lecture || (plageChangee && erreurPlage !== null) || sansJour} loading={maj.isPending}>Enregistrer</Button>
         <Button type="button" variant="destructive" disabled={lecture || site.statut === 'archive'} loading={archive.isPending} onClick={() => archive.mutate()}>Archiver le site</Button>
       </div>
       {lecture && droits.motif('scraping.config', droits.regler) ? <p className="text-xs text-slate-600">Lecture seule. {droits.motif('scraping.config', droits.regler)}</p> : null}

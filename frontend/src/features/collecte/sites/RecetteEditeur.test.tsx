@@ -75,11 +75,12 @@ describe('V4-14 — écran', () => {
     expect(cles[0]).toMatch(/^[A-Za-z0-9._-]{8,64}$/);
   });
 
-  it('une erreur 422 du serveur affiche le chemin fautif', async () => {
+  it('une erreur 422 du serveur affiche le champ fautif, avec le nom de l’écran', async () => {
     await monter([], RECETTE, () => HttpResponse.json({ message: 'x', erreurs: { 'decouverte.depart': 'L’URL doit rester dans le domaine du site.' } }, { status: 422 }));
     await userEvent.click(await screen.findByRole('button', { name: 'Modifier la recette à l’écran' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Enregistrer une nouvelle version' }));
-    expect(await screen.findByText(/decouverte\.depart/)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Adresse de départ : L’URL doit rester');
+    expect(screen.queryByText(/decouverte\.depart/)).toBeNull();
     expect(screen.getByText(/L’URL doit rester dans le domaine du site\./)).toBeInTheDocument();
   });
 

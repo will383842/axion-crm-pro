@@ -1,8 +1,8 @@
-import { AlertTriangle, Send } from 'lucide-react';
+import { Send } from 'lucide-react';
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Card, EmptyState, Input, KpiCard, PageHeader, Spinner } from "@/components/ui";
+import { Button, Card, EmptyState, Input, KpiCard, PageHeader, QueryErrorState, Spinner } from "@/components/ui";
 import { useProduits } from "@/features/socle/produits/useProduits";
 import { useMesPermissions } from "@/lib/permissions";
 import { api } from "@/lib/api";
@@ -81,7 +81,7 @@ export function EnvoisPressePage() {
   const [kind, setKind] = useState<string>("");
   const [q, setQ] = useState("");
 
-  const { data, isLoading, isError } = useQuery<EnvoisResponse>({
+  const { data, error, refetch, isLoading, isError } = useQuery<EnvoisResponse>({
     queryKey: ["presse-envois", kind, q],
     queryFn: async () => {
       const params = new URLSearchParams();
@@ -150,11 +150,7 @@ export function EnvoisPressePage() {
           <Spinner />
         </div>
       ) : isError ? (
-        <EmptyState
-          icon={<AlertTriangle />}
-          title="Registre indisponible"
-          description="Le registre des envois n'a pas pu être chargé."
-        />
+        <QueryErrorState error={error} contexte="les envois consignés" onRetry={() => void refetch()} />
       ) : !data || data.data.length === 0 ? (
         <EmptyState
           icon={<Send />}

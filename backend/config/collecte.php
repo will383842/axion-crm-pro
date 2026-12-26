@@ -15,7 +15,7 @@ return [
         'contact' => env('COLLECTE_ROBOT_CONTACT', AgentCollecte::CONTACT),
     ],
     'sites_reel_enabled' => (bool) env('COLLECTE_SITES_REEL_ENABLED', false),
-    // V2-16b : réparation d'une recette avec Claude. FERMÉE par défaut ; s'ajoute à l'interrupteur payant et au plafond « recettes ».
+    // V2-16b : créer ou réparer une recette avec Claude. FERMÉ par défaut ; s'ajoute à l'interrupteur payant et au plafond « recettes ».
     'recettes_claude_enabled' => (bool) env('COLLECTE_RECETTES_CLAUDE_ENABLED', false),
     // V3-11 : classement par IA des commerciaux restés incertains (`ClassementLlm`). FERMÉ par défaut ; s'ajoute à l'interrupteur
     // payant (`CRM_ENRICHISSEMENT_PAYANT_ACTIF`), à l'inscription au registre IA et aux plafonds Claude existants.

@@ -20,6 +20,7 @@ use Illuminate\Support\Str;
  *      actuelles, réduites et masquées comme à la création (`MasquePage`) ; au moindre doute, rien ne part.
  *      La recette à réparer part avec elles (`recetteEnvoyable`) ; si elle ne le peut pas, refus avant toute lecture.
  *   2. Claude est appelé sous le MÊME plafond mensuel « recettes » que la création, avec le même verrou.
+ *      UN seul appel payant par demande : le verrou de la réparation est pris sans attendre (`reparer`).
  *   3. La réponse validée devient une version PROPOSÉE (origine `claude`, ajout seul), puis un essai est demandé.
  *      L'ancienne version reste la courante.
  *   4. `valider()` : geste humain, permis seulement après un essai réussi de la proposition.
@@ -52,11 +53,18 @@ final class ReparationAssistee
         };
     }
 
+    /** Au-delà, un essai jamais fini est mort (file arrêtée) : une nouvelle demande est permise. Même durée que l'essai à l'écran. */
+    private const ESSAI_PERDU_MINUTES = 15;
+
     /**
      * À appeler dans le contexte de l'espace, après `motifInactif()`.
      *
+     * Double clic, deux onglets, deux personnes : le verrou de cette recette est pris SANS attendre, du début de la lecture à la fin. Une demande
+     * arrivée entre-temps ne lit rien et ne paie rien, que la première réussisse ou non. Arrivée juste après, elle reçoit la proposition dont
+     * l'essai n'est pas fini. `deja` : vrai dans ces deux cas (`version` null : la première tourne encore).
+     *
      * @param  array{0: string, 1: string, 2: string}  $urls  fiche de référence, puis les 2 fiches actuelles
-     * @return array{version: int, cout_micro: int, essai: string}
+     * @return array{version: ?int, cout_micro: int, essai: string, deja: bool}
      */
     public function reparer(string $espace, \stdClass $site, \stdClass $recette, array $urls, string $auteur): array
     {
@@ -68,6 +76,38 @@ final class ReparationAssistee
             }
         }
 
+        $verrou = Cache::lock("collecte:reparation:{$recette->id}", CreationAssistee::VERROU_SECONDES + 60);
+        if (! $verrou->get()) {
+            return ['version' => null, 'cout_micro' => 0, 'essai' => 'demande', 'deja' => true];
+        }
+        try {
+            $enAttente = self::versionEnAttente($espace, (string) $site->id, (int) $recette->version);
+
+            return $enAttente !== null
+                ? ['version' => $enAttente, 'cout_micro' => 0, 'essai' => 'demande', 'deja' => true]
+                : $this->proposer($espace, $site, $recette, $urls, $auteur, $domaine, $ancienne);
+        } finally {
+            $verrou->release();
+        }
+    }
+
+    /** La dernière proposition faite à partir de cette version, si son essai n'est pas encore fini. */
+    private static function versionEnAttente(string $espace, string $site, int $parente): ?int
+    {
+        $p = self::proposition($espace, $site, $parente);
+        $recente = $p !== null && in_array($p['essai'], [null, 'en_cours'], true)
+            && DB::table('collecte_recettes')->where('workspace_id', $espace)->where('site_id', $site)->where('version', $p['version'])
+                ->whereRaw('cree_le > now() - make_interval(mins => ?)', [self::ESSAI_PERDU_MINUTES])->exists();
+
+        return $recente ? $p['version'] : null;
+    }
+
+    /**
+     * @param  array{0: string, 1: string, 2: string}  $urls
+     * @return array{version: int, cout_micro: int, essai: string, deja: false}
+     */
+    private function proposer(string $espace, \stdClass $site, \stdClass $recette, array $urls, string $auteur, string $domaine, string $ancienne): array
+    {
         // Le même verrou que la création : un seul appel payant à la fois par espace.
         return Cache::lock("collecte:creation-assistee:{$espace}", CreationAssistee::VERROU_SECONDES)->block(5, function () use ($espace, $site, $recette, $urls, $auteur, $domaine, $ancienne): array {
             $pages = $this->lirePages($espace, $site, $urls);
@@ -92,7 +132,7 @@ final class ReparationAssistee
             });
             dispatch((new EssaiRecetteJob((string) $site->id, $version))->pourEspace($espace));
 
-            return ['version' => $version, 'cout_micro' => $r['cout_micro'], 'essai' => 'demande'];
+            return ['version' => $version, 'cout_micro' => $r['cout_micro'], 'essai' => 'demande', 'deja' => false];
         });
     }
 

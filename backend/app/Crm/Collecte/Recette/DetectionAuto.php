@@ -7,6 +7,7 @@ use App\Crm\Collecte\LecteurHonnete;
 use App\Crm\Collecte\Moteur\Rythme;
 use App\Crm\Collecte\Moteur\Transport;
 use App\Crm\Presse\LecturePageAccueil;
+use App\Jobs\PassageRecetteJob;
 use Closure;
 
 /**
@@ -27,6 +28,15 @@ final class DetectionAuto
     private const PAGES_EXEMPLE = 3;
 
     private const SITEMAPS_MAX = 2;
+
+    /**
+     * Pourquoi ce site ne s'analyse pas maintenant, en clair, ou null. Un geste humain, borné, qui respecte robots.txt et les heures du
+     * site : aucun interrupteur. Les droits, le verrou de lecture et le plafond du jour se jugent à l'appel.
+     */
+    public static function refus(\stdClass $site): ?string
+    {
+        return $site->statut === 'archive' ? 'site archivé' : PassageRecetteJob::refusHoraire($site);
+    }
 
     /**
      * @param  array<string, mixed>  $reglages  réglages du rythme du site

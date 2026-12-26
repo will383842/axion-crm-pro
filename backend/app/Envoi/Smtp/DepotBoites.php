@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Smtp;
 
+use App\Envoi\Resultats\ActiviteBoites;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -102,18 +103,23 @@ final class DepotBoites
                 ->orderBy('cree_le')->orderBy('id')->limit(max(1, min($limite, 200)))
                 ->get(['id', 'adresse', 'etat', 'pause_motif', 'limite_jour']);
 
-            return array_values($lignes->map(fn (\stdClass $l) => $this->resume($workspaceId, $l))->all());
+            $activite = (new ActiviteBoites)->parBoite($workspaceId); // une lecture pour toutes les boîtes
+
+            return array_values($lignes->map(fn (\stdClass $l) => $this->resume($workspaceId, $l, $activite[(string) $l->id] ?? []))->all());
         });
     }
 
-    /** @return ?array<string, mixed> */
-    public function resumer(string $workspaceId, string $boiteId): ?array
+    /**
+     * @param  ?list<array<string, int|string>>  $activite  jours déjà lus par l'appelant (`ActiviteBoites::parBoite`), sinon lus ici
+     * @return ?array<string, mixed>
+     */
+    public function resumer(string $workspaceId, string $boiteId, ?array $activite = null): ?array
     {
-        return WorkspaceContext::run($workspaceId, function () use ($workspaceId, $boiteId) {
+        return WorkspaceContext::run($workspaceId, function () use ($workspaceId, $boiteId, $activite) {
             $l = DB::table('envoi_boites')->where('workspace_id', $workspaceId)->where('id', $boiteId)
                 ->first(['id', 'adresse', 'etat', 'pause_motif', 'limite_jour']);
 
-            return $l === null ? null : $this->resume($workspaceId, $l);
+            return $l === null ? null : $this->resume($workspaceId, $l, $activite ?? (new ActiviteBoites)->parBoite($workspaceId)[$boiteId] ?? []);
         });
     }
 
@@ -144,8 +150,11 @@ final class DepotBoites
         });
     }
 
-    /** @return array<string, mixed> */
-    private function resume(string $workspaceId, \stdClass $l): array
+    /**
+     * @param  list<array<string, int|string>>  $activite  30 jours de cette boîte ; vide : aucune activité
+     * @return array<string, mixed>
+     */
+    private function resume(string $workspaceId, \stdClass $l, array $activite): array
     {
         $domaine = strtolower(substr(strrchr((string) $l->adresse, '@') ?: '@', 1));
         $domaineId = $domaine === '' ? null : DB::table('envoi_domaines')->where('workspace_id', $workspaceId)->where('nom', $domaine)->value('id');
@@ -159,9 +168,8 @@ final class DepotBoites
             'etat' => $enPause ? 'rouge' : 'vert',
             'statut' => $enPause ? 'suspendue' : 'prete',
             'quota_jour' => (int) $l->limite_jour,
-            'envoyes_aujourdhui' => (int) DB::table('envoi_injections_smtp')->where('workspace_id', $workspaceId)->where('boite_id', $l->id)
-                ->where('etat', 'accepte')->whereRaw("(cree_le AT TIME ZONE 'Europe/Paris')::date = (now() AT TIME ZONE 'Europe/Paris')::date")->count(),
-            'taux_refus' => null,
+            'envoyes_aujourdhui' => (int) ($activite === [] ? 0 : $activite[array_key_last($activite)]['envoyes']),
+            'taux_refus' => ActiviteBoites::tauxRefus7Jours($activite),
             'reponses_7j' => (int) DB::table('envoi_evenements')->where('workspace_id', $workspaceId)->whereIn('boite', [(string) $l->id, (string) $l->adresse])
                 ->where('classe', 'like', 'reponse%')->where('recu_le', '>=', now()->subDays(7))->count(),
         ];

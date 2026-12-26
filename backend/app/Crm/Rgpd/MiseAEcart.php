@@ -42,6 +42,13 @@ final class MiseAEcart
         $personnes = DB::table('personnes')->whereIn('id', $ids)->whereNull('opposition_at')
             ->update(['opposition_at' => now(), 'opposition_motif' => $motif, 'updated_at' => now()]);
 
+        // Opposée PUIS effacée : un motif qui dit LES DEUX. Les écrans ne la nomment plus, et son opposition (art. 21) reste connue.
+        // La date du refus ne bouge pas et le nombre rendu ne la compte pas : elle était déjà à l'écart.
+        if ($motif === self::MOTIF_EFFACEMENT) {
+            DB::table('personnes')->whereIn('id', $ids)->whereRaw("COALESCE(opposition_motif, '') NOT IN (?, ?)", self::MOTIFS_EFFACEE)
+                ->update(['opposition_motif' => self::MOTIF_OPPOSEE_EFFACEE, 'updated_at' => now()]);
+        }
+
         return ['personnes' => $personnes, 'abonnements' => $abonnements];
     }
 
@@ -89,4 +96,10 @@ final class MiseAEcart
 
     /** Motif posé par l'effacement (art. 17) : égal à `SiteGdprService::MOTIF` et au littéral de `GdprErasureService`. */
     public const MOTIF_EFFACEMENT = 'demande_effacement';
+
+    /** `personnes.opposition_motif` seulement : opposée d'abord, effacée ensuite. Ce n'est PAS un simple effacement : l'opposition vaut toujours. */
+    public const MOTIF_OPPOSEE_EFFACEE = 'opposition_puis_effacement';
+
+    /** Les motifs d'une personne effacée dans `personnes`, opposée auparavant ou non : à lire ensemble pour savoir si on peut encore la montrer. */
+    public const MOTIFS_EFFACEE = [self::MOTIF_EFFACEMENT, self::MOTIF_OPPOSEE_EFFACEE];
 }

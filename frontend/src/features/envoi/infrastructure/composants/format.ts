@@ -49,9 +49,9 @@ export const LIBELLE_DMARC: Record<PolitiqueDmarc, string> = {
   reject: 'rejet',
 };
 
-/** « passer à quarantaine le 26 janv. » */
-export function phraseDmarc(prochaine: { politique: PolitiqueDmarc; le: string } | null): string {
-  if (!prochaine) return 'DMARC au plus strict';
+/** « passer à quarantaine le 26 janv. » ; sans étape prévue, ce qui est publié, ou « inconnu » s'il n'a pas été lu. */
+export function phraseDmarc(prochaine: { politique: PolitiqueDmarc; le: string } | null, actuelle: PolitiqueDmarc | null): string {
+  if (!prochaine) return actuelle === null ? 'DMARC inconnu' : actuelle === 'reject' ? 'DMARC au plus strict' : `DMARC : ${LIBELLE_DMARC[actuelle]}`;
   return `passer à ${LIBELLE_DMARC[prochaine.politique]} le ${dateCourte(prochaine.le)}`;
 }
 

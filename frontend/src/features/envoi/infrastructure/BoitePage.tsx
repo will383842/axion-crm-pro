@@ -121,7 +121,7 @@ function Contenu({ fiche }: { fiche: FicheBoite }) {
       <section aria-label="Derniers refus (raison en clair)" className="rounded-xl bg-white p-4 ring-1 ring-slate-200">
         <h2 className="text-lg font-bold text-slate-900">Derniers refus (raison en clair)</h2>
         {derniers_refus.length === 0 ? (
-          <p className="mt-2 text-sm text-slate-600">Aucun refus récent.</p>
+          <p className="mt-2 text-sm text-slate-600">{t.refus > 0 ? `${nombre(t.refus)} refus en 30 jours, mais aucun détail à montrer (fiche effacée, en corbeille ou changée).` : 'Aucun refus récent.'}</p>
         ) : (
           <div className="relative mt-2 overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -143,7 +143,7 @@ function Contenu({ fiche }: { fiche: FicheBoite }) {
       <section aria-label="Réponses reçues" className="rounded-xl bg-white p-4 ring-1 ring-slate-200">
         <h2 className="text-lg font-bold text-slate-900">Réponses reçues</h2>
         {reponses.length === 0 ? (
-          <p className="mt-2 text-sm text-slate-600">Aucune réponse reçue par cette boîte pour le moment.</p>
+          <p className="mt-2 text-sm text-slate-600">{t.reponses > 0 ? <>{nombre(t.reponses)} en 30 jours : elles se lisent dans <Link to="/envoi/reponses" className="font-medium text-produit underline">Réponses</Link>.</> : 'Aucune réponse reçue par cette boîte pour le moment.'}</p>
         ) : (
           <ul className="mt-2 divide-y divide-slate-100">
             {reponses.map((r) => (

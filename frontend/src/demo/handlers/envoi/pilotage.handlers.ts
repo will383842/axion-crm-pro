@@ -12,6 +12,7 @@ import { maintenant } from '../../horloge';
 import { api, delai, erreur, repondreEtatForce } from '../../outils';
 
 type Ligne = components['schemas']['LigneResultat'];
+type LigneRecherche = components['schemas']['RechercheEnvoi']['data'][number];
 type Regroupement = 'campagne' | 'boite' | 'domaine' | 'liste' | 'message';
 type PointApi = components['schemas']['PointFeuVert'];
 type VerrousApi = components['schemas']['VerrousFeuVert'];
@@ -264,12 +265,16 @@ export const handlers: HttpHandler[] = [
     if (force) return force;
     const q = adresseSansAccent(new URL(request.url).searchParams.get('adresse') ?? '');
     if (q.length < 2) return erreur(422, 'validation', 'Saisissez une adresse e-mail.');
-    const classes: Record<string, string> = { rebond_dur: 'rebond_dur', rebond_mou: 'rebond_mou', plainte: 'hostile', desinscription: 'desinscription', reponse: 'reponse_humaine' };
+    // Comme le vrai serveur (`RechercheEnvois`) : départs ET retours, la boîte par son adresse, la campagne par son nom.
+    const classes: Record<string, LigneRecherche['classe']> = { remis: 'depart', rebond_dur: 'rebond_dur', rebond_mou: 'rebond_mou', plainte: 'hostile', desinscription: 'desinscription', reponse: 'reponse_humaine' };
     const data = demoDb.evenementsEnvoi.filtrer((e) => adresseSansAccent(e.adresse) === q && classes[e.type] !== undefined)
       .sort((a, b) => Date.parse(b.survenu_le) - Date.parse(a.survenu_le))
-      .slice(0, 50)
-      .map((e) => ({ recu_le: e.survenu_le, classe: classes[e.type], boite: String(e.boite_id) }));
-    return HttpResponse.json({ data });
+      .slice(0, 100)
+      .map((e): LigneRecherche => ({
+        recu_le: e.survenu_le, classe: classes[e.type]!, boite: demoDb.boites.trouver(e.boite_id)?.adresse ?? '',
+        ...(e.type === 'remis' ? { campagne: demoDb.campagnes.trouver(e.campagne_id)?.nom ?? '' } : {}),
+      }));
+    return HttpResponse.json({ data } satisfies components['schemas']['RechercheEnvoi']);
   }),
 
   http.get(api('/envoi/feu-vert'), async ({ request }) => {

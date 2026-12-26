@@ -792,7 +792,9 @@ components:
           description: Ce qui ne quitte jamais Envoi ou le CRM.
           items: { type: string }
         adaptateur: { type: string, enum: [interne, crm_pro, generique, aucun], description: 'interne = CRM de la même application (palier 0).' }
-        etat: { $ref: './commun.yaml#/components/schemas/EtatFeu' }
+        etat:
+          description: "`vert` : les contacts viennent d'être lus ; `rouge` : la lecture a échoué."
+          allOf: [{ $ref: './commun.yaml#/components/schemas/EtatFeu' }]
         derniere_synchro_le:
           oneOf:
             - $ref: './commun.yaml#/components/schemas/Horodatage'

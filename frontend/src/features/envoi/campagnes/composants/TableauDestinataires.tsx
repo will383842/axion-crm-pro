@@ -1,7 +1,7 @@
 /**
  * DM2-CAM — onglet « Destinataires » du suivi : l'état de CHAQUE destinataire
- * (en file, parti, refusé avec la raison en français, a répondu, arrêté pour
- * l'entreprise, exclu). Aucune colonne de clic ni d'ouverture, jamais (décision
+ * (en file, parti, refusé, a répondu, arrêté ou opposé, avec la raison en français).
+ * L'adresse arrive déjà masquée du serveur pour qui n'a pas le droit de la voir. Aucune colonne de clic ni d'ouverture, jamais (décision
  * produit).
  */
 import { useDeferredValue, useState } from 'react';
@@ -10,32 +10,20 @@ import { cn } from '@/components/ui/cn';
 import { useDestinataires, type Campagne, type Destinataire, type FicheCampagne, type GroupeDestinataires } from '../api';
 import { dateRelative, ETAT_LIBELLE, ETAT_TON, GROUPE_LIBELLE } from './libelles';
 
-type Compteurs = FicheCampagne['compteurs'];
-
 const ORDRE: ReadonlyArray<GroupeDestinataires> = ['en_file', 'partis', 'refuses', 'ont_repondu', 'arretes', 'exclus'];
-
-function compteDuGroupe(c: Compteurs, g: GroupeDestinataires): number {
-  switch (g) {
-    case 'en_file': return c.en_file;
-    case 'partis': return c.partis;
-    case 'refuses': return c.refuses;
-    case 'ont_repondu': return c.ont_repondu;
-    case 'arretes': return c.arretes_entreprise;
-    case 'exclus': return c.exclus;
-  }
-}
 
 function nomComplet(d: Destinataire): string {
   const nom = [d.prenom, d.nom].filter((x): x is string => x !== null && x !== '').join(' ');
-  return nom !== '' ? nom : d.adresse;
+  return nom !== '' ? nom : d.adresse !== '' ? d.adresse : d.organisation ?? 'Sans nom';
 }
 
 function initiales(d: Destinataire): string {
-  return ([d.prenom, d.nom].map((x) => x?.charAt(0) ?? '').join('') || d.adresse.charAt(0)).toUpperCase();
+  return ([d.prenom, d.nom].map((x) => x?.charAt(0) ?? '').join('') || nomComplet(d).charAt(0)).toUpperCase();
 }
 
 function libelleMessage(d: Destinataire): string {
-  return d.etape <= 1 ? 'Message 1' : `Relance ${d.etape - 1}`;
+  if (d.etape === 0) return 'Aucun';
+  return d.etape === 1 ? 'Message 1' : `Relance ${d.etape - 1}`;
 }
 
 function detail(d: Destinataire, campagne: Campagne, maintenant: string): string {
@@ -52,7 +40,7 @@ function detail(d: Destinataire, campagne: Campagne, maintenant: string): string
     case 'a_envoyer':
       return campagne.prochain_envoi_le !== null && campagne.statut === 'en_cours' ? `Départ prévu ${dateRelative(campagne.prochain_envoi_le, maintenant)}` : 'En attente du départ';
     case 'desinscrit':
-      return 'Désinscrit : plus aucun message';
+      return d.motif ?? 'Désinscription ou opposition : plus aucun message';
     case 'plainte':
       return 'A signalé le message : plus aucun message';
     case 'exclu':
@@ -63,7 +51,7 @@ function detail(d: Destinataire, campagne: Campagne, maintenant: string): string
 }
 
 export function TableauDestinataires({ fiche }: { fiche: FicheCampagne }) {
-  const { campagne, compteurs, maintenant } = fiche;
+  const { campagne, maintenant } = fiche;
   const id = String(campagne.id);
   const [groupe, setGroupe] = useState<GroupeDestinataires | null>(null);
   const [recherche, setRecherche] = useState('');
@@ -76,9 +64,12 @@ export function TableauDestinataires({ fiche }: { fiche: FicheCampagne }) {
     setGroupe(g);
     setPage(1);
   };
-  const filtres: Array<{ g: GroupeDestinataires | null; libelle: string; n: number }> = [
-    { g: null, libelle: 'Tous', n: campagne.total },
-    ...ORDRE.map((g) => ({ g, libelle: GROUPE_LIBELLE[g], n: compteDuGroupe(compteurs, g) })).filter((f) => f.g !== 'arretes' || f.n > 0),
+  // Les nombres viennent de la liste elle-même : un filtre n'annonce jamais des personnes qu'elle ne montre pas.
+  const groupes = requete.data?.groupes;
+  const cachees = requete.data?.non_affichees ?? 0;
+  const filtres: Array<{ g: GroupeDestinataires | null; libelle: string; n: number | null }> = [
+    { g: null, libelle: 'Tous', n: groupes ? ORDRE.reduce((n, g) => n + groupes[g], 0) : null },
+    ...ORDRE.map((g) => ({ g, libelle: GROUPE_LIBELLE[g], n: groupes ? groupes[g] : null })).filter((f) => f.g !== 'arretes' || f.n !== 0),
   ];
 
   return (
@@ -96,7 +87,7 @@ export function TableauDestinataires({ fiche }: { fiche: FicheCampagne }) {
                 groupe === f.g ? 'bg-produit-pale text-produit ring-produit' : 'bg-white text-slate-700 ring-slate-200 hover:bg-slate-50',
               )}
             >
-              {f.libelle} · {f.n.toLocaleString('fr-FR')}
+              {f.libelle}{f.n === null ? '' : ` · ${f.n.toLocaleString('fr-FR')}`}
             </button>
           ))}
         </div>
@@ -112,6 +103,12 @@ export function TableauDestinataires({ fiche }: { fiche: FicheCampagne }) {
           />
         </div>
       </div>
+
+      {cachees > 0 ? (
+        <p className="text-sm text-slate-600">
+          {cachees > 1 ? `${cachees.toLocaleString('fr-FR')} personnes ne sont pas affichées : leur fiche est effacée ou en corbeille.` : '1 personne n’est pas affichée : sa fiche est effacée ou en corbeille.'}
+        </p>
+      ) : null}
 
       {requete.isPending ? (
         <div role="status" aria-busy="true" aria-label="Chargement des destinataires" className="space-y-2">
@@ -144,7 +141,8 @@ export function TableauDestinataires({ fiche }: { fiche: FicheCampagne }) {
                     </span>
                     <span className="min-w-0">
                       <span className="block truncate font-medium text-slate-900">{nomComplet(d)}</span>
-                      <span className="block truncate text-xs text-slate-500">{d.organisation ?? d.adresse}</span>
+                      {d.organisation !== null ? <span className="block truncate text-xs text-slate-500">{d.organisation}</span> : null}
+                      <span className="block truncate text-xs text-slate-500">{d.adresse !== '' ? d.adresse : 'Adresse changée depuis'}</span>
                     </span>
                   </div>
                   <div role="cell">

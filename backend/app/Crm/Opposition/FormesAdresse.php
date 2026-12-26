@@ -66,6 +66,19 @@ final class FormesAdresse
     }
 
     /**
+     * Les casses d'une même adresse pour une colonne `citext` : la base ignore la casse des lettres simples, pas celle des lettres accentuées. Presque toujours une seule.
+     *
+     * @return non-empty-list<string> la forme de référence, tout en minuscules, en tête
+     */
+    public static function casses(string $brute): array
+    {
+        $minuscule = mb_strtolower(trim($brute));
+        $premiere = mb_strtoupper(mb_substr($minuscule, 0, 1)) . mb_substr($minuscule, 1);
+
+        return array_values(array_unique(array_map('strtolower', [$minuscule, trim($brute), $premiere, mb_strtoupper($minuscule)])));
+    }
+
+    /**
      * Le domaine d'une adresse sous toutes ses formes (sans point final), pour le registre de domaines.
      *
      * @return list<string>

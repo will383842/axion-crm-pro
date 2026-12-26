@@ -27,6 +27,8 @@ use Throwable;
  * qu'aucun refus connu ce jour ne touche la personne : ni sur ses transmissions, ni sur leur journal, ni sur sa fiche ({@see AppliquerEnrichissement::refusConnu()}).
  * Sinon, ou au doute (lecture impossible, ancienne adresse déjà effacée du journal), elle est GARDÉE ENTIÈRE, son journal aussi, et comptée à part. Sinon, une ligne mise à l'écart par un effacement garde sa marque, et son nom y devient l'empreinte que la réception
  * sait déjà lire ({@see TransmissionsDuDemandeur::traceDuNom()}) ; si une seule empreinte n'y suffit pas, la ligne est gardée entière.
+ * Le journal se vide avant la ligne (90 jours, contre 12 mois), une fois prouvé qu'aucun refus ne touche les anciennes coordonnées qu'il donne : la ligne le retient
+ * ({@see self::JOURNAL_CONTROLE}), et pourra être vidée à son tour. Un refus arrivé plus tard à une ancienne coordonnée est au registre ; la garder n'y relierait rien.
  * Une demande RGPD ouverte retient l'écriture : ces lignes sont parfois seules à relier la personne à ses autres coordonnées.
  *
  * Les numéros opposés ne se lisent qu'UNE FOIS PAR LOT ({@see OppositionsTelephone}). Un lot juge donc d'abord, et n'écrit qu'à la fin, après avoir vérifié
@@ -50,6 +52,9 @@ final class DureesTransmissions
 
     /** Ce qui reste dans la `charge` : marque et empreinte d'un effacement, confirmation humaine, repères des fiches d'un autre nom. Ni nom ni coordonnée. */
     private const PREUVES = [TransmissionsDuDemandeur::MARQUE, 'nom_efface', 'doute', 'confirmation_humaine', 'fiches_d_un_autre_nom'];
+
+    /** Clé de la `charge` : dernière ligne du journal dont une ancienne coordonnée a été effacée ICI, donc après contrôle des refus. Part avec le contenu. */
+    private const JOURNAL_CONTROLE = 'journal_controle';
 
     /** Celles des tables de refus que l'application peut fermer un instant aux écritures ; elle n'en a pas le droit sur les registres en ajout seul. */
     private const A_FERMER = 'opt_out, email_suppressions, envoi_oppositions, rgpd_requests, contacts_retires';
@@ -226,8 +231,13 @@ final class DureesTransmissions
             if (isset($gardees[$id]) || $this->refusee($espace, $charge)) {
                 $gardees[$id] = true;
             } else {
-                $vidages[] = ['id' => $id, 'n' => (int) ($n[$id] ?? 0), 'prouvee' => AppliquerEnrichissement::personnes($charge) !== [],
-                    'geste' => static fn (): array => DB::select('SELECT reseau_enrichissements_journal_effacer(?::timestamptz, ?::bigint)', [$avant, $id])];
+                $vidages[] = ['id' => $id, 'n' => (int) ($n[$id] ?? 0), 'prouvee' => $prouvee = AppliquerEnrichissement::personnes($charge) !== [],
+                    'geste' => static function () use ($espace, $avant, $id, $charge, $prouvee): void {
+                        $controle = ! $prouvee || self::ancienneCoordonneePerdue($espace, $id, $charge) ? null
+                            : self::anciennesCoordonnees($espace, $id)->where('le', '<', $avant)->whereNotNull('valeur_avant')->max('id');
+                        DB::select('SELECT reseau_enrichissements_journal_effacer(?::timestamptz, ?::bigint)', [$avant, $id]);
+                        $controle === null || DB::update('UPDATE reseau_enrichissements SET charge = charge || jsonb_build_object(?::text, ?::bigint) WHERE workspace_id = ? AND id = ?', [self::JOURNAL_CONTROLE, $controle, $espace, $id]);
+                    }];
             }
             if (microtime(true) > $this->fin) {
                 return [$id, $vidages];
@@ -273,6 +283,21 @@ final class DureesTransmissions
         return json_decode((string) $ligne->charge, true, 512, JSON_THROW_ON_ERROR);
     }
 
+    private static function anciennesCoordonnees(string $espace, int $id): Builder
+    {
+        return DB::table('reseau_enrichissements_journal')->where('workspace_id', $espace)->where('enrichissement_id', $id)->where('entite', 'personne')->whereIn('champ', ['email', 'phone']);
+    }
+
+    /**
+     * Une ancienne coordonnée a-t-elle été effacée du journal sans le contrôle de {@see self::journal()} ? Plus rien ne dit alors si elle était refusée.
+     *
+     * @param  array<string, mixed>  $charge
+     */
+    private static function ancienneCoordonneePerdue(string $espace, int $id, array $charge): bool
+    {
+        return self::anciennesCoordonnees($espace, $id)->where('valeur_avant', Propositions::EFFACE)->where('id', '>', (int) ($charge[self::JOURNAL_CONTROLE] ?? 0))->exists();
+    }
+
     /**
      * Un refus touche-t-il la personne aujourd'hui ? Au doute, oui.
      *
@@ -290,8 +315,7 @@ final class DureesTransmissions
         try {
             // Transaction imbriquée : une lecture en erreur ne condamne pas celle du lot.
             return DB::transaction(function () use ($espace, $charge, $aVider): bool {
-                return ($aVider !== null && DB::table('reseau_enrichissements_journal')->where('workspace_id', $espace)->where('enrichissement_id', $aVider)->where('entite', 'personne')
-                    ->whereIn('champ', ['email', 'phone'])->where('valeur_avant', Propositions::EFFACE)->exists()) || $this->appliquer->refusConnu($espace, $charge['carnet_ref'], $this->numerosOpposes($espace));
+                return ($aVider !== null && self::ancienneCoordonneePerdue($espace, $aVider, $charge)) || $this->appliquer->refusConnu($espace, $charge['carnet_ref'], $this->numerosOpposes($espace));
             });
         } catch (Throwable) {
             return true;

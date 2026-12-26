@@ -41,13 +41,18 @@ const STATUTS_OUVERTS = ['pending', 'processing'];
 const FICHES_DE_DEMO = [
   { ref: 'contacts:1', table: 'contacts', nom: 'Paul Morin', precision: 'Gérant', a_la_corbeille: false },
   { ref: 'personnes:2', table: 'personnes', nom: 'Anne Morin', precision: 'lettre', a_la_corbeille: false },
+  { ref: 'comptes:00000000-0000-4000-8000-000000000001', table: 'comptes', nom: 'P. Morin', precision: null, a_la_corbeille: false },
 ];
-const fichesRetenues = async (request: Request, id: unknown): Promise<number> =>
-  Number(id) === 1 ? FICHES_DE_DEMO.length - ((await corps<{ fiches: string[] }>(request)).fiches ?? []).length : 0;
+const retenusDeDemo = async (request: Request, id: unknown) => {
+  const choisies = (await corps<{ fiches: string[] }>(request)).fiches ?? [];
+  const retenues = Number(id) === 1 ? FICHES_DE_DEMO.filter((f) => !choisies.includes(f.ref)) : [];
+  const elements = retenues.filter((f) => f.table === 'comptes').length;
+  return { fiches: retenues.length - elements, elements };
+};
 
 let liensDeDemo = 0;
 /** Un lien d'exemple : il n'ouvre rien. */
-const dossierDeDemo = (retenues = 0) => ({ a_verifier: { fiches: retenues, elements: 0 }, token: `lien-d-exemple-${++liensDeDemo}`, expires_at: new Date(maintenant().getTime() + 7 * 86_400_000).toISOString(), size: 2048 });
+const dossierDeDemo = (retenus: { fiches: number; elements: number }) => ({ a_verifier: retenus, token: `lien-d-exemple-${++liensDeDemo}`, expires_at: new Date(maintenant().getTime() + 7 * 86_400_000).toISOString(), size: 2048 });
 
 /** Demandes d'effacement ouvertes (pastille « Effacements demandés » du menu). */
 export function nombreEffacementsOuverts(): number {
@@ -373,7 +378,7 @@ export const handlers: HttpHandler[] = [
     donnees();
     const c = await corps<{ note: string }>(request);
     const coll = demoDb.zone<DemandeRgpd>('ecrans-communs', 'rgpd');
-    const dossier = ['access', 'portability'].includes(coll.tous().find((d) => d.id === Number(params['id']))?.type ?? '') ? dossierDeDemo(await fichesRetenues(copie, params['id'])) : null;
+    const dossier = ['access', 'portability'].includes(coll.tous().find((d) => d.id === Number(params['id']))?.type ?? '') ? dossierDeDemo(await retenusDeDemo(copie, params['id'])) : null;
     const r = coll.modifier(Number(params['id']), {
       status: 'done', processed_at: maintenant().toISOString(), note: c.note || null, export_expires_at: dossier?.expires_at ?? null,
     });
@@ -388,7 +393,7 @@ export const handlers: HttpHandler[] = [
   http.post(api('/rgpd/requests/:id/lien'), async ({ request, params }) => {
     await delai();
     donnees();
-    const dossier = dossierDeDemo(await fichesRetenues(request, params['id']));
+    const dossier = dossierDeDemo(await retenusDeDemo(request, params['id']));
     const r = demoDb.zone<DemandeRgpd>('ecrans-communs', 'rgpd').modifier(Number(params['id']), { export_expires_at: dossier.expires_at });
     return r ? HttpResponse.json({ request: r, result: dossier }) : erreur(404, 'introuvable', 'Demande introuvable.');
   }),

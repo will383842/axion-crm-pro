@@ -246,3 +246,112 @@ test('une proposition d’apporteur retirée du dossier est comptée quand l’a
     expect($dossier['propositions_champs'])->toBe([])->and(json_encode($dossier))->not->toContain('Secret poste')
         ->and($remise->json('result.a_verifier'))->toBe(['fiches' => 1, 'elements' => 1]);
 });
+
+/** Un compte du CRM à l'adresse de la demande, avec une session ouverte ici. */
+function dapCompte(object $t, string $nom, ?string $espace = null): string
+{
+    $id = (string) Str::uuid();
+    User::create(['id' => $id, 'email' => DAP_ADRESSE, 'name' => $nom, 'password_hash' => 'x', 'current_workspace_id' => $espace ?? $t->espace])->forceFill(['last_login_ip' => '192.0.2.77'])->save();
+    DB::table('sessions')->insert(['id' => 'essai-' . Str::random(8), 'user_id' => $id, 'workspace_id' => $t->espace, 'ip_address' => '192.0.2.78', 'user_agent' => 'Essai', 'payload' => '', 'last_activity' => time()]);
+
+    return $id;
+}
+
+test('la note interne ne sort jamais quand le dossier retient quelque chose, même si l’adresse n’est pas partagée', function (string $cas) {
+    match ($cas) {
+        'compte' => dapCompte($this, 'Paul Autre'),
+        'transmission' => Banc::file($this->espace, [], ['prenom' => 'Paul', 'nom' => 'Autre', 'email' => DAP_ADRESSE]),
+        'rien' => null,
+    };
+    RgpdRequest::create(['workspace_id' => $this->espace, 'type' => 'rectification', 'status' => 'done', 'subject_email' => DAP_ADRESSE, 'requested_at' => now(), 'metadata' => ['note' => 'Secret ancien']]);
+    dapAppeler($this->proprio, 'POST', "{$this->demande}/process", ['note' => 'Secret du jour'])->assertOk();
+    $remise = dapAppeler($this->proprio, 'POST', "{$this->demande}/lien");
+    $dossier = dapDossier($remise);
+    $metadata = array_column($dossier['rgpd_requests'], 'metadata', 'id');
+    if ($cas === 'rien') { // témoin : rien n'est retenu, ses demandes sortent entières
+        expect($metadata[$this->demande]['note'])->toBe('Secret du jour')->and($remise->json('result.a_verifier.elements'))->toBe(0);
+
+        return;
+    }
+    expect(json_encode($dossier))->not->toContain('Secret')->and(array_keys($metadata[$this->demande]))->toBe(['result'])
+        ->and($remise->json('result.a_verifier'))->toBe(['fiches' => 0, 'elements' => $cas === 'compte' ? 4 : 3]) // ce qui est retenu, et les deux notes
+        ->and(dapMetadata($this)['note'])->toBe('Secret du jour');
+})->with(['compte', 'transmission', 'rien']);
+
+test('un compte retenu se voit et se désigne : il part alors avec ses sessions, et le geste est gardé comme pour une fiche', function (bool $partagee) {
+    $paul = $partagee ? dapPaul($this, 'journalists') : null;
+    $compte = dapCompte($this, 'M. Usage');
+    $lu = dapAppeler($this->proprio, 'GET', "{$this->demande}/fiches")->assertOk();
+    expect($lu->json('partagee'))->toBe($partagee)->and(collect($lu->json('fiches'))->firstWhere('ref', "comptes:{$compte}"))->toBe(['ref' => "comptes:{$compte}", 'table' => 'comptes', 'nom' => 'M. Usage', 'precision' => null, 'a_la_corbeille' => false])
+        ->and($lu->json('fiches'))->toHaveCount($partagee ? 3 : 1)->and($lu->content())->not->toContain('192.0.2');
+
+    $sans = dapAppeler($this->proprio, 'POST', "{$this->demande}/process", ['empreinte' => $lu->json('empreinte')]);
+    expect(json_encode(dapDossier($sans)))->not->toContain('192.0.2')->not->toContain('Usage');
+
+    $refs = [...($partagee ? ["contacts:{$this->marie}"] : []), "comptes:{$compte}"];
+    $remise = dapAppeler($this->proprio, 'POST', "{$this->demande}/lien", ['fiches' => $refs, 'empreinte' => $lu->json('empreinte')]);
+    $dossier = dapDossier($remise);
+    expect(array_column($dossier['comptes_crm'], 'id'))->toBe([$compte])->and(array_column($dossier['sessions_ouvertes'], 'ip_address'))->toBe(['192.0.2.78'])
+        ->and($dossier['sessions_ouvertes'][0])->not->toHaveKey('user_id')->and($dossier['contacts'])->toHaveCount(1)
+        ->and($remise->json('result.a_verifier.fiches'))->toBe($partagee ? 1 : 0)->and(json_encode($dossier))->not->toContain('Secret');
+    $trace = last(dapMetadata($this)['designations']);
+    expect($trace)->toMatchArray(['par' => $this->proprio->id, 'designees' => $refs, 'retenues' => $partagee ? 1 : 0])->toHaveKey('le')
+        ->and(DB::table('audit_logs')->where('user_id', $this->proprio->id)->where('path', "api/v1/rgpd/requests/{$this->demande}/lien")->exists())->toBeTrue()
+        ->and(dapAppeler($this->proprio, 'GET', "{$this->demande}/fiches")->json('designees'))->toEqualCanonicalizing($refs);
+})->with(['adresse partagée' => true, 'une seule fiche' => false]);
+
+test('un compte d’un autre espace n’est ni montré ni désignable ; un compte renommé depuis la lecture : 422', function () {
+    $compte = dapCompte($this, 'Paul Ailleurs', Banc::espace());
+    $lu = dapAppeler($this->proprio, 'GET', "{$this->demande}/fiches")->assertOk();
+    expect($lu->json('fiches'))->toBe([])->and($lu->content())->not->toContain('Ailleurs');
+    dapAppeler($this->proprio, 'POST', "{$this->demande}/process", ['fiches' => ["comptes:{$compte}"]])->assertStatus(422)->assertJsonPath('error', 'fiche_hors_demande');
+
+    DB::table('user_workspaces')->insert(['user_id' => $compte, 'workspace_id' => $this->espace, 'role_slug' => 'viewer']); // membre d'ici aussi
+    $lu = dapAppeler($this->proprio, 'GET', "{$this->demande}/fiches");
+    expect(array_column($lu->json('fiches'), 'nom'))->toBe(['Paul Ailleurs']);
+    DB::table('users')->where('id', $compte)->update(['name' => 'Paul Renommé']);
+    dapAppeler($this->proprio, 'POST', "{$this->demande}/process", ['fiches' => ["comptes:{$compte}"], 'empreinte' => $lu->json('empreinte')])->assertStatus(422);
+    foreach (['admin', 'operator', 'viewer'] as $role) {
+        dapAppeler(Banc::compte($this->espace, $role), 'POST', "{$this->demande}/process", ['fiches' => ["comptes:{$compte}"]])->assertForbidden();
+    }
+    expect(DB::table('rgpd_requests')->where('id', $this->demande)->value('status'))->toBe('pending');
+});
+
+test('compte sans nom, fiche sans nom, accents : pas de doute, le compte part', function (array $fiche, string $compte) {
+    DB::table('contacts')->where('id', $this->marie)->update($fiche + ['updated_at' => now()]);
+    dapCompte($this, $compte);
+    $remise = dapAppeler($this->proprio, 'POST', "{$this->demande}/process");
+    expect(dapDossier($remise)['comptes_crm'])->toHaveCount(1)->and($remise->json('result.a_verifier'))->toBe(['fiches' => 0, 'elements' => 0]);
+})->with([
+    'compte sans nom' => [[], ''],
+    'compte fait d’espaces' => [[], ' '],
+    'fiche sans nom, compte nommé' => [['first_name' => null, 'last_name' => ''], 'Paul Autre'],
+    'accents sur la fiche' => [['first_name' => 'Zoé', 'last_name' => 'Éxemple'], 'Zoe Exemple'],
+    'accents sur le compte' => [['first_name' => 'Zoe', 'last_name' => 'Exemple'], 'ÉXEMPLE Zoé'],
+]);
+
+const DAP_ACCENT = 'élodie@partagee.test';
+
+test('majuscule accentuée dans l’adresse de la demande : le dossier part, complet, quelle que soit l’écriture gardée en base', function (string $demandee, string $enBase) {
+    DB::table('contacts')->where('id', $this->marie)->update(['email' => $enBase]);
+    DB::table('rgpd_requests')->where('id', $this->demande)->update(['subject_email' => $demandee]);
+    DB::table('opt_out')->insert(['scope' => 'business', 'source' => 'test', 'email_hash' => hash('sha256', DAP_ACCENT), 'created_at' => now()]);
+    DB::table('notifications')->insert(['workspace_id' => $this->espace, 'user_id' => $this->proprio->id, 'type' => 'info', 'title' => 'T', 'body' => "Voir {$enBase}.", 'created_at' => now()]);
+    $empreinte = dapAppeler($this->proprio, 'GET', "{$this->demande}/fiches")->assertOk()->json('empreinte');
+    $dossier = dapDossier(dapAppeler($this->proprio, 'POST', "{$this->demande}/process", ['empreinte' => $empreinte])->assertOk());
+    expect($dossier['subject'])->toBe(DAP_ACCENT)->and($dossier['contacts'])->toHaveCount(1)->and($dossier['rgpd_requests'])->toHaveCount(1)->and($dossier['oppositions'])->toHaveCount(1)
+        ->and($dossier['notifications'])->toHaveCount(1)->and(json_encode($dossier))->not->toContain('autre personne]');
+})->with(['Élodie@partagee.test', 'ÉLODIE@PARTAGEE.TEST', DAP_ACCENT])->with(['Élodie@partagee.test', DAP_ACCENT]);
+
+test('majuscule accentuée : l’opposition et l’effacement visent la même personne, sous l’empreinte de toujours', function (string $type) {
+    $id = dapAppeler($this->proprio, 'POST', '', ['type' => $type, 'subject_email' => 'Élodie@partagee.test'])->assertCreated()->json('id');
+    expect(DB::table('rgpd_requests')->where('id', $id)->value('subject_email'))->toBe(DAP_ACCENT);
+    DB::table('rgpd_requests')->where('id', $id)->update(['subject_email' => 'Élodie@partagee.test']); // une demande déjà en base
+    DB::table('contacts')->where('id', $this->marie)->update(['email' => DAP_ACCENT]);
+    DB::table('journalists')->insert(['workspace_id' => $this->espace, 'first_name' => 'Marie', 'last_name' => 'Exemple', 'email' => DAP_ACCENT, 'phone' => '0600000009', 'source' => 'test', 'created_at' => now(), 'updated_at' => now()]);
+    dapAppeler($this->proprio, 'POST', "{$id}/process")->assertOk();
+    $fiche = DB::table('contacts')->where('id', $this->marie)->first();
+    expect($type === 'erasure' ? $fiche->deleted_at !== null : str_contains((string) $fiche->metadata, 'telephone_ecarte_le'))->toBeTrue()
+        ->and(DB::table('opt_out')->whereNotNull('email_hash')->distinct()->pluck('email_hash')->all())->toBe([hash('sha256', DAP_ACCENT)])
+        ->and($type === 'erasure' ? DB::table('journalists')->value('deleted_at') !== null : DB::table('opt_out')->where('phone', '0600000009')->exists())->toBeTrue();
+})->with(['opposition', 'erasure']);

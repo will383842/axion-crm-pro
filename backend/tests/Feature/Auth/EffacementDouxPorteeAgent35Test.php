@@ -604,14 +604,15 @@ test('B10-016-PORTEE COLONNES MORTES — deux tables recoivent un deleted_at par
     // Verrous de la console (2026-12-24) : 251 -> 250, 142/164 -> 150/172 (brique partagée, lecture sous verrou au-dessus). Mêmes gestes.
     // Contacts transmis (2026-12-24) : 250 -> 258 et 150/172 -> 165/187, le relevé des transmissions est inséré au-dessus. Mêmes gestes, aucune suppression.
     // Dernier propriétaire (2026-12-24) : 165/187 -> 166/193 (un `use`, et le refus de fermer le dernier propriétaire). Mêmes gestes, aucune suppression.
+    // Majuscule accentuée (2026-12-26) : 166/193 -> 168/195 (un `use`, et les casses de l'adresse, au-dessus). Mêmes gestes, aucune suppression.
     expect($sites)->toBe([
         'app/Console/Commands/ImportMediaMerge.php:209',
         'app/Crm/Presse/LienJournalisteContact.php:119',
         'app/Crm/Rgpd/MiseAEcart.php:59',
         'app/Crm/Rgpd/MiseAEcart.php:80',
         'app/Crm/Rgpd/SiteGdprService.php:258',
-        'app/Services/Rgpd/GdprErasureService.php:166',
-        'app/Services/Rgpd/GdprErasureService.php:193',
+        'app/Services/Rgpd/GdprErasureService.php:168',
+        'app/Services/Rgpd/GdprErasureService.php:195',
     ]);
 });
 

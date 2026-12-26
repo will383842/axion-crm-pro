@@ -442,14 +442,14 @@ final class TransmissionsDuDemandeur
     /**
      * Une ligne va être vidée à une adresse qui n'est pas opposée : aucune demande n'y retiendra rien. Elle garde donc le numéro interne des fiches presse et
      * candidatures de cette adresse qui portent un autre nom que le sien : si la personne s'y oppose plus tard, on saura qu'elles ne sont peut-être pas à elle.
-     * Ni nom, ni coordonnée.
+     * Ni nom, ni coordonnée. Reçue sous un nom puis corrigée, une ligne en porte deux : une fiche à l'un d'eux est à elle.
      *
-     * @param  list<string>  $noms  ceux de la ligne à cette adresse
+     * @param  list<list<string>>  $lignes  par ligne, ses noms à cette adresse
      * @return list<string> « presse:12 », « candidature:5 »
      */
-    private static function fichesDAutrui(string $adresse, array $noms): array
+    private static function fichesDAutrui(string $adresse, array $lignes): array
     {
-        if ($noms === []) {
+        if (array_filter($lignes) === []) {
             return []; // une adresse que la ligne ne porte pas
         }
         $nom = PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)");
@@ -459,7 +459,8 @@ final class TransmissionsDuDemandeur
             array_push($fiches, ...$lire($ws, "SELECT 'presse:' || id AS repere, {$nom} AS nom FROM journalists WHERE workspace_id = ? AND (email = ?::citext OR contact_id IN (SELECT id FROM contacts WHERE workspace_id = ? AND email = ?::citext))
                 AND (deleted_at IS NULL OR deleted_at IS NOT NULL)", [$ws, $adresse, $ws, $adresse]));
         }
-        $dAutrui = array_filter($fiches, static fn (stdClass $f): bool => array_filter($noms, static fn (string $n): bool => PersonneDuRefus::nomsDifferents($n, (string) $f->nom)) !== []);
+        $autre = static fn (stdClass $f, array $noms): bool => $noms !== [] && array_filter($noms, static fn (string $n): bool => ! PersonneDuRefus::nomsDifferents($n, (string) $f->nom)) === [];
+        $dAutrui = array_filter($fiches, static fn (stdClass $f): bool => array_filter($lignes, static fn (array $noms): bool => $autre($f, $noms)) !== []);
 
         return array_values(array_unique(array_map(static fn (stdClass $f): string => (string) $f->repere, $dAutrui)));
     }
@@ -473,16 +474,29 @@ final class TransmissionsDuDemandeur
      */
     public static function fichesDUnAutreNom(array $charge): array
     {
-        $noms = []; // adresse → noms de la ligne à cette adresse
-        foreach (AppliquerEnrichissement::personnes($charge) as $p) {
-            $adresse = mb_strtolower(trim((string) ($p['email'] ?? '')));
-            if ($adresse !== '') {
-                $noms[$adresse] = [...$noms[$adresse] ?? [], ...self::parNom($p)->noms()];
-            }
+        $personnes = AppliquerEnrichissement::personnes($charge);
+        $reperes = (array) ($charge[self::FICHES_D_AUTRUI] ?? []);
+        foreach (array_unique(array_filter(array_map(self::adresse(...), $personnes))) as $adresse) {
+            array_push($reperes, ...self::fichesDAutrui($adresse, [self::nomsA($adresse, $personnes)]));
         }
-        $reperes = array_values(array_unique([...(array) ($charge[self::FICHES_D_AUTRUI] ?? []), ...array_merge([], ...array_map(self::fichesDAutrui(...), array_map('strval', array_keys($noms)), array_values($noms)))]));
+        $reperes = array_values(array_unique($reperes));
 
         return $reperes === [] ? [] : [self::FICHES_D_AUTRUI => $reperes];
+    }
+
+    /** @param  array<string, mixed>  $personne */
+    private static function adresse(array $personne): string
+    {
+        return mb_strtolower(trim((string) ($personne['email'] ?? '')));
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $personnes  les versions d'une même ligne
+     * @return list<string> ses noms à cette adresse
+     */
+    private static function nomsA(string $adresse, array $personnes): array
+    {
+        return array_merge([], ...array_map(static fn (array $p): array => self::adresse($p) === $adresse ? self::parNom($p)->noms() : [], $personnes));
     }
 
     /**
@@ -568,7 +582,8 @@ final class TransmissionsDuDemandeur
     {
         $charges = DB::table('reseau_enrichissements')->where('workspace_id', $espace)
             ->where(static fn (Builder $q): Builder => $q->where('id', $ligne)->orWhereRaw("charge->>'carnet_ref' = ?", [$carnet]))->pluck('charge')->all();
-        $personnes = array_merge($arrivee === null ? [] : [$arrivee], ...array_map(static fn (mixed $c): array => AppliquerEnrichissement::personnes(json_decode((string) $c, true, 512, JSON_THROW_ON_ERROR)), $charges));
+        $lignes = [$arrivee === null ? [] : [$arrivee], ...array_map(static fn (mixed $c): array => AppliquerEnrichissement::personnes(json_decode((string) $c, true, 512, JSON_THROW_ON_ERROR)), $charges)];
+        $personnes = array_merge(...$lignes);
         $adresses = array_values(array_unique(array_filter(array_map(static fn (mixed $a): string => mb_strtolower(trim((string) $a)), [...array_column($personnes, 'email'), ...array_column($connues, 'email')]))));
         sort($adresses);
         $statuts = (new StatutOpposition)->pourLignes($espace, array_map(static fn (string $a): array => ['email' => $a, 'siren' => null], $adresses), sansRebondsDurs: true, sansEffacements: true);
@@ -576,8 +591,7 @@ final class TransmissionsDuDemandeur
         $comptes = []; // un numéro laissé ouvert ne compte qu'une fois, même donné par deux chemins ou à deux adresses
         foreach ($adresses as $i => $adresse) {
             if (! in_array('art21', $statuts[$i]['motifs'], true)) {
-                $ici = array_filter($personnes, static fn (array $p): bool => mb_strtolower(trim((string) ($p['email'] ?? ''))) === $adresse);
-                array_push($dAutrui, ...self::fichesDAutrui($adresse, array_merge([], ...array_map(static fn (array $p): array => self::parNom($p)->noms(), array_values($ici)))));
+                array_push($dAutrui, ...self::fichesDAutrui($adresse, array_values(array_map(static fn (array $l): array => self::nomsA($adresse, $l), $lignes))));
 
                 continue;
             }

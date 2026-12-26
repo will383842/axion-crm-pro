@@ -31,6 +31,7 @@ async function monter(initial: 'pending' | 'done', type = 'access', permissions 
       http.post(apiUrl('/rgpd/requests/5/lien'), async ({ request }) => {
         etat.lien++;
         etat.recu.push(await request.json());
+        if (etat.refuse) return HttpResponse.json({ error: 'fiche_hors_demande', message: 'Les fiches de cette adresse ont changé.' }, { status: 422 });
         if (etat.enPanne) return panne('Le nouveau lien n’a pas pu être fabriqué. L’ancien n’a pas changé.');
         return HttpResponse.json({ request: demande(), result: { token: 'v1.second', expires_at: DANS_7_JOURS, size: 10 } });
       }),
@@ -247,5 +248,53 @@ describe('Demandes RGPD : une adresse que plusieurs noms partagent', () => {
     await user.click(fabriquer);
     await screen.findByRole('textbox', { name: 'Lien du dossier' });
     expect(etat.recu).toEqual([{ fiches: ['contacts:1'], empreinte: 'lu-2-1' }]);
+  });
+
+  it('« Refaire le lien » refusé : la fenêtre le dit et relit les fiches ; le nouvel essai passe sans la fermer', async () => {
+    const user = userEvent.setup();
+    const etat = await monter('done');
+    etat.fiches = DEUX_NOMS;
+    etat.designees = ['contacts:1'];
+    const bouton = await screen.findByRole('button', { name: 'Refaire le lien' });
+    await waitFor(() => expect(bouton).toBeEnabled());
+    await user.click(bouton);
+    await user.click(await screen.findByRole('checkbox', { name: /Paul Exemple/ }));
+    etat.fiches = [DEUX_NOMS[0]!, { ...DEUX_NOMS[1]!, nom: 'Paul Renommé' }];
+    etat.version = 2;
+    etat.refuse = true;
+    const fabriquer = screen.getByRole('button', { name: 'Fabriquer un nouveau lien' });
+    await user.click(fabriquer);
+    expect(await screen.findByText('Les fiches de cette adresse ont changé.')).toBeVisible();
+    expect(await screen.findByRole('checkbox', { name: /Paul Renommé/ })).not.toBeChecked();
+    etat.refuse = false;
+    await user.click(screen.getByRole('checkbox', { name: /Marie/ }));
+    await waitFor(() => expect(fabriquer).toBeEnabled());
+    await user.click(fabriquer);
+    await screen.findByRole('textbox', { name: 'Lien du dossier' });
+    expect(etat.recu.at(-1)).toEqual({ fiches: ['contacts:1'], empreinte: 'lu-2-2' });
+  });
+
+  it('un compte du CRM retenu se voit et se coche, seul ou avec des fiches ; rien n’est coché d’avance', async () => {
+    const user = userEvent.setup();
+    const compte = { ref: 'comptes:00000000-0000-4000-8000-000000000001', table: 'comptes', nom: 'M. Usage', precision: null, a_la_corbeille: false };
+    const etat = await monter('pending');
+    etat.fiches = [compte];
+    await ouvrir(user);
+    expect(await screen.findByText('1 compte à vérifier : cette adresse porte plusieurs noms')).toBeVisible();
+    const caseCompte = screen.getByRole('checkbox', { name: /M\. Usage · Compte du CRM/ });
+    expect(caseCompte).not.toBeChecked();
+    expect(screen.getByText('1 compte ne partira pas. Le dossier le dira.')).toBeVisible();
+    await user.click(caseCompte);
+    expect(screen.getByText('Tout partira dans le dossier.')).toBeVisible();
+    await marquer(user);
+    await screen.findByRole('textbox', { name: 'Lien du dossier' });
+    expect(etat.recu).toEqual([{ note: '', fiches: [compte.ref], empreinte: 'lu-1-1' }]);
+
+    await user.click(screen.getByRole('button', { name: /fermer$/ }));
+    etat.fiches = [...DEUX_NOMS, compte];
+    await user.click(await screen.findByRole('button', { name: 'Refaire le lien' }));
+    expect(await screen.findByText('2 fiches et 1 compte à vérifier : cette adresse porte plusieurs noms')).toBeVisible();
+    await user.click(screen.getByRole('checkbox', { name: /Marie/ }));
+    expect(screen.getByText('1 fiche et 1 compte ne partiront pas. Le dossier le dira.')).toBeVisible();
   });
 });

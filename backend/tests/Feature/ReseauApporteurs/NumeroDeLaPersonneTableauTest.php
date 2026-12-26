@@ -644,6 +644,50 @@ test('ligne de Zoe refusée ou validée, vidée à l’échéance, puis elle s�
     }
 })->with(['refusee', 'validee'])->with(['presse', 'presse d’un autre espace', 'candidature'])->with(['vidée' => true, 'témoin, pas vidée' => false])->with(['propriétaire', 'applicatif']);
 
+/** @return array{siens: bool, autre: bool, compte: int} le numéro de la fiche est-il opposé, celui de l'autre fiche aussi, et combien reste à vérifier */
+function nptLigneCorrigee(array $recue, array $corrigee, string $lieu, bool $videe, string $role, ?string $autre = null): array
+{
+    $ws = test()->espaces['courant'];
+    nptFicheDe('Zoe Exemple', $lieu, NPT_PAUL);
+    $autre === null || nptFicheDe($autre, 'presse d’un autre espace', NPT_MARIE);
+    $id = B::file($ws, ['statut' => 'refusee', 'decidee_par' => (string) test()->par->id, 'decidee_le' => '2025-01-01 12:00:00', 'updated_at' => '2025-01-01 12:00:00'], $recue + NPT_ZOE + ['telephone' => null]);
+    B::dans($ws, fn () => DB::update('UPDATE reseau_enrichissements SET charge = charge || ?::jsonb WHERE id = ?', [json_encode(['personne_corrigee' => $corrigee + NPT_ZOE + ['telephone' => null]]), $id]));
+    if ($videe) {
+        config(['crm.purges_enabled' => true]);
+        $vider = fn () => app(DureesTransmissions::class)->passer($ws, true);
+        expect(($role === 'applicatif' ? B::sousRls($vider) : $vider())['refusees'])->toBe(1);
+        expect(B::lire($ws, 'reseau_enrichissements', ['id' => $id])->charge)->not->toMatch('/Zoe|example\.test/');
+    }
+    $compte = nptTraiter(nptPoser('demande seule', 'courant', false, false, '')['demande'], $role)['transmissions_a_verifier'];
+    $oppose = fn (string $tel): bool => DB::table('opt_out')->where('phone', $tel)->exists();
+
+    return ['siens' => $oppose(NPT_PAUL), 'autre' => $oppose(NPT_MARIE), 'compte' => $compte];
+}
+
+test('nom corrigé puis ligne vidée : le numéro de la personne est opposé, comme si la ligne n’était pas vidée', function (string $lieu, bool $videe, string $role) {
+    expect(nptLigneCorrigee(['nom' => 'Exmeple'], [], $lieu, $videe, $role))->toBe(['siens' => true, 'autre' => false, 'compte' => 0]);
+})->with(['presse', 'presse d’un autre espace', 'candidature'])->with(['vidée' => true, 'témoin, pas vidée' => false])->with(['propriétaire', 'applicatif']);
+
+test('nom corrigé, et une fiche d’un nom que la ligne ne porte pas : elle reste un doute, rien n’est opposé', function (string $role) {
+    expect(nptLigneCorrigee(['nom' => 'Exmeple'], [], 'presse', true, $role, 'Paul Voisin'))->toBe(['siens' => false, 'autre' => false, 'compte' => 2]);
+})->with(['propriétaire', 'applicatif']);
+
+test('nom ET adresse corrigés : à l’ancienne adresse, le nom exact reste un doute, vidée ou non', function (bool $videe) {
+    expect(nptLigneCorrigee(['nom' => 'Exmeple'], ['email' => 'corrigee@example.test'], 'presse', $videe, 'applicatif')['siens'])->toBeFalse();
+})->with(['vidée' => true, 'témoin, pas vidée' => false]);
+
+test('un carnet passé de Paul à Zoe, à la même adresse : la ligne de Zoe vidée note encore la fiche de Paul', function (string $role) {
+    $ws = $this->espaces['courant'];
+    nptFicheDe('Paul Voisin', 'presse', NPT_PAUL);
+    $paul = B::file($ws, ['statut' => 'annulee'], ['prenom' => 'Paul', 'nom' => 'Voisin', 'email' => NPT_ADRESSE, 'telephone' => null]);
+    $zoe = B::file($ws, [], ['telephone' => '+33600000030'] + NPT_ZOE);
+    B::dans($ws, fn () => DB::update("UPDATE reseau_enrichissements SET charge = charge || jsonb_build_object('carnet_ref', (SELECT charge ->> 'carnet_ref' FROM reseau_enrichissements WHERE id = ?)) WHERE id = ?", [$paul, $zoe]));
+    DB::table('opt_out')->insert(['scope' => 'business', 'phone' => '+33600000030', 'source' => 'test', 'reason' => 'test', 'created_at' => now()]);
+    $vider = fn () => expect(fn () => app(AppliquerEnrichissement::class)->appliquer($ws, $zoe, (string) $this->par->id))->toThrow(EnrichissementRefuse::class);
+    $role === 'applicatif' ? B::sousRls($vider) : $vider();
+    expect(json_decode(B::lire($ws, 'reseau_enrichissements', ['id' => $zoe])->charge, true))->toBe(['fiches_d_un_autre_nom' => ['presse:' . DB::table('journalists')->value('id')]]);
+})->with(['propriétaire', 'applicatif']);
+
 test('la même chose, et Paul reçoit ensuite une seconde fiche : toutes ses fiches sont un doute', function (string $lieu, string $role) {
     nptFicheDe('Paul Voisin', 'presse', NPT_MARIE);
     nptZoeDisparaitDeLAdressePartagee($role);

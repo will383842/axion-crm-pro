@@ -30,6 +30,8 @@ final class RefusSequenceur
         EnvoiAutorise::DOMAINE_INCONNU,
         EnvoiAutorise::DOMAINE_AUTRE_FLUX, // V2-36d : réglage de l'espace, jamais un fait lié à la personne
         EnvoiAutorise::FLUX_INCONNU,
+        EnvoiAutorise::FLUX_HORS_ESPACE, // R1-B : câblage ou espace, reporté SANS compteur par le séquenceur
+        EnvoiAutorise::APPORTEUR_NON_PROUVE, // R1-B : au doute rien ne part ; le plafond des reports finit par arrêter
         EnvoiAutorise::ENTITE_ABSENTE,
         EnvoiAutorise::SEGMENT_FERME,
         EnvoiAutorise::ART14_DELAI, // attente datée : reporté SANS compteur par le séquenceur, après contrôle de l'opposition
@@ -37,12 +39,13 @@ final class RefusSequenceur
     ];
 
     /** @var list<string> parmi les TEMPORAIRES : attendre ne compte pas, sinon le plafond des reports arrêterait l'inscription pour toujours. */
-    public const SANS_COMPTEUR = [EnvoiAutorise::ART14_DELAI, EnvoiAutorise::DOMAINE_RESERVE_CLIENTS];
+    public const SANS_COMPTEUR = [EnvoiAutorise::ART14_DELAI, EnvoiAutorise::DOMAINE_RESERVE_CLIENTS, EnvoiAutorise::FLUX_HORS_ESPACE];
 
     /** @var list<string> arrêter */
     public const DEFINITIFS = [
         EnvoiAutorise::PAYS_HORS_FRANCE,
         EnvoiAutorise::PAYS_INCONNU,
+        EnvoiAutorise::APPORTEUR_HORS_CONTRAT, // R1-B : fait lié à la personne
         EnvoiAutorise::WEBMAIL_PREMIER_CONTACT,
         EnvoiAutorise::VERDICT_ABSENT, // sauf verdict « valide » périmé ou absent/« inconnu » : reporté par le séquenceur (B3-B)
         EnvoiAutorise::ART14_DEPASSE,

@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
 
 /** V1-17 — les navigateurs des workers disent leur vrai nom et obéissent à robots.txt. */
 const RACINE = resolve(import.meta.dirname, '..');
@@ -9,7 +11,10 @@ const ROBOT = 'AxionCRM/1.0 (+https://axion-ia.com; contact@axion-ia.com)';
 const faux = vi.hoisted(() => ({
   lancement: {} as { args?: string[] },
   contexte: {} as { userAgent?: string; serviceWorkers?: string },
-  scripts: 0,
+  scripts: [] as unknown[],
+  // La page : ce que Chromium annonce (`framenavigated`, `load`), et les `goto` en attente.
+  page: {} as Record<string, (e?: unknown) => void>,
+  visites: [] as { url: string; finir: (r: unknown) => void }[],
   route: null as null | ((r: unknown) => Promise<void>),
   robots: {} as Record<string, { statut: number; corps?: string; vers?: string }>,
   demandes: [] as string[],
@@ -28,8 +33,13 @@ vi.mock('playwright', () => ({
         newContext: async (c: { userAgent?: string; serviceWorkers?: string }) => {
           faux.contexte = c;
           return {
-            addInitScript: async () => void faux.scripts++,
-            newPage: async () => ({}),
+            addInitScript: async (s: unknown) => void faux.scripts.push(s),
+            newPage: async () => ({
+              addInitScript: async (s: unknown) => void faux.scripts.push(s),
+              on: (nom: string, f: (e?: unknown) => void) => void (faux.page[nom] = f),
+              mainFrame: () => 'principal',
+              goto: (url: string) => new Promise((finir) => void faux.visites.push({ url, finir })),
+            }),
             newCDPSession: async () => ({
               on: (nom: string, f: (e: unknown) => void) => void (faux.cdp[nom] = f),
               send: async (methode: string, options?: unknown) => void faux.ordres.push({ methode, options }),
@@ -59,9 +69,12 @@ const axiosGet = vi.hoisted(() => vi.fn());
 vi.mock('axios', () => ({ default: { get: axiosGet } }));
 
 const { HttpSourceScraper } = await import('../src/scrapers/http-source');
-const { createContext } = await import('../src/browser/launcher');
+const { createContext, SANS_PRECHARGEMENT } = await import('../src/browser/launcher');
 const { robotsAutorise, crawlDelay } = await import('../src/collecte/executeur');
 const { userAgent } = await import('../src/config/agent');
+
+/** Tout ce par quoi un script pourrait changer l'identité ou les empreintes du navigateur, y compris par un nom recomposé. */
+const IDENTITE = /navigator|user.?agent|webdriver|plugin|mimeType|language|platform|hardware|deviceMemory|permission|chrome|webgl|canvas|toDataURL|getImageData|audio|screen|Intl|Date|font|defineProperty|Proxy|Reflect|Function\(|eval|window|globalThis|self|\[['"`]/i;
 
 async function naviguer(url: string, principal = true, type = 'document', page?: object, entetes: Record<string, string> = {}): Promise<'lue' | 'refusee'> {
   const cible = page ?? (await contexte.newPage());
@@ -85,6 +98,35 @@ async function naviguer(url: string, principal = true, type = 'document', page?:
 
 let contexte: Awaited<ReturnType<typeof createContext>>;
 
+/** Le strict nécessaire d'une page pour jouer le script posé : la CI n'a pas de Chromium. Le vrai est joué par `redirection-navigateur`. */
+function fauxDom() {
+  const guetteurs: { racine: Element; f: (c: object[]) => void }[] = [];
+  class Element {
+    enfants: Element[] = [];
+    parent: Element | null = null;
+    shadowRoot: Element | null = null;
+    constructor(public localName: string, public type = '') {}
+    getAttribute(nom: string): string | null { return nom === 'type' ? this.type : null; }
+    querySelectorAll(): Element[] { return this.enfants.flatMap((e) => [e, ...e.querySelectorAll()]); }
+    remove(): void { this.parent = null; }
+    attachShadow(_o: object): Element { return new Element('#ombre'); }
+  }
+  const ajouter = (ou: Element, quoi: string | Element, type = '', annoncer = true): Element => {
+    const e = typeof quoi === 'string' ? new Element(quoi, type) : quoi;
+    e.parent = ou;
+    ou.enfants.push(e);
+    let racine = ou;
+    while (racine.parent) racine = racine.parent;
+    if (annoncer) guetteurs.filter((g) => g.racine === racine).forEach((g) => g.f([{ target: ou, addedNodes: [e] }]));
+    return e;
+  };
+  class Guetteur {
+    constructor(private f: (c: object[]) => void) {}
+    observe(racine: Element, o: { childList?: boolean; subtree?: boolean }): void { if (o.childList && o.subtree) guetteurs.push({ racine, f: this.f }); }
+  }
+  return { ajouter, document: new Element('#document'), Element, Guetteur };
+}
+
 function sources(dossier: string): string[] {
   return readdirSync(dossier, { recursive: true, encoding: 'utf-8' }).filter((f) => f.endsWith('.ts')).map((f) => resolve(dossier, f));
 }
@@ -92,6 +134,8 @@ function sources(dossier: string): string[] {
 beforeEach(() => {
   faux.robots = {};
   faux.demandes = [];
+  faux.ordres = [];
+  faux.visites = [];
 });
 
 describe('un seul nom honnête', () => {
@@ -102,10 +146,25 @@ describe('un seul nom honnête', () => {
   });
 
   it('le navigateur annonce le robot, sans script de masquage', async () => {
-    await createContext();
+    faux.scripts = [];
+    await (await createContext()).newPage();
     expect(faux.contexte.userAgent).toBe(ROBOT);
-    expect(faux.scripts).toBe(0);
+    // Un seul script, exactement celui-ci : il retire les préchargements. Le changer oblige à changer l'empreinte, donc à le relire.
+    expect(faux.scripts).toEqual([{ content: SANS_PRECHARGEMENT }]);
+    expect(createHash('sha256').update(SANS_PRECHARGEMENT).digest('hex')).toBe('c52b543499d9cecc43d6a9e8ca678418bb1793fa3826f8b22fd2ec33ae5e8084');
+    expect(SANS_PRECHARGEMENT).not.toMatch(IDENTITE);
+    expect(faux.ordres.map((o) => o.methode).filter((m) => !/^(Page|Fetch)\.enable$/.test(m))).toEqual([]);
     expect(faux.lancement.args?.join(' ')).not.toContain('AutomationControlled');
+  });
+
+  it('GARDE : aucun autre script posé dans les pages, aucune identité changée par Chromium', () => {
+    const lignes = sources(resolve(RACINE, 'src')).flatMap((f) => readFileSync(f, 'utf-8').split('\n'));
+    expect(lignes.filter((l) => /addInitScript|OnNewDocument|exposeFunction|exposeBinding/.test(l)).map((l) => l.trim())).toEqual(['await ctx.addInitScript({ content: SANS_PRECHARGEMENT });']);
+    expect(lignes.filter((l) => /UserAgentOverride|setExtraHTTPHeaders|playwright-extra|stealth/i.test(l))).toEqual([]);
+  });
+
+  it.each(['Object.defineProperty(navigator, "x", {})', 'w.userAgent = 1', 'delete p.webdriver', 'a.plugins', 'a.languages', 'WebGLRenderingContext', 'c.toDataURL()', 'window.chrome', 'screen.width', 'Intl.DateTimeFormat', 'AudioContext', 'window["navi" + "gator"]'])('un script qui touche à l’identité serait refusé : %s', (script) => {
+    expect(script).toMatch(IDENTITE);
   });
 
   it('mêmes valeurs par défaut et mêmes variables que le backend', () => {
@@ -167,7 +226,7 @@ describe('robots.txt', () => {
     faux.robots['https://site.test/robots.txt'] = { statut: 200, corps: 'User-agent: *\nDisallow: /interdit' };
     faux.ordres = [];
     await contexte.newPage();
-    expect(faux.ordres.at(-1)).toEqual({ methode: 'Fetch.enable', options: { patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }] } });
+    expect(faux.ordres.at(-1)).toEqual({ methode: 'Fetch.enable', options: { patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }, { urlPattern: '*', resourceType: 'Document', requestStage: 'Response' }] } });
     const arrivee = async (requestId: string, url: string, frameId = 'page'): Promise<unknown> => {
       faux.cdp['Fetch.requestPaused']!({ requestId, frameId, request: { url } });
       await vi.waitFor(() => expect(JSON.stringify(faux.ordres.at(-1))).toContain(requestId));
@@ -185,6 +244,96 @@ describe('robots.txt', () => {
     expect(faux.contexte.serviceWorkers).toBe('block');
     for (const nom of ['sec-purpose', 'purpose']) expect(await naviguer('https://site.test/a', true, 'other', undefined, { [nom]: 'prefetch' })).toBe('refusee');
     expect(await naviguer('https://site.test/a', true, 'other')).toBe('lue');
+  });
+
+  it('`rel=prerender` éteint au lancement, sans perdre l’option posée par Playwright', async () => {
+    await createContext();
+    expect(faux.lancement.args?.filter((a) => a.startsWith('--enable-features='))).toEqual(['--enable-features=CDPScreenshotNewSurface,NoStatePrefetchHoldback']);
+  });
+
+  it('réponse : seul l’en-tête `Speculation-Rules` est retiré ; sans lui, ou en cas d’échec, rien n’est récrit', async () => {
+    contexte = await createContext();
+    await contexte.newPage();
+    const reponse = async (e: object): Promise<unknown> => {
+      faux.ordres = [];
+      faux.cdp['Fetch.requestPaused']!({ requestId: 'r', frameId: 'page', request: { url: 'https://site.test/' }, ...e });
+      await vi.waitFor(() => expect(faux.ordres).toHaveLength(1));
+      return faux.ordres[0];
+    };
+    const autres = [{ name: 'Set-Cookie', value: 'a=1' }, { name: 'set-cookie', value: 'b=2' }];
+    expect(await reponse({ responseStatusCode: 203, responseHeaders: [autres[0], { name: 'speculation-RULES', value: '"/r.json"' }, autres[1]] })).toEqual({ methode: 'Fetch.continueResponse', options: { requestId: 'r', responseCode: 203, responseHeaders: autres } });
+    expect(await reponse({ responseStatusCode: 200, responseHeaders: autres })).toEqual({ methode: 'Fetch.continueResponse', options: { requestId: 'r' } });
+    expect(await reponse({ responseErrorReason: 'Failed' })).toEqual({ methode: 'Fetch.continueResponse', options: { requestId: 'r' } });
+    expect(faux.demandes).toEqual([]); // une réponse n'est pas jugée une seconde fois
+  });
+
+  it('script posé : retire les balises de préchargement, où qu’elles soient, et rien d’autre', () => {
+    const { ajouter, document, Element, Guetteur } = fauxDom();
+    const avant = ajouter(document, 'script', 'speculationrules');
+    runInNewContext(SANS_PRECHARGEMENT, { document, Element, WeakSet, MutationObserver: Guetteur });
+    expect(avant.parent).toBeNull();
+    const retires = ['speculationrules', ' SpeculationRules\n'].map((t) => ajouter(document, 'script', t));
+    const gardes = ['', 'module', 'application/ld+json'].map((t) => ajouter(document, 'script', t));
+    const bloc = new Element('div');
+    const dedans = ajouter(bloc, 'script', 'speculationrules', false);
+    ajouter(document, bloc);
+    const hote = ajouter(document, 'div');
+    const ombre = hote.attachShadow({ mode: 'closed' });
+    const cache = ajouter(ombre, 'script', 'speculationrules');
+    const declare = new Element('div');
+    declare.shadowRoot = new Element('#ombre'); // racine écrite en HTML : `attachShadow` n'est pas appelé
+    const ecrit = ajouter(declare.shadowRoot, 'script', 'speculationrules', false);
+    ajouter(document, declare);
+    const change = ajouter(document, 'script', 'module');
+    change.type = 'speculationrules';
+    ajouter(change, 'texte');
+    expect([...retires, dedans, cache, ecrit, change].map((e) => e.parent)).toEqual(Array(6).fill(null));
+    expect(gardes.map((e) => e.parent)).toEqual([document, document, document]);
+  });
+
+  it('page partie vers un refus : `goto` échoue aussitôt pendant le chargement, jamais avant ni après', async () => {
+    contexte = await createContext();
+    faux.robots['https://site.test/robots.txt'] = { statut: 200, corps: 'User-agent: *\nDisallow: /interdit' };
+    const page = await contexte.newPage();
+    const refuser = () => naviguer('https://site.test/interdit', true, 'document', page);
+    const issue = async (p: Promise<unknown>) => Promise.race([p.then(() => 'lue', (e: Error) => e.message), new Promise((r) => setTimeout(() => r('attend'), 20))]);
+    let visite = page.goto('https://site.test/a');
+    await refuser(); // la page d'avant insiste : la visite n'est pas touchée
+    faux.page.framenavigated!('cadre');
+    await refuser();
+    expect(await issue(visite)).toBe('attend');
+    faux.page.framenavigated!('principal');
+    await refuser();
+    expect(await issue(visite)).toContain('refusée par robots.txt');
+    visite = page.goto('https://site.test/b');
+    faux.page.framenavigated!('principal');
+    faux.page.load!();
+    await refuser();
+    expect(await issue(visite)).toBe('attend');
+    faux.visites.at(-1)!.finir({});
+    expect(await issue(visite)).toBe('lue');
+    visite = page.goto('https://site.test/c');
+    faux.page.framenavigated!('principal');
+    faux.cdp['Fetch.requestPaused']!({ requestId: 'r', frameId: 'page', request: { url: 'https://site.test/interdit' } }); // après redirection
+    expect(await issue(visite)).toContain('refusée par robots.txt');
+  });
+
+  it('trois détours vers un refus : la page ne demande plus rien, et elle est quittée avant la suivante', async () => {
+    contexte = await createContext();
+    faux.robots['https://site.test/robots.txt'] = { statut: 200, corps: 'User-agent: *\nDisallow: /interdit' };
+    const page = await contexte.newPage();
+    const demander = () => naviguer('https://site.test/ok', true, 'document', page);
+    for (let n = 1; n <= 3; n++) {
+      expect(await demander()).toBe('lue');
+      faux.cdp['Fetch.requestPaused']!({ requestId: `r${n}`, frameId: 'page', request: { url: 'https://site.test/interdit' } });
+      await vi.waitFor(() => expect(JSON.stringify(faux.ordres)).toContain(`r${n}`));
+    }
+    expect(await demander()).toBe('refusee');
+    void page.goto('https://site.test/ok');
+    expect(faux.visites.map((v) => v.url)).toEqual(['about:blank']);
+    faux.visites[0]!.finir(null);
+    await vi.waitFor(() => expect(faux.visites.map((v) => v.url)).toEqual(['about:blank', 'https://site.test/ok']));
+    expect(await demander()).toBe('lue');
   });
 
   it('une fenêtre ouverte par le site n’a pas de garde : rien n’est demandé', async () => {

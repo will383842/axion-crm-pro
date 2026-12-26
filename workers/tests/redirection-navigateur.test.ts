@@ -16,7 +16,36 @@ vi.mock('playwright', async (original) => {
 const { createContext, closeBrowser } = await import('../src/browser/launcher');
 
 const REDIRECTIONS: Record<string, string> = { '/a': '/interdit/a', '/b': '/c', '/c': '/interdit/c', '/ok': '/ok2', '/ok2': '/fiche', '/boucle': '/boucle', '/img': '/interdit/img', '/js': '/interdit/js', '/cadre': '/interdit/cadre' };
+const regle = (nom: string): string => JSON.stringify({ prefetch: [{ source: 'list', urls: [`/interdit/${nom}`], eagerness: 'immediate' }], prerender: [{ source: 'list', urls: [`/interdit/${nom}-pre`], eagerness: 'immediate' }] });
+const poser = (nom: string, ou: string): string => `<script>const s = document.createElement("script"); s.type = "speculationrules"; s.textContent = ${JSON.stringify(regle(nom))}; ${ou}</script>`;
+/** Les façons d'écrire un préchargement dans une page permise. */
+const PRECHARGEMENTS: Record<string, string> = {
+  '/pre/balise': `<script type="speculationrules">${regle('balise')}</script>`,
+  '/pre/casse': `<script type=" SpeculationRules ">${regle('casse')}</script>`,
+  '/pre/document': '<a href="/interdit/document">x</a><script type="speculationrules">{"prefetch":[{"source":"document","where":{"href_matches":"/interdit/*"},"eagerness":"immediate"}]}</script>',
+  '/pre/script': poser('script', 'document.body.append(s)'),
+  '/pre/tardif': poser('tardif', 'const d = document.createElement("div"); d.append(s); setTimeout(() => document.body.append(d), 100)'),
+  '/pre/rempli': '<script>const s = document.createElement("script"); s.type = "speculationrules"; document.head.append(s); setTimeout(() => { s.textContent = ' + JSON.stringify(regle('rempli')) + '; }, 50)</script>',
+  '/pre/ecrit': `<script>document.write('<script type="speculationrules">' + ${JSON.stringify(regle('ecrit'))} + '</' + 'script>')</script>`,
+  '/pre/shadow': `<div id="h"></div>${poser('shadow', 'h.attachShadow({ mode: "open" }).append(s)')}`,
+  '/pre/shadow-ferme': `<div id="h"></div>${poser('ferme', 'h.attachShadow({ mode: "closed" }).append(s)')}`,
+  '/pre/shadow-balise': `<div><template shadowrootmode="open"><script type="speculationrules">${regle('declaratif')}</script></template></div>`,
+  '/pre/piege': `<form><input name="querySelectorAll"><input name="getAttribute"><input name="remove"></form><script type="speculationrules">${regle('piege')}</script>`,
+  '/pre/cadre': '<iframe src="/pre/balise"></iframe>',
+  '/pre/cadre-ecrit': `<iframe srcdoc='<script type="speculationrules">${regle('srcdoc')}</script>'></iframe>`,
+  '/pre/cadre-vide': `<iframe id="f"></iframe>${poser('vide', 'const t = f.contentDocument.importNode(s, true); f.contentDocument.body.append(t)')}`,
+  '/pre/entete': '',
+  '/pre/cadre-entete': '<iframe src="/pre/entete"></iframe>',
+  '/pre/lien': '<link rel="prerender" href="/interdit/lien">',
+  '/pre/lien-script': '<script>const l = document.createElement("link"); l.rel = "prerender"; l.href = "/interdit/lien2"; document.head.append(l)</script>',
+};
 const PAGES: Record<string, string> = {
+  ...PRECHARGEMENTS,
+  '/part': '<script>location.href = "/interdit/part"</script>',
+  '/part-loin': '<script>location.href = "/a"</script>',
+  '/part-image': '<script>setTimeout(() => { location.href = "/interdit/part" }, 50)</script><img src="/lent">',
+  '/part-ensuite': '<script>onload = () => setTimeout(() => { location.href = "/interdit/part" }, 50)</script>',
+  '/insiste': '<script>setInterval(() => { location.href = "/a" }, 40)</script>',
   '/riche': '<img src="/img"><script src="/js"></script><iframe src="/cadre"></iframe>',
   '/clic': '<a href="/a">x</a>',
   '/formulaire': '<form method="post" action="/a"><button>x</button></form>',
@@ -36,6 +65,9 @@ async function demarrer(nom: string, robots: string): Promise<void> {
     const vers = url.startsWith('/vers-autre') ? sites[1]!.origine + url.slice('/vers-autre'.length) : REDIRECTIONS[url];
     if (url === '/robots.txt') r.writeHead(200, { 'Content-Type': 'text/plain' }).end(robots);
     else if (url === '/sw.js') r.writeHead(200, { 'Content-Type': 'text/javascript' }).end('self.addEventListener("install", () => self.skipWaiting()); self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim())); self.addEventListener("fetch", (e) => e.respondWith(fetch(e.request)));');
+    else if (url === '/regles.json') r.writeHead(200, { 'Content-Type': 'application/speculationrules+json' }).end(regle('entete'));
+    else if (url === '/lent') setTimeout(() => r.end(), 400);
+    else if (url === '/pre/entete') r.writeHead(203, { 'Content-Type': 'text/html; charset=utf-8', 'Speculation-Rules': '"/regles.json"', 'Set-Cookie': ['a=1', 'b=2'] }).end('<p>été</p>');
     else if (vers) r.writeHead(302, { Location: vers }).end();
     else r.writeHead(200, { 'Content-Type': 'text/html' }).end(`<p>${nom}${url}</p>${PAGES[url] ?? ''}`);
   });
@@ -137,6 +169,41 @@ describe.skipIf(!NAVIGATEUR.chemin)('redirections dans un vrai navigateur', () =
   it('préchargement écrit dans la page (rel=prefetch) : rien n’est préchargé', async () => {
     await aller('/precharge', async (p) => p.waitForTimeout(500));
     expect(pages()).toEqual(['un/precharge', 'un/fin']);
+  });
+
+  it('préchargements écrits de toutes les façons : aucune page interdite demandée (son nom dit laquelle)', async () => {
+    await Promise.all(Object.keys(PRECHARGEMENTS).map((chemin) => aller(chemin, (p) => p.waitForTimeout(1200))));
+    expect(demandes).toEqual(expect.arrayContaining(Object.keys(PRECHARGEMENTS).map((chemin) => `un${chemin}`)));
+    expect(demandes.filter((d) => d.startsWith('un/interdit') || d === 'un/regles.json')).toEqual([]);
+  });
+
+  it('en-tête de préchargement retiré : page, accents, code et cookies intacts', async () => {
+    await aller('/fiche', async (p) => {
+      const r = await p.goto(`${sites[0]!.origine}/pre/entete`);
+      expect([r?.status(), await p.textContent('p'), await p.evaluate(() => document.cookie)]).toEqual([203, 'été', 'a=1; b=2']);
+    });
+  });
+
+  it.each(['/part', '/part-loin', '/part-image'])('page partie vers un refus pendant son chargement (%s) : échec immédiat, la suivante est lue', async (chemin) => {
+    await aller('/fiche', async (p) => {
+      const debut = Date.now();
+      await expect(p.goto(sites[0]!.origine + chemin, { timeout: 5000 })).rejects.toThrow('refusée par robots.txt');
+      expect(Date.now() - debut).toBeLessThan(2000);
+      expect((await p.goto(`${sites[0]!.origine}/ok`))?.status()).toBe(200);
+    });
+  });
+
+  it('page déjà chargée qui part ensuite vers un refus : toujours lue, même en attendant le calme du réseau', async () => {
+    await aller('/fiche', async (p) => expect((await p.goto(`${sites[0]!.origine}/part-ensuite`, { waitUntil: 'networkidle', timeout: 5000 }))?.status()).toBe(200));
+  });
+
+  it('adresse redemandée en boucle vers un refus : trois demandes, puis plus rien', async () => {
+    await aller('/insiste', async (p) => {
+      await p.waitForTimeout(700);
+      expect(pages()).toEqual(['un/insiste', 'un/a', 'un/a', 'un/a']);
+      expect((await p.goto(`${sites[0]!.origine}/ok`))?.status()).toBe(200); // la suivante est lue, et repart de zéro
+      expect(pages().slice(4)).toEqual(['un/ok', 'un/ok2', 'un/fiche']);
+    });
   });
 
   it('nouvelle fenêtre ouverte par la page : rien n’est demandé', async () => {

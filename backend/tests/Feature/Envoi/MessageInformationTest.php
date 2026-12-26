@@ -777,3 +777,15 @@ test('la commande compte à blanc par défaut, éteinte comprise, sans nom ni ad
         ->not->toContain('Secret-Test')->not->toContain('@')->not->toContain('client.example')
         ->and(array_map(fn (string $t): int => DB::table($t)->count(), $tables))->toBe($avant);
 });
+
+test('message d\'information : rien ne part vers l\'adresse d\'un client, la voisine le reçoit', function () {
+    $c = miContact($this, 'jean.zzclient@prospect.example.test');
+    $temoin = miContact($this, 'jean.zztemoin@prospect.example.test');
+    miFile($this);
+    expect(miInscription($this, $c)?->statut)->toBe('active')->and(miInscription($this, $temoin)?->statut)->toBe('active');
+    WorkspaceContext::run($this->ws, fn () => F::contact($this->ws, F::fiche($this->ws, 'ZZ Cliente', ['lifecycle_stage' => 'client']), 'Jean', 'ZZCLIENT', ['email' => 'jean.zzclient@prospect.example.test']));
+
+    $quand = (new DateTimeImmutable((string) miInscription($this, $temoin)->prochaine_echeance))->modify('+1 minute');
+    expect(array_map(fn ($m) => $m->destinataire, miCycle($this, $quand)[1]))->toBe(['jean.zztemoin@prospect.example.test'])
+        ->and(miInscription($this, $c)->motif_arret)->toBe('client');
+});

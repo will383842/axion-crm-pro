@@ -2,12 +2,14 @@
 
 namespace App\Envoi\Conformite;
 
+use App\Envoi\Gardes\AdressesClientes;
 use App\Envoi\Gardes\DemandeEnvoi;
 use App\Envoi\Gardes\DomainesReserves;
 use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\Information\MessageInformation;
 use App\Envoi\Sequence\LecteurFicheDb;
 use App\Models\Workspace;
+use App\Support\EligibiliteCampagne;
 use App\Support\ListeSuppression;
 use DateTimeInterface;
 use Illuminate\Database\QueryException;
@@ -66,7 +68,7 @@ final class PuisJeEcrire
             ->whereRaw("flux IS DISTINCT FROM 'reseau'")->orderBy('nom')->pluck('nom')->first(static fn (mixed $nom): bool => ! DomainesReserves::contient((string) $nom));
         $entite = (string) Workspace::query()->whereKey($workspaceId)->value('name');
 
-        $verdict = EnvoiAutorise::verifier(new DemandeEnvoi(
+        $demande = new DemandeEnvoi(
             $workspaceId,
             $fiche->email,
             $fiche->occurrences,
@@ -78,7 +80,14 @@ final class PuisJeEcrire
             $fiche->premiereInfoLe,
             $fiche->segment,
             ! $dejaEnvoye,
-        ), $maintenant);
+        );
+        // Même règle qu'à la sélection et au départ : jamais de prospection à un client. Une opposition se dit d'abord.
+        if (AdressesClientes::parmi($workspaceId, [$fiche->email]) !== []) {
+            $opposee = EligibiliteCampagne::peutRecevoir($fiche->email, 'business') === false || EnvoiAutorise::oppositionSeule($demande) !== null;
+
+            return ['peut' => false, 'motif' => $opposee ? MotifRegroupe::OPPOSITION : MotifRegroupe::CLIENT];
+        }
+        $verdict = EnvoiAutorise::verifier($demande, $maintenant);
 
         return ['peut' => $verdict->autorise(), 'motif' => MotifRegroupe::de($verdict->refus)];
     }

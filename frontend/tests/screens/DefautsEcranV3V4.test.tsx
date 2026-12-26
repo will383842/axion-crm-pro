@@ -10,11 +10,13 @@ import type { HubCompany } from '@/features/crm-console/types';
 import { MessageEditeurPage } from '@/features/envoi/messages/MessageEditeurPage';
 import { NouvelleCampagnePage } from '@/features/envoi/campagnes/NouvelleCampagnePage';
 import { phraseBlocage, PHRASE_BLOCAGE_GENERIQUE } from '@/features/envoi/campagnes/composants/libelles';
+import { demanderPuisJeEcrire } from '@/features/envoi/conformite/composants/api';
 import { libelleAccord, libelleBloquantsDe, bloquantsRouges, POINT_DRAPEAU } from '@/features/envoi/pilotage/feuVertLibelles';
 import { handlers } from '@/demo/handlers/envoi/creation.handlers';
 import { demoDb } from '@/demo/base';
 import { renderScreen } from '../helpers/renderScreen';
 import { getJson } from '../msw/handlers';
+import { server } from '../msw/server';
 
 const attendre = (ms: number) => act(() => new Promise((r) => { setTimeout(r, ms); }));
 beforeEach(() => { demoDb.reinitialiser(); });
@@ -192,6 +194,13 @@ describe('n5, n6 et n13 : ce que l’écran dit', () => {
     expect(await screen.findByText('3 adresses retirées d’office', {}, { timeout: 4000 })).toBeVisible();
     expect(screen.getByText(/clients et affaires en cours \(3\)/)).toBeVisible();
     expect(screen.queryByText(/autres raisons/)).toBeNull();
+  });
+
+  it('« Puis-je écrire à… ? » : le motif « client » est dit en clair', async () => {
+    server.use(http.post('*/envoi/puis-je-ecrire', () => HttpResponse.json({ peut: false, motif: 'client' })));
+    const r = await demanderPuisJeEcrire('a@client.example.test');
+    expect(r.reponse).toBe('non');
+    expect(r.raisons[0]).toBe('Cette adresse est celle d’un client : la prospection ne lui écrit jamais.');
   });
 
   it('n13 : un seul nombre de points bloquants sur l’écran du feu vert', () => {

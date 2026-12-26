@@ -646,7 +646,7 @@ components:
         motif:
           description: Groupe de motif quand `peut` est faux ; `null` quand c'est oui.
           oneOf:
-            - { type: string, enum: [opposition, adresse_non_verifiee, contact_ecarte, conditions_envoi] }
+            - { type: string, enum: [opposition, adresse_non_verifiee, contact_ecarte, conditions_envoi, client] }
             - { type: 'null' }
     ApercuNumero:
       type: object

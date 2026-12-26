@@ -7,8 +7,9 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Les adresses portées par une fiche cliente de l'espace : par une de ses personnes, ou comme adresse générale. Corbeille COMPRISE (`deleted_at`
- * n'est pas filtré : jamais de prospection à un client). Casse, espaces et alias « +… » ignorés, comme pour une opposition ; servi par les index
- * `idx_contacts_adresse_sans_alias` et `idx_companies_adresse_sans_alias`. LECTURE SEULE ; aucune exception attrapée : une panne n'autorise rien.
+ * n'est pas filtré : jamais de prospection à un client). Casse, espaces et alias « +… » ignorés, comme pour une opposition. Sous le rôle
+ * applicatif, la RLS interdit de chercher par les index « sans alias » (expressions non étanches) : la lecture part des fiches au stade client
+ * (`idx_companies_workspace_lifecycle_stage`), puis de leurs personnes. Son coût suit donc le nombre de clients de l'espace. LECTURE SEULE ; aucune exception attrapée : une panne n'autorise rien.
  */
 final class AdressesClientes
 {

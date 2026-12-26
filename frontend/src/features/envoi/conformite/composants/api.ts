@@ -37,6 +37,7 @@ const LIBELLE_MOTIF: Record<NonNullable<ReponseServeur['motif']>, string> = {
   adresse_non_verifiee: 'Cette adresse n’est pas connue ou pas encore vérifiée dans votre espace.',
   contact_ecarte: 'Ce contact est écarté des envois (fiche, adresse ou entreprise non éligible).',
   conditions_envoi: 'Une condition d’envoi n’est pas remplie (domaine, article 14 du RGPD, segment…).',
+  client: 'Cette adresse est celle d’un client : la prospection ne lui écrit jamais.',
 };
 export type RegistreOpposition = operations['listerOpposition']['responses'][200]['content']['application/json'];
 

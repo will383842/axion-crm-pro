@@ -97,6 +97,15 @@ function cprInscrire(object $t, int $contact, string $email): string
     return (new Inscriptions(new LecteurFicheDb))->inscrire($t->ws, $s, $contact, $t->lundi);
 }
 
+/** Avance d'une étape : à l'échéance, verdict et DNS du jour refaits. */
+function cprEcheance(object $t, string $ins): DateTimeImmutable
+{
+    $quand = (new DateTimeImmutable((string) DB::table('envoi_inscriptions')->where('id', $ins)->value('prochaine_echeance')))->modify('+1 minute');
+    DB::table('envoi_domaines')->where('workspace_id', $t->ws)->update(array_fill_keys(['dmarc_verifie_le', 'spf_verifie_le', 'dkim_verifie_le'], $quand->format('c')));
+
+    return $quand;
+}
+
 function cprSequenceur(object $t, ?DateTimeImmutable $quand = null): Sequenceur
 {
     $p = new PasserelleLocale($t->faux, new DepotSocleDb, true, 300, fn () => $quand ?? $t->lundi, $t->ws, 300, fn () => WorkspaceContext::current());
@@ -290,7 +299,65 @@ test('cloisonnement : un client d\'un autre espace ne retire personne, sous la R
     expect(cprSequenceur($this)->executer($this->ws, $this->lundi))->toBe([Sequenceur::ENVOYE => 1])->and($this->faux->appels)->toBe(1);
 });
 
+test('relance : l\'adresse devenue celle d\'un client après la première étape ne reçoit pas la deuxième', function (bool $devientCliente) {
+    [, $c] = cprFiche($this, 'a@prospect.example.test');
+    $s = (string) Str::uuid();
+    DB::table('envoi_sequences')->insert(['id' => $s, 'workspace_id' => $this->ws, 'nom' => 'ZZ relance', 'fenetre_debut' => 9, 'fenetre_fin' => 17]);
+    foreach ([1, 2] as $rang) {
+        DB::table('envoi_sequence_etapes')->insert(['workspace_id' => $this->ws, 'sequence_id' => $s, 'rang' => $rang, 'delai_jours_ouvres' => $rang - 1, 'sujet' => 'Sujet', 'corps' => "Corps {$rang}"]);
+    }
+    DB::table('envoi_verdicts_adresse')->insert(['workspace_id' => $this->ws, 'empreinte_adresse' => ListeSuppression::empreinte('a@prospect.example.test'), 'verdict' => 'valide', 'verifie_le' => $this->lundi->modify('-2 days')->format('c'), 'source' => 'test']);
+    $ins = (new Inscriptions(new LecteurFicheDb))->inscrire($this->ws, $s, $c, $this->lundi);
+    expect(cprCycle($this))->toBe([Sequenceur::ENVOYE => 1]);
+    if ($devientCliente) {
+        cprFiche($this, 'a@prospect.example.test', ['lifecycle_stage' => 'client']);
+    }
+
+    $t = cprEcheance($this, $ins);
+    expect(cprApp($this->ws, fn () => cprSequenceur($this, $t)->executer($this->ws, $t)))->toBe([$devientCliente ? Sequenceur::ARRETEE : Sequenceur::ENVOYE => 1])
+        ->and($this->faux->appels)->toBe($devientCliente ? 1 : 2)->and(cprEtat($ins)[1])->toBe($devientCliente ? 'client' : null);
+})->with(['cliente' => true, 'témoin' => false]);
+
+test('repli sur l\'adresse générale : rien ne part si elle est aussi celle d\'un client', function (bool $cliente) {
+    [$e, $c] = cprFiche($this, 'contact@general.example.test');
+    DB::table('envoi_reglages')->updateOrInsert(['workspace_id' => $this->ws, 'cle' => 'envoi.repli_generique'], ['valeur' => 'true', 'auteur' => 'test']);
+    $s = (string) Str::uuid();
+    DB::table('envoi_sequences')->insert(['id' => $s, 'workspace_id' => $this->ws, 'nom' => 'ZZ repli', 'fenetre_debut' => 9, 'fenetre_fin' => 17]);
+    DB::table('envoi_verdicts_adresse')->insert(['workspace_id' => $this->ws, 'empreinte_adresse' => ListeSuppression::empreinte('contact@general.example.test'), 'verdict' => 'risque', 'motif' => 'generique', 'verifie_le' => $this->lundi->modify('-2 days')->format('c'), 'source' => 'test']);
+    DB::table('envoi_inscriptions')->insert(['id' => $ins = (string) Str::uuid(), 'workspace_id' => $this->ws, 'sequence_id' => $s, 'contact_id' => $c, 'entreprise_id' => $e, 'empreinte_adresse' => ListeSuppression::empreinte('contact@general.example.test'),
+        'repli_generique' => true, 'prochaine_echeance' => $this->lundi->format('c'), 'version_figee' => json_encode(['fenetre' => ['debut' => 9, 'fin' => 17], 'etapes' => [['rang' => 1, 'delai_jours_ouvres' => 0, 'sujet' => 'Sujet', 'corps' => 'Corps']]])]);
+    if ($cliente) {
+        cprFiche($this, null, ['lifecycle_stage' => 'client', 'email_generic' => 'contact@general.example.test']);
+    }
+
+    expect(cprCycle($this))->toBe([$cliente ? Sequenceur::ARRETEE : Sequenceur::ENVOYE => 1])->and($this->faux->appels)->toBe($cliente ? 0 : 1)->and(cprEtat($ins)[1])->toBe($cliente ? 'client' : null);
+})->with(['cliente' => true, 'témoin' => false]);
+
+test('« Puis-je écrire à… ? » : non, motif « client », pour une fiche cliente ou une adresse partagée avec elle ; l\'opposition se dit d\'abord', function () {
+    foreach (['f@client.example.test' => ['lifecycle_stage' => 'client'], 'a@prospect.example.test' => [], 't@prospect.example.test' => []] as $adresse => $fiche) {
+        [, $c] = cprFiche($this, $adresse, $fiche);
+        cprInscrire($this, $c, $adresse);
+    }
+    cprFiche($this, 'a@prospect.example.test', ['lifecycle_stage' => 'client', 'deleted_at' => '2026-11-01']);
+    cprFiche($this, 't@prospect.example.test', ['lifecycle_stage' => 'client'], [], F::espace('zz-cpr-autre'));
+    $puisJe = fn (string $a): array => cprApp($this->ws, fn () => app(PuisJeEcrire::class)->repondre($this->ws, $a, $this->lundi));
+
+    expect($puisJe('f@client.example.test'))->toBe(['peut' => false, 'motif' => 'client'])->and($puisJe('A@prospect.example.test'))->toBe(['peut' => false, 'motif' => 'client'])
+        ->and($puisJe('t@prospect.example.test'))->toBe(['peut' => true, 'motif' => null]);
+    cprOpposer('f@client.example.test');
+    cprOpposer('a@prospect.example.test');
+    expect($puisJe('f@client.example.test')['motif'])->toBe('opposition')->and($puisJe('a@prospect.example.test')['motif'])->toBe('opposition');
+});
+
 // ── Oppositions ──────────────────────────────────────────────────────────────
+
+test('sélection : une adresse partagée avec un client ET opposée est comptée en opposition', function () {
+    [$e] = cprFiche($this, 'a@prospect.example.test');
+    cprFiche($this, 'a@prospect.example.test', ['lifecycle_stage' => 'client']);
+    cprOpposer('a@prospect.example.test');
+
+    expect(cprLot($this->ws, [$e])->compteurs)->toMatchArray(['opposition' => 1, 'client' => 0, 'retenus' => 0]);
+});
 
 test('client ET opposé au départ : l\'opposition l\'emporte, sa trace arrête aussi les collègues, aucune opposition ne change', function () {
     [$e, $c] = cprFiche($this, 'a@prospect.example.test');

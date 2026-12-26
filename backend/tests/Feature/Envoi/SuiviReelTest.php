@@ -298,6 +298,7 @@ test('U2 : une personne opposée PUIS effacée n’est plus nommée, quelle que 
         // le motif posé par `MiseAEcart::personnes` le dit.
         'vrai effacement, autre espace' => [DB::table('opt_out')->insert(['scope' => 'vivier', 'reason' => 'gdpr_art21'] + $refus), BancCampagne::sous('app', fn () => app(GdprErasureService::class)->erase($a))],
         'motif de la personne' => DB::table('personnes')->where('id', $p)->update(['opposition_motif' => 'demande_effacement']),
+        'motif opposée puis effacée' => DB::table('personnes')->where('id', $p)->update(['opposition_motif' => 'opposition_puis_effacement']),
         'demande traitée' => DB::table('rgpd_requests')->insert($demande + ['type' => 'erasure', 'status' => 'done']),
         'liste des refus' => DB::table('opt_out')->insert($refus + ['reason' => 'gdpr_art17']),
         'fiche liée' => DB::table('contacts')->where('id', $i[1]->contact_id)->update(['email' => $a, 'deleted_at' => now(), 'metadata' => json_encode(['motif' => 'demande_effacement'])]),
@@ -305,7 +306,7 @@ test('U2 : une personne opposée PUIS effacée n’est plus nommée, quelle que 
     };
     $r = $lire();
     expect($r->getContent())->not->toContain('Effacable')->not->toContain($a)->and($r->json('non_affichees'))->toBe($trace === 'fiche liée' ? 2 : 1);
-})->with(['vrai effacement', 'vrai effacement, autre espace', 'motif de la personne', 'demande traitée', 'liste des refus', 'fiche liée', 'abonnement']);
+})->with(['vrai effacement', 'vrai effacement, autre espace', 'motif de la personne', 'motif opposée puis effacée', 'demande traitée', 'liste des refus', 'fiche liée', 'abonnement']);
 
 test('U2 : adresse de la fiche changée depuis : jamais présentée comme l’adresse servie', function () {
     [$banc, $id, $i] = srMonter();
@@ -327,6 +328,20 @@ test('U3 : un départ abandonné n’est pas un message parti ; un rebond rendu 
     $verp = BancCampagne::verp($inj);
     BancCampagne::sous('app', fn () => $banc->releve($banc->rebondDur(null, $a[4], $verp)));
     expect($classes())->toBe(['depart', 'rebond_dur']);
+});
+
+test('U3 : un rebond temporaire rendu par la passerelle est montré dans la recherche', function () {
+    [$banc, , $i, $a] = srMonter();
+    DB::table('envoi_evenements_serveur')->insert(['workspace_id' => $banc->ws, 'source' => 'kumo-2', 'epoque' => str_repeat('c', 16), 'sequence' => 1, 'event_id' => 'm1', 'type' => 'rebond_mou', 'id_injection' => $banc->idInjectionRegistre($i[7]->id),
+        'empreinte_destinataire' => EmpreinteRegistre::calculer($banc->ws, $a[7]), 'recu_le' => now()]);
+    expect(collect(srLire($this, srCompte($banc->ws), 'envois/chercher?adresse=' . urlencode($a[7]))->assertOk()->json('data.*.classe'))->sort()->values()->all())->toBe(['depart', 'rebond_mou']);
+});
+
+test('U2 : un refus définitif du serveur d’envoi porte son propre texte, jamais celui d’un contrôle avant le départ', function () {
+    [$banc, $id, $i] = srMonter();
+    DB::table('envoi_inscriptions')->where('id', $i[6]->id)->update(['motif_arret' => 'garde:refus_definitif_du_serveur']);
+    $l = collect(srLire($this, srCompte($banc->ws), "campagnes/{$id}/destinataires")->assertOk()->json('data'))->keyBy('id');
+    expect($l[$i[6]->id])->toMatchArray(['etat' => 'relances_annulees', 'motif' => 'Refusé définitivement par le serveur d’envoi']);
 });
 
 test('U3 : sans la clé des témoins, seuls les essais manquent : les vrais départs restent montrés, et l’échec est dit', function () {

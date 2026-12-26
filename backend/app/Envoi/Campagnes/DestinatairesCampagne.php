@@ -59,7 +59,7 @@ final class DestinatairesCampagne
                 LEFT JOIN LATERAL (SELECT id, denomination, email_generic FROM companies WHERE workspace_id = :ws AND id = i.entreprise_id AND deleted_at IS NULL LIMIT 1) o ON true
                 -- Opposée PUIS effacée avant le correctif de #1241 : le motif est resté celui de l'opposition. L'effacement se lit donc aussi dans ses autres traces.
                 LEFT JOIN LATERAL (SELECT z.id, z.first_name, z.last_name, z.email, z.entreprise_declaree FROM personnes z WHERE z.workspace_id = :ws AND z.id = i.personne_id
-                    AND z.opposition_motif IS DISTINCT FROM 'demande_effacement'
+                    AND COALESCE(z.opposition_motif, '') NOT IN ('demande_effacement', 'opposition_puis_effacement')
                     AND NOT EXISTS (SELECT 1 FROM rgpd_requests q WHERE q.workspace_id = :ws AND q.type = 'erasure' AND q.status NOT IN ('rejected', 'expired') AND q.subject_email = z.email)
                     AND NOT EXISTS (SELECT 1 FROM opt_out WHERE email_hash = i.empreinte_adresse AND %EFFACEMENT%)
                     AND NOT EXISTS (SELECT 1 FROM contacts k WHERE k.workspace_id = :ws AND k.email = z.email AND k.deleted_at IS NOT NULL AND k.metadata ->> 'motif' = 'demande_effacement')

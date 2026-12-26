@@ -71,6 +71,9 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
      */
     public const DELAI_RESERVATION_MINUTES = 60;
 
+    /** Sous le verrou du jour, seules les réservations de ces derniers jours sont périmées (plus celle de la clé en cours). */
+    private const JOURS_PERIMES_SOUS_VERROU = 2;
+
     private const RESERVEE = 'reservee_ici';
 
     private const OPPOSEE = 'opposee';
@@ -128,7 +131,16 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
             $perimee = false;
             // (D) Réservation restée `reservee` trop longtemps (même horloge que la réservation) : issue inconnue => `a_verifier`
             // (compte toujours). L'alerte ne part qu'APRÈS le COMMIT de cette conclusion.
-            foreach ($this->depot->perimerReservations($ws, $this->instant()->modify('-' . self::DELAI_RESERVATION_MINUTES . ' minutes')) as $cle) {
+            // Lecture BORNÉE (le verrou ne doit pas grossir avec l'historique) : réservations récentes, par la colonne `jour`, et
+            // celle de CETTE clé, quel que soit son âge (sans quoi un refus au rejeu rendrait la place d'un message peut-être
+            // parti). Le reste est périmé par le cycle, avant ses envois.
+            $perimees = $this->depot->perimerReservations(
+                $ws,
+                $this->instant()->modify('-' . self::DELAI_RESERVATION_MINUTES . ' minutes'),
+                $jour->modify('-' . self::JOURS_PERIMES_SOUS_VERROU . ' days'),
+                $this->depot->cleReservation($ws, $message->cleIdempotence),
+            );
+            foreach ($perimees as $cle) {
                 if ($cle === $message->cleIdempotence || str_starts_with($cle, $message->cleIdempotence . '~')) {
                     $perimee = true;
                 }

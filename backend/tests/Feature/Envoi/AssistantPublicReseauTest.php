@@ -60,6 +60,16 @@ test('revenir aux contacts retire le public réseau', function () {
     expect($r->json('contenu.reseau'))->toBeNull()->and($r->json('contenu.cible.type'))->toBe('tous');
 });
 
+// R1-H : le brouillon garde l'objet ; un brouillon d'avant l'objet se lit et se complète.
+test('ancien_brouillon_sans_objet_lisible : relu tel quel, puis complété par un objet', function () {
+    $ancien = ['public' => 'apporteurs', 'criteres' => ['etat_contrat' => ['actif']], 'periode' => null, 'texte' => 'Des nouvelles.'];
+    $id = aprEtape(['reseau' => $ancien])->assertOk()->json('id');
+    expect($this->actingAs($this->owner)->getJson("/api/v1/envoi/brouillons/{$id}")->assertOk()->json('contenu.reseau'))->toBe($ancien);
+
+    aprEtape(['reseau' => $ancien + ['objet' => 'Le réseau en mars']], $id)->assertOk();
+    expect($this->actingAs($this->owner)->getJson("/api/v1/envoi/brouillons/{$id}")->assertOk()->json('contenu.reseau.objet'))->toBe('Le réseau en mars');
+});
+
 test('public réseau mal formé ou critère inconnu : 422', function (mixed $reseau) {
     aprEtape(['reseau' => $reseau])->assertStatus(422);
 })->with([
@@ -67,6 +77,7 @@ test('public réseau mal formé ou critère inconnu : 422', function (mixed $res
     'public inconnu' => [['public' => 'contacts', 'criteres' => [], 'periode' => null, 'texte' => '']],
     'usage de l’espace' => [['public' => 'apporteurs', 'criteres' => ['derniere_connexion' => ['min' => 1]], 'periode' => null, 'texte' => '']],
     'clé en trop' => [['public' => 'apporteurs', 'criteres' => [], 'periode' => null, 'texte' => '', 'flux' => 'prospection']],
+    'objet trop long' => [['public' => 'apporteurs', 'criteres' => [], 'periode' => null, 'texte' => '', 'objet' => str_repeat('a', 301)]],
 ]);
 
 /*

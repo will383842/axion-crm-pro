@@ -1,9 +1,12 @@
-import axios from 'axios';
+import axios, { type AxiosRequestConfig, type AxiosResponse } from 'axios';
 import type { ScraperImplementation, ScrapeRequestJob } from './base';
 import type { ScrapeResult } from '../bridge/result-sender';
 import { userAgent } from '../config/agent';
 import { jugeRobots } from '../utils/robots';
 import { ensureSsrf } from '../utils/ssrf-guard';
+
+/** Redirections suivies au plus pour une page de site. */
+const REDIRECTIONS_MAX = 5;
 
 /**
  * Scraper générique pour les sources HTTP API (pas Playwright nécessaire) :
@@ -28,17 +31,9 @@ export class HttpSourceScraper implements ScraperImplementation {
     const url = this.buildUrl(siren);
     await ensureSsrf(url);
 
-    // V1-17 : societe.com est un SITE (les autres sources sont des API) : sa page n'est demandée que si robots.txt le permet.
-    if (this.source === 'societe-com' && !(await this.robotsPermet(url))) {
-      return { status: 'failed', payload: {}, emails: [], phones: [], error: 'robots_interdit' };
-    }
-
     try {
-      const resp = await axios.get(url, {
-        timeout: 15_000,
-        headers: this.buildHeaders(),
-        validateStatus: (s) => s < 500,
-      });
+      // V1-17 : societe.com est un SITE (les autres sources sont des API) : robots.txt y est obéi, redirections comprises.
+      const resp = this.source === 'societe-com' ? await this.lireSite(url) : await axios.get<unknown>(url, this.options());
 
       if (resp.status === 404 || resp.status === 204) {
         return { status: 'success', payload: { source: this.source, items: [] }, emails: [], phones: [] };
@@ -64,11 +59,26 @@ export class HttpSourceScraper implements ScraperImplementation {
     }
   }
 
-  private robotsPermet(url: string): Promise<boolean> {
-    return jugeRobots(async (u) => {
+  private options(): AxiosRequestConfig {
+    return { timeout: 15_000, headers: this.buildHeaders(), validateStatus: (s) => s < 500 };
+  }
+
+  /** Une page de site : chaque adresse, redirections comprises, passe la garde SSRF puis robots.txt AVANT d'être demandée. */
+  private async lireSite(depart: string): Promise<AxiosResponse<unknown>> {
+    const permis = jugeRobots(async (u) => {
       const r = await axios.get<string>(u, { timeout: 10_000, maxRedirects: 0, responseType: 'text', headers: { 'User-Agent': userAgent() }, validateStatus: () => true });
       return { statut: r.status, corps: String(r.data), vers: r.headers['location'] as string | undefined };
-    })(url);
+    });
+    let url = depart;
+    for (let saut = 0; saut <= REDIRECTIONS_MAX; saut++) {
+      await ensureSsrf(url);
+      if (!(await permis(url))) throw new Error('robots_interdit');
+      const r = await axios.get<unknown>(url, { ...this.options(), maxRedirects: 0 });
+      const vers = r.headers['location'] as string | undefined;
+      if (r.status < 300 || r.status >= 400 || !vers) return r;
+      url = new URL(vers, url).toString();
+    }
+    throw new Error('trop_de_redirections');
   }
 
   private buildUrl(siren: string): string {

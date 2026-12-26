@@ -1,4 +1,4 @@
-import { robotsAutorise } from './regle-robots';
+import { cheminDe, robotsAutorise } from './regle-robots';
 import { ensureSsrf } from './ssrf-guard';
 
 /** Un GET sans suivre la redirection : `vers` porte l'en-tête Location. */
@@ -32,6 +32,6 @@ export function jugeRobots(lire: LireRobots): (url: string) => Promise<boolean> 
     const u = new URL(url);
     if (!connus.has(u.origin)) connus.set(u.origin, contenu(u.origin, lire));
     const txt = await connus.get(u.origin)!;
-    return txt !== null && robotsAutorise(txt, u.pathname + u.search);
+    return txt !== null && robotsAutorise(txt, cheminDe(u));
   };
 }

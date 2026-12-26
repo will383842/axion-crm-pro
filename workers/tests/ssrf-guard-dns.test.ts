@@ -107,6 +107,18 @@ describe('SSRF — DNS rebinding (nom public → IP privée)', () => {
   });
 });
 
+describe('SSRF — NAT64 : une adresse IPv6 qui cache une IPv4, comme au serveur', () => {
+  it.each(['64:ff9b::a00:1', '64:ff9b::7f00:1', '64:ff9b::a9fe:a9fe', '64:ff9b::10.0.0.1', '64:FF9B:0:0:0:0:a00:1', '64:ff9b:1::1'])('refuse %s', async (ip) => {
+    dnsBouchon.resolve6.mockResolvedValue([ip]);
+    expect(await checkSsrf('http://nat64.exemple.com/')).toEqual({ ok: false, reason: `deny_cidr:${ip}` });
+  });
+
+  it.each(['64:ff9c::1', '2a00:64:ff9b::1'])('accepte %s, qui n’en est pas une', async (ip) => {
+    dnsBouchon.resolve6.mockResolvedValue([ip]);
+    expect(await checkSsrf('http://v6.exemple.com/')).toEqual({ ok: true });
+  });
+});
+
 describe('SSRF — cas nominaux et bords de la résolution', () => {
   it('accepte un nom d\'hôte qui résout vers une IP publique', async () => {
     dnsBouchon.resolve4.mockResolvedValue(['93.184.216.34']);

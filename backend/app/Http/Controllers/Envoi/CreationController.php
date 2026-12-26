@@ -166,7 +166,8 @@ final class CreationController extends Controller
     {
         $cle = (string) $r->header('Idempotency-Key');
 
-        return strlen($cle) >= 8 && strlen($cle) <= 90 ? $cle : null;
+        // Même jeu de caractères que les gestes de campagne : sans « : », personne ne réserve une clé du serveur (`frein:…`) au journal.
+        return preg_match('/^[A-Za-z0-9._-]{8,90}$/D', $cle) === 1 ? $cle : null;
     }
 
     /** @param array<string, mixed> $b */

@@ -3,12 +3,14 @@
 namespace Tests\Feature\Envoi;
 
 use App\Envoi\Campagnes\DepotCampagnes;
+use App\Envoi\Campagnes\GestesCampagne;
 use App\Http\Middleware\AuditHashChainLogger;
 use App\Socle\Alertes\CourrielTransactionnel;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Tests\Feature\Envoi\Routes\BaseRoutesEnvoi;
+use Tests\Support\LienCampagneSequence;
 use Tests\Support\MembreJoignable;
 
 /** R11, corrections d'audit : le code ne fuit pas dans les journaux, verrou d'espace, clé d'idempotence, 3 codes par 15 minutes. */
@@ -226,4 +228,36 @@ test('verrou de l’espace : une demande de code attend qu’une autre écriture
         }
         $nettoyer();
     }
+});
+
+test('une clé hors format ne s’écrit jamais au journal : personne ne prend d’avance la clé du frein', function () {
+    $id = csPret($this);
+    $prise = "frein:{$id}:99";
+    $code = csCode($this, $id, $prise);
+    $this->actingAs($this->owner)->postJson(CS . "/{$id}/valider", ['code' => $code], ['Idempotency-Key' => "frein:{$id}:100"])->assertOk();
+    $this->actingAs($this->owner)->postJson("/api/v1/envoi/campagnes/{$id}/annuler-validation", [], ['Idempotency-Key' => "frein:{$id}:101"])->assertOk();
+    $cles = DB::table('envoi_campagnes_journal')->where('campagne_id', $id)->pluck('cle_idempotence');
+    expect($cles->count())->toBeGreaterThan(2)->and($cles->filter(fn ($c) => str_starts_with($c, 'frein:'))->values()->all())->toBe([]);
+});
+
+test('après une tentative de prise de sa clé, le frein met bien la campagne visée en pause ; une clé au format habituel reste journalisée', function () {
+    $ws = $this->ws->id;
+    $visee = (string) Str::uuid();
+    DB::table('envoi_campagnes')->insert(['id' => $visee, 'workspace_id' => $ws, 'nom' => 'Campagne visée', 'cible' => json_encode(['type' => 'liste', 'reference' => 'l', 'libelle' => 'l']),
+        'boites' => '{' . (string) Str::uuid() . '}', 'nb_etapes' => 2, 'saisie' => json_encode(['objet' => 'Bonjour']), 'cree_par' => 'responsable']);
+    foreach (['a_valider' => 2, 'programmee' => 3] as $statut => $version) {
+        DB::table('envoi_campagnes')->where('id', $visee)->update(['statut' => $statut, 'version' => $version]);
+    }
+    LienCampagneSequence::poser(DB::connection(), $ws, $visee, 3, 2);
+    $v = 1 + (int) DB::table('envoi_campagnes')->where('id', $visee)->value('version');
+    DB::table('envoi_campagnes')->where('id', $visee)->update(['statut' => 'en_cours', 'version' => $v]);
+
+    csCode($this, csPret($this), "frein:{$visee}:{$v}");
+
+    expect(app(GestesCampagne::class)->pauserParFrein($ws, $visee, $v, 'frein:rebonds_durs:3/3'))->toBeTrue()
+        ->and(DB::table('envoi_campagnes')->where('id', $visee)->value('statut'))->toBe('en_pause');
+
+    $habituelle = (string) Str::uuid();
+    csCode($this, csPret($this), $habituelle);
+    expect(DB::table('envoi_campagnes_journal')->where('cle_idempotence', $habituelle)->count())->toBe(1);
 });

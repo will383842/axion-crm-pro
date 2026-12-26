@@ -23,6 +23,13 @@ import type { Campagne, Destinataire, EvenementEnvoi } from '../../donnees/types
 const OBJETS_AB = ['Une idée pour votre prochain salon', 'Salon des artisans : on en parle ?'] as const;
 /** Délai, en jours, de chaque message de la séquence. */
 const DELAIS = [0, 4, 11, 18] as const;
+/** Campagne de démo mise en pause par le frein par campagne (fiche seulement, hors des listes). */
+const FREIN_DEMO = 'cmp-frein';
+const FREIN = {
+  frein: { code: 'rebonds_durs' as const, message: 'Mise en pause par le frein : 3 adresses mortes sur 62 personnes. Vérifiez la liste avant de reprendre.', le: '2027-01-12T09:00:00.000Z' },
+  pauses_frein: 2,
+};
+
 /**
  * Forme `CampagneSuivi` du contrat (R09) : sans `ab_objet`, avec `envoi_ferme` et `version`. La démo simule un serveur dont l'envoi est ouvert,
  * sauf avec `?demo-envoi=ferme` : elle répond alors comme le vrai serveur au palier 0.
@@ -33,7 +40,7 @@ function suivi(c: Campagne | undefined) {
   delete reste.ab_objet;
   delete reste.exclure_deja_recus;
   // Démo : un message par personne, sauf relances ; jamais plus de personnes touchées que d'inscrites.
-  return { ...reste, touches: Math.min(c.envoyes, c.total), etapes: Math.min(3, c.etapes), envoi_ferme: envoiFerme(), version: 1, blocage: BLOCAGES_DEMO[String(c.id)]?.blocage ?? null };
+  return { ...reste, touches: Math.min(c.envoyes, c.total), etapes: Math.min(3, c.etapes), envoi_ferme: envoiFerme(), version: 1, blocage: BLOCAGES_DEMO[String(c.id)]?.blocage ?? null, ...(String(c.id) === FREIN_DEMO ? FREIN : { frein: null, pauses_frein: 0 }) };
 }
 
 /**
@@ -72,7 +79,13 @@ function campagnesBlocageDemo(): Campagne[] {
   }));
 }
 
-const trouverCampagne = (id: string): Campagne | undefined => demoDb.campagnes.trouver(id) ?? campagnesBlocageDemo().find((c) => String(c.id) === id);
+function campagneFreinDemo(): Campagne | undefined {
+  const modele = demoDb.campagnes.tous()[0];
+  return modele === undefined ? undefined : { ...modele, id: FREIN_DEMO, nom: 'Démo frein par campagne', statut: 'en_pause', prochain_envoi_le: null };
+}
+
+const trouverCampagne = (id: string): Campagne | undefined =>
+  demoDb.campagnes.trouver(id) ?? (id === FREIN_DEMO ? campagneFreinDemo() : campagnesBlocageDemo().find((c) => String(c.id) === id));
 /** Campagne de démo dont la préparation a écarté des personnes qui avaient déjà reçu le message. */
 const DEJA_RECUS_DEMO: Readonly<Record<string, number>> = { 'cmp-11': 12 };
 /** Limite de refus affichée à côté du taux (en %). */

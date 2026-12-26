@@ -432,6 +432,15 @@ montée jusqu'à 500 par jour et ses boîtes se partagent ce volume ; chaque IP 
 recul. Une valeur illisible ou hors de 3 à 12 vaut 3. Réglage du serveur seulement : après l'avoir changé, `recreer` les
 conteneurs. Le changement est journalisé par la commande des freins.
 
+**Le palier se relève cran par cran : relever le réglage ne donne jamais un saut le jour même.** La montée part du jour du
+relèvement journalisé : 5 jours effectifs par palier (100, puis 150, puis 200 par domaine…), l'histoire d'avant ne comptant
+que jusqu'au palier 3. Tant que le relèvement n'est pas au journal (ou si le journal est illisible ou incohérent), les
+volumes restent ceux du palier 3. **Tout nouveau relèvement, même de 8 à 12, fait repartir la montée du palier 3** : les
+volumes redescendent puis remontent. **Le jour du relèvement, chaque IP est plafonnée à 50 par jour**, même si elle
+envoyait davantage au palier 3 (où elle n'a pas de plafond sans recul) : elle remonte ensuite cran par cran.
+
+Le tableau donne le plafond **en fin de montée** :
+
 | Palier maximal | Boîte (4 boîtes) | Domaine | IP |
 |---|---|---|---|
 | 3 | 25 | 75 | aucun plafond sans recul |

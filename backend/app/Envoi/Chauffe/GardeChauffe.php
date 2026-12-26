@@ -8,6 +8,7 @@ use App\Envoi\JourEnvoi;
 use App\Socle\Alertes\Alerte;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Chauffe + freins, branchés sur la passerelle locale (appelés SOUS son verrou du jour).
@@ -33,6 +34,12 @@ final class GardeChauffe
     public const QUOTA_IP_ATTEINT = 'quota_ip_atteint';
 
     public const HORS_FENETRE = 'hors_fenetre_envoi';
+
+    /** Durée de la mémoire courte du journal du palier : une lecture par passage, pas une par envoi. */
+    private const MEMOIRE_PALIER_SECONDES = 60;
+
+    /** @var array<string, array{lu: int, releve: ?DateTimeImmutable}> */
+    private array $releves = [];
 
     public function __construct(
         private readonly DepotChauffe $depot,
@@ -103,35 +110,37 @@ final class GardeChauffe
         return null;
     }
 
-    /** Vrai quand le réglage serveur libère un palier au-dessus de 3 (courbes hautes, plafond d'IP permanent). */
-    public function auDessusDuDefaut(): bool
+    /**
+     * Vrai quand un palier au-dessus de 3 s'applique à cet espace (courbes hautes, plafond d'IP permanent) : réglage
+     * serveur au-dessus de 3 ET relèvement journalisé.
+     */
+    public function auDessusDuDefaut(string $ws, DateTimeImmutable $jour): bool
     {
-        return $this->palierMaximal() > Seuils::PALIER_MAX;
+        return $this->montee($ws, $jour)['palier'] > Seuils::PALIER_MAX;
     }
 
     /**
      * Plafonds du jour d'une boîte et de son domaine, tels que la porte les applique (sans les envois déjà faits).
      * Sert à la porte ET aux écrans. Jusqu'au palier 3 : boîte = sa courbe, domaine = 3 × boîte, baissés par les reculs.
-     * Au-dessus, passé P3 pour le domaine : domaine = sa courbe haute ; la boîte passée P3 reçoit une part de ce budget
-     * (jamais plus de la moitié ni de 150), sinon elle garde sa courbe.
+     * Au-dessus, passé P3 pour le domaine : domaine = sa courbe haute ; la boîte = la plus petite de sa propre courbe,
+     * de 150 et de sa part de ce budget (jamais plus de la moitié).
      *
      * @return array{boite: int, domaine: int}
      */
     public function limites(string $ws, string $boite, string $expediteur, DateTimeImmutable $jour, int $humain, float $part): array
     {
         $domaine = Fournisseur::domaine($expediteur);
-        $jourBoite = $this->jourDeChauffe($ws, $boite, $expediteur, $jour, $part);
+        $montee = $this->montee($ws, $jour);
+        $jourBoite = $this->jourDeChauffe($ws, $boite, $expediteur, $jour, $part, $montee);
         $quota = CourbeChauffe::quotaBoiteEtendu($jourBoite);
         $budget = null;
-        if ($this->auDessusDuDefaut()) {
+        if ($montee['palier'] > Seuils::PALIER_MAX) {
             $finP3 = (int) CourbeChauffe::PALIERS_ETENDUS[Seuils::PALIER_MAX - 1]['jusqua'];
-            $jourDomaine = $this->jourHaut($ws, BudgetChauffe::RESSOURCE_DOMAINE, $domaine, $jour, $part);
+            $jourDomaine = $this->jourHaut($ws, BudgetChauffe::RESSOURCE_DOMAINE, $domaine, $jour, $part, $montee);
             if ($jourDomaine > $finP3) {
                 $budget = CourbeChauffe::quotaDomaineHaut($jourDomaine, PlafondsChauffe::DOMAINE_MAX);
-                if ($jourBoite > $finP3) {
-                    $partage = intdiv($budget, max(2, $this->depot->boitesActives($ws, $domaine)));
-                    $quota = min(CourbeChauffe::PLAFOND_BOITE_JOUR, $partage);
-                }
+                $partage = intdiv($budget, max(2, $this->depot->boitesActives($ws, $domaine)));
+                $quota = min($quota, CourbeChauffe::PLAFOND_BOITE_JOUR, $partage);
             } else {
                 $quota = min($quota, CourbeChauffe::quotaBoiteEtendu($finP3));
             }
@@ -160,11 +169,12 @@ final class GardeChauffe
      */
     public function limiteIp(string $ws, string $ip, DateTimeImmutable $jour, float $part): ?int
     {
-        if (! $this->auDessusDuDefaut()) {
+        $montee = $this->montee($ws, $jour);
+        if ($montee['palier'] <= Seuils::PALIER_MAX) {
             return $this->plafondIpAvecReculs($ws, $ip, $jour, $part);
         }
 
-        return CourbeChauffe::quotaIpHaut($this->jourHaut($ws, BudgetChauffe::RESSOURCE_IP, $ip, $jour, $part), PlafondsChauffe::IP_MAX);
+        return CourbeChauffe::quotaIpHaut($this->jourHaut($ws, BudgetChauffe::RESSOURCE_IP, $ip, $jour, $part, $montee), PlafondsChauffe::IP_MAX);
     }
 
     /**
@@ -179,31 +189,78 @@ final class GardeChauffe
         return ['humain' => $this->freinHumain($ws, $s, $maintenant), 'part' => $s['jour_effectif_part']];
     }
 
-    private function palierMaximal(): int
+    /** Valeur du réglage serveur (pas forcément appliquée : voir {@see self::montee()}). */
+    private function palierRegle(): int
     {
         return $this->palierMax ?? Seuils::PALIER_MAX;
     }
 
     /**
+     * Palier qui s'applique à l'espace ce jour-là et jour du relèvement d'où part la montée. Sans preuve au journal :
+     * palier 3 (volumes d'origine). Au réglage 3, le journal n'est pas lu.
+     *
+     * @return array{palier: int, releve: ?DateTimeImmutable}
+     */
+    private function montee(string $ws, DateTimeImmutable $jour): array
+    {
+        $regle = $this->palierRegle();
+        if ($regle <= Seuils::PALIER_MAX) {
+            return ['palier' => min($regle, Seuils::PALIER_MAX), 'releve' => null];
+        }
+        $cle = $ws . '|' . JourEnvoi::de($jour)->format('Y-m-d');
+        $maintenant = now()->getTimestamp();
+        if (! isset($this->releves[$cle]) || $maintenant - $this->releves[$cle]['lu'] >= self::MEMOIRE_PALIER_SECONDES) {
+            $this->releves[$cle] = ['lu' => $maintenant, 'releve' => $this->dernierRelevement($ws, $regle, $jour)];
+        }
+        $releve = $this->releves[$cle]['releve'];
+
+        return ['palier' => $releve === null ? Seuils::PALIER_MAX : $regle, 'releve' => $releve];
+    }
+
+    /**
+     * Jour du dernier relèvement journalisé qui mène au réglage en cours, ou null au moindre doute : journal absent,
+     * illisible, hors bornes, chaîne avant/après rompue, dernière valeur différente du réglage, date dans le futur.
+     */
+    private function dernierRelevement(string $ws, int $regle, DateTimeImmutable $jour): ?DateTimeImmutable
+    {
+        $attendu = $regle;
+        $auPlusTard = JourEnvoi::de($jour)->format('Y-m-d');
+        $bornes = fn (?int $v): bool => $v !== null && $v >= Seuils::PALIER_MAX && $v <= PlafondsChauffe::PALIER_REGLABLE_MAX;
+        foreach ($this->depot->changementsDePalier($ws) as ['avant' => $avant, 'apres' => $apres, 'jour' => $date]) {
+            if (! $bornes($avant) || ! $bornes($apres) || $avant === $apres || $apres !== $attendu || $date > $auPlusTard) {
+                return null;
+            }
+            if ($apres > $avant) {
+                return new DateTimeImmutable($date, new \DateTimeZone(JourEnvoi::FUSEAU));
+            }
+            [$attendu, $auPlusTard] = [$avant, $date];
+        }
+
+        return null;
+    }
+
+    /**
      * Jour de chauffe d'un domaine ou d'une IP au-dessus du palier 3 : courbe haute, reculs, borne du palier maximal,
      * palier tenu tant qu'une plainte est dans la fenêtre.
+     *
+     * @param  array{palier: int, releve: ?DateTimeImmutable}  $montee
      */
-    private function jourHaut(string $ws, string $type, string $ressource, DateTimeImmutable $jour, float $part): int
+    private function jourHaut(string $ws, string $type, string $ressource, DateTimeImmutable $jour, float $part, array $montee): int
     {
         $estIp = $type === BudgetChauffe::RESSOURCE_IP;
         $suite = $estIp ? CourbeChauffe::PALIERS_IP_HAUTS : CourbeChauffe::PALIERS_DOMAINE_HAUTS;
-        $max = CourbeChauffe::dernierJourDuPalier(min($this->palierMaximal(), PlafondsChauffe::PALIER_REGLABLE_MAX), $suite);
+        $max = CourbeChauffe::dernierJourDuPalier(min($montee['palier'], PlafondsChauffe::PALIER_REGLABLE_MAX), $suite);
         $total = fn (int $j): int => $estIp
             ? CourbeChauffe::quotaIpHaut($j, PlafondsChauffe::IP_MAX)
             : CourbeChauffe::quotaDomaineHaut($j, PlafondsChauffe::DOMAINE_MAX);
         $reculs = $this->depot->reculsDe($ws, $type, $ressource, $jour);
-        $effectifs = CourbeChauffe::joursEffectifsHauts($this->depot->volumesRessource($ws, $type, $ressource, $jour), $part, $reculs, $total, $max);
-        $jc = CourbeChauffe::jourDeChauffeAvecReculs($effectifs, $reculs, $jour, $max);
+        $effectifs = CourbeChauffe::joursEffectifsHauts($this->depot->volumesRessource($ws, $type, $ressource, $jour), $part, $reculs, $total, $max, $montee['releve']);
+        $jc = CourbeChauffe::jourDeChauffeAvecReculs($effectifs, $reculs, $jour, $max, $montee['releve']);
         $plainte = $this->depot->dernierJourPlainte($ws, $jour);
         if ($plainte === null) {
             return $jc;
         }
-        $jourPlainte = CourbeChauffe::jourDeChauffeAvecReculs($effectifs, $reculs, $plainte, $max);
+        $jourPlainte = CourbeChauffe::jourDeChauffeAvecReculs($effectifs, $reculs, $plainte, $max, $montee['releve']);
         for ($palier = 1; $palier < PlafondsChauffe::PALIER_REGLABLE_MAX; $palier++) {
             $fin = CourbeChauffe::dernierJourDuPalier($palier, $suite);
             if ($fin !== null && $jourPlainte <= $fin) {
@@ -218,8 +275,9 @@ final class GardeChauffe
     private function constaterPalier(string $ws, DateTimeImmutable $jour): void
     {
         $avant = $this->depot->dernierPalierJournalise($ws) ?? Seuils::PALIER_MAX;
-        if ($avant !== $this->palierMaximal()) {
-            $this->socle->journaliser($ws, 'chauffe_palier_max', 'reglage_serveur', ['avant' => $avant, 'apres' => $this->palierMaximal()], $jour);
+        if ($avant !== $this->palierRegle()) {
+            $this->socle->journaliser($ws, 'chauffe_palier_max', 'reglage_serveur', ['avant' => $avant, 'apres' => $this->palierRegle()], $jour);
+            $this->releves = [];
         }
     }
 
@@ -240,7 +298,7 @@ final class GardeChauffe
         }
         $effectifs = BudgetChauffe::joursEffectifs($this->depot->volumesRessource($ws, BudgetChauffe::RESSOURCE_IP, $ip, $jour), $part, $reculs);
 
-        return CourbeChauffe::quotaRessourceEtendu($this->borner(CourbeChauffe::jourDeChauffeAvecReculs($effectifs, $reculs, $jour)));
+        return CourbeChauffe::quotaRessourceEtendu($this->borner(CourbeChauffe::jourDeChauffeAvecReculs($effectifs, $reculs, $jour), Seuils::PALIER_MAX));
     }
 
     /**
@@ -367,7 +425,6 @@ final class GardeChauffe
     public function evaluer(string $ws, DateTimeImmutable $maintenant): array
     {
         $jour = JourEnvoi::de($maintenant);
-        $this->constaterPalier($ws, $jour);
         $s = $this->seuils($ws);
         $sept = $this->depot->totaux7Jours($ws, $jour, BudgetChauffe::RESSOURCE_DOMAINE);
         $decisions = array_filter([
@@ -413,8 +470,15 @@ final class GardeChauffe
         }
 
         $this->evaluerDomaines($ws, $maintenant);
+        $ouvertes = array_values(array_filter($decisions, fn (DecisionFrein $d): bool => $this->declarer($ws, $d, $maintenant)));
+        // Le journal du palier en dernier et à part : s'il échoue, les freins sont déjà posés (le palier reste à 3).
+        try {
+            $this->constaterPalier($ws, $jour);
+        } catch (\Throwable $e) {
+            Log::error('[ENVOI] journal du palier de chauffe non écrit.', ['workspace' => $ws, 'exception' => $e::class]);
+        }
 
-        return array_values(array_filter($decisions, fn (DecisionFrein $d): bool => $this->declarer($ws, $d, $maintenant)));
+        return $ouvertes;
     }
 
     /**
@@ -469,25 +533,28 @@ final class GardeChauffe
      * Jour de chauffe EFFECTIF de la boîte, par la table étendue P1-P8 AVEC les reculs de son domaine, puis borné au
      * dernier jour du palier {@see Seuils::PALIER_MAX} (ou du constructeur). « Palier tenu » tant qu'une plainte
      * récente (7 jours) est dans la fenêtre, appliqué au même jour borné.
+     *
+     * @param  array{palier: int, releve: ?DateTimeImmutable}  $montee
      */
-    private function jourDeChauffe(string $ws, string $boite, string $expediteur, DateTimeImmutable $jour, float $part): int
+    private function jourDeChauffe(string $ws, string $boite, string $expediteur, DateTimeImmutable $jour, float $part, array $montee): int
     {
         $reculs = $this->depot->reculsDe($ws, BudgetChauffe::RESSOURCE_DOMAINE, Fournisseur::domaine($expediteur), $jour);
-        $jours = CourbeChauffe::joursEffectifs($this->depot->volumesParJour($ws, $boite, $jour, BudgetChauffe::RESSOURCE_DOMAINE), $part, false, $reculs);
-        $jc = $this->borner(CourbeChauffe::jourDeChauffeAvecReculs($jours, $reculs, $jour));
+        ['palier' => $palier, 'releve' => $releve] = $montee;
+        $jours = CourbeChauffe::joursEffectifs($this->depot->volumesParJour($ws, $boite, $jour, BudgetChauffe::RESSOURCE_DOMAINE), $part, false, $reculs, $releve);
+        $jc = $this->borner(CourbeChauffe::jourDeChauffeAvecReculs($jours, $reculs, $jour, null, $releve), $palier);
         $plainte = $this->depot->dernierJourPlainte($ws, $jour);
         if ($plainte === null) {
             return $jc;
         }
-        $fin = $this->finDuPalierEtendu(CourbeChauffe::jourDeChauffeAvecReculs($jours, $reculs, $plainte));
+        $fin = $this->finDuPalierEtendu(CourbeChauffe::jourDeChauffeAvecReculs($jours, $reculs, $plainte, null, $releve));
 
         return $fin === null ? $jc : min($jc, $fin);
     }
 
     /** Borne le jour au dernier jour du palier maximal autorisé ; palier max sans fin = pas de borne. */
-    private function borner(int $jour): int
+    private function borner(int $jour, int $palier): int
     {
-        $max = max(1, min($this->palierMaximal(), count(CourbeChauffe::PALIERS_ETENDUS)));
+        $max = max(1, min($palier, count(CourbeChauffe::PALIERS_ETENDUS)));
         $fin = CourbeChauffe::PALIERS_ETENDUS[$max - 1]['jusqua'];
 
         return $fin === null ? $jour : min($jour, $fin);

@@ -72,7 +72,7 @@ class EnvoiChauffeController extends ApiController
             'courbe_ip' => $budget->courbeIp, 'courbe_domaine' => $budget->courbeDomaine, 'plafond_boites' => $budget->plafondBoites,
             'plafond_serveur' => $budget->plafondServeur, 'capacite_reponse' => $budget->capaciteReponse,
         ];
-        if ($this->garde->auDessusDuDefaut()) {
+        if ($this->garde->auDessusDuDefaut($ws, $jour)) {
             ['budget' => $jourJ, 'goulot' => $goulot, 'termes' => $termes] = $this->appliques($ws, $jour, $suivis, $ressources);
         }
         [$terme, $libelle] = self::TERMES[$goulot];
@@ -280,7 +280,7 @@ class EnvoiChauffeController extends ApiController
                 'palier' => $palier,
                 'jours_effectifs' => count($effectifs),
                 'jours_avant_palier_suivant' => $fin === null ? null : max(0, $fin - max(1, $jc) + 1),
-                'total_palier' => $this->garde->auDessusDuDefaut() ? $this->totalApplique($ws, $type, $cle, $jour) : CourbeChauffe::quotaRessourceEtendu($jc),
+                'total_palier' => $this->garde->auDessusDuDefaut($ws, $jour) ? $this->totalApplique($ws, $type, $cle, $jour) : CourbeChauffe::quotaRessourceEtendu($jc),
                 'envoyes_aujourdhui' => $envoyes,
                 'tenu_jusqu_au' => null,
                 'motif_tenue' => null,

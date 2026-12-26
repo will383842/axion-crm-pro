@@ -417,6 +417,24 @@ final class DepotChauffe
         return is_int($apres) ? $apres : null;
     }
 
+    /**
+     * Changements du palier maximal journalisés pour l'espace, le plus récent d'abord. Une valeur illisible est null.
+     *
+     * @return list<array{avant: ?int, apres: ?int, jour: string}>
+     */
+    public function changementsDePalier(string $ws): array
+    {
+        $lignes = WorkspaceContext::run($ws, fn () => DB::table('envoi_journal_commandes')
+            ->where('workspace_id', $ws)->where('commande', 'chauffe_palier_max')->orderByDesc('id')->limit(100)->get(['details', 'jour']));
+
+        return array_values($lignes->map(function (object $l): array {
+            $d = json_decode((string) $l->details, true);
+            $lire = fn (string $cle): ?int => is_array($d) && is_int($d[$cle] ?? null) ? $d[$cle] : null;
+
+            return ['avant' => $lire('avant'), 'apres' => $lire('apres'), 'jour' => (string) $l->jour];
+        })->all());
+    }
+
     /** Cette commande a-t-elle déjà été journalisée ce jour-là (dédoublonnage des alertes) ? */
     public function dejaJournaliseLe(string $ws, string $commande, DateTimeImmutable $jour): bool
     {

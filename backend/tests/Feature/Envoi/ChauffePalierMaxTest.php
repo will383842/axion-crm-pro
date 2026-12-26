@@ -161,7 +161,7 @@ test('defaut_10_18_25_et_75 : domaine à 75 et aucun plafond d\'IP sans recul', 
 test('palier_8_jour_40_domaine_300_boite_75', function () {
     $ws = pmEspace();
     $ids = pmBoites($ws, 4, 39);
-    $g = pmGarde(8);
+    $g = pmGardeRelevee($ws, 8);
     pmBoiteVaut($g, $ws, $ids[0], PM_A, 75);
     pmDomaineVaut($g, $ws, $ids[2], 'b2@dom.example.test', 300 - 75);
 });
@@ -169,7 +169,7 @@ test('palier_8_jour_40_domaine_300_boite_75', function () {
 test('palier_12_jour_56_domaine_500_boite_125', function () {
     $ws = pmEspace();
     $ids = pmBoites($ws, 4, 55);
-    $g = pmGarde(12);
+    $g = pmGardeRelevee($ws, 12);
     pmBoiteVaut($g, $ws, $ids[0], PM_A, 125);
     pmDomaineVaut($g, $ws, $ids[2], 'b2@dom.example.test', 500 - 125);
 });
@@ -177,7 +177,7 @@ test('palier_12_jour_56_domaine_500_boite_125', function () {
 test('cinquieme_boite_toujours_500', function () {
     $ws = pmEspace();
     $ids = pmBoites($ws, 5, 55);
-    $g = pmGarde(12);
+    $g = pmGardeRelevee($ws, 12);
     pmBoiteVaut($g, $ws, $ids[0], PM_A, 100);
     pmDomaineVaut($g, $ws, $ids[2], 'b2@dom.example.test', 500 - 100);
 });
@@ -186,7 +186,7 @@ test('boite_neuve_10 : sur un domaine ancien, la boîte neuve reste à 10', func
     $ws = pmEspace();
     pmBoites($ws, 4, 55);
     $neuve = pmBoite($ws, 'neuve');
-    pmBoiteVaut(pmGarde(12), $ws, $neuve, 'neuve@dom.example.test', 10);
+    pmBoiteVaut(pmGardeRelevee($ws, 12), $ws, $neuve, 'neuve@dom.example.test', 10);
 });
 
 test('ip_jeune_freine_quatre_domaines', function () {
@@ -195,7 +195,7 @@ test('ip_jeune_freine_quatre_domaines', function () {
         pmBoites($ws, 1, 55, "{$d}.example.test");
         pmIp($ws, "{$d}.example.test");
     }
-    $g = pmGarde(12);
+    $g = pmGardeRelevee($ws, 12);
     pmIpNoter($ws, 19);
     expect(pmRefus($g, $ws, 'b1@a.example.test'))->toBeNull();
     pmIpNoter($ws, 1);
@@ -208,7 +208,7 @@ test('ip_jeune : une réservation en vol compte sur le plafond permanent de l\'I
     $ws = pmEspace();
     pmBoites($ws, 1, 55, 'a.example.test');
     pmIp($ws, 'a.example.test');
-    $g = pmGarde(12);
+    $g = pmGardeRelevee($ws, 12);
     pmIpNoter($ws, 19);
     expect(pmRefus($g, $ws, 'b1@a.example.test', ['boite' => 0, 'domaine' => 0, 'ip' => 0]))->toBeNull()
         ->and(pmRefus($g, $ws, 'b1@a.example.test', ['boite' => 0, 'domaine' => 0, 'ip' => 1]))->toBe(GardeChauffe::QUOTA_IP_ATTEINT);
@@ -218,7 +218,7 @@ test('plainte_tient_le_palier', function (int $veilles, int $ilya, int $tenu) {
     $ws = pmEspace();
     $ids = pmBoites($ws, 4, $veilles);
     app(DepotChauffe::class)->incrementer($ws, $ids[0], pmJour($ilya), 'autre', 'plaintes');
-    pmDomaineVaut(pmGarde(12), $ws, $ids[1], PM_A, $tenu);
+    pmDomaineVaut(pmGardeRelevee($ws, 12), $ws, $ids[1], PM_A, $tenu);
 })->with([
     'P7 tenu (jour 41)' => [40, 6, 250],
     'P9 tenu (jour 48)' => [47, 5, 350],
@@ -227,7 +227,7 @@ test('plainte_tient_le_palier', function (int $veilles, int $ilya, int $tenu) {
 test('un recul agit sous le palier maximal, même après une longue histoire', function (int $palier, int $avant, int $apres) {
     $ws = pmEspace();
     $ids = pmBoites($ws, 4, 70);
-    $g = pmGarde($palier);
+    $g = pmGardeRelevee($ws, $palier);
     pmNoter($ws, $ids[1], $apres);
     expect(pmRefus($g, $ws, PM_A))->toBeNull();
     pmRecul($ws, 'dom.example.test');
@@ -243,7 +243,7 @@ test('au-delà de P8, un jour ne compte qu\'à la moitié du palier réel', func
         $depot->incrementer($ws, $ids[0], pmJour($i), 'autre', 'envoyes', $i > 20 ? 600 : 160);
     }
     $autre = pmBoite($ws, 'b2');
-    pmDomaineVaut(pmGarde(12), $ws, $autre, PM_A, 350);
+    pmDomaineVaut(pmGardeRelevee($ws, 12), $ws, $autre, PM_A, 350);
 });
 
 test('abc_zero_et_99_bornes : valeur illisible ou hors bornes = 3', function (mixed $valeur, int $attendu) {
@@ -266,6 +266,137 @@ test('le changement du réglage est journalisé une seule fois, avec la valeur a
     pmGarde(3)->evaluer($ws, pmMaintenant());
     pmGarde('abc')->evaluer($ws, pmMaintenant());
     expect($lignes())->toHaveCount(2)->and($lignes()[1])->toEqual(['avant' => 8, 'apres' => 3]);
+});
+
+/** Ligne de journal d'un changement de palier (celle qu'écrit la commande des freins). */
+function pmReleve(string $ws, int $apres, string $jour = '2026-01-01', int $avant = 3, ?string $details = null): void
+{
+    WorkspaceContext::run($ws, fn () => DB::table('envoi_journal_commandes')->insert([
+        'workspace_id' => $ws, 'commande' => 'chauffe_palier_max', 'auteur' => 'test', 'jour' => $jour,
+        'details' => $details ?? json_encode(['avant' => $avant, 'apres' => $apres]),
+    ]));
+}
+
+/** Garde sur un espace dont le relèvement à `$palier` est journalisé avant toute l'histoire de chauffe. */
+function pmGardeRelevee(string $ws, int $palier): GardeChauffe
+{
+    pmReleve($ws, $palier);
+
+    return pmGarde($palier);
+}
+
+/** Plafond du jour du domaine (frein humain au repos). */
+function pmPlafond(GardeChauffe $g, string $ws, string $boite, DateTimeImmutable $jour, string $adresse = PM_A): int
+{
+    return $g->limites($ws, $boite, $adresse, $jour, 0, 0.5)['domaine'];
+}
+
+/**
+ * Envoie au plafond jour après jour à partir d'aujourd'hui.
+ *
+ * @param  list<string>  $ids  boîtes b1, b2… du domaine
+ * @return list<int> plafond du domaine, un par jour
+ */
+function pmMontee(GardeChauffe $g, string $ws, array $ids, int $jours): array
+{
+    $plafonds = [];
+    for ($d = 0; $d < $jours; $d++) {
+        $jour = pmJour()->modify("+{$d} days");
+        Carbon::setTestNow(Carbon::parse($jour->format('Y-m-d') . ' 11:00:00', 'UTC')); // l'horloge avance : la base refuse le futur
+        $plafonds[] = $p = pmPlafond($g, $ws, $ids[0], $jour);
+        foreach ($ids as $i => $id) {
+            $n = min($g->limites($ws, $id, 'b' . ($i + 1) . '@dom.example.test', $jour, 0, 0.5)['boite'], intdiv($p, count($ids)));
+            app(DepotChauffe::class)->incrementer($ws, $id, $jour, 'autre', 'envoyes', $n);
+        }
+    }
+
+    return $plafonds;
+}
+
+test('releve_jamais_de_saut : 25 veilles à 75 puis réglage à 12 => 100 au plus, puis palier par palier', function () {
+    $ws = pmEspace();
+    $ids = [pmBoite($ws, 'b1', jours: 25, parJour: 25), pmBoite($ws, 'b2', jours: 25, parJour: 25), pmBoite($ws, 'b3', jours: 25, parJour: 25)];
+    $g = pmGarde(12);
+    $g->evaluer($ws, pmMaintenant()); // le relèvement est journalisé ce jour
+    $plafonds = pmMontee($g, $ws, $ids, 50);
+    expect($plafonds[0])->toBeLessThanOrEqual(100)
+        ->and(array_values(array_unique($plafonds)))->toBe([75, 100, 150, 200, 250, 300, 350, 400, 450, 500]);
+    foreach ([100, 150, 200, 250, 300, 350, 400, 450] as $cran) {
+        expect(count(array_keys($plafonds, $cran, true)))->toBe(5);
+    }
+});
+
+test('retour à 3 puis remontée : la montée repart du palier 3', function () {
+    $ws = pmEspace();
+    $ids = pmBoites($ws, 4, 55);
+    expect(pmPlafond(pmGardeRelevee($ws, 8), $ws, $ids[0], pmJour()))->toBe(300);
+    pmGarde(3)->evaluer($ws, pmMaintenant());
+    $g = pmGarde(8);
+    $g->evaluer($ws, pmMaintenant());
+    expect(pmPlafond($g, $ws, $ids[0], pmJour()))->toBe(75)
+        ->and(array_slice(array_values(array_unique(pmMontee($g, $ws, $ids, 20))), 0, 4))->toBe([75, 100, 150, 200]);
+});
+
+test('boîte à 15 veilles sur un domaine au palier 12 : sa propre courbe tient, 50', function () {
+    $ws = pmEspace();
+    pmBoites($ws, 3, 55);
+    $recente = pmBoite($ws, 'recente', jours: 15);
+    pmBoiteVaut(pmGardeRelevee($ws, 12), $ws, $recente, 'recente@dom.example.test', 50);
+});
+
+test('au moindre doute sur le journal, volumes du palier 3', function (array $lignes) {
+    $ws = pmEspace();
+    $ids = pmBoites($ws, 4, 55);
+    pmIp($ws, 'dom.example.test');
+    pmIpNoter($ws, 5000);
+    foreach ($lignes as $l) {
+        pmReleve($ws, ...$l);
+    }
+    pmDomaineVaut(pmGarde(12), $ws, $ids[1], PM_A, 75);
+})->with([
+    'journal absent' => [[]],
+    'details illisibles' => [[['apres' => 12, 'details' => 'pas du json']]],
+    'dernière ligne différente du réglage' => [[['apres' => 8]]],
+    'date dans le futur' => [[['apres' => 12, 'jour' => '2026-11-11']]],
+    'chaîne incohérente' => [[['apres' => 12], ['apres' => 12, 'avant' => 13]]],
+    'baisse sans relèvement connu' => [[['apres' => 12, 'avant' => 8, 'details' => '{"avant":13,"apres":12}']]],
+]);
+
+test('le journal d\'un autre espace ne relève rien ici', function () {
+    $autre = pmEspace();
+    pmReleve($autre, 12);
+    $ws = pmEspace();
+    $ids = pmBoites($ws, 4, 55);
+    expect(pmPlafond(pmGarde(12), $ws, $ids[0], pmJour()))->toBe(75);
+});
+
+test('le journal du palier est lu une seule fois par passage, et jamais au défaut', function (int $palier, int $attendues) {
+    $ws = pmEspace();
+    $ids = pmBoites($ws, 4, 55);
+    pmReleve($ws, 12);
+    $g = pmGarde($palier);
+    $lectures = 0;
+    DB::listen(function ($q) use (&$lectures): void {
+        $lectures += (int) (str_starts_with($q->sql, 'select') && in_array('chauffe_palier_max', $q->bindings, true));
+    });
+    for ($i = 0; $i < 3; $i++) {
+        pmRefus($g, $ws, PM_A);
+    }
+    expect($lectures)->toBe($attendues);
+})->with([[3, 0], [12, 1]]);
+
+test('échec de l\'écriture au journal du palier : les freins sont quand même évalués', function () {
+    $ws = pmEspace();
+    $ids = pmBoites($ws, 1, 0);
+    $depot = app(DepotChauffe::class);
+    $depot->incrementer($ws, $ids[0], pmJour(), 'autre', 'envoyes', 100);
+    $depot->incrementer($ws, $ids[0], pmJour(), 'autre', 'rebonds_durs', 50);
+    DB::listen(function ($q): void {
+        if (str_starts_with($q->sql, 'insert into "envoi_journal_commandes"') && in_array('chauffe_palier_max', $q->bindings, true)) {
+            throw new RuntimeException('écriture refusée (essai)');
+        }
+    });
+    expect(pmGarde(8)->evaluer($ws, pmMaintenant()))->not->toBe([]);
 });
 
 // ── Deux processus PHP réels, IP neuve sans aucun recul : seul le plafond permanent peut les départager ─────────────
@@ -321,6 +452,7 @@ test('deux_ouvriers_ne_depassent_pas : IP neuve à 20 dont 19 notés, deux domai
     $owner->table('workspaces')->insert(['id' => $ws, 'name' => 'ConcPm', 'slug' => 'concpm-' . substr($ws, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
     $owner->select('SELECT set_config(?, ?, false)', ['app.current_workspace_id', $ws]);
     $owner->table('envoi_temoins')->insert(['workspace_id' => $ws, 'empreinte' => EmpreinteTemoin::calculer('temoin@example.test', 'cle-de-test-pm'), 'libelle' => 'test']);
+    $owner->table('envoi_journal_commandes')->insert(['workspace_id' => $ws, 'commande' => 'chauffe_palier_max', 'auteur' => 'test', 'jour' => '2026-01-01', 'details' => '{"avant":3,"apres":12}']);
     $ouvrier = sys_get_temp_dir() . '/pm-ouvrier.php';
     file_put_contents($ouvrier, PM_OUVRIER);
     try {

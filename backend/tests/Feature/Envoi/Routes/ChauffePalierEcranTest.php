@@ -21,6 +21,10 @@ test('ecran_egal_porte : au-dessus de 3, les deux écrans affichent les plafonds
     app()->forgetInstance(GardeChauffe::class);
     $ws = $this->espace(true);
     $depot = app(DepotChauffe::class);
+    WorkspaceContext::run($ws->id, fn () => DB::table('envoi_journal_commandes')->insert([
+        'workspace_id' => $ws->id, 'commande' => 'chauffe_palier_max', 'auteur' => 'test', 'jour' => '2026-01-01',
+        'details' => json_encode(['avant' => 3, 'apres' => $palier]),
+    ]));
     $jour = JourEnvoi::de(new DateTimeImmutable('now'));
     DB::table('envoi_domaines')->insert(['workspace_id' => $ws->id, 'nom' => 'ecran.example.test', 'achete_le' => '2026-01-01', 'flux' => 'prospection']);
     app(DepotIps::class)->ajouter($ws->id, '10.0.0.9', 'prospection', 'test');

@@ -146,10 +146,12 @@ final class CourbeChauffe
      * @param  list<DateTimeImmutable>  $joursEffectifs
      * @param  list<DateTimeImmutable>  $reculs  dates des reculs de CETTE ressource uniquement
      * @param  ?int  $jourMax  le compteur ne dépasse pas ce jour : un recul agit alors depuis le palier réellement appliqué
+     * @param  ?DateTimeImmutable  $releve  relèvement du palier maximal : les jours effectifs jusqu'à ce jour INCLUS ne font
+     *                                      pas dépasser la fin du palier 3 ; seuls les suivants montent au-dessus
      */
-    public static function jourDeChauffeAvecReculs(array $joursEffectifs, array $reculs, DateTimeImmutable $jour, ?int $jourMax = null): int
+    public static function jourDeChauffeAvecReculs(array $joursEffectifs, array $reculs, DateTimeImmutable $jour, ?int $jourMax = null, ?DateTimeImmutable $releve = null): int
     {
-        return self::rejouer(self::PALIERS_ETENDUS, $joursEffectifs, $reculs, $jour, $jourMax);
+        return self::rejouer(self::PALIERS_ETENDUS, $joursEffectifs, $reculs, $jour, $jourMax, $releve);
     }
 
     /**
@@ -161,13 +163,13 @@ final class CourbeChauffe
      * @param  Closure(int): int  $totalDuJour  budget de la ressource pour un jour de chauffe
      * @return list<DateTimeImmutable>
      */
-    public static function joursEffectifsHauts(array $volumes, float $part, array $reculs, Closure $totalDuJour, ?int $jourMax): array
+    public static function joursEffectifsHauts(array $volumes, float $part, array $reculs, Closure $totalDuJour, ?int $jourMax, ?DateTimeImmutable $releve = null): array
     {
         ksort($volumes);
         $effectifs = [];
         foreach ($volumes as $j => $n) {
             $jour = new DateTimeImmutable($j, new \DateTimeZone(JourEnvoi::FUSEAU));
-            $total = $totalDuJour(self::jourDeChauffeAvecReculs($effectifs, $reculs, $jour, $jourMax));
+            $total = $totalDuJour(self::jourDeChauffeAvecReculs($effectifs, $reculs, $jour, $jourMax, $releve));
             if ($n >= max(1, (int) ceil(round($part * $total, 9)))) {
                 $effectifs[] = $jour;
             }
@@ -234,7 +236,7 @@ final class CourbeChauffe
      * @param  list<DateTimeImmutable>|null  $reculs  dates des reculs de CETTE ressource
      * @return list<DateTimeImmutable>
      */
-    public static function joursEffectifs(array $volumes, float $part = Seuils::JOUR_EFFECTIF_PART, bool $parRessource = false, ?array $reculs = null): array
+    public static function joursEffectifs(array $volumes, float $part = Seuils::JOUR_EFFECTIF_PART, bool $parRessource = false, ?array $reculs = null, ?DateTimeImmutable $releve = null): array
     {
         ksort($volumes);
         $effectifs = [];
@@ -244,7 +246,7 @@ final class CourbeChauffe
                 $base = self::jourDeChauffe($effectifs, $jour);
                 $quota = $parRessource ? self::quotaRessource($base) : self::quotaBoite($base);
             } else {
-                $base = self::jourDeChauffeAvecReculs($effectifs, $reculs, $jour);
+                $base = self::jourDeChauffeAvecReculs($effectifs, $reculs, $jour, null, $releve);
                 $quota = $parRessource ? self::quotaRessourceEtendu($base) : self::quotaBoiteEtendu($base);
             }
             $minimum = max(1, (int) ceil(round($part * $quota, 9)));
@@ -286,9 +288,10 @@ final class CourbeChauffe
      * @param  list<DateTimeImmutable>  $joursAvecEnvoi
      * @param  list<DateTimeImmutable>  $reculs
      */
-    private static function rejouer(array $table, array $joursAvecEnvoi, array $reculs, DateTimeImmutable $jour, ?int $jourMax = null): int
+    private static function rejouer(array $table, array $joursAvecEnvoi, array $reculs, DateTimeImmutable $jour, ?int $jourMax = null, ?DateTimeImmutable $releve = null): int
     {
         $jour = JourEnvoi::de($jour);
+        $releve = $releve === null ? null : JourEnvoi::de($releve);
         $evenements = [];
         foreach ($joursAvecEnvoi as $j) {
             $civil = JourEnvoi::de($j);
@@ -322,8 +325,10 @@ final class CourbeChauffe
                 $verts--;
             } else {
                 $effectifs++;
-                if ($jourMax !== null) {
-                    $effectifs = min($effectifs, $jourMax - 1);
+                // Jusqu'au relèvement inclus, le compteur reste borné à la fin du palier 3.
+                $max = $releve !== null && $civil <= $releve ? (int) self::PALIERS_ETENDUS[Seuils::PALIER_MAX - 1]['jusqua'] : $jourMax;
+                if ($max !== null) {
+                    $effectifs = min($effectifs, $max - 1);
                 }
             }
             $precedent = $civil;

@@ -174,12 +174,24 @@ final class Sequenceur
     {
         // Une séquence EN PAUSE (dernier geste de `envoi_sequences_gestes`, D6) est sautée ici : ses inscriptions ne sont pas
         // traitées, donc leur compteur de reports ne bouge pas. Le geste est lu AVANT le traitement, puis RELU avant chaque inscription (une pause posée en plein cycle arrête les suivantes) : le stop gagne toujours.
-        $ids = DB::table('envoi_inscriptions AS i')->where('i.workspace_id', $ws)->where('i.statut', 'active')
-            ->where('i.population', 'entreprises') // flux prospection : les autres populations ne prennent aucune place dans la limite
-            ->where('i.prochaine_echeance', '<=', $maintenant->format('c'))
-            ->whereRaw("COALESCE((SELECT g.geste FROM envoi_sequences_gestes g WHERE g.workspace_id = i.workspace_id AND g.sequence_id = i.sequence_id ORDER BY g.cree_le DESC, g.id DESC LIMIT 1), 'reprise') <> 'pause'")
-            ->whereNotExists(ValidationsExpediteur::attenteDe('i.id')) // un filtre anti-spam retient le message précédent : on n'insiste pas
-            ->orderBy('i.prochaine_echeance')->limit($limite)->pluck('i.id')->all();
+        // ÉQUITÉ ENTRE SÉQUENCES (E1b) : chaque séquence non en pause présente ses `$limite` plus anciennes échéances ; on prend la 1re de
+        // chacune, puis la 2e de chacune, etc. Une séquence bloquée ne prend donc que sa part. Une seule séquence échue : l'ordre reste celui des
+        // échéances. Lecture bornée par l'index `idx_envoi_inscriptions_sequence_echeance` (son prédicat est repris EN LITTÉRAL).
+        $ids = DB::table('envoi_sequences AS s')
+            ->joinLateral(
+                fn (Builder $q) => $q->from('envoi_inscriptions AS i')
+                    ->selectRaw('i.id, i.prochaine_echeance, ROW_NUMBER() OVER (ORDER BY i.prochaine_echeance, i.id) AS rang')
+                    ->whereColumn('i.workspace_id', 's.workspace_id')->whereColumn('i.sequence_id', 's.id')
+                    ->whereRaw("i.statut = 'active' AND i.population = 'entreprises'") // flux prospection : les autres populations ne prennent aucune place dans la limite
+                    ->where('i.prochaine_echeance', '<=', $maintenant->format('c'))
+                    // Un filtre anti-spam retient le message précédent : on n'insiste pas. OFFSET 0 : une recherche indexée par inscription, jamais un parcours de toutes les demandes.
+                    ->whereNotExists(fn (Builder $v) => ValidationsExpediteur::attenteDe('i.id')($v)->offset(0))
+                    ->orderBy('i.prochaine_echeance')->orderBy('i.id')->limit($limite),
+                'e',
+            )
+            ->where('s.workspace_id', $ws)
+            ->whereRaw("COALESCE((SELECT g.geste FROM envoi_sequences_gestes g WHERE g.workspace_id = s.workspace_id AND g.sequence_id = s.id ORDER BY g.cree_le DESC, g.id DESC LIMIT 1), 'reprise') <> 'pause'")
+            ->orderBy('e.rang')->orderBy('e.prochaine_echeance')->orderBy('e.id')->limit($limite)->pluck('e.id')->all();
         $bilan = [];
         foreach ($ids as $id) {
             // Le filtre ci-dessus ne voit que l'état au début du cycle : une pause posée PENDANT le cycle (jusqu'à `$limite`

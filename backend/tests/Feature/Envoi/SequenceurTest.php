@@ -1963,7 +1963,7 @@ function seqEchues(object $t, string $sequence, array $minutes): array
 }
 
 /** Lance un cycle et rend les inscriptions retenues par la sélection, dans l'ordre où le cycle les prend. */
-function seqOrdreDuCycle(object $t): array
+function seqOrdreDuCycle(object $t, int $limite = 100): array
 {
     $ordre = [];
     DB::listen(function ($q) use (&$ordre): void {
@@ -1971,7 +1971,7 @@ function seqOrdreDuCycle(object $t): array
             $ordre[] = $q->bindings[1];
         }
     });
-    ($t->seq)()->executer($t->ws, $t->maintenant);
+    ($t->seq)()->executer($t->ws, $t->maintenant, $limite);
 
     return $ordre;
 }
@@ -2013,4 +2013,54 @@ test('limite_de_100_respectee', function () {
     expect($ordre)->toHaveCount(100)
         ->and(array_intersect($a, $ordre))->toHaveCount(50)
         ->and(array_intersect($b, $ordre))->toHaveCount(50);
+});
+
+test('sequence_courte_rend_ses_places_aux_autres', function () {
+    $a = seqEchues($this, seqSequence($this), range(1000, 1199));
+    $b = seqEchues($this, seqSequence($this), range(1, 10));
+    $c = seqEchues($this, seqSequence($this), range(500, 699));
+
+    $ordre = seqOrdreDuCycle($this);
+
+    expect($ordre)->toHaveCount(100)
+        ->and(array_intersect($a, $ordre))->toHaveCount(45)
+        ->and(array_intersect($b, $ordre))->toHaveCount(10)
+        ->and(array_intersect($c, $ordre))->toHaveCount(45);
+});
+
+test('plus_de_sequences_que_de_places_les_plus_anciennes_d_abord', function () {
+    [$recente] = seqEchues($this, seqSequence($this), [1]);
+    [$ancienne] = seqEchues($this, seqSequence($this), [90, 80]);
+    [$moyenne] = seqEchues($this, seqSequence($this), [40]);
+
+    expect(seqOrdreDuCycle($this, 2))->toBe([$ancienne, $moyenne])->not->toContain($recente);
+});
+
+test('echeances_egales_ordre_stable_et_futures_ignorees', function () {
+    $ids = seqEchues($this, seqSequence($this), [5, 5, 5, 5, 5]);
+    DB::table('envoi_inscriptions')->where('id', $ids[4])->update(['prochaine_echeance' => $this->maintenant->modify('+5 minutes')->format('c')]);
+    $attendu = array_slice($ids, 0, 4);
+    sort($attendu);
+
+    expect(seqOrdreDuCycle($this))->toBe($attendu);
+});
+
+test('demande_de_validation_ne_prend_aucune_place', function () {
+    $a = seqEchues($this, seqSequence($this), [90, 80, 70]);
+    $b = seqEchues($this, seqSequence($this), [10]);
+    $evenement = DB::table('envoi_evenements')->insertGetId([
+        'workspace_id' => $this->ws, 'boite' => 'zz-boite', 'uid_validity' => 1, 'uid' => 1, 'empreinte_message' => hash('sha256', 'zz-message'),
+        'classe' => 'validation_demandee', 'statut' => 'a_rattacher', 'empreinte_expediteur' => hash('sha256', 'zz-expediteur'), 'recu_le' => $this->maintenant->format('c'),
+    ]);
+    DB::table('envoi_validations')->insert(['workspace_id' => $this->ws, 'evenement_id' => $evenement, 'inscription_id' => $a[0], 'filtre' => 'zz-filtre']);
+
+    expect(seqOrdreDuCycle($this, 2))->toBe([$a[1], $b[0]]);
+});
+
+test('sequences_d_un_autre_espace_jamais_lues', function () {
+    $autre = (object) ['ws' => AuteurRegistre::espace('zz-envoi-e1b-autre'), 'maintenant' => $this->maintenant];
+    WorkspaceContext::run($autre->ws, fn () => seqEchues($autre, seqSequence($autre), [500, 400]));
+    $ici = seqEchues($this, seqSequence($this), [2, 1]);
+
+    expect(seqOrdreDuCycle($this))->toBe($ici);
 });

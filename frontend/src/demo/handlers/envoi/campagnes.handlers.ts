@@ -23,6 +23,12 @@ import type { Campagne, Destinataire, EvenementEnvoi } from '../../donnees/types
 const OBJETS_AB = ['Une idée pour votre prochain salon', 'Salon des artisans : on en parle ?'] as const;
 /** Délai, en jours, de chaque message de la séquence. */
 const DELAIS = [0, 4, 11, 18] as const;
+/** U1 — domaine des boîtes de la campagne ; sans boîte, celui de la première boîte de la démo. */
+function domaineDemo(c: Campagne): { nom: string | null; origine: 'boites' | 'repli' } {
+  const boite = demoDb.boites.trouver(c.boites[0] ?? '') ?? demoDb.boites.tous()[0];
+  return { nom: boite?.adresse.split('@')[1] ?? null, origine: c.boites.length > 0 ? 'boites' : 'repli' };
+}
+
 /**
  * Forme `CampagneSuivi` du contrat (R09) : sans `ab_objet`, avec `envoi_ferme` et `version`. La démo simule un serveur dont l'envoi est ouvert,
  * sauf avec `?demo-envoi=ferme` : elle répond alors comme le vrai serveur au palier 0.
@@ -33,7 +39,7 @@ function suivi(c: Campagne | undefined) {
   delete reste.ab_objet;
   delete reste.exclure_deja_recus;
   // Démo : un message par personne, sauf relances ; jamais plus de personnes touchées que d'inscrites.
-  return { ...reste, touches: Math.min(c.envoyes, c.total), etapes: Math.min(3, c.etapes), envoi_ferme: envoiFerme(), version: 1, blocage: BLOCAGES_DEMO[String(c.id)]?.blocage ?? null };
+  return { ...reste, touches: Math.min(c.envoyes, c.total), etapes: Math.min(3, c.etapes), domaine: domaineDemo(c), envoi_ferme: envoiFerme(), version: 1, blocage: BLOCAGES_DEMO[String(c.id)]?.blocage ?? null };
 }
 
 /**

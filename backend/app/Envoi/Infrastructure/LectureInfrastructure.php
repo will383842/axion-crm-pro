@@ -2,9 +2,16 @@
 
 namespace App\Envoi\Infrastructure;
 
+use App\Envoi\Campagnes\LectureCampagnes;
+use App\Envoi\Chauffe\DepotChauffe;
+use App\Envoi\Chauffe\DepotIps;
+use App\Envoi\Chauffe\Freins;
+use App\Envoi\Chauffe\GardeChauffe;
+use App\Envoi\JourEnvoi;
 use App\Envoi\Resultats\ActiviteBoites;
 use App\Envoi\Sante\Constat;
 use App\Envoi\Sante\DepotSante;
+use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Support\WorkspaceContext;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
@@ -21,7 +28,12 @@ final class LectureInfrastructure
 
     private const HISTORIQUE_MAX = 50;
 
-    public function __construct(private readonly DepotSante $sante) {}
+    public function __construct(
+        private readonly DepotSante $sante,
+        private readonly GardeChauffe $garde,
+        private readonly DepotChauffe $chauffe,
+        private readonly SourceExpeditionDb $source,
+    ) {}
 
     /** @return array<string, mixed> */
     public function domaines(string $ws): array
@@ -53,11 +65,46 @@ final class LectureInfrastructure
                     'jours' => $this->joursDomaine($ws, (string) $resume['nom']),
                     'listes_noires' => array_values(array_filter($this->listesNoires($ws), static fn (array $l): bool => $l['element'] === $resume['nom'])),
                     'expire_le' => null,
+                    'campagnes' => (new LectureCampagnes)->duDomaine($ws, (string) $resume['nom']),
+                    'aujourdhui' => $this->journee($ws, mb_strtolower((string) $resume['nom'])),
                 ];
             }
         }
 
         return null;
+    }
+
+    /**
+     * U1 : envois et quota du jour du domaine, avec les limites de la porte (`GardeChauffe`). Le quota est ce que ses boîtes actives
+     * peuvent réellement faire partir : somme de leurs quotas, bornée par celui du domaine et par le plafond de son IP.
+     * `en_pause` : une pause du domaine, de tout l'espace, ou des réponses non traitées (rien ne part).
+     *
+     * @return array{envoyes: int, quota: int, en_pause: bool}
+     */
+    private function journee(string $ws, string $domaine): array
+    {
+        $maintenant = now()->toDateTimeImmutable();
+        $jour = JourEnvoi::de($maintenant);
+        $freins = $this->garde->freinsDesLimites($ws, $maintenant);
+        [$somme, $plafond] = [0, 0];
+        foreach ($this->source->boitesActivesDuDomaine($ws, $domaine) as $b) {
+            $limites = $this->garde->limites($ws, $b['id'], $b['adresse'], $jour, $freins['humain'], $freins['part']);
+            $somme += $limites['boite'];
+            $plafond = max($plafond, $limites['domaine']);
+        }
+        $quota = min($somme, $plafond);
+        $ip = (new DepotIps)->ipDuDomaine($ws, $domaine);
+        if ($ip !== null) {
+            $quota = min($quota, $this->garde->limiteIp($ws, $ip, $jour, $freins['part']) ?? $quota);
+        } elseif (! in_array($this->chauffe->adaptateurDuDomaine($ws, $domaine), [null, 'faux'], true)) {
+            $quota = 0; // vrai serveur sans IP d'inventaire : la porte reporte tout
+        }
+        $pause = $freins['humain'] === Freins::PAUSE || $this->chauffe->domaineEnPause($ws, $domaine) !== null;
+        foreach ($this->chauffe->pausesActives($ws, $maintenant) as $p) {
+            $pause = $pause || $p->portee === 'global';
+        }
+
+        return ['envoyes' => $this->chauffe->envoyesDomaine($ws, $domaine, $jour), 'quota' => $quota, 'en_pause' => $pause];
     }
 
     /** @return list<array<string, int|string>> vide si aucune boîte du domaine n'a d'activité */

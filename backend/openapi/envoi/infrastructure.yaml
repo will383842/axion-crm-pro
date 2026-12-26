@@ -308,8 +308,28 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [domaine, dns, jours, listes_noires, expire_le]
+                required: [domaine, dns, jours, listes_noires, expire_le, campagnes, aujourdhui]
                 properties:
+                  campagnes:
+                    description: Campagnes programmées, en cours ou en pause qui partent de ce domaine.
+                    type: array
+                    items:
+                      type: object
+                      required: [id, nom, statut, public, repli]
+                      properties:
+                        id: { $ref: './commun.yaml#/components/schemas/Identifiant' }
+                        nom: { type: string }
+                        statut: { $ref: './commun.yaml#/components/schemas/StatutCampagne' }
+                        public: { type: string }
+                        repli: { type: boolean, description: "Sans boîte choisie : premier domaine prêt." }
+                  aujourdhui:
+                    description: Journée du domaine, avec les limites de la porte d'envoi.
+                    type: object
+                    required: [envoyes, quota, en_pause]
+                    properties:
+                      envoyes: { type: integer, minimum: 0 }
+                      quota: { type: integer, minimum: 0 }
+                      en_pause: { type: boolean }
                   domaine: { $ref: './commun.yaml#/components/schemas/DomaineResume' }
                   dns:
                     type: array

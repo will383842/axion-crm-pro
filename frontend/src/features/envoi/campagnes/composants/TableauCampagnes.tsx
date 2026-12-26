@@ -1,5 +1,5 @@
 /**
- * DM2-CAM — tableau des campagnes. Sur grand écran, une table ; au téléphone,
+ * DM2-CAM — tableau des campagnes. Sur grand écran, une table ; en dessous,
  * une carte par campagne (aucun défilement horizontal). Les rôles ARIA sont
  * posés à la main : l'affichage change, la structure lue ne change pas.
  */
@@ -9,9 +9,9 @@ import { StatusPill } from '@/components/ui';
 import type { Campagne } from '../api';
 import { BarreProgression } from './BarreProgression';
 import { GestesCampagne } from './GestesCampagne';
-import { dateRelative, messagesEnvoyes, phraseBlocage, STATUT_LIBELLE, STATUT_TON } from './libelles';
+import { dateRelative, messagesEnvoyes, phraseBlocage, STATUT_LIBELLE, STATUT_TON, texteDomaine } from './libelles';
 
-const GRILLE = 'md:grid-cols-[minmax(0,2.2fr)_8rem_minmax(0,1.6fr)_9rem_9rem_minmax(0,2.4fr)]';
+const GRILLE = 'xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1.8fr)_6.5rem_minmax(0,1.1fr)_6rem_6.5rem_minmax(0,1.7fr)]';
 const BOUTON_LIEN =
   'inline-flex h-9 items-center justify-center rounded-lg bg-white px-4 text-sm font-medium text-slate-900 shadow-sm ring-1 ring-slate-200 hover:bg-slate-50 max-md:h-11';
 
@@ -71,8 +71,9 @@ export function TableauCampagnes({ campagnes, maintenant }: { campagnes: readonl
 function Table({ campagnes, maintenant }: { campagnes: readonly Campagne[]; maintenant: string }) {
   return (
     <div role="table" aria-label="Campagnes" className="overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-slate-200">
-      <div role="row" className={`hidden gap-4 border-b border-slate-100 bg-slate-50 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500 md:grid ${GRILLE}`}>
+      <div role="row" className={`hidden gap-3 border-b border-slate-100 bg-slate-50 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500 xl:grid ${GRILLE}`}>
         <div role="columnheader">Campagne</div>
+        <div role="columnheader">Domaine et public</div>
         <div role="columnheader">Statut</div>
         <div role="columnheader">Progression</div>
         <div role="columnheader">Réponses</div>
@@ -95,17 +96,23 @@ function Table({ campagnes, maintenant }: { campagnes: readonly Campagne[]; main
               </Link>
             ) : null;
           return (
-            <div key={id} role="row" className={`grid gap-x-4 gap-y-2 px-4 py-3 text-sm ${GRILLE} md:items-center`}>
+            <div key={id} role="row" className={`grid gap-x-3 gap-y-2 px-4 py-3 text-sm ${GRILLE} xl:items-center`}>
               <div role="cell" className="min-w-0">
                 <Link to="/envoi/campagnes/$campagneId" params={{ campagneId: id }} className="font-semibold text-produit hover:underline">
                   {c.nom}
                 </Link>
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
-                  <span>
-                    {c.cible.libelle} · {c.cible.total.toLocaleString('fr-FR')}
-                  </span>
-                </div>
                 <Blocage c={c} />
+              </div>
+              <div role="cell" className="min-w-0 break-words text-slate-700">
+                <span className="block">
+                  <span className="mr-1 whitespace-nowrap text-xs text-slate-500">Domaine :</span>
+                  <span>{texteDomaine(c.domaine)}</span>
+                </span>
+                <span className="block">
+                  <span className="mr-1 whitespace-nowrap text-xs text-slate-500">Public :</span>
+                  <span>{c.cible.libelle}</span>
+                  {c.cible.total > 0 ? <span className="text-slate-500"> · {c.cible.total.toLocaleString('fr-FR')}</span> : null}
+                </span>
               </div>
               <div role="cell">
                 <StatusPill tone={STATUT_TON[c.statut]} pulse={c.statut === 'en_cours'}>
@@ -113,16 +120,16 @@ function Table({ campagnes, maintenant }: { campagnes: readonly Campagne[]; main
                 </StatusPill>
               </div>
               <div role="cell" className="min-w-0">
-                <span className="mb-1 block text-xs text-slate-500 md:hidden">Progression</span>
+                <span className="mb-1 block text-xs text-slate-500 xl:hidden">Progression</span>
                 <BarreProgression touches={c.touches} total={c.total} nom={c.nom} />
                 {c.envoyes > 0 ? <span className="mt-0.5 block text-xs text-slate-500">{messagesEnvoyes(c.envoyes)}</span> : null}
               </div>
               <div role="cell">
-                <span className="mr-1 text-xs text-slate-500 md:hidden">Réponses :</span>
+                <span className="mr-1 text-xs text-slate-500 xl:hidden">Réponses :</span>
                 <Reponses c={c} />
               </div>
               <div role="cell" className="text-slate-700">
-                <span className="mr-1 text-xs text-slate-500 md:hidden">Prochain envoi :</span>
+                <span className="mr-1 text-xs text-slate-500 xl:hidden">Prochain envoi :</span>
                 {prochain}
               </div>
               <div role="cell">

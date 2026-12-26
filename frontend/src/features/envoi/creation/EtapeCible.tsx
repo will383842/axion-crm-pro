@@ -32,6 +32,7 @@ const RETRAITS: Record<string, string> = {
   doublon: 'doublons', sans_contact: 'fiches sans contact', sans_adresse: 'sans adresse e-mail', sans_entreprise: 'sans entreprise', fiche_supprimee: 'fiches à la corbeille',
   generique_cible: 'adresses génériques', entreprise_deja_couverte: 'entreprise déjà jointe par une autre personne', presentation_dementie: 'présentation démentie', hors_reseau: 'hors du réseau choisi',
   adresse_invalide: 'adresses invalides', adresse_risquee: 'adresses risquées',
+  segment_ferme: 'entreprises (segment fermé : après ouverture, dupliquer la campagne)', hors_segment: 'fiches hors de tout segment',
 };
 /** Dites à part, ou sous-compte déjà inclus ailleurs. */
 const DITES_A_PART = new Set(['opposition', 'clients', 'client', 'client_console', 'adresses_partagees', 'saisies', 'sans_contact_generique_disponible']);

@@ -13,6 +13,7 @@ use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\EntreprisesOrdinaires as O;
 use Tests\TestCase;
 
 /*
@@ -57,7 +58,7 @@ function sdxSiren(int $base): string
 
 function sdxEntreprise(string $ws, array $plus = []): int
 {
-    return (int) DB::table('companies')->insertGetId($plus + ['workspace_id' => $ws, 'siren' => sdxSiren(sdxN()), 'denomination' => 'Société fictive']);
+    return (int) DB::table('companies')->insertGetId(O::fiche($ws, $plus + ['workspace_id' => $ws, 'siren' => sdxSiren(sdxN()), 'denomination' => 'Société fictive']));
 }
 
 function sdxContact(string $ws, int $co, ?string $email, array $plus = []): int

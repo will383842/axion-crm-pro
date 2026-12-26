@@ -6,6 +6,7 @@ use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\EntreprisesOrdinaires as O;
 use Tests\TestCase;
 
 /*
@@ -30,7 +31,7 @@ function sapnEspace(): string
 function sapnFiche(string $ws, string $adresse): int
 {
     static $n = 30000000;
-    $e = (int) DB::table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => str_pad((string) ++$n, 9, '0', STR_PAD_LEFT), 'denomination' => 'Société fictive']);
+    $e = (int) DB::table('companies')->insertGetId(O::fiche($ws, ['workspace_id' => $ws, 'denomination' => 'Société fictive']));
     DB::table('contacts')->insert(['workspace_id' => $ws, 'company_id' => $e, 'first_name' => 'Prenom', 'last_name' => 'Nom' . $n, 'email' => $adresse]);
 
     return $e;

@@ -30,7 +30,7 @@ final class FonctionsEspace
     }
 
     /**
-     * Les segments de campagne OUVERTS pour cet espace, dans l'ordre de `Segments::CONNUS`.
+     * Les segments de campagne OUVERTS pour cet espace : ceux de `Segments::CONNUS`, dans leur ordre, puis `ENTREPRISES`.
      *
      * @return list<string>
      */
@@ -45,18 +45,18 @@ final class FonctionsEspace
             ->all();
 
         return array_values(array_filter(
-            Segments::CONNUS,
+            [...Segments::CONNUS, Segments::ENTREPRISES],
             static fn (string $segment): bool => in_array(self::PREFIXE_SEGMENT . $segment, $fonctions, true),
         ));
     }
 
     /**
      * Ouvre ou ferme un segment pour un espace. Un segment inconnu est refusé :
-     * la liste des segments reste FERMÉE (`Segments::CONNUS`).
+     * la liste des segments reste FERMÉE (`Segments::CONNUS` et `ENTREPRISES`).
      */
     public static function regler(string $espaceId, string $segment, bool $ouvert): void
     {
-        if (! in_array($segment, Segments::CONNUS, true)) {
+        if (! in_array($segment, [...Segments::CONNUS, Segments::ENTREPRISES], true)) {
             throw new InvalidArgumentException("Segment inconnu : « {$segment} ».");
         }
 

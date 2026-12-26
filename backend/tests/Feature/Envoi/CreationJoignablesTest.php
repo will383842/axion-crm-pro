@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\Feature\Envoi\Routes\BaseRoutesEnvoi;
+use Tests\Support\EntreprisesOrdinaires as O;
 
 /**
  * B8-C — estimation « joignables » vraie, lecture seule, sans DNS ni verdict écrit. Préfixe `cjo`. Adresses `*.example.test`.
@@ -47,7 +48,7 @@ function cjoSiren(): string
 /** Une entreprise, avec un contact nominatif si $email ; rend [entreprise, contact|null]. */
 function cjoEntreprise(string $ws, ?string $email, array $plus = []): array
 {
-    $co = (int) DB::table('companies')->insertGetId($plus + ['workspace_id' => $ws, 'siren' => cjoSiren(), 'denomination' => 'Société fictive']);
+    $co = (int) DB::table('companies')->insertGetId(O::fiche($ws, $plus + ['workspace_id' => $ws, 'siren' => cjoSiren(), 'denomination' => 'Société fictive']));
     $ct = $email === null ? null : (int) DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => $co, 'first_name' => 'Prenom', 'last_name' => 'Nom' . $co, 'email' => $email]);
 
     return [$co, $ct];
@@ -153,7 +154,7 @@ test('cjo 3 : horloge dépassée au 2e lot ⇒ complet faux, chiffres du 1er lot
     DB::statement('SET session_replication_role = replica');
     $liste = (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $ws, 'nom' => 'Grande']);
     for ($k = 0; $k < 501; $k++) {
-        $co = (int) DB::table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => cjoSiren(), 'denomination' => 'S']);
+        $co = (int) DB::table('companies')->insertGetId(O::fiche($ws, ['workspace_id' => $ws, 'siren' => cjoSiren(), 'denomination' => 'S']));
         DB::table('contacts')->insert(['workspace_id' => $ws, 'company_id' => $co, 'first_name' => 'P', 'last_name' => "N{$co}", 'email' => "g{$co}@cjo.example.test"]);
         DB::table('listes_manuelles_membres')->insert(['workspace_id' => $ws, 'liste_id' => $liste, 'company_id' => $co, 'origine' => 'coche']);
     }

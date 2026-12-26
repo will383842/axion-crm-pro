@@ -264,6 +264,7 @@ final class RegistreCollectes
         'envoi:liens:listes' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:liens:sonde' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:listes-noires:controler' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:segment-entreprises' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:perimer-reservations' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:rebonds-observes' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:registre-rattraper' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',

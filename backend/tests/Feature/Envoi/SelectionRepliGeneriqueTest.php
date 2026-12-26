@@ -11,6 +11,7 @@ use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\EntreprisesOrdinaires as O;
 use Tests\TestCase;
 
 /*
@@ -49,7 +50,7 @@ function srgN(): int
 
 function srgEntreprise(string $ws, array $plus = []): int
 {
-    return (int) DB::table('companies')->insertGetId($plus + ['workspace_id' => $ws, 'siren' => str_pad((string) srgN(), 9, '0', STR_PAD_LEFT), 'denomination' => 'Société fictive']);
+    return (int) DB::table('companies')->insertGetId(O::fiche($ws, $plus + ['workspace_id' => $ws, 'denomination' => 'Société fictive']));
 }
 
 function srgContact(string $ws, int $co, string $email): int

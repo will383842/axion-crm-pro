@@ -565,7 +565,7 @@ export interface components {
         };
         Controle: {
             /** @enum {string} */
-            code: "cible_non_vide" | "opposition_retiree" | "lien_desinscription" | "identite_expediteur" | "boites_pretes" | "domaines_sains" | "plafond_respecte" | "depart_a_choisir" | "depart_passe" | "exclusions_saisies" | "filtre_origine" | "filtre_origine_estimation" | "champs_a_corriger";
+            code: "cible_non_vide" | "opposition_retiree" | "lien_desinscription" | "identite_expediteur" | "boites_pretes" | "domaines_sains" | "plafond_respecte" | "depart_a_choisir" | "depart_passe" | "exclusions_saisies" | "filtre_origine" | "filtre_origine_estimation" | "champs_a_corriger" | "textes_proches";
             detail: string | null;
             /** @enum {string} */
             etat: "ok" | "attention" | "bloquant";

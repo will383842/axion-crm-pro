@@ -837,7 +837,7 @@ final class AssistantCreation
     }
 
     /**
-     * Les 7 contrôles (et, s'il y a lieu, départ, « Exclure aussi » et filtre d'origine). Un contrôle non évalué ici est « attention », jamais « ok » : le constat peut freiner, jamais libérer.
+     * Les 7 contrôles (et, s'il y a lieu, départ, « Exclure aussi », filtre d'origine et textes trop proches). Un contrôle non évalué ici est « attention », jamais « ok » : le constat peut freiner, jamais libérer.
      *
      * @param  array{version: int, total: int, opposes: int|null, exclusions: array{string, string}|null, retenus: int|null, aucun_sur: int|null, complet: bool}|null  $mesure  lue avant (`mesurerCible`) ; null = lue ici
      * @return array{controles: list<array<string, string|null>>, bloquants: int}
@@ -915,8 +915,25 @@ final class AssistantCreation
         if ($champs !== []) {
             $liste[] = $c7('champs_a_corriger', 'Champs des messages', 'bloquant', implode(' ', $champs));
         }
+        // À l'affichage seulement : demande de code et validation (mesure fournie, sous le verrou de l'espace) ne lisent que les « bloquants ».
+        $proches = $mesure === null ? $this->textesProches($ws, $c) : null;
+        if ($proches !== null) {
+            $liste[] = $c7('textes_proches', 'Texte différent de vos autres campagnes', 'attention', $proches); // jamais « bloquant » (lot P-C)
+        }
 
         return ['controles' => $liste, 'bloquants' => count(array_filter($liste, static fn (array $x): bool => $x['etat'] === 'bloquant'))];
+    }
+
+    /** Une simple alerte ne fait jamais échouer l'écran : toute panne devient une phrase prudente. Transaction à part : une erreur SQL n'annule qu'elle. */
+    private function textesProches(string $ws, \stdClass $c): ?string
+    {
+        try {
+            return WorkspaceContext::run($ws, static fn (): ?string => DB::transaction(static fn (): ?string => app(TextesProches::class)->detail($ws, $c)));
+        } catch (\Throwable $e) {
+            report($e);
+
+            return 'Comparaison impossible pour le moment : vérifiez vous-même que ce texte est différent de celui de vos autres campagnes. Cela n\'empêche pas l\'envoi.';
+        }
     }
 
     /**

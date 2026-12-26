@@ -22,6 +22,7 @@ use Illuminate\Support\Str;
 use Tests\Support\BancMicroCrm as B;
 use Tests\Support\CasNombreux;
 use Tests\Support\DoublonsFixtures as F;
+use Tests\Support\EntreprisesOrdinaires as O;
 use Tests\TestCase;
 
 uses(TestCase::class, CasNombreux::class);
@@ -48,7 +49,8 @@ function dalPreparer(string $lecture, string $adresse): Closure
     $ws = test()->ws;
     static $n = 900000000;
     $dEntreprise = $lecture === 'file, adresse de l’entreprise';
-    $entreprise = B::fiche($ws, ['siren' => (string) ++$n, 'legal_form' => '5710', 'email_generic' => $dEntreprise ? $adresse : null]);
+    $entreprise = B::fiche($ws, ($lecture === 'campagne' ? O::fiche($ws, ['siren' => O::siren()]) : [])
+        + ['siren' => (string) ++$n, 'legal_form' => '5710', 'email_generic' => $dEntreprise ? $adresse : null]);
     $contact = B::contact($ws, $entreprise, ['email' => $dEntreprise ? null : $adresse, 'phone' => '+33199000071', 'discovery_source' => 'annuaire-entreprises', 'sources' => '["annuaire-entreprises"]', 'created_at' => now()->subDays(60)]);
     $inserer = static fn (string $table, array $ligne): mixed => B::dans($ws, fn () => DB::table($table)->insert($ligne + ['workspace_id' => $ws]));
     $id = (string) Str::uuid();

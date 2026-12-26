@@ -4,6 +4,7 @@ namespace App\Envoi\Creation;
 
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\ReseauSegments\Criteres;
+use App\Envoi\Campagnes\BorneDomaine;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\ExclusionsLibres;
 use App\Envoi\Campagnes\FiltreOrigine;
@@ -245,7 +246,9 @@ final class AssistantCreation
         $contenu = $saisie['contenu'] ?? [];
         if (isset($contenu['reseau']) && is_array($contenu['reseau'])) {
             $r = $contenu['reseau'];
-            $contenu['reseau'] = ['public' => $r['public'], 'criteres' => $r['criteres'] === [] ? (object) [] : $r['criteres'], 'periode' => $r['periode'], 'texte' => $r['texte']];
+            $contenu['reseau'] = ['public' => $r['public'], 'criteres' => $r['criteres'] === [] ? (object) [] : $r['criteres'], 'periode' => $r['periode'], 'texte' => $r['texte']]
+                // Un brouillon d'avant l'objet n'en porte pas : il se relit tel quel.
+                + (isset($r['objet']) ? ['objet' => $r['objet']] : []);
         } else {
             unset($contenu['reseau']);
         }
@@ -304,28 +307,30 @@ final class AssistantCreation
     /**
      * Brouillon au réseau : forme fermée. Les valeurs des critères sont jugées à l'aperçu et à la validation (saisie en cours).
      *
-     * @return array{public: string, criteres: array<mixed>, periode: array<mixed>|null, texte: string}
+     * @return array{public: string, criteres: array<mixed>, periode: array<mixed>|null, texte: string, objet?: string}
      */
     private function reseau(mixed $r): array
     {
-        $refus = static fn (): ErreurCreation => ErreurCreation::invalide('validation', 'Public au réseau : public (apporteurs ou tout_le_monde), critères du registre, période et texte.');
-        if (! is_array($r) || array_diff(array_keys($r), ['public', 'criteres', 'periode', 'texte']) !== []) {
+        $refus = static fn (): ErreurCreation => ErreurCreation::invalide('validation', 'Public au réseau : public (apporteurs ou tout_le_monde), critères du registre, période, objet et texte.');
+        if (! is_array($r) || array_diff(array_keys($r), ['public', 'criteres', 'periode', 'texte', 'objet']) !== []) {
             throw $refus();
         }
         $public = $r['public'] ?? null;
         $criteres = $r['criteres'] ?? [];
         $periode = $r['periode'] ?? null;
         $texte = $r['texte'] ?? '';
+        $objet = $r['objet'] ?? '';
         if (! is_string($public) || ! isset(self::PUBLICS_RESEAU[$public]) || ! is_array($criteres)
             || array_diff_key($criteres, Criteres::REGISTRE) !== [] || ($periode !== null && ! is_array($periode))
-            || ! is_string($texte) || mb_strlen($texte) > 20000) {
+            || ! is_string($texte) || mb_strlen($texte) > 20000 || ! is_string($objet) || mb_strlen($objet) > 300) {
             throw $refus();
         }
 
         // Borne vide : le cadre l'a changée en null, le contrat et l'écran attendent un texte.
         $periode = $periode === null ? null : array_map(static fn (mixed $v): mixed => $v ?? '', $periode);
 
-        return ['public' => $public, 'criteres' => $criteres, 'periode' => $periode, 'texte' => $texte];
+        return ['public' => $public, 'criteres' => $criteres, 'periode' => $periode, 'texte' => $texte]
+            + (array_key_exists('objet', $r) ? ['objet' => $objet] : []);
     }
 
     /** @return array<string, mixed> */
@@ -859,7 +864,10 @@ final class AssistantCreation
         $idsBoites = trim((string) $c->boites, '{}') === '' ? [] : explode(',', trim((string) $c->boites, '{}'));
         $boites = $this->boitesChoisies($ws, $idsBoites);
         $plafond = $contenu['plafond_jour'] ?? null;
-        $capacite = array_sum(array_column($boites['trouvees'], 'limite_jour'));
+        // Des boîtes d'un même domaine : la capacité est le quota de ce domaine aujourd'hui, lu comme la porte le lit.
+        $quota = app(BorneDomaine::class)->pour($ws, (string) $c->boites, now()->toDateTimeImmutable())['quota'] ?? null;
+        $capacite = $quota ?? array_sum(array_column($boites['trouvees'], 'limite_jour'));
+        $phraseQuota = $quota === null ? '' : ' Ce domaine peut expédier ' . $quota . ' messages par jour aujourd\'hui.';
 
         $liste = [
             $c7('cible_non_vide', 'La cible contient des personnes', match (true) {
@@ -892,7 +900,11 @@ final class AssistantCreation
                 'plafond_respecte',
                 'Plafond journalier respecté',
                 $plafond === null ? 'attention' : ($plafond <= $capacite ? 'ok' : 'bloquant'),
-                $plafond === null ? 'Aucun plafond saisi.' : ($plafond <= $capacite ? null : 'Le plafond dépasse la capacité des boîtes choisies.'),
+                match (true) {
+                    $plafond === null => 'Aucun plafond saisi.' . $phraseQuota,
+                    $plafond <= $capacite => null,
+                    default => 'Le plafond dépasse la capacité des boîtes choisies.' . $phraseQuota,
+                },
             ),
         ];
 

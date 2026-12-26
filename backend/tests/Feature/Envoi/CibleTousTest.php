@@ -10,6 +10,7 @@ use App\Support\ListeSuppression;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\EntreprisesOrdinaires as O;
 use Tests\TestCase;
 
 /*
@@ -30,7 +31,7 @@ function cibFiche(string $ws, string $email, ?string $siren = null): int
 {
     static $n = 0;
     $n++;
-    $co = (int) DB::table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => $siren ?? '55555555' . $n % 10, 'denomination' => 'Société fictive ' . $n]);
+    $co = (int) DB::table('companies')->insertGetId(O::fiche($ws, ['workspace_id' => $ws, 'denomination' => 'Société fictive ' . $n] + ($siren === null ? [] : ['siren' => $siren])));
 
     return (int) DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => $co, 'first_name' => 'Prenom', 'last_name' => 'Nom' . $n, 'email' => $email]);
 }

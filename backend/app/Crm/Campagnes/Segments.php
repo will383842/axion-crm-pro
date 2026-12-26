@@ -73,6 +73,12 @@ final class Segments
     /** Tous les segments que le CRM sait extraire. @var list<string> */
     public const CONNUS = [self::ORGANISATEURS_EVENEMENTS, self::FEDERATIONS, self::PRESSE];
 
+    /**
+     * Les entreprises ordinaires (`EntrepriseOrdinaire`), sans étiquette de segment. VOLONTAIREMENT HORS de `CONNUS` : il
+     * serait sinon ouvert par défaut. Seule la ligne de l'espace (`fonctions_espace`) l'ouvre ; sans ligne, fermé.
+     */
+    public const ENTREPRISES = 'entreprises';
+
     /** Ouverts quand `crm.segments_ouverts` n'est pas réglé. @var list<string> */
     public const OUVERTS_PAR_DEFAUT = self::CONNUS;
 
@@ -102,7 +108,8 @@ final class Segments
                 return [];
             }
 
-            return FonctionsEspace::segmentsOuverts($espaceId);
+            // `CONNUS` seulement : les appelants désignent ces segments par leur étiquette (`tag`).
+            return array_values(array_intersect(FonctionsEspace::segmentsOuverts($espaceId), self::CONNUS));
         }
 
         return self::ouvertsGlobalement();

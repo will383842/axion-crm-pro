@@ -13,6 +13,7 @@ use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
 use Tests\Feature\Envoi\Routes\BaseRoutesEnvoi;
 use Tests\Support\ContratOpenApiEnvoi;
+use Tests\Support\EntreprisesOrdinaires as O;
 
 /**
  * Envoi F2a-2 — aperçu sur 3 vrais destinataires et vrai compte des champs manquants (lecture seule, aucun envoi).
@@ -31,7 +32,7 @@ beforeEach(function () {
     $this->contacts = [];
     // 5 contacts : 1 Alice, 2 sans prénom, 3 OPPOSÉ (Carla), 4 sans prénom, 5 Eva.
     foreach ([['ALICE', 'Paris'], [null, null], ['Carla', 'Lyon'], ['  ', 'Nantes'], ['EVA', 'Lille']] as $i => [$prenom, $ville]) {
-        $co = (int) DB::table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => '55' . str_pad((string) ($i + 1), 6, '0', STR_PAD_LEFT) . '1', 'denomination' => 'Société ' . ($i + 1), 'city' => $ville]);
+        $co = (int) DB::table('companies')->insertGetId(O::fiche($ws, ['workspace_id' => $ws, 'denomination' => 'Société ' . ($i + 1), 'city' => $ville]));
         $this->contacts[$i + 1] = (int) DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => $co, 'first_name' => $prenom, 'last_name' => 'Nom' . ($i + 1), 'email' => 'p' . ($i + 1) . '.nom@client' . ($i + 1) . '.example.test']);
         DB::table('listes_manuelles_membres')->insert(['workspace_id' => $ws, 'liste_id' => $liste, 'contact_id' => null, 'company_id' => $co, 'origine' => 'coche']);
     }

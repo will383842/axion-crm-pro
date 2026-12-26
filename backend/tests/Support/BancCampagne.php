@@ -124,7 +124,7 @@ final class BancCampagne
         $tag = (int) DB::table('tags')->insertGetId(['workspace_id' => $ws, 'slug' => $slug, 'name' => $slug, 'category' => 'custom', 'kind' => 'auto', 'rules' => '[]', 'is_locked' => false, 'created_at' => now(), 'updated_at' => now()]);
         $collecte = self::jour('09:00', -40)->format('c');   // collectées bien avant le jour fictif
         for ($i = 1; $i <= $n; $i++) {
-            $e = (int) DB::table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => DoublonsFixtures::siren(), 'denomination' => 'Societe banc ' . $i, 'discovery_source' => 'insee', 'first_info_at' => $collecte, 'created_at' => $collecte, 'updated_at' => $collecte]);
+            $e = (int) DB::table('companies')->insertGetId(EntreprisesOrdinaires::fiche($ws, ['workspace_id' => $ws, 'denomination' => 'Societe banc ' . $i, 'discovery_source' => 'insee', 'first_info_at' => $collecte, 'created_at' => $collecte, 'updated_at' => $collecte]));
             $adresse = "prenom.nom{$i}.{$e}@societe.example.test";
             // Le mode témoins reste ALLUMÉ (garde réelle) : les adresses fictives du banc y sont déclarées témoins.
             DB::table('envoi_temoins')->insert(['workspace_id' => $ws, 'empreinte' => EmpreinteTemoin::pourDecision($adresse), 'libelle' => 'banc ' . $i, 'fournisseur' => DepotSocleDb::FOURNISSEURS_TEMOINS[($i - 1) % count(DepotSocleDb::FOURNISSEURS_TEMOINS)]]);

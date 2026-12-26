@@ -46,6 +46,14 @@ describe('public de la campagne', () => {
     expect(valider()).toBeDisabled();
     await user.clear(texte);
     await user.type(texte, 'Des nouvelles du réseau.');
+    expect(valider()).toBeDisabled();
+    expect(screen.getByText('Écrivez l’objet de l’e-mail.')).toBeVisible();
+    const objet = screen.getByRole('textbox', { name: 'Objet de l’e-mail' });
+    await user.type(objet, 'Votre objectif : 500 €');
+    expect(await screen.findByText(/Objet refusé \(« objectif »\)/)).toBeVisible();
+    expect(valider()).toBeDisabled();
+    await user.clear(objet);
+    await user.type(objet, 'Le réseau en mars');
     await waitFor(() => { expect(valider()).toBeEnabled(); });
     await user.click(valider());
     expect(await screen.findByText(/Validation journalisée \(n° \d+\)/)).toHaveTextContent('Aucun message n’est parti');
@@ -73,6 +81,15 @@ describe('public de la campagne', () => {
     await user.type(await screen.findByRole('spinbutton', { name: 'Nombre de cooptations : au moins' }), '2');
     expect(screen.getByText(/Flux « réseau »/)).toBeVisible();
     expect(await screen.findByText(/Brouillon enregistré à/)).toBeVisible();
+  });
+
+  it('l’objet suit le brouillon ; un ancien brouillon sans objet reste lisible', () => {
+    const corps = contenuEtape(1, { ...SAISIE_INITIALE, nom: 'n', public: 'apporteurs', objet: 'o', texte: 't' });
+    expect(corps.reseau).toMatchObject({ objet: 'o', texte: 't' });
+    const brouillon = { id: 'x', nom: 'n', etape_courante: 1, etapes_faites: [], mis_a_jour_le: '2026-01-01T00:00:00Z' };
+    expect(saisieDepuis({ ...brouillon, contenu: corps }).objet).toBe('o');
+    const ancien = saisieDepuis({ ...brouillon, contenu: { reseau: { public: 'apporteurs', criteres: {}, periode: null, texte: 't' } } });
+    expect([ancien.objet, ancien.texte]).toEqual(['', 't']);
   });
 
   it('traduction vers le contrat et reprise d’un brouillon', () => {

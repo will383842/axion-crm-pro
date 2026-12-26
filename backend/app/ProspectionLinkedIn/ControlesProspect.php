@@ -315,7 +315,7 @@ final class ControlesProspect
         $toutes = array_values(array_unique($toutes));
         if ($toutes !== []) {
             foreach (DB::table('rgpd_requests')->where('workspace_id', $workspaceId)->whereIn('status', ['pending', 'processing'])
-                ->whereIn('subject_email', $toutes)->pluck('subject_email') as $a) {
+                ->whereIn('subject_email', FormesAdresse::toutesCasses($toutes))->pluck('subject_email') as $a) {
                 $rgpd[mb_strtolower(trim((string) $a))] = true;
             }
         }

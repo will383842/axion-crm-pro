@@ -658,9 +658,9 @@ final class SelectionDestinataires
             if ($formes !== []) {
                 foreach (DB::select(
                     "SELECT DISTINCT subject_email::text AS adresse FROM rgpd_requests WHERE workspace_id = ? AND status IN ('pending','processing') AND subject_email = ANY(?::citext[])",
-                    [$ws, self::tableau(array_values(array_unique($formes)))],
+                    [$ws, self::tableau(FormesAdresse::toutesCasses(array_unique($formes)))],
                 ) as $r) {
-                    $rgpd[mb_strtolower((string) $r->adresse)] = true; // subject_email est CITEXT : la casse est déjà ignorée par la base
+                    $rgpd[mb_strtolower((string) $r->adresse)] = true;
                 }
             }
             $console = $normalisees === [] ? [] : GardeConsoleClient::exclues($ws, $normalisees);

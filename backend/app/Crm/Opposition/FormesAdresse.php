@@ -78,6 +78,17 @@ final class FormesAdresse
         return array_values(array_unique(array_map('strtolower', [$minuscule, trim($brute), $premiere, mb_strtoupper($minuscule)])));
     }
 
+    /**
+     * {@see self::casses()} de chacune de ces formes : ce qu'une lecture cherche dans une colonne `citext`. La réponse se compare en minuscules.
+     *
+     * @param  array<array-key, string>  $formes
+     * @return list<string>
+     */
+    public static function toutesCasses(array $formes): array
+    {
+        return array_values(array_unique(array_merge([], ...array_map(self::casses(...), array_values($formes)))));
+    }
+
     /** {@see self::casses()}, en un tableau SQL à comparer par `= ANY(?::citext[])`. */
     public static function cassesSql(string $brute): string
     {

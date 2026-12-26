@@ -108,7 +108,10 @@ final class OppositionsEntreprise
             }
             foreach ($adresses as $adresse) {
                 foreach (FormesAdresse::variantes($adresse) as $forme) {
-                    $empreintes[ListeSuppression::empreinte($forme)][] = $id;
+                    // La première est `ListeSuppression::empreinte` ; les autres, celles d'une demande enregistrée avec une majuscule accentuée.
+                    foreach (FormesAdresse::empreintesEnBase($forme) as $empreinte) {
+                        $empreintes[$empreinte][] = $id;
+                    }
                 }
             }
             $sujets[$id . '|siren'] = ['email' => null, 'siren' => (string) $l->siren];

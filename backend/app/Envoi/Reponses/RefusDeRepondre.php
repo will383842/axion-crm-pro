@@ -106,7 +106,8 @@ final class RefusDeRepondre
     }
 
     /**
-     * `aJuger` pour toute la conversation, chaque réponse avec les mêmes règles. Le doute levé sur l'une d'elles ne vaut que pour elle.
+     * Tout ce dont un refus fermerait cette réponse : chaque réponse de la conversation, avec les mêmes règles. Lu par LOT : le nombre de requêtes ne dépend
+     * pas de leur nombre. Aucun registre d'opposition n'est lu ici. Le doute levé sur l'une d'elles ne vaut que pour elle.
      *
      * @param  non-empty-list<LigneReponse>  $lignes
      * @param  \Closure(list<int>): list<string>  $adressesDesPersonnes
@@ -115,65 +116,64 @@ final class RefusDeRepondre
     private function toutes(string $ws, array $lignes, \Closure $adressesDesPersonnes): array
     {
         $conversations = $this->effets->inscriptionsParLot($ws, $lignes);
-        $qui = $this->aJuger($ws, $lignes[0], $conversations[(int) $lignes[0]->id], $adressesDesPersonnes);
-        foreach (array_slice($lignes, 1) as $l) {
-            $elle = $this->aJuger($ws, $l, $conversations[(int) $l->id], $adressesDesPersonnes);
-            $qui = ['adresses' => $qui['adresses'] + $elle['adresses'], 'proches' => [...$qui['proches'], ...$elle['proches']], 'autres' => [...$qui['autres'], ...$elle['autres']],
-                'profils' => [...$qui['profils'], ...$elle['profils']], 'sirens' => array_values(array_unique([...$qui['sirens'], ...$elle['sirens']])), 'doute' => $qui['doute'] || ($elle['doute'] && ! $l->doute_leve)];
+        $inscriptions = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('id', array_values(array_unique(array_merge(...array_values($conversations)))))
+            ->get(['id', 'contact_id', 'entreprise_id', 'empreinte_adresse', 'repli_generique'])->keyBy('id');
+        $siennes = $liees = $orphelines = []; // par réponse
+        foreach ($lignes as $n => $l) {
+            $siennes[$n] = $inscriptions->only($conversations[(int) $l->id]);
+            $liees[$n] = array_values(array_map(intval(...), array_filter([$l->contact_id, ...$siennes[$n]->pluck('contact_id')->all()])));
+            // Adresse d'origine sans inscription : aucune ne dit de qui elle est. Les fiches qui la portent comptent alors comme liées (entreprise, alias, autres réponses).
+            $origine = trim((string) $l->emp_dest);
+            $orphelines[$n] = $origine === '' || $siennes[$n]->contains(static fn (object $i): bool => trim((string) $i->empreinte_adresse) === $origine) ? null : $origine;
         }
-
-        return $qui;
-    }
-
-    /**
-     * Tout ce dont un refus fermerait cette réponse. Aucun registre d'opposition n'est lu ici.
-     *
-     * @param  LigneReponse  $l
-     * @param  list<string>  $conversation  ses inscriptions
-     * @param  \Closure(list<int>): list<string>  $adressesDesPersonnes
-     * @return Qui
-     */
-    private function aJuger(string $ws, object $l, array $conversation, \Closure $adressesDesPersonnes): array
-    {
-        $inscriptions = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('id', $conversation)
-            ->get(['contact_id', 'entreprise_id', 'empreinte_adresse', 'repli_generique']);
-        $liees = array_filter([$l->contact_id, ...$inscriptions->pluck('contact_id')->all()]);
-        // Adresse d'origine sans inscription : aucune ne dit de qui elle est. Les fiches qui la portent comptent alors comme liées (entreprise, alias, autres réponses).
-        $origine = trim((string) $l->emp_dest);
-        $inscrite = $inscriptions->contains(static fn (object $i): bool => trim((string) $i->empreinte_adresse) === $origine);
-        $porteuses = $origine === '' || $inscrite ? [] : array_values(array_diff(AdresseParEmpreinteCrm::fiches($ws, $origine), $liees));
+        $porteuses = AdresseParEmpreinteCrm::fichesLot($ws, array_values(array_unique(array_filter($orphelines))));
+        $porteuses = array_map(static fn (?string $origine, array $l): array => array_values(array_diff($porteuses[(string) $origine] ?? [], $l)), $orphelines, $liees);
         // Corbeille comprise : une opposition y survit.
-        $fiches = DB::table('contacts')->where('workspace_id', $ws)->whereIn('id', [...$liees, ...$porteuses])
-            ->get(['id', 'email', 'linkedin_url', 'company_id', 'first_name', 'last_name', 'deleted_at']);
+        $fiches = DB::table('contacts')->where('workspace_id', $ws)->whereIn('id', array_values(array_unique(array_merge(...$liees, ...$porteuses))))
+            ->get(['id', 'email', 'linkedin_url', 'company_id', 'first_name', 'last_name', 'deleted_at'])->keyBy('id');
 
-        $adresses = []; // empreinte => adresse
-        foreach ([Crypt::decryptString($l->expediteur_chiffre), ...$fiches->whereNotIn('id', $porteuses)->pluck('email')->filter()->all()] as $adresse) {
-            $adresses[ListeSuppression::empreinte((string) $adresse)] = ['email' => (string) $adresse, 'siren' => null];
+        $adresses = $aTrouver = []; // par réponse : empreinte => adresse ; empreintes sans adresse en clair
+        foreach ($lignes as $n => $l) {
+            foreach ([Crypt::decryptString($l->expediteur_chiffre), ...$fiches->only($liees[$n])->pluck('email')->filter()->all()] as $adresse) {
+                $adresses[$n][ListeSuppression::empreinte((string) $adresse)] = ['email' => (string) $adresse, 'siren' => null];
+            }
+            $aTrouver[$n] = array_values(array_diff(array_unique(array_map(static fn (mixed $e): string => trim((string) $e), array_filter([$l->emp_dest, ...$siennes[$n]->pluck('empreinte_adresse')->all()]))), array_keys($adresses[$n])));
         }
+        $introuvables = array_values(array_unique(array_merge(...$aTrouver)));
+        $vivantes = AdresseParEmpreinteCrm::trouverLot($ws, $introuvables);
+        // La corbeille sert à refuser, jamais à lever le doute.
+        $clairs = $vivantes + AdresseParEmpreinteCrm::trouverEnCorbeilleLot($ws, array_values(array_diff($introuvables, array_keys($vivantes))));
+
+        $toutes = $personnes = $boites = [];
         $doute = false;
-        foreach (array_filter([$l->emp_dest, ...$inscriptions->pluck('empreinte_adresse')->all()]) as $empreinte) {
-            $empreinte = trim((string) $empreinte);
-            if (! isset($adresses[$empreinte])) {
-                $vivante = AdresseParEmpreinteCrm::trouver($ws, $empreinte);
-                // La corbeille sert à refuser, jamais à lever le doute.
-                $clair = $vivante ?? AdresseParEmpreinteCrm::trouverEnCorbeille($ws, $empreinte);
-                $adresses[$empreinte] = ['email' => $clair, 'siren' => null] + ($clair === null ? ['empreinte' => $empreinte] : []);
-                $doute = $doute || $vivante === null;
+        foreach ($lignes as $n => $l) {
+            foreach ($aTrouver[$n] as $empreinte) {
+                $clair = $clairs[$empreinte] ?? null;
+                $adresses[$n][$empreinte] = ['email' => $clair, 'siren' => null] + ($clair === null ? ['empreinte' => $empreinte] : []);
+                $doute = $doute || (! isset($vivantes[$empreinte]) && ($n === 0 || ! $l->doute_leve));
+            }
+            $toutes += $adresses[$n];
+            $celles = $fiches->only([...$liees[$n], ...$porteuses[$n]]);
+            array_push($personnes, ...self::personnes($l, $siennes[$n], $celles, $porteuses[$n]));
+            // L'alias d'une adresse n'est cherché que dans les entreprises de SA réponse.
+            foreach (array_unique(array_merge(...array_map(FormesAdresse::sansAlias(...), array_values(array_filter(array_column($adresses[$n], 'email')))))) as $forme) {
+                foreach ($celles->pluck('company_id')->filter()->all() as $entreprise) {
+                    $boites["{$entreprise}|{$forme}"] = [(int) $entreprise, (string) $forme];
+                }
             }
         }
 
-        $personnes = self::avecHomonymes($ws, self::personnes($l, $inscriptions, $fiches, $porteuses));
+        $personnes = self::avecHomonymes($ws, array_values(array_unique($personnes)));
         $autres = $adressesDesPersonnes($personnes);
-        $clairs = array_values(array_filter(array_column($adresses, 'email')));
-        $proches = self::adressesProches($ws, $personnes, $clairs, $fiches->pluck('company_id')->filter()->all());
+        $proches = self::adressesProches($ws, $personnes, array_values($boites));
         $profils = [...$fiches->pluck('linkedin_url')->all(), ...DB::table('contacts')->where('workspace_id', $ws)
-            ->where(static fn (Builder $q) => $q->whereIn('email', $clairs)->orWhereIn('id', $personnes)) // `$personnes` : l'homonyme compte aussi
+            ->where(static fn (Builder $q) => $q->whereIn('email', array_values(array_filter(array_column($toutes, 'email'))))->orWhereIn('id', $personnes)) // `$personnes` : l'homonyme compte aussi
             ->whereNotNull('linkedin_url')->select(['linkedin_url', 'deleted_at'])->pluck('linkedin_url')->all()];
         // Un lien illisible (page d'entreprise…) n'est la preuve d'aucun refus : `profilsOpposes` seul le compterait opposé.
-        $profils = array_values(array_filter($profils, static fn (mixed $p): bool => is_string($p) && LinkedinSlug::normalize($p) !== null));
+        $profils = array_values(array_unique(array_filter($profils, static fn (mixed $p): bool => is_string($p) && LinkedinSlug::normalize($p) !== null)));
         $sirens = self::sirens($ws, [...$inscriptions->pluck('entreprise_id')->all(), ...$fiches->pluck('company_id')->all()]);
 
-        return ['adresses' => $adresses, 'proches' => $proches, 'autres' => $autres, 'profils' => $profils, 'sirens' => $sirens, 'doute' => $doute];
+        return ['adresses' => $toutes, 'proches' => $proches, 'autres' => $autres, 'profils' => $profils, 'sirens' => $sirens, 'doute' => $doute];
     }
 
     /**
@@ -238,19 +238,18 @@ final class RefusDeRepondre
     }
 
     /**
-     * Les adresses des fiches de ces personnes, et celles de leurs entreprises qui arrivent dans la même boîte (`nom+x@` pour `nom@`) : le registre ne garde
+     * Les adresses des fiches de ces personnes, et celles des entreprises de la même réponse qui arrivent dans la même boîte (`nom+x@` pour `nom@`) : le registre ne garde
      * que des empreintes, une opposition sur l'alias ne s'y retrouve pas depuis `nom@`. Ailleurs qu'en ces entreprises, un alias reste inconnu. Corbeille comprise.
      *
      * @param  list<int>  $personnes
-     * @param  list<string>  $clairs
-     * @param  array<int, mixed>  $entreprises
+     * @param  list<array{0: int, 1: string}>  $boites  entreprise, et adresse sans alias à y chercher
      * @return list<array{email: string, siren: null}>
      */
-    private static function adressesProches(string $ws, array $personnes, array $clairs, array $entreprises): array
+    private static function adressesProches(string $ws, array $personnes, array $boites): array
     {
-        $formes = array_values(array_unique(array_merge(...array_map(FormesAdresse::sansAlias(...), $clairs))));
         $lues = DB::table('contacts')->where('workspace_id', $ws)->whereNotNull('email')->where(static fn (Builder $q) => $q->whereIn('id', $personnes)
-            ->orWhere(static fn (Builder $q) => $q->whereIn('company_id', $entreprises)->whereIn(DB::raw(FormesAdresse::sansAliasSql('email')), $formes)))
+            ->when($boites !== [], static fn (Builder $q) => $q->orWhere(static fn (Builder $q) => $q->whereIn('company_id', array_values(array_unique(array_column($boites, 0))))
+                ->whereRaw('(company_id, ' . FormesAdresse::sansAliasSql('email') . ') IN (VALUES ' . implode(', ', array_fill(0, count($boites), '(?::bigint, ?::text)')) . ')', array_merge(...$boites)))))
             ->select(['email', 'deleted_at'])->pluck('email')->all();
 
         return array_map(static fn (mixed $e): array => ['email' => (string) $e, 'siren' => null], array_values($lues));
@@ -268,8 +267,9 @@ final class RefusDeRepondre
             throw new \RuntimeException('Fusions trop en chaîne pour être toutes remontées.');
         }
         $sirens = DB::table('companies')->where('workspace_id', $ws)->whereIn('id', $toutes)->whereNotNull('siren')->select(['siren', 'deleted_at'])->pluck('siren')->all();
-        foreach ($toutes as $id) {
-            array_push($sirens, ...array_column(FusionFiches::ancresAbsorbees($ws, $id, $tronquee), 'siren'));
+        $gardees = DB::table('fusions_fiches')->where('workspace_id', $ws)->whereIn('garde_id', $toutes)->whereNull('annulee_at')->distinct()->pluck('garde_id'); // les autres n'ont rien absorbé
+        foreach ($gardees as $id) {
+            array_push($sirens, ...array_column(FusionFiches::ancresAbsorbees($ws, (int) $id, $tronquee), 'siren'));
             if ($tronquee) {
                 throw new \RuntimeException('Fusions trop nombreuses pour être toutes lues.');
             }

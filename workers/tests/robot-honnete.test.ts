@@ -13,6 +13,9 @@ const faux = vi.hoisted(() => ({
   route: null as null | ((r: unknown) => Promise<void>),
   robots: {} as Record<string, { statut: number; corps?: string; vers?: string }>,
   demandes: [] as string[],
+  // Ce que Chromium voit : la pause avant chaque document (`Fetch.requestPaused`), redirections comprises.
+  cdp: {} as Record<string, (e: unknown) => void>,
+  ordres: [] as { methode: string; options?: unknown }[],
 }));
 
 vi.mock('playwright', () => ({
@@ -25,6 +28,11 @@ vi.mock('playwright', () => ({
           faux.contexte = c;
           return {
             addInitScript: async () => void faux.scripts++,
+            newPage: async () => ({}),
+            newCDPSession: async () => ({
+              on: (nom: string, f: (e: unknown) => void) => void (faux.cdp[nom] = f),
+              send: async (methode: string, options?: unknown) => void faux.ordres.push({ methode, options }),
+            }),
             route: async (_: string, f: (r: unknown) => Promise<void>) => void (faux.route = f),
             request: {
               get: async (url: string) => {
@@ -54,20 +62,23 @@ const { createContext } = await import('../src/browser/launcher');
 const { robotsAutorise, crawlDelay } = await import('../src/collecte/executeur');
 const { userAgent } = await import('../src/config/agent');
 
-async function naviguer(url: string, principal = true, type = 'document'): Promise<'lue' | 'refusee'> {
+async function naviguer(url: string, principal = true, type = 'document', page?: object): Promise<'lue' | 'refusee'> {
+  const cible = page ?? (await contexte.newPage());
   let issue: 'lue' | 'refusee' = 'refusee';
   await faux.route!({
     request: () => ({
       url: () => url,
       resourceType: () => type,
       isNavigationRequest: () => type === 'document',
-      frame: () => ({ parentFrame: () => (principal ? null : {}) }),
+      frame: () => ({ parentFrame: () => (principal ? null : {}), page: () => cible }),
     }),
     abort: async () => void (issue = 'refusee'),
     continue: async () => void (issue = 'lue'),
   });
   return issue;
 }
+
+let contexte: Awaited<ReturnType<typeof createContext>>;
 
 function sources(dossier: string): string[] {
   return readdirSync(dossier, { recursive: true, encoding: 'utf-8' }).filter((f) => f.endsWith('.ts')).map((f) => resolve(dossier, f));
@@ -112,15 +123,23 @@ describe('robots.txt', () => {
     ['en erreur', { statut: 503 }, 'refusee'],
     ['partiel', { statut: 206, corps: 'User-agent: *' }, 'refusee'],
   ])('%s', async (_nom, robots, attendu) => {
-    await createContext();
+    contexte = await createContext();
     faux.robots['https://site.test/robots.txt'] = robots;
     expect(await naviguer('https://site.test/equipe')).toBe(attendu);
     expect(await naviguer('https://site.test/equipe')).toBe(attendu);
     expect(faux.demandes).toEqual(['https://site.test/robots.txt']); // une seule lecture par site
   });
 
+  it('adresse finie par un « ? » seul : jugée avec lui', async () => {
+    contexte = await createContext();
+    faux.robots['https://site.test/robots.txt'] = { statut: 200, corps: 'User-agent: *\nDisallow: /*?' };
+    expect(await naviguer('https://site.test/liste')).toBe('lue');
+    expect(await naviguer('https://site.test/liste?')).toBe('refusee');
+    expect(await naviguer('https://site.test/liste?#haut')).toBe('refusee');
+  });
+
   it('injoignable : la page n’est pas demandée ; les ressources de la page ne sont pas jugées', async () => {
-    await createContext();
+    contexte = await createContext();
     expect(await naviguer('https://site.test/')).toBe('refusee');
     expect(await naviguer('https://autre.test/a.js', true, 'script')).toBe('lue');
     expect(await naviguer('https://autre.test/cadre', false)).toBe('lue');
@@ -128,7 +147,7 @@ describe('robots.txt', () => {
   });
 
   it('redirection de robots.txt suivie, jamais vers une adresse interne', async () => {
-    await createContext();
+    contexte = await createContext();
     faux.robots['https://site.test/robots.txt'] = { statut: 301, vers: 'https://www.site.test/robots.txt' };
     faux.robots['https://www.site.test/robots.txt'] = { statut: 200, corps: 'User-agent: *\nDisallow: /' };
     expect(await naviguer('https://site.test/')).toBe('refusee');
@@ -136,6 +155,31 @@ describe('robots.txt', () => {
     faux.robots['http://169.254.169.254/'] = { statut: 404 };
     expect(await naviguer('https://piege.test/')).toBe('refusee');
     expect(faux.demandes).not.toContain('http://169.254.169.254/');
+  });
+
+  it('redirection : chaque document mis en pause par Chromium est jugé, sauf un cadre connu', async () => {
+    contexte = await createContext();
+    faux.robots['https://site.test/robots.txt'] = { statut: 200, corps: 'User-agent: *\nDisallow: /interdit' };
+    faux.ordres = [];
+    await contexte.newPage();
+    expect(faux.ordres.at(-1)).toEqual({ methode: 'Fetch.enable', options: { patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }] } });
+    const arrivee = async (requestId: string, url: string, frameId = 'page'): Promise<unknown> => {
+      faux.cdp['Fetch.requestPaused']!({ requestId, frameId, request: { url } });
+      await vi.waitFor(() => expect(JSON.stringify(faux.ordres.at(-1))).toContain(requestId));
+      return faux.ordres.at(-1);
+    };
+    expect(await arrivee('r1', 'https://site.test/fiche')).toEqual({ methode: 'Fetch.continueRequest', options: { requestId: 'r1' } });
+    expect(await arrivee('r2', 'https://site.test/interdit/a')).toEqual({ methode: 'Fetch.failRequest', options: { requestId: 'r2', errorReason: 'BlockedByClient' } });
+    expect(await arrivee('r3', 'https://injoignable.test/')).toMatchObject({ methode: 'Fetch.failRequest' });
+    faux.cdp['Page.frameAttached']!({ frameId: 'cadre' });
+    expect(await arrivee('r4', 'https://site.test/interdit/a', 'cadre')).toMatchObject({ methode: 'Fetch.continueRequest' });
+  });
+
+  it('une fenêtre ouverte par le site n’a pas de garde : rien n’est demandé', async () => {
+    contexte = await createContext();
+    faux.robots['https://site.test/robots.txt'] = { statut: 404 };
+    expect(await naviguer('https://site.test/')).toBe('lue');
+    expect(await naviguer('https://site.test/', true, 'document', {})).toBe('refusee');
   });
 
   it.each([['Disallow: /cgi-bin', 'failed', 1], ['Disallow: /prive', 'success', 2]])('societe.com : « %s »', async (regle, statut, appels) => {

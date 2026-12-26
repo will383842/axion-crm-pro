@@ -26,6 +26,12 @@ final class SiteLocal
         $dossier = sys_get_temp_dir() . '/site-local-' . bin2hex(random_bytes(6));
         mkdir($dossier);
         file_put_contents($dossier . '/pages.json', '{}');
+        // Certificat d'essai, créé sur place : le même port répond aussi en HTTPS (la recherche de sites ne demande que du https).
+        $cle = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
+        $demande = openssl_csr_new(['commonName' => 'exemple.test'], $cle);
+        openssl_x509_export(openssl_csr_sign($demande, null, $cle, 1), $certificat);
+        openssl_pkey_export($cle, $clePem);
+        file_put_contents($dossier . '/tls.pem', $certificat . $clePem);
         $processus = proc_open([PHP_BINARY, __DIR__ . '/faux_site_http.php', $dossier], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', $dossier . '/erreurs.log', 'w']], $tuyaux);
         for ($i = 0; $i < 500 && ! is_file($dossier . '/port'); $i++) {
             usleep(10_000);

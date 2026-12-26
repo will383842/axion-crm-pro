@@ -1,4 +1,4 @@
-import { chromium, type Browser, type BrowserContext } from 'playwright';
+import { chromium, type Browser, type BrowserContext, type Page, type Request } from 'playwright';
 import pino from 'pino';
 import { userAgent } from '../config/agent';
 import { jugeRobots } from '../utils/robots';
@@ -30,6 +30,38 @@ export async function getBrowser(): Promise<Browser> {
   return _browser;
 }
 
+/**
+ * `ctx.route` ne voit que la PREMIÈRE adresse d'une redirection : l'arrivée partait sans être jugée (constaté dans un vrai Chromium). Ici,
+ * Chromium met en pause chaque document juste avant de le demander, redirections comprises, et ne repart que si robots.txt le permet.
+ * Seule la page elle-même est jugée : ni les cadres, ni (comme `ctx.route`) les images, scripts et styles.
+ */
+async function jugerChaqueSaut(ctx: BrowserContext, page: Page, permis: (url: string) => Promise<boolean>): Promise<void> {
+  const cdp = await ctx.newCDPSession(page);
+  // Tout document qui n'est pas un cadre CONNU est jugé : au doute, robots.txt décide.
+  const cadres = new Set<string>();
+  cdp.on('Page.frameAttached', (e) => void cadres.add(e.frameId));
+  cdp.on('Fetch.requestPaused', (e) => {
+    void (async () => {
+      if (!cadres.has(e.frameId) && !(await permis(e.request.url))) {
+        log.info({ hote: new URL(e.request.url).hostname }, 'Page refusée par robots.txt : non visitée');
+        await cdp.send('Fetch.failRequest', { requestId: e.requestId, errorReason: 'BlockedByClient' });
+      } else await cdp.send('Fetch.continueRequest', { requestId: e.requestId });
+    })().catch(() => undefined); // page fermée entre-temps : la demande reste en pause, elle ne part pas
+  });
+  await cdp.send('Page.enable');
+  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }] });
+}
+
+/** La page dont cette demande est la navigation principale ; `null` : une fenêtre que le site vient d'ouvrir ; `undefined` : autre demande. */
+function pageDemandee(req: Request): Page | null | undefined {
+  if (!req.isNavigationRequest()) return undefined;
+  try {
+    return req.frame().parentFrame() === null ? req.frame().page() : undefined;
+  } catch {
+    return null; // Playwright ne connaît pas encore cette fenêtre
+  }
+}
+
 export async function createContext(opts: LaunchOpts = {}): Promise<BrowserContext> {
   const browser = await getBrowser();
   const ctx = await browser.newContext({
@@ -49,11 +81,21 @@ export async function createContext(opts: LaunchOpts = {}): Promise<BrowserConte
     const r = await ctx.request.get(url, { maxRedirects: 0, timeout: 10_000 });
     return { statut: r.status(), corps: await r.text(), vers: r.headers()['location'] };
   });
+  // Une page n'est rendue qu'une fois sa garde posée ; une fenêtre ouverte par un site n'en a pas : elle ne demande rien.
+  const gardees = new WeakSet<Page>();
+  const nouvellePage = ctx.newPage.bind(ctx);
+  ctx.newPage = async () => {
+    const page = await nouvellePage();
+    await jugerChaqueSaut(ctx, page, permis);
+    gardees.add(page);
+    return page;
+  };
   await ctx.route('**/*', async (route) => {
     const req = route.request();
     if (blockTypes.has(req.resourceType() as never)) return route.abort();
     // V1-17 : une page que robots.txt refuse n'est jamais demandée (la page principale ; pas ses ressources).
-    if (req.isNavigationRequest() && req.frame().parentFrame() === null && !(await permis(req.url()))) {
+    const page = pageDemandee(req);
+    if (page !== undefined && !(page !== null && gardees.has(page) && (await permis(req.url())))) {
       log.info({ hote: new URL(req.url()).hostname }, 'Page refusée par robots.txt : non visitée');
       return route.abort('blockedbyclient');
     }

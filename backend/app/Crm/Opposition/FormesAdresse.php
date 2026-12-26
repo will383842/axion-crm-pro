@@ -78,6 +78,22 @@ final class FormesAdresse
         return array_values(array_unique(array_map('strtolower', [$minuscule, trim($brute), $premiere, mb_strtoupper($minuscule)])));
     }
 
+    /** {@see self::casses()}, en un tableau SQL à comparer par `= ANY(?::citext[])`. */
+    public static function cassesSql(string $brute): string
+    {
+        return '{' . implode(',', array_map(static fn (string $a): string => '"' . addcslashes($a, '"\\') . '"', self::casses($brute))) . '}';
+    }
+
+    /**
+     * Ce que `empreinte_adresse_sql` calcule pour chacune de ces casses. Pour CHERCHER seulement : l'empreinte enregistrée reste celle de la forme minuscule.
+     *
+     * @return non-empty-list<string>
+     */
+    public static function empreintesEnBase(string $brute): array
+    {
+        return array_map(static fn (string $a): string => hash('sha256', $a), self::casses($brute));
+    }
+
     /**
      * Le domaine d'une adresse sous toutes ses formes (sans point final), pour le registre de domaines.
      *

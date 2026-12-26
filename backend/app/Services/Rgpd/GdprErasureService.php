@@ -350,7 +350,7 @@ class GdprErasureService
         $relever = static fn () => $vues->noterPersonne(EffacementCoordonneesFiches::telephonesDesContacts($email), EffacementCoordonneesFiches::clesNomDesContacts($email));
         $relever();
         $personKey = CleDePersonne::pour($email);
-        $casses = '{' . implode(',', array_map(static fn (string $a): string => '"' . addcslashes($a, '"\\') . '"', FormesAdresse::casses($email))) . '}';
+        $casses = FormesAdresse::cassesSql($email);
         $parties = [];
         $espaces = EffacementCoordonneesFiches::espaces();
         sort($espaces);
@@ -364,8 +364,8 @@ class GdprErasureService
                 $siennes = [...$vues->ids($espace), ...$memeCle, ...$transmissions->relever($espace, $email)['fiches']];
                 [$traces, $valeurs] = TransmissionsDuDemandeur::traces($espace, $email);
                 // Jointe aux traces de l'espace, une ligne toujours présente : une seule lecture par espace pour les deux.
-                $lues = DB::select("SELECT t.*, j.* FROM ({$traces}) t LEFT JOIN (SELECT id, 'presse:' || id AS repere, contact_id, phone, created_at, email = ?::citext AND deleted_at IS NULL AS relie, " . PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)") . ' AS nom
-                    FROM journalists WHERE workspace_id = ? AND (email = ?::citext OR contact_id = ANY(?::bigint[]))) j ON true', [...$valeurs, $email, $espace, $email, '{' . implode(',', $siennes) . '}']);
+                $lues = DB::select("SELECT t.*, j.* FROM ({$traces}) t LEFT JOIN (SELECT id, 'presse:' || id AS repere, contact_id, phone, created_at, email = ANY(?::citext[]) AND deleted_at IS NULL AS relie, " . PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)") . ' AS nom
+                    FROM journalists WHERE workspace_id = ? AND (email = ANY(?::citext[]) OR contact_id = ANY(?::bigint[]))) j ON true', [...$valeurs, $casses, $espace, $casses, '{' . implode(',', $siennes) . '}']);
                 $vues->traces[$espace] = $lues[0];
                 $presse = array_values(array_filter($lues, static fn (stdClass $l): bool => $l->id !== null));
                 $vues->presse = array_column($presse, null, 'id') + $vues->presse;
@@ -448,7 +448,7 @@ class GdprErasureService
         $email = mb_strtolower(trim($email));
 
         return DB::table('personnes')->where(function (Builder $q) use ($email): void {
-            $q->where('email', $email)->orWhere('email_hash', hash('sha256', $email));
+            $q->whereIn('email', FormesAdresse::casses($email))->orWhere('email_hash', hash('sha256', $email));
         });
     }
 }

@@ -631,3 +631,11 @@ test('coordonnée remplacée : une valeur effacée hors de ce contrôle, avant o
     $quand === 'après' && $aLaMain('2025-06-20 12:00:00');
     expect(dtPasser('2026-12-15 12:00:00'))->toBe(['validees' => 0, 'journal' => 0, 'gardees' => 1])->and(dtLire($id)->charge)->toContain('Jeanne');
 })->with(['avant', 'après']);
+
+test('coordonnée remplacée : le contrôle à 90 jours ne vaut pas pour un geste plus récent, effacé ensuite sans lui', function () {
+    [$id] = dtRemplacante();
+    dtJournal($id, '2025-06-01 12:00:00', ['champ' => 'email', 'valeur_avant' => 'recente@example.test', 'valeur_apres' => 'jeanne@exemple.test']);
+    expect(dtPasser('2025-06-15 12:00:00')['journal'])->toBe(1);
+    DB::select("SELECT reseau_enrichissements_journal_effacer('2025-06-10 12:00:00'::timestamptz, ?::bigint)", [$id]);
+    expect(dtPasser('2026-12-15 12:00:00'))->toBe(['validees' => 0, 'journal' => 0, 'gardees' => 1])->and(dtLire($id)->charge)->toContain('Jeanne');
+});

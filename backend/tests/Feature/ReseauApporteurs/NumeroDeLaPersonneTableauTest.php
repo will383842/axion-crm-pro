@@ -645,10 +645,10 @@ test('ligne de Zoe refusée ou validée, vidée à l’échéance, puis elle s�
 })->with(['refusee', 'validee'])->with(['presse', 'presse d’un autre espace', 'candidature'])->with(['vidée' => true, 'témoin, pas vidée' => false])->with(['propriétaire', 'applicatif']);
 
 /** @return array{siens: bool, autre: bool, compte: int} le numéro de la fiche est-il opposé, celui de l'autre fiche aussi, et combien reste à vérifier */
-function nptLigneCorrigee(array $recue, array $corrigee, string $lieu, bool $videe, string $role, ?string $autre = null): array
+function nptLigneCorrigee(array $recue, array $corrigee, string $lieu, bool $videe, string $role, ?string $autre = null, string $fiche = 'Zoe Exemple'): array
 {
     $ws = test()->espaces['courant'];
-    nptFicheDe('Zoe Exemple', $lieu, NPT_PAUL);
+    nptFicheDe($fiche, $lieu, NPT_PAUL);
     $autre === null || nptFicheDe($autre, 'presse d’un autre espace', NPT_MARIE);
     $id = B::file($ws, ['statut' => 'refusee', 'decidee_par' => (string) test()->par->id, 'decidee_le' => '2025-01-01 12:00:00', 'updated_at' => '2025-01-01 12:00:00'], $recue + NPT_ZOE + ['telephone' => null]);
     B::dans($ws, fn () => DB::update('UPDATE reseau_enrichissements SET charge = charge || ?::jsonb WHERE id = ?', [json_encode(['personne_corrigee' => $corrigee + NPT_ZOE + ['telephone' => null]]), $id]));
@@ -671,6 +671,18 @@ test('nom corrigé puis ligne vidée : le numéro de la personne est opposé, co
 test('nom corrigé, et une fiche d’un nom que la ligne ne porte pas : elle reste un doute, rien n’est opposé', function (string $role) {
     expect(nptLigneCorrigee(['nom' => 'Exmeple'], [], 'presse', true, $role, 'Paul Voisin'))->toBe(['siens' => false, 'autre' => false, 'compte' => 2]);
 })->with(['propriétaire', 'applicatif']);
+
+test('ligne reçue au nom de Paul puis corrigée en Zoe : la seule fiche de Paul reste un doute, vidée ou non', function (string $lieu, bool $videe, string $role) {
+    expect(nptLigneCorrigee(['prenom' => 'Paul', 'nom' => 'Voisin'], [], $lieu, $videe, $role, fiche: 'Paul Voisin'))->toBe(['siens' => false, 'autre' => false, 'compte' => $videe || $lieu === 'candidature' ? 1 : 2]); // avec une fiche presse, la ligne encore là compte aussi
+})->with(['presse', 'presse d’un autre espace', 'candidature'])->with(['vidée' => true, 'témoin, pas vidée' => false])->with(['propriétaire', 'applicatif']);
+
+test('la même ligne, et la seule fiche de Zoe : son numéro est opposé, vidée ou non', function (bool $videe) {
+    expect(nptLigneCorrigee(['prenom' => 'Paul', 'nom' => 'Voisin'], [], 'presse', $videe, 'applicatif'))->toBe(['siens' => true, 'autre' => false, 'compte' => 0]);
+})->with(['vidée' => true, 'témoin, pas vidée' => false]);
+
+test('fiche restée à l’orthographe reçue, avant correction : même réponse, vidée ou non', function (bool $videe) {
+    expect(nptLigneCorrigee(['nom' => 'Exmeple'], [], 'presse', $videe, 'applicatif', fiche: 'Zoe Exmeple'))->toBe(['siens' => false, 'autre' => false, 'compte' => $videe ? 1 : 2]);
+})->with(['vidée' => true, 'témoin, pas vidée' => false]);
 
 test('nom ET adresse corrigés : à l’ancienne adresse, le nom exact reste un doute, vidée ou non', function (bool $videe) {
     expect(nptLigneCorrigee(['nom' => 'Exmeple'], ['email' => 'corrigee@example.test'], 'presse', $videe, 'applicatif')['siens'])->toBeFalse();

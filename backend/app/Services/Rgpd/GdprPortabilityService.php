@@ -56,7 +56,7 @@ class GdprPortabilityService
         // L'adresse telle qu'on la compare, et les autres casses qu'une ligne ancienne peut garder ; leurs empreintes aussi.
         $adresses = FormesAdresse::casses($subjectEmail);
         $email = $adresses[0];
-        $empreintes = array_map(static fn (string $a): string => hash('sha256', $a), $adresses);
+        $empreintes = FormesAdresse::empreintesEnBase($subjectEmail);
         $espace = WorkspaceContext::current();
         $ici = static fn (Builder $q): Builder => $espace === null ? $q : $q->where('workspace_id', $espace);
 
@@ -363,7 +363,9 @@ class GdprPortabilityService
 
         // Une note peut parler de l'autre personne, y compris celle de la demande en cours : dès que quelque chose est retenu, seul reste le bilan technique de
         // celle-ci. Le choix des fiches, lui, reste toujours entre nous.
-        $reserve = $partagee || $retenus > 0;
+        // Masqué sans être compté : l'autre version d'une transmission, la proposition d'un autre, un échange avec quelqu'un d'autre. La note en dirait plus.
+        $reserve = $partagee || $retenus > 0 || $dAutrui !== [] || in_array(true, array_column($transmises['lignes'], 'autre_version_non_montree'), true)
+            || in_array(DonneesDeTiers::CONTENU_MASQUE, array_column($data['activities'], 'content'), true);
         $data['rgpd_requests'] = array_map(static function (stdClass $l) use ($email, $reserve, $demande, &$retenus): array {
             $metadata = array_diff_key((array) json_decode((string) $l->metadata, true), ['designations' => 1]);
             if ($reserve) {

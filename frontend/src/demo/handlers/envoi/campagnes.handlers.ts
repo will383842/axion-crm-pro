@@ -49,6 +49,7 @@ const BLOCAGES_DEMO: Record<string, { statut: Campagne['statut']; blocage: { cod
       ['segment_incomplet', 'programmee', 'Le segment choisi est en cours de calcul : son nombre de membres est provisoire. La campagne attend et reprendra seule quand le segment sera complet.'],
       ['frein_arret_general', 'en_cours', 'L’arrêt général est armé pour cet espace : rien ne part tant qu’il n’est pas levé.'],
       ['frein_pause_automatique', 'en_cours', 'Une pause automatique est active (réputation ou chauffe) : rien ne part tant qu’elle n’est pas levée.'],
+      ['domaine_non_regle', 'en_cours', 'Le domaine nouveau.exemple n’est pas réglé : il arrête l’envoi de tout l’espace. Terminez ses réglages DNS, puis relancez le contrôle (Envoi, Domaines).'],
       ['sequence_en_pause', 'en_cours', 'La séquence de la campagne est en pause : reprenez la campagne pour relancer les envois.'],
     ] as const
   ).map(([code, statut, message]) => [`cmp-blq-${code}`, { statut, blocage: { code, message } }]),

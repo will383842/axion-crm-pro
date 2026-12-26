@@ -23,9 +23,12 @@ const ETATS: Record<CanalFiche['etat'], { libelle: string; ton: StatusTone }> = 
 };
 const MOTIFS: Record<string, string> = { stop: 'désinscription', art21: 'droit d’opposition', liste_refus: 'liste de refus', registre: 'registre d’opposition' };
 const GESTES: Record<Cible, { bouton: string; portee: string }> = {
-  email: { bouton: 'Mettre l’e-mail à l’écart', portee: 'Plus aucun e-mail ne partira vers cette personne.' },
+  email: { bouton: 'Mettre l’e-mail à l’écart', portee: 'Plus aucun e-mail ne partira vers cette personne, et il ne faudra plus l’appeler.' },
   telephone: { bouton: 'Mettre le téléphone à l’écart (appel et SMS)', portee: 'Les appels et les SMS sont fermés ensemble.' },
 };
+
+/** Le geste est-il déjà inscrit ? Un STOP ferme l'appel sans inscrire de refus au téléphone : le geste, qui protège aussi le numéro, reste alors offert. */
+const inscrit = (c: CanalFiche) => c.etat === 'oppose' && (c.ecartable !== 'telephone' || c.motifs.includes('registre'));
 
 export function CanauxFiche({ personKey, canauxFiche, peutEcarter }: { personKey: string; canauxFiche: CanalFiche[]; peutEcarter: boolean }) {
   const client = useQueryClient();
@@ -51,9 +54,9 @@ export function CanauxFiche({ personKey, canauxFiche, peutEcarter }: { personKey
   };
   const retenue = useFermetureRetenue(ecarter.isPending, fermer, ecarter.isPaused);
   const vises = canaux.filter((c) => (cible === 'telephone' ? c.canal === 'appel' || c.canal === 'sms' : c.canal === cible));
-  useConfirmeParRelecture(ecarter, vises.length > 0 && vises.every((c) => c.etat === 'oppose'), () => { toast.success('Mise à l’écart enregistrée'); fermer(); });
+  useConfirmeParRelecture(ecarter, vises.length > 0 && vises.every(inscrit), () => { toast.success('Mise à l’écart enregistrée'); fermer(); });
   const cibles = peutEcarter
-    ? (Object.keys(GESTES) as Cible[]).filter((c) => canaux.some((k) => k.ecartable === c && k.etat !== 'oppose'))
+    ? (Object.keys(GESTES) as Cible[]).filter((c) => canaux.some((k) => k.ecartable === c && !inscrit(k)))
     : [];
 
   return (
@@ -66,6 +69,7 @@ export function CanauxFiche({ personKey, canauxFiche, peutEcarter }: { personKey
               <div className="min-w-0">
                 <div className="font-medium text-slate-900 dark:text-white">{CANAUX[c.canal]}</div>
                 <div className="break-all">{c.valeur ?? '—'}</div>
+                {c.canal === 'appel' && c.valeur !== null && c.etat !== 'ouvert' ? <div className="font-medium text-rose-800 dark:text-rose-200">Ne pas appeler</div> : null}
                 {c.motifs.length > 0 ? <div className="text-slate-500">Motif : {c.motifs.map((m) => MOTIFS[m] ?? 'autre').join(', ')}</div> : null}
               </div>
               <StatusPill tone={ETATS[c.etat].ton}>{ETATS[c.etat].libelle}</StatusPill>

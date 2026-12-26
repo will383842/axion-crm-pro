@@ -24,6 +24,17 @@ final class LecteurOppositions
     /** Canal d'enregistrement → source du contrat (page et en-tête « un clic » sont deux gestes du même lien). */
     public const SOURCE = 'lien';
 
+    /** La relève range sous un même canal le STOP reçu par courriel et la plainte : seule la plainte est aussi une suppression. */
+    public const SOURCE_SQL = "CASE WHEN o.canal IN ('page', 'one_click') THEN 'lien'
+        WHEN o.canal = 'releve' AND EXISTS (SELECT 1 FROM email_suppressions s WHERE s.email_hash = o.empreinte_adresse AND s.reason = 'complaint') THEN 'plainte' ELSE 'reponse_stop' END";
+
+    private const MOTIFS = ['lien' => 'Désinscription depuis le lien du message', 'reponse_stop' => 'STOP reçu en réponse à un message', 'plainte' => 'Message signalé comme indésirable'];
+
+    public static function motif(string $source, ?string $canal): string
+    {
+        return $canal === 'one_click' ? 'Désinscription en un clic depuis l’en-tête du message' : self::MOTIFS[$source] ?? self::MOTIFS['lien'];
+    }
+
     /**
      * @param  bool  $liensSeuls  vrai : seulement les désinscriptions par lien (`GET /envoi/desinscriptions`), jamais le registre manuel
      * @return array{data: list<array<string, mixed>>, total: int}
@@ -31,7 +42,7 @@ final class LecteurOppositions
     public function page(string $workspaceId, ?string $recherche, int $page, int $parPage, bool $voirAdresses, bool $liensSeuls = false): array
     {
         $liens = $this->base($workspaceId)->selectRaw(
-            "o.id AS numero, 'adresse' AS portee, NULL::text AS valeur, NULL::text AS valeur_chiffree, c.email::text AS email_fiche, o.canal, NULL::text AS motif, 'lien' AS source, o.enregistree_le AS survenue_le",
+            "o.id AS numero, 'adresse' AS portee, NULL::text AS valeur, NULL::text AS valeur_chiffree, c.email::text AS email_fiche, o.canal, NULL::text AS motif, " . self::SOURCE_SQL . ' AS source, o.enregistree_le AS survenue_le',
         );
         $manuel = DB::table('envoi_oppositions_registre')->where('workspace_id', $workspaceId)->selectRaw(
             'id AS numero, portee, valeur, valeur_chiffree, NULL::text AS email_fiche, NULL::text AS canal, motif, source, cree_le AS survenue_le',
@@ -56,7 +67,7 @@ final class LecteurOppositions
 
         $data = [];
         foreach ($lignes as $l) {
-            $lien = $l->source === self::SOURCE;
+            $lien = $l->canal !== null;
             $email = $l->email_fiche === null ? null : (string) $l->email_fiche;
             $numero = null;
             if (! $lien && $l->valeur_chiffree !== null) {
@@ -91,12 +102,12 @@ final class LecteurOppositions
         $debutDuMois = Carbon::now()->startOfMonth();
         $liens = DB::table('envoi_oppositions')->where('workspace_id', $workspaceId);
         $manuel = DB::table('envoi_oppositions_registre')->where('workspace_id', $workspaceId);
-        $ceMoisParLien = (clone $liens)->where('enregistree_le', '>=', $debutDuMois)->count();
+        $ceMois = (clone $liens)->where('enregistree_le', '>=', $debutDuMois);
 
         return [
             'total' => (clone $liens)->count() + (clone $manuel)->count(),
-            'ce_mois' => $ceMoisParLien + (clone $manuel)->where('cree_le', '>=', $debutDuMois)->count(),
-            'ce_mois_par_lien' => $ceMoisParLien,
+            'ce_mois' => (clone $ceMois)->count() + (clone $manuel)->where('cree_le', '>=', $debutDuMois)->count(),
+            'ce_mois_par_lien' => (clone $ceMois)->whereIn('canal', ['page', 'one_click'])->count(),
             'domaines_entiers' => (clone $manuel)->where('portee', 'domaine')->count(),
             'organisations' => (clone $manuel)->where('portee', 'organisation')->count(),
         ];

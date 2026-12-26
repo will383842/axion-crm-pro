@@ -4,14 +4,17 @@ namespace App\Envoi\Campagnes;
 
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\FeuVert\ListeFeuVert;
+use App\Envoi\JourEnvoi;
 use App\Services\Audiences\SuiviCalcul;
+use Carbon\CarbonImmutable;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
 
 /**
  * B8-A — « campagne bloquée, pourquoi ». LECTURE SEULE : aucune écriture, aucun geste. À appeler DANS un `WorkspaceContext::run`.
  * Une campagne `programmee`, `en_cours` ou `en_pause` reçoit au plus UNE raison, la première vraie dans cet ordre fermé :
- * reglage_non_applique, preparation_bloquee, aucun_destinataire, segment_incomplet, frein_arret_general, frein_pause_automatique, sequence_en_pause.
+ * reglage_non_applique, preparation_bloquee, aucun_destinataire, segment_incomplet, frein_arret_general, frein_pause_automatique, domaine_non_regle, sequence_en_pause.
  * Tout autre statut : null. Un nombre CONSTANT de requêtes par page (matérialisations, derniers gestes, freins : une lecture chacun).
  * Aucune adresse, aucun nom de personne dans les messages.
  */
@@ -132,7 +135,9 @@ final class RaisonBlocage
             if ($freins['arret_general']) {
                 $sortie[$c->id] = ['code' => 'frein_arret_general', 'message' => 'L’arrêt général est armé pour cet espace : rien ne part tant qu’il n’est pas levé.'];
             } elseif ($freins['pause_automatique']) {
-                $sortie[$c->id] = ['code' => 'frein_pause_automatique', 'message' => 'Une pause automatique est active (réputation ou chauffe) : rien ne part tant qu’elle n’est pas levée.'];
+                $sortie[$c->id] = ['code' => 'frein_pause_automatique', 'message' => $freins['absence_seule'] ? 'Le mode absence est actif : rien ne part tant qu’il n’est pas levé, dans les réglages d’envoi.' : 'Une pause automatique est active (réputation ou chauffe) : rien ne part tant qu’elle n’est pas levée.'];
+            } elseif ($freins['domaines'] !== []) {
+                $sortie[$c->id] = ['code' => 'domaine_non_regle', 'message' => self::messageDomaines($freins['domaines'])];
             } elseif ($c->statut === 'en_cours' && ($dernier[(string) $c->sequence_id] ?? null) === 'pause') {
                 $sortie[$c->id] = ['code' => 'sequence_en_pause', 'message' => 'La séquence de la campagne est en pause : reprenez la campagne pour relancer les envois.'];
             }
@@ -158,13 +163,55 @@ final class RaisonBlocage
         return self::MESSAGES_MOTIF[(string) $motif] ?? 'La préparation de la campagne est bloquée.';
     }
 
-    /** @return array{arret_general: bool, pause_automatique: bool} */
+    /** @return array{arret_general: bool, pause_automatique: bool, absence_seule: bool, domaines: list<string>} */
     private function freins(string $ws): array
     {
+        $pauses = app(DepotChauffe::class)->pausesActives($ws, new DateTimeImmutable('now'));
+
         return [
             'arret_general' => app(DepotSocle::class)->toutArreter($ws),
-            'pause_automatique' => app(DepotChauffe::class)->pausesActives($ws, new DateTimeImmutable('now')) !== [],
+            'pause_automatique' => $pauses !== [],
+            'absence_seule' => array_filter($pauses, static fn (object $p): bool => $p->motif !== 'absence') === [],
+            'domaines' => self::domainesNonRegles($ws),
         ];
+    }
+
+    /**
+     * Les domaines qui arrêtent l'envoi de TOUT l'espace : jamais contrôlés, dernier contrôle DNS en échec, en pause ou trop vieux, comme le lit
+     * `ListeFeuVert::motifsDeNePasContinuer` (un domaine à adaptateur réel : contrôle du jour). Envoi réel fermé : ce n'est pas le domaine qui retient, vide.
+     *
+     * @return list<string>
+     */
+    private static function domainesNonRegles(string $ws): array
+    {
+        if (! (bool) config('envoi.reel_actif')) {
+            return [];
+        }
+        $jour = JourEnvoi::de()->format('Y-m-d');
+        $non = [];
+        foreach (DB::select(
+            'SELECT COALESCE(d.nom, c.domaine) AS nom, d.adaptateur, c.pret AND NOT c.pause AS vert, c.controle_le FROM (SELECT nom, adaptateur FROM envoi_domaines WHERE workspace_id = ?) d
+               FULL JOIN (SELECT DISTINCT ON (domaine) domaine, pret, pause, controle_le FROM envoi_controles_dns WHERE workspace_id = ? ORDER BY domaine, controle_le DESC, id DESC) c ON c.domaine = d.nom ORDER BY 1',
+            [$ws, $ws],
+        ) as $l) {
+            $le = $l->controle_le === null ? null : CarbonImmutable::parse((string) $l->controle_le);
+            // Contrôlé mais plus dans l'espace (adaptateur nul) : le feu vert lit encore son dernier contrôle, sans regarder sa date.
+            $recent = $l->adaptateur === null || $le !== null && ($l->adaptateur === 'faux' ? $le->diffInSeconds(CarbonImmutable::now()) <= ListeFeuVert::CONTINUER_DNS_SECONDES
+                : JourEnvoi::de($le->toDateTimeImmutable())->format('Y-m-d') === $jour);
+            if (! $recent || ! $l->vert) {
+                $non[] = (string) $l->nom;
+            }
+        }
+
+        return $non;
+    }
+
+    /** @param  non-empty-list<string>  $noms */
+    private static function messageDomaines(array $noms): string
+    {
+        $cites = implode(', ', array_map(static fn (string $n): string => mb_strimwidth($n, 0, 50, '…'), array_slice($noms, 0, 2))) . (count($noms) > 2 ? ' et ' . (count($noms) - 2) . ' autre(s)' : '');
+
+        return (count($noms) > 1 ? "Les domaines {$cites} ne sont pas réglés : ils arrêtent" : "Le domaine {$cites} n’est pas réglé : il arrête") . ' l’envoi de tout l’espace. Terminez ses réglages DNS, puis relancez le contrôle (Envoi, Domaines).';
     }
 
     /** @param  list<string>  $valeurs */

@@ -184,9 +184,12 @@ class PersonTimelineController extends ConsoleController
             $adresseFermee = false;
             try {
                 $ligne = ['email' => $courriel, 'siren' => is_string($c->siren) ? $c->siren : null];
-                $v = (new StatutOpposition)->pourLignes($workspaceId, [$c->id => $ligne]);
-                $oppose = ($v[$c->id]['opposee'] ?? true) === true; // sans verdict : échec fermé
-                $adresseFermee = $oppose && (new StatutOpposition)->adresseSeuleFermee($workspaceId, $ligne);
+                // Point de sauvegarde : une lecture en échec ferme l'écriture, elle ne casse pas la fiche.
+                [$oppose, $adresseFermee] = DB::transaction(static function () use ($workspaceId, $ligne): array {
+                    $oppose = (new StatutOpposition)->pourLignes($workspaceId, [$ligne])[0]['opposee'];
+
+                    return [$oppose, $oppose && (new StatutOpposition)->adresseSeuleFermee($workspaceId, $ligne)];
+                });
             } catch (\Throwable) {
                 $oppose = true;
             }
@@ -203,7 +206,9 @@ class PersonTimelineController extends ConsoleController
             $affaire = $c->company_id !== null && DB::table('deals')->where('workspace_id', $workspaceId)->where('company_id', $c->company_id)
                 ->whereIn('etape', ['rendez_vous', 'devis', 'gagne'])->exists();
             $telephone = (new EtatAppel)->pourContact($workspaceId, (int) $c->id);
-            $toutOppose = $canaux !== [] && count(array_filter($canaux, static fn (array $k): bool => $k['etat'] === 'oppose')) === count($canaux);
+            // « Écartée » : un refus propre à CHAQUE canal. Un STOP par e-mail ferme l'appel sans être un refus au téléphone : il ne suffit pas ici.
+            $toutOppose = $canaux !== [] && count(array_filter($canaux, static fn (array $k): bool => $k['etat'] === 'oppose'
+                && (! in_array($k['canal'], ['appel', 'sms'], true) || array_intersect($k['motifs'], ['registre', 'art21']) !== []))) === count($canaux);
 
             return [
                 'contact_id' => (int) $c->id,

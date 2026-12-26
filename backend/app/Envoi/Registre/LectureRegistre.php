@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -93,6 +94,64 @@ final class LectureRegistre
         }
 
         return $sortie;
+    }
+
+    /**
+     * Dossier d'accès (art. 15) : tous les envois faits à ces adresses, objet et texte compris, pour la PERSONNE elle-même. `$livrable` décide AVANT tout
+     * déchiffrement ; une ligne refusée est rendue nulle, pour être comptée. Boîte externe : le texte n'est lu que par son titulaire, jamais ici.
+     * Chaque texte lu est journalisé au nom de qui prépare le dossier.
+     *
+     * @param  list<string>  $adresses  les écritures d'une seule et même adresse
+     * @param  \Closure(\stdClass): bool  $livrable
+     * @return list<array{envoye_le: string, origine: string, statut: string, objet: ?string, texte: ?string}|null>
+     *
+     * @throws CleEmpreinteAbsente
+     */
+    public function pourLaPersonne(string $ws, array $adresses, ?string $auteur, string $motif, \Closure $livrable): array
+    {
+        $parEmpreinte = [];
+        foreach ($adresses as $a) {
+            $parEmpreinte[EmpreinteRegistre::calculer($ws, $a)] ??= $a;
+        }
+        $lignes = WorkspaceContext::run($ws, fn () => $this->requete($ws)->addSelect('r.contact_id', 'r.journaliste_id')
+            ->whereIn('r.empreinte_destinataire', array_keys($parEmpreinte))->orderBy('r.parti_le')->orderBy('r.id')->get());
+        $sortie = $lus = [];
+        foreach ($lignes as $l) {
+            if (! $livrable($l)) {
+                $sortie[] = null;
+
+                continue;
+            }
+            $texte = $this->texteDuDossier($ws, $parEmpreinte[$l->empreinte_destinataire], $l);
+            if ($texte['statut'] === 'ok' && $auteur !== null) {
+                $lus[] = ['workspace_id' => $ws, 'user_id' => $auteur, 'contenu_id' => $l->contenu_id, 'portee' => 'objet_texte', 'motif' => $motif];
+            }
+            $sortie[] = ['envoye_le' => Carbon::parse((string) $l->parti_le)->toIso8601String(), 'origine' => (string) $l->origine] + $texte;
+        }
+        WorkspaceContext::run($ws, static fn () => array_map(static fn (array $lot): bool => DB::table('envoi_lectures_contenu')->insert($lot), array_chunk($lus, 500)));
+
+        return $sortie;
+    }
+
+    /** @return array{statut: string, objet: ?string, texte: ?string} */
+    private function texteDuDossier(string $ws, string $personne, \stdClass $l): array
+    {
+        $statut = match (true) {
+            $l->contenu_id === null => 'sans_contenu',
+            $l->origine === 'boite_externe' => 'boite_personnelle',
+            $l->masque_le !== null => 'masque',
+            default => 'ok',
+        };
+        try {
+            return ['statut' => $statut] + ($statut !== 'ok' ? ['objet' => null, 'texte' => null] : [
+                'objet' => $this->coffre->dechiffrer($ws, $personne, (string) $l->objet_chiffre),
+                'texte' => self::nettoyer($this->coffre->dechiffrer($ws, $personne, (string) $l->texte_chiffre)),
+            ]);
+        } catch (CleDetruite) {
+            return ['statut' => 'cle_detruite', 'objet' => null, 'texte' => null];
+        } catch (\RuntimeException) {
+            return ['statut' => 'illisible', 'objet' => null, 'texte' => null];
+        }
     }
 
     /**

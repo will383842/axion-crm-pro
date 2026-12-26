@@ -12,6 +12,15 @@ export function libelleBloquants(r: Recap): string {
   return `${r.bloquants_restants} point${r.bloquants_restants > 1 ? 's' : ''} bloquant${r.bloquants_restants > 1 ? 's' : ''} à lever`;
 }
 
+/**
+ * Le même nombre de points bloquants partout sur l'écran : ceux qui empêchent d'accorder. L'interrupteur d'exploitation, que le feu vert ne touche
+ * jamais, n'en est pas ; s'il reste seul, on ne parle pas de point « non évalué ».
+ */
+export function libelleBloquantsDe(r: Recap & { points: ReadonlyArray<PointBloquant> }): string {
+  const rouges = bloquantsRouges(r.points);
+  return rouges === 0 && r.bloquants_restants > 0 ? libelleAccord(0) : libelleBloquants({ ...r, bloquants_restants: rouges });
+}
+
 /** En démonstration, marquer un point « fait » ne change rien de réel : on le dit. */
 export function avertissementDemo(demo: boolean): string | null {
   return demo ? 'Démonstration : marquer un point « fait » n’a aucun effet réel (aucun envoi, aucune vérification).' : null;

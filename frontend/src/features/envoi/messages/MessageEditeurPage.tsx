@@ -7,11 +7,11 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Link, useNavigate, useParams } from '@tanstack/react-router';
+import { Link, useBlocker, useNavigate, useParams } from '@tanstack/react-router';
 import { Plus, Send, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button, PageHeader, QueryErrorState, RelecturePerdue, Skeleton } from '@/components/ui';
-import { CREATION_PERDUE, GESTE_PERDU, reponsePerdue } from '@/lib/api';
+import { CREATION_PERDUE, GESTE_PERDU, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { Bloc, CHAMP, Interrupteur } from '../creation/composants';
 import { useContexte, useGestesMessages, useMessagesTypes, useMessageType, type MessageTypeEtat } from '../creation/api';
@@ -38,8 +38,11 @@ function depuisMessage(m: MessageTypeEtat | null, corpsPropose: string): Brouill
   return { nom: m.nom, objet: v.objet, objetB: v.objet_b ?? null, corps: v.corps, bloc: m.bloc_information };
 }
 
+const QUITTER = 'Ce message n’est pas enregistré. Si vous quittez cette page, votre texte sera perdu. Quitter quand même ?';
+
 function Editeur({
   message,
+  onModifie,
   corpsPropose,
   occupe,
   fige,
@@ -50,6 +53,8 @@ function Editeur({
   retourInfo,
 }: {
   message: MessageTypeEtat | null;
+  /** Du texte tapé n'est pas enregistré : quitter la page demande confirmation. */
+  onModifie: (modifie: boolean) => void;
   /** Texte d'un nouveau message, écrit par le serveur ; vide s'il n'a pas pu être lu. */
   corpsPropose: string;
   occupe: boolean;
@@ -67,7 +72,9 @@ function Editeur({
   const zoneTexte = useRef<HTMLTextAreaElement>(null);
   const blocs = useMessagesTypes(false);
   const propre = depuisMessage(message, corpsPropose);
-  const modifie = message === null || JSON.stringify(b) !== JSON.stringify(propre);
+  const touche = JSON.stringify(b) !== JSON.stringify(propre);
+  const modifie = message === null || touche;
+  useEffect(() => { onModifie(touche); return () => { onModifie(false); }; }, [touche, onModifie]);
   const maj = (patch: Partial<Brouillon>) => { setB((x) => ({ ...x, ...patch })); };
 
   const inserer = (texte: string) => {
@@ -171,6 +178,10 @@ export function MessageEditeurPage() {
   const nouveau = messageId === undefined || messageId === 'nouveau';
   const lecture = useMessageType(nouveau ? null : (messageId ?? null));
   const contexte = useContexte();
+  // L'éditeur relit ce contexte à chaque ouverture : une panne ne doit plus le refermer, sinon il se rouvre et redemande sans fin.
+  const interdit = contexte.isError && qualifierErreur(contexte.error).nature === 'refus';
+  const [contexteRepondu, setContexteRepondu] = useState(false);
+  if (!contexteRepondu && !contexte.isPending && !interdit) setContexteRepondu(true);
   const gestes = useGestesMessages();
   // L'écran n'est pas remonté d'un message à l'autre : chaque annonce porte son message, et se perd quand on en ouvre un autre.
   const ici = nouveau ? 'nouveau' : messageId;
@@ -189,6 +200,14 @@ export function MessageEditeurPage() {
   const [perdu, setPerdu] = useState<string | null>(null);
   const envoiDici = nouveau ? gestes.creer.isPending : [gestes.enregistrer, gestes.restaurer, gestes.valider, gestes.archiver].some((g) => g.isPending && g.variables?.id === messageId);
   const fige = envoiDici || (perdu === ici && lecture.isFetching);
+
+  // Texte tapé et pas enregistré : le retour arrière ou un lien demande avant de le perdre. Pendant un envoi, il est déjà parti.
+  const aPerdre = useRef(false);
+  const [noterModifie] = useState(() => (modifie: boolean) => { aPerdre.current = modifie; });
+  useBlocker({
+    enableBeforeUnload: () => aPerdre.current,
+    shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname && aPerdre.current && !envoiDici && !window.confirm(QUITTER),
+  });
 
   const effacerErreur = () => { setPerdu(null); setAnnonce((a) => (a?.ton === 'erreur' ? null : a)); };
   /** Réponse arrivée quand un autre message est affiché : elle se dit à part, avec le nom du sien. */
@@ -216,6 +235,7 @@ export function MessageEditeurPage() {
           // Parti sur un autre message entre-temps : on ne l'en retire pas.
           if (affiche.current !== 'nouveau') { dire(m.id, b.nom, 'info', texte); return; }
           setAnnonce({ de: m.id, ton: 'info', texte });
+          aPerdre.current = false;
           void navigate({ to: '/envoi/campagnes/messages/$messageId', params: { messageId: m.id }, replace: true });
         },
         onError: surErreur('nouveau', b.nom),
@@ -249,7 +269,15 @@ export function MessageEditeurPage() {
       </div>
     );
   }
-  if (nouveau ? contexte.isPending : lecture.isPending) {
+  if (nouveau && interdit) {
+    return (
+      <div>
+        {entete}
+        <QueryErrorState error={contexte.error} contexte="la création d’un message" onRetry={() => { void contexte.refetch(); }} />
+      </div>
+    );
+  }
+  if (nouveau ? !contexteRepondu : lecture.isPending) {
     return (
       <div>
         {entete}
@@ -269,6 +297,7 @@ export function MessageEditeurPage() {
       <Editeur
         key={`${message?.id ?? 'nouveau'}:${message?.version_courante ?? 0}:${message?.versions.length ?? 0}`}
         message={message}
+        onModifie={noterModifie}
         corpsPropose={contexte.data?.corps_propose ?? ''}
         occupe={occupe || fige}
         fige={fige}

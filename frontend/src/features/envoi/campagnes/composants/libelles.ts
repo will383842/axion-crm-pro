@@ -36,6 +36,7 @@ export const PHRASES_BLOCAGE: Record<string, string> = {
   segment_incomplet: 'en attente : le segment n’est pas complet',
   frein_arret_general: 'arrêt général armé',
   frein_pause_automatique: 'pause automatique active',
+  domaine_non_regle: 'un domaine d’envoi n’est pas réglé',
   sequence_en_pause: 'séquence en pause',
 };
 

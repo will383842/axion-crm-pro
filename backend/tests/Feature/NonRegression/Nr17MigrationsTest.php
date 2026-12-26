@@ -40,6 +40,9 @@ const NR17_DERNIERE_ANCIENNE = '2026_11_01_999999';
  * soit rejouable deux fois (idempotent) à la place de l’aller-retour-aller.
  */
 const NR17_RETOUR_INERTE_VOULU = [
+    // Filet modifié : pourquoi — Réseau R1-A : index unique partiel (espace, séquence, apporteur), colonnes nullables `reseau_validation_id` et `objet`,
+    // clé étrangère composite, ajout seul ; down() inerte par conception (jamais de DROP ; retirer l'index rouvrirait une seconde lettre au même apporteur) ; up() rejouable.
+    '2026_12_26_000890_reseau_sequence_apporteur_unique.php',
     // Filet modifié : pourquoi — EM-15 : tables suivi_boites, suivi_boites_acces, suivi_curseurs (boîtes reliées ; DELETE/TRUNCATE refusés, RLS) ;
     // down() inerte par conception (un DROP effacerait des accès posés et des curseurs) ; up() rejouable.
     '2026_12_22_000879_suivi_boites.php',

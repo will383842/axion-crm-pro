@@ -60,10 +60,16 @@ beforeEach(function () {
     config(['envoi.serveur.tolere_transaction_englobante' => true, 'envoi.smtp_tolere_transaction_englobante' => true, 'envoi.plafond_jour' => 50, 'envoi.plafond_global_jour' => 50]);
     $this->recus = [];
     $this->serveur = fn () => null;
+    $this->demandes = [];
+    $this->etat = fn (string $id): array => [200, ['id_injection' => $id, 'etat' => 'inconnu']];
     EspaceTemoins::serveur(function ($r, string $a): ?array {
         $this->recus[] = ['a' => $a, 'cle' => json_decode($r->body(), true)['id_injection']] + E::lire((string) base64_decode(json_decode($r->body(), true)['message']));
 
         return ($this->serveur)($a);
+    }, function ($r): ?array {
+        $this->demandes[] = basename(parse_url($r->url(), PHP_URL_PATH));
+
+        return str_contains($r->url(), '/v1/injections/') ? ($this->etat)(end($this->demandes)) : null;
     });
     $this->ws = E::creer();
     Artisan::call('envoi:sante');
@@ -435,6 +441,254 @@ test('au doute sur l’identité : adresse enregistrée différente de celle qui
     renRefuse($this, 'expediteur_incertain');
     $this->id = E::repond($this->ws, 'inconnu@example.test');
     renRefuse($this, 'fil_introuvable');
+});
+
+// ── Toute la conversation ────────────────────────────────────────────────────
+
+const REN_TROISIEME = 'camille.trois@personne.example.test';
+
+/** Les adresses mises à l'écart, triées. */
+function renOpposees(object $t): array
+{
+    return DB::table('envoi_oppositions')->where('workspace_id', $t->ws)->pluck('empreinte_adresse')->map(fn ($e): string => trim((string) $e))->unique()->sort()->values()->all();
+}
+
+function renEmpreintes(string ...$adresses): array
+{
+    return collect($adresses)->map(ListeSuppression::empreinte(...))->sort()->values()->all();
+}
+
+/** Une personne connue du CRM : sans cela, sa réponse à notre message n'est pas rattachée par la relève. */
+function renConnue(object $t, string $adresse, string $siren): void
+{
+    DoublonsFixtures::contact($t->ws, DoublonsFixtures::fiche($t->ws, 'ZZ ' . $siren, ['siren' => $siren]), 'Camille', 'ZZ' . $siren, ['email' => $adresse]);
+}
+
+/** Quelqu'un écrit sans citer de message ; on le rattache à la main à l'envoi fait à une AUTRE personne, puis on lui répond. */
+function renRattacheeALaMain(object $t): void
+{
+    renConnue($t, REN_AUTRE, '949999924');
+    renConnue($t, REN_TROISIEME, '949999940');
+    $t->id = E::repond($t->ws, 'inconnu-' . Str::random(8) . '@example.test', de: REN_AUTRE);
+    $injection = (string) DB::table('envoi_injections_locales')->where('cle_idempotence', "seq-{$t->ecrit['inscription']}-1")->value('id_injection');
+    expect(app(ServiceReponses::class)->rattacher($t->ws, $t->owner->id, $t->id, $injection)[0])->toBe('ok');
+    renEnvoyer($t, corps: 'Tour 1.')->assertOk();
+}
+
+/** Trois adresses à la suite : la première à qui on a écrit, une deuxième (`$t->maillon`), une troisième qui écrit encore. */
+function renTroisAdresses(object $t, string $texte = 'Encore une question.'): void
+{
+    renDeuxiemeEchange($t, 0);
+    renConnue($t, REN_TROISIEME, '949999940');
+    $t->maillon = $t->id;
+    foreach (['Encore.', $texte] as $n => $dit) {
+        renEnvoyer($t, corps: "Tour {$n}.")->assertOk();
+        $t->id = E::repond($t->ws, end($t->recus)['message-id'], $dit, de: REN_TROISIEME);
+    }
+}
+
+test('rattachée à la main au message d’une autre personne : son STOP n’oppose qu’elle, reçu ou classé', function (bool $ecran, bool $troisieme) {
+    renRattacheeALaMain($this);
+    if ($troisieme) {
+        $this->id = E::repond($this->ws, end($this->recus)['message-id'], 'Je prends la suite.', de: REN_TROISIEME);
+        renEnvoyer($this, corps: 'Tour 2.')->assertOk();
+    }
+    $this->id = E::repond($this->ws, end($this->recus)['message-id'], $ecran ? 'Laissez-moi tranquille.' : 'STOP', de: $troisieme ? REN_TROISIEME : REN_AUTRE);
+    $ecran && app(ServiceReponses::class)->classer($this->ws, $this->owner->id, $this->id, 'stop');
+    expect(renOpposees($this))->toBe(renEmpreintes(REN_AUTRE, ...$troisieme ? [REN_TROISIEME] : []))
+        ->and(DB::table('envoi_inscriptions_evenements')->where('evenement', 'opposition')->count())->toBe(0);
+})->with(['reçu' => [false], 'classé à l’écran' => [true]])->with(['deux adresses' => [false], 'trois adresses' => [true]]);
+
+test('la relève seule s’arrête aussi au rattachement à la main', function () {
+    renRattacheeALaMain($this);
+    E::repond($this->ws, end($this->recus)['message-id'], 'Encore.', de: REN_AUTRE);
+    $injection = (string) DB::table('envoi_evenements')->orderByDesc('id')->value('id_injection');
+    RecepteurRetoursSequence::parDefaut()->recevoir($this->ws, new RetourDetecte(ClasseRetour::Hostile, $injection, REN_AUTRE, null, 'stop-zz'));
+    expect(renOpposees($this))->toBe(renEmpreintes(REN_AUTRE));
+});
+
+test('pour refuser d’écrire, la remontée traverse le rattachement à la main', function (Closure $fermer, string $code) {
+    renRattacheeALaMain($this);
+    $this->id = E::repond($this->ws, end($this->recus)['message-id'], 'Encore.', de: REN_AUTRE);
+    $fermer($this);
+    renEnvoyer($this)->assertStatus(409)->assertJsonPath('error', $code);
+    expect($this->recus)->toHaveCount(1);
+})->with([
+    'organisation exclue' => [fn ($t) => NePasDemarcher::recevoir($t->ws, [['siren' => E::SIREN, 'siret' => null, 'fin_le' => null]]), 'organisation_ecartee'],
+    'première adresse opposée' => [fn () => ListeSuppression::inscrireEmpreinte(ListeSuppression::empreinte(E::PERSONNE), ListeSuppression::MANUEL, 'test'), 'personne_opposee'],
+]);
+
+test('un refus de l’adresse du milieu est encore vu au troisième échange', function (Closure $fermer, string $code) {
+    renTroisAdresses($this);
+    $fermer($this);
+    renEnvoyer($this)->assertStatus(409)->assertJsonPath('error', $code);
+    expect($this->recus)->toHaveCount(2);
+})->with([
+    'rebond définitif' => [fn () => ListeSuppression::inscrireEmpreinte(ListeSuppression::empreinte(REN_AUTRE), ListeSuppression::REBOND_DUR, 'test'), 'adresse_fermee'],
+    'opposée à la main' => [fn () => ListeSuppression::inscrireEmpreinte(ListeSuppression::empreinte(REN_AUTRE), ListeSuppression::MANUEL, 'test'), 'personne_opposee'],
+    'article 21' => [fn ($t) => DB::table('rgpd_requests')->insert(['workspace_id' => $t->ws, 'type' => 'opposition', 'status' => 'pending', 'subject_email' => REN_AUTRE]), 'personne_opposee'],
+    'organisation exclue, fiche reliée à la main' => [function ($t) {
+        expect(app(ServiceReponses::class)->creerFiche($t->ws, $t->owner->id, $t->maillon, 'Alexandra', 'ZZAUTRE', null, 'réponse')[0])->toBe('ok');
+        NePasDemarcher::recevoir($t->ws, [['siren' => '949999924', 'siret' => null, 'fin_le' => null]]);
+    }, 'organisation_ecartee'],
+    'STOP d’une autre adresse de la fiche reliée à la main' => [function ($t) {
+        $fiche = DoublonsFixtures::contact($t->ws, DoublonsFixtures::fiche($t->ws, 'ZZ Reliee', ['siren' => '949999932']), 'Alexandra', 'ZZRELIEE', ['email' => 'reliee@personne.example.test']);
+        DB::table('envoi_reponses_classements')->insert(['workspace_id' => $t->ws, 'reponse_id' => $t->maillon, 'geste' => 'fiche', 'classement' => 'question', 'confiance' => 1, 'auteur' => 'humain', 'auteur_id' => $t->owner->id, 'contact_id' => $fiche]);
+        ListeSuppression::inscrireEmpreinte(ListeSuppression::empreinte('reliee@personne.example.test'), ListeSuppression::MANUEL, 'test');
+    }, 'personne_opposee'],
+]);
+
+test('sans aucun refus, le troisième échange part', function () {
+    renTroisAdresses($this);
+    renEnvoyer($this)->assertOk();
+    expect(end($this->recus)['a'])->toBe(REN_TROISIEME);
+});
+
+test('le doute sur l’adresse d’origine se lève sur le dernier message, pour toute la conversation', function () {
+    renTroisAdresses($this);
+    DB::table('contacts')->where('id', $this->ecrit['contact'])->update(['email' => null]);
+    renEnvoyer($this)->assertStatus(409)->assertJsonPath('error', 'origine_introuvable');
+    expect(app(ServiceReponses::class)->creerFiche($this->ws, $this->owner->id, $this->id, 'Camille', 'ZZTROIS', 'ZZ Autre', 'réponse', true)[0])->toBe('ok');
+    renEnvoyer($this)->assertOk();
+});
+
+test('STOP au troisième échange : les trois adresses sont opposées, reçu ou classé à l’écran', function (bool $ecran) {
+    renTroisAdresses($this, $ecran ? 'Laissez-moi tranquille.' : 'STOP');
+    $ecran && app(ServiceReponses::class)->classer($this->ws, $this->owner->id, $this->id, 'stop');
+    expect(renOpposees($this))->toBe(renEmpreintes(E::PERSONNE, REN_AUTRE, REN_TROISIEME));
+})->with(['reçu' => [false], 'classé à l’écran' => [true]]);
+
+test('la relève seule oppose aussi l’adresse du milieu', function () {
+    renTroisAdresses($this);
+    $injection = (string) DB::table('envoi_evenements')->orderByDesc('id')->value('id_injection');
+    RecepteurRetoursSequence::parDefaut()->recevoir($this->ws, new RetourDetecte(ClasseRetour::Hostile, $injection, REN_TROISIEME, null, 'stop-zz'));
+    expect(renOpposees($this))->toBe(renEmpreintes(E::PERSONNE, REN_AUTRE, REN_TROISIEME));
+});
+
+// ── Issue inconnue ───────────────────────────────────────────────────────────
+
+/** La réponse du serveur se perd ; le même serveur répond ensuite `$etat` à qui l'interroge. */
+function renPerdue(object $t, string $cle, ?string $etat = null): void
+{
+    $t->serveur = fn () => throw new ConnectionException('coupure');
+    renEnvoyer($t, $cle)->assertStatus(409)->assertJsonPath('error', 'depart_non_confirme');
+    $t->serveur = fn () => null;
+    $etat !== null && $t->etat = fn (string $id): array => [200, ['id_injection' => $id, 'etat' => $etat]];
+}
+
+test('issue inconnue, puis le même texte depuis un AUTRE message de la même personne : refusé ; un autre texte, ou une autre personne, passe', function () {
+    renPerdue($this, (string) Str::uuid());
+    $this->id = E::repond($this->ws, $this->ecrit['message_id'], 'Vous m’avez lu ?', de: strtoupper(E::PERSONNE));
+    renEnvoyer($this, corps: REN_TEXTE . "\n")->assertStatus(409)->assertJsonPath('error', 'depart_non_confirme');
+    expect($this->recus)->toHaveCount(1);
+    renEnvoyer($this, corps: 'Un autre texte.')->assertOk();
+    $this->id = E::repond($this->ws, $this->ecrit['message_id'], de: REN_AUTRE);
+    renEnvoyer($this)->assertOk();
+    expect($this->recus)->toHaveCount(3);
+});
+
+test('issue connue : le même texte répond à deux messages différents, comme avant', function () {
+    renEnvoyer($this, corps: 'Merci.')->assertOk();
+    $this->id = E::repond($this->ws, $this->ecrit['message_id'], 'Autre chose.');
+    renEnvoyer($this, corps: 'Merci.')->assertOk();
+    expect($this->recus)->toHaveCount(2);
+});
+
+test('un départ jamais confirmé ne bloque pas non plus l’autre message plus de dix minutes', function (int $minutes, bool $part) {
+    [$etat, $cle] = app(ServiceReponses::class)->reserverDepart($this->ws, $this->owner->id, $this->id, (string) Str::uuid(), REN_TEXTE, uneSeuleALaFois: true);
+    expect($etat)->toBe('reserve');
+    DB::statement("SET LOCAL session_replication_role = 'replica'");
+    DB::table('envoi_departs')->update(['maj_le' => DB::raw("now() - interval '{$minutes} minutes'")]);
+    DB::statement("SET LOCAL session_replication_role = 'origin'");
+    $this->id = E::repond($this->ws, $this->ecrit['message_id'], 'Vous m’avez lu ?');
+    $r = renEnvoyer($this);
+    $part ? $r->assertOk() : $r->assertStatus(409)->assertJsonPath('error', 'depart_non_confirme');
+    expect(DB::table('envoi_departs')->where('cle_depart', $cle)->value('issue'))->toBe($part ? 'abandonne' : 'en_cours');
+})->with([[9, false], [11, true]]);
+
+test('le serveur dit « en file » : le message est parti, on le note, il ne repart jamais', function (string $voie) {
+    $cle = (string) Str::uuid();
+    renPerdue($this, $cle, 'en_file');
+    if ($voie === 'autre message') {
+        $this->id = E::repond($this->ws, $this->ecrit['message_id'], 'Vous m’avez lu ?');
+    }
+    foreach ([1, 2] as $_) { // la seconde fois, l'issue est connue : toujours pas de second message
+        $r = renEnvoyer($this, $voie === 'même clé' ? $cle : null);
+        $voie === 'même clé' ? $r->assertOk() : $r->assertStatus(409)->assertJsonPath('error', 'deja_envoye');
+    }
+    expect($this->recus)->toHaveCount(1)->and($this->demandes)->toBe([$this->recus[0]['cle']])->and(DB::table('envoi_departs')->sole()->issue)->toBe('parti')
+        ->and(DB::table('envoi_registre_envois')->count())->toBe(1)->and(DB::table('envoi_contenus_envoyes')->count())->toBe(1);
+})->with(['même clé', 'autre clé', 'autre message']);
+
+test('le serveur dit « en file », et on écrit autre chose : le premier est noté parti sans son texte, le second part', function () {
+    renPerdue($this, (string) Str::uuid(), 'en_file');
+    DB::statement("SET LOCAL session_replication_role = 'replica'");
+    DB::table('envoi_departs')->update(['maj_le' => '2026-12-20 10:00:00+00']);
+    DB::statement("SET LOCAL session_replication_role = 'origin'");
+    renEnvoyer($this, corps: 'Un autre texte.')->assertOk();
+    expect(DB::table('envoi_registre_envois')->whereRaw("parti_le = '2026-12-20 10:00:00+00'")->count())->toBe(1); // daté de l'essai, pas de la découverte
+    expect($this->recus)->toHaveCount(2)->and(DB::table('envoi_departs')->where('issue', 'parti')->count())->toBe(2)
+        ->and(DB::table('envoi_registre_envois')->count())->toBe(2)->and(DB::table('envoi_contenus_envoyes')->count())->toBe(1);
+});
+
+test('le serveur dit « refusé » : rien n’est parti, le même texte repart, une fois', function (string $voie) {
+    $dossier = sys_get_temp_dir() . '/reponse-journal-' . Str::random(12);
+    $this->app->instance(JournalHorsBase::class, $journal = new JournalHorsBase($dossier));
+    $cle = (string) Str::uuid();
+    renPerdue($this, $cle, 'refuse');
+    $premier = DB::table('envoi_departs')->sole()->cle_depart;
+    if ($voie === 'autre message') {
+        $this->id = E::repond($this->ws, $this->ecrit['message_id'], 'Vous m’avez lu ?');
+    }
+    renEnvoyer($this, $voie === 'même clé' ? $cle : null)->assertOk();
+    expect($this->recus)->toHaveCount(2)->and($this->recus[0]['cle'])->not->toBe($this->recus[1]['cle'])
+        ->and(DB::table('envoi_departs')->where('cle_depart', $premier)->sole())->issue->toBe('abandonne')->motif_abandon->toBe('refus_du_serveur')
+        ->and(DB::table('envoi_departs')->where('issue', 'parti')->count())->toBe(1);
+    $refus = [];
+    $journal->lire(function (string $type, array $d) use (&$refus): void {
+        $type === 'refus' && $refus[] = $d['tentative'];
+    });
+    expect($refus)->toBe([$premier]); // une restauration ne le croira pas parti
+    array_map(unlink(...), glob($dossier . '/*') ?: []);
+    rmdir($dossier);
+})->with(['même clé', 'autre clé', 'autre message']);
+
+test('tout autre état du serveur ne conclut rien', function (Closure $etat) {
+    $cle = (string) Str::uuid();
+    renPerdue($this, $cle);
+    $this->etat = $etat;
+    foreach ([$cle, null] as $essai) {
+        renEnvoyer($this, $essai)->assertStatus(409)->assertJsonPath('error', 'depart_non_confirme');
+    }
+    renEnvoyer($this, corps: 'Un autre texte.')->assertStatus(409)->assertJsonPath('error', 'reponse_en_cours');
+    expect($this->recus)->toHaveCount(1)->and($this->demandes)->toHaveCount(3)->and(DB::table('envoi_departs')->sole()->issue)->toBe('en_cours');
+})->with([
+    'inconnu' => [fn (string $id) => [200, ['id_injection' => $id, 'etat' => 'inconnu']]], 'incertain' => [fn (string $id) => [200, ['id_injection' => $id, 'etat' => 'incertain']]],
+    'retiré' => [fn (string $id) => [200, ['id_injection' => $id, 'etat' => 'retire']]], 'sans état' => [fn (string $id) => [200, ['id_injection' => $id]]],
+    'état d’un autre envoi' => [fn () => [200, ['id_injection' => '00000000-0000-4000-8000-000000000000', 'etat' => 'refuse']]],
+    'panne' => [fn (string $id) => [500, ['id_injection' => $id, 'etat' => 'refuse']]], 'coupure' => [fn () => throw new ConnectionException('coupure')],
+]);
+
+test('deux serveurs actifs : on ne sait pas lequel interroger, rien n’est conclu', function () {
+    renPerdue($this, $cle = (string) Str::uuid(), 'refuse');
+    $s = (array) DB::table('envoi_serveurs')->where('workspace_id', $this->ws)->first();
+    DB::table('envoi_serveurs')->insert(['source' => 'zz-second'] + array_diff_key($s, ['id' => 1]));
+    renEnvoyer($this, $cle);
+    expect($this->demandes)->toBe([])->and(DB::table('envoi_departs')->sole()->issue)->toBe('en_cours');
+});
+
+test('aucun départ en suspens : le serveur n’est pas interrogé', function () {
+    renEnvoyer($this)->assertOk();
+    renEnvoyer($this, corps: 'Un complément.')->assertOk();
+    expect($this->demandes)->toBe([]);
+});
+
+test('un départ abandonné ne se confirme jamais', function () {
+    $service = app(ServiceReponses::class);
+    [, $cle] = $service->reserverDepart($this->ws, $this->owner->id, $this->id, (string) Str::uuid(), REN_TEXTE, uneSeuleALaFois: true);
+    DB::table('envoi_departs')->where('cle_depart', $cle)->update(['issue' => 'abandonne', 'motif_abandon' => 'jamais_confirme']);
+    expect($service->confirmerDepart($this->ws, $this->id, $cle))->toBe(RefusDeRepondre::ILLISIBLE)
+        ->and(DB::table('envoi_journal_commandes')->where('commande', 'reponse_confirmee')->count())->toBe(0);
 });
 
 // ── Le contenu ───────────────────────────────────────────────────────────────

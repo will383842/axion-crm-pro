@@ -149,12 +149,13 @@ class EnvoiReponsesController extends ApiController
             if (! is_string($cle) || ! Str::isUuid($cle)) {
                 return $this->erreur('validation', 'La clé de rejeu n’est pas valide.', 422);
             }
-            // Le même envoi, redemandé après une réponse perdue : il est reconnu, il ne repart jamais.
+            // Un départ resté sans issue : le serveur dit peut-être ce qu'il en est. Puis le même envoi, redemandé après une réponse perdue : reconnu, il ne repart jamais.
+            $envoi->verifier($this->espace(), (int) $id, $corps);
             $issue = $this->service->envoiDejaVu($this->espace(), (int) $id, $cle, $corps);
             if ($issue === 'autre_contenu') {
                 return $this->refusDEnvoi('cle_autre_contenu');
             }
-            if ($issue === 'parti' || ($issue === 'en_cours' && $envoi->reconnaitre($this->espace(), (int) $id, $cle, $corps))) {
+            if ($issue === 'parti') {
                 return response()->json($r + ['resume_crm' => null]);
             }
             if ($issue === 'en_cours') {

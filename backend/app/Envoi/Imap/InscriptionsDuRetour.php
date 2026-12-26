@@ -26,7 +26,41 @@ final class InscriptionsDuRetour
      */
     public function pour(string $workspaceId, string $id): array
     {
-        $id = $this->remonter($workspaceId, [$id])[$id];
+        return $this->de($workspaceId, $this->remonter($workspaceId, [$id])[$id]['origine']);
+    }
+
+    /**
+     * Toutes les réponses reçues avant celle-ci dans la conversation, de la plus récente à la première, rattachements à la main compris.
+     *
+     * @return list<int>
+     */
+    public function maillons(string $workspaceId, string $id): array
+    {
+        return $this->remonter($workspaceId, [$id])[$id]['reponses'];
+    }
+
+    /**
+     * Ce qu'un refus reçu en réponse à cette injection ferme, en plus de qui l'a écrit : les inscriptions d'origine et toutes les adresses de la
+     * conversation. S'arrête à un message rattaché À LA MAIN : au-delà, c'est peut-être une autre personne, qui n'a rien refusé.
+     *
+     * @return array{inscriptions: list<string>, adresses: list<string>, suite: bool} `suite` : ce message répond à l'une de NOS réponses
+     */
+    public function aOpposer(string $workspaceId, string $id): array
+    {
+        ['origine' => $origine, 'reponses' => $reponses] = $this->remonter($workspaceId, [$id], parRattachement: false)[$id];
+        $inscriptions = $this->de($workspaceId, $origine);
+        $adresses = DB::table('envoi_inscriptions')->where('workspace_id', $workspaceId)->whereIn('id', $inscriptions)->pluck('empreinte_adresse')->all();
+        foreach (DB::table('envoi_reponses as r')->join('envoi_evenements as e', fn ($j) => $j->on('e.id', '=', 'r.evenement_id')->on('e.workspace_id', '=', 'r.workspace_id'))
+            ->where('r.workspace_id', $workspaceId)->whereIn('r.id', $reponses)->get(['e.empreinte_expediteur', 'e.empreinte_destinataire']) as $e) {
+            array_push($adresses, $e->empreinte_expediteur, $e->empreinte_destinataire);
+        }
+
+        return ['inscriptions' => $inscriptions, 'adresses' => array_values(array_unique(array_filter(array_map(static fn (mixed $a): string => trim((string) $a), $adresses)))), 'suite' => $reponses !== []];
+    }
+
+    /** @return list<string> */
+    private function de(string $workspaceId, string $id): array
+    {
         $cle = null;
         if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $id) === 1) {
             $nomCle = DB::table('envoi_injections_locales')->where('workspace_id', $workspaceId)->where('id_injection', strtolower($id))->value('cle_idempotence');
@@ -53,7 +87,8 @@ final class InscriptionsDuRetour
      */
     public function pourLot(string $workspaceId, array $ids): array
     {
-        $origines = $this->remonter($workspaceId, $ids);
+        $origines = array_column($this->remonter($workspaceId, $ids), 'origine');
+        $origines = $ids === [] ? [] : array_combine($ids, $origines);
         $demandes = $ids;
         $ids = array_values(array_unique($origines));
         $noms = DB::table('envoi_injections_locales')->where('workspace_id', $workspaceId)->whereIn('id_injection', $ids)->pluck('cle_idempotence', 'id_injection');
@@ -73,14 +108,17 @@ final class InscriptionsDuRetour
     }
 
     /**
-     * L'injection de séquence dont chacune est la suite, elle-même si elle n'est pas une réponse. Toutes les chaînes avancent ensemble.
+     * L'injection de séquence dont chacune est la suite, elle-même si elle n'est pas une réponse, et les réponses reçues en chemin. Toutes les
+     * chaînes avancent ensemble.
      *
      * @param  list<string>  $ids
-     * @return array<string, string> identifiant demandé => identifiant d'origine
+     * @param  bool  $parRattachement  passe aussi par les rattachements faits à la main ; sinon, la chaîne finit là, sans origine
+     * @return array<string, array{origine: string, reponses: list<int>}> par identifiant demandé
      */
-    private function remonter(string $workspaceId, array $ids): array
+    private function remonter(string $workspaceId, array $ids, bool $parRattachement = true): array
     {
         $origines = array_combine($ids, $ids);
+        $chemin = array_fill_keys($ids, []);
         for ($n = 0; ; $n++) {
             $uuids = array_values(array_unique(array_filter($origines, static fn (string $i): bool => preg_match('/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i', $i) === 1)));
             $reponses = []; // injection => réponse à laquelle ce message répondait
@@ -90,19 +128,22 @@ final class InscriptionsDuRetour
                 }
             }
             if ($reponses === []) {
-                return $origines;
+                return array_combine($ids, array_map(static fn (string $i): array => ['origine' => $origines[$i], 'reponses' => $chemin[$i]], $ids));
             }
             if ($n >= self::CHAINE_MAX) {
                 throw new RuntimeException('Conversation trop longue ou en boucle : origine introuvable.');
             }
             $avant = DB::table('envoi_reponses as r')->join('envoi_evenements as e', fn ($j) => $j->on('e.id', '=', 'r.evenement_id')->on('e.workspace_id', '=', 'r.workspace_id'))
                 ->where('r.workspace_id', $workspaceId)->whereIn('r.id', array_values($reponses))
-                ->selectRaw('r.id, COALESCE(e.id_injection, (SELECT t.id_injection FROM envoi_rattachements t WHERE t.workspace_id = e.workspace_id AND t.evenement_id = e.id ORDER BY t.id DESC LIMIT 1)) AS injection')->pluck('injection', 'id');
-            $origines = array_map(static function (string $i) use ($reponses, $avant): string {
+                ->selectRaw($parRattachement ? 'r.id, COALESCE(e.id_injection, (SELECT t.id_injection FROM envoi_rattachements t WHERE t.workspace_id = e.workspace_id AND t.evenement_id = e.id ORDER BY t.id DESC LIMIT 1)) AS injection'
+                    : 'r.id, e.id_injection AS injection')->pluck('injection', 'id');
+            foreach ($origines as $demande => $i) {
                 $reponse = $reponses[strtolower($i)] ?? null;
-
-                return $reponse === null ? $i : (string) ($avant[$reponse] ?? ''); // réponse sans message d'origine : fin de la chaîne
-            }, $origines);
+                if ($reponse !== null) {
+                    $chemin[$demande][] = $reponse;
+                    $origines[$demande] = (string) ($avant[$reponse] ?? ''); // réponse sans message d'origine : fin de la chaîne
+                }
+            }
         }
     }
 }

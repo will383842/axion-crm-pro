@@ -4,6 +4,7 @@ namespace App\Envoi\Reponses;
 
 use App\Envoi\Registre\CleEmpreinteAbsente;
 use App\Envoi\Registre\EmpreinteRegistre;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -22,6 +23,9 @@ final class EchangesEnvoyes
 
     /** Essais d'une même clé : un départ `abandonne` n'est pas parti, mais sa clé reste prise (table en ajout seul). */
     public const ESSAIS = 9;
+
+    /** Journal des commandes : ce départ, resté sans issue, a été retrouvé parti. */
+    public const RETROUVE = 'reponse_retrouvee';
 
     private const SQL = <<<'SQL'
         WITH x AS (
@@ -76,15 +80,27 @@ final class EchangesEnvoyes
 
     /**
      * L'issue (`parti` d'abord, sinon `en_cours`) du même texte sous N'IMPORTE QUELLE clé de cette réponse ; null : jamais envoyé.
-     * À appeler sous le contexte d'espace.
+     * En réponse à un AUTRE message de la même adresse, compte seulement un départ dont l'issue est, ou a été, inconnue : celui qui l'a tenté
+     * réessaie peut-être. Une issue connue tout de suite laisse le même « Merci » répondre à deux messages. À appeler sous le contexte d'espace.
+     *
+     * @param  string  $destinataire  `EmpreinteRegistre` de l'adresse à qui on écrit
      */
-    public static function memeTexte(string $ws, int $reponseId, string $corps): ?string
+    public static function memeTexte(string $ws, int $reponseId, string $corps, string $destinataire): ?string
     {
-        $departs = DB::table('envoi_departs')->where('workspace_id', $ws)->whereRaw('starts_with(cle_depart, ?)', [self::cleReponse($reponseId, '')])->where('issue', '<>', 'abandonne')->get(['cle_depart', 'issue', 'empreinte_message'])
-            // L'empreinte porte la clé du PREMIER essai : « reponse-<n>-<uuid> », sans le numéro d'essai.
-            ->filter(static fn (object $d): bool => trim((string) $d->empreinte_message) === self::empreinteTexte(substr((string) $d->cle_depart, 0, strlen(self::cleReponse($reponseId, '')) + 36), $corps));
+        $departs = DB::table('envoi_departs as d')->where('d.workspace_id', $ws)->where('d.issue', '<>', 'abandonne')
+            ->where(static fn (Builder $q) => $q->whereRaw('starts_with(d.cle_depart, ?)', [self::cleReponse($reponseId, '')])
+                ->orWhere(static fn (Builder $q) => $q->where('d.empreinte_destinataire', $destinataire)->whereRaw("starts_with(d.cle_depart, 'reponse-')")
+                    ->where(static fn (Builder $q) => $q->where('d.issue', 'en_cours')->orWhereExists(static fn (Builder $q) => $q->selectRaw('1')->from('envoi_journal_commandes as j')
+                        ->where('j.workspace_id', $ws)->where('j.commande', self::RETROUVE)->whereColumn('j.cle_idempotence', 'd.cle_depart')))))
+            ->get(['d.cle_depart', 'd.issue', 'd.empreinte_message'])->filter(static fn (\stdClass $d): bool => self::estCeTexte($d, $corps));
 
         return $departs->isEmpty() ? null : ($departs->contains('issue', 'parti') ? 'parti' : 'en_cours');
+    }
+
+    /** L'empreinte porte la clé du PREMIER essai : « reponse-<n>-<uuid> », sans le numéro d'essai. */
+    public static function estCeTexte(\stdClass $depart, string $corps): bool
+    {
+        return preg_match('/^reponse-\d+-.{36}/', (string) $depart->cle_depart, $m) === 1 && trim((string) $depart->empreinte_message) === self::empreinteTexte($m[0], $corps);
     }
 
     /** @return non-empty-list<string> les clés de départ que cette clé de rejeu peut prendre, dans l'ordre */

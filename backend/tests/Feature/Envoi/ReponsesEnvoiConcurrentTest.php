@@ -157,3 +157,46 @@ test('processus tué pendant l’appel, message peut-être parti : la même clé
         ->and(recFinir(recLancer($this, ['nom' => 'c', 'cle' => (string) Str::uuid()])))->toBe(EnvoiReponse::INCONNU)->and(recRecus($this))->toBe($recus)
         ->and(DB::table('envoi_departs')->where('workspace_id', $this->ws)->sole()->issue)->toBe('en_cours');
 })->with(['avant la réponse du serveur' => ['pendant_appel', 0], 'juste après la remise' => ['apres_appel', 1]]);
+
+test('le même texte depuis deux messages de la même personne, quatre processus à la fois : un seul arrive au serveur', function (int $essai) {
+    $seconde = E::repond($this->ws, (string) DB::table('envoi_messages')->where('workspace_id', $this->ws)->value('message_id'), 'Vous m’avez lu ?');
+    $a = microtime(true) + 1.5;
+    $procs = [];
+    foreach ([$this->reponse, $seconde, $this->reponse, $seconde] as $n => $reponse) {
+        $procs[$n] = recLancer($this, ['depart' => $a, 'nom' => "p{$n}", 'point' => 'pendant_appel', 'reponse' => $reponse, 'cle' => (string) Str::uuid()]);
+    }
+    for ($i = 0; $i < 2000 && glob($this->dossier . '/atteint-*') === []; $i++) {
+        usleep(10_000);
+    }
+    $premier = (int) substr(basename((string) glob($this->dossier . '/atteint-*')[0]), 9);
+    $rendus = array_map(recFinir(...), array_diff_key($procs, [$premier => 1]));
+    touch($this->dossier . '/continuer');
+    expect(recFinir($procs[$premier]))->toBe(EnvoiReponse::PARTI)->and(array_diff($rendus, [EnvoiReponse::INCONNU, 'opposition_illisible']))->toBe([])->and(recRecus($this))->toBe(1);
+})->with([1, 2, 3]);
+
+test('processus lent, son départ abandonné entre-temps par un autre envoi : il ne part plus', function (bool $autreMessage) {
+    $lent = recLancer($this, ['point' => 'avant_confirmation']);
+    recAttendre($this);
+    DB::transaction(function (): void {
+        DB::statement("SET LOCAL session_replication_role = 'replica'");
+        DB::table('envoi_departs')->where('workspace_id', $this->ws)->update(['maj_le' => DB::raw("now() - interval '11 minutes'")]);
+    });
+    $reponse = $autreMessage ? E::repond($this->ws, (string) DB::table('envoi_messages')->where('workspace_id', $this->ws)->value('message_id'), 'Vous m’avez lu ?') : $this->reponse;
+    expect(recFinir(recLancer($this, ['nom' => 'b', 'cle' => (string) Str::uuid(), 'reponse' => $reponse])))->toBe(EnvoiReponse::PARTI);
+    touch($this->dossier . '/continuer');
+    expect(recFinir($lent))->toBe('opposition_illisible')->and(recRecus($this))->toBe(1);
+})->with(['même message' => [false], 'autre message' => [true]]);
+
+test('deux messages de la même personne : pendant qu’un départ se réserve ou se confirme, l’autre attend son tour, puis renonce', function (string $point) {
+    $lent = recLancer($this, ['point' => $point]);
+    recAttendre($this);
+    // Même vieux de onze minutes, un départ en train de se confirmer ne s'abandonne pas.
+    DB::transaction(function (): void {
+        DB::statement("SET LOCAL session_replication_role = 'replica'");
+        DB::table('envoi_departs')->where('workspace_id', $this->ws)->update(['maj_le' => DB::raw("now() - interval '11 minutes'")]);
+    });
+    $seconde = E::repond($this->ws, (string) DB::table('envoi_messages')->where('workspace_id', $this->ws)->value('message_id'), 'Vous m’avez lu ?');
+    expect(recFinir(recLancer($this, ['nom' => 'b', 'cle' => (string) Str::uuid(), 'reponse' => $seconde])))->toBeIn(['opposition_illisible', EnvoiReponse::INCONNU]);
+    touch($this->dossier . '/continuer');
+    expect(recFinir($lent))->toBe(EnvoiReponse::PARTI)->and(recRecus($this))->toBe(1);
+})->with(['dans_reservation', 'dans_confirmation']);

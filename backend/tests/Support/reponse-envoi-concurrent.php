@@ -4,7 +4,7 @@
  * Sous-processus de `ReponsesEnvoiConcurrentTest` : UN envoi de réponse, comme le contrôleur (auto-commit, rôle applicatif, RLS). La passerelle
  * distante est simulée et écrit chaque message reçu dans `<dossier>/recus`. Points de rendez-vous (une fois) : à l'étape `point`, écrit
  * `<dossier>/atteint-<nom>`, puis attend `<dossier>/continuer`. `mourir` : le processus est tué net à ce point.
- * Usage : php reponse-envoi-concurrent.php '<json>' ; clés : dossier, ws, user, reponse, cle, corps, nom, point (avant_confirmation|pendant_appel|apres_appel), mourir, depart.
+ * Usage : php reponse-envoi-concurrent.php '<json>' ; clés : dossier, ws, user, reponse, cle, corps, nom, point (dans_reservation|avant_confirmation|dans_confirmation|pendant_appel|apres_appel), mourir, depart.
  */
 
 require __DIR__ . '/garde_environnement_ouvrier.php'; // première instruction : hors APP_ENV=testing, arrêt code 3
@@ -48,5 +48,8 @@ EspaceTemoins::serveur(function (Request $r, string $a) use ($o, $ici): ?array {
 });
 DB::setDefaultConnection('pgsql_app');
 DB::connection()->beforeExecuting(fn (string $sql, array $v) => str_contains($sql, 'pg_advisory_xact_lock') && DB::connection()->table('envoi_departs')->where('issue', 'en_cours')->exists() && $ici('avant_confirmation'));
+// Au milieu de la transaction : ce qui est déjà parti a été relu, les verrous des refus pas encore pris.
+DB::connection()->beforeExecuting(fn (string $sql) => str_contains($sql, 'pg_try_advisory_xact_lock')
+    && $ici(DB::connection()->table('envoi_departs')->where('cle_depart', 'like', "reponse-{$o['reponse']}-%")->where('issue', 'en_cours')->exists() ? 'dans_confirmation' : 'dans_reservation'));
 usleep((int) max(0, ((float) $o['depart'] - microtime(true)) * 1e6));
 echo $app->make(EnvoiReponse::class)->envoyer($o['ws'], $o['user'], (int) $o['reponse'], $o['cle'], $o['corps'])[0], "\n";

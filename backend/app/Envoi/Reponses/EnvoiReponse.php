@@ -18,6 +18,7 @@ use App\Envoi\Restauration\JournalHorsBase;
 use App\Envoi\Sequence\DemandeComposition;
 use App\Envoi\Sequence\RegistreInjectionsSequence;
 use App\Envoi\Sequence\SourceExpeditionDb;
+use App\Envoi\Serveur\ClientServeurEnvoiHmac;
 use App\Envoi\Serveur\ServeurEnvoiRefuse;
 use App\Envoi\Smtp\EnvoiSmtpRefuse;
 use App\Support\AuditLogger;
@@ -34,7 +35,7 @@ use Throwable;
  *  - Destinataire, boîte, objet et fil sont LUS de la réponse reçue ; de l'écran ne viennent que le texte et la clé de rejeu.
  *  - Ce n'est pas une relance : aucune inscription, aucune étape, aucune échéance n'est lue pour envoyer ni écrite.
  *  - Une seule fois : départ réservé (`reserverDepart`), dernier regard sur les refus (`confirmerDepart`), départ noté hors base, puis l'appel, hors
- *    de toute transaction. Une seule à la fois par conversation, collègues compris. Refus CERTAIN : départ abandonné, le même texte peut repartir. Issue INCONNUE : départ laissé `en_cours`, jamais rejoué.
+ *    de toute transaction. Une seule à la fois par conversation, collègues compris. Refus CERTAIN : départ abandonné, le même texte peut repartir. Issue INCONNUE : départ laissé `en_cours`, jamais rejoué ; {@see self::verifier()} interroge le serveur à la demande suivante.
  */
 final class EnvoiReponse
 {
@@ -46,7 +47,7 @@ final class EnvoiReponse
 
     /** Refus propres à ce geste, en plus de {@see RefusDeRepondre::PHRASES} et {@see PortesReponse::PHRASES}. */
     public const PHRASES = [
-        self::INCONNU => 'Ce message est peut-être déjà parti : il ne sera pas renvoyé. Regardez les échanges de cette réponse.',
+        self::INCONNU => 'Ce message est peut-être déjà parti : il ne sera pas renvoyé. Regardez les échanges avec cette personne.',
         'cle_autre_contenu' => 'Un autre texte a déjà été envoyé ou tenté sous cette clé : celui-ci n’est pas parti. Regardez les échanges de cette réponse avant de recommencer.',
         'deja_envoye' => 'Ce même texte est déjà parti vers cette personne : il n’est pas renvoyé. Pour lui écrire encore, changez votre texte.',
         'reponse_en_cours' => 'Une autre réponse à cette personne est en train de partir, ou nous ne savons pas si elle est partie. La vôtre n’est pas partie. Regardez les échanges de cette réponse.',
@@ -95,22 +96,47 @@ final class EnvoiReponse
     }
 
     /**
-     * Un départ resté `en_cours` que la passerelle a pourtant noté accepté (arrêt juste après l'appel) : il est parti, on le conclut.
-     *
-     * @return bool vrai : le message est parti
+     * Les départs sans issue qui retiendraient ce texte : ceux de cette réponse, et le même texte vers la même adresse. Notés acceptés par notre
+     * passerelle, ou « en file » chez le serveur : partis, on les conclut. « Refusé » par le serveur : rien n'est parti, on les abandonne.
+     * Tout le reste (inconnu, incertain, retiré, serveur muet) ne prouve rien : ils restent sans issue. N'envoie rien.
      */
-    public function reconnaitre(string $ws, int $id, string $cleRejeu, string $corps): bool
+    public function verifier(string $ws, int $id, string $corps): void
     {
-        return WorkspaceContext::run($ws, function () use ($ws, $id, $cleRejeu, $corps): bool {
-            $cle = DB::table('envoi_departs')->where('workspace_id', $ws)->whereIn('cle_depart', EchangesEnvoyes::essais($id, $cleRejeu))->where('issue', 'en_cours')->value('cle_depart');
-            $r = $this->reponses->pourEcrire($ws, $id);
-            if (! is_string($cle) || $r === null || $this->socle->etatInjection($ws, $cle) !== 'acceptee') {
-                return false;
+        WorkspaceContext::run($ws, function () use ($ws, $id, $corps): void {
+            foreach ($this->reponses->sansIssue($ws, $id, $corps) as $d) {
+                $cle = (string) $d->cle_depart;
+                $etat = $this->socle->etatInjection($ws, $cle) === 'acceptee' ? 'en_file' : $this->etatAuServeur($ws, $cle);
+                if ($etat === 'refuse') {
+                    app(JournalHorsBase::class)->noterRefus($cle);
+                    $this->abandonner($ws, $cle, 'refus_du_serveur');
+                }
+                $r = $etat === 'en_file' ? $this->reponses->pourEcrire($ws, (int) explode('-', $cle)[1]) : null;
+                if ($r !== null) {
+                    // Avant de conclure : le même texte, redemandé depuis un autre message, doit encore le reconnaître.
+                    DB::table('envoi_journal_commandes')->insert(['workspace_id' => $ws, 'commande' => EchangesEnvoyes::RETROUVE, 'auteur' => 'systeme', 'cle_idempotence' => $cle]);
+                    $this->conclure($ws, $cle, $r, EchangesEnvoyes::estCeTexte($d, $corps) ? trim($corps) : null, (string) $d->maj_le);
+                }
             }
-            $this->conclure($ws, $cle, $r, trim($corps));
-
-            return true;
         });
+    }
+
+    /** L'état de ce départ chez le serveur d'envoi, mot pour mot ; null : rien de sûr. Lecture seule, hors de toute transaction. */
+    private function etatAuServeur(string $ws, string $cle): ?string
+    {
+        $injection = DB::table('envoi_injections_locales')->where('workspace_id', $ws)->where('cle_idempotence', $cle)->value('id_injection');
+        $sources = DB::table('envoi_serveurs')->where('workspace_id', $ws)->where('actif', true)->pluck('source');
+        if (! is_string($injection) || $sources->count() !== 1) {
+            return null;
+        }
+        try {
+            $lu = app(ClientServeurEnvoiHmac::class)->etatInjection($ws, (string) $sources[0], $injection)['json'];
+        } catch (Throwable $e) {
+            Log::warning('envoi.repondre_etat_illisible : issue toujours inconnue.', ['workspace_id' => $ws, 'depart' => $cle, 'classe' => $e::class]);
+
+            return null;
+        }
+
+        return ($lu['id_injection'] ?? null) === $injection && is_string($lu['etat'] ?? null) ? $lu['etat'] : null;
     }
 
     /** @return array{0: string, 1: list<string>} [`parti` | code de {@see self::phrase()}, motifs du contrôle du contenu] */
@@ -122,7 +148,7 @@ final class EnvoiReponse
                 return [match ($etat) {
                     'en_cours' => self::INCONNU, 'autre_contenu' => 'cle_autre_contenu', 'abandonne' => 'trop_d_essais',
                     // Verrou tenu par un autre envoi du même texte (double clic) : il part peut-être en ce moment.
-                    RefusDeRepondre::ILLISIBLE => EchangesEnvoyes::memeTexte($ws, $id, $corps) === null ? $etat : self::INCONNU,
+                    RefusDeRepondre::ILLISIBLE => $this->reponses->memeTexte($ws, $id, $corps) === null ? $etat : self::INCONNU,
                     default => $etat,
                 }, []];
             }
@@ -196,7 +222,7 @@ final class EnvoiReponse
                 default => $this->portes->motif($ws, $r['boite'], $r['a']) ?? 'serveur_attend',
             });
         } catch (Throwable $e) {
-            // Panne pendant ou après l'appel : personne ne sait. Le départ reste `en_cours` ; `reconnaitre` le conclura si la passerelle l'a noté.
+            // Panne pendant ou après l'appel : personne ne sait. Le départ reste `en_cours` ; `verifier` le conclura si la passerelle ou le serveur l'a noté.
             Log::critical('envoi.repondre_issue_inconnue : départ sans issue, vérification requise.', ['workspace_id' => $ws, 'depart' => $cle, 'classe' => $e::class]);
             $res = ResultatInjection::incertain(now()->toDateTimeImmutable());
         }
@@ -254,18 +280,18 @@ final class EnvoiReponse
     }
 
     /**
-     * Le message est parti : une panne d'écriture ici ne change pas cette issue ({@see self::reconnaitre()} finira le travail).
+     * Le message est parti : une panne d'écriture ici ne change pas cette issue ({@see self::verifier()} finira le travail).
      *
      * @param  array{a: string, sur: bool, objet: string, boite: object{id: string, adresse: string, etat: string}|null, injection: ?string, contact_id: ?int, entreprise_id: ?int}  $r
      */
-    private function conclure(string $ws, string $cle, array $r, string $corps): void
+    private function conclure(string $ws, string $cle, array $r, ?string $corps, ?string $partiLe = null): void
     {
-        $this->tenter($ws, $cle, function () use ($ws, $cle, $r, $corps): void {
+        $this->tenter($ws, $cle, function () use ($ws, $cle, $r, $corps, $partiLe): void {
             $injection = (string) DB::table('envoi_injections_locales')->where('workspace_id', $ws)->where('cle_idempotence', $cle)->value('id_injection');
             if ($r['boite'] !== null) {
                 DepartReponse::noterMessage($ws, DepartReponse::messageId($injection, substr((string) strrchr($r['boite']->adresse, '@'), 1)), $injection, ListeSuppression::empreinte($r['a']));
             }
-            DepartReponse::inscrire($ws, $cle, now()->toIso8601String(), ['contact_id' => $r['contact_id'], 'entreprise_id' => $r['entreprise_id']], [$r['a'], self::objet($r['objet']), $corps]);
+            DepartReponse::inscrire($ws, $cle, $partiLe ?? now()->toIso8601String(), ['contact_id' => $r['contact_id'], 'entreprise_id' => $r['entreprise_id']], $corps === null ? null : [$r['a'], self::objet($r['objet']), $corps]);
         });
     }
 

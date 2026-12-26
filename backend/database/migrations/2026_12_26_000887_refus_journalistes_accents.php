@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
  *
  * `adresse_casses` et `adresse_empreintes` sont les jumelles SQL de `FormesAdresse::casses()` et `empreintesEnBase()` (`JournalisteRefusAccentTest` les compare lettre
  * par lettre). Elles s'AJOUTENT à la comparaison des deux déclencheurs du registre et de la presse : ce qui était marqué l'est toujours. Une adresse sans accent
- * n'y passe pas. Le rapprochement d'une transmission (`reseau_contacts_a_l_adresse`) cherche les mêmes écritures.
+ * n'y passe pas, et une adresse en « ß » ne vise jamais celle d'une autre personne en « ss », ni l'inverse. Le rapprochement d'une transmission (`reseau_contacts_a_l_adresse`) cherche les mêmes écritures.
  *
  * Puis les fiches déjà concernées sont marquées : une lecture de `journalists`, les seules lignes à marquer verrouillées. Aucune marque levée, aucune empreinte changée,
  * rien d'effacé. Les fonctions sont posées AVANT, dans leur propre transaction : un refus reçu entre les deux est déjà bien comparé.
@@ -71,7 +71,8 @@ return new class extends Migration
                 BEGIN
                     FOREACH c IN ARRAY ARRAY[telle, upper(left(minuscule, 1) COLLATE "und-x-icu") || substr(minuscule, 2), upper(minuscule COLLATE "und-x-icu")] LOOP
                         c := lower(c COLLATE "C");
-                        IF c <> ALL (casses) THEN
+                        -- « ß » devient « SS », et « ss » est l'adresse de quelqu'un d'autre : on ne garde que ce qui redonne la même adresse en minuscules.
+                        IF lower(c COLLATE "und-x-icu") = minuscule AND c <> ALL (casses) THEN
                             casses := casses || c;
                         END IF;
                     END LOOP;

@@ -2,7 +2,7 @@
 
 /**
  * Un journaliste a refusé, et son adresse porte une majuscule accentuée : sa fiche est marquée, que le refus arrive avant ou après elle. En base, « É » et
- * « é » sont deux lettres ; la règle SQL est celle de `FormesAdresse`. Le registre garde toujours l'empreinte de la forme minuscule. Données fictives.
+ * « é » sont deux lettres ; la règle SQL est celle de `FormesAdresse`. « ß », « ı » et les ligatures ont une majuscule qui est l'adresse d'une autre personne : elle n'est jamais visée. Le registre garde toujours l'empreinte de la forme minuscule. Données fictives.
  */
 
 use App\Crm\Opposition\FormesAdresse;
@@ -17,6 +17,9 @@ uses(TestCase::class, CasNombreux::class);
 const JRA = 'élodie.hélène@example.test';
 const JRA_AU_MILIEU = 'élodie.hÉlène@example.test';
 const JRA_ECRITURES = [JRA, 'Élodie.hélène@example.test', 'ÉLODIE.HÉLÈNE@EXAMPLE.TEST', ' Élodie.Hélène@Example.test ', JRA_AU_MILIEU];
+/** L'adresse, une autre écriture d'elle-même quand il y en a une, et celle d'une autre personne : la majuscule de l'une est celle de l'autre. */
+const JRA_VOISINES = ['eszett' => ['strauß@example.test', 'STRAUẞ@example.test', 'strauss@example.test'], 'eszett et accent' => ['éva.strauß@example.test', 'Éva.Strauß@example.test', 'Éva.strauss@example.test'],
+    'i sans point' => ['ılgaz@example.test', 'ıLGAZ@example.test', 'ilgaz@example.test'], 'ligature' => ['ﬁona@example.test', 'ﬁONA@example.test', 'fiona@example.test'], 'ligature st' => ['ﬆella@example.test', 'ﬆELLA@example.test', 'stella@example.test']];
 const JRA_FONCTIONS = ['opt_out_atteint_journalistes', 'journalists_opposition_existante', 'reseau_contacts_a_l_adresse'];
 
 beforeEach(function (): void {
@@ -69,8 +72,8 @@ function jraCorps(): array
 }
 
 test('la règle SQL est celle de FormesAdresse, lettre par lettre', function () {
-    $adresses = [...JRA_ECRITURES, 'simple@example.test', "\tNom+x@Exemple.test.\n", 'a"b\\c@example.test', 'nom@Écran.example.test', 'ΣΟΦΟΣ@example.test', ''];
-    foreach ([[0x80, 0x52F], [0x1E00, 0x1FFF]] as [$de, $a]) { // latin accentué, grec, cyrillique
+    $adresses = [...JRA_ECRITURES, 'simple@example.test', "\tNom+x@Exemple.test.\n", 'a"b\\c@example.test', 'nom@Écran.example.test', 'ΣΟΦΟΣ@example.test', '', ...array_merge(...array_values(JRA_VOISINES)), 'STRAUSS@example.test', 'nom@strauß.example.test'];
+    foreach ([[0x80, 0x58F], [0x1E00, 0x1FFF], [0xFB00, 0xFB17]] as [$de, $a]) { // latin accentué, grec, cyrillique, arménien, ligatures
         for ($c = $de; $c <= $a; $c++) {
             if (IntlChar::isalpha($c)) {
                 array_push($adresses, mb_chr($c) . 'a@example.test', 'a' . mb_chr($c) . 'b@example.test');
@@ -97,6 +100,20 @@ test('le refus arrive après la fiche : marquée, quelles que soient les deux é
     }
 })->with(['applicatif', 'proprietaire'])->with(['la sienne', 'celle du contact'])->with([false, true])->with(JRA_ECRITURES);
 
+test('« ß », « ı », ligature : ni la fiche ni le refus d’une personne ne touchent celle dont l’adresse est leur majuscule', function (string $role, string $lieu, string $lettre) {
+    [$elle, $autrement, $voisine] = JRA_VOISINES[$lettre];
+    foreach ([[$elle, [$elle, $autrement], [$voisine, strtoupper($voisine)]], [$voisine, [$voisine, strtoupper($voisine)], [$elle, $autrement]]] as $n => [$refusee, $siennes, $autres]) {
+        $ecrire = static fn (string $a): string => str_ireplace('example.test', "cas{$n}.test", $a);
+        $poser = fn (array $adresses): array => array_merge(...array_map(fn (string $a): array => [jraFiche($ecrire($a), $lieu), jraFiche($ecrire($a), $lieu, $this->autre)], $adresses));
+        [$avantElle, $avantAutre] = [$poser($siennes), $poser($autres)];
+        jraSous($role, fn () => jraRefus($ecrire($refusee), true)); // le refus arrive après les fiches
+        expect(array_map(jraMarquee(...), $avantElle))->toBe([true, true, true, true])->and(array_map(jraMarquee(...), $avantAutre))->toBe([false, false, false, false]);
+        DB::table('journalists')->delete();
+        [$apresElle, $apresAutre] = jraSous($role, fn (): array => [$poser($siennes), $poser($autres)]); // puis avant elles
+        expect(array_map(jraMarquee(...), $apresElle))->toBe([true, true, true, true])->and(array_map(jraMarquee(...), $apresAutre))->toBe([false, false, false, false]);
+    }
+})->with(['applicatif', 'proprietaire'])->with(['la sienne', 'celle du contact'])->with(array_keys(JRA_VOISINES));
+
 test('la fiche arrive, change d’adresse ou est reliée après le refus : marquée', function (string $role, string $refusee, string $enBase) {
     jraRefus($refusee);
     jraRefus('Élise@example.test', portee: 'vivier');
@@ -116,18 +133,19 @@ test('base déjà remplie : la migration marque les fiches concernées, et rien 
     $m->down();
     $avant = jraCorps();
     $photo = static fn (): array => [DB::table('journalists')->orderBy('id')->get(['id', 'workspace_id', 'email', 'contact_id', 'first_name', 'last_name', 'deleted_at', 'created_at'])->all(), DB::table('opt_out')->orderBy('id')->get()->all(), DB::table('contacts')->orderBy('id')->get()->all()];
-    $concernees = [jraFiche(JRA_ECRITURES[1]), jraFiche(JRA_ECRITURES[2], 'celle du contact'), jraFiche(JRA_ECRITURES[2], ws: $this->autre)];
-    $temoins = [jraFiche('Elodie.helene@example.test', nom: 'Voisine'), jraFiche('Élodie@example.test', nom: 'Autre'), jraFiche('Élise@example.test', nom: 'Vivier'), jraFiche('nom@example.test', nom: 'Simple')];
-    jraRefus(JRA);
+    $concernees = [jraFiche(JRA_ECRITURES[1]), jraFiche(JRA_ECRITURES[2], 'celle du contact'), jraFiche(JRA_ECRITURES[2], ws: $this->autre), jraFiche('STRAUẞ@example.test', nom: 'Elle')];
+    $temoins = [jraFiche('Elodie.helene@example.test', nom: 'Voisine'), jraFiche('Élodie@example.test', nom: 'Autre'), jraFiche('Élise@example.test', nom: 'Vivier'), jraFiche('nom@example.test', nom: 'Simple'),
+        jraFiche('strauss@example.test', nom: 'Voisin'), jraFiche('ilgaz@example.test', nom: 'Voisin'), jraFiche('fiona@example.test', nom: 'Voisin'), jraFiche('weiß@example.test', nom: 'Voisin'), jraFiche('weiß@example.test', 'celle du contact', nom: 'Voisin')];
+    array_map(jraRefus(...), [JRA, 'strauß@example.test', 'ılgaz@example.test', 'ﬁona@example.test', 'weiss@example.test']);
     jraRefus('Élise@example.test', portee: 'vivier');
     $deja = jraFiche('deja@example.test', nom: 'Deja');
     DB::table('journalists')->where('id', $deja)->update(['opt_out' => true]);
-    expect(array_map(jraMarquee(...), $concernees))->toBe([false, false, false]); // le défaut, tel qu'il est avant
+    expect(array_map(jraMarquee(...), $concernees))->toBe([false, false, false, false]); // le défaut, tel qu'il est avant
     $fait = $photo();
 
     $m->up();
     $marques = static fn (): array => [array_map(jraMarquee(...), $concernees), array_map(jraMarquee(...), [...$temoins, $deja])];
-    $attendu = [[true, true, true], [false, false, false, false, true]];
+    $attendu = [[true, true, true, true], [...array_fill(0, 9, false), true]];
     expect($marques())->toBe($attendu)->and($photo())->toEqual($fait)->and(jraCorps())->toBe($apres)
         ->and(DB::table('journalists')->where('updated_at', '>', '2026-01-02')->orderBy('id')->pluck('id')->all())->toBe($concernees); // les autres lignes ne sont pas réécrites
     $m->up(); // rejouable
@@ -154,6 +172,14 @@ test('rapprochement d’une transmission : le contact est retrouvé à la même 
     $lire = fn (): array => B::sousRls(fn () => B::dans($this->ws, fn () => array_column(DB::select('SELECT t.id FROM reseau_contacts_a_l_adresse(?::uuid, ?, 30) AS t(id)', [$this->ws, JRA]), 'id')));
     expect($lire())->toBe($enBase === JRA_AU_MILIEU ? [] : [$elle]); // seule écriture que la recherche ne connaît pas, comme `FormesAdresse::casses()`
 })->with(JRA_ECRITURES);
+
+test('rapprochement d’une transmission : « ß », « ı » et ligature ne rendent jamais le contact de l’autre personne', function (string $lettre) {
+    [$elle, $autrement, $voisine] = JRA_VOISINES[$lettre];
+    $contact = fn (string $a): int => B::contact($this->ws, jraEntreprise($this->ws), ['email' => $a]);
+    [$siens, $autre] = [[$contact($elle), $contact($autrement)], [$contact($voisine), $contact(strtoupper($voisine))]];
+    $lire = fn (string $a): array => B::sousRls(fn () => B::dans($this->ws, fn () => array_column(DB::select('SELECT t.id FROM reseau_contacts_a_l_adresse(?::uuid, ?, 30) AS t(id) ORDER BY 1', [$this->ws, $a]), 'id')));
+    expect($lire($voisine))->toBe($autre)->and($lire($autrement))->toBe($siens)->and($lire($elle))->not->toContain(...$autre)->toContain($siens[0]);
+})->with(array_keys(JRA_VOISINES));
 
 test('le registre est lu par son index quand une fiche arrive', function () {
     DB::insert("INSERT INTO opt_out (email_hash, scope, source) SELECT encode(sha256(g::text::bytea), 'hex'), 'business', 'test' FROM generate_series(1, 5000) g");

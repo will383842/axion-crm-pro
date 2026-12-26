@@ -123,6 +123,14 @@ test('demande en attente à la même adresse, écrite autrement : fermée ; la v
     expect(dalOuverte($ouverte))->toBeFalse();
 })->with(DAL_LECTURES)->with(DAL_ECRITURES)->with(DAL_ECRITURES);
 
+test('« ß » et « ss » : la demande de l’un ne ferme pas la fiche de l’autre', function (string $lecture, string $demandee, string $enBase) {
+    $ouverte = dalPreparer($lecture, $enBase);
+    dalDemande($demandee);
+    expect(dalOuverte($ouverte))->toBeTrue();
+    dalDemande($enBase);
+    expect(dalOuverte($ouverte))->toBeFalse();
+})->with(DAL_LECTURES)->with([['strauß@example.test', 'strauss@example.test'], ['strauss@example.test', 'strauß@example.test']]);
+
 test('information : une demande d’un autre espace compte aussi', function () {
     $ouverte = dalPreparer('information', DAL);
     dalDemande(DAL_ECRITURES[1], ws: $this->autre);

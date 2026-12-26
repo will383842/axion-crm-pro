@@ -3,6 +3,7 @@
 namespace App\Crm\Ingest;
 
 use App\Crm\Personnes\NatureEmail;
+use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Taxonomy;
 use App\Support\ListeSuppression;
 use DateTimeImmutable;
@@ -432,6 +433,11 @@ final class PersonnesIngestService
             $maintenant = new DateTimeImmutable('now');
             // Une date future n'a pas de sens : bornée à maintenant.
             $update['opposition_at'] = $dateSite > $maintenant ? $maintenant : $dateSite;
+        }
+        if ($accords->oppose()) {
+            // Effacée PUIS opposée : sans ce motif, son refus passerait pour un simple effacement et son numéro resterait appelable. Lu dans la ligne au moment
+            // d'écrire : un effacement traité au même instant compte aussi. Tout autre motif reste tel quel.
+            $update['opposition_motif'] = DB::raw(sprintf("CASE WHEN opposition_motif = '%s' THEN '%s' ELSE opposition_motif END", MiseAEcart::MOTIF_EFFACEMENT, MiseAEcart::MOTIF_OPPOSEE_EFFACEE));
         }
 
         DB::table('personnes')->where('id', $personne->id)->update($update + ['updated_at' => now()]);

@@ -103,3 +103,10 @@ test('MiseAEcart::personnes : seul l’effacement reprend un motif posé ; le no
         ->and(oeEtat($deja))->toBe(['le' => '2026-01-15 09:30:00', 'motif' => 'opposition_puis_effacement', 'maj' => '2026-01-15'])
         ->and(oeEtat($ailleurs)['motif'])->toBe('opposition'); // autre espace : hors d'atteinte sous RLS
 });
+
+test('opposition SANS motif, seule trace du refus : jamais prise pour un simple effacement', function (?string $motif, array $attendu) {
+    $ws = oeEspace();
+    oePersonne($ws, motif: $motif);
+    $lire = fn (bool $sansEffacements) => BancCampagne::sous('app', fn () => WorkspaceContext::run($ws, fn () => (new StatutOpposition)->pourLignes($ws, [['email' => OE_ADRESSE, 'siren' => null]], sansEffacements: $sansEffacements)[0]['motifs']));
+    expect($lire(true))->toBe($attendu)->and($lire(false))->toBe(['art21']); // pour écrire, un effacement compte toujours
+})->with(['sans motif' => [null, ['art21']], 'avec un motif' => ['opposition', ['art21']], 'seulement effacée' => [MiseAEcart::MOTIF_EFFACEMENT, []]]);

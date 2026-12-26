@@ -102,9 +102,10 @@ export function LoginPage() {
       }
       noterCompte(reponse.data.user?.id);
       if (reponse.data.requires_2fa) {
-        void navigate({ to: '/2fa' });
+        void navigate({ to: '/2fa', replace: true });
       } else {
-        void navigate(prendreRetour());
+        // `replace` : « Précédent » ne ramène pas à la connexion.
+        void navigate({ ...prendreRetour(), replace: true });
       }
     } catch (err) {
       setErreur(messageErreurAuth(err, 'Adresse e-mail ou mot de passe incorrect.'));

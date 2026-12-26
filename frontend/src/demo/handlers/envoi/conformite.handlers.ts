@@ -165,7 +165,7 @@ function puisJeEcrire(saisie: string): { adresse: string; reponse: 'oui' | 'non'
     const v = o.valeur.toLowerCase();
     if (o.portee === 'adresse' && v === adresse) non(`Registre d’opposition : ${motif(o)}`);
     else if (o.portee === 'domaine' && v === domaine) non(`Domaine entier au registre : ${motif(o)}`);
-    else if (o.portee === 'organisation' && entreprise && v === entreprise.denomination.toLowerCase()) {
+    else if (o.portee === 'organisation' && entreprise && (v === entreprise.denomination.toLowerCase() || v === entreprise.siren.replace(/\s/g, ''))) {
       non(`Toute l’organisation « ${entreprise.denomination} » est au registre : ${motif(o)}`);
     }
   }
@@ -227,6 +227,7 @@ function csv(): string {
 
 const REGEX_DOMAINE = /^[a-z0-9.-]+\.[a-z]{2,}$/;
 const REGEX_ADRESSE = /^[^\s@]+@[a-z0-9.-]+\.[a-z]{2,}$/;
+const ADRESSE_INVALIDE = 'Adresse e-mail invalide.';
 
 /** Domaines de messagerie grand public : refusés en portée « domaine » (le serveur fait de même). */
 const DOMAINES_GRAND_PUBLIC = ['gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.fr', 'hotmail.com', 'hotmail.fr', 'outlook.com', 'outlook.fr', 'orange.fr', 'wanadoo.fr', 'free.fr', 'sfr.fr', 'laposte.net'];
@@ -282,6 +283,16 @@ export const handlers: HttpHandler[] = [
     }
     if (corps.portee === 'domaine' && DOMAINES_GRAND_PUBLIC.some((d) => valeur === d || valeur.endsWith(`.${d}`))) {
       return erreur(422, 'validation', 'Domaine de messagerie grand public : l’inscrire bloquerait des personnes sans rapport. Inscrivez plutôt les adresses concernées.');
+    }
+    // Mêmes refus que le vrai serveur. SIREN : 9 chiffres seulement, ceux de la démo ont une clé volontairement fausse.
+    if (corps.portee === 'adresse' && !REGEX_ADRESSE.test(valeur)) return erreur(422, 'validation', ADRESSE_INVALIDE);
+    if (corps.portee === 'domaine') {
+      valeur = valeur.replace(/\.+$/, '');
+      if (!REGEX_DOMAINE.test(valeur)) return erreur(422, 'validation', 'Domaine invalide (exemple : societe.example.invalid).');
+    }
+    if (corps.portee === 'organisation') {
+      valeur = valeur.replace(/\s/g, '');
+      if (!/^\d{9}$/.test(valeur)) return erreur(422, 'validation', 'SIREN invalide (9 chiffres).');
     }
     if (corps.portee === 'telephone') {
       const numero = numeroDemo(valeur);
@@ -353,6 +364,7 @@ export const handlers: HttpHandler[] = [
     const corps = (await request.json().catch(() => ({}))) as { adresse?: unknown };
     const adresse = typeof corps.adresse === 'string' ? corps.adresse : '';
     if (adresse.trim() === '') return erreur(422, 'validation', 'Saisissez une adresse ou un domaine.');
+    if (!REGEX_ADRESSE.test(adresse.trim().toLowerCase())) return erreur(422, 'validation', ADRESSE_INVALIDE);
     // Comme le serveur : seulement `peut` et un motif regroupé (jamais l'adresse ni le détail des raisons).
     const r = puisJeEcrire(adresse);
     if (r.reponse === 'oui') return HttpResponse.json({ peut: true, motif: null });

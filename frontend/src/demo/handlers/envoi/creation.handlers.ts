@@ -399,24 +399,27 @@ function controlesDuBrouillon(b: BrouillonDemo): { controles: Controle[]; bloqua
           : { code: 'boites_pretes', libelle: `Boîtes prêtes (${vraiesBoites} sur ${vraiesBoites})`, etat: 'ok', detail: null },
   );
 
-  const domaines = [...new Set(boites.map((x) => x.domaine_id))].map((id) => demoDb.domaines.trouver(id ?? '')).filter((d): d is NonNullable<typeof d> => d !== undefined);
-  const rouge = domaines.find((d) => d.etat === 'rouge');
-  const ambre = domaines.find((d) => d.etat === 'ambre');
-  controles.push(
-    rouge
-      ? { code: 'domaines_sains', libelle: 'Domaines sains : un domaine est arrêté', etat: 'bloquant', detail: rouge.nom }
-      : ambre
-        ? { code: 'domaines_sains', libelle: 'Domaines sains : un domaine demande attention', etat: 'attention', detail: `${ambre.nom} figure sur une liste de surveillance.` }
-        : { code: 'domaines_sains', libelle: `Domaines sains (${domaines.length} sur ${domaines.length})`, etat: 'ok', detail: null },
-  );
+  // Sans boîte choisie, rien à vérifier côté domaines ni capacité : aucune ligne « En règle » sur 0 boîte.
+  if (boites.length > 0) {
+    const domaines = [...new Set(boites.map((x) => x.domaine_id))].map((id) => demoDb.domaines.trouver(id ?? '')).filter((d): d is NonNullable<typeof d> => d !== undefined);
+    const rouge = domaines.find((d) => d.etat === 'rouge');
+    const ambre = domaines.find((d) => d.etat === 'ambre');
+    controles.push(
+      rouge
+        ? { code: 'domaines_sains', libelle: 'Domaines sains : un domaine est arrêté', etat: 'bloquant', detail: rouge.nom }
+        : ambre
+          ? { code: 'domaines_sains', libelle: 'Domaines sains : un domaine demande attention', etat: 'attention', detail: `${ambre.nom} figure sur une liste de surveillance.` }
+          : { code: 'domaines_sains', libelle: `Domaines sains (${domaines.length} sur ${domaines.length})`, etat: 'ok', detail: null },
+    );
 
-  const capacite = boites.reduce((n, x) => n + x.quota_jour, 0);
-  const plafond = c.plafond_jour ?? 0;
-  controles.push(
-    boites.length > 0 && plafond > capacite
-      ? { code: 'plafond_respecte', libelle: 'Plafond non respecté', etat: 'bloquant', detail: `${plafond} par jour demandés, ${capacite} possibles avec ces boîtes.` }
-      : { code: 'plafond_respecte', libelle: 'Plafond respecté', etat: 'ok', detail: `${plafond} par jour, ${capacite} possibles.` },
-  );
+    const capacite = boites.reduce((n, x) => n + x.quota_jour, 0);
+    const plafond = c.plafond_jour ?? 0;
+    controles.push(
+      plafond > capacite
+        ? { code: 'plafond_respecte', libelle: 'Plafond non respecté', etat: 'bloquant', detail: `${plafond} par jour demandés, ${capacite} possibles avec ces boîtes.` }
+        : { code: 'plafond_respecte', libelle: 'Plafond respecté', etat: 'ok', detail: `${plafond} par jour, ${capacite} possibles.` },
+    );
+  }
   if (c.depart_immediat === false && !c.debut_le) {
     controles.push({ code: 'depart_a_choisir', libelle: 'Jour de départ', etat: 'bloquant', detail: 'Choisissez le jour de départ, ou « Dès la validation ».' });
   }

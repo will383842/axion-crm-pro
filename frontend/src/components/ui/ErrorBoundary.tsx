@@ -97,7 +97,8 @@ export class ErrorBoundary extends Component<Props, State> {
         className={`rounded-xl bg-rose-50 ${padding} text-rose-900 dark:bg-rose-950 dark:text-rose-100`}
       >
         <h2 className="text-base font-semibold">Une erreur est survenue.</h2>
-        <p className="mt-1 text-sm">{this.state.error?.message ?? 'Erreur inconnue'}</p>
+        {/* Jamais le message technique à l'écran : il part au suivi (`componentDidCatch`). */}
+        <p className="mt-1 text-sm">Cet écran n’a pas pu s’afficher.</p>
         {level !== 'block' ? (
           <button
             onClick={() => window.location.reload()}

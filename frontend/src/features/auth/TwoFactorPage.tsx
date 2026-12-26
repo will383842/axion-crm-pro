@@ -107,7 +107,7 @@ export function TwoFactorPage() {
     setLoading(true);
     try {
       await api.post('/auth/2fa/verify', { code });
-      navigate(prendreRetour());
+      navigate({ ...prendreRetour(), replace: true });
     } catch {
       toast.error('Code incorrect ou déjà utilisé. Attendez le code suivant.');
     } finally {
@@ -175,7 +175,7 @@ export function TwoFactorPage() {
           >
             {copie ? 'Copiés' : 'Copier les codes'}
           </Button>
-          <Button type="button" variant="primary" full onClick={() => void navigate(prendreRetour())}>
+          <Button type="button" variant="primary" full onClick={() => void navigate({ ...prendreRetour(), replace: true })}>
             J&apos;ai noté mes codes, continuer
           </Button>
         </div>

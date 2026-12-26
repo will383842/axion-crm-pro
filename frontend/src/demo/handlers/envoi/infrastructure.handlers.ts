@@ -199,7 +199,7 @@ function lignesDns(domaine: Domaine): EnregistrementDns[] {
   const valeurs: Record<RoleDns, Pick<EnregistrementDns, 'type' | 'nom' | 'valeur'>> = {
     spf: { type: 'TXT', nom: domaine.nom, valeur: `v=spf1 ip4:${ip} -all` },
     dkim: { type: 'TXT', nom: `axion._domainkey.${domaine.nom}`, valeur: 'v=DKIM1; k=rsa; p=CLE-PUBLIQUE-FACTICE-DE-DEMONSTRATION' },
-    dmarc: { type: 'TXT', nom: `_dmarc.${domaine.nom}`, valeur: `v=DMARC1; p=${domaine.dmarc}; rua=mailto:rapports@${domaine.nom}` },
+    dmarc: { type: 'TXT', nom: `_dmarc.${domaine.nom}`, valeur: `v=DMARC1; p=${domaine.dmarc ?? 'none'}; rua=mailto:rapports@${domaine.nom}` },
     ptr: { type: 'PTR', nom: ip, valeur: `mail.${domaine.nom}` },
     mta_sts: { type: 'TXT', nom: `_mta-sts.${domaine.nom}`, valeur: 'v=STSv1; id=20270112T093000' },
     helo: { type: 'A', nom: `mail.${domaine.nom}`, valeur: ip },

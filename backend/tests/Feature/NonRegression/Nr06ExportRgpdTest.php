@@ -49,7 +49,7 @@ function nr06TablesLues(): array
 function nr06Exporter(string $courriel = NR06_COURRIEL): array
 {
     $r = app(GdprPortabilityService::class)->export($courriel);
-    $chiffre = Storage::disk('local')->get('gdpr-exports/' . $r['token'] . '.enc');
+    $chiffre = Storage::disk('local')->get('gdpr-exports/' . hash('sha256', $r['token']) . '.enc');
 
     return json_decode(Crypt::decryptString($chiffre), true, 512, JSON_THROW_ON_ERROR);
 }

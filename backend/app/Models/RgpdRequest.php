@@ -27,9 +27,12 @@ class RgpdRequest extends Model
 
     protected $fillable = [
         'workspace_id', 'type', 'status', 'subject_email',
-        'requested_at', 'processed_at', 'export_token', 'export_expires_at',
+        'requested_at', 'processed_at', 'processed_by', 'export_token', 'export_expires_at',
         'metadata',
     ];
+
+    /** L'empreinte du lien ne sort jamais dans une réponse. */
+    protected $hidden = ['export_token'];
 
     protected function casts(): array
     {

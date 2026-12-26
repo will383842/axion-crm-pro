@@ -2,7 +2,7 @@
 
 /**
  * Un VRAI petit serveur HTTP local (127.0.0.1, port libre), lancé par `SiteLocal` : les octets passent par curl et par le tampon.
- * Rend les octets BRUTS écrits dans <dossier>/pages.json : « hôte/chemin » => {morceaux: [base64], fermer: bool} ; inconnu : 404.
+ * Rend les octets BRUTS écrits dans <dossier>/pages.json : « hôte/chemin » => {morceaux: [base64], fermer: bool} ; inconnu : « * », sinon 404.
  * Note chaque demande dans <dossier>/demandes.log : « n° de connexion <tab> hôte/chemin ».
  */
 $dossier = $argv[1];
@@ -36,7 +36,8 @@ while (is_dir($dossier)) {
             preg_match('/^Host: ([^\s:]+)/mi', $tete, $h);
             $cible = ($h[1] ?? '') . ($c[1] ?? '');
             file_put_contents($dossier . '/demandes.log', $i . "\t" . $cible . "\n", FILE_APPEND);
-            $page = json_decode((string) file_get_contents($dossier . '/pages.json'), true)[$cible]
+            $pages = json_decode((string) file_get_contents($dossier . '/pages.json'), true);
+            $page = $pages[$cible] ?? $pages['*']
                 ?? ['morceaux' => [base64_encode("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")], 'fermer' => false];
             foreach ($page['morceaux'] as $morceau) {
                 @fwrite($flux, base64_decode($morceau));

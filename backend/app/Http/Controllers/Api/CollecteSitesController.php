@@ -27,6 +27,9 @@ class CollecteSitesController extends ApiController
 {
     private const LIMITE_MAX = 100;
 
+    /** Au-delà, un essai resté « en cours » est mort (le job s'arrête à 10 minutes). Même durée à l'écran (`OngletEssai.tsx`). */
+    private const ESSAI_PERDU_MINUTES = 15;
+
     private const DOMAINE = '/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/D';
 
     /** Suffixes de réseau interne refusés à l'ajout (`.test` reste permis). */
@@ -167,6 +170,13 @@ class CollecteSitesController extends ApiController
                 ->whereNull('revoked_at')->value('role_slug');
             if (! in_array($role, ReglagesSite::ROLES_ECRITURE, true)) {
                 return response()->json(['message' => 'Rôle sans droit de lancer un passage dans cet espace.'], 403);
+            }
+            // Un seul essai à la fois, même pour deux personnes : le verrou du site fait attendre la seconde demande. Un essai mort (file
+            // arrêtée, processus tué) ne bloque plus après ESSAI_PERDU_MINUTES.
+            DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $site)->lockForUpdate()->first(['id']);
+            if (DB::table('collecte_passages')->where('workspace_id', $espace)->where('site_id', $site)->where('mode', 'essai')->where('issue', 'en_cours')
+                ->whereRaw('debut_le > now() - make_interval(mins => ?)', [self::ESSAI_PERDU_MINUTES])->exists()) {
+                return response()->json(['message' => 'Essai refusé.', 'motif' => 'un essai est déjà en cours sur ce site'], 409);
             }
             $id = (string) Str::uuid();
             DB::table('collecte_passages')->insert([

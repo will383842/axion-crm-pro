@@ -45,6 +45,12 @@ final class SiteLocal
         return $this->brute($adresse, [self::tete($statut, $entetes + ['Content-Type' => $type, 'Content-Length' => (string) strlen($corps)]) . $corps]);
     }
 
+    /** La réponse à toute adresse non prévue (sinon : 404). */
+    public function defaut(string $corps): self
+    {
+        return $this->page('*', $corps);
+    }
+
     /** Les octets exacts de la réponse, morceau par morceau. @param list<string> $morceaux */
     public function brute(string $adresse, array $morceaux, bool $fermer = false): self
     {

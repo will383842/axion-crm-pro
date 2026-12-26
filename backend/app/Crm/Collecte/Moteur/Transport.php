@@ -145,7 +145,7 @@ final class Transport
                 $psr = $r->toPsrResponse();
                 $gros = FluxBorne::depasse($id) || LecturePageAccueil::tropGros($psr, self::CORPS_MAX);
                 $corps = $gros ? null : LecturePageAccueil::corps($psr, self::CORPS_MAX, $gros);
-                if ($corps === null || LecturePageAccueil::coupee($psr) || ($type === 'texte' && LecturePageAccueil::videSansRaison($psr))) {
+                if ($corps === null || LecturePageAccueil::coupee($psr) || ($type === 'texte' && ($r->status() === 206 || LecturePageAccueil::videSansRaison($psr)))) {
                     return self::refus($gros ? 'trop_gros' : 'illisible', $courante);
                 }
             } finally {

@@ -5,6 +5,7 @@
  * VRAI serveur HTTP local. Site, personnes et numéros inventés ; aucun réseau. L'interrupteur n'est ouvert que dans ces tests.
  */
 
+use App\Jobs\EssaiRecetteJob;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Support\WorkspaceContext;
@@ -13,6 +14,7 @@ use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Tests\Support\DnsFictif;
@@ -163,4 +165,48 @@ test('m3 : la même demande rejouée ne crée qu\'une version ; une recette chan
     // Une clé notée par un envoi annulé ne fait rien perdre.
     Cache::put('collecte:recette-cle:' . $this->site . ':geste-0002-abcd', (string) Str::uuid(), 60);
     $this->postJson($this->url . '/recettes', ['definition' => asRecette()], ['Idempotency-Key' => 'geste-0002-abcd'])->assertCreated()->assertJsonPath('data.version', 3);
+});
+
+test('deux essais en même temps : le second est refusé, puis permis une fois le premier fini ou mort', function () {
+    $this->actingAs(asCompte($this->espace, 'operator'));
+    DB::table('collecte_recettes')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $this->espace, 'site_id' => $this->site, 'version' => 1, 'definition' => json_encode(asRecette()), 'empreinte' => str_repeat('a', 64), 'moteur' => 'http', 'origine' => 'ecran', 'auteur' => 'test']);
+    Queue::fake();
+    $requetes = [];
+    DB::listen(function ($q) use (&$requetes) {
+        $requetes[] = $q->sql;
+    });
+
+    $premier = $this->postJson($this->url . '/passages')->assertStatus(202)->json('data.id');
+    // Le site est verrouillé avant la vérification : deux demandes simultanées ne passent pas toutes les deux.
+    expect(array_filter($requetes, fn (string $sql) => str_contains($sql, '"collecte_sites"') && str_contains($sql, 'for update')))->not->toBeEmpty();
+    $this->actingAs(asCompte($this->espace, 'admin'))->postJson($this->url . '/passages')->assertStatus(409)->assertJsonPath('motif', 'un essai est déjà en cours sur ce site');
+    expect(DB::table('collecte_passages')->count())->toBe(1);
+    Queue::assertPushed(EssaiRecetteJob::class, 1);
+
+    // Mort : jamais clos, mais trop ancien pour bloquer.
+    DB::table('collecte_passages')->where('id', $premier)->update(['debut_le' => DB::raw("now() - interval '16 minutes'")]);
+    $second = $this->postJson($this->url . '/passages')->assertStatus(202)->json('data.id');
+    $this->postJson($this->url . '/passages')->assertStatus(409);
+    // Fini : le suivant part.
+    DB::table('collecte_passages')->where('id', $second)->update(['issue' => 'echec', 'fin_le' => DB::raw('now()')]);
+    $this->postJson($this->url . '/passages')->assertStatus(202);
+});
+
+test('l\'essai réussi d\'un AUTRE site n\'autorise pas l\'activation', function () {
+    $this->actingAs(asCompte($this->espace, 'owner'));
+    $this->postJson($this->url . '/recettes', ['definition' => asRecette()])->assertCreated();
+    $autre = (string) Str::uuid();
+    DB::table('collecte_sites')->insert(['id' => $autre, 'workspace_id' => $this->espace, 'domaine' => 'autre.exemple.test']);
+    DB::table('collecte_recettes')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $this->espace, 'site_id' => $autre, 'version' => 1, 'definition' => '{"format":"recette.v2"}', 'empreinte' => str_repeat('a', 64), 'moteur' => 'http', 'origine' => 'ecran', 'auteur' => 'test']);
+    DB::table('collecte_passages')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $this->espace, 'systeme' => 'sites', 'site_id' => $autre, 'recette_version' => 1, 'mode' => 'essai', 'declencheur' => 'ecran', 'issue' => 'reussi']);
+
+    $this->putJson($this->url . '/reglages', ['statut' => 'actif'])->assertStatus(422);
+});
+
+test('« Créer avec Claude », interrupteur payant éteint : refusé (409) sans aucune lecture du site', function () {
+    config(['crm.enrichissement.payant_actif' => false]);
+    $this->actingAs(asCompte($this->espace, 'owner'))->postJson($this->url . '/recette-assistee', ['url' => 'http://exemple.test/fiche/1'])
+        ->assertStatus(409)->assertJsonPath('motif', 'enrichissement payant désactivé');
+
+    expect($this->local->demandes())->toBe([])->and(DB::table('collecte_recettes')->count())->toBe(0);
 });

@@ -17,6 +17,7 @@ use Tests\TestCase;
 uses(TestCase::class);
 
 const LVS = 'http://exemple.test';
+const LVS_WWW = 'http://www.exemple.test';
 const LVS_PAGE = '<html><body><h1>Zoé Fictive</h1><p>contenu exact</p></body></html>';
 
 beforeEach(function () {
@@ -75,8 +76,27 @@ test('robots.txt illisible, coupé ou vide sans raison : jamais une autorisation
     'vide, aucune fin annoncée' => [[SiteLocal::tete('200 OK', ['Connection' => 'close'])]],
     'découpé, coupé en route' => [[SiteLocal::tete('200 OK', ['Transfer-Encoding' => 'chunked']) . "e\r\nUser-agent: *\n\r\n"]],
     'compressé, coupé en route' => [[SiteLocal::tete('200 OK', ['Content-Encoding' => 'gzip', 'Connection' => 'close']) . substr((string) gzencode("User-agent: *\nDisallow: /"), 0, -14)]],
+    'partiel (206)' => [[SiteLocal::tete('206 Partial Content', ['Content-Length' => '13', 'Content-Range' => 'bytes 0-12/90']) . 'User-agent: *']],
+    'compressé en deux membres' => [[SiteLocal::tete('200 OK', ['Content-Encoding' => 'gzip', 'Connection' => 'close']) . gzencode("User-agent: *\n") . gzencode('Disallow: /')]],
+    'compressé en deux membres, gros' => [[SiteLocal::tete('200 OK', ['Content-Encoding' => 'gzip', 'Connection' => 'close']) . gzencode(bin2hex(random_bytes(1500))) . gzencode("User-agent: *\nDisallow: /")]],
     'compression inconnue' => [[SiteLocal::tete('200 OK', ['Content-Encoding' => 'br', 'Content-Length' => '3']) . 'abc']],
 ]);
+
+test('robots.txt bien compris : la page interdite n\'est jamais demandée, la page permise est lue', function (string $lecteur, string $robots, string $chemin, bool $permis) {
+    $this->site->page('exemple.test/robots.txt', $robots, 'text/plain')->defaut(LVS_PAGE);
+
+    [$refus, $corps] = lvsLire($lecteur, LVS . $chemin);
+    if ($permis) {
+        expect([$refus, $corps])->toBe([null, LVS_PAGE])->and($this->site->demandes())->toHaveCount(2);
+    } else {
+        expect($refus)->toStartWith('robots')->and($this->site->demandes())->toBe(['exemple.test/robots.txt']);
+    }
+})->with('lecteurs')->with(static function (): Generator {
+    // Les mêmes cas jugent le lecteur des workers (`workers/tests/regle-robots.test.ts`).
+    foreach (json_decode((string) file_get_contents(__DIR__ . '/../../fixtures/robots-cas.json'), true, 8, JSON_THROW_ON_ERROR) as $c) {
+        yield $c['cas'] => [$c['robots'] ?? (string) base64_decode($c['robots_base64'], true), $c['chemin'], $c['permis']];
+    }
+});
 
 test('robots.txt vide et annoncé vide : tout est permis, comme un 404', function (string $lecteur) {
     $this->site->page('exemple.test/robots.txt', '', 'text/plain');
@@ -116,6 +136,40 @@ test('redirection : suivie dans le site ; vers une page interdite ou une adresse
         ->and((new Transport('127.0.0.1'))->obtenir('http://127.0.0.1/x')['refus'])->not->toBeNull()
         ->and($this->site->demandes())->toBe(array_map(static fn (string $c): string => 'exemple.test' . $c, ['/robots.txt', '/a', '/fiche', '/b', '/c', '/d']));
 });
+
+test('redirection : le robots.txt de l\'arrivée est jugé avant chaque saut', function (string $lecteur) {
+    $vers = fn (string $de, string $a) => $this->site->page('exemple.test' . $de, 'déplacé', 'text/html', ['Location' => $a], '302 Found');
+    $vers('/a', '/interdit/a');
+    $vers('/b', LVS_WWW . '/x');
+    $vers('/c', '/d');
+    $vers('/d', '/interdit/d');
+    $vers('/e', LVS_WWW . '/ouvert');
+    $this->site->page('www.exemple.test/robots.txt', "User-agent: *\nDisallow: /\nAllow: /ouvert", 'text/plain')->defaut(LVS_PAGE);
+
+    foreach (['/a', '/b', '/c'] as $chemin) {
+        expect(lvsLire($lecteur, LVS . $chemin)[0])->toStartWith('robots');
+    }
+    expect(lvsLire($lecteur, LVS . '/e'))->toBe([null, LVS_PAGE])
+        ->and(array_values(array_filter($this->site->demandes(), static fn (string $d): bool => ! str_ends_with($d, '/robots.txt'))))
+        ->toBe(['exemple.test/a', 'exemple.test/b', 'exemple.test/c', 'exemple.test/d', 'exemple.test/e', 'www.exemple.test/ouvert']);
+})->with('lecteurs');
+
+test('redirection vers un hôte au robots.txt illisible : la page d\'arrivée n\'est pas demandée', function (string $lecteur) {
+    $this->site->page('exemple.test/a', '', 'text/html', ['Location' => LVS_WWW . '/x'], '302 Found')
+        ->page('www.exemple.test/robots.txt', '', 'text/plain', [], '503 Service Unavailable')->defaut(LVS_PAGE);
+
+    expect(lvsLire($lecteur, LVS . '/a')[0])->toStartWith('robots')
+        ->and($this->site->demandes())->not->toContain('www.exemple.test/x');
+})->with('lecteurs');
+
+test('aucun tampon ne reste en mémoire, que la page soit lue, refusée ou redirigée', function (string $lecteur) {
+    $this->site->page('exemple.test/a', '', 'text/html', ['Location' => '/a'], '302 Found')->page('exemple.test/gros', str_repeat('a', Transport::CORPS_MAX + 1));
+    foreach (['/fiche', '/a', '/gros', '/absente'] as $chemin) {
+        lvsLire($lecteur, LVS . $chemin);
+    }
+
+    expect((new ReflectionClass(FluxBorne::class))->getStaticPropertyValue('etats'))->toBe([]);
+})->with('lecteurs');
 
 test('connexion réutilisée : chaque page rend son propre contenu', function () {
     $this->site->arreter();

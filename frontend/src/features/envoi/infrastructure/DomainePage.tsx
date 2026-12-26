@@ -1,6 +1,7 @@
 /** DM2-INF — fiche d’un domaine sur 30 jours : volume, refus, plaintes, DNS, signature DKIM, DMARC, listes noires. */
-import { useParams } from '@tanstack/react-router';
+import { Link, useParams } from '@tanstack/react-router';
 import { Button, KpiCard, StatusPill } from '@/components/ui';
+import { STATUT_LIBELLE, STATUT_TON } from '../campagnes/composants/libelles';
 import { useDomaine, useVerifierDns, type FicheDomaine } from './composants/api';
 import { BlocDmarc, BlocListesNoires, TableauDns, dnsVerts } from './composants/BlocsDomaine';
 import { Entete } from './composants/Entete';
@@ -11,10 +12,39 @@ import { GraphiqueJours, totaux } from './composants/GraphiqueJours';
 import { PastilleFeu } from './composants/Pastilles';
 import { SignatureDkim } from './composants/SignatureDkim';
 
+/** U1 — la journée du domaine (limites de la porte) et les campagnes qui en partent. Lecture seule. */
+function JourneeEtCampagnes({ fiche: { aujourdhui: j, campagnes } }: { fiche: FicheDomaine }) {
+  return (
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+      <section aria-labelledby="jour-titre" className="rounded-xl bg-white p-4 ring-1 ring-slate-200">
+        <h2 id="jour-titre" className="text-lg font-bold text-slate-900">Aujourd’hui</h2>
+        <p className="mt-2 text-2xl font-semibold tabular-nums text-slate-900">{`${nombre(j.envoyes)} / ${nombre(j.quota)}`}</p>
+        <p className="text-sm text-slate-600">envoyés sur le quota du jour</p>
+        {j.en_pause ? <p className="mt-2 text-sm font-medium text-rose-800">En pause : rien ne part.</p> : null}
+      </section>
+      <section aria-labelledby="camp-titre" className="rounded-xl bg-white p-4 ring-1 ring-slate-200">
+        <h2 id="camp-titre" className="text-lg font-bold text-slate-900">Campagnes en cours</h2>
+        {campagnes.length === 0 ? <p className="mt-2 text-sm text-slate-600">Aucune campagne en cours sur ce domaine.</p> : null}
+        <ul className="mt-2 divide-y divide-slate-100 text-sm">
+          {campagnes.map((c) => (
+            <li key={String(c.id)} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+              <Link to="/envoi/campagnes/$campagneId" params={{ campagneId: String(c.id) }} className="min-w-0 break-words font-semibold text-produit hover:underline">{c.nom}</Link>
+              <StatusPill tone={STATUT_TON[c.statut]}>{STATUT_LIBELLE[c.statut]}</StatusPill>
+              <span className="break-words text-slate-600">{c.public}{c.repli ? ' · premier domaine prêt, sans boîte choisie' : ''}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
 function Contenu({ fiche }: { fiche: FicheDomaine }) {
   const t = totaux(fiche.jours);
   return (
     <div className="space-y-4">
+      {/* Un serveur plus ancien que l’écran ne dit pas la journée : rien n’est affiché à sa place. */}
+      {fiche.aujourdhui ? <JourneeEtCampagnes fiche={fiche} /> : null}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <KpiCard label="Envoyés (30 j)" value={nombre(t.envoyes)} tone="sky" />
         <KpiCard label="Refusés" value={pourcent(t.tauxRefus)} sublabel="limite 2 %" tone={t.tauxRefus > 2 ? 'amber' : 'emerald'} />

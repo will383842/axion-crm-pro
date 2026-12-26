@@ -363,6 +363,7 @@ final class ReleveImap
                 $m->sujet,
                 $m->corps,
                 $m->statutDsn,
+                $m->typeArf === null ? $expediteur : null,
             ));
         }
 

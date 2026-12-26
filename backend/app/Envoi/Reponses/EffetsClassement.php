@@ -188,12 +188,12 @@ final class EffetsClassement
     }
 
     /**
-     * `inscriptionsVisees`, tous statuts, pour toute une liste.
+     * `conversation` pour toute une liste.
      *
      * @param  list<LigneEffets>  $lignes
      * @return array<int, list<string>> réponse => inscriptions
      */
-    private function inscriptionsParLot(string $ws, array $lignes): array
+    public function inscriptionsParLot(string $ws, array $lignes): array
     {
         $injections = array_column(DB::select(
             'SELECT e.id, COALESCE(e.id_injection, (SELECT t.id_injection FROM envoi_rattachements t

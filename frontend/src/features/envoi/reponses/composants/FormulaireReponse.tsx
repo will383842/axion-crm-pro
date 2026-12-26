@@ -6,7 +6,7 @@ import { Button, useEcranQuitte } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { messageErreur } from '../../infrastructure/composants/format';
 import { garderBrouillon, lireBrouillon, useBrouillonGarde, type Brouillon } from './brouillons';
-import { FICHE_RELIEE, GESTE_HORS_LIGNE, PERDU_ENVOI, PREMIER_INCERTAIN, REPONSE_CHANGEE, type Reponse } from './libelles';
+import { FICHE_RELIEE, GESTE_HORS_LIGNE, PERDU_ENVOI, PREMIER_INCERTAIN, REGLE_REPONSE, REPONSE_CHANGEE, type Reponse } from './libelles';
 import { ModaleNouvelleFiche } from './ModaleNouvelleFiche';
 import { EnvoiRetenu, HorsLigne, pasParti, useEnvois, useRaccourcis, useRepondre } from './requetes';
 
@@ -17,6 +17,7 @@ export function FormulaireReponse({ id, reponse, partie = false, onEchec }: { id
   const client = useQueryClient();
   const idTexte = useId();
   const idCollegue = useId();
+  const idRegle = useId();
   const quittee = useEcranQuitte();
   const envois = useEnvois(id);
   const dernier = envois.at(-1);
@@ -64,6 +65,7 @@ export function FormulaireReponse({ id, reponse, partie = false, onEchec }: { id
     <>
     <form ref={formulaire} tabIndex={-1} onSubmit={soumettre} className="space-y-3 outline-none" aria-label="Répondre dans le même fil">
       <p className="text-xs text-slate-500">Même fil, même boîte</p>
+      <p id={idRegle} className="text-xs text-slate-600">{REGLE_REPONSE}</p>
       <div role="group" aria-label="Réponses rapides" className="flex flex-wrap gap-2">
         {(raccourcis.data?.data ?? []).map((r) => (
           <button
@@ -82,6 +84,7 @@ export function FormulaireReponse({ id, reponse, partie = false, onEchec }: { id
         </label>
         <textarea
           id={idTexte}
+          aria-describedby={idRegle}
           value={corps}
           onChange={(e) => saisir({ corps: e.target.value })}
           rows={4}

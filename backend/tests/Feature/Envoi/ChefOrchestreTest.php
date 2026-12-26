@@ -443,3 +443,25 @@ test('sous pgsql_app : les espaces sont lus, le contexte est posé quand la fabr
         $proprio->disconnect();
     }
 });
+
+test('reouverture_perime_avant_d_envoyer : porte fermée des jours, le premier cycle périme TOUT avant le premier envoi', function () {
+    $ws = orchEspace();
+    $depot = new DepotSocleDb;
+    $maintenant = new DateTimeImmutable('2026-11-17 12:00:00', new DateTimeZone('Europe/Paris'));
+    $ancien = $maintenant->modify('-9 days');
+    WorkspaceContext::run($ws, fn () => $depot->reserverInjection($ws, $ancien, 'vieille', $ancien));
+    $etat = fn (): ?string => WorkspaceContext::run($ws, fn () => $depot->etatInjection($ws, 'vieille'));
+    $vuAvantEnvoi = [];
+    // La fabrique est appelée juste avant que le séquenceur de l'espace n'envoie.
+    [$chef] = orchChef(orchListe([$ws => 'accorde']), function () use (&$vuAvantEnvoi, $etat): void {
+        $vuAvantEnvoi[] = $etat();
+    }, null, fn () => $maintenant);
+
+    $chef->cycle(); // porte fermée : rien ne bouge
+    expect($etat())->toBe('reservee')->and($vuAvantEnvoi)->toBe([]);
+
+    orchOuvrirPorte();
+    $chef->cycle();
+
+    expect($vuAvantEnvoi)->toBe(['a_verifier']);
+});

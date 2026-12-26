@@ -114,3 +114,19 @@ test('la route porte permission:workspaces.manage et un throttle', function () {
     $route = app('router')->getRoutes()->match(Request::create('/api/v1/envoi/boites/' . Str::uuid() . '/acces-imap', 'PUT'));
     expect($route->gatherMiddleware())->toContain('permission:workspaces.manage')->toContain('throttle:envoi-infra-ecriture');
 });
+
+test('chaque nouvel hôte est accepté ; variantes refusées en 422 sans écriture ; Microsoft refusé en clair', function () {
+    [$ws, $id] = aiBoite($this);
+    $this->actingAs($this->compte($ws, 'owner'), 'sanctum');
+    $nouveaux = ['imap.mail.ovh.net', 'ssl0.ovh.net', 'imap.zoho.com', 'imappro.zoho.com', 'imap.zoho.eu', 'imappro.zoho.eu', 'mail.infomaniak.com'];
+    foreach ($nouveaux as $hote) {
+        $this->putJson("/api/v1/envoi/boites/$id/acces-imap", aiCorps(['hote' => $hote]))->assertOk();
+    }
+    // Les espaces de bord sont retirés par Laravel (TrimStrings) avant la validation : seul un espace intérieur arrive ici.
+    foreach (['IMAP.zoho.eu', 'imap.zoho .eu', 'imap.zoho.eu.', 'a.ssl0.ovh.net', 'imap.zoho.eu.example.test', 'fauximap.zoho.eu'] as $hote) {
+        $this->putJson("/api/v1/envoi/boites/$id/acces-imap", aiCorps(['hote' => $hote]))->assertUnprocessable()->assertJsonValidationErrors('hote');
+    }
+    $this->putJson("/api/v1/envoi/boites/$id/acces-imap", aiCorps(['hote' => 'outlook.office365.com']))->assertUnprocessable()
+        ->assertJsonPath('errors.hote', ['Microsoft n\'accepte plus la connexion par mot de passe : choisissez un autre hébergeur.']);
+    expect(aiNbLignes($ws->id))->toBe(count($nouveaux));
+});

@@ -32,7 +32,11 @@ class EnvoiBoiteAccesImapController extends ApiController
                 return response()->json(['error' => 'introuvable', 'message' => 'Ressource introuvable.'], 404);
             }
             $v = $request->validate([
-                'hote' => ['required', 'string', Rule::in(HotesImapBoites::LISTE)],
+                'hote' => ['bail', 'required', 'string', static function (string $champ, mixed $hote, \Closure $refuser): void {
+                    if ($hote === HotesImapBoites::HOTE_MICROSOFT) {
+                        $refuser(HotesImapBoites::REFUS_MICROSOFT);
+                    }
+                }, Rule::in(HotesImapBoites::PROPOSES)],
                 'port' => ['required', 'integer', 'in:993'],
                 'identifiant' => ['required', 'string', 'max:254', 'email:rfc'],
                 'secret' => ['required', 'string', 'min:1', 'max:512'],

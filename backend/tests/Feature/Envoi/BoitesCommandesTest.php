@@ -192,3 +192,30 @@ test('D1-L3 C9 aucune connexion réseau, aucun protocole IMAP dans les commandes
         expect($src)->not->toContain('Webklex')->and($src)->not->toContain('ImapProtocol')->and($src)->not->toContain('fsockopen')->and($src)->not->toContain('Http::');
     }
 });
+
+test('boite-secret : chaque nouvel hôte est accepté, chaque variante refusée', function () {
+    $ws = bcmEspace();
+    $b = bcmBoite($ws);
+    $nouveaux = ['imap.mail.ovh.net', 'ssl0.ovh.net', 'imap.zoho.com', 'imappro.zoho.com', 'imap.zoho.eu', 'imappro.zoho.eu', 'mail.infomaniak.com'];
+    foreach ($nouveaux as $hote) {
+        expect(bcmAppeler('proprio', $ws, 'envoi:boite-secret', ['workspace' => $ws, 'boite' => $b, 'hote_imap' => $hote], [BCM_ID, BCM_MDP]))->toBe(0, $hote);
+    }
+    foreach (['IMAP.zoho.eu', 'imap.zoho.eu ', 'imap.zoho.eu.', 'a.ssl0.ovh.net', 'imap.zoho.eu.example.test', 'fauximap.zoho.eu'] as $hote) {
+        expect(bcmAppeler('proprio', $ws, 'envoi:boite-secret', ['workspace' => $ws, 'boite' => $b, 'hote_imap' => $hote], [BCM_ID, BCM_MDP]))->toBe(1, $hote);
+    }
+    expect(bcmLignes($b))->toHaveCount(count($nouveaux));
+});
+
+test('boite-secret : pas de nouvel accès Microsoft (refus clair), mais un accès déjà posé se retire', function () {
+    $ws = bcmEspace();
+    $b = bcmBoite($ws);
+    $params = ['workspace' => $ws, 'boite' => $b, 'hote_imap' => 'outlook.office365.com'];
+    expect(bcmAppeler('proprio', $ws, 'envoi:boite-secret', $params, [BCM_ID, BCM_MDP]))->toBe(1);
+    expect(Artisan::output())->toContain('Microsoft n\'accepte plus la connexion par mot de passe : choisissez un autre hébergeur.');
+    expect(bcmLignes($b))->toHaveCount(0);
+    DB::table('envoi_boites_acces_imap')->insert(['workspace_id' => $ws, 'boite_id' => $b, 'hote' => 'outlook.office365.com', 'port' => 993,
+        'dossier' => 'INBOX', 'identifiant_chiffre' => 'chiffre-fictif', 'actif' => true]);
+    expect(app(DepotAccesImap::class)->decrire($ws, $b)['hote'])->toBe('outlook.office365.com');
+    expect(bcmAppeler('proprio', $ws, 'envoi:boite-secret', $params + ['--retirer' => true]))->toBe(0);
+    expect(app(DepotAccesImap::class)->decrire($ws, $b))->toBeNull();
+});

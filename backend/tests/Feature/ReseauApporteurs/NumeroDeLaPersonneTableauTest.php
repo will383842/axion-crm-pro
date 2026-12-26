@@ -12,6 +12,7 @@ use App\Crm\Identite\CleDePersonne;
 use App\Crm\Ingest\AppliquerEnrichissement;
 use App\Crm\Ingest\EnrichissementRefuse;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
+use App\Crm\Rgpd\DureesTransmissions;
 use App\Crm\Taxonomy;
 use App\Models\Workspace;
 use App\Support\ListeSuppression;
@@ -603,6 +604,45 @@ test('Zoe s’oppose à une adresse, ses lignes sont vidées, puis elle s’oppo
     $demande = nptPoser('demande seule', 'courant', false, false, '')['demande'];
     expect(nptTraiter($demande, $role)['transmissions_a_verifier'])->toBe(1)->and(DB::table('opt_out')->where('phone', NPT_PAUL)->exists())->toBeFalse();
 })->with(['presse', 'presse d’un autre espace', 'candidature'])->with(['propriétaire', 'applicatif']);
+
+test('la même chose, le vidage à 3 mois passé entre les deux : la fiche de Paul reste un doute, son numéro n’est pas opposé', function (string $lieu, string $role) {
+    $ws = $this->espaces['courant'];
+    nptFicheDe('Paul Voisin', $lieu, NPT_PAUL);
+    nptZoeDisparaitDeLAdressePartagee($role);
+    $lire = fn (): array => DB::table('reseau_enrichissements')->where('workspace_id', $ws)->where('statut', 'opposee')->orderBy('id')->get()->all();
+    $avant = $lire();
+    $temoin = B::file($ws, ['statut' => 'refusee', 'decidee_par' => $this->par->id, 'decidee_le' => now()], null); // échue elle aussi : le vidage a bien travaillé
+    config(['crm.purges_enabled' => true]);
+    $this->travel(4)->months();
+    $passer = fn (): array => app(DureesTransmissions::class)->passer($ws, true);
+    $n = $role === 'applicatif' ? B::sousRls($passer) : $passer();
+    $apres = $lire();
+    $demande = nptPoser('demande seule', 'courant', false, false, '')['demande'];
+    expect(nptTraiter($demande, $role)['transmissions_a_verifier'])->toBe(1)->and(DB::table('opt_out')->where('phone', NPT_PAUL)->exists())->toBeFalse()
+        ->and($n)->toBe(['validees' => 0, 'refusees' => 1, 'opposees' => 0, 'journal' => 0, 'gardees' => 0])->and($apres)->toEqual($avant)
+        ->and(json_encode(array_column($avant, 'charge')))->toContain('fiches_d_un_autre_nom')->and(B::lire($ws, 'reseau_enrichissements', ['id' => $temoin])->charge)->toBe('{}');
+})->with(['presse', 'presse d’un autre espace', 'candidature'])->with(['propriétaire', 'applicatif']);
+
+test('ligne de Zoe refusée ou validée, vidée à l’échéance, puis elle s’oppose : la fiche de Paul, à la même adresse, est un doute, son numéro n’est pas opposé', function (string $statut, string $lieu, bool $videe, string $role) {
+    $ws = $this->espaces['courant'];
+    nptFicheDe('Paul Voisin', $lieu, NPT_PAUL);
+    $id = B::file($ws, ['statut' => $statut, 'decidee_par' => $this->par->id, 'decidee_le' => now()], ['telephone' => '+33600000030'] + NPT_ZOE);
+    if ($videe) {
+        config(['crm.purges_enabled' => true]);
+        $this->travel(13)->months();
+        $passer = fn (): array => app(DureesTransmissions::class)->passer($ws, true);
+        $n = $role === 'applicatif' ? B::sousRls($passer) : $passer();
+        $charge = B::lire($ws, 'reseau_enrichissements', ['id' => $id])->charge;
+        expect($n['validees'] + $n['refusees'])->toBe(1)->and($n['gardees'])->toBe(0)->and($charge)->not->toMatch('/Zoe|Exemple|Paul|@|0000/');
+    }
+    $demande = nptPoser('demande seule', 'courant', false, false, '')['demande'];
+    // Pas vidée, la transmission de Zoe peut elle aussi compter ; dans tous les cas la fiche de Paul compte.
+    expect(nptTraiter($demande, $role)['transmissions_a_verifier'])->toBeGreaterThanOrEqual(1)->toBeLessThanOrEqual($videe ? 1 : 2)->and(DB::table('opt_out')->where('phone', NPT_PAUL)->exists())->toBeFalse();
+    if ($videe) {
+        $photo = B::photo($ws);
+        expect(app(DureesTransmissions::class)->passer($ws, true)['refusees'])->toBe(0)->and(B::photo($ws))->toBe($photo); // rejouable
+    }
+})->with(['refusee', 'validee'])->with(['presse', 'presse d’un autre espace', 'candidature'])->with(['vidée' => true, 'témoin, pas vidée' => false])->with(['propriétaire', 'applicatif']);
 
 test('la même chose, et Paul reçoit ensuite une seconde fiche : toutes ses fiches sont un doute', function (string $lieu, string $role) {
     nptFicheDe('Paul Voisin', 'presse', NPT_MARIE);

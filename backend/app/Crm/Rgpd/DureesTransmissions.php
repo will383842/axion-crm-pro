@@ -5,11 +5,14 @@ namespace App\Crm\Rgpd;
 use App\Crm\Ingest\AnnulerLotEnrichissement;
 use App\Crm\Ingest\AppliquerEnrichissement;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
+use App\Crm\Opposition\OppositionsTelephone;
 use App\Crm\Propositions\Propositions;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
+use Closure;
 use DomainException;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use stdClass;
 use Throwable;
@@ -26,6 +29,10 @@ use Throwable;
  * sait déjà lire ({@see TransmissionsDuDemandeur::traceDuNom()}) ; si une seule empreinte n'y suffit pas, la ligne est gardée entière.
  * Une demande RGPD ouverte retient l'écriture : ces lignes sont parfois seules à relier la personne à ses autres coordonnées.
  *
+ * Les numéros opposés ne se lisent qu'UNE FOIS PAR LOT ({@see OppositionsTelephone}). Un lot juge donc d'abord, et n'écrit qu'à la fin, après avoir vérifié
+ * qu'aucun refus n'est arrivé depuis cette lecture ({@see self::aucunRefusDepuis()}) ; sinon ses lignes sont gardées, le passage suivant les reprendra.
+ *
+ * @phpstan-type Vidage array{id: int, n: int, prouvee: bool, geste: Closure(): mixed}
  * @phpstan-type Comptes array{validees: int, refusees: int, opposees: int, journal: int, gardees: int}
  */
 final class DureesTransmissions
@@ -38,10 +45,37 @@ final class DureesTransmissions
 
     public const LOT = 200;
 
-    /** Ce qui reste dans la `charge` : marque et empreinte d'un effacement, confirmation humaine. Ni nom ni coordonnée. */
-    private const PREUVES = [TransmissionsDuDemandeur::MARQUE, 'nom_efface', 'doute', 'confirmation_humaine'];
+    /** Un lot qui écrit tient le verrou de l'espace, et la réception attend : passé ce temps, il se termine et le suivant reprend. */
+    public const SECONDES = 2;
+
+    /** Ce qui reste dans la `charge` : marque et empreinte d'un effacement, confirmation humaine, repères des fiches d'un autre nom. Ni nom ni coordonnée. */
+    private const PREUVES = [TransmissionsDuDemandeur::MARQUE, 'nom_efface', 'doute', 'confirmation_humaine', 'fiches_d_un_autre_nom'];
+
+    /** Celles des tables de refus que l'application peut fermer un instant aux écritures ; elle n'en a pas le droit sur les registres en ajout seul. */
+    private const A_FERMER = 'opt_out, email_suppressions, envoi_oppositions, rgpd_requests, contacts_retires';
+
+    /** Tout ce qui fait refuser une personne, en un nombre par table : une ligne ajoutée ou changée le change. */
+    private const ETAT_DES_REFUS = "SELECT string_agg(n || ':' || coalesce(h, 0), ' ' ORDER BY t) AS etat FROM (
+        SELECT 1 AS t, count(*) AS n, sum(hashtextextended(xmin::text || ctid::text, 0)) AS h FROM opt_out
+        UNION ALL SELECT 2, count(*), sum(hashtextextended(xmin::text || ctid::text, 0)) FROM email_suppressions
+        UNION ALL SELECT 3, count(*), sum(hashtextextended(xmin::text || ctid::text, 0)) FROM envoi_oppositions WHERE workspace_id = :ws
+        UNION ALL SELECT 4, count(*), sum(hashtextextended(xmin::text || ctid::text, 0)) FROM rgpd_requests WHERE workspace_id = :ws
+        UNION ALL SELECT 5, count(*), sum(hashtextextended(xmin::text || ctid::text, 0)) FROM contacts_retires WHERE workspace_id = :ws
+        UNION ALL SELECT 6, count(*), sum(hashtextextended(xmin::text || ctid::text, 0)) FROM envoi_oppositions_registre WHERE workspace_id = :ws
+        UNION ALL SELECT 7, count(*), sum(hashtextextended(xmin::text || ctid::text, 0)) FROM commerciaux_collectes_oppositions WHERE workspace_id = :ws
+        UNION ALL SELECT 10, count(*), sum(hashtextextended(xmin::text || ctid::text, 0)) FROM commerciaux_collectes_oppositions_canaux WHERE workspace_id = :ws
+        UNION ALL SELECT 8, count(*), sum(hashtextextended(id::text, 0)) FROM personnes WHERE workspace_id = :ws AND opposition_at IS NOT NULL
+        UNION ALL SELECT 9, count(*), sum(hashtextextended(concat_ws('|', id, deleted_at IS NULL, metadata ->> 'telephone_ecarte_le', metadata ->> 'mis_a_l_ecart_le', metadata ->> 'opposition_presse_le', metadata ->> 'motif'), 0))
+            FROM contacts WHERE workspace_id = :ws AND (deleted_at IS NOT NULL OR jsonb_exists_any(metadata, ARRAY['telephone_ecarte_le', 'mis_a_l_ecart_le', 'opposition_presse_le', 'motif']))
+    ) e";
 
     private const VALEURS = "(valeur_avant <> '[effacé]' OR valeur_apres <> '[effacé]')";
+
+    /** @var ?array{etat: string, numeros: OppositionsTelephone} les refus du lot en cours, lus à la première personne à juger */
+    private ?array $refus = null;
+
+    /** Heure (`microtime`) où le lot en cours s'arrête de juger ; à blanc, il ne tient aucun verrou : jamais. */
+    private float $fin = INF;
 
     public function __construct(private readonly AppliquerEnrichissement $appliquer) {}
 
@@ -72,36 +106,88 @@ final class DureesTransmissions
             foreach (self::MOIS as $statut => $mois) {
                 // Sans débordement : trois mois avant le 31 mai, c'est fin février, pas début mars.
                 $avant = $maintenant->subMonthsNoOverflow($mois)->toIso8601String();
-                $n[$statut] = $this->parLots($espace, $ecrire, function (int $apres) use ($espace, $statut, $avant, $ecrire, &$gardees): array {
+                $n[$statut] = $this->parLots($espace, $ecrire, $gardees, function (int $apres) use ($espace, $statut, $avant, $ecrire, &$gardees): array {
                     return $this->lignes($espace, $statut, $avant, $apres, $ecrire, $gardees);
                 });
             }
             // Après les lignes : tant qu'il se lit, le journal prouve ce qu'elles peuvent perdre.
             $avant = $maintenant->subDays(self::JOURNAL_JOURS)->toIso8601String();
-            $n['journal'] = $this->parLots($espace, $ecrire, function (int $apres) use ($espace, $avant, $ecrire, &$gardees): array {
-                return $this->journal($espace, $avant, $apres, $ecrire, $gardees);
+            $n['journal'] = $this->parLots($espace, $ecrire, $gardees, function (int $apres) use ($espace, $avant, &$gardees): array {
+                return $this->journal($espace, $avant, $apres, $gardees);
             });
 
             return ['validees' => $n['validee'], 'refusees' => $n['refusee'], 'opposees' => $n['opposee'], 'journal' => $n['journal'], 'gardees' => count($gardees)];
         });
     }
 
-    /** @param  callable(int): array{0: ?int, 1: int}  $lot  reçoit le dernier numéro vu ; rend le sien (`null` : fini) et son compte */
-    private function parLots(string $espace, bool $ecrire, callable $lot): int
+    /**
+     * @param  array<int, true>  $gardees
+     * @param  callable(int): array{0: ?int, 1: list<Vidage>}  $lot  reçoit le dernier numéro vu ; rend le sien (`null` : fini) et ce qu'il y a à vider
+     */
+    private function parLots(string $espace, bool $ecrire, array &$gardees, callable $lot): int
     {
         [$total, $dernier] = [0, 0];
         do {
-            [$dernier, $n] = $ecrire ? DB::transaction(static function () use ($espace, $lot, $dernier): array {
+            [$this->refus, $this->fin] = [null, INF];
+            [$dernier, $n] = $ecrire ? DB::transaction(function () use ($espace, $lot, $dernier, &$gardees): array {
                 // Même verrou que la réception, la validation et l'effacement : ce qu'on vide ne change pas sous nos yeux.
                 ReseauEnrichissementIngest::verrouiller($espace);
+                $this->fin = microtime(true) + self::SECONDES;
                 self::exigerOuverte($espace);
+                [$vu, $vidages] = $lot($dernier);
+                if (in_array(true, array_column($vidages, 'prouvee'), true) && ! $this->aucunRefusDepuis($espace)) {
+                    foreach ($vidages as $i => $v) {
+                        if ($v['prouvee']) {
+                            $gardees[$v['id']] = true;
+                            unset($vidages[$i]);
+                        }
+                    }
+                }
+                foreach ($vidages as $v) {
+                    $v['geste']();
+                }
 
-                return $lot($dernier);
-            }) : $lot($dernier);
+                return [$vu, array_sum(array_column($vidages, 'n'))];
+            }) : (static fn (array $r): array => [$r[0], array_sum(array_column($r[1], 'n'))])($lot($dernier));
             $total += $n;
         } while ($dernier !== null);
+        $this->refus = null;
 
         return $total;
+    }
+
+    /**
+     * Les numéros opposés, lus une fois pour le lot ; l'état des refus se relève AVANT : ce qui arrive entre les deux se verra.
+     */
+    private function numerosOpposes(string $espace): OppositionsTelephone
+    {
+        $this->refus ??= ['etat' => self::etatDesRefus($espace), 'numeros' => OppositionsTelephone::lire($espace)];
+
+        return $this->refus['numeros'];
+    }
+
+    private static function etatDesRefus(string $espace): string
+    {
+        return (string) DB::scalar(str_replace(':ws', '?::uuid', self::ETAT_DES_REFUS), array_fill(0, substr_count(self::ETAT_DES_REFUS, ':ws'), $espace));
+    }
+
+    /**
+     * Juste avant d'écrire : aucun refus n'a été validé depuis le début du lot, et aucun n'est en cours d'écriture. Les tables restent fermées aux écritures
+     * jusqu'à la fin de la transaction, le temps d'écrire le lot. SANS ATTENDRE : qui inscrit un refus peut attendre notre verrou d'espace. Au doute, non.
+     *
+     * Reste hors d'atteinte : sur les registres en ajout seul, `personnes` et `contacts`, un refus pas encore validé à cet instant. Il passe pour postérieur.
+     */
+    private function aucunRefusDepuis(string $espace): bool
+    {
+        try {
+            return DB::transaction(function () use ($espace): bool {
+                DB::statement('LOCK TABLE ' . self::A_FERMER . ' IN SHARE MODE NOWAIT');
+
+                return $this->refus !== null && self::etatDesRefus($espace) === $this->refus['etat'];
+            });
+        } catch (QueryException) {
+            return false;
+        }
     }
 
     private static function exigerOuverte(string $espace): void
@@ -123,34 +209,37 @@ final class DureesTransmissions
      * Par transmission : la fonction de la table, seule à pouvoir réécrire le journal, n'en prend qu'une.
      *
      * @param  array<int, true>  $gardees
-     * @return array{0: ?int, 1: int}
+     * @return array{0: ?int, 1: list<Vidage>}
      */
-    private function journal(string $espace, string $avant, int $apres, bool $ecrire, array &$gardees): array
+    private function journal(string $espace, string $avant, int $apres, array &$gardees): array
     {
         $echues = static fn (): Builder => DB::table('reseau_enrichissements_journal')->where('workspace_id', $espace)->where('le', '<', $avant)->whereRaw(self::VALEURS);
         $ids = $echues()->where('enrichissement_id', '>', $apres)->distinct()->orderBy('enrichissement_id')->limit(self::LOT)->pluck('enrichissement_id')->all();
         if ($ids === []) {
-            return [null, 0];
+            return [null, []];
         }
-        $aEffacer = [];
+        $n = $echues()->whereIn('enrichissement_id', $ids)->selectRaw('enrichissement_id, count(*) AS n')->groupBy('enrichissement_id')->pluck('n', 'enrichissement_id')->all();
+        $vidages = [];
         foreach (DB::table('reseau_enrichissements')->where('workspace_id', $espace)->whereIn('id', $ids)->orderBy('id')->get(['id', 'charge']) as $l) {
-            if ($this->refusee($espace, self::charge($l))) {
-                $gardees[(int) $l->id] = true;
+            [$id, $charge] = [(int) $l->id, self::charge($l)];
+            // Ligne gardée dans ce passage : son journal aussi, sinon la preuve manquerait à la relance.
+            if (isset($gardees[$id]) || $this->refusee($espace, $charge)) {
+                $gardees[$id] = true;
             } else {
-                $aEffacer[] = (int) $l->id;
+                $vidages[] = ['id' => $id, 'n' => (int) ($n[$id] ?? 0), 'prouvee' => AppliquerEnrichissement::personnes($charge) !== [],
+                    'geste' => static fn (): array => DB::select('SELECT reseau_enrichissements_journal_effacer(?::timestamptz, ?::bigint)', [$avant, $id])];
+            }
+            if (microtime(true) > $this->fin) {
+                return [$id, $vidages];
             }
         }
-        $n = $echues()->whereIn('enrichissement_id', $aEffacer)->count();
-        foreach ($ecrire ? $aEffacer : [] as $id) {
-            DB::select('SELECT reseau_enrichissements_journal_effacer(?::timestamptz, ?::bigint)', [$avant, $id]);
-        }
 
-        return [(int) end($ids), $n];
+        return [(int) end($ids), $vidages];
     }
 
     /**
      * @param  array<int, true>  $gardees
-     * @return array{0: ?int, 1: int} dernier numéro vu, lignes échues
+     * @return array{0: ?int, 1: list<Vidage>} dernier numéro vu, lignes à vider
      */
     private function lignes(string $espace, string $statut, string $avant, int $apres, bool $ecrire, array &$gardees): array
     {
@@ -159,26 +248,23 @@ final class DureesTransmissions
         $lignes = DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('statut', $statut)->where('id', '>', $apres)->whereRaw("{$date} < ?::timestamptz", [$avant])
             ->whereRaw("(candidats <> '[]'::jsonb OR charge - ?::text[] <> '{}'::jsonb)", ['{' . implode(',', [...self::PREUVES, 'carnet_ref']) . '}'])
             ->orderBy('id')->limit(self::LOT)->when($ecrire, static fn (Builder $q): Builder => $q->lockForUpdate())->get(['id', 'charge']);
-        if ($lignes->isEmpty()) {
-            return [null, 0];
-        }
-        $n = 0;
+        $vidages = [];
         foreach ($lignes as $l) {
-            $charge = self::charge($l);
-            $reste = $this->refusee($espace, $charge, (int) $l->id) ? null : self::reste($charge);
+            [$id, $charge] = [(int) $l->id, self::charge($l)];
+            $reste = $this->refusee($espace, $charge, $id) ? null : self::reste($charge);
             if ($reste === null) {
-                $gardees[(int) $l->id] = true;
-
-                continue;
-            }
-            $n++;
-            if ($ecrire) {
+                $gardees[$id] = true;
+            } else {
                 // `updated_at` ne bouge pas : sur une ligne opposée, il date l'opposition.
-                DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $l->id)->update(['charge' => json_encode((object) $reste, JSON_THROW_ON_ERROR), 'candidats' => '[]']);
+                $vidages[] = ['id' => $id, 'n' => 1, 'prouvee' => AppliquerEnrichissement::personnes($charge) !== [], 'geste' => static fn (): int => DB::table('reseau_enrichissements')->where('workspace_id', $espace)
+                    ->where('id', $id)->update(['charge' => json_encode((object) $reste, JSON_THROW_ON_ERROR), 'candidats' => '[]'])];
+            }
+            if (microtime(true) > $this->fin) {
+                return [$id, $vidages];
             }
         }
 
-        return [(int) $lignes->last()->id, $n];
+        return [$lignes->isEmpty() ? null : (int) $lignes->last()->id, $vidages];
     }
 
     /** @return array<string, mixed> */
@@ -205,7 +291,7 @@ final class DureesTransmissions
             // Transaction imbriquée : une lecture en erreur ne condamne pas celle du lot.
             return DB::transaction(function () use ($espace, $charge, $aVider): bool {
                 return ($aVider !== null && DB::table('reseau_enrichissements_journal')->where('workspace_id', $espace)->where('enrichissement_id', $aVider)->where('entite', 'personne')
-                    ->whereIn('champ', ['email', 'phone'])->where('valeur_avant', Propositions::EFFACE)->exists()) || $this->appliquer->refusConnu($espace, $charge['carnet_ref']);
+                    ->whereIn('champ', ['email', 'phone'])->where('valeur_avant', Propositions::EFFACE)->exists()) || $this->appliquer->refusConnu($espace, $charge['carnet_ref'], $this->numerosOpposes($espace));
             });
         } catch (Throwable) {
             return true;
@@ -218,7 +304,11 @@ final class DureesTransmissions
      */
     private static function reste(array $charge): ?array
     {
-        $preuves = array_intersect_key($charge, array_flip(self::PREUVES));
+        try { // la ligne vidée, plus rien ne dira qu'une autre personne était connue à ses adresses
+            $preuves = DB::transaction(static fn (): array => TransmissionsDuDemandeur::fichesDUnAutreNom($charge)) + array_intersect_key($charge, array_flip(self::PREUVES));
+        } catch (QueryException) {
+            return null;
+        }
         if (! isset($charge[TransmissionsDuDemandeur::MARQUE])) {
             return $preuves;
         }

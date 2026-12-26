@@ -175,6 +175,7 @@ final class Sequenceur
         // Une séquence EN PAUSE (dernier geste de `envoi_sequences_gestes`, D6) est sautée ici : ses inscriptions ne sont pas
         // traitées, donc leur compteur de reports ne bouge pas. Le geste est lu AVANT le traitement, puis RELU avant chaque inscription (une pause posée en plein cycle arrête les suivantes) : le stop gagne toujours.
         $ids = DB::table('envoi_inscriptions AS i')->where('i.workspace_id', $ws)->where('i.statut', 'active')
+            ->where('i.population', 'entreprises') // flux prospection : les autres populations ne prennent aucune place dans la limite
             ->where('i.prochaine_echeance', '<=', $maintenant->format('c'))
             ->whereRaw("COALESCE((SELECT g.geste FROM envoi_sequences_gestes g WHERE g.workspace_id = i.workspace_id AND g.sequence_id = i.sequence_id ORDER BY g.cree_le DESC, g.id DESC LIMIT 1), 'reprise') <> 'pause'")
             ->whereNotExists(ValidationsExpediteur::attenteDe('i.id')) // un filtre anti-spam retient le message précédent : on n'insiste pas
@@ -407,6 +408,9 @@ final class Sequenceur
         $ins = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('id', $inscriptionId)->lockForUpdate()->first();
         if ($ins === null || $ins->statut !== 'active' || new DateTimeImmutable((string) $ins->prochaine_echeance) > $maintenant) {
             return self::IGNORE;
+        }
+        if ($ins->population !== 'entreprises') {
+            return self::IGNORE; // « personnes », « reseau » : rien n'est écrit (colonne NOT NULL, défaut « entreprises »)
         }
         if (ValidationsExpediteur::enAttente($ws, $inscriptionId) !== null) {
             return self::IGNORE; // relu sous le verrou : la demande a pu arriver pendant le cycle

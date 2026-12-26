@@ -1861,3 +1861,79 @@ test('message en route chez un ouvrier : un autre passage sans boîte disponible
     expect(seqAvecServeur($this, $serveur)->traiter($this->ws, $i, $this->lundi))->toBe(Sequenceur::ENVOYE)->and($vu)->toBe([Sequenceur::REPORTE, 'reserve'])
         ->and(seqMessages($i)[0]->statut)->toBe('envoye')->and((int) seqEtat($i)->etape_courante)->toBe(2);
 });
+
+/* ---- E1 : le flux prospection ne lit que les inscriptions « entreprises » ---- */
+
+/** Une inscription active et échue d'une autre population (« personnes » ou « reseau ») : son id. */
+function seqInscrireAutre(object $t, string $sequence, string $population, ?DateTimeImmutable $echeance = null): string
+{
+    $id = (string) Str::uuid();
+    $cible = ['personne_id' => random_int(1, 10 ** 9)];
+    if ($population === 'reseau') {
+        $apporteur = (string) Str::uuid();
+        DB::table('reseau_apporteurs')->insert(['id' => $apporteur, 'workspace_id' => $t->ws, 'reference_externe' => 'ref-' . $apporteur, 'type' => 'particulier']);
+        $cible = ['reseau_apporteur_id' => $apporteur];
+    } else {
+        DB::table('envoi_reglages')->insertOrIgnore(['workspace_id' => $t->ws, 'cle' => 'envoi.population_personnes', 'valeur' => 'true', 'auteur' => 'fondateur']);
+    }
+    DB::table('envoi_inscriptions')->insert($cible + [
+        'id' => $id, 'workspace_id' => $t->ws, 'sequence_id' => $sequence, 'population' => $population, 'contact_id' => null, 'entreprise_id' => null,
+        'empreinte_adresse' => hash('sha256', $id), 'statut' => 'active', 'prochaine_echeance' => ($echeance ?? $t->maintenant)->format('c'), 'version_figee' => '{}',
+    ]);
+
+    return $id;
+}
+
+/** La ligne n'a pas bougé et aucun message n'a été réservé. */
+function seqIntacte(object $t, string $inscription, array $avant): void
+{
+    expect((array) DB::table('envoi_inscriptions')->where('id', $inscription)->first())->toBe($avant)
+        ->and($avant['statut'])->toBe('active')
+        ->and(seqMessages($inscription))->toBe([]);
+}
+
+test('inscription_reseau_echue_reste_active_sans_message', function () {
+    $id = seqInscrireAutre($this, seqSequence($this), 'reseau');
+    $avant = (array) DB::table('envoi_inscriptions')->where('id', $id)->first();
+
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([]);
+    seqIntacte($this, $id, $avant);
+});
+
+test('inscription_personnes_echue_reste_active', function () {
+    $id = seqInscrireAutre($this, seqSequence($this), 'personnes');
+    $avant = (array) DB::table('envoi_inscriptions')->where('id', $id)->first();
+
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([]);
+    seqIntacte($this, $id, $avant);
+});
+
+test('appel_direct_de_traiter_sur_reseau_ignore', function () {
+    $id = seqInscrireAutre($this, seqSequence($this), 'reseau');
+    $avant = (array) DB::table('envoi_inscriptions')->where('id', $id)->first();
+
+    expect(($this->seq)()->traiter($this->ws, $id, $this->maintenant))->toBe(Sequenceur::IGNORE);
+    seqIntacte($this, $id, $avant);
+});
+
+test('cent_inscriptions_reseau_n_affament_pas_les_entreprises', function () {
+    $sid = seqSequence($this);
+    for ($i = 0; $i < 100; $i++) {
+        seqInscrireAutre($this, $sid, 'reseau', $this->maintenant->modify('-1 day'));
+    }
+    [, $contact] = seqFiche($this, 'a@zz-client.example.invalid');
+    $id = seqInscrire($this, $sid, $contact);
+
+    expect(($this->seq)()->executer($this->ws, $this->maintenant, 100))->toBe([Sequenceur::ENVOYE => 1])
+        ->and(seqMessages($id))->toHaveCount(1);
+});
+
+test('entreprise_inchangee', function () {
+    [, $contact] = seqFiche($this, 'a@zz-client.example.invalid');
+    $id = seqInscrire($this, seqSequence($this), $contact);
+
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::ENVOYE => 1])
+        ->and(DB::table('envoi_inscriptions')->where('id', $id)->value('population'))->toBe('entreprises')
+        ->and((int) DB::table('envoi_inscriptions')->where('id', $id)->value('etape_courante'))->toBe(2)
+        ->and(seqMessages($id))->toHaveCount(1);
+});

@@ -48,7 +48,7 @@ final class RecepteurRetoursSequence implements RecepteurRetours, RecepteurSansE
             $maintenant = DateTimeImmutable::createFromInterface(now());
             WorkspaceContext::run($workspaceId, fn () => (new ReportAbsence)->reporter(
                 $workspaceId,
-                $this->rattachees->pour($workspaceId, $retour->idInjection),
+                $this->rattachees->pourOuAdresse($workspaceId, $retour->idInjection, $retour->auteur ?? $retour->adresse, 'absence'),
                 $maintenant,
             ));
 
@@ -66,7 +66,15 @@ final class RecepteurRetoursSequence implements RecepteurRetours, RecepteurSansE
         $maintenant = DateTimeImmutable::createFromInterface(now());
         WorkspaceContext::run($workspaceId, function () use ($workspaceId, $retour, $maintenant, $evenement): void {
             $fermes = $evenement === Evenement::OPPOSITION ? $this->rattachees->aOpposer($workspaceId, $retour->idInjection) : null;
-            $ids = $fermes['inscriptions'] ?? $this->rattachees->pour($workspaceId, $retour->idInjection);
+            $empreintes = [];
+            if ($fermes !== null) {
+                // Avec toutes les adresses de la conversation : la personne a pu continuer depuis une autre.
+                $empreintes = array_unique([ListeSuppression::empreinte($retour->adresse), ...$fermes['adresses'],
+                    ...in_array($retour->adresseExpediteur, [null, ''], true) ? [] : [ListeSuppression::empreinte($retour->adresseExpediteur)]]);
+                sort($empreintes); // un seul ordre de verrous pour deux STOP qui se croisent
+            }
+            // Conversation coupée : aucune inscription d'origine ; les oppositions arrêtent et tracent celles de leurs adresses.
+            $ids = $fermes['inscriptions'] ?? $this->rattachees->pourOuAdresse($workspaceId, $retour->idInjection, $retour->auteur ?? $retour->adresse, $evenement);
             if ($evenement === Evenement::REBOND_DUR) {
                 // Un rebond ne vaut que pour l'adresse où il a eu lieu : une réponse a pu partir vers une autre que celle de l'inscription.
                 $ids = DB::table('envoi_inscriptions')->where('workspace_id', $workspaceId)->whereIn('id', $ids)
@@ -80,16 +88,11 @@ final class RecepteurRetoursSequence implements RecepteurRetours, RecepteurSansE
             foreach ($ids as $id) {
                 $this->inscriptions->evenement($workspaceId, $id, $evenement, $maintenant);
             }
-            if ($fermes !== null) {
-                // Avec toutes les adresses de la conversation : la personne a pu continuer depuis une autre.
-                $empreintes = [ListeSuppression::empreinte($retour->adresse), ...$fermes['adresses']];
-                if ($retour->adresseExpediteur !== null && $retour->adresseExpediteur !== '') {
-                    $empreintes[] = ListeSuppression::empreinte($retour->adresseExpediteur);
-                }
-                sort($empreintes); // un seul ordre de verrous pour deux STOP qui se croisent
-                foreach (array_unique($empreintes) as $empreinte) {
-                    $this->opposer($workspaceId, $empreinte);
-                }
+            foreach ($empreintes as $empreinte) {
+                $this->opposer($workspaceId, $empreinte);
+            }
+            if ($fermes !== null && $fermes['coupee']) {
+                InscriptionsDuRetour::noterCoupure($workspaceId, $retour->idInjection, $evenement, count($empreintes));
             }
         });
     }

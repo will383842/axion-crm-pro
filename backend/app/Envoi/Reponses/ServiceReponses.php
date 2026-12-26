@@ -84,7 +84,7 @@ final class ServiceReponses
     {
         return WorkspaceContext::run($ws, function () use ($ws, $file, $classement, $recherche, $page, $parPage, $contactId): array {
             $filtre = self::filtreFile($file);
-            [$condContact, $paramsContact] = self::filtreContact($ws, $contactId);
+            [$condContact, $paramsContact] = self::filtreContact($ws, $contactId === null ? null : [$contactId]);
             $params = [$ws, ...$paramsContact];
             $sql = 'SELECT * FROM (' . self::BASE . ') x WHERE ' . $filtre . $condContact;
             if ($classement !== null) {
@@ -159,26 +159,29 @@ final class ServiceReponses
     }
 
     /**
-     * Lot 3 F11 — restreint la file aux réponses d'UN contact, par les trois chemins de rattachement : l'id d'injection de l'événement,
+     * Lot 3 F11 — restreint la file aux réponses de ces contacts (l'écran : un seul), par les trois chemins de rattachement : l'id d'injection de l'événement,
      * le DERNIER rattachement manuel de l'événement, le dernier geste « fiche ». Espace posé sur chaque table : un contact d'un autre
      * espace ne rend rien. Sans contact : aucune condition (comportement inchangé).
      *
-     * @return array{0: string, 1: list<int|string>} condition à suffixer (commence par « AND ») et ses paramètres
+     * @param  list<int>|null  $contacts
+     * @return array{0: string, 1: list<string>} condition à suffixer (commence par « AND ») et ses paramètres
      */
-    private static function filtreContact(string $ws, ?int $contactId, bool $sansRepli = false): array
+    private static function filtreContact(string $ws, ?array $contacts, bool $sansRepli = false): array
     {
-        if ($contactId === null) {
+        if ($contacts === null) {
             return ['', []];
         }
         $messages = 'JOIN envoi_messages m ON m.workspace_id = %1$s.workspace_id AND m.id_injection = %1$s.id_injection::text
                      JOIN envoi_inscriptions i ON i.workspace_id = m.workspace_id AND i.id = m.inscription_id' . ($sansRepli ? ' AND NOT i.repli_generique' : '');
-        $sql = ' AND (x.contact_id = ?
-            OR x.evenement_id IN (SELECT e.id FROM envoi_evenements e ' . sprintf($messages, 'e') . ' WHERE e.workspace_id = ? AND i.contact_id = ?)
+        $sql = ' AND (x.contact_id = ANY(?::bigint[])
+            OR x.evenement_id IN (SELECT e.id FROM envoi_evenements e ' . sprintf($messages, 'e') . ' WHERE e.workspace_id = ? AND i.contact_id = ANY(?::bigint[]))
             OR x.evenement_id IN (SELECT t.evenement_id FROM envoi_rattachements t ' . sprintf($messages, 't') . '
-                                  WHERE t.workspace_id = ? AND i.contact_id = ?
+                                  WHERE t.workspace_id = ? AND i.contact_id = ANY(?::bigint[])
                                     AND t.id = (SELECT max(t2.id) FROM envoi_rattachements t2 WHERE t2.workspace_id = t.workspace_id AND t2.evenement_id = t.evenement_id)))';
 
-        return [$sql, [$contactId, $ws, $contactId, $ws, $contactId]];
+        $ids = '{' . implode(',', $contacts) . '}';
+
+        return [$sql, [$ids, $ws, $ids, $ws, $ids]];
     }
 
     private static function filtreFile(string $file): string
@@ -284,6 +287,7 @@ final class ServiceReponses
             }
             DB::table('envoi_departs')->insert(['workspace_id' => $ws, 'user_id' => $userId, 'cle_depart' => $libre, 'empreinte_message' => EchangesEnvoyes::empreinteTexte($cles[0], $corps),
                 'empreinte_destinataire' => $a]);
+            EchangesEnvoyes::noterTexte($ws, $libre, $corps);
 
             return ['reserve', $libre];
         }) ?? [RefusDeRepondre::ILLISIBLE, null];
@@ -296,9 +300,9 @@ final class ServiceReponses
     }
 
     /**
-     * Les départs sans issue qui retiendraient ce texte : tous ceux de cette réponse, et le même texte vers la même adresse. Lecture seule.
+     * Les départs sans issue qui retiendraient ce texte : tous ceux de cette réponse, et le même texte, à la casse et aux espaces près, vers la même adresse. Lecture seule.
      *
-     * @return list<\stdClass> `cle_depart`, `empreinte_message`, `maj_le` (l'essai)
+     * @return list<\stdClass> `cle_depart`, `empreinte_message`, `normalise`, `maj_le` (l'essai)
      */
     public function sansIssue(string $ws, int $id, string $corps): array
     {
@@ -307,7 +311,7 @@ final class ServiceReponses
 
             return array_values(DB::table('envoi_departs')->where('workspace_id', $ws)->where('issue', 'en_cours')->whereRaw("starts_with(cle_depart, 'reponse-')")
                 ->where(static fn (Builder $q) => $q->whereRaw('starts_with(cle_depart, ?)', [EchangesEnvoyes::cleReponse($id, '')])->orWhere('empreinte_destinataire', $a ?? ''))->orderBy('id')
-                ->get(['cle_depart', 'empreinte_message', 'maj_le'])->filter(static fn (\stdClass $d): bool => str_starts_with((string) $d->cle_depart, EchangesEnvoyes::cleReponse($id, '')) || EchangesEnvoyes::estCeTexte($d, $corps))->all());
+                ->get(['cle_depart', 'empreinte_message', 'maj_le', EchangesEnvoyes::normaliseDe('envoi_departs')])->filter(static fn (\stdClass $d): bool => str_starts_with((string) $d->cle_depart, EchangesEnvoyes::cleReponse($id, '')) || EchangesEnvoyes::presqueCeTexte($d, $corps))->all());
         });
     }
 
@@ -470,12 +474,13 @@ final class ServiceReponses
      */
     private function adressesDesPersonnes(string $ws, array $contacts): array
     {
+        if ($contacts === []) {
+            return [];
+        }
         $empreintes = [];
-        foreach ($contacts as $contact) {
-            [$cond, $params] = self::filtreContact($ws, $contact, sansRepli: true);
-            foreach (DB::select('SELECT DISTINCT emp_evt, emp_dest FROM (' . self::BASE . ') x WHERE true' . $cond, [$ws, ...$params]) as $l) {
-                array_push($empreintes, (string) $l->emp_evt, (string) $l->emp_dest);
-            }
+        [$cond, $params] = self::filtreContact($ws, $contacts, sansRepli: true);
+        foreach (DB::select('SELECT DISTINCT emp_evt, emp_dest FROM (' . self::BASE . ') x WHERE true' . $cond, [$ws, ...$params]) as $l) {
+            array_push($empreintes, (string) $l->emp_evt, (string) $l->emp_dest);
         }
 
         $empreintes = array_filter(array_map(trim(...), $empreintes));
@@ -587,7 +592,7 @@ final class ServiceReponses
                 throw new \DomainException(self::STOP_DEFINITIF);
             }
             if ($classement === 'stop') {
-                foreach ($this->aOpposer($ws, $l) as $empreinte) {
+                foreach ($this->aOpposer($ws, $l, 'stop_ecran') as $empreinte) {
                     $this->opposer($ws, $empreinte);
                 }
             }
@@ -736,12 +741,13 @@ final class ServiceReponses
 
     /**
      * Les adresses qu'un STOP ferme : qui a écrit, à qui on avait écrit et, après une de nos réponses, toutes celles de la conversation. Dans un seul ordre : deux STOP
-     * qui se croisent prennent leurs verrous de la même façon.
+     * qui se croisent prennent leurs verrous de la même façon. Conversation coupée : celles déjà connues avant la coupure.
      *
      * @param  LigneReponse  $l
+     * @param  string|null  $journal  motif sous lequel noter une coupure ; null : la relève l'a déjà notée
      * @return list<string>
      */
-    private function aOpposer(string $ws, object $l): array
+    private function aOpposer(string $ws, object $l, ?string $journal = null): array
     {
         // Le message répond à l'une de NOS réponses : `emp_dest` n'est plus la première adresse. Un message rattaché à la main à l'envoi d'un collègue, lui, n'oppose pas le collègue.
         $injection = DB::table('envoi_evenements')->where('workspace_id', $ws)->where('id', $l->evenement_id)->value('id_injection');
@@ -749,6 +755,9 @@ final class ServiceReponses
         $conversation = $fermes !== null && $fermes['suite'] ? $fermes['adresses'] : [];
         $empreintes = array_values(array_unique(array_filter(array_map(static fn (mixed $e): string => trim((string) $e), [$l->emp_evt, $l->emp_dest, ...$conversation]))));
         sort($empreintes);
+        if ($journal !== null && is_string($injection) && ($fermes['coupee'] ?? false)) {
+            InscriptionsDuRetour::noterCoupure($ws, $injection, $journal, count($empreintes));
+        }
 
         return $empreintes;
     }

@@ -4,6 +4,7 @@ namespace App\Envoi\Reponses;
 
 use App\Envoi\Registre\CleEmpreinteAbsente;
 use App\Envoi\Registre\EmpreinteRegistre;
+use Illuminate\Contracts\Database\Query\Expression;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -26,6 +27,9 @@ final class EchangesEnvoyes
 
     /** Journal des commandes : ce départ, resté sans issue, a été retrouvé parti. */
     public const RETROUVE = 'reponse_retrouvee';
+
+    /** Journal des commandes : l'empreinte du texte normalisé de ce départ ({@see self::empreinteNormalisee()}), notée à sa réservation. Jamais le texte. */
+    public const TEXTE = 'reponse_texte';
 
     private const SQL = <<<'SQL'
         WITH x AS (
@@ -62,6 +66,19 @@ final class EchangesEnvoyes
         return hash('sha256', $cleDepart . '|' . trim($corps));
     }
 
+    /** Comme `empreinteTexte`, sans regarder la casse, les espaces ni les fins de ligne : après une issue inconnue, un texte retapé reste le même message. */
+    public static function empreinteNormalisee(string $cleDepart, string $corps): string
+    {
+        return hash('sha256', $cleDepart . '|normalise|' . mb_strtolower(trim((string) preg_replace('/[\s\p{Z}]+/u', ' ', mb_scrub($corps)))));
+    }
+
+    /** À appeler avec la réservation du départ, dans la même transaction. */
+    public static function noterTexte(string $ws, string $cleDepart, string $corps): void
+    {
+        DB::table('envoi_journal_commandes')->insert(['workspace_id' => $ws, 'commande' => self::TEXTE, 'auteur' => 'systeme', 'cle_idempotence' => $cleDepart,
+            'details' => json_encode(['empreinte' => self::empreinteNormalisee(self::premierEssai($cleDepart), $corps)], JSON_THROW_ON_ERROR)]);
+    }
+
     /**
      * L'issue du départ de cette clé (`parti`, `en_cours`, `abandonne`), `autre_contenu` si elle a servi à un autre texte ; null : jamais vue.
      * À appeler sous le contexte d'espace.
@@ -81,7 +98,8 @@ final class EchangesEnvoyes
     /**
      * L'issue (`parti` d'abord, sinon `en_cours`) du même texte sous N'IMPORTE QUELLE clé de cette réponse ; null : jamais envoyé.
      * En réponse à un AUTRE message de la même adresse, compte seulement un départ dont l'issue est, ou a été, inconnue : celui qui l'a tenté
-     * réessaie peut-être. Une issue connue tout de suite laisse le même « Merci » répondre à deux messages. À appeler sous le contexte d'espace.
+     * réessaie peut-être. Une issue connue tout de suite laisse le même « Merci » répondre à deux messages.
+     * Issue inconnue, ou qui l'a été : le texte est comparé normalisé ({@see self::presqueCeTexte()}). À appeler sous le contexte d'espace.
      *
      * @param  string  $destinataire  `EmpreinteRegistre` de l'adresse à qui on écrit
      */
@@ -92,15 +110,35 @@ final class EchangesEnvoyes
                 ->orWhere(static fn (Builder $q) => $q->where('d.empreinte_destinataire', $destinataire)->whereRaw("starts_with(d.cle_depart, 'reponse-')")
                     ->where(static fn (Builder $q) => $q->where('d.issue', 'en_cours')->orWhereExists(static fn (Builder $q) => $q->selectRaw('1')->from('envoi_journal_commandes as j')
                         ->where('j.workspace_id', $ws)->where('j.commande', self::RETROUVE)->whereColumn('j.cle_idempotence', 'd.cle_depart')))))
-            ->get(['d.cle_depart', 'd.issue', 'd.empreinte_message'])->filter(static fn (\stdClass $d): bool => self::estCeTexte($d, $corps));
+            ->select(['d.cle_depart', 'd.issue', 'd.empreinte_message', self::normaliseDe('d')])
+            ->selectRaw("d.issue = 'en_cours' OR EXISTS (SELECT 1 FROM envoi_journal_commandes j WHERE j.workspace_id = d.workspace_id AND j.commande = ? AND j.cle_idempotence = d.cle_depart) AS inconnue", [self::RETROUVE])
+            ->get()->filter(static fn (\stdClass $d): bool => $d->inconnue ? self::presqueCeTexte($d, $corps) : self::estCeTexte($d, $corps));
 
         return $departs->isEmpty() ? null : ($departs->contains('issue', 'parti') ? 'parti' : 'en_cours');
     }
 
-    /** L'empreinte porte la clé du PREMIER essai : « reponse-<n>-<uuid> », sans le numéro d'essai. */
+    /** Mot pour mot, blancs autour ignorés. */
     public static function estCeTexte(\stdClass $depart, string $corps): bool
     {
-        return preg_match('/^reponse-\d+-.{36}/', (string) $depart->cle_depart, $m) === 1 && trim((string) $depart->empreinte_message) === self::empreinteTexte($m[0], $corps);
+        return trim((string) $depart->empreinte_message) === self::empreinteTexte(self::premierEssai((string) $depart->cle_depart), $corps);
+    }
+
+    /** Le même à la casse, aux espaces et aux fins de ligne près. Départ sans texte normalisé (d'avant, ou base restaurée) : mot pour mot. */
+    public static function presqueCeTexte(\stdClass $depart, string $corps): bool
+    {
+        return $depart->normalise === self::empreinteNormalisee(self::premierEssai((string) $depart->cle_depart), $corps) || self::estCeTexte($depart, $corps);
+    }
+
+    /** L'empreinte normalisée d'un départ, à lire avec lui sous le nom `normalise`. */
+    public static function normaliseDe(string $departs): Expression
+    {
+        return DB::raw("(SELECT j.details::jsonb ->> 'empreinte' FROM envoi_journal_commandes j WHERE j.workspace_id = {$departs}.workspace_id AND j.commande = '" . self::TEXTE . "' AND j.cle_idempotence = {$departs}.cle_depart ORDER BY j.id LIMIT 1) AS normalise");
+    }
+
+    /** Les empreintes portent la clé du PREMIER essai : « reponse-<n>-<uuid> », sans le numéro d'essai. */
+    private static function premierEssai(string $cleDepart): string
+    {
+        return preg_match('/^reponse-\d+-.{36}/', $cleDepart, $m) === 1 ? $m[0] : $cleDepart;
     }
 
     /** @return non-empty-list<string> les clés de départ que cette clé de rejeu peut prendre, dans l'ordre */

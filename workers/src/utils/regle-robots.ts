@@ -25,11 +25,18 @@ function forme(texte: string): string {
       seul === undefined ? m : Buffer.from(seul, 'utf8').toString('latin1'));
 }
 
+/** Le chemin et la requête d'une adresse, même vide : « /liste? » (`URL.search` perd ce « ? »). */
+export function cheminDe(u: URL): string {
+  return u.pathname + (u.search || (u.href.replace(/#.*/, '').endsWith('?') ? '?' : ''));
+}
+
 /** Le chemin tel qu'il part : même simplification que l'adresse donnée au navigateur. */
 function cheminEnvoye(chemin: string): string {
-  const u = new URL(`http://x${chemin}`);
-  return forme(u.pathname) + forme(u.search);
+  return forme(cheminDe(new URL(`http://x${chemin}`)));
 }
+
+/** Une lettre perdue au bord d'un mot (espace insécable d'un fichier ISO-8859-1) est une espace. */
+const sansBords = (mot: string): string => mot.replaceAll('\uFFFD', ' ').trim();
 
 /** `*` : n'importe quoi ; `$` final : fin exacte. Sans expression régulière : une règle ne peut pas épuiser le calcul. */
 function correspond(motif: string, chemin: string): boolean {
@@ -58,12 +65,13 @@ function groupeRetenu(txt: string): Groupe {
     const ligne = brute.replace(/#.*/, '').trim();
     const i = ligne.indexOf(':');
     if (i < 0) continue;
-    const cle = ligne.slice(0, i).trim().toLowerCase();
+    const cle = sansBords(ligne.slice(0, i)).toLowerCase();
     const val = ligne.slice(i + 1).trim();
     if (cle === 'user-agent') {
       if (!dansAgents) actifs = new Set();
       dansAgents = true;
-      const groupe = val === '*' ? etoile : nomSeul(val) === nous ? nomme : null;
+      const agent = sansBords(val);
+      const groupe = agent === '*' ? etoile : nomSeul(agent) === nous ? nomme : null;
       if (groupe) {
         groupe.vu = true;
         actifs.add(groupe);
@@ -83,12 +91,18 @@ function groupeRetenu(txt: string): Groupe {
   return nomme.vu ? nomme : etoile;
 }
 
-/** La règle la plus longue gagne ; à égalité, « autorisé ». Aucun groupe pour nous = tout est permis. */
+/** « /liste? » : selon l'outil, l'adresse part avec ou sans ce « ? » vide. Les deux doivent être permises. */
 export function robotsAutorise(txt: string, chemin: string): boolean {
   const envoye = cheminEnvoye(chemin);
+  const { regles } = groupeRetenu(txt);
+  return permis(regles, envoye) && (envoye.indexOf('?') !== envoye.length - 1 || permis(regles, envoye.slice(0, -1)));
+}
+
+/** La règle la plus longue gagne ; à égalité, « autorisé ». Aucune règle pour nous = tout est permis. */
+function permis(regles: Regle[], envoye: string): boolean {
   let longueur = -1;
   let autorise = true;
-  for (const r of groupeRetenu(txt).regles) {
+  for (const r of regles) {
     const l = forme(r.motif).length;
     if ((l > longueur || (l === longueur && r.autorise)) && correspond(r.motif, envoye)) {
       longueur = l;

@@ -32,6 +32,9 @@ beforeEach(function (): void {
     B::ouvrir();
     Carbon::setTestNow('2026-12-15 12:00:00');
     config(['crm.purges_enabled' => false]);
+    // Un nettoyage de PostgreSQL sur une table de refus fait garder le lot, par prudence. Ce verrou, le même que celui du vidage, l'écarte jusqu'à la fin de l'essai. Pas un mode
+    // plus faible : un nettoyage en attente derrière lui suffirait à refuser celui du vidage. Un vrai refus concurrent se joue dans `DureesTransmissionsCourseTest`.
+    DB::statement('LOCK TABLE ' . (new ReflectionClassConstant(DureesTransmissions::class, 'A_FERMER'))->getValue() . ' IN SHARE MODE');
     $this->ws = B::espace();
 });
 

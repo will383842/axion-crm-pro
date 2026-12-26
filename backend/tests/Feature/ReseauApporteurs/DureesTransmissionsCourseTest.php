@@ -7,11 +7,13 @@
  * `RefreshDatabase` : les sessions doivent voir des données validées. Espace propre au test, retiré à la fin. Données fictives.
  */
 
+use App\Crm\Rgpd\DureesTransmissions;
 use App\Support\ListeSuppression;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\BancMicroCrm as B;
 use Tests\Support\EspaceValide;
+use Tests\Support\StatistiquesPlanStables;
 use Tests\TestCase;
 
 uses(TestCase::class);
@@ -20,6 +22,10 @@ const DTC_NUMEROS = ['+33600000041', '+33600000042', '+33600000043'];
 
 beforeEach(function (): void {
     B::ouvrir();
+    // Un nettoyage automatique de PostgreSQL sur une table de refus fait garder le lot, par prudence. De vrais processus écrivent ici : aucun verrou ne peut l'écarter, il est coupé puis remis.
+    $tables = explode(', ', (new ReflectionClassConstant(DureesTransmissions::class, 'A_FERMER'))->getValue());
+    $this->beforeApplicationDestroyed(static fn () => StatistiquesPlanStables::autovacuum(DB::connection(), $tables, true));
+    StatistiquesPlanStables::autovacuum(DB::connection(), $tables, false);
     $this->ws = B::espace();
     $this->ouvriers = new ArrayObject;
     $c = config('database.connections.pgsql');

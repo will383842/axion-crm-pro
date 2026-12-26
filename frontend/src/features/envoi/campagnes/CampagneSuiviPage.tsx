@@ -16,7 +16,7 @@ import { CompteursRepli, type RepliCompteurs } from './composants/CompteursRepli
 import { GestesCampagne } from './composants/GestesCampagne';
 import { BandeauLiens, LiensRetenus } from './composants/LiensRetenus';
 import { TableauDestinataires } from './composants/TableauDestinataires';
-import { dateRelative, jourEtMois, messagesEnvoyes, nombre, pourcentage, STATUT_LIBELLE, STATUT_TON } from './composants/libelles';
+import { dateRelative, jourEtMois, messagesEnvoyes, nombre, pourcentage, STATUT_LIBELLE, STATUT_TON, texteDomaine } from './composants/libelles';
 
 type Onglet = 'progression' | 'destinataires' | 'ab' | 'message' | 'boite' | 'liens';
 
@@ -416,6 +416,10 @@ export function CampagneSuiviPage() {
           />
         }
       />
+      <p data-testid="domaine-et-public" className="mb-4 flex flex-wrap gap-x-6 gap-y-1 break-words text-sm text-slate-700">
+        <span>Domaine : <strong className="font-semibold text-slate-900">{texteDomaine(c.domaine)}</strong></span>
+        <span>Public : <strong className="font-semibold text-slate-900">{c.cible.libelle}</strong></span>
+      </p>
       {requete.isError ? <RelecturePerdue onRetry={() => void requete.refetch()} /> : null}
       {c.envoi_ferme ? <BandeauEnvoiFerme /> : null}
       {blocage !== null ? <BandeauBlocage blocage={blocage} /> : null}

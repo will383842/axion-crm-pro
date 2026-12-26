@@ -544,6 +544,18 @@ components:
         boites:
           type: array
           items: { $ref: './commun.yaml#/components/schemas/Identifiant' }
+        domaine:
+          description: |
+            Domaine d'envoi (liste et fiche ; absent des réponses aux gestes). `boites` : celui des boîtes choisies ; `sequence` : sans boîte
+            choisie, celui déjà pris par la séquence ; `repli` : premier domaine prêt ; `reseau` : flux du réseau. Nom nul : indéterminé.
+          type: object
+          required: [nom, origine]
+          properties:
+            nom:
+              oneOf:
+                - { type: string }
+                - { type: 'null' }
+            origine: { type: string, enum: [boites, sequence, repli, reseau] }
         etapes: { type: integer, minimum: 1, maximum: 3 }
         envoi_ferme:
           type: boolean

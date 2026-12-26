@@ -3,7 +3,7 @@
  * Les états gardent leurs pastilles de statut : la couleur du produit n'y entre jamais.
  */
 import type { StatusTone } from '@/components/ui/StatusPill';
-import type { EtatDestinataire, GroupeDestinataires, StatutCampagne } from '../api';
+import type { Campagne, EtatDestinataire, GroupeDestinataires, StatutCampagne } from '../api';
 
 export const STATUT_LIBELLE: Record<StatutCampagne, string> = {
   brouillon: 'Brouillon',
@@ -45,6 +45,14 @@ export const PHRASE_BLOCAGE_GENERIQUE = 'cette campagne ne peut pas partir pour 
 
 export function phraseBlocage(code: string): string {
   return Object.hasOwn(PHRASES_BLOCAGE, code) ? PHRASES_BLOCAGE[code]! : PHRASE_BLOCAGE_GENERIQUE;
+}
+
+/** U1 — le domaine tel que le serveur le dit ; sans boîte choisie, le repli est nommé. */
+export function texteDomaine(d: Campagne['domaine']): string {
+  if (d === undefined) return '—';
+  if (d.origine === 'reseau') return 'Flux réseau';
+  if (d.origine === 'repli') return d.nom === null ? '—' : `${d.nom} (premier domaine prêt)`;
+  return d.nom ?? 'Indéterminé';
 }
 
 export const ETAT_LIBELLE: Record<EtatDestinataire, string> = {

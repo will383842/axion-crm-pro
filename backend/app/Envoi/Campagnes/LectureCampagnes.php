@@ -3,6 +3,7 @@
 namespace App\Envoi\Campagnes;
 
 use App\Envoi\Exceptions\CampagneRefusee;
+use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -21,6 +22,15 @@ final class LectureCampagnes
 
     public const STATUTS = ['brouillon', 'a_valider', 'programmee', 'en_cours', 'en_pause', 'terminee', 'arretee'];
 
+    /** U1 : domaine des boîtes choisies (nul s'il n'est pas unique), dans la MÊME requête que la campagne. */
+    private const DOMAINE_DES_BOITES = "(SELECT CASE WHEN count(b.id) = count(*) AND count(DISTINCT lower(split_part(b.adresse, '@', 2))) = 1 THEN min(lower(split_part(b.adresse, '@', 2))) END
+        FROM unnest(envoi_campagnes.boites) AS u(id) LEFT JOIN envoi_boites b ON b.id = u.id AND b.workspace_id = envoi_campagnes.workspace_id) AS domaine_boites";
+
+    /** U1 : domaine de la première boîte déjà prise par la séquence de la campagne. */
+    private const DOMAINE_DE_LA_SEQUENCE = "(SELECT lower(split_part(b.adresse, '@', 2)) FROM envoi_sequences s
+        JOIN envoi_inscriptions i ON i.sequence_id = s.id AND i.workspace_id = s.workspace_id JOIN envoi_boites b ON b.id = i.boite_id AND b.workspace_id = i.workspace_id
+        WHERE s.workspace_id = envoi_campagnes.workspace_id AND s.campagne_id = envoi_campagnes.id ORDER BY i.inscrite_le, i.id LIMIT 1) AS domaine_sequence";
+
     /** @return array{data: list<array<string, mixed>>, meta: array<string, int>, par_statut: array<string, int>} */
     public function liste(string $ws, ?string $statut, ?string $recherche, int $page, int $parPage): array
     {
@@ -33,14 +43,17 @@ final class LectureCampagnes
             }
             $total = array_sum($parStatut);
             $lignes = $base()->when($statut !== null, fn ($q) => $q->where('statut', $statut))
+                ->select('*')->selectRaw(self::DOMAINE_DES_BOITES)->selectRaw(self::DOMAINE_DE_LA_SEQUENCE)
                 ->orderByDesc('cree_le')->orderBy('id')->offset(($page - 1) * $parPage)->limit($parPage)->get();
             $filtre = $statut === null ? $total : $parStatut[$statut];
 
             $compteurs = (new CompteursCampagne)->pourListe($ws, array_values(array_map(static fn (\stdClass $l): string => (string) $l->id, $lignes->all())), true);
             $blocages = (new RaisonBlocage)->pour($ws, array_values($lignes->all()));
 
+            $domaines = $this->domaines($ws, array_values($lignes->all()));
+
             return [
-                'data' => array_values($lignes->map(fn ($c) => self::exposer($c, $compteurs[$c->id] ?? null, $blocages[$c->id] ?? null))->all()),
+                'data' => array_values($lignes->map(fn ($c) => self::exposer($c, $compteurs[$c->id] ?? null, $blocages[$c->id] ?? null, $domaines[$c->id]))->all()),
                 'meta' => ['page' => $page, 'par_page' => $parPage, 'total' => $filtre, 'pages' => (int) ceil($filtre / $parPage)],
                 'par_statut' => $parStatut,
             ];
@@ -67,7 +80,8 @@ final class LectureCampagnes
     public function fiche(string $ws, string $id): array
     {
         return WorkspaceContext::run($ws, function () use ($ws, $id): array {
-            $c = DB::table('envoi_campagnes')->where('workspace_id', $ws)->where('id', $id)->first() ?? throw CampagneRefusee::introuvable();
+            $c = DB::table('envoi_campagnes')->where('workspace_id', $ws)->where('id', $id)
+                ->select('*')->selectRaw(self::DOMAINE_DES_BOITES)->selectRaw(self::DOMAINE_DE_LA_SEQUENCE)->first() ?? throw CampagneRefusee::introuvable();
             $n = (new CompteursCampagne)->pourListe($ws, [$id], true)[$id];
             $blocage = (new RaisonBlocage)->pour($ws, [$c])[$c->id] ?? null;
             $ids = self::boites($c->boites);
@@ -81,7 +95,7 @@ final class LectureCampagnes
 
             return [
                 'maintenant' => CarbonImmutable::now()->toIso8601ZuluString(),
-                'campagne' => self::exposer($c, $n, $blocage),
+                'campagne' => self::exposer($c, $n, $blocage, $this->domaines($ws, [$c])[$c->id]),
                 'sequence' => [],
                 'derniers_evenements' => [],
                 'compteurs' => self::compteurs($n),
@@ -92,6 +106,66 @@ final class LectureCampagnes
                 'fin_prevue_le' => null,
             ];
         });
+    }
+
+    /**
+     * U1 : campagnes en cours (programmées, en cours, en pause) qui partent de ce domaine.
+     *
+     * @return list<array{id: string, nom: string, statut: string, public: string, repli: bool}>
+     */
+    public function duDomaine(string $ws, string $domaine): array
+    {
+        return WorkspaceContext::run($ws, function () use ($ws, $domaine): array {
+            $lignes = array_values(DB::table('envoi_campagnes')->where('workspace_id', $ws)->whereIn('statut', ['programmee', 'en_cours', 'en_pause'])
+                ->select('*')->selectRaw(self::DOMAINE_DES_BOITES)->selectRaw(self::DOMAINE_DE_LA_SEQUENCE)->orderByDesc('cree_le')->orderBy('id')->get()->all());
+            $domaines = $this->domaines($ws, $lignes);
+            $sortie = [];
+            foreach ($lignes as $c) {
+                if ($domaines[$c->id]['nom'] === mb_strtolower($domaine)) {
+                    $sortie[] = ['id' => (string) $c->id, 'nom' => (string) $c->nom, 'statut' => (string) $c->statut,
+                        'public' => (string) ((array) json_decode($c->cible, true))['libelle'], 'repli' => $domaines[$c->id]['origine'] === 'repli'];
+                }
+            }
+
+            return $sortie;
+        });
+    }
+
+    /**
+     * U1 : le domaine de chaque campagne, dans l'ordre que suit le séquenceur (`SourceExpeditionDb::domainePourInscription`) : boîtes
+     * choisies ; sinon boîte déjà prise par la séquence ; sinon premier domaine prêt (lu une seule fois, et seulement s'il en faut un).
+     * Nom nul : indéterminé, réseau, ou campagne close. À appeler dans le contexte d'espace.
+     *
+     * @param  list<\stdClass>  $lignes  avec les colonnes `domaine_boites` et `domaine_sequence`
+     * @return array<string, array{nom: ?string, origine: string}>
+     */
+    private function domaines(string $ws, array $lignes): array
+    {
+        $premier = false; // pas encore lu
+        $sortie = [];
+        foreach ($lignes as $c) {
+            if (self::boites($c->boites) !== []) {
+                [$nom, $origine] = [$c->domaine_boites, 'boites'];
+            } elseif ($c->domaine_sequence !== null) {
+                [$nom, $origine] = [$c->domaine_sequence, 'sequence'];
+            } else {
+                [$nom, $origine] = [null, 'repli'];
+                if (! in_array($c->statut, ['terminee', 'arretee'], true)) {
+                    if ($premier === false) {
+                        $pret = app(SourceExpeditionDb::class)->domainesPrets($ws, 'prospection')[0] ?? null;
+                        $premier = $pret === null ? null : mb_strtolower($pret);
+                    }
+                    $nom = $premier;
+                }
+            }
+            // Le réseau part de son propre flux : ni boîte ni repli de prospection.
+            if (isset(((array) json_decode((string) $c->saisie, true))['contenu']['reseau'])) {
+                [$nom, $origine] = [null, 'reseau'];
+            }
+            $sortie[(string) $c->id] = ['nom' => $nom === null ? null : (string) $nom, 'origine' => $origine];
+        }
+
+        return $sortie;
     }
 
     /**
@@ -123,9 +197,10 @@ final class LectureCampagnes
     /**
      * @param  array<string, mixed>|null  $compteurs  sortie de `CompteursCampagne` ; absente = zéros (les gestes rendent toujours la forme)
      * @param  array{code: string, message: string}|null  $blocage  sortie de `RaisonBlocage` (B8-A) ; absent = null (les gestes ne le calculent pas)
+     * @param  array{nom: ?string, origine: string}|null  $domaine  sortie de `domaines` ; absente des réponses aux gestes
      * @return array<string, mixed> forme `CampagneSuivi` du contrat
      */
-    public static function exposer(\stdClass $c, ?array $compteurs = null, ?array $blocage = null): array
+    public static function exposer(\stdClass $c, ?array $compteurs = null, ?array $blocage = null, ?array $domaine = null): array
     {
         $cible = (array) json_decode($c->cible, true);
 
@@ -138,7 +213,7 @@ final class LectureCampagnes
             'cree_le' => CarbonImmutable::parse($c->cree_le)->utc()->toIso8601ZuluString(),
             'boites' => self::boites($c->boites), 'etapes' => (int) $c->nb_etapes,
             'envoi_ferme' => ! (bool) config('envoi.reel_actif'), 'version' => (int) $c->version, 'blocage' => $blocage,
-        ];
+        ] + ($domaine === null ? [] : ['domaine' => $domaine]);
     }
 
     /** @return list<string> */

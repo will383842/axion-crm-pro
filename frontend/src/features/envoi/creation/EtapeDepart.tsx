@@ -1,10 +1,10 @@
 /** Étape 3 — Quand et par où ? Départ, fenêtre d'envoi, domaine puis boîtes, plafond. Une campagne part d'un seul domaine. */
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { Button, Skeleton } from '@/components/ui';
 import { Bloc, BoutonRaisonne, CHAMP, Puces } from './composants';
 import { useBoites, useContexte, type BoiteChoix } from './api';
 import { ajouterJours, dateCourte, dateDeFin, FENETRES, jourDeParis, joursNecessaires, pluriel } from './outils';
-import { capacitesDe, type Saisie } from './saisie';
+import { capacitesDe, DOMAINE_SANS_BOITE, domaineSansBoite, type Saisie } from './saisie';
 
 const MOT_STATUT: Record<BoiteChoix['statut'], string> = {
   prete: 'Prête',
@@ -42,14 +42,12 @@ export function EtapeDepart({
   }, [capacites.ab, capacites.boites, capacites.plafond]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Aucune boîte n'est cochée d'office. Le domaine est celui des boîtes déjà cochées ; sinon celui que la personne a choisi.
-  const [domaineVoulu, setDomaineVoulu] = useState('');
   const domaines = [...new Set(liste.map((b) => domaineDe(b.adresse)))].sort();
   const cochesDomaines = [...new Set(liste.filter((b) => saisie.boites.includes(b.id)).map((b) => domaineDe(b.adresse)))];
   const melange = capacites.boites && cochesDomaines.length > 1;
-  const domaine = melange ? '' : (cochesDomaines[0] ?? domaineVoulu);
+  const domaine = melange ? '' : (cochesDomaines[0] ?? saisie.domaineVoulu);
   const choisirDomaine = (choix: string) => {
-    setDomaineVoulu(choix);
-    modifier({ boites: [], boitesChoisies: true });
+    modifier({ domaineVoulu: choix, boites: [], boitesChoisies: true });
   };
   const affichees = capacites.boites ? liste.filter((b) => domaineDe(b.adresse) === domaine) : liste;
 
@@ -65,12 +63,10 @@ export function EtapeDepart({
   const jours = joursNecessaires(restant, saisie.plafond);
   const depart = saisie.depart === 'immediat' ? (aujourdhui ?? '') : saisie.jour;
   const fin = depart !== '' && jours > 0 ? dateDeFin(depart, jours) : null;
-  // Un domaine choisi sans boîte ne vit qu'à l'écran : le serveur ne le recevrait pas et prendrait le premier domaine prêt.
-  const sansBoite = capacites.boites && domaine !== '' && saisie.boites.length === 0;
   const blocage = boites.isPending
     ? 'Lecture des boîtes d’envoi…'
-    : sansBoite
-      ? 'Cochez au moins une boîte de ce domaine, ou revenez à « Aucun choix ».'
+    : domaineSansBoite(saisie)
+      ? DOMAINE_SANS_BOITE
       : saisie.depart === 'programme' && saisie.jour === ''
         ? 'Choisissez d’abord le jour de départ, ou « Dès la validation ».'
         : null;

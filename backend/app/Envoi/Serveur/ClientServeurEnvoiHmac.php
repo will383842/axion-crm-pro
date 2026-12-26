@@ -180,12 +180,24 @@ final class ClientServeurEnvoiHmac implements CommandeurReprise, TireurEvenement
         return $retour;
     }
 
-    /** @return array{statut: int, json: array<string, mixed>} */
-    public function etatInjection(string $workspaceId, string $source, string $idInjection): array
+    /**
+     * @param  float|null  $secondes  attente la plus longue, préparation comprise ; null : les délais réglés. Un délai réglé plus court est gardé.
+     * @return array{statut: int, json: array<string, mixed>}
+     */
+    public function etatInjection(string $workspaceId, string $source, string $idInjection, ?float $secondes = null): array
     {
+        $debut = hrtime(true);
         $prep = $this->preparer($workspaceId, $source);
         if (! SignatureEnvoi::estUuid($idInjection)) {
             throw ServeurEnvoiRefuse::motif('identifiant d\'injection : UUID exigé.');
+        }
+        if ($secondes !== null) {
+            $reste = $secondes - (hrtime(true) - $debut) / 1e9;
+            if ($reste < 0.1) { // cURL compte en millisecondes : zéro voudrait dire « sans fin »
+                throw ServeurEnvoiRefuse::motif('plus le temps d\'interroger le serveur.');
+            }
+            // Ici et non sur la requête : les options d'un accès enregistré portent leurs propres délais, qui l'emporteraient.
+            $prep['options'] = ['timeout' => min($reste, self::delai('timeout', 10)), 'connect_timeout' => min($reste, self::delai('connect_timeout', 5))] + $prep['options'];
         }
 
         return $this->appeler($prep, $workspaceId, 'GET', SignatureEnvoi::CHEMIN_INJECTIONS . '/' . $idInjection, '', '');

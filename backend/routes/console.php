@@ -569,6 +569,17 @@ Schedule::command(CrmUsinePousserAgregats::SIGNATURE_PLANIFIEE)
     ->withoutOverlapping(60)
     ->onOneServer();
 
+// ENV-L1-EVT — tire les événements du serveur d'envoi (rebonds, livrés, reports). Inerte tant que ENVOI_REEL_ACTIF et
+// ENVOI_K1_ACTIF ne sont pas tous deux vrais ; n'envoie aucun message, ne supprime rien.
+// E8-B : déclarée AVANT les freins et le cycle (l'ordre de déclaration est l'ordre d'exécution dans la minute), au premier
+// plan, et COUPÉE au bout de 45 s : un serveur lent ou en panne ne retient ni les freins ni le cycle. Chaque événement est
+// écrit avec ses effets dans sa propre transaction : après une coupure, le passage suivant reprend au premier non traité.
+$tirage = Schedule::command('envoi:tirer-evenements')
+    ->everyMinute()
+    ->withoutOverlapping(10)
+    ->onOneServer();
+$tirage->command = 'timeout -k 5 45 ' . $tirage->command;
+
 // Envoi P0 L7 — freins automatiques : évalue tous les espaces (rebonds, plaintes, réponses, humain)
 // et ouvre les pauses. Lecture de compteurs + écriture de pauses ; n'envoie rien, ne supprime rien.
 Schedule::command('envoi:evaluer-freins')
@@ -627,10 +638,12 @@ ConsoleApplication::starting(static function (ConsoleApplication $artisan): void
     $artisan->resolve(ReleveImapCommande::class);
     $artisan->resolve(ReleveFourreToutCommande::class);
 });
+// E8-B : les deux relèves tournent en arrière-plan, elles ne retiennent plus les tâches déclarées après elles.
 Schedule::command(ReleveImapCommande::SIGNATURE_PLANIFIEE)
     ->everyMinute()
     ->withoutOverlapping(5)
     ->onOneServer()
+    ->runInBackground()
     ->when(fn (): bool => config('envoi.reel_actif') === true && config('envoi.releve_actif') === true);
 
 // ENV-RELEVE-N — boîtes fourre-tout, chaque minute, mêmes conditions que la relève ci-dessus ET un espace fourre-tout
@@ -639,6 +652,7 @@ Schedule::command(ReleveFourreToutCommande::SIGNATURE)
     ->everyMinute()
     ->withoutOverlapping(5)
     ->onOneServer()
+    ->runInBackground()
     ->when(fn (): bool => config('envoi.reel_actif') === true && config('envoi.releve_actif') === true
         && (string) config('envoi.fourre_tout.espace') !== '');
 
@@ -705,10 +719,3 @@ Schedule::call(static function (): void {
     }
 })->name('collecte-sites-repassage')->hourly()->withoutOverlapping(60)->onOneServer()
     ->skip(static fn (): bool => config('collecte.repassage_planifie') !== true);
-
-// ENV-L1-EVT — tire les événements du serveur d'envoi (rebonds, livrés, reports). Inerte tant que ENVOI_REEL_ACTIF et
-// ENVOI_K1_ACTIF ne sont pas tous deux vrais ; n'envoie aucun message, ne supprime rien.
-Schedule::command('envoi:tirer-evenements')
-    ->everyMinute()
-    ->withoutOverlapping(10)
-    ->onOneServer();

@@ -186,6 +186,26 @@ test('G1 : la clé du verrou porte la boîte — une AUTRE boîte du même espac
     expect($bilan->lus)->toBe(1)->and(vgCurseur($b))->toBe(1);
 });
 
+test('deux_releves_un_seul_comptage : deux relèves lancées ensemble, la seconde est « occupée » et le message ne compte qu’une fois', function () {
+    [$boite] = $this->boites;
+    $this->fabrique->fabrique($boite)->deposer($boite, vgMessage(1, vgIl(-86400)));
+    $secondeAdmise = null;
+    // Pendant que la première relève lit, un AUTRE processus (autre connexion) tente de relever la même boîte.
+    $this->fabrique->aChaqueDemande = function (string $demandee) use (&$secondeAdmise, $boite): void {
+        if ($demandee === $boite) {
+            $secondeAdmise = vgPrendre($this->autre, vgCle($this->ws, $boite));
+        }
+    };
+
+    expect($this->releve->relever($this->ws, $boite)->lus)->toBe(1);
+    $this->fabrique->aChaqueDemande = null;
+
+    expect($secondeAdmise)->toBeFalse()
+        ->and($this->releve->relever($this->ws, $boite)->lus)->toBe(0)
+        ->and(vgLire(fn () => DB::table('envoi_evenements')->where('boite', $boite)->count()))->toBe(1)
+        ->and(vgCurseur($boite))->toBe(1);
+});
+
 test('G2 : le verrou est libéré même si le lecteur lève ; la relève suivante est possible', function () {
     [$boite] = $this->boites;
     $lecteur = $this->fabrique->fabrique($boite);

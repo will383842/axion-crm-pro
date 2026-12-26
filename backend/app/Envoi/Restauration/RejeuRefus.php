@@ -24,7 +24,8 @@ final class RejeuRefus
     {
         $f = fn (): bool => match ($table) {
             'envoi_oppositions' => $this->stop($l),
-            'opt_out' => $this->ajouterSiAbsente($table, $l, ['scope', 'email_hash', 'phone', 'phone_hash']),
+            // `reason` : l'opposition d'une personne déjà effacée est une seconde ligne pour la même adresse.
+            'opt_out' => $this->ajouterSiAbsente($table, $l, ['scope', 'email_hash', 'phone', 'phone_hash', 'reason']),
             'email_suppressions' => $this->suppression($l),
             'rgpd_requests' => $this->demande($l),
             'personnes' => $this->personne($l),

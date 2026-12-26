@@ -379,6 +379,7 @@ final class PersonnesIngestService
         }
 
         $this->desabonnerSurOpposition($workspaceId, $hash, $event->occurredAt, 'opposition_generale');
+        MiseAEcart::retenirOpposition($workspaceId, $hash, $event->personKey()); // effacée avant : `opt_out` ne dirait que l'effacement
     }
 
     /**

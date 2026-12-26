@@ -265,3 +265,85 @@ test('fiche presse effacée par la console : ce n’est pas un refus de plus, le
     B::sousRls(fn () => $this->deleteJson("/api/v1/journalists/{$id}")->assertNoContent());
     expect(oetMarque($this->ws)['opposition_motif'])->toBe(MiseAEcart::MOTIF_EFFACEMENT);
 });
+
+/** Une prospecte connue par sa SEULE fiche `contacts`, sans ligne dans `personnes`, et son autre fiche, qui porte le numéro. @return int l'autre fiche */
+function oetMonterContact(string $ws): int
+{
+    B::contact($ws, B::fiche($ws, ['siren' => '100000009', 'denomination' => 'Ancien employeur']), ['first_name' => 'Zoe', 'last_name' => 'Exemple', 'email' => OET_ADRESSE, 'person_key' => CleDePersonne::pour(OET_ADRESSE)]);
+
+    return B::contact($ws, B::fiche($ws), ['first_name' => 'Zoe', 'last_name' => 'Exemple', 'email' => 'autre@example.test', 'phone' => OET_TEL, 'person_key' => CleDePersonne::pour('autre@example.test')]);
+}
+
+/** Toutes les voies d'une opposition générale : celles d'{@see oetVoies()}, et le champ `opposition` d'un message du site. */
+function oetOpposer(string $voie, string $ws, string $autre): void
+{
+    match ($voie) {
+        'site, champ opposition (guide)' => oetMessage('lead_magnet_requested', true),
+        'site, champ opposition (lettre)' => oetMessage('newsletter_optout', true),
+        default => oetVoies()[$voie][0]($ws, $autre),
+    };
+}
+
+/** @return list<array<string, mixed>> */
+function oetRefus(): array
+{
+    return DB::table('opt_out')->orderBy('id')->get()->map(static fn (stdClass $l): array => (array) $l)->all();
+}
+
+const OET_VOIES = ['site, opposition générale', 'site, désinscription générale', 'site, champ opposition (guide)', 'site, champ opposition (lettre)', 'demande art. 21 traitée dans un autre espace', 'console presse', 'retour de campagne, désinscription'];
+
+test('contact seul, effacé, puis opposé, puis transmis : le refus est ajouté une fois à `opt_out`, et le numéro est opposé', function (array $effacements, string $voie) {
+    $fiche = oetMonterContact($this->ws);
+    $autre = B::espace();
+    array_map(oetEffacer(...), $effacements);
+    $avant = oetRefus();
+    expect(array_column($avant, 'reason'))->not->toContain('gdpr_art21');
+
+    oetOpposer($voie, $this->ws, $autre);
+    $apres = oetRefus();
+    // Ajout seul : les lignes de l'effacement restent telles quelles, UNE ligne générale dit le refus (la lettre a parfois la sienne, à part).
+    $ajoutees = array_values(array_filter(array_slice($apres, count($avant)), static fn (array $l): bool => $l['scope'] === 'business'));
+    expect(array_slice($apres, 0, count($avant)))->toBe($avant)->and($ajoutees)->toHaveCount(1)
+        ->and($ajoutees[0])->toMatchArray(['email' => null, 'email_hash' => ListeSuppression::empreinte(OET_ADRESSE), 'phone' => null, 'source' => 'opposition_apres_effacement', 'reason' => 'gdpr_art21']);
+    oetOpposer($voie, $this->ws, $autre); // rejouée : rien de plus
+    expect(oetRefus())->toBe($apres);
+
+    expect(oetTelephone($this->ws, $fiche))->toBe(StatutTelephone::OUVERT);
+    oetTransmettre($this->ws);
+    expect(oetTelephone($this->ws, $fiche))->toBe(StatutTelephone::OPPOSE)
+        ->and(DB::table('reseau_enrichissements')->where('workspace_id', $this->ws)->pluck('statut')->all())->toBe(['opposee']);
+})->with(OET_EFFACEMENTS)->with(OET_VOIES);
+
+test('contact seul, effacé, puis transmis, sans refus ou avec celui d’une voisine : l’autre fiche reste appelable', function (bool $voisine) {
+    $fiche = oetMonterContact($this->ws);
+    oetEffacer('console');
+    $avant = oetRefus();
+    $voisine && oetMessage('lead_magnet_requested', true, 'zoé@example.test');
+    expect(array_column(array_slice(oetRefus(), count($avant)), 'email_hash'))->toBe($voisine ? [ListeSuppression::empreinte('zoé@example.test')] : []);
+    oetTransmettre($this->ws);
+    expect(oetTelephone($this->ws, $fiche))->toBe(StatutTelephone::OUVERT);
+})->with(['sans refus' => [false], 'refus d’une voisine' => [true]]);
+
+test('jamais effacé, puis opposé deux fois : aucune ligne de plus que le refus lui-même', function (string $voie) {
+    oetMonterContact($this->ws);
+    $autre = B::espace();
+    oetOpposer($voie, $this->ws, $autre);
+    $lignes = oetRefus();
+    oetOpposer($voie, $this->ws, $autre);
+    expect(oetRefus())->toBe($lignes)->and(array_column($lignes, 'source'))->not->toContain('opposition_apres_effacement');
+})->with(OET_VOIES);
+
+test('opposée par une voie qui n’écrit que `opt_out`, PUIS effacée, puis transmise : le motif dit les deux, son numéro est opposé', function (array $effacements, string $voie) {
+    $fiche = oetMonter($this->ws, false);
+    $autre = B::espace();
+    $temoins = oetTemoins($this->ws, $autre);
+    oetOpposer($voie, $this->ws, $autre);
+    $lignes = oetRefus();
+    array_map(oetEffacer(...), $effacements);
+
+    expect(oetMarque($this->ws)['opposition_motif'])->toBe(MiseAEcart::MOTIF_OPPOSEE_EFFACEE)
+        ->and(array_slice(oetRefus(), 0, count($lignes)))->toBe($lignes) // le refus d'origine n'a pas bougé
+        ->and(oetMarque(...$temoins[0])['opposition_motif'])->toBe(MiseAEcart::MOTIF_EFFACEMENT)->and(oetMarque(...$temoins[1])['opposition_motif'])->toBe(MiseAEcart::MOTIF_EFFACEMENT);
+    oetTransmettre($this->ws);
+    expect(oetTelephone($this->ws, $fiche))->toBe(StatutTelephone::OPPOSE);
+})->with(OET_EFFACEMENTS)->with(['site, opposition générale', 'site, désinscription générale', 'console presse', 'retour de campagne, désinscription']);

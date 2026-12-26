@@ -52,6 +52,16 @@ final class MiseAEcart
                 ->update(['opposition_motif' => self::MOTIF_OPPOSEE_EFFACEE, 'updated_at' => now()]);
         }
 
+        // Quatre voies n'écrivent le refus que dans `opt_out` (site, console presse, campagne) : opposée ainsi PUIS effacée, son motif dit aussi les deux.
+        if ($motif === self::MOTIF_EFFACEMENT) {
+            // Lues d'abord : `CaptureRefus` ne sait relire qu'une modification sans sous-requête, sinon la reprise après restauration y voit un trou.
+            $opposees = DB::table('personnes')->whereIn('id', $ids)->where('opposition_motif', $motif)
+                ->whereExists(static fn (Builder $q): Builder => $q->selectRaw('1')->from('opt_out')->where('scope', 'business')
+                    ->whereColumn('opt_out.email_hash', 'personnes.email_hash')->whereRaw('NOT ' . CauseEffacement::LIGNE))->pluck('id')->all();
+            $opposees === [] || DB::table('personnes')->whereIn('id', $opposees)->where('opposition_motif', $motif)
+                ->update(['opposition_motif' => self::MOTIF_OPPOSEE_EFFACEE, 'updated_at' => now()]);
+        }
+
         return ['personnes' => $personnes, 'abonnements' => $abonnements];
     }
 
@@ -73,9 +83,24 @@ final class MiseAEcart
      */
     public static function retenirOpposition(string $espace, ?string $empreinte, ?string $cle = null): void
     {
+        self::inscrireApresEffacement($empreinte);
         DB::table('personnes')->where('workspace_id', $espace)
             ->where(static fn (Builder $q): Builder => $q->whereIn('email_hash', array_filter([$empreinte]))->orWhereIn('person_key', array_filter([$cle])))
             ->update(['opposition_motif' => self::motifApresOpposition(), 'updated_at' => DB::raw(sprintf("CASE WHEN opposition_motif = '%s' THEN now() ELSE updated_at END", self::MOTIF_EFFACEMENT))]);
+    }
+
+    /**
+     * Une fiche `contacts` seule n'a pas de ligne `personnes` : son refus n'aurait aucune trace, puisque l'effacement a déjà mis l'adresse dans `opt_out`.
+     * Une ligne de plus le dit, une seule fois. Ajout seul : celles de l'effacement ne changent pas.
+     */
+    private static function inscrireApresEffacement(?string $empreinte): void
+    {
+        $lignes = static fn (string $cause): bool => DB::table('opt_out')->where('scope', 'business')
+            ->where('email_hash', $empreinte)->whereRaw($cause)->exists();
+        if ($empreinte !== null && $lignes(CauseEffacement::LIGNE) && ! $lignes('NOT ' . CauseEffacement::LIGNE)) {
+            DB::table('opt_out')->insert(['email_hash' => $empreinte, 'scope' => 'business',
+                'source' => 'opposition_apres_effacement', 'reason' => 'gdpr_art21', 'created_at' => now()]);
+        }
     }
 
     /** Une opposition qui vaut pour tous les espaces, comme sa ligne dans `opt_out` : {@see self::retenirOpposition()} dans chacun. */

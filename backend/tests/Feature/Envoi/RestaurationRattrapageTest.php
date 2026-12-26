@@ -1085,6 +1085,17 @@ test('personne effacée avant la sauvegarde, opposée après : son refus est rep
     }
 })->with(['opposée' => [true], 'témoin' => [false]]);
 
+test('contact seul effacé avant la sauvegarde, opposé après : la seconde ligne d\'`opt_out` est remise, une seule fois', function () {
+    $refus = fn (): array => DB::table('opt_out')->where('scope', 'business')->where('email_hash', ListeSuppression::empreinte('seul@client.example.test'))->orderBy('id')->pluck('reason')->all();
+    app(DeduplicationService::class)->addOptOut('seul@client.example.test', null, 'gdpr_erasure', 'gdpr_art17');
+    restRestaurer($this, fn () => MiseAEcart::retenirOppositionPartout(ListeSuppression::empreinte('seul@client.example.test')));
+    expect($refus())->toBe(['gdpr_art17']);
+    foreach ([1, 2] as $passage) { // rejouable
+        [$code, $sortie] = restRattraper();
+        expect($code)->toBe(0, $sortie)->and($refus())->toBe(['gdpr_art17', 'gdpr_art21']);
+    }
+});
+
 /** @return list<array<string, mixed>> lignes du journal pour cette table */
 function restNotees(string $table): array
 {

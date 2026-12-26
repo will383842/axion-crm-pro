@@ -346,6 +346,9 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
     // Filet modifié : pourquoi — reprise après restauration (#1214, 2026-12-25) : +1. `Envoi\Restauration\RejeuRefus` LIT `opt_out` et
     // `email_suppressions`, dans la portée que porte la ligne reprise du journal (toutes les portées), pour ne pas doubler un refus déjà en base
     // avant de le remettre. Il ne fait qu'ajouter : il n'efface ni ne modifie aucune ligne de ces tables.
+    // Filet modifié : pourquoi — effacée puis opposée (#1255, 2026-12-26) : +1. `Crm\Rgpd\MiseAEcart` LIT `opt_out` en portée `business`, par empreinte, pour
+    // savoir si une adresse n'y est que par un effacement ; il AJOUTE alors une ligne qui dit le refus. L'effacement pose `business`, donc y est vu.
+    // Il n'efface ni ne modifie aucune ligne de cette table, et ne lit pas le vivier.
     expect($fichiers)->toBe([
         'app/Console/Commands/CrmEmailsVerifier.php',
         'app/Console/Commands/CrmOutboundRattraper.php',
@@ -367,6 +370,7 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
         'app/Crm/Outbound/RattrapageTransmissions.php',
         'app/Crm/Personnes/Abonnements.php',
         'app/Crm/Presse/LienJournalisteContact.php',
+        'app/Crm/Rgpd/MiseAEcart.php',
         'app/Crm/Rgpd/SiteGdprService.php',
         'app/Crm/Scraping/ScrapedRecordIngestService.php',
         'app/Envoi/Conformite/RegistreOppositionManuel.php',

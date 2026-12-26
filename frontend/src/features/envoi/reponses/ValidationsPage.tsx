@@ -15,8 +15,9 @@ import { OngletsReponses } from './OngletsReponses';
 
 export type Validation = components['schemas']['ValidationDemandee'];
 const CLE = ['envoi', 'validations'] as const;
-type Geste = 'valider' | 'abandonner';
+type Geste = 'valider' | 'abandonner' | 'reponse';
 const fait = (quoi: Geste, reprises: boolean) => quoi === 'abandonner' ? 'C’est noté : cette personne sort de la séquence. Rien n’est effacé.'
+  : quoi === 'reponse' ? 'C’est noté : la séquence est arrêtée. Le message est dans « À traiter » : classez-le.'
   : reprises ? 'C’est noté : les relances reprennent.' : 'C’est noté. Aucune relance ne repart : la personne est arrêtée, ou sa séquence est finie.';
 
 /** Recontrôlé ici : le domaine montré est celui que le navigateur ouvrira. */
@@ -34,11 +35,11 @@ export function ValidationsPage() {
   const [message, setMessage] = useState<string | null>(null);
   const liste = useQuery({ queryKey: CLE, queryFn: async () => (await api.get<{ data: Validation[] }>('/envoi/validations')).data.data });
   const geste = useMutation({
-    mutationFn: ({ id, quoi }: { id: number; quoi: Geste }) => quoi === 'valider' ? api.post<{ relances_reprises: boolean }>(`/envoi/validations/${id}/valider`) : api.post<{ relances_reprises: boolean }>(`/envoi/validations/${id}/abandonner`),
+    mutationFn: ({ id, quoi }: { id: number; quoi: Geste }) => quoi === 'reponse' ? api.post<{ relances_reprises: boolean }>(`/envoi/validations/${id}/reponse`) : quoi === 'valider' ? api.post<{ relances_reprises: boolean }>(`/envoi/validations/${id}/valider`) : api.post<{ relances_reprises: boolean }>(`/envoi/validations/${id}/abandonner`),
     onMutate: () => { setMessage(null); },
     onSuccess: (r, { quoi }) => { setMessage(fait(quoi, r.data.relances_reprises)); },
     onError: (e) => { setMessage(reponsePerdue(e) ? `${GESTE_PERDU} Regardez si la ligne est encore dans la liste.` : messageApiLisible(e) ?? 'Rien n’a changé. Réessayez dans un instant.'); },
-    onSettled: () => client.invalidateQueries({ queryKey: CLE }),
+    onSettled: () => client.invalidateQueries({ queryKey: ['envoi'] }),
   });
 
   return (
@@ -60,7 +61,7 @@ export function ValidationsPage() {
                   <p className="break-words">Adresse visée : <strong>{v.adresse ?? 'inconnue'}</strong> · Boîte d’envoi : {v.boite} · Reçu le {formaterDateHeure(v.recue_le)} · Filtre : {v.filtre}</p>
                   {v.texte === null ? <p>Le texte du message n’a pas été gardé : lisez-le dans la boîte d’envoi avant de choisir.</p> : (
                     <div>
-                      <p>Message reçu. Si une personne l’a écrit pour refuser, choisissez « Abandonner ».</p>
+                      <p>Message reçu. Si une personne l’a écrit, choisissez « C’est une réponse de la personne ».</p>
                       <blockquote className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-slate-50 p-3 text-slate-900">{v.texte}</blockquote>
                     </div>
                   )}
@@ -75,6 +76,7 @@ export function ValidationsPage() {
                   <div className="flex flex-wrap gap-2">
                     <Button droit="gererEspace" disabled={geste.isPending} onClick={() => geste.mutate({ id: v.id, quoi: 'valider' })}>C’est validé</Button>
                     <Button droit="gererEspace" variant="secondary" disabled={geste.isPending} onClick={() => geste.mutate({ id: v.id, quoi: 'abandonner' })}>Abandonner</Button>
+                    <Button droit="gererEspace" variant="secondary" disabled={geste.isPending} onClick={() => geste.mutate({ id: v.id, quoi: 'reponse' })}>C’est une réponse de la personne</Button>
                   </div>
                 </article>
               </Card>

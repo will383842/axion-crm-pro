@@ -186,6 +186,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/envoi/validations/{id}/reponse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** « C'est une réponse de la personne » : séquence arrêtée, le message rejoint la file des réponses */
+        post: operations["validationEstUneReponse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/envoi/validations/{id}/valider": {
         parameters: {
             query?: never;
@@ -351,7 +368,7 @@ export interface components {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    decision: "valide" | "abandonne";
+                    decision: "valide" | "abandonne" | "reponse";
                     /** @description Faux si la personne est arrêtée, ou sa séquence finie : rien ne repart. */
                     relances_reprises: boolean;
                 };
@@ -732,6 +749,22 @@ export interface operations {
         };
     };
     abandonnerValidation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Identifiant"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Decision"];
+            404: components["responses"]["Erreur"];
+            409: components["responses"]["Erreur"];
+        };
+    };
+    validationEstUneReponse: {
         parameters: {
             query?: never;
             header?: never;

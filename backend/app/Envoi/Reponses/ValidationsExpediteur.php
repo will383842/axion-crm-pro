@@ -3,7 +3,9 @@
 namespace App\Envoi\Reponses;
 
 use App\Envoi\Imap\AdresseParEmpreinteCrm;
+use App\Envoi\Imap\ClasseRetour;
 use App\Envoi\Imap\DemandeValidation;
+use App\Envoi\Imap\RecepteurRetoursSequence;
 use App\Envoi\Imap\RetourDetecte;
 use App\Envoi\Sequence\FenetreHoraire;
 use App\Support\AuditLogger;
@@ -26,6 +28,9 @@ use Illuminate\Support\Facades\DB;
 final class ValidationsExpediteur
 {
     public const MOTIF_ABANDON = 'validation_abandonnee';
+
+    /** SQL (événement `e`) : à traiter comme une réponse. Une demande de validation n'en est une que si l'opérateur l'a dit. */
+    public const SQL_REPONSE = "(e.classe <> 'validation_demandee' OR EXISTS (SELECT 1 FROM envoi_validations v WHERE v.workspace_id = e.workspace_id AND v.evenement_id = e.id AND v.decision = 'reponse'))";
 
     private const LISTE_MAX = 200;
 
@@ -90,9 +95,10 @@ final class ValidationsExpediteur
 
     /**
      * « C'est validé » : les relances reprennent, comptées depuis maintenant (la personne vient seulement de recevoir le message). « Abandonner » :
-     * l'inscription s'arrête, sans opposition. Une inscription déjà arrêtée ou finie n'est jamais rouverte. Rejouer le même geste ne fait rien.
+     * l'inscription s'arrête, sans opposition. « C'est une réponse de la personne » : même chemin qu'une réponse humaine reçue (séquence arrêtée, comme
+     * celles de l'entreprise), et le message entre dans la file des réponses, où il se classe. Une inscription déjà arrêtée ou finie n'est jamais rouverte. Rejouer le même geste ne fait rien.
      *
-     * @param  'valide'|'abandonne'  $decision
+     * @param  'valide'|'abandonne'|'reponse'  $decision
      * @return ?bool les relances sont-elles reparties ; null : demande inconnue dans cet espace
      *
      * @throws DomainException déjà tranchée dans l'autre sens
@@ -110,10 +116,16 @@ final class ValidationsExpediteur
             $active = fn () => DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('id', $v->inscription_id)->where('statut', 'active');
             $ins = $active()->lockForUpdate()->first();
             if ($v->decision !== null) {
-                return $ins !== null; // rejeu
+                return $ins !== null && $decision === 'valide'; // rejeu
             }
             if ($ins !== null && $decision === 'abandonne') {
                 $active()->update(['statut' => 'arretee', 'motif_arret' => self::MOTIF_ABANDON, 'arretee_le' => now()]);
+            } elseif ($decision === 'reponse') {
+                $e = DB::table('envoi_evenements')->where('workspace_id', $ws)->where('id', $v->evenement_id)->first(['id_injection', 'empreinte_message', 'empreinte_destinataire']);
+                if ($e !== null) {
+                    $adresse = AdresseParEmpreinteCrm::trouver($ws, trim((string) $e->empreinte_destinataire)) ?? '';
+                    RecepteurRetoursSequence::parDefaut()->recevoir($ws, new RetourDetecte(ClasseRetour::ReponseHumaine, (string) $e->id_injection, $adresse, null, (string) $e->empreinte_message));
+                }
             } elseif ($ins !== null) {
                 $figee = json_decode((string) $ins->version_figee, true);
                 $reprise = (new FenetreHoraire((int) ($figee['fenetre']['debut'] ?? 9), (int) ($figee['fenetre']['fin'] ?? 17)))

@@ -12,7 +12,7 @@ use App\Envoi\Reponses\ClasseurReponses;
  *
  * Au doute, null (le classement d'avant est gardé). Il faut une phrase type ÉCRITE dans le message (hors citation), aucun refus, mot d'arrêt ni
  * menace, même en gras ou sous une citation, et une preuve que c'est une machine : envoi automatique et filtre connu ; ou, écrit au nom de la
- * personne, un lien à JETON chez un filtre connu, dans le texte écrit (jamais en citation) ; filtre inconnu : envoi automatique ET lien https de
+ * personne, un texte qui COMMENCE par la phrase type (une salutation au plus) et un lien à JETON chez un filtre connu, jamais en citation ; filtre inconnu : envoi automatique ET lien https de
  * validation, jamais une absence.
  */
 final class DemandeValidation
@@ -48,8 +48,13 @@ final class DemandeValidation
 
     private const ROBOT = '/^<?(no-?reply|do-?not-?reply|ne-?pas-?repondre|robot|validation|verification|anti-?spam|mailer-daemon|postmaster|quarantaine|quarantine)[^@]*@/';
 
-    /** Après le domaine : 16 caractères ou plus d'un seul tenant, avec un chiffre. L'adresse d'une page du site n'en a pas. */
-    private const JETON = '#^https://[^/?]+[/?](?:.*[/?&=])?(?=[a-z_-]*[0-9])[a-z0-9_-]{16,}#i';
+    /** Après le domaine : 16 lettres ET chiffres ou plus, sans tiret. Un titre de page ou un mot suivi d'une année n'en est pas un. */
+    private const JETON = '#^https://[^/?]+[/?](?:.*[^a-z0-9])?(?![a-z]+20[0-9]{2}(?![a-z0-9]))(?=[a-z]*[0-9])(?=[0-9]*[a-z])[a-z0-9]{16,}#i';
+
+    private const SALUTATION = '(?:\W*(?:bonjour|bonsoir|madame|monsieur|hello)\b){0,4}\W*';
+
+    /** Refus que `ClasseurReponses::REFUS` ne connaît pas. En complément seulement : aucune liste ne les aura tous. */
+    private const REFUS = '/\b(non merci|ne plus nous|ne nous (\w+ ){1,3}plus|ne (nous |m )interesse(nt)? pas|pas du tout interess|donner(ons|ai) pas suite)/';
 
     /** Mots attendus dans le lien de validation d'un filtre inconnu. */
     private const LIEN_PARLANT = '#[/.?&=_-](valid|confirm|verif|authent|captcha|challenge)#i';
@@ -71,6 +76,10 @@ final class DemandeValidation
         $robot = Pcre::correspond(self::ROBOT, $de) || ! in_array(strtolower(trim($m->enTetes['auto-submitted'] ?? 'no')), ['', 'no'], true)
             || in_array(strtolower(trim($m->enTetes['precedence'] ?? '')), ['bulk', 'junk', 'auto_reply'], true);
 
+        // Une personne qui répond écrit d'abord SA réponse ; le filtre, lui, commence par sa demande.
+        if (! $robot && ! Pcre::correspond('/^' . self::SALUTATION . '(' . implode('|', self::PHRASES) . ')/u', trim(Citation::normaliser($ecrit)))) {
+            return null;
+        }
         $parlant = null;
         // Les liens du HTML comprennent ceux d'une citation ou d'une signature : ils ne comptent que venant d'une machine.
         foreach (array_unique([...($robot ? $m->liens : []), ...Pcre::tousLesGroupes1('#(https?://[^\s<>"\']+)#i', $ecrit)]) as $url) {
@@ -102,7 +111,7 @@ final class DemandeValidation
         $texte = Pcre::remplacer(self::SANS_VALEUR, ' ', Citation::normaliser($texte));
         $nu = Citation::normaliser(Pcre::remplacer('~[*_/"«»“”‘ʼ´`\x{200B}\x{2010}-\x{2015}]+~u', ' ', $texte));
 
-        return Classificateur::motDArret($texte) || Classificateur::motDArret($nu) || Pcre::correspond(ClasseurReponses::REFUS, $nu);
+        return Classificateur::motDArret($texte) || Classificateur::motDArret($nu) || Pcre::correspond(ClasseurReponses::REFUS, $nu) || Pcre::correspond(self::REFUS, $nu);
     }
 
     /** Le lien s'il peut être montré : https, un vrai nom de domaine, rien qui en cache un autre. Sinon null. */

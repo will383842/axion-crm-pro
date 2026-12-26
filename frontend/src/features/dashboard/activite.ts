@@ -93,6 +93,7 @@ export const EVENEMENTS: Record<string, string> = {
   'company.archived': 'Fiche archivée',
   'media.entreprise.rattachee': 'Médias rattachés à leur entreprise',
   'envoi.validation.valide': 'Envoi : message retenu par un anti-spam, validé à la main',
+  'envoi.validation.reponse': 'Envoi : message pris pour un anti-spam, rendu aux réponses',
   'envoi.validation.abandonne': 'Envoi : message retenu par un anti-spam, abandonné',
   'envoi.recherche': 'Recherche d’un envoi par adresse',
   'envoi.conversation_coupee': 'Envoi : message reçu dans une conversation trop longue ou en boucle, début non relu',

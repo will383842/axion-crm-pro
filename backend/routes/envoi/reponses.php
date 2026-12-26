@@ -23,3 +23,4 @@ Route::middleware('permission:workspaces.manage')->group(function () {
 Route::get('/envoi/validations', [EnvoiValidationsController::class, 'index'])->middleware('permission:users.manage');
 Route::post('/envoi/validations/{id}/valider', [EnvoiValidationsController::class, 'valider'])->where('id', '[0-9]{1,18}')->middleware('permission:workspaces.manage');
 Route::post('/envoi/validations/{id}/abandonner', [EnvoiValidationsController::class, 'abandonner'])->where('id', '[0-9]{1,18}')->middleware('permission:workspaces.manage');
+Route::post('/envoi/validations/{id}/reponse', [EnvoiValidationsController::class, 'reponse'])->where('id', '[0-9]{1,18}')->middleware('permission:workspaces.manage');

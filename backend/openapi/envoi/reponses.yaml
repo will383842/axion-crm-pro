@@ -331,6 +331,16 @@ paths:
         '200': { $ref: '#/components/responses/Decision' }
         '404': { $ref: './commun.yaml#/components/responses/Erreur' }
         '409': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/validations/{id}/reponse:
+    post:
+      operationId: validationEstUneReponse
+      summary: "« C'est une réponse de la personne » : séquence arrêtée, le message rejoint la file des réponses"
+      parameters:
+        - $ref: './commun.yaml#/components/parameters/Identifiant'
+      responses:
+        '200': { $ref: '#/components/responses/Decision' }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '409': { $ref: './commun.yaml#/components/responses/Erreur' }
 components:
   schemas:
     ValidationDemandee:
@@ -419,7 +429,7 @@ components:
             required: [decision, relances_reprises]
             properties:
               relances_reprises: { type: boolean, description: "Faux si la personne est arrêtée, ou sa séquence finie : rien ne repart." }
-              decision: { type: string, enum: [valide, abandonne] }
+              decision: { type: string, enum: [valide, abandonne, reponse] }
     Reponse:
       description: Réponse après le geste, avec le résumé envoyé au CRM.
       content:

@@ -198,6 +198,25 @@ test('une demande arrivée sur une inscription DÉJÀ arrêtée reste visible, e
     expect(dvrInscription($this->a, $id)->statut)->toBe('arretee');
 });
 
+test('« C’est une réponse de la personne » : séquence arrêtée, message dans la file, classable « stop »', function () {
+    [$id, $adresse,, $mid] = dvrEcrite($this->a, $this->boite, 'humaine');
+    dvrReleve($this, $this->a, $this->boite, 1, $mid);
+    $v = ValidationsExpediteur::enAttente($this->a, $id);
+
+    ($this->geste)($v, 'reponse')->assertOk()->assertExactJson(['decision' => 'reponse', 'relances_reprises' => false]);
+    ($this->geste)($v, 'reponse')->assertOk(); // rejeu
+    ($this->geste)($v, 'valider')->assertStatus(409);
+
+    expect(dvrInscription($this->a, $id))->statut->toBe('arretee')->motif_arret->toBe('reponse')
+        ->and(ServiceReponses::nonTraitees($this->a))->toBe(1)
+        ->and(ListeSuppression::estSupprimee($adresse))->toBeFalse()
+        ->and(WorkspaceContext::run($this->a, fn () => DB::table('business_events')->where('action', 'envoi.validation.reponse')->count()))->toBe(1);
+    ($this->liste)()->assertJsonCount(0, 'data');
+    $rep = $this->getJson('/api/v1/envoi/reponses?file=a_traiter')->assertOk()->assertJsonCount(1, 'data')->json('data.0.id');
+    $this->postJson("/api/v1/envoi/reponses/{$rep}/classer", ['classement' => 'stop'])->assertOk();
+    expect(ListeSuppression::estSupprimee($adresse))->toBeTrue();
+});
+
 test('un refus écrit par une personne arrête sa séquence, comme avant', function () {
     [$id, $adresse,, $mid] = dvrEcrite($this->a, $this->boite, 'refus');
     dvrReleve($this, $this->a, $this->boite, 1, $mid, ['de' => $adresse, 'sujet' => 'Re: S', 'corps' => "Nous ne sommes pas intéressés.\n-- \nAuthentifiez-vous pour que votre message me parvienne : " . DVR_LIEN]);
@@ -236,6 +255,7 @@ test('cloisonnement : un autre espace ne voit ni ne touche rien, à l’écran c
     ($this->liste)($autre)->assertOk()->assertJsonCount(0, 'data');
     ($this->geste)($v, 'valider', $autre)->assertNotFound();
     ($this->geste)($v, 'abandonner', $autre)->assertNotFound();
+    ($this->geste)($v, 'reponse', $autre)->assertNotFound();
     expect(ValidationsExpediteur::enAttente($this->a, $id))->toBe($v)->and(dvrInscription($this->a, $id)->statut)->toBe('active');
 
     WorkspaceContext::set((string) $b->id);
@@ -257,6 +277,7 @@ test('droits : ceux des campagnes (lecture admin, gestes propriétaire)', functi
     foreach ([$admin, $lecteur] as $u) {
         ($this->geste)($v, 'valider', $u)->assertForbidden();
         ($this->geste)($v, 'abandonner', $u)->assertForbidden();
+        ($this->geste)($v, 'reponse', $u)->assertForbidden();
     }
     ($this->geste)(999999, 'valider')->assertNotFound();
 });

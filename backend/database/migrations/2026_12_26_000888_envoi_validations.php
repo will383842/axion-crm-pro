@@ -24,7 +24,7 @@ return new class extends Migration
                 filtre         TEXT        NOT NULL,
                 lien_chiffre   TEXT,
                 cree_le        TIMESTAMPTZ NOT NULL DEFAULT now(),
-                decision       TEXT        CHECK (decision IN ('valide', 'abandonne')),
+                decision       TEXT        CHECK (decision IN ('valide', 'abandonne', 'reponse')),
                 decidee_par    UUID,
                 decidee_le     TIMESTAMPTZ,
                 FOREIGN KEY (workspace_id, inscription_id) REFERENCES envoi_inscriptions (workspace_id, id),

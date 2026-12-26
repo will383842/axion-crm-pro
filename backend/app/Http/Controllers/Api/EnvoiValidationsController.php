@@ -28,13 +28,19 @@ class EnvoiValidationsController extends ApiController
         return $this->decider($request, $id, 'abandonne');
     }
 
-    /** @param  'valide'|'abandonne'  $decision */
+    /** « C'est une réponse de la personne » : elle rejoint la file des réponses, sa séquence s'arrête. */
+    public function reponse(Request $request, string $id): JsonResponse
+    {
+        return $this->decider($request, $id, 'reponse');
+    }
+
+    /** @param  'valide'|'abandonne'|'reponse'  $decision */
     private function decider(Request $request, string $id, string $decision): JsonResponse
     {
         try {
             $reprises = $this->validations->decider((string) WorkspaceContext::current(), (int) $id, $decision, (string) $request->user()?->getAuthIdentifier());
         } catch (DomainException) {
-            return response()->json(['error' => 'deja_tranchee', 'message' => 'Cette demande a déjà été traitée dans l’autre sens.'], 409);
+            return response()->json(['error' => 'deja_tranchee', 'message' => 'Cette demande a déjà été traitée autrement.'], 409);
         }
 
         return $reprises === null ? response()->json(['error' => 'introuvable', 'message' => 'Cette demande n’existe pas.'], 404)

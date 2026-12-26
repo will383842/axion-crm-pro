@@ -5,7 +5,8 @@ import { demoDb } from '../../base';
 import { ilYa } from '../../horloge';
 import { api, delai, erreur, repondreEtatForce } from '../../outils';
 
-type Ligne = components['schemas']['ValidationDemandee'] & { decision: 'valide' | 'abandonne' | null };
+type Decision = 'valide' | 'abandonne' | 'reponse';
+type Ligne = components['schemas']['ValidationDemandee'] & { decision: Decision | null };
 
 const fabrique = () => ({
   demandes: [
@@ -17,11 +18,11 @@ function demandes() {
   demoDb.etendre('validations', fabrique);
   return demoDb.zone<Ligne>('validations', 'demandes');
 }
-const decider = (geste: string, decision: 'valide' | 'abandonne') => http.post(api(`/envoi/validations/:id/${geste}`), async ({ params }) => {
+const decider = (geste: string, decision: Decision) => http.post(api(`/envoi/validations/:id/${geste}`), async ({ params }) => {
   await delai();
   const d = demandes().tous().find((x) => String(x.id) === params['id']);
   if (!d) return erreur(404, 'introuvable', 'Cette demande n’existe pas.');
-  if (d.decision !== null && d.decision !== decision) return erreur(409, 'deja_tranchee', 'Cette demande a déjà été traitée dans l’autre sens.');
+  if (d.decision !== null && d.decision !== decision) return erreur(409, 'deja_tranchee', 'Cette demande a déjà été traitée autrement.');
   demandes().modifier(d.id, { decision });
   return HttpResponse.json({ decision, relances_reprises: decision === 'valide' });
 });
@@ -34,4 +35,5 @@ export const handlers: HttpHandler[] = [
   }),
   decider('valider', 'valide'),
   decider('abandonner', 'abandonne'),
+  decider('reponse', 'reponse'),
 ];

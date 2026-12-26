@@ -23,6 +23,17 @@
     },
     {
         "methode": "POST",
+        "uri": "api/v1/envoi/validations/{id}/reponse",
+        "middlewares": [
+            "api",
+            "auth:sanctum",
+            "first-login",
+            "permission:workspaces.manage",
+            "workspace"
+        ]
+    },
+    {
+        "methode": "POST",
         "uri": "api/v1/envoi/validations/{id}/valider",
         "middlewares": [
             "api",

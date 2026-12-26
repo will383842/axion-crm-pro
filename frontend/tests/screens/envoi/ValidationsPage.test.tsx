@@ -50,11 +50,19 @@ describe('ValidationsPage', () => {
     expect(await screen.findByText(/Aucune relance ne repart/)).toBeInTheDocument();
   });
 
+  it('« C’est une réponse de la personne » : l’écran dit où la retrouver, la ligne part', async () => {
+    const user = userEvent.setup();
+    await monter();
+    await user.click(within(await ligne('Menuiserie fictive')).getByRole('button', { name: 'C’est une réponse de la personne' }));
+    expect(await screen.findByText(/séquence est arrêtée.*« À traiter »/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('article', { name: 'Menuiserie fictive' })).toBeNull());
+  });
+
   it('refus du serveur : la phrase est dite, la ligne reste', async () => {
     const user = userEvent.setup();
-    await monter([droits('workspaces.manage'), http.post(api('/envoi/validations/:id/valider'), () => HttpResponse.json({ error: 'deja_tranchee', message: 'Cette demande a déjà été traitée dans l’autre sens.' }, { status: 409 }))]);
+    await monter([droits('workspaces.manage'), http.post(api('/envoi/validations/:id/valider'), () => HttpResponse.json({ error: 'deja_tranchee', message: 'Cette demande a déjà été traitée autrement.' }, { status: 409 }))]);
     await user.click(within(await ligne('Menuiserie fictive')).getByRole('button', { name: 'C’est validé' }));
-    expect(await screen.findByText('Cette demande a déjà été traitée dans l’autre sens.')).toBeInTheDocument();
+    expect(await screen.findByText('Cette demande a déjà été traitée autrement.')).toBeInTheDocument();
     expect(await ligne('Menuiserie fictive')).toBeInTheDocument();
   });
 

@@ -41,7 +41,7 @@ export const ACTIONS: Record<string, string> = {
 export const RESSOURCES: Record<string, string> = {
   user: 'Compte', contact: 'Contact', contacts_import: 'Import de contacts', company: 'Entreprise', media: 'Média', liste_manuelle: 'Liste', audience: 'Segment',
   email: 'Adresse e-mail', collecte_github: 'Collecte GitHub', envoi_campagne: 'Campagne d’envoi', envoi_sequence: 'Séquence d’envoi', envoi_domaine: 'Domaine d’envoi',
-  envoi_lien_hote: 'Site cité dans un message', envoi_recherche: 'Recherche d’envoi',
+  envoi_lien_hote: 'Site cité dans un message', envoi_recherche: 'Recherche d’envoi', envoi_validation: 'Message retenu par un anti-spam',
 };
 
 const DETAILS: Record<string, string> = {

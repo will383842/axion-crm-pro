@@ -26,6 +26,7 @@ const posts: Array<{ url: string; payload: Record<string, unknown> }> = [];
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => () => {},
+  useBlocker: () => {},
   Link: ({ children, to }: { children?: ReactNode; to?: string }) => <a href={to}>{children}</a>,
 }));
 

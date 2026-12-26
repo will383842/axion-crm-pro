@@ -97,6 +97,11 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json({ data: { id: p.id } });
   }),
 
+  http.get(api('/prospects-apporteurs/export'), async () => {
+    await delai();
+    return new HttpResponse(['Nom,Département', ...PROSPECTS.map((p) => `${p.nom ?? ''},${p.departement ?? ''}`)].join('\n'), { headers: { 'Content-Type': 'text/csv; charset=utf-8' } });
+  }),
+
   http.get(api('/prospects-apporteurs/:id'), async ({ params }) => {
     await delai();
     const p = PROSPECTS.find((x) => x.id === params['id']);

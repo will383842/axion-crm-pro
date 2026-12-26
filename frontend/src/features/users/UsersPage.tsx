@@ -18,6 +18,7 @@ import {
   useFermetureRetenue,
 } from '@/components/ui';
 import { CREATION_PERDUE, api, messageApiLisible, qualifierErreur, reponsePerdue } from '@/lib/api';
+import { refuserDegrade } from '@/lib/lecture';
 import { P, useMesPermissions } from '@/lib/permissions';
 import { ConfirmerDeconnexion } from '@/features/auth/sessions/ConfirmerDeconnexion';
 import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
@@ -154,7 +155,7 @@ export function UsersPage() {
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['users'],
-    queryFn: async () => (await api.get<{ data: UserRow[] }>('/users')).data,
+    queryFn: async () => refuserDegrade((await api.get<{ data: UserRow[] }>('/users')).data),
   });
 
   const inviteMut = useMutation({

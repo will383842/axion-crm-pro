@@ -436,3 +436,7 @@ it('refuse un en-tête impossible à plier (inReplyTo de 1000 caractères)', fun
 it('refuse via le composeur un inReplyTo de 1000 caractères', function () {
     l2Composeur()->composer(l2Demande(['inReplyTo' => '<' . str_repeat('x', 1000) . '@exemple-envoi.test>']));
 })->throws(MessageRefuse::class);
+
+it('ne laisse jamais partir une accolade apportée par une valeur (dernier rempart, recette U1)', function (string $valeur) {
+    expect(fn () => l2Composeur()->composer(l2Demande(['variables' => ['prenom' => $valeur]])))->toThrow(MessageRefuse::class, 'accolade');
+})->with(['{prénom}', 'Zoé}']);

@@ -7,7 +7,7 @@ interface LecteurVariables
 {
     /**
      * @param  list<int>  $contactIds
-     * @param  list<string>  $noms  sous-ensemble de VariablesMessage::NOMS
+     * @param  list<string>  $noms  sous-ensemble de VariablesMessage::noms()
      * @return array<int, array<string, ?string>> une entrée par contact trouvé, les seuls noms demandés
      */
     public function pourContacts(string $ws, array $contactIds, array $noms): array;

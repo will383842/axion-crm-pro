@@ -14,6 +14,7 @@ use App\Models\Contact;
 use App\Support\AuditLogger;
 use App\Support\CelluleCsv;
 use App\Support\MasquageCoordonnees;
+use App\Support\UnSeulGeste;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -142,13 +143,22 @@ class ContactsGestesController extends ConsoleController
         $lignes = $this->lignesImport($request);
         $userId = (string) $this->currentUser($request)->getKey();
 
-        $travail = WorkspaceContext::run($workspaceId, function () use ($workspaceId, $lignes, $userId): array {
-            $service = new ImportContacts;
+        // Un double clic n'importe qu'une fois : le second appel rend le rapport du premier (« 1 créée », pas « 0 créée, 1 doublon »).
+        return UnSeulGeste::executer($request, 'contacts.importer', $workspaceId, function () use ($workspaceId, $lignes, $userId): array {
+            $travail = WorkspaceContext::run($workspaceId, function () use ($workspaceId, $lignes, $userId): array {
+                $service = new ImportContacts;
 
-            return $service->memoriser($workspaceId, $userId, $service->importer($workspaceId, $lignes, $userId));
+                return $service->memoriser($workspaceId, $userId, $service->importer($workspaceId, $lignes, $userId));
+            });
+
+            return [response()->json($travail), $travail['id']];
+        }, function (string $id) use ($workspaceId, $userId): JsonResponse {
+            $travail = (new ImportContacts)->suivi($workspaceId, $userId, $id);
+
+            return $travail === null
+                ? response()->json(['error' => 'deja_importe', 'message' => 'Cet import est déjà fait, mais son rapport n’est plus disponible : regardez la liste des contacts.'], 409)
+                : response()->json($travail);
         });
-
-        return response()->json($travail);
     }
 
     /** Relit le rapport d'un import (même utilisateur, même espace) ; sinon 404. */

@@ -330,8 +330,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [maintenant, fuseau, capacites]
+                required: [maintenant, fuseau, capacites, champs, corps_propose]
                 properties:
+                  champs:
+                    type: array
+                    description: Seule liste des champs de fusion (`App\Envoi\Message\VariablesMessage`) ; l'écran insère `insertion` telle quelle.
+                    items: { $ref: '#/components/schemas/ChampFusion' }
+                  corps_propose: { type: string, description: Texte proposé pour un nouveau message. }
                   maintenant: { $ref: './commun.yaml#/components/schemas/Horodatage' }
                   fuseau: { type: string, examples: [Europe/Paris] }
                   capacites:
@@ -435,12 +440,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [champs, bloquants]
+                required: [champs, bloquants, a_corriger]
                 properties:
                   champs:
                     type: array
                     items: { $ref: '#/components/schemas/ChampUtilise' }
                   bloquants: { type: integer, minimum: 0 }
+                  a_corriger: { type: array, items: { type: string }, description: "Ce qui empêchera ces messages de partir : champ inconnu ou mal écrit." }
   /envoi/messages/controler:
     post:
       operationId: controlerMessage
@@ -691,6 +697,13 @@ components:
               objet: { type: string }
               corps: { type: string }
               replis: { type: array, items: { type: string }, description: Champs pour lesquels le repli a servi. }
+    ChampFusion:
+      type: object
+      required: [nom, libelle, insertion]
+      properties:
+        nom: { type: string }
+        libelle: { type: string }
+        insertion: { type: string, description: "Syntaxe de l'envoi, repli compris.", examples: ['{{prenom|Madame, Monsieur}}'] }
     ChampUtilise:
       type: object
       required: [nom, obligatoire, manquants, repli, bloquant]
@@ -698,14 +711,14 @@ components:
         sur: { type: integer, minimum: 0, description: 'Destinataires retenus parcourus pour le compte (0 si `manquants_connus` est faux).' }
         partiel: { type: boolean, description: 'Vrai si le compte porte sur les 5 000 premiers destinataires seulement.' }
         manquants_connus: { type: boolean, description: "Faux sans `brouillon_id` (la cible n'est pas parcourue)." }
-        nom: { type: string, description: 'Nom du champ sans accolades, ex. `prénom`.' }
+        nom: { type: string, description: 'Nom du champ sans accolades, ex. `prenom`.' }
         obligatoire: { type: boolean }
         manquants:
           type: integer
           minimum: 0
           description: Personnes de la cible pour qui ce champ est vide.
         repli:
-          description: Valeur de repli retenue (saisie ou écrite dans le message).
+          description: Valeur de repli écrite dans le message (la seule que l'envoi connaisse).
           oneOf: [{ type: string }, { type: 'null' }]
         bloquant:
           type: boolean
@@ -726,8 +739,12 @@ components:
       allOf:
         - $ref: './commun.yaml#/components/schemas/MessageType'
         - type: object
-          required: [statut, version_validee, bloc_information]
+          required: [statut, version_validee, bloc_information, a_corriger]
           properties:
+            a_corriger:
+              type: array
+              items: { type: string }
+              description: Champs mal écrits de la dernière version. Non vide = ne se valide pas et ne part pas ; le texte n'est jamais réécrit.
             statut: { $ref: '#/components/schemas/StatutMessage' }
             version_validee:
               description: Version validée, la seule utilisable dans une campagne.
@@ -857,7 +874,7 @@ components:
       properties:
         code:
           type: string
-          enum: [cible_non_vide, opposition_retiree, lien_desinscription, identite_expediteur, boites_pretes, domaines_sains, plafond_respecte, depart_a_choisir, depart_passe, exclusions_saisies, filtre_origine, filtre_origine_estimation]
+          enum: [cible_non_vide, opposition_retiree, lien_desinscription, identite_expediteur, boites_pretes, domaines_sains, plafond_respecte, depart_a_choisir, depart_passe, exclusions_saisies, filtre_origine, filtre_origine_estimation, champs_a_corriger]
         libelle: { type: string }
         etat: { type: string, enum: [ok, attention, bloquant] }
         detail: { oneOf: [{ type: string }, { type: 'null' }] }

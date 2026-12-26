@@ -111,8 +111,10 @@ class EnvoiMessagesController extends ApiController
             return $this->erreur('validation', 'L’objet et le texte sont obligatoires.', 422);
         }
 
-        // Rendu seul : ni écriture, ni signature, ni envoi. Le destinataire exemple n'est pas lu (valeurs de repli).
-        return $this->dansEspace(fn () => response()->json($this->service->apercu($corps['objet'], $corps['corps'])));
+        $exemple = filter_var($corps['destinataire_exemple_id'] ?? null, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE);
+
+        // Rendu seul : ni écriture, ni signature, ni envoi. Un exemple hors de l'espace n'est pas lu : valeurs de repli.
+        return $this->dansEspace(fn (string $ws) => response()->json($this->service->apercu($ws, $corps['objet'], $corps['corps'], $exemple)));
     }
 
     public function test(): JsonResponse
@@ -127,7 +129,8 @@ class EnvoiMessagesController extends ApiController
 
     public function contexte(): JsonResponse
     {
-        return response()->json(['maintenant' => now()->utc()->toIso8601String(), 'fuseau' => (string) config('app.timezone'), 'capacites' => $this->capacites()]);
+        return response()->json(['maintenant' => now()->utc()->toIso8601String(), 'fuseau' => (string) config('app.timezone'), 'capacites' => $this->capacites(),
+            'champs' => VariablesMessage::pourEcran(), 'corps_propose' => VariablesMessage::corpsPropose()]);
     }
 
     /** `ab` n'est vrai que si la sonde n'est refusée par AUCUN motif : tout refus (objet_b ou autre) laisse `ab` faux. */
@@ -159,8 +162,8 @@ class EnvoiMessagesController extends ApiController
 
     /**
      * Champs de fusion de la séquence. Avec `brouillon_id` : vrais comptes sur la cible retenue (jusqu'à 5 000 premiers, `partiel`) ;
-     * sans : `manquants_connus` vaut faux (la cible n'est pas parcourue). `repli` = celui ÉCRIT dans le message (V9 : la saisie
-     * d'un repli à l'écran reste sans effet à l'envoi, traité dans F2a-bis). Nom hors liste fermée ⇒ `bloquant`.
+     * sans : `manquants_connus` vaut faux (la cible n'est pas parcourue). `repli` = celui ÉCRIT dans le message, le seul que l'envoi
+     * connaisse. Nom hors liste fermée ⇒ `bloquant` ; `a_corriger` : ce qui empêchera les messages de partir.
      */
     public function champs(Request $request): JsonResponse
     {
@@ -203,10 +206,10 @@ class EnvoiMessagesController extends ApiController
                 $c = $comptes[$nom] ?? null;
 
                 return ['nom' => $nom, 'obligatoire' => false, 'manquants' => $c['manquants'] ?? 0, 'sur' => $c['sur'] ?? 0, 'partiel' => $c['partiel'] ?? false,
-                    'manquants_connus' => $c !== null, 'repli' => $replis[$nom] ?? null, 'bloquant' => ! in_array($nom, VariablesMessage::NOMS, true)];
+                    'manquants_connus' => $c !== null, 'repli' => $replis[$nom] ?? null, 'bloquant' => ! in_array($nom, VariablesMessage::noms(), true)];
             }, $noms);
 
-            return response()->json(['champs' => $champs, 'bloquants' => count(array_filter($champs, static fn (array $c): bool => $c['bloquant']))]);
+            return response()->json(['champs' => $champs, 'bloquants' => count(array_filter($champs, static fn (array $c): bool => $c['bloquant'])), 'a_corriger' => VariablesMessage::refus(...$textes, ...array_values(array_filter(array_column($etapes, 'objet_b'), is_string(...))))]);
         });
     }
 

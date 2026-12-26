@@ -481,6 +481,15 @@ export interface components {
             statut: components["schemas"]["StatutCampagne"];
             total: number;
         };
+        ChampFusion: {
+            /**
+             * @description Syntaxe de l'envoi, repli compris.
+             * @example {{prenom|Madame, Monsieur}}
+             */
+            insertion: string;
+            libelle: string;
+            nom: string;
+        };
         ChampUtilise: {
             /** @description Champ obligatoire vide pour au moins une personne, sans valeur de repli. */
             bloquant: boolean;
@@ -488,12 +497,12 @@ export interface components {
             manquants: number;
             /** @description Faux sans `brouillon_id` (la cible n'est pas parcourue). */
             manquants_connus?: boolean;
-            /** @description Nom du champ sans accolades, ex. `prénom`. */
+            /** @description Nom du champ sans accolades, ex. `prenom`. */
             nom: string;
             obligatoire: boolean;
             /** @description Vrai si le compte porte sur les 5 000 premiers destinataires seulement. */
             partiel?: boolean;
-            /** @description Valeur de repli retenue (saisie ou écrite dans le message). */
+            /** @description Valeur de repli écrite dans le message (la seule que l'envoi connaisse). */
             repli: string | null;
             /** @description Destinataires retenus parcourus pour le compte (0 si `manquants_connus` est faux). */
             sur?: number;
@@ -556,7 +565,7 @@ export interface components {
         };
         Controle: {
             /** @enum {string} */
-            code: "cible_non_vide" | "opposition_retiree" | "lien_desinscription" | "identite_expediteur" | "boites_pretes" | "domaines_sains" | "plafond_respecte" | "depart_a_choisir" | "depart_passe" | "exclusions_saisies" | "filtre_origine" | "filtre_origine_estimation";
+            code: "cible_non_vide" | "opposition_retiree" | "lien_desinscription" | "identite_expediteur" | "boites_pretes" | "domaines_sains" | "plafond_respecte" | "depart_a_choisir" | "depart_passe" | "exclusions_saisies" | "filtre_origine" | "filtre_origine_estimation" | "champs_a_corriger";
             detail: string | null;
             /** @enum {string} */
             etat: "ok" | "attention" | "bloquant";
@@ -613,6 +622,8 @@ export interface components {
         };
         /** @description Un message type de l'espace et son état de validation. */
         MessageTypeEtat: components["schemas"]["MessageType"] & {
+            /** @description Champs mal écrits de la dernière version. Non vide = ne se valide pas et ne part pas ; le texte n'est jamais réécrit. */
+            a_corriger: string[];
             /** @description Bloc d'information (art. 14 du RGPD) et lien de désinscription ajoutés au message. */
             bloc_information: boolean;
             statut: components["schemas"]["StatutMessage"];
@@ -1047,6 +1058,8 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description Ce qui empêchera ces messages de partir : champ inconnu ou mal écrit. */
+                        a_corriger: string[];
                         bloquants: number;
                         champs: components["schemas"]["ChampUtilise"][];
                     };
@@ -1108,6 +1121,10 @@ export interface operations {
                             /** @description Plafond par jour choisi par campagne. */
                             plafond: boolean;
                         };
+                        /** @description Seule liste des champs de fusion (`App\Envoi\Message\VariablesMessage`) ; l'écran insère `insertion` telle quelle. */
+                        champs: components["schemas"]["ChampFusion"][];
+                        /** @description Texte proposé pour un nouveau message. */
+                        corps_propose: string;
                         /** @example Europe/Paris */
                         fuseau: string;
                         maintenant: components["schemas"]["Horodatage"];

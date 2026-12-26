@@ -478,9 +478,9 @@ components:
               code:
                 type: string
                 description: |
-                  Codes de `App\Envoi\Liens\MotifLien`, plus `autre`. Les trois derniers avant `autre` tiennent à l'état de l'hôte : rien
-                  à corriger ni à autoriser.
-                enum: [premier_message, hors_domaine, site_principal, raccourcisseur, traqueur, liste_noire, illisible, variable, hote_suspendu, lien_injoignable, controle_en_attente, autre]
+                  Codes de `App\Envoi\Liens\MotifLien`, plus `autre`. `hote_suspendu`, `lien_injoignable` et `controle_en_attente` tiennent à
+                  l'état de l'hôte : rien à corriger ni à autoriser. `champ_a_corriger` : un champ du message est mal écrit, sans rapport avec un lien.
+                enum: [premier_message, hors_domaine, site_principal, raccourcisseur, traqueur, liste_noire, illisible, variable, hote_suspendu, lien_injoignable, controle_en_attente, champ_a_corriger, autre]
               hote: { type: [string, 'null'] }
         hotes: { type: array, items: { type: string } }
         autorisable: { type: boolean }

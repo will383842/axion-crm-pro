@@ -2,6 +2,7 @@
 
 namespace App\ProspectionLinkedIn;
 
+use App\Envoi\Message\VariablesMessage;
 use InvalidArgumentException;
 
 /**
@@ -10,10 +11,11 @@ use InvalidArgumentException;
  * Type `invitation` : ≤ 300 caractères. Type `message` (premier message) :
  * phrase d'opposition « répondez STOP » ET lien de politique de
  * confidentialité (information art. 14) obligatoires.
+ * Même syntaxe que les messages : `{{prenom|repli}}` ; une accolade qui reste est refusée.
  */
 final class TextePret
 {
-    public const VARIABLES = ['prenom', 'entreprise', 'accroche', 'lien'];
+    public const VARIABLES = ['prenom', 'organisation', 'accroche', 'lien'];
 
     public const MOTS_REFUSES = ['certifié', 'certification', 'qualiopi'];
 
@@ -33,15 +35,20 @@ final class TextePret
             }
         }
 
-        $texte = preg_replace_callback('/\{\{\s*([a-z_]+)\s*\}\}/', function (array $m) use ($variables): string {
-            if (! in_array($m[1], self::VARIABLES, true) || ! isset($variables[$m[1]])) {
+        $texte = preg_replace_callback('/\{\{\s*([a-z_]+)\s*(?:\|([^{}|]*))?\}\}/', function (array $m) use ($variables): string {
+            $valeur = trim((string) ($variables[$m[1]] ?? ''));
+            $valeur = $valeur === '' ? trim($m[2] ?? '') : $valeur;
+            if (! in_array($m[1], self::VARIABLES, true) || $valeur === '') {
                 throw new InvalidArgumentException("Variable manquante ou inconnue : {$m[1]}");
             }
 
-            return (string) $variables[$m[1]];
+            return $valeur;
         }, $gabarit);
         if ($texte === null) {
             throw new InvalidArgumentException('Gabarit illisible.');
+        }
+        if (VariablesMessage::aUneAccolade($texte)) {
+            throw new InvalidArgumentException('Champ mal écrit : écrire {{prenom|vous}}, jamais une accolade seule.');
         }
 
         $plat = self::plat($texte);

@@ -4,7 +4,7 @@ Cahier : `docs/envoi/lots/B6-B8-cahier.md` (PR brouillon #671), section 7. LECTU
 
 ## Ce que fait le lot
 `blocage: {code, message} | null` dans `CampagneSuivi` (liste, et `campagne` de la fiche). Une seule raison, la première vraie dans l'ordre fermé :
-`reglage_non_applique`, `preparation_bloquee`, `aucun_destinataire`, `frein_arret_general`, `frein_pause_automatique`, `domaine_non_regle` (26/12/2026, envoi réel ouvert seulement : le message nomme le domaine), `sequence_en_pause`.
+`reglage_non_applique`, `preparation_bloquee`, `aucun_destinataire`, `frein_arret_general`, `frein_pause_automatique`, `domaine_non_regle` (26/12/2026, envoi réel ouvert seulement : le message nomme le domaine), `domaine_reserve_clients`, `sequence_en_pause`.
 Seulement pour `programmee`, `en_cours`, `en_pause` ; nul ailleurs. Les gestes rendent `blocage: null` (ils ne le calculent pas).
 
 - `RaisonBlocage::reglageNonApplique($c)` est la source UNIQUE du prédicat « boîtes ou plafond » : `MaterialisationCampagne` l'appelle (une ligne), il n'en existe pas de copie.

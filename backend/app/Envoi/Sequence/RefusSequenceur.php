@@ -33,7 +33,11 @@ final class RefusSequenceur
         EnvoiAutorise::ENTITE_ABSENTE,
         EnvoiAutorise::SEGMENT_FERME,
         EnvoiAutorise::ART14_DELAI, // attente datée : reporté SANS compteur par le séquenceur, après contrôle de l'opposition
+        EnvoiAutorise::DOMAINE_RESERVE_CLIENTS, // réglage de l'espace : reporté SANS compteur lui aussi
     ];
+
+    /** @var list<string> parmi les TEMPORAIRES : attendre ne compte pas, sinon le plafond des reports arrêterait l'inscription pour toujours. */
+    public const SANS_COMPTEUR = [EnvoiAutorise::ART14_DELAI, EnvoiAutorise::DOMAINE_RESERVE_CLIENTS];
 
     /** @var list<string> arrêter */
     public const DEFINITIFS = [

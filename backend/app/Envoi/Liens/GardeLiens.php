@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Liens;
 
+use App\Envoi\Gardes\DomainesReserves;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -102,7 +103,7 @@ final class GardeLiens
         $aRepondu = DB::table('envoi_inscriptions_evenements')->where('workspace_id', $ws)
             ->where('empreinte_adresse', (string) $ins->empreinte_adresse)->where('evenement', 'reponse')->exists();
         // Hors domaine réservé aux clients, la fiche n'est pas lue : le type ne peut pas être « clients ».
-        $reserve = in_array($domaineEnvoi, self::liste('envoi.liens.domaines_clients'), true);
+        $reserve = DomainesReserves::contient($domaineEnvoi);
         $cycle = $reserve ? DB::table('companies')->where('workspace_id', $ws)->where('id', (int) $ins->entreprise_id)->value('lifecycle_stage') : null;
 
         // Aucune source de « preuve datée » d'un contenu demandé aujourd'hui : null (donc jamais plus permissif).

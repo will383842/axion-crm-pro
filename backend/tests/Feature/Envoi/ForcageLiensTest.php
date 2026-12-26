@@ -214,6 +214,8 @@ test('ENV-L5B porte : « clients » exige un domaine d\'envoi réservé, la fich
     expect(flPorte($this, 'https://principal.example.test', [], $entreprise))->not->toBe([]);
     config(['envoi.liens.domaines_clients' => [FL_DOMAINE]]);
     expect(flPorte($this, 'https://principal.example.test', [], $entreprise))->toBe([]);
+    config(['envoi.liens.domaines_clients' => [' ' . strtoupper(FL_DOMAINE)]]); // même lecture que la porte d'envoi
+    expect(flPorte($this, 'https://principal.example.test', [], $entreprise))->toBe([]);
 });
 
 /** Un hôte et son état de surveillance. */

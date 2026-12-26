@@ -166,6 +166,13 @@ test('dossier d’accès, par la vraie chaîne : la réponse à NOTRE réponse s
     expect($lire())->toBe(['messages' => [], 'reponses' => [], 'a_verifier' => 3]);
 });
 
+test('depuis un domaine réservé aux clients, à une fiche devenue cliente : la réponse part, seule la prospection est fermée', function () {
+    config(['envoi.liens.domaines_clients' => [strtoupper(EspaceTemoins::domaine($this->ws))]]);
+    DB::table('companies')->where('id', $this->ecrit['entreprise'])->update(['lifecycle_stage' => 'client']);
+    renEnvoyer($this)->assertOk();
+    expect($this->recus)->toHaveCount(1)->and($this->recus[0]['from'])->toContain(E::boite($this->ws));
+});
+
 test('le navigateur ne choisit rien : destinataire, boîte et objet qu’il envoie sont ignorés', function () {
     renEnvoyer($this, en_plus: ['a' => 'intrus@example.test', 'destinataire' => 'intrus@example.test', 'to' => 'intrus@example.test', 'boite_id' => 'x', 'de' => 'intrus@example.test', 'objet' => 'Autre'])->assertOk();
     expect(array_column($this->recus, 'a'))->toBe([E::PERSONNE])->and($this->recus[0]['subject'])->toBe('Re: Objet ZZ')->and($this->recus[0]['from'])->toContain(E::boite($this->ws));

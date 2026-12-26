@@ -7,7 +7,7 @@ use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\Sequence\LecteurFicheDb;
 
 /**
- * Regroupe les refus détaillés de la porte d'envoi en quatre motifs codés. « Puis-je écrire à… ? » ne rend JAMAIS le
+ * Regroupe les refus détaillés de la porte d'envoi en motifs codés. « Puis-je écrire à… ? » ne rend JAMAIS le
  * détail d'une garde : il révélerait l'état interne d'une fiche (opposition ou non diffusibilité comprises).
  */
 final class MotifRegroupe
@@ -20,7 +20,10 @@ final class MotifRegroupe
 
     public const CONDITIONS = 'conditions_envoi';
 
-    public const TOUS = [self::OPPOSITION, self::NON_VERIFIEE, self::CONTACT_ECARTE, self::CONDITIONS];
+    /** Client de CET espace (`AdressesClientes`) : dit par `PuisJeEcrire`, jamais par la porte. */
+    public const CLIENT = 'client';
+
+    public const TOUS = [self::OPPOSITION, self::NON_VERIFIEE, self::CONTACT_ECARTE, self::CONDITIONS, self::CLIENT];
 
     /** Refus de la porte (ou de la fiche) → motif regroupé ; null = autorisé. */
     public static function de(?string $refus): ?string

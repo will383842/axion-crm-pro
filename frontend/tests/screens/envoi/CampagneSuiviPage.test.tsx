@@ -471,6 +471,7 @@ describe('B8-B — démo : une campagne par code', () => {
     'aucun_destinataire',
     'frein_arret_general',
     'frein_pause_automatique',
+    'domaine_reserve_clients',
     'sequence_en_pause',
   ])('cmp-blq-%s : bandeau du serveur, jamais le code', async (code) => {
     await ouvrir(`cmp-blq-${code}`);

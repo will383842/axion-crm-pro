@@ -929,6 +929,8 @@ export interface components {
          */
         StatutBoite: "prete" | "ralentie" | "en_chauffe" | "suspendue" | "inconnu";
         /** @enum {string} */
+        StatutCampagne: "brouillon" | "a_valider" | "programmee" | "en_cours" | "en_pause" | "terminee" | "arretee";
+        /** @enum {string} */
         TermeGoulot: "courbe_ip" | "courbe_domaine" | "plafond_boites" | "plafond_serveur" | "capacite_reponse";
         /** @description Valeur de chaque terme du budget (nul si le terme ne s'applique pas). */
         TermesChauffe: {
@@ -1488,6 +1490,21 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description Journée du domaine, avec les limites de la porte d'envoi. */
+                        aujourdhui: {
+                            en_pause: boolean;
+                            envoyes: number;
+                            quota: number;
+                        };
+                        /** @description Campagnes programmées, en cours ou en pause qui partent de ce domaine. */
+                        campagnes: {
+                            id: components["schemas"]["Identifiant"];
+                            nom: string;
+                            public: string;
+                            /** @description Sans boîte choisie : premier domaine prêt. */
+                            repli: boolean;
+                            statut: components["schemas"]["StatutCampagne"];
+                        }[];
                         dns: components["schemas"]["EnregistrementDns"][];
                         domaine: components["schemas"]["DomaineResume"];
                         /** @description Nul si la date d'expiration n'est pas conservée. */

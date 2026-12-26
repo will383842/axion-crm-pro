@@ -283,6 +283,15 @@ export interface components {
             boites: components["schemas"]["Identifiant"][];
             cible: components["schemas"]["CibleCampagne"];
             cree_le: components["schemas"]["Horodatage"];
+            /**
+             * @description Domaine d'envoi (liste et fiche ; absent des réponses aux gestes). `boites` : celui des boîtes choisies ; `sequence` : sans boîte
+             *     choisie, celui déjà pris par la séquence ; `repli` : premier domaine prêt ; `reseau` : flux du réseau. Nom nul : indéterminé.
+             */
+            domaine?: {
+                nom: string | null;
+                /** @enum {string} */
+                origine: "boites" | "sequence" | "repli" | "reseau";
+            };
             /** @description Vrai tant que l'envoi réel est fermé (palier 0): aucune campagne ne part. */
             envoi_ferme: boolean;
             /** @description MESSAGES envoyés, relances comprises : ne se compare pas à `total`. */

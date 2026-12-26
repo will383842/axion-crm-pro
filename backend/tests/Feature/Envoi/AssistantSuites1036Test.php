@@ -127,6 +127,7 @@ function as36CodeDemande(): string
     $t = test();
     $boite = (string) Str::uuid();
     DB::table('envoi_boites')->insert(['id' => $boite, 'workspace_id' => $t->ws->id, 'adresse' => 'boite@exemple.test', 'hote' => 'smtp.exemple.test', 'port' => 587, 'identifiants_chiffres' => 'x', 'limite_jour' => 20]);
+    DB::table('envoi_domaines')->insertOrIgnore(['workspace_id' => $t->ws->id, 'nom' => 'exemple.test', 'achete_le' => '2026-01-01', 'flux' => 'prospection']); // P-B : domaine déclaré des boîtes choisies
     as36Etape(1, ['cible' => as36Cible(as36Cinq())])->assertOk();
     as36Etape(3, AS36_DEPART + ['boites' => [$boite], 'plafond_jour' => 10])->assertOk();
     Mail::fake();

@@ -22,5 +22,7 @@ final class RetourDetecte
         public readonly ?string $codeDsn = null,
         /** Qui a écrit, même si ce n'est pas l'adresse d'origine : gardé avec le texte (c'est à lui qu'on répond), sans aucun effet sur les arrêts. */
         public readonly ?string $auteur = null,
+        /** @var ?array{filtre: string, lien: ?string} demande de validation : le filtre reconnu et son lien, à ouvrir par une personne seulement */
+        public readonly ?array $validation = null,
     ) {}
 }

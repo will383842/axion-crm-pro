@@ -22,7 +22,7 @@ describe('ValidationsPage', () => {
     const ouvrir = vi.spyOn(window, 'open');
     await monter();
     const carte = await ligne('Menuiserie fictive');
-    for (const texte of [/contact@menuiserie\.example\.test/, /claire@envoi\.example\.test/, /Mailinblack/]) expect(carte).toHaveTextContent(texte);
+    for (const texte of [/contact@menuiserie\.example\.test/, /claire@envoi\.example\.test/, /Mailinblack/, /Pour que votre message soit remis à son destinataire/]) expect(carte).toHaveTextContent(texte);
     const lien = within(carte).getByRole('link', { name: /Ouvrir le lien de validation/ });
     expect(lien).toHaveAttribute('href', 'https://filtre-a.example.test/validation/jeton-fictif');
     expect(lien).toHaveAttribute('target', '_blank');
@@ -43,6 +43,13 @@ describe('ValidationsPage', () => {
     expect(await screen.findByText('Rien à valider')).toBeInTheDocument();
   });
 
+  it('« C’est validé » sur une personne arrêtée entre-temps : l’écran ne dit pas que les relances reprennent', async () => {
+    const user = userEvent.setup();
+    await monter([droits('workspaces.manage'), http.post(api('/envoi/validations/:id/valider'), () => HttpResponse.json({ decision: 'valide', relances_reprises: false }))]);
+    await user.click(within(await ligne('Menuiserie fictive')).getByRole('button', { name: 'C’est validé' }));
+    expect(await screen.findByText(/Aucune relance ne repart/)).toBeInTheDocument();
+  });
+
   it('refus du serveur : la phrase est dite, la ligne reste', async () => {
     const user = userEvent.setup();
     await monter([droits('workspaces.manage'), http.post(api('/envoi/validations/:id/valider'), () => HttpResponse.json({ error: 'deja_tranchee', message: 'Cette demande a déjà été traitée dans l’autre sens.' }, { status: 409 }))]);
@@ -59,11 +66,12 @@ describe('ValidationsPage', () => {
   });
 
   it('un lien non https rendu par le serveur n’est jamais cliquable ; aucun HTML n’est interprété', async () => {
-    const piege: Validation = { id: 9, entreprise: '<img src=x onerror=alert(1)>', adresse: null, boite: 'b@envoi.example.test', recue_le: '2026-12-01T10:00:00Z', filtre: 'F', lien: 'http://filtre-a.example.test/v', domaine: 'filtre-a.example.test' };
+    const piege: Validation = { id: 9, entreprise: '<img src=x onerror=alert(1)>', adresse: null, boite: 'b@envoi.example.test', recue_le: '2026-12-01T10:00:00Z', filtre: 'F', lien: 'http://filtre-a.example.test/v', domaine: 'filtre-a.example.test', texte: '<script>alert(1)</script><b>STOP</b>' };
     await monter([droits('workspaces.manage'), http.get(api('/envoi/validations'), () => HttpResponse.json({ data: [piege] }))]);
     const carte = await ligne('<img src=x onerror=alert(1)>');
     expect(within(carte).queryByRole('link')).toBeNull();
-    expect(carte.querySelector('img')).toBeNull();
+    expect(carte.querySelector('img, script, b')).toBeNull();
+    expect(carte).toHaveTextContent('<b>STOP</b>');
     for (const l of [null, 'http://a.example.test/', 'javascript:alert(1)', 'https://a.example.test@b.example.test/', 'x']) expect(lienSur(l)).toBeNull();
     expect(lienSur('https://a.example.test/v')?.domaine).toBe('a.example.test');
   });

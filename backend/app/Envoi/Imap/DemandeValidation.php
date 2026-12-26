@@ -2,15 +2,18 @@
 
 namespace App\Envoi\Imap;
 
+use App\Envoi\Reponses\ClasseurReponses;
+
 /**
  * Reconnaît le message automatique d'un filtre anti-spam qui retient notre e-mail tant que l'expéditeur n'a pas cliqué (« pour que votre
  * message soit remis, cliquez ici »). Fonctions pures : aucune base, aucun réseau.
  *
  * INTERDIT : le robot n'ouvre JAMAIS ce lien, ne remplit ni code ni captcha, ne télécharge rien. Le lien est seulement montré à une personne.
  *
- * Au doute, null (le classement d'avant est gardé). Il faut une phrase type ÉCRITE dans le message (hors citation), aucun mot d'arrêt ni de
- * menace, et une preuve que c'est une machine : filtre connu et envoi automatique, ou lien à jeton chez un filtre connu ; filtre inconnu :
- * envoi automatique ET lien https de validation, jamais une absence.
+ * Au doute, null (le classement d'avant est gardé). Il faut une phrase type ÉCRITE dans le message (hors citation), aucun refus, mot d'arrêt ni
+ * menace, même en gras ou sous une citation, et une preuve que c'est une machine : envoi automatique et filtre connu ; ou, écrit au nom de la
+ * personne, un lien à JETON chez un filtre connu, dans le texte écrit (jamais en citation) ; filtre inconnu : envoi automatique ET lien https de
+ * validation, jamais une absence.
  */
 final class DemandeValidation
 {
@@ -45,6 +48,9 @@ final class DemandeValidation
 
     private const ROBOT = '/^<?(no-?reply|do-?not-?reply|ne-?pas-?repondre|robot|validation|verification|anti-?spam|mailer-daemon|postmaster|quarantaine|quarantine)[^@]*@/';
 
+    /** Après le domaine : 16 caractères ou plus d'un seul tenant, avec un chiffre. L'adresse d'une page du site n'en a pas. */
+    private const JETON = '#^https://[^/?]+[/?](?:.*[/?&=])?(?=[a-z_-]*[0-9])[a-z0-9_-]{16,}#i';
+
     /** Mots attendus dans le lien de validation d'un filtre inconnu. */
     private const LIEN_PARLANT = '#[/.?&=_-](valid|confirm|verif|authent|captcha|challenge)#i';
 
@@ -54,9 +60,11 @@ final class DemandeValidation
         if ($m->ecarte !== null || $m->statutDsn !== null || $m->typeArf !== null || $m->analyseEchouee) {
             return null;
         }
+        $ecrit = Citation::separer($m->corps)['ecrit'];
+        $objet = mb_substr($m->sujet, 0, 500);
         // L'objet d'une réponse est le nôtre : il ne dit rien du filtre.
-        $texte = trim(Citation::normaliser((Classificateur::objetRepris($m->sujet) ? '' : mb_substr($m->sujet, 0, 500) . "\n") . Citation::separer($m->corps)['ecrit']));
-        if (! Pcre::correspond('/\b(' . implode('|', self::PHRASES) . ')/', $texte) || Classificateur::motDArret(Pcre::remplacer(self::SANS_VALEUR, ' ', $texte))) {
+        $texte = trim(Citation::normaliser((Classificateur::objetRepris($objet) ? '' : $objet . "\n") . $ecrit));
+        if (! Pcre::correspond('/\b(' . implode('|', self::PHRASES) . ')/', $texte) || self::refuse($objet . "\n" . $ecrit) || Classificateur::stopIncertain($m->corps)) {
             return null;
         }
         $de = strtolower(Pcre::groupes('/<([^<>]*)>\s*$/', $m->expediteur)[0] ?? trim($m->expediteur));
@@ -64,14 +72,14 @@ final class DemandeValidation
             || in_array(strtolower(trim($m->enTetes['precedence'] ?? '')), ['bulk', 'junk', 'auto_reply'], true);
 
         $parlant = null;
-        foreach (array_unique([...$m->liens, ...Pcre::tousLesGroupes1('#(https?://[^\s<>"\']+)#i', $m->corps)]) as $url) {
+        // Les liens du HTML comprennent ceux d'une citation ou d'une signature : ils ne comptent que venant d'une machine.
+        foreach (array_unique([...($robot ? $m->liens : []), ...Pcre::tousLesGroupes1('#(https?://[^\s<>"\']+)#i', $ecrit)]) as $url) {
             $lien = self::lienSur(rtrim($url, '.,;:!?)]'));
             if ($lien === null || Pcre::correspond('/desinscri|desabonn|unsubscribe/i', $lien)) {
                 continue;
             }
-            // Un lien à jeton chez un filtre connu suffit ; l'adresse du site, dans une signature, ne prouve rien.
             $filtre = self::filtre((string) parse_url($lien, PHP_URL_HOST));
-            if ($filtre !== null && strlen((string) preg_replace('#^https://[^/?]+#', '', $lien)) > 12) {
+            if ($filtre !== null && Pcre::correspond($robot ? '#^https://[^/?]+.{13}#' : self::JETON, $lien)) {
                 return ['filtre' => $filtre, 'lien' => $lien];
             }
             $parlant ??= Pcre::correspond(self::LIEN_PARLANT, $lien) ? $lien : null;
@@ -86,6 +94,15 @@ final class DemandeValidation
             $parlant !== null && ! Pcre::correspond(self::ABSENCE, $texte) => ['filtre' => self::INCONNU, 'lien' => $parlant],
             default => null,
         };
+    }
+
+    /** Un refus, un mot d'arrêt ou une menace, aussi une fois retirés le gras et les autres signes de mise en valeur (« ne *plus *me contacter »). */
+    private static function refuse(string $texte): bool
+    {
+        $texte = Pcre::remplacer(self::SANS_VALEUR, ' ', Citation::normaliser($texte));
+        $nu = Citation::normaliser(Pcre::remplacer('~[*_/"«»“”‘ʼ´`\x{200B}\x{2010}-\x{2015}]+~u', ' ', $texte));
+
+        return Classificateur::motDArret($texte) || Classificateur::motDArret($nu) || Pcre::correspond(ClasseurReponses::REFUS, $nu);
     }
 
     /** Le lien s'il peut être montré : https, un vrai nom de domaine, rien qui en cache un autre. Sinon null. */

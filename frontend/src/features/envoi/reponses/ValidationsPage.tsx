@@ -2,7 +2,7 @@
  * « À valider à la main » : des filtres anti-spam retiennent notre message tant que l'expéditeur n'a pas cliqué.
  *
  * INTERDIT : rien n'ouvre ce lien à la place de l'opérateur (ni préchargement, ni aperçu, ni code rempli). Il s'ouvre dans un nouvel onglet, son
- * nom de domaine écrit en clair, et seulement en https. Aucun contenu du message n'est montré.
+ * nom de domaine écrit en clair, et seulement en https. Le message est montré en texte simple, jamais en HTML.
  */
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -15,8 +15,9 @@ import { OngletsReponses } from './OngletsReponses';
 
 export type Validation = components['schemas']['ValidationDemandee'];
 const CLE = ['envoi', 'validations'] as const;
-const FAIT = { valider: 'C’est noté : les relances reprennent.', abandonner: 'C’est noté : cette personne sort de la séquence. Rien n’est effacé.' } as const;
-type Geste = keyof typeof FAIT;
+type Geste = 'valider' | 'abandonner';
+const fait = (quoi: Geste, reprises: boolean) => quoi === 'abandonner' ? 'C’est noté : cette personne sort de la séquence. Rien n’est effacé.'
+  : reprises ? 'C’est noté : les relances reprennent.' : 'C’est noté. Aucune relance ne repart : la personne est arrêtée, ou sa séquence est finie.';
 
 /** Recontrôlé ici : le domaine montré est celui que le navigateur ouvrira. */
 export function lienSur(lien: string | null): { href: string; domaine: string } | null {
@@ -33,9 +34,9 @@ export function ValidationsPage() {
   const [message, setMessage] = useState<string | null>(null);
   const liste = useQuery({ queryKey: CLE, queryFn: async () => (await api.get<{ data: Validation[] }>('/envoi/validations')).data.data });
   const geste = useMutation({
-    mutationFn: ({ id, quoi }: { id: number; quoi: Geste }) => quoi === 'valider' ? api.post(`/envoi/validations/${id}/valider`) : api.post(`/envoi/validations/${id}/abandonner`),
+    mutationFn: ({ id, quoi }: { id: number; quoi: Geste }) => quoi === 'valider' ? api.post<{ relances_reprises: boolean }>(`/envoi/validations/${id}/valider`) : api.post<{ relances_reprises: boolean }>(`/envoi/validations/${id}/abandonner`),
     onMutate: () => { setMessage(null); },
-    onSuccess: (_, { quoi }) => { setMessage(FAIT[quoi]); },
+    onSuccess: (r, { quoi }) => { setMessage(fait(quoi, r.data.relances_reprises)); },
     onError: (e) => { setMessage(reponsePerdue(e) ? `${GESTE_PERDU} Regardez si la ligne est encore dans la liste.` : messageApiLisible(e) ?? 'Rien n’a changé. Réessayez dans un instant.'); },
     onSettled: () => client.invalidateQueries({ queryKey: CLE }),
   });
@@ -57,6 +58,12 @@ export function ValidationsPage() {
                 <article aria-label={nom} className="space-y-3 text-sm text-slate-700">
                   <h2 className="text-base font-semibold text-slate-900">{nom}</h2>
                   <p className="break-words">Adresse visée : <strong>{v.adresse ?? 'inconnue'}</strong> · Boîte d’envoi : {v.boite} · Reçu le {formaterDateHeure(v.recue_le)} · Filtre : {v.filtre}</p>
+                  {v.texte === null ? <p>Le texte du message n’a pas été gardé : lisez-le dans la boîte d’envoi avant de choisir.</p> : (
+                    <div>
+                      <p>Message reçu. Si une personne l’a écrit pour refuser, choisissez « Abandonner ».</p>
+                      <blockquote className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-slate-50 p-3 text-slate-900">{v.texte}</blockquote>
+                    </div>
+                  )}
                   {lien === null ? <p>Aucun lien sûr dans ce message : ouvrez la boîte d’envoi pour le lire.</p> : (
                     <p>
                       <a href={lien.href} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1 text-brand-700 underline md:min-h-9">

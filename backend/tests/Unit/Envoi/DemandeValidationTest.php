@@ -43,6 +43,13 @@ test('au doute, le classement d’avant est gardé', function (MessageBrut $m, C
     'absence' => [dvMsg('zoe@client.example.test', 'Absence du bureau', 'Je suis absente. Pour que votre message soit remis à une collègue, écrivez à https://client.example.test/confirmation/0123456789abcdef', ['auto-submitted' => 'auto-replied']), ClasseRetour::AutoReponse],
     'vrai STOP, au-dessus d’une demande citée' => [dvMsg('zoe@client.example.test', 'Re: Bonjour', "STOP\n\n> Authentifiez-vous pour que votre message soit remis\n> https://app.mailinblack.com/v/9f8e7d6c5b4a3f2e1d"), ClasseRetour::Desinscription],
     'STOP écrit avec les mots d’un filtre' => [dvMsg('zoe@client.example.test', 'Re: Bonjour', 'Validez votre message ailleurs, ne m’écrivez plus. https://app.mailinblack.com/v/9f8e7d6c5b4a3f2e1d'), ClasseRetour::Desinscription],
+    'refus au-dessus d’une demande citée' => [dvMsg('zoe@client.example.test', 'Re: Bonjour', "Nous ne sommes pas intéressés, votre message est resté en attente de validation.\n\n> https://app.mailinblack.com/v/9f8e7d6c5b4a3f2e1d", [], ['https://app.mailinblack.com/v/9f8e7d6c5b4a3f2e1d']), ClasseRetour::ReponseHumaine],
+    'refus, lien du filtre et phrase type en signature' => [dvMsg('zoe@client.example.test', 'Re: Bonjour', "Nous ne sommes pas intéressés.\n-- \nAuthentifiez-vous pour que votre message me parvienne : https://app.mailinblack.com/v/9f8e7d6c5b4a3f2e1d"), ClasseRetour::ReponseHumaine],
+    'une personne, le lien du filtre seulement en HTML ou en citation' => [dvMsg('zoe@client.example.test', 'Re: Bonjour', "Votre message est en attente de validation chez nous.\n\n> https://app.mailinblack.com/v/9f8e7d6c5b4a3f2e1d", [], ['https://app.mailinblack.com/v/9f8e7d6c5b4a3f2e1d']), ClasseRetour::ReponseHumaine],
+    'une personne, page du filtre sans jeton' => [dvMsg('zoe@client.example.test', 'Re: Bonjour', "Votre message est en attente de validation chez nous.\nhttps://www.mailinblack.com/nos-solutions/protection-messagerie"), ClasseRetour::ReponseHumaine],
+    'STOP en gras' => [dvMsg('zoe@client.example.test', 'Re: Bonjour', 'Merci de ne *plus* me contacter. Validez votre message : https://app.mailinblack.com/v/9f8e7d6c5b4a3f2e1d'), ClasseRetour::Desinscription],
+    'STOP mis en valeur, envoi automatique' => [dvMsg('noreply@mailinblack.com', 'Validez votre message', 'Ne *plus *me contacter. https://app.mailinblack.com/v/9f8e7d6c5b4a3f2e1d'), ClasseRetour::ReponseHumaine],
+    'STOP sous un en-tête de citation' => [dvMsg('noreply@mailinblack.com', 'Validez votre message', "Pour que votre message soit remis : https://app.mailinblack.com/v/9f8e7d6c5b4a3f2e1d\n\nLe 1 décembre 2026 à 10:00, Claire <claire@envoi.example.test> a écrit :\nSTOP"), ClasseRetour::ReponseHumaine],
     'menace' => [dvMsg('zoe@client.example.test', 'Re: Bonjour', 'Confirmez votre identité, je vais porter plainte. https://app.mailinblack.com/v/9f8e7d6c5b4a3f2e1d'), ClasseRetour::Hostile],
     'rebond' => [dvMsg('mailer-daemon@client.example.test', 'Votre message est en attente de validation', 'https://app.mailinblack.com/v/9f8e7d6c5b4a3f2e1d', [], [], '5.1.1'), ClasseRetour::RebondDur],
     'réponse humaine qui cite le mot validation' => [dvMsg('zoe@client.example.test', 'Re: Bonjour', 'Votre message est en attente de validation par ma direction, je reviens vers vous. https://www.client.example.test'), ClasseRetour::ReponseHumaine],
@@ -50,6 +57,12 @@ test('au doute, le classement d’avant est gardé', function (MessageBrut $m, C
     'accusé de réception d’un guichet' => [dvMsg('noreply@client.example.test', 'Accusé de réception', 'Votre demande a bien été reçue. Suivi : https://client.example.test/validation/0123456789abcdef', ['auto-submitted' => 'auto-replied']), ClasseRetour::AutoReponse],
     'filtre inconnu, lien non https' => [dvMsg('noreply@filtre.example.test', 'Demande', 'Votre message est bloqué en attente de validation : http://filtre.example.test/validation/0123456789abcdef', ['auto-submitted' => 'auto-replied']), ClasseRetour::AutoReponse],
 ]);
+
+test('reçu sur notre adresse d’abus : la plainte passe avant', function () {
+    $m = new MessageBrut(1, 'r1@x.example.test', null, [], 'noreply@mailinblack.com', new DateTimeImmutable('2026-12-02 10:00:00 UTC'), 'Validez votre message', 'https://app.mailinblack.com/v/9f8e7d6c5b4a3f2e1d', adressesLocales: ['abuse@envoi.example.test']);
+    expect(Classificateur::classer($m, ['envoi.example.test']))->toBe(ClasseRetour::Hostile)
+        ->and(Classificateur::classer($m))->toBe(ClasseRetour::ValidationDemandee);
+});
 
 test('un lien douteux est refusé', function (string $url) {
     expect(DemandeValidation::lienSur($url))->toBeNull();

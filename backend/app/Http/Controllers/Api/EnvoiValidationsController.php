@@ -32,11 +32,12 @@ class EnvoiValidationsController extends ApiController
     private function decider(Request $request, string $id, string $decision): JsonResponse
     {
         try {
-            $trouvee = $this->validations->decider((string) WorkspaceContext::current(), (int) $id, $decision, (string) $request->user()?->getAuthIdentifier());
+            $reprises = $this->validations->decider((string) WorkspaceContext::current(), (int) $id, $decision, (string) $request->user()?->getAuthIdentifier());
         } catch (DomainException) {
             return response()->json(['error' => 'deja_tranchee', 'message' => 'Cette demande a déjà été traitée dans l’autre sens.'], 409);
         }
 
-        return $trouvee ? response()->json(['decision' => $decision]) : response()->json(['error' => 'introuvable', 'message' => 'Cette demande n’existe pas.'], 404);
+        return $reprises === null ? response()->json(['error' => 'introuvable', 'message' => 'Cette demande n’existe pas.'], 404)
+            : response()->json(['decision' => $decision, 'relances_reprises' => $reprises]);
     }
 }

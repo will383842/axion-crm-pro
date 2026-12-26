@@ -21,11 +21,12 @@ Version **exacte** épinglée (pas de `^`). Risque : un seul mainteneur, environ
 ## Demandes de validation d'expéditeur (filtres anti-spam)
 
 Certains filtres (Mailinblack, Altospam…) retiennent le premier message d'un inconnu et lui répondent « cliquez pour que votre message soit remis ».
-`DemandeValidation` les reconnaît : classe `validation_demandee`, ni réponse, ni rebond, ni plainte, aucun frein. Au doute, le classement habituel est gardé ;
+`DemandeValidation` les reconnaît : classe `validation_demandee`, ni réponse, ni rebond, ni plainte, aucun frein. Au doute (refus ou STOP écrit, même en gras ou sous une citation ; lien du filtre seulement cité), le classement habituel est gardé ;
 un STOP écrit l'emporte toujours ; sans envoi reconnu, le message garde aussi son classement habituel.
 
 - Les relances de la personne attendent (`envoi_validations` sans décision, le séquenceur saute l'inscription, qui reste `active`).
 - Écran Réponses, onglet « À valider » : « C'est validé » (les relances reprennent après leur délai) ou « Abandonner » (inscription `arretee`, motif
   `validation_abandonnee`, aucune opposition, rien n'est effacé).
+- Le texte du message est gardé chiffré et montré avant les boutons ; il n'entre ni dans la file des réponses, ni dans le frein, ni dans la fiche.
 - **Interdit** : le robot n'ouvre jamais le lien, ne remplit ni code ni captcha, ne télécharge rien. Lien https seulement, domaine affiché.
 - Filtre nouveau : ajouter son domaine dans `DemandeValidation::FILTRES`, avec un message type dans `DemandeValidationTest`.

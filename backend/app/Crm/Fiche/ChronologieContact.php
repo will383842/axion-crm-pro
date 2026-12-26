@@ -112,7 +112,7 @@ final class ChronologieContact
             LEFT JOIN LATERAL (SELECT contact_id FROM envoi_reponses_classements WHERE workspace_id = r.workspace_id AND reponse_id = r.id AND geste = 'fiche' ORDER BY id DESC LIMIT 1) f ON true
             LEFT JOIN LATERAL (SELECT geste, classement FROM envoi_reponses_classements WHERE workspace_id = r.workspace_id AND reponse_id = r.id AND geste IN ('classement', 'annulation') ORDER BY id DESC LIMIT 1) c ON true
             LEFT JOIN LATERAL (SELECT classement FROM envoi_reponses_classements WHERE workspace_id = r.workspace_id AND reponse_id = r.id AND geste = 'classement' AND auteur = 'classificateur' ORDER BY id DESC LIMIT 1) s ON true
-            WHERE r.workspace_id = ?
+            WHERE r.workspace_id = ? AND e.classe <> 'validation_demandee'
               AND ((e.id_injection IS NOT NULL AND e.id_injection::text IN (SELECT id_injection FROM inj))
                    OR (t.id_injection IS NOT NULL AND t.id_injection::text IN (SELECT id_injection FROM inj))
                    OR ({$parFiche}))";

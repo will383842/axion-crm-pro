@@ -110,7 +110,7 @@ final class Classificateur
     public static function juger(MessageBrut $m, array $nosDomaines = [], bool $validation = true): array
     {
         try {
-            $classe = $validation && ! self::demandeParLien($m) && DemandeValidation::reconnaitre($m) !== null ? ClasseRetour::ValidationDemandee : self::parEnTetes($m, $nosDomaines);
+            $classe = $validation && ! self::demandeParLien($m) && ! self::recuSurAbuse($m, $nosDomaines) && DemandeValidation::reconnaitre($m) !== null ? ClasseRetour::ValidationDemandee : self::parEnTetes($m, $nosDomaines);
             [$classe, $doute] = $classe !== null ? [$classe, false] : self::parTexte($m);
 
             return ['classe' => $classe, 'doute' => $doute, 'exact' => $classe === ClasseRetour::Desinscription && ! $m->analyseEchouee && self::demandeExacte($m)];

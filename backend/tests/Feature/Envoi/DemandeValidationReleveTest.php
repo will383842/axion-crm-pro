@@ -15,6 +15,7 @@ use App\Envoi\Imap\MessageBrut;
 use App\Envoi\Imap\RecepteurRetours;
 use App\Envoi\Imap\RegistreMessagesEnvoyes;
 use App\Envoi\Imap\ReleveImap;
+use App\Envoi\Reponses\ServiceReponses;
 use App\Envoi\Reponses\ValidationsExpediteur;
 use App\Envoi\Sequence\ComposeurSequence;
 use App\Envoi\Sequence\LecteurFicheDb;
@@ -115,7 +116,7 @@ test('relances en attente, ni réponse, ni rebond, ni plainte, ni frein ; la lig
         ->and(dvrInscription($this->a, $id))->statut->toBe('active')->motif_arret->toBeNull()
         ->and(dvrSequenceur($this->a, '2026-12-03 10:00:00 Europe/Paris'))->toBe([])
         ->and(WorkspaceContext::run($this->a, fn () => [
-            DB::table('envoi_reponses')->count(), DB::table('envoi_inscriptions_evenements')->count(), DB::table('envoi_pauses')->count(),
+            ServiceReponses::nonTraitees($this->a), DB::table('envoi_inscriptions_evenements')->count(), DB::table('envoi_pauses')->count(),
             DB::table('envoi_oppositions')->count(), DB::table('email_suppressions')->count(),
         ]))->toBe([0, 0, 0, 0, 0]);
 
@@ -123,7 +124,11 @@ test('relances en attente, ni réponse, ni rebond, ni plainte, ni frein ; la lig
         'id' => ValidationsExpediteur::enAttente($this->a, $id), 'entreprise' => 'ZZ attente', 'adresse' => $adresse,
         'boite' => WorkspaceContext::run($this->a, fn () => DB::table('envoi_boites')->value('adresse')),
         'recue_le' => '2026-12-01T10:00:00Z', 'filtre' => 'Mailinblack', 'lien' => DVR_LIEN, 'domaine' => 'app.mailinblack.com',
+        'texte' => 'Pour que votre message soit remis : ' . DVR_LIEN,
     ]);
+    foreach (['a_traiter', 'a_rattacher', 'traitees'] as $file) {
+        $this->getJson('/api/v1/envoi/reponses?file=' . $file)->assertOk()->assertJsonCount(0, 'data');
+    }
     // Le lien porte un jeton : chiffré en base, jamais en clair.
     expect(WorkspaceContext::run($this->a, fn () => DB::table('envoi_validations')->value('lien_chiffre')))->not->toContain('mailinblack');
 });
@@ -133,7 +138,7 @@ test('« C’est validé » : les relances reprennent, après le délai prévu, 
     dvrReleve($this, $this->a, $this->boite, 1, $mid);
     $v = ValidationsExpediteur::enAttente($this->a, $id);
 
-    ($this->geste)($v, 'valider')->assertOk()->assertJson(['decision' => 'valide']);
+    ($this->geste)($v, 'valider')->assertOk()->assertExactJson(['decision' => 'valide', 'relances_reprises' => true]);
     ($this->geste)($v, 'valider')->assertOk(); // rejeu : rien de plus
     ($this->geste)($v, 'abandonner')->assertStatus(409);
 
@@ -167,7 +172,7 @@ test('un STOP écrit ensuite par la personne l’emporte : arrêt, et plus rien 
 
     expect(dvrInscription($this->a, $id))->statut->toBe('arretee')->motif_arret->toBe('opposition');
     ($this->liste)()->assertJsonCount(0, 'data');
-    ($this->geste)($v, 'valider')->assertOk(); // un écran ouvert avant le STOP ne rouvre rien
+    ($this->geste)($v, 'valider')->assertOk()->assertJson(['relances_reprises' => false]); // un écran ouvert avant le STOP ne rouvre rien
     expect(dvrInscription($this->a, $id)->statut)->toBe('arretee');
 });
 
@@ -181,6 +186,30 @@ test('deux demandes pour la même personne : une seule ligne ; séquence déjà 
     ($this->liste)()->assertJsonCount(2, 'data');
     ($this->geste)(ValidationsExpediteur::enAttente($this->a, $finie), 'abandonner')->assertOk();
     expect(dvrInscription($this->a, $finie)->statut)->toBe('terminee')->and(dvrInscription($this->a, $id)->statut)->toBe('active');
+});
+
+test('une demande arrivée sur une inscription DÉJÀ arrêtée reste visible, et ne rouvre rien', function () {
+    [$id,,, $mid] = dvrEcrite($this->a, $this->boite, 'dejaarretee');
+    WorkspaceContext::run($this->a, fn () => DB::table('envoi_inscriptions')->where('id', $id)->update(['statut' => 'arretee', 'motif_arret' => 'campagne_terminee', 'arretee_le' => now()->subDay()]));
+    dvrReleve($this, $this->a, $this->boite, 1, $mid);
+
+    ($this->liste)()->assertJsonCount(1, 'data');
+    ($this->geste)(ValidationsExpediteur::enAttente($this->a, $id), 'valider')->assertOk()->assertJson(['relances_reprises' => false]);
+    expect(dvrInscription($this->a, $id)->statut)->toBe('arretee');
+});
+
+test('un refus écrit par une personne arrête sa séquence, comme avant', function () {
+    [$id, $adresse,, $mid] = dvrEcrite($this->a, $this->boite, 'refus');
+    dvrReleve($this, $this->a, $this->boite, 1, $mid, ['de' => $adresse, 'sujet' => 'Re: S', 'corps' => "Nous ne sommes pas intéressés.\n-- \nAuthentifiez-vous pour que votre message me parvienne : " . DVR_LIEN]);
+    expect(dvrInscription($this->a, $id))->statut->toBe('arretee')->motif_arret->toBe('reponse');
+    ($this->liste)()->assertJsonCount(0, 'data');
+});
+
+test('un lien devenu illisible ne casse pas la liste', function () {
+    [,,, $mid] = dvrEcrite($this->a, $this->boite, 'illisible');
+    DB::unprepared("CREATE OR REPLACE FUNCTION zz_casse() RETURNS trigger AS \$f\$ BEGIN NEW.lien_chiffre := 'casse'; RETURN NEW; END \$f\$ LANGUAGE plpgsql; CREATE TRIGGER zz_casse BEFORE INSERT ON envoi_validations FOR EACH ROW EXECUTE FUNCTION zz_casse();");
+    dvrReleve($this, $this->a, $this->boite, 1, $mid);
+    ($this->liste)()->assertOk()->assertJsonPath('data.0.lien', null);
 });
 
 test('sans envoi reconnu, le classement d’avant est gardé : rien à valider, le message reste « à rattacher »', function () {

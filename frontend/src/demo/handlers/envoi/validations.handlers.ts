@@ -9,8 +9,8 @@ type Ligne = components['schemas']['ValidationDemandee'] & { decision: 'valide' 
 
 const fabrique = () => ({
   demandes: [
-    { id: 1, entreprise: 'Menuiserie fictive', adresse: 'contact@menuiserie.example.test', boite: 'claire@envoi.example.test', recue_le: ilYa(1, 9, 5), filtre: 'Mailinblack', lien: 'https://filtre-a.example.test/validation/jeton-fictif', domaine: 'filtre-a.example.test', decision: null },
-    { id: 2, entreprise: 'Imprimerie fictive', adresse: 'accueil@imprimerie.example.test', boite: 'claire@envoi.example.test', recue_le: ilYa(2, 15, 40), filtre: 'Altospam', lien: null, domaine: null, decision: null },
+    { id: 1, entreprise: 'Menuiserie fictive', adresse: 'contact@menuiserie.example.test', boite: 'claire@envoi.example.test', recue_le: ilYa(1, 9, 5), filtre: 'Mailinblack', lien: 'https://filtre-a.example.test/validation/jeton-fictif', domaine: 'filtre-a.example.test', texte: 'Bonjour,\nPour que votre message soit remis à son destinataire, cliquez sur le bouton.', decision: null },
+    { id: 2, entreprise: 'Imprimerie fictive', adresse: 'accueil@imprimerie.example.test', boite: 'claire@envoi.example.test', recue_le: ilYa(2, 15, 40), filtre: 'Altospam', lien: null, domaine: null, texte: 'Votre courriel est retenu en attente de confirmation. Recopiez le code reçu.', decision: null },
   ] as Ligne[],
 });
 function demandes() {
@@ -23,7 +23,7 @@ const decider = (geste: string, decision: 'valide' | 'abandonne') => http.post(a
   if (!d) return erreur(404, 'introuvable', 'Cette demande n’existe pas.');
   if (d.decision !== null && d.decision !== decision) return erreur(409, 'deja_tranchee', 'Cette demande a déjà été traitée dans l’autre sens.');
   demandes().modifier(d.id, { decision });
-  return HttpResponse.json({ decision });
+  return HttpResponse.json({ decision, relances_reprises: decision === 'valide' });
 });
 
 export const handlers: HttpHandler[] = [

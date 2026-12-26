@@ -32,7 +32,7 @@ final class ClasseurReponses
 
     private const ABSENCE = '/(absent(e)? (du bureau|jusqu|actuellement)|je suis absent|je serai absent|absence du bureau|hors du bureau|out of office|auto[- ]?reply|automatic reply|reponse automatique|en conges?\b|en vacances|de retour le|de retour a partir|de retour du|i am away|i will be back)/';
 
-    private const REFUS = '/(pas interesse|plus interesse|aucun interet|sans suite|pas de besoin|aucun besoin|pas concerne|not interested|no thanks?|no thank you|nous declinons|je decline|ne souhaitons pas donner suite)/';
+    public const REFUS = '/(pas interesse|plus interesse|aucun interet|sans suite|pas de besoin|aucun besoin|pas concerne|not interested|no thanks?|no thank you|nous declinons|je decline|ne souhaitons pas donner suite)/';
 
     /** Tout ce qui demande une personne : question, report, demande, intérêt. */
     private const DOUTE = '/(\?|\bmais\b|plus tard|pas maintenant|pour le moment|rappel|appelez|contactez|voyez avec|transmis a|transmise a|rendez-?vous|devis|tarif|plus d.info|documentation|peut[- ]etre|dans (\d+|quelques|deux|trois) (mois|semaines)|interess(e|es|ant)|interested|call me|\bwhy\b|pourquoi|qui etes)/';

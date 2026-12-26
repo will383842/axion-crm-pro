@@ -335,7 +335,7 @@ components:
   schemas:
     ValidationDemandee:
       type: object
-      required: [id, entreprise, adresse, boite, recue_le, filtre, lien, domaine]
+      required: [id, entreprise, adresse, boite, recue_le, filtre, lien, domaine, texte]
       properties:
         id: { type: integer, minimum: 1 }
         entreprise: { type: [string, 'null'] }
@@ -345,6 +345,7 @@ components:
         filtre: { type: string }
         lien: { type: [string, 'null'], description: "https seulement ; nul si le message n'en donne aucun de sûr." }
         domaine: { type: [string, 'null'], description: Nom de domaine du lien. }
+        texte: { type: [string, 'null'], description: "Texte du message reçu, sans balise ; nul s'il n'a pas été gardé." }
     ResumeCrm:
       type: object
       description: |
@@ -415,8 +416,9 @@ components:
         application/json:
           schema:
             type: object
-            required: [decision]
+            required: [decision, relances_reprises]
             properties:
+              relances_reprises: { type: boolean, description: "Faux si la personne est arrêtée, ou sa séquence finie : rien ne repart." }
               decision: { type: string, enum: [valide, abandonne] }
     Reponse:
       description: Réponse après le geste, avec le résumé envoyé au CRM.

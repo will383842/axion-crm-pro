@@ -338,6 +338,8 @@ export interface components {
             /** @description https seulement ; nul si le message n'en donne aucun de sûr. */
             lien: string | null;
             recue_le: components["schemas"]["Horodatage"];
+            /** @description Texte du message reçu, sans balise ; nul s'il n'a pas été gardé. */
+            texte: string | null;
         };
     };
     responses: {
@@ -350,6 +352,8 @@ export interface components {
                 "application/json": {
                     /** @enum {string} */
                     decision: "valide" | "abandonne";
+                    /** @description Faux si la personne est arrêtée, ou sa séquence finie : rien ne repart. */
+                    relances_reprises: boolean;
                 };
             };
         };

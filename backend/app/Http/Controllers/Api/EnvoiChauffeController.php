@@ -5,9 +5,13 @@ namespace App\Http\Controllers\Api;
 use App\Envoi\Chauffe\BudgetChauffe;
 use App\Envoi\Chauffe\CourbeChauffe;
 use App\Envoi\Chauffe\DepotChauffe;
+use App\Envoi\Chauffe\DepotIps;
+use App\Envoi\Chauffe\GardeChauffe;
 use App\Envoi\Chauffe\Seuils;
+use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\ReculRefuse;
 use App\Envoi\JourEnvoi;
+use App\Envoi\PasserelleLocale;
 use App\Support\WorkspaceContext;
 use DateTimeImmutable;
 use Illuminate\Http\JsonResponse;
@@ -32,10 +36,14 @@ class EnvoiChauffeController extends ApiController
         'reponse' => ['capacite_reponse', 'Capacité de réponse'],
     ];
 
-    public function __construct(private readonly DepotChauffe $depot) {}
+    /** @var array<string, array{domaine: int, boites: int}>|null calculé une fois par requête (remis à zéro à chaque action) */
+    private ?array $plafondsCalcules = null;
+
+    public function __construct(private readonly DepotChauffe $depot, private readonly GardeChauffe $garde, private readonly DepotSocle $socle) {}
 
     public function index(): JsonResponse
     {
+        $this->plafondsCalcules = null;
         $ws = (string) WorkspaceContext::current();
         $jour = JourEnvoi::de(new DateTimeImmutable('now'));
         $ressources = [];
@@ -58,18 +66,24 @@ class EnvoiChauffeController extends ApiController
             $jour,
             $nbBoites,
         );
-        [$terme, $libelle] = self::TERMES[$budget->goulot];
-        $source = $suivis[$budget->goulot] ?? null;
+        $jourJ = $budget->budget;
+        $goulot = $budget->goulot;
+        $termes = [
+            'courbe_ip' => $budget->courbeIp, 'courbe_domaine' => $budget->courbeDomaine, 'plafond_boites' => $budget->plafondBoites,
+            'plafond_serveur' => $budget->plafondServeur, 'capacite_reponse' => $budget->capaciteReponse,
+        ];
+        if ($this->garde->auDessusDuDefaut($ws, $jour)) {
+            ['budget' => $jourJ, 'goulot' => $goulot, 'termes' => $termes] = $this->appliques($ws, $jour, $suivis, $ressources);
+        }
+        [$terme, $libelle] = self::TERMES[$goulot];
+        $source = $suivis[$goulot] ?? null;
 
         return response()->json([
             'jour' => $jour->format('Y-m-d'),
-            'budget_du_jour' => $budget->budget,
+            'budget_du_jour' => $jourJ,
             'plafond_boite' => CourbeChauffe::PLAFOND_BOITE_JOUR,
             'goulot' => ['terme' => $terme, 'ressource_id' => $source['ressource']['id'] ?? null, 'libelle' => $libelle],
-            'termes' => [
-                'courbe_ip' => $budget->courbeIp, 'courbe_domaine' => $budget->courbeDomaine, 'plafond_boites' => $budget->plafondBoites,
-                'plafond_serveur' => $budget->plafondServeur, 'capacite_reponse' => $budget->capaciteReponse,
-            ],
+            'termes' => $termes,
             'ressources' => $ressources,
             'paliers' => $this->paliers(),
         ]);
@@ -77,6 +91,7 @@ class EnvoiChauffeController extends ApiController
 
     public function reculer(Request $request, string $id): JsonResponse
     {
+        $this->plafondsCalcules = null;
         $ws = (string) WorkspaceContext::current();
         $jour = JourEnvoi::de(new DateTimeImmutable('now'));
         [$type, $cle] = explode(':', $id, 2) + [1 => ''];
@@ -104,6 +119,7 @@ class EnvoiChauffeController extends ApiController
      */
     public function pauser(Request $request, string $id): JsonResponse
     {
+        $this->plafondsCalcules = null;
         $ws = (string) WorkspaceContext::current();
         $jour = JourEnvoi::de(new DateTimeImmutable('now'));
         [$type, $cle] = explode(':', $id, 2) + [1 => ''];
@@ -122,6 +138,89 @@ class EnvoiChauffeController extends ApiController
         $this->depot->pauseDomaine($ws, $cle, 'Pause demandée par le propriétaire', (string) $request->user()?->id, new DateTimeImmutable('now'));
 
         return response()->json($this->vue($ws, $type, $cle, $connue['envoyes'], $jour)['ressource']);
+    }
+
+    /**
+     * Au-dessus du palier 3 : budget et termes d'après les plafonds que la porte applique. Chaque domaine vaut le plus petit
+     * de son plafond et de la somme de ses boîtes ; les domaines d'une IP sont bornés ensemble par elle ; le tout par le
+     * plafond d'envoi de l'espace.
+     *
+     * @param  array<string, ?array<string, mixed>>  $suivis
+     * @param  list<array<string, mixed>>  $ressources
+     * @return array{budget: int, goulot: string, termes: array<string, ?int>}
+     */
+    private function appliques(string $ws, DateTimeImmutable $jour, array $suivis, array $ressources): array
+    {
+        $boites = 0;
+        $parIp = [];
+        $sansIp = 0;
+        foreach ($this->plafondsDomaines($ws, $jour) as $domaine => $d) {
+            $boites += $d['boites'];
+            $ip = (new DepotIps)->ipDuDomaine($ws, $domaine);
+            if ($ip === null) {
+                $sansIp += min($d['domaine'], $d['boites']);
+            } else {
+                $parIp[$ip] = ($parIp[$ip] ?? 0) + min($d['domaine'], $d['boites']);
+            }
+        }
+        $total = $sansIp;
+        foreach ($parIp as $ip => $somme) {
+            $total += min($somme, $this->totalApplique($ws, BudgetChauffe::RESSOURCE_IP, (string) $ip, $jour));
+        }
+        $plafonds = array_column($ressources, 'total_palier', 'id');
+        $serveur = $this->plafondEspace($ws);
+        $termes = [
+            'courbe_ip' => $suivis['ip'] === null ? null : (int) $plafonds[$suivis['ip']['ressource']['id']],
+            'courbe_domaine' => $suivis['domaine'] === null ? null : (int) $plafonds[$suivis['domaine']['ressource']['id']],
+            'plafond_boites' => $boites, 'plafond_serveur' => $serveur, 'capacite_reponse' => null,
+        ];
+        // Même ordre qu'au défaut : à égalité, le premier terme est nommé.
+        $candidats = array_filter([
+            BudgetChauffe::GOULOT_SERVEUR => $serveur, BudgetChauffe::GOULOT_BOITES => $boites,
+            BudgetChauffe::RESSOURCE_IP => $termes['courbe_ip'], BudgetChauffe::RESSOURCE_DOMAINE => $termes['courbe_domaine'],
+        ], fn (?int $v): bool => $v !== null);
+
+        return ['budget' => min($total, $serveur), 'goulot' => (string) array_search(min($candidats), $candidats, true), 'termes' => $termes];
+    }
+
+    private function totalApplique(string $ws, string $type, string $cle, DateTimeImmutable $jour): int
+    {
+        if ($type === BudgetChauffe::RESSOURCE_IP) {
+            return (int) $this->garde->limiteIp($ws, $cle, $jour, $this->garde->freinsDesLimites($ws, new DateTimeImmutable('now'))['part']);
+        }
+
+        return $this->plafondsDomaines($ws, $jour)[$cle]['domaine'] ?? 0;
+    }
+
+    /** @return array<string, array{domaine: int, boites: int}> plafond de chaque domaine et somme des quotas de ses boîtes actives */
+    private function plafondsDomaines(string $ws, DateTimeImmutable $jour): array
+    {
+        if ($this->plafondsCalcules !== null) {
+            return $this->plafondsCalcules;
+        }
+        $freins = $this->garde->freinsDesLimites($ws, new DateTimeImmutable('now'));
+        $lignes = WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('workspace_id', $ws)->where('etat', 'active')
+            ->orderBy('cree_le')->orderBy('id')->get(['id', 'adresse']));
+        $plafonds = [];
+        foreach ($lignes as $b) {
+            $domaine = strtolower(substr(strrchr((string) $b->adresse, '@') ?: '@', 1));
+            $l = $this->garde->limites($ws, (string) $b->id, (string) $b->adresse, $jour, $freins['humain'], $freins['part']);
+            $plafonds[$domaine] = [
+                'domaine' => max($plafonds[$domaine]['domaine'] ?? 0, $l['domaine']),
+                'boites' => ($plafonds[$domaine]['boites'] ?? 0) + $l['boite'],
+            ];
+        }
+
+        return $this->plafondsCalcules = $plafonds;
+    }
+
+    /** Le plafond du jour de l'espace, calculé comme la passerelle le fait (réglages et plafond dur). */
+    private function plafondEspace(string $ws): int
+    {
+        $dur = max(1, min($this->socle->plafondDur($ws), PasserelleLocale::PLAFOND_ABSOLU));
+        $borne = max(1, min((int) config('envoi.plafond_global_borne'), PasserelleLocale::PLAFOND_ABSOLU));
+
+        return max(0, min((int) config('envoi.plafond_jour'), (int) config('envoi.plafond_global_jour'), $dur, $borne));
     }
 
     /**
@@ -181,7 +280,7 @@ class EnvoiChauffeController extends ApiController
                 'palier' => $palier,
                 'jours_effectifs' => count($effectifs),
                 'jours_avant_palier_suivant' => $fin === null ? null : max(0, $fin - max(1, $jc) + 1),
-                'total_palier' => CourbeChauffe::quotaRessourceEtendu($jc),
+                'total_palier' => $this->garde->auDessusDuDefaut($ws, $jour) ? $this->totalApplique($ws, $type, $cle, $jour) : CourbeChauffe::quotaRessourceEtendu($jc),
                 'envoyes_aujourdhui' => $envoyes,
                 'tenu_jusqu_au' => null,
                 'motif_tenue' => null,

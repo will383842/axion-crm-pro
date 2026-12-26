@@ -40,10 +40,10 @@ return [
     // R16 — relève automatique des indésirables des témoins (`envoi:temoins-releve`). Interrupteur PROPRE, faux par défaut, EN PLUS
     // de `reel_actif` (les deux doivent être vrais) : éteint, aucun lecteur IMAP n'est instancié, aucune connexion n'est tentée.
     'temoins_releve_actif' => filter_var(env('ENVOI_TEMOINS_RELEVE_ACTIF', false), FILTER_VALIDATE_BOOLEAN) === true,
-    // ENV-COURBE — palier maximal de chauffe par ressource, réglage du propriétaire. Défaut 300 = comportement actuel.
-    // Borné à [300, 500] (domaine) et [300, 2500] (IP) par App\Envoi\Chauffe\PlafondsChauffe. Hypothèses à confirmer au banc.
-    'chauffe_plafond_domaine_jour' => (int) env('ENVOI_CHAUFFE_PLAFOND_DOMAINE_JOUR', 300),
-    'chauffe_plafond_ip_jour' => (int) env('ENVOI_CHAUFFE_PLAFOND_IP_JOUR', 300),
+    // Palier maximal de chauffe, réglage SERVEUR seulement (jamais l'API ni un écran). Défaut 3 = comportement d'origine ;
+    // de 4 à 12, les courbes hautes et le plafond d'IP permanent s'appliquent. Illisible ou hors bornes = 3
+    // (App\Envoi\Chauffe\PlafondsChauffe::palierMax, d'où l'absence de conversion ici).
+    'chauffe_palier_max' => env('ENVOI_CHAUFFE_PALIER_MAX', 3),
     // Plafond GLOBAL (tous espaces), en plus du plafond par espace.
     'plafond_global_jour' => (int) env('ENVOI_PLAFOND_GLOBAL_JOUR', 20),
     // Borne du plafond GLOBAL, distincte du plafond dur d'un espace (`plafond.dur_max`) : 300 par défaut, 5000 au plus (code).

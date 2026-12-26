@@ -8,6 +8,7 @@ use App\Crm\Collecte\ReglagesSite;
 use App\Services\Audit\AuditHashChain;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -17,6 +18,7 @@ use Illuminate\Support\Str;
  *   - Lecture : `companies.view`. Import : `scraping.config` ET rôle d'écriture de l'espace (comme l'ajout d'un site).
  *   - Cloisonnement : chaque requête filtre sur l'espace courant ; un site d'un autre espace est « introuvable » (404).
  *   - Ajout seul : un import crée la version suivante (origine `ecran`, état initial `brouillon`), rien n'est modifié ni effacé.
+ *   - m3 : un en-tête `Idempotency-Key` rejoué avec la même recette ne crée pas de seconde version.
  *   - Contrôle à l'import : validation complète par `ValidateurRecette` (définition, domaine ENREGISTRÉ du site, clic autorisé
  *     du site). Refus = 422 avec `erreurs` = {chemin: message}. Le site et le rôle sont vérifiés avant (404, 403, 409).
  */
@@ -56,8 +58,10 @@ class CollecteRecettesController extends ApiController
         abort_if($auteur === null, 401);
         $auteur = (string) $auteur;
         $definition = $r->input('definition');
+        $cle = $r->header('Idempotency-Key');
+        $cle = is_string($cle) && preg_match('/^[A-Za-z0-9._-]{8,64}$/D', $cle) === 1 ? 'collecte:recette-cle:' . $site . ':' . $cle : null;
 
-        return DB::transaction(function () use ($espace, $site, $auteur, $definition) {
+        return DB::transaction(function () use ($espace, $site, $auteur, $definition, $cle) {
             $ligne = DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $site)->lockForUpdate()->first(['id', 'statut', 'domaine', 'clic_autorise']);
             abort_if($ligne === null, 404);
             $role = DB::table('user_workspaces')->where('workspace_id', $espace)->where('user_id', $auteur)
@@ -74,10 +78,19 @@ class CollecteRecettesController extends ApiController
             }
             /** @var array<string,mixed> $definition */
             $json = json_encode($definition, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            // Même clé, même recette (double clic, reprise après une réponse perdue) : la version déjà créée est rendue. Le verrou du site fait
+            // attendre le second envoi ; une clé notée par une transaction annulée ne trouve pas sa ligne et ne compte pas.
+            $deja = $cle === null ? null : DB::table('collecte_recettes')->where('workspace_id', $espace)->where('site_id', $site)
+                ->where('id', Cache::get($cle))->where('empreinte', hash('sha256', $json))->first();
+            if ($deja !== null) {
+                return response()->json(['data' => $this->recette($deja)]);
+            }
+            $id = (string) Str::uuid();
+            $cle !== null && Cache::put($cle, $id, 86400);
             $parente = DB::table('collecte_recettes')->where('workspace_id', $espace)->where('site_id', $site)->max('version');
             $version = ((int) $parente) + 1;
             DB::table('collecte_recettes')->insert([
-                'id' => (string) Str::uuid(), 'workspace_id' => $espace, 'site_id' => $site, 'version' => $version,
+                'id' => $id, 'workspace_id' => $espace, 'site_id' => $site, 'version' => $version,
                 'definition' => $json, 'empreinte' => hash('sha256', $json), 'moteur' => $definition['moteur'] ?? 'http',
                 'origine' => 'ecran', 'version_parente' => $parente === null ? null : (int) $parente, 'auteur' => $auteur,
             ]);

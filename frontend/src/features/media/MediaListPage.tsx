@@ -8,6 +8,7 @@ import { useAntiRebond } from "@/hooks/useAntiRebond";
 import { useEtatListe, usePageBornee } from "@/hooks/useEtatListe";
 import { toast } from "sonner";
 import { misAJour } from "@/lib/fraicheur";
+import { refuserDegrade } from "@/lib/lecture";
 
 export interface MediaItem {
   id: number;
@@ -212,16 +213,16 @@ export function MediaListPage() {
     queryFn: async () => {
       const params = new URLSearchParams({ page: String(page), per_page: "100", ...filterParams(filtreInterroge) });
       const r = await api.get<MediaResponse>(`/media?${params.toString()}`);
-      return r.data;
+      return refuserDegrade(r.data);
     },
     placeholderData: (prev) => prev,
   });
 
   const rows = useMemo(() => data?.data ?? [], [data]);
-  const total = data?.degraded === true ? null : (data?.meta.total ?? null);
+  const total = data?.meta.total ?? null;
   const totalAttendu = data === undefined && error === null;
   const lastPage = data?.meta.last_page ?? 1;
-  usePageBornee(page, isPlaceholderData || data?.degraded === true ? undefined : data?.meta.last_page, allerPage);
+  usePageBornee(page, isPlaceholderData ? undefined : data?.meta.last_page, allerPage);
 
   // Lot 3 — indicateurs sur TOUTE la sélection (serveur), plus sur la page.
   const statsQuery = useQuery<MediaStats>({

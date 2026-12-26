@@ -2,9 +2,8 @@
  * V1-47 — parcours de bout en bout R-01 à R-05 (plan 06, fiche V1-47), sur le build (`vite preview`), API simulée au niveau réseau.
  * Données inventées (`exemple.test`). Aucun envoi réel, aucune vraie adresse.
  *
- * LIMITE ASSUMÉE (écrite, pas cachée) : sur cette branche, « Analyser le site », « Essayer sur 5 fiches » et « Créer avec Claude »
- * sont grisés avec leur motif (moteur de recettes de la PR #872 pas encore intégré). R-03 et R-04 vérifient donc pour l'instant
- * CET ÉTAT (grisé + motif écrit, aucune requête partie). Ils devront être complétés — pas affaiblis — quand #872 est intégrée.
+ * « Analyser le site » et « Créer avec Claude » restent grisés avec leur motif. L'essai suit la raison rendue par le serveur : sans
+ * recette, il est grisé (R-03 / R-04) ; possible, il part de l’onglet « Essai » (joué par `demo/collecte-site-essai.spec.ts`).
  * « 0 ligne en base », l'audit et le journal du site sont des contrôles serveur : ils restent aux tests Pest.
  */
 import { test, expect, type Page } from '@playwright/test';
@@ -74,10 +73,10 @@ test.describe('R-02 — un opérateur ne voit pas « Moteurs d’IA » ; l’adr
   });
 });
 
-test.describe('R-03 / R-04 — analyse, essai et « Créer avec Claude » : grisés avec leur motif, aucune requête (moteur #872 absent)', () => {
+test.describe('R-03 / R-04 — analyse, essai et « Créer avec Claude » : grisés avec leur motif sur un site neuf, aucune requête', () => {
   test('le site ajouté propose les trois gestes, tous grisés et expliqués', async ({ page }) => {
     const requetes = await simuler(page, 'owner', TOUT);
-    await page.route('**/api/v1/collecte/sites', (r) => (r.request().method() === 'POST' ? r.fulfill({ status: 201, json: { data: reglages } }) : r.fallback()));
+    await page.route('**/api/v1/collecte/sites', (r) => (r.request().method() === 'POST' ? r.fulfill({ status: 201, json: { data: { ...reglages, essai_refus: 'ce site n’a pas encore de recette' } } }) : r.fallback()));
     await page.goto('/collecte/sites');
     await page.getByRole('button', { name: 'Ajouter un site' }).click();
     await page.getByLabel('Nom de domaine').fill('exemple.test');
@@ -86,6 +85,7 @@ test.describe('R-03 / R-04 — analyse, essai et « Créer avec Claude » : gris
       await expect(page.getByRole('button', { name: nom })).toBeDisabled();
     }
     await expect(page.getByText(/PR #872/).first()).toBeVisible();
+    await expect(page.getByText('Essai impossible : ce site n’a pas encore de recette.')).toBeVisible();
     expect(requetes.filter((q) => /analyse|recette-assistee|passages/.test(q))).toEqual([]);
   });
 });

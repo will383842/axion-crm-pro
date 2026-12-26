@@ -129,26 +129,28 @@ final class Transport
             }
             [$flux, $id] = FluxBorne::ouvrir(self::CORPS_MAX);
             try {
-                $r = Http::timeout((int) min($this->timeout, $reste))->connectTimeout(3)
-                    ->withHeaders(['User-Agent' => AgentCollecte::userAgent(), 'Accept-Encoding' => 'gzip, deflate'])
-                    ->withOptions(['allow_redirects' => false, 'decode_content' => false, 'sink' => $flux] + SsrfGuard::optionsEpinglage($courante, $v['ip']))
-                    ->get($courante);
-                $depasse = FluxBorne::depasse($id);
-            } catch (\Throwable) {
-                return self::refus(FluxBorne::depasse($id) ? 'trop_gros' : 'injoignable', $courante);
-            } finally {
-                FluxBorne::liberer($id);
-            }
-            if ($r->status() >= 300 && $r->status() < 400 && $r->header('Location') !== '') {
-                $courante = LecturePageAccueil::resoudre($courante, $r->header('Location')) ?? '';
+                try {
+                    $r = Http::timeout((int) min($this->timeout, $reste))->connectTimeout(3)
+                        ->withHeaders(['User-Agent' => AgentCollecte::userAgent(), 'Accept-Encoding' => 'gzip, deflate'])
+                        ->withOptions(['allow_redirects' => false, 'decode_content' => false, 'sink' => $flux] + SsrfGuard::optionsEpinglage($courante, $v['ip']))
+                        ->get($courante);
+                } catch (\Throwable) {
+                    return self::refus(FluxBorne::depasse($id) ? 'trop_gros' : 'injoignable', $courante);
+                }
+                if ($r->status() >= 300 && $r->status() < 400 && $r->header('Location') !== '') {
+                    $courante = LecturePageAccueil::resoudre($courante, $r->header('Location')) ?? '';
 
-                continue;
-            }
-            $psr = $r->toPsrResponse();
-            $gros = $depasse || LecturePageAccueil::tropGros($psr, self::CORPS_MAX);
-            $corps = $gros ? null : LecturePageAccueil::corps($psr, self::CORPS_MAX, $gros);
-            if ($corps === null) {
-                return self::refus($gros ? 'trop_gros' : 'illisible', $courante);
+                    continue;
+                }
+                $psr = $r->toPsrResponse();
+                $gros = FluxBorne::depasse($id) || LecturePageAccueil::tropGros($psr, self::CORPS_MAX);
+                $corps = $gros ? null : LecturePageAccueil::corps($psr, self::CORPS_MAX, $gros);
+                if ($corps === null || LecturePageAccueil::coupee($psr) || ($type === 'texte' && ($r->status() === 206 || LecturePageAccueil::videSansRaison($psr)))) {
+                    return self::refus($gros ? 'trop_gros' : 'illisible', $courante);
+                }
+            } finally {
+                // B1 (25/12/2026) : le corps EST ce tampon. Le libérer avant de l'avoir lu rendait toutes les pages vides, robots.txt compris.
+                FluxBorne::liberer($id);
             }
             $entetes = ['content-type' => strtolower($r->header('Content-Type')), 'cf-mitigated' => strtolower($r->header('cf-mitigated'))];
             $typeOk = $r->status() >= 400 || $entetes['content-type'] === '';
@@ -176,7 +178,7 @@ final class Transport
 
     /**
      * robots.txt de l'origine de l'URL (une lecture par origine) : 404 et autres 4xx = tout permis ; 401, 403, 429 =
-     * arrêt `robots_acces` ; illisible ou 5xx = tout interdit ; Crawl-delay trop long = arrêt `robots_delai`.
+     * arrêt `robots_acces` ; illisible, coupé, vide sans raison ou 5xx = tout interdit ; Crawl-delay trop long = arrêt `robots_delai`.
      *
      * @return array{txt: string, motif: ?string, delai: float}
      */

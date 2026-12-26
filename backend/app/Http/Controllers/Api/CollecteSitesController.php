@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Collecte\Recette\RecetteCourante;
 use App\Crm\Collecte\ReglagesSite;
 use App\Jobs\EssaiRecetteJob;
+use App\Jobs\PassageRecetteJob;
 use App\Services\Audit\AuditHashChain;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -24,6 +26,9 @@ use Illuminate\Support\Str;
 class CollecteSitesController extends ApiController
 {
     private const LIMITE_MAX = 100;
+
+    /** Au-delà, un essai resté « en cours » est mort (le job s'arrête à 10 minutes). Même durée à l'écran (`OngletEssai.tsx`). */
+    private const ESSAI_PERDU_MINUTES = 15;
 
     private const DOMAINE = '/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/D';
 
@@ -56,11 +61,10 @@ class CollecteSitesController extends ApiController
     public function show(string $site): JsonResponse
     {
         $espace = $this->espaceOu403();
-        $reglages = $this->reglages->lire($espace, $site);
-        abort_if($reglages === null, 404);
+        $fiche = $this->fiche($espace, $site);
+        abort_if($fiche === null, 404);
 
-        // L'écran lit l'interrupteur ici : il n'en suppose jamais l'état.
-        return response()->json(['data' => $reglages + ['reel_ouvert' => config('collecte.sites_reel_enabled') === true]]);
+        return response()->json(['data' => $fiche]);
     }
 
     public function store(Request $r): JsonResponse
@@ -105,7 +109,7 @@ class CollecteSitesController extends ApiController
                 'payload_hash' => hash('sha256', json_encode(['site' => $id, 'domaine' => $domaine], JSON_THROW_ON_ERROR)),
             ]);
 
-            return response()->json(['data' => $this->reglages->lire($espace, $id)], 201);
+            return response()->json(['data' => $this->fiche($espace, $id)], 201);
         });
     }
 
@@ -167,6 +171,13 @@ class CollecteSitesController extends ApiController
             if (! in_array($role, ReglagesSite::ROLES_ECRITURE, true)) {
                 return response()->json(['message' => 'Rôle sans droit de lancer un passage dans cet espace.'], 403);
             }
+            // Un seul essai à la fois, même pour deux personnes : le verrou du site fait attendre la seconde demande. Un essai mort (file
+            // arrêtée, processus tué) ne bloque plus après ESSAI_PERDU_MINUTES.
+            DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $site)->lockForUpdate()->first(['id']);
+            if (DB::table('collecte_passages')->where('workspace_id', $espace)->where('site_id', $site)->where('mode', 'essai')->where('issue', 'en_cours')
+                ->whereRaw('debut_le > now() - make_interval(mins => ?)', [self::ESSAI_PERDU_MINUTES])->exists()) {
+                return response()->json(['message' => 'Essai refusé.', 'motif' => 'un essai est déjà en cours sur ce site'], 409);
+            }
             $id = (string) Str::uuid();
             DB::table('collecte_passages')->insert([
                 'id' => $id, 'workspace_id' => $espace, 'systeme' => 'sites', 'site_id' => $site,
@@ -206,11 +217,41 @@ class CollecteSitesController extends ApiController
         ]]);
     }
 
+    /**
+     * Les réglages, et ce que l'écran ne doit jamais supposer : l'interrupteur, et pourquoi un essai ou l'activation est refusé (null : permis).
+     *
+     * @return array<string,mixed>|null
+     */
+    private function fiche(string $espace, string $site): ?array
+    {
+        $reglages = $this->reglages->lire($espace, $site);
+
+        return $reglages === null ? null : $reglages + [
+            'reel_ouvert' => config('collecte.sites_reel_enabled') === true,
+            'essai_refus' => $this->refusEssai($espace, $reglages),
+            'activation_refus' => ReglagesSite::refusActif($espace, $site),
+        ];
+    }
+
+    /** @param array<string,mixed> $site */
+    private function refusEssai(string $espace, array $site): ?string
+    {
+        $moteur = RecetteCourante::requete($espace, (string) $site['id'])->orderByDesc('version')->value('moteur');
+
+        return match (true) {
+            $site['statut'] === 'archive' => 'ce site est archivé',
+            $moteur === null => 'ce site n\'a pas encore de recette',
+            $moteur !== 'http' => 'cette recette demande un navigateur, et l\'essai ne sait lire que les pages simples',
+            ! PassageRecetteJob::ouvert((object) $site) => 'ce site ne se lit que dans sa plage horaire (' . $site['plage_horaire'] . ', heure de Paris) et ses jours autorisés',
+            default => null,
+        };
+    }
+
     /** @param array<string,mixed> $res */
     private function repondre(array $res, string $espace, string $site): JsonResponse
     {
         return match ($res['statut']) {
-            'modifie', 'inchange' => response()->json(['statut' => $res['statut'], 'data' => $this->reglages->lire($espace, $site), 'audit_id' => $res['audit_id']]),
+            'modifie', 'inchange' => response()->json(['statut' => $res['statut'], 'data' => $this->fiche($espace, $site), 'audit_id' => $res['audit_id']]),
             'invalide' => response()->json(['message' => 'Réglages invalides.', 'erreurs' => $res['erreurs']], 422),
             'interdit' => response()->json(['message' => 'Réglage interdit pour votre rôle.', 'erreurs' => $res['erreurs']], 403),
             default => response()->json(['message' => 'Site introuvable.'], 404),

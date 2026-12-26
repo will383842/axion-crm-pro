@@ -25,6 +25,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Tests\Support\AccordFeuVert;
+use Tests\Support\BancMicroCrm;
 use Tests\Support\ContratOpenApiEnvoi;
 use Tests\Support\EspaceValide;
 
@@ -731,6 +732,58 @@ test('dès le départ de la demande, avant toute réponse : l’envoi est déjà
     dkCreer($this)->assertStatus(409);
     // Refus certain : cette demande n'a rien créé, tout redevient comme avant.
     expect($pendant)->toBe([false, true])->and(dkPoint($ws)->fait)->toBeTrue()->and(dkDecision($ws)['decision'])->toBe('accorde');
+});
+
+test('le CRM tombe pendant la demande ou à l’enregistrement de la clé : après la mise en service, l’ancien accord ne revaut pas, il en faut un nouveau', function (string $moment, string $role) {
+    dkAllumer($this);
+    $ws = $this->ws->id;
+    dkEssai($ws, '-5 minutes');
+    AccordFeuVert::poser($ws);
+    dkVieillir('envoi_feu_vert_decisions', 'cree_le', '10 minutes');
+    Http::fake(['*' => $moment === 'pendant la demande' ? Http::failedConnection() : dkOk(dkPaire()['publique'])]);
+    // La base ne répond plus : ni la clé reçue ni le retrait du feu vert ne s'écrivent, comme si le processus s'était arrêté là.
+    $coupure = true;
+    DB::listen(function (QueryExecuted $q) use (&$coupure) {
+        if ($coupure && preg_match('/^(update "envoi_dkim_publiques"|insert into "envoi_feu_vert_decisions")/', $q->sql) === 1) {
+            throw new \RuntimeException('arrêt fictif');
+        }
+    });
+    dkCreer($this)->assertStatus(500);
+    $coupure = false;
+    expect(dkDecision($ws)['decision'])->toBe('accorde')->and(DB::table('envoi_dkim_publiques')->whereNotNull('publique')->count())->toBe(0);
+
+    dkVieillir('envoi_feu_vert_decisions', 'cree_le', '60 minutes');
+    dkReculer(60);
+    dkPosee($ws, '-40 minutes');
+    dkEssai($ws, '-30 minutes');
+    $motifs = function () use ($ws, $role): array {
+        $lire = fn (): array => app(ListeFeuVert::class)->motifsDeNePasContinuer($ws);
+
+        return $role === 'applicatif' ? BancMicroCrm::sousRls($lire) : $lire();
+    };
+    expect(dkPoint($ws)->fait)->toBeTrue()->and($motifs())->toContain('feu_vert_anterieur_a_la_cle_dkim'); // tout le reste est revenu au vert
+    AccordFeuVert::poser($ws);
+    expect($motifs())->not->toContain('feu_vert_anterieur_a_la_cle_dkim');
+})->with(['pendant la demande', 'à l’enregistrement'])->with(['propriétaire', 'applicatif']);
+
+test('accord et clé DKIM datés du même instant : au doute, l’accord ne vaut plus ; une microseconde après la clé, il vaut', function (int $microsecondes, bool $arrete) {
+    $ws = $this->ws->id;
+    AccordFeuVert::poser($ws);
+    WorkspaceContext::run($ws, fn () => DB::statement("INSERT INTO envoi_journal_commandes (workspace_id, commande, auteur, details, jour, cree_le)
+        SELECT workspace_id, ?, 'essai', '{\"tentative\":\"x\"}', current_date, cree_le - make_interval(secs => ?::numeric / 1000000) FROM envoi_feu_vert_decisions WHERE workspace_id = ?", [ListeFeuVert::DKIM_DEMANDEE, $microsecondes, $ws]));
+    expect(in_array('feu_vert_anterieur_a_la_cle_dkim', app(ListeFeuVert::class)->motifsDeNePasContinuer($ws), true))->toBe($arrete);
+})->with(['même instant' => [0, true], 'accord une microseconde après' => [1, false], 'accord une microseconde avant' => [-1, true]]);
+
+test('demande refusée par le serveur, ou clé d’un autre espace : l’accord en cours vaut toujours', function () {
+    dkAllumer($this);
+    Http::fake(['*' => dkServeur(fn () => [422, ['erreur' => 'domaine_non_autorise']])]);
+    $ws = $this->ws->id;
+    AccordFeuVert::poser($ws);
+    dkVieillir('envoi_feu_vert_decisions', 'cree_le', '10 minutes');
+    dkCreer($this)->assertStatus(409);
+    $autre = $this->espace(true)->id;
+    WorkspaceContext::run($autre, fn () => DB::table('envoi_journal_commandes')->insert(['workspace_id' => $autre, 'commande' => ListeFeuVert::DKIM_DEMANDEE, 'auteur' => 'essai', 'details' => '{"tentative":"x"}', 'jour' => now()->format('Y-m-d')]));
+    expect(app(ListeFeuVert::class)->motifsDeNePasContinuer($ws))->not->toContain('feu_vert_anterieur_a_la_cle_dkim');
 });
 
 test('réponse perdue puis refus certain : la première demande a pu créer une clé, l’envoi reste fermé', function () {

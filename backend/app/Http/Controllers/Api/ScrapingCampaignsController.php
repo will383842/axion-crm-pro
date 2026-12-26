@@ -16,6 +16,7 @@ use App\Models\ScrapingCampaign;
 use App\Support\MasquageCoordonnees;
 use App\Support\PanneSansCoordonnee;
 use App\Support\TracePanne;
+use App\Support\UnSeulGeste;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -138,7 +139,7 @@ class ScrapingCampaignsController extends ApiController
             ? 'scheduled'
             : 'draft';
 
-        $campaign = ScrapingCampaign::create([
+        $creer = fn (): ScrapingCampaign => ScrapingCampaign::create([
             'workspace_id' => $workspaceId,
             'created_by' => $user->id,
             'name' => $validated['name'],
@@ -154,7 +155,15 @@ class ScrapingCampaignsController extends ApiController
             'expires_at' => $validated['expires_at'] ?? null,
         ]);
 
-        return response()->json(new ScrapingCampaignResource($campaign), 201);
+        // Un double clic sur « Créer » rend la collecte du premier clic, sans en créer une seconde.
+        return UnSeulGeste::executer($r, 'collecte.creer', $workspaceId, static function () use ($creer): array {
+            $campaign = $creer();
+
+            return [response()->json(new ScrapingCampaignResource($campaign), 201), (string) $campaign->id];
+        }, static fn (string $id): JsonResponse => response()->json(
+            new ScrapingCampaignResource(ScrapingCampaign::query()->where('workspace_id', $workspaceId)->findOrFail((int) $id)),
+            201,
+        ));
     }
 
     /**
@@ -242,11 +251,22 @@ class ScrapingCampaignsController extends ApiController
      * @OA\Post(path="/campaigns/{id}/start", tags={"Campaigns"}, summary="Démarre une campagne draft|scheduled",
      *     security={{"sanctumCookie":{}}})
      */
-    public function start(ScrapingCampaign $campaign): JsonResponse
+    public function start(Request $r, ScrapingCampaign $campaign): JsonResponse
     {
         if (! $this->belongsToCurrentWorkspace($campaign)) {
             abort(404);
         }
+
+        // Le second clic attend, puis relit la collecte partie : ni second départ, ni « impossible de démarrer ».
+        return UnSeulGeste::executer($r, 'collecte.lancer', (string) $campaign->workspace_id, function () use ($campaign): array {
+            $reponse = $this->demarrer($campaign->refresh());
+
+            return [$reponse, $reponse->isSuccessful() ? (string) $campaign->id : null];
+        }, fn (): JsonResponse => $this->ok(new ScrapingCampaignResource($campaign->refresh())));
+    }
+
+    private function demarrer(ScrapingCampaign $campaign): JsonResponse
+    {
         if (! $campaign->canStart()) {
             return response()->json([
                 'error' => 'invalid_state',

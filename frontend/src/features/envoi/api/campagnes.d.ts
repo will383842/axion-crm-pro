@@ -387,11 +387,11 @@ export interface components {
             messages: number;
             motifs: {
                 /**
-                 * @description Codes de `App\Envoi\Liens\MotifLien`, plus `autre`. Les trois derniers avant `autre` tiennent à l'état de l'hôte : rien
-                 *     à corriger ni à autoriser.
+                 * @description Codes de `App\Envoi\Liens\MotifLien`, plus `autre`. `hote_suspendu`, `lien_injoignable` et `controle_en_attente` tiennent à
+                 *     l'état de l'hôte : rien à corriger ni à autoriser. `champ_a_corriger` : un champ du message est mal écrit, sans rapport avec un lien.
                  * @enum {string}
                  */
-                code: "premier_message" | "hors_domaine" | "site_principal" | "raccourcisseur" | "traqueur" | "liste_noire" | "illisible" | "variable" | "hote_suspendu" | "lien_injoignable" | "controle_en_attente" | "autre";
+                code: "premier_message" | "hors_domaine" | "site_principal" | "raccourcisseur" | "traqueur" | "liste_noire" | "illisible" | "variable" | "hote_suspendu" | "lien_injoignable" | "controle_en_attente" | "champ_a_corriger" | "autre";
                 hote: string | null;
             }[];
             prochain_essai_le: components["schemas"]["Horodatage"];

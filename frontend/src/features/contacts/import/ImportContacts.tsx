@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button, Modal, useFermetureRetenue } from '@/components/ui';
 import { api, GESTE_PERDU, reponsePerdue } from '@/lib/api';
+import { useCleDeGeste } from '@/hooks/useCleDeGeste';
 import { ChampSaisie } from '../ajout-rapide/ChampSaisie';
 import {
   CHAMPS_IMPORT,
@@ -111,8 +112,12 @@ function FenetreImport({ open, onClose, intervalleMs = 700 }: Props) {
     onError: (e) => setMessage(erreursDeChamps(e)[0] ?? messageServeur(e) ?? 'Le contrôle n’a pas pu se faire.'),
   });
 
+  const geste = useCleDeGeste();
   const lancer = useMutation({
-    mutationFn: async () => (await api.post<TravailImport>('/crm/contacts/import', { lignes, nom_fichier: nomFichier }, DELAI)).data,
+    mutationFn: async () => {
+      const corps = { lignes, nom_fichier: nomFichier };
+      return (await api.post<TravailImport>('/crm/contacts/import', corps, { ...DELAI, ...geste.pour(corps) })).data;
+    },
     onSuccess: (t) => {
       setTravail(t);
       setMessage(null);

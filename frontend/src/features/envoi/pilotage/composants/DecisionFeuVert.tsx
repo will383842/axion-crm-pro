@@ -23,14 +23,15 @@ const CLE = ['envoi', 'feu-vert'];
 
 const quand = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
 
-function useProprietaire(): boolean {
+/** `null` : droits pas encore lus. Le serveur reste l'autorité ; ici on ne fait que choisir quoi montrer. */
+export function useProprietaire(): boolean | null {
   const { data } = useQuery({
     queryKey: ['auth', 'me'],
     queryFn: async () => (await api.get<{ roles?: string[]; permissions?: string[] }>('/auth/me')).data,
     retry: false,
     staleTime: 5 * 60 * 1000,
   });
-  return permissionsDe(data).has(PERMISSION_GERER_ESPACE);
+  return data === undefined ? null : permissionsDe(data).has(PERMISSION_GERER_ESPACE);
 }
 
 /** `actuelle` : la dernière décision relue ; après une réponse perdue, elle dit si la nôtre est enregistrée. */

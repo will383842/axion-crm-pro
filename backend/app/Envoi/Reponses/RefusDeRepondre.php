@@ -54,13 +54,14 @@ final class RefusDeRepondre
      *
      * @param  LigneReponse  $l
      * @param  \Closure(list<int>): list<string>  $adressesDesPersonnes  fiches => empreintes des adresses de leurs réponses
+     * @param  \Closure(): list<LigneReponse>  $maillons  les réponses reçues avant celle-ci dans la conversation : un refus qui en ferme une ferme celle-ci
      * @param  bool  $verrouiller  pour réserver un départ : prend, jusqu'à la fin de la transaction, les verrous de tous ces refus ({@see VerrouDuRefus})
      * @return key-of<self::PHRASES>|null
      */
-    public function motif(string $ws, object $l, \Closure $adressesDesPersonnes, bool $verrouiller = false): ?string
+    public function motif(string $ws, object $l, \Closure $adressesDesPersonnes, \Closure $maillons, bool $verrouiller = false): ?string
     {
         try {
-            return DB::transaction(fn (): ?string => $this->lire($ws, $l, $adressesDesPersonnes, $verrouiller)); // point de reprise : une lecture en échec n'avorte rien d'autre
+            return DB::transaction(fn (): ?string => $this->lire($ws, [$l, ...$maillons()], $adressesDesPersonnes, $verrouiller)); // point de reprise : une lecture en échec n'avorte rien d'autre
         } catch (\Throwable $e) {
             // Le message d'une erreur SQL porte les adresses lues : seule sa classe est notée.
             Log::error('envoi.repondre_opposition_illisible : réponse refusée par défaut.', ['workspace_id' => $ws, 'classe' => $e::class]);
@@ -70,13 +71,13 @@ final class RefusDeRepondre
     }
 
     /**
-     * @param  LigneReponse  $l
+     * @param  non-empty-list<LigneReponse>  $lignes  la réponse, puis celles qui l'ont précédée
      * @param  \Closure(list<int>): list<string>  $adressesDesPersonnes
      * @return key-of<self::PHRASES>|null
      */
-    private function lire(string $ws, object $l, \Closure $adressesDesPersonnes, bool $verrouiller): ?string
+    private function lire(string $ws, array $lignes, \Closure $adressesDesPersonnes, bool $verrouiller): ?string
     {
-        $qui = $this->aJuger($ws, $l, $adressesDesPersonnes);
+        $qui = $this->toutes($ws, $lignes, $adressesDesPersonnes);
         // Les verrous d'abord, les registres ensuite. La liste est relue sous ses verrous, jusqu'à ne plus changer.
         for ($pris = [], $lectures = 1; $verrouiller && ($manquants = array_diff(self::cles($ws, $qui), $pris)) !== []; $lectures++) {
             if ($lectures >= self::LECTURES) {
@@ -86,7 +87,7 @@ final class RefusDeRepondre
                 VerrouDuRefus::essayer($cle) || throw new \RuntimeException('Un refus de cette personne est en train de s’écrire.');
             }
             $pris = [...$pris, ...$manquants];
-            $qui = $this->aJuger($ws, $l, $adressesDesPersonnes);
+            $qui = $this->toutes($ws, $lignes, $adressesDesPersonnes);
         }
 
         $statut = app(StatutOpposition::class);
@@ -101,19 +102,40 @@ final class RefusDeRepondre
             return 'adresse_fermee'; // seuls restent les rebonds et la syntaxe
         }
 
-        return $qui['doute'] && ! $l->doute_leve ? 'origine_introuvable' : null;
+        return $qui['doute'] && ! $lignes[0]->doute_leve ? 'origine_introuvable' : null;
+    }
+
+    /**
+     * `aJuger` pour toute la conversation, chaque réponse avec les mêmes règles. Le doute levé sur l'une d'elles ne vaut que pour elle.
+     *
+     * @param  non-empty-list<LigneReponse>  $lignes
+     * @param  \Closure(list<int>): list<string>  $adressesDesPersonnes
+     * @return Qui
+     */
+    private function toutes(string $ws, array $lignes, \Closure $adressesDesPersonnes): array
+    {
+        $conversations = $this->effets->inscriptionsParLot($ws, $lignes);
+        $qui = $this->aJuger($ws, $lignes[0], $conversations[(int) $lignes[0]->id], $adressesDesPersonnes);
+        foreach (array_slice($lignes, 1) as $l) {
+            $elle = $this->aJuger($ws, $l, $conversations[(int) $l->id], $adressesDesPersonnes);
+            $qui = ['adresses' => $qui['adresses'] + $elle['adresses'], 'proches' => [...$qui['proches'], ...$elle['proches']], 'autres' => [...$qui['autres'], ...$elle['autres']],
+                'profils' => [...$qui['profils'], ...$elle['profils']], 'sirens' => array_values(array_unique([...$qui['sirens'], ...$elle['sirens']])), 'doute' => $qui['doute'] || ($elle['doute'] && ! $l->doute_leve)];
+        }
+
+        return $qui;
     }
 
     /**
      * Tout ce dont un refus fermerait cette réponse. Aucun registre d'opposition n'est lu ici.
      *
      * @param  LigneReponse  $l
+     * @param  list<string>  $conversation  ses inscriptions
      * @param  \Closure(list<int>): list<string>  $adressesDesPersonnes
      * @return Qui
      */
-    private function aJuger(string $ws, object $l, \Closure $adressesDesPersonnes): array
+    private function aJuger(string $ws, object $l, array $conversation, \Closure $adressesDesPersonnes): array
     {
-        $inscriptions = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('id', $this->effets->conversation($ws, $l))
+        $inscriptions = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('id', $conversation)
             ->get(['contact_id', 'entreprise_id', 'empreinte_adresse', 'repli_generique']);
         $liees = array_filter([$l->contact_id, ...$inscriptions->pluck('contact_id')->all()]);
         // Adresse d'origine sans inscription : aucune ne dit de qui elle est. Les fiches qui la portent comptent alors comme liées (entreprise, alias, autres réponses).

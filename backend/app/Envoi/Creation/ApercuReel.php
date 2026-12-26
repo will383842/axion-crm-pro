@@ -113,7 +113,7 @@ final class ApercuReel
     {
         $this->saisie($ws, $brouillonId);
         $noms = array_values(array_unique($noms));
-        $connus = array_values(array_intersect($noms, VariablesMessage::NOMS));
+        $connus = array_values(array_intersect($noms, VariablesMessage::noms()));
         $manquants = array_fill_keys($noms, 0);
         $sur = 0;
         $partiel = false;
@@ -149,7 +149,7 @@ final class ApercuReel
      */
     private function valeurs(string $ws, array $ids, array $noms): array
     {
-        $noms = array_values(array_intersect($noms, VariablesMessage::NOMS));
+        $noms = array_values(array_intersect($noms, VariablesMessage::noms()));
         if ($ids === [] || $noms === []) {
             return [];
         }

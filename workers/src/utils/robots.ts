@@ -1,4 +1,4 @@
-import { robotsAutorise } from '../collecte/executeur';
+import { robotsAutorise } from './regle-robots';
 import { ensureSsrf } from './ssrf-guard';
 
 /** Un GET sans suivre la redirection : `vers` porte l'en-tête Location. */
@@ -6,13 +6,14 @@ export type LireRobots = (url: string) => Promise<{ statut: number; corps: strin
 
 const SAUTS_MAX = 3;
 
-/** Le robots.txt d'une origine ; `null` = illisible, donc rien n'est visité. Absent (4xx) = tout est permis. */
+/** Le robots.txt d'une origine ; `null` = illisible, donc rien n'est visité. Absent (4xx) = tout est permis ; partiel (206) = illisible. */
 async function contenu(origine: string, lire: LireRobots): Promise<string | null> {
   let url = `${origine}/robots.txt`;
   try {
     for (let saut = 0; saut <= SAUTS_MAX; saut++) {
       await ensureSsrf(url);
       const r = await lire(url);
+      if (r.statut === 206) return null;
       if (r.statut >= 200 && r.statut < 300) return r.corps;
       if (r.statut >= 400 && r.statut < 500) return '';
       if (r.statut >= 500 || !r.vers) return null;

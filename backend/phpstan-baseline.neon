@@ -1,7 +1,7 @@
 # =============================================================================
 # BASELINE PHPStan — dette figée le 2026-08-13, dégonflée le 2026-08-18
 # =============================================================================
-# ÉTAT COURANT (2026-08-18) : 164 entrées / 179 erreurs, niveau 8.
+# ÉTAT COURANT (2026-08-18) : 162 entrées / 177 erreurs, niveau 8.
 # Ces deux nombres sont FIGÉS dans un test Pest — cf.
 # tests/Unit/PhpstanBaselineNeGrossitPasTest.php. Ils ne peuvent que DÉCROÎTRE ;
 # quand tu les fais baisser, mets à jour le test dans le MÊME commit.
@@ -950,18 +950,6 @@ parameters:
 			identifier: larastan.noEnvCallsOutsideOfConfig
 			count: 1
 			path: app/Services/Proxies/WebshareProvider.php
-
-		-
-			message: '#^Method App\\Services\\Rgpd\\GdprPortabilityService\:\:export\(\) return type has no value type specified in iterable type array\.$#'
-			identifier: missingType.iterableValue
-			count: 1
-			path: app/Services/Rgpd/GdprPortabilityService.php
-
-		-
-			message: '#^Parameter \#1 \$value of static method Illuminate\\Support\\Facades\\Crypt\:\:encryptString\(\) expects string, string\|false given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/Rgpd/GdprPortabilityService.php
 
 		-
 			message: '#^Method App\\Services\\Rotations\\SearchEngineRotator\:\:pick\(\) should return array\{slug\: string, name\: string, base_url\: string, weight\: int\}\|null but returns array\.$#'

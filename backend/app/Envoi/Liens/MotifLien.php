@@ -3,6 +3,7 @@
 namespace App\Envoi\Liens;
 
 use App\Envoi\Message\MessageRefuse;
+use App\Envoi\Message\VariablesMessage;
 
 /**
  * ENV-L5B — SEUL endroit où vivent le préfixe d'un refus de contenu noté sur l'inscription et les motifs liés aux liens.
@@ -25,6 +26,8 @@ enum MotifLien: string
     case LienInjoignable = 'lien_injoignable';
     /** Aucun contrôle favorable récent : le message attend le prochain contrôle. */
     case ControleEnAttente = 'controle_en_attente';
+    /** Pas un lien : un champ inconnu ou mal écrit dans le message. Jamais autorisable. */
+    case ChampACorriger = 'champ_a_corriger';
 
     /** Début de `envoi_inscriptions.derniere_erreur` pour un refus de contenu. */
     public const PREFIXE = 'Contenu refusé : ';
@@ -54,6 +57,7 @@ enum MotifLien: string
             self::HoteSuspendu => 'Hôte suspendu (liste noire)',
             self::LienInjoignable => 'Lien injoignable',
             self::ControleEnAttente => 'Hôte sans contrôle favorable récent',
+            self::ChampACorriger => rtrim(VariablesMessage::MOTIF, ' :'),
         };
     }
 

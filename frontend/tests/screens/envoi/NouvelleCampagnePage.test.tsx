@@ -63,7 +63,7 @@ describe('NouvelleCampagnePage', () => {
     expect(screen.getByText('388')).toBeVisible();
   });
 
-  it('un champ obligatoire vide bloque l’étape 2, puis une valeur de repli la débloque', async () => {
+  it('un message au champ mal écrit ne se choisit pas ; déjà choisi, il bloque l’étape 2 et l’écran dit quoi écrire', async () => {
     demoDb.messagesTypes.ajouter({
       id: 'msg-test-rdv',
       nom: 'Prise de rendez-vous',
@@ -71,18 +71,46 @@ describe('NouvelleCampagnePage', () => {
       utilise_par: 0,
       versions: [{ numero: 1, objet: 'Un rendez-vous ?', objet_b: null, corps: 'Bonjour {prénom},\n\nPrenez rendez-vous : {lien_rdv}\n\nClaire', modifie_le: '2027-01-11T10:00:00.000Z' }],
     });
-    const { user } = await ouvrir();
+    // Brouillon d'avant la règle : le premier message y est déjà choisi, et le serveur le refuse.
+    const refus = http.post('*/envoi/creation/champs', async ({ request }) => {
+      const { sequence } = (await request.json()) as { sequence: Array<{ message_id: string }> };
+      return HttpResponse.json({ champs: [], bloquants: 0, a_corriger: sequence[0]!.message_id === 'msg-1' ? ['Champ à corriger : “{prénom}”. Écrivez {{prenom|Madame, Monsieur}} à la place.'] : [] });
+    });
+    await renderScreen(<NouvelleCampagnePage />, { path: CHEMIN, url: `${CHEMIN}?etiquette=salon-artisans-2026`, handlers: [refus, ...handlers], landingRoutes: ['/envoi/campagnes/$campagneId'] });
+    const user = userEvent.setup();
     await continuer(user, /Continuer : message/);
-    await user.selectOptions(await screen.findByLabelText('Message 1'), 'msg-test-rdv');
+    expect(await screen.findByRole('option', { name: 'Prise de rendez-vous (champ à corriger)' })).toBeDisabled();
+    expect(await screen.findByText(/Écrivez \{\{prenom\|Madame, Monsieur\}\} à la place/)).toBeVisible();
     await continuer(user, /Continuer : quand/);
-
-    const alerte = await screen.findByRole('alert');
-    expect(alerte).toHaveTextContent(/lien_rdv/);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Un champ de vos messages est mal écrit');
     expect(screen.queryByRole('heading', { name: 'Quand et par où ?' })).not.toBeInTheDocument();
 
-    await user.type(screen.getByLabelText(/Valeur de repli : \{lien_rdv\}/), 'https://rdv.example/axion');
+    await user.selectOptions(screen.getByLabelText('Message 1'), 'msg-2');
+    await waitFor(() => { expect(screen.queryByText(/ne peuvent pas partir/)).not.toBeInTheDocument(); });
     await continuer(user, /Continuer : quand/);
     expect(await screen.findByRole('heading', { name: 'Quand et par où ?' })).toBeVisible();
+  });
+
+  it('la valeur de repli montrée est celle écrite dans le message, sans case qui n’aurait aucun effet', async () => {
+    const { user } = await ouvrir();
+    await continuer(user, /Continuer : message/);
+    expect(await screen.findByText('Valeur de repli, écrite dans le message : « Madame, Monsieur ».')).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: /repli/i })).not.toBeInTheDocument();
+  });
+
+  it('m8 : messages types illisibles, l’étape 1 le dit et « Réessayer » les relit sans perdre la saisie', async () => {
+    let panne = true;
+    const lecture = http.get('*/envoi/messages', () => (panne ? HttpResponse.json({ message: 'panne' }, { status: 500 }) : undefined));
+    await renderScreen(<NouvelleCampagnePage />, { path: CHEMIN, url: `${CHEMIN}?etiquette=salon-artisans-2026`, handlers: [lecture, ...handlers], landingRoutes: ['/envoi/campagnes/$campagneId'] });
+    const user = userEvent.setup();
+    const alerte = await screen.findByText(/Vos messages types n’ont pas pu être lus/, {}, { timeout: 5000 });
+    expect(alerte.closest('[role="alert"]')).not.toBeNull();
+    await user.type(screen.getByLabelText('Nom de la campagne'), ' bis');
+    panne = false;
+    screen.getByRole('button', { name: 'Réessayer' }).focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => { expect(screen.queryByText(/n’ont pas pu être lus/)).not.toBeInTheDocument(); });
+    expect(screen.getByLabelText('Nom de la campagne')).toHaveValue('Campagne salon-artisans-2026 bis');
   });
 
   it('« Demain 9:00 » règle le départ', async () => {

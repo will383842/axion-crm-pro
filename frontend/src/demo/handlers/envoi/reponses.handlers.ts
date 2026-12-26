@@ -452,6 +452,9 @@ export const handlers: HttpHandler[] = [
     const modele = typeof corps['raccourci_id'] === 'string' ? z.raccourcis.trouver(corps['raccourci_id']) : undefined;
     const texte = (typeof corps['corps'] === 'string' ? corps['corps'] : '').trim() || modele?.corps || '';
     if (texte === '') return erreur(422, 'message_vide', 'Écrivez votre réponse avant de l’envoyer.');
+    // Comme le serveur : un champ resté à remplir ne part jamais tel quel.
+    const champ = /\{[^{}\r\n]{1,80}\}/u.exec(texte);
+    if (champ) return erreur(422, 'champ_a_remplir', `Votre texte contient un champ à remplir : ${champ[0]}. Écrivez la valeur à sa place, puis renvoyez.`);
     // Comme le serveur : la même clé redemande le même envoi, déjà fait.
     const cle = typeof corps['cle_rejeu'] === 'string' ? corps['cle_rejeu'] : null;
     if (cle !== null && z.messages.filtrer((m) => m.reponse_id === String(r.id) && m.cle_rejeu === cle).length > 0) return HttpResponse.json(apresGeste(r, null));

@@ -20,6 +20,8 @@ final class LecteurVariablesDb implements LecteurVariables
         'fonction' => 'c.title',
         'organisation' => "COALESCE(NULLIF(btrim(o.enseigne), ''), o.denomination)",
         'ville' => 'o.city',
+        // La signature de l'espace (la dernière version de l'identité fait foi), la même pour tous.
+        'signature' => '(SELECT i.signature FROM envoi_identite_versions i WHERE i.workspace_id = c.workspace_id ORDER BY i.id DESC LIMIT 1)',
     ];
 
     public function pourContacts(string $ws, array $contactIds, array $noms): array

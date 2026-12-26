@@ -41,6 +41,27 @@ test.describe('DM2-REP — réponses', () => {
     await passage360(page);
   });
 
+  for (const largeur of [1440, 390]) {
+    test(`répondre à ${largeur} px, au clavier : refus expliqué, texte gardé, puis envoi`, async ({ page }) => {
+      await page.setViewportSize({ width: largeur, height: 844 });
+      await ouvrirDemo(page, '/envoi/reponses', { offre: 'envoi' });
+      await page.getByRole('list', { name: 'Réponses à traiter' }).getByRole('button', { name: /Paul Morin/ }).click();
+      await expect(page.getByText('Part entre 8 h et 19 h, heure de Paris')).toBeVisible();
+      const zone = page.getByRole('textbox', { name: 'Votre réponse' });
+      await zone.fill('Bonjour {prénom}, merci.');
+      const envoyer = page.getByRole('button', { name: 'Envoyer la réponse' });
+      await envoyer.press('Enter');
+      await expect(page.getByRole('alert').filter({ hasText: 'champ à remplir : {prénom}' })).toBeVisible();
+      await expect(zone).toHaveValue('Bonjour {prénom}, merci.');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await zone.fill('Bonjour Paul, merci.');
+      await envoyer.press('Enter');
+      await expect(page.getByRole('list', { name: 'Fil de la conversation' })).toContainText('Bonjour Paul, merci.');
+      await expect(zone).toHaveValue('');
+      await controleAxe(page);
+    });
+  }
+
   test('STOP confirmé : mis à l’écart des envois, rien n’est supprimé', async ({ page }) => {
     await ouvrirDemo(page, '/envoi/reponses', { offre: 'envoi' });
     await page.getByRole('list', { name: 'Réponses à traiter' }).getByRole('button', { name: /Paul Morin/ }).click();

@@ -151,6 +151,15 @@ final class DkimTest extends PasserelleTestCase
         $this->refus($this->generer(['selecteur' => 'autre']), 409, 'commande_id_deja_utilise');
     }
 
+    public function test_meme_commande_id_pour_un_autre_domaine_ou_un_autre_role_refuse(): void
+    {
+        $this->ecrireListe([self::WS_A => [self::DOMAINE, 'second.example.test']]); // les deux sont permis : seule l'empreinte de la commande les distingue
+        $this->assertSame(200, $this->generer()->statut);
+        $this->refus($this->generer(['domaine' => 'second.example.test']), 409, 'commande_id_deja_utilise');
+        $this->refus($this->generer(['role' => 'secours']), 409, 'commande_id_deja_utilise');
+        $this->assertDirectoryDoesNotExist($this->cles.'/second.example.test');
+    }
+
     public function test_jamais_d_ecrasement(): void
     {
         $this->generer();
@@ -186,6 +195,38 @@ final class DkimTest extends PasserelleTestCase
         $this->assertFalse($poser->invoke($c, $this->cles.'/x.pem', 'deux'));
         $this->assertSame('un', file_get_contents($this->cles.'/x.pem'));
         $this->assertSame(['x.pem'], $this->fichiers());
+    }
+
+    /**
+     * Un fichier apparu PENDANT le tirage de la clé (après le contrôle « existe déjà », malgré le verrou) reste intact : refus 409.
+     * L'intrus est un vrai processus ; s'il arrive trop tard, le tour ne compte pas et on recommence.
+     */
+    public function test_cle_apparue_pendant_le_tirage_jamais_remplacee(): void
+    {
+        $intrus = 'echo "pret\n"; $d = $argv[1]; $fin = microtime(true) + 10; while (microtime(true) < $fin && ! is_file("$d/axion.commande")) { usleep(50); clearstatcache(); }'
+            .' $f = @fopen("$d/axion.pem", "x"); if ($f) { fwrite($f, "intrus"); } echo $f ? "pose" : "tard";';
+        for ($tour = 0; $tour < 40; $tour++) {
+            $dossier = $this->cles."-intrus-{$tour}";
+            $p = proc_open([PHP_BINARY, '-r', $intrus, '--', $dossier.'/'.self::DOMAINE], [1 => ['pipe', 'w']], $tubes);
+            $this->assertIsResource($p);
+            fgets($tubes[1]); // l'intrus tourne déjà
+            try {
+                (new CreationCles($dossier, $this->liste))->creer(self::WS_A, self::ID_1, self::DOMAINE, 'axion', 'principal');
+                $recu = 'creee';
+            } catch (\Passerelle\Dkim\RefusDkim $e) {
+                $recu = $e->getCode().' '.$e->getMessage();
+            }
+            $pose = stream_get_contents($tubes[1]) === 'pose';
+            proc_close($p);
+            $contenu = file_get_contents($dossier.'/'.self::DOMAINE.'/axion.pem');
+            self::vider($dossier);
+            if ($pose) {
+                $this->assertSame(['409 cle_deja_presente', 'intrus'], [$recu, $contenu]);
+
+                return;
+            }
+        }
+        $this->fail('L’intrus n’est jamais arrivé à temps : le test ne prouve rien.');
     }
 
     public function test_domaine_hors_liste_refuse_et_signale(): void

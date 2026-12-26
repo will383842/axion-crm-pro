@@ -84,6 +84,11 @@ final class RegistreMemoire implements RegistreInjections
         $this->pausesPosees[$workspaceId] = ($this->pausesPosees[$workspaceId] ?? 0) + ($pause ? 1 : 0);
     }
 
+    public function ouvertAuxTemoins(string $workspaceId): bool
+    {
+        return false;
+    }
+
     public function repere(string $workspaceId): int
     {
         return $this->pausesPosees[$workspaceId] ?? 0;

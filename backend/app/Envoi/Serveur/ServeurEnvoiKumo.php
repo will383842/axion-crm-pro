@@ -115,7 +115,7 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, RepriseDatee, ServeurE
                 return $decision;
             }
         }
-        if ($this->registre->enPause($this->workspaceId)) {
+        if ($this->registre->enPause($this->workspaceId) && ! ($message->essaiTemoin && $this->registre->ouvertAuxTemoins($this->workspaceId))) {
             return ResultatInjection::reporte(($this->horloge)()->modify('tomorrow'));
         }
 

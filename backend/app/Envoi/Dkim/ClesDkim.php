@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Dkim;
 
+use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Dns\PlanDns;
 use App\Envoi\FeuVert\DecisionFeuVert;
 use App\Envoi\FeuVert\ListeFeuVert;
@@ -28,7 +29,7 @@ final class ClesDkim
     private const INDISPONIBLE = [
         'serveur_non_configure' => 'La création des clés n’est pas disponible : aucun serveur d’envoi n’est configuré pour cet espace.',
         'envoi_eteint' => 'La création des clés n’est pas disponible : la liaison avec le serveur d’envoi est éteinte.',
-        'code_non_disponible' => 'La création des clés n’est pas disponible : le code de confirmation envoyé au propriétaire n’est pas encore en service.',
+        'code_non_disponible' => 'La création des clés n’est pas disponible : le code de confirmation ne peut pas être envoyé au propriétaire par courriel. Prévenez l’administrateur.',
     ];
 
     /** Mots de la passerelle => refus de la console. Tout autre mot est une panne, jamais recopié. */
@@ -46,6 +47,7 @@ final class ClesDkim
         private readonly CodeProprietaire $code,
         private readonly DecisionFeuVert $decision,
         private readonly ListeFeuVert $feuVert,
+        private readonly DepotSocle $commandes,
     ) {}
 
     /**
@@ -75,8 +77,11 @@ final class ClesDkim
     /** @throws RefusDkim */
     public function demanderCode(string $ws, string $userId, int $domaineId, string $role): void
     {
-        $this->exigerCreable($ws, $this->domaine($ws, $domaineId), $role);
-        if (! $this->code->envoyer($ws, $userId, self::geste($domaineId, $role))) {
+        $domaine = $this->domaine($ws, $domaineId);
+        $this->exigerCreable($ws, $domaine, $role);
+        $selecteur = $this->selecteur($ws, $domaine, $role);
+        $quoi = 'créer la clé DKIM ' . ($role === 'secours' ? 'de secours' : 'principale') . " du domaine {$domaine} (sélecteur « {$selecteur} »)";
+        if (! $this->code->envoyer($ws, $userId, self::geste($domaineId, $domaine, $role, $selecteur), $quoi)) {
             throw new RefusDkim('courriel_indisponible', 'Le code n’a pas pu partir : réessayez dans quelques minutes.', 503);
         }
         $this->journal('code_demande', $ws, $userId, $domaineId, $role);
@@ -92,19 +97,30 @@ final class ClesDkim
             if ($code === '') {
                 throw new RefusDkim('code_requis', 'Saisissez le code reçu par le propriétaire de l’espace.', 403);
             }
-            if (! $this->code->verifier($ws, $userId, self::geste($domaineId, $role), $code)) {
+            if (! $this->code->verifier($ws, $userId, self::geste($domaineId, $domaine, $role, $selecteur), $code)) {
                 throw new RefusDkim('code_refuse', 'Code faux, expiré ou déjà utilisé : demandez-en un autre.', 403);
             }
-            $commandeId = $this->demande($ws, $userId, $domaine, $role, $selecteur);
+            [$commandeId, $tentative] = $this->demande($ws, $userId, $domaine, $role, $selecteur);
             $this->journal('demandee', $ws, $userId, $domaineId, $role);
+            $panne = null;
             try {
                 $r = $this->client->genererDkim($ws, $source, $commandeId, $domaine, $selecteur, $role);
-            } catch (ServeurEnvoiRefuse) {
+            } catch (\Throwable $e) {
                 $r = ['erreur' => null];
+                $panne = $e;
             }
             if (! isset($r['publique'])) {
-                [$erreur, $message] = self::REFUS[$r['erreur'] ?? ''] ?? ['serveur_injoignable', 'Le serveur d’envoi n’a pas donné de réponse valable. Refaites la demande : si la clé a été créée, elle sera retrouvée.'];
-                throw new RefusDkim($erreur, $message, $erreur === 'serveur_injoignable' ? 503 : 409);
+                $refus = self::REFUS[$r['erreur'] ?? ''] ?? null;
+                if ($refus !== null) {
+                    $this->commandes->journaliser($ws, ListeFeuVert::DKIM_REFUSEE, $userId, $tentative); // refus certain : rien n'a été créé
+                    throw new RefusDkim($refus[0], $refus[1]);
+                }
+                // Issue inconnue : la clé existe peut-être. L'envoi se ferme tout de suite, sans attendre que la demande soit refaite.
+                $this->retirerFeuVert($ws, 'Création d’une clé DKIM restée sans réponse : refaire la demande, puis un essai à blanc.', $auteur);
+                if ($panne !== null && ! $panne instanceof ServeurEnvoiRefuse) {
+                    throw $panne;
+                }
+                throw new RefusDkim('serveur_injoignable', 'Le serveur d’envoi n’a pas donné de réponse valable. Par prudence, le feu vert est retiré. Refaites la demande : si la clé a été créée, elle sera retrouvée.', 503);
             }
         } catch (RefusDkim $e) {
             $this->journal('refusee', $ws, $userId, $domaineId, $role, ['motif' => $e->erreur]);
@@ -121,8 +137,18 @@ final class ClesDkim
             DecisionFeuVert::verrouiller($ws);
             $ecrite = DB::table('envoi_dkim_publiques')->where('workspace_id', $ws)->where('commande_id', $commandeId)->whereNull('publique')
                 ->update(['publique' => $publique, 'recue_le' => now()]);
-            if ($ecrite === 1 && ($this->feuVert->derniereDecision($ws)['decision'] ?? null) === 'accorde') {
-                $this->decision->decider($ws, 'retire', 'Nouvelle clé de signature DKIM : refaire un essai à blanc, puis accorder de nouveau.', $auteur, null);
+            if ($ecrite === 1) {
+                $this->retirerFeuVert($ws, 'Nouvelle clé de signature DKIM : la mettre en service, refaire un essai à blanc, puis accorder de nouveau.', $auteur);
+            }
+        }));
+    }
+
+    private function retirerFeuVert(string $ws, string $motif, string $auteur): void
+    {
+        WorkspaceContext::run($ws, fn () => DB::transaction(function () use ($ws, $motif, $auteur): void {
+            DecisionFeuVert::verrouiller($ws);
+            if (($this->feuVert->derniereDecision($ws)['decision'] ?? null) === 'accorde') {
+                $this->decision->decider($ws, 'retire', $motif, $auteur, null);
             }
         }));
     }
@@ -130,10 +156,15 @@ final class ClesDkim
     /**
      * Demande en attente pour cette clé, réutilisée avec son `commande_id` : si la réponse s'est perdue, le serveur rend la même clé.
      * Sous verrou : deux clics simultanés font une seule demande.
+     *
+     * Chaque tentative est notée AVANT l'appel : tant qu'elle n'a pas reçu un refus certain, l'essai à blanc d'avant ne compte plus et
+     * l'envoi s'arrête ({@see ListeFeuVert}), même si le CRM tombe pendant l'appel.
+     *
+     * @return array{0: string, 1: array<string, string>} le `commande_id` et la tentative, à noter à l'identique si elle est refusée
      */
-    private function demande(string $ws, string $userId, string $domaine, string $role, string $selecteur): string
+    private function demande(string $ws, string $userId, string $domaine, string $role, string $selecteur): array
     {
-        return WorkspaceContext::run($ws, fn (): string => DB::transaction(function () use ($ws, $userId, $domaine, $role, $selecteur): string {
+        return WorkspaceContext::run($ws, fn (): array => DB::transaction(function () use ($ws, $userId, $domaine, $role, $selecteur): array {
             DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ["envoi_dkim|{$ws}|{$domaine}"]);
             $id = DB::table('envoi_dkim_publiques')->where('workspace_id', $ws)->where('domaine', $domaine)->where('role', $role)
                 ->where('selecteur', $selecteur)->whereNull('publique')->orderByDesc('id')->value('commande_id');
@@ -142,7 +173,10 @@ final class ClesDkim
                     'commande_id' => $id = (string) Str::uuid(), 'demande_par' => $userId, 'demande_le' => now()]);
             }
 
-            return (string) $id;
+            $tentative = ['commande_id' => (string) $id, 'domaine' => $domaine, 'role' => $role, 'selecteur' => $selecteur, 'tentative' => (string) Str::uuid()];
+            $this->commandes->journaliser($ws, ListeFeuVert::DKIM_DEMANDEE, $userId, $tentative);
+
+            return [(string) $id, $tentative];
         }));
     }
 
@@ -216,9 +250,10 @@ final class ClesDkim
         return ['type' => 'TXT', 'nom' => $selecteur . '._domainkey.' . $domaine, 'valeur' => $valeur, 'chaines' => PlanDns::decouperTxt($valeur)];
     }
 
-    private static function geste(int $domaineId, string $role): string
+    /** Tout ce que le code autorise : changer l'un de ces mots, c'est une autre demande. L'espace et la personne y sont liés par la table. */
+    private static function geste(int $domaineId, string $domaine, string $role, string $selecteur): string
     {
-        return "dkim|{$domaineId}|{$role}";
+        return "dkim|{$domaineId}|{$domaine}|{$role}|{$selecteur}";
     }
 
     /** @param array<string, string> $contexte */

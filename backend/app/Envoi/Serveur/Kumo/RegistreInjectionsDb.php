@@ -105,6 +105,11 @@ final class RegistreInjectionsDb implements RegistreInjections
         }));
     }
 
+    public function ouvertAuxTemoins(string $workspaceId): bool
+    {
+        return $this->journal()->ouvertAuxTemoins($workspaceId);
+    }
+
     public function repere(string $workspaceId): int
     {
         return $this->journal()->repere($workspaceId);

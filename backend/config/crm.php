@@ -718,4 +718,14 @@ return [
         'medias_region_actif' => (bool) env('CRM_MEDIAS_ENRICHIR_ACTIF', false),
     ],
 
+    /*
+    | EM-15 / EM-16 — boîtes e-mail reliées (`App\Crm\SuiviBoites`). ÉTEINT par défaut, aucune planification.
+    | `cle` : chiffre les mots de passe d'application, 32 octets (« base64:… »), distincte de APP_KEY. Absente, mal formée ou
+    | égale à APP_KEY : rien ne s'enregistre ni ne se lit. Avant d'allumer : docs/envoi/boites-reliees.md.
+    */
+    'suivi_boites' => [
+        'actif' => filter_var(env('CRM_SUIVI_BOITES_ACTIF', false), FILTER_VALIDATE_BOOLEAN) === true,
+        'cle' => (string) env('CRM_SUIVI_BOITES_KEY', ''),
+    ],
+
 ];

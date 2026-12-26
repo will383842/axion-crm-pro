@@ -95,13 +95,16 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
         private readonly ?\Closure $arretPossible = null,
         /** Contrôle des essais aux témoins ; sans lui, un tel message est refusé. */
         private readonly ?PorteTemoins $porteTemoins = null,
+        /** Raison d'une porte fermée ; sans elle, seul l'interrupteur est cité. */
+        private readonly ?\Closure $motifFermeture = null,
     ) {}
 
     public function injecter(MessageAEnvoyer $message): ResultatInjection
     {
         // Porte 1, sans aucun accès base : drapeau éteint => rien ne se passe.
         if (! $this->reel()) {
-            throw EnvoiRefuse::envoiReelInactif();
+            $motif = $this->motifFermeture === null ? null : ($this->motifFermeture)();
+            throw $motif === null ? EnvoiRefuse::envoiReelInactif() : EnvoiRefuse::porteFermee($motif);
         }
         $ws = $message->workspaceId;
         if ($this->contexteCourant !== null && ($this->contexteCourant)() !== $ws) {
@@ -447,7 +450,7 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
     private function battreSiOk(\Closure $sonde): SanteServeur
     {
         if (! $this->reel()) {
-            return new SanteServeur(false, 'envoi réel inactif');
+            return new SanteServeur(false, 'envoi réel inactif' . ($this->motifFermeture === null ? '' : ' : ' . ($this->motifFermeture)()));
         }
         // Homme mort (INF-025, plan 26) : le battement n'est noté que si le serveur répond OK ;
         // 15 minutes sans battement OK = pause de toutes les files (dans la fenêtre d'envoi, la seule où l'on envoie).

@@ -555,7 +555,7 @@ export const handlers: HttpHandler[] = [
       nom,
       etat: 'gris',
       boites: 0,
-      dmarc: 'none',
+      dmarc: null, // jamais lu : inconnu, comme le vrai serveur
       dmarc_prochaine_etape: null,
       listes_noires: 0,
       ajoute_le: maintenant().toISOString(),

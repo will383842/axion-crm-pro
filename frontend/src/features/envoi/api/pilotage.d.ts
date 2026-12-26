@@ -12,7 +12,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Chercher les retours reçus pour une adresse
+         * Chercher les messages partis vers une adresse et les retours reçus
          * @description Recherche par empreinte de l'adresse saisie (aucune adresse n'est stockée ni journalisée).
          *     10 recherches par minute et par compte ; chaque recherche est journalisée (qui, quand, empreinte).
          *     Une adresse inconnue et une adresse d'un autre espace donnent la même réponse vide (aucun oracle) :
@@ -333,13 +333,23 @@ export interface components {
         };
         /** @enum {string} */
         PolitiqueDmarc: "none" | "quarantine" | "reject";
+        /**
+         * @description `echecs` n'est présent que si une lecture a échoué : la liste est alors incomplète et ne prouve jamais que rien n'est parti.
+         *     `depart` : message parti (registre) ; `depart_incertain` : départ commencé, issue inconnue ; `essai_temoin` : essai vers une boîte témoin.
+         */
         RechercheEnvoi: {
             data: {
+                /** @description Adresse de la boîte ; vide si elle n'est pas connue. */
                 boite: string;
+                /** @description Départ d'une campagne : son nom. */
+                campagne?: string;
                 /** @enum {string} */
-                classe: "reponse_humaine" | "auto_reponse" | "desinscription" | "hostile" | "rebond_dur" | "rebond_mou";
+                classe: "depart" | "depart_incertain" | "essai_temoin" | "reponse_humaine" | "auto_reponse" | "desinscription" | "hostile" | "rebond_dur" | "rebond_mou";
+                /** @description Rang du message dans la suite. */
+                etape?: number;
                 recu_le: components["schemas"]["Horodatage"];
             }[];
+            echecs?: ("departs" | "retours")[];
         };
         Resultats: {
             data: components["schemas"]["LigneResultat"][];
@@ -417,7 +427,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Retours reçus pour cette adresse (au plus 50, du plus récent au plus ancien). */
+            /** @description Départs et retours de cette adresse exacte (au plus 50 de chaque), du plus récent au plus ancien. */
             200: {
                 headers: {
                     [name: string]: unknown;

@@ -735,6 +735,9 @@ class CompaniesController extends ApiController
         // lisible en devinant un identifiant (F36-005 / B12-001, S0).
         $this->refuserHorsEspace($company);
 
+        // t3 : la version lue, avant tout attribut ajouté pour l'écran (à renvoyer en `If-Match`).
+        $version = $this->jetonDeVersion($company);
+
         $relations = ['contacts', 'tags'];
         if (Schema::hasTable('health_practitioners')) {
             $relations[] = 'healthPractitioners';
@@ -762,6 +765,8 @@ class CompaniesController extends ApiController
         // Lot O14 — IDCC et OPCO, en lecture seule (`companies_opco`) ; null
         // tant que rien n'est connu pour cette fiche.
         $company->setAttribute('opco', LectureOpco::pourEntreprise((int) $company->getKey(), (string) $company->workspace_id));
+
+        $company->setAttribute('version', $version);
 
         $company->load($relations);
         $this->direLesOppositions($company);

@@ -560,6 +560,7 @@ export interface components {
             ce_qui_passe: string[];
             contacts_vus: number;
             derniere_synchro_le: components["schemas"]["Horodatage"] | null;
+            /** @description `vert` : les contacts viennent d'être lus ; `rouge` : la lecture a échoué. */
             etat: components["schemas"]["EtatFeu"];
         };
         /**

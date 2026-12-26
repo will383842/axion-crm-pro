@@ -48,7 +48,8 @@ export function filtrerPages(pages: PageRecherche[], saisie: string): PageRecher
   if (mots.length === 0) return [];
   return pages.filter((p) => {
     const meule = normaliser([p.libelle, ...p.motsCles].join(' '));
-    return mots.every((m) => meule.includes(m));
+    // « doublons » trouve aussi « doublon ».
+    return mots.every((m) => meule.includes(m) || (m.length > 3 && m.endsWith('s') && meule.includes(m.slice(0, -1))));
   });
 }
 

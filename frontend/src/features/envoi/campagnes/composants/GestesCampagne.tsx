@@ -98,6 +98,18 @@ export function GestesCampagne({ campagne, maintenant, variante, avant, preparat
   const entete = variante === 'entete';
   const nom = (court: string) => (entete ? undefined : `${court} : ${campagne.nom}`);
   const fermer = () => setDialogue(null);
+  // Double clic sur un geste : le second clic tombe sur la fenêtre qui vient de s'ouvrir (son fond, « Annuler »…). Il ne doit rien y faire.
+  const ouvertLe = useRef(0);
+  const ouvrir = (d: Dialogue) => {
+    ouvertLe.current = Date.now();
+    setDialogue(d);
+  };
+  const ignorerSecondClic = (e: React.MouseEvent) => {
+    if (e.detail > 1 && Date.now() - ouvertLe.current < 800) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
   const conteneur = useRef<HTMLDivElement>(null);
   // Après « Reprendre », le bouton disparaît : le focus passe à « Pause » (ou au groupe de gestes), jamais au vide.
   const apresReprise = () => {
@@ -117,7 +129,7 @@ export function GestesCampagne({ campagne, maintenant, variante, avant, preparat
           </Button>
         ) : null}
         {permis.pause ? (
-          <Button variant="secondary" size="md" className={TACTILE} iconLeft={<Pause className="h-4 w-4" aria-hidden />} aria-label={nom('Pause')} data-geste="pause" onClick={() => setDialogue('pause')}>
+          <Button variant="secondary" size="md" className={TACTILE} iconLeft={<Pause className="h-4 w-4" aria-hidden />} aria-label={nom('Pause')} data-geste="pause" onClick={() => ouvrir('pause')}>
             {entete ? 'Mettre en pause' : 'Pause'}
           </Button>
         ) : null}
@@ -128,26 +140,26 @@ export function GestesCampagne({ campagne, maintenant, variante, avant, preparat
             className={TACTILE}
             iconLeft={<Play className="h-4 w-4" aria-hidden />}
             aria-label={nom('Reprendre')}
-            onClick={() => setDialogue('reprise')}
+            onClick={() => ouvrir('reprise')}
           >
             Reprendre
           </Button>
         ) : null}
         {permis.date ? (
-          <Button variant="secondary" size="md" className={TACTILE} iconLeft={<CalendarClock className="h-4 w-4" aria-hidden />} aria-label={nom('Changer la date')} onClick={() => setDialogue('date')}>
+          <Button variant="secondary" size="md" className={TACTILE} iconLeft={<CalendarClock className="h-4 w-4" aria-hidden />} aria-label={nom('Changer la date')} onClick={() => ouvrir('date')}>
             Changer la date
           </Button>
         ) : null}
-        <Button variant="secondary" size="md" className={TACTILE} iconLeft={<Copy className="h-4 w-4" aria-hidden />} aria-label={nom('Dupliquer')} onClick={() => setDialogue('dupliquer')}>
+        <Button variant="secondary" size="md" className={TACTILE} iconLeft={<Copy className="h-4 w-4" aria-hidden />} aria-label={nom('Dupliquer')} onClick={() => ouvrir('dupliquer')}>
           Dupliquer
         </Button>
         {permis.terminer ? (
-          <Button variant="ghost" size="md" className={TACTILE} iconLeft={<Square className="h-4 w-4" aria-hidden />} aria-label={nom('Terminer')} onClick={() => setDialogue('terminer')}>
+          <Button variant="ghost" size="md" className={TACTILE} iconLeft={<Square className="h-4 w-4" aria-hidden />} aria-label={nom('Terminer')} onClick={() => ouvrir('terminer')}>
             Terminer
           </Button>
         ) : null}
         {permis.arreter ? (
-          <Button variant="ghost" size="md" className={TACTILE} iconLeft={<Ban className="h-4 w-4" aria-hidden />} aria-label={nom('Arrêter')} onClick={() => setDialogue('arreter')}>
+          <Button variant="ghost" size="md" className={TACTILE} iconLeft={<Ban className="h-4 w-4" aria-hidden />} aria-label={nom('Arrêter')} onClick={() => ouvrir('arreter')}>
             Arrêter
           </Button>
         ) : null}
@@ -160,14 +172,14 @@ export function GestesCampagne({ campagne, maintenant, variante, avant, preparat
 
       {dialogue !== null
         ? createPortal(
-            <>
+            <div className="contents" onClickCapture={ignorerSecondClic}>
               {dialogue === 'pause' ? <DialoguePause campagne={campagne} onClose={fermer} /> : null}
               {dialogue === 'reprise' ? <DialogueReprise campagne={campagne} onClose={fermer} onFait={apresReprise} /> : null}
               {dialogue === 'date' ? <DialogueDate campagne={campagne} maintenant={maintenant} onClose={fermer} /> : null}
               {dialogue === 'dupliquer' ? <DialogueDupliquer campagne={campagne} onClose={fermer} /> : null}
               {dialogue === 'terminer' ? <DialogueTerminer campagne={campagne} onClose={fermer} /> : null}
               {dialogue === 'arreter' ? <DialogueArreter campagne={campagne} cles={cles} onClose={fermer} /> : null}
-            </>,
+            </div>,
             document.body,
           )
         : null}

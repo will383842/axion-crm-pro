@@ -500,7 +500,7 @@ export const handlers: HttpHandler[] = [
 
   http.post(api('/envoi/reglages/connexion-crm/tester'), async () => {
     await delai();
-    return HttpResponse.json({ ...ecrire({ crm: { ...lire().crm, etat: 'vert', derniere_synchro_le: maintenant().toISOString() } }).crm, contacts_vus: demoDb.contacts.compter() });
+    return HttpResponse.json({ ...ecrire({ crm: { ...lire().crm, etat: 'vert' } }).crm, contacts_vus: demoDb.contacts.compter() });
   }),
 
   // EM-13 : en démo, seul le code « 123456 » est accepté ; ce qui est saisi n'est ni gardé ni rendu.

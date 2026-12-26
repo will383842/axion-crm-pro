@@ -9,6 +9,7 @@ use App\Crm\Outbound\TransmissionsSortantes;
 use App\Crm\Presse\LienJournalisteContact;
 use App\Crm\Presse\PersonneReelle;
 use App\Crm\Presse\TelephonePresse;
+use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Sites\QuarantaineSite;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Http\Requests\StoreJournalistRequest;
@@ -692,7 +693,9 @@ class JournalistsController extends ApiController
         // l'opposition (point de sauvegarde) ; le rattrapage reprend.
         DB::transaction(function () use ($journalist): void {
             $journalist->update(['opt_out' => true]);
-            $this->signalerOpposition(LienJournalisteContact::opposer((int) $journalist->id), 'opposition_presse', $journalist);
+            $empreintes = LienJournalisteContact::opposer((int) $journalist->id);
+            array_map(MiseAEcart::retenirOppositionPartout(...), $empreintes); // effacée avant : `opt_out` ne dirait que l'effacement
+            $this->signalerOpposition($empreintes, 'opposition_presse', $journalist);
         });
 
         return $this->ok($journalist);

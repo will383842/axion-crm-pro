@@ -31,6 +31,7 @@ import { TachesCrmCard } from './components/TachesCrmCard';
 import { EtiquettesCard, type EtiquetteFiche } from './components/EtiquettesCard';
 import { ListesDeLaFiche } from '@/features/listes/ListesDeLaFiche';
 import { RelationCard } from './components/RelationCard';
+import { CreerAffaire } from '@/features/crm/affaires/CreerAffaire';
 import type { LifecycleStage, RelationType } from '@/features/crm-console/types';
 import { libelleCategorieJuridique } from '@/lib/categories-juridiques';
 import { libelleActivite } from '@/lib/naf-divisions';
@@ -46,6 +47,8 @@ import { EnvoisRecusCard, type EnvoiFiche } from './components/EnvoisRecusCard';
 
 interface CompanyDetail {
   id: number;
+  /** t3 — à renvoyer en `If-Match` avec une modification. */
+  version?: string | null;
   siren: string;
   denomination?: string | null;
   archive_reason?: string | null;
@@ -312,7 +315,7 @@ export function CompanyDetailPage() {
                   </a>
                 ) : c.linkedin_masque === true ? <LinkedinMasque /> : '—'}
               </Item>
-              <Item label="Date création">
+              <Item label="Ajoutée au CRM le">
                 {c.created_at ? new Date(c.created_at).toLocaleDateString('fr-FR') : '—'}
               </Item>
               <Item label="Enrichi le">
@@ -371,13 +374,15 @@ export function CompanyDetailPage() {
         <aside className="space-y-6">
           <RecuDeLaConsoleCard console={c.metadata?.console} contacts={c.contacts} archiveIci={!!c.archive_reason} />
           <RelationCard
-            key={`${c.relation_type ?? 'prospect'}-${c.lifecycle_stage ?? 'nouveau'}-${c.relation_saisie_manuelle_at ?? ''}`}
+            key={c.id}
             companyId={c.id}
             relationType={c.relation_type ?? 'prospect'}
             lifecycleStage={c.lifecycle_stage ?? 'nouveau'}
             saisieManuelleLe={c.relation_saisie_manuelle_at}
             joignabilite={c.joignabilite}
+            version={c.version}
           />
+          <CreerAffaire companyId={c.id} entreprise={name} />
           {c.responsable !== undefined || c.affaire !== undefined ? (
             <SuiviCommercialCard responsable={c.responsable} affaire={c.affaire} />
           ) : null}
@@ -409,12 +414,6 @@ export function CompanyDetailPage() {
                 onClick={() => enrichMut.mutate()}
               >
                 Enrichir maintenant
-              </Button>
-              <Button variant="secondary" size="md" full>
-                Exporter (vCard / VCF)
-              </Button>
-              <Button variant="ghost" size="md" full>
-                Marquer obsolète
               </Button>
             </div>
           </Card>

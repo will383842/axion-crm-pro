@@ -321,6 +321,7 @@ describe('5. autres fenêtres : réponse perdue, ni « échec » ni « fait », 
     ['note', <NoteFiche key="1" personKey="p" />, '/x', 'post', '/crm/persons/p/notes', [], async () => { await cliquer('Ajouter une note'); await saisir('Note', 'ZZ'); await cliquer('Enregistrer'); }, ['Note', 'ZZ']],
     ['contact', <AjoutRapideContact key="2" open onClose={RIEN} />, '/x', 'post', '/crm/contacts', [getJson('/crm/contacts/doublons', { data: [] })], async () => {
       await saisir(/^Nom/, 'ZZ'); await saisir(/^E-mail/, 'zz@example.test');
+      await userEvent.type(fenetre().getByLabelText(/^Organisation/), 'ZZ'); // le serveur refuse un contact sans entreprise (t13)
       await userEvent.selectOptions(fenetre().getByLabelText(/^Provenance/), fenetre().getAllByRole('option')[1]!); await cliquer('Ajouter ce contact');
     }, [/^Nom/, 'ZZ']],
     ['import', <ImportContacts key="3" open onClose={RIEN} />, '/x', 'post', '/crm/contacts/import', [http.post(apiUrl('/crm/contacts/import/controle'), () => HttpResponse.json({ a_creer: 1, refusees: [], doublons: [], sans_provenance: [] }))], async () => {

@@ -161,7 +161,7 @@ final class EligibiliteInformation
         if (DB::table('opt_out')->whereIn('email_hash', $empreintes)->exists() || DB::table('email_suppressions')->whereIn('email_hash', $empreintes)->exists()) {
             return true;
         }
-        $formes = FormesAdresse::variantes($f->email);
+        $formes = FormesAdresse::toutesCasses(FormesAdresse::variantes($f->email));
         $liens = array_column($f->occurrences, 'linkedin_url');
 
         return self::dansUnEspace(static fn (string $espace): bool => app(StatutOpposition::class)->pourLignes($espace, [['email' => $f->email, 'siren' => $f->siren]])[0]['opposee']

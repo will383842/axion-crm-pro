@@ -189,6 +189,8 @@ export const RAISON_ECRIRE_LIBELLES: Record<string, string> = {
 /** Ce que la fiche ajoute à la chronologie d'une personne (champ `fiche` de la réponse). */
 export interface FicheDetail {
   contact_id: number;
+  /** t3 — à renvoyer en `If-Match` ; absente d'une ancienne API et de la démo. */
+  version?: string | null;
   first_name: string;
   last_name: string;
   email: string;

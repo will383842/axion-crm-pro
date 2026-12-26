@@ -10,6 +10,7 @@ use App\Crm\Opposition\StatutOpposition;
 use App\Models\Contact;
 use App\Support\AuditLogger;
 use App\Support\MasquageCoordonnees;
+use Closure;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -28,11 +29,12 @@ final class GestesContact
 
     /**
      * @param  array<string, mixed>  $champs  champs déjà validés (les clés inconnues sont ignorées)
+     * @param  (Closure(Contact): void)|null  $verifier  appelé ligne verrouillée, avant toute écriture ; lever une exception annule tout
      * @return array{etat: 'introuvable'|'doublon'|'champ_non_modifiable'}|array{etat: 'ok', contact: Contact, champs: list<string>, opposition: array{opposee: bool, motifs: list<string>}}
      */
-    public function modifier(string $workspaceId, int $contactId, array $champs): array
+    public function modifier(string $workspaceId, int $contactId, array $champs, ?Closure $verifier = null): array
     {
-        return DB::transaction(function () use ($workspaceId, $contactId, $champs): array {
+        return DB::transaction(function () use ($workspaceId, $contactId, $champs, $verifier): array {
             VerrousContacts::dePersonne($workspaceId, $contactId, is_string($champs['email'] ?? null) ? $champs['email'] : null);
             $ligne = DB::table('contacts')
                 ->where('workspace_id', $workspaceId)
@@ -42,6 +44,9 @@ final class GestesContact
                 ->first();
             if ($ligne === null) {
                 return ['etat' => 'introuvable'];
+            }
+            if ($verifier !== null) {
+                $verifier(Contact::query()->where('workspace_id', $workspaceId)->findOrFail($contactId));
             }
 
             $entreprise = DB::table('companies')->where('workspace_id', $workspaceId)->where('id', $ligne->company_id)->first(['siren', 'lifecycle_stage']);

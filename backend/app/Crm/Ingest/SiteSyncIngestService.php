@@ -4,6 +4,7 @@ namespace App\Crm\Ingest;
 
 use App\Crm\Referentiels\Classement;
 use App\Crm\Relations\PromotionRelation;
+use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Taxonomy;
 use App\Support\WorkspaceContext;
 use Database\Seeders\GovernedTagsSeeder;
@@ -207,8 +208,9 @@ final class SiteSyncIngestService
             // `abonne` n'est de toute façon jamais éligible avec une opposition
             // `business` (`Abonnements::exclureOpposees`).
             $hash = $event->emailHash();
-            if ($scope === 'business' && $hash !== null && PersonnesIngestService::drapeauOuvert()) {
-                $this->personnes->desabonnerSurOpposition($workspaceId, $hash, $event->occurredAt, 'opposition_generale');
+            if ($scope === 'business' && PersonnesIngestService::drapeauOuvert()) {
+                $hash === null || $this->personnes->desabonnerSurOpposition($workspaceId, $hash, $event->occurredAt, 'opposition_generale');
+                MiseAEcart::retenirOpposition($workspaceId, $hash, $event->personKey());
             }
         }
 

@@ -2,6 +2,7 @@
 
 namespace App\Crm\Fiche;
 
+use App\Crm\Rgpd\MiseAEcart;
 use App\Support\WorkspaceContext;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Carbon;
@@ -13,7 +14,7 @@ use Illuminate\Support\Facades\DB;
  *
  * Résultat : `['statut' => 200, 'corps' => …]` ou `['statut' => 404|410|503, 'raison' => …]`.
  * Le journal est écrit AVANT de rendre le texte ; s'il échoue, aucun texte ne sort (503). Un contact mis à l'écart reste
- * lisible (Q3) ; une personne effacée (motif `demande_effacement`) répond 410, mais seulement si le texte demandé est bien le sien (sinon 404 : on n'apprend rien sur une personne étrangère). Le texte n'est jamais écrit dans le journal.
+ * lisible (Q3) ; une personne effacée (motif `demande_effacement`, ou `opposition_puis_effacement` si elle s'était opposée avant) répond 410, mais seulement si le texte demandé est bien le sien (sinon 404 : on n'apprend rien sur une personne étrangère). Le texte n'est jamais écrit dans le journal.
  */
 final class LectureTexte
 {
@@ -75,7 +76,7 @@ final class LectureTexte
     private function efface(string $ws, string $personKey): bool
     {
         return DB::selectOne("SELECT 1 AS x FROM contacts WHERE workspace_id = ? AND person_key = ? AND metadata ->> 'motif' = ? LIMIT 1", [$ws, $personKey, self::MOTIF_EFFACEMENT]) !== null
-            || DB::selectOne('SELECT 1 AS x FROM personnes WHERE workspace_id = ? AND person_key = ? AND opposition_motif = ? LIMIT 1', [$ws, $personKey, self::MOTIF_EFFACEMENT]) !== null;
+            || DB::selectOne('SELECT 1 AS x FROM personnes WHERE workspace_id = ? AND person_key = ? AND opposition_motif IN (?, ?) LIMIT 1', [$ws, $personKey, ...MiseAEcart::MOTIFS_EFFACEE]) !== null;
     }
 
     /** @return array<string, mixed>|null  null = pas dans cet espace ; `statut` présent = refus */

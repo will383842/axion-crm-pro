@@ -153,6 +153,117 @@ test('lecteur : aucune création de collecte ni de segment', async ({ browser })
   }
 });
 
+// Recette transversale (V4-24), `docs/recettes/RECETTE-TRANSVERSALE.md`.
+test('contact : serveur en panne puis revenu, corbeille et retour avec son historique', async ({ browser }) => {
+  const page = await ouvrir(browser, 'proprietaire', 390);
+  const nom = `Reprise ${SUFFIXE}`;
+  await page.goto('/console/contacts');
+  await page.getByRole('button', { name: 'Ajouter un contact' }).click();
+  const fenetre = page.getByRole('dialog');
+  await fenetre.getByLabel(/^Nom/).fill(nom);
+  await fenetre.getByLabel(/mail/i).first().fill(`reprise.${SUFFIXE}@exemple.test`);
+  await fenetre.getByLabel(/^Organisation/).fill(process.env['E2E_ENTREPRISE'] ?? 'Société Fictive A07');
+  await fenetre.getByLabel(/^Provenance/).selectOption('salon');
+  // Une seule réponse en panne : la demande n'atteint pas le serveur, la saisie reste, le second envoi passe.
+  await page.route(/\/crm\/contacts$/, (r) => r.fulfill({ status: 500, json: {} }), { times: 1 });
+  const ajouter = fenetre.getByRole('button', { name: 'Ajouter ce contact' });
+  await ajouter.click();
+  await expect(fenetre.getByRole('alert')).toBeVisible();
+  await expect(fenetre.getByLabel(/^Nom/)).toHaveValue(nom);
+  const cree = page.waitForResponse((r) => r.url().endsWith('/crm/contacts') && r.status() === 201);
+  await ajouter.click();
+  const cle = /"person_key":"([0-9a-f]{64})"/.exec(await (await cree).text())?.[1];
+
+  await page.goto(`/console/personnes/${cle}`);
+  await page.getByRole('button', { name: 'Ajouter une note' }).click();
+  await fenetre.getByRole('textbox').fill(`Note été « œuvre » 🎄 ${SUFFIXE}`);
+  await fenetre.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(fenetre).toHaveCount(0);
+  await page.getByRole('button', { name: 'Retirer' }).click();
+  await fenetre.getByRole('button', { name: 'Retirer de la base' }).click();
+  const restaurer = page.getByRole('button', { name: 'Restaurer' });
+  await restaurer.click();
+  await expect(restaurer).toHaveCount(0);
+  await page.reload();
+  await page.getByRole('region', { name: 'Chronologie' }).getByRole('button', { name: 'Lire' }).first().click();
+  await expect(page.getByText(`Note été « œuvre » 🎄 ${SUFFIXE}`)).toBeVisible();
+});
+
+test('t1 — utilisateurs : le vrai rôle de chacun, et il tient après un changement', async ({ browser }) => {
+  const page = await ouvrir(browser, 'proprietaire');
+  await page.goto('/users');
+  const role = (compte: string) => page.locator('div.grid', { hasText: `${compte}@exemple.test` }).last().getByRole('combobox');
+  await expect(role('operateur')).toHaveValue('operator');
+  await expect(role('lecteur')).toHaveValue('viewer');
+  for (const nouveau of ['operator', 'viewer']) {
+    const fait = page.waitForResponse((r) => /\/users\//.test(r.url()) && r.request().method() === 'PUT');
+    await role('lecteur').selectOption(nouveau);
+    expect((await fait).status()).toBe(200);
+    await page.reload();
+    await expect(role('lecteur')).toHaveValue(nouveau);
+  }
+});
+
+test('t2 — entreprise passée en « Opportunité », puis affaire créée une seule fois', async ({ browser }) => {
+  const page = await ouvrir(browser, 'operateur');
+  const nom = process.env['E2E_ENTREPRISE'] ?? 'Société Fictive A07';
+  await page.goto(`/companies?q=${encodeURIComponent(nom)}`);
+  await page.getByText(nom, { exact: true }).first().click();
+  const etape = page.getByLabel('Étape', { exact: true });
+  // Rejouable : l'étape laissée par un passage d'avant est d'abord changée.
+  await expect(etape).toBeVisible();
+  if ((await etape.inputValue()) !== 'opportunite') {
+    await etape.selectOption('opportunite');
+    await page.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+    await expect(page.getByText('Relation enregistrée')).toBeVisible();
+  }
+  await page.getByRole('button', { name: 'Créer une affaire' }).click();
+  const fenetre = page.getByRole('dialog');
+  await fenetre.getByLabel('Intitulé').fill(`Affaire ${SUFFIXE}`);
+  await fenetre.getByLabel('Montant estimé (€)').fill('1500');
+  await fenetre.getByRole('button', { name: 'Créer l’affaire' }).dblclick();
+  await expect(fenetre).toHaveCount(0);
+  await page.getByRole('link', { name: 'Voir les affaires' }).click();
+  await expect(page.getByRole('region', { name: /^À contacter/ }).getByText(`Affaire ${SUFFIXE}`)).toHaveCount(1);
+});
+
+test('t3 — deux personnes modifient la même fiche : la seconde est prévenue, rien n’est perdu', async ({ browser }) => {
+  const un = await ouvrir(browser, 'proprietaire');
+  const deux = await ouvrir(browser, 'operateur');
+  await un.goto('/console/contacts');
+  await un.getByRole('button', { name: 'Ajouter un contact' }).click();
+  const ajout = un.getByRole('dialog');
+  await ajout.getByLabel(/^Nom/).fill(`Partagée ${SUFFIXE}`);
+  await ajout.getByLabel(/mail/i).first().fill(`partagee.${SUFFIXE}@exemple.test`);
+  await ajout.getByLabel(/^Organisation/).fill(process.env['E2E_ENTREPRISE'] ?? 'Société Fictive A07');
+  await ajout.getByLabel(/^Provenance/).selectOption('salon');
+  const cree = un.waitForResponse((r) => r.url().endsWith('/crm/contacts') && r.status() === 201);
+  await ajout.getByRole('button', { name: 'Ajouter ce contact' }).click();
+  const cle = /"person_key":"([0-9a-f]{64})"/.exec(await (await cree).text())?.[1];
+
+  const enregistrer = async (page: Page, champ: string, valeur: string) => {
+    await page.getByRole('dialog').getByLabel(champ, { exact: true }).fill(valeur);
+    await page.getByRole('dialog').getByRole('button', { name: 'Enregistrer' }).click();
+  };
+  for (const page of [un, deux]) {
+    await page.goto(`/console/personnes/${cle}`);
+    await page.getByRole('button', { name: 'Modifier' }).click();
+  }
+  await enregistrer(un, 'Fonction', 'Directrice');
+  await expect(un.getByText('Fiche enregistrée')).toBeVisible();
+  await enregistrer(deux, 'Prénom', 'Alicia');
+  const fenetre = deux.getByRole('dialog');
+  await expect(fenetre.getByText('Cette fiche a été modifiée par quelqu’un d’autre')).toBeVisible();
+  await expect(fenetre.getByLabel('Prénom', { exact: true })).toHaveValue('Alicia');
+  await fenetre.getByRole('button', { name: 'Recharger la fiche' }).click();
+  await expect(fenetre.getByLabel('Fonction', { exact: true })).toHaveValue('Directrice');
+  await enregistrer(deux, 'Prénom', 'Alicia');
+  await expect(fenetre).toHaveCount(0);
+  await un.reload();
+  await expect(un.getByText('Directrice')).toBeVisible();
+  await expect(un.getByRole('heading', { level: 1 })).toContainText('Alicia');
+});
+
 for (const largeur of [390, 1440]) {
   test(`${largeur} px : aucun débordement, aucune erreur du serveur`, async ({ browser }) => {
     const page = await ouvrir(browser, 'proprietaire', largeur);

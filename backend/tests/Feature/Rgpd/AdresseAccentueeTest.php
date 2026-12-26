@@ -15,6 +15,7 @@ use App\Crm\Rgpd\SiteGdprService;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Crm\Taxonomy;
 use App\Models\Workspace;
+use App\Services\Rgpd\GdprPortabilityService;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -44,13 +45,13 @@ beforeEach(function (): void {
 });
 
 /** Une ligne qui n'est reliée à la personne que par son adresse, écrite ainsi : ni clé, ni empreinte. */
-function accPoser(string $table, string $adresse, ?string $tel = ACC_TEL, string $nom = 'Elodie Exemple', bool $vivier = false): int
+function accPoser(string $table, string $adresse, ?string $tel = ACC_TEL, string $nom = 'Elodie Exemple', bool $vivier = false, string $siren = B::SIREN): int
 {
     [$prenom, $famille] = explode(' ', $nom);
     $ws = $vivier || $table === 'candidates' ? test()->vivier : test()->ws;
     $ligne = ['workspace_id' => $ws, 'first_name' => $prenom, 'last_name' => $famille, 'email' => $adresse, 'phone' => $tel, 'created_at' => now(), 'updated_at' => now()];
 
-    return $table === 'contacts' ? B::contact($ws, B::fiche($ws), $ligne) : B::dans($ws, fn (): int => (int) DB::table($table)->insertGetId($ligne + match ($table) {
+    return $table === 'contacts' ? B::contact($ws, B::fiche($ws, ['siren' => $siren]), $ligne) : B::dans($ws, fn (): int => (int) DB::table($table)->insertGetId($ligne + match ($table) {
         'candidates' => ['relation_type' => 'candidat_commercial', 'lifecycle_stage' => 'nouveau'],
         'personnes' => ['person_key' => 'cle-' . Str::random(8), 'premiere_source' => 'test', 'premiere_source_at' => now(), 'derniere_interaction_at' => now(), 'legal_basis' => 'consent'],
         'journalists' => ['source' => 'test'],
@@ -193,3 +194,79 @@ test('fiches d’organisation, numéro de la personne et import d’un registre 
     expect(EffacementCoordonneesFiches::numerosPersonnels([ACC_TEL], ACC, [], $this->ws))->toBe([ACC_TEL])
         ->and((new TransmissionsDeLaPersonne)->empreintesConcernees([hash('sha256', ACC)], [ACC]))->toBe([hash('sha256', ACC)]);
 });
+
+/**
+ * Trois lettres dont la majuscule s'écrit avec d'autres lettres : l'écriture « tout en majuscules » est alors l'adresse d'une autre personne.
+ * Chaque cas : l'adresse de la demande, celle du voisin.
+ */
+const ACC_VOISINS = [
+    'eszett' => ['strauß@example.test', 'strauss@example.test'],
+    'i sans point' => ['ılgaz@example.test', 'ilgaz@example.test'],
+    'ligature' => ['ﬁona@example.test', 'fiona@example.test'],
+];
+const ACC_TEL_VOISIN = '+33600000011';
+
+/** @return array{0: int, 1: string} la fiche du voisin, telle qu'elle est en base */
+function accVoisin(string $table, string $adresse): array
+{
+    $id = accPoser($table, $adresse, ACC_TEL_VOISIN, 'Paul Voisin', siren: '732829320');
+
+    return [$id, accLigne($table, $id)];
+}
+
+function accLigne(string $table, int $id): string
+{
+    return (string) json_encode(DB::table($table)->where('id', $id)->first());
+}
+
+/** Rien du voisin n'est au registre des refus : ni son numéro, ni son adresse. */
+function accVoisinLibre(string $adresse): bool
+{
+    return DB::table('opt_out')->where(fn ($q) => $q->where('phone', ACC_TEL_VOISIN)->orWhere('email_hash', hash('sha256', $adresse)))->doesntExist();
+}
+
+test('lettre dont la majuscule est une autre adresse, opposition : la personne est opposée, son voisin jamais', function (string $table, string $lettre, bool $connue) {
+    [$demandee, $autre] = ACC_VOISINS[$lettre];
+    $connue && accPoser($table, $demandee);
+    [$voisin, $avant] = accVoisin($table, $autre);
+    expect(accTraiter(accDemande($demandee))['transmissions_a_verifier'])->toBe(0)->and(accOppose())->toBe($connue)
+        ->and(DB::table('opt_out')->whereNotNull('email_hash')->distinct()->pluck('email_hash')->all())->toBe([hash('sha256', $demandee)])
+        ->and(accVoisinLibre($autre))->toBeTrue()->and(accLigne($table, $voisin))->toBe($avant);
+})->with(['contacts', 'journalists', 'candidates', 'personnes'])->with(array_keys(ACC_VOISINS))->with(['connue' => true, 'inconnue' => false]);
+
+test('lettre dont la majuscule est une autre adresse, effacement console et site : la fiche du voisin ne bouge pas', function (string $porte, string $table, string $lettre, bool $connue) {
+    [$demandee, $autre] = ACC_VOISINS[$lettre];
+    $id = $connue ? accPoser($table, $demandee) : null;
+    [$voisin, $avant] = accVoisin($table, $autre);
+    $porte === 'console' ? accTraiter(accDemande($demandee, 'erasure')) : B::sousRls(fn () => app(SiteGdprService::class)->erase('cle-du-site', $demandee));
+    // Les candidatures ne sont écartées que par le site, la presse que par la console : déjà ainsi, quelle que soit l'écriture.
+    $ecarte = ! in_array("{$porte} {$table}", ['console candidates', 'site journalists'], true);
+    expect(accLigne($table, $voisin))->toBe($avant)->and(accVoisinLibre($autre))->toBeTrue()
+        ->and($id === null || accALEcart($table, $id) === $ecarte)->toBeTrue();
+})->with(['console', 'site'])->with(['contacts', 'journalists', 'candidates', 'personnes'])->with(array_keys(ACC_VOISINS))->with(['connue' => true, 'inconnue' => false]);
+
+test('lettre dont la majuscule est une autre adresse, copie console et site : rien du voisin n’y est', function (string $porte, string $table, string $lettre, bool $connue) {
+    [$demandee, $autre] = ACC_VOISINS[$lettre];
+    $connue && accPoser($table, $demandee);
+    accVoisin($table, $autre);
+    if ($porte === 'console') {
+        $jeton = accTraiter(accDemande($demandee, 'access'))['token'];
+        $copie = B::sousRls(fn (): array => json_decode((string) app(GdprPortabilityService::class)->retrieve($jeton), true));
+        expect($copie['a_verifier']['fiches'] ?? 0)->toBe(0);
+        $livrees = $copie[$table];
+    } else {
+        $copie = B::sousRls(fn (): array => app(SiteGdprService::class)->export('cle-du-site', $demandee));
+        $livrees = $copie['business'][$table] ?? $copie['vivier'][$table] ?? null;
+    }
+    expect(json_encode($copie, JSON_UNESCAPED_UNICODE))->not->toContain($autre)->not->toContain('Voisin')->not->toContain(substr(ACC_TEL_VOISIN, 1));
+    // La copie du site ne lit pas la presse, et celle de la console ne lit que son espace, donc pas le vivier : déjà ainsi.
+    in_array("{$porte} {$table}", ['console candidates', 'site journalists'], true) || expect($livrees)->toHaveCount((int) $connue);
+})->with(['console', 'site'])->with(['contacts', 'journalists', 'candidates', 'personnes'])->with(array_keys(ACC_VOISINS))->with(['connue' => true, 'inconnue' => false]);
+
+test('accent au milieu, tout en majuscules : opposition et effacement retrouvent la fiche', function (string $table, string $demandee, string $enBase) {
+    $id = accPoser($table, $enBase);
+    expect(accTraiter(accDemande($demandee))['transmissions_a_verifier'])->toBe(0)->and(accOppose())->toBeTrue();
+    $table === 'candidates' ? B::sousRls(fn () => app(SiteGdprService::class)->erase('cle-du-site', $demandee)) : accTraiter(accDemande($demandee, 'erasure'));
+    expect(accALEcart($table, $id))->toBeTrue()
+        ->and(DB::table('opt_out')->whereNotNull('email_hash')->distinct()->pluck('email_hash')->all())->toBe([hash('sha256', 'amélie@example.test')]);
+})->with(['contacts', 'journalists', 'candidates', 'personnes'])->with([['amélie@example.test', 'AMÉLIE@EXAMPLE.TEST'], ['AMÉLIE@EXAMPLE.TEST', 'amélie@example.test']]);

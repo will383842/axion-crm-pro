@@ -7,6 +7,7 @@ use App\Envoi\Chauffe\CourbeChauffe;
 use App\Envoi\Chauffe\DecisionFrein;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Chauffe\Seuils;
+use App\Envoi\Resultats\ActiviteBoites;
 use App\Support\WorkspaceContext;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
@@ -34,9 +35,7 @@ final class AdressesEnvoi
     {
         $boites = WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('workspace_id', $ws)
             ->orderBy('cree_le')->orderBy('id')->limit(max(1, min($limite, 200)))->get(['id', 'adresse', 'etat', 'pause_motif'])->all());
-        $envoyes = WorkspaceContext::run($ws, fn () => DB::table('envoi_injections_smtp')->where('workspace_id', $ws)->where('etat', 'accepte')
-            ->where('cree_le', '>=', $jour->format('Y-m-d H:i:sP'))->where('cree_le', '<', $jour->modify('+1 day')->format('Y-m-d H:i:sP')) // le même « jour » que le reste
-            ->groupBy('boite_id')->selectRaw('boite_id, COUNT(*) AS n')->pluck('n', 'boite_id')->all());
+        $activite = (new ActiviteBoites)->parBoite($ws, $jour); // finit au même « jour » que le reste
         $temoin = false;
         foreach ($this->depot->pausesActives($ws, new DateTimeImmutable('now')) as $p) {
             $temoin = $temoin || (string) $p->motif === DecisionFrein::INDESIRABLE_TEMOIN;
@@ -54,7 +53,7 @@ final class AdressesEnvoi
                 'adresse' => (string) $b->adresse,
                 'domaine' => $domaine,
                 'palier' => $d['palier'],
-                'envoyes_aujourdhui' => (int) ($envoyes[(string) $b->id] ?? 0),
+                'envoyes_aujourdhui' => (int) ($activite[(string) $b->id][ActiviteBoites::JOURS - 1]['envoyes'] ?? 0),
                 'limite_envoi' => self::LIMITE_PAR_ADRESSE,
                 'plaintes_7j' => $d['plaintes'],
                 'rebonds_durs_7j' => $d['rebonds'],

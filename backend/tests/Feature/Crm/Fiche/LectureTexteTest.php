@@ -153,6 +153,12 @@ test('personne effacée → 410 pour SON texte ; un id étranger reste 404 (on n
     expect(f4Lignes())->toBe(0);
 });
 
+test('effacée dans la seule table des personnes → 410, opposée auparavant ou non ; seulement opposée → lecture permise', function (?string $motif, int $statut) {
+    $id = f4Activite($this->ws, $this->cle, 'note');
+    DB::table('personnes')->insert(['workspace_id' => $this->ws, 'person_key' => $this->cle, 'email' => 'zz-f4@exemple.test', 'premiere_source' => 'test', 'premiere_source_at' => now(), 'legal_basis' => 'consent', 'opposition_at' => now(), 'opposition_motif' => $motif]);
+    f4Lire($this, $this->cle, "note/{$id}")->assertStatus($statut);
+})->with(['effacée' => ['demande_effacement', 410], 'opposée puis effacée' => ['opposition_puis_effacement', 410], 'opposée' => ['opposition', 200], 'opposée sans motif' => [null, 200]]);
+
 test('conservation dépassée ou texte purgé → 410 texte_non_conserve', function () {
     $vieux = f4Reponse($this->ws, $this->contact, ['conserver_jusqu_au' => now()->subDay()->toDateString()]);
     f4Lire($this, $this->cle, "reponse/{$vieux}")->assertStatus(410)->assertJsonPath('raison', 'texte_non_conserve');

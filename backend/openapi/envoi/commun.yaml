@@ -233,7 +233,9 @@ components:
           oneOf:
             - type: integer
             - type: 'null'
-        adresse: { type: string, format: email }
+        adresse:
+          type: string
+          description: "Masquée (`p***@domaine`) sans le droit de voir les coordonnées ; vide si l'adresse de la fiche a changé depuis l'inscription."
         prenom: { oneOf: [{ type: string }, { type: 'null' }] }
         nom: { oneOf: [{ type: string }, { type: 'null' }] }
         organisation: { oneOf: [{ type: string }, { type: 'null' }] }

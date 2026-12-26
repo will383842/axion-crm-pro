@@ -14,6 +14,7 @@ import { useState } from "react";
 
 import { CalendarDays } from "lucide-react";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { flechesOnglets } from "@/components/ui/flechesOnglets";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { QueryErrorState } from "@/components/ui/QueryErrorState";
 import { api } from "@/lib/api";
@@ -361,6 +362,7 @@ function OngletOrganisateurs() {
       <div
         className="mb-4 flex flex-wrap gap-2"
         role="tablist"
+        onKeyDown={flechesOnglets}
         aria-label="Nature de l'organisateur"
       >
         {NATURES.map((n) => (
@@ -479,6 +481,7 @@ export function EvenementsPage() {
       <div
         className="mb-5 flex flex-wrap gap-2 border-b border-slate-200"
         role="tablist"
+        onKeyDown={flechesOnglets}
         aria-label="Vue"
       >
         {ONGLETS.map((o) => (

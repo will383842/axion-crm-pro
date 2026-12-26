@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { api, messageApiLisible } from '@/lib/api';
 import { SegmentContactsCarte } from './SegmentContactsCarte';
+import { criteresLisibles } from './criteres-lisibles';
 import { ApporteursSegmentCarte } from './apporteurs/ApporteursSegmentCarte';
 import {
   JOIGNABILITES,
@@ -280,11 +281,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
     return fusion;
   }, [criteresPuces, editeur, editeurVisible]);
   const aDesCriteres = aUnCriterePositif(criteria);
-  const conditionsRecap = [
-    ...(criteria.all ?? []).map((c) => ({ bloc: 'ET', c })),
-    ...(criteria.any ?? []).map((c) => ({ bloc: 'OU', c })),
-    ...(criteria.not ?? []).map((c) => ({ bloc: 'SAUF', c })),
-  ];
+  const conditionsRecap = criteresLisibles(criteria);
 
   // 2026-09-30 — aperçu des DESTINATAIRES (adresses distinctes, exclues par
   // motif), même anti-rebond que l'aperçu des entreprises.
@@ -822,18 +819,9 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                   Critères ({conditionsRecap.length})
                 </div>
                 <ul className="space-y-1">
-                  {conditionsRecap.map(({ bloc, c }, i) => (
-                    <li key={i} className="rounded-md bg-slate-50 px-2 py-1 text-xs font-mono text-slate-600 dark:bg-slate-800/60 dark:text-slate-400">
-                      <span className="text-slate-500">{bloc}</span>{' '}
-                      <span className="text-slate-900 dark:text-white">{c.field}</span>{' '}
-                      <span className="text-slate-500">{c.op}</span>{' '}
-                      <span className="text-sky-700 dark:text-sky-300">
-                        {Array.isArray(c.value)
-                          ? `[${c.value.length}]`
-                          : typeof c.value === 'string' || typeof c.value === 'number' || typeof c.value === 'boolean'
-                            ? String(c.value)
-                            : ''}
-                      </span>
+                  {conditionsRecap.map(({ bloc, libelle, valeur }, i) => (
+                    <li key={i} className="rounded-md bg-slate-50 px-2 py-1 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-400">
+                      {bloc} : <span className="text-slate-900 dark:text-white">{libelle} : {valeur}</span>
                     </li>
                   ))}
                 </ul>

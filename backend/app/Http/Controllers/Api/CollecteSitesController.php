@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Collecte\Recette\CreationAssistee;
+use App\Crm\Collecte\Recette\DetectionAuto;
 use App\Crm\Collecte\Recette\RecetteCourante;
 use App\Crm\Collecte\ReglagesSite;
 use App\Jobs\EssaiRecetteJob;
@@ -218,7 +220,8 @@ class CollecteSitesController extends ApiController
     }
 
     /**
-     * Les réglages, et ce que l'écran ne doit jamais supposer : l'interrupteur, et pourquoi un essai ou l'activation est refusé (null : permis).
+     * Les réglages, et ce que l'écran ne doit jamais supposer : l'interrupteur, et pourquoi un essai, une analyse, la création avec Claude ou
+     * l'activation est refusé (null : permis). Chaque raison est celle que la route opposerait.
      *
      * @return array<string,mixed>|null
      */
@@ -229,6 +232,8 @@ class CollecteSitesController extends ApiController
         return $reglages === null ? null : $reglages + [
             'reel_ouvert' => config('collecte.sites_reel_enabled') === true,
             'essai_refus' => $this->refusEssai($espace, $reglages),
+            'analyse_refus' => DetectionAuto::refus((object) $reglages),
+            'claude_refus' => CreationAssistee::refus($espace, (object) $reglages),
             'activation_refus' => ReglagesSite::refusActif($espace, $site),
         ];
     }
@@ -242,8 +247,7 @@ class CollecteSitesController extends ApiController
             $site['statut'] === 'archive' => 'ce site est archivé',
             $moteur === null => 'ce site n\'a pas encore de recette',
             $moteur !== 'http' => 'cette recette demande un navigateur, et l\'essai ne sait lire que les pages simples',
-            ! PassageRecetteJob::ouvert((object) $site) => 'ce site ne se lit que dans sa plage horaire (' . $site['plage_horaire'] . ', heure de Paris) et ses jours autorisés',
-            default => null,
+            default => PassageRecetteJob::refusHoraire((object) $site),
         };
     }
 

@@ -312,3 +312,16 @@ test('n9 : deux clics vraiment simultanés : le second attend le premier', funct
         $autre->select('SELECT pg_advisory_unlock(hashtextextended(?, 0))', [$verrou]);
     }
 });
+
+test('n7 : un département qui n’existe pas est refusé et nommé ; la casse et le zéro oublié sont compris', function () {
+    rsRecevoir()->assertOk();
+    rsRecevoir(['reference_externe' => 'zz-ref-bbbb-0002', 'departement' => '2A'])->assertOk();
+    rsConnecter('operator');
+
+    $r = $this->postJson(RS_API . '/apercu', ['criteres' => ['departement' => ['38', '99Z', '20']]])->assertStatus(422);
+    expect($r->json('message'))->toBe('Départements inconnus : 99Z, 20. Exemples : 38, 2A, 971.');
+    expect(rsCompte(['departement' => ['2a']], null))->toBe(1)->and(rsCompte(['departement' => ['38']], null))->toBe(1);
+    foreach (['1', '01', '69', '975', '976'] as $existe) {
+        expect(rsCompte(['departement' => [$existe]], null))->toBe(0);
+    }
+});

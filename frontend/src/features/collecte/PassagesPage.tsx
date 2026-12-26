@@ -3,10 +3,11 @@
  * Lancer un passage réel est réservé au propriétaire : le bouton reste visible, grisé, avec sa raison (le serveur reste
  * l'autorité : 403). Un refus du serveur (409) affiche son motif tel quel. Aucune prise de contact : on ne pilote que la lecture.
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Play } from 'lucide-react';
 import { Button, Card, EmptyState, Modal, QueryErrorState, Spinner } from '@/components/ui';
+import { useUneFois } from '@/hooks/useUneFois';
 import { api, messageApiLisible, reponsePerdue } from '@/lib/api';
 import { RESERVE_AU_PROPRIETAIRE, useMesPermissions } from '@/lib/permissions';
 import { useEstOwnerEtat } from '@/features/propositions/useEstOwner';
@@ -19,7 +20,18 @@ type PassageSite = Pick<Passage, 'id' | 'mode' | 'debut_le' | 'issue' | 'motif_a
 
 type Geste = 'pause' | 'reprise' | 'arret';
 const LIBELLES: Record<Geste, string> = { pause: 'Pause', reprise: 'Reprendre', arret: 'Arrêter' };
-const FAITS: Record<Geste, string> = { pause: 'Passage mis en pause.', reprise: 'Passage repris.', arret: 'Passage arrêté.' };
+const ENSUITE = 'La page en cours se termine, puis le site n’est plus lu. Les fiches déjà lues sont gardées.';
+const FAITS: Record<Geste, string> = { pause: `Passage mis en pause. ${ENSUITE}`, reprise: 'Passage repris.', arret: `Passage arrêté. ${ENSUITE}` };
+
+/** Le geste était déjà fait (second clic, autre onglet, autre personne) : le serveur le dit, ce n'est pas une erreur. */
+const dejaFait = (e: unknown) => (e as { response?: { data?: { deja?: unknown } } } | null)?.response?.data?.deja === true;
+
+/** Relecture tant qu'un passage tourne : 3 s pendant un quart d'heure, puis 30 s (passage repris, ou resté ouvert sans job). */
+function cadence(passages: PassageSite[] | undefined): number | false {
+  const enCours = (passages ?? []).filter((p) => p.issue === 'en_cours');
+  if (enCours.length === 0) return false;
+  return enCours.some((p) => Date.now() - Date.parse(p.debut_le ?? '') < 15 * 60_000) ? 3000 : 30_000;
+}
 
 /** Les gestes permis selon l'état du passage (le serveur refuse le reste en 409). */
 export function gestesPermis(p: Pick<PassageSite, 'mode' | 'issue'>): Geste[] {
@@ -82,13 +94,34 @@ export function PassagesPage({ siteId, reelOuvert }: { siteId: string; reelOuver
     queryKey: cleDe(siteId),
     queryFn: async () => (await api.get<{ data: PassageSite[] }>(`/collecte/sites/${siteId}/passages`)).data.data,
     retry: false,
+    refetchInterval: (q) => cadence(q.state.data),
   });
+  // Un passage qui finit change ce que dit la fiche du site (recette à réparer, réparation proposée) : elle est relue.
+  const enCours = liste.data?.filter((p) => p.issue === 'en_cours').map((p) => p.id).join() ?? null;
+  const vu = useRef<string | null>(null);
+  useEffect(() => {
+    if (vu.current && vu.current !== enCours) {
+      void qc.invalidateQueries({ queryKey: ['collecte-site', siteId] });
+      void qc.invalidateQueries({ queryKey: ['collecte-reparation'] });
+    }
+    vu.current = enCours;
+  }, [enCours, qc, siteId]);
   const lancer = useLancerReel(siteId);
   const [aConfirmer, setAConfirmer] = useState(false);
+  const uneFois = useUneFois();
   const geste = useMutation({
-    mutationFn: async (v: { id: string; geste: Geste }) => (await api.post<{ data: { id: string } }>(`/collecte/passages/${v.id}/${v.geste}`)).data.data,
+    mutationFn: async (v: { id: string; geste: Geste }) => {
+      try {
+        await api.post(`/collecte/passages/${v.id}/${v.geste}`);
+      } catch (e) {
+        if (!dejaFait(e)) throw e;
+      }
+    },
     onMutate: () => { lancer.reset(); },
-    onSettled: () => qc.invalidateQueries({ queryKey: cleDe(siteId) }),
+    onSettled: async () => {
+      await qc.invalidateQueries({ queryKey: cleDe(siteId) });
+      uneFois.liberer();
+    },
   });
   const erreur = geste.error ?? lancer.error;
   const passages = liste.data ?? [];
@@ -148,7 +181,7 @@ export function PassagesPage({ siteId, reelOuvert }: { siteId: string; reelOuver
                       <Button key={g} size="sm" variant="secondary" aria-label={`${LIBELLES[g]} le passage du ${formaterDate(p.debut_le)}`}
                         // Reprendre relance une lecture réelle : mêmes conditions que lancer.
                         disabled={geste.isPending || (g === 'reprise' && motif !== null)} aria-describedby={g === 'reprise' && motif !== null ? 'motif-passages' : undefined}
-                        onClick={() => geste.mutate({ id: p.id, geste: g })}>
+                        onClick={() => uneFois.lancer(() => geste.mutate({ id: p.id, geste: g }))}>
                         {LIBELLES[g]}
                       </Button>
                     ))}

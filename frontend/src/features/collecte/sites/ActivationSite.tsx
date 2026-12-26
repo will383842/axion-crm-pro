@@ -4,9 +4,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button, Card } from '@/components/ui';
 import { messageApiLisible } from '@/lib/api';
 import { changerReglages, useDroitsSites } from './api';
+import { sansCode } from './motsRecette';
 import type { SiteReglages } from './types';
-
-const sansCode = (m: string) => m.replace(/ \([A-Z0-9_]+\)/g, '');
 
 export function ActivationSite({ site }: { site: SiteReglages }) {
   const qc = useQueryClient();
@@ -25,7 +24,7 @@ export function ActivationSite({ site }: { site: SiteReglages }) {
   const refus = (droits.panne ? 'Vos droits ne sont pas connus pour l’instant : rechargez la page.' : droits.motif('scraping.config', droits.regler))
     ?? (actif || site.activation_refus === null ? null
       : site.activation_refus === undefined ? 'Le serveur ne dit pas si ce site peut devenir actif : rechargez la page.'
-        : `Ce site ne peut pas encore devenir actif : ${site.activation_refus}.`);
+        : `Ce site ne peut pas encore devenir actif : ${sansCode(site.activation_refus)}.`);
   const bloque = !droits.regler || refus !== null;
   const erreurs = (changer.error as { response?: { data?: { erreurs?: Record<string, string> } } } | null)?.response?.data?.erreurs;
   return (

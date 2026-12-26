@@ -44,9 +44,11 @@ class CollecteRecettesController extends ApiController
             ->orderByDesc('version')->limit(200)
             ->get(['version', 'etat', 'moteur', 'origine', 'auteur', 'cree_le', 'cout_claude_micro']);
 
+        $noms = $this->nomsDesAuteurs($lignes->pluck('auteur')->all());
+
         return response()->json(['data' => $lignes->map(fn ($l) => [
             'version' => (int) $l->version, 'etat' => $l->etat, 'moteur' => $l->moteur, 'origine' => $l->origine,
-            'auteur' => $l->auteur, 'cree_le' => $l->cree_le,
+            'auteur' => $noms[$l->auteur] ?? $l->auteur, 'cree_le' => $l->cree_le,
             'cout_claude_micro' => $l->cout_claude_micro === null ? null : (int) $l->cout_claude_micro,
         ])->all()]);
     }
@@ -107,6 +109,33 @@ class CollecteRecettesController extends ApiController
 
             return response()->json(['data' => $this->recette($cree)], 201);
         });
+    }
+
+    /**
+     * Le nom à montrer pour chaque auteur qui est un compte ; un auteur en texte libre (import, développeur) reste tel quel.
+     *
+     * @param  array<int, mixed>  $auteurs
+     * @return array<string, string> auteur => nom
+     */
+    private function nomsDesAuteurs(array $auteurs): array
+    {
+        $comptes = [];
+        foreach ($auteurs as $auteur) {
+            $id = Str::afterLast((string) $auteur, ':');
+            Str::isUuid($id) && $comptes[(string) $auteur] = $id;
+        }
+        // Un compte fermé garde son nom : c'est lui qui a écrit cette version.
+        $noms = DB::table('users')->whereIn('id', array_unique($comptes))->get(['id', 'name', 'deleted_at'])
+            ->mapWithKeys(fn (\stdClass $u): array => [(string) $u->id => $u->name . ($u->deleted_at === null ? '' : ' (compte fermé)')]);
+        foreach ($comptes as $auteur => $id) {
+            $comptes[$auteur] = match (true) {
+                str_starts_with($auteur, RecetteCourante::PROPOSITION) => 'Claude, demandé par ',
+                str_starts_with($auteur, RecetteCourante::VALIDEE) => 'Claude, validé par ',
+                default => '',
+            } . ($noms[$id] ?? 'Compte inconnu');
+        }
+
+        return $comptes;
     }
 
     /** @return array<string,string> {chemin: message} ; vide = valide */

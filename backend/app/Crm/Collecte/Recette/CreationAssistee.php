@@ -10,6 +10,7 @@ use App\Crm\Collecte\Moteur\LecturesDuJour;
 use App\Crm\Collecte\Moteur\Rythme;
 use App\Crm\Collecte\Moteur\Transport;
 use App\Jobs\EssaiRecetteJob;
+use App\Jobs\PassageRecetteJob;
 use App\Services\Audit\AuditHashChain;
 use Closure;
 use Illuminate\Support\Carbon;
@@ -43,6 +44,18 @@ final class CreationAssistee
     ];
 
     public function __construct(private readonly ?RotationCles $rotation = null) {}
+
+    /** Pourquoi « Créer avec Claude » est fermé maintenant, en clair, ou null. Aucun appel. Les droits et le verrou se jugent à l'appel. */
+    public static function refus(string $espace, \stdClass $site): ?string
+    {
+        return match (true) {
+            $site->statut === 'archive' => 'site archivé',
+            ! (bool) config('crm.enrichissement.payant_actif', false) => 'enrichissement payant désactivé',
+            ! (bool) config('collecte.recettes_claude_enabled', false) => 'la création avec Claude est éteinte (COLLECTE_RECETTES_CLAUDE_ENABLED)',
+            self::depenseDuMois($espace) >= self::plafondMicro() => 'plafond de dépense Claude atteint',
+            default => PassageRecetteJob::refusHoraire($site),
+        };
+    }
 
     /**
      * Sans base de données : lit, masque, interroge Claude, valide.

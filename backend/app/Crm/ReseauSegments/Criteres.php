@@ -2,6 +2,7 @@
 
 namespace App\Crm\ReseauSegments;
 
+use App\Support\EspaceApporteur\VoisinsDepartements;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -69,6 +70,7 @@ final class Criteres
                     || array_filter($valeur, fn ($v) => ! is_string($v) || preg_match('/^[0-9A-Za-z_]{1,20}$/', $v) !== 1) !== []) {
                     self::refuser($nom, 'Une liste de valeurs est attendue.');
                 }
+                $nom === 'departement' && $valeur = self::departements($valeur);
                 $conditions[] = "$sql IN (" . implode(',', array_fill(0, count($valeur), '?')) . ')';
                 array_push($parametres, ...$valeur);
             } else {
@@ -99,6 +101,24 @@ final class Criteres
         }
 
         return ['conditions' => $conditions, 'parametres' => $parametres];
+    }
+
+    /**
+     * Les codes tels que le site les envoie (« 1 » vaut « 01 », « 2a » vaut « 2A »). Un code qui n'existe pas rendrait « 0 apporteur » : refusé.
+     *
+     * @param  list<string>  $codes
+     * @return list<string>
+     */
+    private static function departements(array $codes): array
+    {
+        $lus = array_map(static fn (string $c): string => str_pad(strtoupper($c), 2, '0', STR_PAD_LEFT), $codes);
+        // 975 est accepté à la réception des indicateurs, sans être un département voisin d'un autre.
+        $inconnus = array_filter($codes, static fn (string $c, int $i): bool => $lus[$i] !== '975' && ! VoisinsDepartements::connu($lus[$i]), ARRAY_FILTER_USE_BOTH);
+        if ($inconnus !== []) {
+            self::refuser('departement', (count($inconnus) > 1 ? 'Départements inconnus : ' : 'Département inconnu : ') . implode(', ', $inconnus) . '. Exemples : 38, 2A, 971.');
+        }
+
+        return $lus;
     }
 
     public static function estUneDate(mixed $v): bool

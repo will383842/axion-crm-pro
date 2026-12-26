@@ -35,10 +35,15 @@ export interface SiteReglages {
   delai_ms: number;
   concurrence: number;
   plage_horaire: string;
+  /** Jours de lecture : 1 = lundi … 7 = dimanche. */
+  jours?: number[];
   /** L'interrupteur de la collecte réelle, tel que le serveur le voit. */
   reel_ouvert?: boolean;
   /** Pourquoi un essai est impossible maintenant (`null` : possible), dit par le serveur. */
   essai_refus?: string | null;
+  /** Pourquoi l'analyse, ou « Créer avec Claude », est impossible maintenant (`null` : possible), dit par le serveur. */
+  analyse_refus?: string | null;
+  claude_refus?: string | null;
   /** Pourquoi le site ne peut pas devenir actif (`null` : il le peut), dit par le serveur. */
   activation_refus?: string | null;
 }
@@ -148,10 +153,12 @@ export const LIBELLE_ORIGINE: Record<string, string> = {
   ecran: 'Import depuis l’écran',
 };
 
-/** Rapport d'analyse d'un site (PR #872 : `POST /collecte/sites/{site}/analyse`) ; seuls les champs lus ici sont typés. */
+/** Rapport d'analyse d'un site (`POST /collecte/sites/{site}/analyse`) ; seuls les champs lus ici sont typés. */
 export interface Analyse {
   robots?: { statut: string; interdit_racine?: boolean };
   arret?: string | null;
+  liens?: { tel: number; mailto: number; pages: number };
+  brouillon?: unknown;
   [champ: string]: unknown;
 }
 
@@ -161,8 +168,10 @@ export interface DepenseClaude {
   total_micro: number;
 }
 
+/** Le serveur compte en millionièmes de dollar ; une petite dépense ne s'affiche jamais « 0,00 $ ». */
 export function formaterMicro(n: number): string {
-  return `${new Intl.NumberFormat('fr-FR').format(n)} micro-unités`;
+  const dollars = (v: number) => new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol' }).format(v);
+  return n > 0 && n < 10_000 ? `moins de ${dollars(0.01)}` : dollars(n / 1_000_000);
 }
 
 export function formaterDate(iso: string | null): string {

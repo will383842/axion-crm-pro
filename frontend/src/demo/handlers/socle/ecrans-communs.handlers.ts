@@ -52,7 +52,7 @@ const retenusDeDemo = async (request: Request, id: unknown) => {
 
 let liensDeDemo = 0;
 /** Un lien d'exemple : il n'ouvre rien. */
-const dossierDeDemo = (retenus: { fiches: number; elements: number }) => ({ a_verifier: retenus, token: `lien-d-exemple-${++liensDeDemo}`, expires_at: new Date(maintenant().getTime() + 7 * 86_400_000).toISOString(), size: 2048 });
+const dossierDeDemo = (retenus: { fiches: number; elements: number }, vide = false) => ({ vide, a_verifier: retenus, token: `lien-d-exemple-${++liensDeDemo}`, expires_at: new Date(maintenant().getTime() + 7 * 86_400_000).toISOString(), size: 2048 });
 
 /** Demandes d'effacement ouvertes (pastille « Effacements demandés » du menu). */
 export function nombreEffacementsOuverts(): number {
@@ -378,7 +378,9 @@ export const handlers: HttpHandler[] = [
     donnees();
     const c = await corps<{ note: string }>(request);
     const coll = demoDb.zone<DemandeRgpd>('ecrans-communs', 'rgpd');
-    const dossier = ['access', 'portability'].includes(coll.tous().find((d) => d.id === Number(params['id']))?.type ?? '') ? dossierDeDemo(await retenusDeDemo(copie, params['id'])) : null;
+    const demande = coll.tous().find((d) => d.id === Number(params['id']));
+    const inconnue = Number(params['id']) !== 1 && demoDb.contacts.filtrer((x) => x.email === demande?.subject_email).length === 0;
+    const dossier = ['access', 'portability'].includes(demande?.type ?? '') ? dossierDeDemo(await retenusDeDemo(copie, params['id']), inconnue) : null;
     const r = coll.modifier(Number(params['id']), {
       status: 'done', processed_at: maintenant().toISOString(), note: c.note || null, export_expires_at: dossier?.expires_at ?? null,
     });

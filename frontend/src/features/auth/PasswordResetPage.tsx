@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { useSearch } from '@tanstack/react-router';
-import { KeyRound, MailCheck, ShieldCheck } from 'lucide-react';
+import { KeyRound, ShieldCheck } from 'lucide-react';
 import { Button, Input } from '@/components/ui';
 import { AuthShell } from './LoginPage';
 import { api } from '@/lib/api';
 import { toast } from 'sonner';
+import { EtatEnvoi, type ReponseEnvoi } from './EtatEnvoi';
 
 /**
  * 🔴 X39-037 — CE LIEN NE MENAIT NULLE PART.
@@ -68,7 +69,7 @@ export function PasswordResetPage() {
 
   // ── Mode DEMANDE (URL nue) ────────────────────────────────────────────────
   const [email, setEmail] = useState('');
-  const [sent, setSent] = useState(false);
+  const [envoi, setEnvoi] = useState<ReponseEnvoi | null>(null);
   const [loading, setLoading] = useState(false);
 
   // ── Mode DÉFINITION (URL porteuse du lien reçu) ───────────────────────────
@@ -81,9 +82,7 @@ export function PasswordResetPage() {
     e.preventDefault();
     setLoading(true);
     try {
-      await api.post('/auth/password/forgot', { email });
-      setSent(true);
-      toast.success('Email envoyé');
+      setEnvoi((await api.post<ReponseEnvoi>('/auth/password/forgot', { email })).data);
     } catch {
       toast.error('Erreur envoi du lien');
     } finally {
@@ -243,17 +242,9 @@ export function PasswordResetPage() {
       title="Réinitialiser le mot de passe"
       description="Indiquez votre adresse e-mail : nous vous envoyons un lien."
     >
-      {sent ? (
+      {envoi !== null ? (
         <div className="space-y-3 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
-            <MailCheck className="h-5 w-5" />
-          </div>
-          <p className="text-sm text-slate-700 dark:text-slate-200">
-            Un lien a été envoyé à <strong>{email}</strong>
-          </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Consultez votre boîte de réception. Le lien est valable 60 minutes.
-          </p>
+          <EtatEnvoi envoi={envoi} email={email} validite="60 minutes" />
           <a
             href="/login"
             className="inline-block text-xs text-slate-500 hover:text-slate-900 hover:underline dark:text-slate-400 dark:hover:text-white"

@@ -16,6 +16,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, SiDroit } from '@/components/ui';
+import { useUneFois } from '@/hooks/useUneFois';
 import { api, messageApiLisible } from '@/lib/api';
 import { ChoixEntreprise, type EntrepriseChoisie } from './ChoixEntreprise';
 import { ConsoleGate, ConsoleListSkeleton } from './ConsoleGate';
@@ -57,6 +58,8 @@ function ArbitrageContent() {
     void queryClient.invalidateQueries({ queryKey: COMPTEURS_A_TRAITER_KEY });
   };
 
+  // Une ligne traitée ne se retraite pas : sa clé n'est rendue qu'en cas d'échec, même si la liste, pas encore relue, la montre toujours.
+  const uneFois = useUneFois();
   const attach = useMutation({
     mutationFn: async (input: { activityId: number; companyId: number }) =>
       (
@@ -76,8 +79,10 @@ function ArbitrageContent() {
     },
     // Le serveur dit POURQUOI (« Cet événement est déjà rattaché. »,
     // « Entreprise introuvable… ») : on le rend, plutôt que d'inventer une cause.
-    onError: (err) =>
-      toast.error(messageApiLisible(err) ?? 'Rattachement impossible. Choisissez à nouveau l’entreprise, puis réessayez.'),
+    onError: (err, input) => {
+      uneFois.liberer(input.activityId);
+      toast.error(messageApiLisible(err) ?? 'Rattachement impossible. Choisissez à nouveau l’entreprise, puis réessayez.');
+    },
   });
 
   const dismiss = useMutation({
@@ -91,7 +96,10 @@ function ArbitrageContent() {
       toast.success('Écarté de la file, avec son motif.');
       invalidate();
     },
-    onError: () => toast.error('Le motif est obligatoire (3 caractères minimum).'),
+    onError: (_err, input) => {
+      uneFois.liberer(input.activityId);
+      toast.error('Le motif est obligatoire (3 caractères minimum).');
+    },
   });
 
   const rows = list.data?.data ?? [];
@@ -180,8 +188,8 @@ function ArbitrageContent() {
             <ArbitrageCard
               key={row.activity_id}
               row={row}
-              onAttach={(companyId) => attach.mutate({ activityId: row.activity_id, companyId })}
-              onDismiss={(reason) => dismiss.mutate({ activityId: row.activity_id, reason })}
+              onAttach={(companyId) => uneFois.lancer(() => attach.mutate({ activityId: row.activity_id, companyId }), row.activity_id)}
+              onDismiss={(reason) => uneFois.lancer(() => dismiss.mutate({ activityId: row.activity_id, reason }), row.activity_id)}
               busy={attach.isPending || dismiss.isPending}
             />
           ))}

@@ -14,7 +14,7 @@ use Illuminate\Support\Str;
  * V2-15b — lancer maintenant, mettre en pause, reprendre, arrêter un passage de collecte (05 §6.1).
  *
  *   POST /collecte/sites/{site}/passages            : `mode=reel` réservé au PROPRIÉTAIRE (403 sinon) ; `essai` (défaut) reste traité par V1-42.
- *   POST /collecte/passages/{passage}/pause         : un passage en cours passe en pause (le job s'arrête à la prochaine tranche).
+ *   POST /collecte/passages/{passage}/pause         : un passage en cours passe en pause (le job finit la page en cours, garde ses fiches et s'arrête).
  *   POST /collecte/passages/{passage}/reprise       : PROPRIÉTAIRE seul (403 sinon, elle relance des lectures réelles) ; le MÊME passage repart (aucun second passage, l'ingestion ne crée jamais deux fois une page).
  *   POST /collecte/passages/{passage}/arret         : arrêt définitif (`arrete_manuel`).
  *
@@ -24,6 +24,9 @@ use Illuminate\Support\Str;
  */
 class CollectePassagesController extends ApiController
 {
+    /** Pourquoi un geste ne s'applique plus, en clair ; tout autre état : le passage est terminé. */
+    private const ETATS = ['en_cours' => 'ce passage est déjà en cours', 'pause' => 'ce passage est déjà en pause'];
+
     private const COLLECTE_FERMEE = 'la collecte réelle (COLLECTE_SITES_REEL_ENABLED) est fermée';
 
     public function __construct(private readonly AuditHashChain $audit, private readonly CollecteSitesController $sites) {}
@@ -106,7 +109,9 @@ class CollectePassagesController extends ApiController
                 return response()->json(['message' => 'Action refusée.', 'motif' => 'seul un passage réel d\'un site se pilote ici'], 409);
             }
             if (! in_array($p->issue, $depuis, true)) {
-                return response()->json(['message' => 'Action refusée.', 'motif' => 'le passage est « ' . $p->issue . ' » : ' . $action . ' impossible'], 409);
+                // `deja` : un second clic, le geste est déjà fait. L'écran le montre comme fait, pas comme une erreur.
+                return response()->json(['message' => 'Action refusée.', 'motif' => self::ETATS[$p->issue] ?? 'ce passage est déjà terminé',
+                    'deja' => $p->issue === $champs['issue'] && $p->motif_arret === $champs['motif_arret']], 409);
             }
             // Collecte éteinte : le job clôrait aussitôt le passage pour de bon. Refusé ici, il reste en pause et pourra repartir.
             if ($action === 'reprise' && config('collecte.sites_reel_enabled') !== true) {

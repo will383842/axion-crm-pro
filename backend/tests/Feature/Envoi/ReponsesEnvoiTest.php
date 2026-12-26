@@ -7,6 +7,7 @@
 
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Envoi\Chauffe\DepotChauffe;
+use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Envoi\Contrat\ServeurEnvoi;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Depot\DepotSocleDb;
@@ -19,6 +20,7 @@ use App\Envoi\Imap\RecepteurRetoursSequence;
 use App\Envoi\Imap\RetourDetecte;
 use App\Envoi\JourEnvoi;
 use App\Envoi\Reponses\DepartReponse;
+use App\Envoi\Reponses\EchangesEnvoyes;
 use App\Envoi\Reponses\EnvoiReponse;
 use App\Envoi\Reponses\PortesReponse;
 use App\Envoi\Reponses\RefusDeRepondre;
@@ -26,6 +28,8 @@ use App\Envoi\Reponses\ServiceReponses;
 use App\Envoi\Restauration\JournalHorsBase;
 use App\Envoi\Restauration\Rattrapage;
 use App\Envoi\Restauration\TemoinBase;
+use App\Envoi\Serveur\Acces\AccesServeur;
+use App\Envoi\Serveur\Acces\DepotAccesServeur;
 use App\Services\Rgpd\EchangesDuDemandeur;
 use App\Services\Rgpd\FichesDuDemandeur;
 use App\Services\Rgpd\GdprErasureService;
@@ -63,13 +67,15 @@ beforeEach(function () {
     $this->recus = [];
     $this->serveur = fn () => null;
     $this->demandes = [];
+    $this->delais = [];
     $this->etat = fn (string $id): array => [200, ['id_injection' => $id, 'etat' => 'inconnu']];
     EspaceTemoins::serveur(function ($r, string $a): ?array {
         $this->recus[] = ['a' => $a, 'cle' => json_decode($r->body(), true)['id_injection']] + E::lire((string) base64_decode(json_decode($r->body(), true)['message']));
 
         return ($this->serveur)($a);
-    }, function ($r): ?array {
+    }, function ($r, array $options): ?array {
         $this->demandes[] = basename(parse_url($r->url(), PHP_URL_PATH));
+        $this->delais[] = $options;
 
         return str_contains($r->url(), '/v1/injections/') ? ($this->etat)(end($this->demandes)) : null;
     });
@@ -703,6 +709,301 @@ test('un départ abandonné ne se confirme jamais', function () {
     DB::table('envoi_departs')->where('cle_depart', $cle)->update(['issue' => 'abandonne', 'motif_abandon' => 'jamais_confirme']);
     expect($service->confirmerDepart($this->ws, $this->id, $cle))->toBe(RefusDeRepondre::ILLISIBLE)
         ->and(DB::table('envoi_journal_commandes')->where('commande', 'reponse_confirmee')->count())->toBe(0);
+});
+
+// ── Les quatre refus du milieu qui n'avaient pas d'essai ─────────────────────
+
+test('au milieu de la conversation : profil LinkedIn opposé, alias d’entreprise opposé, STOP d’une autre adresse de la même fiche', function (Closure $fermer) {
+    renTroisAdresses($this);
+    $fermer($this);
+    renEnvoyer($this)->assertStatus(409)->assertJsonPath('error', 'personne_opposee');
+    expect($this->recus)->toHaveCount(2);
+})->with([
+    'profil LinkedIn' => [function ($t) {
+        DB::table('contacts')->where('workspace_id', $t->ws)->where('email', REN_AUTRE)->update(['linkedin_url' => 'https://www.linkedin.com/in/zz.milieu']);
+        expect((new RegistreOppositionLinkedin)->inscrire($t->ws, 'https://www.linkedin.com/in/zz.milieu', 'fictive', 'test', 'manuel'))->toBeTrue();
+    }],
+    'alias dans son entreprise' => [function ($t) {
+        $entreprise = DB::table('contacts')->where('workspace_id', $t->ws)->where('email', REN_AUTRE)->value('company_id');
+        DoublonsFixtures::contact($t->ws, (int) $entreprise, 'Alexandra', 'ZZALIAS', ['email' => 'alexandra.autre+salon@personne.example.test']);
+        ListeSuppression::inscrireEmpreinte(ListeSuppression::empreinte('alexandra.autre+salon@personne.example.test'), ListeSuppression::MANUEL, 'test');
+    }],
+    'STOP d’une autre adresse de sa fiche' => [function ($t) {
+        $fiche = DB::table('contacts')->where('workspace_id', $t->ws)->where('email', REN_AUTRE)->value('id');
+        $autre = E::repond($t->ws, 'inconnu-' . Str::random(8) . '@example.test', 'STOP', de: 'alexandra.maison@personne.example.test');
+        foreach ([$t->maillon, $autre] as $reponse) {
+            DB::table('envoi_reponses_classements')->insert(['workspace_id' => $t->ws, 'reponse_id' => $reponse, 'geste' => 'fiche', 'classement' => 'question', 'confiance' => 1, 'auteur' => 'humain', 'auteur_id' => $t->owner->id, 'contact_id' => $fiche]);
+        }
+    }],
+]);
+
+test('refus d’une personne qui avait répondu AVANT un rattachement à la main : encore vu', function (bool $fermee) {
+    renConnue($this, REN_AUTRE, '949999924');
+    renConnue($this, REN_TROISIEME, '949999940');
+    $this->id = E::repond($this->ws, $this->ecrit['message_id'], de: REN_TROISIEME);
+    renEnvoyer($this, corps: 'Tour 1.')->assertOk();
+    $this->id = E::repond($this->ws, 'inconnu-' . Str::random(8) . '@example.test', de: REN_AUTRE);
+    expect(app(ServiceReponses::class)->rattacher($this->ws, $this->owner->id, $this->id, end($this->recus)['cle'])[0])->toBe('ok');
+    renEnvoyer($this, corps: 'Tour 2.')->assertOk();
+    $this->id = E::repond($this->ws, end($this->recus)['message-id'], 'Encore.', de: REN_AUTRE);
+    $fermee && ListeSuppression::inscrireEmpreinte(ListeSuppression::empreinte(REN_TROISIEME), ListeSuppression::MANUEL, 'test');
+    $r = renEnvoyer($this);
+    $fermee ? $r->assertStatus(409)->assertJsonPath('error', 'personne_opposee') : $r->assertOk();
+})->with(['opposée' => [true], 'sans refus' => [false]]);
+
+// ── Conversation trop longue, ou en boucle ───────────────────────────────────
+
+const REN_QUATRIEME = 'dominique.quatre@personne.example.test';
+
+/** Un geste sous le rôle applicatif (RLS et droits réels). */
+function renSousApp(Closure $geste): mixed
+{
+    DB::statement('SET ROLE "' . config('database.connections.pgsql_app.username') . '"');
+    try {
+        return $geste();
+    } finally {
+        DB::statement('RESET ROLE');
+    }
+}
+
+/** La prochaine réponse en aura 202 derrière elle : seules 200 se remontent, jusqu'à la seconde de la quatrième adresse. La première personne reste hors de vue. @return string notre dernier message */
+function renTropLongue(object $t): string
+{
+    renConnue($t, REN_AUTRE, '949999924');
+    $id = E::allonger($t->ws, $t->owner->id, $t->id, 2, [REN_QUATRIEME])['reponse'];
+    $id = E::allonger($t->ws, $t->owner->id, $id, 1, [REN_TROISIEME])['reponse'];
+    ['reponse' => $t->id, 'message_id' => $mid] = E::allonger($t->ws, $t->owner->id, $id, 199, [REN_AUTRE]);
+
+    return $mid;
+}
+
+/** Notre dernier message répond à une réponse… qui répond à ce même message. @return string ce message */
+function renEnBoucle(object $t): string
+{
+    renDeuxiemeEchange($t);
+    $injection = end($t->recus)['cle'];
+    $mid = end($t->recus)['message-id'];
+    DB::statement("SET LOCAL session_replication_role = 'replica'");
+    DB::table('envoi_evenements')->where('id', DB::table('envoi_reponses')->where('id', $t->id)->value('evenement_id'))->update(['id_injection' => $injection]);
+    $n = (int) explode('-', (string) DB::table('envoi_injections_locales')->where('id_injection', $injection)->value('cle_idempotence'))[1];
+    DB::table('envoi_evenements')->where('id', DB::table('envoi_reponses')->where('id', $n)->value('evenement_id'))->update(['id_injection' => $injection]);
+    DB::statement("SET LOCAL session_replication_role = 'origin'");
+
+    return $mid;
+}
+
+function renCoupures(object $t): array
+{
+    return DB::table('business_events')->where('workspace_id', $t->ws)->where('action', 'envoi.conversation_coupee')->orderBy('id')->pluck('context')->map(fn ($c): array => json_decode((string) $c, true))->all();
+}
+
+test('STOP dans une conversation trop longue ou en boucle : relevé, son auteur et les adresses déjà connues sont opposés, c’est journalisé', function (Closure $conversation, array $attendues, string $voie) {
+    $mid = $conversation($this);
+    $texte = ['reçu' => 'STOP', 'noyé dans une phrase' => 'Arrêtez de m’écrire ou je saisis mon avocat.', 'classé à l’écran' => 'Laissez-moi tranquille.'][$voie];
+    $avant = DB::table('envoi_reponses')->max('id');
+    $this->id = renSousApp(fn (): int => E::repond($this->ws, $mid, $texte, de: REN_AUTRE));
+    expect($this->id)->toBeGreaterThan($avant)->and(DB::table('envoi_echecs_releve')->count())->toBe(0);
+    if ($voie === 'classé à l’écran') {
+        expect(renOpposees($this))->toBe([]);
+        $r = renSousApp(fn (): ?array => app(ServiceReponses::class)->classer($this->ws, $this->owner->id, $this->id, 'stop', touteOrganisation: true));
+        expect($r['classement'])->toBe('stop');
+    }
+    expect(renOpposees($this))->toBe(renEmpreintes(...$attendues));
+    $coupures = renCoupures($this);
+    expect($coupures)->not->toBe([])->and(end($coupures)['motif'])->toBe($voie === 'classé à l’écran' ? 'stop_ecran' : 'opposition')
+        ->and(end($coupures)['adresses_opposees'])->toBe(count($attendues))->and(json_encode($coupures))->not->toContain('example.test');
+    // Écrire reste refusé.
+    $envoyes = count($this->recus);
+    renEnvoyer($this)->assertStatus(409)->assertJsonPath('error', 'opposition_illisible');
+    expect($this->recus)->toHaveCount($envoyes);
+})->with([
+    'plus de 200 échanges' => [renTropLongue(...), [REN_AUTRE, REN_TROISIEME, REN_QUATRIEME]],
+    'en boucle' => [renEnBoucle(...), [REN_AUTRE, E::PERSONNE]],
+])->with(['reçu', 'noyé dans une phrase', 'classé à l’écran']);
+
+test('au-delà de la limite, les relances des adresses connues s’arrêtent encore', function (string $texte, string $statut, string $objet = 'Re: Objet ZZ') {
+    $mid = renTropLongue($this);
+    $i = (array) DB::table('envoi_inscriptions')->where('id', $this->ecrit['inscription'])->sole();
+    DB::table('envoi_sequences')->insert(['id' => $s = (string) Str::uuid(), 'workspace_id' => $this->ws, 'nom' => 'Autre sequence ZZ']);
+    $contact = DB::table('contacts')->where('workspace_id', $this->ws)->where('email', REN_AUTRE)->sole();
+    DB::table('envoi_inscriptions')->insert(['id' => $n = (string) Str::uuid(), 'sequence_id' => $s, 'contact_id' => $contact->id, 'entreprise_id' => $contact->company_id, 'empreinte_adresse' => ListeSuppression::empreinte(REN_AUTRE),
+        'statut' => 'active', 'motif_arret' => null, 'arretee_le' => null, 'prochaine_echeance' => $echeance = now()->addDays(3)->startOfSecond()->toIso8601String()] + $i);
+    renSousApp(fn (): int => E::repond($this->ws, $mid, $texte, de: REN_AUTRE, objet: $objet));
+    $apres = DB::table('envoi_inscriptions')->where('id', $n)->sole();
+    expect($apres->statut)->toBe($statut)->and(DB::table('envoi_echecs_releve')->count())->toBe(0)->and(renCoupures($this))->not->toBe([])
+        // La trace du STOP vaut pour toute l'entreprise : elle doit exister, l'opposition de l'adresse ne suffit pas.
+        ->and(DB::table('envoi_inscriptions_evenements')->where('inscription_id', $n)->pluck('evenement')->all())->toBe(['STOP' => ['opposition'], 'Merci, je regarde.' => ['reponse']][$texte] ?? []);
+    $statut === 'active' && expect(Carbon::parse($apres->prochaine_echeance)->greaterThan(Carbon::parse($echeance)))->toBeTrue(); // absence : relance repoussée
+})->with(['réponse ordinaire' => ['Merci, je regarde.', 'arretee'], 'STOP' => ['STOP', 'arretee'], 'absence' => ['Je suis absente du bureau jusqu’au 4 janvier.', 'active', 'Absence du bureau']]);
+
+test('200 échanges tout juste : rien n’est coupé, l’origine est retrouvée ; un de plus : refusé', function () {
+    $retour = new InscriptionsDuRetour;
+    $injection = fn (): string => (string) DB::table('envoi_injections_locales')->where('cle_idempotence', 'like', 'reponse-%')->orderByRaw("substring(cle_idempotence from '^reponse-([0-9]+)')::bigint DESC")->value('id_injection');
+    $id = E::allonger($this->ws, $this->owner->id, $this->id, 200)['reponse']; // la dernière injection a 200 réponses derrière elle
+    expect($retour->pour($this->ws, $injection()))->toBe([$this->ecrit['inscription']])->and($retour->maillons($this->ws, $injection()))->toHaveCount(200)
+        ->and($retour->aOpposer($this->ws, $injection()))->coupee->toBeFalse()->inscriptions->toBe([$this->ecrit['inscription']]);
+    E::allonger($this->ws, $this->owner->id, $id, 1);
+    expect(fn () => $retour->pour($this->ws, $injection()))->toThrow(RuntimeException::class)->and(fn () => $retour->maillons($this->ws, $injection()))->toThrow(RuntimeException::class)
+        ->and(fn () => $retour->pourLot($this->ws, [$injection()]))->toThrow(RuntimeException::class)->and($retour->aOpposer($this->ws, $injection())['coupee'])->toBeTrue();
+});
+
+// ── Longue conversation : jugée par lot ──────────────────────────────────────
+
+test('le nombre de requêtes pour juger ne dépend plus de la longueur', function () {
+    $compter = function (int $id): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        expect(renSousApp(fn (): ?string => app(ServiceReponses::class)->refusDeRepondre($this->ws, $id)))->toBeNull();
+
+        return count(DB::getQueryLog());
+    };
+    $courte = E::allonger($this->ws, $this->owner->id, $this->id, 3)['reponse'];
+    $n = $compter($courte);
+    expect($compter(E::allonger($this->ws, $this->owner->id, $courte, 40)['reponse']))->toBe($n);
+});
+
+test('remonter la conversation part toujours d’une clé, sous RLS aussi : jamais toutes les réponses de la base à chaque maillon', function () {
+    E::allonger($this->ws, $this->owner->id, $this->id, 150);
+    DB::statement('ANALYZE envoi_reponses, envoi_evenements, envoi_injections_locales'); // le plan ne dépend plus de ce que d'autres essais ont laissé
+    WorkspaceContext::set($this->ws);
+    DB::enableQueryLog();
+    (new InscriptionsDuRetour)->maillons($this->ws, (string) DB::table('envoi_injections_locales')->where('cle_idempotence', 'like', 'reponse-%')->value('id_injection'));
+    $q = collect(DB::getQueryLog())->sole(fn (array $q): bool => str_contains($q['query'], 'RECURSIVE'));
+    DB::statement('SET LOCAL enable_seqscan = off'); // la base d'essai est trop petite : sans cela, tout lire y serait un bon choix
+    $plan = implode("\n", array_column(renSousApp(fn (): array => DB::select('EXPLAIN ' . $q['query'], $q['bindings'])), 'QUERY PLAN'));
+    expect($plan)->toContain('envoi_reponses_pkey')->toContain('envoi_injections_locales_id_injection_key')->not->toMatch('/Seq Scan on envoi_(reponses|evenements|injections)/');
+});
+
+test('jugés ensemble, les maillons ne se mélangent pas : l’alias d’une adresse, dans l’entreprise d’un AUTRE maillon, n’est la preuve de rien', function () {
+    renTroisAdresses($this);
+    $entreprise = DB::table('contacts')->where('workspace_id', $this->ws)->where('email', REN_AUTRE)->value('company_id');
+    DoublonsFixtures::contact($this->ws, (int) $entreprise, 'Camille', 'ZZHOMONYME', ['email' => 'camille.trois+x@personne.example.test']);
+    ListeSuppression::inscrireEmpreinte(ListeSuppression::empreinte('camille.trois+x@personne.example.test'), ListeSuppression::MANUEL, 'test');
+    // La deuxième adresse n'est reliée à son entreprise que par SA réponse ; plus aucun maillon ne porte les deux adresses.
+    DB::table('envoi_reponses_classements')->insert(['workspace_id' => $this->ws, 'reponse_id' => $this->maillon, 'geste' => 'fiche', 'classement' => 'question', 'confiance' => 1, 'auteur' => 'humain', 'auteur_id' => $this->owner->id,
+        'contact_id' => DB::table('contacts')->where('workspace_id', $this->ws)->where('email', REN_AUTRE)->value('id')]);
+    DB::statement("SET LOCAL session_replication_role = 'replica'");
+    DB::table('envoi_evenements')->whereIn('id', DB::table('envoi_reponses')->where('id', '>', $this->maillon)->pluck('evenement_id'))->update(['empreinte_destinataire' => ListeSuppression::empreinte(REN_TROISIEME)]);
+    DB::statement("SET LOCAL session_replication_role = 'origin'");
+    renEnvoyer($this)->assertOk();
+});
+
+test('le doute sur l’adresse d’un maillon du milieu refuse ; levé sur ce maillon, le message part', function () {
+    renTroisAdresses($this);
+    DB::table('contacts')->where('workspace_id', $this->ws)->where('email', REN_AUTRE)->update(['email' => null]);
+    renEnvoyer($this)->assertStatus(409)->assertJsonPath('error', 'origine_introuvable');
+    $milieu = DB::table('envoi_reponses')->where('id', '<', $this->id)->max('id'); // elle répondait au message écrit à la deuxième adresse
+    DB::table('envoi_reponses_classements')->insert(['workspace_id' => $this->ws, 'reponse_id' => $milieu, 'geste' => 'fiche', 'classement' => 'question', 'confiance' => ServiceReponses::DOUTE_LEVE, 'auteur' => 'humain', 'auteur_id' => $this->owner->id,
+        'contact_id' => DB::table('contacts')->where('workspace_id', $this->ws)->where('email', REN_TROISIEME)->value('id')]);
+    renEnvoyer($this)->assertOk();
+});
+
+// ── Issue inconnue, puis presque le même texte ───────────────────────────────
+
+const REN_PRESQUE = [
+    'casse' => ["BONJOUR Alex,\n\nvoici les détails demandés : à TRÈS vite."],
+    'espaces doublés' => ["Bonjour  Alex,\n\nVoici les   détails demandés : à très vite."],
+    'fins de ligne Windows' => ["Bonjour Alex,\r\n\r\nVoici les détails demandés : à très vite.\r\n"],
+    'espaces insécables, ligne en moins' => ["Bonjour\u{a0}Alex,\nVoici les détails demandés\u{202f}: à très vite.\u{a0}"],
+];
+
+test('issue inconnue, puis presque le même texte vers la même adresse : refusé, depuis le même message comme depuis un autre', function (string $presque, bool $autreMessage) {
+    renPerdue($this, $cle = (string) Str::uuid());
+    if ($autreMessage) {
+        $this->id = E::repond($this->ws, $this->ecrit['message_id'], 'Vous m’avez lu ?', de: strtoupper(E::PERSONNE));
+    }
+    renEnvoyer($this, corps: $presque)->assertStatus(409)->assertJsonPath('error', 'depart_non_confirme');
+    expect($this->recus)->toHaveCount(1)->and($this->demandes)->toBe([$this->recus[0]['cle']]);
+    // Le texte n'est gardé nulle part, même de travers.
+    expect(DB::table('envoi_journal_commandes')->where('commande', 'reponse_texte')->pluck('details')->implode(' '))->not->toBe('')->not->toContain('onjour');
+})->with(REN_PRESQUE)->with(['même message' => [false], 'autre message' => [true]]);
+
+test('presque le même texte : le serveur dit « en file », il ne part pas et le registre ne lui prête pas ce texte ; « refusé », il part', function (string $etat) {
+    renPerdue($this, (string) Str::uuid(), $etat);
+    $this->id = E::repond($this->ws, $this->ecrit['message_id'], 'Vous m’avez lu ?');
+    foreach ([1, 2] as $_) {
+        $r = renEnvoyer($this, corps: REN_PRESQUE['casse'][0]);
+        $etat === 'refuse' && $_ === 1 ? $r->assertOk() : $r->assertStatus(409)->assertJsonPath('error', 'deja_envoye');
+    }
+    expect($this->recus)->toHaveCount($etat === 'refuse' ? 2 : 1)->and(DB::table('envoi_registre_envois')->count())->toBe(1)->and(DB::table('envoi_contenus_envoyes')->count())->toBe($etat === 'refuse' ? 1 : 0);
+})->with(['en_file', 'refuse']);
+
+test('issue connue : presque le même texte part, comme avant ; un mot changé après une issue inconnue aussi, depuis un autre message', function () {
+    renEnvoyer($this)->assertOk();
+    renEnvoyer($this, corps: REN_PRESQUE['casse'][0])->assertOk();
+    expect($this->recus)->toHaveCount(2);
+    renPerdue2($this);
+    $this->id = E::repond($this->ws, $this->ecrit['message_id'], 'Vous m’avez lu ?');
+    renEnvoyer($this, corps: 'Voici la grille.')->assertOk();
+    expect($this->recus)->toHaveCount(4);
+});
+
+/** Un autre texte, dont l'issue reste inconnue. */
+function renPerdue2(object $t): void
+{
+    $t->serveur = fn () => throw new ConnectionException('coupure');
+    renEnvoyer($t, corps: 'Voici le devis.')->assertStatus(409)->assertJsonPath('error', 'depart_non_confirme');
+    $t->serveur = fn () => null;
+}
+
+test('un départ d’avant ce correctif, sans texte normalisé : le même texte reste refusé', function () {
+    renPerdue($this, (string) Str::uuid());
+    DB::statement("SET LOCAL session_replication_role = 'replica'");
+    DB::table('envoi_journal_commandes')->where('commande', 'reponse_texte')->delete();
+    DB::statement("SET LOCAL session_replication_role = 'origin'");
+    $this->id = E::repond($this->ws, $this->ecrit['message_id'], 'Vous m’avez lu ?');
+    renEnvoyer($this)->assertStatus(409)->assertJsonPath('error', 'depart_non_confirme');
+    expect($this->recus)->toHaveCount(1);
+});
+
+// ── Attente du serveur interrogé ─────────────────────────────────────────────
+
+/** `$n` départs d'issue inconnue, du même texte, vers cette personne. */
+function renSuspens(object $t, int $n): void
+{
+    renPerdue($t, (string) Str::uuid());
+    for ($i = 1; $i < $n; $i++) {
+        $l = (array) DB::table('envoi_departs')->where('issue', 'en_cours')->first();
+        $cle = 'reponse-' . E::repond($t->ws, $t->ecrit['message_id'], "Relance {$i}.") . '-' . Str::uuid();
+        DB::table('envoi_departs')->insert(['id' => (string) Str::uuid(), 'cle_depart' => $cle, 'empreinte_message' => EchangesEnvoyes::empreinteTexte($cle, REN_TEXTE)] + $l);
+        DB::table('envoi_injections_locales')->insert(['workspace_id' => $t->ws, 'cle_idempotence' => $cle, 'adaptateur' => 'kumo']);
+        DB::table('envoi_journal_commandes')->insert(['workspace_id' => $t->ws, 'commande' => 'reponse_confirmee', 'auteur' => 'systeme', 'cle_idempotence' => $cle]);
+    }
+}
+
+test('interroger le serveur attend trois secondes au plus par départ, quel que soit le réglage ; un réglage plus court est gardé', function (int $reglage, float $attendu, bool $enBase) {
+    renPerdue($this, $cle = (string) Str::uuid());
+    config(['envoi.serveur.timeout' => $reglage, 'envoi.serveur.connect_timeout' => $reglage]);
+    if ($enBase) { // un accès enregistré apporte ses propres délais
+        config(['envoi.serveur.acces_cle' => 'base64:' . base64_encode(random_bytes(32))]);
+        $acces = new AccesServeur('https://envoi.exemple.test', 'secret-de-test', 'x', 'x', 'x');
+        DB::statement("SET LOCAL session_replication_role = 'replica'");
+        DB::table('envoi_serveurs_acces')->insert(app(DepotAccesServeur::class)->chiffrer($this->ws, 'srv1', $acces)
+            + ['workspace_id' => $this->ws, 'source' => 'srv1', 'geste' => 'pose', 'etat' => 'actif', 'demande_par' => $this->owner->id, 'code_empreinte' => 'x', 'expire_le' => now()->addHour(), 'confirme_le' => now()]);
+        DB::statement("SET LOCAL session_replication_role = 'origin'");
+    }
+    renEnvoyer($this, $cle)->assertStatus(409);
+    expect($this->delais)->toHaveCount(1)->and($this->delais[0]['timeout'])->toBeGreaterThan(0.0)->toBeLessThanOrEqual($attendu)->toBeGreaterThan($attendu - 1)
+        ->and($this->delais[0]['connect_timeout'])->toBeGreaterThan(0.0)->toBeLessThanOrEqual($attendu);
+})->with([[10, 3.0], [30, 3.0], [1, 1.0]])->with(['environnement' => [false], 'accès enregistré' => [true]]);
+
+test('plusieurs départs en suspens, serveur muet : un vrai serveur qui ne répond jamais ne retient le clic que six secondes', function () {
+    renSuspens($this, 4);
+    $muet = stream_socket_server('tcp://127.0.0.1:0');
+    $port = substr((string) strrchr((string) stream_socket_get_name($muet, false), ':'), 1);
+    // Le vrai transport cURL, vers une prise locale qui accepte et se tait ; les délais sont ceux du client.
+    Http::swap(new Factory);
+    Http::globalMiddleware(static fn (callable $suite): Closure => static function ($r, array $o) use ($suite, $port) {
+        unset($o['cert'], $o['ssl_key']);
+        $o['curl'] = [CURLOPT_CONNECT_TO => ["envoi.exemple.test:443:127.0.0.1:{$port}"]];
+
+        return $suite($r, ['proxy' => '', 'verify' => false] + $o);
+    });
+    $t = microtime(true);
+    app(EnvoiReponse::class)->verifier($this->ws, $this->id, REN_TEXTE);
+    $duree = microtime(true) - $t;
+    fclose($muet);
+    expect($duree)->toBeGreaterThan(5.0)->toBeLessThan(7.5)->and(DB::table('envoi_departs')->where('issue', 'en_cours')->count())->toBe(4);
 });
 
 // ── Le contenu ───────────────────────────────────────────────────────────────

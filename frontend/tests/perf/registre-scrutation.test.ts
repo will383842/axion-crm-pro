@@ -150,6 +150,13 @@ const REGISTRE: ReadonlyArray<{ fichier: string; nombre: number; motif: string }
       'et seulement tant que l essai est en cours (15 minutes au plus).',
   },
   {
+    fichier: 'src/features/collecte/PassagesPage.tsx',
+    nombre: 1,
+    motif:
+      'Passages d un site : voir la fin d une lecture (n2), sans evenement laravel-echo. 3 s, uniquement tant qu un passage est en cours, ' +
+      'puis 30 s au-dela d un quart d heure.',
+  },
+  {
     fichier: 'src/features/settings/BoiteReliee.tsx',
     nombre: 1,
     motif:

@@ -1,5 +1,8 @@
 # Recette des versions V1 et V2 (24/12/2026)
 
+> **Passage du 26/12/2026, tête `7cedd3ea` : les quatre défauts bloquants du 25/12 ont disparu, aucun nouveau (§ 9).** Seul « Analyser un site » reste
+> impossible à l'écran ; la recette s'écrit et s'essaie sans lui.
+>
 > **Passage du 25/12/2026, tête `5e41ad14` : quatre défauts bloquants (§ 8).** La collecte des « Sites de commerciaux » ne marche pas, et une
 > demande d'accès ou de portabilité est notée « Traitée » sans que la personne puisse recevoir ses données. Les § 1 à 7 datent du 24/12.
 
@@ -197,3 +200,102 @@ Points du § 4 revus : D3, D4 et D5 sont toujours là ; D2 l'est pour les évén
 `frontend/tests/e2e/recette-pile-v1-v2.spec.ts` (25 s) joue connexion, liste, opposition, journal, rôles et 390 / 1440 px contre une vraie pile locale. Il faut
 les espaces `axion-ia` et un second, les comptes fictifs `proprietaire`, `operateur`, `lecteur` et `proprietaire-b` en `@exemple.test`, et l'entreprise
 « Société Fictive A07 ». La CI ne le joue pas (elle ne monte pas la pile) ; elle joue `demo/dm6-recette-v1-v2.spec.ts` (7 s).
+
+## 9. Recette par l'écran du 26/12/2026
+
+Tête testée : `main` à `7cedd3ea`. Même montage qu'au § 8 (`axion_app`, `max_locks_per_transaction=512`, file d'attente, console construite, Playwright), dans un
+espace réseau **fermé** : aucune sortie possible. Le faux annuaire HTTPS, le faux site qui reçoit les transmissions, le faux Claude et la boîte aux lettres
+sont locaux et inventés. `ENVOI_REEL_ACTIF=false`. Les pannes sont vraies : le droit de lire ou d'écrire la table est retiré pendant l'essai.
+Chaque parcours est joué deux fois, à 1440 puis à 390 px. Aucun débordement de page.
+
+### 9.1 Parcours rouges du 25/12, rejoués en entier
+
+| # | Parcours | Résultat | Preuve |
+|---|---|---|---|
+| 4 | Essayer une recette de site | **vert** | recette écrite à l'écran ; essai « Réussi · 4 fiches lues » ; la page interdite par `robots.txt` n'est jamais demandée ; aucune fiche enregistrée ; double clic : un essai |
+| 4 | Analyser un site | **rouge**, non bloquant (n1) | bouton grisé ; la route du serveur, elle, répond |
+| 5 | Passage réel, pause, reprise, arrêt | **vert**, n2 à n5 | refusé avant activation ; double clic : un passage ; pause gardée après rechargement ; la reprise poursuit le même passage : 11 fiches sur 12, la 12e étant interdite ; arrêt écrit |
+| 15 | Accès et portabilité | **vert**, n6 | lien montré et copié ; `gdpr-export.json` téléchargé sans session, avec la seule personne demandée ; nouveau lien : l'ancien rend 404 ; expiré ou faux : 404 |
+
+Cas joués sur ces trois parcours :
+
+- **Vide** : site sans recette, sans essai ; personne inconnue (dossier vide, n6). **Adresse partagée par deux personnes** : l'écran fait choisir, l'autre n'est pas dans le fichier.
+- **Panne** : dite partout avec « Réessayer » ou un message ; une demande dont le dossier échoue reste « En attente », jamais « Traitée ».
+- **Site qui tombe, `robots.txt` qui interdit tout, page refaite** : passage en « Échec », rien d'enregistré.
+- **Retour arrière** : l'état est relu ; le lien du dossier n'est pas réaffiché.
+- **Droits** : administrateur et opérateur essaient, mettent en pause et arrêtent, mais ne lancent ni ne reprennent un passage réel (403) ; lecteur : tout est
+  refusé (403). Les demandes RGPD ne se traitent que par le propriétaire ; opérateur et lecteur voient l'adresse masquée.
+- **Autre espace** : 404 partout, rien de montré.
+
+### 9.2 Les neuf parcours non joués du § 8.4
+
+| # | Parcours | Résultat | Preuve, ou ce qui manque |
+|---|---|---|---|
+| 1 | Transmissions du CRM vers le site | **vert** | opposition posée à l'écran, reçue par le faux site, signature juste ; site fermé (503) : gardée sans perdre d'essai, puis envoyée une seule fois |
+| 2 | Indicateurs du réseau et segment d'apporteurs | **vert**, n7 | trois apporteurs reçus ; département et chiffre d'affaires sur une période : comptes justes ; contrat terminé jamais compté ; IBAN 422, signature fausse 401 |
+| 3 | Candidats | **vert** | 60 candidats, la suite sans doublon, onglets, recherche, fiche ; comptes sans accès à cette base : 403 |
+| 4 | Personnes à rattacher | **vert**, n8 | rattachée : une seule fiche personne ; écartée avec motif, rien d'effacé ; lecteur 403, autre espace 404 |
+| 5 | Prospects « Informations à vérifier » | **vert** | numéros changés sur le faux site : garder, remplacer, plus tard, fusionner ; aucune fiche effacée ; lecteur 403, autre espace 404 |
+| 6 | Recette avec Claude : réparer | **vert**, n9 | contre un faux Claude local : proposition, essai, validation. La qualité des réponses du vrai Claude n'est pas mesurée |
+| 6 | Recette avec Claude : créer | **non joué** | bouton grisé dans l'écran, même cause que n1 |
+| 7 | Carte de France | **vert** avec un fond inventé | couleurs, survol, clic, chiffres du département. Le vrai fond `departements.geojson` manque : il n'est pas dans le dépôt |
+| 8 | Courriels, lien magique, double authentification | **vert**, n10 | invitation et mot de passe oublié reçus dans la boîte locale ; lien magique lu au journal local, utilisable une fois ; double authentification activée, code demandé à la connexion. Non joués : un vrai téléphone, une vraie boîte |
+| 9 | Collectes planifiées, passages automatiques | **vert** | rien avant l'heure, un seul départ ; date dépassée de 3 jours : en pause, avec son motif ; sites actifs lus une fois par jour. Les commandes du planificateur sont lancées à la main |
+
+### 9.3 Défauts BLOQUANTS
+
+Aucun. B1, B2, B3 et B4 ont disparu, chacun vérifié deux fois. B2 garde un reste, non bloquant : n1.
+
+### 9.4 Défauts mineurs du § 8.3 et points du § 4
+
+| Défaut | Le 26/12 |
+|---|---|
+| m1 double clic : deux collectes, deux brouillons, deux demandes RGPD | disparu |
+| m2 assistant : saisie perdue par « Précédent » | disparu : l'écran demande avant |
+| m3 double clic : deux versions de recette | disparu |
+| m4 correction d'un prospect : « modifiée par quelqu'un d'autre » | disparu |
+| m5 recherche de prospects sans résultat | disparu |
+| m6 export des prospects sans bouton | disparu : fichier CSV téléchargé |
+| m7 panne dite comme une liste vide (médias, journal d'audit) | disparu |
+| m8 double clic, compte rendu faux (import, liste, segment) | disparu ; « Segment créé. » s'affiche deux fois pour un seul segment |
+| m9 codes techniques | **en partie** : le journal du CRM est lisible ; l'auteur d'une version de recette est toujours un identifiant |
+| D2 panne sans « Réessayer » | **encore là** : événements, fédérations, envois presse |
+| D3 opposition d'un journaliste sans bouton | **encore là** |
+| D4 « Collectes GitHub » demande un rôle à un propriétaire | **encore là** |
+| D5 critères affichés en code | **encore là** : `prospection_status in [1]` |
+
+### 9.5 Défauts MINEURS nouveaux
+
+- **n1. « Analyser le site » et « Créer avec Claude » grisés.** Sites de commerciaux, Ajouter un site. Attendu : l'analyse se lance. Obtenu : grisé, avec un motif qui cite
+  la « PR #872 ». Appelée directement, l'analyse répond 200. Fichier : `features/collecte/sites/api.ts`, `ASSISTANCE_DISPONIBLE`.
+- **n2. La liste des passages ne se met pas à jour.** Un passage fini reste « En cours » jusqu'au rechargement. Fichier : `features/collecte/PassagesPage.tsx` (l'onglet Essai, lui, se relit).
+- **n3. « Pause » et « Arrêter » n'arrêtent pas la lecture tout de suite.** L'écran dit « Passage mis en pause », puis « Passage arrêté » ; le site est encore lu jusqu'à la fin de
+  la tranche (50 fiches, environ 2 min 30 au rythme par défaut), et ces fiches sont jetées. L'écran promet pourtant de ne « rien perdre de ce qui a déjà été lu ». Fichier : `app/Jobs/PassageRecetteJob.php`.
+- **n4. Double clic sur « Arrêter »** : l'arrêt est fait, mais l'écran peut dire « Action refusée : le passage est « arrete_manuel » : arret impossible » (1 fois sur 2).
+  Fichiers : `PassagesPage.tsx`, `CollectePassagesController.php`.
+- **n5. Un échec ne dit pas pourquoi.** Site en panne, `robots.txt` qui interdit tout, page refaite : même texte, « Échec (fiches disparues non signalées : lecture incomplète) » ;
+  à l'essai, « Échec · 0 fiche lue ». Fichiers : `PassageRecetteJob.php`, `EssaiRecetteJob.php`, `features/collecte/motifs.ts`.
+- **n6. Dossier vide annoncé comme prêt.** Accès demandé par une adresse inconnue : « Le dossier est prêt », sans dire qu'aucune donnée n'a été trouvée. Fichier : `features/rgpd/DossierRemis.tsx`.
+- **n7. Segment d'apporteurs, département inexistant** (« 99Z ») : « 0 apporteur » au lieu de « ce département n'existe pas ». Fichier : `features/audiences/apporteurs/criteres.ts`.
+- **n8. Double clic sur « Rattacher », ou sur l'invitation d'un compte** : c'est fait une fois, mais une erreur s'affiche à côté du succès (« déjà rattaché », « adresse déjà
+  utilisée »). Fichiers : `crm-console/ArbitragePage.tsx`, `users/UsersPage.tsx`.
+- **n9. Double clic sur « Réparer avec Claude » : deux appels payants**, deux propositions (1 fois sur 2 ; l'autre fois, un refus s'affiche alors que la proposition est faite). La dépense
+  est écrite en « micro-unités ». Éteint par défaut. Fichier : `features/collecte/sites/ReparationClaude.tsx`.
+- **n10. « Lien envoyé » alors que rien ne part.** Avec `MOCK_MAIL=false` et `MOCK_MODE=true`, invitations et mots de passe oubliés partent, le lien magique non. Fichier : `app/Services/Auth/MagicLinkService.php`.
+- **n11. Jours de lecture d'un site non réglables à l'écran.** Un samedi, l'essai est refusé pour « ses jours autorisés », qu'aucun champ ne montre ni ne change. Fichier : `SiteDetailPage.tsx`.
+- **n12. Mots techniques** : « Il vous manque la permission scraping.config. », « decouverte.depart : … », état « brouillon » d'une version en service.
+
+Deux réglages touchant à la confidentialité, sans effet dans la configuration par défaut, sont signalés à part au responsable du projet.
+
+### 9.6 Non vérifié
+
+- Vrai Claude, vrai site, vrais courriels, vrai fond de carte, vrai téléphone : interdits ou absents.
+- Les 16 parcours verts du § 8.1 ne sont pas rejoués en entier ; seuls leurs défauts mineurs le sont.
+- Recettes à navigateur, tranche de plus de 50 fiches, plafond du jour atteint, réseau coupé pendant un geste.
+- Fusion de prospects : jouée une seule fois, à 1440 px.
+
+### 9.7 Rejouer
+
+Comme au § 8.5. La suite `recette-pile-v1-v2.spec.ts` compte un essai de plus (accès : lien, fichier, ancien lien fermé) : 8 verts, deux fois de suite, en 35 s. Poser
+`AUDIT_HASH_CHAIN_SECRET` **avant** de semer la base : sans lui, l'essai du journal rougit. Le faux site doit répondre sur une adresse que la garde des adresses internes
+accepte (ici `192.0.2.10`, posée sur la boucle locale). Hors des jours ouvrés, changer `collecte_sites.jours` en base (n11).

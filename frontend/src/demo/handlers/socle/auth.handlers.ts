@@ -46,6 +46,11 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json({ requires_2fa: true });
   }),
 
+  // La démonstration n'envoie aucun courriel, et le dit.
+  http.post(api('/auth/magic-link'), async () => {
+    await delai();
+    return HttpResponse.json({ sent: true, courriels_actifs: false });
+  }),
   http.post(api('/auth/2fa/verify'), async ({ request }) => {
     await delai();
     const corps = (await request.json().catch(() => ({}))) as { code?: unknown };

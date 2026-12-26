@@ -9,6 +9,8 @@ Chaque flux est joué **éteint** (configuration par défaut), puis **allumé** 
 
 **Suite du 25/12/2026** : la section 6 rejoue ces versions **par l'écran**, jusqu'au faux serveur. Cinq parcours y sont rouges (U1 à U5).
 
+**Suite du 26/12/2026** : la section 7 rejoue U1, U4 et U5, corrigés depuis : **verts, chacun deux fois**. U2 et U3 attendent leur correction (#1241).
+
 **Conclusion : ne rien allumer encore.** R1 (créer une campagne à l'écran, #1156), R2, R3 et R11 ont été corrigés depuis cette recette.
 
 ## 1. Flux joués
@@ -262,3 +264,108 @@ Observation non expliquée : le 8 janvier du banc, la relance a été reportée 
 
 `frontend/tests/e2e/demo/dm6-recette-ui.spec.ts` (4 essais, environ 10 secondes, joués par `demo.yml`) : accès au serveur avec code à 1440 et 390 px, registre (saisie refusée, double clic), pause au
 téléphone. Ils tournent sur la démo : U2 à U5 n'y sont pas visibles et demandent des essais côté serveur, à écrire avec leurs corrections.
+
+## 7. Recette par l'écran du 26/12/2026
+
+Tête testée : `7cedd3ea` (`main`), qui contient les corrections de U1 (#1240), U4 (#1239) et U5 (#1242). Vraie API sous `axion_app` (cloisonnement actif),
+PostgreSQL 16 (`max_locks_per_transaction=512`), PostGIS, Redis, file d'attente, interface construite, Chromium, à 390 et 1440 px. Trois espaces, six
+comptes avec double authentification, données inventées. Aucune réponse simulée dans le navigateur ; les pannes sont de vrais refus de la base.
+
+**Plus fidèle que le 25/12** : la vraie passerelle PHP du dépôt (`infra/serveur-envoi/passerelle`) a tourné en local, avec TLS mutuel, signatures et
+`limites.json`. Seul KumoMTA, derrière elle, était un faux serveur local qui note chaque message. Les réponses reçues étaient de vrais fichiers de courriel,
+lus par la vraie analyse de la relève. **Ce que le banc remplace** : DNS, listes noires, MX, connexion IMAP ; l'horloge va du 28/12/2026 au 12/01/2027 ; les tâches
+planifiées sont lancées à la main, dans l'ordre. Réglés par commande ou script : preuves du feu vert sauf trois, journées de témoins, sortie du mode témoins, domaine et boîte de départ.
+
+**Conclusion : aucun défaut bloquant.** Deux défauts sont à corriger en premier : n1 et n2.
+
+### 7.1 Parcours
+
+Mêmes lettres de cas qu'en section 6 : N, V, E, P, R, A, D, B, T, O. **Seuls les cas écrits ont été joués.**
+
+| # | Parcours | Cas | Résultat | Preuve |
+|---|---|---|---|---|
+| 4 | Messages types (U1), deux fois | N V E P R A D B T O | **vert** (n3, n9, n10) | deux campagnes reçues : champs remplacés, repli « Madame, Monsieur » si le prénom manque, aucune accolade ; quatre écritures fausses refusées (422) avec leur correction |
+| 15 | Répondre depuis l'écran (U5), deux fois et plus | N V P R A D B T O | **vert** (n11) | un double clic : un message, dans le bon fil ; même texte refusé (409) ; brouillon gardé au retour arrière ; plafond atteint et « Tout arrêter » dits à l'écran, rien ne part ; autre espace 404 |
+| 23 | Demande d'accès (U4), deux fois | N V E P R A D T O | **vert** (n2) | lien montré et copié, ouvert sans session ; lien falsifié 404 ; « Refaire le lien » : l'ancien 404 ; adresse partagée : fiches à cocher ; fiches illisibles : remise bloquée et dite ; autre espace 404 |
+| 19, 20 | Suivi d'une campagne (U2), chercher un envoi (U3) | aucun | **non jugés** | correction dans #1241, pas encore fusionnée |
+| 32 | **D'un seul trait** : campagne, feu vert, témoins, envoi, réponse reçue, réponse envoyée, STOP | N E D T O | **vert** (n1) | voir 7.2 |
+| 33 | Essai aux témoins, puis mode témoins encore allumé | N | vert | 6 témoins servis ; campagne validée : 0 personne servie |
+| 34 | Rebond par courriel, plainte, réponse d'absence, lien reçu | N E D T | vert (n8) | rebond et plainte : suite arrêtée ; absence : suite gardée ; double clic sur le lien : une seule opposition ; lien falsifié 404 |
+| 35 | Refus arrivé entre l'inscription et le départ | N D T | vert | 0 message reçu |
+| 36 | Relance | N | vert (n4) | 5 personnes sur 5 l'ont reçue, dans le même fil ; aucune opposée |
+| 37 | Contrôle des liens, autorisation | N E T O | vert | raccourcisseur et site principal refusés ; lien à froid retenu au départ, autorisé avec code, puis parti |
+| 38 | Mode absence | N E D T O | vert (n7) | dates inversées 422 ; rien ne part ; levé à l'écran |
+| 39 | Ajouter un domaine, puis une boîte | N E D R A T O | vert (n5, n12) | domaine réservé 422 ; hôte interne 422 ; code faux 409 ; boîte créée en pause |
+| 40 | File LinkedIn | N D R T O | vert | personne opposée écartée de la file ; double clic : une ligne ; « Opposition » ferme aussi l'e-mail |
+| 41 | Site vers CRM, « ne pas démarcher », annuaire, Partners (canaux signés) | N E | vert | clé fausse refusée ; événement rejoué sans effet ; personne opposée qui revient par le site : `opted_out`, rien écrit |
+| 42 | Campagne vers les apporteurs | N V E D T O | vert | texte avec obligation refusé ; validation journalisée. Aucun envoi n'est prévu par ce chemin |
+
+### 7.2 Après le STOP, plus rien ne part
+
+Une personne répond, reçoit notre réponse, puis écrit « STOP ». Elle avait reçu 2 messages ; **elle en a toujours 2 quinze jours plus tard**.
+
+| Canal | Après le STOP |
+|---|---|
+| Relance de sa campagne | arrêtée ; aucune le jour prévu |
+| Nouvelle campagne sur la même liste | retirée d'office ; 5 autres personnes servies, puis relancées |
+| Réponse écrite à la main | refusée (409) : « Cette personne est à l'écart des envois » |
+| « Puis-je écrire à… ? » | « Non », avec la bonne raison |
+| Appel, rappel | refusés par le serveur, **mais l'écran dit « Ouvert »** (n1) |
+| LinkedIn | sortie de la file |
+| Annuaire de l'espace apporteur | 404 |
+| Export des entreprises | ni son adresse, ni son numéro |
+| Site | prévenu (`consent_optout`) ; son retour par le site ne la rouvre pas |
+
+SMS et lettre d'information : non essayés.
+
+**Qui a reçu quoi** (37 messages) : 6 témoins, 1 chacun ; 16 personnes, 31 messages, dont 22 premiers messages, 5 relances et 4 réponses écrites à l'écran.
+Personne n'a rien reçu après son refus. Aucun message n'a quitté la machine.
+
+### 7.3 Défauts
+
+**Bloquants : aucun.**
+
+**À corriger en premier**
+
+- **n1. Fiche d'une personne : « Appel » et « SMS » restent « Ouvert » après un STOP.** Écran « Personne », bloc « Coordonnées et oppositions ». Attendu : fermé. Obtenu : le numéro en clair et « Ouvert »,
+  alors que l'e-mail est « Opposé ». Vu pour trois personnes (STOP par réponse et par lien). « Noter un appel » est bien refusé, mais avec « Personne introuvable ». Le refus n'est pas perdu, mais
+  l'écran invite à appeler. « Lettre » et « Lettre du réseau » s'affichent de même. Fichier probable : `backend/app/Crm/Fiche/CanauxContact.php` (`etats`), et le message dans `ContactsGestesController`.
+- **n2. Le dossier d'accès oublie nos échanges.** Demandes RGPD, Accès, Traiter, ouvrir le lien. Attendu : les messages envoyés à la personne et sa réponse. Obtenu : ni l'un ni l'autre, et rien ne le dit,
+  pour une personne qui avait reçu 3 messages et répondu. Fichier probable : `backend/app/Services/Rgpd/GdprPortabilityService.php` (aucune table de l'Envoi n'y est lue).
+
+**Mineurs, nouveaux**
+
+- **n3. Requêtes sans fin.** Un lecteur qui ouvre l'adresse d'un nouveau message voit un chargement sans fin : 146 requêtes en 5 secondes, toutes refusées. Attendu : « Vous n'avez pas les droits ». `MessageEditeurPage.tsx` (éditeur monté puis démonté à chaque échec).
+- **n4. Relance au même texte.** « Ajouter une relance » propose d'office un message déjà choisi en premier. L'écran l'accepte ; au jour prévu, la relance est annulée (`deja_recu`). `EtapeMessage.tsx`.
+- **n5. Un domaine ajouté mais pas encore réglé ferme l'envoi de tout l'espace** (sens sûr). Les campagnes restent « En cours », « Bloquées (0) ». Seuls le feu vert et la Santé le montrent. `RaisonBlocage`, `ListeFeuVert`.
+- **n6. Joignables : le compte n'est pas expliqué.** 8 personnes, 1 opposée, 6 joignables : l'entreprise « à ne pas démarcher » n'est pas citée. Ailleurs, 3 annoncées, dont 2 arrêtées au départ car elles avaient déjà répondu. `AssistantCreation.php`.
+- **n7. Mode absence.** La pause commence tout de suite, même si la date de début est demain. La campagne l'explique par « réputation ou chauffe ». `DepotReglages::reglerAbsence`, `RaisonBlocage`.
+- **n8. Registre : mauvaise origine.** Un STOP par réponse et une plainte sont notés « Lien de désinscription » : 4 affichés, 1 seul vrai. Limite déjà écrite dans `docs/envoi/lots/R12.md`.
+- **n9. Double clic.** « Valider » un message : c'est validé, mais l'écran affiche « Transition de modèle interdite : valide → valide ». Au feu vert et pour la lettre du réseau, la preuve est écrite deux fois.
+- **n10. Retour arrière dans l'éditeur de message** : le texte non enregistré est perdu, sans avertissement.
+- **n11. Réponses.** La tuile « À rattacher » dit 0, le filtre dit 1. Une personne reconnue reste affichée par son adresse, sans nom ni campagne (suite de R4).
+- **n12. Le même domaine d'envoi peut être ajouté dans deux espaces**, alors qu'une adresse IP ne le peut pas. À trancher.
+- **n13. Feu vert** : « 3 points bloquants » et « 4 points bloquants » sur le même écran.
+
+### 7.4 Défauts mineurs de la section 6 : où en est-on ?
+
+| # | État | Constat |
+|---|---|---|
+| m1 | **disparu** | l'administrateur lit « Geste réservé au propriétaire de l'espace », sans bouton |
+| m2 | encore là (#1241) | double clic : fenêtre fermée, pas de pause, rien de dit, à 390 et 1440 px |
+| m3 | encore là (#1241) | une personne opposée avant tout message est comptée : 1 pour 5 touchées, « 20 % » |
+| m4 | encore là (#1241) | boîte à 0 envoyé un jour d'envoi ; boîte nommée par son identifiant dans Résultats |
+| m5 | encore là (#1241) | DMARC « Aucune » alors que la politique publiée est plus stricte ; test du CRM : « Connexion inconnue » |
+| m6 | **disparu** | domaine opposé : la raison dite est l'opposition. SIREN non rejoué |
+| m7 | **disparu** | l'auteur du traitement est gardé en base |
+| m8 | **disparu** | l'étape 1 dit que les messages types n'ont pas pu être lus, avec « Réessayer » |
+
+### 7.5 Non joué, et ce qui manque
+
+- **Contacts transmis par les apporteurs** : module éteint par un verrou RGPD écrit dans la configuration, sans réglage pour l'ouvrir. Joué le 25/12 (`RECETTE-V1-V2.md`, section 8).
+- **Vrai DNS, vraie boîte (IMAP, SMTP), vrai KumoMTA** : aucun accès, et c'est voulu. Le contrôle DNS a lu une zone inventée.
+- **Rebond définitif venu du serveur** : reçu, mais les 50 premiers restent en observation. Il est bien compté ; la mise à l'écart, par commande, n'a pas été lancée.
+- **Message d'information (article 14)** : compté à blanc seulement, personne n'était à informer.
+- **Firefox, WebKit, lecteur d'écran** : seul Chromium est installé.
+- **Panne** pendant l'ajout d'un domaine ou d'une boîte.
+- Aucun essai ajouté à la suite : ces parcours demandent la pile complète, que la CI ne monte pas.

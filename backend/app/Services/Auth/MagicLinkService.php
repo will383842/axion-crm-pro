@@ -3,9 +3,11 @@
 namespace App\Services\Auth;
 
 use App\Models\User;
+use App\Support\PanneSansCoordonnee;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Throwable;
 
 /**
  * Magic Link (passwordless) :
@@ -16,6 +18,12 @@ use Illuminate\Support\Str;
 class MagicLinkService
 {
     public const TTL_MINUTES = 15;
+
+    /** Le serveur envoie-t-il les liens de connexion ? Un réglage, le même pour toute adresse : il ne dit rien d'un compte. */
+    public static function courrielsActifs(): bool
+    {
+        return ! config('crm.mock_mode', true);
+    }
 
     public function issue(string $email, ?string $ip = null): void
     {
@@ -58,7 +66,7 @@ class MagicLinkService
         // production tente a chaque demarrage - le `.env` n'est plus lu, et
         // `env('MOCK_MODE', true)` rendait alors TRUE en production. Le courriel
         // n'etait donc jamais envoye, meme avec un SMTP configure (F40-002).
-        if (config('crm.mock_mode', true)) {
+        if (! self::courrielsActifs()) {
             \Log::info('Mock magic link (would be emailed)', ['email' => $email, 'link' => $link]);
 
             return;
@@ -67,9 +75,14 @@ class MagicLinkService
         // Transport DEDIE a l'authentification : la decision « MAIL_MAILER reste
         // log » est respectee pour le courrier commercial, sans couper la seule
         // porte de secours d'un compte (cf. config/mail.php).
-        Mail::mailer(config('mail.auth_mailer'))->raw("Connexion à Axion CRM Pro :\n\n{$link}\n\nLien valable 15 minutes, à usage unique.", function ($m) use ($email) {
-            $m->to($email)->subject('Lien de connexion Axion CRM Pro');
-        });
+        // Une panne d'envoi ne change pas la réponse, comme au mot de passe oublié : elle va au journal, sans l'adresse.
+        try {
+            Mail::mailer(config('mail.auth_mailer'))->raw("Connexion à Axion CRM Pro :\n\n{$link}\n\nLien valable 15 minutes, à usage unique.", function ($m) use ($email) {
+                $m->to($email)->subject('Lien de connexion Axion CRM Pro');
+            });
+        } catch (Throwable $e) {
+            PanneSansCoordonnee::journaliser('magic_link.envoi_echoue', $e, ['user_id' => $user->id]);
+        }
     }
 
     public function consume(string $token): ?User

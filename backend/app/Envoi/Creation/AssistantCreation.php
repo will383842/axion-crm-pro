@@ -837,7 +837,7 @@ final class AssistantCreation
     }
 
     /**
-     * Les 7 contrôles (et, s'il y a lieu, départ, « Exclure aussi » et filtre d'origine). Un contrôle non évalué ici est « attention », jamais « ok » : le constat peut freiner, jamais libérer.
+     * Les 7 contrôles (et, s'il y a lieu, départ, « Exclure aussi », filtre d'origine et textes trop proches). Un contrôle non évalué ici est « attention », jamais « ok » : le constat peut freiner, jamais libérer.
      *
      * @param  array{version: int, total: int, opposes: int|null, exclusions: array{string, string}|null, retenus: int|null, aucun_sur: int|null, complet: bool}|null  $mesure  lue avant (`mesurerCible`) ; null = lue ici
      * @return array{controles: list<array<string, string|null>>, bloquants: int}
@@ -914,6 +914,10 @@ final class AssistantCreation
         $champs = $this->champsACorriger($ws, $contenu['sequence'] ?? []);
         if ($champs !== []) {
             $liste[] = $c7('champs_a_corriger', 'Champs des messages', 'bloquant', implode(' ', $champs));
+        }
+        $proches = app(TextesProches::class)->detail($ws, $c);
+        if ($proches !== null) {
+            $liste[] = $c7('textes_proches', 'Texte différent de vos autres campagnes', 'attention', $proches); // jamais « bloquant » (lot P-C)
         }
 
         return ['controles' => $liste, 'bloquants' => count(array_filter($liste, static fn (array $x): bool => $x['etat'] === 'bloquant'))];

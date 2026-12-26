@@ -484,7 +484,7 @@ test('droit d accès (art. 15) : l export de la personne dit d où viennent ses 
 
     $resultat = app(GdprPortabilityService::class)->export($email);
     $json = Crypt::decryptString(
-        (string) Storage::disk('local')->get('gdpr-exports/' . $resultat['token'] . '.enc'),
+        (string) Storage::disk('local')->get('gdpr-exports/' . hash('sha256', $resultat['token']) . '.enc'),
     );
     $contenu = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
 

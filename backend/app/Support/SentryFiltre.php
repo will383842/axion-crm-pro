@@ -35,6 +35,12 @@ final class SentryFiltre
         if (EspaceApporteurEteint::vise($chemin)) {
             return self::sansContenu($event, $url);
         }
+        // Le lien d'un dossier RGPD porte son secret dans l'adresse : elle ne part jamais.
+        if (preg_match('#(^|/)rgpd/export/#', $chemin) === 1) {
+            $event->setRequest(['url' => '/api/v1/rgpd/export/{token}'] + array_intersect_key($req, ['method' => true]));
+
+            return $event;
+        }
         if (! preg_match('#/envoi(/|\?|$)#', (string) parse_url($url, PHP_URL_PATH))) {
             return $event;
         }

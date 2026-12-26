@@ -8,6 +8,7 @@ use App\Crm\Identite\CleDePersonne;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\GardeCoordonnees;
+use App\Crm\Opposition\OppositionsTelephone;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Propositions\PropositionImpossible;
 use App\Crm\Propositions\Propositions;
@@ -250,8 +251,9 @@ final class AppliquerEnrichissement
      *
      * @param  list<?string>  $sirens
      * @param  list<stdClass>  $personnes  id, email, phone, person_key, metadata
+     * @param  ?OppositionsTelephone  $lues  numéros opposés déjà lus ({@see self::refusConnu()}) ; sans elle, tout se lit maintenant
      */
-    public function opposee(string $espace, array $sirens, array $personnes): bool
+    public function opposee(string $espace, array $sirens, array $personnes, ?OppositionsTelephone $lues = null): bool
     {
         foreach (array_unique(array_filter($sirens)) as $siren) {
             if ($this->reception->estOppose($espace, null, null, $siren)) {
@@ -261,13 +263,14 @@ final class AppliquerEnrichissement
         // Reçue puis corrigée, ou transmise plusieurs fois : les mêmes coordonnées ne se contrôlent qu'une fois.
         $personnes = array_values(array_combine(array_map(static fn (stdClass $x): string => serialize([$x->id, $x->email, $x->phone, $x->person_key, $x->metadata ?? null]), $personnes), $personnes));
         foreach ($personnes as $x) {
-            if (self::marqueeOpposee($x) || $this->reception->estOppose($espace, $x->email, $x->phone) || EcartTelephone::marquee($espace, (int) $x->id, [$x->person_key])) {
+            // Numéros déjà lus : {@see NumeroOppose}, plus bas, y cherche les mêmes écritures, et davantage.
+            if (self::marqueeOpposee($x) || $this->reception->estOppose($espace, $x->email, $lues === null ? $x->phone : null) || EcartTelephone::marquee($espace, (int) $x->id, [$x->person_key])) {
                 return true;
             }
         }
         $numeros = array_values(array_filter(array_map(static fn (stdClass $x): string => trim((string) $x->phone), $personnes), static fn (string $n): bool => $n !== ''));
 
-        return $numeros !== [] && NumeroOppose::parmi($espace, $numeros);
+        return $numeros !== [] && NumeroOppose::lesquels($espace, $numeros, lues: $lues) !== [];
     }
 
     /**
@@ -278,9 +281,9 @@ final class AppliquerEnrichissement
      * @param  list<stdClass>  $actuelles  ce qu'on sait d'elle aujourd'hui : un refus y compte toujours
      * @param  list<stdClass>  $anciennes  ses autres coordonnées, et les fiches que ses anciens numéros font trouver
      */
-    public function personneOpposee(string $espace, array $versions, array $actuelles, array $anciennes): bool
+    public function personneOpposee(string $espace, array $versions, array $actuelles, array $anciennes, ?OppositionsTelephone $lues = null): bool
     {
-        if (! $this->opposee($espace, [], [...$actuelles, ...$anciennes])) {
+        if (! $this->opposee($espace, [], [...$actuelles, ...$anciennes], $lues)) {
             return false;
         }
         $chiffres = static fn (?string $n): array => ListeSuppression::variantesTelephone((string) $n);
@@ -296,25 +299,27 @@ final class AppliquerEnrichissement
             if ($n === '' || ((int) $x->id !== 0 && ! ($x->collegue ?? false)) || array_intersect($chiffres($n), $gardes) !== []) {
                 continue;
             }
-            if ($collegue[$n] ??= EcartTelephone::refusDUnAutre($espace, $n, $elle)) {
+            if ($collegue[$n] ??= EcartTelephone::refusDUnAutre($espace, $n, $elle, $lues)) {
                 $anciennes[$i] = (object) (['id' => 0, 'phone' => null] + (array) $x);
             }
         }
 
-        return $this->opposee($espace, [], [...$actuelles, ...$anciennes]);
+        return $this->opposee($espace, [], [...$actuelles, ...$anciennes], $lues);
     }
 
     /**
      * MC-18, avant de vider une ligne : quelqu'un de ce carnet est-il refusé, par ses transmissions, leur journal ou sa fiche ? Les règles de la validation
      * ({@see self::dansTransaction()}), sans transmission à décider : ce qu'elle refuserait aujourd'hui grâce à ce carnet. LECTURE SEULE, sans verrou.
+     *
+     * @param  ?OppositionsTelephone  $lues  les numéros opposés, lus une fois pour un lot : à l'appelant de vérifier qu'aucun refus n'est arrivé depuis
      */
-    public function refusConnu(string $espace, string $carnet): bool
+    public function refusConnu(string $espace, string $carnet, ?OppositionsTelephone $lues = null): bool
     {
         $autres = $this->autresDuCarnet($espace, 0, $carnet, []);
         $connues = $this->reconnaitre($espace, [], $autres, [], verrou: false);
 
         return $connues === null || array_filter($connues, static fn (stdClass $c): bool => $c->aRecreer && $c->deleted_at !== null) !== []
-            || $this->personneOpposee($espace, array_column($autres, 'personne'), array_column($autres, 'transmise'), self::pourOpposition($connues))
+            || $this->personneOpposee($espace, array_column($autres, 'personne'), array_column($autres, 'transmise'), self::pourOpposition($connues), $lues)
             || $this->autreRetiree($espace, $autres, []);
     }
 

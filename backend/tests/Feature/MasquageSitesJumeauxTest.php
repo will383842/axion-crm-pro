@@ -633,7 +633,10 @@ test('BALAYAGE : aucune route GET de l API ne sert une coordonnee en clair a un 
         'user' => (string) $this->owner->id,
         // V2-31b : lien du site vers un apporteur (fiche réelle, réponse 200 : l'identifiant seul).
         'uuid' => '00000000-0000-4000-8000-0000000000a1',
+        // U4 : les fiches à départager avant de remettre un dossier (demande d'accès réelle ; propriétaire seul, noms sans coordonnées).
+        'req' => DB::table('rgpd_requests')->insertGetId(['workspace_id' => $this->owner->current_workspace_id, 'type' => 'access', 'subject_email' => JUM_MAIL_CONTACT]),
     ];
+    $this->actingAs($this->owner)->getJson('/api/v1/rgpd/requests/' . $substitutions['req'] . '/fiches')->assertOk();
     DB::table('reseau_apporteurs')->insert([
         'workspace_id' => DB::table('workspaces')->where('slug', 'reseau-apporteurs')->value('id'),
         'reference_externe' => 'site:apporteur:' . $substitutions['uuid'], 'type' => 'societe', 'statut' => 'actif',

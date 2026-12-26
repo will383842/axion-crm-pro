@@ -375,7 +375,7 @@ test('OAA 4f — l\'export art. 15 RESTITUE l\'élément masqué, avec commentai
     Artisan::call('origines:masquer-commentaire-ref');
 
     $r = app(GdprPortabilityService::class)->export(OAA_EMAIL);
-    $contenu = json_decode(Crypt::decryptString(Storage::disk('local')->get('gdpr-exports/' . $r['token'] . '.enc')), true, 512, JSON_THROW_ON_ERROR);
+    $contenu = json_decode(Crypt::decryptString(Storage::disk('local')->get('gdpr-exports/' . hash('sha256', $r['token']) . '.enc')), true, 512, JSON_THROW_ON_ERROR);
 
     $origines = $contenu['personnes'][0]['origines'];
     $origines = is_string($origines) ? json_decode($origines, true) : $origines;
@@ -414,7 +414,7 @@ test('OAA 5 — l\'export art. 15 contient l\'archive d\'origines de la personne
     ]);
 
     $r = app(GdprPortabilityService::class)->export(OAA_EMAIL);
-    $contenu = json_decode(Crypt::decryptString(Storage::disk('local')->get('gdpr-exports/' . $r['token'] . '.enc')), true, 512, JSON_THROW_ON_ERROR);
+    $contenu = json_decode(Crypt::decryptString(Storage::disk('local')->get('gdpr-exports/' . hash('sha256', $r['token']) . '.enc')), true, 512, JSON_THROW_ON_ERROR);
 
     expect($contenu)->toHaveKeys(['personnes', 'abonnements', 'contacts', 'activities', 'personne_origines_archive'])
         ->and($contenu['personnes'])->toHaveCount(1)

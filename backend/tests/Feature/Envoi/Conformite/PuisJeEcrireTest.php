@@ -3,6 +3,7 @@
 namespace Tests\Feature\Envoi\Conformite;
 
 use App\Crm\FichesProtegees;
+use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Envoi\Desinscription\EnregistrerOpposition;
 use App\Envoi\Desinscription\InscriptionsEnvoi;
 use App\Socle\Espace\FonctionsEspace;
@@ -214,4 +215,33 @@ test('la casse de la fiche ne change pas la réponse (colonne CITEXT)', function
     DB::table('contacts')->where('workspace_id', $this->espace->id)->update(['email' => 'Ok@ZZ-Client.example.invalid']);
     $r = $this->actingAs($this->admin)->postJson(R05P, ['adresse' => 'ok@zz-client.example.invalid'])->assertOk()->json();
     expect($r['motif'])->not->toBe('adresse_non_verifiee');
+});
+
+test('m6 domaine ou SIREN opposé : la raison dite est l’opposition, avec ou sans fiche ; la réponse reste « Non »', function (string $portee, string $valeur, string $adresse, bool $fiche, ?string $exclusion) {
+    if ($fiche) {
+        r05pFicheEnRegle($this, $adresse);
+        DB::table('companies')->where('workspace_id', $this->espace->id)->update(['siren' => '123456782']);
+        // Un autre refus passe avant l'opposition dans la porte : la raison dite reste l'opposition.
+        DB::table('envoi_verdicts_adresse')->where('workspace_id', $this->espace->id)->delete();
+        if ($exclusion !== null) {
+            DB::table('contacts')->where('workspace_id', $this->espace->id)->update(['email_status' => $exclusion]);
+        }
+    }
+    $avant = $this->actingAs($this->admin)->postJson(R05P, ['adresse' => $adresse])->assertOk()->json();
+    expect($avant['peut'])->toBeFalse()->and($avant['motif'])->not->toBe('opposition'); // témoin
+
+    app(RegistreOppositionManuel::class)->inscrire($this->espace->id, $portee, $valeur, 'demande écrite', 'Compte Test');
+    $this->actingAs($this->admin)->postJson(R05P, ['adresse' => $adresse])->assertOk()->assertExactJson(['peut' => false, 'motif' => 'opposition']);
+})->with([
+    'domaine, adresse inconnue' => ['domaine', 'zz-oppose.example.com', 'inconnue@zz-oppose.example.com', false, null],
+    'sous-domaine, adresse inconnue' => ['domaine', 'zz-oppose.example.com', 'inconnue@mail.zz-oppose.example.com', false, null],
+    'domaine, fiche connue non vérifiée' => ['domaine', 'zz-oppose.example.com', 'connue@zz-oppose.example.com', true, null],
+    'SIREN, fiche connue non vérifiée' => ['organisation', '123456782', 'connue@zz-client.example.com', true, null],
+    'SIREN, adresse invalide' => ['organisation', '123456782', 'connue@zz-client.example.com', true, 'invalid'],
+]);
+
+test('m6 PAS D’ORACLE : le domaine opposé d’un AUTRE espace ne change pas la réponse', function () {
+    app(RegistreOppositionManuel::class)->inscrire($this->espace(true)->id, 'domaine', 'zz-oppose.example.com', 'demande écrite', 'Compte Test');
+    $this->actingAs($this->admin)->postJson(R05P, ['adresse' => 'inconnue@zz-oppose.example.com'])->assertOk()
+        ->assertExactJson(['peut' => false, 'motif' => 'adresse_non_verifiee']);
 });

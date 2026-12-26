@@ -584,6 +584,15 @@ export const handlers: HttpHandler[] = [
       jours: jours.length > 0 ? jours : activiteVide(),
       listes_noires: listesNoires(domaine),
       expire_le: expirationsDb().trouver(domaine.id)?.le ?? decalage({ jours: 365 }),
+      // U1 : mêmes boîtes que la fiche ; la démo n'a pas de porte d'envoi, le quota est la somme des boîtes.
+      campagnes: demoDb.campagnes
+        .filtrer((c) => c.statut === 'en_cours' && c.boites.some((id) => boites.some((b) => b.id === id)))
+        .map((c) => ({ id: c.id, nom: c.nom, statut: c.statut, public: c.cible.libelle, repli: false })),
+      aujourdhui: {
+        envoyes: boites.reduce((n, b) => n + b.envoyes_aujourdhui, 0),
+        quota: boites.reduce((n, b) => n + b.quota_jour, 0),
+        en_pause: false,
+      },
     });
   }),
 

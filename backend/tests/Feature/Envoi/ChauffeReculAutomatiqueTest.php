@@ -42,11 +42,11 @@ function raEspace(): string
     return $id;
 }
 
-/** Quatre boîtes sur le domaine, chacune avec `$veilles` jours à 150 envois. @return list<string> */
-function raBoites(string $ws, int $veilles, string $domaine = RA_DOM): array
+/** `$nombre` boîtes (quatre par défaut) sur le domaine, chacune avec `$veilles` jours à 150 envois. @return list<string> */
+function raBoites(string $ws, int $veilles, string $domaine = RA_DOM, int $nombre = 4): array
 {
     $ids = [];
-    for ($i = 1; $i <= 4; $i++) {
+    for ($i = 1; $i <= $nombre; $i++) {
         $ids[] = $id = (string) Str::uuid();
         WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->insert([
             'id' => $id, 'workspace_id' => $ws, 'adresse' => "b{$i}@{$domaine}", 'hote' => 'smtp.example.test', 'port' => 587,
@@ -219,4 +219,44 @@ test('échec de l\'écriture du recul : la pause est gardée, les autres domaine
         ->and(raPause($ws))->not->toBeNull()
         ->and(raPause($ws, 'b.example.test'))->not->toBeNull()
         ->and(raReculs($ws))->toBe([]);
+});
+
+/** @return array{boite: int, domaine: int} */
+function raLimites(GardeChauffe $g, string $ws, string $boite): array
+{
+    return $g->limites($ws, $boite, 'b1@' . RA_DOM, raJour(), 0, 0.5);
+}
+
+/** 17 veilles : domaine et boîtes au quatrième palier ; puis frein, donc recul au troisième. */
+test('recul du quatrième au troisième palier : le quota par boîte ne monte jamais', function (int $nombre, int $attendu) {
+    $ws = raEspace();
+    $ids = raBoites($ws, 17, nombre: $nombre);
+    $g = raGarde($ws, 12);
+    $avant = raLimites($g, $ws, $ids[0]);
+    expect($avant['boite'])->toBe($attendu)->and($avant['domaine'])->toBe(100);
+
+    raRebonds($ws);
+    expect($g->evaluerDomaines($ws, raJour()))->toBe([RA_DOM])
+        ->and(raReculs($ws))->toHaveCount(1);
+
+    $apres = raLimites($g, $ws, $ids[0]);
+    expect($apres['boite'])->toBeLessThanOrEqual($avant['boite'])
+        ->and($apres['domaine'])->toBeLessThanOrEqual($avant['domaine']);
+})->with(['5 boîtes' => [5, 20], '10 boîtes' => [10, 10]]);
+
+test('témoin à 4 boîtes : après le recul, la boîte garde les 25 du troisième palier', function () {
+    $ws = raEspace();
+    $ids = raBoites($ws, 17);
+    $g = raGarde($ws, 12);
+    expect(raLimites($g, $ws, $ids[0]))->toBe(['boite' => 25, 'domaine' => 100]);
+    raRebonds($ws);
+    $g->evaluerDomaines($ws, raJour());
+    expect(raReculs($ws))->toHaveCount(1)
+        ->and(raLimites($g, $ws, $ids[0]))->toBe(['boite' => 25, 'domaine' => 50]);
+});
+
+test('témoin au palier maximal 3 : 10 boîtes, quotas inchangés', function () {
+    $ws = raEspace();
+    $ids = raBoites($ws, 17, nombre: 10);
+    expect(raLimites(raGarde($ws, 3), $ws, $ids[0]))->toBe(['boite' => 25, 'domaine' => 75]);
 });

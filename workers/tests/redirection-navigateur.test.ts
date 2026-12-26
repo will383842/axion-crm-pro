@@ -21,6 +21,8 @@ const PAGES: Record<string, string> = {
   '/clic': '<a href="/a">x</a>',
   '/formulaire': '<form method="post" action="/a"><button>x</button></form>',
   '/fenetre': '<a href="/ok" target="_blank">x</a>',
+  '/relais': '<script>navigator.serviceWorker?.register("/sw.js").then(() => navigator.serviceWorker.ready).then(() => { document.title = "relais"; }, () => { document.title = "refus"; })</script>',
+  '/precharge': '<link rel="prefetch" href="/interdit/lien"><link rel="prefetch" as="document" href="/fiche"><img src="/fin">',
   '/meta': '<meta http-equiv="refresh" content="0;url=/a">',
 };
 
@@ -33,6 +35,7 @@ async function demarrer(nom: string, robots: string): Promise<void> {
     demandes.push(nom + url);
     const vers = url.startsWith('/vers-autre') ? sites[1]!.origine + url.slice('/vers-autre'.length) : REDIRECTIONS[url];
     if (url === '/robots.txt') r.writeHead(200, { 'Content-Type': 'text/plain' }).end(robots);
+    else if (url === '/sw.js') r.writeHead(200, { 'Content-Type': 'text/javascript' }).end('self.addEventListener("install", () => self.skipWaiting()); self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim())); self.addEventListener("fetch", (e) => e.respondWith(fetch(e.request)));');
     else if (vers) r.writeHead(302, { Location: vers }).end();
     else r.writeHead(200, { 'Content-Type': 'text/html' }).end(`<p>${nom}${url}</p>${PAGES[url] ?? ''}`);
   });
@@ -90,10 +93,17 @@ describe.skipIf(!NAVIGATEUR.chemin)('redirections dans un vrai navigateur', () =
     const ailleurs = sites[0]!.origine.replace('127.0.0.1', 'localhost');
     await aller('/fiche', async (p) => {
       expect((await p.goto(`${ailleurs}/ok`))?.url()).toBe(`${ailleurs}/fiche`);
-      await expect(p.goto(`${ailleurs}/a`)).rejects.toThrow('ERR_BLOCKED_BY_CLIENT');
-      await expect(p.goto(`${sites[0]!.origine}/a`)).rejects.toThrow('ERR_BLOCKED_BY_CLIENT');
+      await expect(p.goto(`${ailleurs}/a`)).rejects.toThrow('ERR_ABORTED');
+      await expect(p.goto(`${sites[0]!.origine}/a`)).rejects.toThrow('ERR_ABORTED');
     });
     expect(pages()).toEqual(['un/fiche', 'un/ok', 'un/ok2', 'un/fiche', 'un/a', 'un/a']);
+  });
+
+  it.each(['/interdit/direct', '/a'])('après une page refusée (%s), la page permise suivante est lue', async (refusee) => {
+    await aller('/fiche', async (p) => {
+      await expect(p.goto(sites[0]!.origine + refusee)).rejects.toThrow();
+      expect((await p.goto(`${sites[0]!.origine}/ok`))?.status()).toBe(200);
+    });
   });
 
   it('boucle : abandonnée', async () => expect(await aller('/boucle')).toBeNull());
@@ -113,6 +123,20 @@ describe.skipIf(!NAVIGATEUR.chemin)('redirections dans un vrai navigateur', () =
       await p.waitForTimeout(300);
     });
     expect(pages()).toEqual(['un/meta', 'un/a']);
+  });
+
+  it('service worker du site : il ne s’installe pas, les pages suivantes restent jugées', async () => {
+    await aller('/relais', async (p) => {
+      await p.waitForTimeout(500); // le temps de s'installer, s'il le pouvait
+      for (const chemin of ['/interdit/direct', '/a']) await p.goto(sites[0]!.origine + chemin).catch(() => null);
+      expect((await p.goto(`${sites[0]!.origine}/fiche`))?.status()).toBe(200);
+    });
+    expect(pages()).toEqual(['un/relais', 'un/a', 'un/fiche']);
+  });
+
+  it('préchargement écrit dans la page (rel=prefetch) : rien n’est préchargé', async () => {
+    await aller('/precharge', async (p) => p.waitForTimeout(500));
+    expect(pages()).toEqual(['un/precharge', 'un/fin']);
   });
 
   it('nouvelle fenêtre ouverte par la page : rien n’est demandé', async () => {

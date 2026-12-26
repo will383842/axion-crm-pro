@@ -33,6 +33,7 @@ export async function getBrowser(): Promise<Browser> {
 /**
  * `ctx.route` ne voit que la PREMIÈRE adresse d'une redirection : l'arrivée partait sans être jugée (constaté dans un vrai Chromium). Ici,
  * Chromium met en pause chaque document juste avant de le demander, redirections comprises, et ne repart que si robots.txt le permet.
+ * Refus = « Aborted » : tout autre motif affiche une page d'erreur, qui interrompt et fait perdre la page suivante.
  * Seule la page elle-même est jugée : ni les cadres, ni (comme `ctx.route`) les images, scripts et styles.
  */
 async function jugerChaqueSaut(ctx: BrowserContext, page: Page, permis: (url: string) => Promise<boolean>): Promise<void> {
@@ -44,7 +45,7 @@ async function jugerChaqueSaut(ctx: BrowserContext, page: Page, permis: (url: st
     void (async () => {
       if (!cadres.has(e.frameId) && !(await permis(e.request.url))) {
         log.info({ hote: new URL(e.request.url).hostname }, 'Page refusée par robots.txt : non visitée');
-        await cdp.send('Fetch.failRequest', { requestId: e.requestId, errorReason: 'BlockedByClient' });
+        await cdp.send('Fetch.failRequest', { requestId: e.requestId, errorReason: 'Aborted' });
       } else await cdp.send('Fetch.continueRequest', { requestId: e.requestId });
     })().catch(() => undefined); // page fermée entre-temps : la demande reste en pause, elle ne part pas
   });
@@ -74,6 +75,8 @@ export async function createContext(opts: LaunchOpts = {}): Promise<BrowserConte
     timezoneId: opts.timezone ?? 'Europe/Paris',
     viewport: { width: 1366, height: 768 },
     ignoreHTTPSErrors: true,
+    // Un service worker relaie les demandes du site hors de `ctx.route` et de la garde de saut : une page interdite partait.
+    serviceWorkers: 'block',
   });
 
   const blockTypes = new Set(opts.blockResources ?? ['image', 'media', 'font']);
@@ -93,11 +96,13 @@ export async function createContext(opts: LaunchOpts = {}): Promise<BrowserConte
   await ctx.route('**/*', async (route) => {
     const req = route.request();
     if (blockTypes.has(req.resourceType() as never)) return route.abort();
+    // Préchargement (`rel=prefetch`) : une page demandée d'avance, sans être jugée. Nous n'en avons pas l'usage.
+    if (/prefetch/.test(`${req.headers()['sec-purpose'] ?? ''} ${req.headers()['purpose'] ?? ''}`)) return route.abort();
     // V1-17 : une page que robots.txt refuse n'est jamais demandée (la page principale ; pas ses ressources).
     const page = pageDemandee(req);
     if (page !== undefined && !(page !== null && gardees.has(page) && (await permis(req.url())))) {
       log.info({ hote: new URL(req.url()).hostname }, 'Page refusée par robots.txt : non visitée');
-      return route.abort('blockedbyclient');
+      return route.abort('aborted');
     }
     return route.continue();
   });

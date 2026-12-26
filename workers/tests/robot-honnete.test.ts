@@ -8,11 +8,12 @@ const ROBOT = 'AxionCRM/1.0 (+https://axion-ia.com; contact@axion-ia.com)';
 
 const faux = vi.hoisted(() => ({
   lancement: {} as { args?: string[] },
-  contexte: {} as { userAgent?: string },
+  contexte: {} as { userAgent?: string; serviceWorkers?: string },
   scripts: 0,
   route: null as null | ((r: unknown) => Promise<void>),
   robots: {} as Record<string, { statut: number; corps?: string; vers?: string }>,
   demandes: [] as string[],
+  motif: undefined as string | undefined,
   // Ce que Chromium voit : la pause avant chaque document (`Fetch.requestPaused`), redirections comprises.
   cdp: {} as Record<string, (e: unknown) => void>,
   ordres: [] as { methode: string; options?: unknown }[],
@@ -24,7 +25,7 @@ vi.mock('playwright', () => ({
       faux.lancement = o;
       return {
         isConnected: () => true,
-        newContext: async (c: { userAgent?: string }) => {
+        newContext: async (c: { userAgent?: string; serviceWorkers?: string }) => {
           faux.contexte = c;
           return {
             addInitScript: async () => void faux.scripts++,
@@ -62,17 +63,21 @@ const { createContext } = await import('../src/browser/launcher');
 const { robotsAutorise, crawlDelay } = await import('../src/collecte/executeur');
 const { userAgent } = await import('../src/config/agent');
 
-async function naviguer(url: string, principal = true, type = 'document', page?: object): Promise<'lue' | 'refusee'> {
+async function naviguer(url: string, principal = true, type = 'document', page?: object, entetes: Record<string, string> = {}): Promise<'lue' | 'refusee'> {
   const cible = page ?? (await contexte.newPage());
   let issue: 'lue' | 'refusee' = 'refusee';
   await faux.route!({
     request: () => ({
       url: () => url,
       resourceType: () => type,
+      headers: () => entetes,
       isNavigationRequest: () => type === 'document',
       frame: () => ({ parentFrame: () => (principal ? null : {}), page: () => cible }),
     }),
-    abort: async () => void (issue = 'refusee'),
+    abort: async (motif?: string) => {
+      issue = 'refusee';
+      faux.motif = motif;
+    },
     continue: async () => void (issue = 'lue'),
   });
   return issue;
@@ -169,10 +174,17 @@ describe('robots.txt', () => {
       return faux.ordres.at(-1);
     };
     expect(await arrivee('r1', 'https://site.test/fiche')).toEqual({ methode: 'Fetch.continueRequest', options: { requestId: 'r1' } });
-    expect(await arrivee('r2', 'https://site.test/interdit/a')).toEqual({ methode: 'Fetch.failRequest', options: { requestId: 'r2', errorReason: 'BlockedByClient' } });
+    expect(await arrivee('r2', 'https://site.test/interdit/a')).toEqual({ methode: 'Fetch.failRequest', options: { requestId: 'r2', errorReason: 'Aborted' } });
     expect(await arrivee('r3', 'https://injoignable.test/')).toMatchObject({ methode: 'Fetch.failRequest' });
     faux.cdp['Page.frameAttached']!({ frameId: 'cadre' });
     expect(await arrivee('r4', 'https://site.test/interdit/a', 'cadre')).toMatchObject({ methode: 'Fetch.continueRequest' });
+  });
+
+  it('aucun relais ni préchargement : le site ne peut pas demander une page à notre place', async () => {
+    contexte = await createContext();
+    expect(faux.contexte.serviceWorkers).toBe('block');
+    for (const nom of ['sec-purpose', 'purpose']) expect(await naviguer('https://site.test/a', true, 'other', undefined, { [nom]: 'prefetch' })).toBe('refusee');
+    expect(await naviguer('https://site.test/a', true, 'other')).toBe('lue');
   });
 
   it('une fenêtre ouverte par le site n’a pas de garde : rien n’est demandé', async () => {
@@ -180,6 +192,7 @@ describe('robots.txt', () => {
     faux.robots['https://site.test/robots.txt'] = { statut: 404 };
     expect(await naviguer('https://site.test/')).toBe('lue');
     expect(await naviguer('https://site.test/', true, 'document', {})).toBe('refusee');
+    expect(faux.motif).toBe('aborted'); // sans page d'erreur, qui ferait perdre la page suivante
   });
 
   it.each([['Disallow: /cgi-bin', 'failed', 1], ['Disallow: /prive', 'success', 2]])('societe.com : « %s »', async (regle, statut, appels) => {

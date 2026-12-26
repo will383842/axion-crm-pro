@@ -2,6 +2,7 @@
 
 namespace App\Crm\Collecte;
 
+use App\Crm\Collecte\Recette\RecetteCourante;
 use App\Services\Audit\AuditHashChain;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
@@ -27,7 +28,8 @@ use LogicException;
  *     champ demandé, sans écriture, audit ni journal. Les réglages de `REGLAGES_PROPRIETAIRE` (et la sortie
  *     d'archive) sont en plus réservés au rôle `owner`.
  *   - `actif` est refusé tant que l'interrupteur `collecte.sites_reel_enabled` (COLLECTE_SITES_REEL_ENABLED)
- *     est fermé (défaut : fermé).
+ *     est fermé (défaut : fermé), et tant que la version COURANTE de la recette n'a pas un essai réussi (B2, `refusActif`).
+ *     Être `actif` n'allume rien : chaque passage revérifie l'interrupteur.
  *   - Les champs texte libres ne sont jamais recopiés dans `audit_logs.path` : « modifie ».
  *   - `lire()` / `modifier()` échouent si un contexte d'espace est posé et diffère de l'espace demandé.
  *   - Journal PAR SITE : chaque champ changé écrit une ligne `collecte_sites_journal` (avant, après, par,
@@ -140,8 +142,8 @@ final class ReglagesSite
                 return ['statut' => 'inchange', 'erreurs' => [], 'avant' => [], 'apres' => [], 'audit_id' => null];
             }
 
-            if (($apres['statut'] ?? null) === 'actif' && ! filter_var(config('collecte.sites_reel_enabled', false), FILTER_VALIDATE_BOOLEAN)) {
-                return ['statut' => 'invalide', 'erreurs' => ['statut' => 'statut actif refusé : la collecte réelle (COLLECTE_SITES_REEL_ENABLED) est fermée'], 'avant' => [], 'apres' => [], 'audit_id' => null];
+            if (($apres['statut'] ?? null) === 'actif' && ($refus = self::refusActif($espace, $siteId)) !== null) {
+                return ['statut' => 'invalide', 'erreurs' => ['statut' => 'statut actif refusé : ' . $refus], 'avant' => [], 'apres' => [], 'audit_id' => null];
             }
 
             $interdits = [];
@@ -190,6 +192,17 @@ final class ReglagesSite
 
             return ['statut' => 'modifie', 'erreurs' => [], 'avant' => $avant, 'apres' => $apres, 'audit_id' => $auditId];
         });
+    }
+
+    /** Tout ce qui empêche ce site de devenir `actif`, en clair, ou null. Lu sous le verrou du site : un import de recette l'attend. */
+    public static function refusActif(string $espace, string $siteId): ?string
+    {
+        $motifs = array_filter([
+            RecetteCourante::refus($espace, $siteId),
+            filter_var(config('collecte.sites_reel_enabled', false), FILTER_VALIDATE_BOOLEAN) ? null : 'la collecte réelle (COLLECTE_SITES_REEL_ENABLED) est fermée',
+        ]);
+
+        return $motifs === [] ? null : implode(' ; ', $motifs);
     }
 
     /** Rôle de l'auteur dans l'espace (null : pas membre, ou membre révoqué). */

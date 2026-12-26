@@ -213,7 +213,7 @@ class ListeFeuVert
         if ($decision === null || $decision['decision'] !== 'accorde') {
             return ['feu_vert_non_accorde'];
         }
-        $motifs = $this->conditionsPropresAContinuer($ws, $decision['id']);
+        $motifs = [...$this->conditionsPropresAContinuer($ws, $decision['id']), ...($this->accordAvantLaCleDkim($ws, $decision['id']) ? ['feu_vert_anterieur_a_la_cle_dkim'] : [])];
         foreach ($this->points($ws) as $p) {
             if ($p->bloquant && $p->code !== self::POINT_EXPLOITATION && ! in_array($p->code, self::POUR_ACCORDER_SEULEMENT, true)) {
                 $motifs[] = $p->code;
@@ -515,6 +515,17 @@ class ListeFeuVert
         ));
 
         return ['cle' => $l?->cle === null ? null : (string) $l->cle, 'posee' => $l?->posee === null ? null : (string) $l->posee];
+    }
+
+    /**
+     * EM-14 — l'accord date-t-il d'avant la dernière clé DKIM ? Une clé reçue, ou restée sans réponse, le retire ; mais si le CRM tombe avant de l'écrire, il
+     * reste « accorde » : la mise en service déclarée ensuite ne le fait pas revaloir. Une demande refusée par le serveur ne compte pas.
+     */
+    private function accordAvantLaCleDkim(string $ws, int $decision): bool
+    {
+        $cle = $this->clesDkim($ws)['cle'];
+
+        return $cle !== null && WorkspaceContext::run($ws, fn (): bool => DB::table('envoi_feu_vert_decisions')->where('workspace_id', $ws)->where('id', $decision)->where('cree_le', '<=', $cle)->exists());
     }
 
     /** La butée de plafond par espace existe en base (fonction de la migration S1-A) : lecture du catalogue, aucune écriture. */

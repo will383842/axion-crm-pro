@@ -332,7 +332,7 @@ test('RGPD art. 15/20 : l export rend les propositions qui concernent la personn
     prService()->proposer($ws, 'personne', $autre, 'title', 'Directeur', 'apporteur');
 
     $resultat = app(GdprPortabilityService::class)->export($email);
-    $contenu = json_decode(Crypt::decryptString(Storage::disk('local')->get('gdpr-exports/' . $resultat['token'] . '.enc')), true);
+    $contenu = json_decode(Crypt::decryptString(Storage::disk('local')->get('gdpr-exports/' . hash('sha256', $resultat['token']) . '.enc')), true);
 
     $lignes = $contenu['propositions_champs'] ?? null;
     expect($lignes)->toBeArray()->toHaveCount(2);

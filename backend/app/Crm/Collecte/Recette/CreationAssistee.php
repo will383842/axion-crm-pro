@@ -65,6 +65,10 @@ final class CreationAssistee
     {
         $coutEngage = 0;
         $requetes = 0;
+        // Interrupteur payant éteint : la page n'est même pas lue.
+        if (! (bool) config('crm.enrichissement.payant_actif', false)) {
+            throw new ErreurClaude(ErreurClaude::PAYANT_INACTIF, 'Enrichissement payant désactivé : aucune lecture, aucun appel.');
+        }
         $depense = $depenseMoisMicro;
         try {
             return $this->proposerSuivi($domaine, $reglages, $url, $depense, $dormir, $garde, $faitsAujourdhui, $requetes, $cleDepense);

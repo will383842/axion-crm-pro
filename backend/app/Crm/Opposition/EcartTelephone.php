@@ -136,8 +136,10 @@ final class EcartTelephone
      * MC-09 — un numéro qu'une personne n'a PLUS : le refus noté à ce numéro est-il celui d'un collègue, et de lui seul ? Il ferme alors le numéro, pas
      * la personne. Faux dès que son propre nom y a refusé aussi, qu'un refus y est sans nom ou d'une adresse inconnue, ou que rien ne dit qui a refusé : au
      * doute, elle est fermée.
+     *
+     * @param  OppositionsTelephone|null  $lues  oppositions déjà lues, pour qui juge un lot de personnes
      */
-    public static function refusDUnAutre(string $workspaceId, string $numero, PersonneDuRefus $personne): bool
+    public static function refusDUnAutre(string $workspaceId, string $numero, PersonneDuRefus $personne, ?OppositionsTelephone $lues = null): bool
     {
         $chiffres = self::chiffres($numero);
         $autre = $doute = false;
@@ -149,7 +151,7 @@ final class EcartTelephone
                 $doute = $doute || $incertain || $noms === [] || $sien;
                 $autre = true;
                 array_push($adresses, ...$p->empreintes());
-            });
+            }, $lues);
         }
         if (! $autre || $doute) {
             return false;

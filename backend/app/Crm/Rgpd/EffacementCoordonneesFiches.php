@@ -460,12 +460,14 @@ final class EffacementCoordonneesFiches
      * lues sans contexte) n'a pas pu tout voir : l'export ne revient jamais
      * vide sans le dire.
      *
+     * `$seulDans` : un seul espace, pour le dossier d'une demande reçue dans cet espace.
+     *
      * @return array{fiches: list<array{id: int, denomination: ?string, emplacements: list<array{emplacement: string, valeur: string}>}>, perimetre: string}
      */
-    public static function fichesPortantPartout(string $email): array
+    public static function fichesPortantPartout(string $email, ?string $seulDans = null): array
     {
         $fiches = [];
-        foreach (self::espaces() as $espace) {
+        foreach ($seulDans === null ? self::espaces() : [$seulDans] as $espace) {
             $trouvees = WorkspaceContext::run($espace, static function () use ($email, $espace): array {
                 $personnels = self::numerosPersonnels(
                     self::telephonesDesContacts($email, $espace),
@@ -479,7 +481,7 @@ final class EffacementCoordonneesFiches
             $fiches = array_merge($fiches, $trouvees);
         }
 
-        return ['fiches' => $fiches, 'perimetre' => self::roleVoitTout() ? 'complet' : 'non_verifie_sous_rls'];
+        return ['fiches' => $fiches, 'perimetre' => $seulDans !== null ? 'espace_courant' : (self::roleVoitTout() ? 'complet' : 'non_verifie_sous_rls')];
     }
 
     // ── Preuve (DIFFÉRÉE : `App\Jobs\VerifierEffacementRgpd`) ───────────────

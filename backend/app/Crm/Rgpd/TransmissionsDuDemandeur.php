@@ -429,7 +429,7 @@ final class TransmissionsDuDemandeur
     {
         foreach (EffacementCoordonneesFiches::espaces() as $ws) {
             if (WorkspaceContext::run($ws, static fn (): array => DB::select(
-                "SELECT 1 FROM reseau_enrichissements WHERE workspace_id = ? AND statut = 'opposee' AND jsonb_exists_any(charge -> ?::text, ?::text[]) LIMIT 1",
+                'SELECT 1 FROM reseau_enrichissements WHERE workspace_id = ? AND jsonb_exists_any(charge -> ?::text, ?::text[]) LIMIT 1',
                 [$ws, self::FICHES_D_AUTRUI, '{' . implode(',', $reperes) . '}'],
             )) !== []) {
                 return true;
@@ -462,6 +462,27 @@ final class TransmissionsDuDemandeur
         $dAutrui = array_filter($fiches, static fn (stdClass $f): bool => array_filter($noms, static fn (string $n): bool => PersonneDuRefus::nomsDifferents($n, (string) $f->nom)) !== []);
 
         return array_values(array_unique(array_map(static fn (stdClass $f): string => (string) $f->repere, $dAutrui)));
+    }
+
+    /**
+     * Pour une ligne qu'on vide à l'échéance de sa durée : {@see self::fichesDAutrui()} à chacune de ses adresses, sous chacun de ses noms, en plus des repères
+     * qu'elle garde déjà. Vide, la clé est absente.
+     *
+     * @param  array<string, mixed>  $charge
+     * @return array<string, list<string>>
+     */
+    public static function fichesDUnAutreNom(array $charge): array
+    {
+        $noms = []; // adresse → noms de la ligne à cette adresse
+        foreach (AppliquerEnrichissement::personnes($charge) as $p) {
+            $adresse = mb_strtolower(trim((string) ($p['email'] ?? '')));
+            if ($adresse !== '') {
+                $noms[$adresse] = [...$noms[$adresse] ?? [], ...self::parNom($p)->noms()];
+            }
+        }
+        $reperes = array_values(array_unique([...(array) ($charge[self::FICHES_D_AUTRUI] ?? []), ...array_merge([], ...array_map(self::fichesDAutrui(...), array_map('strval', array_keys($noms)), array_values($noms)))]));
+
+        return $reperes === [] ? [] : [self::FICHES_D_AUTRUI => $reperes];
     }
 
     /**

@@ -441,12 +441,12 @@ class DomainFinderService
 
     /**
      * La réponse à robots.txt permet-elle `$chemin` à notre robot ? Mêmes règles que `LecturePageAccueil` : absent (4xx) = permis ;
-     * injoignable ou en erreur = interdit. Un refus est accepté : la page n'est pas demandée. Au-delà de `ROBOTS_MAX`, la suite
+     * injoignable, en erreur ou partiel (206) = interdit. Un refus est accepté : la page n'est pas demandée. Au-delà de `ROBOTS_MAX`, la suite
      * n'est pas lue (RFC 9309).
      */
     private function robotsPermet(mixed $reponse, string $chemin): bool
     {
-        if (! $reponse instanceof Response || (! $reponse->successful() && ! $reponse->clientError())) {
+        if (! $reponse instanceof Response || $reponse->status() === 206 || (! $reponse->successful() && ! $reponse->clientError())) {
             return false;
         }
 

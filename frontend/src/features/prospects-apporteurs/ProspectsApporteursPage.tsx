@@ -5,9 +5,12 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { Handshake } from 'lucide-react';
-import { Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner } from '@/components/ui';
-import { api } from '@/lib/api';
+import { Download, Handshake } from 'lucide-react';
+import { useState } from 'react';
+import { toast } from 'sonner';
+import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner } from '@/components/ui';
+import { api, messageExport } from '@/lib/api';
+import { telechargerBlob } from '@/features/listes/listes';
 import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
 
 export interface ProspectApporteur {
@@ -51,11 +54,27 @@ export function ProspectsApporteursPage() {
   const total = liste.data?.total ?? 0;
   const domaines = new Map((liste.data?.sites ?? []).map((s) => [s.id, s.domaine]));
   const dernierePage = Math.max(1, Math.ceil(total / LIMITE));
+  const filtre = site !== '' || q.trim() !== '' || presence !== '';
+  const [exportEnCours, setExportEnCours] = useState(false);
+  /** Le serveur choisit ce qui sort : tous les prospects de l'espace, sans les personnes opposées ni les numéros fermés, coordonnées masquées selon le compte. */
+  const exporter = async () => {
+    setExportEnCours(true);
+    try {
+      const r = await api.get<Blob>('/prospects-apporteurs/export', { responseType: 'blob' });
+      telechargerBlob(`prospects-apporteurs-${new Date().toISOString().slice(0, 10)}.csv`, r.data);
+      toast.success('Export téléchargé.');
+    } catch (e) {
+      toast.error(messageExport(e, 'L’export n’a pas pu se faire.'));
+    } finally {
+      setExportEnCours(false);
+    }
+  };
   usePageBornee(page, liste.isSuccess ? dernierePage : undefined, allerPage);
 
   return (
     <div>
-      <PageHeader title="Prospects apporteurs d’affaires" subtitle="Les commerciaux repérés sur les sites de collecte, site par site. Rien n’est effacé : un doublon est rattaché, pas supprimé." />
+      <PageHeader title="Prospects apporteurs d’affaires" subtitle="Les commerciaux repérés sur les sites de collecte, site par site. Rien n’est effacé : un doublon est rattaché, pas supprimé."
+        actions={<Button droit="exporter" variant="secondary" iconLeft={<Download className="h-4 w-4" />} loading={exportEnCours} onClick={() => void exporter()}>Exporter tous les prospects (CSV)</Button>} />
       <p className="mb-4 text-sm">
         <Link to="/prospects-apporteurs/a-verifier" search={{}} className="font-semibold underline">Informations à vérifier{liste.data?.a_decider !== undefined ? ` (${liste.data.a_decider})` : ''}</Link>
       </p>
@@ -99,6 +118,9 @@ export function ProspectsApporteursPage() {
         <div className="flex justify-center py-12"><Spinner /></div>
       ) : liste.error !== null ? (
         <QueryErrorState error={liste.error} contexte="les prospects apporteurs d’affaires" onRetry={() => void liste.refetch()} />
+      ) : lignes.length === 0 && filtre ? (
+        <EmptyState icon={<Handshake className="h-10 w-10" />} title="Aucun prospect ne correspond" description="Aucun prospect ne correspond à votre recherche ou à vos filtres."
+          action={<Button variant="secondary" onClick={() => filtrer({ site: '', q: '', presence: '' })}>{q.trim() !== '' && site === '' && presence === '' ? 'Effacer la recherche' : 'Effacer les filtres'}</Button>} />
       ) : lignes.length === 0 ? (
         <EmptyState icon={<Handshake className="h-10 w-10" />} title="Aucun prospect pour l’instant" description="Ils apparaissent ici dès que la collecte en a repéré sur un site." />
       ) : (

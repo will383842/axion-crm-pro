@@ -9,8 +9,8 @@
  *
  * À la fin : "Créer en brouillon" ou "Créer et lancer maintenant".
  */
-import { useMemo, useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { useMemo, useRef, useState } from 'react';
+import { useBlocker, useNavigate } from '@tanstack/react-router';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { ComponentType, SVGProps } from 'react';
 import { api, messageApiLisible } from '@/lib/api';
+import { useCleDeGeste } from '@/hooks/useCleDeGeste';
 import {
   Button,
   Card,
@@ -43,6 +44,7 @@ import {
 import { getReferentialZones } from './fr-zones';
 
 type Step = 1 | 2 | 3 | 4;
+const QUITTER = 'Votre collecte n’est pas enregistrée. Quitter cette page et perdre votre saisie ?';
 type ScheduleMode = 'now' | 'later';
 
 interface CoverageCell { code: string; name: string; total?: number; region_code?: string; department?: string }
@@ -176,13 +178,28 @@ function AssistantCollecte() {
   const [showPerSource, setShowPerSource] = useState(false);
   const [perSourceLimits, setPerSourceLimits] = useState<Record<string, { rpm?: number; daily?: number }>>({});
 
+  // --- Quitter sans avoir créé : « Précédent » du navigateur, menu, rechargement ou fermeture demandent avant de perdre la saisie. ---
+  const [saisieInitiale] = useState(() => JSON.stringify(buildPayload()));
+  const creee = useRef(false);
+  const aPerdre = () => !creee.current && JSON.stringify(buildPayload()) !== saisieInitiale;
+  useBlocker({
+    shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname && aPerdre() && !window.confirm(QUITTER),
+    enableBeforeUnload: aPerdre,
+  });
+  const ouvrir = (id: number) => {
+    creee.current = true;
+    void navigate({ to: '/collectes/$collecteId', params: { collecteId: String(id) } });
+  };
+
   // --- Mutation ---
+  const creation = useCleDeGeste();
+  const depart = useCleDeGeste();
   const createMutation = useMutation({
     mutationFn: async (payload: Record<string, unknown>) =>
-      (await api.post<Campaign>('/collectes', payload)).data,
+      (await api.post<Campaign>('/collectes', payload, creation.pour(payload))).data,
   });
   const startMutation = useMutation({
-    mutationFn: async (id: number) => (await api.post<Campaign>(`/collectes/${id}/start`)).data,
+    mutationFn: async (id: number) => (await api.post<Campaign>(`/collectes/${id}/start`, {}, depart.pour(id))).data,
   });
 
   function buildPayload(): Record<string, unknown> {
@@ -224,7 +241,7 @@ function AssistantCollecte() {
     try {
       const c = await createMutation.mutateAsync(payload);
       toast.success('Collecte créée en brouillon');
-      void navigate({ to: '/collectes/$collecteId', params: { collecteId: String(c.id) } });
+      ouvrir(c.id);
     } catch (err) {
       toast.error(extractApiMessage(err) ?? 'Création impossible');
     }
@@ -251,7 +268,7 @@ function AssistantCollecte() {
         duration: 10_000,
       });
     }
-    void navigate({ to: '/collectes/$collecteId', params: { collecteId: String(c.id) } });
+    ouvrir(c.id);
   }
 
   // --- Validation par étape ---

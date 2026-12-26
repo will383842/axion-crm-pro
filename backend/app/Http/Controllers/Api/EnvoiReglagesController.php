@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Envoi\Conformite\LecteurOppositions;
+use App\Envoi\Message\VariablesMessage;
 use App\Envoi\Reglages\AssouplissementRefuse;
 use App\Envoi\Reglages\DepotAlertes;
 use App\Envoi\Reglages\DepotReglages;
@@ -115,6 +116,11 @@ class EnvoiReglagesController extends ApiController
             }
             if (! is_string($d[$c] ?? null) || mb_strlen($d[$c]) > $max) {
                 return $this->erreur('validation', "« {$c} » doit être un texte d’au plus {$max} caractères.");
+            }
+        }
+        foreach (['raison_sociale' => 'La raison sociale', 'forme' => 'La forme', 'adresse_postale' => 'L’adresse postale', 'signature' => 'La signature', 'bloc_information' => 'Le bloc d’information'] as $c => $libelle) {
+            if (VariablesMessage::aUneAccolade($d[$c])) {
+                return $this->erreur('validation', "{$libelle} ne peut pas contenir d’accolade : ce texte part tel quel. Retirez-la.");
             }
         }
         if (($d['lien_desinscription'] ?? null) !== true) {

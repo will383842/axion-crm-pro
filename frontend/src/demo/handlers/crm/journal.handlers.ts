@@ -9,6 +9,7 @@ const MODELES: Array<[string, string, Record<string, unknown>]> = [
   ['role.change', 'user', { avant: 'viewer', apres: 'operator' }],
   ['contact.modifie', 'contact', { champs: 'fonction' }],
   ['sessions.fermees', 'user', { portee: 'soi' }],
+  ['liste_manuelle.creee', 'liste_manuelle', {}],
 ];
 
 function lignes() {

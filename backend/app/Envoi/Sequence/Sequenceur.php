@@ -593,7 +593,7 @@ final class Sequenceur
      */
     private function variablesDe(string $ws, int $contactId, string $sujet, string $corps): array
     {
-        $noms = array_values(array_intersect(VariablesMessage::utilisees($sujet, $corps), VariablesMessage::NOMS));
+        $noms = array_values(array_intersect(VariablesMessage::utilisees($sujet, $corps), VariablesMessage::noms()));
         if ($noms === []) {
             return [];
         }

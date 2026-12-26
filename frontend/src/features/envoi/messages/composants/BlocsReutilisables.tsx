@@ -1,21 +1,33 @@
-/** Blocs réutilisables (signatures, appels) et champs de fusion, à insérer dans le texte. */
+/**
+ * Champs de fusion et blocs réutilisables, à insérer dans le texte. Les champs et leur écriture viennent du serveur (`champs` du contexte) :
+ * aucune copie ici, sinon l'écran insérerait un champ que l'envoi ne connaît pas.
+ */
 import { Bloc } from '../../creation/composants';
 import { Button } from '@/components/ui';
-import type { BlocReutilisable } from '../../creation/api';
-
-const CHAMPS = ['prénom', 'entreprise', 'ville', 'lien_rdv', 'signature'] as const;
+import { useContexte, type BlocReutilisable } from '../../creation/api';
 
 export function BlocsReutilisables({ blocs, onInserer }: { blocs: readonly BlocReutilisable[]; onInserer: (texte: string) => void }) {
+  const contexte = useContexte();
+  const champs = contexte.data?.champs;
   return (
-    <Bloc titre="Blocs réutilisables" etiquette="Blocs réutilisables">
-      <p className="mb-2 text-xs text-slate-600">Champs de fusion : un champ vide prend sa valeur de repli, par exemple {'{prénom | Bonjour}'}.</p>
-      <div className="mb-4 flex flex-wrap gap-2">
-        {CHAMPS.map((c) => (
-          <Button key={c} variant="secondary" size="sm" aria-label={`Insérer le champ ${c}`} onClick={() => { onInserer(`{${c}}`); }}>
-            {`{${c}}`}
-          </Button>
-        ))}
-      </div>
+    <Bloc titre="Champs et blocs à insérer" etiquette="Blocs réutilisables">
+      <p className="mb-2 text-xs text-slate-600">Un champ est remplacé par la valeur de chaque personne. Si elle manque, le texte écrit après la barre « | » prend sa place : vous pouvez le changer.</p>
+      {champs !== undefined ? (
+        <div className="mb-4 flex flex-wrap gap-2">
+          {champs.map((c) => (
+            <Button key={c.nom} variant="secondary" size="sm" className="max-md:h-11" aria-label={`Insérer le champ ${c.libelle}`} onClick={() => { onInserer(c.insertion); }}>
+              {c.libelle}
+            </Button>
+          ))}
+        </div>
+      ) : contexte.isPending ? (
+        <p role="status" className="mb-4 text-sm text-slate-600">Lecture des champs…</p>
+      ) : (
+        <div role="alert" className="mb-4 flex flex-wrap items-center gap-2 text-sm text-rose-800">
+          <p>Les champs n’ont pas pu être lus.</p>
+          <Button variant="secondary" size="sm" loading={contexte.isFetching} onClick={() => { void contexte.refetch(); }}>Réessayer</Button>
+        </div>
+      )}
       <ul className="divide-y divide-slate-100">
         {blocs.map((b) => (
           <li key={b.id} className="flex items-center justify-between gap-3 py-2">

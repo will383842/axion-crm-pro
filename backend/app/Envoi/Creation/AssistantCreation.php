@@ -13,6 +13,7 @@ use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Campagnes\SelectionRefusee;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
+use App\Envoi\Message\VariablesMessage;
 use App\Envoi\PasserelleLocale;
 use App\Services\Audiences\SuiviCalcul;
 use App\Support\WorkspaceContext;
@@ -20,6 +21,7 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Assistant de création (R11) : un brouillon est une ligne `envoi_campagnes` au statut « brouillon ». Rien ici ne touche
@@ -877,8 +879,31 @@ final class AssistantCreation
             $liste[] = $c7('exclusions_saisies', 'Vos exclusions (« Exclure aussi »)', ...$exclusions);
         }
         array_push($liste, ...$this->controlesFiltreOrigine($ws, $c, $c7));
+        $champs = $this->champsACorriger($ws, $contenu['sequence'] ?? []);
+        if ($champs !== []) {
+            $liste[] = $c7('champs_a_corriger', 'Champs des messages', 'bloquant', implode(' ', $champs));
+        }
 
         return ['controles' => $liste, 'bloquants' => count(array_filter($liste, static fn (array $x): bool => $x['etat'] === 'bloquant'))];
+    }
+
+    /**
+     * Champs mal écrits des messages choisis (objet, version B, texte), relus tels qu'ils partiraient : un message enregistré avant la règle est vu ici.
+     *
+     * @return list<string>
+     */
+    private function champsACorriger(string $ws, mixed $sequence): array
+    {
+        $etapes = array_filter(is_array($sequence) ? $sequence : [], static fn (mixed $e): bool => is_array($e) && Str::isUuid($e['message_id'] ?? null));
+        $textes = array_filter(array_column($etapes, 'objet_b'), is_string(...));
+        $ids = array_column($etapes, 'message_id');
+        foreach ($ids === [] ? [] : WorkspaceContext::run($ws, fn () => DB::table('envoi_modeles as m')
+            ->join('envoi_modele_versions as v', fn ($j) => $j->on('v.workspace_id', 'm.workspace_id')->on('v.modele_id', 'm.id')->on('v.numero', 'm.version_validee'))
+            ->where('m.workspace_id', $ws)->whereIn('m.id', $ids)->orderBy('m.id')->get(['v.objet', 'v.corps'])->all()) as $v) {
+            array_push($textes, (string) $v->objet, (string) $v->corps);
+        }
+
+        return VariablesMessage::refus(...array_values($textes));
     }
 
     /**

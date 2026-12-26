@@ -5,6 +5,7 @@ namespace App\Crm\SuiviBoites;
 use App\Envoi\Imap\LecteurBoiteWebklex;
 use Closure;
 use DateTimeImmutable;
+use DateTimeZone;
 use Throwable;
 use Webklex\PHPIMAP\Config;
 use Webklex\PHPIMAP\Connection\Protocols\ImapProtocol;
@@ -75,7 +76,9 @@ final class LecteurEnvoyes
     public function lire(int $uidApres, DateTimeImmutable $depuis, int $limite): array
     {
         return $this->proteger(function () use ($uidApres, $depuis, $limite): array {
-            $trouves = $this->ouvert()->search(['UID', ($uidApres + 1) . ':*', 'SINCE', $depuis->format('d-M-Y')], IMAP::ST_UID)->data();
+            // Le jour en heure universelle : après minuit à Paris, celui de Paris écarterait des messages encore dans la période.
+            $jour = $depuis->setTimezone(new DateTimeZone('UTC'))->format('d-M-Y');
+            $trouves = $this->ouvert()->search(['UID', ($uidApres + 1) . ':*', 'SINCE', $jour], IMAP::ST_UID)->data();
             // « n:* » rend toujours le dernier message, même plus ancien que n.
             $uids = array_values(array_unique(array_filter(array_map(intval(...), array_filter((array) $trouves, is_numeric(...))), static fn (int $u): bool => $u > $uidApres)));
             sort($uids);

@@ -20,6 +20,7 @@ import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner, 
 import { CARACTERES_ILLISIBLES, aDesIllisibles, lireTexte } from '@/features/contacts/import/lireFichier';
 import { api } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
+import { useCleDeGeste } from '@/hooks/useCleDeGeste';
 import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
 import {
   MOTIFS_REJET,
@@ -384,6 +385,7 @@ function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () 
   const [bilan, setBilan] = useState<BilanImport | null>(null);
   const [illisibles, setIllisibles] = useState(false);
 
+  const geste = useCleDeGeste();
   const envoi = useMutation({
     mutationFn: async (aBlanc: boolean) => {
       if (fichier === null) throw new Error('Aucun fichier choisi.');
@@ -391,13 +393,13 @@ function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () 
       // serveur (5 Mo, 20 000 lignes), et aucune dépendance au multipart.
       const contenu = await lireTexte(fichier);
       setIllisibles(aDesIllisibles(contenu));
-      return (
-        await api.post<{ data: BilanImport }>(`/listes-manuelles/${listeId}/import`, { contenu, a_blanc: aBlanc })
-      ).data.data;
+      const corps = { contenu, a_blanc: aBlanc };
+      return (await api.post<{ data: BilanImport }>(`/listes-manuelles/${listeId}/import`, corps, aBlanc ? undefined : geste.pour(corps))).data.data;
     },
     onSuccess: (b) => {
       setBilan(b);
       if (!b.a_blanc) {
+        geste.terminer(); // le bouton se grise : réimporter ce fichier plus tard sera un nouveau geste
         toast.success(`${b.rapprochees} ligne(s) rapprochée(s), ${b.rejetees.introuvable + b.rejetees.format_inconnu} rejetée(s).`);
         onImporte();
       }

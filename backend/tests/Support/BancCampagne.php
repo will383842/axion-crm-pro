@@ -170,8 +170,13 @@ final class BancCampagne
         $m = DB::table('envoi_campagnes')->where('workspace_id', $ws)->where('id', $modele)->first();
         $cible = (array) json_decode((string) $m->cible, true);
         $contenu = (array) ((array) json_decode((string) $m->saisie, true))['contenu'];
-        if ($textes !== null) {   // AUTRE message : mêmes personnes, nouveaux messages types [objet, corps] dans l'ordre des étapes
+        if ($textes !== null) {   // AUTRE message : mêmes personnes, nouveaux messages types [objet, corps] dans l'ordre des étapes, ou l'identifiant d'un message déjà validé
             foreach ($contenu['sequence'] as $i => $etape) {
+                if (is_string($textes[$i])) {
+                    $contenu['sequence'][$i]['message_id'] = $textes[$i];
+
+                    continue;
+                }
                 $neuf = app(ServiceMessagesTypes::class)->creer($ws, 'Autre ' . Str::random(6), $textes[$i][0], $textes[$i][1], 'banc');
                 app(ServiceMessagesTypes::class)->valider($ws, $neuf['id'], 1);
                 $contenu['sequence'][$i]['message_id'] = $neuf['id'];

@@ -293,3 +293,29 @@ test('message envoyé à une ancienne adresse, sur sa propre fiche : compté, ja
     deeEnvoi($this, 'Secret, ancienne adresse de Paul', $paul, 'paul.avant@echanges.test');
     expect(deeRetenus(deeDossier($this, ["contacts:{$this->marie}", "journalists:{$j}"])))->toBe(2);
 });
+
+test('réponse rangée chez une autre personne : le message suivant venu de l’adresse, sans fiche, est retenu', function (string $depart) {
+    $autre = Banc::contact($this->espace, $this->fiche, ['first_name' => 'Paul', 'last_name' => 'Secret', 'email' => 'paul@echanges.test']);
+    // Sans envoi : elle nous a écrit d'elle-même. Campagne : on écrivait à Marie, c'est l'autre personne qui a répondu. Presse : on écrivait à un journaliste, ailleurs.
+    $injection = match ($depart) {
+        'sans envoi' => null,
+        'campagne' => deeEnvoi($this, 'Pour Marie', $this->marie)['injection'],
+        'presse' => deeEnvoi($this, 'À Zoe', null, 'zoe@echanges.test', 'presse', null, (int) DB::table('journalists')->insertGetId(['workspace_id' => $this->espace, 'first_name' => 'Zoe', 'last_name' => 'Exemple', 'email' => 'zoe@echanges.test', 'source' => 'test', 'created_at' => now(), 'updated_at' => now()]))['injection'],
+    };
+    deeReponse($this, 'Secret, première réponse', DEE_SUJET, $injection, $depart === 'presse' ? null : $autre);
+    deeReponse($this, 'Secret, nouveau message');
+    deeEnvoi($this, 'Secret, notre message sans fiche', null, DEE_SUJET, 'individuel');
+
+    $d = deeDossier($this);
+    expect($d['reponses_recues'])->toBe([])->and(array_column($d['messages_envoyes'], 'texte'))->toBe($depart === 'campagne' ? ['Pour Marie'] : [])
+        ->and($d['a_verifier']['elements'])->toBe(3)->and(json_encode($d))->not->toContain('Secret');
+})->with(['sans envoi', 'campagne', 'presse']);
+
+test('réponse rangée chez elle, ou réponse d’une autre adresse rangée ailleurs : le message suivant, sans fiche, reste joint', function () {
+    $paul = Banc::contact($this->espace, $this->fiche, ['first_name' => 'Paul', 'last_name' => 'Secret', 'email' => 'paul@echanges.test']);
+    deeReponse($this, 'De Marie, rangée', DEE_SUJET, null, $this->marie);
+    deeReponse($this, 'De Paul, rangée', 'paul@echanges.test', null, $paul);
+    deeReponse($this, 'De Marie, nouveau message');
+    $d = deeDossier($this);
+    expect(array_column($d['reponses_recues'], 'texte'))->toBe(['De Marie, rangée', 'De Marie, nouveau message'])->and($d['a_verifier']['elements'])->toBe(0);
+});

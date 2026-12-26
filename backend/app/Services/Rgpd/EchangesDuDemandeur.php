@@ -19,8 +19,8 @@ use stdClass;
  *
  * Trouvés par l'ADRESSE à qui l'on a écrit, ou qui a répondu, jamais par le nom. Même règle que le reste du dossier : au doute, on retient et on compte.
  * Un échange rattaché à une fiche qui n'est pas livrée est à quelqu'un d'autre, ou peut l'être ; sans fiche, il n'est livré que si un seul nom porte
- * l'adresse ET que le registre ne la relie à aucune fiche non livrée (elle a pu changer de mains). Une réponse venue d'une AUTRE adresse, dans sa
- * conversation, ou un message envoyé à une ancienne adresse de sa fiche, est compté, jamais montré. Un texte que l'on détient sans pouvoir le joindre
+ * l'adresse ET que ni le registre, ni une réponse venue d'elle, ne la relie à une fiche non livrée (elle a pu changer de mains). Une réponse venue
+ * d'une AUTRE adresse, dans sa conversation, ou un message envoyé à une ancienne adresse de sa fiche, est compté, jamais montré. Un texte que l'on détient sans pouvoir le joindre
  * (masqué, illisible, conservation dépassée, boîte personnelle d'un collègue) laisse sa date et sa nature, et compte aussi.
  *
  * @phpstan-type Echanges array{messages: list<array<string, mixed>>, reponses: list<array<string, mixed>>, a_verifier: int}
@@ -29,7 +29,7 @@ final class EchangesDuDemandeur
 {
     public const MOTIF = 'dossier d’accès (art. 15)';
 
-    /** Le registre relie l'adresse à une fiche non livrée, ou ne se lit pas : un échange sans fiche est peut-être à quelqu'un d'autre. */
+    /** Le registre ou une réponse relie l'adresse à une fiche non livrée, ou le registre ne se lit pas : un échange sans fiche est peut-être à quelqu'un d'autre. */
     private bool $autreFiche = true;
 
     public function __construct(private readonly LectureRegistre $registre) {}
@@ -39,8 +39,13 @@ final class EchangesDuDemandeur
     {
         $adresses = FormesAdresse::casses($email);
         $anciens = $this->lireRegistre($ws, $adresses, $fiches);
+        $lignes = $this->lignesReponses($ws, $adresses, $fiches);
+        // Avant tout tri : une réponse venue de cette adresse et rangée chez quelqu'un d'autre, même si nous ne lui avons jamais écrit.
+        $this->autreFiche = $this->autreFiche || array_filter($lignes, fn (stdClass $l): bool => $l->sienne
+            && ($l->contact_id !== null || $l->journaliste_id !== null)
+            && ! $this->livre($fiches, $l->contact_id, $l->journaliste_id)) !== [];
         [$messages, $retenus] = $this->messages($ws, $email, $adresses, $fiches);
-        [$reponses, $aussi] = $this->reponses($ws, $email, $adresses, $fiches);
+        [$reponses, $aussi] = $this->reponses($email, $lignes, $fiches);
 
         return ['messages' => $messages, 'reponses' => $reponses, 'a_verifier' => $retenus + $aussi + $anciens];
     }
@@ -105,14 +110,15 @@ final class EchangesDuDemandeur
      * d'une conversation, la presse).
      *
      * @param  list<string>  $adresses
-     * @return array{list<array<string, mixed>>, int}
+     * @return list<stdClass>
      */
-    private function reponses(string $ws, string $email, array $adresses, FichesDuDemandeur $fiches): array
+    private function lignesReponses(string $ws, array $adresses, FichesDuDemandeur $fiches): array
     {
         $empreintes = array_map(static fn (string $a): string => hash('sha256', $a), $adresses);
         $tous = $fiches->tousLesContacts();
         $marques = static fn (array $v): string => implode(',', array_fill(0, count($v), '?'));
-        $lignes = DB::select(
+
+        return array_values(DB::select(
             "SELECT * FROM (
                 SELECT r.id, r.recue_le, r.objet_chiffre, r.extrait_chiffre, r.conserver_jusqu_au, r.empreinte_expediteur IN ({$marques($empreintes)}) AS sienne,
                        COALESCE(f.contact_id, i.contact_id, g.contact_id) AS contact_id, CASE WHEN COALESCE(f.contact_id, i.contact_id) IS NULL THEN g.journaliste_id END AS journaliste_id
@@ -129,7 +135,15 @@ final class EchangesDuDemandeur
                  WHERE r.workspace_id = ?
              ) x WHERE x.sienne" . ($tous === [] ? '' : " OR x.contact_id IN ({$marques($tous)})") . ' ORDER BY x.recue_le, x.id',
             [...$empreintes, $ws, ...$tous],
-        );
+        ));
+    }
+
+    /**
+     * @param  list<stdClass>  $lignes
+     * @return array{list<array<string, mixed>>, int}
+     */
+    private function reponses(string $email, array $lignes, FichesDuDemandeur $fiches): array
+    {
         $rendus = [];
         $retenus = 0;
         foreach ($lignes as $l) {

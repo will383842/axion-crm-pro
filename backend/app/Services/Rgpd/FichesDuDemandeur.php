@@ -45,7 +45,7 @@ final class FichesDuDemandeur
     {
         $fiches = [];
         $adresses = FormesAdresse::casses($email);
-        $empreintes = array_map(static fn (string $a): string => hash('sha256', $a), $adresses);
+        $empreintes = FormesAdresse::empreintesEnBase($email);
         foreach (self::TABLES as $table => [$prenom, $nom, $precision]) {
             // Même empreinte que partout (`CLE_NOM`), mais un prénom seul est déjà un nom.
             $cle = strtr(EffacementCoordonneesFiches::CLE_NOM, ['last_name' => "coalesce({$nom}, '')", 'first_name' => $prenom]);

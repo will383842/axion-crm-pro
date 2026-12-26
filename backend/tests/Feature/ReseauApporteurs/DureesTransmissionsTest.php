@@ -32,6 +32,9 @@ beforeEach(function (): void {
     B::ouvrir();
     Carbon::setTestNow('2026-12-15 12:00:00');
     config(['crm.purges_enabled' => false]);
+    // Un nettoyage de PostgreSQL sur une table de refus fait garder le lot, par prudence. Ce verrou, le même que celui du vidage, l'écarte jusqu'à la fin de l'essai. Pas un mode
+    // plus faible : un nettoyage en attente derrière lui suffirait à refuser celui du vidage. Un vrai refus concurrent se joue dans `DureesTransmissionsCourseTest`.
+    DB::statement('LOCK TABLE ' . (new ReflectionClassConstant(DureesTransmissions::class, 'A_FERMER'))->getValue() . ' IN SHARE MODE');
     $this->ws = B::espace();
 });
 
@@ -628,3 +631,11 @@ test('coordonnée remplacée : une valeur effacée hors de ce contrôle, avant o
     $quand === 'après' && $aLaMain('2025-06-20 12:00:00');
     expect(dtPasser('2026-12-15 12:00:00'))->toBe(['validees' => 0, 'journal' => 0, 'gardees' => 1])->and(dtLire($id)->charge)->toContain('Jeanne');
 })->with(['avant', 'après']);
+
+test('coordonnée remplacée : le contrôle à 90 jours ne vaut pas pour un geste plus récent, effacé ensuite sans lui', function () {
+    [$id] = dtRemplacante();
+    dtJournal($id, '2025-06-01 12:00:00', ['champ' => 'email', 'valeur_avant' => 'recente@example.test', 'valeur_apres' => 'jeanne@exemple.test']);
+    expect(dtPasser('2025-06-15 12:00:00')['journal'])->toBe(1);
+    DB::select("SELECT reseau_enrichissements_journal_effacer('2025-06-10 12:00:00'::timestamptz, ?::bigint)", [$id]);
+    expect(dtPasser('2026-12-15 12:00:00'))->toBe(['validees' => 0, 'journal' => 0, 'gardees' => 1])->and(dtLire($id)->charge)->toContain('Jeanne');
+});

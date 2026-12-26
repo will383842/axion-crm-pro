@@ -355,3 +355,54 @@ test('majuscule accentuée : l’opposition et l’effacement visent la même pe
         ->and(DB::table('opt_out')->whereNotNull('email_hash')->distinct()->pluck('email_hash')->all())->toBe([hash('sha256', DAP_ACCENT)])
         ->and($type === 'erasure' ? DB::table('journalists')->value('deleted_at') !== null : DB::table('opt_out')->where('phone', '0600000009')->exists())->toBeTrue();
 })->with(['opposition', 'erasure']);
+
+test('la note interne reste au CRM quand le dossier masque une partie sans la compter', function (string $cas) {
+    match ($cas) {
+        'autre version d’une transmission' => (function (): void {
+            $id = Banc::file($this->espace, [], ['prenom' => 'Paul', 'nom' => 'Secret', 'email' => 'paul@ailleurs.test', 'telephone' => null]);
+            DB::update('UPDATE reseau_enrichissements SET charge = charge || ?::jsonb WHERE id = ?', [json_encode(['personne_corrigee' => ['prenom' => 'Marie', 'nom' => 'Exemple', 'email' => DAP_ADRESSE]]), $id]);
+        })(),
+        'échange masqué' => DB::table('activities')->insert(['workspace_id' => $this->espace, 'type' => 'inbound', 'kind' => 'note', 'title' => 'Secret', 'content' => 'Voir ' . DAP_ADRESSE, 'person_key' => 'cle-paul', 'occurred_at' => now(), 'created_at' => now(), 'payload' => '{}']),
+        'proposition d’un autre' => (function (): void {
+            $ref = 'site:transmission:' . Str::uuid();
+            Banc::file($this->espace, ['subject_ref' => $ref], ['prenom' => 'Autre', 'nom' => 'Personne', 'email' => 'ailleurs@partagee.test', 'telephone' => null]);
+            DB::table('propositions_champs')->insert(['workspace_id' => $this->espace, 'entite' => 'personne', 'entite_id' => $this->marie, 'champ' => 'fonction', 'valeur_proposee' => 'Secret poste', 'origine' => AppliquerEnrichissement::ORIGINE, 'reference_externe' => $ref, 'statut' => 'en_attente', 'created_at' => now(), 'updated_at' => now()]);
+        })(),
+    };
+    dapAppeler($this->proprio, 'POST', "{$this->demande}/process", ['note' => 'Secret du jour'])->assertOk();
+    $remise = dapAppeler($this->proprio, 'POST', "{$this->demande}/lien");
+    expect(json_encode(dapDossier($remise)))->not->toContain('Secret')->and($remise->json('result.a_verifier'))->toBe(['fiches' => 0, 'elements' => 1]) // la note
+        ->and(dapMetadata($this)['note'])->toBe('Secret du jour');
+})->with(['autre version d’une transmission', 'échange masqué', 'proposition d’un autre']);
+
+test('adresse partagée : un compte au nom de l’une des fiches est retenu lui aussi, et se désigne', function () {
+    dapPaul($this, 'contacts');
+    $compte = dapCompte($this, 'Marie Exemple');
+    expect(array_column(dapAppeler($this->proprio, 'GET', "{$this->demande}/fiches")->json('fiches'), 'ref'))->toContain("comptes:{$compte}");
+    $dossier = dapDossier(dapAppeler($this->proprio, 'POST', "{$this->demande}/process", ['fiches' => ["contacts:{$this->marie}"]]));
+    expect($dossier['comptes_crm'])->toBe([])->and($dossier['sessions_ouvertes'])->toBe([])->and($dossier['a_verifier']['elements'])->toBe(2);
+});
+
+test('un ancien membre de l’espace, révoqué : son compte n’est ni montré ni désignable, seulement compté', function () {
+    $compte = dapCompte($this, 'Paul Ailleurs', Banc::espace());
+    DB::table('user_workspaces')->insert(['user_id' => $compte, 'workspace_id' => $this->espace, 'role_slug' => 'viewer', 'revoked_at' => now()]);
+    expect(dapAppeler($this->proprio, 'GET', "{$this->demande}/fiches")->json('fiches'))->toBe([]);
+    dapAppeler($this->proprio, 'POST', "{$this->demande}/process", ['fiches' => ["comptes:{$compte}"]])->assertStatus(422);
+    expect(dapAppeler($this->proprio, 'POST', "{$this->demande}/process")->json('result.a_verifier'))->toBe(['fiches' => 0, 'elements' => 2]); // le compte et sa session
+});
+
+test('un compte déjà fermé, d’un autre nom que la fiche, est retenu et compté comme les autres', function () {
+    DB::table('users')->where('id', dapCompte($this, 'Paul Secret'))->update(['deleted_at' => now()]);
+    $remise = dapAppeler($this->proprio, 'POST', "{$this->demande}/process");
+    expect(json_encode(dapDossier($remise)))->not->toContain('Secret')->and($remise->json('result.a_verifier.elements'))->toBe(2);
+});
+
+test('compte du CRM à une adresse accentuée : l’effacement le ferme ; déjà fermé, il est encore dans la copie', function () {
+    DB::table('contacts')->where('id', $this->marie)->update(['email' => DAP_ACCENT]);
+    $compte = dapCompte($this, 'Marie Exemple');
+    DB::table('users')->where('id', $compte)->update(['email' => 'Élodie@partagee.test']);
+    $demande = fn (string $type): int => (int) RgpdRequest::create(['workspace_id' => $this->espace, 'type' => $type, 'status' => 'pending', 'subject_email' => DAP_ACCENT, 'requested_at' => now()])->id;
+    dapAppeler($this->proprio, 'POST', $demande('erasure') . '/process')->assertOk();
+    expect(DB::table('users')->where('id', $compte)->value('deleted_at'))->not->toBeNull();
+    expect(array_column(dapDossier(dapAppeler($this->proprio, 'POST', $demande('access') . '/process'))['comptes_crm'], 'id'))->toBe([$compte]);
+});

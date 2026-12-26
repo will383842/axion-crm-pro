@@ -7,6 +7,7 @@ use App\Crm\Identite\CleDePersonne;
 use App\Crm\Ingest\AppliquerEnrichissement;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
 use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\LecturesDuReleve;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Opposition\StatutOpposition;
@@ -356,8 +357,8 @@ final class TransmissionsDuDemandeur
     public static function candidatures(string $email): array
     {
         return array_merge([], ...array_map(static fn (string $ws): array => WorkspaceContext::run($ws, static fn (): array => array_values(DB::select(
-            "SELECT 'candidature:' || id AS repere, phone, created_at, " . PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)") . ' AS nom FROM candidates WHERE workspace_id = ? AND (email = ?::citext OR person_key = ?)',
-            [$ws, $email, CleDePersonne::pour($email)],
+            "SELECT 'candidature:' || id AS repere, phone, created_at, " . PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)") . ' AS nom FROM candidates WHERE workspace_id = ? AND (email = ANY(?::citext[]) OR person_key = ?)',
+            [$ws, FormesAdresse::cassesSql($email), CleDePersonne::pour($email)],
         ))), self::vivier()));
     }
 
@@ -410,8 +411,8 @@ final class TransmissionsDuDemandeur
     {
         return ["SELECT min(requested_at) FILTER (WHERE metadata @> ?::jsonb) AS depuis, COALESCE(bool_or(metadata @> ?::jsonb), false) AS autre_nom,
                 EXISTS (SELECT 1 FROM personnes WHERE workspace_id = ? AND email_hash = ? AND opposition_at IS NOT NULL) AS ecartee
-            FROM rgpd_requests WHERE workspace_id = ? AND type = 'opposition' AND subject_email = ?::citext AND status NOT IN ('rejected', 'expired')",
-            [self::marque(self::TRANSMISSION_VIDEE), self::marque(self::AUTRE_NOM), $espace, ListeSuppression::empreinte($email), $espace, $email]];
+            FROM rgpd_requests WHERE workspace_id = ? AND type = 'opposition' AND subject_email = ANY(?::citext[]) AND status NOT IN ('rejected', 'expired')",
+            [self::marque(self::TRANSMISSION_VIDEE), self::marque(self::AUTRE_NOM), $espace, ListeSuppression::empreinte($email), $espace, FormesAdresse::cassesSql($email)]];
     }
 
     private static function marque(string $cle): string
@@ -442,7 +443,7 @@ final class TransmissionsDuDemandeur
     /**
      * Une ligne va être vidée à une adresse qui n'est pas opposée : aucune demande n'y retiendra rien. Elle garde donc le numéro interne des fiches presse et
      * candidatures de cette adresse qui portent un autre nom que le sien : si la personne s'y oppose plus tard, on saura qu'elles ne sont peut-être pas à elle.
-     * Ni nom, ni coordonnée. Reçue sous un nom puis corrigée, une ligne en porte deux : une fiche à l'un d'eux est à elle.
+     * Ni nom, ni coordonnée. Reçue sous un nom puis corrigée, une ligne ne compte que sous le nom corrigé, comme si elle n'était pas vidée ({@see self::nomsA()}).
      *
      * @param  list<list<string>>  $lignes  par ligne, ses noms à cette adresse
      * @return list<string> « presse:12 », « candidature:5 »
@@ -454,10 +455,10 @@ final class TransmissionsDuDemandeur
         }
         $nom = PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)");
         $lire = static fn (string $ws, string $sql, array $valeurs): array => WorkspaceContext::run($ws, static fn (): array => DB::select($sql, $valeurs));
-        $fiches = self::candidatures($adresse);
+        [$fiches, $casses] = [self::candidatures($adresse), FormesAdresse::cassesSql($adresse)];
         foreach (EffacementCoordonneesFiches::espaces() as $ws) {
-            array_push($fiches, ...$lire($ws, "SELECT 'presse:' || id AS repere, {$nom} AS nom FROM journalists WHERE workspace_id = ? AND (email = ?::citext OR contact_id IN (SELECT id FROM contacts WHERE workspace_id = ? AND email = ?::citext))
-                AND (deleted_at IS NULL OR deleted_at IS NOT NULL)", [$ws, $adresse, $ws, $adresse]));
+            array_push($fiches, ...$lire($ws, "SELECT 'presse:' || id AS repere, {$nom} AS nom FROM journalists WHERE workspace_id = ? AND (email = ANY(?::citext[]) OR contact_id IN (SELECT id FROM contacts WHERE workspace_id = ? AND email = ANY(?::citext[])))
+                AND (deleted_at IS NULL OR deleted_at IS NOT NULL)", [$ws, $casses, $ws, $casses]));
         }
         $autre = static fn (stdClass $f, array $noms): bool => $noms !== [] && array_filter($noms, static fn (string $n): bool => ! PersonneDuRefus::nomsDifferents($n, (string) $f->nom)) === [];
         $dAutrui = array_filter($fiches, static fn (stdClass $f): bool => array_filter($lignes, static fn (array $noms): bool => $autre($f, $noms)) !== []);
@@ -492,11 +493,11 @@ final class TransmissionsDuDemandeur
 
     /**
      * @param  list<array<string, mixed>>  $personnes  les versions d'une même ligne
-     * @return list<string> ses noms à cette adresse
+     * @return list<string> son nom à cette adresse, dans la dernière version qui en porte un : le nom reçu, une fois corrigé, est peut-être celui d'un autre
      */
     private static function nomsA(string $adresse, array $personnes): array
     {
-        return array_merge([], ...array_map(static fn (array $p): array => self::adresse($p) === $adresse ? self::parNom($p)->noms() : [], $personnes));
+        return array_slice(array_merge([], ...array_map(static fn (array $p): array => self::adresse($p) === $adresse ? self::parNom($p)->noms() : [], $personnes)), -1);
     }
 
     /**
@@ -518,13 +519,13 @@ final class TransmissionsDuDemandeur
      */
     private static function seulNomALAdresse(string $email, array $noms): ?PersonneDuRefus
     {
-        $cle = CleDePersonne::pour($email);
+        [$cle, $casses] = [CleDePersonne::pour($email), FormesAdresse::cassesSql($email)];
         $elle = LecturesDuReleve::pendant(static fn (): PersonneDuRefus => (new TransmissionsDeLaPersonne)->entiere(PersonneDuRefus::parAdresse($email, $cle), [])); // ne lit ni les candidatures, ni le vivier
         $nom = PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)") . ' AS nom';
         foreach (self::vivier() as $ws) { // les deux tables en une lecture
             array_push($noms, ...array_map(static fn (stdClass $l): string => (string) $l->nom, WorkspaceContext::run($ws, static fn (): array => DB::select(
-                "SELECT {$nom} FROM personnes WHERE workspace_id = ? AND (email = ?::citext OR email_hash = ? OR person_key = ?) UNION SELECT {$nom} FROM candidates WHERE workspace_id = ? AND (email = ?::citext OR person_key = ?)",
-                [$ws, $email, ListeSuppression::empreinte($email), $cle, $ws, $email, $cle],
+                "SELECT {$nom} FROM personnes WHERE workspace_id = ? AND (email = ANY(?::citext[]) OR email_hash = ? OR person_key = ?) UNION SELECT {$nom} FROM candidates WHERE workspace_id = ? AND (email = ANY(?::citext[]) OR person_key = ?)",
+                [$ws, $casses, ListeSuppression::empreinte($email), $cle, $ws, $casses, $cle],
             ))));
         }
         $noms = array_values(array_unique(array_filter([...$elle->noms(), ...$noms], static fn (string $n): bool => trim($n) !== '')));
@@ -633,9 +634,9 @@ final class TransmissionsDuDemandeur
         // Une demande sans détail peut porter « [] », qui ne garderait pas la clé.
         $notees = DB::select(
             "WITH d AS (SELECT id, metadata @> ?::jsonb OR EXISTS (SELECT 1 FROM opt_out o WHERE o.email_hash = ? AND o.created_at <= rgpd_requests.created_at)
-                OR EXISTS (SELECT 1 FROM personnes p WHERE p.workspace_id = rgpd_requests.workspace_id AND p.email_hash = ? AND p.opposition_at <= rgpd_requests.created_at) AS deja FROM rgpd_requests WHERE workspace_id = ? AND type = 'opposition' AND subject_email = ?::citext AND status NOT IN ('rejected', 'expired') ORDER BY id FOR UPDATE)
+                OR EXISTS (SELECT 1 FROM personnes p WHERE p.workspace_id = rgpd_requests.workspace_id AND p.email_hash = ? AND p.opposition_at <= rgpd_requests.created_at) AS deja FROM rgpd_requests WHERE workspace_id = ? AND type = 'opposition' AND subject_email = ANY(?::citext[]) AND status NOT IN ('rejected', 'expired') ORDER BY id FOR UPDATE)
             UPDATE rgpd_requests r SET metadata = CASE WHEN jsonb_typeof(r.metadata) = 'object' THEN r.metadata ELSE '{}'::jsonb END || ?::jsonb FROM d WHERE r.id = d.id RETURNING d.deja",
-            [self::marque(self::TRANSMISSION_VIDEE), ListeSuppression::empreinte($adresse), ListeSuppression::empreinte($adresse), $espace, $adresse, json_encode($marques, JSON_THROW_ON_ERROR)],
+            [self::marque(self::TRANSMISSION_VIDEE), ListeSuppression::empreinte($adresse), ListeSuppression::empreinte($adresse), $espace, FormesAdresse::cassesSql($adresse), json_encode($marques, JSON_THROW_ON_ERROR)],
         );
 
         // Ou l'adresse était déjà fermée avant la demande, quelle qu'en soit la raison : elle ne dit rien de ce qui y a disparu plus tôt.
@@ -746,19 +747,19 @@ final class TransmissionsDuDemandeur
         if (QualificationEmail::type($adresse) === 'generique') {
             return false;
         }
-        $lecture = new TransmissionsDeLaPersonne;
+        [$lecture, $casses] = [new TransmissionsDeLaPersonne, FormesAdresse::casses($adresse)];
         $lues = [];
         foreach (EffacementCoordonneesFiches::espaces() as $ws) {
             array_push($lues, ...$lecture->nomsALAdresseMeme($ws, $adresse, $elle));
-            if (WorkspaceContext::run($ws, static fn (): bool => DB::table('companies')->where('workspace_id', $ws)->where('email_generic', $adresse)->whereRaw('(deleted_at IS NULL OR deleted_at IS NOT NULL)')->exists()
-                || DB::table('media')->where('workspace_id', $ws)->where('email', $adresse)->whereRaw('(deleted_at IS NULL OR deleted_at IS NOT NULL)')->exists())) {
+            if (WorkspaceContext::run($ws, static fn (): bool => DB::table('companies')->where('workspace_id', $ws)->whereIn('email_generic', $casses)->whereRaw('(deleted_at IS NULL OR deleted_at IS NOT NULL)')->exists()
+                || DB::table('media')->where('workspace_id', $ws)->whereIn('email', $casses)->whereRaw('(deleted_at IS NULL OR deleted_at IS NOT NULL)')->exists())) {
                 return false;
             }
         }
         $qui = $lecture->entiere(PersonneDuRefus::parAdresse($adresse, CleDePersonne::pour($adresse)), []);
         $noms = $qui->noms();
         foreach (self::vivier() as $vivier) {
-            foreach (WorkspaceContext::run($vivier, static fn (): array => DB::table('candidates')->where('workspace_id', $vivier)->where('email', $adresse)->get(['first_name', 'last_name', 'deleted_at'])->all()) as $c) {
+            foreach (WorkspaceContext::run($vivier, static fn (): array => DB::table('candidates')->where('workspace_id', $vivier)->whereIn('email', $casses)->get(['first_name', 'last_name', 'deleted_at'])->all()) as $c) {
                 $lues[] = self::parNom(['prenom' => $c->first_name, 'nom' => $c->last_name])->noms()[0] ?? '';
             }
         }

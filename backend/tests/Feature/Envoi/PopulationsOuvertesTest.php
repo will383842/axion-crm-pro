@@ -35,6 +35,9 @@ function popTousPasOpposes(): Closure
 
 function popReseau(): string
 {
+    // R1-C : la sélection exige aussi l'espace commercial désigné par la configuration.
+    DB::table('workspaces')->insertOrIgnore(['id' => (string) Str::uuid(), 'name' => 'Commercial', 'slug' => (string) config('crm.ingest.business_workspace'), 'created_at' => now(), 'updated_at' => now()]);
+
     return popEspace('reseau');
 }
 

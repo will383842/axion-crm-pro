@@ -33,7 +33,7 @@ final class SelectionRefusee extends \RuntimeException
         return new self('cible_non_supportee', false, 'Une cible par identifiants de contacts n\'est pas prise en charge.');
     }
 
-    public static function lectureOppositionImpossible(\Throwable $prev): self
+    public static function lectureOppositionImpossible(?\Throwable $prev = null): self
     {
         return new self('lecture_opposition_impossible', true, 'Les exclusions n\'ont pas pu être lues : aucun destinataire n\'est rendu.', $prev);
     }

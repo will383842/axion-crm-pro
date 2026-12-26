@@ -33,6 +33,7 @@ use App\Envoi\Message\ValeursVariables;
 use App\Envoi\Message\VariablesMessage;
 use App\Envoi\Registre\EmpreinteRegistre;
 use App\Envoi\Registre\GardeDepart;
+use App\Envoi\Reponses\ValidationsExpediteur;
 use App\Envoi\Restauration\JournalHorsBase;
 use App\Envoi\Restauration\JournalOccupe;
 use App\Envoi\Serveur\ServeurEnvoiRefuse;
@@ -177,6 +178,7 @@ final class Sequenceur
             ->where('i.population', 'entreprises') // flux prospection : les autres populations ne prennent aucune place dans la limite
             ->where('i.prochaine_echeance', '<=', $maintenant->format('c'))
             ->whereRaw("COALESCE((SELECT g.geste FROM envoi_sequences_gestes g WHERE g.workspace_id = i.workspace_id AND g.sequence_id = i.sequence_id ORDER BY g.cree_le DESC, g.id DESC LIMIT 1), 'reprise') <> 'pause'")
+            ->whereNotExists(ValidationsExpediteur::attenteDe('i.id')) // un filtre anti-spam retient le message précédent : on n'insiste pas
             ->orderBy('i.prochaine_echeance')->limit($limite)->pluck('i.id')->all();
         $bilan = [];
         foreach ($ids as $id) {
@@ -409,6 +411,9 @@ final class Sequenceur
         }
         if ($ins->population !== 'entreprises') {
             return self::IGNORE; // « personnes », « reseau » : rien n'est écrit (colonne NOT NULL, défaut « entreprises »)
+        }
+        if (ValidationsExpediteur::enAttente($ws, $inscriptionId) !== null) {
+            return self::IGNORE; // relu sous le verrou : la demande a pu arriver pendant le cycle
         }
         $version = json_decode((string) $ins->version_figee, true, 512, JSON_THROW_ON_ERROR);
         $rang = (int) $ins->etape_courante;

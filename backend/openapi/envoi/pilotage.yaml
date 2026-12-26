@@ -425,7 +425,7 @@ components:
             required: [recu_le, classe, boite]
             properties:
               recu_le: { $ref: './commun.yaml#/components/schemas/Horodatage' }
-              classe: { type: string, enum: [depart, depart_incertain, essai_temoin, reponse_humaine, auto_reponse, desinscription, hostile, rebond_dur, rebond_mou] }
+              classe: { type: string, enum: [depart, depart_incertain, essai_temoin, reponse_humaine, auto_reponse, desinscription, hostile, rebond_dur, rebond_mou, validation_demandee] }
               boite: { type: string, description: "Adresse de la boîte ; vide si elle n'est pas connue." }
               campagne: { type: string, description: "Départ d'une campagne : son nom." }
               etape: { type: integer, minimum: 1, description: "Rang du message dans la suite." }

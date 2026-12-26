@@ -17,6 +17,7 @@ use Illuminate\Support\Str;
 use Tests\Support\DoublonsFixtures;
 use Tests\Support\EspaceReponse as E;
 use Tests\Support\EspaceTemoins;
+use Tests\Support\RolesPartages;
 use Tests\TestCase;
 
 uses(TestCase::class)->group('envoi');
@@ -26,6 +27,7 @@ beforeEach(function () {
     EspaceTemoins::reglages($this->dossier . '/pki');
     $this->precedente = DB::getDefaultConnection();
     DB::setDefaultConnection('pgsql_owner');
+    $this->roles = RolesPartages::lire();
     $this->seed(PermissionsAndRolesSeeder::class);
     $this->ws = E::creer();
     Artisan::call('envoi:sante');
@@ -43,6 +45,7 @@ afterEach(function () {
     DB::table('model_has_roles')->where('model_id', $this->owner->id)->delete();
     EspaceTemoins::retirer($this->ws);
     DB::table('users')->where('id', $this->owner->id)->delete();
+    RolesPartages::rendre($this->roles);
     DB::setDefaultConnection($this->precedente);
     Carbon::setTestNow();
     array_map(unlink(...), glob($this->dossier . '/*') ?: []);

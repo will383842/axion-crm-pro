@@ -36,7 +36,7 @@ final class ExporteurOppositions
                     ->whereRaw("encode(sha256(convert_to(lower(btrim(c.email::text)), 'UTF8')), 'hex') = l.empreinte_adresse");
             })
             ->where('o.workspace_id', $workspaceId)
-            ->selectRaw('o.id, o.canal, o.enregistree_le, c.email AS email_fiche');
+            ->selectRaw('o.id, o.canal, o.enregistree_le, c.email AS email_fiche, ' . LecteurOppositions::SOURCE_SQL . ' AS source');
 
         $requete->orderBy('o.id')->chunkById(500, function ($lot) use ($flux, $voirAdresses, &$n): void {
             foreach ($lot as $l) {
@@ -46,8 +46,8 @@ final class ExporteurOppositions
                     'adresse',
                     $voirAdresses && $email !== null ? $email : '',
                     $email === null ? 'Adresse non conservée (désinscription n° ' . $l->id . ')' : (string) MasquageCoordonnees::email($email),
-                    $l->canal === 'one_click' ? 'Désinscription en un clic depuis l’en-tête du message' : 'Désinscription depuis le lien du message',
-                    'lien',
+                    LecteurOppositions::motif((string) $l->source, (string) $l->canal),
+                    (string) $l->source,
                     Carbon::parse((string) $l->enregistree_le)->toIso8601String(),
                 ]));
                 $n++;

@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api\Crm;
 
 use App\Crm\Console\CompteursHub;
+use App\Crm\Opposition\StatutTelephone;
 use App\Crm\Taxonomy;
+use App\Crm\Telephone\EtatAppel;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Support\CompanyQueryFilters;
@@ -94,10 +96,13 @@ class ContactsHubController extends ConsoleController
         // Dates lues telles que la base les rend : converties, elles perdaient leurs microsecondes dans le curseur, et la page
         // suivante sautait toutes les fiches modifiées dans la même seconde (import, action de masse).
         $page = $query->withCasts(['updated_at' => 'string', 'created_at' => 'string'])->cursorPaginate($perPage);
+        // « Joignable : téléphone » n'est dit que de qui peut être appelé : le verdict que l'appel recevra, lu par lot.
+        $contacts = array_merge([], ...array_map(static fn (Company $c): array => $c->contacts->modelKeys(), $page->items()));
+        $telephones = (new EtatAppel)->pourContacts($workspaceId, array_map(intval(...), $contacts));
 
         return $this->ok([
             'data' => array_map(
-                fn (Company $company): array => $this->present($company, $masquer),
+                fn (Company $company): array => $this->present($company, $masquer, $telephones),
                 $page->items(),
             ),
             'meta' => [
@@ -493,9 +498,10 @@ class ContactsHubController extends ConsoleController
      * toute colonne ajoutée par une migration future — y compris des colonnes
      * qui n'ont rien à faire dans une liste.
      *
+     * @param  array<int, string>  $telephones  état d'appel de chaque contact
      * @return array<string, mixed>
      */
-    private function present(Company $company, bool $masquer): array
+    private function present(Company $company, bool $masquer, array $telephones): array
     {
         return [
             'id' => $company->id,
@@ -519,6 +525,7 @@ class ContactsHubController extends ConsoleController
                 'email' => $masquer ? MasquageCoordonnees::email($contact->email) : $contact->email,
                 'phone' => $masquer ? MasquageCoordonnees::telephone($contact->phone) : $contact->phone,
                 'person_key' => $contact->person_key,
+                'etat_telephone' => $telephones[$contact->id] ?? StatutTelephone::INCONNU,
             ])->values()->all(),
         ];
     }

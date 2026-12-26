@@ -20,7 +20,7 @@ import {
 export function joignable(c: HubCompany): string {
   const contacts = c.contacts ?? [];
   const mail = c.email_generic !== null || contacts.some((p) => p.email !== null && p.email !== '');
-  const tel = contacts.some((p) => p.phone !== null && p.phone !== '');
+  const tel = contacts.some((p) => p.phone !== null && p.phone !== '' && (p.etat_telephone ?? 'ouvert') === 'ouvert');
   if (mail && tel) return 'E-mail et téléphone';
   if (mail) return 'E-mail';
   if (tel) return 'Téléphone';

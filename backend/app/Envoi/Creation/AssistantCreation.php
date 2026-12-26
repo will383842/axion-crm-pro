@@ -15,6 +15,7 @@ use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
 use App\Envoi\Message\VariablesMessage;
 use App\Envoi\PasserelleLocale;
+use App\Envoi\Sequence\Sequenceur;
 use App\Services\Audiences\SuiviCalcul;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
@@ -156,6 +157,10 @@ final class AssistantCreation
         } elseif ($etape === 2) {
             if (array_key_exists('sequence', $corps)) {
                 $changes['nb_etapes'] = $this->sequence($corps['sequence']);
+                $identiques = $this->relancesIdentiques($ws, $corps['sequence']);
+                if ($identiques !== null) {
+                    throw ErreurCreation::invalide('relance_identique', $identiques . ' Rien n\'a été enregistré.');
+                }
             }
             if (array_key_exists('repli', $corps)) {
                 $contenu['repli'] = $this->repli($corps['repli']);
@@ -404,6 +409,29 @@ final class AssistantCreation
         }
 
         return count($sequence);
+    }
+
+    /**
+     * Deux étapes au même texte, tel qu'il partirait : au jour prévu, la seconde serait annulée (`deja_recu`). La phrase à dire, ou null.
+     */
+    private function relancesIdentiques(string $ws, mixed $sequence): ?string
+    {
+        $ids = array_map(static fn (mixed $e): string => strtolower(is_array($e) && is_string($e['message_id'] ?? null) ? $e['message_id'] : ''), is_array($sequence) ? array_values($sequence) : []);
+        $connus = array_values(array_unique(array_filter($ids, Str::isUuid(...))));
+        $textes = $connus === [] ? [] : WorkspaceContext::run($ws, fn () => DB::table('envoi_modeles as m')
+            ->join('envoi_modele_versions as v', fn ($j) => $j->on('v.workspace_id', 'm.workspace_id')->on('v.modele_id', 'm.id')->on('v.numero', 'm.version_validee'))
+            ->where('m.workspace_id', $ws)->whereIn('m.id', $connus)->get(['m.id', 'v.objet', 'v.corps'])
+            ->mapWithKeys(static fn (\stdClass $v): array => [(string) $v->id => Sequenceur::empreinteMessage((string) $v->objet, (string) $v->corps)])->all());
+        $vus = [];
+        foreach ($ids as $i => $id) {
+            $cle = $textes[$id] ?? $id;
+            if ($cle !== '' && isset($vus[$cle])) {
+                return 'Les messages ' . $vus[$cle] . ' et ' . ($i + 1) . ' de la séquence ont le même texte : une personne ne reçoit jamais deux fois le même message, le second serait annulé. Choisissez un autre message.';
+            }
+            $vus[$cle] = $i + 1;
+        }
+
+        return null;
     }
 
     /**
@@ -879,6 +907,10 @@ final class AssistantCreation
             $liste[] = $c7('exclusions_saisies', 'Vos exclusions (« Exclure aussi »)', ...$exclusions);
         }
         array_push($liste, ...$this->controlesFiltreOrigine($ws, $c, $c7));
+        $identiques = $this->relancesIdentiques($ws, $contenu['sequence'] ?? []); // brouillon d'avant la règle, ou message modifié depuis
+        if ($identiques !== null) {
+            $liste[] = $c7('relance_identique', 'Relances différentes du premier message', 'bloquant', $identiques);
+        }
         $champs = $this->champsACorriger($ws, $contenu['sequence'] ?? []);
         if ($champs !== []) {
             $liste[] = $c7('champs_a_corriger', 'Champs des messages', 'bloquant', implode(' ', $champs));

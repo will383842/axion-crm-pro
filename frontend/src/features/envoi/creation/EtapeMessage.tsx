@@ -14,6 +14,14 @@ function versionUtilisee(m: MessageTypeEtat | undefined) {
   return m.versions.find((v) => v.numero === numero);
 }
 
+/** Le texte tel qu'il partirait : une personne ne reçoit jamais deux fois le même, le second serait annulé au jour prévu. */
+function texteDe(m: MessageTypeEtat | undefined): string | null {
+  const v = versionUtilisee(m);
+  return v ? JSON.stringify([v.objet, v.corps]) : null;
+}
+
+const RELANCE_IDENTIQUE = 'Une personne ne reçoit jamais deux fois le même message : la relance serait annulée au jour prévu. Choisissez un message au texte différent.';
+
 export function EtapeMessage({
   saisie,
   brouillonId,
@@ -53,6 +61,11 @@ export function EtapeMessage({
   const retenue = useFermetureRetenue(envoiTest, () => { setTestOuvert(false); });
 
   const messageRelance = liste.find((m) => m.statut === 'valide' && !aCorriger(m));
+  /** Rang (0…) de la première AUTRE étape qui porte déjà ce texte ; -1 : aucune. */
+  const dejaPris = (m: MessageTypeEtat | undefined, ici: number) =>
+    texteDe(m) === null ? -1 : saisie.sequence.findIndex((l, k) => k !== ici && texteDe(liste.find((x) => x.id === l.message_id)) === texteDe(m));
+  const identique = (i: number) => dejaPris(liste.find((m) => m.id === saisie.sequence[i]?.message_id), i);
+  const relanceNeuve = liste.find((m) => m.statut === 'valide' && !aCorriger(m) && dejaPris(m, -1) === -1);
   // Étape neuve seulement : le premier message validé est proposé.
   const neuve = saisie.sequence.some((l) => l.message_id === MESSAGE_A_CHOISIR);
   useEffect(() => {
@@ -79,6 +92,10 @@ export function EtapeMessage({
     }
     if (saisie.sequence.some((l) => !liste.find((m) => m.id === l.message_id && m.statut === 'valide'))) {
       setErreur('Chaque message de la séquence doit être un message validé.');
+      return;
+    }
+    if (saisie.sequence.some((_l, i) => identique(i) !== -1)) {
+      setErreur(RELANCE_IDENTIQUE);
       return;
     }
     if (capacites.ab && saisie.ab && saisie.objetB.trim() === '') {
@@ -122,8 +139,8 @@ export function EtapeMessage({
                 >
                   {messages.data !== undefined && !connu(ligne.message_id) ? <option value={ligne.message_id} disabled>Message à choisir</option> : null}
                   {liste.map((m) => (
-                    <option key={m.id} value={m.id} disabled={m.statut !== 'valide' || aCorriger(m)}>
-                      {aCorriger(m) ? `${m.nom} (champ à corriger)` : m.statut === 'valide' ? `${m.nom} · v${m.version_validee ?? m.version_courante}` : `${m.nom} (pas encore validé)`}
+                    <option key={m.id} value={m.id} disabled={m.statut !== 'valide' || aCorriger(m) || (m.id !== ligne.message_id && dejaPris(m, i) !== -1)}>
+                      {m.id !== ligne.message_id && dejaPris(m, i) !== -1 ? `${m.nom} (même texte que le message ${dejaPris(m, i) + 1})` : aCorriger(m) ? `${m.nom} (champ à corriger)` : m.statut === 'valide' ? `${m.nom} · v${m.version_validee ?? m.version_courante}` : `${m.nom} (pas encore validé)`}
                     </option>
                   ))}
                 </select>
@@ -155,6 +172,7 @@ export function EtapeMessage({
                 Le message choisi pour ce brouillon n’est plus proposé (archivé ou trop ancien). Rien n’a été remplacé : choisissez un message.
               </p>
             ) : null}
+            {i > 0 && identique(i) !== -1 ? <p role="status" className="mt-2 rounded-lg bg-amber-50 p-2 text-sm text-amber-900 ring-1 ring-amber-200">{RELANCE_IDENTIQUE}</p> : null}
             {i > 0 ? <p className="mt-2 text-xs text-slate-600">Part dans le même fil que le premier message (objet précédé de « Re : »).</p> : null}
           </li>
         ))}
@@ -165,13 +183,13 @@ export function EtapeMessage({
             className="mt-3"
             variant="secondary"
             iconLeft={<Plus className="h-4 w-4" aria-hidden />}
-            disabled={messageRelance === undefined}
-            aria-describedby={messageRelance === undefined ? 'aide-relance' : undefined}
-            onClick={() => { if (messageRelance !== undefined) modifier({ sequence: [...saisie.sequence, { message_id: messageRelance.id, delai_jours: 4 }] }); }}
+            disabled={relanceNeuve === undefined}
+            aria-describedby={relanceNeuve === undefined ? 'aide-relance' : undefined}
+            onClick={() => { if (relanceNeuve !== undefined) modifier({ sequence: [...saisie.sequence, { message_id: relanceNeuve.id, delai_jours: 4 }] }); }}
           >
             Ajouter une relance
           </Button>
-          {messageRelance === undefined ? <p id="aide-relance" className="mt-1 text-xs text-slate-600">Aucun message validé pour l’instant : validez un message type pour pouvoir l’utiliser en relance.</p> : null}
+          {relanceNeuve === undefined ? <p id="aide-relance" className="mt-1 text-xs text-slate-600">{messageRelance === undefined ? 'Aucun message validé pour l’instant : validez un message type pour pouvoir l’utiliser en relance.' : 'Aucun autre message validé : une relance a toujours un texte différent. Validez un second message type pour l’ajouter.'}</p> : null}
         </>
       ) : null}
 

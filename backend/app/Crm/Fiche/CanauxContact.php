@@ -6,7 +6,9 @@ use App\Crm\Collecte\OppositionParCanal;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Opposition\StatutTelephone;
 use App\Crm\Outbound\TransmissionsSortantes;
+use App\Crm\Telephone\EtatAppel;
 use App\Crm\Telephone\NormaliseurTelephone;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Support\ListeSuppression;
@@ -37,10 +39,13 @@ final class CanauxContact
 
     public function __construct(private readonly StatutOpposition $statut, private readonly OppositionParCanal $parCanal, private readonly RegistreOppositionManuel $registre) {}
 
-    /** @return array{canaux: list<array<string, mixed>>, generique: array{valeur: ?string, dernier_recours: true}|null} */
-    public function lire(string $ws, string $personKey): array
+    /**
+     * @param  array{etat: string, motif: string|null}|null  $appel  le verdict de l'appel ({@see EtatAppel}), si l'appelant l'a déjà lu
+     * @return array{canaux: list<array<string, mixed>>, generique: array{valeur: ?string, dernier_recours: true}|null}
+     */
+    public function lire(string $ws, string $personKey, ?array $appel = null): array
     {
-        return WorkspaceContext::run($ws, function () use ($ws, $personKey): array {
+        return WorkspaceContext::run($ws, function () use ($ws, $personKey, $appel): array {
             ['emails' => $emails, 'tels' => $tels, 'email' => $email, 'tel' => $tel, 'generique' => $generique, 'efface' => $efface, 'ecarte' => $ecarte] = $this->coordonnees($ws, $personKey);
             try {
                 $etats = DB::transaction(fn (): array => $this->etats($ws, $personKey, $emails, $tels, $efface, $ecarte));
@@ -50,6 +55,7 @@ final class CanauxContact
                     $etats['appel'] = $etats['sms'] = ['oppose', ['registre']];
                 }
             }
+            $etats = $this->commeUnAppel($ws, $personKey, $etats, $appel);
             $masquer = MasquageCoordonnees::requis();
             $valeurs = ['email' => $email, 'appel' => $tel, 'sms' => $tel, 'lettre' => $email, 'reseau' => $email];
             $ecartable = ['email' => $emails === [] ? null : 'email', 'appel' => $tels === [] ? null : 'telephone', 'sms' => $tels === [] ? null : 'telephone'];
@@ -68,6 +74,36 @@ final class CanauxContact
 
             return ['canaux' => $canaux, 'generique' => $g];
         });
+    }
+
+    /**
+     * Le verdict que l'appel recevra ({@see EtatAppel}), sur la fiche qu'il viserait : l'écran n'invite jamais à un appel que le serveur refuse. Un SMS suit.
+     *
+     * @param  array<string, array{0: string, 1: list<string>}>  $etats
+     * @param  array{etat: string, motif: string|null}|null  $appel
+     * @return array<string, array{0: string, 1: list<string>}>
+     */
+    private function commeUnAppel(string $ws, string $personKey, array $etats, ?array $appel): array
+    {
+        if ($appel === null) {
+            $contact = DB::table('contacts')->where('workspace_id', $ws)->where('person_key', $personKey)->orderByRaw('deleted_at IS NOT NULL, id DESC')->value('id');
+            if ($contact === null) {
+                return $etats;
+            }
+            $appel = (new EtatAppel)->pourContact($ws, (int) $contact);
+        }
+        foreach ($appel['etat'] === StatutTelephone::OUVERT ? [] : ['appel', 'sms'] as $c) {
+            if ($appel['etat'] === StatutTelephone::INCONNU) {
+                $etats[$c] = $etats[$c][0] === 'oppose' ? $etats[$c] : ['inconnu', []];
+
+                continue;
+            }
+            // Le refus est celui de l'adresse, sauf un rebond ; de l'entreprise si l'adresse n'a rien refusé ; ou le refus d'être appelée.
+            $motifs = $appel['motif'] === EtatAppel::OPPOSITION ? (array_intersect($etats['email'][1], ['stop', 'art21']) ?: ['liste_refus']) : ['registre'];
+            $etats[$c] = ['oppose', array_values(array_unique([...$etats[$c][1], ...$motifs]))];
+        }
+
+        return $etats;
     }
 
     /**

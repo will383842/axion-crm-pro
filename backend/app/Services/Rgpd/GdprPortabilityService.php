@@ -95,6 +95,10 @@ class GdprPortabilityService
         }
         $retenus += $transmises['a_verifier'] + ($partagee ? count($dAutrui) : 0);
 
+        // Nos messages et ses réponses (Envoi) : l'espace courant seulement, chacun a sa clé. Même retenue, comptée avec le reste.
+        $echanges = $espace === null ? ['messages' => [], 'reponses' => [], 'a_verifier' => 0] : app(EchangesDuDemandeur::class)->lire($espace, $email, $lues);
+        $retenus += $echanges['a_verifier'];
+
         $motifs = array_map(DonneesDeTiers::motif(...), $adresses);
         $cite = static fn (Builder $q, string $texte): Builder => $q->orWhere(static function (Builder $w) use ($texte, $motifs): void {
             foreach ($motifs as $m) {
@@ -236,6 +240,11 @@ class GdprPortabilityService
 
                     return $courriel;
                 })->filter()->values()->all(),
+
+            // Ce que nous lui avons écrit par l'Envoi, et ce qu'elle a répondu. `statut` dit pourquoi un texte manque.
+            'messages_envoyes' => $echanges['messages'],
+            'reponses_recues' => $echanges['reponses'],
+            'echanges_perimetre' => $espace === null ? 'aucun_espace' : 'espace_courant',
 
             // 🔴 LE VERDICT DE DELIVRABILITE — LE JUMEAU OUBLIE (B10-004).
             //
@@ -412,7 +421,7 @@ class GdprPortabilityService
      */
     private static function vide(array $data): bool
     {
-        $hors = ['subject' => 1, 'exported' => 1, 'fiches_organisation_perimetre' => 1, 'rgpd_requests' => 1, 'transmissions_apporteurs' => 1, 'a_verifier' => 1];
+        $hors = ['subject' => 1, 'exported' => 1, 'fiches_organisation_perimetre' => 1, 'rgpd_requests' => 1, 'transmissions_apporteurs' => 1, 'echanges_perimetre' => 1, 'a_verifier' => 1];
 
         return array_filter(array_diff_key($data, $hors)) === [] && $data['transmissions_apporteurs']['lignes'] === []
             && $data['a_verifier']['fiches'] + $data['a_verifier']['elements'] === 0;

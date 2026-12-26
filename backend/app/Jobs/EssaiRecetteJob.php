@@ -160,6 +160,7 @@ class EssaiRecetteJob implements ShouldQueue
         $norme = new NormaliseFiche(null, false);
         $champs = (array) ($recette['fiche']['champs'] ?? []);
         $pages = 0;
+        $manque = $trouve['incomplet'];
         $remplis = array_fill_keys(self::CHAMPS, 0);
         foreach ($sources as $source) {
             if ($arret !== null) {
@@ -174,6 +175,9 @@ class EssaiRecetteJob implements ShouldQueue
                 $arret = $rythme->etat()['arret'];
                 if ($lu['refus'] !== null || $lu['code'] < 200 || $lu['code'] >= 300) {
                     $arret ??= str_starts_with((string) $lu['refus'], 'arret:') ? substr((string) $lu['refus'], 6) : null;
+                    if ($lu['refus'] !== null || ! in_array($lu['code'], [404, 410], true)) {
+                        $manque = $lu['refus'] === 'robots' ? 'robots' : 'page_illisible';
+                    }
 
                     continue;
                 }
@@ -187,12 +191,17 @@ class EssaiRecetteJob implements ShouldQueue
         $c = $norme->compteurs();
         $taux = array_map(static fn (int $n): float => $pages === 0 ? 0.0 : round($n / $pages, 2), $remplis);
 
+        if ($arret === null && $c['fiches'] === 0) {
+            $arret = PassageRecetteJob::causeEchec($pages, $manque, $transport);
+        }
+
         return $fin(self::issue($arret, $c['fiches']), $arret, $pages, $c['fiches'], $c['sans_contact'], $requetes, $taux);
     }
 
     private static function issue(?string $arret, int $fiches): string
     {
         return match (true) {
+            in_array($arret, PassageRecetteJob::CAUSES_ECHEC, true) => 'echec',
             $arret === 'plafond_jour' => 'arrete_plafond_jour',
             $arret === 'plafond_passage' => 'arrete_plafond_passage',
             in_array($arret, self::REFUS_SITE, true) => 'arrete_refus_site',

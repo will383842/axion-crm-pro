@@ -36,12 +36,12 @@ describe('V2-16b — réparer une recette avec Claude', () => {
     await monter(() => etat({ disponible: false, motif: 'plafond de dépense Claude atteint' }));
     expect(await screen.findByText(/plafond de dépense Claude atteint/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Réparer avec Claude' })).toBeDisabled();
-    expect(screen.getByText(/Dépense Claude ce mois-ci : 1\s250\s000 micro-unités sur 20\s000\s000/)).toBeInTheDocument();
+    expect(screen.getByText(/Dépense Claude ce mois-ci : 1,25\s\$ sur 20,00\s\$/)).toBeInTheDocument();
   });
 
   it('sans la permission scraping.assist : grisé avec son motif', async () => {
     await monter(() => etat(), [], ['companies.view', 'scraping.config']);
-    expect(await screen.findByText(/permission scraping\.assist/)).toBeInTheDocument();
+    expect(await screen.findByText(/Votre rôle ne permet pas d’utiliser Claude/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Réparer avec Claude' })).toBeDisabled();
   });
 
@@ -68,7 +68,7 @@ describe('V2-16b — réparer une recette avec Claude', () => {
     const u = userEvent.setup();
     await remplir(u);
     await u.click(screen.getByRole('button', { name: 'Réparer avec Claude' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('page_illisible');
+    expect(await screen.findByRole('alert')).toHaveTextContent('une page du site n’a pas pu être lue');
   });
 
   it('proposition : validation impossible sans essai réussi, puis envoyée avec le numéro de version', async () => {

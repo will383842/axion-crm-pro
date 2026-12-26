@@ -76,7 +76,7 @@ test.describe('R-02 — un opérateur ne voit pas « Moteurs d’IA » ; l’adr
 test.describe('R-03 / R-04 — analyse, essai et « Créer avec Claude » : grisés avec leur motif sur un site neuf, aucune requête', () => {
   test('le site ajouté propose les trois gestes, tous grisés et expliqués', async ({ page }) => {
     const requetes = await simuler(page, 'owner', TOUT);
-    await page.route('**/api/v1/collecte/sites', (r) => (r.request().method() === 'POST' ? r.fulfill({ status: 201, json: { data: { ...reglages, essai_refus: 'ce site n’a pas encore de recette' } } }) : r.fallback()));
+    await page.route('**/api/v1/collecte/sites', (r) => (r.request().method() === 'POST' ? r.fulfill({ status: 201, json: { data: { ...reglages, essai_refus: 'ce site n’a pas encore de recette', analyse_refus: 'site archivé', claude_refus: 'enrichissement payant désactivé' } } }) : r.fallback()));
     await page.goto('/collecte/sites');
     await page.getByRole('button', { name: 'Ajouter un site' }).click();
     await page.getByLabel('Nom de domaine').fill('exemple.test');
@@ -84,7 +84,8 @@ test.describe('R-03 / R-04 — analyse, essai et « Créer avec Claude » : gris
     for (const nom of ['Analyser le site', 'Essayer sur 5 fiches', 'Créer avec Claude']) {
       await expect(page.getByRole('button', { name: nom })).toBeDisabled();
     }
-    await expect(page.getByText(/PR #872/).first()).toBeVisible();
+    await expect(page.getByText('Analyse impossible : site archivé.')).toBeVisible();
+    await expect(page.getByText(/Votre rôle ne permet pas d’utiliser Claude/)).toBeVisible();
     await expect(page.getByText('Essai impossible : ce site n’a pas encore de recette.')).toBeVisible();
     expect(requetes.filter((q) => /analyse|recette-assistee|passages/.test(q))).toEqual([]);
   });

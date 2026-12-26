@@ -48,7 +48,7 @@ function avEspaceEtSite(string $role, array $site = []): array
 
 function avClaude(): void
 {
-    config(['crm.enrichissement.payant_actif' => true, 'services.anthropic.modele' => 'claude-haiku-5-5', 'services.anthropic.version_api' => '2023-06-01',
+    config(['collecte.recettes_claude_enabled' => true, 'crm.enrichissement.payant_actif' => true, 'services.anthropic.modele' => 'claude-haiku-5-5', 'services.anthropic.version_api' => '2023-06-01',
         'services.anthropic.cles' => ['compte_a' => 'sk-test-AAAA-secret'], 'services.anthropic.cles_enrichissement' => ['compte_a'], 'services.anthropic.plafond_recettes_mois_usd' => null]);
 }
 

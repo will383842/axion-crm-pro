@@ -2,14 +2,14 @@
  * Appels API des sites de collecte.
  * Routes du serveur : sites (liste paginée avec recherche, détail, ajout), réglages, archiver, passages (liste, essai),
  * dépense-claude (PR #870) ; recette courante, versions, import (`CollecteRecettesController`).
- * Analyse et création avec Claude : pas encore ouvertes à l'écran.
+ * Analyse et création avec Claude : l'écran suit `analyse_refus` et `claude_refus`, rendus avec la fiche du site.
  *   POST /collecte/sites/{id}/analyse         → { data: Analyse }                       (scraping.run)
- *   POST /collecte/sites/{id}/recette-assistee { url } → 201 { data: { version, cout_micro, essai } } (scraping.config)
- * Leurs boutons restent grisés, avec leur motif écrit.
+ *   POST /collecte/sites/{id}/recette-assistee { url } → 201 { data: { version, cout_micro, essai } } (scraping.assist)
  */
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { permissionsDe } from '@/features/origines/droits';
+import { droitManquant } from './motsRecette';
 import type { Analyse, DepenseClaude, EtatReparation, PageSites, Passage, Recette, SiteReglages, VersionRecette } from './types';
 
 export const TAILLE_PAGE = 25;
@@ -34,16 +34,15 @@ export const analyserSite = async (id: string) => (await api.post<{ data: Analys
 export const creerAvecClaude = async (id: string, url: string) =>
   (await api.post<{ data: { version: number } }>(`/collecte/sites/${id}/recette-assistee`, { url })).data.data;
 
-/** V2-16b — réparation avec Claude (`scraping.assist`). */
+/** V2-16b — réparation avec Claude (`scraping.assist`). `version` null : une réparation demandée ailleurs tourne encore. */
 export const lireReparation = async (recetteId: string) => (await api.get<{ data: EtatReparation }>(`/collecte/recettes/${recetteId}/reparation`)).data.data;
 export const reparerAvecClaude = async (recetteId: string, urlReference: string, urlsActuelles: string[]) =>
-  (await api.post<{ data: { version: number } }>(`/collecte/recettes/${recetteId}/reparer-avec-claude`, { url_reference: urlReference, urls_actuelles: urlsActuelles })).data.data;
+  (await api.post<{ data: { version: number | null; deja?: boolean } }>(`/collecte/recettes/${recetteId}/reparer-avec-claude`, { url_reference: urlReference, urls_actuelles: urlsActuelles })).data.data;
 export const validerReparation = async (recetteId: string, version: number) =>
   (await api.post<{ data: { version: number } }>(`/collecte/recettes/${recetteId}/valider-reparation`, { version })).data.data;
 
-/** PR #872 non intégrée : analyse et création avec Claude restent inactives. Passer à `true` avec l'intégration de #872. */
-export const ASSISTANCE_DISPONIBLE = false;
-export const MOTIF_ASSISTANCE = 'Pas encore disponible : l’analyse et la création avec Claude arrivent avec la PR #872 (moteur de recettes), qui n’est pas encore intégrée.';
+/** Serveur plus ancien que l'écran : on n'affirme jamais qu'un geste est permis. */
+export const REFUS_INCONNU = 'Le serveur ne dit pas si ce geste est possible : rechargez la page.';
 export const ESSAI_INCONNU = 'Le serveur ne dit pas si un essai est possible : rechargez la page.';
 
 export interface DroitsSites {
@@ -84,6 +83,6 @@ export function useDroitsSites(): DroitsSites {
     assister: p.has('scraping.assist'),
     voirDepense: p.has('llm.view_usage'),
     proprietaire: (data?.roles ?? []).includes('owner'),
-    motif: (permission, permis) => (isPending || permis ? null : panne ? MOTIF_PANNE_DROITS : `Il vous manque la permission ${permission}.`),
+    motif: (permission, permis) => (isPending || permis ? null : panne ? MOTIF_PANNE_DROITS : droitManquant(permission)),
   };
 }

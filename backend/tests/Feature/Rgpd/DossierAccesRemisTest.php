@@ -259,3 +259,19 @@ test('fabriquer un dossier a 300 s par requête SQL ; les autres demandes garden
     darPoster($this->proprio, darDemande($this->espace, $type))->assertOk();
     expect($delais[0])->toBeLessThan(300_000)->and(in_array(300_000, $delais, true))->toBe($elargi);
 })->with([['access', true], ['opposition', false]]);
+
+test('n6 — adresse inconnue : le dossier est dit vide, à l’écran et dans le fichier ; une personne connue ne l’est pas', function () {
+    $inconnue = darPoster($this->proprio, darDemande($this->espace, 'access', 'personne@dossier.test'))->assertOk();
+    expect($inconnue->json('result.vide'))->toBeTrue();
+    expect(darOuvrir($inconnue->json('result.token'))->assertOk()->json('aucune_donnee'))->toContain('aucune donnée');
+
+    $connue = darPoster($this->proprio, darDemande($this->espace))->assertOk();
+    expect($connue->json('result.vide'))->toBeFalse();
+    expect(darOuvrir($connue->json('result.token'))->assertOk()->json())->not->toHaveKey('aucune_donnee');
+});
+
+test('n6 — une seule opposition connue suffit : le dossier n’est pas vide', function () {
+    DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'opposee@dossier.test'), 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
+
+    expect(darPoster($this->proprio, darDemande($this->espace, 'access', 'opposee@dossier.test'))->assertOk()->json('result.vide'))->toBeFalse();
+});

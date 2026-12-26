@@ -95,8 +95,10 @@ describe('AudienceBuilderPage — rendu', () => {
 
     // + l'exclusion PAR DÉFAUT des relations établies (chantier B), visible.
     expect(screen.getByText('Critères (2)')).toBeVisible();
-    expect(screen.getByText('prospection_status')).toBeVisible();
-    expect(screen.getByText('relation_type')).toBeVisible();
+    // D5 : en mots, jamais par le nom technique du champ.
+    expect(screen.getByText(/^Statut de prospection : /)).toBeVisible();
+    expect(screen.getByText(/^Type de relation : /)).toBeVisible();
+    expect(screen.queryByText(/prospection_status|relation_type/)).toBeNull();
   });
 });
 

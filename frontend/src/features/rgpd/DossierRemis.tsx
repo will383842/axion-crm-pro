@@ -10,6 +10,8 @@ export interface LienRemis {
   expireLe: string;
   /** Ce que le dossier ne contient pas, faute de savoir à qui c'est. */
   retenus: { fiches: number; elements: number };
+  /** Rien trouvé pour cette adresse, en dehors de ses demandes. */
+  vide: boolean;
 }
 
 /** Les demandes auxquelles on répond par un dossier. */
@@ -17,9 +19,9 @@ export const avecDossier = (type: string): boolean => type === 'access' || type 
 
 /** Le lien rendu par le serveur, ou null si sa réponse n'en porte pas. */
 export function lienRemis(adresse: string, resultat: unknown): LienRemis | null {
-  const { token, expires_at: expireLe, a_verifier: retenus } = (resultat ?? {}) as { token?: unknown; expires_at?: unknown; a_verifier?: LienRemis['retenus'] };
+  const { token, expires_at: expireLe, a_verifier: retenus, vide } = (resultat ?? {}) as { vide?: unknown; token?: unknown; expires_at?: unknown; a_verifier?: LienRemis['retenus'] };
   if (typeof token !== 'string' || typeof expireLe !== 'string') return null;
-  return { adresse, expireLe, retenus: retenus ?? { fiches: 0, elements: 0 }, lien: new URL(`${api.defaults.baseURL ?? ''}/rgpd/export/${token}`, window.location.origin).href };
+  return { adresse, expireLe, vide: vide === true, retenus: retenus ?? { fiches: 0, elements: 0 }, lien: new URL(`${api.defaults.baseURL ?? ''}/rgpd/export/${token}`, window.location.origin).href };
 }
 
 export const leJour = (iso: string): string => new Date(iso).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' });
@@ -43,8 +45,11 @@ export function DossierRemis({ remis, onClose }: { remis: LienRemis | null; onCl
   const fermer = () => { setEtat(null); onClose(); };
 
   return (
-    <Modal open onClose={fermer} closeOnOverlay={false} title="Le dossier est prêt" footer={<Button variant="secondary" onClick={fermer}>J’ai gardé le lien, fermer</Button>}>
+    <Modal open onClose={fermer} closeOnOverlay={false} title={remis.vide ? 'Aucune donnée trouvée' : 'Le dossier est prêt'} footer={<Button variant="secondary" onClick={fermer}>J’ai gardé le lien, fermer</Button>}>
       <div className="space-y-3 text-sm text-slate-700 dark:text-slate-200">
+        {remis.vide ? (
+          <p className="font-medium">Le CRM ne connaît rien de cette adresse, en dehors de sa demande. Vérifiez qu’elle est bien écrite. Le dossier, vide, le dit à la personne : c’est une réponse à lui donner aussi.</p>
+        ) : null}
         <p>
           Donnez ce lien à <strong className="break-all">{remis.adresse}</strong>, et à personne d’autre : il suffit à lire tout le dossier. Le CRM n’envoie rien, c’est à vous de le transmettre.
         </p>
@@ -53,7 +58,7 @@ export function DossierRemis({ remis, onClose }: { remis: LienRemis | null; onCl
             Dossier incomplet, et il le dit : {fiches} fiche{fiches > 1 ? 's' : ''} et {elements} autre{elements > 1 ? 's' : ''} élément{elements > 1 ? 's' : ''} retenus, faute de savoir s’ils sont à cette personne.
           </p>
         ) : null}
-        <p>Relisez-le avant de le donner : dans un texte libre, le nom ou le téléphone d’une autre personne peut rester.</p>
+        {remis.vide ? null : <p>Relisez-le avant de le donner : dans un texte libre, le nom ou le téléphone d’une autre personne peut rester.</p>}
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
           <label className="block min-w-0 flex-1">
             <span className="mb-1 block font-medium">Lien du dossier</span>

@@ -46,7 +46,7 @@ class GdprPortabilityService
      * @param  ?RgpdRequest  $demande  null : la plus ancienne demande encore ouverte de cette adresse
      * @param  list<string>  $designees  si plusieurs noms partagent l'adresse, les fiches du demandeur (`contacts:12`) ; les autres sont retenues et comptées
      * @param  ?string  $empreinteLue  `FichesDuDemandeur::empreinte()` au moment de désigner
-     * @return array{token: string, expires_at: string, size: int, a_verifier: array{fiches: int, elements: int}}
+     * @return array{token: string, expires_at: string, size: int, a_verifier: array{fiches: int, elements: int}, vide: bool} `vide` : rien d'autre que ses demandes RGPD
      *
      * @throws FicheHorsDemande
      */
@@ -375,6 +375,11 @@ class GdprPortabilityService
         $data['a_verifier'] = $aVerifier + ['message' => array_sum($aVerifier) === 0 ? null
             : "Cette adresse figure aussi sous un autre nom, ou près de données dont nous ne savons pas à qui elles sont : {$aVerifier['fiches']} fiche(s) et {$aVerifier['elements']} autre(s) élément(s) n’ont pas été joints. Écrivez-nous si vous pensez qu’ils vous concernent."];
 
+        $vide = self::vide($data);
+        if ($vide) {
+            $data['aucune_donnee'] = 'Nous n’avons trouvé aucune donnée pour cette adresse, en dehors de cette demande.';
+        }
+
         // Un texte mal encodé ne fait pas échouer tout le dossier ; tout autre défaut lève, et la demande reste ouverte.
         $chiffre = Crypt::encryptString(json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
 
@@ -391,7 +396,20 @@ class GdprPortabilityService
             throw new RuntimeException('Dossier RGPD non écrit sur le disque.');
         }
 
-        return ['token' => $jeton, 'expires_at' => $echeance->toIso8601String(), 'size' => strlen($chiffre), 'a_verifier' => $aVerifier];
+        return ['token' => $jeton, 'expires_at' => $echeance->toIso8601String(), 'size' => strlen($chiffre), 'a_verifier' => $aVerifier, 'vide' => $vide];
+    }
+
+    /**
+     * Rien trouvé, rien retenu : seulement l'adresse et ses demandes RGPD, dont celle-ci.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private static function vide(array $data): bool
+    {
+        $hors = ['subject' => 1, 'exported' => 1, 'fiches_organisation_perimetre' => 1, 'rgpd_requests' => 1, 'transmissions_apporteurs' => 1, 'a_verifier' => 1];
+
+        return array_filter(array_diff_key($data, $hors)) === [] && $data['transmissions_apporteurs']['lignes'] === []
+            && $data['a_verifier']['fiches'] + $data['a_verifier']['elements'] === 0;
     }
 
     /**

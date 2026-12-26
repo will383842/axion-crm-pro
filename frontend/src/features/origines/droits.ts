@@ -37,7 +37,7 @@ const LECTURE = ['companies.view', 'llm.view_usage', 'rgpd.view'];
 const OPERATEUR = [...LECTURE, 'companies.create', 'companies.update', 'scraping.run', 'data.export', PERMISSION_PII];
 const ADMIN = [...OPERATEUR, 'companies.delete', 'scraping.config', 'llm.config', 'proxies.config', PERMISSION_GERER_UTILISATEURS, 'audit.view', PERMISSION_RGPD_PII];
 const PAR_ROLE: Record<string, string[]> = {
-  owner: [...ADMIN, PERMISSION_TRAITER, PERMISSION_GERER_ESPACE],
+  owner: [...ADMIN, PERMISSION_TRAITER, PERMISSION_GERER_ESPACE, 'scraping.assist'],
   admin: ADMIN,
   operator: OPERATEUR,
   viewer: LECTURE,

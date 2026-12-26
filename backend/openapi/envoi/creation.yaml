@@ -840,6 +840,7 @@ components:
                 du: { type: string }
                 au: { type: string }
             - { type: 'null' }
+        objet: { type: string, maxLength: 300, description: "Objet de l'e-mail ; absent d'un brouillon qui n'en a pas encore." }
         texte: { type: string, maxLength: 20000 }
     Brouillon:
       type: object

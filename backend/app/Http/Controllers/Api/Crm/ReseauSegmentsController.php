@@ -11,13 +11,14 @@ use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 /**
  * V2-36c — constructeur de segments des apporteurs (K-quater). AUCUN ENVOI n'est déclenché ni préparé ici (G15).
  * Ne sortent que des NOMBRES : jamais un apporteur ni ses indicateurs (G9). Population : au contrat seulement (Q2).
- * Valider journalise qui, quand, le texte et les critères (G5) ; sous 10 destinataires, avertissement (G11).
- * G1, G2, G12, G17 : garde lexicale sur le texte. G7, G8, G14 relèvent du chemin d'envoi (flux « reseau »).
+ * Valider journalise qui, quand, l'objet, le texte et les critères (G5) ; sous 10 destinataires, avertissement (G11).
+ * G1, G2, G12, G17 : garde lexicale sur le nom, l'objet et le texte. G7, G8, G14 relèvent du chemin d'envoi (flux « reseau »).
  */
 class ReseauSegmentsController extends ConsoleController
 {
@@ -108,8 +109,12 @@ class ReseauSegmentsController extends ConsoleController
     public function valider(Request $request): JsonResponse
     {
         $auteur = (string) ($request->user()->id ?? abort(401));
-        $v = $request->validate(['nom' => ['required', 'string', 'max:200'], 'texte' => ['required', 'string', 'max:20000']]);
-        foreach (['nom', 'texte'] as $champ) {
+        $v = $request->validate([
+            'nom' => ['required', 'string', 'max:200'],
+            'objet' => ['required', 'string', 'max:300', 'not_regex:/[\r\n]/'], // une ligne : c'est un en-tête d'e-mail
+            'texte' => ['required', 'string', 'max:20000'],
+        ]);
+        foreach (['nom', 'objet', 'texte'] as $champ) {
             $refuse = self::passageInterdit((string) $v[$champ]);
             if ($refuse !== null) {
                 throw ValidationException::withMessages([$champ => 'Contenu refusé (« ' . $refuse . ' ») : ni objectif, ni obligation, ni avantage d’argent, ni barème.']);
@@ -118,12 +123,14 @@ class ReseauSegmentsController extends ConsoleController
         [$criteres, $periode] = $this->lire($request);
 
         return $this->dansEspace(function (string $espace) use ($v, $criteres, $periode, $auteur): JsonResponse {
+            // Le code peut être en ligne avant la migration qui ajoute la colonne : refus dit en clair, rien n'est écrit.
+            abort_unless(Schema::hasColumn('reseau_campagnes_validations', 'objet'), 503, 'Mise à jour de la base en attente : rien n’est validé.');
             $compte = $this->compter($espace, $criteres, $periode);
             if ($compte['compte'] === 0) {
                 return response()->json(['message' => 'Aucun destinataire : rien n’est validé.', 'data' => $compte], 422);
             }
             $validation = [
-                'workspace_id' => $espace, 'nom' => $v['nom'], 'texte' => $v['texte'], 'valide_par' => $auteur,
+                'workspace_id' => $espace, 'nom' => $v['nom'], 'objet' => $v['objet'], 'texte' => $v['texte'], 'valide_par' => $auteur,
                 'criteres' => json_encode(['criteres' => (object) $criteres, 'periode' => $periode], JSON_THROW_ON_ERROR), 'destinataires' => $compte['compte'],
             ];
             // Double clic : la même validation, de la même personne, il y a moins d'une minute, est rendue. Le verrou fait attendre le second clic.

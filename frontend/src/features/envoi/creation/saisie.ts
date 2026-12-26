@@ -51,7 +51,8 @@ export interface Saisie {
   public: PublicVise;
   criteres: Record<string, unknown>;
   periode: { du: string; au: string };
-  /** Texte de la lettre du réseau. */
+  /** Objet de l'e-mail et texte de la lettre du réseau. */
+  objet: string;
   texte: string;
   exclusionsLibres: string;
   /** Écarter ceux qui ont déjà reçu le premier message (coché par défaut). */
@@ -99,6 +100,7 @@ export const SAISIE_INITIALE: Saisie = {
   public: 'segment',
   criteres: {},
   periode: { du: '', au: '' },
+  objet: '',
   texte: '',
   exclusionsLibres: '',
   exclureDejaRecus: true,
@@ -179,7 +181,7 @@ export function contenuEtape(etape: number, s: Saisie): ContenuEtape {
     if (estReseau(s)) {
       const { criteres, periode } = segmentDe(s);
       const complete = periode.du !== '' || periode.au !== '';
-      return { nom: s.nom, reseau: { public: s.public === 'tout' ? 'tout_le_monde' : 'apporteurs', criteres, periode: complete ? periode : null, texte: s.texte } };
+      return { nom: s.nom, reseau: { public: s.public === 'tout' ? 'tout_le_monde' : 'apporteurs', criteres, periode: complete ? periode : null, texte: s.texte, ...(s.objet !== '' ? { objet: s.objet } : {}) } };
     }
     const cible = cibleDeContrat(s);
     const origine = origineDeContrat(s);
@@ -215,6 +217,7 @@ export function saisieDepuis(b: Brouillon): Saisie {
     const { criteres, periode } = c.reseau;
     s.criteres = Array.isArray(criteres) ? {} : criteres;
     s.periode = { du: periode?.du ?? '', au: periode?.au ?? '' };
+    s.objet = c.reseau.objet ?? '';
     s.texte = c.reseau.texte;
     s.public = c.reseau.public === 'tout_le_monde' ? 'tout' : Object.keys(s.criteres).length > 0 ? 'segment' : 'apporteurs';
   }

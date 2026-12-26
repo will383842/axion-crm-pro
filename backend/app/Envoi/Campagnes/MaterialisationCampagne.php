@@ -120,7 +120,12 @@ final class MaterialisationCampagne
             if ($p <= 0) {
                 throw new MaterialisationRefusee('plafond_nul', true, 'Le plafond par jour est nul : rien n\'est planifié.');
             }
-            $capacite = EtalementEcheances::capacite($fenetre, $maintenant, $auPlusTot, $p, $this->dejaParJour($ws, $maintenant, $auPlusTot));
+            $borne = app(BorneDomaine::class)->pour($ws, (string) $c->boites, $maintenant);
+            [$parJour, $deja] = $this->bornes($ws, $maintenant, $auPlusTot, $p, $borne);
+            if ($parJour === 0) {
+                throw new MaterialisationRefusee('plafond_nul', true, 'Le quota du domaine est nul aujourd\'hui : rien n\'est planifié.');
+            }
+            $capacite = EtalementEcheances::capacite($fenetre, $maintenant, $auPlusTot, $parJour, $deja);
             if ($capacite === 0) {
                 if (! $ecrit) {
                     throw new MaterialisationRefusee('horizon_plein', true, 'Aucune place sur l\'horizon des jours ouvrés : réessayez plus tard.');
@@ -142,7 +147,7 @@ final class MaterialisationCampagne
                     : new MaterialisationRefusee('lecture_impossible', true, $e->getMessage(), $e);
             }
             $lot = $this->trierParVerdict($ws, $lot, $maintenant, $sequenceExclue);
-            $inscrits += self::relancer(fn (): int => $this->ecrire($ws, $id, $sequenceId, $curseurLu, $lot, $fenetre, $maintenant, $auPlusTot, $p));
+            $inscrits += self::relancer(fn (): int => $this->ecrire($ws, $id, $sequenceId, $curseurLu, $lot, $fenetre, $maintenant, $auPlusTot, $p, $borne));
             $ecrit = true;
         }
 
@@ -250,10 +255,14 @@ final class MaterialisationCampagne
         return new LotDestinataires($gardes, $compteurs, $lot->curseurSuivant);
     }
 
-    /** Corps d'écriture d'UN lot : une transaction, sous les verrous de l'espace, de la campagne (clé puis ligne) puis de l'étalement. Rend le nombre d'inscriptions créées. */
-    private function ecrire(string $ws, string $id, string $sequenceId, int $curseurLu, LotDestinataires $lot, FenetreHoraire $fenetre, DateTimeImmutable $maintenant, DateTimeImmutable $auPlusTot, int $p): int
+    /**
+     * Corps d'écriture d'UN lot : une transaction, sous les verrous de l'espace, de la campagne (clé puis ligne) puis de l'étalement. Rend le nombre d'inscriptions créées.
+     *
+     * @param  array{domaine: string, quota: int}|null  $borne
+     */
+    private function ecrire(string $ws, string $id, string $sequenceId, int $curseurLu, LotDestinataires $lot, FenetreHoraire $fenetre, DateTimeImmutable $maintenant, DateTimeImmutable $auPlusTot, int $p, ?array $borne): int
     {
-        return $this->depot->sousVerrou($ws, $id, function () use ($ws, $id, $sequenceId, $curseurLu, $lot, $fenetre, $maintenant, $auPlusTot, $p): int {
+        return $this->depot->sousVerrou($ws, $id, function () use ($ws, $id, $sequenceId, $curseurLu, $lot, $fenetre, $maintenant, $auPlusTot, $p, $borne): int {
             DB::statement("SET LOCAL lock_timeout = '5s'");
             DB::statement("SET LOCAL statement_timeout = '15000'");
             $c = DB::selectOne('SELECT statut, sequence_id FROM envoi_campagnes WHERE workspace_id = ? AND id = ? FOR SHARE', [$ws, $id]);
@@ -279,7 +288,8 @@ final class MaterialisationCampagne
                     $cles[$cle] = $d;
                 }
             }
-            $dejaGeneral = $this->dejaParJour($ws, $maintenant, $auPlusTot);
+            // Relu sous le verrou d'étalement : l'espace ET, pour une campagne à boîtes, son domaine.
+            [$p, $dejaGeneral] = $this->bornes($ws, $maintenant, $auPlusTot, $p, $borne);
             $compteursLot = $lot->compteurs;
             $echeancesRepli = [];
             if ($replis !== []) {
@@ -298,7 +308,7 @@ final class MaterialisationCampagne
                     $dejaGeneral[$jour] = ($dejaGeneral[$jour] ?? 0) + 1;
                 }
             }
-            $echeances = EtalementEcheances::repartir($fenetre, $maintenant, $auPlusTot, $p, $dejaGeneral, array_keys($cles), $id);
+            $echeances = $p === 0 ? [] : EtalementEcheances::repartir($fenetre, $maintenant, $auPlusTot, $p, $dejaGeneral, array_keys($cles), $id);
             if (count($echeances) !== count($cles)) {
                 throw new MaterialisationRefusee('concurrence', true, 'La place a été prise sur l\'horizon : réessayez.');
             }
@@ -406,6 +416,23 @@ final class MaterialisationCampagne
 
             return [new FenetreHoraire((int) $s->fenetre_debut, (int) $s->fenetre_fin), (int) ($e->delai_jours_ouvres ?? 0)];
         });
+    }
+
+    /**
+     * Plafond par jour et places déjà prises. Sans borne de domaine : le plafond de l'espace, comme avant.
+     *
+     * @param  array{domaine: string, quota: int}|null  $borne
+     * @return array{int, array<string, int>}
+     */
+    private function bornes(string $ws, DateTimeImmutable $maintenant, DateTimeImmutable $auPlusTot, int $p, ?array $borne): array
+    {
+        $espace = $this->dejaParJour($ws, $maintenant, $auPlusTot);
+        if ($borne === null) {
+            return [$p, $espace];
+        }
+        $domaine = app(BorneDomaine::class)->prevuParDomaine($ws, max($maintenant, $auPlusTot))[$borne['domaine']] ?? [];
+
+        return BorneDomaine::combiner($p, $borne['quota'], $espace, $domaine);
     }
 
     /**

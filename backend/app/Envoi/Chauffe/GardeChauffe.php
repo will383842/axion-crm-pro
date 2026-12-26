@@ -251,7 +251,7 @@ final class GardeChauffe
 
     /**
      * Jour de chauffe d'un domaine ou d'une IP au-dessus du palier 3 : courbe haute, reculs, borne du palier maximal,
-     * palier tenu tant qu'une plainte est dans la fenêtre.
+     * palier tenu tant qu'une plainte est dans la fenêtre. Toujours le plus petit du compteur libre et du compteur tenu.
      *
      * @param  array{palier: int, releve: ?DateTimeImmutable}  $montee
      */
@@ -264,8 +264,15 @@ final class GardeChauffe
             ? CourbeChauffe::quotaIpHaut($j, PlafondsChauffe::IP_MAX)
             : CourbeChauffe::quotaDomaineHaut($j, PlafondsChauffe::DOMAINE_MAX);
         $reculs = $this->depot->reculsDe($ws, $type, $ressource, $jour);
-        $effectifs = CourbeChauffe::joursEffectifsHauts($this->depot->volumesRessource($ws, $type, $ressource, $jour), $part, $reculs, $total, $max, $montee['releve']);
+        $volumes = $this->depot->volumesRessource($ws, $type, $ressource, $jour);
+        $effectifs = CourbeChauffe::joursEffectifsHauts($volumes, $part, $reculs, $total, $max, $montee['releve']);
         $jc = CourbeChauffe::jourDeChauffeAvecReculs($effectifs, $reculs, $jour, $max, $montee['releve']);
+        // Fin de blocage sans saut : le compteur tenu, rejoué avec toutes les plaintes. Il ne sert qu'à baisser.
+        $plaintes = $this->depot->joursPlainte($ws, $jour);
+        if ($plaintes !== []) {
+            $tenus = CourbeChauffe::joursEffectifsHauts($volumes, $part, $reculs, $total, $max, $montee['releve'], $plaintes, $suite);
+            $jc = min($jc, CourbeChauffe::jourDeChauffeAvecReculs($tenus, $reculs, $jour, $max, $montee['releve'], $plaintes, $suite));
+        }
         $plainte = $this->depot->dernierJourPlainte($ws, $jour);
         if ($plainte === null) {
             return $jc;
@@ -576,8 +583,15 @@ final class GardeChauffe
     {
         $reculs = $this->depot->reculsDe($ws, BudgetChauffe::RESSOURCE_DOMAINE, Fournisseur::domaine($expediteur), $jour);
         ['palier' => $palier, 'releve' => $releve] = $montee;
-        $jours = CourbeChauffe::joursEffectifs($this->depot->volumesParJour($ws, $boite, $jour, BudgetChauffe::RESSOURCE_DOMAINE), $part, false, $reculs, $releve);
+        $volumes = $this->depot->volumesParJour($ws, $boite, $jour, BudgetChauffe::RESSOURCE_DOMAINE);
+        $jours = CourbeChauffe::joursEffectifs($volumes, $part, false, $reculs, $releve);
         $jc = $this->borner(CourbeChauffe::jourDeChauffeAvecReculs($jours, $reculs, $jour, null, $releve), $palier);
+        // Fin de blocage sans saut, au-dessus du palier 3 seulement (au défaut : rien ne change). Ne sert qu'à baisser.
+        $plaintes = $palier > Seuils::PALIER_MAX ? $this->depot->joursPlainte($ws, $jour) : [];
+        if ($plaintes !== []) {
+            $tenus = CourbeChauffe::joursEffectifs($volumes, $part, false, $reculs, $releve, $plaintes);
+            $jc = min($jc, $this->borner(CourbeChauffe::jourDeChauffeAvecReculs($tenus, $reculs, $jour, null, $releve, $plaintes), $palier));
+        }
         $plainte = $this->depot->dernierJourPlainte($ws, $jour);
         if ($plainte === null) {
             return $jc;

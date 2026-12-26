@@ -92,6 +92,7 @@ const ROUTES_ENVOI: ReadonlyArray<readonly [string, string, string?]> = [
   ['/envoi/campagnes/resultats', 'DM2-PIL', 'Résultats'],
   ['/envoi/reponses', 'DM2-REP', 'Réponses'],
   ['/envoi/reponses/a-rattacher', 'DM2-REP', 'Réponses à rattacher'],
+  ['/envoi/reponses/a-valider', 'DM2-REP', 'À valider à la main'],
   ['/envoi/reponses/traitees', 'DM2-REP', 'Réponses traitées'],
   ['/envoi/boites', 'DM2-INF', 'Boîtes d’envoi'],
   ['/envoi/boites/boi-camille', 'DM2-INF', 'camille@prospection-b.example'],

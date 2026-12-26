@@ -152,6 +152,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/envoi/validations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Messages retenus par un filtre anti-spam, à valider à la main (200 au plus, les plus récents d'abord) */
+        get: operations["listerValidations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/envoi/validations/{id}/abandonner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** « Abandonner » : la personne sort de la séquence, rien n'est effacé */
+        post: operations["abandonnerValidation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/envoi/validations/{id}/valider": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** « C'est validé » : les relances reprennent */
+        post: operations["validerValidation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -274,8 +325,34 @@ export interface components {
             /** @enum {string} */
             type: "contact" | "entreprise";
         };
+        ValidationDemandee: {
+            /** @description Adresse visée ; nulle si la fiche ne la porte plus. */
+            adresse: string | null;
+            /** @description Boîte d'envoi concernée. */
+            boite: string;
+            /** @description Nom de domaine du lien. */
+            domaine: string | null;
+            entreprise: string | null;
+            filtre: string;
+            id: number;
+            /** @description https seulement ; nul si le message n'en donne aucun de sûr. */
+            lien: string | null;
+            recue_le: components["schemas"]["Horodatage"];
+        };
     };
     responses: {
+        /** @description Décision enregistrée (rejouer le même geste ne change rien). */
+        Decision: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    decision: "valide" | "abandonne";
+                };
+            };
+        };
         /** @description Erreur, avec un message en français. */
         Erreur: {
             headers: {
@@ -626,6 +703,60 @@ export interface operations {
                     };
                 };
             };
+        };
+    };
+    listerValidations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Demandes sans décision. Le lien n'est JAMAIS ouvert par le serveur ; une personne l'ouvre dans son navigateur. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ValidationDemandee"][];
+                    };
+                };
+            };
+        };
+    };
+    abandonnerValidation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Identifiant"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Decision"];
+            404: components["responses"]["Erreur"];
+            409: components["responses"]["Erreur"];
+        };
+    };
+    validerValidation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Identifiant"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Decision"];
+            404: components["responses"]["Erreur"];
+            409: components["responses"]["Erreur"];
         };
     };
 }

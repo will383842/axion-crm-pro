@@ -337,7 +337,7 @@ export interface components {
             data: {
                 boite: string;
                 /** @enum {string} */
-                classe: "reponse_humaine" | "auto_reponse" | "desinscription" | "hostile" | "rebond_dur" | "rebond_mou";
+                classe: "reponse_humaine" | "auto_reponse" | "desinscription" | "hostile" | "rebond_dur" | "rebond_mou" | "validation_demandee";
                 recu_le: components["schemas"]["Horodatage"];
             }[];
         };

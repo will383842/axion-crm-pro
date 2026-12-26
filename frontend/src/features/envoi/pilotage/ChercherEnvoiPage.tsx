@@ -27,6 +27,7 @@ const LIBELLES: Record<Ligne['classe'], string> = {
   hostile: 'Signalé comme indésirable ou réponse hostile',
   rebond_dur: 'Refusé : adresse refusée par le serveur du destinataire',
   rebond_mou: 'Refus temporaire : nouvel essai prévu',
+  validation_demandee: 'Retenu par un anti-spam : à valider à la main',
 };
 
 /** La classe du serveur, dite en clair. */

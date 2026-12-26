@@ -422,7 +422,7 @@ components:
             required: [recu_le, classe, boite]
             properties:
               recu_le: { $ref: './commun.yaml#/components/schemas/Horodatage' }
-              classe: { type: string, enum: [reponse_humaine, auto_reponse, desinscription, hostile, rebond_dur, rebond_mou] }
+              classe: { type: string, enum: [reponse_humaine, auto_reponse, desinscription, hostile, rebond_dur, rebond_mou, validation_demandee] }
               boite: { type: string }
     LigneResultat:
       description: |

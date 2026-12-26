@@ -12,6 +12,7 @@ namespace App\Envoi\Imap;
  *     autres 5.x.x = rebond dur, 4.x.x = rebond mou ;
  *  2. analyse échouée (UTF-8 invalide, limite PCRE) : STOP par prudence, jamais « réponse humaine » ;
  *  2b. demande par le lien `mailto:` de désinscription (`demandeParLien`), même « Auto-Submitted » : désinscription ;
+ *  2c. demande de validation d'un filtre anti-spam ({@see DemandeValidation}) : jamais si un mot d'arrêt est écrit, jamais au doute ;
  *  3. auto-réponse déclarée par en-tête normalisé (RFC 3834 : Auto-Submitted, X-Autoreply, Precedence: auto_reply) ;
  *  3b. message reçu sur abuse@ : plainte ;
  *  3c. auto-réponse devinée (objet « absent », « congé », « accusé de réception » ; `Precedence: bulk/junk`) dont le
@@ -103,12 +104,13 @@ final class Classificateur
      * demande d'arrêt ; sans envoi reconnu, c'est la seule désinscription qui oppose.
      *
      * @param  list<string>  $nosDomaines
+     * @param  bool  $validation  faux : une demande de validation n'est pas cherchée (message rattaché à aucun envoi)
      * @return array{classe: ClasseRetour, doute: bool, exact: bool}
      */
-    public static function juger(MessageBrut $m, array $nosDomaines = []): array
+    public static function juger(MessageBrut $m, array $nosDomaines = [], bool $validation = true): array
     {
         try {
-            $classe = self::parEnTetes($m, $nosDomaines);
+            $classe = $validation && ! self::demandeParLien($m) && DemandeValidation::reconnaitre($m) !== null ? ClasseRetour::ValidationDemandee : self::parEnTetes($m, $nosDomaines);
             [$classe, $doute] = $classe !== null ? [$classe, false] : self::parTexte($m);
 
             return ['classe' => $classe, 'doute' => $doute, 'exact' => $classe === ClasseRetour::Desinscription && ! $m->analyseEchouee && self::demandeExacte($m)];

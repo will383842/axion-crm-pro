@@ -1,0 +1,42 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Envoi\Reponses\ValidationsExpediteur;
+use App\Support\WorkspaceContext;
+use DomainException;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+/** « À valider à la main » (contrat backend/openapi/envoi/reponses.yaml). Le lien est rendu, jamais ouvert par le serveur ; rien n'est envoyé. */
+class EnvoiValidationsController extends ApiController
+{
+    public function __construct(private readonly ValidationsExpediteur $validations) {}
+
+    public function index(): JsonResponse
+    {
+        return response()->json(['data' => $this->validations->lister((string) WorkspaceContext::current())]);
+    }
+
+    public function valider(Request $request, string $id): JsonResponse
+    {
+        return $this->decider($request, $id, 'valide');
+    }
+
+    public function abandonner(Request $request, string $id): JsonResponse
+    {
+        return $this->decider($request, $id, 'abandonne');
+    }
+
+    /** @param  'valide'|'abandonne'  $decision */
+    private function decider(Request $request, string $id, string $decision): JsonResponse
+    {
+        try {
+            $trouvee = $this->validations->decider((string) WorkspaceContext::current(), (int) $id, $decision, (string) $request->user()?->getAuthIdentifier());
+        } catch (DomainException) {
+            return response()->json(['error' => 'deja_tranchee', 'message' => 'Cette demande a déjà été traitée dans l’autre sens.'], 409);
+        }
+
+        return $trouvee ? response()->json(['decision' => $decision]) : response()->json(['error' => 'introuvable', 'message' => 'Cette demande n’existe pas.'], 404);
+    }
+}

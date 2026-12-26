@@ -71,7 +71,7 @@ final class ReleveImap
     private readonly FabriqueLecteurs $lecteurs;
 
     /**
-     * @param  ?Closure(MessageBrut, list<string>): array{classe: ClasseRetour, doute: bool, exact: bool}  $classement  défaut : `Classificateur::juger` (tests : une panne)
+     * @param  ?Closure(MessageBrut, list<string>, bool=): array{classe: ClasseRetour, doute: bool, exact: bool}  $classement  défaut : `Classificateur::juger` (tests : une panne)
      * @param  LecteurBoite|FabriqueLecteurs  $lecteurs  la fabrique rend UN lecteur PAR boîte ; un lecteur seul
      *                                                   (tests, lecteur mémoire) est enveloppé dans une fabrique fixe
      */
@@ -225,7 +225,7 @@ final class ReleveImap
                 } catch (RetourInapplicable) {
                     // Isolé PAR MESSAGE : sans effet, à rattacher (revue humaine), la boîte continue.
                     $r = DB::transaction(function () use ($workspaceId, $boite, $validite, $m, $rattrapage): array {
-                        $jugement = $this->juger($workspaceId, $m);
+                        $jugement = $this->juger($workspaceId, $m, false);
                         $r = $this->noterSansEffet($workspaceId, $boite, $validite, $m, $jugement);
 
                         return ['stopPerdu' => $this->sansEnvoi($workspaceId, $m, $jugement, $r['insere'], $rattrapage)] + $r;
@@ -251,7 +251,7 @@ final class ReleveImap
                 }
                 // Mis à l'écart : « à rattacher », SANS effet, pour revue humaine ; le curseur peut passer.
                 Log::error('Relève IMAP : message mis à l\'écart après échecs répétés', ['boite' => $boite, 'uid' => $m->uid, 'erreur' => $e::class]);
-                $jugement = $this->juger($workspaceId, $m);
+                $jugement = $this->juger($workspaceId, $m, false);
                 $r = DB::transaction(fn (): array => $this->noterSansEffet($workspaceId, $boite, $validite, $m, $jugement));
                 $suspendu = $this->suspendreApresEchec($workspaceId, $m, $jugement['classe']);
                 if (! $suspendu || in_array($jugement['classe'], self::CLASSES_OPPOSITION, true)) {
@@ -320,8 +320,14 @@ final class ReleveImap
             $origine = $this->registre->retrouver($workspaceId, self::identifiantsCandidats($m));
         }
         $expediteur = self::adresseDe($m->expediteur); // null si multiple, accentuée ou mal formée
-        if ($origine === null && $expediteur !== null && $exact && self::identifiantsCandidats($m) === []) {
+        if ($origine === null && $expediteur !== null && ($exact || $classe === ClasseRetour::ValidationDemandee) && self::identifiantsCandidats($m) === []) {
             $origine = $this->registre->dernierEnvoiA($workspaceId, $expediteur, $boite); // lien `mailto:` : aucun Message-ID cité
+        }
+
+        if ($origine === null && $classe === ClasseRetour::ValidationDemandee) {
+            // Aucun envoi reconnu : on ne saurait pas quelles relances retenir. Le message garde son classement d'avant.
+            $jugement = $this->juger($workspaceId, $m, false);
+            ['classe' => $classe, 'exact' => $exact, 'panne' => $panne] = $jugement;
         }
 
         $adresseEcrite = $panne ? $origine?->adresse : null;
@@ -364,6 +370,7 @@ final class ReleveImap
                 $m->corps,
                 $m->statutDsn,
                 $m->typeArf === null ? $expediteur : null,
+                $classe === ClasseRetour::ValidationDemandee ? DemandeValidation::reconnaitre($m) : null,
             ));
         }
 
@@ -430,13 +437,14 @@ final class ReleveImap
     /**
      * Le classement, ISOLÉ : une panne quelconque donne « réponse humaine » avec doute, jamais un message qui bloque la boîte.
      *
+     * @param  bool  $validation  faux : message sans envoi reconnu ou mis à l'écart, une demande de validation y serait perdue de vue
      * @return array{classe: ClasseRetour, doute: bool, exact: bool, panne: bool}
      */
-    private function juger(string $workspaceId, MessageBrut $m): array
+    private function juger(string $workspaceId, MessageBrut $m, bool $validation = true): array
     {
         $domaines = $this->domainesDEnvoi($workspaceId);
         try {
-            return ($this->classement ?? Classificateur::juger(...))($m, $domaines) + ['panne' => false];
+            return ($this->classement ?? Classificateur::juger(...))($m, $domaines, $validation) + ['panne' => false];
         } catch (Throwable $e) {
             Log::error('Relève IMAP : classement en panne, message à relire', ['uid' => $m->uid, 'erreur' => $e::class]);
 

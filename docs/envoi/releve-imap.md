@@ -17,3 +17,15 @@ Un message « à rattacher » n'a **aucun effet**. Une opposition (STOP, plainte
 
 ## Dépendance `webklex/php-imap` 6.2.0
 Version **exacte** épinglée (pas de `^`). Risque : un seul mainteneur, environ 18 mois sans activité. `composer audit` (job `composer-audit`, bloquant) couvre les avis connus. Plan de sortie : tout passe par l'interface `LecteurBoite` ; remplacer `LecteurBoiteWebklex` n'affecte ni la classification, ni le rattachement, ni les arrêts.
+
+## Demandes de validation d'expéditeur (filtres anti-spam)
+
+Certains filtres (Mailinblack, Altospam…) retiennent le premier message d'un inconnu et lui répondent « cliquez pour que votre message soit remis ».
+`DemandeValidation` les reconnaît : classe `validation_demandee`, ni réponse, ni rebond, ni plainte, aucun frein. Au doute, le classement habituel est gardé ;
+un STOP écrit l'emporte toujours ; sans envoi reconnu, le message garde aussi son classement habituel.
+
+- Les relances de la personne attendent (`envoi_validations` sans décision, le séquenceur saute l'inscription, qui reste `active`).
+- Écran Réponses, onglet « À valider » : « C'est validé » (les relances reprennent après leur délai) ou « Abandonner » (inscription `arretee`, motif
+  `validation_abandonnee`, aucune opposition, rien n'est effacé).
+- **Interdit** : le robot n'ouvre jamais le lien, ne remplit ni code ni captcha, ne télécharge rien. Lien https seulement, domaine affiché.
+- Filtre nouveau : ajouter son domaine dans `DemandeValidation::FILTRES`, avec un message type dans `DemandeValidationTest`.

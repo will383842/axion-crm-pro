@@ -30,6 +30,15 @@ final class ExtraitTexte
         return self::depuisHtml($html);
     }
 
+    /** @return list<string> adresses des liens, telles qu'écrites : lues seulement, jamais ouvertes ni rendues */
+    public static function liens(string $html): array
+    {
+        return array_map(
+            static fn (string $u): string => html_entity_decode($u, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+            array_slice(Pcre::tousLesGroupes1('#<a\b[^<>]*?\bhref\s*=\s*["\']?\s*(https?://[^"\'\s<>]+)#i', substr($html, 0, 200_000)), 0, 200),
+        );
+    }
+
     public static function depuisHtml(string $html): string
     {
         // On borne AVANT d'analyser (un HTML énorme ne doit pas coûter cher), mais

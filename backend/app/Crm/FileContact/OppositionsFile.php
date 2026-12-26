@@ -3,6 +3,7 @@
 namespace App\Crm\FileContact;
 
 use App\Crm\EspaceApporteur\OppositionsEntreprise;
+use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\StatutOpposition;
 use App\Support\LinkedinSlug;
 use App\Support\ListeSuppression;
@@ -232,7 +233,7 @@ final class OppositionsFile
         $formes = array_filter(array_keys($adresses), static fn (string $cle): bool => $cle[0] === 'e');
         foreach (array_chunk($formes, 10000) as $lot) {
             $trouvees = DB::table('rgpd_requests')->where('workspace_id', $this->workspaceId)->whereIn('status', ['pending', 'processing'])
-                ->whereIn('subject_email', array_map(static fn (string $cle): string => substr($cle, 2), $lot))->pluck('subject_email')->all();
+                ->whereIn('subject_email', FormesAdresse::toutesCasses(array_map(static fn (string $cle): string => substr($cle, 2), $lot)))->pluck('subject_email')->all();
             $this->opposer(array_fill_keys(array_map(static fn (mixed $a): string => 'e:' . mb_strtolower(trim((string) $a)), $trouvees), true), $adresses);
         }
     }

@@ -85,7 +85,13 @@ export function BlocDmarc({ domaine }: { domaine: Domaine }) {
           Prochaine étape le <strong>{dateCourte(prochaine.le)}</strong>, si aucun envoi inconnu n’est signalé.
         </p>
       ) : (
-        <p className="mt-3 text-sm text-slate-700">Politique la plus stricte atteinte : rien d’autre à faire.</p>
+        <p className="mt-3 text-sm text-slate-700">
+          {domaine.dmarc === null
+            ? 'Politique inconnue : elle n’a pas été lue, ou sa valeur ne permet pas de conclure. Le contrôle DNS passe chaque jour.'
+            : domaine.dmarc === 'reject'
+              ? 'Politique la plus stricte atteinte : rien d’autre à faire.'
+              : 'Politique lue dans le DNS. Elle peut être durcie ; aucune étape n’est prévue.'}
+        </p>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
         {prochaine ? (

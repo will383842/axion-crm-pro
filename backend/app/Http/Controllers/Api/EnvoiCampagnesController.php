@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Api;
 
 use App\Crm\SuiviBoites\DemandeReleve;
+use App\Envoi\Campagnes\DestinatairesCampagne;
 use App\Envoi\Campagnes\GestesCampagne;
 use App\Envoi\Campagnes\LectureCampagnes;
 use App\Envoi\Exceptions\CampagneRefusee;
 use App\Envoi\FeuVert\DepotPreuves;
+use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
 use DateTimeImmutable;
@@ -20,8 +22,6 @@ use Illuminate\Http\Request;
 class EnvoiCampagnesController extends ApiController
 {
     private const ETATS = ['a_envoyer', 'envoye', 'remis', 'rebond_mou', 'rebond_dur', 'a_repondu', 'desinscrit', 'plainte', 'exclu', 'relances_annulees'];
-
-    private const GROUPES = ['en_file', 'partis', 'refuses', 'ont_repondu', 'arretes', 'exclus'];
 
     public function index(Request $request, LectureCampagnes $lecture): JsonResponse
     {
@@ -63,18 +63,19 @@ class EnvoiCampagnesController extends ApiController
         return $this->proteger(fn (): JsonResponse => response()->json($lecture->fiche($this->espace(), $id)));
     }
 
-    public function destinataires(Request $request, string $id, LectureCampagnes $lecture): JsonResponse
+    public function destinataires(Request $request, string $id, LectureCampagnes $lecture, DestinatairesCampagne $destinataires): JsonResponse
     {
-        return $this->proteger(function () use ($request, $id, $lecture): JsonResponse {
+        return $this->proteger(function () use ($request, $id, $lecture, $destinataires): JsonResponse {
             $lecture->existe($this->espace(), $id);
-            if (($request->query('etat') !== null && ! in_array($request->query('etat'), self::ETATS, true))
-                || ($request->query('groupe') !== null && ! in_array($request->query('groupe'), self::GROUPES, true))) {
+            $etat = $request->query('etat');
+            $groupe = $request->query('groupe');
+            if (($etat !== null && ! in_array($etat, self::ETATS, true)) || ($groupe !== null && (! is_string($groupe) || ! isset(DestinatairesCampagne::GROUPES[$groupe])))) {
                 return $this->erreur('validation', 'État ou groupe inconnu.', 422);
             }
             [$page, $parPage] = $this->pagination($request);
+            $q = is_string($request->query('q')) ? mb_substr(trim($request->query('q')), 0, 100) : '';
 
-            // Aucune séquence = aucun destinataire (sequence_id n'est jamais écrit par ce dépôt).
-            return response()->json(['data' => [], 'meta' => ['page' => $page, 'par_page' => $parPage, 'total' => 0, 'pages' => 0]]);
+            return response()->json($destinataires->page($this->espace(), $id, $etat, $groupe, $q, $page, $parPage, MasquageCoordonnees::requis()));
         });
     }
 

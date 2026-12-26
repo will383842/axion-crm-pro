@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * Lecture du suivi des campagnes (R09) : liste, calendrier, fiche, destinataires. LECTURE SEULE, aucune écriture.
  * Les compteurs viennent de `CompteursCampagne` (L6-A, lecture seule) : une requête pour toute la page de la liste, une pour la fiche.
- * Une campagne sans séquence (ou d'un autre espace) a des compteurs à 0 ; la liste des destinataires reste vide (liste nominative : hors lot).
+ * Une campagne sans séquence (ou d'un autre espace) a des compteurs à 0 ; la liste nominative est dans `DestinatairesCampagne`.
  * Les gestes rendent la forme `CampagneSuivi` avec des zéros (`exposer` sans compteurs).
  */
 final class LectureCampagnes
@@ -96,7 +96,7 @@ final class LectureCampagnes
 
     /**
      * Forme `compteurs` du contrat : les clés historiques sont reliées aux définitions de L6-A (`partis` = touches, `ont_repondu` = reponses,
-     * `desinscrits` = oppositions, `exclus` = exclus_preparation, `en_file` = actives) ; `en_pause_absence` reste 0 (l'état n'existe pas) ;
+     * `desinscrits` = oppositions, contactées ou non : les désinscriptions DE la campagne sont `desinscriptions`, `exclus` = exclus_preparation, `en_file` = actives) ; `en_pause_absence` reste 0 (l'état n'existe pas) ;
      * `limite_refus` reste 0 (hors périmètre). `suivi_ouvertures` n'est PAS exposé : la garde `aucune-ouverture-envoi` interdit ce mot dans les contrats (ESCALADE, voir L6-B.md) ; `ouverts` nul suffit à dire « non suivi ».
      *
      * @param  array<string, mixed>  $n  sortie de `CompteursCampagne`
@@ -110,11 +110,11 @@ final class LectureCampagnes
             'taux_refus' => $n['taux_refus'], 'limite_refus' => 0, 'taux_desinscription' => $n['taux_desinscription'],
             'inscrits' => $n['inscrits'], 'envoyes' => $n['envoyes'], 'touches' => $n['touches'], 'ouverts' => $n['ouverts'],
             'reponses' => $n['reponses'], 'rebonds_durs' => $n['rebonds_durs'], 'rebonds_mous' => $n['rebonds_mous'], 'oppositions' => $n['oppositions'],
-            'arretes_campagne' => $n['arretes_campagne'], 'exclus_preparation' => $n['exclus_preparation'], 'issues' => $n['issues'],
+            'desinscriptions' => $n['desinscriptions'], 'arretes_campagne' => $n['arretes_campagne'], 'exclus_preparation' => $n['exclus_preparation'], 'issues' => $n['issues'],
         ];
     }
 
-    /** Existence vérifiée (404 sinon) ; liste vide tant que la campagne n'a pas de séquence. */
+    /** Existence vérifiée (404 sinon). */
     public function existe(string $ws, string $id): void
     {
         WorkspaceContext::run($ws, fn () => DB::table('envoi_campagnes')->where('workspace_id', $ws)->where('id', $id)->exists()) || throw CampagneRefusee::introuvable();

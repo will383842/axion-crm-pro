@@ -75,7 +75,21 @@ final class FormesAdresse
         $minuscule = mb_strtolower(trim($brute));
         $premiere = mb_strtoupper(mb_substr($minuscule, 0, 1)) . mb_substr($minuscule, 1);
 
-        return array_values(array_unique(array_map('strtolower', [$minuscule, trim($brute), $premiere, mb_strtoupper($minuscule)])));
+        $casses = array_map('strtolower', [$minuscule, trim($brute), $premiere, mb_strtoupper($minuscule)]);
+
+        // « ß » devient « SS » en majuscules, et « ss » est l'adresse de quelqu'un d'autre : on ne garde que ce qui redonne la même adresse en minuscules.
+        return array_values(array_unique(array_filter($casses, static fn (string $a): bool => mb_strtolower($a) === $minuscule))) ?: [$minuscule];
+    }
+
+    /**
+     * {@see self::casses()} de chacune de ces formes : ce qu'une lecture cherche dans une colonne `citext`. La réponse se compare en minuscules.
+     *
+     * @param  array<array-key, string>  $formes
+     * @return list<string>
+     */
+    public static function toutesCasses(array $formes): array
+    {
+        return array_values(array_unique(array_merge([], ...array_map(self::casses(...), array_values($formes)))));
     }
 
     /** {@see self::casses()}, en un tableau SQL à comparer par `= ANY(?::citext[])`. */

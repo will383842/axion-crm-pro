@@ -137,7 +137,7 @@ final class StatutOpposition
         if ($adresses !== []) {
             $demandes = DB::table('rgpd_requests')->where('workspace_id', $workspaceId)->where('type', 'opposition')
                 ->whereNotIn('status', ['rejected', 'expired'])
-                ->whereIn('subject_email', self::casses(array_map('strval', array_keys($adresses))))->pluck('subject_email');
+                ->whereIn('subject_email', FormesAdresse::toutesCasses(array_map('strval', array_keys($adresses))))->pluck('subject_email');
             foreach ($demandes as $adresse) {
                 $parAdresse[mb_strtolower(trim((string) $adresse))]['art21'] = true;
             }
@@ -326,7 +326,7 @@ final class StatutOpposition
             }
         }
         foreach ($formes === [] ? [] : DB::table('rgpd_requests')->where('workspace_id', $workspaceId)->where('type', 'opposition') // à part : par adresse, comme `pourLignes()`
-            ->whereNotIn('status', ['rejected', 'expired'])->whereIn('subject_email', self::casses($formes))
+            ->whereNotIn('status', ['rejected', 'expired'])->whereIn('subject_email', FormesAdresse::toutesCasses($formes))
             ->get(['subject_email', DB::raw("to_char(requested_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US') AS le")]) as $l) {
             $cle = 'r' . mb_strtolower(trim((string) $l->subject_email));
             $dates[$cle] = max($dates[$cle] ?? '', $l->le);
@@ -334,17 +334,6 @@ final class StatutOpposition
         $dernier = static fn (array $c): ?string => max([null, ...array_values(array_intersect_key($dates, array_flip($c)))]);
 
         return ['adresses' => array_map($dernier, $cles['adresses']), 'liens' => array_map($dernier, $cles['liens'])];
-    }
-
-    /**
-     * Une demande enregistrée avec une majuscule accentuée est la même adresse.
-     *
-     * @param  list<string>  $formes
-     * @return list<string>
-     */
-    private static function casses(array $formes): array
-    {
-        return array_values(array_unique(array_merge([], ...array_map(FormesAdresse::casses(...), $formes))));
     }
 
     /** @return list<string> le domaine et ses parents (sans le TLD seul) */

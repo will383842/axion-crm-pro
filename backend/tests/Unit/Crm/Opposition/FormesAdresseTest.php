@@ -55,3 +55,14 @@ test('domaines : toutes les formes, sans point final', function () {
     $ascii = idn_to_ascii('exemplé.test', IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46);
     expect(FormesAdresse::domaines('a@Exemplé.test.'))->toEqualCanonicalizing(['exemplé.test', $ascii]);
 });
+
+test('casses : les écritures d\'une même adresse, jamais celle d\'une autre', function () {
+    expect(FormesAdresse::casses(' Nom@Exemple.TEST '))->toBe(['nom@exemple.test'])
+        ->and(FormesAdresse::casses('amélie@exemple.test'))->toBe(['amélie@exemple.test', 'amÉlie@exemple.test'])
+        ->and(FormesAdresse::casses('élodée@exemple.test'))->toBe(['élodée@exemple.test', 'Élodée@exemple.test', 'ÉlodÉe@exemple.test'])
+        ->and(FormesAdresse::casses('strauß@exemple.test'))->toBe(['strauß@exemple.test'])
+        ->and(FormesAdresse::casses('STRAUẞ@exemple.test'))->toBe(['strauß@exemple.test', 'strauẞ@exemple.test'])
+        ->and(FormesAdresse::casses('ılgaz@exemple.test'))->toBe(['ılgaz@exemple.test'])
+        ->and(FormesAdresse::casses('ﬁona@exemple.test'))->toBe(['ﬁona@exemple.test'])
+        ->and(FormesAdresse::casses(''))->toBe(['']);
+});

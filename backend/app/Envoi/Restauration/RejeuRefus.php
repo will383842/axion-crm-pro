@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Restauration;
 
+use App\Crm\Rgpd\MiseAEcart;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Envoi\Desinscription\OpposerAdresse;
 use App\Envoi\Sequence\Evenement;
@@ -23,7 +24,8 @@ final class RejeuRefus
     {
         $f = fn (): bool => match ($table) {
             'envoi_oppositions' => $this->stop($l),
-            'opt_out' => $this->ajouterSiAbsente($table, $l, ['scope', 'email_hash', 'phone', 'phone_hash']),
+            // `reason` : l'opposition d'une personne déjà effacée est une seconde ligne pour la même adresse.
+            'opt_out' => $this->ajouterSiAbsente($table, $l, ['scope', 'email_hash', 'phone', 'phone_hash', 'reason']),
             'email_suppressions' => $this->suppression($l),
             'rgpd_requests' => $this->demande($l),
             'personnes' => $this->personne($l),
@@ -103,6 +105,11 @@ final class RejeuRefus
         $hash = $l['email_hash'] === null ? null : trim((string) $l['email_hash']);
         $q = DB::table('personnes')->where('workspace_id', $l['workspace_id'])->where($hash === null ? ['id' => $l['id'], 'email_hash' => null] : ['email_hash' => $hash]);
         if ($q->clone()->exists()) {
+            // Effacée avant la sauvegarde, opposée après : la date était déjà posée, seul le motif dit le refus.
+            if ($l['opposition_motif'] === MiseAEcart::MOTIF_OPPOSEE_EFFACEE && $q->clone()->where('opposition_motif', MiseAEcart::MOTIF_EFFACEMENT)->update(['opposition_motif' => $l['opposition_motif']]) > 0) {
+                return true;
+            }
+
             return $q->whereNull('opposition_at')->update(['opposition_at' => $l['opposition_at'], 'opposition_motif' => $l['opposition_motif']]) > 0;
         }
         if ($hash === null) {

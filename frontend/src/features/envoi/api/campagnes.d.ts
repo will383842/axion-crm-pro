@@ -309,7 +309,7 @@ export interface components {
             type: components["schemas"]["TypeCible"];
         };
         Destinataire: {
-            /** Format: email */
+            /** @description Masquée (`p***@domaine`) sans le droit de voir les coordonnées ; vide si l'adresse de la fiche a changé depuis l'inscription. */
             adresse: string;
             campagne_id: components["schemas"]["Identifiant"];
             /** @description Code renvoyé par le serveur destinataire (ex. « 550 5.1.1 »). */
@@ -523,6 +523,8 @@ export interface operations {
                             arretes_campagne: number;
                             /** @description Entreprises dont la suite est arrêtée parce qu'un contact a répondu. */
                             arretes_entreprise: number;
+                            /** @description Personnes CONTACTÉES par cette campagne puis désinscrites ou opposées ; `taux_desinscription` = desinscriptions / touches. */
+                            desinscriptions: number;
                             desinscrits: number;
                             en_file: number;
                             /** @description Destinataires en pause (absence du bureau), reprise au retour. */
@@ -546,7 +548,7 @@ export interface operations {
                             };
                             limite_refus: number;
                             ont_repondu: number;
-                            /** @description Personnes qui s'opposent ou se désinscrivent (= desinscrits). */
+                            /** @description Personnes opposées ou désinscrites, contactées ou non (= desinscrits). */
                             oppositions: number;
                             /** @description Toujours nul : aucun suivi d'ouverture n'existe ; l'écran affiche « non suivi », jamais 0. */
                             ouverts: number | null;
@@ -690,7 +692,18 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Destinataire"][];
+                        /** @description Personnes affichables par groupe, chacune dans UN seul, sans tenir compte des filtres ni de la recherche (`exclus` : personnes opposées). */
+                        groupes: {
+                            arretes: number;
+                            en_file: number;
+                            exclus: number;
+                            ont_repondu: number;
+                            partis: number;
+                            refuses: number;
+                        };
                         meta: components["schemas"]["Pagination"];
+                        /** @description Personnes de la campagne dont la fiche est effacée ou en corbeille : comptées, jamais nommées. */
+                        non_affichees: number;
                     };
                 };
             };

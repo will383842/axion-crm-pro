@@ -3,6 +3,7 @@
 namespace App\Crm\Ingest;
 
 use App\Crm\Personnes\NatureEmail;
+use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Taxonomy;
 use App\Support\ListeSuppression;
 use DateTimeImmutable;
@@ -378,6 +379,7 @@ final class PersonnesIngestService
         }
 
         $this->desabonnerSurOpposition($workspaceId, $hash, $event->occurredAt, 'opposition_generale');
+        MiseAEcart::retenirOpposition($workspaceId, $hash, $event->personKey()); // effacée avant : `opt_out` ne dirait que l'effacement
     }
 
     /**
@@ -432,6 +434,9 @@ final class PersonnesIngestService
             $maintenant = new DateTimeImmutable('now');
             // Une date future n'a pas de sens : bornée à maintenant.
             $update['opposition_at'] = $dateSite > $maintenant ? $maintenant : $dateSite;
+        }
+        if ($accords->oppose()) {
+            $update['opposition_motif'] = MiseAEcart::motifApresOpposition();
         }
 
         DB::table('personnes')->where('id', $personne->id)->update($update + ['updated_at' => now()]);

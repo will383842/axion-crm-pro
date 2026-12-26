@@ -16,6 +16,9 @@ use Throwable;
  * Inerte (code 0) tant que `ENVOI_REEL_ACTIF` ET `ENVOI_RELEVE_ACTIF` ne sont pas vrais : AVANT toute résolution
  * du lecteur, donc aucune connexion IMAP n'est tentée. Le lecteur et la relève viennent du conteneur (jamais de
  * secret ici). La boîte est lue seule ; seuls des ajouts sont écrits (curseur, événements).
+ *
+ * Tournante, tous espaces confondus : un passage commence après la dernière boîte commencée (gardée en cache) et fait le
+ * tour ; la borne de temps ne laisse donc jamais les mêmes boîtes de côté.
  */
 final class ReleveImapCommande extends Command
 {
@@ -24,6 +27,8 @@ final class ReleveImapCommande extends Command
     private const CLE_PANNE = 'envoi:releve-imap:panne:';
 
     private const DELAI_RELOG_SECONDES = 3600;
+
+    private const CLE_DERNIERE = 'envoi:releve-imap:derniere';
 
     /** La tâche tourne chaque minute : au-delà, aucune nouvelle boîte n'est commencée (reprise au passage suivant). */
     public const BORNE_SECONDES = 45;
@@ -48,32 +53,38 @@ final class ReleveImapCommande extends Command
         $occupees = 0;
         $horsBorne = 0;
         $limite = now()->addSeconds(self::BORNE_SECONDES);
+        $toutes = [];
         foreach (DB::table('workspaces')->whereNull('deleted_at')->pluck('id') as $ws) {
             $boites = WorkspaceContext::run((string) $ws, fn () => DB::table('envoi_boites')
-                ->where('workspace_id', $ws)->orderBy('id')->pluck('id'));
+                ->where('workspace_id', $ws)->pluck('id'));
             foreach ($boites as $boite) {
-                if (now()->greaterThanOrEqualTo($limite)) {
-                    $horsBorne++;
+                $toutes[$ws . '/' . $boite] = [(string) $ws, (string) $boite];
+            }
+        }
+        $derniere = Cache::get(self::CLE_DERNIERE);
+        foreach (ReleveFourreTout::tournante($toutes, is_string($derniere) ? $derniere : null) as $cle => [$ws, $boite]) {
+            if (now()->greaterThanOrEqualTo($limite)) {
+                $horsBorne++;
 
-                    continue;
-                }
-                try {
-                    app(ReleveImap::class)->relever((string) $ws, (string) $boite);
-                    $this->journaliserRetablie((string) $boite);
-                } catch (BoiteOccupee) {
-                    // Une relève manuelle en cours n'est pas une panne : comptée, jamais en échec.
-                    $occupees++;
-                    Log::info('[ENVOI] relève IMAP : boîte déjà occupée, passée.', ['boite' => (string) $boite]);
-                } catch (Throwable $e) {
-                    $echecs++;
-                    $this->journaliserPanne((string) $boite, $e);
-                    // Message fixe et sans secret pour la fabrique absente ; sinon la classe seule (un message réseau peut porter un hôte).
-                    $this->error(match (true) {
-                        $e->getMessage() === FabriqueLecteursNonFournie::MESSAGE => FabriqueLecteursNonFournie::MESSAGE,
-                        $e instanceof AccesImapAbsent => AccesImapAbsent::MESSAGE,
-                        default => 'relève impossible : ' . $e::class,
-                    });
-                }
+                continue;
+            }
+            Cache::forever(self::CLE_DERNIERE, $cle); // avant la lecture : une boîte qui tue le passage ne bloque pas les suivantes
+            try {
+                app(ReleveImap::class)->relever((string) $ws, (string) $boite);
+                $this->journaliserRetablie((string) $boite);
+            } catch (BoiteOccupee) {
+                // Une relève manuelle en cours n'est pas une panne : comptée, jamais en échec.
+                $occupees++;
+                Log::info('[ENVOI] relève IMAP : boîte déjà occupée, passée.', ['boite' => (string) $boite]);
+            } catch (Throwable $e) {
+                $echecs++;
+                $this->journaliserPanne((string) $boite, $e);
+                // Message fixe et sans secret pour la fabrique absente ; sinon la classe seule (un message réseau peut porter un hôte).
+                $this->error(match (true) {
+                    $e->getMessage() === FabriqueLecteursNonFournie::MESSAGE => FabriqueLecteursNonFournie::MESSAGE,
+                    $e instanceof AccesImapAbsent => AccesImapAbsent::MESSAGE,
+                    default => 'relève impossible : ' . $e::class,
+                });
             }
         }
 

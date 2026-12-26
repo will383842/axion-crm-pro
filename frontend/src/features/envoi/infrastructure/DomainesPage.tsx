@@ -81,7 +81,7 @@ export function DomainesPage() {
               <KpiCard label="Domaines" value={d.data.length} tone="sky" />
               <KpiCard label="DMARC à durcir" value={d.data.filter((x) => x.dmarc_prochaine_etape).length} sublabel="voir la fiche" tone="amber" />
               <KpiCard label="Listés" value={d.data.filter((x) => x.listes_noires > 0).length} tone={d.data.some((x) => x.listes_noires > 0) ? 'amber' : 'emerald'} />
-              <KpiCard label="Garde anti-dispersion" value={`${d.garde_dispersion.utilises} / ${d.garde_dispersion.limite}`} sublabel="trois domaines par serveur" tone="slate" />
+              <KpiCard label="Garde anti-dispersion" value={`${d.garde_dispersion.utilises} / ${d.garde_dispersion.limite}`} sublabel="repère, ne bloque rien" tone="slate" />
             </div>
             <div className="grid gap-3 lg:grid-cols-2">
               {d.data.map((x) => <Ligne key={x.id} d={x} expire={d.expirations[x.id]} reference={reference} />)}

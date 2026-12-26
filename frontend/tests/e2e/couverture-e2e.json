@@ -21,7 +21,7 @@
   "exclues": {
     "recette-pile-v1-v2.spec.ts": {
       "depuis": "2026-12-25",
-      "motif": "Cette suite parle a la VRAIE pile, sans aucune reponse simulee : API Laravel sous le role applicatif, PostgreSQL, Redis et console construite sur une seule origine locale, avec quatre comptes fictifs (`E2E_PASSWORD`) et une entreprise fictive en base. Un runner GitHub ne monte rien de tout cela, et la suite ecrit en base. Jouee a la main le 2026-12-25 : 7 cas verts en 25 s. Montage : docs/recettes/RECETTE-V1-V2.md, paragraphe 8.5.",
+      "motif": "Cette suite parle a la VRAIE pile, sans aucune reponse simulee : API Laravel sous le role applicatif, PostgreSQL, Redis et console construite sur une seule origine locale, avec quatre comptes fictifs (`E2E_PASSWORD`) et une entreprise fictive en base. Un runner GitHub ne monte rien de tout cela, et la suite ecrit en base. Jouee a la main le 2026-12-25 : 7 cas verts en 25 s ; le 2026-12-26 : 9 cas verts. Montage : docs/recettes/RECETTE-V1-V2.md, paragraphe 8.5.",
       "reparation_attendue": "Un job qui monte PostgreSQL, Redis, l'API et la console avec un jeu fictif seme ; cabler alors cette suite dans ce job, jamais dans celui qui ne sert qu'un build statique."
     },
     "console-locale.spec.ts": {

@@ -4,6 +4,7 @@ namespace App\Envoi\Chauffe;
 
 use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\Exceptions\ReculRefuse;
 use App\Envoi\JourEnvoi;
 use App\Socle\Alertes\Alerte;
 use DateTimeImmutable;
@@ -525,8 +526,34 @@ final class GardeChauffe
             return false;
         }
         $this->alerte?->envoyer("Envoi en pause pour le domaine {$domaine} : {$motif}", 'Un frein automatique a mis CE domaine en pause ; les autres continuent. Traiter la cause (textes, liste, réputation), puis lever par envoi:domaine-lever-pause.', 'envoi', 'critique');
+        $this->reculerDomaine($ws, strtolower($domaine), $motif, $maintenant);
 
         return true;
+    }
+
+    /**
+     * Réglage au-dessus du palier 3 : le domaine qu'un frein vient de mettre en pause recule aussi d'un palier, une fois
+     * par jour. Le réglage suffit, même sans relèvement journalisé (un recul ne fait jamais monter). En P1, rien à faire.
+     * La pause est déjà posée : un échec ici ne la retire pas et n'empêche pas d'évaluer les autres domaines.
+     */
+    private function reculerDomaine(string $ws, string $domaine, string $motif, DateTimeImmutable $maintenant): void
+    {
+        if ($this->palierRegle() <= Seuils::PALIER_MAX) {
+            return;
+        }
+        $jour = JourEnvoi::de($maintenant);
+        try {
+            // Ensemble : jamais un recul sans sa ligne au journal.
+            DB::transaction(function () use ($ws, $domaine, $motif, $jour): void {
+                if ($this->depot->reculer($ws, BudgetChauffe::RESSOURCE_DOMAINE, $domaine, $motif, 'automatique', $jour)) {
+                    $this->socle->journaliser($ws, 'chauffe_recul_auto', 'automatique', ['domaine' => $domaine, 'motif' => $motif], $jour);
+                }
+            });
+        } catch (ReculRefuse) {
+            // Déjà au palier le plus bas : la pause suffit.
+        } catch (\Throwable $e) {
+            Log::error('[ENVOI] recul automatique non écrit.', ['workspace' => $ws, 'exception' => $e::class]);
+        }
     }
 
     /**

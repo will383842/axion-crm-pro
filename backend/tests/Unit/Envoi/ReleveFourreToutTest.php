@@ -1,7 +1,7 @@
 <?php
 
 /**
- * ENV-RELEVE-N : relève des 12 boîtes fourre-tout. AUCUN réseau, AUCUNE base : lecteurs en mémoire, données FICTIVES (.invalid).
+ * ENV-RELEVE-N : relève des boîtes fourre-tout (30 au plus). AUCUN réseau, AUCUNE base : lecteurs en mémoire, données FICTIVES (.invalid).
  * Essai de charge sur le banc : 12 boîtes × 300 messages, relevés par lots, puis REJOUÉS (idempotence : aucun nouveau).
  */
 
@@ -44,11 +44,31 @@ function msgFt(int $uid): MessageBrut
     );
 }
 
-test('la configuration de l\'environnement donne 12 boîtes valides, rien de plus', function () {
-    $c = configDouze() + ['d13.exemple.invalid' => (string) Str::uuid()];
+/** @return array<string, string> */
+function configDeBoites(int $n): array
+{
+    $c = [];
+    for ($i = 1; $i <= $n; $i++) {
+        $c[sprintf('d%02d.exemple.invalid', $i)] = (string) Str::uuid();
+    }
+
+    return $c;
+}
+
+test('treize_et_trente_boites_retenues', function () {
+    foreach ([13, 30] as $n) {
+        $b = BoitesFourreTout::depuis(configDeBoites($n));
+
+        expect($b->boites)->toHaveCount($n)->and($b->ecartees)->toBe(0);
+    }
+});
+
+test('trente_et_unieme_ecartee_et_comptee', function () {
+    $c = configDeBoites(31);
     $b = BoitesFourreTout::depuis($c);
 
-    expect($b->boites)->toHaveCount(12)->and($b->ecartees)->toBe(1);
+    expect($b->boites)->toHaveCount(30)->and($b->ecartees)->toBe(1)
+        ->and($b->boites)->not->toHaveKey('d31.exemple.invalid');
 });
 
 test('une entrée invalide est écartée et comptée, les autres restent', function () {

@@ -322,7 +322,7 @@ même pour un domaine qu'on n'utilise plus.
 - Retour arrière : `php artisan envoi:serveur-reel-attester <ID_ESPACE> retire --auteur=<AUTEUR> --motif="<10 à 500 caractères, sans adresse>"` ; le feu vert reste refusé.
 
 ## J-20 — boîtes fourre-tout
-- Une boîte fourre-tout par domaine d'envoi (12 au plus), relevée par la même relève IMAP que les témoins (mêmes interrupteurs, éteints par défaut).
+- Une boîte fourre-tout par domaine d'envoi (30 au plus), relevée chaque minute, à tour de rôle, par la même relève IMAP que les témoins (mêmes interrupteurs, éteints par défaut).
 - Dans le `.env` du serveur uniquement : `ENVOI_FOURRE_TOUT_ESPACE` (identifiant de l'espace) et `ENVOI_FOURRE_TOUT_BOITES`
   (JSON `{"domaine":"identifiant-de-boîte"}`). Jamais de valeur réelle dans le dépôt ; les accès IMAP restent chiffrés : `php artisan envoi:boite-secret <ID_ESPACE> <ID_BOITE> <HOTE_IMAP>`. Puis `recreer`.
 - Variables vides : aucune boîte relevée.

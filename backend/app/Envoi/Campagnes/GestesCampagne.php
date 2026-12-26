@@ -33,6 +33,26 @@ final class GestesCampagne
         return $this->transition($ws, $id, 'en_pause', 'pause', $auteur, $cle);
     }
 
+    /**
+     * Frein par campagne : `en_cours > en_pause`, et rien d'autre. Faux sans rien écrire si la campagne est introuvable, n'est plus en cours,
+     * ou a changé depuis la mesure (`$version`). Verrou occupé : refus « concurrence », comme les gestes humains.
+     */
+    public function pauserParFrein(string $ws, string $id, int $version, string $motif): bool
+    {
+        return $this->sousVerrou($ws, $id, function () use ($ws, $id, $version, $motif): bool {
+            $c = $this->depot->lire($ws, $id);
+            if ($c === null || $c->statut !== 'en_cours' || (int) $c->version !== $version) {
+                return false;
+            }
+            if ($c->sequence_id !== null) {
+                $this->verrouSequence($ws, (string) $c->sequence_id);
+            }
+
+            // « : » est interdit à l'en-tête `Idempotency-Key` : aucun utilisateur ne peut prendre cette clé d'avance.
+            return $this->depot->transitionner($ws, $id, 'en_pause', $version, 'freins', $motif, "frein:{$id}:{$version}");
+        });
+    }
+
     /** programmee -> en_cours : exige séquence, préparation terminée avec au moins un inscrit, aucun frein ; relance la séquence. */
     public function lancer(string $ws, string $id, string $auteur, ?string $cle): \stdClass
     {
@@ -76,7 +96,7 @@ final class GestesCampagne
             if ($this->chauffe->pausesActives($ws, new DateTimeImmutable('now')) !== []) {
                 throw CampagneRefusee::frein('frein_pause_automatique', 'Reprise impossible : une pause automatique est active (frein de réputation ou de chauffe).');
             }
-            if ($this->depot->transitionner($ws, $id, 'en_cours', (int) $c->version, $auteur, $motif, $cle ?? "auto-{$motif}-{$id}-{$c->version}")) {
+            if ($this->depot->transitionner($ws, $id, 'en_cours', (int) $c->version, $auteur, $motif, $cle ?? "auto:{$motif}:{$id}:{$c->version}")) {
                 $this->relancerSequence($ws, (string) $c->sequence_id, 'campagne:' . $motif);
             }
 
@@ -197,7 +217,7 @@ final class GestesCampagne
             if ($c->sequence_id !== null) {
                 $this->verrouSequence($ws, (string) $c->sequence_id);   // le déclencheur écrira le geste « pause » de la séquence
             }
-            $fait = $this->depot->transitionner($ws, $id, $vers, (int) $c->version, $auteur, $geste, $cle ?? "auto-{$geste}-{$id}-{$c->version}");
+            $fait = $this->depot->transitionner($ws, $id, $vers, (int) $c->version, $auteur, $geste, $cle ?? "auto:{$geste}:{$id}:{$c->version}");
             if ($fait && $clore) {
                 $this->cloture->clore($ws, $id, new DateTimeImmutable('now'));   // rejeu (false) : déjà fait, rien à fermer ici
             }

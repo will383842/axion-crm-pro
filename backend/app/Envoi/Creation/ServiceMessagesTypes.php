@@ -220,6 +220,9 @@ final class ServiceMessagesTypes
             if ($numero !== $m['version_courante']) {
                 throw ModeleRefuse::contenu('seule la dernière version peut être validée');
             }
+            if ($m['statut'] === 'valide' && $m['version_validee'] === $numero) {
+                return; // double clic : c'est déjà fait
+            }
             $v = self::derniere($m);
             $this->exiger($v['objet'], $v['corps']);
             if ($m['statut'] === 'brouillon') {

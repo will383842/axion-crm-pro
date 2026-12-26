@@ -3,6 +3,7 @@
 namespace App\Crm\Rgpd;
 
 use App\Crm\Ingest\PersonnesIngestService;
+use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Taxonomy;
 use App\Crm\Telephone\NumerosDuChamp;
 use App\Support\ListeSuppression;
@@ -122,7 +123,7 @@ final class EffacementCoordonneesFiches
 
         $requete = DB::table('personnes')->whereNotNull('phone')->where(function (Builder $q) use ($email, $personKey): void {
             if ($email !== '') {
-                $q->orWhere('email', $email)->orWhere('email_hash', hash('sha256', $email));
+                $q->orWhereIn('email', FormesAdresse::casses($email))->orWhere('email_hash', hash('sha256', $email));
             }
             if ($personKey !== null) {
                 $q->orWhere('person_key', $personKey);
@@ -175,7 +176,7 @@ final class EffacementCoordonneesFiches
             // Porté par une AUTRE personne (ni cette adresse, ni ce nom) ?
             $autres = self::contactsAuNumero($variantes, $workspaceId)
                 ->where(function (Builder $q) use ($email): void {
-                    $q->whereNull('email')->orWhere('email', '!=', $email);
+                    $q->whereNull('email')->orWhereNotIn('email', FormesAdresse::casses($email));
                 });
             if ($clesNom !== []) {
                 $autres->whereRaw('NOT (' . self::CLE_NOM . ' IN (' . self::marques($clesNom) . '))', $clesNom);
@@ -397,7 +398,7 @@ final class EffacementCoordonneesFiches
     {
         $email = mb_strtolower(trim($email));
         $variantes = self::variantes($telephonesPersonnels);
-        $adresses = $email !== '' ? [$email] : [];
+        $adresses = $email !== '' ? FormesAdresse::casses($email) : [];
         if ($adresses === [] && $variantes === []) {
             return [];
         }
@@ -679,7 +680,7 @@ final class EffacementCoordonneesFiches
         // `idx_contacts_email`, `idx_contacts_workspace_person_key`.
         $requete = DB::table('contacts')->where(function (Builder $q) use ($email, $personKey): void {
             if ($email !== '') {
-                $q->orWhere('email', $email);
+                $q->orWhereIn('email', FormesAdresse::casses($email));
             }
             if ($personKey !== null) {
                 $q->orWhere('person_key', $personKey);
@@ -697,7 +698,7 @@ final class EffacementCoordonneesFiches
     {
         return self::table('companies', $workspaceId)
             ->whereNotNull('email_generic')
-            ->whereRaw('lower(email_generic) = ?', [$email]);
+            ->whereIn(DB::raw('lower(email_generic)'), FormesAdresse::casses($email));
     }
 
     /**

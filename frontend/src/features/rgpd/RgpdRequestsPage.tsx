@@ -267,6 +267,7 @@ export function RgpdRequestsPage() {
       setARefaire(null);
       setRemis(lienRemis(rendu.request.subject_email, rendu.result));
     },
+    onError: (e) => { if (dossierNonFabrique(e) !== null) void choix.lecture.refetch(); }, // sinon chaque nouvel essai repartirait avec les fiches d'avant
     onSettled: (_rendu, _erreur, id) => {
       enVol.current.delete(`lien-${id}`);
       return qc.invalidateQueries({ queryKey: ['rgpd-requests'] });

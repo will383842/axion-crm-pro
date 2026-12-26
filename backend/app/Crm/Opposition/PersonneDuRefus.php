@@ -261,7 +261,7 @@ final class PersonneDuRefus
      */
     public static function aLAdresse(string $workspaceId, string $adresse): array
     {
-        return [...self::lire($workspaceId, 'email = ?::citext', [$adresse]), ...self::lireAilleurs($workspaceId, 'email', [$adresse]), ...self::lireAilleurs($workspaceId, 'empreinte', [ListeSuppression::empreinte($adresse)])];
+        return [...self::lire($workspaceId, 'email = ANY(?::citext[])', [FormesAdresse::cassesSql($adresse)]), ...self::lireAilleurs($workspaceId, 'email', FormesAdresse::casses($adresse)), ...self::lireAilleurs($workspaceId, 'empreinte', [ListeSuppression::empreinte($adresse)])];
     }
 
     /**
@@ -345,6 +345,11 @@ final class PersonneDuRefus
                     continue;
                 }
                 $this->faites += array_fill_keys(array_map(static fn (string $v): string => "{$workspaceId}|{$genre}|{$v}", $valeurs), true);
+                $valeurs = match ($genre) {
+                    'email' => array_values(array_unique(array_merge([], ...array_map(FormesAdresse::casses(...), $valeurs)))),
+                    'empreinte' => $this->empreintesEnBase($valeurs),
+                    default => $valeurs,
+                };
                 $places = self::places($valeurs);
                 // L'index des empreintes ne couvre que les fiches vivantes ; une adresse connue, elle, se cherche corbeille comprise.
                 $colonne = $genre === 'liee' ? 'id' : $genre;
@@ -591,6 +596,19 @@ final class PersonneDuRefus
     public function empreintes(): array
     {
         return array_map('strval', array_keys($this->empreintes));
+    }
+
+    /**
+     * Ces empreintes, et celles que la base calcule pour ses adresses en clair écrites avec une majuscule accentuée. Pour chercher, jamais pour enregistrer.
+     *
+     * @param  list<string>  $empreintes
+     * @return list<string>
+     */
+    public function empreintesEnBase(array $empreintes): array
+    {
+        $enPlus = array_map(fn (string $e): array => ($a = $this->adresse($e)) === null ? [] : FormesAdresse::empreintesEnBase($a), $empreintes);
+
+        return array_values(array_unique(array_merge($empreintes, ...$enPlus)));
     }
 
     /** L'une de ses adresses en clair, si on la connaît. */

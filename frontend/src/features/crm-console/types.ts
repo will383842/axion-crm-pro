@@ -70,6 +70,8 @@ export interface HubContact {
   email: string | null;
   phone: string | null;
   person_key: string | null;
+  /** Le verdict du serveur pour un appel. Absent : ancienne API. */
+  etat_telephone?: 'ouvert' | 'oppose' | 'inconnu';
 }
 
 export interface HubCompany {

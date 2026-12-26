@@ -122,11 +122,17 @@ class ReseauSegmentsController extends ConsoleController
             if ($compte['compte'] === 0) {
                 return response()->json(['message' => 'Aucun destinataire : rien n’est validé.', 'data' => $compte], 422);
             }
-            $id = DB::table('reseau_campagnes_validations')->insertGetId([
+            $validation = [
                 'workspace_id' => $espace, 'nom' => $v['nom'], 'texte' => $v['texte'], 'valide_par' => $auteur,
-                'criteres' => json_encode(['criteres' => (object) $criteres, 'periode' => $periode], JSON_THROW_ON_ERROR),
-                'destinataires' => $compte['compte'], 'avertissement' => $compte['avertissement'],
-            ], 'id');
+                'criteres' => json_encode(['criteres' => (object) $criteres, 'periode' => $periode], JSON_THROW_ON_ERROR), 'destinataires' => $compte['compte'],
+            ];
+            // Double clic : la même validation, de la même personne, il y a moins d'une minute, est rendue. Le verrou fait attendre le second clic.
+            $id = DB::transaction(static function () use ($validation, $espace, $auteur, $compte): string {
+                DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ["reseau_campagnes_validations|{$espace}|{$auteur}"]);
+
+                return DB::table('reseau_campagnes_validations')->where($validation)->whereRaw("valide_le > now() - interval '1 minute'")->value('id')
+                    ?? DB::table('reseau_campagnes_validations')->insertGetId($validation + ['avertissement' => $compte['avertissement']], 'id');
+            });
 
             return response()->json(['data' => ['id' => $id] + $compte], 201);
         });

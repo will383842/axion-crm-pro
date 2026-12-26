@@ -16,6 +16,7 @@ import type { Destinataire } from '../../donnees/types';
 import type {
   AjoutReponse,
   BilanImport,
+  CanalFiche,
   CorbeilleLigne,
   DoublonPropose,
   DroitEcrire,
@@ -184,15 +185,27 @@ function destinatairesDe(f: FicheContact): Destinataire[] {
   return demoDb.destinataires.filtrer((d) => d.contact_id === f.id || normaliser(d.adresse) === normaliser(f.email));
 }
 
-function droitEcrire(f: FicheContact, ds: Destinataire[]): DroitEcrire {
-  if (f.retire_le !== null) return { verdict: 'non', raison: 'Cette fiche est dans la corbeille : restaurez-la d’abord.' };
-  if (f.ne_plus_ecrire) return { verdict: 'non', raison: 'Marquée « ne plus écrire »' };
+/** Pourquoi cette personne ne veut plus être contactée, ou null. Comme le vrai serveur : cela ferme aussi l'appel ; un rebond, non. */
+function refusDe(f: FicheContact): string | null {
+  if (f.ne_plus_ecrire) return 'Marquée « ne plus écrire »';
   const adresse = normaliser(f.email);
   const opposition = demoDb.opposition.filtrer((o) => normaliser(o.valeur) === adresse)[0];
-  if (opposition) return { verdict: 'non', raison: `Registre d’opposition : ${opposition.motif}` };
-  if (demoDb.desinscriptions.filtrer((d) => normaliser(d.adresse ?? '') === adresse).length > 0) {
-    return { verdict: 'non', raison: 'Désinscrite : ne plus lui écrire' };
-  }
+  if (opposition) return `Registre d’opposition : ${opposition.motif}`;
+  return demoDb.desinscriptions.filtrer((d) => normaliser(d.adresse ?? '') === adresse).length > 0 ? 'Désinscrite : ne plus lui écrire' : null;
+}
+
+function canauxFermes(f: FicheContact): CanalFiche[] {
+  return (['email', 'appel', 'sms'] as const).map((canal) => ({
+    canal, valeur: canal === 'email' ? f.email : '01 99 00 00 51', etat: 'oppose', motifs: ['stop'], ecartable: canal === 'email' ? 'email' : 'telephone',
+  }));
+}
+
+const appelRefuse = () => erreur(404, 'opposition', 'Cette personne, ou son entreprise, ne veut plus être contactée : aucun appel ni rappel possible. Vous pouvez ajouter une note.');
+
+function droitEcrire(f: FicheContact, ds: Destinataire[]): DroitEcrire {
+  if (f.retire_le !== null) return { verdict: 'non', raison: 'Cette fiche est dans la corbeille : restaurez-la d’abord.' };
+  const refus = refusDe(f);
+  if (refus !== null) return { verdict: 'non', raison: refus };
   const dur = ds.find((d) => d.etat === 'rebond_dur');
   if (dur) return { verdict: 'non', raison: `${dur.motif ?? 'Adresse refusée'} : l’adresse ne fonctionne pas` };
   if (ds.some((d) => d.etat === 'rebond_mou')) return { verdict: 'prudence', raison: 'Un message a rebondi récemment : à surveiller' };
@@ -266,6 +279,7 @@ function detail(f: FicheContact, ds: Destinataire[]): FicheDetail {
     envois: envoisDe(ds),
     rappel_le: f.rappel_le,
     rappel_note: f.rappel_note,
+    ...(refusDe(f) === null ? {} : { etat_telephone: 'oppose', motif_telephone: 'opposition', canaux: canauxFermes(f) }),
   };
 }
 
@@ -476,7 +490,7 @@ export const handlers: HttpHandler[] = [
         joignabilite: 'email_valide',
         email_score: 90,
         phone: null,
-        etat_telephone: 'ouvert',
+        etat_telephone: refusDe(f) === null ? 'ouvert' : 'oppose',
         linkedin_url: null,
         discovery_source: f.provenance,
         company_id: f.company_id,
@@ -513,10 +527,17 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json({ data, suivant: null });
   }),
 
+  http.get(api('/crm/persons/:cle/canaux'), async ({ params }) => {
+    await delai();
+    const f = fiche(String(params['cle']));
+    return f && refusDe(f) !== null ? HttpResponse.json({ canaux: canauxFermes(f), generique: null }) : erreur(404, 'non_trouve', 'Cette personne n’existe pas.');
+  }),
+
   http.post(api('/crm/persons/:cle/appels'), async ({ request, params }) => {
     await delai();
     const f = fiche(String(params['cle']));
     if (!f) return erreur(404, 'non_trouve', 'Cette personne n’existe pas.');
+    if (refusDe(f) !== null) return appelRefuse();
     const corps = (await request.json().catch(() => ({}))) as { compte_rendu?: string };
     if (!corps.compte_rendu?.trim()) return erreurValidation({ compte_rendu: ['Dites en une phrase ce qui s’est dit.'] });
     const e = historique().ajouter({ id: historique().prochainId(), contact_id: f.id, kind: 'appel', title: `Appel : ${corps.compte_rendu.trim()}`, occurred_at: maintenant().toISOString() });
@@ -527,6 +548,7 @@ export const handlers: HttpHandler[] = [
     await delai();
     const f = fiche(String(params['cle']));
     if (!f) return erreur(404, 'non_trouve', 'Cette personne n’existe pas.');
+    if (refusDe(f) !== null) return appelRefuse();
     const corps = (await request.json().catch(() => ({}))) as { le?: string; note?: string };
     if (!corps.le || !/^\d{4}-\d{2}-\d{2}$/.test(corps.le)) return erreurValidation({ le: ['Choisissez la date du rappel.'] });
     fiches().modifier(f.id, { rappel_le: corps.le, rappel_note: corps.note?.trim() || null });

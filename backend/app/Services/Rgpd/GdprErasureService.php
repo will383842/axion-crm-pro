@@ -6,6 +6,7 @@ use App\Crm\Doublons\FichesVues;
 use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Identite\CleDePersonne;
 use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Presse\LienJournalisteContact;
@@ -68,7 +69,8 @@ class GdprErasureService
         $transmissions = new TransmissionsDuDemandeur;
 
         return VerrousContacts::rejouer(fn (): array => DB::transaction(function () use ($subjectEmail, $phone, $reason, $signalement, $demandeDuSite, $sourceOpposition, $vues, $transmissions) {
-            $email = strtolower(trim($subjectEmail));
+            $adresses = FormesAdresse::casses($subjectEmail);
+            $email = $adresses[0];
             $parties = self::verrouillerFiches($email, $vues, $transmissions);
             $deleted = [];
 
@@ -110,8 +112,8 @@ class GdprErasureService
             $deleted['personnes'] = 0;
             $deleted['contacts'] = 0;
             $deleted['candidates'] = 0;
-            $conditionCandidat = static function ($q) use ($email, $phone): void {
-                $q->where('email', $email);
+            $conditionCandidat = static function ($q) use ($adresses, $phone): void {
+                $q->whereIn('email', $adresses);
                 if ($phone !== null && $phone !== '') {
                     $q->orWhere('phone', $phone);
                 }
@@ -155,8 +157,8 @@ class GdprErasureService
             // lui aussi et inscrit au registre des retraits.
             $journalistesMasques = array_values(array_map('intval', DB::table('journalists')
                 ->whereNull('deleted_at')
-                ->where(function ($q) use ($email, $phone) {
-                    $q->where('email', $email);
+                ->where(function ($q) use ($adresses, $phone) {
+                    $q->whereIn('email', $adresses);
                     if ($phone !== null && $phone !== '') {
                         $q->orWhere('phone', $phone);
                     }
@@ -172,8 +174,8 @@ class GdprErasureService
 
             // Praticiens de santé (art. 9) : corbeille douce, ligne gardée.
             $deleted['health_practitioners'] = DB::table('health_practitioners')
-                ->where(function ($q) use ($email, $phone) {
-                    $q->where('email', $email);
+                ->where(function ($q) use ($adresses, $phone) {
+                    $q->whereIn('email', $adresses);
                     if ($phone !== null && $phone !== '') {
                         $q->orWhere('phone', $phone);
                     }
@@ -187,10 +189,10 @@ class GdprErasureService
             // en base ; rouvrir le compte = remettre `deleted_at` à NULL.
             // Dernier propriétaire d'un espace : refus, tout est annulé, la demande reste à traiter ; la console enregistre l'opposition à part.
             $espace = WorkspaceContext::current();
-            foreach (DB::table('users')->where('email', $email)->whereNull('deleted_at')->pluck('id') as $compte) {
+            foreach (DB::table('users')->whereIn('email', $adresses)->whereNull('deleted_at')->pluck('id') as $compte) {
                 DernierProprietaire::exigerUnAutre((string) $compte, null, $espace);
             }
-            $deleted['users'] = DB::table('users')->where('email', $email)->whereNull('deleted_at')
+            $deleted['users'] = DB::table('users')->whereIn('email', $adresses)->whereNull('deleted_at')
                 ->update(['deleted_at' => now(), 'updated_at' => now()]);
 
             // CE QUI N'EST PAS TOUCHÉ, ET C'EST VOULU (règle du fondateur) :
@@ -278,7 +280,7 @@ class GdprErasureService
      */
     public function opposerAuTelephone(string $email, string $source, string $reason, FichesVues $vues = new FichesVues, TransmissionsDuDemandeur $transmissions = new TransmissionsDuDemandeur(opposition: true)): array
     {
-        $email = strtolower(trim($email));
+        $email = mb_strtolower(trim($email));
         $parties = self::verrouillerFiches($email, $vues, $transmissions);
         $releves = $transmissions->releves();
         // Le vivier aussi : `releverPartout()` ne le lit pas, et sous le rôle de l'application rien d'autre ne l'a lu.
@@ -348,21 +350,22 @@ class GdprErasureService
         $relever = static fn () => $vues->noterPersonne(EffacementCoordonneesFiches::telephonesDesContacts($email), EffacementCoordonneesFiches::clesNomDesContacts($email));
         $relever();
         $personKey = CleDePersonne::pour($email);
+        $casses = FormesAdresse::cassesSql($email);
         $parties = [];
         $espaces = EffacementCoordonneesFiches::espaces();
         sort($espaces);
         foreach ($espaces as $espace) {
             $encore = [];
-            $lire = static function () use ($espace, $email, $personKey, $vues, $transmissions, &$encore): array {
-                $encore = array_column(PersonneDuRefus::lire($espace, 'email = ?', [$email]), null, 'id');
+            $lire = static function () use ($espace, $email, $casses, $personKey, $vues, $transmissions, &$encore): array {
+                $encore = array_column(PersonneDuRefus::lire($espace, 'email = ANY(?::citext[])', [$casses]), null, 'id');
                 $vues->noter($espace, $encore);
                 $memeCle = $personKey === null ? [] : array_column(PersonneDuRefus::lire($espace, 'person_key = ?', [$personKey]), 'id');
 
                 $siennes = [...$vues->ids($espace), ...$memeCle, ...$transmissions->relever($espace, $email)['fiches']];
                 [$traces, $valeurs] = TransmissionsDuDemandeur::traces($espace, $email);
                 // Jointe aux traces de l'espace, une ligne toujours présente : une seule lecture par espace pour les deux.
-                $lues = DB::select("SELECT t.*, j.* FROM ({$traces}) t LEFT JOIN (SELECT id, 'presse:' || id AS repere, contact_id, phone, created_at, email = ?::citext AND deleted_at IS NULL AS relie, " . PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)") . ' AS nom
-                    FROM journalists WHERE workspace_id = ? AND (email = ?::citext OR contact_id = ANY(?::bigint[]))) j ON true', [...$valeurs, $email, $espace, $email, '{' . implode(',', $siennes) . '}']);
+                $lues = DB::select("SELECT t.*, j.* FROM ({$traces}) t LEFT JOIN (SELECT id, 'presse:' || id AS repere, contact_id, phone, created_at, email = ANY(?::citext[]) AND deleted_at IS NULL AS relie, " . PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)") . ' AS nom
+                    FROM journalists WHERE workspace_id = ? AND (email = ANY(?::citext[]) OR contact_id = ANY(?::bigint[]))) j ON true', [...$valeurs, $casses, $espace, $casses, '{' . implode(',', $siennes) . '}']);
                 $vues->traces[$espace] = $lues[0];
                 $presse = array_values(array_filter($lues, static fn (stdClass $l): bool => $l->id !== null));
                 $vues->presse = array_column($presse, null, 'id') + $vues->presse;
@@ -445,7 +448,7 @@ class GdprErasureService
         $email = mb_strtolower(trim($email));
 
         return DB::table('personnes')->where(function (Builder $q) use ($email): void {
-            $q->where('email', $email)->orWhere('email_hash', hash('sha256', $email));
+            $q->whereIn('email', FormesAdresse::casses($email))->orWhere('email_hash', hash('sha256', $email));
         });
     }
 }

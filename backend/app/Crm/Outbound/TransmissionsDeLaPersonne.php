@@ -4,6 +4,7 @@ namespace App\Crm\Outbound;
 
 use App\Crm\Ingest\ReseauEnrichissementIngest;
 use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\LecturesDuReleve;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
@@ -88,7 +89,7 @@ final class TransmissionsDeLaPersonne
             // La file du site n'a pas d'espace : un refus limité au sien n'y cherche rien.
             $signalees = $espace === null && ! $personne->ambigue() ? $this->dejaSignalees($personne, $numeros, $donnees) : [];
             if ($signalees === null || $personne->ambigue()) {
-                return $this->aCetteAdresse($donnees, $espace);
+                return $this->aCetteAdresse($personne->empreintesEnBase($donnees), $espace);
             }
             foreach ($signalees as $l) {
                 $trouvees[(string) $l->ref][3] ??= $l->email_hash;
@@ -246,7 +247,7 @@ final class TransmissionsDeLaPersonne
     {
         return LecturesDuReleve::dans($ws, fn (): array => array_map(
             static fn (stdClass $l): string => trim((string) $l->nom),
-            [...PersonneDuRefus::aLAdresse($ws, $adresse), ...$this->aLAdresse($ws, [ListeSuppression::empreinte($adresse)], $p)],
+            [...PersonneDuRefus::aLAdresse($ws, $adresse), ...$this->aLAdresse($ws, FormesAdresse::empreintesEnBase($adresse), $p)],
         ));
     }
 
@@ -412,8 +413,12 @@ final class TransmissionsDeLaPersonne
      */
     public function empreintesConcernees(array $empreintes, array $adresses = []): array
     {
-        $lot = self::tableau($empreintes);
-        $clair = json_encode($adresses, JSON_THROW_ON_ERROR);
+        $enBase = array_combine($empreintes, $empreintes); // telle que la base la calcule → telle qu'on l'enregistre
+        foreach ($adresses as $a) {
+            $enBase += array_fill_keys(FormesAdresse::empreintesEnBase($a), ListeSuppression::empreinte($a));
+        }
+        $lot = self::tableau(array_map('strval', array_keys($enBase)));
+        $clair = json_encode(array_merge([], ...array_map(FormesAdresse::casses(...), $adresses)), JSON_THROW_ON_ERROR);
         $enClair = 'IN (SELECT jsonb_array_elements_text(?::jsonb)::citext)'; // `citext` : une adresse gardée avec une majuscule est la même
         $concernees = [];
         foreach ($empreintes === [] ? [] : TransmissionsSortantes::lignes(DB::table('crm_outbound_events'))->whereRaw("jsonb_exists_any(payload -> 'personne_empreintes', ?::text[])", [$lot])->distinct()->pluck(DB::raw("payload ->> 'personne_empreintes'")) as $signalees) {
@@ -431,7 +436,7 @@ final class TransmissionsDeLaPersonne
                  UNION SELECT email_empreinte FROM commerciaux_collectes WHERE workspace_id = ? AND email_empreinte = ANY(?::text[])',
                 [$ws, $lot, $ws, $lot, $ws, $lot, $ws, $clair, $ws, $clair, $ws, $clair, $ws, $lot, $ws, $lot],
             )) as $l) {
-                $concernees[(string) $l->e] = true;
+                $concernees[$enBase[(string) $l->e] ?? (string) $l->e] = true;
             }
         }
 

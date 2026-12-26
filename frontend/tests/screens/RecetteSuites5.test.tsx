@@ -295,6 +295,7 @@ describe('éditeur de message : chaque annonce reste avec son message', () => {
   });
 
   it('le refus d’un message ne s’affiche pas sur le suivant', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true); // texte refusé, donc pas enregistré : l'éditeur demande avant de le perdre (n10)
     const { aller } = await ouvrir('msg-3', [http.put(apiUrl('/envoi/messages/msg-3'), () => HttpResponse.json({ message: 'Refus ZZ' }, { status: 422 }))]);
     await enregistrer('Objet un');
     expect(await screen.findByText('Refus ZZ')).toHaveAttribute('role', 'alert');

@@ -27,7 +27,7 @@ class EnvoiConformiteController extends ApiController
                 'adresse' => $l['adresse'],
                 'adresse_masquee' => $l['adresse_masquee'],
                 'survenue_le' => $l['survenue_le'],
-                'source' => LecteurOppositions::SOURCE,
+                'source' => $l['source'],
                 'campagne_id' => null,
             ], $r['data']),
             'meta' => $this->meta($page, $parPage, $r['total']),
@@ -44,9 +44,7 @@ class EnvoiConformiteController extends ApiController
                 'id' => $l['id'],
                 'portee' => $l['portee'],
                 'valeur' => $l['adresse_masquee'],
-                'motif' => $l['motif'] ?? ($l['canal'] === 'one_click'
-                    ? 'Désinscription en un clic depuis l’en-tête du message'
-                    : 'Désinscription depuis le lien du message'),
+                'motif' => $l['motif'] ?? LecteurOppositions::motif($l['source'], $l['canal']),
                 'inscrite_le' => $l['survenue_le'],
                 'source' => $l['source'],
             ], $r['data']),

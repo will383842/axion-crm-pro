@@ -479,10 +479,11 @@ function ActionsFiche({ fiche, personKey, relire }: { fiche: FicheDetail; person
 
   // V4-15 : le serveur refuse ces deux gestes (409) sauf si le téléphone est « ouvert » ; on ne les propose alors pas. Ancienne API : le canal.
   const telephone = fiche.etat_telephone ?? (fiche.canaux?.some((c) => c.canal === 'appel' && c.etat === 'oppose') ? 'oppose' : 'ouvert');
-  const refuseAppel = telephone !== 'ouvert';
+  const refuseAppel = telephone !== 'ouvert' || fiche.retire_le !== null;
   const raisonTelephone =
-    telephone !== 'oppose' ? 'Oppositions au téléphone illisibles : aucun appel pour le moment.'
-      : fiche.motif_telephone === 'numero' ? 'Ce numéro ne doit pas être appelé.' : 'Cette personne refuse d’être appelée.';
+    telephone === 'ouvert' ? 'Fiche à la corbeille : restaurez-la pour noter un appel.' : telephone !== 'oppose' ? 'Oppositions au téléphone illisibles : aucun appel pour le moment.'
+      : fiche.motif_telephone === 'numero' ? 'Ce numéro ne doit pas être appelé.'
+      : fiche.motif_telephone === 'opposition' ? 'Cette personne, ou son entreprise, ne veut plus être contactée : ne pas appeler.' : 'Cette personne refuse d’être appelée.';
 
   const alerte =
     erreurs.length > 0 ? (

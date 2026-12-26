@@ -30,6 +30,8 @@ use App\Envoi\Restauration\Rattrapage;
 use App\Envoi\Restauration\TemoinBase;
 use App\Envoi\Serveur\Acces\AccesServeur;
 use App\Envoi\Serveur\Acces\DepotAccesServeur;
+use App\Services\Rgpd\EchangesDuDemandeur;
+use App\Services\Rgpd\FichesDuDemandeur;
 use App\Services\Rgpd\GdprErasureService;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -150,6 +152,18 @@ test('de bout en bout : la réponse reçue, écrite, envoyée ; la personne rép
     renEnvoyer($this, corps: 'Avec plaisir.')->assertOk();
     expect($this->recus)->toHaveCount(2)->and($this->recus[1]['in-reply-to'])->toBe($m['message-id'])->and($this->recus[1]['references'])->toBe($this->ecrit['message_id'] . ' ' . $m['message-id'])
         ->and($this->recus[1]['message-id'])->not->toBe($m['message-id']);
+});
+
+test('dossier d’accès, par la vraie chaîne : la réponse à NOTRE réponse suit la fiche à qui l’on écrivait, même si l’adresse a changé de mains', function () {
+    renEnvoyer($this)->assertOk();
+    Carbon::setTestNow(now()->addMinutes(10));
+    E::repond($this->ws, $this->recus[0]['message-id'], 'Merci, suite du premier échange.');
+    $lire = fn (): array => WorkspaceContext::run($this->ws, fn () => app(EchangesDuDemandeur::class)->lire($this->ws, E::PERSONNE, FichesDuDemandeur::lire(E::PERSONNE, $this->ws)));
+    expect(array_column($lire()['reponses'], 'texte'))->toHaveCount(2)->toContain('Merci, suite du premier échange.')->and($lire()['a_verifier'])->toBe(0);
+
+    DB::table('contacts')->where('id', $this->ecrit['contact'])->update(['email' => REN_AUTRE]);
+    DoublonsFixtures::contact($this->ws, $this->ecrit['entreprise'], 'Zoe', 'ZZSUIVANTE', ['email' => E::PERSONNE]);
+    expect($lire())->toBe(['messages' => [], 'reponses' => [], 'a_verifier' => 3]);
 });
 
 test('le navigateur ne choisit rien : destinataire, boîte et objet qu’il envoie sont ignorés', function () {

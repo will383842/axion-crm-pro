@@ -6,7 +6,6 @@ use App\Crm\Contacts\AjoutContact;
 use App\Crm\Contacts\GestesContact;
 use App\Crm\Contacts\ImportContacts;
 use App\Crm\Opposition\OppositionsExport;
-use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Opposition\StatutTelephone;
 use App\Crm\Telephone\EtatAppel;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
@@ -198,9 +197,9 @@ class ContactsGestesController extends ConsoleController
 
     /**
      * G1-E — le contact actif d'une personne, pour un geste (appel, rappel). Échec FERMÉ : introuvable, mis à l'écart,
-     * retiré, opposé ou verdict d'opposition impossible → `null` (l'appelant rend 404, jamais d'oracle).
-     * V4-15 : une personne qui refuse d'être appelée, ou dont on ne peut pas le savoir, rend la raison ({@see StatutTelephone}) ; la note
-     * et la modification restent possibles.
+     * retiré → `null` (l'appelant rend 404, jamais d'oracle).
+     * Tout le reste vient de {@see EtatAppel}, le verdict que les écrans affichent : opposée, refusant les appels, ou illisible, elle rend la raison ;
+     * la note et la modification restent possibles.
      */
     private function contactPourGeste(string $workspaceId, string $personKey): \stdClass|string|null
     {
@@ -211,25 +210,8 @@ class ContactsGestesController extends ConsoleController
         if ($ecart !== null) {
             return null;
         }
-        // Le SIREN vient de l'entreprise même en corbeille : l'opposition par organisation doit rester vue.
-        $c = DB::selectOne(
-            'SELECT c.id, c.person_key, c.email::text AS email, c.company_id, e.siren
-             FROM contacts c LEFT JOIN companies e ON e.id = c.company_id AND e.workspace_id = c.workspace_id
-             WHERE c.workspace_id = ? AND c.person_key = ? AND c.deleted_at IS NULL ORDER BY c.id DESC LIMIT 1',
-            [$workspaceId, $personKey],
-        );
+        $c = DB::selectOne('SELECT id, person_key FROM contacts WHERE workspace_id = ? AND person_key = ? AND deleted_at IS NULL ORDER BY id DESC LIMIT 1', [$workspaceId, $personKey]);
         if ($c === null) {
-            return null;
-        }
-        try {
-            $v = (new StatutOpposition)->pourLignes($workspaceId, [
-                $c->id => ['email' => is_string($c->email) ? $c->email : null, 'siren' => is_string($c->siren) ? $c->siren : null],
-            ], sansRebondsDurs: true); // appel ou rappel : un rebond ne ferme que l'adresse
-        } catch (\Throwable) {
-            return null;
-        }
-
-        if (($v[$c->id]['opposee'] ?? true) === true) {
             return null;
         }
         $telephone = (new EtatAppel)->pourContact($workspaceId, (int) $c->id);
@@ -242,6 +224,7 @@ class ContactsGestesController extends ConsoleController
     {
         return match ($raison) {
             null => response()->json(['error' => 'introuvable', 'message' => 'Personne introuvable.'], 404),
+            EtatAppel::OPPOSITION => response()->json(['error' => 'opposition', 'message' => 'Cette personne, ou son entreprise, ne veut plus être contactée : aucun appel ni rappel possible. Vous pouvez ajouter une note.'], 404),
             StatutTelephone::NUMERO => response()->json(['error' => 'telephone_oppose', 'message' => 'Ce numéro ne doit pas être appelé : aucun appel ni rappel possible. Vous pouvez ajouter une note.'], 409),
             StatutTelephone::PERSONNE => response()->json(['error' => 'telephone_oppose', 'message' => 'Cette personne refuse d’être appelée : aucun appel ni rappel possible. Vous pouvez ajouter une note.'], 409),
             default => response()->json(['error' => 'telephone_inconnu', 'message' => 'Les oppositions au téléphone sont illisibles : aucun appel ni rappel possible pour le moment. Vous pouvez ajouter une note.'], 409),

@@ -203,6 +203,7 @@ test('X1-L4-C 7 ligne verrouillée par une autre connexion : sautée (SKIP LOCKE
                 foreach (['envoi_modele_versions', 'envoi_modeles', 'listes_manuelles', 'contacts', 'companies'] as $t) {
                     $proprio->table($t)->where('workspace_id', $ws)->delete();
                 }
+                $proprio->table('fonctions_espace')->where('espace_id', $ws)->delete(); // rattachée par `espace_id` : un orphelin ferait échouer ACQUIS 2
                 $proprio->table('workspaces')->where('id', $ws)->delete();
             }
         } finally {

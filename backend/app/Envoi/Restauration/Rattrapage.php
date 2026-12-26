@@ -11,6 +11,7 @@ use App\Envoi\Imap\BoitesFourreTout;
 use App\Envoi\Imap\ClasseRetour;
 use App\Envoi\Imap\ReleveImap;
 use App\Envoi\JourEnvoi;
+use App\Envoi\Reponses\DepartReponse;
 use App\Envoi\Sequence\DepotSequences;
 use App\Envoi\Sequence\Sequenceur;
 use App\Envoi\Serveur\ClientServeurEnvoiHmac;
@@ -229,6 +230,12 @@ final class Rattrapage
      */
     private function rejouerDepart(array $d, DateTimeImmutable $le): void
     {
+        if (isset($d['reponse'])) { // réponse écrite par une personne : ni inscription ni étape
+            $this->compterPlace((string) $d['ws'], (string) $d['cle'], DepartReponse::rejouer($d, $le->format('c')), $le);
+            $this->compte['departs_retrouves']++;
+
+            return;
+        }
         [$ws, $cle, $ins, $message, $depart] = [(string) $d['ws'], (string) $d['cle'], (object) $d['inscription'], (array) $d['message'], (array) $d['depart']];
         $inscrite = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('id', $ins->id)->exists();
         DB::table('envoi_injections_locales')->insertOrIgnore($d['injection'] ?? ['workspace_id' => $ws, 'cle_idempotence' => $cle, 'adaptateur' => 'smtp']);
@@ -255,6 +262,11 @@ final class Rattrapage
             Sequenceur::inscrireAuRegistre($ins, (int) $d['rang'], $le->format('c'));
             $this->compte['departs_retrouves']++;
         }
+        $this->compterPlace($ws, $cle, $id, $le);
+    }
+
+    private function compterPlace(string $ws, string $cle, string $id, DateTimeImmutable $le): void
+    {
         $jour = JourEnvoi::de($le); // la place compte dans le plafond de ce jour-là
         if ($this->depot->etatInjection($ws, $cle) === null) {
             $this->depot->reserverInjection($ws, $jour, $cle, $le);

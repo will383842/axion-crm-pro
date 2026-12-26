@@ -324,7 +324,7 @@ test('F10-7. la note sort dans l’export RGPD (art. 15)', function () {
     $this->actingAs(fgActeur($this->espaceA->id, 'operator'));
     $this->postJson("/api/v1/crm/persons/{$this->cle}/notes", ['texte' => 'Note pour export'])->assertStatus(201);
     $r = app(GdprPortabilityService::class)->export('alice@example.test');
-    $contenu = json_decode(Crypt::decryptString(Storage::disk('local')->get('gdpr-exports/' . $r['token'] . '.enc')), true, 512, JSON_THROW_ON_ERROR);
+    $contenu = json_decode(Crypt::decryptString(Storage::disk('local')->get('gdpr-exports/' . hash('sha256', $r['token']) . '.enc')), true, 512, JSON_THROW_ON_ERROR);
     expect(collect($contenu['activities'])->pluck('kind')->all())->toContain('note');
 });
 

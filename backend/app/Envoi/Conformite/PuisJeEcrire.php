@@ -45,8 +45,13 @@ final class PuisJeEcrire
         }
         $contactId = DB::table('contacts')->where('workspace_id', $workspaceId)->whereNull('deleted_at')->where('email', $adresse)->orderBy('id')->value('id');
         $fiche = $contactId === null ? null : (new LecteurFicheDb)->lire($workspaceId, (int) $contactId);
+        // m6 : la réponse est déjà « Non » ; un domaine ou un SIREN opposé DANS CET ESPACE est alors la raison à dire. Sans fiche, seul le registre
+        // de l'espace est lu : les listes communes diraient ce que d'autres espaces savent de l'adresse.
         if ($fiche === null) {
-            return ['peut' => false, 'motif' => MotifRegroupe::NON_VERIFIEE];
+            return ['peut' => false, 'motif' => RegistreOppositionManuel::refuse($workspaceId, $adresse, null) ? MotifRegroupe::OPPOSITION : MotifRegroupe::NON_VERIFIEE];
+        }
+        if (RegistreOppositionManuel::refuse($workspaceId, $fiche->email, $fiche->siren)) {
+            return ['peut' => false, 'motif' => MotifRegroupe::OPPOSITION];
         }
         if ($fiche->exclusion !== null) {
             return ['peut' => false, 'motif' => MotifRegroupe::de($fiche->exclusion)];

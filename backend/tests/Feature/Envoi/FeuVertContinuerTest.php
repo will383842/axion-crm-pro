@@ -199,6 +199,22 @@ test('avant la sortie des témoins, un vrai destinataire reste refusé même feu
     expect($r['bilan']['traites'])->toBe(1)->and($r['injecte'])->not->toBe('accepte')->and($this->kumo->appels)->toBe(0);
 });
 
+test('clé DKIM restée sans suite, puis mise en service et essai refaits : l’ancien accord arrête seul le chef et l’aiguilleur', function () {
+    fvcOuvrir($this->ws);
+    fvcRoutine($this->ws, $this->j);
+    // Demandée après l'accord, jamais reçue : le CRM est tombé. Tout est ensuite refait, sauf l'accord.
+    WorkspaceContext::run($this->ws, function (): void {
+        $le = fn (int $minutes): string => $this->j->subMinutes($minutes)->format('c');
+        DB::table('envoi_journal_commandes')->insert(['workspace_id' => $this->ws, 'commande' => ListeFeuVert::DKIM_DEMANDEE, 'auteur' => 'test', 'details' => '{"tentative":"essai"}', 'jour' => $this->j->format('Y-m-d'), 'cree_le' => $le(50)]);
+        DB::table('envoi_feu_vert_preuves')->insert(['workspace_id' => $this->ws, 'code' => ListeFeuVert::POINT_DKIM_POSEE, 'preuve' => 'Clé en service, preuve fictive', 'auteur' => 'test', 'fait' => true, 'cree_le' => $le(40)]);
+        DB::table('envoi_essais_blanc')->insert(['workspace_id' => $this->ws, 'auteur' => 'test', 'debut' => $le(30), 'fin' => $le(20), 'reussi' => true, 'etapes' => '[]']);
+    });
+    Carbon::setTestNow($this->j);
+    expect(app(ListeFeuVert::class)->motifsDeNePasContinuer($this->ws))->toBe(['feu_vert_anterieur_a_la_cle_dkim']);
+    $r = fvcCycle($this, $this->j);
+    expect($r['bilan']['traites'])->toBe(0)->and($r['injecte'])->toStartWith('attente')->and($this->kumo->appels)->toBe(0);
+});
+
 test('chaque frein arrête le chef ET l’aiguilleur, seul', function (string $motif, Closure $casser) {
     fvcOuvrir($this->ws);
     fvcRoutine($this->ws, $this->j);

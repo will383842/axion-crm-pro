@@ -11,7 +11,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { http, type HttpHandler } from 'msw';
+import { http, HttpResponse, type HttpHandler } from 'msw';
 
 import { ReponsesPage } from '@/features/envoi/reponses/ReponsesPage';
 import { demoDb } from '@/demo/base';
@@ -107,6 +107,30 @@ describe('ReponsesPage — boîte des réponses', () => {
     await waitFor(() => expect(corpsRecus).toHaveLength(1));
     expect(corpsRecus[0]).toMatchObject({ corps: 'Bonjour Paul, avec plaisir.' });
     expect(await screen.findByText('Bonjour Paul, avec plaisir.')).toBeInTheDocument();
+  });
+
+  it('envoi refusé par le serveur : sa vraie raison est dite, le texte reste, et le renvoi garde la même clé', async () => {
+    const user = userEvent.setup();
+    const cles: unknown[] = [];
+    const raison = 'Les messages partent entre 8 h et 19 h, heure de Paris. Votre réponse n’est pas partie : renvoyez-la pendant ces heures.';
+    await monter([http.post(api('/envoi/reponses/:id/repondre'), async ({ request }) => {
+      cles.push(((await request.clone().json()) as { cle_rejeu: string }).cle_rejeu);
+      return cles.length === 1 ? HttpResponse.json({ error: 'hors_horaires', message: raison }, { status: 409 }) : undefined;
+    })]);
+    const detail = await ouvrirPaul(user);
+    const champ = within(detail).getByRole('textbox', { name: 'Votre réponse' });
+    expect(champ).toHaveAccessibleDescription(/entre 8 h et 19 h.*messages du jour de la boîte/);
+    await user.type(champ, 'Bonjour Paul.');
+    const envoyer = within(detail).getByRole('button', { name: 'Envoyer la réponse' });
+    await user.click(envoyer);
+    expect(await within(detail).findByRole('alert')).toHaveTextContent(raison);
+    expect(champ).toHaveValue('Bonjour Paul.');
+    // Au clavier.
+    envoyer.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(cles).toHaveLength(2));
+    expect(cles[0]).toBe(cles[1]);
+    await waitFor(() => expect(champ).toHaveValue(''));
   });
 
   it('les raccourcis J et K passent d’une réponse à l’autre', async () => {

@@ -8,7 +8,7 @@ import { api } from '@/lib/api';
 import type { components } from '../api/pilotage';
 import { messageErreur } from '../infrastructure/composants/format';
 import { OngletsSante } from './OngletsSante';
-import { DecisionFeuVert } from './composants/DecisionFeuVert';
+import { DecisionFeuVert, useProprietaire } from './composants/DecisionFeuVert';
 import { Chargement, Panne, Vide } from './composants/Etats';
 import { avertissementDemo, ETAPE_SUIVANTE, libelleAvancement, libelleBloquants } from './feuVertLibelles';
 
@@ -24,6 +24,8 @@ const GROUPES: ReadonlyArray<[Point['groupe'], string]> = [
   ['temoins', 'Témoins'], ['conformite', 'Conformité'], ['exploitation', 'Exploitation'],
 ];
 const ETATS: Record<Point['etat'], string> = { fait: 'Fait', a_faire: 'À faire', attend_serveur_reel: 'Attend le serveur réel' };
+
+const RESERVE = 'Geste réservé au propriétaire de l’espace';
 
 const quand = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -71,8 +73,8 @@ function SaisiePreuve({ point, defaire = false, envoi, erreur, onEnvoyer, onAnnu
   );
 }
 
-function LignePoint({ p, saisie, confirme, envoi, erreur, onSaisir, onConfirmer, onFermer, onGeste }: {
-  p: Point; saisie: boolean; confirme: boolean; envoi: boolean; erreur: string | null;
+function LignePoint({ p, proprietaire, saisie, confirme, envoi, erreur, onSaisir, onConfirmer, onFermer, onGeste }: {
+  p: Point; /** `null` : droits pas encore lus. */ proprietaire: boolean | null; saisie: boolean; confirme: boolean; envoi: boolean; erreur: string | null;
   onSaisir: () => void; onConfirmer: () => void; onFermer: () => void; onGeste: (g: Omit<Geste, 'code'>) => void;
 }) {
   const manuel = p.nature === 'manuel';
@@ -90,10 +92,11 @@ function LignePoint({ p, saisie, confirme, envoi, erreur, onSaisir, onConfirmer,
         </span>
         {p.preuve ? <span className="block text-xs text-slate-700">Preuve : {p.preuve.texte} — par {p.preuve.par}, le {quand(p.preuve.le)}</span> : null}
       </span>
-      {manuel && p.preuve === null && !saisie ? (
+      {manuel && proprietaire === false ? <span className="text-xs text-slate-600 max-md:w-full">{RESERVE}</span> : null}
+      {manuel && proprietaire && p.preuve === null && !saisie ? (
         <Button variant="secondary" size="sm" className="min-h-11 md:min-h-8" aria-label={`Marquer fait : ${p.libelle}`} onClick={onSaisir}>Marquer fait</Button>
       ) : null}
-      {manuel && p.preuve !== null && !confirme ? (
+      {manuel && proprietaire && p.preuve !== null && !confirme ? (
         <Button variant="secondary" size="sm" className="min-h-11 md:min-h-8" aria-label={`Défaire : ${p.libelle}`} onClick={onConfirmer}>Défaire</Button>
       ) : null}
       {confirme ? <SaisiePreuve point={p} defaire envoi={envoi} erreur={erreur} onAnnuler={onFermer} onEnvoyer={(t) => onGeste({ fait: false, preuve: t })} /> : null}
@@ -105,6 +108,7 @@ function LignePoint({ p, saisie, confirme, envoi, erreur, onSaisir, onConfirmer,
 
 export function FeuVertPage() {
   const qc = useQueryClient();
+  const proprietaire = useProprietaire();
   const [saisie, setSaisie] = useState<string | null>(null);
   const [confirme, setConfirme] = useState<string | null>(null);
   const [erreur, setErreur] = useState<{ code: string; message: string } | null>(null);
@@ -135,7 +139,7 @@ export function FeuVertPage() {
                     <ul className="divide-y divide-slate-100">
                       {points.map((p) => (
                         <LignePoint
-                          key={p.code} p={p} saisie={saisie === p.code} confirme={confirme === p.code}
+                          key={p.code} p={p} proprietaire={proprietaire} saisie={saisie === p.code} confirme={confirme === p.code}
                           envoi={marquer.isPending && marquer.variables?.code === p.code}
                           erreur={erreur?.code === p.code ? erreur.message : null}
                           onSaisir={() => { setErreur(null); setConfirme(null); setSaisie(p.code); }}

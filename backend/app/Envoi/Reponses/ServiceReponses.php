@@ -8,16 +8,20 @@ use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Envoi\Desinscription\EnregistrerOpposition;
 use App\Envoi\Desinscription\OpposerAdresse;
 use App\Envoi\Desinscription\VerrouDuRefus;
+use App\Envoi\Imap\InscriptionsDuRetour;
+use App\Envoi\Registre\CleEmpreinteAbsente;
 use App\Envoi\Registre\EmpreinteRegistre;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
+use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Lecture et gestes sur les réponses (R12). Aucun envoi, jamais : « répondre » reste fermé (409 au contrôleur).
+ * Lecture et gestes sur les réponses (R12). Aucun envoi ici : « répondre » part par {@see EnvoiReponse}, qui réserve et confirme son départ ici.
  * Un geste humain « stop » met l'adresse à l'écart (`EnregistrerOpposition` puis ses effets), sans rien effacer.
  * Chaque geste prend un verrou consultatif PAR RÉPONSE : deux gestes simultanés se suivent.
  *
@@ -33,6 +37,11 @@ final class ServiceReponses
 
     /** Journal des commandes : ce départ a été confirmé, il est peut-être parti. */
     private const CONFIRMEE = 'reponse_confirmee';
+
+    /** Une réponse partie depuis moins longtemps, d'un collègue, retient celle qu'on écrit. */
+    public const MINUTES_COLLEGUE = 10;
+
+    private const MINUTES_SANS_CONFIRMATION = 10;
 
     /** Attente la plus longue d'un verrou pendant une réservation ou une confirmation. */
     private const ATTENTE_MAX = '1s';
@@ -141,7 +150,7 @@ final class ServiceReponses
                 return;
             }
             if ($classement === 'stop') {
-                foreach (self::aOpposer($l) as $empreinte) {
+                foreach ($this->aOpposer($ws, $l) as $empreinte) {
                     $this->opposer($ws, $empreinte);
                 }
             }
@@ -232,19 +241,36 @@ final class ServiceReponses
 
     /**
      * Réserve le départ d'une réponse : contrôle d'opposition et départ `en_cours` dans la MÊME transaction, sous les verrous des refus de
-     * cette personne ({@see VerrouDuRefus}). N'envoie rien, et rien ne l'appelle tant que les envois sont fermés. À l'ouverture : l'appeler, puis
+     * cette personne ({@see VerrouDuRefus}). N'envoie rien. À appeler, puis
      * {@see self::confirmerDepart()} juste avant l'injection : un STOP arrivé pendant la réservation attend son tour, et ne se voit que là.
      *
-     * @return array{0: string, 1: ?string} [`reserve`, clé du départ], ou [issue déjà connue de cette clé | code de `RefusDeRepondre::PHRASES`, null]
+     * @param  bool  $uneSeuleALaFois  refuse aussi le MÊME texte déjà parti, ou peut-être parti, sous une autre clé (page rechargée après une réponse perdue) ou en
+     *                                 réponse à un autre message de la même adresse ({@see EchangesEnvoyes::memeTexte()}), et tout texte tant qu'une autre réponse est en route ({@see self::autreReponse()})
+     * @return array{0: string, 1: ?string} [`reserve`, clé du départ], ou [issue déjà connue de cette clé | `deja_envoye` | `reponse_en_cours` | `collegue_a_repondu` | code de `RefusDeRepondre::PHRASES`, null]
      *
      * @throws \LogicException appelée dans une transaction déjà ouverte
      */
-    public function reserverDepart(string $ws, string $userId, int $id, string $cleRejeu, string $corps): array
+    public function reserverDepart(string $ws, string $userId, int $id, string $cleRejeu, string $corps, bool $uneSeuleALaFois = false): array
     {
-        return $this->sousVerrou($ws, $id, function () use ($ws, $userId, $id, $cleRejeu, $corps): array {
+        return $this->sousVerrou($ws, $id, function () use ($ws, $userId, $id, $cleRejeu, $corps, $uneSeuleALaFois): array {
+            $a = $this->destinataire($ws, $id, verrouiller: true);
+            if ($a === null) {
+                return [RefusDeRepondre::ILLISIBLE, null];
+            }
+            if ($uneSeuleALaFois) {
+                $this->abandonnerJamaisConfirmes($ws, $id, $a);
+            }
             $issue = EchangesEnvoyes::issue($ws, $id, $cleRejeu, $corps);
             if ($issue !== null && $issue !== 'abandonne') {
                 return [$issue, null];
+            }
+            $jumeau = $uneSeuleALaFois ? EchangesEnvoyes::memeTexte($ws, $id, $corps, $a) : null;
+            if ($jumeau !== null) {
+                return [$jumeau === 'parti' ? 'deja_envoye' : 'en_cours', null];
+            }
+            $autre = $uneSeuleALaFois ? $this->autreReponse($ws, $id, $userId) : null;
+            if ($autre !== null) {
+                return [$autre, null];
             }
             $refus = $this->refusDeRepondre($ws, $id, verrouiller: true);
             $l = $this->ligne($ws, $id);
@@ -257,10 +283,84 @@ final class ServiceReponses
                 return ['abandonne', null];
             }
             DB::table('envoi_departs')->insert(['workspace_id' => $ws, 'user_id' => $userId, 'cle_depart' => $libre, 'empreinte_message' => EchangesEnvoyes::empreinteTexte($cles[0], $corps),
-                'empreinte_destinataire' => EmpreinteRegistre::calculer($ws, Crypt::decryptString($l->expediteur_chiffre))]);
+                'empreinte_destinataire' => $a]);
 
             return ['reserve', $libre];
         }) ?? [RefusDeRepondre::ILLISIBLE, null];
+    }
+
+    /** L'issue du même texte vers cette personne ({@see EchangesEnvoyes::memeTexte()}). Lecture seule. */
+    public function memeTexte(string $ws, int $id, string $corps): ?string
+    {
+        return WorkspaceContext::run($ws, fn (): ?string => ($a = $this->destinataire($ws, $id)) === null ? null : EchangesEnvoyes::memeTexte($ws, $id, $corps, $a));
+    }
+
+    /**
+     * Les départs sans issue qui retiendraient ce texte : tous ceux de cette réponse, et le même texte vers la même adresse. Lecture seule.
+     *
+     * @return list<\stdClass> `cle_depart`, `empreinte_message`, `maj_le` (l'essai)
+     */
+    public function sansIssue(string $ws, int $id, string $corps): array
+    {
+        return WorkspaceContext::run($ws, function () use ($ws, $id, $corps): array {
+            $a = $this->destinataire($ws, $id);
+
+            return array_values(DB::table('envoi_departs')->where('workspace_id', $ws)->where('issue', 'en_cours')->whereRaw("starts_with(cle_depart, 'reponse-')")
+                ->where(static fn (Builder $q) => $q->whereRaw('starts_with(cle_depart, ?)', [EchangesEnvoyes::cleReponse($id, '')])->orWhere('empreinte_destinataire', $a ?? ''))->orderBy('id')
+                ->get(['cle_depart', 'empreinte_message', 'maj_le'])->filter(static fn (\stdClass $d): bool => str_starts_with((string) $d->cle_depart, EchangesEnvoyes::cleReponse($id, '')) || EchangesEnvoyes::estCeTexte($d, $corps))->all());
+        });
+    }
+
+    /**
+     * L'empreinte, au registre, de l'adresse à qui cette réponse serait envoyée ; null : illisible.
+     *
+     * @param  bool  $verrouiller  un seul départ à la fois se réserve, se confirme ou s'abandonne pour cette adresse, quel que soit le message auquel on répond
+     */
+    private function destinataire(string $ws, int $id, bool $verrouiller = false): ?string
+    {
+        try {
+            $l = $this->ligne($ws, $id);
+            $a = $l === null ? null : EmpreinteRegistre::calculer($ws, Crypt::decryptString($l->expediteur_chiffre));
+        } catch (DecryptException|CleEmpreinteAbsente) {
+            return null;
+        }
+        if ($a !== null && $verrouiller) {
+            VerrouDuRefus::prendre('envoi_reponse_vers|' . $ws . '|' . $a);
+        }
+
+        return $a;
+    }
+
+    /** Les départs de cette réponse, toutes clés confondues. */
+    private function departs(string $ws, int $id): Builder
+    {
+        return DB::table('envoi_departs')->where('workspace_id', $ws)->whereRaw('starts_with(cle_depart, ?)', [EchangesEnvoyes::cleReponse($id, '')]);
+    }
+
+    /**
+     * Une autre réponse est en route pour cette personne ; à lire sous le verrou de la réponse. Issue inconnue : bloque jusqu'à être connue. Partie
+     * depuis peu, d'un collègue : il n'a pas pu la lire avant d'écrire. Le complément de la même personne passe. Horloge de la base, qui date `maj_le`.
+     */
+    private function autreReponse(string $ws, int $id, string $userId): ?string
+    {
+        if ($this->departs($ws, $id)->where('issue', 'en_cours')->exists()) {
+            return 'reponse_en_cours';
+        }
+
+        return $this->departs($ws, $id)->where('issue', 'parti')->where('user_id', '<>', $userId)
+            ->whereRaw('maj_le > now() - make_interval(mins => ?)', [self::MINUTES_COLLEGUE])->exists() ? 'collegue_a_repondu' : null;
+    }
+
+    /**
+     * Processus arrêté entre la réservation et la confirmation : rien n'est parti (l'appel vient après), et rien ne partira (`confirmerDepart` refuse un
+     * départ abandonné, sous le même verrou d'adresse). Sans cela, il bloquerait la conversation, ou ce texte vers cette adresse, pour toujours.
+     */
+    private function abandonnerJamaisConfirmes(string $ws, int $id, string $destinataire): void
+    {
+        DB::table('envoi_departs')->where('workspace_id', $ws)->where(static fn (Builder $q) => $q->whereRaw('starts_with(cle_depart, ?)', [EchangesEnvoyes::cleReponse($id, '')])
+            ->orWhere(static fn (Builder $q) => $q->where('empreinte_destinataire', $destinataire)->whereRaw("starts_with(cle_depart, 'reponse-')")))->where('issue', 'en_cours')->whereRaw('maj_le < now() - make_interval(mins => ?)', [self::MINUTES_SANS_CONFIRMATION])
+            ->whereNotExists(static fn ($q) => $q->selectRaw('1')->from('envoi_journal_commandes as j')->where('j.workspace_id', $ws)->where('j.commande', self::CONFIRMEE)->whereColumn('j.cle_idempotence', 'envoi_departs.cle_depart'))
+            ->update(['issue' => 'abandonne', 'motif_abandon' => 'jamais_confirme']);
     }
 
     /**
@@ -274,6 +374,7 @@ final class ServiceReponses
     public function confirmerDepart(string $ws, int $id, string $cleDepart): ?string
     {
         $rendu = $this->sousVerrou($ws, $id, function () use ($ws, $id, $cleDepart): string {
+            $this->destinataire($ws, $id, verrouiller: true);
             $depart = DB::table('envoi_departs')->where('workspace_id', $ws)->where('cle_depart', $cleDepart)->where('issue', 'en_cours');
             if (! str_starts_with($cleDepart, EchangesEnvoyes::cleReponse($id, '')) || ! $depart->exists()) {
                 return RefusDeRepondre::ILLISIBLE;
@@ -328,7 +429,34 @@ final class ServiceReponses
     public function refusDeRepondre(string $ws, int $id, bool $verrouiller = false): ?string
     {
         return WorkspaceContext::run($ws, fn (): ?string => ($l = $this->ligne($ws, $id)) === null
-            ? RefusDeRepondre::ILLISIBLE : (new RefusDeRepondre($this->effets))->motif($ws, $l, fn (array $personnes): array => $this->adressesDesPersonnes($ws, $personnes), $verrouiller));
+            ? RefusDeRepondre::ILLISIBLE : (new RefusDeRepondre($this->effets))->motif($ws, $l, fn (array $personnes): array => $this->adressesDesPersonnes($ws, $personnes), fn (): array => $this->maillons($ws, $l), $verrouiller));
+    }
+
+    /**
+     * Les réponses reçues avant celle-ci dans la même conversation, rattachements à la main compris.
+     *
+     * @param  LigneReponse  $l
+     * @return list<LigneReponse>
+     */
+    private function maillons(string $ws, object $l): array
+    {
+        $injection = $this->injectionDe($ws, $l);
+        $ids = $injection === null ? [] : (new InscriptionsDuRetour)->maillons($ws, $injection);
+
+        return $ids === [] ? [] : array_values(DB::select('SELECT * FROM (' . self::BASE . ') x WHERE id = ANY(?::bigint[])', [$ws, '{' . implode(',', $ids) . '}']));
+    }
+
+    /**
+     * Le message auquel cette réponse répond : dit par la relève, sinon rattaché à la main.
+     *
+     * @param  LigneReponse  $l
+     */
+    private function injectionDe(string $ws, object $l): ?string
+    {
+        $injection = DB::table('envoi_evenements')->where('workspace_id', $ws)->where('id', $l->evenement_id)->value('id_injection')
+            ?? DB::table('envoi_rattachements')->where('workspace_id', $ws)->where('evenement_id', $l->evenement_id)->orderByDesc('id')->value('id_injection');
+
+        return is_string($injection) && $injection !== '' ? $injection : null;
     }
 
     /**
@@ -361,6 +489,30 @@ final class ServiceReponses
     public function resumeDe(string $ws, int $id): ?array
     {
         return WorkspaceContext::run($ws, fn (): ?array => ($l = $this->ligne($ws, $id)) === null ? null : $this->resume($ws, $l));
+    }
+
+    /**
+     * Ce qu'il faut pour écrire à la personne, lu de la réponse reçue et d'elle seule. `sur` : l'adresse enregistrée est bien celle qui a écrit.
+     *
+     * @return array{a: string, sur: bool, objet: string, boite: object{id: string, adresse: string, etat: string}|null, injection: ?string, contact_id: ?int, entreprise_id: ?int}|null
+     */
+    public function pourEcrire(string $ws, int $id): ?array
+    {
+        return WorkspaceContext::run($ws, function () use ($ws, $id): ?array {
+            $l = $this->ligne($ws, $id);
+            if ($l === null) {
+                return null;
+            }
+            /** @var object{id: string, adresse: string, etat: string}|null $boite */
+            $boite = $l->boite_id === null ? null : DB::table('envoi_boites')->where('workspace_id', $ws)->where('id', $l->boite_id)->first(['id', 'adresse', 'etat']);
+            $inscription = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('id', $this->effets->conversation($ws, $l))->orderBy('id')->first(['contact_id', 'entreprise_id']);
+            $contact = $l->contact_id ?? $inscription?->contact_id;
+            $entreprise = $l->contact_id === null ? $inscription?->entreprise_id : DB::table('contacts')->where('workspace_id', $ws)->where('id', $l->contact_id)->select(['company_id', 'deleted_at'])->value('company_id');
+            $a = Crypt::decryptString($l->expediteur_chiffre);
+
+            return ['a' => $a, 'sur' => DepartReponse::memeAdresse($a, (string) $l->emp_evt), 'objet' => Crypt::decryptString($l->objet_chiffre), 'boite' => $boite,
+                'injection' => $this->injectionDe($ws, $l), 'contact_id' => $contact === null ? null : (int) $contact, 'entreprise_id' => $entreprise === null ? null : (int) $entreprise];
+        });
     }
 
     /** @return LigneReponse|null */
@@ -435,7 +587,7 @@ final class ServiceReponses
                 throw new \DomainException(self::STOP_DEFINITIF);
             }
             if ($classement === 'stop') {
-                foreach (self::aOpposer($l) as $empreinte) {
+                foreach ($this->aOpposer($ws, $l) as $empreinte) {
                     $this->opposer($ws, $empreinte);
                 }
             }
@@ -583,14 +735,19 @@ final class ServiceReponses
     }
 
     /**
-     * Les adresses qu'un STOP ferme, dans un seul ordre : deux STOP qui se croisent prennent leurs verrous de la même façon.
+     * Les adresses qu'un STOP ferme : qui a écrit, à qui on avait écrit et, après une de nos réponses, toutes celles de la conversation. Dans un seul ordre : deux STOP
+     * qui se croisent prennent leurs verrous de la même façon.
      *
      * @param  LigneReponse  $l
      * @return list<string>
      */
-    private static function aOpposer(object $l): array
+    private function aOpposer(string $ws, object $l): array
     {
-        $empreintes = array_unique(array_filter([(string) $l->emp_evt, (string) $l->emp_dest]));
+        // Le message répond à l'une de NOS réponses : `emp_dest` n'est plus la première adresse. Un message rattaché à la main à l'envoi d'un collègue, lui, n'oppose pas le collègue.
+        $injection = DB::table('envoi_evenements')->where('workspace_id', $ws)->where('id', $l->evenement_id)->value('id_injection');
+        $fermes = is_string($injection) ? (new InscriptionsDuRetour)->aOpposer($ws, $injection) : null;
+        $conversation = $fermes !== null && $fermes['suite'] ? $fermes['adresses'] : [];
+        $empreintes = array_values(array_unique(array_filter(array_map(static fn (mixed $e): string => trim((string) $e), [$l->emp_evt, $l->emp_dest, ...$conversation]))));
         sort($empreintes);
 
         return $empreintes;

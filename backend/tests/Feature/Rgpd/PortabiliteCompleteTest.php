@@ -42,7 +42,7 @@ function espacePort(string $prefixe = 'port'): string
 /** Rend le contenu déchiffré de l'export. */
 function contenuExporte(array $resultat): array
 {
-    $chemin = 'gdpr-exports/' . $resultat['token'] . '.enc';
+    $chemin = 'gdpr-exports/' . hash('sha256', $resultat['token']) . '.enc';
     $chiffre = Storage::disk('local')->get($chemin);
 
     return json_decode(Crypt::decryptString($chiffre), true, 512, JSON_THROW_ON_ERROR);

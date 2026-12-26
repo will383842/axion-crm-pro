@@ -29,7 +29,8 @@ final class EnvoiRetraitsDemandes
     public function __construct(private readonly CommandeurServeur $commandeur, private readonly JournalCommandes $journal) {}
 
     /**
-     * Les `id_injection` kumo réservés (clé `seq-<inscription>-<étape>`) des inscriptions de cette empreinte, moins de 30 jours.
+     * Les `id_injection` kumo réservés (clé `seq-<inscription>-<étape>`) des inscriptions de cette empreinte, et ceux des réponses
+     * écrites à cette adresse (clé `reponse-<réponse>-…`), moins de 30 jours.
      * Inclut les injections réservées mais pas encore postées. Aucune adresse lue. Espace explicite ET contexte d'espace.
      *
      * @return list<string>
@@ -44,8 +45,11 @@ final class EnvoiRetraitsDemandes
                       AND l.cle_idempotence ~ ('^seq-' || i.id::text || '-[1-3]$')
                  WHERE l.workspace_id = ? AND i.workspace_id = ? AND i.empreinte_adresse = ?
                    AND l.adaptateur = 'kumo' AND l.cree_le > now() - interval '30 days'
-                 ORDER BY l.id_injection LIMIT " . ClientServeurEnvoiHmac::MAX_CIBLES_RETRAIT,
-                [$workspaceId, $workspaceId, $empreinteAdresse],
+                 UNION SELECT l.id_injection FROM envoi_reponses r
+                 JOIN envoi_injections_locales l ON l.workspace_id = r.workspace_id AND starts_with(l.cle_idempotence, 'reponse-' || r.id::text || '-')
+                 WHERE r.workspace_id = ? AND r.empreinte_expediteur = ? AND l.adaptateur = 'kumo' AND l.cree_le > now() - interval '30 days'
+                 ORDER BY id_injection LIMIT " . ClientServeurEnvoiHmac::MAX_CIBLES_RETRAIT,
+                [$workspaceId, $workspaceId, $empreinteAdresse, $workspaceId, $empreinteAdresse],
             ),
         )));
     }

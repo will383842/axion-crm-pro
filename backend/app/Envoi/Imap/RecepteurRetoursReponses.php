@@ -19,7 +19,7 @@ final class RecepteurRetoursReponses implements RecepteurRetours
             $retour->cle,
             (string) $retour->objet,
             (string) $retour->extrait,
-            $retour->adresseExpediteur ?? $retour->adresse,
+            $retour->auteur ?? $retour->adresseExpediteur ?? $retour->adresse,
             $retour->classe->value,
         );
     }

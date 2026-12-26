@@ -38,6 +38,8 @@ export const FICHE_ABSENTE = 'Rien n’a été classé : la fiche de cette répo
 export const STOP_SANS_LISTE = 'Aucun STOP n’est enregistré : la liste n’était pas affichée. Choisissez la réponse, puis recommencez.';
 export const PERDU_CLASSEMENT = 'Regardez si la réponse est encore à traiter avant de recommencer.';
 export const PERDU_ENVOI = 'Regardez les échanges de cette réponse avant de recommencer : votre réponse pourrait partir deux fois.';
+/** Les règles d'envoi qui valent aussi pour une réponse écrite à la main (celles de la passerelle). */
+export const REGLE_REPONSE = 'Part entre 8 h et 19 h, heure de Paris, et compte dans les messages du jour de la boîte.';
 export const ENVOI_NON_VERIFIE = 'Rien n’est parti : nous n’avons pas pu vérifier où en est cette réponse. Réessayez dans un instant.';
 export const STOP_EN_COURS = 'Rien n’est parti : un STOP est en cours pour cette personne.';
 export const TEXTE_CHANGE = 'Rien n’est parti : votre texte a changé pendant la vérification. Relisez-le, puis envoyez-le de nouveau.';

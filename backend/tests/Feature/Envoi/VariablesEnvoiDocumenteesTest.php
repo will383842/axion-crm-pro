@@ -123,18 +123,55 @@ it('documente PASSERELLE_KUMO_URL en marqueur dans RUNBOOK.md, sans vraie valeur
         ->and(preg_match('/PASSERELLE_KUMO_URL=(?!<)\S/', $texte))->toBe(0);
 });
 
-// ENV-JOURJ-N : procédure pour 12 domaines et 3 IP, en lot, avec un modèle de tableau de suivi (sans valeur réelle).
-it('couvre 12 domaines et 3 IP avec les commandes en lot et le tableau de suivi', function () {
+// ENV-JOURJ-N : procédure pour 10 domaines (7 entreprises, 2 réseau, 1 secours) et 3 IP, en lot, avec un modèle de
+// tableau de suivi (sans valeur réelle). Le lot ne relie que les 8 domaines de l'espace de prospection.
+it('couvre 10 domaines et 3 IP avec les commandes en lot et le tableau de suivi', function () {
     $texte = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
 
-    foreach (range(1, 12) as $n) {
-        expect(preg_match_all("/^<DOMAINE_ENVOI_{$n}> <IP_ENVOI_[123]>$/m", $texte))->toBe(1, "paire du domaine {$n}")
-            ->and(substr_count($texte, "| {$n} | `<DOMAINE_ENVOI_{$n}>`"))->toBe(1, "ligne de suivi du domaine {$n}");
+    foreach (range(1, 10) as $n) {
+        expect(substr_count($texte, "| {$n} | `<DOMAINE_ENVOI_{$n}>`"))->toBe(1, "ligne de suivi du domaine {$n}");
     }
+    foreach (range(1, 8) as $n) {
+        $ip = $n <= 4 ? 1 : 2;
+        expect(preg_match_all("/^<DOMAINE_ENVOI_{$n}> <IP_ENVOI_{$ip}>$/m", $texte))->toBe(1, "paire du domaine {$n}");
+    }
+    // Les domaines du réseau (9 et 10) ne sont jamais reliés par le lot de la prospection ; il n'y a ni 11e ni 12e.
+    expect($texte)->not->toMatch('/^<DOMAINE_ENVOI_(9|10)> <IP_ENVOI_/m')
+        ->not->toMatch('/<DOMAINE_ENVOI_1[12]>/')
+        ->toContain('v=spf1 -all')->toContain('p=reject');
     foreach (['envoi:ip-inventaire', 'envoi:domaine-ip', 'envoi:domaine-adaptateur', '## Commandes en lot', '## Tableau de suivi'] as $morceau) {
         expect($texte)->toContain($morceau);
     }
     expect(array_keys(Artisan::all()))->toContain('envoi:ip-inventaire', 'envoi:domaine-ip', 'envoi:domaine-adaptateur');
+});
+
+// D1 : les réglages d'alerte se vérifient avant d'ouvrir ; ils sont documentés comme ceux de l'envoi.
+it('documente les réglages d’alerte dans .env.example (éteints) et dans JOUR-J.md', function () {
+    $config = (string) file_get_contents(dirname(__DIR__, 3) . '/config/alertes.php');
+    preg_match_all("/env\(\s*'(ALERTES_[A-Z0-9_]+)'/", $config, $m);
+    $exemple = (string) file_get_contents(x9Racine() . '/.env.example');
+    $jourj = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
+
+    expect(count($m[1]))->toBeGreaterThanOrEqual(4);
+    foreach ($m[1] as $variable) {
+        expect($exemple)->toMatch('/^' . $variable . '=/m')
+            ->and($jourj)->toContain($variable);
+    }
+    expect($exemple)->toMatch('/^ALERTES_CONSOLE_EMAIL_ACTIVES=false$/m');
+});
+
+// D1 : un réglage cité par la procédure est lu par le CRM (config/) : rien d'inventé.
+it('ne cite dans JOUR-J.md que des réglages ENVOI_, ALERTES_, LISTES_ et CRM_ lus par config/', function () {
+    $lus = [];
+    foreach (glob(dirname(__DIR__, 3) . '/config/*.php') ?: [] as $fichier) {
+        preg_match_all("/env\(\s*'([A-Z0-9_]+)'/", (string) file_get_contents($fichier), $m);
+        $lus = [...$lus, ...$m[1]];
+    }
+    $texte = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
+    preg_match_all('/(?<![A-Za-z0-9_])((?:ENVOI|ALERTES|LISTES|CRM)_[A-Z0-9_]*[A-Z0-9])(?![A-Za-z0-9_*])/', $texte, $m);
+    $cites = array_values(array_unique($m[1]));
+
+    expect(count($cites))->toBeGreaterThanOrEqual(29)->and(array_values(array_diff($cites, $lus)))->toBe([]);
 });
 
 it('ne met dans JOUR-J.md aucune IP hors documentation', function () {

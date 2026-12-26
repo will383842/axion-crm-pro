@@ -6,6 +6,7 @@ use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Orchestration\PorteEnvoiReelle;
 use App\Envoi\Sequence\FenetreHoraire;
 use App\Envoi\Sequence\JoursOuvres;
+use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Support\WorkspaceContext;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -23,7 +24,10 @@ final class ReetalementStock
 
     public const LIMITE = 500;
 
-    public function __construct(private readonly PorteEnvoiReelle $porte, private readonly DepotSocle $socle) {}
+    /** Fenêtre du « déjà prévu », en jours civils : le surplus d'une borne de domaine peut aller bien au-delà de l'horizon. */
+    private const FENETRE_PREVU_JOURS = 36500;
+
+    public function __construct(private readonly PorteEnvoiReelle $porte, private readonly DepotSocle $socle, private readonly BorneDomaine $bornes) {}
 
     /** @return int nombre d'échéances déplacées */
     public function reetaler(string $ws, DateTimeImmutable $maintenant): int
@@ -63,24 +67,46 @@ final class ReetalementStock
         foreach ($lignes as $l) {
             $parSequence[(string) $l->sequence_id][] = $l;
         }
-        $deja = $this->dejaParJour($ws, $maintenant, array_values(array_map(static fn ($l): string => (string) $l->id, $lignes)));
+        $deplaces = array_values(array_map(static fn ($l): string => (string) $l->id, $lignes));
+        $deja = $this->dejaParJour($ws, $maintenant, $deplaces);
+        $parDomaine = $this->bornes->prevuParDomaine($ws, $maintenant, $deplaces, self::FENETRE_PREVU_JOURS);
+        $faits = SourceExpeditionDb::faitsDesBoites($ws);
         $apresHorizon = $this->premierJourApresHorizon($maintenant);
         $deplacees = 0;
         foreach ($parSequence as $sequence => $inscriptions) {
             $f = json_decode((string) $inscriptions[0]->fenetre, true);
             $fenetre = new FenetreHoraire((int) ($f['debut'] ?? 9), (int) ($f['fin'] ?? 17));
             $ids = array_map(static fn ($l): string => (string) $l->id, $inscriptions);
-            $nouvelles = EtalementEcheances::repartir($fenetre, $maintenant, $maintenant, $p, $deja, $ids, $sequence);
+            $boites = $this->boitesDeLaSequence($ws, $sequence);
+            $borne = $this->bornes->pour($ws, $boites, $maintenant);
+            $domaine = $borne['domaine'] ?? $this->bornes->domaineDeLaSequence($ws, $sequence, $faits) ?? $this->bornes->domaineParDefaut($ws);
+            [$parJour, $prises] = $borne === null ? [$p, $deja] : BorneDomaine::combiner($p, $borne['quota'], $deja, $parDomaine[$domaine] ?? []);
+            $nouvelles = $parJour === 0 ? [] : EtalementEcheances::repartir($fenetre, $maintenant, $maintenant, $parJour, $prises, $ids, $sequence);
+            // Borne de domaine : le surplus continue, horizon après horizon, sous les deux mêmes bornes (chaque tour avance : la boucle finit).
+            $depuis = $apresHorizon;
+            while ($borne !== null && $parJour > 0 && count($nouvelles) < count($ids)) {
+                $restantes = array_values(array_diff($ids, array_keys($nouvelles)));
+                $nouvelles += EtalementEcheances::repartir($fenetre, $maintenant, $depuis, $parJour, $prises, $restantes, $sequence);
+                $depuis = $this->premierJourApresHorizon($depuis);
+            }
             foreach ($ids as $id) {
                 // Hors horizon : premier jour ouvré APRÈS l'horizon, à une heure irrégulière (elles seront reprises).
                 $quand = $nouvelles[$id] ?? $this->heureIrreguliere($fenetre, $apresHorizon, $sequence . '|' . $id);
                 $deplacees += DB::update("UPDATE envoi_inscriptions SET prochaine_echeance = ? WHERE workspace_id = ? AND id = ? AND statut = 'active'", [$quand->format('c'), $ws, $id]);
                 $jour = $quand->setTimezone(new DateTimeZone(JoursOuvres::FUSEAU))->format('Y-m-d');
                 $deja[$jour] = ($deja[$jour] ?? 0) + 1;
+                $parDomaine[$domaine][$jour] = ($parDomaine[$domaine][$jour] ?? 0) + 1;
             }
         }
 
         return $deplacees;
+    }
+
+    /** La colonne `boites` de la campagne de la séquence. */
+    private function boitesDeLaSequence(string $ws, string $sequence): string
+    {
+        return (string) DB::table('envoi_sequences as s')->join('envoi_campagnes as c', fn ($j) => $j->on('c.id', '=', 's.campagne_id')->on('c.workspace_id', '=', 's.workspace_id'))
+            ->where('s.workspace_id', $ws)->where('s.id', $sequence)->value('c.boites');
     }
 
     /**
@@ -97,7 +123,7 @@ final class ReetalementStock
             "SELECT to_char(prochaine_echeance AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, count(*) AS n
                FROM envoi_inscriptions WHERE workspace_id = ? AND statut = 'active' AND prochaine_echeance >= ? AND prochaine_echeance < ?
                 AND NOT (id = ANY (?::uuid[])) GROUP BY 1",
-            [$ws, $debut->format('c'), $debut->modify('+60 days')->format('c'), '{' . implode(',', $exclues) . '}'],
+            [$ws, $debut->format('c'), $debut->modify('+' . self::FENETRE_PREVU_JOURS . ' days')->format('c'), '{' . implode(',', $exclues) . '}'],
         );
         foreach ($lignes as $l) {
             $par[(string) $l->jour] = (int) $l->n;

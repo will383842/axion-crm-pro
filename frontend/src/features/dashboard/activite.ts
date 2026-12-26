@@ -93,6 +93,7 @@ export const EVENEMENTS: Record<string, string> = {
   'company.archived': 'Fiche archivée',
   'media.entreprise.rattachee': 'Médias rattachés à leur entreprise',
   'envoi.recherche': 'Recherche d’un envoi par adresse',
+  'envoi.conversation_coupee': 'Envoi : message reçu dans une conversation trop longue ou en boucle, début non relu',
   'company.relation.saisie': 'Relation saisie à la main',
   'company.presse_media_incertain_reparee': 'Fiche presse incertaine corrigée',
   'company.presse_provenance_levee': 'Marque de provenance presse retirée',

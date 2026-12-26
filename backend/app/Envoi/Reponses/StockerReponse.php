@@ -11,14 +11,14 @@ use Illuminate\Support\Facades\DB;
 /**
  * Stocke le TEXTE d'une réponse reçue (R12), chiffré. Une ligne par événement (rejeu = sans effet).
  * Seules les classes « réponse humaine », « réponse automatique », « désinscription » et « hostile » sont gardées :
- * jamais un rebond. Extrait en texte seul (balises retirées), 4 000 caractères au plus, aucune pièce jointe.
+ * et la demande de validation d'un filtre anti-spam ; jamais un rebond. Extrait en texte seul (balises retirées), 4 000 caractères au plus, aucune pièce jointe.
  * Le classement posé ici est celui du CLASSIFICATEUR : une suggestion, jamais un geste humain ; seul un classement par règles sans
  * équivoque (ClasseurReponses::CONFIANCE_REGLES) sort la réponse du frein humain, avec ses effets (opposition, arrêt, report).
  * Conservation : cinq ans après réception, sans suppression (règle S8).
  */
 final class StockerReponse
 {
-    public const CLASSES = ['reponse_humaine', 'auto_reponse', 'desinscription', 'hostile'];
+    public const CLASSES = ['reponse_humaine', 'auto_reponse', 'desinscription', 'hostile', 'validation_demandee'];
 
     /** Confiance à partir de laquelle un « stop » automatique est proposé (en dessous : jamais « stop »). */
     public const CONFIANCE_STOP = 90;
@@ -29,6 +29,7 @@ final class StockerReponse
         'auto_reponse' => ['absence', 70],
         'hostile' => ['refus', 60],
         'reponse_humaine' => ['a_rattacher', 0],
+        'validation_demandee' => ['a_rattacher', 0], // texte montré dans « À valider » seulement (hors de la file des réponses et du frein)
     ];
 
     /** @return bool vrai si une ligne a été écrite */

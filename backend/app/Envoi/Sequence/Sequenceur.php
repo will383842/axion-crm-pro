@@ -33,6 +33,7 @@ use App\Envoi\Message\ValeursVariables;
 use App\Envoi\Message\VariablesMessage;
 use App\Envoi\Registre\EmpreinteRegistre;
 use App\Envoi\Registre\GardeDepart;
+use App\Envoi\Reponses\ValidationsExpediteur;
 use App\Envoi\Restauration\JournalHorsBase;
 use App\Envoi\Restauration\JournalOccupe;
 use App\Envoi\Serveur\ServeurEnvoiRefuse;
@@ -176,6 +177,7 @@ final class Sequenceur
         $ids = DB::table('envoi_inscriptions AS i')->where('i.workspace_id', $ws)->where('i.statut', 'active')
             ->where('i.prochaine_echeance', '<=', $maintenant->format('c'))
             ->whereRaw("COALESCE((SELECT g.geste FROM envoi_sequences_gestes g WHERE g.workspace_id = i.workspace_id AND g.sequence_id = i.sequence_id ORDER BY g.cree_le DESC, g.id DESC LIMIT 1), 'reprise') <> 'pause'")
+            ->whereNotExists(ValidationsExpediteur::attenteDe('i.id')) // un filtre anti-spam retient le message précédent : on n'insiste pas
             ->orderBy('i.prochaine_echeance')->limit($limite)->pluck('i.id')->all();
         $bilan = [];
         foreach ($ids as $id) {
@@ -405,6 +407,9 @@ final class Sequenceur
         $ins = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('id', $inscriptionId)->lockForUpdate()->first();
         if ($ins === null || $ins->statut !== 'active' || new DateTimeImmutable((string) $ins->prochaine_echeance) > $maintenant) {
             return self::IGNORE;
+        }
+        if (ValidationsExpediteur::enAttente($ws, $inscriptionId) !== null) {
+            return self::IGNORE; // relu sous le verrou : la demande a pu arriver pendant le cycle
         }
         $version = json_decode((string) $ins->version_figee, true, 512, JSON_THROW_ON_ERROR);
         $rang = (int) $ins->etape_courante;

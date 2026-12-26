@@ -120,6 +120,7 @@ const LABELS: Record<string, string> = {
   '/envoi/sequences': 'Séquences',
   '/envoi/reponses': 'Réponses',
   '/envoi/reponses/a-rattacher': 'Réponses à rattacher',
+  '/envoi/reponses/a-valider': 'À valider à la main',
   '/envoi/reponses/traitees': 'Réponses traitées',
   '/envoi/boites': 'Boîtes d’envoi',
   '/envoi/boites/adresses': 'Adresses d’envoi',

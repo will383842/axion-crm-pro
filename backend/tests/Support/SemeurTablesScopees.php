@@ -58,6 +58,7 @@ final class SemeurTablesScopees
         'envoi_attestations_serveur_reel',
         'envoi_boites_codes_ajout',
         'envoi_serveurs_acces',
+        'envoi_validations',
         'envoi_cles_personnes',
         'envoi_evenements_serveur',
         'envoi_dkim_publiques',
@@ -353,6 +354,8 @@ final class SemeurTablesScopees
         // Envoi R12 : texte chiffré des réponses et leurs classements (ajout seul + FK workspaces).
         'envoi_reponses',
         'envoi_reponses_classements',
+        // Demandes de validation d'expéditeur (jamais de DELETE + FK workspaces, événement, inscription) : APPEND_SEUL_AVEC_FK.
+        'envoi_validations',
         'envoi_echecs_releve',
         'envoi_messages_envoyes',
         'proxy_providers_config',
@@ -1384,6 +1387,7 @@ final class SemeurTablesScopees
             'recue_le' => now()->toDateTimeString(),
             'conserver_jusqu_au' => '2031-01-01',
         ]);
+        $inserer('envoi_validations', ['evenement_id' => $id['envoi_evenements'], 'filtre' => 'zz']);
         $inserer('envoi_reponses_classements', [
             'reponse_id' => $id['envoi_reponses'],
             'classement' => 'a_rattacher',

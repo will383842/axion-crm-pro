@@ -67,6 +67,9 @@ function dalPreparer(string $lecture, string $adresse): Closure
             };
         })(),
         'campagne aux apporteurs' => (function () use ($ws, $adresse, $inserer, $id): Closure {
+            // R1-C : la sélection exige aussi un espace commercial, distinct de celui du réseau.
+            config(['crm.ingest.business_workspace' => 'commercial-' . substr($id, 0, 8)]);
+            DB::table('workspaces')->insert(['id' => (string) Str::uuid(), 'name' => 'Commercial', 'slug' => (string) config('crm.ingest.business_workspace'), 'created_at' => now(), 'updated_at' => now()]);
             $inserer('reseau_apporteurs', ['id' => $id, 'reference_externe' => 'ref-' . substr($id, 0, 12), 'type' => 'particulier', 'statut' => 'actif', 'contrat_signe_le' => '2026-11-01']);
 
             return static function () use ($ws, $id, $adresse): bool {

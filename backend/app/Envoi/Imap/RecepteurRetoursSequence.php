@@ -4,6 +4,7 @@ namespace App\Envoi\Imap;
 
 use App\Envoi\Desinscription\EnregistrerOpposition;
 use App\Envoi\Desinscription\OpposerAdresse;
+use App\Envoi\Reponses\ValidationsExpediteur;
 use App\Envoi\Sequence\Evenement;
 use App\Envoi\Sequence\Inscriptions;
 use App\Envoi\Sequence\LecteurFicheDb;
@@ -50,6 +51,16 @@ final class RecepteurRetoursSequence implements RecepteurRetours, RecepteurSansE
                 $workspaceId,
                 $this->rattachees->pourOuAdresse($workspaceId, $retour->idInjection, $retour->auteur ?? $retour->adresse, 'absence'),
                 $maintenant,
+            ));
+
+            return;
+        }
+        if ($retour->classe === ClasseRetour::ValidationDemandee) {
+            // Message d'origine pas remis : ses relances attendent qu'une personne tranche ({@see ValidationsExpediteur}).
+            WorkspaceContext::run($workspaceId, fn () => ValidationsExpediteur::enregistrer(
+                $workspaceId,
+                $retour,
+                $this->rattachees->pourOuAdresse($workspaceId, $retour->idInjection, $retour->adresse, 'validation'),
             ));
 
             return;

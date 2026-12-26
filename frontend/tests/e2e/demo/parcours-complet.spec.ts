@@ -46,7 +46,7 @@ const ROUTES_STATIQUES = [
   '/affaires', '/compte',
   '/envoi/campagnes', '/envoi/campagnes/calendrier', '/envoi/campagnes/nouvelle',
   '/envoi/campagnes/messages', '/envoi/campagnes/resultats', '/envoi/campagnes/destinataires',
-  '/envoi/reponses', '/envoi/reponses/a-rattacher', '/envoi/reponses/traitees', '/envoi/boites',
+  '/envoi/reponses', '/envoi/reponses/a-rattacher', '/envoi/reponses/a-valider', '/envoi/reponses/traitees', '/envoi/boites',
   '/envoi/boites/adresses', '/envoi/domaines', '/envoi/serveurs', '/envoi/serveurs/configuration',
   '/envoi/chauffe', '/envoi/sante', '/envoi/sante/chercher', '/envoi/sante/reputation',
   '/envoi/sante/reputation/lot', '/envoi/sante/feu-vert', '/envoi/sante/inscriptions', '/envoi/sante/mise-en-route',

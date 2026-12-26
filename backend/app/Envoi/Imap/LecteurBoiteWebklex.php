@@ -218,6 +218,7 @@ final class LecteurBoiteWebklex implements LecteurBoite
                 $arf['destinataire'],
                 [...AnalyseArf::adressesDesEnTetes($enTetes), ...$arf['adresses']],
                 $sujet !== $sujetRecu,
+                ExtraitTexte::liens($message->getHTMLBody()),
             );
         } catch (EchecAnalyse) {
             return new MessageBrut($uid, null, null, [], '', $recuLe, '', '', [], null, null, null, null, $empreinte, true);

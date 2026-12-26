@@ -2,11 +2,14 @@
 
 namespace App\Envoi\Conformite;
 
+use App\Envoi\Gardes\AdressesClientes;
 use App\Envoi\Gardes\DemandeEnvoi;
+use App\Envoi\Gardes\DomainesReserves;
 use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\Information\MessageInformation;
 use App\Envoi\Sequence\LecteurFicheDb;
 use App\Models\Workspace;
+use App\Support\EligibiliteCampagne;
 use App\Support\ListeSuppression;
 use DateTimeInterface;
 use Illuminate\Database\QueryException;
@@ -60,12 +63,12 @@ final class PuisJeEcrire
         $dejaEnvoye = DB::table('envoi_messages as m')->join('envoi_inscriptions as i', 'i.id', '=', 'm.inscription_id')
             ->where('m.workspace_id', $workspaceId)->where('i.sequence_id', '<>', MessageInformation::sequence($workspaceId))->where('i.empreinte_adresse', ListeSuppression::empreinte($adresse))->where('m.statut', 'envoye')->exists();
         // Domaine et entité expéditrice de l'espace : le premier domaine d'envoi connu et le nom de l'espace (aucun n'est envoyé).
-        // Jamais un domaine « reseau » (V2-36d) : il est réservé au réseau d'apporteurs, la porte le refuserait en prospection.
+        // Jamais un domaine réservé aux clients, ni « reseau » (V2-36d) : il est réservé au réseau d'apporteurs, la porte le refuserait en prospection.
         $domaine = (string) DB::table('envoi_domaines')->where('workspace_id', $workspaceId)
-            ->whereRaw("flux IS DISTINCT FROM 'reseau'")->orderBy('nom')->value('nom');
+            ->whereRaw("flux IS DISTINCT FROM 'reseau'")->orderBy('nom')->pluck('nom')->first(static fn (mixed $nom): bool => ! DomainesReserves::contient((string) $nom));
         $entite = (string) Workspace::query()->whereKey($workspaceId)->value('name');
 
-        $verdict = EnvoiAutorise::verifier(new DemandeEnvoi(
+        $demande = new DemandeEnvoi(
             $workspaceId,
             $fiche->email,
             $fiche->occurrences,
@@ -77,7 +80,14 @@ final class PuisJeEcrire
             $fiche->premiereInfoLe,
             $fiche->segment,
             ! $dejaEnvoye,
-        ), $maintenant);
+        );
+        // Même règle qu'à la sélection et au départ : jamais de prospection à un client. Une opposition se dit d'abord.
+        if (AdressesClientes::parmi($workspaceId, [$fiche->email]) !== []) {
+            $opposee = EligibiliteCampagne::peutRecevoir($fiche->email, 'business') === false || EnvoiAutorise::oppositionSeule($demande) !== null;
+
+            return ['peut' => false, 'motif' => $opposee ? MotifRegroupe::OPPOSITION : MotifRegroupe::CLIENT];
+        }
+        $verdict = EnvoiAutorise::verifier($demande, $maintenant);
 
         return ['peut' => $verdict->autorise(), 'motif' => MotifRegroupe::de($verdict->refus)];
     }

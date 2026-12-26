@@ -34,7 +34,7 @@ const RETRAITS: Record<string, string> = {
   adresse_invalide: 'adresses invalides', adresse_risquee: 'adresses risquées',
 };
 /** Dites à part, ou sous-compte déjà inclus ailleurs. */
-const DITES_A_PART = new Set(['opposition', 'clients', 'client_console', 'adresses_partagees', 'saisies', 'sans_contact_generique_disponible']);
+const DITES_A_PART = new Set(['opposition', 'clients', 'client', 'client_console', 'adresses_partagees', 'saisies', 'sans_contact_generique_disponible']);
 
 function autresRetraits(exclusions: Record<string, number>): [string, number][] {
   return Object.entries(exclusions).filter(([cle, n]) => n > 0 && !DITES_A_PART.has(cle)).map(([cle, n]) => [RETRAITS[cle] ?? 'autres raisons', n]);
@@ -68,7 +68,7 @@ export function EtapeCible({
   const estimation = useEstimation(brouillonId, cibleDeContrat(saisie));
   const e = estimation.data;
   const autres = autresRetraits(e?.exclusions ?? {});
-  const clients = (e?.exclusions['clients'] ?? 0) + (e?.exclusions['client_console'] ?? 0);
+  const clients = (e?.exclusions['clients'] ?? 0) + (e?.exclusions['client'] ?? 0) + (e?.exclusions['client_console'] ?? 0);
   const dOffice = (e?.exclusions['opposition'] ?? 0) + clients + (e?.exclusions['adresses_partagees'] ?? 0) + autres.reduce((n, [, v]) => n + v, 0);
   const saisies = e?.exclusions['saisies'] ?? 0;
   const evaluees = e?.exclusions_evaluees !== false;

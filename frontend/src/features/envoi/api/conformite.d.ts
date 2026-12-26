@@ -748,7 +748,7 @@ export interface components {
         };
         ReponsePuisJeEcrire: {
             /** @description Groupe de motif quand `peut` est faux ; `null` quand c'est oui. */
-            motif: ("opposition" | "adresse_non_verifiee" | "contact_ecarte" | "conditions_envoi") | null;
+            motif: ("opposition" | "adresse_non_verifiee" | "contact_ecarte" | "conditions_envoi" | "client") | null;
             peut: boolean;
         };
         /** @enum {string} */

@@ -420,9 +420,8 @@ Cocher hors dépôt. Une ligne non faite : ne rien allumer de plus.
    Aucune commande n'envoie d'alerte d'essai : la première vraie alerte sera la première preuve d'arrivée.
 2. **L'accord écrit de l'hébergeur** porte sur les deux points : le port d'envoi ouvert, et la prospection entre professionnels admise.
 3. **La réception est choisie** : où arrivent réponses, rebonds et rapports DMARC, chez un fournisseur de la liste fermée (section « accès de lecture »).
-4. **Pas encore sur `main`** (PR non fusionnées à la rédaction, à revérifier) : frein propre à chaque campagne (#1275), équité entre campagnes dans un
-   cycle (#1279), mise de côté dès la sélection des fiches qui doivent d'abord être informées (#1281). Sans la dernière, ces fiches sont inscrites
-   puis arrêtées.
+4. **La version en ligne est la bonne** : elle contient le frein propre à chaque campagne, l'équité entre campagnes dans un cycle et la mise de
+   côté, dès la sélection, des fiches qui doivent d'abord être informées.
 
 ## Liste d'allumage (dans l'ordre)
 Une ligne à la fois ; la suivante attend que le contrôle soit bon. Après un changement dans `.env` : `recreer`. Tout est éteint au départ.

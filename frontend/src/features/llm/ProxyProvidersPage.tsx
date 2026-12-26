@@ -13,6 +13,7 @@ import {
   TableScroll,
 } from '@/components/ui';
 import { api } from '@/lib/api';
+import { refuserDegrade } from '@/lib/lecture';
 import { toast } from 'sonner';
 
 interface ProxyProvider {
@@ -38,7 +39,7 @@ const GRID = 'minmax(160px,1fr) 120px 120px 110px 180px 90px 100px';
 export function ProxyProvidersPage() {
   const list = useQuery({
     queryKey: ['proxy-providers'],
-    queryFn: async () => (await api.get<{ data: ProxyProvider[] }>('/proxy-providers')).data,
+    queryFn: async () => refuserDegrade((await api.get<{ data: ProxyProvider[] }>('/proxy-providers')).data),
   });
 
   const testMut = useMutation({

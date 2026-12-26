@@ -12,6 +12,7 @@ use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Services\Audit\AuditHashChain;
 use App\Support\FichierCsv;
 use App\Support\MasquageCoordonnees;
+use App\Support\UnSeulGeste;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
@@ -120,6 +121,17 @@ class ProspectsApporteursController extends ApiController
     public function update(Request $r, string $prospect): JsonResponse
     {
         $espace = $this->espaceOu403();
+
+        // Le second clic d'un double clic rend la fiche corrigée par le premier, au lieu de « modifiée par quelqu'un d'autre ».
+        return UnSeulGeste::executer($r, 'prospect.corriger', $espace, function () use ($r, $espace, $prospect): array {
+            $reponse = $this->corriger($r, $espace, $prospect);
+
+            return [$reponse, $reponse->isSuccessful() ? $prospect : null];
+        }, fn (string $id): JsonResponse => response()->json(['data' => $this->masque($this->ficheOu404($espace, $id))]));
+    }
+
+    private function corriger(Request $r, string $espace, string $prospect): JsonResponse
+    {
         $courante = $this->ficheOu404($espace, $prospect);
         // G43-005 — verrou optimiste : deux corrections concurrentes ne s'écrasent pas en silence (If-Match ou `updated_at`).
         $this->refuserSiVersionPerimee($r, (new class extends Model {})->setRawAttributes((array) $courante));

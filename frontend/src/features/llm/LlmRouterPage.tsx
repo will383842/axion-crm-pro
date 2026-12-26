@@ -18,6 +18,7 @@ import {
   TableScroll,
 } from '@/components/ui';
 import { api } from '@/lib/api';
+import { refuserDegrade } from '@/lib/lecture';
 // D29-005 — les montants passent par le formateur partagé : `toFixed()` rendait
 // un point décimal anglais et une espace sécable avant le symbole.
 import { formaterEuros } from '@/lib/monnaie';
@@ -64,13 +65,13 @@ export function LlmRouterPage() {
 
   const useCases = useQuery({
     queryKey: ['llm', 'use-cases'],
-    queryFn: async () => (await api.get<{ data: UseCase[]; meta?: { communs_modifiables: boolean } }>('/llm/use-cases')).data,
+    queryFn: async () => refuserDegrade((await api.get<{ data: UseCase[]; meta?: { communs_modifiables: boolean } }>('/llm/use-cases')).data),
     enabled: tab === 'use_cases' || tab === 'prompts',
   });
 
   const usage = useQuery({
     queryKey: ['llm', 'usage-summary'],
-    queryFn: async () => (await api.get<{ summary: UsageSummary }>('/llm/usage/summary')).data.summary,
+    queryFn: async () => refuserDegrade((await api.get<{ summary: UsageSummary }>('/llm/usage/summary')).data.summary),
     enabled: tab === 'usage',
   });
 

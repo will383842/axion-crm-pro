@@ -13,6 +13,7 @@ import {
   TableScroll,
 } from '@/components/ui';
 import { api } from '@/lib/api';
+import { refuserDegrade } from '@/lib/lecture';
 
 type Dimension = 'proxy' | 'user_agent' | 'target' | 'search_engine' | 'llm';
 
@@ -39,7 +40,7 @@ const ROW_GRID = 'minmax(180px,1fr) 90px 110px 90px 180px';
 export function RotationsPage() {
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['rotations'],
-    queryFn: async () => (await api.get<{ data: Rotation[] }>('/rotations')).data,
+    queryFn: async () => refuserDegrade((await api.get<{ data: Rotation[] }>('/rotations')).data),
   });
 
   const byDimension = (data?.data ?? []).reduce<Record<string, Rotation[]>>((acc, r) => {

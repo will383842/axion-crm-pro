@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { Button, Card, HORS_LIGNE, Input, LinkedinMasque, Modal, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
 import { api, qualifierErreur, reponsePerdue } from '@/lib/api';
+import { useCleDeGeste } from '@/hooks/useCleDeGeste';
 import { LIBELLES_CHAMPS, LigneOrigine, type Champ, type ValeurVue } from './origines';
 
 interface Fiche {
@@ -74,8 +75,12 @@ export function ProspectFichePage() {
     void qc.invalidateQueries({ queryKey: cle });
   };
 
+  const geste = useCleDeGeste();
   const corriger = useMutation({
-    mutationFn: async (corps: Record<string, string | null>) => (await api.put<unknown>(`/prospects-apporteurs/${prospectId}`, { ...corps, updated_at: fiche.data?.updated_at ?? null })).data,
+    mutationFn: async (saisie: Record<string, string | null>) => {
+      const corps = { ...saisie, updated_at: fiche.data?.updated_at ?? null };
+      return (await api.put<unknown>(`/prospects-apporteurs/${prospectId}`, corps, geste.pour(corps))).data;
+    },
     onSuccess: () => { setNom(null); setTel(null); apres('Correction enregistrée.')(); }, onError: (e) => echec(e),
   });
   const opposer = useMutation({

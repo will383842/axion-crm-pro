@@ -147,3 +147,14 @@ test('filtres acteur, action, ressource et période (bornes en UTC)', function (
         ->and($actions('action=zz.w'))->toBe(['zz.w'])
         ->and($actions('ressource=company:9'))->toBe(['zz.w', 'zz.z']);
 });
+
+test('« par » est rendu par un nom ; un compte d’un autre espace reste inconnu', function () {
+    $admin = j84Compte($this->a->id, 'admin');
+    $etranger = j84Compte($this->b->id, 'admin');
+    $etranger->update(['name' => 'Nom Etranger']);
+    j84Evt($this->a->id, 'contact.ajoute', '2026-12-20 10:00:00', null, ['par' => (string) $admin->id]);
+    j84Evt($this->a->id, 'contact.ajoute', '2026-12-20 09:00:00', null, ['par' => (string) $etranger->id]);
+    j84Evt($this->a->id, 'contact.ajoute', '2026-12-20 08:00:00', null, ['par' => 'systeme']);
+
+    expect($this->actingAs($admin)->getJson('/api/v1/crm/journal')->assertOk()->json('data.*.details.par'))->toBe(['Personne factice', 'Compte inconnu', 'systeme']);
+});

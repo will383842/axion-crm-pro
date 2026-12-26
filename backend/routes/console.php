@@ -625,13 +625,22 @@ Schedule::command('envoi:relancer-effets-opposition')
 // Lecture seule de la boîte ; n'écrit que des ajouts (curseur, événements). Aucune migration touchée.
 ConsoleApplication::starting(static function (ConsoleApplication $artisan): void {
     $artisan->resolve(ReleveImapCommande::class);
-    $artisan->resolve(ReleveFourreToutCommande::class); // ENV-RELEVE-N : à la demande, non planifiée
+    $artisan->resolve(ReleveFourreToutCommande::class);
 });
 Schedule::command(ReleveImapCommande::SIGNATURE_PLANIFIEE)
     ->everyMinute()
     ->withoutOverlapping(5)
     ->onOneServer()
     ->when(fn (): bool => config('envoi.reel_actif') === true && config('envoi.releve_actif') === true);
+
+// ENV-RELEVE-N — boîtes fourre-tout, chaque minute, mêmes conditions que la relève ci-dessus ET un espace fourre-tout
+// renseigné : sans ce réglage, rien ne tourne. Lecture seule de la boîte ; n'écrit que des ajouts.
+Schedule::command(ReleveFourreToutCommande::SIGNATURE)
+    ->everyMinute()
+    ->withoutOverlapping(5)
+    ->onOneServer()
+    ->when(fn (): bool => config('envoi.reel_actif') === true && config('envoi.releve_actif') === true
+        && (string) config('envoi.fourre_tout.espace') !== '');
 
 // Envoi R16 — relève automatique des indésirables des témoins (frein « message en indésirables chez un témoin »), toutes les 15 minutes.
 // DERRIÈRE `ENVOI_TEMOINS_RELEVE_ACTIF` (faux par défaut) ET `ENVOI_REEL_ACTIF` : la commande se garde aussi elle-même.

@@ -6,6 +6,7 @@ use App\Envoi\Chauffe\BudgetChauffe;
 use App\Envoi\Chauffe\CourbeChauffe;
 use App\Envoi\Chauffe\DecisionFrein;
 use App\Envoi\Chauffe\DepotChauffe;
+use App\Envoi\Chauffe\GardeChauffe;
 use App\Envoi\Chauffe\Seuils;
 use App\Envoi\Resultats\ActiviteBoites;
 use App\Support\WorkspaceContext;
@@ -22,10 +23,7 @@ use Illuminate\Support\Facades\DB;
  */
 final class AdressesEnvoi
 {
-    /** Limite affichée par adresse et par jour (envoyés/125). La colonne `limite_jour` plafonne encore à 300 : migration à part. */
-    public const LIMITE_PAR_ADRESSE = 125;
-
-    public function __construct(private readonly DepotChauffe $depot) {}
+    public function __construct(private readonly DepotChauffe $depot, private readonly GardeChauffe $garde) {}
 
     /**
      * @param  bool  $peutReculer  l'utilisateur a le droit de reculer (propriétaire) ; faux par défaut : fermé en cas de doute
@@ -41,6 +39,7 @@ final class AdressesEnvoi
             $temoin = $temoin || (string) $p->motif === DecisionFrein::INDESIRABLE_TEMOIN;
         }
 
+        $freins = $this->garde->freinsDesLimites($ws, new DateTimeImmutable('now'));
         $parDomaine = [];
         $sortie = [];
         foreach ($boites as $b) {
@@ -54,7 +53,8 @@ final class AdressesEnvoi
                 'domaine' => $domaine,
                 'palier' => $d['palier'],
                 'envoyes_aujourdhui' => (int) ($activite[(string) $b->id][ActiviteBoites::JOURS - 1]['envoyes'] ?? 0),
-                'limite_envoi' => self::LIMITE_PAR_ADRESSE,
+                // Le quota que la porte applique à cette boîte aujourd'hui, pas un repère fixe.
+                'limite_envoi' => $this->garde->limites($ws, (string) $b->id, (string) $b->adresse, $jour, $freins['humain'], $freins['part'])['boite'],
                 'plaintes_7j' => $d['plaintes'],
                 'rebonds_durs_7j' => $d['rebonds'],
                 'etat' => $etat,

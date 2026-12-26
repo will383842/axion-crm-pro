@@ -4,7 +4,7 @@ use App\Http\Controllers\Api\EnvoiReponsesController;
 use Illuminate\Support\Facades\Route;
 
 // R12 : réponses (contrat reponses.yaml). Lecture `users.manage` ; gestes `workspaces.manage` (owner seul).
-// « raccourcis » avant « {id} ». `repondre` répond toujours 409 `envoi_ferme_palier_0` au palier 0.
+// « raccourcis » avant « {id} ». `repondre` passe par toutes les portes d'envoi : éteint (défaut), 409 `envoi_ferme_palier_0`.
 Route::middleware('permission:users.manage')->group(function () {
     Route::get('/envoi/reponses', [EnvoiReponsesController::class, 'index']);
     Route::get('/envoi/reponses/raccourcis', [EnvoiReponsesController::class, 'raccourcis']);

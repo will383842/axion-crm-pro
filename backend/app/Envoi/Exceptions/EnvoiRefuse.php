@@ -34,6 +34,9 @@ final class EnvoiRefuse extends RuntimeException
     /** Vrai si l'alerte « issue incertaine » a déjà été émise par la passerelle pour ce même incident (réservation périmée). */
     public bool $alerteDejaEmise = false;
 
+    /** Garde-fou du serveur d'envoi qui a refusé ({@see RefusGardeFou::MOTIFS}) ; null pour tout autre refus. */
+    public ?string $gardeFou = null;
+
     public static function issueIncertaine(bool $alerteDejaEmise = false): self
     {
         $e = new self('Issue incertaine d\'une injection précédente (a_verifier) : aucun renvoi automatique.', self::ISSUE_INCERTAINE);
@@ -86,6 +89,7 @@ final class EnvoiRefuse extends RuntimeException
     public static function gardeFouServeur(string $motif, ?int $delaiDemande = null): self
     {
         $e = new self("Refusé par le serveur d'envoi (garde-fou : {$motif}) : rien n'est parti.", self::ATTENTE);
+        $e->gardeFou = $motif;
         if ($motif === RefusGardeFou::DEBIT) {
             $e->reessayerDansSecondes = max(self::DEBIT_DELAI_MIN_SECONDES, min(self::DEBIT_DELAI_MAX_SECONDES, $delaiDemande ?? 0));
         }

@@ -20,5 +20,7 @@ final class RetourDetecte
         public readonly ?string $extrait = null,
         /** Code DSN d'un rapport de remise (ex. 5.7.1) : sert aux freins par domaine (refus de politique). */
         public readonly ?string $codeDsn = null,
+        /** Qui a écrit, même si ce n'est pas l'adresse d'origine : gardé avec le texte (c'est à lui qu'on répond), sans aucun effet sur les arrêts. */
+        public readonly ?string $auteur = null,
     ) {}
 }

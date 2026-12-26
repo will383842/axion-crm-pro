@@ -4,6 +4,7 @@ namespace App\Envoi\Reponses;
 
 use App\Envoi\Registre\CleEmpreinteAbsente;
 use App\Envoi\Registre\EmpreinteRegistre;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -13,7 +14,7 @@ use Illuminate\Support\Str;
  * l'outil. LECTURE SEULE, aucun envoi. Aucun texte ici : `contenu_id` se lit par `LectureRegistre` (droits, journal des lectures).
  *
  * Clé de rejeu : une réponse envoyée depuis l'outil prend `envoi_departs.cle_depart = reponse-<réponse>-<clé>`, unique par espace.
- * À l'ouverture des envois, ce départ se réserve AVANT d'appeler le serveur d'envoi, avec `empreinte_message` = `empreinteTexte` : la même
+ * Ce départ se réserve AVANT d'appeler le serveur d'envoi, avec `empreinte_message` = `empreinteTexte` : la même
  * clé ne peut pas partir deux fois, ni servir à un autre texte.
  */
 final class EchangesEnvoyes
@@ -22,6 +23,9 @@ final class EchangesEnvoyes
 
     /** Essais d'une même clé : un départ `abandonne` n'est pas parti, mais sa clé reste prise (table en ajout seul). */
     public const ESSAIS = 9;
+
+    /** Journal des commandes : ce départ, resté sans issue, a été retrouvé parti. */
+    public const RETROUVE = 'reponse_retrouvee';
 
     private const SQL = <<<'SQL'
         WITH x AS (
@@ -51,7 +55,7 @@ final class EchangesEnvoyes
 
     /**
      * « CE message » au sens du registre, blancs autour ignorés (comme l'écran). La clé en fait partie : le même texte voulu une seconde fois
-     * prend une autre clé, et l'index anti-doublon du registre ne le refuse pas. Calcul à ne pas changer : la table est en ajout seul.
+     * prend une autre clé, et l'index anti-doublon du registre ne le refuse pas ; {@see self::memeTexte()} le reconnaît. Calcul à ne pas changer : la table est en ajout seul.
      */
     public static function empreinteTexte(string $cleDepart, string $corps): string
     {
@@ -72,6 +76,31 @@ final class EchangesEnvoyes
         }
 
         return trim((string) $dernier->empreinte_message) === self::empreinteTexte($cles[0], $corps) ? (string) $dernier->issue : 'autre_contenu';
+    }
+
+    /**
+     * L'issue (`parti` d'abord, sinon `en_cours`) du même texte sous N'IMPORTE QUELLE clé de cette réponse ; null : jamais envoyé.
+     * En réponse à un AUTRE message de la même adresse, compte seulement un départ dont l'issue est, ou a été, inconnue : celui qui l'a tenté
+     * réessaie peut-être. Une issue connue tout de suite laisse le même « Merci » répondre à deux messages. À appeler sous le contexte d'espace.
+     *
+     * @param  string  $destinataire  `EmpreinteRegistre` de l'adresse à qui on écrit
+     */
+    public static function memeTexte(string $ws, int $reponseId, string $corps, string $destinataire): ?string
+    {
+        $departs = DB::table('envoi_departs as d')->where('d.workspace_id', $ws)->where('d.issue', '<>', 'abandonne')
+            ->where(static fn (Builder $q) => $q->whereRaw('starts_with(d.cle_depart, ?)', [self::cleReponse($reponseId, '')])
+                ->orWhere(static fn (Builder $q) => $q->where('d.empreinte_destinataire', $destinataire)->whereRaw("starts_with(d.cle_depart, 'reponse-')")
+                    ->where(static fn (Builder $q) => $q->where('d.issue', 'en_cours')->orWhereExists(static fn (Builder $q) => $q->selectRaw('1')->from('envoi_journal_commandes as j')
+                        ->where('j.workspace_id', $ws)->where('j.commande', self::RETROUVE)->whereColumn('j.cle_idempotence', 'd.cle_depart')))))
+            ->get(['d.cle_depart', 'd.issue', 'd.empreinte_message'])->filter(static fn (\stdClass $d): bool => self::estCeTexte($d, $corps));
+
+        return $departs->isEmpty() ? null : ($departs->contains('issue', 'parti') ? 'parti' : 'en_cours');
+    }
+
+    /** L'empreinte porte la clé du PREMIER essai : « reponse-<n>-<uuid> », sans le numéro d'essai. */
+    public static function estCeTexte(\stdClass $depart, string $corps): bool
+    {
+        return preg_match('/^reponse-\d+-.{36}/', (string) $depart->cle_depart, $m) === 1 && trim((string) $depart->empreinte_message) === self::empreinteTexte($m[0], $corps);
     }
 
     /** @return non-empty-list<string> les clés de départ que cette clé de rejeu peut prendre, dans l'ordre */

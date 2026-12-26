@@ -108,13 +108,13 @@ test('rbl 1 un cas par code : code et message exacts, fiche et liste accordées'
     foreach (RBL_MODES as $mode) {
         $ws = rblEspace();
         $cas = [
-            'reglage_non_applique' => rblCampagne($ws, 'programmee', null, true)[0],
+            'reglage_non_applique' => rblCampagne($ws, 'programmee', null, false, true)[0],
             'preparation_bloquee' => rblCampagne($ws, 'programmee', 'bloquee:cible_introuvable')[0],
             'aucun_destinataire' => rblCampagne($ws, 'programmee', 'terminee:0')[0],
             'sequence_en_pause' => rblCampagne($ws, 'en_cours', 'terminee:1', false, false, 'pause')[0],
         ];
         $messages = [
-            'reglage_non_applique' => 'Boîtes ou plafond choisis : l’envoi ne sait pas encore les appliquer. Renvoyez la campagne à valider et recréez-la sans eux.',
+            'reglage_non_applique' => 'Plafond par jour saisi : l’envoi ne sait pas encore l’appliquer. Renvoyez la campagne à valider et recréez-la sans lui.',
             'preparation_bloquee' => 'La cible de la campagne est introuvable : choisissez une autre cible.',
             'aucun_destinataire' => 'La préparation est terminée mais aucun destinataire n’est retenu : élargissez la cible.',
             'sequence_en_pause' => 'La séquence de la campagne est en pause : reprenez la campagne pour relancer les envois.',
@@ -160,21 +160,21 @@ test('rbl 1c statuts hors programmee/en_cours/en_pause : null, même sous frein 
     }
 });
 
-test('rbl 2 reglage_non_applique SANS ligne de matérialisation (plafond seul, boîtes seules) : présent dans la fiche ET la liste', function () {
+test('rbl 2 SANS ligne de matérialisation, plafond saisi ⇒ reglage_non_applique, boîte introuvable ⇒ preparation_bloquee : présents dans la fiche ET la liste', function () {
     foreach (RBL_MODES as $mode) {
         $ws = rblEspace();
-        foreach ([rblCampagne($ws, 'programmee', null, false, true)[0], rblCampagne($ws, 'programmee', null, true, false)[0]] as $id) {
+        foreach (['reglage_non_applique' => rblCampagne($ws, 'programmee', null, false, true)[0], 'preparation_bloquee' => rblCampagne($ws, 'programmee', null, true, false)[0]] as $code => $id) {
             expect(DB::table('envoi_campagnes_materialisations')->where('campagne_id', $id)->exists())->toBeFalse();
             [$f, $l] = rblVu($mode, $ws, $id);
-            expect($f['code'])->toBe('reglage_non_applique')->and($l['code'])->toBe('reglage_non_applique');
+            expect($f['code'])->toBe($code)->and($l['code'])->toBe($code);
         }
     }
 });
 
-test('rbl 3 priorité : boîtes + préparation bloquée ⇒ reglage_non_applique ; boîtes + frein ⇒ reglage_non_applique', function () {
+test('rbl 3 priorité : plafond + préparation bloquée ⇒ reglage_non_applique ; plafond + frein ⇒ reglage_non_applique', function () {
     foreach (RBL_MODES as $mode) {
         $ws = rblEspace();
-        $id = rblCampagne($ws, 'programmee', 'bloquee:etapes_invalides', true)[0];
+        $id = rblCampagne($ws, 'programmee', 'bloquee:etapes_invalides', false, true)[0];
         app(DepotSocle::class)->armerToutArreter($ws, 'test');
         expect(rblVu($mode, $ws, $id)[0]['code'])->toBe('reglage_non_applique')->and(rblVu($mode, $ws, $id)[1]['code'])->toBe('reglage_non_applique');
         $sans = rblCampagne($ws, 'programmee', 'bloquee:etapes_invalides')[0];   // préparation bloquée avant le frein

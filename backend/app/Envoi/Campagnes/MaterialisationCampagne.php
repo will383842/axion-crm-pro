@@ -10,6 +10,7 @@ use App\Envoi\Registre\EmpreinteRegistre;
 use App\Envoi\Sequence\FenetreHoraire;
 use App\Envoi\Sequence\JoursOuvres;
 use App\Envoi\Sequence\Sequenceur;
+use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Envoi\Verdicts\EcrivainVerdicts;
 use App\Envoi\Verdicts\PreparationVerdicts;
 use App\Envoi\Verdicts\VerdictAdresse;
@@ -75,7 +76,13 @@ final class MaterialisationCampagne
         }
         $contenu = json_decode((string) $c->saisie, true)['contenu'] ?? [];
         if (RaisonBlocage::reglageNonApplique($c)) {
-            throw new MaterialisationRefusee('reglage_non_applique', false, 'Boîtes ou plafond saisis : le transport ne les applique pas encore, la campagne reste programmée.');
+            throw new MaterialisationRefusee('reglage_non_applique', false, 'Plafond saisi : le transport ne l\'applique pas encore, la campagne reste programmée.');
+        }
+        // P-B : revérifié ici, un domaine a pu changer depuis la validation.
+        $boites = SourceExpeditionDb::idsBoites((string) $c->boites);
+        $refus = $boites === [] ? null : WorkspaceContext::run($ws, fn (): ?string => SourceExpeditionDb::refusDesBoites($boites, SourceExpeditionDb::faitsDesBoites($ws)));
+        if ($refus !== null) {
+            throw new MaterialisationRefusee($refus, false, RaisonBlocage::messagePreparation($refus));
         }
 
         $sequenceId = $c->sequence_id;

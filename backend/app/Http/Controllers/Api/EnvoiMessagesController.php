@@ -147,7 +147,7 @@ class EnvoiMessagesController extends ApiController
 
     /**
      * Ce que l'envoi sait appliquer, LU des refus du serveur (jamais une constante du front) : `ab` = faux tant que `PlanSequence` refuse
-     * un `objet_b` ; `boites` et `plafond` = faux tant que `RaisonBlocage::REGLAGES_APPLIQUES` l'est (même constante que la matérialisation).
+     * un `objet_b` ; `boites` = `RaisonBlocage::BOITES_APPLIQUEES` ; `plafond` = faux tant que `REGLAGES_APPLIQUES` l'est (comme la matérialisation).
      *
      * @return array{ab: bool, boites: bool, plafond: bool}
      */
@@ -157,7 +157,7 @@ class EnvoiMessagesController extends ApiController
             PlanSequence::depuisCampagne((object) ['nb_etapes' => 1, 'saisie' => ['contenu' => ['sequence' => [['etape' => 1, 'objet_b' => 'sonde']]]]]);
         });
 
-        return ['ab' => $ab, 'boites' => RaisonBlocage::reglagesAppliques(), 'plafond' => RaisonBlocage::reglagesAppliques()];
+        return ['ab' => $ab, 'boites' => RaisonBlocage::BOITES_APPLIQUEES, 'plafond' => RaisonBlocage::reglagesAppliques()];
     }
 
     /**

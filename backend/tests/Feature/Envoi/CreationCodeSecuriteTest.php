@@ -34,6 +34,7 @@ function csPret($t): string
     DB::statement('SET session_replication_role = origin');
     $boite = (string) Str::uuid();
     DB::table('envoi_boites')->insert(['id' => $boite, 'workspace_id' => $ws, 'adresse' => 'boite@exemple.test', 'hote' => 'smtp.exemple.test', 'port' => 587, 'identifiants_chiffres' => 'x', 'limite_jour' => 20]);
+    DB::table('envoi_domaines')->insertOrIgnore(['workspace_id' => $ws, 'nom' => 'exemple.test', 'achete_le' => '2026-01-01', 'flux' => 'prospection']); // P-B : domaine déclaré des boîtes choisies
     $v = (int) DB::table('envoi_campagnes')->where('id', $id)->value('version');
     $v = (int) $t->putJson(CS . "/{$id}/etapes/1", ['cible' => ['type' => 'audience', 'reference' => (string) $audience, 'libelle' => 'Audience']], ['If-Match' => (string) $v])->assertOk()->json('version');
     $t->putJson(CS . "/{$id}/etapes/3", ['boites' => [$boite], 'plafond_jour' => 10], ['If-Match' => (string) $v])->assertOk();
@@ -155,6 +156,7 @@ function csCampagneConcurrente(int $codesDeja): array
     MembreJoignable::dansAudience($ws, (int) $audience, 'pgsql_owner');
     $proprio->statement("SET session_replication_role = 'origin'");
     $proprio->table('envoi_boites')->insert(['id' => $boite, 'workspace_id' => $ws, 'adresse' => 'boite@exemple.test', 'hote' => 'smtp.exemple.test', 'port' => 587, 'identifiants_chiffres' => 'x']);
+    $proprio->table('envoi_domaines')->insertOrIgnore(['workspace_id' => $ws, 'nom' => 'exemple.test', 'achete_le' => '2026-01-01', 'flux' => 'prospection']); // P-B : domaine déclaré des boîtes choisies
     $cible = ['type' => 'audience', 'reference' => (string) $audience, 'libelle' => 'x'];
     $proprio->table('envoi_campagnes')->insert(['id' => $camp, 'workspace_id' => $ws, 'nom' => 'x', 'cible' => json_encode($cible), 'boites' => '{' . $boite . '}', 'nb_etapes' => 1,
         'saisie' => json_encode(['contenu' => ['cible' => $cible, 'plafond_jour' => 5], 'etapes_faites' => [1, 3]]), 'cree_par' => $auteur]);
@@ -169,7 +171,7 @@ function csCampagneConcurrente(int $codesDeja): array
         putenv('ENVOI_CLES_CODES_CAMPAGNE');
         putenv('MAIL_MAILER_AUTH');
         $proprio->statement("SET session_replication_role = 'replica'");
-        foreach (['envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_campagnes', 'envoi_boites', 'audience_members', 'email_audiences', 'contacts', 'companies'] as $t) {
+        foreach (['envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_campagnes', 'envoi_boites', 'envoi_domaines', 'audience_members', 'email_audiences', 'contacts', 'companies'] as $t) {
             $proprio->table($t)->where('workspace_id', $ws)->delete();
         }
         $proprio->table('workspaces')->where('id', $ws)->delete();

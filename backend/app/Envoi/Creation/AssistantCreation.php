@@ -16,6 +16,7 @@ use App\Envoi\Exceptions\CampagneRefusee;
 use App\Envoi\Message\VariablesMessage;
 use App\Envoi\PasserelleLocale;
 use App\Envoi\Sequence\Sequenceur;
+use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Services\Audiences\SuiviCalcul;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
@@ -1052,9 +1053,9 @@ final class AssistantCreation
     }
 
     /**
-     * Sans boîte choisie : tant que l'envoi ne sait pas appliquer ce choix (`RaisonBlocage::reglagesAppliques`), l'écran grise les boîtes et le
-     * séquenceur prend lui-même une boîte active de l'espace. Il en faut donc une, sinon rien ne pourrait partir. Ce contrôle n'ouvre aucun envoi :
-     * la porte (`ENVOI_REEL_ACTIF`, feu vert, pauses, chauffe) reste seule juge. Une boîte CHOISIE garde toutes ses règles.
+     * Sans boîte choisie : le séquenceur prend lui-même une boîte active du premier domaine prêt de l'espace. Il en faut donc une, sinon rien ne pourrait partir. Ce contrôle n'ouvre aucun envoi :
+     * la porte (`ENVOI_REEL_ACTIF`, feu vert, pauses, chauffe) reste seule juge. Une boîte CHOISIE garde toutes ses règles,
+     * et les boîtes choisies sont d'un seul domaine de prospection non réservé aux clients (P-B).
      *
      * @param  list<string>  $ids
      * @param  array{trouvees: list<array<string, mixed>>, manquantes: int, actives: bool}  $boites
@@ -1063,16 +1064,18 @@ final class AssistantCreation
     private function controleBoites(string $ws, array $ids, array $boites): array
     {
         if ($ids !== []) {
-            return $boites['manquantes'] > 0 || ! $boites['actives'] ? ['bloquant', 'Une boîte choisie est introuvable ou en pause.'] : ['ok', null];
-        }
-        if (RaisonBlocage::reglagesAppliques()) {
-            return ['bloquant', 'Choisissez au moins une boîte.'];
+            if ($boites['manquantes'] > 0 || ! $boites['actives']) {
+                return ['bloquant', 'Une boîte choisie est introuvable ou en pause.'];
+            }
+            $refus = WorkspaceContext::run($ws, fn (): ?string => SourceExpeditionDb::refusDesBoites($ids, SourceExpeditionDb::faitsDesBoites($ws)));
+
+            return $refus === null ? ['ok', null] : ['bloquant', RaisonBlocage::messagePreparation($refus)];
         }
         $n = (int) WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('workspace_id', $ws)->where('etat', 'active')->count());
 
         return $n === 0
             ? ['bloquant', 'Aucune boîte active dans cet espace : ajoutez une boîte ou reprenez celle qui est en pause, dans « Boîtes d\'envoi ».']
-            : ['attention', 'Le choix des boîtes n\'est pas encore pris en charge : au moment du départ, l\'envoi prendra une boîte active de cet espace (' . $n . ($n > 1 ? ' boîtes actives' : ' boîte active') . ' aujourd\'hui).'];
+            : ['attention', 'Aucune boîte choisie : au moment du départ, l\'envoi prendra une boîte active de cet espace (' . $n . ($n > 1 ? ' boîtes actives' : ' boîte active') . ' aujourd\'hui).'];
     }
 
     /**

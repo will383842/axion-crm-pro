@@ -126,6 +126,12 @@ final class Sequenceur
     /** La sonde passe chaque heure et dure dix minutes au plus ; les listes, toutes les 15 minutes. */
     private const DELAI_PREMIER_PASSAGE_MINUTES = 90;
 
+    /** P-B : refus qui disent « le domaine choisi n'est pas disponible » : il attend sans compteur, sans jamais passer à un autre domaine. */
+    private const REFUS_DU_DOMAINE_CHOISI = [
+        EnvoiAutorise::DOMAINE_DNS_NON_VERIFIE, EnvoiAutorise::DOMAINE_LISTE_NOIRE, EnvoiAutorise::DOMAINE_TROP_JEUNE,
+        EnvoiAutorise::DOMAINE_INCONNU, EnvoiAutorise::DOMAINE_AUTRE_FLUX,
+    ];
+
     private const ACTION_CONTENU_REFUSE = 'envoi.campagne.contenu_refuse';
 
     private const ACTION_HOTE_INJOIGNABLE = 'envoi.campagne.hote_injoignable';
@@ -309,7 +315,7 @@ final class Sequenceur
             if ($res->anterieur) {
                 $this->consignerDepart($ins, $rang, $maintenant); // accepté lors d'un appel précédent : le texte parti n'est plus connu
             } else {
-                $this->consignerDepart($ins, $rang, $maintenant, $plan['message'], $plan['corps'], $plan['variables']);
+                $this->consignerDepart($ins, $rang, $maintenant, $plan['message'], $plan['corps'], $plan['variables'], $plan['domaine']);
             }
             if ($ins->statut === 'active' && (int) $ins->etape_courante === $rang) {
                 $this->avancer($ins, $rang, $plan['version'], $plan['messageId'], $plan['references'], $plan['fenetre'], $maintenant);
@@ -345,7 +351,7 @@ final class Sequenceur
     /**
      * Temps C : transaction courte, ligne d'inscription relue sous verrou, alertes émises après le COMMIT.
      *
-     * @param  array{ins: \stdClass, rang: int, version: array<string, mixed>, messageId: string, references: list<string>, fenetre: FenetreHoraire, message: MessageAEnvoyer, idRegistre: ?string, corps: string, variables: array<string, string>, premiereTentative: bool}  $plan
+     * @param  array{ins: \stdClass, rang: int, version: array<string, mixed>, messageId: string, references: list<string>, fenetre: FenetreHoraire, message: MessageAEnvoyer, idRegistre: ?string, domaine: string, corps: string, variables: array<string, string>, premiereTentative: bool}  $plan
      */
     private function conclure(array $plan, \Closure $f, DateTimeImmutable $maintenant): string
     {
@@ -368,7 +374,7 @@ final class Sequenceur
      * Report ou refus : seulement si le message est ENCORE réservé par ce passage (`maj_le` : l'instant où il l'a pris) et l'étape inchangée.
      * Un ouvrier gelé plus d'une heure retrouve sinon un message repris, parti, et une relance déjà programmée : il n'y touche plus.
      *
-     * @param  array{ins: \stdClass, rang: int, version: array<string, mixed>, messageId: string, references: list<string>, fenetre: FenetreHoraire, message: MessageAEnvoyer, idRegistre: ?string, corps: string, variables: array<string, string>, premiereTentative: bool}  $plan
+     * @param  array{ins: \stdClass, rang: int, version: array<string, mixed>, messageId: string, references: list<string>, fenetre: FenetreHoraire, message: MessageAEnvoyer, idRegistre: ?string, domaine: string, corps: string, variables: array<string, string>, premiereTentative: bool}  $plan
      */
     private function conclureSiReserve(array $plan, \Closure $f, DateTimeImmutable $maintenant): string
     {
@@ -392,7 +398,7 @@ final class Sequenceur
     /**
      * Temps A (dans la transaction ouverte par `traiter`).
      *
-     * @return string|array{ins: \stdClass, rang: int, version: array<string, mixed>, messageId: string, references: list<string>, fenetre: FenetreHoraire, message: MessageAEnvoyer, idRegistre: ?string, corps: string, variables: array<string, string>, premiereTentative: bool}
+     * @return string|array{ins: \stdClass, rang: int, version: array<string, mixed>, messageId: string, references: list<string>, fenetre: FenetreHoraire, message: MessageAEnvoyer, idRegistre: ?string, domaine: string, corps: string, variables: array<string, string>, premiereTentative: bool}
      */
     private function reserverEtPreparer(string $ws, string $inscriptionId, DateTimeImmutable $maintenant): string|array
     {
@@ -450,9 +456,13 @@ final class Sequenceur
 
         // X11-B : boîte du fil (rotation à la 1re étape, figée ensuite). Sans `ChoixBoite` (tests, ouvriers) : expéditeur fixe d'origine.
         $expediteur = $this->expedition->expediteur;
+        // P-B : le domaine de l'inscription, calculé UNE fois ; `$domaineChoisi` : il vient d'une boîte, pas du premier domaine prêt.
+        ['domaine' => $domaine, 'choisi' => $domaineChoisi] = ['domaine' => $this->expedition->domaine, 'choisi' => false];
         if ($this->choixBoite !== null) {
             try {
-                $expediteur = $this->choixBoite->pour($ws, $ins, $this->expedition->domaine, $maintenant)['adresse'];
+                ['domaine' => $domaine, 'choisi' => $domaineChoisi] = $this->choixBoite->domaine($ws, $ins, $domaine);
+                $boite = $this->choixBoite->pour($ws, $ins, $domaine, $maintenant);
+                [$ins->boite_id, $expediteur] = [$boite['id'], $boite['adresse']]; // la boîte vient d'être figée : la ligne lue est périmée
             } catch (EnvoiRefuse $e) {
                 if (! $e->estAttente()) {
                     throw $e;
@@ -479,7 +489,7 @@ final class Sequenceur
             }
         }
 
-        $reservation = $this->reserver($ins, $rang, $inReplyTo, $maintenant);
+        $reservation = $this->reserver($ins, $rang, $inReplyTo, $maintenant, $domaine);
         if ($reservation === null) {
             // Ligne « reserve » récente (une autre exécution est en cours) : on REPOUSSE l'échéance au lieu d'occuper une des
             // places de `executer` à chaque passage ; les lignes anciennes sont reprises par `reserver`.
@@ -504,14 +514,15 @@ final class Sequenceur
             }
             $source = $examen['source'];
         }
-        $demande = $this->demande($ws, $fiche, $rang, (string) $ins->empreinte_adresse, $repli, $information);
+        $demande = $this->demande($ws, $fiche, $rang, (string) $ins->empreinte_adresse, $repli, $information, $domaine);
         $verdict = EnvoiAutorise::verifier($demande, $maintenant);
         if (! $verdict->autorise()) {
             $motif = (string) $verdict->refus;
             $empreinte = trim((string) $ins->empreinte_adresse);
             // Informée en retard, délai pas encore passé : attente datée, traitée comme l'adresse pas encore vérifiée (plus bas), sans compteur.
             // De même pour un domaine réservé aux clients : l'inscription attend le réglage, elle n'est jamais brûlée.
-            $delai = in_array($motif, RefusSequenceur::SANS_COMPTEUR, true);
+            $delai = in_array($motif, RefusSequenceur::SANS_COMPTEUR, true)
+                || ($domaineChoisi && in_array($motif, self::REFUS_DU_DOMAINE_CHOISI, true));
             // Refus PASSAGER (DNS du jour non vérifié, verdict d'adresse périmé) : on reporte, on n'arrête pas.
             if (! $delai && $this->passager($ws, $motif, $empreinte)) {
                 $parti = $reprise ? $this->dejaParti($ins, $rang, $maintenant) : false;
@@ -548,17 +559,17 @@ final class Sequenceur
         if ($neuf === null) {
             return $this->reporterAvecPlafond($ins, $rang, self::MOTIF_DEPART_EN_COURS, $fenetre, $maintenant);
         }
-        $inj = $this->registre->reserver($ws, $cle, $this->expedition->domaine);
+        $inj = $this->registre->reserver($ws, $cle, $domaine);
         $this->alertes = [...$this->alertes, ...$this->registre->alertes];
         $this->registre->alertes = [];
 
         $sujet = ($rang > 1 && stripos((string) $etape['sujet'], 're:') !== 0) ? 'Re: ' . $etape['sujet'] : (string) $etape['sujet'];
         $corps = (string) $etape['corps'];
-        $composeur = $this->composeur;
+        $composeur = $this->choixBoite === null || $domaine === $this->expedition->domaine ? $this->composeur : $this->choixBoite->composeur($ws, $domaine);
         $mention = $composeur instanceof MentionAttendue ? $composeur->mentionAttendue() : null;
         if ($information) { // le texte du code, jamais celui de l'étape ; c'est lui, en entier, qui informe
             [$sujet, $corps] = [MessageInformation::OBJET, MessageInformation::texte($source)];
-            [$composeur, $mention] = [MessageInformation::composeur($this->expedition->domaine), $corps];
+            [$composeur, $mention] = [MessageInformation::composeur($domaine), $corps];
         }
         $variables = $this->variablesDe($ws, $fiche->contactId, $sujet, $corps);
         $brut = $composeur->composer(new DemandeComposition(
@@ -573,7 +584,7 @@ final class Sequenceur
             $variables,
         ));
         // ENV-L5B : sur le message FINAL, à chaque départ. Refus = transaction défaite, inscription reportée, jamais écartée.
-        (new GardeLiens)->exiger($ws, $ins, $rang, $brut, $this->expedition->domaine, $variables);
+        (new GardeLiens)->exiger($ws, $ins, $rang, $brut, $domaine, $variables);
         // Art. 14 : le message final porte-t-il la mention ? Relu à la livraison pour dater `first_info_at`.
         if ($mention !== null) {
             InformationDonnee::noterDepart($ws, $cle, $fiche->email, $brut, $mention, $maintenant);
@@ -582,7 +593,7 @@ final class Sequenceur
         return [
             'ins' => $ins, 'rang' => $rang, 'version' => $version, 'messageId' => $messageId, 'references' => $references, 'fenetre' => $fenetre,
             'message' => new MessageAEnvoyer($ws, $fiche->email, $expediteur, $sujet, $brut, $cle, $inj['id'] ?? null, $inj['cheminRetour'] ?? null),
-            'idRegistre' => $inj['id'] ?? null, 'corps' => $corps, 'variables' => $variables,
+            'idRegistre' => $inj['id'] ?? null, 'domaine' => $domaine, 'corps' => $corps, 'variables' => $variables,
             'premiereTentative' => $neuf && ! $reprise,
         ];
     }
@@ -810,8 +821,9 @@ final class Sequenceur
         if (! $auRegistre && $res === null) {
             return false;
         }
-        // Même identifiant qu'au premier passage : relu (jamais retiré au sort) dans le registre.
-        $idRegistre = $this->registre->reserver((string) $ins->workspace_id, $cle, $this->expedition->domaine)['id'] ?? null;
+        // Même identifiant qu'au premier passage : relu (jamais retiré au sort) dans le registre, sous le domaine de la boîte figée.
+        $domaine = $this->choixBoite?->domaineFige((string) $ins->workspace_id, $ins) ?? $this->expedition->domaine;
+        $idRegistre = $this->registre->reserver((string) $ins->workspace_id, $cle, $domaine)['id'] ?? null;
         $this->alertes = [...$this->alertes, ...$this->registre->alertes];
         $this->registre->alertes = [];
         DB::table('envoi_messages')->where('inscription_id', $ins->id)->where('etape', $rang)->where('statut', 'reserve')
@@ -891,14 +903,14 @@ final class Sequenceur
      *
      * @param  array<string, string>  $variables
      */
-    private function consignerDepart(\stdClass $ins, int $rang, DateTimeImmutable $maintenant, ?MessageAEnvoyer $message = null, string $corps = '', array $variables = []): void
+    private function consignerDepart(\stdClass $ins, int $rang, DateTimeImmutable $maintenant, ?MessageAEnvoyer $message = null, string $corps = '', array $variables = [], string $domaine = ''): void
     {
         try {
-            DB::transaction(function () use ($ins, $rang, $maintenant, $message, $corps, $variables): void {
+            DB::transaction(function () use ($ins, $rang, $maintenant, $message, $corps, $variables, $domaine): void {
                 $contenu = null;
                 if ($message !== null) {
                     // Le texte lisible (variables fusionnées), pas le MIME brut : ni lien de désinscription, ni en-tête.
-                    $rendu = new ComposeurMessage($this->expedition->domaine, null, SignatureDkim::Serveur);
+                    $rendu = new ComposeurMessage($domaine, null, SignatureDkim::Serveur);
                     // Les valeurs retenues par le composeur : une valeur gênante y a laissé sa place au repli.
                     $variables = $rendu->valeursSures([$message->sujet, $corps], $variables);
                     $contenu = [$message->destinataire, $rendu->rendre($message->sujet, $variables), $rendu->rendre($corps, $variables)];
@@ -1051,9 +1063,9 @@ final class Sequenceur
      *
      * @return array{0: string, 1: bool}|null
      */
-    private function reserver(\stdClass $ins, int $rang, ?string $inReplyTo, DateTimeImmutable $maintenant): ?array
+    private function reserver(\stdClass $ins, int $rang, ?string $inReplyTo, DateTimeImmutable $maintenant, ?string $domaine = null): ?array
     {
-        $messageId = '<' . Str::uuid() . '@' . $this->expedition->domaine . '>';
+        $messageId = '<' . Str::uuid() . '@' . ($domaine ?? $this->expedition->domaine) . '>';
         $lignes = DB::table('envoi_messages')->insertOrIgnore([
             'workspace_id' => $ins->workspace_id,
             'inscription_id' => $ins->id,
@@ -1088,7 +1100,7 @@ final class Sequenceur
         return null;
     }
 
-    private function demande(string $ws, Fiche $f, int $rang, string $empreinte, bool $repli = false, bool $information = false): DemandeEnvoi
+    private function demande(string $ws, Fiche $f, int $rang, string $empreinte, bool $repli = false, bool $information = false, ?string $domaine = null): DemandeEnvoi
     {
         // Le message d'information n'est pas un premier contact : il ne lève aucune règle pour le suivant.
         $dejaEnvoye = DB::table('envoi_messages as m')->join('envoi_inscriptions as i', 'i.id', '=', 'm.inscription_id')
@@ -1100,7 +1112,7 @@ final class Sequenceur
             $f->occurrences,
             $f->pays,
             $f->siren,
-            $this->expedition->domaine,
+            $domaine ?? $this->expedition->domaine,
             $this->expedition->entiteLegale,
             $f->collecteeLe,
             $f->premiereInfoLe,

@@ -11,11 +11,33 @@ use Illuminate\Support\Facades\DB;
 /**
  * X11-B — la boîte d'expédition d'une inscription. Posée à la première étape (rotation : la moins employée du jour), puis FIGÉE
  * (`envoi_inscriptions.boite_id`) : un fil ne change jamais d'expéditeur. Boîte figée plus active ⇒ ATTENTE (report sans compteur),
- * jamais une autre boîte. Même domaine que `ParametresExpedition::domaine` (rotation de domaines : hors lot). Échec fermé.
+ * jamais une autre boîte. Le domaine est celui de l'inscription (`domaine()`, P-B) : aucune rotation de domaines. Échec fermé.
  */
 final class ChoixBoite
 {
     public function __construct(private readonly DepotChauffe $depot, private readonly SourceExpeditionDb $source) {}
+
+    /**
+     * Le domaine de cette inscription (voir `SourceExpeditionDb::domainePourInscription`).
+     *
+     * @return array{domaine: string, choisi: bool}
+     *
+     * @throws EnvoiRefuse code ATTENTE
+     */
+    public function domaine(string $ws, \stdClass $inscription, string $defaut): array
+    {
+        return $this->source->domainePourInscription($ws, $inscription, $defaut);
+    }
+
+    public function domaineFige(string $ws, \stdClass $inscription): ?string
+    {
+        return $this->source->domaineFige($ws, $inscription);
+    }
+
+    public function composeur(string $ws, string $domaine): ComposeurSequenceMessage
+    {
+        return $this->source->composeurDuDomaine($ws, $domaine);
+    }
 
     /**
      * @return array{id: string, adresse: string}
@@ -36,7 +58,7 @@ final class ChoixBoite
                 throw new EnvoiRefuse('Boîte du fil indisponible (pause ou retirée) : le fil garde son expéditeur, report.', EnvoiRefuse::ATTENTE);
             }
 
-            $permises = $this->boitesDeLaCampagne($ws, (string) $inscription->sequence_id);
+            $permises = $this->source->boitesDeLaCampagne($ws, (string) $inscription->sequence_id);
             if ($permises !== null) {
                 $actives = array_values(array_filter($actives, fn (array $b): bool => in_array($b['id'], $permises, true)));
             }
@@ -64,18 +86,5 @@ final class ChoixBoite
             }
             throw new EnvoiRefuse('Boîte du fil indisponible : report.', EnvoiRefuse::ATTENTE);
         });
-    }
-
-    /** @return list<string>|null null = la campagne n'en liste aucune (ou séquence libre) : aucune restriction */
-    private function boitesDeLaCampagne(string $ws, string $sequenceId): ?array
-    {
-        $liste = DB::table('envoi_sequences as s')->join('envoi_campagnes as c', fn ($j) => $j->on('c.id', '=', 's.campagne_id')->on('c.workspace_id', '=', 's.workspace_id'))
-            ->where('s.workspace_id', $ws)->where('s.id', $sequenceId)->value('c.boites');
-        if (! is_string($liste)) {
-            return null;
-        }
-        $ids = array_values(array_filter(array_map('trim', explode(',', trim($liste, '{}')))));
-
-        return $ids === [] ? null : $ids;
     }
 }

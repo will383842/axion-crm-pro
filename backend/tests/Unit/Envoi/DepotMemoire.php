@@ -224,7 +224,8 @@ final class DepotMemoire implements DepotSocle
     /** @var list<string> clés à faire passer en `a_verifier` au prochain balayage (simule l'âge d'une réservation) */
     public array $perimees = [];
 
-    public function perimerReservations(string $workspaceId, DateTimeImmutable $avant): array
+    /** La version courte (jour, clé en cours) est prouvée sur la base réelle : ce double n'a pas d'âge de réservation. */
+    public function perimerReservations(string $workspaceId, DateTimeImmutable $avant, ?DateTimeImmutable $depuisJour = null, ?string $reservationEnCours = null): array
     {
         $faites = [];
         foreach ($this->perimees as $cle) {

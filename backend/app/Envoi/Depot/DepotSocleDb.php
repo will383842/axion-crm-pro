@@ -344,12 +344,22 @@ final class DepotSocleDb implements DepotSocle
         return $faites;
     }
 
-    public function perimerReservations(string $workspaceId, DateTimeImmutable $avant): array
+    public function perimerReservations(string $workspaceId, DateTimeImmutable $avant, ?DateTimeImmutable $depuisJour = null, ?string $reservationEnCours = null): array
     {
-        return WorkspaceContext::run($workspaceId, function () use ($workspaceId, $avant): array {
-            $lignes = DB::table('envoi_journal_commandes')->where('workspace_id', $workspaceId)->where('commande', 'injection')
+        return WorkspaceContext::run($workspaceId, function () use ($workspaceId, $avant, $depuisJour, $reservationEnCours): array {
+            $sansIssue = fn (): Builder => DB::table('envoi_journal_commandes')->where('workspace_id', $workspaceId)->where('commande', 'injection')
                 ->where('statut', 'reservee')->where('cree_le', '<', $avant->format('c'))
-                ->whereNotExists(fn ($q) => $this->conclusion($q, null))->get(['cle_idempotence', 'jour']);
+                ->whereNotExists(fn ($q) => $this->conclusion($q, null));
+            if ($depuisJour === null) {
+                $lignes = $sansIssue()->get(['cle_idempotence', 'jour']);
+            } else {
+                // Deux lectures, chacune sur son index : (espace, commande, jour), puis l'égalité sur la clé.
+                $lignes = $sansIssue()->where('jour', '>=', $depuisJour->format('Y-m-d'))->get(['cle_idempotence', 'jour']);
+                if ($reservationEnCours !== null) {
+                    $lignes = $lignes->concat($sansIssue()->where('cle_idempotence', $reservationEnCours)->get(['cle_idempotence', 'jour']))
+                        ->unique('cle_idempotence');
+                }
+            }
             $cles = [];
             foreach ($lignes as $l) {
                 if ($this->libererSansAppel($workspaceId, (string) $l->cle_idempotence)) {

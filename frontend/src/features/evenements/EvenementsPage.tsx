@@ -15,6 +15,7 @@ import { useState } from "react";
 import { CalendarDays } from "lucide-react";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { QueryErrorState } from "@/components/ui/QueryErrorState";
 import { api } from "@/lib/api";
 
 import { Pastille } from "./Pastille";
@@ -238,7 +239,7 @@ function OngletEvenements({ relancesSeulement }: { relancesSeulement: boolean })
     q,
   };
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, error, refetch, isLoading, isError } = useQuery({
     queryKey: ["evenements", relancesSeulement, filtres, page],
     queryFn: async () => {
       const params = new URLSearchParams({ page: String(page), per_page: String(PAR_PAGE) });
@@ -308,7 +309,7 @@ function OngletEvenements({ relancesSeulement }: { relancesSeulement: boolean })
       </div>
 
       {isLoading && <p className="text-sm text-slate-500">Chargement…</p>}
-      {isError && <p className="text-sm text-red-600">Impossible de charger les événements.</p>}
+      {isError && <QueryErrorState error={error} contexte="les événements" onRetry={() => void refetch()} />}
       {!isLoading && !isError && (
         <>
           <p className="mb-3 text-sm text-slate-600">
@@ -335,7 +336,7 @@ function OngletOrganisateurs() {
   const [nature, setNature] = useState("");
   const [page, setPage] = useState(1);
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, error, refetch, isLoading, isError } = useQuery({
     queryKey: ["organisateurs-evenements", nature, page],
     queryFn: async () => {
       const params = new URLSearchParams({
@@ -384,7 +385,7 @@ function OngletOrganisateurs() {
       </div>
 
       {isLoading && <p className="text-sm text-slate-500">Chargement…</p>}
-      {isError && <p className="text-sm text-red-600">Impossible de charger les organisateurs.</p>}
+      {isError && <QueryErrorState error={error} contexte="les organisateurs" onRetry={() => void refetch()} />}
       {!isLoading && !isError && (
         <>
           <p className="mb-3 text-sm text-slate-600">

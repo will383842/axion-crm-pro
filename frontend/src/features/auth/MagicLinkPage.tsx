@@ -1,27 +1,24 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link as LinkIcon, MailCheck } from 'lucide-react';
+import { Link as LinkIcon } from 'lucide-react';
 import { Button, Input } from '@/components/ui';
 import { AuthShell } from './LoginPage';
 import { api } from '@/lib/api';
 import { toast } from 'sonner';
+import { EtatEnvoi, type ReponseEnvoi } from './EtatEnvoi';
 import { messageErreurAuth } from './messagesErreur';
 
 export function MagicLinkPage() {
   const { t } = useTranslation();
   const [email, setEmail] = useState('');
-  const [sent, setSent] = useState(false);
+  const [envoi, setEnvoi] = useState<ReponseEnvoi | null>(null);
   const [loading, setLoading] = useState(false);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
     try {
-      await api.post('/auth/magic-link', { email });
-      setSent(true);
-      // Audit UX du 02/10 (P0-5) — le toast de succès affichait le LIBELLÉ DU
-      // BOUTON (« Recevoir un lien magique »). Il dit désormais ce qui s'est passé.
-      toast.success('Lien envoyé. Consultez votre boîte de réception.');
+      setEnvoi((await api.post<ReponseEnvoi>('/auth/magic-link', { email })).data);
     } catch (err) {
       toast.error(messageErreurAuth(err, 'Le lien n’a pas pu être envoyé. Vérifiez l’adresse e-mail, puis réessayez.'));
     } finally {
@@ -34,17 +31,9 @@ export function MagicLinkPage() {
       title={t('auth.login.magicLink')}
       description="Recevez un lien de connexion par e-mail, sans mot de passe."
     >
-      {sent ? (
+      {envoi !== null ? (
         <div className="space-y-3 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
-            <MailCheck className="h-5 w-5" />
-          </div>
-          <p className="text-sm text-slate-700 dark:text-slate-200">
-            Lien envoyé à <strong>{email}</strong>
-          </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Consultez votre boîte de réception (et les indésirables). Le lien est valable 15 minutes.
-          </p>
+          <EtatEnvoi envoi={envoi} email={email} validite="15 minutes" />
           <a
             href="/login"
             className="inline-block text-xs text-slate-500 hover:text-slate-900 hover:underline dark:text-slate-400 dark:hover:text-white"

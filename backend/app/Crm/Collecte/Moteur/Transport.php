@@ -30,6 +30,8 @@ final class Transport
     /** @var array<string, array{txt: string, motif: ?string, delai: float}> robots.txt par origine */
     private array $robots = [];
 
+    private bool $robotsIllisible = false;
+
     /** @var (Closure(string): ?string)|null appelé avant CHAQUE connexion (robots.txt, redirections comprises) ; rend un motif d'arrêt */
     private ?Closure $avant = null;
 
@@ -168,6 +170,12 @@ final class Transport
         return self::refus('redirections', $courante);
     }
 
+    /** Un robots.txt n'a pas pu être lu : le refus « robots » vient alors d'une panne du site, pas d'une interdiction. */
+    public function robotsIllisible(): bool
+    {
+        return $this->robotsIllisible;
+    }
+
     /** Motif de refus de l'URL d'après le robots.txt de SON origine (null : permis). */
     private function refusRobots(string $url): ?string
     {
@@ -194,6 +202,7 @@ final class Transport
         }
         $motif = null;
         $txt = "User-agent: *\nDisallow: /";
+        $this->robotsIllisible = $this->robotsIllisible || $r['refus'] !== null || $r['code'] >= 500;
         if ($r['refus'] === null && in_array($r['code'], [401, 403, 429], true)) {
             $motif = 'robots_acces';
         } elseif ($r['refus'] === null && $r['code'] >= 400 && $r['code'] < 500) {

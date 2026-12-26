@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Button, Input, useFermetureRetenue } from '@/components/ui';
 import { messageApiLisible } from '@/lib/api';
 import { CHAMPS, DECODEURS, EXTRACTEURS, MODES, construireRecette, formDepuis, type Champ, type FormRecette } from './recetteForm';
+import { libelleChemin } from './motsRecette';
 import { useImportUnique } from './useImportUnique';
 
 const LIB_MODE: Record<string, string> = { sitemap: 'Plan du site (sitemap)', pagination: 'Pages numérotées', listes: 'Pages de listes', api_json: 'Flux de données' };
@@ -68,7 +69,7 @@ export function RecetteEditeur({ id, domaine, courante, peutRegler, onFini }: { 
         <label className="block text-sm">Seuil de casse (%)<Input type="number" value={f.seuil} onChange={(e) => maj({ seuil: e.target.value })} /></label>
       </fieldset>
       </fieldset>
-      {erreurs ? <ul role="alert" className="text-sm text-rose-700">{Object.entries(erreurs).map(([c, m]) => <li key={c}>{c} : {m}</li>)}</ul>
+      {erreurs ? <ul role="alert" className="text-sm text-rose-700">{Object.entries(erreurs).map(([c, m]) => <li key={c}>{libelleChemin(c)} : {m}</li>)}</ul>
         : enregistrer.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(enregistrer.error) ?? 'La recette n’a pas pu être enregistrée.'}</p> : null}
       {retenue.avis}
       <div className="flex gap-2">

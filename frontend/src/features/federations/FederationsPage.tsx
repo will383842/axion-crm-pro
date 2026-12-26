@@ -16,6 +16,7 @@ import { Landmark } from "lucide-react";
 import { Chiffre } from "@/components/ui/Chiffre";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { QueryErrorState } from "@/components/ui/QueryErrorState";
 import { Pastille } from "@/features/evenements/Pastille";
 import { api } from "@/lib/api";
 import { misAJour } from "@/lib/fraicheur";
@@ -127,7 +128,7 @@ export function FederationsPage() {
   const [filtres, setFiltres] = useState<Filtres>(VIDES);
   const [page, setPage] = useState(1);
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, error, refetch, isLoading, isError } = useQuery({
     queryKey: ["federations", filtres, page],
     queryFn: async () => {
       const params = new URLSearchParams({ page: String(page), per_page: String(PAR_PAGE) });
@@ -230,7 +231,7 @@ export function FederationsPage() {
       </div>
 
       {isLoading && <p className="text-sm text-slate-500">Chargement…</p>}
-      {isError && <p className="text-sm text-red-600">Impossible de charger les fédérations.</p>}
+      {isError && <QueryErrorState error={error} contexte="les fédérations" onRetry={() => void refetch()} />}
       {!isLoading && !isError && (
         <>
           <p className="mb-3 text-sm text-slate-600">

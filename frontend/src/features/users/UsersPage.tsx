@@ -17,6 +17,7 @@ import {
   TableScroll,
   useFermetureRetenue,
 } from '@/components/ui';
+import { useUneFois } from '@/hooks/useUneFois';
 import { CREATION_PERDUE, api, messageApiLisible, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { refuserDegrade } from '@/lib/lecture';
 import { P, useMesPermissions } from '@/lib/permissions';
@@ -158,7 +159,9 @@ export function UsersPage() {
     queryFn: async () => refuserDegrade((await api.get<{ data: UserRow[] }>('/users')).data),
   });
 
+  const uneInvitation = useUneFois();
   const inviteMut = useMutation({
+    onSettled: () => uneInvitation.liberer(),
     // H46-008 — le generique ferme le `any` que rendait `api.post` sans
     // parametre : `.data` traversait le `mutationFn` et echappait a `tsc`. La
     // suppression `no-unsafe-return` qui gelait ce defaut a ete retiree de
@@ -514,7 +517,7 @@ export function UsersPage() {
             </Button>
             <Button
               variant="primary"
-              onClick={() => inviteMut.mutate()}
+              onClick={() => uneInvitation.lancer(() => inviteMut.mutate())}
               loading={inviteMut.isPending}
               // `name` est `required` cote serveur au meme titre que `email` :
               // les deux gardent le bouton, sinon l'appel part pour un 422.

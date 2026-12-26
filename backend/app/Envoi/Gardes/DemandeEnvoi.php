@@ -14,8 +14,9 @@ final class DemandeEnvoi
     public const FLUX_RESEAU = 'reseau';
 
     /**
-     * V2-36d : flux admis par la porte. « reseau » (apporteurs au contrat) a trois règles propres, et elles seules : domaine
-     * « reseau » exigé, adresse grand public admise, article 14 sans objet (relation contractuelle).
+     * V2-36d : flux admis par la porte. « reseau » (apporteurs au contrat) a ses règles propres : domaine « reseau » exigé,
+     * adresse grand public admise, article 14 sans objet (relation contractuelle). R1-B : il ne part que de l'espace du réseau,
+     * pour un apporteur au contrat et inscrit (`$apporteurId`), et n'exige pas de segment ; la prospection ne part jamais de cet espace.
      *
      * @var list<string>
      */
@@ -40,5 +41,6 @@ final class DemandeEnvoi
         public readonly bool $repliGenerique = false, // L5a : repli sur l'adresse générale (un `risque/generique` récent n'est admis que pour lui)
         public readonly string $flux = 'prospection', // V2-36d : voir `FLUX`
         public readonly bool $information = false, // message d'information seul (`MessageInformation`) : lève le SEUL retard d'information (art. 14)
+        public readonly ?string $apporteurId = null, // R1-B : flux « reseau » seulement ; la porte relit son contrat et son inscription
     ) {}
 }

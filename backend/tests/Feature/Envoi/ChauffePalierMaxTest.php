@@ -28,7 +28,7 @@ uses(TestCase::class, RefreshDatabase::class);
 beforeEach(function () {
     Carbon::setTestNow(Carbon::parse('2026-11-10 11:00:00', 'UTC'));
     config(['envoi.cle_empreinte' => 'cle-de-test-seulement']);
-    app()->instance(ResolveurFournisseur::class, new ResolveurEnMemoire(['gmail.com' => 'gmail']));
+    app()->instance(ResolveurFournisseur::class, new ResolveurEnMemoire(['example.test' => 'gmail']));
 });
 
 afterEach(fn () => Carbon::setTestNow());
@@ -121,7 +121,7 @@ function pmGarde(mixed $palier): GardeChauffe
 /** @param array{boite: int, domaine: int, ip?: int} $enCours */
 function pmRefus(GardeChauffe $garde, string $ws, string $adresse, array $enCours = ['boite' => 0, 'domaine' => 0]): ?string
 {
-    return $garde->refus(new MessageAEnvoyer($ws, 'x@gmail.com', $adresse, 'S', 'C', (string) Str::uuid()), pmJour(), pmMaintenant(), 'gmail', $enCours);
+    return $garde->refus(new MessageAEnvoyer($ws, 'x@example.test', $adresse, 'S', 'C', (string) Str::uuid()), pmJour(), pmMaintenant(), 'gmail', $enCours);
 }
 
 /** La boîte s'arrête exactement à `$quota` : n-1 envois notés passent, le suivant non. */

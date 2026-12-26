@@ -429,15 +429,22 @@ jamais planifié, jamais à l'écran. Un prospect, un contact ou une adresse opp
 
 `ENVOI_CHAUFFE_PALIER_MAX` vaut 3 par défaut (10, 18 puis 25 par boîte ; 75 par domaine). De 4 à 12, le domaine suit sa
 montée jusqu'à 500 par jour et ses boîtes se partagent ce volume ; chaque IP a en permanence son propre plafond, même sans
-recul. Une valeur illisible ou hors de 3 à 12 vaut 3. Réglage du serveur seulement : après l'avoir changé, `recreer` les
-conteneurs. Le changement est journalisé par la commande des freins.
+recul. Une valeur illisible ou hors de 3 à 12 vaut 3. Réglage du serveur seulement.
 
-**Le palier se relève cran par cran : relever le réglage ne donne jamais un saut le jour même.** La montée part du jour du
-relèvement journalisé : 5 jours effectifs par palier (100, puis 150, puis 200 par domaine…), l'histoire d'avant ne comptant
-que jusqu'au palier 3. Tant que le relèvement n'est pas au journal (ou si le journal est illisible ou incohérent), les
-volumes restent ceux du palier 3. **Tout nouveau relèvement, même de 8 à 12, fait repartir la montée du palier 3** : les
-volumes redescendent puis remontent. **Le jour du relèvement, chaque IP est plafonnée à 50 par jour**, même si elle
-envoyait davantage au palier 3 (où elle n'a pas de plafond sans recul) : elle remonte ensuite cran par cran.
+**Le réglage se pose UNE fois, à sa valeur finale.** La montée est ensuite automatique et progressive : elle part du jour du
+relèvement journalisé, 5 jours effectifs par palier (100, puis 150, puis 200 par domaine…), l'histoire d'avant ne comptant
+que jusqu'au palier 3 ; il n'y a jamais de saut le jour même. **Tout nouveau relèvement, même de 8 à 12, fait repartir la
+montée de 75 par domaine** : les volumes redescendent puis remontent. **Le jour du relèvement, chaque IP est plafonnée à
+50 par jour**, même si elle envoyait davantage au palier 3 (où elle n'a pas de plafond sans recul). Tant que le relèvement
+n'est pas au journal (ou si le journal est illisible ou incohérent), les volumes restent ceux du palier 3.
+
+Après CHAQUE changement du réglage (`<ID_ESPACE>` : voir « Avant de commencer ») :
+1. `recreer`, puis vérifier que les conteneurs ont bien reçu la valeur ; une ligne absente ou différente = le réglage vaut
+   3 : `for s in api horizon scheduler; do docker compose exec -T $s printenv ENVOI_CHAUFFE_PALIER_MAX </dev/null; done`
+2. lancer l'évaluation des freins, qui journalise le changement :
+   `docker compose exec -T scheduler php artisan envoi:evaluer-freins <ID_ESPACE>`
+3. vérifier la ligne au journal (`apres` doit porter la nouvelle valeur) :
+   `docker compose exec -T postgres psql -U axion -d axion_crm -c "select jour, details from envoi_journal_commandes where workspace_id = '<ID_ESPACE>' and commande = 'chauffe_palier_max' order by id desc limit 1"`
 
 Le tableau donne le plafond **en fin de montée** :
 

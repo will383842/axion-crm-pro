@@ -45,9 +45,10 @@ export const handlers: HttpHandler[] = [
   }),
   http.post(api('/crm/reseau-segments/validations'), async ({ request }) => {
     await delai();
-    const { texte = '', criteres = {}, periode } = (await request.json()) as { texte?: string; criteres?: Criteres; periode?: unknown };
+    const { objet = '', texte = '', criteres = {}, periode } = (await request.json()) as { objet?: string; texte?: string; criteres?: Criteres; periode?: unknown };
+    if (objet.trim() === '') return erreur(422, 'validation', 'L’objet de l’e-mail est obligatoire.');
     if (sansPeriode(criteres, periode)) return erreur(422, 'validation', PERIODE_DEMANDEE);
-    const passage = refus(texte);
+    const passage = refus(objet) ?? refus(texte);
     if (passage !== null) return erreur(422, 'validation', `Contenu refusé (« ${passage} »).`);
     validations += 1;
     const compte = compter(criteres);

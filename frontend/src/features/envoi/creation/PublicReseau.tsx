@@ -1,5 +1,5 @@
 /**
- * V2-36e — campagne au réseau (flux « reseau », choisi par le serveur) : critères, compte, texte gardé en direct, validation
+ * V2-36e — campagne au réseau (flux « reseau », choisi par le serveur) : critères, compte, objet et texte gardés en direct, validation
  * humaine journalisée. Aucun envoi n'est déclenché : la campagne reste un brouillon.
  */
 import { useEffect, useState } from 'react';
@@ -52,21 +52,24 @@ function ToutLeMonde({ brouillonId, segment }: { brouillonId: string | null; seg
 
 function Lettre({ saisie, modifier, segment }: { saisie: Saisie; modifier: (patch: Partial<Saisie>) => void; segment: Segment }) {
   const garde = useGardeContenu(saisie.texte);
+  const gardeObjet = useGardeContenu(saisie.objet);
   const compte = useCompteApporteurs(segment);
   const valider = useMutation({
     mutationFn: async () =>
-      (await api.post<{ data: { id: number; compte: number } }>('/crm/reseau-segments/validations', { nom: saisie.nom.trim(), texte: saisie.texte, ...corpsSegment(segment) })).data.data,
+      (await api.post<{ data: { id: number; compte: number } }>('/crm/reseau-segments/validations', { nom: saisie.nom.trim(), objet: saisie.objet.trim(), texte: saisie.texte, ...corpsSegment(segment) })).data.data,
   });
   // Tout changement rend la validation précédente caduque à l'écran.
   const { reset } = valider;
-  const empreinte = JSON.stringify([saisie.nom, saisie.texte, corpsSegment(segment)]);
+  const empreinte = JSON.stringify([saisie.nom, saisie.objet, saisie.texte, corpsSegment(segment)]);
   useEffect(() => { reset(); }, [empreinte, reset]);
 
   const motif =
     saisie.nom.trim() === '' ? 'Donnez un nom à la campagne.'
+    : saisie.objet.trim() === '' ? 'Écrivez l’objet de l’e-mail.'
     : saisie.texte.trim() === '' ? 'Écrivez le texte de la lettre.'
-    : garde.erreur !== null ? motifApporteurs(garde.erreur)
-    : !garde.aJour ? 'Vérification du texte en cours…'
+    : (gardeObjet.erreur ?? garde.erreur) !== null ? motifApporteurs(gardeObjet.erreur ?? garde.erreur)
+    : !gardeObjet.aJour || !garde.aJour ? 'Vérification du texte en cours…'
+    : typeof gardeObjet.refus === 'string' ? 'L’objet est refusé par la garde de contenu.'
     : typeof garde.refus === 'string' ? 'Le texte est refusé par la garde de contenu.'
     : compte.data === undefined ? 'Le nombre de destinataires n’est pas connu.'
     : compte.data.compte === 0 ? 'Aucun destinataire : rien ne se valide.'
@@ -75,6 +78,22 @@ function Lettre({ saisie, modifier, segment }: { saisie: Saisie; modifier: (patc
   return (
     <div className="space-y-3">
       <CompteurApporteurs segment={segment} />
+      <div>
+        <label htmlFor="objet-reseau" className="mb-1 block text-xs font-medium text-slate-600">Objet de l’e-mail</label>
+        <input
+          id="objet-reseau"
+          type="text"
+          className={CHAMP}
+          value={saisie.objet}
+          maxLength={300}
+          aria-describedby="objet-reseau-garde"
+          aria-invalid={typeof gardeObjet.refus === 'string'}
+          onChange={(e) => { modifier({ objet: e.target.value }); }}
+        />
+        <p id="objet-reseau-garde" aria-live="polite" className="mt-1 text-xs text-red-700">
+          {typeof gardeObjet.refus === 'string' ? `Objet refusé (« ${gardeObjet.refus} ») : mêmes règles que pour le texte.` : null}
+        </p>
+      </div>
       <div>
         <label htmlFor="texte-reseau" className="mb-1 block text-xs font-medium text-slate-600">Texte de la lettre du réseau</label>
         <textarea

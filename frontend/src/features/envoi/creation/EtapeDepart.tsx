@@ -1,10 +1,10 @@
 /** Étape 3 — Quand et par où ? Départ, fenêtre d'envoi, domaine puis boîtes, plafond. Une campagne part d'un seul domaine. */
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { Button, Skeleton } from '@/components/ui';
 import { Bloc, BoutonRaisonne, CHAMP, Puces } from './composants';
 import { useBoites, useContexte, type BoiteChoix } from './api';
 import { ajouterJours, dateCourte, dateDeFin, FENETRES, jourDeParis, joursNecessaires, pluriel } from './outils';
-import { capacitesDe, type Saisie } from './saisie';
+import { capacitesDe, domaineSansBoite, type Saisie } from './saisie';
 
 const MOT_STATUT: Record<BoiteChoix['statut'], string> = {
   prete: 'Prête',
@@ -42,14 +42,12 @@ export function EtapeDepart({
   }, [capacites.ab, capacites.boites, capacites.plafond]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Aucune boîte n'est cochée d'office. Le domaine est celui des boîtes déjà cochées ; sinon celui que la personne a choisi.
-  const [domaineVoulu, setDomaineVoulu] = useState('');
   const domaines = [...new Set(liste.map((b) => domaineDe(b.adresse)))].sort();
   const cochesDomaines = [...new Set(liste.filter((b) => saisie.boites.includes(b.id)).map((b) => domaineDe(b.adresse)))];
   const melange = capacites.boites && cochesDomaines.length > 1;
-  const domaine = melange ? '' : (cochesDomaines[0] ?? domaineVoulu);
+  const domaine = melange ? '' : (cochesDomaines[0] ?? saisie.domaine);
   const choisirDomaine = (choix: string) => {
-    setDomaineVoulu(choix);
-    modifier({ boites: [], boitesChoisies: true });
+    modifier({ domaine: choix, boites: [], boitesChoisies: true });
   };
   const affichees = capacites.boites ? liste.filter((b) => domaineDe(b.adresse) === domaine) : liste;
 
@@ -59,13 +57,14 @@ export function EtapeDepart({
   const bascule = (id: string, coche: boolean) => {
     const boitesNouvelles = coche ? [...saisie.boites, id] : saisie.boites.filter((x) => x !== id);
     const capacite = liste.filter((b) => boitesNouvelles.includes(b.id)).reduce((n, b) => n + b.quota_jour, 0);
-    modifier({ boites: boitesNouvelles, boitesChoisies: true, plafond: capacite > 0 ? Math.min(saisie.plafond, capacite) || 1 : saisie.plafond });
+    modifier({ domaine, boites: boitesNouvelles, boitesChoisies: true, plafond: capacite > 0 ? Math.min(saisie.plafond, capacite) || 1 : saisie.plafond });
   };
 
   const jours = joursNecessaires(restant, saisie.plafond);
   const depart = saisie.depart === 'immediat' ? (aujourdhui ?? '') : saisie.jour;
   const fin = depart !== '' && jours > 0 ? dateDeFin(depart, jours) : null;
   const pret = saisie.depart === 'immediat' || saisie.jour !== '';
+  const sansBoite = domaineSansBoite({ ...saisie, capacites });
 
   return (
     <Bloc titre="Quand et par où ?" mot="Étape 3 sur 5" etiquette="Étape 3">
@@ -205,7 +204,7 @@ export function EtapeDepart({
       </dl>
 
       <div className="mt-6 flex flex-wrap gap-2">
-        <BoutonRaisonne variant="primary" raison={boites.isPending ? 'Lecture des boîtes d’envoi…' : pret ? null : 'Choisissez d’abord le jour de départ, ou « Dès la validation ».'} onClick={suite}>
+        <BoutonRaisonne variant="primary" raison={boites.isPending ? 'Lecture des boîtes d’envoi…' : (sansBoite ?? (pret ? null : 'Choisissez d’abord le jour de départ, ou « Dès la validation ».'))} onClick={suite}>
           Continuer : vérification
         </BoutonRaisonne>
         <Button variant="ghost" onClick={retour}>Retour</Button>

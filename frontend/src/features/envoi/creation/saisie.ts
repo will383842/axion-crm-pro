@@ -76,6 +76,8 @@ export interface Saisie {
   boites: string[];
   /** Vrai dès que la personne a coché ou décoché une boîte (sinon : les boîtes prêtes). */
   boitesChoisies: boolean;
+  /** Domaine choisi à l'écran : jamais envoyé (le serveur le déduit des boîtes cochées). */
+  domaine: string;
   plafond: number;
 }
 
@@ -108,6 +110,7 @@ export const SAISIE_INITIALE: Saisie = {
   fenetre: '09-17',
   boites: [],
   boitesChoisies: false,
+  domaine: '',
   plafond: 80,
 };
 
@@ -155,7 +158,13 @@ export function sequenceDeContrat(s: Saisie): EtapeSequence[] {
 
 /** Ce qui empêche d'enregistrer l'étape telle quelle, à dire à la personne ; `null` : rien. */
 export function motifIncomplet(etape: number, s: Saisie): string | null {
-  return etape === 3 && s.depart === 'programme' && s.jour !== '' && s.heure === '' ? 'Indiquez l’heure de départ : tant qu’elle manque, cette étape n’est pas enregistrée.' : null;
+  if (etape !== 3) return null;
+  return domaineSansBoite(s) ?? (s.depart === 'programme' && s.jour !== '' && s.heure === '' ? 'Indiquez l’heure de départ : tant qu’elle manque, cette étape n’est pas enregistrée.' : null);
+}
+
+/** Un domaine choisi sans boîte cochée ne serait pas envoyé : la campagne partirait d'un autre. */
+export function domaineSansBoite(s: Saisie): string | null {
+  return s.capacites.boites && s.domaine !== '' && s.boites.length === 0 ? 'Cochez au moins une boîte de ce domaine, ou revenez à « Aucun choix ».' : null;
 }
 
 /** Étape neuve sans aucun message validé à proposer : il n'y a rien à enregistrer (le serveur refuserait un message vide). */

@@ -259,6 +259,25 @@ it('domaine_de_la_campagne_retire_du_flux_attend_sans_compteur', function (strin
     expect(udEtat($b)->statut)->toBe('active')->and((int) udEtat($b)->reports)->toBe(0)->and($this->recu->appels)->toBe(0);
 })->with(['reserve', 'reseau', 'sans flux', 'boite suspendue']);
 
+it('campagne_sans_boite_ne_bascule_jamais_sur_un_second_domaine', function (string $cas) {
+    $sequence = udSequence([]); // aucune boîte choisie
+    [$un] = udInscrire($sequence);
+    [$deux] = udInscrire($sequence);
+    expect(udTraiter($un))->toBe(Sequenceur::ENVOYE);
+    match ($cas) {
+        'listé' => DB::table('envoi_domaines')->where('workspace_id', $this->ws)->where('nom', UD_A)->update(['liste_noire' => true]),
+        'boîte suspendue' => DB::table('envoi_boites')->where('id', udBoiteDe(UD_A))->update(['etat' => 'en_pause', 'pause_motif' => 'suspension_manuelle', 'pause_le' => now()]),
+        'sorti de la prospection' => DB::table('envoi_domaines')->where('workspace_id', $this->ws)->where('nom', UD_A)->update(['flux' => 'lettre']),
+    };
+
+    for ($i = 0; $i < 12; $i++) {
+        udRendreDue($deux);
+        udTraiter($deux);
+    }
+
+    expect(udEtat($deux)->statut)->toBe('active')->and((int) udEtat($deux)->reports)->toBe(0)->and($this->recu->appels)->toBe(1);
+})->with(['listé', 'boîte suspendue', 'sorti de la prospection']);
+
 it('premier_domaine_change_le_fil_garde_le_sien', function () {
     // A n'a pas de boîte active au premier départ : le premier domaine prêt est B.
     $boiteA = udBoiteDe(UD_A);

@@ -63,8 +63,9 @@ final class SourceExpeditionDb
     }
 
     /**
-     * P-B : le domaine de CETTE inscription. Boîte figée ; sinon domaine commun des boîtes de la campagne ; sinon `$defaut` (premier domaine
-     * prêt). `choisi` : le domaine vient d'une boîte (campagne à boîtes, ou fil figé hors du défaut), son indisponibilité ne se compte pas.
+     * P-B : le domaine de CETTE inscription. Boîte figée ; sinon domaine commun des boîtes de la campagne ; sinon, campagne sans boîte, celui
+     * de sa première inscription qui en a une (jamais de bascule) ; sinon `$defaut` (premier domaine prêt). `choisi` : le domaine vient d'une
+     * boîte (campagne, ou fil figé hors du défaut), son indisponibilité ne se compte pas.
      * Indécidable (boîte introuvable, plusieurs domaines) ou domaine de campagne hors prospection : ATTENTE, jamais un autre domaine.
      * Le domaine réservé aux clients reste jugé par la porte, APRÈS les oppositions.
      *
@@ -77,6 +78,7 @@ final class SourceExpeditionDb
         return WorkspaceContext::run($ws, function () use ($ws, $inscription, $defaut): array {
             $permises = $this->boitesDeLaCampagne($ws, (string) $inscription->sequence_id);
             $domaine = $this->domaineFige($ws, $inscription);
+            $suivi = $permises === null ? $this->domaineDejaPris($ws, (string) $inscription->sequence_id) : null;
             $faits = null;
             if ($domaine === null && ($inscription->boite_id ?? null) !== null) {
                 throw new EnvoiRefuse('Boîte du fil introuvable : report.', EnvoiRefuse::ATTENTE);
@@ -91,13 +93,15 @@ final class SourceExpeditionDb
                     $domaine = $communs[0];
                 }
             }
+            $domaine ??= $suivi;
+            $choisi = $permises !== null || $suivi !== null;
             $horsDefaut = $domaine !== null && $domaine !== mb_strtolower($defaut);
             // Un domaine venu d'une boîte doit ENCORE prospecter : sorti de ce flux (ou inconnu), rien n'en part.
-            if (($permises !== null || $horsDefaut) && ((($faits ??= self::faitsDesBoites($ws))['flux'][$domaine] ?? null) !== 'prospection')) {
+            if (($choisi || $horsDefaut) && ((($faits ??= self::faitsDesBoites($ws))['flux'][$domaine] ?? null) !== 'prospection')) {
                 throw new EnvoiRefuse('Le domaine de l\'inscription n\'est pas un domaine de prospection : report.', EnvoiRefuse::ATTENTE);
             }
 
-            return $horsDefaut ? ['domaine' => $domaine, 'choisi' => true] : ['domaine' => $defaut, 'choisi' => $permises !== null];
+            return $horsDefaut ? ['domaine' => $domaine, 'choisi' => true] : ['domaine' => $defaut, 'choisi' => $choisi];
         });
     }
 
@@ -111,6 +115,26 @@ final class SourceExpeditionDb
         $adresse = WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('workspace_id', $ws)->where('id', $boite)->value('adresse'));
 
         return is_string($adresse) ? self::domaineDe($adresse) : null;
+    }
+
+    /**
+     * Domaine de la première inscription de cette séquence DE CAMPAGNE qui a une boîte figée ; null : aucune, ou séquence libre.
+     *
+     * @throws EnvoiRefuse code ATTENTE : boîte introuvable
+     */
+    private function domaineDejaPris(string $ws, string $sequenceId): ?string
+    {
+        $premiere = DB::table('envoi_inscriptions as i')
+            ->join('envoi_sequences as s', fn ($j) => $j->on('s.id', '=', 'i.sequence_id')->on('s.workspace_id', '=', 'i.workspace_id'))
+            ->leftJoin('envoi_boites as b', fn ($j) => $j->on('b.id', '=', 'i.boite_id')->on('b.workspace_id', '=', 'i.workspace_id'))
+            ->where('i.workspace_id', $ws)->where('i.sequence_id', $sequenceId)->whereNotNull('s.campagne_id')->whereNotNull('i.boite_id')
+            ->orderBy('i.inscrite_le')->orderBy('i.id')->first(['b.adresse']);
+        if ($premiere === null) {
+            return null;
+        }
+
+        return is_string($premiere->adresse) ? self::domaineDe($premiere->adresse)
+            : throw new EnvoiRefuse('Boîte de la campagne introuvable : report.', EnvoiRefuse::ATTENTE);
     }
 
     /** @return list<string>|null null = la campagne n'en liste aucune (ou séquence libre) : aucune restriction */

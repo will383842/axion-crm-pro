@@ -8,7 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { useState } from 'react';
 import { EtapeDepart } from '@/features/envoi/creation/EtapeDepart';
-import { SAISIE_INITIALE, type Saisie } from '@/features/envoi/creation/saisie';
+import { motifIncomplet, SAISIE_INITIALE, type Saisie } from '@/features/envoi/creation/saisie';
 import { renderScreen } from '../../helpers/renderScreen';
 
 const BOITES = [
@@ -65,6 +65,29 @@ describe('Étape 3 — un seul domaine par campagne', () => {
     expect(cases()).toHaveLength(1);
     await user.click(screen.getByRole('checkbox', { name: /contact@deux\.example\.test/ }));
     expect(derniere.boites).toEqual(['b1']);
+  });
+
+  it('un domaine choisi sans aucune boîte cochée bloque la suite', async () => {
+    const user = userEvent.setup();
+    await ouvrir({ ...SAISIE_INITIALE, depart: 'immediat' });
+    const domaine = screen.getByRole('combobox', { name: 'Domaine d’envoi' });
+    await waitFor(() => { expect(domaine).toBeEnabled(); });
+    const suite = screen.getByRole('button', { name: /Continuer : vérification/ });
+    await waitFor(() => { expect(suite).toBeEnabled(); });
+
+    await user.selectOptions(domaine, 'deux.example.test');
+    expect(suite).toBeDisabled();
+    expect(screen.getByText(/Cochez au moins une boîte de ce domaine/)).toBeInTheDocument();
+    // La même règle retient l'enregistrement de l'étape, donc la frise aussi.
+    expect(motifIncomplet(3, derniere)).toMatch(/Cochez au moins une boîte/);
+
+    await user.click(screen.getByRole('checkbox', { name: /contact@deux\.example\.test/ }));
+    expect(suite).toBeEnabled();
+    await user.click(screen.getByRole('checkbox', { name: /contact@deux\.example\.test/ }));
+    expect(suite).toBeDisabled();
+
+    await user.selectOptions(domaine, '');
+    expect(suite).toBeEnabled();
   });
 
   it('un ancien brouillon à deux domaines est signalé, et choisir un domaine efface le mélange', async () => {

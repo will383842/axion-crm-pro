@@ -272,6 +272,8 @@ function DialogueReprise({ campagne, onClose, onFait }: { campagne: Campagne; on
       <p className="text-sm text-slate-700">
         Les envois de <strong className="font-semibold text-slate-900">{campagne.nom}</strong> repartent dès que possible, dans les limites du jour.
       </p>
+      {campagne.frein ? <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{campagne.frein.message}</p> : null}
+      {campagne.pauses_frein ? <p className="mt-2 text-sm font-medium text-slate-900">Déjà mise en pause {campagne.pauses_frein} fois par le frein.</p> : null}
       <Erreur erreur={reprise.error} />
       {retenue.avis}
     </Modal>

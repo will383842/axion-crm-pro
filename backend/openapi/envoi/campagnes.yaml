@@ -552,6 +552,22 @@ components:
           type: integer
           minimum: 1
           description: Version de la campagne (verrou optimiste).
+        frein:
+          description: |
+            Pause posée par le frein par campagne (rebonds, oppositions, plaintes). Lu dans la dernière ligne du journal ; nul hors `en_pause`,
+            après une pause humaine, et dans la réponse des gestes. Ni adresse ni nom de personne.
+          oneOf:
+            - type: object
+              required: [code, message, le]
+              properties:
+                code: { type: string, enum: [rebonds_durs, oppositions, plaintes] }
+                message: { type: string }
+                le: { $ref: './commun.yaml#/components/schemas/Horodatage' }
+            - { type: 'null' }
+        pauses_frein:
+          type: integer
+          minimum: 0
+          description: "Nombre de pauses posées par le frein sur cette campagne (0 dans la réponse des gestes)."
         blocage:
           description: |
             « Bloquée, pourquoi » (B8-A) : la première raison vraie, dans l'ordre fermé reglage_non_applique, preparation_bloquee,

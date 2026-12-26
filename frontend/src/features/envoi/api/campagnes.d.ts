@@ -288,8 +288,20 @@ export interface components {
             /** @description MESSAGES envoyés, relances comprises : ne se compare pas à `total`. */
             envoyes: number;
             etapes: number;
+            /**
+             * @description Pause posée par le frein par campagne (rebonds, oppositions, plaintes). Lu dans la dernière ligne du journal ; nul hors `en_pause`,
+             *     après une pause humaine, et dans la réponse des gestes. Ni adresse ni nom de personne.
+             */
+            frein?: {
+                /** @enum {string} */
+                code: "rebonds_durs" | "oppositions" | "plaintes";
+                le: components["schemas"]["Horodatage"];
+                message: string;
+            } | null;
             id: components["schemas"]["Identifiant"];
             nom: string;
+            /** @description Nombre de pauses posées par le frein sur cette campagne (0 dans la réponse des gestes). */
+            pauses_frein?: number;
             prochain_envoi_le: components["schemas"]["Horodatage"] | null;
             reponses: number;
             reponses_interessees: number;

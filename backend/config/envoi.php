@@ -30,9 +30,9 @@ return [
     // L8-F12 — relève IMAP planifiée (`envoi:releve-imap`, chaque minute). Interrupteur PROPRE, faux par défaut, EN PLUS de
     // `reel_actif` (les deux doivent être vrais) : éteint, aucun lecteur IMAP n'est instancié, aucune connexion n'est tentée.
     'releve_actif' => filter_var(env('ENVOI_RELEVE_ACTIF', false), FILTER_VALIDATE_BOOLEAN) === true,
-    // ENV-RELEVE-N — relève des boîtes FOURRE-TOUT : une par domaine d'envoi (12 au plus). Tout vient de l'environnement, jamais du dépôt :
+    // ENV-RELEVE-N — relève des boîtes FOURRE-TOUT : une par domaine d'envoi (30 au plus). Tout vient de l'environnement, jamais du dépôt :
     // `ENVOI_FOURRE_TOUT_ESPACE` = identifiant de l'espace, `ENVOI_FOURRE_TOUT_BOITES` = JSON {"domaine":"identifiant-de-boîte"}.
-    // Les accès IMAP restent lus par `DepotAccesImap` (chiffrés) ; ici seul le lien domaine -> boîte. Éteinte comme la relève (mêmes drapeaux).
+    // Les accès IMAP restent lus par `DepotAccesImap` (chiffrés) ; ici seul le lien domaine -> boîte. Éteinte comme la relève (mêmes drapeaux) ; planifiée seulement si l'espace est renseigné.
     'fourre_tout' => [
         'espace' => (string) env('ENVOI_FOURRE_TOUT_ESPACE', ''),
         'boites' => (array) (json_decode((string) env('ENVOI_FOURRE_TOUT_BOITES', '{}'), true) ?: []),

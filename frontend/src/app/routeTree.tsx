@@ -100,6 +100,7 @@ import { ResultatsPage } from '@/features/envoi/pilotage/ResultatsPage';
 import { DestinatairesPage } from '@/features/envoi/conformite/DestinatairesPage';
 import { ReponsesPage } from '@/features/envoi/reponses/ReponsesPage';
 import { ReponsesARattacherPage } from '@/features/envoi/reponses/ReponsesARattacherPage';
+import { ValidationsPage } from '@/features/envoi/reponses/ValidationsPage';
 import { ReponsesTraiteesPage } from '@/features/envoi/reponses/ReponsesTraiteesPage';
 import { AdressesEnvoiPage } from '@/features/envoi/infrastructure/AdressesEnvoiPage';
 import { BoitesPage } from '@/features/envoi/infrastructure/BoitesPage';
@@ -533,6 +534,7 @@ const envoiReponsesRoute = createRoute({
   },
 });
 const envoiReponsesARattacherRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/reponses/a-rattacher', beforeLoad: gardeEnvoi, component: ReponsesARattacherPage });
+const envoiValidationsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/reponses/a-valider', beforeLoad: gardeEnvoi, component: ValidationsPage });
 const envoiReponsesTraiteesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/reponses/traitees', beforeLoad: gardeEnvoi, component: ReponsesTraiteesPage });
 const envoiBoitesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/boites', beforeLoad: gardeEnvoi, component: BoitesPage });
 const envoiAdressesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/boites/adresses', beforeLoad: gardeEnvoi, component: AdressesEnvoiPage });
@@ -656,6 +658,7 @@ export const routeTree = rootRoute.addChildren([
     envoiCampagneRoute,
     envoiReponsesRoute,
     envoiReponsesARattacherRoute,
+    envoiValidationsRoute,
     envoiReponsesTraiteesRoute,
     envoiBoitesRoute,
     envoiAdressesRoute,

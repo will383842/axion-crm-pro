@@ -2,8 +2,7 @@
 
 namespace App\Envoi\Campagnes;
 
-use App\Crm\Opposition\FormesAdresse;
-use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Opposition\OppositionsDuReseau;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
@@ -18,6 +17,8 @@ use Illuminate\Support\Facades\DB;
  *    jamais rendue. Source absente => refus `adresses_apporteurs_indisponibles` ; adresse manquante pour un apporteur => `sans_adresse`.
  *  - Mêmes filets que la prospection, jamais assouplis : opposition (y compris le STOP de la lettre, portée `reseau`), demande RGPD en cours,
  *    déjà inscrit actif. FERMÉ EN CAS D'ERREUR : toute exception de lecture annule le lot ; une adresse absente de la réponse du lecteur = opposée.
+ *  - R1-C : oppositions et demandes RGPD sont lues dans l'espace du réseau ET dans l'espace commercial ({@see OppositionsDuReseau}). L'exception
+ *    d'origine n'est jamais chaînée : une erreur SQL porte les valeurs liées, donc des adresses.
  */
 final class SelectionApporteurs
 {
@@ -45,19 +46,23 @@ final class SelectionApporteurs
         if ($taille < 1 || $taille > self::TAILLE_MAX || ($apres !== '' && preg_match($uuid, $apres) !== 1) || preg_match($uuid, $ws) !== 1) {
             throw SelectionRefusee::tailleInvalide();
         }
+        $ws = strtolower($ws); // la sécurité par lignes compare des textes : en majuscules, la base ne rendrait aucune ligne
         $racine = DB::transactionLevel() === 0;
+        $avant = null; // contexte d'espace de la base, reposé tel quel
         try {
+            $avant = (string) (DB::selectOne("SELECT current_setting('" . WorkspaceContext::PG_SETTING . "', true) AS v")->v ?? '');
             // UN SEUL contexte d'espace et UNE transaction en lecture seule pour tout le bloc : `reseau_apporteurs`, `rgpd_requests` et
             // `envoi_inscriptions` (FORCE ROW LEVEL SECURITY) ne rendent rien sans contexte, ce qui laisserait tout le monde passer.
-            [$membres, $curseur, $compteurs, $lignes, $oppositions, $rgpd, $inscrits] = WorkspaceContext::run($ws, fn (): array => DB::transaction(function () use ($ws, $apres, $taille, $racine): array {
+            [$curseur, $compteurs, $lignes, $lus, $inscrits] = WorkspaceContext::run($ws, fn (): array => DB::transaction(function () use ($ws, $apres, $taille, $racine): array {
                 if ($racine) {
                     DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
                 }
-                $membres = DB::select(
+                OppositionsDuReseau::espaces($ws);
+                $membres = OppositionsDuReseau::dans($ws, static fn (): array => DB::select(
                     'SELECT id::text AS id, ' . self::AU_CONTRAT . ' AS au_contrat
                        FROM reseau_apporteurs WHERE workspace_id = ? AND id::text > ? ORDER BY id::text LIMIT ?',
                     [$ws, $apres, $taille],
-                );
+                ));
                 $curseur = count($membres) === $taille ? (string) $membres[$taille - 1]->id : null;
                 $compteurs = array_fill_keys(self::MOTIFS, 0) + ['membres' => count($membres), 'retenus' => 0];
 
@@ -80,43 +85,34 @@ final class SelectionApporteurs
                         $compteurs['sans_adresse']++;
                     }
                 }
-                $oppositions = $lignes === [] ? [] : ($this->lecteurOpposition ?? fn (string $w, array $l): array => (new StatutOpposition)->pourLignes($w, $l))($ws, $lignes);
-                $formes = [];
-                foreach ($lignes as $l) {
-                    array_push($formes, ...FormesAdresse::variantes($l['email']));
-                }
-                $rgpd = [];
-                if ($formes !== []) {
-                    foreach (DB::select(
-                        "SELECT DISTINCT subject_email::text AS adresse FROM rgpd_requests WHERE workspace_id = ? AND status IN ('pending','processing') AND subject_email = ANY(?::citext[])",
-                        [$ws, self::tableau(FormesAdresse::toutesCasses($formes))],
-                    ) as $r) {
-                        $rgpd[mb_strtolower((string) $r->adresse)] = true;
-                    }
-                }
+                $lus = (new OppositionsDuReseau($this->lecteurOpposition))->lire($ws, $lignes);
                 $inscrits = [];
                 if ($lignes !== []) {
-                    foreach (DB::select("SELECT reseau_apporteur_id::text AS v FROM envoi_inscriptions WHERE workspace_id = ? AND statut = 'active' AND reseau_apporteur_id = ANY(?::uuid[])", [$ws, self::tableau(array_keys($lignes))]) as $r) {
+                    foreach (OppositionsDuReseau::dans($ws, static fn (): array => DB::select("SELECT reseau_apporteur_id::text AS v FROM envoi_inscriptions WHERE workspace_id = ? AND statut = 'active' AND reseau_apporteur_id = ANY(?::uuid[])", [$ws, self::tableau(array_keys($lignes))])) as $r) {
                         $inscrits[(string) $r->v] = true;
                     }
                 }
 
-                return [$membres, $curseur, $compteurs, $lignes, $oppositions, $rgpd, $inscrits];
+                return [$curseur, $compteurs, $lignes, $lus, $inscrits];
             }));
         } catch (QueryException $e) {
-            throw $e->getCode() === '57014' ? SelectionRefusee::lectureTropLongue() : SelectionRefusee::lectureOppositionImpossible($e);
+            throw $e->getCode() === '57014' ? SelectionRefusee::lectureTropLongue() : SelectionRefusee::lectureOppositionImpossible();
         } catch (SelectionRefusee $e) {
             throw $e;
-        } catch (\Throwable $e) {
-            throw SelectionRefusee::lectureOppositionImpossible($e);
+        } catch (\Throwable) {
+            throw SelectionRefusee::lectureOppositionImpossible();
+        } finally {
+            if ($avant !== null) {
+                DB::select("SELECT set_config('" . WorkspaceContext::PG_SETTING . "', ?, false)", [$avant]);
+            }
         }
 
         $retenus = [];
         $vus = [];
         foreach ($lignes as $id => $l) {
-            if ($oppositions[$id]['opposee'] ?? true) { // absent de la réponse : opposé
+            if ($lus['opposees'][$id] ?? true) { // absent de la réponse : opposé
                 $compteurs['opposition']++;
-            } elseif (array_intersect(array_map('mb_strtolower', FormesAdresse::variantes($l['email'])), array_keys($rgpd)) !== []) {
+            } elseif ($lus['rgpd'][$id] ?? true) {
                 $compteurs['rgpd_en_cours']++;
             } elseif (isset($inscrits[$id])) {
                 $compteurs['deja_en_sequence']++;

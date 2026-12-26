@@ -4,6 +4,7 @@ namespace App\Envoi\Sequence;
 
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Contrat\ServeurEnvoi;
+use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\Gardes\DomainesReserves;
 use App\Envoi\Message\ComposeurMessage;
 use App\Envoi\Message\SignatureDkim;
@@ -59,6 +60,145 @@ final class SourceExpeditionDb
     public function sequenceurPour(string $ws, ServeurEnvoi $serveur, LecteurFiche $fiches, ?string $flux = null): Sequenceur
     {
         return new Sequenceur($serveur, $fiches, $this->composeurPour($ws, $flux), $this->parametresPour($ws, $flux), choixBoite: new ChoixBoite(new DepotChauffe, $this));
+    }
+
+    /**
+     * P-B : le domaine de CETTE inscription. Boîte figée ; sinon domaine commun des boîtes de la campagne ; sinon, pour une campagne sans
+     * boîte, celui déjà pris par la séquence (`domaineDeLaSequence`) ; sinon `$defaut` (premier domaine prêt). `choisi` : le domaine vient
+     * d'une boîte (campagne à boîtes, fil figé hors du défaut, ou domaine tenu par une autre inscription), son indisponibilité ne se compte pas.
+     * Indécidable (boîte introuvable, plusieurs domaines) ou domaine de campagne hors prospection : ATTENTE, jamais un autre domaine.
+     * Le domaine réservé aux clients reste jugé par la porte, APRÈS les oppositions.
+     *
+     * @return array{domaine: string, choisi: bool}
+     *
+     * @throws EnvoiRefuse code ATTENTE
+     */
+    public function domainePourInscription(string $ws, \stdClass $inscription, string $defaut): array
+    {
+        return WorkspaceContext::run($ws, function () use ($ws, $inscription, $defaut): array {
+            $permises = $this->boitesDeLaCampagne($ws, (string) $inscription->sequence_id);
+            $domaine = $this->domaineFige($ws, $inscription);
+            $faits = null;
+            if ($domaine === null && ($inscription->boite_id ?? null) !== null) {
+                throw new EnvoiRefuse('Boîte du fil introuvable : report.', EnvoiRefuse::ATTENTE);
+            }
+            if ($permises !== null) {
+                $faits = self::faitsDesBoites($ws);
+                $communs = array_values(array_unique(array_map(static fn (string $id): string => isset($faits['boites'][$id]) ? self::domaineDe($faits['boites'][$id]) : '', $permises)));
+                if ($domaine === null) {
+                    if (count($communs) !== 1 || $communs[0] === '') {
+                        throw new EnvoiRefuse('Les boîtes de la campagne ne désignent pas un seul domaine : report.', EnvoiRefuse::ATTENTE);
+                    }
+                    $domaine = $communs[0];
+                }
+            }
+            // Aussi pour une boîte figée : une inscription en attente l'a posée sans rien envoyer, elle ne doit pas se mettre à compter.
+            $autre = $permises === null ? $this->premiereAutreAvecBoite($ws, $inscription) : null;
+            if ($autre !== null && $domaine === null) {
+                $domaine = $this->domaineFige($ws, $autre) ?? throw new EnvoiRefuse('Boîte de la campagne introuvable : report.', EnvoiRefuse::ATTENTE);
+            }
+            $impose = $permises !== null || ($autre !== null && $this->domaineFige($ws, $autre) === $domaine);
+            $horsDefaut = $domaine !== null && $domaine !== mb_strtolower($defaut);
+            // Un domaine venu d'une boîte doit ENCORE prospecter : sorti de ce flux (ou inconnu), rien n'en part.
+            if (($impose || $horsDefaut) && ((($faits ??= self::faitsDesBoites($ws))['flux'][$domaine] ?? null) !== 'prospection')) {
+                throw new EnvoiRefuse('Le domaine de l\'inscription n\'est pas un domaine de prospection : report.', EnvoiRefuse::ATTENTE);
+            }
+
+            return $horsDefaut ? ['domaine' => $domaine, 'choisi' => true] : ['domaine' => $defaut, 'choisi' => $impose];
+        });
+    }
+
+    /** Domaine (minuscules) de la boîte figée de l'inscription ; null : aucune boîte figée, ou boîte introuvable. */
+    public function domaineFige(string $ws, \stdClass $inscription): ?string
+    {
+        $boite = $inscription->boite_id ?? null;
+        if ($boite === null) {
+            return null;
+        }
+        $adresse = WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('workspace_id', $ws)->where('id', $boite)->value('adresse'));
+
+        return is_string($adresse) ? self::domaineDe($adresse) : null;
+    }
+
+    /**
+     * Campagne sans boîte choisie : la première AUTRE inscription de la séquence qui a déjà une boîte ; son domaine vaut pour toutes (une
+     * campagne = un seul domaine). Null : séquence libre, ou aucune autre boîte posée. À appeler dans le contexte d'espace.
+     */
+    private function premiereAutreAvecBoite(string $ws, \stdClass $inscription): ?\stdClass
+    {
+        return DB::table('envoi_inscriptions as i')->join('envoi_sequences as s', fn ($j) => $j->on('s.id', '=', 'i.sequence_id')->on('s.workspace_id', '=', 'i.workspace_id'))
+            ->where('i.workspace_id', $ws)->where('i.sequence_id', (string) $inscription->sequence_id)->where('i.id', '<>', (string) $inscription->id)
+            ->whereNotNull('s.campagne_id')->whereNotNull('i.boite_id')->orderBy('i.inscrite_le')->orderBy('i.id')->first(['i.boite_id']);
+    }
+
+    /** @return list<string>|null null = la campagne n'en liste aucune (ou séquence libre) : aucune restriction */
+    public function boitesDeLaCampagne(string $ws, string $sequenceId): ?array
+    {
+        $liste = DB::table('envoi_sequences as s')->join('envoi_campagnes as c', fn ($j) => $j->on('c.id', '=', 's.campagne_id')->on('c.workspace_id', '=', 's.workspace_id'))
+            ->where('s.workspace_id', $ws)->where('s.id', $sequenceId)->value('c.boites');
+        $ids = is_string($liste) ? self::idsBoites($liste) : [];
+
+        return $ids === [] ? null : $ids;
+    }
+
+    /** @return list<string> les identifiants d'une colonne `envoi_campagnes.boites` */
+    public static function idsBoites(string $colonne): array
+    {
+        return array_values(array_filter(array_map('trim', explode(',', trim($colonne, '{}')))));
+    }
+
+    /**
+     * Toutes les boîtes (identifiant => adresse) et tous les domaines (nom en minuscules => flux) de l'espace. À appeler dans le contexte d'espace.
+     *
+     * @return array{boites: array<string, string>, flux: array<string, ?string>}
+     */
+    public static function faitsDesBoites(string $ws): array
+    {
+        $boites = [];
+        foreach (DB::table('envoi_boites')->where('workspace_id', $ws)->get(['id', 'adresse']) as $b) {
+            $boites[(string) $b->id] = (string) $b->adresse;
+        }
+        $flux = [];
+        foreach (DB::table('envoi_domaines')->where('workspace_id', $ws)->get(['nom', 'flux']) as $d) {
+            $flux[mb_strtolower((string) $d->nom)] = $d->flux === null ? null : (string) $d->flux;
+        }
+
+        return ['boites' => $boites, 'flux' => $flux];
+    }
+
+    /**
+     * P-B : des boîtes CHOISIES sont toutes d'un même domaine, de flux « prospection », non réservé aux clients. Sinon le motif (`RaisonBlocage`).
+     *
+     * @param  list<string>  $ids
+     * @param  array{boites: array<string, string>, flux: array<string, ?string>}  $faits
+     */
+    public static function refusDesBoites(array $ids, array $faits): ?string
+    {
+        if ($ids === []) {
+            return null;
+        }
+        $domaines = [];
+        foreach ($ids as $id) {
+            $adresse = $faits['boites'][mb_strtolower($id)] ?? null;
+            if ($adresse === null) {
+                return 'boites_introuvables';
+            }
+            $domaines[self::domaineDe($adresse)] = true;
+        }
+        if (count($domaines) !== 1) {
+            return 'boites_plusieurs_domaines';
+        }
+        $domaine = (string) array_key_first($domaines);
+        if (DomainesReserves::contient($domaine)) {
+            return 'boites_domaine_reserve';
+        }
+
+        return ($faits['flux'][$domaine] ?? null) === 'prospection' ? null : 'boites_domaine_non_prospection';
+    }
+
+    private static function domaineDe(string $adresse): string
+    {
+        return mb_strtolower(substr((string) strrchr($adresse, '@'), 1));
     }
 
     /**

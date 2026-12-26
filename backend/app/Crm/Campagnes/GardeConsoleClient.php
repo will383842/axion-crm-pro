@@ -4,6 +4,7 @@ namespace App\Crm\Campagnes;
 
 use App\Crm\FichesProtegees;
 use App\Crm\Ingest\DossierClientIngest;
+use App\Crm\Opposition\FormesAdresse;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -36,7 +37,7 @@ final class GardeConsoleClient
      */
     public static function exclues(string $workspaceId, array $adresses): array
     {
-        $adresses = array_values(array_unique(array_filter($adresses, static fn (string $a): bool => $a !== '')));
+        $adresses = FormesAdresse::toutesCasses(array_filter($adresses, static fn (string $a): bool => $a !== ''));
         if ($adresses === []) {
             return [];
         }
@@ -69,7 +70,7 @@ final class GardeConsoleClient
                 ),
             );
             foreach ($lignes as $ligne) {
-                $exclues[(string) $ligne->adresse] = true;
+                $exclues[mb_strtolower((string) $ligne->adresse)] = true;
             }
         }
 

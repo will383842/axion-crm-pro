@@ -137,11 +137,25 @@ final class DepotSanteDb implements DepotSante
         return $l?->debut === null ? null : new DateTimeImmutable((string) $l->debut);
     }
 
+    /**
+     * Boîte d'où est parti le message `m` du registre, quel que soit le serveur : en SMTP direct, celle de l'injection ; sinon (Kumo), celle de l'inscription
+     * que cite la clé `seq-<inscription>-<étape>` de `envoi_injections_locales`. NULL pour un essai aux témoins : il n'est relevé dans aucune boîte d'envoi.
+     * `OFFSET 0` : la clé est découpée à part. Sous RLS, un `substring()` dans la jointure interdit l'index, et chaque message relirait toutes les inscriptions.
+     */
+    private const BOITE = <<<'SQL'
+        COALESCE(
+            (SELECT i.boite_id FROM envoi_injections_smtp i WHERE i.workspace_id = m.workspace_id AND i.id_injection = m.id_injection),
+            (SELECT s.boite_id FROM (
+                    SELECT l.workspace_id, substring(l.cle_idempotence FROM '^seq-([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})-[1-3]')::uuid AS inscription
+                    FROM envoi_injections_locales l WHERE l.workspace_id = m.workspace_id AND l.id_injection = m.id_injection OFFSET 0
+                ) c JOIN envoi_inscriptions s ON s.workspace_id = c.workspace_id AND s.id = c.inscription)
+        )
+        SQL;
+
     public function envoisEntre(string $ws, ?DateTimeImmutable $apres, ?DateTimeImmutable $jusqua, ?string $boite = null): int
     {
         return (int) WorkspaceContext::run($ws, fn () => DB::table('envoi_messages_envoyes as m')->where('m.workspace_id', $ws)
-            ->when($boite !== null, fn ($q) => $q->join('envoi_injections_smtp as i', 'i.id_injection', '=', 'm.id_injection')
-                ->where('i.workspace_id', $ws)->where('i.boite_id', $boite))
+            ->when($boite !== null, fn ($q) => $q->whereRaw(self::BOITE . ' = ?::uuid', [$boite]))
             ->when($apres !== null, fn ($q) => $q->where('m.cree_le', '>', $apres?->format('c')))
             ->when($jusqua !== null, fn ($q) => $q->where('m.cree_le', '<=', $jusqua?->format('c')))
             ->count());
@@ -149,12 +163,10 @@ final class DepotSanteDb implements DepotSante
 
     public function boitesAvecEnvoisDepuis(string $ws, DateTimeImmutable $apres): array
     {
-        $l = WorkspaceContext::run($ws, fn () => DB::table('envoi_messages_envoyes as m')
-            ->join('envoi_injections_smtp as i', 'i.id_injection', '=', 'm.id_injection')
-            ->where('m.workspace_id', $ws)->where('i.workspace_id', $ws)->where('m.cree_le', '>', $apres->format('c'))
-            ->distinct()->orderBy('i.boite_id')->pluck('i.boite_id'));
+        $l = WorkspaceContext::run($ws, fn () => DB::table('envoi_messages_envoyes as m')->where('m.workspace_id', $ws)->where('m.cree_le', '>', $apres->format('c'))
+            ->selectRaw(self::BOITE . ' AS boite')->distinct()->orderBy('boite')->pluck('boite'));
 
-        return array_values(array_map('strval', $l->all()));
+        return array_values(array_map('strval', $l->filter()->all()));
     }
 
     private function constat(string $ws, string $source, string $code, string $etat, string $gravite, string $detail, DateTimeImmutable $quand, int $palier = 1): void

@@ -98,6 +98,7 @@ const FENETRES: Cas[] = [
   }],
   ['contact', <AjoutRapideContact key="6" open onClose={RIEN} />, '/x', 'post', '/crm/contacts', [vide('/crm/contacts/doublons')], async () => {
     await saisir(/^Nom/, 'ZZ'); await saisir(/^E-mail/, 'zz@example.test');
+    await userEvent.type(fenetre().getByLabelText(/^Organisation/), 'ZZ'); // le serveur refuse un contact sans entreprise (t13)
     await userEvent.selectOptions(fenetre().getByLabelText(/^Provenance/), fenetre().getAllByRole('option')[1]!); await cliquer('Ajouter ce contact');
   }],
   ['site de collecte', <AjouterSiteModal key="7" open onClose={RIEN} />, '/x', 'post', '/collecte/sites', [], async () => {

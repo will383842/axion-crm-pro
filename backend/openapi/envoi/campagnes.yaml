@@ -117,7 +117,7 @@ paths:
                       [en_file, partis, refuses, ont_repondu, exclus, desinscrits, arretes_entreprise,
                        en_pause_absence, taux_refus, limite_refus, taux_desinscription,
                        inscrits, envoyes, touches, ouverts, reponses, rebonds_durs, rebonds_mous,
-                       oppositions, arretes_campagne, exclus_preparation, issues]
+                       oppositions, desinscriptions, arretes_campagne, exclus_preparation, issues]
                     properties:
                       en_file: { type: integer, minimum: 0 }
                       partis: { type: integer, minimum: 0 }
@@ -145,7 +145,8 @@ paths:
                       reponses: { type: integer, minimum: 0, description: "Personnes ayant répondu (= ont_repondu)." }
                       rebonds_durs: { type: integer, minimum: 0 }
                       rebonds_mous: { type: integer, minimum: 0, description: "Hors personnes déjà comptées en rebond dur." }
-                      oppositions: { type: integer, minimum: 0, description: "Personnes qui s'opposent ou se désinscrivent (= desinscrits)." }
+                      oppositions: { type: integer, minimum: 0, description: "Personnes opposées ou désinscrites, contactées ou non (= desinscrits)." }
+                      desinscriptions: { type: integer, minimum: 0, description: "Personnes CONTACTÉES par cette campagne puis désinscrites ou opposées ; `taux_desinscription` = desinscriptions / touches." }
                       arretes_campagne: { type: integer, minimum: 0, description: "Inscriptions fermées parce que la campagne est arrêtée ou terminée." }
                       exclus_preparation: { type: integer, minimum: 0, description: "Destinataires écartés à la préparation (membres moins retenus ; = exclus)." }
                       issues:
@@ -427,12 +428,27 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [data, meta]
+                required: [data, meta, groupes, non_affichees]
                 properties:
                   data:
                     type: array
                     items: { $ref: './commun.yaml#/components/schemas/Destinataire' }
                   meta: { $ref: './commun.yaml#/components/schemas/Pagination' }
+                  groupes:
+                    type: object
+                    description: "Personnes affichables par groupe, chacune dans UN seul, sans tenir compte des filtres ni de la recherche (`exclus` : personnes opposées)."
+                    required: [en_file, partis, refuses, ont_repondu, arretes, exclus]
+                    properties:
+                      en_file: { type: integer, minimum: 0 }
+                      partis: { type: integer, minimum: 0 }
+                      refuses: { type: integer, minimum: 0 }
+                      ont_repondu: { type: integer, minimum: 0 }
+                      arretes: { type: integer, minimum: 0 }
+                      exclus: { type: integer, minimum: 0 }
+                  non_affichees:
+                    type: integer
+                    minimum: 0
+                    description: "Personnes de la campagne dont la fiche est effacée ou en corbeille : comptées, jamais nommées."
         '404': { $ref: './commun.yaml#/components/responses/Erreur' }
 components:
   parameters:

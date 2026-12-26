@@ -134,3 +134,6 @@ b20a04f7f7868f4f1d37a0314d817975509a962d:backend/tests/Feature/Crm/ReseauAttribu
 
 # #1235 : constante de test fictive de la recette e2e de démo (faux positif generic-api-key, valeur fictive).
 e7a23f1e2bd54c98c07e7789ad4475dfe8c96bb3:frontend/tests/e2e/demo/dm6-recette-ui.spec.ts:generic-api-key:8
+
+# #1255 : ancienne constante de banc inventée pour un essai (faux positif generic-api-key), remplacée depuis par une valeur tirée au hasard.
+37eb13becb0130e8b5c281143975ea2cb1f66591:backend/tests/Feature/ReseauApporteurs/OpposeeEffaceePuisTransmiseTest.php:generic-api-key:29

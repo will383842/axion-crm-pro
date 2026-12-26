@@ -53,10 +53,10 @@ export const ETAT_LIBELLE: Record<EtatDestinataire, string> = {
   rebond_mou: 'Refusé temporairement',
   rebond_dur: 'Adresse invalide',
   a_repondu: 'A répondu',
-  desinscrit: 'Désinscrit',
+  desinscrit: 'Opposé',
   plainte: 'Plainte',
   exclu: 'Exclu',
-  relances_annulees: 'Arrêté pour l’entreprise',
+  relances_annulees: 'Arrêté',
 };
 
 export const ETAT_TON: Record<EtatDestinataire, StatusTone> = {
@@ -77,8 +77,8 @@ export const GROUPE_LIBELLE: Record<GroupeDestinataires, string> = {
   partis: 'Partis',
   refuses: 'Refusés',
   ont_repondu: 'Ont répondu',
-  arretes: 'Arrêtés pour l’entreprise',
-  exclus: 'Exclus',
+  arretes: 'Arrêtés',
+  exclus: 'Exclus ou opposés',
 };
 
 const FUSEAU = 'Europe/Paris';

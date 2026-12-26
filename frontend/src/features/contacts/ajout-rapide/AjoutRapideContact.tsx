@@ -80,6 +80,7 @@ export function AjoutRapideContact({ open, onClose }: { open: boolean; onClose: 
     const liste: string[] = [];
     if (saisie.last_name.trim() === '') liste.push('Le nom est obligatoire.');
     if (!RE_EMAIL.test(saisie.email.trim())) liste.push('Indiquez une adresse e-mail valide.');
+    if (saisie.organisation.trim() === '') liste.push('L’organisation est obligatoire : indiquez une entreprise déjà dans le CRM.');
     if (saisie.provenance === '') liste.push('La provenance est obligatoire : d’où vient cette personne ?');
     setErreurs(liste);
     return liste.length === 0;
@@ -121,7 +122,7 @@ export function AjoutRapideContact({ open, onClose }: { open: boolean; onClose: 
         <ChampSaisie label="Prénom">{(id, cls) => <input id={id} className={cls} value={saisie.first_name} onChange={(e) => modifier('first_name', e.target.value)} autoComplete="off" />}</ChampSaisie>
         <ChampSaisie label="Nom" obligatoire>{(id, cls) => <input id={id} className={cls} value={saisie.last_name} onChange={(e) => modifier('last_name', e.target.value)} autoComplete="off" />}</ChampSaisie>
         <ChampSaisie label="E-mail" obligatoire>{(id, cls) => <input id={id} type="email" className={cls} value={saisie.email} onChange={(e) => modifier('email', e.target.value)} autoComplete="off" />}</ChampSaisie>
-        <ChampSaisie label="Organisation">{(id, cls) => <input id={id} className={cls} value={saisie.organisation} onChange={(e) => modifier('organisation', e.target.value)} autoComplete="off" />}</ChampSaisie>
+        <ChampSaisie label="Organisation" obligatoire aide="Une entreprise déjà dans le CRM.">{(id, cls) => <input id={id} className={cls} value={saisie.organisation} onChange={(e) => modifier('organisation', e.target.value)} autoComplete="off" />}</ChampSaisie>
         <ChampSaisie label="Fonction">{(id, cls) => <input id={id} className={cls} value={saisie.fonction} onChange={(e) => modifier('fonction', e.target.value)} autoComplete="off" />}</ChampSaisie>
         <ChampSaisie label="Provenance" obligatoire aide="D’où vient cette personne ? Elle sert à justifier la fiche.">
           {(id, cls) => (

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Button, Modal, useFermetureRetenue } from '@/components/ui';
+import { useUneFois } from '@/hooks/useUneFois';
 import { api, CREATION_PERDUE, reponsePerdue } from '@/lib/api';
 import { erreursDeChamps, messageServeur } from '@/features/contacts/ajout-rapide/types';
 
@@ -19,7 +20,9 @@ export function NoteFiche({ personKey }: { personKey: string }) {
   const client = useQueryClient();
   const [ouvert, setOuvert] = useState(false);
   const [texte, setTexte] = useState('');
+  const uneFois = useUneFois();
   const note = useMutation({
+    onSettled: () => uneFois.liberer(),
     mutationFn: async () => { await api.post(`/crm/persons/${personKey}/notes`, { texte }); },
     onSuccess: () => {
       toast.success('Note ajoutée');
@@ -47,7 +50,7 @@ export function NoteFiche({ personKey }: { personKey: string }) {
         footer={
           <>
             <Button variant="secondary" onClick={retenue.fermer}>Annuler</Button>
-            <Button variant="primary" loading={note.isPending} disabled={texte.trim() === ''} onClick={() => note.mutate()}>Enregistrer</Button>
+            <Button variant="primary" loading={note.isPending} disabled={texte.trim() === ''} onClick={() => uneFois.lancer(() => note.mutate())}>Enregistrer</Button>
           </>
         }
       >

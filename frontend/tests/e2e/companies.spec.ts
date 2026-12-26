@@ -62,6 +62,26 @@ test.describe('Companies list', () => {
     // d'encodage choisie par le client HTTP.
     await page.waitForRequest((req) => decodeURIComponent(req.url()).includes('filter[denomination]=acme'));
   });
+
+  // Recette transversale (V4-24) : la page courante tient au rechargement et au retour arrière.
+  test('page 2 : gardée au rechargement et au retour arrière', async ({ page }) => {
+    await session(page);
+    await page.route('**/api/v1/companies?*', (route) => {
+      const n = Number(new URL(route.request().url()).searchParams.get('page'));
+      return route.fulfill({ json: { data: [{ id: n, siren: '000000000', denomination: `Fictive page ${n}` }], meta: { total: 150, last_page: 2, current_page: n, per_page: 100 } } });
+    });
+    await page.goto('/companies');
+    await expect(page.getByText('Fictive page 1')).toBeVisible();
+    await page.getByRole('button', { name: 'Page suivante' }).click();
+    await expect(page.getByText('Fictive page 2')).toBeVisible();
+    await page.reload();
+    await expect(page.getByText('Fictive page 2')).toBeVisible();
+    await page.getByRole('link', { name: /Fictive page 2/ }).first().click();
+    await expect(page).toHaveURL(/\/companies\/2$/);
+    await page.goBack();
+    await expect(page.getByText('Fictive page 2')).toBeVisible();
+    await expect(page).toHaveURL(/page=2/);
+  });
 });
 
 // Recette V1-V2 : à 360 px, les dernières colonnes de trois tableaux étaient coupées, sans moyen de les atteindre.

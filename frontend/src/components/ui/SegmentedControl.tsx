@@ -1,4 +1,5 @@
 import { cn } from './cn';
+import { flechesOnglets } from './flechesOnglets';
 
 export interface SegOption<T extends string> { id: T; label: string; icon?: React.ReactNode }
 
@@ -21,6 +22,7 @@ export function SegmentedControl<T extends string>({
   return (
     <div
       role="tablist"
+      onKeyDown={flechesOnglets}
       className={cn(
         variant === 'solid'
           ? 'inline-flex items-center gap-1 rounded-full bg-slate-100 p-1 shadow-inner ring-1 ring-slate-200/60 dark:bg-slate-800 dark:ring-slate-700'

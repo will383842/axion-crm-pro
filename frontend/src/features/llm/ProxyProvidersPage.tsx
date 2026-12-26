@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Activity, Globe } from 'lucide-react';
+import { Globe } from 'lucide-react';
 import {
   Button,
   Card,
@@ -67,11 +67,6 @@ export function ProxyProvidersPage() {
           icon={<Globe className="h-10 w-10" />}
           title="Aucun fournisseur configuré"
           description="Aucun fournisseur de serveurs relais n’est configuré sur le serveur."
-          action={
-            <Button variant="secondary" iconLeft={<Activity className="h-3.5 w-3.5" />}>
-              Voir la documentation
-            </Button>
-          }
         />
       ) : (
         <Card padding="none" className="overflow-hidden">

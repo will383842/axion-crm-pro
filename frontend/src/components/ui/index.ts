@@ -62,3 +62,5 @@ export { FormField } from './FormField';
 export { Champ } from './Champ';
 export { GlobalSearch } from './GlobalSearch';
 export { Chiffre } from './Chiffre';
+export { FicheModifieeAilleurs } from './FicheModifieeAilleurs';
+export { flechesOnglets } from './flechesOnglets';

@@ -189,6 +189,7 @@ export function RgpdRequestsPage() {
   // pour de vrai : les confondre etait le piege de ce correctif.
   const geste = useCleDeGeste();
   const createMut = useMutation({
+    onSettled: () => { enVol.current.delete('creer'); },
     mutationFn: async () =>
       (await api.post<RgpdRequest>('/rgpd/requests', { type: newType, subject_email: newEmail }, geste.pour([newType, newEmail])))
         .data,
@@ -198,7 +199,7 @@ export function RgpdRequestsPage() {
       qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
     },
     onError: (e) => {
-      toast.error(reponsePerdue(e) ? CREATION_PERDUE : 'Erreur création requête');
+      toast.error(reponsePerdue(e) ? CREATION_PERDUE : (qualifierErreur(e).status === 422 ? messageApiLisible(e) : null) ?? 'La demande n’a pas pu être créée.');
       if (reponsePerdue(e)) void qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
     },
   });
@@ -465,7 +466,7 @@ export function RgpdRequestsPage() {
             </Button>
             <Button
               variant="primary"
-              onClick={() => createMut.mutate()}
+              onClick={() => uneFois('creer', () => createMut.mutate())}
               loading={createMut.isPending}
               disabled={!newEmail}
             >

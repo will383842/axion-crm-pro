@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Infrastructure;
 
+use App\Envoi\Resultats\ActiviteBoites;
 use App\Envoi\Sante\Constat;
 use App\Envoi\Sante\DepotSante;
 use App\Support\WorkspaceContext;
@@ -45,11 +46,11 @@ final class LectureInfrastructure
             if ((string) $d['id'] === $id) {
                 $resume = $this->resumeDomaine($d, $this->contexteDomaines($ws));
 
-                // DNS (valeurs publiées) et activité des 30 jours : pas de source lisible ici => listes vides, expire_le null.
+                // DNS (valeurs publiées) : pas de source lisible ici => liste vide, expire_le null. Activité : somme des boîtes du domaine.
                 return [
                     'domaine' => $resume,
                     'dns' => [],
-                    'jours' => [],
+                    'jours' => $this->joursDomaine($ws, (string) $resume['nom']),
                     'listes_noires' => array_values(array_filter($this->listesNoires($ws), static fn (array $l): bool => $l['element'] === $resume['nom'])),
                     'expire_le' => null,
                 ];
@@ -57,6 +58,15 @@ final class LectureInfrastructure
         }
 
         return null;
+    }
+
+    /** @return list<array<string, int|string>> vide si aucune boîte du domaine n'a d'activité */
+    private function joursDomaine(string $ws, string $domaine): array
+    {
+        $boites = WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('workspace_id', $ws)
+            ->whereRaw("lower(split_part(adresse, '@', 2)) = ?", [mb_strtolower($domaine)])->pluck('id')->all());
+
+        return ActiviteBoites::sommer(array_values(array_intersect_key((new ActiviteBoites)->parBoite($ws), array_flip(array_map('strval', $boites)))));
     }
 
     /** @return list<array<string, mixed>> */
@@ -183,9 +193,9 @@ final class LectureInfrastructure
     }
 
     /**
-     * Ce dont tous les domaines ont besoin, lu UNE fois (3 requêtes en tout, quel que soit le nombre de domaines).
+     * Ce dont tous les domaines ont besoin, lu UNE fois (4 requêtes en tout, quel que soit le nombre de domaines).
      *
-     * @return array{dns: array<string, array<string, mixed>>, statuts: array<string, list<string>>, boites: array<string, int>}
+     * @return array{dns: array<string, array<string, mixed>>, statuts: array<string, list<string>>, boites: array<string, int>, dmarc: array<string, ?string>}
      */
     private function contexteDomaines(string $ws): array
     {
@@ -208,12 +218,17 @@ final class LectureInfrastructure
             $boites[(string) $l->dom] = (int) $l->n;
         }
 
-        return ['dns' => $dns, 'statuts' => $statuts, 'boites' => $boites];
+        $dmarc = [];
+        foreach (WorkspaceContext::run($ws, fn () => DB::table('envoi_domaines_parametres_dns')->where('workspace_id', $ws)->where('role', 'dmarc')->get(['domaine', 'valeur_lue', 'points'])) as $l) {
+            $dmarc[(string) $l->domaine] = self::politiqueDmarc((string) $l->domaine, $l->valeur_lue, (array) json_decode((string) $l->points, true));
+        }
+
+        return ['dns' => $dns, 'statuts' => $statuts, 'boites' => $boites, 'dmarc' => $dmarc];
     }
 
     /**
      * @param  array{id: string, nom: string, cree_le: string, adaptateur: string}  $d
-     * @param  array{dns: array<string, array<string, mixed>>, statuts: array<string, list<string>>, boites: array<string, int>}  $ctx
+     * @param  array{dns: array<string, array<string, mixed>>, statuts: array<string, list<string>>, boites: array<string, int>, dmarc: array<string, ?string>}  $ctx
      * @return array<string, mixed>
      */
     private function resumeDomaine(array $d, array $ctx): array
@@ -232,12 +247,33 @@ final class LectureInfrastructure
 
         return [
             'id' => (string) $d['id'], 'nom' => $nom, 'etat' => $etat, 'boites' => $boites,
-            // La politique DMARC publiée n'est pas conservée (seul « valide ou non » l'est) : « none », la moins protectrice, faute de champ nul au contrat.
-            'dmarc' => 'none', 'dmarc_prochaine_etape' => null,
+            'dmarc' => $ctx['dmarc'][$nom] ?? null, // lue par la tâche planifiée ; nulle = inconnue, jamais supposée
+            'dmarc_prochaine_etape' => null,
             'listes_noires' => $liste ? 1 : 0, 'ajoute_le' => $this->date((string) $d['cree_le']), 'chauffe' => null,
             // K17-AIG (D11) : serveur d'envoi du domaine (faux, kumo, smtp), en lecture seule.
             'adaptateur' => (string) $d['adaptateur'],
         ];
+    }
+
+    /**
+     * Politique publiée, d'après la valeur lue par le dernier contrôle DNS. Null (inconnue) si elle n'a pas été lue, est illisible, si plusieurs
+     * enregistrements existent (aucun ne s'applique), ou si une politique `sp` différente laisse un doute sur celle d'un sous-domaine.
+     *
+     * @param  array<string, mixed>  $points
+     */
+    private static function politiqueDmarc(string $domaine, ?string $lue, array $points): ?string
+    {
+        $e = [];
+        foreach (explode(';', strtolower((string) $lue)) as $etiquette) {
+            [$cle, $valeur] = array_pad(array_map('trim', explode('=', $etiquette, 2)), 2, '');
+            $e[$cle] ??= $valeur;
+        }
+        $p = $e['p'] ?? '';
+        if (! in_array($p, ['none', 'quarantine', 'reject'], true) || ($points['dmarc_unique'] ?? 'ok') === 'ko' || (substr_count($domaine, '.') >= 2 && ($e['sp'] ?? $p) !== $p)) {
+            return null;
+        }
+
+        return $p;
     }
 
     /** @param array{id: string, source: string, actif: bool} $s */

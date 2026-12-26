@@ -13,10 +13,11 @@
  */
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useParams } from '@tanstack/react-router';
+import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { toast } from 'sonner';
-import { Button, Card, CardTitle, EmptyState, Modal, PageHeader, QueryErrorState, RelecturePerdue, StatusPill, type StatusTone, SiDroit, useFermetureRetenue } from '@/components/ui';
+import { Button, Card, CardTitle, EmptyState, FicheModifieeAilleurs, Modal, PageHeader, QueryErrorState, RelecturePerdue, StatusPill, type StatusTone, SiDroit, useFermetureRetenue } from '@/components/ui';
 import { api, GESTE_PERDU, qualifierErreur, reponsePerdue } from '@/lib/api';
+import { enteteVersion, estConflitDeVersion } from '@/lib/version';
 import {
   ETAT_ENVOI_LIBELLES,
   RAISON_ECRIRE_LIBELLES,
@@ -112,7 +113,7 @@ function PersonTimelineContent() {
           fiche === undefined || fermee ? undefined : (
             <>
               {fiche.efface !== undefined && droits.has(PERMISSION_MODIFIER_ENTREPRISES) ? <NoteFiche personKey={personKey} /> : null}
-              <SiDroit droit="modifier"><ActionsFiche fiche={fiche} personKey={personKey} /></SiDroit>
+              <SiDroit droit="modifier"><ActionsFiche fiche={fiche} personKey={personKey} relire={async () => { const r = await timeline.refetch(); return r.isError ? undefined : r.data?.fiche; }} /></SiDroit>
             </>
           )
         }
@@ -373,8 +374,9 @@ type Fenetre = 'modifier' | 'retirer' | 'appel' | 'rappel' | null;
 const CLS_CONTROLE =
   'h-11 w-full rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit md:h-9';
 
-function ActionsFiche({ fiche, personKey }: { fiche: FicheDetail; personKey: string }) {
+function ActionsFiche({ fiche, personKey, relire }: { fiche: FicheDetail; personKey: string; relire: () => Promise<FicheDetail | undefined> }) {
   const client = useQueryClient();
+  const navigate = useNavigate();
   const [fenetre, setFenetre] = useState<Fenetre>(null);
   const [erreurs, setErreurs] = useState<string[]>([]);
   const fermer = () => {
@@ -397,17 +399,24 @@ function ActionsFiche({ fiche, personKey }: { fiche: FicheDetail; personKey: str
   const [email, setEmail] = useState(fiche.email);
   const [fonction, setFonction] = useState(fiche.fonction);
   const [etape, setEtape] = useState<LifecycleStage>(fiche.etape);
+  // La version de ce qui a REMPLI le formulaire : une relecture pendant la saisie ne la change pas.
+  const [version, setVersion] = useState(fiche.version);
   // Appel et rappel
   const [compteRendu, setCompteRendu] = useState('');
   const [dateRappel, setDateRappel] = useState('');
   const [noteRappel, setNoteRappel] = useState('');
 
+  const remplir = (f: FicheDetail) => {
+    setPrenom(f.first_name);
+    setNom(f.last_name);
+    setEmail(f.email);
+    setFonction(f.fonction);
+    setEtape(f.etape);
+    setVersion(f.version);
+  };
   const ouvrir = (f: Exclude<Fenetre, null>) => {
-    setPrenom(fiche.first_name);
-    setNom(fiche.last_name);
-    setEmail(fiche.email);
-    setFonction(fiche.fonction);
-    setEtape(fiche.etape);
+    remplir(fiche);
+    modifier.reset();
     setCompteRendu('');
     setDateRappel('');
     setNoteRappel('');
@@ -416,13 +425,26 @@ function ActionsFiche({ fiche, personKey }: { fiche: FicheDetail; personKey: str
   };
 
   const modifier = useMutation({
-    mutationFn: async () => { await api.patch(`/crm/contacts/${fiche.contact_id}`, { first_name: prenom, last_name: nom, email, fonction, lifecycle_stage: etape }); },
-    onSuccess: () => {
+    mutationFn: async () =>
+      (await api.patch<{ data?: { person_key?: string | null } }>(`/crm/contacts/${fiche.contact_id}`, { first_name: prenom, last_name: nom, email, fonction, lifecycle_stage: etape }, enteteVersion(version))).data,
+    onSuccess: (rendu) => {
       toast.success('Fiche enregistrée');
+      // t8 : la clé suit l'adresse e-mail ; rester sur l'ancienne afficherait « Aucune fiche ».
+      const cle = rendu.data?.person_key;
+      if (cle && cle !== personKey) void navigate({ to: '/console/personnes/$personKey', params: { personKey: cle }, replace: true });
       rafraichir();
       fermer();
     },
-    onError: (e) => enEchec(e, 'La modification n’a pas pu se faire.'),
+    onError: (e) => { if (!estConflitDeVersion(e)) enEchec(e, 'La modification n’a pas pu se faire.'); },
+  });
+  const recharger = useMutation({
+    mutationFn: relire,
+    onSuccess: (relue) => {
+      if (relue === undefined) { setErreurs(['La fiche n’a pas pu être relue. Votre saisie est toujours là : réessayez.']); return; }
+      setErreurs([]);
+      remplir(relue);
+      modifier.reset();
+    },
   });
   const retirer = useMutation({
     mutationFn: async () => { await api.post(`/crm/contacts/${fiche.contact_id}/retirer`); },
@@ -515,7 +537,10 @@ function ActionsFiche({ fiche, personKey }: { fiche: FicheDetail; personKey: str
               ))}
             </select>
           </label>
-          <div className="sm:col-span-2">{alerte}</div>
+          <div className="space-y-2 sm:col-span-2">
+            {estConflitDeVersion(modifier.error) ? <FicheModifieeAilleurs enCours={recharger.isPending} onRecharger={() => recharger.mutate()} /> : null}
+            {alerte}
+          </div>
         </div>
       </Modal>
 

@@ -21,6 +21,9 @@ type RechercheEnvoi = components['schemas']['RechercheEnvoi'];
 type Ligne = RechercheEnvoi['data'][number];
 
 const LIBELLES: Record<Ligne['classe'], string> = {
+  depart: 'Message parti',
+  depart_incertain: 'Départ incertain : commencé, sans confirmation du serveur',
+  essai_temoin: 'Essai vers une boîte témoin (pas un message de campagne)',
   reponse_humaine: 'Le destinataire a répondu',
   auto_reponse: 'Réponse automatique (absence, accusé)',
   desinscription: 'Désinscription demandée',
@@ -32,8 +35,11 @@ const LIBELLES: Record<Ligne['classe'], string> = {
 
 /** La classe du serveur, dite en clair. */
 export function enClair(l: Ligne): string {
-  return LIBELLES[l.classe] ?? l.classe;
+  const precisions = [l.campagne ? `campagne « ${l.campagne} »` : null, l.etape ? (l.etape === 1 ? 'message 1' : `relance ${l.etape - 1}`) : null].filter((x) => x !== null);
+  return `${LIBELLES[l.classe] ?? l.classe}${precisions.length > 0 ? ` : ${precisions.join(', ')}` : ''}`;
 }
+
+const LECTURES = { departs: 'les messages partis', retours: 'les réponses et les refus reçus' } as const;
 
 export function ChercherEnvoiPage() {
   const [saisie, setSaisie] = useState('');
@@ -43,9 +49,10 @@ export function ChercherEnvoiPage() {
     enabled: adresse !== null,
     // Une saisie refusée ne changera pas en réessayant.
     retry: false,
-    queryFn: async () => (await api.get<RechercheEnvoi>('/envoi/envois/chercher', { params: { adresse } })).data.data,
+    queryFn: async () => (await api.get<RechercheEnvoi>('/envoi/envois/chercher', { params: { adresse } })).data,
   });
-  const lignes = requete.data;
+  const lignes = requete.data?.data;
+  const echecs = requete.data?.echecs ?? [];
 
   function chercher(ev: FormEvent) {
     ev.preventDefault();
@@ -58,7 +65,7 @@ export function ChercherEnvoiPage() {
 
   return (
     <div>
-      <PageHeader title="Chercher un envoi" surTitre="Envoi" subtitle="Une adresse donne tous ses messages et la raison en clair." />
+      <PageHeader title="Chercher un envoi" surTitre="Envoi" subtitle="Une adresse exacte donne ses messages partis, ses réponses et ses refus." />
       <OngletsSante />
       <form role="search" onSubmit={chercher} className="mt-4 flex flex-wrap items-end gap-3">
         <label className="min-w-0 flex-1 text-sm font-medium text-slate-800">
@@ -75,7 +82,15 @@ export function ChercherEnvoiPage() {
           requete.isError ? (isAxiosError(requete.error) && requete.error.response?.status === 422
             ? <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{messageErreur(requete.error)}</p>
             : <Panne onReessayer={() => void requete.refetch()} />) :
-          !lignes ? null : lignes.length === 0 ? <Vide titre="Aucun message pour cette adresse" description="Cette adresse n’a reçu aucun message d’Envoi, ou elle est inconnue de cet espace." /> : (
+          !lignes ? null : (
+          <>
+            {echecs.length > 0 ? (
+              <div role="alert" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                <p>Résultat incomplet : {echecs.map((e) => LECTURES[e]).join(' et ')} n’ont pas pu être lus. On ne peut pas dire que rien n’est parti.</p>
+                <Button variant="secondary" className="mt-2 min-h-11 md:min-h-9" loading={requete.isFetching} onClick={() => void requete.refetch()}>Réessayer</Button>
+              </div>
+            ) : null}
+            {lignes.length === 0 ? (echecs.length > 0 ? null : <Vide titre="Aucun message pour cette adresse" description="Cette adresse n’a reçu aucun message d’Envoi, ou elle est inconnue de cet espace." />) : (
             <Card>
               <h2 className="mb-3 text-lg font-bold text-slate-900">{lignes.length} événement{lignes.length > 1 ? 's' : ''} pour cette adresse</h2>
               <div className="overflow-x-auto">
@@ -85,7 +100,7 @@ export function ChercherEnvoiPage() {
                   <tbody>{lignes.map((l, i) => (
                     <tr key={`${l.recu_le}-${i}`} className="border-t border-slate-100">
                       <td className="py-2 pr-3 whitespace-nowrap">{formaterDateHeure(l.recu_le)}</td>
-                      <td className="py-2 pr-3">{l.boite}</td>
+                      <td className="py-2 pr-3">{l.boite !== '' ? l.boite : '—'}</td>
                       <td className="py-2">{enClair(l)}</td>
                     </tr>
                   ))}</tbody>
@@ -93,6 +108,8 @@ export function ChercherEnvoiPage() {
               </div>
               <div className="mt-3"><Button variant="secondary" className="min-h-11 md:min-h-9" onClick={exporter}>Exporter</Button></div>
             </Card>
+            )}
+          </>
           )}
       </div>
     </div>

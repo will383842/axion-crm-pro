@@ -11,6 +11,8 @@ use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Opposition\StatutTelephone;
 use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Telephone\EtatAppel;
+use App\Http\Controllers\Concerns\VerrouOptimiste;
+use App\Models\Contact;
 use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
@@ -39,6 +41,8 @@ use Illuminate\Support\Facades\DB;
  */
 class PersonTimelineController extends ConsoleController
 {
+    use VerrouOptimiste;
+
     private const MAX_ACTIVITIES = 200;
 
     public function show(Request $request, string $personKey): JsonResponse
@@ -137,6 +141,12 @@ class PersonTimelineController extends ConsoleController
             if ($c === null) {
                 return null;
             }
+            // t3 : valeurs modifiables et version viennent de cette même lecture, sinon une saisie glissée entre deux serait écrasée en silence.
+            $modele = Contact::withTrashed()->where('workspace_id', $workspaceId)->find((int) $c->id);
+            if ($modele === null) {
+                return null;
+            }
+            $c->email = $modele->email;
             // État RGPD, lu sur TOUTES les lignes du person_key : `efface` l'emporte sur `ecart`.
             $efface = false;
             $ecart = null;
@@ -212,10 +222,12 @@ class PersonTimelineController extends ConsoleController
 
             return [
                 'contact_id' => (int) $c->id,
-                'first_name' => (string) ($c->first_name ?? ''),
-                'last_name' => (string) $c->last_name,
+                // t3 : à renvoyer en `If-Match` avec une modification ; périmée, elle est refusée (409).
+                'version' => $this->jetonDeVersion($modele),
+                'first_name' => (string) ($modele->first_name ?? ''),
+                'last_name' => (string) $modele->last_name,
                 'email' => MasquageCoordonnees::requis() ? (string) MasquageCoordonnees::email($courriel) : (string) $courriel,
-                'fonction' => (string) ($c->role ?? ''),
+                'fonction' => (string) ($modele->role ?? ''),
                 'organisation' => (string) ($c->denomination ?? ''),
                 'etape' => (string) ($c->lifecycle_stage ?? 'nouveau'),
                 'provenance' => (string) ($c->discovery_source ?? ''),

@@ -15,6 +15,7 @@ use App\Services\Rgpd\FicheHorsDemande;
 use App\Services\Rgpd\FichesDuDemandeur;
 use App\Services\Rgpd\GdprErasureService;
 use App\Services\Rgpd\GdprPortabilityService;
+use App\Support\DelaiRequeteSql;
 use App\Support\MasquageCoordonnees;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
@@ -48,7 +49,8 @@ class RgpdRequestsController extends ApiController
     ];
 
     /** Les fiches désignées comme celles du demandeur, `table:id` ; `FichesDuDemandeur` vérifie qu'elles portent bien son adresse. */
-    private const FICHES = ['fiches' => ['sometimes', 'array', 'max:500'], 'fiches.*' => ['string', 'distinct', 'regex:/^[a-z_]{1,30}:[1-9][0-9]{0,17}$/D']];
+    private const FICHES = ['fiches' => ['sometimes', 'array', 'max:500'], 'fiches.*' => ['string', 'distinct', 'regex:/^[a-z_]{1,30}:[1-9][0-9]{0,17}$/D'],
+        'empreinte' => ['sometimes', 'string', 'regex:/^[0-9a-f]{64}$/D']];
 
     private const STATUTS_FILTRE = ['ouverte', 'traitee', 'toutes'];
 
@@ -249,7 +251,7 @@ class RgpdRequestsController extends ApiController
         }
 
         if (in_array($req->type, GdprPortabilityService::TYPES_AVEC_EXPORT, true)) {
-            return $this->remettreDossier($r, $req, $note, $valide['fiches'] ?? []);
+            return $this->remettreDossier($r, $req, $note, $valide);
         }
 
         // STOP-T4-CRM (anti-boucle) : une demande créée par le SITE
@@ -341,7 +343,7 @@ class RgpdRequestsController extends ApiController
             return response()->json(['error' => 'demande_sans_dossier'], 409);
         }
 
-        return $this->remettreDossier($r, $req, null, $r->validate(self::FICHES)['fiches'] ?? []);
+        return $this->remettreDossier($r, $req, null, $r->validate(self::FICHES));
     }
 
     /**
@@ -359,11 +361,12 @@ class RgpdRequestsController extends ApiController
         if (! in_array($req->type, GdprPortabilityService::TYPES_AVEC_EXPORT, true)) {
             return response()->json(['error' => 'demande_sans_dossier'], 409);
         }
-        $fiches = FichesDuDemandeur::lire(mb_strtolower(trim($req->subject_email)), (string) $req->workspace_id)->aDesigner();
+        $lues = FichesDuDemandeur::lire(mb_strtolower(trim($req->subject_email)), (string) $req->workspace_id);
+        $fiches = $lues->aDesigner();
         $dernier = last((array) ($req->metadata['designations'] ?? [])) ?: [];
 
         return $this->ok(['partagee' => $fiches !== [], 'fiches' => $fiches,
-            'designees' => array_values(array_intersect((array) ($dernier['designees'] ?? []), array_column($fiches, 'ref')))])->header('Cache-Control', 'no-store, private');
+            'designees' => array_values(array_intersect((array) ($dernier['designees'] ?? []), array_column($fiches, 'ref'))), 'empreinte' => $lues->empreinte()])->header('Cache-Control', 'no-store, private');
     }
 
     /**
@@ -371,17 +374,20 @@ class RgpdRequestsController extends ApiController
      * ne passe à « traitée » qu'avec son dossier écrit. Le jeton en clair ne va ni en base ni dans les journaux (B15-013) ; le CRM n'envoie rien.
      *
      * @param  ?string  $note  null : la demande est déjà traitée, on refait seulement son lien
-     * @param  list<string>  $fiches  celles du demandeur, si plusieurs noms partagent l'adresse
+     * @param  array{fiches?: list<string>, empreinte?: string}  $choix  les fiches du demandeur, si plusieurs noms partagent l'adresse, et l'empreinte de ce que l'écran a lu
      */
-    private function remettreDossier(Request $r, RgpdRequest $req, ?string $note, array $fiches): JsonResponse
+    private function remettreDossier(Request $r, RgpdRequest $req, ?string $note, array $choix): JsonResponse
     {
+        $fiches = $choix['fiches'] ?? [];
+        // Ici, et non sur la route : les autres types de demande n'ont pas à payer ce réglage. Avant la transaction, qui l'annulerait.
+        DelaiRequeteSql::poser(300_000);
         try {
-            $reponse = DB::transaction(function () use ($r, $req, $note, $fiches): ?array {
+            $reponse = DB::transaction(function () use ($r, $req, $note, $fiches, $choix): ?array {
                 $demande = RgpdRequest::query()->whereKey($req->id)->lockForUpdate()->firstOrFail();
                 if (($demande->status === 'done') !== ($note === null)) {
                     return null;
                 }
-                $dossier = $this->portability->export($demande->subject_email, $demande, $fiches);
+                $dossier = $this->portability->export($demande->subject_email, $demande, $fiches, $choix['empreinte'] ?? null);
                 if ($fiches !== [] || $dossier['a_verifier']['fiches'] > 0) {
                     // Qui a désigné quoi, et quand : ajouté à la demande, jamais remplacé. Le journal des actions garde le geste lui-même.
                     $meta = (array) $demande->metadata;

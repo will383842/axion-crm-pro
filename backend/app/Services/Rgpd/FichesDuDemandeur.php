@@ -4,6 +4,7 @@ namespace App\Services\Rgpd;
 
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Les fiches de personne qui portent l'adresse d'une demande, et lesquelles peuvent être remises.
@@ -66,14 +67,40 @@ final class FichesDuDemandeur
         return count(array_unique(array_filter(array_column($this->fiches, 'cle'), 'is_string'))) > 1;
     }
 
+    /** Ce que l'écran a lu : les fiches de l'adresse et leurs noms. Une fiche renommée, ajoutée ou retirée la change. */
+    public function empreinte(): string
+    {
+        return hash('sha256', json_encode(array_map(static fn (array $f): array => [$f['ref'], $f['nom']], $this->fiches), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
+    }
+
+    /** Ce nom n'est celui d'aucune fiche, alors qu'au moins une en porte un : l'adresse a servi à quelqu'un d'autre. Sans nom : pas de doute à lui seul. */
+    public function inconnu(?string $nom): bool
+    {
+        $connus = array_filter(array_map(self::mots(...), array_column($this->fiches, 'nom')));
+        $mots = self::mots($nom);
+
+        return $mots !== [] && $connus !== [] && ! in_array($mots, $connus, true);
+    }
+
+    /** @return list<string> les mots d'un nom, sans casse, accents ni ordre */
+    private static function mots(?string $nom): array
+    {
+        $ascii = Str::ascii((string) $nom);
+        preg_match_all('/[\p{L}\p{N}]+/u', mb_strtolower(trim($ascii) === '' ? (string) $nom : $ascii), $m);
+        sort($m[0]);
+
+        return $m[0];
+    }
+
     /**
      * @param  list<string>  $refs
+     * @param  ?string  $empreinte  celle que l'écran a lue avant de désigner
      *
-     * @throws FicheHorsDemande une référence n'est pas parmi ces fiches
+     * @throws FicheHorsDemande une référence n'est pas parmi ces fiches, ou elles ont changé depuis la lecture
      */
-    public function designer(array $refs): void
+    public function designer(array $refs, ?string $empreinte = null): void
     {
-        if (array_diff($refs, array_column($this->fiches, 'ref')) !== []) {
+        if (($empreinte !== null && ! hash_equals($this->empreinte(), $empreinte)) || array_diff($refs, array_column($this->fiches, 'ref')) !== []) {
             throw new FicheHorsDemande;
         }
         $this->designees = array_fill_keys($refs, true);
@@ -91,19 +118,19 @@ final class FichesDuDemandeur
     }
 
     /**
-     * Clés de personne à lui : celles d'une fiche livrée, sauf si une fiche retenue la porte aussi (la clé vient de l'adresse, elle est alors commune).
+     * Clés de personne qui prouvent qu'une activité est à lui. Aucune dès qu'une fiche est retenue : la clé est calculée sur l'adresse, elle est commune.
      *
      * @return list<string>
      */
     public function cles(): array
     {
-        return array_values(array_diff($this->clesOu(true), $this->clesOu(false)));
+        return $this->retenues() > 0 ? [] : $this->toutesLesCles();
     }
 
     /** @return list<string> toutes, pour compter ce qui est retenu */
     public function toutesLesCles(): array
     {
-        return array_values(array_unique([...$this->clesOu(true), ...$this->clesOu(false)]));
+        return array_values(array_unique(array_filter(array_column($this->fiches, 'person_key'), static fn (?string $c): bool => $c !== null && $c !== '')));
     }
 
     /** @return list<int> tous les contacts de l'adresse */
@@ -128,14 +155,5 @@ final class FichesDuDemandeur
     private function livree(array $f): bool
     {
         return ! $this->partagee() || isset($this->designees[$f['ref']]);
-    }
-
-    /** @return list<string> */
-    private function clesOu(bool $livrees): array
-    {
-        return array_values(array_unique(array_filter(
-            array_column(array_filter($this->fiches, fn (array $f): bool => $this->livree($f) === $livrees), 'person_key'),
-            static fn (?string $c): bool => $c !== null && $c !== '',
-        )));
     }
 }

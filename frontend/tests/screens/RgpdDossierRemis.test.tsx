@@ -11,7 +11,7 @@ const ADRESSE = 'zz.acces@zz-rgpd.example.invalid';
 const DANS_7_JOURS = new Date(Date.now() + 7 * 86_400_000).toISOString();
 
 async function monter(initial: 'pending' | 'done', type = 'access', permissions = ['rgpd.view', 'rgpd.handle'], expire = DANS_7_JOURS) {
-  const etat = { status: initial as string, traiter: 0, lien: 0, enPanne: false, fiches: [] as object[], designees: [] as string[], lectureEnPanne: false, recu: [] as unknown[], refuse: false };
+  const etat = { status: initial as string, traiter: 0, lien: 0, enPanne: false, fiches: [] as object[], designees: [] as string[], lectureEnPanne: false, recu: [] as unknown[], refuse: false, version: 1 };
   const demande = () => ({ id: 5, type, status: etat.status, subject_email: ADRESSE, requested_at: '2026-12-20T08:00:00Z', processed_at: null, metadata: {}, export_expires_at: etat.status === 'done' ? expire : null });
   const panne = (message: string) => HttpResponse.json({ error: 'dossier_non_fabrique', message }, { status: 503 });
   await renderScreen(<RgpdRequestsPage />, {
@@ -19,7 +19,7 @@ async function monter(initial: 'pending' | 'done', type = 'access', permissions 
     handlers: [
       getJson('/auth/me', { ...ME_FIXTURE, roles: [], permissions }),
       http.get(apiUrl('/rgpd/requests'), () => HttpResponse.json({ data: [demande()] })),
-      http.get(apiUrl('/rgpd/requests/5/fiches'), () => (etat.lectureEnPanne ? new HttpResponse(null, { status: 403 }) : HttpResponse.json({ partagee: etat.fiches.length > 0, fiches: etat.fiches, designees: etat.designees }))),
+      http.get(apiUrl('/rgpd/requests/5/fiches'), () => (etat.lectureEnPanne ? new HttpResponse(null, { status: 403 }) : HttpResponse.json({ partagee: etat.fiches.length > 0, fiches: etat.fiches, designees: etat.designees, empreinte: `lu-${etat.fiches.length}-${etat.version}` }))),
       http.post(apiUrl('/rgpd/requests/5/process'), async ({ request }) => {
         etat.traiter++;
         etat.recu.push(await request.json());
@@ -188,7 +188,7 @@ describe('Demandes RGPD : une adresse que plusieurs noms partagent', () => {
     await marquer(user);
     expect(await screen.findByText(/Dossier incomplet, et il le dit : 1 fiche et 0 autre élément/)).toBeVisible();
     expect(screen.getByText(/Relisez-le avant de le donner/)).toBeVisible();
-    expect(etat.recu).toEqual([{ note: '', fiches: ['contacts:1'] }]);
+    expect(etat.recu).toEqual([{ note: '', fiches: ['contacts:1'], empreinte: 'lu-2-1' }]);
   });
 
   it('fiches illisibles : pas de remise, l’écran le dit', async () => {
@@ -210,10 +210,26 @@ describe('Demandes RGPD : une adresse que plusieurs noms partagent', () => {
     etat.refuse = true;
     await ouvrir(user);
     await user.click(await screen.findByRole('checkbox', { name: /Paul Exemple.*à la corbeille/ }));
-    etat.fiches = [];
+    etat.fiches = [DEUX_NOMS[0]!, { ...DEUX_NOMS[1]!, nom: 'Paul Renommé' }];
+    etat.version = 2;
     await marquer(user);
     expect(await screen.findByText('Les fiches de cette adresse ont changé.')).toBeVisible();
-    await waitFor(() => expect(screen.queryByRole('checkbox')).toBeNull());
+    // Même référence, autre nom : la case ne reste pas cochée, tout est à relire.
+    expect(await screen.findByRole('checkbox', { name: /Paul Renommé/ })).not.toBeChecked();
+    etat.refuse = false;
+    await user.click(screen.getByRole('checkbox', { name: /Marie/ }));
+    await marquer(user);
+    await screen.findByRole('textbox', { name: 'Lien du dossier' });
+    expect(etat.recu.at(-1)).toEqual({ note: '', fiches: ['contacts:1'], empreinte: 'lu-2-2' });
+  });
+
+  it('une demande refusée reste ouverte à l’écran', async () => {
+    const user = userEvent.setup();
+    const etat = await monter('pending');
+    etat.refuse = true;
+    await ouvrir(user);
+    await marquer(user);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Les fiches de cette adresse ont changé.');
     expect(screen.getByText('En attente')).toBeInTheDocument();
   });
 
@@ -230,6 +246,6 @@ describe('Demandes RGPD : une adresse que plusieurs noms partagent', () => {
     await waitFor(() => expect(fabriquer).toBeEnabled());
     await user.click(fabriquer);
     await screen.findByRole('textbox', { name: 'Lien du dossier' });
-    expect(etat.recu).toEqual([{ fiches: ['contacts:1'] }]);
+    expect(etat.recu).toEqual([{ fiches: ['contacts:1'], empreinte: 'lu-2-1' }]);
   });
 });

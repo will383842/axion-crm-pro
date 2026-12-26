@@ -45,11 +45,12 @@ class GdprPortabilityService
      *
      * @param  ?RgpdRequest  $demande  null : la plus ancienne demande encore ouverte de cette adresse
      * @param  list<string>  $designees  si plusieurs noms partagent l'adresse, les fiches du demandeur (`contacts:12`) ; les autres sont retenues et comptées
+     * @param  ?string  $empreinteLue  `FichesDuDemandeur::empreinte()` au moment de désigner
      * @return array{token: string, expires_at: string, size: int, a_verifier: array{fiches: int, elements: int}}
      *
      * @throws FicheHorsDemande
      */
-    public function export(string $subjectEmail, ?RgpdRequest $demande = null, array $designees = []): array
+    public function export(string $subjectEmail, ?RgpdRequest $demande = null, array $designees = [], ?string $empreinteLue = null): array
     {
         $email = strtolower(trim($subjectEmail));
         $espace = WorkspaceContext::current();
@@ -69,7 +70,7 @@ class GdprPortabilityService
         // sinon on effacerait une donnee qu'on aurait refuse de montrer.
         // Au doute, on retient et on le compte : une adresse que plusieurs noms partagent ne livre que les fiches désignées ({@see FichesDuDemandeur}).
         $lues = FichesDuDemandeur::lire($email, $espace);
-        $lues->designer($designees);
+        $lues->designer($designees, $empreinteLue);
         $partagee = $lues->partagee();
         $clesPersonne = $lues->cles();
         $fiches = $lues->livrees('contacts');
@@ -88,7 +89,7 @@ class GdprPortabilityService
         if ($partagee) {
             $transmises = ['a_verifier' => $transmises['a_verifier'] + count($transmises['lignes']), 'lignes' => []];
         }
-        $retenus += $transmises['a_verifier'];
+        $retenus += $transmises['a_verifier'] + ($partagee ? count($dAutrui) : 0);
 
         $motif = DonneesDeTiers::motif($email);
         $nettes = static fn (Builder $q): array => $q->get()->map(static fn (stdClass $l): array => DonneesDeTiers::fiche($l, $email))->all();
@@ -99,6 +100,8 @@ class GdprPortabilityService
 
             return ! $partagee;
         };
+        // Un compte du CRM au nom d'une autre personne que celle des fiches : ni lui, ni ses sessions (lues après lui, ci-dessous).
+        $compteDAutrui = false;
         // Les fils des contacts livrés : la seule preuve qu'un courriel de la boîte commune est à elle.
         $fils = $fiches === [] ? [] : array_fill_keys(array_map('intval', $ici(DB::table('email_threads'))->whereIn('contact_id', $fiches)->pluck('id')->all()), true);
 
@@ -168,14 +171,16 @@ class GdprPortabilityService
             'rgpd_requests' => $ici(DB::table('rgpd_requests'))->where('subject_email', $email)
                 ->get(['id', 'type', 'status', 'subject_email', 'requested_at', 'processed_at', 'metadata'])
                 ->map(static function (stdClass $l) use ($email, $partagee, $demande, &$retenus): array {
-                    // La note d'une demande peut parler de l'autre personne ; le choix des fiches, lui, reste entre nous.
-                    $meta = array_diff_key((array) json_decode((string) $l->metadata, true), ['designations' => 1]);
-                    if ($partagee && $meta !== [] && (int) $l->id !== $demande?->id) {
-                        $retenus++;
-                        $meta = [];
+                    // Une note peut parler de l'autre personne, y compris celle de la demande en cours, dont seul le bilan technique reste.
+                    // Le choix des fiches, lui, reste entre nous.
+                    $metadata = array_diff_key((array) json_decode((string) $l->metadata, true), ['designations' => 1]);
+                    if ($partagee) {
+                        $bilan = (int) $l->id === $demande?->id ? array_intersect_key($metadata, ['result' => 1]) : [];
+                        $retenus += (int) (count($metadata) > count($bilan));
+                        $metadata = $bilan;
                     }
 
-                    return (array) DonneesDeTiers::masquer(['metadata' => $meta] + (array) $l, $email);
+                    return (array) DonneesDeTiers::masquer(array_replace((array) $l, compact('metadata')), $email);
                 })->all(),
             'magic_links_history' => DB::table('magic_links')->where('email', $email)->get(['id', 'expires_at', 'consumed_at', 'created_at'])->toArray(),
 
@@ -319,7 +324,15 @@ class GdprPortabilityService
                     'email_verified_at', 'first_login_completed_at',
                     'last_login_at', 'last_login_ip', 'last_login_user_agent',
                     'totp_enabled_at', 'created_at', 'updated_at', 'deleted_at',
-                ])->filter($auDoute)->values()->all(),
+                ])->filter(static function (stdClass $l) use ($auDoute, $lues, &$compteDAutrui, &$retenus): bool {
+                    if (! $auDoute()) {
+                        return false;
+                    }
+                    $compteDAutrui = $lues->inconnu($l->name);
+                    $retenus += (int) $compteDAutrui;
+
+                    return ! $compteDAutrui;
+                })->values()->all(),
 
             // On ne rend PAS `invited_by` ni `accepted_by` : identifiants de
             // TIERS (celui qui a invite), meme raison que `notifications.user_id`.
@@ -341,7 +354,12 @@ class GdprPortabilityService
             // valeur pour elle et porteur du meme jeton).
             'sessions_ouvertes' => $ici(DB::table('sessions'))
                 ->whereIn('user_id', DB::table('users')->where('email', $email)->select('id'))
-                ->get(['workspace_id', 'ip_address', 'user_agent', 'last_activity'])->filter($auDoute)->values()->all(),
+                ->get(['workspace_id', 'ip_address', 'user_agent', 'last_activity'])
+                ->filter(static function () use ($auDoute, &$compteDAutrui, &$retenus): bool {
+                    $retenus += (int) $compteDAutrui;
+
+                    return ! $compteDAutrui && $auDoute();
+                })->values()->all(),
 
             // Les SIGNAUX transmis au site a son sujet (opposition, effacement).
             // La table les conserve comme preuve de transmission ; la personne

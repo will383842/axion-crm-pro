@@ -5,6 +5,7 @@
  * l'écran avant la remise, et dans le dossier. Une personne habilitée désigne les fiches du demandeur. Sous `axion_app`, données fictives.
  */
 
+use App\Crm\Ingest\AppliquerEnrichissement;
 use App\Models\RgpdRequest;
 use App\Models\User;
 use App\Support\WorkspaceContext;
@@ -67,7 +68,8 @@ function dapPaul(object $t, string $table): int
 
 test('plusieurs noms à l’adresse : aucune fiche ne part sans désignation, le nombre est dit avant, pendant et dans le dossier', function (string $table) {
     $avant = dapAppeler($this->proprio, 'GET', "{$this->demande}/fiches")->assertOk();
-    expect($avant->json())->toBe(['partagee' => false, 'fiches' => [], 'designees' => []]); // témoin : un seul nom, rien à désigner
+    expect($avant->json())->toBe(['partagee' => false, 'fiches' => [], 'designees' => [], 'empreinte' => $avant->json('empreinte')]) // témoin : un seul nom, rien à désigner
+        ->and($avant->json('empreinte'))->toMatch('/^[0-9a-f]{64}$/');
 
     if ($table === 'candidates') {
         DB::table('workspaces')->where('id', $this->espace)->update(['slug' => 'vivier-essai']);
@@ -168,4 +170,79 @@ test('l’adresse d’un tiers dans une fiche livrée est masquée, et une notif
     $dossier = dapDossier(dapAppeler($this->proprio, 'POST', "{$this->demande}/process"));
     expect(json_encode($dossier))->not->toContain('tiers.test')->not->toContain('Secret')
         ->and($dossier['notifications'])->toHaveCount(1)->and($dossier['contacts'][0]['metadata'])->toContain(DAP_ADRESSE);
+});
+
+/** @return array<string, mixed> */
+function dapMetadata(object $t): array
+{
+    return (array) json_decode((string) DB::table('rgpd_requests')->where('id', $t->demande)->value('metadata'), true);
+}
+
+test('un compte du CRM d’un autre nom que l’unique fiche est retenu avec ses sessions, et compté ; du même nom, il part', function (string $nom, bool $aElle) {
+    $compte = User::create(['id' => (string) Str::uuid(), 'email' => DAP_ADRESSE, 'name' => $nom, 'password_hash' => 'x']);
+    $compte->forceFill(['last_login_ip' => '192.0.2.77'])->save();
+    DB::table('sessions')->insert(['id' => 'essai-' . Str::random(8), 'user_id' => $compte->id, 'workspace_id' => $this->espace, 'ip_address' => '192.0.2.78', 'user_agent' => 'Essai', 'payload' => '', 'last_activity' => time()]);
+
+    $remise = dapAppeler($this->proprio, 'POST', "{$this->demande}/process");
+    $dossier = dapDossier($remise);
+    expect($dossier['contacts'])->toHaveCount(1)
+        ->and($dossier['comptes_crm'])->toHaveCount($aElle ? 1 : 0)->and($dossier['sessions_ouvertes'])->toHaveCount($aElle ? 1 : 0)
+        ->and($remise->json('result.a_verifier'))->toBe(['fiches' => 0, 'elements' => $aElle ? 0 : 2])
+        ->and($dossier['a_verifier']['elements'])->toBe($aElle ? 0 : 2)
+        ->and(str_contains((string) json_encode($dossier), '192.0.2.7'))->toBe($aElle);
+})->with([['Paul Autre', false], ['Marie Autre', false], ['EXEMPLE Marie', true], ['Marie Exemple', true]]);
+
+test('la clé de personne ne prouve rien dès qu’une fiche est retenue, même si celle-ci n’a pas de clé', function () {
+    dapPaul($this, 'journalists');
+    DB::table('activities')->insert(['workspace_id' => $this->espace, 'type' => 'inbound', 'kind' => 'note', 'title' => 'Secret par la clé', 'person_key' => 'cle-commune', 'occurred_at' => now(), 'created_at' => now(), 'payload' => '{}']);
+    $remise = dapAppeler($this->proprio, 'POST', "{$this->demande}/process", ['fiches' => ["contacts:{$this->marie}"]]);
+    expect(dapDossier($remise)['activities'])->toBe([])->and($remise->json('result.a_verifier'))->toBe(['fiches' => 1, 'elements' => 1]);
+});
+
+test('toutes les fiches désignées : plus rien n’est retenu, la clé compte de nouveau', function () {
+    $paul = dapPaul($this, 'journalists');
+    DB::table('activities')->insert(['workspace_id' => $this->espace, 'type' => 'inbound', 'kind' => 'note', 'title' => 'Par la clé', 'person_key' => 'cle-commune', 'occurred_at' => now(), 'created_at' => now(), 'payload' => '{}']);
+    $remise = dapAppeler($this->proprio, 'POST', "{$this->demande}/process", ['fiches' => ["contacts:{$this->marie}", "journalists:{$paul}"]]);
+    expect(dapDossier($remise)['activities'])->toHaveCount(1)->and($remise->json('result.a_verifier'))->toBe(['fiches' => 0, 'elements' => 0]);
+});
+
+test('la note interne ne sort pas quand on refait le lien : retenue et comptée, le bilan technique reste', function () {
+    dapPaul($this, 'journalists');
+    $choix = ['fiches' => ["contacts:{$this->marie}"]];
+    dapAppeler($this->proprio, 'POST', "{$this->demande}/process", $choix + ['note' => 'Secret : Paul est écarté'])->assertOk();
+    $remise = dapAppeler($this->proprio, 'POST', "{$this->demande}/lien", $choix);
+    $dossier = dapDossier($remise);
+    expect(json_encode($dossier))->not->toContain('Secret')->and(array_keys($dossier['rgpd_requests'][0]['metadata']))->toBe(['result'])
+        ->and($remise->json('result.a_verifier'))->toBe(['fiches' => 1, 'elements' => 1])
+        ->and(dapMetadata($this)['note'])->toBe('Secret : Paul est écarté'); // toujours gardée au CRM
+});
+
+test('fiche renommée, ajoutée ou retirée depuis la lecture : 422, rien n’est fabriqué ; relue, elle passe', function (string $cas, string $geste) {
+    $paul = dapPaul($this, 'contacts');
+    if ($geste === 'lien') {
+        dapAppeler($this->proprio, 'POST', "{$this->demande}/process")->assertOk();
+    }
+    $avant = DB::table('rgpd_requests')->where('id', $this->demande)->first();
+    $lire = fn (): string => dapAppeler($this->proprio, 'GET', "{$this->demande}/fiches")->assertOk()->json('empreinte');
+    $empreinte = $lire();
+    match ($cas) {
+        'renommée' => DB::table('contacts')->where('id', $this->marie)->update(['last_name' => 'Autrement']),
+        'ajoutée' => dapPaul($this, 'journalists'),
+        'retirée' => DB::table('contacts')->where('id', $paul)->update(['email' => 'ailleurs@partagee.test']),
+    };
+    $choix = ['fiches' => ["contacts:{$this->marie}"]];
+    dapAppeler($this->proprio, 'POST', "{$this->demande}/{$geste}", $choix + ['empreinte' => $empreinte])->assertStatus(422)->assertJsonPath('error', 'fiche_hors_demande');
+    expect(DB::table('rgpd_requests')->where('id', $this->demande)->first())->toEqual($avant);
+    dapAppeler($this->proprio, 'POST', "{$this->demande}/{$geste}", $choix + ['empreinte' => $lire()])->assertOk();
+})->with(['renommée', 'ajoutée', 'retirée'])->with(['process', 'lien']);
+
+test('une proposition d’apporteur retirée du dossier est comptée quand l’adresse est partagée', function () {
+    dapPaul($this, 'contacts');
+    $ref = 'site:transmission:' . Str::uuid();
+    Banc::file($this->espace, ['subject_ref' => $ref], ['prenom' => 'Autre', 'nom' => 'Personne', 'email' => 'ailleurs@partagee.test', 'telephone' => null]);
+    DB::table('propositions_champs')->insert(['workspace_id' => $this->espace, 'entite' => 'personne', 'entite_id' => $this->marie, 'champ' => 'fonction', 'valeur_proposee' => 'Secret poste', 'origine' => AppliquerEnrichissement::ORIGINE, 'reference_externe' => $ref, 'statut' => 'en_attente', 'created_at' => now(), 'updated_at' => now()]);
+    $remise = dapAppeler($this->proprio, 'POST', "{$this->demande}/process", ['fiches' => ["contacts:{$this->marie}"]]);
+    $dossier = dapDossier($remise);
+    expect($dossier['propositions_champs'])->toBe([])->and(json_encode($dossier))->not->toContain('Secret poste')
+        ->and($remise->json('result.a_verifier'))->toBe(['fiches' => 1, 'elements' => 1]);
 });

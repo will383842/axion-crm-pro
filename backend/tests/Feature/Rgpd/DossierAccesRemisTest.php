@@ -248,3 +248,14 @@ test('m7 — une demande traitée garde qui l’a traitée, quel que soit son ty
     Banc::sousRls(fn () => $this->actingAs($this->proprio)->postJson("/api/v1/rgpd/requests/{$id}/process", ['note' => 'Fait.']))->assertOk();
     expect(darLigne($id)->processed_by)->toBe($this->proprio->id)->and(darLigne($id)->status)->toBe('done');
 })->with(['access', 'portability', 'erasure', 'rectification', 'opposition']);
+
+test('fabriquer un dossier a 300 s par requête SQL ; les autres demandes gardent le délai ordinaire', function (string $type, bool $elargi) {
+    $delais = [];
+    DB::listen(function ($q) use (&$delais): void {
+        if (preg_match('/^SET statement_timeout = (\d+)$/', $q->sql, $m) === 1) {
+            $delais[] = (int) $m[1];
+        }
+    });
+    darPoster($this->proprio, darDemande($this->espace, $type))->assertOk();
+    expect($delais[0])->toBeLessThan(300_000)->and(in_array(300_000, $delais, true))->toBe($elargi);
+})->with([['access', true], ['opposition', false]]);

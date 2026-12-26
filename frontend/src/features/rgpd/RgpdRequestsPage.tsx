@@ -230,7 +230,7 @@ export function RgpdRequestsPage() {
       (
         await api.post<{ request: RgpdRequest; result: unknown }>(
           `/rgpd/requests/${id}/process`,
-          { note: processNote, ...(choix.refs.length > 0 ? { fiches: choix.refs } : {}) },
+          { note: processNote, ...choix.corps },
           { timeout: DELAI_EXPORT },
         )
       ).data,
@@ -259,7 +259,7 @@ export function RgpdRequestsPage() {
 
   const lienMut = useMutation({
     mutationFn: async (id: number) =>
-      (await api.post<{ request: RgpdRequest; result: unknown }>(`/rgpd/requests/${id}/lien`, choix.refs.length > 0 ? { fiches: choix.refs } : {}, { timeout: DELAI_EXPORT })).data,
+      (await api.post<{ request: RgpdRequest; result: unknown }>(`/rgpd/requests/${id}/lien`, choix.corps, { timeout: DELAI_EXPORT })).data,
     onSuccess: (rendu) => {
       setARefaire(null);
       setRemis(lienRemis(rendu.request.subject_email, rendu.result));

@@ -22,24 +22,29 @@ const GENRE: Record<string, string> = {
 
 /** `pret` : les fiches sont lues, l'écran a donc pu prévenir ; pas de remise avant. */
 export function useFichesAVerifier(demande: number | null) {
-  const [choix, setChoix] = useState<{ demande: number; refs: string[] } | null>(null);
+  const [choix, setChoix] = useState<{ demande: number; empreinte: string; refs: string[] } | null>(null);
   const lecture = useQuery({
     queryKey: ['rgpd-fiches', demande],
-    queryFn: async () => (await api.get<{ partagee: boolean; fiches: FicheLue[]; designees: string[] }>(`/rgpd/requests/${demande}/fiches`)).data,
+    queryFn: async () => (await api.get<{ partagee: boolean; fiches: FicheLue[]; designees: string[]; empreinte: string }>(`/rgpd/requests/${demande}/fiches`)).data,
     enabled: demande !== null,
     staleTime: 0,
     gcTime: 0,
     refetchOnWindowFocus: false, // sinon « Marquer comme traitée » se griserait au retour sur l'onglet
   });
   const fiches = lecture.data?.fiches ?? [];
-  const voulues = choix !== null && choix.demande === demande ? choix.refs : lecture.data?.designees ?? [];
+  const empreinte = lecture.data?.empreinte;
+  // Les fiches ont changé depuis le choix : il ne vaut plus, tout est à relire.
+  const dejaChoisi = choix !== null && choix.demande === demande;
+  const voulues = dejaChoisi ? (choix.empreinte === empreinte ? choix.refs : []) : lecture.data?.designees ?? [];
   const refs = fiches.map((f) => f.ref).filter((r) => voulues.includes(r));
   return {
     lecture,
     fiches,
     refs,
+    /** À joindre à la remise : le serveur refuse si les fiches ne sont plus celles qu'on a lues ici. */
+    corps: { ...(empreinte ? { empreinte } : {}), ...(refs.length > 0 ? { fiches: refs } : {}) },
     pret: demande === null || (lecture.data !== undefined && !lecture.isFetching && !lecture.isError),
-    basculer: (ref: string) => { if (demande !== null) setChoix({ demande, refs: refs.includes(ref) ? refs.filter((r) => r !== ref) : [...refs, ref] }); },
+    basculer: (ref: string) => { if (demande !== null && empreinte !== undefined) setChoix({ demande, empreinte, refs: refs.includes(ref) ? refs.filter((r) => r !== ref) : [...refs, ref] }); },
     oublier: () => setChoix(null),
   };
 }

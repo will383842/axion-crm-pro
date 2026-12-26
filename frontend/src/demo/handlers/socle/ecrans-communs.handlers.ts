@@ -383,7 +383,7 @@ export const handlers: HttpHandler[] = [
   http.get(api('/rgpd/requests/:id/fiches'), async ({ params }) => {
     await delai();
     const fiches = Number(params['id']) === 1 ? FICHES_DE_DEMO : [];
-    return HttpResponse.json({ partagee: fiches.length > 0, fiches, designees: [] });
+    return HttpResponse.json({ partagee: fiches.length > 0, fiches, designees: [], empreinte: 'demo' });
   }),
   http.post(api('/rgpd/requests/:id/lien'), async ({ request, params }) => {
     await delai();

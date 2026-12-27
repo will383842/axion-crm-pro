@@ -35,6 +35,7 @@ import {
   lienSur,
   tonIntervention,
 } from "./libelles";
+import { AvisCoordonnees } from '@/components/ui/AvisCoordonnees';
 
 type Organisateur = {
   id: number;
@@ -298,6 +299,7 @@ export function EvenementDetailPage() {
                     maxLength={5000}
                     className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
                   />
+                  <AvisCoordonnees texte={form.demarche_note} />
                 </label>
                 <button
                   type="submit"

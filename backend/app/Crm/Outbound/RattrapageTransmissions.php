@@ -84,6 +84,10 @@ final class RattrapageTransmissions
         foreach ($gestes as $g) {
             $essayer(function () use ($g, $appliquer, $inclureAbandonnes, $limite, &$bilan, &$vues): void {
                 $toutes = (new TransmissionsDeLaPersonne)->chercher($g['personne'], $g['numeros'], $g['espace']);
+                $apres = array_flip($g['type'] === 'erasure' ? self::recuesApres(array_keys($toutes), $g['le']) : []);
+                foreach (array_intersect_key($toutes, $apres) as $ref => $traces) {
+                    $toutes[$ref] = ['doute' => true] + $traces; // reçue après l'effacement : il ne pouvait pas la viser
+                }
                 $transmissions = [];
                 foreach ($toutes as $ref => $traces) {
                     $type = TransmissionsSortantes::typePour($traces, $g['type']);
@@ -101,6 +105,25 @@ final class RattrapageTransmissions
         }
 
         return ['exclues_origine_douteuse' => $this->douteuses] + $bilan;
+    }
+
+    /**
+     * Celles dont la PREMIÈRE réception, tous espaces réunis, est postérieure au geste. Sans ligne dans la file, on ne sait pas : non rendue.
+     *
+     * @param  list<string>  $refs
+     * @return list<string>
+     */
+    private static function recuesApres(array $refs, CarbonImmutable $le): array
+    {
+        $apres = $avant = [];
+        foreach ($refs === [] ? [] : EffacementCoordonneesFiches::espaces() as $ws) {
+            foreach (WorkspaceContext::run($ws, static fn (): array => DB::table('reseau_enrichissements')->where('workspace_id', $ws)->whereIn('subject_ref', $refs)
+                ->groupBy('subject_ref')->selectRaw('subject_ref, min(recu_le) > ? AS apres', [$le->toIso8601String()])->get()->all()) as $l) {
+                $l->apres ? $apres[$l->subject_ref] = true : $avant[$l->subject_ref] = true;
+            }
+        }
+
+        return array_keys(array_diff_key($apres, $avant));
     }
 
     /** Une trace n'est jugée qu'une fois. */

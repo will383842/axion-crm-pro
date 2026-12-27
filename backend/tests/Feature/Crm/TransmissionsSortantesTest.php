@@ -315,6 +315,24 @@ test('rattrapage : une opposition traitée après l’effacement, ou au même in
     expect($geste)->toBe($effaceLe);
 })->with(['au même instant' => [0], 'une heure après' => [60]]);
 
+test('rattrapage : reçue APRÈS l’effacement, une transmission du même carnet est opposée, jamais effacée', function (bool $finale) {
+    $carnet = 'site:carnet-interlocuteur:' . Str::uuid();
+    $t1 = mc8bFile([], [], $carnet);
+    $this->travel(1)->minutes();
+    if ($finale) {
+        mc8bRgpd('opposition');
+    }
+    mc8bRgpd('erasure');
+    $this->travel(1)->minutes();
+    $t2 = mc8bFile(['prenom' => 'Paul', 'nom' => 'Voisin', 'email' => 'voisin@example.test', 'telephone' => '01 99 00 00 88'], [], $carnet);
+    $this->travel(1)->minutes();
+    if ($finale) {
+        mc8bRgpd('opposition');
+    }
+    mc8bRattraper();
+    expect(mc8bRecus())->toBe(collect(["consent_optout {$t2}", "erasure {$t1}", ...($finale ? ["consent_optout {$t1}"] : [])])->sort()->values()->all());
+})->with(['opposition, effacement, transmission, opposition' => [true], 'effacement, transmission' => [false]]);
+
 test('une transmission arrivée vidée (carnet déjà fermé) est retrouvée par l’empreinte de son carnet ; celle d’un autre carnet, jamais', function (bool $panne) {
     $carnet = 'site:carnet-interlocuteur:' . Str::uuid();
     $vide = static fn (string $c): string => mc8bFile([], ['statut' => 'opposee', 'charge' => '{}', 'lot_id' => ReseauEnrichissementIngest::empreinteCarnet($c)]);

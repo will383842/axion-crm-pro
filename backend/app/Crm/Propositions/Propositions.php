@@ -3,6 +3,7 @@
 namespace App\Crm\Propositions;
 
 use App\Crm\FichesProtegees;
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Sites\QuarantaineSite;
@@ -690,6 +691,10 @@ final class Propositions
                 }
                 DB::table($table)->where('id', (int) $p->entite_id)->update($maj);
                 self::suivreRefus($workspaceId, $entite, $fiche, $maj);
+                // La méthode du site change : la fiche peut devenir douteuse, ou ne plus l'être.
+                if ($entite === self::ENTREPRISE && isset($maj['website_method'])) {
+                    RecalculCible::fiches([(int) $fiche->id], $workspaceId);
+                }
             }
 
             DB::table('propositions_champs')->where('id', $propositionId)->update([

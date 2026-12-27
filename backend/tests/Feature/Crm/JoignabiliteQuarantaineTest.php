@@ -7,8 +7,10 @@
 
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\Joignabilite\Joignabilite;
+use App\Crm\Sites\CandidatsSite;
 use App\Models\User;
 use App\Support\ListeSuppression;
+use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -127,7 +129,53 @@ test('au doute : une entreprise sans adresse, avec un simple téléphone, n est 
         ->and(DB::table('companies')->where('id', $mail)->value('joignabilite'))->toBe(Joignabilite::EMAIL_INTERDIT);
 });
 
+test('site trouvé par candidat : seules les adresses du domaine prouvé sont joignables', function () {
+    $marqueur = ['site_entreprise' => ['statut' => 'trouve-verifie', 'origine' => CandidatsSite::ORIGINE, 'ancien' => ['url' => 'https://zz-ancien.example.test/']]];
+    $site = ['website' => 'https://zz-neuf.example.test/', 'website_method' => 'guess', 'metadata' => json_encode($marqueur)];
+    $prouvee = jqFiche($this->ws, 'ZZ PROUVEE', 'contact@zz-neuf.example.test', $site);
+    $ancienne = jqFiche($this->ws, 'ZZ ANCIENNE', 'contact@zz-ancien.example.test', $site);
+
+    expect(jqApres($this->ws, $prouvee))->toBe(Joignabilite::EMAIL_VALIDE)
+        ->and(jqApres($this->ws, $ancienne))->toBe(Joignabilite::EMAIL_NON_VERIFIE);
+});
+
+test('même adresse, saine sur une fiche et en quarantaine sur une autre : non vérifiée sur les deux', function () {
+    $saine = jqFiche($this->ws, 'ZZ SAINE', 'contact@zz-commune.example.test');
+    $devine = jqFiche($this->ws, 'ZZ DEVINE', 'contact@zz-commune.example.test', jqDevine('zz-commune.example.test'));
+
+    expect(jqApres($this->ws, $saine))->toBe(Joignabilite::EMAIL_NON_VERIFIE)
+        ->and(jqApres($this->ws, $devine))->toBe(Joignabilite::EMAIL_NON_VERIFIE);
+});
+
+test('adresse d exemple : levée quand elle est sur le site prouvé de sa fiche', function () {
+    $sans = jqFiche($this->ws, 'ZZ SANS SITE', 'contact@entreprise.fr');
+    $prouve = jqFiche($this->ws, 'ZZ SON SITE', 'contact@societe.fr', ['website' => 'https://societe.fr/']);
+
+    expect(jqApres($this->ws, $sans))->toBe(Joignabilite::EMAIL_INVALIDE)
+        ->and(jqApres($this->ws, $prouve))->toBe(Joignabilite::EMAIL_VALIDE);
+});
+
+test('recalculerSeules écrit les fiches données, elles seules', function () {
+    $donnee = jqFiche($this->ws, 'ZZ DONNEE', 'contact@zz-donnee.example.test', jqDevine('zz-donnee.example.test'));
+    $autre = jqFiche($this->ws, 'ZZ AUTRE', 'contact@zz-autre.example.test', jqDevine('zz-autre.example.test'));
+
+    WorkspaceContext::run($this->ws, fn () => Joignabilite::recalculerSeules($this->ws, [$donnee], 'business'));
+
+    expect(DB::table('companies')->where('id', $donnee)->value('joignabilite'))->toBe(Joignabilite::EMAIL_NON_VERIFIE)
+        ->and(DB::table('companies')->where('id', $autre)->value('joignabilite'))->toBe(Joignabilite::EMAIL_VALIDE);
+});
+
+test('export filtré sur « e-mail vérifié » : sans la fiche au site douteux, même avant recalcul', function () {
+    jqFiche($this->ws, 'ZZ DOUTEUSE', 'contact@zz-devine.example.test', jqDevine('zz-devine.example.test'));
+    jqFiche($this->ws, 'ZZ LIBRE', 'contact@zz-libre.example.test');
+
+    $csv = $this->get('/api/v1/companies/export?filter[joignabilite]=email_valide')->assertOk()->streamedContent();
+
+    expect($csv)->toContain('ZZ LIBRE')
+        ->and($csv)->not->toContain('ZZ DOUTEUSE');
+});
+
 test('les libellés disent ce qui part', function () {
-    expect(Joignabilite::LIBELLES[Joignabilite::EMAIL_VALIDE])->toBe('E-mail et site vérifiés')
+    expect(Joignabilite::LIBELLES[Joignabilite::EMAIL_VALIDE])->toBe('E-mail vérifié, site non douteux')
         ->and(Joignabilite::LIBELLES[Joignabilite::EMAIL_NON_VERIFIE])->toBe('Adresse ou site non vérifié : ne part pas');
 });

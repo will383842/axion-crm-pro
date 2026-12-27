@@ -4,6 +4,7 @@ namespace App\Crm\Annuaire;
 
 use App\Crm\Collecte\NumeroOppose;
 use App\Crm\FichesProtegees;
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\SansCoordonnees;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Propositions\Propositions;
@@ -689,6 +690,10 @@ final class EnrichissementAnnuaire
         $ecriture['updated_at'] = now();
 
         DB::table('companies')->where('workspace_id', $this->workspaceId)->where('id', (int) $fiche->id)->update($ecriture);
+        // Le site deviné est confirmé ou remplacé : la fiche n'est plus douteuse. Part après la validation du paquet.
+        if ($siteConfirme || (isset($maj['website']) && SiteFiable::estNonVerifie(is_string($fiche->website_method) ? $fiche->website_method : null, $fiche->metadata))) {
+            RecalculCible::fiches([(int) $fiche->id], $this->workspaceId);
+        }
     }
 
     /** Deux écritures d'une même valeur (casse d'une adresse, forme d'un numéro, `/` final d'un site). */

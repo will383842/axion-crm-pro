@@ -1,0 +1,131 @@
+<?php
+
+use App\Envoi\Depot\DepotSocle;
+use App\Envoi\EmpreinteTemoin;
+use App\Envoi\FeuVert\ListeFeuVert;
+use App\Envoi\Temoins\DepotAccesTemoins;
+use App\Support\ListeSuppression;
+use App\Support\WorkspaceContext;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Support\AccordFeuVert;
+use Tests\Support\DoublonsFixtures;
+use Tests\TestCase;
+
+uses(TestCase::class, RefreshDatabase::class);
+
+beforeEach(function () {
+    // Midi à Paris : les journées ne changent pas de date pendant le test.
+    $this->travelTo(now('Europe/Paris')->setTime(12, 0));
+    config(['envoi.cle_empreinte' => 'cle-de-test-seulement']);
+    $this->ws = rtEspace();
+    AccordFeuVert::temoinsVerts($this->ws);
+    // Le témoin Gmail posé par `temoinsVerts` a une empreinte factice : on le rend réel.
+    WorkspaceContext::run($this->ws, fn () => DB::table('envoi_temoins')->where('fournisseur', 'gmail')->update(['empreinte' => EmpreinteTemoin::pourDecision('ancienne@example.test')]));
+});
+
+function rtEspace(): string
+{
+    $id = (string) Str::uuid();
+    DB::table('workspaces')->insert(['id' => $id, 'name' => 'Test', 'slug' => 'rt-' . substr($id, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
+
+    return $id;
+}
+
+/** @return array{0: int, 1: string} */
+function rtLancer(string $ws, ?string $adresse, string $fournisseur = 'gmail'): array
+{
+    $code = appelerSansAdresseEnArgument('envoi:temoins-remplacer', ['workspace' => $ws, 'fournisseur' => $fournisseur, '--auteur' => 'testeur'], $adresse);
+
+    return [$code, Artisan::output()];
+}
+
+function rtCompter(string $ws, string $table): int
+{
+    return WorkspaceContext::run($ws, fn () => DB::table($table)->where('workspace_id', $ws)->count());
+}
+
+function rtTroisJours(string $ws): bool
+{
+    return collect(app(ListeFeuVert::class)->points($ws))->firstWhere('code', 'auto.temoins_3_jours')->fait;
+}
+
+test('le nouveau témoin est inscrit, l’ancien ne l’est plus, sans toucher aux cinq autres ni au mode, à l’accord et aux pauses', function () {
+    $avant = [rtCompter($this->ws, 'envoi_feu_vert_decisions'), rtCompter($this->ws, 'envoi_pauses'), app(DepotSocle::class)->modeTemoins($this->ws)];
+    [$code] = rtLancer($this->ws, ' Nouvelle@Example.test ');
+    $depot = app(DepotSocle::class);
+
+    expect($code)->toBe(0)
+        ->and($depot->estTemoin($this->ws, 'nouvelle@example.test'))->toBeTrue()
+        ->and($depot->estTemoin($this->ws, 'ancienne@example.test'))->toBeFalse()
+        ->and($depot->listerTemoins($this->ws))->toHaveCount(6)
+        ->and([rtCompter($this->ws, 'envoi_feu_vert_decisions'), rtCompter($this->ws, 'envoi_pauses'), $depot->modeTemoins($this->ws)])->toBe($avant);
+});
+
+test('rien n’est effacé, et le geste est journalisé sans adresse en clair', function () {
+    $avant = [rtCompter($this->ws, 'envoi_temoins_journees'), rtCompter($this->ws, 'envoi_temoins_acces')];
+    [, $sortie] = rtLancer($this->ws, 'nouvelle@example.test');
+
+    $journal = WorkspaceContext::run($this->ws, fn () => DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', 'temoin_remplace')->get());
+    expect($journal)->toHaveCount(1)
+        ->and($journal[0]->auteur)->toBe('testeur')
+        ->and(rtCompter($this->ws, 'envoi_temoins_journees'))->toBeGreaterThan($avant[0])
+        ->and(rtCompter($this->ws, 'envoi_temoins_acces'))->toBe($avant[1]);
+    foreach ([$sortie, (string) json_encode($journal)] as $texte) {
+        expect($texte)->not->toContain('nouvelle')->not->toContain('ancienne')->not->toContain('example.test');
+    }
+});
+
+test('les constats de l’ancienne boîte ne servent pas à la nouvelle : il faut trois nouveaux jours', function () {
+    expect(rtTroisJours($this->ws))->toBeTrue();
+    rtLancer($this->ws, 'nouvelle@example.test');
+    expect(rtTroisJours($this->ws))->toBeFalse();
+
+    // Un constat de la nouvelle boîte le jour même ne ressuscite pas la veille ni l'avant-veille.
+    AccordFeuVert::journee($this->ws, 'gmail');
+    expect(rtTroisJours($this->ws))->toBeFalse();
+
+    foreach ([1, 2] as $jour) {
+        $this->travel(1)->days();
+        foreach (['gmail', 'google_workspace', 'outlook_com', 'microsoft_365', 'yahoo', 'orange'] as $f) {
+            AccordFeuVert::journee($this->ws, $f);
+        }
+        expect(rtTroisJours($this->ws))->toBe($jour === 2);
+    }
+});
+
+test('l’accès de l’ancienne boîte ne sert plus à l’essai du nouveau témoin', function () {
+    rtLancer($this->ws, 'nouvelle@example.test');
+    $acces = app(DepotAccesTemoins::class)->lister($this->ws);
+
+    expect(array_column($acces, 'empreinteTemoin'))->not->toContain(EmpreinteTemoin::pourDecision('nouvelle@example.test'));
+});
+
+test('refus sans rien changer', function (Closure $preparer, ?string $adresse, string $fournisseur, string $dit) {
+    $preparer($this->ws);
+    $avant = [app(DepotSocle::class)->listerTemoins($this->ws), rtCompter($this->ws, 'envoi_temoins_journees')];
+    [$code, $sortie] = rtLancer($this->ws, $adresse, $fournisseur);
+
+    expect($code)->toBe(1)->and($sortie)->toContain($dit)->not->toContain('example.test')
+        ->and([app(DepotSocle::class)->listerTemoins($this->ws), rtCompter($this->ws, 'envoi_temoins_journees')])->toBe($avant)
+        ->and(WorkspaceContext::run($this->ws, fn () => DB::table('envoi_journal_commandes')->where('commande', 'temoin_remplace')->count()))->toBe(0);
+})->with([
+    'fournisseur inconnu' => [fn () => null, 'nouvelle@example.test', 'inconnu', 'Fournisseur refusé'],
+    'adresse absente' => [fn () => null, null, 'gmail', 'Adresse absente'],
+    'format' => [fn () => null, 'pas-une-adresse', 'gmail', 'format invalide'],
+    'non ASCII' => [fn () => null, 'zoé@example.test', 'gmail', 'ASCII'],
+    'même adresse' => [fn () => null, 'ANCIENNE@example.test', 'gmail', 'déjà témoin'],
+    'témoin d’un autre fournisseur' => [fn (string $ws) => WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins')->where('fournisseur', 'yahoo')->update(['empreinte' => EmpreinteTemoin::pourDecision('autre@example.test')])), 'autre@example.test', 'gmail', 'déjà témoin'],
+    'aucun témoin à remplacer' => [fn (string $ws) => WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins')->where('fournisseur', 'gmail')->update(['fournisseur' => null])), 'nouvelle@example.test', 'gmail', 'Aucun témoin'],
+    'opposition' => [fn () => ListeSuppression::inscrireEmpreinte(ListeSuppression::empreinte('nouvelle@example.test'), ListeSuppression::MANUEL, 'test'), 'nouvelle@example.test', 'gmail', 'opposition'],
+    'fiche du CRM' => [fn (string $ws) => DoublonsFixtures::fiche($ws, 'ZZ Entreprise', ['email_generic' => 'nouvelle@example.test']), 'nouvelle@example.test', 'gmail', 'fiche du CRM'],
+    'fiche du CRM d’un autre espace' => [fn () => DoublonsFixtures::fiche(rtEspace(), 'ZZ Entreprise', ['email_generic' => 'nouvelle@example.test']), 'nouvelle@example.test', 'gmail', 'fiche du CRM'],
+]);
+
+test('un espace inconnu est refusé', function (string $ws) {
+    [$code, $sortie] = rtLancer($ws, 'nouvelle@example.test');
+
+    expect($code)->toBe(1)->and($sortie)->toContain('Workspace');
+})->with(['mal formé' => ['abc'], 'absent de la base' => ['00000000-0000-0000-0000-000000000000']]);

@@ -386,6 +386,7 @@ perdu ou bloqué ne touche alors qu'une boîte, et chaque retour se rattache à 
   l'essai leur est envoyé comme aux autres. Un mot de passe Microsoft déposé auparavant reste en base mais n'est plus utilisé.
 - Poser ensuite `ENVOI_TEMOINS_RELEVE_ACTIF=true`, `ENVOI_RELEVE_ACTIF=true`, `ENVOI_SANTE_ACTIF=true`, puis `recreer`.
   Sans effet tant que `ENVOI_REEL_ACTIF` est faux.
+- Boîte témoin perdue : `php artisan envoi:temoins-remplacer <ID_ESPACE> <FOURNISSEUR_TEMOIN>` (nouvelle adresse à l'invite), puis `envoi:temoins-acces` pour elle ; l'historique est gardé, et ce fournisseur reprend ses trois jours à zéro.
 - Contrôle : `php artisan envoi:temoins-lister <ID_ESPACE>` montre les six témoins. `php artisan envoi:sante` répond « KO : aucun adaptateur
   réel » tant que `ENVOI_REEL_ACTIF` est éteint : c'est normal. Il doit passer au vert dès l'allumage de J-3, les essais aux témoins en ont besoin.
 - Retour arrière : remettre les trois interrupteurs à `false`, puis `recreer`. **Jamais `envoi:temoins-off` ici** : cette commande ouvre l'envoi aux vrais destinataires (étape 9 du J0) ; elle est refusée sans feu vert accordé.

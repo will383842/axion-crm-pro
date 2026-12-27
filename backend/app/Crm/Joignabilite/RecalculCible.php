@@ -178,7 +178,7 @@ final class RecalculCible
     {
         $fiches = array_values(array_unique(array_map(intval(...), $fiches)));
         $adresses = static fn (string $table, string $cle, string $colonne): array => DB::table($table)->where('workspace_id', $ws)->whereIntegerInRaw($cle, $fiches)
-            ->whereRaw('(deleted_at IS NULL OR deleted_at IS NOT NULL)')->whereNotNull($colonne)->distinct()->pluck($colonne)->all();
+            ->whereRaw('(deleted_at IS NULL OR deleted_at IS NOT NULL)')->pluck($colonne)->filter()->unique()->all(); // vides retirés ici : dans la requête, l'index des adresses serait lu en entier
         $autres = array_values(array_unique(array_diff(self::porteuses($ws, [...$adresses('companies', 'id', 'email_generic'), ...$adresses('contacts', 'company_id', 'email')]), $fiches)));
         if (count($autres) > Joignabilite::EXTENSION_MAX) {
             Log::warning(

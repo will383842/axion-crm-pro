@@ -175,26 +175,12 @@ export function CompanyRow({
                 window.location.assign(`/companies/${c.id}`);
               },
             },
-            {
-              id: 'enrich',
-              label: 'Enrichir maintenant',
-              disabled: !onEnrich,
-              onSelect: () => onEnrich?.(c.id),
-            },
-            {
-              id: 'export',
-              label: 'Exporter (vCard)',
-              disabled: !onExport,
-              onSelect: () => onExport?.(c.id),
-            },
-            { id: 'sep', label: '', divider: true },
-            {
-              id: 'delete',
-              label: 'Supprimer',
-              destructive: true,
-              disabled: !onDelete,
-              onSelect: () => onDelete?.(c.id),
-            },
+            // Un geste que la page ne branche pas n'est pas montré (il resterait grisé pour toujours).
+            ...(onEnrich ? [{ id: 'enrich', label: 'Enrichir maintenant', onSelect: () => onEnrich(c.id) }] : []),
+            ...(onExport ? [{ id: 'export', label: 'Exporter (vCard)', onSelect: () => onExport(c.id) }] : []),
+            ...(onDelete
+              ? [{ id: 'sep', label: '', divider: true }, { id: 'delete', label: 'Supprimer', destructive: true, onSelect: () => onDelete(c.id) }]
+              : []),
           ]}
         />
       </div>

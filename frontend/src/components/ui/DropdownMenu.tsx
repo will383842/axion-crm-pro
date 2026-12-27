@@ -55,13 +55,34 @@ export function DropdownMenu({
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
+  const rendreLeFocus = () => wrapRef.current?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus();
+
   useEffect(() => {
     if (!open) return;
     const onClick = (e: MouseEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      const wrap = wrapRef.current;
+      const actif = document.activeElement;
+      // Menu ouvert à la souris puis focus parti ailleurs dans la page : on ne le lui reprend pas.
+      const dansLeMenu = wrap !== null && (actif === document.body || wrap.contains(actif));
+      if (e.key === 'Escape') {
+        if (dansLeMenu) rendreLeFocus();
+        setOpen(false);
+        return;
+      }
+      if (!dansLeMenu || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+      const entrees = Array.from(wrap.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])'));
+      if (entrees.length === 0) return;
+      e.preventDefault();
+      const rang = entrees.indexOf(actif as HTMLButtonElement);
+      const suivant =
+        e.key === 'Home' ? 0
+        : e.key === 'End' ? entrees.length - 1
+        : e.key === 'ArrowDown' ? (rang + 1) % entrees.length
+        : (rang <= 0 ? entrees.length : rang) - 1;
+      entrees[suivant]?.focus();
     };
     document.addEventListener('mousedown', onClick);
     document.addEventListener('keydown', onKey);
@@ -105,6 +126,8 @@ export function DropdownMenu({
                 role="menuitem"
                 disabled={it.disabled}
                 onClick={() => {
+                  // Avant le geste : une fenêtre qu'il ouvre rendra ainsi le focus au bouton du menu.
+                  rendreLeFocus();
                   it.onSelect?.();
                   setOpen(false);
                 }}

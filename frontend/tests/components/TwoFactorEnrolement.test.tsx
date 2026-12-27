@@ -97,6 +97,6 @@ describe('Enrôlement de la double authentification', () => {
     await waitFor(() =>
       expect(mockPost).toHaveBeenCalledWith('/auth/2fa/verify', { code: '654321' }),
     );
-    expect(mockNavigate).toHaveBeenCalledWith({ to: '/' });
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/', replace: true });
   });
 });

@@ -7,9 +7,11 @@ use App\Crm\Campagnes\Segments;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Personnes\NatureEmail;
 use App\Envoi\Campagnes\RepliGenerique;
+use App\Envoi\Campagnes\SelectionApporteurs;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Envoi\Information\EligibiliteInformation;
 use App\Envoi\ListesNoires\GardeListes;
+use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
 use App\Socle\Espace\FonctionsEspace;
 use App\Support\EligibiliteCampagne;
 use App\Support\ListeSuppression;
@@ -18,6 +20,7 @@ use DateTimeImmutable;
 use DateTimeInterface;
 use DateTimeZone;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * PORTE UNIQUE D'ENVOI (envoi P0, lot L3).
@@ -101,6 +104,14 @@ final class EnvoiAutorise
 
     /** Réglage de l'espace, jamais un fait lié à la personne : attente, sans compteur ni arrêt. */
     public const DOMAINE_RESERVE_CLIENTS = 'domaine_reserve_clients';
+
+    /** R1-B : le flux « reseau » ne part que de l'espace du réseau, et cet espace n'émet rien d'autre. Câblage ou réglage, jamais la personne. */
+    public const FLUX_HORS_ESPACE = 'flux_hors_espace';
+
+    /** R1-B : aucune inscription « reseau » active de cet apporteur à cette adresse (ou pas d'apporteur désigné). */
+    public const APPORTEUR_NON_PROUVE = 'apporteur_non_prouve';
+
+    public const APPORTEUR_HORS_CONTRAT = 'apporteur_hors_contrat';
 
     public const FUSEAU = 'Europe/Paris';
 
@@ -203,6 +214,10 @@ final class EnvoiAutorise
         if (($m = self::garderListesNoires($d)) !== null) {
             return new VerdictEnvoi($m);
         }
+        // R1-B : avant toute règle propre à la personne, pour qu'un mauvais espace n'arrête aucune inscription.
+        if (($m = self::garderEspace($d)) !== null) {
+            return new VerdictEnvoi($m);
+        }
         if (! $reseau && ($m = self::garderArt14($d, $maintenant, $alertes)) !== null) {
             return new VerdictEnvoi($m, $alertes);
         }
@@ -213,7 +228,8 @@ final class EnvoiAutorise
         if ($d->entiteLegaleExpeditrice === null || trim($d->entiteLegaleExpeditrice) === '') {
             return new VerdictEnvoi(self::ENTITE_ABSENTE, $alertes);
         }
-        if (($m = self::garderSegment($d)) !== null) {
+        // R1-B : un apporteur n'a pas de segment ; un segment FOURNI reste jugé comme partout.
+        if (! ($reseau && trim((string) $d->segment) === '') && ($m = self::garderSegment($d)) !== null) {
             return new VerdictEnvoi($m, $alertes);
         }
         // R13 : domaine ou organisation inscrits au registre d'opposition manuel (durcissement seul).
@@ -225,8 +241,12 @@ final class EnvoiAutorise
         if (($m = self::garderOppositions($d)) !== null) {
             return new VerdictEnvoi($m, $alertes);
         }
+        // R1-B : l'étiquette « reseau » ne suffit pas, l'apporteur est relu en base. Après les oppositions, pour ne pas les masquer.
+        if ($reseau && ($m = self::garderApporteur($d)) !== null) {
+            return new VerdictEnvoi($m, $alertes);
+        }
         // Après TOUT le reste : ce refus passager ne masque jamais une opposition. Pas dans `garderDomaine` : les réponses aux clients y passent.
-        if (! $reseau && DomainesReserves::contient($d->domaineExpediteur)) {
+        if (DomainesReserves::contient($d->domaineExpediteur)) {
             return new VerdictEnvoi(self::DOMAINE_RESERVE_CLIENTS, $alertes);
         }
 
@@ -284,6 +304,42 @@ final class EnvoiAutorise
             WorkspaceContext::run($d->workspaceId, fn (): array => app(StatutOpposition::class)->liensRefuses($d->workspaceId, array_column($d->occurrences, 'linkedin_url'))) !== [] => self::OPPOSITION_REGISTRE,
             default => null,
         };
+    }
+
+    /** Espace ↔ flux. Une base illisible fait échouer `verifier` : rien ne part. */
+    private static function garderEspace(DemandeEnvoi $d): ?string
+    {
+        $espace = DB::table('workspaces')->where('id', $d->workspaceId)->first(['slug', 'deleted_at']);
+        $duReseau = $espace !== null && $espace->slug === ReseauApporteurSynchroController::ESPACE_SLUG;
+        $admis = $d->flux === DemandeEnvoi::FLUX_RESEAU ? $duReseau && $espace->deleted_at === null : ! $duReseau;
+
+        return $admis ? null : self::FLUX_HORS_ESPACE;
+    }
+
+    /**
+     * L'apporteur désigné est AU CONTRAT et porte une inscription « reseau » active à CETTE adresse. Sans contexte d'espace, la
+     * RLS ne rend aucune ligne : refus.
+     */
+    private static function garderApporteur(DemandeEnvoi $d): ?string
+    {
+        if ($d->apporteurId === null || ! Str::isUuid($d->apporteurId)) {
+            return self::APPORTEUR_NON_PROUVE;
+        }
+        $lu = WorkspaceContext::run($d->workspaceId, static fn (): ?\stdClass => DB::selectOne(
+            'SELECT ' . SelectionApporteurs::AU_CONTRAT . " AS au_contrat,
+                    EXISTS (SELECT 1 FROM envoi_inscriptions i WHERE i.workspace_id = a.workspace_id AND i.reseau_apporteur_id = a.id
+                             AND i.population = 'reseau' AND i.statut = 'active' AND i.empreinte_adresse = ?) AS inscrit
+               FROM reseau_apporteurs a WHERE a.workspace_id = ? AND a.id = ?",
+            [ListeSuppression::empreinte(mb_strtolower(trim($d->email))), $d->workspaceId, $d->apporteurId],
+        ));
+        if ($lu === null) {
+            return self::APPORTEUR_NON_PROUVE;
+        }
+        if (! filter_var($lu->au_contrat, FILTER_VALIDATE_BOOLEAN)) {
+            return self::APPORTEUR_HORS_CONTRAT;
+        }
+
+        return filter_var($lu->inscrit, FILTER_VALIDATE_BOOLEAN) ? null : self::APPORTEUR_NON_PROUVE;
     }
 
     /**
@@ -422,31 +478,47 @@ final class EnvoiAutorise
             // Le message d'information : le retard est sa raison d'être, rien d'autre n'est levé.
             return $d->premiereInfoLe !== null ? self::INFORMATION_DEJA_DONNEE : ($d->donneesCollecteesLe === null ? self::ART14_DATE_INCONNUE : null);
         }
-        // Une « première information » datée du FUTUR n'a pas eu lieu : elle ne vaut pas information donnée.
-        if ($d->premiereInfoLe !== null && $d->premiereInfoLe->getTimestamp() <= $maintenant->getTimestamp()) {
-            $info = DateTimeImmutable::createFromInterface($d->premiereInfoLe)->setTimezone($maintenant->getTimezone());
-            $tardive = $d->donneesCollecteesLe === null || self::informationTardive($d->donneesCollecteesLe, $info);
-
-            return $tardive && self::joursCalendaires($info, $maintenant) <= self::ART14_DELAI_JOURS ? self::ART14_DELAI : null;
-        }
-        // Contact transmis par un tiers : hors campagnes tant que NOTRE message ne lui a pas été livré, même avant 30 jours.
+        $tiersNonInforme = false;
         foreach ($d->occurrences as $o) {
-            if (($o['transmis_par_un_tiers'] ?? false) === true && ($o['deja_informe'] ?? false) !== true) {
-                return self::ART14_TIERS_NON_INFORME;
-            }
+            $tiersNonInforme = $tiersNonInforme || (($o['transmis_par_un_tiers'] ?? false) === true && ($o['deja_informe'] ?? false) !== true);
         }
-        if ($d->donneesCollecteesLe === null) {
-            return self::ART14_DATE_INCONNUE;
+        if (($m = self::attenteArt14($d->donneesCollecteesLe, $d->premiereInfoLe, $tiersNonInforme, $maintenant)) !== null) {
+            return $m;
         }
-
-        $jours = self::joursDepuisCollecte($d->donneesCollecteesLe, $maintenant);
-        if ($jours >= self::ART14_LIMITE_JOURS) {
-            return self::ART14_DEPASSE;
-        }
-        if ($jours >= self::ART14_ALERTE_JOURS) {
+        if (! self::informee($d->premiereInfoLe, $maintenant) && $d->donneesCollecteesLe !== null
+            && self::joursDepuisCollecte($d->donneesCollecteesLe, $maintenant) >= self::ART14_ALERTE_JOURS) {
             $alertes[] = self::ART14_ALERTE;
         }
 
         return null;
+    }
+
+    /**
+     * Art. 14 : ce qui ferme la prospection tant qu'une information reste due ou trop récente, ou null. Partagé par la porte et par
+     * la sélection des destinataires. Le délai propre à l'ADRESSE (`EligibiliteInformation::informationRecente`) s'y ajoute.
+     */
+    public static function attenteArt14(?DateTimeInterface $collectee, ?DateTimeInterface $premiereInfo, bool $tiersNonInforme, DateTimeImmutable $maintenant): ?string
+    {
+        if ($premiereInfo !== null && self::informee($premiereInfo, $maintenant)) {
+            $info = DateTimeImmutable::createFromInterface($premiereInfo)->setTimezone($maintenant->getTimezone());
+            $tardive = $collectee === null || self::informationTardive($collectee, $info);
+
+            return $tardive && self::joursCalendaires($info, $maintenant) <= self::ART14_DELAI_JOURS ? self::ART14_DELAI : null;
+        }
+        // Contact transmis par un tiers : hors campagnes tant que NOTRE message ne lui a pas été livré, même avant 30 jours.
+        if ($tiersNonInforme) {
+            return self::ART14_TIERS_NON_INFORME;
+        }
+        if ($collectee === null) {
+            return self::ART14_DATE_INCONNUE;
+        }
+
+        return self::informationTardive($collectee, $maintenant) ? self::ART14_DEPASSE : null;
+    }
+
+    /** Une « première information » datée du FUTUR n'a pas eu lieu : elle ne vaut pas information donnée. */
+    private static function informee(?DateTimeInterface $premiereInfo, DateTimeImmutable $maintenant): bool
+    {
+        return $premiereInfo !== null && $premiereInfo->getTimestamp() <= $maintenant->getTimestamp();
     }
 }

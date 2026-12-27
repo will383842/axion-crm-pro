@@ -482,7 +482,11 @@ function StepIdentity({
         <CompteurDeSaisie id="compteur-description-campagne" valeur={description} max={500} />
       </Field>
 
-      <Field label="Planification">
+      {/* Pas de `Field` ici : son `<label>` enverrait tout clic sur un texte au premier bouton. */}
+      <div role="group" aria-labelledby="titre-planification">
+        <span id="titre-planification" className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+          Planification
+        </span>
         <SegmentedControl
           value={scheduleMode}
           onChange={setScheduleMode}
@@ -495,6 +499,7 @@ function StepIdentity({
           <div className="mt-3 max-w-xs">
             <input
               type="datetime-local"
+              aria-label="Date et heure de démarrage"
               className="h-9 w-full rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
               value={scheduledAt}
               min={new Date(Date.now() + 60000).toISOString().slice(0, 16)}
@@ -505,7 +510,7 @@ function StepIdentity({
             </p>
           </div>
         ) : null}
-      </Field>
+      </div>
     </div>
   );
 }

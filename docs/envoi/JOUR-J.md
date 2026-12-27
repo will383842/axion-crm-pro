@@ -6,14 +6,27 @@ Toutes les commandes citées existent (`php artisan list`) ; un test (`Variables
 Dans toute la procédure, `<ID_ESPACE>` est l'identifiant de l'espace de travail du CRM.
 
 Le dépôt est public : les vraies valeurs ne vont **jamais** dans le dépôt, seulement sur les serveurs. Dans ce document,
-chaque valeur à acheter ou à poser est un marqueur : `<DOMAINE_ENVOI_1>` à `<DOMAINE_ENVOI_12>`, `<IP_ENVOI_1>` à `<IP_ENVOI_3>`, `<IP_GESTION>`,
-`<SOURCE>`, `<AUTEUR>`, `<SELECTEUR_DKIM>`, `<HELO_1>`, `<FOURNISSEUR_TEMOIN>`. Remplacer chaque marqueur par la vraie
+chaque valeur à acheter ou à poser est un marqueur : `<DOMAINE_ENVOI_1>` à `<DOMAINE_ENVOI_10>`, `<IP_ENVOI_1>` à `<IP_ENVOI_3>`, `<IP_GESTION>`,
+`<SOURCE>`, `<AUTEUR>`, `<SELECTEUR_DKIM>`, `<BOITE_RAPPORTS_DMARC>`, `<HELO_1>`, `<FOURNISSEUR_TEMOIN>`. Remplacer chaque marqueur par la vraie
 valeur sur le serveur, jamais dans une PR. Exemples : `*.example.test`, `192.0.2.0/24`.
 
-**Cible : 12 domaines d'envoi et 3 IP** (4 domaines par IP : `<DOMAINE_ENVOI_1>` à `_4` sur `<IP_ENVOI_1>`, `_5` à `_8` sur
-`<IP_ENVOI_2>`, `_9` à `_12` sur `<IP_ENVOI_3>`). Un seul domaine et une seule IP restent possibles : les mêmes étapes, une seule ligne.
-Les gestes répétés se font **en lot** (section « Commandes en lot ») et se cochent dans le **tableau de suivi** (section finale,
-à copier HORS dépôt).
+**Cible : 10 domaines de prospection et 3 IP.** « Prospection » désigne ici tous les domaines achetés pour écrire à froid :
+
+| Domaines | Rôle | Flux dans le CRM | IP |
+|---|---|---|---|
+| `<DOMAINE_ENVOI_1>` à `_4` | entreprises | `prospection` | `<IP_ENVOI_1>` |
+| `<DOMAINE_ENVOI_5>` à `_7` | entreprises | `prospection` | `<IP_ENVOI_2>` |
+| `<DOMAINE_ENVOI_8>` | secours, sans campagne | `prospection` | `<IP_ENVOI_2>` |
+| `<DOMAINE_ENVOI_9>` et `_10` | réseau d'apporteurs | `reseau`, dans son propre espace | `<IP_ENVOI_3>` |
+
+**Une campagne = un public, un texte, UN SEUL domaine.** À l'étape « Départ », choisir les boîtes d'un seul domaine : la campagne part de lui
+seul, et s'il est indisponible elle attend. Sans boîte choisie, elle part du premier domaine prêt : ne pas le laisser au hasard.
+
+**Le réseau d'apporteurs n'a pas encore de départ** sur `main` : une campagne adressée au réseau ne se valide pas et le séquenceur ne lit que les
+inscriptions « entreprises ». Ses deux domaines restent verrouillés jusqu'à ce que ce lot existe. Les gestes ci-dessous portent sur les domaines 1 à 8.
+
+Un seul domaine et une seule IP restent possibles : les mêmes étapes, une seule ligne. Les gestes répétés se font **en lot** (section « Commandes
+en lot ») et se cochent dans le **tableau de suivi** (section finale, à copier HORS dépôt).
 
 ## Avant de commencer : deux machines, et comment taper les commandes
 
@@ -48,13 +61,13 @@ Aucun prix, aucun secret, aucune référence d'achat dans cette liste. Cocher ch
 
 | # | À acheter ou à faire | Marqueur de la valeur obtenue | Étape |
 |---|---|---|---|
-| 1 | Acheter les **12 domaines d'envoi** (distincts du domaine principal) | `<DOMAINE_ENVOI_1>` à `<DOMAINE_ENVOI_12>` | J-30 |
+| 1 | Acheter les **10 domaines d'envoi** (distincts du domaine principal) et les **verrouiller** aussitôt (section « Point de départ ») | `<DOMAINE_ENVOI_1>` à `<DOMAINE_ENVOI_10>` | J-30 |
 | 2 | Acheter le **serveur d'envoi** (Ubuntu 24.04, distinct de la prod du CRM) | `<IP_GESTION>` | J-30 |
 | 3 | Obtenir **3 IP d'envoi dédiées** (IPv4 uniques, hors route par défaut) | `<IP_ENVOI_1>` à `<IP_ENVOI_3>` | J-30 |
 | 4 | Faire **ouvrir le port 25 sortant** chez l'hébergeur (réponse écrite de l'hébergeur) | — | J-30 |
-| 5 | Publier chez le registraire : **SPF, DKIM, DMARC** de chacun des 12 domaines (le SPF d'un domaine liste son IP) | `<SELECTEUR_DKIM>` | J-21 |
+| 5 | Mettre en service chez le registraire **chaque domaine prêt** (SPF, DKIM, DMARC, rebond : section « Mettre un domaine en service ») | `<SELECTEUR_DKIM>` | J-21 |
 | 6 | Faire poser chez l'hébergeur le **PTR** (DNS inverse) de chaque IP (`<IP_ENVOI_1>` à `_3`) vers son nom (`<HELO_1>` à `<HELO_3>`), puis publier le A de chaque nom | `<HELO_1>` à `<HELO_3>` | J-21 |
-| 7 | S'inscrire à **Postmaster Tools** (Google) et à **SNDS / JMRP** (Microsoft) pour les 12 domaines et les 3 IP | — | J-21 |
+| 7 | S'inscrire à **Postmaster Tools** (Google) et à **SNDS / JMRP** (Microsoft) pour les domaines en service et leurs IP | — | J-21 |
 | 8 | Créer les **boîtes témoins** chez les fournisseurs à tester (jamais d'adresse dans le dépôt) | `<FOURNISSEUR_TEMOIN>` | J-20 |
 | 9 | Prendre la **décision juridique D11** (adresses générales, repli) : écrite, datée ; sans elle `envoi.repli_generique` reste éteint | — | avant J0 |
 | 10 | Poser `ENVOI_REEL_ACTIF=true` soi-même, **sur les deux serveurs** (passerelle, puis CRM), **mode témoins actif** (voir « Écrire aux témoins AVANT le feu vert ») ; puis, trois jours verts plus tard, donner le **feu vert écrit** à l'écran « Feu vert » | — | J-3, puis J0 |
@@ -76,8 +89,23 @@ Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais da
   l'ouverture du port 25 sortant.
 - Retour arrière : annuler l'achat chez le fournisseur ; rien n'est posé dans le CRM.
 
+## J-30 — point de départ : chaque domaine est verrouillé
+
+Tant qu'un domaine n'envoie pas, personne ne doit pouvoir écrire en son nom. Dès l'achat, pour les 10 domaines :
+
+| Nom | Type | Valeur |
+|---|---|---|
+| `<DOMAINE_ENVOI_n>` | TXT (SPF) | `v=spf1 -all` |
+| `_dmarc.<DOMAINE_ENVOI_n>` | TXT (DMARC) | `v=DMARC1; p=reject; sp=reject; adkim=s; aspf=s` |
+
+- Un domaine **non prêt reste verrouillé** : c'est aussi l'état des domaines du réseau.
+- **Ne pas l'ajouter au CRM ni à `ENVOI_DNS_DOMAINES`** avant sa mise en service : un domaine déclaré mais non prêt rend le point « Domaines prêts »
+  rouge (feu vert refusé), et un domaine du CRM sans contrôle DNS récent arrête l'envoi de tout l'espace. Ne pas le mettre dans `limites.json` non plus.
+- Contrôle : une interrogation DNS publique des deux noms rend exactement ces deux valeurs.
+- Retour arrière d'une mise en service : remettre ces deux valeurs, après `php artisan envoi:tout-arreter <ID_ESPACE>` si le domaine envoyait.
+
 ## J-21 — serveur installé
-Suivre les sections J-21 **dans l'ordre du document** : la passerelle AVANT le CRM, à l'installation comme à chaque mise à jour.
+Suivre les sections J-21 **dans l'ordre du document**. **La passerelle est mise à jour AVANT le CRM**, à l'installation comme à chaque mise à jour.
 **Aucun envoi entre les deux** : un CRM pas encore à jour compte un refus de la passerelle comme un échec, et arrête le contact au dixième.
 Si l'envoi réel tourne déjà : `php artisan envoi:tout-arreter <ID_ESPACE>` avant, `php artisan envoi:reprendre <ID_ESPACE>` après.
 - Geste : `infra/serveur-envoi/RUNBOOK.md`, « Installer (une fois) », puis « DKIM (K5) ». S'arrêter là : la suite est ci-dessous.
@@ -125,7 +153,7 @@ clés sont obligatoires, aucune autre n'est admise ; les nombres sont des entier
 | Clé | Contenu |
 |---|---|
 | `version` | entier, à augmenter à **chaque** modification : c'est lui qu'on relit au contrôle |
-| `domaines_from` | les domaines d'envoi `<DOMAINE_ENVOI_1>` à `<DOMAINE_ENVOI_12>` |
+| `domaines_from` | les domaines d'envoi **en service** (au départ `<DOMAINE_ENVOI_1>` à `<DOMAINE_ENVOI_8>`) |
 | `hotes_liens` | **tous** les hôtes de liens et d'images admis (liste ci-dessous) |
 | `domaines_interdits` | domaines jamais admis, sous-domaines compris. L'emporte sur `hotes_liens` : ne pas y mettre un domaine dont dépend l'hôte de désinscription |
 | `domaines_suspendus` | domaines d'envoi à arrêter tout de suite, sans toucher au CRM |
@@ -135,7 +163,7 @@ clés sont obligatoires, aucune autre n'est admise ; les nombres sont des entier
 `hotes_liens`, nom **exact** (un domaine n'admet pas ses sous-domaines ; `www.` se déclare à part) :
 - l'hôte du lien de désinscription, présent dans **chaque** message : celui de `ENVOI_DESINSCRIPTION_URL_APP` ou `ENVOI_DESINSCRIPTION_URL_API`
   (selon `ENVOI_DESINSCRIPTION_HOTE`) ; si `ENVOI_DESINSCRIPTION_PAR_DOMAINE=true`, **un hôte par domaine**, `<PRÉFIXE>.<DOMAINE_ENVOI_1>` à
-  `<PRÉFIXE>.<DOMAINE_ENVOI_12>` (`<PRÉFIXE>` = `ENVOI_DESINSCRIPTION_PREFIXE`) ;
+  `<PRÉFIXE>.<DOMAINE_ENVOI_8>` (`<PRÉFIXE>` = `ENVOI_DESINSCRIPTION_PREFIXE`) ;
 - tout hôte cité dans le **pied de message** (identité et bloc d'information, écran « Réglages → Identité ») : un seul oubli bloque tous les messages ;
 - les hôtes des liens et images des campagnes. Un lien autorisé dans le CRM (« Autoriser ces liens ») reste sans effet tant que son hôte n'est pas ici.
 
@@ -227,18 +255,30 @@ Sans cette étape, tout envoi par `kumo` est refusé (`source_ambigue`) : il fau
 - Retour arrière : `php artisan envoi:serveur <ID_ESPACE> desactiver <SOURCE> --auteur=<AUTEUR>`. Rien n'est supprimé ; `inscrire` réactive. Si l'envoi
   réel tourne déjà, `php artisan envoi:tout-arreter <ID_ESPACE>` d'abord : un serveur inactif ne remonte plus ni livraisons ni rebonds.
 
-## J-21 — DNS publiés
-- Avant : ajouter chaque domaine dans le CRM, écran Envoi, « Domaines », « Ajouter un domaine » (il affiche les enregistrements à créer), puis ses boîtes
-  d'envoi, « Boîtes », « Ajouter une boîte ». Un domaine absent du CRM ne peut être ni contrôlé, ni relié à une IP.
-- Geste : publier SPF, DKIM, DMARC, PTR et HELO (lignes 5 et 6 du tableau) ; poser `ENVOI_DNS_DOMAINES`
-  (`{"<DOMAINE_ENVOI_1>":{"selecteur":"<SELECTEUR_DKIM>","helo":"<HELO_1>","ip":"<IP_ENVOI_1>"}}`), puis `recreer`.
+## J-21 — mettre un domaine en service (DNS)
+Le jour où un domaine est mis en service, et seulement s'il est prêt (IP, PTR et HELO posés), dans cet ordre :
+1. L'ajouter dans le CRM, écran Envoi, « Domaines », « Ajouter un domaine » (flux du tableau du début) : l'écran affiche le **plan DNS**. Puis ses
+   boîtes d'envoi, « Boîtes », « Ajouter une boîte ». Un domaine absent du CRM ne peut être ni contrôlé, ni relié à une IP.
+2. **Remplacer** le SPF `v=spf1 -all` par celui du plan DNS. Un seul enregistrement SPF par nom : ne pas en ajouter un second.
+3. **Ajouter DKIM** (`infra/serveur-envoi/RUNBOOK.md`, « DKIM (K5) »).
+4. **Ajouter le sous-domaine de rebond** `bounce.<DOMAINE_ENVOI_n>` : son MX et son SPF, tels que le plan les donne. Sans eux, les rebonds sont perdus.
+5. **Assouplir l'alignement SPF et ajouter l'adresse des rapports DMARC** :
+   `v=DMARC1; p=reject; sp=reject; adkim=s; aspf=r; rua=mailto:<BOITE_RAPPORTS_DMARC>`. L'alignement souple est nécessaire : le chemin de retour
+   porte `bounce.<DOMAINE_ENVOI_n>`. Le plan affiché propose `p=none` : le contrôle du CRM accepte aussi `reject`. Si la boîte des rapports est sur
+   un autre domaine, celui-ci doit publier l'autorisation correspondante (RFC 7489, § 7.1), sinon aucun rapport n'arrive.
+6. MTA-STS et TLS-RPT du plan : recommandés, un manque ne donne qu'un avertissement.
+7. Ajouter le domaine à `ENVOI_DNS_DOMAINES` (`{"<DOMAINE_ENVOI_1>":{"selecteur":"<SELECTEUR_DKIM>","helo":"<HELO_1>","ip":"<IP_ENVOI_1>"}}`), puis `recreer`.
+
 - Commande : `php artisan envoi:controle-dns` (sans argument : elle lit `ENVOI_DNS_DOMAINES` et contrôle tous les domaines d'envoi ; elle est aussi planifiée chaque jour).
 - Contrôle : tous les contrôles DNS verts, aucun écart signalé. Un seul rouge : ne pas poursuivre.
-- Retour arrière : retirer les enregistrements chez le registraire ; vider `ENVOI_DNS_DOMAINES`.
+- **Après la chauffe**, revenir à un DMARC strict : remettre `aspf=s` et garder `rua`. Le SPF n'est alors plus aligné (chemin de retour sur
+  `bounce.`) : seul DKIM porte DMARC, donc ne le faire qu'avec les rapports DKIM au vert.
+- Retour arrière : remettre les deux valeurs de verrouillage (section « Point de départ ») ; retirer le domaine de `ENVOI_DNS_DOMAINES` seulement
+  s'il n'est pas encore dans le CRM, où rien n'est supprimé et où un domaine sans contrôle récent arrête l'envoi.
 
 ## J-21 — IP inscrites et domaines reliés
 - Commandes : `php artisan envoi:ip-inventaire <ID_ESPACE> ajouter <IP_ENVOI_1> --flux=prospection` (`--flux=lettre` pour une IP de la lettre ; sans `--flux`, la commande refuse), puis
-  `php artisan envoi:domaine-ip <ID_ESPACE> <DOMAINE_ENVOI_1> <IP_ENVOI_1>`. Pour 12 domaines et 3 IP : voir « Commandes en lot ».
+  `php artisan envoi:domaine-ip <ID_ESPACE> <DOMAINE_ENVOI_1> <IP_ENVOI_1>`. Pour tous les domaines en service : voir « Commandes en lot ».
 - Ou depuis la console : Réglages d'envoi, « Adresses IP et domaines d'envoi » (un code au propriétaire par changement, trois codes au plus par quart
   d'heure ; chaque changement retire le feu vert). Pour beaucoup de domaines, les commandes en lot sont plus rapides. Dans les deux cas, l'IP doit
   aussi être dans `IP_ENVOI` et `sources.json` du serveur d'envoi, et dans `ENVOI_LISTES_IPS`.
@@ -254,7 +294,7 @@ Sans cette étape, tout envoi par `kumo` est refusé (`source_ambigue`) : il fau
   `php artisan envoi:listes-noires:controler` rend le code 0, avec `listés=0` et `non_fiables=0`.
 - Retour arrière : « Tout arrêter » (`php artisan envoi:tout-arreter <ID_ESPACE>`). Ne PAS vider `ENVOI_LISTES_IPS` : une IP non déclarée n'est plus surveillée par la garde des listes noires (`GardeListes.php:12`), vider la liste ouvre la garde au lieu de la fermer.
 
-## Commandes en lot (12 domaines, 3 IP)
+## Commandes en lot (domaines de prospection 1 à 8)
 D'abord, sur le serveur d'envoi, avec plusieurs IP : dans `/etc/axion-envoi/valeurs.env`, `IP_ENVOI=<IP_ENVOI_1>,<IP_ENVOI_2>,<IP_ENVOI_3>` (sans espace), puis
 `installer.sh --oui` (avec `--avec-loghook` si le log hook est posé). `/etc/axion-envoi/sources.json` doit contenir les mêmes IP ; s'il existait déjà, le corriger à la main,
 puis `systemctl restart kumomta-envoi.service`. Chaque domaine part ensuite par l'IP qui lui est reliée ci-dessous ; un domaine sans IP n'envoie rien.
@@ -266,8 +306,8 @@ Les listes ci-dessous sont des exemples : les vraies valeurs ne sont que dans le
 ```bash
 ( set -e
 ESPACE=<ID_ESPACE>
-IPS="<IP_ENVOI_1> <IP_ENVOI_2> <IP_ENVOI_3>"
-# Inscrire les 3 IP (prospection).
+IPS="<IP_ENVOI_1> <IP_ENVOI_2>"
+# Inscrire les 2 IP de la prospection.
 for ip in $IPS; do php artisan envoi:ip-inventaire "$ESPACE" ajouter "$ip" --flux=prospection </dev/null; done
 # Relier chaque domaine à son IP : 4 domaines par IP (paires « domaine ip »).
 while read -r domaine ip; do php artisan envoi:domaine-ip "$ESPACE" "$domaine" "$ip" </dev/null; done <<'PAIRES'
@@ -279,28 +319,26 @@ while read -r domaine ip; do php artisan envoi:domaine-ip "$ESPACE" "$domaine" "
 <DOMAINE_ENVOI_6> <IP_ENVOI_2>
 <DOMAINE_ENVOI_7> <IP_ENVOI_2>
 <DOMAINE_ENVOI_8> <IP_ENVOI_2>
-<DOMAINE_ENVOI_9> <IP_ENVOI_3>
-<DOMAINE_ENVOI_10> <IP_ENVOI_3>
-<DOMAINE_ENVOI_11> <IP_ENVOI_3>
-<DOMAINE_ENVOI_12> <IP_ENVOI_3>
 PAIRES
 )
 ```
 
-- `ENVOI_LISTES_IPS` : une entrée par IP, `<IP_ENVOI_1>@<ID_ESPACE>,<IP_ENVOI_2>@<ID_ESPACE>,<IP_ENVOI_3>@<ID_ESPACE>`.
-- `ENVOI_DNS_DOMAINES` : un objet par domaine (`selecteur`, `helo`, `ip`), les 12 entrées dans le même JSON.
-- Contrôle du lot : `php artisan envoi:controle-dns` (les 12 domaines verts) puis `php artisan envoi:listes-noires:controler`
-  (aucune des 3 IP listée). Un seul rouge : ne pas poursuivre, corriger la ligne du tableau de suivi.
+- `ENVOI_LISTES_IPS` : une entrée par IP en service, `<IP_ENVOI_1>@<ID_ESPACE>,<IP_ENVOI_2>@<ID_ESPACE>`.
+- `<IP_ENVOI_3>` est réservée au réseau : quand son départ existera, l'inscrire depuis SON espace (`--flux=reseau`), jamais dans celui de la
+  prospection (une IP inscrite par un espace est refusée aux autres), puis l'ajouter à `ENVOI_LISTES_IPS` avec cet espace.
+- `ENVOI_DNS_DOMAINES` : un objet par domaine (`selecteur`, `helo`, `ip`), les 8 entrées dans le même JSON.
+- Contrôle du lot : `php artisan envoi:controle-dns` (les 8 domaines verts) puis `php artisan envoi:listes-noires:controler`
+  (aucune des IP listée). Un seul rouge : ne pas poursuivre, corriger la ligne du tableau de suivi.
 - Retour arrière du lot : `php artisan envoi:ip-inventaire <ID_ESPACE> retirer <IP_ENVOI_n>` pour une IP, après
   « Tout arrêter » ; ne pas vider `ENVOI_LISTES_IPS` (voir plus haut).
 - Bascule du J0, en lot : après le feu vert et la pose de `ENVOI_REEL_ACTIF=true` par le fondateur sur les deux serveurs, **un domaine d'abord** ;
-  les 11 autres seulement après la confirmation de réception du premier :
+  les 6 autres domaines d'entreprises seulement après la confirmation de réception du premier :
 
 ```bash
 php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo   # premier domaine, seul
 ```
   Chaque domaine suivant (cocher le tableau de suivi entre deux) : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_n> kumo`, un à la fois.
-  Arrêt d'un domaine : même commande avec `faux`.
+  Le secours et le réseau restent sans `kumo`. Arrêt d'un domaine : même commande avec `faux`.
 
 ## Facultatif : désinscription sur chaque domaine d'envoi
 
@@ -320,6 +358,15 @@ même pour un domaine qu'on n'utilise plus.
   puis fournir les preuves des 22 points à l'écran « Feu vert ».
 - Contrôle : à l'écran, chaque preuve déposée est « fait ». Restent normalement rouges à cette date : les témoins, l'essai à blanc, la batterie fraîche.
 - Retour arrière : `php artisan envoi:serveur-reel-attester <ID_ESPACE> retire --auteur=<AUTEUR> --motif="<10 à 500 caractères, sans adresse>"` ; le feu vert reste refusé.
+
+## J-20 — accès de lecture : un par boîte
+**Chaque boîte d'envoi a son PROPRE accès de lecture, jamais un accès partagé entre boîtes** (ni identifiant ni mot de passe communs). Un accès
+perdu ou bloqué ne touche alors qu'une boîte, et chaque retour se rattache à la bonne.
+- Commande, une fois par boîte : `php artisan envoi:boite-secret <ID_ESPACE> <ID_BOITE> <HOTE_IMAP>` (identifiant et mot de passe saisis à l'invite).
+- Le fournisseur de réception doit être dans la liste fermée des hôtes : `imap.gmail.com`, `imap.mail.yahoo.com`, `imap.orange.fr`,
+  `outlook.office365.com`. Un autre demande un changement de code : à vérifier AVANT d'acheter les boîtes.
+- Contrôle : une fois la relève allumée, `php artisan envoi:releve-imap` finit avec `echecs=0` ; une boîte sans accès compte en échec.
+- Retour arrière : même commande avec `--retirer` (une ligne inactive est ajoutée, rien n'est effacé).
 
 ## J-20 — boîtes fourre-tout
 - Une boîte fourre-tout par domaine d'envoi (30 au plus), relevée chaque minute, à tour de rôle, par la même relève IMAP que les témoins (mêmes interrupteurs, éteints par défaut).
@@ -365,6 +412,38 @@ remplit. Un onglet vide la veille ne prouve donc rien ; le contrôle se fait à 
 3. Poser `ENVOI_CONTROLE_LIENS=bloquer`, puis `recreer`.
 - Contrôle : l'onglet « Liens » n'affiche plus la mention du mode « avertir » ; les compteurs de l'étape 2 sont à zéro.
 - Retour arrière : `ENVOI_CONTROLE_LIENS=avertir`, sans effet une fois `ENVOI_REEL_ACTIF` vrai.
+
+## À vérifier avant d'ouvrir
+Cocher hors dépôt. Une ligne non faite : ne rien allumer de plus.
+1. **Les alertes sont actives** : `ALERTES_CONSOLE_EMAIL_ACTIVES=true`, `ALERTES_EMAIL_DESTINATAIRE` et `ALERTES_EMAIL_SECONDE_ADRESSE` (hors du
+   domaine principal) posés dans `.env`, `recreer`, puis le contrôle des trois conteneurs. `ALERTES_REGROUPEMENT_MINUTES` (15) groupe les répétitions.
+   Aucune commande n'envoie d'alerte d'essai : la première vraie alerte sera la première preuve d'arrivée.
+2. **L'accord écrit de l'hébergeur** porte sur les deux points : le port d'envoi ouvert, et la prospection entre professionnels admise.
+3. **La réception est choisie** : où arrivent réponses, rebonds et rapports DMARC, chez un fournisseur de la liste fermée (section « accès de lecture »).
+4. **La version en ligne est la bonne** : elle contient le frein propre à chaque campagne, l'équité entre campagnes dans un cycle et la mise de
+   côté, dès la sélection, des fiches qui doivent d'abord être informées.
+
+## Liste d'allumage (dans l'ordre)
+Une ligne à la fois ; la suivante attend que le contrôle soit bon. Après un changement dans `.env` : `recreer`. Tout est éteint au départ.
+
+| # | Interrupteur | Ce qu'il ouvre | Comment vérifier | Comment revenir en arrière |
+|---|---|---|---|---|
+| 1 | `ALERTES_CONSOLE_EMAIL_ACTIVES=true` | alertes par la cloche et par e-mail | `printenv` dans les trois conteneurs | `false` |
+| 2 | `PASSERELLE_KUMO_URL` (passerelle, après `limites.json`) | la passerelle peut remettre à KumoMTA | réponse signée de `/v1/sante`, `installer-passerelle.sh --verifier` | la vider, redémarrer `axion-passerelle` |
+| 3 | `./installer.sh --oui --avec-loghook` (serveur d'envoi) | retours du serveur (livraisons, rebonds) | `curl -fsS http://127.0.0.1:2580/sante` | relancer sans `--avec-loghook` |
+| 4 | `LISTES_NOIRES_RESOLVEUR`, `ENVOI_LISTES_IPS` | surveillance des listes noires | `php artisan envoi:listes-noires:controler` | « Tout arrêter » ; ne jamais vider la liste |
+| 5 | `ENVOI_TEMOINS_RELEVE_ACTIF`, `ENVOI_RELEVE_ACTIF`, `ENVOI_SANTE_ACTIF` | lecture des témoins et des boîtes, santé (rien avant la ligne 12) | après la ligne 12 : `php artisan envoi:sante`, `php artisan envoi:releve-imap` | `false` |
+| 6 | `ENVOI_FOURRE_TOUT_ESPACE`, `ENVOI_FOURRE_TOUT_BOITES` | lecture des fourre-tout (avec la relève) | après la ligne 12 : `php artisan envoi:releve-fourre-tout` | les vider |
+| 7 | `ENVOI_LIENS_SURVEILLANCE_ACTIVE`, `ENVOI_LIENS_SONDE_ACTIVE` | contrôle des hôtes des liens | `php artisan envoi:liens:listes` et `php artisan envoi:liens:sonde` | `false` (ne lève aucune suspension) |
+| 8 | `ENVOI_CONTROLE_LIENS=bloquer` | un lien fautif retient le message | onglet « Liens » | `avertir` (sans effet après la ligne 12) |
+| 9 | Selon décision écrite : `ENVOI_INFORMATION_ACTIVE`, `php artisan envoi:segment-entreprises <ID_ESPACE> ouvrir --auteur=<QUI> --motif="<motif>"`, `ENVOI_CHAUFFE_PALIER_MAX` | information (art. 14), entreprises ordinaires, montée au-delà de 75 | `php artisan envoi:information` (sans `--appliquer`), journal des commandes, section « palier maximal » | `false` ; la même commande avec `fermer` ; `3` |
+| 10 | `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo` | ce domaine passe par le serveur d'envoi | `php artisan envoi:serveur <ID_ESPACE> lister` | même commande avec `faux` |
+| 11 | `ENVOI_K1_ACTIF=true` | le CRM parle au serveur d'envoi (avec la ligne 12) | après la ligne 12 : `php artisan envoi:sante` | `false` |
+| 12 | `ENVOI_REEL_ACTIF=true`, **posé par le propriétaire seul, en dernier** : passerelle d'abord, puis CRM | l'envoi réel, d'abord vers les seuls témoins | `--verifier` affiche « envoi reel : ALLUME » ; `printenv` ; `php artisan envoi:sante` | `php artisan envoi:tout-arreter <ID_ESPACE>`, puis section « Coupure » |
+
+- **Seul un témoin inscrit reçoit avant le feu vert.** Les vrais destinataires ne sont ouverts qu'après le feu vert écrit ET `envoi:temoins-off`
+  (section J0). Les messages d'information attendent aussi ; leurs 15 jours comptent à partir de la livraison.
+- **La purge reste éteinte** : `CRM_PURGE_ENABLED=false`. Aucune ligne de cette liste ne l'allume.
 
 ## J0 — bascule (le fondateur, lui seul)
 0. Relire `limites_version` (réponse signée de `/v1/sante`, section « garde-fous ») : absente ou inattendue, stop.
@@ -551,10 +630,8 @@ Cocher (`x`) chaque case quand le **contrôle** de l'étape est vert. Un domaine
 | 6 | `<DOMAINE_ENVOI_6>` | `<IP_ENVOI_2>` | | | | | | | | |
 | 7 | `<DOMAINE_ENVOI_7>` | `<IP_ENVOI_2>` | | | | | | | | |
 | 8 | `<DOMAINE_ENVOI_8>` | `<IP_ENVOI_2>` | | | | | | | | |
-| 9 | `<DOMAINE_ENVOI_9>` | `<IP_ENVOI_3>` | | | | | | | | |
-| 10 | `<DOMAINE_ENVOI_10>` | `<IP_ENVOI_3>` | | | | | | | | |
-| 11 | `<DOMAINE_ENVOI_11>` | `<IP_ENVOI_3>` | | | | | | | | |
-| 12 | `<DOMAINE_ENVOI_12>` | `<IP_ENVOI_3>` | | | | | | | | |
+| 9 | `<DOMAINE_ENVOI_9>` (réseau, verrouillé) | `<IP_ENVOI_3>` | | | | | | | | |
+| 10 | `<DOMAINE_ENVOI_10>` (réseau, verrouillé) | `<IP_ENVOI_3>` | | | | | | | | |
 
 Une ligne par IP, à part : `<IP_ENVOI_1>`, `<IP_ENVOI_2>`, `<IP_ENVOI_3>` — inscrite (`ip-inventaire`), dans `ENVOI_LISTES_IPS`, PTR posé, non listée.
 

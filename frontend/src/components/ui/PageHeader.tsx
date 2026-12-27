@@ -29,7 +29,8 @@ export function PageHeader({ title, subtitle, eyebrow, surTitre, badge, actions,
   const Titre = dansOnglet ? 'h2' : 'h1';
   return (
     <header className={cn('mb-6 flex flex-wrap items-end justify-between gap-4', className)}>
-      <div className="min-w-0 flex-1">
+      {/* Au téléphone, le titre réclame 16 rem : les actions passent à la ligne au lieu de l’écraser. */}
+      <div className="min-w-0 flex-1 max-md:basis-64">
         {breadcrumbs && breadcrumbs.length > 0 ? <Breadcrumbs items={breadcrumbs} className="mb-2" /> : null}
         {badge ? <div className="mb-2">{badge}</div> : null}
         {surTitre ? (

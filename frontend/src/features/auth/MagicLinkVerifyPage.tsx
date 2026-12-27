@@ -43,7 +43,7 @@ export function MagicLinkVerifyPage() {
       .post<{ requires_2fa?: boolean; user?: { id: string } }>('/auth/magic-link/verify', { token })
       .then(({ data }) => {
         noterCompte(data.user?.id);
-        void navigate(data.requires_2fa ? { to: '/2fa' } : prendreRetour());
+        void navigate({ ...(data.requires_2fa ? { to: '/2fa' } : prendreRetour()), replace: true });
       })
       .catch(() => setEchec(true));
   }, [token, navigate]);

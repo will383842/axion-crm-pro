@@ -40,9 +40,11 @@ test.describe('DM1-ACC — accueil de la démo', () => {
     await ouvrirDemo(page, '/affaires');
     const liste = page.getByRole('combobox', { name: /Déplacer Boulangerie des Tilleuls/ });
     await liste.selectOption({ label: 'Rendez-vous' });
+    await page.getByRole('button', { name: 'Déplacer Boulangerie des Tilleuls' }).click();
     await expect(page.getByRole('region', { name: /^Rendez-vous/ }).getByText('Boulangerie des Tilleuls')).toBeVisible();
 
     await page.getByRole('combobox', { name: /Déplacer Imprimerie du Lac/ }).selectOption({ label: 'Perdu' });
+    await page.getByRole('button', { name: 'Déplacer Imprimerie du Lac' }).click();
     const dialogue = page.getByRole('dialog');
     await dialogue.getByRole('combobox', { name: /Raison de la perte/ }).selectOption({ label: 'Prix trop élevé' });
     await dialogue.getByRole('button', { name: 'Confirmer la perte' }).click();

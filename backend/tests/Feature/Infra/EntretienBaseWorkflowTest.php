@@ -88,7 +88,9 @@ it('n\'affiche que les lignes connues et rend toujours le code d\'échec', funct
     ['voir', "ÉCHEC : erreur de la base, code 08006. Relancer voir pour connaître l'état.", 1, ['ÉCHEC : erreur de la base, code 08006'], 1],
     ['voir', '', 255, ['échec, code 255'], 255],
     ['voir', '', 0, ['sortie inattendue'], 1], // un succès muet n'est pas un succès
-    ['poser-index-listes', 'Index des listes en place.', 0, ['Index des listes en place.'], 0],
+    ['poser-index-listes', 'Index des listes en place et utilisables. Statistiques : posées maintenant.', 0, ['en place et utilisables. Statistiques : posées maintenant.'], 0],
+    ['poser-index-listes', 'Index des listes en place et utilisables. Statistiques : déjà là, recalculées.', 0, ['Statistiques : déjà là, recalculées.'], 0],
+    ['poser-index-listes', 'Posé mais pas encore utilisable : idx_companies_ws_note_id. Une transaction plus ancienne est ouverte ; les statistiques attendent. Relancer plus tard.', 1, ['Posé mais pas encore utilisable : idx_companies_ws_note_id', 'échec, code 1'], 1],
     ['poser-index-listes', 'Pas encore posé : idx_companies_ws_note_id. Relancer plus tard.', 1, ['Pas encore posé : idx_companies_ws_note_id'], 1],
     ['poser-index-listes', '   ERROR  There are no commands defined in the "crm:listes" namespace. Did you mean one of these?', 1, ['Commande absente', 'échec, code 1'], 1],
     ['poser-index-listes', '   ERROR  Command "crm:listes:poser-index" is not defined.', 1, ['Commande absente', 'échec, code 1'], 1],

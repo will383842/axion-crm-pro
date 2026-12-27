@@ -13,6 +13,7 @@
  * Les chiffres des onglets sont ceux de la pastille du menu (`/crm/a-traiter/compteurs`). Ils ne sont JAMAIS
  * inventés : inconnus ou en échec, on n'affiche rien et on le dit.
  */
+import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { PageHeader, Tabs, TitreDansOngletContext, type TabItem } from '@/components/ui';
 import { DoublonsPage } from '@/features/doublons/DoublonsPage';
@@ -52,6 +53,7 @@ export function ATraiterPage() {
   const compteurs = useCompteursATraiter(consoleOuverte);
   const lus = avecTotalATraiter(compteurs.data);
   const owner = useEstOwnerEtat();
+  const cache = useQueryClient();
 
   const items: Array<TabItem<OngletATraiter>> = ONGLETS_A_TRAITER.map((o) => {
     const n = o.compteur === undefined ? undefined : lus?.[o.compteur];
@@ -85,7 +87,8 @@ export function ATraiterPage() {
       </p>
       {consoleOuverte && compteurs.isError ? (
         <div className="mb-4">
-          <Erreur onRetry={() => void compteurs.refetch()} />
+          {/* La panne touche souvent aussi le bloc de l'onglet : on relit tout ce qui est affiché. */}
+          <Erreur onRetry={() => void cache.refetchQueries({ type: 'active' })} />
         </div>
       ) : null}
       {consoleOuverte && !enLecture && !compteurs.isError && partiel ? (

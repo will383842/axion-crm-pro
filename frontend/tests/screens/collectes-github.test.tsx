@@ -17,9 +17,9 @@ const fiche = {
   parametres: { department: { type: 'departement' as const, libelle: 'Département', defaut: null }, limit: { type: 'entier' as const, libelle: 'Limite', defaut: '0' } },
 };
 
-const afficher = () =>
+const afficher = (client = new QueryClient()) =>
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <CollectesGithub />
     </QueryClientProvider>,
   );
@@ -69,5 +69,17 @@ describe('Collectes GitHub', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Lancer : Collecte de test' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirmer le lancement' }));
     await waitFor(() => expect(post).toHaveBeenCalledWith('/collecte/github/prospection-find-websites/lancer', { parametres: { limit: '' } }));
+  });
+
+  it('propriétaire d’un autre espace : la vraie raison, pas « il vous manque un rôle »', async () => {
+    get.mockImplementation((url: string) =>
+      url === '/auth/me'
+        ? Promise.resolve({ data: { roles: ['owner'] } })
+        : Promise.reject(Object.assign(new Error('403'), { isAxiosError: true, response: { status: 403, data: { message: 'Réservé à l’espace de prospection.' } } })),
+    );
+    afficher(new QueryClient({ defaultOptions: { queries: { retry: false } } })); // l'application ne réessaie jamais un 403
+    expect(await screen.findByText(/Réservé à l’espace de prospection\./)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Actualiser les états' })).toBeNull();
   });
 });

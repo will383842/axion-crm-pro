@@ -54,6 +54,24 @@ const SEVERITY_TONE: Record<Severity, StatusTone> = {
 /** Les mêmes mots que le filtre « Gravité ». */
 const NOM_GRAVITE: Record<Severity, string> = { info: 'Info', warning: 'Attention', error: 'Erreur', critical: 'Critique' };
 
+/** La ligne brute du serveur (`PUT` + `api/v1/users/…`) dite en français. L'adresse exacte reste dans le détail. */
+const METHODES: Record<string, string> = { GET: 'Consultation ou export', POST: 'Ajout ou action', PUT: 'Modification', PATCH: 'Modification', DELETE: 'Suppression' };
+const RUBRIQUES: Record<string, string> = {
+  auth: 'Connexion', users: 'Utilisateurs', companies: 'Entreprises', contacts: 'Contacts', journalists: 'Journalistes', media: 'Médias',
+  presse: 'Presse', 'rgpd-requests': 'Demandes RGPD', rgpd: 'Demandes RGPD', envoi: 'Envoi', collecte: 'Collecte', collectes: 'Collecte',
+  coverage: 'Carte de France', settings: 'Réglages', workspaces: 'Espaces', audiences: 'Audiences', 'listes-manuelles': 'Listes',
+  evenements: 'Événements', federations: 'Fédérations', tags: 'Étiquettes', 'prospects-segments': 'Segments', crm: 'CRM',
+};
+
+const libelleEvenement = (e: string): string => METHODES[e] ?? e;
+
+function libelleChemin(chemin: string | null | undefined): string {
+  if (!chemin) return '—';
+  if (!chemin.startsWith('api/')) return chemin;
+  const rubrique = chemin.replace(/^api\/(v1\/)?/, '').split('/')[0] ?? '';
+  return RUBRIQUES[rubrique] ?? 'Autre action';
+}
+
 const GRID = '160px 180px minmax(160px,1.2fr) minmax(160px,1fr) 100px 130px 110px';
 /** Avec la colonne « Produit » : seulement quand le serveur envoie le champ `produit`. */
 const GRID_PRODUIT = '160px 180px 100px minmax(160px,1.2fr) minmax(160px,1fr) 100px 130px 110px';
@@ -101,7 +119,7 @@ export function AuditLogsPage() {
     return all.filter((l) => {
       if (severityFilter && severityFromStatus(l) !== severityFilter) return false;
       if (search) {
-        const hay = `${l.event_type} ${l.path ?? ''} ${l.actor ?? ''} ${l.ip ?? ''}`.toLowerCase();
+        const hay = `${libelleEvenement(l.event_type)} ${libelleChemin(l.path)} ${l.event_type} ${l.path ?? ''} ${l.actor ?? ''} ${l.ip ?? ''}`.toLowerCase();
         if (!hay.includes(search.toLowerCase())) return false;
       }
       return true;
@@ -225,15 +243,15 @@ export function AuditLogsPage() {
                     {new Date(l.created_at).toLocaleString('fr-FR')}
                   </div>
                   <div role="cell" className="truncate font-medium text-slate-900 dark:text-white">
-                    {l.event_type}
+                    {libelleEvenement(l.event_type)}
                   </div>
                   {avecProduit ? (
                     <div role="cell" className="truncate text-xs text-slate-600">
                       {l.produit ? NOM_PRODUIT[l.produit] : '—'}
                     </div>
                   ) : null}
-                  <div role="cell" className="truncate font-mono text-xs text-slate-500">
-                    {l.path ?? '—'}
+                  <div role="cell" className="truncate text-xs text-slate-500">
+                    {libelleChemin(l.path)}
                   </div>
                   <div role="cell" className="truncate text-slate-600 dark:text-slate-300">
                     {l.actor ?? '—'}
@@ -270,12 +288,18 @@ export function AuditLogsPage() {
               </div>
               <div>
                 <div className="text-xs font-semibold uppercase text-slate-500">Événement</div>
-                <div className="font-medium">{selected.event_type}</div>
+                <div className="font-medium">{libelleEvenement(selected.event_type)}</div>
               </div>
               <div>
                 <div className="text-xs font-semibold uppercase text-slate-500">Écran ou action</div>
-                <div className="font-mono text-xs">{selected.path ?? '—'}</div>
+                <div className="text-xs">{libelleChemin(selected.path)}</div>
               </div>
+              {selected.path?.startsWith('api/') ? (
+                <div className="sm:col-span-2">
+                  <div className="text-xs font-semibold uppercase text-slate-500">Adresse technique</div>
+                  <div className="break-all font-mono text-xs">{`${selected.event_type} ${selected.path}`}</div>
+                </div>
+              ) : null}
               <div>
                 <div className="text-xs font-semibold uppercase text-slate-500">Statut</div>
                 <div className="font-mono text-xs">{selected.status_code ?? '—'}</div>

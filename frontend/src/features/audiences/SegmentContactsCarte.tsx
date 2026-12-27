@@ -65,7 +65,8 @@ export function SegmentContactsCarte() {
       const segment = { ...corps(), nom: nom.trim() };
       return (await api.post<{ data: { id: string } }>('/prospects-segments', segment, geste.pour(segment))).data.data;
     },
-    onSuccess: () => { toast.success('Segment créé.'); },
+    // Double clic : deux réponses pour un seul segment (même clé), donc un seul message.
+    onSuccess: (s) => { toast.success('Segment créé.', { id: `segment-contacts-${s.id}` }); },
   });
   const motif = motifCreationInactive(nom, apercu);
   const erreur = voir.error ?? creer.error;

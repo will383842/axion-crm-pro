@@ -12,7 +12,6 @@ import {
   PARTENARIATS as PARTENARIATS_REFERENTIEL,
   PERTINENCES,
   REGIONS,
-  SECTEURS,
   TAILLES,
   type EntreeReferentiel,
 } from "@/lib/referentiels.generated";
@@ -30,7 +29,7 @@ export const CERTITUDE = options(CERTITUDES);
 export const PERTINENCE = options(PERTINENCES);
 export const PARTENARIATS = options(PARTENARIATS_REFERENTIEL);
 /** Secteurs qu'un organisme peut REPRÉSENTER : le référentiel, sans « Non classé ». */
-export const SECTEURS_REPRESENTES = options(SECTEURS).filter((s) => s.value !== "non_classe");
+export const secteursRepresentes = (secteurs: readonly EntreeReferentiel[]): Option[] => options(secteurs).filter((s) => s.value !== "non_classe");
 export const TAILLES_ADHERENTS = options(TAILLES);
 export const REGIONS_FR = options(REGIONS);
 

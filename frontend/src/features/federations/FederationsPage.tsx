@@ -19,6 +19,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { QueryErrorState } from "@/components/ui/QueryErrorState";
 import { Pastille } from "@/features/evenements/Pastille";
 import { api } from "@/lib/api";
+import { useSecteurs } from "@/lib/secteurs";
 import { misAJour } from "@/lib/fraicheur";
 import { useAttente } from "@/hooks/useAttente";
 import { relireSiBesoin, totalARelire } from "@/lib/lecture";
@@ -31,7 +32,7 @@ import {
   PARTENARIATS,
   PERTINENCE,
   REGIONS_FR,
-  SECTEURS_REPRESENTES,
+  secteursRepresentes,
   TAILLES_ADHERENTS,
   libelle,
   libelles,
@@ -127,6 +128,7 @@ function Choix(props: {
 export function FederationsPage() {
   const [filtres, setFiltres] = useState<Filtres>(VIDES);
   const [page, setPage] = useState(1);
+  const secteurs = useSecteurs();
 
   const { data, error, refetch, isLoading, isError } = useQuery({
     queryKey: ["federations", filtres, page],
@@ -166,7 +168,7 @@ export function FederationsPage() {
         <Choix
           label="Secteur représenté"
           value={filtres.secteur}
-          options={SECTEURS_REPRESENTES}
+          options={secteursRepresentes(secteurs.proposes)}
           tous="Tous"
           onChange={poser("secteur")}
         />
@@ -284,7 +286,7 @@ export function FederationsPage() {
                     </td>
                     <td className="px-3 py-2 text-slate-600">{libelle(FAMILLES, f.famille)}</td>
                     <td className="px-3 py-2 text-slate-600">{libelle(NIVEAUX, f.niveau)}</td>
-                    <td className="px-3 py-2 text-slate-600">{libelles(SECTEURS_REPRESENTES, f.secteurs)}</td>
+                    <td className="px-3 py-2 text-slate-600">{libelles(secteursRepresentes(secteurs.connus), f.secteurs)}</td>
                     <td className="px-3 py-2 text-slate-600">
                       {f.city ?? "—"}
                       {f.department_code ? (

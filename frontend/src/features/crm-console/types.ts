@@ -91,6 +91,8 @@ export interface HubCompany {
 }
 
 export interface CursorMeta {
+  /** Hub, première page d'une recherche : fiches qui répondent HORS de la vue ; `nombre: null` = trop nombreuses pour être comptées. */
+  hors_vue?: { nombre: number | null };
   per_page: number;
   next_cursor: string | null;
   prev_cursor: string | null;

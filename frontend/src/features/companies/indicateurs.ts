@@ -1,5 +1,5 @@
 import { libelleReferentiel } from '@/lib/prospection-referentiels';
-import { SECTEURS, TAILLES } from '@/lib/referentiels.generated';
+import { SECTEURS, TAILLES, type EntreeReferentiel } from '@/lib/referentiels.generated';
 import { misAJour } from '@/lib/fraicheur';
 
 /**
@@ -33,7 +33,7 @@ export interface IndicateursEntreprises {
  * cours de calcul, panne) : « — », jamais une valeur tirée de la page
  * affichée.
  */
-export function indicateursEntreprises(s: StatsBase | undefined, indisponible = false): IndicateursEntreprises {
+export function indicateursEntreprises(s: StatsBase | undefined, indisponible = false, secteurs: readonly EntreeReferentiel[] = SECTEURS): IndicateursEntreprises {
   // « calcul en cours » n'est vrai que tant que le serveur travaille : sur une
   // panne (ou un calcul qui n'aboutit pas), l'écran dit « indisponible ».
   const attente = indisponible ? 'indisponible pour le moment' : 'calcul en cours';
@@ -49,7 +49,7 @@ export function indicateursEntreprises(s: StatsBase | undefined, indisponible = 
     // `pct` est rapporté à TOUTES les fiches (serveur), valeur absente comprise.
     tailleSous: taille ? `${taille.pct} % de toutes les fiches` : attente,
     taillePct: taille ? taille.pct : null,
-    secteur: secteur ? (libelleReferentiel(SECTEURS, secteur.code) ?? secteur.code) : '—',
+    secteur: secteur ? (libelleReferentiel(secteurs, secteur.code) ?? secteur.code) : '—',
     secteurSous: secteur ? `${secteur.n.toLocaleString('fr-FR')} fiches (${secteur.pct} % de toutes les fiches)` : attente,
     fraicheur: misAJour(s?.computed_at ?? null),
   };

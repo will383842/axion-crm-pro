@@ -20,7 +20,6 @@ import {
   ELIGIBILITE_OPTIONS,
   JOIGNABILITE_OPTIONS,
   NATURE_OPTIONS,
-  SECTEUR_OPTIONS,
   TAILLE_OPTIONS,
   type OptionReferentiel,
 } from '@/lib/prospection-referentiels';
@@ -151,7 +150,8 @@ const REGLES: Record<keyof Filter, Regle> = {
   // vérifie donc la FORME (01-95, 2A, 2B, 971-976), pas la liste.
   department_code: (v) => /^(\d{2}|2[AB]|97\d)$/.test(v),
   region_code: (v) => /^\d{2}$/.test(v),
-  sector_main: parmi(SECTEUR_OPTIONS),
+  // Les secteurs viennent de l'API (`/secteurs`, modifiables dans les réglages) : on vérifie la FORME du code, pas une liste.
+  sector_main: (v) => /^[a-z][a-z0-9_]{1,49}$/.test(v),
   // Les pays présents viennent de l'API (`/companies/pays`) : on vérifie la FORME (ISO 3166-1 alpha-2), pas une liste.
   country_code: (v) => /^[A-Z]{2}$/.test(v),
   best_email_confidence: parmi(CONFIANCE_EMAIL_OPTIONS),

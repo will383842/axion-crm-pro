@@ -284,6 +284,8 @@ export const defaultHandlers: HttpHandler[] = [
   // Corps NEUTRES : aucune liste, aucun destinataire. Un test qui porte SUR
   // ces écrans empile ses propres réponses au-dessus.
   getJson('/listes-manuelles', { data: [] }),
+  // Les filtres par secteur lisent la vraie liste. Corps NEUTRE : vide, l'écran garde la liste figée.
+  getJson('/secteurs', []),
   // Lot 3 (2026-10-02) — les indicateurs des listes Entreprises et Médias
   // viennent d'un appel À PART (toute la base, mis en cache). Corps NEUTRES :
   // « calcul en cours ». Un test qui porte sur ces chiffres empile les siens.

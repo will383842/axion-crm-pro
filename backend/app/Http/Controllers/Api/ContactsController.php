@@ -14,6 +14,7 @@ use App\Support\LectureParIndex;
 use App\Support\MasquageCoordonnees;
 use App\Support\PageDeListe;
 use App\Support\PanneSansCoordonnee;
+use App\Support\RecherchePersonne;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
@@ -60,7 +61,7 @@ class ContactsController extends ApiController
                 ->where('workspace_id', $workspaceId)
                 ->whereNull('deleted_at');
             $qb = QueryBuilder::for($base)
-                ->allowedFilters(...ContactQueryFilters::allowed())
+                ->allowedFilters(...ContactQueryFilters::allowed($personnes))
                 ->allowedSorts(...['last_name', 'email_score', 'created_at'])
                 // Tri par défaut sur `id` DÉCROISSANT, adossé à l'index
                 // `(workspace_id, id DESC)` : un tri sur `last_name` aurait
@@ -78,7 +79,7 @@ class ContactsController extends ApiController
             // première ouverture ne l'attend plus. Les LIGNES sont toujours lues et font foi (`PageDeListe`).
             $fermees = EntreprisesFermees::mode($r->query('fermees'));
             $baseTotal = $qb->toBase();
-            $compte = EntreprisesFermees::totalContactsDate($baseTotal, $fermees, $workspaceId);
+            $compte = EntreprisesFermees::totalContactsDate($baseTotal, $fermees, $workspaceId, ($personnes ?? 0) <= RecherchePersonne::COMPTEES_TOUT_DE_SUITE);
 
             // Les identifiants de la page d'abord (index couvrant : l'OFFSET ne saute que des identifiants), en suivant l'index
             // quand il sert l'ordre demandé ; puis ces seules lignes, remises dans le même ordre.
@@ -87,7 +88,10 @@ class ContactsController extends ApiController
             EntreprisesFermees::appliquerAPageDeContacts($qb, $fermees, $parIndex ? $debut + $perPage : null);
             $qb->offset($debut)->limit($perPage + 1);
             $lire = static fn (): array => $qb->get(['contacts.id'])->map(static fn (Contact $c): int => $c->id)->values()->all();
-            $lues = $parIndex ? LectureParIndex::suivre($lire) : $lire();
+            // Recherche trop large pour être choisie (« ma »), sans autre filtre ni tri : l'ordre de l'index remplit vite la page.
+            $large = $personnes === RecherchePersonne::NON_CHOISIES && RecherchePersonne::disponible() && ! $r->filled('sort')
+                && array_keys((array) $r->query('filter')) === ['nom'] && $fermees !== EntreprisesFermees::SEULES;
+            $lues = $parIndex || $large ? LectureParIndex::suivre($lire) : $lire();
             $meta = PageDeListe::meta($compte, $numero, $perPage, count($lues));
             if ($meta['total'] === null && $compte['total'] !== null) {
                 EntreprisesFermees::recompterContactsApres($baseTotal, $fermees, $workspaceId);

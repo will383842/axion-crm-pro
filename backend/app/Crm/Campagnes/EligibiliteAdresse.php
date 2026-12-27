@@ -2,6 +2,7 @@
 
 namespace App\Crm\Campagnes;
 
+use App\Crm\Emails\QualificationEmail;
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\Personnes\NatureEmail;
 use App\Crm\Sites\QuarantaineSite;
@@ -78,7 +79,10 @@ use App\Support\EligibiliteCampagne;
  *                     pour deux raisons est comptée sous un motif visible de
  *                     tous les rôles ; celui-ci n'est servi qu'au owner) ;
  *  1. `invalide`      syntaxe, `email_status` invalid/disposable, ou
- *                     vérification `invalide`/`jetable` ;
+ *                     vérification `invalide`/`jetable` ; aussi un domaine
+ *                     d'exemple (`estExemple`), sauf s'il est celui du site
+ *                     PROUVÉ de sa propre fiche (`site_prouve`) — mais
+ *                     l'opposition prime (`laissePlaceALOpposition`) ;
  *  1 bis. `source_osm` l'adresse a été ajoutée depuis OpenStreetMap
  *                     (`metadata.email_source` = `osm`, `ContactsOsm`) : jamais
  *                     envoyée tant qu'elle n'a pas été validée par le propriétaire ;
@@ -150,7 +154,7 @@ final class EligibiliteAdresse
 
     /**
      * @param  string  $email  adresse NORMALISÉE (minuscules, sans espaces)
-     * @param  list<array<string, mixed>>  $occurrences  clés lues : non_diffusible, entreprise_fermee, entreprise_individuelle, site_non_verifie, information_tiers_insuffisante, email_source, status, verification, perso, deja_informe
+     * @param  list<array<string, mixed>>  $occurrences  clés lues : non_diffusible, entreprise_fermee, entreprise_individuelle, site_non_verifie, site_prouve, information_tiers_insuffisante, email_source, status, verification, perso, deja_informe
      */
     public static function motif(string $email, array $occurrences, bool $nonInformes = false): ?string
     {
@@ -184,6 +188,11 @@ final class EligibiliteAdresse
             || self::une($occurrences, static fn (array $o): bool => in_array($o['verification'] ?? null, [VerificationEmail::INVALIDE, VerificationEmail::JETABLE], true))) {
             return self::INVALIDE;
         }
+        // Adresse d'exemple (« contact@entreprise.fr ») : personne ne la lit.
+        // L'opposition garde sa priorité.
+        if (self::estExemple($email, $occurrences)) {
+            return EligibiliteCampagne::peutRecevoir($email, 'business') ? self::INVALIDE : self::OPPOSITION;
+        }
         // Adresse issue d'OpenStreetMap : jamais en campagne tant que le propriétaire ne l'a pas validée.
         if (self::une($occurrences, static fn (array $o): bool => ($o['email_source'] ?? null) === 'osm')) {
             return self::SOURCE_OSM;
@@ -204,6 +213,40 @@ final class EligibiliteAdresse
         }
 
         return null;
+    }
+
+    /**
+     * Adresse d'exemple à refuser : domaine de la liste, et soit réservé, soit
+     * sur le site prouvé d'AUCUNE des fiches qui la portent.
+     *
+     * @param  list<array<string, mixed>>  $occurrences
+     */
+    public static function estExemple(string $email, array $occurrences): bool
+    {
+        return QualificationEmail::estDomaineExemple($email) && (QualificationEmail::estDomaineReserve($email)
+            || ! self::une($occurrences, static fn (array $o): bool => ($o['site_prouve'] ?? null) === true));
+    }
+
+    /**
+     * Le refus « exemple » repose-t-il sur une preuve que l'appelant n'a pas
+     * lue ? Alors on retient, on ne refuse pas pour de bon.
+     *
+     * @param  list<array<string, mixed>>  $occurrences
+     */
+    public static function preuveSiteIllisible(string $email, array $occurrences): bool
+    {
+        return self::estExemple($email, $occurrences) && ! QualificationEmail::estDomaineReserve($email)
+            && self::une($occurrences, static fn (array $o): bool => ! is_bool($o['site_prouve'] ?? null));
+    }
+
+    /**
+     * Après `motif()`, l'appelant interroge-t-il encore le registre des
+     * oppositions ? Oui si rien ne refuse, ou si le refus est celui d'une
+     * adresse d'exemple : une opposition se compte comme opposition.
+     */
+    public static function laissePlaceALOpposition(?string $motif, string $email): bool
+    {
+        return $motif === null || ($motif === self::INVALIDE && QualificationEmail::estDomaineExemple($email));
     }
 
     /**

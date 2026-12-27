@@ -8,6 +8,7 @@ use App\Crm\Emails\VerificationEmail;
 use App\Crm\Listes\ListesManuelles;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
+use App\Crm\Sites\EmailSiteVerifie;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
 use App\Exceptions\DelaiRequeteDepassee;
@@ -216,7 +217,7 @@ final class ResolveurDestinataires
         }
         // Registre (adresse, domaine, SIREN, profil LinkedIn) et « ne pas démarcher » : par lots, pour les seules adresses encore éligibles. UNE organisation
         // opposée derrière une adresse partagée suffit à la fermer. Même compteur que l'opposition, ici comme dans la liste en fichier.
-        $restantes = array_intersect_key($occurrences, array_filter($verdicts, static fn (?string $m): bool => $m === null));
+        $restantes = array_filter($occurrences, static fn (int|string $e): bool => EligibiliteAdresse::laissePlaceALOpposition($verdicts[$e], (string) $e), ARRAY_FILTER_USE_KEY);
         foreach (array_keys((new OppositionsExport($ws))->adresses(...array_map(static fn (string $cle): array => array_map(static fn (array $occ): array => array_column($occ, $cle), $restantes), ['siren', 'linkedin_url']))) as $e) {
             $verdicts[(string) $e] = EligibiliteAdresse::OPPOSITION;
         }
@@ -416,6 +417,8 @@ final class ResolveurDestinataires
         $nonVerifiee = ! $presse && (bool) ($fiche['site_non_verifie'] ?? false);
         $site = is_string($fiche['website'] ?? null) ? $fiche['website'] : null;
         $ancien = ! $presse && is_string($fiche['site_ancien'] ?? null) ? $fiche['site_ancien'] : null;
+        $siteNonVerifie = (bool) ($fiche['site_non_verifie'] ?? false);
+        $prouve = static fn (string $email): bool => EmailSiteVerifie::surLeSiteProuve($email, $site, $siteNonVerifie);
         $candidats = [];
         $vues = [];
 
@@ -428,6 +431,7 @@ final class ResolveurDestinataires
                 'perso' => false, 'deja_informe' => $dejaInformee, 'entreprise_individuelle' => $ei, 'non_diffusible' => $nd, 'entreprise_fermee' => $fermee,
                 'site_non_verifie' => QuarantaineSite::adresseFiche($nonVerifiee, $generique, $site, $ancien), 'information_tiers_insuffisante' => false, 'ecartee' => null,
                 'email_source' => is_string($fiche['email_source'] ?? null) ? $fiche['email_source'] : null,
+                'site_prouve' => $prouve($generique),
             ];
             $vues[$generique] = true;
         }
@@ -474,6 +478,7 @@ final class ResolveurDestinataires
                 'status' => null, 'verification' => VerificationEmail::statutDe($d, $e),
                 'perso' => false, 'deja_informe' => $dejaInformee, 'entreprise_individuelle' => $ei, 'non_diffusible' => $nd, 'entreprise_fermee' => $fermee,
                 'site_non_verifie' => QuarantaineSite::adresseFiche($nonVerifiee, $e, $site, $ancien), 'information_tiers_insuffisante' => false, 'ecartee' => $ecartee,
+                'site_prouve' => $prouve($e),
             ];
         }
 
@@ -510,6 +515,7 @@ final class ResolveurDestinataires
                 ),
                 'information_tiers_insuffisante' => (bool) ($c->information_tiers_insuffisante ?? false),
                 'ecartee' => $ecartee,
+                'site_prouve' => $prouve($e),
             ];
         }
 

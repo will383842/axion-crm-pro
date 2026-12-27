@@ -2,8 +2,10 @@
 
 namespace App\Envoi\Sequence;
 
+use App\Envoi\Gardes\RessembleAUnRefus;
 use App\Support\ListeSuppression;
 use DateTimeImmutable;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -50,8 +52,36 @@ final class Inscriptions
         if ($id === null) { // ligne ignorée par l'index « une inscription active par adresse » (P2-B)
             throw new InvalidArgumentException('Adresse déjà inscrite à une séquence active dans cet espace.');
         }
+        $this->reprendreApresDoute($ws, (string) $id, ListeSuppression::empreinte($fiche->email), $fenetre->echeance($maintenant, $premier));
 
         return (string) $id;
+    }
+
+    /**
+     * Retenue sur un doute d'identité ({@see RessembleAUnRefus}), jamais sur un refus : la même inscription reprend à son étape. Rien n'est ouvert : le doute
+     * et toutes les gardes sont rejugés au départ. Arrêtée pour une autre raison, message de l'étape déjà parti, adresse changée ou déjà active ailleurs : elle reste arrêtée.
+     */
+    private function reprendreApresDoute(string $ws, string $id, string $empreinte, DateTimeImmutable $echeance): void
+    {
+        DB::transaction(function () use ($ws, $id, $empreinte, $echeance): void {
+            $reprise = self::retenuesParDoute($ws)->where('i.id', $id)->where('i.empreinte_adresse', $empreinte)
+                ->whereNotExists(fn (Builder $q) => $q->from('envoi_inscriptions AS a')->whereColumn('a.workspace_id', 'i.workspace_id')->whereColumn('a.empreinte_adresse', 'i.empreinte_adresse')->where('a.statut', 'active'))
+                ->update(['statut' => 'active', 'motif_arret' => null, 'arretee_le' => null, 'prochaine_echeance' => $echeance->format('c')]);
+            if ($reprise === 1) { // le message retenu n'est jamais parti : il redevient à envoyer
+                DB::table('envoi_messages')->where('workspace_id', $ws)->where('inscription_id', $id)->where('statut', 'refuse')->where('refus', RessembleAUnRefus::MOTIF)->update(['statut' => 'reporte']);
+            }
+        });
+    }
+
+    /** Les inscriptions (alias `i`) arrêtées par un doute d'identité, dont le message de l'étape en cours n'est jamais parti, sans réponse ni arrêt tracé. */
+    public static function retenuesParDoute(string $ws): Builder
+    {
+        return DB::table('envoi_inscriptions AS i')->where('i.workspace_id', $ws)->where('i.statut', 'arretee')->where('i.motif_arret', RessembleAUnRefus::MOTIF_ARRET)
+            ->whereExists(fn (Builder $q) => $q->from('envoi_messages AS m')->whereColumn('m.workspace_id', 'i.workspace_id')->whereColumn('m.inscription_id', 'i.id')->whereColumn('m.etape', 'i.etape_courante')
+                ->where('m.statut', 'refuse')->where('m.refus', RessembleAUnRefus::MOTIF))
+            // Une réponse ou un arrêt reçu depuis laisse le motif tel quel : la trace seule le dit.
+            ->whereNotExists(fn (Builder $q) => $q->from('envoi_inscriptions_evenements AS e')->whereColumn('e.workspace_id', 'i.workspace_id')->whereColumn('e.inscription_id', 'i.id')
+                ->whereIn('e.evenement', Evenement::TOUS));
     }
 
     /** Arrêt de l'inscription (+ de toute l'adresse pour stop/opposition/rebond dur, + de toute l'entreprise pour réponse/opposition). Retourne le nombre d'inscriptions arrêtées. */

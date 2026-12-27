@@ -292,7 +292,8 @@ test('veto sécurité #310 : un marqueur posté par un tiers ne fait plus taire 
 
     expect($nouveaux['code'])->toBe(0, $nouveaux['sortie'])
         ->and($nouveaux['journal'])->toContain('gh issue comment 9')
-        ->and($nouveaux['corps'])->toContain('2 ligne(s)')
+        ->and($nouveaux['corps'])->toContain('file_sortante_abandon')
+        ->and($nouveaux['corps'])->not->toContain('2 ligne(s)')
         ->and($nouveaux['corps'])->not->toContain('gave_up_ids')
         ->and($dejaDits['code'])->toBe(0, $dejaDits['sortie'])
         ->and($dejaDits['journal'])->not->toContain('gh issue comment')
@@ -319,4 +320,40 @@ test('réglages neufs relayés : seuil bad_signature et canaux fermés exprès, 
         ->and($source)->toContain('vars.SURV_CANAUX_FERMES_EXPRES')
         ->and($source)->toContain('--fermes-expres=')
         ->and($source)->toContain('planificateur_arrete');
+});
+
+test('le texte de l’issue ne recopie que le type, l’heure et l’aide : ni message, ni mesure', function (string $type, string $titre) {
+    $r = n2JouerAlerte(
+        [['type' => $type, 'message' => 'MESSAGE-DE-MESURE 41']],
+        ['champ_de_mesure' => 'VALEUR-DE-MESURE', 'file_sortante' => ['gave_up_nouveaux' => 1]],
+        'canal-' . str_replace('_', '-', $type),
+        null,
+    );
+
+    expect($r['code'])->toBe(0, $r['sortie'])
+        ->and($r['journal'])->toContain($titre)
+        ->and($r['corps'])->toContain($type)
+        ->and($r['corps'])->toMatch('/\d{4}-\d{2}-\d{2} à \d{2}:\d{2} UTC/u')
+        ->and($r['corps'])->toContain('## Quoi vérifier')
+        ->and($r['corps'])->not->toContain('MESSAGE-DE-MESURE')
+        ->and($r['corps'])->not->toContain('VALEUR-DE-MESURE')
+        ->and($r['corps'])->not->toContain('champ_de_mesure')
+        ->and($r['corps'])->not->toContain('```json');
+})->with([
+    ['file_sortante_bloquee', 'la file sortante est bloquée'],
+    ['file_sortante_abandon', 'abandonnés (gave_up)'],
+    ['site_muet', 'plus aucun événement reçu'],
+    ['refus_signature', 'refuse les signatures du site'],
+    ['planificateur_arrete', 'le planificateur ne bat plus'],
+    ['controle_impossible', 'contrôle impossible'],
+    ['refus_espace_apporteur', 'Canal « espace apporteur »'],
+]);
+
+test('« espace apporteur » a sa propre aide : clés, horloge, mémoire', function () {
+    $r = n2JouerAlerte([['type' => 'refus_espace_apporteur', 'message' => 'x']], [], 'canal-refus-espace-apporteur', null);
+
+    expect($r['corps'])->toContain('CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS')
+        ->and($r['corps'])->toContain('CRM_INGEST_MAX_CLOCK_SKEW')
+        ->and($r['corps'])->toContain('Redis')
+        ->and($r['corps'])->not->toContain('SITE_SYNC_HMAC_SECRET');
 });

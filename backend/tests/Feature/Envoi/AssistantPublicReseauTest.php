@@ -92,7 +92,7 @@ function aprBoitePrete(string $id): void
     DB::table('envoi_boites')->insert(['id' => $boite, 'workspace_id' => test()->ws->id, 'adresse' => 'boite@exemple.test', 'hote' => 'smtp.exemple.test', 'port' => 587, 'identifiants_chiffres' => 'x', 'limite_jour' => 20]);
     $test = test()->actingAs(test()->owner);
     $version = $test->getJson("/api/v1/envoi/brouillons/{$id}")->json('version');
-    $test->putJson("/api/v1/envoi/brouillons/{$id}/etapes/3", ['boites' => [$boite], 'plafond_jour' => 10], ['If-Match' => (string) $version])->assertOk();
+    $test->putJson("/api/v1/envoi/brouillons/{$id}/etapes/3", ['boites' => [$boite]], ['If-Match' => (string) $version])->assertOk();
 }
 
 /**

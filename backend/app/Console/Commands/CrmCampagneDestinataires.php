@@ -14,6 +14,7 @@ use App\Crm\Federations\EtiquettesFederation;
 use App\Crm\Opposition\ExportRefuse;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
+use App\Crm\Sites\EmailSiteVerifie;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\Taxonomy;
@@ -275,8 +276,10 @@ class CrmCampagneDestinataires extends Command
 
             // La règle de #253, écrite UNE fois (`EligibiliteAdresse`) : elle
             // est partagée avec l'aperçu des destinataires d'une audience.
-            $motif = EligibiliteAdresse::motif($email, $occurrences, (bool) $this->option('non-informes'))
-                ?? (isset($opposees[$email]) ? EligibiliteAdresse::OPPOSITION : null);
+            $motif = EligibiliteAdresse::motif($email, $occurrences, (bool) $this->option('non-informes'));
+            if (isset($opposees[$email]) && EligibiliteAdresse::laissePlaceALOpposition($motif, $email)) {
+                $motif = EligibiliteAdresse::OPPOSITION;
+            }
             if ($motif !== null) {
                 $bilan[self::COMPTEURS_MOTIFS[$motif] ?? 'ecartees_invalides']++;
 
@@ -476,6 +479,7 @@ class CrmCampagneDestinataires extends Command
         $nonVerifiee = ! $presse && (bool) ($org->site_non_verifie ?? false);
         $site = is_string($org->website ?? null) ? $org->website : null;
         $ancien = ! $presse && is_string($org->site_ancien ?? null) ? $org->site_ancien : null;
+        $siteNonVerifie = (bool) ($org->site_non_verifie ?? false);
         $fiche = $presse ? [
             'site_devine' => (bool) $org->site_devine,
             'site_verifie' => (bool) $org->site_verifie,
@@ -505,6 +509,7 @@ class CrmCampagneDestinataires extends Command
                 // Une boîte d'organisation n'est pas une personne apportée.
                 'information_tiers_insuffisante' => false,
                 'email_source' => is_string($org->email_source ?? null) ? $org->email_source : null,
+                'site_prouve' => EmailSiteVerifie::surLeSiteProuve((string) $org->email_generic, $site, $siteNonVerifie),
             ];
         }
 
@@ -566,6 +571,7 @@ class CrmCampagneDestinataires extends Command
                     $ancien,
                 ),
                 'information_tiers_insuffisante' => (bool) $c->information_tiers_insuffisante,
+                'site_prouve' => EmailSiteVerifie::surLeSiteProuve((string) $c->email, $site, $siteNonVerifie),
             ];
         }
 

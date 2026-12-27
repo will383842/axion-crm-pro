@@ -132,13 +132,6 @@ final class EmailSiteVerifie
     /** Ordre de préférence entre génériques (les autres suivent, dans l'ordre d'apparition). */
     private const PREFERENCE = ['contact', 'info', 'infos', 'accueil', 'bonjour', 'hello', 'secretariat', 'direction'];
 
-    /** Domaines de documentation et gabarits (RFC 2606 et équivalents français). */
-    private const DOMAINES_EXEMPLE = [
-        'example.com', 'example.org', 'example.net', 'exemple.com', 'exemple.fr', 'exemple.org',
-        'domaine.com', 'domaine.fr', 'mondomaine.com', 'mondomaine.fr', 'votredomaine.com', 'votredomaine.fr',
-        'votre-domaine.com', 'votre-domaine.fr', 'monsite.com', 'monsite.fr', 'votresite.com', 'votresite.fr',
-    ];
-
     /** Parties locales de gabarit (« votre-email@ », « nom@ »…). */
     private const LOCALES_EXEMPLE = [
         'exemple', 'example', 'votre-email', 'votreemail', 'votre.email', 'votre-adresse', 'votreadresse', 'votremail',
@@ -227,7 +220,10 @@ final class EmailSiteVerifie
         if (preg_match(self::MOTIF_NOREPLY_REGEX, $local) === 1) {
             return [null, self::MOTIF_NOREPLY];
         }
-        if (in_array($domaine, self::DOMAINES_EXEMPLE, true) || in_array($local, self::LOCALES_EXEMPLE, true)) {
+        // Le site lu ici est prouvé : un domaine de la liste qui est le SIEN n'est pas un exemple (sauf réservé).
+        $exemple = QualificationEmail::estDomaineReserve($email)
+            || (QualificationEmail::estDomaineExemple($email) && ! self::surLeSite($domaine, $site));
+        if ($exemple || in_array($local, self::LOCALES_EXEMPLE, true)) {
             return [null, self::MOTIF_EXEMPLE];
         }
         if (QualificationEmail::estJetable($domaine)) {
@@ -253,6 +249,16 @@ final class EmailSiteVerifie
         $de = strtolower(rtrim($domaineEmail, '.'));
 
         return $ds !== '' && $de !== '' && ! self::estPlateforme($site) && ($de === $ds || str_ends_with($de, '.' . $ds));
+    }
+
+    /**
+     * L'adresse est-elle sur le domaine du site PROUVÉ de sa fiche ? Un site
+     * deviné non vérifié (`$siteNonVerifie`) ne prouve rien.
+     */
+    public static function surLeSiteProuve(string $email, ?string $site, bool $siteNonVerifie): bool
+    {
+        return ! $siteNonVerifie && $site !== null
+            && self::surLeSite((string) QualificationEmail::domaine(QualificationEmail::normaliser($email)), $site);
     }
 
     /** Le site est-il hébergé sur une plateforme partagée (`HOTES_PLATEFORMES`, sous-domaines compris) ? */

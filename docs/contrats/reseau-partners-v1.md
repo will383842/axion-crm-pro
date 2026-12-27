@@ -11,6 +11,7 @@ Exemples **fictifs**. Chaque bloc précédé d'une ligne `exemple:` est rejoué 
 
 | En-tête | Valeur |
 |---|---|
+| `Content-Type` | `application/json`, obligatoire |
 | `X-Partners-Timestamp` | secondes Unix, à 300 s près |
 | `X-Partners-Kid` | identifiant de la clé du site (`CRM_PARTNERS_SITE_SECRETS`) |
 | `Idempotency-Key` | `^[A-Za-z0-9_:-]{8,128}$` |
@@ -29,7 +30,9 @@ Une clé du site n'ouvre que les routes nommées dans `CRM_PARTNERS_SITE_ROUTES`
 | 422 `apporteur_inconnu`, `apporteur_inactif`, `declaration_inconnue` | rien n'est écrit **ni mémorisé** | la même clé peut repasser plus tard |
 | 429 sans `erreur` | plus de 600 requêtes par minute et par IP | attendre une minute |
 | 429 `plafond` | § 6 bis seulement : plafond de transmissions d'un même apporteur sur 24 h (`CRM_INGEST_RESEAU_ENRICHISSEMENTS_PLAFOND`, 100 par défaut) ; rien n'est écrit ni mémorisé | réessayer plus tard, même clé : inutile d'insister dans la minute |
-| 503 `canal_ferme`, `espace_absent` | drapeau de la route fermé | attendre, même clé |
+| 503 `canal_ferme` | drapeau de la route fermé | attendre, même clé |
+| 503 `indisponible` | contrôle des requêtes déjà vues indisponible | réessayer plus tard, même clé, horodatage et signature neufs |
+| 503 `espace_absent` | un espace de travail attendu n'existe pas au CRM (§ 5) | signaler au responsable du CRM, puis renvoyer, même clé |
 | 500 ou 503 `panne_interne` | § 6 bis seulement : panne de la base (503 : délai dépassé) ; rien n'est écrit ni mémorisé | réessayer plus tard, même clé |
 
 ### Décisions
@@ -161,6 +164,62 @@ Drapeau `CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE`. Apporteur `actif` seulement
 ```
 
 `resultat` : `entreprise_inconnue`, `fiche_a_la_corbeille`, ou `entreprise_rapprochee:<n>_rempli_<n>_proposee`.
+
+### Champs
+
+`Content-Type: application/json` est obligatoire (§ 1) : sans lui, les textes vides ne sont pas traités comme absents.
+
+Tout champ non listé ici, à la racine ou dans une ligne de `complements`, est refusé (422 `corps_invalide`). Les espaces de début et de
+fin d'un texte sont retirés avant contrôle ; un texte vide compte comme absent. Un tableau ou un nombre à la place d'un texte est refusé.
+
+| Champ | Règle |
+|---|---|
+| `apporteur_ref` | obligatoire, `^[A-Za-z0-9_:-]{8,128}$` |
+| `complement_ref` | obligatoire, texte de 1 à 64 signes |
+| `emis_le` | obligatoire, `AAAA-MM-JJThh:mm:ss`, fraction facultative (6 chiffres au plus), puis `Z` ou `±hh:mm` |
+| `siret` | 14 chiffres ; `siret` ou `siren` obligatoire |
+| `siren` | 9 chiffres ; avec `siret`, ses 9 premiers chiffres |
+| `complements` | obligatoire, 1 à 5 lignes `{"type":…,"valeur":…}`, chaque type une fois au plus |
+| `complements[].valeur` | obligatoire, texte de 200 signes au plus, puis la règle de son type |
+
+| `type` (liste fermée) | `valeur` |
+|---|---|
+| `telephone` | 1 à 40 signes : chiffres, espaces, `+ ( ) . -` |
+| `adresse` | 1 à 200 signes |
+| `code_postal` | 5 chiffres |
+| `ville` | 1 à 100 signes |
+| `page_linkedin` | `https://linkedin.com/company/<nom>`, sous-domaine de 2 ou 3 lettres admis, `/` final admis ; `linkedin.com/company/` et le sous-domaine en minuscules ; `<nom>` : 1 à 150 signes `A-Z a-z 0-9 _ % . -` |
+
+Avec `siret`, seul l'établissement de ce SIRET est rapproché (jamais de repli sur le SIREN). Avec `siren` seul, le CRM choisit UNE
+fiche active de l'entreprise : donner le `siret` dès qu'il est connu.
+
+### Renvoyer sans doubler
+
+`complement_ref` **ne dédoublonne pas** : c'est une référence gardée avec la proposition. Le dédoublonnage, c'est `Idempotency-Key` :
+pour un même envoi, la garder stable et renvoyer le **même corps, à l'octet près** (seuls l'horodatage et la signature changent).
+
+`entreprise_inconnue` et `fiche_a_la_corbeille` sont des **200 mémorisés** : la même clé rendra toujours la même réponse, même après
+création ou restauration de la fiche. Pour réessayer, prendre une clé neuve.
+
+### Toutes les réponses
+
+| Réponse | Sens | Réessayer ? |
+|---|---|---|
+| 200 `entreprise_rapprochee:…` | traité (les valeurs identiques, déjà proposées ou écartées ne sont comptées dans aucun des deux nombres) | non |
+| 200 `entreprise_inconnue`, `fiche_a_la_corbeille` | rien n'est écrit sur une fiche ; mémorisé | non avec la même clé ; plus tard avec une clé neuve |
+| 401 `non_autorise` | signature, horloge, clé, route non ouverte, corps de plus de 256 Kio, ou copie exacte d'une requête déjà reçue | oui, après correction, signé avec un horodatage neuf |
+| 404 | canal éteint | oui, à l'ouverture, même clé |
+| 409 `cle_reutilisee` | clé déjà servie pour un autre corps | non avec cette clé : défaut côté site |
+| 422 `corps_invalide` | corps refusé | non : corriger le corps |
+| 422 `apporteur_inconnu`, `apporteur_inactif` | non mémorisé | oui, même clé, quand l'apporteur est connu et `actif` |
+| 429 | plus de 600 requêtes par minute et par IP | oui, après une minute, même clé |
+| 503 `indisponible` | contrôle des requêtes déjà vues indisponible | oui, plus tard, même clé |
+| 503 `canal_ferme` | drapeau de la route fermé | oui, à l'ouverture, même clé |
+| 503 `espace_absent` | le CRM ne trouve pas l'espace des apporteurs (`reseau-apporteurs`) ou l'espace des entreprises (`CRM_INGEST_BUSINESS_WORKSPACE`) : réglage du CRM, rien à voir avec l'entreprise ; rien n'est écrit ni mémorisé | oui, même clé, une fois le CRM corrigé |
+| autre 5xx, ou pas de réponse | panne | oui, plus tard, même clé et même corps |
+
+Le statut de l'apporteur est contrôlé avant la relecture d'une réponse mémorisée : un renvoi peut donc recevoir 422 `apporteur_inactif`
+alors que le premier envoi a été traité.
 
 ## 6. `reseau-apporteur-dementi` — présentation démentie
 

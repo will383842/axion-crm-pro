@@ -13,7 +13,7 @@
     ],
     "signature": "hex(HMAC-SHA256(secret, \"<ts>.<MÉTHODE> <chemin>.<nonce>.<corps brut>\"))",
     "debit": "5 requêtes par seconde pour tout le canal, rafale de 20, et un plafond par jour UTC (réglage du CRM). Le débit par apporteur est contrôlé par le site.",
-    "reponse": "Toute réponse des deux points d'accès porte X-Request-Id, tiré au sort par le CRM."
+    "reponse": "Toute réponse rendue par l'annuaire porte X-Request-Id, tiré au sort par le CRM. Les réponses à corps vide du canal (404, 409, 503) peuvent ne pas le porter."
   },
   "points_acces": [
     {
@@ -24,7 +24,7 @@
         "200": "#/$defs/recherche_reponse",
         "400": "#/$defs/erreur",
         "429": "#/$defs/erreur",
-        "503": "#/$defs/erreur"
+        "503": "#/$defs/erreur, ou corps vide (voir codes)"
       }
     },
     {
@@ -36,7 +36,7 @@
         "400": "#/$defs/erreur",
         "404": "corps vide",
         "429": "#/$defs/erreur",
-        "503": "#/$defs/erreur"
+        "503": "#/$defs/erreur, ou corps vide (voir codes)"
       }
     }
   ],
@@ -44,8 +44,8 @@
     "400": "requete_invalide (champ inconnu, type, forme ou borne) ou filtre_requis (aucun de : secteurs, naf, departements, communes_insee, texte).",
     "404": "Corps vide. Fiche : introuvable, fermée, entreprise individuelle, non diffusible, opposée ou à ne pas démarcher, sans distinction. Aussi : canal éteint ou signature refusée.",
     "409": "Corps vide : nonce déjà reçu.",
-    "429": "debit_depasse, avec l'en-tête Retry-After en secondes.",
-    "503": "indisponible : base occupée, ou opposition invérifiable. Corps vide si la mémoire anti-rejeu est indisponible."
+    "429": "debit_depasse, avec l'en-tête Retry-After en secondes. La limite générale par adresse IP peut rendre un 429 sans ce corps : se fier au statut.",
+    "503": "Panne passagère. Corps {\"erreur\":\"indisponible\"} si l'annuaire a traité la demande (base occupée, opposition invérifiable) ; corps VIDE pour toute autre panne (base injoignable, contrôle des requêtes déjà vues indisponible, maintenance, erreur interne). Se fier au statut, jamais au corps. Après un 503, chaque nouvel essai exige un horodatage et un nonce neufs, donc une nouvelle signature : renvoyer la même requête peut donner 409."
   },
   "$defs": {
     "recherche_demande": {

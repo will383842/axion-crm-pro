@@ -8,14 +8,19 @@
 
 use App\Http\Middleware\EspaceApporteurEteint;
 use App\Support\CompteurRefusCanal;
+use App\Support\EspaceApporteur\DebitEspace;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Contracts\Foundation\MaintenanceMode;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Symfony\Component\HttpFoundation\Response;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -407,3 +412,190 @@ test('V4-02 — refus comptés par motif, sans donnée personnelle, et jamais en
         ->and($lu['par_motif']['stale_signature'])->toBe(2)
         ->and(implode("\n", $journal))->not->toContain('127.0.0.1')->not->toContain('sonde');
 });
+
+// ── Finitions du canal ──────────────────────────────────────────────────────
+
+test('V4-02 — taille annoncée non numérique ou trop grande : 404 vide avant toute suite', function (string $annonce) {
+    v402Configurer();
+
+    v402Refuse(v402Appeler(['serveur' => ['CONTENT_LENGTH' => $annonce]]));
+    expect(CompteurRefusCanal::lire(['espace-apporteur'])['total'])->toBe(0);
+})->with(['trop grande' => '65537', 'non numérique' => 'abc', 'négative' => '-1', 'énorme' => (string) PHP_INT_MAX]);
+
+test('V4-02 — taille annoncée de 65 536 : acceptée', function () {
+    v402Configurer();
+
+    v402Appeler(['serveur' => ['CONTENT_LENGTH' => '65536']])->assertOk();
+});
+
+test('V4-02 — configuration fausse : une seule ligne d’erreur par tranche de 300 s', function (string $mode, string $secrets) {
+    v402Configurer($mode, $secrets);
+    $trois = fn () => collect(range(1, 3))->each(fn () => v402Refuse(v402Appeler()));
+
+    expect(v402Erreurs($trois))->toHaveCount(1);
+    $this->travel(301)->seconds();
+    expect(v402Erreurs($trois))->toHaveCount(1);
+})->with(['clé fausse' => ['actif', 'k1:abc'], 'mode mal écrit' => ['Off', '']]);
+
+test('V4-02 — mémoire du journal en panne : la ligne d’erreur est écrite quand même', function (string $mode) {
+    v402Configurer($mode, 'k1:abc');
+    config(['crm.ingest.replay_store' => 'magasin-absent']);
+
+    // En mode ouvert, le limiteur garde sa mémoire : seule celle du canal manque.
+    expect(v402Erreurs(fn () => v402Refuse(v402Appeler())))->toHaveCount(1);
+})->with(['actif', 'Off']);
+
+test('V4-02 — ouvert : sans authentification, toujours le même 404 vide', function (array $options) {
+    v402Configurer();
+    config(['app.debug' => false, 'sanctum.stateful' => ['console.example.test'], 'cors.allowed_origins' => ['https://console.example.test']]);
+    app()->instance('env', 'production');
+
+    try {
+        $reponse = v402Appeler($options);
+    } finally {
+        app()->instance('env', 'testing');
+    }
+
+    v402Refuse($reponse);
+    $reponse->assertHeaderMissing('Allow')->assertHeaderMissing('Access-Control-Allow-Origin')
+        ->assertHeaderMissing('Set-Cookie')->assertHeaderMissing('X-RateLimit-Limit');
+})->with([
+    'méthode inconnue' => [['methode' => 'INVENTEE']],
+    'méthode remplacée' => [['serveur' => ['HTTP_X_HTTP_METHOD_OVERRIDE' => 'INVENTEE']]],
+    'trace' => [['methode' => 'TRACE']],
+    'pré-vol' => [['methode' => 'OPTIONS', 'serveur' => ['HTTP_ORIGIN' => 'https://console.example.test', 'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'POST']]],
+    'origine de la console' => [['serveur' => ['HTTP_ORIGIN' => 'https://console.example.test']]],
+    'signature fausse avec origine' => [['signature' => 'x', 'serveur' => ['HTTP_ORIGIN' => 'https://console.example.test']]],
+    'corps trop grand' => [['serveur' => ['CONTENT_LENGTH' => '999999999']]],
+]);
+
+test('V4-02 — ouvert : 429 et 503 restent, sans en-tête de limite', function (string $cas, int $statut) {
+    v402Configurer();
+    if ($cas === 'débit') {
+        app(RateLimiter::class)->increment(md5('espace-apporteur127.0.0.1'), 60, 600);
+    } else {
+        config(['crm.ingest.replay_store' => 'magasin-absent']);
+    }
+
+    $reponse = v402Appeler();
+
+    $reponse->assertStatus($statut)->assertHeaderMissing('X-RateLimit-Limit')
+        ->assertHeaderMissing('X-RateLimit-Remaining')->assertHeaderMissing('X-RateLimit-Reset');
+    if ($statut === 429) {
+        $reponse->assertHeader('Retry-After');
+    }
+})->with([['débit', 429], ['mémoire', 503]]);
+
+test('V4-02 — ouvert : une requête authentifiée garde sa réponse', function () {
+    v402Configurer();
+    $nonce = (string) Str::uuid();
+
+    v402Appeler(['nonce' => $nonce])->assertOk();
+    v402Appeler(['nonce' => $nonce])->assertStatus(409);
+});
+
+test('V4-03 — le verrou du débit dure plus que le délai SQL d’une requête (3 s)', function () {
+    v402Configurer();
+    $pris = null;
+
+    DebitEspace::attente(function () use (&$pris): int {
+        $this->travel(6)->seconds();
+        $pris = Cache::store('array')->getStore()->lock('canal-espace:debit-annuaire:verrou', 1)->get();
+
+        return 0;
+    });
+
+    expect($pris)->toBeFalse();
+});
+
+function v402Vide503(TestResponse $reponse): void
+{
+    expect($reponse->getStatusCode())->toBe(503)
+        ->and($reponse->getContent())->toBe('');
+}
+
+test('V4-02 — ouvert : connexion SQL en échec, même 503 vide, requête signée ou non', function () {
+    v402Configurer();
+    config(['app.debug' => false]);
+    $defaut = (string) config('database.default');
+    config([
+        'database.connections.panne' => ['port' => 1] + (array) config("database.connections.{$defaut}"),
+        'database.default' => 'panne',
+    ]);
+
+    try {
+        $signee = v402Appeler();
+        $anonyme = v402Appeler(['signature' => null]);
+    } finally {
+        config(['database.default' => $defaut]);
+        DB::purge('panne');
+    }
+
+    v402Vide503($signee);
+    v402Vide503($anonyme);
+});
+
+test('V4-02 — ouvert : maintenance = 503 vide, requête signée ou non', function () {
+    v402Configurer();
+    $maintenance = Mockery::mock(MaintenanceMode::class);
+    $maintenance->shouldReceive('active')->andReturn(true);
+    $maintenance->shouldReceive('data')->andReturn([]);
+    app()->instance(MaintenanceMode::class, $maintenance);
+
+    v402Vide503(v402Appeler());
+    v402Vide503(v402Appeler(['signature' => null]));
+});
+
+test('V4-02 — sans authentification : mêmes en-têtes, canal fermé ou ouvert', function (array $options) {
+    $mesurer = function (string $mode) use ($options): array {
+        v402Configurer($mode);
+        $reponse = v402Appeler($options);
+        $entetes = $reponse->headers->all();
+        unset($entetes['date']);
+        ksort($entetes);
+
+        return [$reponse->getStatusCode(), $reponse->getContent(), $entetes];
+    };
+
+    expect($mesurer('actif'))->toBe($mesurer('off'));
+})->with([
+    'signature absente' => [['signature' => null]],
+    'signature fausse' => [['signature' => str_repeat('0', 64)]],
+    'autre méthode, sans signature' => [['methode' => 'GET', 'signature' => null]],
+    'chemin inconnu, sans signature' => [['chemin' => '/api/internal/espace-apporteur/v1/inconnue', 'signature' => null]],
+    'taille annoncée trop grande' => [['serveur' => ['CONTENT_LENGTH' => '999999999']]],
+]);
+
+/** La réponse de la suite, vue à travers le seul middleware du préfixe. */
+function v402Traverser(Response $suite, bool $authentifiee): Response
+{
+    return (new EspaceApporteurEteint)->handle(
+        Request::create(V402_ROUTE, 'POST'),
+        function (Request $requete) use ($suite, $authentifiee): Response {
+            if ($authentifiee) {
+                $requete->attributes->set(EspaceApporteurEteint::AUTHENTIFIEE, true);
+            }
+
+            return $suite;
+        },
+    );
+}
+
+test('V4-02 — ouvert : une requête authentifiée garde ses 200, 422 et son 503 « indisponible »', function (int $statut, array $corps) {
+    v402Configurer();
+    $suite = new JsonResponse($corps, $statut);
+
+    expect(v402Traverser($suite, true))->toBe($suite);
+})->with([
+    '200' => [200, ['ok' => true]],
+    '422' => [422, ['erreur' => 'corps_invalide']],
+    '503 indisponible' => [503, ['erreur' => 'indisponible']],
+]);
+
+test('V4-02 — ouvert : tout autre 5xx devient un 503 vide', function (int $statut, bool $authentifiee) {
+    v402Configurer();
+
+    $reponse = v402Traverser(new JsonResponse(['message' => 'Server Error'], $statut), $authentifiee);
+
+    expect($reponse->getStatusCode())->toBe(503)->and($reponse->getContent())->toBe('');
+})->with([500, 502, 503, 504])->with(['anonyme' => false, 'authentifiée' => true]);

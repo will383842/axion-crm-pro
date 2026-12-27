@@ -44,7 +44,7 @@ function creBrouillon($t, $user = null, string $nom = 'Campagne de test', bool $
     DB::table('envoi_boites')->insert(['id' => $boite, 'workspace_id' => $ws, 'adresse' => 'boite@exemple.test', 'hote' => 'smtp.exemple.test', 'port' => 587, 'identifiants_chiffres' => 'x', 'limite_jour' => 20]);
     DB::table('envoi_domaines')->insertOrIgnore(['workspace_id' => $ws, 'nom' => 'exemple.test', 'achete_le' => '2026-01-01', 'flux' => 'prospection']); // P-B : domaine déclaré des boîtes choisies
     $v = (int) creEtape($t, $id, $v, 1, ['cible' => ['type' => 'audience', 'reference' => (string) $audience, 'libelle' => 'Audience']])->assertOk()->json('version');
-    $v = (int) creEtape($t, $id, $v, 3, ['boites' => [$boite], 'plafond_jour' => 10])->assertOk()->json('version');
+    $v = (int) creEtape($t, $id, $v, 3, ['boites' => [$boite]])->assertOk()->json('version');
 
     return [$id, $v];
 }
@@ -94,11 +94,11 @@ test('GET brouillon : conforme ; autre espace = 404', function () {
 
 test('PUT étape : If-Match obligatoire (428), version périmée 409, succès incrémente la version', function () {
     [$id, $v] = creBrouillon($this, null, 'x', false);
-    $this->actingAs($this->owner)->putJson(CRE . "/{$id}/etapes/3", ['plafond_jour' => 20])->assertStatus(428);
-    creEtape($this, $id, $v, 3, ['plafond_jour' => 20])->assertOk()->assertJsonPath('version', $v + 1)->assertHeader('ETag', '"' . ($v + 1) . '"');
-    creEtape($this, $id, $v, 3, ['plafond_jour' => 25])->assertStatus(409);   // même version lue deux fois
+    $this->actingAs($this->owner)->putJson(CRE . "/{$id}/etapes/3", ['depart_immediat' => true])->assertStatus(428);
+    creEtape($this, $id, $v, 3, ['depart_immediat' => true])->assertOk()->assertJsonPath('version', $v + 1)->assertHeader('ETag', '"' . ($v + 1) . '"');
+    creEtape($this, $id, $v, 3, ['depart_immediat' => false])->assertStatus(409);   // même version lue deux fois
     $r = $this->actingAs($this->owner)->getJson(CRE . "/{$id}")->assertOk();
-    expect($r->json('contenu.plafond_jour'))->toBe(20)->and($r->json('etapes_faites'))->toBe([3]);
+    expect($r->json('contenu.depart_immediat'))->toBeTrue()->and($r->json('etapes_faites'))->toBe([3]);
 });
 
 test('PUT étape 1 : cible sans adresse, type connu ; étape 2 : 3 messages au plus ; étape hors 1-5 refusée', function () {
@@ -170,7 +170,7 @@ test('contrôles : « Domaines sains » dit quand le domaine est trop jeune, et 
         ->and(ContratOpenApiEnvoi::ecarts('creation.yaml', 'Controle', $jeune))->toBe([]);
 
     // Sans boîte choisie, c'est le premier domaine prêt qui expédie : il est jugé de même.
-    creEtape($this, $id, $v, 3, ['boites' => [], 'plafond_jour' => 10])->assertOk();
+    creEtape($this, $id, $v, 3, ['boites' => []])->assertOk();
     expect($domaines()['detail'])->toContain('exemple.test')->toContain('10/01/2027');
 
     // La veille de la date : encore trop jeune ; le jour dit : plus rien à signaler.
@@ -334,6 +334,14 @@ test('deux valider CONCURRENTS avec le même code = un seul succès (processus r
     }
 });
 
+test('JJ-PL : le plafond par jour d’une campagne n’est pas appliqué par l’envoi, il est refusé à la saisie avec la raison', function () {
+    [$id, $v] = creBrouillon($this, null, 'x', false);
+    $r = creEtape($this, $id, $v, 3, ['plafond_jour' => 10])->assertStatus(422);
+    expect((string) $r->json('message'))->toContain('plafond par jour')->toContain('pas pris en charge');
+    expect((int) DB::table('envoi_campagnes')->where('id', $id)->value('version'))->toBe($v);
+    creEtape($this, $id, $v, 3, ['plafond_jour' => null])->assertOk();
+});
+
 /* ───────── Recette D1 et D7 ───────── */
 
 function creControle($t, string $id, string $code): array
@@ -367,6 +375,9 @@ test('D7 : le contexte donne le vrai plafond du jour des boîtes choisies et sa 
     [$id] = creBrouillon($this);
     $boite = DB::table('envoi_boites')->where('workspace_id', $this->ws->id)->value('id');
     $r = $this->actingAs($this->owner)->getJson('/api/v1/envoi/creation/contexte?boites[]=' . $boite)->assertOk()->json('rythme');
+
+    // Un brouillon d'avant le refus à la saisie (JJ-PL) porte encore son plafond : le contrôle le compare au même nombre.
+    DB::table('envoi_campagnes')->where('id', $id)->update(['saisie' => DB::raw("jsonb_set(saisie, '{contenu,plafond_jour}', '10')"), 'version' => DB::raw('version + 1')]);
 
     // Boîte neuve : 10 par jour les cinq premiers jours d'envoi, puis 18, puis 25.
     expect($r['par_jour'])->toBe(10)->and($r['domaine'])->toBe('exemple.test')

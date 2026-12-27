@@ -2,14 +2,17 @@
 
 namespace App\Console\Commands;
 
+use App\Http\Middleware\VerificateurCanalEspace;
 use App\Support\BattementPlanificateur;
 use App\Support\CanalSigneSite;
 use App\Support\CompteurRefusCanal;
+use App\Support\EspaceApporteur\ConfigurationCanalEspace;
 use App\Support\MemoireAbandonsSignales;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -120,6 +123,10 @@ class CrmCanauxEtat extends Command
             'refus_signature' => $this->refusSignature($seuilRefus, $seuilBadSignature, $fenetreRefusMin),
             'planificateur' => $this->planificateur($seuilPlanificateurMin),
         ];
+        $espace = $this->refusEspaceApporteur($seuilRefus, $seuilBadSignature, $fenetreRefusMin);
+        if ($espace !== null) {
+            $etat['refus_espace_apporteur'] = $espace;
+        }
         $etat['alertes'] = $this->alertes;
 
         $this->line((string) json_encode($etat, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
@@ -315,6 +322,42 @@ class CrmCanauxEtat extends Command
         }
 
         return $mesure;
+    }
+
+    /**
+     * Canal « espace apporteur », avec son PROPRE type d'alerte. Éteint : rien du tout. Un mode mal écrit n'est
+     * pas « éteint » : c'est une configuration fausse. Le message ne nomme que la variable (dépôt public).
+     *
+     * @return array<string, mixed>|null
+     */
+    private function refusEspaceApporteur(int $seuilRefus, int $seuilBadSignature, int $fenetreRefusMin): ?array
+    {
+        if (in_array(config('crm.espace_apporteur.mode'), ['off', '', null], true)) {
+            return null;
+        }
+
+        $configuration = 'valide';
+        try {
+            ConfigurationCanalEspace::secretPour(null);
+        } catch (RuntimeException $e) {
+            $configuration = 'invalide';
+            $variable = explode(' ', $e->getMessage(), 2)[0];
+            $this->alerter('refus_espace_apporteur', "Canal « espace apporteur » : configuration inutilisable ({$variable}).");
+        }
+
+        $lu = CompteurRefusCanal::lire([VerificateurCanalEspace::CANAL], $fenetreRefusMin);
+        $mauvaises = $lu['par_motif']['bad_signature'] ?? 0;
+
+        if (! $lu['disponible']) {
+            $this->alerter('refus_espace_apporteur', 'Canal « espace apporteur » : compteur des refus illisible.');
+        } elseif ($mauvaises > $seuilBadSignature || $lu['total'] > $seuilRefus) {
+            $this->alerter(
+                'refus_espace_apporteur',
+                "Canal « espace apporteur » : {$lu['total']} refus, dont {$mauvaises} bad_signature, sur les {$lu['fenetre_min']} dernières minutes.",
+            );
+        }
+
+        return ['configuration' => $configuration] + $lu;
     }
 
     /**

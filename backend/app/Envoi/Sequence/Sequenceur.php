@@ -5,6 +5,7 @@ namespace App\Envoi\Sequence;
 use App\Crm\Campagnes\EligibiliteAdresse;
 use App\Crm\Campagnes\Segments;
 use App\Crm\Emails\QualificationEmail;
+use App\Envoi\Campagnes\AppartenanceCible;
 use App\Envoi\Campagnes\RepliGenerique;
 use App\Envoi\Chiffrement\CoffreClesPersonnes;
 use App\Envoi\Conformite\InformationDonnee;
@@ -19,6 +20,7 @@ use App\Envoi\Exceptions\InjectionIncertaine;
 use App\Envoi\Exceptions\RefusDefinitifServeur;
 use App\Envoi\Gardes\DemandeEnvoi;
 use App\Envoi\Gardes\EnvoiAutorise;
+use App\Envoi\Gardes\RefusIllisibles;
 use App\Envoi\Gardes\RessembleAUnRefus;
 use App\Envoi\Information\EligibiliteInformation;
 use App\Envoi\Information\MessageInformation;
@@ -160,6 +162,9 @@ final class Sequenceur
     /** @var list<array{0: string, 1: array<string, mixed>}> alertes critiques en attente du COMMIT de la transaction en cours */
     private array $alertes = [];
 
+    /** @var array<string, true> séquences déjà signalées « cible indisponible » pendant le cycle en cours */
+    private array $ciblesSignalees = [];
+
     /** @var list<string> hôtes sans contrôle récent, pour TOUS les messages retenus du cycle en cours */
     private array $hotesEnPanne = [];
 
@@ -170,7 +175,7 @@ final class Sequenceur
      */
     public function executer(string $ws, DateTimeImmutable $maintenant, int $limite = 100): array
     {
-        $this->hotesEnPanne = [];
+        [$this->hotesEnPanne, $this->ciblesSignalees] = [[], []];
         try {
             return $this->cycle($ws, $maintenant, $limite);
         } finally {
@@ -211,9 +216,9 @@ final class Sequenceur
             if ($this->sequenceEnPause($ws, (string) $id)) {
                 continue;
             }
-            $occupe = false;
+            $arret = false;
             try {
-                $r = $this->traiter($ws, (string) $id, $maintenant);
+                $r = $this->traiterOuIsoler($ws, (string) $id, $maintenant);
             } catch (RefusContenu $e) {
                 $r = $this->reporterContenu($ws, (string) $id, $e, $maintenant);
             } catch (Throwable $e) {
@@ -221,15 +226,51 @@ final class Sequenceur
                 // définitif repris ailleurs) : aucune issue incertaine ici (celle-ci arrête l'inscription sans exception).
                 // La ligne « reserve » éventuelle est reprise plus tard par le rejeu. On note l'échec HORS de toute transaction.
                 $r = $this->echec($ws, (string) $id, $e, $maintenant);
-                $occupe = $e instanceof JournalOccupe;
+                $arret = $e instanceof JournalOccupe || ($e instanceof RefusIllisibles && ! $e->propreAUneInscription);
+                if ($e instanceof RefusIllisibles) {
+                    $this->alerterRefusIllisibles($ws, (string) $id, $e);
+                }
             }
             $bilan[$r] = ($bilan[$r] ?? 0) + 1;
-            if ($occupe) {
-                break; // chaque inscription suivante attendrait le même verrou pour rien : elles restent échues, le prochain cycle les reprend
+            if ($arret) {
+                break; // chaque inscription suivante attendrait le même verrou, ou la même lecture en panne, pour rien : elles restent échues, le prochain cycle les reprend
             }
         }
 
         return $bilan;
+    }
+
+    /**
+     * {@see self::traiter()} ; si les refus des autres fiches ne se lisent pas, on cherche pourquoi. Une panne ({@see RessembleAUnRefus::sonder()}) remonte
+     * telle quelle : le cycle s'arrête. Sinon une seule personne du lot fait échouer la lecture commune : la suite du cycle est lue une par une, et seule
+     * celle-là échoue. Dans tous les cas, rien ne part sans que ses refus aient été lus.
+     */
+    private function traiterOuIsoler(string $ws, string $id, DateTimeImmutable $maintenant): string
+    {
+        try {
+            return $this->traiter($ws, $id, $maintenant);
+        } catch (RefusIllisibles $e) {
+            try {
+                DB::transaction(static fn () => RessembleAUnRefus::sonder($ws)); // lecture seule ; un point de reprise si une transaction est déjà ouverte
+            } catch (Throwable) {
+                throw $e;
+            }
+        }
+        $this->aServir = [];
+        try {
+            return $this->traiter($ws, $id, $maintenant);
+        } catch (RefusIllisibles $e) {
+            throw new RefusIllisibles($e->getPrevious() ?? $e, true);
+        }
+    }
+
+    /** Tout de suite : une seule inscription note l'échec par cycle, l'alerte de son 5e échec viendrait trop tard. Identifiants techniques seulement. */
+    private function alerterRefusIllisibles(string $ws, string $inscriptionId, RefusIllisibles $e): void
+    {
+        $contexte = ['workspace_id' => $ws, 'inscription_id' => $inscriptionId, 'erreur' => ($e->getPrevious() ?? $e)::class];
+        $e->propreAUneInscription
+            ? AlerteLiens::critique('refus_illisibles:' . $inscriptionId, 'envoi.refus_illisibles_une_inscription : les refus de cette personne ne se lisent pas. Son message est retenu, les autres partent. Inscription à vérifier.', $contexte)
+            : AlerteLiens::critique('refus_illisibles:' . $ws, 'envoi.refus_illisibles : les refus des autres fiches ne se lisent plus, aucun message ne part. Intervention requise.', $contexte);
     }
 
     /** Une fois le cycle fini : l'alerte est limitée à une par heure, elle doit donc citer d'un coup les hôtes de tous les messages. */
@@ -476,6 +517,18 @@ final class Sequenceur
             return self::HORS_FENETRE;
         }
 
+        // Public non figé : retiré de la liste ou du segment après la préparation => rien ne part. Cible illisible : on retient, sans compteur.
+        $appartenance = AppartenanceCible::de($ws, (string) $ins->sequence_id, (int) $ins->entreprise_id, (int) $ins->contact_id);
+        if ($appartenance === AppartenanceCible::RETIREE) {
+            return $this->arreter($ins, AppartenanceCible::MOTIF_RETIRE, $maintenant);
+        }
+        if ($appartenance === AppartenanceCible::ILLISIBLE) {
+            return $this->retenirCibleIndisponible($ins, $fenetre, $maintenant);
+        }
+        if ($ins->derniere_erreur === AppartenanceCible::MOTIF_ILLISIBLE) { // la cible est revenue : l'écran ne doit plus la dire indisponible
+            DB::table('envoi_inscriptions')->where('id', $ins->id)->update(['derniere_erreur' => null, 'derniere_erreur_le' => null]);
+        }
+
         if ($information && ! MessageInformation::ouvert()) { // interrupteur éteint ou notice pas prête : attente, rien n'est réservé, aucun compteur
             $this->echeance($ins, $fenetre->echeance($maintenant, 1));
 
@@ -692,8 +745,21 @@ final class Sequenceur
             ->where('inscription_id', '<>', $inscriptionId)->whereIn('evenement', Evenement::PROPAGENT_A_L_ENTREPRISE)->exists();
     }
 
-    /** Les autres fiches des personnes du cycle sont cherchées une fois, au premier départ ; leurs refus sont relus à CHAQUE départ. */
+    /**
+     * Les autres fiches des personnes du cycle sont cherchées une fois, au premier départ ; leurs refus sont relus à CHAQUE départ.
+     *
+     * @throws RefusIllisibles
+     */
     private function ressembleAUnRefus(string $ws, int $contact): bool
+    {
+        try {
+            return $this->lireRessemblance($ws, $contact);
+        } catch (Throwable $e) {
+            throw new RefusIllisibles($e);
+        }
+    }
+
+    private function lireRessemblance(string $ws, int $contact): bool
     {
         if ($this->aServir === [] || $this->semblables?->connait($contact) !== true) {
             $duCycle = $this->aServir === [] ? [] : DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('id', $this->aServir)->whereNotNull('contact_id')->pluck('contact_id')->all();
@@ -1289,6 +1355,21 @@ final class Sequenceur
             ->where(fn (Builder $q) => $q->where('statut', 'reporte')->orWhere(fn (Builder $q) => $q->where('statut', 'reserve')->where('maj_le', $maintenant->format('c'))))
             ->update(['statut' => 'reporte', 'refus' => $motif, 'maj_le' => $maintenant->format('c')]);
         $this->echeance($ins, $quand ?? $fenetre->echeance($maintenant, 1));
+
+        return self::REPORTE;
+    }
+
+    /** Retenue sans arrêt ni compteur, jusqu'au jour ouvré suivant ; notée pour l'écran (`RaisonBlocage`). Un avertissement par campagne et par cycle. */
+    private function retenirCibleIndisponible(\stdClass $ins, FenetreHoraire $fenetre, DateTimeImmutable $maintenant): string
+    {
+        DB::table('envoi_inscriptions')->where('id', $ins->id)->update(['derniere_erreur' => AppartenanceCible::MOTIF_ILLISIBLE, 'derniere_erreur_le' => $maintenant->format('c')]);
+        $this->echeance($ins, $fenetre->echeance($maintenant, 1));
+        $sequence = (string) $ins->sequence_id;
+        if (! isset($this->ciblesSignalees[$sequence])) {
+            $this->ciblesSignalees[$sequence] = true;
+            Log::warning('envoi.sequenceur_cible_indisponible', ['workspace_id' => $ins->workspace_id, 'motif' => AppartenanceCible::MOTIF_ILLISIBLE,
+                'campagne_id' => DB::table('envoi_sequences')->where('workspace_id', $ins->workspace_id)->where('id', $sequence)->value('campagne_id')]);
+        }
 
         return self::REPORTE;
     }

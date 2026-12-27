@@ -45,13 +45,11 @@ class CanauxSignesServiceProvider extends ServiceProvider
         $pilote = is_string($magasin) && $magasin !== '' ? config("cache.stores.{$magasin}.driver") : null;
 
         if ($pilote !== 'redis') {
-            throw new RuntimeException(sprintf(
-                'Configuration invalide : CRM_INGEST_REPLAY_STORE (crm.ingest.replay_store) vaut %s, '
-                . 'dont le pilote est %s. Attendu : un magasin de cache au pilote redis (défaut : redis). '
+            throw new RuntimeException(
+                'Configuration invalide : CRM_INGEST_REPLAY_STORE (crm.ingest.replay_store) ne désigne pas un magasin de cache partagé. '
+                . 'Attendu : un magasin de cache au pilote redis (défaut : redis). '
                 . "L'application refuse de démarrer tant que la valeur n'est pas corrigée.",
-                is_scalar($magasin) ? var_export($magasin, true) : get_debug_type($magasin),
-                is_scalar($pilote) ? var_export($pilote, true) : 'inconnu',
-            ));
+            );
         }
     }
 }

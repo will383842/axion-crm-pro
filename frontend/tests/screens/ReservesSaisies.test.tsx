@@ -102,6 +102,8 @@ describe('t3 bis — la version lue part avec l’enregistrement', () => {
     await user.type(await screen.findByLabelText('Nom'), ' neuf');
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }));
     expect(await screen.findByText(MODIFIEE)).toBeInTheDocument();
+    // L'alerte est sortie du formulaire : sans marge haute, elle touche « Enregistrer ».
+    expect(screen.getByRole('alert').parentElement).toHaveClass('mt-4');
     const deja = lectures;
     await user.click(screen.getByRole('button', { name: 'Recharger la fiche' }));
     await waitFor(() => expect(lectures).toBeGreaterThan(deja));

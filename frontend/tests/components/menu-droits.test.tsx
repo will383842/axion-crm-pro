@@ -1,5 +1,8 @@
 // Filet modifié : pourquoi — V1-30 : les entrées doublons / rattachements / propositions deviennent l'unique entrée « À traiter »
 // (/a-traiter) ; les onglets se filtrent par droit dans l'écran. Aucune assertion « ne voit pas » n'est retirée.
+// Filet modifié : pourquoi — « Demandes RGPD » suit désormais le droit que le serveur demande (`rgpd.view`, que le
+// lecteur a) au lieu de `contacts.view_pii` : les deux assertions « le lecteur ne voit pas /rgpd/requests » sont
+// inversées, et un essai par droit seul est ajouté.
 /**
  * V1-29 — le menu se filtre par PERMISSION, pas par rôle. Un test par rôle.
  *
@@ -15,6 +18,7 @@ import type { ReactNode } from 'react';
 
 import { DRAPEAUX_FERMES, ENTREES_REGISTRE, construireMenu } from '@/components/layout/navigationRegistre';
 import { pagesDeRecherche } from '@/components/layout/recherchePages';
+import { sectionsEnvoi } from '@/components/layout/navigationEnvoi';
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, to }: { children?: ReactNode; to: string }) => <a href={to}>{children}</a>,
@@ -80,10 +84,20 @@ describe('V1-29 — le menu par rôle', () => {
     for (const to of ['/users', '/audit-logs', '/admin/observability', '/llm/router', '/console/propositions', '/prospection-linkedin']) expect(a).not.toContain(to);
   });
 
-  it('lecteur : ni Utilisateurs, ni Conformité, ni Journal, ni technique, ni rattachements à traiter', () => {
+  it('lecteur : les Demandes RGPD (le serveur les lui lit), mais ni Utilisateurs, ni Journal, ni technique, ni rattachements à traiter', () => {
     const a = adresses('viewer');
-    for (const to of ['/users', '/audit-logs', '/rgpd/requests', '/rgpd/effacements', '/rgpd/ai-act', '/console/arbitrage', '/console/propositions', '/admin/observability']) expect(a).not.toContain(to);
+    expect(a).toContain('/rgpd/requests');
+    for (const to of ['/users', '/audit-logs', '/rgpd/effacements', '/rgpd/ai-act', '/console/arbitrage', '/console/propositions', '/admin/observability']) expect(a).not.toContain(to);
     for (const to of ['/', '/companies', '/a-traiter', '/media', '/settings']) expect(a).toContain(to);
+  });
+
+  it('« Demandes RGPD » : le droit du serveur (`rgpd.view`), pas `contacts.view_pii`, dans les deux menus', () => {
+    const crm = (droit: string) => construireMenu(OUVERT, undefined, undefined, new Set([droit])).flatMap((s) => s.items.map((i) => i.to));
+    const envoi = (droit: string) => sectionsEnvoi({ console_v2: true, produits: { crm: 'absent', envoi: 'actif' } } as never, new Set([droit])).flatMap((s) => s.items.map((i) => i.to));
+    for (const menu of [crm, envoi]) {
+      expect(menu('rgpd.view')).toContain('/rgpd/requests');
+      expect(menu('contacts.view_pii')).not.toContain('/rgpd/requests');
+    }
   });
 
   it.each(ROLES)('%s : aucune entrée visible ne demande un droit que le rôle n’a pas', (role) => {
@@ -121,10 +135,10 @@ describe('V1-29 — la barre latérale rendue, par rôle', () => {
   }
   const liens = () => [...document.querySelectorAll('aside nav a')].map((a) => a.getAttribute('href'));
 
-  it('lecteur : pas de lien Utilisateurs, Conformité ni Journal', () => {
+  it('lecteur : le lien Demandes RGPD, mais ni Utilisateurs ni Journal', () => {
     monter('viewer');
     expect(liens()).not.toContain('/users');
-    expect(liens()).not.toContain('/rgpd/requests');
+    expect(liens()).toContain('/rgpd/requests');
     expect(screen.queryByRole('link', { name: 'Utilisateurs' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Journal des actions' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Entreprises' })).toBeInTheDocument();

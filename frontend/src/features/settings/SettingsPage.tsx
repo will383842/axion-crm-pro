@@ -333,7 +333,7 @@ export function SettingsPage() {
               </div>
             </form>
             {/* Hors du formulaire : « Recharger » ne doit pas renvoyer un enregistrement. */}
-            {estConflitDeVersion(updateMut.error) ? <FicheModifieeAilleurs enCours={ws.isFetching} onRecharger={() => void recharger()} /> : null}
+            {estConflitDeVersion(updateMut.error) ? <div className="mt-4"><FicheModifieeAilleurs enCours={ws.isFetching} onRecharger={() => void recharger()} /></div> : null}
             </>
           ) : reponseVide ? (
             <ReponseVideState

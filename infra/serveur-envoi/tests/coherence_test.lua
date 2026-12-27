@@ -50,6 +50,13 @@ local function depart(m)
   return ok and source.source_address or nil
 end
 
+-- Journal local : sans duree maximale de segment, le moteur ne ferme un fichier qu'a pleine taille et le suivi en direct reste vide.
+local journal
+kumo.define_spool, kumo.start_http_listener = function() end, function() end
+kumo.configure_local_logs = function(p) journal = p end
+gestes.init()
+chk('journal local : segment ferme toutes les 10 secondes', journal and journal.log_dir == '/var/log/kumomta' and journal.max_segment_duration == '10 seconds')
+
 local ANCIEN = '{"ip-1":"192.0.2.1","ip-2":"192.0.2.2"}'
 for nom, cas in pairs {
   ['IP remplacee'] = { '{"ip-1":"192.0.2.1","ip-2":"192.0.2.3"}', '192.0.2.3' },

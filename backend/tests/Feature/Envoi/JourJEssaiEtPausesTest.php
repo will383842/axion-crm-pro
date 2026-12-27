@@ -7,6 +7,7 @@
 
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Depot\DepotSocleDb;
+use App\Envoi\FeuVert\CatalogueManuels;
 use App\Envoi\FeuVert\ListeFeuVert;
 use App\Envoi\Liens\GardeLiens;
 use App\Envoi\Liens\RefusContenu;
@@ -209,6 +210,24 @@ test('un essai reporté donne sa vraie raison', function (string $dit, Closure $
     'santé silencieuse' => ['envoi:sante', fn () => Carbon::setTestNow(now()->addMinutes(16))],
     'plafond' => ['plafond du jour', fn () => config(['envoi.plafond_jour' => 0])],
 ]);
+
+test('homme mort, essai de la notice : plus de contrôle depuis 15 minutes, le CRM refuse ; le contrôle réussi suivant suffit, sans envoi:reprendre', function () {
+    jjLancer('envoi:sante');
+    Carbon::setTestNow(now()->addMinutes(16));
+    EspaceTemoins::routine($this->ws); // contrôles DNS et listes relancés à la main, comme le dit la notice
+    $essai = fn (): array => jjLancer('envoi:temoins-envoyer', ['workspace' => $this->ws, '--auteur' => 'testeur']);
+
+    [$code, $sortie] = $essai();
+    expect($code)->toBe(1)->and(substr_count($sortie, 'serveur sans contrôle récent (envoi:sante)'))->toBe(6)
+        ->and($sortie)->toContain('reporté')->toContain('0 témoin(s) servi(s) sur 6')->not->toContain('À corriger : ')->not->toContain('en pause')
+        ->and((new PauseServeur)->etat($this->ws))->toBe(PauseServeur::NON); // le serveur, lui, n'est pas en pause
+
+    [$code, $sortie] = jjLancer('envoi:sante');
+    expect($code)->toBe(0)->and($sortie)->toStartWith('OK')->not->toContain('en pause');
+    [$code, $sortie] = $essai();
+    expect($code)->toBe(0, $sortie)->and(DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', 'reprise')->count())->toBe(0)
+        ->and(CatalogueManuels::POINTS['manuel.homme_mort']['libelle'])->toContain('le CRM refuse')->toContain('n’est pas retenue');
+});
 
 // ── Point 5 : la pause du serveur n'est jamais tue, ni levée toute seule ─────
 

@@ -165,7 +165,7 @@ for s in api horizon scheduler; do docker compose exec -T $s sh -c 'cd storage/e
 ## J-21 — identité de l'expéditeur (AVANT `limites.json`)
 Sans raison sociale, adresse postale et bloc d'information, **aucun message ne se compose**, essais aux témoins compris.
 - Geste : écran Envoi, « Réglages », « Identité de l'expéditeur ». Saisir l'entité, l'adresse postale, la signature et, dans le champ
-  « Bloc d'information (art. 14) », le texte entier : qui écrit, pourquoi, **d'où vient l'adresse**, et comment s'opposer. Puis « Enregistrer ».
+  « Texte placé sous chaque message (obligatoire) », le texte entier : qui écrit, pourquoi, **d'où vient l'adresse**, et comment s'opposer. Puis « Enregistrer ».
   Tant que le champ est vide, l'écran propose un texte : il n'est repris qu'à la demande, et tous ses passages « [à compléter …] » doivent être
   remplacés avant l'enregistrement. Aucune accolade ; 4 000 caractères au plus. Le texte se colle tel quel, apostrophes et guillemets compris.
 - Contrôle : « Identité enregistrée. », puis **recharger la page et relire le bloc EN ENTIER** dans le champ (le faire défiler jusqu'à la
@@ -482,13 +482,23 @@ courrier (bloquer la seule connexion ne suffit pas toujours : le vérifier chez 
 boîte est lue automatiquement, elle doit avoir été lue avec succès avant la suspension. Se joue après les points 1 et 2 de « Écrire aux témoins AVANT
 le feu vert » (envoi allumé, mode témoins actif), un jour où l'essai n'est pas encore parti.
 
+**Mettre d'abord le serveur d'envoi à jour** : le journal ne se suit en direct que si `installer.sh --oui` a été relancé avec la version du dépôt qui
+porte `max_segment_duration`. Avant l'étape 1, sur le serveur d'envoi, depuis `infra/serveur-envoi` à jour : `./installer.sh --oui` (avec `--avec-loghook`
+si le log hook est posé). Il redémarre KumoMTA quand `init.lua` a changé, et **un redémarrage efface les suspensions du moteur** : des messages en file
+retenus par une pause partiraient. Le faire donc sans pause ni « Tout arrêter » en cours, et jamais entre les étapes 1 et 4 ; si un arrêt est voulu,
+relancer aussitôt après `php artisan envoi:tout-arreter <ID_ESPACE> --auteur="<QUI>"` (RUNBOOK, « Suspensions »). Contrôle :
+`grep max_segment_duration /opt/axion-envoi/kumomta/init.lua` affiche la ligne, et `curl -s http://127.0.0.1:8000/api/check-liveness/` répond.
+
 1. Chez le fournisseur, **suspendre** cette boîte pour un jour (suspendre, jamais supprimer). Attendre que la suspension soit effective.
 2. Sur le serveur d'envoi, dans un second terminal, suivre le journal du moteur et le laisser ouvert (commande du moteur KumoMTA, pas du CRM ;
-   `Ctrl+C` pour sortir) : `cd /opt/axion-envoi && docker compose exec kumomta /opt/kumomta/sbin/tailer --tail /var/log/kumomta`
+   `Ctrl+C` pour sortir) : `cd /opt/axion-envoi && docker compose exec kumomta /opt/kumomta/sbin/tailer --tail /var/log/kumomta`.
+   Les lignes arrivent avec quelques secondes de retard (une dizaine environ), pas à l'instant de l'envoi.
 3. Sur le serveur du CRM : `php artisan envoi:controle-dns && php artisan envoi:listes-noires:controler`, puis
    `php artisan envoi:temoins-envoyer <ID_ESPACE> --auteur="<QUI>"`. La boîte suspendue est dite « envoyé » : le rejet vient ensuite, du destinataire.
 4. Dans le journal, pour ce message : la ligne de réception (`Reception`) et la ligne de rejet (`Bounce`). **La preuve = le code et le texte de la
    réponse, et les deux heures**, recopiés tels qu'ils sont lus, **sans aucune adresse**. Pas de ligne `Bounce` : rien n'est constaté.
+   Une ligne `TransientFailure` est un refus **temporaire** (le moteur réessaiera), **pas un rebond** : une boîte suspendue peut répondre ainsi. Ne rien
+   déposer sur cette seule ligne.
 5. Réactiver la boîte chez le fournisseur ; si elle est lue automatiquement, redéposer son accès au besoin (`envoi:temoins-acces`) puis
    `php artisan envoi:temoins-releve`, avant l'essai suivant. Pour ce fournisseur, ce jour n'est pas vert (le saisir tel quel : `envoi:temoins-journee … --reception=absent`,
    ou ne rien saisir) : **le témoin repart à zéro**, et les trois jours commencent au plus tôt le lendemain.
@@ -502,7 +512,7 @@ ne rien déposer : le feu vert attend.
 Les messages de ces trois jours partent par la section « Écrire aux témoins AVANT le feu vert ». Ne jamais saisir une journée sans message réellement
 reçu : ces saisies ouvrent l'envoi. Ce sont trois jours **de calendrier** qui se suivent, finissant la veille ou le jour du feu vert. **Ouverture un
 lundi : envoyer et saisir le vendredi, le samedi et le dimanche** (mercredi à vendredi ne compteraient plus).
-- Avant le premier de ces jours : la « preuve des rebonds » ci-dessous.
+- Avant le premier de ces jours : la « preuve des rebonds » ci-dessus.
 - Commande, chaque jour, pour chacun des six fournisseurs : `php artisan envoi:temoins-journee <ID_ESPACE> <FOURNISSEUR_TEMOIN> --reception=inbox --auth-alignee --bouton-vu --post-effectif`
   (retirer l'option qui n'est pas constatée ; `--reception=indesirables` ou `absent` si le message n'est pas en boîte de réception).
   `inbox` n'est accepté qu'avec un essai **livré ce jour-là** à la boîte du témoin inscrit (attendre une à deux minutes après l'envoi).
@@ -524,9 +534,20 @@ constatée sur le vrai serveur :
   4. quand l'arrêt n'est plus voulu, lever d'abord toute autre pause de tout l'espace (`envoi:lever-pause`, section « Lever la pause »), puis
      `php artisan envoi:reprendre <ID_ESPACE> --auteur="<QUI>"` (elle lève « Tout arrêter » et reprend le serveur) ; même commande pour chaque autre espace ;
   5. relancer l'essai du jour ;
-- homme mort : `docker compose stop scheduler` 20 minutes (le serveur doit se mettre en pause seul, `supervision-k15.md`), puis
-  `docker compose start scheduler` et `php artisan envoi:reprendre <ID_ESPACE> --auteur="<QUI>"` (**elle lève aussi « Tout arrêter »** : ne pas la lancer
-  si un arrêt est encore voulu ; lever d'abord les autres pauses avec `envoi:lever-pause`). S'il ne se met pas en pause, ne rien déposer.
+- homme mort : sans contrôle `envoi:sante` réussi depuis 15 minutes, **le CRM refuse tout nouveau message**, dans tous les espaces. Le serveur d'envoi
+  ne se met **pas** en pause, et la file déjà remise à KumoMTA **n'est pas retenue** : la preuve porte sur le CRM seul, l'écrire ainsi. Le refus tombe
+  seul au contrôle réussi suivant. À jouer entre 8 h et 19 h (heure de Paris), un jour où l'essai aux témoins **n'est pas encore parti** :
+  1. `docker compose stop scheduler`, puis attendre **plus de 15 minutes** (20 par prudence). Ne pas lancer `envoi:sante` pendant ce temps : à la main
+     aussi, un contrôle réussi remet le délai à zéro ;
+  2. `php artisan envoi:controle-dns && php artisan envoi:listes-noires:controler`, puis `php artisan envoi:temoins-envoyer <ID_ESPACE> --auteur="<QUI>"`.
+     Attendu : code 1 ; chaque témoin « reporté », avec « serveur sans contrôle récent (envoi:sante) » ; puis « 0 témoin(s) servi(s) sur 6 ». **La
+     preuve = cette sortie et l'heure.** Une autre raison, ou une ligne « envoyé » : ne rien déposer ;
+  3. `docker compose start scheduler`, dans tous les cas ;
+  4. `php artisan envoi:sante` : « OK » ;
+  5. relancer les commandes de l'étape 2 : l'essai du jour part, code 0.
+
+  `envoi:reprendre` n'est pas nécessaire ici. Seulement si `envoi:sante` affiche « serveur d'envoi en pause » (autre cause, à régler d'abord) : suivre la
+  commande qu'elle donne, `php artisan envoi:reprendre <ID_ESPACE> --auteur="<QUI>"`, en sachant qu'**elle lève aussi « Tout arrêter »** ;
 - Contrôle : les six points sont « fait ». Retour arrière : « Tout arrêter », et ne pas accorder le feu vert.
 
 ## J-1 — contrôle des liens en « bloquer »

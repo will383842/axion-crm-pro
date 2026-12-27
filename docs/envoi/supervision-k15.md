@@ -8,13 +8,15 @@ chiffrés (`config/envoi.php`, clé `sante`), le silence, puis, **une fois par e
 canal des retours. Elle n'envoie aucun message. Interrupteurs : `ENVOI_REEL_ACTIF`, `ENVOI_K1_ACTIF` et `ENVOI_SANTE_ACTIF` (faux par défaut).
 
 ## `envoi:sante` et `envoi:supervision-sante` : deux commandes, deux rôles
-- `envoi:sante` (INF-025) appelle `sante()` du serveur d'envoi : c'est le **battement de l'homme mort**. Si le planificateur s'arrête,
-  le **serveur** se met lui-même en pause 15 minutes plus tard.
+- `envoi:sante` (INF-025) appelle `sante()` du serveur d'envoi : c'est le **battement de l'homme mort**. Sans contrôle
+  réussi depuis 15 minutes (planificateur arrêté, par exemple), le **CRM** refuse tout nouveau message (`GardeChauffe`), dans tous les espaces. Ce
+  refus tombe seul au contrôle réussi suivant. Le **serveur**, lui, ne se met **pas** en pause : la file déjà remise à KumoMTA n'est pas retenue.
+  Cette preuve côté CRM suffit pour le point `manuel.homme_mort` (essai décrit dans `JOUR-J.md`).
 - `envoi:supervision-sante` (K15) lit les mesures détaillées et décide **côté CRM** : alerte, pause, constats.
 - Elles se complètent. Éteindre la seconde ne coupe pas la première, mais plus personne ne lit les seuils.
 
 ## Couplage avec l'ADR K0 (homme mort)
-L'ADR veut qu'un serveur sans appel `sante` signé pendant 15 minutes soit mis en pause. La route `/v1/sante` existe côté passerelle (C2-1) mais `file_age_s` et `tunnel_ok` restent absents (lot C4) ; allumer la supervision mettrait les files en pause : `ENVOI_SANTE_ACTIF` est donc faux par défaut. Garde-fou :
+L'ADR veut qu'un serveur sans appel `sante` signé pendant 15 minutes soit mis en pause : **pas fait côté serveur**, seul le CRM refuse (ci-dessus). La route `/v1/sante` existe côté passerelle (C2-1) mais `file_age_s` et `tunnel_ok` restent absents (lot C4) ; allumer la supervision mettrait les files en pause : `ENVOI_SANTE_ACTIF` est donc faux par défaut. Garde-fou :
 si `ENVOI_REEL_ACTIF` **et** `ENVOI_K1_ACTIF` sont vrais alors que `ENVOI_SANTE_ACTIF` est faux, la configuration est signalée : journal
 critique au démarrage (`CouplageSante`), alerte du Socle, et la commande planifiée **échoue** au lieu de rester « inerte ».
 

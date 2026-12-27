@@ -80,7 +80,7 @@ final class DepotAccesTemoins
                 if (! $humaine && $motDePasse === '') {
                     throw new RuntimeException('Mot de passe absent.');
                 }
-                $sortie[] = new AccesTemoin($ws, (string) $l->fournisseur, (string) $l->hote, (string) $d['adresse'], $motDePasse, (string) $l->empreinte_temoin);
+                $sortie[] = new AccesTemoin($ws, (string) $l->fournisseur, (string) $l->hote, (string) $d['adresse'], $motDePasse, (string) $l->empreinte_temoin, (int) $l->id);
             } catch (Throwable $e) {
                 $illisibles++;
                 Log::error('[ENVOI] accès de témoin illisible.', ['exception' => $e::class, 'fournisseur' => (string) $l->fournisseur]);

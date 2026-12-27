@@ -30,6 +30,9 @@ final class FauxServeurImap
     /** Réponse du serveur à LOGIN quand il refuse (« NO … ») ; null : accepté. */
     public static ?string $refusConnexion = null;
 
+    /** Réponse à EXAMINE quand il refuse (« NO … ») ; null : accepté. */
+    public static ?string $refusExamen = null;
+
     /** @var list<string> dossiers rendus par LIST : drapeaux, séparateur, nom */
     public static array $dossiers = ['(\\HasNoChildren) "/" "INBOX"', '(\\HasNoChildren \\Sent) "/" "[Gmail]/Sent Mail"'];
 
@@ -45,6 +48,7 @@ final class FauxServeurImap
         self::$panneSurCorps = null;
         self::$panneSurRecherche = false;
         self::$refusConnexion = null;
+        self::$refusExamen = null;
         self::$dossiers = ['(\\HasNoChildren) "/" "INBOX"', '(\\HasNoChildren \\Sent) "/" "[Gmail]/Sent Mail"'];
         self::$tampon = '';
         self::$coupe = false;
@@ -138,6 +142,8 @@ final class FauxServeurImap
                 $r .= "* LIST {$d}\r\n";
             }
             $r .= "{$tag} OK liste faite\r\n";
+        } elseif (self::$refusExamen !== null && str_starts_with($cmd, 'EXAMINE')) {
+            $r .= $tag . ' ' . self::$refusExamen . "\r\n";
         } elseif (str_starts_with($cmd, 'EXAMINE') || str_starts_with($cmd, 'SELECT')) {
             $n = count(self::$messages);
             $r .= "* {$n} EXISTS\r\n* OK [UIDVALIDITY " . self::$uidValidity . "] UIDs valides\r\n* OK [UIDNEXT 9999] suivant\r\n{$tag} OK [READ-ONLY] fait\r\n";

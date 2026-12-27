@@ -82,7 +82,7 @@ type Cas = [nom: string, ecran: ReactNode, path: string, methode: 'post' | 'patc
 
 const FENETRES: Cas[] = [
   ['demande RGPD', <RgpdRequestsPage key="1" />, '/rgpd/requests', 'post', '/rgpd/requests', [vide('/rgpd/requests')], async () => {
-    await cliquer('Nouvelle requête'); await saisir('E-mail de la personne', 'zz@example.test'); await cliquer('Créer');
+    await cliquer('Nouvelle requête'); await userEvent.selectOptions(fenetre().getByLabelText('Type'), 'access'); await saisir('E-mail de la personne', 'zz@example.test'); await cliquer('Créer');
   }],
   ['invitation', <UsersPage key="2" />, '/users', 'post', '/users', [getJson('/users', { data: [{ id: 'x', name: 'ZZ', email: 'x@example.test', roles: [] }] })], async () => {
     await cliquer('Inviter un utilisateur'); await saisir('Email', 'zz@example.test'); await saisir('Nom', 'ZZ'); await cliquer('Créer le compte');
@@ -120,6 +120,7 @@ const FENETRES: Cas[] = [
   ['déconnexion', <ConfirmerDeconnexion key="13" titre="ZZ ?" description="ZZ" succes="ZZ" geste={() => import('@/lib/api').then(({ api }) => api.post('/zz'))} onClose={RIEN} />, '/x', 'post', '/zz', [], async () => { await cliquer('Déconnecter'); }],
   ['affaire perdue', <AffairesPage key="14" />, '/affaires', 'patch', '/crm/affaires/:id', affaires, async () => {
     await userEvent.selectOptions((await screen.findAllByLabelText(/^Déplacer /))[0]!, 'perdu');
+    await userEvent.click(screen.getAllByRole('button', { name: /^Déplacer / })[0]!);
     await userEvent.selectOptions(fenetre().getByLabelText('Raison de la perte'), fenetre().getAllByRole('option')[1]!); await cliquer('Confirmer la perte');
   }],
 ];

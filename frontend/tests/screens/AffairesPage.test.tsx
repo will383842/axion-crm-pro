@@ -59,9 +59,14 @@ describe('AffairesPage', () => {
     const carte = await screen.findByRole('combobox', { name: /Déplacer Boulangerie des Tilleuls/ });
     carte.focus();
     await user.selectOptions(carte, 'Rendez-vous');
+    // N7 : choisir ne déplace rien ; « Déplacer » valide, et le focus suit la carte.
+    expect(within(colonne('Répondu')).getByText('Boulangerie des Tilleuls')).toBeVisible();
+    await user.tab();
+    await user.keyboard('{Enter}');
 
     await waitFor(() => expect(within(colonne('Rendez-vous')).getByText('Boulangerie des Tilleuls')).toBeVisible());
     expect(within(colonne('Répondu')).queryByText('Boulangerie des Tilleuls')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('combobox', { name: /Déplacer Boulangerie des Tilleuls/ })).toHaveFocus());
   });
 
   it('« Perdu » demande une raison dans une liste courte', async () => {
@@ -70,6 +75,7 @@ describe('AffairesPage', () => {
 
     const liste = await screen.findByRole('combobox', { name: /Déplacer Imprimerie du Lac/ });
     await user.selectOptions(liste, 'Perdu');
+    await user.click(screen.getByRole('button', { name: 'Déplacer Imprimerie du Lac' }));
 
     const dialogue = await screen.findByRole('dialog');
     const raison = within(dialogue).getByRole('combobox', { name: /Raison de la perte/ });
@@ -93,6 +99,7 @@ describe('AffairesPage', () => {
 
     const liste = await screen.findByRole('combobox', { name: /Déplacer Transports Rivière/ });
     await user.selectOptions(liste, 'Perdu');
+    await user.click(screen.getByRole('button', { name: 'Déplacer Transports Rivière' }));
     await user.click(await screen.findByRole('button', { name: 'Annuler' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(within(colonne('Devis')).getByText('Transports Rivière')).toBeVisible();

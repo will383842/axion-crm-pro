@@ -379,13 +379,14 @@ class ListeFeuVert
 
     /**
      * X5 : le frein « témoins » est branché. Vrai SEULEMENT si (a) l'interrupteur `envoi.temoins_releve_actif` est vrai (lu, jamais écrit),
-     * (b) la relève `envoi:temoins-releve` est planifiée, ET (c) les accès des 6 fournisseurs de {@see HotesTemoins} sont tous déposés et lisibles (adresse seule en lecture humaine).
-     * Signal structurel : aucune exécution réelle n'est possible avant l'ouverture.
+     * (b) la relève `envoi:temoins-releve` est planifiée, (c) pour chacun des 6 fournisseurs de {@see HotesTemoins}, la boîte du témoin INSCRIT
+     * a un accès déposé et lisible (adresse seule en lecture humaine), ET (d) chaque accès en lecture automatique a une preuve de
+     * lecture ({@see ReleveTemoins::PREUVE}) d'aujourd'hui ou d'hier (Paris), dans cet espace.
      */
     private function freinTemoinsBranche(string $ws): PointFeuVert
     {
         $code = 'auto.frein_temoins_branche';
-        $suite = ' — exécution réelle prouvable seulement après ouverture : voir manuel.arrivee_boite.'
+        $suite = ' — lecture prouvée exigée (aujourd’hui ou hier) ; l’arrivée se constate par manuel.arrivee_boite.'
             . ' Microsoft : aucune lecture automatique, constat humain obligatoire.';
         if (config('envoi.temoins_releve_actif') !== true) {
             return self::pointAuto($code, false, 'Interrupteur de relève des témoins éteint.' . $suite);
@@ -394,13 +395,33 @@ class ListeFeuVert
             return self::pointAuto($code, false, 'Relève des témoins non planifiée.' . $suite);
         }
         $r = app(DepotAccesTemoins::class)->listerAvecPannes($ws);
-        $couverts = array_values(array_unique(array_map(static fn ($a): string => $a->fournisseur, $r['acces'])));
-        $manquants = array_values(array_diff(array_keys(HotesTemoins::LISTE), $couverts));
+        $inscrits = WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins')->where('workspace_id', $ws)->orderBy('id')->pluck('empreinte', 'fournisseur')->all());
+        $retenus = [];
+        foreach ($r['acces'] as $a) {
+            if (($inscrits[$a->fournisseur] ?? null) === $a->empreinteTemoin) {
+                $retenus[$a->fournisseur] = $a; // un accès posé sur une autre boîte que le témoin inscrit ne compte pas
+            }
+        }
+        $manquants = array_values(array_diff(array_keys(HotesTemoins::LISTE), array_keys($retenus)));
         if ($manquants !== [] || $r['illisibles'] > 0) {
-            return self::pointAuto($code, false, count($manquants) . ' fournisseur(s) sans accès lisible, ' . $r['illisibles'] . ' accès illisible(s).' . $suite);
+            return self::pointAuto($code, false, count($manquants) . ' fournisseur(s) sans accès lisible sur la boîte du témoin inscrit (' . implode(', ', $manquants) . '), ' . $r['illisibles'] . ' accès illisible(s).' . $suite);
+        }
+        $aujourdhui = JourEnvoi::de();
+        $jours = [$aujourdhui->format('Y-m-d'), $aujourdhui->modify('-1 day')->format('Y-m-d')];
+        $prouves = WorkspaceContext::run($ws, fn () => DB::table('envoi_journal_commandes')
+            ->where('workspace_id', $ws)->where('commande', ReleveTemoins::PREUVE)->whereIn('jour', $jours)
+            ->selectRaw("details::jsonb ->> 'acces' AS acces")->pluck('acces')->all());
+        $sansPreuve = [];
+        foreach ($retenus as $f => $a) {
+            if (! HotesTemoins::lectureHumaine($f) && ! in_array((string) $a->numero, $prouves, true)) {
+                $sansPreuve[] = $f;
+            }
+        }
+        if ($sansPreuve !== []) {
+            return self::pointAuto($code, false, 'Aucune lecture réussie aujourd’hui ou hier avec l’accès actuel : ' . implode(', ', $sansPreuve) . '.' . $suite);
         }
 
-        return self::pointAuto($code, true, 'Relève liée, planifiée, accès des 6 fournisseurs déposés et lisibles.' . $suite);
+        return self::pointAuto($code, true, 'Relève liée, planifiée, témoins des 6 fournisseurs lisibles et lecture prouvée.' . $suite);
     }
 
     /** @return list<Event> événements planifiés dont la commande est exactement `$commande` (planificateur chargé même hors console). */

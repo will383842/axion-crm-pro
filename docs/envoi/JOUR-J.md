@@ -379,7 +379,7 @@ perdu ou bloqué ne touche alors qu'une boîte, et chaque retour se rattache à 
 
 ## J-20 — témoins
 - Commandes : `php artisan envoi:temoin-ajouter <ID_ESPACE> <FOURNISSEUR_TEMOIN>` puis
-  `php artisan envoi:temoins-acces <ID_ESPACE> <FOURNISSEUR_TEMOIN>` (adresse et mot de passe saisis à l'invite, jamais en argument).
+  `php artisan envoi:temoins-acces <ID_ESPACE> <FOURNISSEUR_TEMOIN>` (adresse et mot de passe saisis à l'invite, adresse seule pour Microsoft, jamais en argument).
   Une fois par fournisseur, **six en tout** : `gmail`, `google_workspace`, `outlook_com`, `microsoft_365`, `yahoo`, `orange`.
 - **Microsoft (`outlook_com`, `microsoft_365`) : l'adresse seule est demandée. Ne pas donner le mot de passe au CRM** (le garder dans un coffre).
   Aucune lecture automatique : ouvrir la boîte dans un navigateur et saisir ce qui est vraiment vu (`envoi:temoins-journee`). La relève les saute ;
@@ -390,6 +390,13 @@ perdu ou bloqué ne touche alors qu'une boîte, et chaque retour se rattache à 
 - Contrôle : `php artisan envoi:temoins-lister <ID_ESPACE>` montre les six témoins. `php artisan envoi:sante` répond « KO : aucun adaptateur
   réel » tant que `ENVOI_REEL_ACTIF` est éteint : c'est normal. Il doit passer au vert dès l'allumage de J-3, les essais aux témoins en ont besoin.
 - Retour arrière : remettre les trois interrupteurs à `false`, puis `recreer`. **Jamais `envoi:temoins-off` ici** : cette commande ouvre l'envoi aux vrais destinataires (étape 9 du J0) ; elle est refusée sans feu vert accordé.
+
+## Lecture prouvée des témoins (avant le premier essai)
+Le point « Frein « témoins » branché » reste **rouge** tant que Gmail, Google Workspace, Yahoo et Orange n'ont pas été lus avec succès, aujourd'hui ou
+hier, avec l'accès actuellement déposé **sur la boîte du témoin inscrit** (nouveau mot de passe = nouvelle lecture). Une erreur sur un dossier = pas de preuve.
+Dans l'ordre : allumer les interrupteurs, `php artisan envoi:temoins-releve` (ou attendre 15 minutes), vérifier le vert, puis envoyer l'essai.
+Jour d'allumage : `envoi:sante` reste « KO » jusqu'à cette première lecture ; compter 20 minutes, pas 5.
+Après la levée d'une pause « indésirables » : sortir d'abord le message du dossier, sinon la relève rouvre la pause dans les 15 minutes.
 
 ## J-3 — trois jours témoins verts
 Les messages de ces trois jours partent par la section « Écrire aux témoins AVANT le feu vert ». Ne jamais saisir une journée sans message réellement
@@ -487,10 +494,12 @@ Accorder n'est plus demandé ; **continuer** l'est, à chaque cycle et à chaque
 - le contrôle DNS (5 h 45) n'est pas passé ou n'est pas vert : `php artisan envoi:controle-dns` ;
 - une ressource est listée, ou son contrôle de listes a plus de 75 minutes : `php artisan envoi:listes-noires:controler` ;
 - le dernier essai à blanc réussi a plus de 7 jours : `php artisan envoi:essai-a-blanc <ID_ESPACE>` **chaque semaine** ;
-- la supervision, la relève, un frein, la désinscription ou la séparation des flux n'est plus en place, ou une preuve est annulée.
+- la supervision, la relève, un frein, la désinscription ou la séparation des flux n'est plus en place, ou une preuve est annulée ;
+- un des quatre témoins relevés n'a plus de lecture réussie d'aujourd'hui ou d'hier (section « Lecture prouvée des témoins »).
 
 La raison est dans le journal du CRM : « envoi.cycle : espace sauté », champ `points`. La journée des six témoins n'est plus à saisir chaque jour
-pour continuer ; un message en indésirables chez un témoin met toujours en pause.
+pour continuer. Un message en indésirables met en pause automatiquement chez les quatre fournisseurs relevés ; chez les deux Microsoft, seulement si
+le constat est saisi (`envoi:temoins-journee … --reception=indesirables`) : continuer à ouvrir ces deux boîtes.
 
 ## Écrire aux témoins AVANT le feu vert (J-3, trois jours de suite)
 `php artisan envoi:temoins-envoyer <ID_ESPACE> --auteur=<QUI>` : un message d'essai par témoin et par jour (six au plus), par la vraie chaîne. Geste humain :

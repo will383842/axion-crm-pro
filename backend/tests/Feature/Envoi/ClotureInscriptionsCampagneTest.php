@@ -174,6 +174,7 @@ function cicNettoyer(ConnectionInterface $proprio, string $ws): void
     foreach (['envoi_inscriptions', 'envoi_campagnes_journal', 'envoi_sequences_gestes', 'envoi_sequence_etapes', 'envoi_campagnes_materialisations', 'envoi_campagnes', 'envoi_sequences'] as $t) {
         $proprio->table($t)->where('workspace_id', $ws)->delete();
     }
+    $proprio->table('fonctions_espace')->where('espace_id', $ws)->delete(); // rattachée par `espace_id` : un orphelin ferait échouer ACQUIS 2
     $proprio->table('workspaces')->where('id', $ws)->delete();
     $proprio->statement("SET session_replication_role = 'origin'");
 }

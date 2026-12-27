@@ -86,7 +86,8 @@ final class EspaceTemoins
     }
 
     /** Sur la connexion par défaut du moment (validé pour de bon, ou dans la transaction du test). */
-    public static function creer(): string
+    /** @param list<string> $sansAcces fournisseurs dont le témoin est inscrit sans accès */
+    public static function creer(bool $lecturesProuvees = true, array $sansAcces = []): string
     {
         $ws = (string) Str::uuid();
         $domaine = self::domaine($ws);
@@ -106,7 +107,12 @@ final class EspaceTemoins
         });
         foreach (DepotSocleDb::FOURNISSEURS_TEMOINS as $f) {
             (new DepotSocleDb)->ajouterTemoin($ws, self::adresse($f), $f, '', 'test');
-            app(DepotAccesTemoins::class)->poser($ws, $f, self::adresse($f), 'mot-de-passe-de-test');
+            if (! in_array($f, $sansAcces, true)) {
+                app(DepotAccesTemoins::class)->poser($ws, $f, self::adresse($f), 'mot-de-passe-de-test');
+            }
+        }
+        if ($lecturesProuvees) {
+            AccordFeuVert::prouverLectures($ws);
         }
         foreach (array_diff(CatalogueManuels::codesManuels(), self::NON_PROUVES) as $code) {
             self::prouver($ws, $code);

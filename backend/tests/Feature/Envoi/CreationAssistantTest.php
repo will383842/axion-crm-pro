@@ -346,6 +346,9 @@ test('D7 : le contexte donne le vrai plafond du jour des boîtes choisies et sa 
     $boite = DB::table('envoi_boites')->where('workspace_id', $this->ws->id)->value('id');
     $r = $this->actingAs($this->owner)->getJson('/api/v1/envoi/creation/contexte?boites[]=' . $boite)->assertOk()->json('rythme');
 
+    // Un brouillon d'avant le refus à la saisie (JJ-PL) porte encore son plafond : le contrôle le compare au même nombre.
+    DB::table('envoi_campagnes')->where('id', $id)->update(['saisie' => DB::raw("jsonb_set(saisie, '{contenu,plafond_jour}', '10')"), 'version' => DB::raw('version + 1')]);
+
     // Boîte neuve : 10 par jour les cinq premiers jours d'envoi, puis 18, puis 25.
     expect($r['par_jour'])->toBe(10)->and($r['domaine'])->toBe('exemple.test')
         ->and(array_slice($r['jours'], 0, 6))->toBe([10, 10, 10, 10, 10, 18])->and($r['jours'])->toHaveCount(20)

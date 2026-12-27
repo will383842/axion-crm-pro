@@ -99,22 +99,28 @@ final class LecteurFicheDb implements LecteurFiche
      */
     public function sansVerification(string $workspaceId, array $contactIds): array
     {
+        $adresses = DB::table('contacts')->where('workspace_id', $workspaceId)->whereNull('deleted_at')->whereIn('id', $contactIds)->whereNotNull('email')
+            ->pluck('email', 'id')->map(static fn (mixed $e): string => QualificationEmail::normaliser((string) $e))->all();
         $lignes = DB::table('contacts as c')
-            ->join('contacts as o', fn ($j) => $j->on('o.email', '=', 'c.email')->on('o.workspace_id', '=', 'c.workspace_id')->whereNull('o.deleted_at'))
-            ->where('c.workspace_id', $workspaceId)->whereNull('c.deleted_at')->whereIn('c.id', $contactIds)
-            ->selectRaw("c.id AS contact, c.email, o.email_status, o.metadata->'email_verification' AS fiche")
+            ->join('companies as o', 'o.id', '=', 'c.company_id')
+            ->where('c.workspace_id', $workspaceId)->where('o.workspace_id', $workspaceId)->whereNull('c.deleted_at')
+            ->whereIn('c.email', array_values(array_unique($adresses)))
+            ->selectRaw("c.email, c.email_status, c.metadata->'email_verification' AS fiche")
             ->get();
         $vus = [];
         foreach ($lignes as $l) {
-            $v = self::verification(['email_verification' => json_decode((string) $l->fiche, true)], $l->email_status, QualificationEmail::normaliser((string) $l->email));
-            $vus[(int) $l->contact][$v ?? ''] = true;
+            $adresse = QualificationEmail::normaliser((string) $l->email);
+            $v = self::verification(['email_verification' => json_decode((string) $l->fiche, true)], $l->email_status, $adresse);
+            // Comme la porte (`EligibiliteAdresse::motif`) : le statut de la fiche ferme l'adresse même si une vérification la dit valide.
+            $invalide = in_array($l->email_status, ['invalid', 'disposable'], true) || in_array($v, [VerificationEmail::INVALIDE, VerificationEmail::JETABLE], true);
+            $vus[$adresse][$invalide ? 'invalide' : (string) $v] = true;
         }
         $sortie = [];
-        foreach ($vus as $contact => $v) {
-            if (isset($v[VerificationEmail::INVALIDE]) || isset($v[VerificationEmail::JETABLE])) {
-                $sortie[$contact] = 'invalide';
-            } elseif (! isset($v[VerificationEmail::VALIDE])) {
-                $sortie[$contact] = 'a_verifier';
+        foreach ($adresses as $contact => $adresse) {
+            if (isset($vus[$adresse]['invalide']) || filter_var($adresse, FILTER_VALIDATE_EMAIL) === false) {
+                $sortie[(int) $contact] = 'invalide';
+            } elseif (! isset($vus[$adresse][VerificationEmail::VALIDE])) {
+                $sortie[(int) $contact] = 'a_verifier';
             }
         }
 

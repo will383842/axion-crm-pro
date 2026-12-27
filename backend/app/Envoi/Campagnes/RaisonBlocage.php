@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * B8-A — « campagne bloquée, pourquoi ». LECTURE SEULE : aucune écriture, aucun geste. À appeler DANS un `WorkspaceContext::run`.
  * Une campagne `programmee`, `en_cours` ou `en_pause` reçoit au plus UNE raison, la première vraie dans cet ordre fermé :
- * reglage_non_applique, preparation_bloquee, aucun_destinataire, segment_incomplet, frein_arret_general, frein_pause_automatique, domaine_non_regle, domaine_reserve_clients, sequence_en_pause, domaine_trop_recent, reports_passerelle, envois_reportes.
+ * reglage_non_applique, preparation_bloquee, aucun_destinataire, segment_incomplet, frein_arret_general, frein_pause_automatique, domaine_non_regle, domaine_reserve_clients, sequence_en_pause, cible_indisponible, domaine_trop_recent, reports_passerelle, envois_reportes.
  * Tout autre statut : null. Un nombre CONSTANT de requêtes par page (matérialisations, derniers gestes, freins : une lecture chacun).
  * Aucune adresse, aucun nom de personne dans les messages.
  */
@@ -112,10 +112,15 @@ final class RaisonBlocage
                         AND NOT EXISTS (SELECT 1 FROM envoi_inscriptions j JOIN envoi_messages y ON y.workspace_id = j.workspace_id AND y.inscription_id = j.id
                                          WHERE j.workspace_id = c.workspace_id AND j.sequence_id = c.sequence_id AND y.statut = 'envoye'
                                            AND (y.maj_le AT TIME ZONE 'Europe/Paris')::date >= (x.maj_le AT TIME ZONE 'Europe/Paris')::date)
-                      ORDER BY x.maj_le DESC, x.id LIMIT 1) AS report
+                      ORDER BY x.maj_le DESC, x.id LIMIT 1) AS report,
+                    -- Retenues faute de cible lisible (`Sequenceur`), si rien n'est parti depuis.
+                    (SELECT min(i.prochaine_echeance) FROM envoi_inscriptions i
+                      WHERE i.workspace_id = c.workspace_id AND i.sequence_id = c.sequence_id AND i.statut = 'active' AND i.derniere_erreur = ?
+                        AND NOT EXISTS (SELECT 1 FROM envoi_inscriptions j JOIN envoi_messages y ON y.workspace_id = j.workspace_id AND y.inscription_id = j.id
+                                         WHERE j.workspace_id = c.workspace_id AND j.sequence_id = c.sequence_id AND y.statut = 'envoye' AND y.maj_le >= i.derniere_erreur_le)) AS cible_indisponible
                FROM envoi_campagnes c LEFT JOIN envoi_campagnes_materialisations m ON m.workspace_id = c.workspace_id AND m.campagne_id = c.id
               WHERE c.workspace_id = ? AND c.id IN (" . self::marques($ids) . ')',
-            [$ws, ...$ids],
+            [AppartenanceCible::MOTIF_ILLISIBLE, $ws, ...$ids],
         ) as $m) {
             $mat[$m->campagne_id] = $m;
         }
@@ -187,6 +192,9 @@ final class RaisonBlocage
                 $sortie[$c->id] = ['code' => EnvoiAutorise::DOMAINE_RESERVE_CLIENTS, 'message' => 'Tous vos domaines de prospection sont réservés aux clients : rien ne part, les destinataires attendent. Ajoutez un domaine de prospection (Envoi, Domaines) ou changez le réglage.'];
             } elseif ($c->statut === 'en_cours' && ($dernier[(string) $c->sequence_id] ?? null) === 'pause') {
                 $sortie[$c->id] = ['code' => 'sequence_en_pause', 'message' => 'La séquence de la campagne est en pause : reprenez la campagne pour relancer les envois.'];
+            } elseif ($m !== null && $c->statut === 'en_cours' && $m->cible_indisponible !== null) {
+                $sortie[$c->id] = ['code' => AppartenanceCible::MOTIF_ILLISIBLE, 'message' => 'La cible de la campagne est indisponible ou vide (liste à la corbeille, segment inactif ou en calcul, étiquette ou fiche supprimée) : les messages attendent. Personne n’est arrêté.'
+                    . self::nouvelEssai((string) $m->cible_indisponible)];
             } elseif ($m !== null && ($jeune = self::domaineTropRecent($m)) !== null) {
                 $sortie[$c->id] = ['code' => 'domaine_trop_recent', 'message' => $jeune];
             } elseif ($m !== null && $c->statut === 'en_cours' && $m->report !== null && config('envoi.reel_actif')) {
@@ -233,7 +241,7 @@ final class RaisonBlocage
     {
         [$motif, $echeance] = (array) json_decode($report, true) + [null, null];
         $motif = (string) $motif;
-        $essai = $echeance === null ? '' : ' Nouvel essai le ' . CarbonImmutable::parse((string) $echeance)->setTimezone('Europe/Paris')->format('d/m à H\hi') . '.';
+        $essai = $echeance === null ? '' : self::nouvelEssai((string) $echeance);
         if ($motif === 'reporte_par_la_passerelle') {
             return ['code' => 'reports_passerelle', 'message' => 'Le serveur d’envoi a reporté les derniers messages (plafond du jour, chauffe, pause ou boîte occupée) et rien n’est parti depuis.' . $essai];
         }
@@ -242,6 +250,11 @@ final class RaisonBlocage
             ?? (str_contains($motif, ' ') && ! str_contains($motif, '@') ? rtrim(str_replace(' : report.', '', $motif), '.') : 'une protection de l’envoi les retient');
 
         return ['code' => 'envois_reportes', 'message' => 'Les derniers messages sont reportés et rien n’est parti depuis : ' . $raison . '.' . $essai];
+    }
+
+    private static function nouvelEssai(string $echeance): string
+    {
+        return ' Nouvel essai le ' . CarbonImmutable::parse($echeance)->setTimezone('Europe/Paris')->format('d/m à H\hi') . '.';
     }
 
     /** @param  ?string  $lues  JSON `[[id, adresse, domaine, flux], …]` des boîtes choisies ; null : aucune */

@@ -55,7 +55,7 @@ function as36Liste(array $fiches): int
     $liste = (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $ws, 'nom' => 'Liste ' . Str::random(5)]);
     foreach ($fiches as $email => $plus) {
         $co = (int) DB::table('companies')->insertGetId(O::fiche($ws, $plus + ['workspace_id' => $ws, 'denomination' => 'Autre maison']));
-        DB::table('contacts')->insert(['workspace_id' => $ws, 'company_id' => $co, 'first_name' => 'Prenom', 'last_name' => 'Nom' . $co, 'email' => $email]);
+        DB::table('contacts')->insert(['workspace_id' => $ws, 'company_id' => $co, 'first_name' => 'Prenom', 'last_name' => 'Nom' . $co, 'email' => $email, 'email_status' => 'valid']);
         DB::table('listes_manuelles_membres')->insert(['workspace_id' => $ws, 'liste_id' => $liste, 'company_id' => $co, 'origine' => 'coche']);
     }
 
@@ -197,7 +197,7 @@ test('exclusions : un contact choisi un à un est jugé par la même règle', fu
 test('exclusions : une seule personne au domaine exclu, l’entreprise garde ses autres adresses', function () {
     $liste = as36Liste(['a.un@exclu.example' => []]);
     $co = (int) DB::table('contacts')->where('email', 'a.un@exclu.example')->value('company_id');
-    DB::table('contacts')->insert(['workspace_id' => $this->ws->id, 'company_id' => $co, 'first_name' => 'P', 'last_name' => 'Second', 'email' => 'b.deux@autre.example.test']);
+    DB::table('contacts')->insert(['workspace_id' => $this->ws->id, 'company_id' => $co, 'first_name' => 'P', 'last_name' => 'Second', 'email' => 'b.deux@autre.example.test', 'email_status' => 'valid']);
     as36Etape(1, ['cible' => as36Cible($liste)])->assertOk();
     $lot = (new SelectionDestinataires)->lot($this->ws->id, $this->id, 'entreprises');
     expect(DB::table('contacts')->where('id', $lot->destinataires[0]->contactId)->value('email'))->toBe('b.deux@autre.example.test');
@@ -449,7 +449,7 @@ function as36DeuxAdresses(): array
 {
     $liste = as36Liste(['a.un@exclu.example' => []]);
     $co = (int) DB::table('contacts')->where('email', 'a.un@exclu.example')->value('company_id');
-    DB::table('contacts')->insert(['workspace_id' => test()->ws->id, 'company_id' => $co, 'first_name' => 'P', 'last_name' => 'Second', 'email' => 'b.deux@autre.example.test']);
+    DB::table('contacts')->insert(['workspace_id' => test()->ws->id, 'company_id' => $co, 'first_name' => 'P', 'last_name' => 'Second', 'email' => 'b.deux@autre.example.test', 'email_status' => 'valid']);
 
     return [$liste, $co];
 }
@@ -496,7 +496,7 @@ test('plus de 500 fiches : l’adresse exclue au 1er lot, l’autre retenue au 2
     $liste = as36Grande(static fn (int $k): bool => $k === 0);
     $co = (int) DB::table('contacts')->where('email', 'p0@exclu.example')->value('company_id');
     DB::table('listes_manuelles_membres')->where('company_id', $co)->update(['contact_id' => DB::table('contacts')->where('company_id', $co)->value('id'), 'company_id' => null]);
-    $second = DB::table('contacts')->insertGetId(['workspace_id' => $this->ws->id, 'company_id' => $co, 'first_name' => 'P', 'last_name' => 'Second', 'email' => 'second@garde.example.test']);
+    $second = DB::table('contacts')->insertGetId(['workspace_id' => $this->ws->id, 'company_id' => $co, 'first_name' => 'P', 'last_name' => 'Second', 'email' => 'second@garde.example.test', 'email_status' => 'valid']);
     DB::table('listes_manuelles_membres')->insert(['workspace_id' => $this->ws->id, 'liste_id' => $liste, 'contact_id' => $second, 'origine' => 'coche']);
     DB::statement('ANALYZE listes_manuelles_membres, contacts, companies');   // table remplie d'un coup : sans statistiques, le plan est très lent
     as36Assistant();
@@ -512,7 +512,7 @@ function as36Partagee(bool $autreEnPremier): int
     $partagee = 'commune@partage.example.test';
     $liste = as36Liste($autreEnPremier ? [$partagee => [], 'a.un@exclu.example' => []] : ['a.un@exclu.example' => [], $partagee => []]);
     $co = (int) DB::table('contacts')->where('email', 'a.un@exclu.example')->value('company_id');
-    DB::table('contacts')->insert(['workspace_id' => test()->ws->id, 'company_id' => $co, 'first_name' => 'P', 'last_name' => 'Second', 'email' => $partagee]);
+    DB::table('contacts')->insert(['workspace_id' => test()->ws->id, 'company_id' => $co, 'first_name' => 'P', 'last_name' => 'Second', 'email' => $partagee, 'email_status' => 'valid']);
 
     return $liste;
 }

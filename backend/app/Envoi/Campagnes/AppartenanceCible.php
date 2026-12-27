@@ -2,17 +2,21 @@
 
 namespace App\Envoi\Campagnes;
 
+use App\Crm\Doublons\FusionFiches;
 use App\Envoi\Sequence\MemeEntreprise;
 use App\Services\Audiences\SuiviCalcul;
 use Illuminate\Support\Facades\DB;
 
 /**
  * Le public n'est PAS figé à la préparation : avant chaque départ, l'inscription doit encore relever de la cible de sa campagne.
- * Une lecture indexée par départ (trois pour une liste ou un segment), aucune écriture. À appeler DANS le contexte de l'espace.
+ * Quelques lectures indexées par départ, aucune écriture. À appeler DANS le contexte de l'espace.
  *
- *  - RETIREE : la cible est lisible et l'inscription n'en fait plus partie (arrêt, suite de messages comprise).
- *  - ILLISIBLE : au doute on retient sans arrêter (liste à la corbeille, segment inactif ou en recalcul, cible inconnue).
+ *  - RETIREE : seulement un retrait CERTAIN (arrêt, suite de messages comprise).
+ *  - ILLISIBLE : au doute on retient sans arrêter (liste à la corbeille, segment inactif ou en recalcul, cible vidée ou inconnue).
  *  - Une séquence sans campagne n'a pas de cible : DEDANS.
+ *
+ * Fusions : la fiche absorbée reste à la corbeille avec des lignes actives que personne ne voit ni ne retire. Seule la ligne d'une fiche
+ * VIVANTE fait donc rester ; une personne absorbée se lit par ses homonymes liés ({@see FusionFiches::CLE_HOMONYMES}).
  * « Exclure aussi » et le filtre d'origine ne sont PAS rejoués ici.
  */
 final class AppartenanceCible
@@ -25,6 +29,7 @@ final class AppartenanceCible
 
     public const MOTIF_RETIRE = 'retire_de_la_cible';
 
+    /** Aussi la valeur de `envoi_inscriptions.derniere_erreur` tant que la cible est indisponible : lue par `RaisonBlocage`. */
     public const MOTIF_ILLISIBLE = 'cible_indisponible';
 
     public static function de(string $ws, string $sequenceId, int $entrepriseId, int $contactId): string
@@ -40,57 +45,130 @@ final class AppartenanceCible
         $type = is_array($cible) ? (string) ($cible['type'] ?? '') : '';
         $ref = is_array($cible) ? (string) ($cible['reference'] ?? '') : '';
         $numerique = ctype_digit($ref) && strlen($ref) < 18;
-        $famille = '{' . implode(',', MemeEntreprise::de($ws, $entrepriseId)) . '}'; // une fiche fusionnée reste la même entreprise
+        $fiches = MemeEntreprise::de($ws, $entrepriseId); // une fiche fusionnée reste la même entreprise
+        $famille = '{' . implode(',', $fiches) . '}';
+
+        $etat = match (true) {
+            $type === 'liste' && $numerique => self::liste($ws, (int) $ref, $famille, $contactId),
+            $type === 'audience' && $numerique => self::segment($ws, (int) $ref, $famille, $contactId, count($fiches) > 1),
+            $type === 'etiquette' => self::etiquette($ws, $ref, $famille),
+            $type === 'tous' => self::vivante($ws, $famille) ? self::DEDANS : self::RETIREE,
+            // Une seule fiche visée, qui peut avoir été absorbée. Plus aucune vivante : la cible est vide, donc retenue.
+            $type === 'carnet' && $numerique => in_array((int) $ref, $fiches, true) && self::vivante($ws, $famille) ? self::DEDANS : self::ILLISIBLE,
+            default => self::ILLISIBLE,
+        };
+        // Une fusion (ou son annulation) validée entre ces lectures a déplacé des lignes : rien n'est certain.
+        if ($etat === self::RETIREE && array_diff($apres = MemeEntreprise::de($ws, $entrepriseId), $fiches) + array_diff($fiches, $apres) !== []) {
+            return self::ILLISIBLE;
+        }
+
+        return $etat;
+    }
+
+    /** La personne retirée l'emporte sur son entreprise restée dans la liste. Un retrait y laisse toujours sa trace (`retire_le`) : sans trace, au doute, on retient. */
+    private static function liste(string $ws, int $liste, string $famille, int $contactId): string
+    {
+        $l = DB::selectOne(
+            'WITH lignes AS (
+                SELECT m.contact_id, m.retire_le IS NOT NULL AS retiree, o.deleted_at IS NULL AND (c.deleted_at IS NULL OR c.id = ?) AS visible
+                  FROM listes_manuelles_membres m JOIN contacts c ON c.id = m.contact_id JOIN companies o ON o.id = c.company_id AND o.workspace_id = m.workspace_id
+                 WHERE m.workspace_id = ? AND m.liste_id = ? AND m.contact_id = ANY(?::bigint[])
+                UNION ALL
+                SELECT NULL, m.retire_le IS NOT NULL, true
+                  FROM listes_manuelles_membres m JOIN companies o ON o.id = m.company_id AND o.workspace_id = m.workspace_id AND o.deleted_at IS NULL
+                 WHERE m.workspace_id = ? AND m.liste_id = ? AND m.company_id = ANY(?::bigint[]))
+             SELECT EXISTS (SELECT 1 FROM listes_manuelles WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL) AS lisible,
+                    COALESCE(bool_or(NOT retiree) FILTER (WHERE contact_id IS NOT NULL AND visible), false) AS personne_active,
+                    COALESCE(bool_or(retiree) FILTER (WHERE contact_id IS NOT NULL AND (visible OR contact_id = ?)), false) AS personne_retiree,
+                    COALESCE(bool_or(NOT retiree) FILTER (WHERE contact_id IS NULL), false) AS fiche_active,
+                    COALESCE(bool_or(retiree) FILTER (WHERE contact_id IS NULL), false) AS fiche_retiree
+               FROM lignes',
+            [$contactId, $ws, $liste, self::memesPersonnes($ws, $contactId, $famille), $ws, $liste, $famille, $ws, $liste, $contactId],
+        );
 
         return match (true) {
-            $type === 'liste' && $numerique => self::liste($ws, (int) $ref, $famille, $contactId),
-            $type === 'audience' && $numerique => self::segment($ws, (int) $ref, $famille, $contactId),
-            $type === 'etiquette' => self::etiquette($ws, $ref, $famille),
-            $type === 'tous' => self::presente('SELECT 1 FROM companies WHERE workspace_id = ? AND id = ANY(?::bigint[]) AND deleted_at IS NULL', [$ws, $famille]),
-            $type === 'carnet' && $numerique => self::presente('SELECT 1 FROM companies WHERE workspace_id = ? AND id = ? AND id = ANY(?::bigint[]) AND deleted_at IS NULL', [$ws, (int) $ref, $famille]),
-            default => self::ILLISIBLE,
+            $l === null || ! $l->lisible || ($l->personne_active && $l->personne_retiree) => self::ILLISIBLE,
+            $l->personne_active, $l->fiche_active && ! $l->personne_retiree => self::DEDANS,
+            default => ($l->personne_retiree || $l->fiche_retiree) && self::listePeuplee($ws, $liste) ? self::RETIREE : self::ILLISIBLE,
         };
     }
 
-    /** La personne retirée l'emporte sur son entreprise restée dans la liste. */
-    private static function liste(string $ws, int $liste, string $famille, int $contactId): string
+    /** Reste-t-il un membre actif et visible ? Lu seulement avant un arrêt : coûteux à chaque départ sur une grande liste. */
+    private static function listePeuplee(string $ws, int $liste): bool
     {
-        if (DB::selectOne('SELECT 1 AS x FROM listes_manuelles WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL', [$ws, $liste]) === null) {
-            return self::ILLISIBLE;
-        }
-        $personne = DB::selectOne('SELECT retire_le FROM listes_manuelles_membres WHERE workspace_id = ? AND liste_id = ? AND contact_id = ?', [$ws, $liste, $contactId]);
-        if ($personne !== null) {
-            return $personne->retire_le === null ? self::DEDANS : self::RETIREE;
-        }
-
-        return self::presente('SELECT 1 FROM listes_manuelles_membres WHERE workspace_id = ? AND liste_id = ? AND company_id = ANY(?::bigint[]) AND retire_le IS NULL', [$ws, $liste, $famille]);
+        return DB::selectOne(
+            'SELECT 1 AS x FROM listes_manuelles_membres m LEFT JOIN contacts c ON c.id = m.contact_id AND c.deleted_at IS NULL
+               JOIN companies o ON o.id = COALESCE(m.company_id, c.company_id) AND o.workspace_id = m.workspace_id AND o.deleted_at IS NULL
+              WHERE m.workspace_id = ? AND m.liste_id = ? AND m.retire_le IS NULL LIMIT 1',
+            [$ws, $liste],
+        ) !== null;
     }
 
-    /** Même lecture que la sélection : une ligne « entreprise seule » ne vaut pas si des personnes de l'entreprise sont nommées dans le segment. */
-    private static function segment(string $ws, int $segment, string $famille, int $contactId): string
+    /**
+     * Même lecture que la sélection : une ligne « entreprise seule » ne vaut pas si des personnes de l'entreprise sont nommées dans le segment.
+     * UNE instruction, donc un seul instantané : un recalcul (membres vidés puis remplis) ne peut pas s'intercaler. `refreshed_at` vide = incomplet
+     * ({@see SuiviCalcul::incomplets()}).
+     */
+    private static function segment(string $ws, int $segment, string $famille, int $contactId, bool $fusionnee): string
     {
-        if (DB::selectOne('SELECT 1 AS x FROM email_audiences WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL AND is_active', [$ws, $segment]) === null
-            || isset(SuiviCalcul::incomplets($ws, [$segment])[$segment])) {
-            return self::ILLISIBLE;
-        }
-
-        return self::presente(
-            'SELECT 1 FROM audience_members WHERE workspace_id = ? AND audience_id = ? AND company_id = ANY(?::bigint[])
-              GROUP BY company_id HAVING bool_or(contact_id = ?) OR count(contact_id) = 0',
-            [$ws, $segment, $famille, $contactId],
+        $personnes = self::memesPersonnes($ws, $contactId, $famille);
+        $l = DB::selectOne(
+            'SELECT EXISTS (SELECT 1 FROM email_audiences WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL AND is_active AND refreshed_at IS NOT NULL) AS lisible,
+                    EXISTS (SELECT 1 FROM audience_members WHERE workspace_id = ? AND audience_id = ?) AS peuplee,
+                    EXISTS (SELECT 1 FROM audience_members WHERE workspace_id = ? AND audience_id = ? AND contact_id = ANY(?::bigint[]))
+                 OR EXISTS (SELECT 1 FROM audience_members WHERE workspace_id = ? AND audience_id = ? AND company_id = ANY(?::bigint[])
+                             GROUP BY company_id HAVING count(contact_id) = 0) AS dedans,
+                    EXISTS (SELECT 1 FROM contacts c JOIN companies o ON o.id = c.company_id AND o.workspace_id = c.workspace_id AND o.deleted_at IS NULL
+                             WHERE c.workspace_id = ? AND c.id = ANY(?::bigint[]) AND c.deleted_at IS NULL) AS retrouvee',
+            [$ws, $segment, $ws, $segment, $ws, $segment, $personnes, $ws, $segment, $famille, $ws, $personnes],
         );
+
+        return match (true) {
+            $l === null || ! $l->lisible => self::ILLISIBLE,
+            $l->dedans => self::DEDANS,
+            // Personne restée sur une fiche absorbée, sans homonyme lié (fusion ancienne) : le segment la nomme peut-être sous un autre identifiant.
+            default => $l->peuplee && ($l->retrouvee || ! $fusionnee) ? self::RETIREE : self::ILLISIBLE,
+        };
     }
 
+    /** Retirer une étiquette efface sa ligne : son absence sur les fiches vivantes de la famille est un retrait certain. */
     private static function etiquette(string $ws, string $slug, string $famille): string
     {
-        $tag = DB::selectOne('SELECT id FROM tags WHERE workspace_id = ? AND slug = ?', [$ws, $slug]);
+        $l = DB::selectOne(
+            'SELECT EXISTS (SELECT 1 FROM company_tag ct JOIN companies o ON o.id = ct.company_id WHERE ct.tag_id = t.id AND o.workspace_id = t.workspace_id AND o.deleted_at IS NULL
+                             AND ct.company_id = ANY(?::bigint[])) AS dedans,
+                    EXISTS (SELECT 1 FROM company_tag ct JOIN companies o ON o.id = ct.company_id WHERE ct.tag_id = t.id AND o.workspace_id = t.workspace_id AND o.deleted_at IS NULL) AS peuplee
+               FROM tags t WHERE t.workspace_id = ? AND t.slug = ?',
+            [$famille, $ws, $slug],
+        );
 
-        return $tag === null ? self::ILLISIBLE : self::presente('SELECT 1 FROM company_tag WHERE tag_id = ? AND company_id = ANY(?::bigint[])', [(int) $tag->id, $famille]);
+        return match (true) {
+            $l === null => self::ILLISIBLE,
+            $l->dedans => self::DEDANS,
+            default => $l->peuplee && self::vivante($ws, $famille) ? self::RETIREE : self::ILLISIBLE,
+        };
     }
 
-    /** @param  list<mixed>  $liaisons */
-    private static function presente(string $sql, array $liaisons): string
+    private static function vivante(string $ws, string $famille): bool
     {
-        return DB::selectOne($sql . ' LIMIT 1', $liaisons) === null ? self::RETIREE : self::DEDANS;
+        return DB::selectOne('SELECT 1 AS x FROM companies WHERE workspace_id = ? AND id = ANY(?::bigint[]) AND deleted_at IS NULL LIMIT 1', [$ws, $famille]) !== null;
+    }
+
+    /** La personne et ses homonymes liés par une fusion, de proche en proche, sur les fiches de la famille seulement (un lien survit à l'annulation). */
+    private static function memesPersonnes(string $ws, int $contactId, string $famille): string
+    {
+        $cle = FusionFiches::CLE_HOMONYMES;
+        $ids = array_column(DB::select(
+            "WITH RECURSIVE p(id) AS (
+                SELECT ?::bigint
+                UNION
+                SELECT h.id FROM p JOIN contacts c ON c.id = p.id AND c.workspace_id = ?
+                  CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(c.metadata -> '{$cle}') = 'array' THEN c.metadata -> '{$cle}' ELSE '[]'::jsonb END) AS lien(id)
+                  JOIN contacts h ON h.id = lien.id::bigint AND h.workspace_id = c.workspace_id AND h.company_id = ANY(?::bigint[])
+             ) SELECT id FROM p",
+            [$contactId, $ws, $famille],
+        ), 'id');
+
+        return '{' . implode(',', $ids) . '}';
     }
 }

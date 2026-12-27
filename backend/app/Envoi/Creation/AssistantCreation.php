@@ -17,6 +17,7 @@ use App\Envoi\Exceptions\CampagneRefusee;
 use App\Envoi\Message\VariablesMessage;
 use App\Envoi\PasserelleLocale;
 use App\Envoi\Reglages\DepotReglages;
+use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\Sequenceur;
 use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Services\Audiences\SuiviCalcul;
@@ -531,7 +532,7 @@ final class AssistantCreation
 
         $echeance = $this->maintenant() + self::ECHEANCE_SECONDES * 1_000_000_000;
         $selection = $this->selection ?? new SelectionDestinataires;
-        $somme = array_fill_keys([...SelectionDestinataires::MOTIFS, 'sans_contact_generique_disponible', 'adresse_invalide', 'adresse_risquee'], 0);
+        $somme = array_fill_keys([...SelectionDestinataires::MOTIFS, 'sans_contact_generique_disponible', 'adresse_invalide', 'adresse_risquee', 'adresse_a_verifier'], 0);
         $elements = $this->elementsExclus($saisie);
         $effets = array_fill(0, count($elements), 0);
         $touchees = []; // entreprise => rangs des éléments qui y écartent une adresse, tous lots confondus
@@ -580,12 +581,17 @@ final class AssistantCreation
             }
             $total += $lot->compteurs['membres'];
             $verdicts = $this->verdictsExistants($ws, array_map(static fn ($d): string => $d->empreinte, $lot->destinataires));
+            // Mêmes faits et même ordre que la préparation (`MaterialisationCampagne::trierParVerdict`).
+            $contacts = array_map(static fn ($d): int => $d->contactId, $lot->destinataires);
+            $nonVerifiees = WorkspaceContext::run($ws, static fn (): array => (new LecteurFicheDb)->sansVerification($ws, $contacts));
             foreach ($lot->destinataires as $d) {
                 $v = $verdicts[$d->empreinte] ?? null;
-                if ($v === 'invalide') {
+                if ($v === 'invalide' || ($nonVerifiees[$d->contactId] ?? null) === 'invalide') {
                     $somme['adresse_invalide']++;
                 } elseif ($v === 'risque') {
                     $somme['adresse_risquee']++;
+                } elseif (isset($nonVerifiees[$d->contactId])) {
+                    $somme['adresse_a_verifier']++;
                 } else {
                     $retenus++;
                     $contactees[$d->entrepriseId] = true;

@@ -1,5 +1,7 @@
 <?php
 
+use App\Crm\Campagnes\EligibiliteAdresse;
+use App\Crm\Emails\VerificationEmail;
 use App\Envoi\Campagnes\CompteursCampagne;
 use App\Envoi\Campagnes\ConstructionSequence;
 use App\Envoi\Campagnes\DepotCampagnes;
@@ -655,3 +657,23 @@ test('JJ-6 adresse jamais vérifiée : écartée et comptée « adresse_a_verifi
         expect(matRun($mode, $ws, $copie['id'])->inscrits)->toBe(2);
     }
 });
+
+test('JJ-6 bis : « sans vérification » lit les mêmes faits que le départ, `email_status` et corbeille compris', function (?string $statut, ?string $verification, bool $supprime, string $attendu) {
+    $ws = matEspace();
+    [$a, $b] = matProgrammee($ws, 2)['contacts'];
+    $email = (string) DB::table('contacts')->where('id', $a)->value('email');
+    // Une AUTRE fiche porte la même adresse, avec ces faits.
+    DB::table('contacts')->where('id', $b)->update(['email' => mb_strtoupper($email), 'email_status' => $statut, 'deleted_at' => $supprime ? now() : null, 'metadata' => json_encode($verification === null ? [] : [
+        'email_verification' => ['verifie_par' => VerificationEmail::SOURCE, 'empreinte' => VerificationEmail::empreinte($email), 'statut' => $verification]])]);
+
+    $vu = WorkspaceContext::run($ws, fn (): array => (new LecteurFicheDb)->sansVerification($ws, [$a]));
+    $porte = EligibiliteAdresse::motif($email, WorkspaceContext::run($ws, fn () => (new LecteurFicheDb)->lire($ws, $a))->occurrences);
+
+    expect($vu[$a] ?? 'valide')->toBe($attendu)->and($porte === EligibiliteAdresse::INVALIDE)->toBe($attendu === 'invalide');
+})->with([
+    'invalid malgré une vérification valide' => ['invalid', VerificationEmail::VALIDE, false, 'invalide'],
+    'disposable malgré une vérification valide' => ['disposable', VerificationEmail::VALIDE, false, 'invalide'],
+    'jetable' => [null, VerificationEmail::JETABLE, false, 'invalide'],
+    'autre fiche supprimée' => ['invalid', null, true, 'valide'],
+    'autre fiche muette' => [null, null, false, 'valide'],
+]);

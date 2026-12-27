@@ -112,7 +112,8 @@ test('la commande ne plante pas sur un domaine sans configuration DNS, le compte
 test('D1b : envoi:controle-dns journalise en Log::alert un domaine d\'envoi SANS configuration DNS (échec, pas un « tout va bien »)', function () {
     $ws = espaceDns();
     domaineDns($ws, 'sans-config.example.test');
-    config(['envoi.dns.domaines' => []]);
+    // Envoi allumé : envoi éteint, un domaine jamais mis en service n'a qu'un rappel par jour (DomainesEnAttenteTest).
+    config(['envoi.dns.domaines' => [], 'envoi.reel_actif' => true]);
     $journal = Log::spy();
 
     expect(Artisan::call('envoi:controle-dns'))->toBe(1);

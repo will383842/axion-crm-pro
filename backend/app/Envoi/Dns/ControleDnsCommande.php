@@ -3,6 +3,7 @@
 namespace App\Envoi\Dns;
 
 use App\Envoi\Depot\DepotSocleDb;
+use App\Envoi\RappelAttente;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -29,9 +30,11 @@ final class ControleDnsCommande extends Command
             $config,
             fn () => DB::table('workspaces')->whereNull('deleted_at')->pluck('id'),
             fn (string $ws) => WorkspaceContext::run($ws, fn () => DB::table('envoi_domaines')->where('workspace_id', $ws)->pluck('nom')->all()),
-            function (string $m): void {
+            function (string $m, ?string $ws = null, ?string $domaine = null): void {
                 $this->warn($m);
-                if (str_starts_with($m, 'ALERTE')) {
+                if ($ws !== null && $domaine !== null && RappelAttente::envoiEteint() && RappelAttente::jamaisMisEnService($ws, $domaine)) {
+                    RappelAttente::avertir('dns', 'envoi:controle-dns : domaine jamais mis en service et envoi réel éteint : non contrôlé, pas prêt. À sa mise en service, l’ajouter à ENVOI_DNS_DOMAINES (docs/envoi/JOUR-J.md, J-21).');
+                } elseif (str_starts_with($m, 'ALERTE')) {
                     Log::alert('envoi:controle-dns : ' . $m);
                 }
             },

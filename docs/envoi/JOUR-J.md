@@ -122,6 +122,7 @@ Tant qu'un domaine n'envoie pas, personne ne doit pouvoir écrire en son nom. D�
   sinon refusé). Contrôle : action `etat`, le journal dit « produit envoi : actif ». Retour arrière : action `suspendre`, confirmation `OUI`.
 - Geste : écran Envoi, « Domaines », « Ajouter un domaine », pour `<DOMAINE_ENVOI_1>` à `<DOMAINE_ENVOI_8>` (flux `prospection`).
 - Contrôle : les huit domaines sont dans la liste. Noter hors dépôt la date du jour + 21 jours : aucun message ne part de ces domaines avant.
+- Attendu jusqu'à la mise en service, envoi éteint : le journal rappelle une fois par jour (avertissement) que le résolveur des listes noires et la configuration DNS de ces domaines manquent.
 - Retour arrière : aucun retrait, rien n'est effacé ; un domaine ajouté et jamais mis en service reste verrouillé chez le registraire et n'envoie rien.
   Le produit : `php artisan produits:suspendre <ID_ESPACE> envoi`.
 

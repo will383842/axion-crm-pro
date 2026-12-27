@@ -348,7 +348,10 @@ test('chaque porte fermée, une à une : la vraie raison, rien ne part ; rouvert
     'domaine trop récent' => ['domaine_ferme', fn () => DB::table('envoi_domaines')->update(['achete_le' => now()->subDays(3)->toDateString()]), fn () => DB::table('envoi_domaines')->update(['achete_le' => '2026-01-01'])],
     'pause d’un frein' => ['envois_en_pause', fn ($t) => (new DepotChauffe)->ouvrirPause($t->ws, 'rebonds', null, now()->toDateTimeImmutable(), null)],
     'serveur en pause' => ['envois_en_pause', fn ($t) => DB::table('envoi_kumo_etat')->updateOrInsert(['workspace_id' => $t->ws], ['en_pause' => true]), fn ($t) => DB::table('envoi_kumo_etat')->update(['en_pause' => false])],
-    'avant 8 h' => ['hors_horaires', fn () => Carbon::setTestNow(Carbon::now('Europe/Paris')->setTime(7, 59)), fn () => Carbon::setTestNow(Carbon::now('Europe/Paris')->setTime(12, 0))],
+    'avant 8 h' => ['hors_horaires', function ($t): void {
+        $t->avant = Carbon::now('Europe/Paris');
+        Carbon::setTestNow($t->avant->copy()->setTime(7, 59));
+    }, fn ($t) => Carbon::setTestNow($t->avant)],
     'quota de la boîte' => ['plafond_atteint', fn ($t) => ($d = new DepotChauffe)->incrementer($t->ws, $d->boiteId($t->ws, E::boite($t->ws)), JourEnvoi::de(), 'autre', 'envoyes', 200)],
     'plafond de l’espace' => ['plafond_atteint', fn () => config(['envoi.plafond_jour' => 0]), fn () => config(['envoi.plafond_jour' => 50])],
     'plafond global' => ['plafond_atteint', fn () => config(['envoi.plafond_global_jour' => 0]), fn () => config(['envoi.plafond_global_jour' => 50])],

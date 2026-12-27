@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\BorneLaDuree;
 use App\Console\Concerns\ParcourtLesEspaces;
 use App\Crm\Medias\MediasOpposes;
 use Illuminate\Console\Command;
@@ -35,15 +36,15 @@ use Illuminate\Support\Facades\DB;
  */
 class MediaSyncFromCompanies extends Command
 {
-    use ParcourtLesEspaces;
+    use BorneLaDuree, ParcourtLesEspaces;
 
-    protected $signature = 'media:sync-from-companies';
+    protected $signature = 'media:sync-from-companies {--delai=900 : Durée maximale de chaque instruction SQL, en secondes : au-delà, la commande sort en erreur}';
 
     protected $description = 'Aligne les médias liés à une entreprise sur les infos de leur entreprise (anti-divergence).';
 
     public function handle(): int
     {
-        return $this->dansChaqueEspaceActif(fn (string $espace): int => $this->aligner($espace));
+        return $this->dansChaqueEspaceActif(fn (string $espace): int => $this->sessionBornee(fn (): int => $this->aligner($espace)));
     }
 
     private function aligner(string $espace): int

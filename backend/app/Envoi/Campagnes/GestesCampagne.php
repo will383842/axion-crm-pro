@@ -7,7 +7,9 @@ use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
 use DateTimeImmutable;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Gestes sur une campagne (R09, L5-A) : lancer, pause, reprise, terminer, dupliquer, changer la date.
@@ -16,16 +18,20 @@ use Illuminate\Support\Facades\DB;
  * laisse la séquence en pause = fermé). La pause de séquence reste écrite par le déclencheur de la base.
  * TOUT passe sous les verrous de DepotCampagnes::sousVerrou (espace puis campagne), puis celui de la séquence si elle existe :
  * deux gestes qui se croisent s'exécutent l'un après l'autre. lock_timeout 5 s posé AVANT les verrous (sinon l'attente est sans borne) ;
- * verrou occupé ou interblocage = refus 409 « concurrence ». Lancer et reprendre refusent sous frein (arrêt général, pause automatique)
- * et tant que la préparation (matérialisation) n'est pas terminée ; un rejeu d'une clé déjà appliquée ne contrôle rien.
+ * verrou occupé ou interblocage = refus 409 « concurrence », y compris quand il n'arrive que sous la forme « transaction avortée ».
+ * Lancer et reprendre refusent sous frein (arrêt général, pause automatique) et tant que la préparation (matérialisation) n'est pas terminée ; un rejeu d'une clé déjà appliquée ne contrôle rien.
  */
 final class GestesCampagne
 {
+    /** Verrou occupé, interblocage, conflit de sérialisation. */
+    private const CONCURRENCE = ['55P03', '40P01', '40001'];
+
     public function __construct(
         private readonly DepotCampagnes $depot,
         private readonly DepotSocle $socle,
         private readonly DepotChauffe $chauffe,
         private readonly ClotureInscriptionsCampagne $cloture,
+        private readonly ReetalementStock $reetalement,
     ) {}
 
     public function pause(string $ws, string $id, string $auteur, ?string $cle): \stdClass
@@ -181,7 +187,11 @@ final class GestesCampagne
         });
     }
 
-    /** Date du prochain envoi : campagne « programmee » seulement, strictement dans le futur et dans la fenêtre configurée. */
+    /**
+     * Date du prochain envoi : campagne « programmee » seulement (une campagne commencée est refusée), strictement dans le futur et dans la
+     * fenêtre configurée. Les premiers messages déjà préparés sont déplacés dans la même transaction. La même date redemandée (sans clé, ou
+     * avec une nouvelle clé) les replace à nouveau, par exemple après un plafond nul ; le rejeu d'une clé ne fait rien.
+     */
     public function changerDate(string $ws, string $id, DateTimeImmutable $le, string $auteur, ?string $cle): \stdClass
     {
         return $this->sousVerrou($ws, $id, function () use ($ws, $id, $le, $auteur, $cle): \stdClass {
@@ -192,7 +202,7 @@ final class GestesCampagne
             if ($c->statut !== 'programmee') {
                 throw CampagneRefusee::transition($c->statut, 'nouvelle date');
             }
-            $maintenant = new DateTimeImmutable('now');
+            $maintenant = Carbon::now()->toDateTimeImmutable();
             $fenetre = (int) config('envoi.campagne_date_fenetre_jours', 90);
             if ($le <= $maintenant) {
                 throw CampagneRefusee::contenu('la date doit être dans le futur');
@@ -200,7 +210,16 @@ final class GestesCampagne
             if ($le > $maintenant->modify("+{$fenetre} days")) {
                 throw CampagneRefusee::contenu("la date doit tomber dans les {$fenetre} prochains jours");
             }
-            $this->depot->changerDate($ws, $id, (int) $c->version, $le);
+            $memeDate = $c->envoi_prevu_le !== null && (new DateTimeImmutable((string) $c->envoi_prevu_le))->getTimestamp() === $le->getTimestamp();
+            if (! $memeDate) {
+                $this->depot->changerDate($ws, $id, (int) $c->version, $le);
+            }
+            if ($c->sequence_id !== null) {
+                $this->reetalement->suivreLaDate($ws, (string) $c->sequence_id, $maintenant);
+            }
+            if ($memeDate && $cle === null) {
+                return $c;   // double clic : la date ne change pas, rien à journaliser
+            }
             $this->noter($ws, 'campagne.date', $auteur, ['cle' => $cle, 'campagne' => $id, 'le' => $le->format('c')]);
 
             return $this->depot->lire($ws, $id) ?? throw CampagneRefusee::introuvable();
@@ -244,8 +263,32 @@ final class GestesCampagne
                 return $this->depot->sousVerrou($ws, $id, $f);
             });
         } catch (QueryException $e) {
-            throw in_array($e->getCode(), ['55P03', '40P01', '40001'], true) ? CampagneRefusee::concurrence() : $e;
+            $etat = (string) $e->getCode();
+            if ($etat === '25P02') {
+                // La remise du contexte d'espace, dans la transaction avortée, masque l'erreur d'origine : elle reste dans la chaîne.
+                $etat = self::etatOrigine($e);
+                // Jamais le message de la base : il porte la requête et ses valeurs.
+                Log::log(
+                    in_array($etat, self::CONCURRENCE, true) ? 'warning' : 'error',
+                    'envoi.geste_campagne_transaction_avortee',
+                    ['workspace_id' => $ws, 'campagne_id' => $id, 'origine_sqlstate' => $etat],
+                );
+            }
+            throw in_array($etat, self::CONCURRENCE, true) ? CampagneRefusee::concurrence() : $e;
         }
+    }
+
+    /** Premier état SQL de la chaîne qui n'est pas « transaction avortée » ; 25P02 s'il n'y en a aucun. */
+    private static function etatOrigine(\Throwable $e): string
+    {
+        while (($e = $e->getPrevious()) !== null) {
+            $etat = $e->getCode();
+            if (is_string($etat) && $etat !== '25P02') {
+                return $etat;
+            }
+        }
+
+        return '25P02';
     }
 
     /** @param array<string, mixed> $details */

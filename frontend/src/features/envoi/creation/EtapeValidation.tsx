@@ -1,5 +1,6 @@
 /** Étape 5 — Valider et programmer : code reçu par e-mail, puis 5 minutes pour annuler. */
 import { useEffect, useState } from 'react';
+import { dureeLisible, useResteAnnulation } from './annulation';
 import { Link } from '@tanstack/react-router';
 import { isAxiosError } from 'axios';
 import { CheckCircle2, Undo2 } from 'lucide-react';
@@ -16,12 +17,6 @@ type Phase =
 
 const DUREE_ANNULATION = 300;
 
-function dureeLisible(secondes: number): string {
-  const m = Math.floor(secondes / 60);
-  const s = secondes % 60;
-  return `${m} min ${String(s).padStart(2, '0')} s`;
-}
-
 function messageDErreur(e: unknown, parDefaut: string): string {
   if (isAxiosError(e)) {
     const corps = e.response?.data as { message?: string } | undefined;
@@ -35,6 +30,9 @@ export function EtapeValidation({
   saisie,
   restant,
   campagneDejaValidee,
+  annulableJusqua,
+  maintenant,
+  recuLe,
   aValider,
   retour,
   onChangement,
@@ -45,6 +43,10 @@ export function EtapeValidation({
   restant: number;
   /** Brouillon rouvert alors qu'il a déjà été validé. */
   campagneDejaValidee: string | null;
+  /** Échéance d'annulation d'un brouillon rouvert, et l'heure du serveur à laquelle la comparer. */
+  annulableJusqua: string | null | undefined;
+  maintenant: string | undefined;
+  recuLe: number;
   /** Un code a été demandé, la campagne est figée : on propose de la rendre au brouillon pour la modifier. */
   aValider: boolean;
   retour: () => void;
@@ -58,14 +60,17 @@ export function EtapeValidation({
   const [erreur, setErreur] = useState<string | null>(null);
   const [enCours, setEnCours] = useState(false);
 
-  const reste = phase.nom === 'valide' ? phase.reste : null;
+  const compte = phase.nom === 'valide' ? phase.reste : null;
+  const relu = useResteAnnulation(annulableJusqua, maintenant, recuLe);
+  // Validée à l'instant : décompte local. Rouverte : échéance du serveur ; inconnue = rien n'est proposé.
+  const reste = compte ?? relu;
   useEffect(() => {
-    if (reste === null || reste <= 0) return;
+    if (compte === null || compte <= 0) return;
     const minuterie = window.setTimeout(() => {
       setPhase((p) => (p.nom === 'valide' && p.reste !== null ? { ...p, reste: Math.max(0, p.reste - 1) } : p));
     }, 1000);
     return () => { window.clearTimeout(minuterie); };
-  }, [reste]);
+  }, [compte]);
 
   const envoyerCode = async () => {
     setErreur(null);
@@ -140,14 +145,16 @@ export function EtapeValidation({
             <CheckCircle2 className="h-5 w-5 text-emerald-600" aria-hidden /> Campagne programmée
           </p>
           <p className="mt-1 text-sm text-slate-700">
-            {reste === null || reste > 0
-              ? 'Rien ne part pendant les 5 minutes qui suivent : vous pouvez encore annuler.'
-              : 'La fenêtre d’annulation est passée. Pour arrêter la campagne, ouvrez son suivi et mettez-la en pause.'}
+            {reste === null
+              ? 'Pour l’arrêter, ouvrez son suivi.'
+              : reste > 0
+                ? 'Rien ne part pendant les 5 minutes qui suivent : vous pouvez encore annuler.'
+                : 'La fenêtre d’annulation est passée. Pour arrêter la campagne, ouvrez son suivi et mettez-la en pause.'}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
-            {reste === null || reste > 0 ? (
+            {reste !== null && reste > 0 ? (
               <Button variant="secondary" loading={enCours} iconLeft={<Undo2 className="h-4 w-4" aria-hidden />} onClick={() => { void annuler(phase.campagneId); }}>
-                {`Annuler la validation${reste !== null ? ` (${dureeLisible(reste)})` : ''}`}
+                {`Annuler la validation (${dureeLisible(reste)})`}
               </Button>
             ) : null}
             <Link

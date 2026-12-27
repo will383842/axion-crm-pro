@@ -111,6 +111,16 @@ test('PUT étape 1 : cible sans adresse, type connu ; étape 2 : 3 messages au p
     expect($r->json('nom'))->toBe('Renommée')->and(DB::table('envoi_campagnes')->where('id', $id)->value('cible'))->toContain('Ma liste');
 });
 
+test('PUT étape 2 : une relance part au moins 1 jour ouvré après, le premier message reste à 0', function () {
+    [$id, $v] = creBrouillon($this, null, 'x', false);
+    $etapes = static fn (array $delais): array => array_map(fn (int $d, int $i): array => ['etape' => $i + 1, 'message_id' => (string) Str::uuid(), 'delai_jours' => $d], $delais, array_keys($delais));
+    foreach ([[0, 0], [0, 3, 0]] as $delais) {
+        creEtape($this, $id, $v, 2, ['sequence' => $etapes($delais)])->assertStatus(422)->assertJsonPath('error', 'validation')
+            ->assertJsonPath('message', 'Une relance part au moins 1 jour ouvré après le message précédent. Rien n\'a été enregistré.');
+    }
+    creEtape($this, $id, $v, 2, ['sequence' => $etapes([0, 1, 60])])->assertOk();
+});
+
 test('PUT étape sur une campagne qui n’est plus un brouillon : 409', function () {
     [$id, $v] = creBrouillon($this);
     creCode($this, $id);

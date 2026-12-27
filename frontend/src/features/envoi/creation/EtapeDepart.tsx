@@ -60,7 +60,17 @@ export function EtapeDepart({
     modifier({ boites: boitesNouvelles, boitesChoisies: true, plafond: capacite > 0 ? Math.min(saisie.plafond, capacite) || 1 : saisie.plafond });
   };
 
-  const jours = joursNecessaires(restant, saisie.plafond);
+  // Capacité des boîtes cochées (à défaut, de toutes) : le serveur refuse au-dessus, l'écran le dit avant l'étape 4.
+  const retenues = liste.filter((b) => saisie.boites.includes(b.id));
+  const capacite = liste.length === 0 ? null : (retenues.length > 0 ? retenues : liste).reduce((n, b) => n + b.quota_jour, 0);
+  const plafondFautif = !capacites.plafond
+    ? null
+    : !Number.isInteger(saisie.plafond)
+      ? 'Le plafond doit être un nombre entier.'
+      : capacite !== null && saisie.plafond > capacite
+        ? `Ce plafond dépasse la capacité des boîtes : ${capacite} par jour au plus.`
+        : null;
+  const jours = plafondFautif === null ? joursNecessaires(restant, saisie.plafond) : 0;
   const depart = saisie.depart === 'immediat' ? (aujourdhui ?? '') : saisie.jour;
   const fin = depart !== '' && jours > 0 ? dateDeFin(depart, jours) : null;
   const blocage = boites.isPending
@@ -143,6 +153,7 @@ export function EtapeDepart({
             onChange={(ev) => { modifier({ plafond: Math.max(1, Number(ev.target.value) || 1) }); }}
           />
           <span id="plafond-aide" className="mt-1 block text-xs text-slate-600">par jour, toutes boîtes</span>
+          {plafondFautif !== null ? <p role="alert" className="mt-1 text-xs text-amber-800">{plafondFautif}</p> : null}
           {capacites.plafond ? null : <span id="plafond-refus" className="mt-1 block text-xs text-slate-600">{raison}</span>}
         </div>
       </div>

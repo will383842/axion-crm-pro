@@ -405,6 +405,9 @@ export function Assistant({
                 saisie={saisie}
                 restant={restant ?? 0}
                 campagneDejaValidee={campagneId}
+                annulableJusqua={brouillonInitial?.annulable_jusqua}
+                maintenant={contexte.data?.maintenant}
+                recuLe={contexte.dataUpdatedAt}
                 aValider={aValider}
                 retour={() => { changerEtape(4); }}
                 onChangement={() => { setCampagneId(null); setVersion((v) => v + 1); relire(); }}

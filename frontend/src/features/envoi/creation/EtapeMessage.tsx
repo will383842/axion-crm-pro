@@ -20,6 +20,8 @@ function texteDe(m: MessageTypeEtat | undefined): string | null {
   return v ? JSON.stringify([v.objet, v.corps]) : null;
 }
 
+const RELANCE_TROP_TOT = 'Une relance part au moins 1 jour ouvré après le message précédent.';
+
 const RELANCE_IDENTIQUE = 'Une personne ne reçoit jamais deux fois le même message : la relance serait annulée au jour prévu. Choisissez un message au texte différent.';
 
 export function EtapeMessage({
@@ -55,6 +57,8 @@ export function EtapeMessage({
   const champs = useChamps(connus ? cibleDeContrat(saisie) : null, sequenceDeContrat(saisie), saisie.repli, brouillonId);
   const corrections = champs.data?.a_corriger ?? [];
   const [erreur, setErreur] = useState<string | null>(null);
+  // « Continuer » refusé pour un délai à 0 : dit sous le champ, tant qu'il n'est pas corrigé.
+  const [delaiRefuse, setDelaiRefuse] = useState(false);
   const [testOuvert, setTestOuvert] = useState(false);
   const [retourTest, setRetourTest] = useState<string | null>(null);
   const [envoiTest, setEnvoiTest] = useState(false);
@@ -86,6 +90,7 @@ export function EtapeMessage({
 
   const continuer = () => {
     setErreur(null);
+    setDelaiRefuse(false);
     if (corrections.length > 0) {
       setErreur('Un champ de vos messages est mal écrit : corrigez le message type, ou choisissez-en un autre.');
       return;
@@ -96,6 +101,10 @@ export function EtapeMessage({
     }
     if (saisie.sequence.some((_l, i) => identique(i) !== -1)) {
       setErreur(RELANCE_IDENTIQUE);
+      return;
+    }
+    if (saisie.sequence.some((l, i) => i > 0 && l.delai_jours < 1)) {
+      setDelaiRefuse(true);
       return;
     }
     if (capacites.ab && saisie.ab && saisie.objetB.trim() === '') {
@@ -154,10 +163,12 @@ export function EtapeMessage({
                     id={`delai-${i + 1}`}
                     type="number"
                     min={1}
-                    max={30}
+                    max={60}
+                    aria-invalid={(delaiRefuse && ligne.delai_jours < 1) || undefined}
+                    aria-describedby={delaiRefuse && ligne.delai_jours < 1 ? `delai-${i + 1}-refus` : undefined}
                     className={`${CHAMP} sm:w-28`}
                     value={ligne.delai_jours}
-                    onChange={(ev) => { majLigne(i, { delai_jours: Math.max(1, Number(ev.target.value) || 1) }); }}
+                    onChange={(ev) => { majLigne(i, { delai_jours: Math.min(60, Math.max(0, Math.trunc(Number(ev.target.value)) || 0)) }); }}
                   />
                 </div>
               )}
@@ -172,6 +183,7 @@ export function EtapeMessage({
                 Le message choisi pour ce brouillon n’est plus proposé (archivé ou trop ancien). Rien n’a été remplacé : choisissez un message.
               </p>
             ) : null}
+            {i > 0 && delaiRefuse && ligne.delai_jours < 1 ? <p id={`delai-${i + 1}-refus`} role="alert" className="mt-2 rounded-lg bg-rose-50 p-2 text-sm text-rose-800 ring-1 ring-rose-200">{RELANCE_TROP_TOT}</p> : null}
             {i > 0 && identique(i) !== -1 ? <p role="status" className="mt-2 rounded-lg bg-amber-50 p-2 text-sm text-amber-900 ring-1 ring-amber-200">{RELANCE_IDENTIQUE}</p> : null}
             {i > 0 ? <p className="mt-2 text-xs text-slate-600">Part dans le même fil que le premier message (objet précédé de « Re : »).</p> : null}
           </li>

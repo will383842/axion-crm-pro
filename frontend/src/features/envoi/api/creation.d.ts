@@ -595,7 +595,7 @@ export interface components {
             message: string;
         };
         EtapeSequence: {
-            /** @description Jours après le message précédent (0 pour le premier). */
+            /** @description Jours ouvrés après le message précédent (0 pour le premier, 1 à 60 pour une relance). */
             delai_jours: number;
             etape: number;
             message_id: components["schemas"]["Identifiant"];

@@ -5,6 +5,7 @@ namespace App\Envoi\Sequence;
 use App\Crm\Campagnes\EligibiliteAdresse;
 use App\Crm\Campagnes\Segments;
 use App\Crm\Emails\QualificationEmail;
+use App\Envoi\Campagnes\AppartenanceCible;
 use App\Envoi\Campagnes\RepliGenerique;
 use App\Envoi\Chiffrement\CoffreClesPersonnes;
 use App\Envoi\Conformite\InformationDonnee;
@@ -465,6 +466,18 @@ final class Sequenceur
             $this->echeance($ins, $fenetre->prochain($maintenant));
 
             return self::HORS_FENETRE;
+        }
+
+        // Public non figé : retiré de la liste ou du segment après la préparation => rien ne part. Cible illisible : on retient, sans compteur.
+        $appartenance = AppartenanceCible::de($ws, (string) $ins->sequence_id, (int) $ins->entreprise_id, (int) $ins->contact_id);
+        if ($appartenance === AppartenanceCible::RETIREE) {
+            return $this->arreter($ins, AppartenanceCible::MOTIF_RETIRE, $maintenant);
+        }
+        if ($appartenance === AppartenanceCible::ILLISIBLE) {
+            $this->echeance($ins, $fenetre->echeance($maintenant, 1));
+            Log::warning('envoi.sequenceur_cible_indisponible', ['workspace_id' => $ws, 'inscription_id' => $inscriptionId, 'motif' => AppartenanceCible::MOTIF_ILLISIBLE]);
+
+            return self::REPORTE;
         }
 
         if ($information && ! MessageInformation::ouvert()) { // interrupteur éteint ou notice pas prête : attente, rien n'est réservé, aucun compteur

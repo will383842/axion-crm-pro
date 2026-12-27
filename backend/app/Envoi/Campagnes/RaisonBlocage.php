@@ -87,7 +87,7 @@ final class RaisonBlocage
         $mat = [];
         foreach (DB::select(
             // La préparation ET, pour chaque boîte choisie, son adresse et le flux de son domaine : une seule requête (P-B).
-            "SELECT c.id AS campagne_id, m.etat, m.motif, m.compteurs->>'inscrits' AS inscrits,
+            "SELECT c.id AS campagne_id, m.etat, m.motif, m.compteurs->>'inscrits' AS inscrits, m.compteurs->>'adresse_a_verifier' AS a_verifier,
                     (SELECT json_agg(json_build_array(x.id, b.adresse, d.nom, d.flux)) FROM unnest(c.boites) AS x(id)
                        LEFT JOIN envoi_boites b ON b.workspace_id = c.workspace_id AND b.id = x.id
                        LEFT JOIN envoi_domaines d ON d.workspace_id = c.workspace_id AND lower(d.nom) = lower(split_part(b.adresse::text, '@', 2))) AS boites
@@ -133,7 +133,9 @@ final class RaisonBlocage
                 continue;
             }
             if ($m?->etat === 'terminee' && (int) $m->inscrits === 0) {
-                $sortie[$c->id] = ['code' => 'aucun_destinataire', 'message' => 'La préparation est terminée mais aucun destinataire n’est retenu : élargissez la cible.'];
+                $sortie[$c->id] = ['code' => 'aucun_destinataire', 'message' => (int) $m->a_verifier > 0
+                    ? 'La préparation est terminée mais aucun destinataire n’est retenu. ' . (int) $m->a_verifier . ' adresse(s) à vérifier : faites-les vérifier (commande crm:emails:verifier), puis dupliquez la campagne pour les reprendre.'
+                    : 'La préparation est terminée mais aucun destinataire n’est retenu : élargissez la cible.'];
 
                 continue;
             }

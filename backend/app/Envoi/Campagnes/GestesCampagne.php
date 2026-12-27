@@ -176,6 +176,9 @@ final class GestesCampagne
                 }
             }
             unset($saisie['contenu']['debut_le']);   // la date de la source ne vaut pas pour la copie : passée, elle partirait dès la validation
+            if (! RaisonBlocage::reglagesAppliques()) {
+                unset($saisie['contenu']['plafond_jour']);   // non pris en charge : la copie resterait « programmée » sans se préparer
+            }
             unset($saisie['exclure_deja_recus']);   // le choix du geste l'emporte sur celui de la source ; absent = exclure
             if (($options['exclure_deja_recus'] ?? true) === false) {   // gardé même sans les messages : l'assistant le relit
                 $saisie['exclure_deja_recus'] = false;

@@ -7,6 +7,7 @@
  */
 
 use App\Crm\FichesProtegees;
+use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Depot\DepotSocleDb;
 use App\Envoi\PasserelleLocale;
 use App\Envoi\Sequence\ComposeurSequence;
@@ -222,4 +223,112 @@ test('E6 : le contrôle ajoute au plus 2 requêtes par tirage', function () {
 
     expect(($this->seq)()->executer($this->ws, $this->lundi))->toBe([Sequenceur::ENVOYE => 1])
         ->and($n)->toBeLessThanOrEqual(2);
+});
+
+// ── Audit jour J : le public n'est pas figé à la préparation (revérifié à chaque départ) ────────────────────────
+
+/** Campagne + séquence liée sur cette cible : les inscriptions suivantes de `rr5Inscrit` y vont. */
+function rr5Cible(object $t, string $type, string $reference, int $etapes = 1): void
+{
+    $campagne = app(DepotCampagnes::class)->creer($t->ws, 'ZZ Campagne', ['type' => $type, 'reference' => $reference, 'libelle' => 'x'], [], $etapes, [], 'responsable');
+    app(DepotCampagnes::class)->transitionner($t->ws, $campagne, 'a_valider', 1, 'responsable', 'test', 'cle-jj-' . Str::random(12));
+    DB::table('envoi_campagnes')->where('id', $campagne)->update(['statut' => 'programmee', 'version' => 3]);
+    DB::table('envoi_campagnes_journal')->insert(['workspace_id' => $t->ws, 'campagne_id' => $campagne, 'transition' => 'a_valider>programmee', 'auteur' => 'responsable',
+        'motif' => 'test', 'cle_idempotence' => 'cle-j-' . Str::random(12), 'cree_le' => DB::raw("now() - interval '10 minutes'")]);
+    $t->sid = (string) Str::uuid();
+    DB::table('envoi_sequences')->insert(['id' => $t->sid, 'workspace_id' => $t->ws, 'nom' => 'Séquence jour J', 'fenetre_debut' => 9, 'fenetre_fin' => 17, 'campagne_id' => $campagne]);
+    foreach (range(1, $etapes) as $rang) {
+        DB::table('envoi_sequence_etapes')->insert(['workspace_id' => $t->ws, 'sequence_id' => $t->sid, 'rang' => $rang, 'delai_jours_ouvres' => $rang - 1, 'sujet' => 'Sujet ' . $rang, 'corps' => 'Corps ' . $rang]);
+    }
+    DB::table('envoi_campagnes')->where('id', $campagne)->update(['sequence_id' => $t->sid, 'version' => 4]);
+    DB::table('envoi_campagnes_materialisations')->insert(['campagne_id' => $campagne, 'workspace_id' => $t->ws, 'sequence_id' => $t->sid]);
+    DB::table('envoi_campagnes_materialisations')->where('campagne_id', $campagne)->update(['etat' => 'terminee', 'terminee_le' => now()]);
+    DB::table('envoi_campagnes')->where('id', $campagne)->update(['statut' => 'en_cours', 'version' => 5]);
+    DB::table('envoi_campagnes_journal')->insert(['workspace_id' => $t->ws, 'campagne_id' => $campagne, 'transition' => 'programmee>en_cours', 'auteur' => 'responsable',
+        'motif' => 'test', 'cle_idempotence' => 'cle-j-' . Str::random(12)]);
+    DB::table('envoi_sequences_gestes')->insert(['workspace_id' => $t->ws, 'sequence_id' => $t->sid, 'geste' => 'reprise', 'auteur' => 'test', 'cree_le' => now()->addSecond()]);
+}
+
+function rr5Liste(string $ws): int
+{
+    return (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $ws, 'nom' => 'ZZ Liste ' . Str::random(6)]);
+}
+
+function rr5Membre(string $ws, int $liste, ?int $entreprise, ?int $contact = null): int
+{
+    return (int) DB::table('listes_manuelles_membres')->insertGetId(['workspace_id' => $ws, 'liste_id' => $liste, 'company_id' => $entreprise, 'contact_id' => $contact, 'origine' => 'coche']);
+}
+
+test('JJ-P1 liste : entreprise retirée, ou personne retirée alors que son entreprise reste ⇒ arrêt, rien ne part ; le membre resté reçoit', function () {
+    $liste = rr5Liste($this->ws);
+    rr5Cible($this, 'liste', (string) $liste);
+    [$e1, , $retiree] = rr5Inscrit($this, 'a@zz-jj1.example.test');
+    [$e2, $c2, $personne] = rr5Inscrit($this, 'b@zz-jj2.example.test');
+    [$e3, , $restee] = rr5Inscrit($this, 'c@zz-jj3.example.test');
+    $m1 = rr5Membre($this->ws, $liste, $e1);
+    rr5Membre($this->ws, $liste, $e2);
+    $m2 = rr5Membre($this->ws, $liste, null, $c2);
+    rr5Membre($this->ws, $liste, $e3);
+    DB::table('listes_manuelles_membres')->whereIn('id', [$m1, $m2])->update(['retire_le' => now()]);
+
+    ($this->seq)()->executer($this->ws, $this->lundi);
+
+    expect(rr5Statut($retiree))->toBe(['arretee', 'retire_de_la_cible'])->and(rr5Statut($personne))->toBe(['arretee', 'retire_de_la_cible'])
+        ->and(rr5Messages($retiree) + rr5Messages($personne))->toBe(0)->and(rr5Messages($restee))->toBe(1);
+});
+
+test('JJ-P2 suite commencée : retiré après le premier message, la relance ne part pas', function () {
+    $liste = rr5Liste($this->ws);
+    rr5Cible($this, 'liste', (string) $liste, 2);
+    [$e, , $ins] = rr5Inscrit($this, 'a@zz-jj4.example.test');
+    $m = rr5Membre($this->ws, $liste, $e);
+    ($this->seq)()->executer($this->ws, $this->lundi);
+    expect(rr5Messages($ins))->toBe(1);
+    DB::table('listes_manuelles_membres')->where('id', $m)->update(['retire_le' => now()]);
+    $this->lundi = $this->lundi->modify('+1 day');
+
+    ($this->seq)()->executer($this->ws, $this->lundi);
+
+    expect(rr5Statut($ins))->toBe(['arretee', 'retire_de_la_cible'])->and(rr5Messages($ins))->toBe(1);
+});
+
+test('JJ-P3 liste à la corbeille ou segment en recalcul : au doute on retient, sans arrêter ; puis sorti du segment ⇒ arrêt', function () {
+    $liste = rr5Liste($this->ws);
+    rr5Cible($this, 'liste', (string) $liste);
+    [$e, , $insListe] = rr5Inscrit($this, 'a@zz-jj5.example.test');
+    rr5Membre($this->ws, $liste, $e);
+    DB::table('listes_manuelles')->where('id', $liste)->update(['deleted_at' => now()]);
+
+    $segment = (int) DB::table('email_audiences')->insertGetId(['workspace_id' => $this->ws, 'name' => 'ZZ Segment', 'refreshed_at' => null]);
+    rr5Cible($this, 'audience', (string) $segment);
+    [$f, , $insSegment] = rr5Inscrit($this, 'b@zz-jj6.example.test');
+
+    ($this->seq)()->executer($this->ws, $this->lundi);
+
+    expect(rr5Statut($insListe))->toBe(['active', null])->and(rr5Statut($insSegment))->toBe(['active', null])
+        ->and(rr5Messages($insListe) + rr5Messages($insSegment))->toBe(0);
+
+    DB::table('email_audiences')->where('id', $segment)->update(['refreshed_at' => now()]); // recalculé : il n'y est plus
+    $this->lundi = $this->lundi->modify('+1 day');
+    ($this->seq)()->executer($this->ws, $this->lundi);
+    expect(rr5Statut($insSegment))->toBe(['arretee', 'retire_de_la_cible'])->and(rr5Messages($insSegment))->toBe(0);
+});
+
+test('JJ-P4 segment et étiquette : le membre reçoit, l’entreprise sortie ne reçoit rien', function () {
+    $segment = (int) DB::table('email_audiences')->insertGetId(['workspace_id' => $this->ws, 'name' => 'ZZ Segment', 'refreshed_at' => now()]);
+    rr5Cible($this, 'audience', (string) $segment);
+    [$e, $c, $dedans] = rr5Inscrit($this, 'a@zz-jj7.example.test');
+    [, , $dehors] = rr5Inscrit($this, 'b@zz-jj8.example.test');
+    DB::table('audience_members')->insert(['workspace_id' => $this->ws, 'audience_id' => $segment, 'company_id' => $e, 'contact_id' => $c]);
+
+    rr5Cible($this, 'etiquette', 'zz-jj-etiquette');
+    $tag = F::tag($this->ws, 'zz-jj-etiquette');
+    [$g, , $marquee] = rr5Inscrit($this, 'c@zz-jj9.example.test');
+    [, , $demarquee] = rr5Inscrit($this, 'd@zz-jj10.example.test');
+    F::lier($this->ws, $g, $tag);
+
+    ($this->seq)()->executer($this->ws, $this->lundi);
+
+    expect(rr5Messages($dedans))->toBe(1)->and(rr5Messages($marquee))->toBe(1)
+        ->and(rr5Statut($dehors))->toBe(['arretee', 'retire_de_la_cible'])->and(rr5Statut($demarquee))->toBe(['arretee', 'retire_de_la_cible']);
 });

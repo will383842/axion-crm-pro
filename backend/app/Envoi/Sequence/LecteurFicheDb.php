@@ -91,6 +91,49 @@ final class LecteurFicheDb implements LecteurFiche
     }
 
     /**
+     * Pour un lot : contacts dont l'adresse ne partirait pas faute de vérification, selon les MÊMES faits qu'au départ (toutes les fiches
+     * qui portent l'adresse). `invalide` si l'une d'elles la dit invalide, sinon `a_verifier` si aucune ne la dit valide ; absent = vérifiée.
+     *
+     * @param  list<int>  $contactIds
+     * @return array<int, string>
+     */
+    public function sansVerification(string $workspaceId, array $contactIds): array
+    {
+        $lignes = DB::table('contacts as c')
+            ->join('contacts as o', fn ($j) => $j->on('o.email', '=', 'c.email')->on('o.workspace_id', '=', 'c.workspace_id')->whereNull('o.deleted_at'))
+            ->where('c.workspace_id', $workspaceId)->whereNull('c.deleted_at')->whereIn('c.id', $contactIds)
+            ->selectRaw("c.id AS contact, c.email, o.email_status, o.metadata->'email_verification' AS fiche")
+            ->get();
+        $vus = [];
+        foreach ($lignes as $l) {
+            $v = self::verification(['email_verification' => json_decode((string) $l->fiche, true)], $l->email_status, QualificationEmail::normaliser((string) $l->email));
+            $vus[(int) $l->contact][$v ?? ''] = true;
+        }
+        $sortie = [];
+        foreach ($vus as $contact => $v) {
+            if (isset($v[VerificationEmail::INVALIDE]) || isset($v[VerificationEmail::JETABLE])) {
+                $sortie[$contact] = 'invalide';
+            } elseif (! isset($v[VerificationEmail::VALIDE])) {
+                $sortie[$contact] = 'a_verifier';
+            }
+        }
+
+        return $sortie;
+    }
+
+    /** @param  array<mixed>  $meta */
+    private static function verification(array $meta, mixed $emailStatus, string $adresse): ?string
+    {
+        return VerificationEmail::statutDe($meta['email_verification'] ?? null, $adresse)
+            ?? match ((string) $emailStatus) {
+                'valid' => VerificationEmail::VALIDE,
+                'invalid' => VerificationEmail::INVALIDE,
+                'disposable' => VerificationEmail::JETABLE,
+                default => null,
+            };
+    }
+
+    /**
      * Toutes les fiches (contacts non supprimés de l'espace) qui portent cette adresse.
      *
      * @return list<array<string, mixed>>
@@ -114,13 +157,7 @@ final class LecteurFicheDb implements LecteurFiche
         foreach ($lignes as $l) {
             $meta = json_decode(is_string($l->metadata ?? null) ? $l->metadata : '{}', true);
             $meta = is_array($meta) ? $meta : [];
-            $verification = VerificationEmail::statutDe($meta['email_verification'] ?? null, $adresse)
-                ?? match ((string) $l->email_status) {
-                    'valid' => VerificationEmail::VALIDE,
-                    'invalid' => VerificationEmail::INVALIDE,
-                    'disposable' => VerificationEmail::JETABLE,
-                    default => null,
-                };
+            $verification = self::verification($meta, $l->email_status, $adresse);
             $occurrences[] = [
                 'email' => $adresse,
                 'status' => $l->email_status === null ? null : (string) $l->email_status,

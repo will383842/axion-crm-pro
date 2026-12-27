@@ -39,7 +39,7 @@ function csPret($t): string
     DB::table('envoi_domaines')->insertOrIgnore(['workspace_id' => $ws, 'nom' => 'exemple.test', 'achete_le' => '2026-01-01', 'flux' => 'prospection']); // P-B : domaine déclaré des boîtes choisies
     $v = (int) DB::table('envoi_campagnes')->where('id', $id)->value('version');
     $v = (int) $t->putJson(CS . "/{$id}/etapes/1", ['cible' => ['type' => 'audience', 'reference' => (string) $audience, 'libelle' => 'Audience']], ['If-Match' => (string) $v])->assertOk()->json('version');
-    $t->putJson(CS . "/{$id}/etapes/3", ['boites' => [$boite], 'plafond_jour' => 10], ['If-Match' => (string) $v])->assertOk();
+    $t->putJson(CS . "/{$id}/etapes/3", ['boites' => [$boite]], ['If-Match' => (string) $v])->assertOk();
 
     return $id;
 }

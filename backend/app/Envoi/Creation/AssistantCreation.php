@@ -85,9 +85,10 @@ final class AssistantCreation
     /**
      * @param  array<string, mixed>  $corps
      * @param  string|null  $auteur  qui enregistre : l'auteur d'une campagne « à valider » dont la date est passée la rend au brouillon en la corrigeant
+     * @param  bool  $saisie  vrai à l'entrée de l'API : un réglage que l'envoi n'applique pas y est refusé
      * @return array{0: array<string, mixed>, 1: int}
      */
-    public function enregistrerEtape(string $ws, string $id, int $etape, ?int $version, array $corps, ?string $auteur = null): array
+    public function enregistrerEtape(string $ws, string $id, int $etape, ?int $version, array $corps, ?string $auteur = null, bool $saisie = false): array
     {
         if ($etape < 1 || $etape > self::ETAPES_MAX) {
             throw ErreurCreation::introuvable();
@@ -96,14 +97,14 @@ final class AssistantCreation
             throw new ErreurCreation('version_requise', 'L\'en-tête If-Match (version du brouillon lue) est obligatoire.', 428);
         }
 
-        return $this->depot->sousVerrou($ws, $id, fn () => $this->enregistrerEtapeVerrouillee($ws, $id, $etape, $version, $corps, $auteur));
+        return $this->depot->sousVerrou($ws, $id, fn () => $this->enregistrerEtapeVerrouillee($ws, $id, $etape, $version, $corps, $auteur, $saisie));
     }
 
     /**
      * @param  array<string, mixed>  $corps
      * @return array{0: array<string, mixed>, 1: int}
      */
-    private function enregistrerEtapeVerrouillee(string $ws, string $id, int $etape, int $version, array $corps, ?string $auteur): array
+    private function enregistrerEtapeVerrouillee(string $ws, string $id, int $etape, int $version, array $corps, ?string $auteur, bool $entreeApi): array
     {
         $c = $this->lire($ws, $id);
         $saisie = json_decode($c->saisie, true) ?: [];
@@ -168,6 +169,12 @@ final class AssistantCreation
                 $contenu['repli'] = $this->repli($corps['repli']);
             }
         } elseif ($etape === 3) {
+            if ($entreeApi && ! RaisonBlocage::reglagesAppliques()) {
+                if (($corps['plafond_jour'] ?? null) !== null) {
+                    throw ErreurCreation::invalide('validation', 'Le plafond par jour par campagne n\'est pas pris en charge par l\'envoi : laissez-le vide, le plafond des réglages d\'envoi s\'applique. Rien n\'a été enregistré.');
+                }
+                unset($contenu['plafond_jour'], $corps['plafond_jour']); // saisi avant ce refus : réenregistrer l'étape le retire
+            }
             if (array_key_exists('boites', $corps)) {
                 $changes['boites'] = array_values((array) $corps['boites']);
             }

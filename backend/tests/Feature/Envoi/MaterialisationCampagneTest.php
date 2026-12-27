@@ -1,10 +1,12 @@
 <?php
 
+use App\Envoi\Campagnes\CompteursCampagne;
 use App\Envoi\Campagnes\ConstructionSequence;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\EtalementEcheances;
 use App\Envoi\Campagnes\MaterialisationCampagne;
 use App\Envoi\Campagnes\MaterialisationRefusee;
+use App\Envoi\Campagnes\RaisonBlocage;
 use App\Envoi\Campagnes\ResultatMaterialisation;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Creation\ServiceMessagesTypes;
@@ -13,6 +15,7 @@ use App\Envoi\Sequence\FenetreHoraire;
 use App\Envoi\Sequence\Inscriptions;
 use App\Envoi\Sequence\LecteurFicheDb;
 use App\Support\ListeSuppression;
+use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -64,7 +67,7 @@ function matCible(string $ws, int $n, string $prefixe = 'a'): array
     for ($i = 1; $i <= $n; $i++) {
         $e = (int) DB::table('companies')->insertGetId(O::fiche($ws, ['workspace_id' => $ws, 'denomination' => 'Société fictive', 'discovery_source' => 'insee']));
         $c = (int) DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => $e, 'first_name' => 'Prenom', 'last_name' => 'Nom' . $i,
-            'email' => "prenom.nom{$prefixe}{$i}.{$e}@societe.example.test"]);
+            'email' => "prenom.nom{$prefixe}{$i}.{$e}@societe.example.test", 'email_status' => 'valid']);
         DB::table('listes_manuelles_membres')->insert(['workspace_id' => $ws, 'liste_id' => $liste, 'company_id' => $e, 'origine' => 'coche']);
         $out[] = [$e, $c];
     }
@@ -420,7 +423,7 @@ test('X1-L4-B 11 concurrence en processus réels : trois materialiser = chaque c
         $liste = (int) $proprio->table('listes_manuelles')->insertGetId(['workspace_id' => $ws, 'nom' => 'Liste']);
         for ($i = 1; $i <= 6; $i++) {
             $e = (int) $proprio->table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => O::siren(), 'denomination' => 'Société fictive', 'discovery_source' => 'insee', 'entity_nature' => 'entreprise', 'legal_form' => '5710']);
-            $proprio->table('contacts')->insert(['workspace_id' => $ws, 'company_id' => $e, 'first_name' => 'Prenom', 'last_name' => 'Nom' . $i, 'email' => "prenom.nomc{$i}.{$e}@societe.example.test"]);
+            $proprio->table('contacts')->insert(['workspace_id' => $ws, 'company_id' => $e, 'first_name' => 'Prenom', 'last_name' => 'Nom' . $i, 'email' => "prenom.nomc{$i}.{$e}@societe.example.test", 'email_status' => 'valid']);
             $proprio->table('listes_manuelles_membres')->insert(['workspace_id' => $ws, 'liste_id' => $liste, 'company_id' => $e, 'origine' => 'coche']);
         }
         $proprio->table('fonctions_espace')->insert(['espace_id' => $ws, 'fonction' => 'segment.entreprises', 'ouverte' => true]);
@@ -625,3 +628,30 @@ test('« Exclure aussi » : les personnes exclues ne sont pas inscrites, et comp
     expect(matMotif(fn () => matRun($mode, $ws, $illisible['id'])))->toBe('exclusions_illisibles')
         ->and(DB::table('envoi_inscriptions')->whereIn('contact_id', $illisible['contacts'])->count())->toBe(0);
 })->with(MAT_MODES);
+
+// ── Audit jour J, point 6 : une adresse jamais vérifiée est écartée à la préparation, et comptée à part ──────────────
+
+test('JJ-6 adresse jamais vérifiée : écartée et comptée « adresse_a_verifier », dite à l’écran ; vérifiée ensuite, une copie la reprend', function () {
+    foreach (MAT_MODES as $mode) {
+        $ws = matEspace();
+        $p = matProgrammee($ws, 3);
+        DB::table('contacts')->whereIn('id', [$p['contacts'][0], $p['contacts'][1]])->update(['email_status' => null]);
+        $r = matRun($mode, $ws, $p['id']);
+        expect($r->etat)->toBe('terminee', $mode)->and($r->inscrits)->toBe(1)->and($r->compteurs['adresse_a_verifier'])->toBe(2)->and($r->compteurs['retenus'])->toBe(1);
+        $suivi = (new CompteursCampagne)->pour($ws, $p['id']);
+        expect($suivi['preparation']['adresse_a_verifier'])->toBe(2)->and($suivi['exclus_preparation'])->toBe(2);
+
+        // Plus personne : la campagne ne se termine pas en silence.
+        $vide = matProgrammee($ws, 0, [], [], (int) $GLOBALS['mat_liste']);
+        DB::table('contacts')->where('workspace_id', $ws)->update(['email_status' => null]);
+        expect(matRun($mode, $ws, $vide['id'])->inscrits)->toBe(0);
+        $c = app(DepotCampagnes::class)->lire($ws, $vide['id']);
+        $blocage = WorkspaceContext::run($ws, fn () => app(RaisonBlocage::class)->pour($ws, [$c]))[$vide['id']];
+        expect($blocage['code'])->toBe('aucun_destinataire')->and($blocage['message'])->toContain('à vérifier')->toContain('crm:emails:verifier');
+
+        // Vérifiées : une nouvelle préparation reprend les deux écartées (la troisième est déjà en séquence).
+        DB::table('contacts')->where('workspace_id', $ws)->update(['email_status' => 'valid']);
+        $copie = matProgrammee($ws, 0, [], [], (int) $GLOBALS['mat_liste']);
+        expect(matRun($mode, $ws, $copie['id'])->inscrits)->toBe(2);
+    }
+});

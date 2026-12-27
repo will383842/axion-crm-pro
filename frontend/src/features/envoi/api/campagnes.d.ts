@@ -602,6 +602,8 @@ export interface operations {
                         }[];
                         /** @description Préparation (matérialisation) de la campagne ; nul si elle n'a pas démarré. */
                         preparation: {
+                            /** @description Écartés de la préparation car leur adresse n'a jamais été vérifiée ; une nouvelle préparation les reprend une fois vérifiées (absent : aucun). */
+                            adresse_a_verifier?: number;
                             /** @description « Ont déjà reçu ce message » : personnes écartées de la préparation car le registre des envois dit qu'elles ont déjà reçu le premier message (absent : aucune). */
                             deja_recu?: number;
                             etat: string;

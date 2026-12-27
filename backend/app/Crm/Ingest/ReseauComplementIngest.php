@@ -12,8 +12,9 @@ use stdClass;
  *
  *  - L'entreprise doit déjà exister (SIRET d'abord, puis SIREN) : un complément ne crée jamais de fiche.
  *    Fiche à la corbeille : rien n'est proposé ni restauré.
- *  - AUCUN ÉCRASEMENT : un champ vide est rempli, un champ renseigné et différent devient une proposition
- *    (`Propositions::proposer`, origine `apporteur`, affichée « Proposé par un apporteur »). Rien n'est supprimé.
+ *  - UNE SEULE VALIDATION, faite dans la console du site avant l'émission : une valeur différente est appliquée
+ *    aussitôt (`Propositions::appliquerValidee`, origine `apporteur`), l'ancienne restant lisible dans la proposition
+ *    acceptée. Champ saisi, déclaré, officiel ou coordonnée opposée : proposition en attente. Rien n'est supprimé.
  *  - La référence de la proposition est `apporteur:complément` (≤ 200) : le rejeu ne la double pas.
  */
 final class ReseauComplementIngest
@@ -73,9 +74,8 @@ final class ReseauComplementIngest
         $proposees = 0;
         $remplis = 0;
         foreach ($d['complements'] as $complement) {
-            $resultat = $this->propositions->proposer(
+            $resultat = $this->propositions->appliquerValidee(
                 $workspaceId,
-                Propositions::ENTREPRISE,
                 (int) $fiche->id,
                 self::TYPES[$complement['type']],
                 (string) $complement['valeur'],
@@ -84,7 +84,7 @@ final class ReseauComplementIngest
             );
             if ($resultat === Propositions::PROPOSEE) {
                 $proposees++;
-            } elseif ($resultat === Propositions::REMPLI) {
+            } elseif ($resultat === Propositions::REMPLI || $resultat === Propositions::APPLIQUEE) {
                 $remplis++;
             }
         }

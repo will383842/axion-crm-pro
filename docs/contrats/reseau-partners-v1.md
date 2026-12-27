@@ -160,10 +160,17 @@ Drapeau `CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE`. Apporteur `actif` seulement
 
 <!-- exemple: reponse reseau-complement-entreprise -->
 ```json
-{ "ok": true, "resultat": "entreprise_rapprochee:1_rempli_1_proposee" }
+{ "ok": true, "resultat": "entreprise_rapprochee:2_rempli_0_proposee" }
 ```
 
 `resultat` : `entreprise_inconnue`, `fiche_a_la_corbeille`, ou `entreprise_rapprochee:<n>_rempli_<n>_proposee`.
+`rempli` compte les champs **écrits** sur la fiche (vides ou remplacés), `proposee` les valeurs qui attendent une validation au CRM.
+
+**Une seule validation** : le site n'émet un complément qu'après sa validation par une personne dans sa console. Le CRM applique
+donc aussitôt une valeur différente et garde l'ancienne, lisible dans la proposition acceptée. Restent en attente, sans rien
+écraser : champ déclaré, corrigé à la main, saisi dans le dossier client ou venu d'une source officielle (INSEE, FINESS, annuaire
+de l'administration), fiche protégée, numéro opposé, organisation opposée (rien n'y est remplacé). Une valeur déjà refusée pour ce
+champ n'est ni reproposée ni appliquée.
 
 ### Champs
 
@@ -205,7 +212,7 @@ création ou restauration de la fiche. Pour réessayer, prendre une clé neuve.
 
 | Réponse | Sens | Réessayer ? |
 |---|---|---|
-| 200 `entreprise_rapprochee:…` | traité (les valeurs identiques, déjà proposées ou écartées ne sont comptées dans aucun des deux nombres) | non |
+| 200 `entreprise_rapprochee:…` | traité (les valeurs identiques, déjà proposées, refusées ou écartées ne sont comptées dans aucun des deux nombres) | non |
 | 200 `entreprise_inconnue`, `fiche_a_la_corbeille` | rien n'est écrit sur une fiche ; mémorisé | non avec la même clé ; plus tard avec une clé neuve |
 | 401 `non_autorise` | signature, horloge, clé, route non ouverte, corps de plus de 256 Kio, ou copie exacte d'une requête déjà reçue | oui, après correction, signé avec un horodatage neuf |
 | 404 | canal éteint | oui, à l'ouverture, même clé |

@@ -3,8 +3,11 @@
 namespace App\Crm\Propositions;
 
 use App\Crm\FichesProtegees;
+use App\Crm\Insee\MiseAJourMensuelle;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\GardeCoordonnees;
+use App\Crm\Pharmacies\ImportFiness;
+use App\Crm\Pharmacies\TelephonesFiness;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\Taxonomy;
@@ -63,8 +66,8 @@ use stdClass;
  * Organisation opposée par son seul SIREN : ni téléphone, ni adresse, ni site,
  * à la proposition (`IGNOREE`) comme à l'acceptation.
  *
- * Rien n'est branché : aucune route publique n'appelle `proposer()`. Le
- * service est prêt pour le futur canal Partners.
+ * Une seule voie accepte sans passer par le propriétaire : `appliquerValidee()`,
+ * pour un complément d'entreprise déjà validé dans la console du site.
  *
  * ⚠️ HORS DE CETTE FILE, POUR TOUJOURS : ce que Partners DÉCIDE (« ne pas
  * démarcher », « occupée jusqu'au », antériorité). Ces règles s'appliquent
@@ -148,6 +151,26 @@ final class Propositions
     public const PROPOSEE = 'proposee';
 
     public const DEJA_PROPOSEE = 'deja_proposee';
+
+    /** Résultat propre à `appliquerValidee()` : la valeur différente a été écrite et la proposition acceptée. */
+    public const APPLIQUEE = 'appliquee';
+
+    /**
+     * `decidee_par` d'une proposition validée HORS du CRM (console du site) : l'identifiant nul, qui ne désigne AUCUN
+     * utilisateur (la colonne n'a pas de clé étrangère et le CHECK la veut remplie). Le journal d'audit, lui, a
+     * `user_id` NULL et le motif « validée dans la console du site ».
+     */
+    public const SANS_PERSONNE = '00000000-0000-0000-0000-000000000000';
+
+    /**
+     * Origines de champ qu'un complément ne remplace jamais sans regard humain, en plus de `protege()` : le dossier
+     * client de la console du site (saisi à la main) et les sources officielles.
+     *
+     * @var list<string>
+     */
+    private const ORIGINES_SAISIES_OU_OFFICIELLES = [
+        Taxonomy::FIELD_ORIGIN_CONSOLE, MiseAJourMensuelle::ORIGINE, self::ORIGINE_ANNUAIRE, ImportFiness::SOURCE,
+    ];
 
     /** La table de chaque type de fiche. */
     private const TABLES = [
@@ -548,6 +571,111 @@ final class Propositions
     }
 
     /**
+     * Un complément d'ENTREPRISE déjà validé par une personne dans la console du site (décision du 27/12/2026) : une
+     * seule validation. Champ vide : comme `proposer()`. Valeur différente : proposition écrite (l'ancienne valeur reste
+     * lisible) puis acceptée aussitôt par le même chemin que `accepter()`.
+     *
+     * Restent EN ATTENTE, sans rien écraser : champ protégé (`protege()` : déclaré, corrigé à la main, fiche protégée),
+     * saisi dans le dossier client ou venu d'une source officielle, organisation ou coordonnée opposée. Une valeur déjà
+     * refusée pour ce champ n'est ni reproposée ni appliquée ; une référence déjà validée avec cette valeur (renvoi) non
+     * plus.
+     *
+     * @return self::IGNOREE|self::IDENTIQUE|self::REMPLI|self::APPLIQUEE|self::PROPOSEE|self::DEJA_PROPOSEE
+     */
+    public function appliquerValidee(
+        string $workspaceId,
+        int $entrepriseId,
+        string $champ,
+        string $valeur,
+        string $origine,
+        string $referenceExterne,
+    ): string {
+        $valeur = trim($valeur);
+
+        return WorkspaceContext::run($workspaceId, fn (): string => DB::transaction(function () use (
+            $workspaceId,
+            $entrepriseId,
+            $champ,
+            $valeur,
+            $origine,
+            $referenceExterne,
+        ): string {
+            $lire = static fn (): ?object => DB::table('companies')
+                ->where('workspace_id', $workspaceId)
+                ->where('id', $entrepriseId)
+                ->whereNull('deleted_at')
+                ->lockForUpdate()
+                ->first();
+            $lire(); // verrou de la fiche avant de lire ses décisions passées
+
+            $decidees = DB::table('propositions_champs')
+                ->where('workspace_id', $workspaceId)
+                ->where('entite', self::ENTREPRISE)
+                ->where('entite_id', $entrepriseId)
+                ->where('champ', $champ)
+                ->whereIn('statut', ['acceptee', 'refusee'])
+                ->get(['statut', 'valeur_proposee', 'reference_externe']);
+            foreach ($decidees as $d) {
+                if (($d->statut === 'refusee' || $d->reference_externe === $referenceExterne)
+                    && self::memeValeur($champ, (string) $d->valeur_proposee, $valeur)) {
+                    return self::IGNOREE;
+                }
+            }
+
+            $resultat = $this->proposer($workspaceId, self::ENTREPRISE, $entrepriseId, $champ, $valeur, $origine, $referenceExterne);
+            if ($resultat !== self::PROPOSEE) {
+                return $resultat;
+            }
+
+            $fiche = $lire();
+            if (! $fiche instanceof stdClass
+                || $this->protege(self::ENTREPRISE, $fiche, $champ, self::origines($fiche->field_origins ?? null))
+                || self::saisieOuOfficielle($fiche, $champ)
+                || ValeurOpposee::organisation($workspaceId, self::siren($workspaceId, self::ENTREPRISE, $fiche))) {
+                return self::PROPOSEE;
+            }
+            try {
+                self::refuserSiOpposee($workspaceId, self::ENTREPRISE, $fiche, $champ, $valeur);
+            } catch (PropositionImpossible) {
+                return self::PROPOSEE;
+            }
+
+            $id = (int) DB::table('propositions_champs')
+                ->where('workspace_id', $workspaceId)
+                ->where('entite', self::ENTREPRISE)
+                ->where('entite_id', $entrepriseId)
+                ->where('champ', $champ)
+                ->where('statut', 'en_attente')
+                ->whereRaw('md5(valeur_proposee) = md5(?)', [$valeur])
+                ->value('id');
+            $this->decider($workspaceId, $id, null, 'acceptee', self::empreinte(self::ENTREPRISE, $fiche, $champ));
+
+            return self::APPLIQUEE;
+        }));
+    }
+
+    /**
+     * La valeur en place a été saisie à la main dans le dossier client, ou vient d'une source officielle. L'INSEE et
+     * FINESS posent l'adresse d'une fiche (et FINESS un numéro) sans marque de champ : la provenance de la fiche fait foi.
+     */
+    private static function saisieOuOfficielle(stdClass $fiche, string $champ): bool
+    {
+        if (self::texte($fiche->{$champ} ?? null) === null) {
+            return false;
+        }
+        $origine = self::origines($fiche->field_origins ?? null)[$champ] ?? null;
+        if ($origine !== null) {
+            return in_array($origine, self::ORIGINES_SAISIES_OU_OFFICIELLES, true);
+        }
+        if (in_array($champ, ['address', 'postcode', 'city'], true)) {
+            return in_array($fiche->discovery_source ?? null, [MiseAJourMensuelle::ORIGINE, ImportFiness::SOURCE], true);
+        }
+        $metadata = self::origines($fiche->metadata ?? null);
+
+        return $champ === 'phone' && str_starts_with((string) ($metadata['telephone_source'] ?? ''), TelephonesFiness::SOURCE);
+    }
+
+    /**
      * Le propriétaire accepte : la valeur proposée est écrite sur la fiche,
      * `field_origins` prend l'origine tiers, la décision est tracée.
      *
@@ -615,7 +743,8 @@ final class Propositions
         return self::comparable($champ, $aujourdhui) !== self::comparable($champ, $alors);
     }
 
-    private function decider(string $workspaceId, int $propositionId, User $par, string $statut, ?string $empreinteVue = null): void
+    /** `$par` NULL : validée hors du CRM (`appliquerValidee()`), aucun utilisateur n'est désigné. */
+    private function decider(string $workspaceId, int $propositionId, ?User $par, string $statut, ?string $empreinteVue = null): void
     {
         WorkspaceContext::run($workspaceId, fn () => DB::transaction(function () use ($workspaceId, $propositionId, $par, $statut, $empreinteVue): void {
             $p = DB::table('propositions_champs')
@@ -697,7 +826,7 @@ final class Propositions
                 // La valeur RÉELLEMENT remplacée (owner seul, export art. 15) :
                 // jamais dans le journal d'audit.
                 'valeur_remplacee' => $remplacee,
-                'decidee_par' => (string) $par->id,
+                'decidee_par' => $par === null ? self::SANS_PERSONNE : (string) $par->id,
                 'decidee_le' => now(),
                 'updated_at' => now(),
             ]);
@@ -717,9 +846,13 @@ final class Propositions
                 $details['origine_precedente'] = $originePrecedente;
                 $chemin .= ' (origine précédente : ' . ($originePrecedente ?? 'aucune') . ')';
             }
+            if ($par === null) {
+                $details['motif'] = 'validee_dans_la_console';
+                $chemin .= ' — validée dans la console du site';
+            }
             $this->audit->record([
                 'workspace_id' => $workspaceId,
-                'user_id' => (string) $par->id,
+                'user_id' => $par === null ? null : (string) $par->id,
                 'method' => 'proposition.' . $statut,
                 'path' => $chemin,
                 'status' => 200,

@@ -59,7 +59,7 @@ final class AppartenanceCible
             default => self::ILLISIBLE,
         };
         // Une fusion (ou son annulation) validée entre ces lectures a déplacé des lignes : rien n'est certain.
-        if ($etat === self::RETIREE && array_diff($apres = MemeEntreprise::de($ws, $entrepriseId), $fiches) + array_diff($fiches, $apres) !== []) {
+        if ($etat !== self::ILLISIBLE && array_diff($apres = MemeEntreprise::de($ws, $entrepriseId), $fiches) + array_diff($fiches, $apres) !== []) {
             return self::ILLISIBLE;
         }
 
@@ -138,6 +138,7 @@ final class AppartenanceCible
         $personnes = self::memesPersonnes($ws, $contactId, $famille);
         $l = DB::selectOne(
             'SELECT EXISTS (SELECT 1 FROM email_audiences WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL AND is_active AND refreshed_at IS NOT NULL) AS lisible,
+                    (SELECT refreshed_at FROM email_audiences WHERE workspace_id = ? AND id = ?) AS calcule_le,
                     EXISTS (SELECT 1 FROM audience_members WHERE workspace_id = ? AND audience_id = ?) AS peuplee,
                     EXISTS (SELECT 1 FROM audience_members WHERE workspace_id = ? AND audience_id = ? AND contact_id = ANY(?::bigint[]))
                  OR EXISTS (SELECT 1 FROM audience_members WHERE workspace_id = ? AND audience_id = ? AND company_id = ANY(?::bigint[])
@@ -145,7 +146,7 @@ final class AppartenanceCible
                     EXISTS (SELECT 1 FROM audience_members WHERE workspace_id = ? AND audience_id = ? AND company_id = ANY(?::bigint[])) AS famille_presente,
                     EXISTS (SELECT 1 FROM contacts c JOIN companies o ON o.id = c.company_id AND o.workspace_id = c.workspace_id AND o.deleted_at IS NULL
                              WHERE c.workspace_id = ? AND c.id = ANY(?::bigint[]) AND c.deleted_at IS NULL) AS retrouvee',
-            [$ws, $segment, $ws, $segment, $ws, $segment, $personnes, $ws, $segment, $famille, $ws, $segment, $famille, $ws, $personnes],
+            [$ws, $segment, $ws, $segment, $ws, $segment, $ws, $segment, $personnes, $ws, $segment, $famille, $ws, $segment, $famille, $ws, $personnes],
         );
 
         return match (true) {
@@ -154,8 +155,30 @@ final class AppartenanceCible
             // La fusion a mêlé une ligne « entreprise seule » et des lignes nommées : la première a pu cesser de valoir sans aucun retrait.
             $fusionnee && $l->famille_presente => self::ILLISIBLE,
             // Personne restée sur une fiche absorbée, sans homonyme lié (fusion ancienne) : le segment la nomme peut-être sous un autre identifiant.
-            default => $l->peuplee && ($l->retrouvee || ! $fusionnee) ? self::RETIREE : self::ILLISIBLE,
+            default => $l->peuplee && ($l->retrouvee || ! $fusionnee) && ! self::defusionneeDepuis($ws, $famille, (string) $l->calcule_le)
+                ? self::RETIREE : self::ILLISIBLE,
         };
+    }
+
+    /**
+     * Une fusion de la famille annulée depuis le calcul du segment ? Il a alors pu ne nommer que la fiche gardée. La date posée est celle de la FIN
+     * du calcul, qui a pu lire les fiches bien avant : la marge est la durée au-delà de laquelle un calcul est tenu pour abandonné. La date est
+     * celle lue avec les membres, pour qu'un recalcul intercalé ne blanchisse pas l'ancienne composition. Lu seulement avant un arrêt. Au doute : oui.
+     */
+    private static function defusionneeDepuis(string $ws, string $famille, string $calculeLe): bool
+    {
+        try {
+            // Sous-transaction : après une erreur, la transaction du départ reste utilisable pour retenir.
+            return DB::transaction(static fn (): bool => DB::selectOne(
+                'SELECT 1 AS x FROM fusions_fiches WHERE workspace_id = ? AND (garde_id = ANY(?::bigint[]) OR absorbee_id = ANY(?::bigint[]))
+                    AND annulee_at >= ?::timestamptz - make_interval(hours => ?) LIMIT 1',
+                [$ws, $famille, $famille, $calculeLe, SuiviCalcul::ABANDON_HEURES],
+            ) !== null);
+        } catch (\Throwable $e) {
+            report($e);
+
+            return true;
+        }
     }
 
     /** Retirer une étiquette efface sa ligne : son absence sur les fiches vivantes de la famille est un retrait certain. */

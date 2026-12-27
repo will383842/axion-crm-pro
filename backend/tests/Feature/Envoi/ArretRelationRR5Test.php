@@ -22,6 +22,7 @@ use App\Envoi\Sequence\ParametresExpedition;
 use App\Envoi\Sequence\RelationAvancee;
 use App\Envoi\Sequence\Sequenceur;
 use App\Envoi\Simulateur\FauxServeurEnvoi;
+use App\Services\Audiences\SuiviCalcul;
 use App\Socle\Espace\FonctionsEspace;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -655,6 +656,84 @@ test('JJ-G5 une seule personne retenue par un doute : l’écran la compte sans 
     expect($dit['code'])->toBe('cible_indisponible')->and($dit['message'])->toContain('1 personne')->toContain('fusion de fiches')->toContain('Personne n’est arrêté')
         ->not->toContain('indisponible ou vide')->and(mb_strlen($dit['message']))->toBeLessThanOrEqual(300);
     expect($blocage('+0 hour'))->toBeNull()->and($blocage('+1 hour'))->toBeNull();
+});
+
+/** Recalcul du segment : ses lignes remplacées, puis sa date posée. */
+function rr5Recalculer(string $ws, int $segment, DateTimeInterface $le, array ...$lignes): void
+{
+    DB::table('audience_members')->where('audience_id', $segment)->delete();
+    foreach ($lignes as [$e, $c]) {
+        DB::table('audience_members')->insert(['workspace_id' => $ws, 'audience_id' => $segment, 'company_id' => $e, 'contact_id' => $c]);
+    }
+    DB::table('email_audiences')->where('id', $segment)->update(['refreshed_at' => $le]);
+}
+
+/** Doublon fusionné, segment recalculé sans la ligne de l'absorbée, puis fusion annulée : [segment, fiche, contact, ligne gardée]. */
+function rr5Annulee(object $t, string $cle): array
+{
+    [[$gardee, $cGarde], [$absorbee, $cAbsorbe]] = rr5Deux($t, $cle);
+    rr5Homonymes($t->ws, $cGarde, $cAbsorbe);
+    $segment = rr5Segment($t->ws, [$gardee, $cGarde], [$absorbee, $cAbsorbe]);
+    rr5Cible($t, 'audience', (string) $segment);
+    expect(rr5Ou($t, $absorbee, $cAbsorbe))->toBe(AppartenanceCible::DEDANS);
+    rr5Fusionner($t->ws, $gardee, $absorbee);
+    rr5Recalculer($t->ws, $segment, now(), [$gardee, $cGarde]);
+    rr5Defusionner($t->ws);
+
+    return [$segment, $absorbee, $cAbsorbe, [$gardee, $cGarde]];
+}
+
+test('JJ-G6 segment calculé pendant une fusion ensuite annulée : on retient, puis dedans après recalcul', function () {
+    [$segment, $e, $c, $autre] = rr5Annulee($this, 'jj31');
+    expect(rr5Ou($this, $e, $c))->toBe(AppartenanceCible::ILLISIBLE);
+
+    rr5Recalculer($this->ws, $segment, now(), $autre, [$e, $c]);
+    expect(rr5Ou($this, $e, $c))->toBe(AppartenanceCible::DEDANS);
+});
+
+test('JJ-G7 absent d’un segment recalculé bien après l’annulation, ou sans aucune fusion : le retrait est certain', function () {
+    [$segment, $e, $c, $autre] = rr5Annulee($this, 'jj32');
+    rr5Recalculer($this->ws, $segment, now()->addHours(SuiviCalcul::ABANDON_HEURES - 1), $autre); // le calcul a pu commencer avant l'annulation
+    expect(rr5Ou($this, $e, $c))->toBe(AppartenanceCible::ILLISIBLE);
+    rr5Recalculer($this->ws, $segment, now()->addHours(SuiviCalcul::ABANDON_HEURES + 1), $autre);
+    expect(rr5Ou($this, $e, $c))->toBe(AppartenanceCible::RETIREE);
+
+    [$e2, $c2] = rr5Inscrit($this, 'a@zz-jj33.example.test');
+    expect(rr5Ou($this, $e2, $c2))->toBe(AppartenanceCible::RETIREE);
+});
+
+test('JJ-G8 la lecture du journal des fusions échoue : on retient, et la transaction reste utilisable', function () {
+    [$e, $c] = rr5Inscrit($this, 'a@zz-jj34.example.test');
+    rr5Cible($this, 'audience', (string) rr5Segment($this->ws, [F::fiche($this->ws, 'ZZ Autre membre'), null]));
+    $touche = false;
+    DB::beforeExecuting(function (string $sql) use (&$touche): void {
+        if (! $touche && str_contains($sql, 'annulee_at >=')) {
+            $touche = true;
+            DB::getPdo()->exec('SELECT 1/0');
+        }
+    });
+
+    expect(rr5Ou($this, $e, $c))->toBe(AppartenanceCible::ILLISIBLE)->and($touche)->toBeTrue()
+        ->and(DB::selectOne('SELECT 1 AS x')->x)->toBe(1);
+});
+
+test('JJ-F7 une fusion validée pendant un contrôle qui conclut « dedans » retient aussi', function () {
+    $liste = rr5Liste($this->ws);
+    [[$gardee], [$absorbee, $c]] = rr5Deux($this, 'jj35');
+    rr5Cible($this, 'liste', (string) $liste);
+    rr5Membre($this->ws, $liste, $absorbee);
+    expect(rr5Ou($this, $absorbee, $c))->toBe(AppartenanceCible::DEDANS);
+
+    $lectures = 0;
+    $fait = false;
+    // La fusion est validée APRÈS la lecture de la liste : juste avant que la famille soit relue.
+    DB::beforeExecuting(function (string $sql) use (&$lectures, &$fait, $gardee, $absorbee): void {
+        if (str_contains($sql, 'famille(demandee') && ++$lectures === 2) {
+            $fait = true;
+            rr5Fusionner($this->ws, $gardee, $absorbee);
+        }
+    });
+    expect(rr5Ou($this, $absorbee, $c))->toBe(AppartenanceCible::ILLISIBLE)->and($fait)->toBeTrue();
 });
 
 test('JJ-E erreur ou délai SQL au contrôle du départ : l’inscription reste active, aucun appel au serveur pour elle, les autres campagnes continuent', function (string $panne) {

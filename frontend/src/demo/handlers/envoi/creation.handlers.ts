@@ -540,6 +540,9 @@ export const handlers: HttpHandler[] = [
     if (etape === 2 && corps.sequence !== undefined && corps.sequence.length === 0) {
       return erreur(422, 'validation', 'Choisissez au moins un message.');
     }
+    if (etape === 2 && corps.sequence?.some((s, i) => i > 0 && s.delai_jours < 1)) {
+      return erreur(422, 'validation', 'Une relance part au moins 1 jour ouvré après le message précédent. Rien n’a été enregistré.');
+    }
     const contenu: ContenuEtape = { ...b.contenu, ...corps };
     // V2-36e : comme le serveur, public réseau et cible du CRM s'excluent ; `reseau: null` seul ne laisse aucune cible.
     if (corps.cible !== undefined || corps.reseau === null) delete contenu.reseau;

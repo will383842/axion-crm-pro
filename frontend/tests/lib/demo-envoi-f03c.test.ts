@@ -10,11 +10,11 @@ import { cleRoute, handlers } from '@/demo/handlers';
 
 const ORIGINE = 'http://localhost';
 
-async function appeler(methode: string, chemin: string, corps?: unknown) {
+async function appeler(methode: string, chemin: string, corps?: unknown, entetes: Record<string, string> = {}) {
   const init: RequestInit = { method: methode };
   if (corps !== undefined) {
     init.body = JSON.stringify(corps);
-    init.headers = { 'content-type': 'application/json' };
+    init.headers = { 'content-type': 'application/json', ...entetes };
   }
   const reponse = await getResponse(handlers, new Request(`${ORIGINE}/api/v1${chemin}`, init));
   expect(reponse, `${methode} ${chemin}`).toBeDefined();
@@ -207,5 +207,19 @@ describe('démo — séquences', () => {
     expect((await appeler('POST', '/envoi/sequences/seq-01/pause')).json).toMatchObject({ statut: 'en_pause', motif_pause: 'manuelle', peut_reprendre: true });
     expect((await appeler('POST', '/envoi/sequences/seq-01/reprise')).json).toMatchObject({ statut: 'active', motif_pause: null });
     expect((await appeler('POST', '/envoi/sequences/seq-04/reprise')).statut).toBe(409);
+  });
+});
+
+describe('démo — délai d’une relance', () => {
+  it('refuse comme le serveur une relance à moins de 1 jour, garde le premier message à 0', async () => {
+    const { json: cree } = await appeler('POST', '/envoi/brouillons', { nom: 'Essai délai' });
+    const etapes = (delais: number[]) => ({ sequence: delais.map((delai_jours, i) => ({ etape: i + 1, message_id: `msg-${i + 1}`, delai_jours })) });
+    const chemin = `/envoi/brouillons/${String(cree!['id'])}/etapes/2`;
+    for (const delais of [[0, 0], [0, 3, 0]]) {
+      const refus = await appeler('PUT', chemin, etapes(delais), { 'If-Match': String(cree!['version']) });
+      expect(refus.statut).toBe(422);
+      expect(refus.json!['message']).toBe('Une relance part au moins 1 jour ouvré après le message précédent. Rien n’a été enregistré.');
+    }
+    expect((await appeler('PUT', chemin, etapes([0, 1, 60]), { 'If-Match': String(cree!['version']) })).statut).toBe(200);
   });
 });

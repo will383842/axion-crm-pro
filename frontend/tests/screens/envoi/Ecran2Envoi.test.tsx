@@ -120,6 +120,8 @@ async function continuer(user: ReturnType<typeof userEvent.setup>, nom: RegExp) 
   await user.click(bouton);
 }
 
+const REFUS_DELAI = 'Une relance part au moins 1 jour ouvré après le message précédent.';
+
 describe('N8 — bornes de l’assistant', () => {
   it('avertit sur place d’un plafond au-dessus des boîtes ou non entier', async () => {
     const transport = http.get(api('/envoi/creation/contexte'), () =>
@@ -139,12 +141,12 @@ describe('N8 — bornes de l’assistant', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/nombre entier/);
   });
 
-  it('borne le délai comme le serveur (0 à 60), sans réécrire une valeur valable', async () => {
+  it('borne le délai d’une relance (1 à 60), sans réécrire une valeur valable', async () => {
     const { user } = await assistant();
     await continuer(user, /Continuer : message/);
     await user.click(await screen.findByRole('button', { name: /Ajouter une relance/ }));
     const delai = screen.getByLabelText('Délai en jours ouvrés');
-    expect(delai).toHaveAttribute('min', '0');
+    expect(delai).toHaveAttribute('min', '1');
     expect(delai).toHaveAttribute('max', '60');
     const remplacer = (v: string) => user.type(delai, v, { initialSelectionStart: 0, initialSelectionEnd: 5 });
     await remplacer('45');
@@ -153,6 +155,23 @@ describe('N8 — bornes de l’assistant', () => {
     expect(delai).toHaveValue(0);
     await remplacer('99');
     expect(delai).toHaveValue(60);
+  });
+
+  it('un délai de relance vidé ne passe pas à l’étape 3, et le refus est relié au champ', async () => {
+    const { user } = await assistant();
+    await continuer(user, /Continuer : message/);
+    await user.click(await screen.findByRole('button', { name: /Ajouter une relance/ }));
+    const delai = screen.getByLabelText('Délai en jours ouvrés');
+    await user.clear(delai);
+    await continuer(user, /Continuer : quand/);
+    expect(screen.getByRole('alert')).toHaveTextContent(REFUS_DELAI);
+    expect(delai).toHaveAccessibleDescription(REFUS_DELAI);
+    expect(delai).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.queryByRole('combobox', { name: 'Domaine d’envoi' })).not.toBeInTheDocument();
+    await user.type(delai, '60', { initialSelectionStart: 0, initialSelectionEnd: 5 });
+    expect(screen.queryByText(REFUS_DELAI)).not.toBeInTheDocument();
+    await continuer(user, /Continuer : quand/);
+    expect(await screen.findByRole('combobox', { name: 'Domaine d’envoi' })).toBeVisible();
   });
 });
 

@@ -578,6 +578,11 @@ test('planification : mensuelle le 4 (dimanche et lundi compris), reprise les au
 // ── Sous le rôle de production (axion_app, RLS forcée) ──────────────────────
 
 test('index : la passe prioritaire et la lecture par SIREN sont indexées sous axion_app (4,35 M de fiches)', function () {
+    // Les fiches semées puis annulées par les essais d'avant gonflent les index : le plus gonflé paraît cher, et le plan change avec
+    // l'ordre des fichiers. On part de pages et d'index propres, avant que cet essai ne touche la table.
+    StatistiquesPlanStables::rendre(mamProprio(), ['companies']);
+    mamProprio()->statement('REINDEX TABLE companies');
+
     $index = DB::selectOne(
         'SELECT i.indisvalid AS valide, pg_get_indexdef(i.indexrelid) AS def
            FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = ?',

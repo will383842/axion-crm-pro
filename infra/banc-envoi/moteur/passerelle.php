@@ -44,7 +44,7 @@ $sources = new Passerelle\Sources('/etc/axion-envoi/sources.json');
 
 // Outils du banc, hors contrat : ils n'existent pas dans la vraie passerelle.
 if ($_SERVER['REQUEST_URI'] === '/banc/pret') {
-    http_response_code(moteur('GET', '/api/check-liveness/')[0] === 200 ? 200 : 503);
+    http_response_code(moteur('GET', '/api/check-liveness/v1')[0] === 200 ? 200 : 503);
 
     return;
 }

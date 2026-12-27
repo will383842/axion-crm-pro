@@ -189,7 +189,7 @@ PHASES = {"base": base, "arret-depot": arret_depot, "arret-tient": arret_tient, 
 
 def main(phase="base"):
     if not attendre_pret():
-        print("ROUGE moteur ou passerelle muets")
+        print(f"ROUGE moteur ou passerelle muets (dernier code : {outil('pret')[0]})")
         return 1
     if phase == "base":
         print("FORME des réponses du moteur (jamais leur contenu) :\n" + outil("formes")[1])

@@ -2,6 +2,7 @@
  * Petites pièces communes à l'assistant et à l'éditeur de message : bloc
  * d'étape, interrupteur, puces, jauge, liste de contrôles.
  */
+import { Link } from '@tanstack/react-router';
 import { useId, type ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, XCircle } from 'lucide-react';
 import { Button, cn, type ButtonProps } from '@/components/ui';
@@ -160,6 +161,11 @@ export function ListeControles({
           <span className="min-w-0 flex-1 text-sm text-slate-900">
             {c.libelle}
             {c.detail ? <span className="mt-0.5 block text-xs text-slate-600">{c.detail}</span> : null}
+            {c.code === 'identite_expediteur' && c.etat !== 'ok' ? (
+              <Link to="/envoi/reglages/identite" className="mt-1 inline-block text-xs font-medium text-produit underline">
+                Compléter l’identité de l’expéditeur
+              </Link>
+            ) : null}
           </span>
           <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-xs font-medium', TONS[c.etat])}>{MOTS[c.etat]}</span>
         </li>

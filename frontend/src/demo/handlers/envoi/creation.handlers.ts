@@ -479,7 +479,7 @@ export const handlers: HttpHandler[] = [
   http.get(api('/envoi/creation/contexte'), async () => {
     await delai();
     // La démo simule un envoi qui sait tout appliquer (comportement d'avant B8-F) ; le vrai serveur rend faux tant qu'il refuse ces réglages.
-    return HttpResponse.json({ maintenant: MAINTENANT_ISO, fuseau: 'Europe/Paris', capacites: { ab: !envoiFerme(), boites: !envoiFerme(), plafond: !envoiFerme() }, champs: CHAMPS_DEMO, corps_propose: CORPS_PROPOSE_DEMO });
+    return HttpResponse.json({ maintenant: MAINTENANT_ISO, fuseau: 'Europe/Paris', capacites: { ab: !envoiFerme(), boites: !envoiFerme(), plafond: !envoiFerme() }, champs: CHAMPS_DEMO, corps_propose: CORPS_PROPOSE_DEMO, rythme: { domaine: 'prospection-a.example', par_jour: 80, jours: Array<number>(20).fill(80) } });
   }),
 
   http.get(api('/envoi/creation/destinataires-exemples'), async () => {

@@ -3,6 +3,7 @@
 namespace App\Envoi\Campagnes;
 
 use App\Envoi\Chauffe\GardeChauffe;
+use App\Envoi\Depot\DepotSocle;
 use App\Envoi\JourEnvoi;
 use App\Envoi\Sequence\JoursOuvres;
 use App\Envoi\Sequence\SourceExpeditionDb;
@@ -19,7 +20,39 @@ use Illuminate\Support\Facades\DB;
  */
 final class BorneDomaine
 {
-    public function __construct(private readonly GardeChauffe $garde, private readonly SourceExpeditionDb $expedition) {}
+    public function __construct(private readonly GardeChauffe $garde, private readonly SourceExpeditionDb $expedition, private readonly DepotSocle $socle) {}
+
+    /**
+     * Ce qu'une campagne peut envoyer par jour d'envoi, à partir d'aujourd'hui : le plus petit du plafond de l'espace, du quota du
+     * domaine et de la somme des quotas des boîtes, la chauffe avançant d'un jour à chaque jour d'envoi. Estimation d'écran : les
+     * envois des autres campagnes, les freins à venir et les reculs ne sont pas anticipés. Sans boîte choisie : le domaine par défaut.
+     *
+     * @param  list<string>  $ids
+     * @return array{domaine: string, par_jour: int, jours: list<int>}|null null : aucune boîte active, ou plusieurs domaines
+     */
+    public function rythme(string $ws, array $ids, DateTimeImmutable $maintenant, int $nombre = 20): ?array
+    {
+        return WorkspaceContext::run($ws, function () use ($ws, $ids, $maintenant, $nombre): ?array {
+            if ($ids === []) {
+                $ids = array_column($this->expedition->boitesActivesDuDomaine($ws, $this->domaineParDefaut($ws)), 'id');
+            }
+            $boites = DB::table('envoi_boites')->where('workspace_id', $ws)->whereIn('id', $ids)->where('etat', 'active')->get(['id', 'adresse']);
+            $domaines = array_values(array_unique($boites->map(static fn (\stdClass $b): string => self::domaineDe((string) $b->adresse))->all()));
+            if (count($domaines) !== 1) {
+                return null;
+            }
+            $espace = min((int) config('envoi.plafond_jour'), $this->socle->plafondEspace($ws), $this->socle->plafondDur($ws));
+            $freins = $this->garde->freinsDesLimites($ws, $maintenant);
+            $jour = JourEnvoi::de($maintenant);
+            $jours = [];
+            for ($k = 0; $k < $nombre; $k++) {
+                $limites = array_values($boites->map(fn (\stdClass $b): array => $this->garde->limites($ws, (string) $b->id, (string) $b->adresse, $jour, $freins['humain'], $freins['part'], $k))->all());
+                $jours[] = max(0, min([$espace, array_sum(array_column($limites, 'boite')), ...array_column($limites, 'domaine')]));
+            }
+
+            return ['domaine' => $domaines[0], 'par_jour' => $jours[0], 'jours' => $jours];
+        });
+    }
 
     /**
      * Domaine et quota du jour des boîtes choisies (le plus strict d'entre elles) ; null : aucune boîte, ou boîtes qui ne désignent

@@ -88,6 +88,18 @@ final class Inscriptions
         });
     }
 
+    /**
+     * Arrête les inscriptions actives des collègues (motif « entreprise »), sans trace d'événement : ils n'ont rien écrit.
+     *
+     * @param  list<int>  $entreprises
+     */
+    public function arreterCollegues(string $ws, array $entreprises, DateTimeImmutable $maintenant): int
+    {
+        return DB::transaction(fn (): int => $this->arreter($ws, array_values(DB::table('envoi_inscriptions')->where('workspace_id', $ws)
+            ->whereIn('entreprise_id', $entreprises)->where('statut', 'active')->orderBy('id')->lockForUpdate()->pluck('id')
+            ->map(fn ($v): string => (string) $v)->all()), Evenement::MOTIF_ENTREPRISE, $maintenant));
+    }
+
     /** Ajout seul, idempotent (une ligne par inscription et par événement). */
     public static function tracer(string $ws, \stdClass $ins, string $evenement, DateTimeImmutable $maintenant): void
     {

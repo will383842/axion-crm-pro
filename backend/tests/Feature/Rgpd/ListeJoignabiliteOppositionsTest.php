@@ -192,3 +192,50 @@ test('oppositions illisibles : aucune fiche n’est dite joignable', function ()
     $tel = F::fiche($this->ws, 'ZZ TEL', ['joignabilite' => Joignabilite::SANS_EMAIL_AVEC_TELEPHONE, 'phone' => '+33199000030']);
     expect($this->getJson("/api/v1/companies/{$tel}")->assertOk()->json('joignabilite'))->toBe(Joignabilite::SANS_CONTACT);
 });
+
+/** @return list<list<string>> lignes du fichier exporté, en-tête exclu */
+function ljoExport(object $t, string $query = ''): array
+{
+    $csv = $t->get("/api/v1/companies/export?{$query}")->assertOk()->streamedContent();
+    $flux = fopen('php://memory', 'w+');
+    fwrite($flux, substr($csv, 3)); // BOM
+    rewind($flux);
+    $lignes = [];
+    while (($l = fgetcsv($flux)) !== false) {
+        $lignes[] = $l;
+    }
+
+    return array_slice($lignes, 1);
+}
+
+test('personne à la corbeille : la liste, la fiche et l’export disent la même chose', function () {
+    $f = F::fiche($this->ws, 'ZZ SEULE', ['joignabilite' => Joignabilite::EMAIL_VALIDE, 'best_email_confidence' => 'A']);
+    $p = F::contact($this->ws, $f, 'Ada', 'A', ['deleted_at' => now(), 'email' => 'ada@zz-seule.example.test']);
+    $tel = F::fiche($this->ws, 'ZZ STANDARD', ['joignabilite' => Joignabilite::EMAIL_VALIDE, 'phone' => '+33199000040']);
+    F::contact($this->ws, $tel, 'Bob', 'B', ['deleted_at' => now(), 'email' => 'bob@zz-standard.example.test']);
+    $garde = ljoFiche($this->ws, 'ZZ GARDEE');
+    F::contact($this->ws, $garde, 'Cyd', 'C', ['deleted_at' => now(), 'email' => 'cyd@zz-gardee.example.test']);
+
+    $fiche = fn (int $id): ?string => $this->getJson("/api/v1/companies/{$id}")->assertOk()->json('joignabilite');
+    expect(ljoNoms($this, 'email_valide'))->toBe(['ZZ GARDEE'])
+        ->and($fiche($f))->toBe(Joignabilite::SANS_CONTACT)
+        ->and($fiche($tel))->toBe(Joignabilite::SANS_EMAIL_AVEC_TELEPHONE)
+        ->and($fiche($garde))->toBe(Joignabilite::EMAIL_VALIDE)
+        ->and(array_column(ljoExport($this, 'filter[joignabilite]=email_valide'), 1))->toBe(['ZZ GARDEE']);
+
+    // Sans filtre, la fiche sort toujours, sans la personne ni la note tirée de son adresse.
+    $seule = collect(ljoExport($this))->firstWhere(1, 'ZZ SEULE');
+    expect([$seule[7], $seule[8], $seule[12]])->toBe(['', '', ''])
+        // Rien n'est effacé : la personne reste à la corbeille, avec ses données, et l'état enregistré ne bouge pas.
+        ->and(DB::table('contacts')->where('id', $p)->whereNotNull('deleted_at')->value('email'))->toBe('ada@zz-seule.example.test')
+        ->and(DB::table('companies')->where('id', $f)->value('joignabilite'))->toBe(Joignabilite::EMAIL_VALIDE);
+});
+
+test('export filtré « avec téléphone » : une fiche que la liste écarte n’y est pas', function () {
+    $sans = ['joignabilite' => Joignabilite::SANS_EMAIL_AVEC_TELEPHONE];
+    F::fiche($this->ws, 'ZZ LIBRE', $sans + ['phone' => '+33199000041']);
+    F::fiche($this->ws, 'ZZ OPPOSE', $sans + ['phone' => '+33199000042']);
+    F::opposerNumero($this->ws, '+33199000042');
+
+    expect(array_column(ljoExport($this, 'filter[joignabilite]=sans_email_avec_telephone'), 1))->toBe(['ZZ LIBRE']);
+});

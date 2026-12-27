@@ -158,7 +158,7 @@ class CollecteSitesController extends ApiController
         $this->siteOu404($espace, $site);
         [$limite, $page] = $this->pagination($r);
         $lignes = DB::table('collecte_passages')->where('workspace_id', $espace)->where('site_id', $site)
-            ->orderByDesc('debut_le')->offset(($page - 1) * $limite)->limit($limite)
+            ->orderByDesc('debut_le')->orderByDesc('id')->offset(($page - 1) * $limite)->limit($limite)
             ->get(['id', 'systeme', 'recette_version', 'mode', 'moteur', 'declencheur', 'debut_le', 'fin_le', 'issue', 'compteurs', 'motif_arret']);
 
         return response()->json(['data' => $lignes, 'page' => $page, 'limite' => $limite]);

@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Imap;
 
+use App\Envoi\Temoins\DossierVerifiable;
 use Carbon\CarbonImmutable;
 use Closure;
 use DateTimeImmutable;
@@ -34,7 +35,7 @@ use Webklex\PHPIMAP\Message;
  * Les identifiants ne sont JAMAIS dans le dépôt : `$parametres` vient du gestionnaire de secrets. TLS vérifié
  * toujours. Lecture bornée : `RFC822.SIZE` d'abord, seuil MAX_OCTETS, lot limité.
  */
-final class LecteurBoiteWebklex implements LecteurBoite
+final class LecteurBoiteWebklex implements DossierVerifiable, LecteurBoite
 {
     /** Au-delà : message écarté (« à rattacher », sans effet), jamais téléchargé. */
     public const MAX_OCTETS = 262_144;
@@ -51,6 +52,9 @@ final class LecteurBoiteWebklex implements LecteurBoite
     private ?ImapProtocol $protocole = null;
 
     private bool $examine = false;
+
+    /** Nom du dossier tel que la liste du serveur l'écrit (un nom accentué y est codé en UTF-7 IMAP). */
+    private ?string $dossierServeur = null;
 
     private ?Config $config = null;
 
@@ -69,6 +73,23 @@ final class LecteurBoiteWebklex implements LecteurBoite
         if (! in_array($parametres['encryption'] ?? 'ssl', self::CHIFFREMENTS, true)) {
             throw new InvalidArgumentException('Chiffrement IMAP imposé : ssl, tls ou starttls.');
         }
+    }
+
+    public function dossierExiste(): bool
+    {
+        // Webklex n'a aucune exception propre au « dossier inexistant » (EXAMINE refusé n'en lève pas) : on demande la LISTE.
+        return $this->protege(function (): bool {
+            $dossiers = (array) $this->protocole()->folders('', '*')->data();
+            foreach ([$this->dossier, (string) mb_convert_encoding($this->dossier, 'UTF7-IMAP', 'UTF-8')] as $nom) {
+                if (isset($dossiers[$nom])) {
+                    $this->dossierServeur = $nom;
+
+                    return true;
+                }
+            }
+
+            return false;
+        });
     }
 
     public function uidValidity(string $boite): int
@@ -295,7 +316,10 @@ final class LecteurBoiteWebklex implements LecteurBoite
     /** @return array<string, mixed> */
     private function examiner(): array
     {
-        $reponse = $this->protocole()->examineFolder($this->dossier); // EXAMINE : lecture seule
+        $reponse = $this->protocole()->examineFolder($this->dossierServeur ?? $this->dossier); // EXAMINE : lecture seule
+        if ($reponse->getErrors() !== []) {
+            throw new RuntimeException('Dossier non ouvert.'); // la bibliothèque ne lève rien sur un refus
+        }
         $etat = $reponse->data();
         $this->examine = true;
 

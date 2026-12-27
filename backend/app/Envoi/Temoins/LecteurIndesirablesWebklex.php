@@ -7,12 +7,11 @@ use App\Envoi\Imap\LecteurBoiteWebklex;
 use Closure;
 use DateTimeImmutable;
 use RuntimeException;
-use Throwable;
 
 /**
  * Lecteur réel : s'appuie sur {@see LecteurBoiteWebklex} (EXAMINE + BODY.PEEK[], jamais d'écriture) sur chaque dossier
- * d'indésirables possible du fournisseur. L'hôte vient UNIQUEMENT de {@see HotesTemoins} (refus sinon). Un dossier absent
- * chez ce fournisseur est sauté ; si AUCUN dossier n'a pu être lu, c'est une panne (exception), jamais « vide ».
+ * d'indésirables possible du fournisseur. L'hôte vient UNIQUEMENT de {@see HotesTemoins} (refus sinon). Seul un dossier que le
+ * serveur dit NE PAS AVOIR ({@see DossierVerifiable}) est sauté : toute erreur est une panne, comme l'absence de tous les dossiers.
  */
 final class LecteurIndesirablesWebklex implements LecteurIndesirables
 {
@@ -36,17 +35,16 @@ final class LecteurIndesirablesWebklex implements LecteurIndesirables
         $ids = [];
         $lu = false;
         foreach (HotesTemoins::pour($acces->fournisseur)['dossiers'] as $dossier) {
-            try {
-                $lecteur = $this->fabrique !== null
-                    ? ($this->fabrique)($acces, $dossier)
-                    : new LecteurBoiteWebklex(['host' => $acces->hote, 'port' => 993, 'encryption' => 'ssl', 'username' => $acces->adresse, 'password' => $acces->motDePasse], 'temoin', $dossier);
-                $lot = $lecteur->lire('temoin', 0, $depuis, self::LIMITE);
-            } catch (Throwable) {
-                continue; // dossier inexistant chez ce fournisseur (nom différent) : on essaie le suivant
+            $lecteur = $this->fabrique !== null
+                ? ($this->fabrique)($acces, $dossier)
+                : new LecteurBoiteWebklex(['host' => $acces->hote, 'port' => 993, 'encryption' => 'ssl', 'username' => $acces->adresse, 'password' => $acces->motDePasse], 'temoin', $dossier);
+            if ($lecteur instanceof DossierVerifiable && ! $lecteur->dossierExiste()) {
+                continue; // nom différent chez ce fournisseur : on essaie le suivant
             }
+            $lot = $lecteur->lire('temoin', 0, $depuis, self::LIMITE);
             $lu = true;
             // Les UID sont lus par ordre croissant et la page est coupée AVANT le filtre de date : on pagine tant que
-            // `suite` est vrai, pour atteindre les messages récents. Une panne en cours de route remonte (hors du try).
+            // `suite` est vrai, pour atteindre les messages récents. Une panne en cours de route remonte.
             for ($page = 1; ; $page++) {
                 foreach ($lot->messages as $m) {
                     if ($m->messageId !== null && $m->ecarte === null) {

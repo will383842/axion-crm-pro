@@ -3,11 +3,14 @@
 namespace Tests\Support;
 
 use App\Envoi\Depot\DepotSocleDb;
+use App\Envoi\EmpreinteTemoin;
 use App\Envoi\FeuVert\DepotPreuves;
 use App\Envoi\JourEnvoi;
 use App\Envoi\Temoins\DepotAccesTemoins;
 use App\Envoi\Temoins\HotesTemoins;
+use App\Envoi\Temoins\ReleveTemoins;
 use App\Support\WorkspaceContext;
+use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
 
 /** Test seulement : une décision « accorde » (ou « retire ») consignée, pour les tests qui sortent du mode témoins sans éprouver le feu vert. */
@@ -38,14 +41,36 @@ final class AccordFeuVert
         }
         WorkspaceContext::run($ws, function () use ($ws): void {
             foreach (DepotSocleDb::FOURNISSEURS_TEMOINS as $i => $f) {
-                DB::table('envoi_temoins')->insert(['workspace_id' => $ws, 'empreinte' => str_repeat(dechex($i + 1), 64), 'fournisseur' => $f]);
+                $adresse = 'temoin' . array_search($f, array_keys(HotesTemoins::LISTE), true) . '@example.test';
+                DB::table('envoi_temoins')->insert(['workspace_id' => $ws, 'empreinte' => EmpreinteTemoin::pourDecision($adresse), 'fournisseur' => $f]);
                 foreach ([0, 1, 2] as $recul) {
                     self::journee($ws, $f, $recul);
                 }
             }
             DB::statement("INSERT INTO envoi_attestations_serveur_reel (workspace_id, geste, auteur, motif, le) VALUES (?, 'atteste', 'test', 'Serveur fictif de test', now() - interval '1 hour')", [$ws]);
         });
+        self::prouverLectures($ws);
         app(DepotPreuves::class)->ajouter($ws, 'manuel.arrivee_boite', 'Preuve de test, réf. exemple-01', 'test');
+    }
+
+    /** Preuve de lecture (celle qu'écrit la relève) pour le dernier accès de chaque témoin en lecture automatique, `$recul` jours plus tôt. */
+    public static function prouverLectures(string $ws, int $recul = 0, ?DateTimeImmutable $le = null): void
+    {
+        $jour = JourEnvoi::de($le)->modify((-$recul) . ' days');
+        foreach (app(DepotAccesTemoins::class)->listerAvecPannes($ws)['acces'] as $a) {
+            if (! HotesTemoins::lectureHumaine($a->fournisseur)) {
+                (new DepotSocleDb)->journaliser($ws, ReleveTemoins::PREUVE, ReleveTemoins::AUTEUR, ['acces' => $a->numero, 'fournisseur' => $a->fournisseur], $jour);
+            }
+        }
+    }
+
+    /** Les témoins inscrits par un test reçoivent l'empreinte de la boîte dont l'accès est déposé, et ces accès sont prouvés lus. */
+    public static function lierEtProuver(string $ws): void
+    {
+        foreach (app(DepotAccesTemoins::class)->listerAvecPannes($ws)['acces'] as $a) {
+            WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins')->where('workspace_id', $ws)->where('fournisseur', $a->fournisseur)->update(['empreinte' => $a->empreinteTemoin]));
+        }
+        self::prouverLectures($ws);
     }
 
     /** @param  array<string, mixed>  $valeurs  ce que la saisie change par rapport à une journée verte */

@@ -9,6 +9,7 @@ import { Button, PageHeader } from '@/components/ui';
 import { useEnregistrerIdentite, useIdentite, type Identite } from '@/features/envoi/conformite/composants/api';
 import { Annonce, Bloc, CLASSE_BOUTON_MOBILE, CLASSE_CHAMP, Etat, Etiquette, messageDErreur } from '@/features/envoi/conformite/composants/commun';
 import { OngletsReglages } from './OngletsReglages';
+import { LONGUEURS, manquantsIdentite, refusIdentite, texteArt14Propose } from './identite';
 
 function Formulaire({ initiale }: { initiale: Identite }) {
   const id = useId();
@@ -17,8 +18,16 @@ function Formulaire({ initiale }: { initiale: Identite }) {
   const enregistrer = useEnregistrerIdentite();
   useEffect(() => setBrouillon(initiale), [initiale]);
 
+  const manque = manquantsIdentite(initiale);
+  const proposition = texteArt14Propose(brouillon.raison_sociale);
+
   async function valider() {
     setMessage(null);
+    const refus = refusIdentite(brouillon);
+    if (refus !== null) {
+      setMessage({ texte: refus, ton: 'erreur' });
+      return;
+    }
     try {
       await enregistrer.mutateAsync(brouillon);
       setMessage({ texte: 'Identité enregistrée.', ton: 'ok' });
@@ -29,6 +38,11 @@ function Formulaire({ initiale }: { initiale: Identite }) {
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
+      {manque.length > 0 ? (
+        <p role="alert" className="rounded-lg bg-amber-50 px-4 py-2 text-sm text-amber-900 lg:col-span-2">
+          Il manque {manque.join(', ')} : rien ne partira tant que ce n’est pas enregistré.
+        </p>
+      ) : null}
       <Bloc titre="Qui écrit" icone={<UserRound className="h-5 w-5" />}>
         <div className="space-y-3">
           <div>
@@ -48,20 +62,32 @@ function Formulaire({ initiale }: { initiale: Identite }) {
             <Etiquette htmlFor={`${id}-sig`}>Signature</Etiquette>
             <input id={`${id}-sig`} value={brouillon.signature} onChange={(e) => setBrouillon({ ...brouillon, signature: e.target.value })} className={CLASSE_CHAMP} />
           </div>
-          <Button loading={enregistrer.isPending} className={CLASSE_BOUTON_MOBILE} onClick={() => void valider()}>
-            Enregistrer
-          </Button>
-          <Annonce message={message?.texte ?? null} ton={message?.ton ?? 'ok'} />
         </div>
       </Bloc>
 
       <Bloc titre="Bloc d’information (art. 14)" icone={<ShieldCheck className="h-5 w-5" />}>
-        <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Sous chaque message</p>
-        <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-700">{initiale.bloc_information}</p>
+        <Etiquette htmlFor={`${id}-art14`}>Texte placé sous chaque message (obligatoire)</Etiquette>
+        <textarea id={`${id}-art14`} rows={9} maxLength={LONGUEURS.bloc_information} value={brouillon.bloc_information} onChange={(e) => setBrouillon({ ...brouillon, bloc_information: e.target.value })} className={`${CLASSE_CHAMP} h-auto py-2 md:h-auto`} />
+        {brouillon.bloc_information.trim() === '' ? (
+          <details className="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
+            <summary className="cursor-pointer font-semibold text-slate-900">Voir un texte proposé</summary>
+            <p className="mt-2 whitespace-pre-line">{proposition}</p>
+            <p className="mt-2">Ce n’est qu’une proposition : relisez-la, complétez les passages entre crochets, puis enregistrez.</p>
+            <Button variant="secondary" className="mt-2" onClick={() => setBrouillon({ ...brouillon, bloc_information: proposition })}>
+              Reprendre ce texte dans le champ
+            </Button>
+          </details>
+        ) : null}
         <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-700">
           <li>Aucun clic n’est suivi : les liens de vos messages ne sont pas modifiés.</li>
         </ul>
       </Bloc>
+      <div className="space-y-2 lg:col-span-2">
+        <Button loading={enregistrer.isPending} className={CLASSE_BOUTON_MOBILE} onClick={() => void valider()}>
+          Enregistrer
+        </Button>
+        <Annonce message={message?.texte ?? null} ton={message?.ton ?? 'ok'} />
+      </div>
     </div>
   );
 }

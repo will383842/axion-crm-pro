@@ -84,6 +84,12 @@ paths:
                   verifie_le:
                     description: Dernier relevé de santé reçu ; nul tant qu'aucun relevé n'existe.
                     oneOf: [{ $ref: './commun.yaml#/components/schemas/Horodatage' }, { type: 'null' }]
+                  serveur_en_pause:
+                    description: |
+                      Pause du serveur d'envoi, d'après la dernière commande connue du CRM (champ facultatif, ajouté de façon compatible). Distincte de
+                      `pauses` : lever ces dernières ne reprend pas le serveur, seule la commande locale `envoi:reprendre` le fait.
+                    type: string
+                    enum: ['non', 'oui', 'inconnu']
                   pauses:
                     description: Pauses d'envoi actives (champ facultatif, ajouté de façon compatible). Aucune = liste vide.
                     type: array

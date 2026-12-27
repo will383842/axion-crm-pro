@@ -51,6 +51,10 @@ class ContactsGestesController extends ConsoleController
         $actuel = WorkspaceContext::run($workspaceId, fn () => Contact::query()->where('workspace_id', $workspaceId)->find((int) $contactId));
         if ($actuel !== null) {
             $this->refuserSiVersionPerimee($request, $actuel);
+            $champs = MasquageCoordonnees::sansRenvoisMasques($champs, ['email' => $actuel->email, 'phone' => $actuel->phone]);
+        }
+        if (MasquageCoordonnees::porteUnMasque($champs)) {
+            return response()->json(['error' => 'coordonnee_masquee', 'message' => MasquageCoordonnees::MESSAGE_MASQUE], 422);
         }
 
         $r = WorkspaceContext::run($workspaceId, fn () => (new GestesContact)->modifier(

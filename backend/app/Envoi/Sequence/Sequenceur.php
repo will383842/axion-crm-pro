@@ -148,6 +148,7 @@ final class Sequenceur
         private ?LecteurVariables $variables = null,
         private ?RelationAvancee $relation = null,
         private readonly ?ChoixBoite $choixBoite = null,
+        private readonly GardeLiens $liens = new GardeLiens,
     ) {}
 
     /** @var list<array{0: string, 1: array<string, mixed>}> alertes critiques en attente du COMMIT de la transaction en cours */
@@ -614,7 +615,7 @@ final class Sequenceur
             $variables,
         ));
         // ENV-L5B : sur le message FINAL, à chaque départ. Refus = transaction défaite, inscription reportée, jamais écartée.
-        (new GardeLiens)->exiger($ws, $ins, $rang, $brut, $domaine, $variables);
+        $this->liens->exiger($ws, $ins, $rang, $brut, $domaine, $variables);
         // Art. 14 : le message final porte-t-il la mention ? Relu à la livraison pour dater `first_info_at`.
         if ($mention !== null) {
             InformationDonnee::noterDepart($ws, $cle, $fiche->email, $brut, $mention, $maintenant);
@@ -668,11 +669,13 @@ final class Sequenceur
      */
     private function entrepriseArretee(string $ws, int $entrepriseId, string $inscriptionId): bool
     {
-        $arretee = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('entreprise_id', $entrepriseId)
+        $famille = MemeEntreprise::de($ws, $entrepriseId); // fiches fusionnées comprises
+
+        $arretee = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('entreprise_id', $famille)
             ->where('id', '<>', $inscriptionId)->where('statut', 'arretee')
             ->whereIn('motif_arret', [Evenement::REPONSE, Evenement::OPPOSITION, Evenement::MOTIF_GARDE_OPPOSITION, Evenement::MOTIF_ENTREPRISE])->exists();
 
-        return $arretee || DB::table('envoi_inscriptions_evenements')->where('workspace_id', $ws)->where('entreprise_id', $entrepriseId)
+        return $arretee || DB::table('envoi_inscriptions_evenements')->where('workspace_id', $ws)->whereIn('entreprise_id', $famille)
             ->where('inscription_id', '<>', $inscriptionId)->whereIn('evenement', Evenement::PROPAGENT_A_L_ENTREPRISE)->exists();
     }
 

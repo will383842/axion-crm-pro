@@ -3,6 +3,7 @@
 namespace App\Envoi\Temoins;
 
 use App\Envoi\Chauffe\DepotChauffe;
+use App\Envoi\Chauffe\Freins;
 use App\Envoi\Contrat\ConsultationAcceptation;
 use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Contrat\ResultatInjection;
@@ -11,10 +12,12 @@ use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\Exceptions\InjectionIncertaine;
 use App\Envoi\Exceptions\RefusDefinitifServeur;
+use App\Envoi\FeuVert\RaisonsDeRetenue;
 use App\Envoi\JourEnvoi;
 use App\Envoi\Sequence\DemandeComposition;
 use App\Envoi\Sequence\RegistreInjectionsSequence;
 use App\Envoi\Sequence\SourceExpeditionDb;
+use App\Envoi\Serveur\PauseServeur;
 use App\Envoi\Serveur\ServeurEnvoiRefuse;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -49,6 +52,8 @@ final class EssaiTemoins
         private readonly DepotSocle $depot,
         private readonly DepotAccesTemoins $acces,
         private readonly SourceExpeditionDb $expedition,
+        private readonly RaisonsDeRetenue $raisons,
+        private readonly PauseServeur $pause,
     ) {}
 
     /**
@@ -107,7 +112,7 @@ final class EssaiTemoins
                 $r = ResultatInjection::incertain(JourEnvoi::de()->modify('+1 day'));
             }
             if (! $r->accepte && ! $r->incertain) {
-                return ['reporté', 'hors de 8 h à 19 h, plafond du jour, pause, frein, ou serveur sans contrôle récent (envoi:sante). Relancer.'];
+                return ['reporté', $this->raisonDuReport($ws, $domaine)];
             }
             $this->noterParti($ws, $messageId, $inj['id'], $a->adresse);
 
@@ -121,6 +126,24 @@ final class EssaiTemoins
 
             return ['non envoyé', 'identité de l’espace, domaine de prospection, boîte active ou réglage de désinscription à vérifier (' . class_basename($e) . ').'];
         }
+    }
+
+    /** La vraie raison, relue après coup : points rouges d'abord (relancer n'y changerait rien), puis ce qui passe avec le temps ou un geste. */
+    private function raisonDuReport(string $ws, string $domaine): string
+    {
+        $maintenant = now()->toDateTimeImmutable();
+        $chauffe = new DepotChauffe;
+        $locales = $this->pause->pausesLocales($ws, $maintenant);
+        $raisons = array_filter([
+            ...array_map(static fn (string $r): string => explode(' : ', $r, 2)[0], $this->raisons->pour($ws)),
+            Freins::dansFenetreEnvoi($maintenant) ? null : 'hors de la plage d’envoi, 8 h à 19 h (heure de Paris)',
+            Freins::santeSilencieuse($chauffe->dernierBattement(), $maintenant) ? 'serveur sans contrôle récent (envoi:sante)' : null,
+            $locales === [] ? null : 'pause active : ' . implode(', ', $locales),
+            $chauffe->domaineEnPause($ws, $domaine) === null ? null : 'domaine d’envoi en pause',
+            $this->pause->consigne($ws),
+        ]);
+
+        return $raisons === [] ? 'plafond du jour atteint, réponses en attente de traitement, ou serveur d’envoi qui fait attendre (s’il se dit en pause : envoi:reprendre, qui lève aussi « Tout arrêter »). Relancer.' : implode(' ; ', $raisons);
     }
 
     /**

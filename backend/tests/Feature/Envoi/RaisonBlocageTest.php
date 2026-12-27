@@ -5,7 +5,9 @@ use App\Envoi\Campagnes\RaisonBlocage;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
+use App\Envoi\Gardes\EnvoiAutorise;
 use App\Support\WorkspaceContext;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -265,4 +267,61 @@ test('rbl 8 lecture seule : lire ne change aucune ligne (campagnes, matérialisa
     $etat = $avant();
     (new LectureCampagnes)->liste($ws, null, null, 1, 100);
     expect($avant())->toBe($etat);
+});
+
+/* ───────── Recette D4 : domaine trop récent, reports de la passerelle, autre raison ───────── */
+
+function rblDomaine(string $ws, string $acheteLe): void
+{
+    DB::table('envoi_domaines')->insert(['workspace_id' => $ws, 'nom' => 'rbl.example.test', 'achete_le' => $acheteLe, 'flux' => 'prospection']);
+    DB::table('envoi_boites')->insert(['workspace_id' => $ws, 'adresse' => 'boite@rbl.example.test', 'hote' => 'imap.example.test', 'port' => 587, 'identifiants_chiffres' => 'x']);
+    DB::table('envoi_controles_dns')->insert(['workspace_id' => $ws, 'domaine' => 'rbl.example.test', 'controle_le' => now()->format('c'), 'pret' => true, 'pause' => false]);
+}
+
+/** Une inscription active de la séquence dont le message courant est reporté (ou parti) pour ce motif. */
+function rblMessage(string $ws, string $seq, string $statut, ?string $motif, string $le): void
+{
+    $id = (string) Str::uuid();
+    DB::statement('SET session_replication_role = replica');
+    DB::table('envoi_inscriptions')->insert(['id' => $id, 'workspace_id' => $ws, 'sequence_id' => $seq, 'contact_id' => random_int(1, 999999), 'entreprise_id' => 1,
+        'empreinte_adresse' => hash('sha256', $id), 'prochaine_echeance' => now()->addDay(), 'version_figee' => json_encode(['etapes' => [[]]])]);
+    DB::table('envoi_messages')->insert(['workspace_id' => $ws, 'inscription_id' => $id, 'etape' => 1, 'statut' => $statut, 'refus' => $motif, 'message_id' => "<{$id}@rbl.example.test>", 'maj_le' => $le]);
+    DB::statement('SET session_replication_role = origin');
+}
+
+test('rbl D4 : un domaine trop récent est dit, avec la date à laquelle il sera prêt (fiche et liste)', function (string $mode) {
+    $ws = rblEspace();
+    $achat = CarbonImmutable::now('Europe/Paris')->subDays(3);
+    rblDomaine($ws, $achat->format('Y-m-d'));
+    [$id] = rblCampagne($ws, 'en_cours', 'terminee:1', false, false, 'reprise');
+
+    [$fiche, $liste] = rblVu($mode, $ws, $id);
+    expect($fiche['code'])->toBe('domaine_trop_recent')
+        ->and($fiche['message'])->toContain($achat->addDays(21)->format('d/m/Y'))->toContain('rbl.example.test')
+        ->and($liste)->toBe($fiche);
+})->with(RBL_MODES);
+
+test('rbl D4 : derniers messages reportés par la passerelle, sans aucun départ ce jour-là : la campagne le dit ; un départ le même jour : rien', function (string $mode) {
+    config(['envoi.reel_actif' => true]); // en mémoire : rien ne part, cette lecture n'envoie rien
+    $ws = rblEspace();
+    rblDomaine($ws, '2026-01-01');
+    [$id, $seq] = rblCampagne($ws, 'en_cours', 'terminee:3', false, false, 'reprise');
+    rblMessage($ws, $seq, 'reporte', 'reporte_par_la_passerelle', now()->toIso8601String());
+
+    [$fiche, $liste] = rblVu($mode, $ws, $id);
+    expect($fiche['code'])->toBe('reports_passerelle')->and($fiche['message'])->toContain('serveur d’envoi')->and($liste)->toBe($fiche);
+
+    rblMessage($ws, $seq, 'envoye', null, now()->toIso8601String());
+    expect(rblVu($mode, $ws, $id))->toBe([null, null]);
+})->with(RBL_MODES);
+
+test('rbl D4 : une autre raison de report est dite en clair', function () {
+    config(['envoi.reel_actif' => true]); // en mémoire : rien ne part, cette lecture n'envoie rien
+    $ws = rblEspace();
+    rblDomaine($ws, '2026-01-01');
+    [$id, $seq] = rblCampagne($ws, 'en_cours', 'terminee:1', false, false, 'reprise');
+    rblMessage($ws, $seq, 'reporte', EnvoiAutorise::DOMAINE_DNS_NON_VERIFIE, now()->toIso8601String());
+
+    [$fiche] = rblVu('proprio', $ws, $id);
+    expect($fiche['code'])->toBe('envois_reportes')->and($fiche['message'])->toContain('DNS')->not->toContain('_');
 });

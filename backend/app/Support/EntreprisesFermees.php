@@ -63,6 +63,9 @@ final class EntreprisesFermees
 
     public const COLONNE = 'insee_ferme_le';
 
+    /** Contacts parcourus DANS L'ORDRE DE L'INDEX au-delà desquels lire une fois toutes les fermées coûte moins que relire chaque fiche. */
+    public const SEUIL_ENSEMBLE = 10_000;
+
     /**
      * Le mode demandé. Toute valeur inconnue (ou absente) vaut « masquer » :
      * une adresse bricolée ne fait jamais réapparaître les fermées.
@@ -132,6 +135,36 @@ final class EntreprisesFermees
     }
 
     /**
+     * La même condition pour une PAGE de contacts, sous une forme que PostgreSQL ne peut pas changer en jointure. Il croit
+     * les fermées 200 fois moins nombreuses qu'elles ne sont et comparait chaque contact à CHACUNE d'elles.
+     *
+     *  - par défaut (`$parcourues` nul : liste filtrée ou triée) les fermées sont lues UNE fois (index partiel), puis chaque
+     *    contact est cherché dans cet ensemble. On ne sait pas combien de contacts seront parcourus : bien plus que la page,
+     *    même la première, quand il faut filtrer ou trier avant de couper ;
+     *  - lecture tenue dans l'ordre de l'index : `$parcourues` contacts, à quelques fermées près. Tant qu'ils sont peu
+     *    nombreux, la fiche de chacun est lue par sa clé primaire.
+     *
+     * `company_id` et `companies.id` ne sont jamais nuls : `NOT IN` dit exactement `NOT EXISTS`.
+     *
+     * @template T of Builder|EloquentBuilder|SpatieQueryBuilder
+     *
+     * @param  T  $requete
+     * @return T
+     */
+    public static function appliquerAPageDeContacts(Builder|EloquentBuilder|SpatieQueryBuilder $requete, string $mode, ?int $parcourues = null): Builder|EloquentBuilder|SpatieQueryBuilder
+    {
+        if ($mode !== self::MASQUER) {
+            return self::appliquerAuxContacts($requete, $mode);
+        }
+
+        $requete->whereRaw($parcourues === null || $parcourues > self::SEUIL_ENSEMBLE
+            ? 'contacts.company_id NOT IN (SELECT fe_c.id FROM companies fe_c WHERE fe_c.' . self::COLONNE . ' IS NOT NULL)'
+            : '(SELECT fe_c.' . self::COLONNE . ' FROM companies fe_c WHERE fe_c.id = contacts.company_id) IS NULL');
+
+        return $requete;
+    }
+
+    /**
      * Le total d'une liste selon le mode, PAR DIFFÉRENCE (cf. en-tête), au
      * travers du cache des totaux (`TotalListe`).
      *
@@ -160,7 +193,26 @@ final class EntreprisesFermees
      */
     public static function totalDate(Builder $base, string $mode, string $workspaceId): array
     {
-        [$plus, $moins] = self::comptages($base, $mode);
+        return self::dater(self::comptages($base, $mode), $workspaceId);
+    }
+
+    /**
+     * Le même total daté, pour une liste de CONTACTS (cf. `appliquerAuxContacts`). `$base` : la requête SANS la condition.
+     *
+     * @return array{total: ?int, calcule_le: ?string, a_relire: bool}
+     */
+    public static function totalContactsDate(Builder $base, string $mode, string $workspaceId): array
+    {
+        return self::dater(self::comptages($base, $mode, contacts: true), $workspaceId);
+    }
+
+    /**
+     * @param  array{0: Builder, 1: ?Builder}  $comptages
+     * @return array{total: ?int, calcule_le: ?string, a_relire: bool}
+     */
+    private static function dater(array $comptages, string $workspaceId): array
+    {
+        [$plus, $moins] = $comptages;
         $lu = TotalListe::date($plus, $workspaceId);
         if ($moins === null) {
             return $lu;
@@ -187,6 +239,13 @@ final class EntreprisesFermees
         }
     }
 
+    public static function recompterContactsApres(Builder $base, string $mode, string $workspaceId): void
+    {
+        foreach (array_filter(self::comptages($base, $mode, contacts: true)) as $comptage) {
+            TotalListe::recompterApres($comptage, $workspaceId);
+        }
+    }
+
     public static function rechaufferTotal(Builder $base, string $mode, string $workspaceId): void
     {
         foreach (array_filter(self::comptages($base, $mode)) as $comptage) {
@@ -195,34 +254,13 @@ final class EntreprisesFermees
     }
 
     /** @return array{0: Builder, 1: ?Builder} le comptage à faire, et celui à en retrancher */
-    private static function comptages(Builder $base, string $mode): array
-    {
-        return match ($mode) {
-            self::INCLURE => [$base, null],
-            self::SEULES => [self::appliquer(clone $base, self::SEULES), null],
-            default => [$base, self::appliquer(clone $base, self::SEULES)],
-        };
-    }
-
-    /**
-     * Le total d'une liste de CONTACTS selon le mode, PAR DIFFÉRENCE (cf.
-     * en-tête) : tous les contacts (plan inchangé, 1,3 M de lignes) moins ceux
-     * des fiches fermées. Jamais de `NOT EXISTS` sur le comptage.
-     *
-     * `$base` est la requête SANS la condition des fermées ; elle n'est pas
-     * modifiée (clones).
-     */
-    public static function totalContacts(Builder $base, string $mode, string $workspaceId, string $colonneFiche = 'contacts.company_id'): int
+    private static function comptages(Builder $base, string $mode, bool $contacts = false): array
     {
         if ($mode === self::INCLURE) {
-            return TotalListe::pour($base, $workspaceId);
+            return [$base, null];
         }
+        $fermees = $contacts ? self::appliquerAuxContacts(clone $base, self::SEULES) : self::appliquer(clone $base, self::SEULES);
 
-        $fermees = TotalListe::pour(self::appliquerAuxContacts(clone $base, self::SEULES, $colonneFiche), $workspaceId);
-        if ($mode === self::SEULES) {
-            return $fermees;
-        }
-
-        return max(0, TotalListe::pour($base, $workspaceId) - $fermees);
+        return $mode === self::SEULES ? [$fermees, null] : [$base, $fermees];
     }
 }

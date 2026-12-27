@@ -80,9 +80,9 @@ use App\Support\EligibiliteCampagne;
  *                     tous les rôles ; celui-ci n'est servi qu'au owner) ;
  *  1. `invalide`      syntaxe, `email_status` invalid/disposable, ou
  *                     vérification `invalide`/`jetable` ; aussi un domaine
- *                     d'exemple (`QualificationEmail::estDomaineExemple`), même
- *                     relevé sur un site vérifié — mais l'opposition prime
- *                     (`laissePlaceALOpposition`) ;
+ *                     d'exemple (`estExemple`), sauf s'il est celui du site
+ *                     PROUVÉ de sa propre fiche (`site_prouve`) — mais
+ *                     l'opposition prime (`laissePlaceALOpposition`) ;
  *  1 bis. `source_osm` l'adresse a été ajoutée depuis OpenStreetMap
  *                     (`metadata.email_source` = `osm`, `ContactsOsm`) : jamais
  *                     envoyée tant qu'elle n'a pas été validée par le propriétaire ;
@@ -154,7 +154,7 @@ final class EligibiliteAdresse
 
     /**
      * @param  string  $email  adresse NORMALISÉE (minuscules, sans espaces)
-     * @param  list<array<string, mixed>>  $occurrences  clés lues : non_diffusible, entreprise_fermee, entreprise_individuelle, site_non_verifie, information_tiers_insuffisante, email_source, status, verification, perso, deja_informe
+     * @param  list<array<string, mixed>>  $occurrences  clés lues : non_diffusible, entreprise_fermee, entreprise_individuelle, site_non_verifie, site_prouve, information_tiers_insuffisante, email_source, status, verification, perso, deja_informe
      */
     public static function motif(string $email, array $occurrences, bool $nonInformes = false): ?string
     {
@@ -190,7 +190,7 @@ final class EligibiliteAdresse
         }
         // Adresse d'exemple (« contact@entreprise.fr ») : personne ne la lit.
         // L'opposition garde sa priorité.
-        if (QualificationEmail::estDomaineExemple($email)) {
+        if (self::estExemple($email, $occurrences)) {
             return EligibiliteCampagne::peutRecevoir($email, 'business') ? self::INVALIDE : self::OPPOSITION;
         }
         // Adresse issue d'OpenStreetMap : jamais en campagne tant que le propriétaire ne l'a pas validée.
@@ -213,6 +213,30 @@ final class EligibiliteAdresse
         }
 
         return null;
+    }
+
+    /**
+     * Adresse d'exemple à refuser : domaine de la liste, et soit réservé, soit
+     * sur le site prouvé d'AUCUNE des fiches qui la portent.
+     *
+     * @param  list<array<string, mixed>>  $occurrences
+     */
+    public static function estExemple(string $email, array $occurrences): bool
+    {
+        return QualificationEmail::estDomaineExemple($email) && (QualificationEmail::estDomaineReserve($email)
+            || ! self::une($occurrences, static fn (array $o): bool => ($o['site_prouve'] ?? null) === true));
+    }
+
+    /**
+     * Le refus « exemple » repose-t-il sur une preuve que l'appelant n'a pas
+     * lue ? Alors on retient, on ne refuse pas pour de bon.
+     *
+     * @param  list<array<string, mixed>>  $occurrences
+     */
+    public static function preuveSiteIllisible(string $email, array $occurrences): bool
+    {
+        return self::estExemple($email, $occurrences) && ! QualificationEmail::estDomaineReserve($email)
+            && self::une($occurrences, static fn (array $o): bool => ! is_bool($o['site_prouve'] ?? null));
     }
 
     /**

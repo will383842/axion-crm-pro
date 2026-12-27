@@ -46,7 +46,9 @@ final class QualificationEmail
     /**
      * Domaines qui ne servent qu'à ILLUSTRER (documentation, gabarits de
      * site) : liste UNIQUE, lue par `estDomaineExemple`. Un domaine qui peut
-     * porter de vraies boîtes (messagerie) n'y entre pas.
+     * porter de vraies boîtes (messagerie) n'y entre pas. Certains peuvent
+     * appartenir à une vraie organisation : sur le domaine du site PROUVÉ de
+     * sa propre fiche, l'adresse n'est pas un exemple (sauf domaine réservé).
      *
      * @var list<string>
      */
@@ -56,7 +58,17 @@ final class QualificationEmail
         'votre-domaine.com', 'votre-domaine.fr', 'monsite.com', 'monsite.fr', 'votresite.com', 'votresite.fr',
         'site.com', 'site.fr', 'entreprise.com', 'entreprise.fr', 'company.com', 'companyco.com', 'societe.fr',
         'votreentreprise.fr', 'votre-entreprise.fr', 'votresociete.fr',
+        'votreentreprise.com', 'votre-entreprise.com', 'votresociete.com', 'votre-societe.fr', 'monentreprise.fr',
+        'votre-site.fr', 'mon-site.fr', 'nomdedomaine.fr', 'domain.com', 'yourdomain.com',
     ];
+
+    /**
+     * Parmi eux, les domaines RÉSERVÉS à la documentation (RFC 2606) : aucun
+     * site prouvé ne les lève.
+     *
+     * @var list<string>
+     */
+    public const DOMAINES_RESERVES = ['example.com', 'example.org', 'example.net'];
 
     /** Longueur maximale d'une adresse (RFC 5321, chemin). */
     private const LONGUEUR_MAX = 254;
@@ -118,11 +130,23 @@ final class QualificationEmail
     /** L'adresse est-elle sur un domaine d'exemple (exact ou sous-domaine) ? */
     public static function estDomaineExemple(string $email): bool
     {
+        return self::domaineParmi($email, self::DOMAINES_EXEMPLE);
+    }
+
+    /** L'adresse est-elle sur un domaine réservé (exact ou sous-domaine) ? */
+    public static function estDomaineReserve(string $email): bool
+    {
+        return self::domaineParmi($email, self::DOMAINES_RESERVES);
+    }
+
+    /** @param  list<string>  $liste */
+    private static function domaineParmi(string $email, array $liste): bool
+    {
         $domaine = self::domaine($email);
         if ($domaine === null) {
             return false;
         }
-        foreach (self::DOMAINES_EXEMPLE as $exemple) {
+        foreach ($liste as $exemple) {
             if ($domaine === $exemple || str_ends_with($domaine, '.' . $exemple)) {
                 return true;
             }

@@ -72,6 +72,16 @@ describe('exports', () => {
     expect(notes.success).toHaveBeenCalledWith('2 fiches exportées. 1 personne opposée écartée.');
   });
 
+  it.each([
+    ['1', '0', '2 fiches exportées. 1 adresse retenue : site non vérifié.'],
+    ['2', '1', '2 fiches exportées. 1 personne opposée écartée. 2 adresses retenues : site non vérifié.'],
+    ['0', '0', '2 fiches exportées'],
+  ])('contacts : %s adresse(s) retenue(s) pour site non vérifié', async (retenues, exclues, message) => {
+    server.use(http.post(apiUrl('/crm/contacts/export'), () => new HttpResponse('prenom;nom\nZoé;A\nLéa;B\n', { headers: { 'X-Lignes-Exclues': exclues, 'X-Adresses-Non-Verifiees': retenues } })));
+    await exporterSelection([], [1, 2]);
+    expect(notes.success).toHaveBeenLastCalledWith(message);
+  });
+
   it('entreprises : l’export suit le réglage « Uniquement les fermées » de la liste', async () => {
     let demande: URLSearchParams | null = null;
     await renderScreen(<CompaniesListPage />, {

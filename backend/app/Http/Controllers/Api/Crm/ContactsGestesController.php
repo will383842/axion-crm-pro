@@ -351,7 +351,8 @@ class ContactsGestesController extends ConsoleController
     /**
      * Export CSV de contacts choisis. Tout identifiant hors espace, retiré ou inconnu → 422 (jamais d'export partiel
      * silencieux). Les personnes opposées ne sortent pas (échec fermé) : leur nombre est rendu en `X-Lignes-Exclues`.
-     * Une adresse venue d'un site deviné non vérifié sort VIDE (la ligne reste).
+     * Une adresse venue d'un site deviné non vérifié sort VIDE (la ligne reste) : leur nombre est rendu en
+     * `X-Adresses-Non-Verifiees` et journalisé.
      */
     public function exporter(Request $request): Response
     {
@@ -389,13 +390,16 @@ class ContactsGestesController extends ConsoleController
                 return response()->json(['error' => 'trop_de_lignes', 'message' => 'Choisissez moins de fiches.'], 422);
             }
             $sortie = [];
+            $retenues = 0;
             foreach ((new OppositionsExport($workspaceId))->fermerLignes($lignes) as $l) {
                 // La ligne sort sans l'adresse venue d'un site non vérifié (rien n'est réécrit en base).
+                $retenue = $l->site_non_verifie && trim((string) $l->email) !== '';
+                $retenues += $retenue ? 1 : 0;
                 $sortie[] = [$l->first_name, $l->last_name, $l->site_non_verifie ? '' : $l->email, $l->role, $l->denomination];
             }
-            AuditLogger::log('contacts.export', ['workspace_id' => $workspaceId, 'resource_type' => 'contact', 'lignes' => count($sortie)]);
+            AuditLogger::log('contacts.export', ['workspace_id' => $workspaceId, 'resource_type' => 'contact', 'lignes' => count($sortie), 'adresses_non_verifiees' => $retenues]);
 
-            return ['lignes' => $sortie, 'exclues' => $lignes->count() - count($sortie)];
+            return ['lignes' => $sortie, 'exclues' => $lignes->count() - count($sortie), 'retenues' => $retenues];
         });
         if ($rendu instanceof JsonResponse) {
             return $rendu;
@@ -412,7 +416,8 @@ class ContactsGestesController extends ConsoleController
                 fputcsv($out, CelluleCsv::ligne($ligne), ';');
             }
             fclose($out);
-        }, 'contacts.csv', ['Content-Type' => 'text/csv; charset=UTF-8', 'X-Lignes-Exclues' => (string) $rendu['exclues']]);
+        }, 'contacts.csv', ['Content-Type' => 'text/csv; charset=UTF-8', 'X-Lignes-Exclues' => (string) $rendu['exclues'],
+            'X-Adresses-Non-Verifiees' => (string) $rendu['retenues']]);
     }
 
     /** Retirer = corbeille douce, restaurable. Idempotent. Rien n'est effacé. */

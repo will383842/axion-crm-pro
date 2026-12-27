@@ -417,3 +417,35 @@ test('export : le nombre de lectures ne dépend pas du nombre de lignes', functi
 
     expect($compter())->toBe($une);
 });
+
+test('export : les adresses retenues sont comptées (en-tête, journal), jamais les lignes sans adresse', function () {
+    $this->actingAs(fgActeur($this->espaceA->id, 'operator'));
+    // Personne d'une AUTRE source sur le domaine du site deviné : retenue.
+    $memeDomaine = fgSurSiteDevine($this->espaceA->id, '900000705', null, 'zoe@zz-devine.example.invalid');
+    DB::table('contacts')->where('id', $memeDomaine)->update(['discovery_source' => 'insee']);
+    // Personne d'une autre source sur un AUTRE domaine : elle garde son adresse.
+    $autre = fgSurSiteDevine($this->espaceA->id, '900000706', null, 'zia@zz-ailleurs.example.invalid');
+    DB::table('contacts')->where('id', $autre)->update(['discovery_source' => 'insee']);
+    // Site trouvé par candidat : l'adresse de l'ancien site est retenue, celle du site prouvé sort.
+    $ancienne = fgSurSiteDevine($this->espaceA->id, '900000707', null, 'zed@zz-ancien.example.invalid');
+    $prouvee = fgSurSiteDevine($this->espaceA->id, '900000708', null, 'zac@zz-devine.example.invalid');
+    DB::table('companies')->whereIn('siren', ['900000707', '900000708'])->update(['metadata' => json_encode(['site_entreprise' => [
+        'statut' => 'trouve-verifie', 'origine' => 'candidat', 'ancien' => ['url' => 'zz-ancien.example.invalid'],
+    ]])]);
+    // Sans adresse : rien à retenir.
+    $vide = fgSurSiteDevine($this->espaceA->id, '900000709', null, 'x@zz-devine.example.invalid');
+    DB::table('contacts')->where('id', $vide)->update(['email' => null]);
+
+    $ids = [$memeDomaine, $autre, $ancienne, $prouvee, $vide];
+    $r = $this->post('/api/v1/crm/contacts/export', ['contact_ids' => $ids])->assertOk();
+    $lignes = array_slice(explode("\n", trim($r->streamedContent())), 1);
+
+    expect(array_map(static fn (string $l): string => str_getcsv($l, ';', '"', '\\')[2], $lignes))
+        ->toBe(['', 'zia@zz-ailleurs.example.invalid', '', 'zac@zz-devine.example.invalid', ''])
+        ->and($r->headers->get('X-Adresses-Non-Verifiees'))->toBe('2')
+        ->and($r->headers->get('X-Lignes-Exclues'))->toBe('0');
+    $journal = DB::table('business_events')->where('action', 'contacts.export')->orderByDesc('id')->value('context');
+    expect(json_decode((string) $journal, true))->toMatchArray(['lignes' => 5, 'adresses_non_verifiees' => 2]);
+
+    $this->post('/api/v1/crm/contacts/export', ['contact_ids' => [$autre]])->assertOk()->assertHeader('X-Adresses-Non-Verifiees', '0');
+});

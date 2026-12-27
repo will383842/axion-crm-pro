@@ -10,7 +10,9 @@ use App\Crm\Campagnes\Segments;
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
+use App\Crm\Sites\EmailSiteVerifie;
 use App\Crm\Sites\QuarantaineSite;
+use App\Crm\Sites\SiteFiable;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -104,6 +106,7 @@ final class LecteurFicheDb implements LecteurFiche
             ->whereNull('c.deleted_at')
             ->where('c.email', $adresse) // CITEXT : insensible à la casse, servi par idx_contacts_email
             ->selectRaw('c.id, c.email, c.email_status, c.linkedin_url, c.metadata, c.first_info_at, o.legal_form, o.insee_non_diffusible_le, o.insee_ferme_le')
+            ->selectRaw('o.website, o.website_method, o.metadata AS fiche_metadata, o.deleted_at AS fiche_retiree_le')
             ->selectRaw("o.metadata->>'email_source' AS email_source")
             ->selectRaw(QuarantaineSite::personneSql('c', 'o') . ' AS site_non_verifie')
             ->selectRaw(ProvenanceTiers::informationInsuffisanteSql('c') . ' AS information_tiers_insuffisante')
@@ -131,6 +134,11 @@ final class LecteurFicheDb implements LecteurFiche
                 'non_diffusible' => $l->insee_non_diffusible_le !== null,
                 'entreprise_fermee' => $l->insee_ferme_le !== null,
                 'site_non_verifie' => (bool) $l->site_non_verifie,
+                'site_prouve' => $l->fiche_retiree_le === null && EmailSiteVerifie::surLeSiteProuve(
+                    $adresse,
+                    $l->website === null ? null : (string) $l->website,
+                    SiteFiable::estNonVerifie($l->website_method === null ? null : (string) $l->website_method, $l->fiche_metadata),
+                ),
                 'information_tiers_insuffisante' => (bool) $l->information_tiers_insuffisante,
                 'transmis_par_un_tiers' => (bool) $l->transmis_par_un_tiers,
                 'email_source' => is_string($l->email_source ?? null) ? $l->email_source : null,

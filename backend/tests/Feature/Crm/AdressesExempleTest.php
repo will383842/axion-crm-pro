@@ -11,9 +11,13 @@ use App\Crm\Campagnes\ResolveurDestinataires;
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\FichesProtegees;
+use App\Crm\Sites\EmailSiteVerifie;
 use App\Envoi\Gardes\DemandeEnvoi;
 use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\Sequence\LecteurFicheDb;
+use App\Envoi\Sequence\RefusSequenceur;
+use App\Envoi\Verdicts\VerdictAdresse;
+use App\Envoi\Verdicts\VerificateurAdresse;
 use App\Services\Audit\AuditHashChain;
 use App\Support\ListeSuppression;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -125,3 +129,52 @@ test('une opposition garde sa priorité sur l adresse d exemple', function (stri
         ->and($apercu['exclues'][EligibiliteAdresse::OPPOSITION])->toBe(1)
         ->and($porte->refus)->toBe($origine === 'suppression' ? EligibiliteAdresse::OPPOSITION : EnvoiAutorise::OPPOSITION_ART21);
 })->with(['suppression', 'registre']);
+
+test('collecte : un domaine ajouté et son sous-domaine sont des exemples, sauf sur le domaine du site lu', function () {
+    foreach (['votreentreprise.com', 'votre-entreprise.com', 'votresociete.com', 'votre-societe.fr', 'monentreprise.fr',
+        'votre-site.fr', 'mon-site.fr', 'nomdedomaine.fr', 'domain.com', 'yourdomain.com'] as $d) {
+        expect(EmailSiteVerifie::juger('contact@' . $d, 'zz-acme.example'))->toBe([null, EmailSiteVerifie::MOTIF_EXEMPLE], $d)
+            ->and(EmailSiteVerifie::juger('contact@mail.' . $d, 'zz-acme.example'))->toBe([null, EmailSiteVerifie::MOTIF_EXEMPLE], $d)
+            ->and(EmailSiteVerifie::juger('contact@' . $d, $d))->toBe([EmailSiteVerifie::GENERIQUE, null], $d);
+    }
+    expect(EmailSiteVerifie::juger('contact@entreprise.fr', 'https://www.entreprise.fr/'))->toBe([EmailSiteVerifie::GENERIQUE, null])
+        ->and(EmailSiteVerifie::juger('contact@example.com', 'example.com'))->toBe([null, EmailSiteVerifie::MOTIF_EXEMPLE]);
+});
+
+test('départ : sur le site prouvé de sa fiche l adresse part ; un site deviné ne prouve rien ; réservé toujours refusé', function (string $email, string $methode, ?string $statut, ?string $attendu) {
+    [$fiche, $contact] = aeFiche($this->ws, $email);
+    DB::table('companies')->where('id', $fiche)->update(['website' => substr((string) strstr($email, '@'), 1), 'website_method' => $methode,
+        'metadata' => $statut === null ? '{}' : json_encode(['site_entreprise' => ['statut' => $statut]])]);
+
+    expect(aeLecteur($this->ws, $contact))->toBe($attendu);
+})->with([
+    'site vérifié' => [AE_EXEMPLE, 'guess2', 'verifie', null],
+    'site jamais deviné' => [AE_EXEMPLE, 'brave', null, null],
+    'site deviné non vérifié' => [AE_EXEMPLE, 'guess', null, EligibiliteAdresse::SITE_NON_VERIFIE],
+    'domaine réservé' => ['contact@example.com', 'brave', null, EligibiliteAdresse::INVALIDE],
+]);
+
+test('départ : preuve du site non lue → retenue passagère, jamais un refus définitif ; l opposition prime', function () {
+    $occurrence = ['verification' => VerificationEmail::VALIDE];
+    $demande = fn (string $email, array $o) => new DemandeEnvoi($this->ws, $email, [$o], 'FR', null, 'zz-exp.test', null, null, null);
+
+    expect(EnvoiAutorise::verifier($demande(AE_EXEMPLE, $occurrence))->refus)->toBe(EnvoiAutorise::PREUVE_SITE_ILLISIBLE)
+        ->and(RefusSequenceur::SANS_COMPTEUR)->toContain(EnvoiAutorise::PREUVE_SITE_ILLISIBLE)
+        ->and(EnvoiAutorise::verifier($demande(AE_EXEMPLE, $occurrence + ['site_prouve' => false]))->refus)->toBe(EligibiliteAdresse::INVALIDE)
+        ->and(EnvoiAutorise::verifier($demande('contact@example.com', $occurrence))->refus)->toBe(EligibiliteAdresse::INVALIDE);
+
+    DB::table('rgpd_requests')->insert(['workspace_id' => $this->ws, 'type' => 'opposition', 'subject_email' => AE_EXEMPLE]);
+    expect(EnvoiAutorise::verifier($demande(AE_EXEMPLE, $occurrence))->refus)->toBe(EnvoiAutorise::OPPOSITION_ART21);
+});
+
+test('préparation : le vérificateur rend « invalide » une adresse d exemple, sauf sur le site prouvé', function () {
+    ResolveurDnsSimule::toutVerifier();
+    [$fiche] = aeFiche($this->ws, AE_EXEMPLE);
+    $verdict = fn (): VerdictAdresse => app(VerificateurAdresse::class)
+        ->verifier($this->ws, [AE_EXEMPLE], new DateTimeImmutable)[ListeSuppression::empreinte(AE_EXEMPLE)];
+
+    expect([$verdict()->verdict, $verdict()->motif])->toBe([VerdictAdresse::INVALIDE, 'inexistant']);
+
+    DB::table('companies')->where('id', $fiche)->update(['website' => 'entreprise.fr']);
+    expect($verdict()->motif)->not->toBe('inexistant');
+});

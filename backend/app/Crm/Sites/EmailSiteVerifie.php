@@ -220,7 +220,10 @@ final class EmailSiteVerifie
         if (preg_match(self::MOTIF_NOREPLY_REGEX, $local) === 1) {
             return [null, self::MOTIF_NOREPLY];
         }
-        if (QualificationEmail::estDomaineExemple($email) || in_array($local, self::LOCALES_EXEMPLE, true)) {
+        // Le site lu ici est prouvé : un domaine de la liste qui est le SIEN n'est pas un exemple (sauf réservé).
+        $exemple = QualificationEmail::estDomaineReserve($email)
+            || (QualificationEmail::estDomaineExemple($email) && ! self::surLeSite($domaine, $site));
+        if ($exemple || in_array($local, self::LOCALES_EXEMPLE, true)) {
             return [null, self::MOTIF_EXEMPLE];
         }
         if (QualificationEmail::estJetable($domaine)) {
@@ -246,6 +249,16 @@ final class EmailSiteVerifie
         $de = strtolower(rtrim($domaineEmail, '.'));
 
         return $ds !== '' && $de !== '' && ! self::estPlateforme($site) && ($de === $ds || str_ends_with($de, '.' . $ds));
+    }
+
+    /**
+     * L'adresse est-elle sur le domaine du site PROUVÉ de sa fiche ? Un site
+     * deviné non vérifié (`$siteNonVerifie`) ne prouve rien.
+     */
+    public static function surLeSiteProuve(string $email, ?string $site, bool $siteNonVerifie): bool
+    {
+        return ! $siteNonVerifie && $site !== null
+            && self::surLeSite((string) QualificationEmail::domaine(QualificationEmail::normaliser($email)), $site);
     }
 
     /** Le site est-il hébergé sur une plateforme partagée (`HOTES_PLATEFORMES`, sous-domaines compris) ? */

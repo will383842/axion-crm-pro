@@ -6,6 +6,8 @@ use App\Crm\Emails\CacheDomaines;
 use App\Crm\Emails\Dns\ResolveurDns;
 use App\Crm\Emails\Dns\ResultatDns;
 use App\Crm\Emails\QualificationEmail;
+use App\Crm\Sites\EmailSiteVerifie;
+use App\Crm\Sites\SiteFiable;
 use App\Support\ListeSuppression;
 use Carbon\CarbonImmutable;
 use Closure;
@@ -59,6 +61,12 @@ final class VerificateurInterne implements VerificateurAdresse
             $sortie[$emp] = new VerdictAdresse(VerdictAdresse::INVALIDE, 'rebond_dur', $maintenant);
             unset($restantes[$emp]);
         }
+        // Domaine d'exemple : personne ne lit la boîte, sauf sur le site prouvé de sa propre fiche. « inexistant » : motif
+        // déjà admis par la contrainte en base. Une lecture en échec lève : rien n'est écrit, rien n'est inscrit.
+        foreach ($this->exemples($ws, $restantes) as $emp) {
+            $sortie[$emp] = new VerdictAdresse(VerdictAdresse::INVALIDE, 'inexistant', $maintenant);
+            unset($restantes[$emp]);
+        }
         $generiques = []; // empreinte => true : adresses générales, qui passent AUSSI par le DNS (L2)
         foreach ($restantes as $emp => $n) {
             $local = (string) strstr($n, '@', true);
@@ -81,6 +89,36 @@ final class VerificateurInterne implements VerificateurAdresse
         }
 
         return $sortie;
+    }
+
+    /**
+     * @param  array<string, string>  $restantes
+     * @return list<string> empreintes des adresses d'exemple à refuser
+     */
+    private function exemples(string $ws, array $restantes): array
+    {
+        $exemples = array_filter($restantes, QualificationEmail::estDomaineExemple(...));
+        if ($exemples === []) {
+            return [];
+        }
+        $prouvees = [];
+        $lignes = DB::table('contacts as c')
+            ->join('companies as o', fn ($j) => $j->on('o.id', '=', 'c.company_id')->on('o.workspace_id', '=', 'c.workspace_id'))
+            ->where('c.workspace_id', $ws)->whereNull('c.deleted_at')->whereNull('o.deleted_at')
+            ->whereIn('c.email', array_values($exemples))
+            ->get(['c.email', 'o.website', 'o.website_method', 'o.metadata']);
+        foreach ($lignes as $l) {
+            $email = QualificationEmail::normaliser((string) $l->email);
+            $nonVerifie = SiteFiable::estNonVerifie($l->website_method === null ? null : (string) $l->website_method, $l->metadata);
+            if (EmailSiteVerifie::surLeSiteProuve($email, $l->website === null ? null : (string) $l->website, $nonVerifie)) {
+                $prouvees[$email] = true;
+            }
+        }
+
+        return array_keys(array_filter(
+            $exemples,
+            static fn (string $n): bool => QualificationEmail::estDomaineReserve($n) || ! isset($prouvees[$n]),
+        ));
     }
 
     /**

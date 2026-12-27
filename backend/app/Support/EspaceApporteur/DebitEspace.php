@@ -25,7 +25,7 @@ final class DebitEspace
 
     private const CLE = 'canal-espace:debit-annuaire';
 
-    /** Plus long que le délai SQL du comptage fait sous ce verrou (5 s). */
+    /** Plus long que le délai SQL d'une requête du canal (3 s) : le comptage du jour se fait sous ce verrou. */
     private const VERROU_SECONDES = 10;
 
     /** Un entier écrit en chiffres seulement (« 20000abc » n'en est pas un) ; toute autre valeur vaut 0, donc tout est refusé. */

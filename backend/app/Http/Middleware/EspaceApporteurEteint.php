@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Support\EspaceApporteur\ConfigurationCanalEspace;
 use Closure;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -17,8 +18,10 @@ use Throwable;
  * le jeton de formulaire et le journal d'audit passent après lui. Toute autre adresse traverse sans
  * aucun changement.
  *
- * Éteint : 404 vide. Ouvert : une requête que le vérificateur n'a pas marquée authentifiée reçoit le
- * même 404 vide, sauf 429 et 503, rendus sans en-têtes `X-RateLimit-*`.
+ * Éteint : 404 vide. Ouvert : toute réponse 5xx devient un 503 vide, jamais un 404 (le site la lit comme
+ * passagère) ; seul le 503 « indisponible » du contrat, rendu à une requête authentifiée, garde son corps.
+ * Hors 5xx, une requête que le vérificateur n'a pas marquée authentifiée reçoit le même 404 vide, sauf 429,
+ * rendu sans en-têtes `X-RateLimit-*`.
  */
 final class EspaceApporteurEteint
 {
@@ -74,11 +77,15 @@ final class EspaceApporteurEteint
         }
 
         $reponse = $next($request);
-        if ($request->attributes->get(self::AUTHENTIFIEE) === true) {
+        $authentifiee = $request->attributes->get(self::AUTHENTIFIEE) === true;
+        if ($reponse->getStatusCode() >= 500) {
+            return $authentifiee && self::indisponible($reponse) ? $reponse : new Response('', 503);
+        }
+        if ($authentifiee) {
             return $reponse;
         }
 
-        if (! in_array($reponse->getStatusCode(), [429, 503], true)) {
+        if ($reponse->getStatusCode() !== 429) {
             return new Response('', 404);
         }
         foreach (['X-RateLimit-Limit', 'X-RateLimit-Remaining', 'X-RateLimit-Reset'] as $entete) {
@@ -86,5 +93,12 @@ final class EspaceApporteurEteint
         }
 
         return $reponse;
+    }
+
+    /** Le seul 5xx au corps prévu par `docs/contrats/espace-apporteur-v1.json`. */
+    private static function indisponible(Response $reponse): bool
+    {
+        return $reponse->getStatusCode() === 503 && $reponse instanceof JsonResponse
+            && $reponse->getData(true) === ['erreur' => 'indisponible'];
     }
 }

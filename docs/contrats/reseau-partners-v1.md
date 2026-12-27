@@ -11,6 +11,7 @@ Exemples **fictifs**. Chaque bloc précédé d'une ligne `exemple:` est rejoué 
 
 | En-tête | Valeur |
 |---|---|
+| `Content-Type` | `application/json`, obligatoire |
 | `X-Partners-Timestamp` | secondes Unix, à 300 s près |
 | `X-Partners-Kid` | identifiant de la clé du site (`CRM_PARTNERS_SITE_SECRETS`) |
 | `Idempotency-Key` | `^[A-Za-z0-9_:-]{8,128}$` |
@@ -30,6 +31,7 @@ Une clé du site n'ouvre que les routes nommées dans `CRM_PARTNERS_SITE_ROUTES`
 | 429 sans `erreur` | plus de 600 requêtes par minute et par IP | attendre une minute |
 | 429 `plafond` | § 6 bis seulement : plafond de transmissions d'un même apporteur sur 24 h (`CRM_INGEST_RESEAU_ENRICHISSEMENTS_PLAFOND`, 100 par défaut) ; rien n'est écrit ni mémorisé | réessayer plus tard, même clé : inutile d'insister dans la minute |
 | 503 `canal_ferme` | drapeau de la route fermé | attendre, même clé |
+| 503 `indisponible` | contrôle des requêtes déjà vues indisponible | réessayer plus tard, même clé |
 | 503 `espace_absent` | un espace de travail attendu n'existe pas au CRM (§ 5) | signaler au responsable du CRM, puis renvoyer, même clé |
 | 500 ou 503 `panne_interne` | § 6 bis seulement : panne de la base (503 : délai dépassé) ; rien n'est écrit ni mémorisé | réessayer plus tard, même clé |
 
@@ -165,6 +167,8 @@ Drapeau `CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE`. Apporteur `actif` seulement
 
 ### Champs
 
+`Content-Type: application/json` est obligatoire (§ 1) : sans lui, les textes vides ne sont pas traités comme absents.
+
 Tout champ non listé ici, à la racine ou dans une ligne de `complements`, est refusé (422 `corps_invalide`). Les espaces de début et de
 fin d'un texte sont retirés avant contrôle ; un texte vide compte comme absent. Un tableau ou un nombre à la place d'un texte est refusé.
 
@@ -184,9 +188,10 @@ fin d'un texte sont retirés avant contrôle ; un texte vide compte comme absent
 | `adresse` | 1 à 200 signes |
 | `code_postal` | 5 chiffres |
 | `ville` | 1 à 100 signes |
-| `page_linkedin` | `https://linkedin.com/company/<nom>`, sous-domaine de 2 ou 3 lettres admis, `/` final admis ; `<nom>` : 1 à 150 signes `A-Z a-z 0-9 _ % . -` |
+| `page_linkedin` | `https://linkedin.com/company/<nom>`, sous-domaine de 2 ou 3 lettres admis, `/` final admis ; `linkedin.com/company/` et le sous-domaine en minuscules ; `<nom>` : 1 à 150 signes `A-Z a-z 0-9 _ % . -` |
 
-Avec `siret`, seul l'établissement de ce SIRET est rapproché (jamais de repli sur le SIREN).
+Avec `siret`, seul l'établissement de ce SIRET est rapproché (jamais de repli sur le SIREN). Avec `siren` seul, le CRM choisit UNE
+fiche active de l'entreprise : donner le `siret` dès qu'il est connu.
 
 ### Renvoyer sans doubler
 

@@ -462,7 +462,11 @@ function DestinatairesTab({ audience }: { audience: EmailAudience }) {
     onError: (e) => { if (!estConflitDeVersion(e)) toast.error(extractApiMessage(e) ?? 'Enregistrement impossible'); },
   });
   const recharger = async () => {
-    await qc.refetchQueries({ queryKey: ['audience', audience.id], exact: true });
+    try {
+      await qc.refetchQueries({ queryKey: ['audience', audience.id], exact: true }, { throwOnError: true });
+    } catch {
+      return; // relecture en panne : la saisie et l'alerte restent.
+    }
     setSaisie(null);
     enregistrement.reset();
   };

@@ -122,8 +122,8 @@ class ListesManuellesController extends ApiController
 
         // t3 : `version` dans le corps aussi, à renvoyer en `If-Match`.
         return $this->avecJetonDeVersion(
-            $this->ok(['data' => $this->presenter($liste, $this->effectifs([(int) $liste->id]), []) + ['version' => $this->jetonDeVersion($liste)]]),
-            $liste,
+            $this->ok(['data' => $this->presenter($liste, $this->effectifs([(int) $liste->id]), []) + ['version' => $this->jetonDeVersion($this->etatSaisi($liste))]]),
+            $this->etatSaisi($liste),
         );
     }
 
@@ -131,7 +131,8 @@ class ListesManuellesController extends ApiController
     public function update(Request $r, ListeManuelle $liste): JsonResponse
     {
         $this->refuserHorsEspace($liste);
-        $this->refuserSiVersionPerimee($r, $liste);
+        // `If-Match` : la version saisie ; `updated_at` dans le corps : la ligne entière, comme avant.
+        $this->refuserSiVersionPerimee($r, $r->hasHeader('If-Match') ? $this->etatSaisi($liste) : $liste);
         $data = $r->validate([
             'nom' => ['sometimes', 'required', 'string', 'max:160'],
             'description' => ['sometimes', 'nullable', 'string', 'max:1000'],
@@ -152,8 +153,14 @@ class ListesManuellesController extends ApiController
 
         return $this->avecJetonDeVersion(
             $this->ok(['data' => $this->presenter($liste, $this->effectifs([(int) $liste->id]), [])]),
-            $liste,
+            $this->etatSaisi($liste),
         );
+    }
+
+    /** Ce qu'une personne enregistre : la marque d'un ajout ou d'un retrait de fiches ne périme pas la version lue. */
+    private function etatSaisi(ListeManuelle $liste): ListeManuelle
+    {
+        return (new ListeManuelle)->setRawAttributes(array_diff_key($liste->getAttributes(), ['updated_at' => 1]));
     }
 
     /**

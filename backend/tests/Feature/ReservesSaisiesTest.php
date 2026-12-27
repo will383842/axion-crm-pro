@@ -63,6 +63,24 @@ test('segment : la version lue protège la première saisie', function () {
     $this->getJson($url)->assertJsonPath('data.name', 'Premier');
 });
 
+test('segment : un comptage écrit par le système ne périme pas la version lue', function () {
+    $id = (int) $this->postJson('/api/v1/audiences', ['name' => 'Segment', 'criteria' => ['all' => []]])->assertCreated()->json('data.id');
+    $url = "/api/v1/audiences/{$id}";
+    $lue = $this->getJson($url)->assertOk()->json('data.version');
+    // Ce qu'écrivent l'enrichissement et le recalcul, plus tard.
+    DB::table('email_audiences')->where('id', $id)->update(['member_count' => 12, 'refreshed_at' => now()->addMinute(), 'updated_at' => now()->addMinute()]);
+    $this->putJson($url, ['name' => 'Renommé'], ['If-Match' => $lue])->assertOk();
+});
+
+test('liste manuelle : un ajout de fiches ne périme pas la version lue', function () {
+    $id = (int) $this->postJson('/api/v1/listes-manuelles', ['nom' => 'Liste'])->assertCreated()->json('data.id');
+    $url = "/api/v1/listes-manuelles/{$id}";
+    $lue = $this->getJson($url)->assertOk()->json('data.version');
+    // La marque que laisse un ajout, un import ou un retrait (`touch()`), plus tard.
+    DB::table('listes_manuelles')->whereNull('deleted_at')->where('id', $id)->update(['updated_at' => now()->addMinute()]);
+    $this->putJson($url, ['nom' => 'Renommée'], ['If-Match' => $lue])->assertOk();
+});
+
 test('secteur : chaque ligne porte sa version, et un renommage périmé est refusé', function () {
     $code = (string) $this->postJson('/api/v1/reglages/secteurs', ['libelle' => 'Secteur inventé'])->assertCreated()->json('code');
     $lire = fn () => collect($this->getJson('/api/v1/reglages/secteurs')->assertOk()->json())->firstWhere('code', $code)['version'] ?? null;

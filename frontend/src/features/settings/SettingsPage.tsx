@@ -285,6 +285,7 @@ export function SettingsPage() {
               onRetry={() => void ws.refetch()}
             />
           ) : ws.data ? (
+            <>
             <form
               className="space-y-4"
               onSubmit={(e) => {
@@ -320,7 +321,6 @@ export function SettingsPage() {
                 </label>
               </div>
 
-              {estConflitDeVersion(updateMut.error) ? <FicheModifieeAilleurs enCours={ws.isFetching} onRecharger={() => void recharger()} /> : null}
               {echecEnregistrement !== null ? (
                 <EchecEnregistrement erreur={echecEnregistrement} />
               ) : null}
@@ -332,6 +332,9 @@ export function SettingsPage() {
                 </Button>
               </div>
             </form>
+            {/* Hors du formulaire : « Recharger » ne doit pas renvoyer un enregistrement. */}
+            {estConflitDeVersion(updateMut.error) ? <FicheModifieeAilleurs enCours={ws.isFetching} onRecharger={() => void recharger()} /> : null}
+            </>
           ) : reponseVide ? (
             <ReponseVideState
               contexte="les réglages de l’espace de travail"

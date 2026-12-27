@@ -33,6 +33,9 @@ function conflit(chemin: string) {
   return { recus, handler };
 }
 
+const SEGMENT = { id: 5, name: 'Segment', criteria: {}, member_count: 0, refreshed_at: null, is_active: true, auto_refresh: false, version: '"a1"' };
+const APERCU = { data: { destinataires: 0, organisations: 0, organisations_avec_destinataire: 0, organisations_sans_destinataire: 0, par_type: { generique: 0, nominative: 0 }, adresses_partagees_entre_organisations: 0, doublons_evites: 0, exclues: {}, exclues_total: 0, ecartees_par_le_reglage: {}, ecartees_total: 0, lignes: [] } };
+
 describe('t3 bis — la version lue part avec l’enregistrement', () => {
   it('réglages : au 409 la saisie reste, survit à un changement d’onglet, puis « Recharger » relit', async () => {
     const user = userEvent.setup();
@@ -52,6 +55,58 @@ describe('t3 bis — la version lue part avec l’enregistrement', () => {
     await user.click(screen.getByRole('button', { name: 'Recharger la fiche' }));
     await waitFor(() => expect(screen.getByLabelText('Nom')).toHaveValue('Autre'));
     expect(screen.queryByText(MODIFIEE)).not.toBeInTheDocument();
+  });
+
+  it('segment : relecture en panne après un refus, « Recharger » garde la saisie et l’alerte', async () => {
+    const user = userEvent.setup();
+    const put = conflit('/audiences/5');
+    let lectures = 0;
+    let panne = false;
+    await renderScreen(<AudienceDetailPage />, {
+      path: '/audiences/$audienceId', url: '/audiences/5',
+      handlers: [
+        MOI,
+        http.get(apiUrl('/audiences/5'), () => {
+          lectures += 1;
+          return panne ? HttpResponse.error() : HttpResponse.json({ data: SEGMENT });
+        }),
+        getJson('/audiences/5/members', { data: [] }),
+        getJson('/audiences/5/destinataires', APERCU),
+        put.handler,
+      ],
+    });
+    await user.click(await screen.findByRole('tab', { name: /Destinataires/ }));
+    const autreChoix = within(await screen.findByRole('group', { name: 'Réglage des destinataires' })).getAllByRole('radio', { checked: false })[0]!;
+    await user.click(autreChoix);
+    await user.click(screen.getByRole('button', { name: 'Enregistrer le réglage' }));
+    expect(await screen.findByText(MODIFIEE)).toBeInTheDocument();
+    panne = true;
+    const deja = lectures;
+    await user.click(screen.getByRole('button', { name: 'Recharger la fiche' }));
+    await waitFor(() => expect(lectures).toBeGreaterThan(deja));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(screen.getByText(MODIFIEE)).toBeInTheDocument();
+    expect(autreChoix).toBeChecked();
+  });
+
+  it('réglages : « Recharger » relit sans renvoyer d’enregistrement', async () => {
+    const user = userEvent.setup();
+    const put = conflit('/workspace');
+    let lectures = 0;
+    await renderScreen(<SettingsPage />, {
+      handlers: [MOI, http.get(apiUrl('/workspace'), () => {
+        lectures += 1;
+        return HttpResponse.json({ id: 'w', name: 'Ancien', slug: 'w', cost_cap_eur: 50, settings: {}, version: '"v1"' });
+      }), put.handler],
+    });
+    await user.type(await screen.findByLabelText('Nom'), ' neuf');
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    expect(await screen.findByText(MODIFIEE)).toBeInTheDocument();
+    const deja = lectures;
+    await user.click(screen.getByRole('button', { name: 'Recharger la fiche' }));
+    await waitFor(() => expect(lectures).toBeGreaterThan(deja));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(put.recus).toHaveLength(1);
   });
 
   it('liste : renommer envoie la version lue à l’ouverture', async () => {
@@ -81,9 +136,9 @@ describe('t3 bis — la version lue part avec l’enregistrement', () => {
       path: '/audiences/$audienceId', url: '/audiences/5',
       handlers: [
         MOI,
-        getJson('/audiences/5', { data: { id: 5, name: 'Segment', criteria: {}, member_count: 0, refreshed_at: null, is_active: true, auto_refresh: false, version: '"a1"' } }),
+        getJson('/audiences/5', { data: SEGMENT }),
         getJson('/audiences/5/members', { data: [] }),
-        getJson('/audiences/5/destinataires', { data: { destinataires: 0, organisations: 0, organisations_avec_destinataire: 0, organisations_sans_destinataire: 0, par_type: { generique: 0, nominative: 0 }, adresses_partagees_entre_organisations: 0, doublons_evites: 0, exclues: {}, exclues_total: 0, ecartees_par_le_reglage: {}, ecartees_total: 0, lignes: [] } }),
+        getJson('/audiences/5/destinataires', APERCU),
         put.handler,
       ],
     });

@@ -500,6 +500,10 @@ La raison est dans le journal du CRM : « envoi.cycle : espace sauté », champ 
 pour continuer. Un message en indésirables met en pause automatiquement chez les quatre fournisseurs relevés ; chez les deux Microsoft, seulement si
 le constat est saisi (`envoi:temoins-journee … --reception=indesirables`) : continuer à ouvrir ces deux boîtes.
 
+**L'essai aux témoins continue après la sortie** : `php artisan envoi:temoins-envoyer <ID_ESPACE> --auteur=<QUI>`, entre 8 h et 19 h. Aucune exception au
+feu vert : il ne part que si **continuer** est permis (mêmes motifs d'arrêt que ci-dessus, « Tout arrêter » compris), et aux seuls témoins inscrits.
+Un essai rejeté par la boîte d'un témoin ne met pas son adresse à l'écart ; les freins, eux, jouent.
+
 ## Écrire aux témoins AVANT le feu vert (J-3, trois jours de suite)
 `php artisan envoi:temoins-envoyer <ID_ESPACE> --auteur=<QUI>` : un message d'essai par témoin et par jour (six au plus), par la vraie chaîne. Geste humain :
 jamais planifié, jamais à l'écran. Un prospect, un contact ou une adresse opposée ne reçoit rien par ce chemin, et les campagnes attendent toujours le feu vert.
@@ -516,7 +520,8 @@ jamais planifié, jamais à l'écran. Un prospect, un contact ou une adresse opp
    doit recevoir le lendemain, et le registre d'opposition ne compte que de vraies personnes. Répondre « STOP », en revanche, oppose vraiment le témoin.
 - Contrôle : **code 0**, six lignes « envoyé ». Sinon le tableau dit la raison ; corriger et relancer, un témoin déjà servi ne reçoit pas deux fois.
 - Ces messages ne comptent ni comme prospection, ni comme information donnée, ni dans la montée en charge ; ils comptent dans le plafond du jour.
-- Limite : seul le premier domaine de prospection avec une boîte active est éprouvé, celui par lequel partent les campagnes.
+- Limite : un seul domaine est éprouvé par jour, le premier domaine de prospection avec une boîte active, sans pause et au DNS vert du jour. Un essai déjà
+  réservé garde son domaine jusqu'au lendemain.
 - Retour arrière : `php artisan envoi:tout-arreter <ID_ESPACE>`. `envoi:reprendre` fonctionne sans feu vert tant que l'espace n'est jamais sorti des témoins.
 
 ## Monter au-delà de 75 par jour et par domaine (palier maximal)

@@ -45,7 +45,7 @@ afterEach(function () {
 function etcLancer(object $t, string $commande = 'envoi:temoins-envoyer', string $point = ''): array
 {
     $p = proc_open(
-        [PHP_BINARY, base_path('tests/Support/essai-temoins-concurrent.php'), json_encode(['dossier' => $t->dossier, 'commande' => $commande, 'point' => $point, 'arguments' => ['workspace' => $t->ws, '--auteur' => 'testeur']])],
+        [PHP_BINARY, base_path('tests/Support/essai-temoins-concurrent.php'), json_encode(['dossier' => $t->dossier, 'commande' => $commande, 'point' => $point, 'arguments' => ['workspace' => $t->ws, '--auteur' => 'testeur'] + ($commande === 'envoi:temoins-on' ? ['--motif' => 'Retour de test aux témoins.'] : [])])],
         [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
         $tubes,
         base_path(),
@@ -104,6 +104,13 @@ function etcSortiePermise(string $ws): void
     }
 }
 
+/** Les deux points des témoins que `etcSortiePermise` laisse rouges : sans eux, rien ne part après la sortie. */
+function etcProuverLeReste(string $ws): void
+{
+    EspaceTemoins::prouver($ws, 'manuel.bouton_desabonner');
+    EspaceTemoins::prouver($ws, 'manuel.rapports_dmarc');
+}
+
 test('sans course : les six témoins sont servis sous le rôle applicatif', function () {
     $r = etcFinir(etcLancer($this));
     expect($r['code'])->toBe(0, $r['sortie'])->and(etcRecus($this))->toBe($this->attendus);
@@ -124,16 +131,43 @@ test('témoin retiré, ou remplacé par une autre boîte, entre la réservation 
         ->and((new DepotSocleDb)->injectesLe($this->ws, JourEnvoi::de()))->toBe(count($servis));
 })->with(['retiré' => false, 'remplacé' => true]);
 
-test('temoins-off passée avant le dernier contrôle ⇒ aucun message, même à un témoin', function () {
+test('temoins-off passée avant le dernier contrôle : l’essai suit le feu vert en entier', function (bool $toutVert) {
     etcSortiePermise($this->ws);
+    if ($toutVert) {
+        etcProuverLeReste($this->ws);
+    }
     $r = etcPendant($this, 'avant_controle', function (): void {
         $off = etcFinir(etcLancer($this, 'envoi:temoins-off'));
         expect($off['code'])->toBe(0, $off['sortie']);
     });
-    expect($r['code'])->toBe(1)->and($r['sortie'])->toContain('mode témoins éteint')->and(etcRecus($this))->toBe([]);
+    expect($r['code'])->toBe($toutVert ? 0 : 1, $r['sortie'])->and(etcRecus($this))->toBe($toutVert ? $this->attendus : []);
+})->with(['un point rouge : aucun message' => false, 'tout vert : les témoins sont servis' => true]);
+
+test('accord retiré, ou remplacé sans nouvelle sortie, pendant l’essai après l’ouverture ⇒ aucun message', function (string $decision) {
+    etcSortiePermise($this->ws);
+    etcProuverLeReste($this->ws);
+    expect(etcFinir(etcLancer($this, 'envoi:temoins-off'))['code'])->toBe(0);
+    $r = etcPendant($this, 'avant_controle', fn () => AccordFeuVert::poser($this->ws, $decision));
+    expect($r['code'])->toBe(1)->and($r['sortie'])->toContain('sans feu vert en vigueur')->and(etcRecus($this))->toBe([]);
+})->with(['retiré' => 'retire', 'remplacé' => 'accorde']);
+
+test('temoins-on demandée pendant l’appel attend sa fin ; les témoins restent servis ensuite', function () {
+    etcSortiePermise($this->ws);
+    etcProuverLeReste($this->ws);
+    expect(etcFinir(etcLancer($this, 'envoi:temoins-off'))['code'])->toBe(0);
+    $on = null;
+    $r = etcPendant($this, 'pendant_appel', function () use (&$on): void {
+        $on = etcLancer($this, 'envoi:temoins-on');
+        etcAttendre(fn (): bool => DB::selectOne("SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")->n > 0);
+        expect((new DepotSocleDb)->modeTemoins($this->ws))->toBeFalse();
+    });
+    $sortieOn = etcFinir($on);
+    expect($sortieOn['code'])->toBe(0, $sortieOn['sortie'])->and((new DepotSocleDb)->modeTemoins($this->ws))->toBeTrue()->and(etcRecus($this)[0])->toBe($this->attendus[0]);
+    etcFinir(etcLancer($this));
+    expect(etcRecus($this))->toBe($this->attendus);
 });
 
-test('temoins-off demandée pendant l’appel au serveur attend sa fin ; ensuite plus aucun essai ne part', function () {
+test('temoins-off demandée pendant l’appel au serveur attend sa fin ; un point rouge retient ensuite les essais', function () {
     etcSortiePermise($this->ws);
     $off = null;
     $r = etcPendant($this, 'pendant_appel', function () use (&$off): void {

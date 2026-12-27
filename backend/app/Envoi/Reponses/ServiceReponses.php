@@ -116,8 +116,9 @@ final class ServiceReponses
             );
 
             $fiches = $this->fiches($ws, $lignes);
-            $qui = $this->quiParLot($ws, $lignes);
-            $etats = $this->extensionsStop($ws, array_values(array_filter($lignes, static fn ($l): bool => $l->auteur === 'humain' && $l->classement === 'stop')));
+            $visees = $this->viseesParLot($ws, $lignes); // lues une fois pour le « qui » et pour l'état des STOP
+            $qui = $visees === null ? [] : $this->quiParLot($ws, $lignes, $visees);
+            $etats = $this->extensionsStop($ws, array_values(array_filter($lignes, static fn ($l): bool => $l->auteur === 'humain' && $l->classement === 'stop')), $visees);
 
             return [
                 'data' => array_map(fn ($l): array => $this->resume($ws, $l, $fiches, $qui) + (isset($etats[$l->id]) ? ['extension_stop' => $etats[$l->id]] : []), $lignes),
@@ -549,22 +550,42 @@ final class ServiceReponses
     }
 
     /**
+     * Les inscriptions visées par ces réponses (point de reprise). null : illisibles.
+     *
+     * @param  list<LigneReponse>  $lignes
+     * @return array<int, list<string>>|null
+     */
+    private function viseesParLot(string $ws, array $lignes): ?array
+    {
+        if ($lignes === []) {
+            return [];
+        }
+        try {
+            return DB::transaction(fn (): array => $this->effets->inscriptionsParLot($ws, $lignes));
+        } catch (\Throwable $e) {
+            report($e);
+
+            return null;
+        }
+    }
+
+    /**
      * Qui a répondu, lu de ses envois, en un nombre borné de requêtes. La campagne est celle du message auquel on répond (à défaut, de
      * cette adresse). Le nom et l'organisation ne sont dits que si l'adresse qui écrit est celle à qui on avait écrit : un collègue ou un
      * tiers ne prend pas le nom du destinataire, et une adresse générale ne nomme personne. Plusieurs possibles : on ne devine pas.
      * Illisible : rien n'est dit, et les réponses restent lisibles.
      *
      * @param  list<LigneReponse>  $lignes
+     * @param  array<int, list<string>>  $visees  de {@see self::viseesParLot()}
      * @return array<int, Qui> par réponse
      */
-    private function quiParLot(string $ws, array $lignes): array
+    private function quiParLot(string $ws, array $lignes, array $visees): array
     {
         if ($lignes === []) {
             return [];
         }
         try {
-            return DB::transaction(function () use ($ws, $lignes): array {
-                $visees = $this->effets->inscriptionsParLot($ws, $lignes);
+            return DB::transaction(function () use ($ws, $lignes, $visees): array {
                 $inscriptions = DB::table('envoi_inscriptions as i')
                     ->leftJoin('envoi_sequences as s', fn ($j) => $j->on('s.id', '=', 'i.sequence_id')->on('s.workspace_id', '=', 'i.workspace_id'))
                     ->leftJoin('envoi_campagnes as k', fn ($j) => $j->on('k.id', '=', 's.campagne_id')->on('k.workspace_id', '=', 's.workspace_id'))
@@ -618,7 +639,11 @@ final class ServiceReponses
     private function resume(string $ws, object $l, ?array $fiches = null, ?array $qui = null): array
     {
         $fiche = $l->contact_id === null ? null : (($fiches ?? $this->fiches($ws, [$l]))[$l->contact_id] ?? null);
-        $envoi = ($qui ?? $this->quiParLot($ws, [$l]))[(int) $l->id] ?? self::PERSONNE_INCONNUE;
+        if ($qui === null) {
+            $visees = $this->viseesParLot($ws, [$l]);
+            $qui = $visees === null ? [] : $this->quiParLot($ws, [$l], $visees);
+        }
+        $envoi = $qui[(int) $l->id] ?? self::PERSONNE_INCONNUE;
 
         return [
             'id' => (string) $l->id,
@@ -736,16 +761,17 @@ final class ServiceReponses
      * STOP ou liste du site. État illisible : `inconnu`, jamais « non exclue », et les réponses restent lisibles (point de reprise).
      *
      * @param  list<LigneReponse>  $lignes
+     * @param  array<int, list<string>>|null  $visees  déjà lues pour la liste (peut couvrir plus de réponses)
      * @return array<int, array{etat: string, exclue: bool|null, organisation: string|null}> par réponse
      */
-    private function extensionsStop(string $ws, array $lignes): array
+    private function extensionsStop(string $ws, array $lignes, ?array $visees = null): array
     {
         if ($lignes === []) {
             return [];
         }
         try {
-            return DB::transaction(function () use ($ws, $lignes): array {
-                $entreprises = $this->effets->entreprisesParLot($ws, $lignes);
+            return DB::transaction(function () use ($ws, $lignes, $visees): array {
+                $entreprises = $this->effets->entreprisesParLot($ws, $lignes, $visees);
                 $cibles = array_map(static fn ($l): array => self::cible($entreprises[$l->id] ?? []), array_column($lignes, null, 'id'));
                 $noms = DB::table('companies')->where('workspace_id', $ws)->whereIn('id', array_filter(array_column($cibles, 1)))->get(['id', 'denomination', 'deleted_at'])->keyBy('id');
                 $sirens = array_values(array_unique(array_column(array_filter($cibles, static fn (array $c): bool => $c[0] === 'possible'), 2)));

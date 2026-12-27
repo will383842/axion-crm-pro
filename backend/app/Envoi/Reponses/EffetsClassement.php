@@ -156,9 +156,10 @@ final class EffetsClassement
      * doivent rendre la même chose, comparées cas par cas dans `StopEtenduOrganisationTest` : ne pas changer l'un sans l'autre.
      *
      * @param  list<LigneEffets>  $lignes
+     * @param  array<int, list<string>>|null  $visees  résultat d'`inscriptionsParLot` déjà lu, couvrant au moins ces réponses
      * @return array<int, array<int, string>> réponse => (identifiant => SIREN, vide s'il manque)
      */
-    public function entreprisesParLot(string $ws, array $lignes): array
+    public function entreprisesParLot(string $ws, array $lignes, ?array $visees = null): array
     {
         $trouvees = [];
         foreach (DB::select(
@@ -171,7 +172,9 @@ final class EffetsClassement
             $trouvees[(int) $f->reponse_id] = [(int) $f->id => $f->siren];
         }
 
-        $inscriptions = $this->inscriptionsParLot($ws, array_values(array_filter($lignes, static fn (object $l): bool => ! isset($trouvees[(int) $l->id]))));
+        $sansFiche = array_values(array_filter($lignes, static fn (object $l): bool => ! isset($trouvees[(int) $l->id])));
+        $inscriptions = $visees === null ? $this->inscriptionsParLot($ws, $sansFiche)
+            : array_intersect_key($visees, array_flip(array_map(static fn (object $l): int => (int) $l->id, $sansFiche)));
         $parInscription = DB::table('envoi_inscriptions as i')
             ->join('companies as o', fn ($j) => $j->on('o.id', '=', 'i.entreprise_id')->on('o.workspace_id', '=', 'i.workspace_id'))
             ->where('i.workspace_id', $ws)->whereIn('i.id', array_unique(array_merge(...array_values($inscriptions))))->get(['i.id as inscription', 'o.id', 'o.siren'])->keyBy('inscription');

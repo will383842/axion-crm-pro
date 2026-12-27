@@ -501,8 +501,7 @@ export const handlers: HttpHandler[] = [
     if (corps.adresse_postale.trim() === '' || corps.raison_sociale.trim() === '') {
       return erreur(422, 'validation', 'La raison sociale et l’adresse postale sont obligatoires (elles figurent sous chaque message).');
     }
-    const actuelle = lire().identite;
-    const identite: S['Identite'] = { ...corps, forme: 'SAS', lien_desinscription: true, bloc_information: actuelle.bloc_information };
+    const identite: S['Identite'] = { ...corps, forme: 'SAS', lien_desinscription: true };
     return HttpResponse.json(ecrire({ identite }).identite);
   }),
 

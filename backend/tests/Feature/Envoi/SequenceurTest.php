@@ -2064,3 +2064,23 @@ test('sequences_d_un_autre_espace_jamais_lues', function () {
 
     expect(seqOrdreDuCycle($this))->toBe($ici);
 });
+
+/* ───────── Recette D4 : un domaine trop récent fait attendre, il n'use pas les dix reports ───────── */
+
+test('D4 : douze jours ouvrés sur un domaine trop récent : l’inscription attend sans compteur, puis part quand il a l’âge', function () {
+    DB::table('envoi_domaines')->where('workspace_id', $this->ws)->update(['achete_le' => $this->lundi->modify('-1 day')->format('Y-m-d')]);
+    $sid = seqSequence($this, 1);
+    [, $c] = seqFiche($this, 'jeune@zz-client.example.invalid');
+    $ins = seqInscrire($this, $sid, $c);
+
+    foreach ([0, 1, 2, 3, 4, 7, 8, 9, 10, 11, 14, 15] as $jour) {
+        $this->maintenant = $this->lundi->modify("+{$jour} days");
+        expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::REPORTE => 1], "jour +{$jour}");
+    }
+    expect(seqEtat($ins)->statut)->toBe('active')
+        ->and((int) seqEtat($ins)->reports)->toBe(0)
+        ->and($this->faux->appels)->toBe(0);
+
+    $this->maintenant = $this->lundi->modify('+21 days');
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::ENVOYE => 1]);
+});

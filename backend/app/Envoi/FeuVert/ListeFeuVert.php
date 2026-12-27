@@ -604,7 +604,7 @@ class ListeFeuVert
     }
 
     /**
-     * X5-C : la batterie (dernière ligne DNS de chaque domaine, dernière ligne de liste de chaque ressource) doit dater de moins de
+     * X5-C : la batterie (dernier contrôle RÉUSSI de chaque domaine et de chaque ressource de liste : un échec ne rafraîchit rien) doit dater de moins de
      * 15 minutes, horloge de la BASE (`now()`), jamais celle de PHP. Au moins une ligne de chaque table, sinon rouge. Lecture seule,
      * aucun appel réseau. Échec fermé : toute erreur de lecture rend le point faux.
      */
@@ -618,8 +618,8 @@ class ListeFeuVert
             $r = WorkspaceContext::run($ws, fn () => DB::selectOne(
                 'SELECT (d.dns > x.limite AND l.listes > x.limite) AS frais FROM
                     (SELECT now() - make_interval(secs => ?) AS limite) x,
-                    (SELECT min(d.controle_le) AS dns FROM (SELECT DISTINCT ON (domaine) domaine, controle_le FROM envoi_controles_dns WHERE workspace_id = ? AND (? = false OR domaine IN (SELECT jsonb_array_elements_text(?::jsonb))) ORDER BY domaine, controle_le DESC, id DESC) d) d,
-                    (SELECT min(l.controle_le) AS listes FROM (SELECT DISTINCT ON (type, ressource) type, ressource, controle_le FROM envoi_controles_listes WHERE workspace_id = ? AND (? = false OR (type || \':\' || ressource) IN (SELECT jsonb_array_elements_text(?::jsonb))) ORDER BY type, ressource, controle_le DESC, id DESC) l) l',
+                    (SELECT min(d.le) AS dns FROM (SELECT COALESCE(max(controle_le) FILTER (WHERE pret), \'-infinity\') AS le FROM envoi_controles_dns WHERE workspace_id = ? AND (? = false OR domaine IN (SELECT jsonb_array_elements_text(?::jsonb))) GROUP BY domaine) d) d,
+                    (SELECT min(l.le) AS listes FROM (SELECT COALESCE(max(controle_le) FILTER (WHERE statut <> \'non_fiable\'), \'-infinity\') AS le FROM envoi_controles_listes WHERE workspace_id = ? AND (? = false OR (type || \':\' || ressource) IN (SELECT jsonb_array_elements_text(?::jsonb))) GROUP BY type, ressource) l) l',
                 [self::BATTERIE_FRAICHEUR_SECONDES, $ws, $filtrer ? 'true' : 'false', json_encode($domaines, JSON_THROW_ON_ERROR), $ws, $filtrer ? 'true' : 'false', json_encode($listes, JSON_THROW_ON_ERROR)],
             ));
         } catch (\Throwable) {

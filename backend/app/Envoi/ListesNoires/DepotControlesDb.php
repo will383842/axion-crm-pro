@@ -8,8 +8,11 @@ use Illuminate\Support\Facades\DB;
 
 final class DepotControlesDb implements DepotControles
 {
-    /** Un état inchangé n'est réécrit qu'une fois par heure. */
+    /** Un « listé » ou un « non fiable » inchangé n'est réécrit qu'une fois par heure. */
     private const RAFRAICHISSEMENT_S = 3600;
+
+    /** Un « non listé » réussi retient sa date : au plus 7 min de retard sur le dernier contrôle, sous les 15 min de la batterie fraîche. */
+    private const RAFRAICHISSEMENT_REUSSI_S = 420;
 
     public function enregistrer(Ressource $r, StatutListe $statut, string $zone, ?string $reponse, bool $pause, DateTimeImmutable $controleLe, ?DateTimeImmutable $pauseLe = null): bool
     {
@@ -19,7 +22,7 @@ final class DepotControlesDb implements DepotControles
             // Un « listé » dont la pause est déjà posée n'est pas réécrit chaque minute (1 440 lignes/jour).
             if ($dernier !== null && $dernier->statut === $statut->value && $dernier->zone === $zone
                 && (! $pause || (bool) $dernier->pause)
-                && $controleLe->getTimestamp() - strtotime((string) $dernier->controle_le) < self::RAFRAICHISSEMENT_S) {
+                && $controleLe->getTimestamp() - strtotime((string) $dernier->controle_le) < ($statut === StatutListe::NonListe ? self::RAFRAICHISSEMENT_REUSSI_S : self::RAFRAICHISSEMENT_S)) {
                 return false;
             }
             // La pause reste active tant qu'un humain ne l'a pas levée (`envoi:domaine-lever-pause`) : on la reporte.

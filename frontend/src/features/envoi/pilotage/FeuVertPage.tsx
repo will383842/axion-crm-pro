@@ -3,6 +3,8 @@ import { useId, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Check, Circle, Clock } from 'lucide-react';
+import { useIdentite } from '@/features/envoi/conformite/composants/api';
+import { manquantsIdentite } from '@/features/envoi/reglages/identite';
 import { Button, Card, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
 import type { components } from '../api/pilotage';
@@ -106,6 +108,21 @@ function LignePoint({ p, proprietaire, saisie, confirme, envoi, erreur, onSaisir
   );
 }
 
+/** Sans identité complète, rien ne part, quel que soit le feu vert : le dire ici, avec la page à ouvrir. */
+function AlerteIdentite() {
+  const identite = useIdentite();
+  const manque = identite.data ? manquantsIdentite(identite.data) : [];
+  if (manque.length === 0) return null;
+  return (
+    <p role="alert" className="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-900">
+      Il manque {manque.join(', ')} : rien ne partira.{' '}
+      <Link to="/envoi/reglages/identite" className="font-medium underline">
+        Compléter l’identité de l’expéditeur
+      </Link>
+    </p>
+  );
+}
+
 export function FeuVertPage() {
   const qc = useQueryClient();
   const proprietaire = useProprietaire();
@@ -125,6 +142,7 @@ export function FeuVertPage() {
     <div>
       <PageHeader title="Feu vert" surTitre="Envoi" subtitle={f ? `${f.faits} critères sur ${f.total} avant le premier envoi.` : undefined} />
       <OngletsSante />
+      <AlerteIdentite />
       {avertissementDemo(import.meta.env.VITE_DEMO === '1') ? <p role="note" className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{avertissementDemo(true)}</p> : null}
       <div className="mt-4">
         {requete.isLoading ? <Chargement libelle="Chargement du feu vert" /> : requete.isError && f === undefined ? <Panne erreur={requete.error} contexte="le feu vert" onReessayer={() => void requete.refetch()} /> : !f || f.points.length === 0 ? <Vide /> : (

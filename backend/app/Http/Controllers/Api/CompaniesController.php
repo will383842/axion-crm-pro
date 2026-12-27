@@ -881,7 +881,8 @@ class CompaniesController extends ApiController
         $profils = $opposition->profilsOpposes($ws, array_values($lisibles));
         $exclue = $lignes !== [] && NePasDemarcher::exclues($ws, [$siren]) !== [];
         $adresses = $generique === '' ? [] : [['email' => $generique, 'statut' => null, 'perso' => false, 'opposee' => $exclue || $statuts['generique']['opposee'],
-            'verification' => VerificationEmail::statutDe(((array) $company->signals)['email_generic_verification'] ?? null, $generique)]];
+            'verification' => VerificationEmail::statutDe(((array) $company->signals)['email_generic_verification'] ?? null, $generique)]
+            + Joignabilite::preuvesDeSite($company, $generique)];
         foreach ($company->contacts as $c) {
             $profil = isset($lisibles[$c->id]) && ($profils[$lisibles[$c->id]] ?? true);
             $c->setAttribute('opposition', [
@@ -891,7 +892,8 @@ class CompaniesController extends ApiController
             $c->setAttribute('linkedin_illisible', isset($liens[$c->id]) && ! isset($lisibles[$c->id]));
             if (trim((string) $c->email) !== '') {
                 $adresses[] = ['email' => (string) $c->email, 'statut' => $c->email_status, 'perso' => ($c->metadata['email_nature'] ?? null) === 'perso',
-                    'opposee' => $exclue || $profil || $statuts[$c->id]['opposee'], 'verification' => VerificationEmail::statutDe($c->metadata['email_verification'] ?? null, (string) $c->email)];
+                    'opposee' => $exclue || $profil || $statuts[$c->id]['opposee'], 'verification' => VerificationEmail::statutDe($c->metadata['email_verification'] ?? null, (string) $c->email)]
+                    + Joignabilite::preuvesDeSite($company, (string) $c->email, $c);
             }
         }
         $etat = Joignabilite::apresOppositions($company->getAttribute('joignabilite'), $adresses);

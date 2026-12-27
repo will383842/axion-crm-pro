@@ -325,3 +325,22 @@ test('rbl D4 : une autre raison de report est dite en clair', function () {
     [$fiche] = rblVu('proprio', $ws, $id);
     expect($fiche['code'])->toBe('envois_reportes')->and($fiche['message'])->toContain('DNS')->not->toContain('_');
 });
+
+test('rbl : une retenue qui ne se lèvera pas seule le dit ; les autres non', function (string $motif, bool $seule) {
+    config(['envoi.reel_actif' => true]); // en mémoire : rien ne part, cette lecture n'envoie rien
+    $ws = rblEspace();
+    rblDomaine($ws, '2026-01-01');
+    [$id, $seq] = rblCampagne($ws, 'en_cours', 'terminee:1', false, false, 'reprise');
+    rblMessage($ws, $seq, 'reporte', $motif, now()->toIso8601String());
+
+    [$fiche] = rblVu('proprio', $ws, $id);
+    expect(str_contains($fiche['message'], 'ne se lèvera pas seule'))->toBe(! $seule);
+})->with([
+    'liste noire du domaine' => [EnvoiAutorise::DOMAINE_LISTE_NOIRE, false],
+    'liste noire d’IP' => [EnvoiAutorise::IP_LISTE_NOIRE, false],
+    'entité légale absente' => [EnvoiAutorise::ENTITE_ABSENTE, false],
+    'contrôle DNS (s’il n’est pas vert)' => [EnvoiAutorise::DOMAINE_DNS_NON_VERIFIE, false],
+    'boîte à remettre' => ['Aucune boîte active pour ce domaine : report.', false],
+    'adresses pas encore vérifiées' => [EnvoiAutorise::VERDICT_ABSENT, true],
+    'report de la passerelle' => ['reporte_par_la_passerelle', true],
+]);

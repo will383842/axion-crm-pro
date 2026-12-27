@@ -41,6 +41,14 @@ describe('L8-F10 — liste des boîtes', () => {
     expect(screen.queryByText(/palier/i)).toBeNull();
   });
 
+  it('dit qu’une boîte neuve est suspendue, et comment la réactiver', async () => {
+    await monterListe();
+    const note = screen.getByRole('note');
+    expect(note).toHaveTextContent('Une boîte ajoutée ici est créée suspendue : elle n’envoie rien.');
+    expect(note).toHaveTextContent('ouvrez-la, puis « Réactiver » (réservé au propriétaire)');
+    expect(note).toHaveTextContent('La boîte fourre-tout, qui ne sert qu’à recevoir les retours, reste suspendue.');
+  });
+
   it('F3-B2 : le propriétaire voit « Ajouter une boîte » ; le formulaire ne s’ouvre qu’au clic, sans champ secret avant le code', async () => {
     const u = userEvent.setup();
     await monterListe();

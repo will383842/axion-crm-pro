@@ -3,10 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Crm\Console\ConsoleAccess;
+use App\Crm\Presse\PersonneReelle;
 use App\Models\User;
 use App\Support\EntreprisesFermees;
 use App\Support\MasquageCoordonnees;
 use App\Support\RechercheEntreprisesParNom;
+use App\Support\RechercheNumero;
+use App\Support\RecherchePersonne;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
@@ -81,7 +84,7 @@ class GlobalSearchController extends ApiController
         // Le contrôleur peut être réutilisé d'une requête à l'autre (instance
         // gardée par la route) : l'indice repart de zéro à chaque recherche.
         $this->indiceEntreprises = null;
-        $vide = ['companies' => [], 'contacts' => [], 'tags' => [], 'prospects_apporteurs' => [], 'apporteurs' => [], 'indice_entreprises' => null];
+        $vide = ['companies' => [], 'contacts' => [], 'journalistes' => [], 'medias' => [], 'tags' => [], 'prospects_apporteurs' => [], 'apporteurs' => [], 'indice_entreprises' => null];
 
         $terme = trim((string) $r->query('q', ''));
         if (mb_strlen($terme) < self::LONGUEUR_MINIMALE) {
@@ -114,6 +117,8 @@ class GlobalSearchController extends ApiController
             $charge = MasquageCoordonnees::masquerTableauSiRequis([
                 'companies' => $this->chercherEntreprises($espace, $terme, $fermees),
                 'contacts' => $this->chercherPersonnes($espace, $terme, $fermees),
+                'journalistes' => $this->chercherJournalistes($espace, $terme),
+                'medias' => $this->chercherMedias($espace, $terme),
                 'tags' => $this->chercherEtiquettes($espace, $terme),
                 'prospects_apporteurs' => $this->chercherProspectsApporteurs($espace, $terme),
             ]);
@@ -191,7 +196,7 @@ class GlobalSearchController extends ApiController
     }
 
     /**
-     * Personnes : nom et prénom par les index trigrammes, PUIS début d'e-mail
+     * Personnes : prénom et nom dans n'importe quel ordre, sans accent (`RecherchePersonne`), PUIS début d'e-mail
      * (intervalle sur `idx_contacts_email`, bornes en citext, dans l'ordre de
      * l'index). La sous-chaîne d'e-mail (« @domaine ») n'a aucun index : elle
      * n'est plus cherchée — c'était un parcours complet de 1,3 M de lignes à
@@ -202,11 +207,19 @@ class GlobalSearchController extends ApiController
     private function chercherPersonnes(string $espace, string $terme, string $fermees = EntreprisesFermees::MASQUER): array
     {
         return $this->sur('contacts', function () use ($espace, $terme, $fermees): array {
-            $ids = $this->identifiants(
-                'SELECT t.id FROM public.contacts_recherche_ids(?::uuid, ?, ?) WITH ORDINALITY AS t(id, rang) ORDER BY t.rang',
-                // Saisie BRUTE : la fonction neutralise elle-même les jokers.
-                [$espace, $terme, self::PLAFOND],
+            $ids = ! RecherchePersonne::disponible() ? RecherchePersonne::contactsSansIndex($terme, $espace, self::PLAFOND) : $this->identifiants(
+                'SELECT t.id FROM public.personnes_recherche_ids(?::uuid, ?::text[], false, ?) WITH ORDINALITY AS t(id, rang) ORDER BY t.rang',
+                [$espace, RechercheEntreprisesParNom::tableauPg(RecherchePersonne::mots($terme)), self::PLAFOND],
             );
+            // Sans `contacts.view_pii`, une adresse ne se cherche pas : la deviner lettre par lettre serait la lire.
+            if (count($ids) < self::PLAFOND && ! MasquageCoordonnees::requis()) {
+                $parAdresse = $this->identifiants(
+                    'SELECT t.id FROM public.contacts_recherche_ids(?::uuid, ?, ?) WITH ORDINALITY AS t(id, rang) ORDER BY t.rang',
+                    // Saisie BRUTE : la fonction neutralise elle-même les jokers.
+                    [$espace, $terme, self::PLAFOND],
+                );
+                $ids = array_slice(array_values(array_unique(array_merge($ids, $parAdresse))), 0, self::PLAFOND);
+            }
 
             return $this->relire(
                 'contacts',
@@ -271,6 +284,49 @@ class GlobalSearchController extends ApiController
     }
 
     /**
+     * Les personnes identifiées de l'écran Journalistes (même droit que lui : `companies.view`, porté par la route). Aucune coordonnée.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function chercherJournalistes(string $espace, string $terme): array
+    {
+        return $this->sur('journalists', function () use ($espace, $terme): array {
+            $requete = DB::table('journalists')->where('workspace_id', $espace)->whereNull('deleted_at')
+                ->whereIn('id', RecherchePersonne::journalistes($terme, $espace))->whereRaw(PersonneReelle::conditionSql('journalists'));
+
+            /** @var list<array<string, mixed>> $lignes */
+            $lignes = $requete->orderBy('last_name')->orderBy('id')->limit(self::PLAFOND)
+                ->get(['id', 'first_name', 'last_name', DB::raw('(SELECT m.name FROM media m WHERE m.id = journalists.media_id AND m.deleted_at IS NULL) AS media')])
+                ->map(fn ($l) => (array) $l)->all();
+
+            return $lignes;
+        });
+    }
+
+    /**
+     * Médias par leur nom, sans accent (`normalize_name`, comme les entreprises). Aucune coordonnée.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function chercherMedias(string $espace, string $terme): array
+    {
+        return $this->sur('media', function () use ($espace, $terme): array {
+            $nom = trim((string) DB::scalar('SELECT normalize_name(?)', [mb_substr($terme, 0, 200)]));
+            if (preg_match('/[\p{L}\p{N}]/u', $nom) !== 1) {
+                return [];
+            }
+
+            /** @var list<array<string, mixed>> $lignes */
+            $lignes = DB::table('media')->where('workspace_id', $espace)->whereNull('deleted_at')
+                ->where('name_normalized', 'like', $this->motif($nom))
+                ->orderBy('name_normalized')->orderBy('id')->limit(self::PLAFOND)->get(['id', 'name'])
+                ->map(fn ($l) => (array) $l)->all();
+
+            return $lignes;
+        });
+    }
+
+    /**
      * V2-59 — prospects apporteurs d'affaires : nom ou adresse de page, espace courant, hors opposés / effacés / rattachés.
      * Le téléphone et le lien LinkedIn d'une personne ne sont ni cherchés ni rendus sans `contacts.view_pii`.
      *
@@ -284,11 +340,11 @@ class GlobalSearchController extends ApiController
             $colonnes = ['id', 'nom', 'url'];
             $requete = DB::table('commerciaux_collectes')->where('workspace_id', $espace)
                 ->whereNull('fusionnee_dans')->whereNull('oppose_le')->whereNull('efface_le')
-                ->where(function ($q) use ($motif, $voir) {
+                ->where(function ($q) use ($motif, $voir, $terme) {
                     $q->where('nom', 'ILIKE', $motif)
                         ->orWhere(fn ($x) => $x->where('url', 'ILIKE', $motif)->when(! $voir, fn ($y) => $y->where('url', '!~*', MasquageCoordonnees::HOTES_PROFIL)));
                     if ($voir) {
-                        $q->orWhere('telephone', 'ILIKE', $motif);
+                        RechercheNumero::ou($q->orWhere('telephone', 'ILIKE', $motif), 'telephone', $terme);
                     }
                 });
             if ($voir) {

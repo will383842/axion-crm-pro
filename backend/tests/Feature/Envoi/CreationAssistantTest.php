@@ -157,6 +157,30 @@ test('contrôles : 7 contrôles dans l’ordre du contrat, boîtes absentes = bl
         ->and($r->json('bloquants'))->toBe(count(array_filter($par, fn ($e) => $e === 'bloquant')));
 });
 
+test('contrôles : « Domaines sains » dit quand le domaine est trop jeune, et la date où il sera prêt', function () {
+    Carbon::setTestNow(Carbon::parse('2026-12-27 10:00:00', 'UTC'));
+    [$id, $v] = creBrouillon($this);
+    $domaines = fn () => collect($this->actingAs($this->owner)->getJson(CRE . "/{$id}/controles")->assertOk()->json('controles'))->firstWhere('code', 'domaines_sains');
+    expect($domaines()['detail'])->not->toContain('trop jeune');
+
+    DB::table('envoi_domaines')->where('workspace_id', $this->ws->id)->update(['achete_le' => '2026-12-20']);
+    $jeune = $domaines();
+    // Ajouté le 20/12 : la porte d'envoi exige 21 jours calendaires, soit le 10/01/2027.
+    expect($jeune['etat'])->toBe('attention')->and($jeune['detail'])->toContain('exemple.test')->toContain('trop jeune')->toContain('10/01/2027')
+        ->and(ContratOpenApiEnvoi::ecarts('creation.yaml', 'Controle', $jeune))->toBe([]);
+
+    // Sans boîte choisie, c'est le premier domaine prêt qui expédie : il est jugé de même.
+    creEtape($this, $id, $v, 3, ['boites' => []])->assertOk();
+    expect($domaines()['detail'])->toContain('exemple.test')->toContain('10/01/2027');
+
+    // La veille de la date : encore trop jeune ; le jour dit : plus rien à signaler.
+    Carbon::setTestNow(Carbon::parse('2027-01-09 10:00:00', 'UTC'));
+    expect($domaines()['detail'])->toContain('trop jeune');
+    Carbon::setTestNow(Carbon::parse('2027-01-10 10:00:00', 'UTC'));
+    expect($domaines()['detail'])->not->toContain('trop jeune');
+    Carbon::setTestNow();
+});
+
 test('apercu : rendu sans envoi ; test : 409 envoi_ferme_palier_0 sans aucun effet', function () {
     [$id] = creBrouillon($this);
     Mail::fake();
@@ -335,11 +359,17 @@ test('D1 : l’assistant dit s’il manque le bloc d’information ; complet, le
     expect(creControle($this, $id, 'identite_expediteur')['etat'])->toBe('ok');
 });
 
-test('D1 : un bloc d’information avec un passage « [à compléter » n’est pas enregistré', function () {
+test('D1 : un bloc d’information avec un passage « [à compléter » n’est pas enregistré', function (string $passage) {
     $identite = ['raison_sociale' => 'ZZ Expediteur', 'forme' => 'SAS', 'adresse_postale' => '1 rue de l’Exemple', 'signature' => '',
-        'lien_desinscription' => true, 'lien_rendez_vous' => null, 'bloc_information' => 'Vos données viennent de [à compléter : la source].'];
+        'lien_desinscription' => true, 'lien_rendez_vous' => null, 'bloc_information' => 'Vos données viennent de ' . $passage . ' : la source].'];
     $this->actingAs($this->owner)->putJson('/api/v1/envoi/reglages/identite', $identite)->assertStatus(422);
-});
+})->with([
+    'tel que proposé' => ['[à compléter'],
+    'en majuscules' => ['[À COMPLÉTER'],
+    'sans accents' => ['[a completer'],
+    'accents décomposés' => ["[a\u{300} comple\u{301}ter"],
+    'avec une espace' => ["[ à\u{a0}compléter"],
+]);
 
 test('D7 : le contexte donne le vrai plafond du jour des boîtes choisies et sa montée de chauffe', function () {
     [$id] = creBrouillon($this);

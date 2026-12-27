@@ -460,8 +460,12 @@ export const handlers: HttpHandler[] = [
     const vide = { data: [], meta: { per_page: 50, next_cursor: null, prev_cursor: null, has_more: false } };
     const force = await repondreEtatForce(request, vide);
     if (force) return force;
-    const liste = listeHub(new URL(request.url));
-    return HttpResponse.json({ data: liste.slice(0, 50), meta: { per_page: 50, next_cursor: null, prev_cursor: null, has_more: liste.length > 50 } });
+    const url = new URL(request.url);
+    const liste = listeHub(url);
+    const partout = new URL(url);
+    partout.searchParams.set('temperature', 'tous');
+    const horsVue = url.searchParams.get('q') !== null && url.searchParams.get('temperature') !== 'tous' ? { hors_vue: { nombre: listeHub(partout).length - liste.length } } : {};
+    return HttpResponse.json({ data: liste.slice(0, 50), meta: { per_page: 50, next_cursor: null, prev_cursor: null, has_more: liste.length > 50, ...horsVue } });
   }),
 
   http.get(api('/crm/contacts-hub/counts'), async ({ request }) => {
@@ -477,9 +481,9 @@ export const handlers: HttpHandler[] = [
     await delai();
     const force = await repondreEtatForce(request, paginer([], request));
     if (force) return force;
-    const q = normaliser(new URL(request.url).searchParams.get('filter[last_name]') ?? '');
+    const q = normaliser(new URL(request.url).searchParams.get('filter[nom]') ?? '');
     const liste = fiches()
-      .filtrer((f) => f.retire_le === null && (q === '' || normaliser(f.last_name).includes(q)))
+      .filtrer((f) => f.retire_le === null && (q === '' || normaliser(`${f.first_name} ${f.last_name} ${f.first_name}`).includes(q)))
       .map((f) => ({
         id: f.id,
         first_name: f.first_name,

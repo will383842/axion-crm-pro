@@ -328,6 +328,21 @@ function t2LireSurLeFil(array $dossiers, string $fournisseur = 'orange', string 
     return $ouverts;
 }
 
+test('sur le fil : un message au Message-ID replié (domaine d’envoi long), tombé en indésirables, est reconnu', function (string $pli) {
+    $mid = '0123456789abcdef0123456789abcdef@' . str_repeat('a', 47) . '.example.test';
+    FauxServeurImap::reinitialiser();
+    FauxServeurImap::$dossiers = ['(\\HasNoChildren) "/" "INBOX"', '(\\HasNoChildren) "/" "Junk"'];
+    FauxServeurImap::deposer(1, str_replace('Message-ID: ', 'Message-ID:' . $pli, FauxServeurImap::brut($mid, 'Message d’essai du jour.')));
+    expect(FauxServeurImap::$messages[1]['raw'])->toContain("Message-ID:{$pli}<{$mid}>\r\n");
+    $lecteur = new LecteurIndesirablesWebklex(fn (AccesTemoin $a, string $d): LecteurBoite => new LecteurBoiteWebklex(
+        ['host' => 'imap.example.test', 'username' => 'u', 'password' => 'p'],
+        'temoin',
+        $d,
+        fn () => new FauxProtocoleImap(Config::make()),
+    ));
+    expect($lecteur->messageIdsEnIndesirables(new AccesTemoin('ws', 'orange', 'imap.orange.fr', 'temoin@boites.example.test', 'p', 'e'), new DateTimeImmutable('2026-12-01')))->toBe([$mid]);
+})->with(['espace' => ["\r\n "], 'tabulation' => ["\r\n\t"]]);
+
 function t2Ligne(string $nom, string $drapeaux = '\\HasNoChildren', string $separateur = '/'): string
 {
     return "({$drapeaux}) \"{$separateur}\" \"{$nom}\"";

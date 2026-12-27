@@ -22,7 +22,9 @@ export const LIBELLE_SOURCE: Record<Source, string> = {
   lien: 'Lien de désinscription',
   reponse_stop: 'Réponse « STOP »',
   plainte: 'Plainte (signalé comme indésirable)',
-  manuel: 'Demande RGPD',
+  manuel: 'Ajoutée à la main',
+  import: 'Liste importée',
+  automatique: 'Ajoutée par l’application',
 };
 
 export const LIBELLE_PORTEE = {

@@ -22,7 +22,6 @@ import {
   JOIGNABILITES,
   NATURES,
   REGIONS,
-  SECTEURS,
   TAILLES,
   type EntreeReferentiel,
 } from '@/lib/referentiels.generated';
@@ -36,8 +35,7 @@ import {
   QueryErrorState,
   StatusPill,
   EmptyState,
-  Spinner,
-} from '@/components/ui';
+  Spinner, useAvantDePerdre } from '@/components/ui';
 import type {
   AudienceCondition,
   AudienceCriteria,
@@ -54,6 +52,7 @@ import {
 } from './destinataires';
 import { ReglageDestinatairesChamps } from './ReglageDestinatairesChamps';
 import { ApercuDestinatairesCarte } from './ApercuDestinatairesCarte';
+import { secteursAvecChoisis, useSecteurs } from '@/lib/secteurs';
 import { EditeurCriteres, etatVide, versCriteres, type EtatEditeur } from './EditeurCriteres';
 import {
   FORMAT_MEDIA_PRESETS,
@@ -122,7 +121,6 @@ const PAYS_OPTIONS: Array<{ code: ChoixPays; label: string }> = [
   { code: 'france', label: 'France' },
   { code: 'etranger', label: 'Étranger (hors France)' },
 ];
-const SECTOR_PRESETS = enPresets(SECTEURS);
 const NATURE_PRESETS = enPresets(NATURES);
 
 // Le référentiel PARTAGÉ (`prospection-referentiels.ts`) : un même statut
@@ -184,6 +182,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
   // 2026-09-30 — listes manuelles : « membres de la liste X », « sauf liste Y ».
   const [listesIncluses, setListesIncluses] = useState<string[]>([]);
   const [listesExclues, setListesExclues] = useState<string[]>([]);
+  const secteurs = useSecteurs();
   // 2026-09-30 — à qui écrire dans chaque organisation.
   const [reglage, setReglage] = useState<ReglageDestinataires>(REGLAGE_PAR_DEFAUT);
   // Même appel qu'avant (`GET /listes-manuelles`) ; il porte aussi l'annonce
@@ -281,7 +280,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
     return fusion;
   }, [criteresPuces, editeur, editeurVisible]);
   const aDesCriteres = aUnCriterePositif(criteria);
-  const conditionsRecap = criteresLisibles(criteria);
+  const conditionsRecap = criteresLisibles(criteria, {}, secteurs.connus);
 
   // 2026-09-30 — aperçu des DESTINATAIRES (adresses distinctes, exclues par
   // motif), même anti-rebond que l'aperçu des entreprises.
@@ -339,6 +338,10 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
     return () => { clearTimeout(timer); };
   }, [criteria, aDesCriteres, fetchPreview, droitsAttendus]);
 
+  const ecran = JSON.stringify([criteresPuces, editeur, reglage, watch('name'), watch('description')]);
+  const [vierge] = useState(ecran);
+  const saisie = useAvantDePerdre(ecran !== vierge);
+
   // Create mutation
   const createMutation = useMutation({
     mutationFn: async (payload: Record<string, unknown>) =>
@@ -362,6 +365,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
       // Créé, mais son calcul n'a pas démarré : la phrase du serveur dit quoi faire.
       if (res.avertissement) toast.warning(`Segment créé. ${res.avertissement}`, { duration: 15_000 });
       else toast.success('Segment créé');
+      saisie.oublier();
       void navigate({ to: '/audiences/$audienceId', params: { audienceId: String(res.data.id) } });
     } catch (err) {
       toast.error(extractApiMessage(err) ?? 'Création impossible');
@@ -544,7 +548,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             </Field>
             <Field groupe label="Secteurs">
               <ChipsMultiSelect
-                options={SECTOR_PRESETS}
+                options={enPresets(secteursAvecChoisis(secteurs, sectors))}
                 selected={sectors}
                 onChange={setSectors}
                 placeholder="Tous secteurs"

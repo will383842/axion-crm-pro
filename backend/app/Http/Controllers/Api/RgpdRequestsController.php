@@ -15,6 +15,7 @@ use App\Services\Rgpd\FicheHorsDemande;
 use App\Services\Rgpd\FichesDuDemandeur;
 use App\Services\Rgpd\GdprErasureService;
 use App\Services\Rgpd\GdprPortabilityService;
+use App\Socle\Produits\ProduitsEspace;
 use App\Support\DelaiRequeteSql;
 use App\Support\MasquageCoordonnees;
 use App\Support\UnSeulGeste;
@@ -130,7 +131,7 @@ class RgpdRequestsController extends ApiController
                 });
             }
 
-            return $this->ok($rows);
+            return $this->ok($rows->toArray() + ['export_oppositions' => $this->peutExporterOppositions($r)]);
         } catch (Throwable $e) {
             // Jamais `getMessage()` : un message SQL peut citer `subject_email` (PII dans les journaux).
             // Pas de `report($e)` non plus : il journalise le message complet. Seule la classe sort.
@@ -138,6 +139,19 @@ class RgpdRequestsController extends ApiController
 
             return $this->ok(['data' => [], 'meta' => ['total' => 0], 'degraded' => true]);
         }
+    }
+
+    /**
+     * L'écran ne propose « Exporter le registre des oppositions » que si `GET /envoi/opposition/export` servirait ce compte : mêmes
+     * conditions que la route (produit Envoi actif, `workspaces.manage` ET `data.export`), qui reste l'autorité.
+     */
+    private function peutExporterOppositions(Request $r): bool
+    {
+        $user = $r->user();
+        $espace = $user?->current_workspace_id;
+
+        return $user !== null && is_string($espace) && ProduitsEspace::etat($espace, 'envoi') === 'actif'
+            && $user->can('workspaces.manage') && $user->can('data.export');
     }
 
     /**

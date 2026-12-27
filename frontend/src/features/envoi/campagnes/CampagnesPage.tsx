@@ -64,7 +64,7 @@ export function CampagnesPage() {
       enCours,
       touches: enCours.reduce((n, c) => n + c.touches, 0),
       total: enCours.reduce((n, c) => n + c.total, 0),
-      prochaine: programmees[0],
+      prochaine: programmees.find((c) => c.prochain_envoi_le !== null),
       programmees: programmees.length,
       aValider,
       reponses: recentes.reduce((n, c) => n + c.reponses, 0),
@@ -113,7 +113,7 @@ export function CampagnesPage() {
             <KpiCard
               label="Programmées"
               value={tuiles.programmees}
-              sublabel={tuiles.prochaine?.prochain_envoi_le ? `Prochaine : ${dateRelative(tuiles.prochaine.prochain_envoi_le, donnees!.maintenant)}` : 'Rien de programmé'}
+              sublabel={tuiles.prochaine?.prochain_envoi_le ? `Prochaine : ${dateRelative(tuiles.prochaine.prochain_envoi_le, donnees!.maintenant)}` : tuiles.programmees > 0 ? 'Aucune date à venir : à lancer' : 'Rien de programmé'}
             />
             <KpiCard label="À valider" value={tuiles.aValider.length} sublabel={tuiles.aValider[0]?.nom ?? 'Rien à relire'} />
             <KpiCard

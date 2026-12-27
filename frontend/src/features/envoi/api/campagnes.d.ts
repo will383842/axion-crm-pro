@@ -592,6 +592,10 @@ export interface operations {
                             adresse: string;
                             boite_id: components["schemas"]["Identifiant"];
                             envoyes: number;
+                            plaintes: number;
+                            /** @description Durs et mous : mêmes chiffres que l'écran Résultats. */
+                            rebonds: number;
+                            /** @description Messages refusés à l'envoi. */
                             refus: number;
                             reponses: number;
                         }[];
@@ -625,9 +629,15 @@ export interface operations {
                             envoyes: number;
                             etape: number;
                             message_id: components["schemas"]["Identifiant"];
+                            /** @description Personnes dont l'adresse a rebondi (dur ou mou) après ce message. */
+                            rebonds: number;
+                            /** @description Messages refusés à l'envoi. */
                             refus: number;
+                            /** @description Personnes ayant répondu après ce message. */
                             reponses: number;
                         }[];
+                        /** @description Faux : le calcul de `sequence`, `par_boite` et `par_jour` n'a pas abouti dans son délai ; ils sont vides, pas à zéro. */
+                        tableaux_lus?: boolean;
                     };
                 };
             };

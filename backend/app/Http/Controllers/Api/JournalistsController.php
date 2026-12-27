@@ -21,6 +21,7 @@ use App\Support\LinkedinSlug;
 use App\Support\MasquageCoordonnees;
 use App\Support\PanneSansCoordonnee;
 use App\Support\PlafondExport;
+use App\Support\RecherchePersonne;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -136,6 +137,13 @@ class JournalistsController extends ApiController
                 AllowedFilter::exact('beat'),
                 AllowedFilter::exact('opt_out'),
                 AllowedFilter::partial('last_name'),
+                // F3 : prénom et nom, dans n'importe quel ordre, sans accent.
+                AllowedFilter::callback('nom', function ($query, $value) use ($espaceCourant) {
+                    $saisie = trim(implode(' ', array_filter((array) $value, is_string(...))));
+                    if ($saisie !== '' && $espaceCourant !== null) {
+                        $query->whereIn('journalists.id', RecherchePersonne::journalistes($saisie, $espaceCourant));
+                    }
+                }),
                 AllowedFilter::callback('has_email', function ($query, $value) {
                     filter_var($value, FILTER_VALIDATE_BOOLEAN)
                         ? $query->whereNotNull('email')

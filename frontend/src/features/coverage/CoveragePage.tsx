@@ -226,7 +226,7 @@ export function CoveragePage() {
         <KpiCard
           label="Niveau"
           value={LEVELS.find((l) => l.id === level)?.label ?? '—'}
-          sublabel={lues ? `${cells.length} zones` : 'zones'}
+          sublabel={lues ? `${cells.length} zone${cells.length > 1 ? 's' : ''}` : 'zones'}
           tone="amber"
         />
       </div>
@@ -246,7 +246,7 @@ export function CoveragePage() {
           variant="ghost"
         />
         <div className="ml-auto text-xs text-slate-500">
-          {isLoading ? 'Chargement…' : echec ? '' : `${stats.totalAll.toLocaleString('fr-FR')} entreprises au total`}
+          {isLoading ? 'Chargement…' : echec ? '' : `${stats.totalAll.toLocaleString('fr-FR')} ${stats.totalAll > 1 ? 'entreprises' : 'entreprise'} au total`}
         </div>
       </div>
 

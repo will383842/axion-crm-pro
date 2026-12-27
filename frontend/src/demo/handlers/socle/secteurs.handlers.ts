@@ -3,6 +3,7 @@
  * rien ne se supprime.
  */
 import { http, HttpResponse, type HttpHandler } from 'msw';
+import { SECTEURS as REFERENTIEL } from '@/lib/referentiels.generated';
 import type { Secteur } from '@/features/reglages/SecteursPage';
 import { api, delai, erreur, repondreEtatForce } from '../../outils';
 
@@ -13,8 +14,15 @@ const SECTEURS: Secteur[] = [
   { code: 'transport', libelle: 'Transport', actif: true },
   { code: 'artisanat', libelle: 'Artisanat', actif: false },
 ];
+const FOURNIS = SECTEURS.length;
 
 export const handlers: HttpHandler[] = [
+  // La liste des filtres : celle du référentiel (codes portés par les fiches de la démo), plus les secteurs ajoutés dans la session.
+  http.get(api('/secteurs'), async () => {
+    await delai();
+    const connus = new Set<string>(REFERENTIEL.map((s) => s.code));
+    return HttpResponse.json([...REFERENTIEL.map((s) => ({ ...s, actif: true })), ...SECTEURS.slice(FOURNIS).filter((s) => !connus.has(s.code))]);
+  }),
   http.get(api('/reglages/secteurs'), async ({ request }) => {
     await delai();
     const force = await repondreEtatForce(request, []);

@@ -138,6 +138,24 @@ test('un depassement dans l apercu rend le 503 « trop long »', function () {
         ->assertJsonPath('message', DelaiRequeteSql::MESSAGE);
 });
 
+test('une erreur de la base dans l apercu des destinataires ne sort jamais son texte', function () {
+    raeOperateur($this);
+    config(['app.debug' => false]);
+    $this->mock(AudienceBuilderService::class, function ($m): void {
+        $m->shouldReceive('buildPublicQuery')->once()->andThrow(new QueryException(
+            'pgsql',
+            'SELECT zz_requete FROM contacts WHERE email = ?',
+            ['zz-personne@example.invalid'],
+            new PDOException('SQLSTATE[42883]: Undefined function: 7 ERROR:  zz_requete'),
+        ));
+    });
+
+    $r = $this->postJson('/api/v1/audiences/apercu-destinataires', ['criteria' => ['all' => [['field' => 'sector_main', 'op' => 'eq', 'value' => 'industrie']]]]);
+
+    $r->assertStatus(500);
+    expect($r->getContent())->not->toContain('zz_requete')->not->toContain('zz-personne');
+});
+
 test('un depassement dans le rafraichissement rend le 503 propre, pas un 500', function () {
     raeOperateur($this);
     $audience = raeAudience($this->ws);

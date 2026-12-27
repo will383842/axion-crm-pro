@@ -45,7 +45,7 @@ export const PHRASES_BLOCAGE: Record<string, string> = {
   envois_reportes: 'les messages sont reportés',
 };
 
-/** La campagne attend et repartira seule : elle se dit « retenue » avec sa raison entière, et « Lancer » reste possible. */
+/** La campagne est « retenue » avec sa raison entière (qui dit quand elle ne se lèvera pas seule), et « Lancer » reste possible. */
 export function estEnAttente(code: string): boolean {
   return code === 'cible_indisponible' || code === 'domaine_trop_recent' || code === 'reports_passerelle' || code === 'envois_reportes';
 }

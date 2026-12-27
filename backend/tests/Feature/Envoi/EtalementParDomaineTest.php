@@ -195,6 +195,7 @@ test('reetalement_respecte_le_domaine', function () {
 });
 
 test('l\'assistant annonce le quota du domaine, pas la somme des limites des boîtes', function () {
+    config(['envoi.plafond_global_jour' => 200]); // le nombre annoncé tient aussi compte du plafond de tous les espaces (20 par défaut)
     $id = epdProgrammee(3, epdDomaine(EPD_A));
     $c = DB::table('envoi_campagnes')->where('id', $id)->first();
     $controles = app(AssistantCreation::class)->controles($this->ws, $c)['controles'];

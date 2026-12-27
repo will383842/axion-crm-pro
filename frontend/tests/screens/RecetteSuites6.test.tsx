@@ -45,8 +45,14 @@ import { ReponsesPage } from '@/features/envoi/reponses/ReponsesPage';
 import { ReponsesTraiteesPage } from '@/features/envoi/reponses/ReponsesTraiteesPage';
 import { ProspectFichePage } from '@/features/prospects-apporteurs/ProspectFichePage';
 import { TagsManagerPage } from '@/features/tags/TagsManagerPage';
+import { ouiEtCompter } from '../helpers/questions';
 import { renderScreen } from '../helpers/renderScreen';
 import { apiUrl, getJson, http, HttpResponse } from '../msw/handlers';
+
+// F1 : quitter une saisie pose la question ; ici on répond « OK, abandonner », comme le fait la personne.
+ouiEtCompter({
+  'étiquette : création et suppression, la liste est relue': 1,
+});
 
 beforeEach(() => { demoDb.reinitialiser(); });
 afterEach(() => { act(() => { onlineManager.setOnline(true); }); notes.success.mockReset(); notes.error.mockReset(); });

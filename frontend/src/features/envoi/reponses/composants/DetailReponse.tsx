@@ -1,8 +1,10 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { isAxiosError } from 'axios';
 import { Sparkles } from 'lucide-react';
 import { Button, QueryErrorState, RelecturePerdue, Skeleton, useEcranQuitte } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
-import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, EFFET_SUGGESTION, FIL_INCOMPLET, PERDU_CLASSEMENT, PLUS_D_ENVOI, REPONSE_PARTIE, STOP_A_REDEMANDER, TEXTE_GARDE, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './libelles';
+import { useMesPermissions } from '@/lib/permissions';
+import { SANS_DROIT, refusConnu, CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, EFFET_SUGGESTION, FIL_INCOMPLET, PERDU_CLASSEMENT, PLUS_D_ENVOI, REPONSE_PARTIE, STOP_A_REDEMANDER, TEXTE_GARDE, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './libelles';
 import { useALEcart } from './ecart';
 import { FilMessages } from './FilMessages';
 import { FormulaireReponse } from './FormulaireReponse';
@@ -41,6 +43,8 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, ec
   const detail = useDetailReponse(id);
   const classer = useClasser();
   const quittee = useEcranQuitte();
+  const sansDroit = useMesPermissions().refuse('gererEspace');
+  const idSansDroit = useId();
   const notifier = useNotifierNomme();
   /** L'échec d'un classement autre qu'un STOP : dans la fiche seulement. */
   const [erreur, setErreur] = useState<string | null>(null);
@@ -72,7 +76,7 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, ec
           }
           // L'échec d'un STOP est gardé, et dit, hors de la fiche (`stops.ts`).
           if (!reponsePerdue(e)) {
-            if (!stop) setErreur(ECHEC_CLASSEMENT);
+            if (!stop) setErreur(isAxiosError(e) && e.response?.status === 403 ? refusConnu(e) ?? SANS_DROIT : ECHEC_CLASSEMENT);
             return;
           }
           if (!stop) setErreur(`${GESTE_PERDU} ${PERDU_CLASSEMENT}`);
@@ -172,7 +176,7 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, ec
         </p>
         <p className="mt-1 text-sm text-slate-700">{EFFET_SUGGESTION[suggestion.classement]}</p>
         <div className="mt-3">
-          <Button className="max-md:h-11" loading={classer.isPending} onClick={appliquerSuggestion}>
+          <Button className="max-md:h-11" loading={classer.isPending} disabled={sansDroit && suggestion.classement !== 'stop'} aria-describedby={sansDroit ? idSansDroit : undefined} onClick={appliquerSuggestion}>
             Appliquer la suggestion
           </Button>
         </div>
@@ -193,13 +197,14 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, ec
 
       <div role="group" aria-label="Classer autrement" className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">
         {GESTES.map((g) => (
-          <Button key={g.touche} variant="secondary" aria-keyshortcuts={g.touche} className="max-md:h-11" onClick={() => classerEn(g.classement, { creer_tache: CLASSEMENTS_AVEC_TACHE.includes(g.classement) })}>
+          <Button key={g.touche} variant="secondary" aria-keyshortcuts={g.touche} disabled={sansDroit} aria-describedby={sansDroit ? idSansDroit : undefined} className="max-md:h-11" onClick={() => classerEn(g.classement, { creer_tache: CLASSEMENTS_AVEC_TACHE.includes(g.classement) })}>
             <Touche>{g.touche}</Touche>
             {g.libelle}
           </Button>
         ))}
         {boutonStop}
       </div>
+      {sansDroit ? <p id={idSansDroit} className="text-sm text-slate-700">{SANS_DROIT} Pour un STOP, « STOP » vous dit qui prévenir.</p> : null}
       {detail.isError ? <RelecturePerdue onRetry={() => void detail.refetch()} /> : null}
       {avisErreur}
     </article>,

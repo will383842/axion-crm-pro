@@ -306,7 +306,7 @@ export function MediaListPage() {
           value={kpis.topType}
           sublabel={
             kpis.topTypeN > 0
-              ? [`${kpis.topTypeN.toLocaleString("fr-FR")} médias`, misAJour(stats?.computed_at)].filter(Boolean).join(" · ")
+              ? [`${kpis.topTypeN.toLocaleString("fr-FR")} ${kpis.topTypeN > 1 ? "médias" : "média"}`, misAJour(stats?.computed_at)].filter(Boolean).join(" · ")
               : "—"
           }
         />
@@ -411,7 +411,7 @@ export function MediaListPage() {
 
       <div className="mt-4 flex items-center justify-between">
         <span className="text-xs text-slate-500">
-          {total === null ? <>Page {page}</> : <>Page {page} / {lastPage} · {total.toLocaleString("fr-FR")} médias</>}
+          {total === null ? <>Page {page}</> : <>Page {page} / {lastPage} · {total.toLocaleString("fr-FR")} {total > 1 ? "médias" : "média"}</>}
         </span>
         <div className="flex gap-2">
           <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => allerPage(page - 1)}>

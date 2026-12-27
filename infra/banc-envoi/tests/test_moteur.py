@@ -20,6 +20,13 @@ class TestMoteur(unittest.TestCase):
         self.assertEqual(S["kumomta"]["image"], serveur["image"])
         self.assertIn("../serveur-envoi/kumomta:/opt/kumomta/etc/policy:ro", S["kumomta"]["volumes"])
 
+    def test_etat_tout_arreter_monte_et_lisible(self):
+        """Sans etat, la politique ferme TOUTES les files : aucun scenario ne livrerait."""
+        self.assertIn("./moteur/arret:/var/lib/axion-arret:ro", S["kumomta"]["volumes"])
+        etat = BANC / "moteur/arret/etat"
+        self.assertEqual(etat.read_text(), "axion-arret 1\nfin 0\n")
+        self.assertEqual(etat.stat().st_mode & 0o004, 0o004)
+
     def test_capacites_minimales_au_banc_et_sur_le_serveur(self):
         serveur = yaml.safe_load((BANC.parent / "serveur-envoi/docker-compose.yml").read_text())["services"]["kumomta"]
         for s in (S["kumomta"], serveur):

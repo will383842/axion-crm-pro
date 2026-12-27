@@ -350,7 +350,7 @@ function MaBase({ stats }: { stats: DashboardStats }) {
           titre="Entreprises"
           sombre
           affiche={typeof total === 'number' ? nombreCourt(total) : null}
-          lu={typeof total === 'number' ? `${total.toLocaleString('fr-FR')} entreprises` : CHIFFRE_INDISPONIBLE}
+          lu={typeof total === 'number' ? `${total.toLocaleString('fr-FR')} ${total > 1 ? 'entreprises' : 'entreprise'}` : CHIFFRE_INDISPONIBLE}
           sousLigne={typeof total !== 'number' ? CHIFFRE_INDISPONIBLE : partTpe !== null ? `${partTpe} % de TPE` : null}
         />
         <Tuile
@@ -358,7 +358,7 @@ function MaBase({ stats }: { stats: DashboardStats }) {
           titre="Prospects joignables"
           accent
           affiche={joignables === null ? null : joignables.toLocaleString('fr-FR')}
-          lu={joignables === null ? CHIFFRE_INDISPONIBLE : `${joignables.toLocaleString('fr-FR')} prospects joignables`}
+          lu={joignables === null ? CHIFFRE_INDISPONIBLE : `${joignables.toLocaleString('fr-FR')} ${joignables > 1 ? 'prospects joignables' : 'prospect joignable'}`}
           infobulle={pourquoiPasDeJoignables}
           sousLigne={
             joignables === null

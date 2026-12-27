@@ -95,6 +95,7 @@ final class PlafondExport
             $lues += $lot->count();
             if ($lot->isNotEmpty()) {
                 $ecrireLot($lot);
+                FichierCsv::respirer(); // un export long part entre deux lots
             }
 
             return ! $tronque; // faux : stoppe chunkById

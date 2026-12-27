@@ -52,7 +52,8 @@ final class ComposeurSequenceMessage implements ComposeurSequence, MentionAttend
             references: $d->references,
         ));
 
-        $remplace = preg_replace('/^Message-ID: <[^>\r\n]*>/mi', 'Message-ID: ' . $d->messageId, $brut, 1, $n);
+        // Domaine long (plus de 31 caractères) : la composition replie l'en-tête, la valeur passe à la ligne suivante.
+        $remplace = preg_replace('/^Message-ID:(?:\r\n)?[ \t]+<[^>\r\n]*>/mi', ComposeurMessage::plier('Message-ID: ' . $d->messageId), $brut, 1, $n);
         if ($n !== 1 || $remplace === null) {
             throw new RuntimeException('En-tête Message-ID introuvable dans le message composé.');
         }

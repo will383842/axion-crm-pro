@@ -156,3 +156,37 @@ describe('Sans Envoi — pas de « Tout arrêter »', () => {
     expect(await screen.findByRole('button', { name: /tout arrêter/i })).toBeInTheDocument();
   });
 });
+
+describe('D11 : « Tout arrêter » sans le droit', () => {
+  it('est montré grisé avec la raison, et ne demande rien', async () => {
+    const posts: string[] = [];
+    await renderScreen(<p>Contenu</p>, {
+      path: '/envoi/campagnes',
+      withLayout: true,
+      handlers: [getJson('/auth/me', { ...ME_FIXTURE, roles: ['operator'], permissions: ['companies.view'] }), getJson('/config/features', FEATURES_LES_DEUX_PRODUITS), ...handlersEnvoi()],
+    });
+    server.events.on('request:start', ({ request }) => {
+      if (request.method === 'POST') posts.push(new URL(request.url).pathname);
+    });
+    const bouton = await screen.findByRole('button', { name: /^tout arrêter$/i });
+    await waitFor(() => expect(bouton).toHaveAttribute('aria-disabled', 'true'));
+    expect(bouton).toHaveAccessibleDescription(/propriétaire/);
+    await userEvent.click(bouton);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(posts).toEqual([]);
+    server.events.removeAllListeners('request:start');
+  });
+
+  it('droits illisibles : le bouton de sécurité reste actif, le serveur tranche', async () => {
+    const vue = await renderScreen(<p>Contenu</p>, {
+      path: '/envoi/campagnes',
+      withLayout: true,
+      handlers: [http.get(apiUrl('/auth/me'), () => new HttpResponse(null, { status: 500 })), getJson('/config/features', FEATURES_LES_DEUX_PRODUITS), ...handlersEnvoi()],
+    });
+    const bouton = await screen.findByRole('button', { name: /^tout arrêter$/i });
+    await waitFor(() => expect(vue.queryClient.isFetching()).toBe(0));
+    expect(bouton).not.toHaveAttribute('aria-disabled');
+    await userEvent.click(bouton);
+    expect(await screen.findByRole('dialog', { name: /tout arrêter/i })).toBeInTheDocument();
+  });
+});

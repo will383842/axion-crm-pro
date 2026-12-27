@@ -261,7 +261,7 @@ test('une seule condition manque ⇒ aucun message, aucune place prise', functio
 })->with([
     'envoi réel éteint' => ['ENVOI_REEL_ACTIF', fn () => config(['envoi.reel_actif' => false])],
     'tout arrêter' => ['Tout arrêter', fn ($ws) => (new DepotSocleDb)->armerToutArreter($ws, 'test')],
-    'mode témoins éteint' => ['mode témoins éteint', fn ($ws) => AccordFeuVert::sortirDesTemoins($ws)],
+    'sorti des témoins sans feu vert en vigueur' => ['mode témoins éteint', fn ($ws) => [AccordFeuVert::sortirDesTemoins($ws), AccordFeuVert::poser($ws, 'retire')]],
     'pause de l’espace' => ['reporté', fn ($ws) => app(DepotChauffe::class)->ouvrirPause($ws, 'plaintes_arret', null, now()->toDateTimeImmutable(), 48)],
     'pause du domaine' => ['reporté', fn ($ws) => app(DepotChauffe::class)->pauseDomaine($ws, EspaceTemoins::domaine($ws), 'domaine_plaintes', 'test', JourEnvoi::de())],
     'serveur en pause' => ['reporté', fn ($ws) => app(RegistreInjections::class)->fixerPause($ws, true)],
@@ -301,7 +301,7 @@ test('arrêt général nommé par la liste ; points illisibles ⇒ aucun message
     (new DepotSocleDb)->armerToutArreter($this->ws, 'test');
     expect(app(ListeFeuVert::class)->motifsDeNePasEcrireAuxTemoins($this->ws))->toBe(['arret_general']);
     (new DepotSocleDb)->leverToutArreter($this->ws, 'test');
-    app()->bind(ListeFeuVert::class, fn () => Mockery::mock(ListeFeuVert::class)->shouldReceive('motifsDeNePasEcrireAuxTemoins')->andThrow(new RuntimeException('base en panne'))->getMock());
+    app()->bind(ListeFeuVert::class, fn () => Mockery::mock(ListeFeuVert::class)->shouldReceive('motifsDeNePasEssayer')->andThrow(new RuntimeException('base en panne'))->getMock());
     [$code, $sortie] = etLancer($this->ws);
     expect($code)->toBe(1)->and($sortie)->toContain('points_illisibles')->and($this->recus)->toBe([])->and(etPlaces($this->ws))->toBe(0);
 });
@@ -448,7 +448,7 @@ test('le dernier contrôle refuse à lui seul, sans appeler le serveur, même si
     expect($remettre)->toThrow(EnvoiRefuse::class, $dit)->and($serveur->appels)->toBe(1);
 })->with([
     'tout arrêter' => ['Tout arrêter', fn ($ws) => (new DepotSocleDb)->armerToutArreter($ws, 'test')],
-    'mode témoins éteint' => ['mode témoins éteint', fn ($ws) => AccordFeuVert::sortirDesTemoins($ws)],
+    'sorti des témoins sans feu vert en vigueur' => ['mode témoins éteint', fn ($ws) => [AccordFeuVert::sortirDesTemoins($ws), AccordFeuVert::poser($ws, 'retire')]],
     'témoin retiré' => ['hors de la liste', fn ($ws) => DB::table('envoi_temoins')->where('workspace_id', $ws)->where('fournisseur', 'gmail')->delete()],
     'opposition' => ['Opposition', fn ($ws, $a) => ListeSuppression::inscrireEmpreinte(ListeSuppression::empreinte($a), ListeSuppression::MANUEL, 'test')],
     'fiche du CRM' => ['fiche du CRM', fn ($ws, $a) => DoublonsFixtures::fiche($ws, 'ZZ Entreprise', ['email_generic' => $a])],

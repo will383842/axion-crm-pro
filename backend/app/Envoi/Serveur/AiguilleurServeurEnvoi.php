@@ -32,7 +32,7 @@ use Throwable;
  * (`envoi_domaines.adaptateur` : faux, kumo, smtp). Un adaptateur RÉEL n'est atteint que si LES TROIS conditions valent :
  *   1. `PorteEnvoiReelle::ouverte()` ;
  *   2. dernière décision de feu vert = « accorde » ET conditions pour CONTINUER remplies MAINTENANT (`ListeFeuVert::motifsDeNePasContinuer`) ;
- *      (essai aux témoins seulement : `ListeFeuVert::motifsDeNePasEcrireAuxTemoins` à la place, décision non lue) ;
+ *      (essai aux témoins seulement : `ListeFeuVert::motifsDeNePasEssayer` à la place) ;
  *   3. dernier contrôle DNS du jour (Europe/Paris) du domaine : `pret = true` et `pause = false`, lu en base, jamais résolu.
  * Sinon : `EnvoiRefuse` de code ATTENTE (report sans compteur), JAMAIS de repli silencieux sur le faux serveur.
  * N'implémente PAS `RenvoiParMemeCle` : un rejeu de clé `reservee` ou `a_verifier` n'est jamais renvoyé, quel que soit l'adaptateur.
@@ -83,7 +83,7 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, SanteTemoins, Serve
         if (! $ouverte) {
             throw EnvoiRefuse::conditionNonRemplie('envoi_reel_inactif');
         }
-        if ($message->essaiTemoin) { // avant le feu vert : `PorteTemoins` a vérifié le destinataire, ici les points
+        if ($message->essaiTemoin) { // avant ou après l'ouverture : `PorteTemoins` a vérifié le destinataire, ici les points
             $motifs = $this->motifsTemoins($ws);
             if ($motifs !== []) {
                 throw EnvoiRefuse::conditionNonRemplie('à corriger avant d’écrire aux témoins : ' . implode(', ', $motifs));
@@ -470,11 +470,11 @@ final class AiguilleurServeurEnvoi implements RepriseEspace, SanteTemoins, Serve
         }
     }
 
-    /** @return list<string> motifs de ne pas écrire aux témoins avant le feu vert (vide : permis) ; illisible = refus certain */
+    /** @return list<string> motifs de ne pas écrire aux témoins (vide : permis) ; illisible = refus certain */
     private function motifsTemoins(string $ws): array
     {
         try {
-            return ($this->liste)()->motifsDeNePasEcrireAuxTemoins($ws);
+            return ($this->liste)()->motifsDeNePasEssayer($ws);
         } catch (Throwable $e) {
             Log::critical('envoi.aiguilleur : points des témoins illisibles, aucun envoi.', ['workspace_id' => $ws, 'exception' => $e::class]);
 

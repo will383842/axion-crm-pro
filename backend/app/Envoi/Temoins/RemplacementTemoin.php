@@ -73,7 +73,7 @@ final class RemplacementTemoin
     /** Tous les espaces, corbeille comprise, chacun sous son contexte : les contrôles du dernier contrôle d'un essai. */
     private function exigerAdresseLibre(string $ws, string $adresse): void
     {
-        $espaces = WorkspaceContext::runWithoutScope('remplacement d’un témoin : liste des espaces à interroger', fn (): array => DB::table('workspaces')->orderBy('id')->pluck('id')->map(strval(...))->all());
+        $espaces = WorkspaceContext::runWithoutScope('remplacement d’un témoin : liste des espaces à interroger', fn (): array => DB::table('workspaces')->orderByRaw('deleted_at IS NOT NULL')->orderBy('id')->pluck('id')->map(strval(...))->all());
         foreach (array_unique([$ws, ...$espaces]) as $espace) {
             WorkspaceContext::run($espace, function () use ($espace, $adresse): void {
                 if ($this->depot->adresseOpposee($espace, $adresse) || EnvoiAutorise::adresseOpposee($espace, $adresse)) {

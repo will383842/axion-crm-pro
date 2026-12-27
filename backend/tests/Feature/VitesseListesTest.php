@@ -5,6 +5,8 @@
  * Ces essais tiennent le PLAN ou la forme des lectures, jamais une durée. Données inventées.
  */
 
+use App\Crm\Campagnes\GardeConsoleClient;
+use App\Crm\FichesProtegees;
 use App\Http\Controllers\Api\DashboardController;
 use App\Models\ListeManuelle;
 use App\Models\User;
@@ -293,4 +295,25 @@ test('avant la migration, ou si la pose a échoué, la liste répond comme avant
         expect(array_column($r->json('data'), 'id'))->toBe([$ids[90], $ids[50]])->and($r->json('meta.total'))->toBe(3);
     });
     expect(implode("\n", $sql))->toContain('order by "quality_score" desc limit');
+});
+
+test('clients de la console : la garde part des fiches étiquetées et lit chacune par sa clé, quel que soit le choix de PostgreSQL', function () {
+    // Avec des statistiques justes, il relisait toutes les adresses de l'espace : 1,6 s par lot de destinataires au lieu de 0,1.
+    foreach (['client@console.example.test' => true, 'libre@ailleurs.example.test' => false] as $adresse => $client) {
+        $fiche = F::fiche($this->espace, 'Société inventée', ['email_generic' => ' ' . mb_strtoupper($adresse)]);
+        $client ? F::proteger($this->espace, $fiche, FichesProtegees::TAG_CONSOLE_CLIENT) : null;
+    }
+    F::proteger($this->autre, F::fiche($this->autre, 'Ailleurs', ['email_generic' => 'libre@ailleurs.example.test']), FichesProtegees::TAG_CONSOLE_CLIENT);
+    $plan = '';
+    DB::listen(function ($q) use (&$plan): void {
+        if ($plan === '' && str_contains($q->sql, 'gc_ct2') && ! str_starts_with($q->sql, 'EXPLAIN')) {
+            foreach (['seqscan', 'nestloop'] as $r) {
+                DB::statement("SET LOCAL enable_{$r} = off");
+            }
+            $plan = implode("\n", array_column(DB::select('EXPLAIN ' . $q->sql, $q->bindings), 'QUERY PLAN'));
+        }
+    });
+
+    expect(GardeConsoleClient::exclues($this->espace, ['client@console.example.test', 'libre@ailleurs.example.test']))->toBe(['client@console.example.test' => true])
+        ->and($plan)->toContain('Index Cond: (id = gc_ct2.company_id)')->not->toContain('idx_companies_email_generic_norm');
 });

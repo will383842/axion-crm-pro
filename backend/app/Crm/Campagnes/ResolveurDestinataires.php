@@ -13,6 +13,7 @@ use App\Crm\Sites\SiteFiable;
 use App\Models\Company;
 use App\Services\Audiences\AudienceBuilderService;
 use App\Services\Audiences\CritereAudienceInvalide;
+use App\Support\LectureParIndex;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -104,7 +105,8 @@ final class ResolveurDestinataires
         $query = $this->builder->buildPublicQuery($ws, $criteria);
         // Le segment est relevé UNE fois : chaque lot de 1 000 le recalculait en entier. Trop large, la lecture s'arrête à la limite plus
         // une : ni tri ni total en base, qui liraient des millions de fiches pour les refuser.
-        $lus = (clone $query)->toBase()->limit(self::ORGANISATIONS_MAX + 1)->pluck('companies.id')->map(static fn (mixed $id): int => (int) $id)->all();
+        $lus = LectureParIndex::auFilDeLEau(static fn (): array => (clone $query)->toBase()->limit(self::ORGANISATIONS_MAX + 1)->pluck('companies.id')
+            ->map(static fn (mixed $id): int => (int) $id)->all());
         if (count($lus) > self::ORGANISATIONS_MAX) {
             throw new RuntimeException(sprintf('Segment trop large pour l aperçu direct : plus de %d organisations. Affiner les critères.', self::ORGANISATIONS_MAX));
         }

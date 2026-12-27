@@ -218,5 +218,6 @@ test('segment trop large : le refus arrête le compte à la limite plus une, san
 
     expect($resoudre)->toThrow(RuntimeException::class, 'Segment trop large pour l aperçu direct : plus de 50000 organisations. Affiner les critères.');
     $releves = array_values(array_filter($sql, static fn (string $s): bool => str_contains($s, 'from "companies"')));
-    expect($releves)->toHaveCount(1)->and($releves[0])->toContain('limit 50001')->not->toContain('order by')->not->toContain('count(');
+    expect($releves)->toHaveCount(1)->and($releves[0])->toContain('limit 50001')->not->toContain('order by')->not->toContain('count(')
+        ->and($sql)->toContain('set enable_hashjoin = off')->and(DB::scalar('SHOW enable_hashjoin'))->toBe('on');
 });

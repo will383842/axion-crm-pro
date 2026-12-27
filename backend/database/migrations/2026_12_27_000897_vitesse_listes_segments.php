@@ -25,7 +25,8 @@ use Illuminate\Support\Facades\Schema;
  *    écriture de l'écran (`statement_timeout_web_ms`), donc personne ne reçoit d'erreur. Mesuré : 2 à 5 s table en mémoire, 11 s sur un
  *    disque rapide et froid, 48 s à 200 Mo/s. Une borne qui passerait partout bloquerait les écritures près d'une minute ;
  *  - délai dépassé : le déploiement CONTINUE sans l'index. Les listes savent s'en passer (`LectureParIndex::pret`), c'est écrit au
- *    journal, et `php artisan crm:listes:poser-index` rejoue cette pose plus tard. Toute autre erreur arrête la migration.
+ *    journal, et `php artisan crm:listes:poser-index` rejoue cette pose plus tard. Toute autre erreur arrête la migration. Statistiques
+ *    posées sans les index : mesuré, aucune liste au-delà de 5 s.
  *
  * `CREATE STATISTICS` et `ANALYZE` ne bloquent ni lecture ni écriture, et n'attendent pas les vieilles transactions.
  * PUREMENT ADDITIVE : aucune donnée touchée ; `down()` ne retire que ces index et ces statistiques.

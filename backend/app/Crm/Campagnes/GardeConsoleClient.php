@@ -57,7 +57,8 @@ final class GardeConsoleClient
                  SELECT lower(btrim(co.email_generic)) AS adresse
                    FROM tags gc_t2
                    JOIN company_tag gc_ct2 ON gc_ct2.tag_id = gc_t2.id
-                   JOIN companies co ON co.id = gc_ct2.company_id
+                  -- Chaque fiche étiquetée par sa clé (`LIMIT 1` : une seule la porte), jamais toutes les adresses de l'espace.
+                  CROSS JOIN LATERAL (SELECT f.workspace_id, f.email_generic FROM companies f WHERE f.id = gc_ct2.company_id LIMIT 1) co
                   WHERE gc_t2.workspace_id = ? AND gc_t2.slug = ?
                     AND co.workspace_id = ?
                     AND co.email_generic IS NOT NULL AND co.email_generic <> ''

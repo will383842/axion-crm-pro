@@ -80,6 +80,20 @@ final class LectureParIndex
     }
 
     /**
+     * Les premières lignes d'un ensemble peut-être immense, sans ordre : rien ne doit attendre d'avoir tout lu. Une jointure par
+     * hachage, découpée sur disque, ne rend qu'une ligne sur seize avant la fin : 8 s au lieu de 0,6 pour 50 000 fiches.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $lecture
+     * @return T
+     */
+    public static function auFilDeLEau(Closure $lecture): mixed
+    {
+        return self::sous(['enable_hashjoin' => 'off'], $lecture);
+    }
+
+    /**
      * @template T
      *
      * @param  array<string, string>  $reglages

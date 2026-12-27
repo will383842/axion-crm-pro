@@ -269,6 +269,7 @@ export function genererEnvoi(contacts: Contact[], entreprises: Entreprise[]): En
           id: repId,
           recue_le: instant(recueMs),
           campagne_id: campagneId,
+          campagne_nom: def.nom,
           destinataire_id: id,
           boite_id: boiteId,
           de: d.adresse,

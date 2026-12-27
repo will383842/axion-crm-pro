@@ -17,6 +17,7 @@ use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 
@@ -25,6 +26,7 @@ use Illuminate\Support\Facades\DB;
  * Un geste humain « stop » met l'adresse à l'écart (`EnregistrerOpposition` puis ses effets), sans rien effacer.
  * Chaque geste prend un verrou consultatif PAR RÉPONSE : deux gestes simultanés se suivent.
  *
+ * @phpstan-type Qui array{campagne_id: string|null, campagne_nom: string|null, prenom: string|null, nom: string|null, organisation: string|null}
  * @phpstan-type LigneReponse object{id: int, recue_le: string, expediteur_chiffre: string, objet_chiffre: string, extrait_chiffre: string, contact_id: int|null, boite_id: string|null, empreinte_expediteur: string, classement: string, sug_classement: string, sug_confiance: int|string, auteur: string, evenement_id: int, emp_evt: string|null, emp_dest: string|null, rattachee: bool, doute_leve: bool|null}
  */
 final class ServiceReponses
@@ -48,6 +50,8 @@ final class ServiceReponses
 
     /** Réservé aux tests : niveau de transaction englobante toléré (celui de RefreshDatabase). Ignoré hors APP_ENV=testing. */
     public static int $niveauTolere = 0;
+
+    private const PERSONNE_INCONNUE = ['campagne_id' => null, 'campagne_nom' => null, 'prenom' => null, 'nom' => null, 'organisation' => null];
 
     public const CLASSEMENTS = ['interesse', 'pas_maintenant', 'question', 'refus', 'stop', 'absence'];
 
@@ -112,10 +116,11 @@ final class ServiceReponses
             );
 
             $fiches = $this->fiches($ws, $lignes);
+            $qui = $this->quiParLot($ws, $lignes);
             $etats = $this->extensionsStop($ws, array_values(array_filter($lignes, static fn ($l): bool => $l->auteur === 'humain' && $l->classement === 'stop')));
 
             return [
-                'data' => array_map(fn ($l): array => $this->resume($ws, $l, $fiches) + (isset($etats[$l->id]) ? ['extension_stop' => $etats[$l->id]] : []), $lignes),
+                'data' => array_map(fn ($l): array => $this->resume($ws, $l, $fiches, $qui) + (isset($etats[$l->id]) ? ['extension_stop' => $etats[$l->id]] : []), $lignes),
                 'meta' => ['page' => $page, 'par_page' => $parPage, 'total' => $total, 'pages' => (int) ceil($total / $parPage)],
                 'par_file' => ['a_traiter' => (int) $compte->a_traiter, 'a_rattacher' => (int) $compte->a_rattacher, 'traitees' => (int) $compte->traitees],
                 // Décompte par classe dans la file demandée (filtre de l'écran) : ajout, le contrat existant n'est pas touché.
@@ -541,24 +546,89 @@ final class ServiceReponses
     }
 
     /**
+     * Qui a répondu, lu de ses envois, en un nombre borné de requêtes. La campagne est celle du message auquel on répond (à défaut, de
+     * cette adresse). Le nom et l'organisation ne sont dits que si l'adresse qui écrit est celle à qui on avait écrit : un collègue ou un
+     * tiers ne prend pas le nom du destinataire, et une adresse générale ne nomme personne. Plusieurs possibles : on ne devine pas.
+     * Illisible : rien n'est dit, et les réponses restent lisibles.
+     *
+     * @param  list<LigneReponse>  $lignes
+     * @return array<int, Qui> par réponse
+     */
+    private function quiParLot(string $ws, array $lignes): array
+    {
+        if ($lignes === []) {
+            return [];
+        }
+        try {
+            return DB::transaction(function () use ($ws, $lignes): array {
+                $visees = $this->effets->inscriptionsParLot($ws, $lignes);
+                $inscriptions = DB::table('envoi_inscriptions as i')
+                    ->leftJoin('envoi_sequences as s', fn ($j) => $j->on('s.id', '=', 'i.sequence_id')->on('s.workspace_id', '=', 'i.workspace_id'))
+                    ->leftJoin('envoi_campagnes as k', fn ($j) => $j->on('k.id', '=', 's.campagne_id')->on('k.workspace_id', '=', 's.workspace_id'))
+                    ->leftJoin('contacts as c', fn ($j) => $j->on('c.id', '=', 'i.contact_id')->on('c.workspace_id', '=', 'i.workspace_id')->whereNull('c.deleted_at'))
+                    ->leftJoin('companies as o', fn ($j) => $j->on('o.id', '=', 'i.entreprise_id')->on('o.workspace_id', '=', 'i.workspace_id')->whereNull('o.deleted_at'))
+                    ->where('i.workspace_id', $ws)->whereIn('i.id', array_unique(array_merge(...array_values($visees))))
+                    ->get(['i.id', 'i.empreinte_adresse', 'i.repli_generique', 'k.id as campagne_id', 'k.nom as campagne_nom', 'c.first_name', 'c.last_name', 'o.denomination'])
+                    ->keyBy('id');
+                $qui = [];
+                foreach ($lignes as $l) {
+                    $toutes = $inscriptions->only($visees[(int) $l->id] ?? []);
+                    $de = Crypt::decryptString($l->expediteur_chiffre);
+                    $siennes = $toutes->filter(static fn (object $i): bool => DepartReponse::memeAdresse($de, (string) $i->empreinte_adresse));
+                    $nommees = $siennes->filter(static fn (object $i): bool => ! $i->repli_generique);
+                    $qui[(int) $l->id] = [
+                        'campagne_id' => self::seule($toutes, 'campagne_id'),
+                        'campagne_nom' => self::seule($toutes, 'campagne_nom'),
+                        'prenom' => self::seule($nommees, 'first_name'),
+                        'nom' => self::seule($nommees, 'last_name'),
+                        'organisation' => self::seule($siennes, 'denomination'),
+                    ];
+                }
+
+                return $qui;
+            });
+        } catch (\Throwable $e) {
+            report($e);
+
+            return [];
+        }
+    }
+
+    /**
+     * La valeur que toutes ces lignes partagent ; null dès qu'elles diffèrent.
+     *
+     * @param  Collection<array-key, \stdClass>  $lignes
+     */
+    private static function seule(Collection $lignes, string $champ): ?string
+    {
+        $valeurs = $lignes->pluck($champ)->unique()->values();
+
+        return $valeurs->count() === 1 && $valeurs[0] !== null ? (string) $valeurs[0] : null;
+    }
+
+    /**
      * @param  LigneReponse  $l
      * @param  array<int, \stdClass>|null  $fiches  déjà lues pour toute la liste
+     * @param  array<int, Qui>|null  $qui  de même
      * @return array<string, mixed> forme `ReponseResume` du contrat
      */
-    private function resume(string $ws, object $l, ?array $fiches = null): array
+    private function resume(string $ws, object $l, ?array $fiches = null, ?array $qui = null): array
     {
         $fiche = $l->contact_id === null ? null : (($fiches ?? $this->fiches($ws, [$l]))[$l->contact_id] ?? null);
+        $envoi = ($qui ?? $this->quiParLot($ws, [$l]))[(int) $l->id] ?? self::PERSONNE_INCONNUE;
 
         return [
             'id' => (string) $l->id,
             'recue_le' => self::iso($l->recue_le),
-            'campagne_id' => null,
+            'campagne_id' => $envoi['campagne_id'],
+            'campagne_nom' => $envoi['campagne_nom'],
             'destinataire_id' => $l->contact_id === null ? null : (string) $l->contact_id,
             'boite_id' => (string) ($l->boite_id ?? 'inconnue'),
             'de' => Crypt::decryptString($l->expediteur_chiffre),
-            'prenom' => $fiche->first_name ?? null,
-            'nom' => $fiche->last_name ?? null,
-            'organisation' => $fiche->denomination ?? null,
+            // La fiche reliée à la main l'emporte, même sans organisation : on ne mêle pas deux personnes.
+            'prenom' => $fiche === null ? $envoi['prenom'] : $fiche->first_name,
+            'nom' => $fiche === null ? $envoi['nom'] : $fiche->last_name,
+            'organisation' => $fiche === null ? $envoi['organisation'] : $fiche->denomination,
             'objet' => Crypt::decryptString($l->objet_chiffre),
             'extrait' => Crypt::decryptString($l->extrait_chiffre),
             'classement' => $l->classement,

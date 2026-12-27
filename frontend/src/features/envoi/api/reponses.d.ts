@@ -294,6 +294,8 @@ export interface components {
         ReponseResume: {
             boite_id: components["schemas"]["Identifiant"];
             campagne_id: components["schemas"]["Identifiant"] | null;
+            /** @description Nom de la campagne à laquelle la personne répond ; nul si elle est inconnue ou s'il y en a plusieurs. */
+            campagne_nom?: string | null;
             classement: components["schemas"]["ClassementReponse"];
             /** Format: email */
             de: string;

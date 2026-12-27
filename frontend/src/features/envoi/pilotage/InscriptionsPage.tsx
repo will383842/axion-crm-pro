@@ -25,7 +25,7 @@ export function InscriptionsPage() {
       <PageHeader title="Inscriptions" surTitre="Envoi" subtitle="Lecture seule : cet écran n’inscrit rien et n’envoie rien." />
       <OngletsSante />
       {feuVert.isLoading ? <Chargement libelle="Chargement des inscriptions" /> : feuVert.isError || points === undefined ? (
-        <Panne onReessayer={() => { void feuVert.refetch(); void reputation.refetch(); }} />
+        <Panne erreur={feuVert.error} contexte="les inscriptions" onReessayer={() => { void feuVert.refetch(); void reputation.refetch(); }} />
       ) : points.length === 0 ? (
         <Vide titre="Aucune inscription à afficher" description="Le feu vert ne liste encore aucun point : rien à lire pour le moment." />
       ) : (

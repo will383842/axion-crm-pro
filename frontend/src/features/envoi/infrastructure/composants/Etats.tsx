@@ -5,7 +5,7 @@
 import type { ReactNode } from 'react';
 import { isAxiosError } from 'axios';
 import type { UseQueryResult } from '@tanstack/react-query';
-import { EmptyState, QueryErrorState, Skeleton } from '@/components/ui';
+import { QueryErrorState, Skeleton } from '@/components/ui';
 
 export interface EtatsProps<T> {
   requete: UseQueryResult<T>;
@@ -34,9 +34,8 @@ export function Chargement() {
 export function Etats<T>({ requete, contexte, estVide, vide, children }: EtatsProps<T>) {
   if (requete.isPending) return <Chargement />;
   if (requete.isError) {
-    if (isAxiosError(requete.error) && requete.error.response?.status === 404) {
-      return vide ? <>{vide}</> : <EmptyState title="Rien à afficher pour le moment" description="Les éléments apparaîtront ici dès qu’il y en aura." />;
-    }
+    // Une LISTE (elle porte `vide`) garde son état vide ; une FICHE absente se dit « introuvable », jamais « rien pour le moment ».
+    if (vide && isAxiosError(requete.error) && requete.error.response?.status === 404) return <>{vide}</>;
     return <QueryErrorState error={requete.error} contexte={contexte} onRetry={() => void requete.refetch()} />;
   }
   if (estVide?.(requete.data) === true) return <>{vide}</>;

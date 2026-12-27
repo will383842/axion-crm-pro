@@ -103,7 +103,8 @@ class AudiencesController extends ApiController
     {
         $this->assertWorkspace($audience);
 
-        return $this->ok(['data' => new EmailAudienceResource($audience)]);
+        // t3 : `version`, à renvoyer en `If-Match` avec un enregistrement (périmée : 409).
+        return $this->ok(['data' => (new EmailAudienceResource($audience))->resolve() + ['version' => $this->jetonDeVersion($this->etatSaisi($audience))]]);
     }
 
     public function update(Request $request, EmailAudience $audience): JsonResponse
@@ -120,7 +121,8 @@ class AudiencesController extends ApiController
         // sans en-tete `If-Match`, le comportement historique ne change pas, ce
         // qui evite de casser les clients existants. Mais le client qui l'envoie
         // est desormais protege ICI AUSSI.
-        $this->refuserSiVersionPerimee($request, $audience);
+        // `If-Match` : la version saisie ; `updated_at` dans le corps : la ligne entière, comme avant.
+        $this->refuserSiVersionPerimee($request, $request->hasHeader('If-Match') ? $this->etatSaisi($audience) : $audience);
 
         $data = $request->validate([
             'name' => ['sometimes', 'required', 'string', 'max:160'],
@@ -152,7 +154,15 @@ class AudiencesController extends ApiController
 
         return $this->avecJetonDeVersion(
             $this->ok(['data' => new EmailAudienceResource($audience)]),
-            $audience,
+            $this->etatSaisi($audience),
+        );
+    }
+
+    /** Ce qu'une personne enregistre : les colonnes écrites par le système ne périment pas la version lue. */
+    private function etatSaisi(EmailAudience $audience): EmailAudience
+    {
+        return (new EmailAudience)->setRawAttributes(
+            array_diff_key($audience->getAttributes(), array_flip(['member_count', 'refreshed_at', 'updated_at'])),
         );
     }
 

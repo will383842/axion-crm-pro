@@ -43,7 +43,7 @@ describe('pannes et refus du serveur', () => {
       url: '/envoi/domaines/999999',
       handlers: [http.get('*/envoi/domaines/999999', () => HttpResponse.json({ message: 'Introuvable' }, { status: 404 }))],
     });
-    await screen.findByText('Rien à afficher pour le moment');
+    await screen.findByText('Ressource introuvable');
     expect(screen.queryByRole('button', { name: 'Vérifier les DNS' })).toBeNull();
   });
 });

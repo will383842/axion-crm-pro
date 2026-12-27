@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Api;
 use App\Crm\Console\FilesATraiter;
 use App\Crm\Taxonomy;
 use App\Http\Controllers\Api\Crm\ATraiterController;
+use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\Company;
 use App\Support\MasquageCoordonnees;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -28,7 +30,11 @@ use Illuminate\Validation\Rule;
  */
 class EvenementsController extends ApiController
 {
+    use VerrouOptimiste;
+
     private const PAR_PAGE_MAX = 100;
+
+    private const CHAMPS_SAISIS = ['participation', 'intervention', 'prochaine_relance_at', 'demarche_note'];
 
     public function index(Request $request): JsonResponse
     {
@@ -119,8 +125,11 @@ class EvenementsController extends ApiController
                 return null;
             }
 
+            // Ligne verrouillée : deux enregistrements simultanés ne passent pas tous les deux.
+            $this->refuserSiVersionPerimee($request, $this->etatSaisi((array) $ligne));
+
             $changements = [];
-            foreach (['participation', 'intervention', 'prochaine_relance_at', 'demarche_note'] as $champ) {
+            foreach (self::CHAMPS_SAISIS as $champ) {
                 if (array_key_exists($champ, $data)) {
                     $changements[$champ] = $data[$champ];
                 }
@@ -341,6 +350,8 @@ class EvenementsController extends ApiController
         // array_merge et non `+` : l'union garde la clé de GAUCHE, et la
         // liste vide de resume() masquait les organisateurs.
         return MasquageCoordonnees::masquerTableauSiRequis(array_merge($this->resume($e, []), [
+            // t3 bis : à renvoyer en `If-Match` avec une modification ; lue avec les valeurs.
+            'version' => $this->jetonDeVersion($this->etatSaisi((array) $e)),
             'lieu' => $e->lieu,
             'public_vise' => $e->public_vise,
             'taille' => $e->taille,
@@ -357,6 +368,16 @@ class EvenementsController extends ApiController
             'organisateurs' => $organisateurs,
             'historique' => $historique,
         ]));
+    }
+
+    /**
+     * t3 bis — les seuls champs que l'écran enregistre portent la version : une écriture sur le reste de la ligne ne refuse personne.
+     *
+     * @param  array<string, mixed>  $ligne
+     */
+    private function etatSaisi(array $ligne): Model
+    {
+        return (new class extends Model {})->setRawAttributes(array_intersect_key($ligne, array_flip(self::CHAMPS_SAISIS)));
     }
 
     private function espace(): ?string

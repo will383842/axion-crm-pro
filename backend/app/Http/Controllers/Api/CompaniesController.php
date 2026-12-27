@@ -9,6 +9,7 @@ use App\Crm\Ingest\OriginesDesChamps;
 use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opco\LectureOpco;
+use App\Crm\Opposition\ExportRefuse;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
@@ -164,7 +165,14 @@ class CompaniesController extends ApiController
             // `.details` (des adresses) EN CLAIR à un compte en lecture seule,
             // et les empreintes de vérification. La liste applique désormais
             // EXACTEMENT le masquage de la fiche (`masquerSiRequis`).
-            $lignes = MasquageCoordonnees::masquerSiRequis($lues->take($perPage)->values()->all());
+            $page = $lues->take($perPage);
+            // R11 bis : le filtre lit l'état ENREGISTRÉ. Les oppositions arrivées depuis sont relues sur les lignes de la page : une fiche
+            // qui ne l'est plus en sort (la page est alors plus courte et le total, daté, reste celui du calcul).
+            if ($r->filled('filter.joignabilite')) {
+                $ecartees = Joignabilite::ecarteesDepuisLeCalcul($workspaceId, array_values(array_map('intval', $page->modelKeys())));
+                $page = $page->reject(static fn (Model $c): bool => isset($ecartees[(int) $c->getKey()]));
+            }
+            $lignes = MasquageCoordonnees::masquerSiRequis($page->values()->all());
 
             return $this->ok([
                 'data' => $lignes,
@@ -812,7 +820,18 @@ class CompaniesController extends ApiController
                     'opposee' => $exclue || $profil || $statuts[$c->id]['opposee'], 'verification' => VerificationEmail::statutDe($c->metadata['email_verification'] ?? null, (string) $c->email)];
             }
         }
-        $company->setAttribute('joignabilite', Joignabilite::apresOppositions($company->getAttribute('joignabilite'), $adresses));
+        $etat = Joignabilite::apresOppositions($company->getAttribute('joignabilite'), $adresses);
+        // « Avec téléphone » : les numéros sont relus par la même porte que la liste ; illisibles, la fiche n'est pas dite joignable.
+        if ($etat === Joignabilite::SANS_EMAIL_AVEC_TELEPHONE) {
+            try {
+                if (Joignabilite::ecarteesDepuisLeCalcul($ws, [(int) $company->id]) !== []) {
+                    $etat = Joignabilite::SANS_CONTACT;
+                }
+            } catch (ExportRefuse) {
+                $etat = Joignabilite::SANS_CONTACT;
+            }
+        }
+        $company->setAttribute('joignabilite', $etat);
     }
 
     /**

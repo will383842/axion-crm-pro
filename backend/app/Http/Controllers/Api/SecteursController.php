@@ -31,7 +31,15 @@ class SecteursController extends ApiController
     /** Pour l'écran de réglage : tous, avec leur état. */
     public function index(): JsonResponse
     {
-        return $this->ok($this->versListe($this->tous(), false));
+        // t3 : chaque ligne porte sa `version`, lue en base (comme à l'écriture), à renvoyer en `If-Match`.
+        $lignes = DB::table('referentiel_secteurs')->get()->keyBy('code');
+
+        return $this->ok(array_map(function (array $s) use ($lignes): array {
+            $ligne = $lignes->get($s['code']);
+
+            return $ligne === null ? $s : ['libelle' => (string) $ligne->libelle, 'actif' => (bool) $ligne->actif] + $s
+                + ['version' => $this->jetonDeVersion($this->modeleDeLigne($ligne))];
+        }, $this->versListe($this->tous(), false)));
     }
 
     public function store(Request $r): JsonResponse

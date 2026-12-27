@@ -12,6 +12,7 @@ import {
   RefreshCw, Trash2, Users2, Zap, Mail, Building, Send,
 } from 'lucide-react';
 import { api, messageApiLisible } from '@/lib/api';
+import { enteteVersion, estConflitDeVersion } from '@/lib/version';
 import { RESERVE_AU_PROPRIETAIRE, useMesPermissions } from '@/lib/permissions';
 import { libelleReferentiel } from '@/lib/prospection-referentiels';
 import { SECTEURS, TAILLES } from '@/lib/referentiels.generated';
@@ -19,6 +20,7 @@ import {
   Button,
   Card,
   EmptyState,
+  FicheModifieeAilleurs,
   KpiCard,
   PageHeader,
   QueryErrorState,
@@ -434,7 +436,11 @@ function MembersTab({
 function DestinatairesTab({ audience }: { audience: EmailAudience }) {
   const qc = useQueryClient();
   const lectureSeule = useMesPermissions().refuse('modifier');
-  const [reglage, setReglage] = useState<ReglageDestinataires>(audience.destinataires ?? REGLAGE_PAR_DEFAUT);
+  // t3 : la version est celle du premier changement ; une relecture pendant la saisie ne la rajeunit pas.
+  const [saisie, setSaisie] = useState<{ reglage: ReglageDestinataires; version: string | undefined } | null>(null);
+  const lue = { reglage: audience.destinataires ?? REGLAGE_PAR_DEFAUT, version: audience.version };
+  const { reglage, version } = saisie ?? lue;
+  const setReglage = (r: ReglageDestinataires) => setSaisie({ reglage: r, version });
   const listeExigee = (audience.criteria.all ?? []).some(
     (c) => c.field === 'liste_manuelle' && c.op === 'in',
   );
@@ -446,13 +452,24 @@ function DestinatairesTab({ audience }: { audience: EmailAudience }) {
   });
 
   const enregistrement = useMutation({
-    mutationFn: async () => (await api.put<unknown>(`/audiences/${audience.id}`, reglageVersApi(reglage))).data,
-    onSuccess: () => {
+    mutationFn: async () => (await api.put<unknown>(`/audiences/${audience.id}`, reglageVersApi(reglage), enteteVersion(version))).data,
+    onSuccess: async () => {
       toast.success('Réglage des destinataires enregistré');
-      void qc.invalidateQueries({ queryKey: ['audience', audience.id] });
+      // La version d'après d'abord, la saisie rendue ensuite.
+      await qc.invalidateQueries({ queryKey: ['audience', audience.id] });
+      setSaisie(null);
     },
-    onError: (e) => toast.error(extractApiMessage(e) ?? 'Enregistrement impossible'),
+    onError: (e) => { if (!estConflitDeVersion(e)) toast.error(extractApiMessage(e) ?? 'Enregistrement impossible'); },
   });
+  const recharger = async () => {
+    try {
+      await qc.refetchQueries({ queryKey: ['audience', audience.id], exact: true }, { throwOnError: true });
+    } catch {
+      return; // relecture en panne : la saisie et l'alerte restent.
+    }
+    setSaisie(null);
+    enregistrement.reset();
+  };
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
@@ -461,6 +478,7 @@ function DestinatairesTab({ audience }: { audience: EmailAudience }) {
           <ReglageDestinatairesChamps valeur={reglage} onChange={setReglage} listeExigee={listeExigee} />
         </fieldset>
         {lectureSeule ? <p className="text-sm text-slate-600">Votre compte est en lecture seule : ce réglage n’est pas modifiable.</p> : null}
+        {estConflitDeVersion(enregistrement.error) ? <FicheModifieeAilleurs onRecharger={() => void recharger()} /> : null}
         <Button
           droit="modifier"
           variant="primary"

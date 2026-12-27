@@ -66,6 +66,8 @@ export interface EmailAudience {
    * Absent (le vrai serveur aujourd'hui) : l'onglet reste celui d'avant.
    */
   gestes_ciblage?: boolean;
+  /** t3 — rendue par la lecture d'UN segment, à renvoyer en `If-Match`. */
+  version?: string;
 }
 
 // ---------------------------------------------------------------------------

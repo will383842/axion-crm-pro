@@ -69,7 +69,7 @@ export function SantePage() {
       ) : null}
       <div className="mt-4">
         {requete.isLoading ? <Chargement libelle="Chargement de la santé des envois" /> : requete.isError && s === undefined ? (
-          <Panne titre="État des envois inconnu" description="Chiffres illisibles. Par prudence, pas de vert." onReessayer={() => void requete.refetch()} />
+          <Panne erreur={requete.error} contexte="la santé des envois" titre="État des envois inconnu" description="Chiffres illisibles. Par prudence, pas de vert." onReessayer={() => void requete.refetch()} />
         ) : vide || !s ? (
           <Vide titre="Aucun envoi pour l’instant" description="Ajoutez un domaine pour commencer." action={<Link to="/envoi/domaines" className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-4 text-sm font-medium md:min-h-9">Ajouter un domaine</Link>} />
         ) : (

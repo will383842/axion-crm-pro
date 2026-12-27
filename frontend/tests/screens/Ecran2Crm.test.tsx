@@ -16,7 +16,7 @@ import { TagsManagerPage } from '@/features/tags/TagsManagerPage';
 import { renderScreen } from '../helpers/renderScreen';
 import { apiUrl, FEATURES_ENVOI_SEUL, getJson, http, HttpResponse } from '../msw/handlers';
 
-const OWNER = getJson('/auth/me', { user: { id: 'u', totp_enabled_at: '2026-12-01' }, roles: ['owner'], permissions: ['companies.view', 'companies.update', 'companies.delete', 'scraping.run', 'rgpd.handle', 'rgpd.view', 'workspaces.manage'] });
+const OWNER = getJson('/auth/me', { user: { id: 'u', totp_enabled_at: '2026-12-01' }, roles: ['owner'], permissions: ['companies.view', 'companies.update', 'companies.delete', 'scraping.run', 'rgpd.handle', 'rgpd.view', 'workspaces.manage', 'users.manage'] });
 const fenetre = () => within(screen.getByRole('dialog'));
 
 describe('N2 — le menu d’une ligne ne montre que les gestes branchés', () => {

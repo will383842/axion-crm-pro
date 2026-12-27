@@ -3,6 +3,7 @@ import { RootLayout } from './RootLayout';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { useTitreOnglet } from '@/components/layout/useTitreOnglet';
 import { adresseANettoyer } from '@/lib/arrivee-console';
+import { sessionComplete } from '@/features/auth/sessionComplete';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { TwoFactorPage } from '@/features/auth/TwoFactorPage';
 import { MagicLinkPage } from '@/features/auth/MagicLinkPage';
@@ -174,7 +175,16 @@ const layoutRoute = createRoute({
   component: RootLayout,
 });
 
-const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: '/login', component: LoginPage });
+const loginRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/login',
+  component: LoginPage,
+  // Déjà connecté : pas de formulaire. Double authentification en attente : il reste (cf. `sessionComplete`).
+  beforeLoad: async () => {
+    // eslint-disable-next-line @typescript-eslint/only-throw-error
+    if (await sessionComplete()) throw redirect({ to: '/', replace: true });
+  },
+});
 const twoFactorRoute = createRoute({ getParentRoute: () => rootRoute, path: '/2fa', component: TwoFactorPage });
 const magicLinkRoute = createRoute({ getParentRoute: () => rootRoute, path: '/magic-link', component: MagicLinkPage });
 const magicLinkVerifyRoute = createRoute({ getParentRoute: () => rootRoute, path: '/magic-link/verify', component: MagicLinkVerifyPage });

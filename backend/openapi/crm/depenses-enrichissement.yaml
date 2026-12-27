@@ -1,0 +1,50 @@
+openapi: 3.1.0
+info:
+  title: CRM — coûts d'enrichissement
+  version: 0.1.0
+  description: |
+    Dépense des appels payants de l'enrichissement, par mois et par poste, en lecture seule. Permission `llm.view_usage`.
+    La table est commune à tous les espaces : seul l'espace de prospection la lit. Montants en micro-unités de dollar.
+servers:
+  - url: /api/v1
+paths:
+  /enrichissement/depenses:
+    get:
+      operationId: lireDepensesEnrichissement
+      summary: Appels, montant compté au plafond et montant réel connu
+      responses:
+        '200':
+          description: Lignes du mois le plus récent au plus ancien, et leur total.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [unite, total, lignes]
+                    properties:
+                      unite: { type: string, const: micro }
+                      total: { $ref: '#/components/schemas/Montants' }
+                      lignes:
+                        type: array
+                        items:
+                          allOf:
+                            - $ref: '#/components/schemas/Montants'
+                            - type: object
+                              required: [mois, poste]
+                              properties:
+                                mois: { type: string, pattern: '^\d{4}-\d{2}$' }
+                                poste: { type: string, enum: [recherche-web, arbitrage, extraction] }
+        '401': { description: Non connecté. }
+        '403': { description: "Permission `llm.view_usage` absente, ou espace autre que celui de la prospection." }
+components:
+  schemas:
+    Montants:
+      type: object
+      required: [appels, compte_micro, reel_micro]
+      properties:
+        appels: { type: integer }
+        compte_micro: { type: integer }
+        reel_micro: { type: integer }

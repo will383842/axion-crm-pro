@@ -35,6 +35,8 @@ export interface SiteReglages {
   delai_ms: number;
   concurrence: number;
   plage_horaire: string;
+  /** t3 — à renvoyer en `If-Match` avec une modification des réglages. */
+  version?: string;
   /** Jours de lecture : 1 = lundi … 7 = dimanche. */
   jours?: number[];
   /** L'interrupteur de la collecte réelle, tel que le serveur le voit. */

@@ -31,7 +31,10 @@ class WorkspaceController extends ApiController
                 return $this->ok(null);
             }
 
-            return $this->ok($user->currentWorkspace);
+            $espace = $user->currentWorkspace;
+
+            // t3 : `version`, à renvoyer en `If-Match` avec un enregistrement (périmée : 409).
+            return $this->ok($espace === null ? null : $espace->toArray() + ['version' => $this->jetonDeVersion($espace)]);
         } catch (\Throwable $e) {
             PanneSansCoordonnee::journaliser('workspace.show failed', $e, ['user_id' => optional($r->user())->id]);
 

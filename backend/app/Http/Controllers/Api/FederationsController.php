@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Api;
 use App\Crm\Evenements\EvenementAVenir;
 use App\Crm\Federations\EtiquettesFederation;
 use App\Crm\Taxonomy;
+use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Support\MasquageCoordonnees;
 use App\Support\PageDeListe;
 use App\Support\TotalListe;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -31,9 +33,13 @@ use Illuminate\Validation\Rule;
  */
 class FederationsController extends ApiController
 {
+    use VerrouOptimiste;
+
     private const PAR_PAGE_MAX = 100;
 
     private const ANTENNES_MAX = 500;
+
+    private const CHAMPS_SAISIS = ['partenariat', 'partenariat_relance_at', 'partenariat_note'];
 
     public function index(Request $request): JsonResponse
     {
@@ -133,6 +139,9 @@ class FederationsController extends ApiController
             if ($actuelle === null) {
                 return null;
             }
+
+            // Ligne verrouillée : deux enregistrements simultanés ne passent pas tous les deux.
+            $this->refuserSiVersionPerimee($request, $this->etatSaisi((array) $actuelle));
 
             // La note est RETIRÉE à qui ne voit pas les coordonnées (elle peut
             // en contenir) : ce compte-là reçoit `null`, et son formulaire
@@ -515,6 +524,8 @@ class FederationsController extends ApiController
         $verification = is_array($signals['email_generic_verification'] ?? null) ? $signals['email_generic_verification'] : null;
 
         $fiche = array_merge($this->resume($l, $nbAntennes, false), [
+            // t3 bis : à renvoyer en `If-Match` avec une modification ; lue avec les valeurs.
+            'version' => $this->jetonDeVersion($this->etatSaisi((array) $l)),
             'siren' => $l->siren,
             // Organisme SANS SIREN (section, conseil départemental d'ordre) :
             // son identifiant stable, clé de rattachement de l'import.
@@ -605,6 +616,16 @@ class FederationsController extends ApiController
             'sites' => $liens('sites'),
             'linkedin' => $liens('linkedin'),
         ];
+    }
+
+    /**
+     * t3 bis — les seuls champs que l'écran enregistre portent la version : une écriture sur le reste de la ligne ne refuse personne.
+     *
+     * @param  array<string, mixed>  $ligne
+     */
+    private function etatSaisi(array $ligne): Model
+    {
+        return (new class extends Model {})->setRawAttributes(array_intersect_key($ligne, array_flip(self::CHAMPS_SAISIS)));
     }
 
     private function espace(): ?string

@@ -46,7 +46,7 @@ export function MiseEnRoutePage() {
       <PageHeader title="Mise en route" surTitre="Envoi" subtitle={resume} />
       <OngletsSante />
       <div className="mt-4">
-        {requete.isLoading ? <Chargement libelle="Chargement de la mise en route" /> : requete.isError && !m ? <Panne onReessayer={() => void requete.refetch()} /> : !m ? <Vide /> : (
+        {requete.isLoading ? <Chargement libelle="Chargement de la mise en route" /> : requete.isError && !m ? <Panne erreur={requete.error} contexte="la mise en route" onReessayer={() => void requete.refetch()} /> : !m ? <Vide /> : (
           <Card>
             <div className="flex flex-wrap items-center gap-3">
               {m.envois_reels_actifs ? null : <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-800">Envois fermés</span>}

@@ -21,6 +21,7 @@ use GuzzleHttp\Client;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Promise\Create;
 use GuzzleHttp\Psr7\Request as PsrRequest;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -30,6 +31,7 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use PragmaRX\Google2FA\Google2FA;
+use Psr\Http\Message\RequestInterface;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -236,7 +238,27 @@ test('F35-004 — TEMOIN : HIBP joignable et mot de passe compromis, la regle re
 });
 
 // ─────────────────────────────────────────────────────────────── F35-005
+/**
+ * La réinitialisation consulte HIBP : on simule sa réponse (« mot de passe inconnu des fuites »), sans réseau.
+ * Le vrai `HibpChecker` et la vraie règle restent exercés ; le refus si le service est muet reste gardé par F35-004.
+ *
+ * @return ArrayObject<int, string> les adresses demandées au service
+ */
+function hibpSimuleA35(): ArrayObject
+{
+    $demandes = new ArrayObject;
+    $pile = HandlerStack::create(function (RequestInterface $requete) use ($demandes) {
+        $demandes[] = (string) $requete->getUri();
+
+        return Create::promiseFor(new Response(200, [], 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:0' . "\r\n"));
+    });
+    app()->instance(HibpChecker::class, new HibpChecker(new Client(['handler' => $pile])));
+
+    return $demandes;
+}
+
 test('F35-005 — un jeton de reinitialisation de plus de 60 minutes est refuse', function () {
+    hibpSimuleA35();
     $utilisateur = utilisateurA35('reset-vieux@a35.test');
     $jeton = Str::random(64);
     DB::table('password_reset_tokens')->updateOrInsert(
@@ -253,6 +275,7 @@ test('F35-005 — un jeton de reinitialisation de plus de 60 minutes est refuse'
 });
 
 test('F35-005 — TEMOIN : un jeton frais est accepte', function () {
+    $demandes = hibpSimuleA35();
     $utilisateur = utilisateurA35('reset-frais@a35.test');
     $jeton = Str::random(64);
     DB::table('password_reset_tokens')->updateOrInsert(
@@ -266,9 +289,13 @@ test('F35-005 — TEMOIN : un jeton frais est accepte', function () {
         'password' => 'MotDePasseTresLong2026!',
         'password_confirmation' => 'MotDePasseTresLong2026!',
     ])->assertOk();
+
+    // Le contrôle des fuites a bien eu lieu, et seuls 5 caractères de l'empreinte sont sortis.
+    expect($demandes->getArrayCopy())->toBe([HibpChecker::API_BASE_URL . substr(strtoupper(sha1('MotDePasseTresLong2026!')), 0, 5)]);
 });
 
 test('F35-005 — un jeton de reinitialisation ne sert qu une fois', function () {
+    hibpSimuleA35();
     $utilisateur = utilisateurA35('reset-unique@a35.test');
     $jeton = Str::random(64);
     DB::table('password_reset_tokens')->updateOrInsert(
@@ -288,6 +315,7 @@ test('F35-005 — un jeton de reinitialisation ne sert qu une fois', function ()
 
 // ─────────────────────────────────────────────────────────────── F35-006
 test('F35-006 — reinitialiser le mot de passe revoque les jetons d API', function () {
+    hibpSimuleA35();
     $utilisateur = utilisateurA35('reset-jetons@a35.test');
     $jetonApi = $utilisateur->createToken('avant-reset')->plainTextToken;
 

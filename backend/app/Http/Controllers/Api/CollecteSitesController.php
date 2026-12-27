@@ -6,9 +6,11 @@ use App\Crm\Collecte\Recette\CreationAssistee;
 use App\Crm\Collecte\Recette\DetectionAuto;
 use App\Crm\Collecte\Recette\RecetteCourante;
 use App\Crm\Collecte\ReglagesSite;
+use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Jobs\EssaiRecetteJob;
 use App\Jobs\PassageRecetteJob;
 use App\Services\Audit\AuditHashChain;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -27,7 +29,12 @@ use Illuminate\Support\Str;
  */
 class CollecteSitesController extends ApiController
 {
+    use VerrouOptimiste;
+
     private const LIMITE_MAX = 100;
+
+    /** Les champs du formulaire « Réglages ». Sans `statut` : activer ou mettre en pause ne périme pas une saisie. */
+    private const CHAMPS_SAISIS = ['nom', 'delai_ms', 'plage_horaire', 'jours', 'plafond_passage', 'respect_robots'];
 
     /** Au-delà, un essai resté « en cours » est mort (le job s'arrête à 10 minutes). Même durée à l'écran (`OngletEssai.tsx`). */
     private const ESSAI_PERDU_MINUTES = 15;
@@ -123,7 +130,19 @@ class CollecteSitesController extends ApiController
             return response()->json(['message' => 'Aucun réglage fourni.'], 422);
         }
 
-        return $this->repondre($this->reglages->modifier($espace, $site, $changements, $this->auteur($r)), $espace, $site);
+        $auteur = $this->auteur($r);
+        $resultat = DB::transaction(function () use ($r, $espace, $site, $changements, $auteur): array {
+            // Ligne verrouillée : deux enregistrements simultanés ne passent pas tous les deux.
+            DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $site)->lockForUpdate()->first(['id']);
+            $actuels = $this->reglages->lire($espace, $site);
+            if ($actuels !== null) {
+                $this->refuserSiVersionPerimee($r, $this->etatSaisi($actuels));
+            }
+
+            return $this->reglages->modifier($espace, $site, $changements, $auteur);
+        });
+
+        return $this->repondre($resultat, $espace, $site);
     }
 
     public function archiver(Request $r, string $site): JsonResponse
@@ -230,6 +249,8 @@ class CollecteSitesController extends ApiController
         $reglages = $this->reglages->lire($espace, $site);
 
         return $reglages === null ? null : $reglages + [
+            // t3 bis : à renvoyer en `If-Match` avec les réglages ; lue avec les valeurs.
+            'version' => $this->jetonDeVersion($this->etatSaisi($reglages)),
             'reel_ouvert' => config('collecte.sites_reel_enabled') === true,
             'essai_refus' => $this->refusEssai($espace, $reglages),
             'analyse_refus' => DetectionAuto::refus((object) $reglages),
@@ -271,6 +292,16 @@ class CollecteSitesController extends ApiController
         }
 
         return false;
+    }
+
+    /**
+     * t3 bis — les seuls champs que l'écran enregistre portent la version : une écriture sur le reste de la ligne ne refuse personne.
+     *
+     * @param  array<string, mixed>  $ligne
+     */
+    private function etatSaisi(array $ligne): Model
+    {
+        return (new class extends Model {})->setRawAttributes(array_intersect_key($ligne, array_flip(self::CHAMPS_SAISIS)));
     }
 
     private function auteur(Request $r): string

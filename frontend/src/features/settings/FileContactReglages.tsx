@@ -106,6 +106,7 @@ function Formulaire({
     },
     onSuccess: (data) => {
       qc.setQueryData(CLE, data);
+      void qc.invalidateQueries({ queryKey: ["workspace"] });
       setJeton(data.jeton);
       toast.success("Réglages enregistrés");
     },

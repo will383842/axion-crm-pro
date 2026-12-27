@@ -73,7 +73,7 @@ export function ResultatsPage() {
       </div>
 
       <div className="mt-4">
-        {requete.isLoading ? <Chargement libelle="Chargement des résultats" /> : requete.isError && d === undefined ? <Panne onReessayer={() => void requete.refetch()} /> : vide || !d || !d.totaux ? <Vide /> : (
+        {requete.isLoading ? <Chargement libelle="Chargement des résultats" /> : requete.isError && d === undefined ? <Panne erreur={requete.error} contexte="les résultats" onReessayer={() => void requete.refetch()} /> : vide || !d || !d.totaux ? <Vide /> : (
           <>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <KpiCard label={`Envoyés (${jours} j)`} value={formaterNombre(d.totaux.envoyes)} sublabel={d.precedent && d.precedent.envoyes > 0 ? `${formaterNombre(d.precedent.envoyes)} sur la période d’avant` : ''} />

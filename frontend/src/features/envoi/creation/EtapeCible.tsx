@@ -28,7 +28,7 @@ type EffetExclusion = NonNullable<NonNullable<ReturnType<typeof useEstimation>['
 /** À relire : l'élément n'écarte personne, ou l'entreprise reste contactée par une autre adresse. */
 /** Les autres raisons du serveur (`SelectionDestinataires::MOTIFS`). Sans elles, le compte des joignables ne tombe pas juste. */
 const RETRAITS: Record<string, string> = {
-  ne_pas_demarcher: 'entreprises à ne pas démarcher', rgpd_en_cours: 'demandes RGPD en cours', presse: 'presse', deja_en_sequence: 'déjà dans une campagne en cours',
+  ne_pas_demarcher: 'entreprises à ne pas démarcher', rgpd_en_cours: 'demandes RGPD en cours', presse: 'presse', deja_en_sequence: 'déjà dans une campagne en cours', deja_repondu: 'réponse ou refus déjà reçu, d’eux ou d’un collègue',
   doublon: 'doublons', sans_contact: 'fiches sans contact', sans_adresse: 'sans adresse e-mail', sans_entreprise: 'sans entreprise', fiche_supprimee: 'fiches à la corbeille',
   generique_cible: 'adresses génériques', entreprise_deja_couverte: 'entreprise déjà jointe par une autre personne', presentation_dementie: 'présentation démentie', hors_reseau: 'hors du réseau choisi',
   adresse_invalide: 'adresses invalides', adresse_risquee: 'adresses risquées',

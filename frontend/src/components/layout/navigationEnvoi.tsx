@@ -35,7 +35,12 @@ const icone = (I: typeof LayoutDashboard) => <I className="h-4 w-4" />;
 /** Identifiant de la section d'Envoi (lu par les gardes). */
 export const SECTION_ENVOI = 'envoi';
 
-export function sectionsEnvoi(features: ConsoleFeatures): NavSection[] {
+/** Le droit que demande la LECTURE de chaque page côté serveur (`routes/envoi/*`) : le menu le reflète, le serveur reste seul juge. */
+const DROIT_ENVOI = 'users.manage';
+const DROITS_COMMUN: Record<string, string> = { '/users': 'users.manage', '/rgpd/requests': 'rgpd.view', '/audit-logs': 'audit.view' };
+
+/** `permissions` absent : pas de filtre (gardes) ; présent, même vide : seules les entrées permises, et jamais de section vide. */
+export function sectionsEnvoi(features: ConsoleFeatures, permissions?: ReadonlySet<string>): NavSection[] {
   const sections: NavSection[] = [
     {
       id: SECTION_ENVOI,
@@ -66,7 +71,10 @@ export function sectionsEnvoi(features: ConsoleFeatures): NavSection[] {
       ],
     });
   }
-  return sections;
+  if (permissions === undefined) return sections;
+  return sections
+    .map((s) => ({ ...s, items: s.items.filter((i) => permissions.has(DROITS_COMMUN[i.to] ?? DROIT_ENVOI)) }))
+    .filter((s) => s.items.length > 0);
 }
 
 /** Les phrases des pastilles de la barre d'Envoi. */

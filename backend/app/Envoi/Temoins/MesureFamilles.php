@@ -36,9 +36,9 @@ final class MesureFamilles
                 ->whereBetween('jour', [$depuis, $jusqua])->selectRaw("commande, jour, details::jsonb ->> 'acces' AS acces, details::jsonb ->> 'cle' AS cle")->get(),
             DB::table('envoi_temoins_journees')->where('workspace_id', $ws)->whereBetween('jour', [$depuis, $jusqua])
                 ->where('auteur', '<>', ReleveTemoins::AUTEUR)->orderByDesc('jour')->orderByDesc('id')->get(['jour', 'fournisseur', 'reception', 'auth_alignee']),
-            DB::select('SELECT t.fournisseur, t.empreinte, a.id AS acces, a.fournisseur AS acces_fournisseur FROM envoi_temoins t
-                LEFT JOIN LATERAL (SELECT id, fournisseur FROM envoi_temoins_acces WHERE workspace_id = t.workspace_id AND empreinte_temoin = t.empreinte
-                ORDER BY id DESC LIMIT 1) a ON true WHERE t.workspace_id = ?', [$ws]),
+            DB::select('SELECT t.fournisseur, t.empreinte, a.id AS acces FROM envoi_temoins t
+                LEFT JOIN LATERAL (SELECT id FROM envoi_temoins_acces WHERE workspace_id = t.workspace_id AND fournisseur = t.fournisseur
+                AND empreinte_temoin = t.empreinte ORDER BY id DESC LIMIT 1) a ON true WHERE t.workspace_id = ?', [$ws]),
         ]);
 
         $lectures = $livres = [];
@@ -119,7 +119,7 @@ final class MesureFamilles
      */
     private static function automatique(array $t, array $livres, array $lectures, DateTimeImmutable $aujourdhui): ?string
     {
-        $lu = $t['acces_fournisseur'] === $t['fournisseur'] ? ($lectures[(string) $t['acces']] ?? null) : null;
+        $lu = $lectures[(string) $t['acces']] ?? null; // sans accès, aucune preuve : la clé vide n'existe pas
         if ($lu === null) {
             return null;
         }

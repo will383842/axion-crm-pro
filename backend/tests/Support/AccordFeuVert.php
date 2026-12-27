@@ -88,10 +88,11 @@ final class AccordFeuVert
 
                 continue;
             }
-            $acces = (int) WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins_acces')->insertGetId([
-                'workspace_id' => $ws, 'fournisseur' => $f, 'hote' => HotesTemoins::pour($f)['hote'], 'identifiant_chiffre' => 'x',
-                'empreinte_temoin' => DB::table('envoi_temoins')->where('workspace_id', $ws)->where('fournisseur', $f)->value('empreinte'),
-            ]));
+            $acces = (int) WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins_acces')->where('workspace_id', $ws)->where('fournisseur', $f)->max('id')
+                ?? DB::table('envoi_temoins_acces')->insertGetId([
+                    'workspace_id' => $ws, 'fournisseur' => $f, 'hote' => HotesTemoins::pour($f)['hote'], 'identifiant_chiffre' => 'x',
+                    'empreinte_temoin' => DB::table('envoi_temoins')->where('workspace_id', $ws)->where('fournisseur', $f)->value('empreinte'),
+                ]));
             (new DepotSocleDb)->journaliser($ws, ReleveTemoins::PREUVE, ReleveTemoins::AUTEUR, ['acces' => $acces, 'fournisseur' => $f], $jour);
         }
     }
@@ -109,14 +110,14 @@ final class AccordFeuVert
 
             return $empreinte;
         });
-        $jour = JourEnvoi::de()->modify("-{$recul} days");
+        $jour = JourEnvoi::de()->modify(sprintf('%+d days', -$recul));
         (new DepotSocleDb)->journaliser($ws, 'temoins_essai_livre', 'tirage', ['cle' => 'temoin-' . $jour->format('Y-m-d') . '-' . substr($empreinte, 0, 32)], $jour);
     }
 
     /** @param  array<string, mixed>  $valeurs  ce que la saisie change par rapport à une journée verte */
     public static function journee(string $ws, string $fournisseur, int $recul = 0, array $valeurs = []): void
     {
-        WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins_journees')->insert($valeurs + ['workspace_id' => $ws, 'jour' => JourEnvoi::de()->modify("-{$recul} days")->format('Y-m-d'), 'fournisseur' => $fournisseur,
+        WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins_journees')->insert($valeurs + ['workspace_id' => $ws, 'jour' => JourEnvoi::de()->modify(sprintf('%+d days', -$recul))->format('Y-m-d'), 'fournisseur' => $fournisseur,
             'reception' => 'inbox', 'auth_alignee' => true, 'bouton_vu' => true, 'post_effectif' => true, 'auteur' => 'test']));
     }
 }

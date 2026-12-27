@@ -39,6 +39,8 @@ export const MESSAGE_EXPORT_PREPARE = 'Le fichier se prépare… cela peut prend
 export const MESSAGE_EXPORT_COUPE = 'L’export a été coupé avant la fin : aucun fichier n’a été enregistré. Relancez-le.';
 /** Dernière ligne d'un export envoyé au fil de l'eau (`FichierCsv::FIN`) : sans elle, le fichier est incomplet. */
 const MARQUE_FIN = '#FIN-EXPORT\n';
+/** La marque occupe SA ligne : une dernière cellule qui vaudrait le même texte suit une virgule, jamais un retour à la ligne. */
+const LIGNE_DE_FIN = `\n${MARQUE_FIN}`;
 
 export class ExportCoupe extends Error {
   constructor() {
@@ -60,11 +62,11 @@ async function verifierLaFin(reponse: AxiosResponse): Promise<AxiosResponse> {
   if (reponse.headers['x-export-direct'] !== '1') return reponse;
   const corps: unknown = reponse.data;
   if (corps instanceof Blob) {
-    const fin = corps.size - MARQUE_FIN.length; // la marque est en ASCII : un octet par caractère
-    if (fin < 0 || (await texteDe(corps.slice(fin))) !== MARQUE_FIN) throw new ExportCoupe();
-    reponse.data = corps.slice(0, fin, corps.type);
+    const fin = corps.size - LIGNE_DE_FIN.length; // la marque est en ASCII : un octet par caractère
+    if (fin < 0 || (await texteDe(corps.slice(fin))) !== LIGNE_DE_FIN) throw new ExportCoupe();
+    reponse.data = corps.slice(0, fin + 1, corps.type); // le retour à la ligne de la dernière donnée reste
   } else {
-    if (typeof corps !== 'string' || !corps.endsWith(MARQUE_FIN)) throw new ExportCoupe();
+    if (typeof corps !== 'string' || !corps.endsWith(LIGNE_DE_FIN)) throw new ExportCoupe();
     reponse.data = corps.slice(0, -MARQUE_FIN.length);
   }
   return reponse;
@@ -72,10 +74,10 @@ async function verifierLaFin(reponse: AxiosResponse): Promise<AxiosResponse> {
 
 api.interceptors.request.use(async (config) => {
   if (EST_EXPORT.test(config.url ?? '')) config.timeout = DELAI_EXPORT;
-  annoncerExport(config.url, true);
   if (['post', 'put', 'patch', 'delete'].includes((config.method ?? '').toLowerCase())) {
     await ensureCsrf();
   }
+  annoncerExport(config.url, true); // après le jeton : s'il échoue, aucune réponse ne viendrait retirer l'annonce
   return config;
 });
 

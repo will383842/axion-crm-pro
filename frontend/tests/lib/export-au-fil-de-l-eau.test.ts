@@ -42,6 +42,11 @@ describe('exports longs', () => {
     expect(await echec()).toBe(MESSAGE_EXPORT_COUPE);
   });
 
+  it('une dernière cellule qui vaut la marque ne passe pas pour la fin du fichier', async () => {
+    rendre('Nom,Référence\nZZ,#FIN-EXPORT\n', true);
+    expect(await echec()).toBe(MESSAGE_EXPORT_COUPE);
+  });
+
   it('connexion coupée ou délai intermédiaire dépassé : dit clairement', async () => {
     server.use(http.get(apiUrl('/media/export'), () => HttpResponse.error()));
     expect(await echec()).toBe(MESSAGE_EXPORT_COUPE);

@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -56,11 +57,17 @@ return new class extends Migration
                     'SELECT NOT i.indisvalid AS invalide FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = ?',
                     [$nom],
                 );
-                if ($invalide !== null && (bool) $invalide->invalide) {
-                    DB::statement('DROP INDEX' . self::concurremment() . ' IF EXISTS ' . $nom);
-                }
                 $this->direLesTransactionsLongues($nom);
-                DB::statement('CREATE INDEX' . self::concurremment() . ' IF NOT EXISTS ' . $nom . ' ON ' . $definition);
+                try {
+                    if ($invalide !== null && (bool) $invalide->invalide) {
+                        DB::statement('DROP INDEX' . self::concurremment() . ' IF EXISTS ' . $nom);
+                    }
+                    DB::statement('CREATE INDEX' . self::concurremment() . ' IF NOT EXISTS ' . $nom . ' ON ' . $definition);
+                } catch (QueryException $e) {
+                    // La transaction qui a fait attendre peut s'être ouverte APRÈS le premier relevé.
+                    $this->direLesTransactionsLongues($nom);
+                    throw $e;
+                }
                 // Connexion coupée pendant la pose : Laravel rejoue l'instruction, IF NOT EXISTS trouve l'index invalide et passe.
                 $pose = DB::selectOne('SELECT indisvalid AS ok FROM pg_index WHERE indexrelid = to_regclass(?)', [$nom]);
                 if ($pose === null || ! (bool) $pose->ok) {

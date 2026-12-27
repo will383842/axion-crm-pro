@@ -789,3 +789,38 @@ test('message d\'information : rien ne part vers l\'adresse d\'un client, la voi
     expect(array_map(fn ($m) => $m->destinataire, miCycle($this, $quand)[1]))->toBe(['jean.zztemoin@prospect.example.test'])
         ->and(miInscription($this, $c)->motif_arret)->toBe('client');
 });
+
+/** Une personne mise en file, puis retenue sur un doute d'identité levé depuis. */
+function miRetenue(object $t): int
+{
+    $c = miContact($t, 'dest@client.example.test');
+    expect(miFile($t))->toMatchArray(['mis_en_file' => 1]);
+    $ins = (string) miInscription($t, $c)->id;
+    DB::table('envoi_inscriptions')->where('id', $ins)->update(['statut' => 'arretee', 'motif_arret' => 'garde:ressemble_a_un_refus', 'arretee_le' => now()]);
+    WorkspaceContext::run($t->ws, fn () => DB::table('envoi_messages')->insert(['workspace_id' => $t->ws, 'inscription_id' => $ins, 'etape' => 1, 'statut' => 'refuse', 'refus' => 'ressemble_a_un_refus', 'message_id' => '<zz@zz.example.test>']));
+
+    return $c;
+}
+
+test('retenue sur un doute, puis adresse changée : jamais comptée « mise en file »', function () {
+    $c = miRetenue($this);
+    DB::table('contacts')->where('id', $c)->update(['email' => 'nouvelle@client.example.test']);
+    DB::table('envoi_verdicts_adresse')->insert(['workspace_id' => $this->ws, 'empreinte_adresse' => ListeSuppression::empreinte('nouvelle@client.example.test'), 'verdict' => 'valide', 'verifie_le' => $this->lundi->modify('-2 days')->format('c'), 'source' => 'test']);
+
+    expect(miFile($this))->toMatchArray(['mis_en_file' => 0, 'ferme:' . EligibiliteInformation::DEJA_DESTINATAIRE => 1])
+        ->and(miInscription($this, $c)->statut)->toBe('arretee');
+});
+
+test('retenue sur un doute, adresse active dans une autre séquence : en attente, sans prendre de place du plafond', function () {
+    $c = miRetenue($this);
+    WorkspaceContext::run($this->ws, function () use ($c): void {
+        $s = (string) Str::uuid();
+        DB::table('envoi_sequences')->insert(['id' => $s, 'workspace_id' => $this->ws, 'nom' => 'Séquence ZZ']);
+        DB::table('envoi_sequence_etapes')->insert(['workspace_id' => $this->ws, 'sequence_id' => $s, 'rang' => 1, 'sujet' => 'Sujet', 'corps' => 'Corps']);
+        (new Inscriptions(new LecteurFicheDb))->inscrire($this->ws, $s, $c, $this->lundi);
+    });
+    miContact($this, 'autre@client.example.test');
+    config(['envoi.plafond_jour' => 1]);
+
+    expect(miFile($this))->toMatchArray(['mis_en_file' => 1, 'en_attente:autre_sequence_active' => 1]);
+});

@@ -1,0 +1,204 @@
+name: Entreprises — vérification des sites (à blanc ou réel)
+
+# Lance À LA MAIN `crm:entreprises:verifier-sites` ou `crm:joignabilite:calculer`.
+# Mode d'emploi : docs/recettes/VERIFIER-LES-SITES.md
+#  - essai à blanc : les sites sont lus ; aucune fiche ni curseur modifié ; une ligne d'essai au journal des passages
+#    (c'est le défaut ; le recalcul à blanc, lui, n'écrit rien du tout) ;
+#  - réel (confirmation = OUI exactement) : lancement détaché dans le conteneur `api`,
+#    qui survit à la fin de cette tâche ; `etat` le suit, `arreter` l'arrête proprement.
+# Un déploiement recrée le conteneur et coupe le passage : relancer pour reprendre.
+# Dépôt public : le journal ne montre que des compteurs et des messages fixes, aucun numéro de fiche.
+
+on:
+  workflow_dispatch:
+    inputs:
+      commande:
+        description: 'Que lancer'
+        type: choice
+        options: [verifier-sites, joignabilite, etat, arreter]
+        default: verifier-sites
+      segment:
+        description: 'Numéro de segment (vide = toutes les fiches ; vérification et état)'
+        type: string
+        default: ''
+      limite:
+        description: 'Fiches au plus (vérification ; à blanc 1 à 2000 ; 0 = sans limite en réel)'
+        type: string
+        default: '200'
+      heure:
+        description: 'Arrêt propre à HH:MM, heure de Paris (vide = 19:00)'
+        type: string
+        default: ''
+      confirmation:
+        description: "Écrire OUI pour un passage réel. Sinon, essai à blanc : les sites sont lus ; aucune fiche ni curseur modifié ; une ligne d'essai au journal des passages"
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# « etat » et « arreter » ont leur propre file : ils n'attendent pas la fin d'un long passage.
+concurrency:
+  group: ${{ (inputs.commande == 'etat' || inputs.commande == 'arreter') && 'entreprises-verifier-sites-suivi' || 'entreprises-verifier-sites' }}
+  cancel-in-progress: false
+
+jobs:
+  verification:
+    name: Vérification des sites (${{ inputs.commande }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    steps:
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+
+      - name: Lancer sur le serveur (nombres uniquement)
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          USER: ${{ secrets.HETZNER_USER || 'root' }}
+          COMMANDE: ${{ inputs.commande }}
+          SEGMENT: ${{ inputs.segment }}
+          LIMITE: ${{ inputs.limite }}
+          HEURE: ${{ inputs.heure }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          PASSAGE: ${{ github.run_id }}${{ github.run_attempt }}
+        run: |
+          set -e
+          refus() { echo "REFUS : $1" >&2; exit 1; }
+          case "$COMMANDE" in verifier-sites|joignabilite|etat|arreter) ;; *) refus "commande inconnue." ;; esac
+          [[ "$SEGMENT" =~ ^([1-9][0-9]{0,9})?$ ]] || refus "segment : un numéro, ou vide."
+          [[ "$LIMITE" =~ ^(0|[1-9][0-9]{0,6})$ ]] || refus "limite : un entier."
+          [[ "$HEURE" =~ ^(([01][0-9]|2[0-3]):[0-5][0-9])?$ ]] || refus "heure : HH:MM, ou vide."
+          [[ "$PASSAGE" =~ ^[0-9]+$ ]] || refus "numéro de tâche illisible."
+          ECRIRE=non
+          if [ "$CONFIRMATION" = "OUI" ]; then ECRIRE=oui; fi
+          if [ "$COMMANDE" = "verifier-sites" ] && [ "$ECRIRE" = "non" ]; then
+            if [ "$LIMITE" -lt 1 ] || [ "$LIMITE" -gt 2000 ]; then refus "essai à blanc : limite de 1 à 2000."; fi
+          fi
+          # Les valeurs validées ci-dessus partent en arguments (« - » = vide).
+          rc=0
+          ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+              -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -o TCPKeepAlive=yes \
+              "$USER@$HOST" bash -s -- "$COMMANDE" "${SEGMENT:--}" "$LIMITE" "${HEURE:--}" "$ECRIRE" "$PASSAGE" 2>/dev/null <<'REMOTE' || rc=$?
+          COMMANDE=$1; SEGMENT=$2; LIMITE=$3; HEURE=$4; ECRIRE=$5; PASSAGE=$6
+          cd /opt/axion-crm-pro || { echo "échec : projet introuvable"; exit 1; }
+          # `www-data`, l'utilisateur de l'application (jamais root). Dans `api` : outils BusyBox seulement.
+          dans_api() { docker compose exec -u www-data -T api sh -c "$1" < /dev/null 2>/dev/null; }
+          inconnu() { echo "état inconnu : relancer etat"; exit 1; }
+          # Les seuls processus lancés par ce workflow (marqueur d'environnement) : « commande pid ».
+          lances() {
+            local brut
+            brut=$(dans_api 'for d in /proc/[0-9]*; do n=$(tr "\0" "\n" < $d/environ 2>/dev/null | sed -n "s/^LANCEMENT_ATELIER=//p"); [ -n "$n" ] && echo "$n ${d#/proc/}"; done; true') || return 1
+            printf '%s\n' "$brut" | grep -E '^(verifier-sites|joignabilite) [0-9]+$' || true
+          }
+          # Liste blanche : lignes de tableaux (libellé fixe + compteurs). Aucun numéro de fiche.
+          nombres() {
+            grep -E '^\|[^|@/]*\|( *[0-9]+ *\|){1,2}$' || true
+          }
+          # Passage réel fini : dire seulement s'il reste à reprendre au curseur (le recalcul, lui, repart du début).
+          reprise() {
+            local r=non
+            case "$1" in
+              *"Parcours terminé"*) ;;
+              *) if printf '%s\n' "$1" | grep -Eq '^Curseur : fiche [0-9]+ → fiche [1-9]'; then r=oui; fi ;;
+            esac
+            echo "reprise possible : $r"
+          }
+          motif() {
+            case "$1" in
+              *"Une autre exécution est en cours"*) echo "REFUS : un passage tourne déjà (voir « etat »)." ;;
+              *"hors fenêtre"*) echo "REFUS : hors de la fenêtre de lancement (08:00-19:00, heure de Paris)." ;;
+              *"Audience "*" introuvable"*) echo "REFUS : segment introuvable." ;;
+              *) echo "Motif non reconnu (le détail reste sur le serveur)." ;;
+            esac
+          }
+
+          if [ "$COMMANDE" = "etat" ]; then
+            # Le même espace que les commandes : leur configuration, lue dans le conteneur.
+            SLUG=$(dans_api 'php -r '\''require "vendor/autoload.php"; $a = require "bootstrap/app.php"; $a->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap(); echo config("crm.ingest.business_workspace", "axion-ia");'\''') || inconnu
+            [[ "$SLUG" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || { echo "échec : état illisible"; exit 1; }
+            CURSEUR="entreprises:verifier-sites"
+            [ "$SEGMENT" != "-" ] && CURSEUR="$CURSEUR:audience:$SEGMENT"
+            docker compose exec -T -e PGOPTIONS=-cdefault_transaction_read_only=on postgres \
+              psql -U axion -d axion_crm -X -A -t -q -v ON_ERROR_STOP=1 -v "curseur=$CURSEUR" -v "slug=$SLUG" 2>/dev/null <<'SQL' || { echo "échec : état illisible"; exit 1; }
+          WITH e AS (SELECT id FROM workspaces WHERE slug = :'slug' AND deleted_at IS NULL),
+          p AS (SELECT c.* FROM collecte_passages c, e WHERE c.workspace_id = e.id AND c.systeme = 'sites_entreprises' ORDER BY c.debut_le DESC LIMIT 1)
+          SELECT 'reprise possible : ' || CASE WHEN EXISTS (SELECT 1 FROM curseurs_traitements t, e WHERE t.workspace_id = e.id AND t.traitement = :'curseur' AND t.dernier_id > 0) THEN 'oui' ELSE 'non' END
+          UNION ALL SELECT 'passage_en_cours : ' || count(*) FROM pg_locks l, e
+            WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
+              AND ((l.classid::bigint << 32) | l.objid::bigint) = hashtext('crm:entreprises:verifier-sites:' || e.id)::bigint
+          UNION ALL SELECT 'dernier_passage_debut : ' || to_char(debut_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI') FROM p
+          UNION ALL SELECT 'dernier_passage_reel : ' || (mode = 'reel')::int FROM p
+          UNION ALL SELECT 'dernier_passage_fini : ' || (fin_le IS NOT NULL)::int FROM p
+          UNION ALL SELECT 'dernier_passage_reussi : ' || (issue = 'reussi')::int FROM p
+          UNION ALL SELECT 'dernier_passage_arrete : ' || (issue = 'arrete_manuel')::int FROM p
+          SQL
+            DEJA=$(lances) || inconnu
+            echo "recalculs_lances_d_ici : $(printf '%s\n' "$DEJA" | grep -c '^joignabilite ' || true)"
+            exit 0
+          fi
+
+          if [ "$COMMANDE" = "arreter" ]; then
+            DEJA=$(lances) || inconnu
+            PIDS=$(printf '%s' "$DEJA" | cut -d' ' -f2)
+            if [ -z "$PIDS" ]; then echo "Aucun passage lancé par ce workflow ne tourne."; exit 0; fi
+            for p in $PIDS; do dans_api "kill -TERM $p" || { echo "échec : arrêt non transmis"; exit 1; }; done
+            echo "Arrêt demandé : le lot en cours se termine, le curseur est gardé. Vérifier avec « etat »."
+            exit 0
+          fi
+
+          OPT="--compteurs-seulement"
+          ARTISAN="crm:joignabilite:calculer"
+          if [ "$COMMANDE" = "verifier-sites" ]; then
+            ARTISAN="crm:entreprises:verifier-sites"
+            OPT="--concurrence=3"
+          fi
+          [ "$ECRIRE" = "oui" ] || OPT="$OPT --dry-run"
+          if [ "$COMMANDE" = "verifier-sites" ]; then
+            [ "$SEGMENT" != "-" ] && OPT="$OPT --audience=$SEGMENT"
+            [ "$LIMITE" != "0" ] && OPT="$OPT --limite=$LIMITE"
+            [ "$HEURE" != "-" ] && OPT="$OPT --jusqua=$HEURE"
+          fi
+
+          if [ "$ECRIRE" = "non" ]; then
+            rc=0
+            out=$(docker compose exec -u www-data -T -e "LANCEMENT_ATELIER=$COMMANDE" api php artisan $ARTISAN $OPT < /dev/null 2>&1) || rc=$?
+            printf '%s\n' "$out" | nombres
+            if [ "$rc" != 0 ]; then echo "échec, code $rc"; motif "$out"; exit "$rc"; fi
+            if [ "$COMMANDE" = "verifier-sites" ]; then
+              echo "Terminé. Rappel : essai à blanc : les sites sont lus ; aucune fiche ni curseur modifié ; une ligne d'essai au journal des passages."
+            else
+              echo "Essai à blanc terminé : rien n'a été écrit."
+            fi
+            exit 0
+          fi
+
+          # Réel. La vérification a son verrou ; le recalcul n'en a pas : un seul lancement d'ici à la fois.
+          DEJA=$(lances) || inconnu
+          if [ "$COMMANDE" = "joignabilite" ] && [ -n "$DEJA" ]; then echo "REFUS : un passage lancé d'ici tourne déjà."; exit 1; fi
+          if printf '%s\n' "$DEJA" | grep -q '^joignabilite '; then echo "REFUS : un recalcul tourne déjà."; exit 1; fi
+          TRACE="/tmp/lancement-$COMMANDE-$PASSAGE.log"
+          docker compose exec -d -u www-data -e "LANCEMENT_ATELIER=$COMMANDE" -e "LANCEMENT_PASSAGE=$PASSAGE" api \
+            sh -c "umask 077; exec php artisan $ARTISAN $OPT > $TRACE 2>&1" < /dev/null >/dev/null 2>&1 || { echo "échec : lancement impossible"; exit 1; }
+          sleep 20
+          LU=oui
+          out=$(dans_api "cat $TRACE") || LU=non
+          # Sans `grep -z` : le `grep` de BusyBox (image `api`, Alpine) ne l'a pas.
+          VIVANT=$(dans_api "for d in /proc/[0-9]*; do tr '\0' '\n' < \$d/environ 2>/dev/null | grep -q '^LANCEMENT_PASSAGE=$PASSAGE\$' && kill -0 \${d#/proc/} && echo 1; done; true") || LU=non
+          if [ -n "$VIVANT" ]; then echo "passage lancé : il continue sur le serveur."; exit 0; fi
+          [ "$LU" = "oui" ] || inconnu
+          printf '%s\n' "$out" | nombres
+          case "$out" in
+            *"Vérification appliquée."*) reprise "$out"; echo "passage déjà terminé." ;;
+            *"Calcul terminé."*) echo "reprise possible : non"; echo "passage déjà terminé." ;;
+            *) echo "échec : le passage ne tourne pas."; motif "$out"; exit 1 ;;
+          esac
+          REMOTE
+          if [ "$rc" != 0 ]; then echo "La tâche a échoué (code $rc)." >&2; exit "$rc"; fi
+          if [ "$ECRIRE" = "oui" ] && { [ "$COMMANDE" = "verifier-sites" ] || [ "$COMMANDE" = "joignabilite" ]; }; then
+            {
+              echo "Un déploiement recrée le conteneur et coupe le passage."
+              echo "Reprise : relancer la même commande avec OUI (la vérification repart du curseur gardé)."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -232,11 +232,13 @@ test('sous axion_app : le comptage des fiches enrichies passe par idx_companies_
     ));
 
     // Sur une table presque vide, l'optimiseur choisit indifféremment
-    // `idx_companies_ws_enriched_at` ou `idx_companies_ws_counts` (même coût,
-    // les deux servent la requête par l'espace) : on accepte l'un OU l'autre.
+    // `idx_companies_ws_enriched_at`, `idx_companies_ws_counts` ou
+    // `idx_companies_ws_note_id` (même coût, les trois servent la requête par
+    // l'espace) : on accepte n'importe lequel. À 4,4 M de fiches, c'est le
+    // premier (EXPLAIN du 27/12/2026, sur le banc de `2026_12_27_000897`).
     // Ce qui est interdit, c'est le parcours séquentiel.
-    expect(str_contains($plan, 'idx_companies_ws_enriched_at') || str_contains($plan, 'idx_companies_ws_counts'))
-        ->toBeTrue("Plan sans l'un des deux index attendus :
+    expect(preg_match('/idx_companies_ws_(enriched_at|counts|note_id)\b/', $plan) === 1)
+        ->toBeTrue("Plan sans l'un des trois index attendus :
 {$plan}")
         ->and($plan)->not->toContain('Seq Scan');
 });

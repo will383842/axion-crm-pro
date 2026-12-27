@@ -5,7 +5,7 @@
  * À chaque changement, on POST /audiences/preview et on affiche {companies, contacts}.
  * Création : POST /audiences → redirect /audiences/:id.
  */
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useForm } from 'react-hook-form';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -283,7 +283,8 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
   const conditionsRecap = criteresLisibles(criteria, {}, secteurs.connus);
 
   // 2026-09-30 — aperçu des DESTINATAIRES (adresses distinctes, exclues par
-  // motif), même anti-rebond que l'aperçu des entreprises.
+  // motif), même anti-rebond que l'aperçu des entreprises. Un critère qui change annule l'appel en cours : sa réponse,
+  // devenue fausse, ne s'affiche plus, et son abandon n'est pas une erreur.
   const [apercuDest, setApercuDest] = useState<ApercuDestinataires | null>(null);
   const [apercuDestErreur, setApercuDestErreur] = useState<string | null>(null);
   useEffect(() => {
@@ -293,39 +294,27 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
       return;
     }
     if (droitsAttendus) return;
+    const annulation = new AbortController();
     const timer = setTimeout(() => {
       api
-        .post<{ data: ApercuDestinataires }>('/audiences/apercu-destinataires', { criteria, ...reglageVersApi(reglage) })
+        .post<{ data: ApercuDestinataires }>('/audiences/apercu-destinataires', { criteria, ...reglageVersApi(reglage) }, { signal: annulation.signal })
         .then((r) => {
           setApercuDest(r.data.data);
           setApercuDestErreur(null);
         })
         .catch((err: unknown) => {
+          if (annulation.signal.aborted) return;
           setApercuDest(null);
           setApercuDestErreur(extractApiMessage(err) ?? 'Aperçu des destinataires indisponible');
         });
     }, 500);
-    return () => { clearTimeout(timer); };
+    return () => { clearTimeout(timer); annulation.abort(); };
   }, [criteria, aDesCriteres, reglage, droitsAttendus]);
 
   // Preview live (debounced 500ms)
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
-
-  const fetchPreview = useCallback(async (c: AudienceCriteria) => {
-    setPreviewLoading(true);
-    setPreviewError(null);
-    try {
-      const r = await api.post<PreviewResponse>('/audiences/preview', { criteria: c });
-      setPreview(r.data);
-    } catch (err) {
-      setPreviewError(extractApiMessage(err) ?? 'Aperçu indisponible');
-      setPreview(null);
-    } finally {
-      setPreviewLoading(false);
-    }
-  }, []);
 
   useEffect(() => {
     if (!aDesCriteres) {
@@ -334,9 +323,29 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
       return;
     }
     if (droitsAttendus) return;
-    const timer = setTimeout(() => { void fetchPreview(criteria); }, 500);
-    return () => { clearTimeout(timer); };
-  }, [criteria, aDesCriteres, fetchPreview, droitsAttendus]);
+    const annulation = new AbortController();
+    const timer = setTimeout(() => {
+      setPreviewLoading(true);
+      setPreviewError(null);
+      api
+        .post<PreviewResponse>('/audiences/preview', { criteria }, { signal: annulation.signal })
+        .then((r) => {
+          setPreview(r.data);
+          setPreviewLoading(false);
+        })
+        .catch((err: unknown) => {
+          if (annulation.signal.aborted) return;
+          setPreviewError(extractApiMessage(err) ?? 'Aperçu indisponible');
+          setPreview(null);
+          setPreviewLoading(false);
+        });
+    }, 500);
+    return () => {
+      clearTimeout(timer);
+      annulation.abort();
+      setPreviewLoading(false);
+    };
+  }, [criteria, aDesCriteres, droitsAttendus]);
 
   const ecran = JSON.stringify([criteresPuces, editeur, reglage, watch('name'), watch('description')]);
   const [vierge] = useState(ecran);

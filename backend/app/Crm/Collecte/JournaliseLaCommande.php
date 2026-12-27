@@ -25,7 +25,7 @@ use Throwable;
  * - UNE panne de journalisation (base, cache, espace introuvable…) est signalée (`report`) et JAMAIS propagée : la
  *   collecte, son code de sortie et son exception restent ceux d'avant. L'écriture est isolée dans une
  *   SAVEPOINT pour ne pas empoisonner une transaction englobante.
- * - Issue : code de sortie 0 = « reussi » ; autre code = « echec » (motif « code de sortie N ») ; exception =
+ * - Issue : code de sortie 0 = « reussi » (« arrete_manuel » si la commande a appelé `noterArretSurSignal()`) ; autre code = « echec » (motif « code de sortie N ») ; exception =
  *   « echec » (motif = CLASSE de l'exception, jamais son message), puis l'exception repart.
  * - Mode « essai » pour un `--dry-run`, ou si la commande a une option `--apply` / `--appliquer` non donnée (essai à blanc par
  *   défaut) ; sinon « reel ». Déclencheur : « commande ».
@@ -40,6 +40,14 @@ trait JournaliseLaCommande
 
     /** @var array<string, mixed> */
     private array $compteursDeLaCommande = [];
+
+    private bool $passageArreteSurSignal = false;
+
+    /** La commande a fini proprement AVANT la fin, sur un signal : le passage n'est pas « reussi ». */
+    protected function noterArretSurSignal(): void
+    {
+        $this->passageArreteSurSignal = true;
+    }
 
     /** @param array<string, mixed> $compteurs compteurs à garder au passage en cours (le dernier mot reste au filtre du journal) */
     protected function noterCompteurs(array $compteurs): void
@@ -61,7 +69,14 @@ trait JournaliseLaCommande
             throw $e;
         }
 
-        $this->fermerLePassageDeLaCommande($passage, $code === 0 ? 'reussi' : 'echec', $code === 0 ? null : 'code de sortie ' . $code, $code, $debut);
+        [$issue, $motif] = match (true) {
+            $code !== 0 => ['echec', 'code de sortie ' . $code],
+            // `arret_demande` : le motif que l'écran dit déjà par l'état « Arrêté à la main ».
+            $this->passageArreteSurSignal => ['arrete_manuel', 'arret_demande'],
+            default => ['reussi', null],
+        };
+        $this->fermerLePassageDeLaCommande($passage, $issue, $motif, $code, $debut);
+        $this->passageArreteSurSignal = false; // la même instance peut resservir (tests, `Artisan::call`)
 
         return $code;
     }

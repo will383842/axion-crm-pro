@@ -2,6 +2,7 @@
 
 namespace App\Crm;
 
+use App\Models\Company;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
@@ -146,6 +147,23 @@ final class FichesProtegees
                 ->whereColumn('company_tag.company_id', $colonneId)
                 ->whereIn('tags.slug', self::TAGS);
         });
+    }
+
+    /**
+     * La même exclusion, pour TOUT un segment (`AudienceBuilderService`) : les identifiants des étiquettes sont lus UNE fois, dans
+     * la même requête donc au même instant que les fiches, au lieu d'une jointure sur `tags` pour chacune. Une étiquette absente
+     * n'exclut rien, une étiquette créée entre deux requêtes est vue par la suivante : aucun identifiant n'est gardé en mémoire.
+     *
+     * @param  EloquentBuilder<Company>  $query
+     * @param  non-empty-list<string>  $tags  sous-ensemble de `TAGS`
+     */
+    public static function exclureDuSegment(EloquentBuilder $query, array $tags): void
+    {
+        $query->whereRaw(
+            'NOT EXISTS (SELECT 1 FROM company_tag fs_ct WHERE fs_ct.company_id = companies.id AND fs_ct.tag_id = ANY(ARRAY('
+            . 'SELECT fs_t.id FROM tags fs_t WHERE fs_t.slug IN (' . implode(', ', array_fill(0, count($tags), '?')) . '))))',
+            $tags,
+        );
     }
 
     /**

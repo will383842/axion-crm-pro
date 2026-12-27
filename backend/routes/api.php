@@ -529,8 +529,9 @@ Route::prefix('v1')->group(function () {
         Route::get('/audiences', [AudiencesController::class, 'index'])->middleware('permission:companies.view');
         Route::post('/audiences', [AudiencesController::class, 'store'])
             ->middleware(['permission:companies.update', 'delai-sql:300']);
+        // Les deux aperçus de l'écran de création : sous les 30 s du navigateur, qui abandonne alors sans le dire à la base.
         Route::post('/audiences/preview', [AudiencesController::class, 'preview'])
-            ->middleware(['permission:companies.update', 'delai-sql:120']);
+            ->middleware(['permission:companies.update', 'delai-sql:25']);
         Route::get('/audiences/{audience}', [AudiencesController::class, 'show'])->middleware('permission:companies.view');
         Route::put('/audiences/{audience}', [AudiencesController::class, 'update'])
             ->middleware('permission:companies.update');
@@ -543,7 +544,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/audiences/{audience}/destinataires', [AudiencesController::class, 'destinataires'])
             ->middleware('delai-sql:120')->middleware('permission:companies.view');
         Route::post('/audiences/apercu-destinataires', [AudiencesController::class, 'apercuDestinataires'])
-            ->middleware(['permission:companies.update', 'delai-sql:120']);
+            ->middleware(['permission:companies.update', 'delai-sql:25']);
 
         // Listes manuelles (2026-09-30) : des fiches choisies à la main, sous un
         // nom. Lecture : droits des fiches ; écriture : `companies.update` ;

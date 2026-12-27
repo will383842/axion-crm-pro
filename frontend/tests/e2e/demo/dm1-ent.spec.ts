@@ -30,6 +30,20 @@ test.describe('entreprises en démo', () => {
     expect(Date.now() - debut).toBeLessThan(3 * 60_000);
   });
 
+  test('un nom de deux lettres se cherche au début d’un mot ; une seule lettre, ou deux lettres parmi plusieurs noms : refus expliqué', async ({ page }) => {
+    const principal = page.getByRole('main');
+    await ouvrirDemo(page, '/companies?search=ti');
+    await expect(principal.getByRole('link', { name: 'Boulangerie des Tilleuls' })).toBeVisible();
+    await expect(principal.getByRole('link', { name: 'Atelier Bois & Forme' })).toHaveCount(0);
+
+    await ouvrirDemo(page, '/companies?search=t');
+    await expect(principal.getByText(/^Tapez au moins 2 lettres ou chiffres qui se suivent/)).toBeVisible();
+    await expect(principal.getByText('Aucune entreprise')).toHaveCount(0);
+
+    await ouvrirDemo(page, '/companies?search=ti,boulangerie');
+    await expect(principal.getByText(/^« ti » est trop court : quand vous cherchez plusieurs noms/)).toBeVisible();
+  });
+
   test('une vue enregistrée survit au rechargement', async ({ page }) => {
     await ouvrirDemo(page, '/companies?priority=haute');
     await page.getByRole('button', { name: 'Enregistrer cette vue' }).click();

@@ -32,6 +32,7 @@ use App\Support\MasquageCoordonnees;
 use App\Support\PageDeListe;
 use App\Support\PanneSansCoordonnee;
 use App\Support\PlafondExport;
+use App\Support\RechercheDenomination;
 use App\Support\TotalListe;
 use App\Support\WorkspaceContext;
 use Closure;
@@ -112,36 +113,36 @@ class CompaniesController extends ApiController
         $numero = is_numeric($brutPage) ? min(1_000_000, max(1, (int) $brutPage)) : 1;
 
         try {
+            // Un nom trop court n'est pas cherché, et c'est dit : ni liste vide muette, ni zéro (`total` inconnu).
+            $nomCourt = RechercheDenomination::nomCourt($r->input('filter.denomination'), (string) $workspaceId);
+            if ($nomCourt['refus'] !== null) {
+                return $this->ok([
+                    'data' => [],
+                    'meta' => ['total' => null, 'per_page' => $perPage, 'current_page' => 1, 'last_page' => 1, 'suite' => false, 'a_relire' => false],
+                    'indice' => 'trop_court',
+                    'message' => $nomCourt['refus'],
+                ]);
+            }
+
             // Les méthodes de `QueryBuilder` (allowedSorts/defaultSort) AVANT
             // le `where` Eloquent : l'ordre inverse perd le type et le scope
             // ne compilerait pas.
-            $query = $this->buildFilteredQuery((string) $workspaceId)
+            $query = $this->buildFilteredQuery((string) $workspaceId, $nomCourt['ids'])
                 ->allowedSorts(...['quality_score', 'enriched_at', 'denomination', 'created_at'])
                 ->defaultSort('-quality_score')
                 ->where('workspace_id', $workspaceId);
 
-            // Départage des ex æquo, sauf sur la note : très peu de valeurs distinctes, l'index `(workspace_id, quality_score DESC)`
-            // ne porte pas l'identifiant, et départager obligerait à trier des centaines de milliers de fiches pour une page.
+            // Départage des ex æquo : des milliers de fiches ont la même note, et l'une d'elles pouvait paraître sur deux pages. Sur la
+            // note, l'identifiant suit son sens : c'est l'ordre de l'index `idx_companies_ws_note_id`, lu dans un sens ou dans l'autre.
+            // Tant qu'il n'est pas posé, la note reste sans départage et les pages très lointaines au choix de PostgreSQL, comme avant.
             $tri = $r->query('sort');
-            if (is_string($tri) && $tri !== '' && ltrim(explode(',', $tri)[0], '-') !== 'quality_score') {
-                $query->orderBy('companies.id');
+            $tris = is_string($tri) && $tri !== '' ? explode(',', $tri) : ['-quality_score'];
+            $premier = $tris[0];
+            $parNote = ltrim($premier, '-') === 'quality_score';
+            $indexNote = LectureParIndex::pret('idx_companies_ws_note_id');
+            if (! $parNote || $indexNote) {
+                $query->orderBy('companies.id', $premier === '-quality_score' ? 'desc' : 'asc');
             }
-
-            // Lot 3 (2026-10-02) — « Entreprises : ~10 s de rendu, 345 Ko
-            // pour 100 lignes ». La liste rendait chaque fiche ENTIÈRE,
-            // `signals` et `metadata` (JSON de plusieurs Ko) compris, que
-            // l'écran n'affiche pas. `vue=liste` ne rend que les colonnes
-            // de la grille. Sans ce paramètre, la réponse est inchangée
-            // (les autres appelants de `/companies` ne bougent pas).
-            $colonnes = $r->query('vue') === 'liste' ? self::COLONNES_LISTE : ['*'];
-
-            // Lot N7 (2026-10-03) — `naf_label`, le libellé INSEE de la
-            // sous-classe (« Programmation informatique » pour « 62.01Z »).
-            // Sous-requête scalaire sur la clé primaire de la petite table de
-            // référence : évaluée pour les seules lignes de la page, sans
-            // effet sur le tri, les filtres ni le comptage (cf. LibellesNaf).
-            $query->select(array_map(static fn (string $c): string => 'companies.' . $c, $colonnes))
-                ->selectRaw(LibellesNaf::sqlLibelleSousClasse('companies') . ' AS naf_label');
 
             // 🔴 G41-006 (S1) — LE TOTAL COÛTAIT 148 FOIS LA PAGE (mesure du
             // 2026-08-20, 2,8 M de fiches : 490 ms de `count(*)` pour 3 ms de
@@ -159,15 +160,19 @@ class CompaniesController extends ApiController
             $compte = EntreprisesFermees::totalDate($base, $fermees, $workspaceId);
             EntreprisesFermees::appliquer($query, $fermees);
 
+            // Les identifiants de la page d'abord (index couvrant : l'OFFSET ne saute que des identifiants), puis ces seules fiches,
+            // remises dans le même ordre. Sans autre filtre que la qualité, dans l'ordre de la note : suivre l'index, sinon PostgreSQL
+            // peut préférer lire et trier toute la table. `fermees=seules` garde le choix : 1 fiche sur 10, son propre index.
             $debut = ($numero - 1) * $perPage;
             $query->offset($debut)->limit($perPage + 1);
-            // Sans filtre, dans l'ordre par défaut : suivre l'index du score, sinon PostgreSQL lit et trie toute la table dès
-            // la page 100. Très loin, cet index (non couvrant) coûterait plus que le tri : le choix lui est rendu.
-            $parIndex = ! $r->filled('filter') && in_array($r->query('sort', ''), ['', '-quality_score'], true)
-                && $fermees !== EntreprisesFermees::SEULES && $debut <= self::SUIVRE_INDEX_JUSQU_A;
-            $lire = static fn () => $query->get();
-            $lues = $parIndex ? LectureParIndex::suivre($lire) : $lire();
-            $meta = PageDeListe::meta($compte, $numero, $perPage, $lues->count());
+            // Un filtre vide arrive `null` et ne filtre rien ; « 0 », lui, est un filtre.
+            $filtres = array_filter((array) $r->query('filter', []), static fn (mixed $v): bool => $v !== null && $v !== '');
+            $parIndex = array_diff(array_keys($filtres), ['quality']) === []
+                && $parNote && count($tris) === 1 && $fermees !== EntreprisesFermees::SEULES
+                && ($indexNote || $debut <= self::SANS_INDEX_JUSQU_A);
+            $lire = static fn (): array => $query->toBase()->pluck('companies.id')->map(static fn (mixed $id): int => (int) $id)->values()->all();
+            $ids = $parIndex ? LectureParIndex::suivre($lire) : $lire();
+            $meta = PageDeListe::meta($compte, $numero, $perPage, count($ids));
             if ($meta['total'] === null && $compte['total'] !== null) {
                 EntreprisesFermees::recompterApres($base, $fermees, $workspaceId);
             }
@@ -183,7 +188,7 @@ class CompaniesController extends ApiController
             // `.details` (des adresses) EN CLAIR à un compte en lecture seule,
             // et les empreintes de vérification. La liste applique désormais
             // EXACTEMENT le masquage de la fiche (`masquerSiRequis`).
-            $page = $lues->take($perPage);
+            $page = $this->fichesDansLOrdre((string) $workspaceId, array_slice($ids, 0, $perPage), $r->query('vue') === 'liste' ? self::COLONNES_LISTE : ['*']);
             // R11 bis : le filtre lit l'état ENREGISTRÉ. Les oppositions arrivées depuis sont relues sur les lignes de la page : une fiche
             // qui ne l'est plus en sort (la page est alors plus courte et le total, daté, reste celui du calcul).
             if ($r->filled('filter.joignabilite')) {
@@ -231,8 +236,37 @@ class CompaniesController extends ApiController
         'insee_ferme_le',
     ];
 
-    /** Nombre de fiches sautées jusqu'où la liste sans filtre suit l'index du score. */
-    private const SUIVRE_INDEX_JUSQU_A = 50_000;
+    /** Fiches sautées jusqu'où l'ancien index de la note, non couvrant, reste moins cher qu'un tri. */
+    private const SANS_INDEX_JUSQU_A = 50_000;
+
+    /**
+     * Ces fiches, dans cet ordre. Une fiche mise à la corbeille entre les deux lectures manque, elle ne reparaît pas.
+     *
+     * Lot 3 (2026-10-02) — « Entreprises : ~10 s de rendu, 345 Ko pour 100 lignes » : la liste rendait chaque fiche ENTIÈRE, `signals`
+     * et `metadata` (JSON de plusieurs Ko) compris, que l'écran n'affiche pas. `vue=liste` ne rend que les colonnes de la grille ;
+     * sans ce paramètre, la réponse est inchangée.
+     *
+     * Lot N7 (2026-10-03) — `naf_label`, le libellé INSEE de la sous-classe (« Programmation informatique » pour « 62.01Z ») :
+     * sous-requête scalaire sur la petite table de référence, évaluée pour les seules lignes de la page (cf. `LibellesNaf`).
+     *
+     * @param  list<int>  $ids
+     * @param  list<string>  $colonnes
+     * @return Collection<int, Company>
+     */
+    private function fichesDansLOrdre(string $workspaceId, array $ids, array $colonnes): Collection
+    {
+        $rangs = array_flip($ids);
+
+        return Company::query()
+            ->where('workspace_id', $workspaceId)
+            ->whereNull('deleted_at')
+            ->whereIn('companies.id', $ids)
+            ->select(array_map(static fn (string $c): string => 'companies.' . $c, $colonnes))
+            ->selectRaw(LibellesNaf::sqlLibelleSousClasse('companies') . ' AS naf_label')
+            ->get()
+            ->sortBy(static fn (Company $c): int => $rangs[(int) $c->id])
+            ->values();
+    }
 
     /** Fraîcheur des indicateurs de l'écran Entreprises. */
     private const STATS_FRAIS_S = 1800;
@@ -466,7 +500,7 @@ class CompaniesController extends ApiController
         ];
     }
 
-    private function buildFilteredQuery(string $workspaceId): QueryBuilder
+    private function buildFilteredQuery(string $workspaceId, ?string $fichesNomCourt = null): QueryBuilder
     {
         // Liste PARTAGÉE avec la console v2 (lot L6) : deux listes jumelles
         // finissent toujours par diverger, et l'écart se découvre par un export
@@ -476,7 +510,7 @@ class CompaniesController extends ApiController
         // n'est servie par l'index sous la RLS que par la fonction cloisonnée
         // à cet espace (`RechercheDenomination::appliquerDansEspace`).
         return QueryBuilder::for(Company::query()->whereNull('deleted_at'))
-            ->allowedFilters(...CompanyQueryFilters::allowed($workspaceId));
+            ->allowedFilters(...CompanyQueryFilters::allowed($workspaceId, $fichesNomCourt));
     }
 
     /**
@@ -514,6 +548,12 @@ class CompaniesController extends ApiController
             }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
         }
 
+        // Comme la liste : un nom trop court est refusé, et le message s'affiche.
+        $nomCourt = RechercheDenomination::nomCourt($r->input('filter.denomination'), (string) $workspaceId);
+        if ($nomCourt['refus'] !== null) {
+            abort(response()->json(['message' => $nomCourt['refus']], 422));
+        }
+
         // Scope EXPLICITE par workspace (défense principale : pas de fuite entre
         // tenants, indépendamment de l'état RLS pendant le streaming).
         // 🔴 AUCUNE VALEUR OPPOSÉE NE SORT (R2 de la recette V3-V4) : organisations, personnes, adresses générales et numéros sont jugés lot
@@ -546,7 +586,7 @@ class CompaniesController extends ApiController
         // de se plaindre : c'est le meme ecart enveloppe/Builder qui a produit
         // le 500 du constat F36-008. On garde donc l'enveloppe dans une
         // variable, on la mute, et on ne la deballe qu'une fois.
-        $filtree = $this->buildFilteredQuery((string) $workspaceId);
+        $filtree = $this->buildFilteredQuery((string) $workspaceId, $nomCourt['ids']);
         $filtree->where('workspace_id', $workspaceId);
         // 🔴 NON DIFFUSIBLE (lot N8, veto sécurité #313, bloquant 2) : une
         // fiche marquée par la mise à jour INSEE (`insee_non_diffusible_le`)

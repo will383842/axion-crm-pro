@@ -161,6 +161,29 @@ test('l essai a blanc n ecrit rien ; le passage reel est idempotent et reprenabl
         ->and($n($relance['sortie'], 'personnes_a_modifier'))->toBe(0);
 });
 
+test('SIGTERM : le lot en cours est fini, puis la reprise est annoncée', function () {
+    jgJeu($this->espace);
+    pcntl_async_signals(true);
+    $avant = pcntl_signal_get_handler(SIGTERM);
+    pcntl_signal(SIGTERM, static function (): void {});
+    DB::listen(static function ($q): void {
+        if (str_contains($q->sql, 'from "companies"')) {
+            posix_kill(posix_getpid(), SIGTERM);
+        }
+    });
+
+    try {
+        $r = jgCalculer($this->slug, ['--lot' => '1']);
+    } finally {
+        pcntl_signal(SIGTERM, $avant);
+    }
+
+    expect($r['code'])->toBe(0)
+        ->and($r['sortie'])->toContain('lot 1 :')
+        ->and($r['sortie'])->not->toContain('lot 2 :')
+        ->and($r['sortie'])->toContain('Arrêt demandé. Reprendre avec : --depuis-id=');
+});
+
 test('le lot en une requete dit exactement ce que peutRecevoir dit, adresse par adresse', function () {
     DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte('oppose@zz-sym.example'), 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
     DB::table('email_suppressions')->insert(['scope' => 'business', 'email_hash' => ListeSuppression::empreinte('plainte@zz-sym.example'), 'reason' => 'complaint', 'source' => 'test']);

@@ -9,6 +9,7 @@ use App\Crm\Presse\QualificationPresse;
 use Closure;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Rattachement SÛR des médias AUTONOMES (company_id IS NULL) à leur entreprise
@@ -70,15 +71,29 @@ class MediaLinkToCompanies extends Command
 
     protected $signature = 'media:link-to-companies {--dry-run : Compte les rattachements sans écrire en base}
         {--limit=0 : Par espace, maximum de rattachements par SIREN, puis par nom, puis de paires déposées (0 = illimité)}
-        {--delai=300 : Durée maximale de chaque étape, en secondes : au-delà, elle est annulée et la commande sort en erreur}';
+        {--delai=300 : Durée maximale de chaque étape, en secondes : au-delà, elle est annulée et la commande sort en erreur}
+        {--delai-total=3600 : Durée totale, en secondes : au-delà, aucun autre espace n\'est commencé et la commande sort en erreur}';
 
     protected $description = 'Rattache les médias autonomes à leur entreprise éditrice (SIREN exact ou nom exact UNIQUE).';
 
     public function handle(): int
     {
-        return $this->dansChaqueEspaceActif(fn (string $espace): int => $this->direLeDepassement(fn (): int => $this->option('dry-run')
-            ? $this->etapeBornee(fn (Closure $borner): int => $this->reportDryRun($espace, $borner))
-            : $this->rattacher($espace)));
+        $total = max(1, (int) $this->option('delai-total'));
+        $fin = microtime(true) + $total;
+
+        return $this->dansChaqueEspaceActif(function (string $espace) use ($total, $fin): int {
+            if (microtime(true) >= $fin) {
+                $message = "media:link-to-companies : durée totale de {$total} s atteinte, un espace n'a pas été traité. Ce qui était déjà validé reste.";
+                $this->error('✗ ' . $message);
+                Log::error($message, ['workspace_id' => $espace]);
+
+                return self::FAILURE;
+            }
+
+            return $this->direLeDepassement(fn (): int => $this->option('dry-run')
+                ? $this->etapeBornee(fn (Closure $borner): int => $this->reportDryRun($espace, $borner))
+                : $this->rattacher($espace));
+        });
     }
 
     private function rattacher(string $espace): int
@@ -191,6 +206,7 @@ class MediaLinkToCompanies extends Command
                 $poser($borner),
             );
             foreach (array_chunk($liens, self::LIENS_PAR_LIGNE) as $paquet) {
+                $borner();
                 DB::table('business_events')->insert([
                     'workspace_id' => $espace,
                     'action' => self::EVENEMENT_RATTACHEMENT,

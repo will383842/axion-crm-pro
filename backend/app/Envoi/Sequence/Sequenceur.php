@@ -669,11 +669,13 @@ final class Sequenceur
      */
     private function entrepriseArretee(string $ws, int $entrepriseId, string $inscriptionId): bool
     {
-        $arretee = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('entreprise_id', $entrepriseId)
+        $famille = MemeEntreprise::de($ws, $entrepriseId); // fiches fusionnées comprises
+
+        $arretee = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('entreprise_id', $famille)
             ->where('id', '<>', $inscriptionId)->where('statut', 'arretee')
             ->whereIn('motif_arret', [Evenement::REPONSE, Evenement::OPPOSITION, Evenement::MOTIF_GARDE_OPPOSITION, Evenement::MOTIF_ENTREPRISE])->exists();
 
-        return $arretee || DB::table('envoi_inscriptions_evenements')->where('workspace_id', $ws)->where('entreprise_id', $entrepriseId)
+        return $arretee || DB::table('envoi_inscriptions_evenements')->where('workspace_id', $ws)->whereIn('entreprise_id', $famille)
             ->where('inscription_id', '<>', $inscriptionId)->whereIn('evenement', Evenement::PROPAGENT_A_L_ENTREPRISE)->exists();
     }
 

@@ -47,6 +47,7 @@ use App\Http\Controllers\Api\Crm\ReseauAValiderController;
 use App\Http\Controllers\Api\Crm\ReseauSegmentsController;
 use App\Http\Controllers\Api\Crm\TachesController;
 use App\Http\Controllers\Api\DashboardController;
+use App\Http\Controllers\Api\DepensesEnrichissementController;
 use App\Http\Controllers\Api\DoublonsController;
 use App\Http\Controllers\Api\EvenementsController;
 use App\Http\Controllers\Api\FeaturesController;
@@ -481,6 +482,8 @@ Route::prefix('v1')->group(function () {
             ->middleware('permission:llm.config');
         Route::get('/llm/usage', [LlmUsageController::class, 'index'])->middleware('permission:llm.view_usage');
         Route::get('/llm/usage/summary', [LlmUsageController::class, 'summary'])->middleware('permission:llm.view_usage');
+        // R10 — coûts d'enrichissement (table commune : le contrôleur ne la rend qu'à l'espace business).
+        Route::get('/enrichissement/depenses', [DepensesEnrichissementController::class, 'index'])->middleware('permission:llm.view_usage');
 
         // Proxies + rotations
         Route::get('/proxy-providers', [ProxyProvidersController::class, 'index'])->middleware('permission:companies.view');

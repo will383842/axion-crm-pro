@@ -120,6 +120,15 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json({ data: casUsage().tous() });
   }),
 
+  // Coûts d'enrichissement (contrat `backend/openapi/crm/depenses-enrichissement.yaml`) : montants fictifs.
+  http.get(api('/enrichissement/depenses'), async ({ request }) => {
+    await delai();
+    const force = await repondreEtatForce(request, { data: { unite: 'micro', total: { appels: 0, compte_micro: 0, reel_micro: 0 }, lignes: [] } });
+    if (force) return force;
+    const ligne = { mois: '2026-12', poste: 'recherche-web', appels: 12, compte_micro: 1_500_000, reel_micro: 1_200_000 };
+    return HttpResponse.json({ data: { unite: 'micro', total: { appels: ligne.appels, compte_micro: ligne.compte_micro, reel_micro: ligne.reel_micro }, lignes: [ligne] } });
+  }),
+
   http.get(api('/llm/usage/summary'), async ({ request }) => {
     await delai();
     const force = await repondreEtatForce(request, { summary: { total_eur: 0, tokens_in: 0, tokens_out: 0, by_provider: {}, by_use_case: {} } });

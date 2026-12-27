@@ -207,7 +207,7 @@ test('t1 — utilisateurs : le vrai rôle de chacun, et il tient après un chang
 test('t2 — entreprise passée en « Opportunité », puis affaire créée une seule fois', async ({ browser }) => {
   const page = await ouvrir(browser, 'operateur');
   const nom = process.env['E2E_ENTREPRISE'] ?? 'Société Fictive A07';
-  await page.goto(`/companies?q=${encodeURIComponent(nom)}`);
+  await page.goto(`/companies?search=${encodeURIComponent(nom)}`);
   await page.getByText(nom, { exact: true }).first().click();
   const etape = page.getByLabel('Étape', { exact: true });
   // Rejouable : l'étape laissée par un passage d'avant est d'abord changée.

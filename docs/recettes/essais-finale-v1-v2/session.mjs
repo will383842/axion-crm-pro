@@ -1,0 +1,8 @@
+import {chromium} from 'playwright'; import fs from 'node:fs'; import path from 'node:path'; import {fileURLToPath} from 'node:url';
+export const PILE=process.env.E2E_PILE??'http://127.0.0.1:5180'; const D=path.join(path.dirname(fileURLToPath(import.meta.url)),'../etats'); fs.mkdirSync(D,{recursive:true});
+if(!['127.0.0.1','localhost'].includes(new URL(PILE).hostname)) throw new Error('pile locale seulement');
+export const lancer=async()=>{const b=await chromium.launch(); const f=b.close.bind(b); b.close=()=>Promise.race([f(),new Promise(r=>setTimeout(r,1500))]).then(()=>process.exit(0)); return b;};
+export async function ouvrir(b,compte,l=1440){ const f=path.join(D,compte+'.json');
+  if(!fs.existsSync(f)||Date.now()-fs.statSync(f).mtimeMs>6*36e5){ const p=await b.newPage(); await p.goto(PILE+'/login'); await p.getByRole('textbox',{name:'Adresse e-mail'}).fill(compte+'@exemple.test'); await p.getByRole('textbox',{name:'Mot de passe'}).fill(process.env.E2E_PASSWORD); await p.getByRole('button',{name:'Se connecter'}).click(); await p.waitForURL(u=>!u.pathname.includes('login')); await p.context().storageState({path:f}); await p.context().close(); }
+  const c=await b.newContext({baseURL:PILE,storageState:f,viewport:{width:l,height:900},locale:'fr-FR',timezoneId:'Europe/Paris',acceptDownloads:true}); const p=await c.newPage(); p.setDefaultTimeout(9000);
+  p.erreurs=[]; p.dehors=[]; p.on('request',r=>{const u=new URL(r.url()); if(/^http/.test(u.protocol)&&u.origin!==PILE)p.dehors.push(u.origin)}); p.on('response',r=>{if(r.status()>=400)p.erreurs.push(r.status()+' '+r.request().method()+' '+new URL(r.url()).pathname)}); p.on('pageerror',e=>p.erreurs.push('JS '+e.message.slice(0,200))); return p; }

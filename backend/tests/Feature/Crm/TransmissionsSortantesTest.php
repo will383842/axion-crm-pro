@@ -296,6 +296,25 @@ test('opposition, décision qui vide la ligne, puis effacement : `erasure` part,
     expect(mc8bRecus())->toBe(["consent_optout {$ref}", "erasure {$ref}"]);
 })->with(['à chaud' => [false], 'rattrapage' => [true]]);
 
+test('rattrapage : une opposition traitée après l’effacement, ou au même instant, ne le masque pas', function (int $minutes) {
+    config(['crm.ingest.reseau_enrichissements_enabled' => true, 'crm.ingest.reseau_enrichissements_charge_classement' => 'couverte', 'crm.ingest.reseau_enrichissements_journal_classement' => 'couverte']);
+    $ref = mc8bFile();
+    mc8bRgpd('opposition');
+    $id = (int) DB::table('reseau_enrichissements')->where('subject_ref', $ref)->value('id');
+    expect(fn () => app(AppliquerEnrichissement::class)->appliquer($this->espace, $id, (string) Str::uuid()))->toThrow(EnrichissementRefuse::class);
+    config(['crm.outbound.transmissions_enabled' => false]);
+    mc8bRgpd('erasure');
+    $effaceLe = now()->toIso8601String();
+    $this->travel($minutes)->minutes();
+    mc8bRgpd('opposition');
+    config(['crm.outbound.transmissions_enabled' => true]);
+    mc8bRattraper();
+    expect(mc8bRecus())->toBe(["consent_optout {$ref}", "erasure {$ref}"]);
+    // L'avis porte la date de l'effacement, pas celle de l'opposition qui l'a suivi.
+    $geste = TransmissionsSortantes::lignes(DB::table('crm_outbound_events'))->where('event_type', 'erasure')->selectRaw("payload ->> 'geste_le' AS le")->value('le');
+    expect($geste)->toBe($effaceLe);
+})->with(['au même instant' => [0], 'une heure après' => [60]]);
+
 test('une transmission arrivée vidée (carnet déjà fermé) est retrouvée par l’empreinte de son carnet ; celle d’un autre carnet, jamais', function (bool $panne) {
     $carnet = 'site:carnet-interlocuteur:' . Str::uuid();
     $vide = static fn (string $c): string => mc8bFile([], ['statut' => 'opposee', 'charge' => '{}', 'lot_id' => ReseauEnrichissementIngest::empreinteCarnet($c)]);

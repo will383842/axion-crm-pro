@@ -33,7 +33,7 @@ use Throwable;
  * repris comme une opposition ; un journaliste sans adresse ni fiche contact n'est pas retrouvé (la base marque « opposé » tous les journalistes de
  * son numéro : on ne sait plus lequel l'a demandé).
  *
- * @phpstan-type Demandes array{console: array<string, true>, site: array<string, true>, traitees: array<string, array{source: string, le: string}>}
+ * @phpstan-type Demandes array{console: array<string, true>, site: array<string, true>, traitees: array<string, array<string, string>>}
  * @phpstan-type Geste array{type: 'consent_optout'|'erasure', le: CarbonImmutable, personne: PersonneDuRefus, numeros: list<string>, espace: ?string}
  */
 final class RattrapageTransmissions
@@ -138,8 +138,10 @@ final class RattrapageTransmissions
             $clair[$l->email_hash] = ($clair[$l->email_hash] ?? false) || $l->source !== 'desinscription_lien'; // le lien ne connaît que l'empreinte
             $prouvee ? $sures[$l->email_hash][$genre][] = $trace : $douteuses[$l->email_hash][$genre][] = $trace;
         }
-        foreach (array_intersect_key($demandes['traitees'], array_flip($empreintes)) as $e => $d) {
-            $sures[$e]['adresse'][] = [$d['source'] === 'gdpr_erasure' ? 'erasure' : 'consent_optout', $d['le']];
+        foreach (array_intersect_key($demandes['traitees'], array_flip($empreintes)) as $e => $parSource) {
+            foreach ($parSource as $source => $le) {
+                $sures[$e]['adresse'][] = [$source === 'gdpr_erasure' ? 'erasure' : 'consent_optout', $le];
+            }
             $clair[$e] = true;
         }
         // `deleted_at` nommé : un espace à la corbeille garde son registre.

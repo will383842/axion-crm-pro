@@ -59,10 +59,12 @@ class CrmOutboundRattraper extends Command
      * demande : au moindre doute on exclut). `rgpd_requests` a une RLS forcée : lecture espace par espace. Une
      * demande sans espace ou invisible n'est pas vue, donc la ligne reste exclue (prudence).
      *
-     * `traitees` : demandes de la console EXÉCUTÉES (oppositions générales nées au CRM), avec la source et la date du geste
-     * le plus RÉCENT, tous espaces réunis : sinon une vieille demande, lue après, ferait passer la nouvelle avant `--depuis`.
+     * `traitees` : demandes de la console EXÉCUTÉES (oppositions générales nées au CRM), par empreinte puis par source : la date
+     * du geste le plus RÉCENT, tous espaces réunis (sinon une vieille demande, lue après, ferait passer la nouvelle avant `--depuis`).
+     * Une date par source : une opposition traitée après un effacement, ou au même instant, ne doit pas le masquer. De la plus
+     * ancienne à la plus récente ; à égalité, l'effacement en dernier.
      *
-     * @return array{console: array<string, true>, site: array<string, true>, traitees: array<string, array{source: string, le: string}>}
+     * @return array{console: array<string, true>, site: array<string, true>, traitees: array<string, array<string, string>>}
      */
     private function originesDesDemandes(): array
     {
@@ -83,12 +85,18 @@ class CrmOutboundRattraper extends Command
                     $r['site'][$hash] = true;
                 } elseif (in_array($d->type, ['erasure', 'opposition'], true)) {
                     $r['console'][$hash] = true;
+                    $source = $d->type === 'erasure' ? 'gdpr_erasure' : 'gdpr_art21_console';
                     if ($d->status === 'done' && $d->processed_at !== null
-                        && (! isset($r['traitees'][$hash]) || Carbon::parse((string) $d->processed_at)->gte(Carbon::parse($r['traitees'][$hash]['le'])))) {
-                        $r['traitees'][$hash] = ['source' => $d->type === 'erasure' ? 'gdpr_erasure' : 'gdpr_art21_console', 'le' => (string) $d->processed_at];
+                        && (! isset($r['traitees'][$hash][$source]) || Carbon::parse((string) $d->processed_at)->gte(Carbon::parse($r['traitees'][$hash][$source])))) {
+                        $r['traitees'][$hash][$source] = (string) $d->processed_at;
                     }
                 }
             }
+        }
+        foreach ($r['traitees'] as $hash => $dates) {
+            ksort($dates); // « gdpr_erasure » après « gdpr_art21_console » ; le tri suivant garde cet ordre à égalité
+            uasort($dates, static fn (string $a, string $b): int => Carbon::parse($a) <=> Carbon::parse($b));
+            $r['traitees'][$hash] = $dates;
         }
 
         return $r;
@@ -98,7 +106,7 @@ class CrmOutboundRattraper extends Command
      * Oppositions générales d'apporteurs connus restées sans ligne `reseau` : une par adresse, la plus récente trace. Les lignes
      * `opt_out` de {@see self::SOURCES_A_PROUVER} sans demande traitée gardent la règle de preuve commune.
      *
-     * @param  array{console: array<string, true>, site: array<string, true>, traitees: array<string, array{source: string, le: string}>}  $demandes
+     * @param  array{console: array<string, true>, site: array<string, true>, traitees: array<string, array<string, string>>}  $demandes
      * @return iterable<stdClass>
      */
     private function generalesSansReseau(Carbon $depuis, array $demandes): iterable
@@ -126,8 +134,10 @@ class CrmOutboundRattraper extends Command
                     $noter(trim((string) $l->empreinte), 'registre_manuel', (string) $l->cree_le);
                 }
             }
-            foreach (array_intersect_key($demandes['traitees'], array_flip($lot)) as $empreinte => $d) {
-                $noter((string) $empreinte, $d['source'], $d['le']);
+            foreach (array_intersect_key($demandes['traitees'], array_flip($lot)) as $empreinte => $dates) {
+                foreach ($dates as $source => $le) {
+                    $noter((string) $empreinte, $source, $le);
+                }
             }
             foreach ($traces as $empreinte => $source) {
                 yield (object) ['scope' => 'reseau', 'email_hash' => (string) $empreinte, 'source' => $source, 'generale' => true];

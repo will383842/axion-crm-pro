@@ -7,8 +7,9 @@ import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Download } from 'lucide-react';
 import { Button, KpiCard, PageHeader, SiDroit } from '@/components/ui';
+import { messageExport } from '@/lib/api';
 import { exporterRegistre, useRegistre } from './composants/api';
-import { Annonce, CLASSE_BOUTON_MOBILE, messageDErreur } from './composants/commun';
+import { Annonce, CLASSE_BOUTON_MOBILE } from './composants/commun';
 import { BoutonImporterListe } from './composants/ImportListeRefus';
 import { PuisJeEcrire } from './composants/PuisJeEcrire';
 import { BoutonInscrire, RegistreOpposition } from './composants/RegistreOpposition';
@@ -20,14 +21,19 @@ export function DesinscriptionsPage() {
   const global = useRegistre('');
   const resume = global.data?.resume;
 
+  const [exportEnCours, setExportEnCours] = useState(false);
+
   async function exporter() {
+    setExportEnCours(true);
     setExportErreur(null);
     setExportFait(false);
     try {
       await exporterRegistre();
       setExportFait(true);
     } catch (e) {
-      setExportErreur(messageDErreur(e, 'L’export n’a pas pu être produit. Réessayez.'));
+      setExportErreur(messageExport(e, 'L’export n’a pas pu être produit. Réessayez.'));
+    } finally {
+      setExportEnCours(false);
     }
   }
 
@@ -44,7 +50,7 @@ export function DesinscriptionsPage() {
             <BoutonImporterListe />
             {/* Le serveur exige les DEUX droits. */}
             <SiDroit droit="gererEspace">
-              <Button droit="exporter" variant="secondary" iconLeft={<Download className="h-4 w-4" aria-hidden />} className={CLASSE_BOUTON_MOBILE} onClick={() => void exporter()}>
+              <Button droit="exporter" variant="secondary" iconLeft={<Download className="h-4 w-4" aria-hidden />} className={CLASSE_BOUTON_MOBILE} loading={exportEnCours} onClick={() => void exporter()}>
                 Exporter le registre (preuve)
               </Button>
             </SiDroit>

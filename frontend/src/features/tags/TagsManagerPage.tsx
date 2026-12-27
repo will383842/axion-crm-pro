@@ -14,7 +14,7 @@ import { Link } from '@tanstack/react-router';
 import { Download, Hash, Megaphone, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { misAJour } from '@/lib/fraicheur';
-import { api, CREATION_PERDUE, GESTE_PERDU, messageApiLisible, reponsePerdue } from '@/lib/api';
+import { api, CREATION_PERDUE, GESTE_PERDU, messageApiLisible, messageExport, reponsePerdue } from '@/lib/api';
 import { telechargerBlob } from '@/features/listes/listes';
 import { useProduitsVisibles } from '@/features/socle/produits/useProduits';
 import {
@@ -189,7 +189,7 @@ export function TagsManagerPage() {
       return tag.companies_count;
     },
     onSuccess: (n) => toast.success(n === null ? 'Fiches exportées.' : `${n} fiche${n > 1 ? 's' : ''} exportée${n > 1 ? 's' : ''}.`),
-    onError: (err: unknown) => toast.error(extractApiMessage(err) ?? 'Export impossible'),
+    onError: (err: unknown) => toast.error(messageExport(err, 'Export impossible')),
   });
 
   const parNature = data?.meta?.par_nature;

@@ -32,9 +32,26 @@ export interface GroupeARattacher {
   candidats: CandidatMedia[];
 }
 
+/** Le classement des piles « évidence » et « à arbitrer », calculé en tâche de fond (le serveur le date). */
+export interface Classement {
+  date: string | null;
+  a_jour: boolean;
+  en_cours: boolean;
+  a_classer: number;
+}
+
 interface Reponse {
   data: GroupeARattacher[];
-  meta: { total: number; last_page?: number; current_page?: number; piles?: Record<Pile, number> };
+  meta: { total: number; last_page?: number; current_page?: number; piles?: Record<Pile, number>; classement?: Classement };
+}
+
+const QUAND = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+function etatDuClassement(c: Classement): string {
+  const [jour, heure] = c.date === null ? ['', ''] : QUAND.format(new Date(c.date)).split(' ');
+  const reste = c.a_classer > 0 ? ` ${c.a_classer} groupe${c.a_classer > 1 ? 's' : ''} pas encore classé${c.a_classer > 1 ? 's' : ''} : les volumes des piles sont incomplets.` : '';
+  if (c.date === null) return `Classement en cours de calcul.${reste}`;
+  return `Classement calculé le ${jour ?? ''} à ${heure ?? ''}${c.a_jour ? '' : ', plus à jour : un nouveau calcul est demandé'}.${reste}`;
 }
 
 export const PILES: ReadonlyArray<{ id: Pile; label: string; aide: string }> = [
@@ -90,6 +107,7 @@ export function JournalistesARattacherPage() {
     queryKey: ['journalistes', 'rattachement', pile, page],
     queryFn: async () => (await api.get<Reponse>('/journalists/rattachement', { params: { pile, page } })).data,
   });
+  const classement = requete.data?.meta.classement;
   const derniere = requete.data?.meta.last_page;
   useEffect(() => {
     if (derniere !== undefined && derniere >= 1 && page > derniere) setPage(derniere);
@@ -115,11 +133,12 @@ export function JournalistesARattacherPage() {
     <div>
       <Tabs items={items} value={pile} onChange={(p) => { setPile(p); setPage(1); }} variant="pills" className="mb-3" />
       <p className="mb-4 text-sm text-slate-500">{courante?.aide}</p>
+      {classement ? <p role="status" className="mb-4 text-xs text-slate-600">{etatDuClassement(classement)}</p> : null}
       {requete.isPending ? (
         <div className="flex h-32 items-center justify-center"><Spinner /></div>
       ) : requete.isError ? (
         <div role="alert" className="text-sm text-red-600">Les journalistes à rattacher n’ont pas pu être lus.</div>
-      ) : requete.data.data.length === 0 ? (
+      ) : requete.data.data.length === 0 && pile !== 'a' && (classement?.a_classer ?? 0) > 0 ? null : requete.data.data.length === 0 ? (
         <EmptyState title="Rien à rattacher dans cette pile" description="Tous les journalistes de cette pile ont un média." />
       ) : (
         <ul className="space-y-3">

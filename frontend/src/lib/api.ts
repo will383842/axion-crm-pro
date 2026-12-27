@@ -1,5 +1,6 @@
 import axios, { isAxiosError } from 'axios';
-import type { AxiosError } from 'axios';
+import type { AxiosError, AxiosResponse } from 'axios';
+import { toast } from 'sonner';
 import { memoriserArrivee } from './arrivee-console';
 import { demanderConfirmation, ENTETE_CONFIRMATION } from './confirmation-forte';
 
@@ -33,8 +34,45 @@ export async function rafraichirCsrf(): Promise<void> {
 /** Un export est écrit EN ENTIER côté serveur avant de partir (jamais un fichier partiel) : le même délai que sa route (`delai-sql:300`). */
 export const DELAI_EXPORT = 300_000;
 
+const EST_EXPORT = /\/export(\?|$)/;
+export const MESSAGE_EXPORT_PREPARE = 'Le fichier se prépare… cela peut prendre quelques minutes.';
+export const MESSAGE_EXPORT_COUPE = 'L’export a été coupé avant la fin : aucun fichier n’a été enregistré. Relancez-le.';
+/** Dernière ligne d'un export envoyé au fil de l'eau (`FichierCsv::FIN`) : sans elle, le fichier est incomplet. */
+const MARQUE_FIN = '#FIN-EXPORT\n';
+
+export class ExportCoupe extends Error {
+  constructor() {
+    super(MESSAGE_EXPORT_COUPE);
+  }
+}
+
+/** « Le fichier se prépare », affiché tant que la réponse n'est pas là. Une seule annonce par route. */
+function annoncerExport(url: string | undefined, enCours: boolean): void {
+  if (url === undefined || !EST_EXPORT.test(url)) return;
+  const id = `export:${url.split('?')[0] ?? url}`;
+  const annonce = toast as Partial<typeof toast>; // un test qui simule `sonner` peut n'en donner qu'une partie
+  if (enCours) annonce.loading?.(MESSAGE_EXPORT_PREPARE, { id });
+  else annonce.dismiss?.(id);
+}
+
+/** Un export au fil de l'eau : la marque de fin est exigée, puis retirée du fichier. */
+async function verifierLaFin(reponse: AxiosResponse): Promise<AxiosResponse> {
+  if (reponse.headers['x-export-direct'] !== '1') return reponse;
+  const corps: unknown = reponse.data;
+  if (corps instanceof Blob) {
+    const fin = corps.size - MARQUE_FIN.length; // la marque est en ASCII : un octet par caractère
+    if (fin < 0 || (await texteDe(corps.slice(fin))) !== MARQUE_FIN) throw new ExportCoupe();
+    reponse.data = corps.slice(0, fin, corps.type);
+  } else {
+    if (typeof corps !== 'string' || !corps.endsWith(MARQUE_FIN)) throw new ExportCoupe();
+    reponse.data = corps.slice(0, -MARQUE_FIN.length);
+  }
+  return reponse;
+}
+
 api.interceptors.request.use(async (config) => {
-  if (/\/export(\?|$)/.test(config.url ?? '')) config.timeout = DELAI_EXPORT;
+  if (EST_EXPORT.test(config.url ?? '')) config.timeout = DELAI_EXPORT;
+  annoncerExport(config.url, true);
   if (['post', 'put', 'patch', 'delete'].includes((config.method ?? '').toLowerCase())) {
     await ensureCsrf();
   }
@@ -73,14 +111,21 @@ async function lireRefusDExport(reponse: { data: unknown }): Promise<void> {
 
 /** La raison d'un export refusé, dite par le serveur ; sinon la phrase de l'écran. */
 export function messageExport(erreur: unknown, defaut: string): string {
+  if (erreur instanceof ExportCoupe) return erreur.message;
+  // Aucune réponse (connexion ou délai), ou un intermédiaire qui abandonne : c'est une coupure, pas un refus.
+  if (isAxiosError(erreur) && erreur.code !== 'ERR_CANCELED' && (erreur.response === undefined || [504, 524].includes(erreur.response.status))) return MESSAGE_EXPORT_COUPE;
   const corps: unknown = isAxiosError(erreur) ? erreur.response?.data : undefined;
   return typeof corps === 'object' && corps !== null && 'message' in corps && typeof corps.message === 'string' ? corps.message : defaut;
 }
 
 api.interceptors.response.use(
-  (resp) => resp,
+  async (resp) => {
+    annoncerExport(resp.config.url, false);
+    return verifierLaFin(resp);
+  },
   async (error: unknown) => {
     const erreur = isAxiosError(error) ? (error as AxiosError<ReponseErreurApi>) : null;
+    annoncerExport(erreur?.config?.url, false);
     if (erreur?.response !== undefined) await lireRefusDExport(erreur.response);
     const status = erreur?.response?.status;
     // Traduit ICI, une fois : plusieurs écrans affichent `message` tel quel.

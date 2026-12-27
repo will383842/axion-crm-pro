@@ -17,7 +17,7 @@ import {
   TableScroll,
   useFermetureRetenue,
 } from '@/components/ui';
-import { CREATION_PERDUE, DELAI_EXPORT, api, messageApiLisible, qualifierErreur, reponsePerdue } from '@/lib/api';
+import { CREATION_PERDUE, DELAI_EXPORT, api, messageApiLisible, messageExport, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { useCleDeGeste } from '@/hooks/useCleDeGeste';
 import { RESERVE_AU_PROPRIETAIRE } from '@/lib/permissions';
 import { useDroits } from '@/features/origines/droits';
@@ -148,7 +148,7 @@ export function RgpdRequestsPage() {
       telecharger('registre-des-oppositions.csv', csv, 'text/csv;charset=utf-8');
       toast.success('Registre des oppositions exporté');
     },
-    onError: () => toast.error('L’export n’a pas pu aboutir. Réessayez dans un instant.'),
+    onError: (e) => toast.error(messageExport(e, 'L’export n’a pas pu aboutir. Réessayez dans un instant.')),
   });
 
   // Le serveur rend 25 demandes par page et filtre lui-même par type : filtrer ici ne lirait que la page reçue.

@@ -96,7 +96,7 @@ paths:
                   required: [nom, objet, texte]
                   properties:
                     nom: { type: string, maxLength: 200 }
-                    objet: { type: string, maxLength: 300, description: "Objet de l'e-mail, sur une ligne. Même garde de contenu que le texte." }
+                    objet: { type: string, maxLength: 300, description: "Objet de l'e-mail, sur une ligne, sans caractère de contrôle. Même garde de contenu que le texte, lu aussi tel quel (texte brut)." }
                     texte: { type: string, maxLength: 20000 }
       responses:
         '201':
@@ -115,7 +115,7 @@ paths:
                       compte: { type: integer, minimum: 1 }
                       avertissement: { type: [string, 'null'] }
         '422': { description: 'Contenu refusé (nom, objet ou texte), objet absent, critère invalide ou aucun destinataire.' }
-        '503': { description: Espace du réseau absent, ou mise à jour de la base pas encore passée. Rien n'est écrit. }
+        '503': { description: "Espace du réseau absent, ou mise à jour de la base pas encore passée. Rien n'est écrit." }
 components:
   schemas:
     Critere:

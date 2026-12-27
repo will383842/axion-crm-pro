@@ -28,6 +28,7 @@ use App\Envoi\PasserelleLocale;
 use App\Envoi\Retours\AppliquerRetour;
 use App\Envoi\Simulateur\FauxServeurEnvoi;
 use App\Socle\Alertes\Alerte;
+use App\Socle\Alertes\AlerteMail;
 use App\Support\WorkspaceContext;
 use Carbon\Carbon;
 use Illuminate\Database\QueryException;
@@ -35,6 +36,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Tests\Support\AccordFeuVert;
 use Tests\Support\ServeurEspion;
@@ -1442,4 +1444,31 @@ test('rejeu d\'une clé « reservee » : pause de réputation ouverte entre-temp
     $r = $p->injecter($m);
     expect($r->accepte)->toBeFalse()->and($r->nature)->toBe(NatureReport::Attente)
         ->and($faux->appels)->toBe(0)->and($depot->etatInjection($ws, $m->cleIdempotence))->toBe('reservee');
+});
+
+test('deux espaces : pause, pause de domaine, relecture de plainte et tableau non validé portent l’identifiant court de chacun', function () {
+    config(['alertes.actif' => true, 'alertes.email.destinataire' => 'alerte@example.test']);
+    Mail::fake();
+    $maintenant = paris('2026-11-10 10:00:00');
+    $depot = app(DepotChauffe::class);
+    $garde = new GardeChauffe($depot, app(DepotSocle::class), app(ResolveurFournisseur::class), app(Alerte::class));
+    $espaces = [espaceChauffe(false), espaceChauffe(false)];
+    foreach ($espaces as $ws) {
+        $depot->incrementer($ws, 'b@example.test', JourEnvoi_jour($maintenant), 'autre', 'envoyes', 400);
+        $depot->incrementer($ws, 'b@example.test', JourEnvoi_jour($maintenant), 'autre', 'rebonds_durs', 3);
+        $depot->incrementer($ws, 'b@example.test', JourEnvoi_jour($maintenant), 'autre', 'plaintes', 1);
+        $garde->evaluer($ws, $maintenant);
+        $garde->indesirableTemoinDomaine($ws, 'example.test', $maintenant);
+    }
+    foreach ($espaces as $ws) {
+        $ou = ' (espace ' . substr($ws, 0, 8) . ')';
+        foreach ([
+            'Envoi en pause : ' . DecisionFrein::REBONDS,
+            'Envoi en pause pour le domaine example.test : ' . DecisionFrein::DOMAINE_TEMOIN,
+            'Plainte reçue : relecture demandée',
+            'Tableau de bord d’envoi non validé',
+        ] as $titre) {
+            Mail::assertSent(AlerteMail::class, fn (AlerteMail $m) => $m->titre === $titre . $ou);
+        }
+    }
 });

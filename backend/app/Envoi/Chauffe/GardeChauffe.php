@@ -462,7 +462,7 @@ final class GardeChauffe
         if ($plainte?->motif === DecisionFrein::PLAINTES_ARRET) {
             $decisions[] = $plainte;
         } elseif ($plainte !== null) {
-            $this->alerterUneFoisParJour($ws, 'plainte_relecture', $jour, 'Plainte reçue : relecture demandée', 'Une plainte est arrivée sur les 7 derniers jours : le palier de chauffe est tenu. Relire le contenu et la cible avant de poursuivre.');
+            $this->alerterUneFoisParJour($ws, 'plainte_relecture', $jour, 'Plainte reçue : relecture demandée' . self::espaceCourt($ws), 'Une plainte est arrivée sur les 7 derniers jours : le palier de chauffe est tenu. Relire le contenu et la cible avant de poursuivre.');
         }
         if ($this->freinHumain($ws, $s, $maintenant) === Freins::PAUSE) {
             $decisions[] = new DecisionFrein(DecisionFrein::REPONSES_NON_TRAITEES);
@@ -492,7 +492,7 @@ final class GardeChauffe
         }
         // Tableau de bord non validé : ALERTE seulement (l'arrêt, lui, vient de l'homme mort INF-025).
         if (Freins::hommeMort($this->depot->derniereValidation($ws), $maintenant, (int) $s['homme_mort_jours']) !== null) {
-            $this->alerterUneFoisParJour($ws, 'tableau_non_valide_alerte', $jour, 'Tableau de bord d’envoi non validé', 'Le tableau de bord n’a pas été validé depuis ' . (int) $s['homme_mort_jours'] . ' jours (ou jamais). L’envoi n’est pas arrêté : valider par envoi:valider-tableau.');
+            $this->alerterUneFoisParJour($ws, 'tableau_non_valide_alerte', $jour, 'Tableau de bord d’envoi non validé' . self::espaceCourt($ws), 'Le tableau de bord n’a pas été validé depuis ' . (int) $s['homme_mort_jours'] . ' jours (ou jamais). L’envoi n’est pas arrêté : valider par envoi:valider-tableau.');
         }
 
         $this->evaluerDomaines($ws, $maintenant);
@@ -552,7 +552,7 @@ final class GardeChauffe
         if (! $this->depot->pauseDomaine($ws, $domaine, $motif, $auteur, JourEnvoi::de($maintenant))) {
             return false;
         }
-        $this->alerte?->envoyer("Envoi en pause pour le domaine {$domaine} : {$motif}", 'Un frein automatique a mis CE domaine en pause ; les autres continuent. Traiter la cause (textes, liste, réputation), puis lever par envoi:domaine-lever-pause.', 'envoi', 'critique');
+        $this->alerte?->envoyer("Envoi en pause pour le domaine {$domaine} : {$motif}" . self::espaceCourt($ws), 'Un frein automatique a mis CE domaine en pause ; les autres continuent. Traiter la cause (textes, liste, réputation), puis lever par envoi:domaine-lever-pause.', 'envoi', 'critique');
         $this->reculerDomaine($ws, strtolower($domaine), $motif, $maintenant);
 
         return true;
@@ -654,7 +654,7 @@ final class GardeChauffe
             $corps .= " Ce frein avait été levé à la main (par {$manuelle['par']}, le {$manuelle['le']}) et se rouvre : la cause n’a pas disparu. Ne pas relever la pause sans l’avoir traitée.";
         }
         $this->alerte?->envoyer(
-            'Envoi en pause' . ($d->fournisseur !== null ? ' vers ' . $d->fournisseur : '') . ' : ' . $d->motif . ($manuelle !== null ? ' (frein levé à la main, rouvert)' : ''),
+            'Envoi en pause' . ($d->fournisseur !== null ? ' vers ' . $d->fournisseur : '') . ' : ' . $d->motif . ($manuelle !== null ? ' (frein levé à la main, rouvert)' : '') . self::espaceCourt($ws),
             $corps,
             'envoi',
             'critique',
@@ -672,8 +672,7 @@ final class GardeChauffe
         }
         $jour = JourEnvoi::de($maintenant);
         $geste = ' Envoyer l’essai (envoi:temoins-envoyer), regarder les boîtes, saisir le constat (envoi:temoins-journee).';
-        // Identifiant court d'espace dans le TITRE : le regroupement des alertes ne compare que lui.
-        $ou = ' (espace ' . substr($ws, 0, 8) . ')';
+        $ou = self::espaceCourt($ws);
         foreach ($this->mesure->dernierJourValable($ws, $maintenant) as $famille => $dernier) {
             $nom = ['gmail' => 'Google', 'microsoft' => 'Microsoft', 'autre' => 'Yahoo, Orange et les autres messageries'][$famille];
             if ($dernier === null) {
@@ -682,6 +681,12 @@ final class GardeChauffe
                 $this->alerterUneFoisParJour($ws, 'temoins_alerte_dernier_jour_' . $famille, $jour, 'Témoins : dernier jour valable pour ' . $nom . $ou, 'Sans nouvelle mesure, les envois vers ' . $nom . ' s’arrêtent demain.' . $geste);
             }
         }
+    }
+
+    /** Identifiant court d'espace à mettre dans le TITRE : le regroupement des alertes ne compare pas le corps. */
+    private static function espaceCourt(string $ws): string
+    {
+        return ' (espace ' . substr($ws, 0, 8) . ')';
     }
 
     private function alerterUneFoisParJour(string $ws, string $commande, DateTimeImmutable $jour, string $titre, string $corps): void

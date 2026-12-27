@@ -58,6 +58,11 @@ if ($chemin === '/api/admin/suspend/v1') {
 
         return;
     }
+    if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+        echo json_encode(array_map(static fn (string $t, string $id): array => ['id' => $id, 'tenant' => $t, 'reason' => 'essai', 'duration' => '30d'], array_keys($susp), $susp));
+
+        return;
+    }
     $tenant = array_search($d['id'] ?? null, $susp, true);
     if ($tenant === false) {
         http_response_code(404);

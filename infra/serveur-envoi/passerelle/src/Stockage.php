@@ -32,7 +32,7 @@ final class Stockage
      * @param \Closure():int $horloge
      * @param bool|null      $purgeActive null = lu de PASSERELLE_PURGE_ACTIVE (faux par défaut : la purge ne fait rien)
      */
-    public function __construct(string $fichier, private readonly \Closure $horloge, ?bool $purgeActive = null, int $busyTimeoutMs = 5000)
+    public function __construct(private readonly string $fichier, private readonly \Closure $horloge, ?bool $purgeActive = null, int $busyTimeoutMs = 5000)
     {
         $busyTimeoutMs = max(0, min(60_000, $busyTimeoutMs));
         $this->purgeActive = $purgeActive ?? Configuration::purgeActive();
@@ -158,6 +158,16 @@ CREATE TRIGGER IF NOT EXISTS suspensions_levee_seule BEFORE UPDATE ON suspension
   WHEN OLD.levee_le IS NOT NULL OR NEW.levee_le IS NULL OR NEW.workspace_id <> OLD.workspace_id
     OR NEW.id_kumo <> OLD.id_kumo OR NEW.note_le <> OLD.note_le
   BEGIN SELECT RAISE(ABORT, 'une suspension se leve une fois, rien d autre'); END;
+CREATE TABLE IF NOT EXISTS arrets_ordre (
+  rang INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL, commande_id TEXT NOT NULL,
+  operation TEXT NOT NULL CHECK (operation IN ('pause','reprise')), recu_le INTEGER NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS arrets_ordre_reprise ON arrets_ordre (workspace_id, commande_id) WHERE operation='reprise';
+CREATE INDEX IF NOT EXISTS arrets_ordre_ws ON arrets_ordre (workspace_id, operation, rang);
+CREATE TRIGGER IF NOT EXISTS arrets_ordre_no_update BEFORE UPDATE ON arrets_ordre
+  BEGIN SELECT RAISE(ABORT, 'ordre en ajout seul'); END;
+CREATE TRIGGER IF NOT EXISTS arrets_ordre_no_delete BEFORE DELETE ON arrets_ordre
+  BEGIN SELECT RAISE(ABORT, 'ordre en ajout seul'); END;
+CREATE TABLE IF NOT EXISTS arrets_leves (workspace_id TEXT PRIMARY KEY, rang INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS sources_vues (nom TEXT PRIMARY KEY, vu_le INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS purge_etat (ouverte INTEGER NOT NULL);
 INSERT INTO purge_etat SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM purge_etat);
@@ -467,6 +477,77 @@ SQL);
 
             return null;
         });
+    }
+
+    /** Une pause prend un rang à CHAQUE exécution : rejouée après une reprise, elle arrête de nouveau (dans le doute, fermé). */
+    public function noterPause(string $ws, string $id): void
+    {
+        $this->pdo->prepare("INSERT INTO arrets_ordre (workspace_id, commande_id, operation, recu_le) VALUES (?,?,'pause',?)")->execute([$ws, $id, $this->now()]);
+    }
+
+    /** Une reprise garde le rang de sa PREMIÈRE réception : renvoyée plus tard, elle ne lève pas un arrêt arrivé entre-temps. */
+    public function rangReprise(string $ws, string $id): int
+    {
+        $this->pdo->prepare("INSERT OR IGNORE INTO arrets_ordre (workspace_id, commande_id, operation, recu_le) VALUES (?,?,'reprise',?)")->execute([$ws, $id, $this->now()]);
+        $st = $this->pdo->prepare("SELECT rang FROM arrets_ordre WHERE workspace_id=? AND commande_id=? AND operation='reprise'");
+        $st->execute([$ws, $id]);
+
+        return (int) $st->fetchColumn();
+    }
+
+    public function pauseApres(string $ws, int $rang): bool
+    {
+        $st = $this->pdo->prepare("SELECT 1 FROM arrets_ordre WHERE workspace_id=? AND operation='pause' AND rang > ? LIMIT 1");
+        $st->execute([$ws, $rang]);
+
+        return $st->fetchColumn() !== false;
+    }
+
+    /** Lève les arrêts reçus AVANT ce rang ; un arrêt plus récent reste. */
+    public function leverArret(string $ws, int $rang): void
+    {
+        $this->pdo->prepare('INSERT INTO arrets_leves (workspace_id, rang) VALUES (?,?) ON CONFLICT (workspace_id) DO UPDATE SET rang = MAX(rang, excluded.rang)')->execute([$ws, $rang]);
+    }
+
+    /** @return list<string> espaces dont une pause n'est pas levée */
+    public function espacesArretes(): array
+    {
+        return array_map('strval', $this->pdo->query("SELECT DISTINCT o.workspace_id FROM arrets_ordre o LEFT JOIN arrets_leves l ON l.workspace_id = o.workspace_id
+            WHERE o.operation='pause' AND o.rang > COALESCE(l.rang, 0) ORDER BY o.workspace_id")->fetchAll(PDO::FETCH_COLUMN));
+    }
+
+    /**
+     * Met le fichier de KumoMTA d'accord avec la base, une écriture à la fois. Il ne perd un espace, et un fichier douteux n'est remplacé,
+     * que par la reprise d'un humain ($repris). Un espace du fichier inconnu de la base (base perdue) y reste.
+     *
+     * @return bool faux si l'état est douteux (donc tout arrêté) et laissé tel quel
+     */
+    public function ecrireArrets(Arret $arret, ?string $repris = null): bool
+    {
+        return (bool) $this->transaction(function () use ($arret, $repris): bool {
+            $connus = $arret->lire();
+            if ($connus === null && $repris === null) {
+                return false;
+            }
+            $voulus = array_values(array_unique([...$this->espacesArretes(), ...array_diff($connus ?? [], [$repris])]));
+            sort($voulus, SORT_STRING);
+            if ($voulus !== $connus) {
+                $arret->ecrire($voulus);
+            }
+
+            return true;
+        });
+    }
+
+    /** @return resource|null verrou de l'espace pour les appels pause/reprise du moteur ; null s'il est pris. Rendu si le processus meurt. */
+    public function verrouArret(string $ws)
+    {
+        $h = fopen($this->fichier.'.'.$ws.'.verrou', 'c');
+        if ($h === false) {
+            throw new \RuntimeException('verrou_impossible');
+        }
+
+        return flock($h, LOCK_EX | LOCK_NB) ? $h : null;
     }
 
     /** Vrai si l'identifiant a été retiré dans cet espace depuis moins de RETENTION_RETRAITS. Jamais lu dans un autre espace. */

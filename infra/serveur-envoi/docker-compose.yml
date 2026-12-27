@@ -29,6 +29,8 @@ services:
       - ./kumomta/loghook.lua:/opt/kumomta/etc/policy/loghook.lua:ro
       - ./kumomta/sources.lua:/opt/kumomta/etc/policy/sources.lua:ro
       - ./kumomta/etiquettes.lua:/opt/kumomta/etc/policy/etiquettes.lua:ro
+      - ./kumomta/arret.lua:/opt/kumomta/etc/policy/arret.lua:ro
+      - /var/lib/axion-arret:/var/lib/axion-arret:ro   # etat « tout arreter » (le DOSSIER : le fichier est remplace par renommage)
       - /etc/axion-envoi/sources.json:/etc/axion-envoi/sources.json:ro   # liste des sources (hors depot)
       - /etc/axion-envoi/dkim:/etc/axion-envoi/dkim:ro
       - /etc/axion-envoi/loghook:/etc/axion-envoi/loghook:ro   # secret Lua -> relais (hors depot, 0640 root:10025)

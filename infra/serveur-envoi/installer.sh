@@ -104,6 +104,7 @@ if [[ $REEL == 1 ]]; then
   cmp -s "$SRC/kumomta/loghook.lua" "$CIBLE/kumomta/loghook.lua" 2>/dev/null || changement_kumo=1
   cmp -s "$SRC/kumomta/sources.lua" "$CIBLE/kumomta/sources.lua" 2>/dev/null || changement_kumo=1
   cmp -s "$SRC/kumomta/etiquettes.lua" "$CIBLE/kumomta/etiquettes.lua" 2>/dev/null || changement_kumo=1
+  cmp -s "$SRC/kumomta/arret.lua" "$CIBLE/kumomta/arret.lua" 2>/dev/null || changement_kumo=1
   cmp -s "$SRC/kumomta-envoi.service" /etc/systemd/system/kumomta-envoi.service 2>/dev/null || changement_kumo=1
   wg_actif=0; systemctl is-active --quiet wg-quick@wg0.service && wg_actif=1
   kumo_actif=0; systemctl is-active --quiet kumomta-envoi.service && kumo_actif=1
@@ -120,6 +121,9 @@ if [[ $REEL == 1 ]]; then
   install -d -m 0755 /etc/axion-envoi
   install -m 0644 "$SRC/kumomta/sources.lua" "$CIBLE/kumomta/sources.lua"
   install -m 0644 "$SRC/kumomta/etiquettes.lua" "$CIBLE/kumomta/etiquettes.lua"
+  install -m 0644 "$SRC/kumomta/arret.lua" "$CIBLE/kumomta/arret.lua"
+  # Etat « tout arreter » : cree vide s'il manque ; installer-passerelle.sh le donne ensuite a la passerelle. Son contenu n'est jamais touche.
+  [[ -d /var/lib/axion-arret ]] || install -d -m 0755 /var/lib/axion-arret
   # Liste des sources : creee avec les IP d'envoi (ip-1, ip-2...) si elle manque, jamais ecrasee.
   if [[ ! -e /etc/axion-envoi/sources.json ]]; then
     sources_json >"$tmpd/sources.json"

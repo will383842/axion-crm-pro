@@ -57,6 +57,7 @@ final class Passerelle
      * @param string|null $limites chemin de limites.json (ENV-L1B) ; null ou fichier refusé : aucune injection
      * @param int|null $compte compte (UID) du processus : un limites.json qui lui appartient est refusé ; null = non contrôlé
      * @param Dkim\CreationCles|null $dkim création des clés DKIM (EM-14) ; null = fonction éteinte (503)
+     * @param Arret|null $arret état « tout arrêter » lu par KumoMTA ; null = pas d'arrêt durable (essais seulement)
      */
     public function __construct(
         private readonly Stockage|\Closure $base,
@@ -70,6 +71,7 @@ final class Passerelle
         ?Sources $sources = null,
         private readonly ?int $compte = null,
         private readonly ?Dkim\CreationCles $dkim = null,
+        private readonly ?Arret $arret = null,
     ) {
         $this->sources = $sources ?? new Sources(getenv('PASSERELLE_SOURCES') ?: Sources::FICHIER);
         if ($kumo->delaiMaximal() >= Stockage::DELAI_RESERVATION || $kumo->delaiMaximal() > Kumo::DELAI_MAX_SECONDES) {
@@ -229,6 +231,9 @@ final class Passerelle
         } catch (\Throwable) {
             $mesures = [];
         }
+        if ($this->arret !== null) { // répare seul un fichier en retard sur la base (coupure entre les deux) ; n'ouvre jamais rien
+            $this->noterArrets($this->arret);
+        }
         $mesures['horloge_unix'] = ($this->horloge)();
         $limites = Abus\Limites::lire($this->limites, $this->compte);
         if ($limites !== null) {
@@ -306,22 +311,125 @@ final class Passerelle
                 throw $e;
             }
         }
+        if ($this->arret !== null && $operation !== 'retrait') {
+            return $this->commandeDurable($this->arret, $ws, $id, $operation === 'pause');
+        }
+        $resultat = $this->appelerMoteur($ws, $id, $operation, $operation === 'retrait' ? ['cibles' => $cibles] : []);
+        if ($resultat === null) {
+            return $this->echecCommande($id);
+        }
+        if ($operation === 'retrait') {
+            $resultat = ['retirees' => count($cibles)] + $resultat;
+        }
+
+        return $this->reussirCommande($ws, $id, $operation, $resultat);
+    }
+
+    /**
+     * Pause ou reprise avec l'arrêt durable. Pause : base et fichier AVANT le moteur, donc un moteur en panne démarrera arrêté.
+     * Reprise : moteur d'abord, fichier ensuite ; un arrêt reçu après elle (même pendant l'appel) gagne toujours.
+     */
+    private function commandeDurable(Arret $arret, string $ws, string $id, bool $pause): Reponse
+    {
+        $verrou = null;
+        try {
+            $rang = $pause ? 0 : $this->stockage()->rangReprise($ws, $id);
+            $ecrit = $pause && $this->noterArrets($arret, $ws, $id);
+            for ($essai = 0; ($verrou = $this->stockage()->verrouArret($ws)) === null && $essai < self::ATTENTES; $essai++) {
+                ($this->dormir)(self::PAUSE_MS);
+            }
+            if (! $pause && $verrou === null) {
+                $this->stockage()->echouerCommande($ws, $id);
+
+                return Reponse::erreur(503, 'commande_en_cours');
+            }
+            if (! $pause && $this->stockage()->pauseApres($ws, $rang)) {
+                return $this->repriseDepassee($ws, $id);
+            }
+            $resultat = $this->appelerMoteur($ws, $id, $pause ? 'pause' : 'reprise', $pause ? [] : ['accord' => true]);
+            if ($resultat === null) {
+                return $this->echecCommande($id);
+            }
+            if (! $pause) {
+                $this->stockage()->leverArret($ws, $rang);
+                $ecrit = $this->noterArrets($arret, $ws);
+                if ($this->stockage()->pauseApres($ws, $rang)) {
+                    return $this->repriseDepassee($ws, $id);
+                }
+            }
+            if (! $ecrit || $verrou === null) { // moteur suspendu, mais fichier non écrit, ou reprise en cours qui peut encore lever : à renvoyer
+                $this->stockage()->echouerCommande($ws, $id);
+
+                return $this->echecCommande($id);
+            }
+
+            return $this->reussirCommande($ws, $id, $pause ? 'pause' : 'reprise', $resultat);
+        } catch (\Throwable $e) {
+            $this->stockage()->echouerCommande($ws, $id);
+            throw $e;
+        } finally {
+            if ($verrou !== null) {
+                fclose($verrou);
+            }
+        }
+    }
+
+    /** Écrit l'état pour le moteur : nouvelle pause ($ws et $pause), reprise ($ws seul) ou simple contrôle. Un échec est dit, jamais levé. */
+    private function noterArrets(Arret $arret, ?string $ws = null, ?string $pause = null): bool
+    {
+        try {
+            if ($ws !== null && $pause !== null) {
+                $this->stockage()->noterPause($ws, $pause);
+            }
+            if (! $this->stockage()->ecrireArrets($arret, $pause === null ? $ws : null)) {
+                $this->alerteSilencieuse('arret_incertain', []); // fichier douteux : tout est arrêté, une reprise le remplacera
+            }
+
+            return true;
+        } catch (\Throwable) {
+            $this->alerteSilencieuse('arret_non_ecrit', []);
+
+            return false;
+        }
+    }
+
+    private function repriseDepassee(string $ws, string $id): Reponse
+    {
+        $this->stockage()->echouerCommande($ws, $id);
+
+        return Reponse::erreur(409, 'reprise_depassee');
+    }
+
+    private function echecCommande(string $id): Reponse
+    {
+        return Reponse::json(502, ['commande_id' => $id, 'statut' => 'echec']);
+    }
+
+    /**
+     * @param  array<string,mixed>  $params
+     * @return array<string,mixed>|null null : échec du moteur, commande_id rendu
+     */
+    private function appelerMoteur(string $ws, string $id, string $operation, array $params): ?array
+    {
         // Les opérations sont idempotentes côté KumoMTA : une réservation abandonnée se refait sans effet nouveau.
         try {
-            $resultat = $this->kumo->executer($ws, $operation, $operation === 'retrait' ? ['cibles' => $cibles] : []);
+            return $this->kumo->executer($ws, $operation, $params);
         } catch (\RuntimeException $e) {
             if ($e->getMessage() === 'sources_invalides') { // sources lisibles ou déjà vues suspendues ; la liste reste à corriger
                 $this->alerteSilencieuse('sources_invalides', ['workspace_id' => $ws, 'operation' => $operation]);
             }
             $this->stockage()->echouerCommande($ws, $id); // le commande_id reste utilisable : K1 rejoue
-            return Reponse::json(502, ['commande_id' => $id, 'statut' => 'echec']);
+
+            return null;
         } catch (\Throwable $e) {
             $this->stockage()->echouerCommande($ws, $id);
             throw $e;
         }
-        if ($operation === 'retrait') {
-            $resultat = ['retirees' => count($cibles)] + $resultat;
-        }
+    }
+
+    /** @param array<string,mixed> $resultat */
+    private function reussirCommande(string $ws, string $id, string $operation, array $resultat): Reponse
+    {
         $rep = Reponse::json(200, ['workspace_id' => $ws, 'commande_id' => $id, 'statut' => 'ok', 'resultat' => $resultat]);
         $this->stockage()->terminerCommande($ws, $id, $operation, $rep->statut, $rep->corps);
 
@@ -541,7 +649,7 @@ final class Passerelle
     /** @return array{0: ?array{0: string, 1: string}, 1: ?Reponse} la source d'envoi (nom et IP), ou le refus */
     private function choisirSource(string $ws, ?string $demandee): array
     {
-        if ($this->stockage()->suspensionsActives($ws) !== []) {
+        if ($this->stockage()->suspensionsActives($ws) !== [] || ($this->arret !== null && ($this->arret->ferme($ws) || in_array($ws, $this->stockage()->espacesArretes(), true)))) {
             return [null, Reponse::erreur(503, 'espace_en_pause')];
         }
         try {

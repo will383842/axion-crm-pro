@@ -121,6 +121,14 @@ if command -v lua5.4 >/dev/null && command -v php >/dev/null; then
   if sortie="$(lua5.4 "$T/coherence_test.lua" "$D" "$tmpd/sources-moteur.json" 2>&1)"; then ok "IPS passerelle et moteur : jamais une autre IP ($(grep -c '^ok' <<<"$sortie") cas)"; else bad "IPS passerelle et moteur : jamais une autre IP"; grep -v '^ok' <<<"$sortie"; fi
 elif [[ -n "${CI:-}" ]]; then bad "IPS coherence_test.lua : lua5.4 et php exiges en CI"
 else echo "skip coherence_test.lua (lua5.4 ou php absent)"; fi
+if command -v lua5.4 >/dev/null && command -v php >/dev/null; then
+  mkdir "$tmpd/arret"
+  if sortie="$(lua5.4 "$T/arret_test.lua" "$D" "$tmpd/arret" 2>&1)"; then ok "ARRET durable : la file d'un espace arrete ne part pas apres redemarrage ($(grep -c '^ok' <<<"$sortie") cas)"; else bad "ARRET durable"; grep -v '^ok' <<<"$sortie"; fi
+elif [[ -n "${CI:-}" ]]; then bad "ARRET arret_test.lua : lua5.4 et php exiges en CI"
+else echo "skip arret_test.lua (lua5.4 ou php absent)"; fi
+# Chaque module de la politique est monte, installe et compare : un oubli ferait echouer le demarrage du moteur.
+for m in "$D"/kumomta/*.lua; do m="${m##*/}"; chk "ARRET politique : $m monte et installe" bash -c "grep -qF '/$m:/opt/kumomta/etc/policy/$m:ro' '$D/docker-compose.yml' && [[ \$(grep -cE '(cmp -s|install -m 0644) .*/$m\"' '$D/installer.sh') == 2 ]]"; done
+chk "ARRET meme dossier partout (politique, montage, passerelle, unite)" bash -c "grep -qF \"'/var/lib/axion-arret/'\" '$D/kumomta/arret.lua' && grep -qF -- '- /var/lib/axion-arret:/var/lib/axion-arret:ro' '$D/docker-compose.yml' && grep -qF \"'/var/lib/axion-arret'\" '$D/passerelle/src/Arret.php' && grep -qx 'ReadWritePaths=/var/lib/axion-arret' '$D/passerelle/deploiement/axion-passerelle.service'"
 nochk "ENV-POOL-C: init.lua ne lit pas X-Envoi-Source" grep -Eiq 'x-envoi-source[^ ]*\)|get_first_named_header' "$D/kumomta/init.lua"
 # ENV-POOL-C : UN SEUL handler get_queue_config dans tous les .lua (un second rendrait une file SANS egress_pool = IP par defaut).
 nb_gqc() { cat "$@" | grep -Ec "kumo\.on\(['\"]get_queue_config['\"]"; }

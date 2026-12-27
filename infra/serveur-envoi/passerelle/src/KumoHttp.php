@@ -38,7 +38,7 @@ final class KumoHttp implements Kumo
         return match ($operation) {
             'injecter' => $this->injecter($workspaceId, $params),
             'pause' => $this->pause($workspaceId),
-            'reprise' => $this->reprise($workspaceId),
+            'reprise' => $this->reprise($workspaceId, ($params['accord'] ?? false) === true),
             'retrait' => $this->retrait($workspaceId, $params),
             default => throw new \RuntimeException('operation_inconnue'),
         };
@@ -106,12 +106,18 @@ final class KumoHttp implements Kumo
         return ['suspendue' => true];
     }
 
-    /** @return array<string,mixed> */
-    private function reprise(string $ws): array
+    /**
+     * @param  bool  $accord  arrêt durable : exige une réponse du moteur, et lève aussi une suspension de CET espace dont l'identifiant n'est
+     *                        jamais revenu (réponse perdue). La liste n'est demandée que si les identifiants notés ne suffisent pas.
+     * @return array<string,mixed>
+     */
+    private function reprise(string $ws, bool $accord): array
     {
         $n = 0;
         $echec = null;
-        foreach ($this->stockage->suspensionsActives($ws) as $id) {
+        $ids = $this->stockage->suspensionsActives($ws);
+        $connues = $ids !== [];
+        foreach ($ids as $id) {
             try {
                 $this->appeler('DELETE', '/api/admin/suspend/v1', ['id' => $id]);
             } catch (\RuntimeException $e) {
@@ -122,12 +128,24 @@ final class KumoHttp implements Kumo
 
                     continue;
                 }
+                $connues = false;
             }
             $this->stockage->lever($ws, $id);
             $n++;
         }
         if ($echec !== null) {
             throw $echec;
+        }
+        if ($accord && ! $connues) {
+            foreach ($this->appeler('GET', '/api/admin/suspend/v1', []) as $s) {
+                if (! is_array($s) || ! is_string($s['id'] ?? null)) {
+                    throw new \RuntimeException('kumo_liste_inconnue'); // forme inattendue : pas d'accord, l'arrêt reste
+                }
+                if (str_starts_with((string) ($s['tenant'] ?? ''), $ws.'.')) {
+                    $this->appeler('DELETE', '/api/admin/suspend/v1', ['id' => $s['id']]);
+                    $n++;
+                }
+            }
         }
 
         return ['levees' => $n];
@@ -167,7 +185,7 @@ final class KumoHttp implements Kumo
             throw new \RuntimeException('kumo_injoignable');
         }
         curl_setopt_array($ch, [
-            CURLOPT_CUSTOMREQUEST => $methode, CURLOPT_POSTFIELDS => json_encode($corps, JSON_UNESCAPED_SLASHES),
+            CURLOPT_CUSTOMREQUEST => $methode, CURLOPT_POSTFIELDS => $methode === 'GET' ? '' : json_encode($corps, JSON_UNESCAPED_SLASHES),
             CURLOPT_HTTPHEADER => ['Content-Type: application/json'], CURLOPT_RETURNTRANSFER => true,
             CURLOPT_CONNECTTIMEOUT => self::CONNEXION_S, CURLOPT_TIMEOUT => self::TOTAL_S,
             CURLOPT_FOLLOWLOCATION => false, CURLOPT_PROTOCOLS => CURLPROTO_HTTP,

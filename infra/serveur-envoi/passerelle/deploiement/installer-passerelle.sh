@@ -143,6 +143,7 @@ $ETC/ac/ac.key root:root:600
 $ETC/tls/serveur.key root:root:600
 $ETC/client root:root:700
 /var/lib/passerelle $COMPTE:$COMPTE:700
+/var/lib/axion-arret $COMPTE:$COMPTE:755
 EOF
   for f in tls/serveur client/client; do
     juge "$f.pem signe par l'AC" openssl verify -no_check_time -CAfile "$ETC/tls/ac.pem" "$ETC/$f.pem"
@@ -225,6 +226,7 @@ id -u "$COMPTE" >/dev/null 2>&1 || useradd --system --user-group --no-create-hom
 install -d -m 0750 -o root -g "$COMPTE" "$ETC"
 install -d -m 0700 "$ETC/ac" "$ETC/client"; install -d -m 0755 "$ETC/tls"
 install -d -m 0700 -o "$COMPTE" -g "$COMPTE" /var/lib/passerelle
+install -d -m 0755 -o "$COMPTE" -g "$COMPTE" /var/lib/axion-arret   # lu par KumoMTA
 install -d -m 0755 "$VERSIONS" /run/axion-passerelle-web
 if [[ ! -e $ETC/passerelle.env ]]; then
   ( umask 077; set -o noclobber; cat >"$ETC/passerelle.env" <<EOF

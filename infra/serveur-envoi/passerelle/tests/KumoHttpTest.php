@@ -225,6 +225,22 @@ final class KumoHttpTest extends TestCase
         $this->assertCount(0, $this->requetes());
     }
 
+    public function test_reprise_d_un_arret_durable_exige_une_reponse_du_moteur_et_leve_une_suspension_jamais_notee(): void
+    {
+        try {
+            (new KumoHttp('http://127.0.0.1:1', $this->stockage, $this->sources()))->executer(self::WS_A, 'reprise', ['accord' => true]);
+            $this->fail('moteur muet : aucun accord');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('kumo_injoignable', $e->getMessage());
+        }
+        $k = $this->demarrer();
+        file_put_contents($this->journal.'.susp', json_encode([self::WS_A.'.ip-1.192-0-2-1' => 'perdue', self::WS_B.'.ip-1.192-0-2-1' => 'de-b']));
+        $this->stockage->noterSuspension(self::WS_A, 'oubliee-au-redemarrage'); // 404
+        $this->assertSame(['levees' => 2], $k->executer(self::WS_A, 'reprise', ['accord' => true]));
+        $this->assertSame([self::WS_B.'.ip-1.192-0-2-1' => 'de-b'], json_decode((string) file_get_contents($this->journal.'.susp'), true));
+        $this->assertSame(['DELETE', 'GET', 'DELETE'], array_column($this->requetes(), 'methode'));
+    }
+
     public function test_reprise_de_b_ne_leve_pas_la_suspension_de_a(): void
     {
         $k = $this->demarrer();

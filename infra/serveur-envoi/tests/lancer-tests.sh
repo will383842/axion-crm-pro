@@ -127,8 +127,8 @@ if command -v lua5.4 >/dev/null && command -v php >/dev/null; then
 elif [[ -n "${CI:-}" ]]; then bad "ARRET arret_test.lua : lua5.4 et php exiges en CI"
 else echo "skip arret_test.lua (lua5.4 ou php absent)"; fi
 # Etat initial « rien d'arrete » : seulement a une vraie premiere installation. Faux docker : la liste des volumes, ou une panne.
-initial() ( # initial <nom> <attendu : ouvert|ferme> <preparation> [reconstruction]   ($d : dossier d'etat, $p : politique installee)
-  set +u; d="$(mktemp -d -p "$tmpd")/arret"; p="$d.lua"; volumes=""; docker() { [[ $volumes != panne ]] && echo "$volumes"; }
+initial() ( # initial <nom> <attendu : ouvert|ferme|intact> <preparation> [reconstruction]   ($d : dossier d'etat, $p : politique installee)
+  set +u; d="$(mktemp -d -p "$tmpd")/arret"; p="$d.lua"; faux_volumes=""; docker() { [[ $faux_volumes != panne ]] && echo "$faux_volumes"; }
   # shellcheck source=../lib/rendu.sh
   source "$D/lib/rendu.sh"; eval "$3"; avant="$(cat "$d/etat" 2>/dev/null)"
   (set -e; etat_initial "$d" "$p" "${4:-0}") >/dev/null 2>&1 || exit 1
@@ -138,8 +138,8 @@ initial() ( # initial <nom> <attendu : ouvert|ferme> <preparation> [reconstructi
 chk "ARRET installation : premiere fois -> rien d'arrete, meme sous umask 077" initial premiere ouvert 'umask 077'
 chk "ARRET installation : politique deja posee -> aucun etat, donc arrete" initial politique ferme ': >"$p"'
 chk "ARRET installation : dossier vide deja la -> arrete" initial dossier ferme 'mkdir "$d"'
-chk "ARRET installation : une file existe -> arrete" initial file ferme 'volumes=axion-envoi_kumo-spool'
-chk "ARRET installation : docker muet -> arrete" initial docker ferme 'volumes=panne'
+chk "ARRET installation : une file existe -> arrete" initial file ferme 'faux_volumes=axion-envoi_kumo-spool'
+chk "ARRET installation : docker muet -> arrete" initial docker ferme 'faux_volumes=panne'
 chk "ARRET installation : serveur reconstruit -> arrete" initial reconstruit ferme : 1
 chk "ARRET installation : relance -> etat existant intact, abime compris" initial relance intact 'mkdir "$d"; echo abime >"$d/etat"'
 # shellcheck disable=SC2016  # le texte des scripts, tel quel

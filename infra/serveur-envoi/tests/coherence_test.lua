@@ -17,6 +17,12 @@ local kumo = {
   end,
 }
 package.loaded.kumo = kumo
+local ouvrir = io.open
+io.open = function(chemin, mode) -- etat « rien d'arrete », pose par installer.sh : sans lui, toute file est fermee (arret_test.lua)
+  if chemin ~= '/var/lib/axion-arret/etat' then return ouvrir(chemin, mode) end
+  local f = io.tmpfile(); f:write 'axion-arret 1\nfin 0\n'; f:seek 'set'
+  return f
+end
 package.path = D .. '/kumomta/?.lua;' .. package.path
 dofile(D .. '/kumomta/init.lua')
 local etiquettes = require 'etiquettes'

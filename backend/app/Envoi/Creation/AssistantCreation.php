@@ -52,6 +52,9 @@ final class AssistantCreation
     /** Échéance globale de l'estimation (comptage du total + opposées), en secondes. */
     public const ECHEANCE_SECONDES = 3;
 
+    /** Temps accordé à tous les nombres de l'écran des cibles, en secondes ; au-delà, les suivants sont rendus nuls (non comptés). */
+    public const CIBLES_SECONDES = 6;
+
     /** Plafond de lignes examinées pour l'estimation : au-delà, 503 explicite plutôt qu'un chiffre inventé. */
     public const LIGNES_MAX = 200000;
 
@@ -709,7 +712,7 @@ final class AssistantCreation
         $requete = match (true) {
             $type === 'liste' && $numerique => DB::table('listes_manuelles_membres as m')
                 ->leftJoin('contacts', 'contacts.id', '=', 'm.contact_id')
-                ->leftJoin('companies', 'companies.id', '=', DB::raw('COALESCE(m.company_id, contacts.company_id)'))
+                ->leftJoin('companies', 'companies.id', '=', DB::raw('CASE WHEN m.company_id IS NOT NULL THEN m.company_id ELSE contacts.company_id END'))
                 ->where('m.workspace_id', $ws)->where('m.liste_id', (int) $reference)->whereNull('m.retire_le')
                 ->select(['m.id as cle', DB::raw('COALESCE(contacts.email, companies.email_generic) as email'), DB::raw('NULL as email2'), 'companies.siren as siren']),
             $type === 'audience' && $numerique => DB::table('audience_members as m')->join('companies', 'companies.id', '=', 'm.company_id')
@@ -831,6 +834,19 @@ final class AssistantCreation
         }));
     }
 
+    /** Pour l'écran des cibles seulement : null (jamais zéro) quand le nombre n'a pas pu être compté à temps. Toute autre erreur est levée. */
+    private function compterSiPossible(string $ws, string $type, string $reference, int|float $echeance): ?int
+    {
+        if ($this->maintenant() > $echeance) {
+            return null;
+        }
+        try {
+            return $this->compter($ws, $type, $reference);
+        } catch (QueryException $e) {
+            return $e->getCode() === '57014' ? null : throw $e;
+        }
+    }
+
     /** À appeler dans une transaction déjà ouverte (et un contexte d'espace posé). */
     private function compterDansTransaction(string $ws, string $type, string $reference): int
     {
@@ -839,7 +855,8 @@ final class AssistantCreation
         return match (true) {
             $type === 'liste' && $numerique => DB::table('listes_manuelles_membres')->where('workspace_id', $ws)->where('liste_id', (int) $reference)->whereNull('retire_le')->count(),
             $type === 'audience' && $numerique => DB::table('audience_members')->where('workspace_id', $ws)->where('audience_id', (int) $reference)->count(),
-            $type === 'etiquette' => DB::table('company_tag')->join('tags', 'tags.id', '=', 'company_tag.tag_id')->where('tags.workspace_id', $ws)->where('tags.slug', $reference)->count(),
+            // L'étiquette d'abord, puis ses fiches par son identifiant : sans jointure, une étiquette très répandue se compte par l'index.
+            $type === 'etiquette' => ($tag = DB::table('tags')->where('workspace_id', $ws)->where('slug', $reference)->value('id')) === null ? 0 : DB::table('company_tag')->where('tag_id', $tag)->count(),
             $type === 'carnet' && $numerique => DB::table('companies')->where('workspace_id', $ws)->where('id', (int) $reference)->count(),
             $type === 'tous' => DB::table('companies')->where('workspace_id', $ws)->whereNull('deleted_at')->count(),
             default => 0,
@@ -1143,6 +1160,7 @@ final class AssistantCreation
         return WorkspaceContext::run($ws, function () use ($ws, $recherche, $entreprise, $audience): array {
             $filtre = fn ($q, string $col) => $recherche === null || $recherche === '' ? $q : $q->where($col, 'ilike', '%' . addcslashes($recherche, '%_\\') . '%');
             $sortie = [];
+            $echeance = $this->maintenant() + self::CIBLES_SECONDES * 1_000_000_000;
             // B8-D : l'audience demandée (chiffres seulement) est TOUJOURS proposée, en tête, même hors des 50 premières par nom ;
             // hors espace, supprimée ou inactive : ignorée sans erreur (aucun oracle d'existence entre espaces).
             $demandee = null;
@@ -1154,7 +1172,7 @@ final class AssistantCreation
             }
             $listes = $filtre(DB::table('listes_manuelles')->where('workspace_id', $ws)->whereNull('deleted_at'), 'nom')->orderBy('nom')->limit(50)->get(['id', 'nom']);
             foreach ($listes as $l) {
-                $n = $this->compter($ws, 'liste', (string) $l->id);
+                $n = $this->compterSiPossible($ws, 'liste', (string) $l->id, $echeance);
                 $sortie[] = ['type' => 'liste', 'reference' => (string) $l->id, 'libelle' => $l->nom, 'total' => $n, 'joignables' => null];
             }
             $audiences = $filtre(DB::table('email_audiences')->where('workspace_id', $ws)->whereNull('deleted_at')->where('is_active', true), 'name')->orderBy('name')->limit(50)->get(['id', 'name', 'member_count']);
@@ -1167,7 +1185,7 @@ final class AssistantCreation
             }
             $etiquettes = $filtre(DB::table('tags')->where('workspace_id', $ws), 'name')->orderBy('name')->limit(50)->get(['slug', 'name']);
             foreach ($etiquettes as $t) {
-                $n = $this->compter($ws, 'etiquette', $t->slug);
+                $n = $this->compterSiPossible($ws, 'etiquette', $t->slug, $echeance);
                 $sortie[] = ['type' => 'etiquette', 'reference' => $t->slug, 'libelle' => $t->name, 'total' => $n, 'joignables' => null];
             }
             if ($entreprise !== null && ctype_digit($entreprise) && strlen($entreprise) < 18) {

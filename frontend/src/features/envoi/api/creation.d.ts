@@ -535,7 +535,8 @@ export interface components {
             /** @description Présent pour un segment. Vrai pendant son calcul, ou si le dernier n'est pas allé au bout ; `total` est alors incomplet et l'estimation répond 409 `segment_incomplet`. */
             provisoire?: boolean;
             reference: string;
-            total: number;
+            /** @description Nul = pas compté à temps (étiquette très répandue) ; la cible reste proposable, et ce n'est jamais un zéro. */
+            total: number | null;
             type: components["schemas"]["TypeCible"];
         };
         /** @description Contenu d'une étape. Étape 1 : `nom`, `cible`, `reseau`, `exclure_deja_recus` ; étape 2 : `sequence`, `repli` ; étape 3 : `depart_immediat`, `debut_le`, `jours`, `heures`, `boites`, `plafond_jour` ; étapes 4 et 5 : rien. Une clé d'une autre étape est refusée (422), jamais ignorée. Campagne `a_valider` : 409 `campagne_figee`, sauf pour son auteur quand la date de départ est passée ; l'étape enregistrée la rend alors au brouillon et les codes déjà envoyés ne servent plus. */

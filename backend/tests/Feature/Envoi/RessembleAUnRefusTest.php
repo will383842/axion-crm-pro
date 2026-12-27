@@ -255,7 +255,7 @@ test('un cycle ne cherche les autres fiches qu\'une fois, et un collègue n\'est
     array_map(fn (int $id): string => rurInscrire($this, $id), [$c, $collegue]);
     $lectures = 0;
     DB::listen(function ($q) use (&$lectures): void {
-        $lectures += str_contains($q->sql, 'FROM contacts') && str_contains($q->sql, 'phone !~') ? 1 : 0;
+        $lectures += str_contains($q->sql, 'contacts_portant_identite') ? 1 : 0;
     });
 
     expect(rurCycle($this))->toEqualCanonicalizing([Sequenceur::REFUSE => 1, Sequenceur::ENVOYE => 1])->and($lectures)->toBe(1);

@@ -7,6 +7,7 @@ use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Chauffe\GardeChauffe;
 use App\Envoi\Chauffe\ResolveurEnMemoire;
 use App\Envoi\Depot\DepotSocleDb;
+use App\Envoi\EmpreinteTemoin;
 use App\Envoi\Imap\ClasseRetour;
 use App\Envoi\Imap\RecepteurRetoursFreins;
 use App\Envoi\Imap\RetourDetecte;
@@ -113,6 +114,8 @@ test('relève des témoins de bout en bout : notre message en indésirables => d
     config(['envoi.cle_empreinte' => 'cle-de-test-seulement']);
     $id = ($this->semer)(10);
     app(DepotAccesTemoins::class)->poser($this->ws, 'gmail', 'temoin@example.test', 'mdp-de-test');
+    // La relève ne lit que les accès d'un témoin INSCRIT.
+    WorkspaceContext::run($this->ws, fn () => DB::table('envoi_temoins')->insert(['workspace_id' => $this->ws, 'fournisseur' => 'gmail', 'empreinte' => (string) EmpreinteTemoin::pourDecision('temoin@example.test')]));
     WorkspaceContext::run($this->ws, function () use ($id) {
         DB::table('envoi_injections_smtp')->insert(['workspace_id' => $this->ws, 'boite_id' => $this->boite, 'id_injection' => $id, 'cle_idempotence' => 'zz-' . $id]);
         DB::table('envoi_messages_envoyes')->insert([

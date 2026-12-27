@@ -258,7 +258,7 @@ function t2Dossier(string $etat, string $nom): LecteurBoite&DossierVerifiable
 }
 
 test('un dossier en panne et un autre lisible : panne, aucune preuve ; un dossier ABSENT passe au suivant', function (string $premier, int $preuves) {
-    $etats = ['Spam' => $premier, 'Junk' => 'ok', 'Courrier indésirable' => 'absent', 'Bulk' => 'ok', 'Bulk Mail' => 'absent', '[Gmail]/Spam' => 'ok', '[Gmail]/Courrier indésirable' => 'absent'];
+    $etats = ['Spam' => $premier, 'Junk' => 'ok', 'Courrier indésirable' => 'absent', 'Bulk' => 'ok', 'Bulk Mail' => 'absent', '[Gmail]/Spam' => 'ok', '[Gmail]/Courrier indésirable' => 'absent', '[Gmail]/Pourriel' => 'absent'];
     t2Relever($this->ws, new LecteurIndesirablesWebklex(fn (AccesTemoin $a, string $d): LecteurBoite => t2Dossier($etats[$d], $d)));
     expect(t2Preuves($this->ws))->toHaveCount($preuves);
 })->with(['panne chez Orange' => ['panne', 3], 'absent chez Orange' => ['absent', 4]]);
@@ -306,8 +306,8 @@ test('remplacement puis relève : l’ancienne boîte n’est jamais ouverte, au
         ->and(t2Point($this->ws)->fait)->toBeTrue();
 })->with(['ancien accès lisible' => [false], 'ancien accès indéchiffrable' => [true]]);
 
-/** Lecture réelle d'un témoin Orange sur le faux serveur. @param list<string> $dossiers */
-function t2LireSurLeFil(array $dossiers): array
+/** Lecture réelle d'un témoin (Orange par défaut) sur le faux serveur. @param list<string> $dossiers */
+function t2LireSurLeFil(array $dossiers, string $fournisseur = 'orange', string $hote = 'imap.orange.fr'): array
 {
     FauxServeurImap::reinitialiser();
     FauxServeurImap::$dossiers = ['(\\HasNoChildren) "/" "INBOX"', ...$dossiers];
@@ -317,7 +317,7 @@ function t2LireSurLeFil(array $dossiers): array
         $d,
         fn () => new FauxProtocoleImap(Config::make()),
     ));
-    $lecteur->messageIdsEnIndesirables(new AccesTemoin('ws', 'orange', 'imap.orange.fr', 'temoin@boites.example.test', 'p', 'e'), new DateTimeImmutable('2026-12-01'));
+    $lecteur->messageIdsEnIndesirables(new AccesTemoin('ws', $fournisseur, $hote, 'temoin@boites.example.test', 'p', 'e'), new DateTimeImmutable('2026-12-01'));
     $ouverts = [];
     foreach (FauxServeurImap::commandes() as $c) {
         if (preg_match('/^EXAMINE "(.*)"$/', $c, $m) === 1) {
@@ -353,6 +353,11 @@ test('une ligne de dossier non lisible n’est pas ouverte', function (string $d
     expect(t2LireSurLeFil([t2Ligne('Junk'), t2Ligne('Spam', $drapeau)]))->toBe(['Junk']);
 })->with(['\\Noselect', '\\NonExistent']);
 
+test('Gmail en français du Canada : le dossier « Pourriel » est lu', function (string $fournisseur) {
+    $lus = t2LireSurLeFil([t2Ligne('[Gmail]/Pourriel', '\\HasNoChildren \\Junk')], $fournisseur, 'imap.gmail.com');
+    expect($lus)->toBe(['[Gmail]/Pourriel']);
+})->with(['gmail', 'google_workspace']);
+
 test('doute sur la liste des dossiers : panne', function (array $dossiers, string $message) {
     expect(fn () => t2LireSurLeFil($dossiers))->toThrow(RuntimeException::class, $message);
 })->with([
@@ -380,3 +385,20 @@ test('panne de plus de 7 jours : avertissement au journal', function (int $recul
     t2Relever($this->ws);
     $fois === 0 ? Log::shouldNotHaveReceived('warning') : Log::shouldHaveReceived('warning')->times($fois);
 })->with(['7 jours' => [7, 0], '8 jours' => [8, 4]]);
+
+test('panne de plus de 7 jours qui dure : rien pendant la panne, puis un seul avertissement par témoin à la reprise', function () {
+    t2Horloge('2026-12-20 12:00:00');
+    AccordFeuVert::prouverLectures($this->ws, 9);
+    $panne = new LecteurIndesirablesMemoire;
+    foreach (['gmail', 'google_workspace', 'yahoo', 'orange'] as $f) {
+        $panne->mettreEnPanne($f);
+    }
+    Log::spy();
+    foreach ([1, 2, 3] as $passage) {
+        expect(t2Relever($this->ws, $panne)['pannes'])->toBe(4);
+    }
+    Log::shouldNotHaveReceived('warning');
+    t2Relever($this->ws);
+    t2Relever($this->ws);
+    Log::shouldHaveReceived('warning')->times(4);
+});

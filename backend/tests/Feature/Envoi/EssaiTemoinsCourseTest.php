@@ -10,6 +10,7 @@ use App\Envoi\EmpreinteTemoin;
 use App\Envoi\FeuVert\DecisionFeuVert;
 use App\Envoi\JourEnvoi;
 use App\Envoi\Temoins\DepotAccesTemoins;
+use App\Envoi\Temoins\RemplacementTemoin;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
@@ -110,6 +111,13 @@ function etcProuverLeReste(string $ws): void
     EspaceTemoins::prouver($ws, 'manuel.bouton_desabonner');
     EspaceTemoins::prouver($ws, 'manuel.rapports_dmarc');
 }
+
+test('remplacement réussi, hors de toute transaction englobante : `lock_timeout` retrouve sa valeur', function () {
+    $reglage = fn (): string => (string) DB::selectOne('SHOW lock_timeout')->lock_timeout;
+    $avant = $reglage();
+    app(RemplacementTemoin::class)->remplacer($this->ws, 'gmail', 'nouveau@boites.example.test', 'testeur');
+    expect(DB::transactionLevel())->toBe(0)->and($reglage())->toBe($avant);
+});
 
 test('sans course : les six témoins sont servis sous le rôle applicatif', function () {
     $r = etcFinir(etcLancer($this));

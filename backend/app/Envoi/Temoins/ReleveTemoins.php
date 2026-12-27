@@ -95,10 +95,11 @@ final class ReleveTemoins
             }
             $bilan['temoins']++;
             try {
-                $ids = $this->lecteur->messageIdsEnIndesirables($acces, $this->depuis($ws, $acces, $maintenant));
+                $trou = false;
+                $ids = $this->lecteur->messageIdsEnIndesirables($acces, $this->depuis($ws, $acces, $maintenant, $trou));
                 $nos = $this->nosMessages($ws, $acces, $ids);
                 if ($nos === []) {
-                    $this->prouver($ws, $acces, $maintenant);
+                    $this->prouver($ws, $acces, $maintenant, $trou);
 
                     continue;
                 }
@@ -111,7 +112,7 @@ final class ReleveTemoins
                 $this->ecrireJournee($ws, $jour, $acces->fournisseur);
                 $bilan['indesirables']++;
                 $bilan['fournisseurs'][] = $acces->fournisseur;
-                $this->prouver($ws, $acces, $maintenant);
+                $this->prouver($ws, $acces, $maintenant, $trou);
             } catch (Throwable $e) {
                 $bilan['pannes']++;
                 Log::error('[ENVOI] relève des témoins impossible pour un témoin.', ['exception' => $e::class, 'fournisseur' => $acces->fournisseur]);
@@ -119,8 +120,11 @@ final class ReleveTemoins
         }
     }
 
-    /** Le plus ancien de « il y a 48 h » et « début du jour de la dernière preuve de ce témoin, tous accès confondus » (7 jours au plus). */
-    private function depuis(string $ws, AccesTemoin $acces, DateTimeImmutable $maintenant): DateTimeImmutable
+    /**
+     * Le plus ancien de « il y a 48 h » et « début du jour de la dernière preuve de ce témoin, tous accès confondus » (7 jours au plus).
+     * `$trou` devient vrai quand cette preuve est plus ancienne : des jours ne seront pas relus.
+     */
+    private function depuis(string $ws, AccesTemoin $acces, DateTimeImmutable $maintenant, bool &$trou): DateTimeImmutable
     {
         $dernier = WorkspaceContext::run($ws, fn () => DB::table('envoi_journal_commandes')
             ->where('workspace_id', $ws)->where('commande', self::PREUVE)
@@ -128,9 +132,7 @@ final class ReleveTemoins
                 ->where('workspace_id', $ws)->where('empreinte_temoin', $acces->empreinteTemoin))
             ->max('jour'));
         $depuis = $maintenant->modify(self::FENETRE);
-        if ($dernier !== null && (string) $dernier < JourEnvoi::de($maintenant->modify(self::FENETRE_MAX))->format('Y-m-d')) {
-            Log::warning('[ENVOI] relève des témoins : plus de 7 jours sans lecture, les jours les plus anciens ne sont pas relus.', ['fournisseur' => $acces->fournisseur]);
-        }
+        $trou = $dernier !== null && (string) $dernier < JourEnvoi::de($maintenant->modify(self::FENETRE_MAX))->format('Y-m-d');
         if ($dernier === null) {
             return $depuis;
         }
@@ -138,7 +140,7 @@ final class ReleveTemoins
         return max(min($depuis, new DateTimeImmutable((string) $dernier, new DateTimeZone(JourEnvoi::FUSEAU))), $maintenant->modify(self::FENETRE_MAX));
     }
 
-    private function prouver(string $ws, AccesTemoin $acces, DateTimeImmutable $maintenant): void
+    private function prouver(string $ws, AccesTemoin $acces, DateTimeImmutable $maintenant, bool $trou): void
     {
         $jour = JourEnvoi::de($maintenant);
         $deja = WorkspaceContext::run($ws, fn (): bool => DB::table('envoi_journal_commandes')
@@ -146,6 +148,10 @@ final class ReleveTemoins
             ->whereRaw("details::jsonb ->> 'acces' = ?", [(string) $acces->numero])->exists());
         if (! $deja) {
             app(DepotSocle::class)->journaliser($ws, self::PREUVE, self::AUTEUR, ['acces' => $acces->numero, 'fournisseur' => $acces->fournisseur], $jour);
+            // Une seule fois, à la reprise : la preuve écrite, le trou n'existe plus aux passages suivants.
+            if ($trou) {
+                Log::warning('[ENVOI] relève des témoins : plus de 7 jours sans lecture, les jours les plus anciens ne sont pas relus.', ['fournisseur' => $acces->fournisseur]);
+            }
         }
     }
 

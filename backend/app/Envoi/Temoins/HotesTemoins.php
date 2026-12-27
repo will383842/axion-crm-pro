@@ -24,8 +24,8 @@ final class HotesTemoins
 
     /** @var array<string, array{hote: string, dossiers: list<string>, pause: string, lecture: string}> */
     public const LISTE = [
-        'gmail' => ['hote' => 'imap.gmail.com', 'dossiers' => ['[Gmail]/Spam', '[Gmail]/Courrier indésirable'], 'pause' => Fournisseur::GMAIL, 'lecture' => self::AUTOMATIQUE],
-        'google_workspace' => ['hote' => 'imap.gmail.com', 'dossiers' => ['[Gmail]/Spam', '[Gmail]/Courrier indésirable'], 'pause' => Fournisseur::GMAIL, 'lecture' => self::AUTOMATIQUE],
+        'gmail' => ['hote' => 'imap.gmail.com', 'dossiers' => ['[Gmail]/Spam', '[Gmail]/Courrier indésirable', '[Gmail]/Pourriel'], 'pause' => Fournisseur::GMAIL, 'lecture' => self::AUTOMATIQUE],
+        'google_workspace' => ['hote' => 'imap.gmail.com', 'dossiers' => ['[Gmail]/Spam', '[Gmail]/Courrier indésirable', '[Gmail]/Pourriel'], 'pause' => Fournisseur::GMAIL, 'lecture' => self::AUTOMATIQUE],
         'outlook_com' => ['hote' => 'outlook.office365.com', 'dossiers' => ['Junk', 'Junk Email', 'Courrier indésirable'], 'pause' => Fournisseur::MICROSOFT, 'lecture' => self::HUMAINE],
         'microsoft_365' => ['hote' => 'outlook.office365.com', 'dossiers' => ['Junk', 'Junk Email', 'Courrier indésirable'], 'pause' => Fournisseur::MICROSOFT, 'lecture' => self::HUMAINE],
         'yahoo' => ['hote' => 'imap.mail.yahoo.com', 'dossiers' => ['Bulk', 'Bulk Mail'], 'pause' => Fournisseur::AUTRE, 'lecture' => self::AUTOMATIQUE],

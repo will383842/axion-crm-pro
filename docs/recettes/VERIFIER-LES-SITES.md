@@ -37,6 +37,8 @@ Seul le lot en cours est à refaire.
 Vérifier ensuite avec `etat`. Un passage lancé à la main sur le serveur n'est pas touché.
 
 ## 5. Recalcul ensuite
+La vérification recalcule au fil de l'eau la joignabilité des fiches qu'elle vérifie. Le recalcul général qui
+suit reste conseillé (il rattrape un recalcul en panne ou plafonné), mais n'est plus indispensable.
 Quand la vérification est finie : `commande` = `joignabilite`, d'abord sans confirmation (à blanc, au premier
 plan), puis avec `OUI` (détaché). `limite`, `segment` et `heure` n'ont pas d'effet sur le recalcul.
 S'il est coupé, le relancer : il reprend du début, sans réécrire ce qui n'a pas changé.

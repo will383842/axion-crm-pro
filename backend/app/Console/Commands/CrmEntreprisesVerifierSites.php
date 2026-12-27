@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Console\Concerns\ArretSurSignal;
 use App\Crm\Collecte\JournaliseLaCommande;
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Sites\CurseurTraitement;
@@ -327,6 +328,7 @@ class CrmEntreprisesVerifierSites extends Command
     private function traiterPaquet(array $fiches, DomainFinderService $finder, LecturePageAccueil $lecteur, string $cle, bool $dryRun): void
     {
         $delta = [];
+        $verifiees = [];
 
         // 1. La page d'accueil (réseau HORS transaction).
         $aLire = [];
@@ -424,6 +426,10 @@ class CrmEntreprisesVerifierSites extends Command
                     continue;
                 }
                 [$statut, , $preuve] = $f->decision;
+                // Le seul verdict qui change ici : la fiche, douteuse, devient vérifiée.
+                if ($statut === SiteMedia::VERIFIE && ! $dryRun) {
+                    $verifiees[] = (int) $f->id;
+                }
                 match ($statut) {
                     SiteMedia::VERIFIE => $this->compter($delta, $preuve === VerificationSite::PREUVE_MENTIONS ? 'verifies_mentions' : 'verifies_accueil'),
                     SiteMedia::NON_CONFORME => $this->compter($delta, 'non_conformes'),
@@ -434,6 +440,7 @@ class CrmEntreprisesVerifierSites extends Command
             if (! $dryRun) {
                 CurseurTraitement::ecrire($this->workspaceId, $cle, (int) $fiches[count($fiches) - 1]->id);
                 DB::commit();
+                RecalculCible::fiches($verifiees, $this->workspaceId);
             }
         } catch (Throwable $e) {
             if (! $dryRun) {

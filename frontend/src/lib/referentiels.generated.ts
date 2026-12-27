@@ -274,7 +274,7 @@ export const PREFIXE_ETIQUETTE_METIER = "metier-";
 
 /** Joignabilité calculée — `companies.joignabilite`, `contacts.joignabilite`. */
 export const JOIGNABILITES = [
-  { code: "email_valide", libelle: "E-mail et site vérifiés" },
+  { code: "email_valide", libelle: "E-mail vérifié, site non douteux" },
   { code: "email_partage", libelle: "E-mail partagé (cabinet, domiciliation) — exclu par défaut" },
   { code: "email_non_verifie", libelle: "Adresse ou site non vérifié : ne part pas" },
   { code: "email_personnel", libelle: "E-mail personnel (jamais en campagne)" },

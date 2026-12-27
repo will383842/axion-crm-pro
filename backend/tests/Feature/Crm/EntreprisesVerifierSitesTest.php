@@ -29,6 +29,7 @@
  * noms « ZZ », SIREN 94xxxxxxx, domaines en `.test`.
  */
 
+use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Sites\CurseurTraitement;
 use App\Crm\Sites\SiteFiable;
@@ -42,9 +43,11 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Tests\Support\DoublonsFixtures as F;
+use Tests\Support\FicheJoignable;
 use Tests\Support\StatistiquesPlanStables;
 use Tests\TestCase;
 
@@ -164,7 +167,8 @@ function evsEstNonVerifie(int $id): bool
 }
 
 test('page d accueil portant le SIREN → vérifié ; seule metadata.site_entreprise est écrite', function () {
-    $id = evsFiche($this->espace, 'zz-siren.test', 'ZZ BOULANGERIE FICTIVE');
+    // État déjà calculé : le recalcul qui suit le verdict le confirme, sans rien écrire d'autre.
+    $id = evsFiche($this->espace, 'zz-siren.test', 'ZZ BOULANGERIE FICTIVE', ['joignabilite' => Joignabilite::SANS_CONTACT]);
     $avant = evsEmpreinte($id);
     $siren = evsSiren($id);
     evsReseau(['https://zz-siren.test/' => evsPage('Accueil', 'Pain et viennoiseries.', 'SARL au capital de 1 000 € — RCS ZZVILLE ' . chunk_split($siren, 3, ' '))]);
@@ -677,6 +681,39 @@ test('R9 — le SIREN d une AUTRE entreprise ne prouve rien ; un SIREN écrit av
 test('journal d interruption : la classe de l exception seulement, jamais son message (SQL et valeurs)', function () {
     expect((string) file_get_contents(app_path('Console/Commands/CrmEntreprisesVerifierSites.php')))
         ->not->toContain("['exception' => \$interruption]");
+});
+
+// ── La joignabilité enregistrée suit le verdict ─────────────────────────────
+
+test('joignabilité : seule la fiche devenue vérifiée est recalculée ; à blanc, aucune', function () {
+    $prouvee = evsFiche($this->espace, 'zz-suivi.test', 'ZZ SUIVIE', FicheJoignable::attributs('contact@zz-suivi.test', Joignabilite::EMAIL_NON_VERIFIE));
+    // Reste douteuse : son état (volontairement faux) n'est pas relu.
+    $douteuse = evsFiche($this->espace, 'zz-reste.test', 'ZZ RESTE', FicheJoignable::attributs('contact@zz-reste.test', Joignabilite::EMAIL_VALIDE));
+    evsReseau([
+        'https://zz-suivi.test/' => evsPage('Accueil', 'SIREN ' . evsSiren($prouvee)),
+        'https://zz-reste.test/' => evsPage('Accueil', 'Sans numéro.'),
+    ]);
+
+    evsLancer(['--dry-run' => true]);
+    expect(FicheJoignable::etat($prouvee))->toBe(Joignabilite::EMAIL_NON_VERIFIE);
+
+    expect(evsLancer()['code'])->toBe(0)
+        ->and(FicheJoignable::etat($prouvee))->toBe(Joignabilite::EMAIL_VALIDE)
+        ->and(FicheJoignable::etat($douteuse))->toBe(Joignabilite::EMAIL_VALIDE);
+});
+
+test('joignabilité : un recalcul en panne garde le verdict et le curseur, sans message au journal', function () {
+    $id = evsFiche($this->espace, 'zz-panne.test', 'ZZ PANNE', FicheJoignable::attributs('contact@zz-panne.test', Joignabilite::EMAIL_NON_VERIFIE));
+    evsReseau(['https://zz-panne.test/' => evsPage('Accueil', 'SIREN ' . evsSiren($id))]);
+    config(['queue.default' => 'zz-file-absente']);
+    $journal = Log::spy();
+
+    expect(evsLancer()['code'])->toBe(0)
+        ->and(evsMarqueur($id)['statut'] ?? null)->toBe(SiteMedia::VERIFIE)
+        ->and(CurseurTraitement::lire($this->espace, VerificationSite::cleCurseur(null, null)))->toBe($id)
+        ->and(FicheJoignable::etat($id))->toBe(Joignabilite::EMAIL_NON_VERIFIE);
+    $journal->shouldHaveReceived('warning')->withArgs(static fn (string $message, array $contexte = []): bool => str_starts_with($message, 'Joignabilité')
+        && array_keys($contexte) === ['genre', 'exception'])->once();
 });
 
 // ── Sous le rôle de production ──────────────────────────────────────────────

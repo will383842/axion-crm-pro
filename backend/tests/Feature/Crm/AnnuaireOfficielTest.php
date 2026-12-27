@@ -27,6 +27,7 @@ use App\Crm\Annuaire\EnrichissementAnnuaire;
 use App\Crm\Annuaire\OrganismeAnnuaire;
 use App\Crm\Annuaire\SourceAnnuaire;
 use App\Crm\FichesProtegees;
+use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Propositions\PropositionImpossible;
 use App\Crm\Propositions\Propositions;
 use App\Crm\Sites\QuarantaineSite;
@@ -45,6 +46,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\Support\DoublonsFixtures as F;
+use Tests\Support\FicheJoignable;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -858,3 +860,16 @@ test('un rebond ferme l’ADRESSE, connue ou de l’annuaire, pas la fiche ; une
     'plainte' => [ListeSuppression::PLAINTE, false],
     'décision humaine' => [ListeSuppression::MANUEL, false],
 ]);
+
+test('joignabilité : un site deviné confirmé par l’annuaire recalcule la fiche, pas à blanc', function () {
+    $ws = F::espace('zz-annuaire');
+    $a = annuaireFiche($ws, 'ZZ CONFIRMEE', FicheJoignable::attributs('accueil@zz-a.test', Joignabilite::EMAIL_NON_VERIFIE)
+        + ['website' => 'https://www.zz-a.test', 'website_method' => 'guess']);
+    annuaireSource([annuaireOrganisme('zz-1', ['siret' => $a['siret']], null, null, 'https://www.zz-a.test')]);
+
+    annuaireLancer($ws, ['--dry-run' => true]);
+    expect(FicheJoignable::etat($a['id']))->toBe(Joignabilite::EMAIL_NON_VERIFIE);
+
+    annuaireLancer($ws);
+    expect(FicheJoignable::etat($a['id']))->toBe(Joignabilite::EMAIL_VALIDE);
+});

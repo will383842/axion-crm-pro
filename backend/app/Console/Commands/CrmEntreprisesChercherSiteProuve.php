@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Crm\FichesProtegees;
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Presse\SiteMedia;
@@ -368,6 +369,7 @@ class CrmEntreprisesChercherSiteProuve extends Command
 
         // 3. Écrire, dans UNE transaction par paquet, avec le curseur. À blanc :
         // AUCUNE écriture, ni transaction — un `SELECT count(*)` au même WHERE.
+        $verifiees = [];
         if (! $dryRun) {
             DB::beginTransaction();
         }
@@ -405,10 +407,15 @@ class CrmEntreprisesChercherSiteProuve extends Command
                 foreach ($f->compteurs as $c) {
                     $this->compter($delta, $c);
                 }
+                // La fiche, douteuse jusqu'ici, devient vérifiée.
+                if (! $dryRun && in_array($f->ecriture[1]['statut'] ?? null, SiteFiable::STATUTS_VERIFIES, true)) {
+                    $verifiees[] = (int) $f->id;
+                }
             }
             if (! $dryRun) {
                 CurseurTraitement::ecrire($this->workspaceId, $cle, $dernier);
                 DB::commit();
+                RecalculCible::fiches($verifiees, $this->workspaceId);
             }
         } catch (Throwable $e) {
             if (! $dryRun) {

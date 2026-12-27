@@ -131,7 +131,7 @@ final class Joignabilite
 
     /** @var array<string, string> libellés (exportés vers l'écran) */
     public const LIBELLES = [
-        self::EMAIL_VALIDE => 'E-mail et site vérifiés',
+        self::EMAIL_VALIDE => 'E-mail vérifié, site non douteux',
         self::EMAIL_PARTAGE => 'E-mail partagé (cabinet, domiciliation) — exclu par défaut',
         self::EMAIL_NON_VERIFIE => 'Adresse ou site non vérifié : ne part pas',
         self::EMAIL_PERSONNEL => 'E-mail personnel (jamais en campagne)',

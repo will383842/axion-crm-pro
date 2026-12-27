@@ -15,6 +15,7 @@ use App\Crm\Origines\RequetesOrigines;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Envoi\Gardes\AdressesClientes;
 use App\Envoi\Gardes\EnvoiAutorise;
+use App\Envoi\Gardes\RessembleAUnRefus;
 use App\Envoi\Information\EligibiliteInformation;
 use App\Envoi\Reponses\ValidationsExpediteur;
 use App\Envoi\Sequence\Evenement;
@@ -69,7 +70,7 @@ final class SelectionDestinataires
     public const DEJA_REPONDU = 'deja_repondu';
 
     public const MOTIFS = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', self::DEJA_REPONDU, 'doublon',
-        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, self::INFORMATION_A_DONNER, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', 'hors_reseau'];
+        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, self::INFORMATION_A_DONNER, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', RessembleAUnRefus::MOTIF, 'hors_reseau'];
 
     public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', self::DEJA_REPONDU, 'doublon', DementiPresentation::MOTIF]; // ordre strict
 
@@ -339,6 +340,20 @@ final class SelectionDestinataires
         }
         $ex = $this->lireExclusions($ws, $candidats, $sirens, $idsEntreprises, $replis);
 
+        // Jugé en DERNIER, sur les seuls candidats qui seraient retenus : une lecture de la table des contacts pour tout le lot.
+        $libres = [];
+        foreach ($unites as $u) {
+            foreach ($u['candidats'] ?? [] as $c) {
+                if ($this->motifCandidat($c, $u, $ex, isset($opposes[$c['contact_id']])) === null) {
+                    $libres[] = (int) $c['contact_id'];
+                }
+            }
+            if (isset($u['repli']) && $this->motifRepli($u['repli'], $u, $ex) === null) {
+                $libres[] = (int) $u['repli']['contact_id'];
+            }
+        }
+        $ex['ressemblent'] = $this->ressemblent($ws, $libres);
+
         $retenus = [];
         $vus = [];
         foreach ($unites as $u) {
@@ -349,7 +364,7 @@ final class SelectionDestinataires
             $motifs = [];
             $actifs = []; // éléments de « Exclure aussi » qui écartent, seuls, une adresse de cette unité
             foreach ($u['candidats'] as $c) {
-                $m = $this->motifPrioritaire($c, $u, $ex, isset($opposes[$c['contact_id']])) ?? self::motifSegment($c, $ex) ?? ($c['exclu'] !== [] ? 'saisies' : null) ?? self::motifInformation($c, $ex);
+                $m = $this->motifCandidat($c, $u, $ex, isset($opposes[$c['contact_id']]));
                 foreach ($m === 'saisies' ? $c['exclu'] : [] as $i) {
                     $actifs[(int) $i] = true;
                 }
@@ -593,7 +608,45 @@ final class SelectionDestinataires
             ?? ($c['exclu'] !== [] ? 'saisies' : null)
             ?? (($ex['repli_passe'][$c['entreprise_id']] ?? false) ? 'deja_en_sequence' : null)
             ?? (($ex['partagees'][QualificationEmail::normaliser($c['email'])] ?? false) ? 'sans_contact' : null)
-            ?? self::motifInformation($c, $ex);
+            ?? self::motifInformation($c, $ex)
+            ?? self::motifRessemblance($c, $ex);
+    }
+
+    /**
+     * @param  array<string, mixed>  $c
+     * @param  array<string, mixed>  $u
+     * @param  array<string, mixed>  $ex
+     */
+    private function motifCandidat(array $c, array $u, array $ex, bool $personneOpposee): ?string
+    {
+        return $this->motifPrioritaire($c, $u, $ex, $personneOpposee) ?? self::motifSegment($c, $ex) ?? ($c['exclu'] !== [] ? 'saisies' : null)
+            ?? self::motifInformation($c, $ex) ?? self::motifRessemblance($c, $ex);
+    }
+
+    /**
+     * Doute d'identité avec une personne qui a refusé : compté à part, jamais comme une opposition.
+     *
+     * @param  array<string, mixed>  $c
+     * @param  array<string, mixed>  $ex
+     */
+    private static function motifRessemblance(array $c, array $ex): ?string
+    {
+        return isset($ex['ressemblent'][$c['contact_id']]) ? RessembleAUnRefus::MOTIF : null;
+    }
+
+    /**
+     * @param  list<int>  $contacts
+     * @return array<int, true>
+     */
+    private function ressemblent(string $ws, array $contacts): array
+    {
+        try {
+            return $contacts === [] ? [] : RessembleAUnRefus::lire($ws, $contacts)->retenus($contacts);
+        } catch (QueryException $e) {
+            throw $e->getCode() === '57014' ? SelectionRefusee::lectureTropLongue() : SelectionRefusee::lectureOppositionImpossible($e);
+        } catch (\Throwable $e) {
+            throw SelectionRefusee::lectureOppositionImpossible($e);
+        }
     }
 
     /**
@@ -628,7 +681,7 @@ final class SelectionDestinataires
     /** @param list<string> $motifs non vide */
     private static function plusPrioritaire(array $motifs): string
     {
-        foreach ([...self::PRIORITE, self::SEGMENT_FERME, self::INFORMATION_A_DONNER] as $motif) {
+        foreach ([...self::PRIORITE, RessembleAUnRefus::MOTIF, self::SEGMENT_FERME, self::INFORMATION_A_DONNER] as $motif) {
             if (in_array($motif, $motifs, true)) {
                 return $motif;
             }

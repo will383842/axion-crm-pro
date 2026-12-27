@@ -353,6 +353,7 @@ test('REFUS — l une est la tête de réseau de l autre', function () {
 test('REFUS — homonymes aux e-mails différents', function () {
     DB::table('contacts')->where('id', $this->jumelleGarde)->update(['email' => 'autre@zz-omega.example.invalid']);
     dfRefusSansEcriture($this->ws, 'personnes_homonymes_en_conflit', $this->garde, $this->absorbee);
+    expect(RefusFusion::MESSAGES['personnes_homonymes_en_conflit'])->toContain('corrigez', 'ne fusionnez pas');
 });
 
 test('REFUS — homonymes aux téléphones différents', function () {

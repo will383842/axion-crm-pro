@@ -136,7 +136,7 @@ test('le conteneur branche la garde : sans aucune mesure, les trois familles s�
     expect(t4Familles($this->ws))->toBe(['gmail' => T4_MOTIF, 'microsoft' => T4_MOTIF, 'autre' => T4_MOTIF]);
 });
 
-test('Microsoft trop vieux : Microsoft s’arrête, Gmail part, l’essai et la réponse à la main passent', function () {
+test('Microsoft trop vieux : Microsoft s’arrête, Gmail part, l’essai et la réponse à la main passent à la porte de chauffe', function () {
     t4Ouvrir($this->ws);
     t4ToutMesurer($this->ws, ['outlook_com']);
     t4Mesurer($this->ws, 'outlook_com', 4);

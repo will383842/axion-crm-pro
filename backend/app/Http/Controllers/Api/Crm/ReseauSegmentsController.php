@@ -24,6 +24,11 @@ class ReseauSegmentsController extends ConsoleController
 {
     private const SEUIL_AVERTISSEMENT = 10;
 
+    /** En-tête d'e-mail : ni caractère de contrôle, ni séparateur de ligne (U+2028) ou de paragraphe (U+2029). */
+    private const OBJET_UNE_LIGNE = '/\A[^\p{Cc}\x{2028}\x{2029}]*\z/u';
+
+    private const OBJET_PAS_UNE_LIGNE = 'L’objet tient sur une seule ligne, sans tabulation ni autre caractère de contrôle.';
+
     /** Objectif chiffré, obligation, avantage d'argent, IBAN, taux, palier ou commission : refusés. */
     private const CONTENU_INTERDIT = '/\b(objectifs?|quotas?|minimum|obligations?|obligatoires?|oblig[ée]e?s?|obligez|devez|devrez|devriez|tu dois|il faut|il faudra|atteindre|atteignez|primes?|bonus|cadeaux?|r[ée]compenses?|iban|taux|paliers?|commissions?|(?:êtes|es|est|sont|sommes|serez|sera|seront|reste[zs]?) tenue?s? d(?:e\b|[’\'])|attendue?s? de (?:vous|toi|chacun))\b/iu';
 
@@ -98,12 +103,19 @@ class ReseauSegmentsController extends ConsoleController
         return response()->json(['data' => $compte + ['flux' => PopulationsDemandees::flux('tous_les_apporteurs')[0]]]);
     }
 
-    /** Garde de contenu pendant la saisie : mêmes règles qu'à la validation, rien n'est écrit. */
+    /** Garde de contenu pendant la saisie : mêmes règles qu'à la validation (`champ` = objet : celles de l'objet), rien n'est écrit. */
     public function controle(Request $request): JsonResponse
     {
-        $v = $request->validate(['texte' => ['present', 'nullable', 'string', 'max:20000']]);
+        $v = $request->validate(['texte' => ['present', 'nullable', 'string', 'max:20000'], 'champ' => ['sometimes', 'in:objet']]);
+        $texte = (string) $v['texte'];
+        if (! isset($v['champ'])) {
+            return response()->json(['data' => ['refus' => self::passageInterdit($texte)]]);
+        }
+        if (preg_match(self::OBJET_UNE_LIGNE, $texte) !== 1) {
+            return response()->json(['data' => ['refus' => 'caractère de contrôle', 'motif' => self::OBJET_PAS_UNE_LIGNE]]);
+        }
 
-        return response()->json(['data' => ['refus' => self::passageInterdit((string) $v['texte'])]]);
+        return response()->json(['data' => ['refus' => self::refusObjet($texte), 'motif' => null]]);
     }
 
     public function valider(Request $request): JsonResponse
@@ -111,14 +123,12 @@ class ReseauSegmentsController extends ConsoleController
         $auteur = (string) ($request->user()->id ?? abort(401));
         $v = $request->validate([
             'nom' => ['required', 'string', 'max:200'],
-            // En-tête d'e-mail : aucun caractère de contrôle. Une chaîne illisible (UTF-8 invalide) est refusée aussi.
-            'objet' => ['required', 'string', 'max:300', 'regex:/\A\P{Cc}*\z/u'],
+            // Une chaîne illisible (UTF-8 invalide) est refusée aussi.
+            'objet' => ['required', 'string', 'max:300', 'regex:' . self::OBJET_UNE_LIGNE],
             'texte' => ['required', 'string', 'max:20000'],
-        ], ['objet.regex' => 'L’objet tient sur une seule ligne, sans tabulation ni autre caractère de contrôle.']);
+        ], ['objet.regex' => self::OBJET_PAS_UNE_LIGNE]);
         foreach (['nom', 'objet', 'texte'] as $champ) {
-            $refuse = self::passageInterdit((string) $v[$champ])
-                // L'objet est du texte brut : ce qui est entre chevrons part tel quel, il est donc lu aussi.
-                ?? ($champ === 'objet' ? self::passageInterdit((string) $v[$champ], brut: true) : null);
+            $refuse = $champ === 'objet' ? self::refusObjet((string) $v[$champ]) : self::passageInterdit((string) $v[$champ]);
             if ($refuse !== null) {
                 throw ValidationException::withMessages([$champ => 'Contenu refusé (« ' . $refuse . ' ») : ni objectif, ni obligation, ni avantage d’argent, ni barème.']);
             }
@@ -146,6 +156,12 @@ class ReseauSegmentsController extends ConsoleController
 
             return response()->json(['data' => ['id' => $id] + $compte], 201);
         });
+    }
+
+    /** L'objet est du texte brut : ce qui est entre chevrons part tel quel, il est donc lu aussi. */
+    private static function refusObjet(string $objet): ?string
+    {
+        return self::passageInterdit($objet) ?? self::passageInterdit($objet, brut: true);
     }
 
     /**

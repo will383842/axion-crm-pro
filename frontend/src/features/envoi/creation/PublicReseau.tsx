@@ -14,19 +14,21 @@ import { segmentDe, type Saisie } from './saisie';
 
 const DELAI_GARDE = 400;
 
-function useGardeContenu(texte: string) {
+/** `champ` = 'objet' : le serveur applique la règle de l'objet, la même qu'à la validation. */
+function useGardeContenu(texte: string, champ?: 'objet') {
   const [lu, setLu] = useState(texte);
   useEffect(() => {
     const t = window.setTimeout(() => { setLu(texte); }, DELAI_GARDE);
     return () => { window.clearTimeout(t); };
   }, [texte]);
   const q = useQuery({
-    queryKey: ['reseau-controle', lu],
+    queryKey: ['reseau-controle', champ ?? 'texte', lu],
     enabled: lu.trim() !== '',
     retry: false,
-    queryFn: async () => (await api.post<{ data: { refus: string | null } }>('/crm/reseau-segments/controle-contenu', { texte: lu })).data.data.refus,
+    queryFn: async () => (await api.post<{ data: { refus: string | null; motif?: string | null } }>('/crm/reseau-segments/controle-contenu', { texte: lu, champ })).data.data,
   });
-  return { refus: lu.trim() === '' ? null : q.data, erreur: q.error, aJour: lu === texte && (lu.trim() === '' || q.data !== undefined) };
+  const lue = lu.trim() === '' ? null : q.data;
+  return { refus: lue === null ? null : lue?.refus, motif: lue?.motif, erreur: q.error, aJour: lu === texte && (lu.trim() === '' || q.data !== undefined) };
 }
 
 /** « Tout le monde » : deux flux distincts, comptés à part. La validation d'ensemble n'est pas ouverte, et on le dit. */
@@ -52,7 +54,7 @@ function ToutLeMonde({ brouillonId, segment }: { brouillonId: string | null; seg
 
 function Lettre({ saisie, modifier, segment }: { saisie: Saisie; modifier: (patch: Partial<Saisie>) => void; segment: Segment }) {
   const garde = useGardeContenu(saisie.texte);
-  const gardeObjet = useGardeContenu(saisie.objet);
+  const gardeObjet = useGardeContenu(saisie.objet, 'objet');
   const compte = useCompteApporteurs(segment);
   const valider = useMutation({
     mutationFn: async () =>
@@ -91,7 +93,7 @@ function Lettre({ saisie, modifier, segment }: { saisie: Saisie; modifier: (patc
           onChange={(e) => { modifier({ objet: e.target.value }); }}
         />
         <p id="objet-reseau-garde" aria-live="polite" className="mt-1 text-xs text-red-700">
-          {typeof gardeObjet.refus === 'string' ? `Objet refusé (« ${gardeObjet.refus} ») : mêmes règles que pour le texte.` : null}
+          {typeof gardeObjet.refus === 'string' ? (gardeObjet.motif ?? `Objet refusé (« ${gardeObjet.refus} ») : mêmes règles que pour le texte.`) : null}
         </p>
       </div>
       <div>

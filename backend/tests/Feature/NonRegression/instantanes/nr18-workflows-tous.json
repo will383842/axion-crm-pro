@@ -18,6 +18,7 @@
     "diag-role-applicatif.yml",
     "diag-website-status.yml",
     "e2e.yml",
+    "envoi-produit.yml",
     "essai-modele-tiers.yml",
     "essai-restauration.yml",
     "essai-volume.yml",

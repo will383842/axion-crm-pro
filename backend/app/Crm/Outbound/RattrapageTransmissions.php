@@ -33,7 +33,7 @@ use Throwable;
  * repris comme une opposition ; un journaliste sans adresse ni fiche contact n'est pas retrouvé (la base marque « opposé » tous les journalistes de
  * son numéro : on ne sait plus lequel l'a demandé).
  *
- * @phpstan-type Demandes array{console: array<string, true>, site: array<string, true>, traitees: array<string, array{source: string, le: string}>}
+ * @phpstan-type Demandes array{console: array<string, true>, site: array<string, true>, traitees: array<string, array<string, string>>}
  * @phpstan-type Geste array{type: 'consent_optout'|'erasure', le: CarbonImmutable, personne: PersonneDuRefus, numeros: list<string>, espace: ?string}
  */
 final class RattrapageTransmissions
@@ -84,6 +84,10 @@ final class RattrapageTransmissions
         foreach ($gestes as $g) {
             $essayer(function () use ($g, $appliquer, $inclureAbandonnes, $limite, &$bilan, &$vues): void {
                 $toutes = (new TransmissionsDeLaPersonne)->chercher($g['personne'], $g['numeros'], $g['espace']);
+                $apres = array_flip($g['type'] === 'erasure' ? self::recuesApres(array_keys($toutes), $g['le']) : []);
+                foreach (array_intersect_key($toutes, $apres) as $ref => $traces) {
+                    $toutes[$ref] = ['doute' => true] + $traces; // reçue après l'effacement : il ne pouvait pas la viser
+                }
                 $transmissions = [];
                 foreach ($toutes as $ref => $traces) {
                     $type = TransmissionsSortantes::typePour($traces, $g['type']);
@@ -101,6 +105,25 @@ final class RattrapageTransmissions
         }
 
         return ['exclues_origine_douteuse' => $this->douteuses] + $bilan;
+    }
+
+    /**
+     * Celles dont la PREMIÈRE réception, tous espaces réunis, est postérieure au geste. À la seconde : reçue dans la même, elle garde son effacement. Sans ligne dans la file, on ne sait pas : non rendue.
+     *
+     * @param  list<string>  $refs
+     * @return list<string>
+     */
+    private static function recuesApres(array $refs, CarbonImmutable $le): array
+    {
+        $apres = $avant = [];
+        foreach ($refs === [] ? [] : EffacementCoordonneesFiches::espaces() as $ws) {
+            foreach (WorkspaceContext::run($ws, static fn (): array => DB::table('reseau_enrichissements')->where('workspace_id', $ws)->whereIn('subject_ref', $refs)
+                ->groupBy('subject_ref')->selectRaw('subject_ref, min(recu_le) >= ? AS apres', [$le->addSecond()->toIso8601String()])->get()->all()) as $l) {
+                $l->apres ? $apres[$l->subject_ref] = true : $avant[$l->subject_ref] = true;
+            }
+        }
+
+        return array_keys(array_diff_key($apres, $avant));
     }
 
     /** Une trace n'est jugée qu'une fois. */
@@ -138,8 +161,10 @@ final class RattrapageTransmissions
             $clair[$l->email_hash] = ($clair[$l->email_hash] ?? false) || $l->source !== 'desinscription_lien'; // le lien ne connaît que l'empreinte
             $prouvee ? $sures[$l->email_hash][$genre][] = $trace : $douteuses[$l->email_hash][$genre][] = $trace;
         }
-        foreach (array_intersect_key($demandes['traitees'], array_flip($empreintes)) as $e => $d) {
-            $sures[$e]['adresse'][] = [$d['source'] === 'gdpr_erasure' ? 'erasure' : 'consent_optout', $d['le']];
+        foreach (array_intersect_key($demandes['traitees'], array_flip($empreintes)) as $e => $parSource) {
+            foreach ($parSource as $source => $le) {
+                $sures[$e]['adresse'][] = [$source === 'gdpr_erasure' ? 'erasure' : 'consent_optout', $le];
+            }
             $clair[$e] = true;
         }
         // `deleted_at` nommé : un espace à la corbeille garde son registre.

@@ -85,6 +85,7 @@ it('activer lit d\'abord les réglages des files et du planificateur ; un refus 
     $appels = (string) file_get_contents($p->getWorkingDirectory() . '/appels');
 
     expect($p->getExitCode())->toBe(1)->and($p->getOutput())->toBe("refusé\n")
-        ->and($appels)->toContain('-T horizon php artisan produits:envoi etat', '-T scheduler php artisan produits:envoi etat')
+        ->and($appels)->toContain('-T horizon php artisan produits:envoi etat')
+        ->and($appels)->toContain('-T scheduler php artisan produits:envoi etat')
         ->and($appels)->not->toContain('activer');
 });

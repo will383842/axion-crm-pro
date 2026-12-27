@@ -120,7 +120,7 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
         return;
       }
       envoyee = true;
-      await inscrire.mutateAsync({ portee, valeur, motif: motif.trim() || 'Demande RGPD' });
+      await inscrire.mutateAsync({ portee, valeur, motif: motif.trim() || 'Ajoutée à la main' });
       viderEtFermer();
     } catch (e) {
       if (abandonnee() && !envoyee) return; // une inscription envoyée puis refusée se dit toujours
@@ -182,7 +182,7 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
               arreterVerification();
               setMotif(e.target.value);
             }}
-            placeholder="Demande RGPD" className={CLASSE_CHAMP} />
+            placeholder="Ajoutée à la main" className={CLASSE_CHAMP} />
         </div>
         {avis === null ? null : (
           <p role="alert" className="break-words rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">

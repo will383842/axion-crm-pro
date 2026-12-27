@@ -63,6 +63,12 @@ final class RaisonBlocage
         EnvoiAutorise::VERDICT_ABSENT => 'les adresses ne sont pas encore vérifiées',
     ];
 
+    /** Motifs de report qui attendent un geste : la retenue ne se lève pas avec le temps. */
+    private const REPORTS_A_CORRIGER = [
+        EnvoiAutorise::DOMAINE_LISTE_NOIRE, EnvoiAutorise::IP_LISTE_NOIRE, EnvoiAutorise::DOMAINE_INCONNU,
+        EnvoiAutorise::DOMAINE_AUTRE_FLUX, EnvoiAutorise::ENTITE_ABSENTE, EnvoiAutorise::SEGMENT_FERME,
+    ];
+
     /** Interrupteur de code lu par une méthode (et non par une constante dans un `if`) : passe à vrai quand le transport applique boîtes et plafond. */
     public static function reglagesAppliques(): bool
     {
@@ -235,11 +241,16 @@ final class RaisonBlocage
         if ($motif === 'reporte_par_la_passerelle') {
             return ['code' => 'reports_passerelle', 'message' => 'Le serveur d’envoi a reporté les derniers messages (plafond du jour, chauffe, pause ou boîte occupée) et rien n’est parti depuis.' . $essai];
         }
-        $raison = self::MESSAGES_REPORT[$motif]
-            // Les attentes de la porte écrivent une phrase (« Envoi réel éteint… ») ; un code inconnu ne s'affiche jamais.
-            ?? (str_contains($motif, ' ') && ! str_contains($motif, '@') ? rtrim(str_replace(' : report.', '', $motif), '.') : 'une protection de l’envoi les retient');
+        // Les attentes de la porte écrivent une phrase (« Aucune boîte active… ») ; un code inconnu ne s'affiche jamais.
+        $phrase = ! isset(self::MESSAGES_REPORT[$motif]) && str_contains($motif, ' ') && ! str_contains($motif, '@');
+        $raison = self::MESSAGES_REPORT[$motif] ?? ($phrase ? rtrim(str_replace(' : report.', '', $motif), '.') : 'une protection de l’envoi les retient');
+        $suite = match (true) {
+            $phrase, in_array($motif, self::REPORTS_A_CORRIGER, true) => ' Cette retenue ne se lèvera pas seule : corrigez ce point pour que l’envoi reprenne.',
+            $motif === EnvoiAutorise::DOMAINE_DNS_NON_VERIFIE => ' Si le contrôle n’est pas vert, cette retenue ne se lèvera pas seule : corrigez le DNS.',
+            default => '',
+        };
 
-        return ['code' => 'envois_reportes', 'message' => 'Les derniers messages sont reportés et rien n’est parti depuis : ' . $raison . '.' . $essai];
+        return ['code' => 'envois_reportes', 'message' => 'Les derniers messages sont reportés et rien n’est parti depuis : ' . $raison . '.' . $suite . $essai];
     }
 
     /** @param  ?string  $lues  JSON `[[id, adresse, domaine, flux], …]` des boîtes choisies ; null : aucune */

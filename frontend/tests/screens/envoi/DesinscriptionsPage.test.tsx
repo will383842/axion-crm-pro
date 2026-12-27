@@ -172,7 +172,7 @@ describe('Désinscriptions (DM2-CNF)', () => {
     (await boutonApresLecture(dialogue)).focus();
     await user.keyboard('{Enter}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(inscrits).toEqual([{ portee: 'telephone', valeur: '01 99 00 00 70', motif: 'Demande RGPD' }]);
+    expect(inscrits).toEqual([{ portee: 'telephone', valeur: '01 99 00 00 70', motif: 'Ajoutée à la main' }]);
   });
 
   it('numéro d’une seule personne : inscrit du premier coup', async () => {
@@ -228,7 +228,7 @@ describe('Désinscriptions (DM2-CNF)', () => {
     expect(inscrits).toHaveLength(0);
     if (quoi === 'portée') return;
     await user.click(dialogue.getByRole('button', { name: 'Inscrire' }));
-    await waitFor(() => expect(inscrits).toEqual([{ portee: 'telephone', valeur: quoi === 'numéro' ? '01 99 00 00 71' : '01 99 00 00 70', motif: quoi === 'motif' ? 'Appel' : 'Demande RGPD' }]));
+    await waitFor(() => expect(inscrits).toEqual([{ portee: 'telephone', valeur: quoi === 'numéro' ? '01 99 00 00 71' : '01 99 00 00 70', motif: quoi === 'motif' ? 'Appel' : 'Ajoutée à la main' }]));
   });
 
   it.each([429, 500])('vérification en panne (%i) : l’opposition reste possible', async (status) => {

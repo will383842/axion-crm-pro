@@ -36,6 +36,27 @@ export const ACTIONS: Record<string, string> = {
   'collecte.github.lancement_demande': 'Collecte GitHub demandée',
   'collecte.github.lancement_accepte': 'Collecte GitHub lancée',
   'collecte.github.lancement_echec': 'Collecte GitHub non lancée',
+  'envoi.brouillon.creer': 'Brouillon de campagne créé',
+  'envoi.brouillon.etape': 'Brouillon de campagne modifié',
+  'envoi.brouillon.code': 'Code de validation demandé',
+  'envoi.brouillon.valider': 'Campagne validée',
+  'envoi.brouillon.annuler_validation': 'Validation de campagne annulée',
+  'envoi.reponse.envoyee': 'Réponse envoyée',
+  'envoi.reponse.non_partie': 'Réponse non partie',
+  'envoi.reponse.issue_inconnue': 'Réponse à l’issue inconnue',
+  'envoi.validation.valide': 'Message retenu : validé à la main',
+  'envoi.validation.abandonne': 'Message retenu : abandonné',
+  'envoi.validation.reponse': 'Message retenu : c’était une réponse',
+  'envoi.recherche': 'Recherche d’envoi',
+  'envoi.conversation_coupee': 'Conversation coupée',
+  'envoi.liens.force': 'Liens autorisés malgré l’alerte',
+  'envoi.liens.hote_suspendu': 'Site cité suspendu',
+  'envoi.liens.hote_injoignable': 'Site cité injoignable',
+  'envoi.liens.hote_repris': 'Site cité repris',
+  'envoi.dkim.code_demande': 'Signature des messages : code demandé',
+  'envoi.dkim.demandee': 'Signature des messages demandée',
+  'envoi.dkim.refusee': 'Signature des messages refusée',
+  'envoi.dkim.creee': 'Signature des messages créée',
 };
 
 export const RESSOURCES: Record<string, string> = {
@@ -48,7 +69,7 @@ const DETAILS: Record<string, string> = {
   par: 'par', avant: 'avant', apres: 'après', champs: 'champs', methode: 'méthode', appareil: 'appareil', portee: 'portée', nom: 'nom', name: 'nom', motif: 'motif', raison: 'raison',
   total: 'total', lignes: 'lignes', lignes_lues: 'lignes lues', crees: 'créées', refusees: 'refusées', doublons: 'doublons', sans_provenance: 'sans provenance',
   rapprochees: 'rapprochées', rejetees: 'rejetées', introuvable: 'introuvables', introuvables: 'introuvables', format_inconnu: 'illisibles', ajout: 'ajout', ajoutes: 'ajoutées',
-  reactives: 'remises', retires: 'retirées', deja_presents: 'déjà présentes', presse_refusees: 'fiches de presse refusées', member_count: 'membres', failed_jobs: 'lots en échec',
+  reactives: 'remises', retires: 'retirées', first_name: 'prénom', last_name: 'nom', email: 'adresse e-mail', phone: 'téléphone', title: 'fonction', role: 'rôle', deja_presents: 'déjà présentes', presse_refusees: 'fiches de presse refusées', member_count: 'membres', failed_jobs: 'lots en échec',
 };
 
 /** Action sans nom connu : dite « Envoi » ou « Autre action », le code reste entre parenthèses pour qu'on puisse la chercher. */

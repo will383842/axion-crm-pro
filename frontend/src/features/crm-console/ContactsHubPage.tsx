@@ -140,6 +140,7 @@ function ContactsHubContent() {
   // DM1-CON — trois fenêtres : ajout rapide, import, corbeille. Ctrl K les
   // ouvre par `?ajouter=1`, `?importer=1`, `?corbeille=1`.
   const [fenetre, setFenetre] = useState<'ajouter' | 'importer' | 'corbeille' | null>(null);
+  const [exportEnCours, setExportEnCours] = useState(false);
   useEffect(() => {
     const demande = new URLSearchParams(window.location.search);
     if (demande.has('ajouter')) setFenetre('ajouter');
@@ -423,7 +424,11 @@ function ContactsHubContent() {
                     variant="secondary"
                     size="sm"
                     className="h-11 md:h-8"
-                    onClick={() => void exporterSelection([...orgsCochees], [...personnesCochees])}
+                    loading={exportEnCours}
+                    onClick={() => {
+                      setExportEnCours(true);
+                      void exporterSelection([...orgsCochees], [...personnesCochees]).finally(() => setExportEnCours(false));
+                    }}
                   >
                     Exporter (CSV)
                   </Button>

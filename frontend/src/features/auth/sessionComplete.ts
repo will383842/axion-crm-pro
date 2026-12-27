@@ -5,8 +5,8 @@
  */
 import { api } from '@/lib/api';
 
-export async function sessionComplete(): Promise<boolean> {
-  const options = { validateStatus: () => true, timeout: 5_000 };
+export async function sessionComplete(signal?: AbortSignal): Promise<boolean> {
+  const options = { validateStatus: () => true, timeout: 5_000, ...(signal ? { signal } : {}) };
   try {
     const moi = await api.get<{ user?: { id?: unknown } }>('/auth/me', options);
     if (moi.status !== 200 || !moi.data?.user?.id) return false;

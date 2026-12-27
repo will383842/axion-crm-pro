@@ -98,6 +98,11 @@ function CartesCompteurs({ compteurs: k }: { compteurs: FicheCampagne['compteurs
   );
 }
 
+/** Le serveur n'a pas pu calculer ce tableau à temps : on le dit, on n'affiche jamais zéro à la place. */
+function NonLus({ quoi }: { quoi: string }) {
+  return <p role="status" className="mt-3 text-sm text-amber-900">{quoi} : non lus. Le calcul a pris trop de temps ; rechargez la page dans un instant.</p>;
+}
+
 function Progression({ fiche }: { fiche: FicheCampagne }) {
   const { campagne: c, compteurs, par_jour: parJour, derniers_evenements: evenements, maintenant } = fiche;
   const touchees = c.touches > 1 ? 'personnes touchées' : 'personne touchée';
@@ -116,7 +121,7 @@ function Progression({ fiche }: { fiche: FicheCampagne }) {
           <KpiCard label="Réponses" value={nombre(c.reponses)} sublabel={`${nombre(c.reponses_interessees)} ${c.reponses_interessees > 1 ? 'intéressées' : 'intéressée'}`} tone="emerald" />
         </Tuile>
         <Tuile id="tuile-refus">
-          <KpiCard label="Refusés" value={nombre(compteurs.refuses)} sublabel={`${taux(compteurs.taux_refus, compteurs.envoyes + compteurs.refuses)}${compteurs.limite_refus > 0 ? ` · limite ${pourcentage(compteurs.limite_refus * 100, 0)}` : ''}`} tone={compteurs.limite_refus > 0 && compteurs.taux_refus > compteurs.limite_refus ? 'rose' : 'slate'} />
+          <KpiCard label="Refusés à l’envoi" value={nombre(compteurs.refuses)} sublabel={`${taux(compteurs.taux_refus, compteurs.envoyes + compteurs.refuses)}${compteurs.limite_refus > 0 ? ` · limite ${pourcentage(compteurs.limite_refus * 100, 0)}` : ''}`} tone={compteurs.limite_refus > 0 && compteurs.taux_refus > compteurs.limite_refus ? 'rose' : 'slate'} />
         </Tuile>
         <Tuile id="tuile-desinscriptions">
           <KpiCard label="Désinscriptions" value={nombre(compteurs.desinscriptions)} sublabel={taux(compteurs.taux_desinscription, compteurs.touches)} tone="slate" />
@@ -129,6 +134,7 @@ function Progression({ fiche }: { fiche: FicheCampagne }) {
           <BarreProgression touches={c.touches} total={c.total} nom={c.nom} />
         </div>
         <h3 className="mt-6 text-sm font-semibold text-slate-900">Envoyés par jour</h3>
+        {fiche.tableaux_lus === false ? <NonLus quoi="Envoyés par jour" /> : null}
         <ul className="mt-3 flex h-28 items-end gap-2" aria-label="Messages envoyés ces sept derniers jours">
           {parJour.map((j) => (
             <li key={j.jour} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1">
@@ -231,6 +237,7 @@ function TestAB({ fiche }: { fiche: FicheCampagne }) {
 
 function ParMessage({ fiche }: { fiche: FicheCampagne }) {
   const total = fiche.sequence.length;
+  if (fiche.tableaux_lus === false) return <NonLus quoi="Résultats par message" />;
   return (
     <Card className="overflow-hidden">
       <table className="w-full text-left text-sm">
@@ -240,7 +247,8 @@ function ParMessage({ fiche }: { fiche: FicheCampagne }) {
             <th scope="col" className="px-4 py-2 font-semibold">Message</th>
             <th scope="col" className="px-4 py-2 text-right font-semibold">Envoyés</th>
             <th scope="col" className="px-4 py-2 text-right font-semibold">Réponses</th>
-            <th scope="col" className="px-4 py-2 text-right font-semibold">Refus</th>
+            <th scope="col" className="px-4 py-2 text-right font-semibold">Rebonds</th>
+            <th scope="col" className="px-4 py-2 text-right font-semibold">Refusés à l’envoi</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
@@ -251,7 +259,8 @@ function ParMessage({ fiche }: { fiche: FicheCampagne }) {
               </th>
               <td className="px-4 py-3 text-right tabular-nums">{nombre(s.envoyes)}</td>
               <td className="px-4 py-3 text-right tabular-nums">{s.envoyes === 0 ? '—' : nombre(s.reponses)}</td>
-              <td className="px-4 py-3 text-right tabular-nums">{s.envoyes === 0 ? '—' : nombre(s.refus)}</td>
+              <td className="px-4 py-3 text-right tabular-nums">{s.envoyes === 0 ? '—' : nombre(s.rebonds)}</td>
+              <td className="px-4 py-3 text-right tabular-nums">{nombre(s.refus)}</td>
             </tr>
           ))}
         </tbody>
@@ -261,9 +270,10 @@ function ParMessage({ fiche }: { fiche: FicheCampagne }) {
 }
 
 function ParBoite({ fiche }: { fiche: FicheCampagne }) {
+  if (fiche.tableaux_lus === false) return <NonLus quoi="Résultats par boîte" />;
   if (fiche.par_boite.length === 0) return <EmptyState title="Aucune boîte choisie" description="Choisissez les boîtes d’envoi avant de lancer la campagne." />;
   return (
-    <Card className="overflow-hidden">
+    <Card className="overflow-x-auto">
       <table className="w-full text-left text-sm">
         <caption className="sr-only">Résultats par boîte d’envoi</caption>
         <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
@@ -271,7 +281,9 @@ function ParBoite({ fiche }: { fiche: FicheCampagne }) {
             <th scope="col" className="px-4 py-2 font-semibold">Boîte</th>
             <th scope="col" className="px-4 py-2 text-right font-semibold">Envoyés</th>
             <th scope="col" className="px-4 py-2 text-right font-semibold">Réponses</th>
-            <th scope="col" className="px-4 py-2 text-right font-semibold">Refus</th>
+            <th scope="col" className="px-4 py-2 text-right font-semibold">Rebonds</th>
+            <th scope="col" className="px-4 py-2 text-right font-semibold">Plaintes</th>
+            <th scope="col" className="px-4 py-2 text-right font-semibold">Refusés à l’envoi</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
@@ -280,6 +292,8 @@ function ParBoite({ fiche }: { fiche: FicheCampagne }) {
               <th scope="row" className="break-all px-4 py-3 font-medium text-slate-900">{b.adresse}</th>
               <td className="px-4 py-3 text-right tabular-nums">{nombre(b.envoyes)}</td>
               <td className="px-4 py-3 text-right tabular-nums">{nombre(b.reponses)}</td>
+              <td className="px-4 py-3 text-right tabular-nums">{nombre(b.rebonds)}</td>
+              <td className="px-4 py-3 text-right tabular-nums">{nombre(b.plaintes)}</td>
               <td className="px-4 py-3 text-right tabular-nums">{nombre(b.refus)}</td>
             </tr>
           ))}

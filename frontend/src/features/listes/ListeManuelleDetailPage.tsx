@@ -16,7 +16,7 @@ import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Building, Download, FileUp, Pencil, Trash2, User } from 'lucide-react';
-import { Button, Card, EmptyState, FicheModifieeAilleurs, Input, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
+import { Button, Card, EmptyState, FicheModifieeAilleurs, Input, PageHeader, QueryErrorState, Spinner, SiDroit, useAvantDePerdre } from '@/components/ui';
 import { CARACTERES_ILLISIBLES, aDesIllisibles, lireTexte } from '@/features/contacts/import/lireFichier';
 import { api } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
@@ -75,6 +75,8 @@ export function ListeManuelleDetailPage() {
     void qc.invalidateQueries({ queryKey: ['listes-manuelles'] });
   };
 
+  const saisie = useAvantDePerdre(edition !== null && liste.data !== undefined && (edition.nom !== liste.data.nom || edition.description !== (liste.data.description ?? '')));
+
   const renommage = useMutation({
     mutationFn: async (valeurs: { nom: string; description: string; version: string | undefined }) =>
       (await api.put<unknown>(`/listes-manuelles/${id}`, { nom: valeurs.nom.trim(), description: valeurs.description.trim() || null }, enteteVersion(valeurs.version))).data,
@@ -124,6 +126,7 @@ export function ListeManuelleDetailPage() {
     mutationFn: async () => (await api.delete<unknown>(`/listes-manuelles/${id}`)).data,
     onSuccess: () => {
       toast.success('Liste mise à la corbeille (elle peut en sortir).');
+      saisie.oublier();
       void qc.invalidateQueries({ queryKey: ['listes-manuelles'] });
       void navigate({ to: '/listes' });
     },
@@ -243,7 +246,7 @@ export function ListeManuelleDetailPage() {
             <Button type="submit" size="md" disabled={edition.nom.trim() === '' || renommage.isPending} loading={renommage.isPending}>
               Enregistrer
             </Button>
-            <Button type="button" size="md" variant="ghost" onClick={() => setEdition(null)}>
+            <Button type="button" size="md" variant="ghost" onClick={saisie.garder(() => setEdition(null))}>
               Annuler
             </Button>
           </form>

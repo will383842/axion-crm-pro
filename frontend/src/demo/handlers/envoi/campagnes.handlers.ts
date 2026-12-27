@@ -263,7 +263,8 @@ function fiche(campagne: Campagne) {
       delai_jours: DELAIS[i] ?? 0,
       envoyes: atteints.length,
       reponses: dests.filter((d) => d.etat === 'a_repondu' && Math.max(1, d.etape) === etape).length,
-      refus: dests.filter((d) => (d.etat === 'rebond_dur' || d.etat === 'rebond_mou') && Math.max(1, d.etape) === etape).length,
+      rebonds: dests.filter((d) => (d.etat === 'rebond_dur' || d.etat === 'rebond_mou') && Math.max(1, d.etape) === etape).length,
+      refus: 0,
     };
   });
 
@@ -280,7 +281,9 @@ function fiche(campagne: Campagne) {
       adresse: boite?.adresse ?? String(id),
       envoyes: events.filter((e) => e.type === 'remis' && e.boite_id === id).length,
       reponses: reponses.filter((r) => r.boite_id === id).length,
-      refus: events.filter((e) => (e.type === 'rebond_dur' || e.type === 'rebond_mou') && e.boite_id === id).length,
+      rebonds: events.filter((e) => (e.type === 'rebond_dur' || e.type === 'rebond_mou') && e.boite_id === id).length,
+      plaintes: events.filter((e) => e.type === 'plainte' && e.boite_id === id).length,
+      refus: 0,
     };
   });
 

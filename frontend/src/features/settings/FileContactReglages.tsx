@@ -12,8 +12,7 @@ import {
   CardEyebrow,
   CardHeader,
   CardTitle,
-  Input,
-} from "@/components/ui";
+  Input, useAvantDePerdre } from "@/components/ui";
 
 export interface ReglagesFile {
   actif: boolean;
@@ -92,7 +91,12 @@ function Formulaire({
     initial.feries_supplementaires.join(", "),
   );
 
+  const ecran = JSON.stringify([r, feries]);
+  const [enregistre, setEnregistre] = useState(ecran);
+  useAvantDePerdre(ecran !== enregistre);
+
   const ecrire = useMutation({
+    onMutate: () => ecran,
     mutationFn: async () => {
       const reponse = await api.put<ReglagesFile>(
         "/reglages/file-contact",
@@ -104,7 +108,8 @@ function Formulaire({
       );
       return { reglages: reponse.data, jeton: jetonLu(reponse.headers) };
     },
-    onSuccess: (data) => {
+    onSuccess: (data, _v, envoye) => {
+      setEnregistre(envoye);
       qc.setQueryData(CLE, data);
       void qc.invalidateQueries({ queryKey: ["workspace"] });
       setJeton(data.jeton);

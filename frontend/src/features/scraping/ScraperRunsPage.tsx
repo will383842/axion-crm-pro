@@ -549,7 +549,7 @@ export function ScraperRunsPage() {
               <span>
                 Page {currentPage} / {totalPages}
                 <span className="mx-2 text-slate-500 dark:text-slate-700">·</span>
-                {filtered.length} passages
+                {filtered.length} {filtered.length > 1 ? 'passages' : 'passage'}
               </span>
               <div className="flex items-center gap-1">
                 <Button

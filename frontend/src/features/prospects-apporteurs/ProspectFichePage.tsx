@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
-import { Button, Card, HORS_LIGNE, Input, LinkedinMasque, Modal, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
+import { Button, Card, HORS_LIGNE, Input, LinkedinMasque, Modal, PageHeader, QueryErrorState, Spinner, SiDroit, useAvantDePerdre } from '@/components/ui';
 import { api, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { useCleDeGeste } from '@/hooks/useCleDeGeste';
 import { LIBELLES_CHAMPS, LigneOrigine, type Champ, type ValeurVue } from './origines';
@@ -75,6 +75,7 @@ export function ProspectFichePage() {
     void qc.invalidateQueries({ queryKey: cle });
   };
 
+  const aPerdre = useAvantDePerdre((nom !== null && nom !== (fiche.data?.nom ?? '')) || (tel !== null && tel !== (fiche.data?.telephone ?? '')) || vers.trim() !== '');
   const geste = useCleDeGeste();
   const corriger = useMutation({
     mutationFn: async (saisie: Record<string, string | null>) => {
@@ -98,6 +99,8 @@ export function ProspectFichePage() {
   });
   /** La fiche rattachée n'est plus servie (404) : on ouvre la fiche principale, sans relire l'ancienne. */
   const ouvrirPrincipale = (cible: string) => {
+    // Rattachée : la fiche quittée n'existe plus, rien à demander.
+    aPerdre.oublier();
     if (quittee.current) return;
     setErreur(null);
     qc.removeQueries({ queryKey: cle });

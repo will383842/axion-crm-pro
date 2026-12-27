@@ -750,11 +750,11 @@ export interface components {
         };
         ReponsePuisJeEcrire: {
             /** @description Groupe de motif quand `peut` est faux ; `null` quand c'est oui. */
-            motif: ("opposition" | "adresse_non_verifiee" | "contact_ecarte" | "conditions_envoi" | "client") | null;
+            motif: ("opposition" | "adresse_non_verifiee" | "contact_ecarte" | "conditions_envoi" | "client" | "ne_pas_demarcher") | null;
             peut: boolean;
         };
         /** @enum {string} */
-        SourceDesinscription: "lien" | "reponse_stop" | "plainte" | "manuel";
+        SourceDesinscription: "lien" | "reponse_stop" | "plainte" | "manuel" | "import" | "automatique";
         Succes: {
             message?: string;
             /** @constant */

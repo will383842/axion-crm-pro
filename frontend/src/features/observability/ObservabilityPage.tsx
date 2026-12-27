@@ -131,7 +131,7 @@ function SanteDuSysteme() {
           value={`${places.used} / ${places.soft_limit}`}
           sublabel={
             places.pending_companies > 5000
-              ? `${places.pending_companies} fiches en attente : le quota est peut-être trop bas.`
+              ? `${places.pending_companies} ${places.pending_companies > 1 ? 'fiches' : 'fiche'} en attente : le quota est peut-être trop bas.`
               : places.pending_companies > 0
               ? `${places.percent}% utilisé · ${places.pending_companies} en attente (reprise le 1er du mois)`
               : `${places.percent}% utilisé · fiches qui ont déjà un e-mail ignorées`

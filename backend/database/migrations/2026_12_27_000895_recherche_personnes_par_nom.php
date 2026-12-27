@@ -54,7 +54,7 @@ return new class extends Migration
 
     public function up(): void
     {
-        $this->creerLesFonctions();
+        $this->creerLaCle();
         DB::statement("SET lock_timeout = '" . $this->attente . "'");
         try {
             foreach (self::INDEX as $nom => [$table, $definition]) {
@@ -86,6 +86,8 @@ return new class extends Migration
                 }
             }
             $this->releverLesStatistiques();
+            // Après l'index, jamais avant : dès qu'elles existent, chaque recherche passe par elles. D'ici là, la condition écrite sert.
+            $this->creerLesFonctions();
         } finally {
             DB::statement('RESET lock_timeout');
         }
@@ -103,18 +105,25 @@ return new class extends Migration
         }
     }
 
-    private function creerLesFonctions(): void
+    /** La clé de l'index : la seule fonction dont la pose a besoin. */
+    private function creerLaCle(): void
     {
         DB::unprepared(<<<'SQL'
             CREATE OR REPLACE FUNCTION public.cle_nom_personne(p_prenom TEXT, p_nom TEXT) RETURNS TEXT
             LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE
+            SET search_path = pg_catalog, public, pg_temp
             AS $fn$
             BEGIN
                 RETURN ' ' || pg_catalog.translate(pg_catalog.lower(public.unaccent('public.unaccent'::pg_catalog.regdictionary,
                     pg_catalog.normalize(coalesce(p_prenom, '') || ' ' || coalesce(p_nom, ''), 'NFC'))), '-''.,_’', '      ');
             END
             $fn$;
+        SQL);
+    }
 
+    private function creerLesFonctions(): void
+    {
+        DB::unprepared(<<<'SQL'
             -- `p_mots` : mots déjà passés par la clé, jokers échappés (`RecherchePersonne::mots`), TOUS exigés. Une liste
             -- (`p_debut`) les relit et les trie : sans ordre ici. Sinon, les premiers par nom.
             CREATE OR REPLACE FUNCTION public.personnes_recherche_ids(p_workspace UUID, p_mots TEXT[], p_debut BOOLEAN, p_limite INT)

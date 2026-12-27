@@ -1,3 +1,4 @@
+import { isAxiosError } from 'axios';
 /** Libellés, tons et mise en forme communs aux écrans des réponses (Envoi). */
 import type { components } from '@/features/envoi/api/commun';
 import type { components as reponses } from '@/features/envoi/api/reponses';
@@ -117,3 +118,28 @@ const SORTS: Record<SortDuTexte, (nom: string) => string> = {
   inconnu: (nom) => `${nom} : un STOP est enregistré, mais nous ne savons pas si votre texte est parti avant. Regardez les échanges de cette réponse.`,
 };
 export const phraseEfface = (r: Pick<Reponse, 'prenom' | 'nom' | 'de'>, sort: SortDuTexte) => SORTS[sort](nomComplet(r));
+
+/** D11 : gestes réservés par le serveur (`workspaces.manage`). Le refus se dit avant le geste, jamais « réessayez ». */
+export const SANS_DROIT = 'Réservé au propriétaire de l’espace : vous pouvez lire, pas agir.';
+export const STOP_SANS_DROIT = 'Vous n’avez pas le droit d’enregistrer un STOP. Prévenez tout de suite le propriétaire de l’espace, en lui donnant l’adresse de la personne : tant qu’il ne l’a pas enregistré, elle peut encore recevoir nos messages.';
+export const EXTENSION_SANS_DROIT = 'Vous n’avez pas le droit d’étendre un STOP à toute l’organisation. Prévenez tout de suite le propriétaire de l’espace ; le STOP de la personne, lui, est enregistré.';
+
+/** Refus (403) qui ne sont pas un manque de droit : chacun garde sa propre raison. */
+const REFUS_CONNUS: Readonly<Record<string, string>> = {
+  produit_suspendu: 'Le produit Envoi est suspendu pour cet espace. Contactez l’administrateur de votre espace.',
+  produit_resilie: 'Le produit Envoi est résilié pour cet espace. Contactez l’administrateur de votre espace.',
+  two_factor_required: 'La double authentification est demandée : saisissez votre code, puis recommencez.',
+  first_login_required: 'La double authentification n’est pas encore en place : terminez-la, puis recommencez.',
+};
+
+export function refusConnu(e: unknown): string | null {
+  if (!isAxiosError<{ error?: string }>(e) || e.response?.status !== 403) return null;
+  return REFUS_CONNUS[e.response.data?.error ?? ''] ?? null;
+}
+
+/** La consigne d'un STOP (ou de son extension) refusé par le serveur. */
+export function stopRefuse(e: unknown, extension: boolean): string {
+  const raison = refusConnu(e);
+  if (raison === null) return extension ? EXTENSION_SANS_DROIT : STOP_SANS_DROIT;
+  return `${raison} ${extension ? 'L’extension à toute l’organisation n’est pas enregistrée.' : 'Le STOP n’est pas enregistré : cette personne peut encore recevoir nos messages.'}`;
+}

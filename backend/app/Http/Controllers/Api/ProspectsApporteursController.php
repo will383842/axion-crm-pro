@@ -289,6 +289,7 @@ class ProspectsApporteursController extends ApiController
                     $l = $this->masque($l);
                     fputcsv($out, array_map(self::neutraliser(...), [$l->nom, $l->telephone, $l->code_postal, $l->departement, $l->region, $l->url, $l->first_info_at, implode(', ', $oppositions[$l->id] ?? [])]));
                 }
+                FichierCsv::respirer();
             });
         });
     }

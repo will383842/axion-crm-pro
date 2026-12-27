@@ -170,7 +170,7 @@ function AffairesPageDemo() {
       <PageHeader
         title="Affaires"
         surTitre={NOM_DU_PRODUIT[produit]}
-        subtitle={resume ? `${resume.ouvertes} affaires ouvertes · ${euros(resume.enJeu)} en jeu` : undefined}
+        subtitle={resume ? `${resume.ouvertes} ${resume.ouvertes > 1 ? 'affaires ouvertes' : 'affaire ouverte'} · ${euros(resume.enJeu)} en jeu` : undefined}
         className="mb-0"
       />
       <OngletsTableauDeBord />

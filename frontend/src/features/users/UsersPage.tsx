@@ -15,8 +15,7 @@ import {
   StatusPill,
   cn,
   TableScroll,
-  useFermetureRetenue,
-} from '@/components/ui';
+  useFermetureRetenue, useAvantDePerdre } from '@/components/ui';
 import { useUneFois } from '@/hooks/useUneFois';
 import { CREATION_PERDUE, api, messageApiLisible, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { refuserDegrade } from '@/lib/lecture';
@@ -227,7 +226,8 @@ export function UsersPage() {
       toast.error(reponsePerdue(e) ? CREATION_PERDUE : (qualifierErreur(e).status === 422 ? messageApiLisible(e) : null) ?? 'Impossible de créer le compte');
     },
   });
-  const invitation = useFermetureRetenue(inviteMut.isPending, () => setOpen(false), inviteMut.isPaused);
+  const aPerdre = useAvantDePerdre(open && (inviteEmail !== '' || inviteName !== '' || inviteRole !== 'operator'));
+  const invitation = useFermetureRetenue(inviteMut.isPending, aPerdre.garder(() => { setOpen(false); setInviteEmail(''); setInviteName(''); setInviteRole('operator'); }), inviteMut.isPaused);
 
   // 🔑 CHANGER LE ROLE. `PUT /users/{user}` accepte `name`, `locale`, `timezone`
   // et `role` — jamais `email`, qui est l'identifiant de connexion (le

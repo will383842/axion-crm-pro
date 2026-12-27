@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Button, Card, Input } from "@/components/ui";
+import { Button, Card, Input, useAvantDePerdre } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useMesPermissions } from "@/lib/permissions";
 import { toast } from "sonner";
@@ -78,6 +78,8 @@ export function ConsignerEchange({
   const [content, setContent] = useState("");
   const queryClient = useQueryClient();
   const { refuse } = useMesPermissions();
+
+  useAvantDePerdre(title.trim() !== '' || content.trim() !== '');
 
   const consigner = useMutation({
     mutationFn: async () => {

@@ -7,6 +7,7 @@ use App\Crm\Emails\VerificationEmail;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Personnes\NatureEmail;
 use App\Crm\Taxonomy;
+use App\Models\Company;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
@@ -76,8 +77,9 @@ use stdClass;
  * l'ordre de `ETATS`. Sans aucune adresse : téléphone de la fiche OU d'une
  * personne, sinon `sans_contact`.
  *
- * ⚠️ UNE PHOTO. Une opposition arrivée depuis ne change l'état qu'au prochain
- * calcul. Il sert à CIBLER ; l'envoi repose la question adresse par adresse.
+ * ⚠️ UNE PHOTO. Une opposition arrivée depuis ne change l'état ENREGISTRÉ qu'au
+ * prochain calcul ; la fiche (`apresOppositions`) et la liste filtrée
+ * (`ecarteesDepuisLeCalcul`) la relisent. L'envoi repose la question adresse par adresse.
  *
  * Rien ici ne supprime ni ne réécrit une adresse.
  */
@@ -114,6 +116,9 @@ final class Joignabilite
         self::SANS_EMAIL_AVEC_TELEPHONE,
         self::SANS_CONTACT,
     ];
+
+    /** Les états qui disent « on peut joindre cette fiche ». */
+    private const JOIGNABLES = [self::EMAIL_VALIDE, self::EMAIL_PARTAGE, self::EMAIL_NON_VERIFIE, self::EMAIL_PERSONNEL, self::SANS_EMAIL_AVEC_TELEPHONE];
 
     /** @var array<string, string> libellés (exportés vers l'écran) */
     public const LIBELLES = [
@@ -300,6 +305,60 @@ final class Joignabilite
         $actuel = self::etatEntreprise(array_map(static fn (array $a): string => self::decider(self::cle($a['email']), [$a], $a['opposee'], false), $adresses), false);
 
         return array_search($actuel, self::ETATS, true) > array_search($enregistre, self::ETATS, true) ? $actuel : $enregistre;
+    }
+
+    /**
+     * La liste filtrée sur la joignabilité (R11 bis) : parmi les fiches d'UNE page, celles que les oppositions du moment ne laissent plus à
+     * leur état enregistré. Lecture par la même porte que les exports ({@see OppositionsExport::fermerFiches()}), pour la page entière et non
+     * fiche par fiche ; au doute, écartée. Rien n'est écrit. Une lecture en échec lève `ExportRefuse` : l'appelant ne montre alors rien.
+     *
+     * @param  list<int>  $ids
+     * @return array<int, true>
+     */
+    public static function ecarteesDepuisLeCalcul(string $workspaceId, array $ids): array
+    {
+        $fiches = Company::query()->where('workspace_id', $workspaceId)->whereIn('id', $ids)->whereIn('joignabilite', self::JOIGNABLES)
+            ->with('contacts')->get(['id', 'siren', 'email_generic', 'phone', 'signals', 'joignabilite']);
+        if ($fiches->isEmpty()) {
+            return [];
+        }
+        // `fermerFiches` vide les modèles : ce qu'ils portaient est compté avant.
+        $valeurs = static fn (Company $f): int => collect([$f->email_generic, $f->phone, ...$f->contacts->pluck('email'), ...$f->contacts->pluck('phone')])
+            ->filter(static fn (mixed $v): bool => trim((string) $v) !== '')->count();
+        $avant = $fiches->mapWithKeys(static fn (Company $f): array => [$f->id => $valeurs($f)])->all();
+        $restantes = (new OppositionsExport($workspaceId))->fermerFiches($fiches)->keyBy('id');
+
+        $ecartees = [];
+        foreach ($avant as $id => $nombre) {
+            $f = $restantes->get($id);
+            if ($f === null || ($valeurs($f) < $nombre && ! self::tientEncore($f))) {
+                $ecartees[(int) $id] = true;
+            }
+        }
+
+        return $ecartees;
+    }
+
+    /** Ce qui RESTE d'une fiche justifie-t-il encore son état enregistré (ou un meilleur) ? */
+    private static function tientEncore(Company $f): bool
+    {
+        $etat = (string) $f->getAttribute('joignabilite');
+        if ($etat === self::SANS_EMAIL_AVEC_TELEPHONE) {
+            return self::renseigne($f->phone) || $f->contacts->contains(static fn ($c): bool => self::renseigne($c->phone));
+        }
+        $restent = [];
+        if (self::renseigne($f->email_generic)) {
+            $restent[] = self::decider(self::cle((string) $f->email_generic), [['statut' => null, 'perso' => false,
+                'verification' => VerificationEmail::statutDe(((array) $f->signals)['email_generic_verification'] ?? null, (string) $f->email_generic)]], false, false);
+        }
+        foreach ($f->contacts as $c) {
+            if (self::renseigne($c->email)) {
+                $restent[] = self::decider(self::cle((string) $c->email), [['statut' => $c->email_status, 'perso' => ($c->metadata['email_nature'] ?? null) === 'perso',
+                    'verification' => VerificationEmail::statutDe($c->metadata['email_verification'] ?? null, (string) $c->email)]], false, false);
+            }
+        }
+
+        return array_search(self::etatEntreprise($restent, false), self::ETATS, true) <= array_search($etat, self::ETATS, true);
     }
 
     /**

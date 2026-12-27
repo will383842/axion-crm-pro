@@ -164,7 +164,14 @@ class CompaniesController extends ApiController
             // `.details` (des adresses) EN CLAIR à un compte en lecture seule,
             // et les empreintes de vérification. La liste applique désormais
             // EXACTEMENT le masquage de la fiche (`masquerSiRequis`).
-            $lignes = MasquageCoordonnees::masquerSiRequis($lues->take($perPage)->values()->all());
+            $page = $lues->take($perPage);
+            // R11 bis : le filtre lit l'état ENREGISTRÉ. Les oppositions arrivées depuis sont relues sur les lignes de la page : une fiche
+            // qui ne l'est plus en sort (la page est alors plus courte et le total, daté, reste celui du calcul).
+            if ($r->filled('filter.joignabilite')) {
+                $ecartees = Joignabilite::ecarteesDepuisLeCalcul($workspaceId, array_values(array_map('intval', $page->modelKeys())));
+                $page = $page->reject(static fn (Model $c): bool => isset($ecartees[(int) $c->getKey()]));
+            }
+            $lignes = MasquageCoordonnees::masquerSiRequis($page->values()->all());
 
             return $this->ok([
                 'data' => $lignes,

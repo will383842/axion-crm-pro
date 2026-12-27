@@ -242,3 +242,22 @@ it('une autre tâche « médias » qui dépasse le délai le dit et sort en erre
 
     expect(DB::table('media')->where('workspace_id', $ws->id)->whereNull('deleted_at')->count())->toBe(0);
 });
+
+it('dit « délai dépassé » quand la coupure tombe sur la lecture des oppositions, sans rien écrire', function () {
+    $ws = linkWorkspace();
+    DB::table('companies')->where('id', insertCompany($ws->id, '100000051', 'Editeur Pi'))->update(['naf' => '58.13Z']);
+    // Une AUTRE session tient le registre des oppositions : sa lecture attend le verrou, et le délai la coupe pour de vrai.
+    $c = config('database.connections.pgsql_owner');
+    $tiers = new PDO(sprintf('pgsql:host=%s;port=%s;dbname=%s', $c['host'], $c['port'], $c['database']), $c['username'], $c['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $tiers->beginTransaction();
+    $tiers->exec('LOCK TABLE envoi_oppositions_registre IN ACCESS EXCLUSIVE MODE');
+    DB::beginTransaction(); // la coupure annule la transaction en cours : le point de retour la rend utilisable pour la suite
+    try {
+        $this->artisan('media:extract-from-companies', ['--delai' => '0.5'])->expectsOutputToContain('ARRÊTÉE, délai de 0.5 s dépassé')->assertExitCode(1)->run();
+    } finally {
+        DB::rollBack();
+        $tiers->rollBack();
+    }
+
+    expect(DB::table('media')->where('workspace_id', $ws->id)->whereNull('deleted_at')->count())->toBe(0);
+});

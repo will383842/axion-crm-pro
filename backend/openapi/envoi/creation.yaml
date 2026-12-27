@@ -673,7 +673,10 @@ components:
         type: { $ref: './commun.yaml#/components/schemas/TypeCible' }
         reference: { type: string }
         libelle: { type: string }
-        total: { type: integer, minimum: 0 }
+        total:
+          type: [integer, 'null']
+          minimum: 0
+          description: Nul = pas compté à temps (étiquette très répandue) ; la cible reste proposable, et ce n'est jamais un zéro.
         joignables:
           type: [integer, 'null']
           minimum: 0

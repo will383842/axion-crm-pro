@@ -1,5 +1,6 @@
 """Gardes STATIQUES du moteur du banc (ENV-L1-BANC) : isolement, images figées, même politique que le serveur."""
 import json, pathlib, re, sys, unittest
+from unittest import mock
 import yaml
 
 BANC = pathlib.Path(__file__).resolve().parents[1]
@@ -22,10 +23,32 @@ class TestMoteur(unittest.TestCase):
 
     def test_etat_tout_arreter_monte_et_lisible(self):
         """Sans etat, la politique ferme TOUTES les files : aucun scenario ne livrerait."""
-        self.assertIn("./moteur/arret:/var/lib/axion-arret:ro", S["kumomta"]["volumes"])
+        self.assertIn("./.etat-banc/arret:/var/lib/axion-arret:ro", S["kumomta"]["volumes"])
+        self.assertIn("./.etat-banc/arret:/var/lib/axion-arret", S["passerelle"]["volumes"])  # le MÊME dossier, en écriture
+        self.assertIn("arret: new Passerelle\\Arret(", (BANC / "moteur/passerelle.php").read_text())
+        self.assertIn("install -m 0644 moteur/arret/etat", (BANC / "lancer-moteur.sh").read_text())
         etat = BANC / "moteur/arret/etat"
         self.assertEqual(etat.read_text(), "axion-arret 1\nfin 0\n")
         self.assertEqual(etat.stat().st_mode & 0o004, 0o004)
+
+    def test_la_file_du_moteur_survit_a_un_kill(self):
+        """Un tmpfs perdrait la file : « rien ne part » serait vrai pour une mauvaise raison."""
+        self.assertIn("/var/spool/kumomta", S["kumomta"]["volumes"])
+        self.assertFalse([t for t in S["kumomta"]["tmpfs"] if t.startswith("/var/spool")])
+
+    def test_arret_durable_rouge_si_le_message_part_trop_tot_deux_fois_ou_jamais(self):
+        import scenarios
+        with mock.patch.dict("os.environ", BANC_CLE="x"), mock.patch.object(scenarios.time, "sleep"), \
+                mock.patch.object(scenarios.time, "monotonic", side_effect=range(0, 10**6, 10)), \
+                mock.patch.object(scenarios, "outil", return_value=(200, "")), mock.patch.object(scenarios, "commande", return_value=200), \
+                mock.patch.object(scenarios, "injecter", side_effect=lambda *a, ws=scenarios.WS, **k: 503 if ws == scenarios.WS else 202):
+            for copies, tient, reprise in ((0, False, False), (1, False, True), (2, False, False)):
+                with mock.patch.object(scenarios, "fois", return_value=copies):
+                    self.assertEqual(all(scenarios.arret_tient().values()), tient, copies)
+                    self.assertEqual(all(scenarios.arret_reprise().values()), reprise, copies)
+            b = scenarios.ident_de("arret", scenarios.WS_B)
+            with mock.patch.object(scenarios, "fois", side_effect=lambda i: int(i == b)):
+                self.assertTrue(all(scenarios.arret_tient().values()))
 
     def test_capacites_minimales_au_banc_et_sur_le_serveur(self):
         serveur = yaml.safe_load((BANC.parent / "serveur-envoi/docker-compose.yml").read_text())["services"]["kumomta"]
@@ -45,7 +68,7 @@ class TestMoteur(unittest.TestCase):
             scenarios.recu = lambda *a, **k: None
             sortie = io.StringIO()
             try:
-                with contextlib.redirect_stdout(sortie):
+                with contextlib.redirect_stdout(sortie), mock.patch.object(scenarios, "outil", return_value=(200, "")):
                     scenarios.main()
             finally:
                 scenarios.injecter, scenarios.commande, scenarios.recu = sauve
@@ -67,7 +90,7 @@ class TestMoteur(unittest.TestCase):
         sauve = (scenarios.appeler, scenarios.recu)
         scenarios.appeler, scenarios.recu = appeler, lambda *a, **k: None
         try:
-            with contextlib.redirect_stdout(io.StringIO()):
+            with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(scenarios, "outil", return_value=(200, "")):
                 scenarios.main()
         finally:
             scenarios.appeler, scenarios.recu = sauve

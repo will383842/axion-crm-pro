@@ -10,6 +10,7 @@ use App\Crm\Emails\QualificationEmail;
 use App\Crm\Ingest\DementiPresentation;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opposition\FormesAdresse;
+use App\Crm\Opposition\PorteursAdresse;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Origines\RequetesOrigines;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
@@ -248,10 +249,11 @@ final class SelectionDestinataires
                 if ($tag === null) {
                     throw $introuvable;
                 }
-                // `company_tag` n'a pas de colonne d'espace : le filtre `o.workspace_id` est OBLIGATOIRE
+                // `company_tag.workspace_id` peut être vide : le filtre `o.workspace_id` est OBLIGATOIRE. LATERAL + LIMIT (jointure sur la clé primaire, même
+                // résultat) : les fiches sont prises dans l'ordre de l'index, au lieu de lire puis trier toute une étiquette répandue.
                 $lignes = DB::select(
                     'SELECT ct.company_id AS cle, NULL::bigint AS contact_id, ct.company_id, false AS couverte
-                       FROM company_tag ct JOIN companies o ON o.id = ct.company_id AND o.workspace_id = ?
+                       FROM company_tag ct CROSS JOIN LATERAL (SELECT 1 FROM companies o WHERE o.id = ct.company_id AND o.workspace_id = ? LIMIT 1) o
                       WHERE ct.tag_id = ? AND ct.company_id > ?
                       ORDER BY ct.company_id LIMIT ?',
                     [$ws, (int) $tag->id, $apres, $taille],
@@ -883,8 +885,8 @@ final class SelectionDestinataires
         $tiers = [];
         foreach (DB::select(
             'SELECT DISTINCT c.email::text AS adresse FROM contacts c JOIN companies o ON o.id = c.company_id AND o.workspace_id = c.workspace_id
-              WHERE c.workspace_id = ? AND c.deleted_at IS NULL AND c.first_info_at IS NULL AND c.email = ANY(?::citext[]) AND ' . ProvenanceTiers::transmisSql('c'),
-            [$ws, self::tableau(array_values(array_unique($adresses)))],
+              WHERE c.workspace_id = ? AND c.deleted_at IS NULL AND c.first_info_at IS NULL AND ' . PorteursAdresse::SQL . ' AND ' . ProvenanceTiers::transmisSql('c'),
+            [$ws, ...PorteursAdresse::liaisons($ws, array_unique($adresses))],
         ) as $r) {
             $tiers[mb_strtolower((string) $r->adresse)] = true;
         }

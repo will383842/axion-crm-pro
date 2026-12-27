@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 // Faux KumoMTA HTTP (tests seulement) : `php -S 127.0.0.1:<port> routeur.php`. Écrit chaque requête reçue
 // (une ligne JSON) dans le fichier FAUX_KUMO_JOURNAL ; FAUX_KUMO_MODE : ok | 500 | 400 | lent | echec_partiel |
-// refus_delete_ip1 (500 sur la levée de la suspension de ip-1) | illisible (200 qui n'est pas du JSON) | liste:<corps rendu par la liste>.
-// Comme KumoMTA : une levée réussie répond 200 sans corps.
+// refus_delete_ip1 (500 sur la levée de la suspension de ip-1) | levee_sans_effet (200, mais la suspension reste) | illisible (200 qui n'est pas du JSON) | liste:<corps rendu par la liste>.
+// Comme KumoMTA : une levée réussie répond 200 avec un texte qui n'est pas du JSON (« removed <id> »).
 // Comme KumoMTA : une suspension par tenant (la nouvelle REMPLACE l'ancienne) ; DELETE d'un id inconnu = 404.
 $journal = (string) getenv('FAUX_KUMO_JOURNAL');
 $mode = (string) getenv('FAUX_KUMO_MODE') ?: 'ok';
@@ -77,11 +77,15 @@ if ($chemin === '/api/admin/suspend/v1') {
     $tenant = array_search($d['id'] ?? null, $susp, true);
     if ($tenant === false) {
         http_response_code(404);
+        echo 'suspend entry not found';
     } elseif ($mode === 'refus_delete_ip1' && str_contains((string) $tenant, '.ip-1.')) {
         http_response_code(500);
     } else {
-        unset($susp[$tenant]);
+        if ($mode !== 'levee_sans_effet') {
+            unset($susp[$tenant]);
+        }
         file_put_contents($fichier, json_encode($susp), LOCK_EX);
+        echo 'removed '.$d['id'];
     }
 
     return;

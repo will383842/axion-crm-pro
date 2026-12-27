@@ -64,7 +64,9 @@ final class DestinatairesCampagne
                     AND COALESCE(z.opposition_motif, '') NOT IN ('demande_effacement', 'opposition_puis_effacement')
                     AND NOT EXISTS (SELECT 1 FROM rgpd_requests q WHERE q.workspace_id = :ws AND q.type = 'erasure' AND q.status NOT IN ('rejected', 'expired') AND q.subject_email = z.email)
                     AND NOT EXISTS (SELECT 1 FROM opt_out WHERE email_hash = i.empreinte_adresse AND %EFFACEMENT%)
-                    AND NOT EXISTS (SELECT 1 FROM contacts k WHERE k.workspace_id = :ws AND k.email = z.email AND k.deleted_at IS NOT NULL AND k.metadata ->> 'motif' = 'demande_effacement')
+                    -- Même égalité que `k.email = z.email`, par l'index (`PorteursAdresse`) : sinon toute la table des contacts est relue pour chaque personne.
+                    AND NOT EXISTS (SELECT 1 FROM public.contacts_portant_adresse(:ws, ARRAY[z.email]) AS f (id)
+                        CROSS JOIN LATERAL (SELECT 1 FROM contacts WHERE workspace_id = :ws AND id = f.id AND deleted_at IS NOT NULL AND metadata ->> 'motif' = 'demande_effacement' LIMIT 1) k)
                     AND NOT EXISTS (SELECT 1 FROM abonnements b WHERE b.workspace_id = :ws AND b.personne_id = z.id AND b.motif_desabonnement = 'demande_effacement')
                     LIMIT 1) p ON true
                 LEFT JOIN LATERAL (SELECT id, reference_externe FROM reseau_apporteurs WHERE workspace_id = :ws AND id = i.reseau_apporteur_id LIMIT 1) a ON true

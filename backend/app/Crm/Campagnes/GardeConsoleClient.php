@@ -5,6 +5,7 @@ namespace App\Crm\Campagnes;
 use App\Crm\FichesProtegees;
 use App\Crm\Ingest\DossierClientIngest;
 use App\Crm\Opposition\FormesAdresse;
+use App\Crm\Opposition\PorteursAdresse;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -45,11 +46,10 @@ final class GardeConsoleClient
         $exclues = [];
         foreach (array_chunk($adresses, 1000) as $paquet) {
             $marques = implode(', ', array_fill(0, count($paquet), '?'));
-            $lignes = DB::select(
-                "SELECT lower(c.email::text) AS adresse
+            $lignes = PorteursAdresse::dansLEspace($workspaceId, static fn (): array => DB::select(
+                'SELECT lower(c.email::text) AS adresse
                    FROM contacts c
-                  WHERE c.workspace_id = ?
-                    AND c.email IN ({$marques})
+                  WHERE c.workspace_id = ? AND ' . PorteursAdresse::SQL . "
                     AND (c.discovery_source = ?
                          OR EXISTS (SELECT 1 FROM company_tag gc_ct JOIN tags gc_t ON gc_t.id = gc_ct.tag_id
                                      WHERE gc_ct.company_id = c.company_id AND gc_t.slug = ?))
@@ -64,12 +64,11 @@ final class GardeConsoleClient
                     AND co.email_generic IS NOT NULL AND co.email_generic <> ''
                     AND lower(btrim(co.email_generic)) IN ({$marques})",
                 array_merge(
-                    [$workspaceId],
-                    $paquet,
+                    [$workspaceId, ...PorteursAdresse::liaisons($workspaceId, $paquet)],
                     [DossierClientIngest::DISCOVERY_SOURCE, FichesProtegees::TAG_CONSOLE_CLIENT, $workspaceId, FichesProtegees::TAG_CONSOLE_CLIENT, $workspaceId],
                     $paquet,
                 ),
-            );
+            ));
             foreach ($lignes as $ligne) {
                 $exclues[mb_strtolower((string) $ligne->adresse)] = true;
             }

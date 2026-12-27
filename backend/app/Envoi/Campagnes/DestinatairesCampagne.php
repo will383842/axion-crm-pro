@@ -3,6 +3,7 @@
 namespace App\Envoi\Campagnes;
 
 use App\Crm\Rgpd\CauseEffacement;
+use App\Envoi\Gardes\RessembleAUnRefus;
 use App\Envoi\Sequence\Evenement;
 use App\Envoi\Sequence\RelationAvancee;
 use App\Envoi\Sequence\Sequenceur;
@@ -33,6 +34,7 @@ final class DestinatairesCampagne
         Sequenceur::MOTIF_DEJA_RECU => 'A déjà reçu ce message',
         Sequenceur::MOTIF_ISSUE_INCERTAINE => 'Départ incertain : jamais renvoyé, pour éviter un doublon',
         Sequenceur::MOTIF_REPORTS_EPUISES => 'Trop de reports : abandonné',
+        'garde:' . RessembleAUnRefus::MOTIF => RessembleAUnRefus::PHRASE,
         'garde:refus_definitif_du_serveur' => 'Refusé définitivement par le serveur d’envoi',
         'garde:fiche_introuvable_ou_adresse_changee' => 'L’adresse de la fiche a changé',
     ];

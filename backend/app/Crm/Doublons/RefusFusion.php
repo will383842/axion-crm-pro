@@ -23,7 +23,7 @@ final class RefusFusion extends RuntimeException
         'homonyme_supprime_sur_la_fiche_gardee' => 'Une personne de la fiche absorbée a un homonyme SUPPRIMÉ sur la fiche gardée : elle disparaîtrait de la vue. À régler à la main.',
         'deux_federations' => 'Les deux fiches sont chacune une fédération : à rapprocher à la main.',
         'lien_de_reseau_entre_les_deux' => "L'une des deux fiches est la tête de réseau de l'autre : ce ne sont pas des doublons.",
-        'personnes_homonymes_en_conflit' => 'Deux personnes homonymes, une sur chaque fiche, ont des coordonnées différentes : à régler à la main d\'abord.',
+        'personnes_homonymes_en_conflit' => 'Deux personnes homonymes, une sur chaque fiche, ont des coordonnées différentes. Si c\'est la même personne, corrigez l\'une des deux fiches pour qu\'elles portent la même adresse et le même téléphone, puis recommencez. Sinon, ne fusionnez pas.',
         'protection_perdue' => "La fiche gardée n'hériterait pas de la protection de la fiche absorbée.",
         'erreur_base' => 'La base a refusé une écriture : rien n\'a été fait.',
         'concurrence' => "Une autre opération touchait sans doute ces fiches au même moment : rien n'a été fait, rien n'est perdu. Il suffit de recommencer.",

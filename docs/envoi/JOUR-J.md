@@ -118,6 +118,8 @@ Tant qu'un domaine n'envoie pas, personne ne doit pouvoir écrire en son nom. D�
 
 ## J-30 — produit Envoi actif et domaines ajoutés au CRM
 - Commande, une fois : `php artisan produits:activer <ID_ESPACE> envoi` (sans le produit, tous les écrans « Envoi » répondent « introuvable »).
+- Même geste sans terminal : GitHub, « Actions », « Envoi — produit de l'espace », action `activer`, confirmation `OUI` (envoi réel et relève éteints,
+  sinon refusé). Contrôle : action `etat`, le journal dit « produit envoi : actif ». Retour arrière : action `suspendre`, confirmation `OUI`.
 - Geste : écran Envoi, « Domaines », « Ajouter un domaine », pour `<DOMAINE_ENVOI_1>` à `<DOMAINE_ENVOI_8>` (flux `prospection`).
 - Contrôle : les huit domaines sont dans la liste. Noter hors dépôt la date du jour + 21 jours : aucun message ne part de ces domaines avant.
 - Retour arrière : aucun retrait, rien n'est effacé ; un domaine ajouté et jamais mis en service reste verrouillé chez le registraire et n'envoie rien.

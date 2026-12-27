@@ -137,16 +137,6 @@ const codeBon = (code: unknown) => code === IDENTIFIANTS_DEMO.code;
 const mauvaisCode = () =>
   HttpResponse.json({ message: 'Code incorrect.', errors: { code: ['Code incorrect. Vérifiez le code affiché dans le bandeau.'] } }, { status: 422 });
 
-/** Le CSV du registre des oppositions (en-têtes en français, une ligne par inscription). */
-export function csvOppositions(): string {
-  const portees = { adresse: 'Adresse', organisation: 'Organisation', domaine: 'Domaine', telephone: 'Téléphone' } as const;
-  const guillemets = (v: string) => `"${v.replace(/"/g, '""')}"`;
-  const lignes = demoDb.opposition.tous().map((o) =>
-    [o.valeur, portees[o.portee], o.motif, o.inscrite_le].map(guillemets).join(';'),
-  );
-  return ['Valeur;Portée;Motif;Inscrite le', ...lignes].join('\n') + '\n';
-}
-
 export const handlers: HttpHandler[] = [
   // ── Code reçu par e-mail ────────────────────────────────────────────────
   http.post(api('/auth/code-email/verifier'), async ({ request }) => {
@@ -344,7 +334,7 @@ export const handlers: HttpHandler[] = [
   // ── Demandes RGPD ───────────────────────────────────────────────────────
   http.get(api('/rgpd/requests'), async ({ request }) => {
     await delai();
-    // `export_oppositions` : la démo annonce l'export du registre (absent du vrai serveur).
+    // `export_oppositions` : la démo annonce l'export du registre (servi par les gestionnaires « conformité » d'Envoi).
     const force = await repondreEtatForce(request, { data: [], export_oppositions: true });
     if (force) return force;
     donnees();
@@ -399,13 +389,6 @@ export const handlers: HttpHandler[] = [
     const r = demoDb.zone<DemandeRgpd>('ecrans-communs', 'rgpd').modifier(Number(params['id']), { export_expires_at: dossier.expires_at });
     return r ? HttpResponse.json({ request: r, result: dossier }) : erreur(404, 'introuvable', 'Demande introuvable.');
   }),
-  http.get(api('/rgpd/oppositions/export'), async () => {
-    await delai();
-    return new HttpResponse(csvOppositions(), {
-      headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="registre-des-oppositions.csv"' },
-    });
-  }),
-
   // ── Journal des actions ─────────────────────────────────────────────────
   http.get(api('/audit-logs'), async ({ request }) => {
     await delai();

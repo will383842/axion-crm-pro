@@ -159,6 +159,7 @@ for v in "listen = \"${V6ANY}:8000\"," "listen = \"[${COL}${COL}1]:8000\"," "lis
 done
 { cat "$D/kumomta/init.lua"; echo 'kumo.on("init", function() kumo.start_esmtp_listener { listen = "127.0.0.1:2525" } end)'; } >"$tmp.lua"
 nochk "temoin: 2e listener (esmtp) refuse" ecouteurs_ok "$tmp.lua"
+chk "journal local: segment ferme toutes les 10 s (suivi en direct, JOUR-J)" grep -Eq "^ *max_segment_duration = '10 seconds',\$" "$D/kumomta/init.lua"
 nochk "API jamais sur l'adresse generique" grep -Eq '0\.0\.0\.0' "$D/kumomta/init.lua" "$D/docker-compose.yml"
 
 # ------------------------------------------------- 4. SSH + WireGuard d'ADMINISTRATION

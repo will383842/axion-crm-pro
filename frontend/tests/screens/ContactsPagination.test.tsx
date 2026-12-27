@@ -47,8 +47,8 @@ describe('Contacts : pagination', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Page suivante' }));
     await screen.findByText('ZZ PAGE 2');
-    await userEvent.type(screen.getByLabelText('Rechercher un contact par nom de famille'), 'inv');
-    await waitFor(() => expect(param(urls.at(-1), 'filter[last_name]')).toBe('inv'));
+    await userEvent.type(screen.getByLabelText('Rechercher un contact par prénom ou nom'), 'inv');
+    await waitFor(() => expect(param(urls.at(-1), 'filter[nom]')).toBe('inv'));
     expect(param(urls.at(-1), 'page')).toBe('1');
     await waitFor(() => expect(router.state.location.search).toEqual({ joignabilite: 'email_valide' }));
   });

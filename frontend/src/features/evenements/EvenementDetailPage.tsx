@@ -12,7 +12,7 @@ import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/PageHeader";
-import { FicheModifieeAilleurs, QueryErrorState } from "@/components/ui";
+import { FicheModifieeAilleurs, QueryErrorState, useAvantDePerdre } from "@/components/ui";
 import { api, qualifierErreur } from "@/lib/api";
 import { enteteVersion, estConflitDeVersion } from "@/lib/version";
 import { COMPTEURS_A_TRAITER_KEY } from "@/features/a-traiter/compteurs";
@@ -128,6 +128,9 @@ export function EvenementDetailPage() {
       }
     : null;
   const form = saisie ?? lue;
+
+  useAvantDePerdre(!lectureSeule && saisie !== null && lue !== null && (saisie.participation !== lue.participation || saisie.intervention !== lue.intervention
+    || saisie.prochaine_relance_at !== lue.prochaine_relance_at || (saisie.demarche_note ?? '') !== (lue.demarche_note ?? '')));
 
   const enregistrer = useMutation({
     mutationFn: async ({ version, demarche_note, ...d }: Saisie) => {

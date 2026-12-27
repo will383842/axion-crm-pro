@@ -78,7 +78,9 @@ describe('Demandes RGPD : registre des oppositions (DM1-COM)', () => {
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: (b: Blob) => { blobs.push(b); return 'blob:demo'; } });
     Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: () => undefined });
     const clic = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
-    await renderScreen(<RgpdRequestsPage />, { path: '/rgpd/requests', handlers: handlersCommuns });
+    // La route du serveur, et elle seule : un autre chemin n'aurait aucune réponse.
+    const csv = http.get(apiUrl('/envoi/opposition/export'), () => new HttpResponse('Valeur;Portée;Motif;Inscrite le\n', { headers: { 'Content-Type': 'text/csv' } }));
+    await renderScreen(<RgpdRequestsPage />, { path: '/rgpd/requests', handlers: [...handlersCommuns, csv] });
     await user.click(await screen.findByRole('button', { name: 'Exporter le registre des oppositions' }));
     await waitFor(() => expect(blobs).toHaveLength(1));
     expect(clic).toHaveBeenCalled();
@@ -87,7 +89,7 @@ describe('Demandes RGPD : registre des oppositions (DM1-COM)', () => {
       lecteur.onload = () => ok(lecteur.result as string);
       lecteur.readAsText(blobs[0]!);
     });
-    expect(lu).toMatch(/^Valeur;Portée;Motif;Inscrite le/);
+    expect(lu).toMatch(/^\uFEFF?Valeur;Portée;Motif;Inscrite le/);
   });
 
   it('sans annonce du serveur (`export_oppositions` absent) : pas de bouton d’export', async () => {

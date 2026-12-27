@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ListPlus } from 'lucide-react';
-import { Button, QueryErrorState } from '@/components/ui';
+import { Button, QueryErrorState, useAvantDePerdre } from '@/components/ui';
 import { useMesPermissions } from '@/lib/permissions';
 import { ajouterALaListe, chargerListes, creerListe, messageServeur, resumerAjout } from './listes';
 
@@ -31,6 +31,8 @@ export function AjouterAUneListe({
   const [choix, setChoix] = useState('');
   const [nom, setNom] = useState('');
   const listes = useQuery({ queryKey: ['listes-manuelles'], queryFn: () => chargerListes() });
+
+  useAvantDePerdre(choix === NOUVELLE && nom.trim() !== '');
 
   const ajout = useMutation({
     mutationFn: async () => {

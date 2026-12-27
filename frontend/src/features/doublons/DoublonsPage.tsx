@@ -18,6 +18,7 @@
  * Démo (DM1-ATR) : le bilan vient du champ optionnel `meta.bilan`, que le
  * vrai serveur n'envoie pas.
  */
+import { useUneFois } from "@/hooks/useUneFois";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
@@ -162,17 +163,22 @@ export function DoublonsPage() {
   // Envoi (le CRM réel aujourd'hui), l'en-tête reste celui d'avant.
   const envoiVisible = useProduitsVisibles().envoi;
 
+  // Un geste par paire : un double clic partait deux fois, et le second lisait « déjà à la corbeille » après une fusion réussie.
+  const uneFois = useUneFois();
   const fusionner = useMutation({
+    onSettled: (_r, _e, p) => uneFois.liberer(p.id),
     mutationFn: async (p: PaireDoublon) =>
       (await api.post<{ fusion_id: number }>(`/doublons/${p.id}/fusionner`)).data,
     onSuccess: (r, p) => {
-      void rafraichir();
+      // Rendue à React Query : le bouton reste grisé jusqu'à ce que la paire fusionnée ait quitté la liste.
+      const relue = rafraichir();
       toast.success(
         `Fiches fusionnées (fusion n° ${r.fusion_id}, annulable).`,
         annulationOfferte
           ? { action: { label: "Annuler", onClick: () => setAAnnuler({ id: r.fusion_id, garde: p.garde.denomination, absorbee: p.absorbee.denomination }) } }
           : undefined,
       );
+      return relue;
     },
     onError: (err: unknown) => toast.error(erreur(err, "La fusion n'a pas été faite.")),
   });
@@ -311,7 +317,7 @@ export function DoublonsPage() {
                       `Fusionner « ${p.absorbee.denomination ?? p.absorbee.id} » dans « ${p.garde.denomination ?? p.garde.id} » ? La fiche absorbée ira à la corbeille ; tout sera rattaché à la fiche gardée.`,
                     )
                   ) {
-                    fusionner.mutate(p);
+                    uneFois.lancer(() => fusionner.mutate(p), p.id);
                   }
                 }}
               >

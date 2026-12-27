@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { toast } from 'sonner';
-import { Button, Card, CardEyebrow, CardHeader, CardTitle, Input, Modal, useFermetureRetenue } from '@/components/ui';
+import { Button, Card, CardEyebrow, CardHeader, CardTitle, Input, Modal, useFermetureRetenue, useAvantDePerdre } from '@/components/ui';
 import { useUneFois } from '@/hooks/useUneFois';
 import { api, GESTE_PERDU, messageApiLisible, reponsePerdue } from '@/lib/api';
 import { CLE_AFFAIRES } from './api';
@@ -31,7 +31,8 @@ export function CreerAffaire({ companyId, entreprise }: { companyId: number; ent
     onSuccess: () => { toast.success('Affaire créée'); setOuvert(false); },
     onSettled: () => { uneFois.liberer(); void client.invalidateQueries({ queryKey: CLE_AFFAIRES }); },
   });
-  const retenue = useFermetureRetenue(creer.isPending, () => setOuvert(false), creer.isPaused);
+  const aPerdre = useAvantDePerdre(ouvert && CHAMPS.some(({ cle }) => saisie[cle] !== VIDE[cle]));
+  const retenue = useFermetureRetenue(creer.isPending, aPerdre.garder(() => setOuvert(false)), creer.isPaused);
 
   return (
     <Card padding="md">

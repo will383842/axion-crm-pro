@@ -29,8 +29,8 @@ final class EspaceTemoins
 {
     public const DOMAINE_FIN = '.example.test';
 
-    /** Points laissés rouges : la liste est écrite ici, jamais lue dans le code éprouvé. */
-    public const NON_PROUVES = ['manuel.arrivee_boite', 'manuel.bouton_desabonner', 'manuel.rapports_dmarc'];
+    /** Points laissés rouges (ordre alphabétique) : la liste est écrite ici, jamais lue dans le code éprouvé. */
+    public const NON_PROUVES = ['manuel.arrivee_boite', 'manuel.bouton_desabonner', 'manuel.delais_rebonds', 'manuel.homme_mort', 'manuel.rapports_dmarc', 'manuel.textes_rebonds'];
 
     /** Réglages du processus, interrupteurs ouverts EN MÉMOIRE seulement, et horloge figée ({@see self::heureFigee()}). */
     public static function reglages(string $pki): void

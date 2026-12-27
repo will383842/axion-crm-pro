@@ -271,6 +271,7 @@ class OriginesController extends ConsoleController
                             ]));
                         }
                     }
+                    FichierCsv::respirer();
 
                     return true;
                 }, 'personnes.id', 'id');

@@ -25,6 +25,9 @@ final class LecteurOppositions
     public const SOURCE = 'lien';
 
     /** La relève range sous un même canal le STOP reçu par courriel et la plainte : seule la plainte est aussi une suppression. */
+    /** D12 : origine dite à la lecture (les lignes ne sont jamais réécrites) : importée, posée par un traitement, ou ajoutée par une personne. */
+    public const SOURCE_REGISTRE_SQL = "CASE WHEN import_id IS NOT NULL THEN 'import' WHEN auteur IN ('systeme', 'annulation_fusion') THEN 'automatique' ELSE source END";
+
     public const SOURCE_SQL = "CASE WHEN o.canal IN ('page', 'one_click') THEN 'lien'
         WHEN o.canal = 'releve' AND EXISTS (SELECT 1 FROM email_suppressions s WHERE s.email_hash = o.empreinte_adresse AND s.reason = 'complaint') THEN 'plainte' ELSE 'reponse_stop' END";
 
@@ -45,7 +48,7 @@ final class LecteurOppositions
             "o.id AS numero, 'adresse' AS portee, NULL::text AS valeur, NULL::text AS valeur_chiffree, c.email::text AS email_fiche, o.canal, NULL::text AS motif, " . self::SOURCE_SQL . ' AS source, o.enregistree_le AS survenue_le',
         );
         $manuel = DB::table('envoi_oppositions_registre')->where('workspace_id', $workspaceId)->selectRaw(
-            'id AS numero, portee, valeur, valeur_chiffree, NULL::text AS email_fiche, NULL::text AS canal, motif, source, cree_le AS survenue_le',
+            'id AS numero, portee, valeur, valeur_chiffree, NULL::text AS email_fiche, NULL::text AS canal, motif, ' . self::SOURCE_REGISTRE_SQL . ' AS source, cree_le AS survenue_le',
         );
         $recherche = $recherche === null ? null : mb_strtolower(trim($recherche));
         if ($recherche !== null && $recherche !== '') {

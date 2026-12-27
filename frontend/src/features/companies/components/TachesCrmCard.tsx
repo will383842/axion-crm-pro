@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
-import { Button, Card, CardEyebrow, CardHeader, CardTitle, Input } from '@/components/ui';
+import { Button, Card, CardEyebrow, CardHeader, CardTitle, Input, useAvantDePerdre } from '@/components/ui';
 import { useUneFois } from '@/hooks/useUneFois';
 import { api, messageApiLisible } from '@/lib/api';
 
@@ -42,6 +42,7 @@ export function TachesCrmCard({ companyId }: { companyId: number }) {
       (await api.get<{ data: TacheCrm[] }>(`/companies/${companyId}/taches`)).data.data,
   });
 
+  const saisie = useAvantDePerdre(formulaireOuvert && (intitule.trim() !== '' || echeance !== ''));
   const uneFois = useUneFois();
   const ajouter = useMutation({
     onSettled: () => uneFois.liberer(),
@@ -161,7 +162,7 @@ export function TachesCrmCard({ companyId }: { companyId: number }) {
             >
               Enregistrer
             </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setFormulaireOuvert(false)}>
+            <Button type="button" variant="ghost" size="sm" onClick={saisie.garder(() => { setIntitule(''); setEcheance(''); setFormulaireOuvert(false); })}>
               Annuler
             </Button>
           </div>

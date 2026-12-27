@@ -316,7 +316,7 @@ function Personnes({ params, filtres, total }: { params: Record<string, string>;
           </Button>
         </div>
         <p className="px-4 pb-2 text-xs text-slate-600 dark:text-slate-300">
-          {raison ?? `Le fichier contiendra au plus ${nombre(total)} lignes : les personnes opposées, en quarantaine, de provenance tiers insuffisante ou non diffusibles sont exclues (opposés, quarantaine, provenance tiers, non diffusible).`}
+          {raison ?? `Le fichier contiendra au plus ${nombre(total)} ${Number(total) > 1 ? 'lignes' : 'ligne'} : les personnes opposées, en quarantaine, de provenance tiers insuffisante ou non diffusibles sont exclues (opposés, quarantaine, provenance tiers, non diffusible).`}
         </p>
         <table className="w-full text-sm">
           <thead><tr className="text-left text-xs uppercase text-slate-500"><th className="px-4 py-2">Personne</th><th>Origine</th><th>Réseau</th><th>Mot</th><th>Date</th><th>Origines</th></tr></thead>

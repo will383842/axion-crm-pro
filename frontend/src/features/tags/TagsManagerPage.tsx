@@ -14,7 +14,7 @@ import { Link } from '@tanstack/react-router';
 import { Download, Hash, Megaphone, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { misAJour } from '@/lib/fraicheur';
-import { api, CREATION_PERDUE, GESTE_PERDU, messageApiLisible, reponsePerdue } from '@/lib/api';
+import { api, CREATION_PERDUE, GESTE_PERDU, messageApiLisible, messageExport, reponsePerdue } from '@/lib/api';
 import { telechargerBlob } from '@/features/listes/listes';
 import { useProduitsVisibles } from '@/features/socle/produits/useProduits';
 import {
@@ -31,8 +31,7 @@ import {
   Skeleton,
   Tabs,
   type TabItem,
-  useFermetureRetenue,
-} from '@/components/ui';
+  useFermetureRetenue, useAvantDePerdre } from '@/components/ui';
 import { useMesPermissions } from '@/lib/permissions';
 import { refuserDegrade, relireSiBesoin } from '@/lib/lecture';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
@@ -189,7 +188,7 @@ export function TagsManagerPage() {
       return tag.companies_count;
     },
     onSuccess: (n) => toast.success(n === null ? 'Fiches exportées.' : `${n} fiche${n > 1 ? 's' : ''} exportée${n > 1 ? 's' : ''}.`),
-    onError: (err: unknown) => toast.error(extractApiMessage(err) ?? 'Export impossible'),
+    onError: (err: unknown) => toast.error(messageExport(err, 'Export impossible')),
   });
 
   const parNature = data?.meta?.par_nature;
@@ -233,7 +232,6 @@ export function TagsManagerPage() {
     },
   });
 
-  const creation = useFermetureRetenue(createMutation.isPending, () => setModalOpen(false), createMutation.isPaused);
 
   const deleteMutation = useMutation({
     mutationFn: async (id: number) => api.delete(`/tags/${id}`),
@@ -259,6 +257,9 @@ export function TagsManagerPage() {
     resolver: zodResolver(tagSchema),
     defaultValues: { name: '', slug: '', category: 'custom', color: 'slate', description: '' },
   });
+
+  const aPerdre = useAvantDePerdre(modalOpen && form.formState.isDirty);
+  const creation = useFermetureRetenue(createMutation.isPending, aPerdre.garder(() => setModalOpen(false)), createMutation.isPaused);
 
   const onSubmit = (values: TagFormValues) => {
     createMutation.mutate(values);

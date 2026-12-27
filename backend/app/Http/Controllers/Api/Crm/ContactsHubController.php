@@ -11,9 +11,13 @@ use App\Models\Contact;
 use App\Support\CompanyQueryFilters;
 use App\Support\EntreprisesFermees;
 use App\Support\MasquageCoordonnees;
+use App\Support\PanneSansCoordonnee;
 use App\Support\RechercheDenomination;
+use App\Support\RechercheEntreprisesParNom;
+use App\Support\RecherchePersonne;
 use Illuminate\Contracts\Database\Eloquent\Builder as BuilderContract;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -87,7 +91,9 @@ class ContactsHubController extends ConsoleController
             'temperature' => ['nullable', 'string', 'in:actifs,froids,tous'],
         ]);
 
-        $query = $this->buildQuery($workspaceId, $validated, EntreprisesFermees::mode($request->query('fermees')));
+        $fermees = EntreprisesFermees::mode($request->query('fermees'));
+        $recherche = $this->recherche($workspaceId, $validated['q'] ?? null);
+        $query = $this->buildQuery($workspaceId, $validated, $recherche, $fermees);
 
         // Décidé UNE fois par requête : la permission ne change pas d'une
         // ligne à l'autre.
@@ -110,7 +116,8 @@ class ContactsHubController extends ConsoleController
                 'next_cursor' => $page->nextCursor()?->encode(),
                 'prev_cursor' => $page->previousCursor()?->encode(),
                 'has_more' => $page->hasMorePages(),
-            ],
+            ] + ($recherche === null || $request->filled('cursor') || ($validated['temperature'] ?? null) === 'tous'
+                ? [] : ['hors_vue' => $this->horsVue($workspaceId, $validated, $recherche, $fermees)]),
         ]);
     }
 
@@ -144,11 +151,61 @@ class ContactsHubController extends ConsoleController
         ]);
     }
 
+    /** Au-delà, le terme est fréquent : la liste en trouve 50 en suivant son tri, plus vite qu'en triant toutes les réponses. */
+    private const FICHES_CHOISIES = 5000;
+
+    /**
+     * Ce que cherche `q`, lu UNE fois : les mots d'un nom de personne, et les fiches choisies par les index (`null` : terme trop large).
+     *
+     * @return array{terme: string, mots: list<string>, ids: ?list<int>}|null
+     */
+    private function recherche(string $workspaceId, mixed $q): ?array
+    {
+        $terme = is_string($q) ? trim($q) : '';
+        if ($terme === '') {
+            return null;
+        }
+        $mots = RecherchePersonne::mots($terme);
+        if (! RecherchePersonne::disponible()) {
+            return ['terme' => $terme, 'mots' => $mots, 'ids' => null];
+        }
+        $ids = array_map(static fn (\stdClass $l): ?int => $l->id === null ? null : (int) $l->id, DB::select(
+            'SELECT t.id FROM public.fiches_recherche_ids(?::uuid, ?, ?::text[], ?, ?) AS t(id)',
+            [$workspaceId, $terme, RechercheEntreprisesParNom::tableauPg($mots), ! MasquageCoordonnees::requis(), self::FICHES_CHOISIES],
+        ));
+
+        return ['terme' => $terme, 'mots' => $mots, 'ids' => in_array(null, $ids, true) ? null : array_values($ids)];
+    }
+
+    /**
+     * F4 — combien de fiches répondent à la même recherche et aux mêmes filtres HORS de la vue (actifs / base froide).
+     * `nombre: null` : terme trop large ou trop court pour être compté sans attendre, ou comptage en panne (la liste, elle, part quand même).
+     *
+     * @param  array<string, mixed>  $validated
+     * @param  array{terme: string, mots: list<string>, ids: ?list<int>}  $recherche
+     * @return array{nombre: ?int}
+     */
+    private function horsVue(string $workspaceId, array $validated, array $recherche, string $fermees): array
+    {
+        if ($recherche['ids'] === null) {
+            return ['nombre' => null];
+        }
+        $compter = fn (array $v): int => $this->buildQuery($workspaceId, $v, $recherche, $fermees)->toBase()->reorder()->count();
+        try {
+            return ['nombre' => $recherche['ids'] === [] ? 0 : max(0, $compter(['temperature' => 'tous'] + $validated) - $compter($validated))];
+        } catch (QueryException $e) {
+            PanneSansCoordonnee::journaliser('contacts-hub.hors_vue failed', $e);
+
+            return ['nombre' => null];
+        }
+    }
+
     /**
      * @param  array<string, mixed>  $validated
+     * @param  array{terme: string, mots: list<string>, ids: ?list<int>}|null  $recherche
      * @return QueryBuilder<Company>
      */
-    private function buildQuery(string $workspaceId, array $validated, string $fermees = EntreprisesFermees::MASQUER): QueryBuilder
+    private function buildQuery(string $workspaceId, array $validated, ?array $recherche, string $fermees = EntreprisesFermees::MASQUER): QueryBuilder
     {
         $base = Company::query()
             ->select(array_map(static fn (string $c): string => 'companies.' . $c, self::COLONNES_LISTE))
@@ -177,7 +234,7 @@ class ContactsHubController extends ConsoleController
         // résoudre les étiquettes de provenance du workspace courant, et une
         // résolution qui les prendrait tous mélangerait deux univers.
         $this->applyTemperature($base, $validated['temperature'] ?? null, $workspaceId);
-        $this->applySearch($base, $validated['q'] ?? null);
+        $this->applySearch($base, $recherche);
 
         $sortKey = is_string($validated['sort'] ?? null) ? $validated['sort'] : 'recent';
         $column = self::SORTS[$sortKey] ?? 'updated_at';
@@ -469,26 +526,41 @@ class ContactsHubController extends ConsoleController
      * Garde : `tests/Feature/Infra/VolumeDeProductionHubConsoleTest.php`, test
      * « G41-002 — RESTE OUVERT », marqué INCOMPLET et non vert.
      *
+     * ── 2026-12-27 (recette F3, F4) : LE CHOIX PAR LES INDEX ────────────────
+     *
+     * Mesuré sur 4,4 M de fiches, vue « Tout » : un nom rare, un SIREN ou un terme introuvable dépassait 15 s (503). Les fiches
+     * viennent maintenant de `fiches_recherche_ids` (`recherche()`), et la condition ci-dessous les REVÉRIFIE sous la sécurité par
+     * espace. Terme fréquent (plus de `FICHES_CHOISIES`) : la condition seule, comme avant.
+     *
      * @param  Builder<Company>  $query
+     * @param  array{terme: string, mots: list<string>, ids: ?list<int>}|null  $recherche
      */
-    private function applySearch(Builder $query, mixed $q): void
+    private function applySearch(Builder $query, ?array $recherche): void
     {
-        if (! is_string($q) || trim($q) === '') {
+        if ($recherche === null) {
             return;
         }
+        ['terme' => $term, 'mots' => $mots, 'ids' => $ids] = $recherche;
+        if ($ids !== null) {
+            $query->whereRaw('companies.id = ANY(?::bigint[])', ['{' . implode(',', $ids) . '}']);
+        }
+        // Sans `contacts.view_pii`, une adresse ne se cherche pas : la deviner lettre par lettre serait la lire.
+        $adresses = ! MasquageCoordonnees::requis();
 
-        $term = trim($q);
-
-        $query->where(function (Builder $inner) use ($term): void {
+        $query->where(function (Builder $inner) use ($term, $mots, $adresses): void {
             RechercheDenomination::et($inner, $term);
 
             if (preg_match('/^\d{3,9}$/', $term) === 1) {
                 $inner->orWhere('siren', 'like', $term . '%');
             }
 
-            $inner->orWhereHas('contacts', function (BuilderContract $c) use ($term): void {
-                $c->where('last_name', 'ilike', $term . '%')
-                    ->orWhere('email', 'ilike', $term . '%');
+            $inner->orWhereHas('contacts', function (BuilderContract $c) use ($term, $mots, $adresses): void {
+                $c->where(function (BuilderContract $p) use ($term, $mots, $adresses): void {
+                    $p->where(fn (BuilderContract $n) => RecherchePersonne::appliquer($n, 'contacts', $mots, debut: true));
+                    if ($adresses) {
+                        $p->orWhere('email', 'ilike', addcslashes($term, '\\%_') . '%');
+                    }
+                });
             });
         });
     }

@@ -12,6 +12,7 @@ use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Services\Audit\AuditHashChain;
 use App\Support\FichierCsv;
 use App\Support\MasquageCoordonnees;
+use App\Support\RechercheNumero;
 use App\Support\UnSeulGeste;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
@@ -59,7 +60,7 @@ class ProspectsApporteursController extends ApiController
             $voir = ! MasquageCoordonnees::requis(); // ce qui est masqué ne se cherche pas : ni téléphone, ni lien de personne
             $q->where(fn ($w) => $w->where('nom', 'ilike', $motif)
                 ->orWhere(fn ($x) => $x->where('url', 'ilike', $motif)->when(! $voir, fn ($y) => $y->where('url', '!~*', MasquageCoordonnees::HOTES_PROFIL)))
-                ->when($voir, fn ($x) => $x->orWhere('telephone', 'ilike', $motif)));
+                ->when($voir, fn ($x) => RechercheNumero::ou($x->orWhere('telephone', 'ilike', $motif), 'telephone', $mot)));
         }
         $limite = max(1, min(self::LIMITE_MAX, (int) $r->query('limite', 50)));
         $page = max(1, (int) $r->query('page', 1));
@@ -288,6 +289,7 @@ class ProspectsApporteursController extends ApiController
                     $l = $this->masque($l);
                     fputcsv($out, array_map(self::neutraliser(...), [$l->nom, $l->telephone, $l->code_postal, $l->departement, $l->region, $l->url, $l->first_info_at, implode(', ', $oppositions[$l->id] ?? [])]));
                 }
+                FichierCsv::respirer();
             });
         });
     }

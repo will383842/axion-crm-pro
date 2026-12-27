@@ -7,24 +7,14 @@
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, Input, Modal, useFermetureRetenue } from '@/components/ui';
+import { Button, Input, Modal, useAvantDePerdre, useFermetureRetenue } from '@/components/ui';
 import { useUneFois } from '@/hooks/useUneFois';
-import { messageApiLisible } from '@/lib/api';
 import {
-  ESSAI_INCONNU, REFUS_INCONNU, ajouterSite, analyserSite, creerAvecClaude, lancerEssai, lireDepense, lireSite, useDroitsSites,
+  ESSAI_INCONNU, ajouterSite, analyserSite, creerAvecClaude, lancerEssai, lireDepense, lireSite, useDroitsSites,
 } from './api';
 import { bilanAnalyse } from './analyse';
-import { motifSimple } from './motsRecette';
+import { messageErreur, raison, raisonAnalyse } from './refus';
 import { formaterMicro, type SiteReglages } from './types';
-
-function messageErreur(e: unknown, defaut: string): string {
-  const r = (e as { response?: { status?: number; data?: { motif?: string; erreurs?: Record<string, string> } } }).response;
-  if (typeof r?.data?.motif === 'string') return `${messageApiLisible(e)?.replace(/\.$/, '') ?? 'Demande refusée'} : ${motifSimple(r.data.motif)}.`;
-  if (r?.status === 409) return 'Ce site existe déjà dans votre espace.';
-  if (r?.status === 403) return 'Vous n’avez pas le droit de faire cela.';
-  const champ = r?.data?.erreurs ? Object.values(r.data.erreurs)[0] : undefined;
-  return champ ?? messageApiLisible(e) ?? defaut;
-}
 
 export function AjouterSiteModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const qc = useQueryClient();
@@ -51,13 +41,12 @@ export function AjouterSiteModal({ open, onClose }: { open: boolean; onClose: ()
   } });
 
   const fermer = () => { setDomaine(''); setNom(''); setCree(null); setInfo(null); setUrlExemple(''); analyse.reset(); ajout.reset(); essai.reset(); claude.reset(); onClose(); };
-  const retenue = useFermetureRetenue(ajout.isPending || analyse.isPending || essai.isPending || claude.isPending, fermer, ajout.isPaused || analyse.isPaused || essai.isPaused || claude.isPaused);
+  const aPerdre = useAvantDePerdre(open && cree === null && (domaine.trim() !== '' || nom.trim() !== ''));
+  const retenue = useFermetureRetenue(ajout.isPending || analyse.isPending || essai.isPending || claude.isPending, aPerdre.garder(fermer), ajout.isPaused || analyse.isPaused || essai.isPaused || claude.isPaused);
   const vide = domaine.trim() === '';
   /** Les droits d'abord, puis la raison du serveur ; une raison absente (serveur plus ancien) ferme le geste. */
-  const raison = (permission: string, permis: boolean, refus: string | null | undefined, debut: string) =>
-    droits.motif(permission, permis) ?? (refus === undefined ? REFUS_INCONNU : refus === null ? null : `${debut} : ${motifSimple(refus)}.`);
-  const refusAnalyse = raison('scraping.run', droits.essayer, cree?.analyse_refus, 'Analyse impossible');
-  const refusClaude = raison('scraping.assist', droits.assister, cree?.claude_refus, '« Créer avec Claude » est fermé')
+  const refusAnalyse = raisonAnalyse(droits, cree?.analyse_refus);
+  const refusClaude = raison(droits, 'scraping.assist', droits.assister, cree?.claude_refus, '« Créer avec Claude » est fermé')
     ?? (urlExemple.trim() === '' ? 'Pour « Créer avec Claude », donnez l’adresse d’une page d’exemple du site.' : null);
   const bloqueAnalyse = !droits.essayer || refusAnalyse !== null;
   const bloqueClaude = !droits.assister || refusClaude !== null;

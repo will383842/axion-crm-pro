@@ -14,6 +14,7 @@ use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Campagnes\SelectionRefusee;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
+use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\Message\VariablesMessage;
 use App\Envoi\PasserelleLocale;
 use App\Envoi\Reglages\DepotReglages;
@@ -901,7 +902,7 @@ final class AssistantCreation
             $c7('lien_desinscription', 'Lien de désinscription présent', 'attention', $nonEvalue),
             $c7('identite_expediteur', 'Identité de l\'expéditeur', ...$this->controleIdentite($ws)),
             $c7('boites_pretes', 'Boîtes d\'envoi prêtes', ...$this->controleBoites($ws, $idsBoites, $boites)),
-            $c7('domaines_sains', 'Domaines sains', 'attention', $nonEvalue),
+            $c7('domaines_sains', 'Domaines sains', 'attention', (isset($contenu['reseau']) ? null : $this->domaineTropJeune($ws, $idsBoites, $boites['trouvees'])) ?? $nonEvalue),
             $c7(
                 'plafond_respecte',
                 'Plafond journalier respecté',
@@ -1132,9 +1133,35 @@ final class AssistantCreation
      */
     private function boitesChoisies(string $ws, array $ids): array
     {
-        $lignes = $ids === [] ? [] : WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('workspace_id', $ws)->whereIn('id', $ids)->get(['id', 'etat', 'limite_jour'])->map(fn ($b) => (array) $b)->all());
+        $lignes = $ids === [] ? [] : WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('workspace_id', $ws)->whereIn('id', $ids)->get(['id', 'etat', 'limite_jour', 'adresse'])->map(fn ($b) => (array) $b)->all());
 
         return ['trouvees' => array_values($lignes), 'manquantes' => count($ids) - count($lignes), 'actives' => array_filter($lignes, fn ($b) => $b['etat'] !== 'active') === []];
+    }
+
+    /**
+     * Domaine(s) de départ encore trop jeunes pour la porte d'envoi ({@see EnvoiAutorise::DOMAINE_AGE_MIN_JOURS}), avec la date où ils
+     * seront prêts ; null = rien à signaler. Domaines jugés : ceux des boîtes choisies, sinon celui qui expédierait (le premier prêt).
+     *
+     * @param  list<string>  $idsBoites
+     * @param  list<array<string, mixed>>  $boites  les boîtes choisies trouvées
+     */
+    private function domaineTropJeune(string $ws, array $idsBoites, array $boites): ?string
+    {
+        $noms = $idsBoites === []
+            ? array_slice(app(SourceExpeditionDb::class)->domainesPrets($ws, 'prospection'), 0, 1)
+            : array_map(static fn (array $b): string => Str::afterLast((string) $b['adresse'], '@'), $boites);
+        $noms = array_values(array_unique(array_map('mb_strtolower', $noms)));
+        $domaines = WorkspaceContext::run($ws, fn () => DB::table('envoi_domaines')->where('workspace_id', $ws)->whereIn('nom', $noms)->orderBy('nom')->get(['nom', 'achete_le']));
+        $phrases = [];
+        foreach ($domaines as $d) {
+            // Même compte que la porte : jours CALENDAIRES de Paris depuis l'ajout au CRM.
+            $pret = Carbon::parse((string) $d->achete_le, 'Europe/Paris')->startOfDay()->addDays(EnvoiAutorise::DOMAINE_AGE_MIN_JOURS);
+            if (Carbon::now('Europe/Paris') < $pret) {
+                $phrases[] = 'Le domaine ' . $d->nom . ' est trop jeune : il sera prêt le ' . $pret->format('d/m/Y') . ', ' . EnvoiAutorise::DOMAINE_AGE_MIN_JOURS . ' jours après son ajout au CRM. D\'ici là, les messages attendent.';
+            }
+        }
+
+        return $phrases === [] ? null : implode(' ', $phrases);
     }
 
     /** @return list<array<string, mixed>> */

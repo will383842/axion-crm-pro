@@ -15,7 +15,8 @@ import { api, messageApiLisible } from '@/lib/api';
 import { enteteVersion, estConflitDeVersion } from '@/lib/version';
 import { RESERVE_AU_PROPRIETAIRE, useMesPermissions } from '@/lib/permissions';
 import { libelleReferentiel } from '@/lib/prospection-referentiels';
-import { SECTEURS, TAILLES } from '@/lib/referentiels.generated';
+import { TAILLES } from '@/lib/referentiels.generated';
+import { useSecteurs } from '@/lib/secteurs';
 import {
   Button,
   Card,
@@ -28,8 +29,7 @@ import {
   Spinner,
   StatusPill,
   Tabs,
-  type TabItem,
-} from '@/components/ui';
+  type TabItem, useAvantDePerdre } from '@/components/ui';
 import { AlerteMiseAJour } from './AlerteMiseAJour';
 import { derniereConnue, messageApresClic } from './listeAudiences';
 import type { EmailAudience } from './AudiencesListPage';
@@ -45,6 +45,8 @@ import {
 } from './destinataires';
 import { ReglageDestinatairesChamps } from './ReglageDestinatairesChamps';
 import { ApercuDestinatairesCarte } from './ApercuDestinatairesCarte';
+import { demanderAvantDePerdre, oublierSaisies } from '@/components/ui/useAvantDePerdre';
+import { useEcranQuitte } from '@/components/ui/useFermetureRetenue';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -152,12 +154,17 @@ export function AudienceDetailPage() {
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Mise à jour impossible'),
   });
 
+  const quitte = useEcranQuitte();
   const deleteMutation = useMutation({
     mutationFn: async () => api.delete(`/audiences/${id}`),
     onSuccess: () => {
       toast.success('Segment supprimé');
       void qc.invalidateQueries({ queryKey: ['audiences'] });
-      void navigate({ to: '/audiences' });
+      // Réponse arrivée après un départ : les saisies à l'écran sont celles d'une autre page.
+      if (!quitte()) {
+        oublierSaisies();
+        void navigate({ to: '/audiences' });
+      }
     },
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Suppression impossible'),
   });
@@ -295,7 +302,7 @@ export function AudienceDetailPage() {
 
       {/* Tabs */}
       <div className="mb-4">
-        <Tabs items={TABS} value={tab} onChange={setTab} variant="underline" />
+        <Tabs items={TABS} value={tab} onChange={(t) => { if (t === tab || demanderAvantDePerdre()) setTab(t); }} variant="underline" />
       </div>
 
       {tab === 'members' ? (
@@ -344,6 +351,7 @@ function MembersTab({
   error: unknown;
   onRetry: () => void;
 }) {
+  const secteurs = useSecteurs();
   // D25-001 appliqué à un ONGLET : « la liste est vide » et « je n'ai pas pu
   // lire la liste » ne se disent plus pareil. L'échec passe AVANT le
   // chargement — sur un échec, `loading` est déjà `false`, mais l'ordre rend
@@ -396,7 +404,7 @@ function MembersTab({
                   {libelleReferentiel(TAILLES, m.size_category) ?? '—'}
                 </td>
                 <td className="px-4 py-2.5 text-xs text-slate-600 dark:text-slate-400">
-                  {libelleReferentiel(SECTEURS, m.sector_main) ?? '—'}
+                  {libelleReferentiel(secteurs.connus, m.sector_main) ?? '—'}
                 </td>
                 <td className="px-4 py-2.5">
                   {m.email ? (
@@ -441,6 +449,7 @@ function DestinatairesTab({ audience }: { audience: EmailAudience }) {
   const lue = { reglage: audience.destinataires ?? REGLAGE_PAR_DEFAUT, version: audience.version };
   const { reglage, version } = saisie ?? lue;
   const setReglage = (r: ReglageDestinataires) => setSaisie({ reglage: r, version });
+  useAvantDePerdre(!lectureSeule && saisie !== null && JSON.stringify(saisie.reglage) !== JSON.stringify(lue.reglage));
   const listeExigee = (audience.criteria.all ?? []).some(
     (c) => c.field === 'liste_manuelle' && c.op === 'in',
   );
@@ -509,6 +518,7 @@ function DestinatairesTab({ audience }: { audience: EmailAudience }) {
 // Tab — Critères
 // ---------------------------------------------------------------------------
 function CriteriaTab({ audience }: { audience: EmailAudience }) {
+  const secteurs = useSecteurs();
   // Les noms des listes manuelles, SI l'écran de création les a déjà chargés :
   // lecture du cache seulement, aucun appel ajouté (sinon « une liste manuelle »).
   const qc = useQueryClient();
@@ -516,6 +526,7 @@ function CriteriaTab({ audience }: { audience: EmailAudience }) {
   const lignes = criteresLisibles(
     audience.criteria,
     Object.fromEntries(listes.map((l) => [l.id, l.nom])),
+    secteurs.connus,
   );
   return (
     <div className="space-y-3">

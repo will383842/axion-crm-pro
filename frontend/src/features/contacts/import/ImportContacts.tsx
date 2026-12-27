@@ -10,7 +10,7 @@
  */
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Button, Modal, useFermetureRetenue } from '@/components/ui';
+import { Button, Modal, useFermetureRetenue, useAvantDePerdre } from '@/components/ui';
 import { api, GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { useCleDeGeste } from '@/hooks/useCleDeGeste';
 import { ChampSaisie } from '../ajout-rapide/ChampSaisie';
@@ -131,7 +131,8 @@ function FenetreImport({ open, onClose, intervalleMs = 700 }: Props) {
     },
   });
 
-  const retenue = useFermetureRetenue(lancer.isPending, onClose, lancer.isPaused);
+  const aPerdre = useAvantDePerdre(open && fichier !== null && etape !== 3);
+  const retenue = useFermetureRetenue(lancer.isPending, aPerdre.garder(onClose), lancer.isPaused);
 
   // Gros import : on lit l'avancement jusqu'au rapport.
   const enCours = travail !== null && travail.statut === 'en_cours' ? travail.id : null;
@@ -219,7 +220,7 @@ function FenetreImport({ open, onClose, intervalleMs = 700 }: Props) {
           </fieldset>
 
           <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
-            <Button variant="secondary" onClick={onClose}>
+            <Button variant="secondary" onClick={retenue.fermer}>
               Annuler
             </Button>
             <Button variant="primary" disabled={fichier === null || !nomEtEmailChoisis} loading={controler.isPending} onClick={() => controler.mutate()}>
@@ -267,7 +268,7 @@ function FenetreImport({ open, onClose, intervalleMs = 700 }: Props) {
               <div className="h-full bg-produit transition-[width]" style={{ width: `${Math.round((travail.traitees / Math.max(1, travail.total)) * 100)}%` }} />
             </div>
             <p className="text-xs text-slate-500">
-              {travail.traitees.toLocaleString('fr-FR')} lignes traitées sur {travail.total.toLocaleString('fr-FR')}
+              {travail.traitees.toLocaleString('fr-FR')} {travail.traitees > 1 ? 'lignes traitées' : 'ligne traitée'} sur {travail.total.toLocaleString('fr-FR')}
             </p>
           </div>
         ) : (

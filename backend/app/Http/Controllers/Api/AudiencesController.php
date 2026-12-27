@@ -20,6 +20,7 @@ use App\Services\Audiences\CritereAudienceInvalide;
 use App\Support\DelaiRequeteSql;
 use App\Support\MasquageCoordonnees;
 use App\Support\TracePanne;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -286,8 +287,9 @@ class AudiencesController extends ApiController
         } catch (\RuntimeException $e) {
             // ⚠️ `QueryException` EST une `RuntimeException` (via
             // `PDOException`) : sans ce garde, un dépassement du délai SQL
-            // sortait en 422 avec le texte SQL brut. Il remonte en 503.
-            if (DelaiRequeteSql::estDepassement($e) || $e instanceof ExportRefuse) {
+            // sortait en 422 avec le texte SQL brut. Il remonte en 503, et
+            // toute autre erreur de la base en 500 générique.
+            if ($e instanceof QueryException || $e instanceof ExportRefuse) {
                 throw $e;
             }
 

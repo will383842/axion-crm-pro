@@ -9,6 +9,7 @@ import { toast } from 'sonner';
 import { ShieldCheck } from 'lucide-react';
 import { isAxiosError } from 'axios';
 import { Button, Card, EmptyState, Modal, QueryErrorState, Skeleton, StatusPill } from '@/components/ui';
+import { useMesPermissions } from '@/lib/permissions';
 import { MESSAGE_REFUS } from '@/lib/api';
 import { messageErreur } from '../../infrastructure/composants/format';
 import { useAutoriserLiens, type LiensCampagne, type LiensRetenus as Groupe, type useLiensCampagne } from '../api';
@@ -117,6 +118,7 @@ export function BandeauLiens({ liens, onVoir }: { liens: LiensCampagne | undefin
 }
 
 function CarteGroupe({ groupe: g, liens, onAutoriser }: { groupe: Groupe; liens: LiensCampagne; onAutoriser: () => void }) {
+  const sansDroit = useMesPermissions().refuse('gererEspace');
   return (
     <li aria-label={`${nomEtape(g.etape)} : ${messages(g.messages)}`}>
       <Card className="p-4">
@@ -131,7 +133,7 @@ function CarteGroupe({ groupe: g, liens, onAutoriser }: { groupe: Groupe; liens:
             </p>
           </div>
           {liens.peut_autoriser && g.autorisable && !g.autorise ? (
-            <Button className={TACTILE} iconLeft={<ShieldCheck className="h-4 w-4" aria-hidden />} aria-label={`Autoriser ces liens : ${g.hotes.join(', ')}`} onClick={onAutoriser}>
+            <Button disabled={sansDroit} title={sansDroit ? 'Réservé au propriétaire de l’espace.' : undefined} className={TACTILE} iconLeft={<ShieldCheck className="h-4 w-4" aria-hidden />} aria-label={`Autoriser ces liens : ${g.hotes.join(', ')}`} onClick={onAutoriser}>
               Autoriser ces liens
             </Button>
           ) : null}

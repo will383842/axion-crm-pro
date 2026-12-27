@@ -22,9 +22,13 @@ class SecteursController extends ApiController
 {
     use VerrouOptimiste;
 
-    /** Pour les filtres : les secteurs actifs seulement. */
-    public function actifs(): JsonResponse
+    /** Pour les filtres : les secteurs actifs seulement ; `tous=1` ajoute les désactivés (`actif: false`), dont l'écran garde le nom. */
+    public function actifs(Request $r): JsonResponse
     {
+        if ($r->boolean('tous')) {
+            return $this->ok($this->versListe($this->tous(), false));
+        }
+
         return $this->ok($this->versListe(ReferentielSecteurs::liste(true), true));
     }
 

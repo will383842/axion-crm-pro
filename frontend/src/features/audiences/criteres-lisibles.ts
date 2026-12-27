@@ -70,7 +70,7 @@ const CHAMPS: Readonly<Record<string, { libelle: string; valeurs?: Table }>> = {
   region_code: { libelle: 'Région', valeurs: depuisReferentiel(REGIONS) },
   commune_code: { libelle: 'Commune' },
   country_code: { libelle: 'Pays', valeurs: { FR: 'France' } },
-  sector_main: { libelle: 'Secteur', valeurs: depuisReferentiel(SECTEURS) },
+  sector_main: { libelle: 'Secteur' }, // valeurs : la vraie liste, passée par l'écran
   entity_nature: { libelle: "Nature d'organisation", valeurs: depuisReferentiel(NATURES) },
   size_category: { libelle: 'Taille', valeurs: depuisReferentiel(TAILLES) },
   relation_type: { libelle: 'Type de relation', valeurs: RELATION_TYPE_LABELS },
@@ -184,6 +184,7 @@ function libelleEtiquettes(c: AudienceCondition): string {
 export function criteresLisibles(
   criteres: AudienceCriteria | null | undefined,
   nomsDeListes: NomsDeListes = {},
+  secteurs: readonly EntreeReferentiel[] = SECTEURS,
 ): CritereLisible[] {
   if (!criteres) return [];
   const lignes: CritereLisible[] = [];
@@ -193,7 +194,7 @@ export function criteresLisibles(
       lignes.push({
         bloc: BLOCS[cle],
         libelle: champ === undefined ? 'Autre critère' : c.field === 'tags' ? libelleEtiquettes(c) : champ.libelle,
-        valeur: valeurLisible(c, champ?.valeurs, nomsDeListes),
+        valeur: valeurLisible(c, c.field === 'sector_main' ? depuisReferentiel(secteurs) : champ?.valeurs, nomsDeListes),
       });
     }
   });

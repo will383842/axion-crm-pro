@@ -421,10 +421,8 @@ function DialogueDate({ campagne, maintenant, onClose }: { campagne: Campagne; m
               date.mutate(
                 { id: String(campagne.id), le },
                 {
-                  onSuccess: (c) => {
-                    // Les jours fériés et la fenêtre sont au serveur : c'est lui qui dit le premier envoi possible.
-                    const premier = c.premier_envoi_possible_le;
-                    toast.success(`Nouvelle date enregistrée : ${dateRelative(le, maintenant)}.${premier ? ` Premier envoi possible : ${dateRelative(premier, maintenant)}.` : ''}`);
+                  onSuccess: () => {
+                    toast.success(`Nouvelle date enregistrée : ${dateRelative(le, maintenant)}.`);
                     onClose();
                   },
                 },
@@ -459,7 +457,7 @@ function DialogueDate({ campagne, maintenant, onClose }: { campagne: Campagne; m
           </label>
         </div>
       ) : le !== null ? (
-        <p className="mt-3 text-sm text-slate-600">Date demandée : {dateRelative(le, maintenant)}. Le premier envoi possible (jours et heures ouvrés) est annoncé après l’enregistrement.</p>
+        <p className="mt-3 text-sm text-slate-600">Date demandée : {dateRelative(le, maintenant)}.</p>
       ) : null}
       {choix === 'autre' && !valide ? (
         <p className="mt-2 text-xs text-slate-500">Choisissez un jour et une heure à venir, 90 jours au plus.</p>

@@ -224,9 +224,7 @@ final class LectureCampagnes
             'envoi_ferme' => ! (bool) config('envoi.reel_actif'), 'version' => (int) $c->version, 'blocage' => $blocage,
             // Le motif n'est montré que tant que la pause du frein tient ; le décompte reste (fenêtre « Reprendre »).
             'frein' => self::frein($c), 'pauses_frein' => (int) ($c->pauses_frein ?? 0),
-        ] + ($domaine === null ? [] : ['domaine' => $domaine])
-            // Seule la réponse de « Changer la date » le porte.
-            + (isset($c->premier_envoi_possible_le) ? ['premier_envoi_possible_le' => $c->premier_envoi_possible_le] : []);
+        ] + ($domaine === null ? [] : ['domaine' => $domaine]);
     }
 
     /**

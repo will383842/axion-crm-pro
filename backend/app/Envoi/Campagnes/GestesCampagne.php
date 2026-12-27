@@ -5,12 +5,9 @@ namespace App\Envoi\Campagnes;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
-use App\Envoi\Sequence\FenetreHoraire;
 use DateTimeImmutable;
-use DateTimeZone;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
-use InvalidArgumentException;
 
 /**
  * Gestes sur une campagne (R09, L5-A) : lancer, pause, reprise, terminer, dupliquer, changer la date.
@@ -190,7 +187,7 @@ final class GestesCampagne
         return $this->sousVerrou($ws, $id, function () use ($ws, $id, $le, $auteur, $cle): \stdClass {
             $c = $this->depot->lire($ws, $id) ?? throw CampagneRefusee::introuvable();
             if ($cle !== null && $this->dejaFait($ws, 'campagne.date', $cle, $id) !== null) {
-                return $this->annoncer($ws, $c, $le);   // rejeu : déjà appliqué
+                return $c;   // rejeu : déjà appliqué
             }
             if ($c->statut !== 'programmee') {
                 throw CampagneRefusee::transition($c->statut, 'nouvelle date');
@@ -206,30 +203,8 @@ final class GestesCampagne
             $this->depot->changerDate($ws, $id, (int) $c->version, $le);
             $this->noter($ws, 'campagne.date', $auteur, ['cle' => $cle, 'campagne' => $id, 'le' => $le->format('c')]);
 
-            return $this->annoncer($ws, $this->depot->lire($ws, $id) ?? throw CampagneRefusee::introuvable(), $le);
+            return $this->depot->lire($ws, $id) ?? throw CampagneRefusee::introuvable();
         });
-    }
-
-    /**
-     * Annonce seulement (rien n'est écrit, la règle d'envoi ne change pas) : le premier instant >= $le dans la fenêtre de la campagne,
-     * jours ouvrés français, après le délai en jours ouvrés du premier message. Fenêtre de la séquence, sinon celle de la saisie (9 h - 17 h).
-     */
-    private function annoncer(string $ws, \stdClass $c, DateTimeImmutable $le): \stdClass
-    {
-        $s = $c->sequence_id === null ? null
-            : DB::selectOne('SELECT fenetre_debut, fenetre_fin FROM envoi_sequences WHERE workspace_id = ? AND id = ?', [$ws, $c->sequence_id]);
-        $delai = $s === null ? 0 : (int) (DB::selectOne('SELECT delai_jours_ouvres FROM envoi_sequence_etapes WHERE workspace_id = ? AND sequence_id = ? ORDER BY rang LIMIT 1', [$ws, $c->sequence_id])->delai_jours_ouvres ?? 0);
-        $heures = (array) ((json_decode((string) $c->saisie, true) ?: [])['contenu']['heures'] ?? []);
-        try {
-            $fenetre = $s !== null
-                ? new FenetreHoraire((int) $s->fenetre_debut, (int) $s->fenetre_fin)
-                : new FenetreHoraire((int) ($heures['de'] ?? 9), (int) ($heures['a'] ?? 17));
-        } catch (InvalidArgumentException) {
-            return $c;   // fenêtre illisible : rien n'est annoncé
-        }
-        $c->premier_envoi_possible_le = $fenetre->echeance($le, $delai)->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');
-
-        return $c;
     }
 
     private function transition(string $ws, string $id, string $vers, string $geste, string $auteur, ?string $cle, bool $clore = false): \stdClass

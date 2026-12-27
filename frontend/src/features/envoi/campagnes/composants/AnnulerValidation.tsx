@@ -1,5 +1,6 @@
 /** « Annuler la validation » sur la fiche : proposé pendant le délai du serveur seulement, par la même route que l'assistant. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRef } from 'react';
 import { Undo2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui';
@@ -13,19 +14,28 @@ export function AnnulerValidation({ campagneId, maintenant, recuLe }: { campagne
   const brouillon = useQuery({ queryKey: ['envoi', 'annulation', campagneId], queryFn: () => lireBrouillon(campagneId), retry: false });
   const reste = useResteAnnulation(brouillon.data?.annulable_jusqua, maintenant, recuLe);
   const relire = () => { void client.invalidateQueries({ queryKey: ['envoi'] }); };
+  // Le bouton ne se grise qu'au rendu suivant : le second clic d'un double clic est arrêté ici.
+  const parti = useRef(false);
   const annuler = useMutation({
     mutationFn: () => annulerValidation(campagneId),
     onSuccess: () => {
       toast.success('Validation annulée : la campagne est remise en brouillon. Rien n’est parti.');
       relire();
     },
-    onError: relire,
+    onError: () => {
+      parti.current = false;
+      relire();
+    },
   });
   return (
     <>
       {reste !== null && reste > 0 ? (
         <div className="mb-3">
-          <Button variant="secondary" className="max-md:h-11" loading={annuler.isPending} iconLeft={<Undo2 className="h-4 w-4" aria-hidden />} onClick={() => annuler.mutate()}>
+          <Button variant="secondary" className="max-md:h-11" loading={annuler.isPending} iconLeft={<Undo2 className="h-4 w-4" aria-hidden />} onClick={() => {
+            if (parti.current) return;
+            parti.current = true;
+            annuler.mutate();
+          }}>
             {`Annuler la validation (${dureeLisible(reste)})`}
           </Button>
         </div>

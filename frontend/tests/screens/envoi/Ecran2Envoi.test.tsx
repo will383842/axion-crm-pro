@@ -19,6 +19,7 @@ import { handlers as reponses } from '@/demo/handlers/envoi/reponses.handlers';
 import { IDENTIFIANTS_DEMO } from '@/demo/donnees';
 import { demoDb } from '@/demo/base';
 import { api, definirEtatForce } from '@/demo/outils';
+import { api as client } from '@/lib/api';
 import { maintenant } from '@/demo/horloge';
 import { renderScreen } from '../../helpers/renderScreen';
 
@@ -52,6 +53,16 @@ describe('N1 — annuler la validation depuis la fiche de la campagne', () => {
     await waitFor(() => { expect(appelee).toMatch(/\/envoi\/campagnes\/cmp-02\/annuler-validation$/); });
   });
 
+  it('un double clic n’envoie qu’une annulation', async () => {
+    let envois = 0;
+    const route = http.post(api('/envoi/campagnes/:id/annuler-validation'), () => { envois += 1; return HttpResponse.json({}); });
+    await suivi('cmp-02', brouillon(dansMinutes(3)), route);
+    await userEvent.setup().dblClick(await screen.findByRole('button', { name: /Annuler la validation/ }));
+    await waitFor(() => { expect(toast.success).toHaveBeenCalled(); });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(envois).toBe(1);
+  });
+
   it('hors délai : jamais proposé', async () => {
     await suivi('cmp-02', brouillon(dansMinutes(-1)));
     await screen.findByRole('button', { name: 'Changer la date' });
@@ -61,7 +72,7 @@ describe('N1 — annuler la validation depuis la fiche de la campagne', () => {
 });
 
 describe('N9 — changer la date', () => {
-  it('borne le jour à 90 jours et annonce le premier envoi possible rendu par le serveur', async () => {
+  it('borne le jour à 90 jours et n’annonce aucun premier envoi possible', async () => {
     const route = http.post(api('/envoi/campagnes/:id/date'), () => HttpResponse.json({ premier_envoi_possible_le: '2027-02-15T08:00:00Z' }));
     await suivi('cmp-02', route);
     const user = userEvent.setup();
@@ -80,7 +91,19 @@ describe('N9 — changer la date', () => {
     await user.clear(within(dialogue).getByLabelText('Heure'));
     await user.type(within(dialogue).getByLabelText('Heure'), '00:00');
     await user.click(within(dialogue).getByRole('button', { name: 'Reprogrammer' }));
-    await waitFor(() => { expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/^Nouvelle date enregistrée : .*Premier envoi possible : Lun\. 15 févr\. 09:00/)); });
+    await waitFor(() => { expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/^Nouvelle date enregistrée : /)); });
+    expect(vi.mocked(toast.success).mock.calls[0]![0]).not.toMatch(/premier envoi/i);
+  });
+
+  it('dit « date demandée », sans rien promettre ; la démo non plus', async () => {
+    await suivi('cmp-02');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Changer la date' }));
+    const dialogue = await screen.findByRole('dialog');
+    expect(within(dialogue).getByText(/^Date demandée : /)).toBeVisible();
+    expect(dialogue).not.toHaveTextContent(/premier envoi possible/i);
+    const r = await client.post('/envoi/campagnes/cmp-02/date', { le: dansMinutes(60 * 24 * 3) });
+    expect(r.data).not.toHaveProperty('premier_envoi_possible_le');
   });
 });
 
@@ -116,13 +139,20 @@ describe('N8 — bornes de l’assistant', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/nombre entier/);
   });
 
-  it('borne le délai à ce que le champ annonce', async () => {
+  it('borne le délai comme le serveur (0 à 60), sans réécrire une valeur valable', async () => {
     const { user } = await assistant();
     await continuer(user, /Continuer : message/);
     await user.click(await screen.findByRole('button', { name: /Ajouter une relance/ }));
     const delai = screen.getByLabelText('Délai en jours ouvrés');
-    await user.type(delai, '99', { initialSelectionStart: 0, initialSelectionEnd: 5 });
-    expect(delai).toHaveValue(30);
+    expect(delai).toHaveAttribute('min', '0');
+    expect(delai).toHaveAttribute('max', '60');
+    const remplacer = (v: string) => user.type(delai, v, { initialSelectionStart: 0, initialSelectionEnd: 5 });
+    await remplacer('45');
+    expect(delai).toHaveValue(45);
+    await remplacer('0');
+    expect(delai).toHaveValue(0);
+    await remplacer('99');
+    expect(delai).toHaveValue(60);
   });
 });
 
@@ -169,6 +199,16 @@ describe('N11 — vérification DNS', () => {
     const statut = await screen.findByText(/Un point bloquant est en échec\./);
     expect(statut).toHaveTextContent(/Dernier contrôle : .*12 janv/);
   });
+
+  it('sur la réponse de la démo : message et date du contrôle, comme le contrat', async () => {
+    await renderScreen(<DomainePage />, { path: '/envoi/domaines/$domaineId', url: '/envoi/domaines/dom-c', handlers: infrastructure });
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Vérifier les DNS' }));
+    const statut = await screen.findByRole('status');
+    expect(statut).toHaveTextContent(/Dernier contrôle : /);
+    expect(statut).not.toHaveTextContent(/Aucun contrôle/);
+    const { data } = await client.post<Record<string, unknown>>('/envoi/domaines/dom-c/dns/verifier');
+    expect(data).toMatchObject({ pret: true, pause: false, controle: 'ok', message: expect.any(String) as string, controle_le: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) as string });
+  });
 });
 
 describe('N12 — saisie de réputation', () => {
@@ -196,6 +236,29 @@ describe('N12 — saisie de réputation', () => {
     await saisir();
     await waitFor(() => { expect(cles).toHaveLength(2); });
     expect(cles[1]).toBe(cles[0]);
+  });
+});
+
+describe('N12 — retour en arrière', () => {
+  it.each([['bonne', 'mauvaise'], ['mauvaise', 'bonne']])('%s, %s, puis de nouveau : la troisième saisie a une clé neuve', async (premiere, deuxieme) => {
+    const cles: string[] = [];
+    await renderScreen(<ReputationPage />, {
+      path: '/envoi/sante/reputation',
+      handlers: [
+        http.get(api('/envoi/reputation'), () => HttpResponse.json({ data: [] })),
+        http.post(api('/envoi/reputation/constats'), ({ request }) => { cles.push(request.headers.get('Idempotency-Key')!); return HttpResponse.json({}, { status: 201 }); }),
+      ],
+    });
+    const user = userEvent.setup();
+    for (const [rang, valeur] of [premiere, deuxieme, premiere].entries()) {
+      await user.selectOptions(await screen.findByLabelText('Source'), 'google_postmaster');
+      await user.type(screen.getByLabelText('Ressource'), 'envoi-1.example.invalid');
+      await user.selectOptions(screen.getByLabelText('Niveau constaté'), valeur);
+      await user.type(screen.getByLabelText(/Ce qui a été lu/), 'Lu dans Postmaster ce matin.');
+      await user.click(screen.getByRole('button', { name: 'Enregistrer la réputation' }));
+      await waitFor(() => { expect(cles).toHaveLength(rang + 1); expect(screen.getByLabelText('Ressource')).toHaveValue(''); });
+    }
+    expect(new Set(cles).size).toBe(3);
   });
 });
 

@@ -153,11 +153,11 @@ export function EtapeMessage({
                   <input
                     id={`delai-${i + 1}`}
                     type="number"
-                    min={1}
-                    max={30}
+                    min={0}
+                    max={60}
                     className={`${CHAMP} sm:w-28`}
                     value={ligne.delai_jours}
-                    onChange={(ev) => { majLigne(i, { delai_jours: Math.min(30, Math.max(1, Math.trunc(Number(ev.target.value)) || 1)) }); }}
+                    onChange={(ev) => { majLigne(i, { delai_jours: Math.min(60, Math.max(0, Math.trunc(Number(ev.target.value)) || 0)) }); }}
                   />
                 </div>
               )}

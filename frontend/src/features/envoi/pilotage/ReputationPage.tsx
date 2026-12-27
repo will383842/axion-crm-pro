@@ -27,16 +27,21 @@ export function ReputationPage() {
   const [valeur, setValeur] = useState<Valeur>('bonne');
   const [preuve, setPreuve] = useState('');
   // Une même saisie garde sa clé de rejeu : le serveur ne l'inscrit pas deux fois au registre.
-  const cles = useRef(new Map<string, string>());
+  // Dès qu'une autre saisie de la même ressource réussit, l'ancienne redevient un constat nouveau : sa clé est oubliée.
+  const cles = useRef(new Map<string, { cle: string; ressource: string }>());
   const saisie = useMutation({
     mutationFn: async () => {
       const corps = { source, ressource_type: ressourceType, ressource: ressource.trim(), jour: new Date().toISOString().slice(0, 10), reputation: valeur, preuve: preuve.trim() };
       const empreinte = JSON.stringify(corps);
-      const cle = cles.current.get(empreinte) ?? crypto.randomUUID();
-      cles.current.set(empreinte, cle);
-      return api.post('/envoi/reputation/constats', corps, { headers: { 'Idempotency-Key': cle } });
+      const gardee = cles.current.get(empreinte) ?? { cle: crypto.randomUUID(), ressource: `${corps.ressource_type}|${corps.ressource.toLowerCase()}` };
+      cles.current.set(empreinte, gardee);
+      await api.post('/envoi/reputation/constats', corps, { headers: { 'Idempotency-Key': gardee.cle } });
+      return { empreinte, ressource: gardee.ressource };
     },
-    onSuccess: () => {
+    onSuccess: (faite) => {
+      for (const [empreinte, autre] of cles.current) {
+        if (autre.ressource === faite.ressource && empreinte !== faite.empreinte) cles.current.delete(empreinte);
+      }
       setSource('');
       setRessource('');
       setValeur('bonne');

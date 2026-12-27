@@ -131,23 +131,33 @@ class ListesManuellesController extends ApiController
     public function update(Request $r, ListeManuelle $liste): JsonResponse
     {
         $this->refuserHorsEspace($liste);
-        // `If-Match` : la version saisie ; `updated_at` dans le corps : la ligne entière, comme avant.
-        $this->refuserSiVersionPerimee($r, $r->hasHeader('If-Match') ? $this->etatSaisi($liste) : $liste);
-        $data = $r->validate([
-            'nom' => ['sometimes', 'required', 'string', 'max:160'],
-            'description' => ['sometimes', 'nullable', 'string', 'max:1000'],
-        ]);
-        if (array_key_exists('nom', $data)) {
-            $nom = trim((string) $data['nom']);
-            if ($nom === '') {
-                return $this->ok(['message' => 'Le nom de la liste est obligatoire.'], 422);
+        // Ligne verrouillée de la lecture de la version à l'écriture : deux enregistrements simultanés ne passent pas tous les deux.
+        $refus = DB::transaction(function () use ($r, &$liste): ?JsonResponse {
+            $liste = ListeManuelle::query()->whereKey($liste->getKey())->lockForUpdate()->firstOrFail();
+
+            // `If-Match` : la version saisie ; `updated_at` dans le corps : la ligne entière, comme avant.
+            $this->refuserSiVersionPerimee($r, $r->hasHeader('If-Match') ? $this->etatSaisi($liste) : $liste);
+            $data = $r->validate([
+                'nom' => ['sometimes', 'required', 'string', 'max:160'],
+                'description' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            ]);
+            if (array_key_exists('nom', $data)) {
+                $nom = trim((string) $data['nom']);
+                if ($nom === '') {
+                    return $this->ok(['message' => 'Le nom de la liste est obligatoire.'], 422);
+                }
+                if ($this->nomPris((string) $liste->workspace_id, $nom, (int) $liste->id)) {
+                    return $this->ok(['message' => 'Une liste porte déjà ce nom.'], 422);
+                }
+                $data['nom'] = $nom;
             }
-            if ($this->nomPris((string) $liste->workspace_id, $nom, (int) $liste->id)) {
-                return $this->ok(['message' => 'Une liste porte déjà ce nom.'], 422);
-            }
-            $data['nom'] = $nom;
+            $liste->update($data);
+
+            return null;
+        });
+        if ($refus !== null) {
+            return $refus;
         }
-        $liste->update($data);
         $liste->refresh();
         $this->journal('liste_manuelle.modifiee', $liste);
 

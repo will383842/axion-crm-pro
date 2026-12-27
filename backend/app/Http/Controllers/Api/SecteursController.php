@@ -80,37 +80,47 @@ class SecteursController extends ApiController
 
     public function update(Request $r, string $code): JsonResponse
     {
-        $ligne = DB::table('referentiel_secteurs')->where('code', $code)->first();
-        if ($ligne === null) {
-            return response()->json(['message' => 'Secteur introuvable.'], 404);
-        }
-        // Verrou optimiste (G43-005) : sans `If-Match`, rien ne change ; avec un jeton périmé, 409 AVANT toute écriture.
-        $this->refuserSiVersionPerimee($r, $this->modeleDeLigne($ligne));
-
-        $maj = [];
-        if ($r->has('libelle')) {
-            $libelle = trim((string) $r->input('libelle'));
-            $erreur = $this->erreurLibelle($libelle, $code);
-            if ($erreur !== null) {
-                return response()->json(['message' => $erreur, 'errors' => ['libelle' => [$erreur]]], 422);
+        // Ligne verrouillée de la lecture de la version à l'écriture : deux enregistrements simultanés ne passent pas tous les deux.
+        $refus = DB::transaction(function () use ($r, $code): ?JsonResponse {
+            $ligne = DB::table('referentiel_secteurs')->where('code', $code)->lockForUpdate()->first();
+            if ($ligne === null) {
+                return response()->json(['message' => 'Secteur introuvable.'], 404);
             }
-            $maj['libelle'] = $libelle;
-        }
-        if ($r->has('actif')) {
-            // `null` n'est pas « faux » : filter_var le lirait comme false et désactiverait le secteur.
-            $brut = $r->input('actif');
-            $actif = $brut === null ? null : filter_var($brut, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
-            if ($actif === null || ($actif === false && $code === Taxonomy::SECTEUR_NON_CLASSE)) {
-                $m = $actif === null ? 'Valeur invalide.' : '« Non classé » reste toujours actif : c’est le repli du classement.';
+            // Verrou optimiste (G43-005) : sans `If-Match`, rien ne change ; avec un jeton périmé, 409 AVANT toute écriture.
+            $this->refuserSiVersionPerimee($r, $this->modeleDeLigne($ligne));
 
-                return response()->json(['message' => $m, 'errors' => ['actif' => [$m]]], 422);
+            $maj = [];
+            if ($r->has('libelle')) {
+                $libelle = trim((string) $r->input('libelle'));
+                $erreur = $this->erreurLibelle($libelle, $code);
+                if ($erreur !== null) {
+                    return response()->json(['message' => $erreur, 'errors' => ['libelle' => [$erreur]]], 422);
+                }
+                $maj['libelle'] = $libelle;
             }
-            $maj['actif'] = $actif;
+            if ($r->has('actif')) {
+                // `null` n'est pas « faux » : filter_var le lirait comme false et désactiverait le secteur.
+                $brut = $r->input('actif');
+                $actif = $brut === null ? null : filter_var($brut, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+                if ($actif === null || ($actif === false && $code === Taxonomy::SECTEUR_NON_CLASSE)) {
+                    $m = $actif === null ? 'Valeur invalide.' : '« Non classé » reste toujours actif : c’est le repli du classement.';
+
+                    return response()->json(['message' => $m, 'errors' => ['actif' => [$m]]], 422);
+                }
+                $maj['actif'] = $actif;
+            }
+            if ($maj !== []) {
+                DB::table('referentiel_secteurs')->where('code', $code)->update($maj);
+            }
+
+            return null;
+        });
+        if ($refus !== null) {
+            return $refus;
         }
-        if ($maj !== []) {
-            DB::table('referentiel_secteurs')->where('code', $code)->update($maj);
-            ReferentielSecteurs::reinitialiser();
-        }
+        // Après la validation en base : le cache ne doit pas se recharger avec l'ancienne valeur.
+        ReferentielSecteurs::reinitialiser();
+
         $ligne = DB::table('referentiel_secteurs')->where('code', $code)->first();
         if ($ligne === null) {
             return response()->json(['message' => 'Secteur introuvable.'], 404);

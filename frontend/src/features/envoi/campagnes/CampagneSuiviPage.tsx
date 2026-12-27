@@ -17,7 +17,7 @@ import { GestesCampagne } from './composants/GestesCampagne';
 import { AnnulerValidation } from './composants/AnnulerValidation';
 import { BandeauLiens, LiensRetenus } from './composants/LiensRetenus';
 import { TableauDestinataires } from './composants/TableauDestinataires';
-import { dateRelative, jourEtMois, messagesEnvoyes, nombre, pourcentage, STATUT_LIBELLE, STATUT_TON, texteDomaine } from './composants/libelles';
+import { dateRelative, estEnAttente, jourEtMois, messagesEnvoyes, nombre, pourcentage, STATUT_LIBELLE, STATUT_TON, texteDomaine } from './composants/libelles';
 
 type Onglet = 'progression' | 'destinataires' | 'ab' | 'message' | 'boite' | 'liens';
 
@@ -143,6 +143,9 @@ function Progression({ fiche }: { fiche: FicheCampagne }) {
       <Card className="p-4">
         <h2 className="text-lg font-bold text-slate-900">Ce qui se passe</h2>
         <ul className="mt-3 space-y-2 text-sm text-slate-700">
+          {c.statut === 'programmee' ? (
+            <li><span className="font-medium text-slate-900">Programmée, à lancer :</span> rien ne part tant que vous n’avez pas cliqué « Lancer » (un code de double authentification est demandé).</li>
+          ) : null}
           {c.statut === 'en_pause' ? <li>La campagne est en pause : rien ne part tant que vous ne la reprenez pas.</li> : null}
           {(c.statut === 'en_cours' || c.statut === 'programmee') && c.prochain_envoi_le !== null ? (
             <li>
@@ -305,7 +308,7 @@ const ID_RAISON_BLOCAGE = 'raison-blocage';
 function BandeauBlocage({ blocage }: { blocage: NonNullable<FicheCampagne['campagne']['blocage']> }) {
   return (
     <p id={ID_RAISON_BLOCAGE} data-testid="bandeau-blocage" role="status" className="mb-4 rounded-lg bg-rose-50 px-4 py-2 text-sm text-rose-900">
-      <strong className="font-semibold">Bloquée :</strong> {blocage.message}
+      <strong className="font-semibold">{estEnAttente(blocage.code) ? 'Retenue :' : 'Bloquée :'}</strong> {blocage.message}
     </p>
   );
 }
@@ -402,7 +405,7 @@ export function CampagneSuiviPage() {
             variante="entete"
             preparation={fiche.preparation}
             // B8-B / UI-CAMP : « Lancer » reste désactivé tant que le serveur dit « bloquée » ; sa raison est le bandeau.
-            blocage={blocage !== null ? { idRaison: ID_RAISON_BLOCAGE } : null}
+            blocage={blocage !== null && !estEnAttente(blocage.code) ? { idRaison: ID_RAISON_BLOCAGE } : null}
             avant={
               c.statut === 'brouillon' ? (
                 <Link

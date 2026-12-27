@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\JourEnvoi;
+use App\Envoi\Reponses\ServiceReponses;
 use App\Envoi\Sante\VueSante;
 use App\Socle\Alertes\Alerte;
 use App\Support\WorkspaceContext;
@@ -43,9 +44,7 @@ class EnvoiSocleController extends ApiController
                     ->whereColumn('c.workspace_id', 'envoi_journal_commandes.workspace_id')
                     ->whereColumn('c.cle_idempotence', 'envoi_journal_commandes.cle_idempotence'))
                 ->count()),
-            'reponses_a_traiter' => (int) WorkspaceContext::run($ws, fn () => DB::table('envoi_reponses')->where('workspace_id', $ws)
-                ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('envoi_reponses_classements as k')->whereColumn('k.reponse_id', 'envoi_reponses.id'))
-                ->count()),
+            'reponses_a_traiter' => ServiceReponses::aTraiter($ws),
             'alertes_ouvertes' => $compter('notifications', ['produit' => 'envoi', 'read_at' => null]),
             'campagnes_en_cours' => $compter('envoi_campagnes', ['statut' => 'en_cours']),
             'boites_pretes' => $compter('envoi_boites', ['etat' => 'active']),

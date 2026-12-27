@@ -72,10 +72,23 @@ export function useBoites() {
   });
 }
 
-export function useContexte() {
+export interface Rythme {
+  domaine: string;
+  par_jour: number;
+  jours: number[];
+}
+
+export function useContexte(boites: readonly string[] = []) {
   return useQuery({
-    queryKey: CLES.contexte,
-    queryFn: async () => (await api.get<{ maintenant: string; fuseau: string; champs?: ChampFusion[]; corps_propose?: string }>('/envoi/creation/contexte')).data,
+    queryKey: [...CLES.contexte, ...boites],
+    queryFn: async () =>
+      (
+        await api.get<{ maintenant: string; fuseau: string; champs?: ChampFusion[]; corps_propose?: string; rythme?: Rythme | null }>(
+          '/envoi/creation/contexte',
+          boites.length === 0 ? undefined : { params: { boites } },
+        )
+      ).data,
+    placeholderData: (avant) => avant,
     staleTime: 60_000,
   });
 }

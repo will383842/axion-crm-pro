@@ -26,7 +26,7 @@ final class RefusSequenceur
         EnvoiAutorise::DOMAINE_DNS_NON_VERIFIE,
         EnvoiAutorise::DOMAINE_LISTE_NOIRE,
         EnvoiAutorise::IP_LISTE_NOIRE,
-        EnvoiAutorise::DOMAINE_TROP_JEUNE,
+        EnvoiAutorise::DOMAINE_TROP_JEUNE, // attente datée (l'âge ne dépend que du calendrier) : reporté SANS compteur
         EnvoiAutorise::DOMAINE_INCONNU,
         EnvoiAutorise::DOMAINE_AUTRE_FLUX, // V2-36d : réglage de l'espace, jamais un fait lié à la personne
         EnvoiAutorise::FLUX_INCONNU,
@@ -39,7 +39,7 @@ final class RefusSequenceur
     ];
 
     /** @var list<string> parmi les TEMPORAIRES : attendre ne compte pas, sinon le plafond des reports arrêterait l'inscription pour toujours. */
-    public const SANS_COMPTEUR = [EnvoiAutorise::ART14_DELAI, EnvoiAutorise::DOMAINE_RESERVE_CLIENTS, EnvoiAutorise::FLUX_HORS_ESPACE];
+    public const SANS_COMPTEUR = [EnvoiAutorise::ART14_DELAI, EnvoiAutorise::DOMAINE_RESERVE_CLIENTS, EnvoiAutorise::FLUX_HORS_ESPACE, EnvoiAutorise::DOMAINE_TROP_JEUNE];
 
     /** @var list<string> arrêter */
     public const DEFINITIFS = [

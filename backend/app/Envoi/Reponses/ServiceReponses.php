@@ -130,6 +130,15 @@ final class ServiceReponses
         });
     }
 
+    /** La file « à traiter » de l'écran, pour sa tuile : même définition que la liste. */
+    public static function aTraiter(string $ws): int
+    {
+        return WorkspaceContext::run($ws, fn (): int => (int) DB::selectOne(
+            'SELECT count(*) AS n FROM (' . self::BASE . ') x WHERE ' . self::filtreFile('a_traiter'),
+            [$ws],
+        )->n);
+    }
+
     /**
      * Réponses qu'une PERSONNE doit encore lire (« à traiter » + « à rattacher ») : nourrit le frein humain de la chauffe.
      * Celles classées par règles (absence, refus, STOP sans équivoque : confiance réservée) n'y comptent pas ; elles restent
@@ -702,7 +711,8 @@ final class ServiceReponses
                 if ($courant !== null && $courant['geste'] === 'classement' && $courant['auteur'] === 'humain' && $courant['classement'] === 'stop' && $classement !== 'stop') {
                     throw new \DomainException(self::STOP_DEFINITIF); // course : un « stop » posé entre-temps
                 }
-                if (! ($courant !== null && $courant['geste'] === 'classement' && $courant['auteur'] === 'humain' && $courant['classement'] === $classement)) {
+                $rejeu = $courant !== null && $courant['geste'] === 'classement' && $courant['auteur'] === 'humain' && $courant['classement'] === $classement;
+                if (! $rejeu) {
                     DB::table('envoi_reponses_classements')->insert([
                         'workspace_id' => $ws, 'reponse_id' => $id, 'geste' => 'classement', 'classement' => $classement,
                         'confiance' => 100, 'auteur' => 'humain', 'auteur_id' => $userId, 'cree_le' => now(),
@@ -712,7 +722,14 @@ final class ServiceReponses
                     $extension = $this->etendre($ws, $l);
                 }
 
-                return $this->effets->appliquer($ws, $l, $classement, $creerTache);
+                if ($rejeu && $classement === 'absence') {
+                    return null; // déjà repoussée : un rejeu plus tard repousserait encore
+                }
+                $tache = $this->effets->appliquer($ws, $l, $classement, $creerTache);
+                // Après les effets : arrêter d'abord ferait perdre à la tâche les inscriptions retrouvées par l'adresse.
+                $this->retenirLaPersonneReliee($ws, $id);
+
+                return $tache;
             });
 
             return $this->resumeDe($ws, $id) + [
@@ -817,6 +834,9 @@ final class ServiceReponses
                     'confiance' => 100, 'auteur' => 'humain', 'auteur_id' => $userId, 'cree_le' => now(),
                 ]);
 
+                // Le classement redevient la suggestion : au doute, on retient.
+                $this->retenirLaPersonneReliee($ws, $id);
+
                 return 'ok';
             });
 
@@ -824,6 +844,21 @@ final class ServiceReponses
                 ? ['ok', ($this->resumeDe($ws, $id) ?? []) + ['message' => 'Classement annulé. Les arrêts et les tâches déjà créés sont conservés.']]
                 : [$etat, null];
         });
+    }
+
+    /**
+     * Réponse reliée à une fiche ou rattachée à un envoi à la main, et qui n'est pas (ou plus) une « absence » : la personne reliée
+     * et ses collègues attendent. Aucune adresse n'est opposée ici. À appeler sous le verrou, après la ligne de classement.
+     */
+    private function retenirLaPersonneReliee(string $ws, int $id): void
+    {
+        $l = $this->ligne($ws, $id);
+        if ($l === null || $l->classement === 'absence') {
+            return;
+        }
+        if ($l->contact_id !== null || DB::table('envoi_rattachements')->where('workspace_id', $ws)->where('evenement_id', $l->evenement_id)->exists()) {
+            $this->effets->rattachementManuel($ws, $l, $l->classement, $l->contact_id);
+        }
     }
 
     /**
@@ -881,22 +916,25 @@ final class ServiceReponses
             if (! $connue) {
                 return ['inconnue_injection', null];
             }
-            try {
-                $ecrit = DB::transaction(function () use ($ws, $userId, $id, $injection, $l): bool {
-                    $this->verrou($ws, $id);
-                    if ($this->ligne($ws, $id)?->rattachee === true) {
-                        return false;
-                    }
-                    DB::table('envoi_rattachements')->insert([
+            $ecrit = DB::transaction(function () use ($ws, $userId, $id, $injection, $l): bool {
+                $this->verrou($ws, $id);
+                $relue = $this->ligne($ws, $id) ?? $l; // un collègue a pu classer entre-temps
+                if ($relue->rattachee === true) {
+                    return false;
+                }
+                try {
+                    DB::transaction(fn () => DB::table('envoi_rattachements')->insert([
                         'workspace_id' => $ws, 'evenement_id' => $l->evenement_id, 'id_injection' => $injection,
                         'empreinte_destinataire' => $l->emp_evt, 'decide_par' => 'utilisateur:' . $userId,
-                    ]);
+                    ]));
+                } catch (QueryException) {
+                    return false; // l'index unique a refusé un second rattachement
+                }
+                // Même transaction : pas de rattachement gardé sans ses relances retenues.
+                $this->effets->rattachementManuel($ws, $relue, $relue->classement);
 
-                    return true;
-                });
-            } catch (QueryException) {
-                $ecrit = false; // l'index unique a refusé un second rattachement
-            }
+                return true;
+            });
 
             return $ecrit ? ['ok', $this->resumeDe($ws, $id) + ['resume_crm' => null]] : ['deja', null];
         });
@@ -964,6 +1002,11 @@ final class ServiceReponses
                         'workspace_id' => $ws, 'reponse_id' => $id, 'geste' => 'fiche', 'classement' => $courant->classement,
                         'confiance' => $doute ? self::DOUTE_LEVE : 100, 'auteur' => 'humain', 'auteur_id' => $userId, 'contact_id' => $contactId, 'cree_le' => now(),
                     ]);
+                }
+
+                // Rejeu d'une « absence » sur la même fiche : la relance est déjà repoussée.
+                if (! ($l->classement === 'absence' && (int) $deja === (int) $contactId)) {
+                    $this->effets->rattachementManuel($ws, $l, $l->classement, (int) $contactId);
                 }
 
                 // Le dernier geste, relu : sa propre confirmation, notée à l'instant ou déjà avant (rejeu) ; jamais celle d'un collègue.

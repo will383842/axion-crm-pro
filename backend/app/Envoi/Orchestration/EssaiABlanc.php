@@ -16,6 +16,7 @@ use App\Envoi\Imap\RecepteurRetoursSequence;
 use App\Envoi\Imap\RegistreMessagesEnvoyesDb;
 use App\Envoi\Imap\ReleveImap;
 use App\Envoi\Imap\RetourDetecte;
+use App\Envoi\Liens\GardeLiens;
 use App\Envoi\Message\ComposeurMessage;
 use App\Envoi\Message\SignatureDkim;
 use App\Envoi\PasserelleLocale;
@@ -56,6 +57,8 @@ use Throwable;
  *  - le faux serveur est construit APRÈS l'ouverture de la transaction (il refuse d'injecter à un niveau plus élevé) ;
  *  - la porte « envoi réel » n'est ouverte que pour la passerelle locale d'ici, par une fermeture, sans toucher à la configuration d'envoi. Seule exception, le temps du relevé :
  *    `alertes.actif` est forcé à faux (et `alertes.essai_a_blanc` à vrai), puis restauré dans un `finally` ;
+ *  - surveillance et sonde des liens : l'état des hôtes n'est pas lu pour l'espace FICTIF (il n'est jamais contrôlé, tout attendrait). La dispense est
+ *    portée par le séquenceur construit ici et disparaît avec lui : aucun réglage touché, aucun vrai espace ni autre processus concerné ;
  *  - jour fictif lointain (horloge injectée) : le verrou consultatif du vrai jour n'est jamais pris ;
  *  - aucune requête HTTP (`preventStrayRequests`).
  */
@@ -169,6 +172,7 @@ final class EssaiABlanc
             new LecteurFicheDb,
             new ComposeurSequenceMessage(new ComposeurMessage($domaine, null, SignatureDkim::Serveur), $identite),
             new ParametresExpedition($domaine, 'contact@' . $domaine, 'Essai Expediteur SAS'),
+            liens: new GardeLiens($ws),
         );
 
         // Inscriptions fictives : A (rebond dur), B (STOP), C (reportée par le plafond), D (arrêt général).

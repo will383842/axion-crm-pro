@@ -227,6 +227,8 @@ class PersonTimelineController extends ConsoleController
                 'first_name' => (string) ($modele->first_name ?? ''),
                 'last_name' => (string) $modele->last_name,
                 'email' => MasquageCoordonnees::requis() ? (string) MasquageCoordonnees::email($courriel) : (string) $courriel,
+                // L'écran ne renvoie pas une adresse masquée qu'on n'a pas retapée.
+                'email_masque' => MasquageCoordonnees::requis() && ($courriel ?? '') !== '',
                 'fonction' => (string) ($modele->role ?? ''),
                 'organisation' => (string) ($c->denomination ?? ''),
                 'etape' => (string) ($c->lifecycle_stage ?? 'nouveau'),

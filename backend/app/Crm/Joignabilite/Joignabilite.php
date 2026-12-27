@@ -340,12 +340,12 @@ final class Joignabilite
     }
 
     /**
-     * La liste filtrée sur la joignabilité (R11 bis) : parmi les fiches d'UNE page, celles que les oppositions du moment ne laissent plus à
-     * leur état enregistré. Lecture par la même porte que les exports ({@see OppositionsExport::fermerFiches()}), pour la page entière et non
+     * La liste filtrée sur la joignabilité (R11 bis), l'export filtré et la fiche : parmi les fiches données, celles que les oppositions du
+     * moment ou la corbeille ne laissent plus à leur état enregistré. Lecture par la même porte que les exports ({@see OppositionsExport::fermerFiches()}), pour la page entière et non
      * fiche par fiche ; au doute, écartée. Rien n'est écrit. Une lecture en échec lève `ExportRefuse` : l'appelant ne montre alors rien.
      *
      * @param  list<int>  $ids
-     * @return array<int, true>
+     * @return array<int, string> identifiant => l'état que justifie ce qui reste
      */
     public static function ecarteesDepuisLeCalcul(string $workspaceId, array $ids): array
     {
@@ -369,7 +369,9 @@ final class Joignabilite
         foreach ($avant as $id => $nombre) {
             $f = $restantes->get($id);
             if ($f === null || ($valeurs($f) < $nombre && ! self::tientEncore($f))) {
-                $ecartees[(int) $id] = true;
+                $ecartees[(int) $id] = $f === null || $f->getAttribute('joignabilite') === self::SANS_EMAIL_AVEC_TELEPHONE
+                    ? self::SANS_CONTACT
+                    : self::etatEntreprise(self::etatsRestants($f), self::aUnNumero($f));
             }
         }
 
@@ -381,8 +383,24 @@ final class Joignabilite
     {
         $etat = (string) $f->getAttribute('joignabilite');
         if ($etat === self::SANS_EMAIL_AVEC_TELEPHONE) {
-            return self::renseigne($f->phone) || $f->contacts->contains(static fn ($c): bool => self::renseigne($c->phone));
+            return self::aUnNumero($f);
         }
+
+        return array_search(self::etatEntreprise(self::etatsRestants($f), false), self::ETATS, true) <= array_search($etat, self::ETATS, true);
+    }
+
+    private static function aUnNumero(Company $f): bool
+    {
+        return self::renseigne($f->phone) || $f->contacts->contains(static fn ($c): bool => self::renseigne($c->phone));
+    }
+
+    /**
+     * Les états des adresses qui restent à la fiche, jugées sur ses seules preuves.
+     *
+     * @return list<string>
+     */
+    private static function etatsRestants(Company $f): array
+    {
         $restent = [];
         if (self::renseigne($f->email_generic)) {
             $restent[] = self::decider(self::cle((string) $f->email_generic), [['statut' => null, 'perso' => false,
@@ -395,7 +413,7 @@ final class Joignabilite
             }
         }
 
-        return array_search(self::etatEntreprise($restent, false), self::ETATS, true) <= array_search($etat, self::ETATS, true);
+        return $restent;
     }
 
     /**

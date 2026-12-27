@@ -368,13 +368,14 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, RepriseDatee, ServeurE
 
     /**
      * Attente qui peut durer sans que personne le voie (moteur en panne, clé DKIM absente, sources mal réglées) :
-     * UNE alerte par espace et par cause et par heure, jamais une par destinataire. Une pause voulue n'alerte pas.
+     * UNE alerte par espace et par cause et par heure, jamais une par destinataire. Une pause voulue n'alerte pas : le serveur se dit
+     * en pause ET le CRM aussi. En pause d'un seul côté, celui du serveur, rien ne repartirait jamais : l'alerte part.
      * Une panne de l'alerte (cache, émetteur) ne remonte JAMAIS : elle ferait passer l'attente pour une issue incertaine.
      */
     private function alerterAttente(string $motif): void
     {
         try {
-            if ($motif === 'espace_en_pause' || ! Cache::add('envoi:kumo:attente:' . $this->workspaceId . ':' . $motif, 1, 3600)) {
+            if (($motif === 'espace_en_pause' && $this->pauseVoulue()) || ! Cache::add('envoi:kumo:attente:' . $this->workspaceId . ':' . $motif, 1, 3600)) {
                 return;
             }
             app(EmetteurAlerteSante::class)->alerter($this->workspaceId, $this->source, new Constat(
@@ -386,6 +387,13 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, RepriseDatee, ServeurE
         } catch (Throwable $e) {
             Log::error('envoi.kumo_alerte_attente_en_panne', ['workspace_id' => $this->workspaceId, 'motif' => $motif, 'classe' => $e::class]);
         }
+    }
+
+    /** Une pause locale (registre, « Tout arrêter », pause de tout l'espace) explique-t-elle celle du serveur ? Ne lève jamais rien. */
+    private function pauseVoulue(): bool
+    {
+        return $this->registre->enPause($this->workspaceId) || $this->depot->toutArreter($this->workspaceId)
+            || (new PauseServeur)->pausesLocales($this->workspaceId, ($this->horloge)()) !== [];
     }
 
     /**

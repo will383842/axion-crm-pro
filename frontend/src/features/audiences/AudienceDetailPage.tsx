@@ -45,6 +45,7 @@ import {
 import { ReglageDestinatairesChamps } from './ReglageDestinatairesChamps';
 import { ApercuDestinatairesCarte } from './ApercuDestinatairesCarte';
 import { demanderAvantDePerdre, oublierSaisies } from '@/components/ui/useAvantDePerdre';
+import { useEcranQuitte } from '@/components/ui/useFermetureRetenue';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -152,13 +153,17 @@ export function AudienceDetailPage() {
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Mise à jour impossible'),
   });
 
+  const quitte = useEcranQuitte();
   const deleteMutation = useMutation({
     mutationFn: async () => api.delete(`/audiences/${id}`),
     onSuccess: () => {
       toast.success('Segment supprimé');
-      oublierSaisies();
       void qc.invalidateQueries({ queryKey: ['audiences'] });
-      void navigate({ to: '/audiences' });
+      // Réponse arrivée après un départ : les saisies à l'écran sont celles d'une autre page.
+      if (!quitte()) {
+        oublierSaisies();
+        void navigate({ to: '/audiences' });
+      }
     },
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Suppression impossible'),
   });

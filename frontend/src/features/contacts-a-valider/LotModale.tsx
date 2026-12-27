@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useBlocker } from '@tanstack/react-router';
 import { Button, Modal } from '@/components/ui';
+import { useSaisieInscrite } from '@/components/ui/useAvantDePerdre';
 import { AnnulerLotModale } from './AnnulerLotModale';
 import { envoyerLot, preparerLot, type Prete, type Restee } from './lot';
 import { pluriel } from './types';
@@ -36,6 +37,7 @@ export function LotModale({ lignes, onFermer }: { lignes: Array<{ id: number; no
 
   // Lien, « Précédent » : l'application demande. Onglet fermé ou rechargé : le navigateur prévient avec ses mots.
   const enEnvoi = etape.nom === 'envoi';
+  const consenti = useSaisieInscrite(enEnvoi, QUITTER);
   useEffect(() => {
     if (!enEnvoi) return undefined;
     const prevenir = (e: BeforeUnloadEvent): void => { e.preventDefault(); };
@@ -45,7 +47,7 @@ export function LotModale({ lignes, onFermer }: { lignes: Array<{ id: number; no
   useBlocker({
     disabled: !enEnvoi,
     enableBeforeUnload: false, // fait ci-dessus
-    shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname && !window.confirm(QUITTER),
+    shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname && !consenti() && !window.confirm(QUITTER),
   });
 
   const envoyer = async (pretes: Prete[]): Promise<void> => {

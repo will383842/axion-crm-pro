@@ -21,6 +21,7 @@ import {
 import type { ComponentType, SVGProps } from 'react';
 import { api, messageApiLisible } from '@/lib/api';
 import { useCleDeGeste } from '@/hooks/useCleDeGeste';
+import { useSaisieInscrite } from '@/components/ui/useAvantDePerdre';
 import {
   Button,
   Card,
@@ -182,9 +183,10 @@ function AssistantCollecte() {
   const [saisieInitiale] = useState(() => JSON.stringify(buildPayload()));
   const creee = useRef(false);
   const aPerdre = () => !creee.current && JSON.stringify(buildPayload()) !== saisieInitiale;
+  const consenti = useSaisieInscrite(aPerdre(), QUITTER);
   useBlocker({
-    shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname && aPerdre() && !window.confirm(QUITTER),
-    enableBeforeUnload: aPerdre,
+    shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname && !consenti() && aPerdre() && !window.confirm(QUITTER),
+    enableBeforeUnload: () => !consenti() && aPerdre(),
   });
   const ouvrir = (id: number) => {
     creee.current = true;

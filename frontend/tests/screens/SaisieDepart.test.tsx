@@ -17,7 +17,9 @@ import { AudienceDetailPage } from '@/features/audiences/AudienceDetailPage';
 import { SegmentContactsCarte } from '@/features/audiences/SegmentContactsCarte';
 import { PassagesPage } from '@/features/collecte/PassagesPage';
 import { SiteDetailPage } from '@/features/collecte/sites/SiteDetailPage';
+import { CollecteAssistantPage } from '@/features/collectes/CollecteAssistantPage';
 import { TransmissionPage } from '@/features/contacts-a-valider/DetailPage';
+import { LotModale } from '@/features/contacts-a-valider/LotModale';
 import { ImportContacts } from '@/features/contacts/import/ImportContacts';
 import { ListeManuelleDetailPage } from '@/features/listes/ListeManuelleDetailPage';
 import { ProspectFichePage } from '@/features/prospects-apporteurs/ProspectFichePage';
@@ -318,5 +320,127 @@ describe('9. une seule question, et aucune après un enregistrement', () => {
     await clic('Rattacher');
     await waitFor(() => { expect(router.state.location.pathname).toBe('/prospects-apporteurs/p2'); });
     expect(question).not.toHaveBeenCalled();
+  });
+});
+
+describe('10. suppression d’un segment : réponse arrivée après un départ', () => {
+  it('on reste sur l’autre page, sa saisie reste protégée', async () => {
+    question.mockReturnValue(true);
+    const envoi = retenue();
+    let repondu = false;
+    const { router } = await renderScreen(<AudienceDetailPage />, {
+      path: '/audiences/$audienceId', url: '/audiences/5', consoleFeatures: 'open',
+      landingRoutes: ['/audiences', { path: '/ailleurs', element: <Saisie nom="Note" /> }],
+      handlers: [getJson('/audiences/5', { data: SEGMENT }), getJson('/audiences/5/members', { data: [] }), http.delete(apiUrl('/audiences/5'), async () => { await envoi.attente; repondu = true; return HttpResponse.json({}); }), OWNER, ...demo],
+    });
+    await clic('Supprimer');
+    await act(async () => { void partir(router); await new Promise((ok) => setTimeout(ok, 0)); });
+    await userEvent.type(await screen.findByLabelText('Note'), 'ZZ');
+    question.mockReturnValue(false);
+    question.mockClear();
+    envoi.liberer();
+    await waitFor(() => { expect(repondu).toBe(true); });
+    await new Promise((ok) => setTimeout(ok, 50));
+    expect(router.state.location.pathname).toBe('/ailleurs');
+    expect(screen.getByLabelText('Note')).toHaveValue('ZZ');
+    await act(async () => { void router.navigate({ to: '/audiences' } as never); await new Promise((ok) => setTimeout(ok, 50)); });
+    expect(question).toHaveBeenCalledExactlyOnceWith(ABANDONNER);
+    expect(router.state.location.pathname).toBe('/ailleurs');
+  });
+});
+
+const deconnexion = async () => {
+  await clic(/Menu utilisateur/);
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Déconnexion' }));
+};
+
+describe('11. déconnexion en cours', () => {
+  it('un second clic est ignoré', async () => {
+    const envoi = retenue();
+    let appels = 0;
+    const { router } = await monter(<UserMenu />, '/', '/', [http.post(apiUrl('/auth/logout'), async () => { appels += 1; await envoi.attente; return new HttpResponse(null, { status: 204 }); })]);
+    await deconnexion();
+    await deconnexion();
+    await new Promise((ok) => setTimeout(ok, 50));
+    expect(appels).toBe(1);
+    envoi.liberer();
+    await waitFor(() => { expect(router.state.location.pathname).toBe('/login'); });
+  });
+
+  it('une erreur après la déconnexion ne laisse pas les gardes levées', async () => {
+    const avant = process.listeners('unhandledRejection');
+    const rejets: unknown[] = [];
+    process.removeAllListeners('unhandledRejection');
+    process.on('unhandledRejection', (e) => { rejets.push(e); });
+    try {
+      question.mockReturnValue(true);
+      const { router, queryClient } = await monter(<><UserMenu /><Saisie nom="Un" /></>, '/', '/', [http.post(apiUrl('/auth/logout'), () => new HttpResponse(null, { status: 204 }))]);
+      vi.spyOn(queryClient, 'clear').mockImplementation(() => { throw new Error('ZZ'); });
+      await userEvent.type(await screen.findByLabelText('Un'), 'ZZ');
+      await deconnexion();
+      await waitFor(() => { expect(rejets).toHaveLength(1); });
+      question.mockReturnValue(false);
+      question.mockClear();
+      await act(async () => { void partir(router); await new Promise((ok) => setTimeout(ok, 50)); });
+      expect(question).toHaveBeenCalledExactlyOnceWith(ABANDONNER);
+    } finally {
+      process.removeAllListeners('unhandledRejection');
+      for (const l of avant) process.on('unhandledRejection', l);
+    }
+  });
+});
+
+describe('12. « Voir la réparation » refusé ne déplace pas le curseur plus tard', () => {
+  it('on reste sur Réglages ; l’onglet Recette ouvert ensuite ne prend pas le focus', async () => {
+    await monter(<SiteDetailPage />, '/collecte/sites/$siteId', '/collecte/sites/s1', [
+      getJson('/collecte/sites/s1', { data: SITE }), getJson('/collecte/sites/s1/recette', { data: RECETTE }), getJson('/collecte/sites/s1/passages', { data: [] }),
+      getJson('/collecte/recettes/r1/reparation', { data: { disponible: true, motif: null, depense_micro: 0, plafond_micro: 100, proposition: null, a_reparer: true } }),
+    ]);
+    await onglet('Réglages');
+    await userEvent.type(await screen.findByLabelText('Nom affiché'), 'ZZ');
+    await clic('Voir la réparation avec Claude');
+    expect(screen.getByRole('tab', { name: 'Réglages' })).toHaveAttribute('aria-selected', 'true');
+    question.mockReturnValue(true);
+    await new Promise((ok) => setTimeout(ok, 0));
+    await onglet('Recette');
+    const reference = await screen.findByLabelText('Fiche de référence');
+    await waitFor(() => { expect(reference).toBeEnabled(); });
+    expect(reference).not.toHaveFocus();
+  });
+});
+
+describe('13. écrans à garde propre : une seule question, avant la déconnexion', () => {
+  let appels = 0;
+  const sortie = http.post(apiUrl('/auth/logout'), () => { appels += 1; return new HttpResponse(null, { status: 204 }); });
+
+  const assistant = async () => {
+    const vue = await monter(<><UserMenu /><CollecteAssistantPage /></>, '/', '/', [sortie]);
+    await userEvent.type(await screen.findByPlaceholderText(/Prospection PME Paris IT/i), 'ZZ');
+    return vue;
+  };
+  const lot = async () => {
+    const envoi = retenue();
+    const vue = await monter(<><UserMenu /><LotModale lignes={[{ id: 7, nom: 'ZZ' }]} onFermer={() => {}} /></>, '/', '/', [
+      sortie, getJson(`${BASE}/7`, { data: detail(7) }),
+      http.post(apiUrl(`${BASE}/7/valider`), async () => { await envoi.attente; return HttpResponse.json({ id: 7, statut: 'validee', lot_id: LOT }); }),
+    ]);
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Valider 1 ligne ?' })).getByRole('button', { name: 'Valider' }));
+    await screen.findByRole('dialog', { name: 'Validation en cours' });
+    return vue;
+  };
+
+  it.each([['nouvelle collecte', assistant, /collecte n’est pas enregistrée/], ['lot en cours', lot, /Un lot est en cours/]])('%s', async (_nom, ouvrir, texte) => {
+    appels = 0;
+    const { router } = await ouvrir();
+    await deconnexion();
+    await new Promise((ok) => setTimeout(ok, 50));
+    expect(appels).toBe(0);
+    expect(question).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(texte));
+    expect(router.state.location.pathname).toBe('/');
+    question.mockReturnValue(true);
+    question.mockClear();
+    await deconnexion();
+    await waitFor(() => { expect(router.state.location.pathname).toBe('/login'); });
+    expect(question).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(texte));
   });
 });

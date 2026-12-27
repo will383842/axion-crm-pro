@@ -33,7 +33,11 @@ export function SiteDetailPage() {
   const siteId = useParams({ strict: false }).siteId ?? '';
   const [onglet, setOnglet] = useState<Onglet>('recette');
   // Changer d'onglet démonte le précédent : ce qui y est saisi serait perdu.
-  const changerOnglet = (cible: Onglet) => { if (cible === onglet || demanderAvantDePerdre()) setOnglet(cible); };
+  const changerOnglet = (cible: Onglet): boolean => {
+    if (cible !== onglet && !demanderAvantDePerdre()) return false;
+    setOnglet(cible);
+    return true;
+  };
   // Ici et non dans l'onglet : l'analyse en cours, son bilan ou son erreur survivent au changement d'onglet.
   const analyse = useAnalyseSite(siteId);
   const [versReparation, setVersReparation] = useState(false);
@@ -68,7 +72,7 @@ export function SiteDetailPage() {
       {reparation.data?.a_reparer ? (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           <span>Recette à réparer : elle ne lit plus ce site comme avant.</span>
-          <Button variant="secondary" onClick={() => { changerOnglet('recette'); setVersReparation(true); }}>Voir la réparation avec Claude</Button>
+          <Button variant="secondary" onClick={() => { if (changerOnglet('recette')) setVersReparation(true); }}>Voir la réparation avec Claude</Button>
         </div>
       ) : null}
       <ActivationSite site={s} />

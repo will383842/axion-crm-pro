@@ -10,7 +10,9 @@ use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\Contact;
 use App\Support\ContactQueryFilters;
 use App\Support\EntreprisesFermees;
+use App\Support\LectureParIndex;
 use App\Support\MasquageCoordonnees;
+use App\Support\PageDeListe;
 use App\Support\PanneSansCoordonnee;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -48,6 +50,8 @@ class ContactsController extends ApiController
         }
 
         $masquer = MasquageCoordonnees::requis();
+        $brutPage = $r->query('page');
+        $numero = is_numeric($brutPage) ? min(1_000_000, max(1, (int) $brutPage)) : 1;
 
         try {
             $base = Contact::query()
@@ -63,22 +67,32 @@ class ContactsController extends ApiController
                 // imposé un tri sur disque de 1,3 M de lignes pour en afficher
                 // 50 — le défaut mesuré à 6,4 s sur la liste entreprises.
                 ->defaultSort('-id');
+            // Des milliers de contacts ont le même nom, la même note ou la même date d'import : sans départage, une ligne pouvait
+            // revenir ou manquer d'une page à l'autre.
+            if ($r->filled('sort')) {
+                $qb->orderByDesc('contacts.id');
+            }
 
-            // Fermées INSEE (27/10/2026) : le contact d'une fiche fermée est
-            // masqué par défaut (`fermees=inclure|seules`). Le total est compté
-            // PAR DIFFÉRENCE avant de poser la condition (le `count(*)` de
-            // `paginate()` sur 1,3 M de contacts, avec un `NOT EXISTS`, serait
-            // un balayage) ; la page de 50 lignes garde le `NOT EXISTS`.
-            // Cf. `App\Support\EntreprisesFermees`.
+            // Fermées INSEE (27/10/2026) : le contact d'une fiche fermée est masqué par défaut (`fermees=inclure|seules`).
+            // Le total est compté PAR DIFFÉRENCE, avant de poser la condition, DATÉ, et `null` tant qu'il n'est pas connu : la
+            // première ouverture ne l'attend plus. Les LIGNES sont toujours lues et font foi (`PageDeListe`).
             $fermees = EntreprisesFermees::mode($r->query('fermees'));
-            $total = EntreprisesFermees::totalContacts($qb->toBase(), $fermees, $workspaceId);
-            EntreprisesFermees::appliquerAuxContacts($qb, $fermees);
+            $baseTotal = $qb->toBase();
+            $compte = EntreprisesFermees::totalContactsDate($baseTotal, $fermees, $workspaceId);
 
-            // En deux temps : les identifiants de la page (index couvrant, l'OFFSET ne saute que des identifiants),
-            // puis ces seules lignes, remises dans le même ordre.
-            $page = $qb->paginate($perPage, ['contacts.id'], 'page', null, $total)
-                ->appends($r->query());
-            $ids = array_map(static fn (Contact $c): int => $c->id, $page->items());
+            // Les identifiants de la page d'abord (index couvrant : l'OFFSET ne saute que des identifiants), en suivant l'index
+            // quand il sert l'ordre demandé ; puis ces seules lignes, remises dans le même ordre.
+            $debut = ($numero - 1) * $perPage;
+            $parIndex = ! $r->filled('filter') && ! $r->filled('sort') && $fermees !== EntreprisesFermees::SEULES;
+            EntreprisesFermees::appliquerAPageDeContacts($qb, $fermees, $parIndex ? $debut + $perPage : null);
+            $qb->offset($debut)->limit($perPage + 1);
+            $lire = static fn (): array => $qb->get(['contacts.id'])->map(static fn (Contact $c): int => $c->id)->values()->all();
+            $lues = $parIndex ? LectureParIndex::suivre($lire) : $lire();
+            $meta = PageDeListe::meta($compte, $numero, $perPage, count($lues));
+            if ($meta['total'] === null && $compte['total'] !== null) {
+                EntreprisesFermees::recompterContactsApres($baseTotal, $fermees, $workspaceId);
+            }
+            $ids = array_slice($lues, 0, $perPage);
             $parId = Contact::query()
                 ->where('workspace_id', $workspaceId)
                 ->whereNull('deleted_at')
@@ -106,14 +120,15 @@ class ContactsController extends ApiController
 
             return $this->ok([
                 'data' => array_map(fn (Contact $c): array => $this->present($c, $masquer, $oppositions[$c->id] ?? null) + ['etat_telephone' => $telephones[$c->id] ?? StatutTelephone::INCONNU], $contacts),
-                'meta' => $this->meta($page->total(), $page->perPage(), $page->currentPage(), $page->lastPage()),
+                'meta' => $meta,
             ]);
         } catch (\Throwable $e) {
             PanneSansCoordonnee::journaliser('contacts.index failed', $e);
 
             return $this->ok([
                 'data' => [],
-                'meta' => $this->meta(0, $perPage, 1, 1) + ['degraded' => true],
+                // Lecture impossible : le total est inconnu, pas nul, et la page reste celle demandée.
+                'meta' => ['total' => null, 'per_page' => $perPage, 'current_page' => $numero, 'last_page' => null, 'degraded' => true],
             ]);
         }
     }

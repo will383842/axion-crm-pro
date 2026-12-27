@@ -17,6 +17,7 @@ use App\Envoi\JourEnvoi;
 use App\Envoi\Temoins\DepotAccesTemoins;
 use App\Envoi\Temoins\MesureFamilles;
 use App\Envoi\Temoins\ReleveTemoins;
+use App\Socle\Alertes\AlerteMail;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -24,6 +25,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Tests\Support\AccordFeuVert;
 use Tests\Support\EspaceTemoins;
 use Tests\TestCase;
@@ -188,6 +190,15 @@ test('un accès ou une preuve qui n’est pas à l’empreinte du témoin inscri
     expect(t4Porte($this->ws, T4_GMAIL))->toBe(T4_MOTIF)->and(t4Porte($this->ws, T4_AUTRE))->toBeNull();
 });
 
+test('l’accès doit porter l’empreinte du témoin inscrit, même quand l’essai est livré à la nouvelle empreinte', function () {
+    t4Ouvrir($this->ws);
+    t4ToutMesurer($this->ws);
+    WorkspaceContext::run($this->ws, fn () => DB::table('envoi_temoins')->where('workspace_id', $this->ws)->where('fournisseur', 'gmail')
+        ->update(['empreinte' => EmpreinteTemoin::pourDecision('neuve@boites.example.test')]));
+    AccordFeuVert::essaiLivre($this->ws, 'gmail'); // livré à la NOUVELLE empreinte : seul l'accès reste à l'ancienne
+    expect(t4Porte($this->ws, T4_GMAIL))->toBe(T4_MOTIF)->and(t4Porte($this->ws, T4_AUTRE))->toBeNull();
+});
+
 test('fournisseur du destinataire inconnu : refusé dès qu’une famille est trop vieille', function () {
     t4Ouvrir($this->ws);
     t4ToutMesurer($this->ws);
@@ -287,6 +298,34 @@ test('alerte le dernier jour valable puis à l’arrêt, une seule par jour et p
     $evaluer();
     expect($alertes())->toBe(['temoins_alerte_dernier_jour_microsoft', 'temoins_alerte_arret_microsoft']);
     Log::shouldHaveReceived('critical')->withArgs(fn (string $message) => str_contains($message, 'Microsoft'))->twice(); // une par alerte, jamais rejouée
+});
+
+test('aucune alerte de mesure avant 8 h (Paris), l’alerte part à 8 h', function () {
+    $jour = CarbonImmutable::now('Europe/Paris');
+    t4Ouvrir($this->ws);
+    t4Oublier($this->ws);
+    $alertes = function (int $heure, int $minute) use ($jour): int {
+        Carbon::setTestNow($jour->setTime($heure, $minute));
+        app(GardeChauffe::class)->evaluer($this->ws, now()->toDateTimeImmutable());
+
+        return DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', 'like', 'temoins_alerte_%')->count();
+    };
+    expect($alertes(0, 5))->toBe(0)->and($alertes(7, 59))->toBe(0)->and($alertes(8, 0))->toBe(3);
+});
+
+test('deux espaces : le titre porte l’identifiant court de chacun, l’alerte du second n’est pas absorbée', function () {
+    config(['alertes.actif' => true, 'alertes.email.destinataire' => 'alerte@example.test']);
+    Mail::fake();
+    $second = EspaceTemoins::creer();
+    foreach ([$this->ws, $second] as $ws) {
+        t4Ouvrir($ws);
+        t4Oublier($ws);
+        app(GardeChauffe::class)->evaluer($ws, now()->toDateTimeImmutable());
+    }
+    foreach ([$this->ws, $second] as $ws) {
+        Mail::assertSent(AlerteMail::class, fn (AlerteMail $m) => $m->titre === 'Témoins : envois arrêtés vers Microsoft (espace ' . substr($ws, 0, 8) . ')');
+    }
+    expect(Mail::sent(AlerteMail::class, fn (AlerteMail $m) => str_starts_with($m->titre, 'Témoins : ')))->toHaveCount(6);
 });
 
 test('mode témoins allumé : aucune alerte de mesure', function () {

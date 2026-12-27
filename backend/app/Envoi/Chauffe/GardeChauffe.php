@@ -672,12 +672,14 @@ final class GardeChauffe
         }
         $jour = JourEnvoi::de($maintenant);
         $geste = ' Envoyer l’essai (envoi:temoins-envoyer), regarder les boîtes, saisir le constat (envoi:temoins-journee).';
+        // Identifiant court d'espace dans le TITRE : le regroupement des alertes ne compare que lui.
+        $ou = ' (espace ' . substr($ws, 0, 8) . ')';
         foreach ($this->mesure->dernierJourValable($ws, $maintenant) as $famille => $dernier) {
             $nom = ['gmail' => 'Google', 'microsoft' => 'Microsoft', 'autre' => 'Yahoo, Orange et les autres messageries'][$famille];
             if ($dernier === null) {
-                $this->alerterUneFoisParJour($ws, 'temoins_alerte_arret_' . $famille, $jour, 'Témoins : envois arrêtés vers ' . $nom, 'La mesure est trop ancienne : les envois vers ' . $nom . ' attendent.' . $geste);
+                $this->alerterUneFoisParJour($ws, 'temoins_alerte_arret_' . $famille, $jour, 'Témoins : envois arrêtés vers ' . $nom . $ou, 'La mesure est trop ancienne : les envois vers ' . $nom . ' attendent.' . $geste);
             } elseif ($dernier === $jour->format('Y-m-d')) {
-                $this->alerterUneFoisParJour($ws, 'temoins_alerte_dernier_jour_' . $famille, $jour, 'Témoins : dernier jour valable pour ' . $nom, 'Sans nouvelle mesure, les envois vers ' . $nom . ' s’arrêtent demain.' . $geste);
+                $this->alerterUneFoisParJour($ws, 'temoins_alerte_dernier_jour_' . $famille, $jour, 'Témoins : dernier jour valable pour ' . $nom . $ou, 'Sans nouvelle mesure, les envois vers ' . $nom . ' s’arrêtent demain.' . $geste);
             }
         }
     }

@@ -231,7 +231,9 @@ install -d -m 0700 "$ETC/ac" "$ETC/client"; install -d -m 0755 "$ETC/tls"
 install -d -m 0700 -o "$COMPTE" -g "$COMPTE" /var/lib/passerelle
 install -d -m 0755 -o "$COMPTE" -g "$COMPTE" /var/lib/axion-arret   # lu par KumoMTA
 if [[ -f /var/lib/axion-arret/etat && ! -L /var/lib/axion-arret/etat ]]; then   # droits seulement, jamais le contenu
-  chown "$COMPTE:$COMPTE" /var/lib/axion-arret/etat; chmod 0644 /var/lib/axion-arret/etat
+  # Le dossier est au compte du service : entre deux commandes, `etat` peut devenir un lien. Root ne le suit jamais ; chmod n'a que les droits du compte.
+  chown -h "$COMPTE:$COMPTE" /var/lib/axion-arret/etat
+  setpriv --reuid "$COMPTE" --regid "$COMPTE" --clear-groups chmod 0644 /var/lib/axion-arret/etat || refus "droits de /var/lib/axion-arret/etat non poses"
 fi
 install -d -m 0755 "$VERSIONS" /run/axion-passerelle-web
 if [[ ! -e $ETC/passerelle.env ]]; then

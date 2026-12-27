@@ -99,6 +99,12 @@ cat >"$t/bin/mv" <<'E'
 S="$AXION_T/etat"; /usr/bin/mv "$@" || exit
 if [[ -n ${COUPE:-} && -e $S/couper-mv && ${*: -1} == "$(cat "$S/couper-mv")" ]]; then rm "$S/couper-mv"; kill -TERM 0; fi
 E
+# chown d'essai : le vrai ; piege arme, `etat` devient d'abord un lien vers un fichier de root (le compte du service peut le faire a tout moment).
+cat >"$t/bin/chown" <<'E'
+#!/usr/bin/env bash
+S="$AXION_T/etat"; if [[ -e $S/piege-lien && ${*: -1} == /var/lib/axion-arret/etat ]]; then rm "$S/piege-lien"; ln -sfT "$AXION_T/fichier-root" "${@: -1}"; fi
+exec /usr/bin/chown "$@"
+E
 cat >"$t/bin/curl" <<'E'
 #!/usr/bin/env bash
 S="$AXION_T/etat"; cle="$(find "$AXION_T/tmp" -name jetable.key 2>/dev/null)"
@@ -292,6 +298,9 @@ Z=/var/lib/axion-arret/etat
 lance --verifier; attendu "etat « tout arreter » absent : dit, sans bloquer la pose" 0 "tout reste arrete"; chk "... et jamais cree" test ! -e "$Z"
 printf 'axion-arret 1\nfin 0\n' >"$Z"; chmod 600 "$Z"; lance --verifier; attendu "--verifier voit un etat illisible par KumoMTA" 1 "DEFAUT droits $Z"
 lance --oui; attendu "--oui rend les droits de l'etat" 0 "ok     droits $Z"; chk "... contenu intact" test "$(cat "$Z")" = "$(printf 'axion-arret 1\nfin 0')"
+echo x >"$t/fichier-root"; chmod 600 "$t/fichier-root"; : >"$t/etat/piege-lien"; lance --oui; attendu "etat remplace par un lien pendant la pose : refuse" 1 "droits de $Z"
+chk "... le fichier vise garde son proprietaire et ses droits" test "$(stat -c '%U %a' "$t/fichier-root")" = "root 600"
+unlink "$Z"; printf 'axion-arret 1\nfin 0\n' >"$Z"; lance --oui; attendu "... et la pose suivante repare" 0 "ok     droits $Z"
 
 # --- Droits, pare-feu.
 chmod 644 "$E/passerelle.env"; lance --verifier; attendu "--verifier voit passerelle.env lisible par tous" 1 "DEFAUT droits $E/passerelle.env"; chmod 600 "$E/passerelle.env"

@@ -598,6 +598,7 @@ final class Joignabilite
             DB::statement("SET LOCAL app.conserver_updated_at = 'on'");
             foreach (['companies' => 'id', 'contacts' => 'company_id'] as $table => $cle) {
                 DB::table($table)->where('workspace_id', $workspaceId)->whereIntegerInRaw($cle, $ids)->whereNull('deleted_at')
+                    ->when($table === 'contacts', static fn (Builder $q) => $q->whereNotNull('email')) // sans adresse, aucun e-mail à interdire
                     ->whereIn('joignabilite', self::JOIGNABLES)->update(['joignabilite' => self::EMAIL_INTERDIT]);
             }
         });

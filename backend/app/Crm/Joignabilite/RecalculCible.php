@@ -6,6 +6,7 @@ use App\Crm\Opposition\FormesAdresse;
 use App\Envoi\Imap\AdresseParEmpreinteCrm;
 use App\Jobs\RecalculerJoignabiliteJob;
 use App\Support\LinkedinSlug;
+use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -151,7 +152,11 @@ final class RecalculCible
      */
     private static function auxEmpreintes(string $ws, array $empreintes): array
     {
-        self::adresses(array_map(strval(...), [...array_values(AdresseParEmpreinteCrm::trouverLot($ws, $empreintes)),
+        // UNE lecture des contacts pour tout le lot : sous la RLS, l'index des empreintes ne sert pas, et chaque recherche relit la table.
+        $contacts = DB::table('contacts')->where('workspace_id', $ws)->whereNull('deleted_at')->whereNotNull('email')
+            ->whereRaw(AdresseParEmpreinteCrm::EXPRESSION_SQL . ' = ANY(?::text[])', ['{' . implode(',', $empreintes) . '}'])->pluck('email')
+            ->map(strval(...))->filter(static fn (string $e): bool => in_array(ListeSuppression::empreinte($e), $empreintes, true))->all(); // la fonction PHP fait foi
+        self::adresses(array_map(strval(...), [...$contacts,
             ...DB::table('personnes')->where('workspace_id', $ws)->whereIn('email_hash', $empreintes)->whereNotNull('email')->pluck('email')->all()]));
 
         return DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('empreinte_adresse', $empreintes)->distinct()->pluck('entreprise_id')->all();

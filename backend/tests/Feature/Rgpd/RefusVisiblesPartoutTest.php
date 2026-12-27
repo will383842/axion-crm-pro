@@ -342,6 +342,36 @@ test('F9 — refus par empreinte : recalcul dans chaque espace, adresse généra
     expect(rvpEtat($ici))->toBe(Joignabilite::EMAIL_INTERDIT)->and(rvpEtat($generale))->toBe(Joignabilite::EMAIL_INTERDIT);
 });
 
+test('F9 — lot d’empreintes : une seule recherche dans les contacts, quel que soit leur nombre, et personne n’est perdu', function () {
+    $adresses = array_map(static fn (int $n): string => "ada{$n}@zz-lot-empreintes.example.test", range(1, 30));
+    $ids = array_map(function (string $adresse, int $n): int {
+        $id = F::fiche($this->ws, "ZZ EMPREINTE {$n}", ['joignabilite' => Joignabilite::EMAIL_NON_VERIFIE]);
+        F::contact($this->ws, $id, 'Ada', "A{$n}", ['email' => $n === 0 ? " \t" . strtoupper($adresse) : $adresse]);
+
+        return $id;
+    }, $adresses, array_keys($adresses));
+    array_map(rvpOppose(...), $adresses);
+    $empreintes = array_map(ListeSuppression::empreinte(...), $adresses);
+
+    DB::enableQueryLog();
+    (new RecalculerJoignabiliteJob('empreintes', $empreintes))->pourEspace($this->ws)->handle();
+    $recherches = array_values(array_filter(array_column(DB::getQueryLog(), 'query'), static fn (string $q): bool => str_contains($q, 'empreinte_adresse_sql(email::text)') && str_contains($q, 'from "contacts"')
+        || str_contains($q, 'FROM contacts WHERE') && str_contains($q, 'LATERAL')));
+    DB::disableQueryLog();
+
+    expect($recherches)->toHaveCount(1)->and($recherches[0])->toContain('= ANY(')->not->toContain('LATERAL')
+        ->and(array_map(rvpEtat(...), $ids))->toBe(array_fill(0, 30, Joignabilite::EMAIL_INTERDIT));
+});
+
+test('F9 — au doute : une personne sans adresse, avec un simple téléphone, n’est pas dite « e-mail interdit »', function () {
+    $id = rvpFiche($this->ws, 'ZZ TELEPHONE');
+    $tel = F::contact($this->ws, $id, 'Ada', 'A', ['phone' => '+33199000003', 'joignabilite' => Joignabilite::SANS_EMAIL_AVEC_TELEPHONE]);
+    expect(DB::table('contacts')->where('id', $tel)->value('email'))->toBeNull();
+    Joignabilite::interdireAuDoute($this->ws, [$id]);
+
+    expect(DB::table('contacts')->where('id', $tel)->value('joignabilite'))->toBe(Joignabilite::SANS_EMAIL_AVEC_TELEPHONE)->and(rvpEtat($id))->toBe(Joignabilite::EMAIL_INTERDIT);
+});
+
 test('F2 — liste des personnes : « ne pas démarcher » et profil LinkedIn opposé sont dits « e-mail interdit » sans attendre le recalcul', function () {
     Queue::fake();
     $orga = F::fiche($this->ws, 'ZZ NPD', ['siren' => '941000903']);

@@ -332,11 +332,13 @@ async function lireLeMenu(): Promise<{ rubriques: string[]; entrees: Record<stri
  *
  * Filet modifié : pourquoi — le menu à deux niveaux (CRM2-01) et l'en-tête minimal remplacent la barre latérale et
  * l'ancien en-tête : empreintes recalées sur le nouveau rendu (valeurs relevées). 24/12/2026 — recalées encore : le menu
- * dit désormais le NOM DE L'ÉCRAN (titre, menu, fil d'Ariane et onglet identiques, demandé) ; mêmes entrées, même ordre. Le principe est inchangé : tout
+ * dit désormais le NOM DE L'ÉCRAN (titre, menu, fil d'Ariane et onglet identiques, demandé) ; mêmes entrées, même ordre.
+ * 27/12/2026 — en-tête seul recalé : le titre de page est masqué au téléphone quand la place manque, au lieu d'être
+ * réduit à une lettre (son conteneur et ses classes changent, rien d'autre). Le principe est inchangé : tout
  * changement du menu ou de l'en-tête sans Envoi fait rougir ce test et doit être écrit dans la PR.
  */
 const EMPREINTE_BARRE = '99ba8651fcb1cb45c5c0354b2be8ec0f25f5a42cb164567115807baf6df7084e';
-const EMPREINTE_EN_TETE = 'da67bb3d602dde7f4ae404dfe344c471e9e3eda40670182fb2200f868a740b9b';
+const EMPREINTE_EN_TETE = '8f1b9c4ff4bc539fabdf757859333e0798ea05a251a4a23bbf711f5b434bd135';
 
 /** Le bloc de menu : la barre étroite et son panneau (le parent de la `nav` principale). */
 const blocMenu = () => screen.getByRole('navigation', { name: 'Navigation principale' }).parentElement?.outerHTML ?? '';

@@ -129,8 +129,10 @@ export function RgpdRequestsPage() {
   const [typeFilter, setTypeFilter] = useState<RgpdType | 'all'>('all');
   const [newOpen, setNewOpen] = useState(false);
   const [processOpen, setProcessOpen] = useState<RgpdRequest | null>(null);
-  const [newType, setNewType] = useState<RgpdType>('erasure');
+  const [newType, setNewType] = useState<RgpdType | ''>('');
   const [newEmail, setNewEmail] = useState('');
+  const [emailQuitte, setEmailQuitte] = useState(false);
+  const emailComplet = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail.trim());
   const [processNote, setProcessNote] = useState('');
   /** U4 : le lien du dossier, rendu une seule fois, et la demande dont on veut refaire le lien. */
   const [remis, setRemis] = useState<LienRemis | null>(null);
@@ -210,7 +212,7 @@ export function RgpdRequestsPage() {
     setProcessOpen(null);
     setProcessNote('');
   };
-  const fermerCreation = () => { geste.terminer(); setNewOpen(false); setNewEmail(''); setNewType('erasure'); };
+  const fermerCreation = () => { geste.terminer(); setNewOpen(false); setNewEmail(''); setNewType(''); setEmailQuitte(false); };
   const creation = useFermetureRetenue(createMut.isPending, fermerCreation, createMut.isPaused);
   /** La demande dont on prépare le dossier : ses fiches sont relues à chaque ouverture. */
   const enPreparation = aRefaire ?? (processOpen !== null && avecDossier(processOpen.type) ? processOpen : null);
@@ -468,7 +470,7 @@ export function RgpdRequestsPage() {
               variant="primary"
               onClick={() => uneFois('creer', () => createMut.mutate())}
               loading={createMut.isPending}
-              disabled={!newEmail}
+              disabled={newType === '' || !emailComplet}
             >
               Créer
             </Button>
@@ -480,9 +482,11 @@ export function RgpdRequestsPage() {
             <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">Type</span>
             <select
               value={newType}
-              onChange={(e) => setNewType(e.target.value as RgpdType)}
+              onChange={(e) => setNewType(e.target.value as RgpdType | '')}
+              required
               className="h-9 w-full rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
             >
+              <option value="">Choisir un type…</option>
               <option value="access">Accès (art. 15)</option>
               <option value="portability">Portabilité (art. 20)</option>
               <option value="erasure">Suppression (art. 17)</option>
@@ -498,10 +502,15 @@ export function RgpdRequestsPage() {
               type="email"
               value={newEmail}
               onChange={(e) => setNewEmail(e.target.value)}
+              onBlur={() => setEmailQuitte(true)}
+              aria-invalid={emailQuitte && newEmail !== '' && !emailComplet}
               placeholder="personne.concernee@exemple.com"
               required
             />
           </label>
+          {emailQuitte && newEmail !== '' && !emailComplet ? (
+            <p role="alert" className="text-sm text-rose-700">Saisissez une adresse e-mail complète (exemple : nom@domaine.fr).</p>
+          ) : null}
         </fieldset>
         {creation.avis}
       </Modal>

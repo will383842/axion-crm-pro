@@ -113,6 +113,7 @@ describe('1. l’échec d’un ajout se dit tout de suite, sans attendre la rele
     }],
     ['affaire perdue', <AffairesPage key="3" />, '/affaires', 'patch', '/crm/affaires/:id', '/crm/affaires', null, affaires, async () => {
       await userEvent.selectOptions((await screen.findAllByLabelText(/^Déplacer /))[0]!, 'perdu');
+      await userEvent.click(screen.getAllByRole('button', { name: /^Déplacer / })[0]!);
       await userEvent.selectOptions(fenetre().getByLabelText('Raison de la perte'), fenetre().getAllByRole('option')[1]!); await cliquer('Confirmer la perte');
     }],
   ] as [string, ReactNode, string, Methode, string, string, object | null, HttpHandler[], () => Promise<void>][])('%s', async (_nom, ecran, path, methode, chemin, liste, premiere, autres, remplir) => {
@@ -331,6 +332,7 @@ describe('5. autres fenêtres : réponse perdue, ni « échec » ni « fait », 
     ['fiche d’une personne', <PersonTimelinePage key="4" />, FICHE, 'post', '/crm/persons/:cle/appels', contacts, async () => { await cliquer('Noter un appel'); await saisir('Compte rendu', 'ZZ'); await cliquerDedans('Enregistrer'); }, ['Compte rendu', 'ZZ']],
     ['affaire perdue', <AffairesPage key="5" />, '/affaires', 'patch', '/crm/affaires/:id', affaires, async () => {
       await userEvent.selectOptions((await screen.findAllByLabelText(/^Déplacer /))[0]!, 'perdu');
+      await userEvent.click(screen.getAllByRole('button', { name: /^Déplacer / })[0]!);
       await userEvent.selectOptions(fenetre().getByLabelText('Raison de la perte'), fenetre().getAllByRole('option')[1]!); await cliquer('Confirmer la perte');
     }, null],
   ] as [string, ReactNode, string, Methode, string, HttpHandler[], () => Promise<void>, [string | RegExp, string] | null][])('%s', async (_nom, ecran, path, methode, chemin, autres, remplir, saisie) => {
@@ -355,6 +357,7 @@ describe('5. autres fenêtres : réponse perdue, ni « échec » ni « fait », 
     expect(fenetre().getByLabelText(/^Nom/)).toHaveValue('YY');
     await cliquerDedans('Annuler');
     await cliquer('Supprimer l’étiquette ZZ');
+    await cliquerDedans('Supprimer');
     await waitFor(() => { expect(notes.error).toHaveBeenCalledTimes(2); });
     expect(dits()).not.toMatch(/impossible|YY|ZZ/i);
     await waitFor(() => { expect(lectures).toBe(3); });

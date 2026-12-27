@@ -48,6 +48,7 @@ function pmEspace(): string
     $id = (string) Str::uuid();
     DB::table('workspaces')->insert(['id' => $id, 'name' => 'Pm', 'slug' => 'pm-' . substr($id, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
     AccordFeuVert::sortirDesTemoins($id);
+    AccordFeuVert::famillesMesurees($id, pmMaintenant()); // ces essais portent sur les quotas, pas sur la mesure des témoins
     WorkspaceContext::run($id, fn () => DB::table('envoi_journal_commandes')->insert([
         'workspace_id' => $id, 'commande' => 'tableau_valide', 'auteur' => 'test', 'details' => '{}', 'jour' => '2026-11-10', 'cree_le' => '2026-11-10 08:00:00+01',
     ]));

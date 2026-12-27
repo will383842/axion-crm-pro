@@ -111,6 +111,7 @@ function fvcToutVert(string $ws): void
         }
         DB::statement("INSERT INTO envoi_attestations_serveur_reel (workspace_id, geste, auteur, motif, le) VALUES (?, 'atteste', 'test', 'Serveur fictif de test', now() - interval '1 hour')", [$ws]);
     });
+    AccordFeuVert::lierEtProuver($ws);
     foreach (CatalogueManuels::codesManuels() as $code) {
         app(DepotPreuves::class)->ajouter($ws, $code, 'Preuve de test, réf. exemple-01', 'test');
     }
@@ -132,6 +133,7 @@ function fvcRoutine(string $ws, CarbonImmutable $instant): void
     fvcDns($ws, $instant->setTime(5, 45));
     fvcListe($ws, $instant->subMinutes(55));
     fvcBattement($ws, $instant);
+    AccordFeuVert::prouverLectures($ws, le: $instant); // la relève du jour
 }
 
 /**
@@ -265,6 +267,7 @@ test('chaque frein arrête le chef ET l’aiguilleur, seul', function (string $m
     'freins plus évalués' => ['auto.frein_reponses_baisse', function ($ws, $j): CarbonImmutable {
         fvcDns($ws, $j->addDays(2)->setTime(5, 45));
         fvcListe($ws, $j->addDays(2)->setTime(9, 30));
+        AccordFeuVert::prouverLectures($ws, le: $j->addDays(2));
 
         return $j->addDays(2);
     }],

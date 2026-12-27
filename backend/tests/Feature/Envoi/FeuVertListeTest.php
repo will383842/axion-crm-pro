@@ -19,6 +19,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\AccordFeuVert;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class)->group('envoi');
@@ -73,6 +74,7 @@ function toutVert(string $ws): void
             }
         }
     });
+    AccordFeuVert::lierEtProuver($ws);
 }
 
 /** Test seulement : fabrique un état en court-circuitant les déclencheurs (la garde elle-même n'est pas modifiée). */

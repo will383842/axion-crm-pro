@@ -29,6 +29,7 @@ use Symfony\Component\Mailer\SentMessage;
 use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
 use Symfony\Component\Mailer\Transport\TransportInterface;
 use Symfony\Component\Mime\RawMessage;
+use Tests\Support\AccordFeuVert;
 use Tests\TestCase;
 
 require_once __DIR__ . '/../../Envoi/KitConformiteServeurEnvoi.php';
@@ -74,10 +75,16 @@ function smtpEspace(): string
     return $id;
 }
 
-/** @return array{0: string, 1: string} [workspace, boite] — boucle locale, SANS TLS, SANS identifiants envoyés (tests seulement). */
-function smtpBoite(string $hote = '127.0.0.1', int $port = 2525, string $secret = SECRET_TEST, ?string $ws = null): array
+/**
+ * @return array{0: string, 1: string} [workspace, boite] — boucle locale, SANS TLS, SANS identifiants envoyés (tests seulement).
+ *                                     Espace sorti du mode témoins (sauf `$sorti: false`) : ces tests écrivent à un non-témoin.
+ */
+function smtpBoite(string $hote = '127.0.0.1', int $port = 2525, string $secret = SECRET_TEST, ?string $ws = null, bool $sorti = true): array
 {
     $ws ??= smtpEspace();
+    if ($sorti) {
+        AccordFeuVert::sortirDesTemoins($ws);
+    }
     $boite = (new DepotBoites(new ResolveurFaux))->creer($ws, 'from@example.test', $hote, $port, 'aucun', 'utilisateur', $secret);
 
     return [$ws, $boite];
@@ -87,6 +94,7 @@ function smtpBoite(string $hote = '127.0.0.1', int $port = 2525, string $secret 
 function smtpBoitePublique(ResolveurFaux $r, ?string $ws = null, string $chiffrement = 'starttls', int $port = 587): array
 {
     $ws ??= smtpEspace();
+    AccordFeuVert::sortirDesTemoins($ws);
     $boite = (new DepotBoites($r))->creer($ws, 'from@example.test', 'smtp.exemple.test', $port, $chiffrement, 'utilisateur', SECRET_TEST);
 
     return [$ws, $boite];
@@ -194,9 +202,35 @@ function smtpAvecFauxServeur(string $mode, Closure $corps): mixed
 kitConformiteServeurEnvoi(function () {
     $ws = '00000000-0000-4000-8000-000000000001'; // espace imposé par le kit
     DB::table('workspaces')->insertOrIgnore(['id' => $ws, 'name' => 'Kit', 'slug' => 'kit-smtp', 'created_at' => now(), 'updated_at' => now()]);
-    [, $boite] = smtpBoite(ws: $ws, secret: 's');
+    // Le kit attend le mode témoins allumé : son destinataire est donc inscrit témoin.
+    [, $boite] = smtpBoite(ws: $ws, secret: 's', sorti: false);
+    config(['envoi.cle_empreinte' => 'cle-de-test-seulement']);
+    app(DepotSocle::class)->ajouterTemoin($ws, 'temoin@example.test', 'gmail', '', 'test');
 
     return smtpAdaptateur($ws, $boite, smtpTransport(fn () => null));
+});
+
+test('refus d’un non-témoin, comme Kumo : essai mode éteint OU allumé, et tout message mode allumé ; rien ne part', function (bool $allume, bool $essai) {
+    config(['envoi.cle_empreinte' => 'cle-de-test-seulement']);
+    [$ws, $boite] = smtpBoite(sorti: ! $allume);
+    $partis = 0;
+    $adaptateur = smtpAdaptateur($ws, $boite, smtpTransport(function () use (&$partis): void {
+        $partis++;
+    }));
+    $msg = new MessageAEnvoyer($ws, 'inconnu@example.test', 'from@example.test', 'S', BRUT_DKIM, 'k-refus', essaiTemoin: $essai);
+
+    expect(fn () => $adaptateur->injecter($msg))->toThrow(EnvoiRefuse::class, 'hors de la liste des témoins')
+        ->and($partis)->toBe(0)->and(smtpLignes($ws))->toBe([]);
+})->with(['essai, mode éteint' => [false, true], 'essai, mode allumé' => [true, true], 'message ordinaire, mode allumé' => [true, false]]);
+
+test('mode éteint : un message ordinaire vers un non-témoin reste permis, un essai vers un témoin inscrit passe', function () {
+    config(['envoi.cle_empreinte' => 'cle-de-test-seulement']);
+    [$ws, $boite] = smtpBoite();
+    app(DepotSocle::class)->ajouterTemoin($ws, 'temoin@example.test', 'gmail', '', 'test');
+    $adaptateur = smtpAdaptateur($ws, $boite, smtpTransport(fn () => null));
+
+    expect($adaptateur->injecter(smtpMsg($ws, 'k-ordinaire', 'inconnu@example.test'))->accepte)->toBeTrue()
+        ->and($adaptateur->injecter(new MessageAEnvoyer($ws, 'temoin@example.test', 'from@example.test', 'S', BRUT_DKIM, 'k-essai', essaiTemoin: true))->accepte)->toBeTrue();
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

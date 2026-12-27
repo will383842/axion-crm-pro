@@ -37,6 +37,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\AccordFeuVert;
 use Tests\Support\AuteurRegistre;
 use Tests\Support\EntreprisesOrdinaires;
 use Tests\Support\ResolveurDnsSimule;
@@ -251,6 +252,8 @@ function dixAnalyser(): void
 function dixJournee(int $jour, string $heure = '11:00'): array
 {
     $avant = count(test()->serveur->recus);
+    Carbon::setTestNow(dixLe($jour, $heure));
+    AccordFeuVert::famillesMesurees(test()->ws, dixLe($jour, $heure)); // ce parcours porte sur les campagnes, pas sur la mesure des témoins
     for ($tour = 0; $tour < 30; $tour++) {
         $t = dixLe($jour, $heure)->modify("+{$tour} minutes");
         Carbon::setTestNow($t);

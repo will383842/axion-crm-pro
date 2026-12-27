@@ -6,6 +6,7 @@ use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\ReculRefuse;
 use App\Envoi\JourEnvoi;
+use App\Envoi\Temoins\MesureFamilles;
 use App\Socle\Alertes\Alerte;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
@@ -36,6 +37,9 @@ final class GardeChauffe
 
     public const HORS_FENETRE = 'hors_fenetre_envoi';
 
+    /** Famille du destinataire non mesurée par les témoins : calculé à chaque message, jamais écrit comme une pause. */
+    public const TEMOINS_TROP_ANCIENS = 'temoins_trop_anciens';
+
     /** Durée de la mémoire courte du journal du palier : une lecture par passage, pas une par envoi. */
     private const MEMOIRE_PALIER_SECONDES = 60;
 
@@ -50,6 +54,7 @@ final class GardeChauffe
         private readonly LecteurReports $reports = new AucunReportConnu,
         private readonly ?int $palierMax = null,
         private readonly ?DepotIps $ips = null,
+        private readonly ?MesureFamilles $mesure = null,
     ) {}
 
     /** Adresse expéditeur normalisée (casse, espaces) pour la retrouver dans `envoi_boites`. */
@@ -373,6 +378,10 @@ final class GardeChauffe
         if ($motifDomaine !== null) {
             return 'pause:' . $motifDomaine;
         }
+        // Après l'ouverture : seule la famille non mesurée attend. Ni l'essai aux témoins, ni les réponses écrites à la main.
+        if ($this->mesure !== null && ! $m->essaiTemoin && ! $m->reponseManuelle && ! $this->socle->modeTemoins($ws) && $this->mesure->retient($ws, $fournisseur, $maintenant)) {
+            return 'pause:' . self::TEMOINS_TROP_ANCIENS;
+        }
         $s = $this->seuils($ws);
         $humain = $this->freinHumain($ws, $s, $maintenant);
         if ($humain === Freins::PAUSE) {
@@ -494,6 +503,8 @@ final class GardeChauffe
         } catch (\Throwable $e) {
             Log::error('[ENVOI] journal du palier de chauffe non écrit.', ['workspace' => $ws, 'exception' => $e::class]);
         }
+
+        $this->alerterMesure($ws, $maintenant);
 
         return $ouvertes;
     }
@@ -650,6 +661,25 @@ final class GardeChauffe
         );
 
         return true;
+    }
+
+    /** Sans alerte, l'arrêt d'une famille serait silencieux : le dernier jour valable, puis à l'arrêt, une par jour et par famille. */
+    private function alerterMesure(string $ws, DateTimeImmutable $maintenant): void
+    {
+        // Dans la fenêtre seulement : à minuit, la relève du jour n'a pas encore écrit ses preuves.
+        if ($this->mesure === null || ! Freins::dansFenetreEnvoi($maintenant) || $this->socle->modeTemoins($ws)) {
+            return;
+        }
+        $jour = JourEnvoi::de($maintenant);
+        $geste = ' Envoyer l’essai (envoi:temoins-envoyer), regarder les boîtes, saisir le constat (envoi:temoins-journee).';
+        foreach ($this->mesure->dernierJourValable($ws, $maintenant) as $famille => $dernier) {
+            $nom = ['gmail' => 'Google', 'microsoft' => 'Microsoft', 'autre' => 'Yahoo, Orange et les autres messageries'][$famille];
+            if ($dernier === null) {
+                $this->alerterUneFoisParJour($ws, 'temoins_alerte_arret_' . $famille, $jour, 'Témoins : envois arrêtés vers ' . $nom, 'La mesure est trop ancienne : les envois vers ' . $nom . ' attendent.' . $geste);
+            } elseif ($dernier === $jour->format('Y-m-d')) {
+                $this->alerterUneFoisParJour($ws, 'temoins_alerte_dernier_jour_' . $famille, $jour, 'Témoins : dernier jour valable pour ' . $nom, 'Sans nouvelle mesure, les envois vers ' . $nom . ' s’arrêtent demain.' . $geste);
+            }
+        }
     }
 
     private function alerterUneFoisParJour(string $ws, string $commande, DateTimeImmutable $jour, string $titre, string $corps): void

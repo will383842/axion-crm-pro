@@ -9,6 +9,8 @@ use App\Envoi\Depot\DepotSocleDb;
 use App\Envoi\EmpreinteTemoin;
 use App\Envoi\FeuVert\DecisionFeuVert;
 use App\Envoi\JourEnvoi;
+use App\Envoi\Temoins\DepotAccesTemoins;
+use App\Envoi\Temoins\RemplacementTemoin;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
@@ -110,6 +112,13 @@ function etcProuverLeReste(string $ws): void
     EspaceTemoins::prouver($ws, 'manuel.rapports_dmarc');
 }
 
+test('remplacement réussi, hors de toute transaction englobante : `lock_timeout` retrouve sa valeur', function () {
+    $reglage = fn (): string => (string) DB::selectOne('SHOW lock_timeout')->lock_timeout;
+    $avant = $reglage();
+    app(RemplacementTemoin::class)->remplacer($this->ws, 'gmail', 'nouveau@boites.example.test', 'testeur');
+    expect(DB::transactionLevel())->toBe(0)->and($reglage())->toBe($avant);
+});
+
 test('sans course : les six témoins sont servis sous le rôle applicatif', function () {
     $r = etcFinir(etcLancer($this));
     expect($r['code'])->toBe(0, $r['sortie'])->and(etcRecus($this))->toBe($this->attendus);
@@ -119,6 +128,10 @@ test('témoin retiré, ou remplacé par une autre boîte, entre la réservation 
     $r = etcPendant($this, 'avant_controle', function () use ($remplace): void {
         $ligne = DB::table('envoi_temoins')->where('workspace_id', $this->ws)->where('fournisseur', 'gmail');
         expect($remplace ? $ligne->update(['empreinte' => EmpreinteTemoin::pourDecision('nouveau@boites.example.test')]) : $ligne->delete())->toBe(1);
+        if ($remplace) { // un remplacement complet : l'accès de la nouvelle boîte est déposé et lu
+            app(DepotAccesTemoins::class)->poser($this->ws, 'gmail', 'nouveau@boites.example.test', 'mot-de-passe-de-test');
+            AccordFeuVert::prouverLectures($this->ws);
+        }
     });
     // Retiré : il manque un fournisseur, donc un point du feu vert, et plus personne n'est servi. Remplacé : les cinq autres le sont.
     $servis = $remplace ? array_slice($this->attendus, 1) : [];

@@ -145,7 +145,7 @@ final class PortesReponse
     {
         $jour = JourEnvoi::de($maintenant);
         $enCours = $this->socle->reservationsEnCours($ws, $jour, $boite->id, $domaine, (new DepotIps)->ipDuDomaine($ws, $domaine));
-        $refus = $this->chauffe->refus(new MessageAEnvoyer($ws, $destinataire, $boite->adresse, '', '', ''), $jour, $maintenant, null, $enCours);
+        $refus = $this->chauffe->refus(new MessageAEnvoyer($ws, $destinataire, $boite->adresse, '', '', '', reponseManuelle: true), $jour, $maintenant, null, $enCours);
         if ($refus !== null) {
             return match (true) {
                 $refus === GardeChauffe::HORS_FENETRE => 'hors_horaires', // 19 h vient de sonner

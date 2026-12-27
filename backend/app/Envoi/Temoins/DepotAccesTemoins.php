@@ -59,12 +59,19 @@ final class DepotAccesTemoins
      * Comme {@see lister}, mais UN essai par ligne : une ligne qu'on ne peut pas déchiffrer (clé changée, base altérée) est
      * comptée, journalisée sans aucun secret (classe d'exception et fournisseur seulement) et n'arrête pas les autres.
      *
+     * `$inscritsSeulement` : ne garde, DANS LA REQUÊTE (donc avant tout déchiffrement et toute connexion), que les accès d'un
+     * témoin inscrit (même espace, même fournisseur, même empreinte) : l'accès d'une boîte remplacée n'est plus ouvert ni compté.
+     *
      * @return array{acces: list<AccesTemoin>, illisibles: int}
      */
-    public function listerAvecPannes(string $ws): array
+    public function listerAvecPannes(string $ws, bool $inscritsSeulement = false): array
     {
-        $lignes = WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins_acces')
-            ->where('workspace_id', $ws)->orderByDesc('id')->get());
+        $lignes = WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins_acces as a')
+            ->where('a.workspace_id', $ws)
+            ->when($inscritsSeulement, fn ($q) => $q->whereExists(fn ($t) => $t->selectRaw('1')->from('envoi_temoins as t')
+                ->whereColumn('t.workspace_id', 'a.workspace_id')->whereColumn('t.fournisseur', 'a.fournisseur')
+                ->whereColumn('t.empreinte', 'a.empreinte_temoin')))
+            ->orderByDesc('a.id')->get(['a.*']));
         $vus = [];
         $sortie = [];
         $illisibles = 0;
@@ -80,7 +87,7 @@ final class DepotAccesTemoins
                 if (! $humaine && $motDePasse === '') {
                     throw new RuntimeException('Mot de passe absent.');
                 }
-                $sortie[] = new AccesTemoin($ws, (string) $l->fournisseur, (string) $l->hote, (string) $d['adresse'], $motDePasse, (string) $l->empreinte_temoin);
+                $sortie[] = new AccesTemoin($ws, (string) $l->fournisseur, (string) $l->hote, (string) $d['adresse'], $motDePasse, (string) $l->empreinte_temoin, (int) $l->id);
             } catch (Throwable $e) {
                 $illisibles++;
                 Log::error('[ENVOI] accès de témoin illisible.', ['exception' => $e::class, 'fournisseur' => (string) $l->fournisseur]);

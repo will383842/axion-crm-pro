@@ -18,6 +18,8 @@ final class AccesTemoin
         #[SensitiveParameter]
         public readonly string $motDePasse,
         public readonly string $empreinteTemoin,
+        /** Numéro de la ligne d'accès (`envoi_temoins_acces.id`) : la preuve de lecture porte sur CET accès. */
+        public readonly int $numero = 0,
     ) {}
 
     /** Ne laisse rien filer dans un var_dump, un print_r ou une trace de pile. */

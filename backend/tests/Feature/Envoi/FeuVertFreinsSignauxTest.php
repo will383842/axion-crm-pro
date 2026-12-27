@@ -140,6 +140,10 @@ function fvsToutVert(string $ws, string $sauf = '', int $jourBattement = 0): voi
         'acces_autre_espace' => fvsAcces(fvsEspace(), $tous),
         default => fvsAcces($ws, $tous),
     };
+    AccordFeuVert::lierEtProuver($ws);
+    if ($sauf === 'acces_panne') { // la ligne illisible appartient à un témoin INSCRIT
+        WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins')->insert(['workspace_id' => $ws, 'empreinte' => str_repeat('f', 64), 'fournisseur' => 'gmail']));
+    }
     match ($sauf) {
         'releve_eteint' => config(['envoi.temoins_releve_actif' => false]),
         'releve_absent' => config(['envoi.temoins_releve_actif' => null]),
@@ -179,7 +183,7 @@ test('témoins branchés : tout présent ⇒ vrai, et le détail renvoie à manu
     fvsToutVert($ws);
     $p = fvsPoint($ws, FVS_TEMOINS);
     expect($p)->fait->toBeTrue()->etat->toBe('fait')
-        ->and($p->detail)->toContain('exécution réelle prouvable seulement après ouverture : voir manuel.arrivee_boite')
+        ->and($p->detail)->toContain('lecture prouvée exigée (aujourd’hui ou hier) ; l’arrivée se constate par manuel.arrivee_boite')
         ->and(CatalogueManuels::POINTS)->toHaveKey('manuel.arrivee_boite');
 });
 
@@ -190,6 +194,7 @@ test('témoins branchés : l’adresse seule suffit pour les deux Microsoft, et 
     foreach (['outlook_com', 'microsoft_365'] as $i => $f) {
         app(DepotAccesTemoins::class)->poser($ws, $f, 'microsoft' . $i . '@exemple.test');
     }
+    AccordFeuVert::lierEtProuver($ws);
     $p = fvsPoint($ws, FVS_TEMOINS);
     expect($p)->fait->toBeTrue()
         ->and($p->detail)->toContain('Microsoft : aucune lecture automatique, constat humain obligatoire.');

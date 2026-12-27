@@ -290,6 +290,7 @@ final class RegistreCollectes
         'envoi:temoins-off' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:temoins-on' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:temoins-releve' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:temoins-remplacer' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:tentatives-archiver' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:tirer-evenements' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:tout-arreter' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',

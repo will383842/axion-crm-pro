@@ -2,11 +2,13 @@
 
 namespace App\Envoi\Imap;
 
+use App\Envoi\Temoins\DossierVerifiable;
 use Carbon\CarbonImmutable;
 use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
 use Exception;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use RuntimeException;
 use SensitiveParameter;
@@ -34,7 +36,7 @@ use Webklex\PHPIMAP\Message;
  * Les identifiants ne sont JAMAIS dans le dépôt : `$parametres` vient du gestionnaire de secrets. TLS vérifié
  * toujours. Lecture bornée : `RFC822.SIZE` d'abord, seuil MAX_OCTETS, lot limité.
  */
-final class LecteurBoiteWebklex implements LecteurBoite
+final class LecteurBoiteWebklex implements DossierVerifiable, LecteurBoite
 {
     /** Au-delà : message écarté (« à rattacher », sans effet), jamais téléchargé. */
     public const MAX_OCTETS = 262_144;
@@ -54,6 +56,9 @@ final class LecteurBoiteWebklex implements LecteurBoite
 
     private ?Config $config = null;
 
+    /** @var list<array{nom: string, separateur: ?string, drapeaux: list<string>}>|null liste des dossiers, demandée une fois */
+    private ?array $liste = null;
+
     /**
      * @param  array{host: string, port?: int, encryption?: string, username: string, password: string}  $parametres
      * @param  string  $boite  identifiant de la boîte servie : toute autre demande est refusée
@@ -69,6 +74,83 @@ final class LecteurBoiteWebklex implements LecteurBoite
         if (! in_array($parametres['encryption'] ?? 'ssl', self::CHIFFREMENTS, true)) {
             throw new InvalidArgumentException('Chiffrement IMAP imposé : ssl, tls ou starttls.');
         }
+    }
+
+    public function dossiersCorrespondants(): array
+    {
+        $cherche = self::comparable($this->dossier, '/');
+        $noms = [];
+        foreach ($this->listeDesDossiers() as $d) {
+            $lisible = array_intersect($d['drapeaux'], ['\noselect', '\nonexistent']) === [];
+            if ($lisible && self::comparable($d['nom'], $d['separateur']) === $cherche) {
+                $noms[] = $d['nom'];
+            }
+        }
+
+        return $noms;
+    }
+
+    public function dossiersMarquesIndesirables(): array
+    {
+        return array_column(array_filter($this->listeDesDossiers(), static fn (array $d): bool => in_array('\junk', $d['drapeaux'], true)), 'nom');
+    }
+
+    /**
+     * Webklex n'a aucune exception propre au « dossier inexistant » : on demande la LISTE. Il saute sans rien dire les lignes
+     * qu'il ne comprend pas, donc on les relit nous-mêmes : UNE ligne `* LIST` incomprise est une panne.
+     *
+     * @return list<array{nom: string, separateur: ?string, drapeaux: list<string>}>
+     */
+    private function listeDesDossiers(): array
+    {
+        return $this->liste ??= $this->protege(function (): array {
+            $recu = implode('', array_filter($this->protocole()->folders('', '*')->getResponse(), 'is_string'));
+            $dossiers = [];
+            $i = 0;
+            while ($i < strlen($recu)) {
+                $fin = strpos($recu, "\n", $i);
+                $fin = $fin === false ? strlen($recu) : $fin + 1;
+                $ligne = substr($recu, $i, $fin - $i);
+                $i = $fin;
+                if (strncasecmp($ligne, '* LIST', 6) !== 0) {
+                    continue;
+                }
+                if (preg_match('/^\* LIST \(([^()]*)\) (NIL|"(?:\\\\.|[^"\\\\])") (?:"((?:\\\\.|[^"\\\\\r\n])*)"|\{(\d+)\+?\}|([^\s"(){}]+))\r?\n$/i', $ligne, $m, PREG_UNMATCHED_AS_NULL) !== 1) {
+                    throw new RuntimeException('Ligne de liste des dossiers incomprise.');
+                }
+                if ($m[4] !== null) { // littéral : le nom occupe les octets qui suivent
+                    $nom = substr($recu, $i, (int) $m[4]);
+                    $reste = strpos($recu, "\n", $i + (int) $m[4]);
+                    if (strlen($nom) !== (int) $m[4] || $reste === false || trim(substr($recu, $i + (int) $m[4], $reste - $i - (int) $m[4])) !== '') {
+                        throw new RuntimeException('Ligne de liste des dossiers incomprise.');
+                    }
+                    $i = $reste + 1;
+                } else {
+                    $nom = $m[3] !== null ? stripslashes($m[3]) : (string) $m[5];
+                }
+                $dossiers[] = [
+                    'nom' => $nom,
+                    'separateur' => strtoupper((string) $m[2]) === 'NIL' ? null : stripslashes(substr((string) $m[2], 1, -1)),
+                    'drapeaux' => array_values(array_filter(explode(' ', strtolower((string) $m[1])))),
+                ];
+            }
+
+            return $dossiers;
+        });
+    }
+
+    /** Dernier segment, décodé (UTF-7 IMAP, sauf nom déjà en UTF-8), sans accents ni casse. */
+    private static function comparable(string $nom, ?string $separateur): string
+    {
+        if (mb_check_encoding($nom, 'ASCII')) {
+            $nom = (string) mb_convert_encoding($nom, 'UTF-8', 'UTF7-IMAP');
+        }
+        if ($separateur !== null && $separateur !== '') {
+            $segments = explode($separateur, $nom);
+            $nom = $segments[count($segments) - 1];
+        }
+
+        return mb_strtolower(Str::ascii($nom));
     }
 
     public function uidValidity(string $boite): int
@@ -296,6 +378,9 @@ final class LecteurBoiteWebklex implements LecteurBoite
     private function examiner(): array
     {
         $reponse = $this->protocole()->examineFolder($this->dossier); // EXAMINE : lecture seule
+        if ($reponse->getErrors() !== []) {
+            throw new RuntimeException('Dossier non ouvert.'); // la bibliothèque ne lève rien sur un refus
+        }
         $etat = $reponse->data();
         $this->examine = true;
 

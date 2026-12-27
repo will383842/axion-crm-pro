@@ -166,6 +166,7 @@ test('trois jours réels : envoi, POST de désinscription, journée ; le feu ver
     foreach ([0, 1, 2] as $n) {
         Carbon::setTestNow($midi->addDays($n));
         EspaceTemoins::routine($this->ws);
+        AccordFeuVert::prouverLectures($this->ws); // la relève du jour
         Artisan::call('envoi:sante');
         $this->recus = [];
         [$code, $sortie] = etLancer($this->ws);
@@ -175,6 +176,7 @@ test('trois jours réels : envoi, POST de désinscription, journée ; le feu ver
         }
         expect(substr_count(etLancer($this->ws)[1], 'désinscription reçue à'))->toBe(6);
         foreach (DepotSocleDb::FOURNISSEURS_TEMOINS as $f) {
+            AccordFeuVert::essaiLivre($this->ws, $f); // le serveur d'envoi a confirmé l'arrivée de l'essai du jour
             Artisan::call('envoi:temoins-journee', ['workspace' => $this->ws, 'fournisseur' => $f, '--reception' => 'inbox', '--auth-alignee' => true, '--bouton-vu' => true, '--post-effectif' => true, '--auteur' => 'testeur']);
         }
         expect(etAccorder($this->ws))->toBe($n === 2 ? 200 : 409, "jour {$n}");
@@ -411,9 +413,15 @@ test('une adresse opposée, dans cet espace ou un autre, ne reçoit rien', funct
 test('seul un témoin inscrit est servi : ni un accès resté après un remplacement, ni un accès sans témoin', function () {
     DB::table('envoi_temoins')->where('workspace_id', $this->ws)->where('fournisseur', 'yahoo')->update(['empreinte' => EmpreinteTemoin::pourDecision('nouveau@boites.example.test')]);
     app(DepotAccesTemoins::class)->poser($this->ws, 'gmail', 'autre@boites.example.test', 'mot-de-passe-de-test');
-    [$code, $sortie] = etLancer($this->ws);
-    expect($code)->toBe(1)->and($sortie)->toContain('aucun accès lisible')
-        ->and(array_column($this->recus, 'a'))->toBe(array_values(array_diff(array_map(EspaceTemoins::adresse(...), DepotSocleDb::FOURNISSEURS_TEMOINS), [EspaceTemoins::adresse('yahoo')])));
+    // T2 : tant que la boîte inscrite chez yahoo n'a pas d'accès, le point témoins est rouge : plus PERSONNE n'est servi.
+    expect(etLancer($this->ws)[0])->toBe(1)->and($this->recus)->toBe([]);
+    app(DepotAccesTemoins::class)->poser($this->ws, 'yahoo', 'nouveau@boites.example.test', 'mot-de-passe-de-test');
+    AccordFeuVert::prouverLectures($this->ws);
+    etLancer($this->ws);
+    expect(array_column($this->recus, 'a'))->toEqualCanonicalizing([
+        ...array_values(array_diff(array_map(EspaceTemoins::adresse(...), DepotSocleDb::FOURNISSEURS_TEMOINS), [EspaceTemoins::adresse('yahoo')])),
+        'nouveau@boites.example.test',
+    ]); // ni l'ancienne boîte yahoo, ni la boîte gmail sans témoin
 });
 
 test('sans contrôle des témoins branché, un message d’essai est refusé ; un message ordinaire garde ses portes', function () {

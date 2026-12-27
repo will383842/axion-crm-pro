@@ -464,14 +464,19 @@ final class DepotSocleDb implements DepotSocle
             throw new InvalidArgumentException('Témoin refusé : adresse non ASCII ou fournisseur inconnu.');
         }
 
+        $sansAlias = EmpreinteTemoin::desBoitesSansAlias($adresse);
+
         // UNE transaction : le témoin et sa trace dans le journal vont ensemble ou pas du tout.
-        return DB::transaction(function () use ($workspaceId, $empreinte, $fournisseur, $libelle, $auteur): bool {
+        return DB::transaction(function () use ($workspaceId, $empreinte, $sansAlias, $fournisseur, $libelle, $auteur): bool {
             // Verrou par workspace : deux ajouts simultanés ne dépassent ni le plafond ni « un par fournisseur ».
             DB::select('SELECT pg_advisory_xact_lock(hashtext(?))', ['envoi_temoins:' . $workspaceId]);
-            WorkspaceContext::run($workspaceId, function () use ($workspaceId, $empreinte, $fournisseur): void {
+            WorkspaceContext::run($workspaceId, function () use ($workspaceId, $empreinte, $sansAlias, $fournisseur): void {
                 $existe = DB::table('envoi_temoins')->where('workspace_id', $workspaceId)->where('empreinte', $empreinte)->exists();
                 if ($existe) {
                     return; // doublon : idempotent, jamais refusé
+                }
+                if (DB::table('envoi_temoins')->where('workspace_id', $workspaceId)->whereIn('empreinte', $sansAlias)->exists()) {
+                    throw TemoinRefuse::aliasDUnTemoin();
                 }
                 if (DB::table('envoi_temoins')->where('workspace_id', $workspaceId)->count() >= TemoinRefuse::PLAFOND) {
                     throw TemoinRefuse::plafondAtteint();

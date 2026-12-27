@@ -3,29 +3,39 @@
 namespace App\Envoi\Temoins;
 
 use App\Envoi\Chauffe\GardeChauffe;
+use App\Envoi\Depot\DepotSocle;
 use App\Envoi\FeuVert\DecisionFeuVert;
 use App\Envoi\JourEnvoi;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Throwable;
 
 /**
- * Relève automatique des témoins (R16, point g). Pour chaque témoin ayant un accès : lit son dossier d'indésirables,
+ * Relève automatique des témoins (R16, point g). Pour chaque témoin INSCRIT ayant un accès : lit son dossier d'indésirables,
  * reconnaît NOS messages par l'empreinte du Message-ID (`envoi_messages_envoyes`) ET par l'empreinte du destinataire
  * (le témoin lui-même), puis ouvre la pause vers son fournisseur ({@see GardeChauffe::indesirableChezTemoin}) et écrit une
  * journée `releve_auto`. UN CONSTAT PEUT FREINER, JAMAIS LIBÉRER : on n'écrit jamais « inbox » ni « absent » (le dossier
  * principal n'est pas lu), donc rien ici ne peut faire passer `auto.temoins_3_jours`. Un message d'un tiers n'est jamais compté.
  * Les témoins en lecture humaine ({@see HotesTemoins::lectureHumaine}) sont sautés.
+ *
+ * PREUVE DE LECTURE : après une lecture ET son traitement sans exception, une ligne {@see self::PREUVE} au journal, une par accès
+ * et par jour de Paris (celui du DÉBUT de la relève). Le feu vert l'exige.
  */
 final class ReleveTemoins
 {
     public const AUTEUR = 'releve_auto';
 
+    public const PREUVE = 'temoins_lecture';
+
     private const FENETRE = '-48 hours';
+
+    /** Après une panne, on relit depuis la dernière preuve, sans remonter au-delà. */
+    private const FENETRE_MAX = '-7 days';
 
     public function __construct(
         private readonly DepotAccesTemoins $acces,
@@ -76,9 +86,8 @@ final class ReleveTemoins
     /** @param array{temoins: int, indesirables: int, pannes: int, fournisseurs: list<string>} $bilan */
     private function releverEspace(string $ws, DateTimeImmutable $maintenant, array &$bilan): void
     {
-        $depuis = $maintenant->modify(self::FENETRE);
         $jour = JourEnvoi::de($maintenant)->format('Y-m-d');
-        $liste = $this->acces->listerAvecPannes($ws);
+        $liste = $this->acces->listerAvecPannes($ws, inscritsSeulement: true);
         $bilan['pannes'] += $liste['illisibles']; // une ligne illisible = une panne, les autres lignes continuent
         foreach ($liste['acces'] as $acces) {
             if (HotesTemoins::lectureHumaine($acces->fournisseur)) {
@@ -86,9 +95,12 @@ final class ReleveTemoins
             }
             $bilan['temoins']++;
             try {
-                $ids = $this->lecteur->messageIdsEnIndesirables($acces, $depuis);
+                $trou = false;
+                $ids = $this->lecteur->messageIdsEnIndesirables($acces, $this->depuis($ws, $acces, $maintenant, $trou));
                 $nos = $this->nosMessages($ws, $acces, $ids);
                 if ($nos === []) {
+                    $this->prouver($ws, $acces, $maintenant, $trou);
+
                     continue;
                 }
                 // La pause d'abord (idempotente) : si elle échoue, aucune journée n'est écrite et le prochain passage réessaie.
@@ -100,9 +112,45 @@ final class ReleveTemoins
                 $this->ecrireJournee($ws, $jour, $acces->fournisseur);
                 $bilan['indesirables']++;
                 $bilan['fournisseurs'][] = $acces->fournisseur;
+                $this->prouver($ws, $acces, $maintenant, $trou);
             } catch (Throwable $e) {
                 $bilan['pannes']++;
                 Log::error('[ENVOI] relève des témoins impossible pour un témoin.', ['exception' => $e::class, 'fournisseur' => $acces->fournisseur]);
+            }
+        }
+    }
+
+    /**
+     * Le plus ancien de « il y a 48 h » et « début du jour de la dernière preuve de ce témoin, tous accès confondus » (7 jours au plus).
+     * `$trou` devient vrai quand cette preuve est plus ancienne : des jours ne seront pas relus.
+     */
+    private function depuis(string $ws, AccesTemoin $acces, DateTimeImmutable $maintenant, bool &$trou): DateTimeImmutable
+    {
+        $dernier = WorkspaceContext::run($ws, fn () => DB::table('envoi_journal_commandes')
+            ->where('workspace_id', $ws)->where('commande', self::PREUVE)
+            ->whereIn(DB::raw("details::jsonb ->> 'acces'"), DB::table('envoi_temoins_acces')->selectRaw('id::text')
+                ->where('workspace_id', $ws)->where('empreinte_temoin', $acces->empreinteTemoin))
+            ->max('jour'));
+        $depuis = $maintenant->modify(self::FENETRE);
+        $trou = $dernier !== null && (string) $dernier < JourEnvoi::de($maintenant->modify(self::FENETRE_MAX))->format('Y-m-d');
+        if ($dernier === null) {
+            return $depuis;
+        }
+
+        return max(min($depuis, new DateTimeImmutable((string) $dernier, new DateTimeZone(JourEnvoi::FUSEAU))), $maintenant->modify(self::FENETRE_MAX));
+    }
+
+    private function prouver(string $ws, AccesTemoin $acces, DateTimeImmutable $maintenant, bool $trou): void
+    {
+        $jour = JourEnvoi::de($maintenant);
+        $deja = WorkspaceContext::run($ws, fn (): bool => DB::table('envoi_journal_commandes')
+            ->where('workspace_id', $ws)->where('commande', self::PREUVE)->where('jour', $jour->format('Y-m-d'))
+            ->whereRaw("details::jsonb ->> 'acces' = ?", [(string) $acces->numero])->exists());
+        if (! $deja) {
+            app(DepotSocle::class)->journaliser($ws, self::PREUVE, self::AUTEUR, ['acces' => $acces->numero, 'fournisseur' => $acces->fournisseur], $jour);
+            // Une seule fois, à la reprise : la preuve écrite, le trou n'existe plus aux passages suivants.
+            if ($trou) {
+                Log::warning('[ENVOI] relève des témoins : plus de 7 jours sans lecture, les jours les plus anciens ne sont pas relus.', ['fournisseur' => $acces->fournisseur]);
             }
         }
     }

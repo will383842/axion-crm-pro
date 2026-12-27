@@ -7,12 +7,12 @@ use App\Envoi\Imap\LecteurBoiteWebklex;
 use Closure;
 use DateTimeImmutable;
 use RuntimeException;
-use Throwable;
 
 /**
  * Lecteur réel : s'appuie sur {@see LecteurBoiteWebklex} (EXAMINE + BODY.PEEK[], jamais d'écriture) sur chaque dossier
- * d'indésirables possible du fournisseur. L'hôte vient UNIQUEMENT de {@see HotesTemoins} (refus sinon). Un dossier absent
- * chez ce fournisseur est sauté ; si AUCUN dossier n'a pu être lu, c'est une panne (exception), jamais « vide ».
+ * d'indésirables possible du fournisseur. L'hôte vient UNIQUEMENT de {@see HotesTemoins} (refus sinon). TOUS les dossiers du
+ * serveur qui correspondent sont lus ({@see DossierVerifiable}). Toute erreur est une panne, comme l'absence de tous les dossiers
+ * ou un dossier marqué `\Junk` par le serveur qui ne serait pas lu.
  */
 final class LecteurIndesirablesWebklex implements LecteurIndesirables
 {
@@ -34,19 +34,10 @@ final class LecteurIndesirablesWebklex implements LecteurIndesirables
             throw new RuntimeException('Témoin en lecture humaine : aucune lecture automatique.');
         }
         $ids = [];
-        $lu = false;
-        foreach (HotesTemoins::pour($acces->fournisseur)['dossiers'] as $dossier) {
-            try {
-                $lecteur = $this->fabrique !== null
-                    ? ($this->fabrique)($acces, $dossier)
-                    : new LecteurBoiteWebklex(['host' => $acces->hote, 'port' => 993, 'encryption' => 'ssl', 'username' => $acces->adresse, 'password' => $acces->motDePasse], 'temoin', $dossier);
-                $lot = $lecteur->lire('temoin', 0, $depuis, self::LIMITE);
-            } catch (Throwable) {
-                continue; // dossier inexistant chez ce fournisseur (nom différent) : on essaie le suivant
-            }
-            $lu = true;
+        foreach ($this->lecteursDesDossiers($acces) as $lecteur) {
+            $lot = $lecteur->lire('temoin', 0, $depuis, self::LIMITE);
             // Les UID sont lus par ordre croissant et la page est coupée AVANT le filtre de date : on pagine tant que
-            // `suite` est vrai, pour atteindre les messages récents. Une panne en cours de route remonte (hors du try).
+            // `suite` est vrai, pour atteindre les messages récents. Une panne en cours de route remonte.
             for ($page = 1; ; $page++) {
                 foreach ($lot->messages as $m) {
                     if ($m->messageId !== null && $m->ecarte === null) {
@@ -62,10 +53,48 @@ final class LecteurIndesirablesWebklex implements LecteurIndesirables
                 $lot = $lecteur->lire('temoin', $lot->dernierUid, $depuis, self::LIMITE);
             }
         }
-        if (! $lu) {
+
+        return $ids;
+    }
+
+    /**
+     * Un lecteur par dossier à lire, établi AVANT toute lecture.
+     *
+     * @return non-empty-list<LecteurBoite>
+     */
+    private function lecteursDesDossiers(AccesTemoin $acces): array
+    {
+        $lecteurs = $noms = $marques = [];
+        foreach (HotesTemoins::pour($acces->fournisseur)['dossiers'] as $dossier) {
+            $lecteur = $this->lecteur($acces, $dossier);
+            if (! $lecteur instanceof DossierVerifiable) {
+                $lecteurs[] = $lecteur;
+                $noms[] = $dossier;
+
+                continue;
+            }
+            array_push($marques, ...$lecteur->dossiersMarquesIndesirables());
+            foreach ($lecteur->dossiersCorrespondants() as $nom) {
+                if (! in_array($nom, $noms, true)) {
+                    $lecteurs[] = $this->lecteur($acces, $nom);
+                    $noms[] = $nom;
+                }
+            }
+        }
+        if (array_diff($marques, $noms) !== []) {
+            throw new RuntimeException('Un dossier marqué indésirables par le serveur n\'est pas lu.');
+        }
+        if ($lecteurs === []) {
             throw new RuntimeException('Aucun dossier d\'indésirables lisible.');
         }
 
-        return $ids;
+        return $lecteurs;
+    }
+
+    private function lecteur(AccesTemoin $acces, string $dossier): LecteurBoite
+    {
+        return $this->fabrique !== null
+            ? ($this->fabrique)($acces, $dossier)
+            : new LecteurBoiteWebklex(['host' => $acces->hote, 'port' => 993, 'encryption' => 'ssl', 'username' => $acces->adresse, 'password' => $acces->motDePasse], 'temoin', $dossier);
     }
 }

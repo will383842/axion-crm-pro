@@ -386,15 +386,28 @@ perdu ou bloqué ne touche alors qu'une boîte, et chaque retour se rattache à 
   l'essai leur est envoyé comme aux autres. Un mot de passe Microsoft déposé auparavant reste en base mais n'est plus utilisé.
 - Poser ensuite `ENVOI_TEMOINS_RELEVE_ACTIF=true`, `ENVOI_RELEVE_ACTIF=true`, `ENVOI_SANTE_ACTIF=true`, puis `recreer`.
   Sans effet tant que `ENVOI_REEL_ACTIF` est faux.
+- Boîte témoin perdue : `php artisan envoi:temoins-remplacer <ID_ESPACE> <FOURNISSEUR_TEMOIN>` (nouvelle adresse à l'invite), puis `envoi:temoins-acces` pour elle ; l'historique est gardé, et ce fournisseur reprend ses trois jours à zéro.
+  L'essai du nouveau témoin peut devoir attendre le lendemain : le plafond de six essais par jour compte celui de l'ancien. La preuve manuelle
+  « arrivée en boîte », donnée avec l'ancienne boîte, est à refaire.
 - Contrôle : `php artisan envoi:temoins-lister <ID_ESPACE>` montre les six témoins. `php artisan envoi:sante` répond « KO : aucun adaptateur
   réel » tant que `ENVOI_REEL_ACTIF` est éteint : c'est normal. Il doit passer au vert dès l'allumage de J-3, les essais aux témoins en ont besoin.
 - Retour arrière : remettre les trois interrupteurs à `false`, puis `recreer`. **Jamais `envoi:temoins-off` ici** : cette commande ouvre l'envoi aux vrais destinataires (étape 9 du J0) ; elle est refusée sans feu vert accordé.
+
+## Lecture prouvée des témoins (avant le premier essai)
+Le point « Frein « témoins » branché » reste **rouge** tant que Gmail, Google Workspace, Yahoo et Orange n'ont pas été lus avec succès, aujourd'hui ou
+hier, avec l'accès actuellement déposé **sur la boîte du témoin inscrit** (nouveau mot de passe = nouvelle lecture). Une erreur sur un dossier = pas de preuve.
+Dans l'ordre : allumer les interrupteurs, `php artisan envoi:temoins-releve` (ou attendre 15 minutes), vérifier le vert, puis envoyer l'essai.
+Jour d'allumage : `envoi:sante` reste « KO » jusqu'à cette première lecture ; compter 20 minutes, pas 5.
+Après la levée d'une pause « indésirables » : sortir d'abord le message du dossier, sinon la relève rouvre la pause dans les 15 minutes.
+
+Après une panne de la relève de plus de 7 jours, les jours les plus anciens ne sont pas relus (avertissement au journal) : regarder à la main le dossier d'indésirables de chaque témoin, ou refaire un essai, avant de compter sur le vert.
 
 ## J-3 — trois jours témoins verts
 Les messages de ces trois jours partent par la section « Écrire aux témoins AVANT le feu vert ». Ne jamais saisir une journée sans message réellement
 reçu : ces saisies ouvrent l'envoi.
 - Commande, chaque jour, pour chacun des six fournisseurs : `php artisan envoi:temoins-journee <ID_ESPACE> <FOURNISSEUR_TEMOIN> --reception=inbox --auth-alignee --bouton-vu --post-effectif`
   (retirer l'option qui n'est pas constatée ; `--reception=indesirables` ou `absent` si le message n'est pas en boîte de réception).
+  `inbox` n'est accepté qu'avec un essai **livré ce jour-là** à la boîte du témoin inscrit (attendre une à deux minutes après l'envoi).
 - Contrôle : écran « Feu vert », le point « Les 6 témoins sont verts 3 jours de suite » est « fait ».
 - Retour arrière : toute journée rouge remet le compte à zéro ; ne pas poursuivre.
 
@@ -486,15 +499,27 @@ Accorder n'est plus demandé ; **continuer** l'est, à chaque cycle et à chaque
 - le contrôle DNS (5 h 45) n'est pas passé ou n'est pas vert : `php artisan envoi:controle-dns` ;
 - une ressource est listée, ou son contrôle de listes a plus de 75 minutes : `php artisan envoi:listes-noires:controler` ;
 - le dernier essai à blanc réussi a plus de 7 jours : `php artisan envoi:essai-a-blanc <ID_ESPACE>` **chaque semaine** ;
-- la supervision, la relève, un frein, la désinscription ou la séparation des flux n'est plus en place, ou une preuve est annulée.
+- la supervision, la relève, un frein, la désinscription ou la séparation des flux n'est plus en place, ou une preuve est annulée ;
 
-La raison est dans le journal du CRM : « envoi.cycle : espace sauté », champ `points`. La journée des six témoins n'est plus à saisir chaque jour
-pour continuer. Un message en indésirables met en pause automatiquement chez les quatre fournisseurs relevés ; chez les deux Microsoft, seulement si
+La raison est dans le journal du CRM : « envoi.cycle : espace sauté », champ `points`.
+
+**Seule la famille non mesurée attend** (Google, Microsoft, ou Yahoo + Orange + les autres). Au moins **tous les trois jours** : envoyer l'essai, ouvrir
+les deux boîtes Microsoft, saisir ce qui est vraiment vu (`envoi:temoins-journee`). Une famille est mesurée tant que TOUS ses témoins le sont :
+- Gmail, Google Workspace, Yahoo, Orange : boîte lue aujourd'hui ou hier, et un essai livré il y a trois jours au plus ;
+- Microsoft : dernier constat de trois jours au plus, « inbox » et authentification alignée.
+
+Un constat du vendredi vaut jusqu'au lundi inclus. Destinataire de messagerie inconnue : retenu dès qu'une famille n'est pas mesurée. L'essai et les
+réponses écrites à la main passent toujours ; un message retenu repart au jour ouvré suivant. Une alerte part le dernier jour valable, puis à l'arrêt.
+Rien à lever : la famille repart dès que la mesure revient, y compris après « Tout arrêter » (`envoi:reprendre`, essai, constat).
+« inbox » est refusé sans essai livré ce jour-là à cette boîte : si l'essai vient de partir, attendre une à deux minutes.
+
+Un message en indésirables met en pause automatiquement chez les quatre fournisseurs relevés ; chez les deux Microsoft, seulement si
 le constat est saisi (`envoi:temoins-journee … --reception=indesirables`) : continuer à ouvrir ces deux boîtes.
 
 **L'essai aux témoins continue après la sortie** : `php artisan envoi:temoins-envoyer <ID_ESPACE> --auteur=<QUI>`, entre 8 h et 19 h. Aucune exception au
 feu vert : il ne part que si **continuer** est permis (mêmes motifs d'arrêt que ci-dessus, « Tout arrêter » compris), et aux seuls témoins inscrits.
 Un essai rejeté par la boîte d'un témoin ne met pas son adresse à l'écart ; les freins, eux, jouent.
+Un seul domaine au DNS rouge bloque l'essai sur tous les domaines, comme les campagnes : le corriger avant de relancer.
 
 ## Écrire aux témoins AVANT le feu vert (J-3, trois jours de suite)
 `php artisan envoi:temoins-envoyer <ID_ESPACE> --auteur=<QUI>` : un message d'essai par témoin et par jour (six au plus), par la vraie chaîne. Geste humain :

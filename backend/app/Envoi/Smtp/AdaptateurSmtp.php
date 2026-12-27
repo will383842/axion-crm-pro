@@ -126,6 +126,10 @@ final class AdaptateurSmtp implements ServeurEnvoi
 
         // Tout ce qui peut être refusé l'est ICI, avant le moindre état d'injection.
         $enveloppe = self::enveloppe($message, $boite);
+        // Même refus que l'adaptateur Kumo : un essai ne va qu'à un témoin, mode allumé OU éteint.
+        if (($this->depot->modeTemoins($this->workspaceId) || $message->essaiTemoin) && ! $this->depot->estTemoin($this->workspaceId, $message->destinataire)) {
+            throw EnvoiRefuse::horsTemoins();
+        }
 
         // Chemin rapide : un sort déjà connu ne déclenche JAMAIS un nouvel envoi (revérifié sous verrou).
         $deja = $this->decisionSurExistant($message);

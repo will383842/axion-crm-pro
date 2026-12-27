@@ -5,11 +5,13 @@ namespace App\Crm\Doublons;
 use App\Crm\Campagnes\AdressePresseFiable;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\FichesProtegees;
+use App\Crm\Ingest\OriginesDesChamps;
 use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Pharmacies\TelephonesFiness;
 use App\Crm\Presse\ClassementMedia;
 use App\Crm\Presse\DoublonsPresse;
 use App\Crm\Presse\SiteMedia;
@@ -802,7 +804,7 @@ final class FusionFiches
             // (`doublons_journaliser`, dans `fusions_empreintes`) : le rôle
             // applicatif n'en calcule ni n'en lit aucune.
             foreach (array_keys($valeurs) as $col) {
-                $champs[$col] = ['avant' => $avants[$col] ?? null];
+                $champs[$col] = ['avant' => $avants[$col] ?? null] + self::reporterMarques($ws, $gardeId, $col, $garde, $absorbee);
             }
         }
 
@@ -1004,7 +1006,7 @@ final class FusionFiches
     private function verrouillerFiches(string $ws, int $a, int $b, array $contacts = []): array
     {
         $cols = implode(', ', array_merge(
-            ['id', 'siren', 'country_code', 'foreign_id', 'denomination_normalized', 'postcode', 'website', 'discovery_source', 'deleted_at', 'metadata'],
+            ['id', 'siren', 'country_code', 'foreign_id', 'denomination_normalized', 'postcode', 'website', 'discovery_source', 'deleted_at', 'metadata', 'field_origins', 'field_origins_at'],
             array_diff(self::CHAMPS_FICHE, ['website']),
         ));
         // Sans contact, pas de sous-requête : pour `id = ANY('{}')`, PostgreSQL juge tout index partiel utilisable, et son choix varie.
@@ -1196,6 +1198,51 @@ final class FusionFiches
 
     // ── L'annulation ────────────────────────────────────────────────────────
 
+    /**
+     * La marque de provenance (et sa date) suit la valeur recopiée : une saisie à la main reste protégée après la fusion.
+     * Le journal garde la marque d'avant et celle posée, jamais une valeur.
+     *
+     * @return array<string, array{avant: ?string, posee: string}>
+     */
+    private static function reporterMarques(string $ws, int $gardeId, string $col, stdClass $garde, stdClass $absorbee): array
+    {
+        $journal = [];
+        foreach (['field_origins', 'field_origins_at'] as $marques) {
+            $posee = OriginesDesChamps::decoder($absorbee->{$marques} ?? null)[$col] ?? null;
+            // Un numéro FINESS n'est noté que dans `metadata`, qui ne suit pas la recopie : la marque le dit.
+            if ($posee === null && $col === 'phone' && $marques === 'field_origins'
+                && str_starts_with((string) (json_decode((string) ($absorbee->metadata ?? ''), true)['telephone_source'] ?? ''), TelephonesFiness::SOURCE)) {
+                $posee = TelephonesFiness::SOURCE;
+            }
+            if ($posee === null) {
+                continue;
+            }
+            DB::update(
+                "UPDATE companies SET {$marques} = COALESCE({$marques}, '{}'::jsonb) || jsonb_build_object(?::text, ?::text) WHERE workspace_id = ? AND id = ?",
+                [$col, $posee, $ws, $gardeId],
+            );
+            $journal[$marques] = ['avant' => OriginesDesChamps::decoder($garde->{$marques} ?? null)[$col] ?? null, 'posee' => $posee];
+        }
+
+        return $journal;
+    }
+
+    /** @param  array<array-key, mixed>  $v  l'entrée du journal pour ce champ ; une marque changée depuis est laissée */
+    private static function reprendreMarques(string $ws, int $gardeId, string $col, array $v): void
+    {
+        foreach (['field_origins', 'field_origins_at'] as $marques) {
+            if (! is_array($v[$marques] ?? null)) {
+                continue;
+            }
+            $avant = $v[$marques]['avant'] ?? null;
+            DB::update(
+                "UPDATE companies SET {$marques} = CASE WHEN ?::text IS NULL THEN {$marques} - ?::text ELSE {$marques} || jsonb_build_object(?::text, ?::text) END
+                  WHERE workspace_id = ? AND id = ? AND {$marques} ->> ?::text = ?",
+                [$avant, $col, $col, $avant, $ws, $gardeId, $col, (string) ($v[$marques]['posee'] ?? '')],
+            );
+        }
+    }
+
     /** @return array<string, int> */
     private function defaire(string $ws, int $fusionId, string $operateur, ?string $userId): array
     {
@@ -1382,7 +1429,11 @@ final class FusionFiches
         };
         foreach ((array) ($journal['champs'] ?? []) as $col => $v) {
             if (in_array($col, self::CHAMPS_FICHE, true)) {
+                $remis = $bilan['champs_remis'];
                 $remettre('companies', (string) $col, $gardeId, $v, 'champs.' . $col);
+                if ($bilan['champs_remis'] > $remis && is_array($v)) {
+                    self::reprendreMarques($ws, $gardeId, (string) $col, $v);
+                }
             }
         }
         // Un profil LinkedIn refusé vaut pour toute la personne : le retirer de la gardée rouvrirait son adresse et son numéro. Il y reste, corbeille comprise.

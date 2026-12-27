@@ -369,3 +369,22 @@ Personne n'a rien reçu après son refus. Aucun message n'a quitté la machine.
 - **Firefox, WebKit, lecteur d'écran** : seul Chromium est installé.
 - **Panne** pendant l'ajout d'un domaine ou d'une boîte.
 - Aucun essai ajouté à la suite : ces parcours demandent la pile complète, que la CI ne monte pas.
+
+## Complément d'entreprise : une seule validation (27/12/2026)
+
+Décision du responsable du projet : le complément est validé dans la console du site avant d'être émis ; le CRM ne demande plus de
+seconde validation. **Prouvé par les essais automatiques seulement** (`ReseauComplementEntrepriseTest`), pas encore à l'écran.
+`CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE` reste fermé.
+
+À jouer avant l'étape 9 de la section 4, sur des fiches fictives :
+
+| Cas | Attendu |
+|---|---|
+| Ville différente, sans provenance protégée | fiche modifiée ; proposition « acceptée » avec l'ancienne valeur ; journal « validée dans la console du site », sans utilisateur ni valeur |
+| Ville corrigée à la main, officielle, ou sans provenance marquée | fiche inchangée ; proposition dans « Propositions à valider » |
+| Valeur déjà refusée pour ce champ | rien : ni proposition ni écriture |
+| Organisation opposée, numéro reçu ou en place opposé | aucune valeur remplacée |
+| Même valeur déjà en attente (apporteur) | acceptée ; jamais si une demande d'effacement l'a écartée |
+| Même complément renvoyé sous une autre clé | rien de neuf |
+
+Limite connue : `rempli` dans la réponse compte aussi les valeurs remplacées (forme fixée par le contrat, § 5).

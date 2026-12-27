@@ -25,6 +25,9 @@ final class DebitEspace
 
     private const CLE = 'canal-espace:debit-annuaire';
 
+    /** Plus long que le délai SQL du comptage fait sous ce verrou (5 s). */
+    private const VERROU_SECONDES = 10;
+
     /** Un entier écrit en chiffres seulement (« 20000abc » n'en est pas un) ; toute autre valeur vaut 0, donc tout est refusé. */
     private static function plafondJour(): int
     {
@@ -44,7 +47,7 @@ final class DebitEspace
         if (! $verrous instanceof LockProvider) {
             throw new RuntimeException('Débit de l’annuaire : magasin sans verrou.');
         }
-        $verrou = $verrous->lock(self::CLE . ':verrou', 2);
+        $verrou = $verrous->lock(self::CLE . ':verrou', self::VERROU_SECONDES);
         $limite = microtime(true) + 1;
         while (! $verrou->get()) {
             if (microtime(true) > $limite) {

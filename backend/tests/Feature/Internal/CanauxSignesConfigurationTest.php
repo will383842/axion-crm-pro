@@ -11,6 +11,7 @@
 use App\Providers\CanauxSignesServiceProvider;
 use App\Support\FenetreHorodatage;
 use App\Support\HmacSignature;
+use App\Support\Partners\ConfigurationCanalPartners;
 use Tests\TestCase;
 
 uses(TestCase::class);
@@ -149,3 +150,26 @@ test('en environnement de test, le magasin array reste permis', function () {
 
     expect(config('crm.ingest.replay_store'))->toBe('array');
 });
+
+test('le message de refus nomme la variable et l’attendu, jamais la valeur saisie', function (Closure $provoquer, string $variable, string $attendu) {
+    try {
+        $provoquer();
+        $message = '';
+    } catch (RuntimeException $e) {
+        $message = $e->getMessage();
+    }
+
+    expect($message)->toContain($variable)->toContain($attendu)->not->toContain('valeursaisie');
+})->with([
+    'fenêtre' => [function () {
+        FenetreHorodatage::valider('valeursaisie');
+    }, 'CRM_INGEST_MAX_CLOCK_SKEW', 'entre 1 et 3600'],
+    'magasin' => [function () {
+        config(['crm.ingest.max_clock_skew_seconds' => 300, 'crm.ingest.replay_store' => 'valeursaisie']);
+        demarrerCanauxSignesEn('production');
+    }, 'CRM_INGEST_REPLAY_STORE', 'redis'],
+    'mode partners' => [function () {
+        config(['crm.partners.mode' => 'valeursaisie']);
+        ConfigurationCanalPartners::depuisConfig();
+    }, 'CRM_PARTNERS_MODE', 'off, essai ou actif'],
+]);

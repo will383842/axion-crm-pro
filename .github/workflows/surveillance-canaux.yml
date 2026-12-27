@@ -349,7 +349,7 @@ jobs:
           MESURE_COMPLETE="$(echo "$ALERTES" | jq -r 'if any(.[]; .type == "controle_impossible") then "non" else "oui" end')"
 
           # Tous les types connus : ceux dont l'issue peut être fermée.
-          TYPES_CONNUS='file_sortante_bloquee file_sortante_abandon site_muet refus_signature planificateur_arrete controle_impossible'
+          TYPES_CONNUS='file_sortante_bloquee file_sortante_abandon site_muet refus_signature planificateur_arrete controle_impossible refus_espace_apporteur'
 
           # Un type = un libellé = UNE issue vivante au plus. Une panne durable
           # ne doit pas ouvrir 24 issues par jour : quand l'issue existe déjà,

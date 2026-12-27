@@ -528,6 +528,15 @@ php artisan envoi:boite-lever-pause <ID_ESPACE> <ID_BOITE> --auteur=<QUI> --moti
   horloge fausse, l'heure se compte de nouveau. Compter donc un peu plus d'une heure après le retrait. Journal : `pause_liste_noire_levee`.
 - Ligne « RESTE BLOQUÉ » : la pause du domaine est levée, mais le retrait d'une liste noire n'est pas encore constaté. Relancer plus tard.
 
+## Campagne mise en pause par le frein
+
+`envoi:evaluer-freins` (toutes les 5 minutes) met en pause une campagne « en cours » dont les destinataires donnent trop d'adresses mortes, d'oppositions ou de plaintes, et envoie une alerte. Il ne fait que cela : il n'arrête, ne termine ni ne reprend rien, et ne lève aucune pause.
+
+- Ouvrir la campagne : le bandeau dit le motif. Vérifier la liste (et le message) **avant** « Reprendre » ; la fenêtre rappelle combien de fois le frein l'a déjà mise en pause.
+- Après la reprise, seuls les nouveaux retours comptent. Une pause puis une reprise à la main ne remettent rien à zéro.
+- Alerte « Évaluation des freins en panne » : des envois peuvent ne pas être freinés. Lire le journal technique ; au besoin, mettre les campagnes en pause à la main.
+- Vérifier que les alertes sont allumées (`ALERTES_CONSOLE_EMAIL_ACTIVES`) : éteintes, elles restent au journal technique.
+
 ## Tableau de suivi (modèle à copier HORS dépôt)
 Copier ce tableau dans un fichier privé (jamais dans une PR) ; remplacer les marqueurs par les vraies valeurs **là seulement**.
 Cocher (`x`) chaque case quand le **contrôle** de l'étape est vert. Un domaine ne passe à `kumo` que si toute sa ligne est cochée.

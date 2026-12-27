@@ -154,6 +154,7 @@ function gcsNettoyer(ConnectionInterface $proprio, string $ws): void
     foreach (['envoi_campagnes_journal', 'envoi_sequences_gestes', 'envoi_sequence_etapes', 'envoi_campagnes_materialisations', 'envoi_campagnes', 'envoi_sequences'] as $t) {
         $proprio->table($t)->where('workspace_id', $ws)->delete();
     }
+    $proprio->table('fonctions_espace')->where('espace_id', $ws)->delete(); // rattachée par `espace_id` : un orphelin ferait échouer ACQUIS 2
     $proprio->table('workspaces')->where('id', $ws)->delete();
     $proprio->statement("SET session_replication_role = 'origin'");
 }
@@ -390,4 +391,34 @@ test('L5-A 13 cloisonnement : lancer la campagne d\'un autre espace ⇒ introuva
 
 test('L5-A 14 source : GestesCampagne.php ne contient plus le verrou envoi:campagnes:', function () {
     expect((string) file_get_contents(app_path('Envoi/Campagnes/GestesCampagne.php')))->not->toContain('envoi:campagnes:');
+});
+
+test('clés internes : un geste sans clé écrit « auto:<geste>:<campagne>:<version lue> » (les deux chemins)', function () {
+    foreach (GCS_MODES as $mode) {
+        $ws = gcsEspace();
+        $id = gcsPrete($ws);
+        foreach (['lancer' => 'lancer', 'pause' => 'pause', 'reprendre' => 'reprise', 'terminer' => 'terminer'] as $methode => $geste) {
+            $version = (int) DB::table('envoi_campagnes')->where('id', $id)->value('version');
+            gcsSous($mode, fn () => gcsGestesService()->{$methode}($ws, $id, 'le fondateur', null));
+            expect(DB::table('envoi_campagnes_journal')->where('campagne_id', $id)->where('motif', $geste)->pluck('cle_idempotence')->all())
+                ->toBe(["auto:{$geste}:{$id}:{$version}"], $mode . ' ' . $geste);
+        }
+    }
+});
+
+test('clés internes : un geste déjà enregistré à l\'ancien format « auto-… » ne se rejoue pas', function () {
+    foreach (GCS_MODES as $mode) {
+        $ws = gcsEspace();
+        $id = gcsPrete($ws);
+        foreach (['lancer' => 'lancer', 'pause' => 'pause', 'reprendre' => 'reprise', 'arreter' => 'arreter'] as $methode => $geste) {
+            // La ligne exacte qu'écrivait l'ancien format : la clé est passée telle quelle au service.
+            $ancienne = "auto-{$geste}-{$id}-" . DB::table('envoi_campagnes')->where('id', $id)->value('version');
+            gcsSous($mode, fn () => gcsGestesService()->{$methode}($ws, $id, 'le fondateur', $ancienne));
+            $avant = gcsEtat($id);
+            // Sans clé (appel du serveur) : refusé par le statut ; avec l'ancienne clé : rejeu silencieux. Rien n'est réécrit.
+            expect(gcsRefus(fn () => gcsSous($mode, fn () => gcsGestesService()->{$methode}($ws, $id, 'le fondateur', null))))->toBe('transition_refusee', $mode . ' ' . $geste)
+                ->and(gcsRefus(fn () => gcsSous($mode, fn () => gcsGestesService()->{$methode}($ws, $id, 'le fondateur', $ancienne))))->toBeNull()
+                ->and(gcsEtat($id))->toBe($avant, $mode . ' ' . $geste);
+        }
+    }
 });

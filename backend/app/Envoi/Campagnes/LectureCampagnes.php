@@ -43,7 +43,7 @@ final class LectureCampagnes
             }
             $total = array_sum($parStatut);
             $lignes = $base()->when($statut !== null, fn ($q) => $q->where('statut', $statut))
-                ->select('*')->selectRaw(self::DOMAINE_DES_BOITES)->selectRaw(self::DOMAINE_DE_LA_SEQUENCE)
+                ->selectRaw(self::COLONNES_FREIN)->selectRaw(self::DOMAINE_DES_BOITES)->selectRaw(self::DOMAINE_DE_LA_SEQUENCE)
                 ->orderByDesc('cree_le')->orderBy('id')->offset(($page - 1) * $parPage)->limit($parPage)->get();
             $filtre = $statut === null ? $total : $parStatut[$statut];
 
@@ -81,7 +81,7 @@ final class LectureCampagnes
     {
         return WorkspaceContext::run($ws, function () use ($ws, $id): array {
             $c = DB::table('envoi_campagnes')->where('workspace_id', $ws)->where('id', $id)
-                ->select('*')->selectRaw(self::DOMAINE_DES_BOITES)->selectRaw(self::DOMAINE_DE_LA_SEQUENCE)->first() ?? throw CampagneRefusee::introuvable();
+                ->selectRaw(self::COLONNES_FREIN)->selectRaw(self::DOMAINE_DES_BOITES)->selectRaw(self::DOMAINE_DE_LA_SEQUENCE)->first() ?? throw CampagneRefusee::introuvable();
             $n = (new CompteursCampagne)->pourListe($ws, [$id], true)[$id];
             $blocage = (new RaisonBlocage)->pour($ws, [$c])[$c->id] ?? null;
             $ids = self::boites($c->boites);
@@ -188,6 +188,15 @@ final class LectureCampagnes
         ];
     }
 
+    /** Nombre de pauses que le frein par campagne a posées (`envoi_campagnes` doit être la table interrogée). */
+    public const PAUSES_FREIN_SQL = "(SELECT count(*) FROM envoi_campagnes_journal j WHERE j.workspace_id = envoi_campagnes.workspace_id AND j.campagne_id = envoi_campagnes.id
+        AND j.transition = 'en_cours>en_pause' AND j.motif LIKE '" . FreinsCampagne::PREFIXE . "%')";
+
+    /** Lu dans la MÊME instruction que la campagne : la liste garde son nombre constant de requêtes. */
+    private const COLONNES_FREIN = 'envoi_campagnes.*, ' . self::PAUSES_FREIN_SQL . ' AS pauses_frein,
+        (SELECT jsonb_build_object(\'motif\', j.motif, \'le\', j.cree_le) FROM envoi_campagnes_journal j
+            WHERE j.workspace_id = envoi_campagnes.workspace_id AND j.campagne_id = envoi_campagnes.id ORDER BY j.id DESC LIMIT 1) AS dernier_journal';
+
     /** Existence vérifiée (404 sinon). */
     public function existe(string $ws, string $id): void
     {
@@ -213,7 +222,23 @@ final class LectureCampagnes
             'cree_le' => CarbonImmutable::parse($c->cree_le)->utc()->toIso8601ZuluString(),
             'boites' => self::boites($c->boites), 'etapes' => (int) $c->nb_etapes,
             'envoi_ferme' => ! (bool) config('envoi.reel_actif'), 'version' => (int) $c->version, 'blocage' => $blocage,
+            // Le motif n'est montré que tant que la pause du frein tient ; le décompte reste (fenêtre « Reprendre »).
+            'frein' => self::frein($c), 'pauses_frein' => (int) ($c->pauses_frein ?? 0),
         ] + ($domaine === null ? [] : ['domaine' => $domaine]);
+    }
+
+    /**
+     * @return ?array{code: string, message: string, le: string} nul hors `en_pause`, après une pause humaine, et sans les colonnes du frein (gestes)
+     */
+    private static function frein(\stdClass $c): ?array
+    {
+        if ($c->statut !== 'en_pause' || ! isset($c->dernier_journal)) {
+            return null;
+        }
+        $j = (array) json_decode((string) $c->dernier_journal, true);
+        $frein = FreinsCampagne::lire((string) $j['motif']);
+
+        return $frein === null ? null : $frein + ['le' => CarbonImmutable::parse((string) $j['le'])->utc()->toIso8601ZuluString()];
     }
 
     /** @return list<string> */

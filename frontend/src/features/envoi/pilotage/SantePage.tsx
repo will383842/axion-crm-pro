@@ -97,7 +97,15 @@ export function SantePage() {
             {s.serveur_en_pause === 'oui' || s.serveur_en_pause === 'inconnu' ? (
               <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
                 <strong>{s.serveur_en_pause === 'oui' ? 'Le serveur d’envoi est en pause : aucun message ne part.' : 'État du serveur d’envoi inconnu : il est peut-être en pause.'}</strong>
-                {' '}Lever une pause du CRM ne le reprend pas. Une fois la cause réglée, lancer sur le serveur du CRM la commande <code className="break-words">envoi:reprendre</code>.
+                {' '}Lever une pause du CRM ne le reprend pas.
+                {s.pauses?.some((p) => p.portee === 'global') ? (
+                  ' Ne pas le reprendre tant qu’une pause retient tout l’espace : la lever d’abord.'
+                ) : (
+                  <>
+                    {' '}Une fois la cause réglée, lancer sur le serveur du CRM la commande <code className="break-words">envoi:reprendre</code>.
+                    Attention : elle lève aussi « Tout arrêter » ; si l’arrêt est armé, ne la lancer que s’il n’est plus voulu.
+                  </>
+                )}
               </p>
             ) : null}
             {test.isSuccess ? <p role="status" className="text-sm text-emerald-700">Test lancé à {formaterHeure(test.data.le)} : les boîtes témoins ont répondu.</p> : null}

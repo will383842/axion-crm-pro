@@ -3,6 +3,7 @@
 namespace App\Envoi\Serveur;
 
 use App\Envoi\Chauffe\DepotChauffe;
+use App\Envoi\Depot\DepotSocleDb;
 use App\Support\WorkspaceContext;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
@@ -22,7 +23,12 @@ final class PauseServeur
 
     public function __construct(private readonly JournalCommandes $journal = new JournalCommandes, private readonly DepotChauffe $chauffe = new DepotChauffe) {}
 
-    /** @return self::NON|self::OUI|self::INCONNU d'après la dernière commande connue du CRM ; un serveur désactivé ne compte pas */
+    /**
+     * D'après le CRM seul, sans interroger le serveur : `non` ne prouve donc pas qu'il tourne (une pause que le CRM n'a pas commandée n'est dite
+     * que par sa réponse à une injection). OUI l'emporte sur INCONNU. Le registre du CRM compte toujours ; le journal d'un serveur désactivé, non.
+     *
+     * @return self::NON|self::OUI|self::INCONNU
+     */
     public function etat(string $ws): string
     {
         $etats = array_column(array_filter($this->journal->etatServeurs($ws), static fn (array $s): bool => $s['actif']), 'etat');
@@ -44,18 +50,32 @@ final class PauseServeur
         ));
     }
 
-    /** Phrase et commande à lancer, ou null si le serveur n'est pas en pause. */
+    /** Phrase et geste à faire, ou null si le serveur n'est pas en pause. */
     public function consigne(string $ws): ?string
     {
         return match ($this->etat($ws)) {
-            self::OUI => 'serveur d’envoi en pause, aucun message ne part. ' . self::commande($ws),
-            self::INCONNU => 'état du serveur d’envoi inconnu (dernière commande sans réponse) : il est peut-être en pause. ' . self::commande($ws),
+            self::OUI => 'serveur d’envoi en pause, aucun message ne part. ' . $this->geste($ws),
+            self::INCONNU => 'état du serveur d’envoi inconnu (dernière commande sans réponse) : il est peut-être en pause. ' . $this->geste($ws),
             default => null,
         };
     }
 
-    public static function commande(string $ws): string
+    /**
+     * `envoi:reprendre` lève aussi « Tout arrêter » : la commande n'est jamais donnée sans le dire, ni donnée du tout tant qu'une pause
+     * locale retient tout l'espace.
+     */
+    public function geste(string $ws): string
     {
-        return "Une fois la cause réglée, le reprendre : php artisan envoi:reprendre {$ws} --auteur=";
+        $locales = $this->pausesLocales($ws, now()->toDateTimeImmutable());
+        $arret = WorkspaceContext::run($ws, fn (): bool => (new DepotSocleDb)->toutArreter($ws));
+        if ($locales !== []) {
+            return 'Ne pas le reprendre tant que l’espace est en pause (' . implode(', ', $locales) . ') : lever d’abord par envoi:lever-pause.'
+                . ($arret ? ' « Tout arrêter » est armé.' : '');
+        }
+        $commande = "php artisan envoi:reprendre {$ws} --auteur=";
+
+        return $arret
+            ? '« Tout arrêter » est armé : envoi:reprendre le lèverait aussi. À lancer seulement si l’arrêt n’est plus voulu : ' . $commande
+            : "Une fois la cause réglée, le reprendre (cette commande lève aussi « Tout arrêter ») : {$commande}";
     }
 }

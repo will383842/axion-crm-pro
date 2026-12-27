@@ -16,12 +16,14 @@ use App\Envoi\Sante\EmetteurAlerteSante;
 use App\Envoi\Sante\SuperviseurSante;
 use App\Envoi\Sante\VueSante;
 use App\Envoi\Serveur\Contrat\CommandeurServeur;
+use App\Envoi\Serveur\PauseServeur;
 use App\Envoi\Simulateur\FauxServeurEnvoi;
 use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Tests\Support\EspaceTemoins;
 use Tests\TestCase;
@@ -246,4 +248,51 @@ test('serveur « en pause » sans pause locale : une seule alerte pour six témo
         ->and($sortie)->toContain('serveur d’envoi')->toContain('envoi:reprendre');
     // L'alerte n'a rien repris.
     expect(DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', 'reprise')->count())->toBe(0);
+});
+
+// ── envoi:reprendre lève aussi « Tout arrêter » : la consigne le dit, ou ne la donne pas ──
+
+test('« Tout arrêter » armé : envoi:lever-pause le dit, et dit qu’envoi:reprendre le lèverait aussi', function () {
+    $pause = jjPauseDeSupervision($this->ws);
+    (new DepotSocleDb)->armerToutArreter($this->ws, 'testeur');
+    [$code, $sortie] = jjLancer('envoi:lever-pause', ['workspace' => $this->ws, 'pause' => $pause, '--auteur' => 'testeur']);
+    expect($code)->toBe(0)->and($sortie)->toContain('ENCORE en pause')->toContain('« Tout arrêter » est armé')->toContain('le lèverait aussi')
+        ->toContain('seulement si l’arrêt n’est plus voulu')->toContain('envoi:reprendre ' . $this->ws)
+        ->and((new DepotSocleDb)->toutArreter($this->ws))->toBeTrue();
+});
+
+test('pause locale globale restante : envoi:sante la nomme et ne donne pas envoi:reprendre', function (bool $arret) {
+    jjPauseDeSupervision($this->ws);
+    $arret && (new DepotSocleDb)->armerToutArreter($this->ws, 'testeur');
+    [, $sortie] = jjLancer('envoi:sante');
+    expect($sortie)->toContain('serveur d’envoi en pause')->toContain('sante:serveur_muet:srv1')->not->toContain('envoi:reprendre ' . $this->ws);
+    $arret && expect($sortie)->toContain('« Tout arrêter » est armé');
+})->with(['sans arrêt général' => [false], 'arrêt général en plus' => [true]]);
+
+// ── Une lecture en panne n'empêche ni la pause critique ni la sonde des autres espaces ──
+
+test('essai à blanc illisible : la supervision pose quand même sa pause critique', function () {
+    Log::spy();
+    app()->instance(ListeFeuVert::class, Mockery::mock(ListeFeuVert::class, fn ($m) => $m->shouldReceive('expirationEssaiABlanc')->andThrow(new RuntimeException('lecture en panne'))));
+    app()->forgetInstance(SuperviseurSante::class);
+    $this->reponse = [503, ['erreur' => 'indisponible']];
+    jjSuperviser($this); // premier relevé : début du silence
+    Carbon::setTestNow(now()->addMinutes(5));
+    jjSuperviser($this);
+    Carbon::setTestNow(now()->addMinutes(5));
+    jjSuperviser($this);
+    Carbon::setTestNow(now()->addMinutes(5));
+    jjSuperviser($this);
+    expect(array_column(app(DepotChauffe::class)->pausesActives($this->ws, now()->toDateTimeImmutable()), 'motif'))->toContain('sante:serveur_muet:srv1');
+    Log::shouldHaveReceived('error')->withArgs(fn (string $m) => $m === 'envoi.essai_a_blanc_illisible');
+});
+
+test('consigne de pause illisible : envoi:sante le dit, le journalise et continue', function () {
+    Log::spy();
+    DB::listen(function (): void { // la lecture tombe pour la seule consigne de pause
+        in_array(PauseServeur::class, array_column(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS), 'class'), true) && throw new RuntimeException('lecture en panne');
+    });
+    [$code, $sortie] = jjLancer('envoi:sante');
+    expect($code)->toBe(0, $sortie)->and($sortie)->toContain('état de la pause du serveur illisible');
+    Log::shouldHaveReceived('error')->withArgs(fn (string $m) => $m === 'envoi.consigne_pause_illisible');
 });

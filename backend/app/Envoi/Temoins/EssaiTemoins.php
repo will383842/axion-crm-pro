@@ -143,7 +143,7 @@ final class EssaiTemoins
             $this->pause->consigne($ws),
         ]);
 
-        return $raisons === [] ? 'plafond du jour atteint, réponses en attente de traitement, ou serveur d’envoi qui fait attendre (s’il se dit en pause : envoi:reprendre). Relancer.' : implode(' ; ', $raisons);
+        return $raisons === [] ? 'plafond du jour atteint, réponses en attente de traitement, ou serveur d’envoi qui fait attendre (s’il se dit en pause : envoi:reprendre, qui lève aussi « Tout arrêter »). Relancer.' : implode(' ; ', $raisons);
     }
 
     /**

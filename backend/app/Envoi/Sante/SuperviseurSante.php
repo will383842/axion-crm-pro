@@ -344,7 +344,13 @@ final class SuperviseurSante
      */
     private function constatsEssai(string $ws, DateTimeImmutable $maintenant): array
     {
-        $expire = $this->feuVert?->expirationEssaiABlanc($ws);
+        try {
+            $expire = $this->feuVert?->expirationEssaiABlanc($ws);
+        } catch (Throwable $e) { // ce constat d'attention ne doit jamais empêcher de poser une pause critique
+            Log::error('envoi.essai_a_blanc_illisible', ['workspace_id' => $ws, 'erreur' => $e::class]);
+
+            return [];
+        }
         if ($expire === null || $expire->getTimestamp() - $maintenant->getTimestamp() > 86400) {
             return [];
         }

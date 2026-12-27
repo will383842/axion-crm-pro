@@ -58,8 +58,8 @@ class EnvoiLeverPause extends Command
             $this->warn('Pause(s) encore active(s) pour tout l’espace : ' . implode(', ', $locales) . '. Les lever d’abord.');
         }
         match ($serveur->etat($ws)) {
-            PauseServeur::OUI => $this->error('Le serveur d’envoi est ENCORE en pause : aucun message ne partira. Cette commande ne le reprend pas. ' . PauseServeur::commande($ws)),
-            PauseServeur::INCONNU => $this->error('L’état du serveur d’envoi est INCONNU (dernière commande sans réponse) : il est peut-être encore en pause. ' . PauseServeur::commande($ws)),
+            PauseServeur::OUI => $this->error('Le serveur d’envoi est ENCORE en pause : aucun message ne partira. Cette commande ne le reprend pas. ' . $serveur->geste($ws)),
+            PauseServeur::INCONNU => $this->error('L’état du serveur d’envoi est INCONNU (dernière commande sans réponse) : il est peut-être encore en pause. ' . $serveur->geste($ws)),
             default => null,
         };
     }

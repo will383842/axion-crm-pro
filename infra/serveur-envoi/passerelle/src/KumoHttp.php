@@ -134,18 +134,33 @@ final class KumoHttp implements Kumo
             throw $echec;
         }
         if ($accord) {
-            foreach ($this->appeler('GET', '/api/admin/suspend/v1', []) as $s) {
-                if (! is_array($s) || ! is_string($s['id'] ?? null)) {
-                    throw new \RuntimeException('kumo_liste_inconnue'); // forme inattendue : pas d'accord, l'arrêt reste
-                }
-                if (str_starts_with((string) ($s['tenant'] ?? ''), $ws.'.')) {
-                    $this->appeler('DELETE', '/api/admin/suspend/v1', ['id' => $s['id']]);
-                    $n++;
-                }
+            $listees = $this->suspensionsListees($ws);
+            foreach ($listees as $id) {
+                $this->appeler('DELETE', '/api/admin/suspend/v1', ['id' => $id]);
+                $n++;
+            }
+            if ($listees !== [] && $this->suspensionsListees($ws) !== []) {
+                throw new \RuntimeException('suspension_restante'); // le 200 ne suffit pas : pas d'accord, l'arrêt reste
             }
         }
 
         return ['levees' => $n];
+    }
+
+    /** @return list<string> identifiants des suspensions de CET espace que le moteur applique, d'après sa propre liste */
+    private function suspensionsListees(string $ws): array
+    {
+        $ids = [];
+        foreach ($this->appeler('GET', '/api/admin/suspend/v1', []) as $s) {
+            if (! is_array($s) || ! is_string($s['id'] ?? null)) {
+                throw new \RuntimeException('kumo_liste_inconnue'); // forme inattendue : pas d'accord, l'arrêt reste
+            }
+            if (str_starts_with((string) ($s['tenant'] ?? ''), $ws.'.')) {
+                $ids[] = $s['id'];
+            }
+        }
+
+        return $ids;
     }
 
     /** @param array<string,mixed> $p @return array<string,mixed> */

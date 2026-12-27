@@ -16,7 +16,7 @@ interface CibleServeur {
   type: 'etiquette' | 'audience' | 'liste' | 'carnet';
   reference: string;
   libelle: string;
-  total: number;
+  total: number | null;
   joignables: number | null;
   provisoire?: boolean;
 }
@@ -69,6 +69,15 @@ describe('B8-E — assistant : audience dans l’adresse et joignables vrais', (
     await new Promise((r) => setTimeout(r, 150));
     expect(trace.estimations).toBe(1);
     expect(trace.audiences).toContain('12');
+  });
+
+  it('nombre non compté : la cible reste proposée et se choisit, sans « 0 » ni « null »', async () => {
+    const { surcharges } = serveur([AUTRE, { type: 'etiquette', reference: 'zz-repandue', libelle: 'Étiquette répandue', total: null, joignables: null }]);
+    await ouvrir(CHEMIN, surcharges);
+    const choix = await screen.findByRole('radio', { name: /Étiquette répandue/ });
+    expect(choix.closest('label')).toHaveTextContent(/^Étiquette répandueNombre de membres non calculé$/);
+    fireEvent.click(choix);
+    expect(choix).toBeChecked();
   });
 
   it('audience inconnue : aucune cible cochée, aucun message d’erreur', async () => {

@@ -565,6 +565,9 @@ class ContactsHubController extends ConsoleController
                         $p->orWhere('email', 'ilike', addcslashes($term, '\\%_') . '%');
                     }
                 });
+                // `OFFSET 0` ne change aucune ligne : il fait lire les personnes de chaque fiche parcourue (index), au lieu de chercher
+                // d'abord le mot dans les 1,3 million de contacts. Un terme fréquent trouve ses 50 fiches bien avant.
+                $c->offset(0);
             });
         });
     }

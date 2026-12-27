@@ -152,6 +152,21 @@ final class ArretDurableTest extends PasserelleTestCase
         $this->assertSame('503 espace_en_pause', $this->injection());
     }
 
+    public function test_verrou_impossible_a_ouvrir_la_pause_suspend_quand_meme_et_la_reprise_echoue(): void
+    {
+        $verrou = $this->fichier.'.'.self::WS_A.'.verrou';
+        mkdir($verrou); // un dossier à sa place : l'ouverture échoue
+        try {
+            $this->assertSame(502, $this->ordonner('pause')->statut); // à renvoyer, comme « verrou pris »
+            $this->assertSame(['pause'], array_column($this->kumo->appels, 'operation'));
+            $this->assertSame(503, $this->ordonner('reprise')->statut);
+            $this->assertCount(1, $this->kumo->appels); // le moteur n'a rien reçu
+            $this->assertSame(self::A_SEUL, $this->etat());
+        } finally {
+            rmdir($verrou);
+        }
+    }
+
     public function test_la_passerelle_redemarre_seule_et_les_espaces_sont_separes(): void
     {
         $this->ordonner('pause');

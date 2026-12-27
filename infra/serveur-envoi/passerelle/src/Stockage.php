@@ -546,15 +546,13 @@ SQL);
         });
     }
 
-    /** @return resource|null verrou de l'espace pour les appels pause/reprise du moteur ; null s'il est pris. Rendu si le processus meurt. */
+    /** @return resource|null verrou de l'espace pour les appels pause/reprise du moteur ; null s'il est pris, ou si son fichier ne s'ouvre pas
+     *  (une pause suspend alors quand même, une reprise échoue). Rendu si le processus meurt. */
     public function verrouArret(string $ws)
     {
-        $h = fopen($this->fichier.'.'.$ws.'.verrou', 'c');
-        if ($h === false) {
-            throw new \RuntimeException('verrou_impossible');
-        }
+        $h = @fopen($this->fichier.'.'.$ws.'.verrou', 'c');
 
-        return flock($h, LOCK_EX | LOCK_NB) ? $h : null;
+        return $h !== false && flock($h, LOCK_EX | LOCK_NB) ? $h : null;
     }
 
     /** Vrai si l'identifiant a été retiré dans cet espace depuis moins de RETENTION_RETRAITS. Jamais lu dans un autre espace. */

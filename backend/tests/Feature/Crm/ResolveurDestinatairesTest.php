@@ -254,6 +254,22 @@ test('API — l aperçu d une audience enregistrée : chiffres pour tous, adress
     expect($masque->getContent())->not->toContain('accueil@zz-maison.example.invalid');
 });
 
+test('API — fonction de recherche absente (code servi avant la migration) : erreur générique, ni texte de la base ni valeur liée', function () {
+    config(['app.debug' => false]); // comme en production : le gestionnaire général rend un 500 générique
+    $this->seed(PermissionsAndRolesSeeder::class);
+    $criteres = ['all' => [['field' => 'tags', 'op' => 'contains_any', 'value' => ['zz-cible']]]];
+    $audience = (int) DB::table('email_audiences')->insertGetId(['workspace_id' => $this->ws, 'name' => 'ZZ Audience', 'criteria' => json_encode($criteres), 'destinataires_mode' => R::GENERIQUE]);
+    $this->actingAs(rdCompte($this->ws, 'operator'));
+    foreach ([['GET', "/api/v1/audiences/{$audience}/destinataires", []], ['POST', '/api/v1/audiences/apercu-destinataires', ['criteria' => $criteres, 'destinataires_mode' => R::GENERIQUE]]] as [$methode, $uri, $corps]) {
+        DB::beginTransaction(); // l'erreur attendue ne met en panne que ce point de reprise
+        DB::statement('DROP FUNCTION public.contacts_portant_adresse');
+        $r = $this->json($methode, $uri, $corps);
+        DB::rollBack();
+        expect($r->status())->toBeGreaterThanOrEqual(500)->and($r->json('message'))->toBeString()->not->toBeEmpty()
+            ->and($r->getContent())->not->toMatch('/SQLSTATE|SELECT|contacts_portant|example\.invalid/i')->not->toContain($this->ws);
+    }
+});
+
 test('API — le réglage s enregistre (fonctions comprises) et l aperçu non enregistré le suit', function () {
     $this->seed(PermissionsAndRolesSeeder::class);
     $this->actingAs(rdCompte($this->ws, 'operator'));

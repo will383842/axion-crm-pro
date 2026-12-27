@@ -68,6 +68,7 @@ describe('B8-B — liste : pastille « Bloquée » et raison en texte', () => {
     expect(within(ligne('Camp un')).getByText('Retenue')).toBeInTheDocument();
     expect(ligne('Camp un')).toHaveTextContent('La cible est indisponible.');
     expect(phraseBlocage('cible_indisponible')).not.toBe(PHRASE_BLOCAGE_GENERIQUE);
+    expect(phraseBlocage('cible_indisponible')).not.toMatch(/indisponible|vide/); // une seule personne en doute suffit
   });
 
   it('blocage nul : aucune pastille ni phrase', async () => {

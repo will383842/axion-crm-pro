@@ -565,6 +565,98 @@ test('JJ-A cible indisponible : un seul avertissement par campagne et par cycle,
         ->and(DB::table('envoi_inscriptions')->where('id', $ins)->value('derniere_erreur'))->toBeNull();
 });
 
+// ── 2e relecture de la #1333 : le doute né d'une fusion ou de son annulation retient ─────────────────────────────
+
+/** Annule la dernière fusion en cours de l'espace. */
+function rr5Defusionner(string $ws): void
+{
+    app(FusionFiches::class)->annuler($ws, (int) DB::table('fusions_fiches')->where('workspace_id', $ws)->whereNull('annulee_at')->max('id'));
+}
+
+test('JJ-G1 segment : une fusion sans aucun retrait mêle une ligne « entreprise seule » et une ligne nommée, personne n’est arrêté', function (bool $seuleEstGardee) {
+    [[$gardee, $cGarde], [$absorbee, $cAbsorbe]] = rr5Deux($this, 'jj25');
+    // Inscrit grâce à la ligne « entreprise seule » de sa fiche ; l'autre fiche a sa personne nommée.
+    rr5Cible($this, 'audience', (string) rr5Segment($this->ws, ...($seuleEstGardee ? [[$gardee, null], [$absorbee, $cAbsorbe]] : [[$absorbee, null], [$gardee, $cGarde]])));
+    [$seule, $nommee] = $seuleEstGardee ? [[$gardee, $cGarde], [$absorbee, $cAbsorbe]] : [[$absorbee, $cAbsorbe], [$gardee, $cGarde]];
+    expect(rr5Ou($this, ...$seule))->toBe(AppartenanceCible::DEDANS);
+    rr5Fusionner($this->ws, $gardee, $absorbee);
+
+    expect(rr5Ou($this, ...$seule))->toBe(AppartenanceCible::ILLISIBLE)->and(rr5Ou($this, ...$nommee))->toBe(AppartenanceCible::DEDANS);
+})->with(['la gardée est seule' => true, 'l’absorbée est seule' => false]);
+
+test('JJ-G2 segment : fiche fusionnée dont aucune fiche n’est plus dans le segment, le retrait est certain', function () {
+    [[$gardee, $cGarde], [$absorbee, $cAbsorbe]] = rr5Deux($this, 'jj26');
+    rr5Cible($this, 'audience', (string) rr5Segment($this->ws, [F::fiche($this->ws, 'ZZ Autre membre'), null]));
+    rr5Fusionner($this->ws, $gardee, $absorbee);
+
+    expect(rr5Ou($this, $gardee, $cGarde))->toBe(AppartenanceCible::RETIREE)->and(rr5Ou($this, $absorbee, $cAbsorbe))->toBe(AppartenanceCible::RETIREE);
+});
+
+test('JJ-G3 fusion annulée après l’inscription : la personne rendue à sa fiche est retenue, ni arrêtée ni servie par la fiche gardée', function (string $type, bool $gardeeReste) {
+    [[$gardee], [$absorbee, $cAbsorbe]] = rr5Deux($this, 'jj27');
+    $liste = rr5Liste($this->ws);
+    $tag = F::tag($this->ws, 'zz-jj-annulee');
+    rr5Cible($this, $type, $type === 'liste' ? (string) $liste : 'zz-jj-annulee');
+    foreach ([$gardee, $absorbee, F::fiche($this->ws, 'ZZ Autre membre')] as $e) {
+        rr5Membre($this->ws, $liste, $e);
+        F::lier($this->ws, $e, $tag);
+    }
+    rr5Fusionner($this->ws, $gardee, $absorbee);
+    expect(rr5Ou($this, $gardee, $cAbsorbe))->toBe(AppartenanceCible::DEDANS); // inscrite sous la fiche gardée
+    rr5Defusionner($this->ws);
+    expect((int) DB::table('contacts')->where('id', $cAbsorbe)->value('company_id'))->toBe($absorbee);
+
+    $retiree = $gardeeReste ? $absorbee : $gardee;
+    DB::table('listes_manuelles_membres')->where('liste_id', $liste)->where('company_id', $retiree)->update(['retire_le' => now()]);
+    DB::table('company_tag')->where('tag_id', $tag)->where('company_id', $retiree)->delete();
+
+    expect(rr5Ou($this, $gardee, $cAbsorbe))->toBe(AppartenanceCible::ILLISIBLE);
+})->with(['liste', 'etiquette'])->with(['sa fiche est retirée' => true, 'la gardée est retirée' => false]);
+
+test('JJ-G4 deux fusions en chaîne annulées : retenue aussi ; un changement d’entreprise, ou une fusion d’un autre espace, n’y fait rien', function () {
+    [[$b], [$a, $cA]] = rr5Deux($this, 'jj28');
+    [[$c, $cC]] = rr5Deux($this, 'jj29');
+    rr5Cible($this, 'tous', 'tous');
+    rr5Fusionner($this->ws, $b, $a);
+    rr5Fusionner($this->ws, $c, $b);
+    expect(rr5Ou($this, $c, $cA))->toBe(AppartenanceCible::DEDANS);
+    rr5Defusionner($this->ws);
+    rr5Defusionner($this->ws);
+    expect(rr5Ou($this, $c, $cA))->toBe(AppartenanceCible::ILLISIBLE);
+
+    $ailleurs = F::fiche($this->ws, 'ZZ Nouvelle entreprise');
+    DB::table('contacts')->where('id', $cC)->update(['company_id' => $ailleurs]);
+    DB::table('fusions_fiches')->insert(['workspace_id' => F::espace(), 'garde_id' => $c, 'absorbee_id' => $ailleurs, 'motif' => Rapprochement::NOM_CP,
+        'mode' => FusionFiches::MODE_MANUEL, 'absorbee_supprimee_le' => now(), 'annulee_at' => now()]);
+    expect(rr5Ou($this, $c, $cC))->toBe(AppartenanceCible::DEDANS);
+});
+
+test('JJ-G5 une seule personne retenue par un doute : l’écran la compte sans dire la cible indisponible ; un départ depuis la retenue efface la raison', function () {
+    $segment = rr5Segment($this->ws);
+    rr5Cible($this, 'audience', (string) $segment);
+    [[$gardee, , $douteuse], [$absorbee, $cAbsorbe, $nommee]] = rr5Deux($this, 'jj30');
+    DB::table('audience_members')->insert([
+        ['workspace_id' => $this->ws, 'audience_id' => $segment, 'company_id' => $gardee, 'contact_id' => null],
+        ['workspace_id' => $this->ws, 'audience_id' => $segment, 'company_id' => $absorbee, 'contact_id' => $cAbsorbe],
+    ]);
+    DB::table('envoi_domaines')->update(['achete_le' => now()->subYear()]);
+    rr5Fusionner($this->ws, $gardee, $absorbee);
+
+    ($this->seq)()->executer($this->ws, $this->lundi);
+
+    expect(rr5Statut($douteuse))->toBe(['active', null])->and(rr5Messages($douteuse))->toBe(0)->and(rr5Statut($nommee))->toBe(['terminee', null]);
+    $campagne = (string) DB::table('envoi_sequences')->where('id', $this->sid)->value('campagne_id');
+    $blocage = function (string $depart) use ($campagne, $nommee): ?array {
+        DB::table('envoi_messages')->where('inscription_id', $nommee)->update(['maj_le' => $this->lundi->modify($depart)->format('c')]);
+
+        return app(RaisonBlocage::class)->pour($this->ws, DB::table('envoi_campagnes')->where('id', $campagne)->get()->all())[$campagne];
+    };
+    $dit = $blocage('-1 hour');
+    expect($dit['code'])->toBe('cible_indisponible')->and($dit['message'])->toContain('1 personne')->toContain('fusion de fiches')->toContain('Personne n’est arrêté')
+        ->not->toContain('indisponible ou vide')->and(mb_strlen($dit['message']))->toBeLessThanOrEqual(300);
+    expect($blocage('+0 hour'))->toBeNull()->and($blocage('+1 hour'))->toBeNull();
+});
+
 test('JJ-E erreur ou délai SQL au contrôle du départ : l’inscription reste active, aucun appel au serveur pour elle, les autres campagnes continuent', function (string $panne) {
     $enPanne = rr5Liste($this->ws);
     rr5Cible($this, 'liste', (string) $enPanne);

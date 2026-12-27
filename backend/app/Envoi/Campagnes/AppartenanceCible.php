@@ -12,7 +12,8 @@ use Illuminate\Support\Facades\DB;
  * Quelques lectures indexées par départ, aucune écriture. À appeler DANS le contexte de l'espace.
  *
  *  - RETIREE : seulement un retrait CERTAIN (arrêt, suite de messages comprise).
- *  - ILLISIBLE : au doute on retient sans arrêter (liste à la corbeille, segment inactif ou en recalcul, cible vidée ou inconnue).
+ *  - ILLISIBLE : au doute on retient sans arrêter (liste à la corbeille, segment inactif ou en recalcul, cible vidée ou inconnue, lignes
+ *    mêlées par une fusion, personne rendue à une autre fiche par l'annulation d'une fusion).
  *  - Une séquence sans campagne n'a pas de cible : DEDANS.
  *
  * Fusions : la fiche absorbée reste à la corbeille avec des lignes actives que personne ne voit ni ne retire. Seule la ligne d'une fiche
@@ -62,7 +63,30 @@ final class AppartenanceCible
             return self::ILLISIBLE;
         }
 
-        return $etat;
+        // Lu aussi avant DEDANS : les lignes lues sont celles d'une fiche qui n'est plus la sienne.
+        return $etat !== self::ILLISIBLE && self::rendueAilleurs($ws, $contactId, $famille) ? self::ILLISIBLE : $etat;
+    }
+
+    /**
+     * Une fusion annulée depuis l'inscription a-t-elle rendu la personne à une fiche hors de la famille ? Au départ courant, une lecture par clé.
+     * Le journal des fusions de l'espace n'est lu (une fois, en remontant les chaînes) que si la personne a changé d'entreprise : ses lignes
+     * annulées n'ont pas d'index. Hors de la famille, tout chemin passe par une fusion annulée. Sans chemin : simple changement d'entreprise.
+     */
+    private static function rendueAilleurs(string $ws, int $contactId, string $famille): bool
+    {
+        return DB::selectOne(
+            'SELECT 1 AS x FROM contacts c WHERE c.workspace_id = ? AND c.id = ? AND c.company_id <> ALL(?::bigint[]) AND EXISTS (
+                WITH RECURSIVE liens AS MATERIALIZED (
+                    SELECT garde_id AS de, absorbee_id AS vers FROM fusions_fiches WHERE workspace_id = ?
+                    UNION ALL
+                    SELECT absorbee_id, garde_id FROM fusions_fiches WHERE workspace_id = ?
+                ), fiche(id) AS (
+                    SELECT c.company_id
+                    UNION
+                    SELECT l.vers FROM fiche f JOIN liens l ON l.de = f.id
+                ) SELECT 1 FROM fiche WHERE id = ANY(?::bigint[]))',
+            [$ws, $contactId, $famille, $ws, $ws, $famille],
+        ) !== null;
     }
 
     /** La personne retirée l'emporte sur son entreprise restée dans la liste. Un retrait y laisse toujours sa trace (`retire_le`) : sans trace, au doute, on retient. */
@@ -118,14 +142,17 @@ final class AppartenanceCible
                     EXISTS (SELECT 1 FROM audience_members WHERE workspace_id = ? AND audience_id = ? AND contact_id = ANY(?::bigint[]))
                  OR EXISTS (SELECT 1 FROM audience_members WHERE workspace_id = ? AND audience_id = ? AND company_id = ANY(?::bigint[])
                              GROUP BY company_id HAVING count(contact_id) = 0) AS dedans,
+                    EXISTS (SELECT 1 FROM audience_members WHERE workspace_id = ? AND audience_id = ? AND company_id = ANY(?::bigint[])) AS famille_presente,
                     EXISTS (SELECT 1 FROM contacts c JOIN companies o ON o.id = c.company_id AND o.workspace_id = c.workspace_id AND o.deleted_at IS NULL
                              WHERE c.workspace_id = ? AND c.id = ANY(?::bigint[]) AND c.deleted_at IS NULL) AS retrouvee',
-            [$ws, $segment, $ws, $segment, $ws, $segment, $personnes, $ws, $segment, $famille, $ws, $personnes],
+            [$ws, $segment, $ws, $segment, $ws, $segment, $personnes, $ws, $segment, $famille, $ws, $segment, $famille, $ws, $personnes],
         );
 
         return match (true) {
             $l === null || ! $l->lisible => self::ILLISIBLE,
             $l->dedans => self::DEDANS,
+            // La fusion a mêlé une ligne « entreprise seule » et des lignes nommées : la première a pu cesser de valoir sans aucun retrait.
+            $fusionnee && $l->famille_presente => self::ILLISIBLE,
             // Personne restée sur une fiche absorbée, sans homonyme lié (fusion ancienne) : le segment la nomme peut-être sous un autre identifiant.
             default => $l->peuplee && ($l->retrouvee || ! $fusionnee) ? self::RETIREE : self::ILLISIBLE,
         };

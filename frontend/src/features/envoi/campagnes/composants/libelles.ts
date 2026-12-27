@@ -39,7 +39,7 @@ export const PHRASES_BLOCAGE: Record<string, string> = {
   domaine_non_regle: 'un domaine d’envoi n’est pas réglé',
   domaine_reserve_clients: 'tous les domaines de prospection sont réservés aux clients',
   sequence_en_pause: 'séquence en pause',
-  cible_indisponible: 'la cible est indisponible ou vide',
+  cible_indisponible: 'la présence dans la cible est à vérifier',
   domaine_trop_recent: 'le domaine d’envoi est trop récent',
   reports_passerelle: 'le serveur d’envoi reporte les messages',
   envois_reportes: 'les messages sont reportés',

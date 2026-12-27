@@ -119,11 +119,11 @@ final class RaisonBlocage
                                          WHERE j.workspace_id = c.workspace_id AND j.sequence_id = c.sequence_id AND y.statut = 'envoye'
                                            AND (y.maj_le AT TIME ZONE 'Europe/Paris')::date >= (x.maj_le AT TIME ZONE 'Europe/Paris')::date)
                       ORDER BY x.maj_le DESC, x.id LIMIT 1) AS report,
-                    -- Retenues faute de cible lisible (`Sequenceur`), si rien n'est parti depuis.
-                    (SELECT min(i.prochaine_echeance) FROM envoi_inscriptions i
+                    -- Retenues au doute sur la cible (`Sequenceur`), si rien n'est parti depuis : le dernier départ est lu UNE fois, pas par inscription.
+                    (SELECT CASE WHEN count(*) > 0 THEN json_build_array(count(*), min(i.prochaine_echeance)) END FROM envoi_inscriptions i
                       WHERE i.workspace_id = c.workspace_id AND i.sequence_id = c.sequence_id AND i.statut = 'active' AND i.derniere_erreur = ?
-                        AND NOT EXISTS (SELECT 1 FROM envoi_inscriptions j JOIN envoi_messages y ON y.workspace_id = j.workspace_id AND y.inscription_id = j.id
-                                         WHERE j.workspace_id = c.workspace_id AND j.sequence_id = c.sequence_id AND y.statut = 'envoye' AND y.maj_le >= i.derniere_erreur_le)) AS cible_indisponible
+                        AND ((SELECT max(y.maj_le) FROM envoi_inscriptions j JOIN envoi_messages y ON y.workspace_id = j.workspace_id AND y.inscription_id = j.id
+                               WHERE j.workspace_id = c.workspace_id AND j.sequence_id = c.sequence_id AND y.statut = 'envoye') >= i.derniere_erreur_le) IS NOT TRUE) AS cible_indisponible
                FROM envoi_campagnes c LEFT JOIN envoi_campagnes_materialisations m ON m.workspace_id = c.workspace_id AND m.campagne_id = c.id
               WHERE c.workspace_id = ? AND c.id IN (" . self::marques($ids) . ')',
             [AppartenanceCible::MOTIF_ILLISIBLE, $ws, ...$ids],
@@ -199,8 +199,7 @@ final class RaisonBlocage
             } elseif ($c->statut === 'en_cours' && ($dernier[(string) $c->sequence_id] ?? null) === 'pause') {
                 $sortie[$c->id] = ['code' => 'sequence_en_pause', 'message' => 'La séquence de la campagne est en pause : reprenez la campagne pour relancer les envois.'];
             } elseif ($m !== null && $c->statut === 'en_cours' && $m->cible_indisponible !== null) {
-                $sortie[$c->id] = ['code' => AppartenanceCible::MOTIF_ILLISIBLE, 'message' => 'La cible de la campagne est indisponible ou vide (liste à la corbeille, segment inactif ou en calcul, étiquette ou fiche supprimée) : les messages attendent. Personne n’est arrêté.'
-                    . self::nouvelEssai((string) $m->cible_indisponible)];
+                $sortie[$c->id] = ['code' => AppartenanceCible::MOTIF_ILLISIBLE, 'message' => self::messageCible((string) $m->cible_indisponible)];
             } elseif ($m !== null && ($jeune = self::domaineTropRecent($m)) !== null) {
                 $sortie[$c->id] = ['code' => 'domaine_trop_recent', 'message' => $jeune];
             } elseif ($m !== null && $c->statut === 'en_cours' && $m->report !== null && config('envoi.reel_actif')) {
@@ -261,6 +260,15 @@ final class RaisonBlocage
         };
 
         return ['code' => 'envois_reportes', 'message' => 'Les derniers messages sont reportés et rien n’est parti depuis : ' . $raison . '.' . $suite . $essai];
+    }
+
+    /** @param  string  $retenues  JSON `[nombre de personnes retenues, premier essai]` : toute la campagne (cible illisible) ou quelques personnes (doute) */
+    private static function messageCible(string $retenues): string
+    {
+        [$n, $echeance] = (array) json_decode($retenues, true) + [0, ''];
+
+        return $n . ((int) $n > 1 ? ' personnes attendent' : ' personne attend') . ' : la présence dans la cible n’est pas certaine. Personne n’est arrêté. À vérifier : la liste, le segment, l’étiquette ou la fiche visée (à la corbeille, en calcul ou vide), ou une fusion de fiches récente.'
+            . self::nouvelEssai((string) $echeance);
     }
 
     private static function nouvelEssai(string $echeance): string

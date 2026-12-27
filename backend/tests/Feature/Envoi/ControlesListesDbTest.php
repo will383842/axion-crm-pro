@@ -62,3 +62,17 @@ test('« listé » déjà en pause : pas réécrit à chaque passage ; première
         ->and($depot->enregistrer($r, StatutListe::Liste, 'zen.spamhaus.org', '127.0.0.2', true, $t->modify('+1 minute'), $t->modify('+1 minute')))->toBeFalse()
         ->and($depot->dernierStatut($r))->toBe(StatutListe::Liste);
 });
+
+test('D5 : un contrôle « non listé » réussi retient sa date même si l’état n’a pas changé ; un échec inchangé reste dédoublonné', function () {
+    $ws = espaceListes();
+    $depot = new DepotControlesDb;
+    $r = new Ressource($ws, Ressource::DOMAINE, 'd5.example');
+    $t = new DateTimeImmutable('2026-11-11 14:02:00');
+
+    expect($depot->enregistrer($r, StatutListe::NonListe, '*', null, false, $t))->toBeTrue()
+        ->and($depot->enregistrer($r, StatutListe::NonListe, '*', null, false, $t->modify('+10 minutes')))->toBeTrue()
+        // Passage de chaque minute : pas une ligne par minute pour autant.
+        ->and($depot->enregistrer($r, StatutListe::NonListe, '*', null, false, $t->modify('+11 minutes')))->toBeFalse()
+        ->and($depot->enregistrer($r, StatutListe::NonFiable, 'z.example', 'erreur_dns', false, $t->modify('+12 minutes')))->toBeTrue()
+        ->and($depot->enregistrer($r, StatutListe::NonFiable, 'z.example', 'erreur_dns', false, $t->modify('+22 minutes')))->toBeFalse();
+});

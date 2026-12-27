@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\FeuVert\DepotPreuves;
+use App\Envoi\FeuVert\RaisonsDeRetenue;
 use App\Envoi\Temoins\EssaiTemoins;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -16,7 +17,7 @@ class EnvoiTemoinsEnvoyer extends Command
 
     protected $description = 'Envoie le message d\'essai du jour à chaque témoin actif, et à eux seuls (un par témoin et par jour ; local, journalisé, jamais par API)';
 
-    public function handle(EssaiTemoins $essai, DepotSocle $depot): int
+    public function handle(EssaiTemoins $essai, DepotSocle $depot, RaisonsDeRetenue $raisons): int
     {
         $ws = strtolower((string) $this->argument('workspace')); // la RLS compare du texte
         if (! Str::isUuid($ws) || ! DB::table('workspaces')->where('id', $ws)->whereNull('deleted_at')->exists()) {
@@ -36,6 +37,9 @@ class EnvoiTemoinsEnvoyer extends Command
         $this->table(['Fournisseur', 'État', 'Détail'], array_map(array_values(...), $bilan));
         $servis = ($etats[EssaiTemoins::ENVOYE] ?? 0) + ($etats[EssaiTemoins::DEJA] ?? 0);
         if ($bilan === [] || $servis < count($bilan)) {
+            foreach ($raisons->pour($ws) as $raison) { // en entier ici : une colonne du tableau n'y suffit pas
+                $this->error('À corriger : ' . $raison);
+            }
             $this->error("{$servis} témoin(s) servi(s) sur " . count($bilan) . '. Corriger, puis relancer : un témoin déjà servi aujourd’hui ne reçoit pas deux fois.');
 
             return self::FAILURE;

@@ -91,7 +91,7 @@ class PresseEnvoisController extends ApiController
         $total = (clone $query)->count();
 
         $lignes = $query
-            ->orderByRaw('coalesce(occurred_at, created_at) DESC')
+            ->orderByRaw('coalesce(occurred_at, created_at) DESC')->orderByDesc('id')
             ->forPage($page, $perPage)
             ->get(['id', 'kind', 'title', 'content', 'occurred_at', 'created_at', 'subject_type', 'subject_id'])
             ->all();

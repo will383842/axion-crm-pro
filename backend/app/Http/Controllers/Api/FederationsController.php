@@ -557,6 +557,8 @@ class FederationsController extends ApiController
             // la consigne. Retiré, comme une coordonnée, pour qui n'a pas le
             // droit de voir les coordonnées.
             'partenariat_note' => MasquageCoordonnees::requis() ? null : $l->partenariat_note,
+            'partenariat_note_masquee' => MasquageCoordonnees::requis(),
+            'partenariat_note_presente' => trim((string) $l->partenariat_note) !== '',
             'ascendants' => $ascendants,
             'antennes' => $antennes,
             'contacts' => $contacts,

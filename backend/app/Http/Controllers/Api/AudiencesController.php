@@ -121,23 +121,33 @@ class AudiencesController extends ApiController
         // sans en-tete `If-Match`, le comportement historique ne change pas, ce
         // qui evite de casser les clients existants. Mais le client qui l'envoie
         // est desormais protege ICI AUSSI.
-        // `If-Match` : la version saisie ; `updated_at` dans le corps : la ligne entière, comme avant.
-        $this->refuserSiVersionPerimee($request, $request->hasHeader('If-Match') ? $this->etatSaisi($audience) : $audience);
+        // Ligne verrouillée de la lecture de la version à l'écriture : deux enregistrements simultanés ne passent pas tous les deux.
+        $refus = DB::transaction(function () use ($request, &$audience): ?JsonResponse {
+            $audience = EmailAudience::query()->whereKey($audience->getKey())->lockForUpdate()->firstOrFail();
 
-        $data = $request->validate([
-            'name' => ['sometimes', 'required', 'string', 'max:160'],
-            'description' => ['sometimes', 'nullable', 'string', 'max:1000'],
-            'criteria' => ['sometimes', 'required', 'array'],
-            'is_active' => ['sometimes', 'boolean'],
-            'auto_refresh' => ['sometimes', 'boolean'],
-        ] + StoreEmailAudienceRequest::reglesDestinataires());
-        if (array_key_exists('criteria', $data) && ($refus = self::refusCriteres($data['criteria'])) !== null) {
+            // `If-Match` : la version saisie ; `updated_at` dans le corps : la ligne entière, comme avant.
+            $this->refuserSiVersionPerimee($request, $request->hasHeader('If-Match') ? $this->etatSaisi($audience) : $audience);
+
+            $data = $request->validate([
+                'name' => ['sometimes', 'required', 'string', 'max:160'],
+                'description' => ['sometimes', 'nullable', 'string', 'max:1000'],
+                'criteria' => ['sometimes', 'required', 'array'],
+                'is_active' => ['sometimes', 'boolean'],
+                'auto_refresh' => ['sometimes', 'boolean'],
+            ] + StoreEmailAudienceRequest::reglesDestinataires());
+            if (array_key_exists('criteria', $data) && ($refus = self::refusCriteres($data['criteria'])) !== null) {
+                return $refus;
+            }
+            $audience->update(self::reglageAEcrire($data) + array_diff_key($data, array_flip([
+                'destinataires_mode', 'destinataires_fonctions',
+                'destinataires_personnes_listees', 'destinataires_avec_adresses_partagees',
+            ])));
+
+            return null;
+        });
+        if ($refus !== null) {
             return $refus;
         }
-        $audience->update(self::reglageAEcrire($data) + array_diff_key($data, array_flip([
-            'destinataires_mode', 'destinataires_fonctions',
-            'destinataires_personnes_listees', 'destinataires_avec_adresses_partagees',
-        ])));
 
         // ⚠️ L'EN-TETE `ETag` PORTE LE JETON DE L'ETAT D'APRES.
         //

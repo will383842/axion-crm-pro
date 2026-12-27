@@ -42,6 +42,8 @@ final class MasquageCoordonnees
 {
     public const PERMISSION = 'contacts.view_pii';
 
+    public const MESSAGE_MASQUE = 'Cette coordonnée est masquée : laissez-la telle quelle, ou saisissez-la en entier.';
+
     /**
      * Les colonnes JSON qui portent des coordonnées ou une empreinte
      * d'adresse, à des EMPLACEMENTS CONNUS (relecture de la PR #261, S1 et
@@ -168,6 +170,50 @@ final class MasquageCoordonnees
         }
 
         return mb_substr($valeur, 0, 4) . str_repeat('*', max(1, $longueur - 6)) . mb_substr($valeur, -2);
+    }
+
+    /**
+     * Ce qu'un compte masqué RENVOIE tel qu'il l'a reçu n'est pas une saisie : ces champs sont retirés de l'enregistrement, pour que le masque
+     * (ou le vide d'un lien masqué) ne remplace jamais la donnée. Une valeur retapée en entier reste une correction.
+     *
+     * @param  array<string, mixed>  $saisie
+     * @param  array<string, mixed>  $enBase  les valeurs actuelles, en clair
+     * @return array<string, mixed>
+     */
+    public static function sansRenvoisMasques(array $saisie, array $enBase): array
+    {
+        if (! self::requis()) {
+            return $saisie;
+        }
+        foreach (['email' => self::email(...), 'email_generic' => self::email(...), 'phone' => self::telephone(...)] as $champ => $masque) {
+            if (isset($saisie[$champ], $enBase[$champ]) && $saisie[$champ] === $masque(self::enTexte($enBase[$champ]))) {
+                unset($saisie[$champ]);
+            }
+        }
+        if (array_key_exists('linkedin_url', $saisie) && $saisie['linkedin_url'] === null && self::aMasquer('linkedin_url', $enBase['linkedin_url'] ?? null, (bool) ($enBase['personne'] ?? false))) {
+            unset($saisie['linkedin_url']);
+        }
+
+        return $saisie;
+    }
+
+    /**
+     * Après {@see self::sansRenvoisMasques()} : un masque qui ne correspond plus à la valeur actuelle est refusé, jamais enregistré.
+     *
+     * @param  array<string, mixed>  $saisie
+     */
+    public static function porteUnMasque(array $saisie): bool
+    {
+        if (! self::requis()) {
+            return false;
+        }
+        foreach (['email', 'email_generic', 'phone'] as $champ) {
+            if (is_string($saisie[$champ] ?? null) && str_contains($saisie[$champ], '**')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** Un texte, sans les profils LinkedIn de personnes qu'il contient. */

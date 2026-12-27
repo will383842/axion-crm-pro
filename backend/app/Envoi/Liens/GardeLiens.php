@@ -16,6 +16,13 @@ use Illuminate\Support\Facades\Log;
 final class GardeLiens
 {
     /**
+     * @param  ?string  $espaceDEssai  espace FICTIF de l'essai à blanc, et lui seul : ses hôtes ne passent jamais par la surveillance ni par la sonde, leur
+     *                                 état n'y est donc pas lu. Le contenu des liens, lui, reste contrôlé. Porté par cette instance : aucun réglage du
+     *                                 processus ne change, un vrai espace n'est jamais dispensé.
+     */
+    public function __construct(private readonly ?string $espaceDEssai = null) {}
+
+    /**
      * @param  array<string, string>  $variables
      *
      * @throws RefusContenu
@@ -24,7 +31,7 @@ final class GardeLiens
     {
         $presents = ControleurLiens::hotesDuMessage($brut);
         $depot = new DepotHotesLiens;
-        $etat = $depot->etat($ws, $presents['liens'], $presents['nus']);
+        $etat = $this->espaceDEssai === $ws ? DepotHotesLiens::ETAT_VIDE : $depot->etat($ws, $presents['liens'], $presents['nus']);
         // Un hôte injoignable reste « vu » : sinon il sort des contrôles après 90 jours et son retour n'est jamais constaté.
         $aSuivre = array_values(array_unique([...$etat['a_verifier'], ...$etat['injoignables']]));
         // Les hôtes muets qui retiennent ce message : tous en « bloquer », le seul lien de désinscription en « avertir ».

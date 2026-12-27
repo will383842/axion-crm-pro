@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * B8-A — « campagne bloquée, pourquoi ». LECTURE SEULE : aucune écriture, aucun geste. À appeler DANS un `WorkspaceContext::run`.
  * Une campagne `programmee`, `en_cours` ou `en_pause` reçoit au plus UNE raison, la première vraie dans cet ordre fermé :
- * reglage_non_applique, preparation_bloquee, aucun_destinataire, segment_incomplet, frein_arret_general, frein_pause_automatique, domaine_non_regle, domaine_reserve_clients, sequence_en_pause.
+ * reglage_non_applique, preparation_bloquee, aucun_destinataire, segment_incomplet, frein_arret_general, frein_pause_automatique, domaine_non_regle, domaine_reserve_clients, sequence_en_pause, domaine_trop_recent, reports_passerelle, envois_reportes.
  * Tout autre statut : null. Un nombre CONSTANT de requêtes par page (matérialisations, derniers gestes, freins : une lecture chacun).
  * Aucune adresse, aucun nom de personne dans les messages.
  */
@@ -50,6 +50,17 @@ final class RaisonBlocage
         'boites_plusieurs_domaines' => 'Les boîtes choisies sont sur plusieurs domaines : une campagne part d’un seul domaine.',
         'boites_domaine_non_prospection' => 'Le domaine des boîtes choisies n’est pas un domaine de prospection.',
         'boites_domaine_reserve' => 'Le domaine des boîtes choisies est réservé aux clients : aucune prospection n’en part.',
+    ];
+
+    private const MESSAGES_REPORT = [
+        EnvoiAutorise::DOMAINE_DNS_NON_VERIFIE => 'le contrôle DNS du jour du domaine d’envoi n’est pas fait ou n’est pas vert',
+        EnvoiAutorise::DOMAINE_LISTE_NOIRE => 'le domaine d’envoi est sur une liste noire ou en pause',
+        EnvoiAutorise::IP_LISTE_NOIRE => 'une adresse IP d’envoi est sur une liste noire',
+        EnvoiAutorise::DOMAINE_INCONNU => 'le domaine d’envoi n’est pas déclaré',
+        EnvoiAutorise::DOMAINE_AUTRE_FLUX => 'le domaine d’envoi n’est pas un domaine de prospection',
+        EnvoiAutorise::ENTITE_ABSENTE => 'l’entité légale de l’expéditeur manque',
+        EnvoiAutorise::SEGMENT_FERME => 'ce type de public n’est pas ouvert à la prospection',
+        EnvoiAutorise::VERDICT_ABSENT => 'les adresses ne sont pas encore vérifiées',
     ];
 
     /** Interrupteur de code lu par une méthode (et non par une constante dans un `if`) : passe à vrai quand le transport applique boîtes et plafond. */
@@ -90,7 +101,18 @@ final class RaisonBlocage
             "SELECT c.id AS campagne_id, m.etat, m.motif, m.compteurs->>'inscrits' AS inscrits,
                     (SELECT json_agg(json_build_array(x.id, b.adresse, d.nom, d.flux)) FROM unnest(c.boites) AS x(id)
                        LEFT JOIN envoi_boites b ON b.workspace_id = c.workspace_id AND b.id = x.id
-                       LEFT JOIN envoi_domaines d ON d.workspace_id = c.workspace_id AND lower(d.nom) = lower(split_part(b.adresse::text, '@', 2))) AS boites
+                       LEFT JOIN envoi_domaines d ON d.workspace_id = c.workspace_id AND lower(d.nom) = lower(split_part(b.adresse::text, '@', 2))) AS boites,
+                    (SELECT json_agg(json_build_array(lower(d.nom), d.flux, d.achete_le,
+                            EXISTS (SELECT 1 FROM envoi_boites b WHERE b.workspace_id = d.workspace_id AND b.etat = 'active' AND lower(split_part(b.adresse::text, '@', 2)) = lower(d.nom))) ORDER BY d.id)
+                       FROM envoi_domaines d WHERE d.workspace_id = c.workspace_id) AS domaines,
+                    (SELECT lower(split_part(b.adresse::text, '@', 2)) FROM envoi_inscriptions i JOIN envoi_boites b ON b.workspace_id = i.workspace_id AND b.id = i.boite_id
+                      WHERE i.workspace_id = c.workspace_id AND i.sequence_id = c.sequence_id ORDER BY i.inscrite_le, i.id LIMIT 1) AS domaine_sequence,
+                    (SELECT json_build_array(x.refus, i.prochaine_echeance) FROM envoi_inscriptions i JOIN envoi_messages x ON x.workspace_id = i.workspace_id AND x.inscription_id = i.id AND x.etape = i.etape_courante
+                      WHERE i.workspace_id = c.workspace_id AND i.sequence_id = c.sequence_id AND i.statut = 'active' AND x.statut = 'reporte'
+                        AND NOT EXISTS (SELECT 1 FROM envoi_inscriptions j JOIN envoi_messages y ON y.workspace_id = j.workspace_id AND y.inscription_id = j.id
+                                         WHERE j.workspace_id = c.workspace_id AND j.sequence_id = c.sequence_id AND y.statut = 'envoye'
+                                           AND (y.maj_le AT TIME ZONE 'Europe/Paris')::date >= (x.maj_le AT TIME ZONE 'Europe/Paris')::date)
+                      ORDER BY x.maj_le DESC, x.id LIMIT 1) AS report
                FROM envoi_campagnes c LEFT JOIN envoi_campagnes_materialisations m ON m.workspace_id = c.workspace_id AND m.campagne_id = c.id
               WHERE c.workspace_id = ? AND c.id IN (" . self::marques($ids) . ')',
             [$ws, ...$ids],
@@ -163,10 +185,61 @@ final class RaisonBlocage
                 $sortie[$c->id] = ['code' => EnvoiAutorise::DOMAINE_RESERVE_CLIENTS, 'message' => 'Tous vos domaines de prospection sont réservés aux clients : rien ne part, les destinataires attendent. Ajoutez un domaine de prospection (Envoi, Domaines) ou changez le réglage.'];
             } elseif ($c->statut === 'en_cours' && ($dernier[(string) $c->sequence_id] ?? null) === 'pause') {
                 $sortie[$c->id] = ['code' => 'sequence_en_pause', 'message' => 'La séquence de la campagne est en pause : reprenez la campagne pour relancer les envois.'];
+            } elseif ($m !== null && ($jeune = self::domaineTropRecent($m)) !== null) {
+                $sortie[$c->id] = ['code' => 'domaine_trop_recent', 'message' => $jeune];
+            } elseif ($m !== null && $c->statut === 'en_cours' && $m->report !== null && config('envoi.reel_actif')) {
+                // Envoi réel fermé : l'écran le dit déjà, ce n'est pas un report qui retient la campagne.
+                $sortie[$c->id] = self::raisonDuReport((string) $m->report);
             }
         }
 
         return $sortie;
+    }
+
+    /** Le domaine dont la campagne partira (boîtes, sinon séquence, sinon premier domaine prêt) a-t-il moins que l'âge exigé par la porte ? */
+    private static function domaineTropRecent(\stdClass $m): ?string
+    {
+        $domaines = (array) json_decode((string) $m->domaines, true);
+        $boite = ((array) json_decode((string) $m->boites, true))[0] ?? null;
+        $nom = $boite !== null ? ($boite[2] === null ? null : mb_strtolower((string) $boite[2])) : $m->domaine_sequence;
+        if ($nom === null) {
+            foreach ($domaines as [$candidat, $flux, , $avecBoite]) {
+                if ($flux === 'prospection' && $avecBoite && ! DomainesReserves::contient((string) $candidat)) {
+                    $nom = $candidat;
+                    break;
+                }
+            }
+        }
+        foreach ($domaines as [$candidat, , $acheteLe]) {
+            if ($candidat !== $nom) {
+                continue;
+            }
+            $pret = CarbonImmutable::parse((string) $acheteLe, 'Europe/Paris')->startOfDay()->addDays(EnvoiAutorise::DOMAINE_AGE_MIN_JOURS);
+
+            return CarbonImmutable::now('Europe/Paris') >= $pret ? null : 'Le domaine ' . $candidat . ' est trop récent pour écrire (moins de ' . EnvoiAutorise::DOMAINE_AGE_MIN_JOURS
+                . ' jours) : il sera prêt le ' . $pret->format('d/m/Y') . '. Les destinataires attendent jusque-là, aucun n’est abandonné.';
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  string  $report  JSON `[motif, prochaine échéance]` du dernier message reporté, sans aucun départ ce jour-là ni depuis
+     * @return array{code: string, message: string}
+     */
+    private static function raisonDuReport(string $report): array
+    {
+        [$motif, $echeance] = (array) json_decode($report, true) + [null, null];
+        $motif = (string) $motif;
+        $essai = $echeance === null ? '' : ' Nouvel essai le ' . CarbonImmutable::parse((string) $echeance)->setTimezone('Europe/Paris')->format('d/m à H\hi') . '.';
+        if ($motif === 'reporte_par_la_passerelle') {
+            return ['code' => 'reports_passerelle', 'message' => 'Le serveur d’envoi a reporté les derniers messages (plafond du jour, chauffe, pause ou boîte occupée) et rien n’est parti depuis.' . $essai];
+        }
+        $raison = self::MESSAGES_REPORT[$motif]
+            // Les attentes de la porte écrivent une phrase (« Envoi réel éteint… ») ; un code inconnu ne s'affiche jamais.
+            ?? (str_contains($motif, ' ') && ! str_contains($motif, '@') ? rtrim(str_replace(' : report.', '', $motif), '.') : 'une protection de l’envoi les retient');
+
+        return ['code' => 'envois_reportes', 'message' => 'Les derniers messages sont reportés et rien n’est parti depuis : ' . $raison . '.' . $essai];
     }
 
     /** @param  ?string  $lues  JSON `[[id, adresse, domaine, flux], …]` des boîtes choisies ; null : aucune */

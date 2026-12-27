@@ -27,7 +27,7 @@ import { FicheModifieeAilleurs, LinkedinMasque, QueryErrorState } from "@/compon
 import { api, qualifierErreur } from "@/lib/api";
 import { useSecteurs } from "@/lib/secteurs";
 import { enteteVersion, estConflitDeVersion } from "@/lib/version";
-import { RelanceEnLecture } from "@/features/evenements/RelanceEnLecture";
+import { NoteMasquee, RelanceEnLecture } from "@/features/evenements/RelanceEnLecture";
 import { useMesPermissions } from "@/lib/permissions";
 
 import type { FederationResume } from "./FederationsPage";
@@ -75,6 +75,9 @@ type Fiche = FederationResume & {
   /** t3 — à renvoyer en `If-Match` avec une modification. */
   version?: string | null;
   partenariat_note: string | null;
+  /** Ce compte ne voit pas la note : elle vaut alors `null`, qu'elle existe (`_presente`) ou non. */
+  partenariat_note_masquee?: boolean;
+  partenariat_note_presente?: boolean;
   email_generic_verification: { type: string | null; verifie_le: string | null } | null;
   canaux: {
     emails: { email: string; type: string | null; domaine_verifie: boolean | null; verifie_le: string | null }[];
@@ -175,9 +178,8 @@ export function FederationDetailPage() {
 
   const enregistrer = useMutation({
     mutationFn: async (d: Saisie) => {
-      // La note n'est envoyée QUE si elle a été modifiée : un compte qui ne voit
-      // pas les coordonnées la reçoit vide, et la renverrait vide — il
-      // effacerait une note qu'il n'a jamais lue (le serveur l'ignore aussi).
+      // La note n'est envoyée QUE si elle a été modifiée. Masquée, elle n'a pas
+      // de champ à l'écran : elle ne peut pas l'être (le serveur l'ignore aussi).
       const corps: Partial<Demarche> = {
         partenariat: d.partenariat,
         partenariat_relance_at: d.partenariat_relance_at,
@@ -442,7 +444,7 @@ export function FederationDetailPage() {
             <div className="mb-3">
               <Pastille ton={tonPartenariat(f.partenariat)}>{libelle(PARTENARIATS, f.partenariat)}</Pastille>
             </div>
-            {lectureSeule && <RelanceEnLecture relance={f.partenariat_relance_at} note={f.partenariat_note} />}
+            {lectureSeule && <RelanceEnLecture relance={f.partenariat_relance_at} note={f.partenariat_note} notePresente={f.partenariat_note_presente} />}
             {estConflitDeVersion(enregistrer.error) && (
               <div className="mb-3">
                 <FicheModifieeAilleurs enCours={recharger.isPending} onRecharger={() => recharger.mutate()} />
@@ -479,17 +481,21 @@ export function FederationDetailPage() {
                     className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
                   />
                 </label>
-                <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
-                  Note (jamais de coordonnées : elles vont sur la fiche contact)
-                  <textarea
-                    value={form.partenariat_note ?? ""}
-                    onChange={(ev) => setForm({ ...form, partenariat_note: ev.target.value || null })}
-                    rows={4}
-                    maxLength={5000}
-                    className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
-                  />
-                  <AvisCoordonnees texte={form.partenariat_note} />
-                </label>
+                {f?.partenariat_note_masquee ? (
+                  <NoteMasquee presente={f.partenariat_note_presente} />
+                ) : (
+                  <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
+                    Note (jamais de coordonnées : elles vont sur la fiche contact)
+                    <textarea
+                      value={form.partenariat_note ?? ""}
+                      onChange={(ev) => setForm({ ...form, partenariat_note: ev.target.value || null })}
+                      rows={4}
+                      maxLength={5000}
+                      className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+                    />
+                    <AvisCoordonnees texte={form.partenariat_note} />
+                  </label>
+                )}
                 <button
                   type="submit"
                   disabled={enregistrer.isPending}

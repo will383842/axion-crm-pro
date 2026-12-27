@@ -21,6 +21,9 @@ use RuntimeException;
  */
 final class SourceExpeditionDb
 {
+    /** Sans l'un de ces champs de l'identité, aucun message ne se compose. */
+    public const CHAMPS_OBLIGATOIRES = ['raison_sociale' => 'la raison sociale', 'adresse_postale' => 'l’adresse postale', 'bloc_information' => 'le bloc d’information (art. 14)'];
+
     public function __construct(private readonly DepotReglages $reglages) {}
 
     /** @throws RuntimeException identité, domaine ou boîte manquant */
@@ -220,7 +223,7 @@ final class SourceExpeditionDb
     private function identiteComplete(string $ws): array
     {
         $identite = $this->reglages->identite($ws);
-        foreach (['raison_sociale', 'adresse_postale', 'bloc_information'] as $champ) {
+        foreach (array_keys(self::CHAMPS_OBLIGATOIRES) as $champ) {
             if (trim((string) $identite[$champ]) === '') {
                 throw new RuntimeException("Identité de l'espace incomplète ({$champ}) : aucun message ne peut être composé.");
             }

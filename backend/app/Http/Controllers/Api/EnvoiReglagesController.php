@@ -125,6 +125,9 @@ class EnvoiReglagesController extends ApiController
                 return $this->erreur('validation', "{$libelle} ne peut pas contenir d’accolade : ce texte part tel quel. Retirez-la.");
             }
         }
+        if (mb_stripos($d['bloc_information'], '[à compléter') !== false) {
+            return $this->erreur('validation', 'Le bloc d’information contient encore un passage « [à compléter ] » : complétez-le avant d’enregistrer.');
+        }
         if (($d['lien_desinscription'] ?? null) !== true) {
             return $this->erreur('validation', 'Le lien de désinscription est obligatoire dans chaque message.');
         }

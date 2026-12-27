@@ -156,6 +156,30 @@ test('contrôles : 7 contrôles dans l’ordre du contrat, boîtes absentes = bl
         ->and($r->json('bloquants'))->toBe(count(array_filter($par, fn ($e) => $e === 'bloquant')));
 });
 
+test('contrôles : « Domaines sains » dit quand le domaine est trop jeune, et la date où il sera prêt', function () {
+    Carbon::setTestNow(Carbon::parse('2026-12-27 10:00:00', 'UTC'));
+    [$id, $v] = creBrouillon($this);
+    $domaines = fn () => collect($this->actingAs($this->owner)->getJson(CRE . "/{$id}/controles")->assertOk()->json('controles'))->firstWhere('code', 'domaines_sains');
+    expect($domaines()['detail'])->not->toContain('trop jeune');
+
+    DB::table('envoi_domaines')->where('workspace_id', $this->ws->id)->update(['achete_le' => '2026-12-20']);
+    $jeune = $domaines();
+    // Ajouté le 20/12 : la porte d'envoi exige 21 jours calendaires, soit le 10/01/2027.
+    expect($jeune['etat'])->toBe('attention')->and($jeune['detail'])->toContain('exemple.test')->toContain('trop jeune')->toContain('10/01/2027')
+        ->and(ContratOpenApiEnvoi::ecarts('creation.yaml', 'Controle', $jeune))->toBe([]);
+
+    // Sans boîte choisie, c'est le premier domaine prêt qui expédie : il est jugé de même.
+    creEtape($this, $id, $v, 3, ['boites' => [], 'plafond_jour' => 10])->assertOk();
+    expect($domaines()['detail'])->toContain('exemple.test')->toContain('10/01/2027');
+
+    // La veille de la date : encore trop jeune ; le jour dit : plus rien à signaler.
+    Carbon::setTestNow(Carbon::parse('2027-01-09 10:00:00', 'UTC'));
+    expect($domaines()['detail'])->toContain('trop jeune');
+    Carbon::setTestNow(Carbon::parse('2027-01-10 10:00:00', 'UTC'));
+    expect($domaines()['detail'])->not->toContain('trop jeune');
+    Carbon::setTestNow();
+});
+
 test('apercu : rendu sans envoi ; test : 409 envoi_ferme_palier_0 sans aucun effet', function () {
     [$id] = creBrouillon($this);
     Mail::fake();

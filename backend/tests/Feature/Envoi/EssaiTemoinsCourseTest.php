@@ -105,11 +105,12 @@ function etcSortiePermise(string $ws): void
     }
 }
 
-/** Les deux points des témoins que `etcSortiePermise` laisse rouges : sans eux, rien ne part après la sortie. */
+/** Les points que `etcSortiePermise` laisse rouges (hors arrivée) : sans eux, rien ne part après la sortie. */
 function etcProuverLeReste(string $ws): void
 {
-    EspaceTemoins::prouver($ws, 'manuel.bouton_desabonner');
-    EspaceTemoins::prouver($ws, 'manuel.rapports_dmarc');
+    foreach (array_diff(EspaceTemoins::NON_PROUVES, ['manuel.arrivee_boite']) as $code) {
+        EspaceTemoins::prouver($ws, $code);
+    }
 }
 
 test('remplacement réussi, hors de toute transaction englobante : `lock_timeout` retrouve sa valeur', function () {

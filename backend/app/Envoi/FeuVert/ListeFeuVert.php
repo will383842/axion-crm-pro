@@ -60,10 +60,15 @@ class ListeFeuVert
 
     /**
      * Points que seuls des messages reçus par les témoins peuvent prouver : trois journées, arrivée en boîte, bouton et POST d'une vraie
-     * messagerie, rapports DMARC. Ils n'empêchent pas l'essai aux témoins ; ils bloquent toujours le feu vert. Liste d'EXCLUSION, volontairement
-     * courte : tout point ajouté au catalogue bloque d'office l'essai.
+     * messagerie, rapports DMARC ; textes et délais des rebonds (aucun rebond sans message parti) ; homme mort et « Tout arrêter » en production
+     * (le CRM n'interroge le vrai serveur que lorsque les conditions de l'essai sont vertes). Ils n'empêchent pas l'essai aux témoins ; ils
+     * bloquent toujours le feu vert, donc tout envoi à de vraies personnes. Liste d'EXCLUSION, volontairement courte : tout point ajouté au
+     * catalogue bloque d'office l'essai.
      */
-    public const PROUVES_PAR_LES_TEMOINS = ['auto.temoins_3_jours', 'manuel.arrivee_boite', 'manuel.bouton_desabonner', 'manuel.rapports_dmarc'];
+    public const PROUVES_PAR_LES_TEMOINS = [
+        'auto.temoins_3_jours', 'manuel.arrivee_boite', 'manuel.bouton_desabonner', 'manuel.rapports_dmarc',
+        'manuel.textes_rebonds', 'manuel.delais_rebonds', 'manuel.homme_mort',
+    ];
 
     /** Continuer : âge maximal du contrôle DNS, planifié une fois par jour (24 h, + 1 h au passage à l'heure d'hiver, + 1 h de marge). */
     public const CONTINUER_DNS_SECONDES = 93600;

@@ -796,6 +796,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
               <div className="grid grid-cols-2 gap-3">
                 <PreviewStat label="Entreprises" value={preview.companies} tone="sky" />
                 <PreviewStat label="Contacts"    value={preview.contacts}  tone="violet" />
+                <p className="col-span-2 text-xs text-slate-500 dark:text-slate-400">Estimation d’après le dernier calcul des adresses ; les membres et l’envoi les rejugent.</p>
                 {preview.presse_ecartees !== undefined ? (
                   <ul className="col-span-2 space-y-1 text-xs text-slate-600 dark:text-slate-300" aria-label="Adresses de presse écartées">
                     {Object.entries(preview.presse_ecartees).map(([motif, n]) => (

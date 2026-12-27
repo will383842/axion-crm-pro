@@ -6,6 +6,7 @@ use App\Crm\Campagnes\AdressePresseFiable;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\Campagnes\Segments;
 use App\Crm\FichesProtegees;
+use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Listes\ListesManuelles;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Sites\QuarantaineSite;
@@ -73,13 +74,16 @@ class AudienceBuilderService
      * donc pas. Sous-requête par personne, lue par l'index
      * `idx_contacts_provenances_tiers_contact` ; rien n'est réécrit.
      *
-     * Écart CONNU avec l'envoi, le même pour les deux motifs (quarantaine et
-     * tiers) : ce critère juge chaque PERSONNE de la fiche, alors
-     * qu'`EligibiliteAdresse` juge la BOÎTE sur toutes ses occurrences. Une
-     * adresse portée par une personne mal informée de la fiche A et par une
-     * personne sans provenance de la fiche B rend B joignable, mais ne part
-     * pas. Le compte peut donc dépasser l'envoi, jamais l'inverse ; à traiter
-     * en une fois pour les deux motifs si cela pèse.
+     * La même quarantaine écarte les personnes jointes (`lignesMembres`), hors
+     * audience presse ; la fiche, elle, reste membre du segment. L'aperçu
+     * (`preview`) l'estime d'après l'état enregistré.
+     *
+     * Écart CONNU avec l'envoi : ici chaque PERSONNE de la fiche est jugée,
+     * alors qu'`EligibiliteAdresse` juge la BOÎTE sur toutes ses occurrences
+     * (une même adresse en quarantaine sur la fiche A, pas sur la fiche B, est
+     * comptée pour B mais ne part pas). Et le motif tiers n'est retiré que par
+     * ce critère, pas des personnes jointes ni de l'aperçu. Le compte peut donc
+     * dépasser l'envoi.
      */
     public const CHAMP_EMAIL_HORS_QUARANTAINE = 'email_hors_quarantaine';
 
@@ -188,20 +192,27 @@ class AudienceBuilderService
         // adresse générique, comme elle entre au rafraîchissement. L3c-0 : un contact mis à l'écart (corbeille douce) ne reçoit rien.
         // Ces fiches-là sont comptées par SOUSTRACTION : rapprocher `segment` et `joignables` ferait comparer chaque fiche à chacune, car
         // PostgreSQL ne connaît pas la taille d'un relevé et le croit d'une ligne. `segment.id` est une clé : une ligne par fiche.
-        [$segment, $valeurs] = self::enSql($query->select('companies.id')->selectRaw('companies.email_generic IS NOT NULL AS generique'));
+        // UNE ESTIMATION, suivant le DERNIER ÉTAT CALCULÉ (`joignabilite`) : rejuger la quarantaine ici ouvrait `metadata` fiche par fiche,
+        // trop cher pour le délai de l'écran. Les membres (`lignesMembres`) et le départ rejugent en direct. L'état ne fait que RETIRER ;
+        // absent (pas encore calculé), rien n'est retiré. La quarantaine y est dite « non vérifiée » (avec toute adresse jamais vérifiée,
+        // qui ne part pas non plus), ou masquée par « invalide » ou « interdite », qui passent avant. Celui d'une fiche est son MEILLEUR.
+        $neParPas = static fn (string $colonne): string => "COALESCE({$colonne}, '') NOT IN ('" . implode("', '", [Joignabilite::EMAIL_NON_VERIFIE, Joignabilite::EMAIL_INVALIDE, Joignabilite::EMAIL_INTERDIT]) . "')";
+        [$segment, $valeurs] = self::enSql($query->select('companies.id')->selectRaw('companies.email_generic IS NOT NULL AND ' . $neParPas('companies.joignabilite') . ' AS generique'));
         $statuts = TriageAutoService::CONTACTABLE_EMAIL_STATUSES;
-        $n = self::lireSegment($criteria, static fn () => DB::selectOne(
+        $n = self::lireSegment($criteria, static fn () => LectureParIndex::aPlusieurs(static fn () => DB::selectOne(
             'WITH segment AS MATERIALIZED (' . $segment . '),
                   joignables AS MATERIALIZED (
                     SELECT contacts.company_id, count(*) AS n, bool_or(segment.generique) AS generique FROM contacts JOIN segment ON segment.id = contacts.company_id
                      WHERE contacts.deleted_at IS NULL
+                       AND contacts.email IS NOT NULL
+                       AND ' . $neParPas('contacts.joignabilite') . '
                        AND contacts.email_status IN (' . implode(', ', array_fill(0, count($statuts), '?')) . ')
                        AND ' . GardePresse::conditionContactsSql('contacts') . '
                      GROUP BY contacts.company_id)
              SELECT (SELECT count(*) FROM segment) AS fiches, (SELECT COALESCE(sum(n), 0) FROM joignables) AS personnes,
                     (SELECT count(*) FROM segment WHERE generique) - (SELECT count(*) FROM joignables WHERE generique) AS generiques',
             [...$valeurs, ...$statuts],
-        ));
+        )));
 
         return ['companies' => (int) $n->fiches, 'contacts' => (int) $n->personnes + (int) $n->generiques];
     }
@@ -393,7 +404,8 @@ class AudienceBuilderService
      * par `refresh()` et `RefreshAudienceChunkJob`.
      *
      * Audience ordinaire : les contacts joignables (jamais un journaliste,
-     * `GardePresse`), sinon une ligne « fiche » (adresse générique).
+     * `GardePresse` ; jamais sans adresse ni en quarantaine,
+     * `QuarantaineSite`), sinon une ligne « fiche » : la fiche reste membre.
      * Audience presse : les seules PERSONNES DE LA PRESSE de provenance fiable
      * (`AdressePresseFiable`) — jamais un autre contact de la fiche (GOFAB,
      * organisateur, prospection), même quand la fiche porte aussi un autre
@@ -440,7 +452,11 @@ class AudienceBuilderService
                 ->flip()
                 ->all();
         } else {
-            $contacts->whereRaw(GardePresse::conditionContactsSql('contacts'));
+            // La fiche est lue par sa clé, pour les seuls contacts de ce lot.
+            $contacts->join('companies as fiche', 'fiche.id', '=', 'contacts.company_id')
+                ->whereNotNull('contacts.email')
+                ->whereRaw('NOT ' . QuarantaineSite::personneSql('contacts', 'fiche'))
+                ->whereRaw(GardePresse::conditionContactsSql('contacts'));
         }
         $parFiche = $contacts->select('contacts.id', 'contacts.company_id')->get()->groupBy('company_id');
 

@@ -176,6 +176,7 @@ test('trois jours réels : envoi, POST de désinscription, journée ; le feu ver
         }
         expect(substr_count(etLancer($this->ws)[1], 'désinscription reçue à'))->toBe(6);
         foreach (DepotSocleDb::FOURNISSEURS_TEMOINS as $f) {
+            AccordFeuVert::essaiLivre($this->ws, $f); // le serveur d'envoi a confirmé l'arrivée de l'essai du jour
             Artisan::call('envoi:temoins-journee', ['workspace' => $this->ws, 'fournisseur' => $f, '--reception' => 'inbox', '--auth-alignee' => true, '--bouton-vu' => true, '--post-effectif' => true, '--auteur' => 'testeur']);
         }
         expect(etAccorder($this->ws))->toBe($n === 2 ? 200 : 409, "jour {$n}");

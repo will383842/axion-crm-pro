@@ -67,6 +67,7 @@ function espaceChauffe(bool $valide = true): string
     $id = (string) Str::uuid();
     DB::table('workspaces')->insert(['id' => $id, 'name' => 'Chauffe', 'slug' => 'chauffe-' . substr($id, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
     AccordFeuVert::sortirDesTemoins($id);
+    AccordFeuVert::famillesMesurees($id, paris('2026-11-10 12:00:00')); // ces essais portent sur la chauffe, pas sur la mesure des témoins
     if ($valide) {
         validerTableauLe($id, '2026-11-10 08:00:00');
     }

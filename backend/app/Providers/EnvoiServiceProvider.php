@@ -66,6 +66,7 @@ use App\Envoi\Smtp\ResolveurDns;
 use App\Envoi\Smtp\ResolveurHote;
 use App\Envoi\Temoins\LecteurIndesirables;
 use App\Envoi\Temoins\LecteurIndesirablesWebklex;
+use App\Envoi\Temoins\MesureFamilles;
 use App\Envoi\Temoins\PorteTemoins;
 use App\Providers\Envoi\AiguillageServiceProvider;
 use App\Providers\Envoi\FeuVertDecisionServiceProvider;
@@ -104,7 +105,7 @@ class EnvoiServiceProvider extends ServiceProvider
         // R06 : source réelle des reports (table vide au palier 0 ; frein NON actif avant T2). `AucunReportConnu` reste pour les tests.
         $this->app->singleton(LecteurReports::class, LecteurReportsDb::class);
         $this->app->singleton(DepotTentatives::class);
-        $this->app->singleton(GardeChauffe::class, fn ($app) => new GardeChauffe($app->make(DepotChauffe::class), $app->make(DepotSocle::class), $app->make(ResolveurFournisseur::class), $app->make(Alerte::class), $app->make(LecteurReports::class), PlafondsChauffe::palierMax()));
+        $this->app->singleton(GardeChauffe::class, fn ($app) => new GardeChauffe($app->make(DepotChauffe::class), $app->make(DepotSocle::class), $app->make(ResolveurFournisseur::class), $app->make(Alerte::class), $app->make(LecteurReports::class), PlafondsChauffe::palierMax(), mesure: new MesureFamilles));
         $this->app->singleton(FauxServeurEnvoi::class);
         $this->app->singleton(ToutArreter::class, fn ($app) => new ToutArreter($app->make(DepotSocle::class), $app->make(ServeurEnvoi::class), $app->make(Alerte::class)));
         // K15 supervision : sonde K1, alerte par le Socle (jamais une boîte de prospection).

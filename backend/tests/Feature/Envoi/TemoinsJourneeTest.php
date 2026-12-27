@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Tests\Support\AccordFeuVert;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class)->group('envoi');
@@ -36,6 +37,9 @@ function noterJournee(string $ws, string $fournisseur, int $decalage = 0, bool $
 {
     $params = ['workspace' => $ws, 'fournisseur' => $fournisseur, '--jour' => jourRelatif($decalage), '--auteur' => 'testeur']
         + ($vert ? ['--reception' => 'inbox', '--auth-alignee' => true, '--bouton-vu' => true, '--post-effectif' => true] : ['--reception' => 'absent']);
+    if ($vert) {
+        AccordFeuVert::essaiLivre($ws, $fournisseur, -$decalage); // « inbox » exige l'essai livré ce jour-là
+    }
 
     return Artisan::call('envoi:temoins-journee', $options + $params + ['--no-interaction' => true]);
 }
@@ -123,6 +127,7 @@ test('chaque critère compte : indésirables, authentification, bouton, POST', f
             unset($base[$cle]);
         }
     }
+    AccordFeuVert::essaiLivre($ws, 'yahoo', 1);
     expect(Artisan::call('envoi:temoins-journee', ['workspace' => $ws, 'fournisseur' => 'yahoo', '--jour' => jourRelatif(-1), '--auteur' => 't', '--no-interaction' => true] + $base))->toBe(0);
     jourComplet($ws, -2);
     expect(pointTroisJours($ws))->toBeFalse();

@@ -10,6 +10,7 @@ use App\Envoi\EmpreinteTemoin;
 use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\FeuVert\DecisionFeuVert;
 use App\Envoi\JourEnvoi;
+use App\Envoi\Temoins\MesureFamilles;
 use App\Envoi\Temoins\ReleveTemoins;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
@@ -98,8 +99,12 @@ class EnvoiTemoinsJournee extends Command
             }
         }
 
-        WorkspaceContext::run($workspace, fn () => DB::transaction(function () use ($workspace, $jour, $fournisseur, $reception, $auteur): void {
+        $ecrit = WorkspaceContext::run($workspace, fn (): bool => DB::transaction(function () use ($workspace, $jour, $fournisseur, $reception, $auteur): bool {
             DecisionFeuVert::verrouiller($workspace); // `envoi:temoins-off` lit les journées sous ce verrou : elle voit celle-ci, ou passe avant
+            // « inbox » : un essai livré CE jour-là à la boîte inscrite MAINTENANT, sinon rien ne prouve qu'on a regardé la bonne.
+            if ($reception === 'inbox' && ! app(MesureFamilles::class)->essaiLivreLe($workspace, $fournisseur, $jour)) {
+                return false;
+            }
             DB::table('envoi_temoins_journees')->insert([
                 'workspace_id' => $workspace,
                 'jour' => $jour,
@@ -110,7 +115,14 @@ class EnvoiTemoinsJournee extends Command
                 'post_effectif' => (bool) $this->option('post-effectif'),
                 'auteur' => $auteur,
             ]);
+
+            return true;
         }));
+        if (! $ecrit) {
+            $this->error('Constat « inbox » refusé : aucun essai livré ce jour-là à la boîte du témoin inscrit pour ce fournisseur. Si l’essai vient de partir, attendre une à deux minutes, puis ressaisir.');
+
+            return self::FAILURE;
+        }
         $this->info('Journée enregistrée (nouvelle ligne, la dernière fait foi).');
 
         return self::SUCCESS;

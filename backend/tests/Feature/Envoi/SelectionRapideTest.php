@@ -219,7 +219,7 @@ test('étanchéité : jamais une fiche d\'un autre espace ; un autre espace que 
 });
 
 test('un tableau NULL est une ERREUR, jamais une liste vide ; un tableau vide reste une liste vide', function () {
-    foreach (["contacts_portant_adresse(?::uuid, %s::public.citext[])", "contacts_portant_identite(?::uuid, %s::text[], '{}')", "contacts_portant_identite(?::uuid, '{}', %s::text[])"] as $appel) {
+    foreach (['contacts_portant_adresse(?::uuid, %s::public.citext[])', "contacts_portant_identite(?::uuid, %s::text[], '{}')", "contacts_portant_identite(?::uuid, '{}', %s::text[])"] as $appel) {
         $lire = fn (string $tableau): array => DB::select('SELECT public.' . sprintf($appel, $tableau) . ' AS id', [$this->ws]);
         expect(sraErreur(fn () => sraApp($this->ws, fn (): array => $lire('NULL'))))->toBe('22004')->and(sraApp($this->ws, fn (): array => $lire("'{}'")))->toBe([]);
     }

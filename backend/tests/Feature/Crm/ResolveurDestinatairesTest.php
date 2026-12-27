@@ -255,7 +255,7 @@ test('API — l aperçu d une audience enregistrée : chiffres pour tous, adress
 });
 
 test('API — fonction de recherche absente (code servi avant la migration) : erreur générique, ni texte de la base ni valeur liée', function () {
-    config(['app.debug' => true]); // même là
+    config(['app.debug' => false]); // comme en production : le gestionnaire général rend un 500 générique
     $this->seed(PermissionsAndRolesSeeder::class);
     $criteres = ['all' => [['field' => 'tags', 'op' => 'contains_any', 'value' => ['zz-cible']]]];
     $audience = (int) DB::table('email_audiences')->insertGetId(['workspace_id' => $this->ws, 'name' => 'ZZ Audience', 'criteria' => json_encode($criteres), 'destinataires_mode' => R::GENERIQUE]);

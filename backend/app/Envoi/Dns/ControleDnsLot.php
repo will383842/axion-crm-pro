@@ -17,7 +17,7 @@ final class ControleDnsLot
      * @param  array<string, array<string, string>>  $config
      * @param  Closure(): iterable<string>  $espaces
      * @param  Closure(string): iterable<string>  $domainesDe
-     * @param  Closure(string): void  $avertir
+     * @param  Closure(string, string=, string=): void  $avertir  message, puis espace et domaine s'il n'a pas de configuration
      * @param  Closure(string): void  $afficher
      */
     public function __construct(
@@ -54,7 +54,7 @@ final class ControleDnsLot
                 $p = $this->config[(string) $nom] ?? null;
                 if ($p === null) {
                     $echecs++; // un domaine d'envoi non contrôlé n'est pas « tout va bien »
-                    ($this->avertir)('ALERTE : domaine sans configuration DNS : non contrôlé');
+                    ($this->avertir)('ALERTE : domaine sans configuration DNS : non contrôlé', $ws, (string) $nom);
 
                     continue;
                 }

@@ -46,6 +46,8 @@ final class SurveillanceListes
 
     private bool $tropLong = false;
 
+    private bool $echec = false;
+
     /**
      * @param  list<string>  $zonesIp
      * @param  list<string>  $zonesDomaine
@@ -87,8 +89,15 @@ final class SurveillanceListes
         return array_values(array_unique(array_filter([(string) $this->raisonAdresse, ...array_values($this->preuves), $this->tropLong ? 'passage_trop_long' : ''])));
     }
 
+    /** Une ressource a-t-elle planté pendant le dernier passage ? */
+    public function aEchoue(): bool
+    {
+        return $this->echec;
+    }
+
     private function ouvrirPassage(): void
     {
+        $this->echec = false;
         $this->preuves = [];
         $this->debut = $this->secondes();
         $this->tropLong = false;
@@ -106,6 +115,7 @@ final class SurveillanceListes
         try {
             return $this->appliquer($r);
         } catch (\Throwable $e) {
+            $this->echec = true;
             Log::error('[ENVOI] contrôle des listes noires en échec pour ' . $r->type . ' ' . $r->valeur . ' : ' . $e->getMessage());
             try {
                 $this->depot->enregistrer($r, StatutListe::NonFiable, '-', 'erreur_controle', false, ($this->horloge)());

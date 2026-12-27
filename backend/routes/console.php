@@ -619,9 +619,8 @@ Schedule::command(EnvoiListesNoiresControler::SIGNATURE_PLANIFIEE)
     ->withoutOverlapping(5)
     ->onOneServer()
     // Code de sortie non nul (au moins un « non fiable ») : le planificateur ne le lit que par onFailure.
-    ->onFailure(function (): void {
-        Log::critical('[ENVOI] ' . EnvoiListesNoiresControler::SIGNATURE_PLANIFIEE . ' : contrôle des listes noires non fiable ou incomplet.');
-    });
+    // Critique, sauf l'attente prévue avant mise en service (envoi éteint, résolveur pas encore réglé) : un rappel par jour.
+    ->onFailure(EnvoiListesNoiresControler::signalerEchec(...));
 
 // Envoi P0 L5 — relance, chaque minute et sans nouveau clic, les effets (retrait de la file,
 // arrêt par entreprise) des oppositions de désinscription restés inachevés. Idempotent ; ne supprime RIEN.

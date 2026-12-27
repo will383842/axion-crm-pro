@@ -2,6 +2,7 @@
 
 namespace App\Envoi;
 
+use App\Crm\Opposition\FormesAdresse;
 use App\Envoi\Exceptions\EnvoiRefuse;
 
 /**
@@ -49,5 +50,19 @@ final class EmpreinteTemoin
         }
 
         return self::calculer($adresse, $cle);
+    }
+
+    /**
+     * Empreintes des écritures SANS alias d'une adresse, la sienne exclue : un témoin déjà inscrit sous l'une d'elles, c'est la même boîte.
+     * Seule l'adresse saisie peut perdre son alias : les inscrites ne sont que des empreintes.
+     *
+     * @return list<string>
+     */
+    public static function desBoitesSansAlias(string $adresse): array
+    {
+        $propre = self::pourDecision($adresse);
+        $autres = array_map(static fn (string $f): ?string => self::pourDecision($f), FormesAdresse::sansAlias($adresse));
+
+        return array_values(array_unique(array_filter($autres, static fn (?string $e): bool => $e !== null && $e !== $propre)));
     }
 }

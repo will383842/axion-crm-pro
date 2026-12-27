@@ -19,9 +19,11 @@ use App\Envoi\Temoins\PorteTemoins;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Tests\Support\AccordFeuVert;
 use Tests\Support\EspaceTemoins;
@@ -197,6 +199,64 @@ test('un essai livré est noté une fois par jour, au jour de sa clé, même re�
         ->and(json_decode($lignes[0]->details, true)['cle'])->toStartWith("temoin-{$jour}-");
 });
 
+test('livraison connue le lendemain : la ligne est datée du jour de la clé', function () {
+    etoOuvrir($this->ws);
+    etoEssai($this->ws);
+    $id = etoInjection($this->ws);
+    $jour = JourEnvoi::de()->format('Y-m-d');
+    Carbon::setTestNow(now()->addDay());
+    etoTirer($this, [['event_id' => 'e:1', 'seq' => 1, 'type' => 'livre', 'id_injection' => $id]]);
+    $lignes = DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', 'temoins_essai_livre')->pluck('jour');
+    expect($lignes)->toHaveCount(1)->and(substr((string) $lignes[0], 0, 10))->toBe($jour);
+});
+
+test('premier domaine sans contrôle DNS du jour : l’essai part du deuxième', function () {
+    $second = etoSecondDomaine($this->ws);
+    etoOuvrir($this->ws);
+    // Le premier domaine n'est pas (ou plus) relié à un serveur réel : le feu vert n'exige pas de lui un contrôle du jour.
+    WorkspaceContext::run($this->ws, fn () => DB::selectOne('SELECT envoi_domaine_adaptateur_changer(?, ?, ?, ?)', [$this->ws, EspaceTemoins::domaine($this->ws), 'faux', 'test']));
+    Carbon::setTestNow(now()->addDay());
+    // Contrôles du jour pour tout, sauf le DNS du premier domaine : celui d'hier ne vaut plus pour choisir.
+    $le = now()->format('c');
+    DB::table('envoi_controles_dns')->insert(['workspace_id' => $this->ws, 'domaine' => $second, 'controle_le' => $le, 'pret' => true, 'pause' => false]);
+    foreach ([EspaceTemoins::domaine($this->ws), $second] as $d) {
+        DB::table('envoi_controles_listes')->insert(['workspace_id' => $this->ws, 'type' => 'domaine', 'ressource' => $d, 'statut' => 'non_liste', 'zone' => 'z.example.test', 'pause' => false, 'controle_le' => $le]);
+    }
+    DB::table('envoi_journal_commandes')->insert(['workspace_id' => $this->ws, 'commande' => 'evaluation_freins', 'auteur' => 'freins', 'details' => '{}', 'jour' => JourEnvoi::de()->format('Y-m-d')]);
+    Artisan::call('envoi:sante');
+    [$code, $sortie] = etoEssai($this->ws);
+    expect($code)->toBe(0, $sortie)->and($this->recus)->toHaveCount(6)->and($this->recus[0]['message'])->toContain('contact@' . $second);
+});
+
+test('un essai rejeté en observation ne demande aucune validation ; le rebond d’un prospect, si', function () {
+    etoOuvrir($this->ws);
+    etoEssai($this->ws);
+    $messages = [];
+    Log::listen(function (MessageLogged $m) use (&$messages): void {
+        $messages[] = $m->message;
+    });
+    $alertes = function () use (&$messages): array {
+        return array_values(array_filter($messages, fn (string $m): bool => str_contains($m, 'Rebonds durs à valider')));
+    };
+    etoTirer($this, [['event_id' => 'e:1', 'seq' => 1, 'type' => 'rebond_dur', 'id_injection' => etoInjection($this->ws), 'observation' => true]]);
+    expect($alertes())->toBe([]);
+
+    // Témoin du test : la même alerte sort bien pour un vrai destinataire.
+    DB::table('envoi_injections_locales')->insert(['workspace_id' => $this->ws, 'cle_idempotence' => 'seq-prospect', 'adaptateur' => 'kumo']);
+    $prospect = (string) DB::table('envoi_injections_locales')->where('workspace_id', $this->ws)->where('cle_idempotence', 'seq-prospect')->value('id_injection');
+    DB::table('envoi_messages_envoyes')->insert(['workspace_id' => $this->ws, 'message_id_empreinte' => hash('sha256', 'mid:p'), 'id_injection' => $prospect, 'empreinte_destinataire' => ListeSuppression::empreinte(ETO_ETRANGER)]);
+    etoTirer($this, [['event_id' => 'e:2', 'seq' => 2, 'type' => 'rebond_dur', 'id_injection' => $prospect, 'observation' => true]]);
+    expect($alertes())->toHaveCount(1);
+});
+
+test('boîte d’envoi fermée après l’essai : relancer dit « déjà envoyé », rien ne repart', function () {
+    etoOuvrir($this->ws);
+    etoEssai($this->ws);
+    DB::table('envoi_boites')->where('workspace_id', $this->ws)->update(['etat' => 'en_pause']);
+    [$code, $sortie] = etoEssai($this->ws);
+    expect($code)->toBe(0, $sortie)->and($sortie)->toContain('déjà envoyé')->not->toContain('non envoyé')->and($this->recus)->toHaveCount(6);
+});
+
 test('rebond dur d’un essai : le témoin n’est pas mis à l’écart, l’essai reste permis le lendemain ; un prospect, si', function (bool $observation) {
     etoOuvrir($this->ws);
     etoEssai($this->ws);
@@ -207,4 +267,11 @@ test('rebond dur d’un essai : le témoin n’est pas mis à l’écart, l’es
     etoTirer($this, array_map(fn (string $id, int $seq) => ['event_id' => "e:{$seq}", 'seq' => $seq, 'type' => 'rebond_dur', 'id_injection' => $id] + ($observation ? ['observation' => true] : []), [etoInjection($this->ws), $prospect], [1, 2]));
     Artisan::call('envoi:rebonds-observes', ['workspace' => $this->ws, '--appliquer' => true, '--auteur' => 'testeur']);
     expect(ListeSuppression::estSupprimee(EspaceTemoins::adresse('gmail')))->toBeFalse()->and(ListeSuppression::estSupprimee(ETO_ETRANGER))->toBeTrue();
+    // Le lendemain, pour de bon : les six témoins reçoivent de nouveau, Gmail compris.
+    Carbon::setTestNow(now()->addDay());
+    EspaceTemoins::routine($this->ws);
+    Artisan::call('envoi:sante');
+    $this->recus = [];
+    [$code, $sortie] = etoEssai($this->ws);
+    expect($code)->toBe(0, $sortie)->and(array_column($this->recus, 'a'))->toBe(array_map(EspaceTemoins::adresse(...), DepotSocleDb::FOURNISSEURS_TEMOINS));
 })->with(['appliqué d’office' => false, 'en observation puis validé' => true]);

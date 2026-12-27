@@ -387,6 +387,8 @@ perdu ou bloqué ne touche alors qu'une boîte, et chaque retour se rattache à 
 - Poser ensuite `ENVOI_TEMOINS_RELEVE_ACTIF=true`, `ENVOI_RELEVE_ACTIF=true`, `ENVOI_SANTE_ACTIF=true`, puis `recreer`.
   Sans effet tant que `ENVOI_REEL_ACTIF` est faux.
 - Boîte témoin perdue : `php artisan envoi:temoins-remplacer <ID_ESPACE> <FOURNISSEUR_TEMOIN>` (nouvelle adresse à l'invite), puis `envoi:temoins-acces` pour elle ; l'historique est gardé, et ce fournisseur reprend ses trois jours à zéro.
+  L'essai du nouveau témoin peut devoir attendre le lendemain : le plafond de six essais par jour compte celui de l'ancien. La preuve manuelle
+  « arrivée en boîte », donnée avec l'ancienne boîte, est à refaire.
 - Contrôle : `php artisan envoi:temoins-lister <ID_ESPACE>` montre les six témoins. `php artisan envoi:sante` répond « KO : aucun adaptateur
   réel » tant que `ENVOI_REEL_ACTIF` est éteint : c'est normal. Il doit passer au vert dès l'allumage de J-3, les essais aux témoins en ont besoin.
 - Retour arrière : remettre les trois interrupteurs à `false`, puis `recreer`. **Jamais `envoi:temoins-off` ici** : cette commande ouvre l'envoi aux vrais destinataires (étape 9 du J0) ; elle est refusée sans feu vert accordé.
@@ -504,6 +506,7 @@ le constat est saisi (`envoi:temoins-journee … --reception=indesirables`) : co
 **L'essai aux témoins continue après la sortie** : `php artisan envoi:temoins-envoyer <ID_ESPACE> --auteur=<QUI>`, entre 8 h et 19 h. Aucune exception au
 feu vert : il ne part que si **continuer** est permis (mêmes motifs d'arrêt que ci-dessus, « Tout arrêter » compris), et aux seuls témoins inscrits.
 Un essai rejeté par la boîte d'un témoin ne met pas son adresse à l'écart ; les freins, eux, jouent.
+Un seul domaine au DNS rouge bloque l'essai sur tous les domaines, comme les campagnes : le corriger avant de relancer.
 
 ## Écrire aux témoins AVANT le feu vert (J-3, trois jours de suite)
 `php artisan envoi:temoins-envoyer <ID_ESPACE> --auteur=<QUI>` : un message d'essai par témoin et par jour (six au plus), par la vraie chaîne. Geste humain :

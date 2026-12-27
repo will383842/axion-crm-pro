@@ -114,6 +114,16 @@ test('un fournisseur hors des 6 valeurs est refusé par la commande ET par la ba
     }
 });
 
+test('l’alias d’un témoin déjà inscrit est refusé : deux fournisseurs ne mesurent pas une seule boîte', function () {
+    $ws = espaceTemoin();
+    expect(ajouterTemoin($ws, 'a@exemple.test'))->toBe(0);
+    expect(ajouterTemoin($ws, 'A+yahoo@exemple.test', 'yahoo'))->toBe(1);
+    expect(Artisan::output())->toContain('alias')->not->toContain('exemple.test');
+    expect(app(DepotSocle::class)->listerTemoins($ws))->toHaveCount(1);
+    // La même adresse relancée reste sans effet, et une autre boîte passe.
+    expect(ajouterTemoin($ws, 'a@exemple.test'))->toBe(0)->and(ajouterTemoin($ws, 'b+x@exemple.test', 'yahoo'))->toBe(0);
+});
+
 test('un libellé qui ressemble à une adresse est refusé', function () {
     $ws = espaceTemoin();
     expect(ajouterTemoin($ws, 'a@exemple.test', 'gmail', 'moi@exemple.test'))->toBe(1);

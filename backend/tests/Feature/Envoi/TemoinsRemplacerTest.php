@@ -3,7 +3,9 @@
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\EmpreinteTemoin;
 use App\Envoi\FeuVert\ListeFeuVert;
+use App\Envoi\Sante\VueSante;
 use App\Envoi\Temoins\DepotAccesTemoins;
+use App\Envoi\Temoins\RemplacementTemoin;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -96,6 +98,54 @@ test('les constats de l’ancienne boîte ne servent pas à la nouvelle : il fau
     }
 });
 
+function rtNeutralisations(string $ws): int
+{
+    return WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins_journees')->where('auteur', RemplacementTemoin::AUTEUR_NEUTRALISATION)->count());
+}
+
+test('indésirables du jour, puis remplacement : Santé reste rouge et ce jour ne reçoit pas de ligne', function () {
+    AccordFeuVert::journee($this->ws, 'gmail', 0, ['reception' => 'indesirables']);
+    $sante = fn (): string => app(VueSante::class)->pour($this->ws, now()->toDateTimeImmutable())['test_du_matin']['etat'];
+    expect($sante())->toBe('rouge');
+    [$code] = rtLancer($this->ws, 'nouvelle@example.test');
+
+    // Les deux jours d'avant finissaient sur « inbox » : eux seuls sont neutralisés.
+    expect($code)->toBe(0)->and($sante())->toBe('rouge')->and(rtNeutralisations($this->ws))->toBe(2);
+});
+
+test('remplacer deux fois n’ajoute pas de ligne en double', function () {
+    rtLancer($this->ws, 'nouvelle@example.test');
+    $avant = rtNeutralisations($this->ws);
+    [$code] = rtLancer($this->ws, 'autre-nouvelle@example.test');
+
+    expect($code)->toBe(0)->and($avant)->toBe(3)->and(rtNeutralisations($this->ws))->toBe($avant);
+});
+
+test('le libellé de l’ancien témoin est vidé, les autres sont gardés', function () {
+    WorkspaceContext::run($this->ws, fn () => DB::table('envoi_temoins')->whereIn('fournisseur', ['gmail', 'yahoo'])->update(['libelle' => 'Ancienne boîte']));
+    rtLancer($this->ws, 'nouvelle@example.test');
+
+    expect(WorkspaceContext::run($this->ws, fn () => DB::table('envoi_temoins')->whereIn('fournisseur', ['gmail', 'yahoo'])->orderBy('fournisseur')->pluck('libelle')->all()))->toBe(['', 'Ancienne boîte']);
+});
+
+test('un autre geste tient le verrou des témoins : la commande renonce vite et ne change rien', function () {
+    $avant = app(DepotSocle::class)->listerTemoins($this->ws);
+    $autre = DB::connection('pgsql_owner');
+    $autre->select('SELECT pg_advisory_lock(hashtext(?))', ['envoi_temoins:' . $this->ws]);
+    // Borne du test lui-même : sans `lock_timeout`, la commande attendrait sans fin.
+    DB::statement("SET LOCAL statement_timeout = '30s'");
+    try {
+        $debut = microtime(true);
+        [$code, $sortie] = rtLancer($this->ws, 'nouvelle@example.test');
+        $duree = microtime(true) - $debut;
+    } finally {
+        $autre->select('SELECT pg_advisory_unlock(hashtext(?))', ['envoi_temoins:' . $this->ws]);
+    }
+
+    expect($code)->toBe(1)->and($sortie)->toContain('autre geste')->and($duree)->toBeLessThan(15.0)
+        ->and(app(DepotSocle::class)->listerTemoins($this->ws))->toBe($avant);
+});
+
 test('l’accès de l’ancienne boîte ne sert plus à l’essai du nouveau témoin', function () {
     rtLancer($this->ws, 'nouvelle@example.test');
     $acces = app(DepotAccesTemoins::class)->lister($this->ws);
@@ -118,6 +168,8 @@ test('refus sans rien changer', function (Closure $preparer, ?string $adresse, s
     'non ASCII' => [fn () => null, 'zoé@example.test', 'gmail', 'ASCII'],
     'même adresse' => [fn () => null, 'ANCIENNE@example.test', 'gmail', 'déjà témoin'],
     'témoin d’un autre fournisseur' => [fn (string $ws) => WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins')->where('fournisseur', 'yahoo')->update(['empreinte' => EmpreinteTemoin::pourDecision('autre@example.test')])), 'autre@example.test', 'gmail', 'déjà témoin'],
+    'alias du témoin remplacé' => [fn () => null, 'ancienne+bis@example.test', 'gmail', 'alias'],
+    'alias d’un autre témoin' => [fn (string $ws) => WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins')->where('fournisseur', 'yahoo')->update(['empreinte' => EmpreinteTemoin::pourDecision('autre@example.test')])), 'Autre+x@example.test', 'gmail', 'alias'],
     'aucun témoin à remplacer' => [fn (string $ws) => WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins')->where('fournisseur', 'gmail')->update(['fournisseur' => null])), 'nouvelle@example.test', 'gmail', 'Aucun témoin'],
     'opposition' => [fn () => ListeSuppression::inscrireEmpreinte(ListeSuppression::empreinte('nouvelle@example.test'), ListeSuppression::MANUEL, 'test'), 'nouvelle@example.test', 'gmail', 'opposition'],
     'fiche du CRM' => [fn (string $ws) => DoublonsFixtures::fiche($ws, 'ZZ Entreprise', ['email_generic' => 'nouvelle@example.test']), 'nouvelle@example.test', 'gmail', 'fiche du CRM'],

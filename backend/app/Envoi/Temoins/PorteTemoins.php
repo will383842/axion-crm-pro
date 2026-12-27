@@ -106,7 +106,7 @@ final class PorteTemoins
      * Une adresse du CRM inscrite témoin par erreur ne reçoit rien : contact, entreprise, personne (même réduite à son empreinte), presse, santé,
      * vivier, prospect collecté, inscription à une campagne. Fiches à la corbeille comprises. Comparée sans espaces ni alias (`x+y@`).
      */
-    private static function connueDuCrm(string $ws, string $adresse): bool
+    public static function connueDuCrm(string $ws, string $adresse): bool
     {
         $formes = FormesAdresse::sansAlias($adresse);
         $empreintes = array_map(ListeSuppression::empreinte(...), array_values(array_unique([...FormesAdresse::variantes($adresse), ...$formes])));

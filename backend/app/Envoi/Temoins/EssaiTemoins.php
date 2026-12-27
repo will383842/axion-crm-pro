@@ -79,7 +79,7 @@ final class EssaiTemoins
     {
         $cle = 'temoin-' . JourEnvoi::de()->format('Y-m-d') . '-' . substr($a->empreinteTemoin, 0, 32);
         try {
-            [$domaine, $expediteur] = $this->domaineDuJour($ws, $cle);
+            $domaine = $this->domaineDuJour($ws, $cle);
             $inj = (new RegistreInjectionsSequence)->reserver($ws, $cle, $domaine) ?? throw new RuntimeException('Domaine d’envoi non relié au serveur d’envoi.');
             // Dérivé de l'injection : le même à chaque reprise de la clé, le registre retrouve donc toujours le message parti.
             $messageId = '<' . substr(hash('sha256', 'essai-temoin:' . $inj['id']), 0, 32) . '@' . $domaine . '>';
@@ -88,6 +88,8 @@ final class EssaiTemoins
 
                 return [self::DEJA, $this->desinscription($ws, $cle)];
             }
+            // Après « déjà accepté » : une boîte fermée depuis l'essai ne fait pas dire « non envoyé » d'un témoin servi.
+            $expediteur = $this->expedition->boitesActivesDuDomaine($ws, $domaine)[0]['adresse'] ?? throw new RuntimeException('Aucune boîte active sur le domaine de l’essai.');
             $brut = $this->expedition->composeurDuDomaine($ws, $domaine)->composer(new DemandeComposition(
                 $ws,
                 $a->adresse,
@@ -124,10 +126,8 @@ final class EssaiTemoins
     /**
      * Premier domaine prêt, non en pause et au DNS vert du jour ; aucun : le premier prêt, que les portes refuseront. Clé déjà réservée ce
      * jour : son domaine, sinon le Message-ID noté ne serait pas celui du message parti.
-     *
-     * @return array{0: string, 1: string} [domaine, adresse d'expéditeur]
      */
-    private function domaineDuJour(string $ws, string $cle): array
+    private function domaineDuJour(string $ws, string $cle): string
     {
         $details = json_decode((string) DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->where('commande', 'injection')
             ->where('cle_idempotence', $this->depot->cleReservation($ws, $cle))->value('details'), true);
@@ -143,9 +143,8 @@ final class EssaiTemoins
             }
             $domaine ??= $prets[0] ?? throw new RuntimeException('Aucun domaine d’envoi avec une boîte active : aucun expéditeur.');
         }
-        $boite = $this->expedition->boitesActivesDuDomaine($ws, $domaine)[0] ?? throw new RuntimeException('Aucune boîte active sur le domaine de l’essai.');
 
-        return [$domaine, $boite['adresse']];
+        return $domaine;
     }
 
     private static function dnsVertDuJour(string $ws, string $domaine): bool

@@ -19,6 +19,7 @@ use App\Envoi\Exceptions\InjectionIncertaine;
 use App\Envoi\Exceptions\RefusDefinitifServeur;
 use App\Envoi\Gardes\DemandeEnvoi;
 use App\Envoi\Gardes\EnvoiAutorise;
+use App\Envoi\Gardes\RefusIllisibles;
 use App\Envoi\Gardes\RessembleAUnRefus;
 use App\Envoi\Information\EligibiliteInformation;
 use App\Envoi\Information\MessageInformation;
@@ -211,7 +212,7 @@ final class Sequenceur
             if ($this->sequenceEnPause($ws, (string) $id)) {
                 continue;
             }
-            $occupe = false;
+            $arret = false;
             try {
                 $r = $this->traiter($ws, (string) $id, $maintenant);
             } catch (RefusContenu $e) {
@@ -221,11 +222,14 @@ final class Sequenceur
                 // définitif repris ailleurs) : aucune issue incertaine ici (celle-ci arrête l'inscription sans exception).
                 // La ligne « reserve » éventuelle est reprise plus tard par le rejeu. On note l'échec HORS de toute transaction.
                 $r = $this->echec($ws, (string) $id, $e, $maintenant);
-                $occupe = $e instanceof JournalOccupe;
+                $arret = $e instanceof JournalOccupe || $e instanceof RefusIllisibles;
+                if ($e instanceof RefusIllisibles) { // une seule inscription note l'échec par cycle : son alerte au 5e échec viendrait trop tard
+                    AlerteLiens::critique('refus_illisibles:' . $ws, 'envoi.refus_illisibles : les refus des autres fiches ne se lisent plus, aucun message ne part. Intervention requise.', ['workspace_id' => $ws, 'erreur' => ($e->getPrevious() ?? $e)::class]);
+                }
             }
             $bilan[$r] = ($bilan[$r] ?? 0) + 1;
-            if ($occupe) {
-                break; // chaque inscription suivante attendrait le même verrou pour rien : elles restent échues, le prochain cycle les reprend
+            if ($arret) {
+                break; // chaque inscription suivante attendrait le même verrou, ou la même lecture en panne, pour rien : elles restent échues, le prochain cycle les reprend
             }
         }
 
@@ -692,8 +696,21 @@ final class Sequenceur
             ->where('inscription_id', '<>', $inscriptionId)->whereIn('evenement', Evenement::PROPAGENT_A_L_ENTREPRISE)->exists();
     }
 
-    /** Les autres fiches des personnes du cycle sont cherchées une fois, au premier départ ; leurs refus sont relus à CHAQUE départ. */
+    /**
+     * Les autres fiches des personnes du cycle sont cherchées une fois, au premier départ ; leurs refus sont relus à CHAQUE départ.
+     *
+     * @throws RefusIllisibles
+     */
     private function ressembleAUnRefus(string $ws, int $contact): bool
+    {
+        try {
+            return $this->lireRessemblance($ws, $contact);
+        } catch (Throwable $e) {
+            throw new RefusIllisibles($e);
+        }
+    }
+
+    private function lireRessemblance(string $ws, int $contact): bool
     {
         if ($this->aServir === [] || $this->semblables?->connait($contact) !== true) {
             $duCycle = $this->aServir === [] ? [] : DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('id', $this->aServir)->whereNotNull('contact_id')->pluck('contact_id')->all();

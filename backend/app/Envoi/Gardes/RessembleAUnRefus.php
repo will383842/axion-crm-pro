@@ -13,13 +13,15 @@ use App\Crm\Telephone\NormaliseurTelephone;
 use App\Crm\Telephone\NumerosDuChamp;
 use App\Support\ListeSuppression;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use stdClass;
 
 /**
  * Recette D3 : le refus suit l'adresse, pas la personne. Ce contact ressemble-t-il à une personne du même espace qui a refusé, connue sous une
  * AUTRE fiche ? LECTURE SEULE : au doute l'envoi est retenu, mais aucun refus n'est jamais inscrit au nom de quelqu'un sur une ressemblance.
  *
- * La même personne : le même nom ET un même numéro ; ou le même profil LinkedIn ; ou deux fiches qu'une fusion a reconnues. Un nom seul ne dit
+ * La même personne : le même nom ET un même numéro ; un nom contenu dans l'autre et un même PORTABLE (nom marital, « Dr ») ; le même profil LinkedIn ;
+ * deux fiches qu'une fusion a reconnues ; ou la fiche contact à laquelle un journaliste ou un abonné ainsi reconnu est relié. Un nom seul ne dit
  * rien ; un numéro seul non plus (standard). Noms et numéros se comparent comme partout ({@see PersonneDuRefus}, {@see PersonnesReunies}), sauf
  * « ß » et « ss », que la base confond : deux personnes. Corbeille comprise : une personne effacée y garde sa fiche.
  *
@@ -27,7 +29,7 @@ use stdClass;
  *
  * Deux temps, pour ne chercher les autres fiches qu'UNE fois par lot :
  * {@see self::lire()} cherche les autres fiches de ces personnes ; {@see self::retenus()} relit leurs refus, par index, juste avant chaque départ.
- * Aucune erreur n'est attrapée : illisible, rien ne part.
+ * Aucune erreur n'est attrapée : illisible, rien ne part. Limites connues : `docs/envoi/refus-au-depart.md`.
  */
 final class RessembleAUnRefus
 {
@@ -47,8 +49,11 @@ final class RessembleAUnRefus
     /** Un lien que {@see self::PROFIL} ne lit pas comme PHP (accents, écriture codée). */
     public const LIEN_IRREGULIER = "linkedin_url ~ '[^!-~]|%'";
 
-    /** Écritures par lecture des autres tables : borne les paramètres SQL (quatre tables). */
-    private const ECRITURES = 8000;
+    /** Ce qui ne distingue pas deux personnes. */
+    private const TITRES = ['dr', 'docteur', 'pr', 'professeur', 'me', 'maitre', 'm', 'mr', 'monsieur', 'mme', 'madame', 'mlle', 'mademoiselle'];
+
+    /** Un fixe français : le standard d'une organisation. Un numéro étranger peut être un portable : au doute, il en est un. */
+    private const FIXE = '/^\+(33[1-589]|26226[23]|590590|594594|596596)/';
 
     /** @var array<int, array<int, true>> contact => fiches contact de la même personne, la sienne comprise */
     private array $fiches = [];
@@ -73,20 +78,23 @@ final class RessembleAUnRefus
         }
         $chiffres = array_values(array_unique(array_merge([], ...array_map(NumerosDuChamp::chiffres(...), $numeros))));
         $lignes = $parCle === [] ? [] : $lu->porteuses($chiffres, array_values(array_unique($profils)));
-        foreach (array_chunk($chiffres, self::ECRITURES) as $morceau) {
-            array_push($lignes, ...PersonneDuRefus::fichesAilleurs($ws, $morceau));
-        }
-        foreach ($profils === [] ? [] : DB::select("SELECT NULL AS id, NULL AS phone, email::text AS email, NULL AS empreinte, '' AS nom, '' AS nom_ecrit, linkedin_slug AS linkedin_url
+        array_push($lignes, ...PersonneDuRefus::ailleursPortantNumero($ws, $chiffres));
+        foreach ($profils === [] ? [] : DB::select("SELECT contact_id AS id, NULL AS phone, email::text AS email, NULL AS empreinte, '' AS nom, '' AS nom_ecrit, 'https://www.linkedin.com/in/' || linkedin_slug AS linkedin_url
             FROM journalists WHERE workspace_id = ? AND (deleted_at IS NULL OR deleted_at IS NOT NULL) AND linkedin_slug = ANY(?::text[])", [$ws, self::tableau($profils)]) as $l) {
             $lignes[] = $l;
         }
         foreach ($lignes as $l) {
             foreach (array_keys(self::cles($l)) as $cle) {
                 foreach ($parCle[$cle] ?? [] as $id) {
-                    if ($cle[0] === 't' && ! self::memeNom($siennes[$id], $l)) {
+                    if ($cle[0] === 't' && ! self::memeNom($siennes[$id], $l, preg_match(self::FIXE, substr($cle, 2)) !== 1)) {
                         continue;
                     }
-                    isset($l->corbeille, $l->id) ? $lu->fiches[$id][(int) $l->id] = true : $lu->ailleurs[$id][] = $l;
+                    if (isset($l->id)) { // une fiche contact, ou celle à laquelle cette ligne d'une autre table est reliée
+                        $lu->fiches[$id][(int) $l->id] = true;
+                    }
+                    if (! isset($l->corbeille)) {
+                        $lu->ailleurs[$id][] = $l;
+                    }
                 }
             }
         }
@@ -111,14 +119,17 @@ final class RessembleAUnRefus
         $fiches = $this->parId(array_keys(array_replace([], ...array_map(fn (int $c): array => $this->fiches[$c] ?? [], $contacts))));
         // L'adresse du contact lui-même est déjà jugée par les contrôles d'opposition : ici, celles de ses AUTRES fiches.
         $autres = array_replace([], ...array_map(fn (int $c): array => array_diff_key($this->fiches[$c] ?? [], [$c => true]), $contacts));
-        $lignes = $adresses = $liens = $refusees = [];
-        $noter = static function (string $cle, stdClass $l) use (&$lignes, &$adresses): void {
+        $lignes = $adresses = $empreintes = $liens = $refusees = [];
+        $noter = static function (string $cle, stdClass $l) use (&$lignes, &$adresses, &$empreintes): void {
             foreach (trim((string) $l->email) === '' ? [] : FormesAdresse::variantes((string) $l->email) as $forme) {
                 $adresses[$forme][] = $cle;
                 $lignes[$cle . '|' . $forme] = ['email' => null, 'siren' => null, 'empreinte' => ListeSuppression::empreinte($forme)]; // sans le domaine : c'est l'organisation
             }
             if (trim((string) $l->empreinte) !== '') {
                 $lignes[$cle . '|'] = ['email' => null, 'siren' => null, 'empreinte' => trim((string) $l->empreinte)];
+                if (trim((string) $l->email) === '') {
+                    $empreintes[trim((string) $l->empreinte)][] = $cle;
+                }
             }
         };
         foreach ($fiches as $id => $f) {
@@ -143,6 +154,9 @@ final class RessembleAUnRefus
         foreach ($this->demandes(array_map(strval(...), array_keys($adresses))) as $adresse) {
             $refusees += array_fill_keys($adresses[$adresse] ?? [], true);
         }
+        foreach ($this->demandesParEmpreinte(array_map(strval(...), array_keys($empreintes))) as $empreinte) {
+            $refusees += array_fill_keys($empreintes[$empreinte] ?? [], true);
+        }
 
         $retenus = [];
         foreach ($contacts as $c) {
@@ -166,6 +180,21 @@ final class RessembleAUnRefus
         return $adresses === [] ? [] : array_values(array_map(static fn (stdClass $r): string => mb_strtolower((string) $r->adresse), DB::select(
             "SELECT DISTINCT subject_email::text AS adresse FROM rgpd_requests WHERE workspace_id = ? AND type IN ('opposition', 'erasure') AND status NOT IN ('rejected', 'expired') AND subject_email = ANY(?::citext[])",
             [$this->ws, self::tableau(FormesAdresse::toutesCasses($adresses))],
+        )));
+    }
+
+    /**
+     * Les mêmes demandes, quand une ligne n'a gardé que l'empreinte de son adresse. L'effacement seul : {@see StatutOpposition} lit déjà ainsi les oppositions.
+     * Les demandes d'UN espace, par leur index : peu de lignes.
+     *
+     * @param  list<string>  $empreintes
+     * @return list<string>
+     */
+    private function demandesParEmpreinte(array $empreintes): array
+    {
+        return $empreintes === [] ? [] : array_values(array_map(static fn (stdClass $r): string => (string) $r->empreinte, DB::select(
+            "SELECT DISTINCT public.empreinte_adresse_sql(subject_email::text) AS empreinte FROM rgpd_requests WHERE workspace_id = ? AND type = 'erasure' AND status NOT IN ('rejected', 'expired') AND public.empreinte_adresse_sql(subject_email::text) = ANY(?::text[])",
+            [$this->ws, self::tableau($empreintes)],
         )));
     }
 
@@ -229,18 +258,69 @@ final class RessembleAUnRefus
             ({$marques} OR metadata ->> 'motif' IS NOT DISTINCT FROM '" . MiseAEcart::MOTIF_EFFACEMENT . "') AS refus FROM contacts WHERE workspace_id = ?";
     }
 
-    /** @return array<string, string> `t:` numéro ou `l:` profil => valeur */
+    /**
+     * Sans « /in/ », le champ du profil ne désigne personne (« inconnu », « néant »…) : jamais une clé.
+     *
+     * @return array<string, string> `t:` numéro ou `l:` profil => valeur
+     */
     private static function cles(stdClass $l): array
     {
-        return PersonnesReunies::clesDe([(string) $l->phone], [], [(string) ($l->linkedin_url ?? '')]);
+        $lien = (string) ($l->linkedin_url ?? '');
+
+        return PersonnesReunies::clesDe([(string) $l->phone], [], stripos($lien, '/in/') === false ? [] : [$lien]);
     }
 
-    /** Le même nom, dans un ordre ou l'autre, à une initiale près (« J. Martin » au même numéro : au doute, retenu). */
-    private static function memeNom(stdClass $a, stdClass $b): bool
+    /**
+     * Le même nom, dans un ordre ou l'autre, à une initiale près (« J. Martin » au même numéro : au doute, retenu). Un portable n'est pas un standard :
+     * il suffit alors qu'un nom soit contenu dans l'autre.
+     */
+    private static function memeNom(stdClass $a, stdClass $b, bool $portable): bool
     {
-        $eszett = static fn (stdClass $l): int => mb_substr_count(mb_strtolower((string) $l->nom_ecrit), 'ß');
+        [$a, $b] = [self::nomAvecEszett($a), self::nomAvecEszett($b)];
 
-        return trim((string) $a->nom) !== '' && trim((string) $b->nom) !== '' && ! PersonneDuRefus::nomsDifferents((string) $a->nom, (string) $b->nom) && $eszett($a) === $eszett($b);
+        return $a !== '' && $b !== '' && (! PersonneDuRefus::nomsDifferents($a, $b) || ($portable && self::nomContenu($a, $b)));
+    }
+
+    /** Le nom comparable, où « ß » reste « ß » : la base en fait « ss », le nom d'une autre personne. */
+    private static function nomAvecEszett(stdClass $l): string
+    {
+        $mots = explode(' ', trim((string) $l->nom));
+        foreach ((array) preg_split('/[^\p{L}\p{M}]+/u', mb_strtolower((string) $l->nom_ecrit)) as $ecrit) {
+            $morceaux = array_map(Str::ascii(...), explode('ß', (string) $ecrit));
+            $place = count($morceaux) === 1 ? false : array_search(implode('ss', $morceaux), $mots, true);
+            if ($place !== false) {
+                $mots[$place] = implode('ß', $morceaux);
+            }
+        }
+
+        return implode(' ', $mots);
+    }
+
+    /** Tous les mots du plus court sont dans l'autre, à une initiale près et sans les titres. Un mot entier au moins est commun. */
+    private static function nomContenu(string $a, string $b): bool
+    {
+        $noms = array_map(static fn (string $n): array => array_diff(explode(' ', $n), [...self::TITRES, '']), [$a, $b]);
+        [$court, $long] = count($noms[0]) <= count($noms[1]) ? $noms : [$noms[1], $noms[0]];
+        $entier = false;
+        foreach ($court as $i => $mot) {
+            if (($j = array_search($mot, $long, true)) !== false) {
+                $entier = $entier || strlen($mot) > 1;
+                unset($court[$i], $long[$j]);
+            }
+        }
+        foreach ($court as $mot) {
+            foreach ($long as $j => $autre) {
+                if (min(strlen($mot), strlen($autre)) === 1 && $mot[0] === $autre[0]) {
+                    unset($long[$j]);
+
+                    continue 2;
+                }
+            }
+
+            return false;
+        }
+
+        return $entier;
     }
 
     /** @param  array<int|string>  $valeurs */

@@ -294,6 +294,31 @@ final class PersonneDuRefus
     }
 
     /**
+     * Comme {@see self::fichesAilleurs()}, mais par index (`autres_fiches_au_numero`, migration `2026_12_27_000898`) et avec toutes les écritures
+     * irrégulières, dont les champs à deux numéros : à trier par l'appelant. `commerciaux_collectes` ne garde qu'un numéro, écrit « +… » : son index suffit.
+     *
+     * @param  list<string>  $chiffres
+     * @return list<stdClass>
+     */
+    public static function ailleursPortantNumero(string $workspaceId, array $chiffres): array
+    {
+        if ($chiffres === []) {
+            return [];
+        }
+        $liste = static fn (array $v): string => '{' . implode(',', $v) . '}'; // des chiffres et des identifiants : rien à échapper
+        $parTable = [];
+        foreach (PorteursAdresse::dansLEspace($workspaceId, static fn (): array => DB::select('SELECT DISTINCT origine, ligne FROM public.autres_fiches_au_numero(?::uuid, ?::text[])', [$workspaceId, $liste($chiffres)])) as $l) {
+            $parTable[(string) $l->origine][] = (int) $l->ligne;
+        }
+        $lignes = DB::select(self::requeteAilleurs('commerciaux_collectes') . ' WHERE workspace_id = ? AND telephone = ANY(?::text[])', [$workspaceId, $liste(array_map(static fn (string $c): string => "+{$c}", $chiffres))]);
+        foreach ($parTable as $table => $ids) {
+            array_push($lignes, ...DB::select(self::requeteAilleurs($table) . ' WHERE workspace_id = ? AND id = ANY(?::bigint[])', [$workspaceId, $liste($ids)]));
+        }
+
+        return array_values($lignes);
+    }
+
+    /**
      * Ceux de ces numéros que porte un candidat d'un autre nom, ou un média. Deux tables que les autres recherches ne lisent pas ; à demander aussi au vivier.
      * Sans index sur ces numéros : une seule lecture pour tous. Un champ à plusieurs numéros est lu numéro par numéro. Corbeille comprise.
      *

@@ -7,6 +7,7 @@ use App\Envoi\Campagnes\LotDestinataires;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Campagnes\SelectionRefusee;
 use App\Envoi\Sequence\LecteurFicheDb;
+use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -53,6 +54,13 @@ function sqsEntreprise(string $ws, array $plus = []): int
 function sqsContact(string $ws, int $co, string $email, ?string $source = null, array $plus = []): int
 {
     return (int) DB::table('contacts')->insertGetId($plus + ['workspace_id' => $ws, 'company_id' => $co, 'first_name' => 'Prenom', 'last_name' => 'Nom' . sqsN(), 'email' => $email, 'discovery_source' => $source]);
+}
+
+function sqsOpposer(string $ws, string $adresse): void
+{
+    $h = ListeSuppression::empreinte($adresse);
+    $lien = DB::table('envoi_liens_desinscription')->insertGetId(['workspace_id' => $ws, 'empreinte_adresse' => $h, 'portee' => 'business']);
+    DB::table('envoi_oppositions')->insert(['workspace_id' => $ws, 'lien_id' => $lien, 'empreinte_adresse' => $h, 'canal' => 'one_click']);
 }
 
 /** @param list<array{contact?: int, company?: int}> $membres */
@@ -108,26 +116,21 @@ test('un candidat en quarantaine laisse la place à un collègue sain de la mêm
     }
 });
 
-test('tous les nommés en quarantaine : l adresse générique saine prend leur place', function () {
+test('tous les nommés en quarantaine : le générique sain ne les remplace pas, l entreprise est comptée une fois', function () {
     foreach (SQS_MODES as $mode) {
-        $ws = sqsEspace();
-        $e = sqsEntreprise($ws, SQS_DEVINE);
-        sqsContact($ws, $e, 'zoe.releve@autre.example.test', 'site');
-        $generique = sqsContact($ws, $e, 'contact@cabinet.example.test', 'insee');
-        $l = sqsSel($mode, $ws, sqsCampagne($ws, [['company' => $e]]));
-        expect(sqsIds($l))->toBe([$generique], $mode)->and($l->compteurs['retenus_repli_generique'])->toBe(1)->and(sqsEcartes($l))->toBe(0);
-
-        // Repli éteint : l'entreprise est écartée pour son site.
-        $ws = sqsEspace(false);
-        $e = sqsEntreprise($ws, SQS_DEVINE);
-        sqsContact($ws, $e, 'zoe.releve@autre.example.test', 'site');
-        sqsContact($ws, $e, 'contact@cabinet.example.test', 'insee');
-        $l = sqsSel($mode, $ws, sqsCampagne($ws, [['company' => $e]]));
-        expect(sqsIds($l))->toBe([])->and(sqsEcartes($l))->toBe(1);
+        foreach ([true, false] as $repli) {
+            $ws = sqsEspace($repli);
+            $e = sqsEntreprise($ws, SQS_DEVINE);
+            sqsContact($ws, $e, 'zoe.releve@autre.example.test', 'site');
+            sqsContact($ws, $e, 'yves.domaine@devine.example.test', 'insee');
+            sqsContact($ws, $e, 'contact@cabinet.example.test', 'insee');
+            $l = sqsSel($mode, $ws, sqsCampagne($ws, [['company' => $e]]));
+            expect(sqsIds($l))->toBe([], $mode)->and(sqsEcartes($l))->toBe(1)->and($l->compteurs['retenus_repli_generique'] ?? 0)->toBe(0);
+        }
     }
 });
 
-test('tout en quarantaine : l entreprise est comptée écartée une seule fois', function () {
+test('tout en quarantaine : chaque entreprise est comptée écartée une seule fois', function () {
     foreach (SQS_MODES as $mode) {
         $ws = sqsEspace();
         $e = sqsEntreprise($ws, SQS_DEVINE);
@@ -142,15 +145,15 @@ test('tout en quarantaine : l entreprise est comptée écartée une seule fois',
     }
 });
 
-test('le générique ne contourne pas une autre exclusion d un nommé, et l opposition reste prioritaire', function () {
+test('un nommé en quarantaine ET opposé, avec un générique sain : compté en opposition, personne retenu', function () {
     foreach (SQS_MODES as $mode) {
         $ws = sqsEspace();
         $e = sqsEntreprise($ws, SQS_DEVINE);
         sqsContact($ws, $e, 'zoe.releve@autre.example.test', 'site');
-        sqsContact($ws, $e, 'paul.presse@cabinet.example.test', 'insee', ['external_ref' => 'journaliste:42']);
         sqsContact($ws, $e, 'contact@cabinet.example.test', 'insee');
+        sqsOpposer($ws, 'zoe.releve@autre.example.test');
         $l = sqsSel($mode, $ws, sqsCampagne($ws, [['company' => $e]]));
-        expect(sqsIds($l))->toBe([], $mode)->and($l->compteurs['presse'])->toBe(1)->and(sqsEcartes($l))->toBe(0);
+        expect(sqsIds($l))->toBe([], $mode)->and($l->compteurs['opposition'])->toBe(1)->and(sqsEcartes($l))->toBe(0);
     }
 });
 

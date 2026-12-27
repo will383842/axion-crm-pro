@@ -183,6 +183,10 @@ function rpbVolume(array $j, int $n = 30000): void
     DB::insert("INSERT INTO envoi_injections_locales (workspace_id, id_injection, cle_idempotence, adaptateur) SELECT ?, inj, 'v-' || inj, 'faux' FROM rpb_volume", [$j['ws']]);
     DB::insert("INSERT INTO envoi_messages (workspace_id, inscription_id, etape, statut, message_id, id_injection, maj_le)
         SELECT ?, iid, 1, 'envoye', 'm-' || inj || '@example.test', inj, ? FROM rpb_volume", [$j['ws'], RPB_LE]);
+    // Statistiques à jour : sans elles, le plan dépend des essais joués avant (de 2 s à plusieurs minutes).
+    foreach (['envoi_inscriptions', 'envoi_injections_locales', 'envoi_messages', 'envoi_evenements', 'envoi_inscriptions_evenements'] as $table) {
+        DB::statement("ANALYZE {$table}");
+    }
 }
 
 test('30 000 envois sous le rôle applicatif : les tableaux de la fiche sont lus dans leur délai', function () {

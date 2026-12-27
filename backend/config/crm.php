@@ -728,4 +728,15 @@ return [
         'cle' => (string) env('CRM_SUIVI_BOITES_KEY', ''),
     ],
 
+    /*
+    | Hub Contacts, mot de plus de 5 000 réponses (`ContactsHubController::page()`) : mêmes résultats, temps différent.
+    | `budget_parcours_ms` (0 = sauter), `plafond_large` (fiches choisies d'un coup), `vue_etroite` (0 = jamais), `budget_vue_ms`.
+    */
+    'recherche_contacts' => [
+        'budget_parcours_ms' => (int) env('CRM_CONTACTS_BUDGET_PARCOURS_MS', 500),
+        'plafond_large' => max(0, (int) env('CRM_CONTACTS_PLAFOND_LARGE', 100000)),
+        'vue_etroite' => (int) env('CRM_CONTACTS_VUE_ETROITE', 5000),
+        'budget_vue_ms' => max(1, (int) env('CRM_CONTACTS_BUDGET_VUE_MS', 500)), // 0 lèverait toute limite
+    ],
+
 ];

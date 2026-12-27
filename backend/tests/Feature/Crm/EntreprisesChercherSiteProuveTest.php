@@ -28,6 +28,7 @@
  */
 
 use App\Crm\FichesProtegees;
+use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Sites\CandidatsSite;
 use App\Crm\Sites\CurseurTraitement;
@@ -49,6 +50,7 @@ use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\Support\DoublonsFixtures as F;
+use Tests\Support\FicheJoignable;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -171,7 +173,8 @@ function cspSite(int $id): string
 // ── 1. Non conformes → candidats ───────────────────────────────────────────
 
 test('candidat prouvé (SIREN sur son accueil) → nouveau site VÉRIFIÉ, ancien site deviné gardé en trace', function () {
-    $id = cspFiche($this->espace, 'zz-devine.test', 'ZZ BOULANGERIE FICTIVE', SiteMedia::NON_CONFORME);
+    // État déjà calculé : le recalcul qui suit le verdict le confirme, sans rien écrire d'autre.
+    $id = cspFiche($this->espace, 'zz-devine.test', 'ZZ BOULANGERIE FICTIVE', SiteMedia::NON_CONFORME, ['joignabilite' => Joignabilite::SANS_CONTACT]);
     $avant = cspEmpreinte($id);
     $siren = cspSiren($id);
     cspReseau([
@@ -675,4 +678,19 @@ test('registre des oppositions illisible : interrompu, rien lu ni écrit, curseu
 
     expect($r['code'])->toBe(1)->and($r['sortie'])->toContain('INTERROMPU')->and(cspSite($id))->toBe('https://zz-devine.test/');
     Http::assertNothingSent();
+});
+
+test('joignabilité : un candidat prouvé recalcule la fiche', function () {
+    $id = cspFiche(
+        $this->espace,
+        'zz-devine.test',
+        'ZZ BOULANGERIE FICTIVE',
+        SiteMedia::NON_CONFORME,
+        FicheJoignable::attributs('contact@zzboulangeriefictive.test', Joignabilite::EMAIL_NON_VERIFIE),
+    );
+    cspReseau(['https://zzboulangeriefictive.test/' => cspPage('ZZ Boulangerie', 'Pain.', 'SIREN ' . cspSiren($id))]);
+
+    cspLancer();
+
+    expect(FicheJoignable::etat($id))->toBe(Joignabilite::EMAIL_VALIDE);
 });

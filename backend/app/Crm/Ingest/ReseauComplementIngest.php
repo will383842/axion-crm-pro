@@ -12,8 +12,9 @@ use stdClass;
  *
  *  - L'entreprise doit déjà exister (SIRET d'abord, puis SIREN) : un complément ne crée jamais de fiche.
  *    Fiche à la corbeille : rien n'est proposé ni restauré.
- *  - AUCUN ÉCRASEMENT : un champ vide est rempli, un champ renseigné et différent devient une proposition
- *    (`Propositions::proposer`, origine `apporteur`, affichée « Proposé par un apporteur »). Rien n'est supprimé.
+ *  - UNE SEULE VALIDATION, faite dans la console du site avant l'émission : une valeur différente est appliquée
+ *    aussitôt (`Propositions::appliquerValidee`, origine `apporteur`), l'ancienne restant lisible dans la proposition
+ *    acceptée. Champ saisi, déclaré, officiel ou coordonnée opposée : proposition en attente. Rien n'est supprimé.
  *  - La référence de la proposition est `apporteur:complément` (≤ 200) : le rejeu ne la double pas.
  */
 final class ReseauComplementIngest
@@ -55,12 +56,16 @@ final class ReseauComplementIngest
         // Les champs complétés sont propres à un ÉTABLISSEMENT : si un SIRET est fourni, on rapproche sur le SIRET
         // seulement (jamais de repli sur le SIREN, sinon l'adresse irait sur un autre établissement).
         $base = DB::table('companies')->where('workspace_id', $workspaceId);
-        if ($siret !== null) {
-            $fiche = (clone $base)->where('siret', $siret)->orderBy('id')->lockForUpdate()->first();
-        } else {
-            // SIREN seul : fiche active d'abord (la corbeille ne masque pas une fiche active), ordre déterministe.
-            $fiche = (clone $base)->where('siren', $siren)->orderByRaw('deleted_at IS NOT NULL')->orderBy('id')->lockForUpdate()->first();
+        // SIREN seul : fiche active d'abord (la corbeille ne masque pas une fiche active), ordre déterministe.
+        $recherche = $siret !== null
+            ? (clone $base)->where('siret', $siret)->orderBy('id')
+            : (clone $base)->where('siren', $siren)->orderByRaw('deleted_at IS NOT NULL')->orderBy('id');
+        // Ses propositions en attente sont verrouillées AVANT elle, comme à l'acceptation humaine.
+        $id = (clone $recherche)->value('id');
+        if ($id !== null) {
+            Propositions::verrouillerEnAttente($workspaceId, (int) $id);
         }
+        $fiche = $recherche->lockForUpdate()->first();
 
         if (! $fiche instanceof stdClass) {
             return 'entreprise_inconnue';
@@ -73,9 +78,8 @@ final class ReseauComplementIngest
         $proposees = 0;
         $remplis = 0;
         foreach ($d['complements'] as $complement) {
-            $resultat = $this->propositions->proposer(
+            $resultat = $this->propositions->appliquerValidee(
                 $workspaceId,
-                Propositions::ENTREPRISE,
                 (int) $fiche->id,
                 self::TYPES[$complement['type']],
                 (string) $complement['valeur'],
@@ -84,7 +88,7 @@ final class ReseauComplementIngest
             );
             if ($resultat === Propositions::PROPOSEE) {
                 $proposees++;
-            } elseif ($resultat === Propositions::REMPLI) {
+            } elseif ($resultat === Propositions::REMPLI || $resultat === Propositions::APPLIQUEE) {
                 $remplis++;
             }
         }

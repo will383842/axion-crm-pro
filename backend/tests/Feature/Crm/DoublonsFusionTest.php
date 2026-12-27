@@ -214,6 +214,38 @@ test('le journal ne garde AUCUNE coordonnée : des identifiants et des empreinte
         ->toBe(F::empreinteAdresse('contact@zz-omega.example.invalid'));
 });
 
+test('la marque de provenance suit la valeur recopiée : une saisie à la main reste protégée, et l annulation la reprend', function () {
+    DB::table('companies')->where('id', $this->absorbee)->update([
+        'linkedin_url' => 'https://www.linkedin.com/company/zz-omega-fictive',
+        'field_origins' => '{"phone":"manual","linkedin_url":"manual"}',
+        'field_origins_at' => '{"phone":"2026-12-01T00:00:00+00:00"}',
+    ]);
+    $marques = fn (string $colonne): array => (array) json_decode((string) DB::table('companies')->where('id', $this->garde)->value($colonne), true);
+
+    $fusion = dfFusionner($this->ws, $this->garde, $this->absorbee);
+
+    expect($marques('field_origins'))->toMatchArray(['phone' => 'manual', 'linkedin_url' => 'manual'])
+        ->and($marques('field_origins_at'))->toMatchArray(['phone' => '2026-12-01T00:00:00+00:00']);
+
+    dfAnnuler($this->ws, $fusion);
+
+    expect($marques('field_origins'))->not->toHaveKeys(['phone'])->not->toHaveKey('linkedin_url')
+        ->and($marques('field_origins_at'))->not->toHaveKey('phone');
+});
+
+test('un numéro FINESS sans marque de champ est marqué à la recopie, et l annulation reprend la marque', function () {
+    DB::table('companies')->where('id', $this->absorbee)->update(['metadata' => '{"telephone_source":"finess_ej"}']);
+    $marques = fn (): array => (array) json_decode((string) DB::table('companies')->where('id', $this->garde)->value('field_origins'), true);
+
+    $fusion = dfFusionner($this->ws, $this->garde, $this->absorbee);
+
+    expect($marques())->toMatchArray(['phone' => 'finess']);
+
+    dfAnnuler($this->ws, $fusion);
+
+    expect($marques())->not->toHaveKey('phone');
+});
+
 test('l annulation remet la base EXACTEMENT dans son état d avant', function () {
     $avant = dfPhoto($this->ws);
     $fusion = dfFusionner($this->ws, $this->garde, $this->absorbee, FusionFiches::MODE_MANUEL, $this->paire);

@@ -11,12 +11,14 @@ use App\Models\Company;
 use App\Models\Contact;
 use App\Support\CompanyQueryFilters;
 use App\Support\EntreprisesFermees;
+use App\Support\LectureBornee;
 use App\Support\MasquageCoordonnees;
 use App\Support\PanneSansCoordonnee;
 use App\Support\RechercheDenomination;
 use App\Support\RechercheEntreprisesParNom;
 use App\Support\RecherchePersonne;
 use Illuminate\Contracts\Database\Eloquent\Builder as BuilderContract;
+use Illuminate\Contracts\Pagination\CursorPaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
@@ -94,15 +96,11 @@ class ContactsHubController extends ConsoleController
 
         $fermees = EntreprisesFermees::mode($request->query('fermees'));
         $recherche = $this->recherche($workspaceId, $validated['q'] ?? null);
-        $query = $this->buildQuery($workspaceId, $validated, $recherche, $fermees);
-
         // Décidé UNE fois par requête : la permission ne change pas d'une
         // ligne à l'autre.
         $masquer = MasquageCoordonnees::requis();
 
-        // Dates lues telles que la base les rend : converties, elles perdaient leurs microsecondes dans le curseur, et la page
-        // suivante sautait toutes les fiches modifiées dans la même seconde (import, action de masse).
-        $page = $query->withCasts(['updated_at' => 'string', 'created_at' => 'string'])->cursorPaginate($perPage);
+        $page = $this->page($workspaceId, $validated, $recherche, $fermees, $perPage);
         // « Joignable : téléphone » n'est dit que de qui peut être appelé : le verdict que l'appel recevra, lu par lot.
         $contacts = array_merge([], ...array_map(static fn (Company $c): array => $c->contacts->modelKeys(), $page->items()));
         $telephones = (new EtatAppel)->pourContacts($workspaceId, array_map(intval(...), $contacts));
@@ -155,8 +153,11 @@ class ContactsHubController extends ConsoleController
         ]);
     }
 
-    /** Au-delà, le terme est fréquent : la liste en trouve 50 en suivant son tri, plus vite qu'en triant toutes les réponses. */
+    /** Au-delà, le terme est fréquent : la liste n'en choisit pas les fiches d'emblée (cf. `page()`). */
     private const FICHES_CHOISIES = 5000;
+
+    /** Délai de CHAQUE requête quand toutes les fiches d'un mot fréquent sont choisies d'un coup ; au-delà, le parcours. */
+    private const BUDGET_CHOISIES_MS = 6000;
 
     /**
      * Ce que cherche `q`, lu UNE fois : les mots d'un nom de personne, et les fiches choisies par les index (`null` : terme trop large).
@@ -179,6 +180,130 @@ class ContactsHubController extends ConsoleController
         ));
 
         return ['terme' => $terme, 'mots' => $mots, 'ids' => in_array(null, $ids, true) ? null : array_values($ids)];
+    }
+
+    /**
+     * La page. Mot rare : les fiches choisies par les index. Mot fréquent (plus de `FICHES_CHOISIES`), dans cet ordre :
+     *  1. vue « actifs » étroite : ses fiches, le mot essayé sur chacune ;
+     *  2. le parcours dans l'ordre du tri, borné (`budget_parcours_ms`) : rapide si le mot est courant parmi les premières ;
+     *  3. toutes les fiches du mot, jusqu'à `plafond_large`, puis filtrées et triées, borné aussi ;
+     *  4. au-delà, trop long, ou si les index ne savent pas répondre comme la condition écrite : le parcours, sans borne propre.
+     * Les quatre rendent les mêmes fiches, dans le même ordre, avec les mêmes curseurs : ceux d'une page servent à la suivante.
+     *
+     * @param  array<string, mixed>  $validated
+     * @param  array{terme: string, mots: list<string>, ids: ?list<int>}|null  $recherche
+     * @return CursorPaginator<int, Company>
+     */
+    private function page(string $workspaceId, array $validated, ?array $recherche, string $fermees, int $perPage): CursorPaginator
+    {
+        $parcours = fn (): CursorPaginator => $this->paginer($this->buildQuery($workspaceId, $validated, $recherche, $fermees), $perPage);
+        if ($recherche === null || $recherche['ids'] !== null || ! RecherchePersonne::disponible()) {
+            return $parcours();
+        }
+        $parmi = fn (string $ids): CursorPaginator => $this->paginer($this->requeteChoisie($workspaceId, $validated, $recherche, $fermees, $ids), $perPage);
+
+        $vue = $this->fichesDeVueEtroite($workspaceId, $validated, $fermees);
+        if ($vue !== null) {
+            return $parmi($vue);
+        }
+        // Sans trois caractères de suite, `fiches_recherche_ids` ne cherche un nom qu'au début d'un mot, la condition écrite partout :
+        // partir de ses fiches en perdrait.
+        if (! (bool) DB::scalar("SELECT public.normalize_name(?) ~ '[[:alnum:]]{3}'", [addcslashes($recherche['terme'], '\\%_')])) {
+            return $parcours();
+        }
+        $budget = (int) config('crm.recherche_contacts.budget_parcours_ms');
+        if ($budget > 0) {
+            $page = LectureBornee::tenter($budget, 'contacts-hub.parcours', $parcours);
+            if ($page !== null) {
+                return $page;
+            }
+        }
+        // Bornée aussi : à froid, un très grand choix peut coûter plus que le parcours, qui reste alors le repli.
+        $choisies = LectureBornee::tenter(self::BUDGET_CHOISIES_MS, 'contacts-hub.choisies', function () use ($workspaceId, $recherche, $parmi): array {
+            $ids = $this->toutesLesFiches($workspaceId, $recherche);
+
+            return ['page' => $ids === null ? null : $parmi($ids)];
+        });
+
+        return $choisies['page'] ?? $parcours();
+    }
+
+    /**
+     * Dates lues telles que la base les rend : converties, elles perdaient leurs microsecondes dans le curseur, et la page suivante
+     * sautait toutes les fiches modifiées dans la même seconde (import, action de masse).
+     *
+     * @param  QueryBuilder<Company>|Builder<Company>  $query
+     * @return CursorPaginator<int, Company>
+     */
+    private function paginer(QueryBuilder|Builder $query, int $perPage): CursorPaginator
+    {
+        return $query->withCasts(['updated_at' => 'string', 'created_at' => 'string'])->cursorPaginate($perPage);
+    }
+
+    /**
+     * La liste, parmi des fiches déjà choisies (tableau PostgreSQL). Elles sont filtrées, et le mot REVÉRIFIÉ, dans une sous-requête
+     * fermée par `OFFSET 0` ; le tri et la page viennent à l'extérieur. Sans cette clôture, PostgreSQL revient à l'index des dates.
+     *
+     * @param  array<string, mixed>  $validated
+     * @param  array{terme: string, mots: list<string>, ids: ?list<int>}  $recherche
+     * @return Builder<Company>
+     */
+    private function requeteChoisie(string $workspaceId, array $validated, array $recherche, string $fermees, string $ids): Builder
+    {
+        $filtrees = $this->buildQuery($workspaceId, $validated, $recherche, $fermees);
+        $filtrees->whereRaw('companies.id = ANY(?::bigint[])', [$ids]);
+        $colonne = $this->colonneDeTri($validated);
+
+        return Company::query()
+            ->fromSub($filtrees->toBase()->reorder()->offset(0), 'companies')
+            ->select(array_map(static fn (string $c): string => 'companies.' . $c, self::COLONNES_LISTE))
+            ->with(['contacts', 'tags'])
+            ->orderByDesc($colonne)->orderByDesc('id');
+    }
+
+    /**
+     * Les fiches de la vue « actifs », filtres compris et SANS le mot, si elles sont peu nombreuses (`vue_etroite`) ; sinon `null`.
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    private function fichesDeVueEtroite(string $workspaceId, array $validated, string $fermees): ?string
+    {
+        $borne = (int) config('crm.recherche_contacts.vue_etroite');
+        if (($validated['temperature'] ?? 'actifs') !== 'actifs' || $borne <= 0) {
+            return null;
+        }
+        $lues = LectureBornee::tenter(
+            (int) config('crm.recherche_contacts.budget_vue_ms'),
+            'contacts-hub.vue',
+            fn (): array => $this->buildQuery($workspaceId, $validated, null, $fermees)->toBase()->reorder()->limit($borne + 1)->pluck('companies.id')->all(),
+        );
+
+        return $lues === null || count($lues) > $borne ? null : '{' . implode(',', array_map(intval(...), $lues)) . '}';
+    }
+
+    /**
+     * Toutes les fiches du mot, en UN tableau PostgreSQL (jamais 100 000 objets PHP) ; `null` : plus que `plafond_large`.
+     *
+     * @param  array{terme: string, mots: list<string>, ids: ?list<int>}  $recherche
+     */
+    private function toutesLesFiches(string $workspaceId, array $recherche): ?string
+    {
+        /** @var \stdClass $choix */
+        $choix = DB::selectOne(
+            "SELECT coalesce(array_agg(t.id), '{}')::text AS ids, coalesce(bool_or(t.id IS NULL), false) AS trop
+               FROM public.fiches_recherche_ids(?::uuid, ?, ?::text[], ?, ?) AS t(id)",
+            [$workspaceId, $recherche['terme'], RechercheEntreprisesParNom::tableauPg($recherche['mots']), ! MasquageCoordonnees::requis(), (int) config('crm.recherche_contacts.plafond_large')],
+        );
+
+        return (bool) $choix->trop ? null : (string) $choix->ids;
+    }
+
+    /** @param  array<string, mixed>  $validated */
+    private function colonneDeTri(array $validated): string
+    {
+        $cle = is_string($validated['sort'] ?? null) ? $validated['sort'] : 'recent';
+
+        return self::SORTS[$cle] ?? 'updated_at';
     }
 
     /**
@@ -240,8 +365,7 @@ class ContactsHubController extends ConsoleController
         $this->applyTemperature($base, $validated['temperature'] ?? null, $workspaceId);
         $this->applySearch($base, $recherche);
 
-        $sortKey = is_string($validated['sort'] ?? null) ? $validated['sort'] : 'recent';
-        $column = self::SORTS[$sortKey] ?? 'updated_at';
+        $column = $this->colonneDeTri($validated);
 
         $builder = QueryBuilder::for($base)
             ->allowedFilters(...CompanyQueryFilters::allowedWithTaxonomy());
@@ -528,7 +652,7 @@ class ContactsHubController extends ConsoleController
      *
      * Mesuré sur 4,4 M de fiches, vue « Tout » : un nom rare, un SIREN ou un terme introuvable dépassait 15 s (503). Les fiches
      * viennent maintenant de `fiches_recherche_ids` (`recherche()`), et la condition ci-dessous les REVÉRIFIE sous la sécurité par
-     * espace. Terme fréquent (plus de `FICHES_CHOISIES`) : la condition seule, comme avant.
+     * espace. Terme fréquent (plus de `FICHES_CHOISIES`) : la condition est posée ici, `page()` choisit comment partir des fiches.
      *
      * @param  Builder<Company>  $query
      * @param  array{terme: string, mots: list<string>, ids: ?list<int>}|null  $recherche
@@ -560,7 +684,7 @@ class ContactsHubController extends ConsoleController
                     }
                 });
                 // `OFFSET 0` ne change aucune ligne : il fait lire les personnes de chaque fiche parcourue (index), au lieu de chercher
-                // d'abord le mot dans les 1,3 million de contacts. Un terme fréquent trouve ses 50 fiches bien avant.
+                // d'abord le mot dans les 1,3 million de contacts. Un mot courant en tête du tri trouve ses 50 fiches bien avant (cf. `page()`).
                 $c->offset(0);
             });
         });

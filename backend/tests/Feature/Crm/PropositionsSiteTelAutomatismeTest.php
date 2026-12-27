@@ -9,6 +9,7 @@
  */
 
 use App\Crm\FichesProtegees;
+use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Propositions\PropositionImpossible;
 use App\Crm\Propositions\Propositions;
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
@@ -21,6 +22,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\DoublonsFixtures as F;
+use Tests\Support\FicheJoignable;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -283,3 +285,13 @@ test('téléphone d une personne : l opposition de son entreprise par SIREN comp
     }))->toThrow(PropositionImpossible::class)
         ->and(DB::table('contacts')->where('id', $id)->value('phone'))->toBe('0199000009');
 })->with([false, true]);
+
+test('joignabilité : un site accepté, devenu douteux, recalcule la fiche', function () {
+    $ws = F::espace('zz-p5a-joign');
+    $id = F::fiche($ws, 'ZZ Suivie', FicheJoignable::attributs('contact@zz-ancien.test', Joignabilite::EMAIL_VALIDE)
+        + ['website' => 'https://zz-ancien.test/']);
+
+    psaAccepterApres($ws, Propositions::ENTREPRISE, $id, 'website', 'https://nouveau.zz-ancien.test/', static function (): void {});
+    // Même domaine d'adresse : le nouveau site n'est pas prouvé, la boîte est mise en doute.
+    expect(FicheJoignable::etat($id))->toBe(Joignabilite::EMAIL_NON_VERIFIE);
+});

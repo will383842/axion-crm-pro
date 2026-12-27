@@ -5,7 +5,9 @@
  * Données fictives seulement. Drapeau fermé = 503 ; jamais d'écrasement ; type inconnu = 422 ; aucune personne.
  */
 
+use App\Crm\Propositions\Propositions;
 use App\Crm\Taxonomy;
+use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Http\Middleware\VerificateurCanalPartners;
 use App\Providers\CanalPartnersServiceProvider;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -130,16 +132,16 @@ test('V3-08a valeur manuelle intacte : un complément différent devient une pro
         ->and($p->reference_externe)->toBe(CPL_APPORTEUR . ':complement-fixture-0001')->and($p->statut)->toBe('en_attente');
 });
 
-test('V3-08a un champ vide est rempli, jamais un champ renseigné', function () {
-    cplEntreprise(['city' => 'Lyon']);
+test('V3-08a un champ vide est rempli, un champ renseigné est remplacé (validé une fois, dans la console)', function () {
+    cplEntreprise(['city' => 'Lyon', 'field_origins' => '{"city":"collected"}']);
 
     cplAppel(cplCorps(['complements' => [
         ['type' => 'telephone', 'valeur' => '0102030405'],
         ['type' => 'ville', 'valeur' => 'Paris'],
     ]]))->assertOk();
 
-    expect(DB::table('companies')->value('phone'))->toBe('0102030405')->and(DB::table('companies')->value('city'))->toBe('Lyon');
-    expect(DB::table('propositions_champs')->where('champ', 'city')->value('valeur_proposee'))->toBe('Paris');
+    expect(DB::table('companies')->value('phone'))->toBe('0102030405')->and(DB::table('companies')->value('city'))->toBe('Paris');
+    expect(DB::table('propositions_champs')->where('champ', 'city')->value('valeur_actuelle'))->toBe('Lyon');
 });
 
 test('V3-08a téléphone vide : un numéro opposé n’est pas rempli, le reste du complément l’est', function (?Closure $opposer) {
@@ -244,11 +246,11 @@ test('V3-08a SIREN seul : la fiche du SIREN est complétée (un seul SIREN par e
 });
 
 test('V3-08a le résultat compte aussi les champs remplis', function () {
-    cplEntreprise(['city' => 'Lyon']);
+    cplEntreprise(['city' => 'Lyon', 'field_origins' => '{"city":"collected"}']);
     cplAppel(cplCorps(['complements' => [
         ['type' => 'telephone', 'valeur' => '0102030405'],
         ['type' => 'ville', 'valeur' => 'Paris'],
-    ]]))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:1_rempli_1_proposee');
+    ]]))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:2_rempli_0_proposee');
 });
 
 test('V3-08a entreprise inconnue : aucune fiche n’est créée', function () {
@@ -302,4 +304,211 @@ test('V3-08a un champ donné en tableau : 422 `corps_invalide`, jamais 500', fun
     'siret' => [['siret' => ['12345678900012'], 'siren' => '123456789']],
     'siren' => [['siret' => '12345678900012', 'siren' => ['123456789']]],
     'type' => [['complements' => [['type' => ['ville'], 'valeur' => 'Lyon'], ['type' => ['ville'], 'valeur' => 'Lyon']]]],
+]);
+
+// ── Une seule validation (décision du 27/12/2026) : le complément, validé dans la console du site, est appliqué ──
+
+function cplVille(string $ville, array $plus = []): array
+{
+    return cplCorps($plus + ['complements' => [['type' => 'ville', 'valeur' => $ville]]]);
+}
+
+test('UNE VALIDATION : une valeur différente est appliquée, l’ancienne reste lisible, aucune personne n’est nommée', function () {
+    $id = cplEntreprise(['city' => 'Lyon', 'field_origins' => json_encode(['city' => 'collected'])]);
+
+    cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:1_rempli_0_proposee');
+
+    $fiche = DB::table('companies')->where('id', $id)->first();
+    expect($fiche->city)->toBe('Paris')->and(json_decode($fiche->field_origins, true)['city'])->toBe('apporteur');
+    $p = DB::table('propositions_champs')->sole();
+    expect($p->statut)->toBe('acceptee')->and($p->origine)->toBe('apporteur')->and($p->valeur_actuelle)->toBe('Lyon')
+        ->and($p->valeur_remplacee)->toBe('Lyon')->and($p->decidee_le)->not->toBeNull()
+        ->and($p->decidee_par)->toBe('00000000-0000-0000-0000-000000000000')
+        ->and(DB::table('users')->where('id', $p->decidee_par)->exists())->toBeFalse();
+});
+
+test('UNE VALIDATION : le journal dit « validée dans la console », sans utilisateur ni aucune valeur', function () {
+    cplEntreprise(['city' => 'Lyon', 'field_origins' => '{"city":"collected"}']);
+
+    cplAppel(cplVille('Paris'))->assertOk();
+
+    $trace = DB::table('audit_logs')->where('event_type', 'proposition.acceptee')->sole();
+    expect($trace->user_id)->toBeNull()->and($trace->path)->toContain('validée dans la console');
+    $tout = json_encode($trace, JSON_THROW_ON_ERROR);
+    expect($tout)->not->toContain('Lyon');
+    expect($tout)->not->toContain('Paris');
+});
+
+test('UNE VALIDATION : un champ saisi, déclaré ou de source officielle reste en place, proposition en attente', function (array $fiche) {
+    $id = cplEntreprise($fiche + ['city' => 'Lyon']);
+
+    cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_1_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('city'))->toBe('Lyon')
+        ->and(DB::table('propositions_champs')->value('statut'))->toBe('en_attente');
+})->with([
+    'corrigé à la main' => [['field_origins' => '{"city":"manual"}']],
+    'déclaré' => [['field_origins' => '{"city":"declared"}']],
+    'dossier client de la console' => [['field_origins' => '{"city":"console"}']],
+    'INSEE' => [['field_origins' => '{"city":"insee"}']],
+    'annuaire officiel' => [['field_origins' => '{"city":"annuaire-service-public"}']],
+    'FINESS' => [['field_origins' => '{"city":"finess"}']],
+    'adresse née de l’INSEE, sans marque' => [['discovery_source' => 'insee']],
+    'adresse née de FINESS, sans marque' => [['discovery_source' => 'finess']],
+    'adresse sans marque, autre provenance' => [['discovery_source' => 'france_travail']],
+    'marque inconnue' => [['field_origins' => '{"city":"zz-inconnue"}']],
+]);
+
+test('UNE VALIDATION : un numéro FINESS sans marque de champ reste en place', function () {
+    $id = cplEntreprise(['phone' => '0499999999', 'metadata' => '{"telephone_source":"finess_ej"}']);
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('cle-fictive-', 4)]);
+
+    cplAppel(cplCorps())->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_1_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('phone'))->toBe('0499999999');
+});
+
+test('UNE VALIDATION : une valeur déjà refusée n’est ni reproposée ni appliquée', function (?string $enPlace) {
+    $id = cplEntreprise(['city' => $enPlace, 'field_origins' => '{"city":"collected"}']);
+    DB::table('propositions_champs')->insert(['workspace_id' => cplEspace(), 'entite' => 'entreprise', 'entite_id' => $id, 'champ' => 'city',
+        'valeur_proposee' => 'PARIS', 'origine' => 'commercial', 'statut' => 'refusee', 'decidee_par' => (string) Str::uuid(), 'decidee_le' => now()]);
+
+    cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_0_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('city'))->toBe($enPlace)
+        ->and(DB::table('propositions_champs')->count())->toBe(1);
+})->with(['champ renseigné' => ['Lyon'], 'champ vide' => [null]]);
+
+test('UNE VALIDATION : organisation opposée, rien n’est appliqué', function () {
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('cle-fictive-', 4)]);
+    $id = cplEntreprise(['siren' => '732829320', 'siret' => '73282932000074', 'city' => 'Lyon', 'phone' => '0499999999', 'field_origins' => '{"city":"collected"}']);
+    (new RegistreOppositionManuel)->inscrire(cplEspace(), 'organisation', '732829320', 'zz', 'zz');
+
+    cplAppel(cplCorps(['siren' => '732829320', 'complements' => [['type' => 'telephone', 'valeur' => '0102030405'], ['type' => 'ville', 'valeur' => 'Paris']]]))
+        ->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_1_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('phone'))->toBe('0499999999')
+        ->and(DB::table('companies')->where('id', $id)->value('city'))->toBe('Lyon')
+        ->and(DB::table('propositions_champs')->where('statut', 'acceptee')->count())->toBe(0);
+});
+
+test('UNE VALIDATION : un numéro opposé ne remplace jamais le numéro en place', function () {
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('cle-fictive-', 4)]);
+    $id = cplEntreprise(['phone' => '0499999999']);
+    DB::table('opt_out')->insert(['scope' => 'business', 'phone' => '+33199000001', 'source' => 'zz', 'created_at' => now()]);
+
+    cplAppel(cplCorps(['complements' => [['type' => 'telephone', 'valeur' => '0199000001']]]))->assertOk();
+
+    expect(DB::table('companies')->where('id', $id)->value('phone'))->toBe('0499999999')
+        ->and(DB::table('propositions_champs')->value('statut'))->toBe('en_attente');
+});
+
+test('UNE VALIDATION : le même complément renvoyé sous une autre clé ne réécrit rien', function () {
+    $id = cplEntreprise(['city' => 'Lyon', 'field_origins' => '{"city":"collected"}']);
+    cplAppel(cplVille('Paris'))->assertOk();
+    DB::table('companies')->where('id', $id)->update(['city' => 'Lille']);
+
+    cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_0_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('city'))->toBe('Lille')
+        ->and(DB::table('propositions_champs')->count())->toBe(1)
+        ->and(DB::table('audit_logs')->where('event_type', 'proposition.acceptee')->count())->toBe(1);
+});
+
+test('UNE VALIDATION : une panne au milieu de plusieurs champs n’écrit rien', function () {
+    $id = cplEntreprise(['city' => 'Lyon', 'phone' => '0499999999', 'field_origins' => '{"city":"collected"}']);
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('cle-fictive-', 4)]);
+    DB::unprepared("CREATE FUNCTION zz_panne() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'panne fictive'; END \$\$;
+        CREATE TRIGGER zz_panne BEFORE UPDATE ON companies FOR EACH ROW WHEN (NEW.city = 'Panneville') EXECUTE FUNCTION zz_panne();");
+
+    cplAppel(cplCorps(['complements' => [['type' => 'telephone', 'valeur' => '0102030405'], ['type' => 'ville', 'valeur' => 'Panneville']]]))->assertStatus(500);
+
+    expect(DB::table('companies')->where('id', $id)->value('phone'))->toBe('0499999999')
+        ->and(DB::table('propositions_champs')->count())->toBe(0)
+        ->and(DB::table('audit_logs')->where('event_type', 'proposition.acceptee')->count())->toBe(0);
+});
+
+test('UNE VALIDATION : la fiche du même SIREN dans un autre espace reste intacte', function () {
+    $id = cplEntreprise(['city' => 'Lyon', 'field_origins' => '{"city":"collected"}']);
+    $autre = (string) Str::uuid();
+    DB::table('workspaces')->insert(['id' => $autre, 'slug' => 'espace-fictif', 'name' => 'Espace fictif', 'settings' => '{}', 'cost_cap_eur' => 100, 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]);
+    $voisine = cplEntreprise(['workspace_id' => $autre, 'city' => 'Lyon', 'field_origins' => '{"city":"collected"}']);
+
+    cplAppel(cplVille('Paris'))->assertOk();
+
+    expect(DB::table('companies')->where('id', $id)->value('city'))->toBe('Paris')
+        ->and(DB::table('companies')->where('id', $voisine)->value('city'))->toBe('Lyon');
+});
+
+test('UNE VALIDATION : un tiers ordinaire reste soumis à validation', function () {
+    $id = cplEntreprise(['city' => 'Lyon']);
+
+    $resultat = app(Propositions::class)->proposer(cplEspace(), Propositions::ENTREPRISE, $id, 'city', 'Paris', 'apporteur', 'reference-fictive');
+
+    expect($resultat)->toBe(Propositions::PROPOSEE)->and(DB::table('companies')->where('id', $id)->value('city'))->toBe('Lyon');
+});
+
+/** Une proposition déjà ouverte par une autre réception (déclaration…), avec la même valeur. */
+function cplEnAttente(int $id, string $origine = 'apporteur'): int
+{
+    return (int) DB::table('propositions_champs')->insertGetId(['workspace_id' => cplEspace(), 'entite' => 'entreprise', 'entite_id' => $id, 'champ' => 'city',
+        'valeur_actuelle' => 'Lyon', 'valeur_proposee' => 'Paris', 'origine' => $origine, 'reference_externe' => 'declaration-fictive', 'created_at' => now(), 'updated_at' => now()]);
+}
+
+test('UNE VALIDATION : une valeur déjà en attente est acceptée, et son renvoi ne change rien', function () {
+    $id = cplEntreprise(['city' => 'Lyon', 'field_origins' => '{"city":"collected"}']);
+    $p = cplEnAttente($id);
+
+    cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:1_rempli_0_proposee');
+    cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_0_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('city'))->toBe('Paris')
+        ->and(DB::table('propositions_champs')->sole()->id)->toBe($p)
+        ->and(DB::table('propositions_champs')->value('statut'))->toBe('acceptee');
+});
+
+test('UNE VALIDATION : une valeur déjà en attente reste en attente quand une garde la retient', function (array $fiche, string $origine) {
+    $id = cplEntreprise($fiche + ['city' => 'Lyon']);
+    cplEnAttente($id, $origine);
+
+    cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_0_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('city'))->toBe('Lyon')
+        ->and(DB::table('propositions_champs')->value('statut'))->toBe('en_attente');
+})->with([
+    'corrigé à la main' => [['field_origins' => '{"city":"manual"}'], 'apporteur'],
+    'autre origine : sa validation reste' => [['field_origins' => '{"city":"collected"}'], 'commercial'],
+]);
+
+test('UNE VALIDATION : une proposition écartée par une demande d’effacement n’est jamais appliquée', function (?string $enPlace) {
+    $id = cplEntreprise(['city' => $enPlace, 'field_origins' => '{"city":"collected"}']);
+    DB::table('propositions_champs_ecartees')->insert(['proposition_id' => cplEnAttente($id), 'workspace_id' => cplEspace(), 'motif' => 'zz']);
+
+    cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_0_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('city'))->toBe($enPlace)
+        ->and(DB::table('propositions_champs')->value('statut'))->toBe('en_attente');
+})->with(['champ renseigné' => ['Lyon'], 'champ vide' => [null]]);
+
+test('UNE VALIDATION : un numéro EN PLACE opposé n’est pas remplacé automatiquement', function () {
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('cle-fictive-', 4)]);
+    $id = cplEntreprise(['phone' => '0199000001']);
+    DB::table('opt_out')->insert(['scope' => 'business', 'phone' => '+33199000001', 'source' => 'zz', 'created_at' => now()]);
+
+    cplAppel(cplCorps())->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_1_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('phone'))->toBe('0199000001')
+        ->and(DB::table('propositions_champs')->value('statut'))->toBe('en_attente');
+});
+
+test('UNE VALIDATION : une adresse collectée sur une fiche réécrite par l’INSEE reste en attente', function (string $marque, array $metadata, bool $appliquee) {
+    $id = cplEntreprise(['city' => 'Lyon', 'field_origins' => json_encode(['city' => $marque]), 'metadata' => json_encode((object) $metadata)]);
+
+    cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:' . ($appliquee ? '1_rempli_0' : '0_rempli_1') . '_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('city'))->toBe($appliquee ? 'Paris' : 'Lyon');
+})->with([
+    'collected, SIRET INSEE' => ['collected', ['siret' => '12345678900012'], false],
+    'scraped, SIRET INSEE' => ['scraped', ['siret' => '12345678900012'], false],
+    'collected, sans SIRET' => ['collected', [], true],
 ]);

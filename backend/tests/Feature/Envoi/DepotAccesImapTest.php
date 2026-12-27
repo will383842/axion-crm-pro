@@ -51,7 +51,9 @@ function daiSous(string $mode, string $ws, Closure $f): mixed
 }
 
 test('D1-L3 H1 la liste fermée des hôtes est celle du CHECK de la table', function () {
-    expect(HotesImapBoites::LISTE)->toBe(['imap.gmail.com', 'imap.mail.yahoo.com', 'imap.orange.fr', 'outlook.office365.com']);
+    expect(HotesImapBoites::ADMIS_EN_BASE)->toBe(['imap.gmail.com', 'imap.mail.yahoo.com', 'imap.orange.fr', 'outlook.office365.com', 'imap.mail.ovh.net',
+        'ssl0.ovh.net', 'imap.zoho.com', 'imappro.zoho.com', 'imap.zoho.eu', 'imappro.zoho.eu', 'mail.infomaniak.com']);
+    expect(HotesImapBoites::PROPOSES)->toBe(array_values(array_diff(HotesImapBoites::ADMIS_EN_BASE, ['outlook.office365.com'])));
     expect(HotesImapBoites::hoteAutorise('imap.gmail.com'))->toBeTrue();
     expect(HotesImapBoites::hoteAutorise('imap.societe-a.example.test'))->toBeFalse();
     expect(HotesImapBoites::hoteAutorise(''))->toBeFalse();

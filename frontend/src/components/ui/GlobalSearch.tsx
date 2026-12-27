@@ -7,11 +7,12 @@ import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { usePiegeFocus } from './useFocusTrap';
 import { Search as IconeRecherche, CornerDownLeft } from 'lucide-react';
 import { useDrapeauxMenu } from '@/components/layout/useDrapeauxMenu';
-import { filtrerPages, pagesDeRecherche, pagesFrequentes, type PageRecherche } from '@/components/layout/recherchePages';
+import { filtrerPages, pagesDeRecherche, pagesEnvoi, pagesFrequentes, type PageRecherche } from '@/components/layout/recherchePages';
 import { P, useMesPermissions } from '@/lib/permissions';
 import { libelleRaccourciRecherche } from '@/lib/raccourci';
 // DM0-COQ — les actions des lots (`src/features/**/commandes.ts`), marquées par produit.
 import { commandesDuRegistre, filtrerCommandes, type CommandeRecherche } from '@/features/socle/commandes/registre';
+import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 import { useProduitsVisibles } from '@/features/socle/produits/useProduits';
 import { MARQUE_DU_PRODUIT } from '@/features/socle/produit/useProduitCourant';
 
@@ -74,7 +75,7 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
   // message « Aucun resultat pour « … » » cite bien ce que l'operateur a tape.
   const rechercheDifferee = useAntiRebond(search);
 
-  const { data } = useQuery({
+  const { data: trouves } = useQuery({
     queryKey: ['global-search', rechercheDifferee],
     queryFn: async () => {
       if (rechercheDifferee.length < 2) return { companies: [], contacts: [], tags: [], prospects_apporteurs: [], apporteurs: [] };
@@ -91,7 +92,11 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
   const { drapeaux, permissions } = useDrapeauxMenu(open);
   const { a: aLeDroit, refuse } = useMesPermissions();
   const voirCoordonnees = aLeDroit(P.voirCoordonnees);
-  const toutesLesPages = open ? pagesDeRecherche(drapeaux, permissions) : [];
+  const data = !visibles.crm && visibles.envoi ? undefined : trouves;
+  const features = useConsoleFeatures();
+  // Sans CRM, ni ses pages ni ses fiches : y aller renverrait aux campagnes sans rien dire.
+  const sansCrm = !visibles.crm && visibles.envoi;
+  const toutesLesPages = !open ? [] : sansCrm ? pagesEnvoi(features) : pagesDeRecherche(drapeaux, permissions);
   const pages: PageRecherche[] = search.trim() === '' ? pagesFrequentes(toutesLesPages) : filtrerPages(toutesLesPages, search);
   const titrePages = search.trim() === '' ? 'Pages fréquentes' : 'Pages';
 

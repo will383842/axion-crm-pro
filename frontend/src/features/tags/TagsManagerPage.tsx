@@ -252,6 +252,9 @@ export function TagsManagerPage() {
     },
   });
 
+  const [aSupprimer, setASupprimer] = useState<Tag | null>(null);
+  const suppression = useFermetureRetenue(deleteMutation.isPending, () => setASupprimer(null), deleteMutation.isPaused);
+
   const form = useForm<TagFormValues>({
     resolver: zodResolver(tagSchema),
     defaultValues: { name: '', slug: '', category: 'custom', color: 'slate', description: '' },
@@ -386,7 +389,7 @@ export function TagsManagerPage() {
                     <TagPill
                       key={t.id}
                       tag={t}
-                      onDelete={() => deleteMutation.mutate(t.id)}
+                      onDelete={() => setASupprimer(t)}
                       deleting={deleteMutation.isPending}
                       choisie={choisie?.slug === t.slug}
                       onChoose={() => setChoisieSlug(t.slug)}
@@ -401,6 +404,23 @@ export function TagsManagerPage() {
           <Pagination page={page} lastPage={dernierePage} total={data?.meta?.total} onChange={setPage} />
         </div>
       )}
+
+      <Modal
+        open={aSupprimer !== null}
+        onClose={suppression.fermer}
+        title={`Supprimer l’étiquette ${aSupprimer?.name ?? ''} ?`}
+        description={aSupprimer ? phraseSuppression(aSupprimer.companies_count) : undefined}
+        footer={
+          <>
+            <Button variant="secondary" onClick={suppression.fermer}>Annuler</Button>
+            <Button variant="destructive" loading={deleteMutation.isPending} onClick={() => { if (aSupprimer) deleteMutation.mutate(aSupprimer.id, { onSettled: () => setASupprimer(null) }); }}>
+              Supprimer
+            </Button>
+          </>
+        }
+      >
+        {suppression.avis}
+      </Modal>
 
       {/* Modal création */}
       <Modal open={modalOpen} onClose={creation.fermer} title="Nouvelle étiquette" size="md">
@@ -560,6 +580,13 @@ function TagPill({
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+/** `null` : le serveur n'a pas encore compté, on ne dit aucun nombre. */
+function phraseSuppression(fiches: number | null): string {
+  if (fiches === null) return 'Elle sera retirée des fiches qui la portent. La suppression est définitive.';
+  if (fiches === 0) return 'Aucune fiche ne la porte. La suppression est définitive.';
+  return `${fiches.toLocaleString('fr-FR')} ${fiches > 1 ? 'fiches la portent' : 'fiche la porte'}. La suppression est définitive.`;
+}
+
 /** Lot 2 UX — jamais un code brut à l'écran (voir `messageApiLisible`). */
 function extractApiMessage(err: unknown): string | null {
   return messageApiLisible(err);

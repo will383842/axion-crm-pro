@@ -285,8 +285,8 @@ function Rapport({ rapport, onTerminer }: { rapport: RapportImport; onTerminer: 
       <ul className="flex flex-col gap-1 text-sm">
         <li className="font-semibold text-emerald-700">{pluriel(rapport.crees, 'fiche créée', 'fiches créées')}</li>
         <li>{pluriel(rapport.refusees.length, 'ligne refusée', 'lignes refusées')}</li>
-        <li>{pluriel(rapport.doublons.length, 'doublon', 'doublons')} (non créés)</li>
-        <li>{pluriel(rapport.sans_provenance.length, 'ligne sans provenance', 'lignes sans provenance')} (non créées)</li>
+        <li>{pluriel(rapport.doublons.length, 'doublon (non créé)', 'doublons (non créés)')}</li>
+        <li>{pluriel(rapport.sans_provenance.length, 'ligne sans provenance (non créée)', 'lignes sans provenance (non créées)')}</li>
       </ul>
       <LignesEcartees bilan={rapport} />
       <div className="flex justify-end border-t border-slate-100 pt-4">

@@ -20,7 +20,7 @@ final class DepotAccesImap
     /** Ajoute une ligne active (chiffrée). */
     public function poser(string $ws, string $boiteId, string $hote, string $identifiant, #[SensitiveParameter] string $motDePasse): void
     {
-        if (! HotesImapBoites::hoteAutorise($hote) || filter_var($identifiant, FILTER_VALIDATE_EMAIL) === false || $motDePasse === '') {
+        if (! HotesImapBoites::hotePropose($hote) || filter_var($identifiant, FILTER_VALIDATE_EMAIL) === false || $motDePasse === '') {
             throw new InvalidArgumentException('Accès IMAP refusé : hôte, adresse ou mot de passe invalide.');
         }
         $chiffre = Crypt::encryptString((string) json_encode(['u' => $identifiant, 's' => $motDePasse], JSON_THROW_ON_ERROR));

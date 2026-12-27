@@ -35,6 +35,9 @@ final class PersonneDuRefus
         'commerciaux_collectes' => ['empreinte' => 'email_empreinte', 'telephone' => 'telephone', 'nom' => 'nom'],
     ];
 
+    /** Le refus porté par la ligne elle-même, adresse connue ou non : mise à l'écart de TOUT envoi. Un refus d'appel seul s'écrit ailleurs (registres des numéros, canaux). */
+    private const REFUS = ['personnes' => ['bigint', 'opposition_at IS NOT NULL'], 'commerciaux_collectes' => ['uuid', '(oppose_le IS NOT NULL OR efface_le IS NOT NULL)']];
+
     /** @var array<int, true> */
     private array $ids = [];
 
@@ -305,17 +308,61 @@ final class PersonneDuRefus
         if ($chiffres === []) {
             return [];
         }
-        $liste = static fn (array $v): string => '{' . implode(',', $v) . '}'; // des chiffres et des identifiants : rien à échapper
-        $parTable = [];
-        foreach (PorteursAdresse::dansLEspace($workspaceId, static fn (): array => DB::select('SELECT DISTINCT origine, ligne FROM public.autres_fiches_au_numero(?::uuid, ?::text[])', [$workspaceId, $liste($chiffres)])) as $l) {
+        $prospects = DB::select(self::requeteAilleurs('commerciaux_collectes', true) . ' WHERE workspace_id = ? AND telephone = ANY(?::text[])', [$workspaceId, self::liste(array_map(static fn (string $c): string => "+{$c}", $chiffres))]);
+
+        return [...array_values($prospects), ...self::parFonction($workspaceId, $chiffres, [])];
+    }
+
+    /**
+     * Les abonnés et les journalistes reliés à ces fiches contact, corbeille comprise. Aucune colonne ne relie un praticien à une fiche.
+     *
+     * @param  list<int>  $contacts
+     * @return list<stdClass>
+     */
+    public static function reliees(string $workspaceId, array $contacts): array
+    {
+        return $contacts === [] ? [] : self::parFonction($workspaceId, [], $contacts);
+    }
+
+    /**
+     * @param  list<string>  $chiffres
+     * @param  list<int>  $contacts
+     * @return list<stdClass>
+     */
+    private static function parFonction(string $workspaceId, array $chiffres, array $contacts): array
+    {
+        $parTable = $lignes = [];
+        foreach (PorteursAdresse::dansLEspace($workspaceId, static fn (): array => DB::select('SELECT DISTINCT origine, ligne FROM public.autres_fiches_au_numero(?::uuid, ?::text[], ?::bigint[])', [$workspaceId, self::liste($chiffres), self::liste($contacts)])) as $l) {
             $parTable[(string) $l->origine][] = (int) $l->ligne;
         }
-        $lignes = DB::select(self::requeteAilleurs('commerciaux_collectes') . ' WHERE workspace_id = ? AND telephone = ANY(?::text[])', [$workspaceId, $liste(array_map(static fn (string $c): string => "+{$c}", $chiffres))]);
         foreach ($parTable as $table => $ids) {
-            array_push($lignes, ...DB::select(self::requeteAilleurs($table) . ' WHERE workspace_id = ? AND id = ANY(?::bigint[])', [$workspaceId, $liste($ids)]));
+            array_push($lignes, ...DB::select(self::requeteAilleurs($table, true) . ' WHERE workspace_id = ? AND id = ANY(?::bigint[])', [$workspaceId, self::liste($ids)]));
         }
 
-        return array_values($lignes);
+        return $lignes;
+    }
+
+    /** @param  array<int|string>  $valeurs  des chiffres et des identifiants : rien à échapper */
+    private static function liste(array $valeurs): string
+    {
+        return '{' . implode(',', $valeurs) . '}';
+    }
+
+    /**
+     * Celles de ces lignes qui portent MAINTENANT un refus ({@see self::REFUS}).
+     *
+     * @param  array<string, list<string>>  $lignes  table => identifiants
+     * @return list<string> « table-identifiant »
+     */
+    public static function lignesRefusees(string $workspaceId, array $lignes): array
+    {
+        $refusees = [];
+        foreach (array_intersect_key(self::REFUS, $lignes) as $table => [$type, $refus]) {
+            $lues = DB::select("SELECT id FROM {$table} WHERE workspace_id = ? AND id = ANY(?::{$type}[]) AND {$refus}", [$workspaceId, self::liste($lignes[$table])]);
+            array_push($refusees, ...array_map(static fn (stdClass $l): string => "{$table}-{$l->id}", $lues));
+        }
+
+        return $refusees;
     }
 
     /**
@@ -782,13 +829,13 @@ final class PersonneDuRefus
         return LecturesDuReleve::lire(implode(' UNION ALL ', $requetes), $liees);
     }
 
-    /** `id` : le contact relié, jamais l'identifiant de la ligne. */
-    private static function requeteAilleurs(string $table): string
+    /** `id` : le contact relié, jamais l'identifiant de la ligne, rendu dans `ligne` avec sa table si `$source`. */
+    private static function requeteAilleurs(string $table, bool $source = false): string
     {
         $c = self::AILLEURS[$table] + ['contact_id' => 'NULL::bigint', 'person_key' => 'NULL', 'email' => 'NULL', 'empreinte' => 'NULL'];
 
         return "SELECT {$c['contact_id']} AS id, {$c['person_key']}::text AS person_key, {$c['telephone']}::text AS phone, {$c['email']}::text AS email, {$c['empreinte']}::text AS empreinte,
-            normalize_name(regexp_replace({$c['nom']}, '" . self::LIAISONS . "', ' ', 'g')) AS nom, ({$c['nom']})::text AS nom_ecrit FROM {$table}";
+            normalize_name(regexp_replace({$c['nom']}, '" . self::LIAISONS . "', ' ', 'g')) AS nom, ({$c['nom']})::text AS nom_ecrit" . ($source ? ", '{$table}' AS origine, id::text AS ligne" : '') . " FROM {$table}";
     }
 
     /** @param  list<string>  $valeurs */

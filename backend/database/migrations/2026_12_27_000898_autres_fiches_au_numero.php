@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\Schema;
  * UNE FONCTION DE LECTURE, `autres_fiches_au_numero` : SECURITY DEFINER, `search_path` fixé, EXECUTE au seul rôle applicatif ; elle rend le nom de la table et
  * l'identifiant, l'appelant relit les lignes sous la sécurité par espace. Comme dans `000896`, un espace absent ou autre que celui de la connexion, ou un
  * tableau NULL, est une ERREUR et jamais une liste vide. Corbeille comprise. Elle est créée AVANT les index, dont elle n'a pas besoin pour répondre
- * juste. Code servi avant cette migration : l'envoi et le choix des destinataires sont retenus, jamais ouverts.
+ * juste. Elle rend aussi, par leur index sur `contact_id`, les abonnés et les journalistes reliés à des fiches contact (`p_contacts`, reprise de #1340).
+ * Code servi avant cette migration : l'envoi et le choix des destinataires sont retenus, jamais ouverts.
  *
  * `LATERAL … OFFSET 0` : une recherche dans l'index par écriture du numéro. Avec `= ANY(liste)`, PostgreSQL surestimait les lignes trouvées dès quelques
  * centaines d'écritures et relisait tout l'espace (mesuré). `jit = off` : la même surestimation faisait compiler la requête (0,2 s) pour 10 ms de lecture.
@@ -52,7 +53,7 @@ return new class extends Migration
 
     private const TABLES = ['health_practitioners', 'journalists', 'personnes'];
 
-    private const FONCTION = 'public.autres_fiches_au_numero(UUID, TEXT[])';
+    private const FONCTION = 'public.autres_fiches_au_numero(UUID, TEXT[], BIGINT[])';
 
     /** @return array<string, array{0: string, 1: string}> nom => [table, définition] */
     private static function index(): array
@@ -140,7 +141,7 @@ return new class extends Migration
                         SELECT id FROM public.{$t} WHERE workspace_id = p_workspace AND phone IS NOT NULL AND {$chiffres} = n.chiffres OFFSET 0) AS t
                     UNION ALL SELECT '{$t}'::TEXT, id FROM public.{$t} WHERE workspace_id = p_workspace AND {$numero}", self::TABLES));
         DB::unprepared(<<<SQL
-            CREATE OR REPLACE FUNCTION public.autres_fiches_au_numero(p_workspace UUID, p_chiffres TEXT[])
+            CREATE OR REPLACE FUNCTION public.autres_fiches_au_numero(p_workspace UUID, p_chiffres TEXT[], p_contacts BIGINT[] DEFAULT '{}')
             RETURNS TABLE (origine TEXT, ligne BIGINT)
             LANGUAGE plpgsql
             STABLE
@@ -154,11 +155,15 @@ return new class extends Migration
                 IF p_workspace IS NULL OR p_workspace::TEXT IS DISTINCT FROM NULLIF(current_setting('app.current_workspace_id', true), '') THEN
                     RAISE EXCEPTION 'espace demandé différent de celui de la connexion' USING ERRCODE = 'insufficient_privilege';
                 END IF;
-                IF p_chiffres IS NULL THEN
+                IF p_chiffres IS NULL OR p_contacts IS NULL THEN
                     RAISE EXCEPTION 'liste à chercher absente' USING ERRCODE = 'null_value_not_allowed';
                 END IF;
                 IF cardinality(p_chiffres) > 0 THEN
                     RETURN QUERY {$lectures};
+                END IF;
+                IF cardinality(p_contacts) > 0 THEN
+                    RETURN QUERY SELECT 'personnes'::TEXT, id FROM public.personnes WHERE workspace_id = p_workspace AND contact_id = ANY(p_contacts)
+                        UNION ALL SELECT 'journalists'::TEXT, id FROM public.journalists WHERE workspace_id = p_workspace AND contact_id = ANY(p_contacts);
                 END IF;
             END
             \$fn\$;

@@ -214,7 +214,7 @@ final class Sequenceur
             }
             $arret = false;
             try {
-                $r = $this->traiter($ws, (string) $id, $maintenant);
+                $r = $this->traiterOuIsoler($ws, (string) $id, $maintenant);
             } catch (RefusContenu $e) {
                 $r = $this->reporterContenu($ws, (string) $id, $e, $maintenant);
             } catch (Throwable $e) {
@@ -222,9 +222,9 @@ final class Sequenceur
                 // définitif repris ailleurs) : aucune issue incertaine ici (celle-ci arrête l'inscription sans exception).
                 // La ligne « reserve » éventuelle est reprise plus tard par le rejeu. On note l'échec HORS de toute transaction.
                 $r = $this->echec($ws, (string) $id, $e, $maintenant);
-                $arret = $e instanceof JournalOccupe || $e instanceof RefusIllisibles;
-                if ($e instanceof RefusIllisibles) { // une seule inscription note l'échec par cycle : son alerte au 5e échec viendrait trop tard
-                    AlerteLiens::critique('refus_illisibles:' . $ws, 'envoi.refus_illisibles : les refus des autres fiches ne se lisent plus, aucun message ne part. Intervention requise.', ['workspace_id' => $ws, 'erreur' => ($e->getPrevious() ?? $e)::class]);
+                $arret = $e instanceof JournalOccupe || ($e instanceof RefusIllisibles && ! $e->propreAUneInscription);
+                if ($e instanceof RefusIllisibles) {
+                    $this->alerterRefusIllisibles($ws, (string) $id, $e);
                 }
             }
             $bilan[$r] = ($bilan[$r] ?? 0) + 1;
@@ -234,6 +234,39 @@ final class Sequenceur
         }
 
         return $bilan;
+    }
+
+    /**
+     * {@see self::traiter()} ; si les refus des autres fiches ne se lisent pas, on cherche pourquoi. Une panne ({@see RessembleAUnRefus::sonder()}) remonte
+     * telle quelle : le cycle s'arrête. Sinon une seule personne du lot fait échouer la lecture commune : la suite du cycle est lue une par une, et seule
+     * celle-là échoue. Dans tous les cas, rien ne part sans que ses refus aient été lus.
+     */
+    private function traiterOuIsoler(string $ws, string $id, DateTimeImmutable $maintenant): string
+    {
+        try {
+            return $this->traiter($ws, $id, $maintenant);
+        } catch (RefusIllisibles $e) {
+            try {
+                DB::transaction(static fn () => RessembleAUnRefus::sonder($ws)); // lecture seule ; un point de reprise si une transaction est déjà ouverte
+            } catch (Throwable) {
+                throw $e;
+            }
+        }
+        $this->aServir = [];
+        try {
+            return $this->traiter($ws, $id, $maintenant);
+        } catch (RefusIllisibles $e) {
+            throw new RefusIllisibles($e->getPrevious() ?? $e, true);
+        }
+    }
+
+    /** Tout de suite : une seule inscription note l'échec par cycle, l'alerte de son 5e échec viendrait trop tard. Identifiants techniques seulement. */
+    private function alerterRefusIllisibles(string $ws, string $inscriptionId, RefusIllisibles $e): void
+    {
+        $contexte = ['workspace_id' => $ws, 'inscription_id' => $inscriptionId, 'erreur' => ($e->getPrevious() ?? $e)::class];
+        $e->propreAUneInscription
+            ? AlerteLiens::critique('refus_illisibles:' . $inscriptionId, 'envoi.refus_illisibles_une_inscription : les refus de cette personne ne se lisent pas. Son message est retenu, les autres partent. Inscription à vérifier.', $contexte)
+            : AlerteLiens::critique('refus_illisibles:' . $ws, 'envoi.refus_illisibles : les refus des autres fiches ne se lisent plus, aucun message ne part. Intervention requise.', $contexte);
     }
 
     /** Une fois le cycle fini : l'alerte est limitée à une par heure, elle doit donc citer d'un coup les hôtes de tous les messages. */

@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Campagnes;
 
+use App\Crm\Campagnes\EligibiliteAdresse;
 use App\Crm\Campagnes\EntrepriseOrdinaire;
 use App\Crm\Campagnes\GardeConsoleClient;
 use App\Crm\Campagnes\GardePresse;
@@ -20,6 +21,7 @@ use App\Envoi\Gardes\RessembleAUnRefus;
 use App\Envoi\Information\EligibiliteInformation;
 use App\Envoi\Reponses\ValidationsExpediteur;
 use App\Envoi\Sequence\Evenement;
+use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\MemeEntreprise;
 use App\Services\Audiences\SuiviCalcul;
 use App\Socle\Espace\FonctionsEspace;
@@ -41,6 +43,8 @@ use Illuminate\Support\Facades\DB;
  *    DERNIER RECOURS (PLAN ADRESSES GÉNÉRALES #680, lot L3) : interrupteur `RepliGenerique::ouvert` allumé, AUCUN contact nommé (nominatif)
  *    dans la fiche, lecture non tronquée, adresse de la liste blanche, mêmes exclusions qu'un nommé, jamais de repli passé ni d'adresse
  *    partagée par plusieurs fiches. Interrupteur éteint ou illisible = comportement d'avant, à l'identique.
+ *  - Adresse en quarantaine (site deviné non vérifié) : écartée dès ici, par la règle du départ (`LecteurFicheDb`) ; un collègue sain, ou
+ *    l'adresse générale saine, prend sa place. Le refus au départ reste la dernière barrière.
  *  - Ordre strict des motifs : PRIORITE. Le dédoublonnage par empreinte ne vaut que DANS le lot.
  *  - « Exclure aussi » (`ExclusionsLibres`) : motif `saisies`, APRÈS les motifs de PRIORITE ; illisible = refus, jamais ignoré.
  *  - Aucune adresse n'est rendue : seulement des identifiants et l'empreinte.
@@ -71,7 +75,7 @@ final class SelectionDestinataires
     public const DEJA_REPONDU = 'deja_repondu';
 
     public const MOTIFS = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', self::DEJA_REPONDU, 'doublon',
-        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, self::INFORMATION_A_DONNER, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', RessembleAUnRefus::MOTIF, 'hors_reseau'];
+        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, self::INFORMATION_A_DONNER, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', EligibiliteAdresse::SITE_NON_VERIFIE, RessembleAUnRefus::MOTIF, 'hors_reseau'];
 
     public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', self::DEJA_REPONDU, 'doublon', DementiPresentation::MOTIF]; // ordre strict
 
@@ -325,6 +329,7 @@ final class SelectionDestinataires
         }
 
         // Exclusions : UNE lecture chacune pour tout le lot ; une exception annule le lot (fermé en cas d'erreur).
+        $quarantaine = $this->enQuarantaine($ws, $unites);
         $candidats = [];
         $sirens = [];
         $replis = []; // entreprise_id => candidat de repli (le même passe par les mêmes exclusions qu'un nommé)
@@ -340,13 +345,15 @@ final class SelectionDestinataires
                 $sirens[$u['entreprise_id']] = $u['siren'];
             }
         }
-        $ex = $this->lireExclusions($ws, $candidats, $sirens, $idsEntreprises, $replis);
+        $ex = ['quarantaine' => $quarantaine] + $this->lireExclusions($ws, $candidats, $sirens, $idsEntreprises, $replis);
 
         // Jugé en DERNIER, sur les seuls candidats qui seraient retenus : une lecture de la table des contacts pour tout le lot.
         $libres = [];
+        $sansSite = ['quarantaine' => []] + $ex; // les mêmes motifs, quarantaine mise à part
         foreach ($unites as $u) {
             foreach ($u['candidats'] ?? [] as $c) {
-                if ($this->motifCandidat($c, $u, $ex, isset($opposes[$c['contact_id']])) === null) {
+                // Avec un repli en attente, un nommé en quarantaine est aussi jugé : le repli ne doit contourner aucun autre motif.
+                if ($this->motifCandidat($c, $u, isset($u['repli']) ? $sansSite : $ex, isset($opposes[$c['contact_id']])) === null) {
                     $libres[] = (int) $c['contact_id'];
                 }
             }
@@ -354,7 +361,7 @@ final class SelectionDestinataires
                 $libres[] = (int) $u['repli']['contact_id'];
             }
         }
-        $ex['ressemblent'] = $this->ressemblent($ws, $libres);
+        $ex['ressemblent'] = $sansSite['ressemblent'] = $this->ressemblent($ws, $libres);
 
         $retenus = [];
         $vus = [];
@@ -397,7 +404,9 @@ final class SelectionDestinataires
                 $touchees[(int) $u['entreprise_id']][$i] = true;
             }
             $repli = false;
-            if ($choisi === null && $u['candidats'] === [] && isset($u['repli'])) {
+            // Le repli prend aussi la place de nommés dont le SEUL empêchement est leur site.
+            $remplacables = array_filter($u['candidats'], fn (array $c): bool => $this->motifCandidat($c, $u, $sansSite, isset($opposes[$c['contact_id']])) !== null) === [];
+            if ($choisi === null && $remplacables && isset($u['repli'])) {
                 $motifRepli = $this->motifRepli($u['repli'], $u, $ex);
                 foreach ($motifRepli === 'saisies' ? $u['repli']['exclu'] : [] as $i) {
                     $effets[(int) $i]++;
@@ -406,6 +415,10 @@ final class SelectionDestinataires
                 if ($motifRepli === null) {
                     $choisi = $u['repli'];
                     $repli = true;
+                } elseif ($motifs !== []) {
+                    $this->compter($compteurs, self::plusPrioritaire([...$motifs, $motifRepli]));
+
+                    continue;
                 } else {
                     $this->compter($compteurs, $motifRepli);
                     if ($motifRepli === 'sans_contact') {
@@ -558,10 +571,44 @@ final class SelectionDestinataires
             }
             $candidats[] = $candidat;
         }
-        // Repli seulement sans aucun nommé (même exclu : un générique ne contourne jamais une exclusion) et sans troncature (on ne sait pas).
-        $repli = $repliOuvert && $candidats === [] && count($e['contacts']) < self::CONTACTS_PAR_ENTREPRISE ? RepliGenerique::choisir($generiques) : null;
+        // Repli seulement sans troncature (on ne sait pas) ; avec des nommés, il n'est essayé que si seule leur quarantaine les écarte
+        // (`enQuarantaine`, `choisir`) : un générique ne contourne jamais une autre exclusion.
+        $repli = $repliOuvert && count($e['contacts']) < self::CONTACTS_PAR_ENTREPRISE ? RepliGenerique::choisir($generiques) : null;
 
         return ['entreprise_id' => $e['id'], 'siren' => $e['siren'], 'ciblee' => false, 'fiche_presse' => $e['fiche_presse'], 'fiche_client' => $e['fiche_client'], 'candidats' => $candidats, 'generique_disponible' => $generique, 'repli' => $repli];
+    }
+
+    /**
+     * Quarantaine des adresses du lot, par la règle du départ : UNE lecture. Retire au passage le repli des unités dont un nommé n'est pas en
+     * quarantaine (il ne serait jamais essayé, donc jamais lu).
+     *
+     * @param  list<array<string, mixed>|null>  $unites  modifié en place
+     * @return array<string, true> adresses normalisées
+     */
+    private function enQuarantaine(string $ws, array &$unites): array
+    {
+        $adresses = [];
+        foreach ($unites as $u) {
+            foreach ([...($u['candidats'] ?? []), ...(isset($u['repli']) ? [$u['repli']] : [])] as $c) {
+                $adresses[] = QualificationEmail::normaliser($c['email']);
+            }
+        }
+        try {
+            $quarantaine = (new LecteurFicheDb)->adressesEnQuarantaine($ws, array_values(array_unique($adresses)));
+        } catch (QueryException $e) {
+            throw $e->getCode() === '57014' ? SelectionRefusee::lectureTropLongue() : SelectionRefusee::lectureOppositionImpossible($e);
+        } catch (\Throwable $e) {
+            throw SelectionRefusee::lectureOppositionImpossible($e);
+        }
+        foreach ($unites as $i => $u) {
+            foreach ($u['candidats'] ?? [] as $c) {
+                if (isset($u['repli']) && ! isset($quarantaine[QualificationEmail::normaliser($c['email'])])) {
+                    unset($unites[$i]['repli']);
+                }
+            }
+        }
+
+        return $quarantaine;
     }
 
     /**
@@ -608,6 +655,7 @@ final class SelectionDestinataires
         return $this->motifPrioritaire($c, $u, $ex)
             ?? self::motifSegment($c, $ex)
             ?? ($c['exclu'] !== [] ? 'saisies' : null)
+            ?? self::motifSite($c, $ex)
             ?? (($ex['repli_passe'][$c['entreprise_id']] ?? false) ? 'deja_en_sequence' : null)
             ?? (($ex['partagees'][QualificationEmail::normaliser($c['email'])] ?? false) ? 'sans_contact' : null)
             ?? self::motifInformation($c, $ex)
@@ -622,7 +670,18 @@ final class SelectionDestinataires
     private function motifCandidat(array $c, array $u, array $ex, bool $personneOpposee): ?string
     {
         return $this->motifPrioritaire($c, $u, $ex, $personneOpposee) ?? self::motifSegment($c, $ex) ?? ($c['exclu'] !== [] ? 'saisies' : null)
-            ?? self::motifInformation($c, $ex) ?? self::motifRessemblance($c, $ex);
+            ?? self::motifSite($c, $ex) ?? self::motifInformation($c, $ex) ?? self::motifRessemblance($c, $ex);
+    }
+
+    /**
+     * Adresse en quarantaine (site deviné non vérifié) : refus définitif au départ, donc écartée avant « information à donner ».
+     *
+     * @param  array<string, mixed>  $c
+     * @param  array<string, mixed>  $ex
+     */
+    private static function motifSite(array $c, array $ex): ?string
+    {
+        return isset($ex['quarantaine'][QualificationEmail::normaliser($c['email'])]) ? EligibiliteAdresse::SITE_NON_VERIFIE : null;
     }
 
     /**
@@ -683,7 +742,7 @@ final class SelectionDestinataires
     /** @param list<string> $motifs non vide */
     private static function plusPrioritaire(array $motifs): string
     {
-        foreach ([...self::PRIORITE, RessembleAUnRefus::MOTIF, self::SEGMENT_FERME, self::INFORMATION_A_DONNER] as $motif) {
+        foreach ([...self::PRIORITE, RessembleAUnRefus::MOTIF, self::SEGMENT_FERME, self::INFORMATION_A_DONNER, EligibiliteAdresse::SITE_NON_VERIFIE] as $motif) {
             if (in_array($motif, $motifs, true)) {
                 return $motif;
             }

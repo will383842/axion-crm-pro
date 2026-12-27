@@ -9,11 +9,13 @@ use App\Crm\Campagnes\GardePresse;
 use App\Crm\Campagnes\Segments;
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\Emails\VerificationEmail;
+use App\Crm\Opposition\PorteursAdresse;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Sites\EmailSiteVerifie;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
 use DateTimeImmutable;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -142,17 +144,47 @@ final class LecteurFicheDb implements LecteurFiche
     }
 
     /**
+     * Pour un lot : parmi ces adresses NORMALISÉES, celles que le départ refuse pour site deviné non vérifié. Mêmes fiches porteuses et même
+     * règle que `occurrences()`. Une seule requête ; une panne LÈVE une erreur, jamais « saine ».
+     *
+     * @param  list<string>  $adresses
+     * @return array<string, true>
+     */
+    public function adressesEnQuarantaine(string $workspaceId, array $adresses): array
+    {
+        if ($adresses === []) {
+            return [];
+        }
+        $lues = $this->porteurs($workspaceId)
+            ->whereRaw(PorteursAdresse::SQL, PorteursAdresse::liaisons($workspaceId, $adresses))
+            ->whereRaw(QuarantaineSite::personneSql('c', 'o'))
+            ->pluck('c.email');
+        $sortie = [];
+        foreach ($lues as $adresse) {
+            $sortie[QualificationEmail::normaliser((string) $adresse)] = true;
+        }
+
+        return $sortie;
+    }
+
+    /** Les contacts non supprimés de l'espace, avec leur fiche : la base des faits lus sur une adresse. */
+    private function porteurs(string $workspaceId): Builder
+    {
+        return DB::table('contacts as c')
+            ->join('companies as o', 'o.id', '=', 'c.company_id')
+            ->where('c.workspace_id', $workspaceId)
+            ->where('o.workspace_id', $workspaceId)
+            ->whereNull('c.deleted_at');
+    }
+
+    /**
      * Toutes les fiches (contacts non supprimés de l'espace) qui portent cette adresse.
      *
      * @return list<array<string, mixed>>
      */
     private function occurrences(string $workspaceId, string $adresse): array
     {
-        $lignes = DB::table('contacts as c')
-            ->join('companies as o', 'o.id', '=', 'c.company_id')
-            ->where('c.workspace_id', $workspaceId)
-            ->where('o.workspace_id', $workspaceId)
-            ->whereNull('c.deleted_at')
+        $lignes = $this->porteurs($workspaceId)
             ->where('c.email', $adresse) // CITEXT : insensible à la casse, servi par idx_contacts_email
             ->selectRaw('c.id, c.email, c.email_status, c.linkedin_url, c.metadata, c.first_info_at, o.legal_form, o.insee_non_diffusible_le, o.insee_ferme_le')
             ->selectRaw('o.website, o.website_method, o.metadata AS fiche_metadata, o.deleted_at AS fiche_retiree_le')

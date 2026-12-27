@@ -125,6 +125,8 @@ function OppositionJournaliste({ id, nom, opposee }: { id: string; nom: string; 
   const permissions = useMesPermissions();
   const [ouverte, setOuverte] = useState(false);
   const geste = useMutation({
+    // Hors réseau, la demande part et échoue à l'écran : mise en attente, elle se perdrait sans un mot.
+    networkMode: "always",
     mutationFn: async () => {
       // Un 4xx revient ici sans passer par l'intercepteur : session expirée, il quitterait la fiche et l'opposition se perdrait.
       const r = await api.post(`/journalists/${id}/opt-out`, undefined, { validateStatus: (s) => s < 500 });

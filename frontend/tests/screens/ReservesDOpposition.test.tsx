@@ -1,5 +1,6 @@
 /** Opposition d'un journaliste depuis sa fiche : jamais perdue, et l'écran dit si elle est enregistrée. Données inventées. */
 import { describe, expect, it } from 'vitest';
+import { onlineManager } from '@tanstack/react-query';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -71,6 +72,20 @@ describe('fiche journaliste : opposition', () => {
     const alerte = await screen.findByRole('alert');
     expect(alerte).toHaveTextContent('n’est pas confirmée');
     expect(within(alerte).getByRole('button', { name: 'Réessayer' })).toBeEnabled();
+  });
+
+  it('hors réseau : la demande part quand même, et l’écran le dit au lieu d’attendre sans un mot', async () => {
+    await monter([() => HttpResponse.error()]);
+    await userEvent.click(await screen.findByRole('button', { name: 'Enregistrer son opposition' }));
+    onlineManager.setOnline(false);
+    try {
+      await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Oui, enregistrer l’opposition' }));
+      const alerte = await screen.findByRole('alert');
+      expect(alerte).toHaveTextContent('n’est pas confirmée');
+      expect(within(alerte).getByRole('button', { name: 'Réessayer' })).toBeEnabled();
+    } finally {
+      onlineManager.setOnline(true);
+    }
   });
 
   it.each([

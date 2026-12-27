@@ -4,7 +4,10 @@ namespace App\Envoi\Temoins;
 
 use SensitiveParameter;
 
-/** Accès IMAP d'un témoin, déchiffré EN MÉMOIRE seulement : jamais affiché, journalisé ni sérialisé. */
+/**
+ * Accès d'un témoin, déchiffré EN MÉMOIRE seulement : jamais affiché, journalisé ni sérialisé. En lecture humaine
+ * ({@see HotesTemoins::lectureHumaine}), le mot de passe est vide : l'adresse ne sert qu'à envoyer l'essai.
+ */
 final class AccesTemoin
 {
     public function __construct(

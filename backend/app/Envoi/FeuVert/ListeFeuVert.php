@@ -379,13 +379,14 @@ class ListeFeuVert
 
     /**
      * X5 : le frein « témoins » est branché. Vrai SEULEMENT si (a) l'interrupteur `envoi.temoins_releve_actif` est vrai (lu, jamais écrit),
-     * (b) la relève `envoi:temoins-releve` est planifiée, ET (c) les accès des 6 fournisseurs de {@see HotesTemoins} sont tous déposés et lisibles.
+     * (b) la relève `envoi:temoins-releve` est planifiée, ET (c) les accès des 6 fournisseurs de {@see HotesTemoins} sont tous déposés et lisibles (adresse seule en lecture humaine).
      * Signal structurel : aucune exécution réelle n'est possible avant l'ouverture.
      */
     private function freinTemoinsBranche(string $ws): PointFeuVert
     {
         $code = 'auto.frein_temoins_branche';
-        $suite = ' — exécution réelle prouvable seulement après ouverture : voir manuel.arrivee_boite.';
+        $suite = ' — exécution réelle prouvable seulement après ouverture : voir manuel.arrivee_boite.'
+            . ' Microsoft : aucune lecture automatique, constat humain obligatoire.';
         if (config('envoi.temoins_releve_actif') !== true) {
             return self::pointAuto($code, false, 'Interrupteur de relève des témoins éteint.' . $suite);
         }

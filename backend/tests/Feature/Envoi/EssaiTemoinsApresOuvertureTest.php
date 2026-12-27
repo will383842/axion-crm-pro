@@ -37,6 +37,8 @@ const ETO_ETRANGER = 'dest@client.example.test';
 beforeEach(function () {
     $this->pki = (string) tempnam(sys_get_temp_dir(), 'essai-ouvert');
     EspaceTemoins::reglages($this->pki);
+    // Midi figé, mais jamais en retard sur la base : l'après-midi, ses contrôles paraîtraient datés du futur et seraient refusés.
+    Carbon::setTestNow(Carbon::createFromTimestamp(max(now()->getTimestamp(), time()), 'Europe/Paris'));
     config(['envoi.serveur.tolere_transaction_englobante' => true, 'envoi.smtp_tolere_transaction_englobante' => true]);
     $this->recus = [];
     $this->evenements = [];

@@ -26,6 +26,7 @@ use App\Support\ChiffreLent;
 use App\Support\CompanyQueryFilters;
 use App\Support\EntreprisesFermees;
 use App\Support\FichierCsv;
+use App\Support\LectureParIndex;
 use App\Support\LinkedinSlug;
 use App\Support\MasquageCoordonnees;
 use App\Support\PageDeListe;
@@ -148,7 +149,14 @@ class CompaniesController extends ApiController
 
             $brutPage = $r->query('page');
             $numero = is_numeric($brutPage) ? min(1_000_000, max(1, (int) $brutPage)) : 1;
-            $lues = $query->offset(($numero - 1) * $perPage)->limit($perPage + 1)->get();
+            $debut = ($numero - 1) * $perPage;
+            $query->offset($debut)->limit($perPage + 1);
+            // Sans filtre, dans l'ordre par défaut : suivre l'index du score, sinon PostgreSQL lit et trie toute la table dès
+            // la page 100. Très loin, cet index (non couvrant) coûterait plus que le tri : le choix lui est rendu.
+            $parIndex = ! $r->filled('filter') && in_array($r->query('sort', ''), ['', '-quality_score'], true)
+                && $fermees !== EntreprisesFermees::SEULES && $debut <= self::SUIVRE_INDEX_JUSQU_A;
+            $lire = static fn () => $query->get();
+            $lues = $parIndex ? LectureParIndex::suivre($lire) : $lire();
             $meta = PageDeListe::meta($compte, $numero, $perPage, $lues->count());
             if ($meta['total'] === null && $compte['total'] !== null) {
                 EntreprisesFermees::recompterApres($base, $fermees, $workspaceId);
@@ -212,6 +220,9 @@ class CompaniesController extends ApiController
         // La pastille « Fermée » de la ligne (fermées affichées sur demande).
         'insee_ferme_le',
     ];
+
+    /** Nombre de fiches sautées jusqu'où la liste sans filtre suit l'index du score. */
+    private const SUIVRE_INDEX_JUSQU_A = 50_000;
 
     /** Fraîcheur des indicateurs de l'écran Entreprises. */
     private const STATS_FRAIS_S = 1800;

@@ -18,7 +18,7 @@ import {
   TableScroll,
 } from '@/components/ui';
 import { api } from '@/lib/api';
-import { refuserDegrade } from '@/lib/lecture';
+import { refuserDegrade, relireSiBesoin, totalARelire, type MetaDatee } from '@/lib/lecture';
 import { usePaysOptions } from '@/features/companies/pays';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { JOIGNABILITE_OPTIONS, PROSPECTION_STATUS_OPTIONS } from '@/lib/prospection-referentiels';
@@ -51,7 +51,8 @@ interface Contact {
 
 interface ContactsResponse {
   data: Contact[];
-  meta: { total: number; degraded?: boolean };
+  /** `total: null` = pas encore compté : la page est là, le nombre arrive après. */
+  meta: MetaDatee & { degraded?: boolean };
 }
 
 const EMAIL_STATUS_OPTIONS: Array<{ value: string; label: string }> = [
@@ -149,6 +150,7 @@ export function ContactsListPage() {
     // « on charge » de « c'est vraiment vide » — le défaut corrigé sur le hub
     // le même jour (#66), qui affichait « aucun contact » sur 4,29 M de fiches.
     placeholderData: (previous) => previous,
+    refetchInterval: (q) => relireSiBesoin(q, totalARelire(q.state.data?.meta)),
   });
 
   const total = data?.meta.total;
@@ -162,7 +164,7 @@ export function ContactsListPage() {
         subtitle={
           <>
             <span className="font-semibold tabular-nums text-slate-700 dark:text-slate-200">
-              {total !== undefined ? total.toLocaleString('fr-FR') : '…'}
+              {typeof total === 'number' ? total.toLocaleString('fr-FR') : '…'}
             </span>{' '}
             décideurs identifiés
           </>

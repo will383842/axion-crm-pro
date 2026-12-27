@@ -17,4 +17,15 @@ describe('Liste des contacts : réponse dégradée', () => {
     expect(screen.queryByText('Aucun contact')).toBeNull();
     expect(screen.queryByText('0')).toBeNull();
   });
+
+  it('total pas encore compté : les lignes s’affichent, le nombre reste « … », jamais 0', async () => {
+    await renderScreen(<ContactsListPage />, {
+      path: '/contacts',
+      handlers: [getJson('/contacts', { data: [{ id: 1, last_name: 'ZZ INVENTE' }], meta: { total: null, per_page: 50, current_page: 1, last_page: null, a_relire: true } })],
+    });
+
+    expect(await screen.findByText('ZZ INVENTE')).toBeVisible();
+    expect(screen.getByText('…')).toBeVisible();
+    expect(screen.queryByText('0')).toBeNull();
+  });
 });

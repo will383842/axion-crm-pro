@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\BorneLaDuree;
 use App\Console\Concerns\ParcourtLesEspaces;
 use App\Crm\Medias\MediasOpposes;
 use Illuminate\Console\Command;
@@ -23,15 +24,15 @@ use Illuminate\Support\Facades\DB;
  */
 class ExtractMediaFromCompanies extends Command
 {
-    use ParcourtLesEspaces;
+    use BorneLaDuree, ParcourtLesEspaces;
 
-    protected $signature = 'media:extract-from-companies';
+    protected $signature = 'media:extract-from-companies {--delai=900 : Durée maximale de chaque instruction SQL, en secondes : au-delà, la commande sort en erreur}';
 
     protected $description = 'Extrait les médias (par NAF) depuis la table companies vers la table media (idempotent).';
 
     public function handle(): int
     {
-        return $this->dansChaqueEspaceActif(fn (string $espace): int => $this->extraire($espace));
+        return $this->dansChaqueEspaceActif(fn (string $espace): int => $this->sessionBornee(fn (): int => $this->extraire($espace)));
     }
 
     private function extraire(string $espace): int

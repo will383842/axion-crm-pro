@@ -66,6 +66,7 @@ paths:
               required: [texte]
               properties:
                 texte: { type: [string, 'null'], maxLength: 20000 }
+                champ: { type: string, enum: [objet], description: "Applique la règle de l'objet (une ligne, lu aussi tel quel). Absent : règle de la lettre." }
       responses:
         '200':
           description: Passage refusé, ou null.
@@ -80,6 +81,7 @@ paths:
                     required: [refus]
                     properties:
                       refus: { type: [string, 'null'] }
+                      motif: { type: [string, 'null'], description: "Avec champ=objet : phrase à afficher si l'objet ne tient pas sur une ligne." }
   /crm/reseau-segments/validations:
     post:
       operationId: validerCampagneApporteurs
@@ -96,7 +98,7 @@ paths:
                   required: [nom, objet, texte]
                   properties:
                     nom: { type: string, maxLength: 200 }
-                    objet: { type: string, maxLength: 300, description: "Objet de l'e-mail, sur une ligne, sans caractère de contrôle. Même garde de contenu que le texte, lu aussi tel quel (texte brut)." }
+                    objet: { type: string, maxLength: 300, description: "Objet de l'e-mail, sur une ligne, sans caractère de contrôle ni séparateur U+2028 ou U+2029. Même garde de contenu que le texte, lu aussi tel quel (texte brut)." }
                     texte: { type: string, maxLength: 20000 }
       responses:
         '201':

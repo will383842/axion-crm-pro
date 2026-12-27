@@ -362,6 +362,38 @@ test('l’objet est aussi gardé tel quel : ce qui est entre chevrons reste lu',
     expect(WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->count()))->toBe(0);
 })->with(['Nouvelles <objectif : 500 €>', '<Une prime vous attend>', 'Mars <visez 3 ventes>']);
 
+test('séparateurs de ligne ou de paragraphe dans l’objet : 422 en français, rien n’est journalisé', function (string $objet) {
+    rsConnecter('owner');
+    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'objet' => $objet, 'texte' => 'Bonjour.', 'criteres' => []])
+        ->assertStatus(422)->assertJsonPath('errors.objet.0', 'L’objet tient sur une seule ligne, sans tabulation ni autre caractère de contrôle.');
+    expect(WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->count()))->toBe(0);
+})->with(['U+2028' => ["Des\u{2028}nouvelles"], 'U+2029' => ["Des\u{2029}nouvelles"]]);
+
+test('pendant la saisie, l’objet suit la règle de la validation : texte brut et une seule ligne', function (string $objet, bool $uneLigne) {
+    rsConnecter('owner');
+    $reponse = $this->postJson(RS_API . '/controle-contenu', ['champ' => 'objet', 'texte' => $objet])->assertOk();
+    expect($reponse->json('data.refus'))->toBeString();
+    expect($reponse->json('data.motif'))->toBe($uneLigne ? null : 'L’objet tient sur une seule ligne, sans tabulation ni autre caractère de contrôle.');
+    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'objet' => $objet, 'texte' => 'Bonjour.', 'criteres' => []])
+        ->assertStatus(422)->assertJsonValidationErrors(['objet']);
+})->with([
+    'chevrons' => ['Nouvelles <objectif : 500 €>', true],
+    'chevrons seuls' => ['<Une prime vous attend>', true],
+    'hors chevrons' => ['Votre objectif en mars', true],
+    'balise au milieu d’un mot' => ['Vous de<b>vez</b> venir', true],
+    'tabulation' => ["Des\tnouvelles", false],
+    'U+2028' => ["Des\u{2028}nouvelles", false],
+    'U+2029' => ["Des\u{2029}nouvelles", false],
+]);
+
+test('pendant la saisie : un objet permis passe, et le texte de la lettre garde sa lecture', function () {
+    rsConnecter('owner');
+    $this->postJson(RS_API . '/controle-contenu', ['champ' => 'objet', 'texte' => 'Des nouvelles de mars'])->assertOk()->assertJsonPath('data.refus', null);
+    // Sans `champ` : la lettre, où une balise n'est pas du texte et où les retours à la ligne sont permis.
+    $this->postJson(RS_API . '/controle-contenu', ['texte' => "<p title=\"prime\">Bonjour.</p>\nÀ bientôt."])->assertOk()->assertJsonPath('data.refus', null);
+    $this->postJson(RS_API . '/controle-contenu', ['champ' => 'autre', 'texte' => 'x'])->assertStatus(422);
+});
+
 test('contrat : la description du 503 de la validation est entière, sans clé parasite', function () {
     // La ligne du 503 seule : un autre passage du fichier n'est pas lisible par ce lecteur (défaut antérieur).
     preg_match("/^ *'503': .*Rien.*$/m", (string) file_get_contents(base_path('openapi/crm/reseau-segments.yaml')), $ligne);

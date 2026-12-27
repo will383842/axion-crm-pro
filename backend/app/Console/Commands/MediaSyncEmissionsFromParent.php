@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\BorneLaDuree;
 use App\Console\Concerns\ParcourtLesEspaces;
 use App\Crm\Medias\MediasOpposes;
 use Illuminate\Console\Command;
@@ -28,15 +29,16 @@ use Illuminate\Support\Facades\DB;
  */
 class MediaSyncEmissionsFromParent extends Command
 {
-    use ParcourtLesEspaces;
+    use BorneLaDuree, ParcourtLesEspaces;
 
-    protected $signature = 'media:sync-emissions-from-parent {--dry-run : Compte les héritages sans écrire en base}';
+    protected $signature = 'media:sync-emissions-from-parent {--dry-run : Compte les héritages sans écrire en base}
+        {--delai=900 : Durée maximale de chaque instruction SQL, en secondes : au-delà, la commande sort en erreur}';
 
     protected $description = 'Fait hériter les émissions TV/radio (email/site/tél) de leur chaîne parente (anti-divergence).';
 
     public function handle(): int
     {
-        return $this->dansChaqueEspaceActif(fn (string $espace): int => $this->heriter($espace));
+        return $this->dansChaqueEspaceActif(fn (string $espace): int => $this->sessionBornee(fn (): int => $this->heriter($espace)));
     }
 
     private function heriter(string $espace): int

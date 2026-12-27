@@ -14,6 +14,8 @@ Ne pas lancer pendant un déploiement. Si le résultat d'un passage est inconnu,
 
 1. Lancer `voir`. Continuer seulement si une ligne dit « instruction UPDATE », « état active » et, pour le rattachement des médias,
    « rattachement des médias aux entreprises : oui ».
+   Si la ligne dit « non », ne pas arrêter avant d'avoir identifié l'opération : ce peut être une migration, que la commande ne
+   sait pas reconnaître.
 2. Recopier le repère de cette ligne (par exemple `12345-1766780000`) dans l'entrée « repere », puis lancer `arreter` avec `OUI`.
    La transaction **et** l'instruction en cours doivent avoir plus de 6 h. La commande demande l'annulation, attend 30 s, et ne ferme
    la session que si la même instruction tourne encore.

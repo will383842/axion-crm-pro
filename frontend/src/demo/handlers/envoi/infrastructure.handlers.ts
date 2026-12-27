@@ -603,7 +603,8 @@ export const handlers: HttpHandler[] = [
     if (!domaine) return erreur(404, 'non_trouve', 'Ce domaine n’existe pas.');
     for (const l of dnsDb().filtrer((x) => x.domaine_id === domaine.id && x.etat !== 'ok')) dnsDb().modifier(l.id, { etat: 'ok' });
     if (domaine.etat === 'gris') demoDb.domaines.modifier(domaine.id, { etat: 'bleu' });
-    return HttpResponse.json({ dns: lignesDns(domaine) });
+    // Même forme que le serveur : tout est conforme, donc « ok » et aucun message.
+    return HttpResponse.json({ dns: lignesDns(domaine), pret: true, pause: false, controle: 'ok', controle_le: maintenant().toISOString(), message: '' });
   }),
 
   // EM-14 : comme à la livraison, aucun serveur d'envoi. Aucune clé, même fausse, n'est montrée en démonstration.

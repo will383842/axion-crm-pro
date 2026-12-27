@@ -11,6 +11,7 @@ use App\Envoi\Registre\EmpreinteRegistre;
 use App\Envoi\Retours\AppliquerRetour;
 use App\Envoi\Serveur\Contrat\EvenementSuivi;
 use App\Envoi\Serveur\Contrat\TireurEvenements;
+use App\Envoi\Temoins\EssaiTemoins;
 use App\Socle\Alertes\Alerte;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -239,9 +240,11 @@ final class TirageEvenements
             if ($inseres === 0) {
                 return null;
             }
+            $essai = EssaiTemoins::cleDeLInjection($ws, $e->idInjection);
             // Art. 14 : livré = personne informée ; rebond = elle ne l'a pas été. Après la mise à l'écart et avant les freins, comme la relève.
             if ($type === 'rebond_dur') {
-                if ($sha !== null && ! $e->observation) {
+                // Un essai rejeté ne condamne pas le témoin : il ne pourrait plus jamais être servi. Les freins, eux, jouent.
+                if ($sha !== null && ! $e->observation && $essai === null) {
                     ListeSuppression::inscrireEmpreinte($sha, ListeSuppression::REBOND_DUR, 'serveur-envoi:' . $source);
                 }
                 (new InformationDonnee)->rebond($ws, $e->idInjection);
@@ -251,13 +254,25 @@ final class TirageEvenements
                 (new InformationDonnee)->rebond($ws, $e->idInjection);
             } elseif ($type === 'livre') {
                 (new InformationDonnee)->livre($ws, $e->idInjection);
+                if ($essai !== null) {
+                    $this->noterEssaiLivre($ws, $essai);
+                }
             }
 
             return array_keys(array_filter([
                 'alerte_config' => $type === 'alerte_config',
                 'a_rattacher' => $type === 'rebond_dur' && $sha === null,
-                'observation' => $type === 'rebond_dur' && $sha !== null && $e->observation,
+                'observation' => $type === 'rebond_dur' && $sha !== null && $e->observation && $essai === null,
             ]));
         }));
+    }
+
+    /** Essai du jour arrivé chez le fournisseur du témoin : une ligne `temoins_essai_livre` par clé, datée du jour de la clé. */
+    private function noterEssaiLivre(string $ws, string $cle): void
+    {
+        $jour = substr($cle, 7, 10);
+        if (! DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->where('commande', 'temoins_essai_livre')->where('jour', $jour)->whereRaw("details::jsonb->>'cle' = ?", [$cle])->exists()) {
+            DB::table('envoi_journal_commandes')->insert(['workspace_id' => $ws, 'commande' => 'temoins_essai_livre', 'auteur' => 'tirage', 'details' => json_encode(['cle' => $cle], JSON_THROW_ON_ERROR), 'jour' => $jour]);
+        }
     }
 }

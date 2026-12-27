@@ -244,6 +244,20 @@ class ListeFeuVert
     }
 
     /**
+     * ENVOYER L'ESSAI AUX TÉMOINS, avant comme après l'ouverture : codes des motifs de refus, vide = permis. Mode témoins allumé (ou drapeaux
+     * absents) : {@see self::motifsDeNePasEcrireAuxTemoins}. Mode éteint : {@see self::motifsDeNePasContinuer} en entier, sans aucune exception.
+     * Une lecture impossible lève : l'appelant n'envoie pas.
+     *
+     * @return list<string>
+     */
+    public function motifsDeNePasEssayer(string $ws): array
+    {
+        $mode = WorkspaceContext::run($ws, fn () => DB::table('envoi_drapeaux')->where('workspace_id', $ws)->value('mode_temoins'));
+
+        return $mode === null || (bool) $mode ? $this->motifsDeNePasEcrireAuxTemoins($ws) : $this->motifsDeNePasContinuer($ws);
+    }
+
+    /**
      * SORTIR du mode témoins (`envoi:temoins-off`, sous le verrou des décisions) : codes des motifs de refus, vide = sortie permise.
      * L'accord peut dater : les points des témoins (tout le groupe « temoins » du catalogue) doivent être ENCORE verts. Un feu vert déjà
      * en vigueur lors du dernier retour aux témoins ne vaut plus : en accorder un nouveau revérifie toutes les conditions.
@@ -379,13 +393,14 @@ class ListeFeuVert
 
     /**
      * X5 : le frein « témoins » est branché. Vrai SEULEMENT si (a) l'interrupteur `envoi.temoins_releve_actif` est vrai (lu, jamais écrit),
-     * (b) la relève `envoi:temoins-releve` est planifiée, ET (c) les accès des 6 fournisseurs de {@see HotesTemoins} sont tous déposés et lisibles.
+     * (b) la relève `envoi:temoins-releve` est planifiée, ET (c) les accès des 6 fournisseurs de {@see HotesTemoins} sont tous déposés et lisibles (adresse seule en lecture humaine).
      * Signal structurel : aucune exécution réelle n'est possible avant l'ouverture.
      */
     private function freinTemoinsBranche(string $ws): PointFeuVert
     {
         $code = 'auto.frein_temoins_branche';
-        $suite = ' — exécution réelle prouvable seulement après ouverture : voir manuel.arrivee_boite.';
+        $suite = ' — exécution réelle prouvable seulement après ouverture : voir manuel.arrivee_boite.'
+            . ' Microsoft : aucune lecture automatique, constat humain obligatoire.';
         if (config('envoi.temoins_releve_actif') !== true) {
             return self::pointAuto($code, false, 'Interrupteur de relève des témoins éteint.' . $suite);
         }

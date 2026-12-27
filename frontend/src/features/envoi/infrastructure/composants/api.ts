@@ -78,7 +78,7 @@ export const useReactiverBoite = () => useGeste((id: string) => poster<Boite>(`/
 export const useEnregistrerReglages = (id: string) =>
   useGeste((r: ReglagesBoite) => mettre<ReglagesBoite>(`/envoi/boites/${id}/reglages`, r));
 export const useAjouterDomaine = () => useGeste((c: { nom: string; flux: FluxDomaine }) => poster<{ domaine: Domaine; dns: EnregistrementDns[] }>('/envoi/domaines', { nom: c.nom, flux: c.flux }));
-export const useVerifierDns = (id: string) => useGeste((_: void) => poster<{ dns: EnregistrementDns[] }>(`/envoi/domaines/${id}/dns/verifier`));
+export const useVerifierDns = (id: string) => useGeste((_: void) => poster<{ dns: EnregistrementDns[]; message: string; controle_le: string | null }>(`/envoi/domaines/${id}/dns/verifier`));
 export const useAvancerDmarc = (id: string) => useGeste((c: { politique: PolitiqueDmarc; rappel_le?: string }) => poster<Domaine>(`/envoi/domaines/${id}/dmarc`, c));
 export const useAjouterIp = () =>
   useGeste((c: { serveur_id: string; adresse: string; flux: FluxEnvoi; domaine_id: string }) =>

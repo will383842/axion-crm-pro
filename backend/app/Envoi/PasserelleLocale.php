@@ -149,7 +149,8 @@ final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, 
             if ($this->depot->toutArreter($ws)) {
                 throw EnvoiRefuse::toutArreter();
             }
-            if ($this->depot->modeTemoins($ws) && ! $this->depot->estTemoin($ws, $message->destinataire)) {
+            // Un essai ne va qu'à un témoin, mode allumé OU éteint.
+            if (($this->depot->modeTemoins($ws) || $message->essaiTemoin) && ! $this->depot->estTemoin($ws, $message->destinataire)) {
                 throw EnvoiRefuse::horsTemoins();
             }
             // Le STOP gagne toujours : l'opposition (ou un STOP sur une autre inscription de la même adresse) a pu être validée

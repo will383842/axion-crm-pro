@@ -239,6 +239,10 @@ test('X1-L3 etapes_invalides : message non validé, archivé, d\'un autre espace
         $e = cnsEtapes($ws);
         $e[1]['delai_jours'] = -1;
         $cas['delai -1'] = ['sequence' => $e];
+        $e = cnsEtapes($ws);
+        $e[1]['delai_jours'] = 0;
+        $cas['relance à 0'] = ['sequence' => $e];
+        $cas['seconde relance à 0'] = ['sequence' => cnsEtapes($ws, [0, 3, 0])];
         $cas['heures 08:30'] = ['sequence' => cnsEtapes($ws), 'heures' => ['de' => '08:30', 'a' => '17:00']];
         $cas['heures inversées'] = ['sequence' => cnsEtapes($ws), 'heures' => ['de' => '17:00', 'a' => '09:00']];
         $cas['heures 25'] = ['sequence' => cnsEtapes($ws), 'heures' => ['de' => '09:00', 'a' => '25:00']];
@@ -257,7 +261,7 @@ test('X1-L3 etapes_invalides : message non validé, archivé, d\'un autre espace
         DB::table('envoi_modeles')->where('id', $m)->update(['statut' => 'valide', 'version_validee' => 2]);
         $cas['contenu refusé'] = ['sequence' => $e];
         foreach ($cas as $nom => $contenu) {
-            $p = cnsProgrammee($ws, $contenu, $nom === 'quatre étapes' || $nom === 'vide' ? 2 : null);
+            $p = cnsProgrammee($ws, $contenu, $nom === 'quatre étapes' || $nom === 'vide' ? 2 : ($nom === 'seconde relance à 0' ? 3 : null));
             $avant = cnsComptes($ws, $p['id']);
             expect(cnsMotif(fn () => cnsConstruire($mode, $ws, $p['id'])))->toBe('etapes_invalides', "{$mode} : {$nom}" . json_encode($contenu['heures'] ?? null))
                 ->and(cnsComptes($ws, $p['id']))->toBe($avant);

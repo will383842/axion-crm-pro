@@ -103,7 +103,8 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, RepriseDatee, ServeurE
         if ($this->depot->toutArreter($this->workspaceId)) {
             throw EnvoiRefuse::toutArreter();
         }
-        if ($this->depot->modeTemoins($this->workspaceId) && ! $this->depot->estTemoin($this->workspaceId, $message->destinataire)) {
+        // Un essai ne va qu'à un témoin, mode allumé OU éteint.
+        if (($this->depot->modeTemoins($this->workspaceId) || $message->essaiTemoin) && ! $this->depot->estTemoin($this->workspaceId, $message->destinataire)) {
             throw EnvoiRefuse::horsTemoins();
         }
 

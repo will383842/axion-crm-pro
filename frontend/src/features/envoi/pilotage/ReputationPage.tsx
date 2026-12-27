@@ -3,7 +3,7 @@
  * Un constat « mauvaise » peut freiner (pause) ; aucun constat ne lève jamais une pause.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { isAxiosError } from 'axios';
 import { Button, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -26,11 +26,28 @@ export function ReputationPage() {
   const [ressource, setRessource] = useState('');
   const [valeur, setValeur] = useState<Valeur>('bonne');
   const [preuve, setPreuve] = useState('');
+  // Une même saisie garde sa clé de rejeu : le serveur ne l'inscrit pas deux fois au registre.
+  // Dès qu'une autre saisie de la même ressource réussit, l'ancienne redevient un constat nouveau : sa clé est oubliée.
+  const cles = useRef(new Map<string, { cle: string; ressource: string }>());
   const saisie = useMutation({
-    mutationFn: async () => api.post('/envoi/reputation/constats',
-      { source, ressource_type: ressourceType, ressource: ressource.trim(), jour: new Date().toISOString().slice(0, 10), reputation: valeur, preuve: preuve.trim() },
-      { headers: { 'Idempotency-Key': crypto.randomUUID() } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['envoi', 'reputation'] }),
+    mutationFn: async () => {
+      const corps = { source, ressource_type: ressourceType, ressource: ressource.trim(), jour: new Date().toISOString().slice(0, 10), reputation: valeur, preuve: preuve.trim() };
+      const empreinte = JSON.stringify(corps);
+      const gardee = cles.current.get(empreinte) ?? { cle: crypto.randomUUID(), ressource: `${corps.ressource_type}|${corps.ressource.toLowerCase()}` };
+      cles.current.set(empreinte, gardee);
+      await api.post('/envoi/reputation/constats', corps, { headers: { 'Idempotency-Key': gardee.cle } });
+      return { empreinte, ressource: gardee.ressource };
+    },
+    onSuccess: (faite) => {
+      for (const [empreinte, autre] of cles.current) {
+        if (autre.ressource === faite.ressource && empreinte !== faite.empreinte) cles.current.delete(empreinte);
+      }
+      setSource('');
+      setRessource('');
+      setValeur('bonne');
+      setPreuve('');
+      return qc.invalidateQueries({ queryKey: ['envoi', 'reputation'] });
+    },
   });
   const constats = requete.data;
   const pret = source !== '' && ressource.trim().length >= 3 && preuve.trim().length >= 10;

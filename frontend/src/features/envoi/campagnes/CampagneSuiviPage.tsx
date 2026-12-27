@@ -14,6 +14,7 @@ import { BandeauEnvoiFerme } from './composants/BandeauEnvoiFerme';
 import { BarreProgression } from './composants/BarreProgression';
 import { CompteursRepli, type RepliCompteurs } from './composants/CompteursRepli';
 import { GestesCampagne } from './composants/GestesCampagne';
+import { AnnulerValidation } from './composants/AnnulerValidation';
 import { BandeauLiens, LiensRetenus } from './composants/LiensRetenus';
 import { TableauDestinataires } from './composants/TableauDestinataires';
 import { dateRelative, jourEtMois, messagesEnvoyes, nombre, pourcentage, STATUT_LIBELLE, STATUT_TON, texteDomaine } from './composants/libelles';
@@ -420,6 +421,7 @@ export function CampagneSuiviPage() {
         <span>Domaine : <strong className="font-semibold text-slate-900">{texteDomaine(c.domaine)}</strong></span>
         <span>Public : <strong className="font-semibold text-slate-900">{c.cible.libelle}</strong></span>
       </p>
+      {c.statut === 'programmee' ? <AnnulerValidation campagneId={String(c.id)} maintenant={fiche.maintenant} recuLe={requete.dataUpdatedAt} /> : null}
       {requete.isError ? <RelecturePerdue onRetry={() => void requete.refetch()} /> : null}
       {c.envoi_ferme ? <BandeauEnvoiFerme /> : null}
       {c.frein ? (

@@ -34,6 +34,8 @@ beforeEach(function () {
             ['d' => ['d@zz-devine.example.invalid', 'insee'], 'e' => ['e@zz-cabinet.example.invalid', 'insee']], false, ['e']],
         'ancien site' => [['website' => 'zz-prouve.example.invalid', 'website_method' => 'guess', 'metadata' => $trouve], 'contact@zz-ancien.example.invalid',
             ['f' => ['f@zz-ancien.example.invalid', 'insee'], 'g' => ['g@zz-prouve.example.invalid', 'site']], false, ['g']],
+        'ancien site, générique sur le domaine prouvé' => [['website' => 'zz-prouve-bis.example.invalid', 'website_method' => 'guess', 'metadata' => $trouve],
+            'contact@zz-prouve-bis.example.invalid', ['l' => ['l@zz-ancien.example.invalid', 'insee']], true, []],
         'saisie à la main' => [$devine, null, ['h' => ['h@zz-saisie.example.invalid', 'manuel']], false, ['h']],
         'sans site' => [[], 'contact@zz-sans-site.example.invalid', ['i' => ['i@zz-sans-site.example.invalid', 'site']], false, ['i']],
         'adresse générique seule' => [[], 'contact@zz-generique.example.invalid', [], true, []],

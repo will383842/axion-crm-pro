@@ -26,15 +26,16 @@ import { useMesPermissions } from "@/lib/permissions";
 import { useAntiRebond } from "@/hooks/useAntiRebond";
 import { pageLue, retenirListe, usePageBornee } from "@/hooks/useEtatListe";
 import {
+  optionsReferentiel,
   versOptions,
   type ReferentielsGeo,
   CONFIANCE_EMAIL_OPTIONS,
   ELIGIBILITE_OPTIONS,
   JOIGNABILITE_OPTIONS,
   NATURE_OPTIONS,
-  SECTEUR_OPTIONS,
   TAILLE_OPTIONS,
 } from "@/lib/prospection-referentiels";
+import { secteursAvecChoisis, useSecteurs } from "@/lib/secteurs";
 import { indicateursEntreprises, ATTENTE_MAX_STATS_MS, statsIndisponibles, type StatsBase } from "./indicateurs";
 import { toast } from "sonner";
 import { CompanyRow, COMPANY_ROW_GRID, type CompanyRowData } from "./components/CompanyRow";
@@ -165,6 +166,7 @@ export function CompaniesListPage() {
     setSelection(suivante);
   };
 
+  const secteurs = useSecteurs();
   const optionsRegions = versOptions(geo.data?.regions ?? [], "Toutes régions");
   const optionsDepartements = versOptions(geo.data?.departments ?? [], "Tous départements");
 
@@ -406,7 +408,7 @@ export function CompaniesListPage() {
     enErreur: statsEnErreur,
     attenteMs: (statsRecuLe || Date.now()) - debutStats,
   });
-  const kpis = useMemo(() => indicateursEntreprises(statsBase, statsHorsService), [statsBase, statsHorsService]);
+  const kpis = useMemo(() => indicateursEntreprises(statsBase, statsHorsService, secteurs.connus), [statsBase, statsHorsService, secteurs]);
 
   const setFilterAndReset = (next: Partial<Filter>) => {
     setFilter((f) => ({ ...f, ...next }));
@@ -552,7 +554,7 @@ export function CompaniesListPage() {
             label="Secteur d’activité"
             value={filter.sector_main}
             onChange={(v) => setFilterAndReset({ sector_main: v })}
-            options={SECTEUR_OPTIONS}
+            options={optionsReferentiel(secteursAvecChoisis(secteurs, [filter.sector_main]), 'Tous secteurs')}
           />
           {/* 04/10/2026 — les entreprises fermées selon l'INSEE sont masquées
               par défaut. Le réglage reste TOUJOURS visible : une liste ne doit

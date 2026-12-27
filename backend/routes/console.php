@@ -102,7 +102,7 @@ Artisan::command('inspire', function () {
 // Le geste lui-meme est repare cote commande (fonction SECURITY DEFINER) ;
 // `onFailure()` est le seul crochet du planificateur qui lise le code de
 // sortie — il couvre le cas ou la commande meurt AVANT d'avoir pu journaliser.
-Schedule::command('coverage:refresh-matrix')
+Schedule::command('coverage:refresh-matrix --concurrent') // C12 : l'écran Couverture reste lisible pendant le calcul
     ->hourly()
     ->onFailure(function (): void {
         Log::critical(

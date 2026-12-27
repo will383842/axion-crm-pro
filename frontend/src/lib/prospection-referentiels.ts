@@ -13,7 +13,6 @@ import {
   JOIGNABILITES,
   NATURES,
   REGIONS,
-  SECTEURS,
   TAILLES,
   type EntreeReferentiel,
 } from './referentiels.generated';
@@ -47,9 +46,6 @@ export function libelleReferentiel(
   if (!code) return null;
   return liste.find((e) => e.code === code)?.libelle ?? code;
 }
-
-/** Secteurs d'activité (`sector_main`) — les 33 clés du référentiel unique. */
-export const SECTEUR_OPTIONS: OptionReferentiel[] = optionsReferentiel(SECTEURS, 'Tous secteurs');
 
 /** Tailles (`size_category`) — TPE, PME, ETI, grand groupe. */
 export const TAILLE_OPTIONS: OptionReferentiel[] = optionsReferentiel(TAILLES, 'Toutes tailles');

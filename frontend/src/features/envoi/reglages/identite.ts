@@ -22,6 +22,11 @@ const NOMS: Record<keyof typeof LONGUEURS, string> = {
   bloc_information: 'Le bloc d’information',
 };
 
+/** « [à compléter » quelle que soit sa forme : majuscules, accents absents ou décomposés, espaces (même insécables). */
+function resteACompleter(texte: string): boolean {
+  return /\[\s*a\s*completer/i.test(texte.normalize('NFD').replace(/\p{Mn}+/gu, ''));
+}
+
 /** Les mêmes contrôles que le serveur ; `null` : rien à redire. */
 export function refusIdentite(i: Identite): string | null {
   for (const champ of Object.keys(LONGUEURS) as Array<keyof typeof LONGUEURS>) {
@@ -29,7 +34,7 @@ export function refusIdentite(i: Identite): string | null {
     if (valeur.length > LONGUEURS[champ]) return `${NOMS[champ]} dépasse ${LONGUEURS[champ]} caractères.`;
     if (/[{}]/.test(valeur)) return `${NOMS[champ]} ne peut pas contenir d’accolade : ce texte part tel quel. Retirez-la.`;
   }
-  if (i.bloc_information.toLowerCase().includes('[à compléter')) return 'Le bloc d’information contient encore un passage « [à compléter ] » : complétez-le avant d’enregistrer.';
+  if (resteACompleter(i.bloc_information)) return 'Le bloc d’information contient encore un passage « [à compléter ] » : complétez-le avant d’enregistrer.';
   const rdv = i.lien_rendez_vous;
   if (rdv !== null && rdv !== undefined && (rdv.length > 500 || !rdv.startsWith('https://'))) return 'Le lien de rendez-vous doit être une adresse https.';
   return null;

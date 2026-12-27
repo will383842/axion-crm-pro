@@ -152,11 +152,11 @@ function consigner(sujet: Echange['sujet'], sujetId: number, saisie: { kind: Nat
 
 function journalistesFiltres(request: Request): FicheJournaliste[] {
   const personnes = param(request, 'filter[personne_reelle]') || 'true';
-  const nom = param(request, 'filter[last_name]');
+  const nom = param(request, 'filter[nom]');
   return journalistes()
     .tous()
     .filter((j) => (personnes === 'tous' ? true : personnes === 'false' ? !j.personne_reelle : j.personne_reelle))
-    .filter((j) => nom === '' || contient(j.last_name, nom) || contient(j.first_name, nom))
+    .filter((j) => nom === '' || contient(`${j.first_name} ${j.last_name} ${j.first_name}`, nom))
     .sort((a, b) => a.last_name.localeCompare(b.last_name, 'fr'));
 }
 

@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Campagnes;
 
+use App\Envoi\Chauffe\DepotIps;
 use App\Envoi\Chauffe\GardeChauffe;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\JourEnvoi;
@@ -12,6 +13,7 @@ use App\Support\WorkspaceContext;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Support\Facades\DB;
+use Throwable;
 
 /**
  * La seconde borne de l'étalement : celle du DOMAINE d'une campagne à boîtes, en plus de celle de l'espace. Le quota est lu par
@@ -23,35 +25,61 @@ final class BorneDomaine
     public function __construct(private readonly GardeChauffe $garde, private readonly SourceExpeditionDb $expedition, private readonly DepotSocle $socle) {}
 
     /**
-     * Ce qu'une campagne peut envoyer par jour d'envoi, à partir d'aujourd'hui : le plus petit du plafond de l'espace, du quota du
-     * domaine et de la somme des quotas des boîtes, la chauffe avançant d'un jour à chaque jour d'envoi. Estimation d'écran : les
-     * envois des autres campagnes, les freins à venir et les reculs ne sont pas anticipés. Sans boîte choisie : le domaine par défaut.
+     * Ce qu'une campagne peut envoyer par jour d'envoi, à partir d'aujourd'hui : le plus petit du plafond de l'espace, du plafond global
+     * (tous espaces), du quota du domaine, de celui de son IP et de la somme des quotas des boîtes, la chauffe des boîtes avançant d'un
+     * jour à chaque jour d'envoi. Estimation d'écran : les envois des autres campagnes, les freins à venir, les reculs et la montée de
+     * l'IP ne sont pas anticipés. Sans boîte choisie : le domaine par défaut.
      *
      * @param  list<string>  $ids
-     * @return array{domaine: string, par_jour: int, jours: list<int>}|null null : aucune boîte active, ou plusieurs domaines
+     * @return array{domaine: string, par_jour: int, jours: list<int>}|null null : aucune boîte active, plusieurs domaines, ou lecture en échec
      */
     public function rythme(string $ws, array $ids, DateTimeImmutable $maintenant, int $nombre = 20): ?array
     {
-        return WorkspaceContext::run($ws, function () use ($ws, $ids, $maintenant, $nombre): ?array {
-            if ($ids === []) {
-                $ids = array_column($this->expedition->boitesActivesDuDomaine($ws, $this->domaineParDefaut($ws)), 'id');
-            }
-            $boites = DB::table('envoi_boites')->where('workspace_id', $ws)->whereIn('id', $ids)->where('etat', 'active')->get(['id', 'adresse']);
-            $domaines = array_values(array_unique($boites->map(static fn (\stdClass $b): string => self::domaineDe((string) $b->adresse))->all()));
-            if (count($domaines) !== 1) {
-                return null;
-            }
-            $espace = min((int) config('envoi.plafond_jour'), $this->socle->plafondEspace($ws), $this->socle->plafondDur($ws));
-            $freins = $this->garde->freinsDesLimites($ws, $maintenant);
-            $jour = JourEnvoi::de($maintenant);
-            $jours = [];
-            for ($k = 0; $k < $nombre; $k++) {
-                $limites = array_values($boites->map(fn (\stdClass $b): array => $this->garde->limites($ws, (string) $b->id, (string) $b->adresse, $jour, $freins['humain'], $freins['part'], $k))->all());
-                $jours[] = max(0, min([$espace, array_sum(array_column($limites, 'boite')), ...array_column($limites, 'domaine')]));
-            }
+        try {
+            // Point de sauvegarde : un échec ne casse pas la transaction de l'appelant.
+            return WorkspaceContext::run($ws, fn (): ?array => DB::transaction(fn (): ?array => $this->estimer($ws, $ids, $maintenant, max(1, $nombre))));
+        } catch (Throwable $e) {
+            report($e);
 
-            return ['domaine' => $domaines[0], 'par_jour' => $jours[0], 'jours' => $jours];
-        });
+            return null;
+        }
+    }
+
+    /**
+     * @param  list<string>  $ids
+     * @return array{domaine: string, par_jour: int, jours: list<int>}|null
+     */
+    private function estimer(string $ws, array $ids, DateTimeImmutable $maintenant, int $nombre): ?array
+    {
+        if ($ids === []) {
+            $ids = array_column($this->expedition->boitesActivesDuDomaine($ws, $this->domaineParDefaut($ws)), 'id');
+        }
+        $boites = DB::table('envoi_boites')->where('workspace_id', $ws)->whereIn('id', $ids)->where('etat', 'active')->get(['id', 'adresse']);
+        $domaines = array_values(array_unique($boites->map(static fn (\stdClass $b): string => self::domaineDe((string) $b->adresse))->all()));
+        if (count($domaines) !== 1) {
+            return null;
+        }
+        $freins = $this->garde->freinsDesLimites($ws, $maintenant);
+        $jour = JourEnvoi::de($maintenant);
+        $global = min((int) config('envoi.plafond_global_jour'), max(1, (int) config('envoi.plafond_global_borne')));
+        $bornes = [(int) config('envoi.plafond_jour'), $global, $this->socle->plafondEspace($ws), $this->socle->plafondDur($ws)];
+        $ip = (new DepotIps)->ipDuDomaine($ws, $domaines[0]);
+        $plafondIp = $ip === null ? null : $this->garde->limiteIp($ws, $ip, $jour, $freins['part']);
+        if ($plafondIp !== null) {
+            $bornes[] = $plafondIp;
+        }
+        $avances = range(0, $nombre - 1);
+        $memoire = [];
+        $limites = array_values($boites->map(function (\stdClass $b) use ($ws, $jour, $freins, $avances, &$memoire): array {
+            return $this->garde->limitesSurJours($ws, (string) $b->id, (string) $b->adresse, $jour, $freins['humain'], $freins['part'], $avances, $memoire);
+        })->all());
+        $jours = [];
+        foreach ($avances as $k) {
+            $duJour = array_column($limites, $k);
+            $jours[] = max(0, min([...$bornes, array_sum(array_column($duJour, 'boite')), ...array_column($duJour, 'domaine')]));
+        }
+
+        return ['domaine' => $domaines[0], 'par_jour' => $jours[0], 'jours' => $jours];
     }
 
     /**

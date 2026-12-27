@@ -64,7 +64,7 @@ export function JournalistsListPage() {
     try {
       const params = new URLSearchParams({
         "filter[personne_reelle]": personnes,
-        ...(search ? { "filter[last_name]": search } : {}),
+        ...(search ? { "filter[nom]": search } : {}),
       });
       const r = await api.get<Blob>(`/journalists/export?${params.toString()}`, { responseType: "blob" });
       const url = URL.createObjectURL(r.data);
@@ -91,7 +91,7 @@ export function JournalistsListPage() {
         per_page: "100",
         include: "media",
         "filter[personne_reelle]": personnes,
-        ...(rechercheDifferee ? { "filter[last_name]": rechercheDifferee } : {}),
+        ...(rechercheDifferee ? { "filter[nom]": rechercheDifferee } : {}),
       });
       const r = await api.get<JournalistsResponse>(`/journalists?${params.toString()}`);
       return refuserDegrade(r.data);
@@ -159,7 +159,7 @@ export function JournalistsListPage() {
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <SearchInput label="Rechercher un journaliste par nom" value={search} onChange={(v) => { setSearch(v); setPage(1); }} placeholder="Rechercher par nom…" className="w-72" />
+        <SearchInput label="Rechercher un journaliste par nom" value={search} onChange={(v) => { setSearch(v); setPage(1); }} placeholder="Prénom, nom…" className="w-72" />
         <select
           value={personnes}
           onChange={(e) => { setPersonnes(e.target.value); setPage(1); }}

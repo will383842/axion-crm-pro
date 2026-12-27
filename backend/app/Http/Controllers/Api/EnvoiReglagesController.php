@@ -125,7 +125,7 @@ class EnvoiReglagesController extends ApiController
                 return $this->erreur('validation', "{$libelle} ne peut pas contenir d’accolade : ce texte part tel quel. Retirez-la.");
             }
         }
-        if (mb_stripos($d['bloc_information'], '[à compléter') !== false) {
+        if (self::resteACompleter($d['bloc_information'])) {
             return $this->erreur('validation', 'Le bloc d’information contient encore un passage « [à compléter ] » : complétez-le avant d’enregistrer.');
         }
         if (($d['lien_desinscription'] ?? null) !== true) {
@@ -208,5 +208,13 @@ class EnvoiReglagesController extends ApiController
     private function ws(): string
     {
         return (string) WorkspaceContext::current();
+    }
+
+    /** « [à compléter » quelle que soit sa forme : majuscules, accents absents ou décomposés, espaces (même insécables). */
+    private static function resteACompleter(string $texte): bool
+    {
+        $nu = (string) preg_replace('/\p{Mn}+/u', '', (string) \Normalizer::normalize($texte, \Normalizer::FORM_D));
+
+        return preg_match('/\[\s*a\s*completer/iu', $nu) === 1;
     }
 }

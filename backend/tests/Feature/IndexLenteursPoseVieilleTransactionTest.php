@@ -169,3 +169,43 @@ it('échoue vite et ne laisse aucun index invalide si une écriture ouverte tien
         ->and(DB::selectOne('SELECT to_regclass(?) AS i', [ILV_CONTACTS])->i)->toBeNull()
         ->and(DB::selectOne('SHOW lock_timeout')->lock_timeout)->toBe('0');
 });
+
+it('2026_12_27_000895 pose l\'index des noms de la même façon : sans CONCURRENTLY derrière une vieille transaction, avec sinon', function () {
+    $nom = 'idx_contacts_nom_personne_trgm';
+    $valide = fn (): bool => (bool) (DB::selectOne('SELECT indisvalid AS ok FROM pg_index WHERE indexrelid = to_regclass(?)', [$nom])->ok ?? false);
+    $jouer = function (int $vieille): string {
+        $migration = require database_path('migrations/2026_12_27_000895_recherche_personnes_par_nom.php');
+        [$migration->attente, $migration->attenteCourte, $migration->vieille] = ['20s', '1s', $vieille];
+
+        return ilvJouer($migration);
+    };
+
+    DB::statement('DROP INDEX ' . $nom);
+    ilvOuvrir($this->tiers);
+    usleep(1_200_000);
+    expect($jouer(1))->toContain('pose sans CONCURRENTLY')->and($valide())->toBeTrue()->and(ilvPoses($this->sql))->toBe([false]);
+
+    $this->tiers->exec('ROLLBACK');
+    $avant = ilvInvalider($nom);
+    $this->sql = [];
+    $jouer(60);
+    expect($valide())->toBeTrue()->and(ilvOid($nom))->not->toBe($avant)->and(ilvPoses($this->sql))->toBe([true]);
+});
+
+it('2026_12_27_000895 relève les statistiques de contacts après la pose, et aboutit quand ce relevé ne passe pas', function () {
+    $jouer = function (int $vieille): string {
+        $migration = require database_path('migrations/2026_12_27_000895_recherche_personnes_par_nom.php');
+        [$migration->attente, $migration->attenteCourte, $migration->vieille] = ['20s', '1s', $vieille];
+
+        return ilvJouer($migration);
+    };
+    $jouer(60);
+    expect(array_values(array_filter($this->sql, static fn (string $s): bool => str_contains($s, 'ANALYZE'))))->toBe(['ANALYZE contacts']);
+
+    // Ce verrou laisse passer la pose sans CONCURRENTLY, pas l'ANALYZE.
+    ilvOuvrir($this->tiers, 'LOCK TABLE contacts IN SHARE MODE');
+    usleep(1_200_000);
+    expect($jouer(1))->toContain('statistiques de contacts non relevées (55P03)')
+        ->and(DB::selectOne('SHOW lock_timeout')->lock_timeout)->toBe('0')
+        ->and(DB::selectOne('SHOW statement_timeout')->statement_timeout)->toBe('0');
+});

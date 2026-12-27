@@ -320,6 +320,27 @@ test('ARF BRUT multipart/report lu par le lecteur réel (faux serveur IMAP) : ty
         ->and(k11Plainte())->toBeTrue();
 })->with(['message/rfc822', 'text/rfc822-headers']);
 
+test('rapport de rebond BRUT citant un Message-ID replié (domaine d’envoi long) : lu par le lecteur réel et rattaché', function (string $typeOrigine, string $pli) {
+    $mid = '0123456789abcdef0123456789abcdef@' . str_repeat('a', 47) . '.example.test';
+    $this->registre->noter($mid, new MessageOrigine($this->inj, K11_ADRESSE), $this->ws);
+    $b = 'BND';
+    Faux::reinitialiser();
+    Faux::deposer(1, "From: MAILER-DAEMON@mx.example.test\r\nTo: rebonds@d.example.test\r\nSubject: Non remis\r\nMessage-ID: <rapport-2@mx.example.test>\r\nDate: Wed, 02 Dec 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\n"
+        . "Content-Type: multipart/report; report-type=delivery-status; boundary=\"{$b}\"\r\n\r\n"
+        . "--{$b}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nNon remis.\r\n"
+        . "--{$b}\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; mx.example.test\r\n\r\nFinal-Recipient: rfc822; " . K11_ADRESSE . "\r\nAction: failed\r\nStatus: 5.1.1\r\n\r\n"
+        . "--{$b}\r\nContent-Type: {$typeOrigine}\r\n\r\nFrom: d@d.example.test\r\nTo: " . K11_ADRESSE . "\r\nMessage-ID:{$pli}<{$mid}>\r\nSubject: Offre\r\n\r\n"
+        . "--{$b}--\r\n");
+    $lecteur = new LecteurBoiteWebklex(['host' => 'imap.k11.example.test', 'username' => 'u', 'password' => 'p'], K11_BOITE, 'INBOX', static fn () => new FauxProtocoleImap(Config::make(), true, 'ssl'));
+
+    $m = $lecteur->lire(K11_BOITE, 0)->messages[0];
+    expect($m->messageIdDsn)->toBe($mid)->and($m->messageId)->toBe('rapport-2@mx.example.test');
+
+    (new ReleveImap($lecteur, $this->registre, $this->recepteur))->relever($this->ws, K11_BOITE);
+    expect(DB::table('envoi_evenements')->where('workspace_id', $this->ws)->sole())
+        ->classe->toBe('rebond_dur')->statut->toBe('rattache')->id_injection->toBe($this->inj);
+})->with(['message/rfc822', 'text/rfc822-headers'])->with(['espace' => ["\r\n "], 'tabulation' => ["\r\n\t"]]);
+
 test('RegistreMessagesEnvoyesDb::retrouverParInjection : requête, filtre par espace, adresse introuvable => null', function () {
     DB::table('envoi_messages_envoyes')->insert([
         'workspace_id' => $this->ws, 'message_id_empreinte' => hash('sha256', 'mid:db-1@d.example.test'),

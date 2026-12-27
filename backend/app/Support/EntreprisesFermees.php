@@ -198,22 +198,23 @@ final class EntreprisesFermees
 
     /**
      * Le même total daté, pour une liste de CONTACTS (cf. `appliquerAuxContacts`). `$base` : la requête SANS la condition.
+     * `$tenter` faux : si rien n'est en cache, le comptage se fait après la réponse.
      *
      * @return array{total: ?int, calcule_le: ?string, a_relire: bool}
      */
-    public static function totalContactsDate(Builder $base, string $mode, string $workspaceId): array
+    public static function totalContactsDate(Builder $base, string $mode, string $workspaceId, bool $tenter = true): array
     {
-        return self::dater(self::comptages($base, $mode, contacts: true), $workspaceId);
+        return self::dater(self::comptages($base, $mode, contacts: true), $workspaceId, $tenter);
     }
 
     /**
      * @param  array{0: Builder, 1: ?Builder}  $comptages
      * @return array{total: ?int, calcule_le: ?string, a_relire: bool}
      */
-    private static function dater(array $comptages, string $workspaceId): array
+    private static function dater(array $comptages, string $workspaceId, bool $tenter = true): array
     {
         [$plus, $moins] = $comptages;
-        $lu = TotalListe::date($plus, $workspaceId);
+        $lu = TotalListe::date($plus, $workspaceId, $tenter);
         if ($moins === null) {
             return $lu;
         }

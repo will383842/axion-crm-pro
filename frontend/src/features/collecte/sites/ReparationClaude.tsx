@@ -1,7 +1,7 @@
 /** V2-16b — réparer la recette courante avec Claude : 3 adresses, essai de la proposition, puis validation humaine. */
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, Input } from '@/components/ui';
+import { Button, Input, useAvantDePerdre } from '@/components/ui';
 import { useUneFois } from '@/hooks/useUneFois';
 import { messageApiLisible } from '@/lib/api';
 import { lireReparation, reparerAvecClaude, useDroitsSites, validerReparation } from './api';
@@ -59,10 +59,13 @@ export function ReparationClaude({ siteId, recetteId, focus }: { siteId: string;
   const uneFois = useUneFois();
   const [urls, setUrls] = useState({ reference: '', une: '', deux: '' });
   const premier = useRef<HTMLInputElement>(null);
+  // Les adresses déjà envoyées à Claude ne sont plus une saisie à perdre.
+  const [envoyees, setEnvoyees] = useState(() => JSON.stringify(urls));
+  useAvantDePerdre(JSON.stringify(urls) !== envoyees);
   const rafraichir = () => {
     for (const cle of [['collecte-reparation', recetteId], ['collecte-recette', siteId], ['collecte-versions', siteId]]) void qc.invalidateQueries({ queryKey: cle });
   };
-  const reparer = useMutation({ mutationFn: () => reparerAvecClaude(recetteId, urls.reference.trim(), [urls.une.trim(), urls.deux.trim()]), onSettled: () => { uneFois.liberer(); rafraichir(); }, onSuccess: (r) => setAttente(r.version === null ? { avant: etat.data?.proposition?.version ?? null } : null) });
+  const reparer = useMutation({ mutationFn: () => reparerAvecClaude(recetteId, urls.reference.trim(), [urls.une.trim(), urls.deux.trim()]), onMutate: () => JSON.stringify(urls), onSettled: () => { uneFois.liberer(); rafraichir(); }, onSuccess: (r, _v, envoye) => { setEnvoyees(envoye); setAttente(r.version === null ? { avant: etat.data?.proposition?.version ?? null } : null); } });
   const valider = useMutation({ mutationFn: (version: number) => validerReparation(recetteId, version), onSuccess: rafraichir });
 
   const e = etat.data;

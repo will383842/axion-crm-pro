@@ -24,6 +24,7 @@ import { toast } from 'sonner';
 import { Button, useConfirmeParRelecture, useFermetureRetenue, usePiegeFocus } from '@/components/ui';
 import { api, GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { libelleEspace, type MeAvecEspace } from '@/components/layout/WorkspaceSelector';
+import { useMesPermissions } from '@/lib/permissions';
 import { CLE_ME } from './produits/useProduits';
 import { CLE_COMPTEURS_ENVOI, CLE_ETAT_ENVOIS, useEtatEnvois, type EtatEnvois } from './EtatEnvois';
 
@@ -61,12 +62,16 @@ function useArretGeneral() {
   });
 }
 
+const SANS_DROIT_ARRET = 'Réservé au propriétaire et aux administrateurs. Pour arrêter les envois, prévenez-les tout de suite.';
 const HORS_LIGNE = 'Vous êtes hors ligne : l’arrêt n’est pas encore demandé, les envois continuent. Il sera demandé au retour de la connexion ; gardez cette page ouverte.';
 
 /** Le bouton rouge de l'en-tête et sa confirmation. */
 export function ToutArreter() {
   const [confirmation, setConfirmation] = useState(false);
   const arreter = useArretGeneral();
+  // D11 : `users.manage` au serveur. Droits inconnus : le bouton de sécurité reste actif, le serveur tranche.
+  const sansDroit = useMesPermissions().refuse('gererUtilisateurs');
+  const idRaison = useId();
   const { data: etat, dataUpdatedAt: luLe } = useEtatEnvois(confirmation);
   const fermer = () => { setConfirmation(false); arreter.reset(); };
   const retenue = useFermetureRetenue(arreter.isPending, fermer, arreter.isPaused, HORS_LIGNE);
@@ -80,17 +85,22 @@ export function ToutArreter() {
       <button
         type="button"
         data-variante="contour-danger"
-        onClick={() => setConfirmation(true)}
+        onClick={() => (sansDroit ? toast.error(SANS_DROIT_ARRET) : setConfirmation(true))}
+        aria-disabled={sansDroit || undefined}
+        aria-describedby={sansDroit ? idRaison : undefined}
+        title={sansDroit ? SANS_DROIT_ARRET : undefined}
         aria-label="Tout arrêter"
         className={
           'inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-transparent px-3 text-xs font-medium ' +
           'text-rose-200 ring-1 ring-inset ring-rose-400 transition-colors hover:bg-rose-500/15 hover:text-white ' +
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300'
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300' +
+          (sansDroit ? ' cursor-not-allowed opacity-50' : '')
         }
       >
         <Power className="h-3.5 w-3.5" aria-hidden />
         <span className="hidden sm:inline">Tout arrêter</span>
       </button>
+      {sansDroit ? <span id={idRaison} className="sr-only">{SANS_DROIT_ARRET}</span> : null}
       {confirmation ? (
         <ConfirmationToutArreter
           enCours={arreter.isPending}

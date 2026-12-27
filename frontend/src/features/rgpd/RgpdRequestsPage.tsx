@@ -15,11 +15,13 @@ import {
   mapStatusToTone,
   cn,
   TableScroll,
+  useAvantDePerdre,
   useFermetureRetenue,
 } from '@/components/ui';
-import { CREATION_PERDUE, DELAI_EXPORT, api, messageApiLisible, qualifierErreur, reponsePerdue } from '@/lib/api';
+import { CREATION_PERDUE, DELAI_EXPORT, api, messageApiLisible, messageExport, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { useCleDeGeste } from '@/hooks/useCleDeGeste';
 import { RESERVE_AU_PROPRIETAIRE } from '@/lib/permissions';
+import { exporterRegistre } from '@/features/envoi/conformite/composants/api';
 import { useDroits } from '@/features/origines/droits';
 import { Pagination } from '@/features/companies/components/Pagination';
 import { LiensAVerifier, LignesAVerifier, lignesDuBilan } from '@/features/contacts-a-valider/LignesAVerifier';
@@ -110,18 +112,6 @@ function dossierNonFabrique(e: unknown): string | null {
 
 const GRID = 'minmax(140px,1fr) minmax(240px,1.4fr) 130px 180px 180px 140px';
 
-/** Télécharge un texte comme fichier, sans passer par une adresse du serveur. */
-function telecharger(nom: string, contenu: string, type: string): void {
-  const url = URL.createObjectURL(new Blob([contenu], { type }));
-  const lien = document.createElement('a');
-  lien.href = url;
-  lien.download = nom;
-  document.body.appendChild(lien);
-  lien.click();
-  lien.remove();
-  URL.revokeObjectURL(url);
-}
-
 export function RgpdRequestsPage() {
   const qc = useQueryClient();
   // V1-29 — agir sur une demande (créer, traiter) = droit rgpd.handle, propriétaire seul : le geste reste visible, grisé, avec sa raison.
@@ -140,15 +130,11 @@ export function RgpdRequestsPage() {
   /** MC-07 — ce que le dernier effacement traité laisse à vérifier. */
   const [aVerifier, setAVerifier] = useState({ total: 0, ids: [] as number[] });
 
-  // Registre des oppositions : un fichier CSV (la liste de ceux à qui on n'écrit plus).
+  // Registre des oppositions : un fichier CSV (la liste de ceux à qui on n'écrit plus). Route du produit Envoi : deux par heure.
   const exportMut = useMutation({
-    mutationFn: async () =>
-      (await api.get<string>('/rgpd/oppositions/export', { responseType: 'text', transformResponse: (d: string) => d })).data,
-    onSuccess: (csv) => {
-      telecharger('registre-des-oppositions.csv', csv, 'text/csv;charset=utf-8');
-      toast.success('Registre des oppositions exporté');
-    },
-    onError: () => toast.error('L’export n’a pas pu aboutir. Réessayez dans un instant.'),
+    mutationFn: exporterRegistre,
+    onSuccess: () => toast.success('Registre des oppositions exporté'),
+    onError: (e) => toast.error(messageExport(e, 'L’export n’a pas pu aboutir. Réessayez dans un instant.')),
   });
 
   // Le serveur rend 25 demandes par page et filtre lui-même par type : filtrer ici ne lirait que la page reçue.
@@ -168,10 +154,8 @@ export function RgpdRequestsPage() {
   }
   const connues = bornes?.type === typeFilter ? bornes : null;
 
-  // DM1-COM : l'export du registre des oppositions n'est proposé que si le serveur
-  // l'annonce (`export_oppositions: true` dans la réponse de `/rgpd/requests`). La
-  // démo l'annonce ; le vrai serveur pas encore (route prévue au lot RGPD) : en
-  // production, ni bouton ni appel vers une route absente.
+  // DM1-COM : le bouton n'existe que si le serveur l'annonce (`export_oppositions: true`), c'est-à-dire quand la route
+  // d'export servirait ce compte : produit Envoi actif, propriétaire ET droit d'export.
   const exportAnnonce = list.data?.export_oppositions === true;
 
   // H46-008 — la forme des reponses de MUTATION est declaree, comme elle l'est
@@ -207,13 +191,12 @@ export function RgpdRequestsPage() {
   });
 
   /** La réponse de la demande A ne ferme pas la fenêtre ouverte depuis sur B. */
-  const fermerTraitement = (id: number) => {
-    if (processOpen?.id !== id) return;
-    setProcessOpen(null);
-    setProcessNote('');
-  };
+  // Lu au moment de la réponse, pas à l'envoi. La note est vidée à l'ouverture suivante.
+  const fermerTraitement = (id: number) => setProcessOpen((ouverte) => (ouverte?.id === id ? null : ouverte));
   const fermerCreation = () => { geste.terminer(); setNewOpen(false); setNewEmail(''); setNewType(''); setEmailQuitte(false); };
-  const creation = useFermetureRetenue(createMut.isPending, fermerCreation, createMut.isPaused);
+  const aPerdre = useAvantDePerdre((newOpen && (newEmail !== '' || newType !== '')) || (processOpen !== null && processNote.trim() !== ''));
+  const creation = useFermetureRetenue(createMut.isPending, aPerdre.garder(fermerCreation), createMut.isPaused);
+  const quitterTraitement = aPerdre.garder(() => { setProcessOpen(null); setProcessNote(''); });
   /** La demande dont on prépare le dossier : ses fiches sont relues à chaque ouverture. */
   const enPreparation = aRefaire ?? (processOpen !== null && avecDossier(processOpen.type) ? processOpen : null);
   const choix = useFichesAVerifier(remis === null ? enPreparation?.id ?? null : null);
@@ -276,6 +259,9 @@ export function RgpdRequestsPage() {
     },
   });
   const refaire = useFermetureRetenue(lienMut.isPending, () => setARefaire(null), lienMut.isPaused);
+
+  // Pendant l'envoi, la fenêtre reste : un échec ne se perd pas. L'envoi lui-même n'attend rien.
+  const traitement = useFermetureRetenue(processMut.isPending, quitterTraitement, processMut.isPaused);
 
   const rows = list.data?.data ?? [];
 
@@ -518,10 +504,7 @@ export function RgpdRequestsPage() {
       {/* Modal process */}
       <Modal
         open={!!processOpen && remis === null}
-        onClose={() => {
-          setProcessOpen(null);
-          setProcessNote('');
-        }}
+        onClose={traitement.fermer}
         title="Traiter la demande"
         description={
           processOpen ? `${translateRgpdType(processOpen.type)} · ${processOpen.subject_email}` : undefined
@@ -530,10 +513,7 @@ export function RgpdRequestsPage() {
           <>
             <Button
               variant="secondary"
-              onClick={() => {
-                setProcessOpen(null);
-                setProcessNote('');
-              }}
+              onClick={traitement.fermer}
             >
               Annuler
             </Button>
@@ -570,6 +550,7 @@ export function RgpdRequestsPage() {
         {processMut.variables === processOpen?.id && dossierNonFabrique(processMut.error) !== null ? (
           <p role="alert" className="mt-3 text-sm text-rose-700 dark:text-rose-300">{dossierNonFabrique(processMut.error)}</p>
         ) : null}
+        {traitement.avis}
       </Modal>
 
       <Modal

@@ -2,7 +2,7 @@
 import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, QueryErrorState } from '@/components/ui';
-import { etatDuPassage } from '../motifs';
+import { consigneEssai, etatDuPassage } from '../motifs';
 import { messageRefus } from '../PassagesPage';
 import { ESSAI_INCONNU, lancerEssai, listerPassages, useDroitsSites } from './api';
 import { LIBELLE_ISSUE, formaterDate, libelleIssue, type Passage, type SiteReglages } from './types';
@@ -56,6 +56,7 @@ export function OngletEssai({ site }: { site: SiteReglages }) {
       {refus ? <p id="motif-essai" role={tourne ? 'status' : undefined} className="text-sm text-slate-600">{refus}</p> : null}
       {essai.isError ? <p role="alert" className="text-sm text-rose-700">{messageRefus(essai.error)}</p> : null}
       {passages.isError && !passages.data ? <QueryErrorState error={passages.error} contexte="le dernier essai" onRetry={() => void passages.refetch()} /> : null}
+      {dernier && consigneEssai(dernier) ? <p role="status" className="text-sm font-medium text-amber-800">{consigneEssai(dernier)}</p> : null}
       {dernier ? (
         <p role="status" className="rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-800">
           Dernier essai, le {formaterDate(dernier.debut_le)}{dernier.recette_version === null ? '' : `, version ${dernier.recette_version}`} :{' '}

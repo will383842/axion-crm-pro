@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button, Modal, useFermetureRetenue } from '@/components/ui';
-import { etatEntreprise, nomComplet, type Reponse } from './libelles';
+import { useMesPermissions } from '@/lib/permissions';
+import { EXTENSION_SANS_DROIT, STOP_SANS_DROIT, etatEntreprise, nomComplet, type Reponse } from './libelles';
 import { useDetailReponse } from './requetes';
 
 export interface ModaleStopProps {
@@ -24,6 +25,16 @@ export function ModaleStop({ reponse, ouverte, deja = false, enCours, horsLigne 
   const detail = useDetailReponse(ouverte && reponse.extension_stop === undefined ? String(reponse.id) : null);
   const extension = reponse.extension_stop ?? detail.data?.reponse.extension_stop;
   const entreprise = extension?.organisation ?? reponse.organisation;
+  // D11 : sans le droit, la consigne tout de suite, et aucun geste que le serveur refuserait.
+  if (useMesPermissions().refuse('gererEspace')) {
+    return (
+      <Modal open={ouverte} onClose={onAnnuler} title={deja ? 'Étendre ce STOP : à faire par le propriétaire' : `STOP de ${nomComplet(reponse)} : prévenez le propriétaire`}
+        footer={<Button variant="secondary" className="max-md:h-11" onClick={onAnnuler}>Fermer</Button>}>
+        <p role="alert" className="text-sm font-medium text-rose-700">{deja ? EXTENSION_SANS_DROIT : STOP_SANS_DROIT}</p>
+        <p className="mt-2 break-words text-sm text-slate-700">Adresse : {reponse.de}</p>
+      </Modal>
+    );
+  }
   // Une case cochée ne disparaît jamais ; tant que le serveur n'a rien dit, l'organisation affichée suffit.
   const proposer = !deja && (organisation || (extension && extension.etat !== 'inconnu' ? extension.etat === 'possible' : Boolean(reponse.organisation)));
   return (

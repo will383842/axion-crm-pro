@@ -47,7 +47,7 @@ nmap -Pn -sU -p <port-wg> <ip-gestion>   # WireGuard ne répond pas sans clé (o
 ```
 
 ## Redémarrer proprement
-`systemctl restart kumomta-envoi` : arrêt (`compose down`, 60 s de grâce pour vider les files), puis relance. L'unité est `Type=simple` (compose au premier plan) avec `Restart=on-failure`, et le conteneur `restart: unless-stopped` : deux niveaux cohérents. Ordre garanti après `wg0` et `nftables`. Vérifier : `curl -s http://127.0.0.1:8000/api/check-liveness/`.
+`systemctl restart kumomta-envoi` : arrêt (`compose down`, 60 s de grâce pour vider les files), puis relance. L'unité est `Type=simple` (compose au premier plan) avec `Restart=on-failure`, et le conteneur `restart: unless-stopped` : deux niveaux cohérents. Ordre garanti après `wg0` et `nftables`. Vérifier : `curl -fsS http://127.0.0.1:8000/api/check-liveness/v1` (« OK »).
 
 ## Vérifier le durcissement (`cap_drop: ALL` + trois capacités)
 Au premier démarrage : `docker inspect --format '{{.HostConfig.CapDrop}} {{.HostConfig.CapAdd}}' <conteneur>` doit afficher `[ALL]` et les seules `SETGID`, `SETUID`, `NET_BIND_SERVICE` (le lanceur démarre en root puis passe à `kumod`), puis la liveness ci-dessus doit répondre. Toute autre capacité : PR dédiée (jamais `privileged`).
@@ -122,7 +122,7 @@ ENVOI_REEL_ACTIF=<true_ou_false_decide_par_le_fondateur>
 
 - `<URL_KUMO_LOCALE>` : l'API d'administration de KumoMTA, **locale seulement** (`http://127.0.0.1:8000`, voir « Surface exposée »). Un hôte non local est refusé au démarrage.
 - La passerelle n'utilise KumoMTA (`KumoHttp`) que si `PASSERELLE_KUMO_URL` est non vide **et** `ENVOI_REEL_ACTIF` vaut exactement `true` ; sinon elle reste inactive (`KumoInactif`). Tant que le fondateur n'a pas posé `true`, rien ne part.
-- Contrôle : `curl -s http://127.0.0.1:8000/api/check-liveness/` répond, puis, depuis `<ip-crm-prod>`, le contrôle **signé** de `/v1/sante` avec le certificat client (`docs/envoi/JOUR-J.md`, section `limites.json`) rend 200. Un simple `curl` sans certificat est refusé : c'est voulu.
+- Contrôle : `curl -fsS http://127.0.0.1:8000/api/check-liveness/v1` répond « OK », puis, depuis `<ip-crm-prod>`, le contrôle **signé** de `/v1/sante` avec le certificat client (`docs/envoi/JOUR-J.md`, section `limites.json`) rend 200. Un simple `curl` sans certificat est refusé : c'est voulu.
 - Retour arrière, **après** « Tout arrêter » côté CRM (sinon la file déjà acceptée part quand même) : vider `PASSERELLE_KUMO_URL` (ou remettre `ENVOI_REEL_ACTIF` à autre chose que `true`), puis `systemctl restart axion-passerelle` (c'est elle qui lit ces variables).
 - Suite : `docs/envoi/JOUR-J.md` (procédure complète du jour J).
 

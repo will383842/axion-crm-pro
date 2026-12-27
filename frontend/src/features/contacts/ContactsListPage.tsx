@@ -157,7 +157,7 @@ export function ContactsListPage() {
       if (country) params.set('filter[country_code]', country);
       if (prospection) params.set('filter[prospection_status]', prospection);
       if (joignabilite) params.set('filter[joignabilite]', joignabilite);
-      if (rechercheDifferee) params.set('filter[last_name]', rechercheDifferee);
+      if (rechercheDifferee) params.set('filter[nom]', rechercheDifferee);
       const reponse = (await api.get<ContactsResponse>(`/contacts?${params}`)).data;
       // `degraded` : le serveur n'a pas pu lire. Sa liste vide est une panne, pas « aucun contact ».
       refuserDegrade(reponse.meta);
@@ -199,10 +199,10 @@ export function ContactsListPage() {
           <>
             <Champ label="Recherche" htmlFor={null}>
               <SearchInput
-                label="Rechercher un contact par nom de famille"
+                label="Rechercher un contact par prénom ou nom"
                 value={search}
                 onChange={(recherche) => filtrer({ recherche })}
-                placeholder="Nom de famille…"
+                placeholder="Prénom, nom…"
                 className="w-72"
               />
             </Champ>

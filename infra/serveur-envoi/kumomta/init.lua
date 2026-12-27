@@ -25,6 +25,8 @@ kumo.on('init', function()
   }
   kumo.configure_local_logs {
     log_dir = '/var/log/kumomta',
+    -- Sans duree maximale, un fichier n'est ferme (donc lisible en direct) qu'a pleine taille. Suivi du journal : JOUR-J, « preuve des rebonds ».
+    max_segment_duration = '10 seconds',
   }
   loghook.configurer() -- un seul handler `init` : c'est celui-ci
   kumo.start_http_listener {

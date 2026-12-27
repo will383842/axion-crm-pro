@@ -65,7 +65,7 @@ final class CatalogueManuels
         'manuel.relais_tiers' => ['libelle' => 'Relais tiers si activé : conditions d’utilisation, désactivation du suivi, alignement DKIM', 'groupe' => 'conformite', 'source' => '26§8.15', 'serveur_reel' => true],
         'manuel.sonde_externe' => ['libelle' => 'Aucun relais ouvert, aucun port public autre que WireGuard', 'groupe' => 'serveur', 'source' => '26§8.16', 'serveur_reel' => true],
         'manuel.capacite_reponses' => ['libelle' => 'Capacité réelle du responsable à traiter les réponses, fixe le plafond de volume', 'groupe' => 'exploitation', 'source' => '26§8.17', 'serveur_reel' => false],
-        'manuel.homme_mort' => ['libelle' => 'Homme mort et Tout arrêter prouvés en production', 'groupe' => 'exploitation', 'source' => '26§8.18', 'serveur_reel' => true],
+        'manuel.homme_mort' => ['libelle' => 'Homme mort (après 15 minutes sans contrôle réussi, le CRM refuse tout nouveau message ; la file déjà remise au serveur n’est pas retenue) et Tout arrêter prouvés en production', 'groupe' => 'exploitation', 'source' => '26§8.18', 'serveur_reel' => true],
         'manuel.seuils_a4_banc' => ['libelle' => 'Seuils des freins confirmés en banc', 'groupe' => 'banc', 'source' => '30 A4', 'serveur_reel' => false],
         'manuel.desinscription_get_sans_effet' => ['libelle' => 'Désinscription : un GET seul est sans effet (scénario S22 vert, lien du passage CI en preuve)', 'groupe' => 'conformite', 'source' => '30 A5', 'serveur_reel' => false],
         'manuel.anti_doublon_redemarrage' => ['libelle' => 'Anti-doublon au redémarrage (scénario S21 vert)', 'groupe' => 'exploitation', 'source' => '30 A6', 'serveur_reel' => false],

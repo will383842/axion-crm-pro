@@ -136,47 +136,75 @@ final class GardeChauffe
      */
     public function limites(string $ws, string $boite, string $expediteur, DateTimeImmutable $jour, int $humain, float $part, int $avance = 0): array
     {
+        $memoire = [];
+
+        return $this->limitesSurJours($ws, $boite, $expediteur, $jour, $humain, $part, [$avance], $memoire)[0];
+    }
+
+    /**
+     * {@see self::limites()} pour plusieurs avances à la fois : les faits (chauffe, reculs, boîtes actives) sont lus UNE fois par boîte, et
+     * une fois par domaine pour toutes ses boîtes quand l'appelant repasse la même mémoire. Seul le calcul se répète par jour estimé.
+     *
+     * @param  non-empty-list<int>  $avances
+     * @param  array<string, array{jour: ?int, actives: int, plafond: ?int}>  $memoire  domaine => faits déjà lus
+     * @return non-empty-list<array{boite: int, domaine: int}>
+     */
+    public function limitesSurJours(string $ws, string $boite, string $expediteur, DateTimeImmutable $jour, int $humain, float $part, array $avances, array &$memoire = []): array
+    {
         $domaine = Fournisseur::domaine($expediteur);
         $montee = $this->montee($ws, $jour);
-        // `$avance` (estimation d'écran seulement) : jours d'envoi supposés faits d'ici là ; la porte ne le passe jamais.
-        $jourBoite = $this->borner($this->jourDeChauffe($ws, $boite, $expediteur, $jour, $part, $montee) + $avance, $montee['palier']);
-        $quota = CourbeChauffe::quotaBoiteEtendu($jourBoite);
-        $budget = null;
-        $partP4 = null;
-        if ($montee['palier'] > Seuils::PALIER_MAX) {
-            $finP3 = (int) CourbeChauffe::PALIERS_ETENDUS[Seuils::PALIER_MAX - 1]['jusqua'];
-            $jourDomaine = $this->jourHaut($ws, BudgetChauffe::RESSOURCE_DOMAINE, $domaine, $jour, $part, $montee);
-            if ($jourDomaine > $finP3) {
-                $budget = CourbeChauffe::quotaDomaineHaut($jourDomaine, PlafondsChauffe::DOMAINE_MAX);
-                $partage = intdiv($budget, max(2, $this->depot->boitesActives($ws, $domaine)));
-                $quota = min($quota, CourbeChauffe::PLAFOND_BOITE_JOUR, $partage);
-            } else {
-                $quota = min($quota, CourbeChauffe::quotaBoiteEtendu($finP3));
-                // Un recul vers P3 ne fait jamais monter une boîte : sa part du budget P4 reste une borne.
-                $p4 = CourbeChauffe::quotaDomaineHaut($finP3 + 1, PlafondsChauffe::DOMAINE_MAX);
-                $partP4 = intdiv($p4, max(2, $this->depot->boitesActives($ws, $domaine)));
+        $jourLu = $this->jourDeChauffe($ws, $boite, $expediteur, $jour, $part, $montee);
+        if (! isset($memoire[$domaine])) {
+            $haut = $montee['palier'] > Seuils::PALIER_MAX;
+            $jourDomaine = $haut ? $this->jourHaut($ws, BudgetChauffe::RESSOURCE_DOMAINE, $domaine, $jour, $part, $montee) : null;
+            // Budget haut : les reculs sont déjà comptés dans le jour de chauffe, le plafond des reculs ne s'applique pas.
+            $sansBudget = $jourDomaine === null || $jourDomaine <= (int) CourbeChauffe::PALIERS_ETENDUS[Seuils::PALIER_MAX - 1]['jusqua'];
+            $memoire[$domaine] = [
+                'jour' => $jourDomaine,
+                'actives' => $haut ? $this->depot->boitesActives($ws, $domaine) : 0,
+                // Reculs posés à l'écran sur ce domaine : ils ne font jamais MONTER la limite (min), seulement la baisser.
+                'plafond' => $sansBudget ? $this->plafondDomaineAvecReculs($ws, $domaine, $jour, $part) : null,
+            ];
+        }
+        $faits = $memoire[$domaine];
+
+        return array_map(function (int $avance) use ($montee, $jourLu, $humain, $faits): array {
+            // `$avance` (estimation d'écran seulement) : jours d'envoi supposés faits d'ici là ; la porte ne le passe jamais.
+            $quota = CourbeChauffe::quotaBoiteEtendu($this->borner($jourLu + $avance, $montee['palier']));
+            $budget = null;
+            $partP4 = null;
+            if ($faits['jour'] !== null) {
+                $finP3 = (int) CourbeChauffe::PALIERS_ETENDUS[Seuils::PALIER_MAX - 1]['jusqua'];
+                if ($faits['jour'] > $finP3) {
+                    $budget = CourbeChauffe::quotaDomaineHaut($faits['jour'], PlafondsChauffe::DOMAINE_MAX);
+                    $partage = intdiv($budget, max(2, $faits['actives']));
+                    $quota = min($quota, CourbeChauffe::PLAFOND_BOITE_JOUR, $partage);
+                } else {
+                    $quota = min($quota, CourbeChauffe::quotaBoiteEtendu($finP3));
+                    // Un recul vers P3 ne fait jamais monter une boîte : sa part du budget P4 reste une borne.
+                    $p4 = CourbeChauffe::quotaDomaineHaut($finP3 + 1, PlafondsChauffe::DOMAINE_MAX);
+                    $partP4 = intdiv($p4, max(2, $faits['actives']));
+                }
             }
-        }
-        if ($humain === Freins::RALENTI) {
-            $quota = (int) floor($quota * Seuils::HUMAIN_FACTEUR_RALENTI);
-            $budget = $budget === null ? null : (int) floor($budget * Seuils::HUMAIN_FACTEUR_RALENTI);
-            $partP4 = $partP4 === null ? null : (int) floor($partP4 * Seuils::HUMAIN_FACTEUR_RALENTI);
-        }
-        if ($budget !== null) {
-            return ['boite' => $quota, 'domaine' => $budget]; // les reculs sont déjà comptés dans le jour de chauffe
-        }
-        // Reculs posés à l'écran sur ce domaine : ils ne font jamais MONTER la limite (min), seulement la baisser.
-        $plafond = $this->plafondDomaineAvecReculs($ws, $domaine, $jour, $part);
-        // Quota du DOMAINE d'envoi : créer des boîtes sur le même domaine ne multiplie pas la montée de chauffe.
-        $limiteDomaine = Seuils::DOMAINE_FACTEUR * $quota;
+            if ($humain === Freins::RALENTI) {
+                $quota = (int) floor($quota * Seuils::HUMAIN_FACTEUR_RALENTI);
+                $budget = $budget === null ? null : (int) floor($budget * Seuils::HUMAIN_FACTEUR_RALENTI);
+                $partP4 = $partP4 === null ? null : (int) floor($partP4 * Seuils::HUMAIN_FACTEUR_RALENTI);
+            }
+            if ($budget !== null) {
+                return ['boite' => $quota, 'domaine' => $budget];
+            }
+            $plafond = $faits['plafond'];
+            // Quota du DOMAINE d'envoi : créer des boîtes sur le même domaine ne multiplie pas la montée de chauffe.
+            $limiteDomaine = Seuils::DOMAINE_FACTEUR * $quota;
+            // La borne P4 ne vaut que pour la boîte : la limite du domaine reste celle d'avant.
+            $quotaBoite = $partP4 === null ? $quota : min($quota, $partP4);
 
-        // La borne P4 ne vaut que pour la boîte : la limite du domaine reste celle d'avant.
-        $quotaBoite = $partP4 === null ? $quota : min($quota, $partP4);
-
-        return [
-            'boite' => $plafond === null ? $quotaBoite : min($quotaBoite, $plafond),
-            'domaine' => $plafond === null ? $limiteDomaine : min($limiteDomaine, $plafond),
-        ];
+            return [
+                'boite' => $plafond === null ? $quotaBoite : min($quotaBoite, $plafond),
+                'domaine' => $plafond === null ? $limiteDomaine : min($limiteDomaine, $plafond),
+            ];
+        }, $avances);
     }
 
     /**

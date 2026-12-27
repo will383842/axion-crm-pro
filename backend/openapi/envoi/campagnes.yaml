@@ -99,14 +99,15 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [etape, message_id, delai_jours, envoyes, reponses, refus]
+                      required: [etape, message_id, delai_jours, envoyes, reponses, rebonds, refus]
                       properties:
                         etape: { type: integer, minimum: 1, maximum: 3 }
                         message_id: { $ref: './commun.yaml#/components/schemas/Identifiant' }
                         delai_jours: { type: integer, minimum: 0 }
                         envoyes: { type: integer, minimum: 0 }
-                        reponses: { type: integer, minimum: 0 }
-                        refus: { type: integer, minimum: 0 }
+                        reponses: { type: integer, minimum: 0, description: "Personnes ayant répondu après ce message." }
+                        rebonds: { type: integer, minimum: 0, description: "Personnes dont l'adresse a rebondi (dur ou mou) après ce message." }
+                        refus: { type: integer, minimum: 0, description: "Messages refusés à l'envoi." }
                   derniers_evenements:
                     type: array
                     items: { $ref: './commun.yaml#/components/schemas/EvenementEnvoi' }
@@ -181,17 +182,20 @@ paths:
                               retenus: { type: integer, minimum: 0, description: "Personnes retenues par le repli." }
                               ecartes_plafond: { type: integer, minimum: 0, description: "Personnes écartées par le plafond journalier du repli." }
                       - { type: 'null' }
+                  tableaux_lus: { type: boolean, description: "Faux : le calcul de `sequence`, `par_boite` et `par_jour` n'a pas abouti dans son délai ; ils sont vides, pas à zéro." }
                   par_boite:
                     type: array
                     items:
                       type: object
-                      required: [boite_id, adresse, envoyes, reponses, refus]
+                      required: [boite_id, adresse, envoyes, reponses, rebonds, plaintes, refus]
                       properties:
                         boite_id: { $ref: './commun.yaml#/components/schemas/Identifiant' }
                         adresse: { type: string }
                         envoyes: { type: integer, minimum: 0 }
                         reponses: { type: integer, minimum: 0 }
-                        refus: { type: integer, minimum: 0 }
+                        rebonds: { type: integer, minimum: 0, description: "Durs et mous : mêmes chiffres que l'écran Résultats." }
+                        plaintes: { type: integer, minimum: 0 }
+                        refus: { type: integer, minimum: 0, description: "Messages refusés à l'envoi." }
                   par_jour:
                     type: array
                     items:

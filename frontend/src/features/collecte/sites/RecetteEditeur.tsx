@@ -1,6 +1,6 @@
 /** V4-14 — éditeur de recette à l'écran : formulaire vers « recette.v2 ». Enregistre par l'import existant (nouvelle version). */
 import { useState } from 'react';
-import { Button, Input, useFermetureRetenue } from '@/components/ui';
+import { Button, Input, useAvantDePerdre, useFermetureRetenue } from '@/components/ui';
 import { messageApiLisible } from '@/lib/api';
 import { CHAMPS, DECODEURS, EXTRACTEURS, MODES, construireRecette, formDepuis, type Champ, type FormRecette } from './recetteForm';
 import { libelleChemin } from './motsRecette';
@@ -11,8 +11,10 @@ const LIB_MODE: Record<string, string> = { sitemap: 'Plan du site (sitemap)', pa
 export function RecetteEditeur({ id, domaine, courante, peutRegler, onFini }: { id: string; domaine: string; courante: unknown; peutRegler: boolean; onFini: () => void }) {
   const [f, setF] = useState<FormRecette>(() => formDepuis(courante));
   const maj = (p: Partial<FormRecette>) => setF((x) => ({ ...x, ...p }));
-  const enregistrer = useImportUnique(id, onFini);
-  const retenue = useFermetureRetenue(enregistrer.isPending, onFini, enregistrer.isPaused);
+  const [depart] = useState(() => JSON.stringify(f));
+  const saisie = useAvantDePerdre(JSON.stringify(f) !== depart);
+  const enregistrer = useImportUnique(id, () => { saisie.oublier(); onFini(); });
+  const retenue = useFermetureRetenue(enregistrer.isPending, saisie.garder(onFini), enregistrer.isPaused);
   const erreurs = (enregistrer.error as { response?: { data?: { erreurs?: Record<string, string> } } } | null)?.response?.data?.erreurs;
   const pagine = f.mode === 'pagination' || f.mode === 'api_json';
   return (

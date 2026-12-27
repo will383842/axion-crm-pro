@@ -16,6 +16,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Plus, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { JOIGNABILITES, NATURES, REGIONS, SECTEURS, TAILLES, type EntreeReferentiel } from '@/lib/referentiels.generated';
+import { secteursAvecChoisis, useSecteurs } from '@/lib/secteurs';
 import { RELATION_TYPE_LABELS } from '@/features/crm-console/types';
 import { Button, cn } from '@/components/ui';
 import type { AudienceCondition, AudienceCriteria } from './AudiencesListPage';
@@ -97,16 +98,17 @@ export function estVide(etat: EtatEditeur): boolean {
   return Object.keys(versCriteres(etat)).length === 0;
 }
 
-function libelleValeur(l: LigneEditeur): string {
+function libelleValeur(l: LigneEditeur, secteurs: readonly EntreeReferentiel[]): string {
   const champ = champDe(l.champ);
+  if (champ?.code === 'sector_main') return secteurs.find((s) => s.code === l.valeur)?.libelle ?? l.valeur;
   if (champ?.options !== undefined) return champ.options.find((o) => o.code === l.valeur)?.libelle ?? l.valeur;
   return l.valeur.split(/[,\s]+/).filter((v) => v !== '').join(', ');
 }
 
 /** « Secteur est Bâtiment ET Région est Auvergne-Rhône-Alpes SAUF Étiquette contient client ». */
-export function phraseDesCriteres(etat: EtatEditeur): string {
+export function phraseDesCriteres(etat: EtatEditeur, secteurs: readonly EntreeReferentiel[] = SECTEURS): string {
   const complete = (l: LigneEditeur) => conditionDe(l) !== null;
-  const texte = (l: LigneEditeur) => `${champDe(l.champ)?.libelle ?? ''} ${champDe(l.champ)?.operateur ?? ''} ${libelleValeur(l)}`;
+  const texte = (l: LigneEditeur) => `${champDe(l.champ)?.libelle ?? ''} ${champDe(l.champ)?.operateur ?? ''} ${libelleValeur(l, secteurs)}`;
   const et = etat.lignes.filter((l) => l.bloc === 'et' && complete(l)).map(texte);
   const ou = etat.lignes.filter((l) => l.bloc === 'ou' && complete(l)).map(texte);
   const sauf = etat.lignes.filter((l) => l.bloc === 'sauf' && complete(l)).map(texte);
@@ -133,6 +135,7 @@ interface Props {
 
 export function EditeurCriteres({ valeur, onChange }: Props) {
   const idTitre = useId();
+  const secteurs = useSecteurs();
   const criteres = useMemo(() => versCriteres(valeur), [valeur]);
   const cle = JSON.stringify(criteres);
 
@@ -162,7 +165,7 @@ export function EditeurCriteres({ valeur, onChange }: Props) {
 
   const lignes = lignesOrdonnees(valeur);
   const nbOu = lignes.filter((l) => l.bloc === 'ou').length;
-  const phrase = phraseDesCriteres(valeur);
+  const phrase = phraseDesCriteres(valeur, secteurs.connus);
 
   let texteTaille = '—';
   if (cleStable !== '{}') {
@@ -184,6 +187,7 @@ export function EditeurCriteres({ valeur, onChange }: Props) {
       <div className="space-y-2">
         {lignes.map((l, i) => {
           const champ = champDe(l.champ);
+          const options = champ?.code === 'sector_main' ? secteursAvecChoisis(secteurs, [l.valeur]) : champ?.options;
           return (
             <div
               key={l.id}
@@ -209,10 +213,10 @@ export function EditeurCriteres({ valeur, onChange }: Props) {
               <select aria-label="Opérateur" disabled={champ === undefined} className={cn(CHAMP_SAISIE, 'w-full sm:w-36')} value={champ?.operateur ?? ''} onChange={() => undefined}>
                 {champ === undefined ? <option value="">—</option> : <option value={champ.operateur}>{champ.operateur}</option>}
               </select>
-              {champ?.options !== undefined ? (
+              {options !== undefined ? (
                 <select aria-label="Valeur" value={l.valeur} onChange={(e) => modifier(l.id, { valeur: e.target.value })} className={cn(CHAMP_SAISIE, 'w-full sm:min-w-56 sm:flex-1')}>
                   <option value="">Choisir une valeur</option>
-                  {champ.options.map((o) => <option key={o.code} value={o.code}>{o.libelle}</option>)}
+                  {options.map((o) => <option key={o.code} value={o.code}>{o.libelle}</option>)}
                 </select>
               ) : (
                 <input

@@ -12,7 +12,8 @@ import { MessagesEchec, useMessagesEffaces } from './composants/MessagesEchec';
 import { ModaleStop } from './composants/ModaleStop';
 import { oublierStop, useStopsNonEnregistres } from './composants/stops';
 import { PagePrecedente, PagesReponses } from './composants/PagesReponses';
-import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, EXTENSION, EXTENSION_A_REDEMANDER, REPONSE_PARTIE, STOP_A_REDEMANDER, etatEntreprise, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './composants/libelles';
+import { useMesPermissions } from '@/lib/permissions';
+import { SANS_DROIT, STOP_SANS_DROIT, CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, EXTENSION, EXTENSION_A_REDEMANDER, REPONSE_PARTIE, STOP_A_REDEMANDER, etatEntreprise, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './composants/libelles';
 import { classementHorsLigne, useAnnuler, useClasser, useListeReponses, useNotifierNomme } from './composants/requetes';
 
 const FILTRES = Object.keys(CLASSEMENTS).filter((c) => c !== 'a_rattacher') as Classement[];
@@ -38,6 +39,7 @@ export function ReponsesTraiteesPage() {
   const [extension, setExtension] = useState<keyof typeof EXTENSION | null>(null);
   const [stopPerdu, setStopPerdu] = useState(false);
 
+  const sansDroit = useMesPermissions().refuse('gererEspace');
   function fermer() {
     setGeste(null);
     setStopPerdu(false);
@@ -104,6 +106,7 @@ export function ReponsesTraiteesPage() {
       {refus ? (
         <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{refus}</p>
       ) : null}
+      {sansDroit ? <p className="mt-3 text-sm text-slate-700">{SANS_DROIT} {STOP_SANS_DROIT}</p> : null}
       <MessagesEchec messages={messages} apresMasquer={() => haut.current?.focus()} />
       {extension !== null ? (
         <p role="status" className={`mt-3 rounded-lg border p-3 text-sm ${extension === 'enregistree' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-red-200 bg-red-50 text-red-800'}`}>{EXTENSION[extension]}</p>
@@ -146,13 +149,13 @@ export function ReponsesTraiteesPage() {
                     <p className="font-medium">{PHRASE_STOP}</p>
                     <p>{etatEntreprise(r.extension_stop ?? { etat: 'inconnu', exclue: null })}</p>
                     {r.extension_stop?.etat === 'possible' ? (
-                      <Button variant="secondary" className="max-md:h-11" aria-label={`Étendre à toute l’organisation le STOP de ${nomComplet(r)}`} onClick={() => setGeste({ type: 'etendre', reponse: r })}>Étendre à toute l’organisation</Button>
+                      <Button variant="secondary" disabled={sansDroit} className="max-md:h-11" aria-label={`Étendre à toute l’organisation le STOP de ${nomComplet(r)}`} onClick={() => setGeste({ type: 'etendre', reponse: r })}>Étendre à toute l’organisation</Button>
                     ) : null}
                   </div>
                 ) : (
                   <div className="flex gap-2">
-                    <Button variant="secondary" className="max-md:h-11" aria-label={`Corriger le classement de ${nomComplet(r)}`} onClick={() => setGeste({ type: 'corriger', reponse: r })}>Corriger</Button>
-                    <Button variant="secondary" className="max-md:h-11" aria-label={`Annuler le classement de ${nomComplet(r)}`} onClick={() => setGeste({ type: 'annuler', reponse: r })}>Annuler</Button>
+                    <Button variant="secondary" disabled={sansDroit} className="max-md:h-11" aria-label={`Corriger le classement de ${nomComplet(r)}`} onClick={() => setGeste({ type: 'corriger', reponse: r })}>Corriger</Button>
+                    <Button variant="secondary" disabled={sansDroit} className="max-md:h-11" aria-label={`Annuler le classement de ${nomComplet(r)}`} onClick={() => setGeste({ type: 'annuler', reponse: r })}>Annuler</Button>
                   </div>
                 )}
               </li>

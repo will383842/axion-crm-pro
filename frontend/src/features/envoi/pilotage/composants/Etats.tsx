@@ -33,11 +33,12 @@ export function Vide({ titre = 'Rien à afficher pour le moment', description = 
 export function Panne({ titre = 'Lecture impossible', description = 'Les données n’ont pas pu être lues. Rien n’est perdu. Réessayez dans un instant.', onReessayer, erreur, contexte }: { titre?: string; description?: string; onReessayer: () => void; erreur: unknown; contexte: string }) {
   const { nature } = qualifierErreur(erreur);
   if (nature === 'refus' || nature === 'introuvable') return <QueryErrorState error={erreur} contexte={contexte} />;
+  const phrase = nature === 'trop_longue' ? 'La lecture a pris trop de temps. Rien n’est perdu : réessayez dans un instant.' : description;
   return (
     <div role="alert" className="flex flex-col items-center rounded-xl border border-amber-200 bg-amber-50 px-6 py-10 text-center">
       <AlertTriangle className="mb-3 h-9 w-9 text-amber-600" aria-hidden />
       <h2 className="text-lg font-bold text-slate-900">{titre}</h2>
-      <p className="mt-1 max-w-md text-sm text-slate-700">{description}</p>
+      <p className="mt-1 max-w-md text-sm text-slate-700">{phrase}</p>
       <Button variant="secondary" className="mt-5 min-h-11 md:min-h-9" onClick={onReessayer}>Réessayer</Button>
     </div>
   );

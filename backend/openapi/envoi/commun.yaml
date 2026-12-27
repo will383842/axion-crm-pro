@@ -396,7 +396,7 @@ components:
         actif: { type: boolean }
     SourceDesinscription:
       type: string
-      enum: [lien, reponse_stop, plainte, manuel]
+      enum: [lien, reponse_stop, plainte, manuel, import, automatique]
     Desinscription:
       type: object
       description: |

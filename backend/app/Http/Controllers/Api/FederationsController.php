@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Crm\Evenements\EvenementAVenir;
 use App\Crm\Federations\EtiquettesFederation;
 use App\Crm\Joignabilite\Joignabilite;
+use App\Crm\Referentiels\ReferentielSecteurs;
 use App\Crm\Taxonomy;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\Company;
@@ -53,7 +54,7 @@ class FederationsController extends ApiController
         $filtres = $request->validate([
             'famille' => ['nullable', Rule::in(array_keys(Taxonomy::FEDERATION_FAMILLES))],
             'niveau' => ['nullable', Rule::in(array_keys(Taxonomy::FEDERATION_NIVEAUX))],
-            'secteur' => ['nullable', Rule::in(Taxonomy::secteursRepresentables())],
+            'secteur' => ['nullable', Rule::in(array_diff(array_keys(ReferentielSecteurs::liste()), [Taxonomy::SECTEUR_NON_CLASSE]))],
             'taille_adherents' => ['nullable', Rule::in(array_keys(Taxonomy::TAILLES))],
             'pertinence' => ['nullable', Rule::in(array_keys(Taxonomy::FEDERATION_PERTINENCES))],
             'contactabilite' => ['nullable', Rule::in(array_keys(Taxonomy::FEDERATION_CONTACTABILITES))],

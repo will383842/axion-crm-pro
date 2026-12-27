@@ -103,7 +103,11 @@ describe('/login quand on est déjà connecté', () => {
       http.get(apiUrl('/auth/me'), async () => { await attente; return HttpResponse.json({ user: { id: 'u1' }, roles: ['owner'] }); }),
       http.get(apiUrl('/config/features'), () => { relu = true; return HttpResponse.json({ console_v2: true }); }),
     );
-    return { repondre: async () => { act(() => { repondre(); }); await waitFor(() => { expect(relu).toBe(true); }); await dormir(); } };
+    return {
+      repondre: async () => { act(() => { repondre(); }); await waitFor(() => { expect(relu).toBe(true); }); await dormir(); },
+      /** Après un envoi, la vérification est annulée : la réponse tardive ne fait plus rien lire. */
+      repondreApresEnvoi: async () => { act(() => { repondre(); }); await dormir(); expect(relu).toBe(false); },
+    };
   };
 
   const adresse = () => screen.findByLabelText('Adresse e-mail');
@@ -138,7 +142,7 @@ describe('/login quand on est déjà connecté', () => {
     const router = ouvrir();
     fireEvent.submit((await adresse()).closest('form')!);
     await waitFor(() => { expect(envois).toBe(1); });
-    await serveur.repondre();
+    await serveur.repondreApresEnvoi();
     expect(router.state.location.pathname).toBe('/login');
     act(() => { repondre(); });
     expect(await screen.findByRole('alert')).toHaveTextContent('mot de passe incorrect');

@@ -14,7 +14,7 @@ import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
-import { Button, Card, CardEyebrow, CardHeader, CardTitle, FicheModifieeAilleurs } from '@/components/ui';
+import { Button, Card, CardEyebrow, CardHeader, CardTitle, FicheModifieeAilleurs, useAvantDePerdre } from '@/components/ui';
 import { api } from '@/lib/api';
 import { enteteVersion, estConflitDeVersion } from '@/lib/version';
 import { JOIGNABILITES } from '@/lib/referentiels.generated';
@@ -48,6 +48,8 @@ export function RelationCard({ companyId, relationType, lifecycleStage, saisieMa
   const lue = { type: relationType, etape: lifecycleStage, version };
   const [saisie, setSaisie] = useState<typeof lue | null>(null);
   const { type, etape } = saisie ?? lue;
+
+  useAvantDePerdre(saisie !== null && (saisie.type !== lue.type || saisie.etape !== lue.etape));
 
   const relireFiche = async () => {
     await qc.invalidateQueries({ queryKey: ['company', String(companyId)] });

@@ -4,7 +4,7 @@
 
 Dépôt public : uniquement des marqueurs (`<domaine-1>`, `<ip-envoi>`, `<ip-gestion>`, `<ip-crm-prod>`). Aucun envoi réel n'est repris par ce document : la reprise est un geste humain, avec feu vert écrit du responsable du projet. La prod du CRM n'est jamais modifiée par ce runbook (ADR D7) : côté CRM, les secrets, l'URL et la source du nouveau serveur passent par la configuration d'environnement ; la seule écriture de données (la ligne `envoi_serveurs` du nouveau serveur, étape 4 ter) est un geste du responsable (`envoi:serveur`), pas du script.
 
-**Quand l'utiliser** : serveur injoignable plus de 15 min sans cause connue (l'homme mort a déjà mis les files en pause), disque ou VPS détruit, hébergeur qui coupe le compte, ou soupçon d'intrusion (accès inconnu, clé exposée, trafic sortant inattendu).
+**Quand l'utiliser** : serveur injoignable plus de 15 min sans cause connue (le CRM refuse déjà tout nouveau message ; la file déjà remise au serveur, elle, n'est pas retenue), disque ou VPS détruit, hébergeur qui coupe le compte, ou soupçon d'intrusion (accès inconnu, clé exposée, trafic sortant inattendu).
 
 **Règle d'or** : un serveur compromis est traité comme perdu. On ne le « nettoie » pas : on le coupe et on reconstruit.
 

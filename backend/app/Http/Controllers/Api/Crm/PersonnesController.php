@@ -614,6 +614,7 @@ class PersonnesController extends ConsoleController
                 // Registre (domaine, SIREN), « ne pas démarcher », demandes d'opposition : lus par lot.
                 $oppositions->fermerLignes($lot->take($plafond - $lues))->each($ecrire);
                 $lues += $lot->count();
+                FichierCsv::respirer();
 
                 return ! $tronque;
             }, 'personnes.id', 'id');

@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Crm\Joignabilite\RecalculCible;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -141,6 +142,7 @@ final class ListeSuppression
         }
 
         self::inscrireEmpreinte(self::empreinte($normalise), $raison, $source, $scope, $metadata);
+        RecalculCible::adresses([$normalise]);
     }
 
     /**

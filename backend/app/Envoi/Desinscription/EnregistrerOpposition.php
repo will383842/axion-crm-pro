@@ -3,6 +3,7 @@
 namespace App\Envoi\Desinscription;
 
 use App\Crm\Doublons\VerrousContacts;
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Outbound\TransmissionsSortantes;
@@ -82,6 +83,7 @@ final class EnregistrerOpposition
                     ListeSuppression::inscrireEmpreinte($empreinte, ListeSuppression::MANUEL, 'desinscription_lien', $portee, ['canal' => $canal]);
                 }
                 $this->dedup->addOptOutParEmpreinte($empreinte, null, 'desinscription_lien', 'unsubscribe', [$portee]);
+                RecalculCible::empreinte($empreinte);
                 if ($portee === 'reseau') {
                     // Même transaction que le changement ; un échec ne la défait pas, `TerminerEffetsOpposition` reprend.
                     (new OppositionSortante)->signalerSansBloquer($empreinte, $portee, 'desinscription_lien', $canal);

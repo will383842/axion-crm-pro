@@ -5,6 +5,7 @@ namespace App\Crm\Doublons;
 use App\Crm\Campagnes\AdressePresseFiable;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\FichesProtegees;
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\GardeCoordonnees;
@@ -817,6 +818,7 @@ final class FusionFiches
         if (! $corbeille instanceof stdClass) {
             throw new RefusFusion('fiche_a_la_corbeille');
         }
+        RecalculCible::fiches([$gardeId, $absorbeeId], $ws); // l'absorbée pour ses adresses, que d'autres fiches peuvent porter
 
         if ($etaitProtegee && ! $this->estProtegee($ws, $gardeId)) {
             throw new RefusFusion('protection_perdue');
@@ -1255,6 +1257,7 @@ final class FusionFiches
         // La fiche absorbée sort de la corbeille EN PREMIER : ses lignes y
         // reviennent ensuite.
         DB::update('UPDATE companies SET deleted_at = NULL WHERE workspace_id = ? AND id = ?', [$ws, $absorbeeId]);
+        RecalculCible::fiches([$gardeId, $absorbeeId], $ws);
 
         // Les antennes reviennent à la fiche absorbée (sortie de la corbeille :
         // le déclencheur anti-boucle refuse une tête à la corbeille), puis la

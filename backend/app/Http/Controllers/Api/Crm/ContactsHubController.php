@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Crm;
 
 use App\Crm\Console\CompteursHub;
+use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Opposition\StatutTelephone;
 use App\Crm\Taxonomy;
 use App\Crm\Telephone\EtatAppel;
@@ -106,9 +107,12 @@ class ContactsHubController extends ConsoleController
         $contacts = array_merge([], ...array_map(static fn (Company $c): array => $c->contacts->modelKeys(), $page->items()));
         $telephones = (new EtatAppel)->pourContacts($workspaceId, array_map(intval(...), $contacts));
 
+        // De même pour l'e-mail (F2) : la réponse de la fiche, de l'export et de la liste des entreprises.
+        $emails = Joignabilite::etatsEmail($workspaceId, $page->items());
+
         return $this->ok([
             'data' => array_map(
-                fn (Company $company): array => $this->present($company, $masquer, $telephones),
+                fn (Company $company): array => ['etat_email' => $emails[$company->id] ?? null] + $this->present($company, $masquer, $telephones),
                 $page->items(),
             ),
             'meta' => [

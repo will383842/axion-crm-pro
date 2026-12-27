@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\FichesProtegees;
+use App\Crm\Joignabilite\RecalculCible;
 use App\Support\TotalListe;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
@@ -688,6 +689,7 @@ class CrmPharmaciesEcarterFermees extends Command
             );
             $ids = array_values(array_map(fn ($r) => (int) $r->id, $touchees));
             $this->journaliser($ids, $espace, ['action' => 'restauree', 'motif' => $motif ?? 'tous']);
+            RecalculCible::fiches($ids, $espace);
             $ids === [] || TotalListe::oublier($espace);
             $n += count($ids);
         }

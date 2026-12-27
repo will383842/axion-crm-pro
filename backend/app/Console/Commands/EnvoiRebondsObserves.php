@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Joignabilite\RecalculCible;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Imap\AdresseParEmpreinteCrm;
 use App\Envoi\Imap\RegistreMessagesEnvoyesDb;
@@ -43,6 +44,7 @@ class EnvoiRebondsObserves extends Command
                 foreach ($adresses as $empreinte => $source) {
                     ListeSuppression::inscrireEmpreinte((string) $empreinte, ListeSuppression::REBOND_DUR, 'serveur-envoi:' . $source);
                 }
+                RecalculCible::empreintes(array_map(strval(...), array_keys($adresses)));
             }
 
             return [$adresses, $aRattacher];

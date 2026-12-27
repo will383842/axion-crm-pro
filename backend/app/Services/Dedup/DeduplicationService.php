@@ -2,6 +2,7 @@
 
 namespace App\Services\Dedup;
 
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Rgpd\MiseAEcart;
@@ -331,6 +332,7 @@ class DeduplicationService
         // heurterait jamais, et réciproquement.
         $empreinte = $email !== null && trim($email) !== '' ? ListeSuppression::empreinte($email) : null;
         $this->addOptOutParEmpreinte($empreinte, $phone, $source, $reason, $scopes, PersonneDuRefus::parAdresse($email), $marquer);
+        RecalculCible::adresses([(string) $email]);
     }
 
     /**

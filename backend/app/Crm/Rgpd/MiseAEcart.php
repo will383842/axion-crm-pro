@@ -2,6 +2,7 @@
 
 namespace App\Crm\Rgpd;
 
+use App\Crm\Joignabilite\RecalculCible;
 use App\Support\WorkspaceContext;
 use Illuminate\Contracts\Database\Query\Expression;
 use Illuminate\Database\Query\Builder;
@@ -61,6 +62,8 @@ final class MiseAEcart
             $opposees === [] || DB::table('personnes')->whereIn('id', $opposees)->where('opposition_motif', $motif)
                 ->update(['opposition_motif' => self::MOTIF_OPPOSEE_EFFACEE, 'updated_at' => now()]);
         }
+
+        RecalculCible::personnes($ids);
 
         return ['personnes' => $personnes, 'abonnements' => $abonnements];
     }
@@ -122,13 +125,16 @@ final class MiseAEcart
             return 0;
         }
 
-        return DB::table('contacts')->whereIn('id', $ids)->whereNull('deleted_at')->update([
+        $masques = DB::table('contacts')->whereIn('id', $ids)->whereNull('deleted_at')->update([
             'deleted_at' => now(),
             'metadata' => DB::raw(
                 "COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('mis_a_l_ecart_le', to_char(now(), 'YYYY-MM-DD'), 'motif', "
                 . DB::getPdo()->quote($motif) . ')',
             ),
         ]);
+        RecalculCible::fichesDesContacts($ids);
+
+        return $masques;
     }
 
     /**

@@ -24,6 +24,7 @@ use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Tests\Support\DoublonsFixtures as F;
@@ -335,6 +336,7 @@ test('R11 : une entreprise opposée ne s’affiche plus « part en campagne », 
     }
     // Une personne non vérifiée reste joignable « à vérifier » quand la boîte générale, elle, est opposée.
     F::contact($this->ws, $id['generale'], 'Ada', 'A', ['email' => 'ada@zz-generale.example.test', 'joignabilite' => Joignabilite::EMAIL_NON_VERIFIE]);
+    Queue::fake(); // le recalcul demandé par le geste n'est pas encore passé (`RefusVisiblesPartoutTest` le juge) : la fiche doit déjà dire vrai
     etoNePasDemarcher($this->ws, '941000071');
     etoOptOut('contact@zz-generale.example.test');
     $attendu = ['exclue' => Joignabilite::EMAIL_INTERDIT, 'generale' => Joignabilite::EMAIL_NON_VERIFIE, 'libre' => Joignabilite::EMAIL_VALIDE];

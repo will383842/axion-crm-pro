@@ -2,6 +2,7 @@
 
 namespace App\Crm\NePasDemarcher;
 
+use App\Crm\Joignabilite\RecalculCible;
 use App\Envoi\Desinscription\VerrouDuRefus;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
@@ -39,6 +40,9 @@ final class NePasDemarcher
                 $ajoutees += DB::transaction(static fn (): int => self::ajouterSiChangee($workspaceId, self::SITE, $l));
             }
 
+            // Posée, prolongée ou levée : la liste vaut pour tous les espaces.
+            $ajoutees === 0 || RecalculCible::sirens(array_column($lignes, 'siren'));
+
             return ['recues' => count($lignes), 'ajoutees' => $ajoutees];
         });
     }
@@ -54,6 +58,7 @@ final class NePasDemarcher
         if (self::ajouterSiChangee($workspaceId, self::STOP, $l) === 0 && ! self::stopEnVigueur($siren)) {
             DB::insert('INSERT INTO entreprises_ne_pas_demarcher (workspace_id, siren, empreinte, origine) VALUES (?, ?, ?, ?)', [$workspaceId, $siren, self::empreinte($siren, null, null), self::STOP]);
         }
+        RecalculCible::sirens([$siren]);
     }
 
     /** Un STOP sans date de fin vaut-il pour ce SIREN, tous espaces confondus ? Une levée du site ne l'annule pas. */

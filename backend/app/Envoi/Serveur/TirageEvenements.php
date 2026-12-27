@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Serveur;
 
+use App\Crm\Joignabilite\RecalculCible;
 use App\Envoi\Conformite\InformationDonnee;
 use App\Envoi\Contrat\EvenementEnvoi;
 use App\Envoi\Depot\PreuveLecture;
@@ -246,6 +247,7 @@ final class TirageEvenements
                 // Un essai rejeté ne condamne pas le témoin : il ne pourrait plus jamais être servi. Les freins, eux, jouent.
                 if ($sha !== null && ! $e->observation && $essai === null) {
                     ListeSuppression::inscrireEmpreinte($sha, ListeSuppression::REBOND_DUR, 'serveur-envoi:' . $source);
+                    $adresse === null ? RecalculCible::empreinte($sha) : RecalculCible::adresses([$adresse]);
                 }
                 (new InformationDonnee)->rebond($ws, $e->idInjection);
                 // Freins DÈS LE PREMIER rebond, observation comprise (décision du responsable du projet) : un frein est réversible.

@@ -85,6 +85,8 @@ export interface HubCompany {
   department_code: string | null;
   size_category: string | null;
   email_generic: string | null;
+  /** Reste-t-il une adresse qui n'a rien refusé ? `null` : aucune adresse. Absent : ancienne API. */
+  etat_email?: 'ouvert' | 'oppose' | 'inconnu' | null;
   updated_at: string | null;
   tags: string[];
   contacts: HubContact[];

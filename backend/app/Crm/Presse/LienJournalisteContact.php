@@ -3,6 +3,7 @@
 namespace App\Crm\Presse;
 
 use App\Crm\Contacts\MetadonneesContact;
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Telephone\NumerosDuChamp;
@@ -116,11 +117,14 @@ final class LienJournalisteContact
             ->whereRaw("NOT (COALESCE(sources, '[]'::jsonb) @> '[\"presse-2026\"]'::jsonb)")
             ->update(['sources' => DB::raw("COALESCE(sources, '[]'::jsonb) || '[\"presse-2026\"]'::jsonb")]);
 
-        return DB::table('contacts')->whereIn('id', $contacts)->whereNull('deleted_at')
+        $masques = DB::table('contacts')->whereIn('id', $contacts)->whereNull('deleted_at')
             ->update([
                 'deleted_at' => now(),
                 'metadata' => DB::raw("COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('mis_a_l_ecart_le', to_char(now(), 'YYYY-MM-DD'), 'motif', " . DB::getPdo()->quote($motif) . ')'),
             ]);
+        RecalculCible::fichesDesContacts($contacts);
+
+        return $masques;
     }
 
     /**
@@ -175,6 +179,7 @@ final class LienJournalisteContact
             'source' => self::SOURCE_OPPOSITION,
             'created_at' => now(),
         ]);
+        RecalculCible::adresses([$email]);
     }
 
     private static function opposerTelephone(string $telephone): void

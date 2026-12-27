@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Conformite;
 
+use App\Crm\Joignabilite\RecalculCible;
 use App\Envoi\Desinscription\VerrouDuRefus;
 use App\Support\LinkedinSlug;
 use App\Support\WorkspaceContext;
@@ -57,6 +58,7 @@ final class RegistreOppositionLinkedin
         try {
             return WorkspaceContext::run($workspaceId, static fn (): bool => DB::transaction(static function () use ($workspaceId, $slug, $source, $motif, $auteur): bool {
                 VerrouDuRefus::prendre(VerrouDuRefus::profil($workspaceId, self::empreinte($slug)));
+                RecalculCible::profil($slug, $workspaceId);
 
                 return DB::table('envoi_oppositions_linkedin')->insertOrIgnore([
                     'id' => (string) Str::uuid(),

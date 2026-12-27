@@ -4,9 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Crm\Evenements\EvenementAVenir;
 use App\Crm\Federations\EtiquettesFederation;
+use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Referentiels\ReferentielSecteurs;
 use App\Crm\Taxonomy;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
+use App\Models\Company;
 use App\Support\MasquageCoordonnees;
 use App\Support\PageDeListe;
 use App\Support\TotalListe;
@@ -89,9 +91,10 @@ class FederationsController extends ApiController
         $ids = array_values($lignes->pluck('id')->map(fn ($id): int => (int) $id)->all());
         $antennes = $this->compterAntennes($workspaceId, $ids);
         $avenir = $this->avecEvenementAVenir($workspaceId, $ids);
+        $emails = $this->etatsEmail($workspaceId, $ids);
 
         return $this->ok([
-            'data' => $lignes->map(fn (\stdClass $l): array => $this->resume($l, $antennes[(int) $l->id] ?? 0, isset($avenir[(int) $l->id])))->values(),
+            'data' => $lignes->map(fn (\stdClass $l): array => ['etat_email' => $emails[(int) $l->id] ?? null] + $this->resume($l, $antennes[(int) $l->id] ?? 0, isset($avenir[(int) $l->id])))->values(),
             'meta' => ['total' => $meta['total'], 'page' => $page, 'per_page' => $parPage, 'suite' => $meta['suite'], 'calcule_le' => $meta['calcule_le'], 'a_relire' => $meta['a_relire']],
         ]);
     }
@@ -371,6 +374,17 @@ class FederationsController extends ApiController
             ->all();
     }
 
+    /**
+     * « E-mail vérifié » vient de l'import : les oppositions arrivées depuis sont relues, pour la page entière.
+     *
+     * @param  list<int>  $ids
+     * @return array<int, 'ouvert'|'oppose'|'inconnu'>
+     */
+    private function etatsEmail(string $workspaceId, array $ids): array
+    {
+        return Joignabilite::etatsEmail($workspaceId, Company::query()->where('workspace_id', $workspaceId)->whereIn('id', $ids)->with('contacts')->get(['id', 'siren', 'email_generic']));
+    }
+
     /** @return array<string, mixed> */
     private function resume(\stdClass $l, int $antennes, bool $evenementAVenir): array
     {
@@ -525,6 +539,7 @@ class FederationsController extends ApiController
         $verification = is_array($signals['email_generic_verification'] ?? null) ? $signals['email_generic_verification'] : null;
 
         $fiche = array_merge($this->resume($l, $nbAntennes, false), [
+            'etat_email' => $this->etatsEmail($workspaceId, [$companyId])[$companyId] ?? null,
             // t3 bis : à renvoyer en `If-Match` avec une modification ; lue avec les valeurs.
             'version' => $this->jetonDeVersion($this->etatSaisi((array) $l)),
             'siren' => $l->siren,

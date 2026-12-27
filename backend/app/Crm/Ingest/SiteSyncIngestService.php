@@ -2,6 +2,7 @@
 
 namespace App\Crm\Ingest;
 
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Referentiels\Classement;
 use App\Crm\Relations\PromotionRelation;
 use App\Crm\Rgpd\MiseAEcart;
@@ -835,6 +836,7 @@ final class SiteSyncIngestService
             'reason' => $event->str('payload', 'reason'),
             'created_at' => now(),
         ]);
+        RecalculCible::adresses([(string) $event->email()]);
     }
 
     /**

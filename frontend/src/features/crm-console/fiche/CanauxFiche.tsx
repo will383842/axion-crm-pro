@@ -30,7 +30,8 @@ const GESTES: Record<Cible, { bouton: string; portee: string }> = {
 /** Le geste est-il déjà inscrit ? Un STOP ferme l'appel sans inscrire de refus au téléphone : le geste, qui protège aussi le numéro, reste alors offert. */
 const inscrit = (c: CanalFiche) => c.etat === 'oppose' && (c.ecartable !== 'telephone' || c.motifs.includes('registre'));
 
-export function CanauxFiche({ personKey, canauxFiche, peutEcarter }: { personKey: string; canauxFiche: CanalFiche[]; peutEcarter: boolean }) {
+/** `consigne` : ce compte n'a pas le droit d'écarter (à distinguer d'une fiche déjà fermée) ; on lui dit quoi faire d'un refus entendu. */
+export function CanauxFiche({ personKey, canauxFiche, peutEcarter, consigne = false }: { personKey: string; canauxFiche: CanalFiche[]; peutEcarter: boolean; consigne?: boolean }) {
   const client = useQueryClient();
   const [cible, setCible] = useState<Cible | null>(null);
   // La route dédiée ajoute l'adresse générique ; en cas d'échec, les canaux de la fiche restent affichés.
@@ -55,9 +56,8 @@ export function CanauxFiche({ personKey, canauxFiche, peutEcarter }: { personKey
   const retenue = useFermetureRetenue(ecarter.isPending, fermer, ecarter.isPaused);
   const vises = canaux.filter((c) => (cible === 'telephone' ? c.canal === 'appel' || c.canal === 'sms' : c.canal === cible));
   useConfirmeParRelecture(ecarter, vises.length > 0 && vises.every(inscrit), () => { toast.success('Mise à l’écart enregistrée'); fermer(); });
-  const cibles = peutEcarter
-    ? (Object.keys(GESTES) as Cible[]).filter((c) => canaux.some((k) => k.ecartable === c && !inscrit(k)))
-    : [];
+  const refusables = (Object.keys(GESTES) as Cible[]).filter((c) => canaux.some((k) => k.ecartable === c && !inscrit(k)));
+  const cibles = peutEcarter ? refusables : [];
 
   return (
     <section aria-label="Coordonnées et oppositions">
@@ -87,6 +87,10 @@ export function CanauxFiche({ personKey, canauxFiche, peutEcarter }: { personKey
               <Button key={c} variant="secondary" size="sm" onClick={() => setCible(c)}>{GESTES[c].bouton}</Button>
             ))}
           </div>
+        ) : refusables.length > 0 && consigne ? (
+          <p className="mt-3 text-sm text-slate-700 dark:text-slate-200">
+            Votre compte ne peut pas enregistrer un refus. Si cette personne vient de dire « ne m’appelez plus » ou « ne m’écrivez plus », transmettez-le tout de suite au propriétaire.
+          </p>
         ) : null}
       </Card>
       <Modal

@@ -7,6 +7,7 @@ use App\Envoi\Registre\EmpreinteRegistre;
 use App\Envoi\Serveur\SignatureEnvoi;
 use App\Envoi\Serveur\TirageEvenements;
 use App\Envoi\Smtp\ResolveurHote;
+use App\Jobs\RecalculerJoignabiliteJob;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Connection;
@@ -17,6 +18,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -137,7 +139,8 @@ test('rebond dur : mise à l’écart et frein, une seule fois ; en observation 
     $suppression = DB::table('email_suppressions')->where('email_hash', ListeSuppression::empreinte(TIRAGE_ADRESSE))->first();
     expect($suppression->reason)->toBe(ListeSuppression::REBOND_DUR)
         ->and($suppression->email)->toBeNull()
-        ->and((int) $suppression->occurrences)->toBe(1);
+        ->and((int) $suppression->occurrences)->toBe(1)
+        ->and(DB::table('companies')->where('workspace_id', $this->ws)->whereNull('deleted_at')->value('joignabilite'))->toBe('email_interdit'); // l'état enregistré suit le rebond
     $retours = WorkspaceContext::run($this->ws, fn () => DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', 'retour_applique')->count());
     expect($retours)->toBe(2); // l'observé ET le suivant : les freins comptent dès le premier
 });
@@ -387,6 +390,25 @@ test('envoi:rebonds-observes : compte sans rien écrire, puis --appliquer met à
     expect(DB::table('email_suppressions')->where('email_hash', ListeSuppression::empreinte(TIRAGE_ADRESSE))->pluck('occurrences')->map(fn ($n) => (int) $n)->all())->toBe([1])
         ->and(tirageNombre($this->ws))->toBe(2)
         ->and(WorkspaceContext::run($this->ws, fn () => DB::table('envoi_journal_commandes')->where('commande', 'rebonds_observes_appliques')->value('auteur')))->toBe('test');
+});
+
+test('envoi:rebonds-observes --appliquer : une seule demande de recalcul pour toutes les empreintes', function () {
+    $second = WorkspaceContext::run($this->ws, function (): string {
+        DB::table('envoi_injections_locales')->insert(['workspace_id' => $this->ws, 'cle_idempotence' => 'evt-2', 'adaptateur' => 'kumo']);
+        $id = (string) DB::table('envoi_injections_locales')->where('workspace_id', $this->ws)->where('cle_idempotence', 'evt-2')->value('id_injection');
+        DB::table('envoi_messages_envoyes')->insert(['workspace_id' => $this->ws, 'message_id_empreinte' => hash('sha256', 'mid:evt-2@domaine.test'),
+            'id_injection' => $id, 'empreinte_destinataire' => ListeSuppression::empreinte('autre.fictive@domaine.test')]);
+
+        return $id;
+    });
+    Http::fake(['*' => tirageLot([tirageEvt(1, 'rebond_dur', $this->injection, true), tirageEvt(2, 'rebond_dur', $second, true)])]);
+    $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws])->assertSuccessful();
+
+    Queue::fake();
+    $this->artisan('envoi:rebonds-observes', ['workspace' => $this->ws, '--appliquer' => true, '--auteur' => 'test'])->assertSuccessful();
+
+    $taches = Queue::pushed(RecalculerJoignabiliteJob::class);
+    expect($taches)->toHaveCount(1)->and($taches[0]->valeurs)->toHaveCount(2);
 });
 
 /** Une AUTRE session PostgreSQL (un verrou de session est réentrant dans la sienne) : ce qu'obtiendrait une seconde commande. */

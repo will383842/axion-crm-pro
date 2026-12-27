@@ -51,6 +51,12 @@ export function libelle(liste: Option[], value: string | null | undefined): stri
   return liste.find((o) => o.value === value)?.label ?? value;
 }
 
+/** La contactabilité vient de l'import : une adresse opposée depuis n'y est plus dite « vérifiée ». */
+export function libelleContactabilite(f: { contactabilite: string; etat_email?: 'ouvert' | 'oppose' | 'inconnu' | null }): string {
+  if (f.contactabilite !== "email_verifie" || f.etat_email === undefined || f.etat_email === null || f.etat_email === "ouvert") return libelle(CONTACTABILITE, f.contactabilite);
+  return f.etat_email === "oppose" ? "E-mail interdit" : "Oppositions illisibles";
+}
+
 export function libelles(liste: Option[], valeurs: readonly string[]): string {
   return valeurs.length === 0 ? "—" : valeurs.map((v) => libelle(liste, v)).join(", ");
 }

@@ -35,6 +35,7 @@ import {
   secteursRepresentes,
   TAILLES_ADHERENTS,
   libelle,
+  libelleContactabilite,
   libelles,
   tonPartenariat,
   tonPertinence,
@@ -55,6 +56,8 @@ export type FederationResume = {
   tailles_adherents: string[];
   pertinence: string;
   contactabilite: string;
+  /** Le verdict du serveur sur les oppositions d'adresse. Absent : ancienne API. */
+  etat_email?: "ouvert" | "oppose" | "inconnu" | null;
   certitude: string | null;
   partenariat: string;
   partenariat_relance_at: string | null;
@@ -312,7 +315,7 @@ export function FederationsPage() {
                     <td className="px-3 py-2">
                       <Pastille ton={tonPertinence(f.pertinence)}>{libelle(PERTINENCE, f.pertinence)}</Pastille>
                     </td>
-                    <td className="px-3 py-2 text-slate-600">{libelle(CONTACTABILITE, f.contactabilite)}</td>
+                    <td className="px-3 py-2 text-slate-600">{libelleContactabilite(f)}</td>
                     <td className="px-3 py-2">
                       <Pastille ton={tonPartenariat(f.partenariat)}>{libelle(PARTENARIATS, f.partenariat)}</Pastille>
                     </td>

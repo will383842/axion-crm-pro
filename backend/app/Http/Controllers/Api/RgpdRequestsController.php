@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Crm\Doublons\FichesVues;
 use App\Crm\Doublons\VerrousContacts;
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Rgpd\SignalementDemandeEffacement;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
@@ -196,6 +197,10 @@ class RgpdRequestsController extends ApiController
             'requested_at' => now(),
             'metadata' => $validated['metadata'] ?? [],
         ]);
+
+        if ($validated['type'] === 'opposition') {
+            RecalculCible::adresses([$req->subject_email]); // une demande ouverte ferme déjà l'adresse
+        }
 
         // L3c-0 : une demande d'effacement venue de la console est SIGNALÉE à
         // le fondateur (notification + pastille « Demandes RGPD »), qui décide.

@@ -23,7 +23,7 @@ function peEspace(): string
 }
 
 /** @return array{0: int, 1: list<string>} code de sortie et lignes affichées */
-function peLancer(string $action): array
+function produitEnvoiLancer(string $action): array
 {
     $code = Artisan::call('produits:envoi', ['action' => $action]);
 
@@ -35,16 +35,16 @@ const PE_ETEINTS = ['envoi réel : éteint', 'relève des réponses : éteint'];
 test('etat, activer puis suspendre : seules les trois lignes attendues', function () {
     $ws = peEspace();
 
-    expect(peLancer('etat'))->toBe([0, ['produit envoi : absent', ...PE_ETEINTS]])
-        ->and(peLancer('activer'))->toBe([0, ['produit envoi : actif', ...PE_ETEINTS]])
+    expect(produitEnvoiLancer('etat'))->toBe([0, ['produit envoi : absent', ...PE_ETEINTS]])
+        ->and(produitEnvoiLancer('activer'))->toBe([0, ['produit envoi : actif', ...PE_ETEINTS]])
         ->and(ProduitsEspace::etat($ws, 'envoi'))->toBe('actif')
-        ->and(peLancer('suspendre'))->toBe([0, ['produit envoi : suspendu', ...PE_ETEINTS]]);
+        ->and(produitEnvoiLancer('suspendre'))->toBe([0, ['produit envoi : suspendu', ...PE_ETEINTS]]);
 });
 
 test('activer est refusé, sans rien changer, si un réglage est allumé, absent ou illisible', function (string $cle, mixed $valeur, string $ligne) {
     $ws = peEspace();
     config([$cle => $valeur]);
-    [$code, $lignes] = peLancer('activer');
+    [$code, $lignes] = produitEnvoiLancer('activer');
 
     expect($code)->toBe(1)->and($lignes)->toContain($ligne, 'produit envoi : absent')
         ->and(ProduitsEspace::etat($ws, 'envoi'))->toBe('absent');
@@ -58,28 +58,28 @@ test('activer est refusé, sans rien changer, si un réglage est allumé, absent
 
 test('suspendre reste possible envoi allumé, mais sort en échec', function () {
     $ws = peEspace();
-    peLancer('activer');
+    produitEnvoiLancer('activer');
     config(['envoi.reel_actif' => true]);
 
-    expect(peLancer('suspendre'))->toBe([1, ['produit envoi : suspendu', 'envoi réel : refusé', 'relève des réponses : éteint']])
+    expect(produitEnvoiLancer('suspendre'))->toBe([1, ['produit envoi : suspendu', 'envoi réel : refusé', 'relève des réponses : éteint']])
         ->and(ProduitsEspace::etat($ws, 'envoi'))->toBe('suspendu');
 });
 
 test('sans exactement un espace des entreprises, ou action inconnue : « refusé », rien d\'autre', function () {
     $ws = peEspace();
-    expect(peLancer('resilier'))->toBe([1, ['refusé']]);
+    expect(produitEnvoiLancer('resilier'))->toBe([1, ['refusé']]);
 
     $slug = config('crm.ingest.business_workspace');
     config(['crm.ingest.business_workspace' => 'zz-aucun']);
-    expect(peLancer('activer'))->toBe([1, ['refusé']]);
+    expect(produitEnvoiLancer('activer'))->toBe([1, ['refusé']]);
 
     config(['crm.ingest.business_workspace' => $slug]);
     DB::table('workspaces')->where('id', $ws)->update(['deleted_at' => now()]);
-    expect(peLancer('activer'))->toBe([1, ['refusé']]);
+    expect(produitEnvoiLancer('activer'))->toBe([1, ['refusé']]);
 });
 
 test('suspendre un produit jamais activé : refusé', function () {
     peEspace();
 
-    expect(peLancer('suspendre'))->toBe([1, ['produit envoi : absent', ...PE_ETEINTS, 'refusé']]);
+    expect(produitEnvoiLancer('suspendre'))->toBe([1, ['produit envoi : absent', ...PE_ETEINTS, 'refusé']]);
 });

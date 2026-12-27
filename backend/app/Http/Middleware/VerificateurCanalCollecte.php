@@ -4,9 +4,9 @@ namespace App\Http\Middleware;
 
 use App\Support\FenetreHorodatage;
 use App\Support\HmacSignature;
+use App\Support\MemoireAntiRejeu;
 use Closure;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
@@ -22,6 +22,8 @@ use Throwable;
  */
 final class VerificateurCanalCollecte
 {
+    public const CANAL = 'collecte';
+
     public const CORPS_REFUS = '{"erreur":"non_autorise"}';
 
     public const CORPS_MAX_OCTETS = 65536;
@@ -52,7 +54,8 @@ final class VerificateurCanalCollecte
 
         try {
             // Écrit APRÈS la signature : un inconnu ne peut pas remplir la mémoire.
-            $neuf = Cache::add('collecte:nonce:' . hash('sha256', strtolower($nonce)), 1, $fenetre * 2);
+            // Durée de deux fenêtres : couvre un horodatage en avance.
+            $neuf = MemoireAntiRejeu::premiereFois(self::CANAL, 'collecte:nonce:', hash('sha256', strtolower($nonce)), $fenetre * 2 + 1);
         } catch (Throwable) {
             return response()->json(['erreur' => 'memoire_indisponible'], 503);
         }

@@ -7,9 +7,9 @@ use App\Support\EmpreinteIp;
 use App\Support\EspaceApporteur\ConfigurationCanalEspace;
 use App\Support\FenetreHorodatage;
 use App\Support\HmacSignature;
+use App\Support\MemoireAntiRejeu;
 use Closure;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
@@ -75,8 +75,7 @@ final class VerificateurCanalEspace
         try {
             // Écrit APRÈS la signature : un inconnu ne peut ni remplir la mémoire ni brûler un nonce.
             // Durée de deux fenêtres : couvre un horodatage en avance.
-            $neuf = Cache::store((string) config('crm.ingest.replay_store', 'redis'))
-                ->add('canal-espace:nonce:' . hash('sha256', strtolower($nonce)), 1, $fenetre * 2 + 1);
+            $neuf = MemoireAntiRejeu::premiereFois(self::CANAL, 'canal-espace:nonce:', hash('sha256', strtolower($nonce)), $fenetre * 2 + 1);
         } catch (Throwable $e) {
             self::noter($request, 'replay_guard_unavailable');
 

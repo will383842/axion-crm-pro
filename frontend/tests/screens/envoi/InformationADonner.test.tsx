@@ -21,4 +21,13 @@ describe('étape « Qui reçoit ? »', () => {
 
     expect(await screen.findByText(/fiches qui attendent une information \(article 14\).*\(7\)/, {}, { timeout: 3000 })).toBeVisible();
   });
+
+  it('dit le nombre de personnes retenues par un doute d’identité, avec la raison', async () => {
+    const estimation = http.post('*/envoi/brouillons/:id/cible/estimation', () =>
+      HttpResponse.json({ total: 10, exclus: 2, restant: 8, exclusions: { ressemble_a_un_refus: 2 }, estimation: true }));
+    await renderScreen(<NouvelleCampagnePage />, { path: CHEMIN, url: `${CHEMIN}?etiquette=salon-artisans-2026`, handlers: [estimation, ...handlers], landingRoutes: ['/envoi/campagnes'] });
+    await userEvent.setup().type(await screen.findByLabelText('Nom de la campagne'), ' bis');
+
+    expect(await screen.findByText(/ressemble à une personne qui a refusé, à vérifier.*\(2\)/, {}, { timeout: 3000 })).toBeVisible();
+  });
 });

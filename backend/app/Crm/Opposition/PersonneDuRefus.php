@@ -763,7 +763,7 @@ final class PersonneDuRefus
         $c = self::AILLEURS[$table] + ['contact_id' => 'NULL::bigint', 'person_key' => 'NULL', 'email' => 'NULL', 'empreinte' => 'NULL'];
 
         return "SELECT {$c['contact_id']} AS id, {$c['person_key']}::text AS person_key, {$c['telephone']}::text AS phone, {$c['email']}::text AS email, {$c['empreinte']}::text AS empreinte,
-            normalize_name(regexp_replace({$c['nom']}, '" . self::LIAISONS . "', ' ', 'g')) AS nom FROM {$table}";
+            normalize_name(regexp_replace({$c['nom']}, '" . self::LIAISONS . "', ' ', 'g')) AS nom, ({$c['nom']})::text AS nom_ecrit FROM {$table}";
     }
 
     /** @param  list<string>  $valeurs */

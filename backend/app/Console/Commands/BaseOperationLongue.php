@@ -14,7 +14,7 @@ use Throwable;
  *
  * La sortie va dans un journal PUBLIC : le texte des requêtes ne quitte jamais la base (le premier mot et la forme y sont calculés),
  * et ni adresse, ni rôle, ni paramètre n'est lu. Une session est désignée par son pid ET ses heures de début : un pid réutilisé, ou
- * une autre instruction de la même session, n'est jamais touché.
+ * une autre instruction de la même session, n'est jamais touché. `arreter` n'agit que sur le repère recopié de `voir`.
  */
 class BaseOperationLongue extends Command
 {
@@ -32,7 +32,8 @@ class BaseOperationLongue extends Command
         'ANALYZE', 'REFRESH', 'CLUSTER', 'LOCK', 'TRUNCATE', 'BEGIN', 'START', 'COMMIT', 'ROLLBACK', 'SAVEPOINT', 'RELEASE', 'SET', 'SHOW', 'FETCH', 'DECLARE', 'CALL', 'DO'];
 
     protected $signature = 'base:operation-longue {action=voir : voir (n\'écrit rien) ou arreter}
-        {--minutes=360 : Âge minimal de la transaction, en minutes (120 au moins pour arreter)}
+        {--minutes=360 : Âge minimal de la transaction, et pour arreter de l\'instruction, en minutes (120 au moins)}
+        {--repere= : Repère affiché par voir, exigé par arreter}
         {--confirmer= : Écrire OUI pour autoriser arreter}';
 
     protected $description = 'Liste les transactions ouvertes depuis longtemps ; arrête, sur confirmation, une UPDATE et une seule.';
@@ -46,6 +47,7 @@ class BaseOperationLongue extends Command
             preg_match('/^[1-9][0-9]{0,5}$/', $minutes) !== 1 => 'les minutes sont un entier positif',
             $action === 'arreter' && $this->option('confirmer') !== 'OUI' => 'arreter demande --confirmer=OUI',
             $action === 'arreter' && (int) $minutes < self::PLANCHER_MINUTES => 'arreter demande au moins ' . self::PLANCHER_MINUTES . ' minutes',
+            $action === 'arreter' && preg_match('/^[0-9]{1,10}-[0-9]{10}$/D', (string) $this->option('repere')) !== 1 => 'arreter demande --repere= recopié de voir',
             default => null,
         };
         if ($refus !== null) {
@@ -63,7 +65,7 @@ class BaseOperationLongue extends Command
             // Jamais le message : il peut citer l'hôte ou une requête.
             $code = CodeErreurSql::de($e) ?? 'inconnu';
             $this->error("ÉCHEC : erreur de la base, code {$code}. Relancer voir pour connaître l'état.");
-            Log::error('base:operation-longue : échec.', ['action' => $action, 'code' => $code, 'exception' => $e::class]);
+            $this->journaliser('error', 'échec', ['action' => $action, 'code' => $code, 'exception' => $e::class]);
 
             return self::FAILURE;
         }
@@ -76,21 +78,27 @@ class BaseOperationLongue extends Command
         foreach ($lignes as $i => $l) {
             $this->line('n°' . ($i + 1) . ' : ' . $this->decrire($l));
         }
-        Log::info('base:operation-longue : lecture.', ['minutes' => $minutes, 'transactions' => array_map($this->decrire(...), $lignes)]);
+        $this->journaliser('info', 'lecture', ['minutes' => $minutes, 'transactions' => array_map($this->decrire(...), $lignes)]);
 
         return self::SUCCESS;
     }
 
     private function arreter(int $minutes): int
     {
-        $cibles = array_values(array_filter($this->lire($minutes), static fn (\stdClass $l): bool => $l->genre === 'client backend' && $l->etat === 'active' && $l->mot === 'UPDATE'));
+        $cibles = array_values(array_filter($this->lire($minutes), static fn (\stdClass $l): bool => $l->genre === 'client backend' && $l->etat === 'active' && $l->mot === 'UPDATE'
+            && $l->age_instruction >= $minutes));
         if (count($cibles) !== 1) {
             return $this->refuser('il faut exactement une UPDATE active de plus de ' . $minutes . ' min, il y en a ' . count($cibles));
         }
         $cible = $cibles[0];
+        if ($cible->repere !== $this->option('repere')) {
+            return $this->refuser('aucune UPDATE active ne correspond au repère, relancer voir');
+        }
         $this->line('Cible : ' . $this->decrire($cible));
 
-        $this->signaler('pg_cancel_backend', $cible);
+        if (! $this->signaler('pg_cancel_backend', $cible)) {
+            return $this->refuser("aucune annulation demandée, l'instruction a changé ou s'est terminée");
+        }
         $this->line('Annulation demandée.');
         $fermee = false;
         if (! $this->attendreLaFin($cible, self::ATTENTE_ANNULATION) && $this->signaler('pg_terminate_backend', $cible)) {
@@ -99,11 +107,11 @@ class BaseOperationLongue extends Command
             $this->attendreLaFin($cible, self::ATTENTE_FERMETURE);
         }
 
-        $resultat = $this->ouverte($cible) ? 'toujours là' : 'arrêtée';
-        Log::warning("base:operation-longue : {$resultat}.", ['minutes' => $minutes, 'cible' => $this->decrire($cible), 'session_fermee' => $fermee]);
+        $resultat = $this->ouverte($cible) ? 'toujours là' : 'plus ouverte';
         $this->line("Résultat : {$resultat}");
+        $this->journaliser('warning', $resultat, ['minutes' => $minutes, 'cible' => $this->decrire($cible), 'session_fermee' => $fermee]);
 
-        return $resultat === 'arrêtée' ? self::SUCCESS : self::FAILURE;
+        return $resultat === 'plus ouverte' ? self::SUCCESS : self::FAILURE;
     }
 
     /**
@@ -119,6 +127,8 @@ class BaseOperationLongue extends Command
             return array_values($base->select(<<<'SQL'
                 SELECT a.pid, a.backend_start::text AS debut_session, a.xact_start::text AS debut_transaction, a.query_start::text AS debut_instruction,
                        floor(extract(epoch FROM clock_timestamp() - a.xact_start) / 60)::int AS age,
+                       coalesce(floor(extract(epoch FROM clock_timestamp() - a.query_start) / 60), 0)::int AS age_instruction,
+                       a.pid || '-' || floor(extract(epoch FROM a.xact_start))::bigint AS repere,
                        a.backend_type AS genre, a.state AS etat,
                        upper(substring(a.query FROM '^\s*([A-Za-z]+)')) AS mot,
                        a.query ~* ?::text AS rattachement,
@@ -178,7 +188,7 @@ class BaseOperationLongue extends Command
     {
         $simple = static fn (?string $v, string $motif, string $sinon): string => $v !== null && preg_match($motif, $v) === 1 ? $v : $sinon;
 
-        return "âge {$l->age} min ; processus " . $simple($l->genre, '/^[a-z ]+$/', 'autre')
+        return "âge {$l->age} min ; instruction depuis {$l->age_instruction} min ; repère {$l->repere} ; processus " . $simple($l->genre, '/^[a-z ]+$/', 'autre')
             . ' ; état ' . $simple($l->etat, '/^[a-z ()]+$/', 'inconnu')
             . ' ; instruction ' . (in_array($l->mot, self::MOTS, true) ? $l->mot : 'AUTRE')
             . ' ; tables verrouillées en écriture : ' . $simple($l->tables ?? 'aucune', '/^[a-z0-9_, ]+$/', 'autre')
@@ -188,9 +198,20 @@ class BaseOperationLongue extends Command
     private function refuser(string $raison): int
     {
         $this->error("REFUS : {$raison}.");
-        Log::warning('base:operation-longue : refus.', ['raison' => $raison]);
+        $this->journaliser('warning', 'refus', ['raison' => $raison]);
 
         return self::FAILURE;
+    }
+
+    /**
+     * Un journal non inscriptible ne doit jamais masquer ce qui a été fait.
+     *
+     * @param  'info'|'warning'|'error'  $niveau
+     * @param  array<string, mixed>  $contexte
+     */
+    private function journaliser(string $niveau, string $quoi, array $contexte): void
+    {
+        rescue(static fn () => Log::{$niveau}("base:operation-longue : {$quoi}.", $contexte), report: false);
     }
 
     private function base(): Connection

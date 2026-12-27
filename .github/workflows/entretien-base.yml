@@ -4,7 +4,7 @@ name: Entretien de la base (voir, arreter ou poser-index-listes)
 #  - voir (défaut) : liste les transactions ouvertes depuis plus de 6 h, n'écrit rien ;
 #  - arreter : annule UNE instruction UPDATE, et refuse s'il y en a zéro ou plusieurs ;
 #  - poser-index-listes : pose les index des listes que le déploiement n'a pas pu poser.
-# Les deux dernières exigent OUI. Dépôt public : jamais le texte d'une requête.
+# Les deux dernières exigent OUI ; arreter exige aussi le repère affiché par voir. Dépôt public : jamais le texte d'une requête.
 # Mode d'emploi : docs/recettes/ENTRETIEN-BASE.md
 
 on:
@@ -17,6 +17,10 @@ on:
         default: voir
       confirmation:
         description: 'Écrire OUI pour autoriser arreter ou poser-index-listes'
+        type: string
+        default: ''
+      repere:
+        description: 'arreter seulement : le repère affiché par voir (ex. 12345-1766780000)'
         type: string
         default: ''
 
@@ -38,6 +42,7 @@ jobs:
         env:
           ACTION: ${{ inputs.action }}
           CONFIRMATION: ${{ inputs.confirmation }}
+          REPERE: ${{ inputs.repere }}
         run: |
           case "$ACTION" in
             voir) ;;
@@ -48,6 +53,10 @@ jobs:
               fi ;;
             *) echo "::error::action inconnue"; exit 1 ;;
           esac
+          if [ "$ACTION" = arreter ] && ! [[ "$REPERE" =~ ^[0-9]{1,10}-[0-9]{10}$ ]]; then
+            echo "::error::refusé : recopier dans « repere » le repère affiché par voir."
+            exit 1
+          fi
 
       - name: Setup SSH agent
         uses: webfactory/ssh-agent@v0.10.0
@@ -59,11 +68,12 @@ jobs:
           HOST: ${{ secrets.HETZNER_HOST }}
           USER: ${{ secrets.HETZNER_USER || 'root' }}
           ACTION: ${{ inputs.action }}
+          REPERE: ${{ inputs.repere }}
         run: |
           set -euo pipefail
           case "$ACTION" in
             voir) CMD="base:operation-longue voir" ;;
-            arreter) CMD="base:operation-longue arreter --confirmer=OUI" ;;
+            arreter) CMD="base:operation-longue arreter --confirmer=OUI --repere=$REPERE" ;;
             poser-index-listes) CMD="crm:listes:poser-index" ;;
             *) echo "::error::action inconnue"; exit 1 ;;
           esac
@@ -73,8 +83,8 @@ jobs:
           sortie=$(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
             -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -o TCPKeepAlive=yes \
             "$USER@$HOST" "cd /opt/axion-crm-pro && docker compose exec -T api php artisan $CMD" < /dev/null 2>&1) || code=$?
-          LIGNE="âge [0-9]+ min ; processus [a-z ]+ ; état [a-z ()]+ ; instruction [A-Z]+ ; tables verrouillées en écriture : [a-z0-9_, ]+ ; rattachement des médias aux entreprises : (oui|non)"
-          vues=$(printf '%s\n' "$sortie" | LC_ALL=C.UTF-8 grep -E "^(Transactions ouvertes depuis plus de [0-9]+ min : [0-9]+|(n°[0-9]+|Cible) : $LIGNE|REFUS : [[:alnum:] ,'=-]+\.|Annulation demandée\.|Fermeture de la session demandée\.|Résultat : (arrêtée|toujours là)|ÉCHEC : erreur de la base, code [0-9A-Za-z]+\. Relancer voir pour connaître l'état\.|Index des listes en place\.|Pas encore posé : [a-z0-9_, ]+\. Relancer plus tard\.)$" || true)
+          LIGNE="âge [0-9]+ min ; instruction depuis [0-9]+ min ; repère [0-9]{1,10}-[0-9]{10} ; processus [a-z ]+ ; état [a-z ()]+ ; instruction [A-Z]+ ; tables verrouillées en écriture : [a-z0-9_, ]+ ; rattachement des médias aux entreprises : (oui|non)"
+          vues=$(printf '%s\n' "$sortie" | LC_ALL=C.UTF-8 grep -E "^(Transactions ouvertes depuis plus de [0-9]+ min : [0-9]+|(n°[0-9]+|Cible) : $LIGNE|REFUS : [[:alnum:] ,'=-]+\.|Annulation demandée\.|Fermeture de la session demandée\.|Résultat : (plus ouverte|toujours là)|ÉCHEC : erreur de la base, code [0-9A-Za-z]+\. Relancer voir pour connaître l'état\.|Index des listes en place\.|Pas encore posé : [a-z0-9_, ]+\. Relancer plus tard\.)$" || true)
           if [ -n "$vues" ]; then printf '%s\n' "$vues"; fi
           if printf '%s\n' "$sortie" | grep -Eq 'no commands defined in the "(base|crm:listes)" namespace|Command "[a-z:-]+" is not defined'; then
             echo "::error::Commande absente de la version en production : déployer d'abord la version qui la contient."

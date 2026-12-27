@@ -8,6 +8,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { enteteVersion } from '@/lib/version';
 import { permissionsDe } from '@/features/origines/droits';
 import { droitManquant } from './motsRecette';
 import type { Analyse, DepenseClaude, EtatReparation, PageSites, Passage, Recette, SiteReglages, VersionRecette } from './types';
@@ -18,8 +19,9 @@ export const listerSites = async (archives: boolean, q: string, page: number) =>
 export const lireSite = async (id: string) => (await api.get<{ data: SiteReglages }>(`/collecte/sites/${id}`)).data.data;
 export const ajouterSite = async (domaine: string, nom: string) =>
   (await api.post<{ data: SiteReglages }>('/collecte/sites', { domaine, nom: nom.trim() === '' ? null : nom.trim() })).data.data;
-export const changerReglages = async (id: string, changements: Record<string, unknown>) =>
-  (await api.put<{ data: SiteReglages }>(`/collecte/sites/${id}/reglages`, changements)).data.data;
+/** `version` (t3) : celle lue avec les valeurs saisies ; périmée, le serveur refuse (409). */
+export const changerReglages = async (id: string, changements: Record<string, unknown>, version?: string | null) =>
+  (await api.put<{ data: SiteReglages }>(`/collecte/sites/${id}/reglages`, changements, enteteVersion(version))).data.data;
 export const archiverSite = async (id: string) => (await api.post<unknown>(`/collecte/sites/${id}/archiver`)).data;
 export const lancerEssai = async (id: string, fiches?: number) =>
   (await api.post<{ data: { id: string } }>(`/collecte/sites/${id}/passages`, { mode: 'essai', ...(fiches ? { fiches } : {}) })).data.data;

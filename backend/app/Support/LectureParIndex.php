@@ -18,9 +18,10 @@ final class LectureParIndex
 {
     /**
      * Sans parallélisme : plusieurs processus rendraient les ex æquo (même score) dans un ordre différent d'une page à l'autre.
-     * Sans compilation à la volée (`jit`) : le coût ESTIMÉ de cette lecture la déclenche, et elle prenait 200 ms pour 1 ms de travail.
+     * La compilation à la volée (`jit`) n'est PAS ici : `LimiteDureeRequetesSql` la coupe pour toute la requête HTTP, et un `RESET`
+     * à la fin de cette lecture la rallumerait pour les suivantes.
      */
-    private const REGLAGES = ['enable_seqscan' => 'off', 'enable_bitmapscan' => 'off', 'enable_sort' => 'off', 'jit' => 'off', 'max_parallel_workers_per_gather' => '0'];
+    private const REGLAGES = ['enable_seqscan' => 'off', 'enable_bitmapscan' => 'off', 'enable_sort' => 'off', 'max_parallel_workers_per_gather' => '0'];
 
     /**
      * @template T
@@ -30,44 +31,19 @@ final class LectureParIndex
      */
     public static function suivre(Closure $lecture): mixed
     {
-        return self::sous(self::REGLAGES, $lecture);
-    }
-
-    /**
-     * Une page filtrée ou triée : PostgreSQL garde le choix du plan, il a besoin du tri. Seule la compilation est coupée.
-     *
-     * @template T
-     *
-     * @param  Closure(): T  $lecture
-     * @return T
-     */
-    public static function libre(Closure $lecture): mixed
-    {
-        return self::sous(['jit' => 'off'], $lecture);
-    }
-
-    /**
-     * @template T
-     *
-     * @param  array<string, string>  $reglages
-     * @param  Closure(): T  $lecture
-     * @return T
-     */
-    private static function sous(array $reglages, Closure $lecture): mixed
-    {
         if (DB::connection()->getDriverName() !== 'pgsql') {
             return $lecture();
         }
 
         try {
-            foreach ($reglages as $reglage => $valeur) {
+            foreach (self::REGLAGES as $reglage => $valeur) {
                 DB::statement('SET ' . $reglage . ' = ' . $valeur);
             }
 
             return $lecture();
         } finally {
             try {
-                foreach (array_keys($reglages) as $reglage) {
+                foreach (array_keys(self::REGLAGES) as $reglage) {
                     DB::statement('RESET ' . $reglage);
                 }
             } catch (\Throwable) {

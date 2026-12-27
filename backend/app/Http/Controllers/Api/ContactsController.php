@@ -87,7 +87,7 @@ class ContactsController extends ApiController
             EntreprisesFermees::appliquerAPageDeContacts($qb, $fermees, $parIndex ? $debut + $perPage : null);
             $qb->offset($debut)->limit($perPage + 1);
             $lire = static fn (): array => $qb->get(['contacts.id'])->map(static fn (Contact $c): int => $c->id)->values()->all();
-            $lues = $parIndex ? LectureParIndex::suivre($lire) : LectureParIndex::libre($lire);
+            $lues = $parIndex ? LectureParIndex::suivre($lire) : $lire();
             $meta = PageDeListe::meta($compte, $numero, $perPage, count($lues));
             if ($meta['total'] === null && $compte['total'] !== null) {
                 EntreprisesFermees::recompterContactsApres($baseTotal, $fermees, $workspaceId);

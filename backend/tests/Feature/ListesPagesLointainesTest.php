@@ -163,6 +163,19 @@ test('contacts : filtrée ou triée, la page 1 lit les fermées une seule fois, 
     'tri par date' => 'sort=-created_at', 'filtre et tri' => 'filter[joignabilite]=sans_contact&sort=email_score',
 ]);
 
+test('contacts : la lecture de la page ne rallume pas la compilation à la volée pour la suite de la requête', function (string $demande) {
+    plJeu($this->espace, $this->autre, 60);
+    $jit = null;
+    DB::listen(static function (QueryExecuted $q) use (&$jit): void {
+        if ($jit === null && preg_match('/^select \* from "contacts".*"id" in \(/', $q->sql) === 1) {
+            $jit = DB::scalar('SHOW jit');
+        }
+    });
+    $this->getJson('/api/v1/contacts?per_page=10' . $demande)->assertOk()->assertJsonMissingPath('meta.degraded');
+
+    expect($jit)->toBe('off');
+})->with(['sans filtre' => '', 'triée' => '&sort=last_name']);
+
 test('contacts : triés sur une valeur que beaucoup partagent, aucune ligne répétée ni sautée d’une page à l’autre', function (string $tri) {
     plJeu($this->espace, $this->autre, 300);
     DB::table('contacts')->update(['last_name' => 'Homonyme', 'email_score' => 50, 'created_at' => '2026-01-01 00:00:00']);

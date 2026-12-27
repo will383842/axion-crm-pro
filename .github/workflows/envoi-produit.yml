@@ -1,0 +1,80 @@
+name: Envoi — produit de l'espace (état, activer ou suspendre)
+
+# Lance `produits:envoi` sur le serveur de prod : lit, active ou suspend le produit
+# « envoi » de l'espace des entreprises (étape J-30 de docs/envoi/JOUR-J.md).
+#  - etat (défaut) : lecture seule ;
+#  - activer / suspendre : REFUSÉS avant toute connexion sauf confirmation = OUI.
+# `activer` exige en plus l'envoi réel ET la relève des réponses éteints, dans les
+# trois conteneurs (api, files, planificateur). Rien n'est envoyé, rien n'est effacé.
+# Dépôt public : seuls l'état du produit et « éteint » ou « refusé » sont affichés.
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'etat (lecture seule), activer ou suspendre'
+        type: choice
+        options: [etat, activer, suspendre]
+        default: etat
+      confirmation:
+        description: 'Écrire OUI pour autoriser activer ou suspendre'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# Jamais deux changements en même temps.
+concurrency:
+  group: envoi-produit
+  cancel-in-progress: false
+
+jobs:
+  produit:
+    name: Produit Envoi (${{ inputs.action }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Vérifier les entrées (avant toute connexion)
+        env:
+          ACTION: ${{ inputs.action }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          case "$ACTION" in
+            etat) ;;
+            activer|suspendre)
+              if [ "$CONFIRMATION" != "OUI" ]; then
+                echo "refusé : saisir OUI dans « confirmation »."
+                exit 1
+              fi ;;
+            *) echo "refusé"; exit 1 ;;
+          esac
+
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+
+      - name: Produit Envoi sur la prod
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          USER: ${{ secrets.HETZNER_USER || 'root' }}
+          ACTION: ${{ inputs.action }}
+        run: |
+          set -euo pipefail
+          # La sortie brute (ssh compris) est capturée : elle n'atteint jamais le journal.
+          distant() {
+            ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$USER@$HOST" \
+              "cd /opt/axion-crm-pro && docker compose exec -u root -T $1 php artisan produits:envoi $2" < /dev/null 2>&1
+          }
+          case "$ACTION" in etat|activer|suspendre) ;; *) echo "refusé"; exit 1 ;; esac
+          if [ "$ACTION" = "activer" ]; then
+            for service in horizon scheduler; do
+              distant "$service" etat > /dev/null || { echo "refusé"; exit 1; }
+            done
+          fi
+          code=0
+          sortie=$(distant api "$ACTION") || code=$?
+          LIGNES='^(produit envoi : (actif|suspendu|resilie|absent)|(envoi réel|relève des réponses) : (éteint|refusé)|refusé)$'
+          printf '%s\n' "$sortie" | LC_ALL=C.UTF-8 grep -E "$LIGNES" || echo "refusé"
+          exit "$code"

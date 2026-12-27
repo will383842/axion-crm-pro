@@ -174,6 +174,7 @@ paths:
                           inscrits: { type: integer, minimum: 0, description: "Personnes déjà préparées." }
                           membres: { type: integer, minimum: 0, description: "Personnes de la cible." }
                           deja_recu: { type: integer, minimum: 1, description: "« Ont déjà reçu ce message » : personnes écartées de la préparation car le registre des envois dit qu'elles ont déjà reçu le premier message (absent : aucune)." }
+                          adresse_a_verifier: { type: integer, minimum: 1, description: "Écartés de la préparation car leur adresse n'a jamais été vérifiée ; une nouvelle préparation les reprend une fois vérifiées (absent : aucun)." }
                           repli:
                             type: object
                             description: "Compteurs du repli sur l'adresse générale (sous-comptes, hors somme des autres cases)."
@@ -588,7 +589,7 @@ components:
         blocage:
           description: |
             « Bloquée, pourquoi » (B8-A) : la première raison vraie, dans l'ordre fermé reglage_non_applique, preparation_bloquee,
-            aucun_destinataire, segment_incomplet, frein_arret_general, frein_pause_automatique, domaine_non_regle, domaine_reserve_clients, sequence_en_pause, domaine_trop_recent, reports_passerelle, envois_reportes. Nul hors des statuts
+            aucun_destinataire, segment_incomplet, frein_arret_general, frein_pause_automatique, domaine_non_regle, domaine_reserve_clients, sequence_en_pause, cible_indisponible, domaine_trop_recent, reports_passerelle, envois_reportes. Nul hors des statuts
             programmee, en_cours et en_pause, et quand rien ne bloque. Le message ne contient ni adresse ni nom de personne.
           oneOf:
             - type: object
@@ -596,7 +597,7 @@ components:
               properties:
                 code:
                   type: string
-                  enum: [reglage_non_applique, preparation_bloquee, aucun_destinataire, segment_incomplet, frein_arret_general, frein_pause_automatique, domaine_non_regle, domaine_reserve_clients, sequence_en_pause, domaine_trop_recent, reports_passerelle, envois_reportes]
+                  enum: [reglage_non_applique, preparation_bloquee, aucun_destinataire, segment_incomplet, frein_arret_general, frein_pause_automatique, domaine_non_regle, domaine_reserve_clients, sequence_en_pause, cible_indisponible, domaine_trop_recent, reports_passerelle, envois_reportes]
                 message: { type: string, minLength: 1, maxLength: 300 }
             - { type: 'null' }
   responses:

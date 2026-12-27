@@ -357,6 +357,17 @@ function BandeauDejaRecu({ fiche }: { fiche: FicheCampagne }) {
   );
 }
 
+/** Personnes écartées à la préparation parce que leur adresse n'a jamais été vérifiée : combien, et que faire. */
+function BandeauAVerifier({ fiche }: { fiche: FicheCampagne }) {
+  const n = fiche.preparation?.adresse_a_verifier ?? 0;
+  if (n === 0) return null;
+  return (
+    <p data-testid="bandeau-a-verifier" role="status" className="mb-4 rounded-lg bg-amber-50 px-4 py-2 text-sm text-amber-900">
+      <strong className="font-semibold">Adresses à vérifier :</strong> {nombre(n)} {n > 1 ? 'personnes, écartées' : 'personne, écartée'} de la préparation. Rien ne leur est envoyé. Faites vérifier les adresses (commande crm:emails:verifier), puis dupliquez la campagne pour les reprendre.
+    </p>
+  );
+}
+
 /** Compteurs du repli sur l'adresse générale (sous-comptes de la préparation) : affichés dès qu'ils ne sont pas nuls. */
 export function BandeauRepli({ fiche }: { fiche: FicheCampagne }) {
   const r = fiche.preparation?.repli;
@@ -449,6 +460,7 @@ export function CampagneSuiviPage() {
       {blocage !== null ? <BandeauBlocage blocage={blocage} /> : null}
       <BandeauPreparation fiche={fiche} />
       <BandeauDejaRecu fiche={fiche} />
+      <BandeauAVerifier fiche={fiche} />
       <BandeauRepli fiche={fiche} />
       {onglet === 'liens' ? null : <BandeauLiens liens={liens.data} onVoir={() => setOnglet('liens')} />}
       <div className="mb-4 max-w-full overflow-x-auto">

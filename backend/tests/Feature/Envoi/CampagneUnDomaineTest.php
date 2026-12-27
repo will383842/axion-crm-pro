@@ -106,7 +106,7 @@ function udApp(Closure $f): mixed
 function udSequence(array $boites): string
 {
     $campagne = (string) Str::uuid();
-    DB::table('envoi_campagnes')->insert(['id' => $campagne, 'workspace_id' => test()->ws, 'nom' => 'Campagne fictive', 'cible' => json_encode(['type' => 'liste', 'reference' => 'l', 'libelle' => 'L']),
+    DB::table('envoi_campagnes')->insert(['id' => $campagne, 'workspace_id' => test()->ws, 'nom' => 'Campagne fictive', 'cible' => json_encode(['type' => 'tous', 'reference' => 'tous', 'libelle' => 'Tous']),
         'boites' => '{' . implode(',', $boites) . '}', 'nb_etapes' => 2, 'saisie' => json_encode(['objet' => 'Bonjour']), 'cree_par' => 'responsable']);
     $v = 1;
     foreach (['a_valider', 'programmee'] as $s) {

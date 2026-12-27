@@ -100,10 +100,7 @@ final class ConfigurationCanalPartners
     {
         $mode = config('crm.partners.mode');
         if (! is_string($mode) || ! in_array($mode, self::MODES, true)) {
-            throw self::refus('CRM_PARTNERS_MODE', sprintf(
-                'mode inconnu (%s) ; attendu : off, essai ou actif',
-                is_scalar($mode) ? var_export($mode, true) : get_debug_type($mode),
-            ));
+            throw self::refus('CRM_PARTNERS_MODE', 'mode inconnu ; attendu : off, essai ou actif');
         }
 
         if ($mode === self::MODE_OFF) {

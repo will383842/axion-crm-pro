@@ -247,7 +247,7 @@ function llParLeSequenceur($t, string $corps, bool $relance = false): void
     DB::table('envoi_domaines')->insert(['workspace_id' => $t->ws, 'nom' => LL_DOMAINE, 'achete_le' => '2026-01-01', 'dmarc_verifie_le' => $quand->format('c'), 'spf_verifie_le' => $quand->format('c'), 'dkim_verifie_le' => $quand->format('c')]);
 
     $t->campagne = (string) Str::uuid();
-    DB::table('envoi_campagnes')->insert(['id' => $t->campagne, 'workspace_id' => $t->ws, 'nom' => 'Campagne réelle', 'cible' => json_encode(['type' => 'liste', 'reference' => 'r', 'libelle' => 'l']), 'nb_etapes' => 1, 'cree_par' => 'test']);
+    DB::table('envoi_campagnes')->insert(['id' => $t->campagne, 'workspace_id' => $t->ws, 'nom' => 'Campagne réelle', 'cible' => json_encode(['type' => 'tous', 'reference' => 'tous', 'libelle' => 'Tous']), 'nb_etapes' => 1, 'cree_par' => 'test']);
     foreach (['a_valider' => 2, 'programmee' => 3] as $statut => $version) {
         DB::table('envoi_campagnes')->where('id', $t->campagne)->update(['statut' => $statut, 'version' => $version]);
     }

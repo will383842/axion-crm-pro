@@ -1,6 +1,7 @@
 <?php
 
 use App\Console\Commands\AuditVerifyChain;
+use App\Console\Commands\CanauxRequetesVuesNettoyer;
 use App\Console\Commands\CoverageRefreshMatrix;
 use App\Console\Commands\CrmFederationsTrouverSites;
 use App\Console\Commands\CrmInseeMiseAJourMensuelle;
@@ -229,6 +230,9 @@ Schedule::command('rgpd:anonymize-ips')->dailyAt('04:30');
 // L8-07 : l'empreinte d'IP des connexions passe à NULL après 12 mois (`crm.journaux.empreinte_ip_mois`).
 // Aucune ligne supprimée. La commande écrit elle-même au journal `critical` si la base refuse.
 Schedule::command(EmpreintesIpConnexionsOublier::SIGNATURE_PLANIFIEE)->dailyAt('04:35')->withoutOverlapping(60)->onOneServer();
+
+// Mémoire des requêtes signées : retire les lignes techniques expirées depuis plus d'un jour, par lots bornés. Aucune autre table.
+Schedule::command(CanauxRequetesVuesNettoyer::SIGNATURE_PLANIFIEE)->dailyAt('04:50')->withoutOverlapping(10)->onOneServer();
 
 // Envoi K1 : rejeu des commandes non acquittées (idempotent par commande_id ; sans effet tant que
 // ENVOI_REEL_ACTIF et ENVOI_K1_ACTIF ne sont pas vrais).

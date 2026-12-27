@@ -25,6 +25,9 @@ describe('menu Envoi selon les droits', () => {
 
   it('offre sans CRM : chaque réglage commun suit son droit', () => {
     expect(adresses(sectionsEnvoi(SANS_CRM, new Set(['audit.view'])))).toEqual(['/audit-logs']);
+    // Le droit que demande la route `GET /rgpd/requests` : le lecteur l'a, il garde l'entrée.
+    expect(adresses(sectionsEnvoi(SANS_CRM, new Set(['rgpd.view'])))).toEqual(['/rgpd/requests']);
+    expect(adresses(sectionsEnvoi(SANS_CRM, new Set(['contacts.view_pii'])))).toEqual([]);
   });
 
   it('droits pas encore lus : rien n’est proposé, et la recherche fait de même', () => {

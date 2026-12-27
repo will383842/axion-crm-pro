@@ -63,6 +63,24 @@ function sdrAncienne(string $ws, int $entreprise, int $contact, string $adresse,
     }
 }
 
+/**
+ * Une réponse gardée (`envoi_reponses`), sans aucune trace d'inscription. `$gestes` : [geste, classement, auteur, contact relié ou null].
+ *
+ * @param  list<array{0: string, 1: string, 2: string, 3?: int}>  $gestes
+ */
+function sdrReponse(string $ws, string $adresse, string $classe, array $gestes): void
+{
+    static $n = 0;
+    $n++;
+    $evenement = DB::table('envoi_evenements')->insertGetId(['workspace_id' => $ws, 'boite' => 'boite-fictive', 'uid_validity' => 1, 'uid' => $n, 'empreinte_message' => hash('sha256', "sdr{$n}"),
+        'classe' => $classe, 'statut' => 'a_rattacher', 'empreinte_expediteur' => ListeSuppression::empreinte($adresse), 'recu_le' => now()]);
+    $reponse = DB::table('envoi_reponses')->insertGetId(['workspace_id' => $ws, 'evenement_id' => $evenement, 'objet_chiffre' => 'x', 'extrait_chiffre' => 'x', 'expediteur_chiffre' => 'x',
+        'empreinte_expediteur' => ListeSuppression::empreinte($adresse), 'recue_le' => now(), 'conserver_jusqu_au' => now()->addYears(5)->toDateString()]);
+    foreach ($gestes as $g) {
+        DB::table('envoi_reponses_classements')->insert(['workspace_id' => $ws, 'reponse_id' => $reponse, 'geste' => $g[0], 'classement' => $g[1], 'confiance' => 70, 'auteur' => $g[2], 'contact_id' => $g[3] ?? null]);
+    }
+}
+
 /** @param list<int> $contacts */
 function sdrLot(string $mode, string $ws, array $contacts): LotDestinataires
 {
@@ -109,14 +127,99 @@ test('réponse, collègue d\'un répondant, même adresse ailleurs, motif seul :
         ->and($lot->compteurs['membres'])->toBe($lot->compteurs['retenus'] + array_sum(array_intersect_key($lot->compteurs, array_flip(SelectionDestinataires::MOTIFS))));
 })->with(['app', 'proprio']);
 
-test('une réponse reçue dans un AUTRE espace n\'écarte personne ici', function () {
+const SDR_RECUE = ['classement', 'a_rattacher', 'classificateur'];
+const SDR_ABSENCE_AUTO = ['classement', 'absence', 'classificateur'];
+
+test('réponse gardée sans trace d\'inscription : la personne et ses collègues sont écartés', function (string $mode) {
+    $ws = sdrEspace();
+    // 1. Séquence finie, puis une réponse dont l'envoi n'a pas été reconnu ; la personne a depuis une autre adresse dans sa fiche.
+    [$e1, $c1] = sdrFiche($ws, 'nouvelle@un.example.test');
+    sdrAncienne($ws, $e1, $c1, 'a@un.example.test', 'terminee', null);
+    sdrReponse($ws, 'a@un.example.test', 'reponse_humaine', [SDR_RECUE, ['classement', 'refus', 'humain']]);
+    [, $c2] = sdrFiche($ws, 'b@un.example.test', $e1);
+    // 3. Jamais inscrite : elle a écrit d'elle-même.
+    [$e3, $c3] = sdrFiche($ws, 'a@trois.example.test');
+    sdrReponse($ws, 'a@trois.example.test', 'hostile', [['classement', 'refus', 'classificateur']]);
+    [, $c4] = sdrFiche($ws, 'b@trois.example.test', $e3);
+    // 5. Réponse venue d'une adresse sans fiche, reliée à la main à une personne.
+    [$e5, $c5] = sdrFiche($ws, 'a@cinq.example.test');
+    sdrReponse($ws, 'perso@ailleurs.example.test', 'reponse_humaine', [SDR_RECUE, ['fiche', 'a_rattacher', 'humain', $c5]]);
+    [, $c6] = sdrFiche($ws, 'b@cinq.example.test', $e5);
+    [, $temoin] = sdrFiche($ws, 'a@temoin.example.test');
+
+    $lot = sdrLot($mode, $ws, [$c1, $c2, $c3, $c4, $c5, $c6, $temoin]);
+
+    expect(array_map(fn ($d): int => $d->contactId, $lot->destinataires))->toBe([$temoin])->and($lot->compteurs['deja_repondu'])->toBe(6);
+})->with(['app', 'proprio']);
+
+test('réponse venue d\'une autre adresse : la fiche qui porte cette adresse est écartée', function (string $mode) {
+    $ws = sdrEspace();
+    [$e1, $c1] = sdrFiche($ws, 'a@un.example.test');
+    sdrAncienne($ws, $e1, $c1, 'a@un.example.test', 'terminee', null, 'reponse');
+    sdrReponse($ws, 'autre@deux.example.test', 'reponse_humaine', [SDR_RECUE]);
+    [, $c2] = sdrFiche($ws, ' Autre@deux.example.test');
+
+    $lot = sdrLot($mode, $ws, [$c1, $c2]);
+
+    expect($lot->compteurs['retenus'])->toBe(0)->and($lot->compteurs['deja_repondu'])->toBe(2);
+})->with(['app', 'proprio']);
+
+test('même contact, adresse ET entreprise changées depuis sa réponse : écarté', function (string $mode, string $statut, ?string $motif, ?string $evenement) {
+    $ws = sdrEspace();
+    [$ancienne] = sdrFiche($ws, 'z@ancienne.example.test');
+    [, $c] = sdrFiche($ws, 'a@nouvelle.example.test');
+    sdrAncienne($ws, $ancienne, $c, 'a@ancienne.example.test', $statut, $motif, $evenement);
+    if ($motif === null && $evenement === null) {
+        sdrReponse($ws, 'a@ancienne.example.test', 'reponse_humaine', [SDR_RECUE]);
+    }
+
+    $lot = sdrLot($mode, $ws, [$c]);
+
+    expect($lot->compteurs['retenus'])->toBe(0)->and($lot->compteurs['deja_repondu'])->toBe(1);
+})->with(['app', 'proprio'])->with([
+    'trace' => ['terminee', null, 'reponse'], 'motif seul' => ['arretee', 'reponse', null], 'réponse sans trace' => ['terminee', null, null],
+]);
+
+test('une absence n\'écarte personne ; une annulation remet la règle de base ; au doute, écarté', function (string $mode, string $classe, array $gestes, bool $ecarte) {
+    $ws = sdrEspace();
+    [$e, $c] = sdrFiche($ws, 'a@un.example.test');
+    sdrAncienne($ws, $e, $c, 'a@un.example.test', 'terminee', null);
+    [, $collegue] = sdrFiche($ws, 'b@un.example.test', $e);
+    sdrReponse($ws, 'a@un.example.test', $classe, array_map(fn (array $g): array => $g[0] === 'fiche' ? [...$g, $c] : $g, $gestes));
+
+    $lot = sdrLot($mode, $ws, [$c, $collegue]);
+
+    expect($lot->compteurs['deja_repondu'])->toBe($ecarte ? 2 : 0)->and($lot->compteurs['retenus'])->toBe($ecarte ? 0 : 2);
+})->with(['app', 'proprio'])->with([
+    'absence automatique' => ['auto_reponse', [SDR_ABSENCE_AUTO], false],
+    'absence automatique, reliée à la fiche' => ['auto_reponse', [SDR_ABSENCE_AUTO, ['fiche', 'absence', 'humain']], false],
+    'absence automatique sans classement' => ['auto_reponse', [], false],
+    'classée absence par un humain' => ['reponse_humaine', [SDR_RECUE, ['classement', 'absence', 'humain']], false],
+    'refus écrit, repéré par les règles' => ['auto_reponse', [SDR_ABSENCE_AUTO, ['classement', 'refus', 'classificateur']], true],
+    'absence automatique reclassée par un humain' => ['auto_reponse', [SDR_ABSENCE_AUTO, ['classement', 'question', 'humain']], true],
+    'ce reclassement annulé : absence' => ['auto_reponse', [SDR_ABSENCE_AUTO, ['classement', 'question', 'humain'], ['annulation', 'question', 'humain']], false],
+    'absence humaine annulée : écarté' => ['reponse_humaine', [SDR_RECUE, ['classement', 'absence', 'humain'], ['annulation', 'absence', 'humain']], true],
+    'réponse sans classement' => ['reponse_humaine', [], true],
+    'filtre anti-spam, personne n\'a répondu' => ['validation_demandee', [SDR_RECUE], false],
+]);
+
+test('une réponse reçue dans un AUTRE espace n\'écarte personne ici', function (string $mode) {
     $autre = sdrEspace();
     [$e, $c] = sdrFiche($autre, 'a@un.example.test');
     sdrAncienne($autre, $e, $c, 'a@un.example.test', 'arretee', 'reponse', 'reponse');
     $ws = sdrEspace();
     [, $ici] = sdrFiche($ws, 'a@un.example.test');
+    [$e2, $relie] = sdrFiche($ws, 'a@deux.example.test');
+    // Lignes de l'autre espace qui visent les numéros d'ici : seul le filtre d'espace les écarte.
+    sdrAncienne($autre, $e2, $relie, 'a@deux.example.test', 'arretee', 'reponse', 'reponse');
+    sdrReponse($autre, 'a@deux.example.test', 'reponse_humaine', [SDR_RECUE, ['fiche', 'a_rattacher', 'humain', $relie]]);
+    // L'inverse : l'adresse a répondu ici, mais son inscription (mêmes numéros) est là-bas.
+    sdrAncienne($autre, $e2, $relie, 'a@trois.example.test', 'terminee', null);
+    sdrReponse($ws, 'a@trois.example.test', 'reponse_humaine', [SDR_RECUE]);
+    // Ici, une inscription sans réponse : l'adresse n'a répondu que là-bas.
+    sdrAncienne($ws, $e2, $relie, 'a@deux.example.test', 'terminee', null);
 
-    $lot = sdrLot('app', $ws, [$ici]);
+    $lot = sdrLot($mode, $ws, [$ici, $relie]);
 
-    expect($lot->compteurs['retenus'])->toBe(1)->and($lot->compteurs['deja_repondu'])->toBe(0);
-});
+    expect($lot->compteurs['retenus'])->toBe(2)->and($lot->compteurs['deja_repondu'])->toBe(0);
+})->with(['app', 'proprio']);

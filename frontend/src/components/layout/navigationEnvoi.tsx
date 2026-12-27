@@ -37,7 +37,7 @@ export const SECTION_ENVOI = 'envoi';
 
 /** Le droit que demande la LECTURE de chaque page côté serveur (`routes/envoi/*`) : le menu le reflète, le serveur reste seul juge. */
 const DROIT_ENVOI = 'users.manage';
-const DROITS_COMMUN: Record<string, string> = { '/users': 'users.manage', '/rgpd/requests': 'contacts.view_pii', '/audit-logs': 'audit.view' };
+const DROITS_COMMUN: Record<string, string> = { '/users': 'users.manage', '/rgpd/requests': 'rgpd.view', '/audit-logs': 'audit.view' };
 
 /** `permissions` absent : pas de filtre (gardes) ; présent, même vide : seules les entrées permises, et jamais de section vide. */
 export function sectionsEnvoi(features: ConsoleFeatures, permissions?: ReadonlySet<string>): NavSection[] {

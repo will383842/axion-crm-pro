@@ -28,6 +28,7 @@ final class DestinatairesCampagne
         Evenement::MOTIF_ADRESSE => 'Adresse déjà arrêtée par un autre envoi',
         ClotureInscriptionsCampagne::MOTIF_ARRETEE => 'Campagne arrêtée',
         ClotureInscriptionsCampagne::MOTIF_TERMINEE => 'Campagne terminée',
+        AppartenanceCible::MOTIF_RETIRE => 'Retiré de la liste ou du segment après la préparation',
         RelationAvancee::MOTIF_CLIENT => 'Entreprise devenue cliente',
         RelationAvancee::MOTIF_RENDEZ_VOUS => 'Rendez-vous pris',
         Sequenceur::MOTIF_DEJA_RECU => 'A déjà reçu ce message',

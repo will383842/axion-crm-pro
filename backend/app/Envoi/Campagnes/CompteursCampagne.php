@@ -127,6 +127,7 @@ final class CompteursCampagne
         )
         SELECT camp.cid AS campagne_id, g.*, mat.etat AS prep_etat, mat.motif AS prep_motif, mat.compteurs->>'inscrits' AS prep_inscrits,
             mat.compteurs->>'membres' AS prep_membres, mat.compteurs->>'retenus' AS prep_retenus, mat.compteurs->>'deja_recu' AS prep_deja_recu,
+        mat.compteurs->>'adresse_a_verifier' AS prep_a_verifier,
             mat.compteurs->>'retenus_repli_generique' AS prep_repli_retenus, mat.compteurs->>'repli_generique_plafond' AS prep_repli_ecartes
         FROM camp LEFT JOIN g ON g.cid = camp.cid
             LEFT JOIN envoi_campagnes_materialisations mat ON mat.campagne_id = camp.cid AND mat.workspace_id = :ws
@@ -241,6 +242,10 @@ final class CompteursCampagne
         $dejaRecu = (int) ($l->prep_deja_recu ?? 0);
         if ($preparation !== null && $dejaRecu > 0) {
             $preparation['deja_recu'] = $dejaRecu;
+        }
+        $aVerifier = (int) ($l->prep_a_verifier ?? 0); // adresses jamais vérifiées ; même règle : clé absente s'il n'y en a pas
+        if ($preparation !== null && $aVerifier > 0) {
+            $preparation['adresse_a_verifier'] = $aVerifier;
         }
         $n = [];
         foreach (self::CLES as $k) {

@@ -18,6 +18,7 @@ use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\Message\VariablesMessage;
 use App\Envoi\PasserelleLocale;
 use App\Envoi\Reglages\DepotReglages;
+use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\Sequenceur;
 use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Services\Audiences\SuiviCalcul;
@@ -90,9 +91,10 @@ final class AssistantCreation
     /**
      * @param  array<string, mixed>  $corps
      * @param  string|null  $auteur  qui enregistre : l'auteur d'une campagne « à valider » dont la date est passée la rend au brouillon en la corrigeant
+     * @param  bool  $saisie  vrai à l'entrée de l'API : un réglage que l'envoi n'applique pas y est refusé
      * @return array{0: array<string, mixed>, 1: int}
      */
-    public function enregistrerEtape(string $ws, string $id, int $etape, ?int $version, array $corps, ?string $auteur = null): array
+    public function enregistrerEtape(string $ws, string $id, int $etape, ?int $version, array $corps, ?string $auteur = null, bool $saisie = false): array
     {
         if ($etape < 1 || $etape > self::ETAPES_MAX) {
             throw ErreurCreation::introuvable();
@@ -101,14 +103,14 @@ final class AssistantCreation
             throw new ErreurCreation('version_requise', 'L\'en-tête If-Match (version du brouillon lue) est obligatoire.', 428);
         }
 
-        return $this->depot->sousVerrou($ws, $id, fn () => $this->enregistrerEtapeVerrouillee($ws, $id, $etape, $version, $corps, $auteur));
+        return $this->depot->sousVerrou($ws, $id, fn () => $this->enregistrerEtapeVerrouillee($ws, $id, $etape, $version, $corps, $auteur, $saisie));
     }
 
     /**
      * @param  array<string, mixed>  $corps
      * @return array{0: array<string, mixed>, 1: int}
      */
-    private function enregistrerEtapeVerrouillee(string $ws, string $id, int $etape, int $version, array $corps, ?string $auteur): array
+    private function enregistrerEtapeVerrouillee(string $ws, string $id, int $etape, int $version, array $corps, ?string $auteur, bool $entreeApi): array
     {
         $c = $this->lire($ws, $id);
         $saisie = json_decode($c->saisie, true) ?: [];
@@ -173,6 +175,12 @@ final class AssistantCreation
                 $contenu['repli'] = $this->repli($corps['repli']);
             }
         } elseif ($etape === 3) {
+            if ($entreeApi && ! RaisonBlocage::reglagesAppliques()) {
+                if (($corps['plafond_jour'] ?? null) !== null) {
+                    throw ErreurCreation::invalide('validation', 'Le plafond par jour par campagne n\'est pas pris en charge par l\'envoi : laissez-le vide, le plafond des réglages d\'envoi s\'applique. Rien n\'a été enregistré.');
+                }
+                unset($contenu['plafond_jour'], $corps['plafond_jour']); // saisi avant ce refus : réenregistrer l'étape le retire
+            }
             if (array_key_exists('boites', $corps)) {
                 $changes['boites'] = array_values((array) $corps['boites']);
             }
@@ -528,7 +536,7 @@ final class AssistantCreation
 
         $echeance = $this->maintenant() + self::ECHEANCE_SECONDES * 1_000_000_000;
         $selection = $this->selection ?? new SelectionDestinataires;
-        $somme = array_fill_keys([...SelectionDestinataires::MOTIFS, 'sans_contact_generique_disponible', 'adresse_invalide', 'adresse_risquee'], 0);
+        $somme = array_fill_keys([...SelectionDestinataires::MOTIFS, 'sans_contact_generique_disponible', 'adresse_invalide', 'adresse_risquee', 'adresse_a_verifier'], 0);
         $elements = $this->elementsExclus($saisie);
         $effets = array_fill(0, count($elements), 0);
         $touchees = []; // entreprise => rangs des éléments qui y écartent une adresse, tous lots confondus
@@ -577,12 +585,17 @@ final class AssistantCreation
             }
             $total += $lot->compteurs['membres'];
             $verdicts = $this->verdictsExistants($ws, array_map(static fn ($d): string => $d->empreinte, $lot->destinataires));
+            // Mêmes faits et même ordre que la préparation (`MaterialisationCampagne::trierParVerdict`).
+            $contacts = array_map(static fn ($d): int => $d->contactId, $lot->destinataires);
+            $nonVerifiees = WorkspaceContext::run($ws, static fn (): array => (new LecteurFicheDb)->sansVerification($ws, $contacts));
             foreach ($lot->destinataires as $d) {
                 $v = $verdicts[$d->empreinte] ?? null;
-                if ($v === 'invalide') {
+                if ($v === 'invalide' || ($nonVerifiees[$d->contactId] ?? null) === 'invalide') {
                     $somme['adresse_invalide']++;
                 } elseif ($v === 'risque') {
                     $somme['adresse_risquee']++;
+                } elseif (isset($nonVerifiees[$d->contactId])) {
+                    $somme['adresse_a_verifier']++;
                 } else {
                     $retenus++;
                     $contactees[$d->entrepriseId] = true;

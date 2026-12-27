@@ -249,7 +249,7 @@ test('liste d’entreprises : le nombre d’opposés de l’étape 4 est celui d
     $liste = (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $this->ws, 'nom' => 'Opposés']);
     foreach (range(1, 8) as $i) {
         $e = (int) DB::table('companies')->insertGetId(O::fiche($this->ws, ['workspace_id' => $this->ws, 'denomination' => "Société {$i}", 'email_generic' => "contact{$i}@generique.example.test"]));
-        DB::table('contacts')->insert(['workspace_id' => $this->ws, 'company_id' => $e, 'first_name' => 'P', 'last_name' => "N{$i}", 'email' => "p{$i}@nominatif.example.test"]);
+        DB::table('contacts')->insert(['workspace_id' => $this->ws, 'company_id' => $e, 'first_name' => 'P', 'last_name' => "N{$i}", 'email' => "p{$i}@nominatif.example.test", 'email_status' => 'valid']);
         DB::table('listes_manuelles_membres')->insert(['workspace_id' => $this->ws, 'liste_id' => $liste, 'company_id' => $e, 'origine' => 'coche']);
         if ($i <= 4) {   // la PERSONNE est opposée, pas l'adresse générale : l'ancien compte de l'étape 4 l'ignorait
             (new RegistreOppositionManuel)->inscrire($this->ws, 'adresse', "p{$i}@nominatif.example.test", 'test', 'test');

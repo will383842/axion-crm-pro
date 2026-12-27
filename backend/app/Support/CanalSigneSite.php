@@ -4,7 +4,6 @@ namespace App\Support;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -45,8 +44,8 @@ use Throwable;
  * sans donnée personnelle), lu par la surveillance externe des canaux.
  *
  * La mémoire ne contient qu'une empreinte sha256 — jamais le corps, jamais une
- * donnée personnelle — et expire avec la fenêtre. Si le magasin est
- * indisponible, la requête est refusée (503, que l'émetteur rejoue plus tard),
+ * donnée personnelle — dans le cache puis en base (`MemoireAntiRejeu`). Si l'un
+ * des deux est indisponible, la requête est refusée (503, que l'émetteur rejoue plus tard),
  * jamais acceptée sans contrôle.
  */
 final class CanalSigneSite
@@ -102,8 +101,7 @@ final class CanalSigneSite
         $ttl = max(1, (int) $timestamp + $fenetre - time() + 1);
 
         try {
-            $premiereFois = Cache::store((string) config('crm.ingest.replay_store', 'redis'))
-                ->add('canal-signe:vu:' . $empreinte, 1, $ttl);
+            $premiereFois = MemoireAntiRejeu::premiereFois($canal, 'canal-signe:vu:', $empreinte, $ttl);
         } catch (Throwable $e) {
             Log::warning("{$canal} rejeté (mémoire anti-rejeu indisponible)", [
                 'ip_empreinte' => EmpreinteIp::de($request->ip()),

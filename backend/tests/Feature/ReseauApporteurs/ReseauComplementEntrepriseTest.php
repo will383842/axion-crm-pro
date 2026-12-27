@@ -293,3 +293,13 @@ test('V3-08a la route du canal est enregistrée en POST, signée', function () {
     expect($route)->not->toBeNull()->and($route->methods())->toBe(['POST'])
         ->and($route->gatherMiddleware())->toContain(VerificateurCanalPartners::class);
 });
+
+test('V3-08a un champ donné en tableau : 422 `corps_invalide`, jamais 500', function (array $plus) {
+    cplEntreprise();
+
+    cplAppel(cplCorps($plus))->assertStatus(422)->assertJsonPath('erreur', 'corps_invalide');
+})->with([
+    'siret' => [['siret' => ['12345678900012'], 'siren' => '123456789']],
+    'siren' => [['siret' => '12345678900012', 'siren' => ['123456789']]],
+    'type' => [['complements' => [['type' => ['ville'], 'valeur' => 'Lyon'], ['type' => ['ville'], 'valeur' => 'Lyon']]]],
+]);

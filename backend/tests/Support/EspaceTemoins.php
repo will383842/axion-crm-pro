@@ -52,7 +52,10 @@ final class EspaceTemoins
             }
         });
         app()->bind(ResolveurFournisseur::class, fn () => new ResolveurEnMemoire);
-        Carbon::setTestNow(CarbonImmutable::now('Europe/Paris')->setTime(12, 0));
+        // Midi figé, pour rester dans la plage d'envoi. Mais la base garde l'heure réelle : l'après-midi, des contrôles datés par elle
+        // paraîtraient venir du futur et seraient refusés. De midi à 17 h, on fige donc l'heure réelle. Après 17 h, ces essais restent rouges.
+        $reel = CarbonImmutable::now('Europe/Paris');
+        Carbon::setTestNow($reel->hour >= 12 && $reel->hour < 17 ? $reel : $reel->setTime(12, 0));
         Http::preventStrayRequests();
     }
 

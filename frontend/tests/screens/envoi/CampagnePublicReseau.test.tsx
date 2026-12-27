@@ -59,6 +59,39 @@ describe('public de la campagne', () => {
     expect(await screen.findByText(/Validation journalisée \(n° \d+\)/)).toHaveTextContent('Aucun message n’est parti');
   });
 
+  it('objet : le retour en direct demande la règle « objet » du serveur et dit son motif', async () => {
+    const MOTIF = 'L’objet tient sur une seule ligne, sans tabulation ni autre caractère de contrôle.';
+    // Comme le serveur : seule la règle « objet » lit les chevrons et refuse les séparateurs de ligne.
+    const controle = http.post(apiUrl('/crm/reseau-segments/controle-contenu'), async ({ request }) => {
+      const { champ, texte } = (await request.json()) as { champ?: string; texte: string };
+      if (champ !== 'objet') return HttpResponse.json({ data: { refus: null } });
+      if (texte.includes('\u2028')) return HttpResponse.json({ data: { refus: 'caractère de contrôle', motif: MOTIF } });
+      return HttpResponse.json({ data: { refus: texte.includes('<') ? 'prime' : null, motif: null } });
+    });
+    const user = await ouvrir([controle]);
+    await user.click(screen.getByRole('button', { name: 'Tous les apporteurs' }));
+    await user.type(screen.getByRole('textbox', { name: 'Nom de la campagne' }), 'Lettre de mars');
+    await user.type(screen.getByRole('textbox', { name: 'Texte de la lettre du réseau' }), 'Des nouvelles.');
+    const objet = screen.getByRole('textbox', { name: 'Objet de l’e-mail' });
+    await user.type(objet, 'Mars <une prime>');
+    expect(await screen.findByText(/Objet refusé \(« prime »\)/)).toBeVisible();
+    expect(valider()).toBeDisabled();
+    await user.clear(objet);
+    await user.click(objet);
+    await user.paste('Des\u2028nouvelles');
+    expect(await screen.findByText(MOTIF)).toBeVisible();
+    expect(objet).toHaveAttribute('aria-invalid', 'true');
+    expect(valider()).toBeDisabled();
+  });
+
+  it('démo : un objet avec un séparateur de ligne est refusé, comme par le vrai serveur', async () => {
+    const user = await ouvrir();
+    await user.click(screen.getByRole('button', { name: 'Tous les apporteurs' }));
+    await user.click(screen.getByRole('textbox', { name: 'Objet de l’e-mail' }));
+    await user.paste('Des\u2029nouvelles');
+    expect(await screen.findByText(/sans tabulation ni autre caractère de contrôle/)).toBeVisible();
+  });
+
   it('« Tout le monde » : les deux comptes, et le motif pour lequel on ne valide pas', async () => {
     const user = await ouvrir();
     await user.click(screen.getByRole('button', { name: 'Tout le monde' }));

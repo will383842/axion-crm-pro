@@ -149,3 +149,96 @@ it('ne pose aucun lien si le journal est en panne', function () {
 
     expect(DB::table('media')->where('id', $mediaId)->value('company_id'))->toBeNull();
 });
+
+/** @return array<int, ?int> média => entreprise */
+function entreprisesDesMedias(int ...$medias): array
+{
+    return array_map(static fn (int $m): ?int => ($v = DB::table('media')->where('id', $m)->value('company_id')) === null ? null : (int) $v, $medias);
+}
+
+it('ne compte comme porteuses d\'un nom que les entreprises vivantes du même espace', function () {
+    [$ws, $autre] = [linkWorkspace(), linkWorkspace()];
+    // Homonyme à la corbeille, homonyme d'un autre espace : le nom reste porté par UNE entreprise.
+    $theta = insertCompany($ws->id, '100000001', 'Editeur Theta');
+    DB::table('companies')->where('id', insertCompany($ws->id, '100000002', 'Editeur Theta'))->update(['deleted_at' => now()]);
+    insertCompany($autre->id, '100000003', 'Editeur Theta');
+    // Seule porteuse à la corbeille, ou dans l'autre espace : aucun lien. Nom vide une fois normalisé : jamais comparé.
+    DB::table('companies')->where('id', insertCompany($ws->id, '100000004', 'Editeur Iota'))->update(['deleted_at' => now()]);
+    insertCompany($autre->id, '100000005', 'Editeur Kappa');
+    insertCompany($ws->id, '100000006', '');
+
+    $medias = array_map(fn (string $nom): int => insertAutonomousMedia($ws->id, ['name' => $nom]), ['Éditeur  Theta', 'Editeur Iota', 'Editeur Kappa', '']);
+    $efface = insertAutonomousMedia($ws->id, ['name' => 'Editeur Theta', 'deleted_at' => now()]);
+
+    $this->artisan('media:link-to-companies')->assertExitCode(0);
+
+    expect(entreprisesDesMedias(...[...$medias, $efface]))->toBe([$theta, null, null, null, null]);
+});
+
+it('donne la priorité au SIREN, même en attente derrière la limite', function () {
+    $ws = linkWorkspace();
+    $siren = insertCompany($ws->id, '100000011', 'Editeur Lambda');
+    insertCompany($ws->id, '100000012', 'Editeur Mu');
+    $medias = array_map(fn (string $nom): int => insertAutonomousMedia($ws->id, ['name' => $nom, 'siren' => '100000011']), ['Titre un', 'Editeur Mu']);
+
+    $this->artisan('media:link-to-companies', ['--limit' => 1])->assertExitCode(0);
+    expect(entreprisesDesMedias(...$medias))->toBe([$siren, null]); // le second attend son tour, jamais pris par son nom
+
+    $this->artisan('media:link-to-companies', ['--limit' => 1])->assertExitCode(0);
+    expect(entreprisesDesMedias(...$medias))->toBe([$siren, $siren]);
+});
+
+it('pose la même limite, dans l\'ordre des médias, à travers plusieurs lots de noms', function () {
+    $ws = linkWorkspace();
+    $nu = insertCompany($ws->id, '100000021', 'Editeur Nu');
+    $debut = insertAutonomousMedia($ws->id, ['name' => 'Editeur Nu']);
+    DB::insert("INSERT INTO media (workspace_id, name, media_type) SELECT ?, 'Sans éditeur ' || i, 'presse_revue' FROM generate_series(1, ?::int) i", [$ws->id, MediaLinkToCompanies::LOT_NOMS]);
+    $suite = array_map(fn (int $i): int => insertAutonomousMedia($ws->id, ['name' => 'Editeur Nu']), range(1, 3));
+
+    $this->artisan('media:link-to-companies', ['--limit' => 3])->assertExitCode(0);
+
+    expect(entreprisesDesMedias($debut, ...$suite))->toBe([$nu, $nu, $nu, null])
+        ->and(liensJournalises($ws->id))->toHaveCount(1)
+        ->and(liensJournalises($ws->id)[0]['methode'])->toBe('nom');
+});
+
+it('s\'arrête au délai, le dit, sort en erreur et ne laisse aucun lien', function () {
+    $ws = linkWorkspace();
+    insertCompany($ws->id, '100000031', 'Editeur Xi');
+    $mediaId = insertAutonomousMedia($ws->id, ['name' => 'Editeur Xi']);
+    DB::unprepared('CREATE FUNCTION zz_journal_lent() RETURNS trigger AS $f$ BEGIN PERFORM pg_sleep(20); RETURN NEW; END $f$ LANGUAGE plpgsql;
+        CREATE TRIGGER zz_journal_lent BEFORE INSERT ON business_events FOR EACH ROW EXECUTE FUNCTION zz_journal_lent();');
+    $debut = microtime(true);
+
+    $this->artisan('media:link-to-companies', ['--delai' => '0.5'])->expectsOutputToContain('ARRÊTÉE, délai de 0.5 s dépassé')->assertExitCode(1);
+
+    expect(microtime(true) - $debut)->toBeLessThan(10.0)
+        ->and(entreprisesDesMedias($mediaId))->toBe([null])
+        ->and(DB::selectOne('SHOW statement_timeout')->statement_timeout)->toBe('0');
+});
+
+it('borne aussi les autres tâches « médias » qui lisent les entreprises, puis rend le délai', function (string $commande) {
+    linkWorkspace();
+    $delais = [];
+    DB::listen(function ($requete) use (&$delais) {
+        if (str_starts_with($requete->sql, 'SET statement_timeout')) {
+            $delais[] = $requete->sql;
+        }
+    });
+
+    $this->artisan($commande)->assertExitCode(0);
+
+    expect(array_unique($delais))->toBe(['SET statement_timeout = 900000']) // une fois par espace actif
+        ->and(DB::selectOne('SHOW statement_timeout')->statement_timeout)->toBe('0');
+})->with(['media:extract-from-companies', 'media:sync-from-companies', 'media:sync-emissions-from-parent']);
+
+it('une autre tâche « médias » qui dépasse le délai le dit et sort en erreur', function () {
+    $ws = linkWorkspace();
+    DB::table('companies')->where('id', insertCompany($ws->id, '100000041', 'Editeur Omicron'))->update(['naf' => '58.13Z']);
+    DB::unprepared('CREATE FUNCTION zz_media_lent() RETURNS trigger AS $f$ BEGIN PERFORM pg_sleep(20); RETURN NEW; END $f$ LANGUAGE plpgsql;
+        CREATE TRIGGER zz_media_lent BEFORE INSERT ON media FOR EACH ROW EXECUTE FUNCTION zz_media_lent();');
+
+    $this->artisan('media:extract-from-companies', ['--delai' => '0.5'])->expectsOutputToContain('ARRÊTÉE, délai de 0.5 s dépassé')->assertExitCode(1);
+
+    expect(DB::table('media')->where('workspace_id', $ws->id)->whereNull('deleted_at')->count())->toBe(0);
+});

@@ -25,6 +25,7 @@ import {
 } from "@/features/evenements/libelles";
 import { FicheModifieeAilleurs, LinkedinMasque, QueryErrorState } from "@/components/ui";
 import { api, qualifierErreur } from "@/lib/api";
+import { useSecteurs } from "@/lib/secteurs";
 import { enteteVersion, estConflitDeVersion } from "@/lib/version";
 import { RelanceEnLecture } from "@/features/evenements/RelanceEnLecture";
 import { useMesPermissions } from "@/lib/permissions";
@@ -39,7 +40,7 @@ import {
   PARTENARIATS,
   PERTINENCE,
   REGIONS_FR,
-  SECTEURS_REPRESENTES,
+  secteursRepresentes,
   TAILLES_ADHERENTS,
   libelle,
   libelles,
@@ -149,6 +150,7 @@ function VersFiche({ noeud }: { noeud: { id: number; denomination: string | null
 }
 
 export function FederationDetailPage() {
+  const secteurs = useSecteurs();
   const { companyId } = useParams({ strict: false });
   const qc = useQueryClient();
   const lectureSeule = useMesPermissions().refuse("modifier");
@@ -241,7 +243,7 @@ export function FederationDetailPage() {
               {f.nom_developpe ? <Ligne label="Nom développé">{f.nom_developpe}</Ligne> : null}
               <Ligne label="Famille">{libelle(FAMILLES, f.famille)}</Ligne>
               <Ligne label="Niveau">{libelle(NIVEAUX, f.niveau)}</Ligne>
-              <Ligne label="Secteurs représentés">{libelles(SECTEURS_REPRESENTES, f.secteurs)}</Ligne>
+              <Ligne label="Secteurs représentés">{libelles(secteursRepresentes(secteurs.connus), f.secteurs)}</Ligne>
               <Ligne label="Taille des adhérents">{libelles(TAILLES_ADHERENTS, f.tailles_adherents)}</Ligne>
               <Ligne label="Pertinence">
                 <Pastille ton={tonPertinence(f.pertinence)}>{libelle(PERTINENCE, f.pertinence)}</Pastille>

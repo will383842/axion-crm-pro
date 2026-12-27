@@ -15,7 +15,8 @@ import { api, messageApiLisible } from '@/lib/api';
 import { enteteVersion, estConflitDeVersion } from '@/lib/version';
 import { RESERVE_AU_PROPRIETAIRE, useMesPermissions } from '@/lib/permissions';
 import { libelleReferentiel } from '@/lib/prospection-referentiels';
-import { SECTEURS, TAILLES } from '@/lib/referentiels.generated';
+import { TAILLES } from '@/lib/referentiels.generated';
+import { useSecteurs } from '@/lib/secteurs';
 import {
   Button,
   Card,
@@ -344,6 +345,7 @@ function MembersTab({
   error: unknown;
   onRetry: () => void;
 }) {
+  const secteurs = useSecteurs();
   // D25-001 appliqué à un ONGLET : « la liste est vide » et « je n'ai pas pu
   // lire la liste » ne se disent plus pareil. L'échec passe AVANT le
   // chargement — sur un échec, `loading` est déjà `false`, mais l'ordre rend
@@ -396,7 +398,7 @@ function MembersTab({
                   {libelleReferentiel(TAILLES, m.size_category) ?? '—'}
                 </td>
                 <td className="px-4 py-2.5 text-xs text-slate-600 dark:text-slate-400">
-                  {libelleReferentiel(SECTEURS, m.sector_main) ?? '—'}
+                  {libelleReferentiel(secteurs.connus, m.sector_main) ?? '—'}
                 </td>
                 <td className="px-4 py-2.5">
                   {m.email ? (
@@ -509,6 +511,7 @@ function DestinatairesTab({ audience }: { audience: EmailAudience }) {
 // Tab — Critères
 // ---------------------------------------------------------------------------
 function CriteriaTab({ audience }: { audience: EmailAudience }) {
+  const secteurs = useSecteurs();
   // Les noms des listes manuelles, SI l'écran de création les a déjà chargés :
   // lecture du cache seulement, aucun appel ajouté (sinon « une liste manuelle »).
   const qc = useQueryClient();
@@ -516,6 +519,7 @@ function CriteriaTab({ audience }: { audience: EmailAudience }) {
   const lignes = criteresLisibles(
     audience.criteria,
     Object.fromEntries(listes.map((l) => [l.id, l.nom])),
+    secteurs.connus,
   );
   return (
     <div className="space-y-3">

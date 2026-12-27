@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api, messageApiLisible } from '@/lib/api';
+import { CLE_SECTEURS } from '@/lib/secteurs';
 import { enteteVersion, estConflitDeVersion } from '@/lib/version';
 import { Button, EmptyState, FicheModifieeAilleurs, Input, PageHeader, QueryErrorState, Skeleton } from '@/components/ui';
 
@@ -35,7 +36,8 @@ export function SecteursPage() {
     onSuccess: async () => {
       setNouveau('');
       setEnEdition(null);
-      await qc.invalidateQueries({ queryKey: CLE });
+      // Les filtres lisent la même liste (`useSecteurs`) : ils la relisent aussi.
+      await Promise.all([qc.invalidateQueries({ queryKey: CLE }), qc.invalidateQueries({ queryKey: CLE_SECTEURS })]);
     },
     onError: (e) => { if (!estConflitDeVersion(e)) toast.error(messageApiLisible(e) ?? 'Enregistrement impossible.'); },
   });

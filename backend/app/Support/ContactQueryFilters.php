@@ -17,9 +17,10 @@ use Spatie\QueryBuilder\AllowedFilter;
 final class ContactQueryFilters
 {
     /**
+     * @param  int|null  $personnes  reçoit le nombre de personnes trouvées par `filter[nom]`
      * @return list<AllowedFilter|string>
      */
-    public static function allowed(): array
+    public static function allowed(?int &$personnes = null): array
     {
         return [
             AllowedFilter::exact('email_status'),
@@ -72,6 +73,15 @@ final class ContactQueryFilters
                 }
 
                 $query->whereRaw('lower(last_name) LIKE ?', [mb_strtolower($terme) . '%']);
+            }),
+
+            // F3 : la personne, par prénom et nom dans n'importe quel ordre, sans accent (`RecherchePersonne`).
+            AllowedFilter::callback('nom', function (Builder $query, mixed $value) use (&$personnes): void {
+                $saisie = trim(implode(' ', array_filter((array) $value, is_string(...))));
+                $espace = app()->bound('workspace.id') ? app('workspace.id') : null;
+                if ($saisie !== '' && is_string($espace)) {
+                    $personnes = RecherchePersonne::appliquerAuxContacts($query, $saisie, $espace);
+                }
             }),
         ];
     }

@@ -88,6 +88,28 @@ function VueVide({ filtree, base, onEffacer, onToutVoir }: { filtree: boolean; b
   return <EmptyState title="Aucun contact dans cette vue" description={description} action={action} />;
 }
 
+/** Ce que la vue ne montre pas : la vue de départ n'est pas toute la base, et une recherche peut avoir des réponses ailleurs. */
+function HorsVue({ base, recherche, horsVue, onToutVoir }: { base: Temperature; recherche: string; horsVue: { nombre: number | null } | undefined; onToutVoir: () => void }) {
+  if (base === 'tous') return null;
+  const vue = TEMPERATURES.find((t) => t.id === base)?.label ?? '';
+  const n = horsVue?.nombre;
+  if (recherche !== '' && (horsVue === undefined || n === 0)) return null;
+  const texte =
+    recherche === ''
+      ? base === 'actifs'
+        ? 'Cette vue n’est pas toute la base : elle montre les fiches qui vous ont contacté ou dont l’étape a avancé. Les nombres des onglets comptent toute la base.'
+        : 'Cette vue n’est pas toute la base : elle montre les fiches collectées, encore « nouvelles ».'
+      : typeof n === 'number'
+        ? `${n.toLocaleString('fr-FR')} autre${n > 1 ? 's' : ''} fiche${n > 1 ? 's' : ''} répond${n > 1 ? 'ent' : ''} à cette recherche hors de la vue « ${vue} ».`
+        : `D’autres fiches peuvent répondre à cette recherche hors de la vue « ${vue} » : elle est trop large pour les compter.`;
+  return (
+    <div role="status" className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-amber-50 px-4 py-2 text-sm text-amber-900 ring-1 ring-amber-200 dark:bg-amber-950/40 dark:text-amber-100 dark:ring-amber-900">
+      <span className="min-w-0 flex-1">{texte}</span>
+      <Button variant="secondary" size="sm" className="h-11 md:h-8" onClick={onToutVoir}>{recherche === '' ? 'Montrer toute la base' : 'Montrer ces résultats'}</Button>
+    </div>
+  );
+}
+
 function ContactsHubContent() {
   const { refuse } = useMesPermissions();
   const cochable = !(refuse('modifier') && refuse('exporter'));
@@ -343,6 +365,16 @@ function ContactsHubContent() {
           </div>
         }
       />
+
+      {/* Vue vide sans recherche : `VueVide` dit déjà pourquoi. Page d'une autre recherche encore affichée : son nombre ne vaut pas ici. */}
+      {echecListe || list.isLoading || list.isPlaceholderData || (rechercheDifferee.trim() === '' && rows.length === 0) ? null : (
+        <HorsVue
+          base={temperature}
+          recherche={rechercheDifferee.trim()}
+          horsVue={list.data?.pages[0]?.meta.hors_vue}
+          onToutVoir={() => filtrer({ base: 'tous' })}
+        />
+      )}
 
       <div className="mt-4">
         {echecListe ? (

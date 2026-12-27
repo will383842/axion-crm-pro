@@ -9,6 +9,7 @@ use App\Crm\Ingest\OriginesDesChamps;
 use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opco\LectureOpco;
+use App\Crm\Opposition\ExportRefuse;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
@@ -819,7 +820,18 @@ class CompaniesController extends ApiController
                     'opposee' => $exclue || $profil || $statuts[$c->id]['opposee'], 'verification' => VerificationEmail::statutDe($c->metadata['email_verification'] ?? null, (string) $c->email)];
             }
         }
-        $company->setAttribute('joignabilite', Joignabilite::apresOppositions($company->getAttribute('joignabilite'), $adresses));
+        $etat = Joignabilite::apresOppositions($company->getAttribute('joignabilite'), $adresses);
+        // « Avec téléphone » : les numéros sont relus par la même porte que la liste ; illisibles, la fiche n'est pas dite joignable.
+        if ($etat === Joignabilite::SANS_EMAIL_AVEC_TELEPHONE) {
+            try {
+                if (Joignabilite::ecarteesDepuisLeCalcul($ws, [(int) $company->id]) !== []) {
+                    $etat = Joignabilite::SANS_CONTACT;
+                }
+            } catch (ExportRefuse) {
+                $etat = Joignabilite::SANS_CONTACT;
+            }
+        }
+        $company->setAttribute('joignabilite', $etat);
     }
 
     /**

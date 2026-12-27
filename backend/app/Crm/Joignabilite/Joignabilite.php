@@ -318,14 +318,19 @@ final class Joignabilite
     public static function ecarteesDepuisLeCalcul(string $workspaceId, array $ids): array
     {
         $fiches = Company::query()->where('workspace_id', $workspaceId)->whereIn('id', $ids)->whereIn('joignabilite', self::JOIGNABLES)
-            ->with('contacts')->get(['id', 'siren', 'email_generic', 'phone', 'signals', 'joignabilite']);
+            ->with(['contacts' => static fn ($q) => $q->withTrashed()])->get(['id', 'siren', 'email_generic', 'phone', 'signals', 'joignabilite']);
         if ($fiches->isEmpty()) {
             return [];
         }
         // `fermerFiches` vide les modèles : ce qu'ils portaient est compté avant.
-        $valeurs = static fn (Company $f): int => collect([$f->email_generic, $f->phone, ...$f->contacts->pluck('email'), ...$f->contacts->pluck('phone')])
+        // Seul ce qui FONDE l'état est compté : un numéro fermé ne remet pas en cause une adresse, ni l'inverse.
+        $valeurs = static fn (Company $f): int => collect($f->getAttribute('joignabilite') === self::SANS_EMAIL_AVEC_TELEPHONE
+            ? [$f->phone, ...$f->contacts->pluck('phone')]
+            : [$f->email_generic, ...$f->contacts->pluck('email')])
             ->filter(static fn (mixed $v): bool => trim((string) $v) !== '')->count();
         $avant = $fiches->mapWithKeys(static fn (Company $f): array => [$f->id => $valeurs($f)])->all();
+        // Les personnes à la corbeille depuis le calcul sont comptées « avant », puis retirées : elles ne fondent plus rien.
+        $fiches->each(static fn (Company $f) => $f->setRelation('contacts', $f->contacts->reject(static fn ($c): bool => $c->trashed())->values()));
         $restantes = (new OppositionsExport($workspaceId))->fermerFiches($fiches)->keyBy('id');
 
         $ecartees = [];

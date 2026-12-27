@@ -63,7 +63,7 @@ final class MiseAEcart
                 ->update(['opposition_motif' => self::MOTIF_OPPOSEE_EFFACEE, 'updated_at' => now()]);
         }
 
-        RecalculCible::adresses(DB::table('personnes')->whereIn('id', $ids)->whereNotNull('email')->pluck('email')->all());
+        RecalculCible::personnes($ids);
 
         return ['personnes' => $personnes, 'abonnements' => $abonnements];
     }

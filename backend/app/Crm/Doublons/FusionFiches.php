@@ -818,7 +818,7 @@ final class FusionFiches
         if (! $corbeille instanceof stdClass) {
             throw new RefusFusion('fiche_a_la_corbeille');
         }
-        RecalculCible::fiches([$gardeId], $ws);
+        RecalculCible::fiches([$gardeId, $absorbeeId], $ws); // l'absorbée pour ses adresses, que d'autres fiches peuvent porter
 
         if ($etaitProtegee && ! $this->estProtegee($ws, $gardeId)) {
             throw new RefusFusion('protection_perdue');

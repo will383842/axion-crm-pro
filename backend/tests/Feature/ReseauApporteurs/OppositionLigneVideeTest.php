@@ -23,6 +23,7 @@ use App\Crm\Rgpd\EffacementCoordonneesFiches;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Crm\Taxonomy;
 use App\Envoi\Conformite\RegistreOppositionManuel;
+use App\Jobs\RecalculerJoignabiliteJob;
 use App\Models\Workspace;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -33,6 +34,7 @@ use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\Support\BancMicroCrm as B;
 use Tests\TestCase;
@@ -497,6 +499,7 @@ test('nombre de requêtes plafonné, quel que soit le geste', function (string $
     olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, OLV_TEL), 1768903200001);
     $demande = olvDeposer(OLV_ANCIENNE);
     $geste === 'effacement' && DB::table('rgpd_requests')->where('id', $demande)->update(['type' => 'erasure']);
+    Queue::fake([RecalculerJoignabiliteJob::class]); // le recalcul de la joignabilité tourne dans la file, après le geste : ses lectures ne sont pas celles jugées ici
     $n = 0;
     DB::listen(function () use (&$n): void {
         $n++;

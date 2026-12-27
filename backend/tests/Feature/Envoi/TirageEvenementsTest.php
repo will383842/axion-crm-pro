@@ -137,7 +137,8 @@ test('rebond dur : mise à l’écart et frein, une seule fois ; en observation 
     $suppression = DB::table('email_suppressions')->where('email_hash', ListeSuppression::empreinte(TIRAGE_ADRESSE))->first();
     expect($suppression->reason)->toBe(ListeSuppression::REBOND_DUR)
         ->and($suppression->email)->toBeNull()
-        ->and((int) $suppression->occurrences)->toBe(1);
+        ->and((int) $suppression->occurrences)->toBe(1)
+        ->and(DB::table('companies')->where('workspace_id', $this->ws)->whereNull('deleted_at')->value('joignabilite'))->toBe('email_interdit'); // l'état enregistré suit le rebond
     $retours = WorkspaceContext::run($this->ws, fn () => DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', 'retour_applique')->count());
     expect($retours)->toBe(2); // l'observé ET le suivant : les freins comptent dès le premier
 });

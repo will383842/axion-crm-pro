@@ -34,9 +34,11 @@ use App\Support\PlafondExport;
 use App\Support\TotalListe;
 use App\Support\WorkspaceContext;
 use Closure;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Database\Eloquent\SoftDeletingScope;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -113,6 +115,13 @@ class CompaniesController extends ApiController
                 ->allowedSorts(...['quality_score', 'enriched_at', 'denomination', 'created_at'])
                 ->defaultSort('-quality_score')
                 ->where('workspace_id', $workspaceId);
+
+            // Départage des ex æquo, sauf sur la note : très peu de valeurs distinctes, l'index `(workspace_id, quality_score DESC)`
+            // ne porte pas l'identifiant, et départager obligerait à trier des centaines de milliers de fiches pour une page.
+            $tri = $r->query('sort');
+            if (is_string($tri) && $tri !== '' && ltrim(explode(',', $tri)[0], '-') !== 'quality_score') {
+                $query->orderBy('companies.id');
+            }
 
             // Lot 3 (2026-10-02) — « Entreprises : ~10 s de rendu, 345 Ko
             // pour 100 lignes ». La liste rendait chaque fiche ENTIÈRE,
@@ -542,10 +551,13 @@ class CompaniesController extends ApiController
             : ['contacts' => $chargeContacts]);
 
         $query = $filtree->getEloquentBuilder();
+        // La note de confiance écrite peut venir de l'adresse d'une personne à la corbeille : elle est alors recalculée.
+        $query->withExists(['contacts as adresse_a_la_corbeille' => static fn (Builder $q) => $q->withoutGlobalScope(SoftDeletingScope::class)->whereNotNull($q->qualifyColumn('deleted_at'))->whereNotNull('email')]);
+        $filtreJoignabilite = $r->filled('filter.joignabilite');
 
         $confidenceScorer = new EmailConfidenceService;
 
-        return FichierCsv::preparer((string) $workspaceId, $filename, function ($out, OppositionsExport $oppositions) use ($query, $header, $confidenceScorer, $hasSante): void {
+        return FichierCsv::preparer((string) $workspaceId, $filename, function ($out, OppositionsExport $oppositions) use ($query, $header, $confidenceScorer, $hasSante, $filtreJoignabilite, $workspaceId): void {
             fputcsv($out, $header);
             $ecrire = function (Company $c) use ($out, $confidenceScorer, $hasSante): void {
                 // 🔴 QUARANTAINE (lot N5, `QuarantaineSite`) : une adresse
@@ -588,6 +600,9 @@ class CompaniesController extends ApiController
                         . rawurlencode(trim(($c->address ?? '') . ', ' . ($c->postcode ?? '') . ' ' . ($c->city_name ?? $c->city ?? '')));
                 }
                 $generique = $c->email_generic;
+                if ($c->getAttribute('adresse_a_la_corbeille')) {
+                    $c->best_email_confidence = null;
+                }
                 fputcsv($out, CelluleCsv::ligne([
                     $c->siren,
                     $c->denomination,
@@ -606,8 +621,15 @@ class CompaniesController extends ApiController
                 ]));
             };
             // 🔴 PLAFOND (constat G41-007, S1) : le pire cas est FINI, et le fichier DIT qu'il est coupé. Cf. App\Support\PlafondExport.
-            if (PlafondExport::parcourirParLots($query, function (Collection $lot) use ($oppositions, $ecrire): void {
-                $oppositions->fermerFiches($lot->whereInstanceOf(Company::class))->each($ecrire);
+            if (PlafondExport::parcourirParLots($query, function (Collection $lot) use ($oppositions, $ecrire, $filtreJoignabilite, $workspaceId): void {
+                $fiches = $lot->whereInstanceOf(Company::class);
+                // Filtre « joignabilité » : le fichier ne garde que ce que la liste garde.
+                if ($filtreJoignabilite) {
+                    $ecartees = Joignabilite::ecarteesDepuisLeCalcul((string) $workspaceId, array_values(array_map('intval', $fiches->modelKeys())));
+                    $oppositions->lignesExclues += count($ecartees);
+                    $fiches = $fiches->reject(static fn (Company $c): bool => isset($ecartees[(int) $c->getKey()]));
+                }
+                $oppositions->fermerFiches($fiches)->each($ecrire);
             })) {
                 PlafondExport::ecrireAvertissement($out, count($header));
             }
@@ -821,12 +843,10 @@ class CompaniesController extends ApiController
             }
         }
         $etat = Joignabilite::apresOppositions($company->getAttribute('joignabilite'), $adresses);
-        // « Avec téléphone » : les numéros sont relus par la même porte que la liste ; illisibles, la fiche n'est pas dite joignable.
-        if ($etat === Joignabilite::SANS_EMAIL_AVEC_TELEPHONE) {
+        // Même verdict que la liste et l'export (corbeille, numéros) ; oppositions illisibles, la fiche n'est pas dite joignable.
+        if ($etat === $company->getAttribute('joignabilite')) {
             try {
-                if (Joignabilite::ecarteesDepuisLeCalcul($ws, [(int) $company->id]) !== []) {
-                    $etat = Joignabilite::SANS_CONTACT;
-                }
+                $etat = Joignabilite::ecarteesDepuisLeCalcul($ws, [(int) $company->id])[(int) $company->id] ?? $etat;
             } catch (ExportRefuse) {
                 $etat = Joignabilite::SANS_CONTACT;
             }

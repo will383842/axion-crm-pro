@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 // Faux KumoMTA HTTP (tests seulement) : `php -S 127.0.0.1:<port> routeur.php`. Écrit chaque requête reçue
 // (une ligne JSON) dans le fichier FAUX_KUMO_JOURNAL ; FAUX_KUMO_MODE : ok | 500 | 400 | lent | echec_partiel |
-// refus_delete_ip1 (500 sur la levée de la suspension de ip-1).
+// refus_delete_ip1 (500 sur la levée de la suspension de ip-1) | illisible (200 qui n'est pas du JSON) | liste:<corps rendu par la liste>.
+// Comme KumoMTA : une levée réussie répond 200 sans corps.
 // Comme KumoMTA : une suspension par tenant (la nouvelle REMPLACE l'ancienne) ; DELETE d'un id inconnu = 404.
 $journal = (string) getenv('FAUX_KUMO_JOURNAL');
 $mode = (string) getenv('FAUX_KUMO_MODE') ?: 'ok';
@@ -22,6 +23,11 @@ if ($mode === 'lent') {
 if ($mode === '500') {
     http_response_code(500);
     echo '{}';
+
+    return;
+}
+if ($mode === 'illisible') {
+    echo '<html>';
 
     return;
 }
@@ -58,6 +64,11 @@ if ($chemin === '/api/admin/suspend/v1') {
 
         return;
     }
+    if ($_SERVER['REQUEST_METHOD'] === 'GET' && str_starts_with($mode, 'liste:')) {
+        echo substr($mode, 6);
+
+        return;
+    }
     if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         echo json_encode(array_map(static fn (string $t, string $id): array => ['id' => $id, 'tenant' => $t, 'reason' => 'essai', 'duration' => '30d'], array_keys($susp), $susp));
 
@@ -72,7 +83,6 @@ if ($chemin === '/api/admin/suspend/v1') {
         unset($susp[$tenant]);
         file_put_contents($fichier, json_encode($susp), LOCK_EX);
     }
-    echo '{}';
 
     return;
 }

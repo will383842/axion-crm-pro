@@ -381,8 +381,8 @@ final class Passerelle
             if ($ws !== null && $pause !== null) {
                 $this->stockage()->noterPause($ws, $pause);
             }
-            if (! $this->stockage()->ecrireArrets($arret, $pause === null ? $ws : null)) {
-                $this->alerteSilencieuse('arret_incertain', []); // fichier douteux : tout est arrêté, une reprise le remplacera
+            if (! $this->stockage()->ecrireArrets($arret, array_values(array_filter(array_map('strval', array_keys($this->cles)), Signature::estUuid(...))), $pause === null ? $ws : null)) {
+                $this->alerteSilencieuse('arret_incertain', []); // un espace au moins est arrêté par doute : sa reprise le rouvrira
             }
 
             return true;

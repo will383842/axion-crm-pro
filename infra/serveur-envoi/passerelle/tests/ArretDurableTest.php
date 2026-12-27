@@ -11,6 +11,8 @@ use Passerelle\Passerelle;
 use Passerelle\Reponse;
 use Passerelle\Sources;
 
+require_once __DIR__.'/fsync-essai.php';
+
 /** « Tout arrêter » survit au redémarrage : l'état écrit pour KumoMTA (dossier jetable, faux moteur, aucun envoi). */
 final class ArretDurableTest extends PasserelleTestCase
 {
@@ -27,7 +29,9 @@ final class ArretDurableTest extends PasserelleTestCase
         parent::setUp();
         $this->dossier = $this->fichier.'.arret';
         mkdir($this->dossier);
+        file_put_contents($this->dossier.'/etat', self::VIDE); // posé par installer.sh à la première installation
         $this->arret = new Arret($this->dossier);
+        \Passerelle\FsyncEssai::$rates = [];
         $this->relancer();
     }
 
@@ -70,7 +74,6 @@ final class ArretDurableTest extends PasserelleTestCase
 
     public function test_l_arret_est_ecrit_avant_l_appel_du_moteur_et_efface_seulement_apres_son_accord(): void
     {
-        $this->assertNull($this->etat()); // première installation : aucun fichier, rien n'est arrêté
         $this->assertSame('202 ', $this->injection());
         $vus = [];
         $this->kumo->pendant = function () use (&$vus): void { $vus[] = $this->etat(); };
@@ -105,12 +108,12 @@ final class ArretDurableTest extends PasserelleTestCase
 
     public function test_dossier_non_inscriptible_le_moteur_est_suspendu_mais_l_echec_est_dit(): void
     {
-        rmdir($this->dossier);
+        rename($this->dossier, $this->dossier.'-ailleurs');
         $this->assertSame(502, $this->ordonner('pause')->statut);
         $this->assertSame('pause', $this->kumo->appels[0]['operation']);
         $this->assertContains('arret_non_ecrit', $this->alertesAbus);
         $this->assertSame('503 espace_en_pause', $this->injection());
-        mkdir($this->dossier); // dossier rendu : le contrôle de santé suivant répare seul
+        rename($this->dossier.'-ailleurs', $this->dossier); // dossier rendu : le contrôle de santé suivant répare seul
         $this->envoyer($this->signer('GET', '/v1/sante', ''));
         $this->assertSame(self::A_SEUL, $this->etat());
     }
@@ -182,5 +185,53 @@ final class ArretDurableTest extends PasserelleTestCase
             $this->assertSame("axion-arret 1\n".self::WS_B."\nfin 1\n", $this->etat()); // B, noté en base, reste arrêté
             $this->alertesAbus = [];
         }
+    }
+
+    private function sante(): void
+    {
+        $this->alertesAbus = [];
+        $this->envoyer($this->signer('GET', '/v1/sante', ''));
+    }
+
+    public function test_etat_absent_tout_est_arrete_et_chaque_espace_a_sa_propre_reprise(): void
+    {
+        unlink($this->dossier.'/etat'); // serveur reconstruit, dossier perdu ou vide : base neuve, rien de noté
+        $this->sante();
+        $this->assertContains('arret_incertain', $this->alertesAbus);
+        $this->assertNull($this->etat()); // le contrôle de santé n'ouvre rien
+        $this->assertSame(['503 espace_en_pause', '503 espace_en_pause'], [$this->injection(), $this->injection(self::WS_B)]);
+        $this->assertSame(200, $this->ordonner('reprise')->statut);
+        $this->assertSame("axion-arret 1\n".self::WS_B."\nfin 1\n", $this->etat());
+        $this->assertSame(['202 ', '503 espace_en_pause'], [$this->injection(), $this->injection(self::WS_B)]);
+        $this->sante();
+        $this->assertContains('arret_incertain', $this->alertesAbus); // B est fermé par doute, sans arrêt demandé : toujours dit
+        $this->assertSame(200, $this->ordonner('reprise', null, self::WS_B)->statut);
+        $this->assertSame([self::VIDE, '202 '], [$this->etat(), $this->injection(self::WS_B)]);
+        $this->sante();
+        $this->assertSame([], $this->alertesAbus);
+    }
+
+    public function test_fichier_abime_et_base_perdue_la_reprise_d_un_espace_ne_rouvre_pas_les_autres(): void
+    {
+        $this->ordonner('pause', null, self::WS_B);
+        file_put_contents($this->dossier.'/etat', 'abime');
+        foreach (['', '-wal', '-shm'] as $s) {
+            @unlink($this->fichier.$s);
+        }
+        $this->relancer();
+        $this->assertSame(200, $this->ordonner('reprise')->statut);
+        $this->assertSame("axion-arret 1\n".self::WS_B."\nfin 1\n", $this->etat());
+        $this->assertSame('503 espace_en_pause', $this->injection(self::WS_B));
+    }
+
+    public function test_ecriture_non_confirmee_par_le_disque_refaite_a_l_appel_suivant(): void
+    {
+        \Passerelle\FsyncEssai::$rates = [2]; // 1 : le fichier ; 2 : le dossier, donc APRÈS le renommage
+        $this->assertSame(502, $this->ordonner('pause', self::ID_1)->statut);
+        $this->assertSame(self::A_SEUL, $this->etat()); // le contenu est bon, mais rien ne dit qu'il survivra
+        \Passerelle\FsyncEssai::$rates = [2];
+        $this->assertSame(502, $this->ordonner('pause', self::ID_1)->statut);
+        $this->assertSame(200, $this->ordonner('pause', self::ID_1)->statut);
+        $this->assertContains('arret_non_ecrit', $this->alertesAbus);
     }
 }

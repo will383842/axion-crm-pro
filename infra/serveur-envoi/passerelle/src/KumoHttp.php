@@ -107,17 +107,15 @@ final class KumoHttp implements Kumo
     }
 
     /**
-     * @param  bool  $accord  arrêt durable : exige une réponse du moteur, et lève aussi une suspension de CET espace dont l'identifiant n'est
-     *                        jamais revenu (réponse perdue). La liste n'est demandée que si les identifiants notés ne suffisent pas.
+     * @param  bool  $accord  arrêt durable : lit toujours la liste du moteur (une réponse est exigée), et lève aussi une suspension de CET
+     *                        espace dont l'identifiant n'est jamais revenu (réponse perdue).
      * @return array<string,mixed>
      */
     private function reprise(string $ws, bool $accord): array
     {
         $n = 0;
         $echec = null;
-        $ids = $this->stockage->suspensionsActives($ws);
-        $connues = $ids !== [];
-        foreach ($ids as $id) {
+        foreach ($this->stockage->suspensionsActives($ws) as $id) {
             try {
                 $this->appeler('DELETE', '/api/admin/suspend/v1', ['id' => $id]);
             } catch (\RuntimeException $e) {
@@ -128,7 +126,6 @@ final class KumoHttp implements Kumo
 
                     continue;
                 }
-                $connues = false;
             }
             $this->stockage->lever($ws, $id);
             $n++;
@@ -136,7 +133,7 @@ final class KumoHttp implements Kumo
         if ($echec !== null) {
             throw $echec;
         }
-        if ($accord && ! $connues) {
+        if ($accord) {
             foreach ($this->appeler('GET', '/api/admin/suspend/v1', []) as $s) {
                 if (! is_array($s) || ! is_string($s['id'] ?? null)) {
                     throw new \RuntimeException('kumo_liste_inconnue'); // forme inattendue : pas d'accord, l'arrêt reste
@@ -211,7 +208,12 @@ final class KumoHttp implements Kumo
             throw new \RuntimeException('kumo_injoignable');
         }
         $d = json_decode($rep, true);
+        // Sans corps : réponse normale à une levée. La liste, elle, doit être un tableau JSON (« {} » se lirait comme une liste vide).
+        $bon = is_array($d) ? $methode !== 'GET' || str_starts_with(ltrim($rep), '[') : trim($rep) === '' && $methode !== 'GET' && ! $injection;
+        if (! $bon) {
+            throw $injection ? new IssueIncertaine : new \RuntimeException('kumo_reponse_illisible');
+        }
 
-        return is_array($d) ? $d : [];
+        return $d ?? [];
     }
 }

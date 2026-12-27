@@ -40,8 +40,15 @@ local function ecrire(contenu) local f = assert(ouvrir(TMP .. '/etat', 'w')); f:
 local ko = 0
 local function chk(nom, cond) print((cond and 'ok   ' or 'ROUGE ') .. nom); if not cond then ko = 1 end end
 
+local function shell(commande) return os.execute(("bash -c 'umask 022; %s'"):format(commande)) end
+local function tout_ferme() redemarrer(); return not part(A) and not part(B) and php('juger', TMP, A) == 'ferme' and php('juger', TMP, B) == 'ferme' end
+
+chk('dossier vide : rien ne part', tout_ferme())
+os.remove(TMP)
+chk('dossier non monte : rien ne part', tout_ferme())
+shell(('source "%s/lib/rendu.sh"; docker() { :; }; etat_initial "%s" /absente/init.lua 0'):format(D, TMP))
 redemarrer()
-chk('premiere installation, aucun fichier : la file part', part(A) and part(B))
+chk('vraie premiere installation, etat ecrit par l installateur : la file part', part(A) and part(B) and php('juger', TMP, A) == 'ouvert')
 chk('etat ecrit par la passerelle', php('ecrire', TMP, A))
 local ouvert, file = part(A)
 chk('meme sans redemarrage : la file arretee ne part plus', not ouvert)
@@ -68,8 +75,15 @@ panne = 13
 chk('illisible (droits) : rien ne part', not part(A))
 panne = nil
 os.remove(TMP .. '/etat')
-chk('disparu apres une premiere ecriture : rien ne part', not part(A) and php('juger', TMP, A) == 'ferme')
-os.remove(TMP .. '/pose')
+chk('disparu : rien ne part', tout_ferme())
+php('ecrire', TMP)
+for _, cible in ipairs { TMP .. '/etat', TMP } do -- KumoMTA a un autre compte : ce qu'il ne peut pas lire est ferme pour lui, la passerelle doit le savoir
+  shell(('chmod o-rx "%s"'):format(cible))
+  chk('illisible par le moteur : la passerelle le dit ferme', php('juger', TMP, A) == 'ferme')
+  php('ecrire', TMP)
+  chk('... et une ecriture rend les droits', php('juger', TMP, A) == 'ouvert')
+end
+os.remove(TMP .. '/etat')
 os.execute(("mkdir '%s/etat'"):format(TMP))
 chk('un dossier a la place du fichier : rien ne part', not part(A) and php('juger', TMP, A) == 'ferme')
 os.exit(ko)

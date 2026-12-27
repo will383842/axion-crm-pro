@@ -145,6 +145,9 @@ $ETC/client root:root:700
 /var/lib/passerelle $COMPTE:$COMPTE:700
 /var/lib/axion-arret $COMPTE:$COMPTE:755
 EOF
+  f=/var/lib/axion-arret/etat   # KumoMTA le lit sous un autre compte
+  if [[ -e $f || -L $f ]]; then juge "droits $f = $COMPTE:$COMPTE:644" test "$(LC_ALL=C stat -c '%F:%U:%G:%a' "$f")" = "regular file:$COMPTE:$COMPTE:644"
+  else echo "AVERTISSEMENT : $f absent : tout reste arrete jusqu'a une reprise depuis le CRM"; fi
   for f in tls/serveur client/client; do
     juge "$f.pem signe par l'AC" openssl verify -no_check_time -CAfile "$ETC/tls/ac.pem" "$ETC/$f.pem"
     if ! openssl x509 -noout -checkend 0 -in "$ETC/$f.pem" >/dev/null 2>&1; then echu=1; echo "AVERTISSEMENT : $f.pem est EXPIRE, le CRM est coupe : --renouveler"
@@ -227,6 +230,9 @@ install -d -m 0750 -o root -g "$COMPTE" "$ETC"
 install -d -m 0700 "$ETC/ac" "$ETC/client"; install -d -m 0755 "$ETC/tls"
 install -d -m 0700 -o "$COMPTE" -g "$COMPTE" /var/lib/passerelle
 install -d -m 0755 -o "$COMPTE" -g "$COMPTE" /var/lib/axion-arret   # lu par KumoMTA
+if [[ -f /var/lib/axion-arret/etat && ! -L /var/lib/axion-arret/etat ]]; then   # droits seulement, jamais le contenu
+  chown "$COMPTE:$COMPTE" /var/lib/axion-arret/etat; chmod 0644 /var/lib/axion-arret/etat
+fi
 install -d -m 0755 "$VERSIONS" /run/axion-passerelle-web
 if [[ ! -e $ETC/passerelle.env ]]; then
   ( umask 077; set -o noclobber; cat >"$ETC/passerelle.env" <<EOF

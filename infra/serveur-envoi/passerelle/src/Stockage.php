@@ -518,24 +518,31 @@ SQL);
 
     /**
      * Met le fichier de KumoMTA d'accord avec la base, une écriture à la fois. Il ne perd un espace, et un fichier douteux n'est remplacé,
-     * que par la reprise d'un humain ($repris). Un espace du fichier inconnu de la base (base perdue) y reste.
+     * que par la reprise d'un humain ($repris). Un espace du fichier inconnu de la base (base perdue) y reste ; après un fichier douteux, tous les
+     * espaces de la passerelle ($espaces) sauf $repris y entrent : la base a pu être perdue aussi, chacun attend sa propre reprise.
+     * Réécrit même sans changement : l'écriture précédente a pu ne pas être confirmée par le disque.
      *
-     * @return bool faux si l'état est douteux (donc tout arrêté) et laissé tel quel
+     * @param list<string> $espaces
+     *
+     * @return bool faux si un espace est arrêté par doute : fichier douteux (tous, laissé tel quel), ou arrêt inconnu de la base
      */
-    public function ecrireArrets(Arret $arret, ?string $repris = null): bool
+    public function ecrireArrets(Arret $arret, array $espaces, ?string $repris = null): bool
     {
-        return (bool) $this->transaction(function () use ($arret, $repris): bool {
+        return (bool) $this->transaction(function () use ($arret, $espaces, $repris): bool {
             $connus = $arret->lire();
             if ($connus === null && $repris === null) {
+                if (! $arret->accessible()) {
+                    throw new \RuntimeException('arret_non_ecrit');
+                }
+
                 return false;
             }
-            $voulus = array_values(array_unique([...$this->espacesArretes(), ...array_diff($connus ?? [], [$repris])]));
+            $demandes = $this->espacesArretes();
+            $voulus = array_values(array_unique([...$demandes, ...array_diff($connus ?? $espaces, [$repris])]));
             sort($voulus, SORT_STRING);
-            if ($voulus !== $connus) {
-                $arret->ecrire($voulus);
-            }
+            $arret->ecrire($voulus);
 
-            return true;
+            return array_diff($voulus, $demandes) === [];
         });
     }
 

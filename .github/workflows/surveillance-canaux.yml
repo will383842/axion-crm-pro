@@ -396,7 +396,7 @@ jobs:
               refus_espace_apporteur) printf '%s\n' \
                 '1. Clés : `CRM_ESPACE_APPORTEUR_MODE`, `CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS` (et `CRM_ESPACE_APPORTEUR_KID_ESSAI` en essai) sont-ils bien posés, et la clé identique des deux côtés ?' \
                 '2. Horloge : celle du site ou du serveur a-t-elle dérivé ? fenêtre `CRM_INGEST_MAX_CLOCK_SKEW` ?' \
-                '3. Mémoire : Redis est-il debout ? (requêtes déjà vues et compteur des refus)' ;;
+                '3. Mémoire : Redis est-il debout, et la base répond-elle ? (requêtes déjà vues et compteur des refus)' ;;
               *) printf '%s\n' \
                 '1. Le serveur répond-il en SSH ? Le conteneur `api` tourne-t-il ?' \
                 '2. Un déploiement était-il en cours (le conteneur redémarre) ? Si oui, attendre le passage suivant.' \

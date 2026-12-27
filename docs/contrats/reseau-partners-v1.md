@@ -31,7 +31,7 @@ Une clé du site n'ouvre que les routes nommées dans `CRM_PARTNERS_SITE_ROUTES`
 | 429 sans `erreur` | plus de 600 requêtes par minute et par IP | attendre une minute |
 | 429 `plafond` | § 6 bis seulement : plafond de transmissions d'un même apporteur sur 24 h (`CRM_INGEST_RESEAU_ENRICHISSEMENTS_PLAFOND`, 100 par défaut) ; rien n'est écrit ni mémorisé | réessayer plus tard, même clé : inutile d'insister dans la minute |
 | 503 `canal_ferme` | drapeau de la route fermé | attendre, même clé |
-| 503 `indisponible` | contrôle des requêtes déjà vues indisponible | réessayer plus tard, même clé |
+| 503 `indisponible` | contrôle des requêtes déjà vues indisponible | réessayer plus tard, même clé, horodatage et signature neufs |
 | 503 `espace_absent` | un espace de travail attendu n'existe pas au CRM (§ 5) | signaler au responsable du CRM, puis renvoyer, même clé |
 | 500 ou 503 `panne_interne` | § 6 bis seulement : panne de la base (503 : délai dépassé) ; rien n'est écrit ni mémorisé | réessayer plus tard, même clé |
 

@@ -18,6 +18,8 @@ export interface ListeManuelle {
   created_at: string | null;
   updated_at: string | null;
   deleted_at: string | null;
+  /** t3 — rendue par la lecture d'UNE liste, à renvoyer en `If-Match`. */
+  version?: string;
 }
 
 export interface MembreListe {

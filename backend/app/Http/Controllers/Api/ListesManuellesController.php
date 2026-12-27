@@ -120,8 +120,9 @@ class ListesManuellesController extends ApiController
     {
         $this->refuserHorsEspace($liste);
 
+        // t3 : `version` dans le corps aussi, à renvoyer en `If-Match`.
         return $this->avecJetonDeVersion(
-            $this->ok(['data' => $this->presenter($liste, $this->effectifs([(int) $liste->id]), [])]),
+            $this->ok(['data' => $this->presenter($liste, $this->effectifs([(int) $liste->id]), []) + ['version' => $this->jetonDeVersion($liste)]]),
             $liste,
         );
     }

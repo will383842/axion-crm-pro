@@ -66,17 +66,20 @@ import {
   CardEyebrow,
   CardHeader,
   CardTitle,
+  FicheModifieeAilleurs,
   Input,
   PageHeader,
   QueryErrorState,
   ReponseVideState,
   Tabs,
   type TabItem,
+  useAvantDePerdre,
 } from '@/components/ui';
 import { RESERVE_AU_PROPRIETAIRE, useMesPermissions } from '@/lib/permissions';
 import { useProduits } from '@/features/socle/produits/useProduits';
 import { useConsoleFeaturesQuery } from '@/features/crm-console/useConsoleFeatures';
 import { api, qualifierErreur } from '@/lib/api';
+import { enteteVersion, estConflitDeVersion } from '@/lib/version';
 import { appliquerDensite, lireDensite, type Densite } from '@/lib/densite';
 import { toast } from 'sonner';
 import { ChangerMotDePasse } from './ChangerMotDePasse';
@@ -88,6 +91,8 @@ interface Workspace {
   slug: string;
   cost_cap_eur: number;
   settings: Record<string, unknown>;
+  /** t3 — à renvoyer en `If-Match` ; absente de la démo. */
+  version?: string;
 }
 
 type TabKey = 'workspace' | 'compte' | 'utilisateurs' | 'appearance';
@@ -164,6 +169,13 @@ export function SettingsPage() {
 
   const [echecEnregistrement, setEchecEnregistrement] = useState<unknown>(null);
 
+  // t3 : la version est celle de la PREMIÈRE frappe ; une relecture pendant la saisie ne l'efface pas et ne la rajeunit pas.
+  // Gardée ici, et pas dans le formulaire : changer d'onglet ne la perd pas.
+  const [saisie, setSaisie] = useState<{ name: string; cost: string; version: string | undefined } | null>(null);
+  const lue = { name: ws.data?.name ?? '', cost: String(ws.data?.cost_cap_eur ?? ''), version: ws.data?.version };
+  const valeurs = saisie ?? lue;
+  useAvantDePerdre(saisie !== null && (saisie.name !== lue.name || saisie.cost !== lue.cost));
+
   const updateMut = useMutation({
     // H46-008 — le generique ferme le `any` que rendait `api.put` sans
     // parametre ; la suppression `no-unsafe-return` correspondante a ete
@@ -186,20 +198,29 @@ export function SettingsPage() {
     // `api.get<Workspace>` quelques lignes plus haut, tandis que `update()`
     // l'ENVELOPPE dans `data`. Les deux generiques different donc a dessein.
     mutationFn: async (patch: Partial<Workspace>) =>
-      (await api.put<{ data: Workspace }>('/workspace', patch)).data,
+      (await api.put<{ data: Workspace }>('/workspace', patch, enteteVersion(valeurs.version))).data,
     onMutate: () => setEchecEnregistrement(null),
-    onSuccess: () => {
+    onSuccess: async () => {
       setEchecEnregistrement(null);
       toast.success('Réglages enregistrés');
-      qc.invalidateQueries({ queryKey: ['workspace'] });
+      // La version d'après d'abord, la saisie rendue ensuite : un second clic n'enverrait pas l'ancienne.
+      await qc.invalidateQueries({ queryKey: ['workspace'] });
+      setSaisie(null);
     },
     onError: (err) => {
+      if (estConflitDeVersion(err)) return;
       // On garde l'erreur COMPLÈTE : `EchecEnregistrement` en tire le message du
       // serveur ET le code HTTP. Le toast ne sert plus qu'à attirer l'œil.
       setEchecEnregistrement(err);
       toast.error(messageDuServeur(err) ?? 'Enregistrement impossible');
     },
   });
+
+  const recharger = async () => {
+    if ((await ws.refetch()).isError) return;
+    setSaisie(null);
+    updateMut.reset();
+  };
 
   /**
    * ⚠️ `data === undefined` fait partie de la condition (même patron que
@@ -268,17 +289,13 @@ export function SettingsPage() {
               className="space-y-4"
               onSubmit={(e) => {
                 e.preventDefault();
-                const fd = new FormData(e.currentTarget);
-                updateMut.mutate({
-                  name: String(fd.get('name') ?? ''),
-                  cost_cap_eur: Number(fd.get('cost_cap_eur') ?? 0),
-                });
+                updateMut.mutate({ name: valeurs.name, cost_cap_eur: Number(valeurs.cost) });
               }}
             >
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block text-sm">
                   <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">Nom</span>
-                  <Input name="name" disabled={lectureSeule} defaultValue={ws.data.name} required />
+                  <Input name="name" disabled={lectureSeule} value={valeurs.name} onChange={(e) => setSaisie({ ...valeurs, name: e.target.value })} required />
                 </label>
                 {/* Lot 2 UX — l'« adresse courte » interne (slug) n'est plus
                     affichée : non modifiable, elle n'apprenait rien. */}
@@ -294,7 +311,8 @@ export function SettingsPage() {
                     min="0"
                     // Champ vide = `Number('')` = 0 : l'IA serait coupée sans que personne l'ait demandé.
                     required
-                    defaultValue={String(ws.data.cost_cap_eur)}
+                    value={valeurs.cost}
+                    onChange={(e) => setSaisie({ ...valeurs, cost: e.target.value })}
                   />
                   <span className="mt-1 block text-xs text-slate-500">
                     L’IA s’arrête d’elle-même quand le budget est atteint.
@@ -302,6 +320,7 @@ export function SettingsPage() {
                 </label>
               </div>
 
+              {estConflitDeVersion(updateMut.error) ? <FicheModifieeAilleurs enCours={ws.isFetching} onRecharger={() => void recharger()} /> : null}
               {echecEnregistrement !== null ? (
                 <EchecEnregistrement erreur={echecEnregistrement} />
               ) : null}

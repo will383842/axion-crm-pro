@@ -103,7 +103,8 @@ class AudiencesController extends ApiController
     {
         $this->assertWorkspace($audience);
 
-        return $this->ok(['data' => new EmailAudienceResource($audience)]);
+        // t3 : `version`, à renvoyer en `If-Match` avec un enregistrement (périmée : 409).
+        return $this->ok(['data' => (new EmailAudienceResource($audience))->resolve() + ['version' => $this->jetonDeVersion($audience)]]);
     }
 
     public function update(Request $request, EmailAudience $audience): JsonResponse

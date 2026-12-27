@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Button, Modal, useFermetureRetenue } from '@/components/ui';
+import { Button, Modal, useAvantDePerdre, useFermetureRetenue } from '@/components/ui';
 import { useUneFois } from '@/hooks/useUneFois';
 import { api, CREATION_PERDUE, reponsePerdue } from '@/lib/api';
 import { erreursDeChamps, messageServeur } from '@/features/contacts/ajout-rapide/types';
@@ -37,7 +37,9 @@ export function NoteFiche({ personKey }: { personKey: string }) {
     setOuvert(true);
   };
 
-  const retenue = useFermetureRetenue(note.isPending, () => setOuvert(false), note.isPaused);
+  // t11 : Échap, la croix, le voile ou « Annuler » ne jettent pas un texte tapé sans le demander.
+  const saisie = useAvantDePerdre(ouvert && !note.isSuccess && texte.trim() !== '');
+  const retenue = useFermetureRetenue(note.isPending, saisie.garder(() => setOuvert(false)), note.isPaused);
 
   return (
     <>

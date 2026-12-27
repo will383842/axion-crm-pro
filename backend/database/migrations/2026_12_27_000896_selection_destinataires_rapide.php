@@ -13,16 +13,19 @@ use Illuminate\Support\Facades\Schema;
  * DEFINER, `search_path` fixé, EXECUTE au seul rôle applicatif, des identifiants seulement ; l'appelant relit les fiches sous la sécurité par espace.
  *
  * UNE DIFFÉRENCE voulue avec ce patron : ces deux fonctions servent des GARDES. Un espace absent, ou autre que celui de la connexion, est donc
- * une ERREUR et jamais une liste vide : « personne à écarter » ouvrirait l'envoi.
+ * une ERREUR et jamais une liste vide : « personne à écarter » ouvrirait l'envoi. Un tableau NULL aussi.
+ *
+ * Elles sont créées AVANT les index, dont elles n'ont pas besoin pour répondre juste : le nouveau code est servi avant cette migration, et une pose
+ * d'index qui échoue ne doit pas prolonger cet intervalle. D'ici là, le choix des destinataires est refusé et les écrans rendent une erreur générique.
  *
  *  1. `contacts_portant_adresse` : égalité `citext`, exactement celle de `email IN (…)`, corbeille comprise (`idx_contacts_email`, déjà là).
  *  2. `contacts_portant_identite` : mêmes numéros (`idx_contacts_telephone_chiffres`, déjà là) ou mêmes profils LinkedIn, et toutes les écritures
- *     irrégulières, que l'appelant trie. Expressions FIGÉES ici ; `SelectionRapideTest` rougit si `RessembleAUnRefus` change sans elles.
+ *     irrégulières, que l'appelant trie. Expressions FIGÉES ici ; `SelectionRapidePoseTest` rougit si `RessembleAUnRefus` change sans elles.
  *
  * `enable_seqscan = off`, dans ces fonctions seulement : pour quelques centaines de numéros, PostgreSQL surestime les lignes trouvées et relisait
  * toute la table (0,5 s au lieu de quelques millisecondes). C'est une préférence : sans l'index, la réponse reste la même.
  *
- * CINQ INDEX : le profil ; les numéros et les liens irréguliers (quelques lignes) ; `opt_out (email_hash)`, relue en entier pour chaque
+ * CINQ INDEX : le profil (ses 200 premiers caractères : un index refuse une valeur trop longue, et la fiche avec elle ; la fonction compare ensuite le profil entier) ; les numéros et les liens irréguliers (quelques lignes) ; `opt_out (email_hash)`, relue en entier pour chaque
  * destinataire affiché, car son index existant commence par la portée ; `envoi_inscriptions` par adresse, que `envoi_information_ferme`
  * relisait en entier pour CHAQUE personne sur le point d'être retenue.
  *
@@ -47,6 +50,9 @@ return new class extends Migration
 
     private const PROFIL = "lower(COALESCE(substring(linkedin_url from '(?i)/in/([^/?#]+)'), btrim(linkedin_url)))";
 
+    /** Ce que l'index garde du profil : 800 octets au plus, loin de la limite de PostgreSQL (2 704). */
+    private const PROFIL_DEBUT = 'left(' . self::PROFIL . ', 200)';
+
     private const LIEN_IRREGULIER = "linkedin_url ~ '[^!-~]|%'";
 
     private const NUMERO_IRREGULIER = <<<'SQL'
@@ -58,7 +64,7 @@ return new class extends Migration
     private const INDEX = [
         'idx_opt_out_email_hash' => ['opt_out', 'opt_out (email_hash) WHERE email_hash IS NOT NULL'],
         'idx_envoi_inscriptions_adresse' => ['envoi_inscriptions', 'envoi_inscriptions (workspace_id, empreinte_adresse)'],
-        'idx_contacts_profil_linkedin' => ['contacts', 'contacts ((' . self::PROFIL . ')) WHERE linkedin_url IS NOT NULL'],
+        'idx_contacts_profil_linkedin' => ['contacts', 'contacts ((' . self::PROFIL_DEBUT . ')) WHERE linkedin_url IS NOT NULL'],
         'idx_contacts_lien_irregulier' => ['contacts', 'contacts (workspace_id) WHERE ' . self::LIEN_IRREGULIER],
         'idx_contacts_numero_irregulier' => ['contacts', 'contacts (workspace_id) WHERE ' . self::NUMERO_IRREGULIER],
     ];
@@ -77,6 +83,7 @@ return new class extends Migration
 
     public function up(): void
     {
+        $this->fonctions();
         DB::statement("SET lock_timeout = '" . $this->attente . "'");
         try {
             foreach (self::INDEX as $nom => [$table, $definition]) {
@@ -107,15 +114,32 @@ return new class extends Migration
                     echo "  [{$nom}] posé et valide ; PostgreSQL peut ne s'en servir qu'après la fin des transactions déjà ouvertes." . PHP_EOL;
                 }
             }
-            $this->fonctions();
+            $this->releverLesStatistiques();
         } finally {
             DB::statement('RESET lock_timeout');
         }
     }
 
+    /** Sans statistiques sur les expressions indexées, PostgreSQL estime mal ce qu'il trouvera. L'autovacuum les relèvera : jamais bloquant. */
+    private function releverLesStatistiques(): void
+    {
+        foreach (['contacts', 'envoi_inscriptions', 'opt_out'] as $table) {
+            if (! Schema::hasTable($table)) {
+                continue;
+            }
+            $relever = fn () => $this->sousDelaisCourts(static fn () => DB::statement('ANALYZE ' . $table));
+            try {
+                // Dans une transaction (filet NR-17), un point de reprise : l'échec ne l'annule pas.
+                DB::transactionLevel() === 0 ? $relever() : DB::transaction($relever);
+            } catch (QueryException $e) {
+                echo "  statistiques de {$table} non relevées (" . ($e->errorInfo[0] ?? '?') . ") : à refaire par « ANALYZE {$table} »." . PHP_EOL;
+            }
+        }
+    }
+
     private function fonctions(): void
     {
-        [$profil, $lien, $numero] = [self::PROFIL, self::LIEN_IRREGULIER, self::NUMERO_IRREGULIER];
+        [$profil, $debut, $lien, $numero] = [self::PROFIL, self::PROFIL_DEBUT, self::LIEN_IRREGULIER, self::NUMERO_IRREGULIER];
         $controle = <<<'SQL'
             IF p_workspace IS NULL OR p_workspace::TEXT IS DISTINCT FROM NULLIF(current_setting('app.current_workspace_id', true), '') THEN
                     RAISE EXCEPTION 'espace demandé différent de celui de la connexion' USING ERRCODE = 'insufficient_privilege';
@@ -127,12 +151,15 @@ return new class extends Migration
             LANGUAGE plpgsql
             STABLE
             SECURITY DEFINER
-            SET search_path = pg_catalog, public
+            SET search_path = pg_catalog, public, pg_temp
             SET plan_cache_mode = force_custom_plan
             SET enable_seqscan = off
             AS \$fn\$
             BEGIN
                 {$controle}
+                IF p_adresses IS NULL THEN
+                    RAISE EXCEPTION 'liste à chercher absente' USING ERRCODE = 'null_value_not_allowed';
+                END IF;
                 RETURN QUERY SELECT c.id FROM public.contacts c WHERE c.workspace_id = p_workspace AND c.email = ANY(p_adresses);
             END
             \$fn\$;
@@ -142,18 +169,23 @@ return new class extends Migration
             LANGUAGE plpgsql
             STABLE
             SECURITY DEFINER
-            SET search_path = pg_catalog, public
+            SET search_path = pg_catalog, public, pg_temp
             SET plan_cache_mode = force_custom_plan
             SET enable_seqscan = off
             AS \$fn\$
+            DECLARE
+                v_debuts TEXT[] := ARRAY(SELECT left(p, 200) FROM unnest(p_profils) p);
             BEGIN
                 {$controle}
+                IF p_chiffres IS NULL OR p_profils IS NULL THEN
+                    RAISE EXCEPTION 'liste à chercher absente' USING ERRCODE = 'null_value_not_allowed';
+                END IF;
                 IF cardinality(p_chiffres) > 0 THEN
                     RETURN QUERY SELECT id FROM public.contacts WHERE workspace_id = p_workspace AND phone IS NOT NULL AND regexp_replace(phone, '[^0-9]', '', 'g') = ANY(p_chiffres)
                         UNION SELECT id FROM public.contacts WHERE workspace_id = p_workspace AND {$numero};
                 END IF;
                 IF cardinality(p_profils) > 0 THEN
-                    RETURN QUERY SELECT id FROM public.contacts WHERE workspace_id = p_workspace AND linkedin_url IS NOT NULL AND {$profil} = ANY(p_profils)
+                    RETURN QUERY SELECT id FROM public.contacts WHERE workspace_id = p_workspace AND linkedin_url IS NOT NULL AND {$debut} = ANY(v_debuts) AND {$profil} = ANY(p_profils)
                         UNION SELECT id FROM public.contacts WHERE workspace_id = p_workspace AND {$lien};
                 END IF;
             END

@@ -450,6 +450,7 @@ paths:
                     minimum: 0
                     description: "Personnes de la campagne dont la fiche est effacée ou en corbeille : comptées, jamais nommées."
         '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '503': { $ref: './commun.yaml#/components/responses/Erreur' }
 components:
   parameters:
     CleIdempotence:

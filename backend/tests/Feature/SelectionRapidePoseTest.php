@@ -1,6 +1,7 @@
 <?php
 
 use App\Envoi\Gardes\RessembleAUnRefus;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -91,13 +92,43 @@ it('aboutit pendant qu\'une autre connexion garde une vieille transaction ouvert
         ->and($sortie)->toContain('pose sans CONCURRENTLY')->and($this->tiers->query('SELECT 1')->fetchColumn())->toBe(1);
 });
 
+it('une pose d\'index qui échoue laisse les deux fonctions en place', function () {
+    srpMigration()->down();
+    $this->tiers->exec('BEGIN');
+    $this->tiers->exec('LOCK TABLE opt_out IN SHARE UPDATE EXCLUSIVE MODE');
+    $m = srpMigration();
+    $m->attente = '1s';
+    expect(fn () => srpJouer($m))->toThrow(QueryException::class, '55P03')->and(srpEtat())->toBe([[], 2]);
+    $this->tiers->exec('ROLLBACK');
+});
+
+it('relève les statistiques des trois tables à la fin ; un relevé qui échoue se dit et ne casse rien', function () {
+    $releves = fn (): array => array_values(array_filter($this->sql, static fn (string $s): bool => str_starts_with($s, 'ANALYZE')));
+    srpJouer(srpMigration());
+    expect($releves())->toBe(['ANALYZE contacts', 'ANALYZE envoi_inscriptions', 'ANALYZE opt_out']);
+
+    $this->sql = [];
+    DB::connection()->beforeExecuting(function (string $sql): void {
+        if ($sql === 'ANALYZE contacts') { // la table est prise juste avant ce relevé, après la pose des index
+            $this->tiers->exec('BEGIN');
+            $this->tiers->exec('LOCK TABLE contacts IN SHARE UPDATE EXCLUSIVE MODE');
+        }
+    });
+    $sortie = srpJouer(srpMigration());
+    $this->tiers->exec('ROLLBACK');
+    expect($sortie)->toContain('statistiques de contacts non relevées (55P03)')->and($releves())->toBe(['ANALYZE envoi_inscriptions', 'ANALYZE opt_out'])
+        ->and(srpEtat())->toBe([SRP_INDEX, 2])->and(DB::selectOne('SHOW lock_timeout')->lock_timeout)->toBe('0');
+    DB::purge(); // retire l'écoute ci-dessus avant la remise en état
+});
+
 it('les conditions figées sont bien celles du code : si l\'une change seule, cet essai rougit', function () {
     $lisse = static fn (string $sql): string => (string) preg_replace('/\s+/', ' ', $sql);
     $source = $lisse((string) DB::selectOne("SELECT prosrc FROM pg_proc WHERE proname = 'contacts_portant_identite'")->prosrc);
-    expect($source)->toContain(RessembleAUnRefus::PROFIL)->toContain(RessembleAUnRefus::LIEN_IRREGULIER)->toContain($lisse(RessembleAUnRefus::numeroIrregulierSql()));
+    expect($source)->toContain(RessembleAUnRefus::PROFIL)->toContain(RessembleAUnRefus::LIEN_IRREGULIER)->toContain($lisse(RessembleAUnRefus::numeroIrregulierSql()))
+        ->toContain('AND ' . RessembleAUnRefus::PROFIL . ' = ANY(p_profils)'); // l'égalité entière, derrière le début borné que sert l'index
     DB::statement('SET enable_seqscan = off');
     try {
-        foreach (['idx_contacts_profil_linkedin' => 'linkedin_url IS NOT NULL AND ' . RessembleAUnRefus::PROFIL . " = 'zed'", 'idx_contacts_lien_irregulier' => RessembleAUnRefus::LIEN_IRREGULIER, 'idx_contacts_numero_irregulier' => RessembleAUnRefus::numeroIrregulierSql()] as $index => $condition) {
+        foreach (['idx_contacts_profil_linkedin' => 'linkedin_url IS NOT NULL AND left(' . RessembleAUnRefus::PROFIL . ", 200) = 'zed'", 'idx_contacts_lien_irregulier' => RessembleAUnRefus::LIEN_IRREGULIER, 'idx_contacts_numero_irregulier' => RessembleAUnRefus::numeroIrregulierSql()] as $index => $condition) {
             expect(implode("\n", array_column(DB::select("EXPLAIN SELECT id FROM contacts WHERE workspace_id = '00000000-0000-4000-8000-000000000001' AND {$condition}"), 'QUERY PLAN')))->toContain($index);
         }
     } finally {

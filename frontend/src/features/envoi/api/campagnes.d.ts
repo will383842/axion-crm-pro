@@ -729,6 +729,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["Erreur"];
+            503: components["responses"]["Erreur"];
         };
     };
     dupliquerCampagne: {

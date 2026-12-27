@@ -211,9 +211,26 @@ test('étanchéité : jamais une fiche d\'un autre espace ; un autre espace que 
     }
 
     foreach (['contacts_portant_adresse', 'contacts_portant_identite'] as $nom) {
-        $f = DB::selectOne('SELECT prosecdef, provolatile, proconfig::text AS config, proacl::text AS droits FROM pg_proc WHERE proname = ?', [$nom]);
-        expect($f->prosecdef)->toBeTrue()->and($f->provolatile)->toBe('s')->and($f->config)->toContain('search_path=pg_catalog, public')
+        $f = DB::selectOne('SELECT prosecdef, provolatile, to_json(proconfig) AS config, proacl::text AS droits FROM pg_proc WHERE proname = ?', [$nom]);
+        expect($f->prosecdef)->toBeTrue()->and($f->provolatile)->toBe('s')
+            ->and(json_decode((string) $f->config, true))->toBe(['search_path=pg_catalog, public, pg_temp', 'plan_cache_mode=force_custom_plan', 'enable_seqscan=off'])
             ->and($f->droits)->toContain(config('database.connections.pgsql_app.username') . '=X/')->not->toMatch('/[{,]=X/');
+    }
+});
+
+test('un tableau NULL est une ERREUR, jamais une liste vide ; un tableau vide reste une liste vide', function () {
+    foreach (["contacts_portant_adresse(?::uuid, %s::public.citext[])", "contacts_portant_identite(?::uuid, %s::text[], '{}')", "contacts_portant_identite(?::uuid, '{}', %s::text[])"] as $appel) {
+        $lire = fn (string $tableau): array => DB::select('SELECT public.' . sprintf($appel, $tableau) . ' AS id', [$this->ws]);
+        expect(sraErreur(fn () => sraApp($this->ws, fn (): array => $lire('NULL'))))->toBe('22004')->and(sraApp($this->ws, fn (): array => $lire("'{}'")))->toBe([]);
+    }
+});
+
+test('un lien très long s\'écrit et se retrouve, sans se confondre avec un autre au même début', function () {
+    $long = strtolower(Str::random(6000)); // aléatoire : la compression de PostgreSQL ne le raccourcit pas
+    $autre = substr($long, 0, -1) . '-';
+    $ids = array_map(fn (string $profil): int => sraPersonne($this->ws, null, ['linkedin_url' => "https://www.linkedin.com/in/{$profil}/"]), [$long, $autre]);
+    foreach ([[$long, [$ids[0]]], [$autre, [$ids[1]]], [substr($long, 0, 300), []]] as [$cherche, $attendu]) {
+        expect(sraApp($this->ws, fn (): array => array_column(DB::select("SELECT public.contacts_portant_identite(?::uuid, '{}', ?::text[]) AS id", [$this->ws, '{' . $cherche . '}']), 'id')))->toBe($attendu);
     }
 });
 
@@ -243,6 +260,12 @@ test('une panne ou un délai dépassé retient l\'envoi : aucun lot n\'est rendu
     'panne' => ["RAISE EXCEPTION 'panne';", 'lecture_opposition_impossible'],
     'délai' => ['PERFORM pg_sleep(2);', 'lecture_trop_longue'],
 ]);
+
+test('fonction absente (code servi avant la migration) : le choix des destinataires reste refusé', function (string $fonction) {
+    $campagne = sraListe($this->ws, [sraPersonne($this->ws, 'zed@zz.example.test', ['phone' => '0639980001'])]);
+    DB::statement("DROP FUNCTION public.{$fonction}");
+    expect(fn () => DB::transaction(fn () => sraApp($this->ws, fn () => (new SelectionDestinataires)->lot($this->ws, $campagne, 'entreprises'))))->toThrow(SelectionRefusee::class);
+})->with(['contacts_portant_adresse', 'contacts_portant_identite']);
 
 test('étiquette : les membres sortent dans le même ordre, par lots, sans ceux d\'un autre espace', function () {
     $tag = F::tag($this->ws, 'zz-repandue');

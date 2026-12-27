@@ -196,7 +196,7 @@ final class ResolveurDestinataires
         }
         // Registre (adresse, domaine, SIREN, profil LinkedIn) et « ne pas démarcher » : par lots, pour les seules adresses encore éligibles. UNE organisation
         // opposée derrière une adresse partagée suffit à la fermer. Même compteur que l'opposition, ici comme dans la liste en fichier.
-        $restantes = array_intersect_key($occurrences, array_filter($verdicts, static fn (?string $m): bool => $m === null));
+        $restantes = array_filter($occurrences, static fn (int|string $e): bool => EligibiliteAdresse::laissePlaceALOpposition($verdicts[$e], (string) $e), ARRAY_FILTER_USE_KEY);
         foreach (array_keys((new OppositionsExport($ws))->adresses(...array_map(static fn (string $cle): array => array_map(static fn (array $occ): array => array_column($occ, $cle), $restantes), ['siren', 'linkedin_url']))) as $e) {
             $verdicts[(string) $e] = EligibiliteAdresse::OPPOSITION;
         }

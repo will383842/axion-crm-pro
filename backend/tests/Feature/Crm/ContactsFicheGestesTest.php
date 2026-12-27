@@ -359,3 +359,61 @@ test('fiche dont l’adresse est en rebond : « non / adresse_fermee », jamais 
 
     expect(fgTimeline($this, $this->cle)['fiche']['droit_ecrire'])->toBe(['verdict' => 'non', 'raison' => $raison]);
 })->with(['rebond dur' => [ListeSuppression::REBOND_DUR, 'adresse_fermee'], 'plainte' => [ListeSuppression::PLAINTE, 'opposition']]);
+
+/** Fiche au site DEVINÉ (`$statut` null : jamais vérifié) avec une personne relevée dessus. */
+function fgSurSiteDevine(string $espaceId, string $siren, ?string $statut, string $email): int
+{
+    $fiche = fgEntreprise($espaceId, $siren);
+    DB::table('companies')->where('id', $fiche)->update(['website' => 'zz-devine.example.invalid', 'website_method' => 'guess',
+        'metadata' => $statut === null ? '{}' : json_encode(['site_entreprise' => ['statut' => $statut]])]);
+
+    return fgContact($espaceId, $fiche, 'ZZ', 'Zoe', $email);
+}
+
+/** @return list<list<string>> lignes du CSV, en-tête exclu */
+function fgExport(TestCase $t, array $corps): array
+{
+    $csv = $t->post('/api/v1/crm/contacts/export', $corps)->assertOk()->streamedContent();
+
+    return array_map(static fn (string $l): array => str_getcsv($l, ';', '"', '\\'), array_slice(explode("\n", trim($csv)), 1));
+}
+
+test('export : site non vérifié → la ligne sort sans l’adresse ; site vérifié → avec ; rien n’est réécrit', function (string $mode) {
+    $this->actingAs(fgActeur($this->espaceA->id, 'operator'));
+    $quarantaine = fgSurSiteDevine($this->espaceA->id, '900000703', null, 'zoe@zz-devine.example.invalid');
+    $verifiee = fgSurSiteDevine($this->espaceA->id, '900000704', 'verifie', 'zia@zz-devine.example.invalid');
+    fgRole($mode);
+
+    $lignes = fgExport($this, ['contact_ids' => [$quarantaine, $verifiee]]);
+    expect(array_column($lignes, 2))->toBe(['', 'zia@zz-devine.example.invalid'])
+        ->and($lignes[0][0])->toBe('Zoe');
+    fgFin();
+    expect(DB::table('contacts')->where('id', $quarantaine)->value('email'))->toBe('zoe@zz-devine.example.invalid');
+
+    // L’opposition se juge toujours sur l’adresse réelle, même masquée ensuite.
+    ListeSuppression::inscrire('zoe@zz-devine.example.invalid', ListeSuppression::PLAINTE, 'essai');
+    fgRole($mode);
+    expect(array_column(fgExport($this, ['contact_ids' => [$quarantaine, $verifiee]]), 2))->toBe(['zia@zz-devine.example.invalid']);
+
+    // Cloisonnement : la personne d’un autre espace n’est jamais lue.
+    $this->post('/api/v1/crm/contacts/export', ['contact_ids' => [$this->contactB]])->assertStatus(422);
+})->with(['app', 'proprio']);
+
+test('export : le nombre de lectures ne dépend pas du nombre de lignes', function () {
+    $this->actingAs(fgActeur($this->espaceA->id, 'operator'));
+    $compter = function (): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        fgExport($this, ['company_ids' => [$this->entrepriseA]]);
+        DB::disableQueryLog();
+
+        return count(DB::getQueryLog());
+    };
+    $compter(); // amorce les caches (droits)
+    $une = $compter();
+    foreach (range(1, 8) as $i) {
+        fgContact($this->espaceA->id, $this->entrepriseA, 'ZZ', 'Zed' . $i, "zed{$i}@example.test");
+    }
+
+    expect($compter())->toBe($une);
+});

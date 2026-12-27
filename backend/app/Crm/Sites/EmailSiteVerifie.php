@@ -132,13 +132,6 @@ final class EmailSiteVerifie
     /** Ordre de préférence entre génériques (les autres suivent, dans l'ordre d'apparition). */
     private const PREFERENCE = ['contact', 'info', 'infos', 'accueil', 'bonjour', 'hello', 'secretariat', 'direction'];
 
-    /** Domaines de documentation et gabarits (RFC 2606 et équivalents français). */
-    private const DOMAINES_EXEMPLE = [
-        'example.com', 'example.org', 'example.net', 'exemple.com', 'exemple.fr', 'exemple.org',
-        'domaine.com', 'domaine.fr', 'mondomaine.com', 'mondomaine.fr', 'votredomaine.com', 'votredomaine.fr',
-        'votre-domaine.com', 'votre-domaine.fr', 'monsite.com', 'monsite.fr', 'votresite.com', 'votresite.fr',
-    ];
-
     /** Parties locales de gabarit (« votre-email@ », « nom@ »…). */
     private const LOCALES_EXEMPLE = [
         'exemple', 'example', 'votre-email', 'votreemail', 'votre.email', 'votre-adresse', 'votreadresse', 'votremail',
@@ -227,7 +220,7 @@ final class EmailSiteVerifie
         if (preg_match(self::MOTIF_NOREPLY_REGEX, $local) === 1) {
             return [null, self::MOTIF_NOREPLY];
         }
-        if (in_array($domaine, self::DOMAINES_EXEMPLE, true) || in_array($local, self::LOCALES_EXEMPLE, true)) {
+        if (QualificationEmail::estDomaineExemple($email) || in_array($local, self::LOCALES_EXEMPLE, true)) {
             return [null, self::MOTIF_EXEMPLE];
         }
         if (QualificationEmail::estJetable($domaine)) {

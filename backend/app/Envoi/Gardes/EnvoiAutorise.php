@@ -200,7 +200,8 @@ final class EnvoiAutorise
         // lirait ensuite, est relue juste dessous, et `nonInformes` n'a pas de sens pour un apporteur.
         $m = EligibiliteAdresse::motif(mb_strtolower(trim($d->email)), $d->occurrences, $d->nonInformes);
         if ($m !== null && ! ($reseau && $m === EligibiliteAdresse::PERSONNELLE)) {
-            return new VerdictEnvoi($m);
+            // Adresse d'exemple : une opposition du registre garde son motif (et arrête aussi les collègues).
+            return new VerdictEnvoi(EligibiliteAdresse::laissePlaceALOpposition($m, $d->email) ? self::oppositionSeule($d) ?? $m : $m);
         }
         if (EligibiliteCampagne::peutRecevoir($d->email, 'business') === false) {
             return new VerdictEnvoi(EligibiliteAdresse::OPPOSITION);

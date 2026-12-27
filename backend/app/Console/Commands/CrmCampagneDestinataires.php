@@ -275,8 +275,10 @@ class CrmCampagneDestinataires extends Command
 
             // La règle de #253, écrite UNE fois (`EligibiliteAdresse`) : elle
             // est partagée avec l'aperçu des destinataires d'une audience.
-            $motif = EligibiliteAdresse::motif($email, $occurrences, (bool) $this->option('non-informes'))
-                ?? (isset($opposees[$email]) ? EligibiliteAdresse::OPPOSITION : null);
+            $motif = EligibiliteAdresse::motif($email, $occurrences, (bool) $this->option('non-informes'));
+            if (isset($opposees[$email]) && EligibiliteAdresse::laissePlaceALOpposition($motif, $email)) {
+                $motif = EligibiliteAdresse::OPPOSITION;
+            }
             if ($motif !== null) {
                 $bilan[self::COMPTEURS_MOTIFS[$motif] ?? 'ecartees_invalides']++;
 

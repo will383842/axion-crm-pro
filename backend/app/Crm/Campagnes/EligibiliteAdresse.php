@@ -2,6 +2,7 @@
 
 namespace App\Crm\Campagnes;
 
+use App\Crm\Emails\QualificationEmail;
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\Personnes\NatureEmail;
 use App\Crm\Sites\QuarantaineSite;
@@ -78,7 +79,10 @@ use App\Support\EligibiliteCampagne;
  *                     pour deux raisons est comptée sous un motif visible de
  *                     tous les rôles ; celui-ci n'est servi qu'au owner) ;
  *  1. `invalide`      syntaxe, `email_status` invalid/disposable, ou
- *                     vérification `invalide`/`jetable` ;
+ *                     vérification `invalide`/`jetable` ; aussi un domaine
+ *                     d'exemple (`QualificationEmail::estDomaineExemple`), même
+ *                     relevé sur un site vérifié — mais l'opposition prime
+ *                     (`laissePlaceALOpposition`) ;
  *  1 bis. `source_osm` l'adresse a été ajoutée depuis OpenStreetMap
  *                     (`metadata.email_source` = `osm`, `ContactsOsm`) : jamais
  *                     envoyée tant qu'elle n'a pas été validée par le propriétaire ;
@@ -184,6 +188,11 @@ final class EligibiliteAdresse
             || self::une($occurrences, static fn (array $o): bool => in_array($o['verification'] ?? null, [VerificationEmail::INVALIDE, VerificationEmail::JETABLE], true))) {
             return self::INVALIDE;
         }
+        // Adresse d'exemple (« contact@entreprise.fr ») : personne ne la lit.
+        // L'opposition garde sa priorité.
+        if (QualificationEmail::estDomaineExemple($email)) {
+            return EligibiliteCampagne::peutRecevoir($email, 'business') ? self::INVALIDE : self::OPPOSITION;
+        }
         // Adresse issue d'OpenStreetMap : jamais en campagne tant que le propriétaire ne l'a pas validée.
         if (self::une($occurrences, static fn (array $o): bool => ($o['email_source'] ?? null) === 'osm')) {
             return self::SOURCE_OSM;
@@ -204,6 +213,16 @@ final class EligibiliteAdresse
         }
 
         return null;
+    }
+
+    /**
+     * Après `motif()`, l'appelant interroge-t-il encore le registre des
+     * oppositions ? Oui si rien ne refuse, ou si le refus est celui d'une
+     * adresse d'exemple : une opposition se compte comme opposition.
+     */
+    public static function laissePlaceALOpposition(?string $motif, string $email): bool
+    {
+        return $motif === null || ($motif === self::INVALIDE && QualificationEmail::estDomaineExemple($email));
     }
 
     /**

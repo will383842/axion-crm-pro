@@ -7,6 +7,7 @@ use App\Crm\Contacts\GestesContact;
 use App\Crm\Contacts\ImportContacts;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Opposition\StatutTelephone;
+use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Telephone\EtatAppel;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\Contact;
@@ -350,6 +351,7 @@ class ContactsGestesController extends ConsoleController
     /**
      * Export CSV de contacts choisis. Tout identifiant hors espace, retiré ou inconnu → 422 (jamais d'export partiel
      * silencieux). Les personnes opposées ne sortent pas (échec fermé) : leur nombre est rendu en `X-Lignes-Exclues`.
+     * Une adresse venue d'un site deviné non vérifié sort VIDE (la ligne reste).
      */
     public function exporter(Request $request): Response
     {
@@ -379,13 +381,17 @@ class ContactsGestesController extends ConsoleController
                 ->where('c.workspace_id', $workspaceId)->whereNull('c.deleted_at')->whereNull('e.deleted_at')
                 ->where(fn ($q) => $q->whereIn('c.id', $contacts ?: [0])->orWhereIn('c.company_id', $entreprises ?: [0]))
                 ->orderBy('c.id')->limit(10001)
-                ->get(['c.id', 'c.first_name', 'c.last_name', 'c.email', 'c.role', 'c.linkedin_url', 'c.company_id as fiche_id', 'e.denomination', 'e.siren']);
+                ->select(['c.id', 'c.first_name', 'c.last_name', 'c.email', 'c.role', 'c.linkedin_url', 'c.company_id as fiche_id', 'e.denomination', 'e.siren'])
+                // Quarantaine (`QuarantaineSite`), lue dans la même requête : aucune lecture de plus par ligne.
+                ->selectRaw(QuarantaineSite::personneSql('c', 'e') . ' AS site_non_verifie')
+                ->get();
             if ($lignes->count() > 10000) {
                 return response()->json(['error' => 'trop_de_lignes', 'message' => 'Choisissez moins de fiches.'], 422);
             }
             $sortie = [];
             foreach ((new OppositionsExport($workspaceId))->fermerLignes($lignes) as $l) {
-                $sortie[] = [$l->first_name, $l->last_name, $l->email, $l->role, $l->denomination];
+                // La ligne sort sans l'adresse venue d'un site non vérifié (rien n'est réécrit en base).
+                $sortie[] = [$l->first_name, $l->last_name, $l->site_non_verifie ? '' : $l->email, $l->role, $l->denomination];
             }
             AuditLogger::log('contacts.export', ['workspace_id' => $workspaceId, 'resource_type' => 'contact', 'lignes' => count($sortie)]);
 

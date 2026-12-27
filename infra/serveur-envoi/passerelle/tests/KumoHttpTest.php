@@ -261,13 +261,13 @@ final class KumoHttpTest extends TestCase
             $this->assertSame('issue_incertaine', $e->getMessage()); // le moteur a peut-être le message : ni rendu, ni renvoyé
         }
         $this->stockage->noterSuspension(self::WS_A, 'notee');
+        $this->assertSame(['levees' => 1], $k->executer(self::WS_A, 'reprise', [])); // le vrai moteur ne rend pas de JSON à une levée : son 200 fait foi
         try {
             $k->executer(self::WS_A, 'reprise', ['accord' => true]);
-            $this->fail('levée non confirmée');
+            $this->fail('liste illisible : pas d’accord');
         } catch (\RuntimeException $e) {
             $this->assertSame('kumo_reponse_illisible', $e->getMessage());
         }
-        $this->assertSame(['notee'], $this->stockage->suspensionsActives(self::WS_A));
     }
 
     /** @return iterable<string, array{string}> */

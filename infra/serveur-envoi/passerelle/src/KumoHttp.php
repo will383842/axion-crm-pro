@@ -208,12 +208,16 @@ final class KumoHttp implements Kumo
             throw new \RuntimeException('kumo_injoignable');
         }
         $d = json_decode($rep, true);
-        // Sans corps : réponse normale à une levée. La liste, elle, doit être un tableau JSON (« {} » se lirait comme une liste vide).
-        $bon = is_array($d) ? $methode !== 'GET' || str_starts_with(ltrim($rep), '[') : trim($rep) === '' && $methode !== 'GET' && ! $injection;
-        if (! $bon) {
-            throw $injection ? new IssueIncertaine : new \RuntimeException('kumo_reponse_illisible');
+        if (is_array($d) && ($methode !== 'GET' || str_starts_with(ltrim($rep), '['))) { // « {} » se lirait comme une liste vide
+            return $d;
+        }
+        if ($injection) {
+            throw new IssueIncertaine;
+        }
+        if ($methode === 'GET') {
+            throw new \RuntimeException('kumo_reponse_illisible');
         }
 
-        return $d ?? [];
+        return []; // levée, rebond : le corps n'est pas lu, le 200 fait foi ; une suspension sans identifiant est refusée par pause()
     }
 }

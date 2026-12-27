@@ -54,6 +54,8 @@ recreer() ( set -e   # fait relire .env ; mêmes gestes qu'un déploiement, sans
 docker compose exec -T postgres psql -U axion -d axion_crm -c 'select id, name from workspaces where deleted_at is null'   # <ID_ESPACE>
 ```
 
+- **Un nom ou un motif se colle entre guillemets doubles** (`--auteur="<AUTEUR>"`, `--motif="…"`) : sans eux, une espace coupe la valeur et une
+  apostrophe bloque le terminal. Entre ces guillemets : apostrophes et espaces admises, mais ni guillemet double, ni `$`, ni accent grave, ni `\`, ni `!`.
 - **Les nombres s'écrivent sans espace** (`5000`, jamais `5 000`) : un nombre écrit avec une espace n'est lu que jusqu'à l'espace (ici `5`).
 - **`.env`** : `/opt/axion-crm-pro/.env`. Il n'est lu qu'à la **création** des conteneurs : après **chaque** modification, lancer `recreer`, seul sur sa
   ligne. Vider le cache de configuration ne suffit pas. Coupure de quelques secondes ; l'attente des travaux en cours peut durer 20 minutes.
@@ -67,7 +69,7 @@ Aucun prix, aucun secret, aucune référence d'achat dans cette liste. Cocher ch
 
 | # | À acheter ou à faire | Marqueur de la valeur obtenue | Étape |
 |---|---|---|---|
-| 1 | Acheter les **10 domaines d'envoi** (distincts du domaine principal, **31 caractères au plus** chacun, extension comprise : au-delà, aucun message ne se compose) et les **verrouiller** aussitôt (section « Point de départ ») | `<DOMAINE_ENVOI_1>` à `<DOMAINE_ENVOI_10>` | J-30 |
+| 1 | Acheter les **10 domaines d'envoi** (distincts du domaine principal) et les **verrouiller** aussitôt (section « Point de départ ») | `<DOMAINE_ENVOI_1>` à `<DOMAINE_ENVOI_10>` | J-30 |
 | 2 | Acheter le **serveur d'envoi** (Ubuntu 24.04, distinct de la prod du CRM) | `<IP_GESTION>` | J-30 |
 | 3 | Obtenir **3 IP d'envoi dédiées** (IPv4 uniques, hors route par défaut) | `<IP_ENVOI_1>` à `<IP_ENVOI_3>` | J-30 |
 | 4 | Faire **ouvrir le port 25 sortant** chez l'hébergeur (réponse écrite de l'hébergeur) | — | J-30 |
@@ -124,7 +126,8 @@ Tant qu'un domaine n'envoie pas, personne ne doit pouvoir écrire en son nom. D�
 ## J-21 — serveur installé
 Suivre les sections J-21 **dans l'ordre du document**. **La passerelle est mise à jour AVANT le CRM**, à l'installation comme à chaque mise à jour.
 **Aucun envoi entre les deux** : un CRM pas encore à jour compte un refus de la passerelle comme un échec, et arrête le contact au dixième.
-Si l'envoi réel tourne déjà : `php artisan envoi:tout-arreter <ID_ESPACE>` avant, `php artisan envoi:reprendre <ID_ESPACE>` après.
+Si l'envoi réel tourne déjà : `php artisan envoi:tout-arreter <ID_ESPACE>` avant ; après, `php artisan envoi:reprendre <ID_ESPACE> --auteur="<QUI>"`
+(elle lève aussi « Tout arrêter » : s'il était déjà armé avant la mise à jour et reste voulu, ne pas la lancer ; section « Coupure »).
 - Geste : `infra/serveur-envoi/RUNBOOK.md`, « Installer (une fois) », puis « DKIM (K5) ». S'arrêter là : la suite est ci-dessous.
 - Contrôle, sur le serveur d'envoi : `curl -s http://127.0.0.1:8000/api/check-liveness/` répond.
 - Retour arrière : `systemctl disable --now kumomta-envoi` sur le serveur d'envoi ; rien n'est encore posé dans le CRM.
@@ -161,22 +164,13 @@ for s in api horizon scheduler; do docker compose exec -T $s sh -c 'cd storage/e
 
 ## J-21 — identité de l'expéditeur (AVANT `limites.json`)
 Sans raison sociale, adresse postale et bloc d'information, **aucun message ne se compose**, essais aux témoins compris.
-L'écran « Réglages → Identité » affiche le bloc d'information mais **ne permet pas de le saisir** : sur un espace neuf, la première version se pose
-par la base, en entier. Le bloc dit qui écrit, pourquoi, **d'où vient l'adresse**, et comment s'opposer ; aucune accolade, aucun texte entre crochets.
-Remplacer les textes entre `<…>` :
-
-```bash
-docker compose exec -T postgres psql -U axion -d axion_crm -v ON_ERROR_STOP=1 \
-  -v ws='<ID_ESPACE>' -v raison='<RAISON_SOCIALE>' -v adresse='<ADRESSE_POSTALE>' \
-  -v signature='<SIGNATURE>' -v bloc='<BLOC_INFORMATION>' -v qui='<AUTEUR>' <<'SQL'
-INSERT INTO envoi_identite_versions (workspace_id, raison_sociale, forme, adresse_postale, signature, bloc_information, auteur)
-VALUES (:'ws', :'raison', 'SAS', :'adresse', :'signature', :'bloc', :'qui');
-SQL
-```
-
-- Contrôle : réponse `INSERT 0 1`, puis l'écran « Réglages → Identité » montre les quatre textes. Les hôtes des liens cités iront dans `limites.json`.
-- Retour arrière : rien n'est effacé (ajout seul) ; rejouer la commande avec le bon texte, la dernière version fait foi. Ensuite, l'écran modifie les
-  autres champs et **garde** le bloc posé.
+- Geste : écran Envoi, « Réglages », « Identité de l'expéditeur ». Saisir l'entité, l'adresse postale, la signature et, dans le champ
+  « Bloc d'information (art. 14) », le texte entier : qui écrit, pourquoi, **d'où vient l'adresse**, et comment s'opposer. Puis « Enregistrer ».
+  Tant que le champ est vide, l'écran propose un texte : il n'est repris qu'à la demande, et tous ses passages « [à compléter …] » doivent être
+  remplacés avant l'enregistrement. Aucune accolade ; 4 000 caractères au plus. Le texte se colle tel quel, apostrophes et guillemets compris.
+- Contrôle : « Identité enregistrée. », puis **recharger la page et relire le bloc EN ENTIER** dans le champ (le faire défiler jusqu'à la
+  dernière ligne) et le comparer à l'original. Les hôtes des liens cités iront dans `limites.json`.
+- Retour arrière : rien n'est effacé (chaque enregistrement ajoute une version) ; enregistrer de nouveau le bon texte, la dernière version fait foi.
 
 ## J-21 — garde-fous du serveur d'envoi (`limites.json`), AVANT `PASSERELLE_KUMO_URL`
 
@@ -282,14 +276,14 @@ Sans lui, ni les rebonds ni les livraisons ne remontent au CRM. Désactivé par 
 ## J-21 — serveur d'envoi inscrit dans le CRM
 Sans cette étape, tout envoi par `kumo` est refusé (`source_ambigue`) : il faut **exactement un** serveur actif par espace.
 - Avant : la section précédente est faite (sinon la configuration sera dite incomplète).
-- Commande : `php artisan envoi:serveur <ID_ESPACE> inscrire <SOURCE> https://<IP_GESTION> --auteur=<AUTEUR>`. L'auteur est un nom, jamais une
+- Commande : `php artisan envoi:serveur <ID_ESPACE> inscrire <SOURCE> https://<IP_GESTION> --auteur="<AUTEUR>"`. L'auteur est un nom, jamais une
   adresse e-mail. L'adresse doit être celle de `ENVOI_SERVEUR_URLS`. Jamais le secret en argument. Rejouer la commande ne crée pas de doublon.
 - Contrôle : `php artisan envoi:serveur <ID_ESPACE> lister` montre une seule ligne « actif », configuration « complète ». Cela ne prouve pas que le
   serveur répond (aucune connexion) : c'est le rôle du contrôle signé de `/v1/sante` ci-dessus.
 - `desactiver` est **refusée tant que des demandes de retrait attendent** (oppositions) : elles partiraient vers le serveur suivant, alors que le
   message est peut-être dans la file de celui-ci. Lancer `php artisan envoi:retraits:envoyer`, puis recommencer. Serveur perdu ou injoignable
   seulement : ajouter `--malgre-retraits` (le nombre de demandes est consigné au journal), et vider ou couper la file de l'ancien serveur.
-- Retour arrière : `php artisan envoi:serveur <ID_ESPACE> desactiver <SOURCE> --auteur=<AUTEUR>`. Rien n'est supprimé ; `inscrire` réactive. Si l'envoi
+- Retour arrière : `php artisan envoi:serveur <ID_ESPACE> desactiver <SOURCE> --auteur="<AUTEUR>"`. Rien n'est supprimé ; `inscrire` réactive. Si l'envoi
   réel tourne déjà, `php artisan envoi:tout-arreter <ID_ESPACE>` d'abord : un serveur inactif ne remonte plus ni livraisons ni rebonds.
 
 ## J-21 — mettre un domaine en service (DNS)
@@ -318,8 +312,8 @@ Le jour où un domaine est mis en service, et seulement s'il est prêt (IP, PTR 
   s'il n'est pas encore dans le CRM, où rien n'est supprimé et où un domaine sans contrôle récent arrête l'envoi.
 
 ## J-21 — IP inscrites et domaines reliés
-- Commandes : `php artisan envoi:ip-inventaire <ID_ESPACE> ajouter <IP_ENVOI_1> --flux=prospection --auteur=<AUTEUR>` (`--flux=lettre` pour une IP de la lettre ; sans `--flux`, la commande refuse), puis
-  `php artisan envoi:domaine-ip <ID_ESPACE> <DOMAINE_ENVOI_1> <IP_ENVOI_1> --auteur=<AUTEUR>`. Pour tous les domaines en service : voir « Commandes en lot ».
+- Commandes : `php artisan envoi:ip-inventaire <ID_ESPACE> ajouter <IP_ENVOI_1> --flux=prospection --auteur="<AUTEUR>"` (`--flux=lettre` pour une IP de la lettre ; sans `--flux`, la commande refuse), puis
+  `php artisan envoi:domaine-ip <ID_ESPACE> <DOMAINE_ENVOI_1> <IP_ENVOI_1> --auteur="<AUTEUR>"`. Pour tous les domaines en service : voir « Commandes en lot ».
 - Ou depuis la console : Réglages d'envoi, « Adresses IP et domaines d'envoi » (un code au propriétaire par changement, trois codes au plus par quart
   d'heure ; chaque changement retire le feu vert). Pour beaucoup de domaines, les commandes en lot sont plus rapides. Dans les deux cas, l'IP doit
   aussi être dans `IP_ENVOI` et `sources.json` du serveur d'envoi, et dans `ENVOI_LISTES_IPS`.
@@ -349,9 +343,9 @@ Les listes ci-dessous sont des exemples : les vraies valeurs ne sont que dans le
 ESPACE=<ID_ESPACE>
 IPS="<IP_ENVOI_1> <IP_ENVOI_2>"
 # Inscrire les 2 IP de la prospection.
-for ip in $IPS; do php artisan envoi:ip-inventaire "$ESPACE" ajouter "$ip" --flux=prospection --auteur=<AUTEUR> </dev/null; done
+for ip in $IPS; do php artisan envoi:ip-inventaire "$ESPACE" ajouter "$ip" --flux=prospection --auteur="<AUTEUR>" </dev/null; done
 # Relier chaque domaine à son IP : 4 domaines par IP (paires « domaine ip »).
-while read -r domaine ip; do php artisan envoi:domaine-ip "$ESPACE" "$domaine" "$ip" --auteur=<AUTEUR> </dev/null; done <<'PAIRES'
+while read -r domaine ip; do php artisan envoi:domaine-ip "$ESPACE" "$domaine" "$ip" --auteur="<AUTEUR>" </dev/null; done <<'PAIRES'
 <DOMAINE_ENVOI_1> <IP_ENVOI_1>
 <DOMAINE_ENVOI_2> <IP_ENVOI_1>
 <DOMAINE_ENVOI_3> <IP_ENVOI_1>
@@ -370,15 +364,15 @@ PAIRES
 - `ENVOI_DNS_DOMAINES` : un objet par domaine (`selecteur`, `helo`, `ip`), les 8 entrées dans le même JSON.
 - Contrôle du lot : `php artisan envoi:controle-dns` (les 8 domaines verts) puis `php artisan envoi:listes-noires:controler`
   (aucune des IP listée). Un seul rouge : ne pas poursuivre, corriger la ligne du tableau de suivi.
-- Retour arrière du lot : `php artisan envoi:ip-inventaire <ID_ESPACE> retirer <IP_ENVOI_n> --auteur=<AUTEUR>` pour une IP, après
+- Retour arrière du lot : `php artisan envoi:ip-inventaire <ID_ESPACE> retirer <IP_ENVOI_n> --auteur="<AUTEUR>"` pour une IP, après
   « Tout arrêter » ; ne pas vider `ENVOI_LISTES_IPS` (voir plus haut).
 - Bascule du J0, en lot : après le feu vert et la pose de `ENVOI_REEL_ACTIF=true` par le fondateur sur les deux serveurs, **un domaine d'abord** ;
   les 6 autres domaines d'entreprises seulement après la confirmation de réception du premier :
 
 ```bash
-php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo --auteur=<AUTEUR>   # premier domaine, seul
+php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo --auteur="<AUTEUR>"   # premier domaine, seul
 ```
-  Chaque domaine suivant (cocher le tableau de suivi entre deux) : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_n> kumo --auteur=<AUTEUR>`, un à la fois.
+  Chaque domaine suivant (cocher le tableau de suivi entre deux) : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_n> kumo --auteur="<AUTEUR>"`, un à la fois.
   Le secours et le réseau restent sans `kumo`. Arrêt d'un domaine : même commande avec `faux`.
 
 ## Facultatif : désinscription sur chaque domaine d'envoi
@@ -395,14 +389,14 @@ Ne jamais changer le préfixe ni retirer un CNAME ensuite : les liens déjà env
 même pour un domaine qu'on n'utilise plus.
 
 ## J-20 — attestation du serveur réel et preuves des points manuels
-- Commande : `php artisan envoi:serveur-reel-attester <ID_ESPACE> atteste --auteur=<AUTEUR> --motif="<10 à 500 caractères, sans adresse>"`,
+- Commande : `php artisan envoi:serveur-reel-attester <ID_ESPACE> atteste --auteur="<AUTEUR>" --motif="<10 à 500 caractères, sans adresse>"`,
   puis fournir à l'écran « Feu vert » la preuve de chaque point manuel déjà constaté. **Ne jamais déposer une preuve non constatée.**
   Six ne se constatent qu'avec des messages partis : arrivée en boîte, bouton de désinscription, rapports DMARC, textes des rebonds, délais des
   rebonds, homme mort et « Tout arrêter » : section « Preuves que seuls les messages d'essai donnent ». Tous les autres doivent être faits avant le
   premier essai aux témoins.
 - Contrôle : à l'écran, chaque preuve déposée est « fait ». Restent normalement rouges à cette date : ces six preuves, le mode témoins (étape suivante),
   les témoins, l'essai à blanc, la batterie fraîche.
-- Retour arrière : `php artisan envoi:serveur-reel-attester <ID_ESPACE> retire --auteur=<AUTEUR> --motif="<10 à 500 caractères, sans adresse>"` ; le feu vert reste refusé.
+- Retour arrière : `php artisan envoi:serveur-reel-attester <ID_ESPACE> retire --auteur="<AUTEUR>" --motif="<10 à 500 caractères, sans adresse>"` ; le feu vert reste refusé.
 
 ## J-20 — accès de lecture : un par boîte
 **Chaque boîte d'envoi a son PROPRE accès de lecture, jamais un accès partagé entre boîtes** (ni identifiant ni mot de passe communs). Un accès
@@ -427,8 +421,9 @@ perdu ou bloqué ne touche alors qu'une boîte, et chaque retour se rattache à 
 - Retour arrière : retirer les deux variables (les laisser vides), puis `recreer` : plus aucune boîte fourre-tout n’est relevée.
 
 ## J-20 — mode témoins posé (obligatoire sur un espace neuf)
-Sur un espace neuf, le mode témoins n'existe pas encore : sans ce geste, aucun essai ne part (la commande d'essai répond « reporté », sans la vraie cause).
-- Commande : `php artisan envoi:temoins-on <ID_ESPACE> --auteur=<AUTEUR> --motif="Première mise en place du mode témoins"`
+Sur un espace neuf, aucun réglage n'est enregistré : sans ce geste, aucun essai aux témoins ne part (la commande d'essai et `envoi:sante` nomment les
+points rouges, avec la commande à lancer).
+- Commande : `php artisan envoi:temoins-on <ID_ESPACE> --auteur="<AUTEUR>" --motif="Première mise en place du mode témoins"`
 - Contrôle : **code 0** ; à l'écran « Feu vert », « Mode témoins actif » et « Aucune signature de feu vert » sont « fait ».
 - Retour arrière : aucun à faire. Ce mode est le sens sûr : seuls les témoins peuvent recevoir. Il ne se quitte que par le J0 (`envoi:temoins-off`).
 
@@ -470,22 +465,44 @@ planifiée du dimanche est éteinte par défaut (`CRM_EMAILS_VERIFICATION_PLANIF
 - Retour arrière : rien à défaire, aucune fiche n'est supprimée ; relancer la commande recalcule les verdicts.
 
 ## J-4 — essai à blanc (AVANT les trois jours de témoins)
-- Commandes : `php artisan envoi:valider-tableau <ID_ESPACE>` puis `php artisan envoi:essai-a-blanc <ID_ESPACE> --auteur=<AUTEUR>` (données fictives, faux serveur).
-  Un essai vaut **7 jours** : passé ce délai, plus aucun essai aux témoins ni campagne, **sans alerte**. Le refaire chaque semaine, à jour fixe ; il
-  n'emprunte jamais le vrai serveur.
-- **L'essai échoue** (étapes rouges, messages en attente) dès que le contrôle des liens bloque : `ENVOI_REEL_ACTIF=true` avec la surveillance et la sonde
-  des liens allumées, ou `ENVOI_CONTROLE_LIENS=bloquer`. Contournement, à chaque essai tant que ce n'est pas corrigé :
-  1. poser `ENVOI_LIENS_SURVEILLANCE_ACTIVE=false` et `ENVOI_LIENS_SONDE_ACTIVE=false`, puis `recreer` ;
-  2. lancer l'essai ;
-  3. remettre les deux à `true`, `recreer`, puis `php artisan envoi:liens:listes` et `php artisan envoi:liens:sonde`. Entre 1 et 3, des messages avec lien
-     peuvent attendre : rien n'est perdu.
+- Commandes : `php artisan envoi:valider-tableau <ID_ESPACE>` puis `php artisan envoi:essai-a-blanc <ID_ESPACE> --auteur="<AUTEUR>"` (données fictives, faux serveur).
+  Il se joue envoi, surveillance et sonde des liens allumés, et avec `ENVOI_CONTROLE_LIENS=bloquer` : ne rien éteindre.
+- Un essai vaut **7 jours** : passé ce délai, plus aucun essai aux témoins ni campagne. Le refaire chaque semaine, à jour fixe ; il n'emprunte jamais le
+  vrai serveur. Une alerte prévient la veille, une autre quand il est périmé, seulement si `ENVOI_REEL_ACTIF`, `ENVOI_K1_ACTIF`, `ENVOI_SANTE_ACTIF` et
+  les alertes sont allumés et qu'un serveur est actif : ne pas compter sur elle pour tenir le calendrier.
 - Contrôle : « Essai à blanc réussi », code 0.
-- Retour arrière : rien n'est parti ni conservé ; si le contournement a servi, vérifier que les deux interrupteurs sont revenus à `true`.
+- Retour arrière : rien n'est parti ni conservé.
+
+## J-3 — preuve des rebonds (AVANT les trois jours de témoins)
+Les témoins reçoivent normalement : sans rebond provoqué, les textes et délais des rebonds ne se constatent pas. Le provoquer par la chaîne normale.
+
+**Préparer** : un des six témoins est une boîte **à nous**, que nous pouvons suspendre chez son fournisseur, et dont la suspension fait **refuser** le
+courrier (bloquer la seule connexion ne suffit pas toujours : le vérifier chez le fournisseur). L'inscrire dès J-20 ; sinon
+`php artisan envoi:temoins-remplacer <ID_ESPACE> <FOURNISSEUR_TEMOIN>` puis `php artisan envoi:temoins-acces <ID_ESPACE> <FOURNISSEUR_TEMOIN>`. Si cette
+boîte est lue automatiquement, elle doit avoir été lue avec succès avant la suspension. Se joue après les points 1 et 2 de « Écrire aux témoins AVANT
+le feu vert » (envoi allumé, mode témoins actif), un jour où l'essai n'est pas encore parti.
+
+1. Chez le fournisseur, **suspendre** cette boîte pour un jour (suspendre, jamais supprimer). Attendre que la suspension soit effective.
+2. Sur le serveur d'envoi, dans un second terminal, suivre le journal du moteur et le laisser ouvert (commande du moteur KumoMTA, pas du CRM ;
+   `Ctrl+C` pour sortir) : `cd /opt/axion-envoi && docker compose exec kumomta /opt/kumomta/sbin/tailer --tail /var/log/kumomta`
+3. Sur le serveur du CRM : `php artisan envoi:controle-dns && php artisan envoi:listes-noires:controler`, puis
+   `php artisan envoi:temoins-envoyer <ID_ESPACE> --auteur="<QUI>"`. La boîte suspendue est dite « envoyé » : le rejet vient ensuite, du destinataire.
+4. Dans le journal, pour ce message : la ligne de réception (`Reception`) et la ligne de rejet (`Bounce`). **La preuve = le code et le texte de la
+   réponse, et les deux heures**, recopiés tels qu'ils sont lus, **sans aucune adresse**. Pas de ligne `Bounce` : rien n'est constaté.
+5. Réactiver la boîte chez le fournisseur ; si elle est lue automatiquement, redéposer son accès au besoin (`envoi:temoins-acces`) puis
+   `php artisan envoi:temoins-releve`, avant l'essai suivant. Pour ce fournisseur, ce jour n'est pas vert (le saisir tel quel : `envoi:temoins-journee … --reception=absent`,
+   ou ne rien saisir) : **le témoin repart à zéro**, et les trois jours commencent au plus tôt le lendemain.
+
+**Limites, à écrire avec la preuve** : un seul fournisseur ; un rejet immédiat (rien sur les rebonds tardifs ni sur les plaintes) ; le témoin suspendu
+repart à zéro. **Une preuve non constatée n'est jamais acceptée.** Ce que cet essai montre est partiel : déposer `manuel.textes_rebonds` ou
+`manuel.delais_rebonds` avec une preuve partielle demande une **décision écrite du responsable du projet**, datée, qui dit ce qui manque. Sans elle,
+ne rien déposer : le feu vert attend.
 
 ## J-3 — trois jours témoins verts
 Les messages de ces trois jours partent par la section « Écrire aux témoins AVANT le feu vert ». Ne jamais saisir une journée sans message réellement
 reçu : ces saisies ouvrent l'envoi. Ce sont trois jours **de calendrier** qui se suivent, finissant la veille ou le jour du feu vert. **Ouverture un
 lundi : envoyer et saisir le vendredi, le samedi et le dimanche** (mercredi à vendredi ne compteraient plus).
+- Avant le premier de ces jours : la « preuve des rebonds » ci-dessous.
 - Commande, chaque jour, pour chacun des six fournisseurs : `php artisan envoi:temoins-journee <ID_ESPACE> <FOURNISSEUR_TEMOIN> --reception=inbox --auth-alignee --bouton-vu --post-effectif`
   (retirer l'option qui n'est pas constatée ; `--reception=indesirables` ou `absent` si le message n'est pas en boîte de réception).
   `inbox` n'est accepté qu'avec un essai **livré ce jour-là** à la boîte du témoin inscrit (attendre une à deux minutes après l'envoi).
@@ -496,12 +513,20 @@ lundi : envoyer et saisir le vendredi, le samedi et le dimanche** (mercredi à v
 Elles bloquent le feu vert, donc tout envoi à de vraies personnes, mais pas l'essai aux témoins. Déposer chacune à l'écran « Feu vert » **après** l'avoir
 constatée sur le vrai serveur :
 - arrivée en boîte de réception, bouton de désinscription, rapports DMARC : boîtes témoins et boîte des rapports ;
-- textes et délais des rebonds : ce que le log hook remonte. Les témoins reçoivent normalement : **s'il n'y a eu aucun rebond, ne rien déposer**, le
-  feu vert attend ;
-- homme mort et « Tout arrêter » (avant toute reprise, lancer `envoi:controle-dns` et `envoi:listes-noires:controler` : sans les contrôles du jour, la
-  reprise répond « le feu vert ne permet pas de continuer ») : `php artisan envoi:tout-arreter <ID_ESPACE>`, constater que l'essai est refusé, puis
-  `php artisan envoi:reprendre <ID_ESPACE> --auteur=<QUI>` ; homme mort : `docker compose stop scheduler` 20 minutes (le serveur doit se mettre en
-  pause seul, `supervision-k15.md`), puis `docker compose start scheduler` et `envoi:reprendre`. S'il ne se met pas en pause, ne rien déposer.
+- textes et délais des rebonds : section « preuve des rebonds » ci-dessus (ou ce que le log hook remonte d'un vrai rebond). **Sans rebond constaté, ne
+  rien déposer** : le feu vert attend. Une preuve partielle n'est déposée que sur décision écrite du responsable du projet ;
+- « Tout arrêter » : un matin où l'essai aux témoins du jour **n'est pas encore parti** (sinon il répond « déjà envoyé » et ne prouve rien). **L'arrêt met
+  en pause le serveur de TOUS les espaces** : prévenir, et reprendre ensuite chacun d'eux.
+  1. `php artisan envoi:controle-dns && php artisan envoi:listes-noires:controler` (sans les contrôles du jour, la reprise répond « le feu vert ne permet
+     pas de continuer ») ;
+  2. **armer d'abord** : `php artisan envoi:tout-arreter <ID_ESPACE> --auteur="<QUI>"` ;
+  3. lancer l'essai : `php artisan envoi:temoins-envoyer <ID_ESPACE> --auteur="<QUI>"`. Attendu : code 1, « Tout arrêter » nommé, aucune ligne « envoyé » ;
+  4. quand l'arrêt n'est plus voulu, lever d'abord toute autre pause de tout l'espace (`envoi:lever-pause`, section « Lever la pause »), puis
+     `php artisan envoi:reprendre <ID_ESPACE> --auteur="<QUI>"` (elle lève « Tout arrêter » et reprend le serveur) ; même commande pour chaque autre espace ;
+  5. relancer l'essai du jour ;
+- homme mort : `docker compose stop scheduler` 20 minutes (le serveur doit se mettre en pause seul, `supervision-k15.md`), puis
+  `docker compose start scheduler` et `php artisan envoi:reprendre <ID_ESPACE> --auteur="<QUI>"` (**elle lève aussi « Tout arrêter »** : ne pas la lancer
+  si un arrêt est encore voulu ; lever d'abord les autres pauses avec `envoi:lever-pause`). S'il ne se met pas en pause, ne rien déposer.
 - Contrôle : les six points sont « fait ». Retour arrière : « Tout arrêter », et ne pas accorder le feu vert.
 
 ## J-1 — contrôle des liens en « bloquer »
@@ -543,7 +568,7 @@ Une ligne à la fois ; la suivante attend que le contrôle soit bon. Après un c
 | 7 | `ENVOI_LIENS_SURVEILLANCE_ACTIVE`, `ENVOI_LIENS_SONDE_ACTIVE` | contrôle des hôtes des liens | `php artisan envoi:liens:listes` et `php artisan envoi:liens:sonde` | `false` (ne lève aucune suspension) |
 | 8 | `ENVOI_CONTROLE_LIENS=bloquer` | un lien fautif retient le message | onglet « Liens » | `avertir` (sans effet après la ligne 12) |
 | 9 | Selon décision écrite : `ENVOI_INFORMATION_ACTIVE`, `ENVOI_CHAUFFE_PALIER_MAX` (le segment « entreprises » ne s'ouvre pas : voir le début) | information (art. 14), montée au-delà de 75 | `php artisan envoi:information` (sans `--appliquer`), section « palier maximal » | `false` ; `3` |
-| 10 | `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo --auteur=<AUTEUR>` | ce domaine passe par le serveur d'envoi | `php artisan envoi:serveur <ID_ESPACE> lister` | même commande avec `faux` |
+| 10 | `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo --auteur="<AUTEUR>"` | ce domaine passe par le serveur d'envoi | `php artisan envoi:serveur <ID_ESPACE> lister` | même commande avec `faux` |
 | 11 | `ENVOI_K1_ACTIF=true` | le CRM parle au serveur d'envoi (avec la ligne 12) | après la ligne 12 : `php artisan envoi:sante` | `false` |
 | 12 | `ENVOI_REEL_ACTIF=true`, **posé par le propriétaire seul, en dernier** : passerelle d'abord, puis CRM | l'envoi réel, d'abord vers les seuls témoins | `--verifier` affiche « envoi reel : ALLUME » ; `printenv` ; `php artisan envoi:sante` | `php artisan envoi:tout-arreter <ID_ESPACE>`, puis section « Coupure » |
 
@@ -558,34 +583,35 @@ Une ligne à la fois ; la suivante attend que le contrôle soit bon. Après un c
 3. Accorder le feu vert à l'écran.
 4. **Le fondateur allume, dans cet ordre.** Fait dès J-3 pour les témoins : au J0, refaire seulement les contrôles.
    - **Une seule fois, au tout premier démarrage**, si la base n'a jamais été restaurée et n'a jamais envoyé :
-     `php artisan envoi:restauration-rattraper --premiere-pose --auteur=<QUI>`. Sans ce témoin, l'envoi reste fermé, essais aux témoins compris (`runbook-restauration.md`).
+     `php artisan envoi:restauration-rattraper --premiere-pose --auteur="<QUI>"`. Sans ce témoin, l'envoi reste fermé, essais aux témoins compris (`runbook-restauration.md`).
    - Ensuite la passerelle, puis le CRM. Passerelle éteinte, chaque message est refusé (503) : rien ne part, rien n'est perdu.
    - Serveur d'envoi : la ligne exactement `ENVOI_REEL_ACTIF=true`, une seule fois et sans espace, dans `/etc/passerelle/passerelle.env`, puis `systemctl restart axion-passerelle`. Contrôle :
      `./installer-passerelle.sh --verifier` rend 0 et affiche « envoi reel : ALLUME », sans avertissement sur `PASSERELLE_KUMO_URL`.
      « a reecrire » : corriger les lignes citées. « redemarrage a faire » : relancer le service. À J-3, rien ne part encore : le CRM est éteint. Au J0, il est déjà allumé.
    - Serveur du CRM : `ENVOI_REEL_ACTIF=true` et `ENVOI_K1_ACTIF=true` dans `.env`.
 5. Sur le serveur du CRM : `recreer`, puis le contrôle des trois conteneurs (début du document) pour ces deux variables.
-6. Commande : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo --auteur=<AUTEUR>`. Puis `php artisan envoi:sante` : « OK ».
-7. Premier cycle : `php artisan envoi:cycle` (il tourne ensuite chaque minute, planifié, tant que la porte est ouverte).
+6. Commande : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo --auteur="<AUTEUR>"`. Puis `php artisan envoi:sante` : « OK ».
+7. Une campagne validée est « Programmée, à lancer » : l'ouvrir et cliquer « Lancer » (code de double authentification), sinon rien n'en part.
+   Puis premier cycle : `php artisan envoi:cycle` (il tourne ensuite chaque minute, planifié, tant que la porte est ouverte).
 8. Aussitôt après ce premier cycle, onglet « Liens » de chaque campagne active. Un message retenu n'est pas perdu : il est réessayé plus tard.
    - Motif « n'a pas de contrôle récent » : **anormal** pour une campagne déjà programmée à la veille, même au premier cycle, car ses hôtes sont contrôlés
      d'avance (J-1, étape 2) : la surveillance ne passe plus, ou un réglage a changé depuis. Normal pour une campagne validée après ce contrôle. Rien à autoriser : lancer `php artisan envoi:liens:listes` et `php artisan envoi:liens:sonde`,
      corriger ce qu'elles nomment ; les messages repartent seuls à l'essai suivant (deux heures).
    - Autres motifs : corriger le message, ou autoriser le lien **et** ajouter son hôte à `hotes_liens`. L'autorisation est refusée (409) tant que
      l'hôte est suspendu, injoignable ou pas encore contrôlé.
-9. **Sortie du mode témoins**, seulement quand le contrôle ci-dessous est vert : `php artisan envoi:temoins-off <ID_ESPACE> --auteur=<QUI>`.
+9. **Sortie du mode témoins**, seulement quand le contrôle ci-dessous est vert : `php artisan envoi:temoins-off <ID_ESPACE> --auteur="<QUI>"`.
    Jusque-là, seuls les témoins peuvent recevoir. Geste humain, local, journalisé avec le feu vert qui l'autorise. Refusé, raisons affichées, si aucun
    feu vert n'est en vigueur, si un point du groupe « témoins » **n'est plus vert** (six témoins, trois jours verts et alignés, relève branchée, arrivée
    prouvée), ou si le feu vert date d'avant le dernier retour aux témoins. Sortir le jour même de l'accord, ou garder la journée des témoins à jour.
 - Contrôle : première injection de 1 message à une adresse témoin ; plafonds `ENVOI_PLAFOND_JOUR` respectés ; la réception
   est constatée dans la boîte du témoin.
-- Retour arrière : `php artisan envoi:temoins-on` (section « Revenir aux témoins ») ou « Coupure ». Pour un domaine seulement : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> faux --auteur=<AUTEUR>`.
+- Retour arrière : `php artisan envoi:temoins-on` (section « Revenir aux témoins ») ou « Coupure ». Pour un domaine seulement : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> faux --auteur="<AUTEUR>"`.
 
 ## Après la sortie des témoins : ce qui doit rester vrai chaque jour
 Accorder n'est plus demandé ; **continuer** l'est, à chaque cycle et à chaque message (`PLAN-FIN-ENVOI.md`, D12 bis). L'envoi s'arrête seul si :
 - le contrôle DNS (5 h 45) n'est pas passé ou n'est pas vert : `php artisan envoi:controle-dns` ;
 - une ressource est listée, ou son contrôle de listes a plus de 75 minutes : `php artisan envoi:listes-noires:controler` ;
-- le dernier essai à blanc réussi a plus de 7 jours : `php artisan envoi:essai-a-blanc <ID_ESPACE> --auteur=<AUTEUR>` **chaque semaine** ;
+- le dernier essai à blanc réussi a plus de 7 jours : `php artisan envoi:essai-a-blanc <ID_ESPACE> --auteur="<AUTEUR>"` **chaque semaine** ;
 - la supervision, la relève, un frein, la désinscription ou la séparation des flux n'est plus en place, ou une preuve est annulée ;
 
 La raison est dans le journal du CRM : « envoi.cycle : espace sauté », champ `points`.
@@ -597,24 +623,25 @@ les deux boîtes Microsoft, saisir ce qui est vraiment vu (`envoi:temoins-journe
 
 Un constat du vendredi vaut jusqu'au lundi inclus. Destinataire de messagerie inconnue : retenu dès qu'une famille n'est pas mesurée. Ce frein-là ne retient ni l'essai
 ni les réponses écrites à la main (ils restent soumis aux autres motifs d'arrêt) ; un message retenu repart au jour ouvré suivant. Une alerte part le dernier jour valable, puis à l'arrêt.
-Rien à lever : la famille repart dès que la mesure revient, y compris après « Tout arrêter » (`envoi:reprendre`, essai, constat).
+Rien à lever : la famille repart dès que la mesure revient, y compris après « Tout arrêter » (quand il n'est plus voulu : `envoi:reprendre`, qui le
+lève ; puis essai, puis constat).
 « inbox » est refusé sans essai livré ce jour-là à cette boîte : si l'essai vient de partir, attendre une à deux minutes.
 
 Un message en indésirables met en pause automatiquement chez les quatre fournisseurs relevés ; chez les deux Microsoft, seulement si
 le constat est saisi (`envoi:temoins-journee … --reception=indesirables`) : continuer à ouvrir ces deux boîtes.
 
-**L'essai aux témoins continue après la sortie** : `php artisan envoi:temoins-envoyer <ID_ESPACE> --auteur=<QUI>`, entre 8 h et 19 h. Aucune exception au
+**L'essai aux témoins continue après la sortie** : `php artisan envoi:temoins-envoyer <ID_ESPACE> --auteur="<QUI>"`, entre 8 h et 19 h. Aucune exception au
 feu vert : il ne part que si **continuer** est permis (mêmes motifs d'arrêt que ci-dessus, « Tout arrêter » compris), et aux seuls témoins inscrits.
 Un essai rejeté par la boîte d'un témoin ne met pas son adresse à l'écart ; les freins, eux, jouent.
 Un seul domaine au DNS rouge bloque l'essai sur tous les domaines, comme les campagnes : le corriger avant de relancer.
 
 ## Écrire aux témoins AVANT le feu vert (J-3, trois jours de suite)
-`php artisan envoi:temoins-envoyer <ID_ESPACE> --auteur=<QUI>` : un message d'essai par témoin et par jour (six au plus), par la vraie chaîne. Geste humain :
+`php artisan envoi:temoins-envoyer <ID_ESPACE> --auteur="<QUI>"` : un message d'essai par témoin et par jour (six au plus), par la vraie chaîne. Geste humain :
 jamais planifié, jamais à l'écran. Un prospect, un contact ou une adresse opposée ne reçoit rien par ce chemin, et les campagnes attendent toujours le feu vert.
 
 1. Une fois, avant le premier jour : tous les points de l'écran « Feu vert » verts, **sauf** ceux que seuls ces messages prouvent (trois journées, arrivée en
-   boîte, bouton de désinscription, rapports DMARC, textes et délais des rebonds, homme mort et « Tout arrêter ») ; `php artisan envoi:essai-a-blanc <ID_ESPACE> --auteur=<AUTEUR>` (il vaut 7 jours, section « J-4 ») ; le mode témoins est posé (section « J-20 ») ; aucune fiche du CRM, dans aucun espace, à l'adresse d'un témoin.
-2. `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo --auteur=<AUTEUR>`. Puis **le fondateur** pose `ENVOI_REEL_ACTIF=true` et `ENVOI_K1_ACTIF=true`, comme au J0
+   boîte, bouton de désinscription, rapports DMARC, textes et délais des rebonds, homme mort et « Tout arrêter ») ; `php artisan envoi:essai-a-blanc <ID_ESPACE> --auteur="<AUTEUR>"` (il vaut 7 jours, section « J-4 ») ; le mode témoins est posé (section « J-20 ») ; aucune fiche du CRM, dans aucun espace, à l'adresse d'un témoin.
+2. `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo --auteur="<AUTEUR>"`. Puis **le fondateur** pose `ENVOI_REEL_ACTIF=true` et `ENVOI_K1_ACTIF=true`, comme au J0
    (étapes 4 et 5 ; ce jour-là, elles seront déjà faites). Le mode témoins reste actif : ne pas lancer `envoi:temoins-off`. Attendre cinq minutes (premier contrôle `envoi:sante`).
    **Cet interrupteur allume aussi, dès maintenant** : la relève des boîtes, des fourre-tout et des témoins, le tirage des événements et la supervision (chacun si
    le sien est posé), le blocage des liens, les **vrais courriels de code de connexion**, et la **prospection LinkedIn réelle** si son propre interrupteur est allumé. Vérifier ce dernier avant.
@@ -626,7 +653,8 @@ jamais planifié, jamais à l'écran. Un prospect, un contact ou une adresse opp
 - Ces messages ne comptent ni comme prospection, ni comme information donnée, ni dans la montée en charge ; ils comptent dans le plafond du jour.
 - Limite : un seul domaine est éprouvé par jour, le premier domaine de prospection avec une boîte active, sans pause et au DNS vert du jour. Un essai déjà
   réservé garde son domaine jusqu'au lendemain.
-- Retour arrière : `php artisan envoi:tout-arreter <ID_ESPACE>`. `envoi:reprendre` fonctionne sans feu vert tant que l'espace n'est jamais sorti des témoins.
+- Retour arrière : `php artisan envoi:tout-arreter <ID_ESPACE>`. `envoi:reprendre` (qui lève ce « Tout arrêter » : seulement quand il n'est plus voulu)
+  fonctionne sans feu vert tant que l'espace n'est jamais sorti des témoins.
 
 ## Monter au-delà de 75 par jour et par domaine (palier maximal)
 
@@ -718,7 +746,7 @@ de journal : les deux, ou rien.
 
 ```bash
 docker compose exec -T postgres psql -U axion -d axion_crm -v ON_ERROR_STOP=1 \
-  -v ws='<ID_ESPACE>' -v valeur='500' -v qui='responsable du projet' <<'SQL'
+  -v ws='<ID_ESPACE>' -v valeur='500' -v qui="responsable du projet" <<'SQL'
 WITH avant AS (
     SELECT valeur FROM envoi_reglages WHERE workspace_id = :'ws' AND cle = 'plafond.dur_max'
 ), pose AS (
@@ -764,7 +792,7 @@ requête ci-dessus. Après une restauration de la base, relire la valeur : elle 
 3. Contrôler comme ci-dessus.
 
 ## Revenir aux témoins (à tout moment)
-`php artisan envoi:temoins-on <ID_ESPACE> --auteur=<QUI> --motif="<10 à 500 caractères, sans adresse>"`
+`php artisan envoi:temoins-on <ID_ESPACE> --auteur="<QUI>" --motif="<10 à 500 caractères, sans adresse>"`
 
 - Toujours permis, sans condition de fond, et rejouable. Plus aucun message ne part du CRM vers un vrai destinataire, même déjà en file dans le CRM :
   ces messages attendent, rien n'est perdu. Les témoins reçoivent encore.
@@ -781,27 +809,29 @@ requête ci-dessus. Après une restauration de la base, relire la valeur : elle 
    Toujours en premier : une fois un drapeau éteint, la demande de pause n'atteint plus le serveur, et ce qu'il a en file part quand même.
 2. Les drapeaux ensuite, dans cet ordre : CRM (`ENVOI_REEL_ACTIF=false` dans `.env`, `recreer`), puis passerelle (`ENVOI_REEL_ACTIF=false` dans
    `/etc/passerelle/passerelle.env`, `systemctl restart axion-passerelle` ; `./installer-passerelle.sh --verifier` affiche « envoi reel : ETEINT »). Tout de suite et sans le CRM : `systemctl stop kumomta-envoi` sur le
-   serveur d'envoi ; sa file est gardée. Le faire aussi si KumoMTA doit redémarrer passerelle éteinte : il oublie sa pause.
-   **« Tout arrêter » ne survit pas à un redémarrage de KumoMTA** (plantage et redémarrage de nuit compris) : les messages déjà en file repartent, sans
-   alerte, alors que le CRM affiche toujours l'arrêt. Après **tout** redémarrage du moteur ou du serveur d'envoi pendant un arrêt, relancer aussitôt
-   `php artisan envoi:tout-arreter <ID_ESPACE>`, puis vérifier la file (`infra/serveur-envoi/RUNBOOK.md`, « Suspensions »).
-3. Reprise : commande locale seule (jamais par l'écran), **après** que le fondateur a rallumé `ENVOI_REEL_ACTIF` sur la passerelle, puis sur le CRM
-   (J0, étapes 4 et 5), et relancé `kumomta-envoi` s'il était arrêté :
-   `php artisan envoi:reprendre <ID_ESPACE> --auteur=<QUI>`.
+   serveur d'envoi ; sa file est gardée.
+   **Redémarrage de KumoMTA ou du serveur d'envoi pendant un arrêt** (voulu, plantage, nuit) : suivre `infra/serveur-envoi/RUNBOOK.md`, qui dit ce que
+   devient « Tout arrêter » et quoi contrôler avant et après. Relancer `php artisan envoi:tout-arreter <ID_ESPACE>` est toujours sans risque.
+3. Reprise : commande locale seule (jamais par l'écran). **`envoi:reprendre` lève aussi « Tout arrêter »** : tant que l'arrêt est voulu, ne pas la lancer.
+   D'abord lever les autres pauses de tout l'espace (`envoi:lever-pause`, section « Lever la pause »). Ensuite, **après** que le fondateur a rallumé
+   `ENVOI_REEL_ACTIF` sur la passerelle, puis sur le CRM (J0, étapes 4 et 5), et relancé `kumomta-envoi` s'il était arrêté :
+   `php artisan envoi:reprendre <ID_ESPACE> --auteur="<QUI>"`.
 - Contrôle de l'arrêt : plus aucune injection dans le journal.
 - Contrôle de la reprise : **code 0 et « Reprise complète »**. La commande relit l'état du serveur et du registre local, ligne par ligne :
 
 | Ligne | Sens | Quoi faire |
 |---|---|---|
 | `REPRIS` | constaté repris | rien |
-| `RESTE EN PAUSE` | rien ne part ; la raison suit (drapeau éteint, feu vert, DNS, serveur, boîte) | corriger la raison, relancer la même commande |
-| `ÉTAT INCONNU` | réponse du serveur perdue, illisible ou en échec | relancer après deux minutes ; `envoi:rejouer-commandes` renvoie aussi la demande tout seul, pendant une heure. Ensuite, une alerte invite à relancer à la main |
+| `RESTE EN PAUSE` | rien ne part ; la raison suit (drapeau éteint, feu vert, DNS, serveur, boîte) | corriger la raison, relancer la même commande si l'arrêt n'est plus voulu |
+| `ÉTAT INCONNU` | réponse du serveur perdue, illisible ou en échec | relancer après deux minutes, si l'arrêt n'est plus voulu ; `envoi:rejouer-commandes` renvoie aussi la demande tout seul, pendant une heure. Ensuite, une alerte invite à relancer à la main |
 | `HORS SERVICE` | serveur désactivé, laissé en pause | rien, sauf s'il doit resservir |
 
-  Elle se relance autant de fois que nécessaire, même quand « Tout arrêter » n'est plus armé, et ne touche que `<ID_ESPACE>`.
+  Elle se relance autant de fois que nécessaire, même quand « Tout arrêter » n'est plus armé, et ne touche que `<ID_ESPACE>`. **Chaque lancement
+  lève « Tout arrêter » s'il est armé** : vérifier d'abord que l'arrêt n'est plus voulu.
 - **Un arrêt demandé après le début d'une reprise gagne toujours**, qu'il vise cet espace ou un autre : la reprise est refusée, ou une pause est renvoyée au
-  serveur. Le rejeu automatique suit la même règle. Relancer `envoi:reprendre` quand l'arrêt n'est plus voulu.
-- **« Tout arrêter » met en pause le serveur de TOUS les espaces.** Chaque autre espace se reprend par sa propre commande `envoi:reprendre`.
+  serveur. Le rejeu automatique suit la même règle. Relancer `envoi:reprendre` seulement quand l'arrêt n'est plus voulu : elle le lève.
+- **« Tout arrêter » met en pause le serveur de TOUS les espaces.** Chaque autre espace se reprend par sa propre commande `envoi:reprendre` (qui lève
+  aussi son propre « Tout arrêter » : ne pas la lancer pour un espace qui veut rester arrêté).
 - Une pause `plafond` posée par le serveur d'envoi lui-même n'est pas visible d'ici : voir « Après une pause `plafond` ».
 
 ## Lever la pause d'un domaine ou d'une boîte
@@ -809,8 +839,8 @@ Un frein met un domaine ou une boîte en pause seul ; **rien ne lève cette paus
 
 ```bash
 php artisan envoi:controle-dns && php artisan envoi:listes-noires:controler
-php artisan envoi:domaine-lever-pause <ID_ESPACE> <DOMAINE_ENVOI_1> --auteur=<QUI> --motif="<10 à 500 caractères, sans adresse>"
-php artisan envoi:boite-lever-pause <ID_ESPACE> <ID_BOITE> --auteur=<QUI> --motif="<10 à 500 caractères, sans adresse>"
+php artisan envoi:domaine-lever-pause <ID_ESPACE> <DOMAINE_ENVOI_1> --auteur="<QUI>" --motif="<10 à 500 caractères, sans adresse>"
+php artisan envoi:boite-lever-pause <ID_ESPACE> <ID_BOITE> --auteur="<QUI>" --motif="<10 à 500 caractères, sans adresse>"
 ```
 
 - Refus (code 1, raisons affichées, rien n'est changé) si : « Tout arrêter » est armé ; le DNS n'est pas vert ou son contrôle a plus de 26 heures ; le
@@ -822,11 +852,16 @@ php artisan envoi:boite-lever-pause <ID_ESPACE> <ID_BOITE> --auteur=<QUI> --moti
   dans le journal (« message en échec ») : le traiter à la main, puis le sortir de la boîte de réception.
 - Un message arrivé en indésirables chez un témoin ne se mesure pas : le motif doit dire ce qui a été vérifié.
 - Une suspension faite à la main se lève aussi par l'écran ou `envoi:boite-reprendre`.
-- **Une pause de tout l'espace** (supervision, frein) se lève en **deux** gestes, dans cet ordre, une fois la cause corrigée :
-  1. trouver son numéro : `docker compose exec -T postgres psql -U axion -d axion_crm -c "select id, motif, declenchee_le from envoi_pauses where workspace_id = '<ID_ESPACE>' and levee_le is null"`,
-     puis `php artisan envoi:lever-pause <ID_ESPACE> <ID_PAUSE> --auteur=<QUI>` (une fois par ligne) ;
-  2. **puis** `php artisan envoi:reprendre <ID_ESPACE> --auteur=<QUI>`. Sans ce second geste, le serveur d'envoi reste en pause : le CRM n'affiche plus
-     rien, `envoi:sante` dit « OK », et aucun message ne part (`espace_en_pause`), sans alerte.
+- **Une pause de tout l'espace** (supervision, frein), dans cet ordre :
+  1. régler la cause ;
+  2. trouver son numéro : `docker compose exec -T postgres psql -U axion -d axion_crm -c "select id, motif, declenchee_le from envoi_pauses where workspace_id = '<ID_ESPACE>' and levee_le is null"`,
+     puis `php artisan envoi:lever-pause <ID_ESPACE> <ID_PAUSE> --auteur="<QUI>"` (une fois par ligne) ;
+  3. si la commande dit que le serveur d'envoi est encore en pause (elle ne le reprend jamais, et le serveur ne se reprend pas seul) : lever d'abord
+     toute autre pause qui retient tout l'espace. **`envoi:reprendre` lève aussi « Tout arrêter »** : s'il est armé et encore voulu, ne pas la lancer.
+     Ensuite seulement : `php artisan envoi:reprendre <ID_ESPACE> --auteur="<QUI>"` ;
+  4. vérifier avec `php artisan envoi:sante` : plus aucune ligne « en pause ».
+  Tant que le serveur reste en pause, l'écran « Santé des envois » est rouge et `envoi:sante` le dit ; une alerte part, une par heure au plus, quand le
+  serveur répond « en pause » sans pause locale (alertes allumées).
   Contrôle : « Reprise complète ». Retour arrière : `php artisan envoi:tout-arreter <ID_ESPACE>`.
 - Contrôle : code 0 ; la levée est au journal (`pause_domaine_levee`, `pause_boite_levee`) avec l'auteur et le motif.
 - **Pause de liste noire** (domaine, ou IP déclarée de l'espace) : `envoi:domaine-lever-pause` la lève aussi, avec n'importe quel domaine sain de l'espace pour

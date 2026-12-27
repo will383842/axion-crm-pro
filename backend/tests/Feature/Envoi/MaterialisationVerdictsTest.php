@@ -289,3 +289,18 @@ test('B3-A 7 une personne opposée n\'est ni vérifiée ni inscrite : 0 requête
             ->and(DB::table('envoi_verdicts_adresse')->where('workspace_id', $ws)->where('empreinte_adresse', ListeSuppression::empreinte("opposee@opposition-{$mode}.example.test"))->count())->toBe(0);
     }
 });
+
+test('adresse d exemple : non retenue, non inscrite, aucune place d étalement prise', function () {
+    config(['envoi.plafond_jour' => 1]);
+    foreach (MVD_MODES as $mode) {
+        $ws = mvdEspace();
+        app()->instance(ResolveurDns::class, new ResolveurDnsSimule);
+        $p = mvdProgrammee($ws, ['zoe.zz@entreprise.fr', 'un@ok.example.test']);
+        $r = mvdSous($mode, fn () => mvdService()->materialiser($ws, $p['id'], mvdLundi()));
+        $lignes = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->get(['contact_id', 'prochaine_echeance']);
+        expect($r->inscrits)->toBe(1, $mode)->and($r->compteurs['retenus'])->toBe(1)->and($r->compteurs['adresse_invalide'])->toBe(1)
+            ->and($lignes->pluck('contact_id')->map(fn ($i) => (int) $i)->all())->toBe([$p['contacts'][1]]);
+        // La seule place du premier jour reste à la vraie adresse.
+        expect(substr((string) $lignes[0]->prochaine_echeance, 0, 10))->toBe(mvdLundi()->format('Y-m-d'));
+    }
+});

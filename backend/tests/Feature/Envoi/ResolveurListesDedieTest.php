@@ -60,6 +60,8 @@ test('résolveur dédié : un domaine listé est vu et mis en pause', function (
 
 test('adresse vide, publique, relais Docker ou illisible : rouge, avec sa raison et son explication', function (string $adresse, string $raison) {
     ($this->domaine)('propre.example.test');
+    // Envoi allumé : envoi éteint, l'absence de résolveur n'est qu'un rappel quotidien (DomainesEnAttenteTest).
+    config(['envoi.reel_actif' => true]);
     Log::spy();
     expect(($this->controler)($adresse, 1))->toBe('non_fiable:' . $raison);
     $explication = DetecteurResolveurPublic::EXPLICATIONS[$raison];

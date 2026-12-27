@@ -359,3 +359,93 @@ test('fiche dont l’adresse est en rebond : « non / adresse_fermee », jamais 
 
     expect(fgTimeline($this, $this->cle)['fiche']['droit_ecrire'])->toBe(['verdict' => 'non', 'raison' => $raison]);
 })->with(['rebond dur' => [ListeSuppression::REBOND_DUR, 'adresse_fermee'], 'plainte' => [ListeSuppression::PLAINTE, 'opposition']]);
+
+/** Fiche au site DEVINÉ (`$statut` null : jamais vérifié) avec une personne relevée dessus. */
+function fgSurSiteDevine(string $espaceId, string $siren, ?string $statut, string $email): int
+{
+    $fiche = fgEntreprise($espaceId, $siren);
+    DB::table('companies')->where('id', $fiche)->update(['website' => 'zz-devine.example.invalid', 'website_method' => 'guess',
+        'metadata' => $statut === null ? '{}' : json_encode(['site_entreprise' => ['statut' => $statut]])]);
+
+    return fgContact($espaceId, $fiche, 'ZZ', 'Zoe', $email);
+}
+
+/** @return list<list<string>> lignes du CSV, en-tête exclu */
+function fgExport(TestCase $t, array $corps): array
+{
+    $csv = $t->post('/api/v1/crm/contacts/export', $corps)->assertOk()->streamedContent();
+
+    return array_map(static fn (string $l): array => str_getcsv($l, ';', '"', '\\'), array_slice(explode("\n", trim($csv)), 1));
+}
+
+test('export : site non vérifié → la ligne sort sans l’adresse ; site vérifié → avec ; rien n’est réécrit', function (string $mode) {
+    $this->actingAs(fgActeur($this->espaceA->id, 'operator'));
+    $quarantaine = fgSurSiteDevine($this->espaceA->id, '900000703', null, 'zoe@zz-devine.example.invalid');
+    $verifiee = fgSurSiteDevine($this->espaceA->id, '900000704', 'verifie', 'zia@zz-devine.example.invalid');
+    fgRole($mode);
+
+    $lignes = fgExport($this, ['contact_ids' => [$quarantaine, $verifiee]]);
+    expect(array_column($lignes, 2))->toBe(['', 'zia@zz-devine.example.invalid'])
+        ->and($lignes[0][0])->toBe('Zoe');
+    fgFin();
+    expect(DB::table('contacts')->where('id', $quarantaine)->value('email'))->toBe('zoe@zz-devine.example.invalid');
+
+    // L’opposition se juge toujours sur l’adresse réelle, même masquée ensuite.
+    ListeSuppression::inscrire('zoe@zz-devine.example.invalid', ListeSuppression::PLAINTE, 'essai');
+    fgRole($mode);
+    expect(array_column(fgExport($this, ['contact_ids' => [$quarantaine, $verifiee]]), 2))->toBe(['zia@zz-devine.example.invalid']);
+
+    // Cloisonnement : la personne d’un autre espace n’est jamais lue.
+    $this->post('/api/v1/crm/contacts/export', ['contact_ids' => [$this->contactB]])->assertStatus(422);
+})->with(['app', 'proprio']);
+
+test('export : le nombre de lectures ne dépend pas du nombre de lignes', function () {
+    $this->actingAs(fgActeur($this->espaceA->id, 'operator'));
+    $compter = function (): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        fgExport($this, ['company_ids' => [$this->entrepriseA]]);
+        DB::disableQueryLog();
+
+        return count(DB::getQueryLog());
+    };
+    $compter(); // amorce les caches (droits)
+    $une = $compter();
+    foreach (range(1, 8) as $i) {
+        fgContact($this->espaceA->id, $this->entrepriseA, 'ZZ', 'Zed' . $i, "zed{$i}@example.test");
+    }
+
+    expect($compter())->toBe($une);
+});
+
+test('export : les adresses retenues sont comptées (en-tête, journal), jamais les lignes sans adresse', function () {
+    $this->actingAs(fgActeur($this->espaceA->id, 'operator'));
+    // Personne d'une AUTRE source sur le domaine du site deviné : retenue.
+    $memeDomaine = fgSurSiteDevine($this->espaceA->id, '900000705', null, 'zoe@zz-devine.example.invalid');
+    DB::table('contacts')->where('id', $memeDomaine)->update(['discovery_source' => 'insee']);
+    // Personne d'une autre source sur un AUTRE domaine : elle garde son adresse.
+    $autre = fgSurSiteDevine($this->espaceA->id, '900000706', null, 'zia@zz-ailleurs.example.invalid');
+    DB::table('contacts')->where('id', $autre)->update(['discovery_source' => 'insee']);
+    // Site trouvé par candidat : l'adresse de l'ancien site est retenue, celle du site prouvé sort.
+    $ancienne = fgSurSiteDevine($this->espaceA->id, '900000707', null, 'zed@zz-ancien.example.invalid');
+    $prouvee = fgSurSiteDevine($this->espaceA->id, '900000708', null, 'zac@zz-devine.example.invalid');
+    DB::table('companies')->whereIn('siren', ['900000707', '900000708'])->update(['metadata' => json_encode(['site_entreprise' => [
+        'statut' => 'trouve-verifie', 'origine' => 'candidat', 'ancien' => ['url' => 'zz-ancien.example.invalid'],
+    ]])]);
+    // Sans adresse : rien à retenir.
+    $vide = fgSurSiteDevine($this->espaceA->id, '900000709', null, 'x@zz-devine.example.invalid');
+    DB::table('contacts')->where('id', $vide)->update(['email' => null]);
+
+    $ids = [$memeDomaine, $autre, $ancienne, $prouvee, $vide];
+    $r = $this->post('/api/v1/crm/contacts/export', ['contact_ids' => $ids])->assertOk();
+    $lignes = array_slice(explode("\n", trim($r->streamedContent())), 1);
+
+    expect(array_map(static fn (string $l): string => str_getcsv($l, ';', '"', '\\')[2], $lignes))
+        ->toBe(['', 'zia@zz-ailleurs.example.invalid', '', 'zac@zz-devine.example.invalid', ''])
+        ->and($r->headers->get('X-Adresses-Non-Verifiees'))->toBe('2')
+        ->and($r->headers->get('X-Lignes-Exclues'))->toBe('0');
+    $journal = DB::table('business_events')->where('action', 'contacts.export')->orderByDesc('id')->value('context');
+    expect(json_decode((string) $journal, true))->toMatchArray(['lignes' => 5, 'adresses_non_verifiees' => 2]);
+
+    $this->post('/api/v1/crm/contacts/export', ['contact_ids' => [$autre]])->assertOk()->assertHeader('X-Adresses-Non-Verifiees', '0');
+});

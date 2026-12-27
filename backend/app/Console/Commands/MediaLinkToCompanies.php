@@ -2,9 +2,11 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\BorneLaDuree;
 use App\Console\Concerns\ParcourtLesEspaces;
 use App\Crm\Doublons\Rapprochement;
 use App\Crm\Presse\QualificationPresse;
+use Closure;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -32,7 +34,7 @@ use Illuminate\Support\Facades\DB;
  *
  * Ne touche QUE `company_id` (l'héritage des contacts est délégué à
  * `media:sync-from-companies`). Idempotent : ne retraite que company_id IS NULL.
- * Requêtes 100 % ENSEMBLISTES + indexées (pas de N+1 sur 4,3M lignes).
+ * Requêtes ENSEMBLISTES et indexées ; l'étape (b) va par lots de médias (cf. `parNom`), chaque étape est bornée par `--delai`.
  *
  * `--dry-run` compte matchés SIREN / matchés nom-unique / ambigus / sans match.
  *
@@ -56,23 +58,27 @@ use Illuminate\Support\Facades\DB;
  */
 class MediaLinkToCompanies extends Command
 {
-    use ParcourtLesEspaces;
+    use BorneLaDuree, ParcourtLesEspaces;
 
     public const EVENEMENT_RATTACHEMENT = 'media.entreprise.rattachee';
 
     /** Liens par ligne du journal, au plus. */
     public const LIENS_PAR_LIGNE = 200;
 
+    /** Médias cherchés par nom en une instruction, au plus. */
+    public const LOT_NOMS = 500;
+
     protected $signature = 'media:link-to-companies {--dry-run : Compte les rattachements sans écrire en base}
-        {--limit=0 : Par espace, maximum de rattachements par SIREN, puis par nom, puis de paires déposées (0 = illimité)}';
+        {--limit=0 : Par espace, maximum de rattachements par SIREN, puis par nom, puis de paires déposées (0 = illimité)}
+        {--delai=300 : Durée maximale de chaque étape, en secondes : au-delà, elle est annulée et la commande sort en erreur}';
 
     protected $description = 'Rattache les médias autonomes à leur entreprise éditrice (SIREN exact ou nom exact UNIQUE).';
 
     public function handle(): int
     {
-        return $this->dansChaqueEspaceActif(fn (string $espace): int => $this->option('dry-run')
-            ? $this->reportDryRun($espace)
-            : $this->rattacher($espace));
+        return $this->dansChaqueEspaceActif(fn (string $espace): int => $this->direLeDepassement(fn (): int => $this->option('dry-run')
+            ? $this->etapeBornee(fn (Closure $borner): int => $this->reportDryRun($espace, $borner))
+            : $this->rattacher($espace)));
     }
 
     private function rattacher(string $espace): int
@@ -80,7 +86,7 @@ class MediaLinkToCompanies extends Command
         $limite = max(0, (int) $this->option('limit')) ?: null; // LIMIT NULL = sans borne
 
         // (a) SIREN exact — match unique garanti par UNIQUE(workspace_id, siren).
-        $bySiren = $this->poserEtJournaliser($espace, 'siren', <<<'SQL'
+        $bySiren = $this->poserEtJournaliser($espace, 'siren', static fn (): array => DB::select(<<<'SQL'
             UPDATE media m
             SET company_id = c.id,
                 updated_at = now()
@@ -96,49 +102,12 @@ class MediaLinkToCompanies extends Command
             ) c
             WHERE m.id = c.media_id AND m.company_id IS NULL
             RETURNING m.id AS media, m.company_id AS entreprise
-        SQL, [$espace, $limite]);
+        SQL, [$espace, $limite]));
 
-        // (b) Nom exact UNIQUE — groupé HAVING count(*)=1 (anti-ambiguïté), ensembliste.
-        //     Le prefiltre `IN (noms des médias encore autonomes)` borne l'agrégat aux
-        //     seuls noms réellement candidats (media est petit vs 4,3M companies).
-        //     Un média que son SIREN désigne (en attente si `--limit`) n'est jamais pris par son nom.
-        $byName = $this->poserEtJournaliser($espace, 'nom', <<<'SQL'
-            UPDATE media m
-            SET company_id = x.company_id,
-                updated_at = now()
-            FROM (
-              SELECT m1.id, u.company_id
-              FROM media m1
-              JOIN (
-                SELECT c.denomination_normalized AS norm,
-                       min(c.id)                 AS company_id
-                FROM companies c
-                WHERE c.workspace_id = ?
-                  AND c.deleted_at IS NULL
-                  AND c.denomination_normalized IS NOT NULL
-                  AND c.denomination_normalized <> ''
-                  AND c.denomination_normalized IN (
-                        SELECT normalize_name(COALESCE(NULLIF(m2.publisher, ''), m2.name))
-                        FROM media m2
-                        WHERE m2.workspace_id = ?
-                          AND m2.company_id IS NULL
-                          AND m2.deleted_at IS NULL
-                  )
-                GROUP BY c.denomination_normalized
-                HAVING count(*) = 1
-              ) u ON normalize_name(COALESCE(NULLIF(m1.publisher, ''), m1.name)) = u.norm
-              WHERE m1.workspace_id = ?
-                AND m1.company_id IS NULL
-                AND m1.deleted_at IS NULL
-                AND NOT EXISTS (SELECT 1 FROM companies s WHERE s.siren = m1.siren AND s.workspace_id = m1.workspace_id AND s.deleted_at IS NULL)
-              ORDER BY m1.id
-              LIMIT ?::bigint
-            ) x
-            WHERE m.id = x.id AND m.company_id IS NULL
-            RETURNING m.id AS media, m.company_id AS entreprise
-        SQL, [$espace, $espace, $espace, $limite]);
+        // (b) Nom exact UNIQUE.
+        $byName = $this->poserEtJournaliser($espace, 'nom', fn (Closure $borner): array => $this->parNom($espace, $limite, $borner));
 
-        [$deposees, $ambigues] = $this->deposerPairesTitreEditeur($espace, false, $limite);
+        [$deposees, $ambigues] = $this->etapeBornee(fn (Closure $borner): array => $this->deposerPairesTitreEditeur($espace, false, $borner, $limite));
 
         $this->info("✓ Rattachement média→entreprise : {$bySiren} par SIREN exact, {$byName} par nom exact unique ; {$deposees} paire(s) titre ↔ éditeur déposée(s) dans « Doublons à vérifier » ({$ambigues} ambiguë(s), non déposée(s)).");
 
@@ -146,17 +115,80 @@ class MediaLinkToCompanies extends Command
     }
 
     /**
-     * Joue l'UPDATE et journalise les seules lignes qu'il rend (`RETURNING`), donc réellement écrites.
+     * Les médias autonomes dont le nom normalisé est porté par EXACTEMENT une entreprise vivante de l'espace.
      *
-     * @param  list<mixed>  $parametres
+     * Une seule requête pour tous les noms ne finissait pas (27/12, plus de 7 h) : sous la RLS, l'espace est estimé à 0,5 % de ses
+     * lignes, et `normalize_name` (non « leakproof ») ne peut pas servir de condition d'index. PostgreSQL choisissait une boucle
+     * imbriquée qui recalculait le nom normalisé pour chaque couple (média, nom d'entreprise). Ici, par lots :
+     *   - `lot` MATERIALIZED : le nom est calculé une fois par média, puis comparé comme une simple valeur, donc par l'index
+     *     `idx_companies_denom_btree`. Ne pas retirer MATERIALIZED : la fonction redescendrait dans la comparaison ;
+     *   - `LIMIT 2` : deux porteuses suffisent à dire qu'un nom est ambigu, même s'il est porté par 100 000 fiches.
+     * L'unicité est vérifiée dans l'instruction qui écrit. Un média que son SIREN désigne (en attente si `--limit`) n'est
+     * jamais pris par son nom.
+     *
+     * @param  Closure(): void  $borner
+     * @return array<int, \stdClass> liens écrits
+     */
+    private function parNom(string $espace, ?int $limite, Closure $borner): array
+    {
+        $ids = DB::table('media')->where('workspace_id', $espace)->whereNull('company_id')->whereNull('deleted_at')->orderBy('id')->pluck('id')->all();
+        $liens = [];
+        foreach (array_chunk($ids, self::LOT_NOMS) as $lot) {
+            $reste = $limite === null ? null : $limite - count($liens);
+            if ($reste === 0) {
+                break;
+            }
+            $borner();
+            array_push($liens, ...DB::select(<<<'SQL'
+                WITH lot AS MATERIALIZED (
+                    SELECT m1.id, m1.siren, normalize_name(COALESCE(NULLIF(m1.publisher, ''), m1.name)) AS norm
+                    FROM media m1
+                    WHERE m1.id = ANY(?::bigint[])
+                      AND m1.workspace_id = ?
+                      AND m1.company_id IS NULL
+                      AND m1.deleted_at IS NULL
+                )
+                UPDATE media m
+                SET company_id = x.company_id,
+                    updated_at = now()
+                FROM (
+                    SELECT lot.id, u.company_id
+                    FROM lot
+                    CROSS JOIN LATERAL (
+                        SELECT min(h.id) AS company_id
+                        FROM (
+                            SELECT c.id
+                            FROM companies c
+                            WHERE c.workspace_id = ? AND c.denomination_normalized = lot.norm AND c.deleted_at IS NULL
+                            LIMIT 2
+                        ) h
+                        HAVING count(*) = 1
+                    ) u
+                    WHERE lot.norm <> ''
+                      AND NOT EXISTS (SELECT 1 FROM companies s WHERE s.workspace_id = ? AND s.siren = lot.siren AND s.deleted_at IS NULL)
+                    ORDER BY lot.id
+                    LIMIT ?::bigint
+                ) x
+                WHERE m.id = x.id AND m.company_id IS NULL
+                RETURNING m.id AS media, m.company_id AS entreprise
+            SQL, ['{' . implode(',', $lot) . '}', $espace, $espace, $espace, $reste]));
+        }
+
+        return $liens;
+    }
+
+    /**
+     * Pose les liens et journalise les seules lignes rendues (`RETURNING`), donc réellement écrites, dans la même transaction.
+     *
+     * @param  Closure(Closure(): void): array<int, \stdClass>  $poser
      * @return int nombre de liens posés
      */
-    private function poserEtJournaliser(string $espace, string $methode, string $sql, array $parametres): int
+    private function poserEtJournaliser(string $espace, string $methode, Closure $poser): int
     {
-        return DB::transaction(static function () use ($espace, $methode, $sql, $parametres): int {
+        return $this->etapeBornee(static function (Closure $borner) use ($espace, $methode, $poser): int {
             $liens = array_map(
                 static fn (\stdClass $l): array => ['media' => (int) $l->media, 'entreprise' => (int) $l->entreprise],
-                DB::select($sql, $parametres),
+                $poser($borner),
             );
             foreach (array_chunk($liens, self::LIENS_PAR_LIGNE) as $paquet) {
                 DB::table('business_events')->insert([
@@ -177,9 +209,10 @@ class MediaLinkToCompanies extends Command
      * fiche d'éditeur vivante : la paire va dans la file de vérification des
      * doublons — jamais fusionnée ici.
      *
+     * @param  Closure(): void  $borner
      * @return array{0: int, 1: int} paires déposées (ou à déposer, à blanc), ambiguës
      */
-    private function deposerPairesTitreEditeur(string $espace, bool $aBlanc, ?int $limite = null): array
+    private function deposerPairesTitreEditeur(string $espace, bool $aBlanc, Closure $borner, ?int $limite = null): array
     {
         $paires = DB::select(
             "SELECT f.workspace_id, f.id AS provisoire, array_agg(DISTINCT c.id) AS editeurs
@@ -206,6 +239,7 @@ class MediaLinkToCompanies extends Command
 
                 continue;
             }
+            $borner();
             $ws = (string) $p->workspace_id;
             $editeur = $editeurs[0];
             $provisoire = (int) $p->provisoire;
@@ -246,8 +280,10 @@ class MediaLinkToCompanies extends Command
     /**
      * Compte, sans écrire, les 4 catégories : SIREN / nom-unique / ambigus / sans match.
      * Reproduit la logique séquentielle réelle (SIREN d'abord, nom sur le reliquat).
+     *
+     * @param  Closure(): void  $borner
      */
-    private function reportDryRun(string $espace): int
+    private function reportDryRun(string $espace, Closure $borner): int
     {
         $this->warn("DRY-RUN : aucune écriture en base (espace {$espace}).");
 
@@ -319,7 +355,7 @@ class MediaLinkToCompanies extends Command
         $this->line("   • Nom exact UNIQUE     : {$uniqueMatch}  (seraient rattachés)");
         $this->line("   • Nom AMBIGU (>1)      : {$ambiguous}  (NON rattachés, garde-fou)");
         $this->line("   • Sans correspondance  : {$noMatch}");
-        [$aDeposer, $ambigues] = $this->deposerPairesTitreEditeur($espace, true);
+        [$aDeposer, $ambigues] = $this->deposerPairesTitreEditeur($espace, true, $borner);
         $this->line("   • Paires titre ↔ éditeur à déposer dans « Doublons à vérifier » : {$aDeposer} ({$ambigues} ambiguë(s), non déposées)");
 
         return self::SUCCESS;

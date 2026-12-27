@@ -16,16 +16,31 @@ use Illuminate\Support\Facades\Schema;
  *  2. `companies (workspace_id, id)` partiel sur les sites de média vérifiés : les statistiques « Médias » ne relisent
  *     plus la fiche entière de chaque média. Le prédicat doit rester IDENTIQUE à `SiteMedia::conditionSql()`.
  *
- * `CONCURRENTLY`, hors transaction : aucune écriture bloquée. Un index INVALIDE de ce nom est retiré puis reconstruit.
- * L'attente est longue (`ATTENTE`) : la pose attend la fin des transactions déjà ouvertes, et une tâche de fond peut
- * dépasser 30 s (deux déploiements arrêtés le 27/12). Elle ne bloque ni lecture ni écriture pendant ce temps.
+ * `CONCURRENTLY`, hors transaction : aucune écriture bloquée. Mais cette pose attend la fin de TOUTE transaction plus vieille
+ * qu'elle, même sans lien avec la table : une tâche de fond ouverte depuis plus de 7 h l'a fait échouer après 8 minutes (27/12).
+ * Donc, si une transaction de plus de `$vieille` secondes est ouverte (avant la pose, ou constatée après l'échec de l'attente),
+ * l'index est posé SANS `CONCURRENTLY` : il n'attend que les écritures en cours sur sa table (`$attenteCourte`), puis bloque les
+ * écritures (jamais les lectures) le temps de la construction, bornée par `POSE_MAX`. Aucune session n'est annulée ni terminée.
+ *
+ * Un index INVALIDE de ce nom est retiré puis reconstruit. Son retrait est toujours `CONCURRENTLY` : il n'attend que les
+ * transactions qui tiennent CETTE table, sans bloquer personne ; un retrait simple bloquerait aussi les lectures. Si une vieille
+ * transaction tient la table, l'index est reconstruit sur place (`REINDEX`), ce qui le rend valide.
  * PUREMENT ADDITIVE : aucune donnée touchée ; `down()` ne retire que ces deux index.
  */
 return new class extends Migration
 {
     public $withinTransaction = false;
 
-    private const ATTENTE = '8min';
+    private const POSE_MAX = '5min';
+
+    /** Attente de la pose `CONCURRENTLY`. Publiques, ces trois durées ne sont raccourcies que par les essais. */
+    public string $attente = '8min';
+
+    /** Attente d'un verrou par la pose sans `CONCURRENTLY` et par le retrait d'un index invalide. */
+    public string $attenteCourte = '30s';
+
+    /** Âge, en secondes, à partir duquel une transaction ouverte fait renoncer à `CONCURRENTLY`. */
+    public int $vieille = 60;
 
     /** @var array<string, array{0: string, 1: string}> nom => [table, définition] */
     private const INDEX = [
@@ -39,7 +54,11 @@ return new class extends Migration
         ],
     ];
 
-    /** `CONCURRENTLY` est refusé dans une transaction : le filet NR-17 rejoue up()/down() dans celle du test. */
+    /**
+     * `CONCURRENTLY` est refusé dans une transaction : le filet NR-17 rejoue up()/down() dans celle du test.
+     *
+     * @phpstan-impure
+     */
     private static function concurremment(): string
     {
         return DB::transactionLevel() === 0 ? ' CONCURRENTLY' : '';
@@ -47,7 +66,7 @@ return new class extends Migration
 
     public function up(): void
     {
-        DB::statement("SET lock_timeout = '" . self::ATTENTE . "'");
+        DB::statement("SET lock_timeout = '" . $this->attente . "'");
         try {
             foreach (self::INDEX as $nom => [$table, $definition]) {
                 if (! Schema::hasTable($table)) {
@@ -59,24 +78,98 @@ return new class extends Migration
                 );
                 $this->direLesTransactionsLongues($nom);
                 try {
-                    if ($invalide !== null && (bool) $invalide->invalide) {
-                        DB::statement('DROP INDEX' . self::concurremment() . ' IF EXISTS ' . $nom);
+                    $aPoser = ! ($invalide !== null && (bool) $invalide->invalide) || $this->retirerInvalide($nom);
+                    if ($aPoser) {
+                        $this->poser($nom, $definition);
                     }
-                    DB::statement('CREATE INDEX' . self::concurremment() . ' IF NOT EXISTS ' . $nom . ' ON ' . $definition);
                 } catch (QueryException $e) {
                     // La transaction qui a fait attendre peut s'être ouverte APRÈS le premier relevé.
                     $this->direLesTransactionsLongues($nom);
                     throw $e;
                 }
                 // Connexion coupée pendant la pose : Laravel rejoue l'instruction, IF NOT EXISTS trouve l'index invalide et passe.
-                $pose = DB::selectOne('SELECT indisvalid AS ok FROM pg_index WHERE indexrelid = to_regclass(?)', [$nom]);
+                $pose = DB::selectOne('SELECT indisvalid AS ok, indcheckxmin AS differe FROM pg_index WHERE indexrelid = to_regclass(?)', [$nom]);
                 if ($pose === null || ! (bool) $pose->ok) {
                     throw new RuntimeException($nom . ' est INVALIDE : relancer la migration.');
+                }
+                if ((bool) $pose->differe && DB::transactionLevel() === 0) {
+                    echo "  [{$nom}] posé et valide ; PostgreSQL peut ne s'en servir qu'après la fin des transactions déjà ouvertes." . PHP_EOL;
                 }
             }
         } finally {
             DB::statement('RESET lock_timeout');
         }
+    }
+
+    private function poser(string $nom, string $definition): void
+    {
+        $creer = 'CREATE INDEX%s IF NOT EXISTS ' . $nom . ' ON ' . $definition;
+        if (! $this->vieilleTransaction()) {
+            try {
+                DB::statement(sprintf($creer, self::concurremment()));
+
+                return;
+            } catch (QueryException $e) {
+                // 55P03 : l'attente a duré `$attente`. Si une transaction en est la cause, elle est vieille maintenant.
+                if (($e->errorInfo[0] ?? null) !== '55P03' || ! $this->vieilleTransaction()) {
+                    throw $e;
+                }
+                if (! $this->retirerInvalide($nom)) {
+                    return;
+                }
+            }
+        }
+        echo "  [{$nom}] une transaction de plus de " . $this->vieille . ' s est ouverte : pose sans CONCURRENTLY.' . PHP_EOL;
+        $this->sousDelaisCourts(static fn () => DB::statement(sprintf($creer, '')));
+    }
+
+    /** @return bool faux si l'index a été reconstruit sur place : il n'y a plus rien à poser */
+    private function retirerInvalide(string $nom): bool
+    {
+        if (DB::transactionLevel() !== 0) {
+            return DB::statement('DROP INDEX IF EXISTS ' . $nom);
+        }
+        try {
+            $this->sousDelaisCourts(static fn () => DB::statement('DROP INDEX CONCURRENTLY IF EXISTS ' . $nom));
+
+            return true;
+        } catch (QueryException $e) {
+            if (($e->errorInfo[0] ?? null) !== '55P03') {
+                throw $e;
+            }
+            echo "  [{$nom}] index invalide retenu par une transaction ouverte : reconstruction sur place." . PHP_EOL;
+            $this->sousDelaisCourts(static fn () => DB::statement('REINDEX INDEX ' . $nom));
+
+            return false;
+        }
+    }
+
+    private function sousDelaisCourts(Closure $corps): void
+    {
+        DB::statement("SET lock_timeout = '" . $this->attenteCourte . "'");
+        DB::statement("SET statement_timeout = '" . self::POSE_MAX . "'");
+        try {
+            $corps();
+        } finally {
+            DB::statement('RESET statement_timeout');
+            DB::statement("SET lock_timeout = '" . $this->attente . "'");
+        }
+    }
+
+    /**
+     * Une transaction ouverte depuis plus de `$vieille` secondes, dans cette base ? Toujours faux dans une transaction (filet NR-17).
+     *
+     * @phpstan-impure
+     */
+    private function vieilleTransaction(): bool
+    {
+        return DB::transactionLevel() === 0 && (bool) DB::selectOne(<<<'SQL'
+            SELECT EXISTS (
+                SELECT 1 FROM pg_stat_activity
+                 WHERE datname = current_database() AND pid <> pg_backend_pid()
+                   AND xact_start < clock_timestamp() - make_interval(secs => ?)
+            ) AS oui
+        SQL, [$this->vieille])->oui;
     }
 
     /** Au journal du déploiement : ce qui peut faire attendre la pose. Jamais le texte des requêtes (données de personnes). */

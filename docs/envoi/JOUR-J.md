@@ -381,6 +381,9 @@ perdu ou bloqué ne touche alors qu'une boîte, et chaque retour se rattache à 
 - Commandes : `php artisan envoi:temoin-ajouter <ID_ESPACE> <FOURNISSEUR_TEMOIN>` puis
   `php artisan envoi:temoins-acces <ID_ESPACE> <FOURNISSEUR_TEMOIN>` (adresse et mot de passe saisis à l'invite, jamais en argument).
   Une fois par fournisseur, **six en tout** : `gmail`, `google_workspace`, `outlook_com`, `microsoft_365`, `yahoo`, `orange`.
+- **Microsoft (`outlook_com`, `microsoft_365`) : l'adresse seule est demandée. Ne pas donner le mot de passe au CRM** (le garder dans un coffre).
+  Aucune lecture automatique : ouvrir la boîte dans un navigateur et saisir ce qui est vraiment vu (`envoi:temoins-journee`). La relève les saute ;
+  l'essai leur est envoyé comme aux autres. Un mot de passe Microsoft déposé auparavant reste en base mais n'est plus utilisé.
 - Poser ensuite `ENVOI_TEMOINS_RELEVE_ACTIF=true`, `ENVOI_RELEVE_ACTIF=true`, `ENVOI_SANTE_ACTIF=true`, puis `recreer`.
   Sans effet tant que `ENVOI_REEL_ACTIF` est faux.
 - Contrôle : `php artisan envoi:temoins-lister <ID_ESPACE>` montre les six témoins. `php artisan envoi:sante` répond « KO : aucun adaptateur

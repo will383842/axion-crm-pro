@@ -422,6 +422,24 @@ test('F9 — au doute : les personnes des entreprises touchées sont fermées au
         ->toBe([Joignabilite::EMAIL_INTERDIT, Joignabilite::SANS_CONTACT, Joignabilite::EMAIL_VALIDE]);
 });
 
+test('F9 — une tâche tuée net ferme ses fiches, et le journal ne cite aucune adresse', function () {
+    $id = rvpFiche($this->ws, 'ZZ TUEE');
+    $voisine = rvpFiche($this->ws, 'ZZ VOISINE');
+    $ailleurs = rvpFiche(F::espace('zz-tuee-ailleurs'), 'ZZ AILLEURS');
+    $dit = [];
+    Log::listen(function ($m) use (&$dit): void {
+        $dit[] = $m->message . json_encode($m->context);
+    });
+    Queue::fake();
+    (new RecalculerJoignabiliteJob(RecalculerJoignabiliteJob::DEJA_TROUVEES, [(string) $id, (string) $ailleurs]))->pourEspace($this->ws)->failed(new RuntimeException('contact@zz-tuee.example.test'));
+    (new RecalculerJoignabiliteJob('adresses', ['contact@zz-voisine.example.test']))->pourEspace($this->ws)->failed(new RuntimeException('contact@zz-voisine.example.test'));
+
+    expect(array_map(rvpEtat(...), [$id, $voisine, $ailleurs]))->toBe([Joignabilite::EMAIL_INTERDIT, Joignabilite::EMAIL_NON_VERIFIE, Joignabilite::EMAIL_NON_VERIFIE])
+        ->and($dit)->toHaveCount(2)
+        ->and(implode(' ', $dit))->not->toContain('example.test');
+    Queue::assertNothingPushed();
+});
+
 test('F9 — la charge en file est chiffrée, et le registre des tâches échouées ne porte aucune adresse', function () {
     DB::statement('CREATE TABLE zz_jobs (id bigserial PRIMARY KEY, queue text, payload text, attempts int, reserved_at int, available_at int, created_at int)');
     DB::statement('CREATE TABLE IF NOT EXISTS failed_jobs (id bigserial PRIMARY KEY, uuid text, connection text, queue text, payload text, exception text, failed_at timestamptz DEFAULT now())');

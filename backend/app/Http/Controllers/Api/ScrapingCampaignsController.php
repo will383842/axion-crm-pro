@@ -72,7 +72,7 @@ class ScrapingCampaignsController extends ApiController
                     WHEN 'failed' THEN 6
                     WHEN 'cancelled' THEN 7
                     ELSE 8 END")
-                ->orderByDesc('created_at');
+                ->orderByDesc('created_at')->orderByDesc('id');
 
             if ($workspaceId !== null) {
                 $query->where('workspace_id', $workspaceId);

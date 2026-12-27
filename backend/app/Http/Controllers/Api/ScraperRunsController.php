@@ -35,7 +35,7 @@ class ScraperRunsController extends ApiController
 
         try {
             $workspaceId = $this->workspaceIdOrNull();
-            $query = ScraperRun::query()->orderByDesc('started_at');
+            $query = ScraperRun::query()->orderByDesc('started_at')->orderByDesc('id');
             if ($workspaceId !== null) {
                 $query->where('workspace_id', $workspaceId);
             }

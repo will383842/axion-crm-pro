@@ -1,0 +1,6 @@
+#!/bin/bash
+# courir 'AAAA-MM-JJ' HH:MM HH:MM [pas en minutes] : avance l'horloge et passe les tâches planifiées à chaque pas
+cd /srv/recette/banc; d=$1; f=$(date -d "$1 $3" +%s); t=$(date -d "$1 $2" +%s)
+while [ $t -le $f ]; do ./heure "$(date -d @$t '+%Y-%m-%d %H:%M')" >/dev/null
+ ./tic envoi:listes-noires:controler envoi:sante envoi:releve-imap envoi:evaluer-freins envoi:verdicts:rafraichir envoi:campagnes:materialiser envoi:retraits:envoyer envoi:cycle > run/passage.txt; sleep 0.6; ./tic envoi:tirer-evenements >> run/passage.txt
+ echo "$(date -d @$t +%H:%M) recus=$(wc -l < donnees/recus.jsonl) $(grep -E 'cycle|sante\]|IMAP|releve-imap|freins' run/passage.txt | grep -vE 'OK \[|0 pause|echecs=0|traités=1 ' | tr '\n' ' ')"; t=$((t+${4:-10}*60)); done

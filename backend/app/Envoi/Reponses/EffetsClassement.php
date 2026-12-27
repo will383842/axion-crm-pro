@@ -8,6 +8,7 @@ use App\Envoi\Imap\InscriptionsDuRetour;
 use App\Envoi\Sequence\Evenement;
 use App\Envoi\Sequence\Inscriptions;
 use App\Envoi\Sequence\LecteurFicheDb;
+use App\Envoi\Sequence\MemeEntreprise;
 use App\Envoi\Sequence\ReportAbsence;
 use Illuminate\Support\Facades\DB;
 
@@ -82,6 +83,37 @@ final class EffetsClassement
         ]);
 
         return $titre;
+    }
+
+    /**
+     * Réponse rattachée ou reliée à la main, classée ou non : les relances attendent, comme pour une réponse reconnue par la relève.
+     * Envois de la conversation (à défaut, de l'adresse) et de la fiche reliée ; puis les collègues de cette fiche. « Absence » :
+     * relances repoussées, rien d'arrêté. Idempotent, ajout seul.
+     *
+     * @param  LigneEffets  $l
+     */
+    public function rattachementManuel(string $ws, object $l, string $classement, ?int $contactId = null): void
+    {
+        $ids = $this->inscriptionsVisees($ws, $l, false);
+        $entreprise = null;
+        if ($contactId !== null) {
+            $ids = array_values(array_unique([...$ids, ...DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('contact_id', $contactId)
+                ->orderBy('id')->pluck('id')->map(fn ($v): string => (string) $v)->all()]));
+            $entreprise = DB::table('contacts')->where('workspace_id', $ws)->where('id', $contactId)->select(['company_id', 'deleted_at'])->value('company_id');
+        }
+        $maintenant = new \DateTimeImmutable('now');
+        if ($classement === 'absence') {
+            (new ReportAbsence)->reporter($ws, $ids, $maintenant);
+
+            return;
+        }
+        $service = $this->inscriptions ?? new Inscriptions(new LecteurFicheDb);
+        foreach ($ids as $id) {
+            $service->evenement($ws, $id, Evenement::REPONSE, $maintenant);
+        }
+        if ($entreprise !== null) {
+            $service->arreterCollegues($ws, MemeEntreprise::de($ws, (int) $entreprise), $maintenant);
+        }
     }
 
     /**

@@ -53,6 +53,7 @@ class MediaController extends ApiController
                 // (index `idx_media_tri_nom`, voir `TriNomMedia`).
                 ->allowedSorts(AllowedSort::custom('name', new TriNomMedia), 'enriched_at', 'created_at', 'media_type')
                 ->defaultSort(AllowedSort::custom('name', new TriNomMedia))
+                ->orderBy('media.id') // départage : une ligne ni répétée ni sautée d'une page à l'autre
                 // Lot 3 — le marqueur `site_media` de la fiche liée : la liste ne
                 // montre plus que des sites VÉRIFIÉS (cf. `avecSiteVerifie`).
                 ->select('media.*')

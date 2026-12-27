@@ -27,6 +27,7 @@ use App\Envoi\Desinscription\RetraitEnvoisEnFileAbsent;
 use App\Envoi\Dns\DepotControlesDns;
 use App\Envoi\Dns\DepotControlesDnsDb;
 use App\Envoi\Dns\ResolveurDnsSysteme;
+use App\Envoi\FeuVert\ListeFeuVert;
 use App\Envoi\Imap\AdresseParEmpreinteCrm;
 use App\Envoi\Imap\FabriqueLecteurs;
 use App\Envoi\Imap\FabriqueLecteursNonFournie;
@@ -119,6 +120,7 @@ class EnvoiServiceProvider extends ServiceProvider
             $app->make(DepotChauffe::class),
             $app->make(CommandeurServeur::class),
             (array) config('envoi.sante'),
+            $app->make(ListeFeuVert::class),
         ));
         $this->app->bind(\App\Envoi\ListesNoires\ResolveurDns::class, static fn (): ResolveurDedie => new ResolveurDedie((string) config('envoi.listes_noires.resolveur')));
         $this->app->singleton(DepotControles::class, DepotControlesDb::class);

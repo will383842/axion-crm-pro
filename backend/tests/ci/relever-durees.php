@@ -3,7 +3,7 @@
 /**
  * Refait tests/ci/durees.json a partir des junit de TOUTES les parts, pour garder des parts equilibrees.
  *
- * Usage (depuis backend/) :  php tests/ci/relever-durees.php junit-1.xml junit-2.xml junit-3.xml junit-4.xml
+ * Usage (depuis backend/) :  php tests/ci/relever-durees.php junit-1.xml … junit-8.xml
  *
  * Les fichiers de 4 s et plus sont ecrits un par un ; la duree moyenne de tous les autres tient sur une ligne, et
  * decouper-suite.php la donne aussi aux fichiers nouveaux.

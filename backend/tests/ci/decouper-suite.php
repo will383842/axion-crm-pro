@@ -44,7 +44,7 @@ function decoupageListerFichiers(string $racineBackend): array
 }
 
 /** Nombre de parts de la CI : le meme que la matrice du job `backend` (garde : tests/Unit/DecoupageSuiteCiTest.php). */
-const DECOUPAGE_PARTS_CI = 4;
+const DECOUPAGE_PARTS_CI = 8;
 
 /** Cle du releve qui porte la duree moyenne des fichiers non releves (les rapides), en secondes. */
 const DECOUPAGE_CLE_MOYENNE = '(moyenne des autres fichiers)';

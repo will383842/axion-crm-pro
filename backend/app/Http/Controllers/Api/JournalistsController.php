@@ -59,6 +59,7 @@ class JournalistsController extends ApiController
                 ->allowedIncludes(...['media'])
                 ->allowedSorts(...['last_name', 'created_at'])
                 ->defaultSort('last_name')
+                ->orderBy('journalists.id') // départage : une ligne ni répétée ni sautée d'une page à l'autre
                 ->select('journalists.*')
                 ->selectRaw(PersonneReelle::conditionSql('journalists') . ' AS personne_reelle')
                 ->paginate($perPage);

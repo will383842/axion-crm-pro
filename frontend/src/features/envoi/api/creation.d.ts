@@ -1100,7 +1100,10 @@ export interface operations {
     };
     lireContexteCreation: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Boîtes choisies (pour le rythme estimé) ; aucune = domaine par défaut. */
+                boites?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -1130,6 +1133,14 @@ export interface operations {
                         /** @example Europe/Paris */
                         fuseau: string;
                         maintenant: components["schemas"]["Horodatage"];
+                        /** @description Ce que les boîtes peuvent envoyer, jour d'envoi après jour d'envoi (chauffe comprise) ; nul sans boîte prête. */
+                        rythme?: {
+                            domaine: string;
+                            /** @description Plafond des 20 prochains jours d'envoi, aujourd'hui compris. */
+                            jours: number[];
+                            /** @description Plafond d'aujourd'hui. */
+                            par_jour: number;
+                        } | null;
                     };
                 };
             };

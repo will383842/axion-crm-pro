@@ -1,7 +1,8 @@
 /** Récapitulatif du brouillon, à droite de l'assistant (en dessous sur téléphone). */
 import { CalendarClock, Mail, Share2, Target, Timer } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { dateCourte, dateDeFin, dateLongue, joursNecessaires } from './outils';
+import { dateCourte, dateLongue } from './outils';
+import { usePlanPrevu } from './rythme';
 import { libelleReseau } from '@/features/origines/libelles';
 import { estReseau, type Saisie } from './saisie';
 
@@ -40,8 +41,7 @@ export function Recapitulatif({
   /** Jour d'envoi réel du premier message (AAAA-MM-JJ), s'il est connu. */
   jourDepart: string | null;
 }) {
-  const jours = restant === null ? 0 : joursNecessaires(restant, saisie.plafond);
-  const fin = jourDepart !== null && jours > 0 ? dateDeFin(jourDepart, jours) : null;
+  const fin = usePlanPrevu(saisie, restant, jourDepart).plan?.fin ?? null;
   return (
     <aside aria-label="Récapitulatif" className="rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-200 md:p-5">
       <div className="mb-2 flex items-center justify-between">

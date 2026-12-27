@@ -897,6 +897,10 @@ class CompaniesController extends ApiController
             'phone' => ['nullable', 'string', 'max:32'],
             'linkedin_url' => ['nullable', 'url', 'max:255', 'not_regex:/\*|%2A/i'], // un lien masqué n'est pas un lien
         ], ['linkedin_url.not_regex' => 'Ce lien est masqué : il ne peut pas être enregistré. Collez l’adresse complète.']);
+        $validated = MasquageCoordonnees::sansRenvoisMasques($validated, ['phone' => $company->getAttribute('phone'), 'linkedin_url' => $company->getAttribute('linkedin_url')]);
+        if (MasquageCoordonnees::porteUnMasque($validated)) {
+            return $this->ok(['error' => 'coordonnee_masquee', 'message' => MasquageCoordonnees::MESSAGE_MASQUE], 422);
+        }
         $company->fill($validated);
         // Synchro console du site ↔ CRM (25/10/2026) — chaque colonne
         // RÉELLEMENT modifiée ici est notée `manual` dans `field_origins`, avec

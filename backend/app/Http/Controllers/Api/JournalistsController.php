@@ -531,7 +531,14 @@ class JournalistsController extends ApiController
         // façon pas être écrit brouille le diagnostic.
         $this->refuserSiVersionPerimee($request, $journalist);
 
-        $data = $request->validated();
+        // Un lien de personne masqué est rendu vide : ce vide renvoyé ne l'efface pas.
+        $data = MasquageCoordonnees::sansRenvoisMasques($request->validated(), [
+            'email' => $journalist->getAttribute('email'), 'phone' => $journalist->getAttribute('phone'),
+            'linkedin_url' => $journalist->getAttribute('linkedin_slug'), 'personne' => true,
+        ]);
+        if (MasquageCoordonnees::porteUnMasque($data)) {
+            return $this->ok(['error' => 'coordonnee_masquee', 'message' => MasquageCoordonnees::MESSAGE_MASQUE], 422);
+        }
 
         if (array_key_exists('linkedin_url', $data)) {
             $slug = $this->resolveSlug($data);

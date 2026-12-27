@@ -183,7 +183,8 @@ final class DepotCampagnes
             }
             try {
                 DB::transaction(function () use ($ws, $id, $vers, $version, $auteur, $motif, $cleIdempotence, $c): void {
-                    $this->ecrire($ws, $id, $version, ['statut' => $vers]);
+                    // Une validation repart de la date saisie : celle d'un « Changer la date » d'avant une annulation ne la remplace pas.
+                    $this->ecrire($ws, $id, $version, ['statut' => $vers] + ($vers === 'programmee' ? ['envoi_prevu_le' => null] : []));
                     DB::table('envoi_campagnes_journal')->insert([
                         'workspace_id' => $ws, 'campagne_id' => $id, 'transition' => $c->statut . '>' . $vers,
                         'auteur' => $auteur, 'motif' => $motif, 'cle_idempotence' => $cleIdempotence,

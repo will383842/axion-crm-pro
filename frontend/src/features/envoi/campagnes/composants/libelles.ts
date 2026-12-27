@@ -39,7 +39,15 @@ export const PHRASES_BLOCAGE: Record<string, string> = {
   domaine_non_regle: 'un domaine d’envoi n’est pas réglé',
   domaine_reserve_clients: 'tous les domaines de prospection sont réservés aux clients',
   sequence_en_pause: 'séquence en pause',
+  domaine_trop_recent: 'le domaine d’envoi est trop récent',
+  reports_passerelle: 'le serveur d’envoi reporte les messages',
+  envois_reportes: 'les messages sont reportés',
 };
+
+/** La campagne attend et repartira seule : elle se dit « retenue » avec sa raison entière, et « Lancer » reste possible. */
+export function estEnAttente(code: string): boolean {
+  return code === 'domaine_trop_recent' || code === 'reports_passerelle' || code === 'envois_reportes';
+}
 
 export const PHRASE_BLOCAGE_GENERIQUE = 'cette campagne ne peut pas partir pour l’instant';
 

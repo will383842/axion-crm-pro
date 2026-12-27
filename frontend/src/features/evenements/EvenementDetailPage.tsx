@@ -16,7 +16,7 @@ import { FicheModifieeAilleurs, QueryErrorState } from "@/components/ui";
 import { api, qualifierErreur } from "@/lib/api";
 import { enteteVersion, estConflitDeVersion } from "@/lib/version";
 import { COMPTEURS_A_TRAITER_KEY } from "@/features/a-traiter/compteurs";
-import { RelanceEnLecture } from "./RelanceEnLecture";
+import { NoteMasquee, RelanceEnLecture } from "./RelanceEnLecture";
 import { useMesPermissions } from "@/lib/permissions";
 
 import type { EvenementResume } from "./EvenementsPage";
@@ -58,6 +58,9 @@ type Fiche = Omit<EvenementResume, "organisateurs"> & {
   source_url: string | null;
   notes: string | null;
   demarche_note: string | null;
+  /** Ce compte ne voit pas la note : elle vaut alors `null`, qu'elle existe (`_presente`) ou non. */
+  demarche_note_masquee?: boolean;
+  demarche_note_presente?: boolean;
   organisateurs: Organisateur[];
     /** t3 — à renvoyer en `If-Match` avec une modification. */
   version?: string | null;
@@ -127,8 +130,11 @@ export function EvenementDetailPage() {
   const form = saisie ?? lue;
 
   const enregistrer = useMutation({
-    mutationFn: async ({ version, ...d }: Saisie) =>
-      (await api.patch<Fiche>(`/evenements/${eventId}/demarche`, d, enteteVersion(version))).data,
+    mutationFn: async ({ version, demarche_note, ...d }: Saisie) => {
+      // Une note masquée n'est pas une note vide : elle ne repart pas.
+      const corps = e?.demarche_note_masquee ? d : { ...d, demarche_note };
+      return (await api.patch<Fiche>(`/evenements/${eventId}/demarche`, corps, enteteVersion(version))).data;
+    },
     onSuccess: (fiche, envoye) => {
       qc.setQueryData(["evenement", eventId], fiche);
       // Ce qui a été tapé pendant l’envoi reste, sur la version qui vient d’être écrite.
@@ -259,7 +265,7 @@ export function EvenementDetailPage() {
                 {libelle(INTERVENTIONS, e.intervention)}
               </Pastille>
             </div>
-            {lectureSeule && <RelanceEnLecture relance={e.prochaine_relance_at} note={e.demarche_note} />}
+            {lectureSeule && <RelanceEnLecture relance={e.prochaine_relance_at} note={e.demarche_note} notePresente={e.demarche_note_presente} />}
             {estConflitDeVersion(enregistrer.error) && (
               <div className="mb-3">
                 <FicheModifieeAilleurs enCours={recharger.isPending} onRecharger={() => recharger.mutate()} />
@@ -312,17 +318,21 @@ export function EvenementDetailPage() {
                     className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
                   />
                 </label>
-                <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
-                  Note (jamais de coordonnées : elles vont sur la fiche contact)
-                  <textarea
-                    value={form.demarche_note ?? ""}
-                    onChange={(ev) => setForm({ ...form, demarche_note: ev.target.value || null })}
-                    rows={4}
-                    maxLength={5000}
-                    className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
-                  />
-                  <AvisCoordonnees texte={form.demarche_note} />
-                </label>
+                {e?.demarche_note_masquee ? (
+                  <NoteMasquee presente={e.demarche_note_presente} />
+                ) : (
+                  <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
+                    Note (jamais de coordonnées : elles vont sur la fiche contact)
+                    <textarea
+                      value={form.demarche_note ?? ""}
+                      onChange={(ev) => setForm({ ...form, demarche_note: ev.target.value || null })}
+                      rows={4}
+                      maxLength={5000}
+                      className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+                    />
+                    <AvisCoordonnees texte={form.demarche_note} />
+                  </label>
+                )}
                 <button
                   type="submit"
                   disabled={enregistrer.isPending}

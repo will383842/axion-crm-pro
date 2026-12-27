@@ -16,6 +16,7 @@ use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
 use App\Envoi\Message\VariablesMessage;
 use App\Envoi\PasserelleLocale;
+use App\Envoi\Reglages\DepotReglages;
 use App\Envoi\Sequence\Sequenceur;
 use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Services\Audiences\SuiviCalcul;
@@ -876,6 +877,8 @@ final class AssistantCreation
         $plafond = $contenu['plafond_jour'] ?? null;
         // Des boîtes d'un même domaine : la capacité est le quota de ce domaine aujourd'hui, lu comme la porte le lit.
         $quota = app(BorneDomaine::class)->pour($ws, (string) $c->boites, now()->toDateTimeImmutable())['quota'] ?? null;
+        // Le même plafond du jour que l'étape 3 (boîtes et domaine en chauffe, espace) : un seul nombre dans tout l'assistant.
+        $quota = $quota === null ? null : (app(BorneDomaine::class)->rythme($ws, $idsBoites, now()->toDateTimeImmutable(), 1)['par_jour'] ?? $quota);
         $capacite = $quota ?? array_sum(array_column($boites['trouvees'], 'limite_jour'));
         $phraseQuota = $quota === null ? '' : ' Ce domaine peut expédier ' . $quota . ' messages par jour aujourd\'hui.';
 
@@ -903,7 +906,7 @@ final class AssistantCreation
                     . ($opposes === 0 ? '.' : ($opposes > 1 ? ' : elles sont écartées de l\'envoi.' : ' : elle est écartée de l\'envoi.'))),
             },
             $c7('lien_desinscription', 'Lien de désinscription présent', 'attention', $nonEvalue),
-            $c7('identite_expediteur', 'Identité de l\'expéditeur', 'attention', $nonEvalue),
+            $c7('identite_expediteur', 'Identité de l\'expéditeur', ...$this->controleIdentite($ws)),
             $c7('boites_pretes', 'Boîtes d\'envoi prêtes', ...$this->controleBoites($ws, $idsBoites, $boites)),
             $c7('domaines_sains', 'Domaines sains', 'attention', $nonEvalue),
             $c7(
@@ -945,6 +948,19 @@ final class AssistantCreation
         }
 
         return ['controles' => $liste, 'bloquants' => count(array_filter($liste, static fn (array $x): bool => $x['etat'] === 'bloquant'))];
+    }
+
+    /**
+     * « attention » et non « bloquant » : la garde qui retient les messages est `SourceExpeditionDb`, au départ.
+     *
+     * @return array{string, string|null}
+     */
+    private function controleIdentite(string $ws): array
+    {
+        $identite = app(DepotReglages::class)->identite($ws);
+        $manque = array_values(array_filter(SourceExpeditionDb::CHAMPS_OBLIGATOIRES, static fn (string $champ): bool => trim((string) $identite[$champ]) === '', ARRAY_FILTER_USE_KEY));
+
+        return $manque === [] ? ['ok', null] : ['attention', 'Il manque ' . implode(', ', $manque) . ' : rien ne partira tant que la page « Identité de l\'expéditeur » n\'est pas complétée.'];
     }
 
     /** Une simple alerte ne fait jamais échouer l'écran : toute panne devient une phrase prudente. Transaction à part : une erreur SQL n'annule qu'elle. */

@@ -71,7 +71,7 @@ for (const [nom, largeur, geste] of [['1280 px, au clavier', 1280, auClavier], [
     await page.keyboard.type(code);
     await geste(page, bouton('Valider et programmer'));
     await expect(page.getByText('Campagne programmée')).toBeVisible();
-    await geste(page, page.getByRole('link', { name: 'Voir la campagne' }));
+    await geste(page, page.getByRole('link', { name: 'Ouvrir la campagne pour la lancer' }));
 
     await expect(page.getByRole('heading', { level: 1, name: 'Campagne salon-artisans-2026' })).toBeVisible();
     await expect(page.getByTestId('bandeau-envoi-ferme')).toHaveText('Envoi réel fermé : rien ne part.');

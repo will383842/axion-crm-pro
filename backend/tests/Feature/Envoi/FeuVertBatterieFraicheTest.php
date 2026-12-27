@@ -207,3 +207,16 @@ test('décision : « accorde » sur batterie de 16 minutes ⇒ 409 sans ligne ; 
         ->and(DB::table('envoi_feu_vert_decisions')->where('workspace_id', $ws)->count())->toBe(1);
 
 });
+
+test('D5 : un contrôle en échec ne rafraîchit rien (listes « non fiable », DNS pas prêt)', function (string $conn) {
+    fbfScenario($conn, function (string $conn, Closure $espace): void {
+        foreach (['listes', 'dns'] as $echec) {
+            $ws = $espace();
+            fbfPoser($ws, $echec === 'dns' ? 30 : 1, $echec === 'listes' ? 30 : 1);
+            fbfSur('pgsql_owner', fn () => $echec === 'dns'
+                ? DB::statement("INSERT INTO envoi_controles_dns (workspace_id, domaine, controle_le, pret, pause) VALUES (?, 'a.example.test', now(), false, false)", [$ws])
+                : DB::statement("INSERT INTO envoi_controles_listes (workspace_id, type, ressource, statut, zone, pause, controle_le) VALUES (?, 'domaine', 'a.example.test', 'non_fiable', 'z.example.test', false, now())", [$ws]));
+            expect(fbfPoint($conn, $ws)->fait)->toBeFalse($echec);
+        }
+    });
+})->with('connexions');

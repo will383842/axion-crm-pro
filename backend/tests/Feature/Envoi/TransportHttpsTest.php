@@ -1,5 +1,6 @@
 <?php
 
+use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Contrat\EtatMessage;
 use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Contrat\NatureReport;
@@ -164,8 +165,9 @@ test('2d. 503 d’attente (pause, sources, indisponible, injection en cours) : r
     expect($kumo->injecter(httpsMessage($this->ws))->accepte)->toBeTrue();
 })->with(['espace_en_pause', 'source_requise', 'sources_invalides', 'indisponible', 'injection_en_cours']);
 
-test('2e. attente qui demande un humain : UNE alerte regroupée par espace et par cause, pas une par destinataire', function (string $erreur, int $attendu) {
+test('2e. attente qui demande un humain : UNE alerte regroupée par espace et par cause, pas une par destinataire', function (string $erreur, int $attendu, ?Closure $pauseLocale = null) {
     httpsOuvrir();
+    $pauseLocale !== null && $pauseLocale($this->ws);
     $alertes = new class implements EmetteurAlerteSante
     {
         /** @var list<array{string, string, Constat}> */
@@ -200,7 +202,9 @@ test('2e. attente qui demande un humain : UNE alerte regroupée par espace et pa
     ['injection_en_cours', 1],
     ['source_requise', 1],
     ['sources_invalides', 1],
-    ['espace_en_pause', 0], // pause voulue : personne à prévenir
+    'pause voulue : personne à prévenir' => ['espace_en_pause', 0, fn (string $ws) => (new DepotChauffe)->ouvrirPause($ws, 'plaintes_arret', null, new DateTimeImmutable)],
+    'pause du serveur seul, aucune pause locale' => ['espace_en_pause', 1],
+    'une pause d’une seule messagerie n’explique pas celle du serveur' => ['espace_en_pause', 1, fn (string $ws) => (new DepotChauffe)->ouvrirPause($ws, 'indesirable', 'gmail', new DateTimeImmutable)],
 ]);
 
 test('2f. alerte d’attente en panne (cache ou émetteur) : toujours un report d’ATTENTE, jamais une issue incertaine', function (string $panne) {

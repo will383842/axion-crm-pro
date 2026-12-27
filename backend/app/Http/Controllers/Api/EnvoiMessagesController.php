@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Envoi\Campagnes\BorneDomaine;
 use App\Envoi\Campagnes\ConstructionRefusee;
 use App\Envoi\Campagnes\PlanSequence;
 use App\Envoi\Campagnes\RaisonBlocage;
@@ -127,10 +128,14 @@ class EnvoiMessagesController extends ApiController
         return $this->erreur('non_disponible', 'La suggestion par intelligence artificielle n’est pas ouverte : elle a un coût et confierait des données à un tiers. Rédigez la séquence vous-même.', 501);
     }
 
-    public function contexte(): JsonResponse
+    public function contexte(Request $request, BorneDomaine $borne): JsonResponse
     {
+        $ws = (string) WorkspaceContext::current();
+        $boites = array_values(array_filter((array) $request->query('boites', []), static fn (mixed $id): bool => is_string($id) && Str::isUuid($id)));
+
         return response()->json(['maintenant' => now()->utc()->toIso8601String(), 'fuseau' => (string) config('app.timezone'), 'capacites' => $this->capacites(),
-            'champs' => VariablesMessage::pourEcran(), 'corps_propose' => VariablesMessage::corpsPropose()]);
+            'champs' => VariablesMessage::pourEcran(), 'corps_propose' => VariablesMessage::corpsPropose(),
+            'rythme' => $ws === '' ? null : $borne->rythme($ws, array_slice($boites, 0, 50), now()->toDateTimeImmutable())]);
     }
 
     /** `ab` n'est vrai que si la sonde n'est refusée par AUCUN motif : tout refus (objet_b ou autre) laisse `ab` faux. */

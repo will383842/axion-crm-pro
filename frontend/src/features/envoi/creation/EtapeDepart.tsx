@@ -3,7 +3,8 @@ import { useEffect } from 'react';
 import { Button, Skeleton } from '@/components/ui';
 import { Bloc, BoutonRaisonne, CHAMP, Puces } from './composants';
 import { useBoites, useContexte, type BoiteChoix } from './api';
-import { ajouterJours, dateCourte, dateDeFin, FENETRES, jourDeParis, joursNecessaires, pluriel } from './outils';
+import { ajouterJours, dateCourte, FENETRES, jourDeParis, pluriel } from './outils';
+import { usePlanPrevu } from './rythme';
 import { capacitesDe, DOMAINE_SANS_BOITE, domaineSansBoite, type Saisie } from './saisie';
 
 const MOT_STATUT: Record<BoiteChoix['statut'], string> = {
@@ -70,9 +71,10 @@ export function EtapeDepart({
       : capacite !== null && saisie.plafond > capacite
         ? `Ce plafond dépasse la capacité des boîtes : ${capacite} par jour au plus.`
         : null;
-  const jours = plafondFautif === null ? joursNecessaires(restant, saisie.plafond) : 0;
   const depart = saisie.depart === 'immediat' ? (aujourdhui ?? '') : saisie.jour;
-  const fin = depart !== '' && jours > 0 ? dateDeFin(depart, jours) : null;
+  const { parJour, plan } = usePlanPrevu(saisie, restant, plafondFautif === null && depart !== '' ? depart : null);
+  const jours = plan?.jours ?? 0;
+  const fin = plan?.fin ?? null;
   const blocage = boites.isPending
     ? 'Lecture des boîtes d’envoi…'
     : domaineSansBoite(saisie)
@@ -130,7 +132,7 @@ export function EtapeDepart({
           </div>
         </div>
       ) : (
-        <p className="mt-3 text-sm text-slate-600">Le départ a lieu après la validation par code e-mail, quelques minutes plus tard (le temps d’annuler).</p>
+        <p className="mt-3 text-sm text-slate-600">Après la validation par code e-mail, la campagne est « Programmée, à lancer » : elle part quand vous cliquez « Lancer ».</p>
       )}
 
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -206,8 +208,8 @@ export function EtapeDepart({
 
       <dl className="mt-4 grid grid-cols-3 gap-3 text-center">
         <div className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
-          <dd className="text-lg font-semibold text-slate-900">{saisie.plafond}</dd>
-          <dt className="text-xs text-slate-600">par jour</dt>
+          <dd className="text-lg font-semibold text-slate-900">{parJour ?? '—'}</dd>
+          <dt className="text-xs text-slate-600">par jour au plus</dt>
         </div>
         <div className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
           <dd className="text-lg font-semibold text-slate-900">{jours > 0 ? pluriel(jours, 'jour', 'jours') : '—'}</dd>
@@ -215,7 +217,7 @@ export function EtapeDepart({
         </div>
         <div className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
           <dd className="text-lg font-semibold text-slate-900">{fin ? dateCourte(fin) : '—'}</dd>
-          <dt className="text-xs text-slate-600">fin prévue</dt>
+          <dt className="text-xs text-slate-600">fin prévue, relances comprises</dt>
         </div>
       </dl>
 

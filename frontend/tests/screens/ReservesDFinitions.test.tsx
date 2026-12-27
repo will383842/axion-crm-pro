@@ -2,8 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useQuery } from '@tanstack/react-query';
-import { isRedirect } from '@tanstack/react-router';
+import { QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { RouterProvider, createMemoryHistory, createRouter, type AnyRoute, type AnyRouter } from '@tanstack/react-router';
 import { Toaster } from 'sonner';
 
 import { routeTree } from '@/app/routeTree';
@@ -12,8 +12,9 @@ import { SegmentContactsCarte } from '@/features/audiences/SegmentContactsCarte'
 import { FranceCoverageMap } from '@/features/coverage/FranceCoverageMap';
 import { AuditLogsPage } from '@/features/rgpd/AuditLogsPage';
 import { api } from '@/lib/api';
-import { renderScreen } from '../helpers/renderScreen';
+import { createTestQueryClient, renderScreen } from '../helpers/renderScreen';
 import { apiUrl, getJson, getStatus, http, HttpResponse } from '../msw/handlers';
+import { server } from '../msw/server';
 
 const carte = vi.hoisted((): { ecouteurs: Record<string, (e: unknown) => void> } => ({ ecouteurs: {} }));
 vi.mock('maplibre-gl', () => {
@@ -80,38 +81,83 @@ describe('carte de France : fond absent', () => {
 });
 
 describe('/login quand on est déjà connecté', () => {
-  type Route = { options?: { path?: string; beforeLoad?: () => unknown }; children?: unknown };
-  const toutes = (n: unknown): Route[] => {
-    const r = n as Route;
-    const e = r?.children;
-    const sous = Array.isArray(e) ? e : e && typeof e === 'object' ? Object.values(e) : [];
-    return [...(r?.options ? [r] : []), ...sous.flatMap(toutes)];
-  };
-  const ouvrir = async (): Promise<string | null> => {
-    try {
-      await toutes(routeTree).find((r) => r.options?.path === '/login')?.options?.beforeLoad?.();
-      return null;
-    } catch (e) {
-      if (isRedirect(e)) return (e as unknown as { options: { to: string } }).options.to;
-      throw e;
-    }
-  };
   const moi = getJson('/auth/me', { user: { id: 'u1' }, roles: ['owner'] });
+  const complete = getJson('/config/features', { console_v2: true });
+  const dormir = () => act(() => new Promise<void>((r) => { setTimeout(r, 200); }));
 
-  it('session complète : renvoi à l’accueil', async () => {
-    const { server } = await import('../msw/server');
-    server.use(moi, getJson('/config/features', { console_v2: true }));
-    expect(await ouvrir()).toBe('/');
+  /** Le vrai arbre de routes, ouvert sur `/login`. */
+  const ouvrir = () => {
+    const queryClient = createTestQueryClient();
+    const router: AnyRouter = createRouter({ routeTree: routeTree as AnyRoute, history: createMemoryHistory({ initialEntries: ['/login'] }), context: { queryClient } });
+    void router.load();
+    render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>);
+    return router;
+  };
+
+  /** « /auth/me » ne répond qu'à l'appel de `repondre` : serveur lent. `relu` dit que la vérification est allée au bout. */
+  const lent = () => {
+    let repondre = () => {};
+    const attente = new Promise<void>((ok) => { repondre = ok; });
+    let relu = false;
+    server.use(
+      http.get(apiUrl('/auth/me'), async () => { await attente; return HttpResponse.json({ user: { id: 'u1' }, roles: ['owner'] }); }),
+      http.get(apiUrl('/config/features'), () => { relu = true; return HttpResponse.json({ console_v2: true }); }),
+    );
+    return { repondre: async () => { act(() => { repondre(); }); await waitFor(() => { expect(relu).toBe(true); }); await dormir(); } };
+  };
+
+  const adresse = () => screen.findByLabelText('Adresse e-mail');
+
+  it('serveur lent : le formulaire est là tout de suite, puis l’accueil si la session est complète', async () => {
+    const serveur = lent();
+    const router = ouvrir();
+    expect(await adresse()).toBeEnabled();
+    await serveur.repondre();
+    await waitFor(() => { expect(router.state.location.pathname).toBe('/'); });
   });
 
   it.each([
-    ['pas de session', [getStatus('/auth/me', 401)]],
-    ['double authentification en attente', [moi, getStatus('/config/features', 403)]],
-    ['serveur en panne', [getStatus('/auth/me', 500)]],
-  ])('%s : le formulaire reste', async (_cas, handlers) => {
-    const { server } = await import('../msw/server');
+    ['une adresse tapée', async () => { await userEvent.type(await adresse(), 'zz@example.test'); }],
+    ['un mot de passe tapé', async () => { await userEvent.type(await screen.findByLabelText('Mot de passe'), 'zz'); }],
+    ['une case décochée', async () => { await userEvent.click(await screen.findByRole('checkbox', { name: /Se souvenir de moi/ })); }],
+  ])('saisie commencée (%s) : la session reconnue ensuite ne l’efface pas', async (_cas, saisir) => {
+    const serveur = lent();
+    const router = ouvrir();
+    await saisir();
+    const avant = [...document.querySelectorAll('input')].map((i) => [i.value, i.checked]);
+    await serveur.repondre();
+    expect(router.state.location.pathname).toBe('/login');
+    expect([...document.querySelectorAll('input')].map((i) => [i.value, i.checked])).toEqual(avant);
+  });
+
+  it('envoi en cours, sans frappe (rempli par le navigateur) : il n’est pas interrompu', async () => {
+    const serveur = lent();
+    let repondre = () => {};
+    let envois = 0;
+    server.use(http.post(apiUrl('/auth/login'), async () => { envois += 1; await new Promise<void>((ok) => { repondre = ok; }); return HttpResponse.json({ message: 'auth.failed' }, { status: 422 }); }));
+    const router = ouvrir();
+    fireEvent.submit((await adresse()).closest('form')!);
+    await waitFor(() => { expect(envois).toBe(1); });
+    await serveur.repondre();
+    expect(router.state.location.pathname).toBe('/login');
+    act(() => { repondre(); });
+    expect(await screen.findByRole('alert')).toHaveTextContent('mot de passe incorrect');
+  });
+
+  it.each([
+    ['pas de session', [getStatus('/auth/me', 401), complete]],
+    ['double authentification en attente (« Retour à la connexion »)', [moi, getStatus('/config/features', 403)]],
+    ['serveur en panne', [getStatus('/auth/me', 500), complete]],
+    ['serveur injoignable', [http.get(apiUrl('/auth/me'), () => HttpResponse.error()), complete]],
+    ['droits en panne', [moi, getStatus('/config/features', 500)]],
+  ])('%s : le formulaire reste et se remplit', async (_cas, handlers) => {
     server.use(...handlers);
-    expect(await ouvrir()).toBeNull();
+    const router = ouvrir();
+    await adresse();
+    await dormir();
+    expect(router.state.location.pathname).toBe('/login');
+    await userEvent.type(screen.getByLabelText('Adresse e-mail'), 'zz@example.test');
+    expect(screen.getByLabelText('Adresse e-mail')).toHaveValue('zz@example.test');
   });
 });
 

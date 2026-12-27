@@ -25,7 +25,8 @@ vi.mock('@tanstack/react-router', () => ({
 const { MenuDeuxNiveaux } = await import('@/components/layout/MenuDeuxNiveaux');
 
 const TOUT_OUVERT = { ...DRAPEAUX_FERMES, console_v2: true, vivier: true, linkedin: true, envoi: true, apporteurs_reseau: true, owner: true };
-const TOUS_LES_DROITS = new Set(['companies.view', 'scraping.run', 'workspaces.manage', 'users.manage', 'contacts.view_pii', 'audit.view']);
+// Filet modifié : pourquoi — « Demandes RGPD » demande `rgpd.view`, droit du serveur : il manquait à « tous les droits ».
+const TOUS_LES_DROITS = new Set(['companies.view', 'rgpd.view', 'scraping.run', 'workspaces.manage', 'users.manage', 'contacts.view_pii', 'audit.view']);
 const rubriques = (d = TOUT_OUVERT, p: ReadonlySet<string> | undefined = TOUS_LES_DROITS) => construireRubriques(d, p);
 const libelles = (id: string) => rubriques().find((r) => r.id === id)?.entrees.map((e) => e.label);
 

@@ -167,7 +167,8 @@ clés sont obligatoires, aucune autre n'est admise ; les nombres sont des entier
 - tout hôte cité dans le **pied de message** (identité et bloc d'information, écran « Réglages → Identité ») : un seul oubli bloque tous les messages ;
 - les hôtes des liens et images des campagnes. Un lien autorisé dans le CRM (« Autoriser ces liens ») reste sans effet tant que son hôte n'est pas ici.
 
-Plafonds : **supérieurs ou égaux** à ceux du CRM (`ENVOI_PLAFOND_JOUR`, `ENVOI_PLAFOND_GLOBAL_JOUR`), qui doivent freiner les premiers.
+Plafonds : **supérieurs ou égaux** à ceux du CRM (`ENVOI_PLAFOND_JOUR`, `ENVOI_PLAFOND_GLOBAL_JOUR`, ce dernier ne pouvant dépasser
+`ENVOI_PLAFOND_GLOBAL_BORNE`), qui doivent freiner les premiers.
 Atteindre un plafond du serveur met l'espace en **pause** jusqu'à un geste humain. Dépasser `debit_minute` ne met rien en pause : le CRM
 réessaie après le délai demandé par le serveur (60 secondes), et donne une alerte par heure au plus.
 
@@ -585,6 +586,16 @@ rouge. Dans cet ordre :
 
 Retour arrière : remettre `ENVOI_CHAUFFE_PALIER_MAX=3` rend les plafonds d'origine. Les freins ne changent à aucun palier.
 
+**Revenir aussi sur le plafond global** (`ENVOI_PLAFOND_GLOBAL_JOUR` et `ENVOI_PLAFOND_GLOBAL_BORNE`, tous espaces) : noter
+les deux valeurs **avant** de les changer. Au retour, baisser `ENVOI_PLAFOND_GLOBAL_JOUR` d'abord, la borne ensuite, puis
+`recreer` : si `ENVOI_PLAFOND_GLOBAL_JOUR` dépasse la borne (5000 au plus, même si la borne écrite est plus haute) ou est
+négatif, **chaque** message est refusé. Si l'ancienne valeur notée ne convient pas, ne pas la recopier :
+- `ENVOI_PLAFOND_GLOBAL_JOUR` illisible (vide, ou du texte) : elle est lue `0`, rien ne partait. Écrire `0` pour rester à
+  l'arrêt, ou `20` (la valeur par défaut) pour reprendre : c'est alors un envoi qui redémarre ;
+- `ENVOI_PLAFOND_GLOBAL_JOUR` au-dessus de la borne : tout était refusé. Écrire au plus la borne (`300` si
+  `ENVOI_PLAFOND_GLOBAL_BORNE` n'est pas posée) ;
+- `ENVOI_PLAFOND_GLOBAL_BORNE` illisible : elle vaut alors 1. Écrire `300` (la valeur par défaut).
+
 ## Changer le plafond dur quotidien d'un espace
 
 C'est le maximum de messages par jour et par espace que **la base** accepte (réglage `plafond.dur_max`) : 300 tant que
@@ -665,6 +676,9 @@ requête ci-dessus. Après une restauration de la base, relire la valeur : elle 
 1. Si `ENVOI_PLAFOND_JOUR` dépasse 300 et la valeur à remettre : le baisser d'abord, puis `recreer` (sinon plus rien ne
    part).
 2. Rejouer la requête « Changer » avec la valeur notée avant ; s'il n'y en avait aucune, avec `300` (même effet).
+   Si la requête la refuse (`INSERT 0 0` : la valeur relevée **reste en place**), écrire ce que la base appliquait :
+   - au-dessus de la butée (1 à 5 chiffres, plus de 5000) : `5000` ; précédée de zéros : la même sans les zéros ;
+   - illisible (texte, vide, `0`, 6 chiffres ou plus) : `300`.
 3. Contrôler comme ci-dessus.
 
 ## Revenir aux témoins (à tout moment)

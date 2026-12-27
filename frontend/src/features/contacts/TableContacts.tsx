@@ -24,7 +24,7 @@ export function joignable(c: HubCompany): string {
   const tel = contacts.some((p) => p.phone !== null && p.phone !== '' && (p.etat_telephone ?? 'ouvert') === 'ouvert');
   if (mail && tel) return 'E-mail et téléphone';
   if (mail) return 'E-mail';
-  if (tel) return 'Téléphone';
+  if (tel) return c.etat_email === 'inconnu' ? 'Téléphone ; oppositions e-mail illisibles' : 'Téléphone';
   if (c.etat_email === 'oppose') return 'E-mail interdit';
   if (c.etat_email === 'inconnu') return 'Oppositions illisibles';
   return 'Aucune coordonnée';

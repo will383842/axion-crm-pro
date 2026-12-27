@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { screen } from '@testing-library/react';
+import { ContactsListPage } from '@/features/contacts/ContactsListPage';
 import { joignable } from '@/features/contacts/TableContacts';
 import { CanauxFiche } from '@/features/crm-console/fiche/CanauxFiche';
 import { libelleContactabilite } from '@/features/federations/libelles';
@@ -25,7 +26,18 @@ describe('F2 — colonne « Joignable »', () => {
     expect(joignable(fiche('inconnu'))).toBe('Oppositions illisibles');
     expect(joignable(fiche('oppose', '0199000000'))).toBe('Téléphone');
     expect(joignable(fiche('ouvert', '0199000000'))).toBe('E-mail et téléphone');
+    expect(joignable(fiche('inconnu', '0199000000'))).toBe('Téléphone ; oppositions e-mail illisibles');
   });
+});
+
+it('F2 — liste des personnes : « e-mail interdit » coupe le lien « mailto: », même sans opposition d’adresse', async () => {
+  const data = [
+    { id: 1, last_name: 'ZZ INTERDIT', email: 'interdit@example.test', joignabilite: 'email_interdit' },
+    { id: 2, last_name: 'ZZ LIBRE', email: 'libre@example.test', joignabilite: 'email_valide' },
+  ];
+  await renderScreen(<ContactsListPage />, { path: '/contacts', handlers: [getJson('/contacts', { data, meta: { total: 2 } })] });
+  expect((await screen.findByText('libre@example.test')).closest('a')).toHaveAttribute('href', 'mailto:libre@example.test');
+  expect(screen.getByText('interdit@example.test').closest('a')).not.toHaveAttribute('href');
 });
 
 it('F2 — fédération : « E-mail vérifié » cède au refus', () => {

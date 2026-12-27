@@ -34,9 +34,20 @@ final class RecalculCible
     }
 
     /** L'adresse n'est connue que par son empreinte (lien de désinscription). */
-    public static function empreinte(string $espace, string $empreinte): void
+    public static function empreinte(string $empreinte): void
     {
-        self::demander('empreintes', [$empreinte], $espace);
+        self::empreintes([$empreinte]);
+    }
+
+    /**
+     * Comme {@see adresses()}, dans chaque espace. Celui qui retrouve l'adresse la redemande partout, en clair : une entreprise d'un autre espace
+     * peut ne la porter qu'en adresse générale, que l'empreinte ne trouve pas.
+     *
+     * @param  array<string>  $empreintes
+     */
+    public static function empreintes(array $empreintes): void
+    {
+        self::demander('empreintes', $empreintes);
     }
 
     /** @param  array<string>  $sirens */
@@ -123,17 +134,27 @@ final class RecalculCible
             'sirens' => self::avecLesMemesAdresses($ws, DB::table('companies')->where('workspace_id', $ws)->whereIn('siren', $valeurs)->whereNull('deleted_at')->pluck('id')->all()),
             'adresses' => self::porteuses($ws, $valeurs),
             'personnes' => self::porteuses($ws, DB::table('personnes')->where('workspace_id', $ws)->whereIn('id', $valeurs)->whereNotNull('email')->pluck('email')->all()),
-            'empreintes' => [
-                ...self::porteuses($ws, [...array_values(AdresseParEmpreinteCrm::trouverLot($ws, $valeurs)),
-                    ...DB::table('personnes')->where('workspace_id', $ws)->whereIn('email_hash', $valeurs)->whereNotNull('email')->pluck('email')->all()]),
-                ...DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('empreinte_adresse', $valeurs)->distinct()->pluck('entreprise_id')->all(),
-            ],
+            'empreintes' => self::auxEmpreintes($ws, $valeurs),
             'domaines' => self::auxDomaines($ws, $valeurs),
             'profils' => self::avecLesMemesAdresses($ws, self::auxProfils($ws, $valeurs)),
             default => throw new \LogicException('Genre inconnu : ' . $genre),
         };
 
         return array_values(array_unique(array_map(intval(...), $ids)));
+    }
+
+    /**
+     * Les adresses retrouvées ici repartent par {@see adresses()} ; rendues tout de suite, les seules inscriptions d'envoi.
+     *
+     * @param  list<string>  $empreintes
+     * @return array<mixed>
+     */
+    private static function auxEmpreintes(string $ws, array $empreintes): array
+    {
+        self::adresses(array_map(strval(...), [...array_values(AdresseParEmpreinteCrm::trouverLot($ws, $empreintes)),
+            ...DB::table('personnes')->where('workspace_id', $ws)->whereIn('email_hash', $empreintes)->whereNotNull('email')->pluck('email')->all()]));
+
+        return DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('empreinte_adresse', $empreintes)->distinct()->pluck('entreprise_id')->all();
     }
 
     /**

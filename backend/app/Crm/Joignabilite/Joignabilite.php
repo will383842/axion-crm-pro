@@ -324,8 +324,10 @@ final class Joignabilite
     public static function etatsEmail(string $workspaceId, iterable $fiches): array
     {
         $copies = new Fiches; // `fermerFiches` vide les modèles qu'on lui donne
+        // Sans les téléphones : seul l'e-mail est demandé, leurs oppositions ne sont pas lues.
+        $sansNumero = static fn (Company|Contact $m) => (clone $m)->setAttribute('phone', null);
         foreach ($fiches as $f) {
-            $copies->push((clone $f)->setRelation('contacts', $f->contacts->map(static fn (Contact $c): Contact => clone $c)));
+            $copies->push($sansNumero($f)->setRelation('contacts', $f->contacts->map($sansNumero)));
         }
         $aUneAdresse = static fn (Company $f): bool => self::renseigne($f->email_generic) || $f->contacts->contains(static fn ($c): bool => self::renseigne($c->email));
         $copies = $copies->filter($aUneAdresse)->values();
@@ -585,7 +587,7 @@ final class Joignabilite
     }
 
     /**
-     * Le calcul a échoué : celles de ces fiches qui sont dites joignables sont dites interdites, en attendant qu'il passe.
+     * Le calcul a échoué : celles de ces fiches et de leurs personnes qui sont dites joignables sont dites interdites, en attendant qu'il passe.
      *
      * @param  list<int>  $ids
      */
@@ -594,8 +596,10 @@ final class Joignabilite
         DB::transaction(static function () use ($workspaceId, $ids): void {
             DB::statement("SET LOCAL lock_timeout = '5s'");
             DB::statement("SET LOCAL app.conserver_updated_at = 'on'");
-            DB::table('companies')->where('workspace_id', $workspaceId)->whereIntegerInRaw('id', $ids)->whereNull('deleted_at')
-                ->whereIn('joignabilite', self::JOIGNABLES)->update(['joignabilite' => self::EMAIL_INTERDIT]);
+            foreach (['companies' => 'id', 'contacts' => 'company_id'] as $table => $cle) {
+                DB::table($table)->where('workspace_id', $workspaceId)->whereIntegerInRaw($cle, $ids)->whereNull('deleted_at')
+                    ->whereIn('joignabilite', self::JOIGNABLES)->update(['joignabilite' => self::EMAIL_INTERDIT]);
+            }
         });
     }
 

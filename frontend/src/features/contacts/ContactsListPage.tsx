@@ -377,8 +377,12 @@ export function ContactsListPage() {
                     {c.email ? (
                       <div className="flex flex-col gap-1">
                         <a
-                          href={c.opposition?.opposee === true ? undefined : `mailto:${c.email}`}
-                          className={`inline-flex items-center gap-1.5 truncate text-slate-900 dark:text-slate-200 ${c.opposition?.opposee === true ? '' : 'hover:underline'}`}
+                          href={
+                            c.opposition?.opposee === true || c.joignabilite === 'email_interdit'
+                              ? undefined
+                              : `mailto:${c.email}`
+                          }
+                          className={`inline-flex items-center gap-1.5 truncate text-slate-900 dark:text-slate-200 ${c.opposition?.opposee === true || c.joignabilite === 'email_interdit' ? '' : 'hover:underline'}`}
                         >
                           <Mail className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                           <span className="truncate">{c.email}</span>

@@ -83,7 +83,7 @@ final class EnregistrerOpposition
                     ListeSuppression::inscrireEmpreinte($empreinte, ListeSuppression::MANUEL, 'desinscription_lien', $portee, ['canal' => $canal]);
                 }
                 $this->dedup->addOptOutParEmpreinte($empreinte, null, 'desinscription_lien', 'unsubscribe', [$portee]);
-                RecalculCible::empreinte($workspaceId, $empreinte);
+                RecalculCible::empreinte($empreinte);
                 if ($portee === 'reseau') {
                     // Même transaction que le changement ; un échec ne la défait pas, `TerminerEffetsOpposition` reprend.
                     (new OppositionSortante)->signalerSansBloquer($empreinte, $portee, 'desinscription_lien', $canal);

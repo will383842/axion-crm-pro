@@ -17,12 +17,16 @@ use App\Envoi\Desinscription\EnregistrerOpposition;
 use App\Envoi\Desinscription\OpposerAdresse;
 use App\Exceptions\ErreurDeLaBase;
 use App\Jobs\RecalculerJoignabiliteJob;
+use App\Models\Company;
 use App\Models\User;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Queue\Events\JobFailed;
+use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -324,4 +328,93 @@ test('F9 — mise à l’écart d’une personne : rien n’est lu pour le recal
 
     expect(array_filter($lues, static fn (string $q): bool => str_starts_with($q, 'select "') && preg_match('/from "(contacts|personnes)"/', $q) === 1))->toBe([])
         ->and(rvpEtat($id))->toBe(Joignabilite::EMAIL_INTERDIT);
+});
+
+// ── Dernière reprise ────────────────────────────────────────────────────────
+
+test('F9 — refus par empreinte : recalcul dans chaque espace, adresse générale d’une entreprise d’un autre espace comprise', function () {
+    $ici = F::fiche($this->ws, 'ZZ ICI', ['joignabilite' => Joignabilite::EMAIL_NON_VERIFIE]);
+    F::contact($this->ws, $ici, 'Ada', 'A', ['email' => 'ada@zz-deux.example.test']);
+    $ailleurs = F::espace('zz-second');
+    $generale = rvpFiche($ailleurs, 'ZZ GENERALE', ['email_generic' => 'ada@zz-deux.example.test']);
+    WorkspaceContext::run($this->ws, fn () => app(OpposerAdresse::class)->executer($this->ws, ListeSuppression::empreinte('ada@zz-deux.example.test'), EnregistrerOpposition::CANAL_PAGE));
+
+    expect(rvpEtat($ici))->toBe(Joignabilite::EMAIL_INTERDIT)->and(rvpEtat($generale))->toBe(Joignabilite::EMAIL_INTERDIT);
+});
+
+test('F2 — liste des personnes : « ne pas démarcher » et profil LinkedIn opposé sont dits « e-mail interdit » sans attendre le recalcul', function () {
+    Queue::fake();
+    $orga = F::fiche($this->ws, 'ZZ NPD', ['siren' => '941000903']);
+    F::contact($this->ws, $orga, 'Ada', 'Npd', ['email' => 'ada@zz-npd.example.test', 'joignabilite' => Joignabilite::EMAIL_VALIDE]);
+    $profil = F::fiche($this->ws, 'ZZ LINKEDIN');
+    F::contact($this->ws, $profil, 'Ada', 'Profil', ['email' => 'ada@zz-linkedin.example.test', 'linkedin_url' => 'https://www.linkedin.com/in/zz-ada-fictive/', 'joignabilite' => Joignabilite::EMAIL_VALIDE]);
+    $libre = F::fiche($this->ws, 'ZZ LIBRE');
+    F::contact($this->ws, $libre, 'Ada', 'Libre', ['email' => 'ada@zz-libre.example.test', 'joignabilite' => Joignabilite::EMAIL_VALIDE]);
+    WorkspaceContext::run($this->ws, function (): void {
+        DB::insert('INSERT INTO entreprises_ne_pas_demarcher (workspace_id, siren, empreinte, origine) VALUES (?, ?, ?, ?)', [$this->ws, '941000903', NePasDemarcher::empreinte('941000903', null, null), 'stop']);
+        (new RegistreOppositionLinkedin)->inscrire($this->ws, 'https://www.linkedin.com/in/zz-ada-fictive', 'test', 'test', 'manuel');
+    });
+
+    expect(array_column($this->getJson('/api/v1/contacts')->assertOk()->json('data'), 'joignabilite', 'last_name'))
+        ->toEqual(['Npd' => Joignabilite::EMAIL_INTERDIT, 'Profil' => Joignabilite::EMAIL_INTERDIT, 'Libre' => Joignabilite::EMAIL_VALIDE]);
+});
+
+test('F2 — état de l’e-mail seul : les oppositions par téléphone ne sont pas lues', function () {
+    $lire = function (): array {
+        $fiches = Company::query()->where('workspace_id', $this->ws)->with('contacts')->get();
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $etats = WorkspaceContext::run($this->ws, fn () => Joignabilite::etatsEmail($this->ws, $fiches));
+        DB::disableQueryLog();
+
+        return [array_values($etats), count(DB::getQueryLog())];
+    };
+    $id = rvpFiche($this->ws, 'ZZ TEL');
+    $ada = F::contact($this->ws, $id, 'Ada', 'A', ['email' => 'ada@zz-tel.example.test']);
+    $sans = $lire();
+    DB::table('companies')->where('id', $id)->update(['phone' => '+33199000001']);
+    DB::table('contacts')->where('id', $ada)->update(['phone' => '+33199000002']);
+    expect($lire())->toBe($sans);
+
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => null]);
+    expect($lire())->toBe([['ouvert'], $sans[1]])
+        ->and(DB::table('contacts')->where('id', $ada)->value('phone'))->toBe('+33199000002'); // des copies seulement
+});
+
+test('F9 — au doute : les personnes des entreprises touchées sont fermées aussi, pas les autres', function () {
+    $id = rvpFiche($this->ws, 'ZZ DOUTE');
+    $ada = F::contact($this->ws, $id, 'Ada', 'A', ['email' => 'ada@zz-doute.example.test', 'joignabilite' => Joignabilite::EMAIL_VALIDE]);
+    $bob = F::contact($this->ws, $id, 'Bob', 'B', ['joignabilite' => Joignabilite::SANS_CONTACT]);
+    $temoin = F::contact($this->ws, rvpFiche($this->ws, 'ZZ TEMOIN'), 'Eve', 'E', ['joignabilite' => Joignabilite::EMAIL_VALIDE]);
+    Joignabilite::interdireAuDoute($this->ws, [$id]);
+
+    expect(array_map(static fn (int $c): ?string => DB::table('contacts')->where('id', $c)->value('joignabilite'), [$ada, $bob, $temoin]))
+        ->toBe([Joignabilite::EMAIL_INTERDIT, Joignabilite::SANS_CONTACT, Joignabilite::EMAIL_VALIDE]);
+});
+
+test('F9 — la charge en file est chiffrée, et le registre des tâches échouées ne porte aucune adresse', function () {
+    DB::statement('CREATE TABLE zz_jobs (id bigserial PRIMARY KEY, queue text, payload text, attempts int, reserved_at int, available_at int, created_at int)');
+    DB::statement('CREATE TABLE IF NOT EXISTS failed_jobs (id bigserial PRIMARY KEY, uuid text, connection text, queue text, payload text, exception text, failed_at timestamptz DEFAULT now())');
+    config(['queue.connections.zz' => ['driver' => 'database', 'table' => 'zz_jobs', 'queue' => 'default', 'retry_after' => 90, 'after_commit' => false]]);
+    rvpFiche($this->ws, 'ZZ SECRET');
+    DB::statement('ALTER TABLE adresses_partagees RENAME TO zz_partagees');
+    $tache = (new RecalculerJoignabiliteJob('adresses', ['contact@zz-secret.example.test']))->pourEspace($this->ws)->onConnection('zz');
+    $tache->tries = 1; // le dernier essai, celui qui finit au registre
+    dispatch($tache);
+    expect((string) DB::table('zz_jobs')->value('payload'))->not->toBe('')->not->toContain('zz-secret');
+
+    Event::listen(JobFailed::class, fn (JobFailed $e) => app('queue.failer')->log('zz', 'default', $e->job->getRawBody(), $e->exception)); // comme `queue:work`
+    app('queue.worker')->runNextJob('zz', 'default', new WorkerOptions(maxTries: 1));
+    $echec = DB::table('failed_jobs')->sole();
+    expect($echec->payload)->not->toContain('zz-secret')->and($echec->exception)->toContain('recalcul en échec')->not->toContain('zz-secret');
+});
+
+test('F9 — une opposition levée alors qu’une autre demeure : l’entreprise reste interdite', function () {
+    $id = rvpFiche($this->ws, 'ZZ DOUBLE', ['siren' => '941000904']);
+    $recevoir = fn (?string $fin) => NePasDemarcher::recevoir($this->ws, [['siren' => '941000904', 'siret' => null, 'fin_le' => $fin]]);
+    $recevoir(null);
+    WorkspaceContext::run($this->ws, fn () => (new RegistreOppositionManuel)->inscrire($this->ws, 'adresse', 'contact@zz-double.example.test', 'test', 'test'));
+    $recevoir('2020-01-01');
+
+    expect(rvpEtat($id))->toBe(Joignabilite::EMAIL_INTERDIT);
 });

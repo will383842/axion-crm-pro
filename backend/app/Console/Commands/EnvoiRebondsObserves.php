@@ -43,8 +43,8 @@ class EnvoiRebondsObserves extends Command
                 $depot->journaliser($ws, 'rebonds_observes_appliques', $auteur, ['adresses' => count($adresses), 'a_rattacher' => $aRattacher]);
                 foreach ($adresses as $empreinte => $source) {
                     ListeSuppression::inscrireEmpreinte((string) $empreinte, ListeSuppression::REBOND_DUR, 'serveur-envoi:' . $source);
-                    RecalculCible::empreinte($ws, (string) $empreinte);
                 }
+                RecalculCible::empreintes(array_map(strval(...), array_keys($adresses)));
             }
 
             return [$adresses, $aRattacher];

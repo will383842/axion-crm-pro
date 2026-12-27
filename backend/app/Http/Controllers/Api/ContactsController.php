@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Crm\Joignabilite\Joignabilite;
+use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Opposition\StatutTelephone;
 use App\Crm\Telephone\EtatAppel;
@@ -119,12 +120,16 @@ class ContactsController extends ApiController
                 $lignes[$c->id] = ['email' => is_string($c->email) ? $c->email : null, 'siren' => $c->company?->siren];
             }
             $oppositions = (new StatutOpposition)->pourLignes($workspaceId, $lignes);
+            // « Ne pas démarcher » et profil LinkedIn opposé ferment aussi l'adresse : la joignabilité le dit, le lien `mailto:` est coupé.
+            $npd = NePasDemarcher::exclues($workspaceId, array_map(static fn (array $l): string => (string) $l['siren'], array_values($lignes)));
+            $profils = (new StatutOpposition)->liensRefuses($workspaceId, array_column(array_map(static fn (Contact $c): array => ['id' => $c->id, 'lien' => $c->linkedin_url], $contacts), 'lien', 'id'));
+            $interdits = array_fill_keys(array_keys(array_filter($lignes, static fn (array $l, int $id): bool => $oppositions[$id]['opposee'] || isset($npd[(string) $l['siren']]) || isset($profils[$id]), ARRAY_FILTER_USE_BOTH)), true);
 
             // V4-15 : pas de lien d'appel vers une personne qui refuse d'être appelée. Lu par lot, sur toutes ses fiches.
             $telephones = (new EtatAppel)->pourContacts($workspaceId, array_map(static fn (Contact $c): int => $c->id, $contacts));
 
             return $this->ok([
-                'data' => array_map(fn (Contact $c): array => $this->present($c, $masquer, $oppositions[$c->id] ?? null) + ['etat_telephone' => $telephones[$c->id] ?? StatutTelephone::INCONNU], $contacts),
+                'data' => array_map(fn (Contact $c): array => $this->present($c, $masquer, $oppositions[$c->id] ?? null, isset($interdits[$c->id])) + ['etat_telephone' => $telephones[$c->id] ?? StatutTelephone::INCONNU], $contacts),
                 'meta' => $meta,
             ]);
         } catch (\Throwable $e) {
@@ -152,9 +157,10 @@ class ContactsController extends ApiController
      * qui n'ont rien à faire dans une liste (`normalized_hash`, `metadata`…).
      *
      * @param  array{opposee: bool, motifs: list<string>}|null  $opposition
+     * @param  bool  $interdit  adresse fermée, quel qu'en soit le motif
      * @return array<string, mixed>
      */
-    private function present(Contact $c, bool $masquer, ?array $opposition = null): array
+    private function present(Contact $c, bool $masquer, ?array $opposition = null, bool $interdit = false): array
     {
         return [
             'opposition' => $opposition ?? ['opposee' => false, 'motifs' => []],
@@ -170,7 +176,7 @@ class ContactsController extends ApiController
             // Chantier D — l'état calculé (`Joignabilite`), null tant que
             // `crm:joignabilite:calculer` n'est pas passé.
             // Opposée depuis le calcul : dite interdite, comme sur la fiche de son entreprise.
-            'joignabilite' => ($opposition['opposee'] ?? false) && trim((string) $c->email) !== '' ? Joignabilite::EMAIL_INTERDIT : $c->getAttribute('joignabilite'),
+            'joignabilite' => $interdit && trim((string) $c->email) !== '' ? Joignabilite::EMAIL_INTERDIT : $c->getAttribute('joignabilite'),
             'email_score' => $c->email_score,
             'phone' => $masquer ? MasquageCoordonnees::telephone($c->phone) : $c->phone,
             ...MasquageCoordonnees::lienDePersonne($c->linkedin_url, $masquer),

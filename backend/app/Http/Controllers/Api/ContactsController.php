@@ -54,8 +54,7 @@ class ContactsController extends ApiController
                 // Scope EXPLICITE en plus de la RLS : la défense en
                 // profondeur du lot L0 vaut pour les deux couches.
                 ->where('workspace_id', $workspaceId)
-                ->whereNull('deleted_at')
-                ->with('company:id,denomination,siren');
+                ->whereNull('deleted_at');
             $qb = QueryBuilder::for($base)
                 ->allowedFilters(...ContactQueryFilters::allowed())
                 ->allowedSorts(...['last_name', 'email_score', 'created_at'])
@@ -75,21 +74,38 @@ class ContactsController extends ApiController
             $total = EntreprisesFermees::totalContacts($qb->toBase(), $fermees, $workspaceId);
             EntreprisesFermees::appliquerAuxContacts($qb, $fermees);
 
-            $page = $qb->paginate($perPage, ['*'], 'page', null, $total)
+            // En deux temps : les identifiants de la page (index couvrant, l'OFFSET ne saute que des identifiants),
+            // puis ces seules lignes, remises dans le même ordre.
+            $page = $qb->paginate($perPage, ['contacts.id'], 'page', null, $total)
                 ->appends($r->query());
+            $ids = array_map(static fn (Contact $c): int => $c->id, $page->items());
+            $parId = Contact::query()
+                ->where('workspace_id', $workspaceId)
+                ->whereNull('deleted_at')
+                ->with('company:id,denomination,siren')
+                ->whereIn('id', $ids)
+                ->get()
+                ->keyBy('id');
+            $contacts = [];
+            foreach ($ids as $id) {
+                $contact = $parId->get($id);
+                if ($contact !== null) {
+                    $contacts[] = $contact;
+                }
+            }
 
             // Statut d'opposition (D14) : lu par lot pour la page entière, AVANT tout masquage de l'adresse.
             $lignes = [];
-            foreach ($page->items() as $c) {
+            foreach ($contacts as $c) {
                 $lignes[$c->id] = ['email' => is_string($c->email) ? $c->email : null, 'siren' => $c->company?->siren];
             }
             $oppositions = (new StatutOpposition)->pourLignes($workspaceId, $lignes);
 
             // V4-15 : pas de lien d'appel vers une personne qui refuse d'être appelée. Lu par lot, sur toutes ses fiches.
-            $telephones = (new EtatAppel)->pourContacts($workspaceId, array_values(array_map(static fn (Contact $c): int => $c->id, $page->items())));
+            $telephones = (new EtatAppel)->pourContacts($workspaceId, array_map(static fn (Contact $c): int => $c->id, $contacts));
 
             return $this->ok([
-                'data' => array_map(fn (Contact $c): array => $this->present($c, $masquer, $oppositions[$c->id] ?? null) + ['etat_telephone' => $telephones[$c->id] ?? StatutTelephone::INCONNU], $page->items()),
+                'data' => array_map(fn (Contact $c): array => $this->present($c, $masquer, $oppositions[$c->id] ?? null) + ['etat_telephone' => $telephones[$c->id] ?? StatutTelephone::INCONNU], $contacts),
                 'meta' => $this->meta($page->total(), $page->perPage(), $page->currentPage(), $page->lastPage()),
             ]);
         } catch (\Throwable $e) {

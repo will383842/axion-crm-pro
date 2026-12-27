@@ -18,6 +18,7 @@ import {
   TableScroll,
 } from '@/components/ui';
 import { api } from '@/lib/api';
+import { refuserDegrade } from '@/lib/lecture';
 import { usePaysOptions } from '@/features/companies/pays';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { JOIGNABILITE_OPTIONS, PROSPECTION_STATUS_OPTIONS } from '@/lib/prospection-referentiels';
@@ -50,7 +51,7 @@ interface Contact {
 
 interface ContactsResponse {
   data: Contact[];
-  meta: { total: number };
+  meta: { total: number; degraded?: boolean };
 }
 
 const EMAIL_STATUS_OPTIONS: Array<{ value: string; label: string }> = [
@@ -138,7 +139,10 @@ export function ContactsListPage() {
       if (prospection) params.set('filter[prospection_status]', prospection);
       if (joignabilite) params.set('filter[joignabilite]', joignabilite);
       if (rechercheDifferee) params.set('filter[last_name]', rechercheDifferee);
-      return (await api.get<ContactsResponse>(`/contacts?${params}`)).data;
+      const reponse = (await api.get<ContactsResponse>(`/contacts?${params}`)).data;
+      // `degraded` : le serveur n'a pas pu lire. Sa liste vide est une panne, pas « aucun contact ».
+      refuserDegrade(reponse.meta);
+      return reponse;
     },
     // Garde les lignes précédentes pendant le chargement du filtre suivant :
     // sans quoi chaque frappe vide l'écran. `isPlaceholderData` distingue alors

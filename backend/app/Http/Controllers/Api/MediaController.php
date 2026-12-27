@@ -216,9 +216,8 @@ class MediaController extends ApiController
      * Avant : « Avec site web 23 % » et « Top type » étaient calculés sur les
      * 100 lignes AFFICHÉES, présentés à côté du total. Ils portent désormais
      * sur l'ensemble filtré (mêmes filtres que la liste), servis depuis un
-     * cache de 10 min par espace et par filtre : le décompte des sites
-     * vérifiés lit le marqueur de chaque fiche liée (≈ 8 s à froid sur 31 000
-     * médias en production).
+     * cache de 10 min par espace et par filtre. Le décompte des sites vérifiés
+     * est une semi-jointure servie par `idx_companies_ws_site_media_verifie`.
      */
     public function stats(Request $r): JsonResponse
     {
@@ -237,12 +236,14 @@ class MediaController extends ApiController
 
         /** @var mixed $charge */
         $charge = Cache::flexible($cle, [600, 86400], function () use ($espace, $base): array {
-            return WorkspaceContext::run($espace, function () use ($base): array {
-                $ligne = (clone $base)->selectRaw(
-                    'count(*) AS total, count(media.email) AS avec_email, count(*) FILTER (WHERE EXISTS ('
-                    . 'SELECT 1 FROM companies c WHERE c.id = media.company_id AND ' . SiteMedia::conditionSql('c')
-                    . ')) AS avec_site_fiable',
-                )->first();
+            return WorkspaceContext::run($espace, function () use ($espace, $base): array {
+                $ligne = (clone $base)->selectRaw('count(*) AS total, count(media.email) AS avec_email')->first();
+                // À part, en semi-jointure : servi par l'index partiel des sites vérifiés, sans relire la fiche
+                // (et son `metadata`) de chaque média.
+                $fiables = (clone $base)->whereExists(fn ($q) => $q->selectRaw('1')->from('companies as c')
+                    ->whereColumn('c.id', 'media.company_id')
+                    ->where('c.workspace_id', $espace)
+                    ->whereRaw(SiteMedia::conditionSql('c')))->count();
                 $top = (clone $base)->selectRaw('media.media_type, count(*) AS n')
                     ->groupBy('media.media_type')->orderByDesc('n')->first();
 
@@ -256,7 +257,7 @@ class MediaController extends ApiController
                 return [
                     'par_categorie' => $parCategorie,
                     'total' => (int) ($ligne->total ?? 0),
-                    'avec_site_fiable' => (int) ($ligne->avec_site_fiable ?? 0),
+                    'avec_site_fiable' => $fiables,
                     'avec_email' => (int) ($ligne->avec_email ?? 0),
                     'top_type' => $top === null ? null : ['media_type' => $top->media_type, 'n' => (int) $top->n],
                     // L'écran écrit « mis à jour il y a N min » : un chiffre en

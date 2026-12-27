@@ -458,6 +458,33 @@ test('la commande n est PAS inscrite au calendrier (lancement à la main seuleme
     expect((string) file_get_contents(base_path('routes/console.php')))->not->toContain('crm:entreprises:verifier-sites');
 });
 
+test('SIGTERM : le paquet en cours est fini, le curseur gardé, puis la commande sort proprement', function () {
+    $un = evsFiche($this->espace, 'zz-stop1.test', 'ZZ STOP UN');
+    $deux = evsFiche($this->espace, 'zz-stop2.test', 'ZZ STOP DEUX');
+    // Témoin : sans écoute dans la commande, le signal tombe ici et le second paquet est traité.
+    pcntl_async_signals(true);
+    $avant = pcntl_signal_get_handler(SIGTERM);
+    pcntl_signal(SIGTERM, static function (): void {});
+    Http::fake(function (Request $q) use ($un) {
+        posix_kill(posix_getpid(), SIGTERM);
+
+        return str_ends_with($q->url(), '/robots.txt') ? Http::response('', 404)
+            : Http::response(evsPage('Accueil', 'SIREN ' . evsSiren($un)), 200, ['Content-Type' => 'text/html']);
+    });
+
+    try {
+        $r = evsLancer(['--paquet' => '1']);
+    } finally {
+        pcntl_signal(SIGTERM, $avant);
+    }
+
+    expect($r['code'])->toBe(0)
+        ->and($r['sortie'])->toContain('Arrêt demandé')
+        ->and(evsMarqueur($un)['statut'] ?? null)->toBe(SiteMedia::VERIFIE)
+        ->and(evsMarqueur($deux))->toBeNull()
+        ->and(CurseurTraitement::lire($this->espace, VerificationSite::cleCurseur(null)))->toBe($un);
+});
+
 // ── Réserves de relecture (#314) ────────────────────────────────────────────
 
 /** Faux réseau avec redirections : URL → [code, corps, en-têtes]. */

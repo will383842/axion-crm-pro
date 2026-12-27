@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ArretSurSignal;
 use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Presse\SiteMedia;
@@ -65,6 +66,7 @@ use Throwable;
  */
 class CrmEntreprisesVerifierSites extends Command
 {
+    use ArretSurSignal;
     use JournaliseLaCommande;
 
     protected $signature = 'crm:entreprises:verifier-sites
@@ -171,6 +173,7 @@ class CrmEntreprisesVerifierSites extends Command
 
                 return self::FAILURE;
             }
+            $this->ecouterArret();
             try {
                 $dormir = static function (int $ms): void {
                     if ($ms > 0) {
@@ -180,6 +183,7 @@ class CrmEntreprisesVerifierSites extends Command
 
                 return $this->parcourir($finder, $dryRun, $limite, $audience, $paquet, new LecturePageAccueil($concurrence, $timeout, $delai, $dormir), $fin);
             } finally {
+                $this->rendreSignaux();
                 DB::select('SELECT pg_advisory_unlock(hashtext(?))', [$verrou]);
             }
         });
@@ -207,7 +211,7 @@ class CrmEntreprisesVerifierSites extends Command
         $termine = false;
         $interruption = null;
         try {
-            while (true) {
+            while (! $this->arretDemande) {
                 if ($fin !== null && Carbon::now(VerificationSite::FUSEAU)->greaterThanOrEqualTo($fin)) {
                     $arretHeure = true;
                     break;
@@ -250,7 +254,9 @@ class CrmEntreprisesVerifierSites extends Command
         $lignes[] = ['fiches vivantes après', $apres['vivantes']];
         $this->table(['compteur', 'nombre'], $lignes);
         $this->line("Curseur : fiche {$depart} → fiche {$curseur}" . ($audience !== null ? " (audience {$audience})" : '') . ($metier !== null ? " (métier {$metier})" : '') . '.');
-        if ($arretHeure && $fin !== null) {
+        if ($this->arretDemande) {
+            $this->warn("Arrêt demandé : le paquet en cours est fini, reprise au curseur (fiche {$curseur}).");
+        } elseif ($arretHeure && $fin !== null) {
             $this->warn('Arrêt à ' . $fin->format('H:i') . " (heure de Paris) : {$this->bilan['paquets']} paquet(s) validé(s), reprise au curseur au prochain lancement.");
         } elseif ($termine) {
             $this->line('Parcours terminé pour ce périmètre (--depuis-debut pour le reprendre).');

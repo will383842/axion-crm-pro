@@ -28,6 +28,8 @@ function Entree({ to, icone, titre, detail }: { to: string; icone: ReactNode; ti
   );
 }
 
+const enFrancais = (jour: string) => jour.split('-').reverse().join('/');
+
 function ModeAbsence({ absence }: { absence: ApercuReglages['absence'] }) {
   const id = useId();
   const [du, setDu] = useState(absence.du ?? '');
@@ -44,8 +46,10 @@ function ModeAbsence({ absence }: { absence: ApercuReglages['absence'] }) {
     setMessage(null);
     setCible(actif);
     try {
-      await enregistrer.mutateAsync({ actif, du: actif ? du || null : null, au: actif ? au || null : null });
-      setMessage({ texte: actif ? 'Mode absence activé : les campagnes se mettent en pause, les réponses attendent.' : 'Mode absence désactivé.', ton: 'ok' });
+      const rendue = await enregistrer.mutateAsync({ actif, du: actif ? du || null : null, au: actif ? au || null : null });
+      // Seul le serveur sait si la pause retient déjà : « à venir » seulement s'il le dit.
+      const activee = rendue.retient === false ? `Mode absence enregistré : les campagnes se mettront en pause le ${enFrancais(du)}.` : 'Mode absence activé : les campagnes se mettent en pause, les réponses attendent.';
+      setMessage({ texte: actif ? activee : 'Mode absence désactivé.', ton: 'ok' });
     } catch (e) {
       setMessage({ texte: messageDErreur(e, 'Le mode absence n’a pas pu être enregistré.'), ton: 'erreur' });
     } finally {
@@ -54,7 +58,7 @@ function ModeAbsence({ absence }: { absence: ApercuReglages['absence'] }) {
   }
 
   return (
-    <Bloc titre="Mode absence" droite={absence.actif ? <StatusPill tone="warning">Actif</StatusPill> : <StatusPill tone="neutral">Inactif</StatusPill>}>
+    <Bloc titre="Mode absence" droite={absence.actif ? <StatusPill tone="warning">{absence.retient === false ? 'Prévu' : 'Actif'}</StatusPill> : <StatusPill tone="neutral">Inactif</StatusPill>}>
       <p className="mb-3 text-sm text-slate-600">Je pars : les campagnes se mettent en pause ; les réponses attendent.</p>
       <div className="grid gap-3 sm:grid-cols-2">
         <div><Etiquette htmlFor={`${id}-du`}>Du</Etiquette><input id={`${id}-du`} type="date" value={du} onChange={(e) => setDu(e.target.value)} className={CLASSE_CHAMP} /></div>

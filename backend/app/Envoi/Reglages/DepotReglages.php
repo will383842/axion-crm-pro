@@ -5,8 +5,8 @@ namespace App\Envoi\Reglages;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Chauffe\Seuils;
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\JourEnvoi;
 use App\Support\WorkspaceContext;
-use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -78,37 +78,48 @@ final class DepotReglages
         ));
     }
 
-    /** @return array{actif: bool, du: ?string, au: ?string} */
+    /**
+     * `retient` : la pause d'absence retient l'envoi en ce moment (l'écran ne le déduit pas des dates).
+     *
+     * @return array{actif: bool, du: ?string, au: ?string, retient: bool}
+     */
     public function absence(string $ws): array
     {
         $actif = WorkspaceContext::run($ws, fn () => DB::table('envoi_pauses')->where('workspace_id', $ws)->where('motif', 'absence')->whereNull('levee_le')->exists());
         $dates = json_decode($this->lire($ws, 'absence.dates') ?? '{}', true);
 
-        return ['actif' => $actif, 'du' => $dates['du'] ?? null, 'au' => $dates['au'] ?? null];
+        $retient = in_array('absence', array_column($this->chauffe->pausesActives($ws, now()->toDateTimeImmutable()), 'motif'), true);
+
+        return ['actif' => $actif, 'du' => $dates['du'] ?? null, 'au' => $dates['au'] ?? null, 'retient' => $retient];
     }
 
     /**
      * Ouvre (une seule pause active) ou lève la pause de motif `absence` UNIQUEMENT.
      *
-     * @return array{actif: bool, du: ?string, au: ?string}
+     * Début à venir : la pause est posée tout de suite, avec sa date d'effet ; elle ne retient qu'à partir de ce jour
+     * ({@see DepotChauffe::pausesActives()}), sans tâche planifiée. Une absence qui retient déjà n'est jamais repoussée.
+     *
+     * @return array{actif: bool, du: ?string, au: ?string, retient: bool}
      */
     public function reglerAbsence(string $ws, bool $actif, ?string $du, ?string $au, string $auteur): array
     {
         WorkspaceContext::run($ws, function () use ($ws, $actif, $du, $au, $auteur): void {
             DB::transaction(function () use ($ws, $actif, $du, $au, $auteur): void {
                 DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['envoi_pauses|' . $ws]);
-                $maintenant = new DateTimeImmutable('now');
+                $maintenant = now()->toDateTimeImmutable();
+                $effet = null;
                 if ($actif) {
+                    $retient = in_array('absence', array_column($this->chauffe->pausesActives($ws, $maintenant), 'motif'), true);
+                    $effet = ! $retient && $du !== null && $du > JourEnvoi::de($maintenant)->format('Y-m-d') ? $du : null;
                     $this->chauffe->ouvrirPause($ws, 'absence', null, $maintenant);
                 } else {
-                    foreach ($this->chauffe->pausesActives($ws, $maintenant) as $p) {
-                        if ($p->motif === 'absence') {
-                            $this->socle->journaliser($ws, 'pause_levee', $auteur, ['pause' => $p->id, 'motif' => 'absence']); // trace d'abord (déclencheur de L7)
-                            $this->chauffe->leverPause($ws, (int) $p->id, $auteur);
-                        }
+                    // Lecture directe : une absence pas encore commencée se lève aussi.
+                    foreach (DB::table('envoi_pauses')->where('workspace_id', $ws)->where('motif', 'absence')->whereNull('levee_le')->pluck('id') as $pause) {
+                        $this->socle->journaliser($ws, 'pause_levee', $auteur, ['pause' => (int) $pause, 'motif' => 'absence']); // trace d'abord (déclencheur de L7)
+                        $this->chauffe->leverPause($ws, (int) $pause, $auteur);
                     }
                 }
-                $this->poser($ws, 'absence.dates', json_encode(['du' => $du, 'au' => $au], JSON_THROW_ON_ERROR), $auteur);
+                $this->poser($ws, 'absence.dates', json_encode(['du' => $du, 'au' => $au, 'effet' => $effet], JSON_THROW_ON_ERROR), $auteur);
             });
         });
 

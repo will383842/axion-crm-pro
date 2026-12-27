@@ -4,6 +4,7 @@ namespace App\Envoi\Chauffe;
 
 use App\Envoi\Exceptions\ReculRefuse;
 use App\Envoi\JourEnvoi;
+use App\Envoi\Reglages\DepotReglages;
 use App\Envoi\Reponses\ServiceReponses;
 use App\Support\WorkspaceContext;
 use DateTimeImmutable;
@@ -351,16 +352,36 @@ final class DepotChauffe
     }
 
     /**
-     * Pauses actives à $maintenant : non levées ET non expirées.
+     * Pauses actives à $maintenant : non levées ET non expirées. Une pause d'absence prévue ne retient rien avant sa date d'effet.
      *
      * @return list<\stdClass> lignes {id, portee, fournisseur, motif, expire_le}
      */
     public function pausesActives(string $ws, DateTimeImmutable $maintenant): array
     {
-        return array_values(WorkspaceContext::run($ws, fn () => DB::table('envoi_pauses')
-            ->where('workspace_id', $ws)->whereNull('levee_le')
-            ->where(fn ($q) => $q->whereNull('expire_le')->orWhere('expire_le', '>', $maintenant->format('Y-m-d H:i:sP')))
-            ->orderBy('id')->get(['id', 'portee', 'fournisseur', 'motif', 'expire_le'])->all()));
+        return WorkspaceContext::run($ws, function () use ($ws, $maintenant): array {
+            $pauses = DB::table('envoi_pauses')
+                ->where('workspace_id', $ws)->whereNull('levee_le')
+                ->where(fn ($q) => $q->whereNull('expire_le')->orWhere('expire_le', '>', $maintenant->format('Y-m-d H:i:sP')))
+                ->orderBy('id')->get(['id', 'portee', 'fournisseur', 'motif', 'expire_le']);
+            if ($pauses->contains('motif', 'absence') && $this->absenceAVenir($ws, $maintenant)) {
+                $pauses = $pauses->where('motif', '!=', 'absence');
+            }
+
+            return array_values($pauses->all());
+        });
+    }
+
+    /**
+     * Le mode absence attend-il encore son début (jour de Paris) ? Seule une date d'effet lisible et postérieure le dit
+     * ({@see DepotReglages::reglerAbsence()}) : au moindre doute, la pause retient.
+     */
+    private function absenceAVenir(string $ws, DateTimeImmutable $maintenant): bool
+    {
+        $valeur = DB::table('envoi_reglages')->where('workspace_id', $ws)->where('cle', 'absence.dates')->value('valeur');
+        $dates = is_string($valeur) ? json_decode($valeur, true) : null;
+        $effet = is_array($dates) ? ($dates['effet'] ?? null) : null;
+
+        return is_string($effet) && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $effet) === 1 && JourEnvoi::de($maintenant)->format('Y-m-d') < $effet;
     }
 
     /**

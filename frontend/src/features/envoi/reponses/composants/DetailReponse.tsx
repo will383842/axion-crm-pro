@@ -157,6 +157,7 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, ec
           <p className="break-words text-xs text-slate-500">
             {[reponse.organisation, reponse.de].filter(Boolean).join(' · ')} · {formaterDate(reponse.recue_le)}
           </p>
+          {reponse.campagne_nom ? <p className="break-words text-xs text-slate-500">Campagne : {reponse.campagne_nom}</p> : null}
         </div>
         <PastilleClassement classement={reponse.classement} />
       </header>

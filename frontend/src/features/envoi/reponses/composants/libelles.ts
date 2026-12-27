@@ -14,7 +14,7 @@ export const CLASSEMENTS: Record<Classement, { libelle: string; ton: StatusTone 
   refus: { libelle: 'Pas intéressé', ton: 'neutral' },
   stop: { libelle: 'STOP', ton: 'danger' },
   absence: { libelle: 'Absent', ton: 'warning' },
-  a_rattacher: { libelle: 'À rattacher', ton: 'pending' },
+  a_rattacher: { libelle: 'Non classée', ton: 'pending' },
 };
 
 /** Ce que fait « Appliquer la suggestion », par classement (phrase affichée avant le geste). */
@@ -25,7 +25,7 @@ export const EFFET_SUGGESTION: Record<Classement, string> = {
   refus: 'Poser l’étape « répondu » et arrêter la séquence. Aucune tâche.',
   absence: 'Poser l’étape « répondu » et reprendre la séquence au retour de la personne.',
   stop: 'Mettre la personne à l’écart des envois (ses données sont conservées).',
-  a_rattacher: 'Rattacher la réponse à une fiche.',
+  a_rattacher: 'Aucune suggestion : choisissez le classement vous-même.',
 };
 
 export const ECHEC_CLASSEMENT = 'Le classement n’a pas pu être enregistré. Rien n’est perdu : réessayez dans un instant.';

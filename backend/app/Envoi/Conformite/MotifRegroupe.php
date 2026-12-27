@@ -23,7 +23,10 @@ final class MotifRegroupe
     /** Client de CET espace (`AdressesClientes`) : dit par `PuisJeEcrire`, jamais par la porte. */
     public const CLIENT = 'client';
 
-    public const TOUS = [self::OPPOSITION, self::NON_VERIFIEE, self::CONTACT_ECARTE, self::CONDITIONS, self::CLIENT];
+    /** Entreprise à « ne pas démarcher » (la liste vaut pour chaque espace, quel que soit celui qui l'a reçue) : dite par `PuisJeEcrire`, jamais par la porte. */
+    public const NE_PAS_DEMARCHER = 'ne_pas_demarcher';
+
+    public const TOUS = [self::OPPOSITION, self::NON_VERIFIEE, self::CONTACT_ECARTE, self::CONDITIONS, self::CLIENT, self::NE_PAS_DEMARCHER];
 
     /** Refus de la porte (ou de la fiche) → motif regroupé ; null = autorisé. */
     public static function de(?string $refus): ?string

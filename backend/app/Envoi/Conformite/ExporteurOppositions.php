@@ -55,7 +55,7 @@ final class ExporteurOppositions
         }, 'o.id', 'id');
 
         // Inscriptions manuelles et importées (R13) : sans elles, la « preuve » serait incomplète.
-        DB::table('envoi_oppositions_registre')->where('workspace_id', $workspaceId)
+        DB::table('envoi_oppositions_registre')->where('workspace_id', $workspaceId)->select('*')->selectRaw(LecteurOppositions::SOURCE_REGISTRE_SQL . ' AS origine')
             ->chunkById(500, function ($lot) use ($flux, $voirAdresses, &$n): void {
                 foreach ($lot as $l) {
                     $clair = $l->valeur_chiffree === null ? null : Crypt::decryptString((string) $l->valeur_chiffree);
@@ -70,7 +70,7 @@ final class ExporteurOppositions
                         $adresse,
                         $masquee,
                         (string) $l->motif,
-                        (string) $l->source,
+                        (string) $l->origine,
                         Carbon::parse((string) $l->cree_le)->toIso8601String(),
                     ]));
                     $n++;

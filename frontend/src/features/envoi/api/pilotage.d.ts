@@ -276,8 +276,8 @@ export interface components {
          */
         Identifiant: string;
         /**
-         * @description Définition unique, la même que celle des freins : `remis` = `envoyes` moins `rebonds_durs` moins `rebonds_mous`
-         *     (jamais négatif) ; le taux de réponse se calcule sur les envoyés.
+         * @description `envoyes` vient des compteurs des freins ; les retours sont rattachés à la boîte par le même calcul que la fiche de campagne.
+         *     `remis` = `envoyes` moins `rebonds_durs` moins `rebonds_mous` (jamais négatif) ; le taux de réponse se calcule sur les envoyés.
          */
         LigneResultat: {
             cle: string;

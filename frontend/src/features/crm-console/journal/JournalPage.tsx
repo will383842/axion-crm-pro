@@ -31,6 +31,11 @@ function lireDetails(valeurs: unknown, prefixe = ''): string[] {
   if (valeurs === null || typeof valeurs !== 'object') return [];
   return Object.entries(valeurs).flatMap(([cle, v]: [string, unknown]) => {
     if (CLE_CACHEE.test(cle) || DETAILS_CACHES.has(cle) || v === null) return [];
+    // Une liste de valeurs (ex. les champs modifiés) se lit sur une ligne, sans rang ni code.
+    if (Array.isArray(v) && v.every((x) => typeof x === 'string')) {
+      const mots = v.filter((x) => !VALEUR_IP.test(x)).map((x) => (cle === 'champs' ? nomDetail(x) : x));
+      return mots.length === 0 ? [] : [`${prefixe}${nomDetail(cle)} : ${mots.join(', ')}`];
+    }
     if (typeof v === 'object') return lireDetails(v, `${prefixe}${nomDetail(cle)} › `);
     const texte = typeof v === 'string' ? v : JSON.stringify(v);
     return VALEUR_IP.test(texte) ? [] : [`${prefixe}${nomDetail(cle)} : ${texte}`];

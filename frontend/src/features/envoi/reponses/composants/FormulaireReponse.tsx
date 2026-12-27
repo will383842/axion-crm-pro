@@ -3,10 +3,11 @@ import { useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { Send } from 'lucide-react';
 import { Button, useEcranQuitte } from '@/components/ui';
+import { useMesPermissions } from '@/lib/permissions';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { messageErreur } from '../../infrastructure/composants/format';
 import { garderBrouillon, lireBrouillon, useBrouillonGarde, type Brouillon } from './brouillons';
-import { FICHE_RELIEE, GESTE_HORS_LIGNE, PERDU_ENVOI, PREMIER_INCERTAIN, REGLE_REPONSE, REPONSE_CHANGEE, type Reponse } from './libelles';
+import { FICHE_RELIEE, GESTE_HORS_LIGNE, PERDU_ENVOI, PREMIER_INCERTAIN, REGLE_REPONSE, REPONSE_CHANGEE, SANS_DROIT, type Reponse } from './libelles';
 import { ModaleNouvelleFiche } from './ModaleNouvelleFiche';
 import { EnvoiRetenu, HorsLigne, pasParti, useEnvois, useRaccourcis, useRepondre } from './requetes';
 
@@ -19,6 +20,7 @@ export function FormulaireReponse({ id, reponse, partie = false, onEchec }: { id
   const idCollegue = useId();
   const idRegle = useId();
   const quittee = useEcranQuitte();
+  const sansDroit = useMesPermissions().refuse('gererEspace');
   const envois = useEnvois(id);
   const dernier = envois.at(-1);
   /** Le dernier essai n'est pas parti, mais un essai d'avant, peut-être : ce doute reste dit. */
@@ -110,7 +112,7 @@ export function FormulaireReponse({ id, reponse, partie = false, onEchec }: { id
             ))}
           </select>
         </div>
-        <Button type="submit" variant="secondary" className="max-md:h-11" iconLeft={<Send className="h-4 w-4" aria-hidden />} loading={dernier?.statut === 'pending'} disabled={corps.trim() === ''}>
+        <Button type="submit" variant="secondary" className="max-md:h-11" iconLeft={<Send className="h-4 w-4" aria-hidden />} loading={dernier?.statut === 'pending'} disabled={sansDroit || corps.trim() === ''} title={sansDroit ? SANS_DROIT : undefined}>
           Envoyer la réponse
         </Button>
       </div>

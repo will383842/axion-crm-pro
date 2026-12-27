@@ -6,7 +6,7 @@
  * pas supprimées). L5-D : Lancer et Arrêter, une clé de rejeu par clic, un texte
  * français par refus du serveur.
  */
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from '@tanstack/react-router';
 import { toast } from 'sonner';
@@ -14,6 +14,7 @@ import { messageErreur as messageErreurServeur } from '../../infrastructure/comp
 import { Ban, CalendarClock, Copy, Pause, Play, Rocket, Square } from 'lucide-react';
 import { Button, Modal, useConfirmeParRelecture, useFermetureRetenue } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
+import { useMesPermissions } from '@/lib/permissions';
 import { cn } from '@/components/ui/cn';
 import { LancementHorsLigne, nouvelleCleIdempotence, texteRefus, useGestesCampagne, type Campagne, type PreparationCampagne } from '../api';
 import { CaseDejaRecus } from './CaseDejaRecus';
@@ -56,6 +57,7 @@ export function gestesPermis(statut: Campagne['statut']) {
   };
 }
 
+const RESERVE = 'Réservé au propriétaire de l’espace.';
 const REPLI_GESTE = 'Le geste n’a pas abouti. Rien n’a changé : réessayez dans un instant.';
 const PERDU = `${GESTE_PERDU} Regardez l’état de la campagne : s’il n’a pas changé, recommencez.`;
 const LANCER_HORS_LIGNE = 'Vous êtes hors ligne : rien n’est parti et la campagne n’est pas lancée. Cliquez de nouveau sur « Lancer » au retour de la connexion.';
@@ -95,6 +97,10 @@ export function GestesCampagne({ campagne, maintenant, variante, avant, preparat
     );
   };
   const permis = gestesPermis(campagne.statut);
+  // D11 : le serveur réserve tous ces gestes au propriétaire ; grisés avec la raison, pas refusés après coup.
+  const sansDroit = useMesPermissions().refuse('gererEspace');
+  const idSansDroit = useId();
+  const reserve = sansDroit ? { disabled: true, 'aria-describedby': idSansDroit, title: RESERVE } : {};
   const entete = variante === 'entete';
   const nom = (court: string) => (entete ? undefined : `${court} : ${campagne.nom}`);
   const fermer = () => setDialogue(null);
@@ -124,12 +130,12 @@ export function GestesCampagne({ campagne, maintenant, variante, avant, preparat
       <div ref={conteneur} tabIndex={-1} className={cn('flex flex-wrap items-center gap-2 outline-none', entete ? 'justify-end' : 'justify-start')}>
         {avant}
         {permis.lancer ? (
-          <Button className={TACTILE} iconLeft={<Rocket className="h-4 w-4" aria-hidden />} aria-label={nom('Lancer')} data-geste="lancer" disabled={blocage !== null || lancer.isPending || lancer.isSuccess} aria-describedby={blocage?.idRaison} loading={lancer.isPending} onClick={lancerCampagne}>
+          <Button className={TACTILE} iconLeft={<Rocket className="h-4 w-4" aria-hidden />} aria-label={nom('Lancer')} data-geste="lancer" disabled={sansDroit || blocage !== null || lancer.isPending || lancer.isSuccess} aria-describedby={sansDroit ? idSansDroit : blocage?.idRaison} loading={lancer.isPending} onClick={lancerCampagne}>
             Lancer
           </Button>
         ) : null}
         {permis.pause ? (
-          <Button variant="secondary" size="md" className={TACTILE} iconLeft={<Pause className="h-4 w-4" aria-hidden />} aria-label={nom('Pause')} data-geste="pause" onClick={() => ouvrir('pause')}>
+          <Button variant="secondary" size="md" className={TACTILE} iconLeft={<Pause className="h-4 w-4" aria-hidden />} aria-label={nom('Pause')} {...reserve} data-geste="pause" onClick={() => ouvrir('pause')}>
             {entete ? 'Mettre en pause' : 'Pause'}
           </Button>
         ) : null}
@@ -139,30 +145,31 @@ export function GestesCampagne({ campagne, maintenant, variante, avant, preparat
             size="md"
             className={TACTILE}
             iconLeft={<Play className="h-4 w-4" aria-hidden />}
-            aria-label={nom('Reprendre')}
+            aria-label={nom('Reprendre')} {...reserve}
             onClick={() => ouvrir('reprise')}
           >
             Reprendre
           </Button>
         ) : null}
         {permis.date ? (
-          <Button variant="secondary" size="md" className={TACTILE} iconLeft={<CalendarClock className="h-4 w-4" aria-hidden />} aria-label={nom('Changer la date')} onClick={() => ouvrir('date')}>
+          <Button variant="secondary" size="md" className={TACTILE} iconLeft={<CalendarClock className="h-4 w-4" aria-hidden />} aria-label={nom('Changer la date')} {...reserve} onClick={() => ouvrir('date')}>
             Changer la date
           </Button>
         ) : null}
-        <Button variant="secondary" size="md" className={TACTILE} iconLeft={<Copy className="h-4 w-4" aria-hidden />} aria-label={nom('Dupliquer')} onClick={() => ouvrir('dupliquer')}>
+        <Button variant="secondary" size="md" className={TACTILE} iconLeft={<Copy className="h-4 w-4" aria-hidden />} aria-label={nom('Dupliquer')} {...reserve} onClick={() => ouvrir('dupliquer')}>
           Dupliquer
         </Button>
         {permis.terminer ? (
-          <Button variant="ghost" size="md" className={TACTILE} iconLeft={<Square className="h-4 w-4" aria-hidden />} aria-label={nom('Terminer')} onClick={() => ouvrir('terminer')}>
+          <Button variant="ghost" size="md" className={TACTILE} iconLeft={<Square className="h-4 w-4" aria-hidden />} aria-label={nom('Terminer')} {...reserve} onClick={() => ouvrir('terminer')}>
             Terminer
           </Button>
         ) : null}
         {permis.arreter ? (
-          <Button variant="ghost" size="md" className={TACTILE} iconLeft={<Ban className="h-4 w-4" aria-hidden />} aria-label={nom('Arrêter')} onClick={() => ouvrir('arreter')}>
+          <Button variant="ghost" size="md" className={TACTILE} iconLeft={<Ban className="h-4 w-4" aria-hidden />} aria-label={nom('Arrêter')} {...reserve} onClick={() => ouvrir('arreter')}>
             Arrêter
           </Button>
         ) : null}
+        {sansDroit ? <p id={idSansDroit} className={cn('w-full text-xs text-slate-600', entete && 'text-right')}>{RESERVE}</p> : null}
         {refus !== null ? (
           <p role="alert" className="w-full rounded-lg bg-rose-50 px-3 py-2 text-left text-sm text-rose-700">
             {refus}

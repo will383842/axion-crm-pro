@@ -7,6 +7,7 @@ use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Chauffe\Fournisseur;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Depot\DepotSocleDb;
+use App\Envoi\Infrastructure\LectureInfrastructure;
 use App\Envoi\JourEnvoi;
 use App\Envoi\Serveur\PauseServeur;
 use App\Support\WorkspaceContext;
@@ -150,6 +151,11 @@ final class VueSante
         $nbBoites = WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('workspace_id', $ws)->selectRaw("split_part(lower(adresse), '@', 2) AS d, count(*) AS n")->groupBy('d')->pluck('n', 'd')->all());
         $dns = array_column(array_map(static fn (array $c): array => ['domaine' => mb_strtolower((string) $c['domaine'])] + $c, $this->sante->controlesDns($ws)), null, 'domaine');
         $listes = array_filter($this->sante->controlesListes($ws), static fn (array $l): bool => $l['type'] === 'domaine');
+        // D12 : la même politique DMARC que la page Domaines (valeur lue par le dernier contrôle ; nulle = inconnue).
+        $dmarc = [];
+        foreach (WorkspaceContext::run($ws, fn () => DB::table('envoi_domaines_parametres_dns')->where('workspace_id', $ws)->where('role', 'dmarc')->get(['domaine', 'valeur_lue', 'points'])) as $l) {
+            $dmarc[mb_strtolower((string) $l->domaine)] = LectureInfrastructure::politiqueDmarc((string) $l->domaine, $l->valeur_lue, (array) json_decode((string) $l->points, true));
+        }
         $out = [];
         foreach ($lignes as $d) {
             $nom = mb_strtolower((string) $d->nom);
@@ -163,7 +169,7 @@ final class VueSante
             };
             $out[] = [
                 'id' => (string) $d->id, 'nom' => (string) $d->nom, 'etat' => $etat, 'boites' => (int) ($nbBoites[$nom] ?? 0),
-                'dmarc' => null, // le contrôle DNS ne garde que « politique valide ou non », pas la politique elle-même : inconnue
+                'dmarc' => $dmarc[$nom] ?? null,
                 'dmarc_prochaine_etape' => null, 'listes_noires' => count(array_filter($statuts, static fn (string $s): bool => $s === 'liste')),
                 'ajoute_le' => self::iso((string) $d->cree_le), 'chauffe' => null, // palier de chauffe par domaine : pas encore calculé ici
                 '_cle' => $nom,

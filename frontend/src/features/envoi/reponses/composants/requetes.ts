@@ -12,7 +12,7 @@ import { lireBrouillon, memePersonne, oublierBrouillon, saisiesDeLaPersonne } fr
 import { aLEcart, mettreALEcart, noterEfface } from './ecart';
 import { noterStop, oublierStop, stopRelu } from './stops';
 import { REPONDRE, numeroDeSession } from './session';
-import { ECHEC_EXTENSION, ECHEC_STOP, ENVOI_NON_VERIFIE, EXTENSION, EXTENSION_A_REDEMANDER, EXTENSION_NON_CONFIRMEE, STOP_A_REDEMANDER, STOP_EN_COURS, TEXTE_CHANGE, type SortDuTexte } from './libelles';
+import { ECHEC_EXTENSION, ECHEC_STOP, ENVOI_NON_VERIFIE, EXTENSION, EXTENSION_A_REDEMANDER, EXTENSION_NON_CONFIRMEE, STOP_A_REDEMANDER, STOP_EN_COURS, TEXTE_CHANGE, type SortDuTexte, stopRefuse } from './libelles';
 
 export type ReponseResume = communs['schemas']['ReponseResume'];
 export type ReponseApresGeste = components['schemas']['ReponseApresGeste'];
@@ -218,13 +218,15 @@ export function useClasser() {
     },
     echoue: (e, v, session) => {
       // Gardé avant la relecture, qui l'oubliera s'il est en fait enregistré. Rien si la session a changé : un autre compte lirait le nom.
+      const refuse = isAxiosError(e) && e.response?.status === 403;
       if (v.classement === 'stop' && v.reponse && session === numeroDeSession(client)) {
-        noterStop(client, { reponse: v.reponse, etendue: v.toute_organisation === true, texte: v.dejaStop ? EXTENSION_NON_CONFIRMEE : reponsePerdue(e) ? `${GESTE_PERDU} ${STOP_A_REDEMANDER}` : ECHEC_STOP });
+        noterStop(client, { reponse: v.reponse, etendue: v.toute_organisation === true, texte: refuse ? stopRefuse(e, v.dejaStop === true) : v.dejaStop ? EXTENSION_NON_CONFIRMEE : reponsePerdue(e) ? `${GESTE_PERDU} ${STOP_A_REDEMANDER}` : ECHEC_STOP });
       }
       // Peut-être enregistré : la fiche relue le dira, et oubliera le texte. Les listes affichées peuvent ne plus la contenir.
       if (v.classement === 'stop' && reponsePerdue(e)) void client.fetchQuery({ ...lectureDetail(client, v.id), staleTime: 0 }).catch(() => undefined);
       if (!quitte() || v.classement !== 'stop') return;
-      if (v.dejaStop) toast.error(reponsePerdue(e) ? `Extension d’un STOP à toute l’organisation. ${GESTE_PERDU} Retournez dans « Réponses traitées ». ${EXTENSION_A_REDEMANDER}` : ECHEC_EXTENSION);
+      if (refuse) toast.error(stopRefuse(e, v.dejaStop === true));
+      else if (v.dejaStop) toast.error(reponsePerdue(e) ? `Extension d’un STOP à toute l’organisation. ${GESTE_PERDU} Retournez dans « Réponses traitées ». ${EXTENSION_A_REDEMANDER}` : ECHEC_EXTENSION);
       else toast.error(reponsePerdue(e) ? `STOP d’une réponse reçue. ${GESTE_PERDU} Retournez dans « Réponses ». ${STOP_A_REDEMANDER}` : ECHEC_STOP);
     },
   });

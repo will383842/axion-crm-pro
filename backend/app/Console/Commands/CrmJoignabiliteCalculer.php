@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ArretSurSignal;
 use App\Crm\EspaceProspection;
 use App\Crm\Joignabilite\Joignabilite;
 use App\Services\Audit\AuditHashChain;
@@ -38,6 +39,8 @@ use Throwable;
  */
 class CrmJoignabiliteCalculer extends Command
 {
+    use ArretSurSignal;
+
     protected $signature = 'crm:joignabilite:calculer
                             {--dry-run : Tout lire et calculer, ne RIEN écrire}
                             {--workspace= : Identifiant ou slug de l\'espace (défaut : l\'espace business des campagnes)}
@@ -96,6 +99,7 @@ class CrmJoignabiliteCalculer extends Command
 
         $termine = false;
         $erreur = null;
+        $this->ecouterArret();
         try {
             WorkspaceContext::run($workspaceId, function () use ($workspaceId, $lot, $maxLots, $pauseMs, $dryRun, $audit, $operateur, &$dernier, &$termine, &$erreur): void {
                 $univers = Joignabilite::universDe($workspaceId);
@@ -158,7 +162,7 @@ class CrmJoignabiliteCalculer extends Command
                     $this->compteurs['lots']++;
                     $dernier = $haut;
                     $this->line(sprintf('  lot %d : ids %d à %d', $lots, $bas, $haut));
-                    if ($maxLots > 0 && $lots >= $maxLots) {
+                    if ($this->arretDemande || ($maxLots > 0 && $lots >= $maxLots)) {
                         return;
                     }
                     if ($pauseMs > 0) {
@@ -167,6 +171,7 @@ class CrmJoignabiliteCalculer extends Command
                 }
             });
         } finally {
+            $this->rendreSignaux();
             if (! $dryRun) {
                 try {
                     $this->auditer($audit, $workspaceId, $operateur, 'JOIGNABILITE_FIN', $erreur === null ? 200 : 500, [

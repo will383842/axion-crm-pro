@@ -2,10 +2,10 @@
 
 namespace App\Console\Concerns;
 
+use App\Support\CodeErreurSql;
 use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use PDOException;
 use Throwable;
 
 /**
@@ -76,14 +76,13 @@ trait BorneLaDuree
         try {
             return $corps();
         } catch (Throwable $e) {
-            for ($cause = $e; $cause !== null; $cause = $cause->getPrevious()) {
-                if ($cause instanceof PDOException && (string) $cause->getCode() === '57014') {
-                    $message = $this->getName() . ' : ARRÊTÉE, délai de ' . $this->option('delai') . ' s dépassé. Le lot ou l\'étape en cours est annulé en entier ; ce qui était déjà validé reste.';
-                    $this->error('✗ ' . $message);
-                    Log::error($message);
+            // Le code de la base, même à travers une exception qui tait son message (oppositions illisibles).
+            if (CodeErreurSql::de($e) === '57014') {
+                $message = $this->getName() . ' : ARRÊTÉE, délai de ' . $this->option('delai') . ' s dépassé. Le lot ou l\'étape en cours est annulé en entier ; ce qui était déjà validé reste.';
+                $this->error('✗ ' . $message);
+                Log::error($message);
 
-                    return self::FAILURE;
-                }
+                return self::FAILURE;
             }
             throw $e;
         }

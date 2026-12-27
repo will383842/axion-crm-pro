@@ -387,6 +387,10 @@ perdu ou bloqué ne touche alors qu'une boîte, et chaque retour se rattache à 
 - Poser ensuite `ENVOI_TEMOINS_RELEVE_ACTIF=true`, `ENVOI_RELEVE_ACTIF=true`, `ENVOI_SANTE_ACTIF=true`, puis `recreer`.
   Sans effet tant que `ENVOI_REEL_ACTIF` est faux.
 - Boîte témoin perdue : `php artisan envoi:temoins-remplacer <ID_ESPACE> <FOURNISSEUR_TEMOIN>` (nouvelle adresse à l'invite), puis `envoi:temoins-acces` pour elle ; l'historique est gardé, et ce fournisseur reprend ses trois jours à zéro.
+  **Après la sortie des témoins, déposer l'accès tout de suite** : entre le remplacement et ce dépôt, **tout l'espace** s'arrête, essai aux témoins compris
+  (point « Frein témoins branché »), pas la seule famille.
+  « Trois jours à zéro » vaut pour **accorder** le feu vert. Après la sortie, pour que la famille reparte, il faut pour le nouveau témoin : l'accès, puis une
+  lecture réussie et un essai livré ; pour Microsoft, un essai livré et le constat (les autres témoins de la famille doivent eux aussi être mesurés).
   L'essai du nouveau témoin peut devoir attendre le lendemain : le plafond de six essais par jour compte celui de l'ancien. La preuve manuelle
   « arrivée en boîte », donnée avec l'ancienne boîte, est à refaire.
 - Contrôle : `php artisan envoi:temoins-lister <ID_ESPACE>` montre les six témoins. `php artisan envoi:sante` répond « KO : aucun adaptateur
@@ -508,8 +512,8 @@ les deux boîtes Microsoft, saisir ce qui est vraiment vu (`envoi:temoins-journe
 - Gmail, Google Workspace, Yahoo, Orange : boîte lue aujourd'hui ou hier, et un essai livré il y a trois jours au plus ;
 - Microsoft : dernier constat de trois jours au plus, « inbox » et authentification alignée.
 
-Un constat du vendredi vaut jusqu'au lundi inclus. Destinataire de messagerie inconnue : retenu dès qu'une famille n'est pas mesurée. L'essai et les
-réponses écrites à la main passent toujours ; un message retenu repart au jour ouvré suivant. Une alerte part le dernier jour valable, puis à l'arrêt.
+Un constat du vendredi vaut jusqu'au lundi inclus. Destinataire de messagerie inconnue : retenu dès qu'une famille n'est pas mesurée. Ce frein-là ne retient ni l'essai
+ni les réponses écrites à la main (ils restent soumis aux autres motifs d'arrêt) ; un message retenu repart au jour ouvré suivant. Une alerte part le dernier jour valable, puis à l'arrêt.
 Rien à lever : la famille repart dès que la mesure revient, y compris après « Tout arrêter » (`envoi:reprendre`, essai, constat).
 « inbox » est refusé sans essai livré ce jour-là à cette boîte : si l'essai vient de partir, attendre une à deux minutes.
 

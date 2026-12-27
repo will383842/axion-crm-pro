@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Symfony\Component\Yaml\Yaml;
 use Tests\Support\BancMicroCrm as Banc;
 use Tests\Support\OriginesJeu;
 use Tests\TestCase;
@@ -343,6 +344,30 @@ test('objet_avec_objectif_chiffre_422 : l’objet passe la même garde de conten
         ->assertStatus(422)->assertJsonValidationErrors(['objet']);
     expect(WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->count()))->toBe(0);
 })->with(['Votre objectif : 500 €', 'Visez 3 ventes en mars', 'Une prime vous attend']);
+
+test('objet avec un caractère de contrôle : 422 en français, rien n’est journalisé', function (string $objet) {
+    rsConnecter('owner');
+    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'objet' => $objet, 'texte' => 'Bonjour.', 'criteres' => []])
+        ->assertStatus(422)->assertJsonPath('errors.objet.0', 'L’objet tient sur une seule ligne, sans tabulation ni autre caractère de contrôle.');
+    expect(WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->count()))->toBe(0);
+})->with([
+    'tabulation' => ["Des\tnouvelles"], 'retour à la ligne' => ["Des\nnouvelles"], 'nul' => ["Des\0nouvelles"],
+    'échappement' => ["Des\x1Bnouvelles"], 'effacement' => ["Des\x7Fnouvelles"], 'ligne suivante (C1)' => ["Des\u{85}nouvelles"],
+]);
+
+test('l’objet est aussi gardé tel quel : ce qui est entre chevrons reste lu', function (string $objet) {
+    rsConnecter('owner');
+    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'objet' => $objet, 'texte' => 'Bonjour.', 'criteres' => []])
+        ->assertStatus(422)->assertJsonValidationErrors(['objet']);
+    expect(WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->count()))->toBe(0);
+})->with(['Nouvelles <objectif : 500 €>', '<Une prime vous attend>', 'Mars <visez 3 ventes>']);
+
+test('contrat : la description du 503 de la validation est entière, sans clé parasite', function () {
+    // La ligne du 503 seule : un autre passage du fichier n'est pas lisible par ce lecteur (défaut antérieur).
+    preg_match("/^ *'503': .*Rien.*$/m", (string) file_get_contents(base_path('openapi/crm/reseau-segments.yaml')), $ligne);
+    expect(Yaml::parse(trim($ligne[0] ?? '')))
+        ->toBe(['503' => ['description' => 'Espace du réseau absent, ou mise à jour de la base pas encore passée. Rien n\'est écrit.']]);
+});
 
 test('la validation enregistrée porte son objet ; le changer en écrit une autre', function () {
     rsConnecter('owner');

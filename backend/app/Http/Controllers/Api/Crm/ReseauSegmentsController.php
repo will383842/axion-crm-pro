@@ -111,11 +111,14 @@ class ReseauSegmentsController extends ConsoleController
         $auteur = (string) ($request->user()->id ?? abort(401));
         $v = $request->validate([
             'nom' => ['required', 'string', 'max:200'],
-            'objet' => ['required', 'string', 'max:300', 'not_regex:/[\r\n]/'], // une ligne : c'est un en-tête d'e-mail
+            // En-tête d'e-mail : aucun caractère de contrôle. Une chaîne illisible (UTF-8 invalide) est refusée aussi.
+            'objet' => ['required', 'string', 'max:300', 'regex:/\A\P{Cc}*\z/u'],
             'texte' => ['required', 'string', 'max:20000'],
-        ]);
+        ], ['objet.regex' => 'L’objet tient sur une seule ligne, sans tabulation ni autre caractère de contrôle.']);
         foreach (['nom', 'objet', 'texte'] as $champ) {
-            $refuse = self::passageInterdit((string) $v[$champ]);
+            $refuse = self::passageInterdit((string) $v[$champ])
+                // L'objet est du texte brut : ce qui est entre chevrons part tel quel, il est donc lu aussi.
+                ?? ($champ === 'objet' ? self::passageInterdit((string) $v[$champ], brut: true) : null);
             if ($refuse !== null) {
                 throw ValidationException::withMessages([$champ => 'Contenu refusé (« ' . $refuse . ' ») : ni objectif, ni obligation, ni avantage d’argent, ni barème.']);
             }
@@ -148,13 +151,12 @@ class ReseauSegmentsController extends ConsoleController
     /**
      * Passage refusé, ou null. Le texte est comparé comme il se lit : sans balises ni caractères invisibles,
      * espaces (insécables comprises) réduites, accents recomposés (NFC). Une balise compte pour une espace (`vendez<br>3`) puis pour
-     * rien (`de<b>vez</b>`) : les deux lectures sont vérifiées.
+     * rien (`de<b>vez</b>`) : les deux lectures sont vérifiées. En texte brut, ni balise ni entité n'est interprétée.
      */
-    private static function passageInterdit(string $texte): ?string
+    private static function passageInterdit(string $texte, bool $brut = false): ?string
     {
-        foreach ([' ', ''] as $balise) {
-            $lu = (string) preg_replace('/<[^<>]*>/u', $balise, $texte);
-            $lu = html_entity_decode($lu, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        foreach ($brut ? [null] : [' ', ''] as $balise) {
+            $lu = $balise === null ? $texte : html_entity_decode((string) preg_replace('/<[^<>]*>/u', $balise, $texte), ENT_QUOTES | ENT_HTML5, 'UTF-8');
             $lu = (string) preg_replace('/\p{Cf}/u', '', $lu);
             $lu = \Normalizer::normalize($lu) ?: $lu;
             $lu = (string) preg_replace('/[\s\p{Z}]+/u', ' ', $lu);

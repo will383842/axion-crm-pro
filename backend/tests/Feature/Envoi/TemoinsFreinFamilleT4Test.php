@@ -17,6 +17,7 @@ use App\Envoi\JourEnvoi;
 use App\Envoi\Temoins\DepotAccesTemoins;
 use App\Envoi\Temoins\MesureFamilles;
 use App\Envoi\Temoins\ReleveTemoins;
+use App\Envoi\Temoins\RemplacementTemoin;
 use App\Socle\Alertes\AlerteMail;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
@@ -143,6 +144,14 @@ test('Microsoft trop vieux : Microsoft s’arrête, Gmail part, l’essai et la 
         ->and(t4Porte($this->ws, EspaceTemoins::adresse('outlook_com'), essai: true))->toBeNull()
         ->and(t4Porte($this->ws, T4_MICROSOFT, reponse: true))->toBeNull()
         ->and(t4Porte($this->ws, T4_GMAIL, reponse: true))->toBeNull();
+});
+
+test('tout est mesuré, le témoin outlook_com est remplacé : Microsoft s’arrête, Gmail et les autres partent', function () {
+    t4Ouvrir($this->ws);
+    t4ToutMesurer($this->ws);
+    expect(t4Familles($this->ws))->toBe(T4_TOUT_PASSE);
+    app(RemplacementTemoin::class)->remplacer($this->ws, 'outlook_com', 'neuve@boites.example.test', 't');
+    expect(t4Familles($this->ws))->toBe(['gmail' => null, 'microsoft' => T4_MOTIF, 'autre' => null]);
 });
 
 test('constat Microsoft : J-3 vaut encore, J-4 non', function (int $recul, ?string $attendu) {
@@ -326,6 +335,21 @@ test('deux espaces : le titre porte l’identifiant court de chacun, l’alerte 
         Mail::assertSent(AlerteMail::class, fn (AlerteMail $m) => $m->titre === 'Témoins : envois arrêtés vers Microsoft (espace ' . substr($ws, 0, 8) . ')');
     }
     expect(Mail::sent(AlerteMail::class, fn (AlerteMail $m) => str_starts_with($m->titre, 'Témoins : ')))->toHaveCount(6);
+});
+
+test('deux espaces au dernier jour valable : chaque titre porte son identifiant court', function () {
+    config(['alertes.actif' => true, 'alertes.email.destinataire' => 'alerte@example.test']);
+    Mail::fake();
+    $second = EspaceTemoins::creer();
+    foreach ([$this->ws, $second] as $ws) {
+        t4Ouvrir($ws);
+        t4ToutMesurer($ws, ['outlook_com']);
+        t4Mesurer($ws, 'outlook_com', 3);
+        app(GardeChauffe::class)->evaluer($ws, now()->toDateTimeImmutable());
+    }
+    foreach ([$this->ws, $second] as $ws) {
+        Mail::assertSent(AlerteMail::class, fn (AlerteMail $m) => $m->titre === 'Témoins : dernier jour valable pour Microsoft (espace ' . substr($ws, 0, 8) . ')');
+    }
 });
 
 test('mode témoins allumé : aucune alerte de mesure', function () {

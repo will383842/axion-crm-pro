@@ -8,6 +8,11 @@ require 'dkim'
 -- K7 : log hook vers le relais local (classification des rebonds). loghook.lua est monte ET installe comme dkim.lua.
 local loghook = require 'loghook'
 local sources = require 'sources'
+local arret = require 'arret'
+
+-- Pool SANS source : la voie du moteur pour une file toujours suspendue (sa documentation, FAQ « How do I create an always-suspended queue? »).
+-- Chaque essai recoit un 451 interne, le message reste en file, aucune connexion n'est ouverte.
+local POOL_ARRET = 'axion_arret'
 
 kumo.on('init', function()
   kumo.define_spool {
@@ -38,11 +43,15 @@ kumo.on('get_queue_config', function(domain, tenant, campaign, routing_domain)
   if file_hook ~= nil then
     return file_hook -- file du log hook (hook actif) : jamais un message d'envoi
   end
+  if arret.ferme(tenant) then
+    return kumo.make_queue_config { egress_pool = POOL_ARRET, max_retry_interval = '20 minutes' } -- repart au plus ~20 min apres la reprise
+  end
   local source = sources.du_tenant(tenant)
   if source == nil then
     return kumo.make_queue_config { egress_pool = 'axion_sans_source' } -- pool inexistant : refus, pas de repli
   end
-  return kumo.make_queue_config { egress_pool = source }
+  -- Les essais faits pendant un arret comptent : sans plafond, le premier report apres la reprise attendrait des jours, puis expirerait.
+  return kumo.make_queue_config { egress_pool = source, max_retry_interval = '4 hours' }
 end)
 
 -- Le nom du pool et de la source porte l'IP (« ip-1.192-0-2-1 ») : un nom garde en cache ne peut pas designer une autre IP.
@@ -55,6 +64,9 @@ local function ip_de(nom)
 end
 
 kumo.on('get_egress_pool', function(pool_name)
+  if pool_name == POOL_ARRET then
+    return kumo.make_egress_pool { name = POOL_ARRET, entries = {} }
+  end
   ip_de(pool_name)
   return kumo.make_egress_pool { name = pool_name, entries = { { name = pool_name } } }
 end)

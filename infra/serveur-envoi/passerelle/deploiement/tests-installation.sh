@@ -287,6 +287,12 @@ chk "temoin : nginx sert encore l'ancienne AC" test "$(curl -s --insecure --nopr
 lance --oui; attendu "nouvelle AC : la relance recharge nginx" 0 "aucun redemarrage"
 chk "ancienne AC refusee apres la relance" test "$(api "${crm[@]}")" = "$sans"
 
+# --- « Tout arreter » : etat lisible par KumoMTA, ou signale ; jamais cree ici.
+Z=/var/lib/axion-arret/etat
+lance --verifier; attendu "etat « tout arreter » absent : dit, sans bloquer la pose" 0 "tout reste arrete"; chk "... et jamais cree" test ! -e "$Z"
+printf 'axion-arret 1\nfin 0\n' >"$Z"; chmod 600 "$Z"; lance --verifier; attendu "--verifier voit un etat illisible par KumoMTA" 1 "DEFAUT droits $Z"
+lance --oui; attendu "--oui rend les droits de l'etat" 0 "ok     droits $Z"; chk "... contenu intact" test "$(cat "$Z")" = "$(printf 'axion-arret 1\nfin 0')"
+
 # --- Droits, pare-feu.
 chmod 644 "$E/passerelle.env"; lance --verifier; attendu "--verifier voit passerelle.env lisible par tous" 1 "DEFAUT droits $E/passerelle.env"; chmod 600 "$E/passerelle.env"
 nft flush ruleset; lance --verifier; attendu "--verifier voit le pare-feu absent" 1 "DEFAUT pare-feu charge"

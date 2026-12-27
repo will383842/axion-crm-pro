@@ -17,6 +17,8 @@ VALEURS="${AXION_VALEURS:-/etc/axion-envoi/valeurs.env}"
 REEL=0; for a in "$@"; do [[ "$a" == "--oui" ]] && REEL=1; done   # n'importe quel ordre des drapeaux
 # Log hook K7 : DESACTIVE par defaut. Active (hook ET service du relais) seulement par ce drapeau explicite.
 LOGHOOK=0; for a in "$@"; do [[ "$a" == "--avec-loghook" ]] && LOGHOOK=1; done
+# Serveur reconstruit (reconstruction/reconstruire.sh) : aucun etat « rien d'arrete » n'est pose, l'envoi attend une reprise depuis le CRM.
+RECONSTRUIT=0; for a in "$@"; do [[ "$a" == "--reconstruction" ]] && RECONSTRUIT=1; done
 agir() { echo "+ $*"; if [[ $REEL == 1 ]]; then "$@"; fi; }
 # shellcheck source=lib/rendu.sh
 source "$SRC/lib/rendu.sh"
@@ -104,10 +106,13 @@ if [[ $REEL == 1 ]]; then
   cmp -s "$SRC/kumomta/loghook.lua" "$CIBLE/kumomta/loghook.lua" 2>/dev/null || changement_kumo=1
   cmp -s "$SRC/kumomta/sources.lua" "$CIBLE/kumomta/sources.lua" 2>/dev/null || changement_kumo=1
   cmp -s "$SRC/kumomta/etiquettes.lua" "$CIBLE/kumomta/etiquettes.lua" 2>/dev/null || changement_kumo=1
+  cmp -s "$SRC/kumomta/arret.lua" "$CIBLE/kumomta/arret.lua" 2>/dev/null || changement_kumo=1
   cmp -s "$SRC/kumomta-envoi.service" /etc/systemd/system/kumomta-envoi.service 2>/dev/null || changement_kumo=1
   wg_actif=0; systemctl is-active --quiet wg-quick@wg0.service && wg_actif=1
   kumo_actif=0; systemctl is-active --quiet kumomta-envoi.service && kumo_actif=1
 
+  # AVANT la politique : sa presence dit que ce n'est plus une premiere installation.
+  etat_initial /var/lib/axion-arret "$CIBLE/kumomta/init.lua" "$RECONSTRUIT"
   install -m 0644 "$tmpd/init.lua" "$CIBLE/kumomta/init.lua"
   install -m 0644 "$SRC/kumomta/dkim.lua" "$CIBLE/kumomta/dkim.lua"   # K5 : signature DKIM (sans cle)
   # Interrupteur du log hook : ecrit a chaque passage (0 sans --avec-loghook), lu par docker compose (.env).
@@ -120,6 +125,7 @@ if [[ $REEL == 1 ]]; then
   install -d -m 0755 /etc/axion-envoi
   install -m 0644 "$SRC/kumomta/sources.lua" "$CIBLE/kumomta/sources.lua"
   install -m 0644 "$SRC/kumomta/etiquettes.lua" "$CIBLE/kumomta/etiquettes.lua"
+  install -m 0644 "$SRC/kumomta/arret.lua" "$CIBLE/kumomta/arret.lua"
   # Liste des sources : creee avec les IP d'envoi (ip-1, ip-2...) si elle manque, jamais ecrasee.
   if [[ ! -e /etc/axion-envoi/sources.json ]]; then
     sources_json >"$tmpd/sources.json"

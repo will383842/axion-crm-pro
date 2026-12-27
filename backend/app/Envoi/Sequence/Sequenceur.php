@@ -19,6 +19,7 @@ use App\Envoi\Exceptions\InjectionIncertaine;
 use App\Envoi\Exceptions\RefusDefinitifServeur;
 use App\Envoi\Gardes\DemandeEnvoi;
 use App\Envoi\Gardes\EnvoiAutorise;
+use App\Envoi\Gardes\RessembleAUnRefus;
 use App\Envoi\Information\EligibiliteInformation;
 use App\Envoi\Information\MessageInformation;
 use App\Envoi\Liens\AlerteLiens;
@@ -139,6 +140,11 @@ final class Sequenceur
 
     private const ACTION_HOTE_INJOIGNABLE = 'envoi.campagne.hote_injoignable';
 
+    /** @var list<string> inscriptions du cycle en cours */
+    private array $aServir = [];
+
+    private ?RessembleAUnRefus $semblables = null;
+
     public function __construct(
         private readonly ServeurEnvoi $serveur,
         private readonly LecteurFiche $fiches,
@@ -168,6 +174,7 @@ final class Sequenceur
         try {
             return $this->cycle($ws, $maintenant, $limite);
         } finally {
+            [$this->semblables, $this->aServir] = [null, []];
             $this->alerterSurveillanceEnPanne($ws); // même si le cycle s'interrompt : les messages déjà retenus attendent deux heures
         }
     }
@@ -195,6 +202,7 @@ final class Sequenceur
             ->where('s.workspace_id', $ws)
             ->whereRaw("COALESCE((SELECT g.geste FROM envoi_sequences_gestes g WHERE g.workspace_id = s.workspace_id AND g.sequence_id = s.id ORDER BY g.cree_le DESC, g.id DESC LIMIT 1), 'reprise') <> 'pause'")
             ->orderBy('e.rang')->orderBy('e.prochaine_echeance')->orderBy('e.id')->limit($limite)->pluck('e.id')->all();
+        $this->aServir = array_values(array_map(strval(...), $ids));
         $bilan = [];
         foreach ($ids as $id) {
             // Le filtre ci-dessus ne voit que l'état au début du cycle : une pause posée PENDANT le cycle (jusqu'à `$limite`
@@ -580,6 +588,11 @@ final class Sequenceur
             return $this->refuserSaufDejaParti($ins, $rang, $motif, $reprise, $maintenant);
         }
 
+        // Doute d'identité avec une personne qui a refusé : retenu, sans trace d'opposition (ni l'adresse ni les collègues ne sont fermés).
+        if ($this->ressembleAUnRefus($ws, $fiche->contactId)) {
+            return $this->refuserSaufDejaParti($ins, $rang, RessembleAUnRefus::MOTIF, $reprise, $maintenant);
+        }
+
         if ($auRegistre && $this->dejaParti($ins, $rang, $maintenant)) {
             return $this->avancerSiActive($ins, $rang, $version, $messageId, $references, $fenetre, $maintenant);
         }
@@ -677,6 +690,17 @@ final class Sequenceur
 
         return $arretee || DB::table('envoi_inscriptions_evenements')->where('workspace_id', $ws)->whereIn('entreprise_id', $famille)
             ->where('inscription_id', '<>', $inscriptionId)->whereIn('evenement', Evenement::PROPAGENT_A_L_ENTREPRISE)->exists();
+    }
+
+    /** Les autres fiches des personnes du cycle sont cherchées une fois, au premier départ ; leurs refus sont relus à CHAQUE départ. */
+    private function ressembleAUnRefus(string $ws, int $contact): bool
+    {
+        if ($this->aServir === [] || $this->semblables?->connait($contact) !== true) {
+            $duCycle = $this->aServir === [] ? [] : DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('id', $this->aServir)->whereNotNull('contact_id')->pluck('contact_id')->all();
+            $this->semblables = RessembleAUnRefus::lire($ws, array_values(array_unique([$contact, ...array_map(intval(...), $duCycle)])));
+        }
+
+        return $this->semblables->retenus([$contact]) !== [];
     }
 
     private function adresseArretee(string $ws, string $empreinte, string $inscriptionId): bool

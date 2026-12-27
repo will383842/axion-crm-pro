@@ -60,6 +60,10 @@ class Classification(unittest.TestCase):
     def test_s08_report_4xx(self):
         self.assertEqual(classifier(rec("TransientFailure", 451, "4.7.0", texte="try later"), charger(REGLES)), "report")
 
+    def test_file_arretee_ses_essais_internes_sont_des_reports_jamais_des_rebonds(self):
+        # « Tout arreter » apres un redemarrage : pool sans source, 451 4.4.4 a chaque essai. Le CRM ne compte un report nulle part.
+        self.assertEqual(classifier(rec("TransientFailure", 451, "4.4.4", texte="no sources for pool are eligible for selection"), charger(REGLES)), "report")
+
     def test_s08_expiration_est_un_rebond_mou_jamais_dur(self):
         self.assertEqual(classifier(rec("Expiration", 0, None), charger(REGLES)), "rebond_mou")
 
@@ -806,7 +810,7 @@ class HookLuaDurci(unittest.TestCase):
         self.assertIn("loghook.config_file(domain)", init)
         self.assertIn("function M.config_file(domain)", self.LUA)
         handler = init.split("kumo.on('get_queue_config'", 1)[1].split("\nend)", 1)[0]
-        self.assertRegex(handler, r"return kumo\.make_queue_config \{ egress_pool = source \}")
+        self.assertRegex(handler, r"return kumo\.make_queue_config \{ egress_pool = source, max_retry_interval = '4 hours' \}")
         self.assertNotRegex(handler, r"return nil")
 
     def test_i2_file_du_hook_a_une_expiration(self):

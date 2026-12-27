@@ -52,10 +52,23 @@ nmap -Pn -sU -p <port-wg> <ip-gestion>   # WireGuard ne répond pas sans clé (o
 ## Vérifier le durcissement (`cap_drop: ALL` + trois capacités)
 Au premier démarrage : `docker inspect --format '{{.HostConfig.CapDrop}} {{.HostConfig.CapAdd}}' <conteneur>` doit afficher `[ALL]` et les seules `SETGID`, `SETUID`, `NET_BIND_SERVICE` (le lanceur démarre en root puis passe à `kumod`), puis la liveness ci-dessus doit répondre. Toute autre capacité : PR dédiée (jamais `privileged`).
 
-## Suspensions : en mémoire du moteur
-Les suspensions (« tout arrêter ») sont **perdues au redémarrage de KumoMTA**. La passerelle les garde notées et refuse toujours les nouveaux envois (503 `espace_en_pause`), mais **les messages déjà en file ne sont plus retenus**. Après tout redémarrage pendant une pause : relancer la commande `pause` (elle repose la suspension), puis vérifier la file.
+## « Tout arrêter » survit au redémarrage
+Les suspensions de KumoMTA sont **en mémoire** : perdues à chaque redémarrage. L'arrêt est donc aussi écrit dans `/var/lib/axion-arret/etat` (`axion-arret 1`, un espace par ligne, `fin <nombre>`), que la passerelle écrit et que KumoMTA lit (dossier monté en lecture seule).
+- **Arrêt** : le fichier est écrit (remplacement atomique, vidé sur le disque) **avant** l'appel du moteur et la réponse au CRM. Moteur en panne ou envoi éteint : 502, le CRM renvoie, mais le fichier est déjà là.
+- **Moteur** : `kumomta/arret.lua` relit le fichier avant de donner sa configuration à chaque file, donc avant tout départ de la file relue au démarrage. Une file arrêtée va vers un pool sans source : elle reste sur le disque, réessayée toutes les 20 minutes environ, sans connexion.
+- **Reprise** : le fichier n'est effacé qu'après la réponse du moteur. Après un redémarrage, les messages repartent dans les 20 minutes environ. Une reprise renvoyée après un arrêt plus récent est refusée (409 `reprise_depassee`).
+- **Première installation** : `installer.sh` écrit l'état « rien d'arrêté », une seule fois, et seulement si ni politique, ni dossier d'état, ni file n'existent déjà. Une relance n'y touche jamais.
+- **Fichier absent, illisible ou abîmé, dossier vide ou non monté** : **tous les espaces sont arrêtés**, alerte `arret_incertain`. Ne pas créer, effacer ni éditer le fichier à la main. Chercher la cause (disque, droits), puis reprendre **chaque espace voulu** depuis le CRM : `envoi:reprendre <espace>` ; s'il répond « rien à reprendre » (le CRM ne savait pas l'espace arrêté), lancer `envoi:tout-arreter <espace>` puis `envoi:reprendre <espace>`. Une reprise ne rouvre que son espace ; l'alerte dure tant qu'un espace reste arrêté par doute.
+- **Alerte `arret_non_ecrit`** : l'arrêt ne tient pas à un redémarrage. **Ne pas redémarrer KumoMTA.** Vérifier l'espace disque et les droits (`installer-passerelle.sh --verifier` : dossier `0755`, `etat` `0644`, tous deux à `axion-passerelle`), puis relancer l'arrêt ; sinon, le contrôle de santé suivant réécrit le fichier.
+- **Serveur reconstruit** (`reconstruction/reconstruire.sh`) : aucun état n'est posé, tout est arrêté jusqu'à la reprise depuis le CRM.
+- **Dossier `/var/lib/axion-arret` perdu en entier** : tout est arrêté. `installer.sh --oui` (avec `--avec-loghook` si le log hook est posé), puis `installer-passerelle.sh --oui` le recréent, sans état ; `systemctl restart axion-passerelle.service kumomta-envoi.service` (chacun garde sinon l'ancien dossier), puis reprise comme ci-dessus.
+- **Essais internes d'une file arrêtée** : chacun peut remonter au CRM comme un `report`, rangé mais compté nulle part (ni contre l'adresse, ni contre la boîte). Un message **expiré** pendant un long arrêt remonte, lui, en `rebond_mou` : visible dans l'activité de la boîte, sans écarter l'adresse.
+- **Durée** : KumoMTA abandonne un message après 7 jours en file (sa valeur par défaut) ; un long arrêt en fait donc expirer, sans envoi.
+- **Domaine ou boîte en pause** : cette pause vit dans la base du CRM, qui n'envoie plus rien pour eux ; `domaines_suspendus` (`limites.json`) refuse les nouveaux messages. Un redémarrage n'y change rien, mais aucune des deux ne retient ce qui est **déjà** en file : pour cela, « Tout arrêter ».
 
-**Après tout changement de `/etc/axion-envoi/sources.json`** : `systemctl restart kumomta-envoi.service`. D'ici là, les envois concernés attendent. Envoi arrêté : relancer `pause` juste après (`envoi:tout-arreter` côté CRM), car ce redémarrage efface les suspensions du moteur.
+**À jouer sur le vrai moteur avant l'envoi réel** (banc sans sortie, jamais joué à ce jour) : un message en file, « Tout arrêter », `docker compose kill kumomta`, redémarrage ; le message doit rester en file (451, pool `axion_arret`), puis partir après la reprise. Refaire avec un fichier `etat` abîmé.
+
+**Après tout changement de `/etc/axion-envoi/sources.json`** : `systemctl restart kumomta-envoi.service`. D'ici là, les envois concernés attendent. Un arrêt en cours est conservé.
 
 Si `pause` répond 502 et que la passerelle alerte `sources_invalides` : les sources lisibles ou déjà vues sont suspendues, mais `/etc/axion-envoi/sources.json` est faux. Le corriger, relancer `pause`, puis vérifier la file.
 

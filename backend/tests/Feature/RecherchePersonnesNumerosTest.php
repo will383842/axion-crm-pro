@@ -279,3 +279,15 @@ it('F5 : la liste des filtres porte les secteurs ajoutés et renommés, et les f
     $this->getJson('/api/v1/federations?secteur=inconnu')->assertStatus(422);
     ReferentielSecteurs::reinitialiser();
 });
+
+it('F3 : dans Contacts, un mot se cherche fiche par fiche, sans relire d’abord tous les contacts', function () {
+    rpnCompte($this->espace);
+    $sql = [];
+    DB::listen(function ($q) use (&$sql): void {
+        $sql[] = $q->sql;
+    });
+    $trouves = array_column($this->getJson('/api/v1/crm/contacts-hub?temperature=tous&q=zepion')->assertOk()->json('data'), 'siren');
+
+    expect($trouves)->toBe(['900000000'])
+        ->and(implode("\n", $sql))->toMatch('/exists \(select \* from "contacts" .* offset 0\)/');
+});

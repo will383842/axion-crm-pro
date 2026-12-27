@@ -111,6 +111,7 @@ return new class extends Migration
         DB::unprepared(<<<'SQL'
             CREATE OR REPLACE FUNCTION public.cle_nom_personne(p_prenom TEXT, p_nom TEXT) RETURNS TEXT
             LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE
+            SET search_path = pg_catalog, public, pg_temp
             AS $fn$
             BEGIN
                 RETURN ' ' || pg_catalog.translate(pg_catalog.lower(public.unaccent('public.unaccent'::pg_catalog.regdictionary,

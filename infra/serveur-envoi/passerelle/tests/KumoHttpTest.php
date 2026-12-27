@@ -238,7 +238,28 @@ final class KumoHttpTest extends TestCase
         $this->stockage->noterSuspension(self::WS_A, 'oubliee-au-redemarrage'); // 404
         $this->assertSame(['levees' => 2], $k->executer(self::WS_A, 'reprise', ['accord' => true]));
         $this->assertSame([self::WS_B.'.ip-1.192-0-2-1' => 'de-b'], json_decode((string) file_get_contents($this->journal.'.susp'), true));
-        $this->assertSame(['DELETE', 'GET', 'DELETE'], array_column($this->requetes(), 'methode'));
+        $this->assertSame(['DELETE', 'GET', 'DELETE', 'GET'], array_column($this->requetes(), 'methode')); // relue après la levée
+    }
+
+    public function test_reprise_d_un_arret_durable_refusee_si_une_suspension_de_l_espace_reste_dans_la_liste(): void
+    {
+        $k = $this->demarrer('levee_sans_effet');
+        file_put_contents($this->journal.'.susp', json_encode([self::WS_A.'.ip-1.192-0-2-1' => 'tenace']));
+        try {
+            $k->executer(self::WS_A, 'reprise', ['accord' => true]);
+            $this->fail('suspension toujours là : pas d’accord');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('suspension_restante', $e->getMessage());
+        }
+        $this->assertSame(['GET', 'DELETE', 'GET'], array_column($this->requetes(), 'methode')); // une seule relecture
+    }
+
+    public function test_faux_moteur_rend_a_une_levee_un_texte_qui_n_est_pas_du_json_comme_le_vrai(): void
+    {
+        $this->demarrer();
+        file_put_contents($this->journal.'.susp', json_encode([self::WS_A.'.ip-1.192-0-2-1' => 'x']));
+        $corps = (string) file_get_contents($this->base.'/api/admin/suspend/v1', false, stream_context_create(['http' => ['method' => 'DELETE', 'header' => 'Content-Type: application/json', 'content' => '{"id":"x"}']]));
+        $this->assertSame(['removed x', null], [$corps, json_decode($corps)]);
     }
 
     public function test_reprise_d_un_arret_durable_lit_toujours_la_liste_du_moteur(): void

@@ -10,6 +10,7 @@ use App\Envoi\Exceptions\CampagneRefusee;
 use App\Envoi\FeuVert\DepotPreuves;
 use App\Support\DelaiRequeteSql;
 use App\Support\MasquageCoordonnees;
+use App\Support\PanneSansCoordonnee;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
 use DateTimeImmutable;
@@ -83,7 +84,7 @@ class EnvoiCampagnesController extends ApiController
                 if (DelaiRequeteSql::estDepassement($e)) {
                     throw $e; // rendu en 503 « trop long » par le gestionnaire
                 }
-                report($e); // sans les valeurs liées ; l'écran n'en reçoit rien
+                PanneSansCoordonnee::journaliser('envoi.destinataires.lecture_impossible', $e);
 
                 return $this->erreur('lecture_impossible', 'La liste des destinataires ne peut pas être lue pour le moment. Réessayez dans quelques minutes.', 503);
             }

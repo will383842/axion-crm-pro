@@ -308,7 +308,7 @@ final class LectureInfrastructure
      *
      * @param  array<string, mixed>  $points
      */
-    private static function politiqueDmarc(string $domaine, ?string $lue, array $points): ?string
+    public static function politiqueDmarc(string $domaine, ?string $lue, array $points): ?string
     {
         $e = [];
         foreach (explode(';', strtolower((string) $lue)) as $etiquette) {

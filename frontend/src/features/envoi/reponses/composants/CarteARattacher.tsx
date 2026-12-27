@@ -2,7 +2,8 @@ import { useRef, useState } from 'react';
 import { UserPlus } from 'lucide-react';
 import { Button, QueryErrorState, Skeleton } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
-import { GESTE_HORS_LIGNE, formaterDate, initiales } from './libelles';
+import { useMesPermissions } from '@/lib/permissions';
+import { GESTE_HORS_LIGNE, SANS_DROIT, STOP_SANS_DROIT, formaterDate, initiales } from './libelles';
 import { Initiales, PastilleClassement } from './PastilleClassement';
 import { ModaleNouvelleFiche } from './ModaleNouvelleFiche';
 import { HorsLigne, useDetailReponse, useRattacher, type ReponseApresGeste, type ReponseResume, type SuggestionRattachement } from './requetes';
@@ -27,6 +28,7 @@ export function CarteARattacher({ reponse, onTerminee, onPerdue, onFenetre }: Pr
   const enCours = useRef(false);
   const [faite, setFaite] = useState(false);
   const occupee = rattacher.isPending || faite;
+  const sansDroit = useMesPermissions().refuse('gererEspace');
   function rattacherA(p: SuggestionRattachement) {
     if (enCours.current) return;
     enCours.current = true;
@@ -72,7 +74,7 @@ export function CarteARattacher({ reponse, onTerminee, onPerdue, onFenetre }: Pr
                   variant="secondary"
                   className="max-md:h-11"
                   loading={rattacher.isPending && rattacher.variables?.reference === p.reference}
-                  disabled={occupee}
+                  disabled={occupee || sansDroit}
                   onClick={() => { rattacherA(p); }}
                 >
                   Rattacher
@@ -85,9 +87,10 @@ export function CarteARattacher({ reponse, onTerminee, onPerdue, onFenetre }: Pr
       </section>
 
       <div className="border-t border-slate-100 pt-4">
-        <Button variant="secondary" className="max-md:h-11" iconLeft={<UserPlus className="h-4 w-4" aria-hidden />} onClick={() => setOuverte(true)}>
+        <Button variant="secondary" disabled={sansDroit} className="max-md:h-11" iconLeft={<UserPlus className="h-4 w-4" aria-hidden />} onClick={() => setOuverte(true)}>
           Créer une nouvelle fiche dans le CRM
         </Button>
+        {sansDroit ? <p className="mt-2 text-sm text-slate-700">{SANS_DROIT} {STOP_SANS_DROIT}</p> : null}
       </div>
       {ouverte ? (
         <ModaleNouvelleFiche

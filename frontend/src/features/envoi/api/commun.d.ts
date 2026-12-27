@@ -313,7 +313,7 @@ export interface components {
             version_configuration: number | null;
         };
         /** @enum {string} */
-        SourceDesinscription: "lien" | "reponse_stop" | "plainte" | "manuel";
+        SourceDesinscription: "lien" | "reponse_stop" | "plainte" | "manuel" | "import" | "automatique";
         /**
          * @description Statut d'une boîte ou d'une adresse IP ; `inconnu` (ajouté de façon compatible) quand la santé n'est pas mesurable.
          * @enum {string}

@@ -206,9 +206,9 @@ describe('Date de démarrage en cours de frappe', () => {
     fireEvent.change(date, { target: { value: '20261-01-01T10:00' } });
     expect((date as HTMLInputElement).value).toBe('20261-01-01T10:00');
     expect((nom as HTMLInputElement).value).toBe('Campagne datée');
-    expect((screen.getByRole('button', { name: 'Continuer' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Continuer' }).disabled).toBe(true);
 
     fireEvent.change(date, { target: { value: '2027-01-01T10:00' } });
-    expect((screen.getByRole('button', { name: 'Continuer' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Continuer' }).disabled).toBe(false);
   });
 });

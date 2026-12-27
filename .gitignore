@@ -116,5 +116,6 @@ __pycache__/
 /_PRIVE/
 /backend/_PRIVE/
 
-# Banc d envoi : cles DKIM jetables
+# Banc d envoi : cles DKIM jetables, etat d arret et base du banc
 infra/banc-envoi/.dkim-banc/
+infra/banc-envoi/.etat-banc/

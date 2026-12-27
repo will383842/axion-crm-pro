@@ -5,7 +5,8 @@
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Button, EmptyState, KpiCard } from '@/components/ui';
-import { PLAFOND_PAR_BOITE, useBoites, type Boite } from './composants/api';
+import { useCompteursEnvoi } from '@/features/socle/EtatEnvois';
+import { PLAFOND_PAR_BOITE, useBoites, useChauffe, type Boite } from './composants/api';
 import { AjoutBoite } from './composants/AjoutBoite';
 import { Entete } from './composants/Entete';
 import { Etats } from './composants/Etats';
@@ -24,6 +25,15 @@ function phrase(boites: Boite[]): string {
     [compte('suspendue'), compte('suspendue') > 1 ? 'suspendues' : 'suspendue'],
   ] as const;
   return morceaux.filter(([n]) => n > 0).map(([n, mot]) => `${n} ${mot}`).join(', ');
+}
+
+/** « Possibles » : boîtes suspendues exclues, bornées par le plafond de l'espace et le budget du jour. Compteurs illisibles : « — ». */
+function possibles(boites: Boite[], plafond: number | undefined, budget: number | undefined): string {
+  if (plafond === undefined) return '— possibles';
+  const quotas = boites.filter((b) => b.statut !== 'suspendue').reduce((n, b) => n + b.quota_jour, 0);
+  const total = Math.min(quotas, plafond, budget ?? Infinity);
+  const borne = total === quotas ? '' : budget === total && budget < plafond ? ' (budget du jour)' : ' (plafond du jour de l’espace)';
+  return `${nombre(total)} possibles${borne}`;
 }
 
 function Tuile({ b }: { b: Boite }) {
@@ -55,6 +65,10 @@ function Tuile({ b }: { b: Boite }) {
 
 export function BoitesPage() {
   const requete = useBoites();
+  // D8 : le plafond du jour de l'espace et le budget de la chauffe bornent ce que les boîtes peuvent envoyer ensemble.
+  const plafondJour = useCompteursEnvoi(true).data?.plafond_jour;
+  // D8 : la chauffe se suit par IP et domaine, pas par boîte : le même compte que la page « Chauffe ».
+  const chauffe = useChauffe();
   const droits = useDroitsBoites();
   const [ajout, setAjout] = useState(false);
   const ajouter = droits.reactiver ? (
@@ -84,10 +98,10 @@ export function BoitesPage() {
               <KpiCard label="Boîtes" value={boites.length} sublabel={`${new Set(boites.map((b) => b.domaine_id)).size} domaines`} tone="sky" />
               <KpiCard label="Prêtes" value={boites.filter((b) => b.statut === 'prete').length} tone="emerald" />
               <KpiCard label="Ralenties" value={boites.filter((b) => b.statut === 'ralentie').length} tone="amber" />
-              <KpiCard label="En chauffe" value={boites.filter((b) => b.statut === 'en_chauffe').length} sublabel="voir la chauffe" tone="sky" />
+              <KpiCard label="En chauffe" value={chauffe.data ? chauffe.data.ressources.length : '—'} sublabel="IP et domaines · voir la chauffe" tone="sky" />
             </div>
             <p className="mb-3 text-xs text-slate-600">
-              Plafond : {PLAFOND_PAR_BOITE} envois par jour et par boîte. Aujourd’hui : {nombre(boites.reduce((n, b) => n + b.envoyes_aujourdhui, 0))} envoyés sur {nombre(boites.reduce((n, b) => n + b.quota_jour, 0))} possibles.
+              Plafond : {PLAFOND_PAR_BOITE} envois par jour et par boîte. Aujourd’hui : {nombre(boites.reduce((n, b) => n + b.envoyes_aujourdhui, 0))} envoyés sur {possibles(boites, plafondJour, chauffe.data?.budget_du_jour)}.
             </p>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {boites.map((b) => <Tuile key={b.id} b={b} />)}

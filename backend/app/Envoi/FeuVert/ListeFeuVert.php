@@ -76,6 +76,12 @@ class ListeFeuVert
     /** Continuer : âge maximal du contrôle des listes. Contrôle chaque minute, mais un état inchangé n'est réécrit qu'une fois par heure. */
     public const CONTINUER_LISTES_SECONDES = 4500;
 
+    /** Un essai à blanc réussi vaut une semaine. */
+    public const ESSAI_A_BLANC_JOURS = 7;
+
+    /** Espace neuf : fermé comme en mode témoins ({@see DepotSocleDb::modeTemoins()}), mais le point reste rouge tant qu'une personne ne l'a pas confirmé. */
+    private const DRAPEAUX_ABSENTS = 'Espace neuf, aucun réglage enregistré : mode témoins par défaut, rien ne part vers un vrai destinataire. Le confirmer par envoi:temoins-on.';
+
     /** Un contrôle daté du futur au-delà de cette tolérance est un état inconnu. */
     private const TOLERANCE_FUTUR_SECONDES = 300;
 
@@ -99,8 +105,8 @@ class ListeFeuVert
         $dkim = $this->clesDkim($ws);
         $points = [
             $auto('auto.reel_actif_faux', config('envoi.reel_actif') === false, 'ENVOI_REEL_ACTIF est faux.', 'L’envoi réel est actif.'),
-            $auto('auto.mode_temoins_vrai', $d !== null && (bool) $d->mode_temoins, 'Le mode témoins est actif.', 'Mode témoins inactif ou drapeaux absents.'),
-            $auto('auto.signature_absente', $d !== null && $d->feu_vert_signature === null, 'Aucune signature posée.', $d === null ? 'Drapeaux absents.' : 'Une signature existe déjà.'),
+            $auto('auto.mode_temoins_vrai', $d !== null && (bool) $d->mode_temoins, 'Le mode témoins est actif.', $d === null ? self::DRAPEAUX_ABSENTS : 'Mode témoins inactif.'),
+            $auto('auto.signature_absente', $d !== null && $d->feu_vert_signature === null, 'Aucune signature posée.', $d === null ? self::DRAPEAUX_ABSENTS : 'Une signature existe déjà.'),
             $this->temoins($ws),
             $this->troisJours($ws),
             // X5 : signaux STRUCTURELS en lecture seule (aucune exécution réelle ne peut servir de preuve avant l'ouverture).
@@ -188,7 +194,7 @@ class ListeFeuVert
 
         return [
             'envoi_reel_actif' => config('envoi.reel_actif') !== false,
-            'mode_temoins' => $d !== null && (bool) $d->mode_temoins,
+            'mode_temoins' => $d === null || (bool) $d->mode_temoins, // comme la passerelle : sans ligne, le mode témoins est allumé
             'signature_presente' => $d !== null && $d->feu_vert_signature !== null,
             'signature_date' => $d !== null && $d->feu_vert_date !== null ? substr((string) $d->feu_vert_date, 0, 10) : null,
             'fournisseurs_temoins_couverts' => count(array_intersect($requis, array_map('strval', $presents))),
@@ -526,12 +532,36 @@ class ListeFeuVert
         if ($dkim['cle'] !== null && $dkim['posee'] === null) {
             return self::pointAuto($code, false, 'Une clé DKIM a été demandée : déclarer sa mise en service (« ' . CatalogueManuels::POINTS[self::POINT_DKIM_POSEE]['libelle'] . ' »), puis refaire un essai à blanc.');
         }
-        $fin = WorkspaceContext::run($ws, fn () => DB::table('envoi_essais_blanc')->where('workspace_id', $ws)->where('reussi', true)
-            ->when($dkim['posee'] !== null, fn ($q) => $q->where('debut', '>', $dkim['posee']))->max('fin'));
+        $fin = $this->finDernierEssai($ws, $dkim['posee']);
         $maintenant = CarbonImmutable::now();
-        $ok = $fin !== null && CarbonImmutable::parse((string) $fin)->greaterThanOrEqualTo($maintenant->subDays(7)) && CarbonImmutable::parse((string) $fin)->lessThanOrEqualTo($maintenant);
+        $ok = $fin !== null && CarbonImmutable::parse((string) $fin)->greaterThanOrEqualTo($maintenant->subDays(self::ESSAI_A_BLANC_JOURS)) && CarbonImmutable::parse((string) $fin)->lessThanOrEqualTo($maintenant);
 
         return self::pointAuto($code, $ok, $ok ? 'Un essai à blanc réussi date de moins de 7 jours.' : 'Aucun essai à blanc réussi depuis moins de 7 jours' . ($dkim['cle'] === null ? '.' : ' et depuis la mise en service de la dernière clé DKIM.'));
+    }
+
+    /** Fin du dernier essai à blanc réussi, commencé après `$depuis` s'il est donné. */
+    private function finDernierEssai(string $ws, ?string $depuis): ?string
+    {
+        $fin = WorkspaceContext::run($ws, fn () => DB::table('envoi_essais_blanc')->where('workspace_id', $ws)->where('reussi', true)
+            ->when($depuis !== null, fn ($q) => $q->where('debut', '>', $depuis))->max('fin'));
+
+        return $fin === null ? null : (string) $fin;
+    }
+
+    /**
+     * Instant où `auto.essai_a_blanc_recent` devient (ou est devenu) rouge ; null : aucun essai réussi, donc rien qui expire. Un essai rendu caduc
+     * par une clé DKIM plus récente est déjà expiré : l'instant de cette clé.
+     */
+    public function expirationEssaiABlanc(string $ws): ?CarbonImmutable
+    {
+        $connu = $this->finDernierEssai($ws, null);
+        if ($connu === null) {
+            return null;
+        }
+        $dkim = $this->clesDkim($ws);
+        $valable = $dkim['cle'] !== null && $dkim['posee'] === null ? null : $this->finDernierEssai($ws, $dkim['posee']);
+
+        return $valable === null ? CarbonImmutable::parse((string) $dkim['cle']) : CarbonImmutable::parse($valable)->addDays(self::ESSAI_A_BLANC_JOURS);
     }
 
     /**
@@ -579,7 +609,7 @@ class ListeFeuVert
     }
 
     /**
-     * X5-C : la batterie (dernière ligne DNS de chaque domaine, dernière ligne de liste de chaque ressource) doit dater de moins de
+     * X5-C : la batterie (dernier contrôle RÉUSSI de chaque domaine et de chaque ressource de liste : un échec ne rafraîchit rien) doit dater de moins de
      * 15 minutes, horloge de la BASE (`now()`), jamais celle de PHP. Au moins une ligne de chaque table, sinon rouge. Lecture seule,
      * aucun appel réseau. Échec fermé : toute erreur de lecture rend le point faux.
      */
@@ -593,8 +623,8 @@ class ListeFeuVert
             $r = WorkspaceContext::run($ws, fn () => DB::selectOne(
                 'SELECT (d.dns > x.limite AND l.listes > x.limite) AS frais FROM
                     (SELECT now() - make_interval(secs => ?) AS limite) x,
-                    (SELECT min(d.controle_le) AS dns FROM (SELECT DISTINCT ON (domaine) domaine, controle_le FROM envoi_controles_dns WHERE workspace_id = ? AND (? = false OR domaine IN (SELECT jsonb_array_elements_text(?::jsonb))) ORDER BY domaine, controle_le DESC, id DESC) d) d,
-                    (SELECT min(l.controle_le) AS listes FROM (SELECT DISTINCT ON (type, ressource) type, ressource, controle_le FROM envoi_controles_listes WHERE workspace_id = ? AND (? = false OR (type || \':\' || ressource) IN (SELECT jsonb_array_elements_text(?::jsonb))) ORDER BY type, ressource, controle_le DESC, id DESC) l) l',
+                    (SELECT min(d.le) AS dns FROM (SELECT COALESCE(max(controle_le) FILTER (WHERE pret), \'-infinity\') AS le FROM envoi_controles_dns WHERE workspace_id = ? AND (? = false OR domaine IN (SELECT jsonb_array_elements_text(?::jsonb))) GROUP BY domaine) d) d,
+                    (SELECT min(l.le) AS listes FROM (SELECT COALESCE(max(controle_le) FILTER (WHERE statut <> \'non_fiable\'), \'-infinity\') AS le FROM envoi_controles_listes WHERE workspace_id = ? AND (? = false OR (type || \':\' || ressource) IN (SELECT jsonb_array_elements_text(?::jsonb))) GROUP BY type, ressource) l) l',
                 [self::BATTERIE_FRAICHEUR_SECONDES, $ws, $filtrer ? 'true' : 'false', json_encode($domaines, JSON_THROW_ON_ERROR), $ws, $filtrer ? 'true' : 'false', json_encode($listes, JSON_THROW_ON_ERROR)],
             ));
         } catch (\Throwable) {

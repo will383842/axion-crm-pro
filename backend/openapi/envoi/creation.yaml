@@ -323,6 +323,12 @@ paths:
     get:
       operationId: lireContexteCreation
       summary: Date et heure du serveur et fuseau (pour « demain 9:00 » et les durées estimées)
+      parameters:
+        - name: boites
+          in: query
+          required: false
+          description: Boîtes choisies (pour le rythme estimé) ; aucune = domaine par défaut.
+          schema: { type: array, items: { type: string } }
       responses:
         '200':
           description: Contexte.
@@ -339,6 +345,16 @@ paths:
                   corps_propose: { type: string, description: Texte proposé pour un nouveau message. }
                   maintenant: { $ref: './commun.yaml#/components/schemas/Horodatage' }
                   fuseau: { type: string, examples: [Europe/Paris] }
+                  rythme:
+                    description: Ce que les boîtes peuvent envoyer, jour d'envoi après jour d'envoi (chauffe comprise) ; nul sans boîte prête.
+                    oneOf:
+                      - type: object
+                        required: [domaine, par_jour, jours]
+                        properties:
+                          domaine: { type: string }
+                          par_jour: { type: integer, description: "Plafond d'aujourd'hui." }
+                          jours: { type: array, items: { type: integer }, description: "Plafond des 20 prochains jours d'envoi, aujourd'hui compris." }
+                      - { type: 'null' }
                   capacites:
                     type: object
                     description: Ce que l'envoi sait appliquer, lu des refus du serveur (faux = refusé à la préparation).

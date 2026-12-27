@@ -2,6 +2,7 @@
 
 namespace App\Exceptions;
 
+use App\Support\CodeErreurSql;
 use PDOException;
 use RuntimeException;
 use Throwable;
@@ -19,9 +20,9 @@ final class OppositionsIllisibles extends RuntimeException
         parent::__construct($message);
     }
 
-    /** Le message d'une erreur SQL, qui porte les valeurs liées, n'est jamais répété. */
+    /** Le message d'une erreur SQL, qui porte les valeurs liées, n'est jamais répété ; son code (SQLSTATE) est gardé. */
     public static function depuis(Throwable $e): self
     {
-        return new self('Oppositions illisibles (' . ($e instanceof PDOException ? class_basename($e) : $e->getMessage()) . ') : arrêt, rien n’est écrit sans ce contrôle.');
+        return new self('Oppositions illisibles (' . ($e instanceof PDOException ? class_basename($e) : $e->getMessage()) . ') : arrêt, rien n’est écrit sans ce contrôle.', CodeErreurSql::de($e));
     }
 }

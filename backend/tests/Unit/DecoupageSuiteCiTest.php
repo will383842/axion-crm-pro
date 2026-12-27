@@ -3,7 +3,7 @@
 /**
  * GARDE : LE DECOUPAGE DE LA SUITE PEST EN PARTS NE PERD ET NE DOUBLONNE RIEN.
  *
- * La CI repartit les fichiers de test en 4 parts (`tests/ci/decouper-suite.php`).
+ * La CI repartit les fichiers de test en 8 parts (`tests/ci/decouper-suite.php`).
  * Une part qui oublie un fichier = un test qui ne tourne plus nulle part, et la
  * CI reste verte : c'est le defaut meme que ce decoupage ne doit pas creer.
  * Les fonctions du script sont testees ici ; le script se verifie aussi lui-meme
@@ -25,9 +25,9 @@ test('DECOUPAGE — les parts couvrent TOUS les fichiers de test, sans recouvrem
     // Temoin de non-vacuite : une liste vide verdirait sans rien mesurer.
     expect(count($fichiers))->toBeGreaterThan(100);
 
-    $parts = decoupageRepartir($fichiers, 4);
+    $parts = decoupageRepartir($fichiers, DECOUPAGE_PARTS_CI);
 
-    expect($parts)->toHaveCount(4);
+    expect($parts)->toHaveCount(DECOUPAGE_PARTS_CI);
     expect(decoupageVerifier($parts, array_keys($fichiers)))->toBe([]);
 
     $tous = array_merge(...array_values($parts));
@@ -39,7 +39,7 @@ test('DECOUPAGE — les parts couvrent TOUS les fichiers de test, sans recouvrem
     }
 });
 
-test('DECOUPAGE — par durees : les 4 parts de la CI couvrent TOUT et sont equilibrees', function () {
+test('DECOUPAGE — par durees : les parts de la CI couvrent TOUT et sont equilibrees', function () {
     $fichiers = decoupageListerFichiers(racineBackendDecoupage());
     $durees = decoupageLireDurees(racineBackendDecoupage());
     expect(count($durees))->toBeGreaterThan(20); // temoin : un releve vide ferait decouper au nombre de fichiers sans le dire
@@ -47,24 +47,25 @@ test('DECOUPAGE — par durees : les 4 parts de la CI couvrent TOUT et sont equi
     $poids = decoupagePoids($fichiers, $durees);
     expect(array_keys($poids))->toBe(array_keys($fichiers));
     $parts = decoupageRepartir($poids, DECOUPAGE_PARTS_CI, null, decoupageChargePart1($poids));
-    expect($parts)->toHaveCount(4)->and(decoupageVerifier($parts, array_keys($fichiers)))->toBe([]);
+    expect($parts)->toHaveCount(DECOUPAGE_PARTS_CI)->and(decoupageVerifier($parts, array_keys($fichiers)))->toBe([]);
 
     $charges = array_map(fn (array $p): int => (int) array_sum(array_intersect_key($poids, array_flip($p))), $parts);
     $charges[1] += decoupageChargePart1($poids); // PHPStan, Pint et la liste des tests ne tournent que la
     expect(max($charges) / min($charges))->toBeLessThan(1.05);
 });
 
-test('DECOUPAGE — les quatre fichiers les plus longs sont dans quatre parts differentes', function () {
+test('DECOUPAGE — les fichiers les plus longs sont chacun dans une part differente', function () {
     $fichiers = decoupageListerFichiers(racineBackendDecoupage());
     $poids = decoupagePoids($fichiers, decoupageLireDurees(racineBackendDecoupage()));
     $parts = decoupageRepartir($poids, DECOUPAGE_PARTS_CI, null, decoupageChargePart1($poids));
     arsort($poids);
-    $quatre = array_slice(array_keys($poids), 0, DECOUPAGE_PARTS_CI);
+    // La part 1 porte deja PHPStan, Pint et la liste des tests (environ 3,5 min) : avec 8 parts, elle ne recoit aucun des plus longs.
+    $plusLongs = array_slice(array_keys($poids), 0, DECOUPAGE_PARTS_CI - 1);
 
     // Un fichier tres long absent du releve compterait pour un fichier moyen et tomberait n'importe ou.
     expect(decoupageLireDurees(racineBackendDecoupage()))->toHaveKey('tests/Feature/Crm/RefusHomonymesFusionsTest.php');
     foreach ($parts as $numero => $liste) {
-        expect(count(array_intersect($quatre, $liste)))->toBe(1, "Part {$numero} : un des 4 plus longs, et un seul.");
+        expect(count(array_intersect($plusLongs, $liste)))->toBe($numero === 1 ? 0 : 1, "Part {$numero} : un des plus longs, et un seul (aucun dans la part 1).");
     }
 });
 
@@ -234,8 +235,8 @@ function verdictJoue(array $junits, ?string $total, string $backend = 'success',
     return [$code, implode("\n", $sortie)];
 }
 
-test('VERDICT — TEMOIN : 4 parts pleines, total exact : vert', function () {
-    [$code, $sortie] = verdictJoue([1 => 3, 2 => 4, 3 => 5, 4 => 6], '18');
+test('VERDICT — TEMOIN : 8 parts pleines, total exact : vert', function () {
+    [$code, $sortie] = verdictJoue([1 => 3, 2 => 4, 3 => 5, 4 => 6, 5 => 1, 6 => 1, 7 => 1, 8 => 1], '22');
     expect($code)->toBe(0, $sortie);
 });
 
@@ -244,18 +245,18 @@ test('VERDICT — il refuse des que quelque chose manque', function (array $juni
     expect($code)->toBe(1, $sortie)->and($sortie)->toContain($motif);
 })->with([
     // Le total est ajuste a la somme jouee : SEULE la part absente ou vide peut faire refuser.
-    'une part manque' => [[1 => 3, 2 => 4, 3 => 5], '12', 'success', 'success', 'junit-4.xml'],
-    'une part inattendue remplace la part 4' => [[1 => 3, 2 => 4, 3 => 5, 5 => 6], '18', 'success', 'success', 'junit-4.xml'],
-    'une part en trop' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6, 5 => 1], '19', 'success', 'success', 'exactement 4 attendus'],
-    'une part vide' => [[1 => 3, 2 => 4, 3 => 5, 4 => 0], '12', 'success', 'success', 'ne contient aucun test'],
-    'moins de tests que prevu' => [[1 => 3, 2 => 4, 3 => 5, 4 => 5], '18', 'success', 'success', 'Somme jouée (17) ≠ total listé (18)'],
-    'plus de tests que prevu' => [[1 => 3, 2 => 4, 3 => 5, 4 => 7], '18', 'success', 'success', 'Somme jouée (19) ≠ total listé (18)'],
-    'total absent' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6], null, 'success', 'success', 'parts/total.txt introuvable'],
-    'total vide' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6], '', 'success', 'success', 'non numérique'],
-    'une part annulee' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6], '18', 'cancelled', 'success', 'cancelled'],
-    'une part rouge' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6], '18', 'failure', 'success', 'failure'],
-    'parts sautees' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6], '18', 'skipped', 'success', 'skipped'],
-    'filet saute' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6], '18', 'success', 'skipped', 'filet de non-régression'],
+    'une part manque' => [[1 => 3, 2 => 4, 3 => 5, 5 => 1, 6 => 1, 7 => 1, 8 => 1], '16', 'success', 'success', 'junit-4.xml'],
+    'une part inattendue remplace la part 4' => [[1 => 3, 2 => 4, 3 => 5, 5 => 1, 6 => 1, 7 => 1, 8 => 1, 9 => 6], '22', 'success', 'success', 'junit-4.xml'],
+    'une part en trop' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6, 5 => 1, 6 => 1, 7 => 1, 8 => 1, 9 => 1], '23', 'success', 'success', 'exactement 8 attendus'],
+    'une part vide' => [[1 => 3, 2 => 4, 3 => 5, 4 => 0, 5 => 1, 6 => 1, 7 => 1, 8 => 1], '16', 'success', 'success', 'ne contient aucun test'],
+    'moins de tests que prevu' => [[1 => 3, 2 => 4, 3 => 5, 4 => 5, 5 => 1, 6 => 1, 7 => 1, 8 => 1], '22', 'success', 'success', 'Somme jouée (21) ≠ total listé (22)'],
+    'plus de tests que prevu' => [[1 => 3, 2 => 4, 3 => 5, 4 => 7, 5 => 1, 6 => 1, 7 => 1, 8 => 1], '22', 'success', 'success', 'Somme jouée (23) ≠ total listé (22)'],
+    'total absent' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6, 5 => 1, 6 => 1, 7 => 1, 8 => 1], null, 'success', 'success', 'parts/total.txt introuvable'],
+    'total vide' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6, 5 => 1, 6 => 1, 7 => 1, 8 => 1], '', 'success', 'success', 'non numérique'],
+    'une part annulee' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6, 5 => 1, 6 => 1, 7 => 1, 8 => 1], '22', 'cancelled', 'success', 'cancelled'],
+    'une part rouge' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6, 5 => 1, 6 => 1, 7 => 1, 8 => 1], '22', 'failure', 'success', 'failure'],
+    'parts sautees' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6, 5 => 1, 6 => 1, 7 => 1, 8 => 1], '22', 'skipped', 'success', 'skipped'],
+    'filet saute' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6, 5 => 1, 6 => 1, 7 => 1, 8 => 1], '22', 'success', 'skipped', 'filet de non-régression'],
 ]);
 
 test('DECOUPAGE — le verdict rend BLOQUANTE l egalite somme jouee = total, et un total absent ou non numerique', function () {
@@ -301,7 +302,7 @@ test('DECOUPAGE — les fichiers incompatibles ne sont JAMAIS dans la meme part'
 
     expect(decoupageFichiersIncompatibles())->not->toBeEmpty();
 
-    foreach ([2, 3, 4, 5] as $total) {
+    foreach ([2, 3, 4, 5, DECOUPAGE_PARTS_CI] as $total) {
         $parts = decoupageRepartir(decoupagePoids($fichiers, decoupageLireDurees(racineBackendDecoupage())), $total);
         foreach (decoupageFichiersIncompatibles() as $couple) {
             foreach ($couple as $chemin) {

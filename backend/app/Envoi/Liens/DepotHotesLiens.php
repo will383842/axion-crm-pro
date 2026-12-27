@@ -33,6 +33,9 @@ final class DepotHotesLiens
     /** Espaces qui ont des messages à venir mais dont le lien de désinscription n'est pas calculable : son hôte n'est PAS contrôlé. */
     public int $espacesSansDesinscription = 0;
 
+    /** Rien à signaler sur aucun hôte. */
+    public const ETAT_VIDE = ['suspendus' => [], 'injoignables' => [], 'a_verifier' => [], 'en_panne' => [], 'sans_passage' => []];
+
     private const COLONNES = ['id', 'hote', 'liste_statut', 'liste_zone', 'liste_controle_le', 'non_liste_le', 'suspendu_le', 'suspension_motif',
         'sonde_statut', 'sonde_detail', 'sonde_controle_le', 'repris_le', 'repris_par'];
 
@@ -53,7 +56,7 @@ final class DepotHotesLiens
      */
     public function etat(string $ws, array $liens, array $nus): array
     {
-        $vide = ['suspendus' => [], 'injoignables' => [], 'a_verifier' => [], 'en_panne' => [], 'sans_passage' => []];
+        $vide = self::ETAT_VIDE;
         $tous = array_values(array_unique([...$liens, ...$nus]));
         if ($tous === [] || ! self::pret()) {
             return $vide;

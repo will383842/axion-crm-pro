@@ -23,6 +23,30 @@ const SANTE = {
 const sante = (corps: Record<string, unknown> = SANTE) => http.get(api('/envoi/sante'), () => HttpResponse.json(corps));
 
 describe('Santé — témoins par fournisseur (R18)', () => {
+  it('dit que le serveur est en pause, même sans pause du CRM, et la commande qui le reprend', async () => {
+    await renderScreen(<SantePage />, { path: '/envoi/sante', handlers: [sante({ ...SANTE, pauses: [], serveur_en_pause: 'oui' })] });
+    expect(await screen.findByText(/Le serveur d’envoi est en pause/)).toBeInTheDocument();
+    expect(screen.getByText('envoi:reprendre')).toBeInTheDocument();
+  });
+
+  it('avertit que la commande lève aussi « Tout arrêter »', async () => {
+    await renderScreen(<SantePage />, { path: '/envoi/sante', handlers: [sante({ ...SANTE, pauses: [], serveur_en_pause: 'oui' })] });
+    expect(await screen.findByText(/elle lève aussi « Tout arrêter »/)).toBeInTheDocument();
+  });
+
+  it('pause de tout l’espace encore active : la commande de reprise n’est pas donnée', async () => {
+    const pauses = [{ motif: 'plaintes_arret', portee: 'global', fournisseur: null, fin: null }];
+    await renderScreen(<SantePage />, { path: '/envoi/sante', handlers: [sante({ ...SANTE, pauses, serveur_en_pause: 'oui' })] });
+    expect(await screen.findByText(/Ne pas le reprendre tant qu’une pause retient tout l’espace/)).toBeInTheDocument();
+    expect(screen.queryByText('envoi:reprendre')).toBeNull();
+  });
+
+  it('serveur non mis en pause : aucune mention', async () => {
+    await renderScreen(<SantePage />, { path: '/envoi/sante', handlers: [sante({ ...SANTE, serveur_en_pause: 'non' })] });
+    await screen.findByRole('table', { name: /Témoins par fournisseur/ });
+    expect(screen.queryByText('envoi:reprendre')).toBeNull();
+  });
+
   it('affiche 6 fournisseurs × 14 jours, la pause avec son motif et sa fin, sans bouton de saisie', async () => {
     await renderScreen(<SantePage />, { path: '/envoi/sante', handlers: [sante()] });
     const tableau = await screen.findByRole('table', { name: /Témoins par fournisseur/ });

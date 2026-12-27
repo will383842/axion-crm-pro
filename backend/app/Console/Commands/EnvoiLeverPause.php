@@ -4,8 +4,10 @@ namespace App\Console\Commands;
 
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\Serveur\PauseServeur;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /** Lever une pause est une décision HUMAINE (la ligne reste, datée). */
 class EnvoiLeverPause extends Command
@@ -14,7 +16,7 @@ class EnvoiLeverPause extends Command
 
     protected $description = 'Lève une pause d’envoi (journalisé, la ligne est conservée)';
 
-    public function handle(DepotChauffe $depot, DepotSocle $socle): int
+    public function handle(DepotChauffe $depot, DepotSocle $socle, PauseServeur $serveur): int
     {
         $ws = (string) $this->argument('workspace');
         $auteur = (string) ($this->option('auteur') ?: get_current_user());
@@ -38,11 +40,27 @@ class EnvoiLeverPause extends Command
         }
         if (! $levee) {
             $this->error('Aucune pause active avec cet identifiant.');
+            Str::isUuid($ws) && $this->direCeQuiReste($serveur, $ws);
 
             return self::FAILURE;
         }
         $this->info('Pause levée (journalisé).');
+        $this->direCeQuiReste($serveur, $ws);
 
         return self::SUCCESS;
+    }
+
+    /** Cette commande ne reprend JAMAIS le serveur : elle dit seulement s'il est encore en pause, et quoi lancer. */
+    private function direCeQuiReste(PauseServeur $serveur, string $ws): void
+    {
+        $locales = $serveur->pausesLocales($ws, now()->toDateTimeImmutable());
+        if ($locales !== []) {
+            $this->warn('Pause(s) encore active(s) pour tout l’espace : ' . implode(', ', $locales) . '. Les lever d’abord.');
+        }
+        match ($serveur->etat($ws)) {
+            PauseServeur::OUI => $this->error('Le serveur d’envoi est ENCORE en pause : aucun message ne partira. Cette commande ne le reprend pas. ' . $serveur->geste($ws)),
+            PauseServeur::INCONNU => $this->error('L’état du serveur d’envoi est INCONNU (dernière commande sans réponse) : il est peut-être encore en pause. ' . $serveur->geste($ws)),
+            default => null,
+        };
     }
 }

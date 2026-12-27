@@ -18,6 +18,7 @@ use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\Information\EligibiliteInformation;
 use App\Envoi\Reponses\ValidationsExpediteur;
 use App\Envoi\Sequence\Evenement;
+use App\Envoi\Sequence\MemeEntreprise;
 use App\Services\Audiences\SuiviCalcul;
 use App\Socle\Espace\FonctionsEspace;
 use App\Support\ListeSuppression;
@@ -865,7 +866,8 @@ final class SelectionDestinataires
         }
         $propagent = self::tableau(Evenement::PROPAGENT_A_L_ENTREPRISE);
         $motifs = [Evenement::REPONSE, Evenement::OPPOSITION, Evenement::MOTIF_GARDE_OPPOSITION];
-        [$contacts, $entreprises, $empreintes] = [self::tableau($contacts), self::tableau($entreprises), self::tableau($empreintes)];
+        $familles = MemeEntreprise::parMembre($ws, $entreprises); // fiches fusionnées : lues ensemble, rendues à la fiche demandée
+        [$contacts, $entreprises, $empreintes] = [self::tableau($contacts), self::tableau(array_keys($familles)), self::tableau($empreintes)];
         $repondu = ['entreprise' => [], 'adresse' => [], 'contact' => []];
         $lectures = [
             ["SELECT 'entreprise' AS genre, entreprise_id::text AS v FROM envoi_inscriptions WHERE workspace_id = ? AND entreprise_id = ANY(?::bigint[]) AND statut = 'arretee' AND motif_arret = ANY(?::text[])
@@ -882,7 +884,10 @@ final class SelectionDestinataires
         ];
         foreach ($lectures as [$sql, $liaisons]) {
             foreach (DB::select($sql, $liaisons) as $r) {
-                $repondu[$r->genre][trim((string) $r->v)] = true; // clé numérique : redevient un entier
+                $v = trim((string) $r->v);
+                foreach ($r->genre === 'entreprise' ? $familles[(int) $v] : [$v] as $cle) {
+                    $repondu[$r->genre][$cle] = true; // clé numérique : redevient un entier
+                }
             }
         }
 

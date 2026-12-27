@@ -32,7 +32,7 @@ final class EspaceTemoins
     /** Points laissés rouges (ordre alphabétique) : la liste est écrite ici, jamais lue dans le code éprouvé. */
     public const NON_PROUVES = ['manuel.arrivee_boite', 'manuel.bouton_desabonner', 'manuel.delais_rebonds', 'manuel.homme_mort', 'manuel.rapports_dmarc', 'manuel.textes_rebonds'];
 
-    /** Réglages du processus, interrupteurs ouverts EN MÉMOIRE seulement, et horloge à midi (Paris) du jour. */
+    /** Réglages du processus, interrupteurs ouverts EN MÉMOIRE seulement, et horloge figée ({@see self::heureFigee()}). */
     public static function reglages(string $pki): void
     {
         file_put_contents($pki, "-----BEGIN FAKE-----\n-----END FAKE-----\n");
@@ -52,11 +52,21 @@ final class EspaceTemoins
             }
         });
         app()->bind(ResolveurFournisseur::class, fn () => new ResolveurEnMemoire);
-        // Midi figé, pour rester dans la plage d'envoi. Mais la base garde l'heure réelle : l'après-midi, des contrôles datés par elle
-        // paraîtraient venir du futur et seraient refusés. De midi à 17 h, on fige donc l'heure réelle. Après 17 h, ces essais restent rouges.
-        $reel = CarbonImmutable::now('Europe/Paris');
-        Carbon::setTestNow($reel->hour >= 12 && $reel->hour < 17 ? $reel : $reel->setTime(12, 0));
+        Carbon::setTestNow(self::heureFigee(CarbonImmutable::now('Europe/Paris')));
         Http::preventStrayRequests();
+    }
+
+    /**
+     * L'heure figée de ces essais : dans la plage d'envoi, et jamais AVANT l'heure réelle. La base garde l'heure réelle : un contrôle daté par
+     * elle paraîtrait sinon venir du futur et serait refusé. Avant midi : midi ; de midi à 17 h : l'heure réelle ; ensuite : midi le LENDEMAIN.
+     */
+    public static function heureFigee(CarbonImmutable $reel): CarbonImmutable
+    {
+        return match (true) {
+            $reel->hour < 12 => $reel->setTime(12, 0),
+            $reel->hour < 17 => $reel,
+            default => $reel->addDay()->setTime(12, 0),
+        };
     }
 
     /**

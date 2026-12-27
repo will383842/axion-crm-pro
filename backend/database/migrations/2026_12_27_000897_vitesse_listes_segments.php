@@ -15,8 +15,8 @@ use Illuminate\Support\Facades\Schema;
  *     relisait la fiche entière de chacune.
  *  3. Statistiques sur `workspace_id::text`, l'expression de la règle de cloisonnement : sans elles PostgreSQL croit l'espace
  *     200 fois plus petit qu'il n'est, et choisit de mauvais plans. LA RÈGLE NE CHANGE PAS. Et sur la marque de refus du téléphone
- *     (`EcartTelephone`), dont l'index partiel était ignoré. Posées EN DERNIER : seules, elles ralentissent des lectures que les
- *     index et le code livrés avec elles corrigent.
+ *     (`EcartTelephone`), dont l'index partiel était ignoré. Posées EN DERNIER, et seulement si les deux index sont là : seules, elles
+ *     ralentissent des lectures que les index et le code livrés avec elles corrigent.
  *
  * Même méthode de pose que `2026_12_27_000893` (copiée : une migration jouée ne se modifie pas), où chaque choix est expliqué :
  * `CONCURRENTLY` sauf vieille transaction ouverte, index invalide retiré ou reconstruit sur place, reprise en relançant.
@@ -24,7 +24,7 @@ use Illuminate\Support\Facades\Schema;
  *  - elle est bornée à 3 s d'attente (`$attenteCourte`) puis 10 s de pose (`$poseMax`) : moins, ensemble, que les 15 s accordées à une
  *    écriture de l'écran (`statement_timeout_web_ms`), donc personne ne reçoit d'erreur. Mesuré : 2 à 5 s table en mémoire, 11 s sur un
  *    disque rapide et froid, 48 s à 200 Mo/s. Une borne qui passerait partout bloquerait les écritures près d'une minute ;
- *  - délai dépassé : le déploiement CONTINUE sans l'index. Les listes savent s'en passer (`LectureParIndex::pret`), c'est écrit au
+ *  - délai dépassé : le déploiement CONTINUE sans l'index ni les statistiques. Les listes savent s'en passer (`LectureParIndex::pret`), c'est écrit au
  *    journal, et `php artisan crm:listes:poser-index` rejoue cette pose plus tard. Toute autre erreur arrête la migration.
  *
  * `CREATE STATISTICS` et `ANALYZE` ne bloquent ni lecture ni écriture, et n'attendent pas les vieilles transactions.
@@ -81,6 +81,7 @@ return new class extends Migration
 
     public function up(): void
     {
+        $complet = true;
         DB::statement("SET lock_timeout = '" . $this->attente . "'");
         try {
             foreach (self::INDEX as $nom => [$table, $definition]) {
@@ -107,6 +108,7 @@ return new class extends Migration
                         throw $e;
                     }
                     $this->direNonPose($nom, $code);
+                    $complet = false;
 
                     continue;
                 }
@@ -114,6 +116,7 @@ return new class extends Migration
                 $pose = DB::selectOne('SELECT indisvalid AS ok, indcheckxmin AS differe FROM pg_index WHERE indexrelid = to_regclass(?)', [$nom]);
                 if ($pose === null || ! (bool) $pose->ok) {
                     $this->direNonPose($nom, 'invalide');
+                    $complet = false;
 
                     continue;
                 }
@@ -121,7 +124,11 @@ return new class extends Migration
                     echo "  [{$nom}] posé et valide ; PostgreSQL peut ne s'en servir qu'après la fin des transactions déjà ouvertes." . PHP_EOL;
                 }
             }
-            $this->poserStatistiques();
+            if ($complet) {
+                $this->poserStatistiques();
+            } else {
+                echo '  statistiques NON POSÉES : elles attendent les index, la même commande les posera.' . PHP_EOL;
+            }
         } finally {
             DB::statement('RESET lock_timeout');
         }

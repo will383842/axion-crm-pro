@@ -181,7 +181,7 @@ function ivlRattraper(): int
     }
 }
 
-it('une écriture ouverte tient la table : le déploiement continue sans l’index et le dit, puis la commande rattrape', function () {
+it('une écriture ouverte tient la table : le déploiement continue sans l’index ni les statistiques et le dit, puis la commande rattrape', function () {
     ivlMigration()->down();
     ivlOuvrir($this->tiers, 'LOCK TABLE companies IN ROW EXCLUSIVE MODE');
 
@@ -189,12 +189,13 @@ it('une écriture ouverte tient la table : le déploiement continue sans l’ind
     $sortie = ivlJouer(ivlMigration(1));
     expect(microtime(true) - $debut)->toBeLessThan(10.0)
         ->and(DB::selectOne('SELECT to_regclass(?) AS i', [IVL_NOTE])->i)->toBeNull()
-        ->and($sortie)->toContain('[' . IVL_NOTE . '] NON POSÉ (55P03)', '[' . IVL_FERMEES . '] NON POSÉ (55P03)', 'php artisan crm:listes:poser-index')
-        ->and(ivlStats())->toBe(IVL_STATS)
+        ->and($sortie)->toContain('[' . IVL_NOTE . '] NON POSÉ (55P03)', '[' . IVL_FERMEES . '] NON POSÉ (55P03)', 'php artisan crm:listes:poser-index', 'statistiques NON POSÉES')
+        // Seules, sans les index, les statistiques ralentissent des lectures : elles attendent.
+        ->and(ivlStats())->toBe([])
         ->and(DB::selectOne('SHOW lock_timeout')->lock_timeout)->toBe('0')->and(DB::selectOne('SHOW statement_timeout')->statement_timeout)->toBe('0');
 
     $this->tiers->exec('ROLLBACK');
-    expect(ivlRattraper())->toBe(0)->and(ivlValides())->toBe([true, true])->and(ivlRattraper())->toBe(0);
+    expect(ivlRattraper())->toBe(0)->and(ivlValides())->toBe([true, true])->and(ivlStats())->toBe(IVL_STATS)->and(ivlRattraper())->toBe(0);
 });
 
 it('une pose trop longue est coupée net : aucun index à moitié fait, et la relance aboutit', function () {

@@ -103,9 +103,10 @@ test('états à jour : l’aperçu et le recalcul comptent les mêmes joignables
     }
     try {
         WorkspaceContext::run($this->ws, function () use ($total): void {
-            $avant = DB::scalar('SHOW parallel_setup_cost');
+            $reglages = fn (): array => array_map(fn (string $r): mixed => DB::scalar('SHOW ' . $r), ['parallel_setup_cost', 'parallel_tuple_cost', 'min_parallel_table_scan_size', 'enable_parallel_hash']);
+            $avant = $reglages();
             expect($this->service->preview($this->ws, $this->criteres))->toBe(['companies' => count($this->fiches), 'contacts' => $total])
-                ->and(DB::scalar('SHOW parallel_setup_cost'))->toBe($avant);
+                ->and($reglages())->toBe($avant);
             expect(sqMembres($this))->toBe([$this->attendues, array_values($this->fiches)]);
         });
         // L'autre espace compte les siens, et eux seuls.

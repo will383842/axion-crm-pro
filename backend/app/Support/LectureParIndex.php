@@ -99,6 +99,7 @@ final class LectureParIndex
     /**
      * Un compte sur un grand segment, à plusieurs processus même quand PostgreSQL les juge trop chers à lancer (mesuré : 1,0 s → 0,65 s
      * sur 250 000 fiches). Réglages de cette seule lecture, rendus ensuite ; le résultat ne change pas.
+     * Sans hachage PARTAGÉ : il passe par `/dev/shm`, 64 Mo par défaut dans un conteneur, et l'aperçu échouerait au lieu de ralentir.
      *
      * @template T
      *
@@ -107,7 +108,7 @@ final class LectureParIndex
      */
     public static function aPlusieurs(Closure $lecture): mixed
     {
-        return self::sous(['parallel_setup_cost' => '0', 'parallel_tuple_cost' => '0', 'min_parallel_table_scan_size' => '0'], $lecture);
+        return self::sous(['parallel_setup_cost' => '0', 'parallel_tuple_cost' => '0', 'min_parallel_table_scan_size' => '0', 'enable_parallel_hash' => 'off'], $lecture);
     }
 
     /**

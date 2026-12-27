@@ -10,6 +10,7 @@ use App\Crm\Opposition\OppositionsExport;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
+use App\Exceptions\DelaiRequeteDepassee;
 use App\Models\Company;
 use App\Services\Audiences\AudienceBuilderService;
 use App\Services\Audiences\CritereAudienceInvalide;
@@ -86,32 +87,40 @@ final class ResolveurDestinataires
     /**
      * @param  array<mixed>  $criteria  critères de l'audience (DSL validé par le constructeur)
      * @param  int|null  $echantillon  nombre de destinataires rendus en détail ; null = tous
+     * @param  int|null  $secondesMax  durée du calcul entier, vérifiée entre deux lots ; null = sans limite
      * @return array<string, mixed>
      *
+     * @throws DelaiRequeteDepassee calcul plus long que `$secondesMax`
      * @throws RuntimeException audience trop large pour un aperçu direct
      * @throws CritereAudienceInvalide critères refusés (liste inconnue, champ hors liste blanche…)
      */
-    public function resoudre(string $workspaceId, array $criteria, ReglageDestinataires $reglage, ?int $echantillon = 20): array
+    public function resoudre(string $workspaceId, array $criteria, ReglageDestinataires $reglage, ?int $echantillon = 20, ?int $secondesMax = null): array
     {
-        return WorkspaceContext::run($workspaceId, fn (): array => $this->calculer($workspaceId, $criteria, $reglage, $echantillon));
+        return WorkspaceContext::run($workspaceId, fn (): array => $this->calculer($workspaceId, $criteria, $reglage, $echantillon, $secondesMax));
     }
 
     /**
      * @param  array<mixed>  $criteria
      * @return array<string, mixed>
      */
-    private function calculer(string $ws, array $criteria, ReglageDestinataires $reglage, ?int $echantillon): array
+    private function calculer(string $ws, array $criteria, ReglageDestinataires $reglage, ?int $echantillon, ?int $secondesMax): array
     {
+        $fin = $secondesMax === null ? null : hrtime(true) + $secondesMax * 1_000_000_000;
+        $verifierLaDuree = static function () use ($fin): void {
+            if ($fin !== null && hrtime(true) >= $fin) {
+                throw new DelaiRequeteDepassee;
+            }
+        };
         $query = $this->builder->buildPublicQuery($ws, $criteria);
         // Le segment est relevé UNE fois : chaque lot de 1 000 le recalculait en entier. Trop large, la lecture s'arrête à la limite plus
         // une : ni tri ni total en base, qui liraient des millions de fiches pour les refuser.
-        $lus = LectureParIndex::auFilDeLEau(static fn (): array => (clone $query)->toBase()->limit(self::ORGANISATIONS_MAX + 1)->pluck('companies.id')
+        $lus = AudienceBuilderService::lireDebutDeSegment($criteria, static fn (): array => (clone $query)->toBase()->limit(self::ORGANISATIONS_MAX + 1)->pluck('companies.id')
             ->map(static fn (mixed $id): int => (int) $id)->all());
         if (count($lus) > self::ORGANISATIONS_MAX) {
             throw new RuntimeException(sprintf('Segment trop large pour l aperçu direct : plus de %d organisations. Affiner les critères.', self::ORGANISATIONS_MAX));
         }
         sort($lus);
-        $exigees = AudienceBuilderService::listesCitees($criteria)['exigees'];
+        ['exigees' => $exigees, 'toutes' => $listes] = AudienceBuilderService::listesCitees($criteria);
         $presse = AudienceBuilderService::estAudiencePresse($criteria);
 
         /** @var array<int, array{nom: string, candidats: list<Candidat>}> $organisations */
@@ -180,10 +189,15 @@ final class ResolveurDestinataires
             }
         };
         // Lus par clé, mais TOUTES les conditions du segment sont reposées sur chaque lot : une fiche qui se ferme, devient cliente ou
-        // protégée pendant le calcul n'y entre pas.
+        // protégée pendant le calcul n'y entre pas. Une liste manuelle est relue à chaque lot : s'il y en a plusieurs, en un passage, sinon PostgreSQL la croit
+        // courte et compare chaque fiche du lot à chacun de ses membres.
+        $enUnPassage = $listes !== [] && count($lus) > 1000;
         foreach (array_chunk($lus, 1000) as $lot) {
-            $juger((clone $query)->whereIntegerInRaw('companies.id', $lot)->orderBy('companies.id')->get());
+            $verifierLaDuree();
+            $lire = static fn () => (clone $query)->whereIntegerInRaw('companies.id', $lot)->orderBy('companies.id')->get();
+            $juger($enUnPassage ? LectureParIndex::avecEnsemble($lire, parallele: true, enUnPassage: true) : $lire());
         }
+        $verifierLaDuree();
 
         // ── Le verdict, UNE fois par adresse, sur toutes ses occurrences ──────
         $verdicts = [];

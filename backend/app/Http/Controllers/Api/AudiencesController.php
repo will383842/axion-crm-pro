@@ -10,6 +10,7 @@ use App\Crm\Campagnes\Segments;
 use App\Crm\Opposition\ExportRefuse;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
+use App\Exceptions\DelaiRequeteDepassee;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Http\Requests\StoreEmailAudienceRequest;
 use App\Http\Resources\EmailAudienceResource;
@@ -263,8 +264,12 @@ class AudiencesController extends ApiController
                 'personnes_listees' => $data['destinataires_personnes_listees'] ?? false,
                 'avec_adresses_partagees' => $data['destinataires_avec_adresses_partagees'] ?? false,
             ]),
+            self::APERCU_MAX_S,
         );
     }
+
+    /** Durée de l'aperçu ENTIER des destinataires : `delai-sql:25` borne chacune de ses requêtes, pas leur somme. Le navigateur attend 30 s. */
+    private const APERCU_MAX_S = 25;
 
     private static function refusCriteres(mixed $criteres): ?JsonResponse
     {
@@ -278,10 +283,10 @@ class AudiencesController extends ApiController
     }
 
     /** @param  array<mixed>  $criteres */
-    private function apercu(ResolveurDestinataires $resolveur, string $workspaceId, array $criteres, ReglageDestinataires $reglage): JsonResponse
+    private function apercu(ResolveurDestinataires $resolveur, string $workspaceId, array $criteres, ReglageDestinataires $reglage, ?int $secondesMax = null): JsonResponse
     {
         try {
-            $resultat = $resolveur->resoudre($workspaceId, $criteres, $reglage);
+            $resultat = $resolveur->resoudre($workspaceId, $criteres, $reglage, secondesMax: $secondesMax);
         } catch (CritereAudienceInvalide $e) {
             return $this->ok(['message' => 'Critères refusés : ' . $e->getMessage()], 422);
         } catch (\RuntimeException $e) {
@@ -289,7 +294,7 @@ class AudiencesController extends ApiController
             // `PDOException`) : sans ce garde, un dépassement du délai SQL
             // sortait en 422 avec le texte SQL brut. Il remonte en 503, et
             // toute autre erreur de la base en 500 générique.
-            if ($e instanceof QueryException || $e instanceof ExportRefuse) {
+            if ($e instanceof QueryException || $e instanceof DelaiRequeteDepassee || $e instanceof ExportRefuse) {
                 throw $e;
             }
 

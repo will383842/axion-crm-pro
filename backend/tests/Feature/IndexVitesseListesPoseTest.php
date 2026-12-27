@@ -170,12 +170,15 @@ it('un `ANALYZE` empêché se dit au journal, les autres tables sont relevées e
         ->and(DB::selectOne('SHOW statement_timeout')->statement_timeout)->toBe('0');
 });
 
-/** La commande de rattrapage : son code de sortie. */
-function ivlRattraper(): int
+/** La commande de rattrapage : son code de sortie ; `$dit` reçoit ce qu'elle écrit. */
+function ivlRattraper(?string &$dit = null): int
 {
     ob_start();
     try {
-        return Artisan::call('crm:listes:poser-index');
+        $code = Artisan::call('crm:listes:poser-index');
+        $dit = Artisan::output();
+
+        return $code;
     } finally {
         ob_end_clean();
     }
@@ -230,3 +233,47 @@ it('une autre erreur arrête toujours le déploiement', function () {
         DB::statement('ALTER TABLE companies RENAME COLUMN zz_note TO quality_score');
     }
 });
+
+it('un index posé mais pas encore utilisable retient les statistiques ; la commande les pose ensuite et le dit', function () {
+    ivlMigration()->down();
+    $this->tiers->exec('BEGIN');
+    $this->tiers->query('SELECT pg_current_xact_id()')->fetchAll(); // plus ancienne que l'index, et elle a écrit
+    ivlJouer(ivlMigration());
+    // L'état que laisse une pose sans `CONCURRENTLY` sur une fiche modifiée sur place (`IndexPasEncoreUtilisableTest` le produit pour de vrai).
+    DB::update('UPDATE pg_index SET indcheckxmin = true WHERE indexrelid = to_regclass(?)', [IVL_NOTE]);
+    array_map(static fn (string $nom) => DB::statement('DROP STATISTICS IF EXISTS ' . $nom), IVL_STATS);
+    $this->sql = [];
+
+    expect(ivlJouer(ivlMigration()))->toContain('[' . IVL_NOTE . '] posé et valide, PAS ENCORE UTILISABLE', 'statistiques NON POSÉES')->not->toContain('[' . IVL_FERMEES . '] posé et valide')
+        ->and(ivlValides())->toBe([true, true])->and(ivlStats())->toBe([])
+        ->and(ivlPoses($this->sql))->toBe([])->and(implode($this->sql))->not->toContain('ANALYZE');
+    expect(ivlRattraper($dit))->toBe(1)->and($dit)->toContain('Posé mais pas encore utilisable : ' . IVL_NOTE)->and(ivlStats())->toBe([]);
+
+    $this->tiers->exec('ROLLBACK');
+    // Le drapeau, lui, reste vrai pour toujours : ce n'est pas lui qui décide.
+    expect(DB::scalar('SELECT indcheckxmin FROM pg_index WHERE indexrelid = to_regclass(?)', [IVL_NOTE]))->toBeTrue();
+    expect(ivlRattraper($dit))->toBe(0)->and($dit)->toContain('Statistiques : posées maintenant')->and(ivlStats())->toBe(IVL_STATS);
+    expect(ivlRattraper($dit))->toBe(0)->and($dit)->toContain('Statistiques : déjà là, recalculées');
+    DB::statement('REINDEX INDEX ' . IVL_NOTE);
+});
+
+it('un nettoyage automatique n’est pas une vieille transaction, une analyse ou une requête l’est', function (string $genre, string $requete, bool $concurremment) {
+    ivlMigration()->down();
+    // Une relation temporaire passe avant celle du catalogue : la pose y lit l'activité qu'on lui montre.
+    DB::statement('CREATE TEMP TABLE pg_stat_activity (datname text, pid int, xact_start timestamptz, backend_type text, state text, query text)');
+    try {
+        DB::insert("INSERT INTO pg_stat_activity VALUES (current_database(), 0, now() - interval '1 hour', ?, 'active', ?)", [$genre, $requete]);
+        $sortie = ivlJouer(ivlMigration());
+    } finally {
+        DB::statement('DROP TABLE pg_temp.pg_stat_activity');
+    }
+    expect(ivlPoses($this->sql))->toBe([$concurremment, $concurremment])
+        ->and(str_contains($sortie, 'pose sans CONCURRENTLY'))->toBe(! $concurremment);
+})->with([
+    'VACUUM automatique' => ['autovacuum worker', 'autovacuum: VACUUM public.contacts', true],
+    'VACUUM automatique de fond' => ['autovacuum worker', 'autovacuum: VACUUM public.contacts (to prevent wraparound)', true],
+    'VACUUM ANALYZE automatique' => ['autovacuum worker', 'autovacuum: VACUUM ANALYZE public.contacts', false],
+    'ANALYZE automatique' => ['autovacuum worker', 'autovacuum: ANALYZE public.contacts', false],
+    'une requête qui cite ce texte' => ['client backend', 'autovacuum: VACUUM public.contacts', false],
+    'une autre transaction' => ['client backend', 'SELECT 1', false],
+]);

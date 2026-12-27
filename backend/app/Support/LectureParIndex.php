@@ -33,6 +33,9 @@ final class LectureParIndex
     /** Chaque processus parallèle referait cet ensemble en entier : 47 Mo par processus, trois fois (mesuré), pour 0,6 s de gagnée. */
     private const UN_SEUL_PROCESSUS = ['max_parallel_workers_per_gather' => '0'];
 
+    /** Un grand ensemble : chaque table lue une fois, jamais une fiche après l'autre. Une taille mal estimée ne peut alors plus coûter cher. */
+    private const EN_UN_PASSAGE = ['enable_nestloop' => 'off'];
+
     /**
      * PostgreSQL peut-il se servir de cet index, là, maintenant ? Le déploiement sert le code AVANT de jouer les migrations, et une pose
      * peut échouer : sans lui, suivre un ordre qu'aucun index ne porte trierait toute la table.
@@ -50,6 +53,13 @@ final class LectureParIndex
                 SELECT 1 FROM pg_index WHERE indexrelid = to_regclass(?) AND indisvalid
                    AND (NOT indcheckxmin OR age(xmin) > age(pg_snapshot_xmin(pg_current_snapshot())::xid)))
         SQL, [$index]);
+    }
+
+    /** PostgreSQL connaît-il le vrai nombre de fiches de l'espace ? Ces statistiques attendent les index : elles peuvent manquer longtemps. */
+    private static function statistiquesPosees(): bool
+    {
+        return DB::connection()->getDriverName() === 'pgsql'
+            && (bool) DB::scalar("SELECT EXISTS (SELECT 1 FROM pg_statistic_ext WHERE stxname = 'st_companies_espace')");
     }
 
     /**
@@ -72,11 +82,18 @@ final class LectureParIndex
      *
      * @param  Closure(): T  $lecture
      * @param  bool  $parallele  vrai pour un calcul rare qui lit tout l'espace (l'aperçu d'un segment)
+     * @param  bool  $enUnPassage  vrai si l'ensemble lu est grand et que PostgreSQL le croit petit
      * @return T
      */
-    public static function avecEnsemble(Closure $lecture, bool $parallele = false): mixed
+    public static function avecEnsemble(Closure $lecture, bool $parallele = false, bool $enUnPassage = false): mixed
     {
-        return self::sous(self::ENSEMBLE + ($parallele ? [] : self::UN_SEUL_PROCESSUS), $lecture);
+        // Sans les statistiques, PostgreSQL croit l'ensemble petit : il le hache déjà, et lit à plusieurs. Rien à régler, la page se lit
+        // comme avant elles ; la priver de parallélisme la ralentissait (fermées seules : 1,4 s au lieu de 0,8 s).
+        if (! $parallele && ! self::statistiquesPosees()) {
+            return $lecture();
+        }
+
+        return self::sous(self::ENSEMBLE + ($parallele ? [] : self::UN_SEUL_PROCESSUS) + ($enUnPassage ? self::EN_UN_PASSAGE : []), $lecture);
     }
 
     /**

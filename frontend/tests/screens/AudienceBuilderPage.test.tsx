@@ -21,9 +21,11 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 
+import { delay, http, HttpResponse } from 'msw';
+import { api } from '@/lib/api';
 import { AudienceBuilderPage } from '@/features/audiences/AudienceBuilderPage';
 import { renderScreen } from '../helpers/renderScreen';
-import { getJson, postStatus, recordPost } from '../msw/handlers';
+import { apiUrl, getJson, postStatus, recordPost } from '../msw/handlers';
 
 const PATH = '/audiences/new';
 const LANDING = [{ path: '/audiences' }, { path: '/audiences/$audienceId' }];
@@ -452,5 +454,60 @@ describe('AudienceBuilderPage — éditeur ET / OU / SAUF (DM1-CIB)', () => {
       handlers: [getJson('/listes-manuelles', { data: [], meta: { gestes_ciblage: true } })],
     });
     expect(await screen.findByText('Éditeur des critères (ET / OU / SAUF)')).toBeInTheDocument();
+  });
+});
+
+describe('AudienceBuilderPage — aperçus trop longs ou dépassés', () => {
+  const APERCUS = ['/audiences/preview', '/audiences/apercu-destinataires'];
+
+  it('un critère qui change ANNULE les deux appels en cours : ni erreur, ni réponse périmée', async () => {
+    const user = userEvent.setup();
+    const envois = vi.spyOn(api, 'post');
+    const signaux = (chemin: string) => envois.mock.calls.filter(([url]) => url === chemin).map(([, , config]) => config?.signal);
+    // La première réponse reste en vol ; la suivante arrive tout de suite.
+    let premiers = 0;
+    const lent = (chemin: string, corps: (n: number) => unknown) => {
+      let n = 0;
+      return http.post(apiUrl(chemin), async () => {
+        n += 1;
+        if (n > 1) return HttpResponse.json(corps(n) as never);
+        premiers += 1;
+        await delay(1500);
+        return HttpResponse.json(corps(1) as never);
+      });
+    };
+    await renderScreen(<AudienceBuilderPage />, {
+      path: PATH,
+      landingRoutes: LANDING,
+      handlers: [
+        lent('/audiences/preview', (n) => ({ companies: n === 1 ? 111 : 222, contacts: 3 })),
+        http.post(apiUrl('/audiences/apercu-destinataires'), async () => {
+          premiers += 1;
+          await delay('infinite');
+        }),
+      ],
+    });
+    await waitFor(() => { expect(premiers).toBe(2); }, DEBOUNCE);
+    for (const chemin of APERCUS) expect(signaux(chemin)[0]?.aborted).toBe(false);
+
+    await user.click(puce('75', 'Paris'));
+    for (const chemin of APERCUS) expect(signaux(chemin)[0]?.aborted).toBe(true);
+
+    expect(await screen.findByText('222', {}, DEBOUNCE)).toBeVisible();
+    await new Promise((fini) => { setTimeout(fini, 1200); }); // la première réponse serait arrivée
+    expect(screen.queryByText('111')).toBeNull();
+    expect(screen.queryByText(/indisponible/)).toBeNull();
+    envois.mockRestore();
+  });
+
+  it('un calcul coupé par le serveur le DIT, dans les deux aperçus', async () => {
+    const corps = { error: 'requete_trop_longue', message: 'La recherche prend trop de temps, affinez les filtres.' };
+    await renderScreen(<AudienceBuilderPage />, {
+      path: PATH,
+      landingRoutes: LANDING,
+      handlers: APERCUS.map((chemin) => postStatus(chemin, 503, corps)),
+    });
+
+    await waitFor(() => { expect(screen.getAllByText(corps.message)).toHaveLength(2); }, DEBOUNCE);
   });
 });

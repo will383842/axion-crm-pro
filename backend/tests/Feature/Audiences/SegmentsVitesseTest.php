@@ -221,3 +221,153 @@ test('segment trop large : le refus arrête le compte à la limite plus une, san
     expect($releves)->toHaveCount(1)->and($releves[0])->toContain('limit 50001')->not->toContain('order by')->not->toContain('count(')
         ->and($sql)->toContain('set enable_hashjoin = off')->and(DB::scalar('SHOW enable_hashjoin'))->toBe('on');
 });
+
+/** Le compte d'avant, mot pour mot : les fiches à adresse générique sans personne joignable, par `NOT EXISTS`. */
+function svComptesAvant(array $ids): array
+{
+    return (array) DB::selectOne("
+        WITH segment AS MATERIALIZED (SELECT id, email_generic IS NOT NULL AS generique FROM companies WHERE id = ANY(?::bigint[])),
+             joignables AS MATERIALIZED (
+               SELECT contacts.company_id, count(*) AS n FROM contacts JOIN segment ON segment.id = contacts.company_id
+                WHERE contacts.deleted_at IS NULL AND contacts.email_status IN ('" . implode("', '", TriageAutoService::CONTACTABLE_EMAIL_STATUSES) . "')
+                  AND " . GardePresse::conditionContactsSql('contacts') . '
+                GROUP BY contacts.company_id)
+        SELECT (SELECT count(*) FROM segment) AS companies,
+               (SELECT COALESCE(sum(n), 0) FROM joignables)
+               + (SELECT count(*) FROM segment s WHERE s.generique AND NOT EXISTS (SELECT 1 FROM joignables j WHERE j.company_id = s.id)) AS contacts', ['{' . implode(',', $ids) . '}']);
+}
+
+test('la soustraction compte comme le « sans personne joignable » d’avant, valeurs absentes comprises', function () {
+    // Toutes les combinaisons : adresse générique ou non × chaque état d'une personne, seule, en double, ou à côté d'une joignable.
+    $ws = F::espace('zz-seg-soustraction');
+    $personnes = [
+        'aucune' => [], 'sans adresse ni statut' => [['email' => null, 'email_status' => null]], 'statut absent' => [['email_status' => null]], 'invalide' => [['email_status' => 'invalid']],
+        'corbeille' => [['email_status' => 'valid', 'deleted_at' => now()]], 'journaliste' => [['email_status' => 'valid', 'external_ref' => 'journaliste:zz']],
+        'valide' => [['email_status' => 'valid']], 'deux valides' => [['email_status' => 'valid'], ['email_status' => 'unknown']],
+        'mêlées' => [['email_status' => 'valid'], ['email_status' => null], ['email_status' => 'catchall', 'deleted_at' => now()]],
+    ];
+    $n = 0;
+    $groupes = ['avec' => [], 'sans' => []];
+    foreach ($personnes as $nom => $lignes) {
+        foreach (['avec' => 'zz@x.example.test', 'sans' => null] as $generique => $adresse) {
+            $id = F::fiche($ws, "ZZ {$nom} {$generique}", ['sector_main' => $generique, 'city_name' => 'zz' . ($n % 4), 'email_generic' => $adresse]);
+            $groupes[$generique][] = $id;
+            foreach ($lignes as $ligne) {
+                $n++;
+                F::contact($ws, $id, 'P', "ZZ{$n}", ['external_ref' => isset($ligne['external_ref']) ? $ligne['external_ref'] . $n : null] + $ligne + ['email' => "p{$n}@x.example.test"]);
+            }
+        }
+    }
+    $apercu = fn (array $c): array => $this->service->preview($ws, $c);
+    $critere = static fn (string $valeur): array => ['all' => [['field' => 'sector_main', 'op' => 'eq', 'value' => $valeur]]];
+
+    $tout = [...$groupes['avec'], ...$groupes['sans']];
+    expect($apercu([]))->toBe(array_map(intval(...), svComptesAvant($tout)))->toBe(['companies' => 18, 'contacts' => 14])
+        ->and($apercu($critere('avec')))->toBe(array_map(intval(...), svComptesAvant($groupes['avec'])))->toBe(['companies' => 9, 'contacts' => 10])
+        ->and($apercu($critere('sans')))->toBe(array_map(intval(...), svComptesAvant($groupes['sans'])))->toBe(['companies' => 9, 'contacts' => 4])
+        ->and($apercu($critere('zz-personne')))->toBe(['companies' => 0, 'contacts' => 0]);
+});
+
+/** Le plan de l'aperçu sous le rôle applicatif, tel que PostgreSQL l'exécute. */
+function svPlanApercu(object $t, array $criteres): array
+{
+    $plan = null;
+    DB::listen(function ($q) use (&$plan): void {
+        if ($plan === null && str_starts_with($q->sql, 'WITH segment')) {
+            $plan = json_decode(DB::selectOne('EXPLAIN (FORMAT JSON) ' . $q->sql, $q->bindings)->{'QUERY PLAN'}, true)[0]['Plan'];
+        }
+    });
+    svSous('role applicatif', $t->ws, fn () => $t->service->preview($t->ws, $criteres));
+
+    return $plan;
+}
+
+/** Les relevés (`segment`, `joignables`) lus sous ce nœud. */
+function svReleves(array $noeud): array
+{
+    $lus = isset($noeud['CTE Name']) ? [$noeud['CTE Name']] : [];
+    foreach ($noeud['Plans'] ?? [] as $enfant) {
+        if (! str_starts_with($enfant['Subplan Name'] ?? '', 'CTE ')) {
+            $lus = [...$lus, ...svReleves($enfant)];
+        }
+    }
+
+    return $lus;
+}
+
+test('sans statistiques, l’aperçu ne rapproche jamais « segment » et « joignables »', function () {
+    foreach (['st_companies_espace', 'st_contacts_espace', 'st_company_tag_espace', 'st_contacts_refus_telephone'] as $nom) {
+        DB::statement('DROP STATISTICS IF EXISTS ' . $nom); // dans la transaction de l'essai : rendues à la fin
+    }
+    foreach (array_diff_key(svCriteres($this), ['presse' => 1]) as $cas => $criteres) {
+        $plan = svPlanApercu($this, $criteres);
+        $jointures = [];
+        $visiter = function (array $noeud) use (&$visiter, &$jointures): void {
+            if (str_contains($noeud['Node Type'], 'Loop') || str_contains($noeud['Node Type'], 'Join')) {
+                $jointures[] = array_unique(svReleves($noeud));
+            }
+            array_map($visiter, $noeud['Plans'] ?? []);
+        };
+        $visiter($plan);
+        // Témoin : la jointure des personnes au segment est bien vue ; aucune autre ne réunit les deux relevés.
+        expect(in_array(['segment'], $jointures, true))->toBeTrue($cas);
+        foreach ($jointures as $releves) {
+            expect(count($releves))->toBeLessThan(2, $cas);
+        }
+    }
+});
+
+test('une étiquette posée sur plus de 50 000 fiches se lit en un passage, et rend les mêmes nombres', function () {
+    $ws = F::espace('zz-seg-repandue');
+    $etiquette = F::tag($ws, 'zz-repandue');
+    F::tag($ws, 'zz-rare');
+    DB::statement('SET LOCAL session_replication_role = replica');
+    DB::insert("INSERT INTO companies (workspace_id, siren, denomination, email_generic) SELECT ?, (940000000 + g)::text, 'ZZ', CASE WHEN g % 2 = 0 THEN 'zz@x.example.test' END FROM generate_series(1, 50001) g", [$ws]);
+    DB::insert('INSERT INTO company_tag (company_id, tag_id, workspace_id) SELECT id, ?, workspace_id FROM companies WHERE workspace_id = ?', [$etiquette, $ws]);
+    // Comme en vrai : sans ce relevé, PostgreSQL peut croire vides ces deux tables qu'on vient de remplir, et les compare ligne à ligne.
+    DB::statement('ANALYZE companies');
+    DB::statement('ANALYZE company_tag');
+    DB::statement('SET LOCAL session_replication_role = origin');
+    $critere = static fn (string $slug): array => ['all' => [['field' => 'tags', 'op' => 'contains_any', 'value' => [$slug]]]];
+    $reglages = [];
+    DB::listen(function ($q) use (&$reglages): void {
+        if (str_contains($q->sql, 'enable_nestloop')) {
+            $reglages[] = $q->sql;
+        }
+    });
+
+    svSous('role applicatif', $ws, function () use ($ws, $critere, &$reglages): void {
+        expect($this->service->preview($ws, $critere('zz-repandue')))->toBe(['companies' => 50001, 'contacts' => 25000])
+            ->and($reglages)->toBe(['SET enable_nestloop = off', 'RESET enable_nestloop']);
+        $reglages = [];
+        // Le refus d'un segment trop large, lui aussi : un passage, jamais fiche par fiche.
+        expect(fn () => app(ResolveurDestinataires::class)->resoudre($ws, $critere('zz-repandue'), new ReglageDestinataires))->toThrow(RuntimeException::class, 'Segment trop large');
+        expect($reglages)->toBe(['SET enable_nestloop = off', 'RESET enable_nestloop']);
+        $reglages = [];
+        expect($this->service->preview($ws, $critere('zz-rare')))->toBe(['companies' => 0, 'contacts' => 0])->and($reglages)->toBe([])
+            ->and($this->service->preview($ws, []))->toBe(['companies' => 50001, 'contacts' => 25000])->and($reglages)->toBe([]);
+    });
+});
+
+test('une longue liste manuelle : chaque lot se lit en un passage, et rend les mêmes destinataires qu’une courte', function () {
+    $ws = F::espace('zz-seg-liste');
+    $longue = ListeManuelle::create(['workspace_id' => $ws, 'nom' => 'ZZ longue']);
+    $courte = ListeManuelle::create(['workspace_id' => $ws, 'nom' => 'ZZ courte']);
+    DB::statement('SET LOCAL session_replication_role = replica');
+    DB::insert("INSERT INTO companies (workspace_id, siren, denomination, email_generic) SELECT ?, (950000000 + g)::text, 'ZZ', 'zz' || g || '@x.example.test' FROM generate_series(1, 1002) g", [$ws]);
+    DB::insert("INSERT INTO listes_manuelles_membres (workspace_id, liste_id, company_id, origine) SELECT workspace_id, ?, id, 'coche' FROM companies WHERE workspace_id = ?", [$longue->id, $ws]);
+    DB::insert("INSERT INTO listes_manuelles_membres (workspace_id, liste_id, company_id, origine) SELECT workspace_id, ?, id, 'coche' FROM companies WHERE workspace_id = ? ORDER BY id LIMIT 3", [$courte->id, $ws]);
+    DB::statement('SET LOCAL session_replication_role = origin');
+    F::proteger($ws, (int) DB::table('companies')->where('workspace_id', $ws)->max('id'), FichesProtegees::TAG_CONSOLE_CLIENT);
+    $passages = 0;
+    DB::listen(function ($q) use (&$passages): void {
+        $passages += (int) ($q->sql === 'SET enable_nestloop = off');
+    });
+    $resoudre = static fn (ListeManuelle $l): array => app(ResolveurDestinataires::class)->resoudre($ws, ['all' => [['field' => 'liste_manuelle', 'op' => 'in', 'value' => [$l->id]]]], ReglageDestinataires::depuisTableau([]));
+
+    // 1 002 fiches, dont une cliente de la console, écartée : 1 001, donc deux lots.
+    expect($resoudre($longue)['organisations'])->toBe(1001)->and($passages)->toBe(2)
+        ->and(DB::scalar('SHOW enable_nestloop'))->toBe('on');
+    $passages = 0;
+    expect($resoudre($courte)['organisations'])->toBe(3)->and($passages)->toBe(0);
+});

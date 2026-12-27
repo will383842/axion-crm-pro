@@ -15,6 +15,9 @@
  *   5. JOBS `sync` — un job lancé par une requête web n'hérite pas des 15 s.
  */
 
+use App\Crm\Campagnes\ReglageDestinataires;
+use App\Crm\Campagnes\ResolveurDestinataires;
+use App\Exceptions\DelaiRequeteDepassee;
 use App\Models\EmailAudience;
 use App\Models\User;
 use App\Services\Audiences\AudienceBuilderService;
@@ -138,6 +141,26 @@ test('un depassement dans l apercu rend le 503 « trop long »', function () {
         ->assertJsonPath('message', DelaiRequeteSql::MESSAGE);
 });
 
+test('l apercu des destinataires est borne en ENTIER : passe la duree, le lot suivant n est pas lu et l ecran le sait', function () {
+    raeOperateur($this);
+    F::fiche($this->ws, 'ZZ une', ['sector_main' => 'industrie']);
+    $criteres = ['all' => [['field' => 'sector_main', 'op' => 'eq', 'value' => 'industrie']]];
+    $lus = 0;
+    DB::listen(function ($q) use (&$lus): void {
+        $lus += (int) str_contains($q->sql, '"companies"."id" in (');
+    });
+
+    expect(fn () => app(ResolveurDestinataires::class)->resoudre($this->ws, $criteres, new ReglageDestinataires, secondesMax: 0))->toThrow(DelaiRequeteDepassee::class);
+    expect($lus)->toBe(0);
+    // Sans borne (tâches de fond, fiche d'un segment) comme dans les temps : le même résultat.
+    expect(app(ResolveurDestinataires::class)->resoudre($this->ws, $criteres, new ReglageDestinataires)['organisations'])->toBe(1)
+        ->and(app(ResolveurDestinataires::class)->resoudre($this->ws, $criteres, new ReglageDestinataires, secondesMax: 25)['organisations'])->toBe(1);
+
+    $this->mock(AudienceBuilderService::class, fn ($m) => $m->shouldReceive('buildPublicQuery')->andThrow(new DelaiRequeteDepassee));
+    $this->postJson('/api/v1/audiences/apercu-destinataires', ['criteria' => $criteres])
+        ->assertStatus(503)->assertJsonPath('error', 'requete_trop_longue')->assertJsonPath('message', DelaiRequeteSql::MESSAGE);
+});
+
 test('une erreur de la base dans l apercu des destinataires ne sort jamais son texte', function () {
     raeOperateur($this);
     config(['app.debug' => false]);
@@ -177,8 +200,9 @@ test('chaque route lourde porte son delai SQL elargi', function (string $methode
 })->with([
     ['POST', '/api/v1/audiences', 'delai-sql:300'],
     ['POST', '/api/v1/audiences/1/refresh', 'delai-sql:300'],
-    ['POST', '/api/v1/audiences/preview', 'delai-sql:120'],
-    ['POST', '/api/v1/audiences/apercu-destinataires', 'delai-sql:120'],
+    // Sous les 30 s du navigateur (27/12/2026) : au-delà, le serveur calculait pour personne.
+    ['POST', '/api/v1/audiences/preview', 'delai-sql:25'],
+    ['POST', '/api/v1/audiences/apercu-destinataires', 'delai-sql:25'],
     ['GET', '/api/v1/audiences/1/destinataires', 'delai-sql:120'],
     ['GET', '/api/v1/rgpd/export/jeton-fictif', 'delai-sql:300'],
     ['POST', '/api/v1/listes-manuelles/1/import', 'delai-sql:300'],

@@ -1,5 +1,6 @@
 <?php
 
+use App\Support\LectureParIndex;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -15,8 +16,8 @@ use Illuminate\Support\Facades\Schema;
  *     relisait la fiche entière de chacune.
  *  3. Statistiques sur `workspace_id::text`, l'expression de la règle de cloisonnement : sans elles PostgreSQL croit l'espace
  *     200 fois plus petit qu'il n'est, et choisit de mauvais plans. LA RÈGLE NE CHANGE PAS. Et sur la marque de refus du téléphone
- *     (`EcartTelephone`), dont l'index partiel était ignoré. Posées EN DERNIER, et seulement si les deux index sont là : seules, elles
- *     ralentissent des lectures que les index et le code livrés avec elles corrigent.
+ *     (`EcartTelephone`), dont l'index partiel était ignoré. Posées EN DERNIER, et seulement si PostgreSQL peut se servir des deux
+ *     index (`LectureParIndex::pret`, posés ne suffit pas) : seules, elles ralentissent des lectures que ces index corrigent.
  *
  * Même méthode de pose que `2026_12_27_000893` (copiée : une migration jouée ne se modifie pas), où chaque choix est expliqué :
  * `CONCURRENTLY` sauf vieille transaction ouverte, index invalide retiré ou reconstruit sur place, reprise en relançant.
@@ -27,6 +28,7 @@ use Illuminate\Support\Facades\Schema;
  *  - délai dépassé : le déploiement CONTINUE sans l'index ni les statistiques. Les listes savent s'en passer (`LectureParIndex::pret`), c'est écrit au
  *    journal, et `php artisan crm:listes:poser-index` rejoue cette pose plus tard. Toute autre erreur arrête la migration.
  *
+ * Un nettoyage automatique de la base (`VACUUM`) n'est pas une vieille transaction : `CONCURRENTLY` ne l'attend pas.
  * `CREATE STATISTICS` et `ANALYZE` ne bloquent ni lecture ni écriture, et n'attendent pas les vieilles transactions.
  * PUREMENT ADDITIVE : aucune donnée touchée ; `down()` ne retire que ces index et ces statistiques.
  */
@@ -113,21 +115,22 @@ return new class extends Migration
                     continue;
                 }
                 // Connexion coupée pendant la pose : Laravel rejoue l'instruction, IF NOT EXISTS trouve l'index invalide et passe.
-                $pose = DB::selectOne('SELECT indisvalid AS ok, indcheckxmin AS differe FROM pg_index WHERE indexrelid = to_regclass(?)', [$nom]);
-                if ($pose === null || ! (bool) $pose->ok) {
+                if (! (bool) DB::scalar('SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(?)', [$nom])) {
                     $this->direNonPose($nom, 'invalide');
                     $complet = false;
 
                     continue;
                 }
-                if ((bool) $pose->differe && DB::transactionLevel() === 0) {
-                    echo "  [{$nom}] posé et valide ; PostgreSQL peut ne s'en servir qu'après la fin des transactions déjà ouvertes." . PHP_EOL;
+                // `indcheckxmin` seul ne dit rien : il reste vrai pour toujours. La règle exacte est celle des listes.
+                if (! LectureParIndex::pret($nom)) {
+                    echo "  [{$nom}] posé et valide, PAS ENCORE UTILISABLE : PostgreSQL s'en servira à la fin des transactions déjà ouvertes." . PHP_EOL;
+                    $complet = false;
                 }
             }
             if ($complet) {
                 $this->poserStatistiques();
             } else {
-                echo '  statistiques NON POSÉES : elles attendent les index, la même commande les posera.' . PHP_EOL;
+                echo '  statistiques NON POSÉES : elles attendent que les deux index servent. À poser plus tard : php artisan crm:listes:poser-index' . PHP_EOL;
             }
         } finally {
             DB::statement('RESET lock_timeout');
@@ -220,6 +223,7 @@ return new class extends Migration
 
     /**
      * Une transaction ouverte depuis plus de `$vieille` secondes, dans cette base ? Toujours faux dans une transaction (filet NR-17).
+     * Un `VACUUM` automatique n'en est pas une : `CONCURRENTLY` ne l'attend pas. `VACUUM ANALYZE` et `ANALYZE`, eux, tiennent un instantané.
      *
      * @phpstan-impure
      */
@@ -230,6 +234,7 @@ return new class extends Migration
                 SELECT 1 FROM pg_stat_activity
                  WHERE datname = current_database() AND pid <> pg_backend_pid()
                    AND xact_start < clock_timestamp() - make_interval(secs => ?)
+                   AND (backend_type = 'autovacuum worker' AND query LIKE 'autovacuum: VACUUM%' AND query NOT LIKE 'autovacuum: VACUUM ANALYZE%') IS NOT TRUE
             ) AS oui
         SQL, [$this->vieille])->oui;
     }

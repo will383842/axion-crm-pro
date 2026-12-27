@@ -47,6 +47,21 @@ sources_moteur() { # sources_moteur <fichier> <commande qui affiche la liste vue
   if ! vue="$("$@" 2>/dev/null)"; then echo "AVERTISSEMENT : impossible de comparer $f avec la liste de KumoMTA : si le fichier a change, systemctl restart kumomta-envoi" >&2
   elif [[ "$vue" != "$(cat "$f")" ]]; then echo "AVERTISSEMENT : sources.json a change depuis le demarrage de KumoMTA : systemctl restart kumomta-envoi (d'ici la, les envois concernes attendent)" >&2; fi
 }
+# Etat « tout arreter » lu par KumoMTA (kumomta/arret.lua) : sans lui, TOUT est arrete. « Rien d'arrete » n'est ecrit qu'a une vraie premiere
+# installation : ni politique, ni dossier d'etat, ni file deja la, et serveur non reconstruit. Un etat existant n'est jamais touche.
+etat_initial() { # etat_initial <dossier> <politique installee> <reconstruction : 0|1>
+  local d="$1" neuf=0 volumes
+  if [[ -e $d/etat || -L $d/etat ]]; then return 0; fi
+  if [[ $3 == 0 && ! -e $d && ! -e $2 ]] && volumes="$(docker volume ls -q)" && [[ $volumes != *kumo-spool* ]]; then neuf=1; fi
+  [[ -d $d ]] || install -d -m 0755 "$d"   # existant : il est deja a la passerelle
+  if [[ $neuf == 0 ]]; then echo "etat « tout arreter » absent, et ce n'est pas une premiere installation : TOUT RESTE ARRETE jusqu'a une reprise depuis le CRM (RUNBOOK)"; return 0; fi
+  printf 'axion-arret 1\nfin 0\n' >"$d/.etat.initial"
+  chmod 0644 "$d/.etat.initial"
+  sync "$d/.etat.initial"
+  mv -T "$d/.etat.initial" "$d/etat"
+  sync "$d"
+}
+
 port_valide() { [[ "$1" =~ ^[0-9]{1,5}$ ]] && (( 10#$1 >= 1 && 10#$1 <= 65535 )); }
 cle_wg_valide() { [[ "$1" =~ ^[A-Za-z0-9+/]{43}=$ ]]; } # cle WireGuard : base64 de 32 octets = 44 car.
 

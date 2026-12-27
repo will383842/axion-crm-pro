@@ -49,7 +49,7 @@ function cjoSiren(): string
 function cjoEntreprise(string $ws, ?string $email, array $plus = []): array
 {
     $co = (int) DB::table('companies')->insertGetId(O::fiche($ws, $plus + ['workspace_id' => $ws, 'siren' => cjoSiren(), 'denomination' => 'Société fictive']));
-    $ct = $email === null ? null : (int) DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => $co, 'first_name' => 'Prenom', 'last_name' => 'Nom' . $co, 'email' => $email]);
+    $ct = $email === null ? null : (int) DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => $co, 'first_name' => 'Prenom', 'last_name' => 'Nom' . $co, 'email' => $email, 'email_status' => 'valid']);
 
     return [$co, $ct];
 }
@@ -155,7 +155,7 @@ test('cjo 3 : horloge dépassée au 2e lot ⇒ complet faux, chiffres du 1er lot
     $liste = (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $ws, 'nom' => 'Grande']);
     for ($k = 0; $k < 501; $k++) {
         $co = (int) DB::table('companies')->insertGetId(O::fiche($ws, ['workspace_id' => $ws, 'siren' => cjoSiren(), 'denomination' => 'S']));
-        DB::table('contacts')->insert(['workspace_id' => $ws, 'company_id' => $co, 'first_name' => 'P', 'last_name' => "N{$co}", 'email' => "g{$co}@cjo.example.test"]);
+        DB::table('contacts')->insert(['workspace_id' => $ws, 'company_id' => $co, 'first_name' => 'P', 'last_name' => "N{$co}", 'email' => "g{$co}@cjo.example.test", 'email_status' => 'valid']);
         DB::table('listes_manuelles_membres')->insert(['workspace_id' => $ws, 'liste_id' => $liste, 'company_id' => $co, 'origine' => 'coche']);
     }
     DB::statement('SET session_replication_role = origin');
@@ -210,4 +210,16 @@ test('cjo 6 : brouillon d\'un autre espace estimé ⇒ 404', function (string $m
     $r = cjoSous($mode, $autre->id, fn () => $this->actingAs($intrus)->postJson(CJO_BROUILLONS . "/{$id}/cible/estimation", ['type' => 'liste', 'reference' => (string) $liste]));
 
     $r->assertNotFound();
+})->with(['app', 'proprio']);
+
+test('cjo 7 : une adresse jamais vérifiée est comptée « adresse_a_verifier », jamais dans les joignables, comme à la préparation', function (string $mode) {
+    [$liste, $propres] = cjoDix($this);
+    $id = cjoBrouillon($this, $liste);
+    DB::table('contacts')->whereIn('id', [$propres[0], $propres[1]])->update(['email_status' => null]);
+    DB::table('contacts')->where('id', $propres[2])->update(['email_status' => 'invalid']);
+
+    $r = cjoEstimer($this, $mode, $id, $liste)->assertOk();
+
+    expect($r->json('exclusions.adresse_a_verifier'))->toBe(2)->and($r->json('exclusions.adresse_invalide'))->toBe(1)
+        ->and($r->json('restant'))->toBe(3)->and($r->json('exclus'))->toBe(7);
 })->with(['app', 'proprio']);

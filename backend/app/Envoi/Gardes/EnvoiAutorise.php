@@ -105,6 +105,8 @@ final class EnvoiAutorise
     /** Réglage de l'espace, jamais un fait lié à la personne : attente, sans compteur ni arrêt. */
     public const DOMAINE_RESERVE_CLIENTS = 'domaine_reserve_clients';
 
+    public const PREUVE_SITE_ILLISIBLE = 'preuve_site_illisible';
+
     /** R1-B : le flux « reseau » ne part que de l'espace du réseau, et cet espace n'émet rien d'autre. Câblage ou réglage, jamais la personne. */
     public const FLUX_HORS_ESPACE = 'flux_hors_espace';
 
@@ -200,7 +202,13 @@ final class EnvoiAutorise
         // lirait ensuite, est relue juste dessous, et `nonInformes` n'a pas de sens pour un apporteur.
         $m = EligibiliteAdresse::motif(mb_strtolower(trim($d->email)), $d->occurrences, $d->nonInformes);
         if ($m !== null && ! ($reseau && $m === EligibiliteAdresse::PERSONNELLE)) {
-            return new VerdictEnvoi($m);
+            // Preuve du site non lue : retenue (passager), jamais un refus définitif. L'opposition prime.
+            if ($m === EligibiliteAdresse::INVALIDE && EligibiliteAdresse::preuveSiteIllisible($d->email, $d->occurrences)) {
+                return new VerdictEnvoi(self::oppositionSeule($d) ?? self::PREUVE_SITE_ILLISIBLE);
+            }
+
+            // Adresse d'exemple : une opposition du registre garde son motif (et arrête aussi les collègues).
+            return new VerdictEnvoi(EligibiliteAdresse::laissePlaceALOpposition($m, $d->email) ? self::oppositionSeule($d) ?? $m : $m);
         }
         if (EligibiliteCampagne::peutRecevoir($d->email, 'business') === false) {
             return new VerdictEnvoi(EligibiliteAdresse::OPPOSITION);

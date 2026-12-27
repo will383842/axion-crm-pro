@@ -33,25 +33,22 @@ final class FenetreHorodatage
         } elseif (is_string($brut) && preg_match('/^\s*\d{1,6}\s*$/', $brut) === 1) {
             $valeur = (int) trim($brut);
         } else {
-            throw self::refus($brut);
+            throw self::refus();
         }
 
         if ($valeur <= 0 || $valeur > self::MAX_SECONDES) {
-            throw self::refus($brut);
+            throw self::refus();
         }
 
         return $valeur;
     }
 
-    private static function refus(mixed $brut): RuntimeException
+    private static function refus(): RuntimeException
     {
-        $vu = is_scalar($brut) ? var_export($brut, true) : get_debug_type($brut);
-
         return new RuntimeException(sprintf(
-            'Configuration invalide : CRM_INGEST_MAX_CLOCK_SKEW (crm.ingest.max_clock_skew_seconds) vaut %s. '
+            'Configuration invalide : CRM_INGEST_MAX_CLOCK_SKEW (crm.ingest.max_clock_skew_seconds) est invalide. '
             . 'Attendu : un nombre entier de secondes entre 1 et %d (défaut %d si la variable est absente). '
             . "L'application refuse de démarrer tant que la valeur n'est pas corrigée.",
-            $vu,
             self::MAX_SECONDES,
             self::DEFAUT_SECONDES,
         ));

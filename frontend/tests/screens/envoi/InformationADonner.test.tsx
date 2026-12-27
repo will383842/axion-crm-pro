@@ -30,4 +30,13 @@ describe('étape « Qui reçoit ? »', () => {
 
     expect(await screen.findByText(/ressemble à une personne qui a refusé, à vérifier.*\(2\)/, {}, { timeout: 3000 })).toBeVisible();
   });
+
+  it('dit le nombre d’adresses jamais vérifiées, écartées des joignables', async () => {
+    const estimation = http.post('*/envoi/brouillons/:id/cible/estimation', () =>
+      HttpResponse.json({ total: 10, exclus: 4, restant: 6, exclusions: { adresse_a_verifier: 4 }, estimation: true }));
+    await renderScreen(<NouvelleCampagnePage />, { path: CHEMIN, url: `${CHEMIN}?etiquette=salon-artisans-2026`, handlers: [estimation, ...handlers], landingRoutes: ['/envoi/campagnes'] });
+    await userEvent.setup().type(await screen.findByLabelText('Nom de la campagne'), ' bis');
+
+    expect(await screen.findByText(/adresses jamais vérifiées.*\(4\)/, {}, { timeout: 3000 })).toBeVisible();
+  });
 });

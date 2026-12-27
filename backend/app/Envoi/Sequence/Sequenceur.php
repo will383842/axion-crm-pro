@@ -5,6 +5,7 @@ namespace App\Envoi\Sequence;
 use App\Crm\Campagnes\EligibiliteAdresse;
 use App\Crm\Campagnes\Segments;
 use App\Crm\Emails\QualificationEmail;
+use App\Envoi\Campagnes\AppartenanceCible;
 use App\Envoi\Campagnes\RepliGenerique;
 use App\Envoi\Chiffrement\CoffreClesPersonnes;
 use App\Envoi\Conformite\InformationDonnee;
@@ -160,6 +161,9 @@ final class Sequenceur
     /** @var list<array{0: string, 1: array<string, mixed>}> alertes critiques en attente du COMMIT de la transaction en cours */
     private array $alertes = [];
 
+    /** @var array<string, true> séquences déjà signalées « cible indisponible » pendant le cycle en cours */
+    private array $ciblesSignalees = [];
+
     /** @var list<string> hôtes sans contrôle récent, pour TOUS les messages retenus du cycle en cours */
     private array $hotesEnPanne = [];
 
@@ -170,7 +174,7 @@ final class Sequenceur
      */
     public function executer(string $ws, DateTimeImmutable $maintenant, int $limite = 100): array
     {
-        $this->hotesEnPanne = [];
+        [$this->hotesEnPanne, $this->ciblesSignalees] = [[], []];
         try {
             return $this->cycle($ws, $maintenant, $limite);
         } finally {
@@ -474,6 +478,18 @@ final class Sequenceur
             $this->echeance($ins, $fenetre->prochain($maintenant));
 
             return self::HORS_FENETRE;
+        }
+
+        // Public non figé : retiré de la liste ou du segment après la préparation => rien ne part. Cible illisible : on retient, sans compteur.
+        $appartenance = AppartenanceCible::de($ws, (string) $ins->sequence_id, (int) $ins->entreprise_id, (int) $ins->contact_id);
+        if ($appartenance === AppartenanceCible::RETIREE) {
+            return $this->arreter($ins, AppartenanceCible::MOTIF_RETIRE, $maintenant);
+        }
+        if ($appartenance === AppartenanceCible::ILLISIBLE) {
+            return $this->retenirCibleIndisponible($ins, $fenetre, $maintenant);
+        }
+        if ($ins->derniere_erreur === AppartenanceCible::MOTIF_ILLISIBLE) { // la cible est revenue : l'écran ne doit plus la dire indisponible
+            DB::table('envoi_inscriptions')->where('id', $ins->id)->update(['derniere_erreur' => null, 'derniere_erreur_le' => null]);
         }
 
         if ($information && ! MessageInformation::ouvert()) { // interrupteur éteint ou notice pas prête : attente, rien n'est réservé, aucun compteur
@@ -1289,6 +1305,21 @@ final class Sequenceur
             ->where(fn (Builder $q) => $q->where('statut', 'reporte')->orWhere(fn (Builder $q) => $q->where('statut', 'reserve')->where('maj_le', $maintenant->format('c'))))
             ->update(['statut' => 'reporte', 'refus' => $motif, 'maj_le' => $maintenant->format('c')]);
         $this->echeance($ins, $quand ?? $fenetre->echeance($maintenant, 1));
+
+        return self::REPORTE;
+    }
+
+    /** Retenue sans arrêt ni compteur, jusqu'au jour ouvré suivant ; notée pour l'écran (`RaisonBlocage`). Un avertissement par campagne et par cycle. */
+    private function retenirCibleIndisponible(\stdClass $ins, FenetreHoraire $fenetre, DateTimeImmutable $maintenant): string
+    {
+        DB::table('envoi_inscriptions')->where('id', $ins->id)->update(['derniere_erreur' => AppartenanceCible::MOTIF_ILLISIBLE, 'derniere_erreur_le' => $maintenant->format('c')]);
+        $this->echeance($ins, $fenetre->echeance($maintenant, 1));
+        $sequence = (string) $ins->sequence_id;
+        if (! isset($this->ciblesSignalees[$sequence])) {
+            $this->ciblesSignalees[$sequence] = true;
+            Log::warning('envoi.sequenceur_cible_indisponible', ['workspace_id' => $ins->workspace_id, 'motif' => AppartenanceCible::MOTIF_ILLISIBLE,
+                'campagne_id' => DB::table('envoi_sequences')->where('workspace_id', $ins->workspace_id)->where('id', $sequence)->value('campagne_id')]);
+        }
 
         return self::REPORTE;
     }

@@ -92,6 +92,8 @@ afterEach(function () {
     DB::connection('pgsql_app')->disconnect();
     $o = serProprio();
     $o->table('opt_out')->where('email_hash', hash('sha256', 'zz.ser@example.invalid'))->delete();
+    // Mémoire durable des requêtes signées : un essai peut signer la même requête que le précédent, dans la même seconde.
+    $o->table('canaux_requetes_vues')->where('canal', 'site-sync/gdpr')->delete();
     $o->table('users')->where('email', 'like', 'zz-ser-%')->update(['current_workspace_id' => null]);
     $o->table('workspaces')->where('slug', 'like', 'zz-ser-%')->delete();
     $o->table('users')->where('email', 'like', 'zz-ser-%')->delete();

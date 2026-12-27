@@ -50,7 +50,7 @@ class ReseauComplementEntrepriseController extends Controller
                 $inconnues = array_merge($inconnues, array_diff(array_keys($c), ['type', 'valeur']));
             }
         }
-        $types = array_column(array_filter($complements, 'is_array'), 'type');
+        $types = array_filter(array_column(array_filter($complements, 'is_array'), 'type'), 'is_string');
         $formatInvalide = false;
         foreach ($complements as $c) {
             if (is_array($c) && is_string($c['type'] ?? null) && is_string($c['valeur'] ?? null)
@@ -61,7 +61,7 @@ class ReseauComplementEntrepriseController extends Controller
         }
         $doublon = count($types) !== count(array_unique($types));
         $sirenSiret = ($d['siret'] ?? null) === null && ($d['siren'] ?? null) === null
-            || (($d['siret'] ?? null) !== null && ($d['siren'] ?? null) !== null && substr((string) $d['siret'], 0, 9) !== $d['siren']);
+            || (is_string($d['siret'] ?? null) && is_string($d['siren'] ?? null) && substr($d['siret'], 0, 9) !== $d['siren']);
         if ($v->fails() || $formatInvalide || $inconnues !== [] || $doublon || $sirenSiret) {
             return response()->json(['erreur' => 'corps_invalide'], 422);
         }

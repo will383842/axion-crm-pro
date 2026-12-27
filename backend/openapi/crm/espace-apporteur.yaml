@@ -32,7 +32,7 @@ paths:
         '404': { description: "Corps vide : canal éteint (toute méthode, tout chemin), configuration refusée, ou signature fausse, absente ou expirée." }
         '409': { description: "Corps vide : nonce déjà reçu." }
         '429': { description: Trop de requêtes (600 par minute et par adresse, canal ouvert seulement). }
-        '503': { description: "Corps vide : mémoire anti-rejeu ou compteur de débit indisponible." }
+        '503': { description: "Corps vide : panne passagère (contrôle des requêtes déjà vues, compteur de débit, base, maintenance). Nouvel essai : horodatage et nonce neufs." }
   /entreprises/recherche:
     post:
       operationId: rechercherEntreprisesEspaceApporteur
@@ -71,7 +71,7 @@ paths:
             application/json:
               schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/erreur' }
         '503':
-          description: "`indisponible` : base occupée ou opposition invérifiable."
+          description: "`indisponible` : base occupée ou opposition invérifiable. Corps vide pour toute autre panne : se fier au statut. Nouvel essai : horodatage et nonce neufs."
           content:
             application/json:
               schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/erreur' }
@@ -110,7 +110,7 @@ paths:
             application/json:
               schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/erreur' }
         '503':
-          description: "`indisponible` : base occupée ou opposition invérifiable."
+          description: "`indisponible` : base occupée ou opposition invérifiable. Corps vide pour toute autre panne : se fier au statut. Nouvel essai : horodatage et nonce neufs."
           content:
             application/json:
               schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/erreur' }

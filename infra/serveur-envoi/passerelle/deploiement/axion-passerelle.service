@@ -18,6 +18,8 @@ RuntimeDirectoryMode=0755
 StateDirectory=passerelle
 StateDirectoryMode=0700
 ProtectSystem=strict
+# Etat « tout arreter », lu par KumoMTA a son demarrage (cree par installer-passerelle.sh).
+ReadWritePaths=/var/lib/axion-arret
 ProtectHome=true
 PrivateTmp=true
 NoNewPrivileges=true

@@ -199,7 +199,7 @@ it('parcours hors délai : le second chemin répond, la transaction reste utilis
     rmfFiches($this->espace, 200000000, 6000, 'Zorglub', 400);
     DB::statement('ANALYZE companies');
     rmfBudget(1);
-    // Le délai en cours à chaque choix de fiches : avant le parcours (premier appel), puis après son abandon (second).
+    // Le délai en cours à chaque choix de fiches : avant le parcours (premier appel), puis sous le délai propre au second.
     $delais = [];
     DB::listen(function ($r) use (&$delais): void {
         if (str_contains($r->sql, 'FROM public.fiches_recherche_ids(')) {
@@ -210,7 +210,10 @@ it('parcours hors délai : le second chemin répond, la transaction reste utilis
     $requetes = rmfRequetes(fn () => $this->getJson('/api/v1/crm/contacts-hub?temperature=tous&q=zorglub')->assertOk()->assertJsonCount(25, 'data'));
 
     expect(rmfAppels($requetes))->toBe(2)->and(rmfPage($requetes)['sql'])->toContain('offset 0) as "companies"')
-        ->and($delais)->toHaveCount(2)->and($delais[1])->toBe($delais[0])->not->toBe('1ms');
+        ->and($delais)->toHaveCount(2)->and($delais[1])->toBe('6s')->and($delais[0])->not->toBe('6s')->not->toBe('1ms');
+    // La dernière remise du délai : sa valeur a été lue juste après l'abandon du parcours. Celle du premier appel, donc il l'a bien rendu.
+    $remises = array_values(array_filter($requetes, static fn (array $r): bool => str_contains($r['sql'], "set_config('statement_timeout'")));
+    expect(end($remises)['bindings'])->toBe([$delais[0]]);
 });
 
 it('plafond large dépassé : la réponse d’avant, sans liste coupée', function () {

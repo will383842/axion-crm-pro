@@ -734,9 +734,9 @@ return [
     */
     'recherche_contacts' => [
         'budget_parcours_ms' => (int) env('CRM_CONTACTS_BUDGET_PARCOURS_MS', 500),
-        'plafond_large' => (int) env('CRM_CONTACTS_PLAFOND_LARGE', 100000),
+        'plafond_large' => max(0, (int) env('CRM_CONTACTS_PLAFOND_LARGE', 100000)),
         'vue_etroite' => (int) env('CRM_CONTACTS_VUE_ETROITE', 5000),
-        'budget_vue_ms' => (int) env('CRM_CONTACTS_BUDGET_VUE_MS', 500),
+        'budget_vue_ms' => max(1, (int) env('CRM_CONTACTS_BUDGET_VUE_MS', 500)), // 0 lèverait toute limite
     ],
 
 ];

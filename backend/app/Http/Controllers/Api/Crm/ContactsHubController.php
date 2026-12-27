@@ -156,6 +156,9 @@ class ContactsHubController extends ConsoleController
     /** Au-delà, le terme est fréquent : la liste n'en choisit pas les fiches d'emblée (cf. `page()`). */
     private const FICHES_CHOISIES = 5000;
 
+    /** Délai de CHAQUE requête quand toutes les fiches d'un mot fréquent sont choisies d'un coup ; au-delà, le parcours. */
+    private const BUDGET_CHOISIES_MS = 6000;
+
     /**
      * Ce que cherche `q`, lu UNE fois : les mots d'un nom de personne, et les fiches choisies par les index (`null` : terme trop large).
      *
@@ -183,8 +186,8 @@ class ContactsHubController extends ConsoleController
      * La page. Mot rare : les fiches choisies par les index. Mot fréquent (plus de `FICHES_CHOISIES`), dans cet ordre :
      *  1. vue « actifs » étroite : ses fiches, le mot essayé sur chacune ;
      *  2. le parcours dans l'ordre du tri, borné (`budget_parcours_ms`) : rapide si le mot est courant parmi les premières ;
-     *  3. toutes les fiches du mot, jusqu'à `plafond_large`, puis filtrées et triées ;
-     *  4. au-delà, ou si les index ne savent pas répondre comme la condition écrite : le parcours, sans borne propre.
+     *  3. toutes les fiches du mot, jusqu'à `plafond_large`, puis filtrées et triées, borné aussi ;
+     *  4. au-delà, trop long, ou si les index ne savent pas répondre comme la condition écrite : le parcours, sans borne propre.
      * Les quatre rendent les mêmes fiches, dans le même ordre, avec les mêmes curseurs : ceux d'une page servent à la suivante.
      *
      * @param  array<string, mixed>  $validated
@@ -215,9 +218,14 @@ class ContactsHubController extends ConsoleController
                 return $page;
             }
         }
-        $ids = $this->toutesLesFiches($workspaceId, $recherche);
+        // Bornée aussi : à froid, un très grand choix peut coûter plus que le parcours, qui reste alors le repli.
+        $choisies = LectureBornee::tenter(self::BUDGET_CHOISIES_MS, 'contacts-hub.choisies', function () use ($workspaceId, $recherche, $parmi): array {
+            $ids = $this->toutesLesFiches($workspaceId, $recherche);
 
-        return $ids === null ? $parcours() : $parmi($ids);
+            return ['page' => $ids === null ? null : $parmi($ids)];
+        });
+
+        return $choisies['page'] ?? $parcours();
     }
 
     /**

@@ -133,3 +133,21 @@ test('une valeur de la base collée au nom du site ne bloque plus le départ : s
     'point' => ['Ici axion-ia.com {{organisation|votre société}}', '.NET Conseil', 'axion-ia.com votre société'], 'dièse' => ['Ici axion-ia.com {{organisation|votre société}}', '#1 Conseil', 'axion-ia.com votre société'],
     'AT' => ['{{organisation|votre société}}, axion-ia.com', 'SARL AT', 'votre société, axion-ia.com'],
 ]);
+
+test('un domaine d\'envoi long replie l\'en-tête Message-ID : le message se compose quand même, avec le Message-ID réservé', function (int $longueur) {
+    $domaine = str_repeat('a', $longueur - strlen('.example.test')) . '.example.test';
+    $ws = compoEspace('zz-compo-long', $domaine);
+    $reserve = '<0f8b6c2e-1d3a-4b5c-9e7f-2a4b6c8d0e1f@' . $domaine . '>';
+
+    $brut = app(SourceExpeditionDb::class)->composeurPour($ws)
+        ->composer(new DemandeComposition($ws, 'dest@client.example.test', 'contact@' . $domaine, 'Sujet test', 'Bonjour.', $reserve, null, []));
+
+    [$tete] = explode("\r\n\r\n", $brut, 2);
+    $deplie = preg_replace('/\r\n(?=[ \t])/', '', $tete);
+    expect(strlen($domaine))->toBe($longueur)
+        ->and($deplie)->toContain("\r\nMessage-ID: {$reserve}\r\n")
+        ->and(preg_match_all('/^Message-ID:/mi', $tete))->toBe(1);
+    foreach (explode("\r\n", $tete) as $ligne) {
+        expect(strlen($ligne))->toBeLessThanOrEqual(998);
+    }
+})->with([31, 32, 60]);

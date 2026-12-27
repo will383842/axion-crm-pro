@@ -11,6 +11,7 @@ services:
     environment: { AXION_LOGHOOK_ACTIF: "0" }  # relais et événements : lot ENV-L1-EVT
     volumes:
       - ../serveur-envoi/kumomta:/opt/kumomta/etc/policy:ro   # la MÊME politique que le serveur
+      - ./moteur/arret:/var/lib/axion-arret:ro                 # « rien d'arrêté » ; sans lui, toute file est fermée
       - ./moteur/sources.json:/etc/axion-envoi/sources.json:ro
       - ./.dkim-banc:/etc/axion-envoi/dkim:ro                  # clés jetables, hors dépôt
     networks: { banc: { ipv4_address: 10.99.0.20 } }

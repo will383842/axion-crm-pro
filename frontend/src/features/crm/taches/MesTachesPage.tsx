@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { AlertTriangle, BellRing, CalendarDays, CheckCheck, ListChecks, Plus } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button, Card, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton, cn, useFermetureRetenue } from '@/components/ui';
+import { Button, Card, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton, cn, useFermetureRetenue, useAvantDePerdre } from '@/components/ui';
 import { OngletsTableauDeBord } from '@/features/dashboard/OngletsTableauDeBord';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { useAjouterTache, useCocherTache, useRappelMatin, useTaches } from './api';
@@ -140,7 +140,8 @@ function FormulaireTache({ onFermer }: { onFermer: () => void }) {
   const [titre, setTitre] = useState('');
   const [echeance, setEcheance] = useState('');
   const [heure, setHeure] = useState('');
-  const retenue = useFermetureRetenue(ajouter.isPending, onFermer, ajouter.isPaused);
+  const saisie = useAvantDePerdre(titre.trim() !== '' || echeance !== '' || heure !== '');
+  const retenue = useFermetureRetenue(ajouter.isPending, saisie.garder(onFermer), ajouter.isPaused);
   /** Fenêtre quittée avec la page : l'échec se dit quand même, sans citer la tâche. */
   const quittee = useRef(false);
   useEffect(() => { quittee.current = false; return () => { quittee.current = true; }; }, []);

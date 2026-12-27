@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Log;
  * K15 : un passage de supervision pour chaque serveur d'envoi actif. N'envoie aucun message.
  *
  * À ne pas confondre avec `envoi:sante` (INF-025) : celle-ci appelle `sante()` du serveur d'envoi pour battre le cœur de
- * l'homme mort (si le planificateur s'arrête, le SERVEUR se met en pause à 15 min). `envoi:supervision-sante` lit les
+ * l'homme mort (si le planificateur s'arrête, le CRM refuse tout nouveau message à 15 min). `envoi:supervision-sante` lit les
  * mesures détaillées, compare aux seuils, alerte et pause CÔTÉ CRM. Elles se complètent ; aucune ne remplace l'autre.
  */
 class EnvoiSupervisionSante extends Command

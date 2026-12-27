@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Couplage ADR K0 (homme mort) : le serveur d'envoi se met en pause après 15 min sans appel `sante` signé. Si l'envoi réel
+ * Couplage ADR K0 (homme mort) : l'ADR veut un serveur en pause après 15 min sans appel `sante` signé ; aujourd'hui, seul le CRM refuse. Si l'envoi réel
  * et K1 sont allumés alors que la supervision (ENVOI_SANTE_ACTIF, faux par défaut) est éteinte, personne ne lit les
  * seuils, les certificats, les DNS ni les listes noires : la configuration est signalée (journal critique au démarrage,
  * alerte du Socle et échec de la commande planifiée), jamais passée sous silence.

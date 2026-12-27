@@ -16,6 +16,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Settings as SettingsIcon, LogOut, ShieldCheck } from 'lucide-react';
 import { Avatar, DropdownMenu, type MenuItem } from '@/components/ui';
+import { consentirAuDepart } from '@/components/ui/useAvantDePerdre';
 import { noterCompte, oublierListes } from '@/hooks/useEtatListe';
 import { api, qualifierErreur } from '@/lib/api';
 import { toast } from 'sonner';
@@ -58,19 +59,26 @@ export function UserMenu() {
   const email = data?.user?.email?.trim() ?? '';
 
   const handleLogout = async () => {
+    // La question de saisie en cours se pose AVANT de fermer la session : après, elle ne protège plus rien.
+    const parti = consentirAuDepart();
+    if (parti === null) return;
     try {
-      await api.post('/auth/logout');
-    } catch (e) {
-      // Session déjà fermée (401, 419) : on sort. Sinon elle est encore ouverte : montrer l'écran de connexion serait faux.
-      const { status } = qualifierErreur(e);
-      if (status !== 401 && status !== 419) {
-        toast.error('La déconnexion n’a pas pu se faire : vous êtes toujours connecté. Réessayez dans un instant.');
-        return;
+      try {
+        await api.post('/auth/logout');
+      } catch (e) {
+        // Session déjà fermée (401, 419) : on sort. Sinon elle est encore ouverte : montrer l'écran de connexion serait faux.
+        const { status } = qualifierErreur(e);
+        if (status !== 401 && status !== 419) {
+          toast.error('La déconnexion n’a pas pu se faire : vous êtes toujours connecté. Réessayez dans un instant.');
+          return;
+        }
       }
+      oublierListes();
+      queryClient.clear();
+      await navigate({ to: '/login' });
+    } finally {
+      parti();
     }
-    oublierListes();
-    queryClient.clear();
-    void navigate({ to: '/login' });
   };
 
   // DM0-COQ — « Mon compte et sécurité » (écran commun, `/compte`). Montré

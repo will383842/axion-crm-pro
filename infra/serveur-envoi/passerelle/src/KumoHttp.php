@@ -38,7 +38,7 @@ final class KumoHttp implements Kumo
         return match ($operation) {
             'injecter' => $this->injecter($workspaceId, $params),
             'pause' => $this->pause($workspaceId),
-            'reprise' => $this->reprise($workspaceId),
+            'reprise' => $this->reprise($workspaceId, ($params['accord'] ?? false) === true),
             'retrait' => $this->retrait($workspaceId, $params),
             default => throw new \RuntimeException('operation_inconnue'),
         };
@@ -106,8 +106,12 @@ final class KumoHttp implements Kumo
         return ['suspendue' => true];
     }
 
-    /** @return array<string,mixed> */
-    private function reprise(string $ws): array
+    /**
+     * @param  bool  $accord  arrêt durable : lit toujours la liste du moteur (une réponse est exigée), et lève aussi une suspension de CET
+     *                        espace dont l'identifiant n'est jamais revenu (réponse perdue).
+     * @return array<string,mixed>
+     */
+    private function reprise(string $ws, bool $accord): array
     {
         $n = 0;
         $echec = null;
@@ -128,6 +132,17 @@ final class KumoHttp implements Kumo
         }
         if ($echec !== null) {
             throw $echec;
+        }
+        if ($accord) {
+            foreach ($this->appeler('GET', '/api/admin/suspend/v1', []) as $s) {
+                if (! is_array($s) || ! is_string($s['id'] ?? null)) {
+                    throw new \RuntimeException('kumo_liste_inconnue'); // forme inattendue : pas d'accord, l'arrêt reste
+                }
+                if (str_starts_with((string) ($s['tenant'] ?? ''), $ws.'.')) {
+                    $this->appeler('DELETE', '/api/admin/suspend/v1', ['id' => $s['id']]);
+                    $n++;
+                }
+            }
         }
 
         return ['levees' => $n];
@@ -167,7 +182,7 @@ final class KumoHttp implements Kumo
             throw new \RuntimeException('kumo_injoignable');
         }
         curl_setopt_array($ch, [
-            CURLOPT_CUSTOMREQUEST => $methode, CURLOPT_POSTFIELDS => json_encode($corps, JSON_UNESCAPED_SLASHES),
+            CURLOPT_CUSTOMREQUEST => $methode, CURLOPT_POSTFIELDS => $methode === 'GET' ? '' : json_encode($corps, JSON_UNESCAPED_SLASHES),
             CURLOPT_HTTPHEADER => ['Content-Type: application/json'], CURLOPT_RETURNTRANSFER => true,
             CURLOPT_CONNECTTIMEOUT => self::CONNEXION_S, CURLOPT_TIMEOUT => self::TOTAL_S,
             CURLOPT_FOLLOWLOCATION => false, CURLOPT_PROTOCOLS => CURLPROTO_HTTP,
@@ -193,7 +208,16 @@ final class KumoHttp implements Kumo
             throw new \RuntimeException('kumo_injoignable');
         }
         $d = json_decode($rep, true);
+        if (is_array($d) && ($methode !== 'GET' || str_starts_with(ltrim($rep), '['))) { // « {} » se lirait comme une liste vide
+            return $d;
+        }
+        if ($injection) {
+            throw new IssueIncertaine;
+        }
+        if ($methode === 'GET') {
+            throw new \RuntimeException('kumo_reponse_illisible');
+        }
 
-        return is_array($d) ? $d : [];
+        return []; // levée, rebond : le corps n'est pas lu, le 200 fait foi ; une suspension sans identifiant est refusée par pause()
     }
 }

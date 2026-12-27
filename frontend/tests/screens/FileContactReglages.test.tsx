@@ -1,9 +1,10 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FileContactReglages } from "@/features/settings/FileContactReglages";
 import { api } from "@/lib/api";
+import { renderScreen } from "../helpers/renderScreen";
 
 const REGLAGES = {
   actif: false,
@@ -14,12 +15,11 @@ const REGLAGES = {
   plafond_personne_30j: 4,
 };
 
+// L'écran garde les saisies non enregistrées (F1) : il lui faut un routeur, comme dans l'application.
 function monter() {
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <FileContactReglages />
-    </QueryClientProvider>,
-  );
+  void renderScreen(<FileContactReglages />, {
+    queryClient: new QueryClient(),
+  });
 }
 
 describe("V4-15 — réglages de la file de contact", () => {

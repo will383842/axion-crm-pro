@@ -36,8 +36,7 @@ import {
   QueryErrorState,
   StatusPill,
   EmptyState,
-  Spinner,
-} from '@/components/ui';
+  Spinner, useAvantDePerdre } from '@/components/ui';
 import type {
   AudienceCondition,
   AudienceCriteria,
@@ -339,6 +338,10 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
     return () => { clearTimeout(timer); };
   }, [criteria, aDesCriteres, fetchPreview, droitsAttendus]);
 
+  const ecran = JSON.stringify([criteresPuces, editeur, reglage, watch('name'), watch('description')]);
+  const [vierge] = useState(ecran);
+  const saisie = useAvantDePerdre(ecran !== vierge);
+
   // Create mutation
   const createMutation = useMutation({
     mutationFn: async (payload: Record<string, unknown>) =>
@@ -362,6 +365,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
       // Créé, mais son calcul n'a pas démarré : la phrase du serveur dit quoi faire.
       if (res.avertissement) toast.warning(`Segment créé. ${res.avertissement}`, { duration: 15_000 });
       else toast.success('Segment créé');
+      saisie.oublier();
       void navigate({ to: '/audiences/$audienceId', params: { audienceId: String(res.data.id) } });
     } catch (err) {
       toast.error(extractApiMessage(err) ?? 'Création impossible');

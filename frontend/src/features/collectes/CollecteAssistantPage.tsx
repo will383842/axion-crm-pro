@@ -21,6 +21,7 @@ import {
 import type { ComponentType, SVGProps } from 'react';
 import { api, messageApiLisible } from '@/lib/api';
 import { useCleDeGeste } from '@/hooks/useCleDeGeste';
+import { useSaisieInscrite } from '@/components/ui/useAvantDePerdre';
 import {
   Button,
   Card,
@@ -182,9 +183,10 @@ function AssistantCollecte() {
   const [saisieInitiale] = useState(() => JSON.stringify(buildPayload()));
   const creee = useRef(false);
   const aPerdre = () => !creee.current && JSON.stringify(buildPayload()) !== saisieInitiale;
+  const consenti = useSaisieInscrite(aPerdre(), QUITTER);
   useBlocker({
-    shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname && aPerdre() && !window.confirm(QUITTER),
-    enableBeforeUnload: aPerdre,
+    shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname && !consenti() && aPerdre() && !window.confirm(QUITTER),
+    enableBeforeUnload: () => !consenti() && aPerdre(),
   });
   const ouvrir = (id: number) => {
     creee.current = true;
@@ -231,7 +233,8 @@ function AssistantCollecte() {
       payload.per_source_limits = limitesEnvoyees;
     }
     if (scheduleMode === 'later' && scheduledAt) {
-      payload.scheduled_at = new Date(scheduledAt).toISOString();
+      // Calculée à chaque rendu : une année à cinq chiffres, en cours de frappe, ne doit pas faire tomber l'écran.
+      payload.scheduled_at = dateLisible(scheduledAt) ? new Date(scheduledAt).toISOString() : scheduledAt;
     }
     return payload;
   }
@@ -273,7 +276,7 @@ function AssistantCollecte() {
 
   // --- Validation par étape ---
   const canContinue: Record<Step, boolean> = {
-    1: name.trim().length > 0 && (scheduleMode === 'now' || (scheduleMode === 'later' && !!scheduledAt)),
+    1: name.trim().length > 0 && (scheduleMode === 'now' || (scheduleMode === 'later' && dateLisible(scheduledAt))),
     2: selectedZones.length > 0,
     3: sources.length > 0,
     4: maxCompanies > 0 && maxDuration >= 5 && maxRpm >= 1,
@@ -503,6 +506,7 @@ function StepIdentity({
               className="h-9 w-full rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
               value={scheduledAt}
               min={new Date(Date.now() + 60000).toISOString().slice(0, 16)}
+              max="9999-12-31T23:59"
               onChange={(e) => setScheduledAt(e.target.value)}
             />
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -1006,4 +1010,8 @@ function demarrageSurementRefuse(err: unknown): boolean {
 
 function extractApiMessage(err: unknown): string | null {
   return messageApiLisible(err);
+}
+
+function dateLisible(valeur: string): boolean {
+  return !Number.isNaN(new Date(valeur).getTime());
 }

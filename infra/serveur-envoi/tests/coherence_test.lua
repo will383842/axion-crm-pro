@@ -17,6 +17,12 @@ local kumo = {
   end,
 }
 package.loaded.kumo = kumo
+local ouvrir = io.open
+io.open = function(chemin, mode) -- etat « rien d'arrete », pose par installer.sh : sans lui, toute file est fermee (arret_test.lua)
+  if chemin ~= '/var/lib/axion-arret/etat' then return ouvrir(chemin, mode) end
+  local f = io.tmpfile(); f:write 'axion-arret 1\nfin 0\n'; f:seek 'set'
+  return f
+end
 package.path = D .. '/kumomta/?.lua;' .. package.path
 dofile(D .. '/kumomta/init.lua')
 local etiquettes = require 'etiquettes'
@@ -49,6 +55,13 @@ local function depart(m)
   end)
   return ok and source.source_address or nil
 end
+
+-- Journal local : sans duree maximale de segment, le moteur ne ferme un fichier qu'a pleine taille et le suivi en direct reste vide.
+local journal
+kumo.define_spool, kumo.start_http_listener = function() end, function() end
+kumo.configure_local_logs = function(p) journal = p end
+gestes.init()
+chk('journal local : segment ferme toutes les 10 secondes', journal and journal.log_dir == '/var/log/kumomta' and journal.max_segment_duration == '10 seconds')
 
 local ANCIEN = '{"ip-1":"192.0.2.1","ip-2":"192.0.2.2"}'
 for nom, cas in pairs {

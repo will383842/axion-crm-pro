@@ -3,6 +3,7 @@
 namespace App\Envoi\FeuVert;
 
 use App\Console\Commands\EnvoiTemoinsReleve;
+use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Depot\DepotSocleDb;
 use App\Envoi\Desinscription\ArretParEntreprise;
 use App\Envoi\Desinscription\ArretParEntrepriseAbsent;
@@ -13,6 +14,7 @@ use App\Envoi\JourEnvoi;
 use App\Envoi\Sante\DepotSante;
 use App\Envoi\Temoins\DepotAccesTemoins;
 use App\Envoi\Temoins\HotesTemoins;
+use App\Envoi\Temoins\MesureFamilles;
 use App\Envoi\Temoins\ReleveTemoins;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
@@ -395,7 +397,7 @@ class ListeFeuVert
      * X5 : le frein « témoins » est branché. Vrai SEULEMENT si (a) l'interrupteur `envoi.temoins_releve_actif` est vrai (lu, jamais écrit),
      * (b) la relève `envoi:temoins-releve` est planifiée, (c) pour chacun des 6 fournisseurs de {@see HotesTemoins}, la boîte du témoin INSCRIT
      * a un accès déposé et lisible (adresse seule en lecture humaine), ET (d) chaque accès en lecture automatique a une preuve de
-     * lecture ({@see ReleveTemoins::PREUVE}) d'aujourd'hui ou d'hier (Paris), dans cet espace.
+     * lecture ({@see ReleveTemoins::PREUVE}) d'aujourd'hui ou d'hier (Paris), dans cet espace. (d) n'est exigé qu'en mode témoins.
      */
     private function freinTemoinsBranche(string $ws): PointFeuVert
     {
@@ -426,7 +428,8 @@ class ListeFeuVert
             ->where('workspace_id', $ws)->where('commande', ReleveTemoins::PREUVE)->whereIn('jour', $jours)
             ->selectRaw("details::jsonb ->> 'acces' AS acces")->pluck('acces')->all());
         $sansPreuve = [];
-        foreach ($retenus as $f => $a) {
+        // Mode témoins éteint : la preuve est exigée par FAMILLE, à chaque message ({@see MesureFamilles}), pas par tout l'envoi.
+        foreach (app(DepotSocle::class)->modeTemoins($ws) ? $retenus : [] as $f => $a) {
             if (! HotesTemoins::lectureHumaine($f) && ! in_array((string) $a->numero, $prouves, true)) {
                 $sansPreuve[] = $f;
             }
@@ -435,7 +438,7 @@ class ListeFeuVert
             return self::pointAuto($code, false, 'Aucune lecture réussie aujourd’hui ou hier avec l’accès actuel : ' . implode(', ', $sansPreuve) . '.' . $suite);
         }
 
-        return self::pointAuto($code, true, 'Relève liée, planifiée, témoins des 6 fournisseurs lisibles et lecture prouvée.' . $suite);
+        return self::pointAuto($code, true, 'Relève liée, planifiée, témoins des 6 fournisseurs lisibles (lecture prouvée exigée en mode témoins).' . $suite);
     }
 
     /** @return list<Event> événements planifiés dont la commande est exactement `$commande` (planificateur chargé même hors console). */

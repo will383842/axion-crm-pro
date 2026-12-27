@@ -277,7 +277,7 @@ final class EnvoiReponse
         // Le rang 2 dit seulement que ce n'est pas un premier message ; le type (relance, froid) reste déduit de la base.
         (new GardeLiens)->exiger($ws, (object) ['id' => $cle, 'empreinte_adresse' => ListeSuppression::empreinte($r['a']), 'entreprise_id' => $r['entreprise_id'], 'sequence_id' => '00000000-0000-0000-0000-000000000000'], 2, $brut, $domaine, []);
 
-        return [new MessageAEnvoyer($ws, $r['a'], $boite, $objet, $brut, $cle, $inj['id'], $inj['cheminRetour']), $messageId];
+        return [new MessageAEnvoyer($ws, $r['a'], $boite, $objet, $brut, $cle, $inj['id'], $inj['cheminRetour'], reponseManuelle: true), $messageId];
     }
 
     /** « Re: » une seule fois, sur une ligne ; ni champ de fusion ni retour à la ligne venus de l'objet reçu. */

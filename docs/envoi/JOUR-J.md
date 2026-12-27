@@ -402,6 +402,7 @@ Les messages de ces trois jours partent par la section « Écrire aux témoins A
 reçu : ces saisies ouvrent l'envoi.
 - Commande, chaque jour, pour chacun des six fournisseurs : `php artisan envoi:temoins-journee <ID_ESPACE> <FOURNISSEUR_TEMOIN> --reception=inbox --auth-alignee --bouton-vu --post-effectif`
   (retirer l'option qui n'est pas constatée ; `--reception=indesirables` ou `absent` si le message n'est pas en boîte de réception).
+  `inbox` n'est accepté qu'avec un essai **livré ce jour-là** à la boîte du témoin inscrit (attendre une à deux minutes après l'envoi).
 - Contrôle : écran « Feu vert », le point « Les 6 témoins sont verts 3 jours de suite » est « fait ».
 - Retour arrière : toute journée rouge remet le compte à zéro ; ne pas poursuivre.
 
@@ -494,10 +495,20 @@ Accorder n'est plus demandé ; **continuer** l'est, à chaque cycle et à chaque
 - une ressource est listée, ou son contrôle de listes a plus de 75 minutes : `php artisan envoi:listes-noires:controler` ;
 - le dernier essai à blanc réussi a plus de 7 jours : `php artisan envoi:essai-a-blanc <ID_ESPACE>` **chaque semaine** ;
 - la supervision, la relève, un frein, la désinscription ou la séparation des flux n'est plus en place, ou une preuve est annulée ;
-- un des quatre témoins relevés n'a plus de lecture réussie d'aujourd'hui ou d'hier (section « Lecture prouvée des témoins »).
 
-La raison est dans le journal du CRM : « envoi.cycle : espace sauté », champ `points`. La journée des six témoins n'est plus à saisir chaque jour
-pour continuer. Un message en indésirables met en pause automatiquement chez les quatre fournisseurs relevés ; chez les deux Microsoft, seulement si
+La raison est dans le journal du CRM : « envoi.cycle : espace sauté », champ `points`.
+
+**Seule la famille non mesurée attend** (Google, Microsoft, ou Yahoo + Orange + les autres). Au moins **tous les trois jours** : envoyer l'essai, ouvrir
+les deux boîtes Microsoft, saisir ce qui est vraiment vu (`envoi:temoins-journee`). Une famille est mesurée tant que TOUS ses témoins le sont :
+- Gmail, Google Workspace, Yahoo, Orange : boîte lue aujourd'hui ou hier, et un essai livré il y a trois jours au plus ;
+- Microsoft : dernier constat de trois jours au plus, « inbox » et authentification alignée.
+
+Un constat du vendredi vaut jusqu'au lundi inclus. Destinataire de messagerie inconnue : retenu dès qu'une famille n'est pas mesurée. L'essai et les
+réponses écrites à la main passent toujours ; un message retenu repart au jour ouvré suivant. Une alerte part le dernier jour valable, puis à l'arrêt.
+Rien à lever : la famille repart dès que la mesure revient, y compris après « Tout arrêter » (`envoi:reprendre`, essai, constat).
+« inbox » est refusé sans essai livré ce jour-là à cette boîte : si l'essai vient de partir, attendre une à deux minutes.
+
+Un message en indésirables met en pause automatiquement chez les quatre fournisseurs relevés ; chez les deux Microsoft, seulement si
 le constat est saisi (`envoi:temoins-journee … --reception=indesirables`) : continuer à ouvrir ces deux boîtes.
 
 **L'essai aux témoins continue après la sortie** : `php artisan envoi:temoins-envoyer <ID_ESPACE> --auteur=<QUI>`, entre 8 h et 19 h. Aucune exception au

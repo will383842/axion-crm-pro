@@ -73,6 +73,46 @@ final class AccordFeuVert
         self::prouverLectures($ws);
     }
 
+    /**
+     * Préparation des tests qui envoient mode témoins éteint sans éprouver le frein « famille non mesurée » : six témoins inscrits, tous mesurés
+     * le jour `$le` (accès fictif jamais déchiffré, lecture prouvée, essai livré, constat Microsoft).
+     */
+    public static function famillesMesurees(string $ws, DateTimeImmutable $le): void
+    {
+        $jour = JourEnvoi::de($le);
+        $recul = (int) $jour->diff(JourEnvoi::de())->format('%r%a');
+        foreach (array_keys(HotesTemoins::LISTE) as $f) {
+            self::essaiLivre($ws, $f, $recul);
+            if (HotesTemoins::lectureHumaine($f)) {
+                self::journee($ws, $f, $recul);
+
+                continue;
+            }
+            $acces = (int) WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins_acces')->insertGetId([
+                'workspace_id' => $ws, 'fournisseur' => $f, 'hote' => HotesTemoins::pour($f)['hote'], 'identifiant_chiffre' => 'x',
+                'empreinte_temoin' => DB::table('envoi_temoins')->where('workspace_id', $ws)->where('fournisseur', $f)->value('empreinte'),
+            ]));
+            (new DepotSocleDb)->journaliser($ws, ReleveTemoins::PREUVE, ReleveTemoins::AUTEUR, ['acces' => $acces, 'fournisseur' => $f], $jour);
+        }
+    }
+
+    /** La ligne qu'écrit le tirage pour un essai livré au témoin INSCRIT de ce fournisseur (inscrit ici au besoin), `$recul` jours plus tôt. */
+    public static function essaiLivre(string $ws, string $fournisseur, int $recul = 0): void
+    {
+        $empreinte = WorkspaceContext::run($ws, function () use ($ws, $fournisseur): string {
+            $deja = DB::table('envoi_temoins')->where('workspace_id', $ws)->where('fournisseur', $fournisseur)->value('empreinte');
+            if ($deja !== null) {
+                return (string) $deja;
+            }
+            $empreinte = hash('sha256', 'temoin-de-test-' . $fournisseur);
+            DB::table('envoi_temoins')->insert(['workspace_id' => $ws, 'empreinte' => $empreinte, 'fournisseur' => $fournisseur]);
+
+            return $empreinte;
+        });
+        $jour = JourEnvoi::de()->modify("-{$recul} days");
+        (new DepotSocleDb)->journaliser($ws, 'temoins_essai_livre', 'tirage', ['cle' => 'temoin-' . $jour->format('Y-m-d') . '-' . substr($empreinte, 0, 32)], $jour);
+    }
+
     /** @param  array<string, mixed>  $valeurs  ce que la saisie change par rapport à une journée verte */
     public static function journee(string $ws, string $fournisseur, int $recul = 0, array $valeurs = []): void
     {

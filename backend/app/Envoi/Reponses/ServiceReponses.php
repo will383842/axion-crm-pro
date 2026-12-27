@@ -130,6 +130,15 @@ final class ServiceReponses
         });
     }
 
+    /** La file « à traiter » de l'écran, pour sa tuile : même définition que la liste. */
+    public static function aTraiter(string $ws): int
+    {
+        return WorkspaceContext::run($ws, fn (): int => (int) DB::selectOne(
+            'SELECT count(*) AS n FROM (' . self::BASE . ') x WHERE ' . self::filtreFile('a_traiter'),
+            [$ws],
+        )->n);
+    }
+
     /**
      * Réponses qu'une PERSONNE doit encore lire (« à traiter » + « à rattacher ») : nourrit le frein humain de la chauffe.
      * Celles classées par règles (absence, refus, STOP sans équivoque : confiance réservée) n'y comptent pas ; elles restent
@@ -881,22 +890,24 @@ final class ServiceReponses
             if (! $connue) {
                 return ['inconnue_injection', null];
             }
-            try {
-                $ecrit = DB::transaction(function () use ($ws, $userId, $id, $injection, $l): bool {
-                    $this->verrou($ws, $id);
-                    if ($this->ligne($ws, $id)?->rattachee === true) {
-                        return false;
-                    }
-                    DB::table('envoi_rattachements')->insert([
+            $ecrit = DB::transaction(function () use ($ws, $userId, $id, $injection, $l): bool {
+                $this->verrou($ws, $id);
+                if ($this->ligne($ws, $id)?->rattachee === true) {
+                    return false;
+                }
+                try {
+                    DB::transaction(fn () => DB::table('envoi_rattachements')->insert([
                         'workspace_id' => $ws, 'evenement_id' => $l->evenement_id, 'id_injection' => $injection,
                         'empreinte_destinataire' => $l->emp_evt, 'decide_par' => 'utilisateur:' . $userId,
-                    ]);
+                    ]));
+                } catch (QueryException) {
+                    return false; // l'index unique a refusé un second rattachement
+                }
+                // Même transaction : pas de rattachement gardé sans ses relances retenues.
+                $this->effets->rattachementManuel($ws, $l, $l->classement);
 
-                    return true;
-                });
-            } catch (QueryException) {
-                $ecrit = false; // l'index unique a refusé un second rattachement
-            }
+                return true;
+            });
 
             return $ecrit ? ['ok', $this->resumeDe($ws, $id) + ['resume_crm' => null]] : ['deja', null];
         });
@@ -965,6 +976,8 @@ final class ServiceReponses
                         'confiance' => $doute ? self::DOUTE_LEVE : 100, 'auteur' => 'humain', 'auteur_id' => $userId, 'contact_id' => $contactId, 'cree_le' => now(),
                     ]);
                 }
+
+                $this->effets->rattachementManuel($ws, $l, $l->classement, (int) $contactId);
 
                 // Le dernier geste, relu : sa propre confirmation, notée à l'instant ou déjà avant (rejeu) ; jamais celle d'un collègue.
                 $aSonNom = $leverDoute && in_array($refus, [null, 'origine_introuvable'], true) && ($g = DB::table('envoi_reponses_classements')->where('reponse_id', $id)

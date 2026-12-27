@@ -128,8 +128,10 @@ class EvenementsController extends ApiController
             // Ligne verrouillée : deux enregistrements simultanés ne passent pas tous les deux.
             $this->refuserSiVersionPerimee($request, $this->etatSaisi((array) $ligne));
 
+            // Qui ne peut pas lire la note (elle lui est rendue vide) ne l'écrit pas : son écran l'effacerait sans l'avoir vue.
+            $champs = MasquageCoordonnees::requis() ? array_diff(self::CHAMPS_SAISIS, ['demarche_note']) : self::CHAMPS_SAISIS;
             $changements = [];
-            foreach (self::CHAMPS_SAISIS as $champ) {
+            foreach ($champs as $champ) {
                 if (array_key_exists($champ, $data)) {
                     $changements[$champ] = $data[$champ];
                 }
@@ -365,6 +367,9 @@ class EvenementsController extends ApiController
             // la consigne. Masqué, comme une coordonnée, pour qui n'a pas le
             // droit de voir les coordonnées.
             'demarche_note' => MasquageCoordonnees::requis() ? null : $e->demarche_note,
+            // Dit à l'écran qu'une note rendue vide n'est pas une note absente.
+            'demarche_note_masquee' => MasquageCoordonnees::requis(),
+            'demarche_note_presente' => trim((string) $e->demarche_note) !== '',
             'organisateurs' => $organisateurs,
             'historique' => $historique,
         ]));

@@ -9,7 +9,7 @@ import { StatusPill } from '@/components/ui';
 import type { Campagne } from '../api';
 import { BarreProgression } from './BarreProgression';
 import { GestesCampagne } from './GestesCampagne';
-import { dateRelative, messagesEnvoyes, phraseBlocage, STATUT_LIBELLE, STATUT_TON, texteDomaine } from './libelles';
+import { dateRelative, estEnAttente, messagesEnvoyes, phraseBlocage, STATUT_LIBELLE, STATUT_TON, texteDomaine } from './libelles';
 
 const GRILLE = 'xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1.8fr)_6.5rem_minmax(0,1.1fr)_6rem_6.5rem_minmax(0,1.7fr)]';
 const BOUTON_LIEN =
@@ -31,8 +31,8 @@ function Blocage({ c }: { c: Campagne }) {
   if (c.blocage === null || c.blocage === undefined) return null;
   return (
     <p data-testid="blocage-ligne" className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-700">
-      <StatusPill tone="danger">Bloquée</StatusPill>
-      <span>{phraseBlocage(c.blocage.code)}</span>
+      <StatusPill tone={estEnAttente(c.blocage.code) ? 'warning' : 'danger'}>{estEnAttente(c.blocage.code) ? 'Retenue' : 'Bloquée'}</StatusPill>
+      <span>{estEnAttente(c.blocage.code) ? c.blocage.message : phraseBlocage(c.blocage.code)}</span>
       <Link to="/envoi/campagnes/$campagneId" params={{ campagneId: String(c.id) }} className="font-medium text-produit underline" aria-label={`Voir pourquoi : ${c.nom}`}>
         Voir pourquoi
       </Link>
@@ -118,6 +118,7 @@ function Table({ campagnes, maintenant }: { campagnes: readonly Campagne[]; main
                 <StatusPill tone={STATUT_TON[c.statut]} pulse={c.statut === 'en_cours'}>
                   {STATUT_LIBELLE[c.statut]}
                 </StatusPill>
+                {c.statut === 'programmee' ? <span className="mt-0.5 block text-xs font-medium text-amber-800">À lancer</span> : null}
               </div>
               <div role="cell" className="min-w-0">
                 <span className="mb-1 block text-xs text-slate-500 xl:hidden">Progression</span>

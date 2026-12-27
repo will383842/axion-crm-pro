@@ -134,11 +134,12 @@ final class GardeChauffe
      *
      * @return array{boite: int, domaine: int}
      */
-    public function limites(string $ws, string $boite, string $expediteur, DateTimeImmutable $jour, int $humain, float $part): array
+    public function limites(string $ws, string $boite, string $expediteur, DateTimeImmutable $jour, int $humain, float $part, int $avance = 0): array
     {
         $domaine = Fournisseur::domaine($expediteur);
         $montee = $this->montee($ws, $jour);
-        $jourBoite = $this->jourDeChauffe($ws, $boite, $expediteur, $jour, $part, $montee);
+        // `$avance` (estimation d'écran seulement) : jours d'envoi supposés faits d'ici là ; la porte ne le passe jamais.
+        $jourBoite = $this->borner($this->jourDeChauffe($ws, $boite, $expediteur, $jour, $part, $montee) + $avance, $montee['palier']);
         $quota = CourbeChauffe::quotaBoiteEtendu($jourBoite);
         $budget = null;
         $partP4 = null;

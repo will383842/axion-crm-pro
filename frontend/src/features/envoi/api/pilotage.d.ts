@@ -640,6 +640,12 @@ export interface operations {
                             /** @description Rythme mesuré sur la dernière heure ; nul tant qu'il n'est pas mesuré. */
                             par_heure: number | null;
                         }[];
+                        /**
+                         * @description Pause du serveur d'envoi, d'après la dernière commande connue du CRM (champ facultatif, ajouté de façon compatible). Distincte de
+                         *     `pauses` : lever ces dernières ne reprend pas le serveur, seule la commande locale `envoi:reprendre` le fait.
+                         * @enum {string}
+                         */
+                        serveur_en_pause?: "non" | "oui" | "inconnu";
                         serveurs: components["schemas"]["ServeurResume"][];
                         /**
                          * @description Journées témoins relevées par fournisseur sur 14 jours (champ facultatif). Lecture seule :

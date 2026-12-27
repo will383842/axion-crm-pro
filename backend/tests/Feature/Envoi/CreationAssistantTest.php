@@ -3,6 +3,7 @@
 namespace Tests\Feature\Envoi;
 
 use App\Envoi\Campagnes\DepotCampagnes;
+use App\Envoi\Reglages\DepotReglages;
 use App\Envoi\Sequence\Sequenceur;
 use App\Socle\Alertes\CourrielTransactionnel;
 use Illuminate\Support\Carbon;
@@ -307,4 +308,38 @@ test('deux valider CONCURRENTS avec le même code = un seul succès (processus r
         $proprio->table('workspaces')->where('id', $ws)->delete();
         $proprio->statement("SET session_replication_role = 'origin'");
     }
+});
+
+/* ───────── Recette D1 et D7 ───────── */
+
+function creControle($t, string $id, string $code): array
+{
+    return collect($t->actingAs($t->owner)->getJson(CRE . "/{$id}/controles")->assertOk()->json('controles'))->firstWhere('code', $code);
+}
+
+test('D1 : l’assistant dit s’il manque le bloc d’information ; complet, le contrôle est vert', function () {
+    [$id] = creBrouillon($this);
+    $avant = creControle($this, $id, 'identite_expediteur');
+    expect($avant['etat'])->toBe('attention')->and($avant['detail'])->toContain('bloc d’information')->toContain('rien ne partira');
+
+    app(DepotReglages::class)->enregistrerIdentite($this->ws->id, ['raison_sociale' => 'ZZ Expediteur', 'forme' => 'SAS', 'adresse_postale' => '1 rue de l’Exemple',
+        'signature' => '', 'lien_rendez_vous' => null, 'bloc_information' => 'Source publique (article 14 du RGPD).'], 'test');
+    expect(creControle($this, $id, 'identite_expediteur')['etat'])->toBe('ok');
+});
+
+test('D1 : un bloc d’information avec un passage « [à compléter » n’est pas enregistré', function () {
+    $identite = ['raison_sociale' => 'ZZ Expediteur', 'forme' => 'SAS', 'adresse_postale' => '1 rue de l’Exemple', 'signature' => '',
+        'lien_desinscription' => true, 'lien_rendez_vous' => null, 'bloc_information' => 'Vos données viennent de [à compléter : la source].'];
+    $this->actingAs($this->owner)->putJson('/api/v1/envoi/reglages/identite', $identite)->assertStatus(422);
+});
+
+test('D7 : le contexte donne le vrai plafond du jour des boîtes choisies et sa montée de chauffe', function () {
+    [$id] = creBrouillon($this);
+    $boite = DB::table('envoi_boites')->where('workspace_id', $this->ws->id)->value('id');
+    $r = $this->actingAs($this->owner)->getJson('/api/v1/envoi/creation/contexte?boites[]=' . $boite)->assertOk()->json('rythme');
+
+    // Boîte neuve : 10 par jour les cinq premiers jours d'envoi, puis 18, puis 25.
+    expect($r['par_jour'])->toBe(10)->and($r['domaine'])->toBe('exemple.test')
+        ->and(array_slice($r['jours'], 0, 6))->toBe([10, 10, 10, 10, 10, 18])->and($r['jours'])->toHaveCount(20)
+        ->and(creControle($this, $id, 'plafond_respecte')['etat'])->toBe('ok');
 });

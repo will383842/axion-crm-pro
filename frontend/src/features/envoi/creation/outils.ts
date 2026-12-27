@@ -44,22 +44,59 @@ export function parisVersIso(jour: string, heure: string): string {
   return new Date(devine - decalage(devine - decalage(devine))).toISOString();
 }
 
-/** Nombre de jours ouvrés pour envoyer `restant` messages à `plafond` par jour. */
-export function joursNecessaires(restant: number, plafond: number): number {
-  if (plafond <= 0 || restant <= 0) return 0;
-  return Math.ceil(restant / plafond);
+export interface PlanPrevu {
+  /** Messages possibles le premier jour. */
+  parJour: number;
+  /** Jours ouvrés du premier au dernier message, relances comprises. */
+  jours: number;
+  /** Jour du dernier message (AAAA-MM-JJ). */
+  fin: string;
 }
 
-/** Dernier jour d'envoi : le jour de départ compte pour le premier jour ouvré. */
-export function dateDeFin(depart: string, jours: number): string {
-  let courant = depart;
-  while (!estOuvre(courant)) courant = ajouterJours(courant, 1);
-  let restants = Math.max(1, jours) - 1;
-  while (restants > 0) {
-    courant = ajouterJours(courant, 1);
-    if (estOuvre(courant)) restants -= 1;
+/**
+ * La seule durée annoncée : jour ouvré après jour ouvré, les relances échues passent d'abord, puis les nouvelles personnes, dans le plafond
+ * du jour (`capacites[k]` = k-ième jour d'envoi ; la dernière valeur vaut ensuite). Estimation haute : une réponse arrête des relances.
+ */
+export function planPrevu(restant: number, delais: readonly number[], capacites: readonly number[], depart: string): PlanPrevu | null {
+  if (restant <= 0 || depart === '' || !capacites.some((c) => c > 0)) return null;
+  const echues = new Map<number, number[]>();
+  const attentes: number[] = []; // relances échues, à plat : [rang de l’étape, nombre, …]
+  let jour = depart;
+  while (!estOuvre(jour)) jour = ajouterJours(jour, 1);
+  let nouveaux = restant;
+  let fin = jour;
+  let dernier = 0;
+  for (let d = 0; d < 2000; d += 1) {
+    for (const [etape, n] of (echues.get(d) ?? []).entries()) if (n) attentes.push(etape, n);
+    echues.delete(d);
+    let libre = capacites[Math.min(d, capacites.length - 1)]!;
+    const envoyer = (etape: number, n: number) => {
+      libre -= n;
+      fin = jour;
+      dernier = d;
+      if (etape + 1 < delais.length) {
+        const le = d + Math.max(1, delais[etape + 1]!);
+        const lot = echues.get(le) ?? [];
+        lot[etape + 1] = (lot[etape + 1] ?? 0) + n;
+        echues.set(le, lot);
+      }
+    };
+    while (libre > 0 && attentes.length > 0) {
+      const n = Math.min(libre, attentes[1]!);
+      envoyer(attentes[0]!, n);
+      attentes[1]! -= n;
+      if (attentes[1] === 0) attentes.splice(0, 2);
+    }
+    if (libre > 0 && nouveaux > 0) {
+      const n = Math.min(libre, nouveaux);
+      nouveaux -= n;
+      envoyer(0, n);
+    }
+    if (nouveaux === 0 && attentes.length === 0 && echues.size === 0) return { parJour: capacites[0]!, jours: dernier + 1, fin };
+    do jour = ajouterJours(jour, 1);
+    while (!estOuvre(jour));
   }
-  return courant;
+  return null;
 }
 
 export function dateCourte(jour: string): string {

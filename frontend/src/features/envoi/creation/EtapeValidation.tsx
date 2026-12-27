@@ -142,14 +142,15 @@ export function EtapeValidation({
       {phase.nom === 'valide' ? (
         <div role="status" className="mt-5 rounded-xl bg-emerald-50 p-4 ring-1 ring-emerald-200">
           <p className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-            <CheckCircle2 className="h-5 w-5 text-emerald-600" aria-hidden /> Campagne programmée
+            <CheckCircle2 className="h-5 w-5 text-emerald-600" aria-hidden /> Campagne programmée, à lancer
           </p>
           <p className="mt-1 text-sm text-slate-700">
+            Rien ne part tant que vous ne l’avez pas lancée : ouvrez la campagne et cliquez « Lancer » (un code de double authentification est demandé).{' '}
             {reste === null
-              ? 'Pour l’arrêter, ouvrez son suivi.'
+              ? 'Pour l’abandonner, arrêtez-la depuis son suivi.'
               : reste > 0
-                ? 'Rien ne part pendant les 5 minutes qui suivent : vous pouvez encore annuler.'
-                : 'La fenêtre d’annulation est passée. Pour arrêter la campagne, ouvrez son suivi et mettez-la en pause.'}
+                ? 'Pendant 5 minutes, vous pouvez encore annuler la validation.'
+                : 'La fenêtre d’annulation est passée. Pour l’abandonner, arrêtez-la depuis son suivi.'}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             {reste !== null && reste > 0 ? (
@@ -162,7 +163,7 @@ export function EtapeValidation({
               params={{ campagneId: phase.campagneId }}
               className="inline-flex h-11 items-center rounded-lg px-4 text-sm font-medium text-produit ring-1 ring-produit hover:bg-produit-pale md:h-9"
             >
-              Voir la campagne
+              Ouvrir la campagne pour la lancer
             </Link>
           </div>
         </div>

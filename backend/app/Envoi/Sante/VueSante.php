@@ -9,6 +9,7 @@ use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Depot\DepotSocleDb;
 use App\Envoi\Infrastructure\LectureInfrastructure;
 use App\Envoi\JourEnvoi;
+use App\Envoi\Serveur\PauseServeur;
 use App\Support\WorkspaceContext;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -31,7 +32,7 @@ final class VueSante
 
     private const MESSAGERIES = [Fournisseur::GMAIL => 'Gmail et Google Workspace', Fournisseur::MICROSOFT => 'Outlook et Microsoft 365', Fournisseur::AUTRE => 'Autres messageries'];
 
-    public function __construct(private readonly DepotSante $sante, private readonly DepotChauffe $chauffe, private readonly DepotSocle $socle) {}
+    public function __construct(private readonly DepotSante $sante, private readonly DepotChauffe $chauffe, private readonly DepotSocle $socle, private readonly PauseServeur $pauseServeur = new PauseServeur) {}
 
     /** @return array<string, mixed> */
     public function pour(string $ws, DateTimeImmutable $maintenant): array
@@ -40,6 +41,7 @@ final class VueSante
         $pauses = $this->chauffe->pausesActives($ws, $maintenant);
         $arret = $this->socle->toutArreter($ws); // arrêt général armé : plus rien ne part
         $toutEstFreine = $arret || array_filter($pauses, static fn ($p): bool => $p->portee === 'global') !== [];
+        $serveurEnPause = $this->pauseServeur->etat($ws); // distincte des pauses locales : les lever ne la lève pas
         $serveurs = $this->serveurs($ws);
         $constatsEspace = $this->sante->constatsOuverts($ws, SuperviseurSante::ESPACE);
         $santeConnue = array_filter($serveurs, static fn (array $s): bool => $s['etat'] !== self::GRIS) !== [];
@@ -50,7 +52,8 @@ final class VueSante
         // Le pire feu l'emporte : rouge > ambre > gris (inconnu) > vert. Aucun serveur déclaré = on ne sait pas (gris), sans masquer un rouge.
         $feux = array_values(array_merge(
             $serveurs === [] ? [self::GRIS] : [],
-            $arret ? ['rouge'] : [],
+            $arret || $serveurEnPause === PauseServeur::OUI ? ['rouge'] : [],
+            $serveurEnPause === PauseServeur::INCONNU ? [self::GRIS] : [],
             array_column($serveurs, 'etat'),
             array_column($domaines, 'etat'),
             array_column($boites, 'etat'),
@@ -68,7 +71,7 @@ final class VueSante
             'domaines' => array_map(static fn (array $d): array => array_diff_key($d, ['_cle' => 1]), $domaines),
             'serveurs' => array_map(static fn (array $s): array => array_diff_key($s, ['_constats' => 1, '_releve_le' => 1]), $serveurs),
             'test_du_matin' => $test,
-            'alertes' => $nbConstats + count($pauses) + ($arret ? 1 : 0),
+            'alertes' => $nbConstats + count($pauses) + ($arret ? 1 : 0) + ($serveurEnPause === PauseServeur::OUI ? 1 : 0),
             'verifie_le' => $verifie === [] ? null : self::iso(max($verifie)),
             'volume_jour' => [
                 'possibles' => array_sum(array_map(static fn (array $b): int => $b['statut'] === 'suspendue' ? 0 : $b['quota_jour'], $boites)),
@@ -76,6 +79,7 @@ final class VueSante
             ],
             'rythme_messageries' => $this->rythme($ws, $jour, $pauses, $toutEstFreine),
             'envoyes_14_jours' => $this->quatorzeJours($ws, $jour),
+            'serveur_en_pause' => $serveurEnPause,
             'pauses' => array_map(static fn ($p): array => [
                 'motif' => (string) $p->motif, 'portee' => (string) $p->portee,
                 'fournisseur' => $p->fournisseur === null ? null : (string) $p->fournisseur,

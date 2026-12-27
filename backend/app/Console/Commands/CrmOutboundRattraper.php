@@ -120,7 +120,7 @@ class CrmOutboundRattraper extends Command
                     $traces[$empreinte] = $source;
                 }
             };
-            foreach (DB::table('opt_out')->whereIn('scope', ['business', 'vivier'])->whereIn('source', OppositionSortante::SOURCES_GENERALES)->whereIn('email_hash', $lot)->orderBy('created_at')->get(['email_hash', 'source', 'created_at']) as $l) {
+            foreach (DB::table('opt_out')->whereIn('scope', ['business', 'vivier'])->whereIn('source', OppositionSortante::SOURCES_GENERALES)->whereIn('email_hash', $lot)->orderBy('created_at')->orderBy('id')->get(['email_hash', 'source', 'created_at']) as $l) {
                 $prouvee = isset($demandes['console'][$l->email_hash]) && ! isset($demandes['site'][$l->email_hash]);
                 if ($prouvee || ! in_array($l->source, self::SOURCES_A_PROUVER, true)) {
                     $noter((string) $l->email_hash, (string) $l->source, (string) $l->created_at);

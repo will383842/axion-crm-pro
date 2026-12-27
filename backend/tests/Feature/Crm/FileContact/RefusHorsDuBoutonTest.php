@@ -261,6 +261,7 @@ test('liste des contacts : l’état du téléphone suit la personne, en un nomb
     foreach (range(10, 49) as $n) {
         rhbFiche(['person_key' => "p-{$n}", 'phone' => "01 99 00 01 {$n}"]);
     }
+    $lire(); // les 40 fiches de plus contredisent le total gardé en cache : il se recompte une fois, après cette réponse
 
     expect(count(rhbRequetes(fn () => expect($lire())->toHaveCount(47))))->toBe($peu);
     config(['crm.provenance_tiers.cle_empreinte_telephone' => null]); // registres illisibles : jamais « ouvert », et la liste reste

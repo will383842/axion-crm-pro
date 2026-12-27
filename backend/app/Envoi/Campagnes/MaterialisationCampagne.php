@@ -9,6 +9,7 @@ use App\Envoi\Registre\DejaRecus;
 use App\Envoi\Registre\EmpreinteRegistre;
 use App\Envoi\Sequence\FenetreHoraire;
 use App\Envoi\Sequence\JoursOuvres;
+use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\Sequenceur;
 use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Envoi\Verdicts\EcrivainVerdicts;
@@ -155,8 +156,9 @@ final class MaterialisationCampagne
 
     /**
      * Vérifie (et écrit) les verdicts du lot AVANT l'écriture : hors de toute transaction et de tout verrou, car le DNS ne doit jamais en tenir un.
+     * Adresse jamais vérifiée (la porte la refuserait au départ) : écartée et comptée « adresse_a_verifier ».
      * `invalide` et `risque` sont écartés et comptés ; seule exception (L4) : un destinataire de repli sur l'adresse générale garde un `risque` de motif
-     * `generique` (jamais un autre motif, jamais un `invalide`). `valide` récent et `null` (indéterminé : la porte reste seule juge, le séquenceur reporte) sont inscrits.
+     * `generique` (jamais un autre motif, jamais un `invalide`). `valide` récent et `null` (indéterminé : la porte reste seule juge, le séquenceur reporte) sont inscrits si l'adresse est vérifiée.
      * `retenus` est diminué d'autant : `membres - retenus` reste le total des exclus de préparation.
      */
     private function trierParVerdict(string $ws, LotDestinataires $lot, DateTimeImmutable $maintenant, ?string $sequenceExclue = null): LotDestinataires
@@ -174,29 +176,34 @@ final class MaterialisationCampagne
         try {
             $ids = array_map(static fn (Destinataire $d): int => $d->contactId, $lot->destinataires);
             $trouves = WorkspaceContext::run($ws, fn (): array => ($this->verdicts ?? app(PreparationVerdicts::class))->pourContacts($ws, $ids, $maintenant));
+            $nonVerifiees = WorkspaceContext::run($ws, fn (): array => (new LecteurFicheDb)->sansVerification($ws, $ids));
         } catch (\Throwable $e) {
             throw new MaterialisationRefusee('verdicts_indisponibles', true, 'Vérification des adresses impossible : rien n\'est inscrit, réessayez.', $e);
         }
         $gardes = [];
         $invalides = 0;
         $risquees = 0;
+        $aVerifier = 0;
         foreach ($lot->destinataires as $d) {
             $v = $trouves[$d->contactId] ?? null;
-            if ($v?->verdict === VerdictAdresse::INVALIDE) {
+            if ($v?->verdict === VerdictAdresse::INVALIDE || ($nonVerifiees[$d->contactId] ?? null) === 'invalide') {
                 $invalides++;
             } elseif ($v?->verdict === VerdictAdresse::RISQUE && ! ($d->repliGenerique && $v->motif === 'generique')) {
                 $risquees++;
+            } elseif (isset($nonVerifiees[$d->contactId])) {
+                $aVerifier++; // jamais d'envoi à une adresse non vérifiée : une préparation ultérieure la reprendra
             } else {
                 $gardes[] = $d;
             }
         }
-        if ($invalides === 0 && $risquees === 0) {
+        if ($invalides === 0 && $risquees === 0 && $aVerifier === 0) {
             return $lot;
         }
         $compteurs = $lot->compteurs;
-        $compteurs['retenus'] = (int) ($compteurs['retenus'] ?? 0) - $invalides - $risquees;
+        $compteurs['retenus'] = (int) ($compteurs['retenus'] ?? 0) - $invalides - $risquees - $aVerifier;
         $compteurs['adresse_invalide'] = $invalides;
         $compteurs['adresse_risquee'] = $risquees;
+        $compteurs['adresse_a_verifier'] = $aVerifier;
 
         return new LotDestinataires($gardes, $compteurs, $lot->curseurSuivant);
     }

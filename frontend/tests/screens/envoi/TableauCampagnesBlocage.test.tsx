@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { TableauCampagnes } from '@/features/envoi/campagnes/composants/TableauCampagnes';
-import { PHRASE_BLOCAGE_GENERIQUE, PHRASES_BLOCAGE } from '@/features/envoi/campagnes/composants/libelles';
+import { PHRASE_BLOCAGE_GENERIQUE, phraseBlocage, PHRASES_BLOCAGE } from '@/features/envoi/campagnes/composants/libelles';
 import { handlers } from '@/demo/handlers/envoi/campagnes.handlers';
 import { demoDb } from '@/demo/base';
 import { definirEtatForce } from '@/demo/outils';
@@ -61,6 +61,14 @@ describe('B8-B — liste : pastille « Bloquée » et raison en texte', () => {
     expect(new Set(phrases).size).toBe(CODES.length);
     expect(PHRASE_BLOCAGE_GENERIQUE).not.toBe('');
     expect(phrases).not.toContain(PHRASE_BLOCAGE_GENERIQUE);
+  });
+
+  it('cible indisponible : « Retenue », avec le message du serveur, car la campagne repart seule', async () => {
+    await monter([campagne('c-1', 'Camp un', { code: 'cible_indisponible', message: 'La cible est indisponible.' })]);
+    expect(within(ligne('Camp un')).getByText('Retenue')).toBeInTheDocument();
+    expect(ligne('Camp un')).toHaveTextContent('La cible est indisponible.');
+    expect(phraseBlocage('cible_indisponible')).not.toBe(PHRASE_BLOCAGE_GENERIQUE);
+    expect(phraseBlocage('cible_indisponible')).not.toMatch(/indisponible|vide/); // une seule personne en doute suffit
   });
 
   it('blocage nul : aucune pastille ni phrase', async () => {

@@ -45,7 +45,7 @@ final class CreationController extends Controller
         $version = $this->version($r);
 
         return $this->garde(function () use ($r, $id, $etape, $version): JsonResponse {
-            [$b] = $this->assistant->enregistrerEtape($this->ws($r), $id, $etape, $version, (array) $r->json()->all(), (string) $r->user()?->id);
+            [$b] = $this->assistant->enregistrerEtape($this->ws($r), $id, $etape, $version, (array) $r->json()->all(), (string) $r->user()?->id, saisie: true);
             $this->audit($r, 'envoi.brouillon.etape', $id, ['etape' => $etape]);
 
             return $this->brouillon($b);

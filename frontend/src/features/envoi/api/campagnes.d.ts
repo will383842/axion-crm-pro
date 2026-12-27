@@ -272,12 +272,12 @@ export interface components {
         CampagneSuivi: {
             /**
              * @description « Bloquée, pourquoi » (B8-A) : la première raison vraie, dans l'ordre fermé reglage_non_applique, preparation_bloquee,
-             *     aucun_destinataire, segment_incomplet, frein_arret_general, frein_pause_automatique, domaine_non_regle, domaine_reserve_clients, sequence_en_pause, domaine_trop_recent, reports_passerelle, envois_reportes. Nul hors des statuts
+             *     aucun_destinataire, segment_incomplet, frein_arret_general, frein_pause_automatique, domaine_non_regle, domaine_reserve_clients, sequence_en_pause, cible_indisponible, domaine_trop_recent, reports_passerelle, envois_reportes. Nul hors des statuts
              *     programmee, en_cours et en_pause, et quand rien ne bloque. Le message ne contient ni adresse ni nom de personne.
              */
             blocage?: {
                 /** @enum {string} */
-                code: "reglage_non_applique" | "preparation_bloquee" | "aucun_destinataire" | "segment_incomplet" | "frein_arret_general" | "frein_pause_automatique" | "domaine_non_regle" | "domaine_reserve_clients" | "sequence_en_pause" | "domaine_trop_recent" | "reports_passerelle" | "envois_reportes";
+                code: "reglage_non_applique" | "preparation_bloquee" | "aucun_destinataire" | "segment_incomplet" | "frein_arret_general" | "frein_pause_automatique" | "domaine_non_regle" | "domaine_reserve_clients" | "sequence_en_pause" | "cible_indisponible" | "domaine_trop_recent" | "reports_passerelle" | "envois_reportes";
                 message: string;
             } | null;
             boites: components["schemas"]["Identifiant"][];
@@ -606,6 +606,8 @@ export interface operations {
                         }[];
                         /** @description Préparation (matérialisation) de la campagne ; nul si elle n'a pas démarré. */
                         preparation: {
+                            /** @description Écartés de la préparation car leur adresse n'a jamais été vérifiée ; une nouvelle préparation les reprend une fois vérifiées (absent : aucun). */
+                            adresse_a_verifier?: number;
                             /** @description « Ont déjà reçu ce message » : personnes écartées de la préparation car le registre des envois dit qu'elles ont déjà reçu le premier message (absent : aucune). */
                             deja_recu?: number;
                             etat: string;

@@ -35,8 +35,8 @@ export function pagesDeRecherche(drapeaux: DrapeauxMenu, permissions?: ReadonlyS
 }
 
 /** Offre sans CRM : les pages de la barre d'Envoi (réglages communs compris), et elles seules. */
-export function pagesEnvoi(features: ConsoleFeatures): PageRecherche[] {
-  return sectionsEnvoi(features).flatMap((s) =>
+export function pagesEnvoi(features: ConsoleFeatures, permissions?: ReadonlySet<string>): PageRecherche[] {
+  return sectionsEnvoi(features, permissions).flatMap((s) =>
     s.items.map((e) => ({
       id: e.to,
       libelle: `Aller à ${e.label}`,

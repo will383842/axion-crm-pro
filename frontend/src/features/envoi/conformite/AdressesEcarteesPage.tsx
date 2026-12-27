@@ -59,7 +59,7 @@ export function AdressesEcarteesPage() {
           </label>
         </div>
         {requete.isLoading ? <Chargement libelle="Chargement des adresses écartées" /> : requete.isError || r === undefined ? (
-          <Panne titre="Adresses écartées illisibles" description="La liste n’a pas pu être lue. Rien n’est perdu." onReessayer={() => void requete.refetch()} />
+          <Panne erreur={requete.error} contexte="les adresses écartées" titre="Adresses écartées illisibles" description="La liste n’a pas pu être lue. Rien n’est perdu." onReessayer={() => void requete.refetch()} />
         ) : r.data.length === 0 ? (
           <Vide titre="Aucune adresse écartée" description="Aucune adresse ne correspond à ce filtre." />
         ) : (

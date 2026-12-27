@@ -60,7 +60,7 @@ export function ReputationPage() {
       <OngletsSante />
       <div className="mt-4 space-y-6">
         {requete.isLoading ? <Chargement libelle="Chargement de la réputation" /> : requete.isError || constats === undefined ? (
-          <Panne titre="Réputation inconnue" description="Chiffres illisibles. Par prudence, rien n’est considéré comme bon." onReessayer={() => void requete.refetch()} />
+          <Panne erreur={requete.error} contexte="la réputation" titre="Réputation inconnue" description="Chiffres illisibles. Par prudence, rien n’est considéré comme bon." onReessayer={() => void requete.refetch()} />
         ) : (
           <>
             {constats.length === 0 ? <Vide titre="Aucune réputation relevée" description="Dès qu’un constat est saisi, il apparaît ici." /> : (

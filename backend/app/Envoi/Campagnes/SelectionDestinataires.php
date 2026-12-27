@@ -16,6 +16,7 @@ use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Envoi\Gardes\AdressesClientes;
 use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\Information\EligibiliteInformation;
+use App\Envoi\Sequence\Evenement;
 use App\Services\Audiences\SuiviCalcul;
 use App\Socle\Espace\FonctionsEspace;
 use App\Support\ListeSuppression;
@@ -62,10 +63,13 @@ final class SelectionDestinataires
     /** La porte refuserait : une information (art. 14) reste due, ou date de moins de 15 jours. */
     public const INFORMATION_A_DONNER = 'information_a_donner';
 
-    public const MOTIFS = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', 'doublon',
+    /** Réponse (ou refus) déjà reçue de l'entreprise, que le départ arrêterait, ou de cette adresse (au doute : écartée). */
+    public const DEJA_REPONDU = 'deja_repondu';
+
+    public const MOTIFS = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', self::DEJA_REPONDU, 'doublon',
         'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, self::INFORMATION_A_DONNER, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', 'hors_reseau'];
 
-    public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', 'doublon', DementiPresentation::MOTIF]; // ordre strict
+    public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', self::DEJA_REPONDU, 'doublon', DementiPresentation::MOTIF]; // ordre strict
 
     private const FICHE_CLIENT = "(o.lifecycle_stage IS NOT DISTINCT FROM '" . AdressesClientes::ETAPE . "') AS fiche_client";
 
@@ -528,6 +532,7 @@ final class SelectionDestinataires
             self::CLIENT => $c['client'] || isset($ex['clientes'][$c['email']]),
             'client_console' => isset($ex['console'][QualificationEmail::normaliser($c['email'])]),
             'deja_en_sequence' => isset($ex['seq_contacts'][$id]) || isset($ex['seq_empreintes'][ListeSuppression::empreinte($c['email'])]) || (! $u['ciblee'] && isset($ex['seq_entreprises'][$c['entreprise_id']])),
+            self::DEJA_REPONDU => isset($ex['repondu_entreprises'][$c['entreprise_id']]) || isset($ex['repondu_empreintes'][ListeSuppression::empreinte($c['email'])]),
             DementiPresentation::MOTIF => $c['dementi'],
         ];
         foreach (self::PRIORITE as $motif) {
@@ -747,6 +752,7 @@ final class SelectionDestinataires
             $seqContacts = $this->inscrits('contact_id', $ws, $contacts, 'bigint');
             $seqEmpreintes = $this->inscrits('empreinte_adresse', $ws, $empreintes, 'text');
             $seqEntreprises = $this->inscrits('entreprise_id', $ws, array_values(array_unique($idsEntreprises)), 'bigint');
+            [$reponduEntreprises, $reponduEmpreintes] = $this->dejaRepondu($ws, array_values(array_unique(array_column($candidats, 'entreprise_id'))), array_values(array_unique($empreintes)));
             $replisPasses = [];
             $partagees = [];
             if ($replis !== []) {
@@ -769,6 +775,7 @@ final class SelectionDestinataires
 
         return ['opposee' => $opposee, 'entreprise_opposee' => $entrepriseOpposee, 'rgpd' => $rgpd, 'console' => $console, 'clientes' => $clientes, 'ne_pas_demarcher' => $nePasDemarcher,
             'seq_contacts' => $seqContacts, 'seq_empreintes' => $seqEmpreintes, 'seq_entreprises' => $seqEntreprises,
+            'repondu_entreprises' => $reponduEntreprises, 'repondu_empreintes' => $reponduEmpreintes,
             'repli_passe' => $replisPasses, 'partagees' => $partagees,
             'ordinaires' => $ordinaires, 'segmentees' => $segmentees, 'entreprises_ouvert' => $entreprisesOuvert, 'a_informer' => $aInformer];
     }
@@ -806,6 +813,40 @@ final class SelectionDestinataires
         }
 
         return $sortie;
+    }
+
+    /**
+     * Ceux à qui le départ refuserait d'écrire parce qu'une réponse est arrivée. Entreprise : la règle de `Sequenceur::entrepriseArretee`
+     * (inscription arrêtée pour réponse ou refus, ou trace de l'événement). Adresse : une réponse reçue d'elle, même sur une autre fiche.
+     *
+     * @param  list<int>  $entreprises
+     * @param  list<string>  $empreintes
+     * @return array{0: array<int, true>, 1: array<string, true>}
+     */
+    private function dejaRepondu(string $ws, array $entreprises, array $empreintes): array
+    {
+        if ($entreprises === []) {
+            return [[], []];
+        }
+        $motifs = [Evenement::REPONSE, Evenement::OPPOSITION, Evenement::MOTIF_GARDE_OPPOSITION, Evenement::MOTIF_ENTREPRISE];
+        $parEntreprise = [];
+        foreach (DB::select(
+            "SELECT entreprise_id AS v FROM envoi_inscriptions WHERE workspace_id = ? AND entreprise_id = ANY(?::bigint[]) AND statut = 'arretee' AND motif_arret = ANY(?::text[])
+             UNION SELECT entreprise_id FROM envoi_inscriptions_evenements WHERE workspace_id = ? AND entreprise_id = ANY(?::bigint[]) AND evenement = ANY(?::text[])",
+            [$ws, self::tableau($entreprises), self::tableau($motifs), $ws, self::tableau($entreprises), self::tableau(Evenement::PROPAGENT_A_L_ENTREPRISE)],
+        ) as $r) {
+            $parEntreprise[(int) $r->v] = true;
+        }
+        $parAdresse = [];
+        foreach (DB::select(
+            "SELECT empreinte_adresse AS v FROM envoi_inscriptions WHERE workspace_id = ? AND empreinte_adresse = ANY(?::text[]) AND statut = 'arretee' AND motif_arret = ?
+             UNION SELECT empreinte_adresse FROM envoi_inscriptions_evenements WHERE workspace_id = ? AND empreinte_adresse = ANY(?::text[]) AND evenement = ?",
+            [$ws, self::tableau($empreintes), Evenement::REPONSE, $ws, self::tableau($empreintes), Evenement::REPONSE],
+        ) as $r) {
+            $parAdresse[trim((string) $r->v)] = true;
+        }
+
+        return [$parEntreprise, $parAdresse];
     }
 
     /**

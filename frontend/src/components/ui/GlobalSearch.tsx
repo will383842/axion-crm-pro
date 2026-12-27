@@ -96,7 +96,7 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
   const features = useConsoleFeatures();
   // Sans CRM, ni ses pages ni ses fiches : y aller renverrait aux campagnes sans rien dire.
   const sansCrm = !visibles.crm && visibles.envoi;
-  const toutesLesPages = !open ? [] : sansCrm ? pagesEnvoi(features) : pagesDeRecherche(drapeaux, permissions);
+  const toutesLesPages = !open ? [] : sansCrm ? pagesEnvoi(features, permissions) : pagesDeRecherche(drapeaux, permissions);
   const pages: PageRecherche[] = search.trim() === '' ? pagesFrequentes(toutesLesPages) : filtrerPages(toutesLesPages, search);
   const titrePages = search.trim() === '' ? 'Pages fréquentes' : 'Pages';
 

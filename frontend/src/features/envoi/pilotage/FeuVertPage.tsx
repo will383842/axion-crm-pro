@@ -127,7 +127,7 @@ export function FeuVertPage() {
       <OngletsSante />
       {avertissementDemo(import.meta.env.VITE_DEMO === '1') ? <p role="note" className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{avertissementDemo(true)}</p> : null}
       <div className="mt-4">
-        {requete.isLoading ? <Chargement libelle="Chargement du feu vert" /> : requete.isError && f === undefined ? <Panne onReessayer={() => void requete.refetch()} /> : !f || f.points.length === 0 ? <Vide /> : (
+        {requete.isLoading ? <Chargement libelle="Chargement du feu vert" /> : requete.isError && f === undefined ? <Panne erreur={requete.error} contexte="le feu vert" onReessayer={() => void requete.refetch()} /> : !f || f.points.length === 0 ? <Vide /> : (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             <div className="space-y-4 lg:col-span-2">
               {GROUPES.map(([groupe, titre]) => {

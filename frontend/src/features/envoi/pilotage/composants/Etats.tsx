@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { AlertTriangle, Inbox } from 'lucide-react';
-import { Button } from '@/components/ui';
+import { Button, QueryErrorState } from '@/components/ui';
+import { qualifierErreur } from '@/lib/api';
 
 /** Chargement : squelette discret annoncé aux lecteurs d'écran. */
 export function Chargement({ libelle }: { libelle: string }) {
@@ -25,8 +26,13 @@ export function Vide({ titre = 'Rien à afficher pour le moment', description = 
   );
 }
 
-/** Panne : dit ce qui s'est passé et propose de réessayer. */
-export function Panne({ titre = 'Lecture impossible', description = 'Les données n’ont pas pu être lues. Rien n’est perdu. Réessayez dans un instant.', onReessayer }: { titre?: string; description?: string; onReessayer: () => void }) {
+/**
+ * Panne : dit ce qui s'est passé et propose de réessayer. Un refus ou un « introuvable » n'est pas une panne : avec `erreur`, il est dit
+ * pour ce qu'il est, sans « Réessayer » (le serveur a répondu, redemander ne changerait rien).
+ */
+export function Panne({ titre = 'Lecture impossible', description = 'Les données n’ont pas pu être lues. Rien n’est perdu. Réessayez dans un instant.', onReessayer, erreur, contexte }: { titre?: string; description?: string; onReessayer: () => void; erreur: unknown; contexte: string }) {
+  const { nature } = qualifierErreur(erreur);
+  if (nature === 'refus' || nature === 'introuvable') return <QueryErrorState error={erreur} contexte={contexte} />;
   return (
     <div role="alert" className="flex flex-col items-center rounded-xl border border-amber-200 bg-amber-50 px-6 py-10 text-center">
       <AlertTriangle className="mb-3 h-9 w-9 text-amber-600" aria-hidden />

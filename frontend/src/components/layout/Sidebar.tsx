@@ -219,7 +219,7 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
   const identite = visibles.envoi;
   const deuxProduits = visibles.crm && visibles.envoi;
   const linkedin = useFileLinkedin(espace !== 'envoi');
-  const sections = espace === 'envoi' ? sectionsEnvoi(features) : sectionsDeNavigation(features, owner, linkedin, { envoi: visibles.envoi, a_valider: features.lectures?.a_valider === true }, permissions);
+  const sections = espace === 'envoi' ? sectionsEnvoi(features, permissions) : sectionsDeNavigation(features, owner, linkedin, { envoi: visibles.envoi, a_valider: features.lectures?.a_valider === true }, permissions);
   const dansEnvoi = espace === 'envoi' && visibles.envoi;
   const { data: compteursEnvoi } = useCompteursEnvoi(dansEnvoi);
   const { data: etatEnvois } = useEtatEnvois(dansEnvoi);

@@ -94,14 +94,7 @@ final class LectureCampagnes
                 ->selectRaw(self::COLONNES_FREIN)->selectRaw(self::DOMAINE_DES_BOITES)->selectRaw(self::DOMAINE_DE_LA_SEQUENCE)->first() ?? throw CampagneRefusee::introuvable();
             $n = (new CompteursCampagne)->pourListe($ws, [$id], true)[$id];
             $blocage = (new RaisonBlocage)->pour($ws, [$c])[$c->id] ?? null;
-            $ids = self::boites($c->boites);
-            $adresses = $ids === [] ? [] : DB::table('envoi_boites')->where('workspace_id', $ws)->whereIn('id', $ids)->pluck('adresse', 'id')->all();
-            $parBoite = [];
-            foreach ($ids as $b) {
-                if (isset($adresses[$b])) {
-                    $parBoite[] = ['boite_id' => $b, 'adresse' => $adresses[$b], 'envoyes' => 0, 'reponses' => 0, 'refus' => 0];
-                }
-            }
+            $parBoite = $this->parBoite($ws, $id, self::boites($c->boites));
 
             return [
                 'maintenant' => CarbonImmutable::now()->toIso8601ZuluString(),
@@ -116,6 +109,35 @@ final class LectureCampagnes
                 'fin_prevue_le' => null,
             ];
         });
+    }
+
+    /**
+     * Les boîtes choisies, puis celles qui ont servi (la boîte d'une inscription est figée). Envois et refus : messages ; réponses :
+     * inscriptions qui ont répondu. Mêmes définitions que les compteurs de la campagne (`CompteursCampagne::sqlParInscription`).
+     *
+     * @param  list<string>  $choisies
+     * @return list<array{boite_id: string, adresse: string, envoyes: int, reponses: int, refus: int}>
+     */
+    private function parBoite(string $ws, string $id, array $choisies): array
+    {
+        $sql = CompteursCampagne::sqlParInscription() . '
+            SELECT i.boite_id, sum(f.env) AS envoyes, count(*) FILTER (WHERE f.rep) AS reponses, sum(f.ref) AS refus
+              FROM f JOIN envoi_inscriptions i ON i.workspace_id = :ws AND i.id = f.iid
+             WHERE i.boite_id IS NOT NULL GROUP BY i.boite_id ORDER BY i.boite_id';
+        $nombres = [];
+        foreach (CompteursCampagne::lire($ws, ...CompteursCampagne::preparer($ws, [$id], $sql)) as $l) {
+            $nombres[(string) $l->boite_id] = ['envoyes' => (int) $l->envoyes, 'reponses' => (int) $l->reponses, 'refus' => (int) $l->refus];
+        }
+        $ids = array_values(array_unique([...$choisies, ...array_keys($nombres)]));
+        $adresses = $ids === [] ? [] : DB::table('envoi_boites')->where('workspace_id', $ws)->whereIn('id', $ids)->pluck('adresse', 'id')->all();
+        $sortie = [];
+        foreach ($ids as $b) {
+            if (isset($adresses[$b])) {
+                $sortie[] = ['boite_id' => $b, 'adresse' => (string) $adresses[$b]] + ($nombres[$b] ?? ['envoyes' => 0, 'reponses' => 0, 'refus' => 0]);
+            }
+        }
+
+        return $sortie;
     }
 
     /**

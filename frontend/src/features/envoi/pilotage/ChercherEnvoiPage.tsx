@@ -81,7 +81,7 @@ export function ChercherEnvoiPage() {
           requete.isLoading ? <Chargement libelle="Recherche en cours" /> :
           requete.isError ? (isAxiosError(requete.error) && requete.error.response?.status === 422
             ? <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{messageErreur(requete.error)}</p>
-            : <Panne onReessayer={() => void requete.refetch()} />) :
+            : <Panne erreur={requete.error} contexte="la recherche d’un envoi" onReessayer={() => void requete.refetch()} />) :
           !lignes ? null : (
           <>
             {echecs.length > 0 ? (

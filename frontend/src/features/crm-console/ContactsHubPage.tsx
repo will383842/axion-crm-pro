@@ -101,7 +101,7 @@ function HorsVue({ base, recherche, horsVue, onToutVoir }: { base: Temperature; 
         : 'Cette vue n’est pas toute la base : elle montre les fiches collectées, encore « nouvelles ».'
       : typeof n === 'number'
         ? `${n.toLocaleString('fr-FR')} autre${n > 1 ? 's' : ''} fiche${n > 1 ? 's' : ''} répond${n > 1 ? 'ent' : ''} à cette recherche hors de la vue « ${vue} ».`
-        : `D’autres fiches peuvent répondre à cette recherche hors de la vue « ${vue} » : elle est trop large pour les compter.`;
+        : `D’autres fiches peuvent répondre à cette recherche hors de la vue « ${vue} » : impossible de les compter ici.`;
   return (
     <div role="status" className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-amber-50 px-4 py-2 text-sm text-amber-900 ring-1 ring-amber-200 dark:bg-amber-950/40 dark:text-amber-100 dark:ring-amber-900">
       <span className="min-w-0 flex-1">{texte}</span>

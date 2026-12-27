@@ -85,8 +85,21 @@ return new class extends Migration
                     echo "  [{$nom}] posé et valide ; PostgreSQL peut ne s'en servir qu'après la fin des transactions déjà ouvertes." . PHP_EOL;
                 }
             }
+            $this->releverLesStatistiques();
         } finally {
             DB::statement('RESET lock_timeout');
+        }
+    }
+
+    /** Sans statistiques sur la clé, PostgreSQL ignore combien de personnes portent un nom. L'autovacuum les relèvera : jamais bloquant. */
+    private function releverLesStatistiques(): void
+    {
+        $relever = fn () => $this->sousDelaisCourts(static fn () => DB::statement('ANALYZE contacts'));
+        try {
+            // Dans une transaction (filet NR-17), un point de reprise : l'échec ne l'annule pas.
+            DB::transactionLevel() === 0 ? $relever() : DB::transaction($relever);
+        } catch (QueryException $e) {
+            echo '  statistiques de contacts non relevées (' . ($e->errorInfo[0] ?? '?') . ') : à refaire par « ANALYZE contacts ».' . PHP_EOL;
         }
     }
 
@@ -102,12 +115,12 @@ return new class extends Migration
             END
             $fn$;
 
-            -- `p_mots` : mots déjà passés par la clé, jokers échappés (`RecherchePersonne::mots`), TOUS exigés. `p_limite` nul : tous,
-            -- sans ordre (une liste paginée les relit) ; sinon les premiers par nom.
+            -- `p_mots` : mots déjà passés par la clé, jokers échappés (`RecherchePersonne::mots`), TOUS exigés. Une liste
+            -- (`p_debut`) les relit et les trie : sans ordre ici. Sinon, les premiers par nom.
             CREATE OR REPLACE FUNCTION public.personnes_recherche_ids(p_workspace UUID, p_mots TEXT[], p_debut BOOLEAN, p_limite INT)
             RETURNS SETOF BIGINT
             LANGUAGE plpgsql STABLE SECURITY DEFINER
-            SET search_path = pg_catalog, public
+            SET search_path = pg_catalog, public, pg_temp
             AS $fn$
             DECLARE
                 v_mot TEXT;
@@ -125,21 +138,25 @@ return new class extends Migration
                         CASE WHEN p_debut THEN '% ' ELSE '%' END || v_mot || '%');
                 END LOOP;
                 RETURN QUERY EXECUTE 'SELECT c.id FROM public.contacts c WHERE c.workspace_id = $1 AND c.deleted_at IS NULL' || v_filtre
-                    || CASE WHEN p_limite IS NULL THEN '' ELSE ' ORDER BY c.last_name, c.id LIMIT $2' END
+                    || CASE WHEN p_debut THEN '' ELSE ' ORDER BY c.last_name, c.id' END || ' LIMIT $2'
                     USING p_workspace, p_limite;
             END
             $fn$;
 
             -- Les entreprises qui répondent à la recherche de l'écran Contacts : nom, début de SIREN, personne rattachée, et (si
             -- `p_adresses`) début d'adresse. Au plus `p_limite` ; UNE LIGNE NULLE = trop large pour l'index, l'appelant parcourt sa liste.
+            -- Deux caractères de suite au plus (« Li », « Wu Li ») : aucun trigramme au MILIEU d'un mot, le nom se cherche au début d'un mot.
             CREATE OR REPLACE FUNCTION public.fiches_recherche_ids(p_workspace UUID, p_terme TEXT, p_mots TEXT[], p_adresses BOOLEAN, p_limite INT)
             RETURNS SETOF BIGINT
             LANGUAGE plpgsql STABLE SECURITY DEFINER
-            SET search_path = pg_catalog, public
+            SET search_path = pg_catalog, public, pg_temp
             AS $fn$
             DECLARE
                 v_echappe TEXT := replace(replace(replace(p_terme, '\', '\\'), '%', '\%'), '_', '\_');
                 v_nom TEXT := public.normalize_name(v_echappe);
+                v_court BOOLEAN := v_nom !~ '[[:alnum:]]{3}';
+                -- Ce qui précède un début de mot. Écrit en expression régulière, l'index serait lu presque en entier (5,5 s).
+                v_debuts TEXT[] := ARRAY['', '% ', '%-', '%''', '%.', '%,', '%(', '%/', '%&', '%+', '%"', '%:', '%\_'];
                 v_mot TEXT;
                 v_personne TEXT := '';
                 v_bas TEXT := lower(p_terme);
@@ -150,37 +167,40 @@ return new class extends Migration
                 IF p_workspace IS NULL OR p_workspace::TEXT IS DISTINCT FROM NULLIF(current_setting('app.current_workspace_id', true), '') THEN
                     RETURN;
                 END IF;
-                IF v_nom !~ '[[:alnum:]]{3}' THEN
+                IF v_nom !~ '[[:alnum:]]{2}' THEN
                     RETURN NEXT NULL;
                     RETURN;
                 END IF;
 
-                v_sql := '(SELECT c.id FROM public.companies c WHERE c.workspace_id = $1 AND c.deleted_at IS NULL AND c.denomination_normalized LIKE $2 LIMIT $3)';
+                v_sql := '(SELECT c.id FROM public.companies c WHERE c.workspace_id = $1 AND c.deleted_at IS NULL AND c.denomination_normalized '
+                    || CASE WHEN v_court THEN 'LIKE ANY ($2)' ELSE 'LIKE ($2)[1]' END || ' LIMIT $3)';
                 IF p_terme ~ '^[0-9]{3,9}$' THEN
-                    v_sql := v_sql || ' UNION (SELECT c.id FROM public.companies c WHERE c.workspace_id = $1 AND c.deleted_at IS NULL'
-                        || ' AND c.siren >= rpad($4, 9, ''0'')::bpchar AND c.siren <= rpad($4, 9, ''9'')::bpchar LIMIT $3)';
+                    v_sql := v_sql || ' UNION ALL (SELECT c.id FROM public.companies c WHERE c.workspace_id = $1 AND c.deleted_at IS NULL'
+                        || ' AND c.siren >= rpad($4, 9, ''0'')::pg_catalog.bpchar AND c.siren <= rpad($4, 9, ''9'')::pg_catalog.bpchar LIMIT $3)';
                 END IF;
                 IF coalesce(cardinality(p_mots), 0) > 0 THEN
                     FOREACH v_mot IN ARRAY p_mots LOOP
                         v_personne := v_personne || format(' AND public.cle_nom_personne(c.first_name, c.last_name) LIKE %L', '% ' || v_mot || '%');
                     END LOOP;
-                    v_sql := v_sql || ' UNION (SELECT c.company_id FROM public.contacts c WHERE c.workspace_id = $1 AND c.deleted_at IS NULL'
+                    v_sql := v_sql || ' UNION ALL (SELECT c.company_id FROM public.contacts c WHERE c.workspace_id = $1 AND c.deleted_at IS NULL'
                         || v_personne || ' LIMIT $3)';
                 END IF;
                 IF p_adresses THEN
                     -- Intervalle servi par `idx_contacts_email`, puis revérification exacte : voir `contacts_recherche_ids`.
                     v_haut := CASE WHEN ascii(right(v_bas, 1)) IN (55295, 1114111) THEN NULL ELSE left(v_bas, -1) || chr(ascii(right(v_bas, 1)) + 1) END;
-                    v_sql := v_sql || ' UNION (SELECT c.company_id FROM public.contacts c WHERE c.workspace_id = $1 AND c.deleted_at IS NULL'
-                        || ' AND c.email >= $4::public.citext AND ($5::text IS NULL OR c.email < $5::public.citext)'
-                        || ' AND lower(c.email::text) LIKE $6 LIMIT $3)';
+                    v_sql := v_sql || ' UNION ALL (SELECT c.company_id FROM public.contacts c WHERE c.workspace_id = $1 AND c.deleted_at IS NULL'
+                        || ' AND c.email >= $4::public.citext AND ($5::pg_catalog.text IS NULL OR c.email < $5::public.citext)'
+                        || ' AND lower(c.email::pg_catalog.text) LIKE $6 LIMIT $3)';
                 END IF;
+                -- Compté AVANT le retrait des doublons : chaque branche s'arrête à `p_limite + 1` lignes, et une branche coupée doit se voir.
                 EXECUTE 'SELECT array_agg(t.id) FROM (' || v_sql || ') t(id)'
-                    INTO v_ids USING p_workspace, '%' || v_nom || '%', p_limite + 1, v_bas, v_haut, lower(v_echappe) || '%';
+                    INTO v_ids USING p_workspace,
+                    CASE WHEN v_court THEN ARRAY(SELECT d || v_nom || '%' FROM unnest(v_debuts) d) ELSE ARRAY['%' || v_nom || '%'] END, p_limite + 1, v_bas, v_haut, lower(v_echappe) || '%';
                 IF cardinality(v_ids) > p_limite THEN
                     RETURN NEXT NULL;
                     RETURN;
                 END IF;
-                RETURN QUERY SELECT unnest(v_ids);
+                RETURN QUERY SELECT DISTINCT i FROM unnest(v_ids) i;
             END
             $fn$;
 

@@ -88,7 +88,10 @@ class ContactsController extends ApiController
             EntreprisesFermees::appliquerAPageDeContacts($qb, $fermees, $parIndex ? $debut + $perPage : null);
             $qb->offset($debut)->limit($perPage + 1);
             $lire = static fn (): array => $qb->get(['contacts.id'])->map(static fn (Contact $c): int => $c->id)->values()->all();
-            $lues = $parIndex ? LectureParIndex::suivre($lire) : $lire();
+            // Recherche trop large pour être choisie (« ma »), sans autre filtre ni tri : l'ordre de l'index remplit vite la page.
+            $large = $personnes === RecherchePersonne::NON_CHOISIES && RecherchePersonne::disponible() && ! $r->filled('sort')
+                && array_keys((array) $r->query('filter')) === ['nom'] && $fermees !== EntreprisesFermees::SEULES;
+            $lues = $parIndex || $large ? LectureParIndex::suivre($lire) : $lire();
             $meta = PageDeListe::meta($compte, $numero, $perPage, count($lues));
             if ($meta['total'] === null && $compte['total'] !== null) {
                 EntreprisesFermees::recompterContactsApres($baseTotal, $fermees, $workspaceId);

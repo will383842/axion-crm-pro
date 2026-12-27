@@ -207,7 +207,7 @@ class GlobalSearchController extends ApiController
     private function chercherPersonnes(string $espace, string $terme, string $fermees = EntreprisesFermees::MASQUER): array
     {
         return $this->sur('contacts', function () use ($espace, $terme, $fermees): array {
-            $ids = $this->identifiants(
+            $ids = ! RecherchePersonne::disponible() ? RecherchePersonne::contactsSansIndex($terme, $espace, self::PLAFOND) : $this->identifiants(
                 'SELECT t.id FROM public.personnes_recherche_ids(?::uuid, ?::text[], false, ?) WITH ORDINALITY AS t(id, rang) ORDER BY t.rang',
                 [$espace, RechercheEntreprisesParNom::tableauPg(RecherchePersonne::mots($terme)), self::PLAFOND],
             );

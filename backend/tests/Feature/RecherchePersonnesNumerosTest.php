@@ -105,8 +105,10 @@ it('F4 : dit combien de fiches répondent hors de la vue, avec les mêmes filtre
         ->and($lire('q=zepion&temperature=froids')->json('meta.hors_vue.nombre'))->toBe(1)
         ->and($lire('q=zepion&relation_type=client')->json('meta.hors_vue.nombre'))->toBe(0)
         ->and($lire('q=introuvable')->json('meta.hors_vue.nombre'))->toBe(0)
-        // Trop court pour l'index : la liste répond, le nombre n'est pas inventé.
-        ->and($lire('q=zo')->json('meta.hors_vue'))->toBe(['nombre' => null])
+        // Une seule lettre, trop court pour l'index : la liste répond, le nombre n'est pas inventé.
+        ->and($lire('q=z')->json('meta.hors_vue'))->toBe(['nombre' => null])
+        ->and($lire('q=z&temperature=tous')->json('data'))->toHaveCount(2)
+        ->and($lire('q=zo&temperature=froids')->json('meta.hors_vue'))->toBe(['nombre' => 1])
         ->and($lire('q=zo&temperature=tous')->json('data'))->toHaveCount(1)
         ->and($lire('q=zepion&temperature=tous')->json('meta'))->not->toHaveKey('hors_vue')
         ->and($lire('')->json('meta'))->not->toHaveKey('hors_vue');
@@ -145,7 +147,7 @@ it('sous axion_app, les deux fonctions ne rendent rien hors de l’espace du con
     SQL);
     expect($fonctions)->toHaveCount(2);
     foreach ($fonctions as $f) {
-        expect($f->definer)->toBeTrue()->and($f->a_tous)->toBeFalse()->and($f->config)->toContain('search_path=pg_catalog, public');
+        expect($f->definer)->toBeTrue()->and($f->a_tous)->toBeFalse()->and($f->config)->toContain('search_path=pg_catalog, public, pg_temp');
     }
 });
 
@@ -155,12 +157,87 @@ it('au-delà du plafond, les fiches trop nombreuses se disent par une ligne null
     expect($lire(1))->toBe([null])->and($lire(2))->toHaveCount(2)->not->toContain(null);
 });
 
+it('une fiche qui répond par trois contacts ne cache pas la suivante : la liste coupée se dit « trop large »', function (string $terme, bool $adresses) {
+    $premier = rpnContact($this->espace, '900000030', 'Un', 'Xénaki', 'xenaki1@exemple.test');
+    $fiche = DB::table('contacts')->where('id', $premier)->value('company_id');
+    foreach ([2, 3] as $i) {
+        DB::table('contacts')->insert(['workspace_id' => $this->espace, 'company_id' => $fiche, 'first_name' => 'Un' . $i, 'last_name' => 'Xénaki', 'email' => "xenaki{$i}@exemple.test"]);
+    }
+    rpnContact($this->espace, '900000031', 'Autre', 'Xénaki', 'xenaki4@exemple.test');
+    DB::select("SELECT set_config('app.current_workspace_id', ?, false)", [$this->espace]);
+    $lire = fn (int $plafond): array => array_column(DB::select('SELECT id FROM public.fiches_recherche_ids(?::uuid, ?, ?::text[], ?, ?) t(id)', [$this->espace, $terme, $adresses ? '{}' : '{xenaki}', $adresses, $plafond]), 'id');
+
+    expect($lire(2))->toBe([null])->and($lire(4))->toHaveCount(2)->toContain($fiche);
+})->with(['par nom' => ['xenaki', false], 'par adresse' => ['xenaki', true]]);
+
+it('un nom court (« Li », « Wu Li ») est choisi par les index, et rien n’est perdu', function () {
+    rpnCompte($this->espace);
+    rpnContact($this->espace, '900000040', 'Wu', 'Li');
+    rpnContact($this->espace, '900000041', 'Anne', 'Li-Durand');
+    DB::table('companies')->insert([
+        ['workspace_id' => $this->espace, 'siren' => '900000042', 'denomination' => 'Hôtel-Wu', 'signals' => '{}', 'metadata' => '{}'],
+        ['workspace_id' => $this->espace, 'siren' => '900000043', 'denomination' => 'Wu & Fils', 'signals' => '{}', 'metadata' => '{}'],
+    ]);
+    $sql = [];
+    DB::listen(function ($r) use (&$sql): void {
+        $sql[] = $r->sql;
+    });
+    $sirens = function (string $q) use (&$sql): array {
+        $sql = [];
+        $trouves = array_column($this->getJson('/api/v1/crm/contacts-hub?temperature=tous&q=' . urlencode($q))->assertOk()->json('data'), 'siren');
+        expect(implode("\n", $sql))->toContain('companies.id = ANY(');
+        sort($trouves);
+
+        return $trouves;
+    };
+
+    expect($sirens('Li'))->toBe(['900000040', '900000041'])->and($sirens('Wu Li'))->toBe(['900000040'])
+        ->and($sirens('wu'))->toBe(['900000040', '900000042', '900000043'])->and($sirens('Wu &'))->toContain('900000043');
+});
+
+it('ancienne liste : une lettre ne ramène pas tous ses identifiants, ne perd personne, et un nom court se trouve', function () {
+    rpnCompte($this->espace);
+    $fiche = rpnContact($this->espace, '900000050', 'Wu', 'Li');
+    DB::insert("INSERT INTO contacts (workspace_id, company_id, first_name, last_name) SELECT ?, company_id, 'Inventé', 'Nom' || g FROM contacts, generate_series(1, 5001) g WHERE id = ?", [$this->espace, $fiche]);
+    $liaisons = [];
+    DB::listen(function ($r) use (&$liaisons): void {
+        $liaisons = [...$liaisons, ...array_map(static fn ($l): int => is_string($l) ? strlen($l) : 0, $r->bindings)];
+    });
+    $lire = fn (string $q) => $this->getJson('/api/v1/contacts?per_page=10&' . $q)->assertOk();
+
+    expect($lire('filter[nom]=n')->json('data'))->toHaveCount(10)
+        ->and($lire('filter[nom]=n&page=501')->json('data'))->toHaveCount(1)
+        ->and(max($liaisons))->toBeLessThan(5000)
+        ->and(array_column($lire('filter[nom]=li')->json('data'), 'last_name'))->toBe(['Li'])
+        ->and(array_column($lire('filter[nom]=li%20wu')->json('data'), 'last_name'))->toBe(['Li']);
+});
+
+it('déploiement : tant que les fonctions de 000895 n’existent pas, ou sont refusées, chaque recherche répond', function (string $avant) {
+    rpnCompte($this->espace, 'viewer');
+    DB::unprepared($avant);
+    $noms = fn (string $url, string $cle): array => array_column($this->getJson('/api/v1' . $url)->assertOk()->assertJsonMissingPath('meta.degraded')->json($cle), 'last_name');
+
+    expect($noms('/contacts?filter[nom]=zepion%20helene', 'data'))->toBe(['Zépion-Brûlé'])
+        ->and($noms('/journalists?filter[nom]=zepion%20helene', 'data'))->toBe(['Zépion-Brûlé'])
+        ->and($noms('/search?q=zepion%20helene', 'contacts'))->toBe(['Zépion-Brûlé'])
+        ->and($noms('/search?q=zepion', 'journalistes'))->toBe(['Zépion-Brûlé'])
+        ->and($this->getJson('/api/v1/search?q=boite.privee')->assertOk()->json('contacts'))->toBe([]);
+    $hub = $this->getJson('/api/v1/crm/contacts-hub?temperature=tous&q=zepion%20helene')->assertOk();
+    expect(array_column($hub->json('data'), 'siren'))->toBe(['900000000'])
+        ->and($this->getJson('/api/v1/crm/contacts-hub?q=zepion')->assertOk()->json('meta.hors_vue'))->toBe(['nombre' => null]);
+})->with([
+    'absentes' => ['DROP INDEX idx_contacts_nom_personne_trgm; DROP FUNCTION public.fiches_recherche_ids, public.personnes_recherche_ids, public.cle_nom_personne'],
+    'pas encore accordées' => ['REVOKE EXECUTE ON FUNCTION public.fiches_recherche_ids, public.personnes_recherche_ids FROM axion_app; SET LOCAL ROLE axion_app'],
+]);
+
 it('l’index des noms sert la recherche, et sa pose se rejoue', function () {
     (require database_path(RPN_MIGRATION))->up();
     expect(DB::scalar("SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass('idx_contacts_nom_personne_trgm')"))->toBeTrue();
     $fiche = DB::table('companies')->where('workspace_id', $this->espace)->value('id');
     DB::insert("INSERT INTO contacts (workspace_id, company_id, first_name, last_name) SELECT ?, ?, 'Inventé', 'Nom' || g FROM generate_series(1, 3000) g", [$this->espace, $fiche]);
     DB::statement('ANALYZE contacts');
+    // Les entrées en attente, y compris celles des essais précédents annulés, gonflent le coût estimé de l'index : rangées d'abord.
+    DB::select("SELECT gin_clean_pending_list('idx_contacts_nom_personne_trgm')");
     $plan = implode("\n", array_map(static fn ($l): string => (string) current((array) $l), DB::select(
         "EXPLAIN SELECT id FROM contacts WHERE deleted_at IS NULL AND public.cle_nom_personne(first_name, last_name) LIKE '% zepion%'",
     )));

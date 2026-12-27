@@ -166,6 +166,9 @@ class ContactsHubController extends ConsoleController
             return null;
         }
         $mots = RecherchePersonne::mots($terme);
+        if (! RecherchePersonne::disponible()) {
+            return ['terme' => $terme, 'mots' => $mots, 'ids' => null];
+        }
         $ids = array_map(static fn (\stdClass $l): ?int => $l->id === null ? null : (int) $l->id, DB::select(
             'SELECT t.id FROM public.fiches_recherche_ids(?::uuid, ?, ?::text[], ?, ?) AS t(id)',
             [$workspaceId, $terme, RechercheEntreprisesParNom::tableauPg($mots), ! MasquageCoordonnees::requis(), self::FICHES_CHOISIES],
@@ -176,7 +179,7 @@ class ContactsHubController extends ConsoleController
 
     /**
      * F4 — combien de fiches répondent à la même recherche et aux mêmes filtres HORS de la vue (actifs / base froide).
-     * `nombre: null` : terme trop large pour être compté sans attendre, ou comptage en panne (la liste, elle, part quand même).
+     * `nombre: null` : terme trop large ou trop court pour être compté sans attendre, ou comptage en panne (la liste, elle, part quand même).
      *
      * @param  array<string, mixed>  $validated
      * @param  array{terme: string, mots: list<string>, ids: ?list<int>}  $recherche

@@ -63,10 +63,11 @@ describe('F4 — Contacts dit ce que la vue ne montre pas', () => {
     expect(urls.at(-1)?.searchParams.get('q')).toBe('temoin');
   });
 
-  it('trop large pour être comptée : le dit sans inventer de nombre ; aucune réponse ailleurs : ne dit rien', async () => {
+  it('nombre inconnu (terme trop large, trop court ou comptage en panne) : le dit sans inventer de nombre ; aucune réponse ailleurs : ne dit rien', async () => {
     await ouvrir(null);
     await chercher();
-    expect(await screen.findByText(/D’autres fiches peuvent répondre.*trop large pour les compter/)).toBeVisible();
+    expect(await screen.findByText(/D’autres fiches peuvent répondre.*« Contacts actifs » : impossible de les compter ici\./)).toBeVisible();
+    expect(screen.queryByText(/trop large/)).toBeNull();
   });
 
   it('aucune réponse hors de la vue : rien à montrer', async () => {

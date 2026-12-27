@@ -226,7 +226,7 @@ export function CoveragePage() {
         <KpiCard
           label="Niveau"
           value={LEVELS.find((l) => l.id === level)?.label ?? '—'}
-          sublabel={lues ? `${cells.length} zones` : 'zones'}
+          sublabel={lues ? `${cells.length} zone${cells.length > 1 ? 's' : ''}` : 'zones'}
           tone="amber"
         />
       </div>

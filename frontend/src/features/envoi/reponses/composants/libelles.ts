@@ -117,3 +117,8 @@ const SORTS: Record<SortDuTexte, (nom: string) => string> = {
   inconnu: (nom) => `${nom} : un STOP est enregistré, mais nous ne savons pas si votre texte est parti avant. Regardez les échanges de cette réponse.`,
 };
 export const phraseEfface = (r: Pick<Reponse, 'prenom' | 'nom' | 'de'>, sort: SortDuTexte) => SORTS[sort](nomComplet(r));
+
+/** D11 : gestes réservés par le serveur (`workspaces.manage`). Le refus se dit avant le geste, jamais « réessayez ». */
+export const SANS_DROIT = 'Réservé au propriétaire de l’espace : vous pouvez lire, pas agir.';
+export const STOP_SANS_DROIT = 'Vous n’avez pas le droit d’enregistrer un STOP. Prévenez tout de suite le propriétaire de l’espace, en lui donnant l’adresse de la personne : tant qu’il ne l’a pas enregistré, elle peut encore recevoir nos messages.';
+export const EXTENSION_SANS_DROIT = 'Vous n’avez pas le droit d’étendre un STOP à toute l’organisation. Prévenez tout de suite le propriétaire de l’espace ; le STOP de la personne, lui, est enregistré.';

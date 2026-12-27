@@ -27,7 +27,8 @@ import { ListeReponses } from './composants/ListeReponses';
 import { PagePrecedente, PagesReponses } from './composants/PagesReponses';
 import { classementHorsLigne, cleDetail, ficheMasquee, oublierTexte, useClasseesIci, useClasser, useDetailReponse, useListeReponses, useNotifierNomme, type ReponseResume } from './composants/requetes';
 import type { Classement } from './composants/libelles';
-import { CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, FICHE_ABSENTE, PERDU_CLASSEMENT, REPONSE_PARTIE, STOP_SANS_LISTE, nomComplet } from './composants/libelles';
+import { useMesPermissions } from '@/lib/permissions';
+import { CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, FICHE_ABSENTE, PERDU_CLASSEMENT, REPONSE_PARTIE, STOP_SANS_LISTE, SANS_DROIT, nomComplet } from './composants/libelles';
 
 const TOUCHES_CLASSEMENT: Record<string, Classement> = { '1': 'refus', '2': 'pas_maintenant', '3': 'absence', '4': 'interesse', '5': 'question' };
 
@@ -139,6 +140,8 @@ export function ReponsesPage() {
     setStopPour(id);
   }, [filtre]);
 
+  const sansDroit = useMesPermissions().refuse('gererEspace');
+
   // Avant l'affichage, pas après : une touche tapée entre les deux viserait la réponse précédente.
   useLayoutEffect(() => {
     function auClavier(e: KeyboardEvent) {
@@ -155,6 +158,8 @@ export function ReponsesPage() {
         setAvis({ texte: FICHE_ABSENTE, pour: selection });
       } else if (partie && touche in TOUCHES_CLASSEMENT) {
         setAvis({ texte: REPONSE_PARTIE, pour: selection });
+      } else if (selection && sansDroit && touche in TOUCHES_CLASSEMENT) {
+        setAvis({ texte: SANS_DROIT, pour: selection });
       } else if (selection && courante && touche in TOUCHES_CLASSEMENT) {
         const nom = nomComplet(courante);
         if (classementHorsLigne(TOUCHES_CLASSEMENT[touche]!)) { direEchec(selection, 'classer', { nom, texte: CLASSEMENT_HORS_LIGNE }); return; }
@@ -177,7 +182,7 @@ export function ReponsesPage() {
     }
     window.addEventListener('keydown', auClavier);
     return () => window.removeEventListener('keydown', auClavier);
-  }, [liste.data, reponses, rangChoisi, filtre, partie, cachee, selection, courante, stopOuvert, classer, ouvrirStop, pagination, allerPage, direEchec]);
+  }, [liste.data, reponses, rangChoisi, filtre, partie, cachee, selection, courante, stopOuvert, classer, ouvrirStop, pagination, allerPage, direEchec, sansDroit]);
 
   const parFile = liste.data?.par_file;
   const parClasse = liste.data?.par_classement;

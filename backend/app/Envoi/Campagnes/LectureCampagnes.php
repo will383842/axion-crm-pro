@@ -4,6 +4,8 @@ namespace App\Envoi\Campagnes;
 
 use App\Envoi\Creation\DateDepart;
 use App\Envoi\Exceptions\CampagneRefusee;
+use App\Envoi\JourEnvoi;
+use App\Envoi\Resultats\FaitsCampagnes;
 use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
@@ -94,17 +96,18 @@ final class LectureCampagnes
                 ->selectRaw(self::COLONNES_FREIN)->selectRaw(self::DOMAINE_DES_BOITES)->selectRaw(self::DOMAINE_DE_LA_SEQUENCE)->first() ?? throw CampagneRefusee::introuvable();
             $n = (new CompteursCampagne)->pourListe($ws, [$id], true)[$id];
             $blocage = (new RaisonBlocage)->pour($ws, [$c])[$c->id] ?? null;
-            $parBoite = $this->parBoite($ws, $id, self::boites($c->boites));
+            $faits = (new FaitsCampagnes)->lire($ws, [$id]);
+            $parBoite = $this->parBoite($ws, $faits, self::boites($c->boites));
 
             return [
                 'maintenant' => CarbonImmutable::now()->toIso8601ZuluString(),
                 'campagne' => self::exposer($c, $n, $blocage, $this->domaines($ws, [$c])[$c->id]),
-                'sequence' => [],
+                'sequence' => $c->sequence_id === null ? [] : self::parMessage($faits, (string) $c->saisie),
                 'derniers_evenements' => [],
                 'compteurs' => self::compteurs($n),
                 'preparation' => $n['preparation'],
                 'par_boite' => $parBoite,
-                'par_jour' => [],
+                'par_jour' => self::parJour($faits),
                 'ab' => null,
                 'fin_prevue_le' => null,
             ];
@@ -112,29 +115,71 @@ final class LectureCampagnes
     }
 
     /**
-     * Les boîtes choisies, puis celles qui ont servi (la boîte d'une inscription est figée). Envois et refus : messages ; réponses :
-     * inscriptions qui ont répondu. Mêmes définitions que les compteurs de la campagne (`CompteursCampagne::sqlParInscription`).
+     * Les boîtes choisies, puis celles qui ont servi (la boîte d'une inscription est figée), d'après le calcul partagé avec l'écran
+     * Résultats (`FaitsCampagnes`). Envois et refus à l'envoi : messages ; réponses, rebonds et plaintes : personnes.
      *
+     * @param  list<array{campagne: string, boite: ?string, etape: int, genre: string, jour: ?string, n: int}>  $faits
      * @param  list<string>  $choisies
-     * @return list<array{boite_id: string, adresse: string, envoyes: int, reponses: int, refus: int}>
+     * @return list<array{boite_id: string, adresse: string, envoyes: int, reponses: int, rebonds: int, plaintes: int, refus: int}>
      */
-    private function parBoite(string $ws, string $id, array $choisies): array
+    private function parBoite(string $ws, array $faits, array $choisies): array
     {
-        $sql = CompteursCampagne::sqlParInscription() . '
-            SELECT i.boite_id, sum(f.env) AS envoyes, count(*) FILTER (WHERE f.rep) AS reponses, sum(f.ref) AS refus
-              FROM f JOIN envoi_inscriptions i ON i.workspace_id = :ws AND i.id = f.iid
-             WHERE i.boite_id IS NOT NULL GROUP BY i.boite_id ORDER BY i.boite_id';
-        $nombres = [];
-        foreach (CompteursCampagne::lire($ws, ...CompteursCampagne::preparer($ws, [$id], $sql)) as $l) {
-            $nombres[(string) $l->boite_id] = ['envoyes' => (int) $l->envoyes, 'reponses' => (int) $l->reponses, 'refus' => (int) $l->refus];
-        }
-        $ids = array_values(array_unique([...$choisies, ...array_keys($nombres)]));
+        $nombres = FaitsCampagnes::sommer($faits, 'boite');
+        ksort($nombres, SORT_STRING);
+        $ids = array_values(array_unique([...$choisies, ...array_map('strval', array_keys($nombres))]));
         $adresses = $ids === [] ? [] : DB::table('envoi_boites')->where('workspace_id', $ws)->whereIn('id', $ids)->pluck('adresse', 'id')->all();
         $sortie = [];
         foreach ($ids as $b) {
             if (isset($adresses[$b])) {
-                $sortie[] = ['boite_id' => $b, 'adresse' => (string) $adresses[$b]] + ($nombres[$b] ?? ['envoyes' => 0, 'reponses' => 0, 'refus' => 0]);
+                $n = $nombres[$b] ?? [];
+                $sortie[] = ['boite_id' => $b, 'adresse' => (string) $adresses[$b], 'envoyes' => $n['envoye'] ?? 0, 'reponses' => $n['reponse'] ?? 0,
+                    'rebonds' => ($n['rebond_dur'] ?? 0) + ($n['rebond_mou'] ?? 0), 'plaintes' => $n['plainte'] ?? 0, 'refus' => $n['refus_envoi'] ?? 0];
             }
+        }
+
+        return $sortie;
+    }
+
+    /**
+     * Une ligne par message de la suite saisie.
+     *
+     * @param  list<array{campagne: string, boite: ?string, etape: int, genre: string, jour: ?string, n: int}>  $faits
+     * @return list<array<string, int|string>>
+     */
+    private static function parMessage(array $faits, string $saisie): array
+    {
+        $contenu = (array) (((array) json_decode($saisie, true))['contenu'] ?? []);
+        $nombres = FaitsCampagnes::sommer($faits, 'etape');
+        $sortie = [];
+        foreach ((array) ($contenu['sequence'] ?? []) as $e) {
+            if (! is_array($e) || ! isset($e['etape'], $e['message_id'])) {
+                continue;
+            }
+            $n = $nombres[(string) $e['etape']] ?? [];
+            $sortie[] = ['etape' => (int) $e['etape'], 'message_id' => (string) $e['message_id'], 'delai_jours' => (int) ($e['delai_jours'] ?? 0),
+                'envoyes' => $n['envoye'] ?? 0, 'reponses' => $n['reponse'] ?? 0, 'rebonds' => ($n['rebond_dur'] ?? 0) + ($n['rebond_mou'] ?? 0),
+                'refus' => $n['refus_envoi'] ?? 0];
+        }
+
+        return $sortie;
+    }
+
+    /**
+     * Les messages partis chacun des sept derniers jours (Paris), zéros compris ; vide tant que rien n'est jamais parti.
+     *
+     * @param  list<array{campagne: string, boite: ?string, etape: int, genre: string, jour: ?string, n: int}>  $faits
+     * @return list<array{jour: string, envoyes: int}>
+     */
+    private static function parJour(array $faits): array
+    {
+        $nombres = FaitsCampagnes::sommer($faits, 'jour');
+        if (array_sum(array_column($nombres, 'envoye')) === 0) {
+            return [];
+        }
+        $sortie = [];
+        for ($j = 6, $fin = JourEnvoi::de(); $j >= 0; $j--) {
+            $jour = $fin->modify("-{$j} days")->format('Y-m-d');
+            $sortie[] = ['jour' => $jour, 'envoyes' => $nombres[$jour]['envoye'] ?? 0];
         }
 
         return $sortie;

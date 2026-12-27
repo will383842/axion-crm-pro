@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Conformite;
 
+use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Envoi\Gardes\AdressesClientes;
 use App\Envoi\Gardes\DemandeEnvoi;
 use App\Envoi\Gardes\DomainesReserves;
@@ -51,10 +52,20 @@ final class PuisJeEcrire
         // m6 : la réponse est déjà « Non » ; un domaine ou un SIREN opposé DANS CET ESPACE est alors la raison à dire. Sans fiche, seul le registre
         // de l'espace est lu : les listes communes diraient ce que d'autres espaces savent de l'adresse.
         if ($fiche === null) {
-            return ['peut' => false, 'motif' => RegistreOppositionManuel::refuse($workspaceId, $adresse, null) ? MotifRegroupe::OPPOSITION : MotifRegroupe::NON_VERIFIEE];
+            if (RegistreOppositionManuel::refuse($workspaceId, $adresse, null)) {
+                return ['peut' => false, 'motif' => MotifRegroupe::OPPOSITION];
+            }
+            // D12 : l'adresse générale d'une entreprise de CET espace à ne pas démarcher n'a pas de fiche contact.
+            $sirens = DB::table('companies')->where('workspace_id', $workspaceId)->whereNull('deleted_at')->where('email_generic', $adresse)->whereNotNull('siren')->pluck('siren')
+                ->map(static fn (mixed $s): string => trim((string) $s))->all();
+
+            return ['peut' => false, 'motif' => NePasDemarcher::exclues($workspaceId, array_values($sirens)) === [] ? MotifRegroupe::NON_VERIFIEE : MotifRegroupe::NE_PAS_DEMARCHER];
         }
         if (RegistreOppositionManuel::refuse($workspaceId, $fiche->email, $fiche->siren)) {
             return ['peut' => false, 'motif' => MotifRegroupe::OPPOSITION];
+        }
+        if ($fiche->siren !== null && NePasDemarcher::exclues($workspaceId, [$fiche->siren]) !== []) {
+            return ['peut' => false, 'motif' => MotifRegroupe::NE_PAS_DEMARCHER];
         }
         if ($fiche->exclusion !== null) {
             return ['peut' => false, 'motif' => MotifRegroupe::de($fiche->exclusion)];

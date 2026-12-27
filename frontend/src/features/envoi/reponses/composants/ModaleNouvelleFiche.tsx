@@ -1,7 +1,9 @@
 import { useId, useState, type FormEvent } from 'react';
+import { isAxiosError } from 'axios';
 import { Button, Modal, useFermetureRetenue } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
-import { GESTE_HORS_LIGNE, nomComplet } from './libelles';
+import { GESTE_HORS_LIGNE, SANS_DROIT, nomComplet } from './libelles';
+import { messageErreur } from '../../infrastructure/composants/format';
 import { HorsLigne, useCreerFiche, type FicheReliee, type ReponseResume } from './requetes';
 
 interface Props {
@@ -32,8 +34,8 @@ export function ModaleNouvelleFiche({ reponse, ouverte, bloquee, leverDoute = fa
   const creer = useCreerFiche(reponse.de);
   const retenue = useFermetureRetenue(creer.isPending, onFermer);
 
-  const obligatoires = ['prenom', 'nom', 'provenance'];
-  const incomplete = !dejaReliee && [prenom, nom, provenance].some((v) => v.trim() === '');
+  const obligatoires = ['prenom', 'nom', 'organisation', 'provenance'];
+  const incomplete = !dejaReliee && [prenom, nom, organisation, provenance].some((v) => v.trim() === '');
 
   function soumettre(e: FormEvent) {
     e.preventDefault();
@@ -78,7 +80,7 @@ export function ModaleNouvelleFiche({ reponse, ouverte, bloquee, leverDoute = fa
           </label>
         ) : null}
         </fieldset>
-        {creer.isError ? <p role="alert" className="text-sm text-rose-700">{creer.error instanceof HorsLigne ? GESTE_HORS_LIGNE : reponsePerdue(creer.error) ? `${GESTE_PERDU} ${leverDoute ? 'Recommencez : le demander deux fois est sans risque.' : 'Si cette réponse est encore « à rattacher », recommencez.'}` : 'La fiche n’a pas pu être créée. Vérifiez les champs, puis réessayez.'}</p> : null}
+        {creer.isError ? <EchecFiche erreur={creer.error} organisation={organisation} leverDoute={leverDoute} /> : null}
         {bloquee ? <p role="status" className="text-sm text-slate-700">Un rattachement de cette réponse est déjà en route : attendez son résultat.</p> : null}
         {retenue.avis}
         <div className="flex flex-wrap justify-end gap-2 pt-2">
@@ -87,5 +89,26 @@ export function ModaleNouvelleFiche({ reponse, ouverte, bloquee, leverDoute = fa
         </div>
       </form>
     </Modal>
+  );
+}
+
+/** D10 : la vraie raison du refus ; organisation inconnue, le chemin possible (aucun écran ne crée d'entreprise à la main). */
+function EchecFiche({ erreur, organisation, leverDoute }: { erreur: unknown; organisation: string; leverDoute: boolean }) {
+  const statut = isAxiosError(erreur) ? erreur.response?.status : undefined;
+  const echec = 'La fiche n’a pas pu être créée. Rien n’a été modifié.';
+  const texte = erreur instanceof HorsLigne ? GESTE_HORS_LIGNE
+    : reponsePerdue(erreur) ? `${GESTE_PERDU} ${leverDoute ? 'Recommencez : le demander deux fois est sans risque.' : 'Si cette réponse est encore « à rattacher », recommencez.'}`
+    : statut === 403 ? SANS_DROIT
+    : statut !== undefined && statut >= 500 ? `${echec} Réessayez dans un instant.`
+    : messageErreur(erreur, echec);
+  if (statut !== 422 || !/organisation/i.test(texte)) return <p role="alert" className="text-sm text-rose-700">{texte}</p>;
+  return (
+    <div role="alert" className="text-sm text-rose-700">
+      <p>{texte}</p>
+      <p className="mt-1 text-slate-700">
+        <a className="font-medium underline" target="_blank" rel="noreferrer" href={`/companies?search=${encodeURIComponent(organisation)}`}>Chercher dans Entreprises</a>
+        {' '}pour reprendre son nom exact. Si elle n’y est pas, laissez la réponse dans « À rattacher » : rien n’est perdu.
+      </p>
+    </div>
   );
 }

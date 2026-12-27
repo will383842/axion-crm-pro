@@ -435,8 +435,8 @@ components:
           items: { type: string, enum: [departs, retours] }
     LigneResultat:
       description: |
-        Définition unique, la même que celle des freins : `remis` = `envoyes` moins `rebonds_durs` moins `rebonds_mous`
-        (jamais négatif) ; le taux de réponse se calcule sur les envoyés.
+        `envoyes` vient des compteurs des freins ; les retours sont rattachés à la boîte par le même calcul que la fiche de campagne.
+        `remis` = `envoyes` moins `rebonds_durs` moins `rebonds_mous` (jamais négatif) ; le taux de réponse se calcule sur les envoyés.
       type: object
       required: [cle, libelle, envoyes, remis, rebonds_durs, rebonds_mous, plaintes, desinscriptions, reponses, reponses_interessees]
       properties:

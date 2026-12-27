@@ -48,7 +48,7 @@ export function ResultatsPage() {
 
   function exporter() {
     if (!d) return;
-    const entete = [onglet.colonne, ...(par === 'message' ? ['Version'] : []), 'Envoyés', 'Refusés (%)', 'Plaintes', 'Désinscriptions', 'Réponses', 'Intéressées'];
+    const entete = [onglet.colonne, ...(par === 'message' ? ['Version'] : []), 'Envoyés', 'Rebonds (%)', 'Plaintes', 'Désinscriptions', 'Réponses', 'Intéressées'];
     const lignes = d.data.map((l) => [l.libelle, ...(par === 'message' ? [l.version ?? ''] : []), l.envoyes, refus(l).toFixed(1), l.plaintes, l.desinscriptions, l.reponses, l.reponses_interessees]);
     telechargerCsv(`resultats-${par}.csv`, [entete, ...lignes]);
     setExport(`Export prêt : ${d.data.length} ligne${d.data.length > 1 ? 's' : ''}.`);
@@ -78,7 +78,7 @@ export function ResultatsPage() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <KpiCard label={`Envoyés (${jours} j)`} value={formaterNombre(d.totaux.envoyes)} sublabel={d.precedent && d.precedent.envoyes > 0 ? `${formaterNombre(d.precedent.envoyes)} sur la période d’avant` : ''} />
               <KpiCard label="Taux de réponse" value={formaterPourcent(part(d.totaux.reponses, d.totaux.remis))} sublabel={`${formaterNombre(d.totaux.reponses)} réponses`} tone="emerald" />
-              <KpiCard label="Refusés" value={formaterPourcent(refus(d.totaux))} sublabel="limite 2 %" tone={refus(d.totaux) > 2 ? 'rose' : 'slate'} />
+              <KpiCard label="Rebonds" value={formaterPourcent(refus(d.totaux))} sublabel="limite 2 %" tone={refus(d.totaux) > 2 ? 'rose' : 'slate'} />
               <KpiCard label="Plaintes" value={formaterPourcent(part(d.totaux.plaintes, d.totaux.remis))} sublabel="limite 0,1 %" tone="slate" />
             </div>
             <p className="mt-3 text-xs text-slate-600">
@@ -118,7 +118,7 @@ export function ResultatsPage() {
                       <th scope="col" className="py-2 pr-3">{onglet.colonne}</th>
                       {par === 'message' ? <th scope="col" className="py-2 pr-3">Version</th> : null}
                       <th scope="col" className="py-2 pr-3 text-right">Envoyés</th>
-                      <th scope="col" className="py-2 pr-3 text-right">Refusés</th>
+                      <th scope="col" className="py-2 pr-3 text-right">Rebonds</th>
                       <th scope="col" className="py-2 pr-3 text-right">Plaintes</th>
                       <th scope="col" className="py-2 pr-3 text-right">Réponses</th>
                       <th scope="col" className="py-2 pr-3 text-right">Intéressées</th>

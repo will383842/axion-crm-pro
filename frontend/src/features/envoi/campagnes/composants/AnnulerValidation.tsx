@@ -4,6 +4,7 @@ import { useRef } from 'react';
 import { Undo2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui';
+import { useMesPermissions } from '@/lib/permissions';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { annulerValidation, lireBrouillon } from '../../creation/api';
 import { dureeLisible, useResteAnnulation } from '../../creation/annulation';
@@ -13,6 +14,7 @@ export function AnnulerValidation({ campagneId, maintenant, recuLe }: { campagne
   const client = useQueryClient();
   const brouillon = useQuery({ queryKey: ['envoi', 'annulation', campagneId], queryFn: () => lireBrouillon(campagneId), retry: false });
   const reste = useResteAnnulation(brouillon.data?.annulable_jusqua, maintenant, recuLe);
+  const sansDroit = useMesPermissions().refuse('gererEspace');
   const relire = () => { void client.invalidateQueries({ queryKey: ['envoi'] }); };
   // Le bouton ne se grise qu'au rendu suivant : le second clic d'un double clic est arrêté ici.
   const parti = useRef(false);
@@ -31,7 +33,7 @@ export function AnnulerValidation({ campagneId, maintenant, recuLe }: { campagne
     <>
       {reste !== null && reste > 0 ? (
         <div className="mb-3">
-          <Button variant="secondary" className="max-md:h-11" loading={annuler.isPending} iconLeft={<Undo2 className="h-4 w-4" aria-hidden />} onClick={() => {
+          <Button variant="secondary" className="max-md:h-11" loading={annuler.isPending} disabled={sansDroit} title={sansDroit ? 'Réservé au propriétaire de l’espace.' : undefined} iconLeft={<Undo2 className="h-4 w-4" aria-hidden />} onClick={() => {
             if (parti.current) return;
             parti.current = true;
             annuler.mutate();

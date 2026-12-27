@@ -22,8 +22,9 @@ name: Surveillance des canaux d'échange
 # sortie JSON sans donnée personnelle) : elle se rejoue à la main sur le
 # serveur, et elle est couverte par `backend/tests/Feature/Commands/CanauxEtatTest.php`.
 #
-# 🔒 DÉPÔT PUBLIC : les issues sont publiques. Elles ne portent QUE le JSON de
-# la commande (des nombres et des dates) et ses messages. La sortie d'erreur
+# 🔒 DÉPÔT PUBLIC : les issues sont publiques. Elles ne portent QUE le type
+# d'alerte, l'heure et l'aide : ni les messages ni le JSON de la commande (ils se
+# lisent en rejouant la mesure sur le serveur). La sortie d'erreur
 # de ssh / docker (qui peut nommer le serveur) n'est JAMAIS imprimée : le
 # journal du job est PUBLIC lui aussi (seul son nombre de lignes y figure).
 # Pour la lire, rejouer la commande à la main sur le serveur.
@@ -349,7 +350,7 @@ jobs:
           MESURE_COMPLETE="$(echo "$ALERTES" | jq -r 'if any(.[]; .type == "controle_impossible") then "non" else "oui" end')"
 
           # Tous les types connus : ceux dont l'issue peut être fermée.
-          TYPES_CONNUS='file_sortante_bloquee file_sortante_abandon site_muet refus_signature planificateur_arrete controle_impossible'
+          TYPES_CONNUS='file_sortante_bloquee file_sortante_abandon site_muet refus_signature planificateur_arrete controle_impossible refus_espace_apporteur'
 
           # Un type = un libellé = UNE issue vivante au plus. Une panne durable
           # ne doit pas ouvrir 24 issues par jour : quand l'issue existe déjà,
@@ -364,6 +365,7 @@ jobs:
               refus_signature)       echo "🔴 Canaux signés : le CRM refuse les signatures du site" ;;
               planificateur_arrete)  echo "🔴 CRM : le planificateur ne bat plus (tâches planifiées à l'arrêt)" ;;
               controle_impossible)   echo "🔴 Surveillance des canaux : contrôle impossible" ;;
+              refus_espace_apporteur) echo "🔴 Canal « espace apporteur » : refus ou réglage à vérifier" ;;
               *)                     echo "🔴 Surveillance des canaux : alerte « $1 »" ;;
             esac
           }
@@ -391,6 +393,10 @@ jobs:
                 '1. Le conteneur `scheduler` tourne-t-il ? (`docker compose ps scheduler`)' \
                 '2. Son journal : `schedule:work` boucle-t-il, ou une tâche le bloque-t-elle ?' \
                 '3. Redis est-il debout ? (le battement y est écrit chaque minute)' ;;
+              refus_espace_apporteur) printf '%s\n' \
+                '1. Clés : `CRM_ESPACE_APPORTEUR_MODE`, `CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS` (et `CRM_ESPACE_APPORTEUR_KID_ESSAI` en essai) sont-ils bien posés, et la clé identique des deux côtés ?' \
+                '2. Horloge : celle du site ou du serveur a-t-elle dérivé ? fenêtre `CRM_INGEST_MAX_CLOCK_SKEW` ?' \
+                '3. Mémoire : Redis est-il debout, et la base répond-elle ? (requêtes déjà vues et compteur des refus)' ;;
               *) printf '%s\n' \
                 '1. Le serveur répond-il en SSH ? Le conteneur `api` tourne-t-il ?' \
                 '2. Un déploiement était-il en cours (le conteneur redémarre) ? Si oui, attendre le passage suivant.' \
@@ -419,16 +425,10 @@ jobs:
             # Corps écrit ligne par ligne : une chaîne multiligne indentée
             # deviendrait un bloc de code en markdown.
             {
-              printf '%s\n' "La surveillance horaire des canaux d'échange a levé l'alerte **\`$TYPE\`**." ''
-              echo "$ALERTES" | jq -r --arg t "$TYPE" '.[] | select(.type == $t) | "- " + .message'
-              if [ -n "$NOUVEAUX" ]; then
-                echo "- $NOUVEAUX ligne(s) \`crm_outbound_events\` NOUVELLEMENT abandonnée(s) depuis le dernier signalement (leur détail se lit sur le serveur, jamais ici)."
-              fi
+              printf '%s\n' "La surveillance horaire des canaux d'échange a levé l'alerte **\`$TYPE\`** le $(date -u '+%Y-%m-%d à %H:%M UTC')."
               printf '%s\n' '' '## Quoi vérifier, dans cet ordre' ''
               quoi_verifier "$TYPE"
-              printf '%s\n' '' '## Mesure complète (sans donnée personnelle)' '' '```json'
-              echo "$ETAT" | jq . 2>/dev/null || echo "$ETAT"
-              printf '%s\n' '```' '' '## Rejouer la mesure à la main (lecture seule)' '' '```sh' \
+              printf '%s\n' '' '## Rejouer la mesure à la main (lecture seule)' '' '```sh' \
                 'cd /opt/axion-crm-pro && COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml \' \
                 '  docker compose exec -T api php artisan crm:canaux:etat < /dev/null | jq .' \
                 '```' '' '---' ''

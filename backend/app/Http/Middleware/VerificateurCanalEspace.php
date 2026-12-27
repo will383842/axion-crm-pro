@@ -56,7 +56,7 @@ final class VerificateurCanalEspace
         try {
             $secret = ConfigurationCanalEspace::secretPour(is_string($kid) ? $kid : null);
         } catch (RuntimeException $e) {
-            Log::error('canal espace apporteur fermé : ' . $e->getMessage());
+            EspaceApporteurEteint::journaliser($e->getMessage());
 
             return self::absente();
         }
@@ -70,6 +70,7 @@ final class VerificateurCanalEspace
         if (! HmacSignature::verify($secret, $charge, is_string($signature) ? $signature : null)) {
             return self::refus($request, 'bad_signature');
         }
+        $request->attributes->set(EspaceApporteurEteint::AUTHENTIFIEE, true);
 
         try {
             // Écrit APRÈS la signature : un inconnu ne peut ni remplir la mémoire ni brûler un nonce.

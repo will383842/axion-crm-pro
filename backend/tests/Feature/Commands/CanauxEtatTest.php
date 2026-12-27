@@ -504,3 +504,55 @@ test('la sortie ne contient AUCUNE donnée personnelle (ni adresse, ni IP, ni em
         ->and($brut)->not->toContain($espace)
         ->and(preg_match('/[0-9a-f]{64}/', $brut))->toBe(0);
 });
+
+// ── Canal « espace apporteur » ──────────────────────────────────────────────
+
+function n2Espaceapporteur(string $mode, ?string $secrets = null): void
+{
+    config([
+        'crm.espace_apporteur.mode' => $mode,
+        'crm.espace_apporteur.entrant_secrets' => $secrets ?? 'k1:' . hash('sha256', 'n2-espace-apporteur'),
+        'crm.espace_apporteur.kid_essai' => '',
+    ]);
+}
+
+test('espace apporteur ouvert : deux bad_signature = alerte propre, pas celle du site', function () {
+    n2Reception(n2Espace(), 3);
+    n2Espaceapporteur('actif');
+    CompteurRefusCanal::incrementer('espace-apporteur', 'bad_signature');
+
+    expect(n2Types(n2Lancer()['etat']))->toBe([]);
+
+    CompteurRefusCanal::incrementer('espace-apporteur', 'bad_signature');
+    $r = n2Lancer();
+
+    expect(n2Types($r['etat']))->toBe(['refus_espace_apporteur'])
+        ->and($r['code'])->toBe(1)
+        ->and($r['etat']['refus_espace_apporteur']['par_motif']['bad_signature'])->toBe(2)
+        ->and($r['etat']['refus_signature']['total'])->toBe(0);
+});
+
+test('espace apporteur : configuration fausse = alerte, sans la valeur saisie', function (string $mode, string $secrets) {
+    n2Reception(n2Espace(), 3);
+    n2Espaceapporteur($mode, $secrets);
+
+    $r = n2Lancer();
+
+    expect(n2Types($r['etat']))->toBe(['refus_espace_apporteur'])
+        ->and($r['brut'])->not->toContain('valeursaisie');
+})->with([
+    'clé fausse' => ['actif', 'k1:valeursaisie'],
+    'mode mal écrit' => ['valeursaisie', ''],
+]);
+
+test('espace apporteur éteint : rien, même avec des refus au compteur', function (string $mode) {
+    n2Reception(n2Espace(), 3);
+    n2Espaceapporteur($mode, 'k1:abc');
+    foreach (range(1, 10) as $ignore) {
+        CompteurRefusCanal::incrementer('espace-apporteur', 'bad_signature');
+    }
+
+    $r = n2Lancer();
+
+    expect($r['etat']['alertes'])->toBe([])->and($r['etat'])->not->toHaveKey('refus_espace_apporteur');
+})->with(['off' => 'off', 'vide' => '']);

@@ -1,5 +1,6 @@
 /** DM2-INF — fiche d’un domaine sur 30 jours : volume, refus, plaintes, DNS, signature DKIM, DMARC, listes noires. */
 import { Link, useParams } from '@tanstack/react-router';
+import { heureDeParis } from '../creation/outils';
 import { Button, KpiCard, StatusPill } from '@/components/ui';
 import { STATUT_LIBELLE, STATUT_TON } from '../campagnes/composants/libelles';
 import { useDomaine, useVerifierDns, type FicheDomaine } from './composants/api';
@@ -98,6 +99,12 @@ export function DomainePage() {
         }
         actions={fiche ? <Button variant="primary" className={BOUTON_TACTILE} loading={verifier.isPending} onClick={() => verifier.mutate()}>Vérifier les DNS</Button> : undefined}
       />
+      {verifier.data ? (
+        <p role="status" className="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-800 ring-1 ring-slate-200">
+          {verifier.data.message} {verifier.data.controle_le ? `Dernier contrôle : ${dateCourte(verifier.data.controle_le)} à ${heureDeParis(verifier.data.controle_le)}.` : 'Aucun contrôle n’a encore eu lieu.'}
+        </p>
+      ) : null}
+      {verifier.isError ? <p role="alert" className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">La vérification n’a pas abouti. Réessayez dans une minute.</p> : null}
       <Etats requete={requete} contexte="ce domaine">{(f) => <Contenu fiche={f} />}</Etats>
     </div>
   );

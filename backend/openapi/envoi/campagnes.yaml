@@ -540,6 +540,9 @@ components:
           oneOf:
             - { $ref: './commun.yaml#/components/schemas/Horodatage' }
             - { type: 'null' }
+        premier_envoi_possible_le:
+          $ref: './commun.yaml#/components/schemas/Horodatage'
+          description: "Réponse de « Changer la date » seulement : premier envoi possible (jours ouvrés français, fenêtre de la campagne)."
         cree_le: { $ref: './commun.yaml#/components/schemas/Horodatage' }
         boites:
           type: array

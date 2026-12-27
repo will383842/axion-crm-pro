@@ -13,6 +13,7 @@ import { http, HttpResponse, type HttpHandler } from 'msw';
 import { gestesPermis } from '@/features/envoi/campagnes/composants/GestesCampagne';
 import { demoDb } from '../../base';
 import { decalage, FUSEAU_DEMO, maintenant } from '../../horloge';
+import { estOuvre, heureDeParis, jourDeParis, parisVersIso } from '@/features/envoi/creation/outils';
 import { api, delai, envoiFerme, erreur, etatForce, filtrerTexte, lireRecherche, paginer, repondreEtatForce } from '../../outils';
 import { handlersLiens } from './liens-campagne';
 
@@ -535,6 +536,14 @@ export const handlers: HttpHandler[] = [
     if (le === null || Number.isNaN(le.getTime())) return erreur(422, 'date_invalide', 'Cette date n’est pas valide.');
     if (le.getTime() <= maintenant().getTime()) return erreur(422, 'date_passee', 'Choisissez une date à venir.');
     if (!GESTES_OUVERTS['date']!.includes(c.statut)) return erreur(409, 'statut_incompatible', 'La date de cette campagne ne peut plus changer.');
-    return HttpResponse.json(suivi(demoDb.campagnes.modifier(c.id, { prochain_envoi_le: le.toISOString() })));
+    // Comme le serveur : 90 jours au plus, et le premier envoi possible est annoncé (démo : week-ends seulement, à 9 h).
+    if (le.getTime() > maintenant().getTime() + 90 * 86_400_000) return erreur(422, 'validation', 'La date doit tomber dans les 90 prochains jours.');
+    let jour = jourDeParis(le);
+    const tard = Number(heureDeParis(le.toISOString()).slice(0, 2)) >= 17;
+    if (tard) jour = ajouterJours(jour, 1);
+    while (!estOuvre(jour)) jour = ajouterJours(jour, 1);
+    const ouverture = parisVersIso(jour, '09:00');
+    const premier = Date.parse(ouverture) > le.getTime() ? ouverture : le.toISOString();
+    return HttpResponse.json({ ...suivi(demoDb.campagnes.modifier(c.id, { prochain_envoi_le: le.toISOString() })), premier_envoi_possible_le: premier });
   }),
 ];

@@ -157,7 +157,7 @@ export function EtapeMessage({
                     max={30}
                     className={`${CHAMP} sm:w-28`}
                     value={ligne.delai_jours}
-                    onChange={(ev) => { majLigne(i, { delai_jours: Math.max(1, Number(ev.target.value) || 1) }); }}
+                    onChange={(ev) => { majLigne(i, { delai_jours: Math.min(30, Math.max(1, Math.trunc(Number(ev.target.value)) || 1)) }); }}
                   />
                 </div>
               )}

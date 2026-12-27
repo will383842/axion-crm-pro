@@ -311,6 +311,8 @@ export interface components {
             nom: string;
             /** @description Nombre de pauses posées par le frein sur cette campagne (0 dans la réponse des gestes). */
             pauses_frein?: number;
+            /** @description Réponse de « Changer la date » seulement : premier envoi possible (jours ouvrés français, fenêtre de la campagne). */
+            premier_envoi_possible_le?: components["schemas"]["Horodatage"];
             prochain_envoi_le: components["schemas"]["Horodatage"] | null;
             reponses: number;
             reponses_interessees: number;

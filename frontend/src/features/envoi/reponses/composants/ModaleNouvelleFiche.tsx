@@ -32,8 +32,12 @@ export function ModaleNouvelleFiche({ reponse, ouverte, bloquee, leverDoute = fa
   const creer = useCreerFiche(reponse.de);
   const retenue = useFermetureRetenue(creer.isPending, onFermer);
 
+  const obligatoires = ['prenom', 'nom', 'provenance'];
+  const incomplete = !dejaReliee && [prenom, nom, provenance].some((v) => v.trim() === '');
+
   function soumettre(e: FormEvent) {
     e.preventDefault();
+    if (incomplete) return;
     creer.mutate(
       { id: String(reponse.id), prenom: dejaReliee ? nomComplet(reponse) : prenom, nom: dejaReliee ? nomComplet(reponse) : nom, organisation: organisation === '' ? null : organisation, provenance, ...(leverDoute ? { lever_doute: true } : {}) },
       { onSuccess: onCreee, onError: (e) => { if (reponsePerdue(e)) onPerdue(); } },
@@ -57,10 +61,14 @@ export function ModaleNouvelleFiche({ reponse, ouverte, bloquee, leverDoute = fa
         ) : null}
         {dejaReliee ? <p className="text-sm text-slate-700">Cette réponse est déjà reliée à la fiche de {nomComplet(reponse)} : elle le reste.</p> : null}
         <fieldset disabled={creer.isPending} className="min-w-0 space-y-3">
+        {dejaReliee ? null : <p className="text-xs text-slate-600">Les champs marqués * sont obligatoires.</p>}
         {(dejaReliee ? [] : champs).map(([cle, libelle, valeur, changer]) => (
           <div key={cle} className="flex flex-col gap-1">
-            <label htmlFor={`${base}-${cle}`} className="text-xs font-medium text-slate-600">{libelle}</label>
-            <input id={`${base}-${cle}`} type="text" value={valeur} onChange={(e) => changer(e.target.value)} className={CHAMP} />
+            <span className="text-xs font-medium text-slate-600">
+              <label htmlFor={`${base}-${cle}`}>{libelle}</label>
+              {obligatoires.includes(cle) ? <span aria-hidden> *</span> : null}
+            </span>
+            <input id={`${base}-${cle}`} type="text" required={obligatoires.includes(cle)} value={valeur} onChange={(e) => changer(e.target.value)} className={CHAMP} />
           </div>
         ))}
         {leverDoute ? (
@@ -75,7 +83,7 @@ export function ModaleNouvelleFiche({ reponse, ouverte, bloquee, leverDoute = fa
         {retenue.avis}
         <div className="flex flex-wrap justify-end gap-2 pt-2">
           <Button type="button" variant="secondary" className="max-md:h-11" onClick={retenue.fermer}>Annuler</Button>
-          <Button type="submit" className="max-md:h-11" loading={creer.isPending} disabled={bloquee || resteAConfirmer}>{leverDoute ? 'Relier et lever le contrôle' : 'Créer la fiche'}</Button>
+          <Button type="submit" className="max-md:h-11" loading={creer.isPending} disabled={bloquee || resteAConfirmer || incomplete}>{leverDoute ? 'Relier et lever le contrôle' : 'Créer la fiche'}</Button>
         </div>
       </form>
     </Modal>

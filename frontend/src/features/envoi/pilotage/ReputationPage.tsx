@@ -3,7 +3,7 @@
  * Un constat « mauvaise » peut freiner (pause) ; aucun constat ne lève jamais une pause.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { isAxiosError } from 'axios';
 import { Button, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -26,11 +26,23 @@ export function ReputationPage() {
   const [ressource, setRessource] = useState('');
   const [valeur, setValeur] = useState<Valeur>('bonne');
   const [preuve, setPreuve] = useState('');
+  // Une même saisie garde sa clé de rejeu : le serveur ne l'inscrit pas deux fois au registre.
+  const cles = useRef(new Map<string, string>());
   const saisie = useMutation({
-    mutationFn: async () => api.post('/envoi/reputation/constats',
-      { source, ressource_type: ressourceType, ressource: ressource.trim(), jour: new Date().toISOString().slice(0, 10), reputation: valeur, preuve: preuve.trim() },
-      { headers: { 'Idempotency-Key': crypto.randomUUID() } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['envoi', 'reputation'] }),
+    mutationFn: async () => {
+      const corps = { source, ressource_type: ressourceType, ressource: ressource.trim(), jour: new Date().toISOString().slice(0, 10), reputation: valeur, preuve: preuve.trim() };
+      const empreinte = JSON.stringify(corps);
+      const cle = cles.current.get(empreinte) ?? crypto.randomUUID();
+      cles.current.set(empreinte, cle);
+      return api.post('/envoi/reputation/constats', corps, { headers: { 'Idempotency-Key': cle } });
+    },
+    onSuccess: () => {
+      setSource('');
+      setRessource('');
+      setValeur('bonne');
+      setPreuve('');
+      return qc.invalidateQueries({ queryKey: ['envoi', 'reputation'] });
+    },
   });
   const constats = requete.data;
   const pret = source !== '' && ressource.trim().length >= 3 && preuve.trim().length >= 10;

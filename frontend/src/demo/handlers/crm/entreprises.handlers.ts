@@ -13,7 +13,7 @@ import { genererTechniqueDemo, type LigneRoumanie } from '../../donnees/crm/tech
 import type { HistoriqueApporteurs, PeriodeApporteur } from '@/features/companies/components/ApporteursEchangesCard';
 import type { Entreprise } from '../../donnees/types';
 import { maintenant } from '../../horloge';
-import { api, delai, erreur, filtrerTexte, paginer, repondreEtatForce } from '../../outils';
+import { api, delai, erreur, filtrerTexte, normaliser, paginer, repondreEtatForce } from '../../outils';
 
 /** Longueur maximale du nom d'une vue (même plafond que le serveur réel : max:120). */
 export const NOM_VUE_MAX = 120;
@@ -24,6 +24,17 @@ function lire(request: Request, cle: string): string {
   return new URL(request.url).searchParams.get(cle) ?? '';
 }
 
+const lettres = (nom: string): number => nom.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
+
+/** Comme le serveur : un nom trop court n'est pas cherché, et le refus dit pourquoi. Un nom SEUL de deux lettres ou chiffres l'est. */
+function refusNomCourt(texte: string): string | null {
+  const noms = texte.split(',').map((nom) => nom.trim()).filter((nom) => nom !== '');
+  const court = noms.find((nom) => lettres(nom) < 3);
+  if (court === undefined) return null;
+  if (noms.length > 1) return `« ${court} » est trop court : quand vous cherchez plusieurs noms, chacun doit avoir au moins 3 lettres ou chiffres. Un nom de 2 lettres se cherche seul.`;
+  return /[\p{L}\p{N}]{2}/u.test(court) ? null : 'Tapez au moins 2 lettres ou chiffres qui se suivent, sans compter les petits mots (le, la, de…).';
+}
+
 /** Applique les filtres de la liste (mêmes noms que l'écran réel). */
 function filtrer(request: Request): Entreprise[] {
   const taille = lire(request, 'filter[size_category]');
@@ -32,7 +43,10 @@ function filtrer(request: Request): Entreprise[] {
   const etiquette = lire(request, 'filter[tag]');
   const qualite = lire(request, 'filter[quality]');
   const texte = lire(request, 'filter[denomination]');
-  const parTexte = filtrerTexte(demoDb.entreprises.tous(), texte, ['denomination', 'city']);
+  // Deux lettres : au début d'un mot du nom, comme le serveur.
+  const parTexte = lettres(texte) === 2
+    ? demoDb.entreprises.filtrer((e) => normaliser(e.denomination).split(/[^\p{L}\p{N}]+/u).some((mot) => mot.startsWith(normaliser(texte))))
+    : filtrerTexte(demoDb.entreprises.tous(), texte, ['denomination', 'city']);
   return parTexte.filter(
     (e) =>
       (taille === '' || e.size_category === taille) &&
@@ -181,6 +195,11 @@ export const handlers: HttpHandler[] = [
       );
       const pageRo = paginer(vivier, request, 50);
       return HttpResponse.json({ data: pageRo.data, meta: { total: vivier.length, current_page: pageRo.meta.current_page, last_page: pageRo.meta.last_page } });
+    }
+    const refus = refusNomCourt(lire(request, 'filter[denomination]'));
+    if (refus !== null) {
+      const meta = { total: null, last_page: 1, current_page: 1, per_page: 100 };
+      return HttpResponse.json({ data: [], meta, indice: 'trop_court', message: refus });
     }
     const page = paginer(filtrer(request).map(ligne), request, 100);
     // `export_selection` : la démo annonce l'export d'une sélection ; le vrai serveur pas encore.

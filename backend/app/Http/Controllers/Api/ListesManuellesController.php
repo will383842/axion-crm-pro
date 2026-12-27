@@ -48,6 +48,12 @@ class ListesManuellesController extends ApiController
 {
     use VerrouOptimiste;
 
+    /**
+     * La fiche d'une ligne : celle qui est cochée, sinon celle de la personne. Même sens que `coalesce(m.company_id, ct.company_id)`,
+     * que PostgreSQL refuse comme condition d'index sous la sécurité par espace : il relisait les 4,4 millions d'entreprises.
+     */
+    private const FICHE_DU_MEMBRE = '(CASE WHEN m.company_id IS NOT NULL THEN m.company_id ELSE ct.company_id END)';
+
     /** Le refus d'une fiche de presse, dit à l'écran (vouvoiement). */
     public const MESSAGE_PRESSE = 'Les médias et les journalistes ne peuvent pas être ajoutés à une liste : ils ne partent que par le segment presse : '
         . 'la ou les fiches de presse désignées n\'ont pas été ajoutées (elles restent intactes dans le CRM).';
@@ -226,7 +232,7 @@ class ListesManuellesController extends ApiController
         $total = (clone $base)->count();
 
         $lignes = (clone $base)
-            ->leftJoin('companies as c', 'c.id', '=', DB::raw('coalesce(m.company_id, ct.company_id)'))
+            ->leftJoin('companies as c', 'c.id', '=', DB::raw(self::FICHE_DU_MEMBRE))
             ->orderByDesc('m.ajoute_le')
             ->orderByDesc('m.id')
             ->offset(($page - 1) * $parPage)
@@ -393,7 +399,7 @@ class ListesManuellesController extends ApiController
     /**
      * Les lignes d'appartenance LISIBLES, comme le résolveur les lit : sans la
      * presse (segment ouvert ou non), par fiche
-     * (`coalesce(m.company_id, ct.company_id)`) ET par personne ; sans fiche
+     * (`FICHE_DU_MEMBRE`) ET par personne ; sans fiche
      * ni personne à la corbeille. La requête doit joindre `contacts as ct` sur
      * `m.contact_id`.
      */
@@ -401,8 +407,8 @@ class ListesManuellesController extends ApiController
     {
         return $q
             ->whereRaw('(m.contact_id IS NULL OR ct.deleted_at IS NULL)')
-            ->whereRaw('EXISTS (SELECT 1 FROM companies ml_c WHERE ml_c.id = coalesce(m.company_id, ct.company_id) AND ml_c.deleted_at IS NULL AND ml_c.insee_ferme_le IS NULL)')
-            ->whereRaw(GardePresse::conditionSql('coalesce(m.company_id, ct.company_id)'))
+            ->whereRaw('EXISTS (SELECT 1 FROM companies ml_c WHERE ml_c.id = ' . self::FICHE_DU_MEMBRE . ' AND ml_c.deleted_at IS NULL AND ml_c.insee_ferme_le IS NULL)')
+            ->whereRaw(GardePresse::conditionSql(self::FICHE_DU_MEMBRE))
             ->whereRaw('(m.contact_id IS NULL OR ' . GardePresse::conditionContactsSql('ct') . ')');
     }
 

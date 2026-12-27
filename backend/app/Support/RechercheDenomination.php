@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\Company;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 
 /**
  * RECHERCHE PAR DÉNOMINATION — l'unique endroit où l'on écrit cette condition.
@@ -153,6 +154,60 @@ final class RechercheDenomination
         );
     }
 
+    /** Lettres ou chiffres d'un nom cherché n'importe où, au moins : en dessous, l'index trigrammes ne sert à rien et toute la table est lue. */
+    public const LETTRES_MINIMUM = 3;
+
+    /** Fiches rendues pour un nom de deux caractères, au plus. Au-delà, il est refusé : rien n'est coupé en silence. */
+    private const FICHES_NOM_COURT = 5000;
+
+    /** Les refus, dits à l'écran. Le premier vaut tant que la recherche par début de mot n'est pas installée. */
+    public const MESSAGE_TROP_COURT = 'Tapez au moins 3 lettres ou chiffres du nom : plus court, la recherche lirait toute la base.';
+
+    public const MESSAGE_DEUX_LETTRES = 'Tapez au moins 2 lettres ou chiffres qui se suivent, sans compter les petits mots (le, la, de…).';
+
+    public const MESSAGE_TROP_LARGE = 'Trop de noms ont un mot qui commence par « %s » : ajoutez au moins une lettre.';
+
+    public const MESSAGE_PLUSIEURS_NOMS = '« %s » est trop court : quand vous cherchez plusieurs noms, chacun doit avoir au moins 3 lettres ou chiffres. Un nom de 2 lettres se cherche seul.';
+
+    /**
+     * Un nom trop court pour l'index trigrammes : cherché au DÉBUT d'un mot s'il est seul et fait deux caractères (« 3M », « BP »), refusé
+     * sinon, et le refus dit pourquoi. Compté APRÈS `normalize_name` : « La B » ne cherche que « b ». `$valeur` est celle de l'adresse
+     * (`a,b` = deux noms) ; vide, rien n'est cherché et rien n'est refusé.
+     *
+     * @return array{refus: ?string, ids: ?string} `ids` : les fiches trouvées, en tableau PostgreSQL ; tout nul : la recherche habituelle
+     */
+    public static function nomCourt(mixed $valeur, string $workspaceId): array
+    {
+        $noms = self::noms(is_string($valeur) ? explode(',', $valeur) : $valeur);
+        foreach ($noms as $nom) {
+            // `deux` : la règle même de `fiches_recherche_ids`, qui répondrait « trop large » à « b & o ».
+            $lu = DB::selectOne("SELECT normalize_name(t) AS nom, normalize_name(t) ~ '[[:alnum:]]{2}' AS deux FROM (SELECT ?::text AS t) s", [$nom]);
+            if ((int) preg_match_all('/[\p{L}\p{N}]/u', (string) $lu?->nom) >= self::LETTRES_MINIMUM) {
+                continue;
+            }
+            $refus = match (true) {
+                ! RecherchePersonne::disponible() => self::MESSAGE_TROP_COURT,
+                count($noms) > 1 => sprintf(self::MESSAGE_PLUSIEURS_NOMS, mb_substr($nom, 0, 20)),
+                ! (bool) $lu?->deux => self::MESSAGE_DEUX_LETTRES,
+                default => null,
+            };
+            if ($refus !== null) {
+                return ['refus' => $refus, 'ids' => null];
+            }
+            $choix = DB::selectOne(
+                "SELECT coalesce(array_agg(t.id), '{}')::text AS ids, coalesce(bool_or(t.id IS NULL), false) AS trop
+                   FROM public.fiches_recherche_ids(?::uuid, ?, '{}'::text[], false, ?) AS t(id)",
+                [$workspaceId, $nom, self::FICHES_NOM_COURT],
+            );
+
+            return (bool) $choix->trop
+                ? ['refus' => sprintf(self::MESSAGE_TROP_LARGE, mb_substr($nom, 0, 20)), 'ids' => null]
+                : ['refus' => null, 'ids' => (string) $choix->ids];
+        }
+
+        return ['refus' => null, 'ids' => null];
+    }
+
     /**
      * La condition seule, en ET — pour s'insérer dans un groupe de recherche
      * déjà ouvert (la recherche multi-champs du hub : dénomination OU SIREN OU
@@ -165,25 +220,29 @@ final class RechercheDenomination
         $query->whereRaw(self::CONDITION, [self::echapper($terme)]);
     }
 
-    /**
-     * @return list<string>
-     */
+    /** @return list<string> les noms cherchés, jokers `LIKE` échappés */
     private static function termes(mixed $valeur): array
+    {
+        return array_map(self::echapper(...), self::noms($valeur));
+    }
+
+    /** @return list<string> les noms cherchés, tels que tapés */
+    private static function noms(mixed $valeur): array
     {
         $brut = is_array($valeur) ? $valeur : [$valeur];
 
-        $termes = [];
+        $noms = [];
         foreach ($brut as $v) {
             if (! is_string($v) && ! is_numeric($v)) {
                 continue;
             }
-            $terme = trim((string) $v);
-            if ($terme !== '') {
-                $termes[] = self::echapper($terme);
+            $nom = trim((string) $v);
+            if ($nom !== '') {
+                $noms[] = $nom;
             }
         }
 
-        return array_values(array_unique($termes));
+        return array_values(array_unique($noms));
     }
 
     /**

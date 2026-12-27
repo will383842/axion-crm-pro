@@ -67,4 +67,21 @@ describe('écran Entreprises en panne', () => {
     expect(await screen.findByText('Liste momentanément indisponible')).toBeTruthy();
     expect(screen.queryByText('Aucune entreprise')).toBeNull();
   });
+
+  it('nom trop court : le refus est dit, ni « Aucune entreprise », ni un total à zéro', async () => {
+    const message = 'Trop de noms ont un mot qui commence par « bo » : ajoutez au moins une lettre.';
+    await renderScreen(<CompaniesListPage />, {
+      path: '/companies',
+      url: '/companies?search=bo',
+      handlers: [
+        getJson('/companies', { data: [], indice: 'trop_court', message, meta: { total: null, last_page: 1, current_page: 1, per_page: 100, suite: false, a_relire: false } }),
+        getJson('/referentiels/geo', GEO),
+        getJson('/companies/stats', SANS_CHIFFRE),
+      ],
+    });
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.getByText('Nom trop court')).toBeVisible();
+    expect(screen.queryByText('Aucune entreprise')).toBeNull();
+    expect(screen.queryByText(/^0$|0 affichées/)).toBeNull();
+  });
 });

@@ -269,13 +269,7 @@ class ContactsHubController extends ConsoleController
         )));
 
         foreach ($slugs as $slug) {
-            $query->whereExists(function (\Illuminate\Database\Query\Builder $sub) use ($slug): void {
-                $sub->select(DB::raw('1'))
-                    ->from('company_tag')
-                    ->join('tags', 'tags.id', '=', 'company_tag.tag_id')
-                    ->whereColumn('company_tag.company_id', 'companies.id')
-                    ->where('tags.slug', $slug);
-            });
+            CompanyQueryFilters::porteEtiquette($query, $slug);
         }
     }
 

@@ -2,8 +2,11 @@
 
 namespace App\Support;
 
+use App\Models\Company;
+use App\Models\Tag;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Spatie\QueryBuilder\AllowedFilter;
 
 /**
@@ -26,9 +29,11 @@ final class CompanyQueryFilters
      * trigrammes sous la RLS (cf. `RechercheDenomination::appliquerDansEspace`).
      * Absent (hub de la console), la condition reste `appliquer`, inchangée.
      *
+     * `$fichesNomCourt` : les fiches déjà trouvées pour un nom de deux caractères (`RechercheDenomination::nomCourt`), à la place du nom.
+     *
      * @return list<AllowedFilter|string>
      */
-    public static function allowed(?string $workspaceId = null): array
+    public static function allowed(?string $workspaceId = null, ?string $fichesNomCourt = null): array
     {
         return [
             AllowedFilter::exact('naf'),
@@ -40,7 +45,11 @@ final class CompanyQueryFilters
             AllowedFilter::exact('department_code'),
             AllowedFilter::exact('region_code'),
             AllowedFilter::exact('sector_main'),
-            AllowedFilter::exact('quality', 'quality_badge'),
+            // `quality_badge` est calculée de `quality_score` (≥ 90, ≥ 50, sinon) et n'a pas d'index : traduite en bornes de la
+            // note, elle suit celui de la liste. Une valeur inconnue ne rend rien, comme avant.
+            AllowedFilter::callback('quality', function (Builder $query, mixed $value): void {
+                self::qualite($query, $value);
+            }),
             AllowedFilter::exact('best_email_confidence'),
 
             // FENÊTRE DE DATES sur l'entrée de la fiche dans le CRM.
@@ -114,10 +123,12 @@ final class CompanyQueryFilters
             // n'étant pas « leakproof », l'index restait inutilisable sous
             // `axion_app` (Parallel Seq Scan, 4,4 M de lignes). La liste passe
             // donc par la fonction cloisonnée quand son espace est connu.
-            AllowedFilter::callback('denomination', function (Builder $query, mixed $value) use ($workspaceId): void {
-                $workspaceId === null
-                    ? RechercheDenomination::appliquer($query, $value)
-                    : RechercheDenomination::appliquerDansEspace($query, $value, $workspaceId);
+            AllowedFilter::callback('denomination', function (Builder $query, mixed $value) use ($workspaceId, $fichesNomCourt): void {
+                match (true) {
+                    $fichesNomCourt !== null => $query->whereRaw('companies.id = ANY(?::bigint[])', [$fichesNomCourt]),
+                    $workspaceId === null => RechercheDenomination::appliquer($query, $value),
+                    default => RechercheDenomination::appliquerDansEspace($query, $value, $workspaceId),
+                };
             }),
             // ⚠️ `postcode` reste en `partial` : il n'a ni colonne normalisée
             // ni index trigrammes, donc il balaie lui aussi. Réparer ça exige
@@ -138,7 +149,7 @@ final class CompanyQueryFilters
             // le hub, qui partagent cette même liste de filtres.
             AllowedFilter::callback('tag', function ($query, $value): void {
                 foreach (array_filter(array_map('strval', (array) $value)) as $slug) {
-                    $query->whereHas('tags', fn ($q) => $q->where('slug', $slug));
+                    self::porteEtiquette($query, $slug);
                 }
             }),
         ];
@@ -157,6 +168,37 @@ final class CompanyQueryFilters
             AllowedFilter::exact('lifecycle_stage'),
             AllowedFilter::exact('legal_basis'),
         ]);
+    }
+
+    /**
+     * La fiche porte cette étiquette. Son identifiant est lu d'abord : par son nom, PostgreSQL ne sait pas si elle est posée sur 400 ou
+     * sur 3 millions de fiches, et se trompe de plan pour les unes ou pour les autres. Étiquette inconnue : aucune fiche.
+     *
+     * @param  Builder<Company>  $query
+     */
+    public static function porteEtiquette(Builder $query, string $slug): void
+    {
+        $ids = Tag::query()->where('slug', $slug)->pluck('id')->all();
+        $query->whereIn('companies.id', static fn (QueryBuilder $porteuses) => $porteuses
+            ->select('company_tag.company_id')->from('company_tag')->whereIntegerInRaw('company_tag.tag_id', $ids));
+    }
+
+    /** @var array<string, array{0: int, 1: int}> badge => notes, bornes comprises (définition de la colonne calculée `quality_badge`) */
+    public const NOTES_PAR_QUALITE = ['complete' => [90, 100], 'partielle' => [50, 89], 'basique' => [0, 49]];
+
+    private static function qualite(Builder $query, mixed $value): void
+    {
+        $bornes = array_intersect_key(self::NOTES_PAR_QUALITE, array_flip(array_filter((array) $value, is_string(...))));
+        if ($bornes === []) {
+            $query->whereRaw('1 = 0');
+
+            return;
+        }
+        $query->where(static function (Builder $q) use ($bornes): void {
+            foreach ($bornes as $notes) {
+                $q->orWhereBetween('companies.quality_score', $notes);
+            }
+        });
     }
 
     /**

@@ -147,7 +147,7 @@ export function EditeurCriteres({ valeur, onChange }: Props) {
   }, [cle]);
   const estimation = useQuery({
     queryKey: ['editeur-criteres', 'estimation', cleStable],
-    queryFn: async () => (await api.post<{ companies: number; contacts: number }>('/audiences/preview', { criteria: JSON.parse(cleStable) as AudienceCriteria })).data,
+    queryFn: async ({ signal }) => (await api.post<{ companies: number; contacts: number }>('/audiences/preview', { criteria: JSON.parse(cleStable) as AudienceCriteria }, { signal })).data,
     enabled: cleStable !== '{}',
   });
 

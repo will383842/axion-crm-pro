@@ -11,9 +11,11 @@ use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Sites\EmailSiteVerifie;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
+use App\Exceptions\DelaiRequeteDepassee;
 use App\Models\Company;
 use App\Services\Audiences\AudienceBuilderService;
 use App\Services\Audiences\CritereAudienceInvalide;
+use App\Support\LectureParIndex;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -86,32 +88,40 @@ final class ResolveurDestinataires
     /**
      * @param  array<mixed>  $criteria  critères de l'audience (DSL validé par le constructeur)
      * @param  int|null  $echantillon  nombre de destinataires rendus en détail ; null = tous
+     * @param  int|null  $secondesMax  durée du calcul entier, vérifiée entre deux lots ; null = sans limite
      * @return array<string, mixed>
      *
+     * @throws DelaiRequeteDepassee calcul plus long que `$secondesMax`
      * @throws RuntimeException audience trop large pour un aperçu direct
      * @throws CritereAudienceInvalide critères refusés (liste inconnue, champ hors liste blanche…)
      */
-    public function resoudre(string $workspaceId, array $criteria, ReglageDestinataires $reglage, ?int $echantillon = 20): array
+    public function resoudre(string $workspaceId, array $criteria, ReglageDestinataires $reglage, ?int $echantillon = 20, ?int $secondesMax = null): array
     {
-        return WorkspaceContext::run($workspaceId, fn (): array => $this->calculer($workspaceId, $criteria, $reglage, $echantillon));
+        return WorkspaceContext::run($workspaceId, fn (): array => $this->calculer($workspaceId, $criteria, $reglage, $echantillon, $secondesMax));
     }
 
     /**
      * @param  array<mixed>  $criteria
      * @return array<string, mixed>
      */
-    private function calculer(string $ws, array $criteria, ReglageDestinataires $reglage, ?int $echantillon): array
+    private function calculer(string $ws, array $criteria, ReglageDestinataires $reglage, ?int $echantillon, ?int $secondesMax): array
     {
+        $fin = $secondesMax === null ? null : hrtime(true) + $secondesMax * 1_000_000_000;
+        $verifierLaDuree = static function () use ($fin): void {
+            if ($fin !== null && hrtime(true) >= $fin) {
+                throw new DelaiRequeteDepassee;
+            }
+        };
         $query = $this->builder->buildPublicQuery($ws, $criteria);
-        $total = (clone $query)->count();
-        if ($total > self::ORGANISATIONS_MAX) {
-            throw new RuntimeException(sprintf(
-                'Segment trop large pour l aperçu direct : %d organisations (au plus %d). Affiner les critères.',
-                $total,
-                self::ORGANISATIONS_MAX,
-            ));
+        // Le segment est relevé UNE fois : chaque lot de 1 000 le recalculait en entier. Trop large, la lecture s'arrête à la limite plus
+        // une : ni tri ni total en base, qui liraient des millions de fiches pour les refuser.
+        $lus = AudienceBuilderService::lireDebutDeSegment($criteria, static fn (): array => (clone $query)->toBase()->limit(self::ORGANISATIONS_MAX + 1)->pluck('companies.id')
+            ->map(static fn (mixed $id): int => (int) $id)->all());
+        if (count($lus) > self::ORGANISATIONS_MAX) {
+            throw new RuntimeException(sprintf('Segment trop large pour l aperçu direct : plus de %d organisations. Affiner les critères.', self::ORGANISATIONS_MAX));
         }
-        $exigees = AudienceBuilderService::listesCitees($criteria)['exigees'];
+        sort($lus);
+        ['exigees' => $exigees, 'toutes' => $listes] = AudienceBuilderService::listesCitees($criteria);
         $presse = AudienceBuilderService::estAudiencePresse($criteria);
 
         /** @var array<int, array{nom: string, candidats: list<Candidat>}> $organisations */
@@ -132,53 +142,63 @@ final class ResolveurDestinataires
             ->when($presse, static fn ($q) => $q->selectRaw(
                 AdressePresseFiable::siteDevineSql('companies.id', 'companies') . ' AS site_devine, '
                 . AdressePresseFiable::siteVerifieSql('companies') . ' AS site_verifie',
-            ))
-            ->chunkById(1000, function (iterable $lot) use ($ws, $reglage, $exigees, $presse, &$organisations, &$occurrences): void {
-                $fiches = [];
-                foreach ($lot as $f) {
-                    if ($f instanceof Company) {
-                        $fiches[] = $f;
-                    }
+            ));
+        $juger = function (iterable $lot) use ($ws, $reglage, $exigees, $presse, &$organisations, &$occurrences): void {
+            $fiches = [];
+            foreach ($lot as $f) {
+                if ($f instanceof Company) {
+                    $fiches[] = $f;
                 }
-                $ids = array_map(static fn (Company $f): int => (int) $f->getAttribute('id'), $fiches);
-                $contacts = DB::table('contacts')
-                    ->whereNull('deleted_at')
-                    ->where('workspace_id', $ws)
-                    ->whereIn('company_id', $ids)
-                    ->whereNotNull('email')
-                    // Une personne de la presse n'est JAMAIS une adresse
-                    // candidate d'une audience ordinaire — même sur une fiche
-                    // non-presse, même cochée dans une liste exigée (garde PAR
-                    // CONTACT, `GardePresse`). La fiche de presse, elle, est
-                    // déjà écartée par `buildPublicQuery`. Dans une audience
-                    // presse, elle l'est, et sa provenance est jugée.
-                    ->when(! $presse, static fn ($q) => $q->whereRaw(GardePresse::conditionContactsSql('contacts')))
-                    ->when($presse, static fn ($q) => $q->whereRaw(GardePresse::estContactPresseSql('contacts')))
-                    ->orderBy('id')
-                    ->select(['id', 'company_id', 'email', 'linkedin_url', 'role', 'email_status', 'metadata', 'first_info_at', 'discovery_source'])
-                    // Personne apportée par un tiers sans information
-                    // suffisante (`EligibiliteAdresse`, motif 0 ter).
-                    ->selectRaw(ProvenanceTiers::informationInsuffisanteSql('contacts') . ' AS information_tiers_insuffisante')
-                    ->when($presse, static fn ($q) => $q->selectRaw(
-                        GardePresse::estContactPresseSql('contacts') . ' AS est_presse, '
-                        . AdressePresseFiable::journalisteRetireSql('contacts') . ' AS journaliste_retire',
-                    ))
-                    ->get()
-                    ->groupBy('company_id');
-                $cochees = $reglage->personnesListees ? ListesManuelles::personnesMembres($exigees, $ids) : [];
+            }
+            $ids = array_map(static fn (Company $f): int => (int) $f->getAttribute('id'), $fiches);
+            $contacts = DB::table('contacts')
+                ->whereNull('deleted_at')
+                ->where('workspace_id', $ws)
+                ->whereIn('company_id', $ids)
+                ->whereNotNull('email')
+                // Une personne de la presse n'est JAMAIS une adresse
+                // candidate d'une audience ordinaire — même sur une fiche
+                // non-presse, même cochée dans une liste exigée (garde PAR
+                // CONTACT, `GardePresse`). La fiche de presse, elle, est
+                // déjà écartée par `buildPublicQuery`. Dans une audience
+                // presse, elle l'est, et sa provenance est jugée.
+                ->when(! $presse, static fn ($q) => $q->whereRaw(GardePresse::conditionContactsSql('contacts')))
+                ->when($presse, static fn ($q) => $q->whereRaw(GardePresse::estContactPresseSql('contacts')))
+                ->orderBy('id')
+                ->select(['id', 'company_id', 'email', 'linkedin_url', 'role', 'email_status', 'metadata', 'first_info_at', 'discovery_source'])
+                // Personne apportée par un tiers sans information
+                // suffisante (`EligibiliteAdresse`, motif 0 ter).
+                ->selectRaw(ProvenanceTiers::informationInsuffisanteSql('contacts') . ' AS information_tiers_insuffisante')
+                ->when($presse, static fn ($q) => $q->selectRaw(
+                    GardePresse::estContactPresseSql('contacts') . ' AS est_presse, '
+                    . AdressePresseFiable::journalisteRetireSql('contacts') . ' AS journaliste_retire',
+                ))
+                ->get()
+                ->groupBy('company_id');
+            $cochees = $reglage->personnesListees ? ListesManuelles::personnesMembres($exigees, $ids) : [];
 
-                foreach ($fiches as $f) {
-                    $id = (int) $f->getAttribute('id');
-                    $candidats = $this->candidats($f->getAttributes(), $contacts->get($id, collect())->all(), $reglage, $cochees, $presse);
-                    if ($presse) {
-                        $candidats = $this->avecProvenance($id, $f->getAttributes(), $contacts->get($id, collect())->all(), $candidats);
-                    }
-                    $organisations[$id] = ['nom' => (string) $f->getAttribute('denomination'), 'candidats' => $candidats];
-                    foreach ($candidats as $c) {
-                        $occurrences[$c['email']][] = $c + ['siren' => $f->siren];
-                    }
+            foreach ($fiches as $f) {
+                $id = (int) $f->getAttribute('id');
+                $candidats = $this->candidats($f->getAttributes(), $contacts->get($id, collect())->all(), $reglage, $cochees, $presse);
+                if ($presse) {
+                    $candidats = $this->avecProvenance($id, $f->getAttributes(), $contacts->get($id, collect())->all(), $candidats);
                 }
-            }, 'companies.id', 'id');
+                $organisations[$id] = ['nom' => (string) $f->getAttribute('denomination'), 'candidats' => $candidats];
+                foreach ($candidats as $c) {
+                    $occurrences[$c['email']][] = $c + ['siren' => $f->siren];
+                }
+            }
+        };
+        // Lus par clé, mais TOUTES les conditions du segment sont reposées sur chaque lot : une fiche qui se ferme, devient cliente ou
+        // protégée pendant le calcul n'y entre pas. Une liste manuelle est relue à chaque lot : s'il y en a plusieurs, en un passage, sinon PostgreSQL la croit
+        // courte et compare chaque fiche du lot à chacun de ses membres.
+        $enUnPassage = $listes !== [] && count($lus) > 1000;
+        foreach (array_chunk($lus, 1000) as $lot) {
+            $verifierLaDuree();
+            $lire = static fn () => (clone $query)->whereIntegerInRaw('companies.id', $lot)->orderBy('companies.id')->get();
+            $juger($enUnPassage ? LectureParIndex::avecEnsemble($lire, parallele: true, enUnPassage: true) : $lire());
+        }
+        $verifierLaDuree();
 
         // ── Le verdict, UNE fois par adresse, sur toutes ses occurrences ──────
         $verdicts = [];

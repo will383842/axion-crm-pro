@@ -12,6 +12,8 @@
     "diag-reception-guide.yml",
     "diag-role-applicatif.yml",
     "diag-website-status.yml",
+    "entreprises-verifier-sites.yml",
+    "entretien-base.yml",
     "envoi-produit.yml",
     "finess-sante-enrichir.yml",
     "pharmacies-contacts-osm.yml",

@@ -69,6 +69,9 @@ interface CompaniesResponse {
   data: Company[];
   /** Le serveur n'a pas pu lire : 200 avec une liste vide qui n'est PAS « aucune entreprise ». */
   degraded?: boolean;
+  /** Nom cherché trop court : `message` dit pourquoi rien n'est rendu. Ce n'est pas « aucune entreprise ». */
+  indice?: 'trop_court';
+  message?: string;
   /** Posé par l'écran sur une page gardée d'un autre filtre. */
   autre_filtre?: boolean;
   meta: {
@@ -470,7 +473,7 @@ export function CompaniesListPage() {
           tone="sky"
           label="Total"
           value={<Chiffre valeur={total} enAttente={totalAttendu} />}
-          sublabel={data === undefined || illisible ? `Page ${page}` : [`Page ${page} · ${rows.length} affichées`, total === null ? null : misAJour(data.meta.calcule_le)].filter(Boolean).join(' · ')}
+          sublabel={data === undefined || illisible || data.indice === 'trop_court' ? `Page ${page}` : [`Page ${page} · ${rows.length} affichées`, total === null ? null : misAJour(data.meta.calcule_le)].filter(Boolean).join(' · ')}
         />
         <KpiCard
           tone="violet"
@@ -771,6 +774,12 @@ export function CompaniesListPage() {
               Réessayer
             </button>
           }
+        />
+      ) : data?.indice === 'trop_court' && !isPlaceholderData ? (
+        <EmptyState
+          icon={<Building2 />}
+          title="Nom trop court"
+          description={data.message ?? 'Ajoutez au moins une lettre au nom cherché.'}
         />
       ) : rows.length === 0 ? (
         <EmptyState

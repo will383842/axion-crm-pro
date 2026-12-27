@@ -16,9 +16,11 @@ use App\Models\Company;
 use App\Models\EmailAudience;
 use App\Services\Triage\TriageAutoService;
 use App\Support\AuditLogger;
+use App\Support\LectureParIndex;
 use App\Support\WorkspaceContext;
 use Illuminate\Bus\Batch;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -179,32 +181,104 @@ class AudienceBuilderService
             return $this->previewPresse($query);
         }
 
-        $companies = $query->count();
+        // Le segment est relevé UNE fois (il l'était trois), et les trois nombres viennent du même instant.
         // Sprint H8 — contacts contactables (valid|catchall|unknown) + comptage
         // additionnel des companies ayant un email_generic (sans contact dédié)
-        $contactableCompanyIds = (clone $query)->select('id');
-        $contacts = DB::table('contacts')
-            ->whereIn('company_id', $contactableCompanyIds)
-            // L3c-0 : un contact mis à l'écart (corbeille douce) ne reçoit rien.
-            ->whereNull('deleted_at')
-            ->whereIn('email_status', TriageAutoService::CONTACTABLE_EMAIL_STATUSES)
-            ->whereRaw(GardePresse::conditionContactsSql('contacts'))
-            ->count();
-        $companyOnlyEmails = (clone $query)
-            ->whereNotNull('email_generic')
-            // Même garde par contact que `refresh()` : une fiche dont les
-            // seuls contacts joignables sont de la presse compte par son
-            // adresse générique, comme elle entre au rafraîchissement.
-            ->whereDoesntHave('contacts', fn ($q) => $q->whereIn(
-                'email_status',
-                TriageAutoService::CONTACTABLE_EMAIL_STATUSES,
-            )->whereRaw(GardePresse::conditionContactsSql('contacts')))
-            ->count();
+        // Même garde par contact que `refresh()` : une fiche dont les seuls contacts joignables sont de la presse compte par son
+        // adresse générique, comme elle entre au rafraîchissement. L3c-0 : un contact mis à l'écart (corbeille douce) ne reçoit rien.
+        // Ces fiches-là sont comptées par SOUSTRACTION : rapprocher `segment` et `joignables` ferait comparer chaque fiche à chacune, car
+        // PostgreSQL ne connaît pas la taille d'un relevé et le croit d'une ligne. `segment.id` est une clé : une ligne par fiche.
+        [$segment, $valeurs] = self::enSql($query->select('companies.id')->selectRaw('companies.email_generic IS NOT NULL AS generique'));
+        $statuts = TriageAutoService::CONTACTABLE_EMAIL_STATUSES;
+        $n = self::lireSegment($criteria, static fn () => DB::selectOne(
+            'WITH segment AS MATERIALIZED (' . $segment . '),
+                  joignables AS MATERIALIZED (
+                    SELECT contacts.company_id, count(*) AS n, bool_or(segment.generique) AS generique FROM contacts JOIN segment ON segment.id = contacts.company_id
+                     WHERE contacts.deleted_at IS NULL
+                       AND contacts.email_status IN (' . implode(', ', array_fill(0, count($statuts), '?')) . ')
+                       AND ' . GardePresse::conditionContactsSql('contacts') . '
+                     GROUP BY contacts.company_id)
+             SELECT (SELECT count(*) FROM segment) AS fiches, (SELECT COALESCE(sum(n), 0) FROM joignables) AS personnes,
+                    (SELECT count(*) FROM segment WHERE generique) - (SELECT count(*) FROM joignables WHERE generique) AS generiques',
+            [...$valeurs, ...$statuts],
+        ));
 
-        return [
-            'companies' => $companies,
-            'contacts' => $contacts + $companyOnlyEmails,
-        ];
+        return ['companies' => (int) $n->fiches, 'contacts' => (int) $n->personnes + (int) $n->generiques];
+    }
+
+    /**
+     * Toute lecture d'un segment ENTIER passe par ici : à plusieurs processus, avec la place pour l'ensemble des fermées, et en un seul
+     * passage si une étiquette répandue est citée.
+     *
+     * @template T
+     *
+     * @param  array<mixed>  $criteria
+     * @param  \Closure(): T  $lecture
+     * @return T
+     */
+    public static function lireSegment(array $criteria, \Closure $lecture): mixed
+    {
+        return LectureParIndex::avecEnsemble($lecture, parallele: true, enUnPassage: self::etiquetteRepandue($criteria));
+    }
+
+    /**
+     * Les premières fiches d'un segment peut-être immense, sans ordre. Au fil de l'eau, sauf étiquette répandue : la suivre fiche par fiche
+     * coûte plus qu'un passage (0,4 s au lieu de 2,1 à 600 000 fiches, 0,8 au lieu de 3,1 à 3 millions).
+     *
+     * @template T
+     *
+     * @param  array<mixed>  $criteria
+     * @param  \Closure(): T  $lecture
+     * @return T
+     */
+    public static function lireDebutDeSegment(array $criteria, \Closure $lecture): mixed
+    {
+        return self::etiquetteRepandue($criteria)
+            ? LectureParIndex::avecEnsemble($lecture, parallele: true, enUnPassage: true)
+            : LectureParIndex::auFilDeLEau($lecture);
+    }
+
+    /** Fiches lues une à une par leur clé, au plus : au-delà, un seul passage sur la table coûte moins (mesuré : 0,7 s contre 4,8 s à 360 000). */
+    private const FICHES_UNE_A_UNE = 50_000;
+
+    /**
+     * Une étiquette citée est-elle posée sur plus de fiches que cela ? PostgreSQL ne le sait pas : sous la sécurité par espace il la croit
+     * 200 fois plus rare, statistiques posées ou non pour une étiquette nommée par son slug. Compté jusqu'à la limite, jamais au-delà.
+     *
+     * @param  array<mixed>  $criteria
+     */
+    private static function etiquetteRepandue(array $criteria): bool
+    {
+        $slugs = [];
+        foreach (self::BLOCS as $bloc) {
+            foreach (is_array($criteria[$bloc] ?? null) ? $criteria[$bloc] : [] as $cond) {
+                if (is_array($cond) && ($cond['field'] ?? null) === 'tags') {
+                    array_push($slugs, ...array_filter((array) ($cond['value'] ?? []), is_string(...)));
+                }
+            }
+        }
+        if ($slugs === []) {
+            return false;
+        }
+
+        return (int) DB::scalar(
+            'SELECT count(*) FROM (SELECT 1 FROM company_tag WHERE tag_id = ANY(ARRAY(SELECT id FROM tags WHERE slug IN ('
+            . implode(', ', array_fill(0, count($slugs), '?')) . '))) LIMIT ' . (self::FICHES_UNE_A_UNE + 1) . ') lues',
+            $slugs,
+        ) > self::FICHES_UNE_A_UNE;
+    }
+
+    /**
+     * Un segment, pour l'écrire dans une requête plus grande : son SQL et ses valeurs.
+     *
+     * @param  Builder<Model>  $segment
+     * @return array{0: string, 1: array<int, mixed>}
+     */
+    private static function enSql(Builder $segment): array
+    {
+        $base = $segment->toBase();
+
+        return [$base->toSql(), $base->getBindings()];
     }
 
     /**
@@ -416,9 +490,12 @@ class AudienceBuilderService
         Log::info('Audience refresh start', ['audience_id' => $audience->id]);
 
         $query = $this->buildQuery($audience->workspace_id, $audience->criteria ?? []);
-        $total = (clone $query)->count();
         // Avant le verrou et le vidage : un délai SQL dépassé ici laisse l'ancienne composition intacte.
-        $bornes = $total > self::seuilLot() ? $this->bornes($query, self::tailleLot()) : null;
+        [$total, $bornes] = self::lireSegment($audience->criteria ?? [], function () use ($query): array {
+            $total = (clone $query)->count();
+
+            return [$total, $total > self::seuilLot() ? $this->bornes($query, self::tailleLot()) : null];
+        });
 
         // Un seul calcul à la fois entre le vidage et la création du lot : un second clic attend, puis voit ce lot et l'annule. Verrou de
         // SESSION : il doit couvrir l'envoi en file, fait hors transaction ; il se rend seul si le processus meurt.
@@ -634,8 +711,8 @@ class AudienceBuilderService
      */
     private function completer(EmailAudience $audience): void
     {
-        $fiches = $this->buildQuery($audience->workspace_id, $audience->criteria ?? [])->select('companies.id')->toBase();
-        $manquantes = DB::select("SELECT f.id FROM ({$fiches->toSql()}) f EXCEPT SELECT company_id FROM audience_members WHERE audience_id = ?", [...$fiches->getBindings(), $audience->id]);
+        [$fiches, $valeurs] = self::enSql($this->buildQuery($audience->workspace_id, $audience->criteria ?? [])->select('companies.id'));
+        $manquantes = self::lireSegment($audience->criteria ?? [], static fn (): array => DB::select("SELECT f.id FROM ({$fiches}) f EXCEPT SELECT company_id FROM audience_members WHERE audience_id = ?", [...$valeurs, $audience->id]));
         foreach (array_chunk($manquantes, self::REFRESH_CHUNK_SIZE) as $lignes) {
             $this->insererMembres($this->lignesMembres($audience, array_map(intval(...), array_column($lignes, 'id'))));
         }
@@ -893,9 +970,7 @@ class AudienceBuilderService
         // 🔴 CLIENT DE LA CONSOLE (synchro du dossier client, garde-fou (h),
         // relecture #341) : n'entre dans AUCUNE audience, même par une liste
         // manuelle exigée — la seule porte qui lève les autres protections.
-        // Posé ici, hors de tout `orWhere`.
-        $query->whereRaw('NOT EXISTS (SELECT 1 FROM company_tag cc_ct JOIN tags cc_t ON cc_t.id = cc_ct.tag_id'
-            . ' WHERE cc_ct.company_id = companies.id AND cc_t.slug = ?)', [FichesProtegees::TAG_CONSOLE_CLIENT]);
+        // Exclu ci-dessous, dans les trois cas.
 
         // Une liste manuelle citée doit exister, vivante, dans CET espace.
         $listes = self::listesCitees($criteria);
@@ -906,32 +981,36 @@ class AudienceBuilderService
             );
         }
 
+        // UNE seule exclusion, hors de tout `orWhere`. Cas ordinaire : `TAGS`, qui contient le client de la console et la presse.
+        // Liste manuelle exigée : ces deux-là restent fermés, les autres étiquettes ont leur porte ci-dessous. Audience presse : le
+        // client de la console seul.
+        $presse = self::estAudiencePresse($criteria);
+        FichesProtegees::exclureDuSegment($query, match (true) {
+            $presse => [FichesProtegees::TAG_CONSOLE_CLIENT],
+            $listes['exigees'] !== [] => [FichesProtegees::TAG_CONSOLE_CLIENT, FichesProtegees::TAG_PRESSE],
+            default => FichesProtegees::TAGS,
+        });
+
         // Les fiches protégées n'entrent dans AUCUNE audience : les écrire
         // passera par un flux dédié, décidé par Will — jamais par une audience
         // générale où le triage les aurait rangées (`ready_for_outreach`).
         // Seule porte : être membre d'une liste manuelle EXIGÉE (bloc `all`),
         // c'est-à-dire choisie à la main (cf. `CHAMP_LISTE_MANUELLE`).
-        if (self::estAudiencePresse($criteria)) {
+        if ($presse) {
             // AUDIENCE PRESSE : la presse harmonisée, et SEULEMENT elle (le
             // critère `segment` pose le tag, `buildPositive`) — jamais une
             // fiche « média possible », restée prospect. C'est la seule porte
             // par laquelle une fiche de presse entre dans une audience.
             $query->whereRaw('NOT EXISTS (SELECT 1 FROM company_tag mp_ct JOIN tags mp_t ON mp_t.id = mp_ct.tag_id'
                 . " WHERE mp_ct.company_id = companies.id AND mp_t.slug LIKE 'media-possible:%')");
-        } elseif ($listes['exigees'] === []) {
-            FichesProtegees::exclure($query);
-            GardePresse::exclure($query);
-        } else {
+        } elseif ($listes['exigees'] !== []) {
             $exigees = $listes['exigees'];
             $query->where(function (Builder $q) use ($exigees): void {
                 FichesProtegees::exclure($q);
                 $q->orWhereIn('companies.id', ListesManuelles::organisationsMembres($exigees));
             });
-            // Et la presse harmonisée, par SA garde (`GardePresse`), HORS de
-            // la porte ci-dessus : être membre d'une liste manuelle exigée
-            // lève la protection générale, JAMAIS celle de la presse (qui
-            // n'entre que par une audience presse ou son segment).
-            GardePresse::exclure($query);
+            // La presse harmonisée reste HORS de cette porte (exclusion ci-dessus) : être membre d'une liste manuelle exigée lève la
+            // protection générale, JAMAIS celle de la presse (qui n'entre que par une audience presse ou son segment).
         }
 
         $all = $criteria['all'] ?? [];

@@ -98,7 +98,7 @@ echo "== controles passes ($([[ $REEL == 1 ]] && echo reel || echo 'a blanc')) :
 
 # --- 4. Socle : l'installateur K3 (pare-feu, WireGuard d'administration, KumoMTA, DKIM-lua).
 if [[ $REEL == 1 ]]; then
-  AXION_VALEURS="$VALEURS" bash "$SRC/installer.sh" --oui
+  AXION_VALEURS="$VALEURS" bash "$SRC/installer.sh" --oui --reconstruction
 else
   echo "+ installer.sh --oui (a blanc : non lance ici ; lancer ./installer.sh sans option pour sa propre repetition)"
 fi

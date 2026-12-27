@@ -225,6 +225,69 @@ final class KumoHttpTest extends TestCase
         $this->assertCount(0, $this->requetes());
     }
 
+    public function test_reprise_d_un_arret_durable_exige_une_reponse_du_moteur_et_leve_une_suspension_jamais_notee(): void
+    {
+        try {
+            (new KumoHttp('http://127.0.0.1:1', $this->stockage, $this->sources()))->executer(self::WS_A, 'reprise', ['accord' => true]);
+            $this->fail('moteur muet : aucun accord');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('kumo_injoignable', $e->getMessage());
+        }
+        $k = $this->demarrer();
+        file_put_contents($this->journal.'.susp', json_encode([self::WS_A.'.ip-1.192-0-2-1' => 'perdue', self::WS_B.'.ip-1.192-0-2-1' => 'de-b']));
+        $this->stockage->noterSuspension(self::WS_A, 'oubliee-au-redemarrage'); // 404
+        $this->assertSame(['levees' => 2], $k->executer(self::WS_A, 'reprise', ['accord' => true]));
+        $this->assertSame([self::WS_B.'.ip-1.192-0-2-1' => 'de-b'], json_decode((string) file_get_contents($this->journal.'.susp'), true));
+        $this->assertSame(['DELETE', 'GET', 'DELETE'], array_column($this->requetes(), 'methode'));
+    }
+
+    public function test_reprise_d_un_arret_durable_lit_toujours_la_liste_du_moteur(): void
+    {
+        $k = $this->demarrer();
+        $k->executer(self::WS_A, 'pause', []); // notée, et connue du moteur
+        $susp = json_decode((string) file_get_contents($this->journal.'.susp'), true);
+        file_put_contents($this->journal.'.susp', json_encode($susp + [self::WS_A.'.ip-2.192-0-2-2' => 'autre-source']));
+        $k->executer(self::WS_A, 'reprise', ['accord' => true]);
+        $this->assertSame([], $this->suspensionsDuMoteur());
+    }
+
+    public function test_un_200_au_corps_illisible_n_est_pas_un_accord(): void
+    {
+        $k = $this->demarrer('illisible');
+        try {
+            $k->executer(self::WS_A, 'injecter', ['mail_from' => 'a@example.test', 'rcpt_to' => 'b@example.test', 'message' => "Subject: x\r\n\r\nhi", 'id_injection' => self::INJ, 'source' => 'ip-1', 'ip' => '192.0.2.1']);
+            $this->fail('jamais « accepté »');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('issue_incertaine', $e->getMessage()); // le moteur a peut-être le message : ni rendu, ni renvoyé
+        }
+        $this->stockage->noterSuspension(self::WS_A, 'notee');
+        $this->assertSame(['levees' => 1], $k->executer(self::WS_A, 'reprise', [])); // le vrai moteur ne rend pas de JSON à une levée : son 200 fait foi
+        try {
+            $k->executer(self::WS_A, 'reprise', ['accord' => true]);
+            $this->fail('liste illisible : pas d’accord');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('kumo_reponse_illisible', $e->getMessage());
+        }
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function listesFausses(): iterable
+    {
+        yield 'vide' => [''];
+        yield 'texte' => ['<html>'];
+        yield 'coupee' => ['[{"id":'];
+        yield 'objet' => ['{}'];
+        yield 'nul' => ['null'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('listesFausses')]
+    public function test_liste_des_suspensions_illisible_pas_de_reprise(string $corps): void
+    {
+        $k = $this->demarrer('liste:'.$corps);
+        $this->expectException(\RuntimeException::class);
+        $k->executer(self::WS_A, 'reprise', ['accord' => true]);
+    }
+
     public function test_reprise_de_b_ne_leve_pas_la_suspension_de_a(): void
     {
         $k = $this->demarrer();

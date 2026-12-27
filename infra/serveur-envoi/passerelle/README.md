@@ -50,6 +50,15 @@ Les clés naissent dans `/var/lib/passerelle/dkim/<domaine>/` (`0700`, clés `06
 `dkim/generer-dkim.sh`. KumoMTA ne lit pas ce dossier : root les pose avec `dkim/poser-dkim-console.sh` (RUNBOOK, « DKIM (K5) »). Autres chemins, pour
 un essai : `PASSERELLE_DKIM` et `PASSERELLE_DKIM_DOMAINES`.
 
+## Arrêt durable (« Tout arrêter »)
+`src/Arret.php` écrit `/var/lib/axion-arret/etat` (`PASSERELLE_ARRET` pour un essai), lu par `kumomta/arret.lua` avec les mêmes règles ; exploitation : `../RUNBOOK.md`.
+La base donne l'ordre (`arrets_ordre`, ajout seul) : une pause prend un rang à chaque exécution, une reprise garde celui de sa première réception et ne
+lève que les pauses d'avant, sinon **409** `reprise_depassee`. Double d'une commande déjà réussie : même réponse, sans effet. Pause ou reprise en cours sur le
+même espace : la reprise attend puis rend 503 `commande_en_cours` ; la pause suspend quand même, puis rend 502 pour être renvoyée. `GET /v1/sante` réécrit
+un fichier en retard sur la base et n'ouvre jamais rien.
+Après un redémarrage du moteur, ses suspensions sont inconnues (404) : la reprise demande alors la liste (`GET /api/admin/suspend/v1`) et lève celles
+de l'espace. Forme de liste inattendue : 502, l'arrêt reste.
+
 ## Tests
 ```bash
 cd infra/serveur-envoi/passerelle && composer install && vendor/bin/phpunit

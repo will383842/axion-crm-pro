@@ -11,6 +11,7 @@ use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Pharmacies\TelephonesFiness;
 use App\Crm\Presse\ClassementMedia;
 use App\Crm\Presse\DoublonsPresse;
 use App\Crm\Presse\SiteMedia;
@@ -1208,6 +1209,11 @@ final class FusionFiches
         $journal = [];
         foreach (['field_origins', 'field_origins_at'] as $marques) {
             $posee = OriginesDesChamps::decoder($absorbee->{$marques} ?? null)[$col] ?? null;
+            // Un numéro FINESS n'est noté que dans `metadata`, qui ne suit pas la recopie : la marque le dit.
+            if ($posee === null && $col === 'phone' && $marques === 'field_origins'
+                && str_starts_with((string) (json_decode((string) ($absorbee->metadata ?? ''), true)['telephone_source'] ?? ''), TelephonesFiness::SOURCE)) {
+                $posee = TelephonesFiness::SOURCE;
+            }
             if ($posee === null) {
                 continue;
             }

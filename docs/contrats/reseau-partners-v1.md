@@ -173,6 +173,8 @@ de l'administration) ; adresse, code postal ou ville dont la fiche ne dit pas d'
 marquer) ; fiche protégée ; numéro opposé, reçu ou en place ; organisation opposée (rien n'y est remplacé). Une valeur déjà
 refusée pour ce champ n'est ni reproposée ni appliquée ; une valeur écartée par une demande d'effacement n'est jamais appliquée.
 La même valeur déjà en attente pour un apporteur est acceptée à la réception.
+Une valeur identique déjà en attente d'une **autre** origine garde sa validation : rien n'est écrit, la réponse est
+`entreprise_rapprochee:0_rempli_0_proposee`.
 
 ### Champs
 

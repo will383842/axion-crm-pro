@@ -233,6 +233,19 @@ test('la marque de provenance suit la valeur recopiée : une saisie à la main r
         ->and($marques('field_origins_at'))->not->toHaveKey('phone');
 });
 
+test('un numéro FINESS sans marque de champ est marqué à la recopie, et l annulation reprend la marque', function () {
+    DB::table('companies')->where('id', $this->absorbee)->update(['metadata' => '{"telephone_source":"finess_ej"}']);
+    $marques = fn (): array => (array) json_decode((string) DB::table('companies')->where('id', $this->garde)->value('field_origins'), true);
+
+    $fusion = dfFusionner($this->ws, $this->garde, $this->absorbee);
+
+    expect($marques())->toMatchArray(['phone' => 'finess']);
+
+    dfAnnuler($this->ws, $fusion);
+
+    expect($marques())->not->toHaveKey('phone');
+});
+
 test('l annulation remet la base EXACTEMENT dans son état d avant', function () {
     $avant = dfPhoto($this->ws);
     $fusion = dfFusionner($this->ws, $this->garde, $this->absorbee, FusionFiches::MODE_MANUEL, $this->paire);

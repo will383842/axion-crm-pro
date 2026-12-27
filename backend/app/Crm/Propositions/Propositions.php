@@ -713,13 +713,15 @@ final class Propositions
             return false;
         }
         $origine = self::origines($fiche->field_origins ?? null)[$champ] ?? null;
+        $metadata = self::origines($fiche->metadata ?? null);
         if (in_array($champ, ['address', 'postcode', 'city'], true)) {
-            return ! in_array($origine, self::MARQUES_NON_OFFICIELLES, true);
+            // `metadata.siret` : l'INSEE a pu réécrire une valeur `collected` / `scraped` sans changer sa marque.
+            return ! in_array($origine, self::MARQUES_NON_OFFICIELLES, true)
+                || (in_array($origine, ['collected', 'scraped'], true) && array_key_exists('siret', $metadata));
         }
         if ($origine !== null) {
             return in_array($origine, self::ORIGINES_SAISIES_OU_OFFICIELLES, true);
         }
-        $metadata = self::origines($fiche->metadata ?? null);
 
         return $champ === 'phone' && str_starts_with((string) ($metadata['telephone_source'] ?? ''), TelephonesFiness::SOURCE);
     }

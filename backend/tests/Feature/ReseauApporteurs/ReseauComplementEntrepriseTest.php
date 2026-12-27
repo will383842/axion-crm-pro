@@ -500,3 +500,15 @@ test('UNE VALIDATION : un numéro EN PLACE opposé n’est pas remplacé automat
     expect(DB::table('companies')->where('id', $id)->value('phone'))->toBe('0199000001')
         ->and(DB::table('propositions_champs')->value('statut'))->toBe('en_attente');
 });
+
+test('UNE VALIDATION : une adresse collectée sur une fiche réécrite par l’INSEE reste en attente', function (string $marque, array $metadata, bool $appliquee) {
+    $id = cplEntreprise(['city' => 'Lyon', 'field_origins' => json_encode(['city' => $marque]), 'metadata' => json_encode((object) $metadata)]);
+
+    cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:' . ($appliquee ? '1_rempli_0' : '0_rempli_1') . '_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('city'))->toBe($appliquee ? 'Paris' : 'Lyon');
+})->with([
+    'collected, SIRET INSEE' => ['collected', ['siret' => '12345678900012'], false],
+    'scraped, SIRET INSEE' => ['scraped', ['siret' => '12345678900012'], false],
+    'collected, sans SIRET' => ['collected', [], true],
+]);

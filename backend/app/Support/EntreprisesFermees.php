@@ -63,11 +63,8 @@ final class EntreprisesFermees
 
     public const COLONNE = 'insee_ferme_le';
 
-    /** Lignes à parcourir au-delà desquelles lire une fois toutes les fermées coûte moins que relire chaque fiche. */
+    /** Contacts parcourus DANS L'ORDRE DE L'INDEX au-delà desquels lire une fois toutes les fermées coûte moins que relire chaque fiche. */
     public const SEUIL_ENSEMBLE = 10_000;
-
-    /** Le même seuil quand la liste est filtrée ou triée : le plan n'y est pas tenu, chaque fiche pourrait être relue. */
-    public const SEUIL_ENSEMBLE_FILTREE = 2_500;
 
     /**
      * Le mode demandé. Toute valeur inconnue (ou absente) vaut « masquer » :
@@ -141,22 +138,26 @@ final class EntreprisesFermees
      * La même condition pour une PAGE de contacts, sous une forme que PostgreSQL ne peut pas changer en jointure. Il croit
      * les fermées 200 fois moins nombreuses qu'elles ne sont et comparait chaque contact à CHACUNE d'elles.
      *
-     *  - `$parcourues` petit : la fiche de chaque contact parcouru est lue par sa clé primaire ;
-     *  - au-delà de `$seuil` : les fermées sont lues UNE fois (index partiel), puis chaque contact est cherché dans cet
-     *    ensemble. `company_id` et `companies.id` ne sont jamais nuls : `NOT IN` dit exactement `NOT EXISTS`.
+     *  - par défaut (`$parcourues` nul : liste filtrée ou triée) les fermées sont lues UNE fois (index partiel), puis chaque
+     *    contact est cherché dans cet ensemble. On ne sait pas combien de contacts seront parcourus : bien plus que la page,
+     *    même la première, quand il faut filtrer ou trier avant de couper ;
+     *  - lecture tenue dans l'ordre de l'index : `$parcourues` contacts, à quelques fermées près. Tant qu'ils sont peu
+     *    nombreux, la fiche de chacun est lue par sa clé primaire.
+     *
+     * `company_id` et `companies.id` ne sont jamais nuls : `NOT IN` dit exactement `NOT EXISTS`.
      *
      * @template T of Builder|EloquentBuilder|SpatieQueryBuilder
      *
      * @param  T  $requete
      * @return T
      */
-    public static function appliquerAPageDeContacts(Builder|EloquentBuilder|SpatieQueryBuilder $requete, string $mode, int $parcourues, int $seuil): Builder|EloquentBuilder|SpatieQueryBuilder
+    public static function appliquerAPageDeContacts(Builder|EloquentBuilder|SpatieQueryBuilder $requete, string $mode, ?int $parcourues = null): Builder|EloquentBuilder|SpatieQueryBuilder
     {
         if ($mode !== self::MASQUER) {
             return self::appliquerAuxContacts($requete, $mode);
         }
 
-        $requete->whereRaw($parcourues > $seuil
+        $requete->whereRaw($parcourues === null || $parcourues > self::SEUIL_ENSEMBLE
             ? 'contacts.company_id NOT IN (SELECT fe_c.id FROM companies fe_c WHERE fe_c.' . self::COLONNE . ' IS NOT NULL)'
             : '(SELECT fe_c.' . self::COLONNE . ' FROM companies fe_c WHERE fe_c.id = contacts.company_id) IS NULL');
 

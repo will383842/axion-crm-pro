@@ -19,8 +19,11 @@ import {
 } from '@/components/ui';
 import { api } from '@/lib/api';
 import { refuserDegrade, relireSiBesoin, totalARelire, type MetaDatee } from '@/lib/lecture';
+import { Pagination } from '@/features/companies/components/Pagination';
 import { usePaysOptions } from '@/features/companies/pays';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
+import { useAttente } from '@/hooks/useAttente';
+import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
 import { JOIGNABILITE_OPTIONS, PROSPECTION_STATUS_OPTIONS } from '@/lib/prospection-referentiels';
 import { JOIGNABILITES } from '@/lib/referentiels.generated';
 import { BadgeOpposee } from '@/features/crm-console/BadgeOpposee';
@@ -52,7 +55,14 @@ interface Contact {
 interface ContactsResponse {
   data: Contact[];
   /** `total: null` = pas encore compté : la page est là, le nombre arrive après. */
-  meta: MetaDatee & { degraded?: boolean };
+  meta: MetaDatee & {
+    degraded?: boolean;
+    /** `null` tant que le total est inconnu ; `suite` dit alors s'il y a une page de plus. */
+    last_page?: number | null;
+    suite?: boolean;
+  };
+  /** Posé par l'écran sur une page gardée d'un AUTRE filtre : ni son total ni son nombre de pages ne valent ici. */
+  autre_filtre?: boolean;
 }
 
 const EMAIL_STATUS_OPTIONS: Array<{ value: string; label: string }> = [
@@ -107,17 +117,24 @@ function libelleJoignabilite(code: string): string {
   return JOIGNABILITES.find((j) => j.code === code)?.libelle ?? code;
 }
 
+const FILTRES_PERMIS = {
+  statut_email: EMAIL_STATUS_OPTIONS.map((o) => o.value),
+  prospection: PROSPECTION_STATUS_OPTIONS.map((o) => o.value),
+  joignabilite: JOIGNABILITE_OPTIONS.map((o) => o.value),
+};
+
 const SELECT_CLS =
   'h-9 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
 
 export function ContactsListPage() {
-  const [emailStatus, setEmailStatus] = useState('');
-  const [country, setCountry] = useState('');
+  // La page et les filtres vivent dans l'adresse, comme sur Entreprises. Le nom cherché, lui, n'y va jamais (`prives`).
+  const { etat, page, filtrer, allerPage } = useEtatListe(
+    { statut_email: '', pays: '', prospection: '', joignabilite: '', recherche: '' },
+    { permis: FILTRES_PERMIS, prives: ['recherche'] },
+  );
+  const { statut_email: emailStatus, pays: country, prospection, joignabilite, recherche: search } = etat;
   const optionsPaysListe = usePaysOptions(country);
-  const [prospection, setProspection] = useState('');
-  const [joignabilite, setJoignabilite] = useState('');
   const idf = useId();
-  const [search, setSearch] = useState('');
   // G42-010 — anti-rebond de 300 ms AVANT la requete.
   //
   // Mesure du 2026-08-20 sur `/companies`, meme cablage (voir
@@ -131,10 +148,11 @@ export function ContactsListPage() {
   // (« seulement certains contacts »). Identifiants VISIBLES seulement.
   const [cochees, setCochees] = useState<Set<number>>(new Set());
 
+  const filtres = JSON.stringify([emailStatus, country, prospection, joignabilite, rechercheDifferee]);
   const { data, isLoading, isPlaceholderData, error, refetch } = useQuery<ContactsResponse>({
-    queryKey: ['contacts', emailStatus, country, prospection, joignabilite, rechercheDifferee],
+    queryKey: ['contacts', filtres, page],
     queryFn: async () => {
-      const params = new URLSearchParams({ per_page: '50' });
+      const params = new URLSearchParams({ page: String(page), per_page: '50' });
       if (emailStatus) params.set('filter[email_status]', emailStatus);
       if (country) params.set('filter[country_code]', country);
       if (prospection) params.set('filter[prospection_status]', prospection);
@@ -149,11 +167,16 @@ export function ContactsListPage() {
     // sans quoi chaque frappe vide l'écran. `isPlaceholderData` distingue alors
     // « on charge » de « c'est vraiment vide » — le défaut corrigé sur le hub
     // le même jour (#66), qui affichait « aucun contact » sur 4,29 M de fiches.
-    placeholderData: (previous) => previous,
+    placeholderData: (previous, avant) => previous && { ...previous, autre_filtre: avant?.queryKey[1] !== filtres },
     refetchInterval: (q) => relireSiBesoin(q, totalARelire(q.state.data?.meta)),
   });
 
-  const total = data?.meta.total;
+  const meta = data?.autre_filtre === true ? undefined : data?.meta;
+  const total = meta?.total;
+  // Total inconnu : « … » tant que l'écran le redemande, « — » quand il a renoncé ou que la lecture a échoué.
+  const totalAttendu = useAttente(['contacts', filtres, page]) && !(error !== null && data === undefined);
+  const lastPage = meta?.last_page ?? (meta?.suite === true ? page + 1 : page);
+  usePageBornee(page, isPlaceholderData ? undefined : (meta?.last_page ?? undefined), allerPage);
   const rows = data?.data ?? [];
   const hasFilter = Boolean(emailStatus || country || prospection || joignabilite || search);
 
@@ -164,7 +187,7 @@ export function ContactsListPage() {
         subtitle={
           <>
             <span className="font-semibold tabular-nums text-slate-700 dark:text-slate-200">
-              {typeof total === 'number' ? total.toLocaleString('fr-FR') : '…'}
+              {typeof total === 'number' ? total.toLocaleString('fr-FR') : totalAttendu ? '…' : '—'}
             </span>{' '}
             décideurs identifiés
           </>
@@ -178,7 +201,7 @@ export function ContactsListPage() {
               <SearchInput
                 label="Rechercher un contact par nom de famille"
                 value={search}
-                onChange={setSearch}
+                onChange={(recherche) => filtrer({ recherche })}
                 placeholder="Nom de famille…"
                 className="w-72"
               />
@@ -186,7 +209,7 @@ export function ContactsListPage() {
             <Champ label="Statut de l’e-mail" htmlFor={`${idf}-email`}>
               <select
                 value={emailStatus}
-                onChange={(e) => setEmailStatus(e.target.value)}
+                onChange={(e) => filtrer({ statut_email: e.target.value })}
                 id={`${idf}-email`}
                 className="h-9 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
               >
@@ -204,7 +227,7 @@ export function ContactsListPage() {
             <Champ label="Pays" htmlFor={`${idf}-pays`}>
               <select
                 value={country}
-                onChange={(e) => setCountry(e.target.value)}
+                onChange={(e) => filtrer({ pays: e.target.value })}
                 id={`${idf}-pays`}
                 className={SELECT_CLS}
               >
@@ -219,7 +242,7 @@ export function ContactsListPage() {
             <Champ label="Statut de prospection" htmlFor={`${idf}-prospection`}>
               <select
                 value={prospection}
-                onChange={(e) => setProspection(e.target.value)}
+                onChange={(e) => filtrer({ prospection: e.target.value })}
                 id={`${idf}-prospection`}
                 className={SELECT_CLS}
               >
@@ -234,7 +257,7 @@ export function ContactsListPage() {
             <Champ label="Joignabilité" htmlFor={`${idf}-joignabilite`}>
               <select
                 value={joignabilite}
-                onChange={(e) => setJoignabilite(e.target.value)}
+                onChange={(e) => filtrer({ joignabilite: e.target.value })}
                 id={`${idf}-joignabilite`}
                 className={SELECT_CLS}
               >
@@ -257,9 +280,11 @@ export function ContactsListPage() {
       ) : rows.length === 0 ? (
         <EmptyState
           icon={<UserCircle2 className="h-10 w-10" />}
-          title="Aucun contact"
+          title={page > 1 ? 'Cette page est vide' : 'Aucun contact'}
           description={
-            hasFilter
+            page > 1
+              ? 'La liste s’arrête avant cette page : revenez à la page précédente.'
+              : hasFilter
               ? 'Aucun résultat avec ces filtres.'
               : 'Aucun contact pour l’instant.'
           }
@@ -416,6 +441,8 @@ export function ContactsListPage() {
           </TableScroll>
         </Card>
       )}
+
+      <Pagination page={page} lastPage={lastPage} total={total ?? undefined} inconnu={typeof meta?.last_page !== 'number'} onChange={allerPage} />
     </div>
   );
 }

@@ -72,7 +72,7 @@ function plPlan(string $table, callable $appel): string
     DB::listen(static function (QueryExecuted $q) use (&$plan, &$releve, $table): void {
         if (! $releve && str_contains($q->sql, 'from "' . $table . '"') && preg_match('/order by .* desc limit/', $q->sql) === 1) {
             $releve = true;
-            $plan = implode("\n", array_column(DB::select('EXPLAIN ' . $q->sql, $q->bindings), 'QUERY PLAN'));
+            $plan = implode("\n", array_column(DB::select('EXPLAIN ' . $q->sql, $q->bindings), 'QUERY PLAN')) . "\njit=" . DB::scalar('SHOW jit');
         }
     });
     $appel();
@@ -103,7 +103,7 @@ test('contacts : la page suit l’index sans trier, et ne compare jamais un cont
     plJeu($this->espace, $this->autre, 60);
     $plan = plPlan('contacts', fn () => $this->getJson("/api/v1/contacts?per_page=100&page={$page}&fermees={$fermees}")->assertOk());
 
-    expect($plan)->toContain('idx_contacts_ws_id_desc')->not->toContain('Sort')->not->toContain('Seq Scan on contacts')->not->toContain('Anti Join');
+    expect($plan)->toContain('idx_contacts_ws_id_desc')->not->toContain('Sort')->not->toContain('Seq Scan on contacts')->not->toContain('Anti Join')->toContain('jit=off');
     // Les réglages de cette lecture ne débordent pas sur les suivantes.
     expect(DB::scalar('SHOW enable_sort') . DB::scalar('SHOW enable_seqscan') . DB::scalar('SHOW enable_bitmapscan'))->toBe('ononon');
 })->with([[1, ''], [60, ''], [150, ''], [150, 'inclure']]);
@@ -149,4 +149,38 @@ test('contacts : un comptage trop long laisse partir la page, total inconnu et j
     WorkspaceContext::clear();
     app(DeferredCallbackCollection::class)->invoke();
     $this->getJson('/api/v1/contacts?per_page=10')->assertJsonPath('meta.total', count($attendus));
+});
+
+test('contacts : filtrée ou triée, la page 1 lit les fermées une seule fois, jamais la fiche de chaque contact parcouru', function (string $demande) {
+    plJeu($this->espace, $this->autre, 60);
+    // Le défaut ne se voit pas aux lignes rendues : la fiche était relue pour chaque contact qui passe le filtre, avant le tri.
+    $plan = plPlan('contacts', fn () => $this->getJson('/api/v1/contacts?per_page=50&page=1&' . $demande)->assertOk()->assertJsonMissingPath('meta.degraded'));
+
+    expect($plan)->toContain('hashed SubPlan')->not->toContain('Anti Join')->toContain('jit=off');
+    expect(DB::scalar('SHOW jit'))->toBe('on');
+})->with([
+    'joignabilité' => 'filter[joignabilite]=sans_contact', 'pays' => 'filter[country_code]=FR', 'tri par nom' => 'sort=last_name',
+    'tri par date' => 'sort=-created_at', 'filtre et tri' => 'filter[joignabilite]=sans_contact&sort=email_score',
+]);
+
+test('contacts : triés sur une valeur que beaucoup partagent, aucune ligne répétée ni sautée d’une page à l’autre', function (string $tri) {
+    plJeu($this->espace, $this->autre, 300);
+    DB::table('contacts')->update(['last_name' => 'Homonyme', 'email_score' => 50, 'created_at' => '2026-01-01 00:00:00']);
+    $lus = [];
+    foreach (range(1, 9) as $page) {
+        $lus = [...$lus, ...array_column($this->getJson("/api/v1/contacts?per_page=25&page={$page}&sort={$tri}")->json('data'), 'id')];
+    }
+
+    expect($lus)->toBe(plAttendus($this->espace));
+})->with(['last_name', '-email_score', 'created_at']);
+
+test('entreprises : une lecture ratée se dit, avec la vraie page et un total inconnu', function () {
+    DB::connection()->beforeExecuting(static function (string $sql): void {
+        if (str_starts_with($sql, 'select "companies"."id"')) {
+            throw new RuntimeException('panne inventée');
+        }
+    });
+
+    $r = $this->getJson('/api/v1/companies?per_page=10&page=7&vue=liste')->assertOk()->assertJsonPath('degraded', true);
+    expect($r->json('meta'))->toBe(['total' => null, 'per_page' => 10, 'current_page' => 7, 'last_page' => null, 'degraded' => true]);
 });

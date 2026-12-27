@@ -106,6 +106,9 @@ class CompaniesController extends ApiController
             ]);
         }
 
+        $brutPage = $r->query('page');
+        $numero = is_numeric($brutPage) ? min(1_000_000, max(1, (int) $brutPage)) : 1;
+
         try {
             // Les méthodes de `QueryBuilder` (allowedSorts/defaultSort) AVANT
             // le `where` Eloquent : l'ordre inverse perd le type et le scope
@@ -147,8 +150,6 @@ class CompaniesController extends ApiController
             $compte = EntreprisesFermees::totalDate($base, $fermees, $workspaceId);
             EntreprisesFermees::appliquer($query, $fermees);
 
-            $brutPage = $r->query('page');
-            $numero = is_numeric($brutPage) ? min(1_000_000, max(1, (int) $brutPage)) : 1;
             $debut = ($numero - 1) * $perPage;
             $query->offset($debut)->limit($perPage + 1);
             // Sans filtre, dans l'ordre par défaut : suivre l'index du score, sinon PostgreSQL lit et trie toute la table dès
@@ -191,8 +192,8 @@ class CompaniesController extends ApiController
 
             return $this->ok([
                 'data' => [],
-                // Lecture impossible : le total est inconnu, pas nul.
-                'meta' => ['total' => null, 'per_page' => $perPage, 'current_page' => 1, 'last_page' => 1],
+                // Lecture impossible : le total est inconnu, pas nul, et la page reste celle demandée (comme les contacts).
+                'meta' => ['total' => null, 'per_page' => $perPage, 'current_page' => $numero, 'last_page' => null, 'degraded' => true],
                 'degraded' => true,
             ]);
         }

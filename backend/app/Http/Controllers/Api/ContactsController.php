@@ -67,6 +67,11 @@ class ContactsController extends ApiController
                 // imposé un tri sur disque de 1,3 M de lignes pour en afficher
                 // 50 — le défaut mesuré à 6,4 s sur la liste entreprises.
                 ->defaultSort('-id');
+            // Des milliers de contacts ont le même nom, la même note ou la même date d'import : sans départage, une ligne pouvait
+            // revenir ou manquer d'une page à l'autre.
+            if ($r->filled('sort')) {
+                $qb->orderByDesc('contacts.id');
+            }
 
             // Fermées INSEE (27/10/2026) : le contact d'une fiche fermée est masqué par défaut (`fermees=inclure|seules`).
             // Le total est compté PAR DIFFÉRENCE, avant de poser la condition, DATÉ, et `null` tant qu'il n'est pas connu : la
@@ -79,10 +84,10 @@ class ContactsController extends ApiController
             // quand il sert l'ordre demandé ; puis ces seules lignes, remises dans le même ordre.
             $debut = ($numero - 1) * $perPage;
             $parIndex = ! $r->filled('filter') && ! $r->filled('sort') && $fermees !== EntreprisesFermees::SEULES;
-            EntreprisesFermees::appliquerAPageDeContacts($qb, $fermees, $debut + $perPage, $parIndex ? EntreprisesFermees::SEUIL_ENSEMBLE : EntreprisesFermees::SEUIL_ENSEMBLE_FILTREE);
+            EntreprisesFermees::appliquerAPageDeContacts($qb, $fermees, $parIndex ? $debut + $perPage : null);
             $qb->offset($debut)->limit($perPage + 1);
             $lire = static fn (): array => $qb->get(['contacts.id'])->map(static fn (Contact $c): int => $c->id)->values()->all();
-            $lues = $parIndex ? LectureParIndex::suivre($lire) : $lire();
+            $lues = $parIndex ? LectureParIndex::suivre($lire) : LectureParIndex::libre($lire);
             $meta = PageDeListe::meta($compte, $numero, $perPage, count($lues));
             if ($meta['total'] === null && $compte['total'] !== null) {
                 EntreprisesFermees::recompterContactsApres($baseTotal, $fermees, $workspaceId);

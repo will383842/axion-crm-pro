@@ -13,6 +13,9 @@ const REGISTRE: CritereApporteur[] = [
 ];
 
 const refus = (texte: string): string | null => /objectif|vous devez|il faut|minimum|prime/i.exec(texte)?.[0] ?? null;
+const OBJET_PAS_UNE_LIGNE = 'L’objet tient sur une seule ligne, sans tabulation ni autre caractère de contrôle.';
+/** Comme le serveur : ni caractère de contrôle, ni U+2028 / U+2029 (espaces de bord retirées avant). */
+const plusieursLignes = (objet: string): boolean => /[\p{Cc}\u2028\u2029]/u.test(objet.trim());
 const compter = (criteres: Criteres): number => Math.max(0, 24 - 8 * Object.keys(criteres).length);
 /** Comme le serveur : un critère sur les ventes demande une période. */
 const PERIODE_DEMANDEE = 'Une période (du, au) est demandée.';
@@ -40,13 +43,15 @@ export const handlers: HttpHandler[] = [
   }),
   http.post(api('/crm/reseau-segments/controle-contenu'), async ({ request }) => {
     await delai();
-    const { texte } = (await request.json()) as { texte?: string | null };
+    const { texte, champ } = (await request.json()) as { texte?: string | null; champ?: 'objet' };
+    if (champ === 'objet' && plusieursLignes(texte ?? '')) return HttpResponse.json({ data: { refus: 'caractère de contrôle', motif: OBJET_PAS_UNE_LIGNE } });
     return HttpResponse.json({ data: { refus: refus(texte ?? '') } });
   }),
   http.post(api('/crm/reseau-segments/validations'), async ({ request }) => {
     await delai();
     const { objet = '', texte = '', criteres = {}, periode } = (await request.json()) as { objet?: string; texte?: string; criteres?: Criteres; periode?: unknown };
     if (objet.trim() === '') return erreur(422, 'validation', 'L’objet de l’e-mail est obligatoire.');
+    if (plusieursLignes(objet)) return erreur(422, 'validation', OBJET_PAS_UNE_LIGNE);
     if (sansPeriode(criteres, periode)) return erreur(422, 'validation', PERIODE_DEMANDEE);
     const passage = refus(objet) ?? refus(texte);
     if (passage !== null) return erreur(422, 'validation', `Contenu refusé (« ${passage} »).`);

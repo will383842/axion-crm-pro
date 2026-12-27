@@ -579,11 +579,93 @@ Ces plafonds se relèvent ENSEMBLE, chacun par décision écrite du responsable 
 rouge. Dans cet ordre :
 1. les limites du serveur d'envoi (`limites.json` : jour, heure, domaine, global), au moins égales à la cible, sinon le
    serveur met l'espace en pause ;
-2. `ENVOI_PLAFOND_JOUR`, `ENVOI_PLAFOND_GLOBAL_JOUR`, `ENVOI_PLAFOND_GLOBAL_BORNE` et le plafond dur de l'espace (300 tant
-   que rien n'est posé) ;
+2. le plafond dur de l'espace (300 tant que rien n'est posé : section suivante), **puis** `ENVOI_PLAFOND_JOUR`,
+   `ENVOI_PLAFOND_GLOBAL_JOUR` et `ENVOI_PLAFOND_GLOBAL_BORNE` ;
 3. `ENVOI_CHAUFFE_PALIER_MAX`.
 
 Retour arrière : remettre `ENVOI_CHAUFFE_PALIER_MAX=3` rend les plafonds d'origine. Les freins ne changent à aucun palier.
+
+## Changer le plafond dur quotidien d'un espace
+
+C'est le maximum de messages par jour et par espace que **la base** accepte (réglage `plafond.dur_max`) : 300 tant que
+rien n'est posé, ou si la valeur est illisible ; jamais plus de 5000. Il n'existe ni écran, ni route, ni commande
+`php artisan` : le rôle applicatif (`axion_app`) se voit refuser l'écriture par la base.
+
+**Qui** : le responsable du projet, seul, après sa décision écrite. Il faut un accès en root au serveur du CRM et le
+compte propriétaire de la base (`axion`). Aucun agent, aucun lot.
+
+**Ne jamais** : supprimer la ligne (pour revenir, on écrit `300`) ; désactiver ou retirer le déclencheur de garde ;
+donner au rôle applicatif des droits de propriétaire ; corriger à la main les compteurs du jour (`envoi_compteur_espace`)
+ou le journal ; poser `ENVOI_PLAFOND_JOUR` au-dessus de 300 **et** du plafond dur (plus **aucun** message ne part) ; noter
+un secret ou une adresse dans `qui`.
+
+### Lire la valeur actuelle
+
+```bash
+docker compose exec -T postgres psql -U axion -d axion_crm <<'SQL'
+SELECT w.id, w.name,
+       coalesce(d.valeur, '(aucune : 300)') AS plafond_dur, d.auteur, d.mis_a_jour_le,
+       coalesce(r.valeur, '(aucune)') AS reglage_prudence
+FROM workspaces w
+LEFT JOIN envoi_reglages d ON d.workspace_id = w.id AND d.cle = 'plafond.dur_max'
+LEFT JOIN envoi_reglages r ON r.workspace_id = w.id AND r.cle = 'regles.plafond_jour'
+WHERE w.deleted_at IS NULL ORDER BY w.name;
+SQL
+```
+
+Noter **hors dépôt** la ligne de l'espace visé avant de changer. `plafond_dur` seul ne suffit pas : le plafond réel est le
+plus petit de `ENVOI_PLAFOND_JOUR`, `reglage_prudence` (s'il y en a un) et `plafond_dur`, sans compter la montée en
+charge, le plafond global et les limites du serveur d'envoi. `reglage_prudence` se durcit à l'écran mais ne s'y relève
+pas : s'il est sous la cible, relever le plafond dur ne change rien (décision à part).
+
+### Changer (exemple : 500)
+
+Remplacer `<ID_ESPACE>` (colonne `id` ci-dessus), la valeur et l'auteur. Un seul geste écrit le réglage **et** la ligne
+de journal : les deux, ou rien.
+
+```bash
+docker compose exec -T postgres psql -U axion -d axion_crm -v ON_ERROR_STOP=1 \
+  -v ws='<ID_ESPACE>' -v valeur='500' -v qui='responsable du projet' <<'SQL'
+WITH avant AS (
+    SELECT valeur FROM envoi_reglages WHERE workspace_id = :'ws' AND cle = 'plafond.dur_max'
+), pose AS (
+    INSERT INTO envoi_reglages (workspace_id, cle, valeur, auteur)
+    SELECT :'ws'::uuid, 'plafond.dur_max', :'valeur', :'qui'
+    WHERE :'valeur' ~ '^([1-9][0-9]{0,2}|[1-4][0-9]{3}|5000)$'
+    ON CONFLICT (workspace_id, cle) DO UPDATE SET valeur = EXCLUDED.valeur, auteur = EXCLUDED.auteur, mis_a_jour_le = now()
+    RETURNING workspace_id, valeur, auteur
+)
+INSERT INTO envoi_journal_commandes (workspace_id, commande, auteur, details)
+SELECT workspace_id, 'plafond_dur_max', auteur, json_build_object('avant', (SELECT valeur FROM avant), 'apres', valeur)::text FROM pose;
+SQL
+```
+
+- Réponse attendue : `INSERT 0 1`. `INSERT 0 0` : valeur refusée (entier de 1 à 5000), **rien** n'est écrit. Une erreur
+  (espace inconnu, auteur vide) : rien n'est écrit non plus.
+- Effet immédiat, sans `recreer`. Les messages déjà comptés aujourd'hui restent comptés.
+- Si la cible dépasse 300, poser ensuite les variables `ENVOI_PLAFOND_*` (ordre : section précédente), puis `recreer`.
+
+### Contrôler
+
+Relancer la requête de lecture : `plafond_dur` porte la nouvelle valeur, avec l'auteur et l'heure. Puis le journal :
+
+```bash
+docker compose exec -T postgres psql -U axion -d axion_crm -v ws='<ID_ESPACE>' <<'SQL'
+SELECT cree_le, auteur, details FROM envoi_journal_commandes
+WHERE workspace_id = :'ws' AND commande = 'plafond_dur_max' ORDER BY id DESC LIMIT 5;
+SQL
+```
+
+**Trace** : la ligne de `envoi_reglages` ne garde que le dernier changement (`auteur`, `mis_a_jour_le`) ; l'histoire est
+dans `envoi_journal_commandes`, que la base interdit de modifier ou d'effacer. Elle n'y est que si l'on passe par la
+requête ci-dessus. Après une restauration de la base, relire la valeur : elle est revenue à celle de la sauvegarde.
+
+### Revenir en arrière
+
+1. Si `ENVOI_PLAFOND_JOUR` dépasse 300 et la valeur à remettre : le baisser d'abord, puis `recreer` (sinon plus rien ne
+   part).
+2. Rejouer la requête « Changer » avec la valeur notée avant ; s'il n'y en avait aucune, avec `300` (même effet).
+3. Contrôler comme ci-dessus.
 
 ## Revenir aux témoins (à tout moment)
 `php artisan envoi:temoins-on <ID_ESPACE> --auteur=<QUI> --motif="<10 à 500 caractères, sans adresse>"`

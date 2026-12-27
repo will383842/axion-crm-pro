@@ -412,6 +412,9 @@ final class AssistantCreation
                 || ! is_int($e['delai_jours'] ?? null) || $e['delai_jours'] < 0) {
                 throw ErreurCreation::invalide('validation', 'Chaque message de la séquence a son numéro, un message type et un délai en jours.');
             }
+            if ($i > 0 && $e['delai_jours'] < 1) {
+                throw ErreurCreation::invalide('validation', 'Une relance part au moins 1 jour ouvré après le message précédent. Rien n\'a été enregistré.');
+            }
         }
 
         return count($sequence);

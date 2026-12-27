@@ -535,6 +535,8 @@ export const handlers: HttpHandler[] = [
     if (le === null || Number.isNaN(le.getTime())) return erreur(422, 'date_invalide', 'Cette date n’est pas valide.');
     if (le.getTime() <= maintenant().getTime()) return erreur(422, 'date_passee', 'Choisissez une date à venir.');
     if (!GESTES_OUVERTS['date']!.includes(c.statut)) return erreur(409, 'statut_incompatible', 'La date de cette campagne ne peut plus changer.');
+    // Comme le serveur : 90 jours au plus.
+    if (le.getTime() > maintenant().getTime() + 90 * 86_400_000) return erreur(422, 'validation', 'La date doit tomber dans les 90 prochains jours.');
     return HttpResponse.json(suivi(demoDb.campagnes.modifier(c.id, { prochain_envoi_le: le.toISOString() })));
   }),
 ];

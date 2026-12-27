@@ -25,6 +25,22 @@ final class DateDepart
     }
 
     /**
+     * LA date de départ d'une campagne, seule lue par l'affichage, la préparation, le re-étalement et le séquenceur : celle du geste
+     * « Changer la date » (`envoi_prevu_le`) si elle existe, sinon celle de la saisie validée. null : aucune date, départ dès la validation.
+     *
+     * @param  \stdClass  $campagne  au moins `envoi_prevu_le` et `saisie`
+     */
+    public static function deCampagne(\stdClass $campagne): ?DateTimeImmutable
+    {
+        if ($campagne->envoi_prevu_le !== null) {
+            return new DateTimeImmutable((string) $campagne->envoi_prevu_le);
+        }
+        $contenu = (json_decode((string) $campagne->saisie, true) ?: [])['contenu'] ?? [];
+
+        return is_array($contenu) ? self::lire($contenu['debut_le'] ?? null) : null;
+    }
+
+    /**
      * Ce qui empêche de partir à cette date, à dire à la personne ; null si elle est à venir, absente, ou remplacée par un départ immédiat.
      *
      * @param  array<string, mixed>  $contenu

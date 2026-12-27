@@ -505,6 +505,7 @@ describe('6. autres fenêtres', () => {
   const ouvrirNouvelleFiche = async (handlers: HttpHandler[]) => {
     await monter(<ReponsesARattacherPage />, '/envoi/reponses/a-rattacher', [...handlers, ...reponses]);
     await userEvent.click((await screen.findAllByRole('button', { name: 'Créer une nouvelle fiche dans le CRM' }))[0]!);
+    await saisir('Prénom', 'ZZ'); // obligatoire (N13) : sans lui le bouton est grisé
     await userEvent.clear(fenetre().getByLabelText('Nom'));
     await saisir('Nom', 'ZZ');
     await cliquerDedans('Créer la fiche');

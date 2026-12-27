@@ -514,8 +514,13 @@ export const handlers: HttpHandler[] = [
 
   http.get(api('/envoi/brouillons/:id'), async ({ params }) => {
     await delai();
-    const b = lireBrouillon(String(params['id']));
-    return b ? HttpResponse.json(b) : erreur(404, 'non_trouve', 'Ce brouillon n’existe pas.');
+    const id = String(params['id']);
+    // Sur le serveur, brouillon et campagne ont le même identifiant : la démo retrouve aussi par campagne.
+    const parCampagne = zone().brouillons.filtrer((x) => x.campagne_id === id)[0];
+    const b = lireBrouillon(id) ?? (parCampagne ? lireBrouillon(parCampagne.id) : undefined);
+    if (!b) return erreur(404, 'non_trouve', 'Ce brouillon n’existe pas.');
+    // « À valider » : comme le serveur, on rouvre après la dernière étape faite, pas sur la dernière enregistrée.
+    return HttpResponse.json(b.statut === 'a_valider' ? { ...b, etape_courante: Math.min(5, Math.max(0, ...b.etapes_faites) + 1) } : b);
   }),
 
   http.put(api('/envoi/brouillons/:id/etapes/:etape'), async ({ params, request }) => {
@@ -534,6 +539,9 @@ export const handlers: HttpHandler[] = [
     if (JSON.stringify(corps.cible ?? null).includes('@')) return erreur(422, 'validation', 'La cible ne contient aucune adresse e-mail : choisissez une liste, un segment ou une étiquette.');
     if (etape === 2 && corps.sequence !== undefined && corps.sequence.length === 0) {
       return erreur(422, 'validation', 'Choisissez au moins un message.');
+    }
+    if (etape === 2 && corps.sequence?.some((s, i) => i > 0 && s.delai_jours < 1)) {
+      return erreur(422, 'validation', 'Une relance part au moins 1 jour ouvré après le message précédent. Rien n’a été enregistré.');
     }
     const contenu: ContenuEtape = { ...b.contenu, ...corps };
     // V2-36e : comme le serveur, public réseau et cible du CRM s'excluent ; `reseau: null` seul ne laisse aucune cible.

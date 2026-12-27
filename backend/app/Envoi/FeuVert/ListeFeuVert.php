@@ -244,6 +244,20 @@ class ListeFeuVert
     }
 
     /**
+     * ENVOYER L'ESSAI AUX TÉMOINS, avant comme après l'ouverture : codes des motifs de refus, vide = permis. Mode témoins allumé (ou drapeaux
+     * absents) : {@see self::motifsDeNePasEcrireAuxTemoins}. Mode éteint : {@see self::motifsDeNePasContinuer} en entier, sans aucune exception.
+     * Une lecture impossible lève : l'appelant n'envoie pas.
+     *
+     * @return list<string>
+     */
+    public function motifsDeNePasEssayer(string $ws): array
+    {
+        $mode = WorkspaceContext::run($ws, fn () => DB::table('envoi_drapeaux')->where('workspace_id', $ws)->value('mode_temoins'));
+
+        return $mode === null || (bool) $mode ? $this->motifsDeNePasEcrireAuxTemoins($ws) : $this->motifsDeNePasContinuer($ws);
+    }
+
+    /**
      * SORTIR du mode témoins (`envoi:temoins-off`, sous le verrou des décisions) : codes des motifs de refus, vide = sortie permise.
      * L'accord peut dater : les points des témoins (tout le groupe « temoins » du catalogue) doivent être ENCORE verts. Un feu vert déjà
      * en vigueur lors du dernier retour aux témoins ne vaut plus : en accorder un nouveau revérifie toutes les conditions.

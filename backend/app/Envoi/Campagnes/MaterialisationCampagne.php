@@ -74,7 +74,6 @@ final class MaterialisationCampagne
         if ($ligne !== null && $ligne->etat !== 'en_cours') {
             return $this->resultat($ligne, 0, $ligne->motif);
         }
-        $contenu = json_decode((string) $c->saisie, true)['contenu'] ?? [];
         if (RaisonBlocage::reglageNonApplique($c)) {
             throw new MaterialisationRefusee('reglage_non_applique', false, 'Plafond saisi : le transport ne l\'applique pas encore, la campagne reste programmée.');
         }
@@ -102,7 +101,7 @@ final class MaterialisationCampagne
             $this->bloquerOuCreer($ws, $id, $sequenceId, null);
         }
 
-        $debutLe = is_array($contenu) ? DateDepart::lire($contenu['debut_le'] ?? null) : null;
+        $debutLe = DateDepart::deCampagne($c);
         $depart = $debutLe !== null && $debutLe > $maintenant ? $debutLe : $maintenant;
         [$fenetre, $delai] = $this->plan($ws, $sequenceId);
         $auPlusTot = JoursOuvres::ajouter($depart, $delai);
@@ -147,7 +146,7 @@ final class MaterialisationCampagne
                     : new MaterialisationRefusee('lecture_impossible', true, $e->getMessage(), $e);
             }
             $lot = $this->trierParVerdict($ws, $lot, $maintenant, $sequenceExclue);
-            $inscrits += self::relancer(fn (): int => $this->ecrire($ws, $id, $sequenceId, $curseurLu, $lot, $fenetre, $maintenant, $auPlusTot, $p, $borne));
+            $inscrits += self::relancer(fn (): int => $this->ecrire($ws, $id, $sequenceId, $curseurLu, $lot, $fenetre, $maintenant, $auPlusTot, $p, $borne, $c->envoi_prevu_le));
             $ecrit = true;
         }
 
@@ -260,17 +259,20 @@ final class MaterialisationCampagne
      *
      * @param  array{domaine: string, quota: int}|null  $borne
      */
-    private function ecrire(string $ws, string $id, string $sequenceId, int $curseurLu, LotDestinataires $lot, FenetreHoraire $fenetre, DateTimeImmutable $maintenant, DateTimeImmutable $auPlusTot, int $p, ?array $borne): int
+    private function ecrire(string $ws, string $id, string $sequenceId, int $curseurLu, LotDestinataires $lot, FenetreHoraire $fenetre, DateTimeImmutable $maintenant, DateTimeImmutable $auPlusTot, int $p, ?array $borne, ?string $dateLue): int
     {
-        return $this->depot->sousVerrou($ws, $id, function () use ($ws, $id, $sequenceId, $curseurLu, $lot, $fenetre, $maintenant, $auPlusTot, $p, $borne): int {
+        return $this->depot->sousVerrou($ws, $id, function () use ($ws, $id, $sequenceId, $curseurLu, $lot, $fenetre, $maintenant, $auPlusTot, $p, $borne, $dateLue): int {
             DB::statement("SET LOCAL lock_timeout = '5s'");
             DB::statement("SET LOCAL statement_timeout = '15000'");
-            $c = DB::selectOne('SELECT statut, sequence_id FROM envoi_campagnes WHERE workspace_id = ? AND id = ? FOR SHARE', [$ws, $id]);
+            $c = DB::selectOne('SELECT statut, sequence_id, envoi_prevu_le FROM envoi_campagnes WHERE workspace_id = ? AND id = ? FOR SHARE', [$ws, $id]);
             if ($c === null || ! in_array($c->statut, ['programmee', 'en_cours'], true)) {
                 throw new MaterialisationRefusee('statut_non_materialisable', false, 'La campagne n\'est plus matérialisable.');
             }
             if ((string) $c->sequence_id !== $sequenceId) {
                 throw new MaterialisationRefusee('concurrence', true, 'La séquence de la campagne a changé.');
+            }
+            if ($c->envoi_prevu_le !== $dateLue) {   // « Changer la date » est passé depuis la lecture : ce lot est calé sur l'ancienne
+                throw new MaterialisationRefusee('concurrence', true, 'La date de la campagne a changé : la préparation reprend sur la nouvelle.');
             }
             DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['envoi_etalement:' . $ws]);
             $m = DB::selectOne('SELECT etat, curseur, compteurs FROM envoi_campagnes_materialisations WHERE workspace_id = ? AND campagne_id = ? FOR UPDATE', [$ws, $id]);

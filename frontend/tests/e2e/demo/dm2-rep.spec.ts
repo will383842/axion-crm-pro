@@ -169,6 +169,9 @@ test.describe('DM2-REP — réponses', () => {
 
       await ouvrirDemo(page, '/envoi/reponses/a-rattacher', { offre: 'envoi' });
       await page.getByRole('button', { name: /Créer une nouvelle fiche/ }).first().click();
+      // Prénom et nom sont obligatoires : sans eux « Créer la fiche » reste grisé.
+      await page.getByRole('dialog').getByRole('textbox', { name: 'Prénom' }).fill('Zoé');
+      await page.getByRole('dialog').getByRole('textbox', { name: 'Nom', exact: true }).fill('Fictive');
       await context.setOffline(true);
       await page.getByRole('dialog').getByRole('button', { name: 'Créer la fiche' }).click();
       await expect(horsLigne).toBeVisible();

@@ -9,7 +9,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
-/** Message d'essai du jour aux témoins, possible AVANT le feu vert. Geste humain local, journalisé, rejouable. Jamais planifié, jamais une route. */
+/** Message d'essai du jour aux témoins, avant comme après l'ouverture. Geste humain local, journalisé, rejouable. Jamais planifié, jamais une route. */
 class EnvoiTemoinsEnvoyer extends Command
 {
     protected $signature = 'envoi:temoins-envoyer {workspace : identifiant du workspace} {--auteur= : qui demande (obligatoire)}';

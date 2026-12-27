@@ -771,7 +771,7 @@ components:
         delai_jours:
           type: integer
           minimum: 0
-          description: Jours après le message précédent (0 pour le premier).
+          description: Jours ouvrés après le message précédent (0 pour le premier, 1 à 60 pour une relance).
         objet_b:
           description: Objet B du test A/B (premier message seulement).
           oneOf: [{ type: string }, { type: 'null' }]

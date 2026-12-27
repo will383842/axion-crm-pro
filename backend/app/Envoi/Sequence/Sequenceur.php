@@ -13,6 +13,7 @@ use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Contrat\NatureReport;
 use App\Envoi\Contrat\ResultatInjection;
 use App\Envoi\Contrat\ServeurEnvoi;
+use App\Envoi\Creation\DateDepart;
 use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\Exceptions\InjectionIncertaine;
 use App\Envoi\Exceptions\RefusDefinitifServeur;
@@ -455,6 +456,11 @@ final class Sequenceur
         }
 
         $fenetre = new FenetreHoraire((int) $version['fenetre']['debut'], (int) $version['fenetre']['fin']);
+        if ($rang === 1 && ($depart = $this->departAVenir($ws, $ins, $maintenant)) !== null) { // attente datée : rien n'est réservé, aucun compteur
+            $this->echeance($ins, $fenetre->prochain($depart));
+
+            return self::REPORTE;
+        }
         if (! $fenetre->contient($maintenant)) {
             $this->echeance($ins, $fenetre->prochain($maintenant));
 
@@ -620,6 +626,22 @@ final class Sequenceur
             'idRegistre' => $inj['id'] ?? null, 'domaine' => $domaine, 'corps' => $corps, 'variables' => $variables,
             'premiereTentative' => $neuf && ! $reprise,
         ];
+    }
+
+    /**
+     * Date de départ de la campagne si elle n'est pas encore venue : aucun premier message ne part avant la date affichée, quelle que soit
+     * l'échéance écrite. null aussi pour un message déjà réservé ou parti : son issue doit être conclue, elle ne dépend plus de la date.
+     */
+    private function departAVenir(string $ws, \stdClass $ins, DateTimeImmutable $maintenant): ?DateTimeImmutable
+    {
+        $c = DB::table('envoi_sequences AS s')->join('envoi_campagnes AS c', fn ($j) => $j->on('c.id', '=', 's.campagne_id')->on('c.workspace_id', '=', 's.workspace_id'))
+            ->where('s.workspace_id', $ws)->where('s.id', $ins->sequence_id)->first(['c.envoi_prevu_le', 'c.saisie']);
+        $le = $c === null ? null : DateDepart::deCampagne($c);
+        if ($le === null || $le <= $maintenant) {
+            return null;
+        }
+
+        return DB::table('envoi_messages')->where('workspace_id', $ws)->where('inscription_id', $ins->id)->where('etape', 1)->where('statut', '<>', 'reporte')->exists() ? null : $le;
     }
 
     /**

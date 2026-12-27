@@ -398,7 +398,10 @@ function DialogueDate({ campagne, maintenant, onClose }: { campagne: Campagne; m
   const [heure, setHeure] = useState('09:00');
   // `le` est nul tant que le jour ou l'heure est vidé : on calcule `valide` d'abord, rien ne plante.
   const le = choix === 'demain' ? demain : choix === 'lundi' ? lundi : parisVersIso(jour, heure);
-  const valide = le !== null && (choix !== 'autre' || new Date(le).getTime() > new Date(maintenant).getTime());
+  // Mêmes bornes que le serveur : à venir, et 90 jours au plus.
+  const dernierJour = ajouterJours(aujourdhui, 90);
+  const ecart = le === null ? null : new Date(le).getTime() - new Date(maintenant).getTime();
+  const valide = ecart !== null && (choix !== 'autre' || (ecart > 0 && ecart <= 90 * 86_400_000));
 
   return (
     <Modal
@@ -446,7 +449,7 @@ function DialogueDate({ campagne, maintenant, onClose }: { campagne: Campagne; m
         <div className="mt-3 grid grid-cols-2 gap-3">
           <label className="text-sm font-medium text-slate-700">
             Jour
-            <input type="date" value={jour} min={aujourdhui} onChange={(e) => setJour(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm max-md:h-11" />
+            <input type="date" value={jour} min={aujourdhui} max={dernierJour} onChange={(e) => setJour(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm max-md:h-11" />
           </label>
           <label className="text-sm font-medium text-slate-700">
             Heure
@@ -454,10 +457,10 @@ function DialogueDate({ campagne, maintenant, onClose }: { campagne: Campagne; m
           </label>
         </div>
       ) : le !== null ? (
-        <p className="mt-3 text-sm text-slate-600">Prochain envoi : {dateRelative(le, maintenant)}.</p>
+        <p className="mt-3 text-sm text-slate-600">Date demandée : {dateRelative(le, maintenant)}.</p>
       ) : null}
       {choix === 'autre' && !valide ? (
-        <p className="mt-2 text-xs text-slate-500">Choisissez un jour et une heure à venir.</p>
+        <p className="mt-2 text-xs text-slate-500">Choisissez un jour et une heure à venir, 90 jours au plus.</p>
       ) : null}
       <Erreur erreur={date.error} />
       {retenue.avis}

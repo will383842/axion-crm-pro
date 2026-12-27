@@ -45,8 +45,8 @@ final class PlanSequence
         $etapes = [];
         foreach ($sequence as $i => $e) {
             if (! is_array($e) || ($e['etape'] ?? null) !== $i + 1 || ! is_string($e['message_id'] ?? null) || preg_match(self::UUID, $e['message_id']) !== 1
-                || ! is_int($e['delai_jours'] ?? null) || $e['delai_jours'] < 0 || $e['delai_jours'] > 60) {
-                throw self::invalide('étape ' . ($i + 1) . ' invalide (numéro, message type, délai de 0 à 60 jours)');
+                || ! is_int($e['delai_jours'] ?? null) || $e['delai_jours'] < ($i === 0 ? 0 : 1) || $e['delai_jours'] > 60) {
+                throw self::invalide('étape ' . ($i + 1) . ' invalide (numéro, message type, délai de 1 à 60 jours pour une relance)');
             }
             $etapes[] = ['rang' => $i + 1, 'message_id' => strtolower($e['message_id']), 'delai' => $e['delai_jours']];
         }

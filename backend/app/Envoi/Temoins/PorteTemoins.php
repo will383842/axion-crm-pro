@@ -18,7 +18,7 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * Dernier contrôle d'un message d'essai (`MessageAEnvoyer::$essaiTemoin`), seul à pouvoir partir AVANT le feu vert.
+ * Dernier contrôle d'un message d'essai (`MessageAEnvoyer::$essaiTemoin`), seul à pouvoir partir AVANT le feu vert ; il continue après l'ouverture.
  *
  * Il tient, pendant le contrôle ET l'appel au serveur, le verrou de `envoi:temoins-off`, des décisions et de `envoi:temoins-on` : la sortie des
  * témoins passe avant (refus) ou après (le message était bien pour un témoin). Verrou de SESSION : aucune transaction ouverte pendant l'appel.
@@ -70,8 +70,9 @@ final class PorteTemoins
         if ($this->depot->toutArreter($ws)) {
             throw EnvoiRefuse::toutArreter();
         }
-        if (! $this->depot->modeTemoins($ws)) {
-            throw EnvoiRefuse::conditionNonRemplie('mode témoins éteint');
+        // Après l'ouverture : seulement sous le feu vert en vigueur, celui sous lequel les témoins ont été quittés.
+        if (! $this->depot->modeTemoins($ws) && ! self::sortiSousLAccordEnVigueur($ws)) {
+            throw EnvoiRefuse::conditionNonRemplie('mode témoins éteint sans feu vert en vigueur');
         }
         if (! $this->depot->estTemoin($ws, $adresse)) {
             throw EnvoiRefuse::horsTemoins();
@@ -88,6 +89,17 @@ final class PorteTemoins
                 }
             });
         }
+    }
+
+    /** Dernière décision = « accorde » ET dernière sortie des témoins (`temoins_off`) faite sous cette décision. */
+    private static function sortiSousLAccordEnVigueur(string $ws): bool
+    {
+        return WorkspaceContext::run($ws, function () use ($ws): bool {
+            $d = DB::table('envoi_feu_vert_decisions')->where('workspace_id', $ws)->orderByDesc('id')->first(['id', 'decision']);
+            $sortie = json_decode((string) DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->where('commande', 'temoins_off')->orderByDesc('id')->value('details'), true);
+
+            return $d !== null && $d->decision === 'accorde' && is_array($sortie) && ($sortie['decision'] ?? null) === (int) $d->id;
+        });
     }
 
     /**

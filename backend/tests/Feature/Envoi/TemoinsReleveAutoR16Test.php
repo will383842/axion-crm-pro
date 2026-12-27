@@ -134,6 +134,16 @@ test('un constat peut freiner, jamais libérer : rien d’écrit quand les indé
     expect(WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins_journees')->count()))->toBe(0);
 });
 
+test('Microsoft : le lecteur n’est jamais appelé, aucune panne, rien d’écrit', function () {
+    $ws = espaceReleveR16();
+    temoinAvecMessageR16($ws, 'outlook_com', 'outlook@example.test', 'm1@envoi.example.invalid');
+    temoinAvecMessageR16($ws, 'microsoft_365', 'm365@example.test', 'm2@envoi.example.invalid');
+    $lecteur = new LecteurIndesirablesMemoire(['outlook_com' => ['m1@envoi.example.invalid'], 'microsoft_365' => ['m2@envoi.example.invalid']]);
+    expect(releverAvecR16($lecteur))->toBe(0);
+    expect($lecteur->appels)->toBe(0)->and(journeesAutoR16($ws))->toBeEmpty()->and(pausesDeR16($ws))->toBeEmpty();
+    expect(Artisan::output())->not->toContain('outlook@example.test')->and(Artisan::output())->not->toContain('mdp-de-test');
+});
+
 test('Yahoo : pause « autre », et la limite est écrite dans le rapport', function () {
     $ws = espaceReleveR16();
     temoinAvecMessageR16($ws, 'yahoo', 'temoin@yahoo.example.test', 'm1@envoi.example.invalid');

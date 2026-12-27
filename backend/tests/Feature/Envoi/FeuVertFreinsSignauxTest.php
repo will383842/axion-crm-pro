@@ -183,6 +183,18 @@ test('témoins branchés : tout présent ⇒ vrai, et le détail renvoie à manu
         ->and(CatalogueManuels::POINTS)->toHaveKey('manuel.arrivee_boite');
 });
 
+test('témoins branchés : l’adresse seule suffit pour les deux Microsoft, et le détail le dit', function () {
+    $ws = fvsEspace();
+    fvsToutVert($ws, 'acces_aucun');
+    fvsAcces($ws, ['gmail', 'google_workspace', 'yahoo', 'orange']);
+    foreach (['outlook_com', 'microsoft_365'] as $i => $f) {
+        app(DepotAccesTemoins::class)->poser($ws, $f, 'microsoft' . $i . '@exemple.test');
+    }
+    $p = fvsPoint($ws, FVS_TEMOINS);
+    expect($p)->fait->toBeTrue()
+        ->and($p->detail)->toContain('Microsoft : aucune lecture automatique, constat humain obligatoire.');
+});
+
 test('témoins branchés : UNE condition absente, tout le reste vert ⇒ faux', function (string $sauf) {
     $ws = fvsEspace();
     fvsToutVert($ws, $sauf);

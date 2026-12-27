@@ -62,6 +62,7 @@
     "tests/Feature/Envoi/ArretGeneralLeveeVerrouTest.php": 16.5,
     "tests/Feature/Envoi/AssistantSuites1036Test.php": 14.7,
     "tests/Feature/Envoi/BoutEnBout/CampagneArretsTest.php": 6.9,
+    "tests/Feature/Envoi/BoutEnBoutDixDomainesTest.php": 45,
     "tests/Feature/Envoi/CampagnesModeleDbTest.php": 5.5,
     "tests/Feature/Envoi/CampagnesSuiviRoutesTest.php": 6.9,
     "tests/Feature/Envoi/ChauffeConcurrenceTest.php": 4.7,

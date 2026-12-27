@@ -40,6 +40,9 @@ const NR17_DERNIERE_ANCIENNE = '2026_11_01_999999';
  * soit rejouable deux fois (idempotent) à la place de l’aller-retour-aller.
  */
 const NR17_RETOUR_INERTE_VOULU = [
+    // Filet modifié : pourquoi — hôtes de réception : CHECK de `envoi_boites_acces_imap.hote` remplacé par la liste élargie ; down() inerte par
+    // conception (des lignes en ajout seul peuvent porter un nouvel hôte : revenir à l'ancienne liste échouerait) ; up() rejouable.
+    '2026_12_27_000892_envoi_boites_hotes_reception.php',
     // Filet modifié : pourquoi — Réseau R1-A : index unique partiel (espace, séquence, apporteur), colonnes nullables `reseau_validation_id` et `objet`,
     // clé étrangère composite, ajout seul ; down() inerte par conception (jamais de DROP ; retirer l'index rouvrirait une seconde lettre au même apporteur) ; up() rejouable.
     '2026_12_26_000890_reseau_sequence_apporteur_unique.php',

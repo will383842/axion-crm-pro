@@ -364,7 +364,10 @@ même pour un domaine qu'on n'utilise plus.
 perdu ou bloqué ne touche alors qu'une boîte, et chaque retour se rattache à la bonne.
 - Commande, une fois par boîte : `php artisan envoi:boite-secret <ID_ESPACE> <ID_BOITE> <HOTE_IMAP>` (identifiant et mot de passe saisis à l'invite).
 - Le fournisseur de réception doit être dans la liste fermée des hôtes : `imap.gmail.com`, `imap.mail.yahoo.com`, `imap.orange.fr`,
-  `outlook.office365.com`. Un autre demande un changement de code : à vérifier AVANT d'acheter les boîtes.
+  `imap.mail.ovh.net`, `ssl0.ovh.net`, `imap.zoho.com`, `imappro.zoho.com`, `imap.zoho.eu`, `imappro.zoho.eu`, `mail.infomaniak.com`.
+  Un autre demande un changement de code : à vérifier AVANT d'acheter les boîtes.
+- Gmail et Yahoo demandent un « mot de passe d'application », pas le mot de passe habituel du compte.
+- Microsoft (`outlook.office365.com`) n'est plus proposé : il n'accepte plus la connexion par mot de passe. Un accès déjà posé se retire avec `--retirer`.
 - Contrôle : une fois la relève allumée, `php artisan envoi:releve-imap` finit avec `echecs=0` ; une boîte sans accès compte en échec.
 - Retour arrière : même commande avec `--retirer` (une ligne inactive est ajoutée, rien n'est effacé).
 

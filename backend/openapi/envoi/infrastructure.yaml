@@ -905,7 +905,7 @@ components:
       required: [hote, port, identifiant, secret]
       # Style compact voulu (garde contrat-envoi-f03c : pas de `hote:` / `port:` en début de ligne).
       properties:
-        { hote: { type: string, enum: [imap.gmail.com, imap.mail.yahoo.com, imap.orange.fr, outlook.office365.com] }, port: { type: integer, enum: [993] }, identifiant: { type: string, format: email }, secret: { type: string, format: password, writeOnly: true, minLength: 1, maxLength: 512 } }
+        { hote: { type: string, enum: [imap.gmail.com, imap.mail.yahoo.com, imap.orange.fr, imap.mail.ovh.net, ssl0.ovh.net, imap.zoho.com, imappro.zoho.com, imap.zoho.eu, imappro.zoho.eu, mail.infomaniak.com] }, port: { type: integer, enum: [993] }, identifiant: { type: string, format: email }, secret: { type: string, format: password, writeOnly: true, minLength: 1, maxLength: 512 } }
     DemandeAjoutBoite:
       type: object
       description: Demande d'ajout d'une boîte, sans le mot de passe.

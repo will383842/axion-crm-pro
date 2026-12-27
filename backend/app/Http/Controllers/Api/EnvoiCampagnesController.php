@@ -8,10 +8,12 @@ use App\Envoi\Campagnes\GestesCampagne;
 use App\Envoi\Campagnes\LectureCampagnes;
 use App\Envoi\Exceptions\CampagneRefusee;
 use App\Envoi\FeuVert\DepotPreuves;
+use App\Support\DelaiRequeteSql;
 use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
 use DateTimeImmutable;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -75,7 +77,16 @@ class EnvoiCampagnesController extends ApiController
             [$page, $parPage] = $this->pagination($request);
             $q = is_string($request->query('q')) ? mb_substr(trim($request->query('q')), 0, 100) : '';
 
-            return response()->json($destinataires->page($this->espace(), $id, $etat, $groupe, $q, $page, $parPage, MasquageCoordonnees::requis()));
+            try {
+                return response()->json($destinataires->page($this->espace(), $id, $etat, $groupe, $q, $page, $parPage, MasquageCoordonnees::requis()));
+            } catch (QueryException $e) {
+                if (DelaiRequeteSql::estDepassement($e)) {
+                    throw $e; // rendu en 503 « trop long » par le gestionnaire
+                }
+                report($e); // sans les valeurs liées ; l'écran n'en reçoit rien
+
+                return $this->erreur('lecture_impossible', 'La liste des destinataires ne peut pas être lue pour le moment. Réessayez dans quelques minutes.', 503);
+            }
         });
     }
 

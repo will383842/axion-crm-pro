@@ -6,6 +6,7 @@ use App\Crm\Doublons\FusionFiches;
 use App\Crm\FileContact\PersonnesReunies;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\PersonneDuRefus;
+use App\Crm\Opposition\PorteursAdresse;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Telephone\NormaliseurTelephone;
@@ -24,7 +25,7 @@ use stdClass;
  *
  * Le refus d'une organisation (SIREN, domaine) n'est pas celui de la personne, un refus de téléphone ne ferme pas l'e-mail, un rebond ne dit rien.
  *
- * Deux temps, pour ne lire la table des contacts qu'UNE fois par lot (sous la RLS, aucun index ne sert sur un numéro ou un profil) :
+ * Deux temps, pour ne chercher les autres fiches qu'UNE fois par lot :
  * {@see self::lire()} cherche les autres fiches de ces personnes ; {@see self::retenus()} relit leurs refus, par index, juste avant chaque départ.
  * Aucune erreur n'est attrapée : illisible, rien ne part.
  */
@@ -41,7 +42,10 @@ final class RessembleAUnRefus
     private const ORDINAIRE = "'^([+]33 ?|0)[1-9]([ .-]?[0-9]{2}){4}$'";
 
     /** Le profil d'un lien, comme {@see PersonnesReunies}. */
-    private const PROFIL = "lower(COALESCE(substring(linkedin_url from '(?i)/in/([^/?#]+)'), btrim(linkedin_url)))";
+    public const PROFIL = "lower(COALESCE(substring(linkedin_url from '(?i)/in/([^/?#]+)'), btrim(linkedin_url)))";
+
+    /** Un lien que {@see self::PROFIL} ne lit pas comme PHP (accents, écriture codée). */
+    public const LIEN_IRREGULIER = "linkedin_url ~ '[^!-~]|%'";
 
     /** Écritures par lecture des autres tables : borne les paramètres SQL (quatre tables). */
     private const ECRITURES = 8000;
@@ -188,7 +192,8 @@ final class RessembleAUnRefus
     }
 
     /**
-     * Les fiches de l'espace qui portent un de ces numéros ou de ces profils : UNE lecture. Les écritures irrégulières reviennent toutes, triées ensuite en PHP.
+     * Les fiches de l'espace qui portent un de ces numéros ou de ces profils : UNE lecture, par index (`contacts_portant_identite`, migration `2026_12_27_000896`,
+     * où ces conditions sont figées). Les écritures irrégulières reviennent toutes, triées ensuite en PHP.
      *
      * @param  list<string>  $chiffres
      * @param  list<string>  $profils
@@ -196,20 +201,15 @@ final class RessembleAUnRefus
      */
     private function porteuses(array $chiffres, array $profils): array
     {
-        $ou = $valeurs = [];
-        if ($chiffres !== []) {
-            $ou[] = "(phone IS NOT NULL AND (regexp_replace(phone, '[^0-9]', '', 'g') = ANY(?::text[]) OR (phone !~ " . self::ORDINAIRE . ' AND ' . NormaliseurTelephone::irregulierSql('phone') . ')))';
-            $valeurs[] = self::tableau($chiffres);
-        }
-        if ($profils !== []) {
-            $ou[] = '(linkedin_url IS NOT NULL AND (' . self::PROFIL . " = ANY(?::text[]) OR linkedin_url ~ '[^!-~]|%'))";
-            $valeurs[] = self::tableau($profils);
-        }
+        $ids = array_column(PorteursAdresse::dansLEspace($this->ws, fn (): array => DB::select('SELECT public.contacts_portant_identite(?::uuid, ?::text[], ?::text[]) AS id', [$this->ws, self::tableau($chiffres), self::tableau($profils)])), 'id');
 
-        // Les identifiants seuls : `normalize_name`, dans la même lecture, interdirait à la base de se la partager entre plusieurs ouvriers.
-        $ids = array_column(DB::select('SELECT id, deleted_at FROM contacts WHERE workspace_id = ? AND (' . implode(' OR ', $ou) . ')', [$this->ws, ...$valeurs]), 'id');
+        return array_values($this->parId(array_values(array_unique(array_map(intval(...), $ids)))));
+    }
 
-        return array_values($this->parId(array_map(intval(...), $ids)));
+    /** Un numéro dont les seuls chiffres ne suffisent pas à le retrouver. Mot pour mot dans la fonction et son index. */
+    public static function numeroIrregulierSql(): string
+    {
+        return 'phone !~ ' . self::ORDINAIRE . ' AND ' . NormaliseurTelephone::irregulierSql('phone');
     }
 
     /**

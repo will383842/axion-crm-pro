@@ -6,6 +6,7 @@
  */
 
 use App\Envoi\Campagnes\CompteursCampagne;
+use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Chauffe\GardeChauffe;
 use App\Envoi\Chauffe\ResolveurEnMemoire;
@@ -99,6 +100,17 @@ function srMonter(): array
 
     return [$banc, $id, $i, $a];
 }
+
+test('U2 : fonction de recherche absente (code servi avant la migration) : erreur générique, ni texte de la base ni valeur cherchée', function () {
+    config(['app.debug' => true]); // même là
+    $banc = BancCampagne::espace();
+    $id = app(DepotCampagnes::class)->creer($banc->ws, 'Campagne fictive', ['type' => 'etiquette', 'reference' => 'zz', 'libelle' => 'Cible fictive'], [], 1, [], 'test');
+    $u = srCompte($banc->ws, 'owner');
+    DB::statement('DROP FUNCTION public.contacts_portant_adresse');
+    $r = srLire($this, $u, "campagnes/{$id}/destinataires?q=valeurcherchee")->assertStatus(503)->assertJsonPath('error', 'lecture_impossible');
+    expect(array_keys($r->json()))->toBe(['error', 'message'])
+        ->and($r->getContent())->not->toMatch('/SQLSTATE|SELECT|contacts_portant|valeurcherchee/i')->not->toContain($banc->ws)->not->toContain($id);
+});
 
 test('U2 : les 7 personnes de la campagne sont listées avec leur état réel, sous RLS et au contrat', function () {
     [$banc, $id, $i, $a] = srMonter();

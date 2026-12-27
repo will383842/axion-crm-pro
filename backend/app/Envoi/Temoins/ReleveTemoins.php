@@ -16,7 +16,7 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Relève automatique des témoins (R16, point g). Pour chaque témoin ayant un accès : lit son dossier d'indésirables,
+ * Relève automatique des témoins (R16, point g). Pour chaque témoin INSCRIT ayant un accès : lit son dossier d'indésirables,
  * reconnaît NOS messages par l'empreinte du Message-ID (`envoi_messages_envoyes`) ET par l'empreinte du destinataire
  * (le témoin lui-même), puis ouvre la pause vers son fournisseur ({@see GardeChauffe::indesirableChezTemoin}) et écrit une
  * journée `releve_auto`. UN CONSTAT PEUT FREINER, JAMAIS LIBÉRER : on n'écrit jamais « inbox » ni « absent » (le dossier
@@ -87,7 +87,7 @@ final class ReleveTemoins
     private function releverEspace(string $ws, DateTimeImmutable $maintenant, array &$bilan): void
     {
         $jour = JourEnvoi::de($maintenant)->format('Y-m-d');
-        $liste = $this->acces->listerAvecPannes($ws);
+        $liste = $this->acces->listerAvecPannes($ws, inscritsSeulement: true);
         $bilan['pannes'] += $liste['illisibles']; // une ligne illisible = une panne, les autres lignes continuent
         foreach ($liste['acces'] as $acces) {
             if (HotesTemoins::lectureHumaine($acces->fournisseur)) {
@@ -128,6 +128,9 @@ final class ReleveTemoins
                 ->where('workspace_id', $ws)->where('empreinte_temoin', $acces->empreinteTemoin))
             ->max('jour'));
         $depuis = $maintenant->modify(self::FENETRE);
+        if ($dernier !== null && (string) $dernier < JourEnvoi::de($maintenant->modify(self::FENETRE_MAX))->format('Y-m-d')) {
+            Log::warning('[ENVOI] relève des témoins : plus de 7 jours sans lecture, les jours les plus anciens ne sont pas relus.', ['fournisseur' => $acces->fournisseur]);
+        }
         if ($dernier === null) {
             return $depuis;
         }

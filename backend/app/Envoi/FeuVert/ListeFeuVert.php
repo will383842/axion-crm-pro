@@ -394,13 +394,10 @@ class ListeFeuVert
         if (! $this->evenementsPlanifies(EnvoiTemoinsReleve::SIGNATURE_PLANIFIEE)) {
             return self::pointAuto($code, false, 'Relève des témoins non planifiée.' . $suite);
         }
-        $r = app(DepotAccesTemoins::class)->listerAvecPannes($ws);
-        $inscrits = WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins')->where('workspace_id', $ws)->orderBy('id')->pluck('empreinte', 'fournisseur')->all());
+        $r = app(DepotAccesTemoins::class)->listerAvecPannes($ws, inscritsSeulement: true);
         $retenus = [];
         foreach ($r['acces'] as $a) {
-            if (($inscrits[$a->fournisseur] ?? null) === $a->empreinteTemoin) {
-                $retenus[$a->fournisseur] = $a; // un accès posé sur une autre boîte que le témoin inscrit ne compte pas
-            }
+            $retenus[$a->fournisseur] = $a;
         }
         $manquants = array_values(array_diff(array_keys(HotesTemoins::LISTE), array_keys($retenus)));
         if ($manquants !== [] || $r['illisibles'] > 0) {

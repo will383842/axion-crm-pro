@@ -141,6 +141,9 @@ function fvsToutVert(string $ws, string $sauf = '', int $jourBattement = 0): voi
         default => fvsAcces($ws, $tous),
     };
     AccordFeuVert::lierEtProuver($ws);
+    if ($sauf === 'acces_panne') { // la ligne illisible appartient à un témoin INSCRIT
+        WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins')->insert(['workspace_id' => $ws, 'empreinte' => str_repeat('f', 64), 'fournisseur' => 'gmail']));
+    }
     match ($sauf) {
         'releve_eteint' => config(['envoi.temoins_releve_actif' => false]),
         'releve_absent' => config(['envoi.temoins_releve_actif' => null]),

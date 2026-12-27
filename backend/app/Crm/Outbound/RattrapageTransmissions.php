@@ -108,7 +108,7 @@ final class RattrapageTransmissions
     }
 
     /**
-     * Celles dont la PREMIÈRE réception, tous espaces réunis, est postérieure au geste. Sans ligne dans la file, on ne sait pas : non rendue.
+     * Celles dont la PREMIÈRE réception, tous espaces réunis, est postérieure au geste. À la seconde : reçue dans la même, elle garde son effacement. Sans ligne dans la file, on ne sait pas : non rendue.
      *
      * @param  list<string>  $refs
      * @return list<string>
@@ -118,7 +118,7 @@ final class RattrapageTransmissions
         $apres = $avant = [];
         foreach ($refs === [] ? [] : EffacementCoordonneesFiches::espaces() as $ws) {
             foreach (WorkspaceContext::run($ws, static fn (): array => DB::table('reseau_enrichissements')->where('workspace_id', $ws)->whereIn('subject_ref', $refs)
-                ->groupBy('subject_ref')->selectRaw('subject_ref, min(recu_le) > ? AS apres', [$le->toIso8601String()])->get()->all()) as $l) {
+                ->groupBy('subject_ref')->selectRaw('subject_ref, min(recu_le) >= ? AS apres', [$le->addSecond()->toIso8601String()])->get()->all()) as $l) {
                 $l->apres ? $apres[$l->subject_ref] = true : $avant[$l->subject_ref] = true;
             }
         }

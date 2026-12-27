@@ -483,6 +483,9 @@ test('SIGTERM : le paquet en cours est fini, le curseur gardé, puis la commande
         ->and(evsMarqueur($un)['statut'] ?? null)->toBe(SiteMedia::VERIFIE)
         ->and(evsMarqueur($deux))->toBeNull()
         ->and(CurseurTraitement::lire($this->espace, VerificationSite::cleCurseur(null)))->toBe($un);
+    // Arrêté par signal : le journal des passages ne dit pas « reussi ».
+    $passage = DB::table('collecte_passages')->where('systeme', 'sites_entreprises')->first();
+    expect($passage?->issue)->toBe('arrete_manuel')->and($passage?->motif_arret)->toBe('arret_demande');
 });
 
 // ── Réserves de relecture (#314) ────────────────────────────────────────────

@@ -8,7 +8,8 @@ Tout se lance dans GitHub : **Actions → « Entreprises — vérification des s
 Fenêtre : de 08:00 à 19:00, heure de Paris ; en dehors, le lancement est refusé.
 
 ## 1. Essai à blanc de 200
-`commande` = `verifier-sites`, `limite` = `200`, `confirmation` vide. Les sites sont lus, rien n'est écrit.
+`commande` = `verifier-sites`, `limite` = `200`, `confirmation` vide.
+C'est un essai à blanc : les sites sont lus ; aucune fiche ni curseur modifié ; une ligne d'essai au journal des passages.
 Lire les compteurs au journal avant tout passage réel.
 
 ## 2. Passage réel
@@ -17,10 +18,14 @@ Même commande, `confirmation` = `OUI` (exactement). `limite` = `0` pour tout pa
 moins d'une minute, le passage continue. Trois requêtes à la fois, non réglable.
 
 Suivre avec `commande` = `etat` (lecture seule) :
-- `curseur` : dernière fiche traitée (du segment saisi, sinon de l'ensemble) ;
+- `reprise possible` : « oui » si un curseur est gardé (du segment saisi, sinon de l'ensemble) ;
 - `passage_en_cours` : 1 = une vérification (ou un traitement lourd qui prend son verrou) tourne ;
 - `dernier_passage_*` : le dernier passage noté pour « Sites des entreprises » (les autres commandes de sites
-  y figurent aussi). `fini` = 0 alors que `passage_en_cours` = 0 : le passage a été coupé.
+  y figurent aussi). `fini` = 0 alors que `passage_en_cours` = 0 : le passage a été coupé ;
+  `arrete` = 1 : il a été arrêté proprement (il n'est pas noté « réussi »).
+
+« état inconnu : relancer etat » : la lecture du serveur a échoué, ce qui ne dit rien du passage.
+Le journal GitHub ne montre aucun numéro de fiche.
 
 ## 3. Reprise
 Relancer comme au point 2 : la vérification repart du curseur gardé.

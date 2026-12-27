@@ -237,6 +237,9 @@ class CrmEntreprisesVerifierSites extends Command
         } catch (Throwable $e) {
             $interruption = $e;
         }
+        if ($this->arretDemande && ! $termine) {
+            $this->noterArretSurSignal();
+        }
         $apres = $this->compterFiches($depart, $plafond);
 
         Log::info('crm.entreprises.verifier_sites', $this->bilan + [

@@ -7,6 +7,7 @@ use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
 use DateTimeImmutable;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -26,6 +27,7 @@ final class GestesCampagne
         private readonly DepotSocle $socle,
         private readonly DepotChauffe $chauffe,
         private readonly ClotureInscriptionsCampagne $cloture,
+        private readonly ReetalementStock $reetalement,
     ) {}
 
     public function pause(string $ws, string $id, string $auteur, ?string $cle): \stdClass
@@ -181,7 +183,10 @@ final class GestesCampagne
         });
     }
 
-    /** Date du prochain envoi : campagne « programmee » seulement, strictement dans le futur et dans la fenêtre configurée. */
+    /**
+     * Date du prochain envoi : campagne « programmee » seulement (une campagne commencée est refusée), strictement dans le futur et dans la
+     * fenêtre configurée. Les premiers messages déjà préparés sont déplacés dans la même transaction ; la même date redemandée n'écrit rien.
+     */
     public function changerDate(string $ws, string $id, DateTimeImmutable $le, string $auteur, ?string $cle): \stdClass
     {
         return $this->sousVerrou($ws, $id, function () use ($ws, $id, $le, $auteur, $cle): \stdClass {
@@ -192,7 +197,7 @@ final class GestesCampagne
             if ($c->statut !== 'programmee') {
                 throw CampagneRefusee::transition($c->statut, 'nouvelle date');
             }
-            $maintenant = new DateTimeImmutable('now');
+            $maintenant = Carbon::now()->toDateTimeImmutable();
             $fenetre = (int) config('envoi.campagne_date_fenetre_jours', 90);
             if ($le <= $maintenant) {
                 throw CampagneRefusee::contenu('la date doit être dans le futur');
@@ -200,7 +205,16 @@ final class GestesCampagne
             if ($le > $maintenant->modify("+{$fenetre} days")) {
                 throw CampagneRefusee::contenu("la date doit tomber dans les {$fenetre} prochains jours");
             }
-            $this->depot->changerDate($ws, $id, (int) $c->version, $le);
+            $memeDate = $c->envoi_prevu_le !== null && (new DateTimeImmutable((string) $c->envoi_prevu_le))->getTimestamp() === $le->getTimestamp();
+            if ($memeDate && $cle === null) {
+                return $c;   // double clic
+            }
+            if (! $memeDate) {
+                $this->depot->changerDate($ws, $id, (int) $c->version, $le);
+                if ($c->sequence_id !== null) {
+                    $this->reetalement->suivreLaDate($ws, (string) $c->sequence_id, $maintenant);
+                }
+            }
             $this->noter($ws, 'campagne.date', $auteur, ['cle' => $cle, 'campagne' => $id, 'le' => $le->format('c')]);
 
             return $this->depot->lire($ws, $id) ?? throw CampagneRefusee::introuvable();

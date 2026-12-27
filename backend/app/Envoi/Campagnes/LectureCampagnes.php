@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Campagnes;
 
+use App\Envoi\Creation\DateDepart;
 use App\Envoi\Exceptions\CampagneRefusee;
 use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Support\WorkspaceContext;
@@ -21,6 +22,9 @@ final class LectureCampagnes
     public const CALENDRIER_JOURS_MAX = 62;
 
     public const STATUTS = ['brouillon', 'a_valider', 'programmee', 'en_cours', 'en_pause', 'terminee', 'arretee'];
+
+    /** Pas encore validée : la date saisie n'est qu'un brouillon. */
+    private const SANS_DATE = ['brouillon', 'a_valider'];
 
     /** U1 : domaine des boîtes choisies (nul s'il n'est pas unique), dans la MÊME requête que la campagne. */
     private const DOMAINE_DES_BOITES = "(SELECT CASE WHEN count(b.id) = count(*) AND count(DISTINCT lower(split_part(b.adresse, '@', 2))) = 1 THEN min(lower(split_part(b.adresse, '@', 2))) END
@@ -67,10 +71,16 @@ final class LectureCampagnes
      */
     public function calendrier(string $ws, CarbonImmutable $du, CarbonImmutable $au): array
     {
-        $lignes = WorkspaceContext::run($ws, fn () => DB::table('envoi_campagnes')->where('workspace_id', $ws)->whereNotNull('envoi_prevu_le')
-            ->where('envoi_prevu_le', '>=', $du->startOfDay())->where('envoi_prevu_le', '<', $au->addDay()->startOfDay())
-            ->orderBy('envoi_prevu_le')->orderBy('id')->get(['id', 'nom', 'statut', 'envoi_prevu_le'])
-            ->map(fn ($c) => ['jour' => CarbonImmutable::parse($c->envoi_prevu_le)->format('Y-m-d'), 'campagne_id' => $c->id, 'nom' => $c->nom, 'statut' => $c->statut, 'prevus' => 0, 'envoyes' => 0])
+        [$debut, $fin] = [$du->startOfDay(), $au->addDay()->startOfDay()];
+        // La date saisie est un texte : la base dégrossit au jour près, `DateDepart` tranche.
+        $lignes = WorkspaceContext::run($ws, fn () => DB::table('envoi_campagnes')->where('workspace_id', $ws)
+            ->where(fn ($q) => $q->where(fn ($q) => $q->where('envoi_prevu_le', '>=', $debut)->where('envoi_prevu_le', '<', $fin))
+                ->orWhere(fn ($q) => $q->whereNull('envoi_prevu_le')->whereNotIn('statut', self::SANS_DATE)
+                    ->whereRaw("left(saisie->'contenu'->>'debut_le', 10) BETWEEN ? AND ?", [$du->subDay()->format('Y-m-d'), $au->addDay()->format('Y-m-d')])))
+            ->get(['id', 'nom', 'statut', 'envoi_prevu_le', 'saisie'])
+            ->map(fn ($c) => ['le' => DateDepart::deCampagne($c), 'c' => $c])->filter(fn (array $l): bool => $l['le'] >= $debut && $l['le'] < $fin)
+            ->sortBy([['le', 'asc'], ['c.id', 'asc']])
+            ->map(fn (array $l) => ['jour' => CarbonImmutable::instance($l['le'])->setTimezone(config('app.timezone'))->format('Y-m-d'), 'campagne_id' => $l['c']->id, 'nom' => $l['c']->nom, 'statut' => $l['c']->statut, 'prevus' => 0, 'envoyes' => 0])
             ->all());
 
         return array_values($lignes);
@@ -212,13 +222,17 @@ final class LectureCampagnes
     public static function exposer(\stdClass $c, ?array $compteurs = null, ?array $blocage = null, ?array $domaine = null): array
     {
         $cible = (array) json_decode($c->cible, true);
+        $le = in_array($c->statut, self::SANS_DATE, true) ? null : DateDepart::deCampagne($c);
+        if ($c->statut !== 'programmee' && $le !== null && $le <= CarbonImmutable::now()) {
+            $le = null;   // campagne commencée, date passée : ce n'est plus un « prochain » départ
+        }
 
         return [
             'id' => $c->id, 'nom' => $c->nom, 'statut' => $c->statut,
             'cible' => ['type' => $cible['type'], 'reference' => $cible['reference'], 'libelle' => $cible['libelle'], 'total' => 0],
             // `envoyes` compte des messages (relances comprises), `touches` et `total` des personnes : seuls ces deux-là se comparent.
             'envoyes' => (int) ($compteurs['envoyes'] ?? 0), 'touches' => (int) ($compteurs['touches'] ?? 0), 'total' => (int) ($compteurs['inscrits'] ?? 0), 'reponses' => (int) ($compteurs['reponses'] ?? 0), 'reponses_interessees' => (int) ($compteurs['reponses_interessees'] ?? 0),
-            'prochain_envoi_le' => $c->envoi_prevu_le === null ? null : CarbonImmutable::parse($c->envoi_prevu_le)->utc()->toIso8601ZuluString(),
+            'prochain_envoi_le' => $le === null ? null : CarbonImmutable::instance($le)->utc()->toIso8601ZuluString(),
             'cree_le' => CarbonImmutable::parse($c->cree_le)->utc()->toIso8601ZuluString(),
             'boites' => self::boites($c->boites), 'etapes' => (int) $c->nb_etapes,
             'envoi_ferme' => ! (bool) config('envoi.reel_actif'), 'version' => (int) $c->version, 'blocage' => $blocage,

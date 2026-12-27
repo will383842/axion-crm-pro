@@ -6,6 +6,7 @@ use App\Crm\Campagnes\AdressePresseFiable;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\Campagnes\Segments;
 use App\Crm\FichesProtegees;
+use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Listes\ListesManuelles;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Sites\QuarantaineSite;
@@ -73,9 +74,9 @@ class AudienceBuilderService
      * donc pas. Sous-requête par personne, lue par l'index
      * `idx_contacts_provenances_tiers_contact` ; rien n'est réécrit.
      *
-     * La même quarantaine écarte les personnes jointes (`lignesMembres`) et les
-     * joignables de l'aperçu (`preview`), hors audience presse ; la fiche, elle,
-     * reste membre du segment.
+     * La même quarantaine écarte les personnes jointes (`lignesMembres`), hors
+     * audience presse ; la fiche, elle, reste membre du segment. L'aperçu
+     * (`preview`) l'estime d'après l'état enregistré.
      *
      * Écart CONNU avec l'envoi : ici chaque PERSONNE de la fiche est jugée,
      * alors qu'`EligibiliteAdresse` juge la BOÎTE sur toutes ses occurrences
@@ -191,25 +192,27 @@ class AudienceBuilderService
         // adresse générique, comme elle entre au rafraîchissement. L3c-0 : un contact mis à l'écart (corbeille douce) ne reçoit rien.
         // Ces fiches-là sont comptées par SOUSTRACTION : rapprocher `segment` et `joignables` ferait comparer chaque fiche à chacune, car
         // PostgreSQL ne connaît pas la taille d'un relevé et le croit d'une ligne. `segment.id` est une clé : une ligne par fiche.
-        // Le relevé porte ce que `QuarantaineSite` lit de la fiche (de `metadata`, son seul marqueur) : `companies` n'est pas relue.
-        [$segment, $valeurs] = self::enSql($query->select('companies.id', 'companies.website', 'companies.website_method')
-            ->selectRaw("jsonb_build_object('" . SiteFiable::CLE . "', companies.metadata -> '" . SiteFiable::CLE . "') AS metadata")
-            ->selectRaw('companies.email_generic IS NOT NULL AND NOT ' . QuarantaineSite::generiqueSql('companies') . ' AS generique'));
+        // UNE ESTIMATION, suivant le DERNIER ÉTAT CALCULÉ (`joignabilite`) : rejuger la quarantaine ici ouvrait `metadata` fiche par fiche,
+        // trop cher pour le délai de l'écran. Les membres (`lignesMembres`) et le départ rejugent en direct. L'état ne fait que RETIRER ;
+        // absent (pas encore calculé), rien n'est retiré. La quarantaine y est dite « non vérifiée » (avec toute adresse jamais vérifiée,
+        // qui ne part pas non plus), ou masquée par « invalide » ou « interdite », qui passent avant. Celui d'une fiche est son MEILLEUR.
+        $neParPas = static fn (string $colonne): string => "COALESCE({$colonne}, '') NOT IN ('" . implode("', '", [Joignabilite::EMAIL_NON_VERIFIE, Joignabilite::EMAIL_INVALIDE, Joignabilite::EMAIL_INTERDIT]) . "')";
+        [$segment, $valeurs] = self::enSql($query->select('companies.id')->selectRaw('companies.email_generic IS NOT NULL AND ' . $neParPas('companies.joignabilite') . ' AS generique'));
         $statuts = TriageAutoService::CONTACTABLE_EMAIL_STATUSES;
-        $n = self::lireSegment($criteria, static fn () => DB::selectOne(
+        $n = self::lireSegment($criteria, static fn () => LectureParIndex::aPlusieurs(static fn () => DB::selectOne(
             'WITH segment AS MATERIALIZED (' . $segment . '),
                   joignables AS MATERIALIZED (
                     SELECT contacts.company_id, count(*) AS n, bool_or(segment.generique) AS generique FROM contacts JOIN segment ON segment.id = contacts.company_id
                      WHERE contacts.deleted_at IS NULL
                        AND contacts.email IS NOT NULL
-                       AND NOT ' . QuarantaineSite::personneSql('contacts', 'segment') . '
+                       AND ' . $neParPas('contacts.joignabilite') . '
                        AND contacts.email_status IN (' . implode(', ', array_fill(0, count($statuts), '?')) . ')
                        AND ' . GardePresse::conditionContactsSql('contacts') . '
                      GROUP BY contacts.company_id)
              SELECT (SELECT count(*) FROM segment) AS fiches, (SELECT COALESCE(sum(n), 0) FROM joignables) AS personnes,
                     (SELECT count(*) FROM segment WHERE generique) - (SELECT count(*) FROM joignables WHERE generique) AS generiques',
             [...$valeurs, ...$statuts],
-        ));
+        )));
 
         return ['companies' => (int) $n->fiches, 'contacts' => (int) $n->personnes + (int) $n->generiques];
     }

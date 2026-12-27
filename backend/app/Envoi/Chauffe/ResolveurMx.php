@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\DB;
  * Résolution MX du domaine du destinataire, avec cache en table (`envoi_fournisseur_domaines`, clé « espace|domaine »,
  * ajout/mise à jour seulement, aucune donnée de personne : un domaine et sa famille).
  *  - MX en `*.google.com` / `*.googlemail.com`         => gmail
- *  - MX en `*.outlook.com` / `*.protection.outlook.com` / `*.hotmail.com` => microsoft
+ *  - MX en `*.outlook.com` / `*.protection.outlook.com` / `*.hotmail.com` / `*.mx.microsoft` => microsoft
  *  - tout le reste                                      => autre ;
  *  - tout ÉCHEC DNS                                     => INCONNU (jamais mis en cache) : la garde le bloque
  *    dès qu'une pause de fournisseur est active (fail-closed), au lieu de le laisser passer comme « autre ».
@@ -69,7 +69,7 @@ final class ResolveurMx implements ResolveurFournisseur
             if (preg_match('/(^|\.)(google|googlemail)\.com$/', $h) === 1) {
                 return Fournisseur::GMAIL;
             }
-            if (preg_match('/(^|\.)(outlook|hotmail)\.com$/', $h) === 1) {
+            if (preg_match('/(^|\.)((outlook|hotmail)\.com|mx\.microsoft)$/', $h) === 1) {
                 return Fournisseur::MICROSOFT;
             }
         }

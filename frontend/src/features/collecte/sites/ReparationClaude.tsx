@@ -65,7 +65,7 @@ export function ReparationClaude({ siteId, recetteId, focus }: { siteId: string;
   const rafraichir = () => {
     for (const cle of [['collecte-reparation', recetteId], ['collecte-recette', siteId], ['collecte-versions', siteId]]) void qc.invalidateQueries({ queryKey: cle });
   };
-  const reparer = useMutation({ mutationFn: () => reparerAvecClaude(recetteId, urls.reference.trim(), [urls.une.trim(), urls.deux.trim()]), onSettled: () => { uneFois.liberer(); rafraichir(); }, onSuccess: (r) => { setEnvoyees(JSON.stringify(urls)); setAttente(r.version === null ? { avant: etat.data?.proposition?.version ?? null } : null); } });
+  const reparer = useMutation({ mutationFn: () => reparerAvecClaude(recetteId, urls.reference.trim(), [urls.une.trim(), urls.deux.trim()]), onMutate: () => JSON.stringify(urls), onSettled: () => { uneFois.liberer(); rafraichir(); }, onSuccess: (r, _v, envoye) => { setEnvoyees(envoye); setAttente(r.version === null ? { avant: etat.data?.proposition?.version ?? null } : null); } });
   const valider = useMutation({ mutationFn: (version: number) => validerReparation(recetteId, version), onSuccess: rafraichir });
 
   const e = etat.data;

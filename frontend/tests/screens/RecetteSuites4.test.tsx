@@ -26,12 +26,18 @@ import { api, reponsePerdue } from '@/lib/api';
 import { remonterParFiche } from '@/lib/remontage';
 import { memoriserArrivee, prendreRetour } from '@/lib/arrivee-console';
 import { navigations, setLocation } from '../helpers/location';
+import { ouiEtCompter } from '../helpers/questions';
 import { createTestQueryClient, renderScreen } from '../helpers/renderScreen';
 import { apiUrl, getJson, getStatus, http, HttpResponse } from '../msw/handlers';
 import { server } from '../msw/server';
 
 // F1 : quitter une saisie pose la question ; ici on répond « OK, abandonner », comme le fait la personne.
-beforeEach(() => { vi.spyOn(window, 'confirm').mockReturnValue(true); });
+ouiEtCompter({
+  'demandes RGPD : après une réponse perdue sur A, la note de A n’est pas dans la demande B': 1,
+  'demandes RGPD : la réponse de A ne ferme pas la fenêtre de B ; relecture échouée dite ; « Annuler » vide l’e-mail': 2,
+  'réussite tardive : qui a quitté la fiche n’y est pas ramené': 1,
+  '404 après réponse perdue tardive : qui a quitté la fiche n’y est pas ramené': 1,
+});
 
 beforeEach(() => { oublierListes(); });
 afterEach(() => { notes.success.mockReset(); notes.error.mockReset(); });

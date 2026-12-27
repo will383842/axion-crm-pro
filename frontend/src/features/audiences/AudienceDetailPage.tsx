@@ -44,6 +44,7 @@ import {
 } from './destinataires';
 import { ReglageDestinatairesChamps } from './ReglageDestinatairesChamps';
 import { ApercuDestinatairesCarte } from './ApercuDestinatairesCarte';
+import { demanderAvantDePerdre, oublierSaisies } from '@/components/ui/useAvantDePerdre';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -155,6 +156,7 @@ export function AudienceDetailPage() {
     mutationFn: async () => api.delete(`/audiences/${id}`),
     onSuccess: () => {
       toast.success('Segment supprimé');
+      oublierSaisies();
       void qc.invalidateQueries({ queryKey: ['audiences'] });
       void navigate({ to: '/audiences' });
     },
@@ -294,7 +296,7 @@ export function AudienceDetailPage() {
 
       {/* Tabs */}
       <div className="mb-4">
-        <Tabs items={TABS} value={tab} onChange={setTab} variant="underline" />
+        <Tabs items={TABS} value={tab} onChange={(t) => { if (t === tab || demanderAvantDePerdre()) setTab(t); }} variant="underline" />
       </div>
 
       {tab === 'members' ? (

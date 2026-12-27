@@ -43,9 +43,9 @@ const NON_MARQUEES = 'disparitions_non_marquees:';
 const DEJA_DITS = ['arret_demande', 'pause_demandee', 'plafond_jour', 'plafond_passage'];
 
 /** Un essai arrêté par une autre lecture ne reprend pas seul : on dit quoi faire. */
-export function consigneEssai(p: { mode: string; issue: string | null; motif_arret: string | null }): string | null {
+export function consigneEssai(p: { mode: string; issue: string | null; motif_arret: string | null }, ou = ''): string | null {
   return p.mode === 'essai' && p.issue === 'pause' && p.motif_arret === 'lecture_en_cours'
-    ? 'Rien n’a été lu. Quand l’autre lecture est finie, cliquez de nouveau sur « Lancer un essai ».' : null;
+    ? `Rien n’a été lu. Quand l’autre lecture est finie, cliquez de nouveau sur « Lancer un essai »${ou}.` : null;
 }
 
 export function phraseMotif(motif: string | null): string | null {

@@ -64,12 +64,14 @@ export function SegmentContactsCarte() {
   const [enregistre, setEnregistre] = useState(ecran);
   useAvantDePerdre(ecran !== enregistre);
   const creer = useMutation({
+    // Figé à l'envoi : ce qui est tapé pendant l'attente n'est pas enregistré.
+    onMutate: () => ecran,
     mutationFn: async () => {
       const segment = { ...corps(), nom: nom.trim() };
       return (await api.post<{ data: { id: string } }>('/prospects-segments', segment, geste.pour(segment))).data.data;
     },
     // Double clic : deux réponses pour un seul segment (même clé), donc un seul message.
-    onSuccess: (s) => { setEnregistre(ecran); toast.success('Segment créé.', { id: `segment-contacts-${s.id}` }); },
+    onSuccess: (s, _v, envoye) => { setEnregistre(envoye); toast.success('Segment créé.', { id: `segment-contacts-${s.id}` }); },
   });
   const motif = motifCreationInactive(nom, apercu);
   const erreur = voir.error ?? creer.error;

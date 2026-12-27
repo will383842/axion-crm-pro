@@ -1,6 +1,6 @@
 /** Une saisie faite sur une fiche, ou dans une fenêtre abandonnée, ne ressort jamais ailleurs. Données FICTIVES (dépôt public). */
 import type { ReactNode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -17,11 +17,21 @@ import { MediaDetailPage } from '@/features/media/MediaDetailPage';
 import { ProspectFichePage } from '@/features/prospects-apporteurs/ProspectFichePage';
 import { UsersPage } from '@/features/users/UsersPage';
 import { remonterParFiche } from '@/lib/remontage';
+import { ouiEtCompter } from '../helpers/questions';
 import { renderScreen } from '../helpers/renderScreen';
 import { apiUrl, getJson, http, HttpResponse } from '../msw/handlers';
 
 // F1 : quitter une saisie pose la question ; ici on répond « OK, abandonner », comme le fait la personne.
-beforeEach(() => { vi.spyOn(window, 'confirm').mockReturnValue(true); });
+ouiEtCompter({
+  'prospect : la saisie ne suit pas': 1,
+  'personne : la saisie ne suit pas': 1,
+  'entreprise : la saisie ne suit pas': 1,
+  'média : la saisie ne suit pas': 1,
+  'journaliste : la saisie ne suit pas': 1,
+  'site de collecte : la saisie ne suit pas': 1,
+  'utilisateurs : vide': 1,
+  'mes tâches : vide': 1,
+});
 
 beforeEach(() => { demoDb.reinitialiser(); });
 

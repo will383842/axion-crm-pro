@@ -126,6 +126,7 @@ export function ListeManuelleDetailPage() {
     mutationFn: async () => (await api.delete<unknown>(`/listes-manuelles/${id}`)).data,
     onSuccess: () => {
       toast.success('Liste mise à la corbeille (elle peut en sortir).');
+      saisie.oublier();
       void qc.invalidateQueries({ queryKey: ['listes-manuelles'] });
       void navigate({ to: '/listes' });
     },

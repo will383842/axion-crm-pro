@@ -38,11 +38,14 @@ import { EffacementsDemandesPage } from '@/features/rgpd/EffacementsDemandesPage
 import { RgpdRequestsPage } from '@/features/rgpd/RgpdRequestsPage';
 import { TagsManagerPage } from '@/features/tags/TagsManagerPage';
 import { UsersPage } from '@/features/users/UsersPage';
+import { ouiEtCompter } from '../helpers/questions';
 import { renderScreen } from '../helpers/renderScreen';
 import { apiUrl, getJson, http, HttpResponse } from '../msw/handlers';
 
 // F1 : quitter une saisie pose la question ; ici on répond « OK, abandonner », comme le fait la personne.
-beforeEach(() => { vi.spyOn(window, 'confirm').mockReturnValue(true); });
+ouiEtCompter({
+  'tâche : page quittée pendant l’envoi, l’échec se dit sans donnée personnelle': 1,
+});
 
 beforeEach(() => { demoDb.reinitialiser(); });
 afterEach(() => { notes.success.mockReset(); notes.error.mockReset(); });

@@ -206,11 +206,8 @@ export function RgpdRequestsPage() {
   });
 
   /** La réponse de la demande A ne ferme pas la fenêtre ouverte depuis sur B. */
-  const fermerTraitement = (id: number) => {
-    if (processOpen?.id !== id) return;
-    setProcessOpen(null);
-    setProcessNote('');
-  };
+  // Lu au moment de la réponse, pas à l'envoi. La note est vidée à l'ouverture suivante.
+  const fermerTraitement = (id: number) => setProcessOpen((ouverte) => (ouverte?.id === id ? null : ouverte));
   const fermerCreation = () => { geste.terminer(); setNewOpen(false); setNewEmail(''); setNewType(''); setEmailQuitte(false); };
   const aPerdre = useAvantDePerdre((newOpen && (newEmail !== '' || newType !== '')) || (processOpen !== null && processNote.trim() !== ''));
   const creation = useFermetureRetenue(createMut.isPending, aPerdre.garder(fermerCreation), createMut.isPaused);
@@ -277,6 +274,9 @@ export function RgpdRequestsPage() {
     },
   });
   const refaire = useFermetureRetenue(lienMut.isPending, () => setARefaire(null), lienMut.isPaused);
+
+  // Pendant l'envoi, la fenêtre reste : un échec ne se perd pas. L'envoi lui-même n'attend rien.
+  const traitement = useFermetureRetenue(processMut.isPending, quitterTraitement, processMut.isPaused);
 
   const rows = list.data?.data ?? [];
 
@@ -519,7 +519,7 @@ export function RgpdRequestsPage() {
       {/* Modal process */}
       <Modal
         open={!!processOpen && remis === null}
-        onClose={quitterTraitement}
+        onClose={traitement.fermer}
         title="Traiter la demande"
         description={
           processOpen ? `${translateRgpdType(processOpen.type)} · ${processOpen.subject_email}` : undefined
@@ -528,7 +528,7 @@ export function RgpdRequestsPage() {
           <>
             <Button
               variant="secondary"
-              onClick={quitterTraitement}
+              onClick={traitement.fermer}
             >
               Annuler
             </Button>
@@ -565,6 +565,7 @@ export function RgpdRequestsPage() {
         {processMut.variables === processOpen?.id && dossierNonFabrique(processMut.error) !== null ? (
           <p role="alert" className="mt-3 text-sm text-rose-700 dark:text-rose-300">{dossierNonFabrique(processMut.error)}</p>
         ) : null}
+        {traitement.avis}
       </Modal>
 
       <Modal

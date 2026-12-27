@@ -4,6 +4,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 
+import { ABANDONNER } from '@/components/ui/useAvantDePerdre';
 import { demoDb } from '@/demo/base';
 import { handlers as demo } from '@/demo/handlers';
 import { OngletEssai } from '@/features/collecte/sites/OngletEssai';
@@ -93,7 +94,7 @@ describe('F10 — un double clic ne montre plus d’erreur', () => {
         OWNER, ...demo,
       ],
     });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const question = vi.spyOn(window, 'confirm').mockReturnValue(true);
     const bouton = await screen.findByRole('button', { name: /^Fusionner/ });
     // Les deux clics partent avant que le bouton soit grisé (`userEvent.dblClick` laisse le temps de le griser).
     fireEvent.click(bouton);
@@ -102,6 +103,7 @@ describe('F10 — un double clic ne montre plus d’erreur', () => {
     await waitFor(() => { expect(bouton).toBeEnabled(); });
     expect(appels.n).toBe(1);
     expect(erreur).not.toHaveBeenCalled();
+    expect(question).not.toHaveBeenCalledWith(ABANDONNER);
   });
 });
 

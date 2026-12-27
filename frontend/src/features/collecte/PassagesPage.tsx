@@ -125,6 +125,9 @@ export function PassagesPage({ siteId, reelOuvert }: { siteId: string; reelOuver
   });
   const erreur = geste.error ?? lancer.error;
   const passages = liste.data ?? [];
+  // La consigne ne vaut que pour le dernier essai (la liste va du plus récent au plus ancien), dont le bouton est dans un autre onglet.
+  const dernierEssai = passages.find((p) => p.mode === 'essai')?.id;
+  const consigne = (p: (typeof passages)[number]) => (p.id === dernierEssai ? consigneEssai(p, ' dans l’onglet Essai') : null);
 
   return (
     <div>
@@ -174,7 +177,7 @@ export function PassagesPage({ siteId, reelOuvert }: { siteId: string; reelOuver
               <tr key={p.id} data-testid={`passage-${p.id}`} className="border-b border-slate-100 dark:border-slate-800">
                 <td className="py-2 pr-3">{formaterDate(p.debut_le)}</td>
                 <td className="py-2 pr-3">{p.mode === 'reel' ? 'Réel' : 'Essai'}</td>
-                <td className="py-2 pr-3">{p.issue !== null && p.issue in LIBELLE_ISSUE ? etatDuPassage(LIBELLE_ISSUE, p.issue, p.motif_arret) : libelleIssue(p.issue)}{consigneEssai(p) ? <span className="block text-xs text-amber-800">{consigneEssai(p)}</span> : null}</td>
+                <td className="py-2 pr-3">{p.issue !== null && p.issue in LIBELLE_ISSUE ? etatDuPassage(LIBELLE_ISSUE, p.issue, p.motif_arret) : libelleIssue(p.issue)}{consigne(p) ? <span className="block text-xs text-amber-800">{consigne(p)}</span> : null}</td>
                 <td className="py-2">
                   <div className="flex flex-wrap items-center gap-2">
                     {(sansDroit ? [] : gestesPermis(p)).map((g) => (

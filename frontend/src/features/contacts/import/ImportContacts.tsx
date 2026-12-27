@@ -220,7 +220,7 @@ function FenetreImport({ open, onClose, intervalleMs = 700 }: Props) {
           </fieldset>
 
           <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
-            <Button variant="secondary" onClick={onClose}>
+            <Button variant="secondary" onClick={retenue.fermer}>
               Annuler
             </Button>
             <Button variant="primary" disabled={fichier === null || !nomEtEmailChoisis} loading={controler.isPending} onClick={() => controler.mutate()}>

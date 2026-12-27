@@ -115,8 +115,10 @@ describe('F1 — rien ne se perd sans question', () => {
 
     // « OK » : la saisie est abandonnée, on part.
     question.mockReturnValue(true);
+    question.mockClear();
     await partir(router);
     await waitFor(() => { expect(router.state.location.pathname).toBe('/ailleurs'); });
+    expect(question).toHaveBeenCalledExactlyOnceWith(ABANDONNER);
   });
 
   it.each(ECRANS.slice(0, 7))('$nom : rien de saisi, aucune question', async (cas) => {

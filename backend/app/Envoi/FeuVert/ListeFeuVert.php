@@ -71,6 +71,12 @@ class ListeFeuVert
     /** Continuer : âge maximal du contrôle des listes. Contrôle chaque minute, mais un état inchangé n'est réécrit qu'une fois par heure. */
     public const CONTINUER_LISTES_SECONDES = 4500;
 
+    /** Un essai à blanc réussi vaut une semaine. */
+    public const ESSAI_A_BLANC_JOURS = 7;
+
+    /** Espace neuf : fermé comme en mode témoins ({@see DepotSocleDb::modeTemoins()}), mais le point reste rouge tant qu'une personne ne l'a pas confirmé. */
+    private const DRAPEAUX_ABSENTS = 'Espace neuf, aucun réglage enregistré : mode témoins par défaut, rien ne part vers un vrai destinataire. Le confirmer par envoi:temoins-on.';
+
     /** Un contrôle daté du futur au-delà de cette tolérance est un état inconnu. */
     private const TOLERANCE_FUTUR_SECONDES = 300;
 
@@ -94,8 +100,8 @@ class ListeFeuVert
         $dkim = $this->clesDkim($ws);
         $points = [
             $auto('auto.reel_actif_faux', config('envoi.reel_actif') === false, 'ENVOI_REEL_ACTIF est faux.', 'L’envoi réel est actif.'),
-            $auto('auto.mode_temoins_vrai', $d !== null && (bool) $d->mode_temoins, 'Le mode témoins est actif.', 'Mode témoins inactif ou drapeaux absents.'),
-            $auto('auto.signature_absente', $d !== null && $d->feu_vert_signature === null, 'Aucune signature posée.', $d === null ? 'Drapeaux absents.' : 'Une signature existe déjà.'),
+            $auto('auto.mode_temoins_vrai', $d !== null && (bool) $d->mode_temoins, 'Le mode témoins est actif.', $d === null ? self::DRAPEAUX_ABSENTS : 'Mode témoins inactif.'),
+            $auto('auto.signature_absente', $d !== null && $d->feu_vert_signature === null, 'Aucune signature posée.', $d === null ? self::DRAPEAUX_ABSENTS : 'Une signature existe déjà.'),
             $this->temoins($ws),
             $this->troisJours($ws),
             // X5 : signaux STRUCTURELS en lecture seule (aucune exécution réelle ne peut servir de preuve avant l'ouverture).
@@ -183,7 +189,7 @@ class ListeFeuVert
 
         return [
             'envoi_reel_actif' => config('envoi.reel_actif') !== false,
-            'mode_temoins' => $d !== null && (bool) $d->mode_temoins,
+            'mode_temoins' => $d === null || (bool) $d->mode_temoins, // comme la passerelle : sans ligne, le mode témoins est allumé
             'signature_presente' => $d !== null && $d->feu_vert_signature !== null,
             'signature_date' => $d !== null && $d->feu_vert_date !== null ? substr((string) $d->feu_vert_date, 0, 10) : null,
             'fournisseurs_temoins_couverts' => count(array_intersect($requis, array_map('strval', $presents))),
@@ -521,12 +527,36 @@ class ListeFeuVert
         if ($dkim['cle'] !== null && $dkim['posee'] === null) {
             return self::pointAuto($code, false, 'Une clé DKIM a été demandée : déclarer sa mise en service (« ' . CatalogueManuels::POINTS[self::POINT_DKIM_POSEE]['libelle'] . ' »), puis refaire un essai à blanc.');
         }
-        $fin = WorkspaceContext::run($ws, fn () => DB::table('envoi_essais_blanc')->where('workspace_id', $ws)->where('reussi', true)
-            ->when($dkim['posee'] !== null, fn ($q) => $q->where('debut', '>', $dkim['posee']))->max('fin'));
+        $fin = $this->finDernierEssai($ws, $dkim['posee']);
         $maintenant = CarbonImmutable::now();
-        $ok = $fin !== null && CarbonImmutable::parse((string) $fin)->greaterThanOrEqualTo($maintenant->subDays(7)) && CarbonImmutable::parse((string) $fin)->lessThanOrEqualTo($maintenant);
+        $ok = $fin !== null && CarbonImmutable::parse((string) $fin)->greaterThanOrEqualTo($maintenant->subDays(self::ESSAI_A_BLANC_JOURS)) && CarbonImmutable::parse((string) $fin)->lessThanOrEqualTo($maintenant);
 
         return self::pointAuto($code, $ok, $ok ? 'Un essai à blanc réussi date de moins de 7 jours.' : 'Aucun essai à blanc réussi depuis moins de 7 jours' . ($dkim['cle'] === null ? '.' : ' et depuis la mise en service de la dernière clé DKIM.'));
+    }
+
+    /** Fin du dernier essai à blanc réussi, commencé après `$depuis` s'il est donné. */
+    private function finDernierEssai(string $ws, ?string $depuis): ?string
+    {
+        $fin = WorkspaceContext::run($ws, fn () => DB::table('envoi_essais_blanc')->where('workspace_id', $ws)->where('reussi', true)
+            ->when($depuis !== null, fn ($q) => $q->where('debut', '>', $depuis))->max('fin'));
+
+        return $fin === null ? null : (string) $fin;
+    }
+
+    /**
+     * Instant où `auto.essai_a_blanc_recent` devient (ou est devenu) rouge ; null : aucun essai réussi, donc rien qui expire. Un essai rendu caduc
+     * par une clé DKIM plus récente est déjà expiré : l'instant de cette clé.
+     */
+    public function expirationEssaiABlanc(string $ws): ?CarbonImmutable
+    {
+        $connu = $this->finDernierEssai($ws, null);
+        if ($connu === null) {
+            return null;
+        }
+        $dkim = $this->clesDkim($ws);
+        $valable = $dkim['cle'] !== null && $dkim['posee'] === null ? null : $this->finDernierEssai($ws, $dkim['posee']);
+
+        return $valable === null ? CarbonImmutable::parse((string) $dkim['cle']) : CarbonImmutable::parse($valable)->addDays(self::ESSAI_A_BLANC_JOURS);
     }
 
     /**

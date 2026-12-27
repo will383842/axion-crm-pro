@@ -3,6 +3,8 @@
 namespace App\Envoi\Sante;
 
 use App\Envoi\Chauffe\DepotChauffe;
+use App\Envoi\FeuVert\ListeFeuVert;
+use App\Envoi\JourEnvoi;
 use App\Envoi\Serveur\Contrat\CommandeurServeur;
 use App\Envoi\Serveur\ServeurEnvoiRefuse;
 use DateTimeImmutable;
@@ -16,7 +18,7 @@ use Throwable;
  *  1. sonde le serveur (silence = relevé en échec) ; 2. évalue les seuils chiffrés ; 3. ajoute le silence
  *  (attention dès 10 min, critique « homme mort » à 15 min), le refus pour horloge, la configuration manquante ;
  *  4. ajoute, UNE fois par espace (source fictive {@see self::ESPACE}), le dernier contrôle DNS (K12), les listes noires (K13)
- *     et le canal des retours muet (2 h en campagne) ;
+ *     le canal des retours muet (2 h en campagne) et l'essai à blanc (la veille de son expiration, puis périmé) ;
  *  5. n'alerte qu'à l'OUVERTURE d'un constat ou quand sa gravité/son palier MONTE : pas de rafale. Une alerte non partie
  *     (e-mail en échec, alertes du Socle éteintes) est RENVOYÉE à chaque passage jusqu'à succès ;
  *  6. sur critique « serveur » ou « espace », POSE une pause, AVANT d'ouvrir le constat ; elle est reposée à chaque passage
@@ -38,6 +40,7 @@ final class SuperviseurSante
         private readonly DepotChauffe $chauffe,
         private readonly ?CommandeurServeur $commandeur,
         private readonly array $seuils,
+        private readonly ?ListeFeuVert $feuVert = null,
     ) {}
 
     /**
@@ -70,7 +73,7 @@ final class SuperviseurSante
         } else {
             $serveur = $this->constatsSilence($ws, $source, $maintenant);
         }
-        $espace = [...$this->constatsDns($ws, $maintenant), ...$this->constatsListes($ws), ...$this->constatsRetours($ws, $maintenant)];
+        $espace = [...$this->constatsDns($ws, $maintenant), ...$this->constatsListes($ws), ...$this->constatsRetours($ws, $maintenant), ...$this->constatsEssai($ws, $maintenant)];
 
         // Constats du serveur rétablissables : tous si la sonde a mesuré ; si la passerelle a répondu en refusant l'horloge (réponse
         // signée = elle est vivante et notre secret est bon), seulement « muet » et « configuration » ; sinon (muet, configuration
@@ -331,5 +334,25 @@ final class SuperviseurSante
         }
 
         return [];
+    }
+
+    /**
+     * Essai à blanc : périmé, le cycle saute l'espace et l'essai aux témoins est refusé, sans autre bruit. Attention seulement, jamais critique :
+     * le feu vert arrête déjà l'envoi, une pause en plus demanderait une levée humaine pour rien. Deux paliers, donc deux alertes.
+     *
+     * @return list<Constat>
+     */
+    private function constatsEssai(string $ws, DateTimeImmutable $maintenant): array
+    {
+        $expire = $this->feuVert?->expirationEssaiABlanc($ws);
+        if ($expire === null || $expire->getTimestamp() - $maintenant->getTimestamp() > 86400) {
+            return [];
+        }
+        $geste = " Lancer : php artisan envoi:essai-a-blanc {$ws} --auteur=";
+        if ($expire < $maintenant) {
+            return [new Constat('essai_a_blanc', Constat::ATTENTION, 'essai à blanc périmé, ou antérieur à la dernière clé DKIM (à déclarer d’abord en service) : plus aucun message ne part, essais aux témoins compris.' . $geste, 2)];
+        }
+
+        return [new Constat('essai_a_blanc', Constat::ATTENTION, 'l’essai à blanc expire le ' . $expire->setTimezone(JourEnvoi::FUSEAU)->format('d/m à H:i') . ' (heure de Paris) ; ensuite, plus aucun message ne partira.' . $geste)];
     }
 }

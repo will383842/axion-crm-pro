@@ -100,7 +100,7 @@
         "sauts": 1
     },
     {
-        "tache": "coverage:refresh-matrix",
+        "tache": "coverage:refresh-matrix --concurrent",
         "horaire": "0 * * * *",
         "fuseau": "Europe/Paris",
         "verrou_minutes": null,

@@ -3,7 +3,7 @@
  * jamais « tout ce qui correspond au filtre ».
  */
 import { toast } from 'sonner';
-import { api } from '@/lib/api';
+import { api, messageExport } from '@/lib/api';
 import { lireCsv, lireTexte } from '../import/lireFichier';
 import { messageServeur } from './types';
 
@@ -25,6 +25,6 @@ export async function exporterSelection(companyIds: number[], contactIds: number
     const ecartees = exclues > 0 ? `. ${exclues} ${exclues > 1 ? 'personnes opposées écartées' : 'personne opposée écartée'}.` : '';
     toast.success(`${nombre} ${nombre > 1 ? 'fiches exportées' : 'fiche exportée'}${ecartees}`);
   } catch (e) {
-    toast.error(messageServeur(e) ?? 'L’export n’a pas pu se faire.');
+    toast.error(messageServeur(e) ?? messageExport(e, 'L’export n’a pas pu se faire.'));
   }
 }

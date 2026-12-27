@@ -63,16 +63,20 @@ export function EtapeDepart({
 
   // Capacité des boîtes cochées (à défaut, de toutes) : le serveur refuse au-dessus, l'écran le dit avant l'étape 4.
   const retenues = liste.filter((b) => saisie.boites.includes(b.id));
-  const capacite = liste.length === 0 ? null : (retenues.length > 0 ? retenues : liste).reduce((n, b) => n + b.quota_jour, 0);
+  const sommeBoites = liste.length === 0 ? null : (retenues.length > 0 ? retenues : liste).reduce((n, b) => n + b.quota_jour, 0);
+  // Ce que le serveur dit pouvoir partir aujourd'hui de ces boîtes (domaine, IP, plafonds, chauffe) ; à défaut, la somme des boîtes.
+  const rythme = useContexte(capacites.boites ? saisie.boites : []).data?.rythme?.par_jour;
+  const capacite = rythme ?? sommeBoites;
   const plafondFautif = !capacites.plafond
     ? null
     : !Number.isInteger(saisie.plafond)
       ? 'Le plafond doit être un nombre entier.'
       : capacite !== null && saisie.plafond > capacite
-        ? `Ce plafond dépasse la capacité des boîtes : ${capacite} par jour au plus.`
+        ? `Ce plafond dépasse la capacité des boîtes${rythme === undefined ? '' : ' et du domaine aujourd’hui'} : ${capacite} par jour au plus.`
         : null;
   const depart = saisie.depart === 'immediat' ? (aujourdhui ?? '') : saisie.jour;
-  const { parJour, plan } = usePlanPrevu(saisie, restant, plafondFautif === null && depart !== '' ? depart : null);
+  // Le plan reste annoncé quand le plafond saisi dépasse le rythme : le plan est déjà borné par le rythme.
+  const { parJour, plan } = usePlanPrevu(saisie, restant, (plafondFautif === null || rythme !== undefined) && depart !== '' ? depart : null);
   const jours = plan?.jours ?? 0;
   const fin = plan?.fin ?? null;
   const blocage = boites.isPending

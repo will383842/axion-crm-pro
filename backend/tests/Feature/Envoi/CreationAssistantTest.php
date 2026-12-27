@@ -351,11 +351,17 @@ test('D1 : l’assistant dit s’il manque le bloc d’information ; complet, le
     expect(creControle($this, $id, 'identite_expediteur')['etat'])->toBe('ok');
 });
 
-test('D1 : un bloc d’information avec un passage « [à compléter » n’est pas enregistré', function () {
+test('D1 : un bloc d’information avec un passage « [à compléter » n’est pas enregistré', function (string $passage) {
     $identite = ['raison_sociale' => 'ZZ Expediteur', 'forme' => 'SAS', 'adresse_postale' => '1 rue de l’Exemple', 'signature' => '',
-        'lien_desinscription' => true, 'lien_rendez_vous' => null, 'bloc_information' => 'Vos données viennent de [à compléter : la source].'];
+        'lien_desinscription' => true, 'lien_rendez_vous' => null, 'bloc_information' => 'Vos données viennent de ' . $passage . ' : la source].'];
     $this->actingAs($this->owner)->putJson('/api/v1/envoi/reglages/identite', $identite)->assertStatus(422);
-});
+})->with([
+    'tel que proposé' => ['[à compléter'],
+    'en majuscules' => ['[À COMPLÉTER'],
+    'sans accents' => ['[a completer'],
+    'accents décomposés' => ["[a\u{300} comple\u{301}ter"],
+    'avec une espace' => ["[ à\u{a0}compléter"],
+]);
 
 test('D7 : le contexte donne le vrai plafond du jour des boîtes choisies et sa montée de chauffe', function () {
     [$id] = creBrouillon($this);

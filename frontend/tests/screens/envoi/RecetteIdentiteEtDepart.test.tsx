@@ -11,11 +11,12 @@ import { TableauCampagnes } from '@/features/envoi/campagnes/composants/TableauC
 import { EtapeDepart } from '@/features/envoi/creation/EtapeDepart';
 import { SAISIE_INITIALE } from '@/features/envoi/creation/saisie';
 import { planPrevu } from '@/features/envoi/creation/outils';
+import { refusIdentite } from '@/features/envoi/reglages/identite';
 import type { Campagne } from '@/features/envoi/campagnes/api';
 import { renderScreen } from '../../helpers/renderScreen';
 import { apiUrl } from '../../msw/handlers';
 
-const IDENTITE = { raison_sociale: 'ZZ Expediteur', forme: 'SAS', adresse_postale: '1 rue de l’Exemple', signature: '', lien_desinscription: true, lien_rendez_vous: null, bloc_information: '' };
+const IDENTITE = { raison_sociale: 'ZZ Expediteur', forme: 'SAS', adresse_postale: '1 rue de l’Exemple', signature: '', lien_desinscription: true as const, lien_rendez_vous: null, bloc_information: '' };
 
 describe('D1 — page « Identité de l’expéditeur »', () => {
   async function monter() {
@@ -55,6 +56,12 @@ describe('D1 — page « Identité de l’expéditeur »', () => {
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }));
     expect(await screen.findByText('Identité enregistrée.')).toBeInTheDocument();
     expect(recus).toEqual(['Source publique, article 14.']);
+  });
+});
+
+describe('suites de #1328 — « [à compléter » sous toutes ses formes', () => {
+  it.each(['[à compléter', '[À COMPLÉTER', '[a completer', '[a\u0300 comple\u0301ter', '[ à\u00a0compléter'])('%s est refusé', (passage) => {
+    expect(refusIdentite({ ...IDENTITE, bloc_information: `Source : ${passage} : la source].` })).toContain('[à compléter');
   });
 });
 
@@ -103,5 +110,20 @@ describe('D7 — une seule durée, au vrai plafond, relances comprises', () => {
     const tuile = (await screen.findByText('par jour au plus')).parentElement!;
     expect(await within(tuile).findByText('20')).toBeInTheDocument();
     expect(screen.getByText('2 jours')).toBeInTheDocument();
+  });
+
+  it('le plafond saisi est comparé au rythme du serveur, pas à la somme des boîtes', async () => {
+    const saisie = { ...SAISIE_INITIALE, depart: 'immediat' as const, plafond: 30, boites: ['b1'], capacites: { ...SAISIE_INITIALE.capacites, boites: true, plafond: true } };
+    await renderScreen(<EtapeDepart saisie={saisie} modifier={() => {}} restant={33} suite={() => {}} retour={() => {}} />, {
+      path: '/envoi/campagnes/nouvelle',
+      url: '/envoi/campagnes/nouvelle',
+      handlers: [
+        http.get(apiUrl('/envoi/creation/boites'), () => HttpResponse.json({ data: [{ id: 'b1', adresse: 'a@rbl.example.test', quota_jour: 80, statut: 'en_chauffe' }] })),
+        http.get(apiUrl('/envoi/creation/contexte'), () =>
+          HttpResponse.json({ maintenant: '2027-01-11T08:00:00.000Z', fuseau: 'Europe/Paris', capacites: { ab: false, boites: true, plafond: true }, rythme: { domaine: 'rbl.example.test', par_jour: 10, jours: Array<number>(20).fill(10) } }),
+        ),
+      ],
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('10 par jour au plus');
   });
 });

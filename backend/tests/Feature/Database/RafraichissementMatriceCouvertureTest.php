@@ -35,6 +35,7 @@
  */
 
 use App\Console\Commands\CoverageRefreshMatrix;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -154,4 +155,23 @@ test('un echec de rafraichissement N EST PLUS MUET : code de sortie non nul et j
         // encode ferait echouer la comparaison pour une mauvaise raison.
         return str_contains($message, CoverageRefreshMatrix::PREFIXE_ALERTE);
     });
+});
+
+// C12 (audit vitesse) : la tâche horaire ne verrouille pas l'écran Couverture, et une vue jamais peuplée se remplit quand même.
+test('la tâche horaire rafraîchit sans verrouiller l écran (--concurrent)', function () {
+    $taches = array_values(array_filter(
+        app(Schedule::class)->events(),
+        static fn ($e): bool => str_contains((string) $e->command, 'coverage:refresh-matrix'),
+    ));
+
+    expect($taches)->toHaveCount(1)->and((string) $taches[0]->command)->toContain('--concurrent');
+});
+
+test('--concurrent sur une vue vide retombe sur le rafraîchissement simple, puis aboutit en concurrent', function () {
+    DB::connection('pgsql_owner')->statement('REFRESH MATERIALIZED VIEW coverage_matrix_cells WITH NO DATA');
+
+    foreach (['vide', 'peuplee'] as $etat) {
+        expect(Artisan::call('coverage:refresh-matrix', ['--concurrent' => true]))->toBe(0, $etat . ' : ' . Artisan::output());
+        expect((bool) DB::scalar("SELECT relispopulated FROM pg_class WHERE relname = 'coverage_matrix_cells'"))->toBeTrue();
+    }
 });

@@ -67,4 +67,29 @@ describe('JournalistesARattacherPage — suites', () => {
     await screen.findByText('Média Fictif', { selector: 'span' });
     await waitFor(() => expect(screen.queryByRole('button', { name: /Rattacher/ })).toBeNull());
   });
+
+  const reponse = (classement: object, data: unknown[] = []) => http.get(apiUrl('/journalists/rattachement'), () => HttpResponse.json({
+    data, meta: { total: data.length, piles: { a: 0, b: 0, c: 0 }, classement },
+  }));
+
+  it('classement en cours : dit ce qui reste à classer, jamais « rien à rattacher »', async () => {
+    server.use(moi(['companies.view']), reponse({ date: null, a_jour: false, en_cours: true, a_classer: 12 }));
+    await renderScreen(<JournalistesARattacherPage />);
+    expect(await screen.findByText(/Classement en cours de calcul/)).toBeTruthy();
+    expect(screen.getByText(/12 groupes pas encore classés/)).toBeTruthy();
+    expect(screen.queryByText('Rien à rattacher dans cette pile')).toBeNull();
+  });
+
+  it('classement ancien : sa date est montrée, et il n’est pas dit à jour', async () => {
+    server.use(moi(['companies.view']), reponse({ date: '2026-12-27T08:00:00Z', a_jour: false, en_cours: true, a_classer: 0 }));
+    await renderScreen(<JournalistesARattacherPage />);
+    expect(await screen.findByText(/Classement calculé le 27\/12\/2026 à 09:00, plus à jour : un nouveau calcul est demandé/)).toBeTruthy();
+  });
+
+  it('classement à jour : sa date seule', async () => {
+    server.use(moi(['companies.view']), reponse({ date: '2026-12-27T08:00:00Z', a_jour: true, en_cours: false, a_classer: 0 }));
+    await renderScreen(<JournalistesARattacherPage />);
+    expect(await screen.findByText('Classement calculé le 27/12/2026 à 09:00.')).toBeTruthy();
+    expect(screen.getByText('Rien à rattacher dans cette pile')).toBeTruthy();
+  });
 });

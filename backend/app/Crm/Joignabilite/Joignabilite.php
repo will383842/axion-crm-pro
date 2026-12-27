@@ -2,11 +2,15 @@
 
 namespace App\Crm\Joignabilite;
 
+use App\Crm\Campagnes\EligibiliteAdresse;
 use App\Crm\Doublons\AdressesPartagees;
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\Opposition\ExportRefuse;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Personnes\NatureEmail;
+use App\Crm\Sites\EmailSiteVerifie;
+use App\Crm\Sites\QuarantaineSite;
+use App\Crm\Sites\SiteFiable;
 use App\Crm\Taxonomy;
 use App\Models\Company;
 use App\Models\Contact;
@@ -58,9 +62,11 @@ use stdClass;
  *  2. `email_invalide`     GARDÉE, jamais envoyée : syntaxe refusée par
  *                          `FILTER_VALIDATE_EMAIL` (la règle de la campagne),
  *                          une occurrence au statut `invalid`/`disposable`, ou
- *                          une vérification `invalide`/`jetable` ;
+ *                          une vérification `invalide`/`jetable` ; aussi une
+ *                          adresse d'exemple (`EligibiliteAdresse::estExemple`) ;
  *  3. `email_non_verifie`  aucune occurrence n'a été vérifiée `valide` par
- *                          `crm:emails:verifier` ;
+ *                          `crm:emails:verifier`, ou l'une est en quarantaine
+ *                          (site deviné non vérifié, `QuarantaineSite`) ;
  *  4. `email_personnel`    messagerie grand public (`NatureEmail`, gmail…) ou
  *                          adresse marquée personnelle : jamais en campagne
  *                          (décision D3) ;
@@ -125,9 +131,9 @@ final class Joignabilite
 
     /** @var array<string, string> libellés (exportés vers l'écran) */
     public const LIBELLES = [
-        self::EMAIL_VALIDE => 'E-mail vérifié valide (part en campagne)',
+        self::EMAIL_VALIDE => 'E-mail et site vérifiés',
         self::EMAIL_PARTAGE => 'E-mail partagé (cabinet, domiciliation) — exclu par défaut',
-        self::EMAIL_NON_VERIFIE => 'E-mail non vérifié',
+        self::EMAIL_NON_VERIFIE => 'Adresse ou site non vérifié : ne part pas',
         self::EMAIL_PERSONNEL => 'E-mail personnel (jamais en campagne)',
         self::EMAIL_INVALIDE => 'E-mail invalide (gardé, jamais envoyé)',
         self::EMAIL_INTERDIT => 'E-mail interdit (opposition ou suppression)',
@@ -167,7 +173,7 @@ final class Joignabilite
      * L'état d'UNE adresse, connaissant TOUTES ses occurrences — la décision
      * pure (sans base), dans l'ordre de l'en-tête.
      *
-     * @param  list<array{statut: ?string, verification: ?string, perso: bool}>  $occurrences
+     * @param  list<array{statut: ?string, verification: ?string, perso: bool, quarantaine?: bool, site_prouve?: bool}>  $occurrences
      */
     public static function decider(string $cle, array $occurrences, bool $interdite, bool $partagee): string
     {
@@ -180,7 +186,7 @@ final class Joignabilite
                 return self::EMAIL_INVALIDE;
             }
         }
-        if (filter_var($cle, FILTER_VALIDATE_EMAIL) === false) {
+        if (filter_var($cle, FILTER_VALIDATE_EMAIL) === false || EligibiliteAdresse::estExemple($cle, $occurrences)) {
             return self::EMAIL_INVALIDE;
         }
         $verifiee = false;
@@ -189,7 +195,8 @@ final class Joignabilite
             $verifiee = $verifiee || $o['verification'] === VerificationEmail::VALIDE;
             $perso = $perso || $o['perso'];
         }
-        if (! $verifiee) {
+        // Une seule occurrence en quarantaine suffit, comme à l'envoi.
+        if (! $verifiee || in_array(true, array_column($occurrences, 'quarantaine'), true)) {
             return self::EMAIL_NON_VERIFIE;
         }
         if ($perso) {
@@ -221,7 +228,7 @@ final class Joignabilite
             return [];
         }
 
-        /** @var array<string, list<array{statut: ?string, verification: ?string, perso: bool}>> $occurrences */
+        /** @var array<string, list<array{statut: ?string, verification: ?string, perso: bool, quarantaine: bool, site_prouve: bool}>> $occurrences */
         $occurrences = $sirens = $liens = array_fill_keys($cles, []);
         $lignes = $parIndex ? RecalculCible::lignesAuxAdresses($workspaceId, array_map(strval(...), $cles)) : null;
         foreach (array_chunk($cles, 1000) as $paquet) {
@@ -234,7 +241,8 @@ final class Joignabilite
                 ->where('contacts.workspace_id', $workspaceId)->whereIn('contacts.email', $paquet)
                 ->whereNull('contacts.deleted_at')->whereNull('companies.deleted_at')
                 ->when($lignes !== null, static fn (Builder $q) => $q->fromRaw('(SELECT * FROM contacts WHERE id = ANY(?::bigint[]) OFFSET 0) AS contacts', ['{' . implode(',', $lignes['contacts'] ?? []) . '}'])) // par leur clé, d'abord : sinon un index de l'espace entier peut lui être préféré
-                ->get(['contacts.email', 'contacts.email_status', 'companies.siren', 'contacts.linkedin_url', DB::raw("contacts.metadata -> 'email_verification' AS verif"), DB::raw("contacts.metadata ->> 'email_nature' AS nature")]) as $p) {
+                ->get(['contacts.email', 'contacts.email_status', 'companies.siren', 'contacts.linkedin_url', DB::raw("contacts.metadata -> 'email_verification' AS verif"), DB::raw("contacts.metadata ->> 'email_nature' AS nature"),
+                    'companies.website', DB::raw(SiteFiable::nonVerifieSql('companies') . ' AS site_devine'), DB::raw(QuarantaineSite::personneSql('contacts', 'companies') . ' AS quarantaine')]) as $p) {
                 $c = self::cle((string) $p->email);
                 $sirens[$c][] = $p->siren;
                 $liens[$c][] = $p->linkedin_url;
@@ -242,19 +250,24 @@ final class Joignabilite
                     'statut' => self::texte($p->email_status),
                     'verification' => VerificationEmail::statutDe(self::json($p->verif), $c),
                     'perso' => $p->nature === 'perso',
+                    'quarantaine' => (bool) $p->quarantaine,
+                    'site_prouve' => EmailSiteVerifie::surLeSiteProuve($c, self::texte($p->website), (bool) $p->site_devine),
                 ];
             }
             // Servie par `idx_companies_email_generic_minuscules`.
             foreach (DB::table('companies')->where('workspace_id', $workspaceId)->whereNotNull('email_generic')
                 ->whereIn(DB::raw('lower(email_generic)'), $paquet)->whereNull('deleted_at')
                 ->when($lignes !== null, static fn (Builder $q) => $q->whereIntegerInRaw('id', $lignes['companies'] ?? []))
-                ->get(['email_generic', 'siren', DB::raw("signals -> 'email_generic_verification' AS verif")]) as $f) {
+                ->get(['email_generic', 'siren', DB::raw("signals -> 'email_generic_verification' AS verif"),
+                    'website', DB::raw(SiteFiable::nonVerifieSql('companies') . ' AS site_devine'), DB::raw(QuarantaineSite::generiqueSql('companies') . ' AS quarantaine')]) as $f) {
                 $c = self::cle((string) $f->email_generic);
                 $sirens[$c][] = $f->siren;
                 $occurrences[$c][] = [
                     'statut' => null,
                     'verification' => VerificationEmail::statutDe(self::json($f->verif), (string) $f->email_generic),
                     'perso' => false,
+                    'quarantaine' => (bool) $f->quarantaine,
+                    'site_prouve' => EmailSiteVerifie::surLeSiteProuve($c, self::texte($f->website), (bool) $f->site_devine),
                 ];
             }
         }
@@ -299,14 +312,15 @@ final class Joignabilite
     }
 
     /**
-     * L'état enregistré d'UNE entreprise, corrigé des oppositions arrivées depuis le calcul (R11) : jamais meilleur que l'enregistré, et
+     * L'état enregistré d'UNE entreprise, corrigé des refus lus à l'instant (oppositions, quarantaine, exemple — R11) : jamais meilleur que l'enregistré, et
      * sans requête (la recherche par adresse n'a pas d'index utilisable sous le rôle applicatif). Rien n'est écrit.
      *
-     * @param  list<array{email: string, statut: ?string, verification: ?string, perso: bool, opposee: bool}>  $adresses  celles de la fiche
+     * @param  list<array{email: string, statut: ?string, verification: ?string, perso: bool, opposee: bool, quarantaine: bool, site_prouve: bool}>  $adresses  celles de la fiche
      */
     public static function apresOppositions(?string $enregistre, array $adresses): ?string
     {
-        if ($enregistre === null || array_filter($adresses, static fn (array $a): bool => $a['opposee']) === []) {
+        $refusee = static fn (array $a): bool => $a['opposee'] || $a['quarantaine'] || EligibiliteAdresse::estExemple(self::cle($a['email']), [$a]);
+        if ($enregistre === null || array_filter($adresses, $refusee) === []) {
             return $enregistre;
         }
         $actuel = self::etatEntreprise(array_map(static fn (array $a): string => self::decider(self::cle($a['email']), [$a], $a['opposee'], false), $adresses), false);
@@ -352,7 +366,7 @@ final class Joignabilite
     public static function ecarteesDepuisLeCalcul(string $workspaceId, array $ids): array
     {
         $fiches = Company::query()->where('workspace_id', $workspaceId)->whereIn('id', $ids)->whereIn('joignabilite', self::JOIGNABLES)
-            ->with(['contacts' => static fn ($q) => $q->withTrashed()])->get(['id', 'siren', 'email_generic', 'phone', 'signals', 'joignabilite']);
+            ->with(['contacts' => static fn ($q) => $q->withTrashed()])->get(['id', 'siren', 'email_generic', 'phone', 'signals', 'joignabilite', 'website', 'website_method', 'metadata']);
         if ($fiches->isEmpty()) {
             return [];
         }
@@ -370,7 +384,7 @@ final class Joignabilite
         $ecartees = [];
         foreach ($avant as $id => $nombre) {
             $f = $restantes->get($id);
-            if ($f === null || ($valeurs($f) < $nombre && ! self::tientEncore($f))) {
+            if ($f === null || (($valeurs($f) < $nombre || self::aUnRefusDeSite($f)) && ! self::tientEncore($f))) {
                 $ecartees[(int) $id] = $f === null || $f->getAttribute('joignabilite') === self::SANS_EMAIL_AVEC_TELEPHONE
                     ? self::SANS_CONTACT
                     : self::etatEntreprise(self::etatsRestants($f), self::aUnNumero($f));
@@ -396,6 +410,18 @@ final class Joignabilite
         return self::renseigne($f->phone) || $f->contacts->contains(static fn ($c): bool => self::renseigne($c->phone));
     }
 
+    /** Une adresse restante est-elle refusée par la quarantaine ou la liste d'exemple ? Lu sur la fiche déjà chargée. */
+    private static function aUnRefusDeSite(Company $f): bool
+    {
+        foreach (self::occurrencesRestantes($f) as [$cle, $o]) {
+            if ($o['quarantaine'] || EligibiliteAdresse::estExemple($cle, [$o])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * Les états des adresses qui restent à la fiche, jugées sur ses seules preuves.
      *
@@ -403,19 +429,50 @@ final class Joignabilite
      */
     private static function etatsRestants(Company $f): array
     {
+        return array_map(static fn (array $a): string => self::decider($a[0], [$a[1]], false, false), self::occurrencesRestantes($f));
+    }
+
+    /** @return list<array{0: string, 1: array{statut: ?string, verification: ?string, perso: bool, quarantaine: bool, site_prouve: bool}}> */
+    private static function occurrencesRestantes(Company $f): array
+    {
         $restent = [];
         if (self::renseigne($f->email_generic)) {
-            $restent[] = self::decider(self::cle((string) $f->email_generic), [['statut' => null, 'perso' => false,
-                'verification' => VerificationEmail::statutDe(((array) $f->signals)['email_generic_verification'] ?? null, (string) $f->email_generic)]], false, false);
+            $email = (string) $f->email_generic;
+            $restent[] = [self::cle($email), ['statut' => null, 'perso' => false,
+                'verification' => VerificationEmail::statutDe(((array) $f->signals)['email_generic_verification'] ?? null, $email)]
+                + self::preuvesDeSite($f, $email)];
         }
         foreach ($f->contacts as $c) {
             if (self::renseigne($c->email)) {
-                $restent[] = self::decider(self::cle((string) $c->email), [['statut' => $c->email_status, 'perso' => ($c->metadata['email_nature'] ?? null) === 'perso',
-                    'verification' => VerificationEmail::statutDe($c->metadata['email_verification'] ?? null, (string) $c->email)]], false, false);
+                $email = (string) $c->email;
+                $restent[] = [self::cle($email), ['statut' => $c->email_status, 'perso' => ($c->metadata['email_nature'] ?? null) === 'perso',
+                    'verification' => VerificationEmail::statutDe($c->metadata['email_verification'] ?? null, $email)]
+                    + self::preuvesDeSite($f, $email, $c)];
             }
         }
 
         return $restent;
+    }
+
+    /**
+     * Ce que le site de la fiche dit d'une de ses adresses, sans requête : la règle de `QuarantaineSite`.
+     *
+     * @param  ?Contact  $personne  null : l'adresse générique de la fiche
+     * @return array{quarantaine: bool, site_prouve: bool}
+     */
+    public static function preuvesDeSite(Company $f, string $email, ?Contact $personne = null): array
+    {
+        $metadata = $f->getRawOriginal('metadata');
+        $devine = QuarantaineSite::ficheNonVerifiee($f->website_method, $metadata);
+        $ancien = QuarantaineSite::siteAncien($metadata);
+        $cle = self::cle($email);
+
+        return [
+            'quarantaine' => $personne === null
+                ? QuarantaineSite::adresseFiche($devine, $cle, $f->website, $ancien)
+                : QuarantaineSite::personne($devine, $personne->discovery_source, $cle, $f->website, $ancien),
+            'site_prouve' => EmailSiteVerifie::surLeSiteProuve($cle, $f->website, $devine),
+        ];
     }
 
     /**
@@ -599,7 +656,8 @@ final class Joignabilite
             foreach (['companies' => 'id', 'contacts' => 'company_id'] as $table => $cle) {
                 DB::table($table)->where('workspace_id', $workspaceId)->whereIntegerInRaw($cle, $ids)->whereNull('deleted_at')
                     ->when($table === 'contacts', static fn (Builder $q) => $q->whereNotNull('email')) // sans adresse, aucun e-mail à interdire
-                    ->whereIn('joignabilite', self::JOIGNABLES)->update(['joignabilite' => self::EMAIL_INTERDIT]);
+                    // Un état « téléphone seul » ne promet aucun e-mail : rien à interdire.
+                    ->whereIn('joignabilite', array_diff(self::JOIGNABLES, [self::SANS_EMAIL_AVEC_TELEPHONE]))->update(['joignabilite' => self::EMAIL_INTERDIT]);
             }
         });
     }

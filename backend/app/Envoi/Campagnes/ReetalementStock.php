@@ -136,9 +136,9 @@ final class ReetalementStock
                     [$parJour, $prises] = BorneDomaine::combiner($parJour, $plafondRepli, $prises, $dejaRepli);
                 }
                 $nouvelles = $parJour <= 0 ? [] : EtalementEcheances::repartir($fenetre, $maintenant, $depart, $parJour, $prises, $ids, $sequence);
-                // Borne de domaine ou date à venir : le surplus continue, horizon après horizon, sous les mêmes bornes (chaque tour avance : la boucle finit).
+                // Borne de domaine, date à venir ou replis : le surplus continue, horizon après horizon, sous les mêmes bornes (chaque tour avance : la boucle finit).
                 $depuis = $apresHorizon;
-                while (($borne !== null || $aVenir) && $parJour > 0 && count($nouvelles) < count($ids)) {
+                while (($borne !== null || $aVenir || $nominatifs === 0) && $parJour > 0 && count($nouvelles) < count($ids)) {
                     $restantes = array_values(array_diff($ids, array_keys($nouvelles)));
                     $nouvelles += EtalementEcheances::repartir($fenetre, $maintenant, $depuis, $parJour, $prises, $restantes, $sequence);
                     $depuis = $this->premierJourApresHorizon($depuis);

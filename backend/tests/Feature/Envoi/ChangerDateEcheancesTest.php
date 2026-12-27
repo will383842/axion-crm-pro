@@ -16,9 +16,11 @@ use App\Envoi\Sequence\JoursOuvres;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Tests\Support\BancCampagne;
 use Tests\Support\EntreprisesOrdinaires as O;
@@ -368,4 +370,78 @@ test('une seule date : la fiche et le calendrier montrent celle que suit la pré
     cdeValider($ws, $id);
     cdePreparerProprio($ws, $id);
     expect($jours())->toBe(['2026-11-18'])->and(substr(cdeEcheances($ws)[2], 0, 10))->toBe('2026-11-18');
+});
+
+/** Le décalage des échéances échoue avec cette erreur de la base (déclencheur annulé avec l'essai). */
+function cdeCasserDecalage(string $code, string $message): void
+{
+    DB::unprepared("CREATE OR REPLACE FUNCTION cde_casser() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION '{$message}' USING ERRCODE = '{$code}'; END \$\$;
+        CREATE OR REPLACE TRIGGER cde_casser BEFORE UPDATE ON envoi_inscriptions FOR EACH ROW EXECUTE FUNCTION cde_casser()");
+}
+
+test('interblocage pendant le changement (transaction avortée, 25P02) : refus « concurrence », rien d\'écrit, origine journalisée sans donnée', function () {
+    foreach (CDE_MODES as $mode) {
+        [$ws, $id] = cdeProgrammee();
+        cdePreparerProprio($ws, $id);
+        $avant = cdeEcheances($ws);
+        cdeCasserDecalage('40P01', 'deadlock detected');
+        Log::spy();
+        $refus = cdeSous($mode, function () use ($ws, $id): ?string {
+            try {
+                cdeChanger($ws, $id, '2026-12-28 09:00');
+
+                return null;
+            } catch (CampagneRefusee $e) {
+                return $e->codeErreur;
+            }
+        });
+        expect($refus)->toBe('concurrence', $mode)->and(cdeEcheances($ws))->toBe($avant);
+        Log::shouldHaveReceived('log')->withArgs(fn (string $n, string $m, array $c): bool => $n === 'warning' && $c === ['workspace_id' => $ws, 'campagne_id' => $id, 'origine_sqlstate' => '40P01'])->once();
+        DB::unprepared('DROP TRIGGER cde_casser ON envoi_inscriptions');
+    }
+});
+
+test('25P02 sans concurrence à l\'origine : l\'erreur n\'est pas présentée comme « réessayez »', function () {
+    [$ws, $id] = cdeProgrammee();
+    cdePreparerProprio($ws, $id);
+    cdeCasserDecalage('25P02', 'transaction avortee pour une autre raison');
+    Log::spy();
+    expect(fn () => cdeSous('app', fn () => cdeChanger($ws, $id, '2026-12-28 09:00')))->toThrow(QueryException::class);
+    Log::shouldHaveReceived('log')->withArgs(fn (string $n, string $m, array $c): bool => $n === 'error' && $c === ['workspace_id' => $ws, 'campagne_id' => $id, 'origine_sqlstate' => '25P02'])->once();
+});
+
+test('replis en surplus : jamais plus que leur plafond le même jour, même au-delà de l\'horizon et sans date à venir', function () {
+    [$ws, $id] = cdeProgrammee(1, null);
+    cdePreparerProprio($ws, $id);
+    cdeGonfler($ws, 79);
+    DB::statement("SET LOCAL session_replication_role = 'replica'");
+    DB::statement("UPDATE envoi_inscriptions SET repli_generique = true, prochaine_echeance = '2026-11-13 10:00:00+01', version_figee = jsonb_set(version_figee, '{etapes}', jsonb_build_array(version_figee->'etapes'->0)) WHERE workspace_id = ?", [$ws]);
+    DB::statement("SET LOCAL session_replication_role = 'origin'");
+    cdeSous('app', fn () => app(ReetalementStock::class)->reetaler($ws, cdeLe('2026-11-16 07:00')));
+    cdeVerifier(cdeEcheances($ws), '2026-11-16 07:00', 80, 'replis en surplus', RepliGenerique::PLAFOND_DEFAUT);
+});
+
+test('programmée, jamais lancée, date passée : aucun « prochain départ » sur la fiche ni la liste', function () {
+    [$ws, $id] = cdeProgrammee();
+    $lecture = app(LectureCampagnes::class);
+    Carbon::setTestNow(cdeLe('2026-11-18 09:01'));
+    expect($lecture->fiche($ws, $id)['campagne']['prochain_envoi_le'])->toBeNull()
+        ->and($lecture->liste($ws, null, null, 1, 10)['data'][0]['prochain_envoi_le'])->toBeNull();
+});
+
+test('même date redemandée (sans clé ou avec une nouvelle clé) : les échéances sont replacées ; le rejeu d\'une clé ne fait rien', function () {
+    foreach ([null, 'cle-nouvelle'] as $cle) {
+        [$ws, $id] = cdeProgrammee();
+        cdePreparerProprio($ws, $id);
+        config(['envoi.plafond_jour' => 0]);   // plafond nul ce jour-là : les messages partent après l'horizon
+        cdeSous('app', fn () => cdeChanger($ws, $id, '2026-11-17 09:00', 'cle-d-origine'));
+        config(['envoi.plafond_jour' => 20]);
+        $loin = cdeEcheances($ws);
+        expect(substr($loin[0], 0, 10) > '2026-12-01')->toBeTrue($loin[0]);
+        cdeSous('app', fn () => cdeChanger($ws, $id, '2026-11-17 09:00', 'cle-d-origine'));
+        expect(cdeEcheances($ws))->toBe($loin);
+        cdeSous('app', fn () => cdeChanger($ws, $id, '2026-11-17 09:00', $cle));
+        cdeVerifier(cdeEcheances($ws), '2026-11-17 09:00', 3, $cle ?? 'sans clé');
+        expect(substr(cdeEcheances($ws)[2], 0, 10))->toBe('2026-11-17');
+    }
 });

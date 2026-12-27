@@ -223,8 +223,8 @@ final class LectureCampagnes
     {
         $cible = (array) json_decode($c->cible, true);
         $le = in_array($c->statut, self::SANS_DATE, true) ? null : DateDepart::deCampagne($c);
-        if ($c->statut !== 'programmee' && $le !== null && $le <= CarbonImmutable::now()) {
-            $le = null;   // campagne commencée, date passée : ce n'est plus un « prochain » départ
+        if ($le !== null && $le <= CarbonImmutable::now()) {
+            $le = null;   // date passée (campagne commencée ou jamais lancée) : ce n'est plus un « prochain » départ
         }
 
         return [

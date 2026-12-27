@@ -134,12 +134,13 @@ final class FileInformation
             // Pour la lecture seulement : le séquenceur écrit toujours le texte du code. Constant, il sert aussi d'empreinte au registre des départs.
             DB::table('envoi_sequence_etapes')->insertOrIgnore(['workspace_id' => $ws, 'sequence_id' => $sequence, 'rang' => 1, 'sujet' => MessageInformation::OBJET, 'corps' => MessageInformation::GABARIT]);
             try {
-                (new Inscriptions(new LecteurFicheDb))->inscrire($ws, $sequence, $contactId, $maintenant);
+                $id = (new Inscriptions(new LecteurFicheDb))->inscrire($ws, $sequence, $contactId, $maintenant);
             } catch (InvalidArgumentException) {
                 return 'en_attente:autre_sequence_active';
             }
 
-            return null;
+            // Une inscription retenue ne reprend pas si l'adresse est active ailleurs : rien n'est en file, aucune place n'est prise.
+            return DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('id', $id)->value('statut') === 'active' ? null : 'en_attente:autre_sequence_active';
         });
     }
 

@@ -11,7 +11,9 @@ use App\Crm\Opposition\StatutOpposition;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Telephone\NumerosDuChamp;
 use App\Envoi\Gardes\EnvoiAutorise;
+use App\Envoi\Gardes\RessembleAUnRefus;
 use App\Envoi\Sequence\Fiche;
+use App\Envoi\Sequence\Inscriptions;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use DateTimeImmutable;
@@ -170,10 +172,19 @@ final class EligibiliteInformation
             || ($numeros !== [] && NumeroOppose::parmi($espace, $numeros)));
     }
 
-    /** Une autre inscription d'information existe pour ce contact ou cette adresse, quel qu'en soit l'état : un seul message, jamais relancé. */
+    /**
+     * Une autre inscription d'information existe pour ce contact ou cette adresse, quel qu'en soit l'état : un seul message, jamais relancé.
+     * Seule exception : celle de ce contact, retenue sur un doute d'identité levé depuis. Son message n'est jamais parti.
+     */
     public function dejaDestinataire(string $ws, Fiche $f, ?string $sauf = null): bool
     {
         $empreintes = self::empreintes($f->email);
+        // Seule une inscription à son adresse actuelle peut reprendre.
+        $retenue = $sauf !== null ? null : Inscriptions::retenuesParDoute($ws)->where('i.sequence_id', MessageInformation::sequence($ws))->where('i.contact_id', $f->contactId)
+            ->where('i.empreinte_adresse', ListeSuppression::empreinte($f->email))->value('i.id');
+        if ($retenue !== null && RessembleAUnRefus::lire($ws, [$f->contactId])->retenus([$f->contactId]) === []) {
+            $sauf = (string) $retenue;
+        }
 
         return self::dansUnEspace(static fn (string $espace): bool => DB::table('envoi_inscriptions')->where('workspace_id', $espace)
             ->where('sequence_id', MessageInformation::sequence($espace))->when($sauf !== null, fn ($q) => $q->where('id', '<>', $sauf))

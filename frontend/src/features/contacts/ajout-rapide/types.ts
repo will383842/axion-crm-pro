@@ -194,6 +194,8 @@ export interface FicheDetail {
   first_name: string;
   last_name: string;
   email: string;
+  /** `email` est masquée pour ce compte : elle ne repart pas telle quelle. */
+  email_masque?: boolean;
   fonction: string;
   organisation: string;
   etape: LifecycleStage;

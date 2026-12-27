@@ -194,6 +194,7 @@ final class RegistreCollectes
         'audit:diagnostic' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'audit:poser-repere' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'audit:verify-chain' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
+        'base:operation-longue' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'blacklists:check' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'campaigns:start-scheduled' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'coverage:refresh-matrix' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',

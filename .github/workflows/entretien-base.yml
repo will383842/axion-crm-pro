@@ -1,0 +1,89 @@
+name: Entretien de la base (voir, arreter ou poser-index-listes)
+
+# Lancé À LA MAIN seulement (jamais de cron, jamais sur push).
+#  - voir (défaut) : liste les transactions ouvertes depuis plus de 6 h, n'écrit rien ;
+#  - arreter : annule UNE instruction UPDATE, et refuse s'il y en a zéro ou plusieurs ;
+#  - poser-index-listes : pose les index des listes que le déploiement n'a pas pu poser.
+# Les deux dernières exigent OUI. Dépôt public : jamais le texte d'une requête.
+# Mode d'emploi : docs/recettes/ENTRETIEN-BASE.md
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "voir (n'écrit rien), arreter ou poser-index-listes"
+        type: choice
+        options: [voir, arreter, poser-index-listes]
+        default: voir
+      confirmation:
+        description: 'Écrire OUI pour autoriser arreter ou poser-index-listes'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: entretien-base
+  cancel-in-progress: false
+
+jobs:
+  entretien:
+    name: Entretien de la base (${{ inputs.action }})
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Vérifier les entrées
+        env:
+          ACTION: ${{ inputs.action }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          case "$ACTION" in
+            voir) ;;
+            arreter|poser-index-listes)
+              if [ "$CONFIRMATION" != "OUI" ]; then
+                echo "::error::refusé : écrire OUI dans l'entrée « confirmation »."
+                exit 1
+              fi ;;
+            *) echo "::error::action inconnue"; exit 1 ;;
+          esac
+
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+
+      - name: Lancer la commande sur la prod
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          USER: ${{ secrets.HETZNER_USER || 'root' }}
+          ACTION: ${{ inputs.action }}
+        run: |
+          set -euo pipefail
+          case "$ACTION" in
+            voir) CMD="base:operation-longue voir" ;;
+            arreter) CMD="base:operation-longue arreter --confirmer=OUI" ;;
+            poser-index-listes) CMD="crm:listes:poser-index" ;;
+            *) echo "::error::action inconnue"; exit 1 ;;
+          esac
+          # Journal PUBLIC : la sortie brute n'est jamais affichée. Liste blanche de lignes, puis le code réel.
+          # Sans « -u root » : le journal de l'application garde son propriétaire.
+          code=0
+          sortie=$(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -o TCPKeepAlive=yes \
+            "$USER@$HOST" "cd /opt/axion-crm-pro && docker compose exec -T api php artisan $CMD" < /dev/null 2>&1) || code=$?
+          LIGNE="âge [0-9]+ min ; processus [a-z ]+ ; état [a-z ()]+ ; instruction [A-Z]+ ; tables verrouillées en écriture : [a-z0-9_, ]+ ; rattachement des médias aux entreprises : (oui|non)"
+          vues=$(printf '%s\n' "$sortie" | LC_ALL=C.UTF-8 grep -E "^(Transactions ouvertes depuis plus de [0-9]+ min : [0-9]+|(n°[0-9]+|Cible) : $LIGNE|REFUS : [[:alnum:] ,'=-]+\.|Annulation demandée\.|Fermeture de la session demandée\.|Résultat : (arrêtée|toujours là)|ÉCHEC : erreur de la base, code [0-9A-Za-z]+\. Relancer voir pour connaître l'état\.|Index des listes en place\.|Pas encore posé : [a-z0-9_, ]+\. Relancer plus tard\.)$" || true)
+          if [ -n "$vues" ]; then printf '%s\n' "$vues"; fi
+          if printf '%s\n' "$sortie" | grep -Eq 'no commands defined in the "(base|crm:listes)" namespace|Command "[a-z:-]+" is not defined'; then
+            echo "::error::Commande absente de la version en production : déployer d'abord la version qui la contient."
+          fi
+          if [ "$code" -ne 0 ]; then
+            echo "échec, code $code"
+            exit "$code"
+          fi
+          if [ -z "$vues" ]; then
+            echo "::error::sortie inattendue : rien de reconnu"
+            exit 1
+          fi

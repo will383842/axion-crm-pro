@@ -217,6 +217,34 @@ it('s\'arrête au délai, le dit, sort en erreur et ne laisse aucun lien', funct
         ->and(DB::selectOne('SHOW statement_timeout')->statement_timeout)->toBe('0');
 });
 
+it('borne aussi la durée TOTALE : plus aucun espace n\'est commencé au-delà, c\'est dit, et ce qui est fait reste', function () {
+    $medias = array_map(function (string $siren): int {
+        $ws = linkWorkspace();
+        insertCompany($ws->id, $siren, 'Editeur Rho');
+
+        return insertAutonomousMedia($ws->id, ['name' => 'Titre Rho', 'siren' => $siren]);
+    }, ['100000061', '100000062']);
+    // Le journal du premier espace prend plus que la durée totale : le second attend la semaine suivante.
+    DB::unprepared('CREATE FUNCTION zz_journal_lent() RETURNS trigger AS $f$ BEGIN PERFORM pg_sleep(1.2); RETURN NEW; END $f$ LANGUAGE plpgsql;
+        CREATE TRIGGER zz_journal_lent BEFORE INSERT ON business_events FOR EACH ROW EXECUTE FUNCTION zz_journal_lent();');
+
+    $this->artisan('media:link-to-companies', ['--delai-total' => '1'])->expectsOutputToContain('durée totale de 1 s atteinte')->assertExitCode(1);
+
+    expect(array_filter(entreprisesDesMedias(...$medias)))->toHaveCount(1);
+});
+
+it('repose le temps restant avant chaque ligne du journal : une étape ne dépasse pas son délai', function () {
+    $ws = linkWorkspace();
+    insertCompany($ws->id, '100000071', 'Editeur Sigma');
+    DB::insert("INSERT INTO media (workspace_id, name, media_type, siren) SELECT ?, 'Titre ' || i, 'presse_revue', '100000071' FROM generate_series(1, ?::int) i", [$ws->id, 10 * MediaLinkToCompanies::LIENS_PAR_LIGNE]);
+    DB::unprepared('CREATE FUNCTION zz_journal_lent() RETURNS trigger AS $f$ BEGIN PERFORM pg_sleep(0.4); RETURN NEW; END $f$ LANGUAGE plpgsql;
+        CREATE TRIGGER zz_journal_lent BEFORE INSERT ON business_events FOR EACH ROW EXECUTE FUNCTION zz_journal_lent();');
+
+    $this->artisan('media:link-to-companies', ['--delai' => '1'])->expectsOutputToContain('ARRÊTÉE, délai de 1 s dépassé')->assertExitCode(1);
+
+    expect(DB::table('media')->where('workspace_id', $ws->id)->whereNotNull('company_id')->count())->toBe(0);
+});
+
 it('borne aussi les autres tâches « médias » qui lisent les entreprises, puis rend le délai', function (string $commande) {
     linkWorkspace();
     $delais = [];

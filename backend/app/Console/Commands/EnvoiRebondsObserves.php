@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Imap\AdresseParEmpreinteCrm;
 use App\Envoi\Imap\RegistreMessagesEnvoyesDb;
+use App\Envoi\Temoins\EssaiTemoins;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
@@ -60,6 +61,9 @@ class EnvoiRebondsObserves extends Command
         $rebonds = DB::table('envoi_evenements_serveur')->where('workspace_id', $ws)->where('type', 'rebond_dur')
             ->where(fn ($q) => $q->where('observation', true)->orWhereNull('empreinte_destinataire'));
         foreach ($rebonds->lazyById(500) as $r) {
+            if (EssaiTemoins::cleDeLInjection($ws, (string) $r->id_injection) !== null) {
+                continue; // un essai rejeté ne met jamais un témoin à l'écart
+            }
             $empreinte = $r->id_injection === '' ? null : $registre->empreinteParInjection($ws, (string) $r->id_injection);
             if ($empreinte === null) {
                 $aRattacher++;

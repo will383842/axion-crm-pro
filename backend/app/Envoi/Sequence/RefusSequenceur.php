@@ -36,10 +36,11 @@ final class RefusSequenceur
         EnvoiAutorise::SEGMENT_FERME,
         EnvoiAutorise::ART14_DELAI, // attente datée : reporté SANS compteur par le séquenceur, après contrôle de l'opposition
         EnvoiAutorise::DOMAINE_RESERVE_CLIENTS, // réglage de l'espace : reporté SANS compteur lui aussi
+        EnvoiAutorise::PREUVE_SITE_ILLISIBLE, // preuve du site non lue : retenue SANS compteur, jamais arrêtée
     ];
 
     /** @var list<string> parmi les TEMPORAIRES : attendre ne compte pas, sinon le plafond des reports arrêterait l'inscription pour toujours. */
-    public const SANS_COMPTEUR = [EnvoiAutorise::ART14_DELAI, EnvoiAutorise::DOMAINE_RESERVE_CLIENTS, EnvoiAutorise::FLUX_HORS_ESPACE, EnvoiAutorise::DOMAINE_TROP_JEUNE];
+    public const SANS_COMPTEUR = [EnvoiAutorise::ART14_DELAI, EnvoiAutorise::DOMAINE_RESERVE_CLIENTS, EnvoiAutorise::FLUX_HORS_ESPACE, EnvoiAutorise::DOMAINE_TROP_JEUNE, EnvoiAutorise::PREUVE_SITE_ILLISIBLE];
 
     /** @var list<string> arrêter */
     public const DEFINITIFS = [

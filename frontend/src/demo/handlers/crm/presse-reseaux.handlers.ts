@@ -524,6 +524,14 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json({ data: consigner('journaliste', j.id, saisie) }, { status: 201 });
   }),
 
+  http.post(api('/journalists/:id/opt-out'), async ({ params }) => {
+    await delai();
+    const j = journalistes().trouver(Number(params.id));
+    if (!j) return erreur(404, 'introuvable', 'Contact introuvable.');
+    j.opt_out = true;
+    return HttpResponse.json({ ...j });
+  }),
+
   // Registre des communiqués
   http.get(api('/presse/envois'), async ({ request }) => {
     await delai();

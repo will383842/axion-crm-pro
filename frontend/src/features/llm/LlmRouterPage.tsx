@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Activity, Bot, FileText, KeyRound } from 'lucide-react';
+import { Activity, Bot, Coins, FileText, KeyRound } from 'lucide-react';
 import {
   Card,
   CardEyebrow,
@@ -22,6 +22,7 @@ import { refuserDegrade } from '@/lib/lecture';
 // D29-005 — les montants passent par le formateur partagé : `toFixed()` rendait
 // un point décimal anglais et une espace sécable avant le symbole.
 import { formaterEuros } from '@/lib/monnaie';
+import { DepensesEnrichissement } from './DepensesEnrichissement';
 
 interface UseCase {
   id: number;
@@ -47,13 +48,14 @@ interface UsageSummary {
   by_use_case: Record<string, { cost_eur: number; tokens_in: number; tokens_out: number; calls: number }>;
 }
 
-type TabKey = 'use_cases' | 'providers' | 'prompts' | 'usage';
+type TabKey = 'use_cases' | 'providers' | 'prompts' | 'usage' | 'enrichissement';
 
 const TABS: Array<TabItem<TabKey>> = [
   { id: 'use_cases', label: "Cas d'usage", icon: <Bot className="h-3.5 w-3.5" /> },
   { id: 'providers', label: 'Fournisseurs', icon: <KeyRound className="h-3.5 w-3.5" /> },
   { id: 'prompts', label: 'Prompts', icon: <FileText className="h-3.5 w-3.5" /> },
   { id: 'usage', label: 'Usage 30j', icon: <Activity className="h-3.5 w-3.5" /> },
+  { id: 'enrichissement', label: 'Enrichissement', icon: <Coins className="h-3.5 w-3.5" /> },
 ];
 
 const PROVIDERS = ['anthropic', 'openai', 'mistral', 'groq', 'together'] as const;
@@ -169,6 +171,8 @@ export function LlmRouterPage() {
           </Card>
         )
       )}
+
+      {tab === 'enrichissement' && <DepensesEnrichissement />}
 
       {tab === 'providers' && (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

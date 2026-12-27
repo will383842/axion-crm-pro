@@ -27,7 +27,7 @@ import { remonterParFiche } from '@/lib/remontage';
 import { memoriserArrivee, prendreRetour } from '@/lib/arrivee-console';
 import { navigations, setLocation } from '../helpers/location';
 import { createTestQueryClient, renderScreen } from '../helpers/renderScreen';
-import { apiUrl, getJson, getStatus, http, HttpResponse, postJson } from '../msw/handlers';
+import { apiUrl, getJson, getStatus, http, HttpResponse } from '../msw/handlers';
 import { server } from '../msw/server';
 
 beforeEach(() => { oublierListes(); });
@@ -285,8 +285,10 @@ describe('arbre de routes réel : connexion complète, passage d’une fiche à 
 
     const recus: unknown[] = [];
     const pages: (string | null)[] = [];
-    server.use(...ENTREPRISES, postJson('/auth/login', { user: { id: 'compte-a' }, requires_2fa: true }),
-      getJson('/auth/me', { user: { id: 'compte-a', totp_enabled_at: methode === 'totp' ? '2026-12-01' : null }, two_factor_method: methode, roles: ['owner'], permissions: PERMISSIONS }),
+    // Session perdue : « /auth/me » refuse jusqu'au mot de passe, sinon « /login » renvoie à l'accueil.
+    let connecte = false;
+    server.use(...ENTREPRISES, http.post(apiUrl('/auth/login'), () => { connecte = true; return HttpResponse.json({ user: { id: 'compte-a' }, requires_2fa: true }); }),
+      http.get(apiUrl('/auth/me'), () => (connecte ? HttpResponse.json({ user: { id: 'compte-a', totp_enabled_at: methode === 'totp' ? '2026-12-01' : null }, two_factor_method: methode, roles: ['owner'], permissions: PERMISSIONS }) : new HttpResponse(null, { status: 401 }))),
       http.get(apiUrl('/companies'), ({ request }) => { pages.push(new URL(request.url).searchParams.get('page')); return HttpResponse.json({ data: [], meta: { total: 150, last_page: 2 } }); }),
       http.post(apiUrl(chemin), async ({ request }) => { recus.push(await request.json()); return recus.length === 1 ? HttpResponse.json({ message: 'x' }, { status: 422 }) : HttpResponse.json({ ok: true }); }));
     const router = await monter('/login');

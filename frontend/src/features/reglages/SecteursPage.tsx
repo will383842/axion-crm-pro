@@ -7,12 +7,15 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api, messageApiLisible } from '@/lib/api';
-import { Button, EmptyState, Input, PageHeader, QueryErrorState, Skeleton } from '@/components/ui';
+import { enteteVersion, estConflitDeVersion } from '@/lib/version';
+import { Button, EmptyState, FicheModifieeAilleurs, Input, PageHeader, QueryErrorState, Skeleton } from '@/components/ui';
 
 export interface Secteur {
   code: string;
   libelle: string;
   actif: boolean;
+  /** t3 — à renvoyer en `If-Match` avec un renommage. */
+  version?: string;
 }
 
 const CLE = ['reglages', 'secteurs'] as const;
@@ -20,22 +23,28 @@ const CLE = ['reglages', 'secteurs'] as const;
 export function SecteursPage() {
   const qc = useQueryClient();
   const [nouveau, setNouveau] = useState('');
-  const [enEdition, setEnEdition] = useState<{ code: string; libelle: string } | null>(null);
+  const [enEdition, setEnEdition] = useState<{ code: string; libelle: string; version: string | undefined } | null>(null);
 
   const liste = useQuery({ queryKey: CLE, queryFn: async () => (await api.get<Secteur[]>('/reglages/secteurs')).data });
 
   const ecrire = useMutation({
-    mutationFn: async (a: { methode: 'post' | 'put'; code?: string; corps: Partial<Secteur> }) =>
+    mutationFn: async (a: { methode: 'post' | 'put'; code?: string; corps: Partial<Secteur>; version?: string | undefined }) =>
       a.methode === 'post'
         ? (await api.post<Secteur>('/reglages/secteurs', a.corps)).data
-        : (await api.put<Secteur>(`/reglages/secteurs/${a.code}`, a.corps)).data,
+        : (await api.put<Secteur>(`/reglages/secteurs/${a.code}`, a.corps, enteteVersion(a.version))).data,
     onSuccess: async () => {
       setNouveau('');
       setEnEdition(null);
       await qc.invalidateQueries({ queryKey: CLE });
     },
-    onError: (e) => toast.error(messageApiLisible(e) ?? 'Enregistrement impossible.'),
+    onError: (e) => { if (!estConflitDeVersion(e)) toast.error(messageApiLisible(e) ?? 'Enregistrement impossible.'); },
   });
+  const recharger = async () => {
+    const relu = (await liste.refetch()).data?.find((s) => s.code === enEdition?.code);
+    if (relu === undefined) return;
+    setEnEdition({ code: relu.code, libelle: relu.libelle, version: relu.version });
+    ecrire.reset();
+  };
 
   const secteurs = liste.data;
   const echec = liste.error !== null && secteurs === undefined;
@@ -79,14 +88,17 @@ export function SecteursPage() {
                       <Input
                         aria-label={`Nom de ${s.libelle}`}
                         value={enEdition.libelle}
-                        onChange={(e) => setEnEdition({ code: s.code, libelle: e.target.value })}
+                        onChange={(e) => setEnEdition({ ...enEdition, libelle: e.target.value })}
                       />
-                      <Button onClick={() => ecrire.mutate({ methode: 'put', code: s.code, corps: { libelle: enEdition.libelle.trim() } })} disabled={ecrire.isPending}>
+                      <Button onClick={() => ecrire.mutate({ methode: 'put', code: s.code, corps: { libelle: enEdition.libelle.trim() }, version: enEdition.version })} disabled={ecrire.isPending}>
                         Enregistrer
                       </Button>
                       <Button variant="ghost" onClick={() => setEnEdition(null)}>
                         Annuler
                       </Button>
+                      {estConflitDeVersion(ecrire.error) ? (
+                        <div className="w-full"><FicheModifieeAilleurs enCours={liste.isFetching} onRecharger={() => void recharger()} /></div>
+                      ) : null}
                     </>
                   ) : (
                     <>
@@ -94,7 +106,7 @@ export function SecteursPage() {
                         {s.libelle}
                         {!s.actif && <span className="ml-2 text-xs">(désactivé)</span>}
                       </span>
-                      <Button variant="ghost" onClick={() => setEnEdition({ code: s.code, libelle: s.libelle })}>
+                      <Button variant="ghost" onClick={() => { ecrire.reset(); setEnEdition({ code: s.code, libelle: s.libelle, version: s.version }); }}>
                         Renommer
                       </Button>
                       {s.code !== 'non_classe' && (

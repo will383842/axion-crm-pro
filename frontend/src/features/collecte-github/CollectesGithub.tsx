@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Button, Card, Modal, QueryErrorState, Skeleton } from '@/components/ui';
 import { useEstOwner } from '@/features/propositions/useEstOwner';
-import { api } from '@/lib/api';
+import { api, messageApiLisible, qualifierErreur } from '@/lib/api';
 import type { CollecteGithubFiche, CollectesGithubReponse, ParametreGithub, RunGithub } from './types';
 
 const CHAMP = 'w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-900';
@@ -134,6 +134,17 @@ function Liste() {
     queryFn: async () => (await api.get<CollectesGithubReponse>('/collecte/github')).data,
   });
   const reponse = requete.data;
+  // Propriétaire d'un autre espace : le serveur refuse avec sa raison. On la dit, sans « il vous manque un rôle ».
+  const refus = requete.error && !reponse && qualifierErreur(requete.error).status === 403 ? requete.error : null;
+
+  if (refus) {
+    return (
+      <section data-testid="collectes-github" className="mt-8 space-y-3">
+        <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Collectes lancées sur GitHub</h2>
+        <p className="text-sm text-slate-600 dark:text-slate-300">Pas disponibles ici. {messageApiLisible(refus) ?? 'Le serveur les refuse dans cet espace.'}</p>
+      </section>
+    );
+  }
 
   return (
     <section data-testid="collectes-github" className="mt-8 space-y-3">

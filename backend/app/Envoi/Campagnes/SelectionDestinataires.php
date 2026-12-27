@@ -16,6 +16,8 @@ use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Envoi\Gardes\AdressesClientes;
 use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\Information\EligibiliteInformation;
+use App\Envoi\Reponses\ValidationsExpediteur;
+use App\Envoi\Sequence\Evenement;
 use App\Services\Audiences\SuiviCalcul;
 use App\Socle\Espace\FonctionsEspace;
 use App\Support\ListeSuppression;
@@ -62,15 +64,50 @@ final class SelectionDestinataires
     /** La porte refuserait : une information (art. 14) reste due, ou date de moins de 15 jours. */
     public const INFORMATION_A_DONNER = 'information_a_donner';
 
-    public const MOTIFS = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', 'doublon',
+    /** Réponse (ou refus) déjà reçue de l'entreprise, que le départ arrêterait, ou de cette adresse (au doute : écartée). */
+    public const DEJA_REPONDU = 'deja_repondu';
+
+    public const MOTIFS = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', self::DEJA_REPONDU, 'doublon',
         'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, self::INFORMATION_A_DONNER, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', 'hors_reseau'];
 
-    public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', 'doublon', DementiPresentation::MOTIF]; // ordre strict
+    public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', self::DEJA_REPONDU, 'doublon', DementiPresentation::MOTIF]; // ordre strict
 
     private const FICHE_CLIENT = "(o.lifecycle_stage IS NOT DISTINCT FROM '" . AdressesClientes::ETAPE . "') AS fiche_client";
 
     /** V3-05 : présentation démentie, compté à part (jamais une opposition). */
     private const DEMENTI = "(c.metadata ->> '" . DementiPresentation::MARQUE . "' IS NOT NULL)";
+
+    /**
+     * La réponse `r` (événement `e`) écarte-t-elle ? Oui, quelle que soit sa classe, sauf si son classement courant est « absence » (posé par un humain
+     * ou par la machine). Classement courant : le dernier, ou celui de la machine après une annulation (comme `ServiceReponses`) ; sans classement, une
+     * réponse automatique vaut « absence », toute autre écarte (au doute, écarté).
+     */
+    private const REPONSE_COMPTE = ValidationsExpediteur::SQL_REPONSE . " AND COALESCE(
+        (SELECT CASE WHEN k.geste = 'annulation' THEN (SELECT m.classement FROM envoi_reponses_classements m WHERE m.workspace_id = r.workspace_id AND m.reponse_id = r.id
+                    AND m.geste = 'classement' AND m.auteur = 'classificateur' ORDER BY m.id DESC LIMIT 1) ELSE k.classement END
+           FROM envoi_reponses_classements k WHERE k.workspace_id = r.workspace_id AND k.reponse_id = r.id AND k.geste IN ('classement', 'annulation') ORDER BY k.id DESC LIMIT 1),
+        CASE WHEN e.classe = 'auto_reponse' THEN 'absence' ELSE '' END) <> 'absence'";
+
+    /**
+     * Réponses gardées dans `envoi_reponses`, avec ou sans trace d'inscription. `vues` : les adresses à chercher (celles du lot, puis celles des
+     * inscriptions et des fiches de ses entreprises et de ses contacts) ; puis les fiches reliées à la main (dernier geste « fiche »).
+     */
+    private const REPONSES_RETENUES = "WITH vues AS MATERIALIZED (
+            SELECT 'adresse' AS genre, a AS v, a::bpchar AS empreinte FROM unnest(?::text[]) a
+            UNION SELECT 'entreprise', entreprise_id::text, empreinte_adresse FROM envoi_inscriptions WHERE workspace_id = ? AND entreprise_id = ANY(?::bigint[])
+            UNION SELECT 'contact', contact_id::text, empreinte_adresse FROM envoi_inscriptions WHERE workspace_id = ? AND contact_id = ANY(?::bigint[])
+            UNION SELECT 'entreprise', company_id::text, public.empreinte_adresse_sql(email::text)::bpchar FROM contacts WHERE workspace_id = ? AND company_id = ANY(?::bigint[]) AND email IS NOT NULL
+        )
+        SELECT DISTINCT vues.genre, vues.v FROM vues JOIN envoi_reponses r ON r.workspace_id = ? AND r.empreinte_expediteur = vues.empreinte
+          JOIN envoi_evenements e ON e.workspace_id = r.workspace_id AND e.id = r.evenement_id WHERE " . self::REPONSE_COMPTE . "
+        UNION SELECT cible.genre, cible.v
+          FROM (SELECT 'contact' AS genre, c.id::text AS v, c.id FROM contacts c WHERE c.workspace_id = ? AND c.id = ANY(?::bigint[])
+                UNION ALL SELECT 'entreprise', c.company_id::text, c.id FROM contacts c WHERE c.workspace_id = ? AND c.company_id = ANY(?::bigint[])) cible
+          JOIN envoi_reponses_classements f ON f.workspace_id = ? AND f.contact_id = cible.id AND f.geste = 'fiche'
+          JOIN envoi_reponses r ON r.workspace_id = f.workspace_id AND r.id = f.reponse_id
+          JOIN envoi_evenements e ON e.workspace_id = r.workspace_id AND e.id = r.evenement_id
+         WHERE NOT EXISTS (SELECT 1 FROM envoi_reponses_classements g WHERE g.workspace_id = f.workspace_id AND g.reponse_id = f.reponse_id AND g.geste = 'fiche' AND g.id > f.id)
+           AND " . self::REPONSE_COMPTE;
 
     /**
      * @param  (\Closure(string, array<int|string, array{email: ?string, siren: ?string}>): array<int|string, array{opposee: bool, motifs: list<string>}>)|null  $lecteurOpposition  injectable pour les tests
@@ -528,6 +565,7 @@ final class SelectionDestinataires
             self::CLIENT => $c['client'] || isset($ex['clientes'][$c['email']]),
             'client_console' => isset($ex['console'][QualificationEmail::normaliser($c['email'])]),
             'deja_en_sequence' => isset($ex['seq_contacts'][$id]) || isset($ex['seq_empreintes'][ListeSuppression::empreinte($c['email'])]) || (! $u['ciblee'] && isset($ex['seq_entreprises'][$c['entreprise_id']])),
+            self::DEJA_REPONDU => isset($ex['repondu_contacts'][$id]) || isset($ex['repondu_entreprises'][$c['entreprise_id']]) || isset($ex['repondu_empreintes'][ListeSuppression::empreinte($c['email'])]),
             DementiPresentation::MOTIF => $c['dementi'],
         ];
         foreach (self::PRIORITE as $motif) {
@@ -747,6 +785,7 @@ final class SelectionDestinataires
             $seqContacts = $this->inscrits('contact_id', $ws, $contacts, 'bigint');
             $seqEmpreintes = $this->inscrits('empreinte_adresse', $ws, $empreintes, 'text');
             $seqEntreprises = $this->inscrits('entreprise_id', $ws, array_values(array_unique($idsEntreprises)), 'bigint');
+            [$reponduEntreprises, $reponduEmpreintes, $reponduContacts] = $this->dejaRepondu($ws, $contacts, array_values(array_unique(array_column($candidats, 'entreprise_id'))), array_values(array_unique($empreintes)));
             $replisPasses = [];
             $partagees = [];
             if ($replis !== []) {
@@ -769,6 +808,7 @@ final class SelectionDestinataires
 
         return ['opposee' => $opposee, 'entreprise_opposee' => $entrepriseOpposee, 'rgpd' => $rgpd, 'console' => $console, 'clientes' => $clientes, 'ne_pas_demarcher' => $nePasDemarcher,
             'seq_contacts' => $seqContacts, 'seq_empreintes' => $seqEmpreintes, 'seq_entreprises' => $seqEntreprises,
+            'repondu_entreprises' => $reponduEntreprises, 'repondu_empreintes' => $reponduEmpreintes, 'repondu_contacts' => $reponduContacts,
             'repli_passe' => $replisPasses, 'partagees' => $partagees,
             'ordinaires' => $ordinaires, 'segmentees' => $segmentees, 'entreprises_ouvert' => $entreprisesOuvert, 'a_informer' => $aInformer];
     }
@@ -806,6 +846,47 @@ final class SelectionDestinataires
         }
 
         return $sortie;
+    }
+
+    /**
+     * Ceux qui ont déjà répondu. Entreprise : la règle de `Sequenceur::entrepriseArretee` (inscription arrêtée pour réponse ou refus, ou trace de
+     * l'événement). Adresse : une réponse reçue d'elle, même sur une autre fiche. Contact : le même, dont l'adresse et l'entreprise ont pu changer.
+     * S'y ajoutent les réponses gardées sans trace d'inscription ({@see self::REPONSES_RETENUES}).
+     *
+     * @param  list<int>  $contacts
+     * @param  list<int>  $entreprises
+     * @param  list<string>  $empreintes
+     * @return array{0: array<int|string, true>, 1: array<int|string, true>, 2: array<int|string, true>} entreprises, empreintes, contacts
+     */
+    private function dejaRepondu(string $ws, array $contacts, array $entreprises, array $empreintes): array
+    {
+        if ($contacts === []) {
+            return [[], [], []];
+        }
+        $propagent = self::tableau(Evenement::PROPAGENT_A_L_ENTREPRISE);
+        $motifs = [Evenement::REPONSE, Evenement::OPPOSITION, Evenement::MOTIF_GARDE_OPPOSITION];
+        [$contacts, $entreprises, $empreintes] = [self::tableau($contacts), self::tableau($entreprises), self::tableau($empreintes)];
+        $repondu = ['entreprise' => [], 'adresse' => [], 'contact' => []];
+        $lectures = [
+            ["SELECT 'entreprise' AS genre, entreprise_id::text AS v FROM envoi_inscriptions WHERE workspace_id = ? AND entreprise_id = ANY(?::bigint[]) AND statut = 'arretee' AND motif_arret = ANY(?::text[])
+              UNION SELECT 'entreprise', entreprise_id::text FROM envoi_inscriptions_evenements WHERE workspace_id = ? AND entreprise_id = ANY(?::bigint[]) AND evenement = ANY(?::text[])",
+                [$ws, $entreprises, self::tableau([...$motifs, Evenement::MOTIF_ENTREPRISE]), $ws, $entreprises, $propagent]],
+            ["SELECT 'adresse' AS genre, empreinte_adresse::text AS v FROM envoi_inscriptions WHERE workspace_id = ? AND empreinte_adresse = ANY(?::bpchar[]) AND statut = 'arretee' AND motif_arret = ?
+              UNION SELECT 'adresse', empreinte_adresse::text FROM envoi_inscriptions_evenements WHERE workspace_id = ? AND empreinte_adresse = ANY(?::bpchar[]) AND evenement = ?",
+                [$ws, $empreintes, Evenement::REPONSE, $ws, $empreintes, Evenement::REPONSE]],
+            ["SELECT 'contact' AS genre, i.contact_id::text AS v FROM envoi_inscriptions i WHERE i.workspace_id = ? AND i.contact_id = ANY(?::bigint[])
+                AND ((i.statut = 'arretee' AND i.motif_arret = ANY(?::text[]))
+                  OR EXISTS (SELECT 1 FROM envoi_inscriptions_evenements t WHERE t.workspace_id = i.workspace_id AND t.inscription_id = i.id AND t.evenement = ANY(?::text[])))",
+                [$ws, $contacts, self::tableau($motifs), $propagent]],
+            [self::REPONSES_RETENUES, [$empreintes, $ws, $entreprises, $ws, $contacts, $ws, $entreprises, $ws, $ws, $contacts, $ws, $entreprises, $ws]],
+        ];
+        foreach ($lectures as [$sql, $liaisons]) {
+            foreach (DB::select($sql, $liaisons) as $r) {
+                $repondu[$r->genre][trim((string) $r->v)] = true; // clé numérique : redevient un entier
+            }
+        }
+
+        return [$repondu['entreprise'], $repondu['adresse'], $repondu['contact']];
     }
 
     /**

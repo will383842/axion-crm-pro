@@ -375,7 +375,8 @@ export function FranceCoverageMap({
         errObj?.name === 'AbortError' ||
         msg.includes('aborted') ||
         msg.includes('AbortError');
-      if (!cancelled && !isBenignAbort) setError(msg);
+      // Le détail technique reste dans la console : à l'écran, une phrase en français.
+      if (!cancelled && !isBenignAbort) setError('Le fond de carte n’a pas pu être chargé. Certaines zones peuvent manquer : rechargez la page.');
     });
 
     return () => {
@@ -456,7 +457,7 @@ export function FranceCoverageMap({
       ) : null}
 
       {error ? (
-        <div className="absolute bottom-4 right-4 rounded-xl bg-rose-50/95 px-3 py-2 text-xs font-medium text-rose-700 shadow-sm ring-1 ring-rose-200 backdrop-blur-sm">
+        <div role="alert" className="absolute bottom-4 right-4 rounded-xl bg-rose-50/95 px-3 py-2 text-xs font-medium text-rose-700 shadow-sm ring-1 ring-rose-200 backdrop-blur-sm">
           {error}
         </div>
       ) : null}

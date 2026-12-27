@@ -2,8 +2,9 @@
 import { useState } from 'react';
 import { useParams } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, EmptyState, Input, PageHeader, QueryErrorState, Skeleton, StatusPill, Tabs } from '@/components/ui';
+import { Button, EmptyState, FicheModifieeAilleurs, Input, PageHeader, QueryErrorState, Skeleton, StatusPill, Tabs } from '@/components/ui';
 import { messageApiLisible } from '@/lib/api';
+import { estConflitDeVersion } from '@/lib/version';
 import {
   archiverSite, changerReglages, lireRecette, lireSite, listerVersions, useDroitsSites,
 } from './api';
@@ -30,6 +31,7 @@ export function SiteDetailPage() {
   const siteId = useParams({ strict: false }).siteId ?? '';
   const [onglet, setOnglet] = useState<Onglet>('recette');
   const [versReparation, setVersReparation] = useState(false);
+  const [rechargements, setRechargements] = useState(0);
   const site = useQuery({ queryKey: ['collecte-site', siteId], queryFn: () => lireSite(siteId), retry: false });
   const recette = useQuery({ queryKey: ['collecte-recette', siteId], queryFn: () => lireRecette(siteId), retry: false });
   const reparation = useReparation(recette.data?.id);
@@ -68,7 +70,12 @@ export function SiteDetailPage() {
       {onglet === 'recette' ? <OngletRecette id={siteId} domaine={s.domaine} versReparation={versReparation} /> : null}
       {onglet === 'versions' ? <OngletVersions id={siteId} /> : null}
       {onglet === 'essai' ? <OngletEssai site={s} /> : null}
-      {onglet === 'reglages' ? <OngletReglages site={s} /> : null}
+      {onglet === 'reglages' ? (
+        <OngletReglages
+          key={rechargements} site={s} enRechargement={site.isFetching}
+          onRecharger={() => void site.refetch({ throwOnError: true }).then(() => setRechargements((n) => n + 1), () => undefined)}
+        />
+      ) : null}
       {onglet === 'passages' ? <PassagesPage siteId={siteId} reelOuvert={s.reel_ouvert === true} /> : null}
     </div>
   );
@@ -142,9 +149,11 @@ function OngletVersions({ id }: { id: string }) {
   );
 }
 
-function OngletReglages({ site }: { site: SiteReglages }) {
+function OngletReglages({ site, onRecharger, enRechargement }: { site: SiteReglages; onRecharger: () => void; enRechargement: boolean }) {
   const qc = useQueryClient();
   const droits = useDroitsSites();
+  // t3 : figée avec les valeurs du formulaire ; une relecture de la fiche ne la rajeunit pas.
+  const [version, setVersion] = useState(site.version);
   const [nom, setNom] = useState(site.nom ?? '');
   const [delai, setDelai] = useState(String(site.delai_ms));
   const [plafond, setPlafond] = useState(String(site.plafond_passage));
@@ -164,8 +173,8 @@ function OngletReglages({ site }: { site: SiteReglages }) {
       ...(joursChanges ? { jours } : {}),
       // Réservés au propriétaire : un admin ne les envoie pas (le serveur répondrait 403).
       ...(droits.proprietaire ? { plafond_passage: Number(plafond), respect_robots: robots } : {}),
-    }),
-    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['collecte-site', site.id] }); void qc.invalidateQueries({ queryKey: ['collecte-sites'] }); },
+    }, version),
+    onSuccess: (enregistre) => { setVersion(enregistre.version); void qc.invalidateQueries({ queryKey: ['collecte-site', site.id] }); void qc.invalidateQueries({ queryKey: ['collecte-sites'] }); },
   });
   const archive = useMutation({
     mutationFn: () => archiverSite(site.id),
@@ -195,7 +204,7 @@ function OngletReglages({ site }: { site: SiteReglages }) {
       <label className="block text-sm font-medium">Fiches au plus par passage<Input type="number" value={plafond} disabled={lecture || !droits.proprietaire} onChange={(e) => setPlafond(e.target.value)} /></label>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={robots} disabled={lecture || !droits.proprietaire} onChange={(e) => setRobots(e.target.checked)} />Respecter le fichier robots.txt du site</label>
       {droits.charges && !lecture && !droits.proprietaire ? <p className="text-xs text-slate-600">Les champs grisés (fiches par passage, robots.txt) sont réservés au propriétaire de l’espace.</p> : null}
-      {erreurs ? <ul role="alert" className="text-sm text-rose-700">{Object.entries(erreurs).map(([c, m]) => <li key={c}>{libelleReglage(c)} : {m}</li>)}</ul> : maj.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(maj.error) ?? 'Les réglages n’ont pas pu être enregistrés.'}</p> : null}
+      {estConflitDeVersion(maj.error) ? <FicheModifieeAilleurs enCours={enRechargement} onRecharger={onRecharger} /> : erreurs ? <ul role="alert" className="text-sm text-rose-700">{Object.entries(erreurs).map(([c, m]) => <li key={c}>{libelleReglage(c)} : {m}</li>)}</ul> : maj.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(maj.error) ?? 'Les réglages n’ont pas pu être enregistrés.'}</p> : null}
       {archive.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(archive.error) ?? 'Le site n’a pas pu être archivé.'}</p> : null}
       {maj.isSuccess ? <p role="status" className="text-sm text-emerald-800">Réglages enregistrés.</p> : null}
       <div className="flex gap-2">

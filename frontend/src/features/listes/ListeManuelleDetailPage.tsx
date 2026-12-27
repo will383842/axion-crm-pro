@@ -16,10 +16,11 @@ import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Building, Download, FileUp, Pencil, Trash2, User } from 'lucide-react';
-import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
+import { Button, Card, EmptyState, FicheModifieeAilleurs, Input, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
 import { CARACTERES_ILLISIBLES, aDesIllisibles, lireTexte } from '@/features/contacts/import/lireFichier';
 import { api } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
+import { enteteVersion, estConflitDeVersion } from '@/lib/version';
 import { useCleDeGeste } from '@/hooks/useCleDeGeste';
 import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
 import {
@@ -43,7 +44,7 @@ export function ListeManuelleDetailPage() {
   const navigate = useNavigate();
   const { page, allerPage: setPage } = useEtatListe({});
   const [cochees, setCochees] = useState<Set<number>>(new Set());
-  const [edition, setEdition] = useState<{ nom: string; description: string } | null>(null);
+  const [edition, setEdition] = useState<{ nom: string; description: string; version: string | undefined } | null>(null);
 
   const liste = useQuery({
     queryKey: ['liste-manuelle', id],
@@ -75,15 +76,21 @@ export function ListeManuelleDetailPage() {
   };
 
   const renommage = useMutation({
-    mutationFn: async (valeurs: { nom: string; description: string }) =>
-      (await api.put<unknown>(`/listes-manuelles/${id}`, { nom: valeurs.nom.trim(), description: valeurs.description.trim() || null })).data,
+    mutationFn: async (valeurs: { nom: string; description: string; version: string | undefined }) =>
+      (await api.put<unknown>(`/listes-manuelles/${id}`, { nom: valeurs.nom.trim(), description: valeurs.description.trim() || null }, enteteVersion(valeurs.version))).data,
     onSuccess: () => {
       toast.success('Liste enregistrée.');
       setEdition(null);
       rafraichir();
     },
-    onError: (e) => toast.error(messageServeur(e) ?? 'Enregistrement impossible.'),
+    onError: (e) => { if (!estConflitDeVersion(e)) toast.error(messageServeur(e) ?? 'Enregistrement impossible.'); },
   });
+  const recharger = async () => {
+    const relue = await liste.refetch();
+    if (relue.isError || relue.data === undefined) return;
+    setEdition({ nom: relue.data.nom, description: relue.data.description ?? '', version: relue.data.version });
+    renommage.reset();
+  };
 
   const retrait = useMutation({
     mutationFn: async () => {
@@ -178,7 +185,7 @@ export function ListeManuelleDetailPage() {
               variant="secondary"
               size="md"
               iconLeft={<Pencil className="h-4 w-4" />}
-              onClick={() => setEdition({ nom: l.nom, description: l.description ?? '' })}
+              onClick={() => { renommage.reset(); setEdition({ nom: l.nom, description: l.description ?? '', version: l.version }); }}
             >
               Renommer
             </Button>
@@ -240,6 +247,7 @@ export function ListeManuelleDetailPage() {
               Annuler
             </Button>
           </form>
+          {estConflitDeVersion(renommage.error) ? <div className="mt-3"><FicheModifieeAilleurs enCours={liste.isFetching} onRecharger={() => void recharger()} /></div> : null}
         </Card>
       ) : null}
 

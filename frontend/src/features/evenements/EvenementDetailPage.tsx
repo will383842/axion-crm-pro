@@ -8,12 +8,13 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/PageHeader";
-import { QueryErrorState } from "@/components/ui";
+import { FicheModifieeAilleurs, QueryErrorState } from "@/components/ui";
 import { api, qualifierErreur } from "@/lib/api";
+import { enteteVersion, estConflitDeVersion } from "@/lib/version";
 import { COMPTEURS_A_TRAITER_KEY } from "@/features/a-traiter/compteurs";
 import { RelanceEnLecture } from "./RelanceEnLecture";
 import { useMesPermissions } from "@/lib/permissions";
@@ -58,6 +59,8 @@ type Fiche = Omit<EvenementResume, "organisateurs"> & {
   notes: string | null;
   demarche_note: string | null;
   organisateurs: Organisateur[];
+    /** t3 — à renvoyer en `If-Match` avec une modification. */
+  version?: string | null;
   historique: { id: number; kind: string; occurred_at: string }[];
 };
 
@@ -67,6 +70,9 @@ type Demarche = {
   prochaine_relance_at: string | null;
   demarche_note: string | null;
 };
+
+/** La saisie garde la version de la fiche au PREMIER changement (t3) : une relecture ne l’efface pas et ne la rajeunit pas. */
+type Saisie = Demarche & { version?: string | null | undefined };
 
 function Ligne({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -108,23 +114,25 @@ export function EvenementDetailPage() {
     queryFn: async () => (await api.get<Fiche>(`/evenements/${eventId}`)).data,
   });
 
-  const [form, setForm] = useState<Demarche | null>(null);
-  useEffect(() => {
-    if (e) {
-      setForm({
+  const [saisie, setForm] = useState<Saisie | null>(null);
+  const lue: Saisie | null = e
+    ? {
         participation: e.participation,
         intervention: e.intervention,
         prochaine_relance_at: e.prochaine_relance_at ? e.prochaine_relance_at.slice(0, 10) : null,
         demarche_note: e.demarche_note,
-      });
-    }
-  }, [e]);
+        version: e.version,
+      }
+    : null;
+  const form = saisie ?? lue;
 
   const enregistrer = useMutation({
-    mutationFn: async (d: Demarche) =>
-      (await api.patch<Fiche>(`/evenements/${eventId}/demarche`, d)).data,
-    onSuccess: (fiche) => {
+    mutationFn: async ({ version, ...d }: Saisie) =>
+      (await api.patch<Fiche>(`/evenements/${eventId}/demarche`, d, enteteVersion(version))).data,
+    onSuccess: (fiche, envoye) => {
       qc.setQueryData(["evenement", eventId], fiche);
+      // Ce qui a été tapé pendant l’envoi reste, sur la version qui vient d’être écrite.
+      setForm((s) => (s === null || s === envoye ? null : { ...s, version: fiche.version }));
       void qc.invalidateQueries({ queryKey: ["evenements"] });
       void qc.invalidateQueries({ queryKey: ["evenements-entreprise"] });
       // La date de relance fait entrer ou sortir l'événement de « Événements à
@@ -134,12 +142,21 @@ export function EvenementDetailPage() {
       toast.success("Démarche enregistrée");
     },
     onError: (err: unknown) => {
+      if (estConflitDeVersion(err)) return;
       const statut = (err as { response?: { status?: number } }).response?.status;
       toast.error(
         statut === 403
           ? "Votre compte n'a pas le droit de modifier la démarche."
           : "La démarche n'a pas été enregistrée.",
       );
+    },
+  });
+
+  const recharger = useMutation({
+    mutationFn: () => refetch({ throwOnError: true }),
+    onSuccess: () => {
+      setForm(null);
+      enregistrer.reset();
     },
   });
 
@@ -243,6 +260,11 @@ export function EvenementDetailPage() {
               </Pastille>
             </div>
             {lectureSeule && <RelanceEnLecture relance={e.prochaine_relance_at} note={e.demarche_note} />}
+            {estConflitDeVersion(enregistrer.error) && (
+              <div className="mb-3">
+                <FicheModifieeAilleurs enCours={recharger.isPending} onRecharger={() => recharger.mutate()} />
+              </div>
+            )}
             {form && !lectureSeule && (
               <form
                 className="space-y-3"

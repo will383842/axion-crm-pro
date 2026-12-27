@@ -9,7 +9,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -23,8 +23,9 @@ import {
   quand,
   tonIntervention,
 } from "@/features/evenements/libelles";
-import { LinkedinMasque, QueryErrorState } from "@/components/ui";
+import { FicheModifieeAilleurs, LinkedinMasque, QueryErrorState } from "@/components/ui";
 import { api, qualifierErreur } from "@/lib/api";
+import { enteteVersion, estConflitDeVersion } from "@/lib/version";
 import { RelanceEnLecture } from "@/features/evenements/RelanceEnLecture";
 import { useMesPermissions } from "@/lib/permissions";
 
@@ -70,6 +71,8 @@ type Fiche = FederationResume & {
   date_creation: string | null;
   nb_etablissements: number | null;
   origine_classement: string | null;
+  /** t3 — à renvoyer en `If-Match` avec une modification. */
+  version?: string | null;
   partenariat_note: string | null;
   email_generic_verification: { type: string | null; verifie_le: string | null } | null;
   canaux: {
@@ -110,6 +113,9 @@ type Demarche = {
   partenariat_relance_at: string | null;
   partenariat_note: string | null;
 };
+
+/** La saisie garde la version de la fiche au PREMIER changement (t3) : une relecture ne l’efface pas et ne la rajeunit pas. */
+type Saisie = Demarche & { version?: string | null | undefined; noteLue: string | null };
 
 function Ligne({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -153,19 +159,20 @@ export function FederationDetailPage() {
     queryFn: async () => (await api.get<Fiche>(`/federations/${companyId}`)).data,
   });
 
-  const [form, setForm] = useState<Demarche | null>(null);
-  useEffect(() => {
-    if (f) {
-      setForm({
+  const [saisie, setForm] = useState<Saisie | null>(null);
+  const lue: Saisie | null = f
+    ? {
         partenariat: f.partenariat,
         partenariat_relance_at: f.partenariat_relance_at ? f.partenariat_relance_at.slice(0, 10) : null,
         partenariat_note: f.partenariat_note,
-      });
-    }
-  }, [f]);
+        version: f.version,
+        noteLue: f.partenariat_note,
+      }
+    : null;
+  const form = saisie ?? lue;
 
   const enregistrer = useMutation({
-    mutationFn: async (d: Demarche) => {
+    mutationFn: async (d: Saisie) => {
       // La note n'est envoyée QUE si elle a été modifiée : un compte qui ne voit
       // pas les coordonnées la reçoit vide, et la renverrait vide — il
       // effacerait une note qu'il n'a jamais lue (le serveur l'ignore aussi).
@@ -173,21 +180,32 @@ export function FederationDetailPage() {
         partenariat: d.partenariat,
         partenariat_relance_at: d.partenariat_relance_at,
       };
-      if (f && d.partenariat_note !== f.partenariat_note) corps.partenariat_note = d.partenariat_note;
-      return (await api.patch<Fiche>(`/federations/${companyId}/demarche`, corps)).data;
+      if (d.partenariat_note !== d.noteLue) corps.partenariat_note = d.partenariat_note;
+      return (await api.patch<Fiche>(`/federations/${companyId}/demarche`, corps, enteteVersion(d.version))).data;
     },
-    onSuccess: (fiche) => {
+    onSuccess: (fiche, envoye) => {
       qc.setQueryData(["federation", companyId], fiche);
+      // Ce qui a été tapé pendant l’envoi reste, sur la version qui vient d’être écrite.
+      setForm((s) => (s === null || s === envoye ? null : { ...s, version: fiche.version, noteLue: fiche.partenariat_note }));
       void qc.invalidateQueries({ queryKey: ["federations"] });
       toast.success("Démarche enregistrée");
     },
     onError: (err: unknown) => {
+      if (estConflitDeVersion(err)) return;
       const statut = (err as { response?: { status?: number } }).response?.status;
       toast.error(
         statut === 403
           ? "Votre compte n'a pas le droit de modifier la démarche."
           : "La démarche n'a pas été enregistrée.",
       );
+    },
+  });
+
+  const recharger = useMutation({
+    mutationFn: () => refetch({ throwOnError: true }),
+    onSuccess: () => {
+      setForm(null);
+      enregistrer.reset();
     },
   });
 
@@ -423,6 +441,11 @@ export function FederationDetailPage() {
               <Pastille ton={tonPartenariat(f.partenariat)}>{libelle(PARTENARIATS, f.partenariat)}</Pastille>
             </div>
             {lectureSeule && <RelanceEnLecture relance={f.partenariat_relance_at} note={f.partenariat_note} />}
+            {estConflitDeVersion(enregistrer.error) && (
+              <div className="mb-3">
+                <FicheModifieeAilleurs enCours={recharger.isPending} onRecharger={() => recharger.mutate()} />
+              </div>
+            )}
             {form && !lectureSeule && (
               <form
                 className="space-y-3"

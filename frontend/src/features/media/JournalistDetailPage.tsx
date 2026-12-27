@@ -1,8 +1,11 @@
+import { useState } from 'react';
 import { Mic } from 'lucide-react';
 import { Link, useParams } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
-import { Button, Card, EmptyState, LinkedinMasque, PageHeader, QueryErrorState, Spinner, StatusPill } from "@/components/ui";
-import { api, qualifierErreur } from "@/lib/api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Button, Card, EmptyState, LinkedinMasque, Modal, PageHeader, QueryErrorState, Spinner, StatusPill } from "@/components/ui";
+import { api, messageApiLisible, qualifierErreur } from "@/lib/api";
+import { useMesPermissions } from "@/lib/permissions";
 // Saisie et historique viennent du panneau partagé : cette page n'en détient
 // plus de copie. Cf. l'en-tête de `JournalPresse.tsx`.
 import { ConsignerEchange, HistoriqueEchanges, dateFr, type TimelineItem } from "./JournalPresse";
@@ -93,6 +96,97 @@ const LIENS: Record<string, string> = {
   abonne: "Abonné seulement",
   refuse: "Demande déclinée",
 };
+
+/** Le serveur a répondu « non » (4xx) : rien n'est écrit. Panne ou silence : on ne sait pas, et on le dit. */
+function echecLisible(erreur: unknown): string {
+  const reponse = (erreur as { response?: { status?: number; data?: { error?: string } } }).response;
+  const statut = reponse?.status;
+  if (statut === undefined || statut >= 500) {
+    return "L’opposition n’est pas confirmée : le serveur n’a pas répondu. Réessayez, l’enregistrer deux fois est sans risque.";
+  }
+  const code = reponse?.data?.error;
+  let raison = messageApiLisible(erreur) ?? "Le serveur l’a refusée.";
+  if (statut === 401 || statut === 419 || code === "two_factor_required") {
+    raison = "Votre session a expiré : reconnectez-vous dans un autre onglet, puis réessayez.";
+  } else if (statut === 403) {
+    raison = "Votre compte n’a pas ce droit : transmettez-la tout de suite au propriétaire.";
+  } else if (statut === 429) {
+    raison = "Trop de demandes : patientez une minute, puis réessayez.";
+  }
+  return `L’opposition n’est PAS enregistrée. ${raison}`;
+}
+
+/**
+ * Le journaliste dit non (au téléphone, en face à face) : on l'inscrit ici. Un échec reste à l'écran avec
+ * « Réessayer », et s'affiche aussi si l'on a quitté la fiche entre-temps : une opposition ne se perd pas.
+ */
+function OppositionJournaliste({ id, nom, opposee }: { id: string; nom: string; opposee: boolean }) {
+  const cache = useQueryClient();
+  const permissions = useMesPermissions();
+  const [ouverte, setOuverte] = useState(false);
+  const geste = useMutation({
+    // Hors réseau, la demande part et échoue à l'écran : mise en attente, elle se perdrait sans un mot.
+    networkMode: "always",
+    mutationFn: async () => {
+      // Un 4xx revient ici sans passer par l'intercepteur : session expirée, il quitterait la fiche et l'opposition se perdrait.
+      const r = await api.post(`/journalists/${id}/opt-out`, undefined, { validateStatus: (s) => s < 500 });
+      if (r.status >= 300) throw Object.assign(new Error("opposition refusée"), { response: r });
+    },
+    onSuccess: () => {
+      cache.setQueryData<ShowResponse>(["journalist", id], (v) => (v ? { ...v, data: { ...v.data, opt_out: true } } : v));
+      void cache.invalidateQueries({ queryKey: ["journalist", id] });
+      void cache.invalidateQueries({ queryKey: ["journalists"] });
+    },
+    onError: (erreur) => {
+      if (!window.location.pathname.endsWith(`/journalists/${id}`)) {
+        toast.error(`${nom} : ${echecLisible(erreur)}`, { duration: Infinity });
+      }
+    },
+  });
+  const enregistrer = () => {
+    setOuverte(false);
+    geste.mutate();
+  };
+
+  if (geste.isSuccess) {
+    return <p role="status" className="mb-6 text-sm font-semibold text-emerald-700 dark:text-emerald-300">Opposition enregistrée.</p>;
+  }
+  if (opposee) return null;
+  if (permissions.refuse("traiterRgpd")) {
+    return (
+      <p className="mb-6 text-sm text-slate-600 dark:text-slate-300">
+        Votre compte ne peut pas enregistrer une opposition. Si cette personne vient de refuser d’être sollicitée, transmettez-le tout de suite au propriétaire.
+      </p>
+    );
+  }
+
+  return (
+    <div className="mb-6 space-y-3">
+      {geste.isError ? (
+        <div role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800 ring-1 ring-rose-200 dark:bg-rose-950/40 dark:text-rose-300">
+          <p className="mb-2 font-semibold">{echecLisible(geste.error)}</p>
+          <Button size="sm" variant="destructive" loading={geste.isPending} onClick={() => geste.mutate()}>Réessayer</Button>
+        </div>
+      ) : (
+        <Button size="sm" variant="secondary" loading={geste.isPending} onClick={() => setOuverte(true)}>Enregistrer son opposition</Button>
+      )}
+      <Modal
+        open={ouverte}
+        onClose={() => setOuverte(false)}
+        title="Enregistrer l’opposition ?"
+        description={`${nom} ne sera plus sollicité, quel que soit le canal. Ce geste ne se défait pas depuis cet écran.`}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setOuverte(false)}>Annuler</Button>
+            <Button variant="destructive" onClick={enregistrer}>Oui, enregistrer l’opposition</Button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-600 dark:text-slate-300">À utiliser dès qu’une personne dit ne plus vouloir être contactée.</p>
+      </Modal>
+    </div>
+  );
+}
 
 export function JournalistDetailPage() {
   const { journalistId } = useParams({ strict: false });
@@ -192,6 +286,8 @@ export function JournalistDetailPage() {
           </span>
         </Card>
       )}
+
+      <OppositionJournaliste id={String(journalistId)} nom={nom} opposee={j.opt_out} />
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
         {/* ── Identité ──────────────────────────────────────────────────── */}

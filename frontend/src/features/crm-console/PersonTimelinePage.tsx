@@ -15,7 +15,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { toast } from 'sonner';
-import { Button, Card, CardTitle, EmptyState, FicheModifieeAilleurs, Modal, PageHeader, QueryErrorState, RelecturePerdue, StatusPill, type StatusTone, SiDroit, useFermetureRetenue } from '@/components/ui';
+import { Button, Card, CardTitle, EmptyState, FicheModifieeAilleurs, Modal, PageHeader, QueryErrorState, RelecturePerdue, StatusPill, type StatusTone, SiDroit, useAvantDePerdre, useFermetureRetenue } from '@/components/ui';
 import { api, GESTE_PERDU, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { enteteVersion, estConflitDeVersion } from '@/lib/version';
 import {
@@ -431,6 +431,7 @@ function ActionsFiche({ fiche, personKey, relire }: { fiche: FicheDetail; person
       toast.success('Fiche enregistrée');
       // t8 : la clé suit l'adresse e-mail ; rester sur l'ancienne afficherait « Aucune fiche ».
       const cle = rendu.data?.person_key;
+      saisie.oublier();
       if (cle && cle !== personKey) void navigate({ to: '/console/personnes/$personKey', params: { personKey: cle }, replace: true });
       rafraichir();
       fermer();
@@ -475,7 +476,13 @@ function ActionsFiche({ fiche, personKey, relire }: { fiche: FicheDetail; person
   });
 
   // Une seule fenêtre à la fois : la réponse de l'une ne ferme pas l'autre, et son échec ne s'y affiche pas.
-  const retenue = useFermetureRetenue(modifier.isPending || retirer.isPending || appel.isPending || rappel.isPending, fermer, modifier.isPaused || retirer.isPaused || appel.isPaused || rappel.isPaused);
+  // t11 : ce qui a été tapé dans la fenêtre ouverte, et pas encore enregistré.
+  const saisie = useAvantDePerdre(
+    fenetre === 'appel' ? compteRendu.trim() !== ''
+      : fenetre === 'rappel' ? dateRappel !== '' || noteRappel.trim() !== ''
+        : fenetre === 'modifier' && (prenom !== fiche.first_name || nom !== fiche.last_name || email !== fiche.email || fonction !== fiche.fonction || etape !== fiche.etape),
+  );
+  const retenue = useFermetureRetenue(modifier.isPending || retirer.isPending || appel.isPending || rappel.isPending, saisie.garder(fermer), modifier.isPaused || retirer.isPaused || appel.isPaused || rappel.isPaused);
 
   // V4-15 : le serveur refuse ces deux gestes (409) sauf si le téléphone est « ouvert » ; on ne les propose alors pas. Ancienne API : le canal.
   const telephone = fiche.etat_telephone ?? (fiche.canaux?.some((c) => c.canal === 'appel' && c.etat === 'oppose') ? 'oppose' : 'ouvert');

@@ -69,7 +69,7 @@ describe('écran Entreprises en panne', () => {
   });
 
   it('nom trop court : le refus est dit, ni « Aucune entreprise », ni un total à zéro', async () => {
-    const message = 'Tapez au moins 3 lettres ou chiffres du nom.';
+    const message = 'Trop de noms ont un mot qui commence par « bo » : ajoutez au moins une lettre.';
     await renderScreen(<CompaniesListPage />, {
       path: '/companies',
       url: '/companies?search=bo',
@@ -80,6 +80,7 @@ describe('écran Entreprises en panne', () => {
       ],
     });
     expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.getByText('Nom trop court')).toBeVisible();
     expect(screen.queryByText('Aucune entreprise')).toBeNull();
     expect(screen.queryByText(/^0$|0 affichées/)).toBeNull();
   });

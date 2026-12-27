@@ -121,18 +121,78 @@ test('la fiche lue en deux temps rend les mêmes colonnes, libellé NAF compris'
     expect($this->getJson('/api/v1/companies')->json('data.0'))->toHaveKeys(['signals', 'metadata', 'naf_label']);
 });
 
-test('un nom de moins de 3 lettres est refusé et le dit : rien n’est cherché, le total est inconnu, jamais zéro', function (string $nom) {
-    F::fiche($this->espace, 'Bois du Lac');
-    $sql = vlSql(function () use ($nom): void {
-        $r = $this->getJson('/api/v1/companies?filter[denomination]=' . urlencode($nom))->assertOk()
-            ->assertJsonPath('indice', 'trop_court')->assertJsonPath('message', RechercheDenomination::MESSAGE_TROP_COURT);
+/** Liste ET export refusent ce nom, avec ce message. */
+function vlRefuse(string $nom, string $message): void
+{
+    $sql = vlSql(function () use ($nom, $message): void {
+        $r = test()->getJson('/api/v1/companies?filter[denomination]=' . urlencode($nom))->assertOk()
+            ->assertJsonPath('indice', 'trop_court')->assertJsonPath('message', $message);
         expect($r->json('data'))->toBe([])->and($r->json('meta.total'))->toBeNull()->and($r->json('meta.a_relire'))->toBeFalse();
     });
     expect(implode("\n", $sql))->not->toContain('from "companies"');
     auth()->user()->givePermissionTo('data.export');
-    $this->getJson('/api/v1/companies/export?filter[denomination]=' . urlencode($nom))->assertStatus(422)
-        ->assertJsonPath('message', RechercheDenomination::MESSAGE_TROP_COURT);
-})->with(['b', 'bo', 'La bo', 'b & o', '%%%', 'bois,bo']);
+    test()->getJson('/api/v1/companies/export?filter[denomination]=' . urlencode($nom))->assertStatus(422)->assertJsonPath('message', $message);
+}
+
+/** @return list<string> les dénominations du fichier exporté, triées */
+function vlExport(string $espace, string $demande): array
+{
+    auth()->user()->givePermissionTo('data.export');
+    $r = test()->get('/api/v1/companies/export?' . $demande)->assertOk();
+    DB::select('SELECT set_config(?, ?, false)', ['app.current_workspace_id', $espace]); // posé pendant l'envoi, en production
+    $lignes = array_map('str_getcsv', array_filter(explode("\n", ltrim($r->streamedContent(), "\xEF\xBB\xBF"))));
+    $noms = array_map(static fn (array $l): string => (string) $l[1], array_slice($lignes, 1));
+    sort($noms);
+
+    return $noms;
+}
+
+test('un nom trop court est refusé et dit pourquoi : le total est inconnu, jamais zéro', function (string $nom, string $message) {
+    F::fiche($this->espace, 'Bois du Lac');
+    vlRefuse($nom, $message);
+})->with([
+    ['b', RechercheDenomination::MESSAGE_DEUX_LETTRES], ['La b', RechercheDenomination::MESSAGE_DEUX_LETTRES],
+    ['b & o', RechercheDenomination::MESSAGE_DEUX_LETTRES], ['%%%', RechercheDenomination::MESSAGE_DEUX_LETTRES],
+    ['bois,EY', '« EY » est trop court : quand vous cherchez plusieurs noms, chacun doit avoir au moins 3 lettres ou chiffres. Un nom de 2 lettres se cherche seul.'],
+]);
+
+test('un nom de deux lettres ou chiffres se cherche au début d’un mot, dans la liste comme à l’export, et une seule fois', function (string $nom, array $attendus) {
+    foreach (['3M France', 'Groupe 3M', 'A3MB', 'BP', 'Stations-BP', 'Subpart', 'Éy Conseil', '100% BP_X'] as $n) {
+        F::fiche($this->espace, $n);
+    }
+    F::fiche($this->espace, 'BP fermée', ['insee_ferme_le' => '2026-01-01']);
+    F::fiche($this->espace, 'BP jetée', ['deleted_at' => now()]);
+    F::fiche($this->autre, 'BP et 3M ailleurs');
+
+    $sql = vlSql(function () use ($nom, $attendus): void {
+        $r = $this->getJson('/api/v1/companies?filter[denomination]=' . urlencode($nom))->assertOk()->assertJsonMissingPath('indice')->assertJsonMissingPath('degraded');
+        expect(collect($r->json('data'))->pluck('denomination')->sort()->values()->all())->toBe($attendus)->and($r->json('meta.total'))->toBe(count($attendus));
+    });
+    expect(array_filter($sql, static fn (string $s): bool => str_contains($s, 'FROM public.fiches_recherche_ids(')))->toHaveCount(1)
+        ->and(vlExport($this->espace, 'filter[denomination]=' . urlencode($nom)))->toBe($attendus);
+})->with([
+    ['3M', ['3M France', 'Groupe 3M']], ['bp', ['100% BP_X', 'BP', 'Stations-BP']], ['ey', ['Éy Conseil']], ['La BP', ['100% BP_X', 'BP', 'Stations-BP']], ['zz', []],
+]);
+
+test('un nom de deux lettres trop répandu est refusé, rien n’est coupé en silence', function () {
+    DB::statement('SET LOCAL session_replication_role = replica');
+    DB::insert("INSERT INTO companies (workspace_id, siren, denomination, signals, metadata) SELECT ?, (930000000 + g)::text, 'Bo ' || g, '{}', '{}' FROM generate_series(1, 5001) g", [$this->espace]);
+    DB::statement('SET LOCAL session_replication_role = origin');
+    vlRefuse('bo', 'Trop de noms ont un mot qui commence par « bo » : ajoutez au moins une lettre.');
+    DB::delete("DELETE FROM companies WHERE denomination = 'Bo 5001'");
+    $this->getJson('/api/v1/companies?filter[denomination]=bo')->assertOk()->assertJsonMissingPath('indice')->assertJsonPath('meta.total', 5000);
+});
+
+test('avant la migration de recherche, un nom de deux lettres garde le refus d’avant', function () {
+    DB::statement('DROP FUNCTION public.fiches_recherche_ids(UUID, TEXT, TEXT[], BOOLEAN, INT)');
+    vlRefuse('bo', RechercheDenomination::MESSAGE_TROP_COURT);
+});
+
+test('un filtre égal à 0 est un filtre : la page n’est pas forcée dans l’index de la note', function (string $demande, bool $force) {
+    vlFiche($this->espace, 40);
+    $sql = vlSql(fn () => $this->getJson('/api/v1/companies?' . $demande)->assertOk()->assertJsonMissingPath('degraded'));
+    expect(in_array('SET enable_sort = off', $sql, true))->toBe($force);
+})->with([['filter[effectif]=0', false], ['filter[eligible_campagne]=0', false], ['filter[effectif]=', true], ['', true]]);
 
 test('trois lettres suffisent, et un nom vide ne refuse rien', function () {
     $id = F::fiche($this->espace, 'Bois du Lac');
@@ -188,13 +248,15 @@ test('contacts : l’ensemble des fermées a sa place en mémoire pendant la lec
     $place = null;
     DB::listen(function ($q) use (&$place): void {
         if ($place === null && str_starts_with($q->sql, 'select "contacts"."id"')) {
-            $place = DB::scalar('SHOW work_mem');
+            $place = DB::scalar('SHOW work_mem') . ' ' . DB::scalar('SHOW max_parallel_workers_per_gather');
         }
     });
-    $habituelle = DB::scalar('SHOW work_mem');
+    $reglages = static fn (): string => DB::scalar('SHOW work_mem') . ' ' . DB::scalar('SHOW max_parallel_workers_per_gather');
+    $habituels = $reglages();
     $this->getJson('/api/v1/contacts?per_page=10' . $demande)->assertOk()->assertJsonCount(1, 'data');
 
-    expect($place)->toBe('32MB')->and(DB::scalar('SHOW work_mem'))->toBe($habituelle);
+    // Sans parallélisme : chaque processus refait l'ensemble entier (47 Mo mesurés, trois fois).
+    expect($place)->toBe('16MB 0')->and($reglages())->toBe($habituels);
 })->with(['page simple' => '', 'filtrée' => '&filter[last_name]=inv', 'triée' => '&sort=last_name']);
 
 test('étiquettes : lues par leur identifiant, toutes exigées ; une étiquette inconnue ne rend rien', function (string $route, string $filtre) {

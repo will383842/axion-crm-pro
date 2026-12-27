@@ -69,7 +69,7 @@ interface CompaniesResponse {
   data: Company[];
   /** Le serveur n'a pas pu lire : 200 avec une liste vide qui n'est PAS « aucune entreprise ». */
   degraded?: boolean;
-  /** Nom cherché trop court : rien n'a été cherché, `message` le dit. Ce n'est pas « aucune entreprise ». */
+  /** Nom cherché trop court : `message` dit pourquoi rien n'est rendu. Ce n'est pas « aucune entreprise ». */
   indice?: 'trop_court';
   message?: string;
   /** Posé par l'écran sur une page gardée d'un autre filtre. */
@@ -778,8 +778,8 @@ export function CompaniesListPage() {
       ) : data?.indice === 'trop_court' && !isPlaceholderData ? (
         <EmptyState
           icon={<Building2 />}
-          title="Recherche non lancée"
-          description={data.message ?? 'Tapez au moins 3 lettres ou chiffres du nom.'}
+          title="Nom trop court"
+          description={data.message ?? 'Ajoutez au moins une lettre au nom cherché.'}
         />
       ) : rows.length === 0 ? (
         <EmptyState

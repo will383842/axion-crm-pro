@@ -195,7 +195,7 @@ test('une fiche protégée entre le relevé et son lot n’est pas destinataire'
     $cible = $this->fiches['libre générique'];
     $faite = false;
     DB::listen(function ($q) use (&$faite, $cible): void {
-        if (! $faite && str_contains($q->sql, 'count(*) OVER ()')) {
+        if (! $faite && str_contains($q->sql, 'limit 50001')) {
             $faite = true;
             F::proteger($this->ws, $cible, FichesProtegees::TAG_CONSOLE_CLIENT);
         }
@@ -204,4 +204,19 @@ test('une fiche protégée entre le relevé et son lot n’est pas destinataire'
 
     expect($faite)->toBeTrue()->and($r['organisations'])->toBe(23)
         ->and(array_merge(...array_map(static fn (array $l): array => array_column($l['organisations'], 'id'), $r['lignes'])))->not->toContain($cible);
+});
+
+test('segment trop large : le refus arrête le compte à la limite plus une, sans relever ni trier tout le segment', function () {
+    DB::statement('SET LOCAL session_replication_role = replica');
+    DB::insert("INSERT INTO companies (workspace_id, siren, denomination, sector_main, signals, metadata) SELECT ?, (930000000 + g)::text, 'ZZ', 'zz-large', '{}', '{}' FROM generate_series(1, ?) g", [$this->ws, ResolveurDestinataires::ORGANISATIONS_MAX + 5]);
+    DB::statement('SET LOCAL session_replication_role = origin');
+    $sql = [];
+    DB::listen(function ($q) use (&$sql): void {
+        $sql[] = strtolower($q->sql);
+    });
+    $resoudre = fn () => app(ResolveurDestinataires::class)->resoudre($this->ws, ['all' => [['field' => 'sector_main', 'op' => 'eq', 'value' => 'zz-large']]], new ReglageDestinataires);
+
+    expect($resoudre)->toThrow(RuntimeException::class, 'Segment trop large pour l aperçu direct : plus de 50000 organisations. Affiner les critères.');
+    $releves = array_values(array_filter($sql, static fn (string $s): bool => str_contains($s, 'from "companies"')));
+    expect($releves)->toHaveCount(1)->and($releves[0])->toContain('limit 50001')->not->toContain('order by')->not->toContain('count(');
 });

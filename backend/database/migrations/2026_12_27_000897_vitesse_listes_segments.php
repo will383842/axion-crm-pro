@@ -20,8 +20,12 @@ use Illuminate\Support\Facades\Schema;
  *
  * Même méthode de pose que `2026_12_27_000893` (copiée : une migration jouée ne se modifie pas), où chaque choix est expliqué :
  * `CONCURRENTLY` sauf vieille transaction ouverte, index invalide retiré ou reconstruit sur place, reprise en relançant.
- * Seule différence : la table compte 4,4 millions de fiches, donc la pose SANS `CONCURRENTLY`, qui bloque les écritures, est bornée
- * à quelques secondes (`$attenteCourte` puis `POSE_MAX`). Au-delà elle échoue sans rien laisser, et la migration se relance.
+ * Deux différences, car la table pèse 9 Go et la pose SANS `CONCURRENTLY` la relit en entier, écritures bloquées :
+ *  - elle est bornée à 3 s d'attente (`$attenteCourte`) puis 10 s de pose (`$poseMax`) : moins, ensemble, que les 15 s accordées à une
+ *    écriture de l'écran (`statement_timeout_web_ms`), donc personne ne reçoit d'erreur. Mesuré : 2 à 5 s table en mémoire, 11 s sur un
+ *    disque rapide et froid, 48 s à 200 Mo/s. Une borne qui passerait partout bloquerait les écritures près d'une minute ;
+ *  - délai dépassé : le déploiement CONTINUE sans l'index. Les listes savent s'en passer (`LectureParIndex::pret`), c'est écrit au
+ *    journal, et `php artisan crm:listes:poser-index` rejoue cette pose plus tard. Toute autre erreur arrête la migration.
  *
  * `CREATE STATISTICS` et `ANALYZE` ne bloquent ni lecture ni écriture, et n'attendent pas les vieilles transactions.
  * PUREMENT ADDITIVE : aucune donnée touchée ; `down()` ne retire que ces index et ces statistiques.
@@ -30,16 +34,17 @@ return new class extends Migration
 {
     public $withinTransaction = false;
 
-    private const POSE_MAX = '10s';
-
     /** Durée maximale d'un `ANALYZE` : il ne bloque personne. */
     private const RELEVE_MAX = '5min';
 
-    /** Attente de la pose `CONCURRENTLY`. Publiques, ces trois durées ne sont raccourcies que par les essais. */
+    /** Attente de la pose `CONCURRENTLY`. Publiques, ces quatre durées ne sont raccourcies que par les essais. */
     public string $attente = '8min';
 
     /** Attente d'un verrou par la pose sans `CONCURRENTLY` et par le retrait d'un index invalide. */
     public string $attenteCourte = '3s';
+
+    /** Durée maximale d'une pose qui bloque les écritures. */
+    public string $poseMax = '10s';
 
     /** Âge, en secondes, à partir duquel une transaction ouverte fait renoncer à `CONCURRENTLY`. */
     public int $vieille = 60;
@@ -88,19 +93,29 @@ return new class extends Migration
                 );
                 $this->direLesTransactionsLongues($nom);
                 try {
-                    $aPoser = ! ($invalide !== null && (bool) $invalide->invalide) || $this->retirerInvalide($nom);
+                    // Déjà là et valide : rien à demander, pas même le verrou qu'une vieille transaction refuserait.
+                    $aPoser = $invalide === null || ((bool) $invalide->invalide && $this->retirerInvalide($nom));
                     if ($aPoser) {
                         $this->poser($nom, $definition);
                     }
                 } catch (QueryException $e) {
                     // La transaction qui a fait attendre peut s'être ouverte APRÈS le premier relevé.
                     $this->direLesTransactionsLongues($nom);
-                    throw $e;
+                    // Attente (55P03) ou pose (57014) trop longue : sans l'index. Dans une transaction, elle est perdue : on lève.
+                    $code = (string) ($e->errorInfo[0] ?? '');
+                    if (DB::transactionLevel() !== 0 || ! in_array($code, ['55P03', '57014'], true)) {
+                        throw $e;
+                    }
+                    $this->direNonPose($nom, $code);
+
+                    continue;
                 }
                 // Connexion coupée pendant la pose : Laravel rejoue l'instruction, IF NOT EXISTS trouve l'index invalide et passe.
                 $pose = DB::selectOne('SELECT indisvalid AS ok, indcheckxmin AS differe FROM pg_index WHERE indexrelid = to_regclass(?)', [$nom]);
                 if ($pose === null || ! (bool) $pose->ok) {
-                    throw new RuntimeException($nom . ' est INVALIDE : relancer la migration.');
+                    $this->direNonPose($nom, 'invalide');
+
+                    continue;
                 }
                 if ((bool) $pose->differe && DB::transactionLevel() === 0) {
                     echo "  [{$nom}] posé et valide ; PostgreSQL peut ne s'en servir qu'après la fin des transactions déjà ouvertes." . PHP_EOL;
@@ -110,6 +125,11 @@ return new class extends Migration
         } finally {
             DB::statement('RESET lock_timeout');
         }
+    }
+
+    private function direNonPose(string $nom, string $raison): void
+    {
+        echo "  [{$nom}] NON POSÉ ({$raison}). Les écrans restent justes, seulement plus lents. À rattraper quand les longues tâches sont finies : php artisan crm:listes:poser-index" . PHP_EOL;
     }
 
     /**
@@ -179,10 +199,10 @@ return new class extends Migration
         }
     }
 
-    private function sousDelaisCourts(Closure $corps, string $duree = self::POSE_MAX): void
+    private function sousDelaisCourts(Closure $corps, ?string $duree = null): void
     {
         DB::statement("SET lock_timeout = '" . $this->attenteCourte . "'");
-        DB::statement("SET statement_timeout = '" . $duree . "'");
+        DB::statement("SET statement_timeout = '" . ($duree ?? $this->poseMax) . "'");
         try {
             $corps();
         } finally {

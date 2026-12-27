@@ -29,9 +29,11 @@ final class CompanyQueryFilters
      * trigrammes sous la RLS (cf. `RechercheDenomination::appliquerDansEspace`).
      * Absent (hub de la console), la condition reste `appliquer`, inchangée.
      *
+     * `$fichesNomCourt` : les fiches déjà trouvées pour un nom de deux caractères (`RechercheDenomination::nomCourt`), à la place du nom.
+     *
      * @return list<AllowedFilter|string>
      */
-    public static function allowed(?string $workspaceId = null): array
+    public static function allowed(?string $workspaceId = null, ?string $fichesNomCourt = null): array
     {
         return [
             AllowedFilter::exact('naf'),
@@ -121,10 +123,12 @@ final class CompanyQueryFilters
             // n'étant pas « leakproof », l'index restait inutilisable sous
             // `axion_app` (Parallel Seq Scan, 4,4 M de lignes). La liste passe
             // donc par la fonction cloisonnée quand son espace est connu.
-            AllowedFilter::callback('denomination', function (Builder $query, mixed $value) use ($workspaceId): void {
-                $workspaceId === null
-                    ? RechercheDenomination::appliquer($query, $value)
-                    : RechercheDenomination::appliquerDansEspace($query, $value, $workspaceId);
+            AllowedFilter::callback('denomination', function (Builder $query, mixed $value) use ($workspaceId, $fichesNomCourt): void {
+                match (true) {
+                    $fichesNomCourt !== null => $query->whereRaw('companies.id = ANY(?::bigint[])', [$fichesNomCourt]),
+                    $workspaceId === null => RechercheDenomination::appliquer($query, $value),
+                    default => RechercheDenomination::appliquerDansEspace($query, $value, $workspaceId),
+                };
             }),
             // ⚠️ `postcode` reste en `partial` : il n'a ni colonne normalisée
             // ni index trigrammes, donc il balaie lui aussi. Réparer ça exige

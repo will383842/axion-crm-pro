@@ -199,7 +199,7 @@ class AudienceBuilderService
              SELECT (SELECT count(*) FROM segment) AS fiches, (SELECT COALESCE(sum(n), 0) FROM joignables) AS personnes,
                     (SELECT count(*) FROM segment s WHERE s.generique AND NOT EXISTS (SELECT 1 FROM joignables j WHERE j.company_id = s.id)) AS generiques',
             [...$valeurs, ...$statuts],
-        ));
+        ), parallele: true);
 
         return ['companies' => (int) $n->fiches, 'contacts' => (int) $n->personnes + (int) $n->generiques];
     }

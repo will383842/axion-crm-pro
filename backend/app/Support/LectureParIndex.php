@@ -26,16 +26,30 @@ final class LectureParIndex
     /**
      * Les fermées tiennent dans un ensemble haché (`EntreprisesFermees::appliquerAPageDeContacts`) SI PostgreSQL le croit : à 4 Mo il
      * les compare une à une dès qu'il en connaît le vrai nombre (470 000 : 15 s au lieu de 0,5 s). Pour cette lecture seule.
+     * À 16 Mo il l'accepte jusqu'à un million de fermées environ (le hachage a droit au double) ; 32 Mo ne va pas plus vite.
      */
-    private const ENSEMBLE = ['work_mem' => "'32MB'"];
+    private const ENSEMBLE = ['work_mem' => "'16MB'"];
+
+    /** Chaque processus parallèle referait cet ensemble en entier : 47 Mo par processus, trois fois (mesuré), pour 0,6 s de gagnée. */
+    private const UN_SEUL_PROCESSUS = ['max_parallel_workers_per_gather' => '0'];
 
     /**
-     * Cet index est posé et valide ? Le déploiement sert le code AVANT de jouer les migrations, et une pose peut échouer : sans lui,
-     * suivre un ordre qu'aucun index ne porte trierait toute la table.
+     * PostgreSQL peut-il se servir de cet index, là, maintenant ? Le déploiement sert le code AVANT de jouer les migrations, et une pose
+     * peut échouer : sans lui, suivre un ordre qu'aucun index ne porte trierait toute la table.
+     *
+     * Valide ne suffit pas. Un index posé sans `CONCURRENTLY` pendant qu'une transaction ayant écrit est ouverte peut porter
+     * `indcheckxmin` : le planificateur (`get_relation_info`) l'ignore tant que la transaction qui l'a posé ne PRÉCÈDE pas la plus
+     * ancienne encore ouverte (`TransactionXmin`, ici le bas de l'instantané courant). `age()` compare des numéros qui bouclent.
+     *
+     * Relu à chaque appel, jamais gardé : une ligne de catalogue, et la réponse change quand la vieille transaction finit.
      */
     public static function pret(string $index): bool
     {
-        return once(static fn (): bool => (bool) DB::scalar('SELECT EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass(?) AND indisvalid)', [$index]));
+        return (bool) DB::scalar(<<<'SQL'
+            SELECT EXISTS (
+                SELECT 1 FROM pg_index WHERE indexrelid = to_regclass(?) AND indisvalid
+                   AND (NOT indcheckxmin OR age(xmin) > age(pg_snapshot_xmin(pg_current_snapshot())::xid)))
+        SQL, [$index]);
     }
 
     /**
@@ -57,11 +71,12 @@ final class LectureParIndex
      * @template T
      *
      * @param  Closure(): T  $lecture
+     * @param  bool  $parallele  vrai pour un calcul rare qui lit tout l'espace (l'aperçu d'un segment)
      * @return T
      */
-    public static function avecEnsemble(Closure $lecture): mixed
+    public static function avecEnsemble(Closure $lecture, bool $parallele = false): mixed
     {
-        return self::sous(self::ENSEMBLE, $lecture);
+        return self::sous(self::ENSEMBLE + ($parallele ? [] : self::UN_SEUL_PROCESSUS), $lecture);
     }
 
     /**

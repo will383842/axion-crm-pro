@@ -102,17 +102,13 @@ final class ResolveurDestinataires
     private function calculer(string $ws, array $criteria, ReglageDestinataires $reglage, ?int $echantillon): array
     {
         $query = $this->builder->buildPublicQuery($ws, $criteria);
-        // Le segment est relevé UNE fois : chaque lot de 1 000 le recalculait en entier.
-        $lignes = DB::query()->fromSub((clone $query)->select('companies.id'), 'segment')
-            ->selectRaw('id, count(*) OVER () AS total')->orderBy('id')->limit(self::ORGANISATIONS_MAX + 1)->get()->all();
-        $total = (int) ($lignes[0]->total ?? 0);
-        if ($total > self::ORGANISATIONS_MAX) {
-            throw new RuntimeException(sprintf(
-                'Segment trop large pour l aperçu direct : %d organisations (au plus %d). Affiner les critères.',
-                $total,
-                self::ORGANISATIONS_MAX,
-            ));
+        // Le segment est relevé UNE fois : chaque lot de 1 000 le recalculait en entier. Trop large, la lecture s'arrête à la limite plus
+        // une : ni tri ni total en base, qui liraient des millions de fiches pour les refuser.
+        $lus = (clone $query)->toBase()->limit(self::ORGANISATIONS_MAX + 1)->pluck('companies.id')->map(static fn (mixed $id): int => (int) $id)->all();
+        if (count($lus) > self::ORGANISATIONS_MAX) {
+            throw new RuntimeException(sprintf('Segment trop large pour l aperçu direct : plus de %d organisations. Affiner les critères.', self::ORGANISATIONS_MAX));
         }
+        sort($lus);
         $exigees = AudienceBuilderService::listesCitees($criteria)['exigees'];
         $presse = AudienceBuilderService::estAudiencePresse($criteria);
 
@@ -183,7 +179,7 @@ final class ResolveurDestinataires
         };
         // Lus par clé, mais TOUTES les conditions du segment sont reposées sur chaque lot : une fiche qui se ferme, devient cliente ou
         // protégée pendant le calcul n'y entre pas.
-        foreach (array_chunk(array_column($lignes, 'id'), 1000) as $lot) {
+        foreach (array_chunk($lus, 1000) as $lot) {
             $juger((clone $query)->whereIntegerInRaw('companies.id', $lot)->orderBy('companies.id')->get());
         }
 

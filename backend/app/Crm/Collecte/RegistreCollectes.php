@@ -214,6 +214,7 @@ final class RegistreCollectes
         'crm:enrichissement:rapport' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:entreprises:arbitrer-site-claude' => 'arbitrage et extraction par Claude (V3-17), éteints par défaut, lancement à la main : pas un passage de collecte',
         'crm:entreprises:chercher-site-claude' => 'recherche de site par Claude (V3-17), éteinte par défaut, lancement à la main : pas un passage de collecte',
+        'crm:listes:poser-index' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'crm:entreprises:rechauffer-cache' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:etiquettes:inventaire' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:etiquettes:renommer' => 'renomme des libellés du référentiel déjà en base : aucune lecture de source tierce',

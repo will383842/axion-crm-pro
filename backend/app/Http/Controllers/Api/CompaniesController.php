@@ -114,19 +114,20 @@ class CompaniesController extends ApiController
 
         try {
             // Un nom trop court n'est pas cherché, et c'est dit : ni liste vide muette, ni zéro (`total` inconnu).
-            if (RechercheDenomination::tropCourt($r->input('filter.denomination'))) {
+            $nomCourt = RechercheDenomination::nomCourt($r->input('filter.denomination'), (string) $workspaceId);
+            if ($nomCourt['refus'] !== null) {
                 return $this->ok([
                     'data' => [],
                     'meta' => ['total' => null, 'per_page' => $perPage, 'current_page' => 1, 'last_page' => 1, 'suite' => false, 'a_relire' => false],
                     'indice' => 'trop_court',
-                    'message' => RechercheDenomination::MESSAGE_TROP_COURT,
+                    'message' => $nomCourt['refus'],
                 ]);
             }
 
             // Les méthodes de `QueryBuilder` (allowedSorts/defaultSort) AVANT
             // le `where` Eloquent : l'ordre inverse perd le type et le scope
             // ne compilerait pas.
-            $query = $this->buildFilteredQuery((string) $workspaceId)
+            $query = $this->buildFilteredQuery((string) $workspaceId, $nomCourt['ids'])
                 ->allowedSorts(...['quality_score', 'enriched_at', 'denomination', 'created_at'])
                 ->defaultSort('-quality_score')
                 ->where('workspace_id', $workspaceId);
@@ -164,7 +165,9 @@ class CompaniesController extends ApiController
             // peut préférer lire et trier toute la table. `fermees=seules` garde le choix : 1 fiche sur 10, son propre index.
             $debut = ($numero - 1) * $perPage;
             $query->offset($debut)->limit($perPage + 1);
-            $parIndex = array_diff(array_keys(array_filter((array) $r->query('filter', []))), ['quality']) === []
+            // Un filtre vide arrive `null` et ne filtre rien ; « 0 », lui, est un filtre.
+            $filtres = array_filter((array) $r->query('filter', []), static fn (mixed $v): bool => $v !== null && $v !== '');
+            $parIndex = array_diff(array_keys($filtres), ['quality']) === []
                 && $parNote && count($tris) === 1 && $fermees !== EntreprisesFermees::SEULES
                 && ($indexNote || $debut <= self::SANS_INDEX_JUSQU_A);
             $lire = static fn (): array => $query->toBase()->pluck('companies.id')->map(static fn (mixed $id): int => (int) $id)->values()->all();
@@ -497,7 +500,7 @@ class CompaniesController extends ApiController
         ];
     }
 
-    private function buildFilteredQuery(string $workspaceId): QueryBuilder
+    private function buildFilteredQuery(string $workspaceId, ?string $fichesNomCourt = null): QueryBuilder
     {
         // Liste PARTAGÉE avec la console v2 (lot L6) : deux listes jumelles
         // finissent toujours par diverger, et l'écart se découvre par un export
@@ -507,7 +510,7 @@ class CompaniesController extends ApiController
         // n'est servie par l'index sous la RLS que par la fonction cloisonnée
         // à cet espace (`RechercheDenomination::appliquerDansEspace`).
         return QueryBuilder::for(Company::query()->whereNull('deleted_at'))
-            ->allowedFilters(...CompanyQueryFilters::allowed($workspaceId));
+            ->allowedFilters(...CompanyQueryFilters::allowed($workspaceId, $fichesNomCourt));
     }
 
     /**
@@ -546,8 +549,9 @@ class CompaniesController extends ApiController
         }
 
         // Comme la liste : un nom trop court est refusé, et le message s'affiche.
-        if (RechercheDenomination::tropCourt($r->input('filter.denomination'))) {
-            abort(response()->json(['message' => RechercheDenomination::MESSAGE_TROP_COURT], 422));
+        $nomCourt = RechercheDenomination::nomCourt($r->input('filter.denomination'), (string) $workspaceId);
+        if ($nomCourt['refus'] !== null) {
+            abort(response()->json(['message' => $nomCourt['refus']], 422));
         }
 
         // Scope EXPLICITE par workspace (défense principale : pas de fuite entre
@@ -582,7 +586,7 @@ class CompaniesController extends ApiController
         // de se plaindre : c'est le meme ecart enveloppe/Builder qui a produit
         // le 500 du constat F36-008. On garde donc l'enveloppe dans une
         // variable, on la mute, et on ne la deballe qu'une fois.
-        $filtree = $this->buildFilteredQuery((string) $workspaceId);
+        $filtree = $this->buildFilteredQuery((string) $workspaceId, $nomCourt['ids']);
         $filtree->where('workspace_id', $workspaceId);
         // 🔴 NON DIFFUSIBLE (lot N8, veto sécurité #313, bloquant 2) : une
         // fiche marquée par la mise à jour INSEE (`insee_non_diffusible_le`)

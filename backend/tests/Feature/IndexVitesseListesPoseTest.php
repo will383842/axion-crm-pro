@@ -2,6 +2,7 @@
 
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -169,18 +170,62 @@ it('un `ANALYZE` empêché se dit au journal, les autres tables sont relevées e
         ->and(DB::selectOne('SHOW statement_timeout')->statement_timeout)->toBe('0');
 });
 
-it('échoue vite, ne laisse ni index invalide ni statistiques seules si une écriture ouverte tient la table, puis se reprend', function () {
+/** La commande de rattrapage : son code de sortie. */
+function ivlRattraper(): int
+{
+    ob_start();
+    try {
+        return Artisan::call('crm:listes:poser-index');
+    } finally {
+        ob_end_clean();
+    }
+}
+
+it('une écriture ouverte tient la table : le déploiement continue sans l’index et le dit, puis la commande rattrape', function () {
     ivlMigration()->down();
     ivlOuvrir($this->tiers, 'LOCK TABLE companies IN ROW EXCLUSIVE MODE');
 
     $debut = microtime(true);
-    expect(fn () => ivlJouer(ivlMigration(1)))->toThrow(QueryException::class, '55P03');
-    expect(microtime(true) - $debut)->toBeLessThan(5.0)
+    $sortie = ivlJouer(ivlMigration(1));
+    expect(microtime(true) - $debut)->toBeLessThan(10.0)
         ->and(DB::selectOne('SELECT to_regclass(?) AS i', [IVL_NOTE])->i)->toBeNull()
-        ->and(ivlStats())->toBe([])
-        ->and(DB::selectOne('SHOW lock_timeout')->lock_timeout)->toBe('0');
+        ->and($sortie)->toContain('[' . IVL_NOTE . '] NON POSÉ (55P03)', '[' . IVL_FERMEES . '] NON POSÉ (55P03)', 'php artisan crm:listes:poser-index')
+        ->and(ivlStats())->toBe(IVL_STATS)
+        ->and(DB::selectOne('SHOW lock_timeout')->lock_timeout)->toBe('0')->and(DB::selectOne('SHOW statement_timeout')->statement_timeout)->toBe('0');
 
     $this->tiers->exec('ROLLBACK');
+    expect(ivlRattraper())->toBe(0)->and(ivlValides())->toBe([true, true])->and(ivlRattraper())->toBe(0);
+});
+
+it('une pose trop longue est coupée net : aucun index à moitié fait, et la relance aboutit', function () {
+    ivlMigration()->down();
+    ivlOuvrir($this->tiers, 'LOCK TABLE companies IN ROW EXCLUSIVE MODE'); // la pose dure alors plus que `poseMax`, à coup sûr
+    $migration = ivlMigration(1);
+    $migration->poseMax = '200ms';
+
+    expect(ivlJouer($migration))->toContain('[' . IVL_NOTE . '] NON POSÉ (57014)')
+        ->and(DB::table('pg_class')->whereIn('relname', [IVL_NOTE, IVL_FERMEES])->count())->toBe(0);
+    $this->tiers->exec('ROLLBACK');
     ivlJouer(ivlMigration());
-    expect(ivlValides())->toBe([true, true])->and(ivlStats())->toBe(IVL_STATS);
+    expect(ivlValides())->toBe([true, true]);
+});
+
+it('un index invalide qu’on ne peut pas reconstruire à temps reste invalide, c’est dit, et la commande le répare', function () {
+    ivlInvalider(IVL_NOTE);
+    ivlOuvrir($this->tiers, 'LOCK TABLE companies IN ROW EXCLUSIVE MODE');
+    expect(ivlJouer(ivlMigration(1)))->toContain('[' . IVL_NOTE . '] NON POSÉ')->not->toContain('[' . IVL_FERMEES . '] NON POSÉ')
+        ->and(ivlValides())->toBe([false, true]);
+
+    $this->tiers->exec('ROLLBACK');
+    expect(ivlRattraper())->toBe(0)->and(ivlValides())->toBe([true, true]);
+});
+
+it('une autre erreur arrête toujours le déploiement', function () {
+    ivlMigration()->down();
+    DB::statement('ALTER TABLE companies RENAME COLUMN quality_score TO zz_note');
+    try {
+        expect(fn () => ivlJouer(ivlMigration()))->toThrow(QueryException::class, '42703');
+    } finally {
+        DB::statement('ALTER TABLE companies RENAME COLUMN zz_note TO quality_score');
+    }
 });

@@ -45,7 +45,7 @@ export function CarteEnvoiAujourdhui() {
             )}
             {typeof c?.envoyes_aujourdhui === 'number' && typeof c.plafond_jour === 'number' ? (
               <p className="text-xs text-slate-500">
-                {c.envoyes_aujourdhui.toLocaleString('fr-FR')} messages envoyés sur {c.plafond_jour.toLocaleString('fr-FR')} prévus aujourd’hui
+                {c.envoyes_aujourdhui.toLocaleString('fr-FR')} {c.envoyes_aujourdhui > 1 ? 'messages envoyés' : 'message envoyé'} sur {c.plafond_jour.toLocaleString('fr-FR')} prévus aujourd’hui
               </p>
             ) : null}
           </div>

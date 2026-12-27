@@ -246,7 +246,7 @@ export function CoveragePage() {
           variant="ghost"
         />
         <div className="ml-auto text-xs text-slate-500">
-          {isLoading ? 'Chargement…' : echec ? '' : `${stats.totalAll.toLocaleString('fr-FR')} entreprises au total`}
+          {isLoading ? 'Chargement…' : echec ? '' : `${stats.totalAll.toLocaleString('fr-FR')} ${stats.totalAll > 1 ? 'entreprises' : 'entreprise'} au total`}
         </div>
       </div>
 

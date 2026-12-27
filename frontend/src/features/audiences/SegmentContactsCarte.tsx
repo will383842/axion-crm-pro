@@ -7,7 +7,7 @@
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Button, Card, Input } from '@/components/ui';
+import { Button, Card, Input, useAvantDePerdre } from '@/components/ui';
 import { api, messageApiLisible } from '@/lib/api';
 import { useCleDeGeste } from '@/hooks/useCleDeGeste';
 
@@ -60,13 +60,16 @@ export function SegmentContactsCarte() {
     onSuccess: setApercu,
   });
   const geste = useCleDeGeste();
+  const ecran = JSON.stringify([canal, departements, regions, nom]);
+  const [enregistre, setEnregistre] = useState(ecran);
+  useAvantDePerdre(ecran !== enregistre);
   const creer = useMutation({
     mutationFn: async () => {
       const segment = { ...corps(), nom: nom.trim() };
       return (await api.post<{ data: { id: string } }>('/prospects-segments', segment, geste.pour(segment))).data.data;
     },
     // Double clic : deux réponses pour un seul segment (même clé), donc un seul message.
-    onSuccess: (s) => { toast.success('Segment créé.', { id: `segment-contacts-${s.id}` }); },
+    onSuccess: (s) => { setEnregistre(ecran); toast.success('Segment créé.', { id: `segment-contacts-${s.id}` }); },
   });
   const motif = motifCreationInactive(nom, apercu);
   const erreur = voir.error ?? creer.error;

@@ -10,7 +10,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { toast } from 'sonner';
-import { Button, Card, EmptyState, Modal, PageHeader, useFermetureRetenue } from '@/components/ui';
+import { Button, Card, EmptyState, Modal, PageHeader, useFermetureRetenue, useAvantDePerdre } from '@/components/ui';
 import { ConsoleGate } from '@/features/crm-console/ConsoleGate';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { rechercheDeLaListe } from '@/hooks/useEtatListe';
@@ -91,6 +91,7 @@ function Detail({ d, refus, onRefus, relire: relireFiche }: { d: TransmissionDet
   const fermeesFiche = etat(dansFiche, entreprise?.coordonnees_fermees ?? null);
   const verifie = (creationPossible && fermeesNeuve === undefined) || (entreprise !== undefined && fermeesFiche === undefined);
 
+  const aPerdre = useAvantDePerdre(attente && Object.keys(corrections).length > 0);
   const fin = (): void => { void qc.invalidateQueries({ queryKey: CLE, predicate: (q) => q.queryKey[3] !== 'detail' }); };
   const versListe = (): void => { void navigate({ to: '/contacts-a-valider', search: rechercheDeLaListe('/contacts-a-valider') }); };
   const echec = (e: unknown): void => {
@@ -118,13 +119,13 @@ function Detail({ d, refus, onRefus, relire: relireFiche }: { d: TransmissionDet
       });
     },
     onMutate: () => { onRefus(null); },
-    onSuccess: () => { toast.success('C’est fait : contact validé. Il s’annule depuis le journal pendant 90 jours.'); fin(); versListe(); },
+    onSuccess: () => { toast.success('C’est fait : contact validé. Il s’annule depuis le journal pendant 90 jours.'); fin(); aPerdre.oublier(); versListe(); },
     onError: echec,
   });
   const rejet = useMutation({
     mutationFn: () => refuser(d.id),
     onMutate: () => { onRefus(null); },
-    onSuccess: () => { toast.success('C’est noté : transmission refusée. Aucune fiche n’est touchée.'); fin(); versListe(); },
+    onSuccess: () => { toast.success('C’est noté : transmission refusée. Aucune fiche n’est touchée.'); fin(); aPerdre.oublier(); versListe(); },
     onError: (e) => { setDemandeRefus(false); echec(e); },
   });
   const fermeture = useFermetureRetenue(rejet.isPending, () => { setDemandeRefus(false); }, rejet.isPaused);

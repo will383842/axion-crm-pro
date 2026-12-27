@@ -15,8 +15,7 @@ import {
   mapStatusToTone,
   cn,
   TableScroll,
-  useFermetureRetenue,
-} from '@/components/ui';
+  useFermetureRetenue, useAvantDePerdre } from '@/components/ui';
 import { CREATION_PERDUE, DELAI_EXPORT, api, messageApiLisible, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { useCleDeGeste } from '@/hooks/useCleDeGeste';
 import { RESERVE_AU_PROPRIETAIRE } from '@/lib/permissions';
@@ -213,7 +212,9 @@ export function RgpdRequestsPage() {
     setProcessNote('');
   };
   const fermerCreation = () => { geste.terminer(); setNewOpen(false); setNewEmail(''); setNewType(''); setEmailQuitte(false); };
-  const creation = useFermetureRetenue(createMut.isPending, fermerCreation, createMut.isPaused);
+  const aPerdre = useAvantDePerdre((newOpen && (newEmail !== '' || newType !== '')) || (processOpen !== null && processNote.trim() !== ''));
+  const creation = useFermetureRetenue(createMut.isPending, aPerdre.garder(fermerCreation), createMut.isPaused);
+  const quitterTraitement = aPerdre.garder(() => { setProcessOpen(null); setProcessNote(''); });
   /** La demande dont on prépare le dossier : ses fiches sont relues à chaque ouverture. */
   const enPreparation = aRefaire ?? (processOpen !== null && avecDossier(processOpen.type) ? processOpen : null);
   const choix = useFichesAVerifier(remis === null ? enPreparation?.id ?? null : null);
@@ -518,10 +519,7 @@ export function RgpdRequestsPage() {
       {/* Modal process */}
       <Modal
         open={!!processOpen && remis === null}
-        onClose={() => {
-          setProcessOpen(null);
-          setProcessNote('');
-        }}
+        onClose={quitterTraitement}
         title="Traiter la demande"
         description={
           processOpen ? `${translateRgpdType(processOpen.type)} · ${processOpen.subject_email}` : undefined
@@ -530,10 +528,7 @@ export function RgpdRequestsPage() {
           <>
             <Button
               variant="secondary"
-              onClick={() => {
-                setProcessOpen(null);
-                setProcessNote('');
-              }}
+              onClick={quitterTraitement}
             >
               Annuler
             </Button>

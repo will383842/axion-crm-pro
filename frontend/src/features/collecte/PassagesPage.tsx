@@ -11,7 +11,7 @@ import { useUneFois } from '@/hooks/useUneFois';
 import { api, messageApiLisible, reponsePerdue } from '@/lib/api';
 import { RESERVE_AU_PROPRIETAIRE, useMesPermissions } from '@/lib/permissions';
 import { useEstOwnerEtat } from '@/features/propositions/useEstOwner';
-import { etatDuPassage } from './motifs';
+import { consigneEssai, etatDuPassage } from './motifs';
 import { LIBELLE_ISSUE, formaterDate, libelleIssue, type Passage } from './sites/types';
 
 export const COLLECTE_ETEINTE = 'La collecte réelle est éteinte sur le serveur : seuls les essais sont possibles.';
@@ -174,7 +174,7 @@ export function PassagesPage({ siteId, reelOuvert }: { siteId: string; reelOuver
               <tr key={p.id} data-testid={`passage-${p.id}`} className="border-b border-slate-100 dark:border-slate-800">
                 <td className="py-2 pr-3">{formaterDate(p.debut_le)}</td>
                 <td className="py-2 pr-3">{p.mode === 'reel' ? 'Réel' : 'Essai'}</td>
-                <td className="py-2 pr-3">{p.issue !== null && p.issue in LIBELLE_ISSUE ? etatDuPassage(LIBELLE_ISSUE, p.issue, p.motif_arret) : libelleIssue(p.issue)}</td>
+                <td className="py-2 pr-3">{p.issue !== null && p.issue in LIBELLE_ISSUE ? etatDuPassage(LIBELLE_ISSUE, p.issue, p.motif_arret) : libelleIssue(p.issue)}{consigneEssai(p) ? <span className="block text-xs text-amber-800">{consigneEssai(p)}</span> : null}</td>
                 <td className="py-2">
                   <div className="flex flex-wrap items-center gap-2">
                     {(sansDroit ? [] : gestesPermis(p)).map((g) => (

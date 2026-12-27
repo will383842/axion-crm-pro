@@ -15,7 +15,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, SiDroit } from '@/components/ui';
+import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, SiDroit, useAvantDePerdre } from '@/components/ui';
 import { useUneFois } from '@/hooks/useUneFois';
 import { api, messageApiLisible } from '@/lib/api';
 import { ChoixEntreprise, type EntrepriseChoisie } from './ChoixEntreprise';
@@ -214,6 +214,7 @@ function ArbitrageCard({
   const [erreurEntreprise, setErreurEntreprise] = useState<string | null>(null);
   const [reason, setReason] = useState('');
 
+  useAvantDePerdre(reason.trim() !== '');
   const match = row.pending_match;
 
   const rattacher = () => {

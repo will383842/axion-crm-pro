@@ -11,7 +11,7 @@ import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ListChecks, Plus, RotateCcw } from 'lucide-react';
-import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
+import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner, SiDroit, useAvantDePerdre } from '@/components/ui';
 import { useUneFois } from '@/hooks/useUneFois';
 import { api } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
@@ -29,6 +29,7 @@ export function ListesManuellesPage() {
     queryFn: () => chargerListes({ corbeille }),
   });
 
+  useAvantDePerdre(nom.trim() !== '' || description.trim() !== '');
   const uneFois = useUneFois();
   const creation = useMutation({
     onSettled: () => uneFois.liberer(),

@@ -8,7 +8,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Button, Modal, QueryErrorState, useFermetureRetenue } from '@/components/ui';
+import { Button, Modal, QueryErrorState, useAvantDePerdre, useFermetureRetenue } from '@/components/ui';
 import { api, CREATION_PERDUE, reponsePerdue } from '@/lib/api';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { ChampSaisie } from './ChampSaisie';
@@ -74,7 +74,8 @@ export function AjoutRapideContact({ open, onClose }: { open: boolean; onClose: 
     },
   });
 
-  const retenue = useFermetureRetenue(envoyer.isPending, onClose, envoyer.isPaused);
+  const aPerdre = useAvantDePerdre(open && (Object.keys(VIDE) as (keyof Saisie)[]).some((champ) => saisie[champ].trim() !== ''));
+  const retenue = useFermetureRetenue(envoyer.isPending, aPerdre.garder(onClose), envoyer.isPaused);
 
   const verifier = (): boolean => {
     const liste: string[] = [];

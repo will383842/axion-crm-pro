@@ -28,8 +28,7 @@ import {
   Spinner,
   StatusPill,
   Tabs,
-  type TabItem,
-} from '@/components/ui';
+  type TabItem, useAvantDePerdre } from '@/components/ui';
 import { AlerteMiseAJour } from './AlerteMiseAJour';
 import { derniereConnue, messageApresClic } from './listeAudiences';
 import type { EmailAudience } from './AudiencesListPage';
@@ -441,6 +440,7 @@ function DestinatairesTab({ audience }: { audience: EmailAudience }) {
   const lue = { reglage: audience.destinataires ?? REGLAGE_PAR_DEFAUT, version: audience.version };
   const { reglage, version } = saisie ?? lue;
   const setReglage = (r: ReglageDestinataires) => setSaisie({ reglage: r, version });
+  useAvantDePerdre(!lectureSeule && saisie !== null && JSON.stringify(saisie.reglage) !== JSON.stringify(lue.reglage));
   const listeExigee = (audience.criteria.all ?? []).some(
     (c) => c.field === 'liste_manuelle' && c.op === 'in',
   );

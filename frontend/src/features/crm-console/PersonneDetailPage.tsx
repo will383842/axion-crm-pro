@@ -12,7 +12,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { toast } from 'sonner';
-import { Button, Card, CardTitle, EmptyState, Input, PageHeader, QueryErrorState, StatusPill, SiDroit } from '@/components/ui';
+import { Button, Card, CardTitle, EmptyState, Input, PageHeader, QueryErrorState, StatusPill, SiDroit, useAvantDePerdre } from '@/components/ui';
 import { api, messageApiLisible } from '@/lib/api';
 import { BadgeOpposee } from './BadgeOpposee';
 import { ContenusAccordsCard } from './ContenusAccordsCard';
@@ -98,6 +98,8 @@ function PersonneDetailContent() {
         })
       ).data,
     onSuccess: (data) => {
+      setPrenom('');
+      setNom('');
       toast.success(data.contact_created ? 'Rattachée — fiche contact créée.' : 'Rattachée à une fiche contact existante.');
       rafraichir();
     },
@@ -107,6 +109,8 @@ function PersonneDetailContent() {
           'Rattachement impossible : choisissez l’entreprise dans la liste et indiquez le nom de famille.',
       ),
   });
+
+  useAvantDePerdre([titre, echeance, prenom, nom].some((v) => v.trim() !== ''));
 
   if (fiche.isLoading) {
     return (

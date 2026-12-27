@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Button } from '@/components/ui';
+import { Button, useAvantDePerdre } from '@/components/ui';
 import { api, messageApiLisible } from '@/lib/api';
 import { PERMISSION_MODIFIER_ENTREPRISES, PERMISSION_SUPPRIMER_ENTREPRISES, permissionsDe } from '@/features/origines/droits';
 import type { Filter } from '../filtresUrl';
@@ -35,6 +35,7 @@ export function VuesSauvegardees({ filtre, onAppliquer }: { filtre: Filter; onAp
   const peutSupprimer = droits.has(PERMISSION_SUPPRIMER_ENTREPRISES);
   const [formulaire, setFormulaire] = useState(false);
   const [nom, setNom] = useState('');
+  useAvantDePerdre(formulaire && nom.trim() !== '');
   const vues = useQuery({ queryKey: CLE_VUES, queryFn: chargerVues });
   const [gestion, setGestion] = useState(false);
   const defautAppliquee = useRef(false);

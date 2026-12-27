@@ -16,7 +16,7 @@ export function AfficherLaSuite({ liste, page, allerPage, affichees }: { liste: 
   if (!hasNextPage && lues <= 1) return null;
   return (
     <div className="flex flex-wrap items-center justify-center gap-3 border-t border-slate-100 p-3">
-      <span role="status" className="text-xs text-slate-600">{affichees} fiches affichées</span>
+      <span role="status" className="text-xs text-slate-600">{affichees} {affichees > 1 ? 'fiches affichées' : 'fiche affichée'}</span>
       {hasNextPage ? (
         <Button variant="secondary" loading={liste.isFetchingNextPage} onClick={() => { allerPage(lues + 1); void fetchNextPage(); }}>
           Afficher la suite

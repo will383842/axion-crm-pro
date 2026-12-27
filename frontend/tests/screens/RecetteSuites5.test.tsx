@@ -41,6 +41,9 @@ import { UsersPage } from '@/features/users/UsersPage';
 import { renderScreen } from '../helpers/renderScreen';
 import { apiUrl, getJson, http, HttpResponse } from '../msw/handlers';
 
+// F1 : quitter une saisie pose la question ; ici on répond « OK, abandonner », comme le fait la personne.
+beforeEach(() => { vi.spyOn(window, 'confirm').mockReturnValue(true); });
+
 beforeEach(() => { demoDb.reinitialiser(); });
 afterEach(() => { notes.success.mockReset(); notes.error.mockReset(); });
 

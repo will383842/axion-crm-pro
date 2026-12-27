@@ -2,13 +2,14 @@
 import { useState } from 'react';
 import { useParams } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, EmptyState, FicheModifieeAilleurs, Input, PageHeader, QueryErrorState, Skeleton, StatusPill, Tabs } from '@/components/ui';
+import { Button, EmptyState, FicheModifieeAilleurs, Input, PageHeader, QueryErrorState, Skeleton, StatusPill, Tabs, useAvantDePerdre } from '@/components/ui';
 import { messageApiLisible } from '@/lib/api';
 import { estConflitDeVersion } from '@/lib/version';
 import {
   archiverSite, changerReglages, lireRecette, lireSite, listerVersions, useDroitsSites,
 } from './api';
 import { ActivationSite } from './ActivationSite';
+import { AnalyserSite } from './AnalyserSite';
 import { OngletEssai } from './OngletEssai';
 import { etatVersion, libelleChemin, libelleReglage } from './motsRecette';
 import { RecetteEditeur } from './RecetteEditeur';
@@ -67,7 +68,7 @@ export function SiteDetailPage() {
       ) : null}
       <ActivationSite site={s} />
       <Tabs items={ONGLETS} value={onglet} onChange={setOnglet} />
-      {onglet === 'recette' ? <OngletRecette id={siteId} domaine={s.domaine} versReparation={versReparation} /> : null}
+      {onglet === 'recette' ? <OngletRecette site={s} versReparation={versReparation} /> : null}
       {onglet === 'versions' ? <OngletVersions id={siteId} /> : null}
       {onglet === 'essai' ? <OngletEssai site={s} /> : null}
       {onglet === 'reglages' ? (
@@ -81,13 +82,15 @@ export function SiteDetailPage() {
   );
 }
 
-function OngletRecette({ id, domaine, versReparation }: { id: string; domaine: string; versReparation: boolean }) {
+function OngletRecette({ site, versReparation }: { site: SiteReglages; versReparation: boolean }) {
+  const { id, domaine } = site;
   const [edition, setEdition] = useState(false);
   const droits = useDroitsSites();
   const [texte, setTexte] = useState('');
   const [erreurJson, setErreurJson] = useState<string | null>(null);
   const recette = useQuery({ queryKey: ['collecte-recette', id], queryFn: () => lireRecette(id), retry: false });
   const import_ = useImportUnique(id, () => setTexte(''));
+  useAvantDePerdre(texte.trim() !== '');
   const erreursImport = (import_.error as { response?: { data?: { erreurs?: Record<string, string> } } } | null)?.response?.data?.erreurs;
   const importer = () => {
     try {
@@ -102,6 +105,7 @@ function OngletRecette({ id, domaine, versReparation }: { id: string; domaine: s
   if (edition) return <RecetteEditeur id={id} domaine={domaine} courante={recette.data?.definition ?? null} peutRegler={droits.regler} onFini={() => setEdition(false)} />;
   return (
     <div className="space-y-4">
+      <AnalyserSite site={site} />
       <Button variant="secondary" disabled={!(droits.regler && recette.isSuccess)} onClick={() => setEdition(true)}>{recette.data ? 'Modifier la recette à l’écran' : 'Écrire la recette à l’écran'}</Button>
       {recette.error !== null && recette.data === undefined ? (
         <QueryErrorState error={recette.error} contexte="la recette" onRetry={() => void recette.refetch()} />
@@ -165,7 +169,12 @@ function OngletReglages({ site, onRecharger, enRechargement }: { site: SiteRegla
   // Une plage déjà enregistrée et refusée depuis est signalée, mais n'empêche pas de changer les autres réglages.
   const erreurPlage = motifPlage(plage.trim());
   const plageChangee = plage.trim() !== site.plage_horaire;
+  // Ce qui est enregistré : la question ne se pose que si l'écran s'en écarte.
+  const ecran = JSON.stringify([nom, delai, plafond, robots, plage, jours]);
+  const [enregistre, setEnregistre] = useState(ecran);
+  useAvantDePerdre(droits.regler && ecran !== enregistre);
   const maj = useMutation({
+    onMutate: () => ecran,
     mutationFn: () => changerReglages(site.id, {
       nom: nom.trim() === '' ? null : nom.trim(),
       delai_ms: Number(delai),
@@ -174,7 +183,7 @@ function OngletReglages({ site, onRecharger, enRechargement }: { site: SiteRegla
       // Réservés au propriétaire : un admin ne les envoie pas (le serveur répondrait 403).
       ...(droits.proprietaire ? { plafond_passage: Number(plafond), respect_robots: robots } : {}),
     }, version),
-    onSuccess: (enregistre) => { setVersion(enregistre.version); void qc.invalidateQueries({ queryKey: ['collecte-site', site.id] }); void qc.invalidateQueries({ queryKey: ['collecte-sites'] }); },
+    onSuccess: (rendu, _v, envoye) => { setEnregistre(envoye); setVersion(rendu.version); void qc.invalidateQueries({ queryKey: ['collecte-site', site.id] }); void qc.invalidateQueries({ queryKey: ['collecte-sites'] }); },
   });
   const archive = useMutation({
     mutationFn: () => archiverSite(site.id),

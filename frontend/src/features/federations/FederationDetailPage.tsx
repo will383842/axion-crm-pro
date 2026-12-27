@@ -23,7 +23,7 @@ import {
   quand,
   tonIntervention,
 } from "@/features/evenements/libelles";
-import { FicheModifieeAilleurs, LinkedinMasque, QueryErrorState } from "@/components/ui";
+import { FicheModifieeAilleurs, LinkedinMasque, QueryErrorState, useAvantDePerdre } from "@/components/ui";
 import { api, qualifierErreur } from "@/lib/api";
 import { enteteVersion, estConflitDeVersion } from "@/lib/version";
 import { NoteMasquee, RelanceEnLecture } from "@/features/evenements/RelanceEnLecture";
@@ -173,6 +173,9 @@ export function FederationDetailPage() {
       }
     : null;
   const form = saisie ?? lue;
+
+  useAvantDePerdre(!lectureSeule && saisie !== null && lue !== null && (saisie.partenariat !== lue.partenariat
+    || saisie.partenariat_relance_at !== lue.partenariat_relance_at || (saisie.partenariat_note ?? '') !== (lue.partenariat_note ?? '')));
 
   const enregistrer = useMutation({
     mutationFn: async (d: Saisie) => {

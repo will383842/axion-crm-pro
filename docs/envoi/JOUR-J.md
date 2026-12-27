@@ -129,7 +129,7 @@ Suivre les sections J-21 **dans l'ordre du document**. **La passerelle est mise 
 Si l'envoi réel tourne déjà : `php artisan envoi:tout-arreter <ID_ESPACE>` avant ; après, `php artisan envoi:reprendre <ID_ESPACE> --auteur="<QUI>"`
 (elle lève aussi « Tout arrêter » : s'il était déjà armé avant la mise à jour et reste voulu, ne pas la lancer ; section « Coupure »).
 - Geste : `infra/serveur-envoi/RUNBOOK.md`, « Installer (une fois) », puis « DKIM (K5) ». S'arrêter là : la suite est ci-dessous.
-- Contrôle, sur le serveur d'envoi : `curl -s http://127.0.0.1:8000/api/check-liveness/` répond.
+- Contrôle, sur le serveur d'envoi : `curl -fsS http://127.0.0.1:8000/api/check-liveness/v1` répond « OK ».
 - Retour arrière : `systemctl disable --now kumomta-envoi` sur le serveur d'envoi ; rien n'est encore posé dans le CRM.
 
 ## J-21 — passerelle (nginx, php-fpm, AC privée)
@@ -484,15 +484,17 @@ le feu vert » (envoi allumé, mode témoins actif), un jour où l'essai n'est p
 
 **Mettre d'abord le serveur d'envoi à jour** : le journal ne se suit en direct que si `installer.sh --oui` a été relancé avec la version du dépôt qui
 porte `max_segment_duration`. Avant l'étape 1, sur le serveur d'envoi, depuis `infra/serveur-envoi` à jour : `./installer.sh --oui` (avec `--avec-loghook`
-si le log hook est posé). Il redémarre KumoMTA quand `init.lua` a changé, et **un redémarrage efface les suspensions du moteur** : des messages en file
-retenus par une pause partiraient. Le faire donc sans pause ni « Tout arrêter » en cours, et jamais entre les étapes 1 et 4 ; si un arrêt est voulu,
-relancer aussitôt après `php artisan envoi:tout-arreter <ID_ESPACE> --auteur="<QUI>"` (RUNBOOK, « Suspensions »). Contrôle :
-`grep max_segment_duration /opt/axion-envoi/kumomta/init.lua` affiche la ligne, et `curl -s http://127.0.0.1:8000/api/check-liveness/` répond.
+si le log hook est posé), puis la passerelle (`passerelle/deploiement/installer-passerelle.sh --oui`). KumoMTA redémarre quand `init.lua` a changé.
+Un « Tout arrêter » en cours est conservé (RUNBOOK, « Tout arrêter » survit au redémarrage). Sur un serveur installé **avant** cet arrêt durable, la mise à
+jour laisse au contraire **tout arrêté**, et rien ne partirait à l'étape 3 : sur le serveur du CRM, `php artisan envoi:tout-arreter <ID_ESPACE> --auteur="<QUI>"`
+puis `php artisan envoi:reprendre <ID_ESPACE> --auteur="<QUI>"`, seulement si aucun arrêt n'est voulu. Ne pas mettre à jour entre les étapes 1 et 4. Contrôle :
+`grep max_segment_duration /opt/axion-envoi/kumomta/init.lua` affiche la ligne, et `curl -fsS http://127.0.0.1:8000/api/check-liveness/v1` répond « OK ».
 
-1. Chez le fournisseur, **suspendre** cette boîte pour un jour (suspendre, jamais supprimer). Attendre que la suspension soit effective.
-2. Sur le serveur d'envoi, dans un second terminal, suivre le journal du moteur et le laisser ouvert (commande du moteur KumoMTA, pas du CRM ;
-   `Ctrl+C` pour sortir) : `cd /opt/axion-envoi && docker compose exec kumomta /opt/kumomta/sbin/tailer --tail /var/log/kumomta`.
+1. Sur le serveur d'envoi, dans un second terminal, suivre le journal du moteur et le laisser ouvert (commande du moteur KumoMTA, pas du CRM ;
+   `Ctrl+C` pour sortir) : `cd /opt/axion-envoi && docker compose exec --user kumod kumomta /opt/kumomta/sbin/tailer --tail /var/log/kumomta`.
+   Le compte `kumod` est nécessaire : sans lui, l'accès au journal est refusé. **Si la commande échoue, ne pas suspendre la boîte.**
    Les lignes arrivent avec quelques secondes de retard (une dizaine environ), pas à l'instant de l'envoi.
+2. Chez le fournisseur, **suspendre** cette boîte pour un jour (suspendre, jamais supprimer). Attendre que la suspension soit effective.
 3. Sur le serveur du CRM : `php artisan envoi:controle-dns && php artisan envoi:listes-noires:controler`, puis
    `php artisan envoi:temoins-envoyer <ID_ESPACE> --auteur="<QUI>"`. La boîte suspendue est dite « envoyé » : le rejet vient ensuite, du destinataire.
 4. Dans le journal, pour ce message : la ligne de réception (`Reception`) et la ligne de rejet (`Bounce`). **La preuve = le code et le texte de la

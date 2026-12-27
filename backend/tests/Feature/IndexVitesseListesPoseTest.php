@@ -1,0 +1,186 @@
+<?php
+
+use Illuminate\Database\QueryException;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+uses(TestCase::class, RefreshDatabase::class);
+
+/*
+ * Pose de `2026_12_27_000897` (deux index, quatre statistiques), sur le modèle de `IndexLenteursPoseVieilleTransactionTest` : hors de la
+ * transaction de `RefreshDatabase` (`CONCURRENTLY` y est interdit), sans semer de donnée, avec une AUTRE connexion qui garde une
+ * transaction ouverte. Chaque essai referme cette connexion et repose tout.
+ */
+const IVL_NOTE = 'idx_companies_ws_note_id';
+const IVL_FERMEES = 'idx_companies_fermees_couvrant';
+const IVL_STATS = ['st_companies_espace', 'st_company_tag_espace', 'st_contacts_espace', 'st_contacts_refus_telephone'];
+
+beforeEach(function () {
+    DB::rollBack(); // rien n'a encore été écrit : la base est seulement migrée
+    expect(DB::transactionLevel())->toBe(0);
+    $c = config('database.connections.pgsql');
+    $this->tiers = new PDO(sprintf('pgsql:host=%s;port=%s;dbname=%s', $c['host'], $c['port'], $c['database']), $c['username'], $c['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $this->sql = [];
+    DB::listen(function ($requete): void {
+        $this->sql[] = $requete->sql;
+    });
+});
+
+afterEach(function () {
+    $this->tiers = null; // PDO fermé : PostgreSQL annule sa transaction
+    ivlJouer(ivlMigration());
+    expect(ivlValides())->toBe([true, true])->and(ivlStats())->toBe(IVL_STATS);
+});
+
+function ivlMigration(int $vieille = 60): object
+{
+    $migration = require database_path('migrations/2026_12_27_000897_vitesse_listes_segments.php');
+    [$migration->attente, $migration->attenteCourte, $migration->vieille] = ['20s', '1s', $vieille];
+
+    return $migration;
+}
+
+/** Joue la pose et rend ce qu'elle a écrit au journal du déploiement. */
+function ivlJouer(object $migration): string
+{
+    ob_start();
+    try {
+        $migration->up();
+    } finally {
+        $sortie = (string) ob_get_clean();
+    }
+
+    return $sortie;
+}
+
+/** @return list<bool> les deux index existent et sont valides */
+function ivlValides(): array
+{
+    return array_map(static fn (string $nom): bool => (bool) (DB::selectOne('SELECT indisvalid AS ok FROM pg_index WHERE indexrelid = to_regclass(?)', [$nom])->ok ?? false), [IVL_NOTE, IVL_FERMEES]);
+}
+
+/** @return list<string> */
+function ivlStats(): array
+{
+    return DB::table('pg_statistic_ext')->whereIn('stxname', IVL_STATS)->orderBy('stxname')->pluck('stxname')->all();
+}
+
+function ivlInvalider(string $nom): int
+{
+    DB::update('UPDATE pg_index SET indisvalid = false WHERE indexrelid = to_regclass(?)', [$nom]);
+
+    return ivlOid($nom);
+}
+
+function ivlOid(string $nom): int
+{
+    return (int) DB::selectOne('SELECT to_regclass(?)::oid::bigint AS o', [$nom])->o;
+}
+
+/** Une transaction qui tient un instantané, et depuis plus d'une seconde. */
+function ivlOuvrir(PDO $tiers, string $puis = 'SELECT count(*) FROM migrations'): void
+{
+    $tiers->exec('BEGIN ISOLATION LEVEL REPEATABLE READ');
+    $tiers->query($puis)->fetchAll();
+    usleep(1_200_000);
+}
+
+/** @param list<string> $sql  @return list<bool> chaque pose est-elle `CONCURRENTLY` ? */
+function ivlPoses(array $sql): array
+{
+    return array_values(array_map(static fn (string $s): bool => str_contains($s, 'CONCURRENTLY'), array_filter($sql, static fn (string $s): bool => str_starts_with($s, 'CREATE INDEX'))));
+}
+
+it('retire tout au retour arrière, repose tout, et se rejoue sans erreur', function () {
+    ivlMigration()->down();
+    expect(ivlValides())->toBe([false, false])->and(ivlStats())->toBe([]);
+
+    ivlJouer(ivlMigration());
+    ivlJouer(ivlMigration());
+
+    expect(ivlValides())->toBe([true, true])->and(ivlStats())->toBe(IVL_STATS)
+        ->and(array_unique(ivlPoses($this->sql)))->toBe([true])
+        // Créées sans être calculées, des statistiques ne servent à rien : `ANALYZE` suit toujours, index d'abord.
+        ->and(array_values(array_filter($this->sql, static fn (string $s): bool => str_starts_with($s, 'ANALYZE') || str_starts_with($s, 'CREATE STATISTICS')))[4])->toBe('ANALYZE companies')
+        ->and(array_values(array_filter($this->sql, static fn (string $s): bool => str_starts_with($s, 'ANALYZE'))))->toHaveCount(6)
+        ->and(DB::selectOne('SHOW lock_timeout')->lock_timeout)->toBe('0');
+});
+
+it('la règle de cloisonnement ne change pas', function () {
+    $regles = static fn (): array => array_map(static fn (object $p): array => (array) $p, DB::select("SELECT tablename, policyname, cmd, qual, with_check FROM pg_policies WHERE tablename IN ('companies', 'contacts', 'company_tag') ORDER BY 1, 2"));
+    $avec = $regles();
+    ivlMigration()->down();
+    expect($regles())->toBe($avec)->and($avec)->toHaveCount(3);
+});
+
+it('aboutit pendant qu\'une autre connexion garde une transaction ouverte, sans y toucher ni bloquer longtemps', function () {
+    ivlMigration()->down();
+    ivlOuvrir($this->tiers, 'SELECT count(*) FROM companies');
+
+    $this->sql = [];
+    $debut = microtime(true);
+    $sortie = ivlJouer(ivlMigration(1));
+
+    expect(ivlValides())->toBe([true, true])->and(ivlStats())->toBe(IVL_STATS)
+        ->and(microtime(true) - $debut)->toBeLessThan(10.0)
+        ->and(ivlPoses($this->sql))->toBe([false, false])
+        ->and($this->sql)->toContain("SET lock_timeout = '1s'", "SET statement_timeout = '10s'")
+        ->and($sortie)->toContain('pose sans CONCURRENTLY')
+        ->and($this->tiers->query('SELECT 1')->fetchColumn())->toBe(1) // ni annulée, ni terminée
+        ->and(DB::selectOne('SHOW lock_timeout')->lock_timeout)->toBe('0')
+        ->and(DB::selectOne('SHOW statement_timeout')->statement_timeout)->toBe('0');
+});
+
+it('remplace un index invalide, avec ou sans vieille transaction', function (int $vieille) {
+    $avant = ivlInvalider(IVL_NOTE);
+    if ($vieille === 1) {
+        ivlOuvrir($this->tiers);
+    }
+    ivlJouer(ivlMigration($vieille));
+
+    expect(ivlValides())->toBe([true, true])->and(ivlOid(IVL_NOTE))->not->toBe($avant);
+})->with([60, 1]);
+
+it('reconstruit sur place un index invalide quand une transaction tient sa table', function () {
+    ivlInvalider(IVL_FERMEES);
+    ivlOuvrir($this->tiers, 'LOCK TABLE companies IN ACCESS SHARE MODE');
+
+    expect(ivlJouer(ivlMigration(1)))->toContain('reconstruction sur place')->and(ivlValides())->toBe([true, true]);
+});
+
+it('un `ANALYZE` empêché se dit au journal, les autres tables sont relevées et la pose aboutit', function () {
+    ivlMigration()->down();
+    $this->sql = [];
+    $tenue = false;
+    DB::listen(function ($requete) use (&$tenue): void {
+        if (! $tenue && str_contains($requete->sql, 'st_contacts_refus_telephone')) {
+            $tenue = true;
+            $this->tiers->exec('BEGIN');
+            $this->tiers->exec('LOCK TABLE contacts IN SHARE UPDATE EXCLUSIVE MODE');
+        }
+    });
+
+    $sortie = ivlJouer(ivlMigration());
+
+    expect($sortie)->toContain('statistiques de contacts non relevées (55P03) : à refaire par « ANALYZE contacts »')
+        ->and($this->sql)->toContain('ANALYZE companies', 'ANALYZE company_tag')->not->toContain('ANALYZE contacts')
+        ->and(ivlValides())->toBe([true, true])->and(ivlStats())->toBe(IVL_STATS)
+        ->and(DB::selectOne('SHOW statement_timeout')->statement_timeout)->toBe('0');
+});
+
+it('échoue vite, ne laisse ni index invalide ni statistiques seules si une écriture ouverte tient la table, puis se reprend', function () {
+    ivlMigration()->down();
+    ivlOuvrir($this->tiers, 'LOCK TABLE companies IN ROW EXCLUSIVE MODE');
+
+    $debut = microtime(true);
+    expect(fn () => ivlJouer(ivlMigration(1)))->toThrow(QueryException::class, '55P03');
+    expect(microtime(true) - $debut)->toBeLessThan(5.0)
+        ->and(DB::selectOne('SELECT to_regclass(?) AS i', [IVL_NOTE])->i)->toBeNull()
+        ->and(ivlStats())->toBe([])
+        ->and(DB::selectOne('SHOW lock_timeout')->lock_timeout)->toBe('0');
+
+    $this->tiers->exec('ROLLBACK');
+    ivlJouer(ivlMigration());
+    expect(ivlValides())->toBe([true, true])->and(ivlStats())->toBe(IVL_STATS);
+});

@@ -21,9 +21,26 @@ final class LectureParIndex
      * La compilation à la volée (`jit`) n'est PAS ici : `LimiteDureeRequetesSql` la coupe pour toute la requête HTTP, et un `RESET`
      * à la fin de cette lecture la rallumerait pour les suivantes.
      */
-    private const REGLAGES = ['enable_seqscan' => 'off', 'enable_bitmapscan' => 'off', 'enable_sort' => 'off', 'max_parallel_workers_per_gather' => '0'];
+    private const REGLAGES = ['enable_seqscan' => 'off', 'enable_bitmapscan' => 'off', 'enable_sort' => 'off', 'enable_incremental_sort' => 'off', 'max_parallel_workers_per_gather' => '0'];
 
     /**
+     * Les fermées tiennent dans un ensemble haché (`EntreprisesFermees::appliquerAPageDeContacts`) SI PostgreSQL le croit : à 4 Mo il
+     * les compare une à une dès qu'il en connaît le vrai nombre (470 000 : 15 s au lieu de 0,5 s). Pour cette lecture seule.
+     */
+    private const ENSEMBLE = ['work_mem' => "'32MB'"];
+
+    /**
+     * Cet index est posé et valide ? Le déploiement sert le code AVANT de jouer les migrations, et une pose peut échouer : sans lui,
+     * suivre un ordre qu'aucun index ne porte trierait toute la table.
+     */
+    public static function pret(string $index): bool
+    {
+        return once(static fn (): bool => (bool) DB::scalar('SELECT EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass(?) AND indisvalid)', [$index]));
+    }
+
+    /**
+     * La page lue en suivant l'index de son tri.
+     *
      * @template T
      *
      * @param  Closure(): T  $lecture
@@ -31,19 +48,44 @@ final class LectureParIndex
      */
     public static function suivre(Closure $lecture): mixed
     {
+        return self::sous(self::REGLAGES + self::ENSEMBLE, $lecture);
+    }
+
+    /**
+     * Une page filtrée ou triée : PostgreSQL garde le choix du plan, avec la place pour l'ensemble des fermées.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $lecture
+     * @return T
+     */
+    public static function avecEnsemble(Closure $lecture): mixed
+    {
+        return self::sous(self::ENSEMBLE, $lecture);
+    }
+
+    /**
+     * @template T
+     *
+     * @param  array<string, string>  $reglages
+     * @param  Closure(): T  $lecture
+     * @return T
+     */
+    private static function sous(array $reglages, Closure $lecture): mixed
+    {
         if (DB::connection()->getDriverName() !== 'pgsql') {
             return $lecture();
         }
 
         try {
-            foreach (self::REGLAGES as $reglage => $valeur) {
+            foreach ($reglages as $reglage => $valeur) {
                 DB::statement('SET ' . $reglage . ' = ' . $valeur);
             }
 
             return $lecture();
         } finally {
             try {
-                foreach (array_keys(self::REGLAGES) as $reglage) {
+                foreach (array_keys($reglages) as $reglage) {
                     DB::statement('RESET ' . $reglage);
                 }
             } catch (\Throwable) {

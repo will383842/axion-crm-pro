@@ -4,7 +4,9 @@ namespace App\Console\Commands;
 
 use App\Crm\Console\CompteursHub;
 use App\Exceptions\DureeMaxAtteinte;
+use App\Exceptions\TableauDeBordIncomplet;
 use App\Http\Controllers\Api\CompaniesController;
+use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\FederationsController;
 use App\Http\Controllers\Api\ObservabilityController;
 use App\Http\Controllers\Api\ScraperRunsController;
@@ -29,6 +31,8 @@ use Illuminate\Support\Facades\DB;
  *
  * Depuis le 24/12/2026 elle réchauffe aussi les autres comptages chers : pays, pastilles des contacts, totaux des
  * fédérations et des passages, nombre de fiches par étiquette, santé du système.
+ *
+ * Depuis le 27/12/2026, aussi l'accueil (`/dashboard/stats`), qu'elle oubliait.
  *
  * Elle ne touche à aucune donnée : elle lit et remplit le cache. Un échec sur
  * un espace n'empêche pas les suivants ; le code de sortie le signale.
@@ -86,6 +90,7 @@ class CrmEntreprisesRechaufferCache extends Command
                 $total = $controleur::rechaufferTotalDefaut($espace) ?? 'inconnu';
                 $this->info("Espace {$espace} : indicateurs " . ($stats ? 'recalculés' : 'non recalculés (déjà en cours, ou échec journalisé)') . ", total par défaut {$total}.");
             },
+            'accueil' => static fn () => app(DashboardController::class)->rechauffer($espace),
             // Les autres écrans à comptage cher (24/12/2026) : mêmes clés que leurs contrôleurs.
             'pays' => static fn () => ChiffreLent::rechaufferOuEchouer(CompaniesController::clePays($espace), $espace, CompaniesController::PAYS_FRAIS_S, CompaniesController::calculPays($espace)),
             'contacts' => static fn () => CompteursHub::rechauffer($espace),
@@ -107,7 +112,8 @@ class CrmEntreprisesRechaufferCache extends Command
                 // le scope strict de production refuse la lecture de `companies`.
                 WorkspaceContext::run($espace, $calcul);
             } catch (\Throwable $e) {
-                if ($e instanceof DureeMaxAtteinte || DelaiRequeteSql::estDepassement($e)) {
+                // Accueil incomplet : un de ses comptages a dépassé, il est déjà au journal et rien n'est gardé.
+                if ($e instanceof DureeMaxAtteinte || $e instanceof TableauDeBordIncomplet || DelaiRequeteSql::estDepassement($e)) {
                     $this->warn("Espace {$espace} : « {$nom} » trop long, laissé à l'ouverture de l'écran.");
 
                     continue;

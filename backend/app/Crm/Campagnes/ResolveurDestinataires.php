@@ -102,7 +102,10 @@ final class ResolveurDestinataires
     private function calculer(string $ws, array $criteria, ReglageDestinataires $reglage, ?int $echantillon): array
     {
         $query = $this->builder->buildPublicQuery($ws, $criteria);
-        $total = (clone $query)->count();
+        // Le segment est relevé UNE fois : chaque lot de 1 000 le recalculait en entier.
+        $lignes = DB::query()->fromSub((clone $query)->select('companies.id'), 'segment')
+            ->selectRaw('id, count(*) OVER () AS total')->orderBy('id')->limit(self::ORGANISATIONS_MAX + 1)->get()->all();
+        $total = (int) ($lignes[0]->total ?? 0);
         if ($total > self::ORGANISATIONS_MAX) {
             throw new RuntimeException(sprintf(
                 'Segment trop large pour l aperçu direct : %d organisations (au plus %d). Affiner les critères.',
@@ -131,53 +134,58 @@ final class ResolveurDestinataires
             ->when($presse, static fn ($q) => $q->selectRaw(
                 AdressePresseFiable::siteDevineSql('companies.id', 'companies') . ' AS site_devine, '
                 . AdressePresseFiable::siteVerifieSql('companies') . ' AS site_verifie',
-            ))
-            ->chunkById(1000, function (iterable $lot) use ($ws, $reglage, $exigees, $presse, &$organisations, &$occurrences): void {
-                $fiches = [];
-                foreach ($lot as $f) {
-                    if ($f instanceof Company) {
-                        $fiches[] = $f;
-                    }
+            ));
+        $juger = function (iterable $lot) use ($ws, $reglage, $exigees, $presse, &$organisations, &$occurrences): void {
+            $fiches = [];
+            foreach ($lot as $f) {
+                if ($f instanceof Company) {
+                    $fiches[] = $f;
                 }
-                $ids = array_map(static fn (Company $f): int => (int) $f->getAttribute('id'), $fiches);
-                $contacts = DB::table('contacts')
-                    ->whereNull('deleted_at')
-                    ->where('workspace_id', $ws)
-                    ->whereIn('company_id', $ids)
-                    ->whereNotNull('email')
-                    // Une personne de la presse n'est JAMAIS une adresse
-                    // candidate d'une audience ordinaire — même sur une fiche
-                    // non-presse, même cochée dans une liste exigée (garde PAR
-                    // CONTACT, `GardePresse`). La fiche de presse, elle, est
-                    // déjà écartée par `buildPublicQuery`. Dans une audience
-                    // presse, elle l'est, et sa provenance est jugée.
-                    ->when(! $presse, static fn ($q) => $q->whereRaw(GardePresse::conditionContactsSql('contacts')))
-                    ->when($presse, static fn ($q) => $q->whereRaw(GardePresse::estContactPresseSql('contacts')))
-                    ->orderBy('id')
-                    ->select(['id', 'company_id', 'email', 'linkedin_url', 'role', 'email_status', 'metadata', 'first_info_at', 'discovery_source'])
-                    // Personne apportée par un tiers sans information
-                    // suffisante (`EligibiliteAdresse`, motif 0 ter).
-                    ->selectRaw(ProvenanceTiers::informationInsuffisanteSql('contacts') . ' AS information_tiers_insuffisante')
-                    ->when($presse, static fn ($q) => $q->selectRaw(
-                        GardePresse::estContactPresseSql('contacts') . ' AS est_presse, '
-                        . AdressePresseFiable::journalisteRetireSql('contacts') . ' AS journaliste_retire',
-                    ))
-                    ->get()
-                    ->groupBy('company_id');
-                $cochees = $reglage->personnesListees ? ListesManuelles::personnesMembres($exigees, $ids) : [];
+            }
+            $ids = array_map(static fn (Company $f): int => (int) $f->getAttribute('id'), $fiches);
+            $contacts = DB::table('contacts')
+                ->whereNull('deleted_at')
+                ->where('workspace_id', $ws)
+                ->whereIn('company_id', $ids)
+                ->whereNotNull('email')
+                // Une personne de la presse n'est JAMAIS une adresse
+                // candidate d'une audience ordinaire — même sur une fiche
+                // non-presse, même cochée dans une liste exigée (garde PAR
+                // CONTACT, `GardePresse`). La fiche de presse, elle, est
+                // déjà écartée par `buildPublicQuery`. Dans une audience
+                // presse, elle l'est, et sa provenance est jugée.
+                ->when(! $presse, static fn ($q) => $q->whereRaw(GardePresse::conditionContactsSql('contacts')))
+                ->when($presse, static fn ($q) => $q->whereRaw(GardePresse::estContactPresseSql('contacts')))
+                ->orderBy('id')
+                ->select(['id', 'company_id', 'email', 'linkedin_url', 'role', 'email_status', 'metadata', 'first_info_at', 'discovery_source'])
+                // Personne apportée par un tiers sans information
+                // suffisante (`EligibiliteAdresse`, motif 0 ter).
+                ->selectRaw(ProvenanceTiers::informationInsuffisanteSql('contacts') . ' AS information_tiers_insuffisante')
+                ->when($presse, static fn ($q) => $q->selectRaw(
+                    GardePresse::estContactPresseSql('contacts') . ' AS est_presse, '
+                    . AdressePresseFiable::journalisteRetireSql('contacts') . ' AS journaliste_retire',
+                ))
+                ->get()
+                ->groupBy('company_id');
+            $cochees = $reglage->personnesListees ? ListesManuelles::personnesMembres($exigees, $ids) : [];
 
-                foreach ($fiches as $f) {
-                    $id = (int) $f->getAttribute('id');
-                    $candidats = $this->candidats($f->getAttributes(), $contacts->get($id, collect())->all(), $reglage, $cochees, $presse);
-                    if ($presse) {
-                        $candidats = $this->avecProvenance($id, $f->getAttributes(), $contacts->get($id, collect())->all(), $candidats);
-                    }
-                    $organisations[$id] = ['nom' => (string) $f->getAttribute('denomination'), 'candidats' => $candidats];
-                    foreach ($candidats as $c) {
-                        $occurrences[$c['email']][] = $c + ['siren' => $f->siren];
-                    }
+            foreach ($fiches as $f) {
+                $id = (int) $f->getAttribute('id');
+                $candidats = $this->candidats($f->getAttributes(), $contacts->get($id, collect())->all(), $reglage, $cochees, $presse);
+                if ($presse) {
+                    $candidats = $this->avecProvenance($id, $f->getAttributes(), $contacts->get($id, collect())->all(), $candidats);
                 }
-            }, 'companies.id', 'id');
+                $organisations[$id] = ['nom' => (string) $f->getAttribute('denomination'), 'candidats' => $candidats];
+                foreach ($candidats as $c) {
+                    $occurrences[$c['email']][] = $c + ['siren' => $f->siren];
+                }
+            }
+        };
+        // Lus par clé, mais TOUTES les conditions du segment sont reposées sur chaque lot : une fiche qui se ferme, devient cliente ou
+        // protégée pendant le calcul n'y entre pas.
+        foreach (array_chunk(array_column($lignes, 'id'), 1000) as $lot) {
+            $juger((clone $query)->whereIntegerInRaw('companies.id', $lot)->orderBy('companies.id')->get());
+        }
 
         // ── Le verdict, UNE fois par adresse, sur toutes ses occurrences ──────
         $verdicts = [];

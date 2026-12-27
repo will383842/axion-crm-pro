@@ -16,9 +16,11 @@ use App\Models\Company;
 use App\Models\EmailAudience;
 use App\Services\Triage\TriageAutoService;
 use App\Support\AuditLogger;
+use App\Support\LectureParIndex;
 use App\Support\WorkspaceContext;
 use Illuminate\Bus\Batch;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -179,32 +181,40 @@ class AudienceBuilderService
             return $this->previewPresse($query);
         }
 
-        $companies = $query->count();
+        // Le segment est relevé UNE fois (il l'était trois), et les trois nombres viennent du même instant.
         // Sprint H8 — contacts contactables (valid|catchall|unknown) + comptage
         // additionnel des companies ayant un email_generic (sans contact dédié)
-        $contactableCompanyIds = (clone $query)->select('id');
-        $contacts = DB::table('contacts')
-            ->whereIn('company_id', $contactableCompanyIds)
-            // L3c-0 : un contact mis à l'écart (corbeille douce) ne reçoit rien.
-            ->whereNull('deleted_at')
-            ->whereIn('email_status', TriageAutoService::CONTACTABLE_EMAIL_STATUSES)
-            ->whereRaw(GardePresse::conditionContactsSql('contacts'))
-            ->count();
-        $companyOnlyEmails = (clone $query)
-            ->whereNotNull('email_generic')
-            // Même garde par contact que `refresh()` : une fiche dont les
-            // seuls contacts joignables sont de la presse compte par son
-            // adresse générique, comme elle entre au rafraîchissement.
-            ->whereDoesntHave('contacts', fn ($q) => $q->whereIn(
-                'email_status',
-                TriageAutoService::CONTACTABLE_EMAIL_STATUSES,
-            )->whereRaw(GardePresse::conditionContactsSql('contacts')))
-            ->count();
+        // Même garde par contact que `refresh()` : une fiche dont les seuls contacts joignables sont de la presse compte par son
+        // adresse générique, comme elle entre au rafraîchissement. L3c-0 : un contact mis à l'écart (corbeille douce) ne reçoit rien.
+        [$segment, $valeurs] = self::enSql($query->select('companies.id')->selectRaw('companies.email_generic IS NOT NULL AS generique'));
+        $statuts = TriageAutoService::CONTACTABLE_EMAIL_STATUSES;
+        $n = LectureParIndex::avecEnsemble(static fn () => DB::selectOne(
+            'WITH segment AS MATERIALIZED (' . $segment . '),
+                  joignables AS MATERIALIZED (
+                    SELECT contacts.company_id, count(*) AS n FROM contacts JOIN segment ON segment.id = contacts.company_id
+                     WHERE contacts.deleted_at IS NULL
+                       AND contacts.email_status IN (' . implode(', ', array_fill(0, count($statuts), '?')) . ')
+                       AND ' . GardePresse::conditionContactsSql('contacts') . '
+                     GROUP BY contacts.company_id)
+             SELECT (SELECT count(*) FROM segment) AS fiches, (SELECT COALESCE(sum(n), 0) FROM joignables) AS personnes,
+                    (SELECT count(*) FROM segment s WHERE s.generique AND NOT EXISTS (SELECT 1 FROM joignables j WHERE j.company_id = s.id)) AS generiques',
+            [...$valeurs, ...$statuts],
+        ));
 
-        return [
-            'companies' => $companies,
-            'contacts' => $contacts + $companyOnlyEmails,
-        ];
+        return ['companies' => (int) $n->fiches, 'contacts' => (int) $n->personnes + (int) $n->generiques];
+    }
+
+    /**
+     * Un segment, pour l'écrire dans une requête plus grande : son SQL et ses valeurs.
+     *
+     * @param  Builder<Model>  $segment
+     * @return array{0: string, 1: array<int, mixed>}
+     */
+    private static function enSql(Builder $segment): array
+    {
+        $base = $segment->toBase();
+
+        return [$base->toSql(), $base->getBindings()];
     }
 
     /**
@@ -634,8 +644,8 @@ class AudienceBuilderService
      */
     private function completer(EmailAudience $audience): void
     {
-        $fiches = $this->buildQuery($audience->workspace_id, $audience->criteria ?? [])->select('companies.id')->toBase();
-        $manquantes = DB::select("SELECT f.id FROM ({$fiches->toSql()}) f EXCEPT SELECT company_id FROM audience_members WHERE audience_id = ?", [...$fiches->getBindings(), $audience->id]);
+        [$fiches, $valeurs] = self::enSql($this->buildQuery($audience->workspace_id, $audience->criteria ?? [])->select('companies.id'));
+        $manquantes = DB::select("SELECT f.id FROM ({$fiches}) f EXCEPT SELECT company_id FROM audience_members WHERE audience_id = ?", [...$valeurs, $audience->id]);
         foreach (array_chunk($manquantes, self::REFRESH_CHUNK_SIZE) as $lignes) {
             $this->insererMembres($this->lignesMembres($audience, array_map(intval(...), array_column($lignes, 'id'))));
         }
@@ -893,9 +903,7 @@ class AudienceBuilderService
         // 🔴 CLIENT DE LA CONSOLE (synchro du dossier client, garde-fou (h),
         // relecture #341) : n'entre dans AUCUNE audience, même par une liste
         // manuelle exigée — la seule porte qui lève les autres protections.
-        // Posé ici, hors de tout `orWhere`.
-        $query->whereRaw('NOT EXISTS (SELECT 1 FROM company_tag cc_ct JOIN tags cc_t ON cc_t.id = cc_ct.tag_id'
-            . ' WHERE cc_ct.company_id = companies.id AND cc_t.slug = ?)', [FichesProtegees::TAG_CONSOLE_CLIENT]);
+        // Exclu ci-dessous, dans les trois cas.
 
         // Une liste manuelle citée doit exister, vivante, dans CET espace.
         $listes = self::listesCitees($criteria);
@@ -906,32 +914,36 @@ class AudienceBuilderService
             );
         }
 
+        // UNE seule exclusion, hors de tout `orWhere`. Cas ordinaire : `TAGS`, qui contient le client de la console et la presse.
+        // Liste manuelle exigée : ces deux-là restent fermés, les autres étiquettes ont leur porte ci-dessous. Audience presse : le
+        // client de la console seul.
+        $presse = self::estAudiencePresse($criteria);
+        FichesProtegees::exclureDuSegment($query, match (true) {
+            $presse => [FichesProtegees::TAG_CONSOLE_CLIENT],
+            $listes['exigees'] !== [] => [FichesProtegees::TAG_CONSOLE_CLIENT, FichesProtegees::TAG_PRESSE],
+            default => FichesProtegees::TAGS,
+        });
+
         // Les fiches protégées n'entrent dans AUCUNE audience : les écrire
         // passera par un flux dédié, décidé par Will — jamais par une audience
         // générale où le triage les aurait rangées (`ready_for_outreach`).
         // Seule porte : être membre d'une liste manuelle EXIGÉE (bloc `all`),
         // c'est-à-dire choisie à la main (cf. `CHAMP_LISTE_MANUELLE`).
-        if (self::estAudiencePresse($criteria)) {
+        if ($presse) {
             // AUDIENCE PRESSE : la presse harmonisée, et SEULEMENT elle (le
             // critère `segment` pose le tag, `buildPositive`) — jamais une
             // fiche « média possible », restée prospect. C'est la seule porte
             // par laquelle une fiche de presse entre dans une audience.
             $query->whereRaw('NOT EXISTS (SELECT 1 FROM company_tag mp_ct JOIN tags mp_t ON mp_t.id = mp_ct.tag_id'
                 . " WHERE mp_ct.company_id = companies.id AND mp_t.slug LIKE 'media-possible:%')");
-        } elseif ($listes['exigees'] === []) {
-            FichesProtegees::exclure($query);
-            GardePresse::exclure($query);
-        } else {
+        } elseif ($listes['exigees'] !== []) {
             $exigees = $listes['exigees'];
             $query->where(function (Builder $q) use ($exigees): void {
                 FichesProtegees::exclure($q);
                 $q->orWhereIn('companies.id', ListesManuelles::organisationsMembres($exigees));
             });
-            // Et la presse harmonisée, par SA garde (`GardePresse`), HORS de
-            // la porte ci-dessus : être membre d'une liste manuelle exigée
-            // lève la protection générale, JAMAIS celle de la presse (qui
-            // n'entre que par une audience presse ou son segment).
-            GardePresse::exclure($query);
+            // La presse harmonisée reste HORS de cette porte (exclusion ci-dessus) : être membre d'une liste manuelle exigée lève la
+            // protection générale, JAMAIS celle de la presse (qui n'entre que par une audience presse ou son segment).
         }
 
         $all = $criteria['all'] ?? [];

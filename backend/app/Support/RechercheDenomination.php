@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\Company;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 
 /**
  * RECHERCHE PAR DÉNOMINATION — l'unique endroit où l'on écrit cette condition.
@@ -151,6 +152,28 @@ final class RechercheDenomination
             'companies.id IN (SELECT t.id FROM public.entreprises_liste_denomination_ids(?::uuid, ?::text[]) AS t(id))',
             [$workspaceId, RechercheEntreprisesParNom::tableauPg($termes)],
         );
+    }
+
+    /** Lettres ou chiffres d'un nom cherché, au moins : en dessous, l'index trigrammes ne sert à rien et toute la table est lue. */
+    public const LETTRES_MINIMUM = 3;
+
+    /** Le refus, dit à l'écran. */
+    public const MESSAGE_TROP_COURT = 'Tapez au moins 3 lettres ou chiffres du nom : plus court, la recherche lirait toute la base.';
+
+    /**
+     * L'un des noms cherchés est-il trop court ? Compté APRÈS `normalize_name`, comme le choix d'une entreprise : « La B » ne
+     * cherche que « b ». `$valeur` est celle de l'adresse (`a,b` = deux noms) ; vide, rien n'est cherché et rien n'est refusé.
+     */
+    public static function tropCourt(mixed $valeur): bool
+    {
+        foreach (self::termes(is_string($valeur) ? explode(',', $valeur) : $valeur) as $terme) {
+            $normalise = DB::scalar('SELECT normalize_name(?)', [$terme]);
+            if ((int) preg_match_all('/[\p{L}\p{N}]/u', is_string($normalise) ? $normalise : '') < self::LETTRES_MINIMUM) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

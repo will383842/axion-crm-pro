@@ -109,6 +109,18 @@ class DashboardController extends ApiController
 
     public const AUDIENCE_JOIGNABLES_IDF = 'Prospects contactables — Île-de-France';
 
+    /**
+     * Réchauffage après un déploiement (`crm:entreprises:rechauffer-cache`) : mêmes chiffres, même clé et même forme que `stats()`.
+     * Un résultat partiel lève et n'entre pas en cache.
+     */
+    public function rechauffer(string $espace): void
+    {
+        Cache::putMany([
+            self::cle($espace) => $this->calculerPourLeCache($espace),
+            'illuminate:cache:flexible:created:' . self::cle($espace) => now()->getTimestamp(),
+        ], self::PERIME_SECONDES);
+    }
+
     public function stats(Request $r): JsonResponse
     {
         $espace = $this->espaceCourantOuNull();

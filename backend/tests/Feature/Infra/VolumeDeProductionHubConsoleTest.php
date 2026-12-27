@@ -249,7 +249,9 @@ function hubSqlDeLEndpoint(object $test, string $url): string
     $candidates = array_values(array_filter(
         $requetes,
         static fn (array $r): bool => str_starts_with(strtolower(ltrim($r['sql'])), 'select')
-            && str_contains($r['sql'], 'from "companies"'),
+            && str_contains($r['sql'], 'from "companies"')
+            // La liste choisit d'abord ses identifiants, puis lit ces seules fiches par clé : on mesure la première, qui porte les filtres.
+            && preg_match('/"companies"\."id" in \([?, ]+\)/', $r['sql']) !== 1,
     ));
 
     if ($candidates === []) {

@@ -182,6 +182,11 @@ export const handlers: HttpHandler[] = [
       const pageRo = paginer(vivier, request, 50);
       return HttpResponse.json({ data: pageRo.data, meta: { total: vivier.length, current_page: pageRo.meta.current_page, last_page: pageRo.meta.last_page } });
     }
+    // Comme le serveur : un nom de moins de 3 lettres ou chiffres n'est pas cherché, et c'est dit.
+    if (lire(request, 'filter[denomination]').split(',').some((nom) => nom.trim() !== '' && (nom.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < 3)) {
+      const meta = { total: null, last_page: 1, current_page: 1, per_page: 100 };
+      return HttpResponse.json({ data: [], meta, indice: 'trop_court', message: 'Tapez au moins 3 lettres ou chiffres du nom : plus court, la recherche lirait toute la base.' });
+    }
     const page = paginer(filtrer(request).map(ligne), request, 100);
     // `export_selection` : la démo annonce l'export d'une sélection ; le vrai serveur pas encore.
     return HttpResponse.json({ data: page.data, meta: { total: page.meta.total, last_page: page.meta.last_page, current_page: page.meta.current_page, per_page: page.meta.per_page, export_selection: true } });

@@ -91,7 +91,7 @@ class ContactsController extends ApiController
             // Recherche trop large pour être choisie (« ma »), sans autre filtre ni tri : l'ordre de l'index remplit vite la page.
             $large = $personnes === RecherchePersonne::NON_CHOISIES && RecherchePersonne::disponible() && ! $r->filled('sort')
                 && array_keys((array) $r->query('filter')) === ['nom'] && $fermees !== EntreprisesFermees::SEULES;
-            $lues = $parIndex || $large ? LectureParIndex::suivre($lire) : $lire();
+            $lues = $parIndex || $large ? LectureParIndex::suivre($lire) : LectureParIndex::avecEnsemble($lire);
             $meta = PageDeListe::meta($compte, $numero, $perPage, count($lues));
             if ($meta['total'] === null && $compte['total'] !== null) {
                 EntreprisesFermees::recompterContactsApres($baseTotal, $fermees, $workspaceId);

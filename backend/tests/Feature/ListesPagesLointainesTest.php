@@ -118,7 +118,7 @@ test('contacts : une page lointaine filtrée ne compare pas non plus chaque cont
 test('entreprises : la page suit l’index du score sans trier la table', function () {
     plJeu($this->espace, $this->autre, 1);
     $plan = plPlan('companies', fn () => $this->getJson('/api/v1/companies?per_page=100&page=150&vue=liste')->assertOk());
-    expect($plan)->toContain('idx_companies_workspace_score')->not->toContain('Sort')->not->toContain('Seq Scan on companies')->not->toContain('Gather');
+    expect($plan)->toContain('idx_companies_ws_note_id')->not->toContain('Sort')->not->toContain('Seq Scan on companies')->not->toContain('Gather');
 
     $r = $this->getJson('/api/v1/companies?per_page=5&page=2&vue=liste')->assertOk();
     expect(array_column($r->json('data'), 'quality_score'))->toBe([13, 12, 11, 9, 8]);

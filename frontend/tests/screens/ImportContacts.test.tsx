@@ -64,6 +64,20 @@ describe('ImportContacts', () => {
     expect(within(rapport).getByText(/10 lignes refusées/)).toBeInTheDocument();
     expect(within(rapport).getByText(/5 doublons/)).toBeInTheDocument();
     expect(within(rapport).getByText(/15 lignes sans provenance/)).toBeInTheDocument();
+    expect(within(rapport).getByText('5 doublons (non créés)')).toBeInTheDocument();
+    expect(within(rapport).getByText('15 lignes sans provenance (non créées)')).toBeInTheDocument();
+  });
+
+  it('N14 : accords au singulier dans le rapport', async () => {
+    const user = userEvent.setup();
+    await monter();
+    const lignes = ['Prénom;Nom;E-mail;Organisation;Fonction;Provenance', 'Zed;Zed;zz@example.test;ZZ;Gérant;salon', 'Paul;Morin;paul.morin@boulangerie-tilleuls.example;Boulangerie des Tilleuls;Gérant;salon'];
+    await user.upload(await screen.findByLabelText(/Fichier à importer/), fichier(lignes.join('\n')));
+    await user.click(await screen.findByRole('button', { name: 'Contrôler le fichier' }));
+    await user.click(await screen.findByRole('button', { name: 'Lancer l’import' }));
+    const rapport = await screen.findByRole('region', { name: 'Rapport d’import' });
+    expect(within(rapport).getByText('1 doublon (non créé)')).toBeInTheDocument();
+    expect(within(rapport).getByText('0 ligne sans provenance (non créée)')).toBeInTheDocument();
   });
 
   it('une adresse en rebond n’est pas dite « personne opposée »', async () => {

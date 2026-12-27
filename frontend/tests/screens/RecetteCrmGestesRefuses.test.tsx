@@ -32,6 +32,7 @@ describe('Recette CRM — gestes refusés', () => {
   it('déplacer une affaire : le refus est annoncé', async () => {
     await renderScreen(<AffairesPage />, { path: '/affaires', handlers: [http.patch(apiUrl('/crm/affaires/:id'), refus), ...affaires] });
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: /Déplacer Boulangerie des Tilleuls/ }), 'Rendez-vous');
+    await userEvent.click(screen.getByRole('button', { name: 'Déplacer Boulangerie des Tilleuls' }));
     await waitFor(() => expect(erreur).toHaveBeenCalledWith('L’affaire n’a pas été déplacée.'));
   });
 
@@ -49,8 +50,10 @@ describe('Recette CRM — gestes refusés', () => {
     const listes = await screen.findAllByRole('combobox', { name: /^Déplacer / });
     const cible = (i: number) => within(listes[i]!).getAllByRole('option').at(1)!;
     await userEvent.selectOptions(listes[0]!, cible(0));
+    await userEvent.click(screen.getAllByRole('button', { name: /^Déplacer / })[0]!);
     await waitFor(() => expect(recus).toHaveLength(1));
     await userEvent.selectOptions(listes[1]!, cible(1));
+    await userEvent.click(screen.getAllByRole('button', { name: /^Déplacer / })[1]!);
     await waitFor(() => expect(recus).toHaveLength(2));
     expect(recus[1]).not.toBe(recus[0]);
     refuser();
@@ -61,6 +64,7 @@ describe('Recette CRM — gestes refusés', () => {
   it('perdre une affaire : le refus est dit dans la fenêtre, une seule fois', async () => {
     await renderScreen(<AffairesPage />, { path: '/affaires', handlers: [http.patch(apiUrl('/crm/affaires/:id'), refus), ...affaires] });
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: /Déplacer Boulangerie des Tilleuls/ }), 'Perdu');
+    await userEvent.click(screen.getByRole('button', { name: 'Déplacer Boulangerie des Tilleuls' }));
     const raison = await screen.findByRole('combobox', { name: 'Raison de la perte' });
     await userEvent.selectOptions(raison, within(raison).getAllByRole('option').at(1)!);
     await userEvent.click(screen.getByRole('button', { name: 'Confirmer la perte' }));

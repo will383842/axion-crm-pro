@@ -6,6 +6,8 @@
  * menu cache (drapeau fermé, droit manquant) n'est donc jamais proposée : aucun résultat ne mène à un 403.
  */
 import { construireMenu, type DrapeauxMenu } from './navigationRegistre';
+import { sectionsEnvoi } from './navigationEnvoi';
+import type { ConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 
 export interface PageRecherche {
   /** Identifiant stable pour la liste (l'adresse). */
@@ -28,6 +30,20 @@ export function pagesDeRecherche(drapeaux: DrapeauxMenu, permissions?: ReadonlyS
       section: s.title,
       motsCles: [s.title, ...(e.synonymes ?? [])],
       frequente: e.frequente === true,
+    })),
+  );
+}
+
+/** Offre sans CRM : les pages de la barre d'Envoi (réglages communs compris), et elles seules. */
+export function pagesEnvoi(features: ConsoleFeatures): PageRecherche[] {
+  return sectionsEnvoi(features).flatMap((s) =>
+    s.items.map((e) => ({
+      id: e.to,
+      libelle: `Aller à ${e.label}`,
+      to: e.to,
+      section: s.title,
+      motsCles: [s.title],
+      frequente: e.to === '/envoi/campagnes' || e.to === '/envoi/reponses',
     })),
   );
 }

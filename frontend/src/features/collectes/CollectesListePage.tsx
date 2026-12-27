@@ -32,6 +32,7 @@ import {
   type MenuItem,
   type TabItem,
 } from '@/components/ui';
+import { ConfirmerAnnulation } from './ConfirmerAnnulation';
 import { formaterDate } from '@/features/collecte/types';
 import { useMesPermissions } from '@/lib/permissions';
 import {
@@ -141,6 +142,7 @@ export function CollectesListePage() {
     onSuccess: () => { toast.success('Collecte annulée'); void qc.invalidateQueries({ queryKey: ['campaigns'] }); },
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Annulation impossible'),
   });
+  const [aAnnuler, setAAnnuler] = useState<number | null>(null);
   const archiveMutation = useMutation({
     mutationFn: async ({ id, archiver }: { id: number; archiver: boolean }) =>
       (await api.post<Campaign>(`/collectes/${id}/${archiver ? 'archive' : 'unarchive'}`)).data,
@@ -183,6 +185,14 @@ export function CollectesListePage() {
             Nouvelle collecte
           </Button>
         }
+      />
+
+      <ConfirmerAnnulation
+        ouverte={aAnnuler !== null}
+        enCours={cancelMutation.isPending}
+        horsLigne={cancelMutation.isPaused}
+        onConfirmer={() => { if (aAnnuler !== null) cancelMutation.mutate(aAnnuler, { onSettled: () => setAAnnuler(null) }); }}
+        onFermer={() => setAAnnuler(null)}
       />
 
       {/* KPIs */}
@@ -256,7 +266,7 @@ export function CollectesListePage() {
               enCours={pauseMutation.isPending || resumeMutation.isPending || cancelMutation.isPending}
               onPause={() => pauseMutation.mutate(c.id)}
               onResume={() => resumeMutation.mutate(c.id)}
-              onCancel={() => cancelMutation.mutate(c.id)}
+              onCancel={() => setAAnnuler(c.id)}
               onDelete={() => deleteMutation.mutate(c.id)}
               onArchive={(archiver) => archiveMutation.mutate({ id: c.id, archiver })}
             />

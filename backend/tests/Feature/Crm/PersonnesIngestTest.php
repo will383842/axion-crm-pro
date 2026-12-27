@@ -7,6 +7,7 @@ use App\Services\Rgpd\GdprErasureService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
@@ -507,6 +508,7 @@ test('L4-C relecture — une opposition générale d’un ABONNÉ le désabonne 
 test('L4-C relecture — drapeau FERMÉ : un formulaire avec SIREN et une opposition business n’émettent AUCUNE requête sur personnes ni abonnements', function () {
     // La fenêtre de déploiement : le nouveau code tourne AVANT `migrate`.
     config(['crm.ingest.personnes_enabled' => false]);
+    Queue::fake(); // le recalcul de la joignabilité tourne dans la file, pas dans l'ingestion : ses lectures ne sont pas celles jugées ici
 
     $requetes = [];
     DB::listen(function ($q) use (&$requetes): void {

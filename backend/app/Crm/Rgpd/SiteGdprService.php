@@ -5,6 +5,7 @@ namespace App\Crm\Rgpd;
 use App\Crm\Doublons\FichesVues;
 use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Ingest\PersonnesIngestService;
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\PersonneDuRefus;
@@ -398,6 +399,7 @@ final class SiteGdprService
             'source' => 'gdpr_erasure_bisystem',
             'created_at' => now(),
         ]);
+        RecalculCible::adresses([$email]);
     }
 
     /**

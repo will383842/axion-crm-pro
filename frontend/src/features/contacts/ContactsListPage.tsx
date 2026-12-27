@@ -350,8 +350,8 @@ export function ContactsListPage() {
                     {c.email ? (
                       <div className="flex flex-col gap-1">
                         <a
-                          href={`mailto:${c.email}`}
-                          className="inline-flex items-center gap-1.5 truncate text-slate-900 hover:underline dark:text-slate-200"
+                          href={c.opposition?.opposee === true ? undefined : `mailto:${c.email}`}
+                          className={`inline-flex items-center gap-1.5 truncate text-slate-900 dark:text-slate-200 ${c.opposition?.opposee === true ? '' : 'hover:underline'}`}
                         >
                           <Mail className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                           <span className="truncate">{c.email}</span>

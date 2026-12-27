@@ -32,7 +32,6 @@ import { useMesPermissions } from "@/lib/permissions";
 import type { FederationResume } from "./FederationsPage";
 import {
   CERTITUDE,
-  CONTACTABILITE,
   ETAPES_PARTENARIAT,
   FAMILLES,
   NIVEAUX,
@@ -42,6 +41,7 @@ import {
   SECTEURS_REPRESENTES,
   TAILLES_ADHERENTS,
   libelle,
+  libelleContactabilite,
   libelles,
   tonPartenariat,
   tonPertinence,
@@ -247,7 +247,7 @@ export function FederationDetailPage() {
                 <Pastille ton={tonPertinence(f.pertinence)}>{libelle(PERTINENCE, f.pertinence)}</Pastille>
               </Ligne>
               <Ligne label="Certitude du classement">{libelle(CERTITUDE, f.certitude)}</Ligne>
-              <Ligne label="Contactabilité">{libelle(CONTACTABILITE, f.contactabilite)}</Ligne>
+              <Ligne label="Contactabilité">{libelleContactabilite(f)}</Ligne>
               <Ligne label="Où">
                 {[f.address, f.department_code, f.region_code ? libelle(REGIONS_FR, f.region_code) : null]
                   .filter(Boolean)

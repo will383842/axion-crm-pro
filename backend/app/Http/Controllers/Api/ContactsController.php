@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Opposition\StatutTelephone;
 use App\Crm\Telephone\EtatAppel;
@@ -149,7 +150,8 @@ class ContactsController extends ApiController
             'email_status' => $c->email_status,
             // Chantier D — l'état calculé (`Joignabilite`), null tant que
             // `crm:joignabilite:calculer` n'est pas passé.
-            'joignabilite' => $c->getAttribute('joignabilite'),
+            // Opposée depuis le calcul : dite interdite, comme sur la fiche de son entreprise.
+            'joignabilite' => ($opposition['opposee'] ?? false) && trim((string) $c->email) !== '' ? Joignabilite::EMAIL_INTERDIT : $c->getAttribute('joignabilite'),
             'email_score' => $c->email_score,
             'phone' => $masquer ? MasquageCoordonnees::telephone($c->phone) : $c->phone,
             ...MasquageCoordonnees::lienDePersonne($c->linkedin_url, $masquer),

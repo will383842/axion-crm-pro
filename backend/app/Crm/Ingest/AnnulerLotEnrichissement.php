@@ -2,6 +2,7 @@
 
 namespace App\Crm\Ingest;
 
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Propositions\Propositions;
 use App\Crm\Rgpd\CauseEffacement;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
@@ -480,6 +481,7 @@ final class AnnulerLotEnrichissement
               WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL",
             [$par, $espace, $id],
         );
+        $entite === Propositions::PERSONNE && RecalculCible::fichesDesContacts([$id]);
     }
 
     /** Déjà opposée ou effacée : son état est définitif, le reste du lot s'annule quand même. */

@@ -163,7 +163,7 @@ function PersonTimelineContent() {
 
           {fiche !== undefined && !efface && <BlocEntreprise fiche={fiche} entreprise={entreprise} />}
           {fiche?.canaux !== undefined && !efface && (
-            <CanauxFiche personKey={personKey} canauxFiche={fiche.canaux} peutEcarter={!fermee && droits.has(PERMISSION_GERER_ESPACE)} />
+            <CanauxFiche personKey={personKey} canauxFiche={fiche.canaux} peutEcarter={!fermee && droits.has(PERMISSION_GERER_ESPACE)} consigne={!fermee && !moi.isPending && !droits.has(PERMISSION_GERER_ESPACE)} />
           )}
 
           <Card>

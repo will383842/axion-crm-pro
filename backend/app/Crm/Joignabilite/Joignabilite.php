@@ -4,12 +4,16 @@ namespace App\Crm\Joignabilite;
 
 use App\Crm\Doublons\AdressesPartagees;
 use App\Crm\Emails\VerificationEmail;
+use App\Crm\Opposition\ExportRefuse;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Personnes\NatureEmail;
 use App\Crm\Taxonomy;
 use App\Models\Company;
+use App\Models\Contact;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
+use Illuminate\Database\Eloquent\Collection as Fiches;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use stdClass;
@@ -77,8 +81,7 @@ use stdClass;
  * l'ordre de `ETATS`. Sans aucune adresse : téléphone de la fiche OU d'une
  * personne, sinon `sans_contact`.
  *
- * ⚠️ UNE PHOTO. Une opposition arrivée depuis ne change l'état ENREGISTRÉ qu'au
- * prochain calcul ; la fiche (`apresOppositions`) et la liste filtrée
+ * ⚠️ UNE PHOTO, refaite après chaque geste pour les fiches touchées ({@see RecalculCible}) et par la commande pour toutes. Entre-temps, la fiche (`apresOppositions`) et la liste filtrée
  * (`ecarteesDepuisLeCalcul`) la relisent. L'envoi repose la question adresse par adresse.
  *
  * Rien ici ne supprime ni ne réécrit une adresse.
@@ -201,9 +204,10 @@ final class Joignabilite
      * l'espace.
      *
      * @param  list<string>  $emails
+     * @param  bool  $parIndex  peu d'adresses, sous le contexte de l'espace : leurs occurrences sont trouvées par l'index ; mêmes lignes, même verdict
      * @return array<string, string> clé (`cle()`) => état
      */
-    public static function etatsAdresses(string $workspaceId, array $emails, string $univers): array
+    public static function etatsAdresses(string $workspaceId, array $emails, string $univers, bool $parIndex = false): array
     {
         $cles = [];
         foreach ($emails as $e) {
@@ -219,6 +223,7 @@ final class Joignabilite
 
         /** @var array<string, list<array{statut: ?string, verification: ?string, perso: bool}>> $occurrences */
         $occurrences = $sirens = $liens = array_fill_keys($cles, []);
+        $lignes = $parIndex ? RecalculCible::lignesAuxAdresses($workspaceId, array_map(strval(...), $cles)) : null;
         foreach (array_chunk($cles, 1000) as $paquet) {
             // `contacts.email` est un CITEXT : la casse est déjà ignorée, et
             // l'index `idx_contacts_email` sert la recherche.
@@ -228,6 +233,7 @@ final class Joignabilite
                 ->join('companies', 'companies.id', '=', 'contacts.company_id')
                 ->where('contacts.workspace_id', $workspaceId)->whereIn('contacts.email', $paquet)
                 ->whereNull('contacts.deleted_at')->whereNull('companies.deleted_at')
+                ->when($lignes !== null, static fn (Builder $q) => $q->fromRaw('(SELECT * FROM contacts WHERE id = ANY(?::bigint[]) OFFSET 0) AS contacts', ['{' . implode(',', $lignes['contacts'] ?? []) . '}'])) // par leur clé, d'abord : sinon un index de l'espace entier peut lui être préféré
                 ->get(['contacts.email', 'contacts.email_status', 'companies.siren', 'contacts.linkedin_url', DB::raw("contacts.metadata -> 'email_verification' AS verif"), DB::raw("contacts.metadata ->> 'email_nature' AS nature")]) as $p) {
                 $c = self::cle((string) $p->email);
                 $sirens[$c][] = $p->siren;
@@ -241,6 +247,7 @@ final class Joignabilite
             // Servie par `idx_companies_email_generic_minuscules`.
             foreach (DB::table('companies')->where('workspace_id', $workspaceId)->whereNotNull('email_generic')
                 ->whereIn(DB::raw('lower(email_generic)'), $paquet)->whereNull('deleted_at')
+                ->when($lignes !== null, static fn (Builder $q) => $q->whereIntegerInRaw('id', $lignes['companies'] ?? []))
                 ->get(['email_generic', 'siren', DB::raw("signals -> 'email_generic_verification' AS verif")]) as $f) {
                 $c = self::cle((string) $f->email_generic);
                 $sirens[$c][] = $f->siren;
@@ -305,6 +312,31 @@ final class Joignabilite
         $actuel = self::etatEntreprise(array_map(static fn (array $a): string => self::decider(self::cle($a['email']), [$a], $a['opposee'], false), $adresses), false);
 
         return array_search($actuel, self::ETATS, true) > array_search($enregistre, self::ETATS, true) ? $actuel : $enregistre;
+    }
+
+    /**
+     * Reste-t-il à ces fiches une adresse qui n'a rien refusé ? Même porte que l'export et la liste filtrée ({@see OppositionsExport::fermerFiches()}),
+     * un nombre fixe de requêtes par page. Illisible : `inconnu`, jamais « ouvert ». Une fiche sans adresse n'est pas rendue.
+     *
+     * @param  iterable<Company>  $fiches  `id`, `siren`, `email_generic` et la relation `contacts` lus ; jamais modifiées
+     * @return array<int, 'ouvert'|'oppose'|'inconnu'>
+     */
+    public static function etatsEmail(string $workspaceId, iterable $fiches): array
+    {
+        $copies = new Fiches; // `fermerFiches` vide les modèles qu'on lui donne
+        foreach ($fiches as $f) {
+            $copies->push((clone $f)->setRelation('contacts', $f->contacts->map(static fn (Contact $c): Contact => clone $c)));
+        }
+        $aUneAdresse = static fn (Company $f): bool => self::renseigne($f->email_generic) || $f->contacts->contains(static fn ($c): bool => self::renseigne($c->email));
+        $copies = $copies->filter($aUneAdresse)->values();
+        $avant = array_map(intval(...), $copies->modelKeys());
+        try {
+            $ouvertes = array_flip((new OppositionsExport($workspaceId))->fermerFiches($copies)->filter($aUneAdresse)->modelKeys());
+        } catch (ExportRefuse) {
+            return array_fill_keys($avant, 'inconnu');
+        }
+
+        return array_combine($avant, array_map(static fn (int $id): string => isset($ouvertes[$id]) ? 'ouvert' : 'oppose', $avant));
     }
 
     /**
@@ -411,7 +443,7 @@ final class Joignabilite
      * @param  array<int>  $ids
      * @return array{entreprises: array<int, array{avant: ?string, apres: string}>, personnes: array<int, array{avant: ?string, apres: string}>}
      */
-    public static function calculer(string $workspaceId, array $ids, string $univers, bool $verrouiller = false): array
+    public static function calculer(string $workspaceId, array $ids, string $univers, bool $verrouiller = false, bool $parIndex = false): array
     {
         $resultat = ['entreprises' => [], 'personnes' => []];
         $ids = array_values($ids);
@@ -440,7 +472,7 @@ final class Joignabilite
                 $emails[] = (string) $p->email;
             }
         }
-        $etats = self::etatsAdresses($workspaceId, $emails, $univers);
+        $etats = self::etatsAdresses($workspaceId, $emails, $univers, $parIndex);
         $etatDe = static fn (?string $email): ?string => self::renseigne($email) ? ($etats[self::cle((string) $email)] ?? null) : null;
 
         /** @var array<int, list<stdClass>> $parFiche */
@@ -517,6 +549,36 @@ final class Joignabilite
         }
 
         return self::ecrire($workspaceId, self::calculer($workspaceId, self::fichesPortantLesMemesAdresses($workspaceId, $ids), $univers));
+    }
+
+    /**
+     * Recalcule et écrit CES fiches et leurs personnes, elles seules, dans sa transaction : le calcul, les verrous et les réglages de
+     * `crm:joignabilite:calculer`. À appeler dans le contexte de l'espace.
+     *
+     * @param  list<int>  $ids
+     */
+    public static function recalculerSeules(string $workspaceId, array $ids, string $univers): void
+    {
+        DB::transaction(static function () use ($workspaceId, $ids, $univers): void {
+            DB::statement("SET LOCAL lock_timeout = '5s'");
+            DB::statement("SET LOCAL app.conserver_updated_at = 'on'");
+            self::ecrire($workspaceId, self::calculer($workspaceId, $ids, $univers, true, true));
+        });
+    }
+
+    /**
+     * Le calcul a échoué : celles de ces fiches qui sont dites joignables sont dites interdites, en attendant qu'il passe.
+     *
+     * @param  list<int>  $ids
+     */
+    public static function interdireAuDoute(string $workspaceId, array $ids): void
+    {
+        DB::transaction(static function () use ($workspaceId, $ids): void {
+            DB::statement("SET LOCAL lock_timeout = '5s'");
+            DB::statement("SET LOCAL app.conserver_updated_at = 'on'");
+            DB::table('companies')->where('workspace_id', $workspaceId)->whereIntegerInRaw('id', $ids)->whereNull('deleted_at')
+                ->whereIn('joignabilite', self::JOIGNABLES)->update(['joignabilite' => self::EMAIL_INTERDIT]);
+        });
     }
 
     /**

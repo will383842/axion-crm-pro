@@ -19,11 +19,14 @@ import {
 
 export function joignable(c: HubCompany): string {
   const contacts = c.contacts ?? [];
-  const mail = c.email_generic !== null || contacts.some((p) => p.email !== null && p.email !== '');
+  // Le verdict du serveur sur les oppositions d'adresse ; absent, ancienne API : la présence d'une adresse.
+  const mail = c.etat_email === undefined ? c.email_generic !== null || contacts.some((p) => p.email !== null && p.email !== '') : c.etat_email === 'ouvert';
   const tel = contacts.some((p) => p.phone !== null && p.phone !== '' && (p.etat_telephone ?? 'ouvert') === 'ouvert');
   if (mail && tel) return 'E-mail et téléphone';
   if (mail) return 'E-mail';
   if (tel) return 'Téléphone';
+  if (c.etat_email === 'oppose') return 'E-mail interdit';
+  if (c.etat_email === 'inconnu') return 'Oppositions illisibles';
   return 'Aucune coordonnée';
 }
 

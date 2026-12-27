@@ -2,6 +2,7 @@
 
 namespace App\Crm\Ingest;
 
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Personnes\NatureEmail;
 use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Taxonomy;
@@ -376,6 +377,7 @@ final class PersonnesIngestService
                 'reason' => 'opposition_synchro',
                 'created_at' => now(),
             ]);
+            RecalculCible::adresses([(string) $event->email()]);
         }
 
         $this->desabonnerSurOpposition($workspaceId, $hash, $event->occurredAt, 'opposition_generale');
@@ -725,6 +727,7 @@ final class PersonnesIngestService
                 'reason' => $event->str('payload', 'reason'),
                 'created_at' => now(),
             ]);
+            RecalculCible::adresses([(string) $event->email()]);
         }
 
         $activityId = $this->consigner($event, $workspaceId, $personne, $activityRef);

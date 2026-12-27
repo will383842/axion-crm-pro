@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Conformite;
 
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Outbound\TransmissionsSortantes;
 use App\Crm\Personnes\NatureEmail;
@@ -75,6 +76,11 @@ final class RegistreOppositionManuel
             ListeSuppression::inscrire($norm, ListeSuppression::MANUEL, 'registre_manuel');
             $this->prevenirLeSite($norm, $empreinte);
         }
+        match ($portee) {
+            'organisation' => RecalculCible::sirens([$norm], $workspaceId),
+            'domaine' => RecalculCible::domaines([$norm], $workspaceId),
+            default => null, // l'adresse : déjà demandé par `ListeSuppression::inscrire`
+        };
         $ligne = DB::table('envoi_oppositions_registre')
             ->where('workspace_id', $workspaceId)->where('portee', $portee)->where('empreinte', $empreinte)->first();
         if ($ligne === null) {
@@ -146,6 +152,11 @@ final class RegistreOppositionManuel
             ListeSuppression::inscrireEmpreinte($e, ListeSuppression::MANUEL, 'registre_manuel');
         }
         (new TransmissionsSortantes)->signalerLotSansBloquer($empreintes, 'registre_manuel', 'registre_manuel', $adresses); // MC-08 : dans la transaction du lot
+
+        $valeurs = static fn (string $portee): array => array_column(array_filter($entrees, static fn (array $e): bool => $e['portee'] === $portee), 'valeur');
+        RecalculCible::adresses($valeurs('adresse'));
+        RecalculCible::sirens($valeurs('organisation'), $workspaceId);
+        RecalculCible::domaines($valeurs('domaine'), $workspaceId);
 
         return $empreintes;
     }

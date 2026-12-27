@@ -5,6 +5,7 @@ namespace App\Crm\Contacts;
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Identite\CleDePersonne;
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\StatutOpposition;
 use App\Models\Contact;
@@ -150,6 +151,7 @@ final class GestesContact
                 "UPDATE contacts SET deleted_at = now(), updated_at = now(), metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('retire_console_le', to_char(now() AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD\"T\"HH24:MI'), 'retire_console_par', ?::text) WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL",
                 [$userId, $workspaceId, $contactId],
             );
+            RecalculCible::fichesDesContacts([$contactId]);
             AuditLogger::log('contact.retire', [
                 'workspace_id' => $workspaceId, 'resource_type' => 'contact', 'resource_id' => $contactId,
             ]);
@@ -200,6 +202,7 @@ final class GestesContact
                 "UPDATE contacts SET deleted_at = NULL, updated_at = now(), metadata = (COALESCE(metadata, '{}'::jsonb) - 'retire_console_le' - 'retire_console_par') || jsonb_build_object('restaure_console_le', to_char(now() AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD\"T\"HH24:MI')) WHERE workspace_id = ? AND id = ? AND deleted_at IS NOT NULL",
                 [$workspaceId, $contactId],
             );
+            RecalculCible::fichesDesContacts([$contactId]);
             AuditLogger::log('contact.restaure', [
                 'workspace_id' => $workspaceId, 'resource_type' => 'contact', 'resource_id' => $contactId,
             ]);

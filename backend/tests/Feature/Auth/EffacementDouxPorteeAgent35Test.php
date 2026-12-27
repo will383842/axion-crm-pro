@@ -610,12 +610,13 @@ test('B10-016-PORTEE COLONNES MORTES — deux tables recoivent un deleted_at par
     // Même jour : 258 -> 259 au site, un `use` ajouté au-dessus. Même geste.
     // Effacée puis opposée (2026-12-26) : `MiseAEcart` 66/87 -> 100/121, le geste qui retient le refus est inséré au-dessus ; il n'écrit pas `deleted_at`. Mêmes gestes.
     // Contact seul effacé puis opposé (2026-12-26) : 100/121 -> 125/146, l'ajout du refus dans `opt_out` est inséré au-dessus ; il n'écrit pas `deleted_at`. Mêmes gestes.
+    // Joignabilité recalculée après le geste (2026-12-27) : 119 -> 120, 125/146 -> 128/152, 259 -> 260 (un `use` et l'appel, au-dessus). Mêmes gestes.
     expect($sites)->toBe([
         'app/Console/Commands/ImportMediaMerge.php:209',
-        'app/Crm/Presse/LienJournalisteContact.php:119',
-        'app/Crm/Rgpd/MiseAEcart.php:125',
-        'app/Crm/Rgpd/MiseAEcart.php:146',
-        'app/Crm/Rgpd/SiteGdprService.php:259',
+        'app/Crm/Presse/LienJournalisteContact.php:120',
+        'app/Crm/Rgpd/MiseAEcart.php:128',
+        'app/Crm/Rgpd/MiseAEcart.php:152',
+        'app/Crm/Rgpd/SiteGdprService.php:260',
         'app/Services/Rgpd/GdprErasureService.php:168',
         'app/Services/Rgpd/GdprErasureService.php:195',
     ]);

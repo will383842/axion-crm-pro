@@ -381,9 +381,10 @@ seconde validation. **Prouvé par les essais automatiques seulement** (`ReseauCo
 | Cas | Attendu |
 |---|---|
 | Ville différente, sans provenance protégée | fiche modifiée ; proposition « acceptée » avec l'ancienne valeur ; journal « validée dans la console du site », sans utilisateur ni valeur |
-| Ville corrigée à la main, ou adresse d'une fiche issue de l'INSEE ou de FINESS | fiche inchangée ; proposition dans « Propositions à valider » |
+| Ville corrigée à la main, officielle, ou sans provenance marquée | fiche inchangée ; proposition dans « Propositions à valider » |
 | Valeur déjà refusée pour ce champ | rien : ni proposition ni écriture |
-| Organisation ou numéro opposé | aucune valeur remplacée |
+| Organisation opposée, numéro reçu ou en place opposé | aucune valeur remplacée |
+| Même valeur déjà en attente (apporteur) | acceptée ; jamais si une demande d'effacement l'a écartée |
 | Même complément renvoyé sous une autre clé | rien de neuf |
 
 Limite connue : `rempli` dans la réponse compte aussi les valeurs remplacées (forme fixée par le contrat, § 5).

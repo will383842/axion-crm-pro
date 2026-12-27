@@ -6,6 +6,7 @@ use App\Crm\FichesProtegees;
 use App\Crm\Insee\MiseAJourMensuelle;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\GardeCoordonnees;
+use App\Crm\Pharmacies\ContactsOsm;
 use App\Crm\Pharmacies\ImportFiness;
 use App\Crm\Pharmacies\TelephonesFiness;
 use App\Crm\Sites\QuarantaineSite;
@@ -161,6 +162,16 @@ final class Propositions
      * `user_id` NULL et le motif « validée dans la console du site ».
      */
     public const SANS_PERSONNE = '00000000-0000-0000-0000-000000000000';
+
+    /**
+     * Les marques sous lesquelles une ADRESSE en place peut être remplacée. Les officiels en posent aussi sans aucune
+     * marque (`FusionFicheInsee`, annuaire du waterfall, FINESS) : sans marque connue, on ne sait pas, on attend.
+     *
+     * @var list<string>
+     */
+    private const MARQUES_NON_OFFICIELLES = [
+        'collected', 'scraped', 'federations-2026', ContactsOsm::SOURCE, ...Taxonomy::FIELD_ORIGINS_TIERS,
+    ];
 
     /**
      * Origines de champ qu'un complément ne remplace jamais sans regard humain, en plus de `protege()` : le dossier
@@ -576,9 +587,11 @@ final class Propositions
      * lisible) puis acceptée aussitôt par le même chemin que `accepter()`.
      *
      * Restent EN ATTENTE, sans rien écraser : champ protégé (`protege()` : déclaré, corrigé à la main, fiche protégée),
-     * saisi dans le dossier client ou venu d'une source officielle, organisation ou coordonnée opposée. Une valeur déjà
-     * refusée pour ce champ n'est ni reproposée ni appliquée ; une référence déjà validée avec cette valeur (renvoi) non
-     * plus.
+     * saisi dans le dossier client ou venu d'une source officielle (`saisieOuOfficielle()`), organisation opposée,
+     * numéro opposé, reçu OU en place. Une valeur déjà refusée pour ce champ n'est ni reproposée ni appliquée ; une
+     * référence déjà validée avec cette valeur (renvoi) non plus ; une valeur écartée par une demande d'effacement
+     * (`propositions_champs_ecartees`) jamais. La même valeur DÉJÀ en attente, de la même origine, est celle qu'on
+     * accepte ; si une garde la retient, `DEJA_PROPOSEE`.
      *
      * @return self::IGNOREE|self::IDENTIQUE|self::REMPLI|self::APPLIQUEE|self::PROPOSEE|self::DEJA_PROPOSEE
      */
@@ -622,8 +635,21 @@ final class Propositions
                 }
             }
 
+            $ecartees = DB::table('propositions_champs as p')
+                ->join('propositions_champs_ecartees as e', 'e.proposition_id', '=', 'p.id')
+                ->where('p.workspace_id', $workspaceId)
+                ->where('p.entite', self::ENTREPRISE)
+                ->where('p.entite_id', $entrepriseId)
+                ->where('p.champ', $champ)
+                ->pluck('p.valeur_proposee');
+            foreach ($ecartees as $ecartee) {
+                if (self::memeValeur($champ, (string) $ecartee, $valeur)) {
+                    return self::DEJA_PROPOSEE;
+                }
+            }
+
             $resultat = $this->proposer($workspaceId, self::ENTREPRISE, $entrepriseId, $champ, $valeur, $origine, $referenceExterne);
-            if ($resultat !== self::PROPOSEE) {
+            if ($resultat !== self::PROPOSEE && $resultat !== self::DEJA_PROPOSEE) {
                 return $resultat;
             }
 
@@ -632,31 +658,54 @@ final class Propositions
                 || $this->protege(self::ENTREPRISE, $fiche, $champ, self::origines($fiche->field_origins ?? null))
                 || self::saisieOuOfficielle($fiche, $champ)
                 || ValeurOpposee::organisation($workspaceId, self::siren($workspaceId, self::ENTREPRISE, $fiche))) {
-                return self::PROPOSEE;
+                return $resultat;
             }
             try {
-                self::refuserSiOpposee($workspaceId, self::ENTREPRISE, $fiche, $champ, $valeur);
+                // La valeur reçue, puis celle en place : un numéro opposé ne disparaît pas sans regard humain.
+                foreach (array_filter([$valeur, self::texte($fiche->{$champ} ?? null)]) as $numeroOuValeur) {
+                    self::refuserSiOpposee($workspaceId, self::ENTREPRISE, $fiche, $champ, $numeroOuValeur);
+                }
             } catch (PropositionImpossible) {
-                return self::PROPOSEE;
+                return $resultat;
             }
 
-            $id = (int) DB::table('propositions_champs')
+            $enAttente = DB::table('propositions_champs')
                 ->where('workspace_id', $workspaceId)
                 ->where('entite', self::ENTREPRISE)
                 ->where('entite_id', $entrepriseId)
                 ->where('champ', $champ)
                 ->where('statut', 'en_attente')
                 ->whereRaw('md5(valeur_proposee) = md5(?)', [$valeur])
-                ->value('id');
-            $this->decider($workspaceId, $id, null, 'acceptee', self::empreinte(self::ENTREPRISE, $fiche, $champ));
+                ->first(['id', 'origine']);
+            // Une autre origine garde sa propre validation.
+            if (! $enAttente instanceof stdClass || $enAttente->origine !== $origine) {
+                return $resultat;
+            }
+            $this->decider($workspaceId, (int) $enAttente->id, null, 'acceptee', self::empreinte(self::ENTREPRISE, $fiche, $champ));
 
             return self::APPLIQUEE;
         }));
     }
 
     /**
-     * La valeur en place a été saisie à la main dans le dossier client, ou vient d'une source officielle. L'INSEE et
-     * FINESS posent l'adresse d'une fiche (et FINESS un numéro) sans marque de champ : la provenance de la fiche fait foi.
+     * Verrouille les propositions en attente d'une fiche, à appeler AVANT de verrouiller la fiche : même ordre que
+     * l'acceptation humaine (`decider()` : proposition puis fiche), donc pas d'interblocage entre les deux.
+     */
+    public static function verrouillerEnAttente(string $workspaceId, int $entrepriseId): void
+    {
+        DB::table('propositions_champs')
+            ->where('workspace_id', $workspaceId)
+            ->where('entite', self::ENTREPRISE)
+            ->where('entite_id', $entrepriseId)
+            ->where('statut', 'en_attente')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get(['id']);
+    }
+
+    /**
+     * La valeur en place a été saisie à la main dans le dossier client, vient d'une source officielle, ou ne permet pas
+     * de le savoir (adresse sans marque connue ; numéro FINESS, noté dans `metadata`).
      */
     private static function saisieOuOfficielle(stdClass $fiche, string $champ): bool
     {
@@ -664,11 +713,11 @@ final class Propositions
             return false;
         }
         $origine = self::origines($fiche->field_origins ?? null)[$champ] ?? null;
+        if (in_array($champ, ['address', 'postcode', 'city'], true)) {
+            return ! in_array($origine, self::MARQUES_NON_OFFICIELLES, true);
+        }
         if ($origine !== null) {
             return in_array($origine, self::ORIGINES_SAISIES_OU_OFFICIELLES, true);
-        }
-        if (in_array($champ, ['address', 'postcode', 'city'], true)) {
-            return in_array($fiche->discovery_source ?? null, [MiseAJourMensuelle::ORIGINE, ImportFiness::SOURCE], true);
         }
         $metadata = self::origines($fiche->metadata ?? null);
 

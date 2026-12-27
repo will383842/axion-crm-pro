@@ -56,12 +56,16 @@ final class ReseauComplementIngest
         // Les champs complétés sont propres à un ÉTABLISSEMENT : si un SIRET est fourni, on rapproche sur le SIRET
         // seulement (jamais de repli sur le SIREN, sinon l'adresse irait sur un autre établissement).
         $base = DB::table('companies')->where('workspace_id', $workspaceId);
-        if ($siret !== null) {
-            $fiche = (clone $base)->where('siret', $siret)->orderBy('id')->lockForUpdate()->first();
-        } else {
-            // SIREN seul : fiche active d'abord (la corbeille ne masque pas une fiche active), ordre déterministe.
-            $fiche = (clone $base)->where('siren', $siren)->orderByRaw('deleted_at IS NOT NULL')->orderBy('id')->lockForUpdate()->first();
+        // SIREN seul : fiche active d'abord (la corbeille ne masque pas une fiche active), ordre déterministe.
+        $recherche = $siret !== null
+            ? (clone $base)->where('siret', $siret)->orderBy('id')
+            : (clone $base)->where('siren', $siren)->orderByRaw('deleted_at IS NOT NULL')->orderBy('id');
+        // Ses propositions en attente sont verrouillées AVANT elle, comme à l'acceptation humaine.
+        $id = (clone $recherche)->value('id');
+        if ($id !== null) {
+            Propositions::verrouillerEnAttente($workspaceId, (int) $id);
         }
+        $fiche = $recherche->lockForUpdate()->first();
 
         if (! $fiche instanceof stdClass) {
             return 'entreprise_inconnue';

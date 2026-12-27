@@ -169,8 +169,10 @@ Drapeau `CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE`. Apporteur `actif` seulement
 **Une seule validation** : le site n'émet un complément qu'après sa validation par une personne dans sa console. Le CRM applique
 donc aussitôt une valeur différente et garde l'ancienne, lisible dans la proposition acceptée. Restent en attente, sans rien
 écraser : champ déclaré, corrigé à la main, saisi dans le dossier client ou venu d'une source officielle (INSEE, FINESS, annuaire
-de l'administration), fiche protégée, numéro opposé, organisation opposée (rien n'y est remplacé). Une valeur déjà refusée pour ce
-champ n'est ni reproposée ni appliquée.
+de l'administration) ; adresse, code postal ou ville dont la fiche ne dit pas d'où ils viennent (un officiel a pu les poser sans le
+marquer) ; fiche protégée ; numéro opposé, reçu ou en place ; organisation opposée (rien n'y est remplacé). Une valeur déjà
+refusée pour ce champ n'est ni reproposée ni appliquée ; une valeur écartée par une demande d'effacement n'est jamais appliquée.
+La même valeur déjà en attente pour un apporteur est acceptée à la réception.
 
 ### Champs
 

@@ -35,8 +35,11 @@ final class PersonneDuRefus
         'commerciaux_collectes' => ['empreinte' => 'email_empreinte', 'telephone' => 'telephone', 'nom' => 'nom'],
     ];
 
-    /** Le refus porté par la ligne elle-même, adresse connue ou non : mise à l'écart de TOUT envoi. Un refus d'appel seul s'écrit ailleurs (registres des numéros, canaux). */
-    private const REFUS = ['personnes' => ['bigint', 'opposition_at IS NOT NULL'], 'commerciaux_collectes' => ['uuid', '(oppose_le IS NOT NULL OR efface_le IS NOT NULL)']];
+    /**
+     * La marque portée par la ligne elle-même, adresse connue ou non : l'envoi est retenu. Un refus d'appel seul s'écrit ailleurs (registres des numéros,
+     * canaux). `journalists.opt_out` ne dit pas quoi a été refusé : un doute, qui retient sans rien inscrire.
+     */
+    private const REFUS = ['personnes' => ['bigint', 'opposition_at IS NOT NULL'], 'journalists' => ['bigint', 'opt_out'], 'commerciaux_collectes' => ['uuid', '(oppose_le IS NOT NULL OR efface_le IS NOT NULL)']];
 
     /** @var array<int, true> */
     private array $ids = [];

@@ -14,6 +14,7 @@ use App\Envoi\Information\EligibiliteInformation;
 use App\Envoi\Information\MessageInformation;
 use App\Envoi\PasserelleLocale;
 use App\Envoi\Reglages\DepotReglages;
+use App\Envoi\Sequence\Evenement;
 use App\Envoi\Sequence\Inscriptions;
 use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\Sequenceur;
@@ -742,3 +743,31 @@ test('fixe de Mayotte : un standard, sous toutes ses écritures', function (stri
     expect(rurLot($this, rurPersonne($this, 'm@nouvelle.example.test', ['last_name' => 'Fictif-Marital', 'phone' => $b]))['retenus'])->toBe(1);
     rurAttendre($this, rurPersonne($this, 'z@nouvelle.example.test', ['last_name' => 'Fictif', 'phone' => $b]), true);
 })->with([['0269 60 00 01', '0269600001'], ['+262 269 60 00 01', '02 69 60 00 01'], ['02 69 60 00 01', '+262 269 60 00 01'], ['+33 2 69 60 00 01', '00262 269 60 00 01']]);
+
+test('journaliste opposé, sans adresse ni contact relié à un refus : son double est retenu ; sans opposition, servi', function (Closure $semer, bool $oppose) {
+    $c = rurPersonne($this, 'z@nouvelle.example.test', ['phone' => RUR_TEL, 'linkedin_url' => RUR_PROFIL]);
+    $semer($this, $c, $oppose);
+
+    rurAttendre($this, $c, $oppose);
+})->with([
+    'par le portable' => [fn (object $t, int $c, bool $o) => rurJournaliste($t, ['phone' => '06 39 98 00 01', 'opt_out' => $o])],
+    'par le profil' => [fn (object $t, int $c, bool $o) => rurJournaliste($t, ['linkedin_slug' => 'zoe-fictif-1a2b3c', 'opt_out' => $o])],
+    'par le contact relié' => [fn (object $t, int $c, bool $o) => rurJournaliste($t, ['contact_id' => $c, 'opt_out' => $o])],
+])->with(['opposé' => [true], 'sans opposition' => [false]]);
+
+test('réponse ou arrêt reçu après la retenue : la réinscription ne relance pas', function (string $evenement) {
+    rurPersonne($this, 'zoe@ancienne.example.test', ['phone' => RUR_TEL]);
+    $c = rurPersonne($this, 'z@nouvelle.example.test', ['phone' => RUR_TEL]);
+    $ins = rurInscrire($this, $c, 2);
+    expect(rurCycle($this))->toBe([Sequenceur::ENVOYE => 1]);
+    $quand = $this->lundi->modify('+1 day');
+    rurDoute($this, 'pending');
+    expect(rurCycle($this, $quand))->toBe([Sequenceur::REFUSE => 1]);
+
+    (new Inscriptions(new LecteurFicheDb))->evenement($this->ws, $ins, $evenement, $quand->modify('+1 hour'));
+    rurDoute($this, 'rejected');
+    rurReinscrire($this, $ins, $quand->modify('+2 hours'));
+
+    expect(DB::table('envoi_inscriptions')->where('id', $ins)->value('statut'))->toBe('arretee')
+        ->and(rurCycle($this, $quand->modify('+1 day')))->toBe([])->and($this->faux->appels)->toBe(1);
+})->with(Evenement::TOUS);

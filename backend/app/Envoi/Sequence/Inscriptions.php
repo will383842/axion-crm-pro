@@ -73,12 +73,15 @@ final class Inscriptions
         });
     }
 
-    /** Les inscriptions (alias `i`) arrêtées par un doute d'identité, dont le message de l'étape en cours n'est jamais parti. */
+    /** Les inscriptions (alias `i`) arrêtées par un doute d'identité, dont le message de l'étape en cours n'est jamais parti, sans réponse ni arrêt tracé. */
     public static function retenuesParDoute(string $ws): Builder
     {
         return DB::table('envoi_inscriptions AS i')->where('i.workspace_id', $ws)->where('i.statut', 'arretee')->where('i.motif_arret', RessembleAUnRefus::MOTIF_ARRET)
             ->whereExists(fn (Builder $q) => $q->from('envoi_messages AS m')->whereColumn('m.workspace_id', 'i.workspace_id')->whereColumn('m.inscription_id', 'i.id')->whereColumn('m.etape', 'i.etape_courante')
-                ->where('m.statut', 'refuse')->where('m.refus', RessembleAUnRefus::MOTIF));
+                ->where('m.statut', 'refuse')->where('m.refus', RessembleAUnRefus::MOTIF))
+            // Une réponse ou un arrêt reçu depuis laisse le motif tel quel : la trace seule le dit.
+            ->whereNotExists(fn (Builder $q) => $q->from('envoi_inscriptions_evenements AS e')->whereColumn('e.workspace_id', 'i.workspace_id')->whereColumn('e.inscription_id', 'i.id')
+                ->whereIn('e.evenement', Evenement::TOUS));
     }
 
     /** Arrêt de l'inscription (+ de toute l'adresse pour stop/opposition/rebond dur, + de toute l'entreprise pour réponse/opposition). Retourne le nombre d'inscriptions arrêtées. */

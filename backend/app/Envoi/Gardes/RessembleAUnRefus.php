@@ -121,7 +121,7 @@ final class RessembleAUnRefus
         $lu = new self($ws);
         $lu->parId([0]);
         array_map(self::cles(...), [...$lu->porteuses(['0'], ['zz-personne']), ...PersonneDuRefus::ailleursPortantNumero($ws, ['0']), ...$lu->journalistes(['zz-personne']), ...PersonneDuRefus::reliees($ws, [0])]);
-        PersonneDuRefus::lignesRefusees($ws, ['personnes' => ['0'], 'commerciaux_collectes' => ['00000000-0000-0000-0000-000000000000']]);
+        PersonneDuRefus::lignesRefusees($ws, ['personnes' => ['0'], 'journalists' => ['0'], 'commerciaux_collectes' => ['00000000-0000-0000-0000-000000000000']]);
         $adresse = 'zz-personne@example.test';
         $statut = new StatutOpposition;
         $statut->pourLignes($ws, [['email' => $adresse, 'siren' => null, 'empreinte' => ListeSuppression::empreinte($adresse)]], sansRebondsDurs: true);

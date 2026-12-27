@@ -17,8 +17,9 @@ Sont tenus pour la même personne :
   destinataire.
 
 Ce qui compte comme un refus : les registres d'opposition, une demande d'effacement, la marque de la fiche contact, et la marque portée par la ligne
-elle-même, même sans adresse : `personnes.opposition_at`, `commerciaux_collectes.oppose_le` et `efface_le`. Toutes trois veulent dire « plus aucun
-envoi ». Un refus d'appel seul s'écrit ailleurs (registre des numéros, canaux fermés) et ne retient pas l'e-mail.
+elle-même, même sans adresse : `personnes.opposition_at`, `commerciaux_collectes.oppose_le` et `efface_le`, qui veulent dire « plus aucun envoi », et
+`journalists.opt_out`. Cette dernière ne dit pas ce qui a été refusé : elle est traitée comme un doute, qui retient sans rien inscrire. Un refus d'appel
+seul s'écrit ailleurs (registre des numéros, canaux fermés) et ne retient pas l'e-mail.
 
 Un champ qui porte deux numéros est lu numéro par numéro, dans toutes les tables. Une demande d'effacement compte aussi quand la fiche n'a gardé que
 l'empreinte de l'adresse.
@@ -38,10 +39,12 @@ l'empreinte de l'adresse.
 
 Un envoi retenu par doute arrête l'inscription (`garde:ressemble_a_un_refus`). Une fois le doute levé :
 - **nouvelle campagne** : la personne est de nouveau choisie et servie ;
-- **même séquence** : la réinscrire reprend la même inscription à son étape ; ce qui est déjà parti ne repart pas ;
+- **même séquence de campagne** : aujourd'hui, ni écran ni commande ne permet de la reprendre. Le code saurait reprendre la même inscription à son
+  étape, sans renvoyer ce qui est déjà parti ;
 - **message d'information** : elle est remise en file toute seule au passage suivant.
 
-Rien n'est ouvert pour autant : le doute et toutes les gardes sont rejugés au départ. Une inscription arrêtée pour une autre raison ne reprend jamais.
+Rien n'est ouvert pour autant : le doute et toutes les gardes sont rejugés au départ. Une inscription arrêtée pour une autre raison ne reprend jamais,
+ni une inscription sur laquelle une réponse ou un arrêt a été tracé.
 Un message de repli vers l'adresse générale d'une entreprise, lui, ne se fait qu'une fois : retenu par doute, il n'est pas refait.
 
 ## Limites connues
@@ -67,6 +70,8 @@ Un message de repli vers l'adresse générale d'une entreprise, lui, ne se fait 
    même mot, qui n'est ni un profil ni un faux mot connu (le nom d'une société) ; une fiche reliée par erreur à un journaliste ou à un abonné. C'est
    voulu : un envoi retenu se rattrape, un message à qui a refusé non.
 5. **Les numéros mal écrits coûtent du temps.** Ils sont tous relus à chaque cycle et à chaque lot. À compter en production avant l'envoi réel (plus bas).
+6. **Praticien effacé, sans adresse sur sa ligne** : aucune marque de la ligne n'est lue ; elle ne retient pas l'envoi à elle seule.
+7. **Contact sans entreprise** : une réponse n'est pas tracée sur son inscription, et n'empêche donc pas à elle seule une reprise.
 
 ## À lancer en production avant l'envoi réel : compter les numéros mal écrits
 

@@ -179,7 +179,9 @@ final class EligibiliteInformation
     public function dejaDestinataire(string $ws, Fiche $f, ?string $sauf = null): bool
     {
         $empreintes = self::empreintes($f->email);
-        $retenue = $sauf !== null ? null : Inscriptions::retenuesParDoute($ws)->where('i.sequence_id', MessageInformation::sequence($ws))->where('i.contact_id', $f->contactId)->value('i.id');
+        // Seule une inscription à son adresse actuelle peut reprendre.
+        $retenue = $sauf !== null ? null : Inscriptions::retenuesParDoute($ws)->where('i.sequence_id', MessageInformation::sequence($ws))->where('i.contact_id', $f->contactId)
+            ->where('i.empreinte_adresse', ListeSuppression::empreinte($f->email))->value('i.id');
         if ($retenue !== null && RessembleAUnRefus::lire($ws, [$f->contactId])->retenus([$f->contactId]) === []) {
             $sauf = (string) $retenue;
         }

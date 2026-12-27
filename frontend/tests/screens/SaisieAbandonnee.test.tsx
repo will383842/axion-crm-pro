@@ -17,8 +17,21 @@ import { MediaDetailPage } from '@/features/media/MediaDetailPage';
 import { ProspectFichePage } from '@/features/prospects-apporteurs/ProspectFichePage';
 import { UsersPage } from '@/features/users/UsersPage';
 import { remonterParFiche } from '@/lib/remontage';
+import { ouiEtCompter } from '../helpers/questions';
 import { renderScreen } from '../helpers/renderScreen';
 import { apiUrl, getJson, http, HttpResponse } from '../msw/handlers';
+
+// F1 : quitter une saisie pose la question ; ici on répond « OK, abandonner », comme le fait la personne.
+ouiEtCompter({
+  'prospect : la saisie ne suit pas': 1,
+  'personne : la saisie ne suit pas': 1,
+  'entreprise : la saisie ne suit pas': 1,
+  'média : la saisie ne suit pas': 1,
+  'journaliste : la saisie ne suit pas': 1,
+  'site de collecte : la saisie ne suit pas': 1,
+  'utilisateurs : vide': 1,
+  'mes tâches : vide': 1,
+});
 
 beforeEach(() => { demoDb.reinitialiser(); });
 

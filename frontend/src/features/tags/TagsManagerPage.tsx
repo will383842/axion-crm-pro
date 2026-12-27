@@ -31,8 +31,7 @@ import {
   Skeleton,
   Tabs,
   type TabItem,
-  useFermetureRetenue,
-} from '@/components/ui';
+  useFermetureRetenue, useAvantDePerdre } from '@/components/ui';
 import { useMesPermissions } from '@/lib/permissions';
 import { refuserDegrade, relireSiBesoin } from '@/lib/lecture';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
@@ -233,7 +232,6 @@ export function TagsManagerPage() {
     },
   });
 
-  const creation = useFermetureRetenue(createMutation.isPending, () => setModalOpen(false), createMutation.isPaused);
 
   const deleteMutation = useMutation({
     mutationFn: async (id: number) => api.delete(`/tags/${id}`),
@@ -259,6 +257,9 @@ export function TagsManagerPage() {
     resolver: zodResolver(tagSchema),
     defaultValues: { name: '', slug: '', category: 'custom', color: 'slate', description: '' },
   });
+
+  const aPerdre = useAvantDePerdre(modalOpen && form.formState.isDirty);
+  const creation = useFermetureRetenue(createMutation.isPending, aPerdre.garder(() => setModalOpen(false)), createMutation.isPaused);
 
   const onSubmit = (values: TagFormValues) => {
     createMutation.mutate(values);

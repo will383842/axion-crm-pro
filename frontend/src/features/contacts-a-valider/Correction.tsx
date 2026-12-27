@@ -1,6 +1,6 @@
 /** Corriger ce qui a été transmis avant de valider. Un champ vidé n'est pas repris ; ce qui a été reçu reste conservé côté serveur. */
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Button, Card } from '@/components/ui';
+import { Button, Card, useAvantDePerdre } from '@/components/ui';
 import { CHAMPS, type Entite, type TransmissionDetail, type Valeurs } from './types';
 
 export type Corrections = Partial<Record<Entite, Valeurs>>;
@@ -23,6 +23,11 @@ export function Correction({ transmis, depart, onGarder, onAbandonner }: { trans
     return saisie[`${entite}.${cle}`] ?? (corrigee === undefined ? recu(entite, cle) : corrigee ?? '');
   };
   const entites = (['entreprise', 'personne'] as const).filter((e) => transmis[e] !== null);
+  const aPerdre = useAvantDePerdre(Object.entries(saisie).some(([champ, v]) => {
+    const [entite, cle] = champ.split('.') as [Entite, string];
+    const corrigee = depart[entite]?.[cle];
+    return v !== (corrigee === undefined ? recu(entite, cle) : corrigee ?? '');
+  }));
 
   useEffect(() => { formulaire.current?.querySelector<HTMLInputElement>('input:not([readonly])')?.focus(); }, []);
 
@@ -80,7 +85,7 @@ export function Correction({ transmis, depart, onGarder, onAbandonner }: { trans
       ))}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" className="max-md:h-11">Garder ces corrections</Button>
-        <Button type="button" variant="ghost" className="max-md:h-11" onClick={onAbandonner}>Abandonner</Button>
+        <Button type="button" variant="ghost" className="max-md:h-11" onClick={aPerdre.garder(onAbandonner)}>Abandonner</Button>
       </div>
     </form>
   );

@@ -17,7 +17,7 @@
  * prouvé qu'une fonction filtre, pas que l'assistant envoie une charge propre.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
@@ -191,5 +191,24 @@ describe('D26-010 — la troncature se voit', () => {
     // et qui manquait, c'est que la borne et le dépassement soient DITS.
     expect(compteur?.textContent).toContain('/ 120');
     expect(compteur?.textContent).toContain('limite atteinte');
+  });
+});
+
+describe('Date de démarrage en cours de frappe', () => {
+  it('une année à cinq chiffres garde l’écran et la saisie, et ne laisse pas continuer', async () => {
+    const utilisateur = userEvent.setup();
+    afficher();
+    const nom = screen.getByPlaceholderText(/Prospection PME Paris IT/i);
+    await utilisateur.type(nom, 'Campagne datée');
+    await utilisateur.click(screen.getByText('Planifier plus tard'));
+
+    const date = screen.getByLabelText('Date et heure de démarrage');
+    fireEvent.change(date, { target: { value: '20261-01-01T10:00' } });
+    expect((date as HTMLInputElement).value).toBe('20261-01-01T10:00');
+    expect((nom as HTMLInputElement).value).toBe('Campagne datée');
+    expect((screen.getByRole('button', { name: 'Continuer' }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(date, { target: { value: '2027-01-01T10:00' } });
+    expect((screen.getByRole('button', { name: 'Continuer' }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

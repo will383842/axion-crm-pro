@@ -28,8 +28,7 @@ import {
   Spinner,
   StatusPill,
   Tabs,
-  type TabItem,
-} from '@/components/ui';
+  type TabItem, useAvantDePerdre } from '@/components/ui';
 import { AlerteMiseAJour } from './AlerteMiseAJour';
 import { derniereConnue, messageApresClic } from './listeAudiences';
 import type { EmailAudience } from './AudiencesListPage';
@@ -45,6 +44,8 @@ import {
 } from './destinataires';
 import { ReglageDestinatairesChamps } from './ReglageDestinatairesChamps';
 import { ApercuDestinatairesCarte } from './ApercuDestinatairesCarte';
+import { demanderAvantDePerdre, oublierSaisies } from '@/components/ui/useAvantDePerdre';
+import { useEcranQuitte } from '@/components/ui/useFermetureRetenue';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -152,12 +153,17 @@ export function AudienceDetailPage() {
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Mise à jour impossible'),
   });
 
+  const quitte = useEcranQuitte();
   const deleteMutation = useMutation({
     mutationFn: async () => api.delete(`/audiences/${id}`),
     onSuccess: () => {
       toast.success('Segment supprimé');
       void qc.invalidateQueries({ queryKey: ['audiences'] });
-      void navigate({ to: '/audiences' });
+      // Réponse arrivée après un départ : les saisies à l'écran sont celles d'une autre page.
+      if (!quitte()) {
+        oublierSaisies();
+        void navigate({ to: '/audiences' });
+      }
     },
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Suppression impossible'),
   });
@@ -295,7 +301,7 @@ export function AudienceDetailPage() {
 
       {/* Tabs */}
       <div className="mb-4">
-        <Tabs items={TABS} value={tab} onChange={setTab} variant="underline" />
+        <Tabs items={TABS} value={tab} onChange={(t) => { if (t === tab || demanderAvantDePerdre()) setTab(t); }} variant="underline" />
       </div>
 
       {tab === 'members' ? (
@@ -441,6 +447,7 @@ function DestinatairesTab({ audience }: { audience: EmailAudience }) {
   const lue = { reglage: audience.destinataires ?? REGLAGE_PAR_DEFAUT, version: audience.version };
   const { reglage, version } = saisie ?? lue;
   const setReglage = (r: ReglageDestinataires) => setSaisie({ reglage: r, version });
+  useAvantDePerdre(!lectureSeule && saisie !== null && JSON.stringify(saisie.reglage) !== JSON.stringify(lue.reglage));
   const listeExigee = (audience.criteria.all ?? []).some(
     (c) => c.field === 'liste_manuelle' && c.op === 'in',
   );

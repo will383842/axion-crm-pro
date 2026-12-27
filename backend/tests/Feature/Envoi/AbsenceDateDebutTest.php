@@ -66,6 +66,18 @@ test('repousser le début d’une absence déjà commencée ne rouvre pas l’en
     expect(absMotifs($this->ws->id))->toBe(['absence']);
 });
 
+test('absence en cours, début repoussé : le serveur dit qu’elle retient ; prévue plus tard, qu’elle ne retient pas', function () {
+    $lire = fn () => $this->actingAs($this->owner)->getJson('/api/v1/envoi/reglages/apercu')->assertOk()->json('absence.retient');
+    $regler = fn (?string $du) => $this->actingAs($this->owner)->putJson('/api/v1/envoi/reglages/absence', ['actif' => true, 'du' => $du, 'au' => null])->assertOk()->json('retient');
+
+    expect($regler(absJour(3)))->toBeFalse()->and($lire())->toBeFalse();
+    absRegler($this, false);
+    expect($lire())->toBeFalse()
+        ->and($regler(null))->toBeTrue()
+        ->and($regler(absJour(5)))->toBeTrue()
+        ->and($lire())->toBeTrue();
+});
+
 test('avancer au jour même une absence prévue coupe l’envoi tout de suite ; la désactiver avant ne laisse rien', function () {
     absRegler($this, true, absJour(3));
     absRegler($this, true, absJour(0));

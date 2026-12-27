@@ -37,7 +37,7 @@ describe('Réponses : qui a répondu, et à quoi', () => {
 
 describe('Mode absence prévu plus tard', () => {
   const apercu = (du: string) => http.get(api('/envoi/reglages/apercu'), () => HttpResponse.json({
-    regles_actives: 0, canaux: ['console'], oppositions: 0, absence: { actif: true, du, au: '2999-12-31' }, boucles_de_retour: [],
+    regles_actives: 0, canaux: ['console'], oppositions: 0, absence: { actif: true, du, au: '2999-12-31', retient: du < '2999' }, boucles_de_retour: [],
   }));
 
   it.each([
@@ -49,5 +49,27 @@ describe('Mode absence prévu plus tard', () => {
     expect(await screen.findByText(pastille)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Activer le mode absence' }));
     expect(await screen.findByText(phrase)).toBeInTheDocument();
+  });
+});
+
+describe('Mode absence en cours dont le début est repoussé', () => {
+  it('« Actif » et « Mode absence activé », au deuxième clic aussi', async () => {
+    const user = userEvent.setup();
+    const absence = { actif: true, du: '2999-01-04', au: '2999-12-31', retient: true };
+    await renderScreen(<ReglagesEnvoiPage />, {
+      path: '/envoi/reglages', url: '/envoi/reglages',
+      handlers: [
+        http.get(api('/envoi/reglages/apercu'), () => HttpResponse.json({ regles_actives: 0, canaux: ['console'], oppositions: 0, absence, boucles_de_retour: [] })),
+        http.put(api('/envoi/reglages/absence'), () => HttpResponse.json(absence)),
+        ...conformite,
+      ],
+    });
+    expect(await screen.findByText('Actif')).toBeInTheDocument();
+    for (let clic = 0; clic < 2; clic += 1) {
+      await user.click(screen.getByRole('button', { name: 'Activer le mode absence' }));
+      expect(await screen.findByText(/Mode absence activé/)).toBeInTheDocument();
+    }
+    expect(screen.queryByText(/se mettront en pause le/)).toBeNull();
+    expect(screen.queryByText('Prévu')).toBeNull();
   });
 });

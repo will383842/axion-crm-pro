@@ -677,6 +677,7 @@ components:
         actif: { type: boolean }
         du: { oneOf: [{ type: string, format: date }, { type: 'null' }] }
         au: { oneOf: [{ type: string, format: date }, { type: 'null' }] }
+        retient: { type: boolean, description: 'Rendu par le serveur : la pause d''absence retient l''envoi en ce moment.' }
     BoucleDeRetour:
       type: object
       required: [nom, etat, detail]

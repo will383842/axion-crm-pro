@@ -75,7 +75,7 @@ function zone() {
           heure_a: '17:30',
           jours_ouvres_seulement: true,
         },
-        absence: { actif: false, du: null, au: null },
+        absence: { actif: false, du: null, au: null, retient: false },
         crm: {
           adaptateur: 'crm_pro',
           etat: 'vert',
@@ -449,7 +449,10 @@ export const handlers: HttpHandler[] = [
     if (corps.actif && (corps.du === null || corps.au === null || corps.du > corps.au)) {
       return erreur(422, 'validation', 'Indiquez un début et une fin, la fin après le début.');
     }
-    return HttpResponse.json(ecrire({ absence: corps }).absence);
+    // Comme le serveur : une absence qui retient déjà n'est pas repoussée ; sinon elle attend son jour (Paris).
+    const aujourdhui = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date());
+    const retient = corps.actif && (lire().absence.retient === true || corps.du === null || corps.du <= aujourdhui);
+    return HttpResponse.json(ecrire({ absence: { ...corps, retient } }).absence);
   }),
 
   http.get(api('/envoi/reglages/regles'), async ({ request }) => {

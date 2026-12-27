@@ -139,6 +139,28 @@ test('R4 même adresse dans deux campagnes sans message désigné : on ne devine
     expect($r)->toMatchArray(['prenom' => 'Zoe', 'organisation' => 'ZZ Atelier', 'campagne_id' => null, 'campagne_nom' => null]);
 });
 
+test('R4 une personne effacée n’est jamais nommée, même reliée à la main, et son nom n’est pas remplacé', function () {
+    [$seule, $reliee] = WorkspaceContext::run($this->ws->id, function (): array {
+        [$zoe, $atelier] = quiPersonne($this->ws, 'Zoe', 'Martin', 'ZZ Atelier');
+        [$effacee, $ailleurs] = quiPersonne($this->ws, 'Lea', 'Durand', 'ZZ Ailleurs');
+        [, $sequence] = quiCampagne($this->ws->id, 'Campagne fictive');
+        $injection = quiEnvoi($this->ws->id, $sequence, $zoe, $atelier, 'zoe@exemple.test');
+        $seule = quiReponse($this->ws->id, 'zoe@exemple.test', $injection);
+        $reliee = quiReponse($this->ws->id, 'zoe@exemple.test', $injection);
+        DB::table('envoi_reponses_classements')->insert(['workspace_id' => $this->ws->id, 'reponse_id' => $reliee, 'geste' => 'fiche', 'classement' => 'question',
+            'contact_id' => $effacee, 'auteur' => 'humain', 'confiance' => 100]);
+        DB::table('contacts')->where('workspace_id', $this->ws->id)->whereIn('id', [$zoe, $effacee])->update(['deleted_at' => now()]);
+
+        return [$seule, $reliee];
+    });
+    foreach (quiLire($this, $seule) as $r) {
+        expect($r)->toMatchArray(['prenom' => null, 'nom' => null, 'organisation' => 'ZZ Atelier']);
+    }
+    foreach (quiLire($this, $reliee) as $r) {
+        expect($r)->toMatchArray(['prenom' => null, 'nom' => null, 'organisation' => 'ZZ Ailleurs']);
+    }
+});
+
 test('R4 rien d’un autre espace n’est lu', function () {
     $autre = $this->espace(true);
     WorkspaceContext::run($autre->id, function () use ($autre): void {

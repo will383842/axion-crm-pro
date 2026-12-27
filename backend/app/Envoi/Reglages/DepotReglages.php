@@ -78,13 +78,19 @@ final class DepotReglages
         ));
     }
 
-    /** @return array{actif: bool, du: ?string, au: ?string} */
+    /**
+     * `retient` : la pause d'absence retient l'envoi en ce moment (l'écran ne le déduit pas des dates).
+     *
+     * @return array{actif: bool, du: ?string, au: ?string, retient: bool}
+     */
     public function absence(string $ws): array
     {
         $actif = WorkspaceContext::run($ws, fn () => DB::table('envoi_pauses')->where('workspace_id', $ws)->where('motif', 'absence')->whereNull('levee_le')->exists());
         $dates = json_decode($this->lire($ws, 'absence.dates') ?? '{}', true);
 
-        return ['actif' => $actif, 'du' => $dates['du'] ?? null, 'au' => $dates['au'] ?? null];
+        $retient = in_array('absence', array_column($this->chauffe->pausesActives($ws, now()->toDateTimeImmutable()), 'motif'), true);
+
+        return ['actif' => $actif, 'du' => $dates['du'] ?? null, 'au' => $dates['au'] ?? null, 'retient' => $retient];
     }
 
     /**
@@ -93,7 +99,7 @@ final class DepotReglages
      * Début à venir : la pause est posée tout de suite, avec sa date d'effet ; elle ne retient qu'à partir de ce jour
      * ({@see DepotChauffe::pausesActives()}), sans tâche planifiée. Une absence qui retient déjà n'est jamais repoussée.
      *
-     * @return array{actif: bool, du: ?string, au: ?string}
+     * @return array{actif: bool, du: ?string, au: ?string, retient: bool}
      */
     public function reglerAbsence(string $ws, bool $actif, ?string $du, ?string $au, string $auteur): array
     {

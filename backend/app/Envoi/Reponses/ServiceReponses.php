@@ -539,10 +539,13 @@ final class ServiceReponses
      */
     private function fiches(string $ws, array $lignes): array
     {
+        // Une fiche effacée reste reliée (on ne retombe pas sur le nom d'une autre personne) mais n'est plus nommée.
         return DB::table('contacts as c')
-            ->leftJoin('companies as o', 'o.id', '=', 'c.company_id')
+            ->leftJoin('companies as o', fn ($j) => $j->on('o.id', '=', 'c.company_id')->whereNull('o.deleted_at'))
             ->where('c.workspace_id', $ws)->whereIn('c.id', array_filter(array_column($lignes, 'contact_id')))
-            ->get(['c.id', 'c.first_name', 'c.last_name', 'o.denomination'])->keyBy('id')->all();
+            ->select(['c.id', 'o.denomination'])
+            ->selectRaw('CASE WHEN c.deleted_at IS NULL THEN c.first_name END AS first_name, CASE WHEN c.deleted_at IS NULL THEN c.last_name END AS last_name')
+            ->get()->keyBy('id')->all();
     }
 
     /**

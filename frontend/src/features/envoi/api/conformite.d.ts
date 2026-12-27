@@ -676,6 +676,8 @@ export interface components {
             actif: boolean;
             au: string | null;
             du: string | null;
+            /** @description Rendu par le serveur : la pause d'absence retient l'envoi en ce moment. */
+            retient?: boolean;
         };
         /** @description Ligne du registre d'opposition (« ne plus écrire »). Jamais supprimée. */
         Opposition: {

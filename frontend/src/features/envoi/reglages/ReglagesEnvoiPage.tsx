@@ -28,8 +28,6 @@ function Entree({ to, icone, titre, detail }: { to: string; icone: ReactNode; ti
   );
 }
 
-/** `AAAA-MM-JJ` d'aujourd'hui à Paris : le mode absence ne retient rien avant son jour de début. */
-const aujourdhuiAParis = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date());
 const enFrancais = (jour: string) => jour.split('-').reverse().join('/');
 
 function ModeAbsence({ absence }: { absence: ApercuReglages['absence'] }) {
@@ -48,10 +46,9 @@ function ModeAbsence({ absence }: { absence: ApercuReglages['absence'] }) {
     setMessage(null);
     setCible(actif);
     try {
-      await enregistrer.mutateAsync({ actif, du: actif ? du || null : null, au: actif ? au || null : null });
-      // Une absence qui retient déjà n'est jamais repoussée par le serveur : on ne l'annonce pas comme à venir.
-      const prevue = du > aujourdhuiAParis() && !(absence.actif && (absence.du ?? '') <= aujourdhuiAParis());
-      const activee = prevue ? `Mode absence enregistré : les campagnes se mettront en pause le ${enFrancais(du)}.` : 'Mode absence activé : les campagnes se mettent en pause, les réponses attendent.';
+      const rendue = await enregistrer.mutateAsync({ actif, du: actif ? du || null : null, au: actif ? au || null : null });
+      // Seul le serveur sait si la pause retient déjà : « à venir » seulement s'il le dit.
+      const activee = rendue.retient === false ? `Mode absence enregistré : les campagnes se mettront en pause le ${enFrancais(du)}.` : 'Mode absence activé : les campagnes se mettent en pause, les réponses attendent.';
       setMessage({ texte: actif ? activee : 'Mode absence désactivé.', ton: 'ok' });
     } catch (e) {
       setMessage({ texte: messageDErreur(e, 'Le mode absence n’a pas pu être enregistré.'), ton: 'erreur' });
@@ -61,7 +58,7 @@ function ModeAbsence({ absence }: { absence: ApercuReglages['absence'] }) {
   }
 
   return (
-    <Bloc titre="Mode absence" droite={absence.actif ? <StatusPill tone="warning">{(absence.du ?? '') > aujourdhuiAParis() ? 'Prévu' : 'Actif'}</StatusPill> : <StatusPill tone="neutral">Inactif</StatusPill>}>
+    <Bloc titre="Mode absence" droite={absence.actif ? <StatusPill tone="warning">{absence.retient === false ? 'Prévu' : 'Actif'}</StatusPill> : <StatusPill tone="neutral">Inactif</StatusPill>}>
       <p className="mb-3 text-sm text-slate-600">Je pars : les campagnes se mettent en pause ; les réponses attendent.</p>
       <div className="grid gap-3 sm:grid-cols-2">
         <div><Etiquette htmlFor={`${id}-du`}>Du</Etiquette><input id={`${id}-du`} type="date" value={du} onChange={(e) => setDu(e.target.value)} className={CLASSE_CHAMP} /></div>

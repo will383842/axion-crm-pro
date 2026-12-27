@@ -400,6 +400,8 @@ Dans l'ordre : allumer les interrupteurs, `php artisan envoi:temoins-releve` (ou
 Jour d'allumage : `envoi:sante` reste « KO » jusqu'à cette première lecture ; compter 20 minutes, pas 5.
 Après la levée d'une pause « indésirables » : sortir d'abord le message du dossier, sinon la relève rouvre la pause dans les 15 minutes.
 
+Après une panne de la relève de plus de 7 jours, les jours les plus anciens ne sont pas relus (avertissement au journal) : regarder à la main le dossier d'indésirables de chaque témoin, ou refaire un essai, avant de compter sur le vert.
+
 ## J-3 — trois jours témoins verts
 Les messages de ces trois jours partent par la section « Écrire aux témoins AVANT le feu vert ». Ne jamais saisir une journée sans message réellement
 reçu : ces saisies ouvrent l'envoi.

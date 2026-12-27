@@ -2,6 +2,7 @@
 
 use App\Envoi\Chauffe\GardeChauffe;
 use App\Envoi\Chauffe\ResolveurFournisseur;
+use App\Envoi\EmpreinteTemoin;
 use App\Envoi\FeuVert\ListeFeuVert;
 use App\Envoi\FeuVert\PointFeuVert;
 use App\Envoi\Imap\LecteurBoite;
@@ -20,6 +21,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Tests\Support\AccordFeuVert;
 use Tests\Support\EspaceTemoins;
@@ -227,15 +229,20 @@ test('panne de 3 jours puis reprise : le message tombé en indésirables avant l
 });
 
 /** Lecteur d'un dossier : `$etat` = 'ok', 'absent' (la liste du serveur ne le nomme pas) ou 'panne'. */
-function t2Dossier(string $etat): LecteurBoite&DossierVerifiable
+function t2Dossier(string $etat, string $nom): LecteurBoite&DossierVerifiable
 {
-    return new class($etat) implements DossierVerifiable, LecteurBoite
+    return new class($etat, $nom) implements DossierVerifiable, LecteurBoite
     {
-        public function __construct(private string $etat) {}
+        public function __construct(private string $etat, private string $nom) {}
 
-        public function dossierExiste(): bool
+        public function dossiersCorrespondants(): array
         {
-            return $this->etat !== 'absent';
+            return $this->etat === 'absent' ? [] : [$this->nom];
+        }
+
+        public function dossiersMarquesIndesirables(): array
+        {
+            return [];
         }
 
         public function uidValidity(string $boite): int
@@ -252,7 +259,7 @@ function t2Dossier(string $etat): LecteurBoite&DossierVerifiable
 
 test('un dossier en panne et un autre lisible : panne, aucune preuve ; un dossier ABSENT passe au suivant', function (string $premier, int $preuves) {
     $etats = ['Spam' => $premier, 'Junk' => 'ok', 'Courrier indésirable' => 'absent', 'Bulk' => 'ok', 'Bulk Mail' => 'absent', '[Gmail]/Spam' => 'ok', '[Gmail]/Courrier indésirable' => 'absent'];
-    t2Relever($this->ws, new LecteurIndesirablesWebklex(fn (AccesTemoin $a, string $d): LecteurBoite => t2Dossier($etats[$d])));
+    t2Relever($this->ws, new LecteurIndesirablesWebklex(fn (AccesTemoin $a, string $d): LecteurBoite => t2Dossier($etats[$d], $d)));
     expect(t2Preuves($this->ws))->toHaveCount($preuves);
 })->with(['panne chez Orange' => ['panne', 3], 'absent chez Orange' => ['absent', 4]]);
 
@@ -261,9 +268,115 @@ test('sur le fil : LIST dit si le dossier existe, y compris un nom accentué cod
     FauxServeurImap::$dossiers = ['(\\HasNoChildren) "/" "INBOX"', '(\\HasNoChildren) "/" "Courrier ind&AOk-sirable"'];
     $lecteur = fn (string $d) => new LecteurBoiteWebklex(['host' => 'imap.example.test', 'username' => 'u', 'password' => 'p'], 'temoin', $d, fn () => new FauxProtocoleImap(Config::make()));
     $present = $lecteur('Courrier indésirable');
-    expect($lecteur('Junk')->dossierExiste())->toBeFalse()->and($present->dossierExiste())->toBeTrue();
-    $present->lire('temoin', 0);
+    expect($lecteur('Junk')->dossiersCorrespondants())->toBe([])
+        ->and($present->dossiersCorrespondants())->toBe(['Courrier ind&AOk-sirable']);
+    $lecteur('Courrier ind&AOk-sirable')->lire('temoin', 0);
     expect(implode("\n", FauxServeurImap::commandes()))->toContain('EXAMINE "Courrier ind&AOk-sirable"');
     FauxServeurImap::$refusExamen = 'NO dossier indisponible';
     expect(fn () => $lecteur('INBOX')->lire('temoin', 0))->toThrow(RuntimeException::class, 'non ouvert');
 });
+
+test('remplacement puis relève : l’ancienne boîte n’est jamais ouverte, aucune panne, rouge jusqu’au dépôt ET à la lecture', function (bool $illisible) {
+    t2Relever($this->ws);
+    $ancienne = EspaceTemoins::adresse('gmail');
+    $nouvelle = 'nouvelle-gmail@boites.example.test';
+    WorkspaceContext::run($this->ws, function () use ($illisible, $ancienne, $nouvelle) {
+        if ($illisible) {
+            DB::table('envoi_temoins_acces')->insert(['workspace_id' => $this->ws, 'empreinte_temoin' => EmpreinteTemoin::pourDecision($ancienne), 'fournisseur' => 'gmail', 'hote' => 'imap.gmail.com', 'identifiant_chiffre' => 'illisible']);
+        }
+        DB::table('envoi_temoins')->where('workspace_id', $this->ws)->where('fournisseur', 'gmail')->update(['empreinte' => EmpreinteTemoin::pourDecision($nouvelle)]);
+    });
+    $lecteur = new class implements LecteurIndesirables
+    {
+        /** @var list<string> */
+        public array $ouvertes = [];
+
+        public function messageIdsEnIndesirables(AccesTemoin $acces, DateTimeImmutable $depuis): array
+        {
+            $this->ouvertes[] = $acces->adresse;
+
+            return [];
+        }
+    };
+    expect(t2Relever($this->ws, $lecteur)['pannes'])->toBe(0)->and($lecteur->ouvertes)->not->toContain($ancienne)
+        ->and(t2Point($this->ws)->fait)->toBeFalse()->and(t2Point($this->ws)->detail)->toContain('gmail');
+    app(DepotAccesTemoins::class)->poser($this->ws, 'gmail', $nouvelle, 'mdp-de-test');
+    expect(t2Point($this->ws)->fait)->toBeFalse();
+    expect(t2Relever($this->ws, $lecteur)['pannes'])->toBe(0)->and($lecteur->ouvertes)->toContain($nouvelle)->not->toContain($ancienne)
+        ->and(t2Point($this->ws)->fait)->toBeTrue();
+})->with(['ancien accès lisible' => [false], 'ancien accès indéchiffrable' => [true]]);
+
+/** Lecture réelle d'un témoin Orange sur le faux serveur. @param list<string> $dossiers */
+function t2LireSurLeFil(array $dossiers): array
+{
+    FauxServeurImap::reinitialiser();
+    FauxServeurImap::$dossiers = ['(\\HasNoChildren) "/" "INBOX"', ...$dossiers];
+    $lecteur = new LecteurIndesirablesWebklex(fn (AccesTemoin $a, string $d): LecteurBoite => new LecteurBoiteWebklex(
+        ['host' => 'imap.example.test', 'username' => 'u', 'password' => 'p'],
+        'temoin',
+        $d,
+        fn () => new FauxProtocoleImap(Config::make()),
+    ));
+    $lecteur->messageIdsEnIndesirables(new AccesTemoin('ws', 'orange', 'imap.orange.fr', 'temoin@boites.example.test', 'p', 'e'), new DateTimeImmutable('2026-12-01'));
+    $ouverts = [];
+    foreach (FauxServeurImap::commandes() as $c) {
+        if (preg_match('/^EXAMINE "(.*)"$/', $c, $m) === 1) {
+            $ouverts[] = $m[1];
+        }
+    }
+
+    return $ouverts;
+}
+
+function t2Ligne(string $nom, string $drapeaux = '\\HasNoChildren', string $separateur = '/'): string
+{
+    return "({$drapeaux}) \"{$separateur}\" \"{$nom}\"";
+}
+
+function t2Utf7(string $nom): string
+{
+    return (string) mb_convert_encoding($nom, 'UTF7-IMAP', 'UTF-8');
+}
+
+test('tous les dossiers d’indésirables qui correspondent sont lus, à côté d’un Junk vide', function (string $ligne, string $attendu) {
+    expect(t2LireSurLeFil([t2Ligne('Junk'), $ligne]))->toEqualCanonicalizing(['Junk', $attendu]);
+})->with([
+    'casse différente' => [fn () => t2Ligne('SPAM'), 'SPAM'],
+    'préfixe' => [fn () => t2Ligne('INBOX.Spam', separateur: '.'), 'INBOX.Spam'],
+    'accent décomposé' => [fn () => t2Ligne(t2Utf7("Courrier inde\u{0301}sirable")), fn () => t2Utf7("Courrier inde\u{0301}sirable")],
+    'majuscule dans le nom accentué' => [fn () => t2Ligne(t2Utf7('Courrier Indésirable')), fn () => t2Utf7('Courrier Indésirable')],
+    'nom en littéral' => ["(\\HasNoChildren) \"/\" {4}\r\nSpam", 'Spam'],
+    'sans guillemets ni séparateur' => ['(\\HasNoChildren) NIL Spam', 'Spam'],
+]);
+
+test('une ligne de dossier non lisible n’est pas ouverte', function (string $drapeau) {
+    expect(t2LireSurLeFil([t2Ligne('Junk'), t2Ligne('Spam', $drapeau)]))->toBe(['Junk']);
+})->with(['\\Noselect', '\\NonExistent']);
+
+test('doute sur la liste des dossiers : panne', function (array $dossiers, string $message) {
+    expect(fn () => t2LireSurLeFil($dossiers))->toThrow(RuntimeException::class, $message);
+})->with([
+    'ligne LIST incomprise' => [['(\\HasNoChildren) "/" "Junk"', '(\\HasNoChildren) "/"'], 'incomprise'],
+    'dossier marqué Junk non lu' => [['(\\HasNoChildren) "/" "Junk"', '(\\HasNoChildren \\Junk) "/" "Pourriel"'], 'marqué'],
+    'dossier marqué Junk non lisible' => [['(\\HasNoChildren) "/" "Junk"', '(\\Noselect \\Junk) "/" "Pourriel"'], 'marqué'],
+    'aucun dossier connu' => [['(\\HasNoChildren) "/" "Archives"'], 'Aucun dossier'],
+]);
+
+test('aucun dossier connu : panne, aucune preuve', function () {
+    FauxServeurImap::reinitialiser();
+    $lecteur = new LecteurIndesirablesWebklex(fn (AccesTemoin $a, string $d): LecteurBoite => new LecteurBoiteWebklex(
+        ['host' => 'imap.example.test', 'username' => 'u', 'password' => 'p'],
+        'temoin',
+        $d,
+        fn () => new FauxProtocoleImap(Config::make()),
+    ));
+    expect(t2Relever($this->ws, $lecteur)['pannes'])->toBe(4)->and(t2Preuves($this->ws))->toBeEmpty();
+});
+
+test('panne de plus de 7 jours : avertissement au journal', function (int $recul, int $fois) {
+    t2Horloge('2026-12-20 12:00:00');
+    AccordFeuVert::prouverLectures($this->ws, $recul);
+    Log::spy();
+    t2Relever($this->ws);
+    $fois === 0 ? Log::shouldNotHaveReceived('warning') : Log::shouldHaveReceived('warning')->times($fois);
+})->with(['7 jours' => [7, 0], '8 jours' => [8, 4]]);

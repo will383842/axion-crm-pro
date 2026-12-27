@@ -3,6 +3,7 @@
 use App\Envoi\Chauffe\GardeChauffe;
 use App\Envoi\Chauffe\ResolveurEnMemoire;
 use App\Envoi\Chauffe\ResolveurFournisseur;
+use App\Envoi\EmpreinteTemoin;
 use App\Envoi\Temoins\DepotAccesTemoins;
 use App\Envoi\Temoins\LecteurIndesirables;
 use App\Envoi\Temoins\LecteurIndesirablesMemoire;
@@ -40,7 +41,14 @@ function espaceReleveR16(): string
 function temoinAvecMessageR16(string $ws, string $fournisseur, string $adresse, string $messageId, ?string $destinataire = null): void
 {
     app(DepotAccesTemoins::class)->poser($ws, $fournisseur, $adresse, 'mdp-de-test');
+    inscrireR16($ws, $fournisseur, (string) EmpreinteTemoin::pourDecision($adresse));
     envoyerAR16($ws, $destinataire ?? $adresse, $messageId);
+}
+
+/** La relève ne lit que les accès d'un témoin INSCRIT. */
+function inscrireR16(string $ws, string $fournisseur, string $empreinte): void
+{
+    WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins')->insertOrIgnore(['workspace_id' => $ws, 'empreinte' => $empreinte, 'fournisseur' => $fournisseur]));
 }
 
 function envoyerAR16(string $ws, string $destinataire, string $messageId): void

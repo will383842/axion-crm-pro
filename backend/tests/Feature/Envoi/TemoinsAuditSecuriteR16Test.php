@@ -4,6 +4,7 @@ use App\Envoi\Chauffe\GardeChauffe;
 use App\Envoi\Chauffe\ResolveurEnMemoire;
 use App\Envoi\Chauffe\ResolveurFournisseur;
 use App\Envoi\Depot\DepotSocleDb;
+use App\Envoi\EmpreinteTemoin;
 use App\Envoi\FeuVert\ListeFeuVert;
 use App\Envoi\Imap\LecteurBoite;
 use App\Envoi\Imap\LotBoite;
@@ -56,9 +57,16 @@ function envoyerAuditR16(string $ws, string $destinataire, string $messageId): v
     });
 }
 
+/** La relève ne lit que les accès d'un témoin INSCRIT. */
+function inscrireAuditR16(string $ws, string $fournisseur, string $empreinte): void
+{
+    WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins')->insertOrIgnore(['workspace_id' => $ws, 'empreinte' => $empreinte, 'fournisseur' => $fournisseur]));
+}
+
 function temoinAuditR16(string $ws, string $adresse, string $messageId, string $fournisseur = 'gmail'): void
 {
     app(DepotAccesTemoins::class)->poser($ws, $fournisseur, $adresse, 'mdp-de-test');
+    inscrireAuditR16($ws, $fournisseur, (string) EmpreinteTemoin::pourDecision($adresse));
     envoyerAuditR16($ws, $adresse, $messageId);
 }
 
@@ -192,6 +200,7 @@ function ligneIllisibleAuditR16(string $ws, string $fournisseur = 'gmail'): void
         'workspace_id' => $ws, 'empreinte_temoin' => hash('sha256', 'illisible-' . $ws), 'fournisseur' => $fournisseur,
         'hote' => 'imap.gmail.com', 'identifiant_chiffre' => 'ceci-nest-pas-chiffre',
     ]));
+    inscrireAuditR16($ws, $fournisseur, hash('sha256', 'illisible-' . $ws));
 }
 
 test('M2 : une ligne illisible n’arrête pas les autres lignes de l’espace', function () {

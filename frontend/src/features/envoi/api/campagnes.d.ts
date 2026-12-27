@@ -634,6 +634,8 @@ export interface operations {
                             /** @description Personnes ayant répondu après ce message. */
                             reponses: number;
                         }[];
+                        /** @description Faux : le calcul de `sequence`, `par_boite` et `par_jour` n'a pas abouti dans son délai ; ils sont vides, pas à zéro. */
+                        tableaux_lus?: boolean;
                     };
                 };
             };

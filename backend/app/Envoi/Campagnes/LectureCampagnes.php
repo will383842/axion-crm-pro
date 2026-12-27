@@ -7,6 +7,7 @@ use App\Envoi\Exceptions\CampagneRefusee;
 use App\Envoi\JourEnvoi;
 use App\Envoi\Resultats\FaitsCampagnes;
 use App\Envoi\Sequence\SourceExpeditionDb;
+use App\Support\LectureBornee;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -23,6 +24,9 @@ final class LectureCampagnes
 
     public const CALENDRIER_JOURS_MAX = 62;
 
+    /** Délai de chaque requête du calcul des tableaux de la fiche : au-delà, ils sont « non lus » et le reste de la fiche s'affiche. */
+    private const DELAI_TABLEAUX_MS = 5000;
+
     public const STATUTS = ['brouillon', 'a_valider', 'programmee', 'en_cours', 'en_pause', 'terminee', 'arretee'];
 
     /** Pas encore validée : la date saisie n'est qu'un brouillon. */
@@ -36,6 +40,8 @@ final class LectureCampagnes
     private const DOMAINE_DE_LA_SEQUENCE = "(SELECT lower(split_part(b.adresse, '@', 2)) FROM envoi_sequences s
         JOIN envoi_inscriptions i ON i.sequence_id = s.id AND i.workspace_id = s.workspace_id JOIN envoi_boites b ON b.id = i.boite_id AND b.workspace_id = i.workspace_id
         WHERE s.workspace_id = envoi_campagnes.workspace_id AND s.campagne_id = envoi_campagnes.id ORDER BY i.inscrite_le, i.id LIMIT 1) AS domaine_sequence";
+
+    public function __construct(private readonly int $delaiTableauxMs = self::DELAI_TABLEAUX_MS) {}
 
     /** @return array{data: list<array<string, mixed>>, meta: array<string, int>, par_statut: array<string, int>} */
     public function liste(string $ws, ?string $statut, ?string $recherche, int $page, int $parPage): array
@@ -96,18 +102,20 @@ final class LectureCampagnes
                 ->selectRaw(self::COLONNES_FREIN)->selectRaw(self::DOMAINE_DES_BOITES)->selectRaw(self::DOMAINE_DE_LA_SEQUENCE)->first() ?? throw CampagneRefusee::introuvable();
             $n = (new CompteursCampagne)->pourListe($ws, [$id], true)[$id];
             $blocage = (new RaisonBlocage)->pour($ws, [$c])[$c->id] ?? null;
-            $faits = (new FaitsCampagnes)->lire($ws, [$id]);
-            $parBoite = $this->parBoite($ws, $faits, self::boites($c->boites));
+            // Les tableaux sont facultatifs : la fiche, et ses boutons Pause et Arrêter, ne dépendent pas d'eux.
+            $faits = LectureBornee::tenter($this->delaiTableauxMs, 'fiche de campagne : tableaux', fn (): array => (new FaitsCampagnes)->lire($ws, [$id]));
 
             return [
                 'maintenant' => CarbonImmutable::now()->toIso8601ZuluString(),
                 'campagne' => self::exposer($c, $n, $blocage, $this->domaines($ws, [$c])[$c->id]),
-                'sequence' => $c->sequence_id === null ? [] : self::parMessage($faits, (string) $c->saisie),
+                'sequence' => $faits === null || $c->sequence_id === null ? [] : self::parMessage($faits, (string) $c->saisie),
                 'derniers_evenements' => [],
                 'compteurs' => self::compteurs($n),
                 'preparation' => $n['preparation'],
-                'par_boite' => $parBoite,
-                'par_jour' => self::parJour($faits),
+                // Faux : les trois tableaux sont vides parce que non lus, pas parce qu'ils sont à zéro.
+                'tableaux_lus' => $faits !== null,
+                'par_boite' => $faits === null ? [] : $this->parBoite($ws, $faits, self::boites($c->boites)),
+                'par_jour' => $faits === null ? [] : self::parJour($faits),
                 'ab' => null,
                 'fin_prevue_le' => null,
             ];

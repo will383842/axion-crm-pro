@@ -4,7 +4,7 @@ import { Sparkles } from 'lucide-react';
 import { Button, QueryErrorState, RelecturePerdue, Skeleton, useEcranQuitte } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
-import { SANS_DROIT, CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, EFFET_SUGGESTION, FIL_INCOMPLET, PERDU_CLASSEMENT, PLUS_D_ENVOI, REPONSE_PARTIE, STOP_A_REDEMANDER, TEXTE_GARDE, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './libelles';
+import { SANS_DROIT, refusConnu, CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, EFFET_SUGGESTION, FIL_INCOMPLET, PERDU_CLASSEMENT, PLUS_D_ENVOI, REPONSE_PARTIE, STOP_A_REDEMANDER, TEXTE_GARDE, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './libelles';
 import { useALEcart } from './ecart';
 import { FilMessages } from './FilMessages';
 import { FormulaireReponse } from './FormulaireReponse';
@@ -76,7 +76,7 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, ec
           }
           // L'échec d'un STOP est gardé, et dit, hors de la fiche (`stops.ts`).
           if (!reponsePerdue(e)) {
-            if (!stop) setErreur(isAxiosError(e) && e.response?.status === 403 ? SANS_DROIT : ECHEC_CLASSEMENT);
+            if (!stop) setErreur(isAxiosError(e) && e.response?.status === 403 ? refusConnu(e) ?? SANS_DROIT : ECHEC_CLASSEMENT);
             return;
           }
           if (!stop) setErreur(`${GESTE_PERDU} ${PERDU_CLASSEMENT}`);

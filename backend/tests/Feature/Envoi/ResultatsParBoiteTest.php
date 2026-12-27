@@ -122,3 +122,89 @@ test('fiche de campagne : « Par boîte » dit les mêmes chiffres, « Par messa
         ->and($fiche['par_jour'][5])->toBe(['jour' => '2026-11-10', 'envoyes' => 4])
         ->and($fiche['par_jour'][6])->toBe(['jour' => '2026-11-11', 'envoyes' => 0]);
 })->with(['app', 'proprio']);
+
+/** @return array<string, list<int>> libellé => [envoyés, remis, réponses, durs, temporaires] */
+function rpbLignes(string $ws, string $du = '2026-10-13', string $au = '2026-11-11'): array
+{
+    $par = [];
+    foreach ((new DepotResultats)->parChauffe($ws, 'boite', $du, $au) as $l) {
+        $par[$l['libelle']] = [$l['envoyes'], $l['remis'], $l['reponses'], $l['rebonds_durs'], $l['rebonds_mous']];
+    }
+    ksort($par);
+
+    return $par;
+}
+
+test('rebond temporaire : compté à part du rebond dur, rattaché à sa boîte', function () {
+    $j = rpbJeu();
+    $injection = DB::table('envoi_messages')->join('envoi_inscriptions as i', 'i.id', '=', 'envoi_messages.inscription_id')
+        ->where('i.boite_id', $j['b'])->where('envoi_messages.statut', 'envoye')->value('envoi_messages.id_injection');
+    DB::table('envoi_evenements')->insert(['workspace_id' => $j['ws'], 'boite' => 'boite-fictive', 'uid_validity' => 1, 'uid' => 900, 'empreinte_message' => str_repeat('d', 64),
+        'classe' => 'rebond_mou', 'statut' => 'rattache', 'id_injection' => $injection, 'empreinte_expediteur' => str_repeat('c', 64), 'recu_le' => RPB_LE]);
+
+    expect(rpbLignes($j['ws'])['b@envoi.example.test'])->toBe([1, 0, 0, 0, 1]);
+});
+
+test('une personne qui répond deux fois compte pour une : le reste est dit « Autres retours »', function () {
+    $j = rpbJeu();
+    DB::table('envoi_chauffe_jours')->where('workspace_id', $j['ws'])->where('boite', '(retours)')->update(['reponses' => 2]);
+
+    $lignes = rpbLignes($j['ws']);
+
+    expect($lignes['a@envoi.example.test'][2])->toBe(1)
+        ->and($lignes['Autres retours (sans boîte connue, ou répétés)'])->toBe([0, 0, 1, 0, 0]);
+});
+
+test('bord de période : le jour de début et de fin comptent, la veille et le lendemain non', function () {
+    $j = rpbJeu();
+
+    expect(rpbLignes($j['ws'], '2026-11-10', '2026-11-10')['a@envoi.example.test'])->toBe([3, 2, 1, 1, 0])
+        ->and(rpbLignes($j['ws'], '2026-11-11', '2026-11-11'))->toBe([])
+        ->and(rpbLignes($j['ws'], '2026-11-09', '2026-11-09'))->toBe([]);
+});
+
+test('second espace : ses envois et ses retours n’entrent jamais dans les chiffres du premier', function (string $mode) {
+    $j = rpbJeu();
+    $autre = rpbJeu();
+    [$lignes, $fiche] = rpbSous($mode, $j['ws'], fn () => [rpbLignes($j['ws']), (new LectureCampagnes)->fiche($j['ws'], $j['campagne'])]);
+
+    expect($lignes)->toBe(['a@envoi.example.test' => [3, 2, 1, 1, 0], 'b@envoi.example.test' => [1, 1, 0, 0, 0]])
+        ->and(array_column($fiche['par_boite'], 'boite_id'))->not->toContain($autre['a'], $autre['b'])
+        ->and(array_sum(array_column($fiche['par_boite'], 'envoyes')))->toBe(4);
+})->with(['app', 'proprio']);
+
+/** 30 000 envois fictifs de plus sur la boîte A, posés en une fois. */
+function rpbVolume(array $j, int $n = 30000): void
+{
+    $seq = DB::table('envoi_sequences')->where('workspace_id', $j['ws'])->value('id');
+    DB::statement("CREATE TEMP TABLE rpb_volume ON COMMIT DROP AS SELECT g AS n, gen_random_uuid() AS iid, gen_random_uuid() AS inj FROM generate_series(1000, 999 + {$n}) g");
+    DB::insert("INSERT INTO envoi_inscriptions (id, workspace_id, sequence_id, contact_id, entreprise_id, boite_id, empreinte_adresse, statut, prochaine_echeance, version_figee)
+        SELECT iid, ?, ?, n, n, ?, lpad(to_hex(n), 64, 'e'), 'active', now(), '{}' FROM rpb_volume", [$j['ws'], $seq, $j['a']]);
+    DB::insert("INSERT INTO envoi_injections_locales (workspace_id, id_injection, cle_idempotence, adaptateur) SELECT ?, inj, 'v-' || inj, 'faux' FROM rpb_volume", [$j['ws']]);
+    DB::insert("INSERT INTO envoi_messages (workspace_id, inscription_id, etape, statut, message_id, id_injection, maj_le)
+        SELECT ?, iid, 1, 'envoye', 'm-' || inj || '@example.test', inj, ? FROM rpb_volume", [$j['ws'], RPB_LE]);
+}
+
+test('30 000 envois sous le rôle applicatif : les tableaux de la fiche sont lus dans leur délai', function () {
+    $j = rpbJeu();
+    rpbVolume($j);
+    $depart = microtime(true);
+    $fiche = rpbSous('app', $j['ws'], fn () => (new LectureCampagnes)->fiche($j['ws'], $j['campagne']));
+    fwrite(STDERR, sprintf("\n[mesure] fiche à 30 000 envois sous le rôle applicatif : %.2f s\n", microtime(true) - $depart));
+
+    expect($fiche['tableaux_lus'])->toBeTrue()
+        ->and(array_sum(array_column($fiche['par_boite'], 'envoyes')))->toBe(30004);
+});
+
+test('calcul par boîte hors délai : la fiche reste lue, les tableaux sont « non lus », jamais zéro', function (string $mode) {
+    $j = rpbJeu();
+    rpbVolume($j);
+    DB::statement("SET LOCAL statement_timeout = '30s'");
+    $fiche = rpbSous($mode, $j['ws'], fn () => (new LectureCampagnes(delaiTableauxMs: 1))->fiche($j['ws'], $j['campagne']));
+
+    expect($fiche['tableaux_lus'])->toBeFalse()
+        ->and([$fiche['par_boite'], $fiche['sequence'], $fiche['par_jour']])->toBe([[], [], []])
+        ->and($fiche['campagne']['id'])->toBe($j['campagne'])
+        ->and($fiche['compteurs']['envoyes'])->toBe(30004)
+        ->and(DB::selectOne('SHOW statement_timeout')->statement_timeout)->toBe('30s');
+})->with(['app', 'proprio']);

@@ -176,4 +176,17 @@ describe('D11 : « Tout arrêter » sans le droit', () => {
     expect(posts).toEqual([]);
     server.events.removeAllListeners('request:start');
   });
+
+  it('droits illisibles : le bouton de sécurité reste actif, le serveur tranche', async () => {
+    const vue = await renderScreen(<p>Contenu</p>, {
+      path: '/envoi/campagnes',
+      withLayout: true,
+      handlers: [http.get(apiUrl('/auth/me'), () => new HttpResponse(null, { status: 500 })), getJson('/config/features', FEATURES_LES_DEUX_PRODUITS), ...handlersEnvoi()],
+    });
+    const bouton = await screen.findByRole('button', { name: /^tout arrêter$/i });
+    await waitFor(() => expect(vue.queryClient.isFetching()).toBe(0));
+    expect(bouton).not.toHaveAttribute('aria-disabled');
+    await userEvent.click(bouton);
+    expect(await screen.findByRole('dialog', { name: /tout arrêter/i })).toBeInTheDocument();
+  });
 });

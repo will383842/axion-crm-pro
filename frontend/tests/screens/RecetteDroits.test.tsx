@@ -39,12 +39,6 @@ async function ouvrirPaul(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('D10 : créer une fiche depuis « À rattacher »', () => {
-  it('l’organisation est marquée obligatoire', async () => {
-    const user = userEvent.setup();
-    await aRattacher();
-    expect(within(await ouvrirFiche(user)).getByRole('textbox', { name: 'Organisation' })).toBeRequired();
-  });
-
   it('un refus dit sa vraie raison et propose un chemin quand l’organisation est inconnue', async () => {
     const user = userEvent.setup();
     const raison = 'Indiquez une organisation déjà connue : la création d’une organisation n’est pas possible depuis cet écran.';

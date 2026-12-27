@@ -78,7 +78,8 @@ export function ResultatsPage() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <KpiCard label={`Envoyés (${jours} j)`} value={formaterNombre(d.totaux.envoyes)} sublabel={d.precedent && d.precedent.envoyes > 0 ? `${formaterNombre(d.precedent.envoyes)} sur la période d’avant` : ''} />
               <KpiCard label="Taux de réponse" value={formaterPourcent(part(d.totaux.reponses, d.totaux.remis))} sublabel={`${formaterNombre(d.totaux.reponses)} réponses`} tone="emerald" />
-              <KpiCard label="Rebonds" value={formaterPourcent(refus(d.totaux))} sublabel="limite 2 %" tone={refus(d.totaux) > 2 ? 'rose' : 'slate'} />
+              {/* Comme le frein : seuls les rebonds durs se comparent à la limite. */}
+              <KpiCard label="Rebonds durs" value={formaterPourcent(part(d.totaux.rebonds_durs, d.totaux.envoyes))} sublabel={`limite 2 % · temporaires, à part : ${formaterPourcent(part(d.totaux.rebonds_mous, d.totaux.envoyes))}`} tone={part(d.totaux.rebonds_durs, d.totaux.envoyes) > 2 ? 'rose' : 'slate'} />
               <KpiCard label="Plaintes" value={formaterPourcent(part(d.totaux.plaintes, d.totaux.remis))} sublabel="limite 0,1 %" tone="slate" />
             </div>
             <p className="mt-3 text-xs text-slate-600">

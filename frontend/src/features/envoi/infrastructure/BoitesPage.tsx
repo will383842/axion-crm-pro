@@ -27,6 +27,15 @@ function phrase(boites: Boite[]): string {
   return morceaux.filter(([n]) => n > 0).map(([n, mot]) => `${n} ${mot}`).join(', ');
 }
 
+/** « Possibles » : boîtes suspendues exclues, bornées par le plafond de l'espace et le budget du jour. Compteurs illisibles : « — ». */
+function possibles(boites: Boite[], plafond: number | undefined, budget: number | undefined): string {
+  if (plafond === undefined) return '— possibles';
+  const quotas = boites.filter((b) => b.statut !== 'suspendue').reduce((n, b) => n + b.quota_jour, 0);
+  const total = Math.min(quotas, plafond, budget ?? Infinity);
+  const borne = total === quotas ? '' : budget === total && budget < plafond ? ' (budget du jour)' : ' (plafond du jour de l’espace)';
+  return `${nombre(total)} possibles${borne}`;
+}
+
 function Tuile({ b }: { b: Boite }) {
   const ton = b.etat === 'ambre' ? 'warning' : b.etat === 'rouge' ? 'danger' : b.etat === 'vert' ? 'success' : 'info';
   return (
@@ -56,7 +65,7 @@ function Tuile({ b }: { b: Boite }) {
 
 export function BoitesPage() {
   const requete = useBoites();
-  // D8 : le plafond du jour de l'espace borne ce que les boîtes peuvent envoyer ensemble.
+  // D8 : le plafond du jour de l'espace et le budget de la chauffe bornent ce que les boîtes peuvent envoyer ensemble.
   const plafondJour = useCompteursEnvoi(true).data?.plafond_jour;
   // D8 : la chauffe se suit par IP et domaine, pas par boîte : le même compte que la page « Chauffe ».
   const chauffe = useChauffe();
@@ -88,7 +97,7 @@ export function BoitesPage() {
               <KpiCard label="En chauffe" value={chauffe.data ? chauffe.data.ressources.length : '—'} sublabel="IP et domaines · voir la chauffe" tone="sky" />
             </div>
             <p className="mb-3 text-xs text-slate-600">
-              Plafond : {PLAFOND_PAR_BOITE} envois par jour et par boîte. Aujourd’hui : {nombre(boites.reduce((n, b) => n + b.envoyes_aujourdhui, 0))} envoyés sur {nombre(Math.min(boites.reduce((n, b) => n + b.quota_jour, 0), plafondJour ?? Infinity))} possibles{plafondJour !== undefined && plafondJour < boites.reduce((n, b) => n + b.quota_jour, 0) ? ' (plafond du jour de l’espace)' : ''}.
+              Plafond : {PLAFOND_PAR_BOITE} envois par jour et par boîte. Aujourd’hui : {nombre(boites.reduce((n, b) => n + b.envoyes_aujourdhui, 0))} envoyés sur {possibles(boites, plafondJour, chauffe.data?.budget_du_jour)}.
             </p>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {boites.map((b) => <Tuile key={b.id} b={b} />)}

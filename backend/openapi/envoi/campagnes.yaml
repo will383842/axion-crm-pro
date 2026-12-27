@@ -182,6 +182,7 @@ paths:
                               retenus: { type: integer, minimum: 0, description: "Personnes retenues par le repli." }
                               ecartes_plafond: { type: integer, minimum: 0, description: "Personnes écartées par le plafond journalier du repli." }
                       - { type: 'null' }
+                  tableaux_lus: { type: boolean, description: "Faux : le calcul de `sequence`, `par_boite` et `par_jour` n'a pas abouti dans son délai ; ils sont vides, pas à zéro." }
                   par_boite:
                     type: array
                     items:

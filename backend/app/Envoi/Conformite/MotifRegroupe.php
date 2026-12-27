@@ -23,7 +23,7 @@ final class MotifRegroupe
     /** Client de CET espace (`AdressesClientes`) : dit par `PuisJeEcrire`, jamais par la porte. */
     public const CLIENT = 'client';
 
-    /** Entreprise inscrite à « ne pas démarcher » dans CET espace : dite par `PuisJeEcrire`, jamais par la porte. */
+    /** Entreprise à « ne pas démarcher » (la liste vaut pour chaque espace, quel que soit celui qui l'a reçue) : dite par `PuisJeEcrire`, jamais par la porte. */
     public const NE_PAS_DEMARCHER = 'ne_pas_demarcher';
 
     public const TOUS = [self::OPPOSITION, self::NON_VERIFIEE, self::CONTACT_ECARTE, self::CONDITIONS, self::CLIENT, self::NE_PAS_DEMARCHER];

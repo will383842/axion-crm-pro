@@ -2,7 +2,7 @@ import { useId, useState, type FormEvent } from 'react';
 import { isAxiosError } from 'axios';
 import { Button, Modal, useFermetureRetenue } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
-import { GESTE_HORS_LIGNE, SANS_DROIT, nomComplet } from './libelles';
+import { GESTE_HORS_LIGNE, SANS_DROIT, nomComplet, refusConnu } from './libelles';
 import { messageErreur } from '../../infrastructure/composants/format';
 import { HorsLigne, useCreerFiche, type FicheReliee, type ReponseResume } from './requetes';
 
@@ -34,8 +34,9 @@ export function ModaleNouvelleFiche({ reponse, ouverte, bloquee, leverDoute = fa
   const creer = useCreerFiche(reponse.de);
   const retenue = useFermetureRetenue(creer.isPending, onFermer);
 
-  const obligatoires = ['prenom', 'nom', 'organisation', 'provenance'];
-  const incomplete = !dejaReliee && [prenom, nom, organisation, provenance].some((v) => v.trim() === '');
+  // L'organisation n'est pas exigée ici : si une fiche porte déjà cette adresse, le serveur s'en passe ; sinon il la demande et le dit.
+  const obligatoires = ['prenom', 'nom', 'provenance'];
+  const incomplete = !dejaReliee && [prenom, nom, provenance].some((v) => v.trim() === '');
 
   function soumettre(e: FormEvent) {
     e.preventDefault();
@@ -70,7 +71,8 @@ export function ModaleNouvelleFiche({ reponse, ouverte, bloquee, leverDoute = fa
               <label htmlFor={`${base}-${cle}`}>{libelle}</label>
               {obligatoires.includes(cle) ? <span aria-hidden> *</span> : null}
             </span>
-            <input id={`${base}-${cle}`} type="text" required={obligatoires.includes(cle)} value={valeur} onChange={(e) => changer(e.target.value)} className={CHAMP} />
+            <input id={`${base}-${cle}`} type="text" required={obligatoires.includes(cle)} value={valeur} onChange={(e) => changer(e.target.value)} className={CHAMP} aria-describedby={cle === 'organisation' ? `${base}-aide-organisation` : undefined} />
+            {cle === 'organisation' ? <p id={`${base}-aide-organisation`} className="text-xs text-slate-600">Nécessaire pour créer une fiche, sauf si une fiche porte déjà cette adresse.</p> : null}
           </div>
         ))}
         {leverDoute ? (
@@ -98,7 +100,7 @@ function EchecFiche({ erreur, organisation, leverDoute }: { erreur: unknown; org
   const echec = 'La fiche n’a pas pu être créée. Rien n’a été modifié.';
   const texte = erreur instanceof HorsLigne ? GESTE_HORS_LIGNE
     : reponsePerdue(erreur) ? `${GESTE_PERDU} ${leverDoute ? 'Recommencez : le demander deux fois est sans risque.' : 'Si cette réponse est encore « à rattacher », recommencez.'}`
-    : statut === 403 ? SANS_DROIT
+    : statut === 403 ? refusConnu(erreur) ?? SANS_DROIT
     : statut !== undefined && statut >= 500 ? `${echec} Réessayez dans un instant.`
     : messageErreur(erreur, echec);
   if (statut !== 422 || !/organisation/i.test(texte)) return <p role="alert" className="text-sm text-rose-700">{texte}</p>;

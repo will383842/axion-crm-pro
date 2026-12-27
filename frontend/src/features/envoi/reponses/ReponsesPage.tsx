@@ -12,6 +12,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Link, useSearch } from '@tanstack/react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { Inbox } from 'lucide-react';
+import { isAxiosError } from 'axios';
 import { Button, EmptyState, KpiCard, PageHeader, QueryErrorState, RelecturePerdue, Skeleton, useEcranQuitte } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
@@ -28,7 +29,7 @@ import { PagePrecedente, PagesReponses } from './composants/PagesReponses';
 import { classementHorsLigne, cleDetail, ficheMasquee, oublierTexte, useClasseesIci, useClasser, useDetailReponse, useListeReponses, useNotifierNomme, type ReponseResume } from './composants/requetes';
 import type { Classement } from './composants/libelles';
 import { useMesPermissions } from '@/lib/permissions';
-import { CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, FICHE_ABSENTE, PERDU_CLASSEMENT, REPONSE_PARTIE, STOP_SANS_LISTE, SANS_DROIT, nomComplet } from './composants/libelles';
+import { CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, FICHE_ABSENTE, PERDU_CLASSEMENT, REPONSE_PARTIE, STOP_SANS_LISTE, SANS_DROIT, nomComplet, refusConnu } from './composants/libelles';
 
 const TOUCHES_CLASSEMENT: Record<string, Classement> = { '1': 'refus', '2': 'pas_maintenant', '3': 'absence', '4': 'interesse', '5': 'question' };
 
@@ -113,7 +114,9 @@ export function ReponsesPage() {
   ];
   const textesHorsListe = liste.data === undefined ? [] : avecTexte.filter(({ id }) => String(id) !== selection && !reponses.some((r) => r.id === id));
   // Effacé, pas masqué : il ne vaut que pour la réponse visée, tant que sa cause dure.
-  if (avis !== null && avis.pour !== null && (avis.pour !== selection || !(avis.texte === REPONSE_PARTIE ? partie : cachee))) setAvis(null);
+  const sansDroit = useMesPermissions().refuse('gererEspace');
+  const causeDure = avis?.texte === REPONSE_PARTIE ? partie : avis?.texte === SANS_DROIT ? sansDroit : cachee;
+  if (avis !== null && avis.pour !== null && (avis.pour !== selection || !causeDure)) setAvis(null);
 
   useEffect(() => {
     if (rangChoisi >= 0) dernierRang.current = rangChoisi;
@@ -139,8 +142,6 @@ export function ReponsesPage() {
     setChoix((c) => ({ ...(c?.id === id ? c : {}), id, filtre }));
     setStopPour(id);
   }, [filtre]);
-
-  const sansDroit = useMesPermissions().refuse('gererEspace');
 
   // Avant l'affichage, pas après : une touche tapée entre les deux viserait la réponse précédente.
   useLayoutEffect(() => {
@@ -168,7 +169,8 @@ export function ReponsesPage() {
         // Une promesse par geste : les rappels de `mutate(...)` ne jouent que pour le dernier de deux gestes rapprochés.
         classer.mutateAsync({ id: selection, classement: TOUCHES_CLASSEMENT[touche]!, ...(CLASSEMENTS_AVEC_TACHE.includes(TOUCHES_CLASSEMENT[touche]!) ? { creer_tache: true } : {}) }).then(
           (r) => { if (r.resume_crm) setConfirmation({ nom, resume: r.resume_crm }); },
-          (err: unknown) => { direEchec(selection, 'classer', { nom, texte: reponsePerdue(err) ? `${GESTE_PERDU} ${PERDU_CLASSEMENT}` : ECHEC_CLASSEMENT }); },
+          (err: unknown) => { const refuse = isAxiosError(err) && err.response?.status === 403;
+            direEchec(selection, 'classer', { nom, texte: reponsePerdue(err) ? `${GESTE_PERDU} ${PERDU_CLASSEMENT}` : refuse ? refusConnu(err) ?? SANS_DROIT : ECHEC_CLASSEMENT }); },
         );
       } else if (touche === 's' && selection && liste.data !== undefined) {
         // Jamais refusé, même fiche cachée : la fenêtre, elle, s'affiche toujours et nomme la personne.

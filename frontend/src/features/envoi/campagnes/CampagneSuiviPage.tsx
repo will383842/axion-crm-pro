@@ -98,6 +98,11 @@ function CartesCompteurs({ compteurs: k }: { compteurs: FicheCampagne['compteurs
   );
 }
 
+/** Le serveur n'a pas pu calculer ce tableau à temps : on le dit, on n'affiche jamais zéro à la place. */
+function NonLus({ quoi }: { quoi: string }) {
+  return <p role="status" className="mt-3 text-sm text-amber-900">{quoi} : non lus. Le calcul a pris trop de temps ; rechargez la page dans un instant.</p>;
+}
+
 function Progression({ fiche }: { fiche: FicheCampagne }) {
   const { campagne: c, compteurs, par_jour: parJour, derniers_evenements: evenements, maintenant } = fiche;
   const touchees = c.touches > 1 ? 'personnes touchées' : 'personne touchée';
@@ -129,6 +134,7 @@ function Progression({ fiche }: { fiche: FicheCampagne }) {
           <BarreProgression touches={c.touches} total={c.total} nom={c.nom} />
         </div>
         <h3 className="mt-6 text-sm font-semibold text-slate-900">Envoyés par jour</h3>
+        {fiche.tableaux_lus === false ? <NonLus quoi="Envoyés par jour" /> : null}
         <ul className="mt-3 flex h-28 items-end gap-2" aria-label="Messages envoyés ces sept derniers jours">
           {parJour.map((j) => (
             <li key={j.jour} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1">
@@ -231,6 +237,7 @@ function TestAB({ fiche }: { fiche: FicheCampagne }) {
 
 function ParMessage({ fiche }: { fiche: FicheCampagne }) {
   const total = fiche.sequence.length;
+  if (fiche.tableaux_lus === false) return <NonLus quoi="Résultats par message" />;
   return (
     <Card className="overflow-hidden">
       <table className="w-full text-left text-sm">
@@ -263,6 +270,7 @@ function ParMessage({ fiche }: { fiche: FicheCampagne }) {
 }
 
 function ParBoite({ fiche }: { fiche: FicheCampagne }) {
+  if (fiche.tableaux_lus === false) return <NonLus quoi="Résultats par boîte" />;
   if (fiche.par_boite.length === 0) return <EmptyState title="Aucune boîte choisie" description="Choisissez les boîtes d’envoi avant de lancer la campagne." />;
   return (
     <Card className="overflow-x-auto">

@@ -127,7 +127,7 @@ final class DepotResultats
     {
         return [
             'cle' => $cle,
-            'libelle' => $libelle ?? ($cle === DepotChauffe::BOITE_RETOURS ? 'Retours non rattachés à une boîte' : $cle),
+            'libelle' => $libelle ?? ($cle === DepotChauffe::BOITE_RETOURS ? 'Autres retours (sans boîte connue, ou répétés)' : $cle),
             'envoyes' => $n['e'],
             'remis' => max(0, $n['e'] - $n['d'] - $n['m']),
             'rebonds_durs' => $n['d'],

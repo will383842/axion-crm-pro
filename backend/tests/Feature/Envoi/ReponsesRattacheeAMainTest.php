@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Envoi;
 
+use App\Crm\Doublons\FusionFiches;
+use App\Crm\Doublons\Rapprochement;
 use App\Envoi\Reponses\ServiceReponses;
 use App\Models\Workspace;
 use App\Support\ListeSuppression;
@@ -121,4 +123,103 @@ test('une absence rattachée à la main repousse la relance, sans l’arrêter',
 
     expect(ramEtat($sienne))->toBe(['active', null])
         ->and(DB::table('envoi_inscriptions')->where('id', $sienne)->where('prochaine_echeance', '>', now()->addDays(6))->exists())->toBeTrue();
+});
+
+/** Geste d'un collègue posé pendant qu'on attend le verrou de la réponse : entre la première lecture et l'écriture. */
+function ramPendantLeVerrou(Workspace $ws, int $reponse, string $classement): void
+{
+    $fait = false;
+    DB::listen(function ($requete) use ($ws, $reponse, $classement, &$fait): void {
+        if (! $fait && str_contains($requete->sql, 'pg_advisory_xact_lock')) {
+            $fait = true;
+            DB::table('envoi_reponses_classements')->insert(['workspace_id' => $ws->id, 'reponse_id' => $reponse, 'geste' => 'classement',
+                'classement' => $classement, 'auteur' => 'humain', 'confiance' => 100]);
+        }
+    });
+}
+
+function ramEcheance(string $inscription): string
+{
+    return (string) DB::table('envoi_inscriptions')->where('id', $inscription)->value('prochaine_echeance');
+}
+
+test('absence reliée à la fiche puis reclassée : la personne inscrite sous une autre adresse est arrêtée', function (string $classement) {
+    [$sienne] = ramInscription($this->ws, $this->contact, $this->entreprise, 'zoe.ancienne@exemple.test');
+    $reponse = ramReponse($this->ws, 'zoe@exemple.test', 'absence');
+    $this->service->creerFiche($this->ws->id, (string) $this->admin->id, $reponse, 'Zoe', 'Martin', 'ZZ Entreprise', 'test');
+    expect(ramEtat($sienne))->toBe(['active', null]);
+
+    $this->service->classer($this->ws->id, (string) $this->admin->id, $reponse, $classement);
+
+    expect(ramEtat($sienne))->toBe(['arretee', 'reponse']);
+})->with(['refus', 'question']);
+
+test('absence d’une personne neuve puis « refus » : les relances des collègues s’arrêtent', function () {
+    [$collegue] = ramInscription($this->ws, $this->collegue, $this->entreprise, 'noe@exemple.test');
+    $reponse = ramReponse($this->ws, 'nouvelle@exemple.test', 'absence');
+    $this->service->creerFiche($this->ws->id, (string) $this->admin->id, $reponse, 'Ines', 'Leroy', 'ZZ Entreprise', 'test');
+    expect(ramEtat($collegue))->toBe(['active', null]);
+
+    $this->service->classer($this->ws->id, (string) $this->admin->id, $reponse, 'refus');
+
+    expect(ramEtat($collegue))->toBe(['arretee', 'entreprise_arretee']);
+});
+
+test('absence d’une adresse personnelle rattachée à un envoi, puis « stop » : l’inscription s’arrête, le collègue n’est pas opposé', function () {
+    [$sienne, $injection] = ramInscription($this->ws, $this->contact, $this->entreprise, 'zoe@exemple.test');
+    [$deux] = ramInscription($this->ws, $this->collegue, $this->entreprise, 'noe@exemple.test');
+    $reponse = ramReponse($this->ws, 'perso@ailleurs.test', 'absence');
+    $this->service->rattacher($this->ws->id, (string) $this->admin->id, $reponse, $injection);
+
+    $this->service->classer($this->ws->id, (string) $this->admin->id, $reponse, 'stop');
+
+    expect(ramEtat($sienne)[0])->toBe('arretee')->and(ramEtat($deux)[0])->toBe('arretee')
+        ->and(ListeSuppression::estSupprimee('perso@ailleurs.test'))->toBeTrue()
+        ->and(ListeSuppression::estSupprimee('noe@exemple.test'))->toBeFalse();
+});
+
+test('rattacher pendant qu’un collègue classe « refus » : on suit le classement relu sous le verrou', function () {
+    [$sienne, $injection] = ramInscription($this->ws, $this->contact, $this->entreprise, 'zoe@exemple.test');
+    $reponse = ramReponse($this->ws, 'perso@ailleurs.test', 'absence');
+    ramPendantLeVerrou($this->ws, $reponse, 'refus');
+
+    expect($this->service->rattacher($this->ws->id, (string) $this->admin->id, $reponse, $injection)[0])->toBe('ok')
+        ->and(ramEtat($sienne))->toBe(['arretee', 'reponse']);
+});
+
+test('absence annulée après rattachement : au doute, les relances sont retenues', function () {
+    [$sienne, $injection] = ramInscription($this->ws, $this->contact, $this->entreprise, 'zoe@exemple.test');
+    $reponse = ramReponse($this->ws, 'perso@ailleurs.test');
+    $this->service->classer($this->ws->id, (string) $this->admin->id, $reponse, 'absence');
+    $this->service->rattacher($this->ws->id, (string) $this->admin->id, $reponse, $injection);
+    expect(ramEtat($sienne))->toBe(['active', null]);
+
+    expect($this->service->annuler($this->ws->id, (string) $this->admin->id, $reponse)[0])->toBe('ok')
+        ->and(ramEtat($sienne))->toBe(['arretee', 'reponse']);
+});
+
+test('rejouer « absence » ne repousse pas de nouveau l’échéance', function (string $geste) {
+    [$sienne] = ramInscription($this->ws, $this->contact, $this->entreprise, 'zoe@exemple.test');
+    $reponse = ramReponse($this->ws, 'zoe@exemple.test', 'absence');
+    $jouer = fn () => $geste === 'classer'
+        ? $this->service->classer($this->ws->id, (string) $this->admin->id, $reponse, 'absence')
+        : $this->service->creerFiche($this->ws->id, (string) $this->admin->id, $reponse, 'Zoe', 'Martin', 'ZZ Entreprise', 'test');
+    $jouer();
+    // Des jours ont passé : l'échéance repoussée est maintenant proche.
+    DB::table('envoi_inscriptions')->where('id', $sienne)->update(['prochaine_echeance' => now()->addDays(2)]);
+    $avant = ramEcheance($sienne);
+
+    $jouer();
+
+    expect(ramEcheance($sienne))->toBe($avant);
+})->with(['classer', 'creerFiche']);
+
+test('collègue inscrit sous une fiche absorbée : arrêté par la personne reliée à la fiche gardée', function () {
+    $absorbee = F::sansSiren($this->ws->id, 'ZZ Entreprise bis');
+    app(FusionFiches::class)->fusionner($this->ws->id, $this->entreprise, $absorbee, Rapprochement::NOM_CP, FusionFiches::MODE_MANUEL);
+    [$ancienne] = ramInscription($this->ws, $this->collegue, $absorbee, 'noe@exemple.test');
+
+    $this->service->creerFiche($this->ws->id, (string) $this->admin->id, ramReponse($this->ws, 'nouvelle@exemple.test'), 'Ines', 'Leroy', 'ZZ Entreprise', 'test');
+
+    expect(ramEtat($ancienne))->toBe(['arretee', 'entreprise_arretee']);
 });

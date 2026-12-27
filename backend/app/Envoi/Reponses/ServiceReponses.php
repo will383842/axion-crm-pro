@@ -711,7 +711,8 @@ final class ServiceReponses
                 if ($courant !== null && $courant['geste'] === 'classement' && $courant['auteur'] === 'humain' && $courant['classement'] === 'stop' && $classement !== 'stop') {
                     throw new \DomainException(self::STOP_DEFINITIF); // course : un « stop » posé entre-temps
                 }
-                if (! ($courant !== null && $courant['geste'] === 'classement' && $courant['auteur'] === 'humain' && $courant['classement'] === $classement)) {
+                $rejeu = $courant !== null && $courant['geste'] === 'classement' && $courant['auteur'] === 'humain' && $courant['classement'] === $classement;
+                if (! $rejeu) {
                     DB::table('envoi_reponses_classements')->insert([
                         'workspace_id' => $ws, 'reponse_id' => $id, 'geste' => 'classement', 'classement' => $classement,
                         'confiance' => 100, 'auteur' => 'humain', 'auteur_id' => $userId, 'cree_le' => now(),
@@ -721,7 +722,14 @@ final class ServiceReponses
                     $extension = $this->etendre($ws, $l);
                 }
 
-                return $this->effets->appliquer($ws, $l, $classement, $creerTache);
+                if ($rejeu && $classement === 'absence') {
+                    return null; // déjà repoussée : un rejeu plus tard repousserait encore
+                }
+                $tache = $this->effets->appliquer($ws, $l, $classement, $creerTache);
+                // Après les effets : arrêter d'abord ferait perdre à la tâche les inscriptions retrouvées par l'adresse.
+                $this->retenirLaPersonneReliee($ws, $id);
+
+                return $tache;
             });
 
             return $this->resumeDe($ws, $id) + [
@@ -826,6 +834,9 @@ final class ServiceReponses
                     'confiance' => 100, 'auteur' => 'humain', 'auteur_id' => $userId, 'cree_le' => now(),
                 ]);
 
+                // Le classement redevient la suggestion : au doute, on retient.
+                $this->retenirLaPersonneReliee($ws, $id);
+
                 return 'ok';
             });
 
@@ -833,6 +844,21 @@ final class ServiceReponses
                 ? ['ok', ($this->resumeDe($ws, $id) ?? []) + ['message' => 'Classement annulé. Les arrêts et les tâches déjà créés sont conservés.']]
                 : [$etat, null];
         });
+    }
+
+    /**
+     * Réponse reliée à une fiche ou rattachée à un envoi à la main, et qui n'est pas (ou plus) une « absence » : la personne reliée
+     * et ses collègues attendent. Aucune adresse n'est opposée ici. À appeler sous le verrou, après la ligne de classement.
+     */
+    private function retenirLaPersonneReliee(string $ws, int $id): void
+    {
+        $l = $this->ligne($ws, $id);
+        if ($l === null || $l->classement === 'absence') {
+            return;
+        }
+        if ($l->contact_id !== null || DB::table('envoi_rattachements')->where('workspace_id', $ws)->where('evenement_id', $l->evenement_id)->exists()) {
+            $this->effets->rattachementManuel($ws, $l, $l->classement, $l->contact_id);
+        }
     }
 
     /**
@@ -892,7 +918,8 @@ final class ServiceReponses
             }
             $ecrit = DB::transaction(function () use ($ws, $userId, $id, $injection, $l): bool {
                 $this->verrou($ws, $id);
-                if ($this->ligne($ws, $id)?->rattachee === true) {
+                $relue = $this->ligne($ws, $id) ?? $l; // un collègue a pu classer entre-temps
+                if ($relue->rattachee === true) {
                     return false;
                 }
                 try {
@@ -904,7 +931,7 @@ final class ServiceReponses
                     return false; // l'index unique a refusé un second rattachement
                 }
                 // Même transaction : pas de rattachement gardé sans ses relances retenues.
-                $this->effets->rattachementManuel($ws, $l, $l->classement);
+                $this->effets->rattachementManuel($ws, $relue, $relue->classement);
 
                 return true;
             });
@@ -977,7 +1004,10 @@ final class ServiceReponses
                     ]);
                 }
 
-                $this->effets->rattachementManuel($ws, $l, $l->classement, (int) $contactId);
+                // Rejeu d'une « absence » sur la même fiche : la relance est déjà repoussée.
+                if (! ($l->classement === 'absence' && (int) $deja === (int) $contactId)) {
+                    $this->effets->rattachementManuel($ws, $l, $l->classement, (int) $contactId);
+                }
 
                 // Le dernier geste, relu : sa propre confirmation, notée à l'instant ou déjà avant (rejeu) ; jamais celle d'un collègue.
                 $aSonNom = $leverDoute && in_array($refus, [null, 'origine_introuvable'], true) && ($g = DB::table('envoi_reponses_classements')->where('reponse_id', $id)

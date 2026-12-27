@@ -4,6 +4,7 @@ use App\Crm\Doublons\FusionFiches;
 use App\Crm\Doublons\Rapprochement;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\SelectionDestinataires;
+use App\Envoi\Sequence\MemeEntreprise;
 use App\Envoi\Sequence\Sequenceur;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -79,4 +80,33 @@ test('départ : la relance d\'un collègue inscrit sous la fiche gardée est ret
     $arretee = (new ReflectionMethod(Sequenceur::class, 'entrepriseArretee'))->invoke($sequenceur, $ws, $gardee, $inscription);
 
     expect($arretee)->toBeTrue();
+});
+
+test('famille : une fusion annulée ne compte plus', function () {
+    $ws = F::espace();
+    WorkspaceContext::set($ws);
+    [$gardee, $absorbee] = [F::sansSiren($ws, 'ZZ Jumelle'), F::sansSiren($ws, 'ZZ Jumelle')];
+    app(FusionFiches::class)->fusionner($ws, $gardee, $absorbee, Rapprochement::NOM_CP, FusionFiches::MODE_MANUEL);
+    expect(MemeEntreprise::de($ws, $gardee))->toEqualCanonicalizing([$gardee, $absorbee]);
+
+    $fusion = (int) DB::table('fusions_fiches')->where('workspace_id', $ws)->where('absorbee_id', $absorbee)->value('id');
+    app(FusionFiches::class)->annuler($ws, $fusion);
+
+    expect(MemeEntreprise::de($ws, $gardee))->toBe([$gardee])->and(MemeEntreprise::de($ws, $absorbee))->toBe([$absorbee]);
+});
+
+test('famille : un cycle s\'arrête, un autre espace n\'est jamais lu', function () {
+    $ws = F::espace();
+    WorkspaceContext::set($ws);
+    [$a, $b] = [F::sansSiren($ws, 'ZZ Jumelle'), F::sansSiren($ws, 'ZZ Jumelle')];
+    app(FusionFiches::class)->fusionner($ws, $a, $b, Rapprochement::NOM_CP, FusionFiches::MODE_MANUEL);
+    $ligne = (array) DB::table('fusions_fiches')->where('workspace_id', $ws)->where('absorbee_id', $b)->first();
+    unset($ligne['id']);
+    DB::table('fusions_fiches')->insert(['garde_id' => $b, 'absorbee_id' => $a] + $ligne);
+
+    expect(MemeEntreprise::de($ws, $a))->toEqualCanonicalizing([$a, $b]);
+
+    $autre = F::espace('zz-autre');
+    WorkspaceContext::set($autre);
+    expect(MemeEntreprise::de($autre, $a))->toBe([$a]);
 });

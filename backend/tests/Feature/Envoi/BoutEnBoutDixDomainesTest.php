@@ -67,6 +67,11 @@ beforeEach(function () {
 });
 
 afterEach(function () {
+    if ($this->valide ?? false) {
+        // En premier : une transaction restée ouverte ferait échouer la suite, et la base passerait pour propre.
+        RefreshDatabaseState::$migrated = false;
+        DB::rollBack(0);
+    }
     Carbon::setTestNow();
     WorkspaceContext::clear();
     MaterialisationCampagne::$niveauTolere = 0;

@@ -30,6 +30,9 @@ final class LecteurIndesirablesWebklex implements LecteurIndesirables
         if (! HotesTemoins::hoteAutorise($acces->hote) || $acces->hote !== HotesTemoins::pour($acces->fournisseur)['hote']) {
             throw new RuntimeException('Hôte de témoin hors liste.');
         }
+        if (HotesTemoins::lectureHumaine($acces->fournisseur)) {
+            throw new RuntimeException('Témoin en lecture humaine : aucune lecture automatique.');
+        }
         $ids = [];
         $lu = false;
         foreach (HotesTemoins::pour($acces->fournisseur)['dossiers'] as $dossier) {

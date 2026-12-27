@@ -34,6 +34,7 @@ import {
   Tabs,
   type TabItem,
 } from '@/components/ui';
+import { ConfirmerAnnulation } from './ConfirmerAnnulation';
 import {
   ALL_SOURCES,
   PAUSED_REASON_LABEL,
@@ -122,6 +123,7 @@ export function CollecteDetailPage() {
     onSuccess: () => { toast.success('Collecte annulée'); void qc.invalidateQueries({ queryKey: ['campaign', id] }); },
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Annulation impossible'),
   });
+  const [annulationDemandee, setAnnulationDemandee] = useState(false);
   const startMutation = useMutation({
     mutationFn: async () => (await api.post<Campaign>(`/collectes/${id}/start`)).data,
     onSuccess: () => { toast.success('Collecte lancée'); void qc.invalidateQueries({ queryKey: ['campaign', id] }); },
@@ -256,12 +258,20 @@ export function CollecteDetailPage() {
               </Button>
             ) : null}
             {campaign.can_cancel ? (
-              <Button droit="lancerCollecte" variant="ghost" size="md" iconLeft={<X className="h-4 w-4" />} loading={cancelMutation.isPending} onClick={() => cancelMutation.mutate()}>
+              <Button droit="lancerCollecte" variant="ghost" size="md" iconLeft={<X className="h-4 w-4" />} loading={cancelMutation.isPending} onClick={() => setAnnulationDemandee(true)}>
                 Annuler
               </Button>
             ) : null}
           </div>
         }
+      />
+
+      <ConfirmerAnnulation
+        ouverte={annulationDemandee}
+        enCours={cancelMutation.isPending}
+        horsLigne={cancelMutation.isPaused}
+        onConfirmer={() => cancelMutation.mutate(undefined, { onSettled: () => setAnnulationDemandee(false) })}
+        onFermer={() => setAnnulationDemandee(false)}
       />
 
       {/* Progress bars */}

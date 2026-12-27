@@ -16,17 +16,25 @@ use Throwable;
  * Accès IMAP des témoins (`envoi_temoins_acces`, ajout seul). L'identifiant (adresse + mot de passe) est CHIFFRÉ
  * avec la clé de l'application ; l'hôte vient de la liste fermée {@see HotesTemoins}. Écrit seulement par la commande
  * locale `envoi:temoins-acces`. La dernière ligne d'un témoin fait foi.
+ *
+ * Lecture humaine ({@see HotesTemoins::lectureHumaine}) : seule l'adresse est chiffrée. Un mot de passe déposé auparavant
+ * reste en base (ajout seul) mais n'est jamais repris.
  */
 final class DepotAccesTemoins
 {
-    public function poser(string $ws, string $fournisseur, string $adresse, #[SensitiveParameter] string $motDePasse): void
+    public function poser(string $ws, string $fournisseur, string $adresse, #[SensitiveParameter] string $motDePasse = ''): void
     {
         $fiche = HotesTemoins::pour($fournisseur);
         $empreinte = EmpreinteTemoin::pourDecision($adresse);
-        if ($empreinte === null || filter_var($adresse, FILTER_VALIDATE_EMAIL) === false || $motDePasse === '') {
+        $humaine = HotesTemoins::lectureHumaine($fournisseur);
+        if ($empreinte === null || filter_var($adresse, FILTER_VALIDATE_EMAIL) === false || (! $humaine && $motDePasse === '')) {
             throw new InvalidArgumentException('Accès refusé : adresse ou mot de passe invalide.');
         }
-        $identifiant = Crypt::encryptString(json_encode(['adresse' => EmpreinteTemoin::normaliser($adresse), 'mot_de_passe' => $motDePasse], JSON_THROW_ON_ERROR));
+        $contenu = ['adresse' => EmpreinteTemoin::normaliser($adresse)];
+        if (! $humaine) {
+            $contenu['mot_de_passe'] = $motDePasse;
+        }
+        $identifiant = Crypt::encryptString(json_encode($contenu, JSON_THROW_ON_ERROR));
         WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins_acces')->insert([
             'workspace_id' => $ws,
             'empreinte_temoin' => $empreinte,
@@ -67,7 +75,12 @@ final class DepotAccesTemoins
             $vus[$l->empreinte_temoin] = true;
             try {
                 $d = json_decode(Crypt::decryptString((string) $l->identifiant_chiffre), true, 4, JSON_THROW_ON_ERROR);
-                $sortie[] = new AccesTemoin($ws, (string) $l->fournisseur, (string) $l->hote, (string) $d['adresse'], (string) $d['mot_de_passe'], (string) $l->empreinte_temoin);
+                $humaine = HotesTemoins::lectureHumaine((string) $l->fournisseur);
+                $motDePasse = $humaine ? '' : (string) $d['mot_de_passe']; // un ancien mot de passe Microsoft n'est pas repris
+                if (! $humaine && $motDePasse === '') {
+                    throw new RuntimeException('Mot de passe absent.');
+                }
+                $sortie[] = new AccesTemoin($ws, (string) $l->fournisseur, (string) $l->hote, (string) $d['adresse'], $motDePasse, (string) $l->empreinte_temoin);
             } catch (Throwable $e) {
                 $illisibles++;
                 Log::error('[ENVOI] accès de témoin illisible.', ['exception' => $e::class, 'fournisseur' => (string) $l->fournisseur]);

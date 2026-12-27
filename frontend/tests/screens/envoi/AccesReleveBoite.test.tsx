@@ -71,4 +71,31 @@ describe('AccesReleveBoite', () => {
     await u.click(await screen.findByRole('button', { name: 'Saisir l’accès de relève' }));
     expect(await screen.findByRole('button', { name: 'Enregistrer l’accès' })).toBeDisabled();
   });
+
+  it('liste les services par leur nom, sans Microsoft, et envoie l’hôte choisi', async () => {
+    const u = userEvent.setup();
+    const corps = await monter(['users.manage', 'workspaces.manage']);
+    await remplir(u);
+    const noms = screen.getAllByRole('option').map((o) => o.textContent);
+    expect(noms).toHaveLength(10);
+    expect(noms).toContain('Gmail (imap.gmail.com)');
+    expect(noms).toContain('Infomaniak (mail.infomaniak.com)');
+    expect(noms.join(' ')).not.toMatch(/outlook|office365|Microsoft/i);
+    await u.selectOptions(screen.getByLabelText('Serveur de relève'), 'imappro.zoho.eu');
+    await u.click(screen.getByRole('button', { name: 'Enregistrer l’accès' }));
+    await screen.findByText(/Accès de relève enregistré/);
+    expect(corps).toMatchObject([{ hote: 'imappro.zoho.eu' }]);
+  });
+
+  it('Gmail et Yahoo demandent un « mot de passe d’application », pas les autres', async () => {
+    const u = userEvent.setup();
+    await monter(['users.manage', 'workspaces.manage']);
+    await remplir(u);
+    const choix = screen.getByLabelText('Serveur de relève');
+    expect(screen.getByText(/mot de passe d’application/)).toBeInTheDocument();
+    await u.selectOptions(choix, 'imap.mail.yahoo.com');
+    expect(screen.getByText(/mot de passe d’application/)).toBeInTheDocument();
+    await u.selectOptions(choix, 'imap.orange.fr');
+    expect(screen.queryByText(/mot de passe d’application/)).toBeNull();
+  });
 });

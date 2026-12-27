@@ -51,7 +51,9 @@ function dalPreparer(string $lecture, string $adresse): Closure
     $dEntreprise = $lecture === 'file, adresse de l’entreprise';
     $entreprise = B::fiche($ws, ($lecture === 'campagne' ? O::fiche($ws, ['siren' => O::siren()]) : [])
         + ['siren' => (string) ++$n, 'legal_form' => '5710', 'email_generic' => $dEntreprise ? $adresse : null]);
-    $contact = B::contact($ws, $entreprise, ['email' => $dEntreprise ? null : $adresse, 'phone' => '+33199000071', 'discovery_source' => 'annuaire-entreprises', 'sources' => '["annuaire-entreprises"]', 'created_at' => now()->subDays(60)]);
+    $contact = B::contact($ws, $entreprise, ['email' => $dEntreprise ? null : $adresse, 'phone' => '+33199000071', 'discovery_source' => 'annuaire-entreprises', 'sources' => '["annuaire-entreprises"]',
+        // Campagne : collectée depuis moins de 30 jours, sinon elle attendrait l'information (art. 14) et ne serait pas lue ici.
+        'created_at' => now()->subDays($lecture === 'campagne' ? 10 : 60)]);
     $inserer = static fn (string $table, array $ligne): mixed => B::dans($ws, fn () => DB::table($table)->insert($ligne + ['workspace_id' => $ws]));
     $id = (string) Str::uuid();
 

@@ -1,11 +1,14 @@
 <?php
 
+use App\Envoi\Temoins\AccesTemoin;
 use App\Envoi\Temoins\DepotAccesTemoins;
 use App\Envoi\Temoins\HotesTemoins;
+use App\Envoi\Temoins\LecteurIndesirablesWebklex;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -117,3 +120,93 @@ test('aucune route ne pose d’accès', function () {
         expect($route->uri())->not->toContain('temoins-acces')->and($route->uri())->not->toContain('temoins-releve');
     }
 });
+
+// ── T1 : Microsoft en lecture humaine ─────────────────────────────────────────
+
+test('mode de lecture codé : les deux Microsoft en lecture humaine, les quatre autres automatique', function () {
+    expect(array_map(static fn (array $f): string => $f['lecture'], HotesTemoins::LISTE))->toBe([
+        'gmail' => 'automatique', 'google_workspace' => 'automatique', 'outlook_com' => 'humaine',
+        'microsoft_365' => 'humaine', 'yahoo' => 'automatique', 'orange' => 'automatique',
+    ]);
+});
+
+/** Une seule ligne sur l'entrée standard : l'adresse. */
+function poserAdresseSeuleT1(string $ws, string $fournisseur, string $adresse, string $suite = ''): int
+{
+    $flux = fopen('php://memory', 'r+');
+    fwrite($flux, $adresse . "\n" . $suite);
+    rewind($flux);
+    app()->instance('envoi.flux_entree', $flux);
+    try {
+        return Artisan::call('envoi:temoins-acces', ['workspace' => $ws, 'fournisseur' => $fournisseur, '--no-interaction' => true]);
+    } finally {
+        app()->forgetInstance('envoi.flux_entree');
+        fclose($flux);
+    }
+}
+
+/** Ce qui est réellement chiffré en base (dernière ligne). */
+function identifiantT1(string $ws): array
+{
+    $ligne = WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins_acces')->orderByDesc('id')->first());
+
+    return json_decode(Crypt::decryptString($ligne->identifiant_chiffre), true);
+}
+
+test('Microsoft : l’adresse seule suffit, aucun mot de passe n’est gardé, rien de sensible en sortie', function (string $fournisseur) {
+    $ws = espaceR16();
+    Log::spy();
+    expect(poserAdresseSeuleT1($ws, $fournisseur, 'Alice@exemple.test', "mdp-en-trop\n"))->toBe(0);
+    expect(Artisan::output())->not->toContain('alice')->not->toContain('exemple.test')->not->toContain('mdp-en-trop');
+    expect(identifiantT1($ws))->toBe(['adresse' => 'alice@exemple.test']);
+    $acces = app(DepotAccesTemoins::class)->lister($ws);
+    expect($acces)->toHaveCount(1)->and($acces[0]->adresse)->toBe('alice@exemple.test')->and($acces[0]->motDePasse)->toBe('');
+    Log::shouldNotHaveReceived('error');
+})->with(['outlook_com', 'microsoft_365']);
+
+test('les quatre autres : l’adresse seule est refusée, rien n’est écrit', function (string $fournisseur) {
+    $ws = espaceR16();
+    expect(poserAdresseSeuleT1($ws, $fournisseur, 'alice@exemple.test'))->toBe(1);
+    expect(Artisan::output())->not->toContain('alice')->not->toContain('exemple.test');
+    expect(fn () => app(DepotAccesTemoins::class)->poser($ws, $fournisseur, 'alice@exemple.test'))->toThrow(InvalidArgumentException::class);
+    expect(WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins_acces')->count()))->toBe(0);
+})->with(['gmail', 'google_workspace', 'yahoo', 'orange']);
+
+test('une ligne sans mot de passe reste illisible pour une lecture automatique', function () {
+    $ws = espaceR16();
+    Log::spy();
+    WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins_acces')->insert([
+        'workspace_id' => $ws, 'empreinte_temoin' => str_repeat('b', 64), 'fournisseur' => 'gmail', 'hote' => 'imap.gmail.com',
+        'identifiant_chiffre' => Crypt::encryptString(json_encode(['adresse' => 'a@exemple.test', 'mot_de_passe' => ''])),
+    ]));
+    expect(app(DepotAccesTemoins::class)->listerAvecPannes($ws))->toBe(['acces' => [], 'illisibles' => 1]);
+});
+
+/** Ligne déposée avant T1 : adresse ET mot de passe chiffrés, toujours en base. */
+function ancienneLigneT1(string $ws, string $fournisseur): void
+{
+    WorkspaceContext::run($ws, fn () => DB::table('envoi_temoins_acces')->insert([
+        'workspace_id' => $ws, 'empreinte_temoin' => str_repeat('c', 64), 'fournisseur' => $fournisseur, 'hote' => 'outlook.office365.com',
+        'identifiant_chiffre' => Crypt::encryptString(json_encode(['adresse' => 'a@exemple.test', 'mot_de_passe' => 'ancien-mot-de-passe'])),
+    ]));
+}
+
+test('un mot de passe Microsoft déjà déposé reste en base mais n’est jamais repris', function (string $fournisseur) {
+    $ws = espaceR16();
+    ancienneLigneT1($ws, $fournisseur);
+    $acces = app(DepotAccesTemoins::class)->lister($ws);
+    expect($acces[0]->adresse)->toBe('a@exemple.test')->and($acces[0]->motDePasse)->toBe('')
+        ->and(identifiantT1($ws)['mot_de_passe'])->toBe('ancien-mot-de-passe');
+})->with(['outlook_com', 'microsoft_365']);
+
+test('le lecteur refuse un témoin Microsoft sans ouvrir aucune connexion', function (string $fournisseur) {
+    $ouvertures = 0;
+    $lecteur = new LecteurIndesirablesWebklex(function () use (&$ouvertures) {
+        $ouvertures++;
+        throw new RuntimeException('Aucune connexion attendue.');
+    });
+    $acces = new AccesTemoin((string) Str::uuid(), $fournisseur, 'outlook.office365.com', 'a@exemple.test', 'ancien-mot-de-passe', str_repeat('d', 64));
+    expect(fn () => $lecteur->messageIdsEnIndesirables($acces, new DateTimeImmutable('-1 day')))
+        ->toThrow(RuntimeException::class, 'aucune lecture automatique');
+    expect($ouvertures)->toBe(0);
+})->with(['outlook_com', 'microsoft_365']);

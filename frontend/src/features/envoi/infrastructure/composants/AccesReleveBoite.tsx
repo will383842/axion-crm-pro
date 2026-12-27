@@ -9,7 +9,25 @@ import { Button, Modal, useFermetureRetenue } from '@/components/ui';
 import { api, GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { BOUTON_TACTILE, ChampChoix, ChampTexte, MessageErreur, MessageSucces } from './Formulaire';
 
-export const HOTES_IMAP = ['imap.gmail.com', 'imap.mail.yahoo.com', 'imap.orange.fr', 'outlook.office365.com'] as const;
+/** Liste fermée, identique à `HotesImapBoites::PROPOSES` (un essai PHP le vérifie). */
+export const HOTES_IMAP = [
+  { hote: 'imap.gmail.com', nom: 'Gmail' },
+  { hote: 'imap.mail.yahoo.com', nom: 'Yahoo Mail' },
+  { hote: 'imap.orange.fr', nom: 'Orange' },
+  { hote: 'imap.mail.ovh.net', nom: 'OVHcloud' },
+  { hote: 'ssl0.ovh.net', nom: 'OVHcloud, autre serveur' },
+  { hote: 'imap.zoho.com', nom: 'Zoho .com, adresse Zoho' },
+  { hote: 'imappro.zoho.com', nom: 'Zoho .com, domaine professionnel' },
+  { hote: 'imap.zoho.eu', nom: 'Zoho Europe, adresse Zoho' },
+  { hote: 'imappro.zoho.eu', nom: 'Zoho Europe, domaine professionnel' },
+  { hote: 'mail.infomaniak.com', nom: 'Infomaniak' },
+] as const;
+type HoteImap = (typeof HOTES_IMAP)[number]['hote'];
+/** Services qui refusent le mot de passe habituel du compte. */
+const AIDE_MOT_DE_PASSE: Partial<Record<HoteImap, string>> = {
+  'imap.gmail.com': 'Gmail demande un « mot de passe d’application », créé dans la sécurité du compte : le mot de passe habituel est refusé.',
+  'imap.mail.yahoo.com': 'Yahoo demande un « mot de passe d’application », créé dans la sécurité du compte : le mot de passe habituel est refusé.',
+};
 export const MESSAGE_ACCES_POSE = 'Accès de relève enregistré. Le mot de passe n’est plus affiché.';
 
 function message(erreur: unknown): string {
@@ -23,7 +41,7 @@ function message(erreur: unknown): string {
 }
 
 function Formulaire({ boiteId, fermer }: { boiteId: string; fermer: () => void }) {
-  const [hote, setHote] = useState<(typeof HOTES_IMAP)[number]>(HOTES_IMAP[0]);
+  const [hote, setHote] = useState<HoteImap>(HOTES_IMAP[0].hote);
   const [identifiant, setIdentifiant] = useState('');
   const [secret, setSecret] = useState('');
   const [occupe, setOccupe] = useState(false);
@@ -53,9 +71,10 @@ function Formulaire({ boiteId, fermer }: { boiteId: string; fermer: () => void }
     <Modal open onClose={retenue.fermer} title="Accès de relève" description="Sert à lire les réponses de cette boîte. Le secret s’enregistre sans jamais être relu ni affiché.">
     <form className="space-y-3" onSubmit={(e) => { void envoyer(e); }} autoComplete="off">
       <fieldset disabled={occupe} className="min-w-0 space-y-3">
-      <ChampChoix label="Serveur de relève" value={hote} onChange={(e) => setHote(e.target.value as (typeof HOTES_IMAP)[number])}>
-        {HOTES_IMAP.map((h) => <option key={h} value={h}>{h}</option>)}
+      <ChampChoix label="Serveur de relève" value={hote} onChange={(e) => setHote(e.target.value as HoteImap)}>
+        {HOTES_IMAP.map((h) => <option key={h.hote} value={h.hote}>{`${h.nom} (${h.hote})`}</option>)}
       </ChampChoix>
+      {AIDE_MOT_DE_PASSE[hote] ? <p className="text-sm text-slate-600">{AIDE_MOT_DE_PASSE[hote]}</p> : null}
       <ChampTexte label="Identifiant de relève" type="email" value={identifiant} onChange={(e) => setIdentifiant(e.target.value)} autoComplete="off" />
       <ChampTexte label="Mot de passe de relève" type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" />
       </fieldset>

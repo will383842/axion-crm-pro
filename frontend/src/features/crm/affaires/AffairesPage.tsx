@@ -8,7 +8,7 @@
  * est affiché ; la chance de réussite et la signature prévue sont sur la carte.
  */
 import { toast } from 'sonner';
-import { useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Briefcase, CalendarClock, CheckCheck, TrendingUp } from 'lucide-react';
 import { Button, Card, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton, SiDroit, useFermetureRetenue } from '@/components/ui';
@@ -23,7 +23,18 @@ import { PageEnAttente } from '@/features/socle/PageEnAttente';
 
 const CLASSE_CHAMP = 'h-11 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm md:h-9';
 
-function CarteAffaire({ affaire, onDeplacer }: { affaire: Affaire; onDeplacer: (affaire: Affaire, etape: EtapeAffaire) => void }) {
+/** La carte déplacée change de colonne (donc de nœud) : sa liste reprend le focus à l'arrivée. */
+type Suivi = RefObject<{ id: string; etape: EtapeAffaire } | null>;
+
+function CarteAffaire({ affaire, suivi, onDeplacer }: { affaire: Affaire; suivi: Suivi; onDeplacer: (affaire: Affaire, etape: EtapeAffaire) => void }) {
+  const [choix, setChoix] = useState<EtapeAffaire | ''>('');
+  const liste = useRef<HTMLSelectElement>(null);
+  useEffect(() => {
+    if (suivi.current?.id !== affaire.id || suivi.current.etape !== affaire.etape) return;
+    // La fenêtre « Perdu » encore ouverte garde son focus : elle le rend ensuite, ce qu'on rattrape après elle.
+    const attente = window.setTimeout(() => { suivi.current = null; liste.current?.focus(); });
+    return () => window.clearTimeout(attente);
+  }, [affaire.id, affaire.etape, suivi]);
   return (
     <li className="flex flex-col gap-2 rounded-xl bg-white p-3 ring-1 ring-slate-200/70 shadow-[var(--shadow-card)]">
       {affaire.entreprise_id !== null ? (
@@ -55,13 +66,14 @@ function CarteAffaire({ affaire, onDeplacer }: { affaire: Affaire; onDeplacer: (
         <p className="text-xs text-rose-700">Raison : {affaire.raison_perte}</p>
       ) : null}
       <SiDroit droit="modifier">
+      {/* Choisir ne déplace rien : au clavier, une flèche ne fait que parcourir la liste. */}
+      <div className="flex gap-2">
       <select
+        ref={liste}
         aria-label={`Déplacer ${affaire.entreprise} vers…`}
         className={CLASSE_CHAMP}
-        value=""
-        onChange={(e) => {
-          if (e.target.value !== '') onDeplacer(affaire, e.target.value as EtapeAffaire);
-        }}
+        value={choix}
+        onChange={(e) => setChoix(e.target.value as EtapeAffaire | '')}
       >
         <option value="">Déplacer vers…</option>
         {ETAPES.filter((e) => e.valeur !== affaire.etape).map((e) => (
@@ -70,12 +82,24 @@ function CarteAffaire({ affaire, onDeplacer }: { affaire: Affaire; onDeplacer: (
           </option>
         ))}
       </select>
+      <Button
+        type="button"
+        variant="secondary"
+        size="sm"
+        className="h-11 md:h-9"
+        aria-label={`Déplacer ${affaire.entreprise}`}
+        disabled={choix === ''}
+        onClick={() => { if (choix !== '') onDeplacer(affaire, choix); }}
+      >
+        Déplacer
+      </Button>
+      </div>
       </SiDroit>
     </li>
   );
 }
 
-function FenetreRaison({ affaire, onFermer }: { affaire: Affaire | null; onFermer: () => void }) {
+function FenetreRaison({ affaire, suivi, onFermer }: { affaire: Affaire | null; suivi: Suivi; onFermer: () => void }) {
   const deplacer = useDeplacerAffaire();
   const [raison, setRaison] = useState('');
   function fermer() {
@@ -109,7 +133,9 @@ function FenetreRaison({ affaire, onFermer }: { affaire: Affaire | null; onFerme
             variant="destructive"
             disabled={raison === '' || deplacer.isPending}
             onClick={() => {
-              if (affaire) deplacer.mutate({ id: affaire.id, etape: 'perdu', raison_perte: raison }, { onSuccess: fermer });
+              if (!affaire) return;
+              suivi.current = { id: affaire.id, etape: 'perdu' };
+              deplacer.mutate({ id: affaire.id, etape: 'perdu', raison_perte: raison }, { onSuccess: fermer });
             }}
           >
             Confirmer la perte
@@ -126,9 +152,14 @@ function AffairesPageDemo() {
   const deplacer = useDeplacerAffaire((e) => toast.error(reponsePerdue(e) ? `${GESTE_PERDU} Regardez où se trouve l’affaire avant de recommencer.` : 'L’affaire n’a pas été déplacée.'));
   const [aPerdre, setAPerdre] = useState<Affaire | null>(null);
 
+  const suivi = useRef<{ id: string; etape: EtapeAffaire } | null>(null);
+
   function onDeplacer(affaire: Affaire, etape: EtapeAffaire) {
-    if (etape === 'perdu') setAPerdre(affaire);
-    else deplacer.mutate({ id: affaire.id, etape });
+    if (etape === 'perdu') { setAPerdre(affaire); return; }
+    // Deux clics pendant l'envoi ne font qu'un déplacement.
+    if (deplacer.isPending && deplacer.variables?.id === affaire.id) return;
+    suivi.current = { id: affaire.id, etape };
+    deplacer.mutate({ id: affaire.id, etape });
   }
 
   const resume = data ? resumer(data.data, data.aujourdhui) : null;
@@ -186,7 +217,7 @@ function AffairesPageDemo() {
                   </div>
                   <ul className="flex flex-col gap-3">
                     {cartes.map((a) => (
-                      <CarteAffaire key={a.id} affaire={a} onDeplacer={onDeplacer} />
+                      <CarteAffaire key={a.id} affaire={a} suivi={suivi} onDeplacer={onDeplacer} />
                     ))}
                   </ul>
                 </section>
@@ -196,7 +227,7 @@ function AffairesPageDemo() {
         </>
       ) : null}
 
-      <FenetreRaison affaire={aPerdre} onFermer={() => setAPerdre(null)} />
+      <FenetreRaison affaire={aPerdre} suivi={suivi} onFermer={() => setAPerdre(null)} />
     </div>
   );
 }

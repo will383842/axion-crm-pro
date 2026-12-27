@@ -30,13 +30,19 @@ class EnvoiBoiteSecret extends Command
 
             return self::FAILURE;
         }
-        if (! HotesImapBoites::hoteAutorise($hote)) {
-            $this->error('Hôte refusé. Valeurs permises : ' . implode(', ', HotesImapBoites::LISTE) . '.');
+        $retirer = (bool) $this->option('retirer'); // un accès déjà posé se retire quel que soit son hôte admis
+        if (! $retirer && $hote === HotesImapBoites::HOTE_MICROSOFT) {
+            $this->error(HotesImapBoites::REFUS_MICROSOFT);
+
+            return self::FAILURE;
+        }
+        if ($retirer ? ! HotesImapBoites::hoteAutorise($hote) : ! HotesImapBoites::hotePropose($hote)) {
+            $this->error('Hôte refusé. Valeurs permises : ' . implode(', ', HotesImapBoites::PROPOSES) . '.');
 
             return self::FAILURE;
         }
         try {
-            if ($this->option('retirer')) {
+            if ($retirer) {
                 $depot->retirer($workspace, $boite);
                 $this->info('Accès retiré (nouvelle ligne inactive, sans secret).');
 

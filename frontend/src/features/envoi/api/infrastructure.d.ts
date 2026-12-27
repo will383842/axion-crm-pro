@@ -558,7 +558,7 @@ export interface components {
         /** @description Accès de relève d'une boîte. Écriture seule ; le mot de passe n'est jamais relu. */
         AccesImapBoite: {
             /** @enum {string} */
-            hote: "imap.gmail.com" | "imap.mail.yahoo.com" | "imap.orange.fr" | "outlook.office365.com";
+            hote: "imap.gmail.com" | "imap.mail.yahoo.com" | "imap.orange.fr" | "imap.mail.ovh.net" | "ssl0.ovh.net" | "imap.zoho.com" | "imappro.zoho.com" | "imap.zoho.eu" | "imappro.zoho.eu" | "mail.infomaniak.com";
             /** Format: email */
             identifiant: string;
             /** @enum {integer} */

@@ -12,12 +12,15 @@ use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Origines\RequetesOrigines;
+use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Envoi\Gardes\AdressesClientes;
 use App\Envoi\Gardes\EnvoiAutorise;
+use App\Envoi\Information\EligibiliteInformation;
 use App\Services\Audiences\SuiviCalcul;
 use App\Socle\Espace\FonctionsEspace;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
+use DateTimeImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
@@ -56,8 +59,11 @@ final class SelectionDestinataires
     /** Ni étiquette d'un segment connu, ni entreprise ordinaire. */
     public const HORS_SEGMENT = 'hors_segment';
 
+    /** La porte refuserait : une information (art. 14) reste due, ou date de moins de 15 jours. */
+    public const INFORMATION_A_DONNER = 'information_a_donner';
+
     public const MOTIFS = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', 'doublon',
-        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', 'hors_reseau'];
+        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, self::INFORMATION_A_DONNER, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', 'hors_reseau'];
 
     public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', 'doublon', DementiPresentation::MOTIF]; // ordre strict
 
@@ -305,7 +311,7 @@ final class SelectionDestinataires
             $motifs = [];
             $actifs = []; // éléments de « Exclure aussi » qui écartent, seuls, une adresse de cette unité
             foreach ($u['candidats'] as $c) {
-                $m = $this->motifPrioritaire($c, $u, $ex, isset($opposes[$c['contact_id']])) ?? self::motifSegment($c, $ex) ?? ($c['exclu'] !== [] ? 'saisies' : null);
+                $m = $this->motifPrioritaire($c, $u, $ex, isset($opposes[$c['contact_id']])) ?? self::motifSegment($c, $ex) ?? ($c['exclu'] !== [] ? 'saisies' : null) ?? self::motifInformation($c, $ex);
                 foreach ($m === 'saisies' ? $c['exclu'] : [] as $i) {
                     $actifs[(int) $i] = true;
                 }
@@ -547,7 +553,8 @@ final class SelectionDestinataires
             ?? self::motifSegment($c, $ex)
             ?? ($c['exclu'] !== [] ? 'saisies' : null)
             ?? (($ex['repli_passe'][$c['entreprise_id']] ?? false) ? 'deja_en_sequence' : null)
-            ?? (($ex['partagees'][QualificationEmail::normaliser($c['email'])] ?? false) ? 'sans_contact' : null);
+            ?? (($ex['partagees'][QualificationEmail::normaliser($c['email'])] ?? false) ? 'sans_contact' : null)
+            ?? self::motifInformation($c, $ex);
     }
 
     /**
@@ -568,10 +575,21 @@ final class SelectionDestinataires
         return $ex['entreprises_ouvert'] ? null : self::SEGMENT_FERME;
     }
 
+    /**
+     * Jugé en DERNIER : ne change le motif d'aucune fiche déjà écartée, seulement de celles qui auraient été retenues.
+     *
+     * @param  array<string, mixed>  $c
+     * @param  array<string, mixed>  $ex
+     */
+    private static function motifInformation(array $c, array $ex): ?string
+    {
+        return isset($ex['a_informer'][$c['contact_id']]) ? self::INFORMATION_A_DONNER : null;
+    }
+
     /** @param list<string> $motifs non vide */
     private static function plusPrioritaire(array $motifs): string
     {
-        foreach ([...self::PRIORITE, self::SEGMENT_FERME] as $motif) {
+        foreach ([...self::PRIORITE, self::SEGMENT_FERME, self::INFORMATION_A_DONNER] as $motif) {
             if (in_array($motif, $motifs, true)) {
                 return $motif;
             }
@@ -724,6 +742,8 @@ final class SelectionDestinataires
             // Réglage lu seulement s'il y a une entreprise ordinaire à juger.
             $entreprisesOuvert = $ordinaires !== [] && FonctionsEspace::ouverte($ws, 'segment.' . Segments::ENTREPRISES);
 
+            $aInformer = $this->aInformer($ws, $candidats);
+
             $seqContacts = $this->inscrits('contact_id', $ws, $contacts, 'bigint');
             $seqEmpreintes = $this->inscrits('empreinte_adresse', $ws, $empreintes, 'text');
             $seqEntreprises = $this->inscrits('entreprise_id', $ws, array_values(array_unique($idsEntreprises)), 'bigint');
@@ -750,7 +770,42 @@ final class SelectionDestinataires
         return ['opposee' => $opposee, 'entreprise_opposee' => $entrepriseOpposee, 'rgpd' => $rgpd, 'console' => $console, 'clientes' => $clientes, 'ne_pas_demarcher' => $nePasDemarcher,
             'seq_contacts' => $seqContacts, 'seq_empreintes' => $seqEmpreintes, 'seq_entreprises' => $seqEntreprises,
             'repli_passe' => $replisPasses, 'partagees' => $partagees,
-            'ordinaires' => $ordinaires, 'segmentees' => $segmentees, 'entreprises_ouvert' => $entreprisesOuvert];
+            'ordinaires' => $ordinaires, 'segmentees' => $segmentees, 'entreprises_ouvert' => $entreprisesOuvert, 'a_informer' => $aInformer];
+    }
+
+    /**
+     * Contacts que la porte refuserait au titre de l'art. 14 : mêmes faits que `LecteurFicheDb` (dates du CONTACT ; « transmis par
+     * un tiers et jamais informé » sur toute fiche portant l'adresse) et mêmes calculs que `EnvoiAutorise`.
+     *
+     * @param  array<int, array<string, mixed>>  $candidats  contact_id => candidat
+     * @return array<int, true>
+     */
+    private function aInformer(string $ws, array $candidats): array
+    {
+        if ($candidats === []) {
+            return [];
+        }
+        $adresses = array_map(static fn (array $c): string => QualificationEmail::normaliser($c['email']), $candidats);
+        $tiers = [];
+        foreach (DB::select(
+            'SELECT DISTINCT c.email::text AS adresse FROM contacts c JOIN companies o ON o.id = c.company_id AND o.workspace_id = c.workspace_id
+              WHERE c.workspace_id = ? AND c.deleted_at IS NULL AND c.first_info_at IS NULL AND c.email = ANY(?::citext[]) AND ' . ProvenanceTiers::transmisSql('c'),
+            [$ws, self::tableau(array_values(array_unique($adresses)))],
+        ) as $r) {
+            $tiers[mb_strtolower((string) $r->adresse)] = true;
+        }
+        $maintenant = DateTimeImmutable::createFromInterface(now());
+        $date = static fn (mixed $v): ?DateTimeImmutable => $v === null ? null : new DateTimeImmutable((string) $v);
+        $sortie = [];
+        foreach (DB::select('SELECT id, created_at, first_info_at FROM contacts WHERE workspace_id = ? AND id = ANY(?::bigint[])', [$ws, self::tableau(array_keys($candidats))]) as $l) {
+            $id = (int) $l->id;
+            if (EnvoiAutorise::attenteArt14($date($l->created_at), $date($l->first_info_at), isset($tiers[mb_strtolower($adresses[$id])]), $maintenant) !== null
+                || app(EligibiliteInformation::class)->informationRecente($candidats[$id]['email'], $maintenant)) {
+                $sortie[$id] = true;
+            }
+        }
+
+        return $sortie;
     }
 
     /**

@@ -19,6 +19,7 @@ use Throwable;
  * (le témoin lui-même), puis ouvre la pause vers son fournisseur ({@see GardeChauffe::indesirableChezTemoin}) et écrit une
  * journée `releve_auto`. UN CONSTAT PEUT FREINER, JAMAIS LIBÉRER : on n'écrit jamais « inbox » ni « absent » (le dossier
  * principal n'est pas lu), donc rien ici ne peut faire passer `auto.temoins_3_jours`. Un message d'un tiers n'est jamais compté.
+ * Les témoins en lecture humaine ({@see HotesTemoins::lectureHumaine}) sont sautés.
  */
 final class ReleveTemoins
 {
@@ -80,6 +81,9 @@ final class ReleveTemoins
         $liste = $this->acces->listerAvecPannes($ws);
         $bilan['pannes'] += $liste['illisibles']; // une ligne illisible = une panne, les autres lignes continuent
         foreach ($liste['acces'] as $acces) {
+            if (HotesTemoins::lectureHumaine($acces->fournisseur)) {
+                continue; // aucune lecture automatique : constat humain (`envoi:temoins-journee`), ni compte ni panne
+            }
             $bilan['temoins']++;
             try {
                 $ids = $this->lecteur->messageIdsEnIndesirables($acces, $depuis);

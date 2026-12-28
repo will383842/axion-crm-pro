@@ -7,6 +7,7 @@ use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Referentiels\Classement;
 use App\Crm\Relations\PromotionRelation;
 use App\Crm\Rgpd\MiseAEcart;
+use App\Crm\Rgpd\PreuveNumeros;
 use App\Crm\Taxonomy;
 use App\Jobs\FermerNumerosJob;
 use App\Support\WorkspaceContext;
@@ -97,13 +98,15 @@ final class SiteSyncIngestService
         $opposee = $this->adresseOpposee($event, $universe);
         $opposee === null || EmpreinteTelephone::exigerCle(); // absente, aucun numéro ne se fermerait : l'erreur remonte, rien n'est écrit, le site renverra
 
-        $resultat = WorkspaceContext::run(
-            $workspaceId,
-            fn (): IngestOutcome => DB::transaction(fn (): IngestOutcome => $this->apply($event, $universe, $workspaceId)),
-        );
+        [$resultat, $trace] = WorkspaceContext::run($workspaceId, fn (): array => DB::transaction(fn (): array => [
+            $this->apply($event, $universe, $workspaceId),
+            $opposee === null ? null : PreuveNumeros::demander($workspaceId, $event), // tâche perdue par la file : la reprise quotidienne le verra
+        ]));
         // L'adresse est opposée et validée. Ses numéros se ferment dans une tâche : leur recherche est trop longue pour la réponse. Un message déjà reçu la
         // redemande aussi : si la file ne l'a pas prise, l'erreur remonte, le site renvoie, et rien n'est perdu.
-        $opposee === null || dispatch((new FermerNumerosJob($opposee))->pourEspace($workspaceId));
+        if ($opposee !== null && $trace !== null) {
+            dispatch((new FermerNumerosJob($opposee))->pourEspace($workspaceId)->pourTrace($trace));
+        }
 
         return $resultat;
     }

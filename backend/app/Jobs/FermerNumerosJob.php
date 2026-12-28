@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
+use App\Crm\Rgpd\PreuveNumeros;
 use App\Exceptions\ErreurDeLaBase;
 use App\Jobs\Concerns\RunsInWorkspace;
 use App\Services\Rgpd\GdprErasureService;
@@ -11,9 +12,9 @@ use App\Support\CodeErreurSql;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use PDOException;
 use Throwable;
 
 /**
@@ -30,7 +31,17 @@ class FermerNumerosJob implements ShouldBeEncrypted, ShouldQueue
 
     public int $timeout = 540;
 
+    /** L'activité de l'opposition, où s'écrit la preuve ({@see PreuveNumeros}). Déclarée, non promue : une tâche mise en file avant elle reste lisible. */
+    public ?int $trace = null;
+
     public function __construct(public readonly string $email) {}
+
+    public function pourTrace(int $activite): static
+    {
+        $this->trace = $activite;
+
+        return $this;
+    }
 
     /** @return list<int> */
     public function backoff(): array
@@ -42,8 +53,11 @@ class FermerNumerosJob implements ShouldBeEncrypted, ShouldQueue
     {
         EmpreinteTelephone::exigerCle(); // absente, rien ne s'inscrirait : la tâche échoue, et se verra
         try {
-            $this->inWorkspace($this->espaceDuJob(), fn () => $oppositions->opposerDepuisLeSite($this->email));
-        } catch (QueryException $e) { // son message cite l'adresse, et `failed_jobs` le garderait
+            $this->inWorkspace($this->espaceDuJob(), function () use ($oppositions): void {
+                $oppositions->opposerDepuisLeSite($this->email);
+                $this->trace === null || PreuveNumeros::prouver((string) $this->espaceDuJob(), $this->trace);
+            });
+        } catch (PDOException $e) { // `QueryException` et `DeadlockException` comprises : leur message cite l'adresse, et `failed_jobs` le garderait
             throw new ErreurDeLaBase('Opposition du site : numéros non fermés (' . $e::class . ').', CodeErreurSql::de($e));
         }
     }
@@ -53,8 +67,8 @@ class FermerNumerosJob implements ShouldBeEncrypted, ShouldQueue
     {
         app(Alerte::class)->envoyer(
             'Opposition du site : numéros de téléphone non fermés',
-            'L’adresse de la personne est bien opposée, mais ses numéros n’ont pas pu être fermés. Il faut relancer la tâche en échec.',
-            contexte: ['workspace_id' => $this->espaceDuJob(), 'empreinte' => substr(hash('sha256', $this->email), 0, 12), 'exception' => $erreur === null ? null : $erreur::class],
+            'L’adresse de la personne est bien opposée, mais ses numéros n’ont pas pu être fermés. Une ou plusieurs tâches sont en échec : il faut toutes les relancer.',
+            contexte: ['workspace_id' => $this->espaceDuJob(), 'tache' => $this->job?->uuid(), 'activite' => $this->trace, 'exception' => $erreur === null ? null : $erreur::class],
         );
     }
 }

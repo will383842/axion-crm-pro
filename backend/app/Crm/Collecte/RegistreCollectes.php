@@ -223,6 +223,7 @@ final class RegistreCollectes
         'crm:flush-outbound' => 'envoi sortant, pas une collecte',
         'crm:joignabilite:calculer' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:mesure-base-legale' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:oppositions:reprendre-numeros' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'crm:outbound-rattraper' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'crm:personnes-depuis-arbitrage' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:personnes-depuis-demandes' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',

@@ -80,9 +80,11 @@ function FenetreAjoutOutil({ onFermer }: { onFermer: () => void }) {
   const client = useQueryClient();
   const uneFois = useUneFois();
   const ajout = useMutation({
-    mutationFn: async () => (await api.post<{ data: { id: number } }>('/ai-act/register', saisie)).data,
-    onSuccess: () => {
-      toast.success('Outil ajouté au registre');
+    mutationFn: async () => (await api.post<{ data: { id: number } }>('/ai-act/register', saisie)).status,
+    onSuccess: (statut) => {
+      // 200 : la même entrée vient d’être enregistrée, rien n’a été ajouté.
+      if (statut === 200) toast.info('Cette entrée est déjà au registre');
+      else toast.success('Outil ajouté au registre');
       onFermer();
       void client.invalidateQueries({ queryKey: ['ai-act-register'] });
     },

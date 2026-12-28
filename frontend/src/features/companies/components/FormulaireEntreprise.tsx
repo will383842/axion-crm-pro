@@ -57,8 +57,10 @@ function Creation({ fermer }: { fermer: () => void }) {
   return (
     <Modal open onClose={retenue.fermer} title="Nouvelle entreprise" description="Le SIREN a 9 chiffres." size="sm">
       <form className="space-y-3" onSubmit={envoyer}>
+        <fieldset disabled={creer.isPending} className="min-w-0 space-y-3">
         <Saisie nom="SIREN" valeur={siren} onChange={setSiren} max={11} />
         <Saisie nom="Nom" valeur={nom} onChange={setNom} max={255} />
+        </fieldset>
         {creer.isError ? <Refus erreur={creer.error} defaut="La fiche n’a pas été créée. Réessayez." /> : null}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={retenue.fermer}>Annuler</Button>
@@ -131,6 +133,7 @@ function Modification({ lue, relue, fermer }: { lue: EntrepriseModifiable; relue
   return (
     <Modal open onClose={retenue.fermer} title="Modifier l’entreprise" size="md">
       <form className="space-y-3" onSubmit={envoyer}>
+        <fieldset disabled={enregistrer.isPending} className="min-w-0 space-y-3">
         <Saisie nom="Nom" valeur={v.denomination} onChange={poser('denomination')} max={255} />
         <Saisie nom="Site web" valeur={v.website} onChange={poser('website')} max={255} />
         <Saisie nom="Téléphone" valeur={v.phone} onChange={poser('phone')} max={32} />
@@ -145,6 +148,7 @@ function Modification({ lue, relue, fermer }: { lue: EntrepriseModifiable; relue
             <option value="gelee">Gelée</option>
           </select>
         </label>
+        </fieldset>
         {conflit ? (
           <FicheModifieeAilleurs onRecharger={() => recharger.mutate()} enCours={recharger.isPending} />
         ) : enregistrer.isError ? (

@@ -33,7 +33,7 @@ const TYPE_TONE: Record<ProxyProvider['type'], StatusTone> = {
   mobile: 'warning',
 };
 
-const GRID = 'minmax(160px,1fr) 120px 120px 110px 180px 90px';
+const GRID = 'minmax(160px,1fr) 100px 120px 120px 110px 180px 90px';
 
 export function ProxyProvidersPage() {
   const list = useQuery({
@@ -75,6 +75,7 @@ export function ProxyProvidersPage() {
             style={{ gridTemplateColumns: GRID }}
           >
             <div role="columnheader">Identifiant</div>
+            <div role="columnheader">État</div>
             <div role="columnheader">Type</div>
             <div role="columnheader">Zone</div>
             <div role="columnheader" className="text-right">Points de sortie</div>
@@ -90,6 +91,9 @@ export function ProxyProvidersPage() {
                 style={{ gridTemplateColumns: GRID }}
               >
                 <div role="cell" className="truncate font-medium text-slate-900 dark:text-white">{p.slug}</div>
+                <div role="cell">
+                  <StatusPill tone={p.enabled ? 'success' : 'neutral'}>{p.enabled ? 'Actif' : 'Arrêté'}</StatusPill>
+                </div>
                 <div role="cell">
                   <StatusPill tone={TYPE_TONE[p.type]}>{nomRelais(p.type)}</StatusPill>
                 </div>

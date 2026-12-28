@@ -60,6 +60,7 @@ final class AdresseConstruite
     /**
      * Une adresse SAISIE À LA MAIN sur une fiche : ce qu'il faut écrire dans `email_pattern`. Si l'espace ne la connaît que construite, elle le
      * reste sur la fiche qui la reçoit ; sans cela, la recopier suffirait à la faire passer pour lue, et elle partirait.
+     * Corbeille comprise : une adresse construite sur une fiche supprimée n'a pas été lue pour autant.
      */
     public static function motifDeSaisie(string $workspaceId, ?string $email): ?string
     {
@@ -67,7 +68,7 @@ final class AdresseConstruite
             return null;
         }
         $connue = DB::selectOne(
-            'SELECT 1 AS oui FROM contacts c WHERE c.workspace_id = ? AND c.deleted_at IS NULL AND c.email = ?::citext AND ' . self::jamaisLueSql('c') . ' LIMIT 1',
+            'SELECT 1 AS oui FROM contacts c WHERE c.workspace_id = ? AND c.email = ?::citext AND ' . self::jamaisLueSql('c') . ' LIMIT 1',
             [$workspaceId, trim($email)],
         );
 

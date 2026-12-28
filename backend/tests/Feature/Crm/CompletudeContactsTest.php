@@ -159,6 +159,24 @@ test('une adresse construite recopiée à la main le reste : ajout, fusion, corr
     expect($retenue((int) $libre))->toBeFalse();
 });
 
+test('une adresse construite le reste : source à la corbeille, ou remise sur la fiche pour laquelle elle a été construite', function () {
+    $retenue = fn (int $id): bool => WorkspaceContext::run($this->espace, fn (): bool => (bool) DB::table('contacts')->where('id', $id)->selectRaw(AdresseConstruite::jamaisLueSql('contacts') . ' AS r')->value('r'));
+    $jetee = 'ada.jetee@zz-prouve.example.test';
+    ccContact($this->espace, $this->fiche, 'ZZJetee', $jetee, ['email_pattern' => $jetee, 'deleted_at' => now()]);
+    $copie = $this->postJson('/api/v1/crm/contacts', ccSaisie(['email' => $jetee, 'doublon' => 'garder']))->assertCreated()->json('fiche.id');
+    expect($retenue((int) $copie))->toBeTrue();
+
+    $remise = 'ada.remise@zz-prouve.example.test';
+    $vide = ccContact($this->espace, $this->fiche, 'ZZRemise', null, ['email_pattern' => $remise]);
+    $this->postJson('/api/v1/crm/contacts', ccSaisie(['email' => $remise, 'doublon' => 'fusionner', 'fusionner_avec' => $vide]))->assertOk();
+    expect(DB::table('contacts')->where('id', $vide)->value('email'))->toBe($remise)->and($retenue($vide))->toBeTrue();
+
+    // TÉMOIN : une autre adresse donnée sur cette même fiche n'est pas retenue par l'ancien motif.
+    $autre = ccContact($this->espace, $this->fiche, 'ZZAutre', null, ['email_pattern' => 'ada.ancienne@zz-prouve.example.test']);
+    $this->postJson('/api/v1/crm/contacts', ccSaisie(['email' => 'ada.donnee@example.test', 'doublon' => 'fusionner', 'fusionner_avec' => $autre]))->assertOk();
+    expect($retenue($autre))->toBeFalse();
+});
+
 test('choisir une entreprise : un nom de deux lettres tapé en entier est proposé', function () {
     $hp = ccEntreprise($this->espace, '900000803', 'HP', 'Lyon');
     ccEntreprise($this->espace, '900000804', 'HP Conseil', 'Lyon');

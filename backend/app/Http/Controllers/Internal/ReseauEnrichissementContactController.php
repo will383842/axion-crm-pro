@@ -107,7 +107,7 @@ class ReseauEnrichissementContactController extends Controller
     /** @param  array<string, mixed>  $d  corps validé */
     private function recevoir(Request $request, array $d): JsonResponse
     {
-        $cible = DB::table('workspaces')->where('slug', (string) config('crm.ingest.business_workspace'))->value('id');
+        $cible = DB::table('workspaces')->where('slug', (string) config('crm.ingest.business_workspace'))->whereNull('deleted_at')->value('id');
         $reseau = EcartsReseauApporteur::espace();
         if (! is_string($cible) || $reseau === null) {
             return response()->json(['erreur' => 'espace_absent'], 503);

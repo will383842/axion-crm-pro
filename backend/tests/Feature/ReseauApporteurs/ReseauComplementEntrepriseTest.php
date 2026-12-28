@@ -512,3 +512,12 @@ test('UNE VALIDATION : une adresse collectée sur une fiche réécrite par l’I
     'scraped, SIRET INSEE' => ['scraped', ['siret' => '12345678900012'], false],
     'collected, sans SIRET' => ['collected', [], true],
 ]);
+
+test('espace à la corbeille : 503 espace_absent, rien n’est écrit', function (string $slug) {
+    cplEntreprise();
+    DB::table('workspaces')->where('slug', $slug)->update(['deleted_at' => now()]);
+
+    cplAppel(cplCorps())->assertStatus(503)->assertExactJson(['erreur' => 'espace_absent']);
+
+    expect(DB::table('companies')->value('phone'))->toBeNull()->and(DB::table('propositions_champs')->count())->toBe(0);
+})->with(['réseau' => ['reseau-apporteurs'], 'entreprises' => ['axion-ia']]);

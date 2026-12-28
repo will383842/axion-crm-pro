@@ -295,6 +295,18 @@ final class QuarantaineSite
     }
 
     /**
+     * Écrire `$site` sur cette fiche libérerait-il une adresse que rien ne garantit ? `liberationNonGarantie()` sur la fiche relue
+     * MAINTENANT : à appeler juste avant l'écriture, quelle que soit la méthode. Une fiche au site vidé garde sa marque `guess…`, et ses
+     * personnes la quarantaine : un autre site ne doit pas les en sortir.
+     */
+    public static function siteLibererait(int $companyId, string $site): bool
+    {
+        $f = DB::table('companies')->where('id', $companyId)->whereNull('deleted_at')->first(['website', 'website_method', 'metadata', 'email_generic', 'signals']);
+
+        return $f !== null && self::liberationNonGarantie($companyId, $f->website_method, $f->metadata, $f->email_generic, $f->signals, $f->website, $site);
+    }
+
+    /**
      * Les deux sites sont-ils sur le même domaine (égal, sous-domaine de l'un
      * ou de l'autre) ? Miroir de `memeSiteExpr()`.
      */

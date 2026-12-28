@@ -100,6 +100,9 @@ class ProspectionFindWebsites extends Command
         return $this->handleSource($finder, $naf, $espace, $dept, $limit, $batch, $retry, $shards, $shard, $dryRun);
     }
 
+    /** Sites écrits sans demander le recalcul, faute de file (`QUEUE_CONNECTION=sync`). */
+    private int $sitesSansRecalcul = 0;
+
     /**
      * Passes 1 et 2 (hors revalidation).
      */
@@ -168,6 +171,9 @@ class ProspectionFindWebsites extends Command
         $pass = $retry ? 'pass 2' : 'pass 1';
         $scope = $shards !== null ? "shard {$shard}/{$shards}" : 'dépt ' . ($dept ?: 'tous');
         $this->info("✅ Terminé ({$pass}, {$scope}) : {$processed} traités · {$found} sites trouvés ({$pct}%) · {$opposees} opposées, ni cherchées ni écrites.");
+        if ($this->sitesSansRecalcul > 0) {
+            $this->warn("Joignabilité non recalculée pour {$this->sitesSansRecalcul} fiches (aucune file ici) : lancer `crm:joignabilite:calculer` sur le serveur.");
+        }
 
         return self::SUCCESS;
     }
@@ -382,7 +388,14 @@ class ProspectionFindWebsites extends Command
                   AND c.website IS NULL
                 RETURNING c.id, c.workspace_id, c.website";
         // Un recalcul de joignabilité par lot et par espace, pour les seules fiches dont le site vient d'être écrit.
-        foreach (collect(DB::select($sql, $bindings))->whereNotNull('website')->groupBy('workspace_id') as $espace => $ecrites) {
+        $sites = collect(DB::select($sql, $bindings))->whereNotNull('website');
+        if (config('queue.default') === 'sync') {
+            // Recherche distribuée : aucune file, le calcul se jouerait ici, à travers le tunnel. La fin de la commande dit quoi lancer.
+            $this->sitesSansRecalcul += $sites->count();
+
+            return [$processed, $found];
+        }
+        foreach ($sites->groupBy('workspace_id') as $espace => $ecrites) {
             RecalculCible::fiches(array_map(intval(...), $ecrites->pluck('id')->all()), (string) $espace);
         }
 

@@ -16,6 +16,7 @@ use App\Crm\Propositions\Propositions;
 use App\Crm\Rgpd\CauseEffacement;
 use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
+use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
 use App\Models\User;
 use App\Support\ListeSuppression;
@@ -41,7 +42,8 @@ use Throwable;
  *  - COMPARER PUIS ÉCRIRE : seul un champ vide et libre est rempli. Valeur différente, champ `declared`/`manual` ou fiche
  *    protégée : PROPOSITION (`Propositions`, référence = la transmission), que le propriétaire accepte ou refuse.
  *  - Sans proposition possible (identifiants, e-mail de personne, site) : SIREN/SIRET ou e-mail différents, ou déjà portés
- *    ailleurs = refus ; site différent = laissé dans la file. Prénom et nom jamais modifiés.
+ *    ailleurs = refus ; site différent = laissé dans la file (site vide, mais adresses d'un ancien site en quarantaine : proposition).
+ *    Prénom et nom jamais modifiés.
  *  - Une COORDONNÉE fermée ne ferme pas la personne : une adresse qui a rebondi, ou un numéro que refuse un contact de l'entreprise ou l'un de ses
  *    homonymes connus par une fusion (`contacts.metadata.homonymes_fusion`), n'est ni écrite ni proposée ; le reste l'est (`permises()`).
  *  - Site : méthode `guess…`, donc non vérifié, en quarantaine (`QuarantaineSite`). E-mail : `email_status = unknown`.
@@ -767,6 +769,15 @@ final class AppliquerEnrichissement
         // Un ancien marqueur « site vérifié » ferait passer ce site pour vérifié : il reste alors dans la file.
         $site = self::site($e);
         if ($site !== null && trim((string) $fiche->website) === '' && ! self::protege($fiche, 'website', (int) $fiche->id) && ! SiteFiable::marqueurVerifie($fiche->metadata)) {
+            if (QuarantaineSite::siteLibererait((int) $fiche->id, $site)) {
+                // Rien n'est écrit, rien n'est perdu : le propriétaire décide, et un site accepté ainsi reste non vérifié.
+                $issue = $this->propositions->proposerAutomatisme($env['espace'], Propositions::ENTREPRISE, (int) $fiche->id, 'website', $site, self::ORIGINE, $env['reference']);
+                if (in_array($issue, [Propositions::PROPOSEE, Propositions::DEJA_PROPOSEE], true)) {
+                    $this->lier($env, Propositions::ENTREPRISE, (int) $fiche->id, 'website', $site, $issue === Propositions::PROPOSEE);
+                }
+
+                return;
+            }
             $this->remplir($env, Propositions::ENTREPRISE, $fiche, 'website', $site, ['website_method' => self::METHODE_SITE]);
             RecalculCible::fiches([(int) $fiche->id], $env['espace']);
         }

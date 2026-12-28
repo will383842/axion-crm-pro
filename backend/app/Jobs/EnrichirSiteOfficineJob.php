@@ -6,6 +6,7 @@ use App\Crm\FichesProtegees;
 use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Pharmacies\SelectionEnrichissement;
+use App\Crm\Sites\QuarantaineSite;
 use App\Jobs\Concerns\RunsInWorkspace;
 use App\Models\Company;
 use App\Services\Domain\DomainFinderService;
@@ -90,7 +91,7 @@ class EnrichirSiteOfficineJob implements ShouldQueue
                     $copie->denomination = $enseigne;
                     $trouve = $domaines->findAvecMethode($copie, true, true);
                 }
-                if ($trouve !== null && ! $this->opposee($company)) {
+                if ($trouve !== null && ! $this->opposee($company) && ! QuarantaineSite::siteLibererait((int) $company->id, $trouve['url'])) {
                     // Écriture conditionnelle : jamais par-dessus un site posé entre-temps.
                     $poses = DB::table('companies')->where('id', $company->id)
                         ->where(fn ($q) => $q->whereNull('website')->orWhere('website', ''))

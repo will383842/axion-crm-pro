@@ -12,12 +12,16 @@ use App\Crm\Identite\CleDePersonne;
 use App\Crm\Ingest\AppliquerEnrichissement;
 use App\Crm\Ingest\EnrichissementRefuse;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
+use App\Crm\Ingest\SituationEnrichissement;
 use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Propositions\Propositions;
 use App\Crm\Rgpd\MiseAEcart;
+use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Jobs\RecalculerJoignabiliteJob;
+use App\Models\User;
 use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -901,3 +905,26 @@ it('joignabilité : le site d’un apporteur, écrit sur une fiche connue, deman
     'site déjà là' => ['https://zz-connu.test', false, false],
     'validation annulée' => [null, true, false],
 ]);
+
+it('site vidé, fiche encore marquée devinée : le site de l’apporteur devient une proposition ; acceptée, la personne reste en quarantaine', function (): void {
+    $ws = ap4Espace();
+    $id = ap4Fiche($ws, ['website' => null, 'website_method' => 'guess']);
+    ap4Contact($ws, $id, ['last_name' => 'Ancienne', 'email' => 'ancienne@zz-ancien.test', 'discovery_source' => 'mentions-legales']);
+    $quarantaine = fn (): int => WorkspaceContext::run($ws, fn (): int => DB::table('contacts')->join('companies', 'companies.id', '=', 'contacts.company_id')
+        ->where('companies.id', $id)->whereNull('contacts.deleted_at')->whereRaw(QuarantaineSite::personneSql('contacts', 'companies'))->count());
+    $enr = ap4File($ws, ['candidats' => ap4Candidat($id), 'action_proposee' => 'mettre_a_jour'], null);
+    $ligne = WorkspaceContext::run($ws, fn (): array => app(SituationEnrichissement::class)->detail($ws, $enr));
+
+    $lot = ap4Appliquer($ws, $enr);
+
+    $p = array_values(array_filter(ap4Propositions($ws), static fn (stdClass $p): bool => $p->champ === 'website'));
+    expect(ap4Lire($ws, 'companies', ['id' => $id])->website)->toBeNull()->and($p)->toHaveCount(1)
+        ->and($p[0]->valeur_proposee)->toBe('https://exemple.test')->and($p[0]->statut)->toBe('en_attente')->and($p[0]->origine)->toBe('apporteur')
+        ->and(WorkspaceContext::run($ws, fn (): bool => DB::table('reseau_enrichissements_journal')->where('lot_id', $lot)->where('champ', 'website')->exists()))->toBeTrue()
+        ->and(json_encode($ligne))->toContain('"champ":"entreprise.site_web","avant":null,"origine_avant":null,"transmis":"https:\\/\\/exemple.test","apres":null,"effet":"laisse"')
+        ->and($quarantaine())->toBe(1);
+
+    $par = User::create(['id' => (string) Str::uuid(), 'email' => 'zz@example.test', 'name' => 'ZZ', 'password_hash' => 'x', 'current_workspace_id' => $ws]);
+    WorkspaceContext::run($ws, fn () => app(Propositions::class)->accepter($ws, (int) $p[0]->id, $par, Propositions::empreinte(Propositions::ENTREPRISE, DB::table('companies')->where('id', $id)->first(), 'website')));
+    expect(ap4Lire($ws, 'companies', ['id' => $id])->website)->toBe('https://exemple.test')->and($quarantaine())->toBe(1);
+});

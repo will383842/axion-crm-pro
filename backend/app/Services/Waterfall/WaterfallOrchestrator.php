@@ -11,6 +11,7 @@ use App\Crm\FichesProtegees;
 use App\Crm\Insee\FusionFicheInsee;
 use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\GardeCoordonnees;
+use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Taxonomy;
 use App\Data\LLM\LLMRequestData;
 use App\Data\Sources\GeocodeResult;
@@ -399,8 +400,9 @@ class WaterfallOrchestrator
             // (`SiteFiable`), alors qu'il n'est pas vérifié.
             $trouve = $this->domainFinder->findAvecMethode($company, $this->payantCoupe(), $this->sansPayant);
             if ($trouve !== null && ! $this->relireOpposition($company)) {
-                $pose = EcritureSiInchangee::poser($company, ['website' => $trouve['url']], ['website_method' => $trouve['methode']]);
-                $this->recordRun($company, 'domain-finder', $pose ? 'success' : 'partial'); // partiel : un site a été saisi entre-temps
+                $pose = ! QuarantaineSite::siteLibererait((int) $company->id, $trouve['url'])
+                    && EcritureSiInchangee::poser($company, ['website' => $trouve['url']], ['website_method' => $trouve['methode']]);
+                $this->recordRun($company, 'domain-finder', $pose ? 'success' : 'partial'); // partiel : un site a été saisi entre-temps, ou celui-ci libérerait une adresse en quarantaine
             }
         } catch (\Throwable $e) {
             if (GardeCoordonnees::sansReponse($e)) {

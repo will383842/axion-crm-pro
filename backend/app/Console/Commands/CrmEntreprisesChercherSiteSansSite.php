@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Crm\FichesProtegees;
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Propositions\ValeurOpposee;
@@ -302,6 +303,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
             $trouves[(int) $f->id] = $trouve;
             $sirens[(int) $f->id] = $siren;
         }
+        $ecrits = [];
         // Une transaction par paquet ; à blanc : aucune écriture, un count au même WHERE.
         if (! $dryRun) {
             DB::beginTransaction();
@@ -332,11 +334,14 @@ class CrmEntreprisesChercherSiteSansSite extends Command
                 }
                 if ($dryRun || $n === 0) {
                     $this->nonMarquees[$id] = true;
+                } elseif ($trouve !== null) {
+                    $ecrits[] = (int) $id;
                 }
                 $this->bilan[$n === 0 ? 'ecartees' : ($trouve === null ? 'sans_site' : 'prouvees')]++;
             }
             if (! $dryRun) {
                 DB::commit();
+                RecalculCible::fiches($ecrits, $this->workspaceId);
             }
         } catch (Throwable $e) {
             if (! $dryRun) {

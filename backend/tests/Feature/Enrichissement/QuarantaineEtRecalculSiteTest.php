@@ -60,6 +60,7 @@ function qrsOfficine(string $ws, int $id): void
 
 function qrsChercherSites(string $ws): void
 {
+    config(['queue.default' => 'redis']); // une vraie file, comme sur le serveur (interceptée par `Queue::fake`)
     WorkspaceContext::run($ws, static fn (): int => Artisan::call('prospection:find-websites', ['--limit' => 10]));
 }
 
@@ -120,6 +121,37 @@ test('quarantaine : l’adresse relue sur le site ne recrée pas la personne à 
         ->and(qrsEnQuarantaine($fiche))->toBe(array_keys($adresses));
 });
 
+test('site vidé, fiche encore marquée devinée : un site trouvé par l’annuaire ne libère pas la personne de l’ancien site', function (Closure $ecrire) {
+    qrsSite('https://zz-officiel.example.test', 'annuaire');
+    $fiche = F::fiche($this->ws, 'ZZ VIDEE', ['enseigne' => 'ZZ', 'website' => null, 'website_method' => 'guess']);
+    $douteuse = F::contact($this->ws, $fiche, 'Zoe', 'ZZ-Ancienne', ['email' => 'zoe@zz-ancien.example.test', 'email_status' => 'valid', 'discovery_source' => 'mentions-legales']);
+    $audience = (int) EmailAudience::create(['workspace_id' => $this->ws, 'name' => 'ZZ', 'is_active' => true, 'auto_refresh' => true, 'criteria' => []])->id;
+
+    $ecrire($this->ws, $fiche);
+
+    expect(qrsEnQuarantaine($fiche))->toBe([$douteuse])
+        ->and(DB::table('companies')->where('id', $fiche)->value('website'))->toBeNull()
+        ->and(DB::table('audience_members')->where('audience_id', $audience)->whereNotNull('contact_id')->exists())->toBeFalse()
+        ->and(qrsRecalculs())->toBe([]);
+})->with([
+    'enrichissement' => [static fn (string $ws, int $id) => qrsEnrichir($ws, $id)],
+    'site d’officine' => [static fn (string $ws, int $id) => qrsOfficine($ws, $id)],
+]);
+
+test('TÉMOIN, site vidé : l’adresse est sur le domaine du site trouvé, il est écrit', function (Closure $ecrire) {
+    qrsSite('https://zz-officiel.example.test', 'annuaire');
+    $fiche = F::fiche($this->ws, 'ZZ GARANTIE', ['enseigne' => 'ZZ', 'website' => null, 'website_method' => 'guess']);
+    F::contact($this->ws, $fiche, 'Zoe', 'ZZ-Garantie', ['email' => 'zoe@zz-officiel.example.test', 'email_status' => 'valid', 'discovery_source' => 'mentions-legales']);
+
+    $ecrire($this->ws, $fiche);
+
+    expect(DB::table('companies')->where('id', $fiche)->value('website'))->toBe('https://zz-officiel.example.test')
+        ->and(qrsRecalculs())->toHaveCount(1);
+})->with([
+    'enrichissement' => [static fn (string $ws, int $id) => qrsEnrichir($ws, $id)],
+    'site d’officine' => [static fn (string $ws, int $id) => qrsOfficine($ws, $id)],
+]);
+
 // ── 2. Le recalcul ──────────────────────────────────────────────────────────
 
 dataset('ecritures', [
@@ -168,6 +200,7 @@ test('recalcul : transaction annulée, rien n’est demandé', function (Closure
 test('recalcul : une recherche en masse demande un recalcul par lot et par espace, pas un par fiche', function () {
     qrsSite('https://zz-trouve.example.test');
     $autre = F::espace('zz-qrs-autre');
+    config(['queue.default' => 'redis']);
     $ici = [F::fiche($this->ws, 'ZZ UN'), F::fiche($this->ws, 'ZZ DEUX'), F::fiche($this->ws, 'ZZ TROIS')];
     $ailleurs = F::fiche($autre, 'ZZ AILLEURS');
 
@@ -178,6 +211,22 @@ test('recalcul : une recherche en masse demande un recalcul par lot et par espac
     expect($recalculs)->toHaveCount(2)
         ->and($parEspace->get($this->ws))->toBe($ici)->and($parEspace->get($autre))->toBe([$ailleurs]);
 });
+
+test('recalcul : recherche distribuée sans file (`sync`), rien n’est joué sur place et la commande dit quoi lancer', function (?string $trouve, bool $dit) {
+    config(['queue.default' => 'sync']);
+    qrsSite($trouve);
+    $id = F::fiche($this->ws, 'ZZ DISTRIBUEE');
+
+    $sortie = WorkspaceContext::run($this->ws, static function (): string {
+        Artisan::call('prospection:find-websites', ['--limit' => 10]);
+
+        return Artisan::output();
+    });
+
+    expect(DB::table('companies')->where('id', $id)->value('website'))->toBe($trouve)
+        ->and(qrsRecalculs())->toBe([])
+        ->and(str_contains($sortie, 'lancer `crm:joignabilite:calculer`'))->toBe($dit);
+})->with(['site écrit' => ['https://zz-trouve.example.test', true], 'rien trouvé' => [null, false]]);
 
 test('recalcul : site écrit puis enrichissement arrêté par une panne, le recalcul part quand même', function () {
     qrsSite('https://zz-trouve.example.test');

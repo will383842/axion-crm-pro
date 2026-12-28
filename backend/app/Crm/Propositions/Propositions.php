@@ -294,7 +294,7 @@ final class Propositions
         ?string $reference = null,
     ): string {
         $table = self::TABLES[$entite] ?? throw new InvalidArgumentException('Type de fiche inconnu : ' . json_encode($entite));
-        if (! in_array($origine, self::ORIGINES_AUTOMATISMES, true)) {
+        if (! in_array($origine, self::ORIGINES_AUTOMATISMES, true) && ! self::siteDUnApporteur($entite, $champ, $origine)) {
             throw new InvalidArgumentException('Origine d\'automatisme inconnue : ' . json_encode($origine));
         }
         if (! array_key_exists($champ, self::CHAMPS_AUTOMATISMES[$entite] ?? [])) {
@@ -387,7 +387,17 @@ final class Propositions
         return array_key_exists($champ, self::CHAMPS[$entite] ?? [])
             || array_key_exists($champ, self::CHAMPS_SOURCES_OFFICIELLES[$origine][$entite] ?? [])
             || (in_array($origine, self::ORIGINES_AUTOMATISMES, true)
-                && array_key_exists($champ, self::CHAMPS_AUTOMATISMES[$entite] ?? []));
+                && array_key_exists($champ, self::CHAMPS_AUTOMATISMES[$entite] ?? []))
+            || self::siteDUnApporteur($entite, $champ, $origine);
+    }
+
+    /**
+     * Seule exception pour un tiers : le site d'un apporteur que la quarantaine empêche d'écrire (`AppliquerEnrichissement`). Accepté, il
+     * suit `siteAccepteNonVerifie()` : il reste non vérifié et ne libère personne.
+     */
+    private static function siteDUnApporteur(string $entite, string $champ, string $origine): bool
+    {
+        return $entite === self::ENTREPRISE && $champ === 'website' && $origine === 'apporteur';
     }
 
     /**

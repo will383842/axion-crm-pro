@@ -166,6 +166,8 @@ test('une route du groupe Horizon refuse une session révoquée et accepte une s
     Route::middleware((array) config('horizon.middleware'))->get('/_sonde-horizon', fn () => response()->json(['ok' => true]));
 
     $user = sessionsRevoqueesUtilisateur('2026-12-22 12:00:00+00');
+    // Première connexion terminée : le groupe Horizon l'exige aussi.
+    $user->forceFill(['first_login_completed_at' => now()])->save();
     sessionOuverteLe($this, $user, '2026-12-22 11:00:00+00')->getJson('/_sonde-horizon')->assertUnauthorized();
     sessionOuverteLe($this, $user, '2026-12-22 13:00:00+00')->getJson('/_sonde-horizon')->assertOk();
 });

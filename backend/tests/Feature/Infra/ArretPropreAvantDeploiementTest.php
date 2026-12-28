@@ -84,6 +84,8 @@ function apfJouer(string $fichier, array $etats = [], array $env = [], string $s
           'rm -f'*) [ ! -f "$n.colle" ] || exit 1; rm -f "$n" ;;
           kill*) touch "$n.marque"; echo "$3" > "$n.signal"; case "$3" in STOP) touch "$n.gele" ;; CONT) rm -f "$n.gele" ;; esac; [ "$3" != TERM ] || [ -f "$n.zombie" ] || echo exited > "$n" ;;
           restart*) demarrer "$n" ;;
+          # Le passage continu (`.continu`) ne finit que si on le lui demande : il lui reste alors un tour.
+          'exec '*verification-continue-reprendre*) c="${2##*-}"; [ ! -f "$c.continu" ] || { rm -f "$c.continu"; echo 1 > "$c.taches"; } ;;
           top*) n="${2##*-}"; r=$(cat "$n.taches" 2>/dev/null || echo 0); printf 'PID STAT COMMAND\n100 %s php artisan schedule:work\n101 Z [php] <defunct>\n' "$([ -f "$n.gele" ] && echo Ts || echo Ss)"
             if [ "$r" -gt 0 ]; then echo $((r - 1)) > "$n.taches"; echo '102 S php artisan fictif'; fi ;;
           start*) [ -f "$n" ] || exit 1; [ "$(cat "$n")" = running ] || demarrer "$n" ;; # deja en marche : sans effet
@@ -157,6 +159,36 @@ test('delai d’Horizon depasse : c’est dit, et le deploiement continue avec u
     $r = apfJouer($w, ['horizon.lent' => '1.1'], ['APF_HORIZON_BORNE' => '1']);
     expect($r['sortie'])->toContain('::warning::Horizon : arrêté à sa propre limite')->not->toContain('Horizon : arrêté proprement');
 })->with('workflows de mise en ligne');
+
+test('passage continu en cours : on lui demande de s’arreter APRES le gel, sans attendre le delai', function (string $w) {
+    $r = apfJouer($w, ['scheduler.taches' => '9999', 'scheduler.continu' => 'oui'], ['APF_PLANIFICATEUR_MAX' => '30']);
+    expect($r['code'])->toBe(0, $r['sortie'])->and($r['sortie'])->toContain('Planificateur : arrêté proprement')->not->toContain('::warning::')
+        ->and(apfRang($r['appels'], '/^kill -s STOP \S+-scheduler$/'))->toBeLessThan(apfRang($r['appels'], '/^exec \S+-scheduler sh -c /'));
+})->with('workflows de mise en ligne');
+
+test('le signal ne vise que le PHP du passage continu, pas le shell qui l’a lance', function () {
+    if (! is_dir('/proc/self')) {
+        $this->markTestSkipped('/proc absent de cette machine.');
+    }
+    expect(preg_match("/^APF_ARRET_PASSAGE='([^']*)'$/m", (string) file_get_contents(apfRacine() . '/infra/scripts/arret-propre-files.sh'), $m))->toBe(1);
+    $passage = new Process([PHP_BINARY, '-r', 'sleep(30);', '--', 'artisan', 'crm:entreprises:verification-continue-reprendre']);
+    $lanceur = new Process(['sh', '-c', 'sleep 30; : php artisan verification-continue-reprendre']);
+    $autre = new Process([PHP_BINARY, '-r', 'sleep(30);', '--', 'artisan', 'schedule:work']);
+    foreach ([$passage, $lanceur, $autre] as $p) {
+        $p->start();
+    }
+    usleep(300_000);
+    try {
+        $signal = new Process(['sh', '-c', $m[1]]);
+        expect($signal->run())->toBe(0, $signal->getErrorOutput());
+        usleep(300_000);
+        expect($passage->isRunning())->toBeFalse()->and($lanceur->isRunning())->toBeTrue()->and($autre->isRunning())->toBeTrue();
+    } finally {
+        foreach ([$passage, $lanceur, $autre] as $p) {
+            $p->stop(0);
+        }
+    }
+});
 
 test('tache planifiee trop longue : coupee au bout du delai, et c’est dit', function (string $w) {
     $r = apfJouer($w, ['scheduler.taches' => '9999'], ['APF_PLANIFICATEUR_MAX' => '1']);

@@ -137,3 +137,7 @@ e7a23f1e2bd54c98c07e7789ad4475dfe8c96bb3:frontend/tests/e2e/demo/dm6-recette-ui.
 
 # #1255 : ancienne constante de banc inventée pour un essai (faux positif generic-api-key), remplacée depuis par une valeur tirée au hasard.
 37eb13becb0130e8b5c281143975ea2cb1f66591:backend/tests/Feature/ReseauApporteurs/OpposeeEffaceePuisTransmiseTest.php:generic-api-key:29
+
+# #1389 : clé de personne inventée pour un essai, « secret-fictif-de-test-… » (faux positif generic-api-key, rien de réel).
+# Remplacée au commit suivant ; seul 067cab7 de l'historique de la branche la garde.
+067cab71b9d80f6e58ed839b2cd1882725b0592b:backend/tests/Feature/Crm/CompletudeContactsTest.php:generic-api-key:26

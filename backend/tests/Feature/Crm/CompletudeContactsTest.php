@@ -23,7 +23,7 @@ use Tests\TestCase;
 uses(TestCase::class, RefreshDatabase::class);
 
 beforeEach(function () {
-    config(['crm.console_v2' => true, 'crm.ingest.business_workspace' => 'axion-ia', 'crm.person_key.secret' => 'secret-fictif-de-test-0123456789abcdef']);
+    config(['crm.console_v2' => true, 'crm.ingest.business_workspace' => 'axion-ia', 'crm.person_key.secret' => 'secret-fictif-de-test']);
     $this->seed(PermissionsAndRolesSeeder::class);
     $this->espace = (string) Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'axion-ia', 'name' => 'Axion-IA', 'settings' => []])->id;
     $this->fiche = ccEntreprise($this->espace, '900000801', 'ZZ Alpha', 'Lyon');

@@ -114,13 +114,23 @@ test('décision : idempotence sans limite, une clé reçue il y a des années es
     crpAppel('reseau-apporteur-synchro', $corps, 'cle-contrat-ancienne')->assertOk()->assertHeader('Idempotent-Replayed', 'true');
 });
 
-test('décision : statut suspendu = déclarations et compléments refusés, indicateurs acceptés', function () {
+test('décision : statut suspendu = déclarations, compléments et contacts transmis refusés, indicateurs acceptés', function () {
     $ex = crpExemples();
     crpAppel('reseau-apporteur-synchro', ['statut' => 'suspendu'] + $ex['demande reseau-apporteur-synchro'])->assertOk();
-    foreach (['reseau-apporteur-declaration', 'reseau-complement-entreprise'] as $route) {
+    foreach (['reseau-apporteur-declaration', 'reseau-complement-entreprise', 'reseau-enrichissement-contact'] as $route) {
         crpAppel($route, $ex["demande {$route}"])->assertStatus(422)->assertExactJson(['erreur' => 'apporteur_inactif']);
     }
     crpAppel('reseau-apporteur-indicateurs', $ex['demande reseau-apporteur-indicateurs'])->assertOk();
+});
+
+test('contact transmis : les deux refus du contrat, puis la même clé et le même corps aboutissent', function () {
+    $ex = crpExemples();
+    $envoyer = fn (): TestResponse => crpAppel('reseau-enrichissement-contact', $ex['demande reseau-enrichissement-contact'], 'cle-contrat-reessai');
+    $envoyer()->assertStatus(422)->assertExactJson($ex['refus apporteur-inconnu']);
+    crpAppel('reseau-apporteur-synchro', ['statut' => 'en_attente'] + $ex['demande reseau-apporteur-synchro'])->assertOk();
+    $envoyer()->assertStatus(422)->assertExactJson($ex['refus apporteur-inactif']);
+    crpAppel('reseau-apporteur-synchro', ['emis_le' => '2026-12-02T09:00:00Z'] + $ex['demande reseau-apporteur-synchro'])->assertOk();
+    $envoyer()->assertOk()->assertExactJson($ex['reponse reseau-enrichissement-contact']);
 });
 
 test('décision : indicateurs = état complet remplacé', function () {

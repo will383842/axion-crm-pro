@@ -9,6 +9,7 @@ import { refuserDegrade } from "@/lib/lecture";
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { useEtatListe, usePageBornee } from "@/hooks/useEtatListe";
 import { toast } from "sonner";
+import { FormulaireContactPresse } from "./FormulaireContactPresse";
 
 interface JournalistItem {
   id: number;
@@ -126,6 +127,7 @@ export function JournalistsListPage() {
         }
         actions={
           <div className="flex flex-col items-end gap-1">
+            <FormulaireContactPresse />
             <Button droit="exporter" variant="secondary" size="md" onClick={() => void exportCsv()} disabled={exporting}>
               {exporting ? "Export…" : "Exporter CSV"}
             </Button>

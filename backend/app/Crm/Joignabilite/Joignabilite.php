@@ -355,7 +355,7 @@ final class Joignabilite
         $copies = $copies->filter($aUneAdresse)->values();
         $avant = array_map(intval(...), $copies->modelKeys());
         try {
-            $ouvertes = array_flip((new OppositionsExport($workspaceId))->fermerFiches($copies)->filter($aUneAdresse)->modelKeys());
+            $ouvertes = array_flip((new OppositionsExport($workspaceId, ecarterApporteurs: false))->fermerFiches($copies)->filter($aUneAdresse)->modelKeys());
         } catch (ExportRefuse) {
             return array_fill_keys($avant, 'inconnu');
         }
@@ -387,7 +387,7 @@ final class Joignabilite
         $avant = $fiches->mapWithKeys(static fn (Company $f): array => [$f->id => $valeurs($f)])->all();
         // Les personnes à la corbeille depuis le calcul sont comptées « avant », puis retirées : elles ne fondent plus rien.
         $fiches->each(static fn (Company $f) => $f->setRelation('contacts', $f->contacts->reject(static fn ($c): bool => $c->trashed())->values()));
-        $restantes = (new OppositionsExport($workspaceId))->fermerFiches($fiches)->keyBy('id');
+        $restantes = (new OppositionsExport($workspaceId, ecarterApporteurs: false))->fermerFiches($fiches)->keyBy('id');
 
         $ecartees = [];
         foreach ($avant as $id => $nombre) {

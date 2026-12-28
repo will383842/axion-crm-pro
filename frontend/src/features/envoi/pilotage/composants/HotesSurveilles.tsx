@@ -21,7 +21,7 @@ function Reprise({ hote, fermer }: { hote: Hote; fermer: () => void }) {
   const [motif, setMotif] = useState('');
   const court = motif.trim().length < 10;
   const reprise = useMutation({
-    mutationFn: async () => (await api.post(`/envoi/liens/hotes/${encodeURIComponent(String(hote.id))}/reprise`, { motif: motif.trim() })).data as unknown,
+    mutationFn: async () => (await api.post<unknown>(`/envoi/liens/hotes/${encodeURIComponent(String(hote.id))}/reprise`, { motif: motif.trim() })).data,
     onSuccess: () => { void client.invalidateQueries({ queryKey: ['envoi'] }); fermer(); },
     onError: (e) => { if (reponsePerdue(e)) void client.invalidateQueries({ queryKey: ['envoi', 'liens', 'hotes'] }); },
   });

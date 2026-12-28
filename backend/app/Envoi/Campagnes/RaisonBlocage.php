@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Campagnes;
 
+use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Chauffe\PhrasePauses;
 use App\Envoi\Depot\DepotSocle;
@@ -207,7 +208,7 @@ final class RaisonBlocage
                 $sortie[$c->id] = ['code' => 'domaine_trop_recent', 'message' => $jeune];
             } elseif ($m !== null && $c->statut === 'en_cours' && $m->report !== null && config('envoi.reel_actif')) {
                 // Envoi réel fermé : l'écran le dit déjà, ce n'est pas un report qui retient la campagne.
-                $sortie[$c->id] = self::raisonDuReport((string) $m->report);
+                $sortie[$c->id] = self::raisonDuReport((string) $m->report, $ws);
             }
         }
 
@@ -245,13 +246,19 @@ final class RaisonBlocage
      * @param  string  $report  JSON `[motif, prochaine échéance]` du dernier message reporté, sans aucun départ ce jour-là ni depuis
      * @return array{code: string, message: string}
      */
-    private static function raisonDuReport(string $report): array
+    private static function raisonDuReport(string $report, string $ws): array
     {
         [$motif, $echeance] = (array) json_decode($report, true) + [null, null];
         $motif = (string) $motif;
         $essai = $echeance === null ? '' : self::nouvelEssai((string) $echeance);
         if ($motif === 'reporte_par_la_passerelle') {
             return ['code' => 'reports_passerelle', 'message' => 'Le serveur d’envoi a reporté les derniers messages (plafond du jour, chauffe, pause ou boîte occupée) et rien n’est parti depuis.' . $essai];
+        }
+        if ($motif === EnvoiAutorise::EXCLUSIONS_INCOMPLETES) {
+            // Seul l'espace principal ou du réseau apprend qu'il s'agit des apporteurs.
+            $liste = ApporteursDuDemandeur::lisibleDepuis($ws) ? 'la liste des apporteurs est incomplète, le site n’a pas transmis toutes les empreintes' : 'une liste d’exclusion est incomplète';
+
+            return ['code' => 'envois_reportes', 'message' => 'Les derniers messages sont reportés et rien n’est parti depuis : ' . $liste . '. La campagne reprendra seule quand la liste sera complète.' . $essai];
         }
         // Les attentes de la porte écrivent une phrase (« Aucune boîte active… ») ; un code inconnu ne s'affiche jamais.
         $phrase = ! isset(self::MESSAGES_REPORT[$motif]) && str_contains($motif, ' ') && ! str_contains($motif, '@');

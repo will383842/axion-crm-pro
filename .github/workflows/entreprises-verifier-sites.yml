@@ -96,7 +96,7 @@ jobs:
           nombres() {
             grep -E '^\|[^|@/]*\|( *[0-9]+ *\|){1,2}$' || true
           }
-          # Passage réel fini : dire seulement s'il reste à reprendre au curseur (le recalcul, lui, repart du début).
+          # Passage réel fini : dire seulement s'il reste à reprendre au curseur (un recalcul fini n'a rien à reprendre).
           reprise() {
             local r=non
             case "$1" in

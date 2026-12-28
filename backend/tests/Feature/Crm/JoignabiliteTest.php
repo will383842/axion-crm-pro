@@ -21,6 +21,7 @@ use App\Services\Audit\AuditHashChain;
 use App\Support\EligibiliteCampagne;
 use App\Support\ListeSuppression;
 use Database\Seeders\PermissionsAndRolesSeeder;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -190,6 +191,27 @@ test('un lot refuse pour un verrou est rejoue, et le passage va au bout', functi
     Sleep::assertSleptTimes(2);
 });
 
+test('un interblocage pendant l ecriture d audit, que Laravel rend autrement, est rejoue aussi', function () {
+    Sleep::fake();
+    jgJeu($this->espace);
+    $pannes = 0;
+    DB::connection()->beforeExecuting(function (string $sql) use (&$pannes): void {
+        if ($pannes < 1 && str_contains($sql, 'pg_advisory_xact_lock')) {
+            $pannes++;
+            $e = new PDOException('SQLSTATE[40P01]: Deadlock detected: 7 ERROR:  deadlock detected');
+            (new ReflectionProperty(Exception::class, 'code'))->setValue($e, '40P01');
+            throw new QueryException('pgsql', $sql, [], $e);
+        }
+    });
+
+    $r = jgCalculer($this->slug, ['--lot' => 1]);
+
+    expect($pannes)->toBe(1)
+        ->and($r['code'])->toBe(0)
+        ->and($r['sortie'])->toMatch('/lots_rejoues\s*\|\s*1\s*\|/');
+    Sleep::assertSleptTimes(1);
+});
+
 test('un verrou qui ne se libere jamais, ou une autre erreur, arrete le passage', function (int $fois, string $sqlstate, int $pauses) {
     Sleep::fake();
     jgJeu($this->espace);
@@ -199,7 +221,8 @@ test('un verrou qui ne se libere jamais, ou une autre erreur, arrete le passage'
 
     expect($r['code'])->toBe(1)
         ->and($r['sortie'])->toContain('SQLSTATE ' . $sqlstate)
-        ->and(DB::table('companies')->whereNotNull('joignabilite')->count())->toBe(0);
+        ->and(DB::table('companies')->whereNotNull('joignabilite')->count())->toBe(0)
+        ->and(DB::table('audit_logs')->where('event_type', 'JOIGNABILITE_FIN')->value('path'))->toEndWith("arrêté (SQLSTATE {$sqlstate}) après l'id 0");
     Sleep::assertSleptTimes($pauses);
 })->with(['verrou tenu' => [99, '55P03', 6], 'autre erreur' => [1, '22P02', 0]]);
 
@@ -220,6 +243,12 @@ test('--reprendre repart du dernier lot d un passage interrompu, du debut apres 
         'path' => "artisan crm:joignabilite:calculer — ids {$ids[0]}-{$ids[2]}", 'user_agent' => 'cli essai', 'payload_hash' => hash('sha256', 'x'),
     ]);
     expect($lots())->toBe($total - 3);
+
+    app(AuditHashChain::class)->record([
+        'workspace_id' => $this->espace, 'user_id' => null, 'method' => 'JOIGNABILITE_FIN', 'status' => 500, 'ip' => null,
+        'path' => "artisan crm:joignabilite:calculer — arrêté (SQLSTATE 55P03) après l'id {$ids[3]}", 'user_agent' => 'cli essai', 'payload_hash' => hash('sha256', 'y'),
+    ]);
+    expect($lots())->toBe($total - 4);
 
     jgCalculer($this->slug, ['--lot' => 1, '--max-lots' => 2]);
     $this->travel(25)->hours();

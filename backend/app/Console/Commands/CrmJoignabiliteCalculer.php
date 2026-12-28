@@ -6,9 +6,9 @@ use App\Console\Concerns\ArretSurSignal;
 use App\Crm\EspaceProspection;
 use App\Crm\Joignabilite\Joignabilite;
 use App\Services\Audit\AuditHashChain;
+use App\Support\CodeErreurSql;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Sleep;
@@ -172,12 +172,13 @@ class CrmJoignabiliteCalculer extends Command
                             });
                         }
                     } catch (Throwable $e) {
-                        $erreur = $e instanceof QueryException ? 'SQLSTATE ' . $e->getCode() : get_class($e);
+                        // Laravel rend une autre exception pour un interblocage dans une transaction imbriquée (l'audit) : lire la cause.
+                        $code = CodeErreurSql::de($e);
+                        $erreur = $code !== null ? 'SQLSTATE ' . $code : get_class($e);
                         Log::error('crm:joignabilite:calculer : lot annulé', ['apres_id' => $dernier, 'erreur' => $erreur]);
                         $this->compteurs = $avant;
                         $this->repartitions = $avantRepartitions;
-                        if ($e instanceof QueryException && in_array((string) $e->getCode(), self::SQLSTATE_VERROU, true)
-                            && isset(self::PAUSES_VERROU[$essais])) {
+                        if (in_array($code, self::SQLSTATE_VERROU, true) && isset(self::PAUSES_VERROU[$essais])) {
                             Sleep::for(self::PAUSES_VERROU[$essais])->seconds();
                             $essais++;
                             $this->compteurs['lots_rejoues']++;
@@ -185,6 +186,7 @@ class CrmJoignabiliteCalculer extends Command
                                 return;
                             }
                             $erreur = null;
+                            WorkspaceContext::set($workspaceId); // reposé si la connexion est tombée pendant la pause
 
                             continue;
                         }
@@ -211,7 +213,7 @@ class CrmJoignabiliteCalculer extends Command
                 try {
                     $this->auditer($audit, $workspaceId, $operateur, 'JOIGNABILITE_FIN', $erreur === null ? 200 : 500, [
                         'termine' => $termine, 'dernier_id' => $dernier, 'erreur' => $erreur, 'compteurs' => $this->compteurs,
-                    ], $termine ? 'terminé' : "arrêté après l'id {$dernier}");
+                    ], $termine ? 'terminé' : 'arrêté' . ($erreur !== null ? " ({$erreur})" : '') . " après l'id {$dernier}");
                 } catch (Throwable $e) {
                     Log::error('crm:joignabilite:calculer : entrée d\'audit de fin NON écrite', ['erreur' => get_class($e)]);
                     $erreur ??= 'audit de fin : ' . get_class($e);
@@ -303,7 +305,7 @@ class CrmJoignabiliteCalculer extends Command
             ->orderByDesc('id')
             ->value('path');
 
-        return is_string($trace) && preg_match('/(?:ids \d+-|arrêté après l\'id )(\d+)$/u', $trace, $m) === 1 ? (int) $m[1] : 0;
+        return is_string($trace) && preg_match('/(?:ids \d+-|arrêté(?: \([^)]*\))? après l\'id )(\d+)$/u', $trace, $m) === 1 ? (int) $m[1] : 0;
     }
 
     /** @param  array<string, mixed>  $details */

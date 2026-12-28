@@ -44,6 +44,8 @@ plan), puis avec `OUI` (détaché). `limite`, `segment` et `heure` n'ont pas d'e
 Compter plusieurs heures sur toute la base. Un lot qui bute sur un verrou est rejoué seul (compteur
 `lots_rejoues`). S'il est coupé, le relancer avec `OUI` : il repart de son dernier lot s'il date de moins de
 24 heures, sinon du début, sans réécrire ce qui n'a pas changé.
+Après un recalcul INTERROMPU depuis moins de 24 heures, un nouveau lancement ne repasse donc pas sur le début :
+pour repartir de zéro, attendre ce délai, ou laisser finir puis relancer.
 
 ## À ne pas lancer en même temps
 - un déploiement (il coupe le passage) ;

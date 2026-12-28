@@ -9,7 +9,8 @@ return [
     // Adresse postale écrite dans le message d'information (`MessageInformation`).
     'adresse' => env('NOTICE_ADRESSE', '[adresse postale à renseigner]'),
     'contact' => env('NOTICE_CONTACT', '[adresse de contact à renseigner]'),
-    'valide' => (bool) env('NOTICE_VALIDEE', false),
+    // La mention « Projet de texte » reste affichée, et tout passage réel refusé, tant que ce réglage ne dit pas clairement oui (`true`).
+    'valide' => filter_var(env('NOTICE_VALIDEE', false), FILTER_VALIDATE_BOOLEAN),
     // Valeur à valider par le responsable du projet : la notice reste « non validée » par défaut.
     'duree' => env('NOTICE_DUREE', '3 ans après le dernier contact'),
     'maj' => '2026-12-16',

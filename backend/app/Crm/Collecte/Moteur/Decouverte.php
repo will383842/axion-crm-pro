@@ -18,6 +18,11 @@ use Closure;
  *
  * `incomplet` (V3-10) : la liste des fiches peut être partielle (page illisible, robots, maximum atteint) ; l'appelant ne doit
  * alors conclure à aucune disparition.
+ *
+ * Reprise : `etat` dit où la lecture de la liste s'est arrêtée (temps épuisé, plage fermée) ; rendu tel quel au lancement suivant, il la
+ * fait repartir de là, sans relire une page de liste. Il ne porte que des adresses de pages, jamais les éléments d'une API.
+ *
+ * @phpstan-type EtatListe array{urls: list<string>, file: list<string>, position: int, incomplet: ?string, fini: bool}
  */
 final class Decouverte
 {
@@ -38,6 +43,12 @@ final class Decouverte
 
     private int $pages = 0;
 
+    /** @var list<string> pages de liste connues (sitemaps, villes), dans l'ordre de lecture */
+    private array $file = [];
+
+    /** Prochaine page de liste à lire : numéro de page, ou rang dans `$file`. */
+    private int $position = 0;
+
     private ?string $arret = null;
 
     private ?string $incomplet = null;
@@ -53,22 +64,25 @@ final class Decouverte
 
     /**
      * @param  array<string, mixed>  $d  `decouverte` de la recette
-     * @return array{urls: list<string>, elements: list<array<array-key, mixed>>, pages: int, arret: ?string, incomplet: ?string}
+     * @param  EtatListe|null  $etat  rendu par le lancement précédent du même passage
+     * @return array{urls: list<string>, elements: list<array<array-key, mixed>>, pages: int, arret: ?string, incomplet: ?string, etat: EtatListe}
      */
-    public function decouvrir(array $d): array
+    public function decouvrir(array $d, ?array $etat = null): array
     {
-        $this->urls = [];
+        $this->urls = array_fill_keys($etat['urls'] ?? [], true);
+        $this->file = $etat['file'] ?? [];
+        $this->position = $etat['position'] ?? 0;
         $this->elements = [];
         $this->pages = 0;
         $this->arret = null;
-        $this->incomplet = null;
+        $this->incomplet = $etat['incomplet'] ?? null;
         $filtre = is_string($d['filtre_url'] ?? null) ? $d['filtre_url'] : null;
         $depart = is_string($d['depart'] ?? null) ? $d['depart'] : '';
         $p = is_array($d['pagination'] ?? null) ? $d['pagination'] : [];
         $max = max(1, min(1000, is_int($p['max_pages'] ?? null) ? $p['max_pages'] : 1));
         $arretSiVide = ($p['arret_si_vide'] ?? true) === true;
 
-        match ($d['mode'] ?? null) {
+        match (($etat['fini'] ?? false) ? null : $d['mode'] ?? null) {
             'sitemap' => $this->sitemap($depart, $filtre),
             'pagination' => $this->numerotees((string) ($p['modele'] ?? ''), $max, $arretSiVide, fn (string $html, string $url): int => $this->liens($html, $url, $filtre)),
             'listes' => $this->listes($depart, $filtre),
@@ -78,7 +92,10 @@ final class Decouverte
             default => null,
         };
 
-        return ['urls' => array_keys($this->urls), 'elements' => $this->elements, 'pages' => $this->pages, 'arret' => $this->arret, 'incomplet' => $this->incomplet];
+        $urls = array_map(strval(...), array_keys($this->urls));
+
+        return ['urls' => $urls, 'elements' => $this->elements, 'pages' => $this->pages, 'arret' => $this->arret, 'incomplet' => $this->incomplet,
+            'etat' => ['urls' => $urls, 'file' => $this->file, 'position' => $this->position, 'incomplet' => $this->incomplet, 'fini' => $this->arret === null]];
     }
 
     /**
@@ -110,10 +127,13 @@ final class Decouverte
 
     private function sitemap(string $depart, ?string $filtre): void
     {
-        $file = [$depart];
-        $vus = [$depart => true];
-        for ($i = 0; $i < count($file) && $i < self::SITEMAPS_MAX; $i++) {
+        $file = $this->file === [] ? [$depart] : $this->file;
+        $vus = array_fill_keys($file, true);
+        for ($i = $this->position; $i < count($file) && $i < self::SITEMAPS_MAX; $i++) {
             $corps = $this->lire($file[$i], 'xml');
+            if ($this->arret !== null) {
+                return; // page non lue : la reprise repart d'elle
+            }
             if (is_string($corps) && str_starts_with($corps, "\x1f\x8b")) {
                 $corps = LecturePageAccueil::decompresser($corps, ZLIB_ENCODING_GZIP, Transport::CORPS_MAX);
             }
@@ -137,6 +157,8 @@ final class Decouverte
                     $this->incomplet ??= 'sitemaps_max';
                 }
             }
+            $this->file = $file;
+            $this->position = $i + 1;
         }
     }
 
@@ -146,9 +168,13 @@ final class Decouverte
      */
     private function numerotees(string $modele, int $max, bool $arretSiVide, callable $lire, string $type = 'html'): void
     {
-        for ($n = 1; $n <= $max && count($this->urls) + count($this->elements) < self::URLS_MAX; $n++) {
+        for ($n = max(1, $this->position); $n <= $max && count($this->urls) + count($this->elements) < self::URLS_MAX; $n++) {
             $url = str_replace('{n}', (string) $n, $modele);
             $corps = $this->lire($url, $type, $n > 1);
+            if ($this->arret !== null) {
+                return;
+            }
+            $this->position = $n + 1;
             $nouveaux = $corps === null ? 0 : $lire($corps, $url);
             if ($nouveaux === 0 && ($arretSiVide || $corps === null)) {
                 return;
@@ -163,18 +189,25 @@ final class Decouverte
     /** Pages par ville : liens du même site sous le chemin de départ, puis fiches sur chacune d'elles. */
     private function listes(string $depart, ?string $filtre): void
     {
-        $html = $this->lire($depart, 'html');
-        if ($html === null) {
-            return;
+        if ($this->file === []) {
+            $html = $this->lire($depart, 'html');
+            if ($html === null) {
+                return;
+            }
+            $villes = [];
+            $this->liens($html, $depart, $filtre, $villes);
+            if (count($villes ?? []) > self::LISTES_MAX) {
+                $this->incomplet ??= 'listes_max';
+            }
+            $this->file = array_map(strval(...), array_slice(array_keys($villes ?? []), 0, self::LISTES_MAX));
         }
-        $villes = [];
-        $this->liens($html, $depart, $filtre, $villes);
-        if (count($villes ?? []) > self::LISTES_MAX) {
-            $this->incomplet ??= 'listes_max';
-        }
-        foreach (array_slice(array_keys($villes ?? []), 0, self::LISTES_MAX) as $ville) {
-            $page = $this->lire($ville, 'html');
-            $page === null || $this->liens($page, $ville, $filtre);
+        for ($i = $this->position; $i < count($this->file); $i++) {
+            $page = $this->lire($this->file[$i], 'html');
+            if ($this->arret !== null) {
+                return;
+            }
+            $page === null || $this->liens($page, $this->file[$i], $filtre);
+            $this->position = $i + 1;
         }
     }
 

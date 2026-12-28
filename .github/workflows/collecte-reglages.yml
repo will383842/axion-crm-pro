@@ -1,0 +1,150 @@
+name: Collecte — réglage de la lecture réelle des sites (état, allumer ou éteindre)
+
+# Lit ou change UN SEUL réglage du serveur de prod : COLLECTE_SITES_REEL_ENABLED.
+#  - etat (défaut) : lecture seule, `crm:collecte:verifier-avant-allumage` dans les trois services ;
+#  - allumer / eteindre : REFUSÉS avant toute connexion sauf confirmation = OUI. Depuis main seulement.
+# `allumer` exige en plus que la vérification soit bonne dans les trois services (api, files, planificateur), et revient à
+# « éteint » si l'un d'eux ne redémarre pas. Un service ne relit son réglage qu'en étant recréé : files et planificateur
+# finissent d'abord leur travail (infra/scripts/arret-propre-files.sh), sous le même verrou que les mises en ligne.
+# Dépôt public : seuls des états (allumé, éteint, prêt) et des nombres sont affichés. Le détail se lit sur le serveur.
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'etat (lecture seule), allumer ou eteindre'
+        type: choice
+        options: [etat, allumer, eteindre]
+        default: etat
+      confirmation:
+        description: 'Écrire OUI pour autoriser allumer ou eteindre'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# Jamais deux changements en même temps.
+concurrency:
+  group: collecte-reglages
+  cancel-in-progress: false
+
+jobs:
+  reglages:
+    name: Réglage de la collecte (${{ inputs.action }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60 # 22 min d'attente d'une mise en ligne et 20 min 30 de travaux en cours, au plus
+    steps:
+      - name: Vérifier les entrées (avant toute connexion)
+        env:
+          ACTION: ${{ inputs.action }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "refusé : à lancer depuis main seulement."
+            exit 1
+          fi
+          case "$ACTION" in
+            etat) ;;
+            allumer|eteindre)
+              if [ "$CONFIRMATION" != "OUI" ]; then
+                echo "refusé : saisir OUI dans « confirmation »."
+                exit 1
+              fi ;;
+            *) echo "refusé"; exit 1 ;;
+          esac
+
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+
+      - name: Réglage de la collecte sur la prod
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          USER: ${{ secrets.HETZNER_USER || 'root' }}
+          ACTION: ${{ inputs.action }}
+          PROJET: /opt/axion-crm-pro
+          PAUSE: '3'
+        run: |
+          set -euo pipefail
+          case "$ACTION" in etat|allumer|eteindre) ;; *) echo "refusé"; exit 1 ;; esac
+          # La sortie brute (ssh compris) est capturée : elle n'atteint jamais le journal.
+          code=0
+          sortie=$(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$USER@$HOST" bash -s -- "$ACTION" "$PROJET" "$PAUSE" 2>&1 <<'DISTANT'
+          set -euo pipefail
+          action=$1; pause=$3
+          cd "$2"
+          export COMPOSE_FILE="docker-compose.yml:docker-compose.prod.yml"
+          CLE=COLLECTE_SITES_REEL_ENABLED
+
+          verifier() { # <service> [option]
+            docker compose exec -u root -T "$1" php artisan crm:collecte:verifier-avant-allumage ${2:+"$2"} < /dev/null 2>&1
+          }
+          montrer() { # [option] : états et nombre de manques ; échoue si un service n'est pas prêt
+            local service lu bon=0
+            for service in api horizon scheduler; do
+              lu=$(verifier "$service" "${1:-}") || bon=1
+              printf '%s\n' "$lu" | grep -E '^[A-Z_]+ : (ALLUMÉ|éteint), (PRÊT|PAS PRÊT)$' | sed "s/^/$service : /" || bon=1
+              echo "$service : manques : $(printf '%s\n' "$lu" | grep -c '^  manque : ' || true)"
+            done
+            return "$bon"
+          }
+          poser() { # <true|false> : retire toute ligne de CE réglage, puis en écrit une seule
+            [ -f .env ] || return 1
+            sed -i --follow-symlinks -E "/^[[:space:]]*(export[[:space:]]+)?${CLE}[[:space:]]*=/d" .env || return 1
+            if [ -s .env ] && [ -n "$(tail -c1 .env)" ]; then printf '\n' >> .env; fi
+            printf '%s=%s\n' "$CLE" "$1" >> .env
+          }
+          monter() { # recrée les trois services ; Caddy doit retrouver la nouvelle adresse de l'API, même après un échec
+            local bon=0
+            docker compose up -d --no-build --no-deps api horizon scheduler || bon=1
+            if [ "$bon" = 0 ]; then desarmer_relance_files; fi
+            docker compose up -d --no-deps postgres redis || bon=1 # sans effet si leur configuration n'a pas changé (F40-005)
+            docker compose restart caddy || true
+            return "$bon"
+          }
+          constater() { # <ALLUMÉ|éteint> : les trois services disent le nouvel état (ils mettent un moment à démarrer)
+            local service essai lu
+            for service in api horizon scheduler; do
+              for essai in $(seq 1 20); do
+                lu=$(verifier "$service" "--interrupteur=$CLE" || true)
+                case "$lu" in *"$CLE : $1, "*) continue 2 ;; esac
+                sleep "$pause"
+              done
+              return 1
+            done
+          }
+
+          case "$action" in
+            etat) montrer; exit ;;
+            allumer) montrer "--interrupteur=$CLE" || exit 1; valeur=true; etat=ALLUMÉ ;;
+            eteindre) valeur=false; etat=éteint ;;
+            *) exit 1 ;;
+          esac
+          . infra/scripts/arret-propre-files.sh
+          verrouiller_mise_en_ligne
+          # Éteindre s'écrit tout de suite ; allumer, seulement une fois les files arrêtées, juste avant de recréer les services.
+          if [ "$valeur" = false ]; then poser false; fi
+          arreter_files_avant_maj axion-crm-horizon axion-crm-scheduler
+          poser "$valeur"
+          if monter && constater "$etat"; then
+            echo "réglage : $etat"
+            # Des conteneurs viennent d'être recréés : les ports réellement publiés sont mesurés (F38-003).
+            if ! bash infra/scripts/verifier-ports-publies.sh axion-crm-pro; then
+              echo "ports : NON CONFORMES"
+              exit 1
+            fi
+            exit 0
+          fi
+          if [ "$valeur" = true ]; then poser false; monter || true; fi
+          exit 1
+          DISTANT
+          ) || code=$?
+          LIGNES='^((api|horizon|scheduler) : ([A-Z_]+ : (ALLUMÉ|éteint), (PRÊT|PAS PRÊT)|manques : [0-9]+)|réglage : (ALLUMÉ|éteint)|ports : NON CONFORMES)$'
+          montre=0
+          printf '%s\n' "$sortie" | LC_ALL=C.UTF-8 grep -E "$LIGNES" || montre=1
+          case "$sortie" in *'réglage : '*) fait=1 ;; *) fait=0 ;; esac
+          if [ "$montre" != 0 ] || { [ "$code" != 0 ] && [ "$ACTION" != etat ] && [ "$fait" = 0 ]; }; then echo "refusé"; fi
+          exit "$code"

@@ -139,6 +139,7 @@ final class PreparationAllumage
         $manques = match (PassageRecetteJob::prealable()) {
             'notice_absente' => ['notice publique absente (route notice.collecte)'],
             'registre_absent' => ['mention au registre des traitements absente de ce service'],
+            'notice_incomplete' => array_map(static fn (string $m): string => 'notice publique : ' . $m, NoticeCollecte::manques()),
             default => [],
         };
         if ($planifie && config('collecte.sites_reel_enabled') !== true) {

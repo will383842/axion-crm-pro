@@ -347,6 +347,7 @@ test('A3 — créer un SIREN déjà présent (même à la corbeille) rend 422 li
     $this->postJson('/api/v1/companies', ['siren' => '812000001'])
         ->assertStatus(422)->assertJsonPath('errors.siren.0', 'Une entreprise avec ce SIREN existe déjà.');
     Company::where('siren', '812000001')->firstOrFail()->delete();
-    $this->postJson('/api/v1/companies', ['siren' => '812000001'])->assertStatus(422);
+    $this->postJson('/api/v1/companies', ['siren' => '812000001'])
+        ->assertStatus(422)->assertJsonPath('errors.siren.0', 'Une entreprise avec ce SIREN est à la corbeille.');
     expect(Company::withTrashed()->where('siren', '812000001')->count())->toBe(1);
 });

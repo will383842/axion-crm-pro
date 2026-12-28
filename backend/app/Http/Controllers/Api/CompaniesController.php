@@ -45,6 +45,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Eloquent\SoftDeletingScope;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -790,15 +791,23 @@ class CompaniesController extends ApiController
         ]);
         $workspaceId = app()->bound('workspace.id') ? app('workspace.id') : null;
         // Un SIREN déjà pris (fiche à la corbeille comprise) se dit, au lieu de casser sur la clé unique.
-        if (Company::withTrashed()->where('workspace_id', $workspaceId)->where('siren', $validated['siren'])->exists()) {
+        $prise = Company::withTrashed()->where('workspace_id', $workspaceId)->where('siren', $validated['siren'])->first(['id', 'deleted_at']);
+        if ($prise !== null) {
+            throw ValidationException::withMessages(['siren' => $prise->trashed()
+                ? 'Une entreprise avec ce SIREN est à la corbeille.'
+                : 'Une entreprise avec ce SIREN existe déjà.']);
+        }
+        try {
+            // Point de sauvegarde : une création simultanée ne casse pas la transaction.
+            $company = DB::transaction(fn () => Company::create([
+                'workspace_id' => $workspaceId,
+                'siren' => $validated['siren'],
+                'denomination' => $validated['denomination'] ?? null,
+                'discovery_source' => $validated['discovery_source'] ?? 'manual',
+            ]));
+        } catch (UniqueConstraintViolationException) {
             throw ValidationException::withMessages(['siren' => 'Une entreprise avec ce SIREN existe déjà.']);
         }
-        $company = Company::create([
-            'workspace_id' => $workspaceId,
-            'siren' => $validated['siren'],
-            'denomination' => $validated['denomination'] ?? null,
-            'discovery_source' => $validated['discovery_source'] ?? 'manual',
-        ]);
 
         // G41-006 : le total de la liste est mis en cache 60 s. Sans cet oubli,
         // l'operateur creerait une fiche, la verrait s'afficher, et le compteur

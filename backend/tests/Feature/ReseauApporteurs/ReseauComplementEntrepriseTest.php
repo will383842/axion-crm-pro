@@ -513,7 +513,6 @@ test('UNE VALIDATION : une adresse collectée sur une fiche réécrite par l’I
     'collected, sans SIRET' => ['collected', [], true],
 ]);
 
-<<<<<<< fin2
 test('espace à la corbeille : 503 espace_absent, rien n’est écrit', function (string $slug) {
     cplEntreprise();
     DB::table('workspaces')->where('slug', $slug)->update(['deleted_at' => now()]);
@@ -522,7 +521,7 @@ test('espace à la corbeille : 503 espace_absent, rien n’est écrit', function
 
     expect(DB::table('companies')->value('phone'))->toBeNull()->and(DB::table('propositions_champs')->count())->toBe(0);
 })->with(['réseau' => ['reseau-apporteurs'], 'entreprises' => ['axion-ia']]);
-=======
+
 /** Une fusion passée dont le journal n'a gardé AUCUNE marque d'origine pour ce champ. */
 function cplFusionSansMarque(int $garde, string $champ): int
 {
@@ -632,4 +631,3 @@ test('ville vide, commune affichée : à l’acceptation, la proposition garde l
     expect(DB::table('propositions_champs')->where('id', $p->id)->value('valeur_remplacee'))->toBe('Lyon')
         ->and(DB::table('companies')->where('id', $id)->value('city_name'))->toBe('Paris');
 });
->>>>>>> complements-co

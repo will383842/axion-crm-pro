@@ -44,7 +44,20 @@ type Etape = 'chargement' | 'enrolement' | 'code-a-saisir' | 'codes-de-secours' 
 interface ReponseMoi {
   /** Le vrai serveur l'annonce ici ; la démo, dans `user`. */
   two_factor_method?: 'email' | 'totp' | null;
+  /** Entré par le secours de connexion : un téléphone reste à inscrire. */
+  reinscription_double_auth?: boolean;
   user?: { totp_enabled_at?: string | null; first_login_completed_at?: string | null; two_factor_method?: 'email' | 'totp' };
+}
+
+/** Rappelé avant l’activation et sous les codes de secours. */
+function SiTelephonePerdu() {
+  return (
+    <p className="text-xs text-slate-500 dark:text-slate-400">
+      <strong>Si vous perdez votre téléphone.</strong> Gardez vos 10 codes de secours sur papier, pas dans ce téléphone. Si vous les
+      perdez aussi : sur GitHub, lancez l’atelier « Secours de connexion ». Un code arrive par e-mail, à utiliser avec votre mot de
+      passe. Vérifiez que vous pouvez ouvrir GitHub et vos e-mails sans ce téléphone.
+    </p>
+  );
 }
 
 /** La phrase du serveur (elle porte l'attente quand il y en a une), sinon celle de l'écran. */
@@ -78,6 +91,11 @@ export function TwoFactorPage() {
       .then(({ data }) => {
         if (annule) return;
         if (data.user) setObligatoire(data.user.first_login_completed_at == null);
+        if (data.reinscription_double_auth) {
+          setObligatoire(true);
+          setEtape('enrolement');
+          return;
+        }
         setEtape((data.two_factor_method ?? data.user?.two_factor_method) === 'email' || import.meta.env.VITE_DEMO === '1' ? 'code-email' : data.user?.totp_enabled_at ? 'code-a-saisir' : 'enrolement');
       })
       .catch(() => {
@@ -121,7 +139,15 @@ export function TwoFactorPage() {
     e.preventDefault();
     setLoading(true);
     try {
-      await api.post('/auth/2fa/verify', { code });
+      const { data } = await api.post<{ reinscription?: boolean }>('/auth/2fa/verify', { code });
+      if (data?.reinscription) {
+        // Le code envoyé par e-mail a servi : inscrire un téléphone avant tout autre écran.
+        setCode('');
+        setSecours(false);
+        setObligatoire(true);
+        setEtape('enrolement');
+        return;
+      }
       navigate({ ...prendreRetour(), replace: true });
     } catch (err) {
       toast.error(messageRefus(err));
@@ -181,6 +207,7 @@ export function TwoFactorPage() {
             Chacun ne sert qu&apos;une fois. Ils vous permettent d&apos;entrer si vous perdez votre
             téléphone.
           </p>
+          <SiTelephonePerdu />
           <Button
             type="button"
             variant="secondary"
@@ -211,6 +238,7 @@ export function TwoFactorPage() {
               Vous aurez besoin d&apos;une application d&apos;authentification sur votre téléphone —
               Google Authenticator, Microsoft Authenticator, 1Password ou équivalent.
             </p>
+            <SiTelephonePerdu />
             <Button
               type="button"
               variant="primary"

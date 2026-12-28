@@ -222,6 +222,7 @@ final class RegistreCollectes
         'crm:entreprises:rechauffer-cache' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:etiquettes:inventaire' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:etiquettes:renommer' => 'renomme des libellés du référentiel déjà en base : aucune lecture de source tierce',
+        'crm:entreprises:verification-continue-reprendre' => 'relance la vérification continue demandée ; c’est cette vérification qui note son passage',
         'crm:flush-outbound' => 'envoi sortant, pas une collecte',
         'crm:joignabilite:calculer' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:mesure-base-legale' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',

@@ -8,6 +8,7 @@
     "companies:retry-google-places": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "coverage:refresh-matrix": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "crm:emails:verifier": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
+    "crm:entreprises:verification-continue-reprendre": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "crm:federations:trouver-sites": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "crm:flush-outbound": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "crm:insee:mise-a-jour-mensuelle": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",

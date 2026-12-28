@@ -32,6 +32,7 @@
 use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Sites\CurseurTraitement;
+use App\Crm\Sites\DemandeContinue;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\Sites\VerificationSite;
@@ -459,7 +460,7 @@ test('SIREN prouvés par une page : SIRET et TVA acceptés, numéro collé refus
         ->and($f->sirensDansPage('<script>var s = "940000004";</script><p>rien</p>'))->toBe([]);
 });
 
-test('la commande n est PAS inscrite au calendrier (lancement à la main seulement)', function () {
+test('la vérification n est PAS inscrite au calendrier : seule la reprise d un passage continu demandé l est', function () {
     expect((string) file_get_contents(base_path('routes/console.php')))->not->toContain('crm:entreprises:verifier-sites');
 });
 
@@ -810,4 +811,162 @@ test('curseurs_traitements : le rôle de production ne peut ni DELETE ni TRUNCAT
         ->and((bool) $droits->upd)->toBeTrue()
         ->and((string) file_get_contents(database_path('migrations/2026_10_03_000070_curseurs_traitements.php')))
         ->not->toContain('DROP TABLE');
+});
+
+// ── Mode continu : jour et nuit, repris seul ────────────────────────────────
+
+/** @param  list<string>  $lettres  @return array<string, int> des fiches dont la page porte le SIREN */
+function evsProuvees(string $espace, array $lettres): array
+{
+    $ids = [];
+    $pages = [];
+    foreach ($lettres as $l) {
+        $ids[$l] = evsFiche($espace, "zz-cont-{$l}.test", "ZZ CONTINU {$l}");
+        $pages["https://zz-cont-{$l}.test/"] = evsPage('Accueil', 'SIREN ' . evsSiren($ids[$l]));
+    }
+    evsReseau($pages);
+
+    return $ids;
+}
+
+function evsReprendre(array $options = []): int
+{
+    return Artisan::call('crm:entreprises:verification-continue-reprendre', $options);
+}
+
+test('hors fenêtre : accepté en continu, refusé sinon, et le parcours terminé clôt la demande', function () {
+    Carbon::setTestNow(Carbon::parse('2026-10-06 03:00:00', 'Europe/Paris'));
+    $ids = evsProuvees($this->espace, ['a']);
+
+    expect(evsLancer()['code'])->not->toBe(0)->and(evsMarqueur($ids['a']))->toBeNull();
+
+    $r = evsLancer(['--continu' => true]);
+
+    expect($r['code'])->toBe(0)
+        ->and(evsMarqueur($ids['a'])['statut'] ?? null)->toBe(SiteMedia::VERIFIE)
+        ->and(DemandeContinue::lire($this->espace))->toMatchArray(['active' => false, 'fin' => 'termine', 'vues' => 1, 'restantes' => 0, 'concurrence' => 6]);
+});
+
+test('continu : refusé avec --dry-run, --limite, --jusqua ou --forcer, sans rien enregistrer', function (array $options) {
+    expect(evsLancer(['--continu' => true] + $options)['code'])->not->toBe(0)
+        ->and(DemandeContinue::lire($this->espace))->toBeNull();
+})->with([[['--dry-run' => true]], [['--limite' => '10']], [['--jusqua' => '18:00']], [['--forcer' => true]]]);
+
+test('coupure (SIGTERM) : la demande reste active, la reprise repart au curseur jusqu au bout', function () {
+    // Pas `evsProuvees` : le premier `Http::fake` posé l'emporte, et il faut ici l'espion du signal.
+    $ids = ['a' => evsFiche($this->espace, 'zz-cont-a.test', 'ZZ CONTINU a'), 'b' => evsFiche($this->espace, 'zz-cont-b.test', 'ZZ CONTINU b')];
+    pcntl_async_signals(true);
+    $avant = pcntl_signal_get_handler(SIGTERM);
+    pcntl_signal(SIGTERM, static function (): void {});
+    $couper = true;
+    Http::fake(function (Request $q) use (&$couper) {
+        if ($couper) {
+            posix_kill(posix_getpid(), SIGTERM);
+        }
+
+        return Http::response('', 404);
+    });
+
+    try {
+        evsLancer(['--continu' => true, '--paquet' => '1']);
+        $couper = false;
+        expect(DemandeContinue::lire($this->espace))->toMatchArray(['active' => true, 'echecs' => 0, 'vues' => 1, 'restantes' => 1])
+            ->and(evsMarqueur($ids['b']))->toBeNull();
+
+        expect(evsReprendre())->toBe(0);
+    } finally {
+        pcntl_signal(SIGTERM, $avant);
+    }
+
+    expect(evsMarqueur($ids['b']))->not->toBeNull()
+        ->and(DemandeContinue::lire($this->espace))->toMatchArray(['active' => false, 'fin' => 'termine', 'vues' => 2]);
+});
+
+test('sans demande, ou après --arreter : la reprise ne vérifie rien', function () {
+    $ids = evsProuvees($this->espace, ['a']);
+
+    expect(evsReprendre())->toBe(0)->and(evsMarqueur($ids['a']))->toBeNull();
+
+    DemandeContinue::enregistrer($this->espace, ['paquet' => 40]);
+    expect(evsReprendre(['--arreter' => true]))->toBe(0)
+        ->and(evsReprendre())->toBe(0)
+        ->and(evsMarqueur($ids['a']))->toBeNull()
+        ->and(DemandeContinue::lire($this->espace))->toMatchArray(['active' => false, 'fin' => 'arrete']);
+    Http::assertNothingSent();
+});
+
+test('arrêt demandé pendant le passage : le paquet est fini, le suivant ne part pas', function () {
+    $ids = ['a' => evsFiche($this->espace, 'zz-cont-a.test', 'ZZ CONTINU a'), 'b' => evsFiche($this->espace, 'zz-cont-b.test', 'ZZ CONTINU b')];
+    $espace = $this->espace;
+    Http::fake(function (Request $q) use ($espace) {
+        DemandeContinue::clore($espace, 'arrete');
+
+        return Http::response('', 404);
+    });
+
+    $r = evsLancer(['--continu' => true, '--paquet' => '1']);
+
+    expect($r['code'])->toBe(0)->and($r['sortie'])->toContain('arrêté à la demande')
+        ->and(evsMarqueur($ids['b']))->toBeNull()
+        ->and(DemandeContinue::lire($this->espace))->toMatchArray(['active' => false, 'fin' => 'arrete']);
+});
+
+test('trois essais sans avancée : la demande est abandonnée avec une alerte, rien n est relu', function () {
+    $ids = evsProuvees($this->espace, ['a']);
+    $numero = DemandeContinue::enregistrer($this->espace, ['paquet' => 40]);
+    DemandeContinue::noter($this->espace, $numero, ['echecs' => DemandeContinue::ESSAIS_MAX]);
+    Log::spy();
+
+    evsReprendre();
+
+    expect(DemandeContinue::lire($this->espace))->toMatchArray(['active' => false, 'fin' => 'echecs'])
+        ->and(evsMarqueur($ids['a']))->toBeNull();
+    Log::shouldHaveReceived('critical')->once();
+});
+
+test('verrou tenu : la reprise n essaie rien et ne compte aucun essai', function () {
+    $ids = evsProuvees($this->espace, ['a']);
+    DemandeContinue::enregistrer($this->espace, ['paquet' => 40]);
+    $verrou = DemandeContinue::verrou($this->espace);
+    DB::select('SELECT pg_advisory_lock(hashtext(?))', [$verrou]);
+
+    try {
+        expect(evsReprendre())->toBe(0);
+    } finally {
+        DB::select('SELECT pg_advisory_unlock(hashtext(?))', [$verrou]);
+    }
+
+    expect(evsMarqueur($ids['a']))->toBeNull()
+        ->and(DemandeContinue::lire($this->espace))->toMatchArray(['active' => true, 'echecs' => 0]);
+});
+
+test('continu : une fiche déjà jugée n est pas relue, sauf injoignable de plus de 30 jours', function () {
+    $juger = function (string $hote, string $statut, string $le): int {
+        return evsFiche($this->espace, $hote, 'ZZ ' . $hote, ['metadata' => json_encode([SiteFiable::CLE => [
+            'statut' => $statut, 'url' => "https://{$hote}/", 'le' => $le, 'v' => VerificationSite::VERSION,
+        ]])]);
+    };
+    $juger('zz-juge.test', SiteMedia::NON_CONFORME, '2026-01-01');
+    $juger('zz-panne-recente.test', SiteMedia::INJOIGNABLE, '2026-09-20');
+    $juger('zz-panne-ancienne.test', SiteMedia::INJOIGNABLE, '2026-08-01');
+    $lues = [];
+    evsReseau([], [], function (Request $q) use (&$lues): void {
+        $lues[] = (string) parse_url($q->url(), PHP_URL_HOST);
+    });
+
+    $r = evsLancer(['--continu' => true]);
+
+    expect(array_values(array_unique($lues)))->toBe(['zz-panne-ancienne.test'])
+        ->and($r['sortie'])->toMatch('/déjà vues[^|]*\|\s*2\b/u');
+});
+
+test('continu : pause avant l annuaire officiel, demande gardée', function () {
+    Carbon::setTestNow(Carbon::parse('2026-10-06 14:55:00', 'Europe/Paris'));
+    $ids = evsProuvees($this->espace, ['a']);
+
+    $r = evsLancer(['--continu' => true]);
+
+    expect($r['code'])->toBe(0)->and($r['sortie'])->toContain('reprise automatique')
+        ->and(evsMarqueur($ids['a']))->toBeNull()
+        ->and(DemandeContinue::lire($this->espace))->toMatchArray(['active' => true, 'echecs' => 0]);
 });

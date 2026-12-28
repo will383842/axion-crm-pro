@@ -1,5 +1,6 @@
 <?php
 
+use App\Crm\Sites\SiteFiable;
 use App\Jobs\EnrichCompanyJob;
 use App\Jobs\RecalculerJoignabiliteJob;
 use App\Models\Company;
@@ -314,6 +315,21 @@ it('un site modifié à la main demande le recalcul de la joignabilité de la fi
     $this->putJson("/api/v1/companies/{$c->id}", ['website' => null])->assertOk();
     expect(Queue::pushed(RecalculerJoignabiliteJob::class)->map(static fn (RecalculerJoignabiliteJob $j): array => [$j->espaceCible, $j->genre, $j->valeurs])->all())
         ->toBe(array_fill(0, 2, [(string) $this->workspace->id, 'fiches', [(string) $c->id]]));
+});
+
+it('un site changé à la main ne garde pas la confiance de l’ancien', function () {
+    Queue::fake();
+    $c = Company::create(['workspace_id' => $this->workspace->id, 'siren' => '940000002', 'denomination' => 'ZZ Confiance', 'website' => 'https://zz-ancien.example.test']);
+    DB::table('companies')->where('id', $c->id)->update([
+        'website_method' => 'guess2',
+        'metadata' => json_encode([SiteFiable::CLE => ['statut' => SiteFiable::STATUTS_VERIFIES[0]]]),
+    ]);
+    $lire = fn () => DB::table('companies')->where('id', $c->id)->first(['website_method', 'metadata']);
+    expect(SiteFiable::estNonVerifie($lire()->website_method, $lire()->metadata))->toBeFalse();
+
+    $this->putJson("/api/v1/companies/{$c->id}", ['website' => 'https://zz-autre.example.test'])->assertOk();
+
+    expect(SiteFiable::estNonVerifie($lire()->website_method, $lire()->metadata))->toBeTrue();
 });
 
 test('A3 — créer un SIREN déjà présent (même à la corbeille) rend 422 lisible, sans seconde fiche', function () {

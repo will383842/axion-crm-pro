@@ -992,7 +992,7 @@ final class Propositions
      *
      * @return array<string, mixed> colonnes à ajouter à l'écriture
      */
-    private static function siteAccepteNonVerifie(stdClass $fiche, string $site): array
+    public static function siteAccepteNonVerifie(stdClass $fiche, string $site): array
     {
         $domaine = QuarantaineSite::domaineSite($site);
         if ($domaine !== '' && $domaine === QuarantaineSite::domaineSite(self::texte($fiche->website ?? null))) {

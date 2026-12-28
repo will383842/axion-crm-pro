@@ -14,9 +14,11 @@ use App\Crm\Opco\LectureOpco;
 use App\Crm\Opposition\ExportRefuse;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Propositions\Propositions;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Referentiels\LibellesNaf;
 use App\Crm\Sites\QuarantaineSite;
+use App\Crm\Sites\SiteFiable;
 use App\Crm\Taxonomy;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Jobs\EnrichCompanyJob;
@@ -55,6 +57,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Spatie\QueryBuilder\QueryBuilder;
+use stdClass;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class CompaniesController extends ApiController
@@ -1013,7 +1016,18 @@ class CompaniesController extends ApiController
                 avecDates: array_key_exists('field_origins_at', $brut),
             ));
         }
-        $company->save();
+        // L'état d'avant : la confiance accordée à l'ancien site ne passe pas au nouveau.
+        $avant = DB::table('companies')->where('id', $company->id)->whereNull('deleted_at')->first(['website', 'website_method', 'metadata']);
+        DB::transaction(function () use ($company, $avant): void {
+            $company->save();
+            if ($company->wasChanged('website') && $avant instanceof stdClass
+                && (trim((string) $avant->website) !== '' || SiteFiable::marqueurVerifie($avant->metadata))) {
+                $maj = Propositions::siteAccepteNonVerifie($avant, (string) $company->website);
+                if ($maj !== []) {
+                    DB::table('companies')->where('id', $company->id)->update($maj);
+                }
+            }
+        });
         if ($company->wasChanged('website')) {
             RecalculCible::fiches([(int) $company->id], (string) $company->getAttribute('workspace_id'));
         }

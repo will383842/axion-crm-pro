@@ -430,7 +430,8 @@ class AudiencesController extends ApiController
             ->get();
 
         // Un membre opposé depuis le dernier rafraîchissement ne se lit plus : ni la personne, ni l'organisation (`OppositionsExport`).
-        $rows = (new OppositionsExport((string) $audience->workspace_id))->fermerLignes($rows)->each(static function (\stdClass $l): void {
+        // Écran, pas fichier : un apporteur y reste ; l'envoi et les fichiers l'écartent.
+        $rows = (new OppositionsExport((string) $audience->workspace_id, ecarterApporteurs: false))->fermerLignes($rows)->each(static function (\stdClass $l): void {
             unset($l->siren, $l->linkedin_url, $l->fiche_id);
         });
 

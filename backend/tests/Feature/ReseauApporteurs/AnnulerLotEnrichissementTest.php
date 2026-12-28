@@ -520,3 +520,15 @@ it('la commune affichée suit la ville acceptée, puis revient avec elle à l\'a
     $remise = B::lire($ws, 'companies', ['id' => $id]);
     expect([$remise->city, $remise->city_name])->toBe(['Ancienne Ville', 'Ancienne Ville']);
 });
+
+it('ville vide et commune déjà affichée avant le lot : l\'annulation garde la commune', function (): void {
+    $ws = $this->ws;
+    $id = B::fiche($ws, ['city' => null, 'city_name' => 'Paris']);
+    $lot = mc05Appliquer($ws, B::file($ws, ['candidats' => B::candidats($id), 'action_proposee' => 'mettre_a_jour'], null), $this->owner);
+    expect(B::lire($ws, 'companies', ['id' => $id])->city)->toBe('Paris');
+
+    mc05Annuler($ws, $lot, $this->owner);
+
+    $remise = B::lire($ws, 'companies', ['id' => $id]);
+    expect([$remise->city, $remise->city_name])->toBe([null, 'Paris']);
+});

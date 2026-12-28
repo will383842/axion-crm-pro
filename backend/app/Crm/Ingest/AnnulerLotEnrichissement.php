@@ -469,7 +469,8 @@ final class AnnulerLotEnrichissement
         foreach ($ecritures as $entite => $fiches) {
             foreach ($fiches as $id => $valeurs) {
                 // `city_name` qui suivait la ville revient avec elle (le membre droit lit la ligne d'avant la mise à jour).
-                $commune = $entite === Propositions::ENTREPRISE && array_key_exists('city', $valeurs)
+                // Une ville remise à vide ne vide pas la commune affichée.
+                $commune = $entite === Propositions::ENTREPRISE && trim((string) ($valeurs['city'] ?? '')) !== ''
                     ? ['city_name' => DB::raw('CASE WHEN city_name = left(city, 120) THEN ' . DB::getPdo()->quote(mb_substr((string) $valeurs['city'], 0, 120)) . ' ELSE city_name END')]
                     : [];
                 DB::table(self::TABLES[$entite])->where('workspace_id', $espace)->where('id', $id)->whereNull('deleted_at')->update($valeurs + $commune + ['updated_at' => now()]);

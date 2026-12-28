@@ -34,6 +34,7 @@ interface JournalistsResponse {
   };
 }
 
+import { FormulaireContactPresse } from "./FormulaireContactPresse";
 /**
  * Lot 3 (2026-10-02) — la liste contenait des noms d'émissions et de chaînes
  * importés comme « présentateurs » ou « producteurs » (« Divers
@@ -126,6 +127,7 @@ export function JournalistsListPage() {
         }
         actions={
           <div className="flex flex-col items-end gap-1">
+            <FormulaireContactPresse />
             <Button droit="exporter" variant="secondary" size="md" onClick={() => void exportCsv()} disabled={exporting}>
               {exporting ? "Export…" : "Exporter CSV"}
             </Button>

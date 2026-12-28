@@ -19,7 +19,7 @@ class ConfirmationForte
 {
     public const ESSAIS_MAX = 5;
 
-    private const FENETRE_ESSAIS_S = 600;
+    public const FENETRE_ESSAIS_S = 600;
 
     public const ENTETE = 'X-Code-Confirmation';
 

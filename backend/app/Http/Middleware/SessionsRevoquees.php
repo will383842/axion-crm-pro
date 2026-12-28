@@ -3,8 +3,10 @@
 namespace App\Http\Middleware;
 
 use App\Models\User;
+use App\Services\Auth\DeconnexionPartout;
 use Carbon\CarbonInterface;
 use Closure;
+use Illuminate\Auth\SessionGuard;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -16,8 +18,9 @@ use Symfony\Component\HttpFoundation\Response;
  * Colonne NULL : aucun effet.
  *
  * Session : comparée à `connecte_le` (posé à chaque connexion : mot de passe, lien magique) ; une
- * session sans cette marque est considérée comme ancienne dès que la colonne est posée. Jeton :
- * comparé à son `created_at`. Borne fermée (`<=`) : un instant égal à la révocation est révoqué.
+ * session sans cette marque est considérée comme ancienne dès que la colonne est posée, sauf si le
+ * cookie « se souvenir » vient de la rouvrir : la révocation renouvelle le jeton de ce cookie, donc un
+ * cookie accepté lui est postérieur, et la session reçoit sa marque. Jeton : comparé à son `created_at`. Borne fermée (`<=`) : un instant égal à la révocation est révoqué.
  *
  * Une session révoquée est INVALIDÉE (garde `web` vidé, session et jeton CSRF renouvelés), sinon le
  * cookie continuerait d'authentifier la personne et elle ne pourrait plus se reconnecter. Les trois
@@ -78,7 +81,10 @@ class SessionsRevoquees
 
     private function invalider(Request $request): void
     {
-        Auth::guard('web')->logout();
+        // Cet appareil seulement : le jeton « se souvenir », déjà renouvelé par la révocation, sert aux connexions plus récentes.
+        /** @var SessionGuard $garde */
+        $garde = Auth::guard('web');
+        $garde->logoutCurrentDevice();
         if ($request->hasSession()) {
             $request->session()->invalidate();
             $request->session()->regenerateToken();
@@ -105,6 +111,11 @@ class SessionsRevoquees
         }
 
         $connecteLe = $request->session()->get('connecte_le');
+        if ($connecteLe === null && Auth::guard('web')->viaRemember()) {
+            $request->session()->put('connecte_le', DeconnexionPartout::marqueOuverture($user));
+
+            return false;
+        }
 
         return ! is_numeric($connecteLe) || (int) $connecteLe <= $depuis->getTimestamp();
     }

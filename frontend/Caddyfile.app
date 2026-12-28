@@ -60,8 +60,25 @@
     @index path / /index.html
     header @index Cache-Control "no-store"
 
+    # Le journal garde le chemin, le code et la duree. Il ne garde ni les valeurs
+    # de `token` et `email`, ni l'en-tete Referer. `Location` : une redirection
+    # du serveur de fichiers recopie les parametres recus.
+    # Garde : tests/Feature/Infra/JournalAccesAppTest.php (backend).
     log {
         output stdout
-        format console
+        format filter {
+            wrap console
+            fields {
+                request>uri query {
+                    delete token
+                    delete email
+                }
+                request>headers>Referer delete
+                resp_headers>Location query {
+                    delete token
+                    delete email
+                }
+            }
+        }
     }
 }

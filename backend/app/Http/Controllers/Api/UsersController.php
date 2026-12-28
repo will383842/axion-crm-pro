@@ -6,6 +6,7 @@ use App\Crm\Journal\JournalActions;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\User;
+use App\Services\Auth\CourrielsAuthentification;
 use App\Services\Auth\DeconnexionPartout;
 use App\Services\Auth\DernierProprietaire;
 use App\Support\PanneSansCoordonnee;
@@ -259,11 +260,9 @@ class UsersController extends ApiController
         // SEUL, sans reveiller le scan nocturne ni les trois imports que le
         // drapeau general commande aussi. Il retombe sur `MOCK_MODE` quand
         // `MOCK_MAIL` n'est pas pose — rien ne change pour qui n'y touche pas.
-        if (config('crm.mock_mail', true)) {
-            Log::info('Mock invitation link (would be emailed)', [
-                'email' => $compte->email,
-                'link' => $lien,
-            ]);
+        if (CourrielsAuthentification::simules()) {
+            // Courriel simulé : le journal dit pour quel compte, jamais l'adresse ni le lien.
+            Log::info('invitation.simulee', ['user_id' => $compte->id]);
 
             return false;
         }
@@ -276,7 +275,7 @@ class UsersController extends ApiController
         try {
             $ttl = PasswordResetController::TOKEN_TTL_MINUTES;
 
-            Mail::mailer(config('mail.auth_mailer'))->raw(
+            Mail::mailer(CourrielsAuthentification::mailer())->raw(
                 "Bonjour {$compte->name},\n\n"
                 . "Un compte vient d'être créé pour vous sur Axion CRM Pro.\n\n"
                 . "Choisissez votre mot de passe :\n\n{$lien}\n\n"
@@ -299,8 +298,7 @@ class UsersController extends ApiController
             // monde qu'une boite aux lettres. On note QUI et QUAND, jamais QUOI.
             Log::info('invitation.envoyee', [
                 'user_id' => $compte->id,
-                'email' => $compte->email,
-                'mailer' => config('mail.auth_mailer'),
+                'mailer' => CourrielsAuthentification::mailer(),
             ]);
 
             return true;

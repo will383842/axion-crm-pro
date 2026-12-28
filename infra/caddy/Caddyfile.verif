@@ -80,6 +80,7 @@ http://verif.localhost, https://verif.localhost {
         reverse_proxy api:9000 {
             transport fastcgi {
                 split .php
+                env REMOTE_ADDR {client_ip}
             }
             header_up X-Real-IP {remote_host}
         }

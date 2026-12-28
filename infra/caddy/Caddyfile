@@ -32,6 +32,11 @@
 
         # L'en-tete de Cloudflare est le seul qui porte l'IP reelle du visiteur.
         client_ip_headers CF-Connecting-IP X-Forwarded-For
+
+        # L'adresse ainsi calculee est `{client_ip}`. Chaque `transport fastcgi` la
+        # transmet a PHP par `env REMOTE_ADDR {client_ip}`, resolu a chaque requete.
+        # Tout nouveau bloc FastCGI porte cette ligne
+        # (garde : tests/Feature/Infra/AdresseDuVisiteurTest.php).
     }
 }
 
@@ -59,6 +64,7 @@ api.localhost {
     reverse_proxy api:9000 {
         transport fastcgi {
             split .php
+            env REMOTE_ADDR {client_ip}
         }
         header_up X-Real-IP {remote_host}
     }
@@ -126,6 +132,7 @@ app.localhost {
         reverse_proxy api:9000 {
             transport fastcgi {
                 split .php
+                env REMOTE_ADDR {client_ip}
             }
             header_up X-Real-IP {remote_host}
         }
@@ -181,6 +188,7 @@ app.axion-crm-pro.com {
         reverse_proxy api:9000 {
             transport fastcgi {
                 split .php
+                env REMOTE_ADDR {client_ip}
             }
             header_up X-Real-IP {remote_host}
         }
@@ -224,6 +232,7 @@ api.axion-crm-pro.com {
     reverse_proxy api:9000 {
         transport fastcgi {
             split .php
+            env REMOTE_ADDR {client_ip}
         }
         header_up X-Real-IP {remote_host}
     }
@@ -280,6 +289,7 @@ staging.axion-crm-pro.com {
         reverse_proxy host.docker.internal:8082 {
             transport fastcgi {
                 split .php
+                env REMOTE_ADDR {client_ip}
             }
             header_up X-Real-IP {remote_host}
         }
@@ -310,6 +320,7 @@ staging-api.axion-crm-pro.com {
     reverse_proxy host.docker.internal:8082 {
         transport fastcgi {
             split .php
+            env REMOTE_ADDR {client_ip}
         }
         header_up X-Real-IP {remote_host}
     }
@@ -339,6 +350,7 @@ staging-api.axion-crm-pro.com {
 	reverse_proxy api:9000 {
 		transport fastcgi {
 			split .php
+			env REMOTE_ADDR {client_ip}
 		}
 	}
 }

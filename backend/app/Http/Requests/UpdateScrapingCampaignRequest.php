@@ -2,9 +2,11 @@
 
 namespace App\Http\Requests;
 
+use App\Crm\Scraping\EtapesCollecte;
 use App\Models\ScrapingCampaign;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 
 class UpdateScrapingCampaignRequest extends FormRequest
 {
@@ -43,5 +45,32 @@ class UpdateScrapingCampaignRequest extends FormRequest
             'scheduled_at' => ['sometimes', 'nullable', 'date', 'after:now'],
             'expires_at' => ['sometimes', 'nullable', 'date'],
         ];
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        return ['scheduled_at.after' => 'La date de démarrage est déjà passée : choisissez une date à venir.'];
+    }
+
+    /**
+     * Une collecte sans aucune étape partirait « en cours » sans jamais rien collecter.
+     *
+     * @return list<callable(Validator): void>
+     */
+    public function after(): array
+    {
+        return [function (Validator $v): void {
+            if (! $this->hasAny(['sources', 'zones']) || $v->errors()->hasAny(['sources', 'sources.*', 'zones', 'zones.*'])) {
+                return;
+            }
+            // Un seul des deux est modifié : l'autre est celui de la collecte enregistrée.
+            $collecte = $this->route('campaign');
+            $deja = $collecte instanceof ScrapingCampaign ? $collecte : new ScrapingCampaign;
+            $refus = EtapesCollecte::refus((array) $this->input('sources', $deja->sources), (array) $this->input('zones', $deja->zones));
+            if ($refus !== null) {
+                $v->errors()->add($refus['champ'], $refus['message']);
+            }
+        }];
     }
 }

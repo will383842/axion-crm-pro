@@ -74,6 +74,8 @@ export interface CampaignZone {
   type: ZoneType;
   code: string;
   label?: string;
+  /** Une région est collectée par ses départements : leurs codes (fiche seulement). */
+  departements?: string[];
 }
 
 export interface PerSourceLimit {
@@ -142,6 +144,11 @@ export interface CampaignsListResponse {
     per_page: number;
     current_page: number;
     last_page: number;
+    /** Par état, sur toute la sélection : avec la recherche (onglets), puis sans elle (cartouches). */
+    par_statut?: Partial<Record<CampaignStatus, number>>;
+    totaux?: Partial<Record<CampaignStatus, number>>;
+    /** Toutes les collectes de l'espace, archivées comprises. */
+    entreprises_creees?: number;
   };
 }
 

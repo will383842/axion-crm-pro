@@ -232,12 +232,6 @@ parameters:
 			path: app/Http/Controllers/Api/CompaniesController.php
 
 		-
-			message: '#^Method App\\Http\\Controllers\\Api\\CoverageController\:\:queryCityCells\(\) return type has no value type specified in iterable type array\.$#'
-			identifier: missingType.iterableValue
-			count: 1
-			path: app/Http/Controllers/Api/CoverageController.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$beat\.$#'
 			identifier: property.notFound
 			count: 1

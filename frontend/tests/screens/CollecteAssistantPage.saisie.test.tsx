@@ -133,8 +133,8 @@ describe('D26-008 — les limites des sources abandonnées ne partent plus', () 
 
     // Étape 4 : une limite pour chacune des deux sources.
     await utilisateur.click(screen.getByRole('button', { name: /Limites par source/i }));
-    await utilisateur.type(screen.getByRole('spinbutton', { name: /RPM — INSEE Sirene/ }), '11');
-    await utilisateur.type(screen.getByRole('spinbutton', { name: /RPM — France Travail/ }), '42');
+    await utilisateur.type(screen.getByRole('spinbutton', { name: /Demandes par minute — INSEE Sirene/ }), '11');
+    await utilisateur.type(screen.getByRole('spinbutton', { name: /Demandes par minute — France Travail/ }), '42');
 
     // Retour à l'étape 3 : on retire France Travail. Sa limite n'a dès lors plus
     // aucun affichage — c'est exactement la situation du constat.
@@ -208,7 +208,7 @@ describe('Date de démarrage en cours de frappe', () => {
     expect((nom as HTMLInputElement).value).toBe('Campagne datée');
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Continuer' }).disabled).toBe(true);
 
-    fireEvent.change(date, { target: { value: '2027-01-01T10:00' } });
+    fireEvent.change(date, { target: { value: '2099-01-01T10:00' } });
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Continuer' }).disabled).toBe(false);
   });
 });

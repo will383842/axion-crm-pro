@@ -2,9 +2,11 @@
 
 namespace App\Http\Requests;
 
+use App\Crm\Scraping\EtapesCollecte;
 use App\Models\ScrapingCampaign;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 
 class StoreScrapingCampaignRequest extends FormRequest
 {
@@ -38,5 +40,26 @@ class StoreScrapingCampaignRequest extends FormRequest
             'scheduled_at' => ['nullable', 'date', 'after:now'],
             'expires_at' => ['nullable', 'date', 'after:scheduled_at'],
         ];
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        return ['scheduled_at.after' => 'La date de démarrage est déjà passée : choisissez une date à venir.'];
+    }
+
+    /**
+     * Une collecte sans aucune étape partirait « en cours » sans jamais rien collecter.
+     *
+     * @return list<callable(Validator): void>
+     */
+    public function after(): array
+    {
+        return [function (Validator $v): void {
+            $refus = $v->errors()->hasAny(['sources', 'sources.*', 'zones', 'zones.*']) ? null : EtapesCollecte::refus((array) $this->input('sources'), (array) $this->input('zones'));
+            if ($refus !== null) {
+                $v->errors()->add($refus['champ'], $refus['message']);
+            }
+        }];
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Console\Concerns\ParcourtLesEspaces;
+use App\Crm\Scraping\EtapesCollecte;
 use App\Jobs\LaunchCampaignJob;
 use App\Models\ScrapingCampaign;
 use Illuminate\Console\Command;
@@ -52,6 +53,16 @@ class StartScheduledCampaignsCommand extends Command
             ->where(static fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))
             ->chunkById(50, function ($campaigns) use (&$count, &$echecs) {
                 foreach ($campaigns as $campaign) {
+                    // Enregistrée avant que le serveur ne refuse ces choix : elle partirait « en cours » sans jamais rien collecter.
+                    $refus = EtapesCollecte::refus($campaign->sources ?? [], $campaign->zones ?? []);
+                    if ($refus !== null) {
+                        ScrapingCampaign::query()->whereKey($campaign->id)->where('status', 'scheduled')
+                            ->update(['status' => 'failed', 'finished_at' => now()]);
+                        Log::warning('campaigns:start-scheduled : collecte sans étape, non démarrée.', ['workspace_id' => (string) $campaign->workspace_id,
+                            'campaign_id' => $campaign->id, 'motif' => $refus['message']]);
+
+                        continue;
+                    }
                     // Statut revérifié par l'écriture : annulée ou démarrée à la main entre-temps, elle ne part pas ici.
                     $depart = now();
                     [$prise, $jeton] = DB::transaction(static fn (): array => [

@@ -28,7 +28,7 @@ export function CarteSysteme({ systeme }: { systeme: SystemeCollecte }) {
         <dd>{systeme.prochain_passage ? formaterDate(systeme.prochain_passage) : 'Non planifié'}</dd>
       </dl>
       {systeme.ferme_par_drapeau ? (
-        <p className="px-4 pb-4 text-xs text-amber-700 dark:text-amber-300">Fermé par un drapeau : rien ne part tant qu’il n’est pas ouvert.</p>
+        <p className="px-4 pb-4 text-xs text-amber-700 dark:text-amber-300">Éteint par un réglage du serveur : rien ne part tant qu’il n’est pas allumé.</p>
       ) : null}
     </Card>
   );

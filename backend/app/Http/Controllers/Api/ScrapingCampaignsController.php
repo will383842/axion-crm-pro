@@ -17,6 +17,7 @@ use App\Support\MasquageCoordonnees;
 use App\Support\PanneSansCoordonnee;
 use App\Support\TracePanne;
 use App\Support\UnSeulGeste;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -77,9 +78,6 @@ class ScrapingCampaignsController extends ApiController
             if ($workspaceId !== null) {
                 $query->where('workspace_id', $workspaceId);
             }
-            if ($status = $r->query('status')) {
-                $query->where('status', $status);
-            }
             // Lot 3 — les collectes ARCHIVÉES (collectes de test, anciennes)
             // sont masquées de la vue par défaut ; `archivees=1` les montre
             // seules, `archivees=tous` montre tout. Rien n'est supprimé.
@@ -91,6 +89,8 @@ class ScrapingCampaignsController extends ApiController
                     $query->whereNull('archived_at');
                 }
             }
+            $totaux = self::parStatut($query);
+            $parStatut = $totaux;
             if (is_string($search = $r->query('search')) && trim($search) !== '') {
                 $motif = '%' . addcslashes(mb_substr(trim($search), 0, 100), '\\%_') . '%';
                 $voir = ! MasquageCoordonnees::requis(); // ce qui est masqué ne se cherche pas, comme pour les prospects
@@ -99,6 +99,10 @@ class ScrapingCampaignsController extends ApiController
                         $q->orWhere(fn ($x) => $x->where($colonne, 'ILIKE', $motif)->when(! $voir, fn ($y) => $y->where($colonne, '!~*', MasquageCoordonnees::HOTES_PROFIL)));
                     }
                 });
+                $parStatut = self::parStatut($query);
+            }
+            if ($status = $r->query('status')) {
+                $query->where('status', $status);
             }
 
             $page = $query->paginate($perPage);
@@ -110,6 +114,12 @@ class ScrapingCampaignsController extends ApiController
                     'per_page' => $page->perPage(),
                     'current_page' => $page->currentPage(),
                     'last_page' => $page->lastPage(),
+                    // Onglets (la recherche compte, l'onglet choisi non) ; cartouches (ni l'un ni l'autre).
+                    'par_statut' => $parStatut,
+                    'totaux' => $totaux,
+                    // Toutes les collectes de l'espace, archivées comprises.
+                    'entreprises_creees' => (int) ScrapingCampaign::query()
+                        ->when($workspaceId !== null, static fn ($q) => $q->where('workspace_id', $workspaceId))->sum('companies_created'),
                 ],
             ]);
         } catch (\Throwable $e) {
@@ -117,6 +127,18 @@ class ScrapingCampaignsController extends ApiController
 
             return $this->ok(['data' => [], 'meta' => ['total' => 0], 'degraded' => true]);
         }
+    }
+
+    /**
+     * Nombre de collectes par état, sur toute la sélection et non sur la page.
+     *
+     * @param  Builder<ScrapingCampaign>  $query
+     * @return array<string, int>
+     */
+    private static function parStatut(Builder $query): array
+    {
+        return (clone $query)->reorder()->toBase()->groupBy('status')->selectRaw('status, count(*) AS nombre')
+            ->pluck('nombre', 'status')->map(static fn ($n): int => (int) $n)->all();
     }
 
     /**
@@ -179,7 +201,7 @@ class ScrapingCampaignsController extends ApiController
             $q->latest('id')->limit(20);
         }]);
 
-        return $this->ok(new ScrapingCampaignResource($campaign));
+        return $this->ok((new ScrapingCampaignResource($campaign))->avecNomsDesZones());
     }
 
     /**
@@ -492,7 +514,11 @@ class ScrapingCampaignsController extends ApiController
                     ->where('campaign_id', $campaign->id)
                     ->orderByDesc('id')
                     ->limit(30)
-                    ->get();
+                    ->get()
+                    // Lue hors modèle, la colonne JSON arrive en texte : l'écran attend un objet.
+                    ->each(static function (object $e): void {
+                        $e->request_payload = json_decode((string) $e->request_payload, true);
+                    });
             }
         } catch (\Throwable $e) {
             Log::warning('campaigns.stats failed', [
@@ -535,6 +561,11 @@ class ScrapingCampaignsController extends ApiController
      */
     private function partir(ScrapingCampaign $campaign, string $geste, bool $nouveauDepart): JsonResponse
     {
+        $refus = $nouveauDepart ? EtapesCollecte::refus($campaign->sources ?? [], $campaign->zones ?? []) : null;
+        if ($refus !== null) {
+            return response()->json(['error' => 'aucune_etape', 'message' => $refus['message'], 'status' => $campaign->status], 422);
+        }
+
         $depart = $nouveauDepart ? now() : $campaign->started_at;
         [$prise, $jeton] = DB::transaction(static function () use ($campaign, $nouveauDepart, $depart): array {
             $prise = ScrapingCampaign::query()->whereKey($campaign->id)

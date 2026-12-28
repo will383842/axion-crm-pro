@@ -32,7 +32,9 @@ import {
   type MenuItem,
   type TabItem,
 } from '@/components/ui';
-import { ConfirmerAnnulation } from './ConfirmerAnnulation';
+import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
+import { Pagination } from '@/features/companies/components/Pagination';
+import { ConfirmerGeste } from './ConfirmerGeste';
 import { formaterDate } from '@/features/collecte/types';
 import { useMesPermissions } from '@/lib/permissions';
 import {
@@ -56,16 +58,28 @@ const FILTER_TABS: Array<{ id: Filter; label: string }> = [
   { id: 'running',   label: 'En cours' },
   { id: 'paused',    label: 'En pause' },
   { id: 'completed', label: 'Terminées' },
+  { id: 'failed',    label: 'En échec' },
+  { id: 'cancelled', label: 'Annulées' },
 ];
+
+const PAR_PAGE = 24;
+const DEFAUTS = { onglet: 'all', archivees: 'non', search: '' };
+const PERMIS = { onglet: FILTER_TABS.map((t) => t.id), archivees: ['non', 'oui'] };
+
+/** `undefined` : le serveur n'a rien dit, on n'invente pas un zéro. */
+const somme = (parStatut: Partial<Record<CampaignStatus, number>> | undefined): number | undefined =>
+  parStatut && Object.values(parStatut).reduce((s, n) => s + n, 0);
 
 export function CollectesListePage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const [filter, setFilter] = useState<Filter>('all');
-  const [search, setSearch] = useState('');
+  // Gardés dans l'adresse : revenir d'une fiche ramène au même endroit. La recherche, texte libre, n'y paraît jamais.
+  const { etat, page, filtrer, allerPage } = useEtatListe(DEFAUTS, { permis: PERMIS, prives: ['search'] });
+  const filter = etat.onglet as Filter;
+  const search = etat.search;
   // Lot 3 — les collectes archivées (tests, anciennes) sont masquées par
   // défaut ; rien n'est supprimé, une case les fait réapparaître.
-  const [voirArchivees, setVoirArchivees] = useState(false);
+  const voirArchivees = etat.archivees === 'oui';
   // G42-010 — anti-rebond de 300 ms AVANT la requete.
   //
   // Mesure du 2026-08-20 sur `/companies`, meme cablage (voir
@@ -76,12 +90,13 @@ export function CollectesListePage() {
   // lettre s'affiche sans attendre. Seule la requete patiente.
   const rechercheDifferee = useAntiRebond(search);
 
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['campaigns', { search: rechercheDifferee, voirArchivees }],
+  const { data, isLoading, isPlaceholderData, error, refetch } = useQuery({
+    queryKey: ['campaigns', { search: rechercheDifferee, voirArchivees, filter, page }],
     queryFn: async () =>
       refuserDegrade((await api.get<CampaignsListResponse>('/collectes', {
-        params: { per_page: 50, search: rechercheDifferee || undefined, archivees: voirArchivees ? 'tous' : undefined },
+        params: { per_page: PAR_PAGE, page, status: filter === 'all' ? undefined : filter, search: rechercheDifferee || undefined, archivees: voirArchivees ? 'tous' : undefined },
       })).data),
+    placeholderData: (precedent) => precedent,
     /**
      * G41-012 — la scrutation SUSPEND, elle ne disparaît pas.
      *
@@ -106,26 +121,10 @@ export function CollectesListePage() {
 
   const campaigns = useMemo<Campaign[]>(() => data?.data ?? [], [data]);
 
-  const counts = useMemo(() => {
-    const c: Record<Filter, number> = {
-      all: campaigns.length,
-      draft: 0, scheduled: 0, running: 0, paused: 0, completed: 0,
-      failed: 0, cancelled: 0,
-    };
-    for (const camp of campaigns) {
-      if (c[camp.status] !== undefined) c[camp.status]++;
-    }
-    return c;
-  }, [campaigns]);
-
-  const totalCompanies = useMemo(
-    () => campaigns.reduce((s, c) => s + c.companies_created, 0),
-    [campaigns],
-  );
-
-  const filtered = useMemo(() => {
-    return campaigns.filter((c) => filter === 'all' ? true : c.status === filter);
-  }, [campaigns, filter]);
+  // Comptés par le serveur sur toute la sélection : la page n'en montre qu'une partie.
+  const { par_statut: parStatut, totaux } = data?.meta ?? {};
+  const lastPage = data?.meta?.last_page ?? 1;
+  usePageBornee(page, isPlaceholderData ? undefined : data?.meta?.last_page, allerPage);
 
   const pauseMutation = useMutation({
     mutationFn: async (id: number) => (await api.post<Campaign>(`/collectes/${id}/pause`)).data,
@@ -143,6 +142,7 @@ export function CollectesListePage() {
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Annulation impossible'),
   });
   const [aAnnuler, setAAnnuler] = useState<number | null>(null);
+  const [aSupprimer, setASupprimer] = useState<Campaign | null>(null);
   const archiveMutation = useMutation({
     mutationFn: async ({ id, archiver }: { id: number; archiver: boolean }) =>
       (await api.post<Campaign>(`/collectes/${id}/${archiver ? 'archive' : 'unarchive'}`)).data,
@@ -160,12 +160,12 @@ export function CollectesListePage() {
 
   // Rien reçu (chargement, panne) : aucun chiffre n'est connu, donc aucun zéro.
   const lues = data !== undefined;
-  const chiffre = (n: number) => <Chiffre valeur={lues ? n : null} enAttente={!lues && error === null} />;
+  const chiffre = (n: number | undefined) => <Chiffre valeur={n} enAttente={!lues && error === null} />;
 
   const tabs: Array<TabItem<Filter>> = FILTER_TABS.map((t) => ({
     id: t.id,
     label: t.label,
-    ...(lues ? { count: counts[t.id] } : {}),
+    ...(parStatut ? { count: t.id === 'all' ? somme(parStatut) ?? 0 : parStatut[t.id] ?? 0 } : {}),
   }));
 
   return (
@@ -187,30 +187,41 @@ export function CollectesListePage() {
         }
       />
 
-      <ConfirmerAnnulation
+      <ConfirmerGeste
+        geste="annuler"
         ouverte={aAnnuler !== null}
         enCours={cancelMutation.isPending}
         horsLigne={cancelMutation.isPaused}
         onConfirmer={() => { if (aAnnuler !== null) cancelMutation.mutate(aAnnuler, { onSettled: () => setAAnnuler(null) }); }}
         onFermer={() => setAAnnuler(null)}
       />
+      <ConfirmerGeste
+        geste="supprimer"
+        ouverte={aSupprimer !== null}
+        enCours={deleteMutation.isPending}
+        horsLigne={deleteMutation.isPaused}
+        onConfirmer={() => { if (aSupprimer !== null) deleteMutation.mutate(aSupprimer.id, { onSettled: () => setASupprimer(null) }); }}
+        onFermer={() => setASupprimer(null)}
+      >
+        {aSupprimer !== null ? <p className="break-words text-sm font-medium text-slate-800 dark:text-slate-100">{aSupprimer.name}</p> : null}
+      </ConfirmerGeste>
 
       {/* KPIs */}
       <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <KpiCard tone="sky"     label="Total"               value={chiffre(counts.all)}      sublabel="collectes" />
-        <KpiCard tone="violet"  label="En cours"            value={chiffre(counts.running)}  sublabel={counts.paused ? `+ ${counts.paused} en pause` : 'en exécution'} />
-        <KpiCard tone="emerald" label="Terminées"           value={chiffre(counts.completed)} sublabel="succès complets" />
-        <KpiCard tone="amber"   label="Entreprises créées"  value={chiffre(totalCompanies)} sublabel="cumul toutes collectes" />
+        <KpiCard tone="sky"     label="Total"               value={chiffre(somme(totaux))}      sublabel="collectes" />
+        <KpiCard tone="violet"  label="En cours"            value={chiffre(totaux && (totaux.running ?? 0))}  sublabel={totaux?.paused ? `+ ${totaux.paused} en pause` : 'en exécution'} />
+        <KpiCard tone="emerald" label="Terminées"           value={chiffre(totaux && (totaux.completed ?? 0))} sublabel="succès complets" />
+        <KpiCard tone="amber"   label="Entreprises créées"  value={chiffre(data?.meta?.entreprises_creees)} sublabel="toutes collectes, archivées comprises" />
       </div>
 
       {/* Filters + search */}
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <Tabs items={tabs} value={filter} onChange={setFilter} variant="pills" />
+        <Tabs items={tabs} value={filter} onChange={(onglet) => filtrer({ onglet })} variant="pills" />
         <label className="inline-flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
           <input
             type="checkbox"
             checked={voirArchivees}
-            onChange={(e) => setVoirArchivees(e.target.checked)}
+            onChange={(e) => filtrer({ archivees: e.target.checked ? 'oui' : 'non' })}
             className="h-4 w-4 rounded border-slate-300"
           />
           Afficher les collectes archivées
@@ -220,7 +231,7 @@ export function CollectesListePage() {
             iconLeft={<Search className="h-4 w-4" />}
             placeholder="Rechercher par nom…"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => filtrer({ search: e.target.value })}
           />
         </div>
       </div>
@@ -230,7 +241,7 @@ export function CollectesListePage() {
         <QueryErrorState error={error} contexte="les collectes" onRetry={() => void refetch()} />
       ) : isLoading ? (
         <ListSkeleton />
-      ) : filtered.length === 0 ? (
+      ) : campaigns.length === 0 ? (
         <EmptyState
           icon={<Megaphone className="h-8 w-8" />}
           title={search || filter !== 'all' ? 'Aucune collecte ne correspond' : 'Aucune collecte pour l’instant'}
@@ -241,7 +252,7 @@ export function CollectesListePage() {
           }
           action={
             search || filter !== 'all' ? (
-              <Button variant="secondary" size="sm" onClick={() => { setSearch(''); setFilter('all'); }}>
+              <Button variant="secondary" size="sm" onClick={() => filtrer({ search: '', onglet: 'all' })}>
                 Réinitialiser
               </Button>
             ) : (
@@ -259,7 +270,7 @@ export function CollectesListePage() {
         />
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {filtered.map((c) => (
+          {campaigns.map((c) => (
             <CampaignCard
               key={c.id}
               campaign={c}
@@ -267,12 +278,13 @@ export function CollectesListePage() {
               onPause={() => pauseMutation.mutate(c.id)}
               onResume={() => resumeMutation.mutate(c.id)}
               onCancel={() => setAAnnuler(c.id)}
-              onDelete={() => deleteMutation.mutate(c.id)}
+              onDelete={() => setASupprimer(c)}
               onArchive={(archiver) => archiveMutation.mutate({ id: c.id, archiver })}
             />
           ))}
         </div>
       )}
+      <Pagination page={page} lastPage={lastPage} total={data?.meta?.total} onChange={allerPage} />
     </div>
   );
 }

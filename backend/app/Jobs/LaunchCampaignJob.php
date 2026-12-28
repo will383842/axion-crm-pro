@@ -140,11 +140,10 @@ class LaunchCampaignJob implements ShouldQueue
             $campaign->sources ?? [],
             fn ($s) => in_array($s, [...EtapesCollecte::SOURCES_BACKEND, ...EtapesCollecte::SOURCES_NODE], true),
         );
-        $denominator = max(1, count($campaign->zones ?? []) * max(1, count($discoverySources)));
-        $limite = max(10, min(1000, (int) ceil($campaign->max_companies / $denominator)));
-
         $etapes = EtapesCollecte::prevues($campaign);
         $total = count($etapes);
+        // Partagé entre les étapes réelles : une région compte pour chacun de ses départements.
+        $limite = max(10, min(1000, (int) ceil($campaign->max_companies / max(1, $total))));
         Log::info('LaunchCampaignJob: plan', [
             'campaign_id' => $campaign->id, 'etapes' => $total,
             'sources_ignorees' => array_values(array_diff($campaign->sources ?? [], $discoverySources)),

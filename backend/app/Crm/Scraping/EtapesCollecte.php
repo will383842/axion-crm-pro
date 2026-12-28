@@ -25,27 +25,141 @@ final class EtapesCollecte
 
     public const MOTIF_PAUSE = 'campagne_paused';
 
+    public const REFUS_VILLE = 'Une ville ne se collecte pas seule : choisissez son département.';
+
+    public const REFUS_REGION = 'Région inconnue : choisissez-la dans la liste, ou choisissez ses départements.';
+
+    public const REFUS_ZONES = 'Aucune zone à collecter : choisissez au moins un département ou une région.';
+
+    public const REFUS_SOURCES = 'Aucune source ne trouve d’entreprises : choisissez INSEE ou France Travail.';
+
     private const STATUTS_FINIS = ['success', 'completed', 'partial', 'failed', 'cancelled'];
 
     /**
-     * Dans un ordre stable (le curseur `runs_total` en dépend), sans doublon. Seules les zones de type département sont prises
-     * en charge ; les sources d'enrichissement passent par le WaterfallOrchestrator, jamais ici.
+     * Dans un ordre stable (le curseur `runs_total` en dépend), sans doublon. Le moteur ne collecte que des départements : une
+     * région est remplacée par les siens ; une ville n'est pas prise en charge. Les sources d'enrichissement passent par le
+     * WaterfallOrchestrator, jamais ici.
      *
      * @return list<array{zone: array<string, mixed>, source: string}>
      */
     public static function prevues(ScrapingCampaign $campaign): array
     {
-        $etapes = [];
-        foreach ($campaign->zones ?? [] as $zone) {
-            if (($zone['type'] ?? null) !== 'department' || ! ($zone['code'] ?? null)) {
+        return self::pour($campaign->sources ?? [], $campaign->zones ?? []);
+    }
+
+    /**
+     * Pourquoi ces choix ne donneraient aucune collecte (ou en laisseraient une partie de côté sans le dire) : le champ en cause et
+     * la phrase à montrer. `null` : rien à redire.
+     *
+     * @param  array<array-key, mixed>  $sources
+     * @param  array<array-key, mixed>  $zones
+     * @return array{champ: 'sources'|'zones', message: string}|null
+     */
+    public static function refus(array $sources, array $zones): ?array
+    {
+        $regions = self::codes($zones, 'region');
+        $message = match (true) {
+            self::codes($zones, 'city') !== [] => self::REFUS_VILLE,
+            array_diff($regions, array_keys(self::departementsDesRegions($regions))) !== [] => self::REFUS_REGION,
+            $regions === [] && self::codes($zones, 'department') === [] => self::REFUS_ZONES,
+            default => null,
+        };
+        if ($message !== null) {
+            return ['champ' => 'zones', 'message' => $message];
+        }
+
+        return self::pour($sources, $zones) === [] ? ['champ' => 'sources', 'message' => self::REFUS_SOURCES] : null;
+    }
+
+    /**
+     * Les zones avec leur nom, lu dans les tables de référence, et les départements de chaque région : ce que la fiche montre.
+     *
+     * @param  array<array-key, mixed>  $zones
+     * @return list<mixed>
+     */
+    public static function zonesNommees(array $zones): array
+    {
+        $noms = [];
+        foreach (['department' => ['departments', 'code'], 'region' => ['regions', 'code'], 'city' => ['cities', 'code_insee']] as $type => [$table, $cle]) {
+            $codes = self::codes($zones, $type);
+            $noms[$type] = $codes === [] ? [] : DB::table($table)->whereIn($cle, $codes)->pluck('name', $cle)->all();
+        }
+        $departements = self::departementsDesRegions(self::codes($zones, 'region'));
+
+        return array_map(static function (mixed $zone) use ($noms, $departements): mixed {
+            if (! is_array($zone)) {
+                return $zone;
+            }
+            $code = (string) ($zone['code'] ?? '');
+            $nom = $noms[$zone['type'] ?? ''][$code] ?? null;
+
+            return $zone + ($nom === null ? [] : ['label' => $nom])
+                + (($zone['type'] ?? null) === 'region' ? ['departements' => $departements[$code] ?? []] : []);
+        }, array_values($zones));
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $sources
+     * @param  array<array-key, mixed>  $zones
+     * @return list<array{zone: array<string, mixed>, source: string}>
+     */
+    private static function pour(array $sources, array $zones): array
+    {
+        $departements = self::departementsDesRegions(self::codes($zones, 'region'));
+        $retenues = [];
+        foreach ($zones as $zone) {
+            if (! is_array($zone) || ! ($zone['code'] ?? null)) {
                 continue;
             }
-            foreach (array_intersect($campaign->sources ?? [], [...self::SOURCES_BACKEND, ...self::SOURCES_NODE]) as $source) {
+            if (($zone['type'] ?? null) === 'department') {
+                $retenues[] = $zone;
+            } elseif (($zone['type'] ?? null) === 'region') {
+                foreach ($departements[(string) $zone['code']] ?? [] as $code) {
+                    $retenues[] = ['type' => 'department', 'code' => $code];
+                }
+            }
+        }
+
+        $etapes = [];
+        foreach ($retenues as $zone) {
+            foreach (array_intersect($sources, [...self::SOURCES_BACKEND, ...self::SOURCES_NODE]) as $source) {
                 $etapes[self::cle((string) $source, (string) $zone['code'])] ??= ['zone' => $zone, 'source' => (string) $source];
             }
         }
 
         return array_values($etapes);
+    }
+
+    /**
+     * @param  list<string>  $regions
+     * @return array<array-key, list<string>> code de région => codes de ses départements, dans l'ordre
+     */
+    private static function departementsDesRegions(array $regions): array
+    {
+        $parRegion = [];
+        if ($regions !== []) {
+            foreach (DB::table('departments')->whereIn('region_code', $regions)->orderBy('code')->get(['code', 'region_code']) as $d) {
+                $parRegion[(string) $d->region_code][] = (string) $d->code;
+            }
+        }
+
+        return $parRegion;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $zones
+     * @return list<string>
+     */
+    private static function codes(array $zones, string $type): array
+    {
+        $codes = [];
+        foreach ($zones as $zone) {
+            if (is_array($zone) && ($zone['type'] ?? null) === $type && is_scalar($zone['code'] ?? null)) {
+                $codes[] = (string) $zone['code'];
+            }
+        }
+
+        return $codes;
     }
 
     /** @return Builder<ScraperRun> relevés des zones arrêtées par une pause et pas encore reparties ; un relevé plus récent de la même zone et de la même source l'emporte */

@@ -52,15 +52,16 @@ use Throwable;
  *   issue rend le passage incomplet. Passage incomplet : personne n'est daté, `motif_arret` / `presence_complete` le disent.
  * - V2-15b : pause ou arrêt demandé à l'écran, vu avant CHAQUE requête : le site n'est plus lu après la page en cours, et les fiches déjà lues
  *   sont ingérées. L'état écrit par l'écran reste tel quel.
- * - REPRISE d'un gros site : temps de lecture épuisé ou plage fermée = `pause`, jamais `reussi`. Le passage garde dans ses compteurs combien de
+ * - REPRISE d'un gros site : temps de lecture épuisé, plage fermée ou plafond du jour = `pause`, jamais `reussi`. Le passage garde dans ses compteurs combien de
  *   pages de fiches sont traitées (`reprise_position`, exploitables ou non) et l'empreinte de la dernière (`reprise_ancre`) ; la reprise les saute.
- *   La liste trouvée est gardée 7 jours en cache : perdue, elle est relue, sans relire une fiche. Compteurs et plafond du passage s'additionnent.
+ *   La liste trouvée est gardée 7 jours en cache : perdue, elle est relue, sans relire une fiche. Recette modifiée : lecture depuis le début.
+ *   Compteurs et plafond du passage s'additionnent. Arrêt brutal pendant une reprise : `pause` aussi, au dernier repère.
  * Aucune prise de contact (D9), aucune suppression : seuls des ajouts et la clôture du passage.
  *
  * @phpstan-import-type EtatListe from Decouverte
  *
- * @phpstan-type Reprise array{position: int, ancre: int, fiches: int, incomplet: bool, liste: EtatListe|null}
- * @phpstan-type Suite array{position: int, ancre: int, incomplet: bool, liste: EtatListe|null}
+ * @phpstan-type Reprise array{position: int, ancre: int, total: int, fiches: int, incomplet: bool, liste: EtatListe|null}
+ * @phpstan-type Suite array{position: int, ancre: int, total: int, incomplet: bool, liste: EtatListe|null}
  * @phpstan-type Relecture Closure(array<string, list<string>>): array{presentes: list<string>, supprimees: list<string>, motif: ?string, requetes: int, refus: int}
  */
 class PassageRecetteJob implements ShouldQueue
@@ -97,7 +98,7 @@ class PassageRecetteJob implements ShouldQueue
     private const LISTE_GARDEE = 7 * 86400;
 
     /** Où en est un passage en pause ; retirés à sa fin. */
-    private const CLES_REPRISE = ['reprise_position', 'reprise_ancre', 'reprise_incomplet'];
+    private const CLES_REPRISE = ['reprise_position', 'reprise_ancre', 'reprise_total', 'reprise_version', 'reprise_incomplet'];
 
     /** Re-passage hebdomadaire : la semaine est revérifiée au moment de lire. Hors constructeur : un job déjà en file garde `false`. */
     public bool $repassage = false;
@@ -238,8 +239,8 @@ class PassageRecetteJob implements ShouldQueue
                     LecturesDuJour::prolonger($this->siteId, $passage); // une grosse tranche peut être longue à écrire
                 };
                 $cleListe = 'collecte:liste-du-passage:' . $passage . ':' . $recette->version;
-                $r = LecturesDuJour::sous($this->siteId, function (Closure $avantRequete) use ($espace, $passage, $site, $definition, $reference, $accepter, $cleListe, &$faites, &$ingere, &$interrompu): array {
-                    $reprise = $this->reprise($espace, $passage, $cleListe); // sous le verrou : le job précédent a fini d'écrire
+                $r = LecturesDuJour::sous($this->siteId, function (Closure $avantRequete) use ($espace, $passage, $site, $recette, $definition, $reference, $accepter, $cleListe, &$faites, &$ingere, &$interrompu): array {
+                    $reprise = $this->reprise($espace, $passage, $cleListe, (int) $recette->version); // sous le verrou : le job précédent a fini d'écrire
                     $r = self::passer(
                         (string) $site->domaine,
                         $definition,
@@ -271,7 +272,8 @@ class PassageRecetteJob implements ShouldQueue
                         return $r;
                     }
                     $suite['liste'] === null || Cache::put($cleListe, $suite['liste'], self::LISTE_GARDEE);
-                    $r['compteurs'] += ['reprise_position' => $suite['position'], 'reprise_ancre' => $suite['ancre'], 'reprise_incomplet' => (int) $suite['incomplet']];
+                    $r['compteurs'] += ['reprise_position' => $suite['position'], 'reprise_ancre' => $suite['ancre'], 'reprise_total' => $suite['total'],
+                        'reprise_version' => (int) $recette->version, 'reprise_incomplet' => (int) $suite['incomplet']];
                     if ($interrompu) { // l'état écrit par l'écran reste ; `requetes` : déjà notées une par une
                         DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passage)
                             ->update(['compteurs' => self::sqlCompteurs(array_diff_key($r['compteurs'], ['requetes' => 1]))]);
@@ -304,7 +306,7 @@ class PassageRecetteJob implements ShouldQueue
                 $this->clore($espace, $passage, ['issue' => 'pause', 'arret' => 'lecture_en_cours', 'compteurs' => []], (int) $recette->version);
             } catch (Throwable $e) {
                 if (! LecturesDuJour::tenuPar($this->siteId, $passage)) {
-                    $this->clore($espace, $passage, ['issue' => 'echec', 'arret' => 'erreur_passage', 'compteurs' => $this->cumuler(['requetes' => (int) $faites, 'erreur_classe' => 1])], (int) $recette->version);
+                    $this->clore($espace, $passage, ['issue' => self::issueApresArretBrutal($espace, $passage), 'arret' => 'erreur_passage', 'compteurs' => $this->cumuler(['requetes' => (int) $faites, 'erreur_classe' => 1])], (int) $recette->version);
                 }
             }
         });
@@ -315,18 +317,29 @@ class PassageRecetteJob implements ShouldQueue
      *
      * @return Reprise|null
      */
-    private function reprise(string $espace, string $passage, string $cleListe): ?array
+    private function reprise(string $espace, string $passage, string $cleListe, int $version): ?array
     {
         $c = json_decode((string) DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passage)->value('compteurs'), true);
         if (! is_array($c) || ! isset($c['reprise_position'])) {
             return null;
         }
         $this->avant = array_filter($c, 'is_int');
+        if (($c['reprise_version'] ?? null) !== $version) {
+            // Recette modifiée pendant la pause : l'ancienne position ne vaut rien dans la nouvelle liste. Tout est relu ; compteurs et plafonds restent.
+            return ['position' => 0, 'ancre' => 0, 'total' => 0, 'fiches' => 0, 'incomplet' => false, 'liste' => null];
+        }
         /** @var EtatListe|null $liste */
         $liste = Cache::get($cleListe);
 
-        return ['position' => (int) $c['reprise_position'], 'ancre' => (int) ($c['reprise_ancre'] ?? 0), 'fiches' => $this->avant['fiches'] ?? 0,
+        return ['position' => (int) $c['reprise_position'], 'ancre' => (int) ($c['reprise_ancre'] ?? 0), 'total' => (int) ($c['reprise_total'] ?? 0), 'fiches' => $this->avant['fiches'] ?? 0,
             'incomplet' => ($c['reprise_incomplet'] ?? 0) > 0, 'liste' => $liste];
+    }
+
+    /** Arrêt brutal : un passage déjà mis en pause une fois garde son dernier repère, il se reprend de là ; sinon, échec. */
+    private static function issueApresArretBrutal(string $espace, string $passage): string
+    {
+        return DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passage)
+            ->whereRaw("compteurs->>'reprise_position' IS NOT NULL")->exists() ? 'pause' : 'echec';
     }
 
     /**
@@ -395,7 +408,7 @@ class PassageRecetteJob implements ShouldQueue
         return ['issue' => $issue, 'arret' => $arret, 'compteurs' => $compteurs];
     }
 
-    /** La file a tué le job : le passage ouvert est clos en échec, jamais laissé « en cours », et le site est libre tout de suite. */
+    /** La file a tué le job : le passage ouvert est clos en échec (en pause s'il a déjà un repère de reprise), jamais laissé « en cours », et le site est libre tout de suite. */
     public function failed(?Throwable $e = null): void
     {
         $this->inWorkspace($this->espaceDuJob(), function (): void {
@@ -407,7 +420,7 @@ class PassageRecetteJob implements ShouldQueue
             // Constaté après coup par un autre processus, sans passage nommé : le site a pu être rouvert entre-temps, on ne clôt pas ce qu'un autre lit.
             foreach (($this->passageId !== null ? $q->where('id', $this->passageId) : $q)->pluck('id') as $id) {
                 if ((! $perdu && $this->passageId !== null) || ! LecturesDuJour::tenuPar($this->siteId, (string) $id)) {
-                    $this->clore($espace, (string) $id, ['issue' => 'echec', 'arret' => 'erreur_passage', 'compteurs' => []]);
+                    $this->clore($espace, (string) $id, ['issue' => self::issueApresArretBrutal($espace, (string) $id), 'arret' => 'erreur_passage', 'compteurs' => []]);
                 }
             }
         });
@@ -434,13 +447,14 @@ class PassageRecetteJob implements ShouldQueue
         $incomplet = ($reprise['incomplet'] ?? false) ? 'lecture_precedente' : null;
         $position = $reprise['position'] ?? 0;
         $ancre = $reprise['ancre'] ?? 0;
+        $total = $reprise['total'] ?? 0;
         $liste = $reprise['liste'] ?? null;
         $lues = [];
         $supprimees = [];
         $relire = null;
-        $fin = static function (string $issue, ?string $arret) use (&$c, &$incomplet, &$lues, &$relire, &$position, &$ancre, &$liste): array {
+        $fin = static function (string $issue, ?string $arret) use (&$c, &$incomplet, &$lues, &$relire, &$position, &$ancre, &$total, &$liste): array {
             return ['issue' => $issue, 'arret' => $arret, 'compteurs' => $c, 'incomplet' => $incomplet, 'pages_lues' => $lues, 'relire' => $relire,
-                'suite' => ['position' => $position, 'ancre' => $ancre, 'incomplet' => $incomplet !== null, 'liste' => $liste]];
+                'suite' => ['position' => $position, 'ancre' => $ancre, 'total' => $total, 'incomplet' => $incomplet !== null, 'liste' => $liste]];
         };
         if (($recette['moteur'] ?? null) === 'navigateur') {
             return $fin('arrete_recette_cassee', 'moteur_navigateur');
@@ -471,12 +485,13 @@ class PassageRecetteJob implements ShouldQueue
         $arretListe = null;
         if ($api) {
             $sources = $trouve['elements'];
-            // Temps épuisé ou plage fermée : les éléments déjà reçus sont enregistrés, la reprise lira la page suivante.
-            [$arretListe, $arret] = in_array($arret, ['budget', 'hors_plage'], true) ? [$arret, null] : [null, $arret];
+            // Temps épuisé, plage fermée ou plafond du jour : les éléments déjà reçus sont enregistrés, la reprise lira la page suivante.
+            [$arretListe, $arret] = in_array($arret, ['budget', 'hors_plage', 'plafond_jour'], true) ? [$arret, null] : [null, $arret];
         } else {
             $liste = $trouve['etat'];
             if ($arret === null) {
-                ['position' => $position, 'change' => $change] = self::dejaTraitees($trouve['urls'], $position, $ancre);
+                ['position' => $position, 'change' => $change] = self::dejaTraitees($trouve['urls'], $position, $ancre, $total);
+                $total = count($trouve['urls']);
                 $incomplet ??= $change ? 'liste_changee' : null;
             }
             $sources = array_slice($trouve['urls'], $position);
@@ -515,13 +530,13 @@ class PassageRecetteJob implements ShouldQueue
                 $brut = (new Extraction('', $source))->extraire($champs);
             } else {
                 $lu = $rythme->lire($transport, (string) $source, 'html');
-                $c['requetes'] = $faites = $c['requetes'] + 1;
                 $arret = $rythme->etat()['arret'];
                 if ($lu['refus'] === 'budget' || str_starts_with((string) $lu['refus'], 'arret:')) {
                     $arret ??= $lu['refus'] === 'budget' ? 'budget' : substr((string) $lu['refus'], 6);
 
                     continue; // page non lue : la reprise repart d'elle
                 }
+                $c['requetes'] = $faites = $c['requetes'] + 1;
                 $position++;
                 $ancre = self::ancre((string) $source);
                 if ($lu['refus'] !== null || $lu['code'] < 200 || $lu['code'] >= 300) {
@@ -571,29 +586,29 @@ class PassageRecetteJob implements ShouldQueue
 
         return $fin(match (true) {
             in_array($arret, self::CAUSES_ECHEC, true) => 'echec',
-            $arret === 'plafond_jour' => 'arrete_plafond_jour',
             $arret === 'plafond_passage' => 'arrete_plafond_passage',
             in_array($arret, self::REFUS_SITE, true) => 'arrete_refus_site',
-            $arret !== null => 'pause', // budget, duree_max, hors_plage, verrou perdu : tout n'est pas lu, la reprise continue
+            $arret !== null => 'pause', // budget, duree_max, hors_plage, plafond_jour, verrou perdu : tout n'est pas lu, la reprise continue
             default => 'reussi',
         }, $arret);
     }
 
     /**
-     * Combien de pages de la liste sont déjà traitées. La dernière traitée n'est plus à sa place : liste relue et différente. On n'avance
-     * alors jamais moins loin que la fois d'avant (la reprise finit toujours), et `change` interdit de conclure à une disparition.
+     * Combien de pages de la liste sont déjà traitées. La dernière traitée n'est plus à sa place : liste relue et différente. On
+     * repart juste après elle ; si elle a disparu, on recule d'autant que la liste a raccourci : mieux vaut relire une page qu'en sauter une.
+     * `change` interdit de conclure à une disparition.
      *
      * @param  list<string>  $urls
      * @return array{position: int, change: bool}
      */
-    private static function dejaTraitees(array $urls, int $position, int $ancre): array
+    private static function dejaTraitees(array $urls, int $position, int $ancre, int $total): array
     {
         if ($position === 0 || self::ancre($urls[$position - 1] ?? '') === $ancre) {
             return ['position' => $position, 'change' => false];
         }
         $rang = array_search($ancre, array_map(self::ancre(...), $urls), true);
 
-        return ['position' => max($position, $rang === false ? 0 : $rang + 1), 'change' => true];
+        return ['position' => $rang === false ? max(0, $position - max(0, $total - count($urls))) : $rang + 1, 'change' => true];
     }
 
     /** Empreinte d'une adresse, en nombre (48 bits) : les compteurs ne portent ni texte ni donnée personnelle. */

@@ -3,8 +3,8 @@ name: Collecte — réglage de la lecture réelle des sites (état, allumer ou �
 # Lit ou change UN SEUL réglage du serveur de prod : COLLECTE_SITES_REEL_ENABLED.
 #  - etat (défaut) : lecture seule, `crm:collecte:verifier-avant-allumage` dans les trois services ;
 #  - allumer / eteindre : REFUSÉS avant toute connexion sauf confirmation = OUI. Depuis main seulement.
-# `allumer` exige en plus que la vérification soit bonne dans les trois services (api, files, planificateur), et revient à
-# « éteint » si l'un d'eux ne redémarre pas. Un service ne relit son réglage qu'en étant recréé : files et planificateur
+# `allumer` exige en plus que la vérification soit bonne dans les trois services (api, files, planificateur), avant et après
+# l'attente du verrou, et revient à « éteint » si l'un d'eux ne redémarre pas ou n'est plus prêt. Un service ne relit son réglage qu'en étant recréé : files et planificateur
 # finissent d'abord leur travail (infra/scripts/arret-propre-files.sh), sous le même verrou que les mises en ligne.
 # Dépôt public : seuls des états (allumé, éteint, prêt) et des nombres sont affichés. Le détail se lit sur le serveur.
 
@@ -105,12 +105,12 @@ jobs:
             docker compose restart caddy || true
             return "$bon"
           }
-          constater() { # <ALLUMÉ|éteint> : les trois services disent le nouvel état (ils mettent un moment à démarrer)
+          constater() { # <état attendu> : les trois services le disent (ils mettent un moment à démarrer)
             local service essai lu
             for service in api horizon scheduler; do
               for essai in $(seq 1 20); do
                 lu=$(verifier "$service" "--interrupteur=$CLE" || true)
-                case "$lu" in *"$CLE : $1, "*) continue 2 ;; esac
+                case "$lu" in *"$CLE : $1"*) continue 2 ;; esac
                 sleep "$pause"
               done
               return 1
@@ -119,17 +119,19 @@ jobs:
 
           case "$action" in
             etat) montrer; exit ;;
-            allumer) montrer "--interrupteur=$CLE" || exit 1; valeur=true; etat=ALLUMÉ ;;
-            eteindre) valeur=false; etat=éteint ;;
+            allumer) montrer "--interrupteur=$CLE" || exit 1; valeur=true; etat=ALLUMÉ; attendu='ALLUMÉ, PRÊT' ;;
+            eteindre) valeur=false; etat=éteint; attendu='éteint, ' ;;
             *) exit 1 ;;
           esac
           . infra/scripts/arret-propre-files.sh
           verrouiller_mise_en_ligne
+          # Le verrou a pu se faire attendre, le temps d'une mise en ligne : la vérification est rejouée.
+          if [ "$valeur" = true ]; then montrer "--interrupteur=$CLE" > /dev/null || exit 1; fi
           # Éteindre s'écrit tout de suite ; allumer, seulement une fois les files arrêtées, juste avant de recréer les services.
           if [ "$valeur" = false ]; then poser false; fi
           arreter_files_avant_maj axion-crm-horizon axion-crm-scheduler
           poser "$valeur"
-          if monter && constater "$etat"; then
+          if monter && constater "$attendu"; then
             echo "réglage : $etat"
             # Des conteneurs viennent d'être recréés : les ports réellement publiés sont mesurés (F38-003).
             if ! bash infra/scripts/verifier-ports-publies.sh axion-crm-pro; then

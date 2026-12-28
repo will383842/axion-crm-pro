@@ -586,7 +586,8 @@ it('plafond du jour : compté sur le jour de Paris, comme la clé, sans jamais l
 
     DB::table('collecte_sites')->where('id', $site)->update(['plage_horaire' => '00:00-06:00', 'plafond_jour' => 9]);
     rpFauxSite([1, 2]);
-    expect(rpPasser($ws, $site)->issue)->toBe('arrete_plafond_jour')->and(rpLectures('/liste?p=1'))->toBe(0);
+    $p = rpPasser($ws, $site);
+    expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('plafond_jour')->and(rpLectures('/liste?p=1'))->toBe(0);
 });
 
 it('plage déjà enregistrée sans heure pile : jamais servie, avertissement au journal une fois par jour', function (string $nom, string $interrupteur) {

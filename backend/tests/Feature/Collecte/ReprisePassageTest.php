@@ -55,7 +55,8 @@ function rprSite(array $plus = [], ?array $decouverte = null): array
 function rprPassage(string $ws, string $site): string
 {
     $id = (string) Str::uuid();
-    DB::table('collecte_passages')->insert(['id' => $id, 'workspace_id' => $ws, 'systeme' => 'sites', 'site_id' => $site, 'mode' => 'reel', 'declencheur' => 'ecran', 'recette_version' => 1]);
+    DB::table('collecte_passages')->insert(['id' => $id, 'workspace_id' => $ws, 'systeme' => 'sites', 'site_id' => $site, 'mode' => 'reel', 'declencheur' => 'ecran', 'recette_version' => 1,
+        'debut_le' => now()->toIso8601String()]); // l'heure de l'essai, pas celle de la base : le plafond du jour en dépend
 
     return $id;
 }
@@ -66,20 +67,21 @@ function rprTel(int $n): string
 }
 
 /**
- * Site factice : les fiches `$fiches`, `$parPage` par page de liste. `$codes` : numéro de fiche => code HTTP (0 : page sans coordonnée).
+ * Site factice : les fiches `$fiches`, `$parPage` par page de liste. `$avant` reçoit le chemin demandé, avant la réponse. `$codes` : numéro de fiche => code HTTP (0 : page sans coordonnée).
  *
  * @param  list<int>  $fiches
  * @param  array<int, int>  $codes
  * @return ArrayObject<string, int> chemin => nombre de lectures
  */
-function rprFauxSite(array $fiches, array $codes = [], int $parPage = 50): ArrayObject
+function rprFauxSite(array $fiches, array $codes = [], int $parPage = 50, ?Closure $avant = null): ArrayObject
 {
     $lues = new ArrayObject;
     $pages = array_chunk($fiches, $parPage);
     Http::swap(new Factory);
-    Http::fake(function (Request $r) use ($lues, $pages, $fiches, $codes) {
+    Http::fake(function (Request $r) use ($lues, $pages, $fiches, $codes, $avant) {
         $chemin = (string) preg_replace('#^https://exemple\.test#', '', $r->url());
         $lues[$chemin] = ($lues[$chemin] ?? 0) + 1;
+        $avant !== null && $avant($chemin);
         $html = ['Content-Type' => 'text/html'];
         if ($chemin === '/robots.txt') {
             return Http::response('', 404);
@@ -228,17 +230,50 @@ it('budget épuisé pendant la relecture des fiches manquantes : pause, puis la 
     expect($p->issue)->toBe('reussi')->and($p->c['disparues'])->toBe(5)->and($lues['/fiche/1'])->toBe(1)->and($lues['/fiche/13'])->toBe(1);
 });
 
-it('plafonds comptés d\'une reprise à l\'autre : jamais une requête de plus', function (string $plafond, string $issue) {
-    [$ws, $site, $id] = rprSite([$plafond => 25]);
+it('plafond du passage compté d\'une reprise à l\'autre : jamais une requête de plus', function () {
+    [$ws, $site, $id] = rprSite(['plafond_passage' => 25]);
     $lues = rprFauxSite(range(1, 40));
     [$p, $lancements] = rprJusquAuBout($ws, $site, $id);
 
-    expect($lancements)->toBe(2)->and($p->issue)->toBe($issue)->and(array_sum($lues->getArrayCopy()))->toBe(25)
+    expect($lancements)->toBe(2)->and($p->issue)->toBe('arrete_plafond_passage')->and(array_sum($lues->getArrayCopy()))->toBe(25)
         ->and($p->c['presence_complete'])->toBe(0);
-})->with([
-    'du passage' => ['plafond_passage', 'arrete_plafond_passage'],
-    'du jour' => ['plafond_jour', 'arrete_plafond_jour'],
-]);
+});
+
+it('plafond du jour : pause ; reprise le même jour, rien n\'est lu ; le lendemain, la suite, jusqu\'au bout', function () {
+    [$ws, $site, $id] = rprSite(['plafond_jour' => 25]);
+    $lues = rprFauxSite(range(1, 40));
+    $total = fn (): int => array_sum($lues->getArrayCopy());
+    rprJouer($ws, $site, $id); // 18 requêtes, temps épuisé
+    rprReprendre($id);
+    $p = rprJouer($ws, $site, $id);
+    expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('plafond_jour')->and($total())->toBe(25)->and($p->c['presence_complete'])->toBe(0);
+
+    $requetes = $p->c['requetes'];
+    rprReprendre($id);
+    $p = rprJouer($ws, $site, $id);
+    expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('plafond_jour')->and($total())->toBe(25)->and($p->c['requetes'])->toBe($requetes);
+
+    Carbon::setTestNow('2026-12-17 10:00:00');
+    rprReprendre($id);
+    $p = rprJouer($ws, $site, $id);
+    if ($p->issue === 'pause') { // 18 requêtes par lancement, 19 à faire
+        rprReprendre($id);
+        $p = rprJouer($ws, $site, $id);
+    }
+    expect($p->issue)->toBe('reussi')->and($p->c['fiches'])->toBe(40)->and(rprRelues($lues))->toBe([]);
+});
+
+it('plafond du jour sur une API : les pages reçues sont gardées, le lendemain lit la suite', function () {
+    [$ws, $site, $id] = rprSite(['plafond_jour' => 5], ['mode' => 'api_json', 'depart' => 'https://exemple.test/api?p={n}', 'pagination' => ['max_pages' => 500, 'arret_si_vide' => true]]);
+    $lues = rprFauxSite(range(1, 6), [], 1);
+    $p = rprJouer($ws, $site, $id);
+    expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('plafond_jour')->and($p->c['fiches'])->toBe(4);
+
+    Carbon::setTestNow('2026-12-17 10:00:00');
+    rprReprendre($id);
+    $p = rprJouer($ws, $site, $id);
+    expect($p->issue)->toBe('reussi')->and($p->c['fiches'])->toBe(6)->and($lues['/api?p=1'])->toBe(1);
+});
 
 it('plafond du passage déjà atteint à la reprise : aucune requête', function () {
     [$ws, $site, $id] = rprSite();
@@ -266,17 +301,102 @@ it('liste gardée perdue : elle est relue, mais aucune fiche ne l\'est', functio
     expect($p->issue)->toBe('reussi')->and($p->c['fiches'])->toBe(40)->and($p->c['presence_complete'])->toBe(1)->and(rprRelues($lues))->toBe([])->and($lues['/liste?p=1'])->toBeGreaterThan(1);
 });
 
-it('liste perdue ET changée entre deux reprises : la lecture avance, mais le passage reste incomplet', function () {
+it('liste perdue ET changée entre deux reprises : aucune page jamais lue n\'est sautée, et le passage reste incomplet', function (array $retirees) {
     [$ws, $site, $id] = rprSite();
     rprFauxSite(range(1, 40));
-    $premiere = rprJouer($ws, $site, $id);
+    expect(rprJouer($ws, $site, $id)->c['fiches'])->toBe(15);
     Cache::flush();
     rprReprendre($id);
-    $lues = rprFauxSite(array_values(array_diff(range(1, 40), [1, $premiere->c['fiches']]))); // deux fiches retirées, dont la dernière lue
+    $lues = rprFauxSite(array_values(array_diff(range(1, 40), $retirees)));
     [$p] = rprJusquAuBout($ws, $site, $id);
 
     expect($p->issue)->toBe('reussi')->and($p->c['presence_complete'])->toBe(0)->and($p->motif_arret)->toBe('disparitions_non_marquees:lecture_precedente')
-        ->and(isset($lues['/fiche/2']))->toBeFalse()->and($lues['/fiche/40'])->toBe(1);
+        ->and(isset($lues['/fiche/2']))->toBeFalse()->and(isset($lues['/fiche/14']))->toBeFalse()->and(rprRelues($lues))->toBe([]);
+    foreach (range(16, 40) as $n) {
+        expect($lues['/fiche/' . $n] ?? 0)->toBe(1, "fiche {$n}");
+    }
+})->with([
+    'dernière page lue toujours là' => [[1]],
+    'dernière page lue retirée aussi' => [[1, 15]],
+]);
+
+it('recette modifiée pendant la pause : la nouvelle liste est lue depuis son début, compteurs et plafond gardés', function () {
+    [$ws, $site, $id] = rprSite(['plafond_passage' => 41]);
+    rprFauxSite(range(1, 20));
+    $avant = rprJouer($ws, $site, $id);
+    expect($avant->issue)->toBe('pause')->and($avant->c['fiches'])->toBe(15);
+
+    $recette = DB::table('collecte_recettes')->where('site_id', $site)->first();
+    DB::table('collecte_recettes')->insert(['id' => (string) Str::uuid(), 'version' => 2, 'empreinte' => str_repeat('b', 64)] + (array) $recette);
+    rprReprendre($id);
+    $lues = rprFauxSite(range(1, 20));
+    $p = rprJouer($ws, $site, $id); // 18 requêtes, encore en pause : cette version-là se reprend normalement
+    expect($p->issue)->toBe('pause')->and($lues['/fiche/1'])->toBe(1)->and($p->c['fiches'])->toBe(30);
+    rprReprendre($id);
+    $p = rprJouer($ws, $site, $id);
+
+    expect($p->issue)->toBe('arrete_plafond_passage')->and(array_sum($lues->getArrayCopy()))->toBe(23)->and(rprRelues($lues))->toBe([]); // 18 + 23 = 41
+});
+
+it('pause demandée à l\'écran en pleine lecture, puis reprise : aucune page relue', function () {
+    [$ws, $site, $id] = rprSite();
+    $pause = fn () => DB::table('collecte_passages')->where('id', $id)->update(['issue' => 'pause', 'motif_arret' => 'pause_demandee']);
+    $lues = rprFauxSite(range(1, 10), avant: static fn (string $chemin) => $chemin === '/fiche/4' && $pause());
+    $p = rprJouer($ws, $site, $id);
+    expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('pause_demandee')->and($p->c['fiches'])->toBe(4)->and($p->c['presence_complete'])->toBe(0);
+
+    rprReprendre($id);
+    $p = rprJouer($ws, $site, $id);
+    expect($p->issue)->toBe('reussi')->and($p->c['fiches'])->toBe(10)->and($p->c['presence_complete'])->toBe(1)->and(rprRelues($lues))->toBe([]);
+});
+
+it('job tué pendant une deuxième lecture : le passage revient en pause, la reprise repart du dernier repère', function () {
+    [$ws, $site, $id] = rprSite();
+    $lues = rprFauxSite(range(1, 25), avant: static function (string $chemin) use ($ws, $site, $id): void {
+        if ($chemin === '/fiche/20' && DB::table('collecte_passages')->where('id', $id)->value('motif_arret') === 'reprise_demandee') {
+            (new PassageRecetteJob($site, $id, 'ecran'))->pourEspace($ws)->failed(); // la file l'appelle dans le processus qu'elle va tuer
+            WorkspaceContext::set($ws);
+        }
+    });
+    rprJouer($ws, $site, $id); // fiches 1 à 15
+    rprReprendre($id);
+    $p = rprJouer($ws, $site, $id);
+    expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('erreur_passage')->and($p->c['reprise_position'])->toBe(15);
+
+    DB::table('collecte_passages')->where('id', $id)->update(['issue' => 'en_cours', 'motif_arret' => null, 'fin_le' => null]);
+    $p = rprJouer($ws, $site, $id);
+    expect($p->issue)->toBe('reussi')->and($lues['/fiche/1'])->toBe(1)->and($lues['/fiche/15'])->toBe(1)->and($lues['/fiche/25'])->toBe(1)
+        ->and(DB::table('commerciaux_collectes')->count())->toBe(25);
+});
+
+it('erreur imprévue pendant une reprise : pause aussi ; pendant une première lecture : échec, comme avant', function () {
+    [$ws, $site, $id] = rprSite();
+    rprFauxSite(range(1, 25));
+    rprJouer($ws, $site, $id);
+    rprReprendre($id);
+    $casser = true;
+    DB::listen(function ($q) use (&$casser): void {
+        if ($casser && str_starts_with($q->sql, 'insert into "commerciaux_collectes"')) {
+            throw new RuntimeException('panne simulée');
+        }
+    });
+    $p = rprJouer($ws, $site, $id);
+    expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('erreur_passage');
+
+    DB::table('collecte_passages')->where('id', $id)->update(['issue' => 'arrete_manuel']);
+    rprFauxSite(range(30, 35)); // fiches encore inconnues
+    expect(rprJouer($ws, $site, rprPassage($ws, $site))->issue)->toBe('echec');
+    $casser = false;
+});
+
+it('passage déjà en pause avant les repères de reprise : lu depuis le début, jusqu\'au bout', function () {
+    [$ws, $site, $id] = rprSite();
+    DB::table('collecte_passages')->where('id', $id)->update(['issue' => 'pause', 'motif_arret' => 'duree_max', 'compteurs' => '{"requetes": 5, "fiches": 3}']);
+    rprReprendre($id);
+    $lues = rprFauxSite(range(1, 10));
+    $p = rprJouer($ws, $site, $id);
+
+    expect($p->issue)->toBe('reussi')->and($p->c['fiches'])->toBe(10)->and($p->c['presence_complete'])->toBe(1)->and(rprRelues($lues))->toBe([]);
 });
 
 it('liste plus longue qu\'un budget : sa lecture reprend où elle s\'est arrêtée', function (array $decouverte, string $chemin) {

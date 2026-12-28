@@ -50,6 +50,7 @@ describe('état d’un passage de collecte', () => {
   });
 
   it('un motif déjà dit par l’état n’est pas répété, un motif inconnu reste visible', () => {
+    expect(etatDuPassage(LIBELLE_ISSUE, 'pause', 'plafond_jour')).toBe('En pause : nombre de pages du jour atteint, la reprise lira la suite un autre jour');
     expect(etatDuPassage(LIBELLE_ISSUE, 'arrete_plafond_jour', 'plafond_jour')).toBe('Arrêté : plafond du jour');
     expect(etatDuPassage(LIBELLE_ISSUE, 'arrete_refus_site', 'http_403')).toBe('Arrêté : site refusé (le site a refusé l’accès)');
     expect(etatDuPassage(LIBELLE_ISSUE, 'reussi', 'disparitions_non_marquees:robots')).toBe('Réussi (fiches disparues non signalées : lecture incomplète)');

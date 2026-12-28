@@ -1028,7 +1028,7 @@ class CompaniesController extends ApiController
                 }
             }
         });
-        if ($company->wasChanged('website')) {
+        if ($company->wasChanged(['website', 'phone'])) {
             RecalculCible::fiches([(int) $company->id], (string) $company->getAttribute('workspace_id'));
         }
 

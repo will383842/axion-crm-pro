@@ -332,6 +332,16 @@ it('un site changé à la main ne garde pas la confiance de l’ancien', functio
     expect(SiteFiable::estNonVerifie($lire()->website_method, $lire()->metadata))->toBeTrue();
 });
 
+it('un numéro ajouté ou effacé à la main demande le recalcul de la joignabilité', function () {
+    Queue::fake();
+    $c = Company::create(['workspace_id' => $this->workspace->id, 'siren' => '940000003', 'denomination' => 'ZZ Numero']);
+
+    $this->putJson("/api/v1/companies/{$c->id}", ['phone' => '01 99 00 00 70'])->assertOk();
+    $this->putJson("/api/v1/companies/{$c->id}", ['phone' => null])->assertOk();
+
+    Queue::assertPushed(RecalculerJoignabiliteJob::class, 2);
+});
+
 test('A3 — créer un SIREN déjà présent (même à la corbeille) rend 422 lisible, sans seconde fiche', function () {
     $this->postJson('/api/v1/companies', ['siren' => '812000001', 'denomination' => 'Premiere'])->assertCreated();
     $this->postJson('/api/v1/companies', ['siren' => '812000001'])

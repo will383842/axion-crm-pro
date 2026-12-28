@@ -37,10 +37,11 @@ final class RefusSequenceur
         EnvoiAutorise::ART14_DELAI, // attente datée : reporté SANS compteur par le séquenceur, après contrôle de l'opposition
         EnvoiAutorise::DOMAINE_RESERVE_CLIENTS, // réglage de l'espace : reporté SANS compteur lui aussi
         EnvoiAutorise::PREUVE_SITE_ILLISIBLE, // preuve du site non lue : retenue SANS compteur, jamais arrêtée
+        EnvoiAutorise::EXCLUSIONS_INCOMPLETES, // liste des apporteurs incomplète : retenue SANS compteur
     ];
 
     /** @var list<string> parmi les TEMPORAIRES : attendre ne compte pas, sinon le plafond des reports arrêterait l'inscription pour toujours. */
-    public const SANS_COMPTEUR = [EnvoiAutorise::ART14_DELAI, EnvoiAutorise::DOMAINE_RESERVE_CLIENTS, EnvoiAutorise::FLUX_HORS_ESPACE, EnvoiAutorise::DOMAINE_TROP_JEUNE, EnvoiAutorise::PREUVE_SITE_ILLISIBLE];
+    public const SANS_COMPTEUR = [EnvoiAutorise::ART14_DELAI, EnvoiAutorise::DOMAINE_RESERVE_CLIENTS, EnvoiAutorise::FLUX_HORS_ESPACE, EnvoiAutorise::DOMAINE_TROP_JEUNE, EnvoiAutorise::PREUVE_SITE_ILLISIBLE, EnvoiAutorise::EXCLUSIONS_INCOMPLETES];
 
     /** @var list<string> arrêter */
     public const DEFINITIFS = [
@@ -73,6 +74,7 @@ final class RefusSequenceur
         EnvoiAutorise::OPPOSITION_LISTE_REFUS,
         EligibiliteAdresse::ADRESSE_PARTAGEE,
         EligibiliteAdresse::FICHE_CONSOLE,
+        EligibiliteAdresse::HORS_PROSPECTION, // apporteur du réseau : fait lié à la personne
     ];
 
     public static function temporaire(string $motif): bool

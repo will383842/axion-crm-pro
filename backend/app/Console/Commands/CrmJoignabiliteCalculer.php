@@ -6,11 +6,12 @@ use App\Console\Concerns\ArretSurSignal;
 use App\Crm\EspaceProspection;
 use App\Crm\Joignabilite\Joignabilite;
 use App\Services\Audit\AuditHashChain;
+use App\Support\CodeErreurSql;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 use Throwable;
 
 /**
@@ -20,7 +21,10 @@ use Throwable;
  *  - PAR LOTS d'entreprises (`--lot`, 1 000 par défaut), chacune avec SES
  *    personnes, chaque lot dans SA transaction courte (`lock_timeout` 5 s) ;
  *  - curseur par identifiant : interrompue, elle dit où reprendre
- *    (`--depuis-id`) ;
+ *    (`--depuis-id`) ; `--reprendre` lit lui-même ce point au journal
+ *    d'audit ;
+ *  - un lot qui bute sur un verrou est REJOUÉ, avec des pauses croissantes
+ *    (28/12/2026 : un seul verrou de nuit avait arrêté tout le passage) ;
  *  - idempotente : un état qui n'a pas changé n'est pas réécrit ;
  *  - `updated_at` n'est pas touché (`app.conserver_updated_at`) : calculer
  *    n'est pas modifier la fiche ;
@@ -46,6 +50,7 @@ class CrmJoignabiliteCalculer extends Command
                             {--workspace= : Identifiant ou slug de l\'espace (défaut : l\'espace business des campagnes)}
                             {--lot=1000 : Entreprises par lot (1 à 2000)}
                             {--depuis-id=0 : Reprendre APRÈS cette entreprise}
+                            {--reprendre : Repartir du dernier passage réel interrompu depuis moins de 24 h (sinon du début)}
                             {--max-lots=0 : S\'arrêter après N lots (0 = jusqu\'au bout)}
                             {--pause-ms=0 : Pause entre deux lots}
                             {--compteurs-seulement : N\'afficher que des nombres (journaux publics)}';
@@ -53,6 +58,14 @@ class CrmJoignabiliteCalculer extends Command
     protected $description = 'Calcule la joignabilité (e-mail valide, invalide, interdit, non vérifié, téléphone, sans contact) des entreprises et des personnes — sans rien supprimer.';
 
     private const LOT_MAX = 2000;
+
+    /** Pauses (secondes) avant de rejouer un lot refusé pour un verrou ; la liste épuisée, la commande s'arrête. */
+    private const PAUSES_VERROU = [5, 15, 30, 60, 120, 300];
+
+    /** Verrou non obtenu à temps ; interblocage : seuls motifs de rejouer un lot. */
+    private const SQLSTATE_VERROU = ['55P03', '40P01'];
+
+    private const REPRISE_HEURES = 24;
 
     /** @var array<string, int> */
     private array $compteurs = [];
@@ -82,10 +95,18 @@ class CrmJoignabiliteCalculer extends Command
         $maxLots = max(0, (int) $this->option('max-lots'));
         $pauseMs = max(0, (int) $this->option('pause-ms'));
         $dernier = max(0, (int) $this->option('depuis-id'));
+        if ((bool) $this->option('reprendre')) {
+            if ($dernier > 0) {
+                $this->error('--reprendre et --depuis-id ne vont pas ensemble.');
+
+                return self::FAILURE;
+            }
+            $dernier = self::pointDeReprise($workspaceId);
+        }
         $operateur = self::operateur();
         $this->compteurs = array_fill_keys([
             'lots', 'entreprises_lues', 'personnes_lues', 'entreprises_a_modifier', 'personnes_a_modifier',
-            'entreprises_modifiees', 'personnes_modifiees',
+            'entreprises_modifiees', 'personnes_modifiees', 'lots_rejoues',
         ], 0);
         $this->repartitions = [];
 
@@ -104,6 +125,7 @@ class CrmJoignabiliteCalculer extends Command
             WorkspaceContext::run($workspaceId, function () use ($workspaceId, $lot, $maxLots, $pauseMs, $dryRun, $audit, $operateur, &$dernier, &$termine, &$erreur): void {
                 $univers = Joignabilite::universDe($workspaceId);
                 $lots = 0;
+                $essais = 0;
                 while (true) {
                     $ids = DB::table('companies')
                         ->where('workspace_id', $workspaceId)
@@ -150,14 +172,29 @@ class CrmJoignabiliteCalculer extends Command
                             });
                         }
                     } catch (Throwable $e) {
-                        $erreur = $e instanceof QueryException ? 'SQLSTATE ' . $e->getCode() : get_class($e);
+                        // Laravel rend une autre exception pour un interblocage dans une transaction imbriquée (l'audit) : lire la cause.
+                        $code = CodeErreurSql::de($e);
+                        $erreur = $code !== null ? 'SQLSTATE ' . $code : get_class($e);
                         Log::error('crm:joignabilite:calculer : lot annulé', ['apres_id' => $dernier, 'erreur' => $erreur]);
                         $this->compteurs = $avant;
                         $this->repartitions = $avantRepartitions;
+                        if (in_array($code, self::SQLSTATE_VERROU, true) && isset(self::PAUSES_VERROU[$essais])) {
+                            Sleep::for(self::PAUSES_VERROU[$essais])->seconds();
+                            $essais++;
+                            $this->compteurs['lots_rejoues']++;
+                            if ($this->arretDemande) {
+                                return;
+                            }
+                            $erreur = null;
+                            WorkspaceContext::set($workspaceId); // reposé si la connexion est tombée pendant la pause
+
+                            continue;
+                        }
 
                         return;
                     }
 
+                    $essais = 0;
                     $lots++;
                     $this->compteurs['lots']++;
                     $dernier = $haut;
@@ -176,7 +213,7 @@ class CrmJoignabiliteCalculer extends Command
                 try {
                     $this->auditer($audit, $workspaceId, $operateur, 'JOIGNABILITE_FIN', $erreur === null ? 200 : 500, [
                         'termine' => $termine, 'dernier_id' => $dernier, 'erreur' => $erreur, 'compteurs' => $this->compteurs,
-                    ], $termine ? 'terminé' : "arrêté après l'id {$dernier}");
+                    ], $termine ? 'terminé' : 'arrêté' . ($erreur !== null ? " ({$erreur})" : '') . " après l'id {$dernier}");
                 } catch (Throwable $e) {
                     Log::error('crm:joignabilite:calculer : entrée d\'audit de fin NON écrite', ['erreur' => get_class($e)]);
                     $erreur ??= 'audit de fin : ' . get_class($e);
@@ -253,6 +290,22 @@ class CrmJoignabiliteCalculer extends Command
         $hote = gethostname();
 
         return ($utilisateur !== '' ? $utilisateur : '?') . '@' . ($hote !== false ? $hote : '?');
+    }
+
+    /**
+     * Où reprendre : la dernière trace d'audit d'un passage réel de cet espace. « Terminé », ou rien depuis 24 h :
+     * 0 (du début). Un passage coupé net n'a pas de ligne de fin : son dernier lot écrit fait foi.
+     */
+    private static function pointDeReprise(string $workspaceId): int
+    {
+        $trace = DB::table('audit_logs')
+            ->where('workspace_id', $workspaceId)
+            ->where('created_at', '>=', now()->subHours(self::REPRISE_HEURES))
+            ->whereIn('event_type', ['JOIGNABILITE_LOT', 'JOIGNABILITE_FIN'])
+            ->orderByDesc('id')
+            ->value('path');
+
+        return is_string($trace) && preg_match('/(?:ids \d+-|arrêté(?: \([^)]*\))? après l\'id )(\d+)$/u', $trace, $m) === 1 ? (int) $m[1] : 0;
     }
 
     /** @param  array<string, mixed>  $details */

@@ -96,7 +96,7 @@ jobs:
           nombres() {
             grep -E '^\|[^|@/]*\|( *[0-9]+ *\|){1,2}$' || true
           }
-          # Passage réel fini : dire seulement s'il reste à reprendre au curseur (le recalcul, lui, repart du début).
+          # Passage réel fini : dire seulement s'il reste à reprendre au curseur (un recalcul fini n'a rien à reprendre).
           reprise() {
             local r=non
             case "$1" in
@@ -159,6 +159,8 @@ jobs:
             [ "$SEGMENT" != "-" ] && OPT="$OPT --audience=$SEGMENT"
             [ "$LIMITE" != "0" ] && OPT="$OPT --limite=$LIMITE"
             [ "$HEURE" != "-" ] && OPT="$OPT --jusqua=$HEURE"
+          elif [ "$ECRIRE" = "oui" ]; then
+            OPT="$OPT --reprendre"
           fi
 
           if [ "$ECRIRE" = "non" ]; then
@@ -199,6 +201,6 @@ jobs:
           if [ "$ECRIRE" = "oui" ] && { [ "$COMMANDE" = "verifier-sites" ] || [ "$COMMANDE" = "joignabilite" ]; }; then
             {
               echo "Un déploiement recrée le conteneur et coupe le passage."
-              echo "Reprise : relancer la même commande avec OUI (la vérification repart du curseur gardé)."
+              echo "Reprise : relancer la même commande avec OUI (la vérification repart du curseur gardé, le recalcul de son dernier lot s'il date de moins de 24 h)."
             } >> "$GITHUB_STEP_SUMMARY"
           fi

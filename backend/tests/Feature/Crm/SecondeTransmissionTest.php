@@ -106,6 +106,8 @@ it('une ressemblance (même numéro, nom proche) ne confond jamais deux personne
     $avant = B::lire($this->ws, 'contacts', ['last_name' => 'Exemple']);
     $d = secondeDetail($this, $deux);
     expect([$d['statut'], $d['action_proposee']])->toBe(['a_arbitrer', 'a_arbitrer'])->and($d['personnes_candidates'])->toHaveCount(1);
+    // Sans désigner personne : jamais la seule ressemblance d'office.
+    secondeValider($this, $deux, $d['empreinte'], ['action' => 'mettre_a_jour', 'cible_entreprise_id' => $d['entreprises_candidates'][0]['id']])->assertStatus(422)->assertJsonPath('erreur', 'arbitrage_requis');
     secondeValider($this, $deux, $d['empreinte'], ['action' => 'rattacher', 'cible_entreprise_id' => $d['entreprises_candidates'][0]['id']])->assertOk();
     expect(secondeComptes($this->ws))->toBe([1, 2])->and(B::lire($this->ws, 'contacts', ['id' => $avant->id]))->toEqual($avant);
 })->with(['même standard' => [COLLEGUE + ['telephone' => '0100000000']], 'nom proche' => [['prenom' => 'Jeannee', 'email' => 'jeannee@exemple.test']]]);

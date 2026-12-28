@@ -207,7 +207,7 @@ final class AppliquerEnrichissement
         if ($aBouge) {
             throw new EnrichissementRefuse(EnrichissementRefuse::SITUATION_CHANGEE);
         }
-        $contact = $this->contactCible($choix, array_keys($candidats['personne']), $connues);
+        $contact = $this->contactCible($choix, array_keys($candidats['personne']), $connues, $autrui);
         if ($p !== null && $contact === null) {
             self::refuserSecondeFiche($connues, $entreprise === null ? null : (int) $entreprise->id);
         }
@@ -693,15 +693,16 @@ final class AppliquerEnrichissement
      * @param  array{entreprise_id?: int, contact_id?: int, creer_nouvelle?: bool, sans_completer?: bool, mettre_a_jour?: bool, lot?: ?string, empreinte?: string, confirme_autre_personne?: bool, valeurs?: array<string, array<string, ?string>>, conflits_acceptes?: array<string, list<string>>}  $choix
      * @param  list<int>  $ids
      * @param  array<int, stdClass>  $connues
+     * @param  array<int>  $autrui  ressemblances : jamais prises d'office, l'humain les désigne
      */
-    private function contactCible(array $choix, array $ids, array $connues): ?stdClass
+    private function contactCible(array $choix, array $ids, array $connues, array $autrui): ?stdClass
     {
         $id = $choix['contact_id'] ?? null;
         if ($id === null) {
             if ($ids === [] || ($choix['creer_nouvelle'] ?? false) === true) {
                 return null;
             }
-            if (count($ids) !== 1) {
+            if (count($ids) !== 1 || in_array($ids[0], $autrui, true)) {
                 throw new EnrichissementRefuse(EnrichissementRefuse::ARBITRAGE_REQUIS);
             }
             $id = $ids[0];

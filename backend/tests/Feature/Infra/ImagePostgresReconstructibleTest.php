@@ -31,10 +31,9 @@ it('vise le depot archive, signature controlee et erreurs bloquantes', function 
         ->toContain("grep -q 'signed-by=.*apt-archive")
         ->toContain('APT::Update::Error-Mode=any');
 
-    expect($dockerfile)
-        ->not->toContain('trusted=yes')
-        ->not->toContain('allow-unauthenticated')
-        ->not->toContain('AllowInsecure');
+    foreach (['trusted=yes', 'allow-unauthenticated', 'AllowInsecure'] as $contournement) {
+        expect(str_contains($dockerfile, $contournement))->toBeFalse($contournement);
+    }
 });
 
 it('garde les memes versions d extensions', function () {

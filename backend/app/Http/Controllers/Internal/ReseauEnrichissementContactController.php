@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Internal;
 
+use App\Crm\Ingest\ApporteurActif;
+use App\Crm\Ingest\EcartsReseauApporteur;
 use App\Crm\Ingest\RapprochementApporteur;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
 use App\Http\Controllers\Controller;
@@ -19,7 +21,7 @@ use Throwable;
  * Canal N11 (signature, anti-rejeu, idempotence). Drapeau `CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED` fermé = 503.
  * VERROU : même drapeau ouvert, 503 tant que la colonne `charge` n'est pas couverte par l'export et l'effacement (`ReseauEnrichissementIngest::ouverte()`).
  * Corps à clés FERMÉES (note, date de contact, nom d'apporteur… : 422 `cle_inconnue`). Le traitement est dans
- * `ReseauEnrichissementIngest`. Un 429 (plafond) n'est jamais mémorisé : le site réessaie le lendemain, sans trace.
+ * `ReseauEnrichissementIngest`. Apporteur inconnu ou non `actif` : 422 (`ApporteurActif`), jamais mémorisé. Un 429 (plafond) n'est jamais mémorisé : le site réessaie le lendemain, sans trace.
  */
 class ReseauEnrichissementContactController extends Controller
 {
@@ -27,7 +29,7 @@ class ReseauEnrichissementContactController extends Controller
 
     private const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
-    public function __construct(private readonly ReseauEnrichissementIngest $ingest) {}
+    public function __construct(private readonly ReseauEnrichissementIngest $ingest, private readonly ApporteurActif $apporteur) {}
 
     public function __invoke(Request $request): JsonResponse
     {
@@ -106,8 +108,13 @@ class ReseauEnrichissementContactController extends Controller
     private function recevoir(Request $request, array $d): JsonResponse
     {
         $cible = DB::table('workspaces')->where('slug', (string) config('crm.ingest.business_workspace'))->value('id');
-        if (! is_string($cible)) {
+        $reseau = EcartsReseauApporteur::espace();
+        if (! is_string($cible) || $reseau === null) {
             return response()->json(['erreur' => 'espace_absent'], 503);
+        }
+        $refus = $this->apporteur->refus($reseau, $d['apporteur_ref']);
+        if ($refus !== null) {
+            return $refus;
         }
         // Plafond : avant l'exécuteur (un 4xx y serait mémorisé), après le rejeu et l'opposition (ni l'un ni l'autre n'y compte).
         $nouveau = WorkspaceContext::run($cible, fn (): bool => ! $this->ingest->dejaRecu($cible, $d['event_id'])

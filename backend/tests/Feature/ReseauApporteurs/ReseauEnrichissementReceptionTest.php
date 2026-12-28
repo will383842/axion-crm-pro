@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Tests\Support\BancMicroCrm as B;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -97,6 +98,7 @@ function enrCorps(array $entreprise = [], ?array $personne = [], array $plus = [
 beforeEach(function () {
     enrConfigurer(true);
     mc03Espace();
+    B::apporteur(ENR_APPORTEUR); // connu et actif : les refus ont leurs essais (TransmissionApporteurActifTest)
 });
 
 test('MC-03 drapeau fermé : 503, rien n’est écrit', function () {

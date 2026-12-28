@@ -33,6 +33,7 @@ beforeEach(function (): void {
     Cache::flush();
     $this->seed(PermissionsAndRolesSeeder::class);
     $this->ws = B::espace();
+    B::apporteur(); // connu et actif, sinon la réception refuse avant toute panne
     config(['crm.ingest.business_workspace' => DB::table('workspaces')->where('id', $this->ws)->value('slug')]);
     $this->actingAs(B::compte($this->ws));
     $this->journal = [];

@@ -304,6 +304,7 @@ final class ReseauEnrichissementIngest
 
     /**
      * Pour la LISTE : la comparaison refaite des seules lignes en attente dont l'entreprise (même SIREN) existe désormais sans être parmi leurs candidates.
+     * Par l'index du SIREN seulement : une fiche connue par son seul SIRET apparaît à l'ouverture de la ligne.
      * Une lecture pour toute la page, puis une comparaison par ligne concernée. Rien n'est écrit : la ligne d'un autre carnet ne bouge jamais.
      *
      * @param  array<int, stdClass>  $lignes  id, type, statut, action_proposee, charge, candidats
@@ -317,11 +318,10 @@ final class ReseauEnrichissementIngest
             $sirens[$i] = is_array($e) ? self::siren($e) : null;
         }
         $cherches = array_values(array_unique(array_filter($sirens)));
-        $fiches = $cherches === [] ? [] : DB::table('companies')->where('workspace_id', $espace)
-            ->where(static fn (Builder $q): Builder => $q->whereIn('siren', $cherches)->orWhereIn(DB::raw('substr(siret, 1, 9)'), $cherches))->get(['id', 'siren', 'siret', 'deleted_at'])->all();
+        $fiches = $cherches === [] ? [] : DB::table('companies')->where('workspace_id', $espace)->whereIn('siren', $cherches)->get(['id', 'siren', 'deleted_at'])->all();
         foreach ($lignes as $i => $l) {
             $connues = array_keys((AppliquerEnrichissement::candidats($l->candidats) ?? [])['entreprise'] ?? []);
-            if ($sirens[$i] !== null && array_filter($fiches, static fn (stdClass $f): bool => in_array($sirens[$i], [$f->siren, substr((string) $f->siret, 0, 9)], true) && ! in_array((int) $f->id, $connues, true)) !== []) {
+            if ($sirens[$i] !== null && array_filter($fiches, static fn (stdClass $f): bool => $f->siren === $sirens[$i] && ! in_array((int) $f->id, $connues, true)) !== []) {
                 $lignes[$i] = $this->recomparer($espace, $l);
             }
         }
@@ -440,10 +440,10 @@ final class ReseauEnrichissementIngest
             'SELECT t.id FROM public.reseau_rapprocher_entreprises(?::uuid, ?, ?, ?, ?, ?, ?, ?) AS t(id)',
             [$espace, $e['siren'] ?? null, $e['siret'] ?? null, $e['denomination'], (string) ($e['code_postal'] ?? ''), (string) ($e['ville'] ?? ''), (string) $domaine, self::LIMITE_CANDIDATS],
         )));
-        $lignes = self::dansLOrdre($ids, DB::table('companies')->select(['*', 'deleted_at'])->where('workspace_id', $espace)->whereIn('id', $ids)->get());
+        $lignes = self::dansLOrdre($ids, DB::table('companies')->select(['*', 'deleted_at'])->selectRaw('(' . FichesProtegees::conditionSql('companies.id') . ') AS libre')->where('workspace_id', $espace)->whereIn('id', $ids)->get());
         $fiches = $lignes->map(static fn (stdClass $c): array => ['entite' => 'entreprise', 'id' => (int) $c->id, 'siren' => $c->siren, 'siret' => $c->siret, 'nom' => $c->denomination,
             'code_postal' => $c->postcode, 'ville' => $c->city, 'site_web' => $c->website, 'telephone' => $c->phone, 'a_la_corbeille' => $c->deleted_at !== null,
-            'protegee' => FichesProtegees::estProtegee((int) $c->id)])->all();
+            'protegee' => ! $c->libre])->all();
 
         $contacts = new Collection;
         if ($p !== null) {

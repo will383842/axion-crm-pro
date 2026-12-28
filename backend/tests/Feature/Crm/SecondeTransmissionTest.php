@@ -10,6 +10,7 @@
 use App\Crm\Ingest\ReseauEnrichissementIngest;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use Database\Seeders\PermissionsAndRolesSeeder;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -144,6 +145,30 @@ it('une opposition arrivée entre-temps bloque la seconde : personne, entreprise
     secondeValider($this, $deux, $d['empreinte'], ['action' => 'rattacher', 'cible_entreprise_id' => $d['entreprises_candidates'][0]['id']])->assertStatus(409)->assertJsonPath('erreur', 'opposee');
     expect(secondeComptes($this->ws))->toBe([1, 1])->and(B::lire($this->ws, 'reseau_enrichissements', ['id' => $deux])->charge)->not->toContain('exemple.test');
 })->with(['personne', 'entreprise', 'fiche']);
+
+it('la liste retrouve les entreprises par l\'index du SIREN, sous le rôle applicatif : jamais toute la table', function (): void {
+    secondeRecevoir($this->ws);
+    B::fiche($this->ws);
+    // Table presque vide : le plan dépendrait des statistiques du moment. On ne garde (le temps de la transaction) que les index du SIREN et du SIRET.
+    foreach (DB::select("SELECT i.indexrelid::regclass::text AS nom FROM pg_index i WHERE i.indrelid = 'companies'::regclass
+        AND i.indexrelid <> 'idx_companies_siret_sans_siren'::regclass AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = i.indexrelid)") as $index) {
+        DB::statement('DROP INDEX ' . $index->nom);
+    }
+    $jouees = [];
+    DB::listen(function (QueryExecuted $q) use (&$jouees): void {
+        $jouees[] = $q;
+    });
+    B::sousRls(function () use (&$jouees): void {
+        $this->getJson(SECONDE)->assertOk()->assertJsonPath('data.0.candidats', 1);
+        $lue = collect($jouees)->first(fn (QueryExecuted $q): bool => str_contains($q->sql, 'from "companies"') && str_contains($q->sql, '"siren" in'));
+        expect($lue)->not->toBeNull();
+        B::dans($this->ws, function () use ($lue): void {
+            DB::statement('SET LOCAL enable_seqscan = off'); // s'il ne prend pas l'index alors, c'est qu'il ne le peut pas
+            $plan = implode("\n", array_map(fn (stdClass $l): string => (string) array_values((array) $l)[0], DB::select('EXPLAIN ' . $lue->sql, $lue->bindings)));
+            expect($plan)->toMatch('/Index Cond:.*siren/');
+        });
+    });
+});
 
 it('entreprise arrivée par un autre chemin : la comparaison refaite la montre, et lire n\'écrit rien', function (): void {
     $enr = secondeRecevoir($this->ws);

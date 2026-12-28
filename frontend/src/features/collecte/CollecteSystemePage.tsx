@@ -46,14 +46,14 @@ export function CollecteSystemePage() {
           <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm md:grid-cols-4">
             <dt>État</dt>
             <dd><StatusPill tone={systeme.anomalie ? 'danger' : 'neutral'}>{LIBELLE_ETAT_CARTE[etatDeCarte(systeme)]}</StatusPill></dd>
-            <dt>Exécuteur</dt>
+            <dt>Programme de collecte</dt>
             <dd>{estArrete(systeme) ? 'Arrêté' : systeme.etat === 'en_marche' ? 'En marche' : 'Au repos entre deux passages'}{systeme.version ? ` (version ${systeme.version})` : ''}</dd>
             <dt>Dernier passage</dt>
             <dd>{dernierPassageConnu(systeme)}</dd>
             <dt>Prochain passage</dt>
             <dd>{systeme.prochain_passage ? formaterDate(systeme.prochain_passage) : 'Non planifié'}</dd>
           </dl>
-          {systeme.ferme_par_drapeau ? <p className="mt-3 text-xs text-amber-700">Fermé par un drapeau.</p> : null}
+          {systeme.ferme_par_drapeau ? <p className="mt-3 text-xs text-amber-700">Éteint par un réglage du serveur.</p> : null}
         </Card>
       )}
 

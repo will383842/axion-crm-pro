@@ -79,7 +79,7 @@ export function etatDeCarte(s: SystemeCollecte): EtatCarte {
 
 export const LIBELLE_ETAT_CARTE: Record<EtatCarte, string> = {
   charge: 'Actif',
-  pas_installe: 'Exécuteur pas installé',
+  pas_installe: 'Programme pas installé',
   sans_passage: 'Aucun passage enregistré',
   deja_lance: 'Déjà lancé',
   anomalie: 'Anomalie au dernier passage',

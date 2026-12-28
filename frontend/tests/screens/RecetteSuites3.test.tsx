@@ -140,11 +140,11 @@ it('collectes : date prévue affichée ; un double clic sur « Reprendre » n’
   await renderScreen(<CollectesListePage />, {
     path: '/collectes', landingRoutes: ['/collectes/$campaignId'],
     handlers: [OWNER, getJson('/collectes', { data: [{ ...base, id: 1, name: 'ZZ prévue', status: 'scheduled', scheduled_at: '2026-12-28T09:00:00Z', can_resume: false }, { ...base, id: 2, name: 'ZZ en pause', status: 'paused', can_resume: true }] }),
-      http.post(apiUrl('/collectes/2/resume'), async () => { demandes += 1; await new Promise((r) => setTimeout(r, 100)); return HttpResponse.json({}); })],
+      getJson('/collectes/2', { ...base, id: 2, max_companies: 10 }), http.post(apiUrl('/collectes/2/resume'), async () => { demandes += 1; await new Promise((r) => setTimeout(r, 100)); return HttpResponse.json({}); })],
   });
   expect(await screen.findByText(/prévue le 28\/12\/2026/)).toBeInTheDocument();
-  const reprendre = screen.getByRole('button', { name: 'Reprendre' });
-  await userEvent.dblClick(reprendre);
+  await userEvent.click(screen.getByRole('button', { name: 'Reprendre' }));
+  await userEvent.dblClick(await screen.findByRole('button', { name: 'Reprendre la collecte' }));
   await waitFor(() => expect(notes.success).toHaveBeenCalled());
   expect(demandes).toBe(1);
   expect(notes.error).not.toHaveBeenCalled();

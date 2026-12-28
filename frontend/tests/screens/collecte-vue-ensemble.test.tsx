@@ -61,7 +61,7 @@ describe('Collecte — vue d’ensemble : un test par état', () => {
     etatRequete.systemes = ok([s]);
     afficher(<CollecteVueEnsemblePage />);
     expect(screen.getByTestId('carte-systeme-navigateur')).toHaveAttribute('data-etat', 'pas_installe');
-    expect(screen.getByText('Exécuteur pas installé')).toBeInTheDocument();
+    expect(screen.getByText('Programme pas installé')).toBeInTheDocument();
   });
 
   it('aucun passage enregistré : le journal est vide, on ne prétend pas « jamais lancé »', () => {
@@ -89,7 +89,7 @@ describe('Collecte — vue d’ensemble : un test par état', () => {
   it('un drapeau fermé est dit sur la carte', () => {
     etatRequete.systemes = ok([{ ...base, ferme_par_drapeau: true }]);
     afficher(<CollecteVueEnsemblePage />);
-    expect(screen.getByText(/Fermé par un drapeau/)).toBeInTheDocument();
+    expect(screen.getByText(/Éteint par un réglage du serveur/)).toBeInTheDocument();
   });
 
   it('etatDeCarte : l’anomalie l’emporte sur tout', () => {

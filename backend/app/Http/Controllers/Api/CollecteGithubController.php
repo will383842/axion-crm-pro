@@ -30,8 +30,8 @@ class CollecteGithubController extends ApiController
     private const RUNS_MONTRES = 5;
 
     private const INDISPONIBLE = [
-        'eteint' => 'Lancement éteint : l’interrupteur COLLECTE_GITHUB_ACTIF n’est pas ouvert sur le serveur.',
-        'jeton_absent' => 'Aucun jeton utilisable : la variable COLLECTE_GITHUB_JETON est absente ou mal formée sur le serveur.',
+        'eteint' => 'Ces collectes sont éteintes. Le responsable technique peut les allumer sur le serveur.',
+        'jeton_absent' => 'Ces collectes n’ont pas encore accès à GitHub. À poser sur le serveur : COLLECTE_GITHUB_JETON.',
     ];
 
     public function __construct(private readonly ClientGithub $github) {}

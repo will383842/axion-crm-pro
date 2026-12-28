@@ -54,7 +54,7 @@ import { NotFoundPage } from '@/features/misc/NotFoundPage';
 import { PasEncoreLivrePage } from '@/features/misc/PasEncoreLivrePage';
 // Sprint 19.7 — Collectes (ex-« campaigns » ; DM0-COL)
 import { CollectesListePage } from '@/features/collectes/CollectesListePage';
-import { CollecteAssistantPage } from '@/features/collectes/CollecteAssistantPage';
+import { CollecteNouvellePage } from '@/features/collectes/CollecteNouvellePage';
 import { CollecteDetailPage } from '@/features/collectes/CollecteDetailPage';
 import { CollecteVueEnsemblePage } from '@/features/collecte/CollecteVueEnsemblePage';
 import { CollecteSystemePage } from '@/features/collecte/CollecteSystemePage';
@@ -290,7 +290,7 @@ const secteursRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/r
 
 // Sprint 19.7 — Campagnes de scraping (live)
 const collectesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collectes', component: CollectesListePage });
-const collectesNewRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collectes/new', component: CollecteAssistantPage });
+const collectesNewRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collectes/new', component: CollecteNouvellePage });
 const collecteDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collectes/$collecteId', component: CollecteDetailPage });
 // V1-43/44 — sites de commerciaux
 const collecteSitesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collecte/sites', component: SitesListePage });

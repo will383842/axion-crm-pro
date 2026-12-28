@@ -17,7 +17,7 @@ import { enAscii } from '../outils-donnees';
 import type { Campaign, CampaignSource, CampaignStatus, CampaignZone } from '@/features/collectes/types';
 import type { CandidateFamily, CandidateRow, CandidateStage, NatureEmail, PersonneRow, StatutLettre } from '@/features/crm-console/types';
 import type { Cell } from '@/features/coverage/statsCouverture';
-import { FR_CITIES_TOP, FR_DEPARTMENTS, FR_REGIONS } from '@/features/collectes/fr-zones';
+import { FR_DEPARTMENTS, FR_REGIONS } from '@/features/collectes/fr-zones';
 
 // ── Personnes de la lettre et du guide ────────────────────────────────────
 
@@ -312,7 +312,7 @@ export function genererCollectes(): CollecteDemo[] {
 
 // ── Couverture de la France ───────────────────────────────────────────────
 
-const REGION_DE: Record<string, string[]> = {
+export const REGION_DE: Record<string, string[]> = {
   '84': ['01', '03', '07', '15', '26', '38', '42', '43', '63', '69', '73', '74'],
   '27': ['21', '25', '39', '58', '70', '71', '89', '90'],
   '53': ['22', '29', '35', '56'],
@@ -339,7 +339,7 @@ const TOTAUX_FIXES: Record<string, number> = { '69': 4120, '38': 2980, '74': 133
 export interface CelluleDemo extends Cell {
   /** `level:code` : identifiant de la collection. */
   id: string;
-  level: 'region' | 'department' | 'city';
+  level: 'region' | 'department';
 }
 
 export function genererCouverture(alea: Alea): CelluleDemo[] {
@@ -363,14 +363,7 @@ export function genererCouverture(alea: Alea): CelluleDemo[] {
       partial: membres.reduce((s, d) => s + (d.partial ?? 0), 0),
     };
   });
-  // Les villes de la démo : celles de la liste du CRM, sauf une que les règles de communication écartent (code 38185).
-  const villes: CelluleDemo[] = FR_CITIES_TOP.filter((v) => v.code !== '38185')
-    .slice(0, 14)
-    .map((v, i) => {
-      const total = i === 2 ? 1840 : alea.entier(0, 620);
-      return { id: `city:${v.code}`, level: 'city', code: v.code, name: v.name, total, complete: Math.round(total * 0.2), partial: Math.round(total * 0.5) };
-    });
-  return [...departements, ...regions, ...villes];
+  return [...departements, ...regions];
 }
 
 // ── Carte stylisée (un carré par département métropolitain) ───────────────

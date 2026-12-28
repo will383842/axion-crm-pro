@@ -19,6 +19,8 @@ use App\Models\User;
 use App\Services\Audit\AuditHashChain;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
+use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -613,6 +615,7 @@ final class Propositions
         string $valeur,
         string $origine,
         string $referenceExterne,
+        DateTimeImmutable $emisLe,
     ): string {
         $valeur = trim($valeur);
 
@@ -623,6 +626,7 @@ final class Propositions
             $valeur,
             $origine,
             $referenceExterne,
+            $emisLe,
         ): string {
             $lire = static fn (): ?object => DB::table('companies')
                 ->where('workspace_id', $workspaceId)
@@ -633,6 +637,7 @@ final class Propositions
             $lire(); // verrou de la fiche avant de lire ses décisions passées
             // Les décisions d'une fiche absorbée suivent la fiche gardée.
             $fiches = self::avecAbsorbees($workspaceId, $entrepriseId);
+            $plusAncien = self::noterEmission($workspaceId, $entrepriseId, $fiches, $champ, $emisLe);
 
             $decidees = DB::table('propositions_champs')
                 ->where('workspace_id', $workspaceId)
@@ -667,7 +672,7 @@ final class Propositions
             }
 
             $fiche = $lire();
-            if (! $fiche instanceof stdClass
+            if ($plusAncien || ! $fiche instanceof stdClass
                 || $this->protege(self::ENTREPRISE, $fiche, $champ, self::origines($fiche->field_origins ?? null))
                 || self::saisieOuOfficielle($fiche, $champ)
                 || self::originePerdueParFusion($workspaceId, $fiche, $champ)
@@ -714,6 +719,31 @@ final class Propositions
              SELECT fiche FROM ch',
             [$entrepriseId, $workspaceId],
         ));
+    }
+
+    /**
+     * `companies.metadata.complements_emis_le` : par champ, la date d'émission du complément le plus récent reçu.
+     *
+     * @param  list<int>  $fiches  la fiche et ses absorbées
+     * @return bool celui-ci est plus ancien : il ne remplace rien
+     */
+    private static function noterEmission(string $workspaceId, int $entrepriseId, array $fiches, string $champ, DateTimeImmutable $emisLe): bool
+    {
+        $emis = $emisLe->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.u\Z');
+        $connu = DB::table('companies')->where('workspace_id', $workspaceId)->whereIn('id', $fiches)
+            ->whereRaw('(deleted_at IS NULL OR deleted_at IS NOT NULL)') // les absorbées sont à la corbeille
+            ->selectRaw("max(metadata -> 'complements_emis_le' ->> ?) AS emis", [$champ])->value('emis');
+        if ($connu !== null && strcmp($emis, (string) $connu) < 0) {
+            return true;
+        }
+        DB::update(
+            "UPDATE companies SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('complements_emis_le',
+                    COALESCE(metadata -> 'complements_emis_le', '{}'::jsonb) || jsonb_build_object(?::text, ?::text))
+              WHERE workspace_id = ? AND id = ? AND jsonb_typeof(COALESCE(metadata, '{}'::jsonb)) = 'object'",
+            [$champ, $emis, $workspaceId, $entrepriseId],
+        );
+
+        return false;
     }
 
     /**

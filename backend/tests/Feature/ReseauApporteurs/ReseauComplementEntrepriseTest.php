@@ -555,3 +555,30 @@ test('le refus prononcé sur une fiche absorbée suit la fiche gardée : la vale
     expect(DB::table('companies')->where('id', $id)->value('city'))->toBe($enPlace)
         ->and(DB::table('propositions_champs')->count())->toBe(1);
 })->with(['champ renseigné' => ['Lyon'], 'champ vide' => [null]]);
+
+test('un complément plus ancien, arrivé après, n’écrase pas le plus récent : il attend une décision', function () {
+    $id = cplEntreprise(['city' => 'Lyon', 'field_origins' => '{"city":"collected"}']);
+    cplAppel(cplVille('Paris'))->assertOk();
+    cplAppel(cplCorps(['complement_ref' => 'complement-fixture-0002', 'emis_le' => '2026-12-09T10:00:00Z', 'complements' => [['type' => 'ville', 'valeur' => 'Lille']]]))
+        ->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_1_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('city'))->toBe('Paris')
+        ->and(DB::table('propositions_champs')->where('valeur_proposee', 'Lille')->value('statut'))->toBe('en_attente');
+});
+
+test('témoin : un complément plus récent remplace toujours', function () {
+    $id = cplEntreprise(['city' => 'Lyon', 'field_origins' => '{"city":"collected"}']);
+    cplAppel(cplVille('Paris'))->assertOk();
+    cplAppel(cplCorps(['complement_ref' => 'complement-fixture-0002', 'emis_le' => '2026-12-11T10:00:00+01:00', 'complements' => [['type' => 'ville', 'valeur' => 'Lille']]]))
+        ->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:1_rempli_0_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('city'))->toBe('Lille');
+});
+
+test('la date du plus récent suit aussi la fiche absorbée', function () {
+    $id = cplEntreprise(['city' => 'Lyon', 'field_origins' => '{"city":"collected"}']);
+    $absorbee = cplFusionSansMarque($id, 'website');
+    DB::table('companies')->where('id', $absorbee)->update(['metadata' => '{"complements_emis_le":{"city":"2026-12-20T00:00:00.000000Z"}}']);
+
+    cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_1_proposee');
+});

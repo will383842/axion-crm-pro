@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Crm\Campagnes\AdressePresseFiable;
 use App\Crm\Campagnes\EligibiliteAdresse;
+use App\Crm\Campagnes\GardeApporteurs;
 use App\Crm\Campagnes\GardeConsoleClient;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\Campagnes\Segments;
@@ -125,6 +126,7 @@ class CrmCampagneDestinataires extends Command
         EligibiliteAdresse::OPPOSITION => 'ecartees_opposition',
         EligibiliteAdresse::ADRESSE_PARTAGEE => 'ecartees_adresse_partagee',
         EligibiliteAdresse::FICHE_CONSOLE => 'ecartees_fiche_console',
+        EligibiliteAdresse::HORS_PROSPECTION => 'ecartees_apporteur',
     ];
 
     public function handle(): int
@@ -176,7 +178,7 @@ class CrmCampagneDestinataires extends Command
         /** @var array<string, int> $bilan */
         $bilan = array_fill_keys([
             'fiches', 'ecartees_pertinence_faible', 'ecartees_sans_classement', 'ecartees_syndicats_salaries', 'adresses_distinctes', 'destinataires', 'ecartees_non_diffusibles', 'ecartees_entreprise_fermee', 'ecartees_entreprise_individuelle', 'ecartees_site_non_verifie', 'ecartees_information_tiers', 'ecartees_source_osm', 'ecartees_invalides', 'ecartees_non_verifiees', 'ecartees_perso',
-            'ecartees_deja_informees', 'ecartees_opposition', 'ecartees_adresse_partagee', 'ecartees_fiche_console', 'adresses_partagees', 'sans_evenement_a_venir',
+            'ecartees_deja_informees', 'ecartees_opposition', 'ecartees_adresse_partagee', 'ecartees_fiche_console', 'ecartees_apporteur', 'adresses_partagees', 'sans_evenement_a_venir',
         ], 0);
         if ($presse) {
             // Compteurs propres au segment presse (`AdressePresseFiable`).
@@ -240,6 +242,11 @@ class CrmCampagneDestinataires extends Command
         try {
             $opposees = WorkspaceContext::run($workspaceId, static fn (): array => (new OppositionsExport($workspaceId))
                 ->adresses(...array_map(static fn (string $cle): array => array_map(static fn (array $occ): array => array_column($occ, $cle), $parAdresse), ['siren', 'linkedin_url'])));
+            // Apporteurs du réseau : jamais destinataires. Liste incomplète : aucun fichier.
+            $apporteurs = WorkspaceContext::run($workspaceId, static fn (): array => GardeApporteurs::lire(array_map(static fn (int|string $e): string => (string) $e, array_keys($parAdresse))));
+            if ($apporteurs['incomplete']) {
+                throw new ExportRefuse;
+            }
         } catch (ExportRefuse $e) {
             $this->error($e->getMessage());
 
@@ -280,6 +287,10 @@ class CrmCampagneDestinataires extends Command
             $motif = EligibiliteAdresse::motif($email, $occurrences, (bool) $this->option('non-informes'));
             if (isset($opposees[$email]) && EligibiliteAdresse::laissePlaceALOpposition($motif, $email, $occurrences)) {
                 $motif = EligibiliteAdresse::OPPOSITION;
+            }
+            // Après l'opposition, qui prime.
+            if ($motif === null && isset($apporteurs['connues'][$email])) {
+                $motif = EligibiliteAdresse::HORS_PROSPECTION;
             }
             if ($motif !== null) {
                 $bilan[self::COMPTEURS_MOTIFS[$motif] ?? 'ecartees_invalides']++;

@@ -148,6 +148,10 @@ class Company extends Model
         if (is_array($a['metadata']['console'] ?? null)) {
             unset($a['metadata']['console']['url_console']);
         }
+        // Repère interne de réception des compléments : pas une donnée de la fiche à montrer.
+        if (is_array($a['metadata'] ?? null)) {
+            unset($a['metadata']['complements_emis_le']);
+        }
 
         return $a;
     }

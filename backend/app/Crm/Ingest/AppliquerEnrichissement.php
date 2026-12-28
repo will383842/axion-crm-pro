@@ -935,6 +935,11 @@ final class AppliquerEnrichissement
      */
     private function remplir(array $env, string $entite, stdClass $fiche, string $colonne, string $valeur, array $avec = []): void
     {
+        // Les écrans lisent `city_name` avant `city` : renseignée, elle suit la ville écrite.
+        $commune = $colonne === 'city' ? trim((string) ($fiche->city_name ?? '')) : '';
+        if ($commune !== '' && $commune !== mb_substr($valeur, 0, 120)) {
+            $avec['city_name'] = mb_substr($valeur, 0, 120);
+        }
         $origine = JournalEnrichissement::origine($fiche, $colonne);
         $marques = OriginesDesChamps::marquer($fiche->field_origins, $fiche->field_origins_at, [$colonne], self::ORIGINE, now()->toIso8601String());
         $ecrites = DB::table(self::TABLES[$entite])->where('workspace_id', $env['espace'])->where('id', $fiche->id)

@@ -78,13 +78,15 @@ final class ReseauComplementIngest
         $proposees = 0;
         $remplis = 0;
         foreach ($d['complements'] as $complement) {
+            $champ = self::TYPES[$complement['type']];
             $resultat = $this->propositions->appliquerValidee(
                 $workspaceId,
                 (int) $fiche->id,
-                self::TYPES[$complement['type']],
+                $champ,
                 (string) $complement['valeur'],
                 self::ORIGINE,
                 $reference,
+                $quand,
             );
             if ($resultat === Propositions::PROPOSEE) {
                 $proposees++;

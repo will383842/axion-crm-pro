@@ -227,7 +227,7 @@ it('« Transmis par » : l\'état de l\'apporteur au CRM et le lien vers sa fich
     if ($statut !== null) {
         $reseau = B::apporteur();
         B::dans($reseau, fn () => DB::table('reseau_apporteurs')->where('reference_externe', B::APPORTEUR)->update(['statut' => $statut]));
-        $attendu = ['id' => B::lire($reseau, 'reseau_apporteurs', ['reference_externe' => B::APPORTEUR])->id, 'statut' => $statut];
+        $attendu = ['id' => B::lire($reseau, 'reseau_apporteurs', ['reference_externe' => B::APPORTEUR])->id, 'statut' => $statut, 'etape' => null];
     }
     B::sousRls(function () use ($enr, $attendu): void {
         $r = $this->getJson(SECONDE . "/{$enr}")->assertOk();

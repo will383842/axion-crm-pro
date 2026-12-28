@@ -148,3 +148,7 @@ test('décisions chiffrées : limite de débit et version d’information', func
     $version = crpExemples()['demande reseau-apporteur-declaration']['information_version'];
     expect($version)->toBe(ProvenanceTiers::PREFIXE_VERSION . ProvenanceTiers::VERSION_INFORMATION_MINIMALE)->and(ProvenanceTiers::informationInsuffisante($version))->toBeFalse();
 });
+
+it('le contrat borne le renvoi pour un apporteur terminé, et dit qu’un complément plus ancien ne remplace rien', function () {
+    expect(crpContrat())->toContain('30 jours au plus après le premier envoi')->toContain('plus ancien ne remplace rien');
+});

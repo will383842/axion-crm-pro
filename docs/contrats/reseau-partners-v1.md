@@ -253,7 +253,7 @@ fin d'un texte sont retirés avant contrôle ; un texte vide compte comme absent
 |---|---|
 | `apporteur_ref` | obligatoire, `^[A-Za-z0-9_:-]{8,128}$` |
 | `complement_ref` | obligatoire, texte de 1 à 64 signes |
-| `emis_le` | obligatoire, `AAAA-MM-JJThh:mm:ss`, fraction facultative (6 chiffres au plus), puis `Z` ou `±hh:mm` |
+| `emis_le` | obligatoire, `AAAA-MM-JJThh:mm:ss`, fraction facultative (6 chiffres au plus), puis `Z` ou `±hh:mm` ; au plus un jour après l'heure de réception |
 | `siret` | 14 chiffres ; `siret` ou `siren` obligatoire |
 | `siren` | 9 chiffres ; avec `siret`, ses 9 premiers chiffres |
 | `complements` | obligatoire, 1 à 5 lignes `{"type":…,"valeur":…}`, chaque type une fois au plus |

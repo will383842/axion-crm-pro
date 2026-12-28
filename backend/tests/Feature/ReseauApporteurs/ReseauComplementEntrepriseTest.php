@@ -599,3 +599,13 @@ test('ville vide mais commune déjà affichée, sans marque : elle reste, propos
     expect(DB::table('companies')->where('id', $id)->value('city'))->toBeNull()
         ->and(DB::table('companies')->where('id', $id)->value('city_name'))->toBe('Lyon');
 });
+
+test('une date d’émission à plus d’un jour dans le futur : 422, rien n’est écrit ; en deçà elle est admise', function () {
+    cplEntreprise();
+    $dans = static fn (int $heures): string => now()->addHours($heures)->format('Y-m-d\TH:i:sP');
+
+    cplAppel(cplCorps(['emis_le' => $dans(48)]))->assertStatus(422)->assertJsonPath('erreur', 'corps_invalide');
+    expect(DB::table('companies')->value('phone'))->toBeNull()->and(DB::table('propositions_champs')->count())->toBe(0);
+
+    cplAppel(cplCorps(['emis_le' => $dans(12)]))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:1_rempli_0_proposee');
+});

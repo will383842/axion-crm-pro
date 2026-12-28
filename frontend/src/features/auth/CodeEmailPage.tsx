@@ -66,9 +66,11 @@ export function CodeEmailPage() {
       setRenvois(n);
       setInfo('Un nouveau code vient de partir. Il remplace le précédent.');
       if (n >= MAX_RENVOIS) setLimite(true);
-    } catch {
+    } catch (err) {
       setInfo(null);
-      setLimite(true);
+      // Seul le 429 est une limite de renvois : une panne d'envoi (503) laisse réessayer.
+      if ((err as { response?: { status?: number } }).response?.status === 429) setLimite(true);
+      else setErreur('Le code n’a pas pu être envoyé. Réessayez dans un instant.');
     }
   }
 

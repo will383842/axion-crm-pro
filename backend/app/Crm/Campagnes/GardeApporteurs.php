@@ -18,7 +18,7 @@ final class GardeApporteurs
     /**
      * @param  list<string>  $adresses
      * @return array{connues: array<string, true>, incomplete: bool} `connues` : clés = adresses telles que reçues ;
-     *                                                              `incomplete` : un apporteur n'a aucune adresse connue
+     *                                                               `incomplete` : un apporteur n'a aucune adresse connue
      */
     public static function lire(array $adresses): array
     {

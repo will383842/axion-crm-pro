@@ -3,10 +3,8 @@
  * ne suggère un domaine ou une adresse d'exemple.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { screen } from '@testing-library/react';
 
-import { ServeursPage } from '@/features/envoi/infrastructure/ServeursPage';
 import { DialogueAjouterDomaine } from '@/features/envoi/infrastructure/composants/DialogueAjouterDomaine';
 import { ChercherEnvoiPage } from '@/features/envoi/pilotage/ChercherEnvoiPage';
 import { ReglagesAlertesPage } from '@/features/envoi/reglages/ReglagesAlertesPage';
@@ -29,20 +27,6 @@ describe('Textes d’exemple hors démonstration', () => {
     demoDb.reinitialiser();
   });
   afterEach(() => vi.unstubAllEnvs());
-
-  it('a) « Ajouter une adresse IP » s’ouvre avec un champ vide et sans texte de démonstration', async () => {
-    const u = userEvent.setup();
-    await renderScreen(<ServeursPage />, { path: '/envoi/serveurs', handlers });
-    await screen.findByText('Serveur d’envoi 1 (démo)');
-    await u.click(screen.getByRole('button', { name: 'Ajouter une adresse IP' }));
-    const fenetre = await screen.findByRole('dialog');
-    expect(within(fenetre).getByLabelText('Adresse IP')).toHaveValue('');
-    expect(fenetre.textContent).not.toMatch(/démonstration/i);
-    expect(fenetre.textContent).not.toContain('192.0.2');
-    // Un champ vide est refusé : aucune adresse n'est ajoutée.
-    await u.click(within(fenetre).getByRole('button', { name: 'Ajouter et appliquer' }));
-    expect(demoDb.serveurs.trouver('srv-1')?.adresses_ip).toHaveLength(2);
-  });
 
   it('b) « Ajouter un domaine » : placeholder neutre, sans « .example » ni « démonstration »', async () => {
     const { container } = await renderScreen(<DialogueAjouterDomaine ouvert fermer={() => {}} />, { path: '/envoi/domaines', handlers });

@@ -67,6 +67,7 @@ describe('T-BOITES — boîtes au palier 0', () => {
     const suspendre = await screen.findByRole('button', { name: 'Suspendre' });
     await waitFor(() => expect(suspendre).toBeEnabled());
     await u.click(suspendre);
+    await u.click(await screen.findByRole('button', { name: 'Suspendre la boîte' }));
     const reactiver = await screen.findByRole('button', { name: 'Réactiver' });
     await waitFor(() => expect(reactiver).toBeEnabled());
     await u.click(reactiver);

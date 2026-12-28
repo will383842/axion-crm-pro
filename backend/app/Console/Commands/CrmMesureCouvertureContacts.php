@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Sites\FiltreMetier;
 use App\Envoi\Gardes\EnvoiAutorise;
 use App\Support\WorkspaceContext;
@@ -47,7 +48,7 @@ class CrmMesureCouvertureContacts extends Command
             return $this->mesurerMetier((string) $espace, $metier);
         }
 
-        [$entreprises, $medias] = WorkspaceContext::run((string) $espace, function () use ($espace): array {
+        [$entreprises, $medias, $construites, $parFusion] = WorkspaceContext::run((string) $espace, function () use ($espace): array {
             DB::beginTransaction();
             try {
                 DB::statement('SET TRANSACTION READ ONLY');
@@ -56,6 +57,8 @@ class CrmMesureCouvertureContacts extends Command
                 return [
                     DB::select($this->sqlEntreprises(), [(string) $espace, (string) $espace]),
                     DB::select($this->sqlMedias(), [(string) $espace]),
+                    DB::table('contacts')->where('workspace_id', $espace)->whereNull('deleted_at')->whereRaw(AdresseConstruite::sql('contacts'))->count(),
+                    (int) DB::scalar($this->sqlConstruitesParFusion(), [(string) $espace]),
                 ];
             } finally {
                 DB::rollBack();
@@ -70,6 +73,8 @@ class CrmMesureCouvertureContacts extends Command
             ['type', 'total', 'site', 'site_verifie', 'email', 'telephone', 'verifie_sans_email'],
             array_map(static fn (object $l): array => array_values((array) $l), $medias),
         );
+        $this->line("Personnes dont l’adresse e-mail est construite à partir de leur nom : {$construites}");
+        $this->line("Personnes gardées par une fusion qui ont reçu une telle adresse sans sa marque : {$parFusion}");
 
         return self::SUCCESS;
     }
@@ -172,6 +177,20 @@ class CrmMesureCouvertureContacts extends Command
             (SELECT 'artisans', 'tous', {$comptes}
                FROM companies c WHERE c.workspace_id = ? AND c.deleted_at IS NULL AND c.is_artisan)
         ) t";
+    }
+
+    /**
+     * Fusions d'avant le report de `email_pattern` : l'adresse construite de l'absorbée, recopiée sur l'homonyme gardé, y passe pour lue. Le
+     * journal dit quelle adresse a été RECOPIÉE ; le lien d'homonyme de `metadata` manque aux fusions anciennes et ne le dit pas.
+     */
+    private function sqlConstruitesParFusion(): string
+    {
+        return "SELECT count(DISTINCT g.id) FROM fusions_fiches ff
+              CROSS JOIN LATERAL jsonb_array_elements(ff.journal -> 'jumeaux') j
+              JOIN contacts a ON a.workspace_id = ff.workspace_id AND a.id = (j ->> 'absorbee_contact')::bigint
+              JOIN contacts g ON g.workspace_id = ff.workspace_id AND g.id = (j ->> 'garde_contact')::bigint
+             WHERE ff.workspace_id = ? AND ff.annulee_at IS NULL AND j -> 'champs' -> 'email' IS NOT NULL
+               AND g.deleted_at IS NULL AND g.email = a.email AND " . AdresseConstruite::sql('a') . ' AND NOT ' . AdresseConstruite::sql('g');
     }
 
     private function sqlMedias(): string

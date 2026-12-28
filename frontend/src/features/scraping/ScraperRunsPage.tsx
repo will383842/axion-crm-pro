@@ -1,9 +1,11 @@
-import { useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { toast } from 'sonner';
-import { api, messageApiLisible } from '@/lib/api';
+import { api, messageApiLisible, messageExport } from '@/lib/api';
+import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { useAttente } from '@/hooks/useAttente';
+import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
 import { misAJour } from '@/lib/fraicheur';
 import { refuserDegrade, relireSiBesoin, totalARelire, type MetaDatee } from '@/lib/lecture';
 import {
@@ -32,6 +34,7 @@ import {
   TableScroll,
 } from '@/components/ui';
 import { useMesPermissions } from '@/lib/permissions';
+import { nomDeSource } from '@/features/collectes/sources';
 
 /**
  * D30-002 — le gabarit de colonnes, en UN seul endroit.
@@ -72,6 +75,8 @@ interface RequestPayload {
 
 interface ResponsePayload {
   companies_created?: number;
+  /** Ce que la tâche de collecte écrit : entreprises traitées, nouvelles et déjà connues. */
+  companies_processed?: number;
   companies_target?: number;
   [k: string]: unknown;
 }
@@ -79,6 +84,8 @@ interface ResponsePayload {
 interface Run {
   id: number;
   source: string;
+  /** Le nom français de la source, donné par le serveur (absent : serveur plus ancien, on montre le code). */
+  source_libelle?: string | null;
   status: RunStatus;
   workspace_id?: string | null;
   company_id?: number | null;
@@ -90,16 +97,43 @@ interface Run {
   created_at?: string | null;
   request_payload?: RequestPayload | null;
   response_payload?: ResponsePayload | null;
+  /** Une tâche sait-elle refaire ce passage ? Absent : serveur plus ancien, c'est lui qui répondra. */
+  relancable?: boolean;
 }
 
-interface ApiList { data: Run[]; meta?: MetaDatee & { per_page?: number; current_page?: number; last_page?: number } }
+type Etat = 'running' | 'pending' | 'success' | 'partial' | 'failed' | 'cancelled';
+type Filter = '' | Etat;
 
-type Filter = 'all' | 'running' | 'pending' | 'success' | 'failed' | 'cancelled';
+interface ApiList {
+  data: Run[];
+  meta?: MetaDatee & {
+    per_page?: number;
+    current_page?: number;
+    last_page?: number | null;
+    /** Y a-t-il une page d'après ? Dit même quand le total n'est pas encore connu. */
+    suite?: boolean;
+    /** Nombre de passages par état, sur TOUS les passages ; `null` : pas encore compté. */
+    par_statut?: Record<Etat, number> | null;
+    par_statut_calcule_le?: string | null;
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-const PAGE_SIZE = 15;
+const PAR_PAGE = 25;
+
+const ONGLETS: ReadonlyArray<{ id: Filter; label: string }> = [
+  { id: '', label: 'Tous' },
+  { id: 'running', label: 'En cours' },
+  { id: 'pending', label: 'En attente' },
+  { id: 'success', label: 'Terminés' },
+  { id: 'partial', label: 'Partiels' },
+  { id: 'failed', label: 'Échec' },
+  { id: 'cancelled', label: 'Annulés' },
+];
+
+const nomSource = (run: Pick<Run, 'source' | 'source_libelle'>): string => run.source_libelle ?? nomDeSource(run.source);
 
 /**
  * G41-012 — les états qu'un journal de collecte peut encore quitter TOUT SEUL.
@@ -131,23 +165,24 @@ export function datePassage(run: Pick<Run, 'started_at' | 'finished_at' | 'creat
   return { iso: run.finished_at ?? run.created_at ?? null, nature: 'enregistre' };
 }
 
-function getCompaniesStat(run: Run): { created: number; target: number } | null {
+/** `created` : `null` tant que la tâche n'a rien compté ; ce n'est pas zéro. */
+function getCompaniesStat(run: Run): { created: number | null; target: number } | null {
   const resp = run.response_payload ?? {};
   const req = run.request_payload ?? {};
-  const created = typeof resp.companies_created === 'number' ? resp.companies_created : null;
+  const created = [resp.companies_created, resp.companies_processed].find((n) => typeof n === 'number') ?? null;
   const target = typeof resp.companies_target === 'number'
     ? resp.companies_target
     : typeof req.limit === 'number' ? req.limit : null;
   if (created === null && target === null) return null;
-  return { created: created ?? 0, target: target ?? 0 };
+  return { created, target: target ?? 0 };
 }
 
 function isCancellable(s: RunStatus): boolean {
   return s === 'pending' || s === 'running';
 }
 
-function isRetryable(s: RunStatus): boolean {
-  return s === 'failed' || s === 'cancelled';
+function isRetryable(run: Pick<Run, 'status' | 'relancable'>): boolean {
+  return run.relancable !== false && (run.status === 'failed' || run.status === 'cancelled');
 }
 
 function formatRelative(iso: string | null | undefined): string {
@@ -180,14 +215,11 @@ function statusLabel(s: RunStatus): string {
     running: 'En cours',
     success: 'Terminé',
     completed: 'Terminé',
+    partial: 'Partiel',
     failed: 'Échec',
     cancelled: 'Annulé',
   };
   return map[s] ?? s;
-}
-
-function isSuccess(s: RunStatus): boolean {
-  return s === 'success' || s === 'completed';
 }
 
 // ---------------------------------------------------------------------------
@@ -234,41 +266,23 @@ function IconRocket() {
 }
 
 // ---------------------------------------------------------------------------
-// CSV Export
-// ---------------------------------------------------------------------------
-function exportCsv(runs: Run[]) {
-  const headers = ['id', 'source', 'zone', 'status', 'started_at', 'finished_at', 'latency_ms', 'error'];
-  const rows = runs.map((r) => [
-    r.id,
-    r.source,
-    getZone(r),
-    r.status,
-    r.started_at ?? '',
-    r.finished_at ?? '',
-    r.latency_ms ?? '',
-    (r.error ?? '').replace(/[\r\n,;"]+/g, ' ').slice(0, 200),
-  ]);
-  const csv = [headers, ...rows].map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `scraper-runs-${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
-}
-
-// ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
 export function ScraperRunsPage() {
   const qc = useQueryClient();
 
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['scraper-runs'],
-    queryFn: async () => refuserDegrade((await api.get<ApiList>('/scraper-runs?per_page=50')).data),
+  // Onglet, recherche et page dans l'adresse ; le SERVEUR trie, filtre et pagine : tous les passages sont atteignables.
+  const { etat, page, filtrer, allerPage } = useEtatListe({ statut: '', q: '' }, { permis: { statut: ONGLETS.map((o) => o.id) } });
+  const filter = etat.statut as Filter;
+  const q = useAntiRebond(etat.q.trim());
+  const selection = { ...(filter === '' ? {} : { statut: filter }), ...(q === '' ? {} : { q }) };
+  const filtre = filter !== '' || q !== '';
+  const cle = ['scraper-runs', filter, q, page];
+
+  const { data, isLoading, isPlaceholderData, error, refetch } = useQuery({
+    queryKey: cle,
+    queryFn: async () => refuserDegrade((await api.get<ApiList>('/scraper-runs', { params: { ...selection, page, per_page: PAR_PAGE } })).data),
+    placeholderData: keepPreviousData,
     /**
      * G41-012 — la scrutation SUSPEND, elle ne disparaît pas.
      *
@@ -288,72 +302,38 @@ export function ScraperRunsPage() {
     refetchIntervalInBackground: false,
   });
 
-  const totalAttendu = useAttente(['scraper-runs']);
+  const totalAttendu = useAttente(cle);
 
-  const runs = useMemo<Run[]>(() => data?.data ?? [], [data]);
+  const runs = data?.data ?? [];
+  const total = data?.meta?.total;
+  const derniere = data?.meta?.last_page ?? null;
+  const aSuite = derniere === null ? data?.meta?.suite === true : page < derniere;
+  usePageBornee(page, isPlaceholderData ? undefined : (derniere ?? undefined), allerPage);
 
-  const [filter, setFilter] = useState<Filter>('all');
-  const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Run | null>(null);
   const [confirmCancel, setConfirmCancel] = useState<Run | null>(null);
+  const [aRelancer, setARelancer] = useState<Run | null>(null);
+  const [exporting, setExporting] = useState(false);
 
-  // ----------------------------------------------------------------------
-  // KPIs
-  // ----------------------------------------------------------------------
-  const counts = useMemo(() => {
-    const c = { all: runs.length, running: 0, pending: 0, success: 0, failed: 0, cancelled: 0 };
-    for (const r of runs) {
-      if (r.status === 'running') c.running++;
-      else if (r.status === 'pending') c.pending++;
-      else if (isSuccess(r.status)) c.success++;
-      else if (r.status === 'failed') c.failed++;
-      else if (r.status === 'cancelled') c.cancelled++;
+  async function exportCsv() {
+    setExporting(true);
+    try {
+      // Tout ce que l'onglet et la recherche sélectionnent, pas la seule page affichée.
+      const r = await api.get<Blob>('/scraper-runs/export', { params: selection, responseType: 'blob' });
+      const url = URL.createObjectURL(r.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `passages-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success('Export CSV téléchargé');
+    } catch (e) {
+      toast.error(messageExport(e, 'L’export a échoué'));
+    } finally {
+      setExporting(false);
     }
-    return c;
-  }, [runs]);
-
-  const successRate = useMemo(() => {
-    const finished = counts.success + counts.failed + counts.cancelled;
-    // Aucun passage terminé : il n'y a pas de taux, et surtout pas « 0 % ».
-    if (finished === 0) return null;
-    return Math.round((counts.success / finished) * 100);
-  }, [counts]);
-
-  // ----------------------------------------------------------------------
-  // Filtrage
-  // ----------------------------------------------------------------------
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return runs.filter((r) => {
-      // Tab filter
-      if (filter === 'running' && r.status !== 'running') return false;
-      if (filter === 'pending' && r.status !== 'pending') return false;
-      if (filter === 'success' && !isSuccess(r.status)) return false;
-      if (filter === 'failed' && r.status !== 'failed') return false;
-      if (filter === 'cancelled' && r.status !== 'cancelled') return false;
-      // Search filter
-      if (q) {
-        const hay = `${r.source} ${getZone(r)} ${r.id}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [runs, filter, search]);
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const currentPage = Math.min(page, totalPages);
-  const pageStart = (currentPage - 1) * PAGE_SIZE;
-  const pageRows = filtered.slice(pageStart, pageStart + PAGE_SIZE);
-
-  // Reset page when filter/search change
-  function handleFilter(f: Filter) {
-    setFilter(f);
-    setPage(1);
-  }
-  function handleSearch(v: string) {
-    setSearch(v);
-    setPage(1);
   }
 
   // ----------------------------------------------------------------------
@@ -384,6 +364,7 @@ export function ScraperRunsPage() {
     onSuccess: ({ sourceId, newRun }) => {
       toast.success(`Passage n° ${sourceId} relancé`, { description: `Nouveau passage n° ${newRun.id}` });
       void qc.invalidateQueries({ queryKey: ['scraper-runs'] });
+      setARelancer((ouverte) => (ouverte?.id === sourceId ? null : ouverte));
     },
     onError: (err: unknown) => {
       const msg = extractApiMessage(err) ?? 'Relance impossible';
@@ -394,18 +375,17 @@ export function ScraperRunsPage() {
   // Rien reçu (chargement, panne) : aucun chiffre n'est connu, donc aucun zéro.
   const lus = data !== undefined;
   const enAttente = !lus && error === null;
-  const clos = counts.success + counts.failed + counts.cancelled;
-  const surLesDerniers = lus ? `sur ${counts.all > 1 ? `les ${counts.all} derniers` : 'le dernier'}` : 'sur les derniers';
-  const total = data?.meta?.total;
+  const comptes = data?.meta?.par_statut ?? null;
+  const comptesAttendus = enAttente || (lus && comptes === null && totalAttendu);
+  const clos = comptes === null ? 0 : comptes.success + comptes.partial + comptes.failed + comptes.cancelled;
+  // Aucun passage terminé : il n'y a pas de taux, et surtout pas « 0 % ».
+  const successRate = comptes === null || clos === 0 ? null : Math.round((comptes.success / clos) * 100);
+  const tousLesPassages = ['sur tous les passages', comptes === null ? null : misAJour(data?.meta?.par_statut_calcule_le)].filter(Boolean).join(' · ');
 
-  const tabs: Array<TabItem<Filter>> = ([
-    { id: 'all',       label: 'Tous',       count: counts.all },
-    { id: 'running',   label: 'En cours',   count: counts.running },
-    { id: 'pending',   label: 'En attente', count: counts.pending },
-    { id: 'success',   label: 'Terminés',   count: counts.success },
-    { id: 'failed',    label: 'Échec',      count: counts.failed },
-    { id: 'cancelled', label: 'Annulés',    count: counts.cancelled },
-  ] as Array<TabItem<Filter> & { count: number }>).map(({ count, ...onglet }) => (lus ? { ...onglet, count } : onglet));
+  const tabs: Array<TabItem<Filter>> = ONGLETS.map((o) => ({
+    ...o,
+    ...(comptes === null ? {} : { count: o.id === '' ? Object.values(comptes).reduce((t, n) => t + n, 0) : comptes[o.id] }),
+  }));
 
   return (
     <div data-testid="scraper-runs-page">
@@ -419,8 +399,10 @@ export function ScraperRunsPage() {
               variant="secondary"
               size="sm"
               iconLeft={<IconDownload />}
-              onClick={() => exportCsv(filtered)}
-              disabled={filtered.length === 0}
+              droit="exporter"
+              onClick={() => void exportCsv()}
+              loading={exporting}
+              disabled={runs.length === 0}
               data-testid="scraper-runs-export"
             >
               Exporter en CSV
@@ -435,46 +417,46 @@ export function ScraperRunsPage() {
           tone="sky"
           label="Total"
           value={<Chiffre valeur={total} enAttente={enAttente || (total === null && totalAttendu)} />}
-          sublabel={['passages enregistrés', typeof total === 'number' ? misAJour(data?.meta?.calcule_le) : null].filter(Boolean).join(' · ')}
+          sublabel={[filtre ? 'passages correspondent' : 'passages enregistrés', typeof total === 'number' ? misAJour(data?.meta?.calcule_le) : null].filter(Boolean).join(' · ')}
         />
         <KpiCard
           tone="violet"
           label="En cours"
-          value={<Chiffre valeur={lus ? counts.running : null} enAttente={enAttente} />}
-          sublabel={counts.pending > 0 ? `+ ${counts.pending} en attente` : surLesDerniers}
+          value={<Chiffre valeur={comptes?.running ?? null} enAttente={comptesAttendus} />}
+          sublabel={comptes !== null && comptes.pending > 0 ? `+ ${comptes.pending} en attente` : tousLesPassages}
         />
         <KpiCard
           tone="emerald"
           label="Taux de succès"
-          value={<Chiffre valeur={successRate} enAttente={enAttente} suffixe="%" />}
-          sublabel={!lus ? surLesDerniers : clos === 0 ? 'aucun passage terminé' : `${counts.success} OK / ${clos} clos, ${surLesDerniers}`}
+          value={<Chiffre valeur={successRate} enAttente={comptesAttendus} suffixe="%" />}
+          sublabel={comptes === null ? tousLesPassages : clos === 0 ? 'aucun passage terminé' : `${comptes.success} OK / ${clos} clos, ${tousLesPassages}`}
           {...(successRate === null ? {} : { progress: successRate })}
         />
         <KpiCard
           tone="rose"
           label="Échecs"
-          value={<Chiffre valeur={lus ? counts.failed : null} enAttente={enAttente} />}
-          sublabel={!lus ? surLesDerniers : counts.failed > 0 ? `à relancer, ${surLesDerniers}` : `aucun échec ${surLesDerniers}`}
+          value={<Chiffre valeur={comptes?.failed ?? null} enAttente={comptesAttendus} />}
+          sublabel={comptes === null ? tousLesPassages : comptes.failed > 0 ? `à relancer, ${tousLesPassages}` : `aucun échec ${tousLesPassages}`}
         />
       </div>
 
       {/* Filters + search */}
       <div className="mb-4">
-        <Tabs items={tabs} value={filter} onChange={handleFilter} variant="pills" />
+        <Tabs items={tabs} value={filter} onChange={(statut) => filtrer({ statut })} variant="pills" />
       </div>
 
       <Toolbar
         left={
           <SearchInput
             label="Rechercher un passage par source, département ou numéro"
-            value={search}
-            onChange={handleSearch}
-            placeholder="Rechercher source, dept, id…"
+            value={etat.q}
+            onChange={(v) => filtrer({ q: v })}
+            placeholder="Source, département ou numéro…"
           />
         }
         right={
           <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            {lus ? <>{filtered.length} passage{filtered.length > 1 ? 's' : ''} affiché{filtered.length > 1 ? 's' : ''}</> : null}
+            {lus ? <>{runs.length} passage{runs.length > 1 ? 's' : ''} sur cette page</> : null}
           </span>
         }
       />
@@ -484,18 +466,18 @@ export function ScraperRunsPage() {
         <QueryErrorState error={error} contexte="l’historique des collectes" onRetry={() => void refetch()} />
       ) : isLoading ? (
         <RunsTableSkeleton />
-      ) : filtered.length === 0 ? (
+      ) : runs.length === 0 ? (
         <EmptyState
           icon={<IconRocket />}
-          title={search || filter !== 'all' ? 'Aucun passage ne correspond' : 'Aucun passage pour l’instant'}
+          title={filtre ? 'Aucun passage ne correspond' : 'Aucun passage pour l’instant'}
           description={
-            search || filter !== 'all'
+            filtre
               ? 'Aucun résultat avec ces filtres.'
               : 'Aucun passage de collecte enregistré pour l’instant.'
           }
           action={
-            search || filter !== 'all' ? (
-              <Button variant="secondary" size="sm" onClick={() => { setSearch(''); setFilter('all'); }}>
+            filtre ? (
+              <Button variant="secondary" size="sm" onClick={() => filtrer({ statut: '', q: '' })}>
                 Réinitialiser
               </Button>
             ) : (
@@ -530,13 +512,13 @@ export function ScraperRunsPage() {
 
           {/* Rows */}
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {pageRows.map((run) => (
+            {runs.map((run) => (
               <RunRow
                 key={run.id}
                 run={run}
                 onOpenDetail={() => setSelected(run)}
                 onAskCancel={() => setConfirmCancel(run)}
-                onRetry={() => retryMutation.mutate(run.id)}
+                onRetry={() => setARelancer(run)}
                 retryLoading={retryMutation.isPending && retryMutation.variables === run.id}
               />
             ))}
@@ -544,30 +526,15 @@ export function ScraperRunsPage() {
           </TableScroll>
 
           {/* Pagination */}
-          {totalPages > 1 ? (
+          {page > 1 || aSuite ? (
             <div className="flex items-center justify-between border-t border-slate-100 bg-white/60 px-4 py-3 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-400">
               <span>
-                Page {currentPage} / {totalPages}
-                <span className="mx-2 text-slate-500 dark:text-slate-700">·</span>
-                {filtered.length} {filtered.length > 1 ? 'passages' : 'passage'}
+                Page {page}{derniere === null ? '' : ` / ${derniere.toLocaleString('fr-FR')}`}
+                {typeof total === 'number' ? ` · ${total.toLocaleString('fr-FR')} ${total > 1 ? 'passages' : 'passage'}` : ''}
               </span>
               <div className="flex items-center gap-1">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  disabled={currentPage <= 1}
-                >
-                  ‹ Précédent
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  disabled={currentPage >= totalPages}
-                >
-                  Suivant ›
-                </Button>
+                <Button variant="ghost" size="sm" onClick={() => allerPage(page - 1)} disabled={page <= 1}>‹ Précédent</Button>
+                <Button variant="ghost" size="sm" onClick={() => allerPage(page + 1)} disabled={!aSuite || isPlaceholderData}>Suivant ›</Button>
               </div>
             </div>
           ) : null}
@@ -589,7 +556,7 @@ export function ScraperRunsPage() {
         open={!!confirmCancel}
         onClose={() => setConfirmCancel(null)}
         title="Annuler ce passage ?"
-        description={confirmCancel ? `Passage n° ${confirmCancel.id} · source ${confirmCancel.source}. Les traitements en cours seront interrompus.` : ''}
+        description={confirmCancel ? `Passage n° ${confirmCancel.id} · source ${nomSource(confirmCancel)}. Les traitements en cours seront interrompus.` : ''}
         size="sm"
         footer={
           <>
@@ -604,6 +571,21 @@ export function ScraperRunsPage() {
             >
               Annuler le passage
             </Button>
+          </>
+        }
+      />
+
+      {/* Relancer refait partir une collecte : on le redemande, comme sur la carte. */}
+      <Modal
+        open={aRelancer !== null}
+        onClose={() => setARelancer(null)}
+        title="Relancer ce passage ?"
+        description={aRelancer ? `Passage n° ${aRelancer.id} · source ${nomSource(aRelancer)}. Un nouveau passage part avec les mêmes réglages ; celui-ci reste dans la liste.` : ''}
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setARelancer(null)} disabled={retryMutation.isPending}>Ne rien lancer</Button>
+            <Button loading={retryMutation.isPending} onClick={() => aRelancer && retryMutation.mutate(aRelancer.id)} data-testid="scraper-runs-retry-confirm">Relancer le passage</Button>
           </>
         }
       />
@@ -655,7 +637,7 @@ function RunRow({
 }) {
   const agir = !useMesPermissions().refuse('lancerCollecte');
   const cancellable = agir && isCancellable(run.status);
-  const retryable = agir && isRetryable(run.status);
+  const retryable = agir && isRetryable(run);
   const stat = getCompaniesStat(run);
   const date = datePassage(run);
 
@@ -673,8 +655,8 @@ function RunRow({
       // montee a l'interieur du <TableScroll> de la liste, pas ici.
       style={{ gridTemplateColumns: RUNS_GRID }}
     >
-      <div className="min-w-0 truncate font-medium text-slate-900 dark:text-white" title={run.source}>
-        <button type="button" className="max-w-full truncate text-left" onClick={(e) => { e.stopPropagation(); onOpenDetail(); }}>{run.source}</button>
+      <div className="min-w-0 truncate font-medium text-slate-900 dark:text-white" title={nomSource(run)}>
+        <button type="button" className="max-w-full truncate text-left" onClick={(e) => { e.stopPropagation(); onOpenDetail(); }}>{nomSource(run)}</button>
       </div>
       <div className="text-xs text-slate-600 tabular-nums dark:text-slate-400">{getZone(run)}</div>
       <div>
@@ -685,7 +667,7 @@ function RunRow({
       <div className="text-xs tabular-nums text-slate-700 dark:text-slate-300">
         {stat ? (
           <>
-            <span className="font-medium">{stat.created}</span>
+            <span className="font-medium">{stat.created ?? '—'}</span>
             <span className="text-slate-500">/{stat.target || '?'}</span>
           </>
         ) : (
@@ -756,7 +738,7 @@ function RunDrawerContent({ run }: { run: Run }) {
           Source · Zone
         </div>
         <div className="mt-1 text-base font-medium text-slate-900 dark:text-white">
-          {run.source} <span className="text-slate-500">·</span> {getZone(run)}
+          {nomSource(run)} <span className="text-slate-500">·</span> {getZone(run)}
         </div>
       </div>
 
@@ -765,8 +747,8 @@ function RunDrawerContent({ run }: { run: Run }) {
         <DataItem label="Terminé" value={formatAbsolute(run.finished_at)} hint={run.finished_at ? formatRelative(run.finished_at) : 'en cours'} />
         <DataItem
           label="Entreprises"
-          value={stat ? `${stat.created} / ${stat.target || '?'}` : '—'}
-          {...(stat && stat.target > 0 ? { hint: `${Math.round((stat.created / stat.target) * 100)}%` } : {})}
+          value={stat ? `${stat.created ?? '—'} / ${stat.target || '?'}` : '—'}
+          {...(stat && stat.created !== null && stat.target > 0 ? { hint: `${Math.round((stat.created / stat.target) * 100)}%` } : {})}
         />
       </div>
 

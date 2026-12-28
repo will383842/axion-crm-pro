@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\Crm;
 use App\Crm\Contacts\AjoutContact;
 use App\Crm\Contacts\GestesContact;
 use App\Crm\Contacts\ImportContacts;
+use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Opposition\StatutTelephone;
 use App\Crm\Sites\QuarantaineSite;
@@ -67,7 +68,11 @@ class ContactsGestesController extends ConsoleController
         ));
 
         if ($r['etat'] === 'ok') {
-            return response()->json(['data' => $this->projeter($r['contact'], $r['opposition'])] + ['opposition' => $r['opposition']]);
+            $telephone = array_key_exists('phone', $champs)
+                ? ['etat_telephone' => WorkspaceContext::run($workspaceId, fn (): string => (new EtatAppel)->pourContact($workspaceId, (int) $contactId)['etat'])]
+                : [];
+
+            return response()->json(['data' => $this->projeter($r['contact'], $r['opposition']), 'opposition' => $r['opposition']] + $telephone);
         }
 
         return match ($r['etat']) {
@@ -111,6 +116,7 @@ class ContactsGestesController extends ConsoleController
             'email' => ['sometimes', 'nullable', 'email', 'max:254'],
             'organisation' => ['sometimes', 'nullable', 'string', 'max:200'],
             'company_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'phone' => ['sometimes', 'nullable', 'string', 'max:40'],
             'fonction' => ['sometimes', 'nullable', 'string', 'max:200'],
             'provenance' => ['required', 'string', Rule::in(AjoutContact::PROVENANCES)],
             'doublon' => ['sometimes', 'nullable', Rule::in(['fusionner', 'garder'])],
@@ -130,6 +136,8 @@ class ContactsGestesController extends ConsoleController
             'opposition' => response()->json(['error' => 'opposition', 'message' => 'Cette adresse a demandé à ne plus être contactée.'], 422),
             // Même code d'erreur qu'avant pour l'écran ; seul le message change : un rebond ferme l'adresse, personne n'a rien refusé.
             'adresse_fermee' => response()->json(['error' => 'opposition', 'message' => 'Cette adresse e-mail ne fonctionne pas (message revenu en erreur, ou adresse invalide). Indiquez-en une autre, ou laissez-la vide.'], 422),
+            'telephone_oppose' => response()->json(['error' => 'telephone_oppose', 'message' => 'Ce numéro ne doit pas être appelé : il n’est pas ajouté. Indiquez-en un autre, ou laissez-le vide.'], 422),
+            'telephone_illisible' => response()->json(['error' => 'telephone_illisible', 'message' => 'Les oppositions au téléphone sont illisibles : ce numéro ne peut pas être ajouté pour le moment. Laissez-le vide.'], 422),
             'fusion_invalide' => response()->json(['error' => 'fusion_invalide', 'message' => 'Indiquez la fiche à compléter.'], 422),
             default => response()->json(['error' => 'introuvable', 'message' => 'Contact introuvable.'], 404),
         };
@@ -385,6 +393,7 @@ class ContactsGestesController extends ConsoleController
                 ->select(['c.id', 'c.first_name', 'c.last_name', 'c.email', 'c.role', 'c.linkedin_url', 'c.company_id as fiche_id', 'e.denomination', 'e.siren'])
                 // Quarantaine (`QuarantaineSite`), lue dans la même requête : aucune lecture de plus par ligne.
                 ->selectRaw(QuarantaineSite::personneSql('c', 'e') . ' AS site_non_verifie')
+                ->selectRaw(AdresseConstruite::jamaisLueSql('c') . ' AS jamais_lue')
                 ->get();
             if ($lignes->count() > 10000) {
                 return response()->json(['error' => 'trop_de_lignes', 'message' => 'Choisissez moins de fiches.'], 422);
@@ -392,10 +401,11 @@ class ContactsGestesController extends ConsoleController
             $sortie = [];
             $retenues = 0;
             foreach ((new OppositionsExport($workspaceId))->fermerLignes($lignes) as $l) {
-                // La ligne sort sans l'adresse venue d'un site non vérifié (rien n'est réécrit en base).
-                $retenue = $l->site_non_verifie && trim((string) $l->email) !== '';
+                // La ligne sort sans l'adresse venue d'un site non vérifié, ou construite et jamais lue (rien n'est réécrit en base).
+                $fermee = $l->site_non_verifie || $l->jamais_lue;
+                $retenue = $fermee && trim((string) $l->email) !== '';
                 $retenues += $retenue ? 1 : 0;
-                $sortie[] = [$l->first_name, $l->last_name, $l->site_non_verifie ? '' : $l->email, $l->role, $l->denomination];
+                $sortie[] = [$l->first_name, $l->last_name, $fermee ? '' : $l->email, $l->role, $l->denomination];
             }
             AuditLogger::log('contacts.export', ['workspace_id' => $workspaceId, 'resource_type' => 'contact', 'lignes' => count($sortie), 'adresses_non_verifiees' => $retenues]);
 

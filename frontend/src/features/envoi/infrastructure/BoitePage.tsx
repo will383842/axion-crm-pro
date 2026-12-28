@@ -2,81 +2,32 @@
 import { useState } from 'react';
 import { isAxiosError } from 'axios';
 import { Link, useParams } from '@tanstack/react-router';
-import { Button, KpiCard } from '@/components/ui';
+import { Button, KpiCard, Modal } from '@/components/ui';
 import {
   useBoite,
   useDomaine,
-  useEnregistrerReglages,
   useReactiverBoite,
   useSuspendreBoite,
+  type Boite,
   type FicheBoite,
-  type ReglagesBoite,
 } from './composants/api';
 import { AccesReleveBoite } from './composants/AccesReleveBoite';
 import { Entete } from './composants/Entete';
 import { messageDroits, PERMISSION_REACTIVER, PERMISSION_SUSPENDRE, useDroitsBoites } from './composants/permissions';
 import { Etats } from './composants/Etats';
-import { BOUTON_TACTILE, CLASSE_CHAMP, MessageErreur, MessageSucces } from './composants/Formulaire';
+import { LienDoubleAuth } from '../composants/LienDoubleAuth';
+import { BOUTON_TACTILE, MessageErreur } from './composants/Formulaire';
 import { dateHeure, LIBELLE_STATUT, messageErreur, nombre, pourcent } from './composants/format';
 import { GraphiqueJours, totaux } from './composants/GraphiqueJours';
 import { PastilleFeu } from './composants/Pastilles';
 
-const VERDICT: Record<string, string> = {
-  vert: 'Tout va bien : la boîte envoie normalement.',
-  ambre: 'Boîte ralentie : trop de refus temporaires, le volume est divisé par 2 le temps que ça passe.',
-  rouge: 'Boîte arrêtée : plus aucun envoi tant qu’elle n’est pas réactivée.',
-  bleu: 'Boîte en montée : le volume augmente chaque jour d’envoi.',
-  gris: 'Boîte suspendue : elle n’envoie pas.',
+const VERDICT: Record<Boite['statut'], string> = {
+  prete: 'Tout va bien : la boîte envoie normalement.',
+  ralentie: 'Boîte retenue : son domaine est arrêté ou à surveiller, ou une pause est en cours.',
+  en_chauffe: 'Boîte en montée : le volume augmente chaque jour d’envoi.',
+  suspendue: 'Boîte arrêtée : elle n’envoie rien.',
+  inconnu: 'État inconnu : son domaine ou le serveur n’a pas encore été contrôlé.',
 };
-
-function FormulaireReglages({ id, depart }: { id: string; depart: ReglagesBoite }) {
-  const enregistrer = useEnregistrerReglages(id);
-  const [signature, setSignature] = useState(depart.signature);
-  const [absence, setAbsence] = useState(depart.mode_absence.actif);
-  const [jusquAu, setJusquAu] = useState(depart.mode_absence.jusqu_au ?? '');
-  const [message, setMessage] = useState(depart.mode_absence.message ?? '');
-  const [retour, setRetour] = useState<{ ok: boolean; texte: string } | null>(null);
-
-  const valider = async () => {
-    setRetour(null);
-    try {
-      await enregistrer.mutateAsync({ signature, mode_absence: { actif: absence, jusqu_au: jusquAu === '' ? null : jusquAu, message: message === '' ? null : message } });
-      setRetour({ ok: true, texte: 'Réglages enregistrés.' });
-    } catch (e) {
-      setRetour({ ok: false, texte: messageErreur(e) });
-    }
-  };
-
-  return (
-    <section aria-labelledby="reglages-titre" className="rounded-xl bg-white p-4 ring-1 ring-slate-200">
-      <h2 id="reglages-titre" className="text-lg font-bold text-slate-900">Pied de message et absence</h2>
-      <div className="mt-3 space-y-3">
-        <div className="flex flex-col gap-1">
-          <label htmlFor="boite-signature" className="text-xs font-medium text-slate-700">Pied de message</label>
-          <textarea id="boite-signature" rows={3} className={`${CLASSE_CHAMP} h-auto py-2 md:h-auto`} value={signature} onChange={(e) => setSignature(e.target.value)} />
-        </div>
-        <label className="flex min-h-11 items-center gap-2 text-sm text-slate-800 md:min-h-0">
-          <input type="checkbox" className="h-4 w-4" checked={absence} onChange={(e) => setAbsence(e.target.checked)} />
-          Mode absence
-        </label>
-        {absence ? (
-          <div className="grid gap-3 md:grid-cols-2">
-            <div className="flex flex-col gap-1">
-              <label htmlFor="absence-jusqu" className="text-xs font-medium text-slate-700">Jusqu’au</label>
-              <input id="absence-jusqu" type="date" className={CLASSE_CHAMP} value={jusquAu} onChange={(e) => setJusquAu(e.target.value)} />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="absence-message" className="text-xs font-medium text-slate-700">Message d’absence</label>
-              <input id="absence-message" className={CLASSE_CHAMP} value={message} onChange={(e) => setMessage(e.target.value)} />
-            </div>
-          </div>
-        ) : null}
-        <Button variant="primary" className={BOUTON_TACTILE} loading={enregistrer.isPending} onClick={() => void valider()}>Enregistrer</Button>
-        {retour ? (retour.ok ? <MessageSucces>{retour.texte}</MessageSucces> : <MessageErreur>{retour.texte}</MessageErreur>) : null}
-      </div>
-    </section>
-  );
-}
 
 function ChauffeDomaine({ domaineId }: { domaineId: string }) {
   const domaine = useDomaine(domaineId).data?.domaine;
@@ -88,18 +39,18 @@ function ChauffeDomaine({ domaineId }: { domaineId: string }) {
       {chauffe.tenu_jusqu_au ? <>, palier tenu jusqu’au {dateHeure(chauffe.tenu_jusqu_au)}</> : null}.
     </p>
   ) : (
-    <p className="mt-3 text-sm text-slate-700">Le domaine n’est plus en chauffe.</p>
+    <p className="mt-3 text-sm text-slate-700">Chauffe du domaine : non calculée, aucun envoi n’est encore compté.</p>
   );
 }
 
 function Contenu({ fiche }: { fiche: FicheBoite }) {
-  const { boite, jours, derniers_refus, reponses, reglages } = fiche;
+  const { boite, jours, derniers_refus, reponses } = fiche;
   const t = totaux(jours);
   return (
     <div className="space-y-4">
       <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl bg-white p-4 ring-1 ring-slate-200">
         <PastilleFeu etat={boite.etat} />
-        <span className="text-sm text-slate-800">{VERDICT[boite.etat]}</span>
+        <span className="text-sm text-slate-800">{VERDICT[boite.statut]}</span>
       </div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <KpiCard label="Envoyés (30 j)" value={nombre(t.envoyes)} tone="sky" />
@@ -155,7 +106,10 @@ function Contenu({ fiche }: { fiche: FicheBoite }) {
           </ul>
         )}
       </section>
-      <FormulaireReglages key={boite.id} id={boite.id} depart={reglages} />
+      <section aria-labelledby="pied-titre" className="rounded-xl bg-white p-4 ring-1 ring-slate-200">
+        <h2 id="pied-titre" className="text-lg font-bold text-slate-900">Pied de message et absence</h2>
+        <p className="mt-2 text-sm text-slate-700">Ils ne se règlent pas boîte par boîte. Ils valent pour tout l’espace : <Link to="/envoi/reglages/identite" className="font-medium text-produit underline">la signature</Link> et <Link to="/envoi/reglages" className="font-medium text-produit underline">le mode absence</Link>.</p>
+      </section>
     </div>
   );
 }
@@ -167,7 +121,8 @@ export function BoitePage() {
   const reactiver = useReactiverBoite();
   const droits = useDroitsBoites();
   const boite = requete.data?.boite;
-  const suspendue = boite?.statut === 'suspendue';
+  const suspendue = boite?.suspendue ?? boite?.statut === 'suspendue';
+  const [confirmer, setConfirmer] = useState(false);
   const refus = reactiver.isError && isAxiosError(reactiver.error) && reactiver.error.response?.status === 409;
   const erreurGeste = suspendre.isError ? messageErreur(suspendre.error) : reactiver.isError ? (refus ? 'Réactivation impossible pour l’instant : la boîte est sous pause de frein ou pause automatique.' : messageErreur(reactiver.error)) : null;
   const permis = suspendue ? droits.reactiver : droits.suspendre;
@@ -183,7 +138,7 @@ export function BoitePage() {
               {suspendue ? (
                 <Button variant="secondary" className={BOUTON_TACTILE} disabled={!permis} loading={reactiver.isPending} onClick={() => { suspendre.reset(); reactiver.mutate(boite.id); }}>Réactiver</Button>
               ) : (
-                <Button variant="secondary" className={BOUTON_TACTILE} disabled={!permis} loading={suspendre.isPending} onClick={() => { reactiver.reset(); suspendre.mutate(boite.id); }}>Suspendre</Button>
+                <Button variant="secondary" className={BOUTON_TACTILE} disabled={!permis} loading={suspendre.isPending} onClick={() => { setConfirmer(true); }}>Suspendre</Button>
               )}
               <Link to="/envoi/campagnes" className="inline-flex h-9 items-center rounded-lg bg-white px-4 text-sm font-medium text-slate-900 ring-1 ring-slate-200 hover:bg-slate-50 max-md:h-11">Voir les campagnes</Link>
             </>
@@ -191,8 +146,19 @@ export function BoitePage() {
         }
       />
       {boite && droits.charges && !permis ? <p className="mb-3 text-xs text-slate-600">{raison}</p> : null}
-      {erreurGeste ? <div className="mb-3"><MessageErreur>{erreurGeste}</MessageErreur></div> : null}
+      {erreurGeste ? <div className="mb-3"><MessageErreur>{erreurGeste}<LienDoubleAuth erreur={reactiver.error} /></MessageErreur></div> : null}
       <Etats requete={requete} contexte="cette boîte d’envoi">{(fiche) => <Contenu fiche={fiche} />}</Etats>
+      {boite ? (
+        <Modal
+          open={confirmer}
+          onClose={() => { setConfirmer(false); }}
+          title={`Suspendre ${boite.adresse} ?`}
+          size="sm"
+          footer={<><Button variant="secondary" onClick={() => { setConfirmer(false); }}>Annuler</Button><Button onClick={() => { setConfirmer(false); reactiver.reset(); suspendre.mutate(boite.id); }}>Suspendre la boîte</Button></>}
+        >
+          <p className="text-sm text-slate-700">Cette boîte n’envoie plus rien. Les autres continuent. La réactiver est réservé au propriétaire, avec un code.</p>
+        </Modal>
+      ) : null}
       {boite && droits.reactiver ? <AccesReleveBoite boiteId={boite.id} /> : null}
     </div>
   );

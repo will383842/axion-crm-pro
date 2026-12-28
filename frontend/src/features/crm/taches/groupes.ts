@@ -1,4 +1,4 @@
-import type { Tache } from './types';
+import type { CompteursTaches, Tache } from './types';
 
 export interface GroupesTaches {
   enRetard: Tache[];
@@ -40,6 +40,16 @@ export function grouper(taches: readonly Tache[], aujourdhui: string): GroupesTa
     faites: taches.filter((t) => t.faite).sort((a, b) => (b.faite_le ?? '').localeCompare(a.faite_le ?? '')),
   };
 }
+
+/** La phrase commune à l'accueil et à « Mes tâches » : retards compris, et dit comme tel. */
+export function phraseTaches({ a_faire: aFaire, en_retard: enRetard }: CompteursTaches): string {
+  if (aFaire === 0) return 'Aucune tâche à faire aujourd’hui';
+  const debut = `${aFaire.toLocaleString('fr-FR')} ${aFaire > 1 ? 'tâches' : 'tâche'} à faire aujourd’hui`;
+  return enRetard === 0 ? debut : `${debut}, dont ${enRetard.toLocaleString('fr-FR')} en retard`;
+}
+
+/** L'ancre d'une tâche dans « Mes tâches » : l'accueil y mène. */
+export const ancreTache = (id: string): string => `tache-${id}`;
 
 const JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'] as const;
 const MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'] as const;

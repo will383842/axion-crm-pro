@@ -92,7 +92,7 @@ export function KpiCard({ label, value, sublabel, tone = 'slate', progress, icon
           </div>
         ) : null}
       </div>
-      {sublabel ? <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{sublabel}</div> : null}
+      {sublabel ? <div className="mt-0.5 text-sm text-slate-500 md:text-xs dark:text-slate-400">{sublabel}</div> : null}
       {typeof progress === 'number' ? (
         <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
           <div

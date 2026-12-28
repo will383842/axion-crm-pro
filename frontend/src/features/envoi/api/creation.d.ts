@@ -631,6 +631,12 @@ export interface components {
             /** @description Version validée, la seule utilisable dans une campagne. */
             version_validee: number | null;
         };
+        Pagination: {
+            page: number;
+            pages: number;
+            par_page: number;
+            total: number;
+        };
         PublicReseau: {
             /** @description Critères du registre `GET /crm/reseau-segments/criteres` (vide = tous les apporteurs au contrat). */
             criteres: {
@@ -728,6 +734,7 @@ export interface components {
     };
     parameters: {
         Identifiant: components["schemas"]["Identifiant"];
+        Page: number;
         /** @description Recherche texte (insensible à la casse et aux accents). */
         Recherche: string;
     };
@@ -1176,6 +1183,7 @@ export interface operations {
             query?: {
                 /** @description Inclure les messages archivés. */
                 archives?: boolean;
+                page?: components["parameters"]["Page"];
                 /** @description Recherche texte (insensible à la casse et aux accents). */
                 q?: components["parameters"]["Recherche"];
             };
@@ -1195,6 +1203,7 @@ export interface operations {
                         /** @description Blocs réutilisables (signatures, appels, bloc d'information). */
                         blocs: components["schemas"]["BlocReutilisable"][];
                         data: components["schemas"]["MessageTypeEtat"][];
+                        meta?: components["schemas"]["Pagination"];
                     };
                 };
             };

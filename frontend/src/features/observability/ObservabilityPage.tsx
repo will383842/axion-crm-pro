@@ -128,8 +128,9 @@ function SanteDuSysteme() {
         />
         {places === null ? <KpiCard label="Quota Google Places (mois)" value={<Chiffre valeur={null} />} sublabel={ILLISIBLE} icon={<MapPin className="size-4" />} tone="amber" /> : <KpiCard
           label="Quota Google Places (mois)"
-          value={`${places.used} / ${places.soft_limit}`}
+          value={places.soft_limit > 0 ? `${places.used} / ${places.soft_limit}` : 'Non réglé'}
           sublabel={
+            places.soft_limit <= 0 ? 'Aucun plafond posé sur le serveur.' :
             places.pending_companies > 5000
               ? `${places.pending_companies} ${places.pending_companies > 1 ? 'fiches' : 'fiche'} en attente : le quota est peut-être trop bas.`
               : places.pending_companies > 0

@@ -169,10 +169,9 @@ it('filtre le registre par nature de geste', function () {
     expect($relances['meta']['total'])->toBe(1)
         ->and($relances['data'][0]['title'])->toBe('Relance a J+7');
 
-    // Une nature inconnue est IGNOREE, elle ne vide pas l'ecran : un filtre qui
-    // rend zero sans rien dire se lit comme « aucun envoi », ce qui est faux.
-    $inconnue = $this->getJson('/api/v1/presse/envois?kind=nawak')->assertOk()->json();
-    expect($inconnue['meta']['total'])->toBe(2);
+    // Une nature inconnue est REFUSEE, avec un message : ignorée, elle montrait tous les envois sous un filtre qui n'agissait pas.
+    // Elle ne rend toujours pas un « zéro envoi » muet.
+    $this->getJson('/api/v1/presse/envois?kind=nawak')->assertStatus(422)->assertJsonPath('message', fn ($m) => is_string($m) && $m !== '');
 });
 
 it("cherche dans l'objet des envois, sans tenir compte de la casse", function () {

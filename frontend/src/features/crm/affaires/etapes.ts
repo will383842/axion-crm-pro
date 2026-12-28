@@ -48,6 +48,8 @@ export interface Affaire {
   raison_perte: string | null;
   /** Intitulé de l'affaire (V4-19) ; absent ou `null` tant qu'il n'est pas saisi. */
   titre?: string | null;
+  /** À renvoyer en `If-Match` avec une modification du montant, de la date ou de la chance. */
+  version?: string;
   /** Dernier rendez-vous Calendly de l'entreprise (V4-22), AAAA-MM-JJ ; `annule` si une annulation le suit. */
   rendez_vous?: { date: string | null; reserve_le: string; annule: boolean } | null;
 }

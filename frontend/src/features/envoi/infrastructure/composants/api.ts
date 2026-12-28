@@ -23,7 +23,6 @@ export type EnregistrementDns = components['schemas']['EnregistrementDns'];
 export type ListeNoire = components['schemas']['ListeNoire'];
 export type Configuration = components['schemas']['Configuration'];
 export type VersionConfiguration = components['schemas']['VersionConfiguration'];
-export type ReglagesBoite = components['schemas']['ReglagesBoite'];
 export type SanteServeur = components['schemas']['SanteServeur'];
 
 type Json<K extends keyof operations> = operations[K] extends { responses: { 200: { content: { 'application/json': infer R } } } } ? R : never;
@@ -33,9 +32,6 @@ export type FicheDomaine = Json<'lireDomaine'>;
 export type Chauffe = Json<'lireChauffe'>;
 export type RessourceChauffe = Chauffe['ressources'][number];
 export type AdresseEnvoi = components['schemas']['AdresseEnvoi'];
-
-/** Plafond d'envois par boîte et par jour en V0 (décision du responsable du projet). */
-export const PLAFOND_PAR_BOITE = 150;
 
 export const CLES = {
   boites: ['envoi', 'boites'] as const,
@@ -51,7 +47,8 @@ export const CLES = {
 
 const lire = async <T,>(chemin: string): Promise<T> => (await api.get<T>(chemin)).data;
 
-export const useBoites = () => useQuery({ queryKey: CLES.boites, queryFn: async () => (await lire<{ data: Boite[] }>('/envoi/boites')).data });
+export type ListeBoites = Json<'listerBoites'>;
+export const useBoites = () => useQuery({ queryKey: CLES.boites, queryFn: () => lire<ListeBoites>('/envoi/boites') });
 export const useAdressesEnvoi = () => useQuery({ queryKey: CLES.adresses, queryFn: async () => (await lire<{ data: AdresseEnvoi[] }>('/envoi/boites/adresses')).data });
 export const useBoite = (id: string) => useQuery({ queryKey: CLES.boite(id), queryFn: () => lire<FicheBoite>(`/envoi/boites/${id}`) });
 export const useDomaines = () => useQuery({ queryKey: CLES.domaines, queryFn: () => lire<ListeDomaines>('/envoi/domaines') });
@@ -70,23 +67,13 @@ function useGeste<Entree, Sortie>(appel: (entree: Entree) => Promise<Sortie>) {
   });
 }
 
-const mettre = async <T,>(chemin: string, corps: unknown): Promise<T> => (await api.put<T>(chemin, corps)).data;
 const poster = async <T,>(chemin: string, corps?: unknown): Promise<T> => (await api.post<T>(chemin, corps)).data;
 
 export const useSuspendreBoite = () => useGeste((id: string) => poster<Boite>(`/envoi/boites/${id}/suspendre`));
 export const useReactiverBoite = () => useGeste((id: string) => poster<Boite>(`/envoi/boites/${id}/reactiver`));
-export const useEnregistrerReglages = (id: string) =>
-  useGeste((r: ReglagesBoite) => mettre<ReglagesBoite>(`/envoi/boites/${id}/reglages`, r));
 export const useAjouterDomaine = () => useGeste((c: { nom: string; flux: FluxDomaine }) => poster<{ domaine: Domaine; dns: EnregistrementDns[] }>('/envoi/domaines', { nom: c.nom, flux: c.flux }));
 export const useVerifierDns = (id: string) => useGeste((_: void) => poster<{ dns: EnregistrementDns[]; message: string; controle_le: string | null }>(`/envoi/domaines/${id}/dns/verifier`));
 export const useAvancerDmarc = (id: string) => useGeste((c: { politique: PolitiqueDmarc; rappel_le?: string }) => poster<Domaine>(`/envoi/domaines/${id}/dmarc`, c));
-export const useAjouterIp = () =>
-  useGeste((c: { serveur_id: string; adresse: string; flux: FluxEnvoi; domaine_id: string }) =>
-    poster<Configuration>(`/envoi/serveurs/${c.serveur_id}/adresses-ip`, { adresse: c.adresse, flux: c.flux, domaine_id: c.domaine_id }),
-  );
-export const useAppliquerConfiguration = () => useGeste((_: void) => poster<Configuration>('/envoi/configuration/appliquer'));
-export const useRevenirConfiguration = () => useGeste((numero: number) => poster<Configuration>(`/envoi/configuration/versions/${numero}/revenir`));
-export const useLancerTest = () => useGeste((id: string) => poster<SanteServeur>(`/envoi/serveurs/${id}/test`));
 export const usePauserChauffe = () => useGeste((id: string) => poster<RessourceChauffe>(`/envoi/chauffe/${id}/pause`));
 export const useReculerChauffe = () => useGeste((id: string) => poster<RessourceChauffe>(`/envoi/chauffe/${id}/reculer`));
 

@@ -18,6 +18,7 @@ import {
   genererAlimenterDemo,
   genererOriginesDemo,
   nomDeSource,
+  REGION_DE,
   type CelluleDemo,
   type CollecteDemo,
   type OrigineDemo,
@@ -177,7 +178,8 @@ function compteursCandidats(): CountsResponse {
 /** Ce que la liste et la fiche reçoivent : la collecte sans ses passages. */
 function versCampagne(c: CollecteDemo): Campaign {
   const { passages, ...campagne } = c;
-  return { ...campagne, runs_preview: passages.slice(0, 5) };
+  const zones = c.zones.map((z) => (z.type === 'region' ? { ...z, departements: REGION_DE[z.code] ?? [] } : z));
+  return { ...campagne, zones, runs_preview: passages.slice(0, 5) };
 }
 
 function changerEtat(id: string, statut: Campaign['status'], plus: Partial<CollecteDemo> = {}): Response {
@@ -252,7 +254,7 @@ function creerCollecte(corps: Record<string, unknown>, statut: 'draft' | 'runnin
 
 // ── Couverture ────────────────────────────────────────────────────────────
 
-const NIVEAUX = ['region', 'department', 'city'] as const;
+const NIVEAUX = ['region', 'department'] as const;
 
 // ── Les routes ────────────────────────────────────────────────────────────
 
@@ -480,12 +482,17 @@ export const handlers: HttpHandler[] = [
     const url = new URL(request.url);
     const q = normaliser(url.searchParams.get('search') ?? '');
     const avecArchivees = url.searchParams.get('archivees') === 'tous';
-    const liste = collectes()
-      .filtrer((c) => (avecArchivees || !c.archived_at) && (q === '' || normaliser(`${c.name} ${c.description ?? ''}`).includes(q)))
+    const statut = url.searchParams.get('status');
+    const visibles = collectes().filtrer((c) => avecArchivees || !c.archived_at);
+    const trouvees = visibles.filter((c) => q === '' || normaliser(`${c.name} ${c.description ?? ''}`).includes(q));
+    const compter = (l: CollecteDemo[]) => l.reduce<Record<string, number>>((n, c) => ({ ...n, [c.status]: (n[c.status] ?? 0) + 1 }), {});
+    const comptes = { par_statut: compter(trouvees), totaux: compter(visibles), entreprises_creees: collectes().tous().reduce((n, c) => n + c.companies_created, 0) };
+    const liste = trouvees
+      .filter((c) => statut === null || c.status === statut)
       .sort((a, b) => b.id - a.id)
       .map(versCampagne);
     const page = paginer(liste, request, 50);
-    return HttpResponse.json({ data: page.data, meta: { total: liste.length, per_page: page.meta.per_page, current_page: page.meta.current_page, last_page: page.meta.last_page } });
+    return HttpResponse.json({ data: page.data, meta: { total: liste.length, per_page: page.meta.per_page, current_page: page.meta.current_page, last_page: page.meta.last_page, ...comptes } });
   }),
 
   http.post(api('/collectes'), async ({ request }) => {
@@ -502,6 +509,18 @@ export const handlers: HttpHandler[] = [
     const c = collectes().trouver(String(params['id']));
     if (!c) return erreur(404, 'non_trouve', 'Cette collecte n’existe pas.');
     return HttpResponse.json(versCampagne(c));
+  }),
+
+  http.put(api('/collectes/:id'), async ({ params, request }) => {
+    await delai();
+    const c = collectes().trouver(String(params['id']));
+    if (!c) return erreur(404, 'non_trouve', 'Cette collecte n’existe pas.');
+    if (c.status !== 'draft') return erreur(422, 'invalid_state', 'Seul un brouillon se modifie.');
+    const { name, description, sources, zones, max_companies, max_duration_minutes, max_requests_per_minute } = { ...c, ...((await request.json().catch(() => ({}))) as Partial<CollecteDemo>) };
+    const maj = collectes().modifier(c.id, {
+      name, description, sources, zones, max_companies, max_duration_minutes, max_requests_per_minute, companies_remaining: max_companies, updated_at: maintenant().toISOString(),
+    });
+    return HttpResponse.json(versCampagne(maj ?? c));
   }),
 
   http.get(api('/collectes/:id/stats'), async ({ params }) => {

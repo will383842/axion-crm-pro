@@ -3,6 +3,7 @@
 namespace App\Envoi\Campagnes;
 
 use App\Envoi\Chauffe\DepotChauffe;
+use App\Envoi\Chauffe\PhrasePauses;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\FeuVert\ListeFeuVert;
 use App\Envoi\Gardes\DomainesReserves;
@@ -191,7 +192,9 @@ final class RaisonBlocage
             if ($freins['arret_general']) {
                 $sortie[$c->id] = ['code' => 'frein_arret_general', 'message' => 'L’arrêt général est armé pour cet espace : rien ne part tant qu’il n’est pas levé.'];
             } elseif ($freins['pause_automatique']) {
-                $sortie[$c->id] = ['code' => 'frein_pause_automatique', 'message' => $freins['absence_seule'] ? 'Le mode absence est actif : rien ne part tant qu’il n’est pas levé, dans les réglages d’envoi.' : 'Une pause automatique est active (réputation ou chauffe) : rien ne part tant qu’elle n’est pas levée.'];
+                $sortie[$c->id] = ['code' => 'frein_pause_automatique', 'message' => $freins['absence_seule'] ? 'Le mode absence est actif : rien ne part tant qu’il n’est pas levé, dans les réglages d’envoi.' : ($freins['globale']
+                    ? 'Une pause automatique est active (réputation ou chauffe) : rien ne part tant qu’elle n’est pas levée.'
+                    : 'Une pause automatique est active pour une partie des messageries : leurs messages attendent, et aucune campagne ne peut être lancée ni reprise tant qu’elle n’est pas levée.') . $freins['pauses']];
             } elseif ($freins['domaines'] !== []) {
                 $sortie[$c->id] = ['code' => 'domaine_non_regle', 'message' => self::messageDomaines($freins['domaines'])];
             } elseif ($freins['tous_reserves']) {
@@ -311,7 +314,7 @@ final class RaisonBlocage
         return self::MESSAGES_MOTIF[(string) $motif] ?? 'La préparation de la campagne est bloquée.';
     }
 
-    /** @return array{arret_general: bool, pause_automatique: bool, absence_seule: bool, domaines: list<string>, tous_reserves: bool} */
+    /** @return array{arret_general: bool, pause_automatique: bool, absence_seule: bool, globale: bool, pauses: string, domaines: list<string>, tous_reserves: bool} */
     private function freins(string $ws): array
     {
         $pauses = app(DepotChauffe::class)->pausesActives($ws, new DateTimeImmutable('now'));
@@ -320,6 +323,8 @@ final class RaisonBlocage
         return [
             'arret_general' => app(DepotSocle::class)->toutArreter($ws),
             'pause_automatique' => $pauses !== [],
+            'globale' => array_filter($pauses, static fn (object $p): bool => $p->portee === 'global') !== [],
+            'pauses' => PhrasePauses::decrire($pauses),
             'absence_seule' => array_filter($pauses, static fn (object $p): bool => $p->motif !== 'absence') === [],
             'domaines' => self::domainesNonRegles($ws),
             'tous_reserves' => $prospection->isNotEmpty() && $prospection->every(static fn (mixed $nom): bool => DomainesReserves::contient((string) $nom)),

@@ -1,5 +1,5 @@
 /**
- * Éditeur d'un message type : objet (et version B), texte simple, blocs
+ * Éditeur d'un message type : objet, texte simple, blocs
  * réutilisables, aperçu réel, contrôleur de contenu, versions. Lot DM2-ASS.
  *
  * On n'écrase jamais : « Enregistrer la version » ajoute une version, les
@@ -8,34 +8,32 @@
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Link, useBlocker, useNavigate, useParams } from '@tanstack/react-router';
-import { Plus, Send, X } from 'lucide-react';
+import { Send } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button, PageHeader, QueryErrorState, RelecturePerdue, Skeleton } from '@/components/ui';
+import { Button, Modal, PageHeader, QueryErrorState, RelecturePerdue, Skeleton } from '@/components/ui';
 import { CREATION_PERDUE, GESTE_PERDU, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
-import { Bloc, CHAMP, Interrupteur } from '../creation/composants';
+import { Bloc, BoutonRaisonne, CHAMP } from '../creation/composants';
+import { ESSAIS_FERMES } from '../composants/EssaisFermes';
+import { NoteProprietaire } from '../composants/NoteProprietaire';
 import { useContexte, useGestesMessages, useMessagesTypes, useMessageType, type MessageTypeEtat } from '../creation/api';
 import { ApercuMessage } from './composants/ApercuMessage';
 import { BlocsReutilisables } from './composants/BlocsReutilisables';
 import { ControlesMessage } from './composants/ControlesMessage';
 import { StatutMessage } from './composants/StatutMessage';
 import { ListeACorriger } from './composants/ListeACorriger';
-import { TestMessage } from './composants/TestMessage';
 import { VersionsMessage } from './composants/VersionsMessage';
 
 interface Brouillon {
   nom: string;
   objet: string;
-  /** `null` : pas de version B ; `''` : version B ajoutée, pas encore écrite. */
-  objetB: string | null;
   corps: string;
-  bloc: boolean;
 }
 
 function depuisMessage(m: MessageTypeEtat | null, corpsPropose: string): Brouillon {
-  if (m === null) return { nom: 'Nouveau message', objet: '', objetB: null, corps: corpsPropose, bloc: true };
+  if (m === null) return { nom: 'Nouveau message', objet: '', corps: corpsPropose };
   const v = m.versions.find((x) => x.numero === m.version_courante) ?? m.versions[m.versions.length - 1]!;
-  return { nom: m.nom, objet: v.objet, objetB: v.objet_b ?? null, corps: v.corps, bloc: m.bloc_information };
+  return { nom: m.nom, objet: v.objet, corps: v.corps };
 }
 
 const QUITTER = 'Ce message n’est pas enregistré. Si vous quittez cette page, votre texte sera perdu. Quitter quand même ?';
@@ -50,6 +48,7 @@ function Editeur({
   onRestaurer,
   onValider,
   onArchiver,
+  onCopier,
   retourInfo,
 }: {
   message: MessageTypeEtat | null;
@@ -63,12 +62,14 @@ function Editeur({
   onEnregistrer: (b: Brouillon) => void;
   onRestaurer: (numero: number) => void;
   onValider: (numero: number) => void;
-  onArchiver: (archive: boolean) => void;
+  onArchiver: () => void;
+  /** Repartir d'un message archivé : un nouveau message, avec son dernier texte. */
+  onCopier: () => void;
   retourInfo: string | null;
 }) {
   const [b, setB] = useState<Brouillon>(() => depuisMessage(message, corpsPropose));
-  const [testOuvert, setTestOuvert] = useState(false);
-  const [infoTest, setInfoTest] = useState<string | null>(null);
+  const [aArchiver, setAArchiver] = useState(false);
+  const archive = message?.statut === 'archive';
   const zoneTexte = useRef<HTMLTextAreaElement>(null);
   const blocs = useMessagesTypes(false);
   const propre = depuisMessage(message, corpsPropose);
@@ -87,53 +88,43 @@ function Editeur({
     z?.setSelectionRange(debut + texte.length, debut + texte.length);
   };
 
-  const saisie = { nom: b.nom, objet: b.objet, objet_b: b.objetB, corps: b.corps, bloc_information: b.bloc };
+  const saisie = { nom: b.nom, objet: b.objet, objet_b: null, corps: b.corps, bloc_information: true };
   const numeroSuivant = message ? message.version_courante + 1 : 1;
 
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-2" role="group" aria-label="Actions du message">
-        <Button variant="secondary" iconLeft={<Send className="h-4 w-4" aria-hidden />} onClick={() => { setTestOuvert(true); }}>M’envoyer un test</Button>
-        <Button variant="primary" loading={occupe} disabled={!modifie || b.objet.trim() === ''} onClick={() => { onEnregistrer(b); }}>
+        <BoutonRaisonne variant="secondary" raison={ESSAIS_FERMES} iconLeft={<Send className="h-4 w-4" aria-hidden />}>M’envoyer un test</BoutonRaisonne>
+        {archive ? null : <Button droit="gererEspace" variant="primary" loading={occupe} disabled={!modifie || b.objet.trim() === ''} onClick={() => { onEnregistrer(b); }}>
           Enregistrer la version
-        </Button>
-        {message ? (
-          <Button variant="ghost" loading={occupe} onClick={() => { onArchiver(message.statut !== 'archive'); }}>
-            {message.statut === 'archive' ? 'Désarchiver' : 'Archiver'}
-          </Button>
+        </Button>}
+        {message && !archive ? (
+          <Button droit="gererEspace" variant="ghost" loading={occupe} onClick={() => { setAArchiver(true); }}>Archiver</Button>
+        ) : null}
+        {message && archive ? (
+          <Button droit="gererEspace" variant="primary" loading={occupe} onClick={onCopier}>Créer une copie</Button>
         ) : null}
         {modifie && message ? <span className="text-xs text-slate-600">Version {numeroSuivant} à enregistrer (la v{message.version_courante} est gardée).</span> : null}
       </div>
       {retourInfo ? <p role="status" className="mb-3 rounded-lg bg-emerald-50 p-3 text-sm text-slate-900 ring-1 ring-emerald-200">{retourInfo}</p> : null}
-      {infoTest ? <p role="status" className="mb-3 rounded-lg bg-sky-50 p-3 text-sm text-slate-900 ring-1 ring-sky-200">{infoTest}</p> : null}
+      <NoteProprietaire quoi="Seul le propriétaire de l’espace peut écrire, valider ou archiver un message." />
+      {archive ? <p role="note" className="mb-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-800 ring-1 ring-slate-200">Ce message est archivé : il ne se modifie plus et ne revient pas. Pour le réutiliser, créez une copie.</p> : null}
 
       {message ? <ListeACorriger motifs={message.a_corriger} titre={`La version ${message.version_courante} ne peut pas partir. Elle n’a pas été changée : corrigez le texte, puis enregistrez une nouvelle version.`} /> : null}
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <fieldset disabled={fige} className="min-w-0 space-y-4">
+        <fieldset disabled={fige || archive} className="min-w-0 space-y-4">
           <Bloc titre={message ? `Message · v${message.version_courante}` : 'Nouveau message'} etiquette="Message">
             <div className="space-y-4">
               <div>
                 <label htmlFor="msg-nom" className="mb-1 block text-xs font-medium text-slate-600">Nom du message type</label>
-                <input id="msg-nom" type="text" className={CHAMP} value={b.nom} onChange={(e) => { maj({ nom: e.target.value }); }} />
+                <input id="msg-nom" type="text" className={CHAMP} value={b.nom} readOnly={message !== null} aria-describedby={message ? 'msg-nom-aide' : undefined} onChange={(e) => { maj({ nom: e.target.value }); }} />
+                {message ? <span id="msg-nom-aide" className="mt-1 block text-xs text-slate-600">Le nom ne change plus une fois le message créé.</span> : null}
               </div>
               <div>
-                <label htmlFor="msg-objet" className="mb-1 block text-xs font-medium text-slate-600">{b.objetB === null ? 'Objet' : 'Objet · version A'}</label>
+                <label htmlFor="msg-objet" className="mb-1 block text-xs font-medium text-slate-600">Objet</label>
                 <input id="msg-objet" type="text" className={CHAMP} value={b.objet} onChange={(e) => { maj({ objet: e.target.value }); }} />
               </div>
-              {b.objetB === null ? (
-                <Button variant="secondary" iconLeft={<Plus className="h-4 w-4" aria-hidden />} onClick={() => { maj({ objetB: '' }); }}>
-                  Ajouter une version
-                </Button>
-              ) : (
-                <div>
-                  <label htmlFor="msg-objet-b" className="mb-1 block text-xs font-medium text-slate-600">Objet · version B</label>
-                  <div className="flex gap-2">
-                    <input id="msg-objet-b" type="text" className={CHAMP} value={b.objetB} onChange={(e) => { maj({ objetB: e.target.value }); }} />
-                    <Button variant="ghost" aria-label="Retirer la version B" onClick={() => { maj({ objetB: null }); }}><X className="h-4 w-4" aria-hidden /></Button>
-                  </div>
-                </div>
-              )}
               <div>
                 <label htmlFor="msg-texte" className="mb-1 block text-xs font-medium text-slate-600">Texte</label>
                 <textarea
@@ -147,26 +138,40 @@ function Editeur({
                 />
                 <span id="msg-texte-aide" className="mt-1 block text-xs text-slate-600">Texte simple. Pas de pièce jointe en prospection : elle est refusée.</span>
               </div>
-              <Interrupteur
-                id="msg-bloc"
-                libelle="Bloc d’information (art. 14) et lien de désinscription"
-                aide="Obligatoire en prospection : il dit qui écrit, pourquoi, et comment ne plus recevoir de messages."
-                coche={b.bloc}
-                onChange={(c) => { maj({ bloc: c }); }}
-              />
+              <p role="note" className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600 ring-1 ring-slate-200">
+                <strong className="block text-sm font-semibold text-slate-900">Bloc d’information (art. 14) et lien de désinscription</strong>
+                Toujours ajoutés sous le message, sans exception : ils disent qui écrit, pourquoi, et comment ne plus recevoir de messages.
+              </p>
             </div>
           </Bloc>
           <BlocsReutilisables blocs={blocs.data?.blocs ?? []} onInserer={inserer} />
         </fieldset>
 
         <div className="min-w-0 space-y-4">
-          <ApercuMessage objet={b.objet} corps={b.corps} blocInformation={b.bloc} />
+          <ApercuMessage objet={b.objet} corps={b.corps} blocInformation />
           <ControlesMessage saisie={saisie} />
-          {message ? <VersionsMessage message={message} occupe={occupe} onRestaurer={onRestaurer} onValider={onValider} /> : null}
+          {message && !archive ? <VersionsMessage message={message} occupe={occupe} onRestaurer={onRestaurer} onValider={onValider} /> : null}
         </div>
       </div>
 
-      <TestMessage ouvert={testOuvert} onFermer={() => { setTestOuvert(false); }} objet={b.objet} objetB={b.objetB} corps={b.corps} onEnvoye={setInfoTest} />
+      {message ? (
+        <Modal
+          open={aArchiver}
+          onClose={() => { setAArchiver(false); }}
+          size="sm"
+          title="Archiver ce message ?"
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => { setAArchiver(false); }}>Annuler</Button>
+              <Button variant="destructive" onClick={() => { setAArchiver(false); onArchiver(); }}>Archiver le message</Button>
+            </>
+          }
+        >
+          <p className="text-sm text-slate-700">
+            <strong className="font-semibold text-slate-900">{message.nom}</strong> ne servira plus dans les nouvelles campagnes. L’archivage ne peut pas être annulé.{touche ? ' Votre texte non enregistré sera perdu.' : ''}
+          </p>
+        </Modal>
+      ) : null}
     </div>
   );
 }
@@ -227,7 +232,7 @@ export function MessageEditeurPage() {
 
   const enregistrer = (b: Brouillon) => {
     effacerErreur();
-    const saisie = { nom: b.nom, objet: b.objet, objet_b: b.objetB !== null && b.objetB.trim() !== '' ? b.objetB : null, corps: b.corps, bloc_information: b.bloc };
+    const saisie = { nom: b.nom, objet: b.objet, objet_b: null, corps: b.corps, bloc_information: true };
     if (message === null) {
       gestes.creer.mutate(saisie, {
         onSuccess: (m) => {
@@ -311,9 +316,22 @@ export function MessageEditeurPage() {
           effacerErreur();
           if (message) gestes.valider.mutate({ id: message.id, numero }, { onSuccess: () => { dire(message.id, message.nom, 'info', `La version ${numero} est validée : elle peut servir dans une campagne.`); }, onError: surErreur(message.id, message.nom) });
         }}
-        onArchiver={(archive) => {
+        onArchiver={() => {
           effacerErreur();
-          if (message) gestes.archiver.mutate({ id: message.id, archive }, { onSuccess: () => { dire(message.id, message.nom, 'info', archive ? 'Message archivé : il n’apparaît plus dans les choix, mais rien n’est perdu.' : 'Message désarchivé.'); }, onError: surErreur(message.id, message.nom) });
+          if (message) gestes.archiver.mutate({ id: message.id, archive: true }, { onSuccess: () => { dire(message.id, message.nom, 'info', 'Message archivé : il n’apparaît plus dans les choix, mais rien n’est perdu.'); }, onError: surErreur(message.id, message.nom) });
+        }}
+        onCopier={() => {
+          effacerErreur();
+          if (message === null) return;
+          const v = message.versions.find((x) => x.numero === message.version_courante) ?? message.versions[message.versions.length - 1]!;
+          const nom = `${message.nom.slice(0, 190)} (copie)`;
+          gestes.creer.mutate({ nom, objet: v.objet, objet_b: null, corps: v.corps, bloc_information: true }, {
+            onSuccess: (m) => {
+              toast.success(`« ${nom} » est créé. Validez-le pour l’utiliser dans une campagne.`);
+              if (affiche.current === message.id) void navigate({ to: '/envoi/campagnes/messages/$messageId', params: { messageId: m.id } });
+            },
+            onError: surErreur(message.id, message.nom),
+          });
         }}
       />
     </div>

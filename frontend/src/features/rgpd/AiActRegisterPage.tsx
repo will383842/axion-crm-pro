@@ -32,9 +32,6 @@ interface AiActEntry {
   model?: string | null;
   impact_assessment: Record<string, unknown>;
   dpia_url?: string | null;
-  responsible?: string | null;
-  status?: 'production' | 'staging' | 'sunset' | 'draft' | null;
-  last_review_at?: string | null;
 }
 
 const RISK_TONE: Record<RiskClass, StatusTone> = {
@@ -51,14 +48,21 @@ const RISK_LABEL: Record<RiskClass, string> = {
   minimal: 'Faible',
 };
 
-const STATUS_TONE: Record<string, StatusTone> = {
-  production: 'success',
-  staging: 'info',
-  sunset: 'warning',
-  draft: 'neutral',
-};
+const GRID = 'minmax(220px,2fr) 110px minmax(180px,1fr)';
 
-const GRID = 'minmax(220px,1.4fr) 110px minmax(180px,1fr) 130px minmax(140px,1fr) 130px';
+/** Le nom enregistré est aussi une clé du serveur (`ClassementLlm::SYSTEME_IA`) : on ne le change qu'à l'affichage. */
+const NOMS: Record<string, string> = {
+  'LLM Router — Classification Axion-IA': 'Classement des entreprises',
+  'Classement des commerciaux collectés (V3-11)': 'Classement des commerciaux collectés',
+};
+const nomDuSysteme = (nom: string): string => (Object.hasOwn(NOMS, nom) ? NOMS[nom] ?? nom : nom);
+const nomDuFournisseur = (nom: string | null | undefined): string => nom?.replace('(fallback)', '(secours)') ?? '—';
+const SUPERVISION: Record<string, string> = { systematic: 'Toujours : une personne contrôle' };
+
+function supervision(e: AiActEntry): string {
+  const brut = (e.impact_assessment as { human_oversight?: string } | null)?.human_oversight;
+  return brut === undefined ? '—' : SUPERVISION[brut] ?? brut;
+}
 
 export function AiActRegisterPage() {
   const [selected, setSelected] = useState<AiActEntry | null>(null);
@@ -77,13 +81,7 @@ export function AiActRegisterPage() {
   const kpis = useMemo(() => {
     const total = rows.length;
     const high = rows.filter((r) => r.risk_class === 'high' || r.risk_class === 'prohibited').length;
-    const prod = rows.filter((r) => r.status === 'production').length;
-    const lastReview = rows
-      .map((r) => r.last_review_at)
-      .filter((d): d is string => !!d)
-      .sort()
-      .pop();
-    return { total, high, prod, lastReview };
+    return { total, high };
   }, [rows]);
   const chiffre = (n: number) => <Chiffre valeur={data === undefined ? null : n} enAttente={error === null} />;
 
@@ -104,26 +102,14 @@ export function AiActRegisterPage() {
         </p>
       </div>
 
-      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard tone="slate" label="Total registres" value={chiffre(kpis.total)} icon={<Bot className="h-4 w-4" />} />
+      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-2">
+        <KpiCard tone="slate" label="Outils d’IA enregistrés" value={chiffre(kpis.total)} icon={<Bot className="h-4 w-4" />} />
         <KpiCard
           tone="rose"
           label="Risque élevé"
           value={chiffre(kpis.high)}
-          sublabel="dont prohibés"
+          sublabel="interdits compris"
           icon={<ShieldAlert className="h-4 w-4" />}
-        />
-        <KpiCard
-          tone="emerald"
-          label="En production"
-          value={chiffre(kpis.prod)}
-          sublabel={kpis.total ? `${Math.round((kpis.prod / kpis.total) * 100)}% des systèmes` : '—'}
-        />
-        <KpiCard
-          tone="amber"
-          label="Dernière revue"
-          value={kpis.lastReview ? new Date(kpis.lastReview).toLocaleDateString('fr-FR') : '—'}
-          sublabel="Annuelle obligatoire"
         />
       </div>
 
@@ -134,7 +120,7 @@ export function AiActRegisterPage() {
       ) : rows.length === 0 ? (
         <EmptyState
           icon={<Bot className="h-10 w-10" />}
-          title="Aucun système IA enregistré"
+          title="Aucun outil d’IA enregistré"
           description="Les outils d’IA apparaissent ici une fois le serveur installé."
         />
       ) : (
@@ -154,9 +140,6 @@ export function AiActRegisterPage() {
             <div role="columnheader">Cas d'usage</div>
             <div role="columnheader">Risque</div>
             <div role="columnheader">Fournisseur · Modèle</div>
-            <div role="columnheader">Statut</div>
-            <div role="columnheader">Responsable</div>
-            <div role="columnheader">Dernière revue</div>
           </div>
           <div role="rowgroup" className="divide-y divide-slate-100 dark:divide-slate-800">
             {rows.map((e) => (
@@ -169,7 +152,7 @@ export function AiActRegisterPage() {
               >
                 <div role="cell" className="min-w-0">
                   <div className="truncate font-medium text-slate-900 dark:text-white">
-                    {e.system_name}
+                    {nomDuSysteme(e.system_name)}
                   </div>
                   <div className="truncate text-xs text-slate-500">{e.purpose}</div>
                 </div>
@@ -183,26 +166,11 @@ export function AiActRegisterPage() {
                 </div>
                 <div role="cell" className="min-w-0">
                   <div className="truncate text-slate-700 dark:text-slate-200">
-                    {e.provider ?? '—'}
+                    {nomDuFournisseur(e.provider)}
                   </div>
                   <div className="truncate font-mono text-xs text-slate-500">
                     {e.model ?? '—'}
                   </div>
-                </div>
-                <div role="cell">
-                  {e.status ? (
-                    <StatusPill tone={STATUS_TONE[e.status] ?? 'neutral'}>{e.status}</StatusPill>
-                  ) : (
-                    <span className="text-xs text-slate-500">—</span>
-                  )}
-                </div>
-                <div role="cell" className="truncate text-slate-600 dark:text-slate-300">
-                  {e.responsible ?? '—'}
-                </div>
-                <div role="cell" className="text-xs text-slate-500">
-                  {e.last_review_at
-                    ? new Date(e.last_review_at).toLocaleDateString('fr-FR')
-                    : '—'}
                 </div>
               </button>
             ))}
@@ -214,7 +182,7 @@ export function AiActRegisterPage() {
       <Drawer
         open={!!selected}
         onClose={() => setSelected(null)}
-        title={selected?.system_name ?? 'Détail système IA'}
+        title={selected === null ? 'Détail de l’outil d’IA' : nomDuSysteme(selected.system_name)}
         width="lg"
       >
         {selected ? (
@@ -223,11 +191,6 @@ export function AiActRegisterPage() {
               <StatusPill tone={RISK_TONE[selected.risk_class]}>
                 Risque : {RISK_LABEL[selected.risk_class]}
               </StatusPill>
-              {selected.status ? (
-                <StatusPill tone={STATUS_TONE[selected.status] ?? 'neutral'}>
-                  {selected.status}
-                </StatusPill>
-              ) : null}
             </div>
 
             <Card>
@@ -243,7 +206,7 @@ export function AiActRegisterPage() {
             <div className="grid gap-3 sm:grid-cols-2">
               <Card>
                 <CardEyebrow>Fournisseur</CardEyebrow>
-                <p className="mt-1 text-sm">{selected.provider ?? '—'}</p>
+                <p className="mt-1 text-sm">{nomDuFournisseur(selected.provider)}</p>
               </Card>
               <Card>
                 <CardEyebrow>Modèle</CardEyebrow>
@@ -252,7 +215,7 @@ export function AiActRegisterPage() {
               <Card>
                 <CardEyebrow>Supervision humaine</CardEyebrow>
                 <p className="mt-1 text-sm">
-                  {(selected.impact_assessment as { human_oversight?: string })?.human_oversight ?? '—'}
+                  {supervision(selected)}
                 </p>
               </Card>
               <Card>
@@ -268,7 +231,7 @@ export function AiActRegisterPage() {
               <CardHeader>
                 <div>
                   <CardEyebrow>Analyse d'impact</CardEyebrow>
-                  <CardTitle className="mt-1 text-base">DPIA complet</CardTitle>
+                  <CardTitle className="mt-1 text-base">Analyse complète</CardTitle>
                 </div>
               </CardHeader>
               <pre role="group" aria-label="Détail technique" tabIndex={0} className="overflow-auto rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/60">

@@ -2,6 +2,7 @@
 
 namespace App\Crm\Campagnes;
 
+use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\Personnes\NatureEmail;
@@ -87,7 +88,8 @@ use App\Support\EligibiliteCampagne;
  *                     (`metadata.email_source` = `osm`, `ContactsOsm`) : jamais
  *                     envoyée tant qu'elle n'a pas été validée par le propriétaire ;
  *  2. `non_verifiee`  aucune occurrence vérifiée `valide` par
- *                     `crm:emails:verifier` (#261) ;
+ *                     `crm:emails:verifier` (#261), ou adresse construite à partir
+ *                     d'un nom et jamais lue ailleurs (`AdresseConstruite`) ;
  *  3. `personnelle`   messagerie grand public ou adresse marquée personnelle
  *                     (décision D3 : jamais en campagne) ;
  *  4. `deja_informee` seulement si demandé (`--non-informes`) ;
@@ -154,7 +156,7 @@ final class EligibiliteAdresse
 
     /**
      * @param  string  $email  adresse NORMALISÉE (minuscules, sans espaces)
-     * @param  list<array<string, mixed>>  $occurrences  clés lues : non_diffusible, entreprise_fermee, entreprise_individuelle, site_non_verifie, site_prouve, information_tiers_insuffisante, email_source, status, verification, perso, deja_informe
+     * @param  list<array<string, mixed>>  $occurrences  clés lues : non_diffusible, entreprise_fermee, entreprise_individuelle, site_non_verifie, site_prouve, information_tiers_insuffisante, email_source, status, verification, jamais_lue, perso, deja_informe
      */
     public static function motif(string $email, array $occurrences, bool $nonInformes = false): ?string
     {
@@ -202,6 +204,10 @@ final class EligibiliteAdresse
         if (! self::une($occurrences, static fn (array $o): bool => ($o['verification'] ?? null) === VerificationEmail::VALIDE)) {
             return self::NON_VERIFIEE;
         }
+        // Construite à partir d'un nom, jamais lue ailleurs : seul son domaine est prouvé. L'opposition garde sa priorité.
+        if (AdresseConstruite::jamaisLue($occurrences)) {
+            return EligibiliteCampagne::peutRecevoir($email, 'business') ? self::NON_VERIFIEE : self::OPPOSITION;
+        }
         if (NatureEmail::de($email) === 'perso' || self::une($occurrences, static fn (array $o): bool => ($o['perso'] ?? false) === true)) {
             return self::PERSONNELLE;
         }
@@ -242,11 +248,14 @@ final class EligibiliteAdresse
     /**
      * Après `motif()`, l'appelant interroge-t-il encore le registre des
      * oppositions ? Oui si rien ne refuse, ou si le refus est celui d'une
-     * adresse d'exemple : une opposition se compte comme opposition.
+     * adresse d'exemple ou construite : une opposition se compte comme opposition.
+     *
+     * @param  list<array<string, mixed>>  $occurrences
      */
-    public static function laissePlaceALOpposition(?string $motif, string $email): bool
+    public static function laissePlaceALOpposition(?string $motif, string $email, array $occurrences): bool
     {
-        return $motif === null || ($motif === self::INVALIDE && QualificationEmail::estDomaineExemple($email));
+        return $motif === null || ($motif === self::INVALIDE && QualificationEmail::estDomaineExemple($email))
+            || ($motif === self::NON_VERIFIEE && AdresseConstruite::jamaisLue($occurrences));
     }
 
     /**

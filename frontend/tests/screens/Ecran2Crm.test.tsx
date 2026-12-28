@@ -124,17 +124,17 @@ describe('N15 — l’avertissement ne bloque pas l’enregistrement', () => {
 describe('N16 — nouvelle demande RGPD', () => {
   it('aucun type présélectionné, type obligatoire, adresse contrôlée à l’écran', async () => {
     await renderScreen(<RgpdRequestsPage />, { path: '/rgpd/requests', handlers: [OWNER, getJson('/rgpd/requests', { data: [] })] });
-    await waitFor(() => { expect(screen.getByRole('button', { name: 'Nouvelle requête' })).toBeEnabled(); });
-    await userEvent.click(screen.getByRole('button', { name: 'Nouvelle requête' }));
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Nouvelle demande' })).toBeEnabled(); });
+    await userEvent.click(screen.getByRole('button', { name: 'Nouvelle demande' }));
     const type = fenetre().getByLabelText('Type');
     const creer = fenetre().getByRole('button', { name: 'Créer' });
     expect(type).toHaveValue('');
-    await userEvent.type(fenetre().getByLabelText('E-mail de la personne'), 'abc');
+    await userEvent.type(fenetre().getByLabelText('Adresse e-mail de la personne'), 'abc');
     await userEvent.selectOptions(type, 'access');
     expect(creer).toBeDisabled();
     await userEvent.tab();
     expect(fenetre().getByRole('alert')).toHaveTextContent(/adresse e-mail complète/i);
-    await userEvent.type(fenetre().getByLabelText('E-mail de la personne'), '@example.test');
+    await userEvent.type(fenetre().getByLabelText('Adresse e-mail de la personne'), '@example.test');
     expect(creer).toBeEnabled();
     await userEvent.selectOptions(type, '');
     expect(creer).toBeDisabled();

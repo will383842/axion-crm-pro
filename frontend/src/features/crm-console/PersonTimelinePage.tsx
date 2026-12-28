@@ -23,6 +23,7 @@ import {
   RAISON_ECRIRE_LIBELLES,
   dateFr,
   erreursDeChamps,
+  libelleFonction,
   libelleProvenance,
   messageServeur,
   type EnvoiFiche,
@@ -35,8 +36,9 @@ import { ChronologieFiche } from './fiche/ChronologieFiche';
 import { EtatProspectionBadge } from './fiche/EtatProspectionBadge';
 import { NoteFiche } from './fiche/NoteFiche';
 import { ConsoleGate, ConsoleListSkeleton } from './ConsoleGate';
-import { LIFECYCLE_LABELS, type LifecycleStage, type TimelineResponse, type TimelineSubject } from './types';
+import { LIFECYCLE_LABELS, type TimelineResponse, type TimelineSubject } from './types';
 
+type EntrepriseFiche = NonNullable<TimelineSubject['company']>;
 /** Ce que la fiche ajoute à la réponse d'historique (absent : l'écran reste celui d'avant). */
 type ReponseFiche = TimelineResponse & { fiche?: FicheDetail };
 
@@ -113,7 +115,7 @@ function PersonTimelineContent() {
           fiche === undefined || fermee ? undefined : (
             <>
               {fiche.efface !== undefined && droits.has(PERMISSION_MODIFIER_ENTREPRISES) ? <NoteFiche personKey={personKey} /> : null}
-              <SiDroit droit="modifier"><ActionsFiche fiche={fiche} personKey={personKey} relire={async () => { const r = await timeline.refetch(); return r.isError ? undefined : r.data?.fiche; }} /></SiDroit>
+              <SiDroit droit="modifier"><ActionsFiche fiche={fiche} entreprise={entreprise} personKey={personKey} relire={async () => { const r = await timeline.refetch(); return r.isError ? undefined : r.data?.fiche; }} /></SiDroit>
             </>
           )
         }
@@ -141,7 +143,7 @@ function PersonTimelineContent() {
                     <div>{subject.email ?? '—'}</div>
                     {data.fiche !== undefined && subject.type === 'contact' && (
                       <>
-                        {data.fiche.fonction !== '' && <div>{data.fiche.fonction}</div>}
+                        {data.fiche.fonction !== '' && <div>{libelleFonction(data.fiche.fonction)}</div>}
                         <div>Provenance : {libelleProvenance(data.fiche.provenance)}</div>
                         {data.fiche.rappel_le !== null && (
                           <div className="font-medium text-slate-900">
@@ -260,7 +262,7 @@ function BandeauFermee({ fiche }: { fiche: FicheDetail }) {
   );
 }
 
-function BlocEntreprise({ fiche, entreprise }: { fiche: FicheDetail; entreprise: NonNullable<TimelineSubject['company']> | null }) {
+function BlocEntreprise({ fiche, entreprise }: { fiche: FicheDetail; entreprise: EntrepriseFiche | null }) {
   const nom = entreprise?.denomination ?? (fiche.organisation || entreprise?.siren || '—');
   return (
     <section aria-label="Entreprise">
@@ -372,9 +374,9 @@ function BandeauCorbeille({ fiche, personKey }: { fiche: FicheDetail; personKey:
 type Fenetre = 'modifier' | 'retirer' | 'appel' | 'rappel' | null;
 
 const CLS_CONTROLE =
-  'h-11 w-full rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit md:h-9';
+  'h-11 w-full rounded-lg bg-white px-3 text-sm max-md:text-base text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit md:h-9';
 
-function ActionsFiche({ fiche, personKey, relire }: { fiche: FicheDetail; personKey: string; relire: () => Promise<FicheDetail | undefined> }) {
+function ActionsFiche({ fiche, entreprise, personKey, relire }: { fiche: FicheDetail; entreprise: EntrepriseFiche | null; personKey: string; relire: () => Promise<FicheDetail | undefined> }) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const [fenetre, setFenetre] = useState<Fenetre>(null);
@@ -399,8 +401,11 @@ function ActionsFiche({ fiche, personKey, relire }: { fiche: FicheDetail; person
   const [email, setEmail] = useState(fiche.email);
   // L'adresse telle qu'elle a REMPLI le champ, et si elle était masquée : un masque non retapé n'est pas envoyé.
   const [emailLu, setEmailLu] = useState({ valeur: fiche.email, masque: fiche.email_masque === true });
-  const [fonction, setFonction] = useState(fiche.fonction);
-  const [etape, setEtape] = useState<LifecycleStage>(fiche.etape);
+  // Le mot affiché, pas le code d'import : il ne part que s'il a été changé.
+  const [fonction, setFonction] = useState(libelleFonction(fiche.fonction));
+  const [numero, setNumero] = useState(fiche.telephone ?? '');
+  const [numeroLu, setNumeroLu] = useState(fiche.telephone ?? '');
+  const [fonctionLue, setFonctionLue] = useState(libelleFonction(fiche.fonction));
   // La version de ce qui a REMPLI le formulaire : une relecture pendant la saisie ne la change pas.
   const [version, setVersion] = useState(fiche.version);
   // Appel et rappel
@@ -413,8 +418,10 @@ function ActionsFiche({ fiche, personKey, relire }: { fiche: FicheDetail; person
     setNom(f.last_name);
     setEmail(f.email);
     setEmailLu({ valeur: f.email, masque: f.email_masque === true });
-    setFonction(f.fonction);
-    setEtape(f.etape);
+    setFonction(libelleFonction(f.fonction));
+    setFonctionLue(libelleFonction(f.fonction));
+    setNumero(f.telephone ?? '');
+    setNumeroLu(f.telephone ?? '');
     setVersion(f.version);
   };
   const ouvrir = (f: Exclude<Fenetre, null>) => {
@@ -429,9 +436,10 @@ function ActionsFiche({ fiche, personKey, relire }: { fiche: FicheDetail; person
 
   const modifier = useMutation({
     mutationFn: async () =>
-      (await api.patch<{ data?: { person_key?: string | null } }>(`/crm/contacts/${fiche.contact_id}`, { first_name: prenom, last_name: nom, ...(emailLu.masque && email === emailLu.valeur ? {} : { email }), fonction, lifecycle_stage: etape }, enteteVersion(version))).data,
+      (await api.patch<{ data?: { person_key?: string | null }; etat_telephone?: string }>(`/crm/contacts/${fiche.contact_id}`, { first_name: prenom, last_name: nom, ...(emailLu.masque && email === emailLu.valeur ? {} : { email }), ...(fonction === fonctionLue ? {} : { fonction }), ...(numero === numeroLu ? {} : { phone: numero }) }, enteteVersion(version))).data,
     onSuccess: (rendu) => {
-      toast.success('Fiche enregistrée');
+      if (rendu.etat_telephone === 'oppose') toast.warning('Fiche enregistrée. Ce numéro ne doit pas être appelé.');
+      else toast.success('Fiche enregistrée');
       // t8 : la clé suit l'adresse e-mail ; rester sur l'ancienne afficherait « Aucune fiche ».
       const cle = rendu.data?.person_key;
       saisie.oublier();
@@ -483,7 +491,7 @@ function ActionsFiche({ fiche, personKey, relire }: { fiche: FicheDetail; person
   const saisie = useAvantDePerdre(
     fenetre === 'appel' ? compteRendu.trim() !== ''
       : fenetre === 'rappel' ? dateRappel !== '' || noteRappel.trim() !== ''
-        : fenetre === 'modifier' && (prenom !== fiche.first_name || nom !== fiche.last_name || email !== fiche.email || fonction !== fiche.fonction || etape !== fiche.etape),
+        : fenetre === 'modifier' && (prenom !== fiche.first_name || nom !== fiche.last_name || email !== fiche.email || fonction !== libelleFonction(fiche.fonction) || numero !== (fiche.telephone ?? '')),
   );
   const retenue = useFermetureRetenue(modifier.isPending || retirer.isPending || appel.isPending || rappel.isPending, saisie.garder(fermer), modifier.isPaused || retirer.isPaused || appel.isPaused || rappel.isPaused);
 
@@ -539,17 +547,15 @@ function ActionsFiche({ fiche, personKey, relire }: { fiche: FicheDetail; person
           {emailLu.masque ? (
             <p className="text-xs text-slate-600 sm:col-span-2">Adresse masquée : laissée telle quelle, elle reste inchangée ; pour la corriger, saisissez-la en entier.</p>
           ) : null}
+          {fiche.telephone === undefined ? null : <ChampFiche label="Téléphone" valeur={numero} onChange={setNumero} type="tel" />}
+          {fiche.telephone_masque === true ? <p className="text-xs text-slate-600 sm:col-span-2">Numéro masqué : laissé tel quel, il reste inchangé ; pour le corriger, saisissez-le en entier.</p> : null}
           <ChampFiche label="Fonction" valeur={fonction} onChange={setFonction} />
-          <label className="flex flex-col gap-1 text-sm font-medium text-slate-700 sm:col-span-2">
-            Étape
-            <select className={CLS_CONTROLE} value={etape} onChange={(e) => setEtape(e.target.value as LifecycleStage)}>
-              {(Object.keys(LIFECYCLE_LABELS) as LifecycleStage[]).map((k) => (
-                <option key={k} value={k}>
-                  {LIFECYCLE_LABELS[k]}
-                </option>
-              ))}
-            </select>
-          </label>
+          {entreprise !== null ? (
+            <p className="text-sm text-slate-600 sm:col-span-2">
+              L’étape ({LIFECYCLE_LABELS[fiche.etape] ?? fiche.etape}) se change sur la fiche de l’entreprise :{' '}
+              <Link to="/companies/$companyId" params={{ companyId: String(entreprise.id) }} className="text-brand-700 underline">{entreprise.denomination ?? entreprise.siren ?? 'ouvrir la fiche'}</Link>
+            </p>
+          ) : null}
           <div className="space-y-2 sm:col-span-2">
             {estConflitDeVersion(modifier.error) ? <FicheModifieeAilleurs enCours={recharger.isPending} onRecharger={() => recharger.mutate()} /> : null}
             {alerte}
@@ -570,7 +576,7 @@ function ActionsFiche({ fiche, personKey, relire }: { fiche: FicheDetail; person
       <Modal open={fenetre === 'appel'} onClose={retenue.fermer} title="Noter un appel" footer={pied(() => appel.mutate(), appel.isPending, 'Enregistrer')}>
         <label className="flex flex-col gap-1 text-sm font-medium text-slate-700">
           Compte rendu
-          <textarea className="min-h-24 w-full rounded-lg bg-white p-3 text-sm text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit" value={compteRendu} onChange={(e) => setCompteRendu(e.target.value)} />
+          <textarea className="min-h-24 w-full rounded-lg bg-white p-3 text-sm max-md:text-base text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit" value={compteRendu} onChange={(e) => setCompteRendu(e.target.value)} />
         </label>
         <div className="mt-3">{alerte}</div>
       </Modal>

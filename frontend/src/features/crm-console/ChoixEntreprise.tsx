@@ -9,7 +9,7 @@
  *
  * ── Ce qui part au serveur, et quand ───────────────────────────────────────
  *  - après 300 ms de calme (`useAntiRebond`), jamais à chaque touche ;
- *  - au moins un mot significatif de 3 lettres (articles et formes juridiques
+ *  - au moins un mot significatif de 3 lettres, ou un nom entier de 2 lettres (articles et formes juridiques
  *    comme « SARL » ne comptent pas — même règle que le serveur) ; un numéro
  *    (que des chiffres) ne part que COMPLET
  *    (9 chiffres pour un SIREN, 14 pour un SIRET) : une recherche partielle
@@ -63,6 +63,8 @@ interface ChoixEntrepriseProps {
   /** Message d'erreur à afficher sous le champ (ex. « Choisissez une entreprise dans la liste »). */
   erreur?: string | null | undefined;
   disabled?: boolean | undefined;
+  /** Le mot du formulaire (« Organisation ») ; « Entreprise » sinon. */
+  libelle?: string;
   className?: string | undefined;
 }
 
@@ -88,7 +90,7 @@ const MOT_MINIMAL = motsRecherche.mot_minimal;
 /** Mots lus dans la saisie, au plus — le même plafond que le serveur. */
 const MOTS_LUS = motsRecherche.mots_lus;
 
-export const MESSAGE_TROP_COURT = 'Tapez au moins 3 lettres du nom de l’entreprise.';
+export const MESSAGE_TROP_COURT = 'Tapez au moins 3 lettres du nom de l’entreprise, ou son nom entier s’il est plus court.';
 export const MESSAGE_MOTS_VIDES =
   'Ajoutez un mot du nom de l’entreprise : « SARL », « les » ou « société » seuls ne suffisent pas.';
 export const MESSAGE_NUMERO = 'Un SIREN compte 9 chiffres, un SIRET 14 chiffres.';
@@ -122,7 +124,9 @@ function raisonDeNePasChercher(saisie: string): string | null {
     }
     if ((mot.match(/[\p{L}\p{N}]/gu) ?? []).length >= MOT_MINIMAL) return null;
   }
-  return motsVides > 0 ? MESSAGE_MOTS_VIDES : MESSAGE_TROP_COURT;
+  if (motsVides > 0) return MESSAGE_MOTS_VIDES;
+  // Un nom de deux lettres (« HP ») part aussi : le serveur ne le cherche alors qu'en entier, jamais par morceau.
+  return (texte.match(/[\p{L}\p{N}]/gu) ?? []).length >= 2 ? null : MESSAGE_TROP_COURT;
 }
 
 function formatSiren(siren: string | null): string | null {
@@ -151,7 +155,7 @@ async function chercher(q: string, codePostal: string | null, signal: AbortSigna
   return (await api.get<ReponseChoix>(`/crm/entreprises/choix?${params.toString()}`, { signal })).data;
 }
 
-export function ChoixEntreprise({ valeur, onChange, suggestion, erreur, disabled, className }: ChoixEntrepriseProps) {
+export function ChoixEntreprise({ valeur, onChange, suggestion, erreur, disabled, libelle = 'Entreprise', className }: ChoixEntrepriseProps) {
   const idBase = useId();
   const idChamp = `${idBase}-champ`;
   const idListe = `${idBase}-liste`;
@@ -260,7 +264,7 @@ export function ChoixEntreprise({ valeur, onChange, suggestion, erreur, disabled
   return (
     <div className={cn('relative flex flex-col gap-1', className)}>
       <label htmlFor={idChamp} className="text-xs font-medium text-slate-600">
-        Entreprise
+        {libelle}
       </label>
       <input
         ref={refChamp}
@@ -296,7 +300,7 @@ export function ChoixEntreprise({ valeur, onChange, suggestion, erreur, disabled
         }}
         onKeyDown={surTouche}
         className={cn(
-          'h-9 w-full rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 transition placeholder:text-slate-500',
+          'h-9 w-full rounded-lg bg-white px-3 text-sm max-md:text-base text-slate-900 ring-1 transition placeholder:text-slate-500',
           'focus:outline-none focus:ring-2',
           erreur ? 'ring-rose-300 focus:ring-rose-400' : 'ring-slate-200 focus:ring-slate-300',
         )}

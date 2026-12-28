@@ -119,8 +119,15 @@ class ChoixEntrepriseController extends ConsoleController
         [$ids, $indice] = RechercheEntreprisesParNom::identifiants($workspaceId, $saisie, $codePostal, self::PLAFOND);
 
         if ($indice !== null) {
-            // Aucune requête : rien de significatif à chercher.
-            return $this->ok(['data' => [], 'indice' => $indice]);
+            // Rien à chercher par morceau. Un nom court (« HP », « AB ») reste trouvable s'il est tapé EN ENTIER : égalité sur
+            // `(workspace_id, denomination_normalized)`, l'index de tri de la table, jamais un balayage.
+            $exactes = $indice === 'trop_court' && preg_match_all('/[\p{L}\p{N}]/u', $saisie) >= 2
+                ? $this->base($workspaceId)->whereRaw('companies.denomination_normalized = normalize_name(?)', [$saisie])
+                    ->when($codePostal !== '', static fn (Builder $q) => $q->where('companies.postcode', $codePostal))
+                    ->orderBy('companies.id')->limit(self::PLAFOND)->get()->all()
+                : [];
+
+            return $this->ok(['data' => $this->projeter($exactes), 'indice' => $exactes === [] ? $indice : null]);
         }
 
         return $this->ok(['data' => $this->projeter($this->relire($workspaceId, $ids)), 'indice' => null]);

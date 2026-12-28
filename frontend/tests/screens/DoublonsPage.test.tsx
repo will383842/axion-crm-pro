@@ -19,6 +19,7 @@ import { demoDb } from "@/demo/base";
 import { handlers as handlersDemo } from "@/demo/handlers/crm/a-traiter.handlers";
 import type { PaireDemo } from "@/demo/donnees/crm/a-traiter";
 import { renderScreen } from "../helpers/renderScreen";
+import { repondreDansLaFenetre } from "../helpers/questions";
 import { getJson, recordGet, recordPost } from "../msw/handlers";
 
 // Le Toaster n'est pas monté par `renderScreen` : on observe les appels.
@@ -99,27 +100,27 @@ describe("onglet Doublons à vérifier", () => {
   });
 
   it("« Fusionner » demande confirmation puis fusionne CETTE paire", async () => {
-    const confirmer = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const natif = vi.spyOn(window, "confirm");
     const fusion = recordPost("/doublons/41/fusionner", { fusion_id: 5 });
     await monter([fusion.handler]);
 
     await userEvent.click(screen.getByRole("button", { name: "Fusionner" }));
+    expect(fusion.bodies).toHaveLength(0);
+    expect(await repondreDansLaFenetre("Fusionner")).toContain("ZZ Club absorbe");
 
     await waitFor(() => expect(fusion.bodies).toHaveLength(1));
-    expect(confirmer).toHaveBeenCalledTimes(1);
-    expect(String(confirmer.mock.calls[0]?.[0])).toContain("ZZ Club absorbe");
+    expect(natif).not.toHaveBeenCalled();
   });
 
   it("témoin : confirmation refusée, AUCUNE fusion ne part", async () => {
-    const confirmer = vi.spyOn(window, "confirm").mockReturnValue(false);
     const fusion = recordPost("/doublons/41/fusionner", { fusion_id: 5 });
     await monter([fusion.handler]);
 
     await userEvent.click(screen.getByRole("button", { name: "Fusionner" }));
+    await repondreDansLaFenetre("Annuler");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    expect(confirmer).toHaveBeenCalledTimes(1);
-    // La confirmation est synchrone : si un envoi devait partir, il serait
-    // déjà enregistré après ce tour de boucle.
+    // Si un envoi devait partir, il serait déjà enregistré après ce tour de boucle.
     await new Promise((r) => setTimeout(r, 50));
     expect(fusion.bodies).toHaveLength(0);
   });
@@ -134,7 +135,6 @@ describe("onglet Doublons à vérifier", () => {
   });
 
   it("un refus du serveur affiche son motif", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const refus = recordPost(
       "/doublons/41/fusionner",
       { error: "sirens_differents", message: "Les deux fiches portent deux SIREN différents." },
@@ -143,6 +143,7 @@ describe("onglet Doublons à vérifier", () => {
     await monter([refus.handler]);
 
     await userEvent.click(screen.getByRole("button", { name: "Fusionner" }));
+    await repondreDansLaFenetre("Fusionner");
 
     await waitFor(() =>
       expect(notes.erreur).toHaveBeenCalledWith("Les deux fiches portent deux SIREN différents."),
@@ -153,7 +154,6 @@ describe("onglet Doublons à vérifier", () => {
 
 describe("production : un serveur qui n'annonce rien ne montre rien de nouveau (DM1-ATR)", () => {
   it("sans `fusions_recentes` ni Envoi : ni annulation, ni bilan, ni sur-titre, et la fusion ne propose pas « Annuler »", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const fusion = recordPost("/doublons/41/fusionner", { fusion_id: 5 });
     await monter([fusion.handler]);
 
@@ -163,6 +163,7 @@ describe("production : un serveur qui n'annonce rien ne montre rien de nouveau (
     expect(document.querySelector("[data-sur-titre]")).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: "Fusionner" }));
+    await repondreDansLaFenetre("Fusionner");
     await waitFor(() => expect(notes.succes).toHaveBeenCalledTimes(1));
     // Aucune action « Annuler » n'accompagne le message : elle appellerait une route absente.
     expect(notes.succes.mock.calls[0]?.[1]).toBeUndefined();
@@ -280,12 +281,12 @@ describe("Doublons à vérifier avec le faux serveur de démo (DM1-ATR)", () => 
   afterEach(() => demoDb.reinitialiser());
 
   it("fusionner une paire puis « Annuler » la rétablit", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     await monterDemo();
     const avant = paires().length;
     expect(avant).toBe(12);
 
     await userEvent.click(screen.getAllByRole("button", { name: "Fusionner" })[0]!);
+    await repondreDansLaFenetre("Fusionner");
     await waitFor(() => expect(paires()).toHaveLength(avant - 1));
 
     const annuler = await screen.findByRole("button", { name: /Annuler la fusion/ });
@@ -304,10 +305,10 @@ describe("Doublons à vérifier avec le faux serveur de démo (DM1-ATR)", () => 
   });
 
   it("ne supprime aucune fiche : la fiche absorbée est mise à la corbeille, jamais effacée", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const nbFiches = demoDb.entreprises.compter();
     await monterDemo();
     await userEvent.click(screen.getAllByRole("button", { name: "Fusionner" })[0]!);
+    await repondreDansLaFenetre("Fusionner");
     await waitFor(() => expect(paires()).toHaveLength(11));
     expect(demoDb.entreprises.compter()).toBe(nbFiches);
     // La fiche absorbée porte le marqueur de corbeille ; « Annuler » le retire.

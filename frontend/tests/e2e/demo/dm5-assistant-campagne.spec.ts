@@ -50,7 +50,7 @@ for (const [nom, largeur, geste] of [['1280 px, au clavier', 1280, auClavier], [
     await expect(page.getByLabel('Plafond de cette campagne')).toBeDisabled();
     await expect(page.getByRole('checkbox', { name: /camille@/ })).toBeDisabled();
     await expect(bouton(/Continuer : vérification/)).toBeDisabled();
-    await expect(page.getByText('Choisissez d’abord le jour de départ, ou « Dès la validation ».')).toBeVisible();
+    await expect(page.getByText('Choisissez d’abord le jour de départ, ou le départ au clic sur « Lancer ».')).toBeVisible();
     await etape(3);
     await geste(page, bouton('Demain 9:00'));
     await geste(page, bouton(/Continuer : vérification/));

@@ -18,9 +18,30 @@ export const PROVENANCES = [
 
 export type Provenance = (typeof PROVENANCES)[number]['valeur'];
 
+/** Les provenances posées par le CRM lui-même : jamais proposées à la saisie. */
+const PROVENANCES_AUTOMATIQUES: Readonly<Record<string, string>> = {
+  console: 'Ajout à la main',
+  website: 'Site web de l’entreprise',
+  'mentions-legales': 'Mentions légales du site de l’entreprise',
+  'annuaire-entreprises': 'Annuaire des entreprises',
+  envoi_reponse: 'Réponse à un e-mail',
+  insee: 'INSEE',
+  google_maps: 'Google Maps',
+  pages_jaunes: 'Pages Jaunes',
+  france_travail: 'France Travail',
+  apporteur: 'Apporteur d’affaires',
+  finess: 'Répertoire FINESS',
+  osm: 'OpenStreetMap',
+};
+
 export function libelleProvenance(valeur: string): string {
-  return PROVENANCES.find((p) => p.valeur === valeur)?.libelle ?? valeur;
+  return PROVENANCES.find((p) => p.valeur === valeur)?.libelle ?? PROVENANCES_AUTOMATIQUES[valeur] ?? valeur;
 }
+
+const FONCTIONS: Readonly<Record<string, string>> = { decision_maker: 'Décideur', influencer: 'Prescripteur', gerant: 'Gérant', dirigeant: 'Dirigeant' };
+
+/** La fonction est un texte libre (« Directrice achats ») ; seuls quelques codes d'import sont traduits. */
+export const libelleFonction = (valeur: string): string => FONCTIONS[valeur] ?? valeur;
 
 /** Une fiche contact telle que la démo la garde. */
 export interface FicheContact {
@@ -183,6 +204,7 @@ export const RAISON_ECRIRE_LIBELLES: Record<string, string> = {
   adresse_fermee: 'Son adresse e-mail ne fonctionne pas (message revenu en erreur, ou adresse invalide).',
   ecarte: 'Cette personne a été mise à l’écart.',
   efface: 'Cette personne a été effacée.',
+  ne_pas_demarcher: 'Son entreprise est sur la liste « ne pas démarcher ».',
   verifier_avant_envoi: 'Aucune opposition connue par e-mail : à vérifier avant tout envoi.',
 };
 
@@ -196,6 +218,9 @@ export interface FicheDetail {
   email: string;
   /** `email` est masquée pour ce compte : elle ne repart pas telle quelle. */
   email_masque?: boolean;
+  /** Absent d'une ancienne API : le champ n'est alors pas proposé. */
+  telephone?: string;
+  telephone_masque?: boolean;
   fonction: string;
   organisation: string;
   etape: LifecycleStage;

@@ -16,7 +16,8 @@ test.describe('entreprises en démo', () => {
     await page.getByRole('checkbox', { name: 'Sélectionner Atelier Bois & Forme' }).check();
     await expect(page.getByText('2 sélectionnées')).toBeVisible();
 
-    await page.getByRole('textbox', { name: 'Étiquette à poser ou retirer' }).fill('salon-artisans-2026');
+    await page.getByRole('combobox', { name: 'Étiquette à poser ou retirer' }).fill('salon');
+    await page.getByRole('option', { name: 'Salon des artisans 2026' }).click();
     await page.getByRole('button', { name: 'Poser l’étiquette' }).click();
     await expect(page.getByRole('status').filter({ hasText: /fiche\(s\) modifiée\(s\)/ })).toBeVisible();
 

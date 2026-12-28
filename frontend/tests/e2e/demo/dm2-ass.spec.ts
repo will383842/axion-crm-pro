@@ -109,7 +109,7 @@ test.describe('messages types et éditeur (DM2-ASS)', () => {
     await expect(page.getByRole('link', { name: 'Relance douce', exact: true })).toBeVisible();
   });
 
-  test('l’éditeur : mot interdit détecté, nouvelle version, test sans envoi réel', async ({ page }) => {
+  test('l’éditeur : mot interdit détecté, test fermé avec sa raison', async ({ page }) => {
     await ouvrirDemo(page, '/envoi/campagnes/messages/msg-3');
     await expect(page.getByRole('textbox', { name: 'Texte' })).toBeVisible();
     await controleAxe(page);
@@ -117,9 +117,8 @@ test.describe('messages types et éditeur (DM2-ASS)', () => {
     await page.getByRole('textbox', { name: 'Texte' }).pressSequentially(' Offre gratuite.');
     await expect(page.getByText(/Mot interdit : « gratuit »/)).toBeVisible();
 
-    await page.getByRole('button', { name: /M’envoyer un test/ }).click();
-    await page.getByRole('button', { name: 'Envoyer le test' }).click();
-    await expect(page.getByText(/Test envoyé à \d+ adresses? de test/)).toBeVisible();
+    await expect(page.getByRole('button', { name: /M’envoyer un test/ })).toBeDisabled();
+    await expect(page.getByText('Fermé pour l’instant : aucun message d’essai ne part.')).toBeVisible();
 
     await passage360(page);
   });

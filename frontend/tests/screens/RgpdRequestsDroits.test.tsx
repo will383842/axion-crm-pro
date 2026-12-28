@@ -1,5 +1,5 @@
 /**
- * V1-29 — « Traiter » et « Nouvelle requête » (droit rgpd.handle, propriétaire seul) restent VISIBLES
+ * V1-29 — « Traiter » et « Nouvelle demande » (droit rgpd.handle, propriétaire seul) restent VISIBLES
  * pour les autres comptes, mais grisés, avec la raison « Réservé au propriétaire ». Fixtures fictives.
  */
 import { describe, it, expect } from 'vitest';
@@ -28,14 +28,14 @@ describe('Demandes RGPD — gestes réservés au propriétaire', () => {
     await monter(['rgpd.view', 'contacts.view_pii']);
     const traiter = screen.getByRole('button', { name: 'Traiter' });
     expect(traiter).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Nouvelle requête' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Nouvelle demande' })).toBeDisabled();
     expect(screen.getAllByText('Réservé au propriétaire').length).toBeGreaterThanOrEqual(2);
   });
 
   it('avec rgpd.handle : boutons actifs, aucune mention', async () => {
     await monter(['rgpd.view', 'rgpd.handle']);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Traiter' })).toBeEnabled());
-    expect(screen.getByRole('button', { name: 'Nouvelle requête' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Nouvelle demande' })).toBeEnabled();
     expect(screen.queryByText('Réservé au propriétaire')).toBeNull();
   });
 });
@@ -61,7 +61,7 @@ describe('Demandes RGPD — effacement du dernier propriétaire', () => {
     expect(await screen.findByText(message)).toBeInTheDocument();
     expect(await screen.findByText('Prospection arrêtée. L’effacement attend un autre propriétaire.')).toBeVisible();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(screen.getByText('En attente')).toBeVisible();
+    expect(screen.getByText('À traiter')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Traiter' })).toBeEnabled();
   });
 });

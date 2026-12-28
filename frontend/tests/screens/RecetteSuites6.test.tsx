@@ -326,10 +326,11 @@ describe('5. mise à l’écart : réponse perdue', () => {
 describe('5. autres fenêtres : réponse perdue, ni « échec » ni « fait », la saisie reste', () => {
   it.each([
     ['note', <NoteFiche key="1" personKey="p" />, '/x', 'post', '/crm/persons/p/notes', [], async () => { await cliquer('Ajouter une note'); await saisir('Note', 'ZZ'); await cliquer('Enregistrer'); }, ['Note', 'ZZ']],
-    ['contact', <AjoutRapideContact key="2" open onClose={RIEN} />, '/x', 'post', '/crm/contacts', [getJson('/crm/contacts/doublons', { data: [] })], async () => {
+    ['contact', <AjoutRapideContact key="2" open onClose={RIEN} />, '/x', 'post', '/crm/contacts', [getJson('/crm/contacts/doublons', { data: [] }), getJson('/crm/entreprises/choix', { data: [{ id: 9, denomination: 'ZZ ATELIER', siren: null, siret: null, code_postal: null, ville: null }], indice: null })], async () => {
       await saisir(/^Nom/, 'ZZ'); await saisir(/^E-mail/, 'zz@example.test');
-      await userEvent.type(fenetre().getByLabelText(/^Organisation/), 'ZZ'); // le serveur refuse un contact sans entreprise (t13)
-      await userEvent.selectOptions(fenetre().getByLabelText(/^Provenance/), fenetre().getAllByRole('option')[1]!); await cliquer('Ajouter ce contact');
+      await userEvent.type(fenetre().getByLabelText(/^Organisation/), 'ZZ atelier'); // le serveur refuse un contact sans entreprise (t13)
+      await userEvent.click(await fenetre().findByRole('option', { name: /ZZ ATELIER/ }));
+      await userEvent.selectOptions(fenetre().getByLabelText(/^Provenance/), 'salon'); await cliquer('Ajouter ce contact');
     }, [/^Nom/, 'ZZ']],
     ['import', <ImportContacts key="3" open onClose={RIEN} />, '/x', 'post', '/crm/contacts/import', [http.post(apiUrl('/crm/contacts/import/controle'), () => HttpResponse.json({ a_creer: 1, refusees: [], doublons: [], sans_provenance: [] }))], async () => {
       await userEvent.upload(fenetre().getByLabelText(/^Fichier à importer/), new File(['nom;email\nZZ;zz@example.test'], 'zz.csv', { type: 'text/csv' }));
@@ -413,11 +414,12 @@ describe('6. gestes de campagne : fermer pendant l’envoi ne cache plus un éch
     ['Mettre en pause', 'pause', 'Mettre en pause', false],
     ['Terminer', 'terminer', 'Terminer la campagne', false],
     ['Reprendre', 'reprise', 'Reprendre la campagne', true],
-    ['Changer la date', 'date', 'Reprogrammer', true],
+    ['Changer la date', 'date', 'Reprogrammer', 'programmee'],
     ['Dupliquer', 'dupliquer', 'Créer la copie (brouillon)', false],
-  ])('%s', async (ouvrir, chemin, confirmer, pause) => {
+  ])('%s', async (ouvrir, chemin, confirmer, etat) => {
     const envoi = retenue('post', `/envoi/campagnes/:id/${chemin}`);
-    const id = pause ? enPause() : campagneEnCours().id;
+    // Le serveur ne change la date que d'une campagne programmée.
+    const id = etat === 'programmee' ? demoDb.campagnes.tous().find((c) => c.statut === 'programmee')!.id : etat ? enPause() : campagneEnCours().id;
     await monter(<CampagneSuiviPage />, '/envoi/campagnes/$campagneId', [envoi.handler, ...campagnes], `/envoi/campagnes/${String(id)}`);
     await cliquer(ouvrir);
     await cliquerDedans(confirmer);

@@ -68,7 +68,7 @@ export function RaccourcisCarte({
           </button>
         ))}
       </div>
-      <p id={idAbsente} className="text-xs text-slate-500">
+      <p id={idAbsente} className="text-sm md:text-xs text-slate-500">
         {raison ?? 'Un bouton grisé : zone absente des données de la carte.'}
       </p>
       {zone.isPending ? (

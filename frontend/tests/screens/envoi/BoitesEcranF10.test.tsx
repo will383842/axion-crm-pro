@@ -81,18 +81,19 @@ describe('L8-F10 — fiche d’une boîte', () => {
     expect(within(bloc).getByText(/20/)).toBeInTheDocument();
   });
 
-  it('libelle le champ des réglages « Pied de message », jamais « Signature »', async () => {
+  it('ne propose aucun réglage que le serveur refuse : le pied de message renvoie aux réglages de l’espace', async () => {
     await monterFiche('boi-claire', 'claire@prospection-a.example');
-    expect(await screen.findByLabelText('Pied de message')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Signature')).toBeNull();
-    expect(screen.queryByText(/^Signature/)).toBeNull();
+    const bloc = await screen.findByRole('region', { name: 'Pied de message et absence' });
+    expect(within(bloc).queryByRole('textbox')).toBeNull();
+    expect(within(bloc).queryByRole('button')).toBeNull();
+    expect(within(bloc).getByRole('link', { name: 'la signature' })).toHaveAttribute('href', '/envoi/reglages/identite');
   });
 
   it('est accessible : titre unique, champs étiquetés, boutons nommés', async () => {
     await monterFiche('boi-claire', 'claire@prospection-a.example');
-    await screen.findByLabelText('Pied de message');
+    await screen.findByRole('region', { name: 'Pied de message et absence' });
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
-    for (const el of [...screen.getAllByRole('textbox'), ...screen.getAllByRole('checkbox'), ...screen.getAllByRole('button')]) {
+    for (const el of [...screen.queryAllByRole('textbox'), ...screen.queryAllByRole('checkbox'), ...screen.getAllByRole('button')]) {
       expect(el).toHaveAccessibleName();
     }
   });
@@ -117,6 +118,9 @@ describe('L8-F10 — suspendre et réactiver', () => {
     const bouton = await screen.findByRole('button', { name: 'Suspendre' });
     await waitFor(() => expect(bouton).toBeEnabled());
     await u.click(bouton);
+    // Une confirmation d'abord, comme dans « Adresses d'envoi ».
+    expect(demoDb.boites.trouver('boi-claire')?.statut).toBe('prete');
+    await u.click(await screen.findByRole('button', { name: 'Suspendre la boîte' }));
     expect(await screen.findByRole('button', { name: 'Réactiver' })).toBeInTheDocument();
     expect(demoDb.boites.trouver('boi-claire')?.statut).toBe('suspendue');
   });
@@ -210,7 +214,7 @@ describe('L8-F10 — aucun secret à l’écran', () => {
     expect(document.querySelector('input[type="password"]')).toBeNull();
     liste.unmount();
     await monterFiche('boi-claire', 'claire@prospection-a.example');
-    await screen.findByLabelText('Pied de message');
+    await screen.findByRole('region', { name: 'Pied de message et absence' });
     expect(document.body.textContent ?? '').not.toMatch(interdit);
     expect(document.querySelector('input[type="password"]')).toBeNull();
     expect(document.querySelector('input[name*="host" i], input[name*="port" i], input[name*="pass" i]')).toBeNull();

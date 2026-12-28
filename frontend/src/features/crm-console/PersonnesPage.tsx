@@ -13,7 +13,7 @@
  */
 import { useId, useState, type ChangeEvent } from 'react';
 import { isAxiosError } from 'axios';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import {
@@ -29,7 +29,9 @@ import {
   Toolbar,
 } from '@/components/ui';
 import { api, messageExport } from '@/lib/api';
+import { AfficherLaSuite } from '@/components/listes/AfficherLaSuite';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
+import { useEtatListe } from '@/hooks/useEtatListe';
 import { FERMEES_INCLURE } from '@/features/companies/fermees';
 import { useReseauxOrigine } from '@/features/envoi/creation/api';
 import { libelleReseau } from '@/features/origines/libelles';
@@ -48,9 +50,10 @@ import {
 type LignePersonne = PersonneRow & { reseaux?: string[] };
 
 const SELECT_CLS =
-  'h-11 rounded-lg bg-white px-3 text-xs text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
+  'h-11 rounded-lg bg-white px-3 text-xs max-md:text-base text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
 
-interface Filtres {
+// Un `type` et non une `interface` : `useEtatListe` attend des textes indexés par leur nom.
+type Filtres = {
   statut_lettre: string;
   source: string;
   nature: string;
@@ -59,9 +62,17 @@ interface Filtres {
   origine_reseau: string;
   /** '' = fiches fermées masquées (serveur) ; 'inclure' les remet — liste, pastilles et export. */
   fermees: string;
-}
+};
 
 const FILTRES_VIDES: Filtres = { statut_lettre: '', source: '', nature: '', rattachee: '', origine_reseau: '', fermees: '' };
+
+/** Les listes fermées ; la source et le réseau viennent du serveur, qui les juge lui-même. */
+const PERMIS = {
+  statut_lettre: ['', 'abonne', 'desabonne', 'aucun'],
+  nature: ['', 'pro', 'perso', 'inconnue'],
+  rattachee: ['', 'oui', 'non'],
+  fermees: ['', FERMEES_INCLURE],
+};
 
 function formatDate(value: string | null): string {
   if (value === null) return '—';
@@ -88,8 +99,10 @@ export function PersonnesPage() {
 }
 
 function PersonnesContent() {
-  const [filtres, setFiltres] = useState<Filtres>(FILTRES_VIDES);
-  const [search, setSearch] = useState('');
+  // Dans l'adresse : recharger, ou revenir d'une fiche, retrouve les filtres. Le nom cherché n'y est jamais écrit.
+  const { etat, page, filtrer, allerPage } = useEtatListe({ ...FILTRES_VIDES, recherche: '' }, { permis: PERMIS, prives: ['recherche'] });
+  const { statut_lettre, source, nature, rattachee, origine_reseau, fermees, recherche: search } = etat;
+  const filtres: Filtres = { statut_lettre, source, nature, rattachee, origine_reseau, fermees };
   const rechercheDifferee = useAntiRebond(search);
   const [exporting, setExporting] = useState(false);
   const idf = useId();
@@ -107,11 +120,15 @@ function PersonnesContent() {
     },
   });
 
-  const list = useQuery<CursorResponse<LignePersonne>>({
+  // Le serveur rend 50 personnes et un curseur : sans la suite, la 51e était inatteignable.
+  const list = useInfiniteQuery({
     queryKey: ['crm', 'personnes', filtres, rechercheDifferee, reseauActif],
-    queryFn: async () => {
+    initialPageParam: '',
+    getNextPageParam: (derniere: CursorResponse<LignePersonne>) => derniere.meta.next_cursor ?? undefined,
+    queryFn: async ({ pageParam }) => {
       const params = parametres(reseauActif ? filtres : { ...filtres, origine_reseau: '' }, rechercheDifferee);
       params.set('per_page', '50');
+      if (pageParam !== '') params.set('cursor', pageParam);
       return (await api.get<CursorResponse<LignePersonne>>(`/crm/personnes?${params.toString()}`)).data;
     },
     placeholderData: (previous) => previous,
@@ -130,7 +147,13 @@ function PersonnesContent() {
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      toast.success('Export CSV téléchargé');
+      // Absent : export coupé au plafond ou très long ; le nombre n'est alors pas connu, on n'en invente pas.
+      const ecartees = Number(r.headers['x-personnes-ecartees'] ?? 0);
+      toast.success(
+        ecartees > 0
+          ? `Export CSV téléchargé : personnes prospectables seulement. ${ecartees} ${ecartees > 1 ? 'personnes écartées' : 'personne écartée'} (opposition, ou adresse qu’on ne peut pas prospecter).`
+          : 'Export CSV téléchargé : personnes prospectables seulement.',
+      );
     } catch (e) {
       toast.error(messageExport(e, 'Export impossible : droit d’export requis.'));
     } finally {
@@ -138,7 +161,7 @@ function PersonnesContent() {
     }
   }
 
-  const rows = list.data?.data ?? [];
+  const rows = list.data?.pages.flatMap((p) => p.data) ?? [];
   const c = counts.data;
   const chiffre = (n: number | undefined) => <Chiffre valeur={c === undefined ? null : (n ?? 0)} enAttente />;
   const sources = Object.keys(c?.by_source ?? {});
@@ -151,7 +174,7 @@ function PersonnesContent() {
     (list.error !== null && list.data === undefined && refus === null) || (counts.error !== null && counts.data === undefined);
 
   const changer = (cle: keyof Filtres) => (e: ChangeEvent<HTMLSelectElement>) =>
-    setFiltres((f) => ({ ...f, [cle]: e.target.value }));
+    filtrer({ [cle]: e.target.value });
 
   return (
     <div>
@@ -174,7 +197,7 @@ function PersonnesContent() {
           <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <KpiCard label="Abonnés à la newsletter" value={chiffre(c?.by_statut_lettre.abonne)} tone="sky" />
             <KpiCard label="Demandeurs du guide sans abonnement" value={chiffre(c?.by_statut_lettre.aucun)} tone="violet" />
-            <KpiCard label="À rattacher" value={chiffre(c?.non_rattachees)} tone="amber" />
+            <KpiCard label="Sans entreprise" value={chiffre(c?.non_rattachees)} tone="amber" />
             <KpiCard label="Désabonnés" value={chiffre(c?.by_statut_lettre.desabonne)} tone="slate" />
           </div>
 
@@ -185,7 +208,7 @@ function PersonnesContent() {
                   <SearchInput
                     label="Rechercher une personne"
                     value={search}
-                    onChange={setSearch}
+                    onChange={(recherche) => filtrer({ recherche })}
                     placeholder="Adresse, nom…"
                     className="w-64"
                   />
@@ -219,7 +242,7 @@ function PersonnesContent() {
                 <Champ label="Rattachement" htmlFor={`${idf}-rattachement`}>
                   <select value={filtres.rattachee} onChange={changer('rattachee')} id={`${idf}-rattachement`} className={SELECT_CLS}>
                     <option value="">Rattachées ou non</option>
-                    <option value="non">À rattacher</option>
+                    <option value="non">Sans entreprise</option>
                     <option value="oui">Rattachées à une entreprise</option>
                   </select>
                 </Champ>
@@ -239,7 +262,7 @@ function PersonnesContent() {
                   <input
                     type="checkbox"
                     checked={filtres.fermees === FERMEES_INCLURE}
-                    onChange={(e) => setFiltres((f) => ({ ...f, fermees: e.target.checked ? FERMEES_INCLURE : '' }))}
+                    onChange={(e) => filtrer({ fermees: e.target.checked ? FERMEES_INCLURE : '' })}
                     className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
                   />
                   Inclure les fermées
@@ -252,6 +275,8 @@ function PersonnesContent() {
               </Button>
             }
           />
+
+          <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">L’export contient les personnes prospectables seulement.</p>
 
           {refus !== null && (
             <p role="alert" className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950 dark:text-amber-200">
@@ -292,7 +317,8 @@ function PersonnesContent() {
                           </span>
                         ) : (
                           <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-700 dark:bg-amber-950 dark:text-amber-300">
-                            À rattacher
+                            {/* Même règle que la fiche : sans prospection autorisée, le rattachement y est fermé. */}
+                            {p.prospection_autorisee ? 'À rattacher' : 'Sans entreprise'}
                           </span>
                         )}
                       </div>
@@ -307,6 +333,7 @@ function PersonnesContent() {
                     </li>
                   ))}
                 </ul>
+                <AfficherLaSuite liste={list} page={page} allerPage={allerPage} affichees={rows.length} />
               </Card>
             )}
           </div>

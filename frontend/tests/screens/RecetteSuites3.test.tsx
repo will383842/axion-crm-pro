@@ -17,6 +17,7 @@ import { CampagnesPage } from '@/features/envoi/campagnes/CampagnesPage';
 import { ListeManuelleDetailPage } from '@/features/listes/ListeManuelleDetailPage';
 import { retenirListe } from '@/hooks/useEtatListe';
 import { renderScreen } from '../helpers/renderScreen';
+import { repondreDansLaFenetre } from '../helpers/questions';
 import { apiUrl, getJson, http, HttpResponse } from '../msw/handlers';
 
 vi.mock('@/features/socle/produits/useProduits', async (importOriginal) => ({ ...(await importOriginal<object>()), useProduitsVisibles: () => ({ crm: true, envoi: true }) }));
@@ -140,18 +141,17 @@ it('collectes : date prévue affichée ; un double clic sur « Reprendre » n’
   await renderScreen(<CollectesListePage />, {
     path: '/collectes', landingRoutes: ['/collectes/$campaignId'],
     handlers: [OWNER, getJson('/collectes', { data: [{ ...base, id: 1, name: 'ZZ prévue', status: 'scheduled', scheduled_at: '2026-12-28T09:00:00Z', can_resume: false }, { ...base, id: 2, name: 'ZZ en pause', status: 'paused', can_resume: true }] }),
-      http.post(apiUrl('/collectes/2/resume'), async () => { demandes += 1; await new Promise((r) => setTimeout(r, 100)); return HttpResponse.json({}); })],
+      getJson('/collectes/2', { ...base, id: 2, max_companies: 10 }), http.post(apiUrl('/collectes/2/resume'), async () => { demandes += 1; await new Promise((r) => setTimeout(r, 100)); return HttpResponse.json({}); })],
   });
   expect(await screen.findByText(/prévue le 28\/12\/2026/)).toBeInTheDocument();
-  const reprendre = screen.getByRole('button', { name: 'Reprendre' });
-  await userEvent.dblClick(reprendre);
+  await userEvent.click(screen.getByRole('button', { name: 'Reprendre' }));
+  await userEvent.dblClick(await screen.findByRole('button', { name: 'Reprendre la collecte' }));
   await waitFor(() => expect(notes.success).toHaveBeenCalled());
   expect(demandes).toBe(1);
   expect(notes.error).not.toHaveBeenCalled();
 });
 
 it('liste manuelle : vider une page du milieu montre la suite, sans revenir à la page 1', async () => {
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
   let total = 101;
   const { router } = await renderScreen(<ListeManuelleDetailPage />, {
     path: '/listes/$listeId', url: '/listes/7?page=2', landingRoutes: ['/companies', '/companies/$companyId'],
@@ -164,6 +164,7 @@ it('liste manuelle : vider une page du milieu montre la suite, sans revenir à l
   });
   await userEvent.click(await screen.findByLabelText('Cocher ZZ LOT 2'));
   await userEvent.click(screen.getByRole('button', { name: 'Retirer de la liste' }));
+  await repondreDansLaFenetre('Retirer');
   expect(await screen.findByText('ZZ LOT 3')).toBeInTheDocument();
   expect(router.state.location.search).toEqual({ page: 2 });
 });

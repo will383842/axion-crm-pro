@@ -78,11 +78,11 @@ import {
 import { RESERVE_AU_PROPRIETAIRE, useMesPermissions } from '@/lib/permissions';
 import { useProduits } from '@/features/socle/produits/useProduits';
 import { useConsoleFeaturesQuery } from '@/features/crm-console/useConsoleFeatures';
+import { useEtatListe } from '@/hooks/useEtatListe';
 import { api, qualifierErreur } from '@/lib/api';
 import { enteteVersion, estConflitDeVersion } from '@/lib/version';
 import { appliquerDensite, lireDensite, type Densite } from '@/lib/densite';
 import { toast } from 'sonner';
-import { ChangerMotDePasse } from './ChangerMotDePasse';
 import { FileContactReglages } from './FileContactReglages';
 
 interface Workspace {
@@ -143,9 +143,13 @@ function EchecEnregistrement({ erreur }: { erreur: unknown }) {
 }
 
 export function SettingsPage() {
-  const lectureSeule = useMesPermissions().refuse('gererEspace');
+  const mesDroits = useMesPermissions();
+  const lectureSeule = mesDroits.refuse('gererEspace');
   const qc = useQueryClient();
-  const [tab, setTab] = useState<TabKey>('workspace');
+  const { etat, filtrer } = useEtatListe({ onglet: 'workspace' }, { permis: { onglet: TABS.map((t) => t.id) } });
+  // Sans le droit de gérer l'équipe, l'onglet ne mènerait qu'à un refus.
+  const onglets = mesDroits.refuse('gererUtilisateurs') ? TABS.filter((t) => t.id !== 'utilisateurs') : TABS;
+  const tab: TabKey = onglets.find((t) => t.id === etat.onglet)?.id ?? 'workspace';
   // DM1-COM : carte « Envoi : activer depuis la console » seulement quand le serveur
   // annonce les produits de l'espace (`produits` dans `/config/features`) ET qu'Envoi
   // y est absent. Le vrai serveur n'envoie pas encore `produits` : en production, la
@@ -267,7 +271,7 @@ export function SettingsPage() {
       />
 
       <div className="mb-6">
-        <Tabs items={TABS} value={tab} onChange={setTab} />
+        <Tabs items={onglets} value={tab} onChange={(onglet) => { filtrer({ onglet }); }} />
       </div>
 
       {tab === 'workspace' && (
@@ -362,7 +366,25 @@ export function SettingsPage() {
 
       {tab === 'workspace' && <FileContactReglages />}
 
-      {tab === 'compte' && <ChangerMotDePasse />}
+      {tab === 'compte' && (
+        <Card>
+          <CardHeader>
+            <div>
+              <CardEyebrow>Mon compte</CardEyebrow>
+              <CardTitle className="mt-1 text-base">Mot de passe et sécurité</CardTitle>
+            </div>
+          </CardHeader>
+          <p className="mb-4 text-sm text-slate-600 dark:text-slate-300">
+            Changez votre mot de passe, activez la double authentification ou déconnectez vos autres appareils.
+          </p>
+          <Link
+            to="/compte"
+            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+          >
+            <KeyRound className="h-4 w-4" aria-hidden /> Ouvrir Mon compte
+          </Link>
+        </Card>
+      )}
 
       {tab === 'utilisateurs' && (
         <Card>

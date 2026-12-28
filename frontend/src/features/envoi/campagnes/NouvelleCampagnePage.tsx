@@ -5,11 +5,12 @@
  * V2-36f — arrivée depuis la console du site : `?public=apporteurs&origine=console`.
  */
 import { useState } from 'react';
-import { Link, useSearch } from '@tanstack/react-router';
+import { Link, Navigate, useSearch } from '@tanstack/react-router';
 import { Tags } from 'lucide-react';
 import { Button, EmptyState, PageHeader, QueryErrorState, Skeleton } from '@/components/ui';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { estArrivee, rechercheNettoyee } from '@/lib/arrivee-console';
+import { useMesPermissions } from '@/lib/permissions';
 import { Assistant } from '../creation/Assistant';
 import { PorteReseau } from '../creation/PorteReseau';
 import { AUDIENCE_VALIDE, useBrouillon, useCibles } from '../creation/api';
@@ -39,6 +40,8 @@ export function NouvelleCampagnePage() {
   const [lecture, setLecture] = useState(0);
   const brouillon = useBrouillon(idBrouillon, lecture);
 
+  const sansDroit = useMesPermissions().refuse('gererEspace');
+
   const entete = (
     <PageHeader
       title="Nouvelle campagne"
@@ -51,6 +54,14 @@ export function NouvelleCampagnePage() {
     />
   );
 
+  if (sansDroit) {
+    return (
+      <div>
+        {entete}
+        <EmptyState title="Réservé au propriétaire" description="Seul le propriétaire de l’espace peut créer une campagne." action={<Link to="/envoi/campagnes" className="text-sm font-medium text-produit underline">Voir les campagnes</Link>} />
+      </div>
+    );
+  }
   // Une relecture en panne ne ferme pas l'assistant ouvert : sa saisie serait perdue.
   if ((cibles.isError && cibles.data === undefined) || (brouillon.isError && brouillon.data === undefined)) {
     return (
@@ -95,6 +106,11 @@ export function NouvelleCampagnePage() {
         />
       </div>
     );
+  }
+
+  // Déjà validée : l'assistant n'a plus rien à lui faire. Sa fiche porte « Lancer » et, pendant 5 minutes, « Annuler la validation ».
+  if (brouillon.data?.campagne_id) {
+    return <Navigate to="/envoi/campagnes/$campagneId" params={{ campagneId: brouillon.data.campagne_id }} replace />;
   }
 
   const cibleInitiale =

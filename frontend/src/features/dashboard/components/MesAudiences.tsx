@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Card, QueryErrorState, Skeleton } from '@/components/ui';
-import { AUDIENCES_KEY, chargerAudiences } from '@/features/audiences/listeAudiences';
+import { AUDIENCES_KEY, chargerAudiences, libelleMembres } from '@/features/audiences/listeAudiences';
 
 /** Combien d'audiences l'accueil montre (maquette validée par Will, 03/10/2026). */
 export const AUDIENCES_SUR_L_ACCUEIL = 3;
@@ -64,7 +64,7 @@ export function MesAudiences() {
           {audiences.map((a) => {
             const calculee = a.refreshed_at !== null;
             const enCours = Boolean(a.calcul_en_cours_depuis);
-            const membres = a.member_count.toLocaleString('fr-FR');
+            const membres = a.composition ? libelleMembres(a) : a.member_count.toLocaleString('fr-FR');
             return (
               <li key={a.id}>
                 <Link
@@ -73,7 +73,7 @@ export function MesAudiences() {
                   className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-4 py-3 text-slate-900 ring-1 ring-slate-100 transition hover:bg-slate-100"
                   aria-label={
                     calculee
-                      ? `${a.name} : ${membres} membre${a.member_count > 1 ? 's' : ''}`
+                      ? `${a.name} : ${libelleMembres(a)}`
                       : `${a.name} : ${enCours ? 'calcul en cours' : 'nombre pas encore connu'}`
                   }
                 >
@@ -86,7 +86,7 @@ export function MesAudiences() {
         </ul>
       )}
 
-      <p className="text-xs text-slate-500">Mis à jour chaque nuit</p>
+      <p className="text-sm md:text-xs text-slate-500">Mis à jour chaque nuit</p>
     </Card>
   );
 }

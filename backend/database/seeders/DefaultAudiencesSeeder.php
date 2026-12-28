@@ -36,7 +36,7 @@ class DefaultAudiencesSeeder extends Seeder
         $definitions = [
             [
                 'name' => 'Prospects contactables',
-                'description' => 'Entreprises avec au moins un email joignable (hors sites devinés non vérifiés) et prêtes au démarchage.',
+                'description' => 'Entreprises prêtes à être démarchées, avec au moins une adresse e-mail utilisable.',
                 'criteria' => [
                     'all' => [
                         ['field' => AudienceBuilderService::CHAMP_EMAIL_HORS_QUARANTAINE, 'op' => 'eq', 'value' => true],
@@ -47,7 +47,7 @@ class DefaultAudiencesSeeder extends Seeder
             ],
             [
                 'name' => 'Prospects contactables — Île-de-France',
-                'description' => 'Prospects contactables situés en région Île-de-France (code 11).',
+                'description' => 'Les mêmes entreprises, en Île-de-France seulement.',
                 'criteria' => [
                     'all' => [
                         ['field' => AudienceBuilderService::CHAMP_EMAIL_HORS_QUARANTAINE, 'op' => 'eq', 'value' => true],
@@ -59,7 +59,7 @@ class DefaultAudiencesSeeder extends Seeder
             ],
             [
                 'name' => 'Confiance email A (domaine = site)',
-                'description' => 'Contactables dont le meilleur email porte la confiance A (domaine == site web vérifié).',
+                'description' => 'Entreprises dont l’adresse e-mail correspond à leur site web, qui a été vérifié.',
                 'criteria' => [
                     'all' => [
                         ['field' => AudienceBuilderService::CHAMP_EMAIL_HORS_QUARANTAINE, 'op' => 'eq', 'value' => true],

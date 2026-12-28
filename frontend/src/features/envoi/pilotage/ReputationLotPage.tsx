@@ -8,6 +8,8 @@ import { isAxiosError } from 'axios';
 import { useState, type FormEvent } from 'react';
 import { Button, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useMesPermissions } from '@/lib/permissions';
+import { NoteProprietaire } from '../composants/NoteProprietaire';
 import { OngletsSante } from './OngletsSante';
 
 type Valeur = 'bonne' | 'moyenne' | 'mauvaise' | 'inconnue';
@@ -47,12 +49,14 @@ export function ReputationLotPage() {
   });
   const maj = (i: number, p: Partial<Ligne>) => setLignes((ls) => ls.map((l, k) => (k === i ? { ...l, ...p } : l)));
   const envoyer = (e: FormEvent) => { e.preventDefault(); if (pret) saisie.mutate(); };
+  const sansDroit = useMesPermissions().refuse('gererEspace');
   const statut = saisie.isError && isAxiosError(saisie.error) ? saisie.error.response?.status : undefined;
 
   return (
     <div>
       <PageHeader title="Saisie groupée" surTitre="Envoi" subtitle="Réputation de 12 domaines au plus, relevée dans la console du fournisseur. Elle peut freiner les envois, jamais les libérer." />
       <OngletsSante />
+      <NoteProprietaire quoi="Seul le propriétaire de l’espace peut enregistrer un constat." />
       <form onSubmit={envoyer} className="mt-4 space-y-4" aria-label="Saisie groupée de la réputation">
         <label className="block text-sm">Source des constats
           <select className={`${CLASSE_CHAMP} mt-1 max-w-xs`} value={source} onChange={(e) => setSource(e.target.value as Source)}>
@@ -79,7 +83,7 @@ export function ReputationLotPage() {
             ))}</tbody>
           </table>
         </div>
-        <Button type="submit" variant="primary" className="min-h-11 md:min-h-9" loading={saisie.isPending} disabled={!pret}>Enregistrer les constats</Button>
+        <Button type="submit" variant="primary" className="min-h-11 md:min-h-9" loading={saisie.isPending} disabled={!pret || sansDroit}>Enregistrer les constats</Button>
         {saisie.isSuccess ? (
           <p role="status" className="text-sm text-emerald-700">
             {saisie.data.pauses_ouvertes > 0

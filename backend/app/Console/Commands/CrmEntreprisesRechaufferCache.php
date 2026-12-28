@@ -96,6 +96,7 @@ class CrmEntreprisesRechaufferCache extends Command
             'contacts' => static fn () => CompteursHub::rechauffer($espace),
             'fédérations' => static fn () => FederationsController::rechaufferTotal($espace),
             'passages' => static fn () => ScraperRunsController::rechaufferTotal($espace),
+            'états des passages' => static fn () => ScraperRunsController::rechaufferComptes($espace),
             'étiquettes' => static fn () => ChiffreLent::rechaufferOuEchouer(TagsController::cleComptes($espace), $espace, TagsController::COMPTES_FRAIS_S, TagsController::calculComptes($espace)),
             'état des serveurs' => static fn () => $sante->rechauffer($espace),
         ];

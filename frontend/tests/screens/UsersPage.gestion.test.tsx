@@ -32,7 +32,7 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 
@@ -67,14 +67,14 @@ describe('X39-038 — régler et fermer un compte depuis la console', () => {
 
     await screen.findByText(AUTRE.name);
 
-    // Un seul selecteur de role et un seul bouton « Fermer » : ceux de l'AUTRE.
+    // Un seul selecteur de role et un seul bouton « Fermer le compte » : ceux de l'AUTRE.
     expect(screen.getAllByLabelText(/^Rôle de /)).toHaveLength(1);
     expect(screen.getByLabelText(`Rôle de ${AUTRE.name}`)).toBeInTheDocument();
     expect(screen.queryByLabelText(`Rôle de ${MOI.name}`)).not.toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /^Fermer$/ })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /^Fermer le compte de/ })).toHaveLength(1);
   });
 
-  it('changer le rôle appelle PUT /users/{id} avec le rôle choisi', async () => {
+  it('changer le rôle demande CONFIRMATION, puis appelle PUT /users/{id} avec le rôle choisi', async () => {
     const recu: { corps: unknown; url: string }[] = [];
 
     await renderScreen(<UsersPage />, {
@@ -90,7 +90,17 @@ describe('X39-038 — régler et fermer un compte depuis la console', () => {
     });
 
     const selecteur = await screen.findByLabelText(`Rôle de ${AUTRE.name}`);
+    await userEvent.selectOptions(selecteur, 'owner');
+    const fenetre = within(await screen.findByRole('dialog', { name: 'Changer le rôle ?' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Aujourd’hui : Lecteur. Ensuite : Propriétaire (accès total).');
+    expect(screen.getByRole('dialog')).toHaveAccessibleDescription(/autre@exemple\.test/);
+    await userEvent.click(fenetre.getByRole('button', { name: 'Annuler' }));
+    expect(recu).toHaveLength(0);
+    expect(selecteur).toHaveValue('viewer');
+
     await userEvent.selectOptions(selecteur, 'operator');
+    expect(recu).toHaveLength(0);
+    await userEvent.click(await screen.findByRole('button', { name: 'Changer le rôle' }));
 
     await waitFor(() => {
       expect(recu).toHaveLength(1);
@@ -113,13 +123,13 @@ describe('X39-038 — régler et fermer un compte depuis la console', () => {
       ],
     });
 
-    await userEvent.click(await screen.findByRole('button', { name: /^Fermer$/ }));
+    await userEvent.click(await screen.findByRole('button', { name: `Fermer le compte de ${AUTRE.name}` }));
 
     // Le premier clic n'a RIEN ferme : il ouvre une demande de confirmation.
     expect(appels).toBe(0);
     expect(await screen.findByText(/Fermer ce compte \?/i)).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: /Fermer le compte/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Fermer le compte' }));
 
     await waitFor(() => {
       expect(appels).toBe(1);
@@ -140,8 +150,9 @@ describe('Dernier propriétaire : le refus du serveur est dit tel quel', () => {
     await screen.findByText(AUTRE.name);
     if (geste === 'rôle') {
       await userEvent.selectOptions(screen.getByLabelText(`Rôle de ${AUTRE.name}`), 'admin');
+      await userEvent.click(await screen.findByRole('button', { name: 'Changer le rôle' }));
     } else {
-      await userEvent.click(screen.getByRole('button', { name: /^Fermer$/ }));
+      await userEvent.click(screen.getByRole('button', { name: `Fermer le compte de ${AUTRE.name}` }));
       await userEvent.click(await screen.findByRole('button', { name: 'Fermer le compte' }));
     }
     await waitFor(() => expect(erreurs).toHaveBeenCalledWith(PHRASE));

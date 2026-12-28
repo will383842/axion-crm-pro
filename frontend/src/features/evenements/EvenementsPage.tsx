@@ -9,15 +9,19 @@
  *  - Relances à faire : `GET /evenements?relance=a_faire`.
  */
 import { useQuery } from "@tanstack/react-query";
-import { Link, useSearch } from "@tanstack/react-router";
-import { useState } from "react";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 
 import { CalendarDays } from "lucide-react";
+import { Chiffre } from "@/components/ui/Chiffre";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { flechesOnglets } from "@/components/ui/flechesOnglets";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { QueryErrorState } from "@/components/ui/QueryErrorState";
+import { useAntiRebond } from "@/hooks/useAntiRebond";
+import { useEtatListe, usePageBornee } from "@/hooks/useEtatListe";
+import { useAttente } from "@/hooks/useAttente";
 import { api } from "@/lib/api";
+import { refuserDegrade, relireSiBesoin, totalARelire, type MetaDatee } from "@/lib/lecture";
 
 import { Pastille } from "./Pastille";
 import {
@@ -80,7 +84,7 @@ function Select(props: {
       <select
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}
-        className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-800"
+        className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-base md:text-sm text-slate-800"
       >
         {props.tous !== undefined && <option value="">{props.tous}</option>}
         {props.options.map((o) => (
@@ -188,13 +192,16 @@ function TableEvenements({ rows }: { rows: EvenementResume[] }) {
 function Pagination({
   page,
   total,
+  suite = false,
   onPage,
 }: {
   page: number;
-  total: number;
+  /** `null` : pas encore compté ; `suite` dit alors s'il y a une page d'après. */
+  total: number | null;
+  suite?: boolean;
   onPage: (p: number) => void;
 }) {
-  const pages = Math.max(1, Math.ceil(total / PAR_PAGE));
+  const pages = total === null ? null : Math.max(1, Math.ceil(total / PAR_PAGE));
   return (
     <div className="mt-4 flex items-center gap-2">
       <button
@@ -206,11 +213,11 @@ function Pagination({
         Précédent
       </button>
       <span className="text-sm text-slate-600">
-        Page {page} / {pages}
+        Page {page}{pages === null ? null : <> / {pages}</>}
       </span>
       <button
         type="button"
-        disabled={page >= pages}
+        disabled={pages === null ? !suite : page >= pages}
         onClick={() => onPage(page + 1)}
         className="rounded-md border border-slate-300 px-3 py-1.5 text-sm disabled:opacity-40"
       >
@@ -220,25 +227,20 @@ function Pagination({
   );
 }
 
-function OngletEvenements({ relancesSeulement }: { relancesSeulement: boolean }) {
-  const [periode, setPeriode] = useState(relancesSeulement ? "" : "a_venir");
-  const [region, setRegion] = useState("");
-  const [type, setType] = useState("");
-  const [participation, setParticipation] = useState("");
-  const [intervention, setIntervention] = useState("");
-  const [appel, setAppel] = useState("");
-  const [q, setQ] = useState("");
-  const [page, setPage] = useState(1);
+const codes = (options: Option[], ...plus: string[]) => [...plus, ...options.map((o) => o.value)];
+const PERMIS_EVENEMENTS = {
+  periode: codes(PERIODES, ""), region: codes(REGIONS, ""), type: codes(TYPES, ""), participation: codes(PARTICIPATIONS, ""),
+  intervention: codes(INTERVENTIONS, ""), appel_intervenants: codes(APPELS, ""),
+};
 
-  const filtres = {
-    periode,
-    region,
-    type,
-    participation,
-    intervention,
-    appel_intervenants: appel,
-    q,
-  };
+function OngletEvenements({ relancesSeulement }: { relancesSeulement: boolean }) {
+  // Filtres et page dans l'adresse : ouvrir une fiche puis revenir ne perd rien. Changer un filtre ramène en page 1.
+  const { etat, page, filtrer, allerPage } = useEtatListe(
+    { periode: relancesSeulement ? "" : "a_venir", region: "", type: "", participation: "", intervention: "", appel_intervenants: "", q: "" },
+    { permis: PERMIS_EVENEMENTS, ...(relancesSeulement ? { avec: { onglet: "relances" } } : {}) },
+  );
+  const { periode, region, type, participation, intervention, appel_intervenants: appel, q } = etat;
+  const filtres = { periode, region, type, participation, intervention, appel_intervenants: appel, q: useAntiRebond(q) };
 
   const { data, error, refetch, isLoading, isError } = useQuery({
     queryKey: ["evenements", relancesSeulement, filtres, page],
@@ -252,49 +254,45 @@ function OngletEvenements({ relancesSeulement }: { relancesSeulement: boolean })
     },
   });
 
-  // Tout changement de filtre ramène en page 1 : sinon on reste sur une page
-  // vide qui se lit comme « aucun résultat ».
-  const avec = (setter: (v: string) => void) => (v: string) => {
-    setter(v);
-    setPage(1);
-  };
+  const poser = (cle: keyof typeof filtres) => (v: string) => filtrer({ [cle]: v });
 
   const rows = data?.data ?? [];
   const total = data?.meta.total ?? 0;
+  usePageBornee(page, data === undefined ? undefined : Math.ceil(total / PAR_PAGE), allerPage);
 
   return (
     <>
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-7">
         {!relancesSeulement && (
-          <Select label="Période" value={periode} options={PERIODES} onChange={avec(setPeriode)} />
+          <Select label="Période" value={periode} options={PERIODES} onChange={poser("periode")} />
         )}
-        <Select label="Région" value={region} options={REGIONS} onChange={avec(setRegion)} />
+        <Select label="Région" value={region} options={REGIONS} onChange={poser("region")} />
         <Select
           label="Type"
           value={type}
           options={TYPES}
-          onChange={avec(setType)}
+          onChange={poser("type")}
           tous="Tous types"
         />
         <Select
           label="Ma participation"
           value={participation}
           options={PARTICIPATIONS}
-          onChange={avec(setParticipation)}
+          onChange={poser("participation")}
           tous="Toutes"
         />
         <Select
           label="Intervention"
           value={intervention}
           options={INTERVENTIONS}
-          onChange={avec(setIntervention)}
+          onChange={poser("intervention")}
           tous="Toutes"
         />
         <Select
           label="Appel à intervenants"
           value={appel}
           options={APPELS}
-          onChange={avec(setAppel)}
+          onChange={poser("appel_intervenants")}
           tous="Tous"
         />
         <label className="flex flex-col gap-1 text-xs font-medium text-slate-600">
@@ -302,9 +300,9 @@ function OngletEvenements({ relancesSeulement }: { relancesSeulement: boolean })
           <input
             type="search"
             value={q}
-            onChange={(e) => avec(setQ)(e.target.value)}
+            onChange={(e) => poser("q")(e.target.value)}
             placeholder="Nom, ville, organisateur"
-            className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+            className="rounded-md border border-slate-300 px-2 py-1.5 text-base md:text-sm"
           />
         </label>
       </div>
@@ -317,7 +315,7 @@ function OngletEvenements({ relancesSeulement }: { relancesSeulement: boolean })
             {total} événement{total > 1 ? "s" : ""}
           </p>
           <TableEvenements rows={rows} />
-          <Pagination page={page} total={total} onPage={setPage} />
+          <Pagination page={page} total={total} onPage={allerPage} />
         </>
       )}
     </>
@@ -334,8 +332,8 @@ type Entreprise = {
 };
 
 function OngletOrganisateurs() {
-  const [nature, setNature] = useState("");
-  const [page, setPage] = useState(1);
+  const { etat, page, filtrer, allerPage } = useEtatListe({ nature: "" }, { permis: { nature: NATURES.map((n) => n.value) }, avec: { onglet: "organisateurs" } });
+  const { nature } = etat;
 
   const { data, error, refetch, isLoading, isError } = useQuery({
     queryKey: ["organisateurs-evenements", nature, page],
@@ -346,16 +344,20 @@ function OngletOrganisateurs() {
         per_page: String(PAR_PAGE),
         ...(nature ? { "filter[entity_nature]": nature } : {}),
       });
-      return (
-        await api.get<{ data: Entreprise[]; meta?: { total?: number } }>(
+      return refuserDegrade((
+        await api.get<{ data: Entreprise[]; meta?: MetaDatee & { suite?: boolean } }>(
           `/companies?${params.toString()}`,
         )
-      ).data;
+      ).data);
     },
+    refetchInterval: (q) => relireSiBesoin(q, totalARelire(q.state.data?.meta)),
   });
 
   const rows = data?.data ?? [];
-  const total = data?.meta?.total ?? rows.length;
+  // Pas encore compté par le serveur : inconnu, et non le nombre de lignes reçues.
+  const total = data?.meta?.total ?? null;
+  const totalAttendu = useAttente(["organisateurs-evenements", nature, page]);
+  usePageBornee(page, total === null ? undefined : Math.ceil(total / PAR_PAGE), allerPage);
 
   return (
     <>
@@ -371,10 +373,7 @@ function OngletOrganisateurs() {
             type="button"
             role="tab"
             aria-selected={nature === n.value}
-            onClick={() => {
-              setNature(n.value);
-              setPage(1);
-            }}
+            onClick={() => filtrer({ nature: n.value })}
             className={
               nature === n.value
                 ? "rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white"
@@ -391,7 +390,7 @@ function OngletOrganisateurs() {
       {!isLoading && !isError && (
         <>
           <p className="mb-3 text-sm text-slate-600">
-            {total} organisateur{total > 1 ? "s" : ""}
+            <Chiffre valeur={total} enAttente={totalAttendu} /> organisateur{total !== null && total <= 1 ? "" : "s"}
           </p>
           {rows.length === 0 ? (
             // Finitions P2 — l'état vide est un bloc `EmptyState`, comme partout.
@@ -449,7 +448,7 @@ function OngletOrganisateurs() {
             </table>
           </div>
           )}
-          <Pagination page={page} total={total} onPage={setPage} />
+          <Pagination page={page} total={total} suite={data?.meta?.suite === true} onPage={allerPage} />
         </>
       )}
     </>
@@ -469,7 +468,8 @@ function ongletDeLAdresse(recherche: Record<string, unknown>): Onglet {
 
 export function EvenementsPage() {
   const recherche: Record<string, unknown> = useSearch({ strict: false });
-  const [onglet, setOnglet] = useState<Onglet>(() => ongletDeLAdresse(recherche));
+  const navigate = useNavigate();
+  const onglet = ongletDeLAdresse(recherche);
 
   return (
     <div>
@@ -490,7 +490,8 @@ export function EvenementsPage() {
             type="button"
             role="tab"
             aria-selected={onglet === o.value}
-            onClick={() => setOnglet(o.value)}
+            // L'onglet va dans l'adresse (il survit au rechargement) ; les filtres d'un onglet ne valent pas pour l'autre.
+            onClick={() => { if (o.value !== onglet) void navigate({ to: "/evenements", search: (o.value === "evenements" ? {} : { onglet: o.value }) as never, replace: true }); }}
             className={
               onglet === o.value
                 ? "border-b-2 border-slate-900 px-3 py-2 text-sm font-medium text-slate-900"

@@ -72,6 +72,12 @@ class LaunchZoneScrapingJob implements ShouldQueue
     /** Zone interrompue par une pause puis reprise : résultats déjà traités, à passer. Propriété DÉCLARÉE, comme `$depart`. */
     public int $dejaTraitees = 0;
 
+    /** « Relancer » a déjà créé la ligne de ce passage : la tâche la remplit, au lieu d'en écrire une seconde. */
+    public ?int $passageId = null;
+
+    /** Zone relancée : elle a déjà été comptée une fois dans les passages finis de sa collecte. */
+    public bool $relance = false;
+
     public function __construct(
         public readonly string $workspaceId,
         public readonly string $department,
@@ -137,13 +143,15 @@ class LaunchZoneScrapingJob implements ShouldQueue
                 ]);
                 if ($motif === EtapesCollecte::MOTIF_PAUSE) {
                     $this->reporter();
+                } else {
+                    $this->ligneOuverte()?->update(['status' => 'cancelled', 'finished_at' => now(), 'error' => 'Collecte arrêtée avant ce passage.']);
                 }
 
                 return;
             }
         }
 
-        $run = ScraperRun::create([
+        $run = $this->ouvrirPassage([
             'workspace_id' => $this->workspaceId,
             'campaign_id' => $this->campaignId,
             'source' => $this->source,
@@ -156,8 +164,12 @@ class LaunchZoneScrapingJob implements ShouldQueue
                 'naf' => $this->naf,
                 'limit' => $this->limit,
                 'source' => $this->source,
-            ],
+                'enrich' => $this->enrich,
+            ] + ($this->relance ? ['relance' => true] : []),
         ]);
+        if ($run === null) {
+            return;
+        }
 
         $companiesCreated = 0;
         $companiesFound = 0;
@@ -262,7 +274,7 @@ class LaunchZoneScrapingJob implements ShouldQueue
             ]);
 
             // Interrompue par une pause : la zone n'est pas finie, elle repartira. Son passage ne compte donc pas encore.
-            $finie = $motifArret === EtapesCollecte::MOTIF_PAUSE ? 0 : 1;
+            $finie = $motifArret === EtapesCollecte::MOTIF_PAUSE || $this->relance ? 0 : 1;
             if ($this->campaignId !== null && $companiesCreated > 0) {
                 DB::table('scraping_campaigns')
                     ->where('id', $this->campaignId)
@@ -296,7 +308,7 @@ class LaunchZoneScrapingJob implements ShouldQueue
                 DB::table('scraping_campaigns')
                     ->where('id', $this->campaignId)
                     ->update([
-                        'runs_completed' => DB::raw('runs_completed + 1'),
+                        'runs_completed' => DB::raw('runs_completed + ' . ($this->relance ? 0 : 1)),
                         'updated_at' => now(),
                     ]);
             }
@@ -311,7 +323,7 @@ class LaunchZoneScrapingJob implements ShouldQueue
     /** L'heure de cette zone tombe pendant une pause : un relevé la garde, « Reprendre » la remet en file (`EtapesCollecte`). */
     private function reporter(): void
     {
-        $this->repartirSiReprise(ScraperRun::create([
+        $releve = [
             'workspace_id' => $this->workspaceId,
             'campaign_id' => $this->campaignId,
             'source' => $this->source,
@@ -322,9 +334,37 @@ class LaunchZoneScrapingJob implements ShouldQueue
             'request_payload' => [
                 'type' => 'campaign', 'campaign_id' => $this->campaignId, 'department' => $this->department,
                 'naf' => $this->naf, 'limit' => $this->limit, 'source' => $this->source,
-            ],
+            ] + ($this->relance ? ['relance' => true] : []),
             'response_payload' => ['motif_arret' => EtapesCollecte::MOTIF_PAUSE, 'reprendre_a' => $this->dejaTraitees],
-        ]));
+        ];
+        $ligne = $this->ligneOuverte();
+        if ($ligne === null && $this->passageId !== null) {
+            return; // annulée à la main avant de partir
+        }
+        $ligne?->update($releve);
+        $this->repartirSiReprise($ligne ?? ScraperRun::create($releve));
+    }
+
+    /**
+     * La ligne de ce passage : celle que « Relancer » a créée, sinon une nouvelle. `null` : elle a été annulée, ou finie, entre-temps.
+     *
+     * @param  array<string, mixed>  $valeurs
+     */
+    private function ouvrirPassage(array $valeurs): ?ScraperRun
+    {
+        if ($this->passageId === null) {
+            return ScraperRun::create($valeurs);
+        }
+        $ligne = $this->ligneOuverte();
+        $ligne?->update($valeurs + ['finished_at' => null, 'error' => null]);
+
+        return $ligne;
+    }
+
+    /** « En échec » compris : la seconde tentative de la tâche reprend la même ligne. */
+    private function ligneOuverte(): ?ScraperRun
+    {
+        return $this->passageId === null ? null : ScraperRun::query()->whereKey($this->passageId)->whereIn('status', ['pending', 'running', 'failed'])->first();
     }
 
     /** « Reprendre » a pu passer entre la lecture de la pause et l'écriture du relevé : personne d'autre ne le verrait. */

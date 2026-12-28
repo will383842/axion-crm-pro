@@ -368,8 +368,8 @@ test('aucun sondage SMTP : ni la commande ni ses classes ne parlent a un serveur
         glob(app_path('Crm/Emails/*.php')) ?: [],
         glob(app_path('Crm/Emails/Dns/*.php')) ?: [],
     );
-    // TÉMOIN de couverture : les neuf fichiers sont bien lus.
-    expect(count($fichiers))->toBe(9);
+    // TÉMOIN de couverture : les dix fichiers sont bien lus (+ AdresseConstruite.php).
+    expect(count($fichiers))->toBe(10);
     foreach ($fichiers as $f) {
         // Le CODE seul : les commentaires, eux, ont le droit d'expliquer
         // pourquoi on ne sonde pas (« pas de RCPT TO »).

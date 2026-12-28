@@ -2,7 +2,7 @@
 import { api } from '@/lib/api';
 import { isAxiosError } from 'axios';
 
-export interface Filtres {
+export type Filtres = {
   famille: string;
   detail: string;
   reseau: string;
@@ -10,7 +10,7 @@ export interface Filtres {
   oppose: 'tous' | 'oui' | 'non';
   du: string;
   au: string;
-}
+};
 export const FILTRES_VIDES: Filtres = { famille: '', detail: '', reseau: '', mot: '', oppose: 'tous', du: '', au: '' };
 
 export const filtresActifs = (f: Filtres): boolean => Object.keys(parametres(f)).length > 0;

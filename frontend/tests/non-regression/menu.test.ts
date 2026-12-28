@@ -16,6 +16,9 @@
  * Filet modifié : pourquoi — V1-34 : « /scraper-runs » (Passages) devient « /collecte/passages », et V1-32 ajoute « /collecte »
  * (Vue d’ensemble). L’ancienne adresse redirige (testée). Voulu.
  *
+ * Filet modifié : pourquoi — un seul écran Médias (décision du responsable du projet, 28/12/2026) : l’entrée « /media » devient
+ * « /medias », qui contient tout ; l’ancienne adresse redirige avec ses filtres (testée). Voulu.
+ *
  * Retirer ou renommer une entrée fait rougir ; en AJOUTER est permis (le lot
  * DM0-COQ ajoutera le sélecteur de produit sans toucher aux entrées du CRM).
  */
@@ -38,7 +41,7 @@ const ENTREES_ATTENDUES: [string, string][] = [
   ['/evenements', 'Événements'], ['/federations', 'Fédérations et ordres'],
   ['/journalists', 'Journalistes'], ['/listes', 'Listes'],
   ['/llm/proxy-providers', 'Serveurs relais'], ['/llm/rotations', 'Rotation des accès'],
-  ['/llm/router', 'Moteurs d’IA'], ['/media', 'Médias'], ['/presse/envois', 'Envois et retombées'],
+  ['/llm/router', 'Moteurs d’IA'], ['/medias', 'Médias'], ['/presse/envois', 'Envois et retombées'],
   ['/rgpd/ai-act', 'Registre de l’IA'], ['/rgpd/requests', 'Demandes RGPD'],
   ['/collecte', 'Vue d’ensemble'], ['/collecte/passages', 'Passages'], ['/settings', 'Paramètres'], ['/tags', 'Étiquettes'],
   ['/users', 'Utilisateurs'],

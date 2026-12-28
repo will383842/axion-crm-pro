@@ -95,7 +95,7 @@ test.describe('Navigation smoke', () => {
 
   test('page médias : se charge sans erreur', async ({ page }) => {
     await page.goto('/media');
-    await expect(page.getByRole('heading', { name: 'Médias', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Médias', exact: true })).toBeVisible();
   });
 
   // CRM2-01 — menu à deux niveaux : « Ciblage » n'existe plus, les listes vivent sous « Ma base ».

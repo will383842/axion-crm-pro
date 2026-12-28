@@ -4,6 +4,7 @@ namespace App\Crm\Scraping;
 
 use App\Crm\Contacts\MetadonneesContact;
 use App\Crm\Doublons\FusionFiches;
+use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Identite\CleDePersonne;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\GardeCoordonnees;
@@ -678,6 +679,12 @@ final class ScrapedRecordIngestService
             }
 
             return $emailRejete ? 'created_bad_mx' : 'created';
+        }
+
+        // L'adresse construite de cette personne vient d'être LUE par une collecte : elle ne l'est plus. À part, comme la clé ci-dessous :
+        // l'adresse ne change pas, le bilan non plus.
+        if ($email !== null && ! $emailRejete && trim((string) ($existing->email_pattern ?? '')) !== '') {
+            AdresseConstruite::lue(DB::table('contacts')->where('id', $existing->id), $email);
         }
 
         // A05-001 — RATTRAPAGE DE LA CLÉ sur une fiche déjà là qui n'en portait

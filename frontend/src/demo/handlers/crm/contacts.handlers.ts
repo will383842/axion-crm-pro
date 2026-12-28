@@ -105,6 +105,7 @@ function companyDeLaListe(o: Orga, contacts: FicheContact[]): HubCompany {
     email_generic: e?.email_generic ?? null,
     updated_at: e?.enriched_at ?? e?.created_at ?? null,
     tags: e?.etiquettes ?? [],
+    etiquettes: demoDb.etiquettes.filtrer((t) => (e?.etiquettes ?? []).includes(t.slug)).map(({ slug, name }) => ({ slug, name })),
     contacts: contacts.map((c) => ({
       id: c.id,
       first_name: c.first_name,
@@ -159,7 +160,11 @@ export function listeHub(url: URL): HubCompany[] {
       if (prospection === 'pending') return !enrichie;
       return false;
     })
-    .map(({ orga, contacts }) => companyDeLaListe(orga, contacts));
+    // Comme le serveur : les personnes qui répondent à la recherche passent en tête de leur entreprise.
+    .map(({ orga, contacts }) => {
+      const repond = (c: FicheContact) => q !== '' && normaliser(`${nomComplet(c)} ${c.email}`).includes(q);
+      return companyDeLaListe(orga, [...contacts.filter(repond), ...contacts.filter((c) => !repond(c))]);
+    });
 }
 
 function compteursHub(): CountsResponse {
@@ -367,7 +372,7 @@ function erreurValidation(details: Record<string, string[]>): Response {
 function validerSaisie(c: Partial<Saisie>): Record<string, string[]> {
   const e: Record<string, string[]> = {};
   if (!c.last_name?.trim()) e['last_name'] = ['Le nom est obligatoire.'];
-  if (!c.email?.trim() || !RE_EMAIL.test(c.email.trim())) e['email'] = ['Indiquez une adresse e-mail valide.'];
+  if (c.email?.trim() && !RE_EMAIL.test(c.email.trim())) e['email'] = ['Indiquez une adresse e-mail valide.'];
   if (!c.provenance?.trim()) e['provenance'] = ['La provenance est obligatoire : d’où vient cette personne ?'];
   return e;
 }

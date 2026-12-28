@@ -4,7 +4,7 @@
  */
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { Archive, Mail, Sparkles } from 'lucide-react';
+import { Archive, Mail } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton, StatusPill, useConfirmeParRelecture, useFermetureRetenue } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
@@ -13,12 +13,10 @@ import { messageErreur } from '../infrastructure/composants/format';
 import { OngletsCampagnes } from '../campagnes/OngletsCampagnes';
 import { aCorriger, useGestesMessages, useMessagesTypes } from '../creation/api';
 import { StatutMessage } from './composants/StatutMessage';
-import { SuggestionIA } from './composants/SuggestionIA';
 
 export function MessagesTypesPage() {
   const produit = useProduitCourant();
   const [archives, setArchives] = useState(false);
-  const [suggestion, setSuggestion] = useState(false);
   const messages = useMessagesTypes(archives);
   const { archiver } = useGestesMessages();
   const [aArchiver, setAArchiver] = useState<{ id: string; nom: string } | null>(null);
@@ -32,9 +30,6 @@ export function MessagesTypesPage() {
 
   const actions = (
     <>
-      <Button variant="secondary" iconLeft={<Sparkles className="h-4 w-4" aria-hidden />} onClick={() => { setSuggestion(true); }}>
-        Brouillon par l’IA
-      </Button>
       <Link
         to="/envoi/campagnes/messages/$messageId"
         params={{ messageId: 'nouveau' }}
@@ -61,7 +56,6 @@ export function MessagesTypesPage() {
       />
       <OngletsCampagnes />
       <div className="mt-4">
-        <SuggestionIA ouverte={suggestion} onFermer={() => { setSuggestion(false); void messages.refetch(); }} />
 
         {messages.isError ? (
           <QueryErrorState error={messages.error} contexte="les messages types" onRetry={() => { void messages.refetch(); }} />
@@ -121,9 +115,10 @@ export function MessagesTypesPage() {
                       Ouvrir
                     </Link>
                     {m.statut === 'archive' ? (
-                      <span className="max-w-48 self-center text-xs text-slate-600">Archivé : ne peut pas être rétabli pour l’instant.</span>
+                      <span className="max-w-48 self-center text-xs text-slate-600">Archivé. Pour le réutiliser : ouvrir, puis « Créer une copie ».</span>
                     ) : (
                       <Button
+                        droit="gererEspace"
                         variant="ghost"
                         aria-label={`Archiver ${m.nom}`}
                         iconLeft={<Archive className="h-4 w-4" aria-hidden />}
@@ -161,7 +156,7 @@ export function MessagesTypesPage() {
         }
       >
         <p className="text-sm text-slate-700">
-          <strong className="font-semibold text-slate-900">{aArchiver?.nom}</strong> ne servira plus dans les nouvelles campagnes. L’archivage ne peut pas être annulé pour l’instant.
+          <strong className="font-semibold text-slate-900">{aArchiver?.nom}</strong> ne servira plus dans les nouvelles campagnes. L’archivage ne peut pas être annulé.
         </p>
         {archiver.isError ? <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{reponsePerdue(archiver.error) ? `${GESTE_PERDU} Si le message est encore dans la liste, recommencez.` : messageErreur(archiver.error, 'L’archivage n’a pas abouti. Rien n’a changé : réessayez dans un instant.')}</p> : null}
         {retenue.avis}

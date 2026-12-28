@@ -7,6 +7,8 @@ import { useRef, useState, type FormEvent } from 'react';
 import { isAxiosError } from 'axios';
 import { Button, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useMesPermissions } from '@/lib/permissions';
+import { NoteProprietaire } from '../composants/NoteProprietaire';
 import type { components } from '@/features/envoi/api/reputation';
 import { OngletsSante } from './OngletsSante';
 import { Chargement, Panne, Vide } from './composants/Etats';
@@ -52,6 +54,7 @@ export function ReputationPage() {
   const constats = requete.data;
   const pret = source !== '' && ressource.trim().length >= 3 && preuve.trim().length >= 10;
   const envoyer = (e: FormEvent) => { e.preventDefault(); if (pret) saisie.mutate(); };
+  const sansDroit = useMesPermissions().refuse('gererEspace');
   const statut = saisie.isError && isAxiosError(saisie.error) ? saisie.error.response?.status : undefined;
 
   return (
@@ -74,6 +77,7 @@ export function ReputationPage() {
                 </table>
               </div>
             )}
+            <NoteProprietaire quoi="Seul le propriétaire de l’espace peut enregistrer un constat." />
             <form onSubmit={envoyer} className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4" aria-label="Saisir un constat">
               <label className="text-sm">Source
                 <select className="mt-1 block min-h-11 rounded-lg border border-slate-300 px-2 md:min-h-9" value={source} onChange={(e) => setSource(e.target.value as Source | '')}>
@@ -97,7 +101,7 @@ export function ReputationPage() {
               <label className="w-full text-sm">Ce qui a été lu dans la console (10 à 500 caractères, sans adresse e-mail)
                 <textarea className="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1" rows={2} value={preuve} onChange={(e) => setPreuve(e.target.value)} maxLength={500} />
               </label>
-              <Button type="submit" variant="primary" className="min-h-11 md:min-h-9" loading={saisie.isPending} disabled={!pret}>Enregistrer la réputation</Button>
+              <Button type="submit" variant="primary" className="min-h-11 md:min-h-9" loading={saisie.isPending} disabled={!pret || sansDroit}>Enregistrer la réputation</Button>
             </form>
             {saisie.isSuccess ? <p role="status" className="text-sm text-emerald-700">Réputation enregistrée. Elle peut freiner les envois, jamais les libérer.</p> : null}
             {saisie.isError ? <p role="alert" className="text-sm text-red-700">{statut === 403 ? 'Seul le propriétaire peut saisir une réputation.' : statut === 422 ? 'Constat refusé : vérifiez la ressource et la preuve (aucune adresse e-mail).' : 'Enregistrement impossible. Réessayez dans un instant.'}</p> : null}

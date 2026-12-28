@@ -118,9 +118,12 @@ final class DepotSequences
                 min(prochaine_echeance) FILTER (WHERE statut = 'active') AS prochain")->first() ?? throw new \LogicException('Agrégat sans ligne.');
         $enPause = $this->enPause($ws, (string) $s->id);
         $total = (int) $c->total;
+        // La campagne pilote sa séquence : c'est son statut que l'écran montre, et c'est elle qu'on reprend.
+        $campagne = ($s->campagne_id ?? null) === null ? null : DB::table('envoi_campagnes')->where('workspace_id', $ws)->where('id', $s->campagne_id)->first(['id', 'nom', 'statut']);
 
         return [
             'id' => (string) $s->id, 'nom' => (string) $s->nom,
+            'campagne' => $campagne === null ? null : ['id' => (string) $campagne->id, 'nom' => (string) $campagne->nom, 'statut' => (string) $campagne->statut],
             'statut' => $enPause ? 'en_pause' : ($total > 0 && (int) $c->en_cours === 0 ? 'terminee' : 'active'),
             'motif_pause' => $enPause ? 'manuelle' : null,
             'reservee_aux_temoins' => $temoins,

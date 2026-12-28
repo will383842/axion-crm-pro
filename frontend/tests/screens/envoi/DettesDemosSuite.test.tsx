@@ -137,7 +137,7 @@ describe('Réglages d’envoi : chiffres et chargement (#400 M3, M5)', () => {
     const liens = screen.getAllByRole('link');
     const alertes = liens.find((l) => /Alertes et avis/.test(l.textContent ?? '') && /règle/.test(l.textContent ?? ''));
     expect(alertes).toBeDefined();
-    expect(alertes).toHaveTextContent(/\d+ règle\(s\) d’alerte active\(s\)/);
+    expect(alertes).toHaveTextContent(/\d+ règles d’alerte actives/);
     const prudence = liens.find((l) => /Règles de prudence et horaires/.test(l.textContent ?? ''))!;
     expect(prudence).not.toHaveTextContent(/alerte/i);
   });

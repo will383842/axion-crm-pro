@@ -54,6 +54,31 @@ final class MesTaches
     }
 
     /**
+     * LE calcul de « combien de tâches » : l'accueil et « Mes tâches » lisent ces nombres, aucun des deux ne recompte.
+     * `a_faire` = en retard + aujourd'hui (jour de Paris) ; une tâche sans échéance est à faire aujourd'hui, comme dans la liste.
+     * Même filtre que `liste()`, sans sa limite de 500 lignes, et servi par le même index `idx_activities_taches`.
+     *
+     * @return array{a_faire: int, aujourdhui: int, en_retard: int}
+     */
+    public static function compteurs(string $workspaceId, string $userId, CarbonImmutable $maintenant): array
+    {
+        $minuit = $maintenant->setTimezone(self::FUSEAU)->startOfDay();
+        $l = DB::selectOne(
+            "SELECT count(*) FILTER (WHERE a.due_at < :debut) AS en_retard,
+                    count(*) FILTER (WHERE a.due_at IS NULL OR a.due_at >= :debut2) AS aujourdhui
+             FROM activities a
+             WHERE a.workspace_id = :ws AND a.kind = 'task'
+               AND (a.user_id = :moi OR a.user_id IS NULL)
+               AND a.done_at IS NULL AND (a.due_at IS NULL OR a.due_at < :demain)",
+            ['debut' => self::ts($minuit), 'debut2' => self::ts($minuit), 'demain' => self::ts($minuit->addDay()), 'ws' => $workspaceId, 'moi' => $userId],
+        );
+        $retard = (int) ($l->en_retard ?? 0);
+        $jour = (int) ($l->aujourdhui ?? 0);
+
+        return ['a_faire' => $retard + $jour, 'aujourdhui' => $jour, 'en_retard' => $retard];
+    }
+
+    /**
      * Crée la tâche (ou relit celle du même geste dans la même minute).
      *
      * @return array{tache: array<string,mixed>|null, creee: bool}

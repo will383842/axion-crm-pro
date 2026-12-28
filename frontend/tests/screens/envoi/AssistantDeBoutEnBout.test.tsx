@@ -94,7 +94,7 @@ describe('assistant de bout en bout', () => {
     await user.click(frise('Message'));
     await user.selectOptions(await screen.findByLabelText('Message 1'), M3); // M2 est déjà la relance : même texte, donc grisé
     await user.click(frise('Quand'));
-    await user.click(await screen.findByRole('button', { name: 'Dès la validation' }));
+    await user.click(await screen.findByRole('button', { name: 'Au clic sur « Lancer »' }));
     await user.click(frise('Vérification'));
     await surEtape('Vérification');
 
@@ -108,7 +108,7 @@ describe('assistant de bout en bout', () => {
     await ouvrir({ url: `${CHEMIN}?brouillon=${id}` });
     await user.click(frise('Quand'));
     expect(await screen.findByLabelText('Fenêtre d’envoi')).toHaveValue('10-16');
-    expect(screen.getByRole('button', { name: 'Dès la validation' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Au clic sur « Lancer »' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('date, heure et fenêtre de départ relues telles quelles à la réouverture', async () => {

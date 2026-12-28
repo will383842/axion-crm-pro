@@ -15,8 +15,6 @@ import { CampagneSuiviPage } from '@/features/envoi/campagnes/CampagneSuiviPage'
 import { NouvelleCampagnePage } from '@/features/envoi/campagnes/NouvelleCampagnePage';
 import { MessagesTypesPage } from '@/features/envoi/messages/MessagesTypesPage';
 import { SequencesPage } from '@/features/envoi/sequences/SequencesPage';
-import { TestMessage } from '@/features/envoi/messages/composants/TestMessage';
-import { SuggestionIA } from '@/features/envoi/messages/composants/SuggestionIA';
 import { FormulaireReponse } from '@/features/envoi/reponses/composants/FormulaireReponse';
 import { ETAT_LIBELLE } from '@/features/envoi/campagnes/composants/libelles';
 import { libelleAvancement, ETAPE_SUIVANTE } from '@/features/envoi/pilotage/feuVertLibelles';
@@ -27,8 +25,6 @@ import { api } from '@/lib/api';
 import { renderScreen } from '../../helpers/renderScreen';
 
 const MOTIF = 'Motif du serveur : un test est déjà en cours.';
-const refus = (methode: 'post', chemin: string, statut = 409) =>
-  http[methode](`*${chemin}`, () => HttpResponse.json({ message: MOTIF }, { status: statut }));
 
 beforeEach(() => {
   demoDb.reinitialiser();
@@ -119,30 +115,6 @@ describe('(1) brouillon rouvrable', () => {
 });
 
 describe('(2) vrai motif du serveur', () => {
-  it('TestMessage affiche le message du serveur', async () => {
-    const onEnvoye = vi.fn();
-    await renderScreen(<TestMessage ouvert onFermer={() => undefined} objet="o" objetB={null} corps="c" onEnvoye={onEnvoye} />, {
-      handlers: [refus('post', '/envoi/messages/test'), ...handlersCreation],
-    });
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Envoyer le test' }));
-    await waitFor(() => expect(onEnvoye).toHaveBeenCalledWith(MOTIF));
-  });
-
-  it('TestMessage : « Aux boîtes témoins » sans nombre écrit en dur', async () => {
-    await renderScreen(<TestMessage ouvert onFermer={() => undefined} objet="o" objetB={null} corps="c" onEnvoye={() => undefined} />, { handlers: handlersCreation });
-    expect(screen.getByLabelText('Aux boîtes témoins')).toBeInTheDocument();
-  });
-
-  it('SuggestionIA affiche le message du serveur (4xx), un texte générique en 5xx', async () => {
-    await renderScreen(<SuggestionIA ouverte onFermer={() => undefined} />, { handlers: [refus('post', '/envoi/messages/suggestion', 422), ...handlersCreation] });
-    expect(await screen.findByRole('alert')).toHaveTextContent(MOTIF);
-    cleanup();
-    await renderScreen(<SuggestionIA ouverte onFermer={() => undefined} />, { handlers: [refus('post', '/envoi/messages/suggestion', 501), ...handlersCreation] });
-    const alerte = await screen.findByRole('alert');
-    expect(alerte).toHaveTextContent('Le serveur a rencontré un problème. Réessayez dans un instant.');
-    expect(alerte.textContent).not.toContain(MOTIF);
-  });
-
   it('FormulaireReponse affiche le message du serveur', async () => {
     await renderScreen(<FormulaireReponse id="rep-01" />, { handlers: [http.post('*/envoi/reponses/*/repondre', () => HttpResponse.json({ message: MOTIF }, { status: 409 }))] });
     const user = userEvent.setup();
@@ -158,7 +130,7 @@ describe('(3) confirmations', () => {
     const user = userEvent.setup();
     await user.click((await screen.findAllByRole('button', { name: /^Archiver / }))[0]!);
     const dialogue = await screen.findByRole('dialog');
-    expect(dialogue).toHaveTextContent('ne peut pas être annulé pour l’instant');
+    expect(dialogue).toHaveTextContent('ne peut pas être annulé');
     await user.click(within(dialogue).getByRole('button', { name: 'Annuler' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await user.click(screen.getByRole('checkbox', { name: /archivés/ }));

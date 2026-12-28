@@ -5,7 +5,7 @@
  * status pulsé, dernière refresh relative et menu actions (refresh / toggle / delete).
  */
 import type { ReglageDestinataires } from './destinataires';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -14,12 +14,14 @@ import {
 } from 'lucide-react';
 import { api, LectureDegradee, messageApiLisible } from '@/lib/api';
 import { AlerteMiseAJour } from './AlerteMiseAJour';
-import { AUDIENCES_KEY, chargerAudiences, derniereConnue, messageApresClic } from './listeAudiences';
+import { ConfirmerSegment } from './ConfirmerSegment';
+import { AUDIENCES_KEY, chargerAudiences, derniereConnue, libelleMembres, messageApresClic } from './listeAudiences';
 import {
   Button,
   Card,
   DropdownMenu,
   Chiffre,
+  Confirmation,
   EmptyState,
   KpiCard,
   PageHeader,
@@ -58,6 +60,8 @@ export interface EmailAudience {
   calcul_en_cours_depuis?: string | null;
   /** La date du segment, sinon celle du journal ; null : pas connue. */
   derniere_mise_a_jour_connue?: string | null;
+  /** Ce que comptent les `member_count` lignes ; `null` ou absent : pas encore compté. */
+  composition?: { entreprises: number; contacts: number } | null;
   created_at: string;
   /** 2026-09-30 — à qui écrire dans chaque organisation. */
   destinataires?: ReglageDestinataires;
@@ -92,13 +96,8 @@ export function AudiencesListPage() {
   const chiffre = (n: number) => <Chiffre valeur={data === undefined ? null : n} enAttente />;
 
   const totals = useMemo(() => {
-    let active = 0;
-    let members = 0;
-    for (const a of audiences) {
-      if (a.is_active) active++;
-      members += a.member_count;
-    }
-    return { active, members, all: audiences.length };
+    const actifs = audiences.filter((a) => a.is_active);
+    return { active: actifs.length, nuit: actifs.filter((a) => a.auto_refresh).length, all: audiences.length };
   }, [audiences]);
 
   const refreshMutation = useMutation({
@@ -112,6 +111,12 @@ export function AudiencesListPage() {
     onSuccess: () => { toast.success('Statut mis à jour'); void qc.invalidateQueries({ queryKey: ['audiences'] }); },
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Mise à jour impossible'),
   });
+  // Un segment figé ne se recalcule qu'après confirmation : sa liste gardée serait remplacée.
+  const [aConfirmer, setAConfirmer] = useState<{ geste: 'remplacer' | 'desactiver'; segment: EmailAudience } | null>(null);
+  const fermer = () => setAConfirmer(null);
+  const mettreAJour = (a: EmailAudience) => { if (a.auto_refresh) refreshMutation.mutate(a.id); else setAConfirmer({ geste: 'remplacer', segment: a }); };
+  const basculer = (a: EmailAudience) => { if (a.is_active) setAConfirmer({ geste: 'desactiver', segment: a }); else toggleMutation.mutate(a); };
+  const [aSupprimer, setASupprimer] = useState<EmailAudience | null>(null);
   const deleteMutation = useMutation({
     mutationFn: async (id: number) => api.delete(`/audiences/${id}`),
     onSuccess: () => { toast.success('Segment supprimé'); void qc.invalidateQueries({ queryKey: ['audiences'] }); },
@@ -122,7 +127,7 @@ export function AudiencesListPage() {
     <div>
       <PageHeader
         title="Segments"
-        subtitle="Des listes d'entreprises et de contacts mises à jour chaque nuit, prêtes pour un envoi."
+        subtitle="Des listes d’entreprises et de contacts, prêtes pour un envoi. Chacune est mise à jour chaque nuit, ou figée."
         actions={
           <Button
             droit="modifier"
@@ -137,10 +142,9 @@ export function AudiencesListPage() {
       />
 
       {/* KPIs — masqués en cas d'échec : des zéros y seraient inventés. */}
-      {echec ? null : <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3">
+      {echec ? null : <div className="mb-6 grid grid-cols-2 gap-3">
         <KpiCard tone="sky"     label="Total" value={chiffre(totals.all)}     sublabel="segments créés" />
-        <KpiCard tone="emerald" label="Actifs"          value={chiffre(totals.active)}  sublabel="mis à jour chaque nuit" />
-        <KpiCard tone="violet"  label="Membres cumul"   value={chiffre(totals.members)} sublabel="entreprises × segments" />
+        <KpiCard tone="emerald" label="Actifs"          value={chiffre(totals.active)}  sublabel={data === undefined ? 'segments actifs' : `dont ${totals.nuit} mis à jour chaque nuit`} />
       </div>}
 
       {/* Body */}
@@ -171,17 +175,38 @@ export function AudiencesListPage() {
             <AudienceCard
               key={a.id}
               audience={a}
-              onRefresh={() => refreshMutation.mutate(a.id)}
-              onToggle={() => toggleMutation.mutate(a)}
-              onDelete={() => {
-                if (window.confirm(`Supprimer le segment « ${a.name} » ?`)) {
-                  deleteMutation.mutate(a.id);
-                }
-              }}
+              onRefresh={() => mettreAJour(a)}
+              onToggle={() => basculer(a)}
+              onDelete={() => setASupprimer(a)}
             />
           ))}
         </div>
       )}
+      {aConfirmer ? (
+        <ConfirmerSegment
+          geste={aConfirmer.geste}
+          segment={aConfirmer.segment}
+          enCours={refreshMutation.isPending || toggleMutation.isPending}
+          horsLigne={refreshMutation.isPaused || toggleMutation.isPaused}
+          onFermer={fermer}
+          onConfirmer={() => {
+            if (aConfirmer.geste === 'remplacer') refreshMutation.mutate(aConfirmer.segment.id, { onSettled: fermer });
+            else toggleMutation.mutate(aConfirmer.segment, { onSettled: fermer });
+          }}
+        />
+      ) : null}
+      {aSupprimer ? (
+        <Confirmation
+          titre="Supprimer ce segment ?"
+          libelle="Supprimer"
+          enCours={deleteMutation.isPending}
+          horsLigne={deleteMutation.isPaused}
+          onFermer={() => setASupprimer(null)}
+          onConfirmer={() => deleteMutation.mutate(aSupprimer.id, { onSettled: () => setASupprimer(null) })}
+        >
+          <p>« {aSupprimer.name} » ({libelleMembres(aSupprimer)}). Les fiches elles-mêmes ne sont pas touchées.</p>
+        </Confirmation>
+      ) : null}
     </div>
   );
 }
@@ -203,7 +228,7 @@ function AudienceCard({
   const { refuse } = useMesPermissions();
   const derniere = derniereConnue(audience);
   const modifier: MenuItem[] = refuse('modifier') ? [] : [
-    { id: 'refresh', label: 'Rafraîchir', icon: <RefreshCw className="h-3.5 w-3.5" />, onSelect: onRefresh },
+    { id: 'refresh', label: 'Mettre à jour', icon: <RefreshCw className="h-3.5 w-3.5" />, onSelect: onRefresh },
     { id: 'toggle',  label: audience.is_active ? 'Désactiver' : 'Activer', icon: <Power className="h-3.5 w-3.5" />, onSelect: onToggle },
   ];
   const menuItems: MenuItem[] = refuse('supprimer') ? modifier : [
@@ -224,7 +249,7 @@ function AudienceCard({
             {audience.name}
           </h3>
           {audience.description ? (
-            <p className="mt-0.5 line-clamp-2 text-xs text-slate-500 dark:text-slate-400">{audience.description}</p>
+            <p className="mt-0.5 line-clamp-2 text-sm md:text-xs text-slate-500 dark:text-slate-400">{audience.description}</p>
           ) : null}
         </Link>
         {menuItems.length > 0 ? <DropdownMenu
@@ -247,7 +272,9 @@ function AudienceCard({
         </StatusPill>
         {audience.auto_refresh ? (
           <StatusPill tone="info">Mise à jour auto</StatusPill>
-        ) : null}
+        ) : (
+          <StatusPill tone="neutral">Liste figée</StatusPill>
+        )}
       </div>
 
       {/* Member count chip */}
@@ -256,8 +283,8 @@ function AudienceCard({
           <Users2 className="h-3 w-3" />
           Membres
         </div>
-        <div className="mt-0.5 text-2xl font-semibold tracking-tight tabular-nums text-slate-900 dark:text-white">
-          {audience.member_count.toLocaleString('fr-FR')}
+        <div className="mt-0.5 text-lg font-semibold tracking-tight tabular-nums text-slate-900 dark:text-white">
+          {libelleMembres(audience)}
         </div>
       </div>
 
@@ -282,7 +309,7 @@ function AudienceCard({
           iconLeft={<RefreshCw className="h-3.5 w-3.5" />}
           onClick={onRefresh}
         >
-          Actualiser
+          Mettre à jour
         </Button>
         <Link
           to="/audiences/$audienceId"

@@ -9,20 +9,14 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { AlertTriangle, BellRing, CalendarDays, CheckCheck, ListChecks, Plus } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button, Card, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton, cn, useFermetureRetenue, useAvantDePerdre } from '@/components/ui';
+import { Button, Card, Chiffre, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton, cn, useFermetureRetenue, useAvantDePerdre } from '@/components/ui';
 import { OngletsTableauDeBord } from '@/features/dashboard/OngletsTableauDeBord';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { useAjouterTache, useCocherTache, useRappelMatin, useTaches } from './api';
-import { dateCourte, grouper } from './groupes';
+import { ancreTache, dateCourte, grouper, phraseTaches } from './groupes';
 import type { Tache } from './types';
 import { CREATION_PERDUE, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
-
-function phrase(aujourdhui: number, enRetard: number): string {
-  const jour = aujourdhui + enRetard;
-  const taches = jour === 1 ? '1 tâche' : `${jour} tâches`;
-  return `${taches} aujourd’hui, ${enRetard} en retard.`;
-}
 
 function LigneTache({ tache, retard, avecDate }: { tache: Tache; retard?: boolean; avecDate?: boolean }) {
   const cocher = useCocherTache();
@@ -36,7 +30,7 @@ function LigneTache({ tache, retard, avecDate }: { tache: Tache; retard?: boolea
     .filter((x): x is string => x !== null && x !== '')
     .join(' · ');
   return (
-    <li>
+    <li id={ancreTache(tache.id)} className="scroll-mt-24">
       <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-2 py-2 hover:bg-slate-50 md:min-h-9">
         <input
           type="checkbox"
@@ -78,12 +72,12 @@ function Groupe({ id, titre, mot, children }: { id: string; titre: string; mot?:
   );
 }
 
-function RappelDuMatin({ actif }: { actif: boolean }) {
+function RappelDuMatin({ actif, disponible }: { actif: boolean; disponible: boolean }) {
   const rappel = useRappelMatin();
   const { refuse } = useMesPermissions();
   const [local, setLocal] = useState<boolean | null>(null);
-  // Un 409 (rappel_indisponible) au premier essai : on masque l'interrupteur, sans réessayer.
-  const indisponible = rappel.isError && qualifierErreur(rappel.error).status === 409;
+  // Annoncé par le serveur ; sinon, un 409 (rappel_indisponible) au premier essai : on masque l'interrupteur, sans réessayer.
+  const indisponible = !disponible || (rappel.isError && qualifierErreur(rappel.error).status === 409);
   // Lecture seule : pas d'interrupteur, mais l'état du rappel reste lisible.
   if (refuse('modifier')) {
     return (
@@ -117,7 +111,7 @@ function RappelDuMatin({ actif }: { actif: boolean }) {
         <label htmlFor="rappel-matin" className="mt-1 block text-sm font-medium text-slate-900">
           Recevoir mes tâches à 08:00
         </label>
-        <p className="text-xs text-slate-500">Par e-mail, jours ouvrés.</p>
+        <p className="text-sm md:text-xs text-slate-500">Par e-mail, jours ouvrés.</p>
       </div>
       <input
         id="rappel-matin"
@@ -155,7 +149,7 @@ function FormulaireTache({ onFermer }: { onFermer: () => void }) {
       if (quittee.current) toast.error(reponsePerdue(err) ? `Ajout d’une tâche : ${CREATION_PERDUE}` : 'Une tâche n’a pas été enregistrée. Recommencez depuis « Mes tâches ».');
     }
   }
-  const classeChamp = 'h-11 w-full rounded-lg border border-slate-300 px-3 text-sm md:h-9';
+  const classeChamp = 'h-11 w-full rounded-lg border border-slate-300 px-3 text-base md:text-sm md:h-9';
   return (
     <Modal open onClose={retenue.fermer} title="Ajouter une tâche">
       <form onSubmit={(e) => void envoyer(e)} className="flex flex-col gap-3">
@@ -204,7 +198,7 @@ function MesTachesPageContenu() {
         <PageHeader
           title="Mes tâches"
           surTitre={NOM_DU_PRODUIT[produit]}
-          subtitle={groupes ? phrase(groupes.aujourdhui.length, groupes.enRetard.length) : undefined}
+          subtitle={data?.compteurs ? phraseTaches(data.compteurs) : undefined}
           className="mb-0"
           actions={
             groupes ? (
@@ -231,8 +225,8 @@ function MesTachesPageContenu() {
       ) : groupes !== null && data !== undefined ? (
         <>
           <div className="grille-auto gap-4 [--grille-min:11rem]">
-            <KpiCard label="Aujourd’hui" tone="sky" value={groupes.aujourdhui.length + groupes.enRetard.length} icon={<ListChecks className="h-4 w-4" aria-hidden />} />
-            <KpiCard label="En retard" tone="rose" value={groupes.enRetard.length} sublabel="avant aujourd’hui" icon={<AlertTriangle className="h-4 w-4" aria-hidden />} />
+            <KpiCard label="À faire aujourd’hui" tone="sky" value={<Chiffre valeur={data.compteurs?.a_faire} />} sublabel="retards compris" icon={<ListChecks className="h-4 w-4" aria-hidden />} />
+            <KpiCard label="En retard" tone="rose" value={<Chiffre valeur={data.compteurs?.en_retard} />} sublabel="avant aujourd’hui" icon={<AlertTriangle className="h-4 w-4" aria-hidden />} />
             <KpiCard label="Cette semaine" tone="violet" value={groupes.semaine.length} icon={<CalendarDays className="h-4 w-4" aria-hidden />} />
             <KpiCard label="Faites" tone="emerald" value={groupes.faites.length} icon={<CheckCheck className="h-4 w-4" aria-hidden />} />
           </div>
@@ -282,7 +276,7 @@ function MesTachesPageContenu() {
               ) : null}
             </div>
             <div className="min-w-0">
-              <RappelDuMatin actif={data.rappel_matin} />
+              <RappelDuMatin actif={data.rappel_matin} disponible={data.rappel_disponible !== false} />
             </div>
           </div>
         </>

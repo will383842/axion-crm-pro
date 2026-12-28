@@ -126,7 +126,7 @@ const BADGE: Record<BlocCritere, string> = {
 const LIBELLE_BLOC: Record<BlocCritere, string> = { et: 'ET', ou: 'OU', sauf: 'SAUF' };
 
 const CHAMP_SAISIE =
-  'h-11 min-w-0 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-300 sm:h-9';
+  'h-11 min-w-0 rounded-lg bg-white px-3 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-300 sm:h-9';
 
 interface Props {
   valeur: EtatEditeur;

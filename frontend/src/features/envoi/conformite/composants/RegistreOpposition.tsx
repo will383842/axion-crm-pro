@@ -197,12 +197,17 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
 }
 
 export function RegistreOpposition({ recherche, onRecherche }: { recherche: string; onRecherche: (q: string) => void }) {
-  const requete = useRegistre(recherche);
+  const [vue, setVue] = useState({ recherche, page: 1 });
+  // Une nouvelle recherche repart de la première page.
+  const page = vue.recherche === recherche ? vue.page : 1;
+  const requete = useRegistre(recherche, page);
+  const allerA = (p: number) => setVue({ recherche, page: p });
   return (
     <Bloc titre="Registre des oppositions" droite={<SearchInput value={recherche} onChange={onRecherche} label="Rechercher dans le registre" />}>
       <Annonce message={requete.isRefetchError ? 'Le registre n’a pas pu être relu : la liste affichée peut dater d’avant.' : null} ton="erreur" />
       <Etat requete={requete} contexte="le registre des oppositions" vide={(d) => d.data.length === 0}>
         {(d) => (
+          <>
           <div role="group" aria-label="Registre des oppositions, tableau défilant" tabIndex={0} className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <caption className="sr-only">Registre des oppositions, de la plus récente à la plus ancienne</caption>
@@ -226,6 +231,14 @@ export function RegistreOpposition({ recherche, onRecherche }: { recherche: stri
               </tbody>
             </table>
           </div>
+          {d.meta.pages > 1 ? (
+            <nav aria-label="Pages du registre" className="mt-3 flex flex-wrap items-center gap-3 text-sm text-slate-700">
+              <Button variant="secondary" className={CLASSE_BOUTON_MOBILE} disabled={page <= 1} onClick={() => allerA(page - 1)}>Page précédente</Button>
+              <span aria-live="polite">Page {d.meta.page} sur {d.meta.pages} · {d.meta.total} oppositions</span>
+              <Button variant="secondary" className={CLASSE_BOUTON_MOBILE} disabled={page >= d.meta.pages} onClick={() => allerA(page + 1)}>Page suivante</Button>
+            </nav>
+          ) : null}
+          </>
         )}
       </Etat>
     </Bloc>

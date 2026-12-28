@@ -12,9 +12,11 @@ use App\Envoi\Campagnes\FiltreOrigineContenu;
 use App\Envoi\Campagnes\RaisonBlocage;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Campagnes\SelectionRefusee;
+use App\Envoi\Chauffe\LectureChauffe;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
 use App\Envoi\Gardes\EnvoiAutorise;
+use App\Envoi\JourEnvoi;
 use App\Envoi\Message\VariablesMessage;
 use App\Envoi\PasserelleLocale;
 use App\Envoi\Reglages\DepotReglages;
@@ -947,7 +949,7 @@ final class AssistantCreation
 
         // Programmée sans date : la préparation partirait aussitôt, alors que l'écran n'affiche aucun départ.
         if (($contenu['depart_immediat'] ?? null) === false && ! isset($contenu['debut_le'])) {
-            $liste[] = $c7('depart_a_choisir', 'Jour de départ', 'bloquant', 'Choisissez le jour de départ, ou « Dès la validation ».');
+            $liste[] = $c7('depart_a_choisir', 'Jour de départ', 'bloquant', 'Choisissez le jour de départ, ou le départ au clic sur « Lancer ».');
         }
         $passee = DateDepart::motifPassee($contenu);
         if ($passee !== null) {
@@ -1242,8 +1244,10 @@ final class AssistantCreation
     /** @return array<int, array<string, mixed>> */
     public function boites(string $ws): array
     {
-        return WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('workspace_id', $ws)->orderBy('adresse')->limit(200)->get(['id', 'adresse', 'etat', 'limite_jour'])
-            ->map(fn ($b) => ['id' => $b->id, 'adresse' => $b->adresse, 'statut' => $b->etat === 'active' ? 'prete' : 'suspendue', 'quota_jour' => (int) $b->limite_jour])->values()->all());
+        $quotas = app(LectureChauffe::class)->capacite($ws, JourEnvoi::de())['boites']; // le quota du jour des autres écrans
+
+        return WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('workspace_id', $ws)->orderBy('adresse')->limit(200)->get(['id', 'adresse', 'etat'])
+            ->map(fn ($b) => ['id' => $b->id, 'adresse' => $b->adresse, 'statut' => $b->etat === 'active' ? 'prete' : 'suspendue', 'quota_jour' => $quotas[(string) $b->id] ?? 0])->values()->all());
     }
 
     /**

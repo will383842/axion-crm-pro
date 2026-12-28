@@ -172,10 +172,17 @@ function useContenuOrigine(genre: 'mot' | 'guide', enabled: boolean) {
     queryFn: async () => {
       if (fermee) return { etat: 'inactif' };
       try {
-        const r = (await api.get<{ actif?: boolean; data?: Array<Record<string, string | number | null>> }>(`/crm/origines/par-${genre}`)).data;
+        const lire = async (page: number) =>
+          (await api.get<{ actif?: boolean; data?: Array<Record<string, string | number | null>>; meta?: { has_more?: boolean } }>(`/crm/origines/par-${genre}`, page > 1 ? { params: { page } } : undefined)).data;
+        let r = await lire(1);
         if (r.actif !== true) return { etat: 'inactif' };
+        const lignes = [...(r.data ?? [])];
+        for (let page = 2; r.meta?.has_more === true && page <= 200; page += 1) {
+          r = await lire(page);
+          lignes.push(...(r.data ?? []));
+        }
         const parValeur = new Map<string, number>();
-        for (const l of r.data ?? []) {
+        for (const l of lignes) {
           const v = l[genre];
           if (typeof v !== 'string' || !JETON_RESEAU.test(v)) continue;
           parValeur.set(v, (parValeur.get(v) ?? 0) + Number(l['personnes'] ?? 0));
@@ -236,8 +243,14 @@ export function useControles(brouillonId: string | null, empreinte: string) {
 export function useMessagesTypes(archives: boolean) {
   return useQuery({
     queryKey: [...CLES.messages, { archives }],
-    queryFn: async () =>
-      (await api.get<{ data: MessageTypeEtat[]; blocs: BlocReutilisable[] }>('/envoi/messages', { params: { archives } })).data,
+    // Toutes les pages : au-delà de 200 messages, aucun ne doit disparaître en silence.
+    queryFn: async () => {
+      const lire = async (page: number) => (await api.get<{ data: MessageTypeEtat[]; blocs: BlocReutilisable[]; meta?: { pages: number } }>('/envoi/messages', { params: { archives, ...(page > 1 ? { page } : {}) } })).data;
+      const premiere = await lire(1);
+      const data = [...premiere.data];
+      for (let page = 2; page <= Math.min(premiere.meta?.pages ?? 1, 25); page += 1) data.push(...(await lire(page)).data);
+      return { ...premiere, data };
+    },
   });
 }
 
@@ -274,11 +287,6 @@ export function estModifieAilleurs(e: unknown): boolean {
 
 export async function lireBrouillon(id: string | null): Promise<Brouillon> {
   return (await api.get<Brouillon>(`/envoi/brouillons/${id ?? ''}`)).data;
-}
-
-export async function envoyerTestCampagne(id: string, etape: number): Promise<string> {
-  const r = await api.post<{ ok: true; message?: string }>(`/envoi/brouillons/${id}/test`, { etape });
-  return r.data.message ?? 'Test envoyé à vos adresses de test.';
 }
 
 /** `If-Match` : on ne demande jamais un code pour un contenu qu'on n'a pas vu. */
@@ -332,18 +340,3 @@ export async function apercuMessage(s: { objet: string; corps: string; bloc_info
   return (await api.post<{ objet: string; corps: string; de: string }>('/envoi/messages/apercu', s)).data;
 }
 
-export async function envoyerTestMessage(s: {
-  objet: string;
-  objet_b: string | null;
-  corps: string;
-  a_moi: boolean;
-  boites_temoins: boolean;
-  deux_versions: boolean;
-  destinataire_exemple_id?: string;
-}): Promise<number> {
-  return (await api.post<{ ok: true; adresses: number }>('/envoi/messages/test', s)).data.adresses;
-}
-
-export async function suggererSequence(): Promise<{ suggestion: true; messages: Array<{ delai_jours: number; objet: string; corps: string }> }> {
-  return (await api.post<{ suggestion: true; messages: Array<{ delai_jours: number; objet: string; corps: string }> }>('/envoi/messages/suggestion', {})).data;
-}

@@ -6,16 +6,15 @@
  * Création : POST /audiences → redirect /audiences/:id.
  */
 import { useEffect, useId, useMemo, useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { useMatch, useNavigate } from '@tanstack/react-router';
 import { useForm } from 'react-hook-form';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   ChevronLeft, Sparkles, X, MapPin, Building, Tag, Mail, Users2, Layers, ListChecks, Send,
   Newspaper, Ban,
 } from 'lucide-react';
 import { api, messageApiLisible } from '@/lib/api';
-import { SegmentContactsCarte } from './SegmentContactsCarte';
 import { criteresLisibles } from './criteres-lisibles';
 import { ApporteursSegmentCarte } from './apporteurs/ApporteursSegmentCarte';
 import {
@@ -35,15 +34,18 @@ import {
   QueryErrorState,
   StatusPill,
   EmptyState,
+  FicheModifieeAilleurs,
   Spinner, useAvantDePerdre } from '@/components/ui';
 import type {
-  AudienceCondition,
   AudienceCriteria,
   EmailAudience,
 } from './AudiencesListPage';
-import { METIER_PRESETS, critereMetiers } from './metiers';
+import { METIER_PRESETS } from './metiers';
+import { PUCES_DE_DEPART, criteresDesPuces, memesCriteres, pucesDepuis, reunir, type Puces } from './puces';
+import { enteteVersion, estConflitDeVersion } from '@/lib/version';
+import { FR_DEPARTMENTS } from '@/features/collectes/fr-zones';
 import { chargerListesEtAnnonce } from '@/features/listes/listes';
-import { PROSPECTION_STATUS_OPTIONS } from '@/lib/prospection-referentiels';
+import { PROSPECTION_STATUS_OPTIONS, type ReferentielsGeo } from '@/lib/prospection-referentiels';
 import {
   REGLAGE_PAR_DEFAUT,
   reglageVersApi,
@@ -62,16 +64,11 @@ import {
   TYPE_MEDIA_PRESETS,
   ZONE_MEDIA_PRESETS,
   MOTIFS_PRESSE_ECARTEE,
-  avecExclusions,
-  criteresAudiencePresse,
-  criteresMedias,
-  exclusions,
 } from './presse';
 import {
   RELATIONS_EXCLUES_PAR_DEFAUT,
   SANS_TAILLE,
   aUnCriterePositif,
-  construireCriteres,
   type ChoixPays,
 } from './criteres-relation';
 import {
@@ -79,23 +76,12 @@ import {
   RELATION_TYPE_LABELS,
 } from '@/features/crm-console/types';
 import { useMesPermissions } from '@/lib/permissions';
+import { useEtatListe } from '@/hooks/useEtatListe';
+import { demanderAvantDePerdre } from '@/components/ui/useAvantDePerdre';
 
 // ---------------------------------------------------------------------------
 // Presets
 // ---------------------------------------------------------------------------
-const DEPT_PRESETS: Array<{ code: string; label: string }> = [
-  { code: '75', label: 'Paris' },
-  { code: '92', label: 'Hauts-de-Seine' },
-  { code: '93', label: 'Seine-Saint-Denis' },
-  { code: '69', label: 'Rhône' },
-  { code: '13', label: 'Bouches-du-Rhône' },
-  { code: '33', label: 'Gironde' },
-  { code: '31', label: 'Haute-Garonne' },
-  { code: '59', label: 'Nord' },
-  { code: '67', label: 'Bas-Rhin' },
-  { code: '44', label: 'Loire-Atlantique' },
-];
-
 // Régions, tailles, secteurs, natures : le référentiel unique, GÉNÉRÉ depuis
 // le serveur (`Taxonomy`). Les listes recopiées qui vivaient ici ne
 // connaissaient que 10 secteurs sur 15, et des tailles (`micro`, `grande`,
@@ -152,7 +138,10 @@ interface PreviewResponse {
 /** R6 — en lecture seule, le serveur refuse l'aperçu ET la création : un seul message, aucun appel. */
 export function AudienceBuilderPage() {
   const { enAttente, refuse } = useMesPermissions();
-  if (!refuse('modifier')) return <CreationAudience droitsAttendus={enAttente} />;
+  const { search } = useMatch({ strict: false });
+  const { modifier } = search as { modifier?: unknown };
+  const aModifier = (typeof modifier === 'number' || typeof modifier === 'string') && /^[1-9]\d{0,17}$/.test(`${modifier}`) ? Number(modifier) : null;
+  if (!refuse('modifier')) return aModifier === null ? <ChoixDuType droitsAttendus={enAttente} /> : <ModifierSegment id={aModifier} droitsAttendus={enAttente} />;
   return (
     <div>
       <PageHeader title="Nouveau segment" breadcrumbs={[{ label: 'Segments', to: '/audiences' }, { label: 'Nouveau' }]} />
@@ -161,30 +150,110 @@ export function AudienceBuilderPage() {
   );
 }
 
+/** « Modifier » un segment (`/audiences/new?modifier=<numéro>`) : le même constructeur, rempli. Relu à chaque ouverture, jamais pendant la saisie. */
+function ModifierSegment({ id, droitsAttendus }: { id: number; droitsAttendus: boolean }) {
+  const [lecture, setLecture] = useState(0);
+  const { data, error, isFetching, refetch } = useQuery({
+    queryKey: ['audience-a-modifier', id, lecture],
+    queryFn: async () => (await api.get<{ data: EmailAudience }>(`/audiences/${id}`)).data.data,
+    gcTime: 0,
+    staleTime: Infinity,
+  });
+  return (
+    <div>
+      <PageHeader
+        title="Modifier le segment"
+        breadcrumbs={[{ label: 'Segments', to: '/audiences' }, { label: data?.name ?? 'Segment', to: `/audiences/${id}` }, { label: 'Modifier' }]}
+      />
+      {data ? (
+        <CreationAudience key={lecture} droitsAttendus={droitsAttendus} modele={data} onRecharger={() => { setLecture((n) => n + 1); }} />
+      ) : isFetching ? (
+        <div className="flex h-40 items-center justify-center"><Spinner /></div>
+      ) : (
+        <QueryErrorState error={error} contexte="le segment à modifier" onRetry={() => void refetch()} />
+      )}
+    </div>
+  );
+}
+
+type TypeSegment = 'entreprises' | 'apporteurs';
+
+const TYPES: ReadonlyArray<{ id: TypeSegment; titre: string; aide: string }> = [
+  { id: 'entreprises', titre: 'Des entreprises', aide: 'Et leurs contacts, par zone, taille, secteur…' },
+  // Gardé ici : hors d'Envoi, ou sans le droit de créer une campagne, ce compte n'existe nulle part ailleurs.
+  { id: 'apporteurs', titre: 'Des apporteurs', aide: 'Un compte par critères : rien n’est enregistré' },
+];
+
+/** Le type d'abord, puis un seul formulaire. Changer de type avec une saisie en cours pose la question. */
+function ChoixDuType({ droitsAttendus }: { droitsAttendus: boolean }) {
+  const { etat, filtrer } = useEtatListe({ type: 'entreprises' }, { permis: { type: TYPES.map((t) => t.id) } });
+  return (
+    <div>
+      <PageHeader
+        title="Nouveau segment"
+        subtitle="Choisissez d’abord ce que vous voulez regrouper."
+        breadcrumbs={[
+          { label: 'Segments', to: '/audiences' },
+          { label: 'Nouveau' },
+        ]}
+      />
+      <div role="radiogroup" aria-label="Que voulez-vous regrouper ?" className="mb-6 grid gap-3 sm:grid-cols-2">
+        {TYPES.map((t) => (
+          <label
+            key={t.id}
+            className={cn(
+              'flex cursor-pointer items-start gap-3 rounded-xl bg-white p-4 ring-1 transition dark:bg-slate-900',
+              etat.type === t.id ? 'ring-2 ring-sky-600' : 'ring-slate-200 hover:ring-slate-300 dark:ring-slate-700',
+            )}
+          >
+            <input
+              type="radio"
+              name="type-segment"
+              className="mt-0.5 h-4 w-4 accent-sky-600"
+              checked={etat.type === t.id}
+              onChange={() => { if (demanderAvantDePerdre()) filtrer({ type: t.id }); }}
+            />
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-slate-900 dark:text-white">{t.titre}</span>
+              <span className="block text-xs text-slate-600 dark:text-slate-300">{t.aide}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      {etat.type === 'apporteurs' ? <ApporteursSegmentCarte /> : <CreationAudience droitsAttendus={droitsAttendus} />}
+    </div>
+  );
+}
+
 /** `droitsAttendus` : aucun aperçu demandé tant qu'on ne sait pas si le compte y a droit. */
-function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
+function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAttendus: boolean; modele?: EmailAudience; onRecharger?: () => void }) {
   const navigate = useNavigate();
+  const client = useQueryClient();
   const { register, handleSubmit, watch, formState: { errors } } = useForm<BuilderForm>({
-    defaultValues: { name: '', description: '' },
+    defaultValues: { name: modele?.name ?? '', description: modele?.description ?? '' },
   });
 
-  // États critères (multi-select chips)
-  const [departments, setDepartments] = useState<string[]>([]);
-  const [regions, setRegions] = useState<string[]>([]);
-  const [sizes, setSizes] = useState<string[]>([]);
-  const [sectors, setSectors] = useState<string[]>([]);
-  const [natures, setNatures] = useState<string[]>([]);
-  const [metiers, setMetiers] = useState<string[]>([]);
-  const [statuses, setStatuses] = useState<string[]>(['ready_for_outreach']);
-  const [qualityMin, setQualityMin] = useState<number>(0);
-  const [hasEmail, setHasEmail] = useState<boolean>(false);
-  const [tagsInput, setTagsInput] = useState<string>('');
-  // 2026-09-30 — listes manuelles : « membres de la liste X », « sauf liste Y ».
-  const [listesIncluses, setListesIncluses] = useState<string[]>([]);
-  const [listesExclues, setListesExclues] = useState<string[]>([]);
+  // Un segment neuf part des réglages par défaut ; un segment à modifier, de ses propres critères (`puces.ts` : rien n'est perdu).
+  const [depart] = useState(() => (modele ? pucesDepuis(modele.criteria) : { puces: PUCES_DE_DEPART, reste: {} }));
+  const [puces, setPuces] = useState<Puces>(depart.puces);
+  const poser = <K extends keyof Puces>(cle: K) => (valeur: Puces[K]) => { setPuces((p) => ({ ...p, [cle]: valeur })); };
+  /** Conditions du segment modifié que les puces ne savent pas montrer : gardées telles quelles, retirables une à une. */
+  const [reste, setReste] = useState<AudienceCriteria>(depart.reste);
+  const [chaqueNuit, setChaqueNuit] = useState(modele?.auto_refresh ?? false);
   const secteurs = useSecteurs();
-  // 2026-09-30 — à qui écrire dans chaque organisation.
-  const [reglage, setReglage] = useState<ReglageDestinataires>(REGLAGE_PAR_DEFAUT);
+  // Tous les départements, servis par l'API (même lecture que la liste Entreprises) ; en attendant, ou en panne, la liste des collectes.
+  // Un code déjà choisi reste visible quoi qu'il arrive.
+  const geo = useQuery<ReferentielsGeo>({
+    queryKey: ['referentiels', 'geo'],
+    queryFn: async () => (await api.get<ReferentielsGeo>('/referentiels/geo')).data,
+    staleTime: 60 * 60 * 1000,
+  });
+  const departements = useMemo(() => {
+    const connus = (geo.data?.departments?.length ? geo.data.departments : FR_DEPARTMENTS).map((d) => ({ code: d.code, label: d.name }));
+    return [...connus, ...depart.puces.departments.filter((c) => !connus.some((d) => d.code === c)).map((code) => ({ code, label: '' }))];
+  }, [geo.data, depart]);
+  // 2026-09-30 — à qui écrire dans chaque organisation. Sur un segment existant, ce réglage se change dans son onglet « Destinataires ».
+  const [reglage, setReglage] = useState<ReglageDestinataires>(modele?.destinataires ?? REGLAGE_PAR_DEFAUT);
   // Même appel qu'avant (`GET /listes-manuelles`) ; il porte aussi l'annonce
   // `gestes_ciblage` qui fait paraître l'éditeur ET / OU / SAUF (DM1-CIB).
   const listes = useQuery({ queryKey: ['listes-manuelles', 'avec-annonce'], queryFn: chargerListesEtAnnonce });
@@ -193,92 +262,15 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
     () => (listes.data?.listes ?? []).map((l) => ({ code: String(l.id), label: l.nom })),
     [listes.data],
   );
-  // Chantiers B, C, D (2026-10-01) — relation, pays, joignabilité. Les
-  // relations établies sont EXCLUES par défaut d'une prospection : visible,
-  // décochable (`criteres-relation.ts`).
-  const [relationsVisees, setRelationsVisees] = useState<string[]>([]);
-  const [relationsExclues, setRelationsExclues] = useState<string[]>([...RELATIONS_EXCLUES_PAR_DEFAUT]);
-  const [etapesVisees, setEtapesVisees] = useState<string[]>([]);
-  const [etapesExclues, setEtapesExclues] = useState<string[]>([]);
-  const [pays, setPays] = useState<ChoixPays>('tous');
-  const [joignabilitesVisees, setJoignabilitesVisees] = useState<string[]>([]);
-  const [joignabilitesExclues, setJoignabilitesExclues] = useState<string[]>([]);
-  // Presse et exclusions (harmonisation des contacts, 2026-09-30).
-  const [typesMedia, setTypesMedia] = useState<string[]>([]);
-  const [zonesMedia, setZonesMedia] = useState<string[]>([]);
-  const [themesMedia, setThemesMedia] = useState<string[]>([]);
-  const [publicsMedia, setPublicsMedia] = useState<string[]>([]);
-  const [formatsMedia, setFormatsMedia] = useState<string[]>([]);
-  const [secteursMedia, setSecteursMedia] = useState<string[]>([]);
-  const [exclNatures, setExclNatures] = useState<string[]>([]);
-  const [exclTypesMedia, setExclTypesMedia] = useState<string[]>([]);
-  // Audience presse (01/10/2026) : la presse, et seulement elle.
-  const [audiencePresse, setAudiencePresse] = useState<boolean>(false);
 
   // DM1-CIB — éditeur ET / OU / SAUF : ses lignes s'ajoutent aux puces.
   const [editeur, setEditeur] = useState<EtatEditeur>(etatVide);
 
-  // Build criteria
-  const criteresPuces = useMemo<AudienceCriteria>(() => {
-    const all: AudienceCondition[] = [];
-    if (departments.length > 0) all.push({ field: 'department_code', op: 'in', value: departments });
-    if (regions.length > 0)     all.push({ field: 'region_code',     op: 'in', value: regions });
-    if (sectors.length > 0)     all.push({ field: 'sector_main',     op: 'in', value: sectors });
-    if (natures.length > 0)     all.push({ field: 'entity_nature',   op: 'in', value: natures });
-    // Métier : l'étiquette `metier-<code>` (chantier 2), en `contains_any`.
-    const metier = critereMetiers(metiers);
-    if (metier !== null)        all.push(metier);
-    if (statuses.length > 0)    all.push({ field: 'prospection_status', op: 'in', value: statuses });
-    if (qualityMin > 0)         all.push({ field: 'quality_score',   op: 'gte', value: qualityMin });
-    if (hasEmail)               all.push({ field: 'has_email',       op: 'eq',  value: true });
-
-    const tagList = tagsInput
-      .split(/[,\s]+/)
-      .map((t) => t.trim())
-      .filter((t) => t.length > 0);
-    const medias = criteresMedias(typesMedia, zonesMedia, {
-      themes: themesMedia,
-      publics: publicsMedia,
-      formats: formatsMedia,
-      secteurs: secteursMedia,
-    });
-    if (audiencePresse) {
-      return criteresAudiencePresse({ departements: departments, regions, etiquettes: tagList }, medias, exclTypesMedia);
-    }
-    if (tagList.length > 0) all.push({ field: 'tags', op: 'contains_any', value: tagList });
-    if (listesIncluses.length > 0) all.push({ field: 'liste_manuelle', op: 'in', value: listesIncluses.map(Number) });
-    if (listesExclues.length > 0) all.push({ field: 'liste_manuelle', op: 'not_in', value: listesExclues.map(Number) });
-    all.push(...medias);
-
-    const criteres = construireCriteres(all, {
-      relationsVisees,
-      relationsExclues,
-      etapesVisees,
-      etapesExclues,
-      pays,
-      tailles: sizes,
-      joignabilitesVisees,
-      joignabilitesExclues,
-    });
-    return avecExclusions(criteres, exclusions({ natures: exclNatures, typesMedia: exclTypesMedia }));
-  }, [
-    departments, regions, sizes, sectors, natures, metiers, statuses, qualityMin, hasEmail, tagsInput,
-    relationsVisees, relationsExclues, etapesVisees, etapesExclues, pays, joignabilitesVisees, joignabilitesExclues,
-    typesMedia, zonesMedia, themesMedia, publicsMedia, formatsMedia, secteursMedia, exclNatures, exclTypesMedia, listesIncluses, listesExclues,
-    audiencePresse,
-  ]);
-  const criteria = useMemo<AudienceCriteria>(() => {
-    // Éditeur caché (serveur qui ne l'annonce pas) : ses lignes ne comptent pas.
-    const extra = editeurVisible ? versCriteres(editeur) : {};
-    const fusion: AudienceCriteria = {};
-    const all = [...(criteresPuces.all ?? []), ...(extra.all ?? [])];
-    const any = [...(criteresPuces.any ?? []), ...(extra.any ?? [])];
-    const not = [...(criteresPuces.not ?? []), ...(extra.not ?? [])];
-    if (all.length > 0) fusion.all = all;
-    if (any.length > 0) fusion.any = any;
-    if (not.length > 0) fusion.not = not;
-    return fusion;
-  }, [criteresPuces, editeur, editeurVisible]);
+  // Éditeur caché (serveur qui ne l'annonce pas) : ses lignes ne comptent pas.
+  const criteria = useMemo<AudienceCriteria>(
+    () => reunir(criteresDesPuces(puces), reste, editeurVisible ? versCriteres(editeur) : {}),
+    [puces, reste, editeur, editeurVisible],
+  );
   const aDesCriteres = aUnCriterePositif(criteria);
   const conditionsRecap = criteresLisibles(criteria, {}, secteurs.connus);
 
@@ -347,7 +339,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
     };
   }, [criteria, aDesCriteres, droitsAttendus]);
 
-  const ecran = JSON.stringify([criteresPuces, editeur, reglage, watch('name'), watch('description')]);
+  const ecran = JSON.stringify([puces, reste, chaqueNuit, editeur, reglage, watch('name'), watch('description')]);
   const [vierge] = useState(ecran);
   const saisie = useAvantDePerdre(ecran !== vierge);
 
@@ -357,9 +349,38 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
       (await api.post<{ data: EmailAudience; avertissement?: string }>('/audiences', payload)).data,
   });
 
+  // Seuls les champs changés partent, avec la version lue à l'ouverture : l'enregistrement d'un autre n'est jamais écrasé.
+  const criteresChanges = modele !== undefined && !memesCriteres(criteria, modele.criteria);
+  const nom = watch('name').trim();
+  const description = watch('description').trim();
+  const changements = modele === undefined ? {} : {
+    ...(nom !== modele.name ? { name: nom } : {}),
+    ...(description !== (modele.description ?? '') ? { description: description === '' ? null : description } : {}),
+    ...(criteresChanges ? { criteria } : {}),
+    ...(chaqueNuit !== modele.auto_refresh ? { auto_refresh: chaqueNuit } : {}),
+  };
+  const enregistrement = useMutation({
+    mutationFn: async (corps: object) => (await api.put<unknown>(`/audiences/${modele?.id}`, corps, enteteVersion(modele?.version))).data,
+  });
+  const partir = () => {
+    void (modele ? navigate({ to: '/audiences/$audienceId', params: { audienceId: String(modele.id) } }) : navigate({ to: '/audiences' }));
+  };
+
   const onSubmit = handleSubmit(async (form) => {
     if (!aDesCriteres) {
       toast.error('Ajoutez au moins un critère.');
+      return;
+    }
+    if (modele) {
+      try {
+        await enregistrement.mutateAsync(changements);
+        toast.success(!criteresChanges || chaqueNuit ? 'Segment modifié' : 'Segment modifié. La liste gardée n’a pas changé.');
+        await Promise.all([client.invalidateQueries({ queryKey: ['audience', modele.id] }), client.invalidateQueries({ queryKey: ['audiences'] })]);
+        saisie.oublier();
+        partir();
+      } catch (err) {
+        if (!estConflitDeVersion(err)) toast.error(extractApiMessage(err) ?? 'Modification impossible');
+      }
       return;
     }
     try {
@@ -368,7 +389,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
         description: form.description.trim() || undefined,
         criteria,
         is_active: true,
-        auto_refresh: false,
+        auto_refresh: chaqueNuit,
         ...reglageVersApi(reglage),
       });
       // Créé, mais son calcul n'a pas démarré : la phrase du serveur dit quoi faire.
@@ -385,19 +406,19 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
   // D26-010 — le compteur a besoin de la valeur COURANTE, pas seulement de
   // celle qui sera soumise : la troncature se produit pendant la frappe.
   const watchedDescription = watch('description');
-  const canCreate = watchedName.trim().length > 0 && aDesCriteres;
+  const nomme = watchedName.trim().length > 0;
+  const canCreate = nomme && aDesCriteres && (modele === undefined || Object.keys(changements).length > 0);
+  // Un nom ou une description déjà plus longs que la saisie d'ici (le serveur admet 160 et 1 000) ne sont pas coupés.
+  const nomMax = Math.max(120, modele?.name.length ?? 0);
+  const descriptionMax = Math.max(500, modele?.description?.length ?? 0);
+  const nomsDeListes = Object.fromEntries((listes.data?.listes ?? []).map((l) => [l.id, l.nom]));
+  const lignesGardees = (['all', 'any', 'not'] as const).flatMap((bloc) => (reste[bloc] ?? []).map((c, rang) => {
+    const [ligne] = criteresLisibles({ [bloc]: [c] }, nomsDeListes, secteurs.connus);
+    return { bloc, rang, texte: ligne ? `${bloc === 'all' ? '' : `${ligne.bloc} : `}${ligne.libelle} : ${ligne.valeur}` : c.field };
+  }));
 
   return (
     <div>
-      <PageHeader
-        title="Nouveau segment"
-        subtitle="Le nombre de fiches se met à jour à chaque choix."
-        breadcrumbs={[
-          { label: 'Segments', to: '/audiences' },
-          { label: 'Nouveau' },
-        ]}
-      />
-
       <form onSubmit={onSubmit} className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
         {/* Colonne gauche : builder */}
         <div className="space-y-5">
@@ -429,51 +450,79 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             */}
             <Field label="Nom" required error={errors.name?.message}>
               <Input
-                placeholder="Ex : PME Île-de-France IT — prêtes outreach"
+                placeholder="Ex : PME Île-de-France IT — prêtes à démarcher"
                 {...register('name', { required: 'Nom requis' })}
                 invalid={!!errors.name}
-                maxLength={120}
+                maxLength={nomMax}
                 aria-describedby="compteur-nom-audience"
               />
-              <CompteurDeSaisie id="compteur-nom-audience" valeur={watchedName ?? ''} max={120} />
+              <CompteurDeSaisie id="compteur-nom-audience" valeur={watchedName ?? ''} max={nomMax} />
             </Field>
             <Field label="Description (optionnel)">
               <textarea
-                className="min-h-[70px] w-full rounded-lg bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+                className="min-h-[70px] w-full rounded-lg bg-white px-3 py-2 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
                 placeholder="Pour quelle campagne ? Quel objectif ?"
-                maxLength={500}
+                maxLength={descriptionMax}
                 aria-describedby="compteur-description-audience"
                 {...register('description')}
               />
-              <CompteurDeSaisie id="compteur-description-audience" valeur={watchedDescription ?? ''} max={500} />
+              <CompteurDeSaisie id="compteur-description-audience" valeur={watchedDescription ?? ''} max={descriptionMax} />
             </Field>
+            <div>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200">
+                <input type="checkbox" checked={chaqueNuit} onChange={(e) => { setChaqueNuit(e.target.checked); }} aria-describedby="aide-chaque-nuit" className="h-4 w-4 rounded accent-sky-600" />
+                Mise à jour chaque nuit
+              </label>
+              <p id="aide-chaque-nuit" className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                {chaqueNuit
+                  ? 'La liste suit les critères : elle est recalculée chaque nuit.'
+                  : 'Liste figée : elle ne change que si vous cliquez sur « Mettre à jour ».'}
+              </p>
+            </div>
           </Card>
+
+          {lignesGardees.length > 0 ? (
+            <Card padding="md" className="space-y-2">
+              <SectionHeading icon={<ListChecks className="h-4 w-4" />} title="Autres critères de ce segment" />
+              <p className="text-sm text-slate-600 dark:text-slate-300">Cet écran ne sait pas les modifier : ils sont gardés tels quels. Vous pouvez les retirer.</p>
+              <ul aria-label="Critères gardés tels quels" className="space-y-1">
+                {lignesGardees.map(({ bloc, rang, texte }) => (
+                  <li key={`${bloc}-${rang}`} className="flex items-center justify-between gap-2 rounded-md bg-slate-50 px-3 py-1.5 text-sm text-slate-800 dark:bg-slate-800/60 dark:text-slate-200">
+                    <span className="min-w-0 break-words">{texte}</span>
+                    <Button type="button" variant="ghost" size="sm" aria-label={`Retirer le critère ${texte}`} onClick={() => { setReste((r) => reunir({ ...r, [bloc]: (r[bloc] ?? []).filter((_c, i) => i !== rang) })); }}>Retirer</Button>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          ) : null}
 
           {/* Géographie */}
           <Card padding="md" className="space-y-4">
             <SectionHeading icon={<MapPin className="h-4 w-4" />} title="Géographie" />
             <Field groupe label="Départements">
               <ChipsMultiSelect
-                options={DEPT_PRESETS}
-                selected={departments}
-                onChange={setDepartments}
+                options={departements}
+                selected={puces.departments}
+                onChange={poser('departments')}
                 placeholder="Aucun département"
+                filtre="Filtrer les départements"
+                exempleFiltre="ex : 69, Rhône"
               />
             </Field>
             <Field groupe label="Régions">
               <ChipsMultiSelect
                 options={REGION_PRESETS}
-                selected={regions}
-                onChange={setRegions}
+                selected={puces.regions}
+                onChange={poser('regions')}
                 placeholder="Aucune région"
               />
             </Field>
             <Field label="Pays">
               <select
                 aria-label="Pays"
-                value={pays}
-                onChange={(e) => setPays(e.target.value as ChoixPays)}
-                className="w-full rounded-lg bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+                value={puces.pays}
+                onChange={(e) => poser('pays')(e.target.value as ChoixPays)}
+                className="w-full rounded-lg bg-white px-3 py-2 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
               >
                 {PAYS_OPTIONS.map((o) => (
                   <option key={o.code} value={o.code}>{o.label}</option>
@@ -488,20 +537,20 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             <Field groupe label="Types de relation visés">
               <ChipsMultiSelect
                 options={RELATION_PRESETS}
-                selected={relationsVisees}
-                onChange={setRelationsVisees}
+                selected={puces.relationsVisees}
+                onChange={poser('relationsVisees')}
                 placeholder="Tous types"
                 masquerCode
               />
             </Field>
             <Field groupe label="Types de relation EXCLUS">
-              <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">
+              <p className="mb-2 text-sm md:text-xs text-slate-500 dark:text-slate-400">
                 Clients, partenaires, presse, fournisseurs et investisseurs sont exclus par défaut d’une prospection, décochez pour les inclure.
               </p>
               <ChipsMultiSelect
                 options={RELATION_PRESETS}
-                selected={relationsExclues}
-                onChange={setRelationsExclues}
+                selected={puces.relationsExclues}
+                onChange={poser('relationsExclues')}
                 placeholder="Aucune exclusion"
                 masquerCode
               />
@@ -509,8 +558,8 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             <Field groupe label="Étapes visées">
               <ChipsMultiSelect
                 options={ETAPE_PRESETS}
-                selected={etapesVisees}
-                onChange={setEtapesVisees}
+                selected={puces.etapesVisees}
+                onChange={poser('etapesVisees')}
                 placeholder="Toutes étapes"
                 masquerCode
               />
@@ -518,8 +567,8 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             <Field groupe label="Étapes exclues">
               <ChipsMultiSelect
                 options={ETAPE_PRESETS}
-                selected={etapesExclues}
-                onChange={setEtapesExclues}
+                selected={puces.etapesExclues}
+                onChange={poser('etapesExclues')}
                 placeholder="Aucune exclusion"
                 masquerCode
               />
@@ -527,8 +576,8 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             <Field groupe label="Joignabilité visée">
               <ChipsMultiSelect
                 options={JOIGNABILITE_PRESETS}
-                selected={joignabilitesVisees}
-                onChange={setJoignabilitesVisees}
+                selected={puces.joignabilitesVisees}
+                onChange={poser('joignabilitesVisees')}
                 placeholder="Toutes"
                 masquerCode
               />
@@ -536,8 +585,8 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             <Field groupe label="Joignabilité exclue">
               <ChipsMultiSelect
                 options={JOIGNABILITE_PRESETS}
-                selected={joignabilitesExclues}
-                onChange={setJoignabilitesExclues}
+                selected={puces.joignabilitesExclues}
+                onChange={poser('joignabilitesExclues')}
                 placeholder="Aucune exclusion"
                 masquerCode
               />
@@ -550,24 +599,24 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             <Field groupe label="Tailles d'entreprise">
               <ChipsMultiSelect
                 options={SIZE_PRESETS}
-                selected={sizes}
-                onChange={setSizes}
+                selected={puces.sizes}
+                onChange={poser('sizes')}
                 placeholder="Toutes tailles"
               />
             </Field>
             <Field groupe label="Secteurs">
               <ChipsMultiSelect
-                options={enPresets(secteursAvecChoisis(secteurs, sectors))}
-                selected={sectors}
-                onChange={setSectors}
+                options={enPresets(secteursAvecChoisis(secteurs, puces.sectors))}
+                selected={puces.sectors}
+                onChange={poser('sectors')}
                 placeholder="Tous secteurs"
               />
             </Field>
             <Field groupe label="Natures d'organisation">
               <ChipsMultiSelect
                 options={NATURE_PRESETS}
-                selected={natures}
-                onChange={setNatures}
+                selected={puces.natures}
+                onChange={poser('natures')}
                 placeholder="Toutes natures"
               />
             </Field>
@@ -579,23 +628,23 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200">
               <input
                 type="checkbox"
-                checked={audiencePresse}
-                onChange={(e) => { setAudiencePresse(e.target.checked); }}
+                checked={puces.audiencePresse}
+                onChange={(e) => { poser('audiencePresse')(e.target.checked); }}
                 className="h-4 w-4 rounded accent-sky-600"
                 aria-describedby="aide-audience-presse"
               />
               Segment presse
             </label>
-            <p id="aide-audience-presse" className="text-xs text-slate-500 dark:text-slate-400">
-              {audiencePresse
+            <p id="aide-audience-presse" className="text-sm md:text-xs text-slate-500 dark:text-slate-400">
+              {puces.audiencePresse
                 ? 'Ce segment vise uniquement la presse : seuls la géographie, les étiquettes et les critères ci-dessous s’appliquent. Seules les adresses de provenance fiable sont retenues (jamais une adresse tirée d’un site deviné).'
                 : 'Sans cette case, aucune fiche de presse n’entre dans le segment : ces critères visent alors les fiches de média non protégées (production audiovisuelle…).'}
             </p>
             <Field groupe label="Types de média">
               <ChipsMultiSelect
                 options={TYPE_MEDIA_PRESETS}
-                selected={typesMedia}
-                onChange={setTypesMedia}
+                selected={puces.typesMedia}
+                onChange={poser('typesMedia')}
                 placeholder="Tous types"
                 masquerCode
               />
@@ -603,8 +652,8 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             <Field groupe label="Zones de diffusion">
               <ChipsMultiSelect
                 options={ZONE_MEDIA_PRESETS}
-                selected={zonesMedia}
-                onChange={setZonesMedia}
+                selected={puces.zonesMedia}
+                onChange={poser('zonesMedia')}
                 placeholder="Toutes zones"
                 masquerCode
               />
@@ -612,8 +661,8 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             <Field groupe label="Thèmes (lecture du site)">
               <ChipsMultiSelect
                 options={THEME_MEDIA_PRESETS}
-                selected={themesMedia}
-                onChange={setThemesMedia}
+                selected={puces.themesMedia}
+                onChange={poser('themesMedia')}
                 placeholder="Tous thèmes"
                 masquerCode
               />
@@ -621,8 +670,8 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             <Field groupe label="Secteur couvert">
               <ChipsMultiSelect
                 options={SECTEUR_MEDIA_PRESETS}
-                selected={secteursMedia}
-                onChange={setSecteursMedia}
+                selected={puces.secteursMedia}
+                onChange={poser('secteursMedia')}
                 placeholder="Tous secteurs"
                 masquerCode
               />
@@ -630,8 +679,8 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             <Field groupe label="Publics visés">
               <ChipsMultiSelect
                 options={PUBLIC_MEDIA_PRESETS}
-                selected={publicsMedia}
-                onChange={setPublicsMedia}
+                selected={puces.publicsMedia}
+                onChange={poser('publicsMedia')}
                 placeholder="Tous publics"
                 masquerCode
               />
@@ -639,8 +688,8 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             <Field groupe label="Formats TV">
               <ChipsMultiSelect
                 options={FORMAT_MEDIA_PRESETS}
-                selected={formatsMedia}
-                onChange={setFormatsMedia}
+                selected={puces.formatsMedia}
+                onChange={poser('formatsMedia')}
                 placeholder="Tous formats"
                 masquerCode
               />
@@ -654,23 +703,23 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
               type="button"
               variant="ghost"
               size="sm"
-              onClick={() => { setRelationsExclues([...new Set([...relationsExclues, ...RELATIONS_EXCLUES_PAR_DEFAUT])]); }}
+              onClick={() => { poser('relationsExclues')([...new Set([...puces.relationsExclues, ...RELATIONS_EXCLUES_PAR_DEFAUT])]); }}
             >
               Prospection : rétablir l’exclusion des relations établies
             </Button>
             <Field groupe label="Natures exclues">
               <ChipsMultiSelect
                 options={NATURE_PRESETS}
-                selected={exclNatures}
-                onChange={setExclNatures}
+                selected={puces.exclNatures}
+                onChange={poser('exclNatures')}
                 placeholder="Aucune nature exclue"
               />
             </Field>
             <Field groupe label="Types de média exclus">
               <ChipsMultiSelect
                 options={TYPE_MEDIA_PRESETS}
-                selected={exclTypesMedia}
-                onChange={setExclTypesMedia}
+                selected={puces.exclTypesMedia}
+                onChange={poser('exclTypesMedia')}
                 placeholder="Aucun type exclu"
                 masquerCode
               />
@@ -683,8 +732,8 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             <Field groupe label="Métiers (depuis le code NAF de la fiche)">
               <ChipsMultiSelect
                 options={METIER_PRESETS}
-                selected={metiers}
-                onChange={setMetiers}
+                selected={puces.metiers}
+                onChange={poser('metiers')}
                 placeholder="Tous métiers"
                 masquerCode
                 filtre="Filtrer les métiers"
@@ -698,19 +747,19 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             <Field groupe label="Statuts prospection">
               <ChipsMultiSelect
                 options={STATUS_PRESETS}
-                selected={statuses}
-                onChange={setStatuses}
+                selected={puces.statuses}
+                onChange={poser('statuses')}
                 placeholder="Tous statuts"
               />
             </Field>
-            <Field label={`Score qualité minimum : ${qualityMin}`}>
+            <Field label={`Score qualité minimum : ${puces.qualityMin}`}>
               <input
                 type="range"
                 min={0}
                 max={100}
                 step={5}
-                value={qualityMin}
-                onChange={(e) => setQualityMin(Number(e.target.value))}
+                value={puces.qualityMin}
+                onChange={(e) => poser('qualityMin')(Number(e.target.value))}
                 className="w-full accent-sky-600"
               />
               <div className="flex justify-between text-xs text-slate-500">
@@ -720,8 +769,8 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
               <input
                 type="checkbox"
-                checked={hasEmail}
-                onChange={(e) => setHasEmail(e.target.checked)}
+                checked={puces.hasEmail}
+                onChange={(e) => poser('hasEmail')(e.target.checked)}
                 className="h-4 w-4 rounded accent-sky-600"
               />
               <Mail className="h-4 w-4 text-slate-500" />
@@ -739,8 +788,8 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             <Field groupe label="Membres de ces listes (au moins une)">
               <ChipsMultiSelect
                 options={LISTE_PRESETS}
-                selected={listesIncluses}
-                onChange={setListesIncluses}
+                selected={puces.listesIncluses}
+                onChange={poser('listesIncluses')}
                 placeholder="Aucune liste exigée"
                 masquerCode
               />
@@ -748,8 +797,8 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             <Field groupe label="Sauf les membres de ces listes">
               <ChipsMultiSelect
                 options={LISTE_PRESETS}
-                selected={listesExclues}
-                onChange={setListesExclues}
+                selected={puces.listesExclues}
+                onChange={poser('listesExclues')}
                 placeholder="Aucune liste exclue"
                 masquerCode
               />
@@ -757,14 +806,16 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
           </Card>
 
           {/* Destinataires (2026-09-30) */}
+          {modele ? null : (
           <Card padding="md" className="space-y-4">
             <SectionHeading icon={<Send className="h-4 w-4" />} title="Destinataires" />
             <ReglageDestinatairesChamps
               valeur={reglage}
               onChange={setReglage}
-              listeExigee={listesIncluses.length > 0}
+              listeExigee={puces.listesIncluses.length > 0}
             />
           </Card>
+          )}
 
           {/* Tags */}
           <Card padding="md" className="space-y-4">
@@ -772,8 +823,8 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             <Field label="Étiquettes, séparées par une virgule ou une espace">
               <Input
                 placeholder="ex : decisionnaire, growth, fintech"
-                value={tagsInput}
-                onChange={(e) => setTagsInput(e.target.value)}
+                value={puces.tagsInput}
+                onChange={(e) => poser('tagsInput')(e.target.value)}
               />
             </Field>
           </Card>
@@ -797,13 +848,13 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 <PreviewStat label="Entreprises" value={preview.companies} tone="sky" />
                 <PreviewStat label="Contacts"    value={preview.contacts}  tone="violet" />
                 {preview.presse_ecartees === undefined ? (
-                  <p className="col-span-2 text-xs text-slate-500 dark:text-slate-400">Estimation d’après le dernier calcul des adresses. Le segment peut compter plus de personnes ; chaque adresse est revérifiée avant l’envoi.</p>
+                  <p className="col-span-2 text-sm md:text-xs text-slate-500 dark:text-slate-400">Estimation d’après le dernier calcul des adresses. Le segment peut compter plus de personnes ; chaque adresse est revérifiée avant l’envoi.</p>
                 ) : null}
                 {preview.presse_ecartees !== undefined ? (
                   <ul className="col-span-2 space-y-1 text-xs text-slate-600 dark:text-slate-300" aria-label="Adresses de presse écartées">
                     {Object.entries(preview.presse_ecartees).map(([motif, n]) => (
                       <li key={motif}>
-                        {MOTIFS_PRESSE_ECARTEE[motif] ?? motif} : {n.toLocaleString('fr-FR')} adresse(s) écartée(s)
+                        {MOTIFS_PRESSE_ECARTEE[motif] ?? motif} : {n.toLocaleString('fr-FR')} {n > 1 ? 'adresses écartées' : 'adresse écartée'}
                       </li>
                     ))}
                   </ul>
@@ -851,10 +902,10 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 size="md"
                 full
                 iconLeft={<Sparkles className="h-4 w-4" />}
-                loading={createMutation.isPending}
+                loading={createMutation.isPending || enregistrement.isPending}
                 disabled={!canCreate}
               >
-                Créer le segment
+                {modele ? 'Enregistrer' : 'Créer le segment'}
               </Button>
               <Button
                 type="button"
@@ -862,24 +913,26 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 size="sm"
                 full
                 iconLeft={<ChevronLeft className="h-3.5 w-3.5" />}
-                onClick={() => { void navigate({ to: '/audiences' }); }}
+                onClick={partir}
               >
                 Annuler
               </Button>
-              {!canCreate ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+              {!nomme || !aDesCriteres ? (
+                <p className="text-sm text-slate-600 md:text-xs dark:text-slate-400">
                   Donnez un nom et au moins un critère.
                 </p>
+              ) : modele && criteresChanges ? (
+                <p className="text-sm text-amber-800 md:text-xs">
+                  {chaqueNuit
+                    ? 'La liste suivra ces critères cette nuit, ou tout de suite avec « Mettre à jour » sur la fiche.'
+                    : 'La liste gardée ne change pas : elle suivra ces critères quand vous cliquerez sur « Mettre à jour » sur la fiche.'}
+                </p>
               ) : null}
+              {estConflitDeVersion(enregistrement.error) ? <FicheModifieeAilleurs onRecharger={() => onRecharger?.()} /> : null}
             </div>
           </Card>
         </aside>
       </form>
-
-      {/* V2-14 — segment de contacts (commerciaux collectés) avec choix du canal. */}
-      <SegmentContactsCarte />
-      {/* V2-14b — segment d'apporteurs, critères du registre. */}
-      <ApporteursSegmentCarte />
     </div>
   );
 }
@@ -894,6 +947,7 @@ function ChipsMultiSelect({
   placeholder,
   masquerCode = false,
   filtre,
+  exempleFiltre = 'ex : comptable, plombier, coiffure',
 }: {
   options: ReadonlyArray<{ code: string; label: string }>;
   selected: string[];
@@ -903,13 +957,14 @@ function ChipsMultiSelect({
   masquerCode?: boolean;
   /** Nom accessible d'un champ qui filtre les puces par libellé (longues listes). */
   filtre?: string;
+  exempleFiltre?: string;
 }) {
   const [recherche, setRecherche] = useState('');
   const terme = recherche.trim().toLocaleLowerCase('fr');
   // Une puce CHOISIE reste toujours visible : on ne cache pas ce qui cible.
   const visibles = terme === ''
     ? options
-    : options.filter((o) => selected.includes(o.code) || o.label.toLocaleLowerCase('fr').includes(terme));
+    : options.filter((o) => selected.includes(o.code) || o.label.toLocaleLowerCase('fr').includes(terme) || (!masquerCode && o.code.toLocaleLowerCase('fr').startsWith(terme)));
   function toggle(code: string) {
     if (selected.includes(code)) {
       onChange(selected.filter((c) => c !== code));
@@ -925,7 +980,7 @@ function ChipsMultiSelect({
       {filtre !== undefined ? (
         <Input
           aria-label={filtre}
-          placeholder="ex : comptable, plombier, coiffure"
+          placeholder={exempleFiltre}
           value={recherche}
           onChange={(e) => setRecherche(e.target.value)}
         />

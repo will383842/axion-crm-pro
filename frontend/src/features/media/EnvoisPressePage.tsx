@@ -2,9 +2,12 @@ import { Send } from 'lucide-react';
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Card, EmptyState, Input, KpiCard, PageHeader, QueryErrorState, Spinner } from "@/components/ui";
+import { classesBouton, Card, EmptyState, Input, KpiCard, PageHeader, QueryErrorState, Spinner } from "@/components/ui";
 import { useProduits } from "@/features/socle/produits/useProduits";
 import { useMesPermissions } from "@/lib/permissions";
+import { useAntiRebond } from "@/hooks/useAntiRebond";
+import { usePageBornee } from "@/hooks/useEtatListe";
+import { Pagination } from "@/features/companies/components/Pagination";
 import { api } from "@/lib/api";
 import { dateFr, libelleKind } from "./JournalPresse";
 
@@ -80,17 +83,22 @@ export function EnvoisPressePage() {
   const { refuse } = useMesPermissions();
   const [kind, setKind] = useState<string>("");
   const [q, setQ] = useState("");
+  const [page, setPage] = useState(1);
+  const recherche = useAntiRebond(q.trim());
 
-  const { data, error, refetch, isLoading, isError } = useQuery<EnvoisResponse>({
-    queryKey: ["presse-envois", kind, q],
+  const { data, error, refetch, isLoading, isPlaceholderData } = useQuery<EnvoisResponse>({
+    queryKey: ["presse-envois", kind, recherche, page],
+    placeholderData: (avant) => avant,
     queryFn: async () => {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ page: String(page) });
       if (kind) params.set("kind", kind);
-      if (q.trim()) params.set("q", q.trim());
+      if (recherche) params.set("q", recherche);
       const r = await api.get<EnvoisResponse>(`/presse/envois?${params.toString()}`);
       return r.data;
     },
   });
+  const isError = error !== null && data === undefined;
+  usePageBornee(page, isPlaceholderData ? undefined : data?.meta.last_page, setPage);
 
   return (
     <div>
@@ -99,9 +107,7 @@ export function EnvoisPressePage() {
         subtitle="Ce qui est parti à la presse, à qui, et quand — envois, relances, réponses et retombées."
         actions={
           produits.envoi === "actif" && !refuse("gererEspace") ? (
-            <Link to="/envoi/campagnes/nouvelle">
-              <Button variant="primary" size="md">Envoyer un communiqué</Button>
-            </Link>
+            <Link to="/envoi/campagnes/nouvelle" className={classesBouton()}>Envoyer un communiqué</Link>
           ) : undefined
         }
       />
@@ -128,7 +134,7 @@ export function EnvoisPressePage() {
               type="button"
               role="radio"
               aria-checked={kind === p.value}
-              onClick={() => setKind(p.value)}
+              onClick={() => { setKind(p.value); setPage(1); }}
               className={`min-h-9 rounded-full border px-3 text-sm font-medium ${kind === p.value ? "border-brand-600 bg-brand-600 text-white" : "border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"}`}
             >
               {p.libelle}
@@ -138,11 +144,11 @@ export function EnvoisPressePage() {
         <Input
           aria-label="Recherche"
           value={q}
-          onChange={(e) => setQ(e.target.value)}
+          onChange={(e) => { setQ(e.target.value); setPage(1); }}
           placeholder="Rechercher dans l'objet de l'envoi…"
           className="max-w-xs"
         />
-        {data ? <span className="text-sm text-slate-500">{data.meta.total} ligne(s)</span> : null}
+        {data ? <span className="text-sm text-slate-500">{data.meta.total.toLocaleString("fr-FR")} {data.meta.total > 1 ? "envois" : "envoi"} au total</span> : null}
       </div>
 
       {isLoading ? (
@@ -154,7 +160,7 @@ export function EnvoisPressePage() {
       ) : !data || data.data.length === 0 ? (
         <EmptyState
           icon={<Send />}
-          title="Aucun envoi consigné"
+          title={kind !== "" || recherche !== "" ? "Aucun envoi ne correspond" : "Aucun envoi consigné"}
           description="Les envois se consignent depuis la fiche d'une rédaction ou d'un journaliste. Ils apparaîtront ici."
         />
       ) : (
@@ -213,6 +219,7 @@ export function EnvoisPressePage() {
           </div>
         </Card>
       )}
+      <Pagination page={page} lastPage={data?.meta.last_page ?? 1} total={data?.meta.total} onChange={setPage} />
     </div>
   );
 }

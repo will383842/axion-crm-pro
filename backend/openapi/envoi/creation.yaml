@@ -256,6 +256,7 @@ paths:
           required: false
           description: Inclure les messages archivés.
           schema: { type: boolean, default: false }
+        - $ref: './commun.yaml#/components/parameters/Page'
       responses:
         '200':
           description: Messages types.
@@ -268,6 +269,7 @@ paths:
                   data:
                     type: array
                     items: { $ref: '#/components/schemas/MessageTypeEtat' }
+                  meta: { $ref: './commun.yaml#/components/schemas/Pagination' }
                   blocs:
                     type: array
                     description: Blocs réutilisables (signatures, appels, bloc d'information).

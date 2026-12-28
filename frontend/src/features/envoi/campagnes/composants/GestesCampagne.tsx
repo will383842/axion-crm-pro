@@ -17,6 +17,7 @@ import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
 import { cn } from '@/components/ui/cn';
 import { LancementHorsLigne, nouvelleCleIdempotence, texteRefus, useGestesCampagne, type Campagne, type PreparationCampagne } from '../api';
+import { LienDoubleAuth } from '../../composants/LienDoubleAuth';
 import { CaseDejaRecus } from './CaseDejaRecus';
 import { ajouterJours, dateRelative, jourDe, parisVersIso, prochainLundi } from './libelles';
 
@@ -49,7 +50,8 @@ export function gestesPermis(statut: Campagne['statut']) {
     lancer: statut === 'programmee',
     pause: statut === 'en_cours',
     reprise: statut === 'en_pause',
-    date: statut === 'programmee' || statut === 'en_pause',
+    // Le serveur ne change la date que d'une campagne programmée.
+    date: statut === 'programmee',
     // Même matrice que le serveur : une campagne programmée ne se termine pas (elle se lance ou s'arrête).
     terminer: statut === 'en_cours' || statut === 'en_pause',
     arreter: statut === 'programmee' || statut === 'en_cours' || statut === 'en_pause',
@@ -173,6 +175,7 @@ export function GestesCampagne({ campagne, maintenant, variante, avant, preparat
         {refus !== null ? (
           <p role="alert" className="w-full rounded-lg bg-rose-50 px-3 py-2 text-left text-sm text-rose-700">
             {refus}
+            <LienDoubleAuth erreur={lancer.error} />
           </p>
         ) : null}
       </div>
@@ -210,6 +213,7 @@ function Erreur({ erreur, perdu = PERDU }: { erreur: unknown; perdu?: string }) 
   return (
     <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
       {reponsePerdue(erreur) ? perdu : texteRefus(erreur) ?? messageErreur(erreur)}
+      <LienDoubleAuth erreur={erreur} />
     </p>
   );
 }

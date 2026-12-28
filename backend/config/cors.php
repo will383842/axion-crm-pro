@@ -27,7 +27,7 @@ return [
     )))),
     'allowed_origins_patterns' => [],
     'allowed_headers' => ['*'],
-    'exposed_headers' => ['ETag', 'X-Request-Id', 'X-RateLimit-Limit', 'X-RateLimit-Remaining', 'X-Lignes-Exclues', 'X-Adresses-Non-Verifiees', 'X-Export-Direct'],
+    'exposed_headers' => ['ETag', 'X-Request-Id', 'X-RateLimit-Limit', 'X-RateLimit-Remaining', 'X-Lignes-Exclues', 'X-Personnes-Ecartees', 'X-Adresses-Non-Verifiees', 'X-Export-Direct'],
     'max_age' => 600,
     'supports_credentials' => true,
 ];

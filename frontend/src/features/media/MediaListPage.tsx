@@ -95,6 +95,9 @@ const FAMILY_OPTIONS = [
   { value: "tous", label: "Médias et sociétés de production" },
 ];
 
+/** Types rangés hors de la famille « Médias » : les choisir en gardant cette famille ne rendrait jamais rien. */
+const TYPES_HORS_FAMILLE_MEDIAS = ["tv_emission", "production_audiovisuelle"];
+
 const EMAIL_OPTIONS = [
   { value: "", label: "Email : tous" },
   { value: "true", label: "Avec email" },
@@ -149,7 +152,7 @@ const CONFIDENCE_STYLE: Record<string, string> = {
 };
 
 export function MediaListPage() {
-  const { etat, page, filtrer: setFilterAndReset, allerPage } = useEtatListe<Filter>(EMPTY_FILTER, { permis: FILTRES_PERMIS });
+  const { etat, page, filtrer: setFilterAndReset, allerPage } = useEtatListe<Filter>(EMPTY_FILTER, { permis: FILTRES_PERMIS, sous: "/media" });
   const filter = useMemo<Filter>(() => ({ ...EMPTY_FILTER, ...Object.fromEntries(Object.entries(etat).filter(([cle]) => cle !== "page")) }), [etat]);
   const [exporting, setExporting] = useState(false);
   const idDepartement = useId();
@@ -322,8 +325,8 @@ export function MediaListPage() {
             className="w-72"
           />
         </Champ>
-        <Select value={filter.media_family} onChange={(v) => setFilterAndReset({ media_family: v })} options={FAMILY_OPTIONS} label="Famille" />
-        <Select value={filter.media_type} onChange={(v) => setFilterAndReset({ media_type: v })} options={MEDIA_TYPE_OPTIONS} label="Type" />
+        <Select value={filter.media_family} onChange={(v) => setFilterAndReset({ media_family: v, ...(v === FAMILLE_PAR_DEFAUT && TYPES_HORS_FAMILLE_MEDIAS.includes(filter.media_type) ? { media_type: "" } : {}) })} options={FAMILY_OPTIONS} label="Famille" />
+        <Select value={filter.media_type} onChange={(v) => setFilterAndReset({ media_type: v, ...(TYPES_HORS_FAMILLE_MEDIAS.includes(v) && filter.media_family === FAMILLE_PAR_DEFAUT ? { media_family: "tous" } : {}) })} options={MEDIA_TYPE_OPTIONS} label="Type" />
         <Select value={filter.periodicity} onChange={(v) => setFilterAndReset({ periodicity: v })} options={PERIODICITY_OPTIONS} label="Périodicité" />
         <Select value={filter.has_website} onChange={(v) => setFilterAndReset({ has_website: v })} options={SITE_OPTIONS} label="Site web" />
         <Select value={filter.has_email} onChange={(v) => setFilterAndReset({ has_email: v })} options={EMAIL_OPTIONS} label="E-mail" />
@@ -335,7 +338,7 @@ export function MediaListPage() {
             value={filter.department_code}
             onChange={(e) => setFilterAndReset({ department_code: e.target.value.toUpperCase().slice(0, 3) })}
             placeholder="ex. 75"
-            className="h-9 w-24 rounded-lg bg-white px-3 font-mono text-xs text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:ring-2 focus:ring-slate-300 focus:outline-none dark:bg-slate-900 dark:text-white dark:ring-slate-700 dark:focus:ring-slate-600"
+            className="h-9 w-24 rounded-lg bg-white px-3 font-mono text-base md:text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:ring-2 focus:ring-slate-300 focus:outline-none dark:bg-slate-900 dark:text-white dark:ring-slate-700 dark:focus:ring-slate-600"
           />
         </Champ>
         {hasActiveFilter ? (
@@ -446,7 +449,7 @@ function Select({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className={cn(
-          "h-9 rounded-lg bg-white px-2 pr-7 text-sm text-slate-900 ring-1 ring-slate-200 transition focus:ring-2 focus:ring-slate-300 focus:outline-none",
+          "h-9 rounded-lg bg-white px-2 pr-7 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 transition focus:ring-2 focus:ring-slate-300 focus:outline-none",
           "dark:bg-slate-900 dark:text-white dark:ring-slate-700 dark:focus:ring-slate-600",
         )}
       >

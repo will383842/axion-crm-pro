@@ -21,12 +21,13 @@ export function RecetteEditeur({ id, domaine, courante, peutRegler, onFini }: { 
     <form aria-label="Éditeur de recette" className="space-y-3" onSubmit={(e) => { e.preventDefault(); enregistrer.importer(construireRecette(f, domaine, courante)); }}>
       <fieldset disabled={enregistrer.isPending} className="min-w-0 space-y-3">
       <label className="block text-sm font-medium">Moteur
-        <select className="mt-1 block w-full rounded-lg border border-slate-300 p-2" value={f.moteur} onChange={(e) => maj({ moteur: e.target.value as FormRecette['moteur'] })}>
-          <option value="http">Lecture simple (http)</option><option value="navigateur">Navigateur</option>
+        <select className="mt-1 block w-full rounded-lg border border-slate-300 p-2 text-base md:text-sm" value={f.moteur} onChange={(e) => maj({ moteur: e.target.value as FormRecette['moteur'] })}>
+          <option value="http">Lecture simple (http)</option><option value="navigateur" disabled>Navigateur (pas encore utilisable)</option>
         </select>
       </label>
+      {f.moteur === 'navigateur' ? <p role="note" className="text-sm text-amber-800">Avec le moteur « Navigateur », tout passage s’arrête aussitôt : choisissez « Lecture simple ».</p> : null}
       <label className="block text-sm font-medium">Découverte des fiches
-        <select className="mt-1 block w-full rounded-lg border border-slate-300 p-2" value={f.mode} onChange={(e) => maj({ mode: e.target.value as FormRecette['mode'] })}>
+        <select className="mt-1 block w-full rounded-lg border border-slate-300 p-2 text-base md:text-sm" value={f.mode} onChange={(e) => maj({ mode: e.target.value as FormRecette['mode'] })}>
           {MODES.map((m) => <option key={m} value={m}>{LIB_MODE[m]}</option>)}
         </select>
       </label>
@@ -48,11 +49,11 @@ export function RecetteEditeur({ id, domaine, courante, peutRegler, onFini }: { 
           return (
             <div key={nom} className="grid grid-cols-1 gap-2 sm:grid-cols-[8rem_9rem_1fr_8rem]">
               <span className="self-center text-sm">{nom}</span>
-              <select aria-label={`Méthode ${nom}`} className="rounded-lg border border-slate-300 p-2 text-sm" value={l.extracteur} onChange={(e) => set({ extracteur: e.target.value as typeof l.extracteur })}>
+              <select aria-label={`Méthode ${nom}`} className="rounded-lg border border-slate-300 p-2 text-base md:text-sm" value={l.extracteur} onChange={(e) => set({ extracteur: e.target.value as typeof l.extracteur })}>
                 {EXTRACTEURS.map((x) => <option key={x} value={x}>{x}</option>)}
               </select>
               <Input aria-label={`Valeur ${nom}`} value={l.valeur} onChange={(e) => set({ valeur: e.target.value })} />
-              <select aria-label={`Décodeur ${nom}`} className="rounded-lg border border-slate-300 p-2 text-sm" value={l.decodeur} onChange={(e) => set({ decodeur: e.target.value })}>
+              <select aria-label={`Décodeur ${nom}`} className="rounded-lg border border-slate-300 p-2 text-base md:text-sm" value={l.decodeur} onChange={(e) => set({ decodeur: e.target.value })}>
                 {DECODEURS.map((x) => <option key={x} value={x}>{x === '' ? 'aucun décodeur' : x}</option>)}
               </select>
             </div>

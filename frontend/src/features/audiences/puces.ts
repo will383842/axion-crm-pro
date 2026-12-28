@@ -1,0 +1,160 @@
+/**
+ * L'état des puces du constructeur de segment, et ses deux traductions : vers les critères du serveur, et depuis eux (« Modifier »).
+ *
+ * Relire des critères ne perd RIEN : une condition que les puces ne savent pas montrer reste dans `reste`, telle quelle, et l'écran
+ * la liste. Si les deux traductions ne se répondent pas exactement, tout part dans `reste`.
+ */
+import {
+  JOIGNABILITES, METIERS, NATURES, REGIONS, TAILLES,
+  PREFIXE_ETIQUETTE_FORMAT_MEDIA, PREFIXE_ETIQUETTE_METIER, PREFIXE_ETIQUETTE_PUBLIC_MEDIA, PREFIXE_ETIQUETTE_SECTEUR_MEDIA,
+  PREFIXE_ETIQUETTE_THEME_MEDIA, PREFIXE_ETIQUETTE_TYPE_MEDIA, PREFIXE_ETIQUETTE_ZONE_MEDIA,
+} from '@/lib/referentiels.generated';
+import { LIFECYCLE_LABELS, RELATION_TYPE_LABELS } from '@/features/crm-console/types';
+import { PROSPECTION_STATUS_OPTIONS } from '@/lib/prospection-referentiels';
+import type { AudienceCondition, AudienceCriteria } from './AudiencesListPage';
+import { RELATIONS_EXCLUES_PAR_DEFAUT, SANS_TAILLE, construireCriteres, type ChoixPays } from './criteres-relation';
+import { critereMetiers } from './metiers';
+import {
+  FORMAT_MEDIA_PRESETS, PUBLIC_MEDIA_PRESETS, SECTEUR_MEDIA_PRESETS, THEME_MEDIA_PRESETS, TYPE_MEDIA_PRESETS, ZONE_MEDIA_PRESETS,
+  avecExclusions, criteresAudiencePresse, criteresMedias, exclusions,
+} from './presse';
+
+export interface Puces {
+  departments: string[]; regions: string[]; sizes: string[]; sectors: string[]; natures: string[]; metiers: string[]; statuses: string[];
+  qualityMin: number; hasEmail: boolean; tagsInput: string; listesIncluses: string[]; listesExclues: string[];
+  relationsVisees: string[]; relationsExclues: string[]; etapesVisees: string[]; etapesExclues: string[]; pays: ChoixPays;
+  joignabilitesVisees: string[]; joignabilitesExclues: string[];
+  typesMedia: string[]; zonesMedia: string[]; themesMedia: string[]; publicsMedia: string[]; formatsMedia: string[]; secteursMedia: string[];
+  exclNatures: string[]; exclTypesMedia: string[]; audiencePresse: boolean;
+}
+
+export const PUCES_VIDES: Puces = {
+  departments: [], regions: [], sizes: [], sectors: [], natures: [], metiers: [], statuses: [],
+  qualityMin: 0, hasEmail: false, tagsInput: '', listesIncluses: [], listesExclues: [],
+  relationsVisees: [], relationsExclues: [], etapesVisees: [], etapesExclues: [], pays: 'tous',
+  joignabilitesVisees: [], joignabilitesExclues: [],
+  typesMedia: [], zonesMedia: [], themesMedia: [], publicsMedia: [], formatsMedia: [], secteursMedia: [],
+  exclNatures: [], exclTypesMedia: [], audiencePresse: false,
+};
+
+/** Un segment neuf : prêt à démarcher, relations établies exclues (visible, décochable). */
+export const PUCES_DE_DEPART: Puces = { ...PUCES_VIDES, statuses: ['ready_for_outreach'], relationsExclues: [...RELATIONS_EXCLUES_PAR_DEFAUT] };
+
+export function criteresDesPuces(p: Puces): AudienceCriteria {
+  const all: AudienceCondition[] = [];
+  if (p.departments.length > 0) all.push({ field: 'department_code', op: 'in', value: p.departments });
+  if (p.regions.length > 0) all.push({ field: 'region_code', op: 'in', value: p.regions });
+  if (p.sectors.length > 0) all.push({ field: 'sector_main', op: 'in', value: p.sectors });
+  if (p.natures.length > 0) all.push({ field: 'entity_nature', op: 'in', value: p.natures });
+  // Métier : l'étiquette `metier-<code>` (chantier 2), en `contains_any`.
+  const metier = critereMetiers(p.metiers);
+  if (metier !== null) all.push(metier);
+  if (p.statuses.length > 0) all.push({ field: 'prospection_status', op: 'in', value: p.statuses });
+  if (p.qualityMin > 0) all.push({ field: 'quality_score', op: 'gte', value: p.qualityMin });
+  if (p.hasEmail) all.push({ field: 'has_email', op: 'eq', value: true });
+
+  const etiquettes = p.tagsInput.split(/[,\s]+/).filter((t) => t !== '');
+  const medias = criteresMedias(p.typesMedia, p.zonesMedia, { themes: p.themesMedia, publics: p.publicsMedia, formats: p.formatsMedia, secteurs: p.secteursMedia });
+  if (p.audiencePresse) return criteresAudiencePresse({ departements: p.departments, regions: p.regions, etiquettes }, medias, p.exclTypesMedia);
+  if (etiquettes.length > 0) all.push({ field: 'tags', op: 'contains_any', value: etiquettes });
+  if (p.listesIncluses.length > 0) all.push({ field: 'liste_manuelle', op: 'in', value: p.listesIncluses.map(Number) });
+  if (p.listesExclues.length > 0) all.push({ field: 'liste_manuelle', op: 'not_in', value: p.listesExclues.map(Number) });
+  all.push(...medias);
+
+  const criteres = construireCriteres(all, {
+    relationsVisees: p.relationsVisees, relationsExclues: p.relationsExclues, etapesVisees: p.etapesVisees, etapesExclues: p.etapesExclues,
+    pays: p.pays, tailles: p.sizes, joignabilitesVisees: p.joignabilitesVisees, joignabilitesExclues: p.joignabilitesExclues,
+  });
+  return avecExclusions(criteres, exclusions({ natures: p.exclNatures, typesMedia: p.exclTypesMedia }));
+}
+
+const BLOCS = ['all', 'any', 'not'] as const;
+
+/** Les blocs mis bout à bout ; un bloc vide n'est jamais envoyé. */
+export function reunir(...parties: AudienceCriteria[]): AudienceCriteria {
+  const reunis: AudienceCriteria = {};
+  for (const b of BLOCS) {
+    const conditions = parties.flatMap((p) => p[b] ?? []);
+    if (conditions.length > 0) reunis[b] = conditions;
+  }
+  return reunis;
+}
+
+/** Mêmes conditions dans chaque bloc, quel que soit leur ordre. */
+export function memesCriteres(a: AudienceCriteria, b: AudienceCriteria): boolean {
+  const cle = (c: AudienceCriteria) => JSON.stringify(BLOCS.map((bloc) => (c[bloc] ?? []).map((x) => JSON.stringify([x.field, x.op, x.value ?? null])).sort()));
+  return cle(a) === cle(b);
+}
+
+type CleListe = { [K in keyof Puces]: Puces[K] extends string[] ? K : never }[keyof Puces];
+const codes = (liste: ReadonlyArray<{ code: string }>): ReadonlySet<string> => new Set(liste.map((e) => e.code));
+
+/** Colonne visée par `in` : la puce, et ses codes connus (`null` : la liste vient du serveur, tout code s'affiche). */
+const COLONNES: Record<'all' | 'not', Partial<Record<string, [CleListe, ReadonlySet<string> | null]>>> = {
+  all: {
+    department_code: ['departments', null], region_code: ['regions', codes(REGIONS)], sector_main: ['sectors', null], entity_nature: ['natures', codes(NATURES)],
+    prospection_status: ['statuses', new Set(PROSPECTION_STATUS_OPTIONS.map((o) => o.value).filter((v) => v !== ''))], size_category: ['sizes', codes(TAILLES)],
+    relation_type: ['relationsVisees', new Set(Object.keys(RELATION_TYPE_LABELS))], lifecycle_stage: ['etapesVisees', new Set(Object.keys(LIFECYCLE_LABELS))],
+    joignabilite: ['joignabilitesVisees', codes(JOIGNABILITES)],
+  },
+  not: {
+    relation_type: ['relationsExclues', new Set(Object.keys(RELATION_TYPE_LABELS))], lifecycle_stage: ['etapesExclues', new Set(Object.keys(LIFECYCLE_LABELS))],
+    joignabilite: ['joignabilitesExclues', codes(JOIGNABILITES)], entity_nature: ['exclNatures', codes(NATURES)],
+  },
+};
+
+/** Le secteur couvert (`media-sujet:secteur-…`) avant le thème (`media-sujet:…`) : son préfixe est plus long. */
+const ETIQUETTES: ReadonlyArray<[string, CleListe, ReadonlySet<string>]> = [
+  [PREFIXE_ETIQUETTE_METIER, 'metiers', codes(METIERS)], [PREFIXE_ETIQUETTE_TYPE_MEDIA, 'typesMedia', codes(TYPE_MEDIA_PRESETS)],
+  [PREFIXE_ETIQUETTE_ZONE_MEDIA, 'zonesMedia', codes(ZONE_MEDIA_PRESETS)], [PREFIXE_ETIQUETTE_SECTEUR_MEDIA, 'secteursMedia', codes(SECTEUR_MEDIA_PRESETS)],
+  [PREFIXE_ETIQUETTE_THEME_MEDIA, 'themesMedia', codes(THEME_MEDIA_PRESETS)], [PREFIXE_ETIQUETTE_PUBLIC_MEDIA, 'publicsMedia', codes(PUBLIC_MEDIA_PRESETS)],
+  [PREFIXE_ETIQUETTE_FORMAT_MEDIA, 'formatsMedia', codes(FORMAT_MEDIA_PRESETS)],
+];
+
+/** Range une condition dans sa puce. Faux : aucune puce ne sait la montrer, ou elle est déjà prise. */
+function ranger(p: Puces, bloc: 'all' | 'not', c: AudienceCondition): boolean {
+  const poser = (cle: CleListe, valeurs: string[]): boolean => {
+    if (p[cle].length > 0) return false;
+    p[cle] = valeurs;
+    return true;
+  };
+  if (bloc === 'all') {
+    if (c.field === 'segment' && c.op === 'eq' && c.value === 'presse') { p.audiencePresse = true; return true; }
+    if (c.field === 'has_email' && c.op === 'eq' && c.value === true) { p.hasEmail = true; return true; }
+    if (c.field === 'quality_score' && c.op === 'gte' && typeof c.value === 'number' && c.value > 0 && c.value <= 100 && c.value % 5 === 0 && p.qualityMin === 0) { p.qualityMin = c.value; return true; }
+    if (c.field === 'country_code' && c.value === 'FR' && p.pays === 'tous' && (c.op === 'eq' || c.op === 'neq')) { p.pays = c.op === 'eq' ? 'france' : 'etranger'; return true; }
+    if (c.field === 'size_category' && c.op === 'is_null') return poser('sizes', [SANS_TAILLE]);
+  }
+  if (!Array.isArray(c.value) || c.value.length === 0) return false;
+  if (c.field === 'liste_manuelle' && bloc === 'all' && c.value.every((v) => typeof v === 'number')) {
+    if (c.op === 'in') return poser('listesIncluses', c.value.map(String));
+    return c.op === 'not_in' && poser('listesExclues', c.value.map(String));
+  }
+  if (!c.value.every((v): v is string => typeof v === 'string')) return false;
+  const valeurs = [...c.value];
+  if (c.field === 'tags' && c.op === 'contains_any') {
+    const famille = ETIQUETTES.find(([prefixe, , connus]) => valeurs.every((v) => v.startsWith(prefixe) && connus.has(v.slice(prefixe.length))));
+    if (famille !== undefined) {
+      const sansPrefixe = valeurs.map((v) => v.slice(famille[0].length));
+      if (bloc === 'not') return famille[1] === 'typesMedia' && poser('exclTypesMedia', sansPrefixe);
+      return poser(famille[1], sansPrefixe);
+    }
+    if (bloc === 'not' || p.tagsInput !== '' || valeurs.some((v) => v === '' || /[,\s]/.test(v))) return false;
+    p.tagsInput = valeurs.join(', ');
+    return true;
+  }
+  const colonne = COLONNES[bloc][c.field];
+  if (colonne === undefined || c.op !== 'in' || valeurs.some((v) => colonne[1]?.has(v) === false)) return false;
+  return poser(colonne[0], valeurs);
+}
+
+export function pucesDepuis(criteres: AudienceCriteria): { puces: Puces; reste: AudienceCriteria } {
+  const puces: Puces = { ...PUCES_VIDES };
+  const reste: AudienceCriteria = {
+    all: (criteres.all ?? []).filter((c) => !ranger(puces, 'all', c)),
+    any: criteres.any ?? [],
+    not: (criteres.not ?? []).filter((c) => !ranger(puces, 'not', c)),
+  };
+  const complet = reunir(reste);
+  return memesCriteres(reunir(criteresDesPuces(puces), complet), criteres) ? { puces, reste: complet } : { puces: PUCES_VIDES, reste: reunir(criteres) };
+}

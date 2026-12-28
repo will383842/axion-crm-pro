@@ -10,6 +10,7 @@
 
 return [
     'accepted' => 'Le champ :attribute doit être accepté.',
+    'after' => 'La date du champ :attribute est trop ancienne : choisissez une date plus tardive.',
     'array' => 'Le champ :attribute doit être une liste.',
     'boolean' => 'Le champ :attribute doit valoir vrai ou faux.',
     'confirmed' => 'La confirmation du champ :attribute ne correspond pas.',
@@ -48,6 +49,8 @@ return [
     'uuid' => 'Le champ :attribute doit être un identifiant valide.',
 
     'attributes' => [
+        'scheduled_at' => 'date de démarrage',
+        'expires_at' => 'date de fin',
         'email' => 'adresse e-mail',
         'password' => 'mot de passe',
         'name' => 'nom',

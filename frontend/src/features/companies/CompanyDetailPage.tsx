@@ -38,6 +38,7 @@ import { libelleActivite } from '@/lib/naf-divisions';
 import { libelleEffectif } from './effectif';
 import { LibelleEtCode } from './components/LibelleEtCode';
 import { libelleFermeture } from './fermees';
+import { libellePriorite } from './filtresUrl';
 import { lienSite } from '@/features/evenements/libelles';
 import { useProduits } from '@/features/socle/produits/useProduits';
 import { SuiviCommercialCard, type AffaireFiche } from './components/SuiviCommercialCard';
@@ -49,7 +50,7 @@ interface CompanyDetail {
   id: number;
   /** t3 — à renvoyer en `If-Match` avec une modification. */
   version?: string | null;
-  siren: string;
+  siren: string | null;
   denomination?: string | null;
   archive_reason?: string | null;
   naf?: string | null;
@@ -170,8 +171,8 @@ export function CompanyDetailPage() {
     );
   }
 
-  const name = c.denomination ?? c.siren;
-  const dept = c.department ?? c.postcode?.slice(0, 2) ?? '—';
+  const name = c.denomination ?? c.siren ?? 'Entreprise sans nom';
+  const dept = c.department ?? c.postcode?.slice(0, 2) ?? null;
   const addressLine = [c.address, c.postcode, c.city].filter(Boolean).join(', ') || '—';
   const fermeture = libelleFermeture(c.insee_ferme_le);
 
@@ -207,10 +208,8 @@ export function CompanyDetailPage() {
               {name}
             </h1>
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <span className="font-mono tabular-nums">SIREN {c.siren}</span>
-              <Dot />
-              <span>Dept {dept}</span>
-              <Dot />
+              {c.siren ? <><span className="font-mono tabular-nums">SIREN {c.siren}</span><Dot /></> : null}
+              {dept ? <><span>Département {dept}</span><Dot /></> : null}
               <SizeCategoryBadge size={c.size_category} />
               <Dot />
               <QualityBadge score={c.quality_score} />
@@ -218,7 +217,7 @@ export function CompanyDetailPage() {
                 <>
                   <Dot />
                   <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                    Priorité {c.priority}
+                    Priorité {libellePriorite(c.priority)}
                   </span>
                 </>
               ) : null}
@@ -250,7 +249,7 @@ export function CompanyDetailPage() {
               </div>
             </CardHeader>
             <dl className="grid grid-cols-2 gap-x-6 gap-y-4 text-sm">
-              <Item label="SIREN"><span className="font-mono tabular-nums">{c.siren}</span></Item>
+              {c.siren ? <Item label="SIREN"><span className="font-mono tabular-nums">{c.siren}</span></Item> : null}
               {/* 03/10/2026 — forme juridique, activité et effectif EN CLAIR ; le
                   code INSEE reste visible en petit (et en infobulle) pour qui
                   veut le recouper. Un code inconnu s'affiche seul. */}
@@ -387,7 +386,7 @@ export function CompanyDetailPage() {
             <SuiviCommercialCard responsable={c.responsable} affaire={c.affaire} />
           ) : null}
           {envoiActif && c.envois !== undefined ? <EnvoisRecusCard companyId={c.id} envois={c.envois} /> : null}
-          <ContactsCard contacts={c.contacts ?? []} />
+          <ContactsCard contacts={c.contacts ?? []} companyId={c.id} />
           <EvenementsCard companyId={c.id} />
           <TachesCrmCard companyId={c.id} />
           <EtiquettesCard companyId={c.id} etiquettes={c.tags ?? []} />
@@ -397,26 +396,6 @@ export function CompanyDetailPage() {
             score={c.quality_score}
             breakdown={c.quality_breakdown ?? undefined}
           />
-          <Card padding="md">
-            <CardHeader>
-              <div>
-                <CardEyebrow>Actions rapides</CardEyebrow>
-                <CardTitle>Workflow</CardTitle>
-              </div>
-            </CardHeader>
-            <div className="flex flex-col gap-2">
-              <Button
-                droit="modifier"
-                variant="secondary"
-                size="md"
-                full
-                loading={enrichMut.isPending}
-                onClick={() => enrichMut.mutate()}
-              >
-                Enrichir maintenant
-              </Button>
-            </div>
-          </Card>
         </aside>
       </div>
     </div>

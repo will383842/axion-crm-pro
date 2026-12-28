@@ -251,13 +251,14 @@ const handlersAudiences: HttpHandler[] = [
     await delai();
     const a = audienceVisible(String(params['id']));
     if (a === undefined) return erreur(404, 'introuvable', 'Segment introuvable.');
-    const corps = (await request.json().catch(() => ({}))) as { name?: string; description?: string | null; is_active?: boolean; auto_refresh?: boolean; destinataires_mode?: AudienceCiblage['destinataires_mode'] };
+    const corps = (await request.json().catch(() => ({}))) as { name?: string; description?: string | null; criteria?: AudienceCriteria; is_active?: boolean; auto_refresh?: boolean; destinataires_mode?: AudienceCiblage['destinataires_mode'] };
     demoDb.audiences.modifier(a.id, {
       ...(corps.name !== undefined ? { name: corps.name } : {}),
       ...(corps.description !== undefined ? { description: corps.description } : {}),
       ...(corps.is_active !== undefined ? { is_active: corps.is_active } : {}),
       ...(corps.auto_refresh !== undefined ? { auto_refresh: corps.auto_refresh } : {}),
     });
+    if (corps.criteria !== undefined) zAudiences().modifier(a.id, { criteria: corps.criteria });
     if (corps.destinataires_mode !== undefined) zAudiences().modifier(a.id, { destinataires_mode: corps.destinataires_mode });
     return HttpResponse.json({ data: versAudience(demoDb.audiences.trouver(a.id)!) });
   }),
@@ -604,6 +605,16 @@ const handlersEtiquettes: HttpHandler[] = [
     zMeta().ajouter({ id: slug, categorie: corps.category ?? 'custom', description: corps.description ?? null, archivee: false });
     const servie = etiquettesServies().find((t) => t.id === creee.id);
     return HttpResponse.json({ data: servie }, { status: 201 });
+  }),
+
+  http.put(api('/tags/:id'), async ({ params, request }) => {
+    await delai();
+    const t = demoDb.etiquettes.trouver(Number(params['id']));
+    if (t === undefined) return erreur(403, 'protegee', 'Les étiquettes automatiques ou proposées par l’IA sont protégées.');
+    const nom = (((await request.json().catch(() => ({}))) as { name?: string }).name ?? '').trim();
+    if (nom === '') return erreur(422, 'validation', 'Le nom est requis.');
+    demoDb.etiquettes.modifier(t.id, { name: nom });
+    return HttpResponse.json({ data: etiquettesServies().find((e) => e.id === t.id) });
   }),
 
   // Rien ne se supprime : l'étiquette est archivée, les fiches la gardent.

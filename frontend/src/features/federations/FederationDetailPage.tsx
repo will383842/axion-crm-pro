@@ -7,6 +7,7 @@
  * Les coordonnées arrivent déjà MASQUÉES par le serveur pour un compte sans
  * droit de les voir ; la note de démarche, elle, n'arrive pas du tout.
  */
+import { libelleFonction } from "@/features/contacts/ajout-rapide/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -24,6 +25,7 @@ import {
   tonIntervention,
 } from "@/features/evenements/libelles";
 import { FicheModifieeAilleurs, LinkedinMasque, QueryErrorState, useAvantDePerdre } from "@/components/ui";
+import { rechercheDeLaListe } from "@/hooks/useEtatListe";
 import { api, qualifierErreur } from "@/lib/api";
 import { useSecteurs } from "@/lib/secteurs";
 import { enteteVersion, estConflitDeVersion } from "@/lib/version";
@@ -228,7 +230,7 @@ export function FederationDetailPage() {
   return (
     <div>
       <p className="mb-2 text-sm">
-        <Link to="/federations" className="text-sky-700 hover:underline">
+        <Link to="/federations" search={rechercheDeLaListe("/federations")} className="text-sky-700 hover:underline">
           ← Toutes les fédérations
         </Link>
       </p>
@@ -389,7 +391,7 @@ export function FederationDetailPage() {
                     {f.contacts.map((c) => (
                       <tr key={c.id} className="border-t border-slate-100">
                         <td className="py-1.5 pr-3">{[c.first_name, c.last_name].filter(Boolean).join(" ")}</td>
-                        <td className="py-1.5 pr-3 text-slate-600">{c.role ?? "—"}</td>
+                        <td className="py-1.5 pr-3 text-slate-600">{c.role ? libelleFonction(c.role) : "—"}</td>
                         <td className="py-1.5 pr-3 text-slate-600">{c.email ?? "—"}</td>
                         <td className="py-1.5 pr-3">
                           {c.linkedin_masque === true ? <LinkedinMasque /> : <Lien href={c.linkedin_url}>Profil</Lien>}
@@ -466,7 +468,7 @@ export function FederationDetailPage() {
                   <select
                     value={form.partenariat}
                     onChange={(ev) => setForm({ ...form, partenariat: ev.target.value })}
-                    className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm"
+                    className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-base md:text-sm"
                   >
                     {PARTENARIATS.map((o) => (
                       <option key={o.value} value={o.value}>
@@ -481,7 +483,7 @@ export function FederationDetailPage() {
                     type="date"
                     value={form.partenariat_relance_at ?? ""}
                     onChange={(ev) => setForm({ ...form, partenariat_relance_at: ev.target.value || null })}
-                    className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+                    className="rounded-md border border-slate-300 px-2 py-1.5 text-base md:text-sm"
                   />
                 </label>
                 {f?.partenariat_note_masquee ? (
@@ -494,7 +496,7 @@ export function FederationDetailPage() {
                       onChange={(ev) => setForm({ ...form, partenariat_note: ev.target.value || null })}
                       rows={4}
                       maxLength={5000}
-                      className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+                      className="rounded-md border border-slate-300 px-2 py-1.5 text-base md:text-sm"
                     />
                     <AvisCoordonnees texte={form.partenariat_note} />
                   </label>

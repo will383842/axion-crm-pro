@@ -6,6 +6,7 @@
  */
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import type { components } from '@/features/envoi/api/campagnes';
+import type { components as HotesLiens } from '@/features/envoi/api/liens';
 import { ENTETE_CONFIRMATION } from '@/lib/confirmation-forte';
 import { demoDb } from '../../base';
 import { decalage, maintenant } from '../../horloge';
@@ -67,7 +68,30 @@ export function liensDemo(id: string): Liens {
   };
 }
 
+type Hote = HotesLiens['schemas']['HoteLien'];
+/** Hôtes repris pendant la démo (oubliés au rechargement). */
+const repris = new Set<string>();
+const hotesDemo = (): Hote[] => {
+  const hote = (id: string, nom: string, suspendu: boolean): Hote => {
+    const arrete = suspendu && !repris.has(id);
+    return {
+      id, hote: nom, liste_statut: 'non_liste', liste_detail: null, liste_controle_le: decalage({ heures: -1 }), suspendu_le: arrete ? decalage({ heures: -20 }) : null,
+      suspension_motif: arrete ? 'liste.example' : null, sonde_statut: 'joignable', sonde_detail: null, sonde_controle_le: decalage({ heures: -1 }), repris_le: repris.has(id) ? maintenant().toISOString() : null, reprise_possible: arrete,
+    };
+  };
+  return [hote('1', 'liste-noire.example', true), hote('2', DOMAINE, false)];
+};
+
 export const handlersLiens: HttpHandler[] = [
+  http.get(api('/envoi/liens/hotes'), async () => {
+    await delai();
+    return HttpResponse.json({ surveillance_active: true, sonde_active: true, data: hotesDemo() });
+  }),
+  http.post(api('/envoi/liens/hotes/:id/reprise'), async ({ params }) => {
+    await delai();
+    repris.add(String(params['id']));
+    return HttpResponse.json(hotesDemo().find((h) => h.id === String(params['id'])));
+  }),
   http.get(api('/envoi/campagnes/:id/liens'), async ({ request, params }) => {
     await delai();
     const id = String(params['id']);

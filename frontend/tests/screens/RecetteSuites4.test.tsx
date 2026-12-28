@@ -146,11 +146,11 @@ it('demandes RGPD : la réponse de A ne ferme pas la fenêtre de B ; relecture �
   expect(screen.getByRole('dialog')).toHaveAccessibleDescription(/zz2@/);
   expect(within(screen.getByRole('dialog')).getByRole('textbox')).toHaveValue('Note de B');
   await userEvent.click(screen.getByRole('button', { name: 'Annuler' }));
-  await userEvent.click(screen.getByRole('button', { name: 'Nouvelle requête' }));
-  await userEvent.type(screen.getByLabelText('E-mail de la personne'), 'zz3@example.test');
+  await userEvent.click(screen.getByRole('button', { name: 'Nouvelle demande' }));
+  await userEvent.type(screen.getByLabelText('Adresse e-mail de la personne'), 'zz3@example.test');
   await userEvent.click(screen.getByRole('button', { name: 'Annuler' }));
-  await userEvent.click(screen.getByRole('button', { name: 'Nouvelle requête' }));
-  expect(screen.getByLabelText('E-mail de la personne')).toHaveValue('');
+  await userEvent.click(screen.getByRole('button', { name: 'Nouvelle demande' }));
+  expect(screen.getByLabelText('Adresse e-mail de la personne')).toHaveValue('');
 });
 
 it.each([[502, true], [504, true], [520, true], [524, true], [500, false], [503, false], [525, false]])('code %i : réponse perdue = %s', async (status, perdue) => {
@@ -164,6 +164,7 @@ it('prospect : croix expliquée pendant l’envoi, correction et rattachement pe
   let rattachee = false;
   const { router } = await renderScreen(<ProspectFichePage />, { path: '/prospects-apporteurs/$prospectId', url: fiche, handlers: [OWNER,
     http.get(apiUrl('/prospects-apporteurs/:id'), ({ params }) => (rattachee && params['id'] === 'p1' ? new HttpResponse(null, { status: 404 }) : HttpResponse.json({ data: { id: params['id'], url: 'u', nom: `ZZ ${String(params['id'])}`, telephone: null, vu_sur_sites: 1, oppositions: [], updated_at: null, sources: [] } }))),
+    http.get(apiUrl('/prospects-apporteurs'), () => HttpResponse.json({ data: [{ id: 'p2', site_id: 's', url: 'u', nom: 'ZZ p2', telephone: null, code_postal: null, departement: null, region: null }], sites: [], page: 1, limite: 9, total: 1 })),
     http.put(apiUrl(fiche), PERDUE), http.post(apiUrl(`${fiche}/rattacher`), () => { rattachee = true; return HttpResponse.error(); }),
     http.post(apiUrl(`${fiche}/opposition`), () => new Promise<Response>((r) => { repondre = r; }))] });
   await userEvent.click(await screen.findByLabelText('Poser l’opposition sms'));
@@ -176,7 +177,8 @@ it('prospect : croix expliquée pendant l’envoi, correction et rattachement pe
   await userEvent.type(screen.getByLabelText('Nom'), 'X');
   await userEvent.click(screen.getByRole('button', { name: 'Enregistrer la correction' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('nous ne savons pas si c’est enregistré');
-  await userEvent.type(screen.getByLabelText('Identifiant de la fiche principale'), 'p2');
+  await userEvent.type(screen.getByLabelText('Nom de l’autre fiche'), 'ZZ p2');
+  await userEvent.click(await screen.findByRole('button', { name: /^ZZ p2/ }));
   await userEvent.click(screen.getByRole('button', { name: 'Rattacher' }));
   await waitFor(() => { expect(router.state.location.pathname).toBe('/prospects-apporteurs/p2'); });
   await screen.findByRole('heading', { name: 'ZZ p2' });
@@ -254,9 +256,11 @@ describe('arbre de routes réel : connexion complète, passage d’une fiche à 
     let repondre = () => {};
     let fait = false;
     server.use(OWNER, http.get(apiUrl('/prospects-apporteurs/:id'), ({ params }) => (fait && params['id'] === 'a' ? new HttpResponse(null, { status: 404 }) : HttpResponse.json({ data: { id: params['id'], url: 'u', nom: `ZZ ${String(params['id'])}`, telephone: `+3319900000${params['id'] === 'a' ? 1 : 2}`, vu_sur_sites: 1, oppositions: [], updated_at: null, sources: [] } }))),
+      http.get(apiUrl('/prospects-apporteurs'), () => HttpResponse.json({ data: [{ id: 'b', site_id: 's', url: 'u', nom: 'ZZ b', telephone: null, code_postal: null, departement: null, region: null }], sites: [], page: 1, limite: 9, total: 1 })),
       http.post(apiUrl('/prospects-apporteurs/a/rattacher'), async () => { await new Promise<void>((ok) => { repondre = ok; }); fait = true; return reponse(); }));
     const router = await monter('/prospects-apporteurs/a');
-    for (const [champ, texte] of [['Nom', ' saisi sur A'], ['Téléphone', '9'], ['Identifiant de la fiche principale', 'b']] as const) await userEvent.type(await screen.findByLabelText(champ), texte);
+    for (const [champ, texte] of [['Nom', ' saisi sur A'], ['Téléphone', '9'], ['Nom de l’autre fiche', 'ZZ b']] as const) await userEvent.type(await screen.findByLabelText(champ), texte);
+    await userEvent.click(await screen.findByRole('button', { name: /^ZZ b/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Rattacher' }));
     await waitFor(() => { expect(screen.getByRole('button', { name: 'Rattacher' })).toBeDisabled(); });
     return { router, repondre: () => { act(() => { repondre(); }); } };
@@ -264,13 +268,13 @@ describe('arbre de routes réel : connexion complète, passage d’une fiche à 
 
   it.each([['réussi', () => HttpResponse.json({})], ['réponse perdue, puis 404', PERDUE]])('rattachement %s : la fiche B n’hérite d’aucune saisie de A, la cible est celle du clic', async (_nom, reponse) => {
     const { router, repondre } = await rattacher(reponse);
-    await userEvent.type(screen.getByLabelText('Identifiant de la fiche principale'), 'changé après');
+    await userEvent.type(screen.getByLabelText('Nom de l’autre fiche'), 'changé après');
     repondre();
     await waitFor(() => { expect(router.state.location.pathname).toBe('/prospects-apporteurs/b'); });
     await screen.findByRole('heading', { level: 1, name: 'ZZ b' });
     expect(screen.getByLabelText('Nom')).toHaveValue('ZZ b');
     expect(screen.getByLabelText('Téléphone')).toHaveValue('+33199000002');
-    expect(screen.getByLabelText('Identifiant de la fiche principale')).toHaveValue('');
+    expect(screen.getByLabelText('Nom de l’autre fiche')).toHaveValue('');
     expect(screen.getByRole('button', { name: 'Enregistrer la correction' })).toBeDisabled();
   });
 

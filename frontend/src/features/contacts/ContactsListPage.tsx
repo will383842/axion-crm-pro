@@ -18,6 +18,7 @@ import {
   TableScroll,
 } from '@/components/ui';
 import { api } from '@/lib/api';
+import { libelleFonction } from '@/features/contacts/ajout-rapide/types';
 import { refuserDegrade, relireSiBesoin, totalARelire, type MetaDatee } from '@/lib/lecture';
 import { Pagination } from '@/features/companies/components/Pagination';
 import { usePaysOptions } from '@/features/companies/pays';
@@ -68,7 +69,7 @@ interface ContactsResponse {
 const EMAIL_STATUS_OPTIONS: Array<{ value: string; label: string }> = [
   { value: '', label: 'Tous statuts e-mail' },
   { value: 'valid', label: 'Valide' },
-  { value: 'catchall', label: 'Catch-all' },
+  { value: 'catchall', label: 'Non vérifiable' },
   { value: 'unknown', label: 'Inconnu' },
   { value: 'invalid', label: 'Invalide' },
   { value: 'role', label: 'Rôle générique' },
@@ -93,7 +94,7 @@ function fullName(c: Contact) {
 function translateEmailStatus(status: string): string {
   const map: Record<string, string> = {
     valid: 'Valide',
-    catchall: 'Catch-all',
+    catchall: 'Non vérifiable',
     unknown: 'Inconnu',
     invalid: 'Invalide',
     role: 'Rôle générique',
@@ -124,7 +125,7 @@ const FILTRES_PERMIS = {
 };
 
 const SELECT_CLS =
-  'h-9 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
+  'h-9 rounded-lg bg-white px-3 text-sm max-md:text-base text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
 
 export function ContactsListPage() {
   // La page et les filtres vivent dans l'adresse, comme sur Entreprises. Le nom cherché, lui, n'y va jamais (`prives`).
@@ -211,7 +212,7 @@ export function ContactsListPage() {
                 value={emailStatus}
                 onChange={(e) => filtrer({ statut_email: e.target.value })}
                 id={`${idf}-email`}
-                className="h-9 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+                className="h-9 rounded-lg bg-white px-3 text-sm max-md:text-base text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
               >
                 {EMAIL_STATUS_OPTIONS.map((o) => (
                   <option key={o.value} value={o.value}>
@@ -372,7 +373,7 @@ export function ContactsListPage() {
                       ) : null}
                     </div>
                   </div>
-                  <div className="truncate text-slate-600 dark:text-slate-300">{c.role ?? '—'}</div>
+                  <div className="truncate text-slate-600 dark:text-slate-300">{c.role ? libelleFonction(c.role) : '—'}</div>
                   <div className="min-w-0">
                     {c.email ? (
                       <div className="flex flex-col gap-1">

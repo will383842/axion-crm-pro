@@ -4,6 +4,7 @@ namespace App\Crm\Doublons;
 
 use App\Crm\Campagnes\AdressePresseFiable;
 use App\Crm\Campagnes\GardePresse;
+use App\Crm\Emails\AdresseConstruite;
 use App\Crm\FichesProtegees;
 use App\Crm\Ingest\OriginesDesChamps;
 use App\Crm\Joignabilite\RecalculCible;
@@ -969,7 +970,7 @@ final class FusionFiches
      */
     private static function coordonnees(array $jumeaux): int
     {
-        return array_sum(array_map(static fn (array $j): int => count(array_diff_key($j['champs'], ['email_status' => true])), $jumeaux));
+        return array_sum(array_map(static fn (array $j): int => count(array_diff_key($j['champs'], ['email_status' => true, 'email_pattern' => true])), $jumeaux));
     }
 
     /**
@@ -991,7 +992,7 @@ final class FusionFiches
             if (isset($champs[$champ]) && ! in_array($champs[$champ], $permis[$permises], true)) {
                 unset($champs[$champ]);
                 if ($champ === 'email') {
-                    unset($champs['email_status']); // jamais un statut sans son adresse
+                    unset($champs['email_status'], $champs['email_pattern']); // jamais un statut sans son adresse
                 }
             }
         }
@@ -1100,6 +1101,9 @@ final class FusionFiches
             $cols[] = "ct_abs.{$c} AS abs_{$c}";
             $cols[] = "ct_gar.{$c} AS gar_{$c}";
         }
+        $cols[] = 'ct_abs.email_pattern AS abs_email_pattern';
+        $cols[] = AdresseConstruite::sql('ct_abs') . ' AS abs_construite';
+        $cols[] = AdresseConstruite::sql('ct_gar') . ' AS gar_construite';
         $lignes = DB::select(
             'SELECT ct_abs.id AS absorbee_contact, ct_gar.id AS garde_contact, ' . implode(', ', $cols) . ' ' . self::HOMONYMES_SQL . ' ORDER BY ct_abs.id',
             [$gardeId, $ws, $absorbeeId],
@@ -1151,8 +1155,15 @@ final class FusionFiches
                     $champs[$c] = $l->{"abs_{$c}"};
                     if ($c === 'email') {
                         $champs['email_status'] = $l->abs_email_status;
+                        if ($l->abs_construite) {
+                            $champs['email_pattern'] = $l->abs_email_pattern; // sinon, recopiée, elle passerait pour lue (`AdresseConstruite`)
+                        }
                     }
                 }
+            }
+            // La même adresse, construite sur la gardée mais lue sur l'absorbée : la preuve ne part pas à la corbeille avec elle.
+            if ($abs !== null && $l->gar_construite && ! $l->abs_construite) {
+                $champs['email_pattern'] = null;
             }
             $jumeaux[] = ['absorbee_contact' => (int) $l->absorbee_contact, 'garde_contact' => (int) $l->garde_contact, 'champs' => $champs];
         }
@@ -1181,7 +1192,8 @@ final class FusionFiches
                     "UPDATE contacts SET {$sets} WHERE workspace_id = ? AND id = ?",
                     array_merge(array_values($j['champs']), [$ws, $j['garde_contact']]),
                 );
-                foreach (array_keys($j['champs']) as $c) {
+                // `email_pattern` n'est pas au journal (liste fermée en base) : l'annulation retire l'adresse, il reste sans effet.
+                foreach (array_keys(array_diff_key($j['champs'], ['email_pattern' => true])) as $c) {
                     $ancienne = $avant instanceof stdClass ? $avant->{$c} : null;
                     $champs[$c] = ['avant' => $ancienne === null ? null : ''];
                 }

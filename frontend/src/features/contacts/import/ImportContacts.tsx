@@ -73,7 +73,7 @@ function FenetreImport({ open, onClose, intervalleMs = 700 }: Props) {
   const [travail, setTravail] = useState<TravailImport | null>(null);
 
   const lignes = fichier === null ? [] : versLignes(fichier, correspondance, provenanceParDefaut);
-  const nomEtEmailChoisis = correspondance.includes('nom') && correspondance.includes('email');
+  const nomChoisi = correspondance.includes('nom');
 
   const choisirFichier = async (f: File | undefined) => {
     setMessage(null);
@@ -214,7 +214,8 @@ function FenetreImport({ open, onClose, intervalleMs = 700 }: Props) {
                   </select>
                 )}
               </ChampSaisie>
-              {!nomEtEmailChoisis ? <p className="text-xs text-amber-700">Indiquez au moins la colonne du nom et celle de l’e-mail.</p> : null}
+              {!nomChoisi ? <p className="text-xs text-amber-700">Indiquez au moins la colonne du nom.</p>
+                : !correspondance.includes('email') ? <p className="text-xs text-amber-700">Aucune colonne d’e-mail : les personnes seront ajoutées sans adresse.</p> : null}
             </>
           ) : null}
           </fieldset>
@@ -223,7 +224,7 @@ function FenetreImport({ open, onClose, intervalleMs = 700 }: Props) {
             <Button variant="secondary" onClick={retenue.fermer}>
               Annuler
             </Button>
-            <Button variant="primary" disabled={fichier === null || !nomEtEmailChoisis} loading={controler.isPending} onClick={() => controler.mutate()}>
+            <Button variant="primary" disabled={fichier === null || !nomChoisi} loading={controler.isPending} onClick={() => controler.mutate()}>
               Contrôler le fichier
             </Button>
           </div>

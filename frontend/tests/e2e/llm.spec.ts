@@ -82,18 +82,14 @@ test.describe('Phase 2 pages (stubs)', () => {
   // `toHaveCount(0)` passerait aussi bien sur une page blanche ou une erreur.
   // Finitions P2 (2026-10-02) — l'ecran « pas encore livre » ne parle plus du
   // chantier : il renvoie au tableau de bord avec un message court.
-  test('/cold-email renvoie au tableau de bord avec « Cette fonction n existe pas encore »', async ({ page }) => {
+  test('/cold-email mene aux campagnes d envoi', async ({ page }) => {
     await page.goto('/cold-email');
-    await expect(page.getByText('Cette fonction n’existe pas encore.')).toBeVisible();
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/envoi\/campagnes$/);
   });
 
-  // Finitions P2 (2026-10-02) — l'ecran « pas encore livre » ne parle plus du
-  // chantier : il renvoie au tableau de bord avec un message court.
-  test('/linkedin renvoie au tableau de bord avec « Cette fonction n existe pas encore »', async ({ page }) => {
+  test('/linkedin mene a la file LinkedIn', async ({ page }) => {
     await page.goto('/linkedin');
-    await expect(page.getByText('Cette fonction n’existe pas encore.')).toBeVisible();
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/prospection-linkedin$/);
   });
 
   test('/crm mene desormais a /contacts, et non plus au 404 hors gabarit', async ({ page }) => {

@@ -3,6 +3,7 @@
 namespace App\Crm\Campagnes;
 
 use App\Crm\Doublons\AdressesPartagees;
+use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\Listes\ListesManuelles;
@@ -61,7 +62,7 @@ use RuntimeException;
  * exclue pour `site_devine`, `journaliste_sans_acces` ou
  * `journaliste_retire`, comptée et dite à l'écran.
  *
- * @phpstan-type Candidat array{email: string, classe: string, crm_ref: string, fonction: ?string, status: ?string, verification: ?string, perso: bool, deja_informe: bool, entreprise_individuelle: bool, non_diffusible?: bool, entreprise_fermee?: bool, site_non_verifie: bool, information_tiers_insuffisante: bool, email_source?: ?string, siren?: ?string, linkedin_url?: ?string, ecartee: ?string, provenance?: string, provenance_fiable?: bool, journaliste_retire?: bool}
+ * @phpstan-type Candidat array{email: string, classe: string, crm_ref: string, fonction: ?string, status: ?string, verification: ?string, perso: bool, deja_informe: bool, entreprise_individuelle: bool, non_diffusible?: bool, entreprise_fermee?: bool, site_non_verifie: bool, information_tiers_insuffisante: bool, jamais_lue?: bool, email_source?: ?string, siren?: ?string, linkedin_url?: ?string, ecartee: ?string, provenance?: string, provenance_fiable?: bool, journaliste_retire?: bool}
  */
 final class ResolveurDestinataires
 {
@@ -169,6 +170,7 @@ final class ResolveurDestinataires
                 // Personne apportée par un tiers sans information
                 // suffisante (`EligibiliteAdresse`, motif 0 ter).
                 ->selectRaw(ProvenanceTiers::informationInsuffisanteSql('contacts') . ' AS information_tiers_insuffisante')
+                ->selectRaw(AdresseConstruite::jamaisLueSql('contacts') . ' AS jamais_lue')
                 ->when($presse, static fn ($q) => $q->selectRaw(
                     GardePresse::estContactPresseSql('contacts') . ' AS est_presse, '
                     . AdressePresseFiable::journalisteRetireSql('contacts') . ' AS journaliste_retire',
@@ -217,7 +219,7 @@ final class ResolveurDestinataires
         }
         // Registre (adresse, domaine, SIREN, profil LinkedIn) et « ne pas démarcher » : par lots, pour les seules adresses encore éligibles. UNE organisation
         // opposée derrière une adresse partagée suffit à la fermer. Même compteur que l'opposition, ici comme dans la liste en fichier.
-        $restantes = array_filter($occurrences, static fn (int|string $e): bool => EligibiliteAdresse::laissePlaceALOpposition($verdicts[$e], (string) $e), ARRAY_FILTER_USE_KEY);
+        $restantes = array_filter($occurrences, static fn (array $occ, int|string $e): bool => EligibiliteAdresse::laissePlaceALOpposition($verdicts[$e], (string) $e, $occ), ARRAY_FILTER_USE_BOTH);
         foreach (array_keys((new OppositionsExport($ws))->adresses(...array_map(static fn (string $cle): array => array_map(static fn (array $occ): array => array_column($occ, $cle), $restantes), ['siren', 'linkedin_url']))) as $e) {
             $verdicts[(string) $e] = EligibiliteAdresse::OPPOSITION;
         }
@@ -514,6 +516,7 @@ final class ResolveurDestinataires
                     $ancien,
                 ),
                 'information_tiers_insuffisante' => (bool) ($c->information_tiers_insuffisante ?? false),
+                'jamais_lue' => (bool) $c->jamais_lue,
                 'ecartee' => $ecartee,
                 'site_prouve' => $prouve($e),
             ];

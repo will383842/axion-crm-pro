@@ -1,7 +1,8 @@
 // `MouseEvent` est ALIASÉ : sans cela il masquerait le `MouseEvent` du DOM, dont
 // dépend le `document.addEventListener('mousedown', …)` de fermeture ci-dessous.
 import type { MouseEvent as EvenementSouris, ReactElement, ReactNode } from 'react';
-import { cloneElement, useEffect, useRef, useState } from 'react';
+import { cloneElement, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { cn } from './cn';
 
 /**
@@ -46,34 +47,66 @@ export function DropdownMenu({
   items,
   align = 'right',
   className,
+  horsCadre = false,
 }: {
   trigger: React.ReactElement;
   items: MenuItem[];
   align?: 'left' | 'right';
   className?: string;
+  /**
+   * Dessine le menu au niveau de la page, à côté du bouton. Pour un bouton pris dans un bloc à `transform` ou qui coupe ce qui
+   * dépasse (ligne d'un tableau virtualisé) : le menu y passerait SOUS les lignes suivantes. Il se ferme dès qu'on défile.
+   */
+  horsCadre?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const contient = (n: Node | null) => wrapRef.current?.contains(n) === true || menuRef.current?.contains(n) === true;
 
   const rendreLeFocus = () => wrapRef.current?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus();
+
+  // Hors cadre : posé sous le bouton, ou au-dessus s'il n'y a plus la place. Loin du bouton dans la page, le menu prend le focus.
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!open || !horsCadre || menu === null || wrapRef.current === null) return undefined;
+    const bouton = wrapRef.current.getBoundingClientRect();
+    const dessous = bouton.bottom + 6;
+    menu.style.top = `${dessous + menu.offsetHeight > window.innerHeight ? Math.max(0, bouton.top - 6 - menu.offsetHeight) : dessous}px`;
+    if (align === 'right') menu.style.right = `${document.documentElement.clientWidth - bouton.right}px`;
+    else menu.style.left = `${bouton.left}px`;
+    menu.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus({ preventScroll: true });
+    const fermer = () => setOpen(false);
+    window.addEventListener('scroll', fermer, true);
+    window.addEventListener('resize', fermer);
+    return () => {
+      window.removeEventListener('scroll', fermer, true);
+      window.removeEventListener('resize', fermer);
+    };
+  }, [open, horsCadre, align]);
 
   useEffect(() => {
     if (!open) return;
     const onClick = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+      if (!contient(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      const wrap = wrapRef.current;
       const actif = document.activeElement;
       // Menu ouvert à la souris puis focus parti ailleurs dans la page : on ne le lui reprend pas.
-      const dansLeMenu = wrap !== null && (actif === document.body || wrap.contains(actif));
+      const dansLeMenu = actif === document.body || contient(actif);
       if (e.key === 'Escape') {
         if (dansLeMenu) rendreLeFocus();
         setOpen(false);
         return;
       }
+      // Hors cadre, le menu est en fin de page : Tab repart du bouton, pas de là.
+      if (e.key === 'Tab' && horsCadre && dansLeMenu) {
+        rendreLeFocus();
+        setOpen(false);
+        return;
+      }
       if (!dansLeMenu || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-      const entrees = Array.from(wrap.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])'));
+      const entrees = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])') ?? []);
       if (entrees.length === 0) return;
       e.preventDefault();
       const rang = entrees.indexOf(actif as HTMLButtonElement);
@@ -90,7 +123,7 @@ export function DropdownMenu({
       document.removeEventListener('mousedown', onClick);
       document.removeEventListener('keydown', onKey);
     };
-  }, [open]);
+  }, [open, horsCadre]);
 
   const declencheur = trigger as ReactElement<ProprietesDeclencheur>;
   const declencheurCable = cloneElement(declencheur, {
@@ -105,16 +138,15 @@ export function DropdownMenu({
     'aria-expanded': open,
   });
 
-  return (
-    <div ref={wrapRef} className={cn('relative inline-block', className)}>
-      {declencheurCable}
-      {open ? (
+  const menu = open ? (
         <div
+          ref={menuRef}
           role="menu"
           className={cn(
-            'absolute z-40 mt-1.5 min-w-[180px] rounded-xl bg-white p-1 shadow-[var(--shadow-popover)] ring-1 ring-slate-200',
+            horsCadre ? 'fixed z-40' : 'absolute z-40 mt-1.5',
+            'min-w-[180px] rounded-xl bg-white p-1 shadow-[var(--shadow-popover)] ring-1 ring-slate-200',
             'dark:bg-slate-900 dark:ring-slate-800 axion-slide-up',
-            align === 'right' ? 'right-0' : 'left-0',
+            horsCadre ? '' : align === 'right' ? 'right-0' : 'left-0',
           )}
         >
           {items.map((it) =>
@@ -145,7 +177,12 @@ export function DropdownMenu({
             ),
           )}
         </div>
-      ) : null}
+  ) : null;
+
+  return (
+    <div ref={wrapRef} className={cn('relative inline-block', className)}>
+      {declencheurCable}
+      {horsCadre && menu !== null ? createPortal(menu, document.body) : menu}
     </div>
   );
 }

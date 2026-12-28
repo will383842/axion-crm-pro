@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Crm\Scraping\EtapesCollecte;
 use App\Models\ScrapingCampaign;
 use App\Support\MasquageCoordonnees;
 use Illuminate\Http\Request;
@@ -12,6 +13,16 @@ use Illuminate\Http\Resources\Json\JsonResource;
  */
 class ScrapingCampaignResource extends JsonResource
 {
+    private bool $fiche = false;
+
+    /** Pour la fiche seulement (quelques petites lectures) : le nom de chaque zone. */
+    public function pourLaFiche(): static
+    {
+        $this->fiche = true;
+
+        return $this;
+    }
+
     /** @return array<string, mixed> */
     public function toArray(Request $request): array
     {
@@ -25,7 +36,8 @@ class ScrapingCampaignResource extends JsonResource
             // Lot 3 : collecte masquée de la vue par défaut (rien n'est supprimé).
             'archived_at' => $this->archived_at,
             'sources' => $this->sources ?? [],
-            'zones' => $this->zones ?? [],
+            'zones' => $this->fiche ? EtapesCollecte::zonesNommees($this->zones ?? []) : ($this->zones ?? []),
+            'sans_etape' => EtapesCollecte::raisonAttendue($this->resource),
 
             // Budgets
             'max_companies' => $this->max_companies,

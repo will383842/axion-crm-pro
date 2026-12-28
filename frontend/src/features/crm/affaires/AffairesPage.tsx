@@ -7,26 +7,28 @@
  * demande la raison dans une liste courte. Le montant total de chaque colonne
  * est affiché ; la chance de réussite et la signature prévue sont sur la carte.
  */
-import { toast } from 'sonner';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Link } from '@tanstack/react-router';
-import { Briefcase, CalendarClock, CheckCheck, TrendingUp } from 'lucide-react';
+import { Briefcase, CalendarClock, CheckCheck, Pencil, Plus, TrendingUp } from 'lucide-react';
 import { Button, Card, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton, SiDroit, useFermetureRetenue } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { OngletsTableauDeBord } from '@/features/dashboard/OngletsTableauDeBord';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { useAffaires, useDeplacerAffaire } from './api';
-import { dateLongue, euros, resumer, totalColonne } from './calculs';
+import { useEtatListe } from '@/hooks/useEtatListe';
+import { aRelancer, dateLongue, euros, FILTRE_A_RELANCER, resumer, totalColonne } from './calculs';
+import { FenetreCreerAffaire } from './CreerAffaire';
+import { ModifierAffaire } from './ModifierAffaire';
 import { ETAPES, RAISONS_DE_PERTE, type Affaire, type EtapeAffaire } from './etapes';
 import { tachesEtAffairesDisponibles } from '@/features/crm/taches/disponible';
 import { PageEnAttente } from '@/features/socle/PageEnAttente';
 
-const CLASSE_CHAMP = 'h-11 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm md:h-9';
+const CLASSE_CHAMP = 'h-11 w-full rounded-lg border border-slate-300 bg-white px-2 text-base md:text-sm md:h-9';
 
 /** La carte déplacée change de colonne (donc de nœud) : sa liste reprend le focus à l'arrivée. */
 type Suivi = RefObject<{ id: string; etape: EtapeAffaire } | null>;
 
-function CarteAffaire({ affaire, suivi, onDeplacer }: { affaire: Affaire; suivi: Suivi; onDeplacer: (affaire: Affaire, etape: EtapeAffaire) => void }) {
+function CarteAffaire({ affaire, relance, suivi, onDeplacer, onModifier }: { affaire: Affaire; relance: boolean; suivi: Suivi; onDeplacer: (affaire: Affaire, etape: EtapeAffaire) => void; onModifier: (affaire: Affaire) => void }) {
   const [choix, setChoix] = useState<EtapeAffaire | ''>('');
   const liste = useRef<HTMLSelectElement>(null);
   useEffect(() => {
@@ -44,15 +46,16 @@ function CarteAffaire({ affaire, suivi, onDeplacer }: { affaire: Affaire; suivi:
       ) : (
         <span className="text-sm font-semibold text-slate-900">{affaire.entreprise}</span>
       )}
-      {affaire.titre ? <p className="text-xs text-slate-700">{affaire.titre}</p> : null}
+      {relance ? <span className="self-start rounded-full bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700">À relancer</span> : null}
+      {affaire.titre ? <p className="text-sm md:text-xs text-slate-700">{affaire.titre}</p> : null}
       <div className="flex items-baseline justify-between gap-2">
         <strong className="text-sm tabular-nums text-slate-900">{euros(affaire.montant)}</strong>
         <span className="text-xs text-slate-500">{affaire.chance} % de chance</span>
       </div>
       {affaire.signature_prevue !== null ? (
-        <p className="text-xs text-slate-500">Signature prévue le {dateLongue(affaire.signature_prevue)}</p>
+        <p className={relance ? 'text-xs font-medium text-rose-700' : 'text-xs text-slate-500'}>Signature prévue le {dateLongue(affaire.signature_prevue)}</p>
       ) : (
-        <p className="text-xs text-slate-500">Signature prévue : à définir</p>
+        <p className="text-sm md:text-xs text-slate-500">Signature prévue : à définir</p>
       )}
       {affaire.rendez_vous ? (
         <p className={affaire.rendez_vous.annule ? 'text-xs text-slate-500 line-through' : 'text-xs text-sky-800'}>
@@ -63,7 +66,7 @@ function CarteAffaire({ affaire, suivi, onDeplacer }: { affaire: Affaire; suivi:
         </p>
       ) : null}
       {affaire.etape === 'perdu' && affaire.raison_perte !== null ? (
-        <p className="text-xs text-rose-700">Raison : {affaire.raison_perte}</p>
+        <p className="text-sm md:text-xs text-rose-700">Raison : {affaire.raison_perte}</p>
       ) : null}
       <SiDroit droit="modifier">
       {/* Choisir ne déplace rien : au clavier, une flèche ne fait que parcourir la liste. */}
@@ -94,13 +97,24 @@ function CarteAffaire({ affaire, suivi, onDeplacer }: { affaire: Affaire; suivi:
         Déplacer
       </Button>
       </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-11 self-start md:h-8"
+        iconLeft={<Pencil className="h-3.5 w-3.5" aria-hidden />}
+        aria-label={`Modifier l’affaire ${affaire.entreprise}`}
+        onClick={() => onModifier(affaire)}
+      >
+        Modifier
+      </Button>
       </SiDroit>
     </li>
   );
 }
 
 function FenetreRaison({ affaire, suivi, onFermer }: { affaire: Affaire | null; suivi: Suivi; onFermer: () => void }) {
-  const deplacer = useDeplacerAffaire();
+  const deplacer = useDeplacerAffaire({ silencieux: true });
   const [raison, setRaison] = useState('');
   function fermer() {
     setRaison('');
@@ -135,7 +149,7 @@ function FenetreRaison({ affaire, suivi, onFermer }: { affaire: Affaire | null; 
             onClick={() => {
               if (!affaire) return;
               suivi.current = { id: affaire.id, etape: 'perdu' };
-              deplacer.mutate({ id: affaire.id, etape: 'perdu', raison_perte: raison }, { onSuccess: fermer });
+              deplacer.mutate({ affaire, etape: 'perdu', raison_perte: raison }, { onSuccess: fermer });
             }}
           >
             Confirmer la perte
@@ -149,7 +163,10 @@ function FenetreRaison({ affaire, suivi, onFermer }: { affaire: Affaire | null; 
 function AffairesPageDemo() {
   const produit = useProduitCourant();
   const { data, isLoading, error, refetch } = useAffaires();
-  const deplacer = useDeplacerAffaire((e) => toast.error(reponsePerdue(e) ? `${GESTE_PERDU} Regardez où se trouve l’affaire avant de recommencer.` : 'L’affaire n’a pas été déplacée.'));
+  const deplacer = useDeplacerAffaire();
+  const [creation, setCreation] = useState(false);
+  const [aModifier, setAModifier] = useState<Affaire | null>(null);
+  const { etat, filtrer } = useEtatListe({ filtre: '' }, { permis: { filtre: ['', FILTRE_A_RELANCER] } });
   const [aPerdre, setAPerdre] = useState<Affaire | null>(null);
 
   const suivi = useRef<{ id: string; etape: EtapeAffaire } | null>(null);
@@ -157,13 +174,16 @@ function AffairesPageDemo() {
   function onDeplacer(affaire: Affaire, etape: EtapeAffaire) {
     if (etape === 'perdu') { setAPerdre(affaire); return; }
     // Deux clics pendant l'envoi ne font qu'un déplacement.
-    if (deplacer.isPending && deplacer.variables?.id === affaire.id) return;
+    if (deplacer.isPending && deplacer.variables?.affaire.id === affaire.id) return;
     suivi.current = { id: affaire.id, etape };
-    deplacer.mutate({ id: affaire.id, etape });
+    deplacer.mutate({ affaire, etape });
   }
 
   const resume = data ? resumer(data.data, data.aujourdhui) : null;
   const vide = data !== undefined && data.data.length === 0;
+  const nRelancer = data?.data.filter((a) => aRelancer(a, data.aujourdhui)).length ?? 0;
+  const filtre = etat.filtre === FILTRE_A_RELANCER;
+  const montrees = data === undefined ? [] : filtre ? data.data.filter((a) => aRelancer(a, data.aujourdhui)) : data.data;
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -172,6 +192,11 @@ function AffairesPageDemo() {
         surTitre={NOM_DU_PRODUIT[produit]}
         subtitle={resume ? `${resume.ouvertes} ${resume.ouvertes > 1 ? 'affaires ouvertes' : 'affaire ouverte'} · ${euros(resume.enJeu)} en jeu` : undefined}
         className="mb-0"
+        actions={
+          <Button droit="modifier" variant="primary" iconLeft={<Plus className="h-4 w-4" aria-hidden />} onClick={() => setCreation(true)}>
+            Créer une affaire
+          </Button>
+        }
       />
       <OngletsTableauDeBord />
 
@@ -188,7 +213,7 @@ function AffairesPageDemo() {
         <QueryErrorState error={error} contexte="vos affaires" onRetry={() => void refetch()} />
       ) : vide ? (
         <Card padding="lg">
-          <EmptyState title="Aucune affaire" description="Ouvrez une entreprise, passez-la en « Opportunité », puis cliquez sur « Créer une affaire »." icon={<Briefcase />} />
+          <EmptyState title="Aucune affaire" description="Vos ventes en cours apparaîtront ici, de « À contacter » à « Gagné » ou « Perdu »." icon={<Briefcase />} />
         </Card>
       ) : data !== undefined && resume !== null ? (
         <>
@@ -199,10 +224,21 @@ function AffairesPageDemo() {
             <KpiCard label="Gagnées ce trimestre" tone="emerald" value={resume.gagneesTrimestre} icon={<CheckCheck className="h-4 w-4" aria-hidden />} />
           </div>
 
+          {filtre || nRelancer > 0 ? (
+            <div className="flex flex-wrap items-center gap-3 rounded-xl bg-rose-50 px-4 py-2 text-sm text-rose-900">
+              <p role="status">
+                {nRelancer === 0 ? 'Aucune affaire à relancer.' : `${nRelancer} ${nRelancer > 1 ? 'affaires' : 'affaire'} à relancer : la signature prévue est passée.`}
+              </p>
+              <Button variant="secondary" size="sm" onClick={() => filtrer({ filtre: filtre ? '' : FILTRE_A_RELANCER })}>
+                {filtre ? 'Voir toutes les affaires' : 'Ne voir que celles-ci'}
+              </Button>
+            </div>
+          ) : null}
+
           {/* Téléphone : les colonnes s'empilent (aucun défilement horizontal de la page). */}
           <div className="grid grid-cols-1 gap-4 md:auto-cols-[16rem] md:grid-cols-none md:grid-flow-col md:overflow-x-auto md:pb-2">
             {ETAPES.map((etape) => {
-              const cartes = data.data.filter((a) => a.etape === etape.valeur);
+              const cartes = montrees.filter((a) => a.etape === etape.valeur);
               const id = `colonne-${etape.valeur}`;
               return (
                 <section key={etape.valeur} aria-labelledby={id} className="flex min-w-0 flex-col gap-3 rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-200/70">
@@ -211,13 +247,13 @@ function AffairesPageDemo() {
                       <span>{etape.libelle}</span>
                       <span className="text-xs font-medium text-slate-500">{cartes.length}</span>
                     </h2>
-                    <p className="text-xs text-slate-500">
-                      Montant total : <span className="tabular-nums">{euros(totalColonne(data.data, etape.valeur))}</span>
+                    <p className="text-sm md:text-xs text-slate-500">
+                      Montant total : <span className="tabular-nums">{euros(totalColonne(montrees, etape.valeur))}</span>
                     </p>
                   </div>
                   <ul className="flex flex-col gap-3">
                     {cartes.map((a) => (
-                      <CarteAffaire key={a.id} affaire={a} suivi={suivi} onDeplacer={onDeplacer} />
+                      <CarteAffaire key={a.id} affaire={a} relance={aRelancer(a, data.aujourdhui)} suivi={suivi} onDeplacer={onDeplacer} onModifier={setAModifier} />
                     ))}
                   </ul>
                 </section>
@@ -227,6 +263,8 @@ function AffairesPageDemo() {
         </>
       ) : null}
 
+      {creation ? <FenetreCreerAffaire onFermer={() => setCreation(false)} /> : null}
+      {aModifier ? <ModifierAffaire affaire={aModifier} onFermer={() => setAModifier(null)} /> : null}
       <FenetreRaison affaire={aPerdre} suivi={suivi} onFermer={() => setAPerdre(null)} />
     </div>
   );

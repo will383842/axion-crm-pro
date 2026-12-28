@@ -10,6 +10,7 @@ import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { Button, Card, HORS_LIGNE, Input, LinkedinMasque, Modal, PageHeader, QueryErrorState, Spinner, SiDroit, useAvantDePerdre } from '@/components/ui';
 import { api, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { useCleDeGeste } from '@/hooks/useCleDeGeste';
+import { ChoixProspect, type ProspectChoisi } from './ChoixProspect';
 import { LIBELLES_CHAMPS, LigneOrigine, type Champ, type ValeurVue } from './origines';
 
 interface Fiche {
@@ -41,8 +42,8 @@ const CANAUX: { cle: 'email' | 'sms' | 'appel'; libelle: string }[] = [
 
 const jour = (date: string) => new Date(date).toLocaleDateString('fr-FR');
 
-const NUMERO_REFUSE = 'Données refusées : vérifiez le numéro (format international, exemple +33100000000).';
-const CIBLE_REFUSEE = 'Identifiant refusé : collez l’identifiant d’une autre fiche de cette liste.';
+const NUMERO_REFUSE = 'Données refusées : vérifiez le numéro (exemple : 06 39 98 00 88, ou +33… pour un numéro à l’étranger).';
+const CIBLE_REFUSEE = 'Rattachement refusé : cette fiche n’est plus disponible. Choisissez-en une autre dans la liste.';
 
 function messageErreur(e: unknown, siRefusees: string): string {
   const r = (e as { response?: { status?: number; data?: { message?: string } } }).response;
@@ -59,7 +60,9 @@ export function ProspectFichePage() {
   const fiche = useQuery({ queryKey: cle, queryFn: async () => (await api.get<{ data: Fiche }>(`/prospects-apporteurs/${prospectId}`)).data.data });
   const [nom, setNom] = useState<string | null>(null);
   const [tel, setTel] = useState<string | null>(null);
-  const [vers, setVers] = useState('');
+  /** L'autre fiche : le nom tapé, puis celle choisie dans la liste. */
+  const [cherche, setCherche] = useState('');
+  const [vers, setVers] = useState<ProspectChoisi | null>(null);
   const [aOpposer, setAOpposer] = useState<(typeof CANAUX)[number] | null>(null);
   const [attente, setAttente] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
@@ -68,14 +71,14 @@ export function ProspectFichePage() {
   const quittee = useRef(false);
   useEffect(() => { quittee.current = false; return () => { quittee.current = true; }; }, []);
   const apres = (texte: string) => () => { setErreur(null); setMessage(texte); void qc.invalidateQueries({ queryKey: cle }); };
-  const echec = (e: unknown, siRefusees = NUMERO_REFUSE) => {
+  const echec = (e: unknown) => {
     setMessage(null);
-    if (!reponsePerdue(e)) { setErreur(messageErreur(e, siRefusees)); return; }
+    if (!reponsePerdue(e)) { setErreur(messageErreur(e, NUMERO_REFUSE)); return; }
     setErreur('La réponse du serveur s’est perdue : nous ne savons pas si c’est enregistré. Vérifiez la fiche avant de recommencer.');
     void qc.invalidateQueries({ queryKey: cle });
   };
 
-  const aPerdre = useAvantDePerdre((nom !== null && nom !== (fiche.data?.nom ?? '')) || (tel !== null && tel !== (fiche.data?.telephone ?? '')) || vers.trim() !== '');
+  const aPerdre = useAvantDePerdre((nom !== null && nom !== (fiche.data?.nom ?? '')) || (tel !== null && tel !== (fiche.data?.telephone ?? '')) || cherche.trim() !== '');
   const geste = useCleDeGeste();
   const corriger = useMutation({
     mutationFn: async (saisie: Record<string, string | null>) => {
@@ -110,8 +113,9 @@ export function ProspectFichePage() {
     mutationFn: async (cible: string) => (await api.post<unknown>(`/prospects-apporteurs/${prospectId}/rattacher`, { vers: cible })).data,
     onSuccess: (_rendu, cible) => ouvrirPrincipale(cible),
     // Réponse perdue : la fiche relue n'est plus servie (404), c'est donc rattaché.
+    // Sinon l'erreur se dit sous le bouton, là où l'on vient de cliquer (`rattacher.error`).
     onError: (e, cible) => {
-      echec(e, CIBLE_REFUSEE);
+      setMessage(null);
       if (reponsePerdue(e)) void fiche.refetch().then((r) => { if (qualifierErreur(r.error).status === 404) ouvrirPrincipale(cible); });
     },
   });
@@ -142,7 +146,7 @@ export function ProspectFichePage() {
       <Card padding="md" className="mb-6">
         <h2 className="mb-3 text-sm font-semibold">D’où vient chaque information</h2>
         {(f.a_decider ?? 0) > 0 && (
-          <p className="mb-3 text-sm"><Link to="/prospects-apporteurs/a-verifier" search={{ prospect: f.id }} className="font-semibold underline">À vérifier : {f.a_decider} question{f.a_decider === 1 ? '' : 's'} sur cette fiche</Link></p>
+          <p className="mb-3 text-sm"><Link to="/prospects-apporteurs/a-verifier" search={{ prospect: f.id }} className="font-semibold underline max-md:inline-flex max-md:min-h-11 max-md:items-center">À vérifier : {f.a_decider} question{f.a_decider === 1 ? '' : 's'} sur cette fiche</Link></p>
         )}
         <dl className="mb-4 space-y-2 text-sm">
           {(f.origines ?? []).map((o, i) => (
@@ -177,12 +181,12 @@ export function ProspectFichePage() {
             <Input aria-label="Nom" value={nom ?? f.nom ?? ''} maxLength={200} onChange={(e) => setNom(e.target.value)} className="w-64" />
           </label>
           <label className="flex flex-col gap-1 text-xs font-semibold">Téléphone
-            <Input aria-label="Téléphone" value={tel ?? f.telephone ?? ''} placeholder="+33…" onChange={(e) => setTel(e.target.value)} className="w-48" />
+            <Input aria-label="Téléphone" value={tel ?? f.telephone ?? ''} placeholder="06 39 98 00 88" onChange={(e) => setTel(e.target.value)} className="w-48" />
           </label>
-          <button type="button" disabled={corriger.isPending || (nom === null && (tel === null || tel.trim() === ''))} className="rounded border px-3 py-1.5 text-sm disabled:opacity-50"
+          <Button variant="secondary" className="max-md:h-11" disabled={corriger.isPending || (nom === null && (tel === null || tel.trim() === ''))}
             onClick={() => corriger.mutate({ ...(nom !== null ? { nom } : {}), ...(tel !== null && tel.trim() !== '' ? { telephone: tel.trim() } : {}) })}>
             Enregistrer la correction
-          </button>
+          </Button>
         </div>
       </Card>
       </SiDroit>
@@ -193,12 +197,12 @@ export function ProspectFichePage() {
           {CANAUX.map((c) => {
             const oppose = f.oppositions.includes(c.cle);
             return (
-              <li key={c.cle} className={oppose ? 'text-slate-500' : ''} data-testid={`canal-${c.cle}`}>
-                <span>{c.libelle}</span>{' '}
+              <li key={c.cle} className={oppose ? 'flex min-h-8 flex-wrap items-center gap-2 text-slate-500' : 'flex min-h-8 flex-wrap items-center gap-2'} data-testid={`canal-${c.cle}`}>
+                <span>{c.libelle}</span>
                 {oppose ? <strong>Opposé</strong> : (
                   <SiDroit droit="modifier">
-                  <button type="button" disabled={opposer.isPending} className="ml-2 rounded border px-2 py-0.5 text-xs" aria-label={`Poser l’opposition ${c.cle}`}
-                    onClick={() => { setMessage(null); setErreur(null); setAttente(false); opposer.reset(); setAOpposer(c); }}>Poser l’opposition</button>
+                  <Button variant="secondary" size="sm" className="max-md:h-11" disabled={opposer.isPending} aria-label={`Poser l’opposition ${c.cle}`}
+                    onClick={() => { setMessage(null); setErreur(null); setAttente(false); opposer.reset(); setAOpposer(c); }}>Poser l’opposition</Button>
                   </SiDroit>
                 )}
               </li>
@@ -228,11 +232,15 @@ export function ProspectFichePage() {
 
       <SiDroit droit="modifier">
       <Card padding="md">
-        <h2 className="mb-3 text-sm font-semibold">Rattacher à une autre fiche</h2>
-        <div className="flex flex-wrap items-end gap-3">
-          <Input aria-label="Identifiant de la fiche principale" value={vers} onChange={(e) => setVers(e.target.value)} placeholder="Identifiant de la fiche principale" className="w-96" />
-          <button type="button" disabled={rattacher.isPending || vers.trim() === ''} className="rounded border px-3 py-1.5 text-sm disabled:opacity-50" onClick={() => rattacher.mutate(vers.trim())}>Rattacher</button>
-        </div>
+        <h2 className="mb-1 text-sm font-semibold">Rattacher à une autre fiche</h2>
+        <p className="mb-3 text-sm text-slate-600 dark:text-slate-300">Si c’est la même personne : l’autre fiche reste, avec les pages des deux. Celle-ci est gardée mais disparaît des listes.</p>
+        <ChoixProspect sauf={f.id} choisi={vers} saisie={cherche} onSaisie={(texte) => { setCherche(texte); setVers(null); rattacher.reset(); }} onChoix={(fiche) => { setCherche(fiche.nom); setVers(fiche); }} />
+        <Button variant="secondary" className="mt-3 max-md:h-11" disabled={rattacher.isPending || vers === null} onClick={() => { if (vers !== null) rattacher.mutate(vers.id); }}>Rattacher</Button>
+        {rattacher.error !== null ? (
+          <p role="alert" className="mt-3 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">
+            {reponsePerdue(rattacher.error) ? 'La réponse du serveur s’est perdue : nous ne savons pas si c’est enregistré. Vérifiez la fiche avant de recommencer.' : messageErreur(rattacher.error, CIBLE_REFUSEE)}
+          </p>
+        ) : null}
       </Card>
       </SiDroit>
     </div>

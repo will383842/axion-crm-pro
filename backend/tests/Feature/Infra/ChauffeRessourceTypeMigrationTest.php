@@ -43,9 +43,14 @@ test('K8 chaque lecture de la chauffe filtre sur ressource_type (l\'IP ne double
     }
     expect($src)->toContain('function lignesChauffe(string $ressourceType)')   // paramètre obligatoire
         ->and(preg_match('~FROM\\s+envoi_chauffe_jours~i', $src))->toBe(0);   // pas de SQL brut qui contournerait le filtre
+    // Liste des ressources (IP) : lecture venue d'EnvoiChauffeController, hors de ce balayage ; admise ici, avec son filtre exigé.
+    $liste = (string) file_get_contents(app_path('Envoi/Chauffe/LectureChauffe.php'));
+    preg_match_all("~table\\(\\s*['\"]envoi_chauffe_jours[^'\"]*['\"]~", $liste, $l, PREG_OFFSET_CAPTURE);
+    expect($l[0])->toHaveCount(1)
+        ->and(substr($liste, $l[0][0][1], 200))->toContain("where('ressource_type', BudgetChauffe::RESSOURCE_IP)");
     // Aucun autre fichier de l'appli ne lit la table.
     foreach (glob(app_path('Envoi/**/*.php'), GLOB_BRACE) ?: [] as $f) {
-        if (! str_ends_with($f, 'Chauffe/DepotChauffe.php') && ! str_ends_with($f, 'LecteurReports.php')) {
+        if (! str_ends_with($f, 'Chauffe/DepotChauffe.php') && ! str_ends_with($f, 'Chauffe/LectureChauffe.php') && ! str_ends_with($f, 'LecteurReports.php')) {
             expect((string) file_get_contents($f))->not->toMatch("~table\\(\\s*['\"]envoi_chauffe_jours~");
         }
     }

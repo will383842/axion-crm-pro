@@ -336,13 +336,13 @@ class PersonnesController extends ConsoleController
         $workspaceId = $this->businessWorkspace($request);
 
         return WorkspaceContext::run($workspaceId, function () use ($workspaceId, $id, $activityId): JsonResponse {
-            $this->personne($workspaceId, $id);
+            $personne = $this->personne($workspaceId, $id);
 
+            // Les tâches que la fiche montre : lues par `person_key`, elles comprennent les rappels posés sur sa fiche contact.
             $mises = DB::table('activities')
                 ->where('workspace_id', $workspaceId)
                 ->where('id', $activityId)
-                ->where('subject_type', 'personne')
-                ->where('subject_id', $id)
+                ->where('person_key', $personne->person_key)
                 ->where('kind', 'task')
                 ->whereNull('done_at')
                 ->update(['done_at' => now()]);
@@ -540,7 +540,9 @@ class PersonnesController extends ConsoleController
 
         $entete = ['Adresse', 'Prénom', 'Nom', 'Nature', 'Source', 'Statut lettre', 'Base légale (lettre)', 'Consentement (version)', 'Consentement le', 'Prospection autorisée', 'Rattachée', 'SIREN', 'Dernière interaction', 'Entrepreneur individuel'];
 
-        return FichierCsv::preparer($workspaceId, 'personnes-lettre-guide-' . now()->format('Y-m-d') . '.csv', function ($out, OppositionsExport $oppositions) use ($workspaceId, $filtres, $masquer, $entete, $tous): void {
+        $ecrites = 0;
+        $complet = false;
+        $reponse = FichierCsv::preparer($workspaceId, 'personnes-lettre-guide-' . now()->format('Y-m-d') . '.csv', function ($out, OppositionsExport $oppositions) use ($workspaceId, $filtres, $masquer, $entete, $tous, &$ecrites, &$complet): void {
             fputcsv($out, $entete);
 
             $requete = Abonnements::exclureOpposees($this->requete($workspaceId, $filtres))
@@ -583,7 +585,8 @@ class PersonnesController extends ConsoleController
             $plafond = PlafondExport::lignes();
             $lues = 0;
             $tronque = false;
-            $ecrire = function (\stdClass $p) use ($out, $masquer): void {
+            $ecrire = function (\stdClass $p) use ($out, $masquer, &$ecrites): void {
+                $ecrites++;
                 $ei = EligibiliteAdresse::estEntrepriseIndividuelle($p->legal_form ?? null);
                 // Chaque cellule est NEUTRALISÉE : prénom, nom, source et
                 // version viennent d'un formulaire public (injection de
@@ -621,7 +624,17 @@ class PersonnesController extends ConsoleController
             if ($tronque) {
                 PlafondExport::ecrireAvertissement($out, count($entete));
             }
+            $complet = ! $tronque;
         }, PlafondExport::entetes());
+
+        // Ce que l'écran doit dire : combien de personnes du filtre ne sont PAS dans le fichier. Inconnu (absent) si l'export est coupé,
+        // ou assez long pour partir au fil de l'eau.
+        if ($complet) {
+            $duFiltre = WorkspaceContext::run($workspaceId, fn (): int => $this->requete($workspaceId, $filtres)->count());
+            $reponse->headers->set('X-Personnes-Ecartees', (string) max(0, $duFiltre - $ecrites));
+        }
+
+        return $reponse;
     }
 
     // ── Internes ────────────────────────────────────────────────────────────

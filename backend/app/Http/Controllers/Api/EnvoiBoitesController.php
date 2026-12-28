@@ -4,9 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Envoi\Boites\AdressesEnvoi;
 use App\Envoi\Boites\AjoutBoite;
+use App\Envoi\Chauffe\LectureChauffe;
 use App\Envoi\Creation\ErreurCreation;
 use App\Envoi\JourEnvoi;
 use App\Envoi\Resultats\ActiviteBoites;
+use App\Envoi\Sante\VueSante;
 use App\Envoi\Smtp\DepotBoites;
 use App\Http\Middleware\AuditHashChainLogger;
 use App\Services\Audit\AuditHashChain;
@@ -24,11 +26,38 @@ use Illuminate\Validation\ValidationException;
  */
 class EnvoiBoitesController extends ApiController
 {
-    public function __construct(private readonly DepotBoites $boites) {}
+    public function __construct(private readonly DepotBoites $boites, private readonly VueSante $sante, private readonly LectureChauffe $chauffe) {}
 
     public function lister(): JsonResponse
     {
-        return response()->json(['data' => $this->boites->lister($this->ws())]);
+        $capacite = $this->chauffe->capacite($this->ws(), JourEnvoi::de());
+
+        return response()->json([
+            'data' => $this->avecEtat($this->boites->lister($this->ws()), $capacite['boites']),
+            'volume_jour' => ['possibles' => $capacite['possibles'], 'limite' => $capacite['limite']],
+        ]);
+    }
+
+    /**
+     * État et quota du jour communs à tous les écrans (« Santé », « Boîtes », « Adresses »). `suspendue` dit le fait en base : c'est lui, et non
+     * l'état affiché, qui décide entre « Suspendre » et « Réactiver ».
+     *
+     * @param  list<array<string, mixed>>  $boites
+     * @param  array<string, int>  $quotas
+     * @return list<array<string, mixed>>
+     */
+    private function avecEtat(array $boites, array $quotas): array
+    {
+        $etats = $this->sante->etats($this->ws(), now()->toDateTimeImmutable())['boites'];
+
+        return array_map(static fn (array $b): array => ($etats[$b['id']] ?? []) + ['quota_jour' => $quotas[$b['id']] ?? 0, 'suspendue' => $b['statut'] === 'suspendue'] + $b, $boites);
+    }
+
+    /** @param array<string, mixed> $boite
+     * @return array<string, mixed> */
+    private function uneAvecEtat(array $boite): array
+    {
+        return $this->avecEtat([$boite], $this->chauffe->capacite($this->ws(), JourEnvoi::de())['boites'])[0];
     }
 
     /** ENV-ECRAN-BOITES : onglet « Adresses d'envoi », une ligne par boîte, lecture seule (aucun serveur d'envoi). */
@@ -49,7 +78,7 @@ class EnvoiBoitesController extends ApiController
         }
 
         return response()->json([
-            'boite' => $boite,
+            'boite' => $this->uneAvecEtat($boite),
             'reponses' => [],
             'reglages' => ['signature' => '', 'mode_absence' => ['actif' => false, 'jusqu_au' => null, 'message' => null]],
             'jours' => $jours,
@@ -192,7 +221,7 @@ class EnvoiBoitesController extends ApiController
     {
         $boite = $this->boites->resumer($ws, $id);
 
-        return $boite === null ? $this->introuvable() : response()->json($boite);
+        return $boite === null ? $this->introuvable() : response()->json($this->uneAvecEtat($boite));
     }
 
     private function ws(): string

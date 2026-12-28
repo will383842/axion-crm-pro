@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-vi.mock('@/features/media/MediaListPage', () => ({ MediaListPage: () => <p>[liste des médias]</p>, MEDIA_TYPE_OPTIONS: [] }));
+vi.mock('@/features/media/MediaListPage', () => ({ MediaListPage: () => <p>[liste des médias]</p>, MEDIA_TYPE_OPTIONS: [], SiteMedia: () => null }));
 vi.mock('@/features/media/JournalistsListPage', () => ({ JournalistsListPage: () => <p>[liste des journalistes]</p> }));
 vi.mock('@/features/media/EnvoisPressePage', () => ({ EnvoisPressePage: () => <p>[registre des envois]</p> }));
 
@@ -62,13 +62,10 @@ describe('Fiche média à onglets', () => {
   });
 });
 
-describe('Menu derrière drapeau', () => {
-  const adresses = (d: typeof DRAPEAUX_FERMES) => construireMenu(d).flatMap((s) => s.items.map((i) => i.to));
-  it('fermé : ancien écran /media, pas /medias ; ouvert : l’inverse', () => {
-    expect(adresses(DRAPEAUX_FERMES)).toContain('/media');
-    expect(adresses(DRAPEAUX_FERMES)).not.toContain('/medias');
-    const ouvert = adresses({ ...DRAPEAUX_FERMES, medias_ecrans: true });
-    expect(ouvert).toContain('/medias');
-    expect(ouvert).not.toContain('/media');
+describe('Menu : un seul écran Médias (décision du 28/12/2026, le drapeau `medias_ecrans` est retiré)', () => {
+  it('/medias toujours, l’ancien /media jamais', () => {
+    const adresses = construireMenu(DRAPEAUX_FERMES).flatMap((s) => s.items.map((i) => i.to));
+    expect(adresses).toContain('/medias');
+    expect(adresses).not.toContain('/media');
   });
 });

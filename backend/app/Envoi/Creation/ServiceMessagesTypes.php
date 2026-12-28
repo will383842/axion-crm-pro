@@ -123,15 +123,32 @@ final class ServiceMessagesTypes
         return $this->exposer($ws, $m);
     }
 
-    /** @return list<Message> */
+    public const PAR_PAGE = 200;
+
+    /** @return list<Message> la première page */
     public function lister(string $ws, ?string $q, bool $archives): array
     {
+        return $this->page($ws, $q, $archives, 1)['data'];
+    }
+
+    /**
+     * Les messages validés d'abord (ce sont eux qu'une campagne peut choisir), puis les plus récents.
+     *
+     * @return array{data: list<Message>, meta: array{page: int, par_page: int, total: int, pages: int}}
+     */
+    public function page(string $ws, ?string $q, bool $archives, int $page): array
+    {
         $lignes = WorkspaceContext::run($ws, fn () => DB::table('envoi_modeles')->where('workspace_id', $ws)
-            ->when(! $archives, fn ($r) => $r->where('statut', '<>', 'archive'))->orderByDesc('cree_le')->limit(200)->get()->all());
+            ->when(! $archives, fn ($r) => $r->where('statut', '<>', 'archive'))->orderByRaw("statut = 'valide' DESC")->orderByDesc('cree_le')->orderBy('id')->get()->all());
         $cle = static fn (string $t): string => Str::lower(Str::ascii($t));
         $q = $q === null ? '' : $cle(trim($q));
 
-        return array_values(array_map(fn ($m) => $this->exposer($ws, $m), array_filter($lignes, static fn ($m): bool => $q === '' || str_contains($cle($m->nom), $q))));
+        $trouvees = array_values(array_filter($lignes, static fn ($m): bool => $q === '' || str_contains($cle($m->nom), $q)));
+
+        return [
+            'data' => array_map(fn ($m) => $this->exposer($ws, $m), array_slice($trouvees, ($page - 1) * self::PAR_PAGE, self::PAR_PAGE)),
+            'meta' => ['page' => $page, 'par_page' => self::PAR_PAGE, 'total' => count($trouvees), 'pages' => (int) ceil(count($trouvees) / self::PAR_PAGE)],
+        ];
     }
 
     /** @return Message */

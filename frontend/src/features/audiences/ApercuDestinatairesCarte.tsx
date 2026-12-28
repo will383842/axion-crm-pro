@@ -3,6 +3,8 @@
  * distinctes, exclues par motif, écartées par le réglage, et un échantillon.
  * Les adresses arrivent déjà masquées pour un compte en lecture seule.
  */
+import { libelleFonction } from '@/features/contacts/ajout-rapide/types';
+import { compte } from '@/features/listes/listes';
 import { MOTIFS_EXCLUSION, RAISONS_REGLAGE, type ApercuDestinataires } from './destinataires';
 
 export function ApercuDestinatairesCarte({ apercu }: { apercu: ApercuDestinataires }) {
@@ -18,10 +20,10 @@ export function ApercuDestinatairesCarte({ apercu }: { apercu: ApercuDestinatair
         <Chiffre libelle="Nominatives" valeur={apercu.par_type.nominative} />
       </div>
       <ul className="space-y-0.5 text-xs text-slate-600 dark:text-slate-300">
-        <li>{apercu.organisations_sans_destinataire.toLocaleString('fr-FR')} organisation(s) sans aucune adresse retenue</li>
+        <li>{compte(apercu.organisations_sans_destinataire, 'entreprise', 'entreprises')} sans aucune adresse retenue</li>
         <li>
-          {apercu.adresses_partagees_entre_organisations.toLocaleString('fr-FR')} adresse(s) partagée(s) entre organisations —{' '}
-          {apercu.doublons_evites.toLocaleString('fr-FR')} envoi(s) en double évité(s)
+          {compte(apercu.adresses_partagees_entre_organisations, 'adresse partagée', 'adresses partagées')} entre entreprises —{' '}
+          {compte(apercu.doublons_evites, 'envoi en double évité', 'envois en double évités')}
         </li>
       </ul>
       {exclues.length > 0 ? (
@@ -61,7 +63,7 @@ export function ApercuDestinatairesCarte({ apercu }: { apercu: ApercuDestinatair
                 <span className="font-mono">{l.email ?? '—'}</span>{' '}
                 <span className="text-slate-500">
                   · {l.type === 'generique' ? 'générique' : 'nominative'}
-                  {l.fonction !== null && l.fonction !== '' ? ` · ${l.fonction}` : ''}
+                  {l.fonction !== null && l.fonction !== '' ? ` · ${libelleFonction(l.fonction)}` : ''}
                   {' · '}
                   {l.organisations.map((o) => o.nom).join(', ')}
                 </span>

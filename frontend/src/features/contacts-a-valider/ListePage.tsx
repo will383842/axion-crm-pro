@@ -9,7 +9,7 @@ import { Button, Card, EmptyState, RelecturePerdue } from '@/components/ui';
 import { ConsoleGate } from '@/features/crm-console/ConsoleGate';
 import { Pagination } from '@/features/companies/components/Pagination';
 import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
-import { CLE, PAR_PAGE, lireFile } from './api';
+import { CLE, PAR_PAGE, lireFile, moduleEteint } from './api';
 import { Cadre, Chargement, LectureManquee, Pastille } from './Cadre';
 import { LotModale } from './LotModale';
 import { PRISE_PAR_LOT, sansDoute } from './lot';
@@ -30,6 +30,8 @@ function Liste() {
   const liste = useQuery({ queryKey: [...CLE, 'file', statut, type, page], queryFn: () => lireFile({ statut, type }, page), retry: false, gcTime: 0 });
   const r = liste.data;
   const lignes = r?.data ?? [];
+  // Module éteint : chaque choix de filtre relancerait un appel refusé.
+  const eteint = moduleEteint(liste.error);
   const derniere = r ? Math.max(1, Math.ceil(r.meta.total / PAR_PAGE)) : undefined;
   usePageBornee(page, derniere, allerPage);
 
@@ -42,11 +44,11 @@ function Liste() {
   const prises = lotables.slice(0, PRISE_PAR_LOT);
 
   return (
-    <Cadre actif="liste" sousTitre="Transmis par les apporteurs. Rien n’entre dans vos fiches sans votre accord.">
-      <div className="mb-3 grid grid-cols-2 gap-2 sm:flex">
+    <Cadre actif="liste" eteint={eteint} sousTitre="Transmis par les apporteurs. Rien n’entre dans vos fiches sans votre accord.">
+      {eteint ? null : <div className="mb-3 grid grid-cols-2 gap-2 sm:flex">
         <Filtre libelle="Statut" valeur={statut} tout="En attente" options={Object.entries(STATUTS).map(([k, [t]]) => [k, t])} onChange={(v) => { filtrer({ statut: v }); }} />
         <Filtre libelle="Type" valeur={type} tout="Tous" options={Object.entries(TYPES)} onChange={(v) => { filtrer({ type: v }); }} />
-      </div>
+      </div>}
 
       {liste.isPending ? <Chargement quoi="des contacts à valider" />
         : r === undefined || r === null ? <LectureManquee error={liste.error} contexte="les contacts à valider" onRetry={() => { void liste.refetch(); }} />

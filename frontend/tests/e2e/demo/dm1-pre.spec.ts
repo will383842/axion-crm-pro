@@ -10,7 +10,7 @@ import { controleAxe, ouvrirDemo, passage360 } from './outils';
 
 test.describe('presse et réseaux en démo', () => {
   test('T3 : le Courrier du Rhône, l’opposé repéré, une relance consignée (et visible après rechargement)', async ({ page }) => {
-    await ouvrirDemo(page, '/media', { offre: 'les-deux' });
+    await ouvrirDemo(page, '/medias', { offre: 'les-deux' });
     await expect(page.getByRole('heading', { level: 1, name: 'Médias' })).toBeVisible();
     await page.getByRole('link', { name: 'Le Courrier du Rhône' }).first().click();
     await expect(page.getByRole('heading', { level: 1, name: 'Le Courrier du Rhône' })).toBeVisible();
@@ -75,7 +75,7 @@ test.describe('presse et réseaux en démo', () => {
     await passage360(page);
   });
 
-  for (const chemin of ['/media', '/journalists', '/presse/envois', '/federations', '/evenements']) {
+  for (const chemin of ['/medias', '/journalists', '/presse/envois', '/federations', '/evenements']) {
     test(`état vide propre : ${chemin}`, async ({ page }) => {
       await ouvrirDemo(page, chemin, { etat: 'vide' });
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible();

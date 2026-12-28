@@ -37,13 +37,13 @@ describe('pannes et refus du serveur', () => {
     expect(screen.queryByText(/filtre invalide/)).toBeNull();
   });
 
-  it('un domaine introuvable n’offre pas « Vérifier les DNS »', async () => {
+  it('un domaine introuvable n’offre pas « Relire le dernier contrôle DNS »', async () => {
     await renderScreen(<DomainePage />, {
       path: '/envoi/domaines/$domaineId',
       url: '/envoi/domaines/999999',
       handlers: [http.get('*/envoi/domaines/999999', () => HttpResponse.json({ message: 'Introuvable' }, { status: 404 }))],
     });
     await screen.findByText('Ressource introuvable');
-    expect(screen.queryByRole('button', { name: 'Vérifier les DNS' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Relire le dernier contrôle DNS' })).toBeNull();
   });
 });

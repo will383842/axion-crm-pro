@@ -9,20 +9,21 @@
  *  - 5 tabs : Suivi temps réel | Sources | Zones | Runs | Configuration
  *  - Refresh 5s via refetchInterval, COUPÉ sur un état terminal (G42-007)
  */
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link, useParams, useNavigate } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   Pause, Play, X, Activity, Database, Map as MapIcon,
   Settings as SettingsIcon, ListChecks, Building2, Clock,
-  Gauge, Timer, Copy,
+  Gauge, Timer, Copy, Pencil,
 } from 'lucide-react';
 import { api, messageApiLisible } from '@/lib/api';
 import {
   Button,
   Card,
   cn,
+  Drawer,
   EmptyState,
   KpiCard,
   LiveBadge,
@@ -34,9 +35,9 @@ import {
   Tabs,
   type TabItem,
 } from '@/components/ui';
-import { ConfirmerAnnulation } from './ConfirmerAnnulation';
+import { rechercheDeLaListe } from '@/hooks/useEtatListe';
+import { AmpleurCollecte, ConfirmerGeste } from './ConfirmerGeste';
 import {
-  ALL_SOURCES,
   PAUSED_REASON_LABEL,
   STATUS_LABEL,
   estTerminee,
@@ -45,6 +46,9 @@ import {
   type CampaignStatsResponse,
 } from './types';
 
+import { nomDeSource } from './sources';
+
+type Passage = CampaignStatsResponse['last_events'][number];
 type DetailTab = 'live' | 'sources' | 'zones' | 'runs' | 'config';
 
 const TABS: Array<TabItem<DetailTab>> = [
@@ -123,7 +127,8 @@ export function CollecteDetailPage() {
     onSuccess: () => { toast.success('Collecte annulée'); void qc.invalidateQueries({ queryKey: ['campaign', id] }); },
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Annulation impossible'),
   });
-  const [annulationDemandee, setAnnulationDemandee] = useState(false);
+  const [aConfirmer, setAConfirmer] = useState<'annuler' | 'lancer' | 'reprendre' | null>(null);
+  const [passageOuvert, setPassageOuvert] = useState<Passage | null>(null);
   const startMutation = useMutation({
     mutationFn: async () => (await api.post<Campaign>(`/collectes/${id}/start`)).data,
     onSuccess: () => { toast.success('Collecte lancée'); void qc.invalidateQueries({ queryKey: ['campaign', id] }); },
@@ -163,7 +168,7 @@ export function CollecteDetailPage() {
         <EmptyState
           title="Adresse de collecte invalide"
           description={`L’adresse ne contient pas d’identifiant de collecte lisible (« ${String(collecteId ?? '')} »). Le lien est probablement tronqué.`}
-          action={<Link to="/collectes"><Button variant="secondary" size="sm">Retour aux collectes</Button></Link>}
+          action={<Link to="/collectes" search={rechercheDeLaListe('/collectes')}><Button variant="secondary" size="sm">Retour aux collectes</Button></Link>}
         />
       </div>
     );
@@ -198,7 +203,7 @@ export function CollecteDetailPage() {
   const companiesPercent = Math.min(100, Math.round((campaign.companies_created / Math.max(1, campaign.max_companies)) * 100));
   const durationPercent = Math.min(100, Math.round((campaign.elapsed_minutes / Math.max(1, campaign.max_duration_minutes)) * 100));
 
-  // ETA basé sur companies_per_minute live
+  // Une moyenne des dernières minutes. Pas encore connue : l'écran donne la limite de durée, sans parler d'estimation.
   const companiesPerMin = stats?.companies_per_minute ?? 0;
   const remainingCompanies = Math.max(0, campaign.max_companies - campaign.companies_created);
   const etaMin = companiesPerMin > 0
@@ -209,7 +214,7 @@ export function CollecteDetailPage() {
     <div>
       <PageHeader
         breadcrumbs={[
-          { label: 'Collectes d’entreprises', to: '/collectes' },
+          { label: 'Collectes d’entreprises', to: '/collectes', search: rechercheDeLaListe('/collectes') },
           { label: campaign.name },
         ]}
         badge={
@@ -242,8 +247,13 @@ export function CollecteDetailPage() {
         }
         actions={
           <div className="flex items-center gap-2">
+            {campaign.status === 'draft' ? (
+              <Button droit="lancerCollecte" variant="secondary" size="md" iconLeft={<Pencil className="h-4 w-4" />} onClick={() => { void navigate({ to: '/collectes/new', search: { modifier: campaign.id } as never }); }}>
+                Modifier
+              </Button>
+            ) : null}
             {campaign.can_start ? (
-              <Button droit="lancerCollecte" variant="primary" size="md" iconLeft={<Play className="h-4 w-4" />} loading={startMutation.isPending} onClick={() => startMutation.mutate()}>
+              <Button droit="lancerCollecte" variant="primary" size="md" iconLeft={<Play className="h-4 w-4" />} loading={startMutation.isPending} onClick={() => setAConfirmer('lancer')}>
                 Lancer
               </Button>
             ) : null}
@@ -253,12 +263,12 @@ export function CollecteDetailPage() {
               </Button>
             ) : null}
             {campaign.can_resume ? (
-              <Button droit="lancerCollecte" variant="primary" size="md" iconLeft={<Play className="h-4 w-4" />} loading={resumeMutation.isPending} onClick={() => resumeMutation.mutate()}>
+              <Button droit="lancerCollecte" variant="primary" size="md" iconLeft={<Play className="h-4 w-4" />} loading={resumeMutation.isPending} onClick={() => setAConfirmer('reprendre')}>
                 Reprendre
               </Button>
             ) : null}
             {campaign.can_cancel ? (
-              <Button droit="lancerCollecte" variant="ghost" size="md" iconLeft={<X className="h-4 w-4" />} loading={cancelMutation.isPending} onClick={() => setAnnulationDemandee(true)}>
+              <Button droit="lancerCollecte" variant="ghost" size="md" iconLeft={<X className="h-4 w-4" />} loading={cancelMutation.isPending} onClick={() => setAConfirmer('annuler')}>
                 Annuler
               </Button>
             ) : null}
@@ -266,13 +276,44 @@ export function CollecteDetailPage() {
         }
       />
 
-      <ConfirmerAnnulation
-        ouverte={annulationDemandee}
+      <ConfirmerGeste
+        geste="annuler"
+        ouverte={aConfirmer === 'annuler'}
         enCours={cancelMutation.isPending}
         horsLigne={cancelMutation.isPaused}
-        onConfirmer={() => cancelMutation.mutate(undefined, { onSettled: () => setAnnulationDemandee(false) })}
-        onFermer={() => setAnnulationDemandee(false)}
+        onConfirmer={() => cancelMutation.mutate(undefined, { onSettled: () => setAConfirmer(null) })}
+        onFermer={() => setAConfirmer(null)}
       />
+      <ConfirmerGeste
+        geste="lancer"
+        ouverte={aConfirmer === 'lancer'}
+        enCours={startMutation.isPending}
+        horsLigne={startMutation.isPaused}
+        onConfirmer={() => startMutation.mutate(undefined, { onSettled: () => setAConfirmer(null) })}
+        onFermer={() => setAConfirmer(null)}
+      >
+        <AmpleurCollecte collecte={campaign} />
+        {campaign.status === 'scheduled' && campaign.scheduled_at ? (
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">Elle est prévue le {new Date(campaign.scheduled_at).toLocaleString('fr-FR')} : confirmer la lance tout de suite.</p>
+        ) : null}
+      </ConfirmerGeste>
+      <ConfirmerGeste
+        geste="reprendre"
+        ouverte={aConfirmer === 'reprendre'}
+        enCours={resumeMutation.isPending}
+        horsLigne={resumeMutation.isPaused}
+        onConfirmer={() => resumeMutation.mutate(undefined, { onSettled: () => setAConfirmer(null) })}
+        onFermer={() => setAConfirmer(null)}
+      >
+        <AmpleurCollecte collecte={campaign} />
+      </ConfirmerGeste>
+      <DetailPassage passage={passageOuvert} onFermer={() => setPassageOuvert(null)} />
+
+      {campaign.sans_etape ? (
+        <p role="alert" className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200">
+          <strong>Rien à collecter.</strong> {campaign.sans_etape}
+        </p>
+      ) : null}
 
       {/* Progress bars */}
       <Card padding="md" className="mb-4">
@@ -323,7 +364,7 @@ export function CollecteDetailPage() {
           tone="emerald"
           label="Entreprises créées"
           value={campaign.companies_created.toLocaleString('fr-FR')}
-          sublabel={isLive && companiesPerMin > 0 ? `+${companiesPerMin}/min` : `${campaign.companies_remaining} restantes`}
+          sublabel={isLive && companiesPerMin > 0 ? `+${companiesPerMin.toLocaleString('fr-FR')}/min en moyenne` : `${campaign.companies_remaining} restantes`}
         />
         <KpiCard
           tone="violet"
@@ -334,16 +375,16 @@ export function CollecteDetailPage() {
         />
         <KpiCard
           tone="amber"
-          label="Débit max"
+          label="Rythme max"
           value={`${campaign.max_requests_per_minute}/min`}
-          sublabel="anti-blacklist"
+          sublabel="demandes aux sources"
           icon={<Gauge className="h-4 w-4" />}
         />
         <KpiCard
           tone="sky"
-          label={isCompleted ? 'Terminée' : 'ETA fin'}
+          label={isCompleted ? 'Terminée' : companiesPerMin > 0 ? 'Fin estimée' : 'Fin au plus tard'}
           value={isCompleted ? '—' : etaMin >= 60 ? `${Math.floor(etaMin / 60)}h ${etaMin % 60}m` : `${etaMin}m`}
-          sublabel={isCompleted ? 'collecte close' : 'estimation'}
+          sublabel={isCompleted ? 'collecte close' : companiesPerMin > 0 ? 'estimation' : 'durée maximale choisie'}
           icon={<Timer className="h-4 w-4" />}
         />
       </div>
@@ -354,7 +395,7 @@ export function CollecteDetailPage() {
       </div>
 
       {tab === 'live' ? (
-        <TabLiveTimeline events={stats?.last_events ?? []} />
+        <TabLiveTimeline events={stats?.last_events ?? []} onOuvrir={setPassageOuvert} />
       ) : null}
       {tab === 'sources' ? (
         <TabSources campaign={campaign} perSource={stats?.per_source ?? []} />
@@ -363,12 +404,12 @@ export function CollecteDetailPage() {
         <TabZones campaign={campaign} />
       ) : null}
       {tab === 'runs' ? (
-        <TabRuns runs={stats?.last_events ?? []} />
+        <TabRuns runs={stats?.last_events ?? []} onOuvrir={setPassageOuvert} />
       ) : null}
       {tab === 'config' ? (
         <TabConfig
           campaign={campaign}
-          onDuplicate={() => { void navigate({ to: '/collectes/new' }); }}
+          onDuplicate={() => { void navigate({ to: '/collectes/new', search: { copie: campaign.id } as never }); }}
         />
       ) : null}
     </div>
@@ -378,7 +419,7 @@ export function CollecteDetailPage() {
 // ---------------------------------------------------------------------------
 // TAB Live — timeline d'événements
 // ---------------------------------------------------------------------------
-function TabLiveTimeline({ events }: { events: CampaignStatsResponse['last_events'] }) {
+function TabLiveTimeline({ events, onOuvrir }: { events: Passage[]; onOuvrir: (p: Passage) => void }) {
   if (events.length === 0) {
     return (
       <Card padding="lg" className="text-center text-sm text-slate-500 dark:text-slate-400">
@@ -391,29 +432,29 @@ function TabLiveTimeline({ events }: { events: CampaignStatsResponse['last_event
       <ol className="space-y-2">
         {events.map((ev) => {
           const ts = ev.finished_at ?? ev.started_at;
-          const isErr = ev.status === 'failed';
-          const isOk = ev.status === 'success' || ev.status === 'completed';
+          const ton = tonPassage(ev.status);
           return (
             <li key={ev.id} className="flex items-start gap-3 border-l-2 border-slate-100 pl-3 dark:border-slate-800">
               <span className={cn(
                 'mt-1 inline-block h-2 w-2 shrink-0 rounded-full',
-                isErr ? 'bg-rose-500' : isOk ? 'bg-emerald-500' : ev.status === 'running' ? 'bg-sky-500 axion-pulse-dot' : 'bg-slate-400',
+                ton === 'danger' ? 'bg-rose-500' : ton === 'success' ? 'bg-emerald-500' : ton === 'warning' ? 'bg-amber-500' : ton === 'running' ? 'bg-sky-500 axion-pulse-dot' : 'bg-slate-400',
               )} />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-baseline gap-2 text-xs">
                   <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
                     {ts ? new Date(ts).toLocaleTimeString('fr-FR') : '—'}
                   </span>
-                  <StatusPill tone={isErr ? 'danger' : isOk ? 'success' : ev.status === 'running' ? 'running' : 'pending'}>
-                    {ev.status}
+                  <StatusPill tone={ton}>
+                    {libelleStatutPassage(ev.status)}
                   </StatusPill>
-                  <span className="font-medium text-slate-700 dark:text-slate-300">{ev.source}</span>
-                  <Link
-                    to="/scraper-runs"
+                  <span className="font-medium text-slate-700 dark:text-slate-300">{nomDeSource(ev.source)}</span>
+                  <button
+                    type="button"
+                    onClick={() => onOuvrir(ev)}
                     className="ml-auto text-xs text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-white"
                   >
                     Passage n° {ev.id} →
-                  </Link>
+                  </button>
                 </div>
                 {ev.error ? (
                   <div className="mt-0.5 truncate text-xs text-rose-600 dark:text-rose-400" title={ev.error}>
@@ -435,7 +476,7 @@ function TabLiveTimeline({ events }: { events: CampaignStatsResponse['last_event
 function TabSources({ campaign, perSource }: { campaign: Campaign; perSource: CampaignStatsResponse['per_source'] }) {
   return (
     <Card padding="none" className="overflow-hidden">
-      <table className="w-full text-sm">
+      <TableauDefilant>
         <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
           <tr>
             <th className="px-4 py-2 text-left">Source</th>
@@ -448,12 +489,11 @@ function TabSources({ campaign, perSource }: { campaign: Campaign; perSource: Ca
         </thead>
         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
           {campaign.sources.map((s) => {
-            const meta = ALL_SOURCES.find((m) => m.id === s);
             const stat = perSource.find((p) => p.source === s);
             const running = (stat?.running ?? 0) > 0;
             return (
               <tr key={s}>
-                <td className="px-4 py-2 font-medium text-slate-900 dark:text-white">{meta?.label ?? s}</td>
+                <td className="px-4 py-2 font-medium text-slate-900 dark:text-white">{nomDeSource(s)}</td>
                 <td className="px-4 py-2">
                   {running ? (
                     <StatusPill tone="running" pulse>En cours</StatusPill>
@@ -464,14 +504,14 @@ function TabSources({ campaign, perSource }: { campaign: Campaign; perSource: Ca
                   )}
                 </td>
                 <td className="px-4 py-2 text-right font-mono tabular-nums">{stat?.total ?? 0}</td>
-                <td className="px-4 py-2 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400">{stat?.success ?? 0}</td>
+                <td className="px-4 py-2 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400">{stat?.success ?? 0}{stat?.partial ? <span className="text-amber-700"> + {stat.partial} partiel{stat.partial > 1 ? 's' : ''}</span> : null}</td>
                 <td className="px-4 py-2 text-right font-mono tabular-nums text-rose-600 dark:text-rose-400">{stat?.failed ?? 0}</td>
                 <td className="px-4 py-2 text-right font-mono tabular-nums">{stat?.companies ?? 0}</td>
               </tr>
             );
           })}
         </tbody>
-      </table>
+      </TableauDefilant>
     </Card>
   );
 }
@@ -482,7 +522,7 @@ function TabSources({ campaign, perSource }: { campaign: Campaign; perSource: Ca
 function TabZones({ campaign }: { campaign: Campaign }) {
   return (
     <Card padding="none" className="overflow-hidden">
-      <table className="w-full text-sm">
+      <TableauDefilant>
         <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
           <tr>
             <th className="px-4 py-2 text-left">Type</th>
@@ -497,11 +537,19 @@ function TabZones({ campaign }: { campaign: Campaign }) {
                 {z.type === 'department' ? 'Département' : z.type === 'region' ? 'Région' : 'Ville'}
               </td>
               <td className="px-4 py-2 font-mono tabular-nums">{z.code}</td>
-              <td className="px-4 py-2 text-slate-700 dark:text-slate-300">{z.label ?? '—'}</td>
+              <td className="px-4 py-2 text-slate-700 dark:text-slate-300">
+                {z.label ?? '—'}
+                {z.departements && z.departements.length > 0 ? (
+                  <span className="block text-xs text-slate-500 dark:text-slate-400">
+                    collectée par ses {z.departements.length} départements : {z.departements.join(', ')}
+                  </span>
+                ) : null}
+                {z.type === 'city' ? <span className="block text-xs text-slate-500 dark:text-slate-400">une ville seule ne se collecte pas : choisissez son département</span> : null}
+              </td>
             </tr>
           ))}
         </tbody>
-      </table>
+      </TableauDefilant>
     </Card>
   );
 }
@@ -518,6 +566,7 @@ const STATUTS_PASSAGE: Readonly<Record<string, string>> = {
   success: 'Terminée',
   completed: 'Terminée',
   failed: 'Échouée',
+  partial: 'Partiel',
   cancelled: 'Annulée',
   canceled: 'Annulée',
 };
@@ -527,7 +576,17 @@ export function libelleStatutPassage(statut: string | null | undefined): string 
   return STATUTS_PASSAGE[statut] ?? 'Autre';
 }
 
-function TabRuns({ runs }: { runs: CampaignStatsResponse['last_events'] }) {
+function tonPassage(statut: string): 'danger' | 'success' | 'warning' | 'running' | 'pending' {
+  switch (statut) {
+    case 'failed': return 'danger';
+    case 'success': case 'completed': return 'success';
+    case 'partial': return 'warning';
+    case 'running': return 'running';
+    default: return 'pending';
+  }
+}
+
+function TabRuns({ runs, onOuvrir }: { runs: Passage[]; onOuvrir: (p: Passage) => void }) {
   if (runs.length === 0) {
     return (
       <Card padding="lg" className="text-center text-sm text-slate-500 dark:text-slate-400">
@@ -537,7 +596,7 @@ function TabRuns({ runs }: { runs: CampaignStatsResponse['last_events'] }) {
   }
   return (
     <Card padding="none" className="overflow-hidden">
-      <table className="w-full text-sm">
+      <TableauDefilant>
         <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
           <tr>
             <th className="px-4 py-2 text-left">Passage du</th>
@@ -555,14 +614,10 @@ function TabRuns({ runs }: { runs: CampaignStatsResponse['last_events'] }) {
                   ? new Date(r.started_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })
                   : '—'}
               </td>
-              <td className="px-4 py-2">{r.source}</td>
+              <td className="px-4 py-2">{nomDeSource(r.source)}</td>
               <td className="px-4 py-2">
                 <StatusPill
-                  tone={
-                    r.status === 'failed' ? 'danger' :
-                    r.status === 'success' || r.status === 'completed' ? 'success' :
-                    r.status === 'running' ? 'running' : 'pending'
-                  }
+                  tone={tonPassage(r.status)}
                   pulse={r.status === 'running'}
                 >
                   {libelleStatutPassage(r.status)}
@@ -572,18 +627,51 @@ function TabRuns({ runs }: { runs: CampaignStatsResponse['last_events'] }) {
                 {r.started_at ? formatRelative(r.started_at) : '—'}
               </td>
               <td className="px-4 py-2 text-right">
-                <Link
-                  to="/scraper-runs"
-                  className="text-xs font-medium text-brand-600 hover:text-brand-700 dark:text-brand-400"
+                <button
+                  type="button"
+                  aria-label={`Voir le passage n° ${r.id}`}
+                  onClick={() => onOuvrir(r)}
+                  className="whitespace-nowrap text-xs font-medium text-brand-600 hover:text-brand-700 dark:text-brand-400"
                 >
                   Voir →
-                </Link>
+                </button>
               </td>
             </tr>
           ))}
         </tbody>
-      </table>
+      </TableauDefilant>
     </Card>
+  );
+}
+
+/** Sur téléphone, le tableau glisse sous le doigt au lieu d'être coupé. */
+function TableauDefilant({ children }: { children: ReactNode }) {
+  return (
+    <div role="group" aria-label="Tableau défilant" tabIndex={0} className="overflow-x-auto">
+      <table className="w-full min-w-[600px] text-sm">{children}</table>
+    </div>
+  );
+}
+
+/** Le passage demandé, avec ce que la fiche en sait déjà : la liste générale ne permet pas d'ouvrir un passage par son numéro. */
+function DetailPassage({ passage, onFermer }: { passage: Passage | null; onFermer: () => void }) {
+  const demande = (passage?.request_payload ?? {}) as { department?: unknown; zone?: { code?: unknown }; limit?: unknown };
+  const zone = demande.department ?? demande.zone?.code;
+  const date = (iso: string | null) => (iso ? new Date(iso).toLocaleString('fr-FR') : '—');
+  return (
+    <Drawer open={passage !== null} onClose={onFermer} title={passage ? `Passage n° ${passage.id}` : undefined}>
+      {passage ? (
+        <dl className="grid grid-cols-1 gap-3 text-sm">
+          <Definition label="Statut" value={libelleStatutPassage(passage.status)} />
+          <Definition label="Source" value={nomDeSource(passage.source)} />
+          <Definition label="Département" value={typeof zone === 'string' ? zone : '—'} />
+          <Definition label="Entreprises demandées, au plus" value={typeof demande.limit === 'number' ? demande.limit.toLocaleString('fr-FR') : '—'} />
+          <Definition label="Démarré" value={date(passage.started_at)} />
+          <Definition label="Terminé" value={date(passage.finished_at)} />
+          {passage.error ? <Definition label="Message" value={passage.error} /> : null}
+        </dl>
+      ) : null}
+    </Drawer>
   );
 }
 
@@ -603,11 +691,11 @@ function TabConfig({ campaign, onDuplicate }: { campaign: Campaign; onDuplicate:
         <Definition label="Nom" value={campaign.name} />
         <Definition label="Statut" value={STATUS_LABEL[campaign.status]} />
         <Definition label="Description" value={campaign.description ?? '—'} />
-        <Definition label="Sources" value={campaign.sources.join(', ')} />
+        <Definition label="Sources" value={campaign.sources.map(nomDeSource).join(', ')} />
         <Definition label="Zones" value={`${campaign.zones.length} zone(s)`} />
-        <Definition label="Max entreprises" value={campaign.max_companies.toLocaleString('fr-FR')} />
-        <Definition label="Max durée (min)" value={String(campaign.max_duration_minutes)} />
-        <Definition label="Max req/min" value={String(campaign.max_requests_per_minute)} />
+        <Definition label="Entreprises, au plus" value={campaign.max_companies.toLocaleString('fr-FR')} />
+        <Definition label="Durée, au plus (minutes)" value={String(campaign.max_duration_minutes)} />
+        <Definition label="Demandes par minute, au plus" value={String(campaign.max_requests_per_minute)} />
         <Definition label="Planifiée" value={campaign.scheduled_at ? new Date(campaign.scheduled_at).toLocaleString('fr-FR') : '—'} />
         <Definition label="Expire" value={campaign.expires_at ? new Date(campaign.expires_at).toLocaleString('fr-FR') : '—'} />
         <Definition label="Démarrée" value={campaign.started_at ? new Date(campaign.started_at).toLocaleString('fr-FR') : '—'} />

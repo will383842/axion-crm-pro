@@ -10,7 +10,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useMemo } from "react";
 
 import { Landmark } from "lucide-react";
 import { Chiffre } from "@/components/ui/Chiffre";
@@ -21,7 +21,9 @@ import { Pastille } from "@/features/evenements/Pastille";
 import { api } from "@/lib/api";
 import { useSecteurs } from "@/lib/secteurs";
 import { misAJour } from "@/lib/fraicheur";
+import { useAntiRebond } from "@/hooks/useAntiRebond";
 import { useAttente } from "@/hooks/useAttente";
+import { useEtatListe, usePageBornee } from "@/hooks/useEtatListe";
 import { relireSiBesoin, totalARelire } from "@/lib/lecture";
 
 import {
@@ -102,6 +104,14 @@ const VIDES: Filtres = {
   q: "",
 };
 
+const codes = (options: Option[]) => ["", ...options.map((o) => o.value)];
+/** `secteur` n'est pas ici : la liste des secteurs vient du serveur. */
+const PERMIS = {
+  famille: codes(FAMILLES), niveau: codes(NIVEAUX), region: codes(REGIONS_FR), taille_adherents: codes(TAILLES_ADHERENTS), pertinence: codes(PERTINENCE),
+  contactabilite: codes(CONTACTABILITE), partenariat: codes(PARTENARIATS), evenement_a_venir: codes(EVENEMENT_A_VENIR),
+};
+const DEPARTEMENT = /^(\d{2,3}|2[AB])$/;
+
 function Choix(props: {
   label: string;
   value: string;
@@ -115,7 +125,7 @@ function Choix(props: {
       <select
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}
-        className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-800"
+        className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-base md:text-sm text-slate-800"
       >
         <option value="">{props.tous}</option>
         {props.options.map((o) => (
@@ -129,8 +139,15 @@ function Choix(props: {
 }
 
 export function FederationsPage() {
-  const [filtres, setFiltres] = useState<Filtres>(VIDES);
-  const [page, setPage] = useState(1);
+  // Filtres et page dans l'adresse : ouvrir une fiche puis revenir ne perd rien. Changer un filtre ramène en page 1.
+  const { etat, page, filtrer, allerPage } = useEtatListe<Filtres>(VIDES, { permis: PERMIS });
+  const q = useAntiRebond(etat.q);
+  const departement = useAntiRebond(etat.departement);
+  // Un code de département a au moins deux caractères : au premier, rien n'est encore demandé au serveur (il répondrait 422).
+  const filtres = useMemo<Filtres>(
+    () => ({ ...VIDES, ...Object.fromEntries(Object.entries(etat).filter(([cle]) => cle !== "page")), q, departement: DEPARTEMENT.test(departement) ? departement : "" }),
+    [etat, q, departement],
+  );
   const secteurs = useSecteurs();
 
   const { data, error, refetch, isLoading, isError } = useQuery({
@@ -147,16 +164,12 @@ export function FederationsPage() {
   const totalAttendu = useAttente(["federations", filtres, page]);
   const compteLe = typeof data?.meta.total === "number" ? misAJour(data.meta.calcule_le) : null;
 
-  // Tout changement de filtre ramène en page 1 : sinon on reste sur une page
-  // vide qui se lit comme « aucun résultat ».
-  const poser = (cle: keyof Filtres) => (v: string) => {
-    setFiltres((f) => ({ ...f, [cle]: v }));
-    setPage(1);
-  };
+  const poser = (cle: keyof Filtres) => (v: string) => filtrer({ [cle]: v });
 
   const rows = data?.data ?? [];
   const total = data?.meta.total ?? null;
   const pages = total === null ? (data?.meta.suite === true ? page + 1 : page) : Math.max(1, Math.ceil(total / PAR_PAGE));
+  usePageBornee(page, total === null ? undefined : pages, allerPage);
 
   return (
     <div>
@@ -182,10 +195,10 @@ export function FederationsPage() {
             type="text"
             inputMode="text"
             maxLength={3}
-            value={filtres.departement}
+            value={etat.departement}
             onChange={(e) => poser("departement")(e.target.value.trim().toUpperCase())}
             placeholder="69, 2A, 974"
-            className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+            className="rounded-md border border-slate-300 px-2 py-1.5 text-base md:text-sm"
           />
         </label>
         <Choix
@@ -227,10 +240,10 @@ export function FederationsPage() {
           Recherche
           <input
             type="search"
-            value={filtres.q}
+            value={etat.q}
             onChange={(e) => poser("q")(e.target.value)}
             placeholder="Nom, sigle, ville"
-            className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+            className="rounded-md border border-slate-300 px-2 py-1.5 text-base md:text-sm"
           />
         </label>
       </div>
@@ -329,7 +342,7 @@ export function FederationsPage() {
             <button
               type="button"
               disabled={page <= 1}
-              onClick={() => setPage(page - 1)}
+              onClick={() => allerPage(page - 1)}
               className="rounded-md border border-slate-300 px-3 py-1.5 text-sm disabled:opacity-40"
             >
               Précédent
@@ -340,7 +353,7 @@ export function FederationsPage() {
             <button
               type="button"
               disabled={page >= pages}
-              onClick={() => setPage(page + 1)}
+              onClick={() => allerPage(page + 1)}
               className="rounded-md border border-slate-300 px-3 py-1.5 text-sm disabled:opacity-40"
             >
               Suivant

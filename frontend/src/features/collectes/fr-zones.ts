@@ -136,64 +136,7 @@ export const FR_REGIONS: ReadonlyArray<FrZone> = [
   { code: '06', name: 'Mayotte' },
 ];
 
-/** Top 50 villes françaises par population (INSEE 2024, codes communes). */
-export const FR_CITIES_TOP: ReadonlyArray<FrZone> = [
-  { code: '75056', name: 'Paris' },
-  { code: '13055', name: 'Marseille' },
-  { code: '69123', name: 'Lyon' },
-  { code: '31555', name: 'Toulouse' },
-  { code: '06088', name: 'Nice' },
-  { code: '44109', name: 'Nantes' },
-  { code: '34172', name: 'Montpellier' },
-  { code: '67482', name: 'Strasbourg' },
-  { code: '33063', name: 'Bordeaux' },
-  { code: '59350', name: 'Lille' },
-  { code: '35238', name: 'Rennes' },
-  { code: '51454', name: 'Reims' },
-  { code: '76540', name: 'Le Havre' },
-  { code: '42218', name: 'Saint-Étienne' },
-  { code: '83137', name: 'Toulon' },
-  { code: '38185', name: 'Grenoble' },
-  { code: '21231', name: 'Dijon' },
-  { code: '49007', name: 'Angers' },
-  { code: '30189', name: 'Nîmes' },
-  { code: '92050', name: 'Villeurbanne' },
-  { code: '63113', name: 'Clermont-Ferrand' },
-  { code: '76351', name: 'Le Mans' },
-  { code: '13001', name: 'Aix-en-Provence' },
-  { code: '29019', name: 'Brest' },
-  { code: '37261', name: 'Tours' },
-  { code: '87085', name: 'Limoges' },
-  { code: '54395', name: 'Nancy' },
-  { code: '37072', name: 'Amiens' },
-  { code: '83144', name: 'Perpignan' },
-  { code: '06029', name: 'Cannes' },
-  { code: '83036', name: 'Boulogne-Billancourt' },
-  { code: '76480', name: 'Rouen' },
-  { code: '34027', name: 'Béziers' },
-  { code: '21231', name: 'Metz' },
-  { code: '35047', name: 'Saint-Denis' },
-  { code: '92012', name: 'Argenteuil' },
-  { code: '06004', name: 'Antibes' },
-  { code: '38516', name: 'Saint-Maur-des-Fossés' },
-  { code: '92002', name: 'Asnières-sur-Seine' },
-  { code: '92062', name: 'Courbevoie' },
-  { code: '92044', name: 'Rueil-Malmaison' },
-  { code: '92063', name: 'Issy-les-Moulineaux' },
-  { code: '93066', name: 'Saint-Denis' },
-  { code: '94028', name: 'Créteil' },
-  { code: '94068', name: 'Saint-Maur-des-Fossés' },
-  { code: '95127', name: 'Cergy' },
-  { code: '95176', name: 'Argenteuil' },
-  { code: '78646', name: 'Versailles' },
-  { code: '78551', name: 'Saint-Germain-en-Laye' },
-  { code: '91228', name: 'Évry-Courcouronnes' },
-];
-
-export function getReferentialZones(type: 'department' | 'region' | 'city'): ReadonlyArray<FrZone> {
-  switch (type) {
-    case 'department': return FR_DEPARTMENTS;
-    case 'region':     return FR_REGIONS;
-    case 'city':       return FR_CITIES_TOP;
-  }
+/** Les villes n'ont pas de liste ici : leurs codes viennent de la table `cities` du serveur, qui nomme aussi les zones d'une fiche. */
+export function getReferentialZones(type: 'department' | 'region'): ReadonlyArray<FrZone> {
+  return type === 'department' ? FR_DEPARTMENTS : FR_REGIONS;
 }

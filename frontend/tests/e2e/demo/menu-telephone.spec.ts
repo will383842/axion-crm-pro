@@ -39,3 +39,14 @@ test.describe('V1-29 — menu du téléphone', () => {
     await expect(page.locator('kbd:visible')).toHaveCount(0);
   });
 });
+
+for (const largeur of [390, 360]) {
+  test(`L4 — à ${largeur} px, le panneau des notifications tient dans l’écran`, async ({ page }) => {
+    await page.setViewportSize({ width: largeur, height: 800 });
+    await ouvrirDemo(page, '/collectes');
+    await page.getByRole('button', { name: /^Notifications/ }).click();
+    const boite = await page.getByRole('dialog', { name: 'Notifications' }).boundingBox();
+    expect(boite?.x ?? -1).toBeGreaterThanOrEqual(0);
+    expect((boite?.x ?? 0) + (boite?.width ?? 999)).toBeLessThanOrEqual(largeur);
+  });
+}

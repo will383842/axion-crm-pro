@@ -287,3 +287,68 @@ test('9. V4-22 : report — A réservé puis annulé, B réservé : B n est pas 
     expect($this->getJson('/api/v1/crm/affaires')->json('data.0.rendez_vous'))
         ->toBe(['date' => '2026-12-17', 'reserve_le' => '2026-12-02', 'annule' => false]);
 });
+
+test('10. modifier le montant, la date et la chance : seuls les champs envoyés changent, l’étape reste, le journal garde le geste', function () {
+    $moi = affActeur($this->espaceA->id, 'operator');
+    $e = affEntreprise($this->espaceA->id, '111111111', 'Société fictive A');
+    $id = affAffaire($this->espaceA->id, $e, ['titre' => 'Devis fictif', 'value_eur' => 500, 'probability' => 20, 'etape' => 'devis']);
+    $this->actingAs($moi);
+
+    $this->putJson("/api/v1/crm/affaires/{$id}", ['montant' => 1250.5, 'chance' => 60, 'signature_prevue' => '2027-01-15'])
+        ->assertOk()->assertJsonPath('montant', 1250.5)->assertJsonPath('chance', 60)->assertJsonPath('signature_prevue', '2027-01-15')
+        ->assertJsonPath('etape', 'devis')->assertJsonPath('titre', 'Devis fictif');
+    // Vider la date ne touche pas au montant.
+    $this->putJson("/api/v1/crm/affaires/{$id}", ['signature_prevue' => null])
+        ->assertOk()->assertJsonPath('signature_prevue', null)->assertJsonPath('montant', 1250.5);
+    expect(DB::table('business_events')->where('action', 'affaire.modifiee')->where('resource_id', (string) $id)->count())->toBe(2);
+});
+
+test('11. modifier : 403 pour un lecteur, 404 hors de mon espace ou en corbeille, 422 hors bornes ; rien ne bouge', function () {
+    $e = affEntreprise($this->espaceA->id, '111111111', 'Société fictive A');
+    $jetee = affEntreprise($this->espaceA->id, '333333333', 'Société en corbeille', true);
+    $eB = affEntreprise($this->espaceB->id, '222222222', 'Société fictive B');
+    $id = affAffaire($this->espaceA->id, $e, ['value_eur' => 500]);
+    $idJetee = affAffaire($this->espaceA->id, $jetee, ['value_eur' => 500]);
+    $idB = affAffaire($this->espaceB->id, $eB, ['value_eur' => 500]);
+
+    $this->actingAs(affActeur($this->espaceA->id, 'viewer'));
+    $this->putJson("/api/v1/crm/affaires/{$id}", ['montant' => 1])->assertForbidden();
+    $this->actingAs(affActeur($this->espaceA->id, 'operator'));
+    $this->putJson("/api/v1/crm/affaires/{$idB}", ['montant' => 1])->assertNotFound();
+    $this->putJson("/api/v1/crm/affaires/{$idJetee}", ['montant' => 1])->assertNotFound();
+    foreach ([['montant' => -1], ['chance' => 101], ['signature_prevue' => '15/01/2027'], []] as $refuse) {
+        $this->putJson("/api/v1/crm/affaires/{$id}", $refuse)->assertUnprocessable();
+    }
+    expect(DB::table('deals')->where('value_eur', 500)->count())->toBe(3);
+});
+
+test('12. modifier avec une version périmée : 409, la saisie de l’autre personne reste', function () {
+    $moi = affActeur($this->espaceA->id, 'operator');
+    $e = affEntreprise($this->espaceA->id, '111111111', 'Société fictive A');
+    $id = affAffaire($this->espaceA->id, $e, ['value_eur' => 500]);
+    $this->actingAs($moi);
+    $lue = $this->getJson('/api/v1/crm/affaires')->json('data.0.version');
+
+    $this->putJson("/api/v1/crm/affaires/{$id}", ['montant' => 700], ['If-Match' => $lue])->assertOk();
+    $this->putJson("/api/v1/crm/affaires/{$id}", ['montant' => 900], ['If-Match' => $lue])
+        ->assertConflict()->assertJsonPath('error', 'version_conflict');
+    // Changer d'étape ne périme pas la saisie d'un montant.
+    $lue = $this->getJson('/api/v1/crm/affaires')->json('data.0.version');
+    $this->patchJson("/api/v1/crm/affaires/{$id}", ['etape' => 'devis'])->assertOk();
+    $this->putJson("/api/v1/crm/affaires/{$id}", ['chance' => 30], ['If-Match' => $lue])->assertOk();
+    expect((float) DB::table('deals')->where('id', $id)->value('value_eur'))->toBe(700.0);
+});
+
+test('13. annuler un déplacement : refusé en 409 si l’étape a changé depuis, sinon revenu à sa place', function () {
+    $id = affAffaire($this->espaceA->id, affEntreprise($this->espaceA->id, '111111111', 'Société fictive A'));
+    $this->actingAs(affActeur($this->espaceA->id, 'operator'));
+    $deplacer = fn (array $corps) => $this->patchJson("/api/v1/crm/affaires/{$id}", $corps);
+    $deplacer(['etape' => 'contacte'])->assertOk();
+    $deplacer(['etape' => 'devis'])->assertOk(); // quelqu'un d'autre, entre-temps
+
+    $deplacer(['etape' => 'a_contacter', 'etape_attendue' => 'contacte'])->assertStatus(409)->assertJsonPath('error', 'etape_changee');
+    expect(DB::table('deals')->where('id', $id)->value('etape'))->toBe('devis')
+        ->and(DB::table('activities')->where('kind', 'stage_changed')->count())->toBe(2);
+    $deplacer(['etape' => 'contacte', 'etape_attendue' => 'devis'])->assertOk()->assertJsonPath('etape', 'contacte');
+    $deplacer(['etape' => 'devis', 'etape_attendue' => 'nawak'])->assertUnprocessable();
+});

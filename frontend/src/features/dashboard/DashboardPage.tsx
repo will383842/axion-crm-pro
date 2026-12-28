@@ -14,6 +14,7 @@ import { CampagnesEnCours } from './components/CampagnesEnCours';
 import { CarteEnvoiAujourdhui } from './components/CarteEnvoiAujourdhui';
 import { MaJournee } from './components/MaJournee';
 import { MesAudiences } from './components/MesAudiences';
+import { AUDIENCES_KEY, chargerAudiences } from '@/features/audiences/listeAudiences';
 import { SizeDistributionChart } from './components/SizeDistributionChart';
 import { etatQualite } from './qualite';
 
@@ -67,6 +68,7 @@ type RaisonAudience = 'audience_introuvable' | 'audience_inactive' | 'audience_n
 
 /** Le nom de l'audience système d'où vient « Prospects joignables » (`DashboardController`). */
 export const AUDIENCE_JOIGNABLES = 'Prospects contactables';
+const AUDIENCE_JOIGNABLES_IDF = 'Prospects contactables — Île-de-France';
 
 /**
  * La phrase EXACTE qui dit pourquoi le chiffre manque, quand ce n'est pas une
@@ -283,14 +285,16 @@ interface TuileProps {
    * infobulle qui la dit (et les lecteurs d'écran la lisent).
    */
   infobulle?: string | null;
+  /** La liste que ce chiffre résume. Absent : aucune liste ne lui correspond, la carte ne se clique pas. */
+  vers?: { to: string; params?: Record<string, string> } | null;
 }
 
-function Tuile({ titre, affiche, lu, sousLigne, barre, sombre = false, accent = false, testId, infobulle }: TuileProps) {
+function Tuile({ titre, affiche, lu, sousLigne, barre, sombre = false, accent = false, testId, infobulle, vers }: TuileProps) {
   return (
     <div
       data-testid={testId}
       className={cn(
-        'flex min-w-0 flex-col gap-2 rounded-2xl p-5',
+        'relative flex min-w-0 flex-col gap-2 rounded-2xl p-5',
         sombre ? 'bg-sidebar text-white' : 'bg-white text-slate-900 ring-1 ring-slate-200/70 shadow-[var(--shadow-card)]',
       )}
     >
@@ -302,6 +306,12 @@ function Tuile({ titre, affiche, lu, sousLigne, barre, sombre = false, accent = 
               —<span className="sr-only"> {infobulle}</span>
             </span>
           </Tooltip>
+        ) : vers && affiche !== null ? (
+          // Le lien couvre toute la carte.
+          <Link to={vers.to} params={(vers.params ?? {}) as never} className="after:absolute after:inset-0 after:rounded-2xl hover:underline">
+            <span aria-hidden>{affiche}</span>
+            <span className="sr-only">{lu} — ouvrir la liste</span>
+          </Link>
         ) : (
           <>
             <span aria-hidden>{affiche ?? '—'}</span>
@@ -328,10 +338,15 @@ function MaBase({ stats }: { stats: DashboardStats }) {
   const classees = tailles === null ? 0 : Object.values(tailles).reduce((s, v) => s + v, 0);
   const partTpe = tailles === null ? null : part(tailles['tpe'] ?? 0, classees);
 
-  const joignables = stats.prospects_joignables ?? null;
+  // Même requête que « Mes segments », juste à côté : le chiffre se lit en entreprises, comme sur l'écran du segment, et y mène.
+  const segments = useQuery({ queryKey: AUDIENCES_KEY, queryFn: chargerAudiences, staleTime: 60_000 }).data?.data;
+  const segment = segments?.find((a) => a.name === AUDIENCE_JOIGNABLES);
+  const composition = stats.prospects_joignables == null ? null : (segment?.composition ?? null);
+  const compositionIdf = composition === null ? null : (segments?.find((a) => a.name === AUDIENCE_JOIGNABLES_IDF)?.composition ?? null);
+  const joignables = composition?.entreprises ?? stats.prospects_joignables ?? null;
   // La ligne Île-de-France n'apparaît que si son chiffre est fiable : une
   // audience désactivée, introuvable ou non calculée la masque.
-  const joignablesIdf = stats.prospects_joignables_idf_raison ? null : (stats.prospects_joignables_idf ?? null);
+  const joignablesIdf = stats.prospects_joignables_idf_raison ? null : composition === null ? (stats.prospects_joignables_idf ?? null) : (compositionIdf?.entreprises ?? null);
   const pourquoiPasDeJoignables = joignables === null ? raisonAudience(stats.prospects_joignables_raison) : null;
   const partEnrichies = part(stats.companies_enriched, total);
   const qualite = etatQualite(stats);
@@ -342,12 +357,13 @@ function MaBase({ stats }: { stats: DashboardStats }) {
         <h2 id="titre-ma-base" className="text-lg font-bold text-slate-900">
           Ma base
         </h2>
-        {miseAJour !== null ? <p className="text-xs text-slate-500">{miseAJour}</p> : null}
+        {miseAJour !== null ? <p className="text-sm md:text-xs text-slate-500">{miseAJour}</p> : null}
       </div>
       <div className="grille-auto gap-4 [--grille-min:13.5rem]">
         <Tuile
           testId="tuile-entreprises"
           titre="Entreprises"
+          vers={{ to: '/companies' }}
           sombre
           affiche={typeof total === 'number' ? nombreCourt(total) : null}
           lu={typeof total === 'number' ? `${total.toLocaleString('fr-FR')} ${total > 1 ? 'entreprises' : 'entreprise'}` : CHIFFRE_INDISPONIBLE}
@@ -356,6 +372,7 @@ function MaBase({ stats }: { stats: DashboardStats }) {
         <Tuile
           testId="tuile-joignables"
           titre="Prospects joignables"
+          vers={segment ? { to: '/audiences/$audienceId', params: { audienceId: String(segment.id) } } : null}
           accent
           affiche={joignables === null ? null : joignables.toLocaleString('fr-FR')}
           lu={joignables === null ? CHIFFRE_INDISPONIBLE : `${joignables.toLocaleString('fr-FR')} ${joignables > 1 ? 'prospects joignables' : 'prospect joignable'}`}
@@ -363,9 +380,10 @@ function MaBase({ stats }: { stats: DashboardStats }) {
           sousLigne={
             joignables === null
               ? (pourquoiPasDeJoignables ?? CHIFFRE_INDISPONIBLE)
-              : joignablesIdf !== null
-                ? `dont ${joignablesIdf.toLocaleString('fr-FR')} en Île-de-France`
-                : 'hors sites devinés non vérifiés'
+              : [
+                  composition === null ? null : `entreprises, avec ${composition.contacts.toLocaleString('fr-FR')} contact${composition.contacts > 1 ? 's' : ''}`,
+                  joignablesIdf === null ? null : `dont ${joignablesIdf.toLocaleString('fr-FR')} en Île-de-France`,
+                ].filter((x) => x !== null).join(', ') || 'sites web vérifiés seulement'
           }
         />
         <Tuile

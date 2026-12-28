@@ -21,6 +21,7 @@ import { ListeManuelleDetailPage } from '@/features/listes/ListeManuelleDetailPa
 import { AjouterAUneListe } from '@/features/listes/AjouterAUneListe';
 import { lireTexte } from '@/features/contacts/import/lireFichier';
 import { renderScreen } from '../helpers/renderScreen';
+import { repondreDansLaFenetre } from '../helpers/questions';
 import { apiUrl, getJson, http, HttpResponse, recordPost, type HttpHandler } from '../msw/handlers';
 
 const notes = vi.hoisted(() => ({ succes: vi.fn(), erreur: vi.fn() }));
@@ -103,27 +104,27 @@ describe('listes manuelles', () => {
   });
 
   it('retirer demande confirmation, envoie les BONNES fiches, et dit que la fiche reste', async () => {
-    const confirmer = vi.spyOn(window, 'confirm').mockReturnValue(true);
     const retrait = recordPost('/listes-manuelles/7/membres/retirer', { data: { retires: 2, absents: 0 } });
     await monterDetail([retrait.handler]);
 
     await userEvent.click(screen.getByLabelText('Cocher ZZ USINE'));
     await userEvent.click(screen.getByLabelText('Cocher Zoé ZZDIRECTRICE'));
     await userEvent.click(screen.getByRole('button', { name: 'Retirer de la liste' }));
+    expect(retrait.bodies).toHaveLength(0);
+    expect(await repondreDansLaFenetre('Retirer')).toContain('ne sont pas supprimées');
 
     await waitFor(() => expect(retrait.bodies).toHaveLength(1));
     expect(retrait.bodies[0]).toEqual({ company_ids: [11], contact_ids: [22] });
-    expect(String(confirmer.mock.calls[0]?.[0])).toContain('ne sont pas supprimées');
     expect(notes.succes).toHaveBeenCalledWith(expect.stringContaining('intactes'));
   });
 
   it('témoin : confirmation refusée, AUCUN retrait ne part', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
     const retrait = recordPost('/listes-manuelles/7/membres/retirer', { data: { retires: 1, absents: 0 } });
     await monterDetail([retrait.handler]);
 
     await userEvent.click(screen.getByLabelText('Cocher ZZ USINE'));
     await userEvent.click(screen.getByRole('button', { name: 'Retirer de la liste' }));
+    await repondreDansLaFenetre('Annuler');
     await new Promise((r) => setTimeout(r, 50));
 
     expect(retrait.bodies).toHaveLength(0);
@@ -168,13 +169,13 @@ describe('listes manuelles', () => {
   });
 
   it('la corbeille refusée (liste utilisée par une audience) affiche le motif du serveur', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     const refus = http.delete(apiUrl('/listes-manuelles/7'), () =>
       HttpResponse.json({ message: 'Cette liste sert au ciblage de 1 audience(s) : la retirer de leurs critères d’abord.' }, { status: 409 }),
     );
     await monterDetail([refus]);
 
     await userEvent.click(screen.getByRole('button', { name: 'Corbeille' }));
+    await repondreDansLaFenetre('Mettre à la corbeille');
 
     await waitFor(() => expect(notes.erreur).toHaveBeenCalledWith(expect.stringContaining('sert au ciblage')));
     expect(notes.succes).not.toHaveBeenCalled();

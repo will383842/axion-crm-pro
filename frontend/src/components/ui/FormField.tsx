@@ -33,15 +33,15 @@ export const FormField = forwardRef<HTMLInputElement, FormFieldProps>(function F
           ref={ref}
           aria-invalid={!!error}
           aria-describedby={describedBy}
-          className={`min-w-0 flex-1 rounded-md border-0 bg-transparent px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-0 dark:text-slate-100 ${className}`}
+          className={`min-w-0 flex-1 rounded-md border-0 bg-transparent px-3 py-2 text-base md:text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-0 dark:text-slate-100 ${className}`}
           {...inputProps}
         />
         {suffix ? <span className="flex items-center px-2 text-slate-500">{suffix}</span> : null}
       </div>
       {error ? (
-        <p id={errorId} role="alert" className="mt-1 text-xs text-rose-600">{error}</p>
+        <p id={errorId} role="alert" className="mt-1 text-sm md:text-xs text-rose-600">{error}</p>
       ) : helpText ? (
-        <p id={helpId} className="mt-1 text-xs text-slate-500 dark:text-slate-400">{helpText}</p>
+        <p id={helpId} className="mt-1 text-sm md:text-xs text-slate-500 dark:text-slate-400">{helpText}</p>
       ) : null}
     </div>
   );

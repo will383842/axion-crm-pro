@@ -9,6 +9,7 @@ use App\Crm\Taxonomy;
 use App\Crm\Telephone\EtatAppel;
 use App\Models\Company;
 use App\Models\Contact;
+use App\Models\Tag;
 use App\Support\CompanyQueryFilters;
 use App\Support\EntreprisesFermees;
 use App\Support\LectureBornee;
@@ -105,12 +106,14 @@ class ContactsHubController extends ConsoleController
         $contacts = array_merge([], ...array_map(static fn (Company $c): array => $c->contacts->modelKeys(), $page->items()));
         $telephones = (new EtatAppel)->pourContacts($workspaceId, array_map(intval(...), $contacts));
 
+        $trouvees = $this->personnesTrouvees($workspaceId, $page->items(), $recherche);
+
         // De même pour l'e-mail (F2) : la réponse de la fiche, de l'export et de la liste des entreprises.
         $emails = Joignabilite::etatsEmail($workspaceId, $page->items());
 
         return $this->ok([
             'data' => array_map(
-                fn (Company $company): array => ['etat_email' => $emails[$company->id] ?? null] + $this->present($company, $masquer, $telephones),
+                fn (Company $company): array => ['etat_email' => $emails[$company->id] ?? null] + $this->present($company, $masquer, $telephones, $trouvees),
                 $page->items(),
             ),
             'meta' => [
@@ -691,14 +694,49 @@ class ContactsHubController extends ConsoleController
     }
 
     /**
+     * Les personnes de la page qui répondent elles-mêmes à la recherche. L'écran n'en montre que trois par entreprise : elles passent
+     * en tête. Lues parmi les personnes déjà chargées (clé primaire), et seulement si une entreprise de la page en a plus de trois.
+     * Mêmes conditions que `applySearch()` : sans `contacts.view_pii`, une adresse ne compte pas (l'ordre la trahirait).
+     *
+     * @param  array<int, Company>  $fiches
+     * @param  array{terme: string, mots: list<string>, ids: ?list<int>}|null  $recherche
+     * @return array<int, true>
+     */
+    private function personnesTrouvees(string $workspaceId, array $fiches, ?array $recherche): array
+    {
+        $ids = array_merge([], ...array_map(
+            static fn (Company $c): array => $c->contacts->count() > 3 ? $c->contacts->modelKeys() : [],
+            array_values($fiches),
+        ));
+        if ($recherche === null || $ids === []) {
+            return [];
+        }
+        $trouvees = DB::table('contacts')
+            ->where('workspace_id', $workspaceId)
+            ->whereNull('deleted_at')
+            ->whereIntegerInRaw('id', $ids)
+            ->where(function (\Illuminate\Database\Query\Builder $p) use ($recherche): void {
+                $p->where(fn (\Illuminate\Database\Query\Builder $n) => RecherchePersonne::appliquer($n, 'contacts', $recherche['mots'], debut: true));
+                if (! MasquageCoordonnees::requis()) {
+                    $p->orWhere('email', 'ilike', addcslashes($recherche['terme'], '\\%_') . '%');
+                }
+            })
+            ->pluck('id')
+            ->all();
+
+        return array_fill_keys(array_map(intval(...), $trouvees), true);
+    }
+
+    /**
      * Projection EXPLICITE. Renvoyer le modèle brut exposerait au fil de l'eau
      * toute colonne ajoutée par une migration future — y compris des colonnes
      * qui n'ont rien à faire dans une liste.
      *
      * @param  array<int, string>  $telephones  état d'appel de chaque contact
+     * @param  array<int, true>  $trouvees  les personnes qui répondent à la recherche : en tête
      * @return array<string, mixed>
      */
-    private function present(Company $company, bool $masquer, array $telephones): array
+    private function present(Company $company, bool $masquer, array $telephones, array $trouvees): array
     {
         return [
             'id' => $company->id,
@@ -715,7 +753,9 @@ class ContactsHubController extends ConsoleController
                 : $company->email_generic,
             'updated_at' => $company->updated_at === null ? null : Carbon::parse($company->updated_at),
             'tags' => $company->tags->pluck('slug')->values()->all(),
-            'contacts' => $company->contacts->map(static fn (Contact $contact): array => [
+            // Le nom affiché : le code (`tags`) reste pour les filtres et les anciens écrans.
+            'etiquettes' => $company->tags->map(static fn (Tag $t): array => ['slug' => $t->slug, 'name' => $t->name])->values()->all(),
+            'contacts' => $company->contacts->sortBy(static fn (Contact $c): int => isset($trouvees[$c->id]) ? 0 : 1)->map(static fn (Contact $contact): array => [
                 'id' => $contact->id,
                 'first_name' => $contact->first_name,
                 'last_name' => $contact->last_name,

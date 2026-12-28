@@ -3,7 +3,6 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 
 import { BoitePage } from '@/features/envoi/infrastructure/BoitePage';
 import { demoDb } from '@/demo/base';
@@ -39,16 +38,5 @@ describe('BoitePage', () => {
     expect(within(bloc).getByText(/envoyés aujourd’hui/i)).toBeInTheDocument();
     expect(within(bloc).queryByRole('button', { name: /Reculer/ })).toBeNull();
     expect(demoDb.boites.trouver('boi-paul')).not.toHaveProperty('chauffe');
-  });
-
-  it('enregistre la signature et le mode absence', async () => {
-    const u = userEvent.setup();
-    await monter('boi-claire', 'claire@prospection-a.example');
-    const signature = await screen.findByLabelText('Pied de message');
-    await u.clear(signature);
-    await u.type(signature, 'Claire, équipe démo');
-    await u.click(screen.getByRole('checkbox', { name: 'Mode absence' }));
-    await u.click(screen.getByRole('button', { name: 'Enregistrer' }));
-    expect(await screen.findByText('Réglages enregistrés.')).toBeInTheDocument();
   });
 });

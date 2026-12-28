@@ -202,16 +202,16 @@ describe('t11 — une saisie n’est pas perdue sans question', () => {
   it('réglages : changer de page demande ; sans saisie, non', async () => {
     const user = userEvent.setup();
     const { router } = await renderScreen(<SettingsPage />, {
-      path: '/settings', landingRoutes: ['/users'],
+      path: '/settings', landingRoutes: ['/compte'],
       handlers: [MOI, getJson('/workspace', { id: 'w', name: 'Ancien', slug: 'w', cost_cap_eur: 50, settings: {} })],
     });
     await user.type(await screen.findByLabelText('Nom'), ' neuf');
-    await user.click(screen.getByRole('tab', { name: /Utilisateurs/ }));
-    await user.click(screen.getByRole('link', { name: /Gérer les utilisateurs/ }));
+    await user.click(screen.getByRole('tab', { name: /Mon compte/ }));
+    await user.click(screen.getByRole('link', { name: /Ouvrir Mon compte/ }));
     expect(confirmer).toHaveBeenCalledTimes(1);
     expect(router.state.location.pathname).toBe('/settings');
     confirmer.mockReturnValue(true);
-    await user.click(screen.getByRole('link', { name: /Gérer les utilisateurs/ }));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/users'));
+    await user.click(screen.getByRole('link', { name: /Ouvrir Mon compte/ }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/compte'));
   });
 });

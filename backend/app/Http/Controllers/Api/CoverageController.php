@@ -75,10 +75,10 @@ class CoverageController extends ApiController
     ) {}
 
     /**
-     * @OA\Get(path="/coverage", tags={"Coverage"}, summary="Matrice de couverture France (région / département / ville)",
+     * @OA\Get(path="/coverage", tags={"Coverage"}, summary="Matrice de couverture France (région / département)",
      *     security={{"sanctumCookie":{}}},
      *
-     *     @OA\Parameter(name="level", in="query", @OA\Schema(type="string", enum={"region","department","city"}, default="department")),
+     *     @OA\Parameter(name="level", in="query", @OA\Schema(type="string", enum={"region","department"}, default="department")),
      *
      *     @OA\Response(response=200, description="Cells groupées par niveau"))
      */
@@ -101,11 +101,14 @@ class CoverageController extends ApiController
         // (33 octets, mesuré en production), alors que la vue portait
         // 1 082 282 cellules pour 4 346 269 fiches. `existe()` interroge
         // `to_regclass`, qui voit tous les genres de relation.
-        if (! self::matriceExiste()) {
+        //
+        // Le niveau « ville » n'est plus servi : la vue ne connaît que le code postal, que plusieurs communes partagent. Chaque
+        // ville recevait le total de son département. Un compte exact demande la commune dans la vue, donc une migration.
+        if ($level === 'city' || ! self::matriceExiste()) {
             return $this->ok(['level' => $level, 'cells' => []]);
         }
 
-        $cacheKey = "coverage:v2:{$workspaceId}:{$level}";
+        $cacheKey = "coverage:v3:{$workspaceId}:{$level}";
 
         try {
             // La vue est rafraîchie toutes les heures (`coverage:refresh-matrix`) :
@@ -113,32 +116,31 @@ class CoverageController extends ApiController
             $cells = Cache::remember($cacheKey, self::CACHE_SECONDES, function () use ($workspaceId, $level) {
                 $dept = self::DEPARTEMENT_SQL;
 
+                // Tous les départements, même sans aucune fiche : la carte et l'assistant doivent pouvoir les choisir.
                 $lignes = match ($level) {
                     'region' => DB::select(<<<SQL
                         SELECT d.region_code AS code, r.name AS name,
-                               SUM(x.company_count) AS total,
-                               SUM(x.complete_count) AS complete,
-                               SUM(x.partial_count)  AS partial
-                        FROM (SELECT {$dept} AS dept, cm.company_count, cm.complete_count, cm.partial_count
-                              FROM coverage_matrix_cells cm WHERE cm.workspace_id = ?) x
-                        JOIN departments d ON d.code = x.dept
+                               COALESCE(SUM(x.company_count), 0) AS total,
+                               COALESCE(SUM(x.complete_count), 0) AS complete,
+                               COALESCE(SUM(x.partial_count), 0)  AS partial
+                        FROM departments d
                         JOIN regions r ON r.code = d.region_code
+                        LEFT JOIN (SELECT {$dept} AS dept, cm.company_count, cm.complete_count, cm.partial_count
+                              FROM coverage_matrix_cells cm WHERE cm.workspace_id = ?) x ON x.dept = d.code
                         GROUP BY d.region_code, r.name
-                        ORDER BY total DESC NULLS LAST
+                        ORDER BY total DESC, code
                     SQL, [$workspaceId]),
 
-                    'city' => $this->queryCityCells($workspaceId),
-
                     default => DB::select(<<<SQL
-                        SELECT x.dept AS code, d.name AS name, d.region_code,
-                               SUM(x.company_count) AS total,
-                               SUM(x.complete_count) AS complete,
-                               SUM(x.partial_count)  AS partial
-                        FROM (SELECT {$dept} AS dept, cm.company_count, cm.complete_count, cm.partial_count
-                              FROM coverage_matrix_cells cm WHERE cm.workspace_id = ?) x
-                        JOIN departments d ON d.code = x.dept
-                        GROUP BY x.dept, d.name, d.region_code
-                        ORDER BY total DESC NULLS LAST
+                        SELECT d.code AS code, d.name AS name, d.region_code,
+                               COALESCE(SUM(x.company_count), 0) AS total,
+                               COALESCE(SUM(x.complete_count), 0) AS complete,
+                               COALESCE(SUM(x.partial_count), 0)  AS partial
+                        FROM departments d
+                        LEFT JOIN (SELECT {$dept} AS dept, cm.company_count, cm.complete_count, cm.partial_count
+                              FROM coverage_matrix_cells cm WHERE cm.workspace_id = ?) x ON x.dept = d.code
+                        GROUP BY d.code, d.name, d.region_code
+                        ORDER BY total DESC, code
                     SQL, [$workspaceId]),
                 };
 
@@ -146,7 +148,7 @@ class CoverageController extends ApiController
             });
         } catch (\Throwable $e) {
             // Sprint 18.9 — log + fallback empty plutôt que 500 (RLS denied, PostGIS missing, etc.)
-            PanneSansCoordonnee::journaliser('coverage.index failed', $e, ['workspace_id' => $workspaceId, 'level' => in_array($level, ['region', 'department', 'city'], true) ? $level : 'autre']); // paramètre libre : jamais recopié
+            PanneSansCoordonnee::journaliser('coverage.index failed', $e, ['workspace_id' => $workspaceId, 'level' => in_array($level, ['region', 'department'], true) ? $level : 'autre']); // paramètre libre : jamais recopié
 
             return $this->ok(['level' => $level, 'cells' => [], 'degraded' => true]);
         }
@@ -160,49 +162,6 @@ class CoverageController extends ApiController
         $perimes = ScoresPerimes::enCache((string) $workspaceId);
 
         return $this->ok(['level' => $level, 'cells' => $cells, 'quality_a_recalculer_pct' => $perimes]);
-    }
-
-    /**
-     * Sprint 18.9 — requête city avec détection PostGIS (ST_X/ST_Y).
-     * Si l'extension n'est pas installée sur la DB, on retombe sur une variante
-     * sans coordonnées plutôt que de crasher.
-     */
-    private function queryCityCells(int|string $workspaceId): array
-    {
-        $hasPostgis = false;
-        try {
-            $row = DB::select("SELECT 1 AS ok FROM pg_extension WHERE extname = 'postgis' LIMIT 1");
-            $hasPostgis = ! empty($row);
-        } catch (\Throwable $e) {
-            $hasPostgis = false;
-        }
-
-        if ($hasPostgis) {
-            return DB::select(<<<'SQL'
-                SELECT ci.code_insee AS code, ci.name, ci.department, ci.population,
-                       ST_Y(ci.centroid) AS lat, ST_X(ci.centroid) AS lon,
-                       SUM(cm.company_count) AS total
-                FROM coverage_matrix_cells cm
-                JOIN cities ci ON LEFT(cm.postcode, 2) = ci.department
-                WHERE cm.workspace_id = ?
-                GROUP BY ci.code_insee, ci.name, ci.department, ci.population, ci.centroid
-                ORDER BY total DESC NULLS LAST
-                LIMIT 500
-            SQL, [$workspaceId]);
-        }
-
-        // PostGIS absent — pas de coordonnées géo, mais le reste fonctionne.
-        return DB::select(<<<'SQL'
-            SELECT ci.code_insee AS code, ci.name, ci.department, ci.population,
-                   NULL::float AS lat, NULL::float AS lon,
-                   SUM(cm.company_count) AS total
-            FROM coverage_matrix_cells cm
-            JOIN cities ci ON LEFT(cm.postcode, 2) = ci.department
-            WHERE cm.workspace_id = ?
-            GROUP BY ci.code_insee, ci.name, ci.department, ci.population
-            ORDER BY total DESC NULLS LAST
-            LIMIT 500
-        SQL, [$workspaceId]);
     }
 
     /**

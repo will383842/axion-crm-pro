@@ -2,8 +2,9 @@
  * Appels d'API de la zone « conformité » (contrat : `backend/openapi/envoi/conformite.yaml`).
  * Un seul fichier d'accès : les écrans n'écrivent jamais une adresse d'API.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, reponsePerdue } from '@/lib/api';
+import { CLE_COMPTEURS_ENVOI } from '@/features/socle/EtatEnvois';
 import type { components, operations } from '@/features/envoi/api/conformite';
 import type { components as commun } from '@/features/envoi/api/commun';
 
@@ -43,7 +44,7 @@ const LIBELLE_MOTIF: Record<NonNullable<ReponseServeur['motif']>, string> = {
 export type RegistreOpposition = operations['listerOpposition']['responses'][200]['content']['application/json'];
 
 export const CLES = {
-  opposition: (q: string) => ['envoi', 'opposition', q] as const,
+  opposition: (q: string, page: number) => ['envoi', 'opposition', q, page] as const,
   alertes: ['envoi', 'alertes'] as const,
   reglesAlertes: ['envoi', 'reglages', 'alertes'] as const,
   apercu: ['envoi', 'reglages', 'apercu'] as const,
@@ -55,10 +56,11 @@ export const CLES = {
   carnet: (q: string) => ['envoi', 'carnet', q] as const,
 };
 
-export function useRegistre(q: string) {
+export function useRegistre(q: string, page = 1) {
   return useQuery({
-    queryKey: CLES.opposition(q),
-    queryFn: async () => (await api.get<RegistreOpposition>('/envoi/opposition', { params: { q, par_page: 50 } })).data,
+    queryKey: CLES.opposition(q, page),
+    queryFn: async () => (await api.get<RegistreOpposition>('/envoi/opposition', { params: { q, page, par_page: 50 } })).data,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -120,7 +122,8 @@ export function useRegler() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: async (id: string) => (await api.post<AlerteEnvoi>(`/envoi/alertes/${id}/regler`)).data,
-    onSuccess: () => client.invalidateQueries({ queryKey: CLES.alertes }),
+    // Le compteur du menu et de Santé change avec la liste.
+    onSuccess: () => { void client.invalidateQueries({ queryKey: CLES.alertes }); return client.invalidateQueries({ queryKey: CLE_COMPTEURS_ENVOI }); },
   });
 }
 

@@ -40,6 +40,9 @@ function JourneeEtCampagnes({ fiche: { aujourdhui: j, campagnes } }: { fiche: Fi
   );
 }
 
+/** « 6/9 en place », ou « pas encore contrôlé » : jamais un 0 qui ferait croire à un échec. */
+const etatDns = (f: FicheDomaine): string => (f.dns_controle_le === null ? 'pas encore contrôlé' : `${dnsVerts(f.dns)}/${f.dns.length} en place`);
+
 function Contenu({ fiche }: { fiche: FicheDomaine }) {
   const t = totaux(fiche.jours);
   return (
@@ -50,7 +53,7 @@ function Contenu({ fiche }: { fiche: FicheDomaine }) {
         <KpiCard label="Envoyés (30 j)" value={nombre(t.envoyes)} tone="sky" />
         <KpiCard label="Refusés" value={pourcent(t.tauxRefus)} sublabel="limite 2 %" tone={t.tauxRefus > 2 ? 'amber' : 'emerald'} />
         <KpiCard label="Plaintes" value={t.plaintes} sublabel="limite 0,1 %" tone={t.tauxPlaintes > 0.1 ? 'rose' : 'emerald'} />
-        <KpiCard label="Expire le" value={fiche.expire_le ? dateCourte(fiche.expire_le) : 'Non renseignée'} sublabel="à renouveler chez l’hébergeur du domaine" tone="slate" />
+        {fiche.expire_le ? <KpiCard label="Expire le" value={dateCourte(fiche.expire_le)} sublabel="à renouveler chez l’hébergeur du domaine" tone="slate" /> : null}
       </div>
       <section aria-labelledby="d30" className="rounded-xl bg-white p-4 ring-1 ring-slate-200">
         <h2 id="d30" className="mb-2 text-lg font-bold text-slate-900">Historique 30 jours</h2>
@@ -62,8 +65,9 @@ function Contenu({ fiche }: { fiche: FicheDomaine }) {
         </dl>
       </section>
       <section aria-labelledby="dns-titre" className="space-y-2">
-        <h2 id="dns-titre" className="text-lg font-bold text-slate-900">DNS <span className="text-sm font-normal text-slate-600">{dnsVerts(fiche.dns)}/{fiche.dns.length} en place</span></h2>
-        <TableauDns dns={fiche.dns} />
+        <h2 id="dns-titre" className="text-lg font-bold text-slate-900">DNS <span className="text-sm font-normal text-slate-600">{etatDns(fiche)}</span></h2>
+        <p className="text-sm text-slate-600">À créer chez l’hébergeur du domaine. Le contrôle passe tout seul, chaque jour{fiche.dns_controle_le ? ` ; dernier passage le ${dateCourte(fiche.dns_controle_le)} à ${heureDeParis(fiche.dns_controle_le)}` : ''}.</p>
+        <TableauDns dns={fiche.dns} verifie={fiche.dns_controle_le !== null} />
       </section>
       <SignatureDkim domaineId={fiche.domaine.id} />
       <BlocDmarc domaine={fiche.domaine} />
@@ -89,22 +93,21 @@ export function DomainePage() {
             <span className="inline-flex flex-wrap items-center gap-2">
               <PastilleFeu etat={fiche.domaine.etat} />
               <span>{fiche.domaine.boites} boîte{fiche.domaine.boites > 1 ? 's' : ''}</span>
-              <span>DNS {dnsVerts(fiche.dns)}/{fiche.dns.length}</span>
+              <span>DNS : {etatDns(fiche)}</span>
               <StatusPill tone={fiche.domaine.dmarc_prochaine_etape ? 'warning' : fiche.domaine.dmarc === 'reject' ? 'success' : 'neutral'}>
-                <span className="sr-only">DMARC : </span>
                 {phraseDmarc(fiche.domaine.dmarc_prochaine_etape, fiche.domaine.dmarc)}
               </StatusPill>
             </span>
           ) : undefined
         }
-        actions={fiche ? <Button variant="primary" className={BOUTON_TACTILE} loading={verifier.isPending} onClick={() => verifier.mutate()}>Vérifier les DNS</Button> : undefined}
+        actions={fiche ? <Button droit="gererEspace" variant="secondary" className={BOUTON_TACTILE} loading={verifier.isPending} onClick={() => verifier.mutate()}>Relire le dernier contrôle DNS</Button> : undefined}
       />
       {verifier.data ? (
         <p role="status" className="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-800 ring-1 ring-slate-200">
           {verifier.data.message} {verifier.data.controle_le ? `Dernier contrôle : ${dateCourte(verifier.data.controle_le)} à ${heureDeParis(verifier.data.controle_le)}.` : 'Aucun contrôle n’a encore eu lieu.'}
         </p>
       ) : null}
-      {verifier.isError ? <p role="alert" className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">La vérification n’a pas abouti. Réessayez dans une minute.</p> : null}
+      {verifier.isError ? <p role="alert" className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">La lecture n’a pas abouti. Réessayez dans une minute.</p> : null}
       <Etats requete={requete} contexte="ce domaine">{(f) => <Contenu fiche={f} />}</Etats>
     </div>
   );

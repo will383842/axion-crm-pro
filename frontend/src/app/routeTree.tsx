@@ -3,11 +3,10 @@ import { RootLayout } from './RootLayout';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { useTitreOnglet } from '@/components/layout/useTitreOnglet';
 import { adresseANettoyer } from '@/lib/arrivee-console';
-import { EntreeConnexion } from '@/features/auth/EntreeConnexion';
+import { pageLue } from '@/hooks/useEtatListe';
+import { EntreeConnexion, EntreeLienMagique, EntreeMotDePasse } from '@/features/auth/EntreeConnexion';
 import { TwoFactorPage } from '@/features/auth/TwoFactorPage';
-import { MagicLinkPage } from '@/features/auth/MagicLinkPage';
 import { MagicLinkVerifyPage } from '@/features/auth/MagicLinkVerifyPage';
-import { PasswordResetPage } from '@/features/auth/PasswordResetPage';
 import { DashboardPage } from '@/features/dashboard/DashboardPage';
 import { CompaniesListPage } from '@/features/companies/CompaniesListPage';
 import { CompanyDetailPage } from '@/features/companies/CompanyDetailPage';
@@ -30,7 +29,6 @@ import { ListeManuelleDetailPage } from '@/features/listes/ListeManuelleDetailPa
 // `console_v2` est ouvert. Sans cela, l'écran restait joignable par signet alors
 // que la barre latérale ne le montrait plus.
 import { ContactsRoute } from '@/features/contacts/ContactsRoute';
-import { MediaListPage } from '@/features/media/MediaListPage';
 import { MediaDetailPage } from '@/features/media/MediaDetailPage';
 import { JournalistsListPage } from '@/features/media/JournalistsListPage';
 import { JournalistDetailPage } from '@/features/media/JournalistDetailPage';
@@ -54,7 +52,7 @@ import { NotFoundPage } from '@/features/misc/NotFoundPage';
 import { PasEncoreLivrePage } from '@/features/misc/PasEncoreLivrePage';
 // Sprint 19.7 — Collectes (ex-« campaigns » ; DM0-COL)
 import { CollectesListePage } from '@/features/collectes/CollectesListePage';
-import { CollecteAssistantPage } from '@/features/collectes/CollecteAssistantPage';
+import { CollecteNouvellePage } from '@/features/collectes/CollecteNouvellePage';
 import { CollecteDetailPage } from '@/features/collectes/CollecteDetailPage';
 import { CollecteVueEnsemblePage } from '@/features/collecte/CollecteVueEnsemblePage';
 import { CollecteSystemePage } from '@/features/collecte/CollecteSystemePage';
@@ -180,9 +178,9 @@ const loginRoute = createRoute({
   component: EntreeConnexion,
 });
 const twoFactorRoute = createRoute({ getParentRoute: () => rootRoute, path: '/2fa', component: TwoFactorPage });
-const magicLinkRoute = createRoute({ getParentRoute: () => rootRoute, path: '/magic-link', component: MagicLinkPage });
+const magicLinkRoute = createRoute({ getParentRoute: () => rootRoute, path: '/magic-link', component: EntreeLienMagique });
 const magicLinkVerifyRoute = createRoute({ getParentRoute: () => rootRoute, path: '/magic-link/verify', component: MagicLinkVerifyPage });
-const passwordResetRoute = createRoute({ getParentRoute: () => rootRoute, path: '/password-reset', component: PasswordResetPage });
+const passwordResetRoute = createRoute({ getParentRoute: () => rootRoute, path: '/password-reset', component: EntreeMotDePasse });
 
 const dashboardRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/', component: DashboardPage });
 // Lot 4 (audit UX 2026-10-02, P1-4) — les filtres de la liste vivent dans
@@ -224,8 +222,9 @@ const aTraiterRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: '/a-traiter',
   component: ATraiterPage,
-  validateSearch: (recherche: Record<string, unknown>): { onglet?: OngletATraiter } =>
-    recherche.onglet === undefined ? {} : { onglet: ongletDeLAdresse(recherche.onglet) },
+  // `personnes` : ancien onglet, que l'écran renvoie vers sa page.
+  validateSearch: (recherche: Record<string, unknown>): { onglet?: OngletATraiter | 'personnes' } =>
+    recherche.onglet === undefined ? {} : { onglet: recherche.onglet === 'personnes' ? 'personnes' : ongletDeLAdresse(recherche.onglet) },
 });
 // MC-07 — contacts transmis par les apporteurs (E-34) et leur journal (E-34b).
 const contactsAValiderRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/contacts-a-valider', component: ContactsAValiderPage });
@@ -244,13 +243,26 @@ const prospectsAVerifierRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: '/prospects-apporteurs/a-verifier',
   component: PropositionsProspectsPage,
-  validateSearch: (recherche: Record<string, unknown>): { prospect?: string } => (typeof recherche['prospect'] === 'string' ? { prospect: recherche['prospect'] } : {}),
+  // `vue` et `page` : l'état de la liste, relu et contrôlé par `useEtatListe`.
+  validateSearch: (recherche: Record<string, unknown>): { prospect?: string; vue?: string; page?: number } => ({
+    ...(typeof recherche['prospect'] === 'string' ? { prospect: recherche['prospect'] } : {}),
+    ...(recherche['vue'] === 'plus_tard' ? { vue: 'plus_tard' } : {}),
+    ...(pageLue(recherche['page']) > 1 ? { page: pageLue(recherche['page']) } : {}),
+  }),
 });
 const prospectFicheRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/prospects-apporteurs/$prospectId', component: ProspectFichePage });
 const listesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/listes', component: ListesManuellesPage });
 const listeDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/listes/$listeId', component: ListeManuelleDetailPage });
-const mediaRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/media', component: MediaListPage });
-// V2-58 : l'écran Médias à onglets ; l'entrée de menu reste derrière le drapeau `medias_ecrans`.
+// Un seul écran Médias : `/medias`. L'ancienne adresse y mène en gardant ses filtres et sa page ; les fiches `/media/{id}` restent.
+const mediaRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/media',
+  beforeLoad: ({ search }) => {
+    // eslint-disable-next-line @typescript-eslint/only-throw-error
+    throw redirect({ to: '/medias', search: search as never, replace: true });
+  },
+});
+// V2-58 : l'écran Médias à onglets.
 const mediasHubRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: '/medias',
@@ -290,7 +302,7 @@ const secteursRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/r
 
 // Sprint 19.7 — Campagnes de scraping (live)
 const collectesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collectes', component: CollectesListePage });
-const collectesNewRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collectes/new', component: CollecteAssistantPage });
+const collectesNewRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collectes/new', component: CollecteNouvellePage });
 const collecteDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collectes/$collecteId', component: CollecteDetailPage });
 // V1-43/44 — sites de commerciaux
 const collecteSitesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collecte/sites', component: SitesListePage });
@@ -374,7 +386,7 @@ const consoleLettreGuideDetailRoute = createRoute({ getParentRoute: () => layout
 // demonstration qui donne le change (I48-008).
 
 /**
- * §8.2 n. 24 et 25 — `/cold-email` et `/linkedin` sont SUPPRIMEES.
+ * §8.2 n. 24 et 25 — `/cold-email` et `/linkedin` sont SUPPRIMEES : un vieux signet mène à l'écran qui les remplace.
  *
  * `I48-008` : « le seul endroit ou le produit DEPASSE son perimetre ». Le lot
  * L7 est explicitement exclu, et ces deux ecrans en portaient l'apparence.
@@ -391,7 +403,7 @@ const coldEmailRoute = createRoute({
     // general et tort ici ; on la desarme sur CETTE ligne, jamais sur le
     // fichier — un fichier entier desarme finit par cacher un vrai defaut.
     // eslint-disable-next-line @typescript-eslint/only-throw-error
-    throw redirect({ to: '/pas-encore-livre', search: { lot: 'L7' }, replace: true });
+    throw redirect({ to: '/envoi/campagnes', replace: true });
   },
 });
 const linkedInRoute = createRoute({
@@ -404,11 +416,11 @@ const linkedInRoute = createRoute({
     // general et tort ici ; on la desarme sur CETTE ligne, jamais sur le
     // fichier — un fichier entier desarme finit par cacher un vrai defaut.
     // eslint-disable-next-line @typescript-eslint/only-throw-error
-    throw redirect({ to: '/pas-encore-livre', search: { lot: 'L7' }, replace: true });
+    throw redirect({ to: '/prospection-linkedin', replace: true });
   },
 });
 
-/** La cible des deux precedentes. Hors menu : on n'y arrive que par un signet. */
+/** Ecran « pas encore livre ». Hors menu : on n'y arrive que par un signet. */
 const pasEncoreLivreRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: '/pas-encore-livre',

@@ -44,17 +44,16 @@ export function libelleStatutSource(statut: string | null | undefined): string {
 /**
  * Derive a timeline from the company's `signals` object when no explicit
  * enrichment_runs is available. Falls back to a small set of well-known
- * sources (INSEE, BAN, France Travail, Mistral) when present.
+ * sources, sous les clés que `WaterfallOrchestrator` écrit dans `signals`.
  */
 export function deriveTimelineFromSignals(signals?: Record<string, unknown> | null): TimelineStep[] {
   if (!signals || typeof signals !== 'object') return [];
   const known: Array<{ key: string; label: string }> = [
-    { key: 'insee', label: 'INSEE Sirene' },
+    { key: 'legal', label: 'Données légales (comptes, dirigeants)' },
+    { key: 'bodacc', label: 'Annonces légales (BODACC)' },
+    { key: 'google_places', label: 'Google Places' },
     { key: 'ban', label: 'Base Adresse Nationale' },
-    { key: 'france_travail', label: 'France Travail' },
-    { key: 'mistral', label: 'IA Mistral (activité en clair)' },
-    { key: 'website', label: 'Lecture du site web' },
-    { key: 'linkedin', label: 'LinkedIn' },
+    { key: 'llm_classification', label: 'Classement par IA' },
   ];
   const steps: TimelineStep[] = [];
   for (const k of known) {

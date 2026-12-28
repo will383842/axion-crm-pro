@@ -89,7 +89,7 @@ class PasswordResetController extends ApiController
             // pour une demande parfaitement valide.
             try {
                 // Transport DEDIE a l'authentification (cf. config/mail.php).
-                Mail::mailer(config('mail.auth_mailer'))->raw("Réinitialisez votre mot de passe :\n\n{$link}\n\nValide 60 minutes.", function ($m) use ($email) {
+                Mail::mailer(CourrielsAuthentification::mailer())->raw("Réinitialisez votre mot de passe :\n\n{$link}\n\nValide 60 minutes.", function ($m) use ($email) {
                     $m->to($email)->subject('Réinitialisation du mot de passe — Axion CRM Pro');
                 });
 
@@ -106,7 +106,7 @@ class PasswordResetController extends ApiController
                     // `user_id`, jamais l'adresse (revue A09, PR #283) : null
                     // quand l'adresse ne correspond à aucun compte.
                     'user_id' => $userId,
-                    'mailer' => config('mail.auth_mailer'),
+                    'mailer' => CourrielsAuthentification::mailer(),
                 ]);
             } catch (\Throwable $e) {
                 PanneSansCoordonnee::journaliser('password_reset.envoi_echoue', $e, ['user_id' => $userId]);

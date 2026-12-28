@@ -8,6 +8,7 @@
 use App\Crm\Journal\JournalActions;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Auth\CourrielsAuthentification;
 use App\Services\Auth\DeconnexionPartout;
 use App\Services\Auth\HibpChecker;
 use App\Services\Auth\MagicLinkService;
@@ -465,5 +466,57 @@ test('transport « log » : traité comme un courriel simulé, et la réponse le
 })->with([
     'direct' => [['mail.auth_mailer' => 'log']],
     'par le mailer par défaut' => [['mail.auth_mailer' => '', 'mail.default' => 'log']],
-    'en secours' => [['mail.auth_mailer' => 'failover']],
+    'en secours, sans autre transport' => [['mail.auth_mailer' => 'rgco-groupe', 'mail.mailers.rgco-groupe' => ['transport' => 'failover', 'mailers' => ['log']]]],
 ]);
+
+/** Un groupe de transports qui contient `log`, dont le premier vrai transport est celui donné. @param  array<string, mixed>  $premier */
+function rgcoGroupe(string $type, array $premier): void
+{
+    config([
+        'crm.mock_mode' => false, 'crm.mock_mail' => false, 'mail.auth_mailer' => 'rgco-groupe',
+        'mail.mailers.rgco-reel' => $premier,
+        'mail.mailers.rgco-groupe' => ['transport' => $type, 'mailers' => ['log', 'rgco-reel']],
+    ]);
+    Mail::forgetMailers();
+}
+
+test('groupe de transports avec « log » : l’envoi passe par le premier vrai transport', function (string $type) {
+    rgcoGroupe($type, ['transport' => 'array']);
+    $u = rgcoCompte();
+    $adresse = 'rgco-invitee@example.test';
+    $messages = rgcoJournal();
+
+    $this->postJson('/api/v1/auth/magic-link', ['email' => $u->email])->assertOk()->assertJsonPath('courriels_actifs', true);
+    $this->postJson('/api/v1/auth/password/forgot', ['email' => $u->email])->assertOk()->assertJsonPath('courriels_actifs', true);
+    rgcoInviter($adresse)->assertJsonPath('invitation_envoyee', true);
+
+    expect(Mail::mailer('rgco-reel')->getSymfonyTransport()->messages())->toHaveCount(3);
+    $attendus = [
+        'password_reset.envoye' => ['user_id' => $u->id, 'mailer' => 'rgco-reel'],
+        'invitation.envoyee' => ['user_id' => (string) User::query()->where('email', $adresse)->value('id'), 'mailer' => 'rgco-reel'],
+    ];
+    rgcoVerifierJournal($messages, $u->email, $attendus);
+    rgcoVerifierJournal($messages, $adresse, $attendus);
+})->with(['failover', 'roundrobin']);
+
+test('groupe de transports avec « log » : une panne du vrai transport est signalée, sans lien ni adresse', function (string $type) {
+    rgcoGroupe($type, ['transport' => 'smtp', 'host' => '127.0.0.1', 'port' => 1, 'timeout' => 1]);
+    $u = rgcoCompte();
+    $adresse = 'rgco-invitee@example.test';
+    $messages = rgcoJournal();
+
+    $this->postJson('/api/v1/auth/magic-link', ['email' => $u->email])->assertOk();
+    $this->postJson('/api/v1/auth/password/forgot', ['email' => $u->email])->assertOk();
+    rgcoInviter($adresse)->assertJsonPath('invitation_envoyee', false);
+
+    expect(array_column($messages->getArrayCopy(), 0))
+        ->toContain('magic_link.envoi_echoue')->toContain('password_reset.envoi_echoue')->toContain('invitation.envoi_echoue');
+    rgcoVerifierJournal($messages, $u->email, []);
+    rgcoVerifierJournal($messages, $adresse, []);
+})->with(['failover', 'roundrobin']);
+
+test('groupe de transports sans « log » : il est employé tel quel', function () {
+    config(['mail.auth_mailer' => 'rgco-groupe', 'mail.mailers.rgco-groupe' => ['transport' => 'failover', 'mailers' => ['smtp', 'array']]]);
+
+    expect(CourrielsAuthentification::mailer())->toBe('rgco-groupe');
+});

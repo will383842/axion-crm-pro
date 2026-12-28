@@ -80,7 +80,7 @@ class MagicLinkService
         // porte de secours d'un compte (cf. config/mail.php).
         // Une panne d'envoi ne change pas la réponse, comme au mot de passe oublié : elle va au journal, sans l'adresse.
         try {
-            Mail::mailer(config('mail.auth_mailer'))->raw("Connexion à Axion CRM Pro :\n\n{$link}\n\nLien valable 15 minutes, à usage unique.", function ($m) use ($email) {
+            Mail::mailer(CourrielsAuthentification::mailer())->raw("Connexion à Axion CRM Pro :\n\n{$link}\n\nLien valable 15 minutes, à usage unique.", function ($m) use ($email) {
                 $m->to($email)->subject('Lien de connexion Axion CRM Pro');
             });
         } catch (Throwable $e) {

@@ -275,7 +275,7 @@ class UsersController extends ApiController
         try {
             $ttl = PasswordResetController::TOKEN_TTL_MINUTES;
 
-            Mail::mailer(config('mail.auth_mailer'))->raw(
+            Mail::mailer(CourrielsAuthentification::mailer())->raw(
                 "Bonjour {$compte->name},\n\n"
                 . "Un compte vient d'être créé pour vous sur Axion CRM Pro.\n\n"
                 . "Choisissez votre mot de passe :\n\n{$lien}\n\n"
@@ -298,7 +298,7 @@ class UsersController extends ApiController
             // monde qu'une boite aux lettres. On note QUI et QUAND, jamais QUOI.
             Log::info('invitation.envoyee', [
                 'user_id' => $compte->id,
-                'mailer' => config('mail.auth_mailer'),
+                'mailer' => CourrielsAuthentification::mailer(),
             ]);
 
             return true;

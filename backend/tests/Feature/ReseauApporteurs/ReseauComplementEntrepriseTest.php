@@ -9,6 +9,7 @@ use App\Crm\Propositions\Propositions;
 use App\Crm\Taxonomy;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Http\Middleware\VerificateurCanalPartners;
+use App\Models\User;
 use App\Providers\CanalPartnersServiceProvider;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -512,3 +513,122 @@ test('UNE VALIDATION : une adresse collectée sur une fiche réécrite par l’I
     'scraped, SIRET INSEE' => ['scraped', ['siret' => '12345678900012'], false],
     'collected, sans SIRET' => ['collected', [], true],
 ]);
+
+test('espace à la corbeille : 503 espace_absent, rien n’est écrit', function (string $slug) {
+    cplEntreprise();
+    DB::table('workspaces')->where('slug', $slug)->update(['deleted_at' => now()]);
+
+    cplAppel(cplCorps())->assertStatus(503)->assertExactJson(['erreur' => 'espace_absent']);
+
+    expect(DB::table('companies')->value('phone'))->toBeNull()->and(DB::table('propositions_champs')->count())->toBe(0);
+})->with(['réseau' => ['reseau-apporteurs'], 'entreprises' => ['axion-ia']]);
+
+/** Une fusion passée dont le journal n'a gardé AUCUNE marque d'origine pour ce champ. */
+function cplFusionSansMarque(int $garde, string $champ): int
+{
+    $absorbee = cplEntreprise(['siren' => null, 'siret' => null, 'foreign_id' => 'evt:zz-' . Str::random(8), 'deleted_at' => now()]);
+    DB::table('fusions_fiches')->insert(['workspace_id' => cplEspace(), 'garde_id' => $garde, 'absorbee_id' => $absorbee, 'motif' => 'nom_cp',
+        'mode' => 'manuel', 'absorbee_supprimee_le' => now(), 'journal' => json_encode(['champs' => [$champ => ['avant' => null]]])]);
+
+    return $absorbee;
+}
+
+test('une valeur venue d’une fusion sans marque d’origine n’est jamais tenue pour sûre : elle reste, proposition en attente', function (string $champ, string $type, string $enPlace, string $recue) {
+    $id = cplEntreprise([$champ => $enPlace]);
+    cplFusionSansMarque($id, $champ);
+
+    cplAppel(cplCorps(['complements' => [['type' => $type, 'valeur' => $recue]]]))->assertOk()
+        ->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_1_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value($champ))->toBe($enPlace)
+        ->and(DB::table('propositions_champs')->value('statut'))->toBe('en_attente');
+})->with([
+    'téléphone' => ['phone', 'telephone', '0499999999', '0102030405'],
+    'page LinkedIn' => ['linkedin_url', 'page_linkedin', 'https://www.linkedin.com/company/ancienne', 'https://www.linkedin.com/company/neuve'],
+]);
+
+test('une valeur venue d’une fusion AVEC sa marque d’apporteur se remplace comme avant', function () {
+    $id = cplEntreprise(['phone' => '0499999999', 'field_origins' => '{"phone":"apporteur"}']);
+    cplFusionSansMarque($id, 'phone');
+
+    cplAppel(cplCorps())->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:1_rempli_0_proposee');
+});
+
+test('le refus prononcé sur une fiche absorbée suit la fiche gardée : la valeur n’est ni reproposée ni appliquée', function (?string $enPlace) {
+    $id = cplEntreprise(['city' => $enPlace, 'field_origins' => '{"city":"collected"}']);
+    $absorbee = cplFusionSansMarque($id, 'website');
+    DB::table('propositions_champs')->insert(['workspace_id' => cplEspace(), 'entite' => 'entreprise', 'entite_id' => $absorbee, 'champ' => 'city',
+        'valeur_proposee' => 'PARIS', 'origine' => 'commercial', 'statut' => 'refusee', 'decidee_par' => (string) Str::uuid(), 'decidee_le' => now()]);
+
+    cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_0_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('city'))->toBe($enPlace)
+        ->and(DB::table('propositions_champs')->count())->toBe(1);
+})->with(['champ renseigné' => ['Lyon'], 'champ vide' => [null]]);
+
+test('un complément plus ancien, arrivé après, n’écrase pas le plus récent : il attend une décision', function () {
+    $id = cplEntreprise(['city' => 'Lyon', 'field_origins' => '{"city":"collected"}']);
+    cplAppel(cplVille('Paris'))->assertOk();
+    cplAppel(cplCorps(['complement_ref' => 'complement-fixture-0002', 'emis_le' => '2026-12-09T10:00:00Z', 'complements' => [['type' => 'ville', 'valeur' => 'Lille']]]))
+        ->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_1_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('city'))->toBe('Paris')
+        ->and(DB::table('propositions_champs')->where('valeur_proposee', 'Lille')->value('statut'))->toBe('en_attente');
+});
+
+test('témoin : un complément plus récent remplace toujours', function () {
+    $id = cplEntreprise(['city' => 'Lyon', 'field_origins' => '{"city":"collected"}']);
+    cplAppel(cplVille('Paris'))->assertOk();
+    cplAppel(cplCorps(['complement_ref' => 'complement-fixture-0002', 'emis_le' => '2026-12-11T10:00:00+01:00', 'complements' => [['type' => 'ville', 'valeur' => 'Lille']]]))
+        ->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:1_rempli_0_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('city'))->toBe('Lille');
+});
+
+test('la date du plus récent suit aussi la fiche absorbée', function () {
+    $id = cplEntreprise(['city' => 'Lyon', 'field_origins' => '{"city":"collected"}']);
+    $absorbee = cplFusionSansMarque($id, 'website');
+    DB::table('companies')->where('id', $absorbee)->update(['metadata' => '{"complements_emis_le":{"city":"2026-12-20T00:00:00.000000Z"}}']);
+
+    cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_1_proposee');
+});
+
+test('la commune affichée suit la ville reçue', function () {
+    $id = cplEntreprise(['city' => 'Lyon', 'city_name' => 'Lyon', 'field_origins' => '{"city":"collected"}']);
+
+    cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:1_rempli_0_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('city_name'))->toBe('Paris');
+});
+
+test('ville vide mais commune déjà affichée, sans marque : elle reste, proposition en attente', function () {
+    $id = cplEntreprise(['city' => null, 'city_name' => 'Lyon']);
+
+    cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_1_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('city'))->toBeNull()
+        ->and(DB::table('companies')->where('id', $id)->value('city_name'))->toBe('Lyon');
+});
+
+test('une date d’émission à plus d’un jour dans le futur : 422, rien n’est écrit ; en deçà elle est admise', function () {
+    cplEntreprise();
+    $dans = static fn (int $heures): string => now()->addHours($heures)->format('Y-m-d\TH:i:sP');
+
+    cplAppel(cplCorps(['emis_le' => $dans(48)]))->assertStatus(422)->assertJsonPath('erreur', 'corps_invalide');
+    expect(DB::table('companies')->value('phone'))->toBeNull()->and(DB::table('propositions_champs')->count())->toBe(0);
+
+    cplAppel(cplCorps(['emis_le' => $dans(12)]))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:1_rempli_0_proposee');
+});
+
+test('ville vide, commune affichée : à l’acceptation, la proposition garde la commune remplacée', function () {
+    $id = cplEntreprise(['city' => null, 'city_name' => 'Lyon']);
+    cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_1_proposee');
+    $p = DB::table('propositions_champs')->where('entite_id', $id)->first();
+    $fiche = DB::table('companies')->where('id', $id)->first();
+    $par = User::create(['id' => (string) Str::uuid(), 'email' => 'decideur@exemple.test', 'name' => 'Décideur', 'password_hash' => 'x', 'current_workspace_id' => cplEspace()]);
+
+    app(Propositions::class)->accepter(cplEspace(), (int) $p->id, $par, Propositions::empreinte(Propositions::ENTREPRISE, $fiche, 'city'));
+
+    expect(DB::table('propositions_champs')->where('id', $p->id)->value('valeur_remplacee'))->toBe('Lyon')
+        ->and(DB::table('companies')->where('id', $id)->value('city_name'))->toBe('Paris');
+});

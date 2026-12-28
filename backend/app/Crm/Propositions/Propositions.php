@@ -19,6 +19,8 @@ use App\Models\User;
 use App\Services\Audit\AuditHashChain;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
+use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -543,7 +545,8 @@ final class Propositions
                 throw new InvalidArgumentException("Fiche {$entite} {$entiteId} introuvable dans cet espace.");
             }
 
-            $actuelle = self::texte($fiche->{$champ} ?? null);
+            // La commune affichée est `city_name` d'abord : ville vide, c'est elle la valeur en place.
+            $actuelle = self::texte($fiche->{$champ} ?? null) ?? ($champ === 'city' ? self::texte($fiche->city_name ?? null) : null);
             if ($actuelle !== null && self::comparable($champ, $actuelle) === self::comparable($champ, $valeur)) {
                 return self::IDENTIQUE;
             }
@@ -613,6 +616,7 @@ final class Propositions
         string $valeur,
         string $origine,
         string $referenceExterne,
+        DateTimeImmutable $emisLe,
     ): string {
         $valeur = trim($valeur);
 
@@ -623,6 +627,7 @@ final class Propositions
             $valeur,
             $origine,
             $referenceExterne,
+            $emisLe,
         ): string {
             $lire = static fn (): ?object => DB::table('companies')
                 ->where('workspace_id', $workspaceId)
@@ -631,11 +636,14 @@ final class Propositions
                 ->lockForUpdate()
                 ->first();
             $lire(); // verrou de la fiche avant de lire ses décisions passées
+            // Les décisions d'une fiche absorbée suivent la fiche gardée.
+            $fiches = self::avecAbsorbees($workspaceId, $entrepriseId);
+            $plusAncien = self::noterEmission($workspaceId, $entrepriseId, $fiches, $champ, $emisLe);
 
             $decidees = DB::table('propositions_champs')
                 ->where('workspace_id', $workspaceId)
                 ->where('entite', self::ENTREPRISE)
-                ->where('entite_id', $entrepriseId)
+                ->whereIn('entite_id', $fiches)
                 ->where('champ', $champ)
                 ->whereIn('statut', ['acceptee', 'refusee'])
                 ->get(['statut', 'valeur_proposee', 'reference_externe']);
@@ -650,7 +658,7 @@ final class Propositions
                 ->join('propositions_champs_ecartees as e', 'e.proposition_id', '=', 'p.id')
                 ->where('p.workspace_id', $workspaceId)
                 ->where('p.entite', self::ENTREPRISE)
-                ->where('p.entite_id', $entrepriseId)
+                ->whereIn('p.entite_id', $fiches)
                 ->where('p.champ', $champ)
                 ->pluck('p.valeur_proposee');
             foreach ($ecartees as $ecartee) {
@@ -665,9 +673,10 @@ final class Propositions
             }
 
             $fiche = $lire();
-            if (! $fiche instanceof stdClass
+            if ($plusAncien || ! $fiche instanceof stdClass
                 || $this->protege(self::ENTREPRISE, $fiche, $champ, self::origines($fiche->field_origins ?? null))
                 || self::saisieOuOfficielle($fiche, $champ)
+                || self::originePerdueParFusion($workspaceId, $fiche, $champ)
                 || ValeurOpposee::organisation($workspaceId, self::siren($workspaceId, self::ENTREPRISE, $fiche))) {
                 return $resultat;
             }
@@ -699,6 +708,46 @@ final class Propositions
     }
 
     /**
+     * La fiche et celles qu'elle a absorbées (fusions en cours, en chaîne).
+     *
+     * @return list<int>
+     */
+    private static function avecAbsorbees(string $workspaceId, int $entrepriseId): array
+    {
+        return array_values(array_map(static fn (object $l): int => (int) ((array) $l)['fiche'], DB::select(
+            'WITH RECURSIVE ch(fiche) AS (SELECT ?::bigint
+                UNION SELECT ff.absorbee_id FROM fusions_fiches ff JOIN ch ON ff.garde_id = ch.fiche WHERE ff.workspace_id = ? AND ff.annulee_at IS NULL)
+             SELECT fiche FROM ch',
+            [$entrepriseId, $workspaceId],
+        )));
+    }
+
+    /**
+     * `companies.metadata.complements_emis_le` : par champ, la date d'émission du complément le plus récent reçu.
+     *
+     * @param  list<int>  $fiches  la fiche et ses absorbées
+     * @return bool celui-ci est plus ancien : il ne remplace rien
+     */
+    private static function noterEmission(string $workspaceId, int $entrepriseId, array $fiches, string $champ, DateTimeImmutable $emisLe): bool
+    {
+        $emis = $emisLe->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.u\Z');
+        $connu = DB::table('companies')->where('workspace_id', $workspaceId)->whereIn('id', $fiches)
+            ->whereRaw('(deleted_at IS NULL OR deleted_at IS NOT NULL)') // les absorbées sont à la corbeille
+            ->selectRaw("max(metadata -> 'complements_emis_le' ->> ?) AS emis", [$champ])->value('emis');
+        if ($connu !== null && strcmp($emis, (string) $connu) < 0) {
+            return true;
+        }
+        DB::update(
+            "UPDATE companies SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('complements_emis_le',
+                    COALESCE(metadata -> 'complements_emis_le', '{}'::jsonb) || jsonb_build_object(?::text, ?::text))
+              WHERE workspace_id = ? AND id = ? AND jsonb_typeof(COALESCE(metadata, '{}'::jsonb)) = 'object'",
+            [$champ, $emis, $workspaceId, $entrepriseId],
+        );
+
+        return false;
+    }
+
+    /**
      * Verrouille les propositions en attente d'une fiche, à appeler AVANT de verrouiller la fiche : même ordre que
      * l'acceptation humaine (`decider()` : proposition puis fiche), donc pas d'interblocage entre les deux.
      */
@@ -720,7 +769,7 @@ final class Propositions
      */
     private static function saisieOuOfficielle(stdClass $fiche, string $champ): bool
     {
-        if (self::texte($fiche->{$champ} ?? null) === null) {
+        if (self::texte($fiche->{$champ} ?? null) === null && ($champ !== 'city' || self::texte($fiche->city_name ?? null) === null)) {
             return false;
         }
         $origine = self::origines($fiche->field_origins ?? null)[$champ] ?? null;
@@ -735,6 +784,18 @@ final class Propositions
         }
 
         return $champ === 'phone' && str_starts_with((string) ($metadata['telephone_source'] ?? ''), TelephonesFiness::SOURCE);
+    }
+
+    /**
+     * Une fusion passée a pu recopier la valeur sans sa marque d'origine (ni `metadata.telephone_source`) : sans marque,
+     * une valeur venue d'une fusion n'est jamais tenue pour sûre.
+     */
+    private static function originePerdueParFusion(string $workspaceId, stdClass $fiche, string $champ): bool
+    {
+        return self::texte($fiche->{$champ} ?? null) !== null
+            && ! isset(self::origines($fiche->field_origins ?? null)[$champ])
+            && DB::table('fusions_fiches')->where('workspace_id', $workspaceId)->where('garde_id', (int) $fiche->id)->whereNull('annulee_at')
+                ->whereRaw("jsonb_exists(journal -> 'champs', ?)", [$champ])->exists();
     }
 
     /**
@@ -845,7 +906,7 @@ final class Propositions
                     throw new FicheModifiee('La fiche a changé depuis l’affichage : rechargez la page avant de décider.');
                 }
                 self::refuserSiOpposee($workspaceId, $entite, $fiche, $champ, (string) $p->valeur_proposee);
-                $remplacee = self::texte($fiche->{$champ} ?? null);
+                $remplacee = self::texte($fiche->{$champ} ?? null) ?? ($champ === 'city' ? self::texte($fiche->city_name ?? null) : null);
                 $origines = self::origines($fiche->field_origins ?? null);
                 $originePrecedente = isset($origines[$champ]) && is_string($origines[$champ]) ? $origines[$champ] : null;
                 $origines[$champ] = (string) $p->origine;
@@ -854,6 +915,10 @@ final class Propositions
                     'field_origins' => json_encode($origines, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
                     'updated_at' => now(),
                 ];
+                // Les écrans lisent `city_name` avant `city` : renseignée, elle suit la ville acceptée.
+                if ($champ === 'city' && self::texte($fiche->city_name ?? null) !== null) {
+                    $maj['city_name'] = mb_substr((string) $p->valeur_proposee, 0, 120);
+                }
                 // Le site d'une source officielle accepté n'est pas un site
                 // deviné : sa méthode le dit (`SiteFiable`, `QuarantaineSite`).
                 // Mais un site rendu fiable sort de quarantaine TOUTES les

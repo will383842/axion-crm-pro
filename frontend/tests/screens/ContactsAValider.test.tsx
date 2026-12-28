@@ -271,6 +271,26 @@ describe('Une transmission', () => {
     expect(envoyes).toHaveLength(2);
   });
 
+  it('une personne « sans suite » est montrée comme telle, pas « en attente »', async () => {
+    await ouvrirDetail(detail(7, { apporteur: { id: 'ap-7', statut: 'en_attente', etape: 'sans_suite' } }));
+    expect(await screen.findByText('Sans suite')).toBeInTheDocument();
+    expect(screen.queryByText('Apporteur en attente')).toBeNull();
+  });
+
+  it('une fiche proche qui a refusé est signalée avant le clic « c’est une autre personne »', async () => {
+    const d = avecFiche(9, { statut: 'a_arbitrer', action_proposee: 'a_arbitrer' });
+    d.personnes_candidates = d.personnes_candidates.map((c) => ({ ...c, a_refuse: true }));
+    await ouvrirDetail(d);
+    expect(await screen.findByText(/Une fiche proche a refusé d’être contactée/)).toBeInTheDocument();
+    expect(screen.getByText('A refusé d’être contactée')).toBeInTheDocument();
+  });
+
+  it('sans refus, aucun avertissement', async () => {
+    await ouvrirDetail(avecFiche(9));
+    expect(await screen.findByRole('button', { name: 'Mettre à jour la fiche' })).toBeInTheDocument();
+    expect(screen.queryByText(/a refusé d’être contactée/i)).toBeNull();
+  });
+
   it('un doute avec le même SIREN : « Créer une autre fiche » n’est pas proposé, le serveur le refuserait toujours', async () => {
     await ouvrirDetail(avecFiche(9, { statut: 'a_arbitrer', action_proposee: 'a_arbitrer' }));
     await userEvent.click(await screen.findByRole('radio', { name: 'Aucune : c’est une autre personne' }));

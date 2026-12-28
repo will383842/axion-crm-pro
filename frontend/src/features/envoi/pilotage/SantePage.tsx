@@ -9,6 +9,7 @@ import { FlaskConical } from 'lucide-react';
 import { Card, PageHeader, StatusPill } from '@/components/ui';
 import { api } from '@/lib/api';
 import type { components as commun } from '@/features/envoi/api/commun';
+import { ApporteursNonProteges } from '@/features/apporteurs/ApporteursNonProteges';
 import { OngletsSante } from './OngletsSante';
 import { Chargement, Panne, Vide } from './composants/Etats';
 import { Feu, libelleFeu, type EtatFeu } from './composants/Feu';
@@ -28,6 +29,7 @@ type Sante = {
   rythme_messageries: { messagerie: string; envoyes: number; par_heure: number | null; etat: 'normal' | 'freine' }[];
   envoyes_14_jours: { jour: string; envoyes: number }[];
   temoins_par_fournisseur?: LigneTemoins[];
+  apporteurs_non_proteges?: number | null;
   serveur_en_pause?: 'non' | 'oui' | 'inconnu';
   pauses?: { motif: string; portee: 'global' | 'fournisseur'; fournisseur: string | null; fin: string | null }[];
 };
@@ -65,6 +67,7 @@ export function SantePage() {
       />
       <OngletsSante />
       <div className="mt-4">
+        <ApporteursNonProteges nombre={s?.apporteurs_non_proteges} />
         {requete.isLoading ? <Chargement libelle="Chargement de la santé des envois" /> : requete.isError && s === undefined ? (
           <Panne erreur={requete.error} contexte="la santé des envois" titre={eteint ? 'Envois éteints' : 'État des envois inconnu'} description="Chiffres illisibles. Par prudence, pas de vert." onReessayer={() => void requete.refetch()} />
         ) : vide || !s ? (

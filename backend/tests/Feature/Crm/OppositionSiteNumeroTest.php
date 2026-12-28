@@ -400,3 +400,17 @@ test('propositions : clé d’empreinte absente, on ne sait pas : aucun numéro 
     config(['crm.provenance_tiers.cle_empreinte_telephone' => '']);
     expect(array_map(fn (array $l): array => [$l['valeur_actuelle'], $l['valeur_proposee'], $l['numeros_opposes']], osnPropositions()))->toBe([[null, null, ['actuelle', 'proposee']], ['Lyon', 'Paris', []]]);
 });
+
+test('dernier propriétaire, second essai : la liste relevée au premier est rendue, sans numéro gardé', function () {
+    B::contact($this->ws, $this->entreprise, ['first_name' => 'Ida', 'email' => OSN_IDA, 'phone' => OSN_MOBILE]);
+    DB::table('companies')->where('id', $this->entreprise)->update(['phone' => OSN_MOBILE]);
+    $seul = B::compte($this->ws);
+    test()->actingAs($seul);
+    $id = DB::table('rgpd_requests')->insertGetId(['workspace_id' => $this->ws, 'type' => 'erasure', 'status' => 'pending', 'subject_email' => $seul->email, 'requested_at' => now(), 'metadata' => '{}']);
+    B::contact($this->ws, $this->entreprise, ['first_name' => 'Seul', 'email' => $seul->email, 'phone' => OSN_MOBILE]);
+    $traiter = fn () => B::sousRls(fn () => test()->postJson("/api/v1/rgpd/requests/{$id}/process"))->assertStatus(422);
+
+    $premier = $traiter()->json('fiches_entreprise');
+    expect($premier['total'])->toBeGreaterThan(0)->and($traiter()->json('fiches_entreprise'))->toBe($premier)
+        ->and(DB::table('rgpd_requests')->where('id', $id)->value('metadata'))->not->toContain(substr(OSN_MOBILE, 3));
+});

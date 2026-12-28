@@ -621,6 +621,11 @@ export interface operations {
                 content: {
                     "application/json": {
                         alertes: number;
+                        /**
+                         * @description Apporteurs sans aucune empreinte d'adresse : tant qu'il en reste un, la prospection est suspendue (champ facultatif, ajouté de
+                         *     façon compatible). Nombre seul ; nul pour un espace qui n'a pas à le savoir.
+                         */
+                        apporteurs_non_proteges?: number | null;
                         boites: components["schemas"]["BoiteResume"][];
                         domaines: components["schemas"]["DomaineResume"][];
                         envoyes_14_jours: {

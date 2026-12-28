@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\DB;
 final class EtatDuTransmetteur
 {
     /**
-     * @return ?array{id: string, statut: string} statut : en_attente, actif, suspendu, termine ; `null` : inconnu du CRM
+     * @return ?array{id: string, statut: string, etape: ?string} statut : en_attente, actif, suspendu, termine ; `null` : inconnu du CRM
      *
      * @throws AuthorizationException tout autre rôle que owner
      */
@@ -29,8 +29,11 @@ final class EtatDuTransmetteur
         if (! is_string($reference) || $reseau === null) {
             return null;
         }
-        $fiche = WorkspaceContext::run($reseau, static fn (): mixed => DB::table('reseau_apporteurs')->where('workspace_id', $reseau)->where('reference_externe', $reference)->first(['id', 'statut']));
+        // La référence transmise a pu être remplacée depuis : la fiche courante d'abord, sinon celle qui l'a gardée.
+        $fiche = WorkspaceContext::run($reseau, static fn (): mixed => DB::table('reseau_apporteurs')->where('workspace_id', $reseau)
+            ->whereRaw('(reference_externe = ? OR ? = ANY(references_precedentes))', [$reference, $reference])
+            ->orderByRaw('reference_externe = ? DESC', [$reference])->first(['id', 'statut', 'etape']));
 
-        return $fiche === null ? null : ['id' => (string) $fiche->id, 'statut' => (string) $fiche->statut];
+        return $fiche === null ? null : ['id' => (string) $fiche->id, 'statut' => (string) $fiche->statut, 'etape' => $fiche->etape === null ? null : (string) $fiche->etape];
     }
 }

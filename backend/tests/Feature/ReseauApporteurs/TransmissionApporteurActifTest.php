@@ -173,3 +173,12 @@ test('D9 un retrait n’est jamais refusé à cause de l’apporteur : démenti,
     taaSite('/api/internal/site-sync/gdpr', ['action' => 'erase', 'scope' => 'both'] + $personne)->assertOk();
     expect(DB::table('reseau_enrichissements')->value('statut'))->toBe('opposee');
 })->with(['inconnu', 'en_attente', 'suspendu', 'termine']);
+
+test('espace à la corbeille : 503 espace_absent, rien n’est écrit', function (string $slug) {
+    taaApporteur('actif');
+    DB::table('workspaces')->where('slug', $slug === 'entreprises' ? (string) config('crm.ingest.business_workspace') : $slug)->update(['deleted_at' => now()]);
+
+    taaAppel(taaCorps())->assertStatus(503)->assertExactJson(['erreur' => 'espace_absent']);
+
+    expect(DB::table('reseau_enrichissements')->count())->toBe(0);
+})->with(['reseau-apporteurs', 'entreprises']);

@@ -22,7 +22,7 @@ final class RemonteeDesChamps
     public const EFFACE = '[effacé]';
 
     /** Colonne qui suit une autre, écrite avec elle par MC-04. */
-    public const SUIT = ['email_status' => 'email', 'person_key' => 'email', 'website_method' => 'website'];
+    public const SUIT = ['email_status' => 'email', 'person_key' => 'email', 'website_method' => 'website', 'city_name' => 'city'];
 
     /** @var array<string, list<stdClass>> « entite.id » => lignes, la plus récente d'abord */
     private array $lignes = [];
@@ -48,7 +48,7 @@ final class RemonteeDesChamps
     {
         $suivent = array_keys(self::SUIT, $champ, true);
         $etat = ['valeur' => self::texte($fiche->{$champ} ?? null), 'origine' => OriginesDesChamps::decoder($fiche->field_origins)[$champ] ?? null, 'date' => null, 'suivent' => []];
-        $vide = ['valeur' => null, 'origine' => null, 'date' => null, 'suivent' => array_fill_keys($suivent, null)];
+        $vide = ['valeur' => null, 'origine' => null, 'date' => null, 'suivent' => array_fill_keys(array_diff($suivent, ['city_name']), null)]; // la commune affichée n'est jamais vidée d'office
         $remonte = false;
         foreach ($this->lignes($entite, (int) $fiche->id) as $j) {
             if ($etat['origine'] !== AppliquerEnrichissement::ORIGINE || $etat['valeur'] === null) {

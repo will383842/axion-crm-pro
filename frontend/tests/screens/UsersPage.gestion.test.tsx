@@ -169,6 +169,8 @@ describe('Les gestes suivent la règle du serveur sur les comptes propriétaires
     await renderScreen(<UsersPage />, { path: '/users', handlers: [moiEn('admin'), comptes] });
     expect(await screen.findByText('Réservé au propriétaire')).toBeVisible();
     expect(screen.queryByRole('button', { name: `Fermer le compte de ${AUTRE.name}` })).toBeNull();
+    expect(screen.queryByRole('button', { name: `Connexions de ${AUTRE.name}` })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Connexions de Tierce Personne' })).toBeVisible();
     const choix = screen.getByLabelText('Rôle de Tierce Personne');
     expect(within(choix).queryByRole('option', { name: 'Propriétaire' })).toBeNull();
   });

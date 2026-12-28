@@ -148,7 +148,7 @@ class AiActRegisterController extends ApiController
         // `workspace_id` envoye par l'appelant est deja tombe ; on l'ecrase
         // tout de meme explicitement, pour que la lecture du code n'oblige pas
         // a connaitre ce detail.
-        $id = DB::table('ai_act_register')->insertGetId([
+        $entree = [
             'workspace_id' => $espace,
             'system_name' => $valide['system_name'],
             'purpose' => $valide['purpose'],
@@ -156,7 +156,16 @@ class AiActRegisterController extends ApiController
             'provider' => $valide['provider'] ?? null,
             'model' => $valide['model'] ?? null,
             'dpia_url' => $valide['dpia_url'] ?? null,
-            'impact_assessment' => json_encode($valide['impact_assessment'] ?? [], JSON_THROW_ON_ERROR),
+        ];
+        $analyse = json_encode($valide['impact_assessment'] ?? [], JSON_THROW_ON_ERROR);
+        // Réponse perdue puis second « Ajouter » : la même entrée, écrite il y a moins de 10 minutes, est rendue telle quelle.
+        $deja = DB::table('ai_act_register')->where($entree)->whereRaw('impact_assessment = ?::jsonb', [$analyse])
+            ->where('created_at', '>=', now()->subMinutes(10))->orderBy('id')->value('id');
+        if ($deja !== null) {
+            return $this->ok(['data' => ['id' => (int) $deja]]);
+        }
+        $id = DB::table('ai_act_register')->insertGetId($entree + [
+            'impact_assessment' => $analyse,
             'created_at' => now(),
             'updated_at' => now(),
         ]);

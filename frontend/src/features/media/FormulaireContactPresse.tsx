@@ -1,6 +1,7 @@
 /** Ajouter ou corriger un contact presse à la main (`POST` / `PATCH /journalists`). */
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { Button, Input, Modal, useAvantDePerdre, useFermetureRetenue } from '@/components/ui';
 import { useUneFois } from '@/hooks/useUneFois';
@@ -13,7 +14,10 @@ const CHAMPS = [
 
 type Cle = (typeof CHAMPS)[number][0];
 
-export type ContactPresse = { id: number; updated_at?: string | null } & Partial<Record<Exclude<Cle, 'linkedin_url'>, string | null>>;
+export type ContactPresse = { id: number; updated_at?: string | null; linkedin_slug?: string | null; linkedin_masque?: boolean } & Partial<Record<Exclude<Cle, 'linkedin_url'>, string | null>>;
+
+type Candidat = { id?: number; motif?: string; first_name?: string | null; last_name?: string | null; media?: string | null };
+const MOTIFS: Record<string, string> = { meme_profil_linkedin: 'même profil LinkedIn', meme_email: 'même e-mail', meme_nom_et_media: 'même nom, même média' };
 
 const saisieDe = (c: ContactPresse | undefined): Record<Cle, string> => ({
   first_name: c?.first_name ?? '', last_name: c?.last_name ?? '', email: c?.email ?? '', phone: c?.phone ?? '',
@@ -27,6 +31,8 @@ function FenetreContact({ contact, onFermer }: { contact: ContactPresse | undefi
   const [saisie, setSaisie] = useState(depart);
   const client = useQueryClient();
   const uneFois = useUneFois();
+  const aideProfil = useId();
+  const profilConnu = Boolean(contact?.linkedin_slug) || contact?.linkedin_masque === true;
   const envoi = useMutation({
     mutationFn: async (force: boolean) => {
       // Seuls les champs changés partent : une coordonnée masquée ou inchangée n'est jamais réécrite.
@@ -45,10 +51,11 @@ function FenetreContact({ contact, onFermer }: { contact: ContactPresse | undefi
       if (contact !== undefined) void client.invalidateQueries({ queryKey: ['journalist', String(contact.id)] });
     },
   });
-  const refus = (envoi.error as { response?: { data?: { error?: string; candidats?: { motif?: string }[] } } } | null)?.response?.data;
+  const refus = (envoi.error as { response?: { data?: { error?: string; candidats?: Candidat[] } } } | null)?.response?.data;
   // Un profil LinkedIn ne vit que sur une fiche : la base refuserait aussi « Créer quand même ».
   const profilPris = refus?.error === 'meme_profil_linkedin' || refus?.candidats?.some((c) => c.motif === 'meme_profil_linkedin') === true;
   const doublon = refus?.error === 'doublon_probable' && !profilPris;
+  const ressemblantes = (refus?.candidats ?? []).filter((c) => c.id !== undefined);
   const complet = saisie.first_name.trim() !== '' || saisie.last_name.trim() !== '';
 
   const aPerdre = useAvantDePerdre(CHAMPS.some(([cle]) => saisie[cle] !== depart[cle]));
@@ -68,12 +75,26 @@ function FenetreContact({ contact, onFermer }: { contact: ContactPresse | undefi
       >
         <fieldset disabled={envoi.isPending} className="min-w-0 space-y-3">
           {CHAMPS.map(([cle, nom, max]) => (
-            <label key={cle} className="block text-sm font-medium text-slate-700 dark:text-slate-200">
-              {nom}
-              <Input value={saisie[cle]} maxLength={max} onChange={(e) => { envoi.reset(); setSaisie({ ...saisie, [cle]: e.target.value }); }} />
-            </label>
+            <div key={cle}>
+              <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
+                {nom}
+                <Input value={saisie[cle]} maxLength={max} aria-describedby={cle === 'linkedin_url' && profilConnu ? aideProfil : undefined} onChange={(e) => { envoi.reset(); setSaisie({ ...saisie, [cle]: e.target.value }); }} />
+              </label>
+              {cle === 'linkedin_url' && profilConnu ? <p id={aideProfil} className="mt-1 text-xs text-slate-600 dark:text-slate-400">Un profil LinkedIn est déjà enregistré. Laissez vide pour le garder.</p> : null}
+            </div>
           ))}
           {envoi.isError ? <p role="alert" className="text-sm text-rose-700">{profilPris ? 'Ce profil LinkedIn est déjà sur une autre fiche.' : messageApiLisible(envoi.error) ?? 'Enregistrement impossible.'}</p> : null}
+          {ressemblantes.length === 0 ? null : (
+            <ul aria-label="Fiches ressemblantes" className="space-y-1 text-sm text-slate-700 dark:text-slate-200">
+              {ressemblantes.map((c) => (
+                <li key={c.id}>
+                  {/* Nouvel onglet : la saisie en cours reste là. */}
+                  <Link to="/journalists/$journalistId" params={{ journalistId: String(c.id) }} target="_blank" className="underline">{[c.first_name, c.last_name].filter(Boolean).join(' ') || `Fiche n° ${c.id}`}</Link>
+                  {[c.media, MOTIFS[c.motif ?? '']].filter(Boolean).map((t) => ` · ${t}`).join('')}
+                </li>
+              ))}
+            </ul>
+          )}
         </fieldset>
         {retenue.avis}
       </Modal>

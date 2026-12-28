@@ -12,6 +12,7 @@ use App\Crm\Ingest\SituationEnrichissement;
 use App\Crm\Opposition\EcartTelephone;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Models\User;
+use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -530,3 +531,35 @@ it('MasqueProvenanceTiers : hors du rôle owner, les fiches candidates ne diraie
     expect($origines($this->owner))->toBe(['entreprise.denomination' => 'apporteur', 'entreprise.ville' => 'collected'])
         ->and($origines(B::compte($this->ws, 'admin')))->toBe(['entreprise.ville' => 'collected']);
 });
+
+it('une fiche proche qui a refusé est signalée avant tout clic, les autres non', function (): void {
+    $id = B::fiche($this->ws);
+    $refus = B::contact($this->ws, $id, ['metadata' => json_encode(['telephone_ecarte_le' => '2026-10-01'])]);
+    $libre = B::contact($this->ws, $id, ['first_name' => 'Jeanne', 'last_name' => 'Exemple-Bis']);
+    $enr = B::file($this->ws, ['candidats' => B::candidats($id, $refus, $libre), 'action_proposee' => 'a_arbitrer', 'statut' => 'a_arbitrer']);
+
+    $d = $this->getJson(MC06 . "/{$enr}")->assertOk()->json('data');
+
+    expect(array_column($d['personnes_candidates'], 'a_refuse', 'id'))->toBe([$refus => true, $libre => false])
+        ->and($d['entreprises_candidates'][0]['a_refuse'])->toBeFalse();
+});
+
+it('« Transmis par » : une référence remplacée retrouve son apporteur, avec son étape', function (): void {
+    $reseau = B::apporteur('site:apporteur:00000000-0000-4000-8000-0000000000b2');
+    B::dans($reseau, fn () => DB::table('reseau_apporteurs')->where('reference_externe', 'site:apporteur:00000000-0000-4000-8000-0000000000b2')
+        ->update(['statut' => 'en_attente', 'etape' => 'sans_suite', 'references_precedentes' => '{' . B::APPORTEUR . '}']));
+    $enr = B::file($this->ws);
+
+    $this->getJson(MC06 . "/{$enr}")->assertOk()->assertJsonPath('data.apporteur.statut', 'en_attente')->assertJsonPath('data.apporteur.etape', 'sans_suite');
+});
+
+it('un rebond dur n\'est pas signalé comme un refus de la personne, une plainte l\'est', function (string $raison, bool $refuse): void {
+    $id = B::fiche($this->ws);
+    $contact = B::contact($this->ws, $id, ['email' => 'jeanne@exemple.test']);
+    DB::table('email_suppressions')->insert(['scope' => 'business', 'email_hash' => ListeSuppression::empreinte('jeanne@exemple.test'), 'reason' => $raison, 'source' => 'test', 'occurrences' => 1]);
+    $enr = B::file($this->ws, ['candidats' => B::candidats($id, $contact), 'action_proposee' => 'a_arbitrer', 'statut' => 'a_arbitrer']);
+
+    $d = $this->getJson(MC06 . "/{$enr}")->assertOk()->json('data');
+
+    expect($d['personnes_candidates'][0]['a_refuse'])->toBe($refuse);
+})->with(['rebond dur' => [ListeSuppression::REBOND_DUR, false], 'plainte' => [ListeSuppression::PLAINTE, true]]);

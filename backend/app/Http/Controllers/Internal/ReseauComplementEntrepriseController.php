@@ -70,9 +70,13 @@ class ReseauComplementEntrepriseController extends Controller
         } catch (\Throwable) {
             return response()->json(['erreur' => 'corps_invalide'], 422);
         }
+        // Une date d'émission très en avance ferait passer tous les envois suivants pour plus anciens.
+        if ($quand->getTimestamp() > now()->addDay()->getTimestamp()) {
+            return response()->json(['erreur' => 'corps_invalide'], 422);
+        }
 
-        $reseau = DB::table('workspaces')->where('slug', ReseauApporteurSynchroController::ESPACE_SLUG)->value('id');
-        $cible = DB::table('workspaces')->where('slug', (string) config('crm.ingest.business_workspace'))->value('id');
+        $reseau = DB::table('workspaces')->where('slug', ReseauApporteurSynchroController::ESPACE_SLUG)->whereNull('deleted_at')->value('id');
+        $cible = DB::table('workspaces')->where('slug', (string) config('crm.ingest.business_workspace'))->whereNull('deleted_at')->value('id');
         if (! is_string($reseau) || ! is_string($cible)) {
             return response()->json(['erreur' => 'espace_absent'], 503);
         }

@@ -2,6 +2,7 @@
 
 use App\Envoi\Campagnes\LectureCampagnes;
 use App\Envoi\Campagnes\RaisonBlocage;
+use App\Envoi\Campagnes\SelectionRefusee;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
@@ -344,3 +345,30 @@ test('rbl : une retenue qui ne se lèvera pas seule le dit ; les autres non', fu
     'adresses pas encore vérifiées' => [EnvoiAutorise::VERDICT_ABSENT, true],
     'report de la passerelle' => ['reporte_par_la_passerelle', true],
 ]);
+
+/* ───────── Liste d'exclusion incomplète ───────── */
+
+test('rbl : liste incomplète, la retenue est dite en clair ; les apporteurs ne sont nommés qu’à l’espace principal', function (bool $principal) {
+    config(['envoi.reel_actif' => true]); // en mémoire : rien ne part, cette lecture n'envoie rien
+    $ws = rblEspace();
+    config(['crm.ingest.business_workspace' => $principal ? (string) DB::table('workspaces')->where('id', $ws)->value('slug') : 'rbl-ailleurs']);
+    rblDomaine($ws, '2026-01-01');
+    [$id, $seq] = rblCampagne($ws, 'en_cours', 'terminee:1', false, false, 'reprise');
+    rblMessage($ws, $seq, 'reporte', EnvoiAutorise::EXCLUSIONS_INCOMPLETES, now()->toIso8601String());
+
+    [$fiche, $liste] = rblVu('proprio', $ws, $id);
+
+    expect($fiche['code'])->toBe('envois_reportes')->and($liste)->toBe($fiche)
+        ->and($fiche['message'])->toContain($principal ? 'la liste des apporteurs est incomplète' : 'une liste d’exclusion est incomplète')
+        ->toContain('reprendra seule')->not->toContain('une protection de l’envoi')->not->toContain('_');
+    if (! $principal) {
+        expect($fiche['message'])->not->toContain('apporteur');
+    }
+})->with(['principal' => [true], 'autre espace' => [false]]);
+
+test('rbl : liste incomplète, la phrase de l’aperçu dit ce qui débloque', function () {
+    expect(SelectionRefusee::exclusionsIncompletes(true)->getMessage())
+        ->toBe('La liste des apporteurs est incomplète : aucune prospection ne part tant que le site n’a pas transmis leur empreinte.')
+        ->and(SelectionRefusee::exclusionsIncompletes(false)->getMessage())
+        ->toBe('Une liste d’exclusion est incomplète : aucun destinataire n’est retenu tant qu’elle n’est pas complétée.');
+});

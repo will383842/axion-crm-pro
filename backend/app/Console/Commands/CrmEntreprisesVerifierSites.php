@@ -9,6 +9,7 @@ use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Sites\CurseurTraitement;
 use App\Crm\Sites\FiltreMetier;
+use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\Sites\VerificationSite;
 use App\Services\Audiences\SuiviCalcul;
@@ -106,7 +107,7 @@ class CrmEntreprisesVerifierSites extends Command
         'ignores_robots' => 'ignorés (robots.txt)',
         'inchanges' => 'inchangés (même marqueur et même version : non réécrits)',
         'erreurs' => 'erreurs (non marquées)',
-        'ecartes' => 'écartés (fiche modifiée pendant la lecture)',
+        'ecartes' => 'écartés (fiche modifiée pendant la lecture, ou site remplacé qui libérerait d\'anciennes adresses)',
         'fiches_lues' => 'fiches lues',
         'paquets' => 'paquets validés',
     ];
@@ -463,6 +464,9 @@ class CrmEntreprisesVerifierSites extends Command
      */
     private function ecrire(stdClass $f): int
     {
+        if ($this->libererait($f)) {
+            return 0;
+        }
         [$statut, $url, $preuve, $motif] = $f->decision;
         $valeur = ['statut' => $statut, 'url' => $url]
             + ($preuve !== null ? ['preuve' => $preuve] : [])
@@ -480,10 +484,21 @@ class CrmEntreprisesVerifierSites extends Command
     /** À blanc : la fiche serait-elle écrite ? Même WHERE que `ecrire`, rien d'écrit. */
     private function compterEligibles(stdClass $f): int
     {
-        return (int) DB::selectOne(
+        return $this->libererait($f) ? 0 : (int) DB::selectOne(
             'SELECT count(*) AS n FROM companies WHERE ' . self::gardeEcritureSql(),
             $this->gardeEcritureLiaisons($f),
         )->n;
+    }
+
+    /**
+     * Le site a été remplacé ou saisi (`field_origins.website`) : ce n'est plus la devinette d'origine. Le vérifier sortirait de quarantaine
+     * les personnes relevées sur l'ANCIEN site : refusé tant qu'une adresse n'est pas sur le domaine de celui-ci.
+     */
+    private function libererait(stdClass $f): bool
+    {
+        return $f->decision[0] === SiteMedia::VERIFIE
+            && DB::table('companies')->where('id', (int) $f->id)->whereNull('deleted_at')->whereRaw("jsonb_exists(COALESCE(field_origins, '{}'::jsonb), 'website')")->exists()
+            && QuarantaineSite::siteLibererait((int) $f->id, (string) $f->website);
     }
 
     /** La fiche est toujours vivante, au même site, et toujours « non vérifiée ». */

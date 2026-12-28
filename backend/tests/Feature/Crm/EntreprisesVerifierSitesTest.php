@@ -32,6 +32,7 @@
 use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Sites\CurseurTraitement;
+use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\Sites\VerificationSite;
 use App\Services\Domain\DomainFinderService;
@@ -681,6 +682,38 @@ test('R9 — le SIREN d une AUTRE entreprise ne prouve rien ; un SIREN écrit av
 test('journal d interruption : la classe de l exception seulement, jamais son message (SQL et valeurs)', function () {
     expect((string) file_get_contents(app_path('Console/Commands/CrmEntreprisesVerifierSites.php')))
         ->not->toContain("['exception' => \$interruption]");
+});
+
+// ── Un site remplacé ne libère pas les personnes de l'ancien ────────────────
+
+test('site remplacé à la main, SIREN prouvé : la personne de l ancien site reste en quarantaine ; site deviné d origine : elle sort', function (bool $remplace, bool $parLesMentions) {
+    $id = evsFiche($this->espace, 'zz-nouveau.test', 'ZZ REMPLACEE', $remplace ? ['field_origins' => json_encode(['website' => 'manual'])] : []);
+    F::contact($this->espace, $id, 'Zoe', 'ZZ-Ancienne', ['email' => 'zoe@zz-ancien.test', 'email_status' => 'valid', 'discovery_source' => 'mentions-legales']);
+    $quarantaine = static fn (): bool => DB::table('contacts')->join('companies', 'companies.id', '=', 'contacts.company_id')->where('companies.id', $id)
+        ->whereNull('contacts.deleted_at')->whereRaw(QuarantaineSite::personneSql('contacts', 'companies'))->exists();
+    $preuve = evsPage('Mentions', 'SIREN ' . evsSiren($id));
+    evsReseau($parLesMentions
+        ? ['https://zz-nouveau.test/' => evsPage('Accueil', '<a href="/mentions-legales">Mentions légales</a>'), 'https://zz-nouveau.test/mentions-legales' => $preuve]
+        : ['https://zz-nouveau.test/' => $preuve]);
+
+    // À blanc, le bilan dit déjà la même chose, et rien n'est écrit.
+    $essai = evsLancer(['--dry-run' => true]);
+    expect(evsMarqueur($id))->toBeNull();
+    $reel = evsLancer();
+
+    foreach ([$essai, $reel] as $r) {
+        expect($r['code'])->toBe(0)->and(preg_match('/écartés [^|]*\|\s*' . ($remplace ? 1 : 0) . '\s*\|/u', $r['sortie']))->toBe(1);
+    }
+    expect($quarantaine())->toBe($remplace)->and(evsMarqueur($id) === null)->toBe($remplace);
+})->with(['remplacé' => [true], 'TÉMOIN, deviné d origine' => [false]])->with(['accueil' => [false], 'mentions' => [true]]);
+
+test('site remplacé à la main, rien à libérer : vérifié comme les autres', function () {
+    $id = evsFiche($this->espace, 'zz-nouveau.test', 'ZZ REMPLACEE SEULE', ['field_origins' => json_encode(['website' => 'manual'])]);
+    evsReseau(['https://zz-nouveau.test/' => evsPage('Accueil', 'SIREN ' . evsSiren($id))]);
+
+    evsLancer();
+
+    expect(evsMarqueur($id)['statut'] ?? null)->toBe(SiteMedia::VERIFIE);
 });
 
 // ── La joignabilité enregistrée suit le verdict ─────────────────────────────

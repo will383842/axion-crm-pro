@@ -3,8 +3,10 @@
 namespace App\Jobs;
 
 use App\Crm\FichesProtegees;
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Pharmacies\SelectionEnrichissement;
+use App\Crm\Sites\QuarantaineSite;
 use App\Jobs\Concerns\RunsInWorkspace;
 use App\Models\Company;
 use App\Services\Domain\DomainFinderService;
@@ -89,7 +91,7 @@ class EnrichirSiteOfficineJob implements ShouldQueue
                     $copie->denomination = $enseigne;
                     $trouve = $domaines->findAvecMethode($copie, true, true);
                 }
-                if ($trouve !== null && ! $this->opposee($company)) {
+                if ($trouve !== null && ! $this->opposee($company) && ! QuarantaineSite::siteLibererait((int) $company->id, $trouve['url'])) {
                     // Écriture conditionnelle : jamais par-dessus un site posé entre-temps.
                     $poses = DB::table('companies')->where('id', $company->id)
                         ->where(fn ($q) => $q->whereNull('website')->orWhere('website', ''))
@@ -127,6 +129,11 @@ class EnrichirSiteOfficineJob implements ShouldQueue
                 throw $e;
             }
             Log::warning('EnrichirSiteOfficineJob failed', ['company_id' => $this->companyId, 'error' => $e->getMessage()]);
+        } finally {
+            // Après le téléphone, que le calcul lit aussi ; même quand la tâche va être rejouée, le site est écrit.
+            if (in_array('domain-finder', $sources, true)) {
+                RecalculCible::fiches([(int) $company->id], (string) $company->workspace_id);
+            }
         }
         if ($aucunePage) {
             // Le marqueur de passage est posé à la mise en file : on le retire pour que la fiche soit reprise.

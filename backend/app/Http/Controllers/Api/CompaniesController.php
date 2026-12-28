@@ -7,6 +7,7 @@ use App\Crm\Emails\VerificationEmail;
 use App\Crm\FichesProtegees;
 use App\Crm\Ingest\OriginesDesChamps;
 use App\Crm\Joignabilite\Joignabilite;
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opco\LectureOpco;
 use App\Crm\Opposition\ExportRefuse;
@@ -998,6 +999,9 @@ class CompaniesController extends ApiController
             ));
         }
         $company->save();
+        if ($company->wasChanged('website')) {
+            RecalculCible::fiches([(int) $company->id], (string) $company->getAttribute('workspace_id'));
+        }
 
         // L'ecriture est faite AVANT le masquage : ce qui part en reponse est
         // masque, ce qui est en base ne l'est pas. Une garde relit la base

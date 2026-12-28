@@ -34,6 +34,7 @@ use App\Crm\Sites\PerimetreEnrichissement;
 use App\Crm\Sites\PreuveSiren;
 use App\Crm\Sites\SiteFiable;
 use App\Envoi\Conformite\RegistreOppositionManuel;
+use App\Jobs\RecalculerJoignabiliteJob;
 use App\Services\Domain\DomainFinderService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
@@ -43,6 +44,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Tests\Support\DoublonsFixtures as F;
@@ -654,4 +656,22 @@ test('organisation opposée pendant la lecture : le site trouvé n est pas écri
     expect(sssLigne($id)->website)->toBeNull()
         ->and(sssRecherche($id))->toBeNull()
         ->and($r['sortie'])->toMatch('/organisation opposée[^|]*\|\s*1\b/u');
+});
+
+test('joignabilité : un recalcul par paquet, pour les seules fiches dont le site est écrit ; à blanc, aucun', function () {
+    Queue::fake([RecalculerJoignabiliteJob::class]);
+    $prouvees = [sssFiche($this->espace, 'ZZ BOULANGERIE FICTIVE'), sssFiche($this->espace, 'ZZ FLEURISTE FICTIF')];
+    sssFiche($this->espace, 'ZZ INTROUVABLE FICTIVE');
+    sssReseau([
+        'https://zzboulangeriefictive.test/' => sssPage('RCS ZZVILLE ' . sssLigne($prouvees[0])->siren),
+        'https://zzfleuristefictif.test/' => sssPage('RCS ZZVILLE ' . sssLigne($prouvees[1])->siren),
+    ]);
+
+    sssLancer(['--dry-run' => true]);
+    Queue::assertNotPushed(RecalculerJoignabiliteJob::class);
+
+    sssLancer();
+    $taches = Queue::pushed(RecalculerJoignabiliteJob::class);
+    expect($taches)->toHaveCount(1)->and($taches->first()->espaceCible)->toBe($this->espace)->and($taches->first()->genre)->toBe('fiches')
+        ->and(collect($taches->first()->valeurs)->sort()->values()->all())->toBe(array_map(strval(...), $prouvees));
 });

@@ -416,6 +416,9 @@ final class EnrichissementAnnuaire
         return $this->bilan['rapproches_siret'] + $this->bilan['rapproches_siren'] + $this->bilan['rapproches_commune'];
     }
 
+    /** @var list<int> fiches du paquet dont le site vient de changer */
+    private array $aRecalculer = [];
+
     /** Rapproche et écrit le paquet, et avance le curseur, dans UNE transaction. */
     private function vider(int $ligne): void
     {
@@ -439,6 +442,7 @@ final class EnrichissementAnnuaire
     /** @param  list<OrganismeAnnuaire>  $paquet */
     private function traiterPaquet(array $paquet): void
     {
+        $this->aRecalculer = [];
         // 1. Les fiches candidates, par l'index unique (workspace_id, siren).
         $sirens = [];
         foreach ($paquet as $o) {
@@ -522,6 +526,8 @@ final class EnrichissementAnnuaire
             $this->bilan[$mode]++;
             $this->enrichir($fiche, $o, isset($protegees[$id]), isset($fermees[$id]));
         }
+        // Une demande pour tout le paquet ; elle part après sa validation.
+        RecalculCible::fiches($this->aRecalculer, $this->workspaceId);
     }
 
     /**
@@ -690,9 +696,9 @@ final class EnrichissementAnnuaire
         $ecriture['updated_at'] = now();
 
         DB::table('companies')->where('workspace_id', $this->workspaceId)->where('id', (int) $fiche->id)->update($ecriture);
-        // Le site deviné est confirmé ou remplacé : la fiche n'est plus douteuse. Part après la validation du paquet.
-        if ($siteConfirme || (isset($maj['website']) && SiteFiable::estNonVerifie(is_string($fiche->website_method) ? $fiche->website_method : null, $fiche->metadata))) {
-            RecalculCible::fiches([(int) $fiche->id], $this->workspaceId);
+        // Le site est écrit, ou le site deviné est confirmé : la joignabilité est à recalculer.
+        if ($siteConfirme || isset($maj['website'])) {
+            $this->aRecalculer[] = (int) $fiche->id;
         }
     }
 

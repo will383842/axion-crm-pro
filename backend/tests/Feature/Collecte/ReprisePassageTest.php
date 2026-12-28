@@ -533,6 +533,24 @@ it('plafond du jour atteint : la tâche horaire ne relance rien, le passage rest
         ->and(DB::table('collecte_passages')->where('site_id', $site)->count())->toBe(1);
 });
 
+it('planification éteinte : un passage planifié encore en file ne démarre pas, et garde sa place', function () {
+    [$ws, $site, $id] = rprSite();
+    $lues = rprFauxSite(range(1, 10));
+
+    (new PassageRecetteJob($site))->pourEspace($ws)->onQueue('scrape:sites')->handle(); // nouveau : rien n'est ouvert
+    WorkspaceContext::set($ws);
+    expect(DB::table('collecte_passages')->where('site_id', $site)->count())->toBe(1);
+
+    DB::table('collecte_passages')->where('id', $id)->update(['declencheur' => 'planifie', 'motif_arret' => 'reprise_demandee']);
+    (new PassageRecetteJob($site, $id))->pourEspace($ws)->onQueue('scrape:sites')->handle(); // repris : retour en pause
+    WorkspaceContext::set($ws);
+    $p = DB::table('collecte_passages')->where('id', $id)->first();
+    expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('planification_eteinte')->and($lues->getArrayCopy())->toBe([]);
+
+    config(['collecte.sites_planifiee' => true]);
+    expect(rprTour($ws, $id)->issue)->toBe('reussi')->and(DB::table('collecte_passages')->where('site_id', $site)->count())->toBe(1);
+});
+
 it('les passages planifiés et les reprises après arrêt partent sur scrape:sites, jamais sur la file commune', function () {
     [$ws, , $id] = rprSite();
     DB::table('collecte_passages')->where('id', $id)->update(['issue' => 'pause', 'motif_arret' => 'arret_serveur']);

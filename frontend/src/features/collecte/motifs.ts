@@ -29,6 +29,7 @@ const PHRASES: Record<string, string> = {
   site_inconnu: 'le site est introuvable',
   site_non_actif: 'le site n’est pas actif',
   reprise_demandee: 'reprise demandée',
+  planification_eteinte: 'la planification est éteinte, la reprise attend son retour',
   erreur_passage: 'erreur pendant la lecture',
   erreur_essai: 'erreur pendant l’essai',
   job_interrompu: 'passage interrompu',

@@ -187,7 +187,7 @@ class PassageRecetteJob implements ShouldQueue
         $pauses = static fn () => DB::table('collecte_passages')->where('workspace_id', $espace)->where('mode', 'reel')
             ->where('issue', 'pause')
             ->where(fn ($q) => $q->where('motif_arret', self::ARRET_SERVEUR)
-                ->orWhere(fn ($q2) => $q2->where('declencheur', 'planifie')->whereIn('motif_arret', ['budget', 'duree_max', 'hors_plage', 'plafond_jour'])));
+                ->orWhere(fn ($q2) => $q2->where('declencheur', 'planifie')->whereIn('motif_arret', ['budget', 'duree_max', 'hors_plage', 'plafond_jour', 'planification_eteinte'])));
         foreach ($pauses()->whereNotNull('site_id')->orderBy('debut_le')->get(['id', 'site_id']) as $p) {
             $site = DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $p->site_id)->first();
             if (self::refus($site) !== null || $site === null || ! self::ouvert($site)) {
@@ -253,6 +253,20 @@ class PassageRecetteJob implements ShouldQueue
                 Log::info('Collecte : passage planifié arrivé hors de la plage du site, rien n\'est ouvert.', ['site_id' => $this->siteId]);
 
                 return;
+            }
+            // Resté en file alors que la planification a été éteinte : rien ne démarre. Sans passage ouvert, la clé du jour reste libre ;
+            // un passage repris retourne en pause, repères gardés.
+            if ($motif === null && $this->queue === 'scrape:sites' && $this->declencheur === 'planifie'
+                && config($this->repassage ? 'collecte.repassage_planifie' : 'collecte.sites_planifiee') !== true) {
+                if ($this->passageId === null) {
+                    return;
+                }
+                $misEnPause = DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $this->passageId)->where('site_id', $this->siteId)
+                    ->where('declencheur', 'planifie')->where('issue', 'en_cours')
+                    ->update(['issue' => 'pause', 'motif_arret' => 'planification_eteinte', 'fin_le' => DB::raw('GREATEST(now(), debut_le)')]);
+                if ($misEnPause === 1) {
+                    return;
+                }
             }
             // La file a pu prendre du retard : un passage planifié a pu servir le site depuis lundi, un autre jour que celui de la clé.
             if ($motif === null && $this->repassage && DB::table('collecte_passages')->where('workspace_id', $espace)->whereIn('dedup_key', self::cles($this->siteId, true))->exists()) {

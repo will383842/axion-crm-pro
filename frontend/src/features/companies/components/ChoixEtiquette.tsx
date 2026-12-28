@@ -122,7 +122,7 @@ export function ChoixEtiquette({ valeur, onChange, posees = AUCUNE, libelle = 'Ã
         onFocus={() => setOuvert(true)}
         onBlur={() => { setOuvert(false); setActif(-1); }}
         onKeyDown={surTouche}
-        className="h-11 w-full rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-400 sm:h-9 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+        className="h-11 w-full rounded-lg bg-white px-3 text-sm max-md:text-base text-slate-900 ring-1 ring-slate-200 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-400 sm:h-9 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
       />
       <ul
         id={`${id}-liste`}

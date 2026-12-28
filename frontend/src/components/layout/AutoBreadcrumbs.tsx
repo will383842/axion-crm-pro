@@ -8,6 +8,7 @@ import { useRouterState } from '@tanstack/react-router';
 import { Home } from 'lucide-react';
 // Pas par l'index `@/components/ui` : il charge la recherche Ctrl+K, qui lit le menu, qui lit les libellés d'ici.
 import { Breadcrumbs, type Crumb } from '@/components/ui/Breadcrumbs';
+import { rechercheDeLaListe } from '@/hooks/useEtatListe';
 
 /**
  * D23-006 — cette table ne couvrait que 18 chemins pour un routeur qui en
@@ -255,7 +256,8 @@ export function AutoBreadcrumbs() {
     const hasRoute = Boolean(LABELS[acc]);
     crumbs.push({
       label,
-      ...(hasRoute && !isLast ? { to: acc } : {}),
+      // Revenir à la liste par le fil retrouve ses filtres et sa page, comme « Précédent ».
+      ...(hasRoute && !isLast ? { to: acc, search: rechercheDeLaListe(acc) } : {}),
     });
   });
 

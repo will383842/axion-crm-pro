@@ -27,7 +27,7 @@ import {
 import { useMesPermissions } from '@/lib/permissions';
 
 const SELECT_CLASSES =
-  'w-full rounded-lg bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
+  'w-full rounded-lg bg-white px-3 py-2 text-sm max-md:text-base text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
 
 export interface RelationCardProps {
   companyId: number;

@@ -15,7 +15,7 @@ import { ajouterALaListe, chargerListes, creerListe, messageServeur, resumerAjou
 const NOUVELLE = 'nouvelle';
 
 const CHAMP =
-  'h-8 rounded-lg bg-white px-2 text-xs text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
+  'h-8 rounded-lg bg-white px-2 text-xs max-md:text-base text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
 
 export function AjouterAUneListe({
   companyIds = [],

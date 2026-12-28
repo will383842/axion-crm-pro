@@ -19,11 +19,12 @@ interface Saisie {
   first_name: string;
   last_name: string;
   email: string;
+  phone: string;
   fonction: string;
   provenance: string;
 }
 
-const VIDE: Saisie = { first_name: '', last_name: '', email: '', fonction: '', provenance: '' };
+const VIDE: Saisie = { first_name: '', last_name: '', email: '', phone: '', fonction: '', provenance: '' };
 const RE_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** L'identifiant décide ; le nom l'accompagne pour un serveur qui ne lirait que lui. */
@@ -85,7 +86,7 @@ export function AjoutRapideContact({ open, onClose }: { open: boolean; onClose: 
   const verifier = (): boolean => {
     const liste: string[] = [];
     if (saisie.last_name.trim() === '') liste.push('Le nom est obligatoire.');
-    if (!RE_EMAIL.test(saisie.email.trim())) liste.push('Indiquez une adresse e-mail valide.');
+    if (saisie.email.trim() !== '' && !RE_EMAIL.test(saisie.email.trim())) liste.push('Indiquez une adresse e-mail valide, ou laissez-la vide.');
     if (entreprise === null) liste.push('L’organisation est obligatoire : cherchez l’entreprise, puis choisissez-la dans la liste.');
     if (saisie.provenance === '') liste.push('La provenance est obligatoire : d’où vient cette personne ?');
     setErreurs(liste);
@@ -127,11 +128,12 @@ export function AjoutRapideContact({ open, onClose }: { open: boolean; onClose: 
         <fieldset disabled={envoyer.isPending} className="contents">
         <ChampSaisie label="Prénom">{(id, cls) => <input id={id} className={cls} value={saisie.first_name} onChange={(e) => modifier('first_name', e.target.value)} autoComplete="off" />}</ChampSaisie>
         <ChampSaisie label="Nom" obligatoire>{(id, cls) => <input id={id} className={cls} value={saisie.last_name} onChange={(e) => modifier('last_name', e.target.value)} autoComplete="off" />}</ChampSaisie>
-        <ChampSaisie label="E-mail" obligatoire>{(id, cls) => <input id={id} type="email" className={cls} value={saisie.email} onChange={(e) => modifier('email', e.target.value)} autoComplete="off" />}</ChampSaisie>
+        <ChampSaisie label="E-mail">{(id, cls) => <input id={id} type="email" className={cls} value={saisie.email} onChange={(e) => modifier('email', e.target.value)} autoComplete="off" />}</ChampSaisie>
         {/* Échap ferme d'abord la liste ouverte ; sans cela la fenêtre entière se fermerait avec elle. */}
         <div onKeyDown={(e) => { if (e.key === 'Escape' && e.defaultPrevented) e.stopPropagation(); }}>
           {open ? <ChoixEntreprise libelle="Organisation (obligatoire)" valeur={entreprise} onChange={setEntreprise} disabled={envoyer.isPending} /> : null}
         </div>
+        <ChampSaisie label="Téléphone">{(id, cls) => <input id={id} type="tel" maxLength={40} className={cls} value={saisie.phone} onChange={(e) => modifier('phone', e.target.value)} autoComplete="off" />}</ChampSaisie>
         <ChampSaisie label="Fonction">{(id, cls) => <input id={id} className={cls} value={saisie.fonction} onChange={(e) => modifier('fonction', e.target.value)} autoComplete="off" />}</ChampSaisie>
         <ChampSaisie label="Provenance" obligatoire aide="D’où vient cette personne ? Elle sert à justifier la fiche.">
           {(id, cls) => (
@@ -168,7 +170,7 @@ export function AjoutRapideContact({ open, onClose }: { open: boolean; onClose: 
             <ul className="mt-1 text-xs">
               {propositions.map((d) => (
                 <li key={d.id}>
-                  {d.nom_complet} · {d.email} · {d.organisation} ({RAISONS[d.raison]})
+                  {[d.nom_complet, d.email, d.organisation].filter(Boolean).join(' · ')} ({RAISONS[d.raison]})
                 </li>
               ))}
             </ul>

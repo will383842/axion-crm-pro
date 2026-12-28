@@ -53,7 +53,7 @@ import { useAttente } from '@/hooks/useAttente';
 import { relireSiBesoin, totalARelire } from '@/lib/lecture';
 
 const SELECT_CLS =
-  'h-9 rounded-lg bg-white px-3 text-xs text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
+  'h-9 rounded-lg bg-white px-3 text-xs max-md:text-base text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
 
 type TabId = 'tous' | RelationType;
 type Temperature = 'actifs' | 'froids' | 'tous';

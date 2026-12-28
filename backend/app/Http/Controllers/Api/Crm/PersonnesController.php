@@ -336,13 +336,13 @@ class PersonnesController extends ConsoleController
         $workspaceId = $this->businessWorkspace($request);
 
         return WorkspaceContext::run($workspaceId, function () use ($workspaceId, $id, $activityId): JsonResponse {
-            $this->personne($workspaceId, $id);
+            $personne = $this->personne($workspaceId, $id);
 
+            // Les tâches que la fiche montre : lues par `person_key`, elles comprennent les rappels posés sur sa fiche contact.
             $mises = DB::table('activities')
                 ->where('workspace_id', $workspaceId)
                 ->where('id', $activityId)
-                ->where('subject_type', 'personne')
-                ->where('subject_id', $id)
+                ->where('person_key', $personne->person_key)
                 ->where('kind', 'task')
                 ->whereNull('done_at')
                 ->update(['done_at' => now()]);

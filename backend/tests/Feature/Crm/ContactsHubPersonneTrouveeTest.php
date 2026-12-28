@@ -71,9 +71,17 @@ test('sans recherche de personne, l’ordre ne change pas', function () {
 });
 
 test('sans droit de voir les adresses, l’ordre ne révèle pas à qui est une adresse', function () {
-    $this->actingAs(hptUtilisateur($this->espace, 'viewer'));
+    // La fiche répond par le NOM de Delta ; l'adresse d'Alpha commence par le même mot. Seul le droit de voir les adresses fait monter Alpha.
+    DB::table('contacts')->where('last_name', 'ZZAlpha')->update(['email' => 'zzdelta.alpha@zz.example.invalid']);
+    $premiers = array_slice(hptNoms($this, 'zzdelta'), 0, 2);
+    sort($premiers);
+    expect($premiers)->toBe(['ZZAlpha', 'ZZDelta']);
+    $sansRecherche = array_column($this->getJson('/api/v1/crm/contacts-hub')->json('data.0.contacts'), 'last_name');
+    expect(array_search('ZZAlpha', $sansRecherche, true))->toBeGreaterThan(0); // sinon Alpha serait en tête par hasard
 
-    expect($this->getJson('/api/v1/crm/contacts-hub?q=boite-delta@')->assertOk()->json('data'))->toBe([]);
+    $this->actingAs(hptUtilisateur($this->espace, 'viewer'));
+    expect(hptNoms($this, 'zzdelta'))->toBe(['ZZDelta', ...array_values(array_diff($sansRecherche, ['ZZDelta']))])
+        ->and($this->getJson('/api/v1/crm/contacts-hub?q=boite-delta@')->assertOk()->json('data'))->toBe([]);
 });
 
 test('chaque étiquette sort avec son nom, à côté des codes', function () {

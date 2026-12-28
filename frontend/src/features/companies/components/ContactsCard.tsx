@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import { BadgeOpposee } from '@/features/crm-console/BadgeOpposee';
 import { libelleFonction } from '@/features/contacts/ajout-rapide/types';
+import { GestesSansFiche } from './GestesSansFiche';
 import type { OppositionStatut } from '@/features/crm-console/types';
 import { Avatar, Card, CardHeader, CardTitle, LinkedinMasque, StatusPill, mapStatusToTone } from '@/components/ui';
 
@@ -37,7 +38,7 @@ function translateEmailStatus(status?: string | null): string {
   return map[status.toLowerCase()] ?? status;
 }
 
-export function ContactsCard({ contacts }: { contacts: ContactItem[] }) {
+export function ContactsCard({ contacts, companyId }: { contacts: ContactItem[]; companyId?: number }) {
   return (
     <Card padding="md">
       <CardHeader>
@@ -83,6 +84,8 @@ export function ContactsCard({ contacts }: { contacts: ContactItem[] }) {
                       <StatusPill tone={tone}>{translateEmailStatus(ct.email_status)}</StatusPill>
                     </div>
                   ) : null}
+                  {/* Sans adresse, pas de clé de personne, donc pas de fiche : la corriger ou la retirer se fait d'ici. */}
+                  {ct.person_key || companyId === undefined ? null : <GestesSansFiche contact={ct} companyId={companyId} />}
                   {ct.linkedin_masque === true ? (
                     <p className="mt-0.5"><LinkedinMasque /></p>
                   ) : ct.linkedin_illisible === true && ct.opposition?.opposee !== true ? (

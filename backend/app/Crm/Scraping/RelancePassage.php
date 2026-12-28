@@ -5,6 +5,7 @@ namespace App\Crm\Scraping;
 use App\Jobs\LaunchZoneScrapingJob;
 use App\Models\ScraperRun;
 use App\Models\ScrapingCampaign;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -52,15 +53,15 @@ final class RelancePassage
             // Le passage d'origine est verrouillé : deux clics passent l'un après l'autre.
             $demande = ScraperRun::query()->whereKey($run->id)->lockForUpdate()->firstOrFail()->request_payload ?? [];
             $dejaRelance = ($demande['relance_vers'] ?? null) === null ? null
-                : ScraperRun::query()->whereKey($demande['relance_vers'])->whereIn('status', ['pending', 'running'])->first();
+                : self::enRoute()->whereKey($demande['relance_vers'])->first();
             if ($dejaRelance !== null) {
                 return [$dejaRelance, null, null];
             }
             unset($demande['relance_vers']);
             $campagne = self::estDeCollecte($run) ? ScrapingCampaign::query()->whereKey($run->campaign_id)->lockForUpdate()->firstOrFail() : null;
-            // La même zone de la même collecte attend ou tourne déjà sous une autre ligne (reprise après une pause, autre relance).
-            $dejaEnRoute = $campagne === null ? null : ScraperRun::query()->where('campaign_id', $campagne->id)->where('source', $run->source)
-                ->whereIn('status', ['pending', 'running'])->whereRaw(EtapesCollecte::zoneSql('scraper_runs') . ' = ?', [self::zone($run)])->first();
+            // La même zone de la même collecte attend ou tourne déjà sous une autre ligne.
+            $dejaEnRoute = $campagne === null ? null : self::enRoute()->where('campaign_id', $campagne->id)->where('source', $run->source)
+                ->whereRaw(EtapesCollecte::zoneSql('scraper_runs') . ' = ?', [self::zone($run)])->first();
             if ($dejaEnRoute !== null) {
                 return [$dejaEnRoute, null, null];
             }
@@ -106,6 +107,18 @@ final class RelancePassage
         }
 
         return $nouveau;
+    }
+
+    /**
+     * Les passages qui attendent ou tournent vraiment. « En cours » depuis plus longtemps que le délai de la tâche (30 min) : elle a été tuée, la ligne ne
+     * doit pas empêcher de relancer.
+     *
+     * @return Builder<ScraperRun>
+     */
+    private static function enRoute(): Builder
+    {
+        return ScraperRun::query()->where(static fn (Builder $q) => $q->where('status', 'pending')
+            ->orWhere(static fn (Builder $q) => $q->where('status', 'running')->where('started_at', '>', now()->subMinutes(35))));
     }
 
     private static function estDeCollecte(ScraperRun $run): bool

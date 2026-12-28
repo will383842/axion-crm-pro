@@ -95,8 +95,13 @@ test('la zone tourne déjà sous une autre ligne de la même collecte : rien n�
 
     // TÉMOIN : une autre zone en cours n'empêche rien.
     $enCours->update(['request_payload' => ['department' => '38'] + $demande]);
-    ($this->relancer)($r)->assertCreated();
+    $autre = ScraperRun::findOrFail(($this->relancer)($r)->assertCreated()->json('id'));
     Queue::assertPushed(LaunchZoneScrapingJob::class, 1);
+
+    // « En cours » depuis deux heures : la tâche a été tuée, la zone se relance.
+    $autre->update(['status' => 'running', 'started_at' => now()->subHours(2)]);
+    expect(($this->relancer)($r)->assertCreated()->json('id'))->not->toBe($autre->id);
+    Queue::assertPushed(LaunchZoneScrapingJob::class, 2);
 });
 
 test('le suivi d’une collecte ne compte pas deux fois une zone relancée', function () {

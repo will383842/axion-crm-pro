@@ -67,7 +67,7 @@ import { sectionsEnvoi, LIBELLES_COMPTEUR_ENVOI, type CleCompteurEnvoi } from '.
 import { useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { dernierEspace } from '@/features/socle/produit/dernierePage';
 import { useProduitsVisibles } from '@/features/socle/produits/useProduits';
-import { PointDeFeu, feuAffiche, useCompteursEnvoi, useEtatEnvois, type CompteursEnvoi, type FeuEnvois } from '@/features/socle/EtatEnvois';
+import { PointDeFeu, feuAffiche, useCompteursEnvoi, useEtatEnvois, type CompteursEnvoi, type FeuAffiche } from '@/features/socle/EtatEnvois';
 import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 import type { ConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 import { PastilleCompteur } from '@/features/a-traiter/PastilleCompteur';
@@ -391,7 +391,7 @@ function NavSectionBlock({
   currentPath: string;
   compteurs: CompteursATraiter | undefined;
   compteursEnvoi: Partial<CompteursEnvoi> | undefined;
-  feu: FeuEnvois;
+  feu: FeuAffiche;
   identite: boolean;
   ouverte: boolean;
   /** Dans le tiroir du téléphone : cibles d'au moins 44 px. */
@@ -498,7 +498,7 @@ function SidebarNavLink({
   currentPath: string;
   nombre?: number | null | undefined;
   /** DM0-COQ — le feu des envois, sur l'entrée qui le porte. */
-  feu?: FeuEnvois | undefined;
+  feu?: FeuAffiche | undefined;
   /** DM0-COQ — Envoi existe : entrée active en fond pâle + barre de 3 px de la couleur du produit. */
   identite?: boolean;
 }) {

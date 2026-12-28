@@ -59,7 +59,7 @@ for (const width of [390, 1440]) {
 
     test('n6 : adresse inconnue, le dossier est dit vide', async ({ page }) => {
       await ouvrirDemo(page, '/rgpd/requests', { offre: 'les-deux' });
-      await page.getByRole('button', { name: 'Nouvelle requête' }).click();
+      await page.getByRole('button', { name: 'Nouvelle demande' }).click();
       const saisie = page.getByRole('dialog');
       await saisie.getByRole('combobox').selectOption('access');
       await saisie.getByRole('textbox').first().fill('personne-inconnue@example.test');

@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\Rule;
 
 class AuditLogsController extends ApiController
 {
@@ -18,6 +19,13 @@ class AuditLogsController extends ApiController
         'api/v1/auth/login',
         'api/v1/auth/logout',
         'api/internal/site-sync',
+    ];
+
+    /** Gravité affichée par l'écran, déduite du code de réponse (aucune ligne n'est « attention »). */
+    private const GRAVITES = [
+        'info' => '(status_code IS NULL OR status_code < 400)',
+        'error' => 'status_code BETWEEN 400 AND 499',
+        'critical' => 'status_code >= 500',
     ];
 
     public function __construct(private readonly AuditHashChain $chain) {}
@@ -52,6 +60,18 @@ class AuditLogsController extends ApiController
         // doute se tranche en faveur du silence, jamais de la divulgation.
         $espaceCourant = app()->bound('workspace.id') ? (string) app('workspace.id') : null;
 
+        $filtres = $r->validate([
+            'q' => ['nullable', 'string', 'max:120'],
+            'gravite' => ['nullable', Rule::in(array_keys(self::GRAVITES))],
+            // Le mot cherché, traduit par l'écran en codes : les libellés français ne vivent que chez lui.
+            'evenements' => ['nullable', 'array', 'max:200'],
+            'evenements.*' => ['string', 'max:80', 'regex:/^[A-Za-z0-9_.]+$/D'],
+            'rubriques' => ['nullable', 'array', 'max:100'],
+            'rubriques.*' => ['string', 'max:60', 'regex:/^[a-z0-9-]+$/D'],
+            'chemins' => ['nullable', 'array', 'max:50'],
+            'chemins.*' => ['string', 'max:120', 'regex:#^api/[a-z0-9/-]+$#D'],
+        ]);
+
         try {
             $page = AuditLog::query()
                 ->when(
@@ -74,15 +94,15 @@ class AuditLogsController extends ApiController
                             $q->whereNull('path')->orWhere('path', 'not like', 'api/v1/auth/magic-link%');
                         });
                 })
+                ->when($filtres['gravite'] ?? null, fn ($q, string $g) => $q->whereRaw(self::GRAVITES[$g]))
+                ->when(trim((string) ($filtres['q'] ?? '')) !== '', fn ($q) => $q->where(fn ($q) => $this->chercher($q, $filtres, (string) $espaceCourant)))
                 ->orderByDesc('id')
                 ->paginate(min(100, max(1, (int) $r->query('limit', $r->query('per_page', 50)))));
 
             // L'auteur, quand il est connu (compte fermé compris) et qu'il est, ou a été, de cet espace : jamais le nom d'un
             // compte étranger, même sur une ligne mal rattachée autrefois.
-            $noms = User::withTrashed()->whereIn('id', collect($page->items())->pluck('user_id')->filter()->unique())
-                ->where(fn ($q) => $q->where('current_workspace_id', $espaceCourant)
-                    ->orWhereExists(fn ($s) => $s->from('user_workspaces')
-                        ->whereColumn('user_workspaces.user_id', 'users.id')->where('user_workspaces.workspace_id', $espaceCourant)))
+            $noms = $this->auteursDeLEspace((string) $espaceCourant)
+                ->whereIn('id', collect($page->items())->pluck('user_id')->filter()->unique())
                 ->pluck('name', 'id');
             foreach ($page->items() as $ligne) {
                 $ligne->setAttribute('actor', $noms[(string) $ligne->getAttribute('user_id')] ?? null);
@@ -136,6 +156,40 @@ class AuditLogsController extends ApiController
                 'valid' => false, 'verifiable' => false, 'etat' => 'impossible', 'premier_maillon' => null, 'degraded' => true,
                 'raison' => 'La lecture du journal n’a pas pu aller au bout.', 'verifie_le' => now()->toIso8601String(),
             ]);
+        }
+    }
+
+    /**
+     * Les comptes qu'on peut nommer ici : ceux qui sont, ou ont été, de cet espace.
+     *
+     * @return Builder<User>
+     */
+    private function auteursDeLEspace(string $espace): Builder
+    {
+        return User::withTrashed()->where(fn ($q) => $q->where('current_workspace_id', $espace)
+            ->orWhereExists(fn ($s) => $s->from('user_workspaces')
+                ->whereColumn('user_workspaces.user_id', 'users.id')->where('user_workspaces.workspace_id', $espace)));
+    }
+
+    /**
+     * Le mot cherché, en OU : code, adresse de l'écran, adresse IP, auteur, ou l'un des codes que l'écran a reconnus dans ce mot.
+     *
+     * @param  Builder<AuditLog>  $q
+     * @param  array<string, mixed>  $filtres
+     */
+    private function chercher(Builder $q, array $filtres, string $espace): void
+    {
+        $motif = '%' . addcslashes(trim((string) $filtres['q']), '\\%_') . '%';
+        $q->where('event_type', 'ilike', $motif)->orWhere('path', 'ilike', $motif)
+            ->orWhereRaw('host(ip) LIKE ?', [$motif])
+            ->orWhereIn('user_id', $this->auteursDeLEspace($espace)->where('name', 'ilike', $motif)->select('id'))
+            ->orWhereIn('event_type', $filtres['evenements'] ?? [])
+            ->orWhereIn('path', $filtres['chemins'] ?? []);
+        foreach ($filtres['rubriques'] ?? [] as $rubrique) {
+            // Sans préfixe : les lignes écrites par un geste métier (`prospects-apporteurs/…`).
+            foreach (["api/v1/{$rubrique}", "api/{$rubrique}", $rubrique] as $racine) {
+                $q->orWhere('path', $racine)->orWhere('path', 'like', $racine . '/%');
+            }
         }
     }
 

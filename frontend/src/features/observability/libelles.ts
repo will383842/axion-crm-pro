@@ -11,6 +11,7 @@
  * pour toute la console. Un code inconnu ne s'affiche jamais tel quel : il
  * retombe sur un libellé neutre.
  */
+import { RESSOURCES } from '@/features/crm-console/journal/libelles';
 import { AUTRE_OPERATION, libelleActivite } from '@/features/dashboard/activite';
 
 /** Libellé d'un motif d'archivage inconnu. */
@@ -53,6 +54,7 @@ export interface ElementConcerne {
 
 /** Noms des types d'éléments écrits dans `business_events.resource_type`. */
 const TYPES: Readonly<Record<string, string>> = {
+  ...RESSOURCES,
   company: 'Entreprise',
   audience: 'Segment',
   liste_manuelle: 'Liste',
@@ -74,7 +76,8 @@ export function elementConcerne(type: string | null | undefined, id: string | nu
   }
 
   const nom = Object.hasOwn(TYPES, t) ? (TYPES[t] ?? 'Autre élément') : 'Autre élément';
-  const texte = ident ? `${nom} n° ${ident}` : nom;
+  // Un identifiant de 36 signes n'apprend rien à personne : le nom suffit.
+  const texte = ident !== null && !/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(ident) ? `${nom} n° ${ident}` : nom;
   if (ident === null || !/^\d+$/.test(ident)) return { texte, lien: null };
 
   if (t === 'company') return { texte, lien: { to: '/companies/$companyId', params: { companyId: ident } } };

@@ -3,13 +3,12 @@
  *
  * Les Paramètres sont un écran pour un humain ; ce qui suit parle au
  * technicien : clés du serveur (noms de variables d'environnement), suivi des
- * erreurs (Sentry), outils de file d'attente (Horizon, Telescope). Rien n'a été
- * retiré : tout est affiché sous « Technique › Santé du système ».
+ * erreurs (Sentry), sous « Technique › Santé du système ». Horizon et Telescope
+ * n'y sont plus : le serveur web ne sert pas leurs adresses (404).
  *
  * Historique des commandes mortes retirées (D26-003) : voir l'en-tête de
  * `SettingsPage.tsx`. Garde : `tests/screens/SettingsPage.commandes-mortes.test.tsx`.
  */
-import { ExternalLink } from "lucide-react";
 import { Card, CardEyebrow, CardHeader, CardTitle, StatusPill } from "@/components/ui";
 
 /**
@@ -87,14 +86,6 @@ const TON_ROLE: Record<Integration["role"], "success" | "info" | "warning"> = {
   "phase-b": "warning",
 };
 
-// Lot 4 (audit P1-4) — les six adresses `http://localhost:…` (Prometheus,
-// Grafana, Loki, Tempo, GlitchTip, Uptime Kuma) ont été retirées : en
-// production elles ne mènent nulle part.
-const OBSERVABILITY_LINKS: Array<{ name: string; url: string; description: string }> = [
-  { name: "Horizon", url: "/horizon", description: "Traitements en file d’attente" },
-  { name: "Telescope", url: "/telescope", description: "Diagnostic, en local seulement" },
-];
-
 export function ReglagesTechniques() {
   return (
     <section aria-labelledby="reglages-techniques" className="space-y-6">
@@ -138,7 +129,7 @@ export function ReglagesTechniques() {
         </div>
       </div>
 
-      <h3 className="text-sm font-semibold text-slate-700">Suivi des erreurs et des traitements</h3>
+      <h3 className="text-sm font-semibold text-slate-700">Erreurs de la console</h3>
       <div className="space-y-4">
         <Card>
           <CardHeader>
@@ -171,29 +162,6 @@ export function ReglagesTechniques() {
           </p>
         </Card>
 
-        <div>
-          <p className="mb-2 text-xs text-slate-500">Outils de suivi des traitements du serveur.</p>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {OBSERVABILITY_LINKS.map((link) => (
-              <a
-                key={link.name}
-                href={link.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="group rounded-2xl bg-white p-4 ring-1 ring-slate-200/70 transition hover:-translate-y-0.5 hover:shadow-md dark:bg-slate-900 dark:ring-slate-800"
-              >
-                <div className="mb-1 flex items-center justify-between">
-                  <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                    {link.name}
-                  </p>
-                  <ExternalLink className="h-3.5 w-3.5 text-slate-500 transition group-hover:text-slate-700 dark:group-hover:text-slate-200" />
-                </div>
-                <p className="text-xs text-slate-500">{link.description}</p>
-                <p className="mt-2 truncate font-mono text-xs text-slate-500">{link.url}</p>
-              </a>
-            ))}
-          </div>
-        </div>
       </div>
     </section>
   );

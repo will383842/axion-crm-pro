@@ -1,7 +1,6 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Globe } from 'lucide-react';
 import {
-  Button,
   Card,
   CompaniesTableSkeleton,
   EmptyState,
@@ -14,7 +13,7 @@ import {
 } from '@/components/ui';
 import { api } from '@/lib/api';
 import { refuserDegrade } from '@/lib/lecture';
-import { toast } from 'sonner';
+import { nomRelais, nomSante, nomZone } from './libelles';
 
 interface ProxyProvider {
   id: number;
@@ -34,19 +33,12 @@ const TYPE_TONE: Record<ProxyProvider['type'], StatusTone> = {
   mobile: 'warning',
 };
 
-const GRID = 'minmax(160px,1fr) 120px 120px 110px 180px 90px 100px';
+const GRID = 'minmax(160px,1fr) 120px 120px 110px 180px 90px';
 
 export function ProxyProvidersPage() {
   const list = useQuery({
     queryKey: ['proxy-providers'],
     queryFn: async () => refuserDegrade((await api.get<{ data: ProxyProvider[] }>('/proxy-providers')).data),
-  });
-
-  const testMut = useMutation({
-    mutationFn: async (id: number) =>
-      (await api.post<{ healthy: boolean }>(`/proxy-providers/${id}/test`)).data,
-    onSuccess: (r) => (r.healthy ? toast.success('Opérationnel') : toast.error('Indisponible')),
-    onError: () => toast.error('Échec du test'),
   });
 
   const rows = list.data?.data ?? [];
@@ -88,7 +80,6 @@ export function ProxyProvidersPage() {
             <div role="columnheader" className="text-right">Points de sortie</div>
             <div role="columnheader">État de santé</div>
             <div role="columnheader" className="text-right">Poids</div>
-            <div role="columnheader" className="text-right">Actions</div>
           </div>
           <div role="rowgroup" className="divide-y divide-slate-100 dark:divide-slate-800">
             {rows.map((p) => (
@@ -100,14 +91,14 @@ export function ProxyProvidersPage() {
               >
                 <div role="cell" className="truncate font-medium text-slate-900 dark:text-white">{p.slug}</div>
                 <div role="cell">
-                  <StatusPill tone={TYPE_TONE[p.type]}>{p.type}</StatusPill>
+                  <StatusPill tone={TYPE_TONE[p.type]}>{nomRelais(p.type)}</StatusPill>
                 </div>
-                <div role="cell" className="font-mono text-xs text-slate-500">{p.zone}</div>
+                <div role="cell" className="text-xs text-slate-500">{nomZone(p.zone)}</div>
                 <div role="cell" className="text-right tabular-nums">{p.endpoints_count}</div>
                 <div role="cell" className="text-xs text-slate-500">
                   {p.last_health_status ? (
                     <StatusPill tone={p.last_health_status === 'healthy' ? 'success' : 'danger'}>
-                      {p.last_health_status}
+                      {nomSante(p.last_health_status)}
                     </StatusPill>
                   ) : (
                     '—'
@@ -119,17 +110,6 @@ export function ProxyProvidersPage() {
                   ) : null}
                 </div>
                 <div role="cell" className="text-right tabular-nums">{p.weight}</div>
-                <div role="cell" className="text-right">
-                  <Button
-                    droit="reglerRelais"
-                    variant="secondary"
-                    size="sm"
-                    loading={testMut.isPending}
-                    onClick={() => testMut.mutate(p.id)}
-                  >
-                    Tester
-                  </Button>
-                </div>
               </div>
             ))}
           </div>

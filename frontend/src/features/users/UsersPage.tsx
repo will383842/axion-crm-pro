@@ -78,33 +78,28 @@ export const GRID_COMPACT = 'minmax(120px,1.3fr) minmax(150px,1.5fr) minmax(90px
 /** Au-dessus de cette largeur de FENETRE, les six colonnes tiennent. */
 const SEUIL_LARGE_PX = 1180;
 
+/** En dessous, une carte par personne : un tableau qui se glisse au doigt cachait le rôle et les gestes. */
+const TELEPHONE = '(max-width: 767px)';
+
 /**
- * Vrai quand la fenetre est assez large pour les six colonnes.
- *
- * ⚠️ `matchMedia` et non `window.innerWidth` : la largeur seule obligerait a
- * ecouter `resize` et a re-rendre a chaque pixel. Une media query ne notifie
- * qu'au FRANCHISSEMENT du seuil.
- *
- * Dans le banc, `tests/setup.ts` fournit un `matchMedia` qui rend toujours
- * `matches: false` — les tests voient donc le mode LARGE par defaut de ce hook
- * (`useState(true)` avant montage, puis la valeur mesuree). Le premier rendu
- * montre les six colonnes, ce que les gardes existantes attendent.
+ * ⚠️ `matchMedia` et non `window.innerWidth` : une media query ne notifie qu'au FRANCHISSEMENT du seuil. Dans le banc,
+ * `tests/setup.ts` rend toujours `matches: false` : les essais voient le tableau étroit, jamais les cartes.
  */
-function useFenetreLarge(): boolean {
-  const [large, setLarge] = useState(true);
+function useMedia(requete: string, avantMesure: boolean): boolean {
+  const [vrai, setVrai] = useState(avantMesure);
 
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return;
 
-    const mq = window.matchMedia(`(min-width: ${SEUIL_LARGE_PX}px)`);
-    const appliquer = () => setLarge(mq.matches);
+    const mq = window.matchMedia(requete);
+    const appliquer = () => setVrai(mq.matches);
     appliquer();
     mq.addEventListener('change', appliquer);
 
     return () => mq.removeEventListener('change', appliquer);
-  }, []);
+  }, [requete]);
 
-  return large;
+  return vrai;
 }
 
 function roleToneFor(role: string) {
@@ -124,13 +119,16 @@ function roleLabelFor(role: string): string {
   return map[role.toLowerCase()] ?? role;
 }
 
+const aLaDoubleAuth = (u: UserRow): boolean => u.two_factor_enabled ?? Boolean(u.totp_enabled_at);
+
 interface MoiReponse {
   user: { id: string; name: string; email: string };
 }
 
 export function UsersPage() {
   const qc = useQueryClient();
-  const large = useFenetreLarge();
+  const large = useMedia(`(min-width: ${SEUIL_LARGE_PX}px)`, true);
+  const telephone = useMedia(TELEPHONE, false) && !large;
   const GRID = large ? GRID_COMPLET : GRID_COMPACT;
 
   // 🔑 QUI SUIS-JE — pour ne pas me proposer de fermer mon propre compte.
@@ -149,6 +147,8 @@ export function UsersPage() {
   const [erreurEmail, setErreurEmail] = useState<string | null>(null);
   /** Une invitation abandonnée ne revient pas à l'ouverture suivante. */
   const ouvrirInvitation = () => { setInviteEmail(''); setInviteName(''); setInviteRole('operator'); setErreurEmail(null); setOpen(true); };
+  /** Un rôle ne change jamais au seul choix dans la liste : on relit de quoi vers quoi. */
+  const [aChanger, setAChanger] = useState<{ compte: UserRow; role: string } | null>(null);
   // La confirmation de fermeture : on ne ferme jamais un compte sur un seul clic.
   const [aFermer, setAFermer] = useState<UserRow | null>(null);
   // L8-08 — déconnecter partout : le serveur protège le propriétaire (403) ; ici on n'offre pas le geste.
@@ -185,7 +185,7 @@ export function UsersPage() {
     // repondrait 422. D'ou le champ ajoute au formulaire.
     mutationFn: async () =>
       (
-        await api.post<{ data: UserRow; invitation_envoyee: boolean }>('/users', {
+        await api.post<{ data: UserRow; invitation_envoyee: boolean; rouvert?: boolean }>('/users', {
           email: inviteEmail,
           name: inviteName,
           role: inviteRole,
@@ -207,11 +207,12 @@ export function UsersPage() {
       // `invitation_envoyee`, calcule par `UsersController::remettreInvitation()`
       // d'apres ce qui s'est REELLEMENT passe — envoi reussi, mode maquette, ou
       // transport en echec.
+      const fait = reponse.rouvert === true ? 'Compte rouvert' : 'Compte créé';
       if (reponse.invitation_envoyee) {
-        toast.success('Compte créé — l’invitation vient de partir par e-mail');
+        toast.success(`${fait} — l’invitation vient de partir par e-mail`);
       } else {
         toast.success(
-          'Compte créé — aucun e-mail n’est parti : prévenez la personne, elle se connectera via « mot de passe oublié »',
+          `${fait} — aucun e-mail n’est parti : prévenez la personne, elle se connectera via « mot de passe oublié »`,
         );
       }
       setOpen(false);
@@ -241,8 +242,9 @@ export function UsersPage() {
   const roleMut = useMutation({
     mutationFn: async (params: { id: string; role: string }) =>
       (await api.put<{ data: UserRow }>(`/users/${params.id}`, { role: params.role })).data,
-    onSuccess: () => {
+    onSuccess: (_rendu, { id }) => {
       toast.success('Rôle mis à jour');
+      setAChanger((ouverte) => (ouverte?.compte.id === id ? null : ouverte));
       void qc.invalidateQueries({ queryKey: ['users'] });
     },
     // 422 : le serveur dit pourquoi (dernier propriétaire de l'espace).
@@ -275,6 +277,8 @@ export function UsersPage() {
     onError: (e) => toast.error((qualifierErreur(e).status === 422 ? messageApiLisible(e) : null) ?? 'Impossible de fermer ce compte'),
   });
 
+  const changement = useFermetureRetenue(roleMut.isPending, () => setAChanger(null), roleMut.isPaused);
+
   const rows = data?.data ?? [];
   // DM1-COM : l'en-tête ne parle d'accès que si le serveur les renvoie.
   const avecAcces = rows.some((u) => u.acces_produits != null);
@@ -294,6 +298,114 @@ export function UsersPage() {
    * si un rafraîchissement échoue ; on ne l'efface pas.
    */
   const echec = error !== null && data === undefined;
+
+  const identite = (u: UserRow) => (
+    <div className="flex min-w-0 items-center gap-3">
+      <Avatar name={u.name} size="sm" className="shrink-0" />
+      <div className="min-w-0 truncate font-medium text-slate-900 dark:text-white">
+        {u.name}
+      </div>
+    </div>
+  );
+  const rolesEtAcces = (u: UserRow) => (
+    <div className="space-y-1.5">
+    <div className="flex flex-wrap gap-1">
+      {(u.roles ?? []).length === 0 ? (
+        <span className="text-xs text-slate-500">—</span>
+      ) : (
+        (u.roles ?? []).map((r) => (
+          <StatusPill key={r} tone={roleToneFor(r)}>
+            {roleLabelFor(r)}
+          </StatusPill>
+        ))
+      )}
+    </div>
+    {/* DM1-COM : cases montrées seulement si le serveur renvoie `acces_produits`
+        (la démo le fait, le vrai serveur pas encore) ; sans lui, une case
+        enverrait un champ ignoré et un faux « Accès mis à jour ». */}
+    {u.acces_produits ? (
+    <fieldset className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-700">
+      <legend className="sr-only">Accès aux produits de {u.name}</legend>
+      {(
+        [
+          ['crm', 'CRM Pro'],
+          ['envoi', 'Envoi'],
+        ] as const
+      ).map(([cle, nom]) => {
+        const acces = u.acces_produits ?? { crm: true, envoi: true };
+        return (
+          <label key={cle} className="flex min-h-11 items-center gap-1.5 md:min-h-0">
+            <input
+              type="checkbox"
+              checked={acces[cle]}
+              disabled={moi?.user.id === u.id || accesMut.isPending}
+              aria-label={`Accès à ${nom} pour ${u.name}`}
+              onChange={(e) => accesMut.mutate({ id: u.id, acces: { ...acces, [cle]: e.target.checked } })}
+              className="h-4 w-4 rounded border-slate-300"
+            />
+            {nom}
+          </label>
+        );
+      })}
+    </fieldset>
+    ) : null}
+    </div>
+  );
+  /*
+   * 🔑 SON PROPRE COMPTE N'EST PAS REGLABLE ICI, et c'est le
+   * serveur qui a raison le premier : `destroy()` refuse de
+   * fermer le compte de l'appelant, parce qu'un dernier
+   * responsable qui se verrouille dehors ne peut plus etre
+   * rouvert PAR LE PRODUIT. L'ecran cesse simplement d'offrir
+   * une action vouee au refus.
+   */
+  const gestes = (u: UserRow) => (
+    <div className="flex flex-wrap items-center gap-2">
+      {moi?.user.id === u.id ? (
+        <span className="text-xs text-slate-600">Vous</span>
+      ) : (
+        <>
+          <select
+            aria-label={`Rôle de ${u.name}`}
+            value={(u.roles ?? [])[0] ?? ''}
+            onChange={(e) => { roleMut.reset(); setAChanger({ compte: u, role: e.target.value }); }}
+            disabled={roleMut.isPending}
+            className="h-11 max-w-full rounded-lg bg-white px-2 text-sm md:h-8 md:text-xs text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+          >
+            {/* Aucun rôle lu : le dire, plutôt qu'afficher « Lecteur ». */}
+            {(u.roles ?? []).length === 0 ? <option value="" disabled>Aucun rôle</option> : null}
+            {ROLE_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {roleLabelFor(o.value)}
+              </option>
+            ))}
+          </select>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="max-md:h-11"
+            aria-label={`Fermer le compte de ${u.name}`}
+            onClick={() => setAFermer(u)}
+            iconLeft={<UserMinus className="h-3.5 w-3.5" />}
+          >
+            Fermer le compte
+          </Button>
+          {peutGerer && !(u.roles ?? []).includes('owner') ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="max-md:h-11"
+              aria-label={`Déconnecter ${u.name} partout`}
+              onClick={() => setADeconnecter(u)}
+              iconLeft={<LogOut className="h-3.5 w-3.5" />}
+            >
+              Déconnecter
+            </Button>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
 
   return (
     <div>
@@ -351,6 +463,22 @@ export function UsersPage() {
             </Button>
           }
         />
+      ) : telephone ? (
+        <ul aria-label="Utilisateurs" className="space-y-3">
+          {rows.map((u) => (
+            <li key={u.id}>
+              <Card className="space-y-3 text-sm">
+                {identite(u)}
+                <div className="break-all text-slate-600 dark:text-slate-300">{u.email}</div>
+                {rolesEtAcces(u)}
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  Double authentification : {aLaDoubleAuth(u) ? 'activée' : 'non activée'} · Dernière connexion : {u.last_login_at ? new Date(u.last_login_at).toLocaleString('fr-FR') : 'jamais'}
+                </p>
+                {gestes(u)}
+              </Card>
+            </li>
+          ))}
+        </ul>
       ) : (
         <Card padding="none" className="overflow-hidden">
           {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 1020 px
@@ -365,7 +493,7 @@ export function UsersPage() {
             style={{ gridTemplateColumns: GRID }}
           >
             <div>Utilisateur</div>
-            <div>Email</div>
+            <div>Adresse e-mail</div>
             <div>{avecAcces ? 'Rôles et accès' : 'Rôles'}</div>
             {large ? <div>2FA</div> : null}
             {large ? <div>Dernière connexion</div> : null}
@@ -378,58 +506,12 @@ export function UsersPage() {
                 className="grid items-center gap-3 px-4 py-3 text-sm transition hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
                 style={{ gridTemplateColumns: GRID }}
               >
-                <div className="flex min-w-0 items-center gap-3">
-                  <Avatar name={u.name} size="sm" />
-                  <div className="min-w-0 truncate font-medium text-slate-900 dark:text-white">
-                    {u.name}
-                  </div>
-                </div>
+                {identite(u)}
                 <div className="truncate text-slate-600 dark:text-slate-300">{u.email}</div>
-                <div className="space-y-1.5">
-                <div className="flex flex-wrap gap-1">
-                  {(u.roles ?? []).length === 0 ? (
-                    <span className="text-xs text-slate-500">—</span>
-                  ) : (
-                    (u.roles ?? []).map((r) => (
-                      <StatusPill key={r} tone={roleToneFor(r)}>
-                        {roleLabelFor(r)}
-                      </StatusPill>
-                    ))
-                  )}
-                </div>
-                {/* DM1-COM : cases montrées seulement si le serveur renvoie `acces_produits`
-                    (la démo le fait, le vrai serveur pas encore) ; sans lui, une case
-                    enverrait un champ ignoré et un faux « Accès mis à jour ». */}
-                {u.acces_produits ? (
-                <fieldset className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-700">
-                  <legend className="sr-only">Accès aux produits de {u.name}</legend>
-                  {(
-                    [
-                      ['crm', 'CRM Pro'],
-                      ['envoi', 'Envoi'],
-                    ] as const
-                  ).map(([cle, nom]) => {
-                    const acces = u.acces_produits ?? { crm: true, envoi: true };
-                    return (
-                      <label key={cle} className="flex min-h-11 items-center gap-1.5 md:min-h-0">
-                        <input
-                          type="checkbox"
-                          checked={acces[cle]}
-                          disabled={moi?.user.id === u.id || accesMut.isPending}
-                          aria-label={`Accès à ${nom} pour ${u.name}`}
-                          onChange={(e) => accesMut.mutate({ id: u.id, acces: { ...acces, [cle]: e.target.checked } })}
-                          className="h-4 w-4 rounded border-slate-300"
-                        />
-                        {nom}
-                      </label>
-                    );
-                  })}
-                </fieldset>
-                ) : null}
-                </div>
+                {rolesEtAcces(u)}
                 {large ? (
                   <div>
-                    {u.two_factor_enabled ?? Boolean(u.totp_enabled_at) ? (
+                    {aLaDoubleAuth(u) ? (
                       <StatusPill tone="success">
                         <ShieldCheck className="-ml-0.5 mr-0.5 h-3 w-3" /> Activé
                       </StatusPill>
@@ -447,52 +529,7 @@ export function UsersPage() {
                       : 'Jamais'}
                   </div>
                 ) : null}
-                {/* 🔑 SON PROPRE COMPTE N'EST PAS REGLABLE ICI, et c'est le
-                    serveur qui a raison le premier : `destroy()` refuse de
-                    fermer le compte de l'appelant, parce qu'un dernier
-                    responsable qui se verrouille dehors ne peut plus etre
-                    rouvert PAR LE PRODUIT. L'ecran cesse simplement d'offrir
-                    une action vouee au refus. */}
-                <div className="flex flex-wrap items-center gap-2">
-                  {moi?.user.id === u.id ? (
-                    <span className="text-xs text-slate-600">Vous</span>
-                  ) : (
-                    <>
-                      <select
-                        aria-label={`Rôle de ${u.name}`}
-                        value={(u.roles ?? [])[0] ?? ''}
-                        onChange={(e) => roleMut.mutate({ id: u.id, role: e.target.value })}
-                        disabled={roleMut.isPending}
-                        className="h-8 max-w-full rounded-lg bg-white px-2 text-xs text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
-                      >
-                        {/* Aucun rôle lu : le dire, plutôt qu'afficher « Lecteur ». */}
-                        {(u.roles ?? []).length === 0 ? <option value="" disabled>Aucun rôle</option> : null}
-                        {ROLE_OPTIONS.map((o) => (
-                          <option key={o.value} value={o.value}>
-                            {o.label}
-                          </option>
-                        ))}
-                      </select>
-                      <Button
-                        variant="secondary"
-                        onClick={() => setAFermer(u)}
-                        iconLeft={<UserMinus className="h-3.5 w-3.5" />}
-                      >
-                        Fermer
-                      </Button>
-                      {peutGerer && !(u.roles ?? []).includes('owner') ? (
-                        <Button
-                          variant="secondary"
-                          aria-label={`Déconnecter ${u.name} partout`}
-                          onClick={() => setADeconnecter(u)}
-                          iconLeft={<LogOut className="h-3.5 w-3.5" />}
-                        >
-                          Déconnecter
-                        </Button>
-                      ) : null}
-                    </>
-                  )}
-                </div>
+                {gestes(u)}
               </div>
             ))}
           </div>
@@ -542,7 +579,7 @@ export function UsersPage() {
       >
         <fieldset disabled={inviteMut.isPending} className="min-w-0 space-y-4">
           <label className="block text-sm">
-            <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">Email</span>
+            <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">Adresse e-mail</span>
             <Input
               type="email"
               value={inviteEmail}
@@ -582,6 +619,27 @@ export function UsersPage() {
           </label>
         </fieldset>
         {invitation.avis}
+      </Modal>
+
+      <Modal
+        open={aChanger !== null}
+        onClose={changement.fermer}
+        title="Changer le rôle ?"
+        description={aChanger === null ? '' : `${aChanger.compte.name} (${aChanger.compte.email})`}
+        footer={
+          <>
+            <Button variant="secondary" onClick={changement.fermer}>Annuler</Button>
+            <Button variant="primary" loading={roleMut.isPending} onClick={() => { if (aChanger !== null) roleMut.mutate({ id: aChanger.compte.id, role: aChanger.role }); }}>Changer le rôle</Button>
+          </>
+        }
+      >
+        {aChanger === null ? null : (
+          <p className="text-sm text-slate-700 dark:text-slate-200">
+            Aujourd’hui : <strong>{aChanger.compte.roles?.[0] === undefined ? 'aucun rôle' : roleLabelFor(aChanger.compte.roles[0])}</strong>. Ensuite : <strong>{ROLE_OPTIONS.find((o) => o.value === aChanger.role)?.label ?? aChanger.role}</strong>.
+            {aChanger.role === 'owner' ? ' Cette personne pourra tout faire, y compris changer votre rôle ou fermer votre compte.' : ''}
+          </p>
+        )}
+        {changement.avis}
       </Modal>
 
       {aDeconnecter !== null ? (
@@ -626,8 +684,8 @@ export function UsersPage() {
       >
         <p className="text-sm text-slate-600 dark:text-slate-300">
           Son appartenance est <strong>révoquée</strong>, pas effacée : la trace de son passage
-          reste dans l'historique de l'espace. Le compte peut être recréé plus tard avec la même
-          adresse.
+          reste dans l'historique de l'espace. Vous pourrez réinviter la même adresse plus tard : le
+          compte rouvrira avec le rôle choisi ce jour-là, et un nouveau mot de passe à créer.
         </p>
       </Modal>
     </div>

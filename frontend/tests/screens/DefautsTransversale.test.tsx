@@ -38,7 +38,7 @@ describe('t1 — Utilisateurs dit le vrai rôle et la vraie double authentificat
     ] })] });
     expect(await screen.findByLabelText('Rôle de Ada')).toHaveValue('admin');
     expect(screen.getByLabelText('Rôle de Bob')).toHaveValue('');
-    expect(screen.getByText('Administrateur')).toBeInTheDocument();
+    expect(screen.getByText('Administrateur', { ignore: 'option' })).toBeInTheDocument();
     expect(screen.getAllByText('Activé')).toHaveLength(1);
     expect(screen.getAllByText('Non activé')).toHaveLength(1);
   });

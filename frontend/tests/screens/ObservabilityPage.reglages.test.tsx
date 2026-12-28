@@ -10,7 +10,7 @@ import { renderScreen } from '../helpers/renderScreen';
 import { apiUrl, http, HttpResponse } from '../msw/handlers';
 
 describe('Santé du système — réglages techniques', () => {
-  it('affiche « Réglages techniques » avec intégrations, suivi des erreurs et Horizon', async () => {
+  it('affiche « Réglages techniques » avec intégrations, suivi des erreurs, sans lien vers un outil inaccessible', async () => {
     await renderScreen(<ObservabilityPage />, {
       path: '/admin/observability',
       handlers: [http.get(apiUrl('/observability/summary'), () => new HttpResponse(null, { status: 500 }))],
@@ -19,6 +19,7 @@ describe('Santé du système — réglages techniques', () => {
     expect(await screen.findByRole('heading', { name: 'Réglages techniques' })).toBeInTheDocument();
     expect(screen.getByText('INSEE_API_KEY')).toBeInTheDocument();
     expect(screen.getByText('Suivi des erreurs')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Horizon/ })).toBeInTheDocument();
+    // `/horizon` et `/telescope` répondent 404 : le serveur web ne les sert pas.
+    expect(screen.queryByText(/Horizon|Telescope/)).toBeNull();
   });
 });

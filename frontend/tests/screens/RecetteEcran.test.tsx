@@ -59,14 +59,14 @@ describe('D3 — invitation', () => {
       ],
     });
     await user.click(await screen.findByRole('button', { name: 'Inviter un utilisateur' }));
-    await user.type(screen.getByRole('textbox', { name: /Email/ }), 'pasunmail');
+    await user.type(screen.getByRole('textbox', { name: 'Adresse e-mail' }), 'pasunmail');
     await user.type(screen.getByRole('textbox', { name: 'Nom' }), 'Personne Fictive');
     await user.click(screen.getByRole('button', { name: 'Créer le compte' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Saisissez une adresse e-mail complète');
     expect(envois).not.toHaveBeenCalled();
 
-    await user.clear(screen.getByRole('textbox', { name: /Email/ }));
-    await user.type(screen.getByRole('textbox', { name: /Email/ }), 'personne@exemple.test');
+    await user.clear(screen.getByRole('textbox', { name: 'Adresse e-mail' }));
+    await user.type(screen.getByRole('textbox', { name: 'Adresse e-mail' }), 'personne@exemple.test');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Créer le compte' }));
     await waitFor(() => expect(envois).toHaveBeenCalledTimes(1));

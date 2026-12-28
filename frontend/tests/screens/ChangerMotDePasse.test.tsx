@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import { SettingsPage } from '@/features/settings/SettingsPage';
+import { ComptePage } from '@/features/settings/ComptePage';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { renderScreen, type RenderScreenOptions } from '../helpers/renderScreen';
 import { getJson, postStatus, recordPost } from '../msw/handlers';
@@ -27,13 +27,11 @@ function etat(requis: boolean) {
 }
 
 async function ouvrirMonCompte(handlers: NonNullable<RenderScreenOptions['handlers']>) {
-  await renderScreen(<SettingsPage />, { path: '/settings', handlers });
-  const user = userEvent.setup();
-  await user.click(await screen.findByRole('tab', { name: /Mon compte/ }));
-  return user;
+  await renderScreen(<ComptePage />, { path: '/compte', landingRoutes: ['/2fa'], handlers: [getJson('/auth/connexions', { data: [] }), getJson('/compte/boite', { data: { disponible: false, boite: null } }), ...handlers] });
+  return userEvent.setup();
 }
 
-describe('Paramètres → Mon compte → Changer mon mot de passe', () => {
+describe('Mon compte → Changer mon mot de passe', () => {
   it('affiche les règles en clair et exige l’ancien mot de passe par défaut', async () => {
     const { handler, bodies } = recordPost<Record<string, string>>('/auth/password/change', { changed: true });
     const user = await ouvrirMonCompte([getJson('/workspace', WORKSPACE), etat(true), handler]);

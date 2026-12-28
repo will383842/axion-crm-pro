@@ -98,7 +98,7 @@ describe('Demandes RGPD : remettre le dossier', () => {
     await traiter(user);
     expect(await screen.findByRole('alert')).toHaveTextContent('La demande reste ouverte');
     expect(screen.queryByRole('textbox', { name: 'Lien du dossier' })).toBeNull();
-    expect(screen.getByText('En attente')).toBeInTheDocument();
+    expect(screen.getByText('À traiter')).toBeInTheDocument();
 
     etat.enPanne = false;
     await marquer(user);
@@ -231,7 +231,7 @@ describe('Demandes RGPD : une adresse que plusieurs noms partagent', () => {
     await ouvrir(user);
     await marquer(user);
     expect(await screen.findByRole('alert')).toHaveTextContent('Les fiches de cette adresse ont changé.');
-    expect(screen.getByText('En attente')).toBeInTheDocument();
+    expect(screen.getByText('À traiter')).toBeInTheDocument();
   });
 
   it('refaire le lien rappelle le dernier choix', async () => {

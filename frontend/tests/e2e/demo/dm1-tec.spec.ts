@@ -59,16 +59,16 @@ test.describe('section Technique en démo', () => {
     await expect(carte).toContainText('Dernier exercice de restauration');
   });
 
-  test('serveurs relais : tester un fournisseur', async ({ page }) => {
+  test('serveurs relais : la liste se lit, sans bouton « Tester » (le serveur ne sait pas le faire)', async ({ page }) => {
     await ouvrirDemo(page, '/llm/proxy-providers');
-    await page.getByRole('button', { name: 'Tester' }).first().click();
-    await expect(page.getByText('Opérationnel')).toBeVisible();
+    await expect(page.getByRole('row').nth(1)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Tester' })).toHaveCount(0);
   });
 
   test('moteurs d’IA : les quatre onglets répondent', async ({ page }) => {
     await ouvrirDemo(page, '/llm/router');
     await expect(page.getByText('classer-activite')).toBeVisible();
-    await page.getByRole('tab', { name: /Usage 30j/ }).click();
+    await page.getByRole('tab', { name: 'Usage sur 30 jours' }).click();
     await expect(page.getByText('Coût par fournisseur')).toBeVisible();
   });
 

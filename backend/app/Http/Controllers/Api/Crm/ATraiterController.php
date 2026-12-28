@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Crm;
 
 use App\Crm\Console\ConsoleAccess;
 use App\Crm\Console\FilesATraiter;
+use App\Crm\Ingest\ReseauEnrichissementIngest;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
@@ -83,8 +84,8 @@ class ATraiterController extends ConsoleController
     public static function cle(string $espace): string
     {
         // `v2` (03/10/2026) : la charge utile gagne `relances` ; `v3` (N13) :
-        // `propositions`.
-        return 'crm:a-traiter:compteurs:v4:' . $espace;
+        // `propositions` ; `v5` : `contacts_a_valider`.
+        return 'crm:a-traiter:compteurs:v5:' . $espace;
     }
 
     /**
@@ -131,6 +132,10 @@ class ATraiterController extends ConsoleController
             // Seul le propriétaire décide d'une demande d'effacement.
             $charge['demandes_rgpd'] = null;
         }
+        // « Contacts à valider » : propriétaire et module allumé, comme l'écran. Sinon la clé n'est pas envoyée : ce n'est pas une panne.
+        if ($vivier || ! ProvenanceTiers::lisiblePar($user) || ! ReseauEnrichissementIngest::ouverte()) {
+            unset($charge['contacts_a_valider']);
+        }
         if ($vivier) {
             $charge['sans_objet'] = self::SANS_OBJET_VIVIER;
         }
@@ -138,7 +143,7 @@ class ATraiterController extends ConsoleController
         return $this->ok($charge);
     }
 
-    /** @return array{doublons: int|null, a_rattacher: int|null, relances: int|null, propositions: int|null, demandes_rgpd: int|null} */
+    /** @return array{doublons: int|null, a_rattacher: int|null, relances: int|null, propositions: int|null, demandes_rgpd: int|null, contacts_a_valider: int|null} */
     private function calculer(string $espace, bool $vivier): array
     {
         return WorkspaceContext::run($espace, fn (): array => [
@@ -151,6 +156,12 @@ class ATraiterController extends ConsoleController
                 'demandes_rgpd',
                 static fn (string $e): Builder => DB::table('rgpd_requests')
                     ->where('workspace_id', $e)->where('type', 'erasure')->whereIn('status', ['pending', 'processing']),
+                $espace,
+            ),
+            // Même file que l'écran sans filtre (`ReseauAValiderController::index`).
+            'contacts_a_valider' => $vivier || ! ReseauEnrichissementIngest::ouverte() ? null : $this->compter(
+                'contacts_a_valider',
+                static fn (string $e): Builder => DB::table('reseau_enrichissements')->where('workspace_id', $e)->whereIn('statut', ['a_valider', 'a_arbitrer']),
                 $espace,
             ),
         ]);

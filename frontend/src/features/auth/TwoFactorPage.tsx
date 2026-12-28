@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { Shield, Copy, Check } from 'lucide-react';
 import { Button } from '@/components/ui';
@@ -44,7 +44,7 @@ type Etape = 'chargement' | 'enrolement' | 'code-a-saisir' | 'codes-de-secours' 
 interface ReponseMoi {
   /** Le vrai serveur l'annonce ici ; la démo, dans `user`. */
   two_factor_method?: 'email' | 'totp' | null;
-  user?: { totp_enabled_at?: string | null; two_factor_method?: 'email' | 'totp' };
+  user?: { totp_enabled_at?: string | null; first_login_completed_at?: string | null; two_factor_method?: 'email' | 'totp' };
 }
 
 /** La phrase du serveur (elle porte l'attente quand il y en a une), sinon celle de l'écran. */
@@ -67,6 +67,8 @@ export function TwoFactorPage() {
   const [codesDeSecours, setCodesDeSecours] = useState<string[]>([]);
   const [copie, setCopie] = useState(false);
   const [secours, setSecours] = useState(false);
+  /** Le serveur bloque le CRM tant que la première connexion n'est pas finie (`EnforceFirstLoginSetup`). `null` : pas lu. */
+  const [obligatoire, setObligatoire] = useState<boolean | null>(null);
 
   // Où en est ce compte ? On le demande au serveur plutôt que de le deviner.
   useEffect(() => {
@@ -75,6 +77,7 @@ export function TwoFactorPage() {
       .get<ReponseMoi>('/auth/me')
       .then(({ data }) => {
         if (annule) return;
+        if (data.user) setObligatoire(data.user.first_login_completed_at == null);
         setEtape((data.two_factor_method ?? data.user?.two_factor_method) === 'email' || import.meta.env.VITE_DEMO === '1' ? 'code-email' : data.user?.totp_enabled_at ? 'code-a-saisir' : 'enrolement');
       })
       .catch(() => {
@@ -200,7 +203,7 @@ export function TwoFactorPage() {
     return (
       <AuthShell
         title="Activer la double authentification"
-        description="Elle est obligatoire pour accéder au CRM. Comptez une minute."
+        description={`${obligatoire === null ? '' : obligatoire ? 'Elle est obligatoire pour accéder au CRM. ' : 'Un code sur votre téléphone, en plus du mot de passe. Elle est facultative. '}Comptez une minute.`}
       >
         {!secret ? (
           <div className="space-y-4">
@@ -263,6 +266,11 @@ export function TwoFactorPage() {
             </Button>
           </form>
         )}
+        {obligatoire === false ? (
+          <Link to="/compte" className="mt-4 block text-center text-xs text-slate-500 hover:text-slate-900 hover:underline dark:text-slate-400 dark:hover:text-white">
+            Retour à Mon compte
+          </Link>
+        ) : null}
       </AuthShell>
     );
   }

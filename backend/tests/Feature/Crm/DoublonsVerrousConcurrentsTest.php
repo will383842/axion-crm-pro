@@ -286,13 +286,13 @@ test('une autre écriture de contacts PENDANT une fusion : les deux passent, san
     'demande d’effacement reçue du site' => 'effacer', 'opposition générale reçue du site' => 'site-opposition', 'effacement depuis la console' => 'console-effacement', 'opposition depuis la console' => 'console-opposition', 'vérification des adresses' => 'verifier-emails',
 ]);
 
-test('opposition générale reçue du site, annulée par un interblocage à la toute fin : rejouée entière, ni perdue ni doublée', function () {
+test('opposition générale reçue du site : la fermeture des numéros, annulée par un interblocage, est rejouée entière, ni perdue ni doublée', function () {
     config(['crm.ingest.business_workspace' => DB::table('workspaces')->where('id', $this->ws)->value('slug'), 'crm.person_key.secret' => 'secret-fictif-de-test']);
     $numero = '+33700000011';
     $fiche = F::contact($this->ws, F::sansSiren($this->ws, 'ZZ Verrou A'), 'Zoe', 'ZZVERROU', ['email' => DVC_ADRESSE, 'phone' => $numero]);
     $pannes = 0;
     DB::connection()->beforeExecuting(function (string $sql) use (&$pannes): void {
-        if ($pannes === 0 && str_contains($sql, 'insert into "activities"')) {
+        if ($pannes === 0 && str_contains($sql, 'insert into "opt_out"') && DB::table('opt_out')->where('email_hash', hash('sha256', DVC_ADRESSE))->exists()) {
             $pannes++;
             $e = new PDOException('SQLSTATE[40P01]: Deadlock detected: 7 ERROR:  deadlock detected');
             (new ReflectionProperty(Exception::class, 'code'))->setValue($e, '40P01');

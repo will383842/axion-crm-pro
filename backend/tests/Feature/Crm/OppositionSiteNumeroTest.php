@@ -10,12 +10,19 @@ use App\Crm\Identite\CleDePersonne;
 use App\Crm\Ingest\ReseauComplementIngest;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
 use App\Crm\Propositions\Propositions;
+use App\Envoi\Conformite\RegistreOppositionManuel;
+use App\Jobs\FermerNumerosJob;
+use App\Models\RgpdRequest;
 use App\Models\Workspace;
+use App\Services\Rgpd\GdprPortabilityService;
 use App\Support\ListeSuppression;
 use Database\Seeders\PermissionsAndRolesSeeder;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\Support\BancMicroCrm as B;
@@ -171,18 +178,82 @@ test('adresse inconnue du CRM : l’opposition est enregistrée, aucun numéro, 
     expect(DB::table('opt_out')->get(['email_hash', 'phone', 'scope'])->map(fn ($l): array => (array) $l)->all())->toBe([['email_hash' => ListeSuppression::empreinte(OSN_IDA), 'phone' => null, 'scope' => 'business']]);
 });
 
+// ── La tâche de file ────────────────────────────────────────────────────────
+
+test('l’adresse est validée seule et tout de suite ; les numéros se ferment dans une tâche, redemandée si le site renvoie le même message', function () {
+    Queue::fake();
+    osnTransmettre('Ida Exemple', OSN_IDA, OSN_MOBILE);
+    $evenement = (string) Str::uuid();
+    osnOpposer($evenement)->assertOk();
+    expect(DB::table('opt_out')->where('email_hash', ListeSuppression::empreinte(OSN_IDA))->count())->toBe(1)->and(osnOppose(OSN_MOBILE))->toBeFalse();
+    osnOpposer($evenement)->assertOk()->assertJsonPath('result.status', 'noop_idempotent');
+    Queue::assertPushed(FermerNumerosJob::class, 2);
+    Queue::assertPushed(FermerNumerosJob::class, fn (FermerNumerosJob $j): bool => $j->espaceCible === $this->ws && $j->email === OSN_IDA);
+
+    $tache = (new FermerNumerosJob(OSN_IDA))->pourEspace($this->ws);
+    foreach ([1, 2] as $fois) { // rejouable
+        B::sousRls(fn () => app()->call([$tache, 'handle']));
+        expect(DB::table('opt_out')->where('phone', OSN_MOBILE)->count())->toBe(2);
+    }
+});
+
+test('la file ne prend pas la tâche : erreur, l’adresse reste opposée, et le site qui renvoie relance la fermeture', function () {
+    osnTransmettre('Ida Exemple', OSN_IDA, OSN_MOBILE);
+    config(['queue.connections.osn' => ['driver' => 'inconnu'], 'queue.default' => 'osn']);
+    $evenement = (string) Str::uuid();
+    osnOpposer($evenement)->assertStatus(500);
+    expect(DB::table('opt_out')->whereNotNull('email_hash')->count())->toBe(1)->and(osnOppose(OSN_MOBILE))->toBeFalse();
+    config(['queue.default' => 'sync']);
+    osnOpposer($evenement)->assertOk();
+    expect(osnOppose(OSN_MOBILE))->toBeTrue();
+});
+
+test('tâche abandonnée : l’échec se voit, sans adresse ni numéro ; la clé absente la fait échouer', function () {
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => '']);
+    $tache = (new FermerNumerosJob(OSN_IDA))->pourEspace($this->ws);
+    expect(fn () => app()->call([$tache, 'handle']))->toThrow(RuntimeException::class);
+    Log::spy();
+    $tache->failed(new RuntimeException('message avec ' . OSN_IDA));
+    Log::shouldHaveReceived('critical')->withArgs(fn (string $m, array $c): bool => str_contains($m, 'numéros') && ! str_contains($m . json_encode($c), OSN_IDA))->once();
+});
+
 // ── « À valider » ───────────────────────────────────────────────────────────
 
-test('ses transmissions en attente sont refusées et vidées comme à la validation, la ligne reste ; celles d’une autre personne ne bougent pas', function () {
-    osnTransmettre('Ida Exemple', OSN_IDA, OSN_MOBILE, 'site:carnet-interlocuteur:' . Str::uuid());
+test('ses transmissions en attente sont mises de côté sans être vidées, et « À valider » n’en montre plus rien ; une autre personne ne bouge pas', function (Closure $opposer) {
+    $carnet = 'site:carnet-interlocuteur:' . Str::uuid();
+    osnTransmettre('Ida Exemple', OSN_IDA, OSN_MOBILE, $carnet);
     osnTransmettre('Paul Voisin', 'paul@example.test', '+33700000030');
-    osnOpposer()->assertOk();
-    $lignes = DB::table('reseau_enrichissements')->orderBy('id')->get();
-    expect($lignes->pluck('statut')->all())->toBe(['opposee', 'a_valider'])
-        ->and($lignes[0]->charge)->toBe('{}')
-        ->and($lignes[0]->lot_id)->not->toBeNull()
-        ->and($lignes[1]->charge)->toContain('paul@example.test');
-});
+    $avant = DB::table('reseau_enrichissements')->orderBy('id')->get();
+    $opposer();
+    $apres = DB::table('reseau_enrichissements')->orderBy('id')->get();
+    expect($apres->pluck('statut')->all())->toBe(['opposee', 'a_valider'])
+        ->and($apres->pluck('charge')->all())->toBe($avant->pluck('charge')->all())
+        ->and($apres->pluck('candidats')->all())->toBe($avant->pluck('candidats')->all())
+        ->and($apres[0]->lot_id)->toBe(ReseauEnrichissementIngest::empreinteCarnet($carnet));
+
+    test()->actingAs(B::compte($this->ws));
+    foreach (['', '?statut=opposee', '/' . $apres[0]->id] as $suite) {
+        expect(B::sousRls(fn () => test()->getJson('/api/v1/crm/reseau/a-valider' . $suite))->assertOk()->getContent())->not->toContain(OSN_IDA)->not->toContain('Ida')->not->toContain(substr(OSN_MOBILE, 3));
+    }
+    // Le même carnet, renvoyé sous une autre adresse et sans numéro : toujours refusé, et rien n'est vidé pour autant.
+    expect(osnTransmettre('Ida Exemple', 'ida-autre@example.test', null, $carnet))->toBe('opposee')
+        ->and(DB::table('reseau_enrichissements')->where('id', $apres[0]->id)->value('charge'))->toBe($avant[0]->charge);
+})->with(['depuis le site' => [fn () => osnOpposer()->assertOk()], 'à la console' => [fn () => osnTraiter('opposition')]]);
+
+test('même carnet, un AUTRE nom encore en file : ni refusé ni vidé, un humain décide ; elle, renvoyée dans ce carnet, reste refusée', function (Closure $opposer) {
+    $carnet = 'site:carnet-interlocuteur:' . Str::uuid();
+    osnTransmettre('Ida Exemple', OSN_IDA, OSN_MOBILE, $carnet);
+    $paul = B::file($this->ws, [], ['prenom' => 'Paul', 'nom' => 'Voisin', 'email' => 'paul@example.test', 'telephone' => '+33700000030']);
+    DB::update("UPDATE reseau_enrichissements SET charge = charge || jsonb_build_object('carnet_ref', ?::text) WHERE id = ?", [$carnet, $paul]);
+    $avant = DB::table('reseau_enrichissements')->where('id', $paul)->first();
+    $opposer();
+    expect((array) DB::table('reseau_enrichissements')->where('id', $paul)->first())->toBe((array) $avant)
+        ->and(DB::table('reseau_enrichissements')->where('id', '<', $paul)->value('statut'))->toBe('opposee')
+        ->and(DB::table('reseau_enrichissements')->where('id', '<', $paul)->value('charge'))->toContain(OSN_IDA)
+        ->and(app(ReseauEnrichissementIngest::class)->carnetOppose($this->ws, $carnet))->toBeFalse()
+        ->and(osnTransmettre('Ida Exemple', 'ida-autre@example.test', null, $carnet))->toBe('opposee')
+        ->and((array) DB::table('reseau_enrichissements')->where('id', $paul)->first())->toBe((array) $avant);
+})->with(['depuis le site' => [fn () => osnOpposer()->assertOk()], 'à la console' => [fn () => osnTraiter('opposition')]]);
 
 test('deux noms à la même adresse : on ne sait pas qui s’oppose, aucune transmission n’est vidée, aucun numéro des deux n’est opposé à l’autre', function () {
     osnTransmettre('Ida Exemple', OSN_IDA, OSN_MOBILE);
@@ -201,13 +272,77 @@ test('au traitement, les fiches entreprise qui portent encore son numéro sont d
     B::fiche($this->ws, ['siren' => '323456788', 'phone' => '+33100000099']);
     B::fiche($this->ws, ['siren' => '423456781', 'phone' => $numero, 'deleted_at' => now()]);
 
-    expect(osnTraiter($type)['fiches_entreprise'])->toBe(['total' => 2, 'lignes' => [['id' => $this->entreprise, 'nom' => 'Exemple SAS'], ['id' => $canaux, 'nom' => 'Canaux SARL']]])
+    expect(osnTraiter($type)['fiches_entreprise'])->toBe(['total' => 2, 'coupee' => false, 'lignes' => [['id' => $this->entreprise, 'nom' => 'Exemple SAS'], ['id' => $canaux, 'nom' => 'Canaux SARL']]])
         ->and(DB::table('companies')->where('id', $this->entreprise)->value('phone'))->toBe($numero);
 })->with(['erasure', 'opposition'])->with(['mobile' => OSN_MOBILE, 'fixe' => OSN_FIXE]);
 
+/** La recherche des fiches entreprise échoue, elle seule. */
+function osnPanneDeLaListe(): void
+{
+    DB::connection()->beforeExecuting(function (string $sql): void {
+        if (str_contains($sql, '"denomination", "phone", "signals" from "companies"')) {
+            expect(DB::transactionLevel())->toBe(1); // celle de l'essai seule : l'opposition est déjà validée
+            throw new QueryException('pgsql', $sql, [], new PDOException('erreur simulée ' . OSN_IDA));
+        }
+    });
+}
+
+test('la recherche des fiches échoue : la demande se clôt quand même, l’opposition reste, et l’écran saura que rien n’a été cherché', function (string $type) {
+    B::contact($this->ws, $this->entreprise, ['first_name' => 'Ida', 'email' => OSN_IDA, 'phone' => OSN_MOBILE]);
+    osnPanneDeLaListe();
+    $bilan = osnTraiter($type);
+    $demande = DB::table('rgpd_requests')->first();
+    expect($bilan)->toHaveKey('fiches_entreprise')->and($bilan['fiches_entreprise'])->toBeNull()
+        ->and($demande->status)->toBe('done')
+        ->and(json_decode($demande->metadata, true)['result'])->toHaveKey('fiches_entreprise')
+        ->and(osnOppose(OSN_MOBILE))->toBeTrue();
+})->with(['erasure', 'opposition']);
+
+test('dernier propriétaire : l’opposition est validée avant la recherche ; en panne ou non, elle reste, et la demande reste à traiter', function (bool $panne) {
+    $seul = B::compte($this->ws);
+    B::contact($this->ws, $this->entreprise, ['first_name' => 'Ida', 'email' => $seul->email, 'phone' => OSN_MOBILE]);
+    DB::table('companies')->where('id', $this->entreprise)->update(['phone' => OSN_MOBILE]);
+    $panne && osnPanneDeLaListe();
+    test()->actingAs($seul);
+    $id = DB::table('rgpd_requests')->insertGetId(['workspace_id' => $this->ws, 'type' => 'erasure', 'status' => 'pending', 'subject_email' => $seul->email, 'requested_at' => now(), 'metadata' => '{}']);
+    $rendu = B::sousRls(fn () => test()->postJson("/api/v1/rgpd/requests/{$id}/process"))->assertStatus(422)->assertJsonPath('prospection_arretee', true);
+    expect($rendu->json())->toHaveKey('fiches_entreprise')->and($rendu->json('fiches_entreprise.total'))->toBe($panne ? null : 1)
+        ->and($rendu->getContent() . DB::table('rgpd_requests')->where('id', $id)->value('metadata'))->not->toContain(substr(OSN_MOBILE, 3))
+        ->and(osnOppose(OSN_MOBILE))->toBeTrue()
+        ->and(DB::table('rgpd_requests')->where('id', $id)->value('status'))->toBe('pending');
+})->with([false, true]);
+
+test('second effacement : les numéros, déjà mis à l’écart, sont encore retrouvés ; la liste est la même', function (bool $transmise) {
+    DB::table('companies')->where('id', $this->entreprise)->update(['phone' => OSN_MOBILE]);
+    $transmise ? osnTransmettre('Ida Exemple', OSN_IDA, OSN_MOBILE) : B::contact($this->ws, $this->entreprise, ['first_name' => 'Ida', 'email' => OSN_IDA, 'phone' => OSN_MOBILE]);
+    expect([osnTraiter('erasure')['fiches_entreprise']['total'], osnTraiter('erasure')['fiches_entreprise']['total']])->toBe([1, 1]);
+})->with(['connue par une fiche' => false, 'connue par une transmission' => true]);
+
+test('un numéro porté par beaucoup d’entreprises : la lecture est bornée en base et l’écran sait qu’il en manque', function () {
+    B::contact($this->ws, $this->entreprise, ['first_name' => 'Ida', 'email' => OSN_IDA, 'phone' => OSN_FIXE]);
+    B::dans($this->ws, fn () => DB::insert("INSERT INTO companies (workspace_id, siren, denomination, phone, discovery_source, legal_basis) SELECT ?, (500000000 + g)::text, 'Groupe ' || g, ?, 'test', 'legitimate_interest_b2b' FROM generate_series(1, 210) g", [$this->ws, OSN_FIXE]));
+    $liste = osnTraiter('opposition')['fiches_entreprise'];
+    expect($liste['lignes'])->toHaveCount(50)->and($liste['coupee'])->toBeTrue();
+});
+
+test('dossier d’accès : le nom des entreprises qui partagent son numéro n’en sort pas', function () {
+    B::contact($this->ws, $this->entreprise, ['first_name' => 'Ida', 'email' => OSN_IDA, 'phone' => OSN_FIXE]);
+    DB::table('companies')->where('id', $this->entreprise)->update(['phone' => OSN_FIXE]);
+    B::fiche($this->ws, ['siren' => '223456785', 'denomination' => 'Voisine du palier SARL', 'phone' => OSN_FIXE]);
+    expect(osnTraiter('opposition')['fiches_entreprise']['total'])->toBe(2);
+    DB::update("UPDATE rgpd_requests SET metadata = metadata || jsonb_build_object('opposition', metadata -> 'result')");
+    $acces = DB::table('rgpd_requests')->insertGetId(['workspace_id' => $this->ws, 'type' => 'access', 'status' => 'pending', 'subject_email' => OSN_IDA, 'requested_at' => now(), 'metadata' => '{}']);
+    $dossier = (string) B::sousRls(fn () => B::dans($this->ws, function () use ($acces): ?string {
+        $service = app(GdprPortabilityService::class);
+
+        return $service->retrieve((string) $service->export(OSN_IDA, RgpdRequest::query()->findOrFail($acces))['token']);
+    }));
+    expect($dossier)->toContain('opt_out_scopes')->not->toContain('Voisine du palier')->not->toContain('fiches_entreprise');
+});
+
 test('aucune fiche entreprise ne porte son numéro : la liste est vide', function (string $type) {
     B::contact($this->ws, $this->entreprise, ['first_name' => 'Ida', 'email' => OSN_IDA, 'phone' => OSN_MOBILE]);
-    expect(osnTraiter($type)['fiches_entreprise'])->toBe(['total' => 0, 'lignes' => []]);
+    expect(osnTraiter($type)['fiches_entreprise'])->toBe(['total' => 0, 'coupee' => false, 'lignes' => []]);
 })->with(['erasure', 'opposition']);
 
 test('deux espaces : seules les fiches de l’espace de la demande sont dites', function (string $type) {
@@ -246,6 +381,18 @@ test('propositions : un numéro opposé n’est plus montré, proposé ou en pla
         ->toBe([[$libre, null, ['proposee']], [null, $libre, ['actuelle']]])
         ->and(json_encode($lignes))->not->toContain(substr($numero, 3));
 })->with(['mobile' => OSN_MOBILE, 'fixe' => OSN_FIXE]);
+
+test('propositions : un champ à deux numéros est caché si l’un des deux est refusé ; une entreprise opposée par son seul SIREN aussi', function () {
+    $marque = ['metadata' => json_encode(['telephone_ecarte_le' => '2026-12-01'])];
+    B::contact($this->ws, $this->entreprise, ['first_name' => 'Ida', 'phone' => OSN_FIXE] + $marque);
+    $opposee = B::fiche($this->ws, ['siren' => '223456781']);
+    $libre = B::fiche($this->ws, ['siren' => '323456788']);
+    B::dans($this->ws, fn () => app(RegistreOppositionManuel::class)->inscrire($this->ws, 'organisation', '223456781', 'essai', 'essai'));
+    foreach ([$this->entreprise => '01 00 00 00 99 / 01 00 00 00 20', $opposee => '+33100000098', $libre => '+33100000097'] as $fiche => $numero) {
+        DB::table('propositions_champs')->insert(['workspace_id' => $this->ws, 'entite' => 'entreprise', 'entite_id' => $fiche, 'champ' => 'phone', 'valeur_proposee' => $numero, 'origine' => 'apporteur', 'created_at' => now(), 'updated_at' => now()]);
+    }
+    expect(array_column(osnPropositions(), 'valeur_proposee'))->toBe([null, null, '+33100000097']);
+});
 
 test('propositions : clé d’empreinte absente, on ne sait pas : aucun numéro n’est montré, la ville l’est', function () {
     DB::table('companies')->where('id', $this->entreprise)->update(['phone' => OSN_FIXE, 'city' => 'Lyon']);

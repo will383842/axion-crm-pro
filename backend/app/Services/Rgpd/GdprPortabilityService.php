@@ -377,6 +377,11 @@ class GdprPortabilityService
             || in_array(DonneesDeTiers::CONTENU_MASQUE, array_column($data['activities'], 'content'), true);
         $data['rgpd_requests'] = array_map(static function (stdClass $l) use ($email, $reserve, $demande, &$retenus): array {
             $metadata = array_diff_key((array) json_decode((string) $l->metadata, true), ['designations' => 1]);
+            foreach (['result', 'opposition'] as $bloc) { // des entreprises qui partagent son numéro : rien d'elle
+                if (is_array($metadata[$bloc] ?? null)) {
+                    unset($metadata[$bloc]['fiches_entreprise']);
+                }
+            }
             if ($reserve) {
                 $bilan = (int) $l->id === $demande?->id ? array_intersect_key($metadata, ['result' => 1]) : [];
                 $retenus += (int) (count($metadata) > count($bilan));

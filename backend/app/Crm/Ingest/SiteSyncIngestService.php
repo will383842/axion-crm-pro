@@ -2,16 +2,13 @@
 
 namespace App\Crm\Ingest;
 
-use App\Crm\Doublons\FichesVues;
-use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Referentiels\Classement;
 use App\Crm\Relations\PromotionRelation;
 use App\Crm\Rgpd\MiseAEcart;
-use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Crm\Taxonomy;
-use App\Services\Rgpd\GdprErasureService;
+use App\Jobs\FermerNumerosJob;
 use App\Support\WorkspaceContext;
 use Database\Seeders\GovernedTagsSeeder;
 use Illuminate\Support\Facades\DB;
@@ -57,7 +54,6 @@ final class SiteSyncIngestService
         private readonly DossierClientIngest $dossiers,
         private readonly LimiteOrigines $limiteOrigines,
         private readonly EcartsReseauApporteur $ecartsReseau,
-        private readonly GdprErasureService $oppositions,
     ) {}
 
     public function ingest(SiteSyncEvent $event): IngestOutcome
@@ -98,14 +94,18 @@ final class SiteSyncIngestService
 
         $workspaceId = $this->resolveWorkspaceId($universe);
 
-        // Créées hors de la transaction : annulée par un interblocage, une opposition est rejouée entière sans oublier une fiche déjà vue.
-        [$vues, $transmissions] = [new FichesVues, new TransmissionsDuDemandeur(opposition: true)];
-        $geste = fn (): IngestOutcome => WorkspaceContext::run(
-            $workspaceId,
-            fn (): IngestOutcome => DB::transaction(fn (): IngestOutcome => $this->apply($event, $universe, $workspaceId, $vues, $transmissions)),
-        );
+        $opposee = $this->adresseOpposee($event, $universe);
+        $opposee === null || EmpreinteTelephone::exigerCle(); // absente, aucun numéro ne se fermerait : l'erreur remonte, rien n'est écrit, le site renverra
 
-        return $this->adresseOpposee($event, $universe) === null ? $geste() : VerrousContacts::rejouer($geste);
+        $resultat = WorkspaceContext::run(
+            $workspaceId,
+            fn (): IngestOutcome => DB::transaction(fn (): IngestOutcome => $this->apply($event, $universe, $workspaceId)),
+        );
+        // L'adresse est opposée et validée. Ses numéros se ferment dans une tâche : leur recherche est trop longue pour la réponse. Un message déjà reçu la
+        // redemande aussi : si la file ne l'a pas prise, l'erreur remonte, le site renvoie, et rien n'est perdu.
+        $opposee === null || dispatch((new FermerNumerosJob($opposee))->pourEspace($workspaceId));
+
+        return $resultat;
     }
 
     /**
@@ -143,7 +143,7 @@ final class SiteSyncIngestService
         }
     }
 
-    private function apply(SiteSyncEvent $event, string $universe, string $workspaceId, FichesVues $vues, TransmissionsDuDemandeur $transmissions): IngestOutcome
+    private function apply(SiteSyncEvent $event, string $universe, string $workspaceId): IngestOutcome
     {
         $activityRef = 'site:event:' . $event->eventId;
 
@@ -163,21 +163,6 @@ final class SiteSyncIngestService
             );
         }
 
-        // Les numéros d'abord : ce geste prend ses verrous (décisions, adresse, fiches) avant toute autre écriture, comme à la console.
-        $opposee = $this->adresseOpposee($event, $universe);
-        if ($opposee !== null) {
-            EmpreinteTelephone::exigerCle(); // absente : l'erreur remonte, rien n'est écrit, le site renverra
-            $this->oppositions->opposerDepuisLeSite($opposee, $vues, $transmissions);
-        }
-        $resultat = $this->appliquer($event, $universe, $workspaceId, $activityRef);
-        // L'adresse est maintenant au registre : ses transmissions en attente sont refusées, sans attendre que quelqu'un essaie de les valider.
-        $opposee === null || $transmissions->refuserEnFile();
-
-        return $resultat;
-    }
-
-    private function appliquer(SiteSyncEvent $event, string $universe, string $workspaceId, string $activityRef): IngestOutcome
-    {
         // Contrat v3 : une charge qui porte des `origines` et qui ne peut pas les
         // écrire (migration absente, branche « personnes » fermée, type
         // d'événement hors « personnes ») n'est JAMAIS acquittée : 503, aucune

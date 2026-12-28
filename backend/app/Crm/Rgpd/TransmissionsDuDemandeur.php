@@ -568,19 +568,25 @@ final class TransmissionsDuDemandeur
     }
 
     /**
-     * Ses transmissions encore en file, relevées par {@see self::relever()}, sont refusées tout de suite, exactement comme le ferait un essai de validation
-     * ({@see AppliquerEnrichissement::ecarter()}) : l'écran « À valider » ne les montre plus, la ligne reste. Une ligne douteuse attend un humain. À appeler
-     * une fois l'adresse opposée, dans la même transaction et sous les mêmes verrous. Rejouable.
+     * Ses transmissions encore en file, relevées par {@see self::relever()}, sont mises de côté : opposées, donc plus montrées ni validables, et GARDÉES
+     * ENTIÈRES. Une ligne douteuse attend un humain. Dans la transaction de l'opposition, sous ses verrous. Rejouable.
+     *
+     * Le carnet est fermé, comme à tout refus ({@see ReseauEnrichissementIngest::carnetOppose()}). Sauf si la ligne en file d'un autre nom, ou d'on ne sait qui,
+     * s'y trouve : la fermeture la refuserait aussi. Le carnet n'est alors fermé qu'à elle, à son nom, par la même marque que pour un effacement.
      */
-    public function refuserEnFile(): void
+    public function mettreDeCote(): void
     {
-        foreach ($this->releves as $espace => $releve) {
+        foreach (array_filter($this->releves, static fn (array $r): bool => $r['siennes'] !== []) as $espace => $releve) {
             WorkspaceContext::run((string) $espace, static function () use ($espace, $releve): void {
+                $enFile = static fn (): Builder => DB::table('reseau_enrichissements')->where('workspace_id', $espace)->whereIn('statut', self::EN_FILE);
+                $siennes = array_column($releve['siennes'], 'id');
                 foreach ($releve['siennes'] as $s) {
-                    // Relue : la précédente a pu fermer tout le carnet.
-                    if (DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $s['id'])->whereIn('statut', self::EN_FILE)->exists()) {
-                        app(AppliquerEnrichissement::class)->ecarter((string) $espace, $s['id'], $s['charge']['carnet_ref'] ?? null);
-                    }
+                    $carnet = is_string($s['charge']['carnet_ref'] ?? null) ? $s['charge']['carnet_ref'] : null;
+                    $partage = $carnet !== null && $enFile()->whereNotIn('id', $siennes)->whereRaw("charge->>'carnet_ref' = ?", [$carnet])->whereRaw("jsonb_typeof(charge->'personne') = 'object'")->exists();
+                    $marque = json_encode([self::MARQUE => ['le' => now()->toDateString(), 'motif' => 'opposition', 'versions' => array_keys($s['versions'])]], JSON_THROW_ON_ERROR);
+                    $enFile()->where('id', $s['id'])->update(['statut' => 'opposee', 'updated_at' => now()]
+                        + ($carnet === null ? [] : ['lot_id' => $partage ? ReseauEnrichissementIngest::empreinteEffacement($carnet) : ReseauEnrichissementIngest::empreinteCarnet($carnet)])
+                        + ($partage ? ['charge' => DB::raw('charge || ' . DB::getPdo()->quote($marque) . '::jsonb')] : []));
                 }
             });
         }

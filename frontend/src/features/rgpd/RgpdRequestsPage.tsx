@@ -237,6 +237,7 @@ export function RgpdRequestsPage() {
     onError: (e, id) => {
       if ((e as { response?: { data?: { prospection_arretee?: boolean } } }).response?.data?.prospection_arretee === true) {
         toast.warning(messageApiLisible(e), { duration: 15_000 });
+        setSurFiches(fichesDuBilan((e as { response?: { data?: unknown } }).response?.data));
         fermerTraitement(id);
         void qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
         return;
@@ -314,7 +315,7 @@ export function RgpdRequestsPage() {
       </div>
 
       <div role="status" className={aVerifier.total > 0 ? 'mb-4' : undefined}><LignesAVerifier {...aVerifier} /></div>
-      <div role="status" className={surFiches.total > 0 ? 'mb-4' : undefined}><NumeroSurFiches {...surFiches} /></div>
+      <div role="status" className="mb-4 empty:mb-0"><NumeroSurFiches {...surFiches} /></div>
       {list.isRefetchError ? (
         <div role="alert" className="mb-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
           La liste n’a pas pu être relue : ce qui est affiché peut dater d’avant. <Button size="sm" variant="secondary" onClick={() => void list.refetch()}>Relire les demandes</Button>

@@ -329,17 +329,22 @@ class GdprErasureService
             Log::warning('rgpd.transmissions_a_verifier', ['transmissions' => $aVerifier, 'motif' => $reason]);
         }
 
+        // Deux personnes étaient connues à cette adresse et une transmission y a disparu : celle qui reste est peut-être à l'autre. Un humain la verra.
+        $traces['autre_nom'] || $transmissions->mettreDeCote();
+
         return ['adresses_liees' => count($adresses), 'transmissions_a_verifier' => $aVerifier, 'telephones' => $telephones];
     }
 
     /**
-     * Opposition GÉNÉRALE reçue du site : {@see self::opposerAuTelephone()}, avec la source « demande du site », donc rien ne repart vers lui.
-     * EN PREMIER dans la transaction de l'appelant (les verrous), qui la rejoue avec les mêmes `$vues` et `$transmissions`. Aucun
-     * opérateur ne regarde : ce qui reste à vérifier est compté au journal.
+     * Opposition GÉNÉRALE reçue du site, son adresse déjà inscrite : {@see self::opposerAuTelephone()}, avec la source « demande du site », donc rien ne repart
+     * vers lui. Rejouable, et rejoué ici si la base l'annule pour un interblocage. Aucun opérateur ne regarde : ce qui reste à vérifier est compté au journal.
      */
-    public function opposerDepuisLeSite(string $email, FichesVues $vues, TransmissionsDuDemandeur $transmissions): void
+    public function opposerDepuisLeSite(string $email): void
     {
-        $this->opposerAuTelephone($email, OppositionSortante::SOURCE_DEMANDE_SITE, 'gdpr_art21', $vues, $transmissions);
+        [$vues, $transmissions] = [new FichesVues, new TransmissionsDuDemandeur(opposition: true)];
+        VerrousContacts::rejouer(fn () => DB::transaction(function () use ($email, $vues, $transmissions): void {
+            $this->opposerAuTelephone($email, OppositionSortante::SOURCE_DEMANDE_SITE, 'gdpr_art21', $vues, $transmissions);
+        }));
     }
 
     /**

@@ -39,9 +39,28 @@ describe('Fiches entreprise qui portent encore un numéro de la personne', () =>
     expect(screen.getByText(/Numéro présent au traitement sur/)).toBeInTheDocument();
   });
 
-  it('liste coupée : le reste est compté ; liste vide : rien', async () => {
-    await renderScreen(<><NumeroSurFiches total={3} lignes={[{ id: 41, nom: 'Exemple SAS' }]} /><NumeroSurFiches total={0} lignes={[]} /></>, OPTIONS);
-    expect(await screen.findByText('Et 2 de plus, non listées ici.')).toBeInTheDocument();
+  const NON_FAITE = 'Fiches entreprise qui portent son numéro : recherche non faite, à vérifier à la main.';
+
+  it.each([
+    ['demande traitée', 200, { request: demande({ status: 'done' }), result: { fiches_entreprise: null } }],
+    ['dernier propriétaire : l’effacement attend, la prospection est arrêtée', 422, { message: 'La prospection est arrêtée.', prospection_arretee: true, fiches_entreprise: null }],
+  ])('recherche en échec, %s : l’écran le dit, jamais « aucune »', async (_titre, status, corps) => {
+    await renderScreen(<RgpdRequestsPage />, { ...OPTIONS, handlers: [DROITS, getJson('/rgpd/requests', { data: [demande()] }), recordPost('/rgpd/requests/5/process', corps, status).handler] });
+    const ouvrir = await screen.findByRole('button', { name: 'Traiter' });
+    await waitFor(() => { expect(ouvrir).toBeEnabled(); });
+    await userEvent.click(ouvrir);
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Marquer comme traitée' }));
+    expect(await screen.findByText(NON_FAITE)).toBeInTheDocument();
+  });
+
+  it('demande déjà traitée, recherche en échec : la liste le dit aussi ; une demande d’avant cette recherche ne dit rien', async () => {
+    await renderScreen(<RgpdRequestsPage />, { ...OPTIONS, handlers: [DROITS, getJson('/rgpd/requests', { data: [demande({ status: 'done', metadata: { result: { fiches_entreprise: null } } }), demande({ id: 6, status: 'done', metadata: { result: {} } })] })] });
+    expect(await screen.findAllByText(NON_FAITE)).toHaveLength(1);
+  });
+
+  it('liste coupée : dit qu’il y en a d’autres ; liste vide : rien', async () => {
+    await renderScreen(<><NumeroSurFiches total={1} coupee lignes={[{ id: 41, nom: 'Exemple SAS' }]} /><NumeroSurFiches total={0} lignes={[]} /></>, OPTIONS);
+    expect(await screen.findByText(/Il y en a d’autres, non listées ici/)).toBeInTheDocument();
     expect(screen.getAllByRole('note')).toHaveLength(1);
   });
 });

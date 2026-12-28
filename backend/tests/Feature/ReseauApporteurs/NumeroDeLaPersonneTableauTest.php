@@ -464,6 +464,13 @@ test('deux transmissions de Marie, seul nom connu, l’une vidée avant le trait
     expect(nptTraiter($demande, $role)['transmissions_a_verifier'])->toBe(0)->and(DB::table('opt_out')->where('phone', NPT_MARIE)->distinct()->count('scope'))->toBe(2);
 })->with(['propriétaire', 'applicatif']);
 
+/** Une ligne vidée comme le faisait un refus à la validation : depuis le 28/12, l'opposition l'a déjà mise de côté sans la vider, mais des lignes vides restent en base. */
+function nptVider(string $ws, int $id): void
+{
+    $carnet = json_decode(B::lire($ws, 'reseau_enrichissements', ['id' => $id])->charge, true)['carnet_ref'] ?? null;
+    B::dans($ws, fn (): bool => app(AppliquerEnrichissement::class)->ecarter($ws, $id, $carnet));
+}
+
 /** Une opposition connue à l'adresse partagée, sans demande à ce nom dans l'espace courant : rien n'y retient qu'une transmission a disparu. */
 function nptOpposerSansDemande(string $cas, string $role): void
 {
@@ -472,7 +479,7 @@ function nptOpposerSansDemande(string $cas, string $role): void
     if ($cas === 'adresse liée') { // la même personne, transmise à deux adresses : elle s'oppose à l'autre, et ses deux lignes sont vidées
         $lignes = array_map(fn (string $email): int => B::file($ws, [], ['email' => $email, 'telephone' => '+33600000030'] + NPT_ZOE), ['premiere@example.test', NPT_ADRESSE]);
         nptTraiter($deposer($ws, 'premiere@example.test'), $role);
-        $vider = fn () => array_map(fn (int $id) => expect(fn () => app(AppliquerEnrichissement::class)->appliquer($ws, $id, (string) test()->par->id))->toThrow(EnrichissementRefuse::class), $lignes);
+        $vider = fn () => array_map(fn (int $id) => nptVider($ws, $id), $lignes);
         $role === 'applicatif' ? B::sousRls($vider) : $vider();
     } elseif ($cas === 'demande dans un autre espace') {
         $demande = $deposer($autre, NPT_ADRESSE);
@@ -593,7 +600,7 @@ function nptZoeDisparaitDeLAdressePartagee(string $role): void
     $ws = test()->espaces['courant'];
     $lignes = array_map(fn (string $email): int => B::file($ws, [], ['email' => $email, 'telephone' => '+33600000030'] + NPT_ZOE), ['premiere@example.test', NPT_ADRESSE]);
     nptTraiter((int) DB::table('rgpd_requests')->insertGetId(['workspace_id' => $ws, 'type' => 'opposition', 'status' => 'pending', 'subject_email' => 'premiere@example.test', 'requested_at' => now(), 'metadata' => '{}', 'created_at' => now(), 'updated_at' => now()]), $role);
-    $vider = fn () => array_map(fn (int $id) => expect(fn () => app(AppliquerEnrichissement::class)->appliquer($ws, $id, (string) test()->par->id))->toThrow(EnrichissementRefuse::class), $lignes);
+    $vider = fn () => array_map(fn (int $id) => nptVider($ws, $id), $lignes);
     $role === 'applicatif' ? B::sousRls($vider) : $vider();
 }
 

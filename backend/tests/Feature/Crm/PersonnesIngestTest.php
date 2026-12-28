@@ -505,7 +505,7 @@ test('L4-C relecture — une opposition générale d’un ABONNÉ le désabonne 
         ->and(DB::table('opt_out')->pluck('scope')->all())->toBe(['business']);
 });
 
-test('L4-C relecture — drapeau FERMÉ : un formulaire avec SIREN n’émet AUCUNE requête sur personnes ni abonnements, et une opposition business n’y ÉCRIT rien', function () {
+test('L4-C relecture — drapeau FERMÉ : un formulaire avec SIREN et une opposition business n’émettent AUCUNE requête sur personnes ni abonnements', function () {
     // La fenêtre de déploiement : le nouveau code tourne AVANT `migrate`.
     config(['crm.ingest.personnes_enabled' => false]);
     Queue::fake(); // le recalcul de la joignabilité tourne dans la file, pas dans l'ingestion : ses lectures ne sont pas celles jugées ici
@@ -521,14 +521,12 @@ test('L4-C relecture — drapeau FERMÉ : un formulaire avec SIREN n’émet AUC
         'person' => ['first_name' => 'Jean', 'last_name' => 'ZZ TEST'],
         'company' => ['siren' => '900000405', 'name' => 'ZZ TEST SAS'],
     ]))->assertOk()->assertJsonPath('result.status', 'created');
-    $touchees = static fn (array $sql): array => array_values(array_filter($sql, static fn (string $s): bool => str_contains($s, 'personnes') || str_contains($s, 'abonnements')));
-    expect($requetes)->not->toBeEmpty()->and($touchees($requetes))->toBe([]);
-
-    // Une opposition générale ferme aussi les numéros de la personne (28/12) : elle les LIT, y compris dans `personnes`, comme le même geste à la console.
-    $requetes = [];
     l4cPost(l4cEvent('opt_out', '2026-09-04T10:00:00Z', ['subject_ref' => 'site:opt_out:l4c-ferme']))->assertOk();
+
+    $touchees = array_filter($requetes, static fn (string $sql): bool => str_contains($sql, 'personnes') || str_contains($sql, 'abonnements'));
+
     expect($requetes)->not->toBeEmpty()
-        ->and(array_values(array_filter($touchees($requetes), static fn (string $s): bool => preg_match('/^\s*(insert|update|delete)\b/i', $s) === 1)))->toBe([]);
+        ->and(array_values($touchees))->toBe([]);
 });
 
 test('L4-C relecture — base légale : format actuel → consent ; adresse pro inscrite à la demande du guide → intérêt légitime B2B, sans date de consentement inventée', function () {

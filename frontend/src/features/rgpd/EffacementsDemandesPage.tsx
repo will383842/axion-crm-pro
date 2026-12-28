@@ -206,7 +206,7 @@ export function EffacementsDemandesPage() {
         <p className="mt-1 text-xs text-slate-500">« Ouverte » = à traiter + en cours. « Traitée » = traitée + rejetée + expirée.</p>
       </div>
       <div role="status" className={transmis.total > 0 ? 'mb-4' : undefined}><LignesAVerifier {...transmis} /></div>
-      <div role="status" className={surFiches.total > 0 ? 'mb-4' : undefined}><NumeroSurFiches {...surFiches} /></div>
+      <div role="status" className="mb-4 empty:mb-0"><NumeroSurFiches {...surFiches} /></div>
       {aVerifier !== null && (
         <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
           <span>La réponse du serveur s’est perdue : nous ne savons pas si la demande {reference(aVerifier)} a été traitée. Vérifiez son statut dans « Toutes » avant de recommencer.{q.isRefetchError ? ' La liste n’a pas pu être relue.' : ''}</span>

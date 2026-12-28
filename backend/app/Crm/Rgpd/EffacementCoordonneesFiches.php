@@ -67,8 +67,11 @@ final class EffacementCoordonneesFiches
     /** Empreinte du nom d'une fiche personne, NON salée : comparée dans la même requête, jamais stockée. */
     public const CLE_NOM = "encode(digest(normalize_name(coalesce(first_name, '') || '_' || last_name), 'sha256'), 'hex')";
 
-    /** Au-delà, un numéro partagé par tant d'entreprises n'est plus une liste à relire : le total le dit. */
+    /** Au-delà, un numéro partagé par tant d'entreprises n'est plus une liste à relire : `coupee` le dit. */
     private const ENTREPRISES_MAX = 50;
+
+    /** Lues en base, au plus : les entreprises de ses fiches y sont aussi, et ne portent pas toutes le numéro. */
+    private const ENTREPRISES_LUES = 200;
 
     /**
      * Prédicat des deux index partiels des canaux. `jsonb_exists` et non
@@ -459,10 +462,10 @@ final class EffacementCoordonneesFiches
 
     /**
      * Les fiches ENTREPRISE de cet espace (hors corbeille) qui portent encore l'un de ces numéros, standard compris : c'est un humain qui décide de le
-     * retirer. Le numéro lui-même n'est pas rendu.
+     * retirer. Le numéro lui-même n'est pas rendu. `coupee` : il y en a d'autres. À appeler HORS de la transaction d'une opposition : la recherche peut échouer.
      *
      * @param  list<string>  $telephones  tous ceux de la personne
-     * @return array{total: int, lignes: list<array{id: int, nom: ?string}>}
+     * @return array{total: int, coupee: bool, lignes: list<array{id: int, nom: ?string}>}
      */
     public static function entreprisesAuxNumeros(string $email, array $telephones, string $espace): array
     {
@@ -470,15 +473,16 @@ final class EffacementCoordonneesFiches
         $variantes = self::variantes(self::numeroParNumero($telephones));
         $cherchees = array_values(array_unique([...$variantes, ...self::variantes($telephones)]));
         if ($variantes === []) {
-            return ['total' => 0, 'lignes' => []];
+            return ['total' => 0, 'coupee' => false, 'lignes' => []];
         }
-        $lignes = WorkspaceContext::run($espace, static function () use ($email, $variantes, $cherchees, $espace): array {
+        [$lues, $lignes] = WorkspaceContext::run($espace, static function () use ($email, $variantes, $cherchees, $espace): array {
             // Une seule lecture ; UNION et non OR : chaque recherche garde son index. Les entreprises de ses fiches sont relues numéro par numéro.
             $ids = self::fichesAuNumero($cherchees, $espace)->select('id')->union(self::fichesAuxCanaux([], $cherchees, $espace)->select('id'));
             $siennes = self::contactsDeLaPersonne($email, null, $espace);
             $siennes === null || $ids->union($siennes->select('company_id'));
             $lignes = [];
-            foreach (DB::table('companies')->where('workspace_id', $espace)->whereNull('deleted_at')->whereIn('id', $ids)->orderBy('id')->get(['id', 'denomination', 'phone', 'signals']) as $f) {
+            $fiches = DB::table('companies')->where('workspace_id', $espace)->whereNull('deleted_at')->whereIn('id', $ids)->orderBy('id')->limit(self::ENTREPRISES_LUES)->get(['id', 'denomination', 'phone', 'signals']);
+            foreach ($fiches as $f) {
                 $canaux = json_decode((string) $f->signals, true)['contact_channels']['phones'] ?? [];
                 foreach (array_filter([$f->phone, ...(is_array($canaux) ? $canaux : [])], is_string(...)) as $champ) {
                     if (self::numerosVises($champ, $variantes) !== []) {
@@ -488,10 +492,10 @@ final class EffacementCoordonneesFiches
                 }
             }
 
-            return $lignes;
+            return [$fiches->count(), $lignes];
         });
 
-        return ['total' => count($lignes), 'lignes' => array_slice($lignes, 0, self::ENTREPRISES_MAX)];
+        return ['total' => count($lignes), 'coupee' => $lues === self::ENTREPRISES_LUES || count($lignes) > self::ENTREPRISES_MAX, 'lignes' => array_slice($lignes, 0, self::ENTREPRISES_MAX)];
     }
 
     /**

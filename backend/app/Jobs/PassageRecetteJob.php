@@ -287,9 +287,10 @@ class PassageRecetteJob implements ShouldQueue
                             $interrompu = $interrompu || self::interrompu($espace, $passage);
 
                             // Jugé après l'attente du rythme, que SIGTERM écourte : la requête suivante ne part pas.
+                            // File dédiée seulement : ailleurs, `shouldQuit` vient aussi d'une réduction du nombre d'exécuteurs.
                             return match (true) {
                                 $interrompu => self::INTERRUPTION,
-                                (bool) app('queue.worker')->shouldQuit => self::ARRET_SERVEUR,
+                                $this->queue === 'scrape:sites' && (bool) app('queue.worker')->shouldQuit => self::ARRET_SERVEUR,
                                 default => $avantRequete(),
                             };
                         },

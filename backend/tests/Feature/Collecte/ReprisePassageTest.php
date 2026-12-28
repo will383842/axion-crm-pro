@@ -105,9 +105,9 @@ function rprFauxSite(array $fiches, array $codes = [], int $parPage = 50, ?Closu
 }
 
 /** Joue le job une fois et rend la ligne du passage, compteurs décodés. */
-function rprJouer(string $ws, string $site, string $passage): stdClass
+function rprJouer(string $ws, string $site, string $passage, ?string $file = null): stdClass
 {
-    (new PassageRecetteJob($site, $passage, 'ecran'))->pourEspace($ws)->handle();
+    (new PassageRecetteJob($site, $passage, 'ecran'))->pourEspace($ws)->onQueue($file)->handle();
     WorkspaceContext::set($ws);
     $p = DB::table('collecte_passages')->where('id', $passage)->first();
     $p->c = json_decode($p->compteurs, true);
@@ -449,7 +449,7 @@ it('arrêt du serveur en pleine lecture : plus aucune requête, pause avec repè
             app('queue.worker')->shouldQuit = true; // ce que fait l'exécuteur à la réception de SIGTERM
         }
     });
-    $p = rprJouer($ws, $site, $id);
+    $p = rprJouer($ws, $site, $id, 'scrape:sites');
     expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('arret_serveur')->and($p->c['fiches'])->toBe(4)
         ->and(isset($lues['/fiche/5']))->toBeFalse()->and($p->c['reprise_position'])->toBe(4);
 
@@ -472,10 +472,23 @@ it('arrêt du serveur pendant la relecture des fiches manquantes : pause, pas «
             app('queue.worker')->shouldQuit = true;
         }
     });
-    $p = rprJouer($ws, $site, rprPassage($ws, $site));
+    $p = rprJouer($ws, $site, rprPassage($ws, $site), 'scrape:sites');
     app('queue.worker')->shouldQuit = false;
 
     expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('arret_serveur')->and($p->c['presence_complete'])->toBe(0);
+});
+
+it('hors file dédiée, un exécuteur qui se retire ne coupe pas la lecture : « réussi »', function () {
+    [$ws, $site, $id] = rprSite();
+    rprFauxSite(range(1, 10), avant: static function (string $chemin): void {
+        if ($chemin === '/fiche/4') {
+            app('queue.worker')->shouldQuit = true; // réduction du nombre d'exécuteurs de la file commune
+        }
+    });
+    $p = rprJouer($ws, $site, $id);
+    app('queue.worker')->shouldQuit = false;
+
+    expect($p->issue)->toBe('reussi')->and($p->c['fiches'])->toBe(10);
 });
 
 it('les passages planifiés et les reprises après arrêt partent sur scrape:sites, jamais sur la file commune', function () {

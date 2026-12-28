@@ -75,6 +75,7 @@ function fichiersDeProduction(): array
         '.github/workflows/diag-website-status.yml',
         '.github/workflows/deploy-direct-ssh.yml',
         '.github/workflows/collecte-reglages.yml',
+        '.github/workflows/liaison-reglages.yml',
         'infra/scripts/configure-prod-env.sh',
         'infra/scripts/setup-hetzner-cpx22.sh',
 

@@ -18,6 +18,7 @@ use App\Http\Middleware\TrimStringsSaufImportOpposition;
 use App\Services\Auth\AuthService;
 use App\Support\DelaiRequeteSql;
 use App\Support\Pannes\RapportPanne;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Application;
@@ -28,6 +29,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Spatie\Permission\Exceptions\UnauthorizedException;
 use Spatie\Permission\Middleware\PermissionMiddleware;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 $application = Application::configure(basePath: dirname(__DIR__))
@@ -75,6 +77,11 @@ $application = Application::configure(basePath: dirname(__DIR__))
         // requetes portant la meme adresse, le seau etait COMMUN : un attaquant
         // epuisait le quota et verrouillait les utilisateurs legitimes, sans
         // etre lui-meme limite. La garde comptait, mais pas ce qu'il fallait.
+        //
+        // Caddy pose directement l'adresse du visiteur dans
+        // `REMOTE_ADDR` (`env REMOTE_ADDR {client_ip}`) ; le schema vient de
+        // `HTTPS`, l'hote de l'en-tete `Host`. Les en-tetes `X-Forwarded-*` ne sont
+        // donc lus que pour un appel venu du reseau interne.
         //
         // On ne fait confiance qu'au reseau Docker : le conteneur n'est
         // joignable QUE par Caddy, qui est desormais seul a fixer l'IP reelle a
@@ -189,6 +196,16 @@ $application = Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn ($request, $e) => $request->is('api/*') || $request->expectsJson(),
         );
+
+        // (B bis) HORS /api, SANS SESSION, UN NAVIGATEUR REÇOIT 403 : l'écran de connexion est porté par le SPA (cf. (A)).
+        // Les requêtes JSON gardent leur 401.
+        $exceptions->render(function (AuthenticationException $e, Request $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return null;
+            }
+
+            return app(ExceptionHandler::class)->render($request, new AccessDeniedHttpException);
+        });
 
         // (F) DIAGNOSTIC — un 419 sur la CONNEXION (jeton CSRF absent ou périmé,
         // session non transmise) n'atteint jamais le contrôleur : sans cette

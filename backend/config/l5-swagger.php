@@ -1,5 +1,11 @@
 <?php
 
+use App\Http\Middleware\DocumentationReservee;
+use App\Http\Middleware\SetCurrentWorkspace;
+
+// Session, espace courant (les rôles s'y lisent), puis la garde de la documentation.
+$reservee = ['web', SetCurrentWorkspace::class, DocumentationReservee::class];
+
 return [
     'default' => 'default',
     'documentations' => [
@@ -20,9 +26,9 @@ return [
             'docs' => 'docs.json',
             'oauth2_callback' => 'api/oauth2-callback',
             'middleware' => [
-                'api' => [],
-                'asset' => [],
-                'docs' => [],
+                'api' => $reservee,
+                'asset' => $reservee,
+                'docs' => $reservee,
                 'oauth2_callback' => [],
             ],
             'group_options' => [],

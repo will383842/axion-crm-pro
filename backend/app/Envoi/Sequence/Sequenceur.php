@@ -5,6 +5,7 @@ namespace App\Envoi\Sequence;
 use App\Crm\Campagnes\EligibiliteAdresse;
 use App\Crm\Campagnes\Segments;
 use App\Crm\Emails\QualificationEmail;
+use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Envoi\Campagnes\AppartenanceCible;
 use App\Envoi\Campagnes\RepliGenerique;
 use App\Envoi\Chiffrement\CoffreClesPersonnes;
@@ -608,6 +609,11 @@ final class Sequenceur
         $verdict = EnvoiAutorise::verifier($demande, $maintenant);
         if (! $verdict->autorise()) {
             $motif = (string) $verdict->refus;
+            // Un espace tiers n'apprend pas qu'une personne est apporteur, pas même par le code gardé en base. Pas « opposition » : ce
+            // motif-là fermerait aussi l'entreprise.
+            if ($motif === EligibiliteAdresse::HORS_PROSPECTION && ! ApporteursDuDemandeur::lisibleDepuis($ws)) {
+                $motif = RefusSequenceur::ECARTEE;
+            }
             $empreinte = trim((string) $ins->empreinte_adresse);
             // Informée en retard, délai pas encore passé : attente datée, traitée comme l'adresse pas encore vérifiée (plus bas), sans compteur.
             // De même pour un domaine réservé aux clients : l'inscription attend le réglage, elle n'est jamais brûlée.

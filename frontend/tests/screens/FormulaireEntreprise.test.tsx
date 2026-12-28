@@ -1,5 +1,5 @@
 /** A3 — créer et corriger une entreprise à la main. Aucun bouton d'effacement. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -61,5 +61,39 @@ describe('A3 — entreprise à la main', () => {
     await userEvent.click(within(boite).getByRole('button', { name: 'Enregistrer' }));
     expect(await screen.findByRole('button', { name: 'Recharger la fiche' })).toBeVisible();
     expect(within(boite).getByLabelText('Nom')).toHaveValue('ACME SAS');
+  });
+
+  it('saisie en cours : fermer pose la question, et « non » garde la fenêtre', async () => {
+    const question = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await renderScreen(<CompaniesListPage />, { path: '/companies', handlers: [liste] });
+    await userEvent.click(await screen.findByRole('button', { name: 'Nouvelle entreprise' }));
+    await userEvent.type(screen.getByLabelText('SIREN'), '812');
+    await userEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+    expect(question).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('dialog')).toBeVisible();
+    question.mockRestore();
+  });
+
+  it('envoi en cours : la fenêtre reste ouverte et dit pourquoi', async () => {
+    const attente = http.put(apiUrl('/companies/42'), () => new Promise<never>(() => undefined));
+    await renderScreen(<CompanyDetailPage />, { ...fiche, handlers: [getJson('/companies/42', FICHE), attente] });
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }));
+    const boite = screen.getByRole('dialog');
+    await userEvent.type(within(boite).getByLabelText('Nom'), ' SAS');
+    await userEvent.click(within(boite).getByRole('button', { name: 'Enregistrer' }));
+    await userEvent.click(within(boite).getByRole('button', { name: 'Annuler' }));
+    expect(await within(boite).findByRole('status')).toHaveTextContent('cette fenêtre reste ouverte');
+  });
+
+  it('rechargement en échec : un message le dit', async () => {
+    let lectures = 0;
+    const lecture = http.get(apiUrl('/companies/42'), () => (lectures++ === 0 ? HttpResponse.json(FICHE) : HttpResponse.json({}, { status: 500 })));
+    const put = http.put(apiUrl('/companies/42'), () => HttpResponse.json({ message: 'x' }, { status: 409 }));
+    await renderScreen(<CompanyDetailPage />, { ...fiche, handlers: [lecture, put] });
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }));
+    await userEvent.type(screen.getByLabelText('Nom'), ' SAS');
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Recharger la fiche' }));
+    expect(await screen.findByText('La fiche n’a pas pu être rechargée. Réessayez.')).toBeVisible();
   });
 });

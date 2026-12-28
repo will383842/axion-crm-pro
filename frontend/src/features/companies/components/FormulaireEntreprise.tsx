@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
-import { Button, FicheModifieeAilleurs, Modal } from '@/components/ui';
+import { Button, FicheModifieeAilleurs, Modal, useAvantDePerdre, useFermetureRetenue } from '@/components/ui';
 import { api, messageApiLisible } from '@/lib/api';
 
 const CHAMP = 'mt-1 h-9 w-full rounded-lg bg-white px-3 text-sm max-md:text-base text-slate-900 ring-1 ring-slate-200 focus:ring-2 focus:ring-slate-300 focus:outline-none';
@@ -41,26 +41,30 @@ function Creation({ fermer }: { fermer: () => void }) {
   const creer = useMutation({
     mutationFn: async () => (await api.post<{ id: number }>('/companies', { siren: chiffres, ...(nom.trim() ? { denomination: nom.trim() } : {}) })).data,
     onSuccess: ({ id }) => {
+      aPerdre.oublier();
       toast.success('Entreprise créée');
       void qc.invalidateQueries({ queryKey: ['companies'] });
       void navigate({ to: '/companies/$companyId', params: { companyId: String(id) } });
     },
   });
+  const aPerdre = useAvantDePerdre((chiffres !== '' || nom.trim() !== '') && !creer.isSuccess);
+  const retenue = useFermetureRetenue(creer.isPending, aPerdre.garder(fermer), creer.isPaused);
   const pret = /^\d{9}$/.test(chiffres) && !creer.isPending;
   const envoyer = (e: FormEvent) => {
     e.preventDefault();
     if (pret) creer.mutate();
   };
   return (
-    <Modal open onClose={fermer} title="Nouvelle entreprise" description="Le SIREN a 9 chiffres." size="sm">
+    <Modal open onClose={retenue.fermer} title="Nouvelle entreprise" description="Le SIREN a 9 chiffres." size="sm">
       <form className="space-y-3" onSubmit={envoyer}>
         <Saisie nom="SIREN" valeur={siren} onChange={setSiren} max={11} />
         <Saisie nom="Nom" valeur={nom} onChange={setNom} max={255} />
         {creer.isError ? <Refus erreur={creer.error} defaut="La fiche n’a pas été créée. Réessayez." /> : null}
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="secondary" onClick={fermer}>Annuler</Button>
+          <Button type="button" variant="secondary" onClick={retenue.fermer}>Annuler</Button>
           <Button type="submit" disabled={!pret} loading={creer.isPending}>Créer</Button>
         </div>
+        {retenue.avis}
       </form>
     </Modal>
   );
@@ -117,13 +121,15 @@ function Modification({ lue, relue, fermer }: { lue: EntrepriseModifiable; relue
   });
   const conflit = isAxiosError(enregistrer.error) && enregistrer.error.response?.status === 409;
   const rien = Object.keys(changes).length === 0;
+  const aPerdre = useAvantDePerdre(!rien && !enregistrer.isSuccess);
+  const retenue = useFermetureRetenue(enregistrer.isPending, aPerdre.garder(fermer), enregistrer.isPaused);
   const poser = (k: Cle) => (x: string) => setV((a) => ({ ...a, [k]: x }));
   const envoyer = (e: FormEvent) => {
     e.preventDefault();
     if (!rien && !enregistrer.isPending) enregistrer.mutate();
   };
   return (
-    <Modal open onClose={fermer} title="Modifier l’entreprise" size="md">
+    <Modal open onClose={retenue.fermer} title="Modifier l’entreprise" size="md">
       <form className="space-y-3" onSubmit={envoyer}>
         <Saisie nom="Nom" valeur={v.denomination} onChange={poser('denomination')} max={255} />
         <Saisie nom="Site web" valeur={v.website} onChange={poser('website')} max={255} />
@@ -144,10 +150,12 @@ function Modification({ lue, relue, fermer }: { lue: EntrepriseModifiable; relue
         ) : enregistrer.isError ? (
           <Refus erreur={enregistrer.error} defaut="Rien n’a été enregistré. Réessayez." />
         ) : null}
+        {conflit && recharger.isError ? <Refus erreur={null} defaut="La fiche n’a pas pu être rechargée. Réessayez." /> : null}
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="secondary" onClick={fermer}>Annuler</Button>
+          <Button type="button" variant="secondary" onClick={retenue.fermer}>Annuler</Button>
           <Button type="submit" disabled={rien || conflit} loading={enregistrer.isPending}>Enregistrer</Button>
         </div>
+        {retenue.avis}
       </form>
     </Modal>
   );

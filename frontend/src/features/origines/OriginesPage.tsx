@@ -8,6 +8,7 @@
  * maquettes (guides envoyés par mot, +x % vs période précédente, etc.).
  */
 import { useMemo, useState } from 'react';
+import { useEtatListe } from '@/hooks/useEtatListe';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Download } from 'lucide-react';
 import { Link } from '@tanstack/react-router';
@@ -32,15 +33,24 @@ const ONGLETS: Array<{ id: Onglet; label: string }> = [
   { id: 'personnes', label: 'Personnes' },
 ];
 
+const PERMIS = {
+  onglet: ONGLETS.map((o) => o.id),
+  famille: ['', ...Object.keys(FAMILLES)],
+  reseau: ['', ...RESEAUX_CHOIX],
+  oppose: ['tous', 'oui', 'non'],
+};
+
 const part = (n: number, total: number): string => (total > 0 ? `${Math.round((n / total) * 100)} %` : '—');
 const champ = 'h-9 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
 
 export function OriginesPage() {
-  const [onglet, setOnglet] = useState<Onglet>('ensemble');
-  const [filtres, setFiltres] = useState<Filtres>(FILTRES_VIDES);
+  // Onglet et filtres vivent dans l'adresse : recharger, ou revenir d'une fiche, les retrouve.
+  const { etat, filtrer } = useEtatListe<Filtres & { onglet: string }>({ ...FILTRES_VIDES, onglet: 'ensemble' }, { permis: PERMIS });
+  const onglet = ONGLETS.find((o) => o.id === etat.onglet)?.id ?? 'ensemble';
+  const { famille, detail, reseau, mot, oppose, du, au } = etat;
+  const filtres = useMemo<Filtres>(() => ({ famille, detail, reseau, mot, oppose, du, au }), [famille, detail, reseau, mot, oppose, du, au]);
   const erreurLocale = erreurFiltres(filtres);
   const params = useMemo(() => parametres(filtres), [filtres]);
-  const maj = (p: Partial<Filtres>) => setFiltres((f) => ({ ...f, ...p }));
 
   // R2 — lecture annoncée fermée : même message, sans la demander.
   const features = useConsoleFeaturesQuery();
@@ -53,7 +63,9 @@ export function OriginesPage() {
   else if (fermee || (apercu.error !== null && apercu.data === undefined)) {
     corps = !fermee && statutHttp(apercu.error) === 422 ? (
       <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">Filtre refusé : vérifiez les dates et le mot.</p>
-    ) : fermee || estRefuse(apercu.error) ? (
+    ) : fermee ? (
+      <Vide titre="Cette fonction est éteinte" description="Le suivi des origines n’est pas allumé dans ce CRM. Ce n’est pas une question de droits : aucun compte ne peut l’ouvrir tant qu’il est éteint." />
+    ) : estRefuse(apercu.error) ? (
       <AccesRefuse>Cet écran n’est pas disponible pour le moment. Si vous en avez besoin, demandez l’accès au propriétaire.</AccesRefuse>
     ) : (
       <Erreur onRetry={() => void apercu.refetch()} />
@@ -63,7 +75,7 @@ export function OriginesPage() {
   } else if (apercu.data !== undefined) {
     corps = (
       <>
-        <div className="mb-4"><Tabs items={ONGLETS} value={onglet} onChange={setOnglet} variant="pills" /></div>
+        <div className="mb-4"><Tabs items={ONGLETS} value={onglet} onChange={(o) => filtrer({ onglet: o })} variant="pills" /></div>
         {onglet === 'ensemble' && <VueEnsemble apercu={apercu.data} params={params} />}
         {onglet === 'reseau' && <ParReseau params={params} />}
         {onglet === 'mot' && <ParMot params={params} />}
@@ -80,7 +92,7 @@ export function OriginesPage() {
         title="D’où viennent les contacts"
         subtitle="D’où viennent vos contacts : famille d’origine, réseau, mot en commentaire. Chaque contact garde TOUTES ses origines."
       />
-      <Filtrage filtres={filtres} maj={maj} erreur={erreurLocale} reinit={() => setFiltres(FILTRES_VIDES)} />
+      {fermee ? null : <Filtrage filtres={filtres} maj={filtrer} erreur={erreurLocale} reinit={() => filtrer(FILTRES_VIDES)} />}
       {corps}
     </div>
   );

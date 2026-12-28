@@ -763,6 +763,7 @@ Route::prefix('v1')->group(function () {
             Route::get('/affaires', [AffairesController::class, 'index'])->middleware('permission:companies.view');
             Route::post('/affaires', [AffairesController::class, 'store'])->middleware('permission:companies.update');
             Route::patch('/affaires/{id}', [AffairesController::class, 'deplacer'])->where('id', '[0-9]{1,18}')->middleware('permission:companies.update');
+            Route::put('/affaires/{id}', [AffairesController::class, 'modifier'])->where('id', '[0-9]{1,18}')->middleware('permission:companies.update');
             Route::get('/taches', [TachesController::class, 'index'])->middleware('permission:companies.view');
             Route::post('/taches', [TachesController::class, 'store'])->middleware('permission:companies.update');
             Route::put('/taches/rappel-matin', [TachesController::class, 'rappelMatin'])->middleware('permission:companies.update');

@@ -23,6 +23,17 @@ export async function chargerAudiences(): Promise<AudiencesListResponse> {
   return (await api.get<AudiencesListResponse>('/audiences')).data;
 }
 
+/**
+ * De quoi un segment est fait, avec les mêmes mots partout (accueil, liste, fiche). `member_count` compte des lignes, pas des
+ * entreprises : il ne sert que si le serveur n'a pas pu détailler.
+ */
+export function libelleMembres(s: Pick<EmailAudience, 'member_count' | 'composition'>): string {
+  const n = (v: number, mot: string) => `${v.toLocaleString('fr-FR')} ${mot}${v > 1 ? 's' : ''}`;
+  return s.composition
+    ? `${n(s.composition.entreprises, 'entreprise')}, ${n(s.composition.contacts, 'contact')}`
+    : n(s.member_count, 'membre');
+}
+
 export type SuiviMiseAJour = Pick<EmailAudience, 'is_active' | 'auto_refresh' | 'refreshed_at' | 'created_at' | 'calcul_en_cours_depuis' | 'derniere_mise_a_jour_connue'>;
 
 /** La date du segment, sinon celle du journal ; null : pas connue (cela ne prouve pas « jamais »). */

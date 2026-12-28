@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
-import { CalendarClock, CopyCheck, Scale } from 'lucide-react';
+import { CalendarClock, CopyCheck, Inbox, Scale, UserX } from 'lucide-react';
 import { Skeleton, cn } from '@/components/ui';
 import {
   LIBELLES_COMPTEUR,
@@ -8,6 +8,7 @@ import {
   useCompteursATraiter,
   type CompteursATraiter,
 } from '@/features/a-traiter/compteurs';
+import { useEstOwner } from '@/features/propositions/useEstOwner';
 
 const CHIFFRE_INDISPONIBLE = 'Chiffre indisponible pour le moment';
 
@@ -80,6 +81,9 @@ function ContenuCarte({ icone, ton, libelle, valeur }: ContenuCarteProps) {
  *
  *  - « Personnes à rattacher » n'existe que console ouverte (comme son entrée
  *    de menu), et disparaît là où le serveur dit la file sans objet (vivier).
+ *  - « Propositions à valider » et « Demandes d'effacement » : files du
+ *    propriétaire. Pour tout autre rôle le serveur rend `null` : pas de carte
+ *    (ce `null` n'est pas une panne).
  *  - « Événements à relancer » (onglet « Relances à faire » de l'écran
  *    Événements) n'apparaît que si le serveur envoie le chiffre : une image
  *    antérieure ne le calcule pas, et un « — » permanent ferait croire à une
@@ -89,12 +93,13 @@ function ContenuCarte({ icone, ton, libelle, valeur }: ContenuCarteProps) {
  */
 export function AFaire({ consoleOuverte }: { consoleOuverte: boolean }) {
   const { data, isPending } = useCompteursATraiter(consoleOuverte);
+  const proprietaire = useEstOwner();
   // Échec (pas de réessai) : chaque compteur devient « — », y compris les
   // relances. Une PANNE ne fait pas disparaître la carte : seule une réponse
   // RÉUSSIE sans le chiffre (fonctionnalité absente du serveur) la retire.
   const compteurs: CompteursATraiter | undefined = isPending
     ? undefined
-    : (data ?? { doublons: null, a_rattacher: null, relances: null });
+    : (data ?? { doublons: null, a_rattacher: null, relances: null, propositions: null, demandes_rgpd: null });
   const montrerRelances = compteurs === undefined || compteurs.relances !== undefined;
 
   return (
@@ -131,6 +136,28 @@ export function AFaire({ consoleOuverte }: { consoleOuverte: boolean }) {
             />
           </Link>
         )}
+        {proprietaire && compteurs?.propositions !== undefined && compteurs.sans_objet?.includes('propositions') !== true ? (
+          <Link
+            to="/a-traiter"
+            search={{ onglet: 'propositions' }}
+            className={CLASSE_CARTE}
+            data-testid="a-faire-propositions"
+            aria-label={nomAccessible('Propositions à valider', compteurs.propositions, LIBELLES_COMPTEUR.propositions)}
+          >
+            <ContenuCarte icone={<Inbox className="h-5 w-5" />} ton="bg-sky-50 text-sky-700" libelle="Propositions à valider" valeur={compteurs.propositions} />
+          </Link>
+        ) : null}
+        {proprietaire && compteurs?.demandes_rgpd !== undefined ? (
+          <Link
+            to="/a-traiter"
+            search={{ onglet: 'effacements' }}
+            className={CLASSE_CARTE}
+            data-testid="a-faire-effacements"
+            aria-label={nomAccessible('Demandes d’effacement', compteurs.demandes_rgpd, LIBELLES_COMPTEUR.demandes_rgpd)}
+          >
+            <ContenuCarte icone={<UserX className="h-5 w-5" />} ton="bg-rose-50 text-rose-700" libelle="Demandes d’effacement" valeur={compteurs.demandes_rgpd} />
+          </Link>
+        ) : null}
         {montrerRelances ? (
           <Link
             to="/evenements"

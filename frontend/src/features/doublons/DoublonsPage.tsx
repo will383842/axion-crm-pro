@@ -26,6 +26,7 @@ import { toast } from "sonner";
 
 import { CheckCircle2, Copy, MailWarning, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { Confirmation } from "@/components/ui/Confirmation";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { KpiCard } from "@/components/ui/KpiCard";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -89,6 +90,16 @@ const NATURES_ADRESSE: Record<string, string> = {
   groupe: "groupe ou siège",
   inconnue: "nature inconnue",
 };
+
+/** De quoi distinguer deux fiches au même nom : numéro, ville, source. */
+function reperes(f: FicheDoublon): string {
+  return [
+    f.siren ? `SIREN ${f.siren}` : f.identifiant ? `Identifiant ${f.identifiant}` : "Sans SIREN",
+    [f.code_postal, f.ville].filter(Boolean).join(" "),
+    f.source ? `source ${f.source}` : "",
+    `${f.nb_contacts} personne${f.nb_contacts > 1 ? "s" : ""}`,
+  ].filter((x) => x !== "").join(" · ");
+}
 
 function Fiche({ f, role }: { f: FicheDoublon; role: string }) {
   return (
@@ -183,6 +194,7 @@ export function DoublonsPage() {
     onError: (err: unknown) => toast.error(erreur(err, "La fusion n'a pas été faite.")),
   });
 
+  const [aFusionner, setAFusionner] = useState<PaireDoublon | null>(null);
   const ignorer = useMutation({
     mutationFn: async (p: PaireDoublon) =>
       (await api.post<{ ok: boolean }>(`/doublons/${p.id}/ignorer`)).data,
@@ -311,15 +323,7 @@ export function DoublonsPage() {
                 variant="secondary"
                 disabled={occupe}
                 className="max-md:h-11"
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      `Fusionner « ${p.absorbee.denomination ?? p.absorbee.id} » dans « ${p.garde.denomination ?? p.garde.id} » ? La fiche absorbée ira à la corbeille ; tout sera rattaché à la fiche gardée.`,
-                    )
-                  ) {
-                    uneFois.lancer(() => fusionner.mutate(p), p.id);
-                  }
-                }}
+                onClick={() => setAFusionner(p)}
               >
                 Fusionner
               </Button>
@@ -366,6 +370,26 @@ export function DoublonsPage() {
             ))}
           </ul>
         </section>
+      )}
+
+      {aFusionner && (
+        <Confirmation
+          titre="Fusionner ces deux fiches ?"
+          libelle="Fusionner"
+          enCours={fusionner.isPending}
+          horsLigne={fusionner.isPaused}
+          onFermer={() => setAFusionner(null)}
+          onConfirmer={() => uneFois.lancer(() => fusionner.mutate(aFusionner, { onSettled: () => setAFusionner(null) }), aFusionner.id)}
+        >
+          {([["Fiche gardée", aFusionner.garde], ["Fiche mise à la corbeille", aFusionner.absorbee]] as const).map(([role, f]) => (
+            <p key={role}>
+              <span className="block text-xs font-medium text-slate-500">{role}</span>
+              <strong>{f.denomination ?? `Fiche ${f.id}`}</strong>
+              <span className="block text-slate-600">{reperes(f)}</span>
+            </p>
+          ))}
+          <p>Tout sera rattaché à la fiche gardée. La fusion pourra s’annuler.</p>
+        </Confirmation>
       )}
 
       {aAnnuler && (

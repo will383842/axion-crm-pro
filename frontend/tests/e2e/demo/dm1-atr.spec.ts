@@ -4,14 +4,21 @@
  * proposition) en moins de 3 minutes, gestes conservés après rechargement,
  * 4 états, accessibilité et téléphone.
  */
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { controleAxe, ouvrirDemo, passage360 } from './outils';
+
+/** « Fusionner », puis la fenêtre du CRM, qui dit de quoi distinguer les deux fiches. */
+async function fusionnerLaPremiere(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Fusionner' }).first().click();
+  const fenetre = page.getByRole('dialog', { name: 'Fusionner ces deux fiches ?' });
+  await expect(fenetre).toContainText(/SIREN|Identifiant/);
+  await fenetre.getByRole('button', { name: 'Fusionner' }).click();
+  await expect(fenetre).toHaveCount(0);
+}
 
 test.describe('démo : À traiter', () => {
   test('T2 : fusionner (et annuler), écarter, valider une proposition, en moins de 3 minutes', async ({ page }) => {
     const debut = Date.now();
-    page.on('dialog', (d) => void d.accept());
-
     await ouvrirDemo(page, '/doublons', { offre: 'les-deux' });
     // Un seul h1 (« À traiter ») ; le titre de l'écran de l'onglet est un h2.
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
@@ -21,14 +28,14 @@ test.describe('démo : À traiter', () => {
     await expect(paires).toHaveCount(12);
 
     // Fusion, puis annulation : la paire revient.
-    await page.getByRole('button', { name: 'Fusionner' }).first().click();
+    await fusionnerLaPremiere(page);
     await expect(paires).toHaveCount(11);
     await page.getByRole('button', { name: /Annuler la fusion n°/ }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Annuler la fusion' }).click();
     await expect(paires).toHaveCount(12);
 
     // Fusion définitive, puis refus d'une autre paire.
-    await page.getByRole('button', { name: 'Fusionner' }).first().click();
+    await fusionnerLaPremiere(page);
     await expect(paires).toHaveCount(11);
     await page.getByRole('button', { name: 'Ce ne sont pas des doublons' }).first().click();
     await expect(paires).toHaveCount(10);
@@ -57,8 +64,7 @@ test.describe('démo : À traiter', () => {
   test('la pastille du menu (« N éléments à traiter ») suit les gestes et ne compte que le CRM', async ({ page }) => {
     await ouvrirDemo(page, '/doublons', { offre: 'les-deux' });
     await expect(page.getByRole('img', { name: '26 éléments à traiter' }).first()).toBeVisible();
-    page.on('dialog', (d) => void d.accept());
-    await page.getByRole('button', { name: 'Fusionner' }).first().click();
+    await fusionnerLaPremiere(page);
     await expect(page.getByRole('img', { name: '25 éléments à traiter' }).first()).toBeVisible();
   });
 

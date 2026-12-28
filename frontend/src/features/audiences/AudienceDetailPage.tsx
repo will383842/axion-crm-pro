@@ -5,6 +5,7 @@
  * Mettre à jour, Supprimer.
  */
 import { useEffect, useState } from 'react';
+import { useEtatListe } from '@/hooks/useEtatListe';
 import { Link, useParams, useNavigate } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -20,6 +21,7 @@ import { useSecteurs } from '@/lib/secteurs';
 import {
   Button,
   Card,
+  Confirmation,
   EmptyState,
   FicheModifieeAilleurs,
   KpiCard,
@@ -31,7 +33,7 @@ import {
   Tabs,
   type TabItem, useAvantDePerdre } from '@/components/ui';
 import { AlerteMiseAJour } from './AlerteMiseAJour';
-import { derniereConnue, messageApresClic } from './listeAudiences';
+import { derniereConnue, libelleMembres, messageApresClic } from './listeAudiences';
 import type { EmailAudience } from './AudiencesListPage';
 import { criteresLisibles } from './criteres-lisibles';
 import { useProduitsVisibles } from '@/features/socle/produits/useProduits';
@@ -104,7 +106,10 @@ export function AudienceDetailPage() {
   const id = Number(audienceId);
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const [tab, setTab] = useState<DetailTab>('members');
+  // L'onglet vit dans l'adresse : recharger, ou revenir d'une fiche, ramène au même.
+  const { etat, filtrer } = useEtatListe({ onglet: 'members' }, { permis: { onglet: TABS.map((t) => t.id) } });
+  const envoiVisible = useProduitsVisibles().envoi;
+  const [aSupprimer, setASupprimer] = useState(false);
 
   const idLisible = Number.isFinite(id) && id > 0;
 
@@ -216,6 +221,10 @@ export function AudienceDetailPage() {
   }
 
   const derniere = derniereConnue(audience);
+  // Sans Envoi, aucune campagne à préparer : l'onglet n'existe pas.
+  const campagne = envoiVisible || audience.gestes_ciblage === true;
+  const onglets = TABS.filter((t) => t.id !== 'campaign' || campagne);
+  const tab: DetailTab = onglets.find((t) => t.id === etat.onglet)?.id ?? 'members';
 
   return (
     <div>
@@ -252,17 +261,26 @@ export function AudienceDetailPage() {
               size="md"
               iconLeft={<Trash2 className="h-4 w-4" />}
               loading={deleteMutation.isPending}
-              onClick={() => {
-                if (window.confirm(`Supprimer le segment « ${audience.name} » ?`)) {
-                  deleteMutation.mutate();
-                }
-              }}
+              onClick={() => setASupprimer(true)}
             >
               Supprimer
             </Button>
           </>
         }
       />
+
+      {aSupprimer ? (
+        <Confirmation
+          titre="Supprimer ce segment ?"
+          libelle="Supprimer"
+          enCours={deleteMutation.isPending}
+          horsLigne={deleteMutation.isPaused}
+          onFermer={() => setASupprimer(false)}
+          onConfirmer={() => deleteMutation.mutate(undefined, { onSettled: () => setASupprimer(false) })}
+        >
+          <p>« {audience.name} » ({libelleMembres(audience)}). Les fiches elles-mêmes ne sont pas touchées.</p>
+        </Confirmation>
+      ) : null}
 
       <div className="mb-4 empty:hidden"><AlerteMiseAJour segment={audience} /></div>
 
@@ -271,8 +289,7 @@ export function AudienceDetailPage() {
         <KpiCard
           tone="sky"
           label="Membres"
-          value={audience.member_count.toLocaleString('fr-FR')}
-          sublabel="entreprises + contacts"
+          value={<span className="text-lg">{libelleMembres(audience)}</span>}
         />
         <KpiCard
           tone="violet"
@@ -302,7 +319,7 @@ export function AudienceDetailPage() {
 
       {/* Tabs */}
       <div className="mb-4">
-        <Tabs items={TABS} value={tab} onChange={(t) => { if (t === tab || demanderAvantDePerdre()) setTab(t); }} variant="underline" />
+        <Tabs items={onglets} value={tab} onChange={(t) => { if (t !== tab && demanderAvantDePerdre()) filtrer({ onglet: t }); }} variant="underline" />
       </div>
 
       {tab === 'members' ? (
@@ -326,7 +343,7 @@ export function AudienceDetailPage() {
         <CriteriaTab audience={audience} />
       ) : null}
       {tab === 'campaign' ? (
-        audience.gestes_ciblage === true ? <PreparationCampagneTab audience={audience} /> : <CampaignPlaceholderTab />
+        <PreparationCampagneTab audience={audience} />
       ) : null}
     </div>
   );
@@ -394,7 +411,9 @@ function MembersTab({
                 <td className="px-4 py-2.5">
                   <div className="flex items-center gap-1.5">
                     <Building className="h-3.5 w-3.5 text-slate-500" />
-                    <span className="font-medium text-slate-900 dark:text-white">{m.denomination}</span>
+                    <Link to="/companies/$companyId" params={{ companyId: String(m.company_id) }} className="font-medium text-slate-900 hover:underline dark:text-white">
+                      {m.denomination}
+                    </Link>
                   </div>
                 </td>
                 <td className="px-4 py-2.5 font-mono text-xs tabular-nums text-slate-600 dark:text-slate-400">
@@ -553,29 +572,7 @@ function CriteriaTab({ audience }: { audience: EmailAudience }) {
 }
 
 // ---------------------------------------------------------------------------
-// Tab — Campagne : bouche-trou d'avant, gardé tel quel pour un serveur qui
-// n'annonce pas la préparation de campagne (production sans Envoi).
-// ---------------------------------------------------------------------------
-function CampaignPlaceholderTab() {
-  return (
-    <Card padding="lg" variant="glass" className="border border-amber-200/60 bg-amber-50/50 dark:border-amber-900/40 dark:bg-amber-950/20">
-      <div className="flex flex-col items-start gap-3">
-        <div className="flex items-center gap-2">
-          <Send className="h-5 w-5 text-amber-600 dark:text-amber-400" />
-          <h3 className="text-base font-semibold text-slate-900 dark:text-white">Bientôt : l’envoi d’e-mails</h3>
-        </div>
-        <p className="text-sm text-slate-600 dark:text-slate-400">
-          L’envoi d’e-mails à ce segment arrivera plus tard, avec le suivi des ouvertures
-          et les relances automatiques.
-        </p>
-      </div>
-    </Card>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Tab — Préparation campagne (DM1-CIB), seulement si le serveur l'annonce
-// (`gestes_ciblage` sur l'audience).
+// Tab — Préparation campagne (DM1-CIB), dès qu'Envoi est dans l'offre.
 // ---------------------------------------------------------------------------
 /**
  * Ce que l'audience donnerait à une campagne : combien d'adresses distinctes
@@ -614,7 +611,7 @@ function PreparationCampagneTab({ audience }: { audience: EmailAudience }) {
             {d.destinataires.toLocaleString('fr-FR')}
           </p>
           <p className="mt-1 text-sm text-slate-600">
-            adresses distinctes, dans {d.organisations_avec_destinataire.toLocaleString('fr-FR')} organisation(s) sur{' '}
+            adresses distinctes, dans {d.organisations_avec_destinataire.toLocaleString('fr-FR')} entreprise{d.organisations_avec_destinataire > 1 ? 's' : ''} sur{' '}
             {d.organisations.toLocaleString('fr-FR')}. Une adresse n’est jamais comptée deux fois.
           </p>
         </Card>

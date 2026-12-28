@@ -74,6 +74,7 @@ for (const width of [390, 1440]) {
 
     test('n7 : département inexistant refusé et nommé', async ({ page }) => {
       await ouvrirDemo(page, '/audiences/new', { offre: 'crm' });
+      await page.getByRole('radio', { name: /Des apporteurs/ }).check();
       const carte = page.getByTestId('segment-apporteurs');
       await carte.getByRole('button', { name: /Ajouter un critère apporteur/ }).click();
       await carte.getByLabel('Ajouter un critère').selectOption('departement');

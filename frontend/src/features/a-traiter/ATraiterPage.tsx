@@ -1,23 +1,22 @@
 /**
  * V1-30 — L'ÉCRAN « À TRAITER » : tout ce qui attend une décision, au même endroit.
  *
- * Cinq onglets, qui REPRENNENT tels quels les écrans d'avant (mêmes appels au serveur, mêmes boutons, mêmes
+ * Quatre onglets, qui REPRENNENT tels quels les écrans d'avant (mêmes appels au serveur, mêmes boutons, mêmes
  * protections) :
  *  - Doublons      → la file des doublons à vérifier ;
- *  - Personnes     → la liste des personnes (lettre et guide) ;
  *  - Propositions  → les valeurs venues d'un tiers, à accepter ou refuser (propriétaire seul) ;
  *  - Effacements   → les demandes d'effacement des personnes ;
  *  - Arbitrage     → les personnes à rattacher (ancienne adresse `/console/arbitrage`).
  *
  * L'onglet vient de l'adresse (`?onglet=…`) : un lien, un signet ou « page précédente » rouvrent le bon onglet.
+ * L'ancien onglet « Personnes » (aucune décision à y prendre) mène à sa page, « Newsletter et guide ».
  * Les chiffres des onglets sont ceux de la pastille du menu (`/crm/a-traiter/compteurs`). Ils ne sont JAMAIS
  * inventés : inconnus ou en échec, on n'affiche rien et on le dit.
  */
 import { useQueryClient } from '@tanstack/react-query';
-import { useNavigate, useSearch } from '@tanstack/react-router';
+import { Navigate, useNavigate, useSearch } from '@tanstack/react-router';
 import { PageHeader, Tabs, TitreDansOngletContext, type TabItem } from '@/components/ui';
 import { DoublonsPage } from '@/features/doublons/DoublonsPage';
-import { PersonnesPage } from '@/features/crm-console/PersonnesPage';
 import { PropositionsPage } from '@/features/propositions/PropositionsPage';
 import { EffacementsDemandesPage } from '@/features/rgpd/EffacementsDemandesPage';
 import { ArbitragePage } from '@/features/crm-console/ArbitragePage';
@@ -26,11 +25,10 @@ import { useEstOwnerEtat } from '@/features/propositions/useEstOwner';
 import { AccesRefuse, Chargement, Erreur, Vide } from '@/features/origines/Etats';
 import { avecTotalATraiter, CLES_ONGLETS_A_TRAITER, libelleTotalATraiter, useCompteursATraiter, type CleCompteur } from './compteurs';
 
-export type OngletATraiter = 'doublons' | 'personnes' | 'propositions' | 'effacements' | 'arbitrage';
+export type OngletATraiter = 'doublons' | 'propositions' | 'effacements' | 'arbitrage';
 
 export const ONGLETS_A_TRAITER: ReadonlyArray<{ id: OngletATraiter; label: string; compteur?: CleCompteur }> = [
   { id: 'doublons', label: 'Doublons', compteur: 'doublons' },
-  { id: 'personnes', label: 'Personnes' },
   { id: 'propositions', label: 'Propositions', compteur: 'propositions' },
   { id: 'effacements', label: 'Effacements', compteur: 'demandes_rgpd' },
   { id: 'arbitrage', label: 'Personnes à rattacher', compteur: 'a_rattacher' },
@@ -46,6 +44,10 @@ export function ongletDeLAdresse(valeur: unknown): OngletATraiter {
 
 export function ATraiterPage() {
   const recherche: Record<string, unknown> = useSearch({ strict: false });
+  return recherche['onglet'] === 'personnes' ? <Navigate to="/console/lettre-et-guide" replace /> : <Onglets recherche={recherche} />;
+}
+
+function Onglets({ recherche }: { recherche: Record<string, unknown> }) {
   const navigate = useNavigate();
   const onglet = ongletDeLAdresse(recherche['onglet']);
 
@@ -106,14 +108,13 @@ export function ATraiterPage() {
       <Tabs
         items={items}
         value={onglet}
-        onChange={(suivant) => void navigate({ to: '/a-traiter', search: { onglet: suivant } as never, replace: true })}
+        onChange={(suivant) => void navigate({ to: '/a-traiter', search: { onglet: suivant } as never })}
         className="mb-4"
       />
 
       <TitreDansOngletContext.Provider value>
       <div role="tabpanel" aria-label={ONGLETS_A_TRAITER.find((o) => o.id === onglet)?.label}>
         {onglet === 'doublons' ? <DoublonsPage /> : null}
-        {onglet === 'personnes' ? <PersonnesPage /> : null}
         {onglet === 'effacements' ? <EffacementsDemandesPage /> : null}
         {onglet === 'arbitrage' ? <ArbitragePage /> : null}
         {onglet === 'propositions' ? (

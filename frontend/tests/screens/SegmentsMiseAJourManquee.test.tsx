@@ -124,7 +124,7 @@ describe('grand segment : la date est vidée pendant le calcul', () => {
     });
   });
 
-  it.each([['liste', liste, 'Actualiser'], ['fiche', fiche, 'Mettre à jour']] as const)('la %s : un clic lance le calcul, sans phrase fausse', async (_nom, rendre, bouton) => {
+  it.each([['liste', liste, 'Mettre à jour'], ['fiche', fiche, 'Mettre à jour']] as const)('la %s : un clic lance le calcul, sans phrase fausse', async (_nom, rendre, bouton) => {
     let etat: object = segment({ refreshed_at: ilYa(5), derniere_mise_a_jour_connue: ilYa(5) });
     const { container } = await rendre(etat, [
       http.get(apiUrl('/audiences'), () => HttpResponse.json({ data: [etat] })),

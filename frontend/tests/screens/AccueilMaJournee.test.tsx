@@ -13,6 +13,7 @@ import { CONSOLE_FEATURES_OPEN, COMPTEURS_ENVOI, FEATURES_LES_DEUX_PRODUITS, ME_
 
 const TACHES = {
   aujourdhui: '2027-01-12',
+  compteurs: { a_faire: 2, aujourdhui: 2, en_retard: 0 },
   rappel_matin: false,
   data: [
     { id: 't2', titre: 'Envoyer la proposition', contexte: 'Garage Fictif', origine: 'manuelle', genre: 'tache', echeance: '2027-01-12', heure: '14:00', faite: false, faite_le: null },
@@ -48,7 +49,7 @@ describe('Accueil — Ma journée', () => {
       handlers: [getJson('/crm/taches', TACHES), getJson('/crm/affaires', AFFAIRES), getJson('/envoi/compteurs', COMPTEURS_ENVOI)],
     });
     expect(await screen.findByText('7 réponses à lire')).toBeVisible();
-    expect(screen.getByText('2 tâches aujourd’hui')).toBeVisible();
+    expect(screen.getByText('2 tâches à faire aujourd’hui')).toBeVisible();
     expect(screen.getByText('1 affaire à relancer')).toBeVisible();
     // Décision : l'en-tête reste la porte unique de « Nouvelle campagne » (#960), pas de second bouton ici.
     expect(screen.queryByRole('link', { name: 'Nouvelle campagne' })).toBeNull();
@@ -120,7 +121,7 @@ describe('Accueil — état d’erreur par compteur', () => {
   it('affaires en échec : le compteur le dit, pas de squelette éternel', async () => {
     await renderScreen(<MaJournee envoiActif={false} />, { handlers: [getJson('/crm/taches', TACHES), getStatus('/crm/affaires', 500)] });
     expect(await screen.findByTestId('compteur-affaires')).toHaveTextContent(/indisponible/i);
-    expect(screen.getByTestId('compteur-taches')).toHaveTextContent('2 tâches aujourd’hui');
+    expect(screen.getByTestId('compteur-taches')).toHaveTextContent('2 tâches à faire aujourd’hui');
   });
 
   it('réponses en échec : le compteur le dit', async () => {
@@ -134,7 +135,7 @@ describe('Accueil — état d’erreur par compteur', () => {
     await renderScreen(<MaJournee envoiActif afficherReponses={false} />, {
       handlers: [getJson('/crm/taches', TACHES), getJson('/crm/affaires', AFFAIRES), getJson('/envoi/compteurs', COMPTEURS_ENVOI)],
     });
-    await screen.findByText('2 tâches aujourd’hui');
+    await screen.findByText('2 tâches à faire aujourd’hui');
     expect(screen.queryByTestId('compteur-reponses')).toBeNull();
   });
 });

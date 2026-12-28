@@ -10,7 +10,7 @@ import { toast } from 'sonner';
 import { api, messageApiLisible } from '@/lib/api';
 import { CLE_SECTEURS } from '@/lib/secteurs';
 import { enteteVersion, estConflitDeVersion } from '@/lib/version';
-import { Button, EmptyState, FicheModifieeAilleurs, Input, PageHeader, QueryErrorState, Skeleton, useAvantDePerdre } from '@/components/ui';
+import { Button, Confirmation, EmptyState, FicheModifieeAilleurs, Input, PageHeader, QueryErrorState, Skeleton, useAvantDePerdre } from '@/components/ui';
 
 export interface Secteur {
   code: string;
@@ -29,17 +29,19 @@ export function SecteursPage() {
 
   const liste = useQuery({ queryKey: CLE, queryFn: async () => (await api.get<Secteur[]>('/reglages/secteurs')).data });
 
+  const [aDesactiver, setADesactiver] = useState<Secteur | null>(null);
   const saisie = useAvantDePerdre(nouveau.trim() !== '' || (enEdition !== null && enEdition.libelle !== liste.data?.find((s) => s.code === enEdition.code)?.libelle));
 
   // Un double clic part avant que le bouton soit grisé : la seconde demande serait refusée (« existe déjà ») alors que la première a réussi.
   const uneFois = useUneFois();
   const ecrire = useMutation({
     onSettled: () => uneFois.liberer(),
-    mutationFn: async (a: { methode: 'post' | 'put'; code?: string; corps: Partial<Secteur>; version?: string | undefined }) =>
+    mutationFn: async (a: { methode: 'post' | 'put'; code?: string; corps: Partial<Secteur>; version?: string | undefined; /** Ce qui se dit une fois fait. */ fait: string }) =>
       a.methode === 'post'
         ? (await api.post<Secteur>('/reglages/secteurs', a.corps)).data
         : (await api.put<Secteur>(`/reglages/secteurs/${a.code}`, a.corps, enteteVersion(a.version))).data,
-    onSuccess: async () => {
+    onSuccess: async (_r, a) => {
+      toast.success(a.fait);
       setNouveau('');
       setEnEdition(null);
       // Les filtres lisent la même liste (`useSecteurs`) : ils la relisent aussi.
@@ -76,7 +78,7 @@ export function SecteursPage() {
             className="mb-4 flex gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              if (nouveau.trim() !== '') uneFois.lancer(() => ecrire.mutate({ methode: 'post', corps: { libelle: nouveau.trim() } }));
+              if (nouveau.trim() !== '') uneFois.lancer(() => ecrire.mutate({ methode: 'post', corps: { libelle: nouveau.trim() }, fait: `Secteur « ${nouveau.trim()} » ajouté` }));
             }}
           >
             <Input aria-label="Nouveau secteur" placeholder="Nom du nouveau secteur" value={nouveau} onChange={(e) => setNouveau(e.target.value)} />
@@ -98,7 +100,7 @@ export function SecteursPage() {
                         value={enEdition.libelle}
                         onChange={(e) => setEnEdition({ ...enEdition, libelle: e.target.value })}
                       />
-                      <Button onClick={() => uneFois.lancer(() => ecrire.mutate({ methode: 'put', code: s.code, corps: { libelle: enEdition.libelle.trim() }, version: enEdition.version }))} disabled={ecrire.isPending}>
+                      <Button onClick={() => uneFois.lancer(() => ecrire.mutate({ methode: 'put', code: s.code, corps: { libelle: enEdition.libelle.trim() }, version: enEdition.version, fait: `Secteur renommé en « ${enEdition.libelle.trim()} »` }))} disabled={ecrire.isPending}>
                         Enregistrer
                       </Button>
                       <Button variant="ghost" onClick={saisie.garder(() => setEnEdition(null))}>
@@ -118,7 +120,7 @@ export function SecteursPage() {
                         Renommer
                       </Button>
                       {s.code !== 'non_classe' && (
-                        <Button variant="ghost" disabled={ecrire.isPending} onClick={() => uneFois.lancer(() => ecrire.mutate({ methode: 'put', code: s.code, corps: { actif: !s.actif } }))}>
+                        <Button variant="ghost" disabled={ecrire.isPending} onClick={() => { if (s.actif) setADesactiver(s); else uneFois.lancer(() => ecrire.mutate({ methode: 'put', code: s.code, corps: { actif: true }, fait: `Secteur « ${s.libelle} » réactivé` })); }}>
                           {s.actif ? 'Désactiver' : 'Réactiver'}
                         </Button>
                       )}
@@ -130,6 +132,21 @@ export function SecteursPage() {
           )}
         </>
       )}
+      {aDesactiver ? (
+        <Confirmation
+          titre={`Désactiver « ${aDesactiver.libelle} » ?`}
+          libelle="Désactiver"
+          enCours={ecrire.isPending}
+          horsLigne={ecrire.isPaused}
+          onFermer={() => setADesactiver(null)}
+          onConfirmer={() => uneFois.lancer(() => ecrire.mutate(
+            { methode: 'put', code: aDesactiver.code, corps: { actif: false }, fait: `Secteur « ${aDesactiver.libelle} » désactivé` },
+            { onSettled: () => setADesactiver(null) },
+          ))}
+        >
+          <p>Il ne sera plus proposé dans les filtres d’Entreprises. Les fiches gardent leur secteur, et vous pourrez le réactiver.</p>
+        </Confirmation>
+      ) : null}
     </div>
   );
 }

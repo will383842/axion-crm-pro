@@ -24,9 +24,19 @@ class TachesController extends ConsoleController
         $moi = (string) $this->currentUser($request)->getKey();
         $maintenant = CarbonImmutable::now('UTC');
 
-        $data = WorkspaceContext::run($ws, fn (): array => MesTaches::liste($ws, $moi, $maintenant));
+        [$data, $compteurs] = WorkspaceContext::run($ws, fn (): array => [
+            MesTaches::liste($ws, $moi, $maintenant),
+            MesTaches::compteurs($ws, $moi, $maintenant),
+        ]);
 
-        return $this->ok(['aujourdhui' => MesTaches::aujourdhui($maintenant), 'data' => MasquageCoordonnees::masquerTableauSiRequis($data), 'rappel_matin' => false]);
+        return $this->ok([
+            'aujourdhui' => MesTaches::aujourdhui($maintenant),
+            'data' => MasquageCoordonnees::masquerTableauSiRequis($data),
+            'compteurs' => $compteurs,
+            'rappel_matin' => false,
+            // `rappelMatin()` répond 409 : l'écran le sait d'avance et ne propose pas la case.
+            'rappel_disponible' => false,
+        ]);
     }
 
     public function store(Request $request): JsonResponse

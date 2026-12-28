@@ -41,6 +41,8 @@ export interface Candidate {
   champs: ChampCompare[];
   /** Entreprise seulement : ce qui ne sera pas écrit d'une NOUVELLE personne dans cette fiche. `null` : on n'a pas pu le savoir. */
   coordonnees_fermees?: Coordonnee[] | null;
+  /** La fiche proche a refusé d'être contactée. `null` : on n'a pas pu le savoir. Absent : serveur plus ancien. */
+  a_refuse?: boolean | null;
 }
 
 export type Valeurs = Record<string, string | null>;
@@ -63,7 +65,7 @@ export interface TransmissionDetail {
   personnes_candidates: Candidate[];
   transmis_par: string;
   /** L'état de l'apporteur au CRM ; `null` : inconnu du CRM. Absent : serveur plus ancien. */
-  apporteur?: { id: string; statut: string } | null;
+  apporteur?: { id: string; statut: string; etape?: string | null } | null;
 }
 
 export interface GesteJournal {
@@ -158,8 +160,9 @@ export const nomApporteur = (recu: string | null | undefined): string => {
 };
 
 /** « Transmis par » : de quoi vérifier avant de valider. Tout autre état qu'actif se voit. */
-export const etatApporteur = (a: { statut: string } | null): Pastille => {
+export const etatApporteur = (a: { statut: string; etape?: string | null } | null): Pastille => {
   if (a === null) return ['Inconnu du CRM', 'danger'];
+  if (a.etape === 'sans_suite') return ['Sans suite', 'warning'];
   const etats: Record<string, Pastille> = { actif: ['Apporteur actif', 'success'], en_attente: ['Apporteur en attente', 'warning'], suspendu: ['Apporteur suspendu', 'warning'], termine: ['Apporteur terminé', 'warning'] };
   return etats[a.statut] ?? ['Apporteur connu, état à vérifier', 'warning'];
 };

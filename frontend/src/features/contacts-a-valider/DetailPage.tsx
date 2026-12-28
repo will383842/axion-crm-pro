@@ -190,6 +190,7 @@ function Detail({ d, refus, onRefus, relire: relireFiche }: { d: TransmissionDet
             </dl>
             {attente && !enCorrection ? (
               <div className="mt-3 flex flex-col gap-2">
+                <Refusees fiches={[...d.entreprises_candidates, ...d.personnes_candidates]} />
                 {d.type !== 'media' && aUnePersonne ? (
                   <Fermees verifie={verifie} neuve={creationPossible ? fermeesNeuve : []} fiche={nouvelleDansLaFiche || (entreprise !== undefined && aVerifier && fermeesFiche === null) ? fermeesFiche : []} deux={creationPossible && nouvelleDansLaFiche} reessayer={aVerifier ? () => { void neuve.refetch(); void dansFiche.refetch(); } : undefined} />
                 ) : null}
@@ -236,6 +237,17 @@ function Refus({ e, relire }: { e: unknown; relire: () => void }) {
       <h2 className="font-semibold">{perdue ? 'Réponse perdue' : motif === 'opposee' ? 'Transmission écartée' : 'Validation refusée'}</h2>
       <p>{perdue ? `${GESTE_PERDU} Regardez le statut ci-contre avant de recommencer.` : messageDuRefus(e)}</p>
       {motif === 'situation_changee' ? <Button variant="secondary" className="mt-2 max-md:h-11" onClick={relire}>Recharger</Button> : null}
+    </Avis>
+  );
+}
+
+/** Avant le clic : une fiche proche visible a refusé. « C'est une autre personne » se décide en le sachant. */
+function Refusees({ fiches }: { fiches: Candidate[] }) {
+  const refus = fiches.some((f) => f.a_refuse === true);
+  if (!refus && !fiches.some((f) => f.a_refuse === null)) return null;
+  return (
+    <Avis ton="ambre">
+      <p>{refus ? 'Une fiche proche a refusé d’être contactée. Vérifiez qu’il s’agit bien d’une autre personne. Au doute, refusez.' : 'On n’a pas pu vérifier si les fiches proches ont refusé d’être contactées.'}</p>
     </Avis>
   );
 }
@@ -302,6 +314,7 @@ function Candidates({ entite, liste, seule, choix, onChoix, champsDe, acceptes, 
             <div className="mt-2 flex flex-wrap gap-2">
               <Pastille de={[MOTIFS[f.motif] ?? 'Fiche proche', 'info']} />
               {f.protegee ? <Pastille de={['Fiche protégée', 'warning']} /> : null}
+              {f.a_refuse === true ? <Pastille de={['A refusé d’être contactée', 'danger']} /> : null}
               {f.a_la_corbeille ? <Pastille de={['À la corbeille : restaurez-la d’abord', 'danger']} /> : null}
             </div>
             {choix === f.id ? (

@@ -3,7 +3,9 @@
 namespace App\Crm\Ingest;
 
 use App\Crm\FichesProtegees;
+use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Propositions\Propositions;
+use App\Crm\Propositions\ValeurOpposee;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
@@ -13,6 +15,7 @@ use App\Exceptions\OppositionsIllisibles;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Models\User;
+use App\Support\LinkedinSlug;
 use App\Support\MasquageCoordonnees;
 use Illuminate\Support\Facades\DB;
 use stdClass;
@@ -111,9 +114,12 @@ final class SituationEnrichissement
         foreach ([0, ...$entreprises->modelKeys(), ...$personnes->pluck('company_id')->all()] as $entreprise) {
             $fermees[(int) $entreprise] ??= self::fermees($espace, (int) $entreprise ?: null, $transmis[Propositions::PERSONNE] ?? []);
         }
+        $refus = $enAttente ? self::refus($espace, $entreprises->all(), $personnes->all()) : [];
         // Oppositions illisibles : ni l'une ni l'autre ne serait écrite, comme la validation, qui échouera.
         $rendre = static fn (string $entite, Company|Contact $m): array => ['motif' => $candidats[$entite][(int) $m->id]]
             + self::candidate($entite, $m->toArray(), $transmis[$entite] ?? [], $m instanceof Contact ? $fermees[(int) $m->company_id] ?? ['email', 'telephone'] : [])
+            // La fiche proche a-t-elle refusé ? Dit avant le clic. `null` : oppositions illisibles, on ne sait pas.
+            + ['a_refuse' => $refus === null ? null : isset($refus[$entite][(int) $m->id])]
             + ($m instanceof Company ? ['coordonnees_fermees' => $enAttente ? $fermees[(int) $m->id] : []] : []);
 
         return [
@@ -126,6 +132,40 @@ final class SituationEnrichissement
             'entreprises_candidates' => array_values($entreprises->map(static fn (Company $m): array => $rendre(Propositions::ENTREPRISE, $m))->all()),
             'personnes_candidates' => array_values($personnes->map(static fn (Contact $m): array => $rendre(Propositions::PERSONNE, $m))->all()),
         ];
+    }
+
+    /**
+     * Les fiches proches qui ont refusé : appels ou presse refusés sur la personne, opposition à son adresse, son profil ou le SIREN de l'entreprise.
+     *
+     * @param  array<int, Company>  $entreprises
+     * @param  array<int, Contact>  $personnes
+     * @return ?array{entreprise: array<int, true>, personne: array<int, true>} null : registre illisible
+     */
+    private static function refus(string $espace, array $entreprises, array $personnes): ?array
+    {
+        $refus = [Propositions::ENTREPRISE => [], Propositions::PERSONNE => []];
+        try {
+            foreach ($entreprises as $e) {
+                if (ValeurOpposee::organisation($espace, $e->siren === null ? null : (string) $e->siren)) {
+                    $refus[Propositions::ENTREPRISE][(int) $e->id] = true;
+                }
+            }
+            if ($personnes !== []) {
+                $lignes = DB::table('contacts')->where('workspace_id', $espace)->whereIn('id', array_map(static fn (Contact $c): int => (int) $c->id, $personnes))
+                    ->get(['id', 'email', 'linkedin_url', DB::raw('(' . ValeurOpposee::CONTACT_REFUSE . ') AS refuse')]);
+                $statuts = (new StatutOpposition)->pourLignes($espace, $lignes->keyBy('id')->map(static fn (stdClass $c): array => ['email' => $c->email, 'siren' => null])->all());
+                $profils = (new StatutOpposition)->profilsOpposes($espace, array_values(array_filter($lignes->pluck('linkedin_url')->all(), static fn (?string $p): bool => $p !== null && LinkedinSlug::normalize($p) !== null)));
+                foreach ($lignes as $c) {
+                    if ($c->refuse || ($statuts[$c->id]['opposee'] ?? false) || ($c->linkedin_url !== null && ($profils[$c->linkedin_url] ?? false))) {
+                        $refus[Propositions::PERSONNE][(int) $c->id] = true;
+                    }
+                }
+            }
+        } catch (OppositionsIllisibles) {
+            return null;
+        }
+
+        return $refus;
     }
 
     /**

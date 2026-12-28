@@ -77,6 +77,12 @@ final class RefusSequenceur
         EligibiliteAdresse::HORS_PROSPECTION, // apporteur du réseau : fait lié à la personne
     ];
 
+    /**
+     * Code GARDÉ EN BASE à la place d'un motif qu'un espace n'a pas à lire (voir `ApporteursDuDemandeur::lisibleDepuis`). La porte ne le
+     * rend jamais : le séquenceur l'écrit, pour un arrêt définitif et sans effet sur l'adresse ni sur l'entreprise.
+     */
+    public const ECARTEE = 'adresse_ecartee';
+
     public static function temporaire(string $motif): bool
     {
         return in_array($motif, self::TEMPORAIRES, true);

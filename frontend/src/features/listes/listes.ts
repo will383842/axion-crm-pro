@@ -167,12 +167,12 @@ export function telechargerBlob(nom: string, blob: Blob): void {
 const ENTETES_EXPORT = ['Type', 'Organisation', 'SIREN', 'Prénom', 'Nom', 'Fonction', 'E-mail'];
 
 /**
- * Les fiches d'une liste (ou d'une sélection) en CSV : une ligne par fiche, sans les opposées ni les adresses fermées. Rend le compte réel, en
- * clair. Oppositions inconnues : refusé. Liste plus longue que ce qui a été lu (`total`) : le fichier et le message le disent.
+ * Les fiches d'une liste (ou d'une sélection) en CSV : une ligne par fiche, sans les fiches de la liste d’exclusion ni les adresses fermées. Rend le compte réel, en
+ * clair. Liste d’exclusion inconnue : refusé. Liste plus longue que ce qui a été lu (`total`) : le fichier et le message le disent.
  */
 export function exporterMembres(nom: string, membres: readonly MembreListe[], total = membres.length): string {
   if (membres.some((m) => m.export === undefined || m.export === 'illisible')) {
-    throw new Error('Les oppositions n’ont pas pu être lues : l’export est refusé, aucun fichier n’est produit.');
+    throw new Error('La liste d’exclusion n’a pas pu être lue : l’export est refusé, aucun fichier n’est produit.');
   }
   const gardes = membres.filter((m) => m.export !== 'retiree');
   const n = (v: number) => v.toLocaleString('fr-FR');
@@ -190,7 +190,7 @@ export function exporterMembres(nom: string, membres: readonly MembreListe[], to
     ...(coupe === null ? [] : [[`EXPORT TRONQUE : ${coupe}.`, ...ENTETES_EXPORT.slice(1).map(() => '')]]), // même marque que `PlafondExport`
   ]);
   const exclues = membres.length - gardes.length;
-  return `${n(gardes.length)} fiche(s) exportée(s)${exclues > 0 ? `, ${exclues} opposée(s) écartée(s)` : ''}.${coupe === null ? '' : ` Fichier incomplet : ${coupe}.`}`;
+  return `${n(gardes.length)} fiche(s) exportée(s)${exclues > 0 ? `, ${n(exclues)} écartée(s) (liste d’exclusion)` : ''}.${coupe === null ? '' : ` Fichier incomplet : ${coupe}.`}`;
 }
 
 /** Les fiches de la liste, page après page : 50 pages de 100 (le plus que rend le serveur). `total` : ce que compte la liste. */

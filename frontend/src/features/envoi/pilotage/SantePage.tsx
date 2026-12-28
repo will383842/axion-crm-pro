@@ -6,14 +6,14 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { FlaskConical } from 'lucide-react';
-import { Card, PageHeader } from '@/components/ui';
+import { Card, PageHeader, StatusPill } from '@/components/ui';
 import { api } from '@/lib/api';
 import type { components as commun } from '@/features/envoi/api/commun';
 import { OngletsSante } from './OngletsSante';
 import { Chargement, Panne, Vide } from './composants/Etats';
 import { Feu, libelleFeu, type EtatFeu } from './composants/Feu';
 import { libelleMotifPause } from '@/features/envoi/conformite/composants/typesAlerte';
-import { useCompteursEnvoi } from '@/features/socle/EtatEnvois';
+import { feuAffiche, useCompteursEnvoi, useEtatEnvois } from '@/features/socle/EtatEnvois';
 import { BoutonRaisonne } from '../creation/composants';
 import { ESSAIS_FERMES } from '../composants/EssaisFermes';
 import { HotesSurveilles } from './composants/HotesSurveilles';
@@ -48,6 +48,8 @@ export function SantePage() {
   // Le nombre du menu et de la page Alertes : ni celui des constats du serveur, ni un second compte.
   const alertes = useCompteursEnvoi(true).data?.alertes_ouvertes;
   const s = requete.data;
+  // Même règle que le feu de l'en-tête : envoi réel éteint, on le dit au lieu d'« inconnu ».
+  const eteint = feuAffiche(useEtatEnvois(true).data) === 'eteint';
   const vide = s !== undefined && s.domaines.length === 0 && s.boites.length === 0;
   const ralenties = s?.boites.filter((b) => b.statut === 'ralentie') ?? [];
   const pretes = s?.boites.filter((b) => b.statut === 'prete').length ?? 0;
@@ -58,21 +60,21 @@ export function SantePage() {
       <PageHeader
         title="Santé des envois"
         surTitre="Envoi"
-        subtitle={s ? `${libelleFeu(s.feu)} · ${ralenties.length === 0 ? 'aucune boîte ralentie' : `${ralenties.length} boîte${ralenties.length > 1 ? 's' : ''} ralentie${ralenties.length > 1 ? 's' : ''}`}` : undefined}
+        subtitle={s ? `${eteint ? 'Éteints' : libelleFeu(s.feu)} · ${ralenties.length === 0 ? 'aucune boîte ralentie' : `${ralenties.length} boîte${ralenties.length > 1 ? 's' : ''} ralentie${ralenties.length > 1 ? 's' : ''}`}` : undefined}
         actions={<BoutonRaisonne variant="secondary" className="min-h-11 md:min-h-9" raison={ESSAIS_FERMES} iconLeft={<FlaskConical className="h-4 w-4" aria-hidden />}>Lancer un test</BoutonRaisonne>}
       />
       <OngletsSante />
       <div className="mt-4">
         {requete.isLoading ? <Chargement libelle="Chargement de la santé des envois" /> : requete.isError && s === undefined ? (
-          <Panne erreur={requete.error} contexte="la santé des envois" titre="État des envois inconnu" description="Chiffres illisibles. Par prudence, pas de vert." onReessayer={() => void requete.refetch()} />
+          <Panne erreur={requete.error} contexte="la santé des envois" titre={eteint ? 'Envois éteints' : 'État des envois inconnu'} description="Chiffres illisibles. Par prudence, pas de vert." onReessayer={() => void requete.refetch()} />
         ) : vide || !s ? (
           <Vide titre="Aucun envoi pour l’instant" description="Ajoutez un domaine pour commencer." action={<Link to="/envoi/domaines" className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-4 text-sm font-medium md:min-h-9">Ajouter un domaine</Link>} />
         ) : (
           <div className="space-y-6">
             <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-4">
-              <Feu etat={s.feu} />
+              {eteint ? <StatusPill tone="neutral">Éteints</StatusPill> : <Feu etat={s.feu} />}
               <div className="min-w-0 flex-1">
-                <strong className="text-sm text-slate-900">{PHRASE[s.feu]}</strong>
+                <strong className="text-sm text-slate-900">{eteint ? 'Envois éteints' : PHRASE[s.feu]}</strong>
                 <span className="block text-xs text-slate-600">{pretes} boîtes prêtes · {ralenties.length} ralentie{ralenties.length > 1 ? 's' : ''} · test du matin {s.test_du_matin.le === null ? 'jamais fait' : s.test_du_matin.temoins_ok === s.test_du_matin.temoins_total ? 'réussi' : 'à revoir'}</span>
               </div>
               <span className="text-xs text-slate-600">{s.verifie_le === null ? 'Jamais vérifié' : `Vérifié à ${formaterHeure(s.verifie_le)}`}</span>

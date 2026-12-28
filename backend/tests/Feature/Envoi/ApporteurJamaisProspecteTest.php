@@ -9,6 +9,7 @@ use App\Crm\Campagnes\GardeApporteurs;
 use App\Crm\Campagnes\ReglageDestinataires;
 use App\Crm\Campagnes\ResolveurDestinataires;
 use App\Crm\Emails\VerificationEmail;
+use App\Crm\Fiche\EnvoisContact;
 use App\Crm\FichesProtegees;
 use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Opposition\ExportRefuse;
@@ -28,6 +29,7 @@ use App\Envoi\Sequence\DemandeComposition;
 use App\Envoi\Sequence\Inscriptions;
 use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\ParametresExpedition;
+use App\Envoi\Sequence\RefusSequenceur;
 use App\Envoi\Sequence\Sequenceur;
 use App\Envoi\Simulateur\FauxServeurEnvoi;
 use App\Envoi\Temoins\PorteTemoins;
@@ -242,6 +244,26 @@ test('départ : apporteur ajouté après l’inscription, refus définitif sans 
         expect(DB::table($table)->count())->toBe(0);
     }
     expect(jpaSequenceur($this)->traiter($this->ws, $i2, $this->maintenant))->toBe(Sequenceur::ENVOYE);
+});
+
+test('départ dans un espace tiers : le code gardé en base est neutre et l’historique d’envoi ne montre rien', function () {
+    [, $c] = jpaFiche($this, 'tiers@jpa.example.test');
+    [$i] = jpaInscrire($this, $c);
+    jpaApporteur($this, ['tiers@jpa.example.test']);
+    DB::table('contacts')->where('id', $c)->update(['person_key' => str_repeat('a', 64)]);
+    config(['crm.ingest.business_workspace' => F::slug(F::espace('zz-jpa-principal'))]);
+
+    expect(jpaSequenceur($this)->traiter($this->ws, $i, $this->maintenant))->toBe(Sequenceur::REFUSE)
+        ->and($this->faux->appels)->toBe(0)
+        ->and(jpaInscription($i)->motif_arret)->toBe('garde:' . RefusSequenceur::ECARTEE)
+        ->and(DB::table('envoi_messages')->where('inscription_id', $i)->value('refus'))->toBe(RefusSequenceur::ECARTEE)
+        ->and(DB::table('envoi_oppositions')->count())->toBe(0);
+
+    $historique = app(EnvoisContact::class)->pour($this->ws, str_repeat('a', 64));
+    $base = [DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->get(), DB::table('envoi_messages')->where('workspace_id', $this->ws)->get()];
+    expect($historique['envois'])->not->toBeEmpty()
+        ->and(json_encode($historique))->not->toContain('hors_prospection')->not->toContain('apporteur')
+        ->and(json_encode($base))->not->toContain(EligibiliteAdresse::HORS_PROSPECTION);
 });
 
 test('relance : l’étape 1 est partie, il devient apporteur, l’étape 2 ne part jamais', function () {

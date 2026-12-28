@@ -58,6 +58,15 @@ describe('fiche prospect apporteur', () => {
     await waitFor(() => expect(recus).toEqual([{ code_postal: '01000', departement: '01', region: 'Région Test', updated_at: FICHE.data.updated_at }]));
   });
 
+  it('les questions remises à plus tard mènent à l’onglet « Plus tard »', async () => {
+    await renderScreen(<ProspectFichePage />, {
+      path: '/prospects-apporteurs/$prospectId', url: chemin,
+      handlers: [getJson(chemin, { data: { ...FICHE.data, a_decider: 0, a_plus_tard: 2 } })],
+    });
+    expect(await screen.findByRole('link', { name: /Remis à plus tard : 2 questions/ })).toHaveAttribute('href', `/prospects-apporteurs/a-verifier?prospect=${ID}&vue=plus_tard`);
+    expect(screen.queryByRole('link', { name: /À vérifier/ })).toBeNull();
+  });
+
   it('une panne n’est pas présentée comme une fiche vide', async () => {
     await renderScreen(<ProspectFichePage />, { path: '/prospects-apporteurs/$prospectId', url: chemin, handlers: [http.get(apiUrl(chemin), () => HttpResponse.json({ message: 'panne' }, { status: 500 }))] });
     expect(await screen.findByText(/cette fiche prospect/)).toBeInTheDocument();

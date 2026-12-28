@@ -31,6 +31,7 @@ interface Fiche {
   /** V2-04 — d'où vient chaque information ; `retenue` faux : vue ailleurs, jamais écrite sur la fiche. */
   origines?: (ValeurVue & { champ: Champ; retenue: boolean })[];
   a_decider?: number;
+  a_plus_tard?: number;
   sources: { site_id: string; url: string | null; vu_le: string | null }[];
 }
 
@@ -169,6 +170,9 @@ export function ProspectFichePage() {
         <h2 className="mb-3 text-sm font-semibold">D’où vient chaque information</h2>
         {(f.a_decider ?? 0) > 0 && (
           <p className="mb-3 text-sm"><Link to="/prospects-apporteurs/a-verifier" search={{ prospect: f.id }} className="font-semibold underline max-md:inline-flex max-md:min-h-11 max-md:items-center">À vérifier : {f.a_decider} question{f.a_decider === 1 ? '' : 's'} sur cette fiche</Link></p>
+        )}
+        {(f.a_plus_tard ?? 0) > 0 && (
+          <p className="mb-3 text-sm"><Link to="/prospects-apporteurs/a-verifier" search={{ prospect: f.id, vue: 'plus_tard' }} className="underline max-md:inline-flex max-md:min-h-11 max-md:items-center">Remis à plus tard : {f.a_plus_tard} question{f.a_plus_tard === 1 ? '' : 's'} sur cette fiche</Link></p>
         )}
         <dl className="mb-4 space-y-2 text-sm">
           {(f.origines ?? []).map((o, i) => (

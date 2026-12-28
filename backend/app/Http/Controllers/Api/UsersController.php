@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\Auth\CourrielsAuthentification;
 use App\Services\Auth\DeconnexionPartout;
 use App\Services\Auth\DernierProprietaire;
+use App\Services\Auth\ReouvertureCompte;
 use App\Support\PanneSansCoordonnee;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -109,7 +110,7 @@ class UsersController extends ApiController
      * de plus — le motif `B12-007`. D'ou le drapeau : la reponse dit ce qui
      * s'est passe, l'ecran le relaie, personne n'affirme a la place du serveur.
      *
-     * @OA\Post(path="/users", tags={"Users"}, summary="Invite un compte dans l'espace courant",
+     * @OA\Post(path="/users", tags={"Users"}, summary="Invite un compte dans l'espace courant, ou rouvre celui qui y a été fermé",
      *     security={{"sanctumCookie":{}}},
      *
      *     @OA\Response(response=201, description="Invité"),
@@ -147,22 +148,32 @@ class UsersController extends ApiController
         // Le `lower()` ne servait a rien et coutait cher : il rend l'index
         // unique inutilisable, donc un balayage sequentiel de la table des
         // comptes a chaque invitation.
-        $dejaPrise = User::withTrashed()->where('email', $valide['email'])->exists();
+        [$compte, $rouvert] = DB::transaction(function () use ($espace, $valide): array {
+            $reouverture = app(ReouvertureCompte::class);
+            $compte = $reouverture->candidat($valide['email'], $espace);
+            $rouvert = $compte !== null;
 
-        if ($dejaPrise) {
-            throw ValidationException::withMessages([
-                'email' => 'Cette adresse est déjà utilisée par un compte.',
-            ]);
-        }
+            // Compte ouvert, d'un autre espace, ou qu'on ne peut pas rouvrir sans risque : une seule et même réponse.
+            if (! $rouvert && User::withTrashed()->where('email', $valide['email'])->exists()) {
+                throw ValidationException::withMessages([
+                    'email' => 'Cette adresse est déjà utilisée par un compte.',
+                ]);
+            }
 
-        $compte = DB::transaction(function () use ($espace, $valide): User {
-            $compte = new User;
-            $compte->id = (string) Str::uuid();
-            $compte->email = $valide['email'];
+            if ($compte !== null) {
+                if ($reouverture->etaitProprietaire($compte, $espace)) {
+                    $this->authorize('nommerRole', [User::class, 'owner']);
+                }
+                $reouverture->rouvrir($compte, $espace);
+            } else {
+                $compte = new User;
+                $compte->id = (string) Str::uuid();
+                $compte->email = $valide['email'];
+                // Explicite, et non « oublie » : c'est la decision du bloc ci-dessus.
+                $compte->password_hash = null;
+                $compte->current_workspace_id = $espace;
+            }
             $compte->name = $valide['name'];
-            // Explicite, et non « oublie » : c'est la decision du bloc ci-dessus.
-            $compte->password_hash = null;
-            $compte->current_workspace_id = $espace;
             $compte->locale = $valide['locale'] ?? 'fr';
             $compte->timezone = $valide['timezone'] ?? 'Europe/Paris';
             $compte->save();
@@ -170,26 +181,27 @@ class UsersController extends ApiController
             // `joined_at` reste NULL : la personne n'a pas encore accepte. La
             // distinction entre « invitee » et « entree » est portee par le
             // schema ; on ne l'ecrase pas en datant les deux d'un coup.
-            DB::table('user_workspaces')->insert([
-                'user_id' => $compte->id,
-                'workspace_id' => $espace,
-                'role_slug' => $valide['role'],
-                'invited_at' => now(),
-                'joined_at' => null,
-                'revoked_at' => null,
-            ]);
+            DB::table('user_workspaces')->updateOrInsert(
+                ['user_id' => $compte->id, 'workspace_id' => $espace],
+                ['role_slug' => $valide['role'], 'invited_at' => now(), 'joined_at' => null, 'revoked_at' => null],
+            );
 
+            // Seul le rôle de CETTE invitation vaut : un compte rouvert perd ses anciens rôles et droits directs.
             setPermissionsTeamId($espace);
-            $compte->assignRole($valide['role']);
+            $compte->unsetRelation('roles')->unsetRelation('permissions');
+            $compte->syncRoles([$valide['role']]);
+            if ($rouvert) {
+                $compte->syncPermissions([]);
+            }
 
             // L8-03 : journal strict, dans la transaction. Adresse : empreinte seule.
             $journal = app(JournalActions::class);
             $journal->ecrire('compte.invite', 'user', (string) $compte->id, [
                 'role' => $valide['role'],
                 'empreinte_adresse' => $journal->empreinte($valide['email']),
-            ]);
+            ] + ($rouvert ? ['reouverture' => true] : []));
 
-            return $compte;
+            return [$compte, $rouvert];
         });
 
         // 🔴 L'INVITATION PART D'ICI — et elle ne partait pas.
@@ -217,6 +229,7 @@ class UsersController extends ApiController
             // faisait en annoncant « Invitation envoyee » alors que rien ne
             // partait (constat D25-001, meme ecran).
             'invitation_envoyee' => $envoyee,
+            'rouvert' => $rouvert,
         ], 201);
     }
 

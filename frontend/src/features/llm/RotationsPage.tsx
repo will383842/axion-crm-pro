@@ -29,7 +29,7 @@ interface Rotation {
 
 const DIMENSION_LABELS: Record<Dimension, string> = {
   proxy: 'Serveur relais',
-  user_agent: 'User-agent',
+  user_agent: 'Navigateur annoncé',
   target: 'Cible',
   search_engine: 'Moteur de recherche',
   llm: 'Fournisseur d’IA',
@@ -75,14 +75,14 @@ export function RotationsPage() {
               <Card key={dim} padding="none" className="overflow-hidden">
                 <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
                   <div>
-                    <CardEyebrow>Dimension</CardEyebrow>
+                    <CardEyebrow>Accès qui tournent</CardEyebrow>
                     <CardTitle className="mt-0.5 text-base">{DIMENSION_LABELS[dim]}</CardTitle>
                   </div>
                   <StatusPill tone="neutral">{items.length}</StatusPill>
                 </div>
                 {items.length === 0 ? (
                   <div className="px-5 py-6 text-sm text-slate-500">
-                    Aucune rotation configurée pour cette dimension.
+                    Aucune rotation configurée ici.
                   </div>
                 ) : (
                   /* D30-002 — conteneur a defilement horizontal. Ce tableau

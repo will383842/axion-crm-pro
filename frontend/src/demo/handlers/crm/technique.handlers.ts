@@ -37,6 +37,16 @@ const rotations = () => demoDb.zone<RotationAcces>('technique', 'rotations');
 const registre = () => demoDb.zone<EntreeRegistreIa>('technique', 'registre');
 const sante = () => demoDb.zone<ReperesSante & { id: number }>('technique', 'sante');
 
+/** Les passages que l'onglet (`statut`) et la recherche (`q`) demandent, du plus récent au plus ancien. */
+function passagesChoisis(request: Request): PassageCollecte[] {
+  const params = new URL(request.url).searchParams;
+  const statut = params.get('statut') ?? '';
+  const q = (params.get('q') ?? '').toLowerCase();
+  return passages().tous()
+    .filter((p) => (statut === '' || p.status === statut) && (q === '' || `${p.source} ${p.id}`.toLowerCase().includes(q)))
+    .sort((a, b) => b.id - a.id);
+}
+
 const SANS_ARCHIVAGE: ReperesSante['archivages'] = {};
 
 export const handlers: HttpHandler[] = [
@@ -46,9 +56,16 @@ export const handlers: HttpHandler[] = [
     await delai();
     const force = await repondreEtatForce(request, { data: [], meta: { total: 0 } });
     if (force) return force;
-    const liste = [...passages().tous()].sort((a, b) => b.id - a.id);
-    const page = paginer(liste, request, 50);
-    return HttpResponse.json({ data: page.data, meta: { total: liste.length, per_page: page.meta.per_page, current_page: page.meta.current_page, last_page: page.meta.last_page } });
+    const page = paginer(passagesChoisis(request), request, 25);
+    const tous = passages().tous();
+    const par_statut = Object.fromEntries(['running', 'pending', 'success', 'partial', 'failed', 'cancelled'].map((s) => [s, tous.filter((p) => p.status === s).length]));
+    return HttpResponse.json({ data: page.data, meta: { par_statut, total: page.meta.total, per_page: page.meta.per_page, current_page: page.meta.current_page, last_page: page.meta.last_page } });
+  }),
+
+  http.get(api('/scraper-runs/export'), async ({ request }) => {
+    await delai();
+    const lignes = passagesChoisis(request).map((p) => [p.id, p.source, p.status, p.started_at].join(','));
+    return new HttpResponse(['Numéro,Source,État,Démarré le', ...lignes].join('\n'), { headers: { 'Content-Type': 'text/csv; charset=UTF-8' } });
   }),
 
   http.post(api('/scraper-runs/:id/cancel'), async ({ params }) => {

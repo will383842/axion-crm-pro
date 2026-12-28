@@ -26,8 +26,6 @@ export interface DrapeauxMenu {
   envoi: boolean;
   /** « Apporteurs (réseau) » : ouvert avec la console v2 (V2-31, lecture seule). */
   apporteurs_reseau: boolean;
-  /** « Médias » à onglets (V2-58) : fermé par défaut, l'ancien écran reste en place. */
-  medias_ecrans: boolean;
   /** « Contacts à valider » (MC-07) : module allumé et droit présent, annoncés par le serveur. */
   a_valider: boolean;
 }
@@ -39,7 +37,6 @@ export const DRAPEAUX_FERMES: DrapeauxMenu = {
   linkedin: false,
   envoi: false,
   apporteurs_reseau: false,
-  medias_ecrans: false,
   a_valider: false,
 };
 
@@ -75,6 +72,8 @@ export interface EntreeRegistre {
   synonymes?: string[];
   /** Proposée quand la fenêtre de recherche est vide. */
   frequente?: boolean;
+  /** Pas dans l'ancienne barre (six entrées par section au plus) : au menu à deux niveaux s'il la nomme, et toujours dans Ctrl+K. */
+  rechercheSeule?: boolean;
   dataTour?: string;
   compteur?: CleCompteur;
   compteurEnvoi?: CleCompteurEnvoi;
@@ -116,8 +115,8 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
   { section: 'ma-base', to: '/apporteurs', label: 'Apporteurs', ordre: 6, icone: 'apporteurs', drapeaux: ['apporteurs_reseau'], synonymes: ['contrat', 'rendez-vous', 'réseau'] },
   { section: 'ma-base', to: '/prospects-apporteurs', label: 'Prospects apporteurs d’affaires', ordre: 7, icone: 'prospects-apporteurs', permission: 'companies.view', synonymes: ['commerciaux', 'collecte'] },
 
-  { section: 'presse', to: '/media', label: 'Médias', ordre: 1, icone: 'medias', sauf: 'medias_ecrans', permission: 'companies.view' },
-  { section: 'presse', to: '/medias', label: 'Médias', ordre: 1, icone: 'medias', drapeaux: ['medias_ecrans'], permission: 'companies.view' },
+  // Un seul écran Médias, à onglets ; l'ancienne adresse /media y redirige avec ses filtres.
+  { section: 'presse', to: '/medias', label: 'Médias', ordre: 1, icone: 'medias', permission: 'companies.view', synonymes: ['journalistes à rattacher', 'rattachement', 'rédaction'] },
   { section: 'presse', to: '/journalists', label: 'Journalistes', ordre: 2, icone: 'journalistes', permission: 'companies.view' },
   { section: 'presse', to: '/presse/envois', label: 'Envois et retombées', ordre: 3, icone: 'envois', permission: 'companies.view' },
   { section: 'presse', to: '/federations', label: 'Fédérations et ordres', ordre: 4, icone: 'federations', permission: 'companies.view' },
@@ -135,11 +134,15 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
   { section: 'ciblage', to: '/prospection-linkedin', label: 'À contacter sur LinkedIn', ordre: 3, icone: 'linkedin', drapeaux: ['linkedin'], permission: 'workspaces.manage' },
 
   { section: 'reglages', to: '/settings', label: 'Paramètres', ordre: 1, icone: 'parametres', dataTour: 'nav-settings', frequente: true, synonymes: ['réglages', 'configuration'] },
+  { section: 'reglages', to: '/reglages/secteurs', label: 'Secteurs', ordre: 1.5, icone: 'secteurs', rechercheSeule: true, permission: 'workspaces.manage', synonymes: ['activité', 'métier'] },
   { section: 'reglages', to: '/tags', label: 'Étiquettes', ordre: 2, icone: 'etiquettes' },
   { section: 'reglages', to: '/users', label: 'Utilisateurs', ordre: 3, icone: 'utilisateurs', permission: 'users.manage' },
   { section: 'reglages', to: '/rgpd/requests', label: 'Demandes RGPD', ordre: 4, icone: 'rgpd', permission: 'rgpd.view', synonymes: ['rgpd', 'effacement', 'données personnelles'] },
   { section: 'reglages', to: '/rgpd/ai-act', label: 'Registre de l’IA', ordre: 5, icone: 'registre-ia', permission: 'contacts.view_pii' },
   { section: 'reglages', to: '/audit-logs', label: 'Journal des actions', ordre: 6, icone: 'journal', permission: 'audit.view', synonymes: ['historique', 'audit'] },
+  // Sans entrée de menu (un lien existe dans Journal des actions et dans Utilisateurs), mais trouvables par Ctrl+K.
+  { section: 'reglages', to: '/console/journal', label: 'Journal du CRM', ordre: 7, icone: 'journal-crm', rechercheSeule: true, drapeaux: ['console_v2'], permission: 'audit.view', synonymes: ['historique'] },
+  { section: 'reglages', to: '/console/droits', label: 'Droits par rôle', ordre: 8, icone: 'droits', rechercheSeule: true, drapeaux: ['console_v2'], permission: 'users.manage', synonymes: ['permissions', 'rôles', 'accès'] },
 
   { section: 'technique', to: '/admin/observability', label: 'État des serveurs du CRM', ordre: 1, icone: 'sante', permission: 'workspaces.manage' },
   { section: 'technique', to: '/llm/router', label: 'Moteurs d’IA', ordre: 2, icone: 'moteurs', permission: 'workspaces.manage' },
@@ -163,12 +166,13 @@ export function construireMenu(
   sections: SectionRegistre[] = SECTIONS_REGISTRE,
   entrees: EntreeRegistre[] = ENTREES_REGISTRE,
   permissions?: ReadonlySet<string>,
+  avecRechercheSeule = false,
 ): SectionMenu[] {
   return [...sections]
     .sort((a, b) => a.ordre - b.ordre)
     .map((s) => ({
       ...s,
-      items: entrees.filter((e) => e.section === s.id && visible(e, drapeaux, permissions)).sort((a, b) => a.ordre - b.ordre),
+      items: entrees.filter((e) => e.section === s.id && (avecRechercheSeule || e.rechercheSeule !== true) && visible(e, drapeaux, permissions)).sort((a, b) => a.ordre - b.ordre),
     }))
     .filter((s) => s.items.length > 0);
 }

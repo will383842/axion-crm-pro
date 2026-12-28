@@ -6,6 +6,7 @@ import { Button, Card, Chiffre, EmptyState, KpiCard, PageHeader, QueryErrorState
 import { api, messageExport } from "@/lib/api";
 import { refuserDegrade } from "@/lib/lecture";
 import { useAntiRebond } from '@/hooks/useAntiRebond';
+import { useEtatListe, usePageBornee } from "@/hooks/useEtatListe";
 import { toast } from "sonner";
 
 interface JournalistItem {
@@ -45,9 +46,9 @@ const PERSONNES_OPTIONS = [
 ];
 
 export function JournalistsListPage() {
-  const [page, setPage] = useState(1);
-  const [search, setSearch] = useState("");
-  const [personnes, setPersonnes] = useState("true");
+  // Le nom cherché reste dans l'historique de l'onglet, jamais dans l'adresse.
+  const { etat, page, filtrer, allerPage } = useEtatListe({ search: "", personnes: "true" }, { permis: { personnes: PERSONNES_OPTIONS.map((o) => o.value) }, prives: ["search"], sous: "/journalists" });
+  const { search, personnes } = etat;
   // G42-010 — anti-rebond de 300 ms AVANT la requete.
   //
   // Mesure du 2026-08-20 sur `/companies`, meme cablage (voir
@@ -103,6 +104,7 @@ export function JournalistsListPage() {
   const total = data?.meta.total ?? null;
   const totalAttendu = data === undefined && error === null;
   const lastPage = data?.meta.last_page ?? 1;
+  usePageBornee(page, isPlaceholderData ? undefined : data?.meta.last_page, allerPage);
   const stats = data?.meta.stats;
   const ecartees = stats?.ecartees ?? 0;
   // Ce compteur porte sur tout l'espace, pas sur la recherche : on ne le propose que sans recherche.
@@ -118,7 +120,7 @@ export function JournalistsListPage() {
             <span className="font-semibold text-slate-700 tabular-nums dark:text-slate-200">
               <Chiffre valeur={total} enAttente={totalAttendu} />
             </span>{" "}
-            journalistes
+            {total !== null && total <= 1 ? "journaliste" : "journalistes"}
           </>
         }
         actions={
@@ -159,10 +161,10 @@ export function JournalistsListPage() {
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <SearchInput label="Rechercher un journaliste par nom" value={search} onChange={(v) => { setSearch(v); setPage(1); }} placeholder="Prénom, nom…" className="w-72" />
+        <SearchInput label="Rechercher un journaliste par nom" value={search} onChange={(v) => filtrer({ search: v })} placeholder="Prénom, nom…" className="w-72" />
         <select
           value={personnes}
-          onChange={(e) => { setPersonnes(e.target.value); setPage(1); }}
+          onChange={(e) => filtrer({ personnes: e.target.value })}
           aria-label="Type de lignes"
           className="h-9 max-w-full rounded-lg bg-white px-2 pr-7 text-sm text-slate-900 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
         >
@@ -190,7 +192,7 @@ export function JournalistsListPage() {
           }
           action={
             proposerEcartees ? (
-              <Button variant="secondary" onClick={() => { setPersonnes("false"); setPage(1); }}>Voir les lignes à vérifier</Button>
+              <Button variant="secondary" onClick={() => filtrer({ personnes: "false" })}>Voir les lignes à vérifier</Button>
             ) : null
           }
         />
@@ -234,10 +236,10 @@ export function JournalistsListPage() {
       <div className="mt-4 flex items-center justify-between">
         <span className="text-xs text-slate-500">Page {page} / {lastPage}</span>
         <div className="flex gap-2">
-          <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+          <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => allerPage(page - 1)}>
             ← Précédent
           </Button>
-          <Button variant="secondary" size="sm" disabled={page >= lastPage} onClick={() => setPage((p) => Math.min(lastPage, p + 1))}>
+          <Button variant="secondary" size="sm" disabled={page >= lastPage} onClick={() => allerPage(page + 1)}>
             Suivant →
           </Button>
         </div>

@@ -29,7 +29,7 @@ interface DemandeRgpd {
 interface EntreeJournal {
   id: number; event_type: string; produit: 'crm' | 'envoi' | 'commun'; path: string; status_code: number;
   ip: string; user_agent: string; created_at: string; current_hash: string; previous_hash: string | null;
-  actor: string; target: string | null; severity: 'info' | 'warning' | 'error' | 'critical';
+  actor: string; target: string | null; severity: 'info' | 'error' | 'critical';
 }
 interface Reglage { id: string; name: string; slug: string; cost_cap_eur: number; settings: Record<string, unknown> }
 interface BoiteDemo { id: string; adresse: string; hote: string; avec_texte: boolean; etat: string; point_rouge: boolean; branchee_le: string; derniere_lecture_le: string | null }
@@ -95,8 +95,8 @@ function donnees() {
       ['Accès modifié', 'commun', '/users', 'Claire Valette', '192.0.2.10', 'info'],
       ['Contact ajouté', 'crm', '/contacts', 'Sophie Mercier', '198.51.100.24', 'info'],
       ['Collecte lancée', 'crm', '/collectes', 'Hugo Lambert', '198.51.100.31', 'info'],
-      ['Campagne mise en pause', 'envoi', '/envoi/campagnes', 'Claire Valette', '192.0.2.10', 'warning'],
-      ['Boîte ralentie', 'envoi', '/envoi/boites', 'Système', '203.0.113.7', 'warning'],
+      ['Campagne mise en pause', 'envoi', '/envoi/campagnes', 'Claire Valette', '192.0.2.10', 'info'],
+      ['Boîte ralentie', 'envoi', '/envoi/boites', 'Système', '203.0.113.7', 'info'],
       ['Désinscription enregistrée', 'envoi', '/envoi/desinscriptions', 'Système', '203.0.113.7', 'info'],
       ['Code refusé', 'commun', '/2fa', 'Lucie Perrin', '198.51.100.99', 'error'],
     ];
@@ -398,7 +398,13 @@ export const handlers: HttpHandler[] = [
     const force = await repondreEtatForce(request, { data: [] });
     if (force) return force;
     donnees();
-    return HttpResponse.json({ data: [...demoDb.zone<EntreeJournal>('ecrans-communs', 'journal').tous()].reverse() });
+    // Comme le serveur : la recherche et la gravité portent sur tout le journal.
+    const { searchParams } = new URL(request.url);
+    const mot = (searchParams.get('q') ?? '').toLowerCase();
+    const gravite = searchParams.get('gravite');
+    const data = [...demoDb.zone<EntreeJournal>('ecrans-communs', 'journal').tous()].reverse()
+      .filter((l) => (gravite === null || l.severity === gravite) && [l.event_type, l.path, l.actor, l.ip].some((v) => v.toLowerCase().includes(mot)));
+    return HttpResponse.json({ data, meta: { total: data.length, last_page: 1 } });
   }),
   http.get(api('/audit-logs/verify-chain'), async () => {
     await delai();

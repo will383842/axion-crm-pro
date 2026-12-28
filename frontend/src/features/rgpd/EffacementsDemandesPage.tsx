@@ -20,6 +20,7 @@ import { useDroits } from '@/features/origines/droits';
 import { AccesRefuse, Chargement, Erreur, Vide } from '@/features/origines/Etats';
 import { COMPTEURS_A_TRAITER_KEY } from '@/features/a-traiter/compteurs';
 import { LignesAVerifier, lignesDuBilan } from '@/features/contacts-a-valider/LignesAVerifier';
+import { EXPLICATION_EFFACEMENT, STATUTS_RGPD } from './mots';
 import { NumeroSurFiches, fichesDuBilan } from './NumeroSurFiches';
 
 type Groupe = 'ouverte' | 'traitee' | 'toutes';
@@ -49,7 +50,6 @@ interface ReponseListe {
 
 export const LIBELLE_ADRESSE_MASQUEE = 'adresse masquée (réservée à l’administrateur)';
 export const LIBELLE_ACTION = 'Marquer comme traité (mise à l’écart faite)';
-const STATUTS: Record<Statut, string> = { pending: 'À traiter', processing: 'En cours', done: 'Traitée', rejected: 'Rejetée', expired: 'Expirée' };
 const OUVERTES: Statut[] = ['pending', 'processing'];
 const reference = (id: number): string => `EFF-${String(id).padStart(4, '0')}`;
 const quand = (iso: string): string => {
@@ -158,7 +158,7 @@ export function EffacementsDemandesPage() {
                       <div className="text-xs text-slate-500">Effacement demandé</div>
                     </td>
                     <td>{d.origine ?? '—'}</td>
-                    <td><StatusPill tone={ouverte ? 'warning' : 'neutral'}>{STATUTS[d.status] ?? d.status}</StatusPill></td>
+                    <td><StatusPill tone={ouverte ? 'warning' : 'neutral'}>{STATUTS_RGPD[d.status] ?? d.status}</StatusPill></td>
                     <td className="py-2 pr-4">
                       {ouverte ? (
                         <div className="flex flex-col gap-1">
@@ -224,7 +224,7 @@ export function EffacementsDemandesPage() {
         open={aTraiter !== null}
         onClose={() => setATraiter(null)}
         title="Marquer cette demande comme traitée ?"
-        description="La personne reste à l’écart de tous les envois et ses données sont gardées. Rien n’est supprimé : cette action indique seulement que la mise à l’écart est faite. Une demande déjà traitée ne peut pas l’être une deuxième fois."
+        description={EXPLICATION_EFFACEMENT}
         footer={
           <>
             <Button variant="secondary" onClick={() => setATraiter(null)}>Annuler</Button>

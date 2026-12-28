@@ -1,6 +1,6 @@
 /** F6, F10, F11, F12 de la recette du 27/12 : les gestes. Données FICTIVES (dépôt public) ; aucun site n'est lu. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 
@@ -95,12 +95,15 @@ describe('F10 — un double clic ne montre plus d’erreur', () => {
       ],
     });
     const question = vi.spyOn(window, 'confirm').mockReturnValue(true);
-    const bouton = await screen.findByRole('button', { name: /^Fusionner/ });
+    const ligne = await screen.findByRole('button', { name: /^Fusionner/ });
+    fireEvent.click(ligne);
+    const bouton = within(await screen.findByRole('dialog')).getByRole('button', { name: 'Fusionner' });
     // Les deux clics partent avant que le bouton soit grisé (`userEvent.dblClick` laisse le temps de le griser).
     fireEvent.click(bouton);
     fireEvent.click(bouton);
     await waitFor(() => { expect(appels.n).toBeGreaterThan(0); });
-    await waitFor(() => { expect(bouton).toBeEnabled(); });
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(ligne).toBeEnabled();
     expect(appels.n).toBe(1);
     expect(erreur).not.toHaveBeenCalled();
     expect(question).not.toHaveBeenCalledWith(ABANDONNER);

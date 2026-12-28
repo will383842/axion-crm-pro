@@ -23,6 +23,7 @@ export const ajouterSite = async (domaine: string, nom: string) =>
 export const changerReglages = async (id: string, changements: Record<string, unknown>, version?: string | null) =>
   (await api.put<{ data: SiteReglages }>(`/collecte/sites/${id}/reglages`, changements, enteteVersion(version))).data.data;
 export const archiverSite = async (id: string) => (await api.post<unknown>(`/collecte/sites/${id}/archiver`)).data;
+export const desarchiverSite = async (id: string) => (await api.post<unknown>(`/collecte/sites/${id}/desarchiver`)).data;
 export const lancerEssai = async (id: string, fiches?: number) =>
   (await api.post<{ data: { id: string } }>(`/collecte/sites/${id}/passages`, { mode: 'essai', ...(fiches ? { fiches } : {}) })).data.data;
 export const listerPassages = async (id: string) => (await api.get<{ data: Passage[] }>(`/collecte/sites/${id}/passages`)).data.data;

@@ -15,6 +15,7 @@
 import { Link, useRouterState } from '@tanstack/react-router';
 import { Menu, Plus, Search as SearchIcon } from 'lucide-react';
 import { GlobalSearch, IconButton, SiDroit } from '@/components/ui';
+import { useNomDuSysteme } from '@/features/collecte/useCollecte';
 import { libelleDeChemin } from './AutoBreadcrumbs';
 import { NotificationsBell } from './NotificationsBell';
 import { UserMenu } from './UserMenu';
@@ -31,7 +32,9 @@ export interface HeaderProps {
 export function Header({ onOpenMobileSidebar, onOpenMobileSearch }: HeaderProps) {
   const produit = useProduitCourant();
   const visibles = useProduitsVisibles();
-  const titre = libelleDeChemin(useRouterState({ select: (s) => s.location.pathname }));
+  const chemin = useRouterState({ select: (s) => s.location.pathname });
+  const systeme = useNomDuSysteme(chemin);
+  const titre = systeme ?? libelleDeChemin(chemin);
   return (
     <header
       // Bleu profond, comme la barre latérale : navigation et repères se lisent

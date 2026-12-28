@@ -1,0 +1,20 @@
+[
+  {"chemin": "api/v1/tags", "code": "tags", "libelle": "Étiquettes"},
+  {"chemin": "api/v1/tags/4", "code": "tags", "libelle": "Étiquettes"},
+  {"chemin": "api/v1/crm/taches/7", "code": "taches", "libelle": "Tâches"},
+  {"chemin": "api/v1/crm/personnes/4/rattacher", "code": "personnes", "libelle": "Newsletter et guide"},
+  {"chemin": "api/v1/crm/reseau/a-valider/3/valider", "code": "reseau", "libelle": "Contacts à valider"},
+  {"chemin": "api/v1/crm/inconnu/3", "code": "crm", "libelle": "CRM"},
+  {"chemin": "api/internal/partners/v1/evenement", "code": "partners", "libelle": "Échanges avec le site"},
+  {"chemin": "api/internal/site-sync", "code": "site-sync", "libelle": "Échanges avec le site"},
+  {"chemin": "/internal/site-sync/gdpr", "code": "site-sync", "libelle": "Échanges avec le site"},
+  {"chemin": "/internal/gdpr/erase", "code": "gdpr", "libelle": "Demandes RGPD"},
+  {"chemin": "prospects-apporteurs/11111111", "code": "prospects-apporteurs", "libelle": "Prospects"},
+  {"chemin": "prospects-segments | segment 5 (email)", "code": "prospects-segments", "libelle": "Segments"},
+  {"chemin": "doublons — 2 fiches", "code": "doublons", "libelle": "Doublons"},
+  {"chemin": "collecte/sites/2 | recette v3 (claude)", "code": "collecte", "libelle": "Collecte"},
+  {"chemin": "persons/abc/textes/reponse/9", "code": "persons", "libelle": "Contacts"},
+  {"chemin": "artisan crm:presse:importer", "code": "artisan", "libelle": "Traitement automatique"},
+  {"chemin": "lignes=12 non_prouvees_jusqu_au=0", "code": null, "libelle": "Autre action"},
+  {"chemin": "api/v1/nouvelle-route/4", "code": null, "libelle": "Autre action"}
+]

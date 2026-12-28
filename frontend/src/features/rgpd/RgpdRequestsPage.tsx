@@ -19,12 +19,14 @@ import {
   useFermetureRetenue,
 } from '@/components/ui';
 import { CREATION_PERDUE, DELAI_EXPORT, api, messageApiLisible, messageExport, qualifierErreur, reponsePerdue } from '@/lib/api';
+import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
 import { useCleDeGeste } from '@/hooks/useCleDeGeste';
 import { RESERVE_AU_PROPRIETAIRE } from '@/lib/permissions';
 import { exporterRegistre } from '@/features/envoi/conformite/composants/api';
 import { useDroits } from '@/features/origines/droits';
 import { Pagination } from '@/features/companies/components/Pagination';
 import { LiensAVerifier, LignesAVerifier, lignesDuBilan } from '@/features/contacts-a-valider/LignesAVerifier';
+import { EXPLICATION_EFFACEMENT, STATUTS_RGPD, TYPES_RGPD } from './mots';
 import { FichesAVerifier, useFichesAVerifier } from './FichesAVerifier';
 import { LiensFichesEntreprise, NumeroSurFiches, fichesDuBilan } from './NumeroSurFiches';
 import { DossierRemis, avecDossier, leJour, lienRemis, type LienRemis } from './DossierRemis';
@@ -33,27 +35,8 @@ import { toast } from 'sonner';
 type RgpdType = 'access' | 'portability' | 'erasure' | 'rectification' | 'opposition';
 type RgpdStatus = 'pending' | 'processing' | 'done' | 'rejected' | 'expired';
 
-function translateRgpdStatus(status: string): string {
-  const map: Record<string, string> = {
-    pending: 'En attente',
-    processing: 'En traitement',
-    done: 'Traitée',
-    rejected: 'Rejetée',
-    expired: 'Expirée',
-  };
-  return map[status.toLowerCase()] ?? status;
-}
-
-function translateRgpdType(type: string): string {
-  const map: Record<string, string> = {
-    access: 'Accès',
-    portability: 'Portabilité',
-    erasure: 'Suppression',
-    rectification: 'Rectification',
-    opposition: 'Opposition',
-  };
-  return map[type.toLowerCase()] ?? type;
-}
+const translateRgpdStatus = (statut: string): string => STATUTS_RGPD[statut.toLowerCase()] ?? statut;
+const translateRgpdType = (type: string): string => TYPES_RGPD[type.toLowerCase()] ?? type;
 
 interface RgpdRequest {
   id: number;
@@ -101,7 +84,7 @@ const TYPE_OPTIONS: Array<{ id: RgpdType | 'all'; label: string; article?: strin
   { id: 'all', label: 'Toutes' },
   { id: 'access', label: 'Accès', article: 'art. 15' },
   { id: 'portability', label: 'Portabilité', article: 'art. 20' },
-  { id: 'erasure', label: 'Suppression', article: 'art. 17' },
+  { id: 'erasure', label: 'Effacement', article: 'art. 17' },
   { id: 'rectification', label: 'Rectification', article: 'art. 16' },
   { id: 'opposition', label: 'Opposition', article: 'art. 21' },
 ];
@@ -118,7 +101,8 @@ export function RgpdRequestsPage() {
   const qc = useQueryClient();
   // V1-29 — agir sur une demande (créer, traiter) = droit rgpd.handle, propriétaire seul : le geste reste visible, grisé, avec sa raison.
   const peutTraiter = useDroits().traiter;
-  const [typeFilter, setTypeFilter] = useState<RgpdType | 'all'>('all');
+  const { etat, page, filtrer, allerPage } = useEtatListe({ type: 'all' }, { permis: { type: TYPE_OPTIONS.map((t) => t.id) } });
+  const typeFilter = etat.type as RgpdType | 'all';
   const [newOpen, setNewOpen] = useState(false);
   const [processOpen, setProcessOpen] = useState<RgpdRequest | null>(null);
   const [newType, setNewType] = useState<RgpdType | ''>('');
@@ -142,7 +126,6 @@ export function RgpdRequestsPage() {
   });
 
   // Le serveur rend 25 demandes par page et filtre lui-même par type : filtrer ici ne lirait que la page reçue.
-  const [page, setPage] = useState(1);
   const list = useQuery({
     queryKey: ['rgpd-requests', 'liste', typeFilter, page],
     queryFn: async () =>
@@ -157,6 +140,7 @@ export function RgpdRequestsPage() {
     if (bornes?.type !== typeFilter || bornes.derniere !== derniere || bornes.total !== total) setBornes({ type: typeFilter, derniere, total });
   }
   const connues = bornes?.type === typeFilter ? bornes : null;
+  usePageBornee(page, connues?.derniere, allerPage);
 
   // DM1-COM : le bouton n'existe que si le serveur l'annonce (`export_oppositions: true`), c'est-à-dire quand la route
   // d'export servirait ce compte : produit Envoi actif, propriétaire ET droit d'export.
@@ -184,7 +168,7 @@ export function RgpdRequestsPage() {
       (await api.post<RgpdRequest>('/rgpd/requests', { type: newType, subject_email: newEmail }, geste.pour([newType, newEmail])))
         .data,
     onSuccess: () => {
-      toast.success('Requête RGPD créée');
+      toast.success('Demande RGPD créée');
       fermerCreation();
       qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
     },
@@ -229,7 +213,7 @@ export function RgpdRequestsPage() {
     onSuccess: (rendu, id) => {
       setAVerifier(rendu.request.type === 'erasure' ? lignesDuBilan(rendu.result) : { total: 0, ids: [] });
       setSurFiches(fichesDuBilan(rendu.result));
-      toast.success('Requête traitée');
+      toast.success('Demande traitée');
       if (avecDossier(rendu.request.type)) setRemis(lienRemis(rendu.request.subject_email, rendu.result));
       fermerTraitement(id);
       qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
@@ -244,7 +228,7 @@ export function RgpdRequestsPage() {
         return;
       }
       if (dossierNonFabrique(e) !== null) { void choix.lecture.refetch(); return; } // dit dans la fenêtre, qui reste ouverte
-      if (!reponsePerdue(e)) { toast.error((qualifierErreur(e).status === 422 ? messageApiLisible(e) : null) ?? 'Erreur traitement'); return; }
+      if (!reponsePerdue(e)) { toast.error((qualifierErreur(e).status === 422 ? messageApiLisible(e) : null) ?? 'La demande n’a pas pu être traitée. Réessayez dans un instant.'); return; }
       toast.error('La réponse du serveur s’est perdue : la demande est peut-être traitée. Vérifiez son statut dans la liste avant de recommencer.');
       fermerTraitement(id);
       void qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
@@ -270,13 +254,15 @@ export function RgpdRequestsPage() {
   const traitement = useFermetureRetenue(processMut.isPending, quitterTraitement, processMut.isPaused);
 
   const rows = list.data?.data ?? [];
+  /** Rectification : rien n'est automatique, le serveur refuse sans la trace de ce qui a été fait. */
+  const noteObligatoire = processOpen?.type === 'rectification';
 
   return (
     <div>
       <PageHeader
         surTitre="Commun"
         title="Demandes RGPD"
-        subtitle="Demandes des personnes sur leurs données (accès, suppression…)"
+        subtitle="Demandes des personnes sur leurs données (accès, effacement…)"
         actions={
           <>
             {exportAnnonce ? (
@@ -296,7 +282,7 @@ export function RgpdRequestsPage() {
               title={peutTraiter ? undefined : RESERVE_AU_PROPRIETAIRE}
               onClick={() => setNewOpen(true)}
             >
-              Nouvelle requête
+              Nouvelle demande
             </Button>
             {!peutTraiter && <span className="self-center text-xs text-slate-600">{RESERVE_AU_PROPRIETAIRE}</span>}
           </>
@@ -311,7 +297,7 @@ export function RgpdRequestsPage() {
             label: t.article ? `${t.label} · ${t.article}` : t.label,
           }))}
           value={typeFilter}
-          onChange={(v) => { setTypeFilter(v); setPage(1); }}
+          onChange={(v) => { filtrer({ type: v }); }}
         />
       </div>
 
@@ -350,7 +336,7 @@ export function RgpdRequestsPage() {
               title={peutTraiter ? undefined : RESERVE_AU_PROPRIETAIRE}
               onClick={() => setNewOpen(true)}
             >
-              Créer une requête
+              Créer une demande
             </Button>
           }
         />
@@ -447,9 +433,9 @@ export function RgpdRequestsPage() {
           </TableScroll>
         </Card>
       )}
-      <Pagination page={page} lastPage={connues?.derniere ?? 1} total={connues?.total} onChange={setPage} />
+      <Pagination page={page} lastPage={connues?.derniere ?? 1} total={connues?.total} onChange={allerPage} />
 
-      {/* Modal nouvelle requête */}
+      {/* Modal nouvelle demande */}
       <Modal
         open={newOpen}
         onClose={creation.fermer}
@@ -483,14 +469,14 @@ export function RgpdRequestsPage() {
               <option value="">Choisir un type…</option>
               <option value="access">Accès (art. 15)</option>
               <option value="portability">Portabilité (art. 20)</option>
-              <option value="erasure">Suppression (art. 17)</option>
+              <option value="erasure">Effacement (art. 17)</option>
               <option value="rectification">Rectification (art. 16)</option>
               <option value="opposition">Opposition (art. 21)</option>
             </select>
           </label>
           <label className="block text-sm">
             <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
-              E-mail de la personne
+              Adresse e-mail de la personne
             </span>
             <Input
               type="email"
@@ -530,7 +516,7 @@ export function RgpdRequestsPage() {
               iconLeft={<ShieldCheck className="h-3.5 w-3.5" />}
               onClick={() => processOpen && uneFois(`traiter-${processOpen.id}`, () => processMut.mutate(processOpen.id))}
               loading={processMut.isPending}
-              disabled={!choix.pret}
+              disabled={!choix.pret || (noteObligatoire && processNote.trim() === '')}
             >
               Marquer comme traitée
             </Button>
@@ -539,16 +525,19 @@ export function RgpdRequestsPage() {
       >
         <label className="block text-sm">
           <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
-            Note interne (optionnelle)
+            {noteObligatoire ? 'Ce qui a été corrigé, et sur quelle fiche (obligatoire)' : 'Note interne (facultative)'}
           </span>
           <textarea
             value={processNote}
             onChange={(e) => setProcessNote(e.target.value)}
             rows={5}
             className="w-full rounded-lg bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
-            placeholder="Action effectuée, données purgées, motif de rejet…"
+            required={noteObligatoire}
+            placeholder={noteObligatoire ? 'Exemple : numéro de téléphone corrigé sur la fiche de cette personne' : 'Ce qui a été fait, ou pourquoi la demande est refusée…'}
           />
         </label>
+        {noteObligatoire ? <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">Le CRM ne corrige rien tout seul : faites la correction sur la fiche, puis notez-la ici.</p> : null}
+        {processOpen?.type === 'erasure' ? <p className="mt-3 text-sm text-slate-700 dark:text-slate-200">{EXPLICATION_EFFACEMENT}</p> : null}
         {processOpen && avecDossier(processOpen.type) ? (
           <>
             <p className="mt-3 text-sm text-slate-700 dark:text-slate-200">Le CRM fabrique le dossier de cette personne, puis vous montre le lien à lui donner.</p>

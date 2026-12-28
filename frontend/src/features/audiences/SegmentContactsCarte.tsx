@@ -122,8 +122,8 @@ export function SegmentContactsCarte() {
 
       {apercu !== null && (
         <p data-testid="apercu-segment" className="text-sm">
-          <strong>{apercu.compte}</strong> contact(s) joignables par ce canal
-          {apercu.exclus > 0 ? ` — ${apercu.exclus} exclu(s) (opposés, effacés ou sans ce canal)` : ''}
+          <strong>{apercu.compte}</strong> {apercu.compte > 1 ? 'contacts joignables' : 'contact joignable'} par ce canal
+          {apercu.exclus > 0 ? ` — ${apercu.exclus} ${apercu.exclus > 1 ? 'exclus' : 'exclu'} (opposés, effacés ou sans ce canal)` : ''}
           {apercu.partiel ? ' — compte partiel (très grand segment)' : ''}.
         </p>
       )}

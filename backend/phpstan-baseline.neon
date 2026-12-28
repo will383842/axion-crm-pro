@@ -1,7 +1,7 @@
 # =============================================================================
 # BASELINE PHPStan — dette figée le 2026-08-13, dégonflée le 2026-08-18
 # =============================================================================
-# ÉTAT COURANT (2026-08-18) : 162 entrées / 177 erreurs, niveau 8.
+# ÉTAT COURANT (2026-08-18) : 161 entrées / 176 erreurs, niveau 8.
 # Ces deux nombres sont FIGÉS dans un test Pest — cf.
 # tests/Unit/PhpstanBaselineNeGrossitPasTest.php. Ils ne peuvent que DÉCROÎTRE ;
 # quand tu les fais baisser, mets à jour le test dans le MÊME commit.
@@ -230,12 +230,6 @@ parameters:
 			identifier: method.nonObject
 			count: 1
 			path: app/Http/Controllers/Api/CompaniesController.php
-
-		-
-			message: '#^Method App\\Http\\Controllers\\Api\\CoverageController\:\:queryCityCells\(\) return type has no value type specified in iterable type array\.$#'
-			identifier: missingType.iterableValue
-			count: 1
-			path: app/Http/Controllers/Api/CoverageController.php
 
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$beat\.$#'

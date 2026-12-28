@@ -6,6 +6,7 @@
  * menu cache (drapeau fermé, droit manquant) n'est donc jamais proposée : aucun résultat ne mène à un 403.
  */
 import { construireMenu, type DrapeauxMenu } from './navigationRegistre';
+import { rubriqueDeLaPage } from './navigationDeuxNiveaux';
 import { sectionsEnvoi } from './navigationEnvoi';
 import type { ConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 
@@ -22,13 +23,14 @@ export interface PageRecherche {
 }
 
 export function pagesDeRecherche(drapeaux: DrapeauxMenu, permissions?: ReadonlySet<string>): PageRecherche[] {
-  return construireMenu(drapeaux, undefined, undefined, permissions).flatMap((s) =>
+  return construireMenu(drapeaux, undefined, undefined, permissions, true).flatMap((s) =>
     s.items.map((e) => ({
       id: e.to,
       libelle: `Aller à ${e.label}`,
       to: e.to,
-      section: s.title,
-      motsCles: [s.title, ...(e.synonymes ?? [])],
+      // La rubrique du menu affiché ; l'ancien nom de section reste un mot-clé.
+      section: rubriqueDeLaPage(e.to) ?? s.title,
+      motsCles: [s.title, rubriqueDeLaPage(e.to) ?? '', ...(e.synonymes ?? [])],
       frequente: e.frequente === true,
     })),
   );

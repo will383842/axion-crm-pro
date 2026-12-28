@@ -42,6 +42,9 @@ const TON_ETAPE: Record<LifecycleStage, StatusTone> = {
 const jour = (iso: string | null): string =>
   iso === null ? '—' : new Date(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
 
+/** La case fait 13 px : c'est la zone autour, de 24 px, qui se touche du doigt. */
+const CLS_CASE = 'grid h-6 w-6 shrink-0 cursor-pointer place-items-center';
+
 interface Props {
   lignes: HubCompany[];
   orgsCochees: Set<number>;
@@ -72,7 +75,8 @@ export function TableContacts({ lignes, orgsCochees, personnesCochees, onBascule
             return (
               <tr key={c.id} className="align-top">
                 <td className="px-4 py-3">
-                  <label className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                  <div className="flex items-center gap-1 font-semibold text-slate-900 dark:text-white">
+                    <label className={CLS_CASE}>
                     <input
                       type="checkbox"
                       aria-label={`Cocher l’organisation ${nom}`}
@@ -80,19 +84,21 @@ export function TableContacts({ lignes, orgsCochees, personnesCochees, onBascule
                       checked={orgsCochees.has(c.id)}
                       onChange={() => onBasculerOrg(c.id)}
                     />
-                    {nom}
-                  </label>
+                    </label>
+                    <Link to="/companies/$companyId" params={{ companyId: String(c.id) }} className="underline-offset-2 hover:text-brand-600 hover:underline">
+                      {nom}
+                    </Link>
+                  </div>
                   {c.city_name !== null && c.city_name !== '' ? (
-                    <span className="block pl-6 text-xs text-slate-500 dark:text-slate-400">{c.city_name}</span>
+                    <span className="block pl-7 text-xs text-slate-500 dark:text-slate-400">{c.city_name}</span>
                   ) : null}
                   {(c.contacts ?? []).slice(0, 3).map((p) => {
-                    const idCase = `cocher-personne-${p.id}`;
                     const nomPersonne = `${p.first_name ?? ''} ${p.last_name}`.trim();
                     return (
-                      <span key={p.id} className="mt-1 flex items-center gap-1 pl-6 text-xs text-slate-600 dark:text-slate-300">
-                        <input type="checkbox" disabled={!cochable} id={idCase} checked={personnesCochees.has(p.id)} onChange={() => onBasculerPersonne(p.id)} />
-                        <label htmlFor={idCase} className="sr-only">
-                          {`Cocher ${nomPersonne}`}
+                      <span key={p.id} className="mt-1 flex items-center gap-1 pl-7 text-xs text-slate-600 dark:text-slate-300">
+                        <label className={CLS_CASE}>
+                          <input type="checkbox" disabled={!cochable} checked={personnesCochees.has(p.id)} onChange={() => onBasculerPersonne(p.id)} />
+                          <span className="sr-only">{`Cocher ${nomPersonne}`}</span>
                         </label>
                         {p.person_key !== null ? (
                           <Link
@@ -109,9 +115,13 @@ export function TableContacts({ lignes, orgsCochees, personnesCochees, onBascule
                     );
                   })}
                   {(c.contacts ?? []).length > 3 ? (
-                    <span className="mt-1 block pl-6 text-xs text-slate-500">
+                    <Link
+                      to="/companies/$companyId"
+                      params={{ companyId: String(c.id) }}
+                      className="ml-7 mt-1 inline-flex min-h-6 items-center text-xs text-slate-600 underline decoration-dotted underline-offset-2 hover:text-brand-600 dark:text-slate-300"
+                    >
                       {`+${(c.contacts ?? []).length - 3} ${(c.contacts ?? []).length - 3 > 1 ? 'autres' : 'autre'}`}
-                    </span>
+                    </Link>
                   ) : null}
                 </td>
                 <td className="px-4 py-3">{RELATION_TYPE_LABELS[c.relation_type]}</td>
@@ -126,7 +136,7 @@ export function TableContacts({ lignes, orgsCochees, personnesCochees, onBascule
                         key={slug}
                         className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300"
                       >
-                        {tagLabel(slug)}
+                        {tagLabel(slug, c.etiquettes?.find((t) => t.slug === slug)?.name)}
                       </span>
                     ))}
                     {etiquettes.length > 3 ? <span className="text-xs text-slate-500">+{etiquettes.length - 3}</span> : null}

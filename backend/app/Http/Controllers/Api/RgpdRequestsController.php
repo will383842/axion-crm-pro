@@ -280,8 +280,8 @@ class RgpdRequestsController extends ApiController
             return response()->json([
                 'error' => 'manual_act_required',
                 'message' => 'Une rectification (art. 16) n\'a aucun traitement automatique dans le CRM. '
-                    . 'La note est obligatoire : ecrivez ce qui a ete corrige, sur quelle fiche. '
-                    . 'Sans elle, la demande reste « en attente » plutot que d\'etre inscrite au registre comme traitee.',
+                    . 'La note est obligatoire : écrivez ce qui a été corrigé, sur quelle fiche. '
+                    . 'Sans elle, la demande reste « à traiter » plutôt que d\'être inscrite au registre comme traitée.',
             ], 422);
         }
 

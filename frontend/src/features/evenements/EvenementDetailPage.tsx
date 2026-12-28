@@ -17,6 +17,7 @@ import { api, qualifierErreur } from "@/lib/api";
 import { enteteVersion, estConflitDeVersion } from "@/lib/version";
 import { COMPTEURS_A_TRAITER_KEY } from "@/features/a-traiter/compteurs";
 import { NoteMasquee, RelanceEnLecture } from "./RelanceEnLecture";
+import { rechercheDeLaListe } from "@/hooks/useEtatListe";
 import { useMesPermissions } from "@/lib/permissions";
 
 import type { EvenementResume } from "./EvenementsPage";
@@ -101,6 +102,9 @@ function Lien({ href, children }: { href: string | null; children: ReactNode }) 
   );
 }
 
+/** « 2026-12-28 » : la forme d'un champ date. */
+const JOUR_DE_PARIS = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" });
+
 export function EvenementDetailPage() {
   const { eventId } = useParams({ strict: false });
   const qc = useQueryClient();
@@ -128,6 +132,8 @@ export function EvenementDetailPage() {
       }
     : null;
   const form = saisie ?? lue;
+  // Avertir sans bloquer : une date passée peut être voulue. Le jour est celui de Paris, comme au serveur.
+  const relancePassee = Boolean(saisie?.prochaine_relance_at && saisie.prochaine_relance_at !== lue?.prochaine_relance_at && saisie.prochaine_relance_at < JOUR_DE_PARIS.format(new Date()));
 
   useAvantDePerdre(!lectureSeule && saisie !== null && lue !== null && (saisie.participation !== lue.participation || saisie.intervention !== lue.intervention
     || saisie.prochaine_relance_at !== lue.prochaine_relance_at || (saisie.demarche_note ?? '') !== (lue.demarche_note ?? '')));
@@ -179,7 +185,7 @@ export function EvenementDetailPage() {
   return (
     <div>
       <p className="mb-2 text-sm">
-        <Link to="/evenements" className="text-sky-700 hover:underline">
+        <Link to="/evenements" search={rechercheDeLaListe("/evenements")} className="text-sky-700 hover:underline">
           ← Tous les événements
         </Link>
       </p>
@@ -318,9 +324,13 @@ export function EvenementDetailPage() {
                     onChange={(ev) =>
                       setForm({ ...form, prochaine_relance_at: ev.target.value || null })
                     }
+                    aria-describedby={relancePassee ? "relance-passee" : undefined}
                     className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
                   />
                 </label>
+                {relancePassee ? (
+                  <p id="relance-passee" role="status" className="text-xs text-amber-800">Cette date est déjà passée : l’événement sera tout de suite « à relancer ».</p>
+                ) : null}
                 {e?.demarche_note_masquee ? (
                   <NoteMasquee presente={e.demarche_note_presente} />
                 ) : (

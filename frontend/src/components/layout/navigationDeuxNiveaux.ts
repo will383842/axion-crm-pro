@@ -67,7 +67,7 @@ export const NIVEAU_1: RubriqueSource[] = [
   {
     id: 'a-faire',
     label: 'À faire',
-    entrees: [duRegistre('/taches'), duRegistre('/a-traiter', { compteur: 'a_traiter' }), duRegistre('/contacts-a-valider')],
+    entrees: [duRegistre('/taches'), duRegistre('/a-traiter', { compteur: 'a_traiter' }), duRegistre('/contacts-a-valider', { compteur: 'contacts_a_valider' })],
   },
   {
     id: 'ma-base',
@@ -76,7 +76,11 @@ export const NIVEAU_1: RubriqueSource[] = [
       duRegistre('/companies'),
       duRegistre('/console/contacts'),
       duRegistre('/contacts'),
+      duRegistre('/console/lettre-et-guide'),
+      duRegistre('/console/vivier'),
       duRegistre('/apporteurs'),
+      duRegistre('/prospects-apporteurs'),
+      duRegistre('/audiences'),
       duRegistre('/listes'),
     ],
   },
@@ -97,31 +101,35 @@ export const NIVEAU_1: RubriqueSource[] = [
   {
     id: 'presse',
     label: 'Presse',
-    aussi: ['/federations'],
     entrees: [
-      duRegistre('/media'),
       duRegistre('/medias'),
       duRegistre('/journalists'),
       duRegistre('/presse/envois'),
+      duRegistre('/federations'),
       duRegistre('/evenements'),
     ],
   },
   {
     id: 'collecte',
     label: 'Collecte',
+    // Sans le droit de lancer une collecte, `/collecte` n'est pas au menu : la rubrique reste ouverte sur ses pages.
     aussi: ['/collecte'],
-    entrees: [duRegistre('/collectes'), duRegistre('/collecte/sites'), duRegistre('/prospection-linkedin')],
+    entrees: [duRegistre('/collecte'), duRegistre('/collectes'), duRegistre('/collecte/passages'), duRegistre('/collecte/sites'), duRegistre('/prospection-linkedin')],
   },
   { id: 'rapports', label: 'Rapports', entrees: [duRegistre('/coverage'), duRegistre('/origines')] },
   {
     id: 'reglages',
     label: 'Réglages',
+    // Reliés depuis « État des serveurs du CRM », « Journal des actions » et « Utilisateurs ».
+    aussi: ['/llm', '/console/journal', '/console/droits'],
     entrees: [
       duRegistre('/settings'),
+      duRegistre('/reglages/secteurs'),
       duRegistre('/users'),
       duRegistre('/tags'),
       envoi('/envoi/reglages'),
       duRegistre('/rgpd/requests'),
+      duRegistre('/rgpd/ai-act'),
       duRegistre('/audit-logs'),
       duRegistre('/admin/observability'),
     ],
@@ -149,10 +157,13 @@ export function construireRubriques(drapeaux: DrapeauxMenu, permissions?: Readon
 
 const correspond = (to: string, chemin: string): boolean => (to === '/' ? chemin === '/' : chemin === to || chemin.startsWith(`${to}/`));
 
+/** Les fiches `/media/{id}` appartiennent à l'écran `/medias`. */
+const adresseDeMenu = (chemin: string): string => chemin.replace(/^\/media(?=\/|$)/, '/medias');
+
 /** L'entrée (ou le lien direct) la plus précise pour ce chemin : `/envoi/campagnes/messages` bat `/envoi/campagnes`. */
 export function adresseActive(rubriques: Rubrique[], chemin: string): string | null {
   const toutes = rubriques.flatMap((r) => (r.to ? [r.to] : r.entrees.map((e) => e.to)));
-  return toutes.filter((to) => correspond(to, chemin)).sort((a, b) => b.length - a.length)[0] ?? null;
+  return toutes.filter((to) => correspond(to, adresseDeMenu(chemin))).sort((a, b) => b.length - a.length)[0] ?? null;
 }
 
 /** La rubrique qui s'ouvre seule selon l'URL. */
@@ -160,4 +171,10 @@ export function rubriqueActive(rubriques: Rubrique[], chemin: string): string | 
   const to = adresseActive(rubriques, chemin);
   if (to === null) return rubriques.find((r) => r.aussi?.some((a) => correspond(a, chemin)))?.id ?? null;
   return rubriques.find((r) => r.to === to || r.entrees.some((e) => e.to === to))?.id ?? null;
+}
+
+/** Le nom de la rubrique du menu où se range cette page (entrée, lien direct ou page rattachée), sinon `null`. */
+export function rubriqueDeLaPage(to: string): string | null {
+  const r = NIVEAU_1.find((n) => n.to === to || n.entrees.some((e) => e.to === to)) ?? NIVEAU_1.find((n) => n.aussi?.some((a) => correspond(a, to)));
+  return r?.label ?? null;
 }

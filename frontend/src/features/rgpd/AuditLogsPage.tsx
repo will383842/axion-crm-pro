@@ -1,5 +1,5 @@
-import { useId, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useId, useState } from 'react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { ScrollText, ShieldCheck } from 'lucide-react';
 import {
@@ -18,12 +18,16 @@ import {
   cn,
   TableScroll,
 } from '@/components/ui';
-import { api } from '@/lib/api';
+import { Pagination } from '@/features/companies/components/Pagination';
+import { useAntiRebond } from '@/hooks/useAntiRebond';
+import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
+import { api, qualifierErreur } from '@/lib/api';
 import { refuserDegrade } from '@/lib/lecture';
 import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
+import { codesDuMot, libelleChemin, libelleEvenement } from './libellesJournal';
 import { ResultatControle, type Controle } from './ResultatControle';
 
-type Severity = 'info' | 'warning' | 'error' | 'critical';
+type Severity = 'info' | 'error' | 'critical';
 
 interface AuditLog {
   id: number;
@@ -44,33 +48,20 @@ interface AuditLog {
   prev_hash?: string | null;
 }
 
+/** Une page du journal ; `meta` absent : la démonstration, qui tient en une page. */
+interface ReponseJournal {
+  data: AuditLog[];
+  meta?: { total: number; last_page: number };
+}
+
 const SEVERITY_TONE: Record<Severity, StatusTone> = {
   info: 'info',
-  warning: 'warning',
   error: 'danger',
   critical: 'danger',
 };
 
 /** Les mêmes mots que le filtre « Gravité ». */
-const NOM_GRAVITE: Record<Severity, string> = { info: 'Info', warning: 'Attention', error: 'Erreur', critical: 'Critique' };
-
-/** La ligne brute du serveur (`PUT` + `api/v1/users/…`) dite en français. L'adresse exacte reste dans le détail. */
-const METHODES: Record<string, string> = { GET: 'Consultation ou export', POST: 'Ajout ou action', PUT: 'Modification', PATCH: 'Modification', DELETE: 'Suppression' };
-const RUBRIQUES: Record<string, string> = {
-  auth: 'Connexion', users: 'Utilisateurs', companies: 'Entreprises', contacts: 'Contacts', journalists: 'Journalistes', media: 'Médias',
-  presse: 'Presse', 'rgpd-requests': 'Demandes RGPD', rgpd: 'Demandes RGPD', envoi: 'Envoi', collecte: 'Collecte', collectes: 'Collecte',
-  coverage: 'Carte de France', settings: 'Réglages', workspaces: 'Espaces', audiences: 'Audiences', 'listes-manuelles': 'Listes',
-  evenements: 'Événements', federations: 'Fédérations', tags: 'Étiquettes', 'prospects-segments': 'Segments', crm: 'CRM',
-};
-
-const libelleEvenement = (e: string): string => METHODES[e] ?? e;
-
-function libelleChemin(chemin: string | null | undefined): string {
-  if (!chemin) return '—';
-  if (!chemin.startsWith('api/')) return chemin;
-  const rubrique = chemin.replace(/^api\/(v1\/)?/, '').split('/')[0] ?? '';
-  return RUBRIQUES[rubrique] ?? 'Autre action';
-}
+const NOM_GRAVITE: Record<Severity, string> = { info: 'Info', error: 'Erreur', critical: 'Critique' };
 
 const GRID = '160px 180px minmax(160px,1.2fr) minmax(160px,1fr) 100px 130px 110px';
 /** Avec la colonne « Produit » : seulement quand le serveur envoie le champ `produit`. */
@@ -87,15 +78,20 @@ function severityFromStatus(l: AuditLog): Severity {
 }
 
 export function AuditLogsPage() {
-  const [severityFilter, setSeverityFilter] = useState<Severity | ''>('');
-  const [search, setSearch] = useState('');
+  // Le mot cherché peut être un nom : il reste dans l'onglet, jamais dans l'adresse.
+  const { etat: { gravite, q }, page, filtrer, allerPage } = useEtatListe({ gravite: '', q: '' }, { permis: { gravite: ['', ...Object.keys(NOM_GRAVITE)] }, prives: ['q'] });
+  const mot = useAntiRebond(q).trim();
   const [selected, setSelected] = useState<AuditLog | null>(null);
   const idGravite = useId();
   const { console_v2: consoleOuverte } = useConsoleFeatures();
 
   const list = useQuery({
-    queryKey: ['audit-logs'],
-    queryFn: async () => refuserDegrade((await api.get<{ data: AuditLog[] }>('/audit-logs')).data),
+    queryKey: ['audit-logs', 'liste', { gravite, mot, page }],
+    // Pages, recherche et gravité : au serveur, sur tout le journal. Le mot part avec les codes que nos libellés lui donnent.
+    queryFn: async () => refuserDegrade((await api.get<ReponseJournal>('/audit-logs', {
+      params: { page, ...(gravite === '' ? {} : { gravite }), ...(mot === '' ? {} : { q: mot, ...codesDuMot(mot) }) },
+    })).data),
+    placeholderData: keepPreviousData,
   });
 
   // Lancé par le bouton seulement ; gardé en mémoire pour rester affiché, même en revenant sur l'écran.
@@ -114,25 +110,20 @@ export function AuditLogsPage() {
   const avecProduit = (list.data?.data ?? []).some((l) => l.produit != null);
   const grille = avecProduit ? GRID_PRODUIT : GRID;
 
-  const rows = useMemo(() => {
-    const all = list.data?.data ?? [];
-    return all.filter((l) => {
-      if (severityFilter && severityFromStatus(l) !== severityFilter) return false;
-      if (search) {
-        const hay = `${libelleEvenement(l.event_type)} ${libelleChemin(l.path)} ${l.event_type} ${l.path ?? ''} ${l.actor ?? ''} ${l.ip ?? ''}`.toLowerCase();
-        if (!hay.includes(search.toLowerCase())) return false;
-      }
-      return true;
-    });
-  }, [list.data, severityFilter, search]);
+  const rows = list.data?.data ?? [];
+  const meta = list.data?.meta;
+  usePageBornee(page, meta?.last_page, allerPage);
+  const filtre = mot !== '' || gravite !== '';
+  // Refusé par le serveur : aucune commande au-dessus d'un écran qui ne peut rien lire.
+  const refuse = qualifierErreur(list.error).status === 403;
 
   return (
     <div>
       <PageHeader
         surTitre="Commun"
         title="Journal des actions"
-        subtitle="Qui a fait quoi, et quand. Rien ne peut y être effacé."
-        actions={
+        subtitle="Toutes les demandes faites au serveur, avec leur preuve : rien ne peut y être effacé. Pour relire simplement les connexions, les comptes et les fiches, ouvrez le « Journal du CRM »."
+        actions={refuse ? null :
           <>
             {consoleOuverte ? <Link to="/console/journal" className="text-sm font-medium text-produit underline">Journal du CRM</Link> : null}
             <Button
@@ -149,14 +140,14 @@ export function AuditLogsPage() {
 
       <ResultatControle controle={controle.data} echec={controle.isError} enCours={controle.isFetching} />
 
-      <Toolbar
+      {refuse ? null : <Toolbar
         left={
           <>
             <Champ label="Recherche" htmlFor={null}>
               <SearchInput
                 label="Rechercher dans le journal d'audit"
-                value={search}
-                onChange={setSearch}
+                value={q}
+                onChange={(texte) => { filtrer({ q: texte.slice(0, 100) }); }}
                 placeholder="Événement, écran, adresse IP, auteur…"
                 className="w-72"
               />
@@ -164,20 +155,19 @@ export function AuditLogsPage() {
             <Champ label="Gravité" htmlFor={idGravite}>
             <select
               id={idGravite}
-              value={severityFilter}
-              onChange={(e) => setSeverityFilter(e.target.value as Severity | '')}
+              value={gravite}
+              onChange={(e) => { filtrer({ gravite: e.target.value }); }}
               className="h-9 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
             >
               <option value="">Toutes</option>
               <option value="info">Info</option>
-              <option value="warning">Attention</option>
               <option value="error">Erreur</option>
               <option value="critical">Critique</option>
             </select>
             </Champ>
           </>
         }
-      />
+      />}
 
       {/* 🔴 D25-001. Le journal d'audit est une PREUVE de conformité : « Aucun
           journal d'audit » sous 403 ou sous 500 se lit « rien de sensible n'a
@@ -198,10 +188,11 @@ export function AuditLogsPage() {
       ) : rows.length === 0 ? (
         <EmptyState
           icon={<ScrollText className="h-10 w-10" />}
-          title="Aucun journal d'audit"
+          title={filtre ? 'Aucune action ne correspond' : 'Aucun journal d\'audit'}
+          {...(filtre ? { action: <Button variant="secondary" onClick={() => { filtrer({ gravite: '', q: '' }); }}>Effacer les filtres</Button> } : {})}
           description={
-            search || severityFilter
-              ? 'Aucune action ne correspond à ces filtres.'
+            filtre
+              ? 'Aucune action ne correspond à votre recherche ou à la gravité choisie, dans tout le journal.'
               : 'Les actions sensibles (connexions, RGPD, administration) seront inscrites ici, sans possibilité d’effacement.'
           }
         />
@@ -243,7 +234,7 @@ export function AuditLogsPage() {
                     {new Date(l.created_at).toLocaleString('fr-FR')}
                   </div>
                   <div role="cell" className="truncate font-medium text-slate-900 dark:text-white">
-                    {libelleEvenement(l.event_type)}
+                    {libelleEvenement(l.event_type, l.path)}
                   </div>
                   {avecProduit ? (
                     <div role="cell" className="truncate text-xs text-slate-600">
@@ -272,6 +263,7 @@ export function AuditLogsPage() {
           </TableScroll>
         </Card>
       )}
+      {list.data === undefined ? null : <Pagination page={page} lastPage={meta?.last_page ?? 1} total={meta?.total} onChange={allerPage} />}
 
       <Drawer
         open={!!selected}
@@ -288,13 +280,13 @@ export function AuditLogsPage() {
               </div>
               <div>
                 <div className="text-xs font-semibold uppercase text-slate-500">Événement</div>
-                <div className="font-medium">{libelleEvenement(selected.event_type)}</div>
+                <div className="font-medium">{libelleEvenement(selected.event_type, selected.path)}</div>
               </div>
               <div>
                 <div className="text-xs font-semibold uppercase text-slate-500">Écran ou action</div>
                 <div className="text-xs">{libelleChemin(selected.path)}</div>
               </div>
-              {selected.path?.startsWith('api/') ? (
+              {selected.path ? (
                 <div className="sm:col-span-2">
                   <div className="text-xs font-semibold uppercase text-slate-500">Adresse technique</div>
                   <div className="break-all font-mono text-xs">{`${selected.event_type} ${selected.path}`}</div>
@@ -317,7 +309,7 @@ export function AuditLogsPage() {
                 <div className="font-mono text-xs">{selected.ip ?? '—'}</div>
               </div>
               <div>
-                <div className="text-xs font-semibold uppercase text-slate-500">User agent</div>
+                <div className="text-xs font-semibold uppercase text-slate-500">Navigateur</div>
                 <div className="truncate text-xs">{selected.user_agent ?? '—'}</div>
               </div>
             </div>

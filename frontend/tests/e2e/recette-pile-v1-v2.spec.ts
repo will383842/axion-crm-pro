@@ -79,6 +79,7 @@ test('opposition traitée : la personne est à l’écart sur tous les canaux', 
   await fenetre.getByLabel(/^Nom/).fill(`Refusante ${SUFFIXE}`);
   await fenetre.getByLabel(/mail/i).first().fill(adresse);
   await fenetre.getByLabel(/^Organisation/).fill(process.env['E2E_ENTREPRISE'] ?? 'Société Fictive A07');
+  await fenetre.getByRole('option', { name: process.env['E2E_ENTREPRISE'] ?? 'Société Fictive A07' }).first().click();
   await fenetre.getByLabel(/^Provenance/).selectOption('salon');
   const cree = page.waitForResponse((r) => r.url().endsWith('/crm/contacts') && r.request().method() === 'POST');
   await fenetre.getByRole('button', { name: 'Ajouter ce contact' }).click();
@@ -88,7 +89,7 @@ test('opposition traitée : la personne est à l’écart sur tous les canaux', 
   expect(cle).toBeDefined();
 
   await page.goto('/rgpd/requests');
-  await page.getByRole('button', { name: 'Nouvelle requête' }).click();
+  await page.getByRole('button', { name: 'Nouvelle demande' }).click();
   await fenetre.getByRole('combobox').selectOption('opposition');
   await fenetre.getByRole('textbox').fill(adresse);
   await fenetre.getByRole('button', { name: 'Créer' }).click();
@@ -108,7 +109,7 @@ test('demande d’accès : lien montré une fois, fichier téléchargé sans ses
   const page = await ouvrir(browser, 'proprietaire');
   const adresse = `acces.${SUFFIXE}@exemple.test`;
   await page.goto('/rgpd/requests');
-  await page.getByRole('button', { name: 'Nouvelle requête' }).click();
+  await page.getByRole('button', { name: 'Nouvelle demande' }).click();
   const fenetre = page.getByRole('dialog');
   await fenetre.getByRole('combobox').selectOption('access');
   await fenetre.getByRole('textbox').fill(adresse);
@@ -163,6 +164,7 @@ test('contact : serveur en panne puis revenu, corbeille et retour avec son histo
   await fenetre.getByLabel(/^Nom/).fill(nom);
   await fenetre.getByLabel(/mail/i).first().fill(`reprise.${SUFFIXE}@exemple.test`);
   await fenetre.getByLabel(/^Organisation/).fill(process.env['E2E_ENTREPRISE'] ?? 'Société Fictive A07');
+  await fenetre.getByRole('option', { name: process.env['E2E_ENTREPRISE'] ?? 'Société Fictive A07' }).first().click();
   await fenetre.getByLabel(/^Provenance/).selectOption('salon');
   // Une seule réponse en panne : la demande n'atteint pas le serveur, la saisie reste, le second envoi passe.
   await page.route(/\/crm\/contacts$/, (r) => r.fulfill({ status: 500, json: {} }), { times: 1 });
@@ -198,6 +200,7 @@ test('t1 — utilisateurs : le vrai rôle de chacun, et il tient après un chang
   for (const nouveau of ['operator', 'viewer']) {
     const fait = page.waitForResponse((r) => /\/users\//.test(r.url()) && r.request().method() === 'PUT');
     await role('lecteur').selectOption(nouveau);
+    await page.getByRole('dialog', { name: 'Changer le rôle ?' }).getByRole('button', { name: 'Changer le rôle' }).click();
     expect((await fait).status()).toBe(200);
     await page.reload();
     await expect(role('lecteur')).toHaveValue(nouveau);
@@ -236,6 +239,7 @@ test('t3 — deux personnes modifient la même fiche : la seconde est prévenue,
   await ajout.getByLabel(/^Nom/).fill(`Partagée ${SUFFIXE}`);
   await ajout.getByLabel(/mail/i).first().fill(`partagee.${SUFFIXE}@exemple.test`);
   await ajout.getByLabel(/^Organisation/).fill(process.env['E2E_ENTREPRISE'] ?? 'Société Fictive A07');
+  await ajout.getByRole('option', { name: process.env['E2E_ENTREPRISE'] ?? 'Société Fictive A07' }).first().click();
   await ajout.getByLabel(/^Provenance/).selectOption('salon');
   const cree = un.waitForResponse((r) => r.url().endsWith('/crm/contacts') && r.status() === 201);
   await ajout.getByRole('button', { name: 'Ajouter ce contact' }).click();

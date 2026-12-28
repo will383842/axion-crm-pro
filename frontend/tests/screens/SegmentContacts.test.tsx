@@ -29,8 +29,8 @@ describe('segment de contacts', () => {
     expect(screen.getByText(/appels viendront plus tard/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Créer le segment de contacts' })).toBeDisabled();
     await userEvent.click(screen.getByRole('button', { name: 'Aperçu' }));
-    expect(await screen.findByTestId('apercu-segment')).toHaveTextContent('4 contact(s)');
-    expect(screen.getByTestId('apercu-segment')).toHaveTextContent('2 exclu(s)');
+    expect(await screen.findByTestId('apercu-segment')).toHaveTextContent('4 contacts joignables');
+    expect(screen.getByTestId('apercu-segment')).toHaveTextContent('2 exclus');
   });
 
   it('un segment à 0 membre ne se crée pas : bouton inactif avec le motif', async () => {

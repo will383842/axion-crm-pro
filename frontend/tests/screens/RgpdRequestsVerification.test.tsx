@@ -103,7 +103,7 @@ describe('Demandes RGPD : registre des oppositions (DM1-COM)', () => {
         }),
       ],
     });
-    expect(await screen.findByRole('button', { name: 'Nouvelle requête' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Nouvelle demande' })).toBeVisible();
     await waitFor(() => expect(servie).toBe(true));
     expect(await screen.findByText('zz.incomplet@zz-rgpd.example.invalid')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Exporter le registre des oppositions' })).toBeNull();

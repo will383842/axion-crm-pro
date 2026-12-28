@@ -7,9 +7,10 @@ import { Feu, type EtatFeu } from './Feu';
 
 export interface DonneesControles {
   feu: EtatFeu;
-  alertes: number;
+  /** Nul : compte pas encore lu. */
+  alertes: number | null;
   test_du_matin: { temoins_ok: number; temoins_total: number; etat: EtatFeu };
-  domaines: { nom: string; etat: EtatFeu; chauffe?: object | null; listes_noires: number }[];
+  domaines: { nom: string; etat: EtatFeu; chauffe?: object | null; listes_noires: number; listes_noires_controlees?: boolean | undefined }[];
 }
 
 interface Ligne { nom: string; to: string; hash?: string; etat: EtatFeu; detail: string; action: string }
@@ -17,14 +18,15 @@ interface Ligne { nom: string; to: string; hash?: string; etat: EtatFeu; detail:
 export function lignesControles(s: DonneesControles): Ligne[] {
   const enChauffe = s.domaines.filter((d) => d.chauffe);
   const listes = s.domaines.reduce((n, d) => n + d.listes_noires, 0);
+  const nonControles = s.domaines.filter((d) => d.listes_noires_controlees === false).length;
   const pire = (l: EtatFeu[]): EtatFeu => (l.includes('rouge') ? 'rouge' : l.includes('ambre') ? 'ambre' : l.includes('gris') ? 'gris' : 'vert');
   const etatChauffe = pire(enChauffe.map((d) => d.etat));
   return [
     { nom: 'Feu vert d’envoi', to: '/envoi/sante/feu-vert', etat: s.feu, detail: s.feu === 'vert' ? 'accordé' : 'à vérifier', action: s.feu === 'vert' ? 'Rien' : 'Ouvrir le feu vert' },
-    { nom: 'Listes noires', to: '/envoi/domaines', etat: listes > 0 ? 'ambre' : 'vert', detail: listes > 0 ? `${listes} signalée${listes > 1 ? 's' : ''}` : 'aucune', action: listes > 0 ? 'Voir les domaines' : 'Rien' },
+    { nom: 'Listes noires', to: '/envoi/domaines', etat: listes > 0 ? 'ambre' : nonControles > 0 ? 'gris' : 'vert', detail: listes > 0 ? `${listes} signalée${listes > 1 ? 's' : ''}` : nonControles > 0 ? `${nonControles} domaine${nonControles > 1 ? 's' : ''} pas encore contrôlé${nonControles > 1 ? 's' : ''}` : 'aucune', action: listes > 0 || nonControles > 0 ? 'Voir les domaines' : 'Rien' },
     { nom: 'Boîtes témoins', to: '/envoi/sante', hash: 'h-temoins', etat: s.test_du_matin.etat, detail: `${s.test_du_matin.temoins_ok} témoin${s.test_du_matin.temoins_ok > 1 ? 's' : ''} sur ${s.test_du_matin.temoins_total} reçus`, action: s.test_du_matin.etat === 'vert' && s.test_du_matin.temoins_ok === s.test_du_matin.temoins_total ? 'Rien' : 'Voir les témoins' },
-    { nom: 'Chauffe', to: '/envoi/chauffe', etat: etatChauffe, detail: enChauffe.length === 0 ? 'aucun domaine en chauffe' : `${enChauffe.length} domaine${enChauffe.length > 1 ? 's' : ''} en chauffe`, action: etatChauffe === 'rouge' ? 'Traiter la chauffe' : etatChauffe === 'ambre' || etatChauffe === 'gris' ? 'Surveiller la chauffe' : 'Rien' },
-    { nom: 'Alertes ouvertes', to: '/envoi/alertes', etat: s.alertes > 0 ? 'ambre' : 'vert', detail: String(s.alertes), action: s.alertes > 0 ? 'Les traiter' : 'Rien' },
+    { nom: 'Chauffe', to: '/envoi/chauffe', etat: etatChauffe, detail: enChauffe.length === 0 ? 'non calculée : aucun envoi compté' : `${enChauffe.length} domaine${enChauffe.length > 1 ? 's' : ''} en chauffe`, action: etatChauffe === 'rouge' ? 'Traiter la chauffe' : etatChauffe === 'ambre' || etatChauffe === 'gris' ? 'Surveiller la chauffe' : 'Rien' },
+    { nom: 'Alertes ouvertes', to: '/envoi/alertes', etat: s.alertes === null ? 'gris' : s.alertes > 0 ? 'ambre' : 'vert', detail: s.alertes === null ? 'non lu' : String(s.alertes), action: s.alertes !== null && s.alertes > 0 ? 'Les traiter' : 'Rien' },
   ];
 }
 

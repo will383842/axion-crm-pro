@@ -52,10 +52,10 @@ final class DateDepart
         }
         $le = self::lire($contenu['debut_le']);
         if ($le === null) {
-            return 'La date de départ est illisible : choisissez une nouvelle date, ou « Dès la validation ».';
+            return 'La date de départ est illisible : choisissez une nouvelle date, ou le départ au clic sur « Lancer ».';
         }
 
         return $le > Carbon::now() ? null : 'La date de départ est passée (' . $le->setTimezone(new DateTimeZone(self::FUSEAU))->format('d/m/Y \à H:i')
-            . ', heure de Paris) : choisissez une nouvelle date, ou « Dès la validation ».';
+            . ', heure de Paris) : choisissez une nouvelle date, ou le départ au clic sur « Lancer ».';
     }
 }

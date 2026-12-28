@@ -79,6 +79,8 @@ import {
   RELATION_TYPE_LABELS,
 } from '@/features/crm-console/types';
 import { useMesPermissions } from '@/lib/permissions';
+import { useEtatListe } from '@/hooks/useEtatListe';
+import { demanderAvantDePerdre } from '@/components/ui/useAvantDePerdre';
 
 // ---------------------------------------------------------------------------
 // Presets
@@ -152,11 +154,61 @@ interface PreviewResponse {
 /** R6 — en lecture seule, le serveur refuse l'aperçu ET la création : un seul message, aucun appel. */
 export function AudienceBuilderPage() {
   const { enAttente, refuse } = useMesPermissions();
-  if (!refuse('modifier')) return <CreationAudience droitsAttendus={enAttente} />;
+  if (!refuse('modifier')) return <ChoixDuType droitsAttendus={enAttente} />;
   return (
     <div>
       <PageHeader title="Nouveau segment" breadcrumbs={[{ label: 'Segments', to: '/audiences' }, { label: 'Nouveau' }]} />
       <EmptyState title="Création réservée" description="Votre compte est en lecture seule : vous pouvez consulter les segments, pas en créer." />
+    </div>
+  );
+}
+
+type TypeSegment = 'entreprises' | 'contacts' | 'apporteurs';
+
+const TYPES: ReadonlyArray<{ id: TypeSegment; titre: string; aide: string }> = [
+  { id: 'entreprises', titre: 'Des entreprises', aide: 'Et leurs contacts, par zone, taille, secteur…' },
+  { id: 'contacts', titre: 'Des commerciaux', aide: 'Ceux repérés par la collecte, par canal' },
+  // Gardé ici : hors d'Envoi, ou sans le droit de créer une campagne, ce compte n'existe nulle part ailleurs.
+  { id: 'apporteurs', titre: 'Des apporteurs', aide: 'Un compte par critères : rien n’est enregistré' },
+];
+
+/** Le type d'abord, puis un seul formulaire. Changer de type avec une saisie en cours pose la question. */
+function ChoixDuType({ droitsAttendus }: { droitsAttendus: boolean }) {
+  const { etat, filtrer } = useEtatListe({ type: 'entreprises' }, { permis: { type: TYPES.map((t) => t.id) } });
+  return (
+    <div>
+      <PageHeader
+        title="Nouveau segment"
+        subtitle="Choisissez d’abord ce que vous voulez regrouper."
+        breadcrumbs={[
+          { label: 'Segments', to: '/audiences' },
+          { label: 'Nouveau' },
+        ]}
+      />
+      <div role="radiogroup" aria-label="Que voulez-vous regrouper ?" className="mb-6 grid gap-3 sm:grid-cols-3">
+        {TYPES.map((t) => (
+          <label
+            key={t.id}
+            className={cn(
+              'flex cursor-pointer items-start gap-3 rounded-xl bg-white p-4 ring-1 transition dark:bg-slate-900',
+              etat.type === t.id ? 'ring-2 ring-sky-600' : 'ring-slate-200 hover:ring-slate-300 dark:ring-slate-700',
+            )}
+          >
+            <input
+              type="radio"
+              name="type-segment"
+              className="mt-0.5 h-4 w-4 accent-sky-600"
+              checked={etat.type === t.id}
+              onChange={() => { if (demanderAvantDePerdre()) filtrer({ type: t.id }); }}
+            />
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-slate-900 dark:text-white">{t.titre}</span>
+              <span className="block text-xs text-slate-600 dark:text-slate-300">{t.aide}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      {etat.type === 'contacts' ? <SegmentContactsCarte /> : etat.type === 'apporteurs' ? <ApporteursSegmentCarte /> : <CreationAudience droitsAttendus={droitsAttendus} />}
     </div>
   );
 }
@@ -389,15 +441,6 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
 
   return (
     <div>
-      <PageHeader
-        title="Nouveau segment"
-        subtitle="Le nombre de fiches se met à jour à chaque choix."
-        breadcrumbs={[
-          { label: 'Segments', to: '/audiences' },
-          { label: 'Nouveau' },
-        ]}
-      />
-
       <form onSubmit={onSubmit} className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
         {/* Colonne gauche : builder */}
         <div className="space-y-5">
@@ -429,7 +472,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             */}
             <Field label="Nom" required error={errors.name?.message}>
               <Input
-                placeholder="Ex : PME Île-de-France IT — prêtes outreach"
+                placeholder="Ex : PME Île-de-France IT — prêtes à démarcher"
                 {...register('name', { required: 'Nom requis' })}
                 invalid={!!errors.name}
                 maxLength={120}
@@ -803,7 +846,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                   <ul className="col-span-2 space-y-1 text-xs text-slate-600 dark:text-slate-300" aria-label="Adresses de presse écartées">
                     {Object.entries(preview.presse_ecartees).map(([motif, n]) => (
                       <li key={motif}>
-                        {MOTIFS_PRESSE_ECARTEE[motif] ?? motif} : {n.toLocaleString('fr-FR')} adresse(s) écartée(s)
+                        {MOTIFS_PRESSE_ECARTEE[motif] ?? motif} : {n.toLocaleString('fr-FR')} {n > 1 ? 'adresses écartées' : 'adresse écartée'}
                       </li>
                     ))}
                   </ul>
@@ -875,11 +918,6 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
           </Card>
         </aside>
       </form>
-
-      {/* V2-14 — segment de contacts (commerciaux collectés) avec choix du canal. */}
-      <SegmentContactsCarte />
-      {/* V2-14b — segment d'apporteurs, critères du registre. */}
-      <ApporteursSegmentCarte />
     </div>
   );
 }

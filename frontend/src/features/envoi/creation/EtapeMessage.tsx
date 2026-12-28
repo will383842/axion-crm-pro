@@ -1,9 +1,10 @@
 /** Étape 2 — Quel message ? Séquence de 1 à 3 messages, objets A/B, champs et valeurs de repli. */
 import { useEffect, useState } from 'react';
 import { Plus, Send, X } from 'lucide-react';
-import { Button, Modal, useFermetureRetenue } from '@/components/ui';
-import { Bloc, CHAMP, Interrupteur } from './composants';
-import { aCorriger, useChamps, useContexte, useMessagesTypes, envoyerTestCampagne, type MessageTypeEtat } from './api';
+import { Button } from '@/components/ui';
+import { Bloc, BoutonRaisonne, CHAMP, Interrupteur } from './composants';
+import { ESSAIS_FERMES } from '../composants/EssaisFermes';
+import { aCorriger, useChamps, useContexte, useMessagesTypes, type MessageTypeEtat } from './api';
 import { ListeACorriger } from '../messages/composants/ListeACorriger';
 import { messageErreur } from '../infrastructure/composants/format';
 import { MESSAGE_A_CHOISIR, capacitesDe, cibleDeContrat, sequenceDeContrat, type Saisie } from './saisie';
@@ -30,7 +31,6 @@ export function EtapeMessage({
   modifier,
   suite,
   retour,
-  assurerBrouillon,
 }: {
   saisie: Saisie;
   /** Brouillon déjà enregistré : les champs sont alors comptés sur les vrais destinataires de la cible. */
@@ -40,8 +40,6 @@ export function EtapeMessage({
   /** Enregistre puis passe à la suite ; un refus est dit par l'assistant. */
   suite: () => void;
   retour: () => void;
-  /** Enregistre le brouillon (au besoin) et rend son identifiant. */
-  assurerBrouillon: () => Promise<string>;
 }) {
   const messages = useMessagesTypes(false);
   const capacites = capacitesDe(useContexte().data);
@@ -59,10 +57,6 @@ export function EtapeMessage({
   const [erreur, setErreur] = useState<string | null>(null);
   // « Continuer » refusé pour un délai à 0 : dit sous le champ, tant qu'il n'est pas corrigé.
   const [delaiRefuse, setDelaiRefuse] = useState(false);
-  const [testOuvert, setTestOuvert] = useState(false);
-  const [retourTest, setRetourTest] = useState<string | null>(null);
-  const [envoiTest, setEnvoiTest] = useState(false);
-  const retenue = useFermetureRetenue(envoiTest, () => { setTestOuvert(false); });
 
   const messageRelance = liste.find((m) => m.statut === 'valide' && !aCorriger(m));
   /** Rang (0…) de la première AUTRE étape qui porte déjà ce texte ; -1 : aucune. */
@@ -112,19 +106,6 @@ export function EtapeMessage({
       return;
     }
     suite();
-  };
-
-  const envoyerTest = async () => {
-    setEnvoiTest(true);
-    try {
-      const id = await assurerBrouillon();
-      setRetourTest(await envoyerTestCampagne(id, 1));
-    } catch (e) {
-      setRetourTest(messageErreur(e, 'Le test n’a pas pu partir. Réessayez dans un instant.'));
-    } finally {
-      setEnvoiTest(false);
-      setTestOuvert(false);
-    }
   };
 
   return (
@@ -271,28 +252,13 @@ export function EtapeMessage({
       {erreur ? (
         <p role="alert" className="mt-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-800 ring-1 ring-rose-200">{erreur}</p>
       ) : null}
-      {retourTest ? <p role="status" className="mt-4 text-sm text-slate-700">{retourTest}</p> : null}
 
       <div className="mt-6 flex flex-wrap gap-2">
         <Button variant="primary" onClick={continuer}>Continuer : quand</Button>
-        <Button variant="secondary" iconLeft={<Send className="h-4 w-4" aria-hidden />} onClick={() => { setTestOuvert(true); }}>M’envoyer un test</Button>
+        <BoutonRaisonne variant="secondary" raison={ESSAIS_FERMES} iconLeft={<Send className="h-4 w-4" aria-hidden />}>M’envoyer un test</BoutonRaisonne>
         <Button variant="ghost" onClick={retour}>Retour</Button>
       </div>
 
-      <Modal
-        open={testOuvert}
-        onClose={retenue.fermer}
-        title="M’envoyer un test"
-        description="Le test part vers vos adresses de test seulement : aucune personne de la cible n’est contactée."
-        footer={
-          <>
-            <Button variant="ghost" onClick={retenue.fermer}>Annuler</Button>
-            <Button variant="primary" loading={envoiTest} onClick={() => { void envoyerTest(); }}>Envoyer le test</Button>
-          </>
-        }
-      >
-        {retenue.avis}
-      </Modal>
     </Bloc>
   );
 }

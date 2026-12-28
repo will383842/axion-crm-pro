@@ -52,7 +52,7 @@ describe('Recette administration — saisies', () => {
     });
 
     await userEvent.click(await screen.findByRole('button', { name: 'Inviter un utilisateur' }));
-    await userEvent.type(screen.getByRole('textbox', { name: 'Email' }), 'deja@exemple.test');
+    await userEvent.type(screen.getByRole('textbox', { name: 'Adresse e-mail' }), 'deja@exemple.test');
     await userEvent.type(screen.getByRole('textbox', { name: 'Nom' }), 'Deja Pris');
     await userEvent.click(screen.getByRole('button', { name: 'Créer le compte' }));
 

@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearch } from '@tanstack/react-router';
 import { Button, Card, EmptyState, PageHeader, QueryErrorState, SegmentedControl, SiDroit, Spinner } from '@/components/ui';
 import { formaterDate } from '@/features/collecte/types';
+import { useEtatListe } from '@/hooks/useEtatListe';
 import { api, messageApiLisible } from '@/lib/api';
 import { LIBELLES_CHAMPS, LigneOrigine, type ValeurVue } from './origines';
 
@@ -66,8 +67,8 @@ function messageRefus(e: unknown): string {
 export function PropositionsProspectsPage() {
   const { prospect } = useSearch({ strict: false });
   const qc = useQueryClient();
-  const [vue, setVue] = useState<Vue>('a_decider');
-  const [page, setPage] = useState(1);
+  const { etat, page, filtrer, allerPage } = useEtatListe({ vue: 'a_decider' }, { permis: { vue: ['a_decider', 'plus_tard'] } });
+  const vue = etat.vue as Vue;
   const [message, setMessage] = useState<{ texte: string; erreur: boolean } | null>(null);
   const retour = useRef<HTMLParagraphElement>(null);
 
@@ -100,7 +101,7 @@ export function PropositionsProspectsPage() {
   const totaux = file.data?.totaux;
   const lignes = file.data?.data ?? [];
   const pages = file.data?.pages ?? 1;
-  const changerVue = (v: Vue) => { setVue(v); setPage(1); setMessage(null); };
+  const changerVue = (v: Vue) => { filtrer({ vue: v }); setMessage(null); };
 
   return (
     <div>
@@ -120,7 +121,7 @@ export function PropositionsProspectsPage() {
       ) : file.data === undefined ? (
         <QueryErrorState error={file.error} contexte="les informations à vérifier" onRetry={() => void file.refetch()} />
       ) : lignes.length === 0 && page > 1 ? (
-        <Button variant="secondary" onClick={() => setPage(pages)}>Revenir à la dernière page</Button>
+        <Button variant="secondary" onClick={() => allerPage(pages)}>Revenir à la dernière page</Button>
       ) : lignes.length === 0 ? (
         <EmptyState title={vue === 'a_decider' ? 'Rien à vérifier' : 'Rien de remis à plus tard'}
           description={vue === 'a_decider' ? 'Quand la collecte trouvera une information différente de celle d’une fiche, elle apparaîtra ici.' : 'Les questions que vous remettez à plus tard se rangent ici.'} />
@@ -135,9 +136,9 @@ export function PropositionsProspectsPage() {
           </ul>
           {pages > 1 && (
             <nav aria-label="Pages" className="mt-4 flex items-center gap-3 text-sm">
-              <Button variant="secondary" size="sm" className="max-md:h-11" disabled={page <= 1} onClick={() => setPage(page - 1)}>Précédent</Button>
+              <Button variant="secondary" size="sm" className="max-md:h-11" disabled={page <= 1} onClick={() => allerPage(page - 1)}>Précédent</Button>
               <span>Page {page} sur {pages}</span>
-              <Button variant="secondary" size="sm" className="max-md:h-11" disabled={page >= pages} onClick={() => setPage(page + 1)}>Suivant</Button>
+              <Button variant="secondary" size="sm" className="max-md:h-11" disabled={page >= pages} onClick={() => allerPage(page + 1)}>Suivant</Button>
             </nav>
           )}
         </>

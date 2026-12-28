@@ -17,6 +17,7 @@ import { MediaDetailPage } from '@/features/media/MediaDetailPage';
 import { ProspectFichePage } from '@/features/prospects-apporteurs/ProspectFichePage';
 import { api, messageApiLisible } from '@/lib/api';
 import { renderScreen } from '../helpers/renderScreen';
+import { repondreDansLaFenetre } from '../helpers/questions';
 import { apiUrl, getJson, http, HttpResponse } from '../msw/handlers';
 import { server } from '../msw/server';
 
@@ -130,7 +131,6 @@ describe('listes de plus de 50 lignes', () => {
   });
 
   it('Liste manuelle : changer de page vide la sélection, retirer toute la dernière page ramène à la précédente', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     let total = 51;
     await renderScreen(<ListeManuelleDetailPage />, {
       path: '/listes/$listeId', url: '/listes/7', landingRoutes: ['/companies', '/companies/$companyId'],
@@ -146,24 +146,28 @@ describe('listes de plus de 50 lignes', () => {
     await userEvent.click(await screen.findByLabelText('Cocher ZZ PAGE 1'));
     await userEvent.click(screen.getByRole('button', { name: 'Suivante' }));
     await userEvent.click(await screen.findByLabelText('Cocher ZZ PAGE 2'));
-    expect(screen.getByText('1 cochée(s)')).toBeInTheDocument();
+    expect(screen.getByText('1 fiche cochée')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Retirer de la liste' }));
+    await repondreDansLaFenetre('Retirer');
     expect(await screen.findByText('ZZ PAGE 1')).toBeInTheDocument();
     expect(screen.queryByText(/Aucune fiche dans cette liste/)).toBeNull();
   });
 });
 
 describe('fiches', () => {
-  it('prospect : un mauvais identifiant de rattachement ne parle pas du numéro de téléphone', async () => {
+  it('prospect : un rattachement refusé se dit sous le bouton, sans parler du numéro de téléphone', async () => {
     const url = '/prospects-apporteurs/p1';
     await renderScreen(<ProspectFichePage />, {
       path: '/prospects-apporteurs/$prospectId', url,
       handlers: [getJson('/auth/me', { roles: ['owner'] }), getJson(url, { data: { id: 'p1', url: 'https://exemple.test/a', nom: 'ZZ', telephone: null, vu_sur_sites: 1, oppositions: [], updated_at: null, sources: [] } }),
+        http.get(apiUrl('/prospects-apporteurs'), () => HttpResponse.json({ data: [{ id: 'p2', site_id: 's', url: 'u', nom: 'ZZ autre', telephone: null, code_postal: null, departement: null, region: null }], sites: [], page: 1, limite: 9, total: 1 })),
         http.post(apiUrl(`${url}/rattacher`), () => HttpResponse.json({ message: 'Données invalides.' }, { status: 422 }))],
     });
-    await userEvent.type(await screen.findByLabelText('Identifiant de la fiche principale'), 'faux');
+    await userEvent.type(await screen.findByLabelText('Nom de l’autre fiche'), 'autre');
+    await userEvent.click(await screen.findByRole('button', { name: /^ZZ autre/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Rattacher' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Identifiant refusé');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Rattachement refusé');
+    expect(screen.getByRole('button', { name: 'Rattacher' }).nextElementSibling).toBe(screen.getByRole('alert'));
     expect(screen.getByRole('alert')).not.toHaveTextContent('numéro');
   });
 

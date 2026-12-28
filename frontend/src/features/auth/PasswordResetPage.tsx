@@ -52,7 +52,7 @@ const LONGUEUR_MIN_MOT_DE_PASSE = 12;
  * on ne fait que relayer les deux paramètres au serveur, c'est lui qui les
  * juge. C'est le patron déjà employé par `PasEncoreLivrePage`.
  */
-function lireLienRecu(recherche: Record<string, unknown>): { token: string; email: string } | null {
+export function lireLienRecu(recherche: Record<string, unknown>): { token: string; email: string } | null {
   const token = typeof recherche.token === 'string' ? recherche.token : '';
   const email = typeof recherche.email === 'string' ? recherche.email : '';
 
@@ -255,7 +255,7 @@ export function PasswordResetPage() {
       ) : (
         <form onSubmit={(e) => void onSubmit(e)} className="space-y-4">
           <label className="block text-sm">
-            <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">Email</span>
+            <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">Adresse e-mail</span>
             <Input
               type="email"
               value={email}

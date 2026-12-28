@@ -27,9 +27,7 @@ import { PersonTimelinePage } from '@/features/crm-console/PersonTimelinePage';
 import { NoteFiche } from '@/features/crm-console/fiche/NoteFiche';
 import { DestinatairesPage } from '@/features/envoi/conformite/DestinatairesPage';
 import { DialogueAjouterDomaine } from '@/features/envoi/infrastructure/composants/DialogueAjouterDomaine';
-import { DialogueAjouterIp } from '@/features/envoi/infrastructure/composants/DialogueAjouterIp';
 import { MessageEditeurPage } from '@/features/envoi/messages/MessageEditeurPage';
-import { TestMessage } from '@/features/envoi/messages/composants/TestMessage';
 import { SaisieDecision } from '@/features/envoi/pilotage/composants/DecisionFeuVert';
 import { ModaleStop } from '@/features/envoi/reponses/composants/ModaleStop';
 import { ReponsesTraiteesPage } from '@/features/envoi/reponses/ReponsesTraiteesPage';
@@ -88,10 +86,10 @@ type Cas = [nom: string, ecran: ReactNode, path: string, methode: 'post' | 'patc
 
 const FENETRES: Cas[] = [
   ['demande RGPD', <RgpdRequestsPage key="1" />, '/rgpd/requests', 'post', '/rgpd/requests', [vide('/rgpd/requests')], async () => {
-    await cliquer('Nouvelle requête'); await userEvent.selectOptions(fenetre().getByLabelText('Type'), 'access'); await saisir('E-mail de la personne', 'zz@example.test'); await cliquer('Créer');
+    await cliquer('Nouvelle demande'); await userEvent.selectOptions(fenetre().getByLabelText('Type'), 'access'); await saisir('Adresse e-mail de la personne', 'zz@example.test'); await cliquer('Créer');
   }],
   ['invitation', <UsersPage key="2" />, '/users', 'post', '/users', [getJson('/users', { data: [{ id: 'x', name: 'ZZ', email: 'x@example.test', roles: [] }] })], async () => {
-    await cliquer('Inviter un utilisateur'); await saisir('Email', 'zz@example.test'); await saisir('Nom', 'ZZ'); await cliquer('Créer le compte');
+    await cliquer('Inviter un utilisateur'); await saisir('Adresse e-mail', 'zz@example.test'); await saisir('Nom', 'ZZ'); await cliquer('Créer le compte');
   }],
   ['destinataire', <DestinatairesPage key="3" />, '/envoi/destinataires', 'post', '/envoi/carnet', [vide('/envoi/carnet')], async () => {
     await cliquer('Ajouter un destinataire'); await saisir('Adresse e-mail', 'zz@example.test'); await cliquer('Ajouter');
@@ -102,10 +100,11 @@ const FENETRES: Cas[] = [
   ['étiquette', <TagsManagerPage key="5" />, '/tags', 'post', '/tags', [vide('/tags')], async () => {
     await cliquer('Nouvelle étiquette'); await saisir(/^Nom/, 'ZZ'); await cliquer('Créer');
   }],
-  ['contact', <AjoutRapideContact key="6" open onClose={RIEN} />, '/x', 'post', '/crm/contacts', [vide('/crm/contacts/doublons')], async () => {
+  ['contact', <AjoutRapideContact key="6" open onClose={RIEN} />, '/x', 'post', '/crm/contacts', [vide('/crm/contacts/doublons'), getJson('/crm/entreprises/choix', { data: [{ id: 9, denomination: 'ZZ ATELIER', siren: null, siret: null, code_postal: null, ville: null }], indice: null })], async () => {
     await saisir(/^Nom/, 'ZZ'); await saisir(/^E-mail/, 'zz@example.test');
-    await userEvent.type(fenetre().getByLabelText(/^Organisation/), 'ZZ'); // le serveur refuse un contact sans entreprise (t13)
-    await userEvent.selectOptions(fenetre().getByLabelText(/^Provenance/), fenetre().getAllByRole('option')[1]!); await cliquer('Ajouter ce contact');
+    await userEvent.type(fenetre().getByLabelText(/^Organisation/), 'ZZ atelier'); // le serveur refuse un contact sans entreprise (t13)
+    await userEvent.click(await fenetre().findByRole('option', { name: /ZZ ATELIER/ }));
+    await userEvent.selectOptions(fenetre().getByLabelText(/^Provenance/), 'salon'); await cliquer('Ajouter ce contact');
   }],
   ['site de collecte', <AjouterSiteModal key="7" open onClose={RIEN} />, '/x', 'post', '/collecte/sites', [], async () => {
     await saisir('Nom de domaine', 'zz.test'); await cliquer('Ajouter le site');
@@ -116,7 +115,6 @@ const FENETRES: Cas[] = [
   ['feu vert', <SaisieDecision key="9" decision="retire" figee="e" onFermer={RIEN} onPerime={RIEN} />, '/x', 'post', '/envoi/feu-vert/decision', [], async () => {
     await saisir('Motif', 'Un motif assez long'); await cliquer('Confirmer le retrait');
   }],
-  ['test de message', <TestMessage key="10" ouvert onFermer={RIEN} objet="ZZ" objetB={null} corps="ZZ" onEnvoye={RIEN} />, '/x', 'post', '/envoi/messages/test', messages, async () => { await cliquer('Envoyer le test'); }],
   ['note', <NoteFiche key="11" personKey="p" />, '/x', 'post', '/crm/persons/p/notes', [], async () => {
     await cliquer('Ajouter une note'); await saisir('Note', 'ZZ'); await cliquer('Enregistrer');
   }],
@@ -190,8 +188,8 @@ describe('fermeture pendant l’envoi : retenue et expliquée, l’échec se voi
 
 describe('demande RGPD et invitation : la réponse de A ne touche pas à B', () => {
   it.each([
-    ['RGPD', FENETRES[0]!, 'Nouvelle requête', 'E-mail de la personne', {}],
-    ['invitation', FENETRES[1]!, 'Inviter un utilisateur', 'Email', { data: {}, invitation_envoyee: false }],
+    ['RGPD', FENETRES[0]!, 'Nouvelle demande', 'Adresse e-mail de la personne', {}],
+    ['invitation', FENETRES[1]!, 'Inviter un utilisateur', 'Adresse e-mail', { data: {}, invitation_envoyee: false }],
   ] as const)('%s : champs figés pendant l’envoi, fermée à la réussite, B garde sa saisie', async (_nom, [, ecran, path, , chemin, autres, remplir], ouvrir, champ, corps) => {
     const envoi = retenue('post', chemin);
     await renderScreen(ecran, { path, handlers: [envoi.handler, OWNER, ...autres] });
@@ -218,11 +216,10 @@ it('fermer un compte : la réponse de A ne ferme pas la fenêtre de B', async ()
   let repondre = () => {};
   await renderScreen(<UsersPage />, { path: '/users', handlers: [OWNER, getJson('/users', { data: ['a', 'b'].map((id) => ({ id, name: `ZZ ${id}`, email: `${id}@example.test`, roles: [] })) }),
     http.delete(apiUrl('/users/a'), async () => { await new Promise<void>((ok) => { repondre = ok; }); return HttpResponse.json({ closed: 'a' }); })] });
-  const boutons = await screen.findAllByRole('button', { name: 'Fermer' });
-  await userEvent.click(boutons[0]!);
+  await userEvent.click(await screen.findByRole('button', { name: 'Fermer le compte de ZZ a' }));
   await cliquer('Fermer le compte');
   await userEvent.click(fenetre().getByRole('button', { name: 'Annuler' }));
-  await userEvent.click(screen.getAllByRole('button', { name: 'Fermer' })[1]!);
+  await userEvent.click(screen.getByRole('button', { name: 'Fermer le compte de ZZ b' }));
   await act(async () => { repondre(); await Promise.resolve(); });
   await waitFor(() => { expect(notes.success).toHaveBeenCalledWith('Compte fermé'); });
   expect(screen.getByRole('dialog')).toHaveAccessibleDescription(/b@example\.test/);
@@ -309,24 +306,6 @@ describe('éditeur de message : chaque annonce reste avec son message', () => {
     await aller('msg-1');
     expect(screen.queryByText('Refus ZZ')).toBeNull();
   });
-});
-
-it('adresse IP : rien ne part avant que le domaine soit connu, et la fenêtre dit pourquoi', async () => {
-  let servir = () => {};
-  const envoi = retenue('post', '/envoi/serveurs/s1/adresses-ip');
-  await renderScreen(<DialogueAjouterIp ouvert fermer={RIEN} />, { path: '/x', handlers: [envoi.handler, getJson('/envoi/serveurs', { data: [{ id: 's1', nom: 'ZZ', adresses_ip: [] }] }),
-    http.get(apiUrl('/envoi/domaines'), async () => { await new Promise<void>((ok) => { servir = ok; }); return HttpResponse.json({ data: [{ id: 'd1', nom: 'zz.example' }] }); })] });
-  await fenetre().findByRole('option', { name: 'ZZ' });
-  expect(fenetre().getByRole('button', { name: 'Ajouter' })).toBeDisabled();
-  expect(fenetre().getByRole('button', { name: 'Ajouter et appliquer' })).toBeDisabled();
-  expect(fenetre().getByRole('status')).toHaveTextContent('Chargement des serveurs et des domaines');
-  act(() => { servir(); });
-  await waitFor(() => { expect(fenetre().getByRole('button', { name: 'Ajouter' })).toBeEnabled(); });
-  await saisir('Adresse IP', '192.0.2.9');
-  await cliquer('Ajouter');
-  await fermetureRetenue();
-  expect(JSON.parse(String(envoi.recues[0]))).toMatchObject({ domaine_id: 'd1' });
-  await envoi.rendre(422);
 });
 
 it('import de contacts : le contrôle d’une fenêtre abandonnée ne répond pas dans la suivante', async () => {

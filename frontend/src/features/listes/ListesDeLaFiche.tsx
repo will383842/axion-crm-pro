@@ -9,6 +9,7 @@ import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Card, CardEyebrow, CardHeader, CardTitle, QueryErrorState, SiDroit } from '@/components/ui';
+import { libelleFonction } from '@/features/contacts/ajout-rapide/types';
 import { AjouterAUneListe } from './AjouterAUneListe';
 import { chargerListes, messageServeur, retirerDeLaListe } from './listes';
 
@@ -97,7 +98,7 @@ export function ListesDeLaFiche({
               }
             />
             {[c.first_name, c.last_name].filter(Boolean).join(' ')}
-            {c.role !== null && c.role !== undefined && c.role !== '' ? <span className="text-xs text-slate-500">· {c.role}</span> : null}
+            {c.role !== null && c.role !== undefined && c.role !== '' ? <span className="text-xs text-slate-500">· {libelleFonction(c.role)}</span> : null}
           </label>
         ))}
       </fieldset>

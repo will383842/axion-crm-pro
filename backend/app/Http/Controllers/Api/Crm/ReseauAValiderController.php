@@ -253,7 +253,10 @@ class ReseauAValiderController extends ConsoleController
     private function decider(Closure $geste, bool $enMiseAJour = false): JsonResponse
     {
         try {
-            return $this->ok($geste());
+            $fait = $geste();
+            ATraiterController::oublier((string) $this->espaceCourantOuNull()); // la pastille du menu suit l'écran
+
+            return $this->ok($fait);
         } catch (EnrichissementRefuse $e) {
             [$code, $erreur] = $e->precision === null ? (self::REFUS[$e->motif] ?? [422, $e->motif]) : [409, $e->precision];
 

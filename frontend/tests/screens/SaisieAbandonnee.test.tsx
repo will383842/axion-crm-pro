@@ -35,13 +35,13 @@ ouiEtCompter({
 
 beforeEach(() => { demoDb.reinitialiser(); });
 
-const OWNER = getJson('/auth/me', { user: { id: 'u' }, roles: ['owner'], permissions: ['companies.view', 'companies.update', 'scraping.config', 'users.manage'] });
+const OWNER = getJson('/auth/me', { user: { id: 'u' }, roles: ['owner'], permissions: ['companies.view', 'companies.update', 'scraping.config', 'users.manage', 'workspaces.manage'] });
 /** Sert `/chemin/1` et `/chemin/2` avec le même contenu, à l'identifiant et au nom près. */
 const fiches = (chemin: string, corps: (id: number) => object) => http.get(apiUrl(`${chemin}/:id`), ({ params }) => HttpResponse.json(corps(Number(params['id']))));
 const vide = (chemin: string) => http.get(apiUrl(chemin), () => HttpResponse.json({ data: [] }));
 
 const FICHES: Array<[string, string, ReactNode, ReturnType<typeof fiches>[], string, string?]> = [
-  ['prospect', '/prospects-apporteurs/$prospectId', <ProspectFichePage key="p" />, [fiches('/prospects-apporteurs', (id) => ({ data: { id: String(id), url: 'u', nom: `ZZ ${id}`, telephone: null, vu_sur_sites: 1, oppositions: [], updated_at: null, sources: [] } }))], 'Identifiant de la fiche principale'],
+  ['prospect', '/prospects-apporteurs/$prospectId', <ProspectFichePage key="p" />, [fiches('/prospects-apporteurs', (id) => ({ data: { id: String(id), url: 'u', nom: `ZZ ${id}`, telephone: null, vu_sur_sites: 1, oppositions: [], updated_at: null, sources: [] } }))], 'Nom de l’autre fiche'],
   ['personne', '/console/lettre-et-guide/$personneId', <PersonneDetailPage key="l" />, [fiches('/crm/personnes', (id) => ({ personne: { id, person_key: 'a', email: `zz${id}@example.test`, first_name: null, last_name: null, email_nature: 'pro', premiere_source: 'guide-ia', rattachee: false, contact_id: null, company_id: null, entreprise: null, placement: null, statut_lettre: null, base_lettre: null, prospection_autorisee: true }, abonnement: null, entreprise: null, taches: [], timeline: [] }))], 'Titre de la tâche'],
   ['entreprise', '/companies/$companyId', <CompanyDetailPage key="e" />, [vide('/companies/:id/taches'), fiches('/companies', (id) => ({ id, siren: '1', denomination: `ZZ ${id}`, signals: {}, contacts: [], created_at: '2026-12-01T00:00:00Z' }))], 'Intitulé de la tâche', 'Ajouter une tâche CRM'],
   ['média', '/media/$mediaId', <MediaDetailPage key="m" />, [fiches('/media', (id) => ({ data: { id, name: `ZZ ${id}`, media_type: 'radio', journalists: [], children: [], parent: null, socials: null }, timeline: [] }))], 'En une ligne'],

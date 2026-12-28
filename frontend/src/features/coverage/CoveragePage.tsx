@@ -34,6 +34,8 @@ import { Button, Chiffre, LiveBadge, Modal, PageHeader, QueryErrorState, Stat, S
 // mene, Rollup en fait une dependance statique de l'entree et Vite la
 // prefetche. Seul `import()` coupe l'arete.
 
+import { useEtatListe } from '@/hooks/useEtatListe';
+import { FR_DEPARTMENTS, FR_REGIONS } from '@/features/collectes/fr-zones';
 import { RaccourcisCarte } from './RaccourcisCarte';
 import { refuserDegrade } from '@/lib/lecture';
 import { scoreAffichable, statsCouverture, type Cell, type Level } from './statsCouverture';
@@ -83,12 +85,16 @@ function volumeEnrichissement(total: number): number {
 const LEVELS: Array<{ id: Level; label: string }> = [
   { id: 'region',     label: 'Régions' },
   { id: 'department', label: 'Départements' },
-  { id: 'city',       label: 'Villes' },
 ];
 
+// Le niveau et la zone vivent dans l'adresse : revenir de la liste des entreprises ramène à la même sélection.
+const DEFAUTS = { niveau: 'department', zone: '' };
+const PERMIS = { niveau: ['region', 'department'], zone: ['', ...FR_DEPARTMENTS.map((z) => z.code), ...FR_REGIONS.map((z) => z.code)] };
+
 export function CoveragePage() {
-  const [level, setLevel] = useState<Level>('department');
-  const [selected, setSelected] = useState<string | null>(null);
+  const { etat, filtrer } = useEtatListe(DEFAUTS, { permis: PERMIS });
+  const level = etat.niveau as Level;
+  const selected = etat.zone === '' ? null : etat.zone;
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['coverage', level],
@@ -101,7 +107,7 @@ export function CoveragePage() {
 
   const cells = useMemo(() => data?.cells ?? [], [data]);
 
-  // La carte ne dessine QUE des départements. Aux niveaux Régions et Villes,
+  // La carte ne dessine QUE des départements. Au niveau Régions,
   // les codes des cellules (« 84 » = Auvergne-Rhône-Alpes) ne sont pas des
   // codes de département : les lui passer colorerait la mauvaise zone (le
   // Vaucluse). La carte reçoit donc toujours les cellules DÉPARTEMENTALES —
@@ -209,7 +215,7 @@ export function CoveragePage() {
         <KpiCard
           label="Couverture"
           value={chiffre(stats.pct, '%')}
-          sublabel={`${lues ? `${stats.covered} / ${stats.denom} ` : ''}${level === 'department' ? 'dépts' : level === 'region' ? 'régions' : 'villes'}`}
+          sublabel={`${lues ? `${stats.covered} / ${stats.denom} ` : ''}${level === 'department' ? 'dépts' : 'régions'}`}
           tone="sky"
           {...(lues ? { progress: stats.pct } : {})}
         />
@@ -240,8 +246,7 @@ export function CoveragePage() {
           // région au niveau « Régions » et le Vaucluse au niveau
           // « Départements ». Garder l'un pour l'autre ferait viser la mauvaise zone.
           onChange={(l) => {
-            setLevel(l);
-            setSelected(null);
+            filtrer({ niveau: l, zone: '' });
           }}
           variant="ghost"
         />
@@ -295,8 +300,7 @@ export function CoveragePage() {
             <FranceCoverageMap
               cells={cellulesCarte}
               onZoneClick={(code) => {
-                setLevel('department');
-                setSelected(code);
+                filtrer({ niveau: 'department', zone: code });
               }}
             />
           </Suspense>
@@ -311,7 +315,7 @@ export function CoveragePage() {
               estDepartement={level === 'department'}
               onRecuperer={() => demander('recuperer', selectedCell)}
               onEnrichir={() => demander('enrichir', selectedCell)}
-              onClose={() => setSelected(null)}
+              onClose={() => filtrer({ zone: '' })}
             />
           ) : (
             <HintCard />
@@ -322,12 +326,11 @@ export function CoveragePage() {
             etatCellules={etatCellules}
             selected={selected}
             onSelect={(code) => {
-              setLevel('department');
-              setSelected(code);
+              filtrer({ niveau: 'department', zone: code });
             }}
           />
 
-          <TopList top={stats.top} selected={selected} onSelect={setSelected} />
+          <TopList top={stats.top} selected={selected} onSelect={(zone) => filtrer({ zone })} />
         </aside>
       </div>
       )}
@@ -477,7 +480,7 @@ function SelectionCard({
 }: {
   cell: Cell;
   scoreVisible: boolean;
-  /** La collecte se lance par département : une région ou une ville n'y a pas droit. */
+  /** La collecte se lance par département : une région n'y a pas droit. */
   estDepartement: boolean;
   onRecuperer: () => void;
   onEnrichir: () => void;
@@ -535,6 +538,9 @@ function SelectionCard({
           >
             Voir les entreprises de ce département
           </Link>
+          <p className="text-center text-xs text-slate-500">
+            La carte compte par code postal, fermées comprises ; la liste, par département enregistré. Les deux nombres peuvent différer.
+          </p>
           <p className="text-center text-xs leading-relaxed text-slate-500">
             {isCovered
               ? 'Étape 1 : récupérer les entreprises. Étape 2 : les enrichir (peut être fait plus tard).'

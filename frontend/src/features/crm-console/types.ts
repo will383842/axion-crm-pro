@@ -31,7 +31,8 @@ export const RELATION_TYPE_LABELS: Record<RelationType, string> = {
   partenaire: 'Partenaires',
   investisseur: 'Investisseurs',
   conference: 'Conférences',
-  newsletter: 'Newsletter',
+  // Le TYPE d'une entreprise ; les personnes inscrites sont les « Abonnés à la newsletter » (`STATUT_LETTRE_LABELS`).
+  newsletter: 'Venus par la newsletter',
   fournisseur: 'Fournisseurs',
 };
 
@@ -89,6 +90,8 @@ export interface HubCompany {
   etat_email?: 'ouvert' | 'oppose' | 'inconnu' | null;
   updated_at: string | null;
   tags: string[];
+  /** Les mêmes étiquettes, avec leur nom. Absent : ancienne API. */
+  etiquettes?: { slug: string; name: string }[];
   contacts: HubContact[];
 }
 
@@ -338,10 +341,10 @@ export const RENDEZ_VOUS_LABELS: Record<string, string> = {
   salon: 'Salon',
 };
 
-/** Libellé humain d'un tag gouverné : `sect:btp` → « Secteur · btp ». */
-export function tagLabel(slug: string): string {
+/** Libellé humain d'un tag gouverné : `sect:btp` → « Secteur · btp » ; pour les autres, leur nom s'il est connu. */
+export function tagLabel(slug: string, nom?: string): string {
   const [namespace, value] = slug.split(':');
-  if (value === undefined) return slug;
+  if (value === undefined) return nom ?? slug;
   if (namespace === 'rdv') return `Rendez-vous · ${RENDEZ_VOUS_LABELS[value] ?? value}`;
 
   const namespaces: Record<string, string> = {

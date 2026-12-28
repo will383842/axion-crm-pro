@@ -44,6 +44,12 @@ final class DepotAlertes
         });
     }
 
+    /** Alertes ni réglées ni terminées : LE nombre affiché par le menu, « Santé » et « Alertes ». */
+    public function ouvertes(string $ws, string $userId): int
+    {
+        return count(array_filter($this->lister($ws, $userId), static fn (array $a): bool => ! $a['close']));
+    }
+
     /** @return array<string, mixed>|null l'alerte réglée, ou null si elle n'existe pas pour cette personne dans cet espace */
     public function regler(string $ws, string $userId, string $id, string $auteur): ?array
     {
@@ -121,8 +127,9 @@ final class DepotAlertes
             'ce_qui_se_passe' => 'Un frein a mis en pause ' . $portee . ' (motif : ' . $p->motif . ').',
             'ce_que_le_systeme_a_fait' => $ouverte ? 'Les envois concernés sont arrêtés.' : 'La pause a été levée ; elle reste dans l’historique.',
             'que_faire' => 'Marquer l’alerte comme réglée ne lève JAMAIS la pause : la levée reste une décision humaine hors de cet écran.',
-            'niveau' => $reglee ? 'fait' : ($ouverte ? 'a_faire' : 'nouveau'), 'survenue_le' => self::iso($p->declenchee_le),
-            'lien' => '/envoi/sante', 'close' => $reglee,
+            'niveau' => $reglee || ! $ouverte ? 'fait' : 'a_faire', 'survenue_le' => self::iso($p->declenchee_le),
+            // Une pause levée est finie : elle reste dans l'historique, plus dans les alertes en cours.
+            'lien' => '/envoi/sante', 'close' => $reglee || ! $ouverte,
         ];
     }
 

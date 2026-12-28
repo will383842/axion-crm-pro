@@ -267,3 +267,20 @@ it('effacement : les numéros de lignes ne partent ni vers le site ni au journal
     $sortants = json_encode(WorkspaceContext::run($this->ws, fn () => DB::table('crm_outbound_events')->get()));
     expect($traces . $sortants)->not->toContain('a_verifier_ids')->not->toContain(MC07_EMAIL)->not->toContain('Voisin')->and($id)->toBeGreaterThan(0);
 });
+
+test('menu : le nombre de contacts à valider est compté pour le propriétaire, module allumé seulement', function () {
+    $url = '/api/v1/crm/a-traiter/compteurs';
+    B::file($this->ws);
+    B::file($this->ws);
+    expect($this->getJson($url)->assertOk()->json('contacts_a_valider'))->toBe(2)
+        ->and($this->getJson(MC07)->json('meta.total'))->toBe(2); // le chiffre du menu est celui de l'écran
+
+    $this->postJson(MC07 . '/' . $this->getJson(MC07)->json('data.0.id') . '/refuser')->assertOk();
+    expect($this->getJson($url)->json('contacts_a_valider'))->toBe(1);
+
+    $this->actingAs(B::compte($this->ws, 'admin'));
+    expect($this->getJson($url)->assertOk()->json())->not->toHaveKey('contacts_a_valider');
+    $this->actingAs($this->owner);
+    config(['crm.ingest.reseau_enrichissements_enabled' => false]);
+    expect($this->getJson($url)->assertOk()->json())->not->toHaveKey('contacts_a_valider');
+});

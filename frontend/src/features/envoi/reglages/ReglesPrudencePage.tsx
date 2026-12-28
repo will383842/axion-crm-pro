@@ -9,6 +9,7 @@ import { Button } from '@/components/ui';
 import { useEnregistrerRegles, useRegles } from '@/features/envoi/conformite/composants/api';
 import { Annonce, Bloc, CLASSE_BOUTON_MOBILE, CLASSE_CHAMP, Etat, Etiquette, messageDErreur } from '@/features/envoi/conformite/composants/commun';
 import { CHAMPS_NOMBRE, exigence, saisiePermise, valeurPermise, verifierDurcissement, type ChampNombre, type ReglesPrudence } from '@/features/envoi/conformite/composants/regles';
+import { NoteProprietaire } from '../composants/NoteProprietaire';
 import { OngletsReglages } from './OngletsReglages';
 
 type Nombre = ChampNombre;
@@ -163,7 +164,7 @@ function Formulaire({ actuel }: { actuel: ReglesPrudence }) {
       ) : null}
 
       <div>
-        <Button disabled={refus.length > 0 || !modifie} loading={enregistrer.isPending} className={CLASSE_BOUTON_MOBILE} onClick={() => void valider()}>
+        <Button droit="gererEspace" disabled={refus.length > 0 || !modifie} loading={enregistrer.isPending} className={CLASSE_BOUTON_MOBILE} onClick={() => void valider()}>
           Enregistrer
         </Button>
         <Annonce message={message?.texte ?? null} ton={message?.ton ?? 'ok'} />
@@ -178,6 +179,7 @@ export function ReglesPrudencePage() {
     <div>
       <PageHeader title="Règles et horaires" surTitre="Envoi" subtitle="Des règles en phrases. Durcir seulement." />
       <OngletsReglages />
+      <NoteProprietaire />
       <Etat requete={requete} contexte="les règles de prudence">
         {(d) => <Formulaire actuel={d} />}
       </Etat>

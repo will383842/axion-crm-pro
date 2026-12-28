@@ -2,6 +2,7 @@
 
 namespace App\Crm\Affaires;
 
+use App\Support\AuditLogger;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -113,22 +114,73 @@ final class Affaires
             return null;
         }
 
-        $echeance = $signaturePrevue === null
-            ? null
-            : CarbonImmutable::parse($signaturePrevue . ' 12:00', self::FUSEAU)->utc()->format('Y-m-d H:i:sP');
-
         $id = (int) DB::table('deals')->insertGetId([
             'workspace_id' => $workspaceId,
             'company_id' => $entrepriseId,
             'titre' => $titre,
             'value_eur' => $montant,
             'probability' => $chance,
-            'expected_close' => $echeance,
+            'expected_close' => self::echeance($signaturePrevue),
             'etape' => 'a_contacter',
             'status' => 'open',
         ]);
 
         return self::une($workspaceId, $id);
+    }
+
+    /** Midi à Paris : hors de tout bord de date. */
+    private static function echeance(?string $jour): ?string
+    {
+        return $jour === null ? null : CarbonImmutable::parse($jour . ' 12:00', self::FUSEAU)->utc()->format('Y-m-d H:i:sP');
+    }
+
+    /**
+     * Corrige le montant, la chance ou la date de signature : seules les clés présentes changent, jamais l'étape. Null = introuvable
+     * (autre espace, entreprise en corbeille) ; `false` = quelqu'un a changé ces champs depuis la lecture (`$version`), rien n'est écrit.
+     *
+     * @param  array{montant?: ?float, chance?: ?int, signature_prevue?: ?string}  $champs
+     * @return array<string,mixed>|false|null
+     */
+    public static function modifier(string $workspaceId, string $userId, int $id, array $champs, ?string $version): array|false|null
+    {
+        return DB::transaction(function () use ($workspaceId, $userId, $id, $champs, $version): array|false|null {
+            $ligne = DB::selectOne(
+                'SELECT ' . self::SELECTION . '
+                 FROM deals d JOIN companies c ON c.id = d.company_id AND c.workspace_id = d.workspace_id
+                 WHERE d.workspace_id = :ws AND d.id = :id AND c.deleted_at IS NULL FOR UPDATE OF d',
+                ['ws' => $workspaceId, 'id' => $id],
+            );
+            if ($ligne === null) {
+                return null;
+            }
+            if ($version !== null && ! hash_equals(self::version($ligne), $version)) {
+                return false;
+            }
+
+            $colonnes = [];
+            if (array_key_exists('montant', $champs)) {
+                $colonnes['value_eur'] = $champs['montant'];
+            }
+            if (array_key_exists('chance', $champs)) {
+                $colonnes['probability'] = $champs['chance'];
+            }
+            if (array_key_exists('signature_prevue', $champs)) {
+                $colonnes['expected_close'] = self::echeance($champs['signature_prevue']);
+            }
+            DB::table('deals')->where('workspace_id', $workspaceId)->where('id', $id)->update($colonnes);
+            AuditLogger::log('affaire.modifiee', [
+                'workspace_id' => $workspaceId, 'actor_user_id' => $userId,
+                'resource_type' => 'deal', 'resource_id' => (string) $id, 'champs' => array_keys($champs),
+            ]);
+
+            return self::une($workspaceId, $id);
+        });
+    }
+
+    /** Ce que la fenêtre de modification écrit, et rien d'autre : déplacer l'affaire ne périme pas une saisie en cours. */
+    private static function version(\stdClass $l): string
+    {
+        return substr(hash('sha256', json_encode([$l->id, $l->value_eur, $l->probability, $l->signature], JSON_THROW_ON_ERROR)), 0, 32);
     }
 
     /**
@@ -201,6 +253,7 @@ final class Affaires
             'chance' => (int) ($l->probability ?? 0),
             'signature_prevue' => $l->signature,
             'raison_perte' => $l->raison_perte,
+            'version' => self::version($l),
         ];
     }
 }

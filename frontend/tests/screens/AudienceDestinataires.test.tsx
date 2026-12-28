@@ -84,7 +84,7 @@ describe('onglet Destinataires', () => {
     expect(within(apercu).getByText('Adresse non vérifiée : 2')).toBeInTheDocument();
     // Un motif à zéro n'est pas affiché.
     expect(within(apercu).queryByText(/Adresse invalide/)).toBeNull();
-    expect(within(apercu).getByText(/2 envoi\(s\) en double évité\(s\)/)).toBeInTheDocument();
+    expect(within(apercu).getByText(/2 envois en double évités/)).toBeInTheDocument();
 
     await userEvent.click(screen.getByLabelText(/Les personnes nommées seulement/));
     await userEvent.click(screen.getByRole('button', { name: 'Président' }));
@@ -117,10 +117,14 @@ describe('onglet Préparation campagne (DM1-CIB)', () => {
     await userEvent.click(await screen.findByRole('tab', { name: /Préparation campagne/ }));
   }
 
-  it('production : sans annonce du serveur, l’onglet reste celui d’avant', async () => {
-    await monterOnglet(AUDIENCE);
-    expect(await screen.findByText('Bientôt : l’envoi d’e-mails')).toBeInTheDocument();
-    expect(screen.queryByText('Taille joignable')).toBeNull();
+  it('sans annonce du serveur : l’onglet vit dès qu’Envoi est ouvert', async () => {
+    await monterOnglet(AUDIENCE, [getJson('/config/features', FEATURES_LES_DEUX_PRODUITS)]);
+    expect(await screen.findByText('Taille joignable')).toBeInTheDocument();
+  });
+
+  it('sans Envoi : l’onglet n’existe pas, aucune promesse à l’écran', async () => {
+    await expect(monterOnglet(AUDIENCE)).rejects.toThrow(/Préparation campagne/);
+    expect(screen.queryByText(/Bientôt/)).toBeNull();
   });
 
   it('le serveur l’annonce : taille joignable (chiffre en 24 px) et motifs d’exclusion', async () => {
@@ -129,7 +133,6 @@ describe('onglet Préparation campagne (DM1-CIB)', () => {
     expect(chiffre).toHaveTextContent('3');
     expect(chiffre.className).toContain('text-2xl');
     expect(chiffre.className).not.toContain('text-3xl');
-    expect(screen.queryByText('Bientôt : l’envoi d’e-mails')).toBeNull();
   });
 
   it.each([['lecture seule', ['companies.view'], 0], ['propriétaire', ['companies.view', 'workspaces.manage'], 1]] as const)('« Lancer une campagne », %s', async (_nom, permissions, attendu) => {

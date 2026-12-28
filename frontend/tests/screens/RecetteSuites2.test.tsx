@@ -73,7 +73,7 @@ describe('page gardée dans l’adresse', () => {
     const { router } = await renderScreen(<ProspectsApporteursPage />, { path: '/prospects-apporteurs', handlers: [handler], landingRoutes: ['/prospects-apporteurs/$prospectId', '/prospects-apporteurs/a-verifier'] });
     await userEvent.type(await screen.findByLabelText('Recherche'), 'Dupont');
     await screen.findByText('ZZ Dupont 1');
-    await userEvent.click(screen.getByRole('button', { name: 'Suivant' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Page suivante' }));
     await waitFor(() => expect(router.state.location.href).toBe('/prospects-apporteurs?page=2'));
     await userEvent.click(await screen.findByRole('link', { name: 'ZZ Dupont 2' }));
     await screen.findByTestId('landing');

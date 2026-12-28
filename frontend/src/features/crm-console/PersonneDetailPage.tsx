@@ -33,6 +33,14 @@ function formatDate(value: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('fr-FR');
 }
 
+/** Pourquoi on ne prospecte pas cette personne : la règle est au serveur (`prospection_autorisee`), l'écran la met en mots. */
+function raisonSansProspection({ email, email_nature }: PersonneFiche['personne']): string {
+  if (email === null || email === '') return 'Aucune adresse connue : aucune prospection.';
+  if (email_nature === 'perso') return 'Adresse personnelle sans consentement : aucune prospection.';
+  if (email_nature === 'pro') return 'Cette personne a fait une demande, sans s’abonner à la newsletter : on lui répond, aucune prospection.';
+  return 'On ne sait pas si cette adresse est professionnelle ou personnelle : aucune prospection.';
+}
+
 export function PersonneDetailPage() {
   return (
     <ConsoleGate>
@@ -150,14 +158,12 @@ function PersonneDetailContent() {
           role="note"
           className="mb-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200 dark:bg-amber-950 dark:text-amber-100 dark:ring-amber-800"
         >
-          {personne.email_nature === 'perso'
-            ? 'Adresse personnelle sans consentement : aucune prospection.'
-            : 'Aucune adresse connue : aucune prospection.'}
+          {raisonSansProspection(personne)}
         </div>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[340px_1fr]">
-        <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-1 gap-4 [overflow-wrap:anywhere] lg:grid-cols-[340px_1fr]">
+        <div className="flex min-w-0 flex-col gap-4">
           <Card>
             <CardTitle>Identité</CardTitle>
             <div className="mt-2 flex flex-col gap-1 text-xs text-slate-600 dark:text-slate-300">
@@ -251,7 +257,7 @@ function PersonneDetailContent() {
           </Card>
         </div>
 
-        <div className="flex flex-col gap-4">
+        <div className="flex min-w-0 flex-col gap-4">
           <Card>
             <CardTitle>Tâches et relances</CardTitle>
             <SiDroit droit="modifier">

@@ -69,7 +69,7 @@ const ECRANS: Ecran[] = [
   { nom: 'tâche d’une entreprise', ecran: <TachesCrmCard companyId={1} />, handlers: [getJson('/companies/1/taches', { data: [] })], saisir: async () => { await clic('Ajouter une tâche CRM'); await taper('Intitulé de la tâche'); } },
   { nom: 'nouvelle étiquette', ecran: <TagsManagerPage />, fenetre: true, saisir: async () => { await clic('Nouvelle étiquette'); await taper(/^Nom/); } },
   { nom: 'invitation d’un utilisateur', ecran: <UsersPage />, fenetre: true, saisir: async () => { await clic('Inviter un utilisateur'); await taper(/mail/i); } },
-  { nom: 'demande RGPD', ecran: <RgpdRequestsPage />, fenetre: true, saisir: async () => { const b = await screen.findByRole('button', { name: 'Nouvelle requête' }); await waitFor(() => { expect(b).toBeEnabled(); }); await userEvent.click(b); await userEvent.type(await screen.findByPlaceholderText('personne.concernee@exemple.com'), 'zz'); } },
+  { nom: 'demande RGPD', ecran: <RgpdRequestsPage />, fenetre: true, saisir: async () => { const b = await screen.findByRole('button', { name: 'Nouvelle demande' }); await waitFor(() => { expect(b).toBeEnabled(); }); await userEvent.click(b); await userEvent.type(await screen.findByPlaceholderText('personne.concernee@exemple.com'), 'zz'); } },
   { nom: 'nouvelle liste', ecran: <ListesManuellesPage />, saisir: () => taper('Nom de la liste') },
   { nom: 'échange de presse', ecran: <ConsignerEchange endpoint="/media/1/echanges" queryKey={['m']} />, saisir: () => taper('En une ligne') },
   { nom: 'nouveau secteur', ecran: <SecteursPage />, saisir: () => taper('Nouveau secteur') },

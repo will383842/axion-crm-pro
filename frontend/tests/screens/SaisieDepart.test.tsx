@@ -26,6 +26,7 @@ import { ProspectFichePage } from '@/features/prospects-apporteurs/ProspectFiche
 import { RgpdRequestsPage } from '@/features/rgpd/RgpdRequestsPage';
 import { BASE, LOT, detail } from '../helpers/contacts-a-valider';
 import { renderScreen } from '../helpers/renderScreen';
+import { repondreDansLaFenetre } from '../helpers/questions';
 import { apiUrl, getJson, http, HttpResponse, type HttpHandler } from '../msw/handlers';
 
 const OWNER = getJson('/auth/me', { user: { id: 'u', name: 'ZZ' }, roles: ['owner'], permissions: ['companies.view', 'companies.create', 'companies.update', 'companies.delete', 'scraping.config', 'scraping.run', 'scraping.assist', 'workspaces.manage', 'rgpd.view', 'rgpd.handle'] });
@@ -141,9 +142,9 @@ describe('4. après une suppression réussie, aucune question de saisie', () => 
     await clic('Renommer');
     await userEvent.type(screen.getByLabelText('Description'), 'ZZ');
     await clic('Corbeille');
+    await repondreDansLaFenetre('Mettre à la corbeille');
     await waitFor(() => { expect(router.state.location.pathname).toBe('/listes'); });
-    expect(question).toHaveBeenCalledOnce();
-    expect(question).not.toHaveBeenCalledWith(ABANDONNER);
+    expect(question).not.toHaveBeenCalled();
   });
 
   it('destinataires modifiés puis segment supprimé', async () => {
@@ -152,9 +153,9 @@ describe('4. après une suppression réussie, aucune question de saisie', () => 
     await onglet('Destinataires');
     await userEvent.click(await screen.findByRole('checkbox', { name: /adresses de cabinet/ }));
     await clic('Supprimer');
+    await repondreDansLaFenetre('Supprimer');
     await waitFor(() => { expect(router.state.location.pathname).toBe('/audiences'); });
-    expect(question).toHaveBeenCalledOnce();
-    expect(question).not.toHaveBeenCalledWith(ABANDONNER);
+    expect(question).not.toHaveBeenCalled();
   });
 });
 
@@ -314,9 +315,11 @@ describe('9. une seule question, et aucune après un enregistrement', () => {
   it('rattachement d’un prospect', async () => {
     const { router } = await monter(<ProspectFichePage />, '/prospects-apporteurs/$prospectId', '/prospects-apporteurs/p1', [
       getJson('/prospects-apporteurs/p1', { data: { id: 'p1', url: 'u', nom: 'ZZ', telephone: null, vu_sur_sites: 1, oppositions: [], updated_at: null, sources: [] } }),
+      http.get(apiUrl('/prospects-apporteurs'), () => HttpResponse.json({ data: [{ id: 'p1', site_id: 's', url: 'u', nom: 'ZZ', telephone: null, code_postal: null, departement: null, region: null }, { id: 'p2', site_id: 's', url: 'u', nom: 'ZZ p2', telephone: null, code_postal: null, departement: null, region: null }], sites: [], page: 1, limite: 9, total: 2 })),
       http.post(apiUrl('/prospects-apporteurs/p1/rattacher'), () => HttpResponse.json({})),
     ]);
-    await userEvent.type(await screen.findByLabelText('Identifiant de la fiche principale'), 'p2');
+    await userEvent.type(await screen.findByLabelText('Nom de l’autre fiche'), 'ZZ p2');
+    await userEvent.click(await screen.findByRole('button', { name: /^ZZ p2/ }));
     await clic('Rattacher');
     await waitFor(() => { expect(router.state.location.pathname).toBe('/prospects-apporteurs/p2'); });
     expect(question).not.toHaveBeenCalled();
@@ -334,6 +337,7 @@ describe('10. suppression d’un segment : réponse arrivée après un départ',
       handlers: [getJson('/audiences/5', { data: SEGMENT }), getJson('/audiences/5/members', { data: [] }), http.delete(apiUrl('/audiences/5'), async () => { await envoi.attente; repondu = true; return HttpResponse.json({}); }), OWNER, ...demo],
     });
     await clic('Supprimer');
+    await repondreDansLaFenetre('Supprimer');
     await act(async () => { void partir(router); await new Promise((ok) => setTimeout(ok, 0)); });
     await userEvent.type(await screen.findByLabelText('Note'), 'ZZ');
     question.mockReturnValue(false);

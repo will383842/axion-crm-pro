@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { BadgeOpposee } from '@/features/crm-console/BadgeOpposee';
+import { libelleFonction } from '@/features/contacts/ajout-rapide/types';
 import type { OppositionStatut } from '@/features/crm-console/types';
 import { Avatar, Card, CardHeader, CardTitle, LinkedinMasque, StatusPill, mapStatusToTone } from '@/components/ui';
 
@@ -27,7 +28,7 @@ function translateEmailStatus(status?: string | null): string {
   if (!status) return 'Inconnu';
   const map: Record<string, string> = {
     valid: 'Valide',
-    catchall: 'Catch-all',
+    catchall: 'Non vérifiable',
     unknown: 'Inconnu',
     invalid: 'Invalide',
     role: 'Rôle',
@@ -65,7 +66,7 @@ export function ContactsCard({ contacts }: { contacts: ContactItem[] }) {
                     <BadgeOpposee opposition={ct.opposition} />
                   </div>
                   <div className="truncate text-xs text-slate-500 dark:text-slate-400">
-                    {ct.role ?? '—'}
+                    {ct.role ? libelleFonction(ct.role) : '—'}
                   </div>
                   {ct.email ? (
                     <div className="mt-1 flex items-center gap-2">

@@ -22,7 +22,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 
-export type CleCompteur = 'doublons' | 'a_rattacher' | 'propositions' | 'taches_en_retard' | 'demandes_rgpd' | 'a_traiter';
+export type CleCompteur = 'doublons' | 'a_rattacher' | 'propositions' | 'taches_en_retard' | 'demandes_rgpd' | 'a_traiter' | 'contacts_a_valider';
 
 /**
  * `relances` est ABSENT (`undefined`) quand le serveur ne l'envoie pas (image
@@ -41,6 +41,8 @@ export type CompteursATraiter = Record<'doublons' | 'a_rattacher', number | null
    * hors du total « À traiter » du CRM.
    */
   demandes_rgpd?: number | null;
+  /** « Contacts à valider » : propriétaire, module allumé ; absent sinon. File à part, hors du total « À traiter ». */
+  contacts_a_valider?: number | null;
   /** V1-30 : somme des quatre files de l'écran « À traiter » (calculée ici, jamais envoyée par le serveur). */
   a_traiter?: number | null;
   /** Files qui n'existent pas dans cet univers (vivier) : leur `null` n'est pas une panne. Absent : aucune, ou ancien serveur. */
@@ -54,8 +56,7 @@ export type CompteursATraiter = Record<'doublons' | 'a_rattacher', number | null
 export const CLES_A_TRAITER_CRM: ReadonlyArray<CleCompteur> = ['doublons', 'a_rattacher', 'propositions', 'taches_en_retard'];
 
 /**
- * V1-30 — les quatre files qui portent un chiffre dans l'écran « À traiter » (l'onglet « Personnes » est une
- * liste, il n'a pas de file). La pastille du menu en est la somme.
+ * V1-30 — les quatre files qui portent un chiffre dans l'écran « À traiter ». La pastille du menu en est la somme.
  */
 export const CLES_ONGLETS_A_TRAITER: ReadonlyArray<CleCompteur> = ['doublons', 'a_rattacher', 'propositions', 'demandes_rgpd'];
 
@@ -81,6 +82,7 @@ export function normaliserCompteurs(brut: unknown): CompteursATraiter {
     ...('propositions' in objet ? { propositions: entierOuNull(objet['propositions']) } : {}),
     ...('taches_en_retard' in objet ? { taches_en_retard: entierOuNull(objet['taches_en_retard']) } : {}),
     ...('demandes_rgpd' in objet ? { demandes_rgpd: entierOuNull(objet['demandes_rgpd']) } : {}),
+    ...('contacts_a_valider' in objet ? { contacts_a_valider: entierOuNull(objet['contacts_a_valider']) } : {}),
     ...(Array.isArray(objet['sans_objet']) ? { sans_objet: objet['sans_objet'].filter((c): c is string => typeof c === 'string') } : {}),
   };
 }
@@ -126,6 +128,7 @@ export const LIBELLES_COMPTEUR: Record<CleCompteur, (n: number) => string> = {
   propositions: (n) => (n === 1 ? '1 proposition à valider' : `${formaterNombre(n)} propositions à valider`),
   taches_en_retard: (n) => (n === 1 ? '1 tâche en retard' : `${formaterNombre(n)} tâches en retard`),
   demandes_rgpd: (n) => (n === 1 ? '1 demande d’effacement à traiter' : `${formaterNombre(n)} demandes d’effacement à traiter`),
+  contacts_a_valider: (n) => (n === 1 ? '1 contact à valider' : `${formaterNombre(n)} contacts à valider`),
   a_traiter: (n) => (n === 1 ? '1 élément à traiter' : `${formaterNombre(n)} éléments à traiter`),
 };
 

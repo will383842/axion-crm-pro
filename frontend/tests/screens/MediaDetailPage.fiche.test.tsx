@@ -51,18 +51,19 @@ const MEDIA = {
 };
 
 describe('MediaDetailPage — fiche harmonisée', () => {
-  it('un site masqué se lit sans être un lien ; un vrai site reste un lien', async () => {
-    const rendre = (website: string) => renderScreen(<MediaDetailPage />, {
-      path: '/media/$mediaId', url: '/media/42', handlers: [getJson('/media/42', { data: { ...MEDIA, website }, timeline: [] })],
+  it('un site n’est un lien que s’il est vérifié, comme dans la liste ; masqué ou non vérifié, il se lit', async () => {
+    const rendre = (website: string, site_verifie: string | null = null) => renderScreen(<MediaDetailPage />, {
+      path: '/media/$mediaId', url: '/media/42', handlers: [getJson('/media/42', { data: { ...MEDIA, website, site_verifie }, timeline: [] })],
     });
     const vue = await rendre('linkedin.com/in/***');
     expect((await screen.findByText('linkedin.com/in/***')).closest('a')).toBeNull();
     vue.unmount();
-    const complet = await rendre('https://zz-gazette.example.test');
-    expect(await screen.findByRole('link', { name: 'https://zz-gazette.example.test' })).toHaveAttribute('href', 'https://zz-gazette.example.test');
-    complet.unmount();
-    await rendre('zz-gazette.example.test');
+    const complet = await rendre('https://zz-gazette.example.test', 'https://zz-gazette.example.test');
     expect(await screen.findByRole('link', { name: 'zz-gazette.example.test' })).toHaveAttribute('href', 'https://zz-gazette.example.test');
+    complet.unmount();
+    await rendre('https://zz-gazette.example.test');
+    expect(await screen.findByText(/non vérifié/)).toHaveTextContent('zz-gazette.example.test');
+    expect(screen.queryByRole('link', { name: /zz-gazette/ })).toBeNull();
   });
 
   it('un média harmonisé montre le lien vers sa fiche CRM, et le lien y mène', async () => {

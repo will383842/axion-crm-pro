@@ -293,3 +293,38 @@ test('Mail::fake : créer et clore une tâche n’envoie rien', function () {
     Mail::assertNothingSent();
     Mail::assertNothingQueued();
 });
+
+test('16. les nombres sont comptés par le serveur, retards compris : à faire = en retard + aujourd’hui', function (string $mode) {
+    $moi = tacheActeur($this->espaceA->id, 'operator');
+    $collegue = tacheActeur($this->espaceA->id, 'operator');
+    $ws = $this->espaceA->id;
+    // 2026-12-10 à Paris : minuit = 23 h UTC la veille.
+    tacheLigne($ws, $moi->id, 'En retard d’un jour', ['due_at' => '2026-12-09 11:00:00+00']);
+    tacheLigne($ws, null, 'En retard, dernière minute', ['due_at' => '2026-12-09 22:59:00+00']);
+    tacheLigne($ws, $moi->id, 'Aujourd’hui, première minute', ['due_at' => '2026-12-09 23:00:00+00']);
+    tacheLigne($ws, $moi->id, 'Aujourd’hui, dernière minute', ['due_at' => '2026-12-10 22:59:00+00']);
+    tacheLigne($ws, $moi->id, 'Sans date : aujourd’hui', ['due_at' => null]);
+    tacheLigne($ws, $moi->id, 'Demain', ['due_at' => '2026-12-10 23:00:00+00']);
+    tacheLigne($ws, $moi->id, 'Déjà faite', ['due_at' => '2026-12-09 11:00:00+00', 'done_at' => now()]);
+    tacheLigne($ws, $collegue->id, 'Collègue', ['due_at' => '2026-12-09 11:00:00+00']);
+    tacheLigne($this->espaceB->id, null, 'Autre espace', ['due_at' => '2026-12-09 11:00:00+00']);
+
+    $maintenant = CarbonImmutable::now('UTC');
+    $lus = tacheSous($mode, $ws, fn () => [MesTaches::compteurs($ws, $moi->id, $maintenant), MesTaches::liste($ws, $moi->id, $maintenant)]);
+
+    expect($lus[0])->toBe(['a_faire' => 5, 'aujourdhui' => 3, 'en_retard' => 2]);
+    // Même découpe que la liste affichée.
+    $ouvertes = collect($lus[1])->where('faite', false);
+    expect($ouvertes->where('echeance', '<', '2026-12-10')->count())->toBe(2)
+        ->and($ouvertes->where('echeance', '2026-12-10')->count())->toBe(3);
+})->with(['app', 'proprio']);
+
+test('14 et 16. GET rend les nombres, et dit que le rappel du matin n’est pas disponible', function () {
+    $moi = tacheActeur($this->espaceA->id, 'operator');
+    tacheLigne($this->espaceA->id, $moi->id, 'En retard', ['due_at' => now()->subDays(3)]);
+    $this->actingAs($moi);
+
+    $this->getJson('/api/v1/crm/taches')->assertOk()
+        ->assertJsonPath('compteurs', ['a_faire' => 1, 'aujourdhui' => 0, 'en_retard' => 1])
+        ->assertJsonPath('rappel_disponible', false);
+});

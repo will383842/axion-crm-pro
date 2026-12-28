@@ -66,20 +66,20 @@ describe('Passages', () => {
     expect(datePassage(passage({}))).toEqual({ iso: null, nature: 'enregistre' });
   });
 
-  it('le total est celui de la base, pas les 50 lignes reçues ; le taux dit sur quoi il porte', async () => {
+  it('le total et le taux sont ceux de la base, pas des lignes reçues ; le taux dit sur quoi il porte', async () => {
     await renderScreen(<ScraperRunsPage />, {
       path: '/collecte/passages',
-      handlers: [OWNER, getJson('/scraper-runs', { data: [passage({ finished_at: '2026-01-15T08:00:00Z' }), passage({ id: 2, status: 'failed', started_at: '2026-01-10T08:00:00Z' })], meta: { total: 7_600_000 } })],
+      handlers: [OWNER, getJson('/scraper-runs', { data: [passage({ finished_at: '2026-01-15T08:00:00Z' }), passage({ id: 2, status: 'failed', started_at: '2026-01-10T08:00:00Z' })], meta: { total: 7_600_000, par_statut: { running: 0, pending: 0, success: 3, partial: 0, failed: 1, cancelled: 0 } } })],
     });
     await waitFor(() => { expect(vignette('Total')).toHaveTextContent(/7\s600\s000/); });
-    expect(vignette('Taux de succès')).toHaveTextContent('50%1 OK / 2 clos, sur les 2 derniers');
+    expect(vignette('Taux de succès')).toHaveTextContent('75%3 OK / 4 clos, sur tous les passages');
     expect(screen.getByTestId('run-row-1')).toHaveTextContent('enregistré 15/01/2026');
     expect(screen.getByTestId('run-row-2')).toHaveTextContent('10/01/2026');
     expect(screen.getByTestId('run-row-2')).not.toHaveTextContent('enregistré');
   });
 
   it('aucun passage terminé : pas de « 0 % »', async () => {
-    await renderScreen(<ScraperRunsPage />, { path: '/collecte/passages', handlers: [OWNER, getJson('/scraper-runs', { data: [], meta: { total: 0 } })] });
+    await renderScreen(<ScraperRunsPage />, { path: '/collecte/passages', handlers: [OWNER, getJson('/scraper-runs', { data: [], meta: { total: 0, par_statut: { running: 0, pending: 0, success: 0, partial: 0, failed: 0, cancelled: 0 } } })] });
     await screen.findByText('Aucun passage pour l’instant');
     expect(vignette('Taux de succès')).toHaveTextContent('aucun passage terminé');
     expect(vignette('Taux de succès')).not.toHaveTextContent('0%');

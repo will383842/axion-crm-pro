@@ -6,6 +6,7 @@ import { BoiteReliee } from './BoiteReliee';
 import { ChangerMotDePasse } from './ChangerMotDePasse';
 import { AppareilsDeConfiance } from './securite/AppareilsDeConfiance';
 import { CodesDeSecours } from './securite/CodesDeSecours';
+import { DoubleAuthentification } from './securite/DoubleAuthentification';
 import { RaccourcisClavier } from './securite/RaccourcisClavier';
 
 interface ReponseMoi {
@@ -43,11 +44,12 @@ export function ComptePage() {
         subtitle={
           securite
             ? 'Votre mot de passe, vos connexions, vos appareils de confiance et vos codes de secours.'
-            : 'Votre mot de passe, vos connexions et vos raccourcis clavier.'
+            : 'Votre mot de passe, la double authentification, vos connexions et vos raccourcis clavier.'
         }
       />
       <div className="space-y-4">
         <ChangerMotDePasse />
+        <DoubleAuthentification />
         <BoiteReliee />
         <MesSessions />
         {securite ? <AppareilsDeConfiance /> : null}

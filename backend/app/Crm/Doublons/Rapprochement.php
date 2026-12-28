@@ -75,14 +75,14 @@ final class Rapprochement
      */
     public const MOTIFS = [
         self::MEME_SIREN => [1.0, 'Même SIREN'],
-        self::MEME_IDENTIFIANT => [1.0, 'Même identifiant (pays et identifiant de source)'],
-        self::NOM_CP_SITE => [0.99, 'Même nom, même code postal et même site (fiche sans SIREN et fiche INSEE)'],
-        self::NOM_SITE => [0.9, 'Même nom et même site, codes postaux différents (fiche sans SIREN et fiche avec SIREN)'],
-        self::NOM_CP => [0.85, 'Même nom et même code postal, sites différents ou absents (fiche sans SIREN et fiche avec SIREN)'],
-        self::SANS_SIREN_NOM => [0.8, 'Deux fiches sans SIREN au même nom, même code postal ou même site'],
-        self::PRESSE_TITRE_EDITEUR => [0.7, 'Titre de presse et fiche de son éditeur (SIREN du registre du titre) : à vérifier, jamais fusionné sans vous'],
-        self::PRESSE_MEME_TITRE => [0.95, 'Même titre de presse, sans SIREN, même type, départements et adresses compatibles : fusionné automatiquement (annulable)'],
-        self::PRESSE_HOMONYME => [0.65, 'Deux fiches de presse au même titre (fiche à SIREN, adresses ou types différents) : à vérifier, jamais fusionné sans vous'],
+        self::MEME_IDENTIFIANT => [1.0, 'Même identifiant'],
+        self::NOM_CP_SITE => [0.99, 'Même nom, même code postal, même site'],
+        self::NOM_SITE => [0.9, 'Même nom, même site, codes postaux différents'],
+        self::NOM_CP => [0.85, 'Même nom, même code postal'],
+        self::SANS_SIREN_NOM => [0.8, 'Même nom, les deux fiches sans SIREN'],
+        self::PRESSE_TITRE_EDITEUR => [0.7, 'Titre de presse et son éditeur'],
+        self::PRESSE_MEME_TITRE => [0.95, 'Même titre de presse'],
+        self::PRESSE_HOMONYME => [0.65, 'Même titre de presse, fiches différentes'],
     ];
 
     /** Les seuls motifs qui peuvent autoriser une fusion sans relecture. */

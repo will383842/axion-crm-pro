@@ -8,6 +8,7 @@ use App\Crm\Collecte\OppositionParCanal;
 use App\Crm\Collecte\OriginesCommerciaux;
 use App\Crm\Collecte\PropositionsCommerciaux;
 use App\Crm\Opposition\OppositionsExport;
+use App\Crm\Telephone\NormaliseurTelephone;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Services\Audit\AuditHashChain;
 use App\Support\FichierCsv;
@@ -148,6 +149,10 @@ class ProspectsApporteursController extends ApiController
         $inconnus = array_diff(array_keys($corps), array_keys($regles));
         if ($envoyes === [] || $inconnus !== []) {
             return response()->json(['message' => 'Données invalides.', 'erreurs' => ['champs' => 'champs permis : ' . implode(', ', array_keys($regles))]], 422);
+        }
+        // « 06 39 98 00 88 » est mis au format international AVANT le contrôle, qui reste le même ; illisible, il est gardé tel quel, donc refusé.
+        if (is_string($envoyes['telephone'] ?? null)) {
+            $envoyes['telephone'] = NormaliseurTelephone::internationale($envoyes['telephone']) ?? $envoyes['telephone'];
         }
         $v = validator($envoyes, array_intersect_key($regles, $envoyes));
         if ($v->fails()) {

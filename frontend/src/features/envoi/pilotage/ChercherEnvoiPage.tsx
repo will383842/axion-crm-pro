@@ -3,12 +3,14 @@
  * le code du serveur traduit en français, la raison et la date.
  */
 import { useState, type FormEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { Search } from 'lucide-react';
 import { Button, Card, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
+import { SiDroit } from '@/components/ui/SiDroit';
 import type { components } from '@/features/envoi/api/pilotage';
+import type { operations } from '@/features/envoi/api/registre';
 import { messageErreur } from '../infrastructure/composants/format';
 import { OngletsSante } from './OngletsSante';
 import { Chargement, Panne, Vide } from './composants/Etats';
@@ -39,6 +41,10 @@ export function enClair(l: Ligne): string {
   return `${LIBELLES[l.classe] ?? l.classe}${precisions.length > 0 ? ` : ${precisions.join(', ')}` : ''}`;
 }
 
+type LigneRegistre = operations['exporterRegistrePersonne']['responses'][200]['content']['application/json']['data'][number];
+/** Pourquoi un objet manque dans l'export. */
+const CONTENU: Record<string, string> = { masque: 'contenu masqué', sans_droit: 'réservé au titulaire de la boîte', sans_contenu: 'non conservé' };
+
 const LECTURES = { departs: 'les messages partis', retours: 'les réponses et les refus reçus' } as const;
 
 export function ChercherEnvoiPage() {
@@ -54,13 +60,25 @@ export function ChercherEnvoiPage() {
   const lignes = requete.data?.data;
   const echecs = requete.data?.echecs ?? [];
 
-  function chercher(ev: FormEvent) {
-    ev.preventDefault();
-    if (saisie.trim() !== '') setAdresse(saisie.trim());
-  }
   function exporter() {
     if (!lignes) return;
     telechargerCsv('envois-adresse.csv', [['Quand', 'Boîte', 'En clair'], ...lignes.map((l) => [formaterDateHeure(l.recu_le), l.boite, enClair(l)])]);
+  }
+
+  // Droit d'accès (RGPD) : le registre des messages partis vers cette personne, produit et tracé côté serveur. L'adresse voyage dans le corps.
+  const registre = useMutation({
+    mutationFn: async (personne: string) => (await api.post<{ data: LigneRegistre[] }>('/envoi/registre/export', { personne })).data.data,
+    onSuccess: (data) => {
+      telechargerCsv('registre-messages-personne.csv', [['Parti le', 'Origine', 'Étape', 'Objet'], ...data.map((l) => [formaterDateHeure(l.parti_le), l.origine, l.etape ?? '', l.objet ?? CONTENU[l.statut] ?? 'non conservé'])]);
+    },
+  });
+
+  function chercher(ev: FormEvent) {
+    ev.preventDefault();
+    if (saisie.trim() === '') return;
+    // Le résultat d'export affiché vaut pour l'adresse précédente, jamais pour la nouvelle.
+    registre.reset();
+    setAdresse(saisie.trim());
   }
 
   return (
@@ -75,6 +93,16 @@ export function ChercherEnvoiPage() {
         </label>
         <Button type="submit" variant="primary" className="min-h-11 md:min-h-9" iconLeft={<Search className="h-4 w-4" aria-hidden />}>Chercher</Button>
       </form>
+
+      {adresse !== null && !requete.isError ? (
+        <SiDroit droit="exporter">
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <Button variant="secondary" className="min-h-11 md:min-h-9" loading={registre.isPending} onClick={() => registre.mutate(adresse)}>Exporter le registre de cette personne (RGPD)</Button>
+            {registre.isSuccess ? <p role="status" className="text-sm text-slate-700">{registre.data.length === 0 ? 'Aucun message au registre pour cette adresse : le fichier est vide.' : `Registre exporté : ${registre.data.length} ${registre.data.length > 1 ? 'messages' : 'message'}.`}</p> : null}
+            {registre.isError ? <p role="alert" className="text-sm text-rose-800">{messageErreur(registre.error, 'Le registre n’a pas pu être exporté. Réessayez dans un instant.')}</p> : null}
+          </div>
+        </SiDroit>
+      ) : null}
 
       <div className="mt-6">
         {adresse === null ? <Vide titre="Saisissez une adresse" description="Le résultat montrera chaque message, la réponse du serveur et la raison." /> :

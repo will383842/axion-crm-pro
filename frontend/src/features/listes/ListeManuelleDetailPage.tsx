@@ -16,9 +16,10 @@ import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Building, Download, FileUp, Pencil, Trash2, User } from 'lucide-react';
-import { Button, Card, EmptyState, FicheModifieeAilleurs, Input, PageHeader, QueryErrorState, Spinner, SiDroit, useAvantDePerdre } from '@/components/ui';
+import { Button, Card, Confirmation, EmptyState, FicheModifieeAilleurs, Input, PageHeader, QueryErrorState, Spinner, SiDroit, useAvantDePerdre } from '@/components/ui';
 import { CARACTERES_ILLISIBLES, aDesIllisibles, lireTexte } from '@/features/contacts/import/lireFichier';
 import { api } from '@/lib/api';
+import { libelleFonction } from '@/features/contacts/ajout-rapide/types';
 import { useMesPermissions } from '@/lib/permissions';
 import { enteteVersion, estConflitDeVersion } from '@/lib/version';
 import { useCleDeGeste } from '@/hooks/useCleDeGeste';
@@ -26,6 +27,7 @@ import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
 import {
   MOTIFS_REJET,
   chargerTousLesMembres,
+  compte,
   exporterMembres,
   messageServeur,
   retirerDeLaListe,
@@ -77,6 +79,7 @@ export function ListeManuelleDetailPage() {
 
   const saisie = useAvantDePerdre(edition !== null && liste.data !== undefined && (edition.nom !== liste.data.nom || edition.description !== (liste.data.description ?? '')));
 
+  const [aConfirmer, setAConfirmer] = useState<'corbeille' | 'retrait' | null>(null);
   const renommage = useMutation({
     mutationFn: async (valeurs: { nom: string; description: string; version: string | undefined }) =>
       (await api.put<unknown>(`/listes-manuelles/${id}`, { nom: valeurs.nom.trim(), description: valeurs.description.trim() || null }, enteteVersion(valeurs.version))).data,
@@ -103,7 +106,7 @@ export function ListeManuelleDetailPage() {
       });
     },
     onSuccess: (b) => {
-      toast.success(`${b.retires} fiche(s) retirée(s) de la liste — les fiches elles-mêmes sont intactes.`);
+      toast.success(`${compte(b.retires, 'fiche retirée', 'fiches retirées')} de la liste — les fiches elles-mêmes sont intactes.`);
       // Toute la dernière page retirée : revenir à la précédente, sinon l'écran affirmait « Aucune fiche dans cette liste ».
       if (page > 1 && page * PAR_PAGE >= (membres.data?.meta.total ?? 0) && cochees.size >= (membres.data?.data.length ?? 0)) setPage(page - 1);
       setCochees(new Set());
@@ -180,7 +183,7 @@ export function ListeManuelleDetailPage() {
       <PageHeader
         breadcrumbs={[{ label: 'Listes', to: '/listes' }, { label: l.nom }]}
         title={l.nom}
-        subtitle={`${l.organisations.toLocaleString('fr-FR')} organisation(s) · ${l.personnes.toLocaleString('fr-FR')} personne(s)`}
+        subtitle={`${compte(l.organisations, 'entreprise', 'entreprises')} · ${compte(l.personnes, 'personne', 'personnes')}`}
         actions={
           <>
             <Button
@@ -209,17 +212,37 @@ export function ListeManuelleDetailPage() {
               size="md"
               iconLeft={<Trash2 className="h-4 w-4" />}
               loading={corbeille.isPending}
-              onClick={() => {
-                if (window.confirm(`Mettre la liste « ${l.nom} » à la corbeille ? Ses fiches ne sont pas touchées, et elle pourra en sortir.`)) {
-                  corbeille.mutate();
-                }
-              }}
+              onClick={() => setAConfirmer('corbeille')}
             >
               Corbeille
             </Button>
           </>
         }
       />
+
+      {aConfirmer === 'corbeille' ? (
+        <Confirmation
+          titre="Mettre cette liste à la corbeille ?"
+          libelle="Mettre à la corbeille"
+          enCours={corbeille.isPending}
+          horsLigne={corbeille.isPaused}
+          onFermer={() => setAConfirmer(null)}
+          onConfirmer={() => corbeille.mutate(undefined, { onSettled: () => setAConfirmer(null) })}
+        >
+          <p>« {l.nom} » ({compte(l.organisations, 'entreprise', 'entreprises')}, {compte(l.personnes, 'personne', 'personnes')}). Ses fiches ne sont pas touchées, et elle pourra en sortir.</p>
+        </Confirmation>
+      ) : aConfirmer === 'retrait' ? (
+        <Confirmation
+          titre={`Retirer ${compte(cochees.size, 'fiche', 'fiches')} de la liste ?`}
+          libelle="Retirer"
+          enCours={retrait.isPending}
+          horsLigne={retrait.isPaused}
+          onFermer={() => setAConfirmer(null)}
+          onConfirmer={() => retrait.mutate(undefined, { onSettled: () => setAConfirmer(null) })}
+        >
+          <p>De « {l.nom} ». Les fiches elles-mêmes ne sont pas supprimées.</p>
+        </Confirmation>
+      ) : null}
 
       {edition !== null ? (
         <Card padding="md" className="mb-6">
@@ -261,17 +284,13 @@ export function ListeManuelleDetailPage() {
       <Card padding="none" className="overflow-hidden">
         {cochees.size > 0 ? (
           <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-brand-50/60 px-4 py-2 text-sm dark:border-slate-800 dark:bg-slate-800/60">
-            <span className="font-medium text-slate-700 dark:text-slate-200">{cochees.size} cochée(s)</span>
+            <span className="font-medium text-slate-700 dark:text-slate-200">{compte(cochees.size, 'fiche cochée', 'fiches cochées')}</span>
             <Button
               droit="modifier"
               size="sm"
               variant="secondary"
               loading={retrait.isPending}
-              onClick={() => {
-                if (window.confirm(`Retirer ${cochees.size} fiche(s) de la liste ? Les fiches elles-mêmes ne sont pas supprimées.`)) {
-                  retrait.mutate();
-                }
-              }}
+              onClick={() => setAConfirmer('retrait')}
             >
               Retirer de la liste
             </Button>
@@ -307,7 +326,8 @@ export function ListeManuelleDetailPage() {
             <Link to="/companies" className="text-indigo-700 underline">Entreprises</Link> ou importez un fichier.
           </div>
         ) : (
-          <table className="w-full text-sm">
+          <div role="group" aria-label="Tableau des fiches de la liste" tabIndex={0} className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-sm">
             <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
               <tr>
                 <th className="w-10 px-4 py-2.5">
@@ -341,7 +361,7 @@ export function ListeManuelleDetailPage() {
                     <span className="inline-flex items-center gap-1.5">
                       {m.type === 'personne' ? <User className="h-3.5 w-3.5 text-slate-500" /> : <Building className="h-3.5 w-3.5 text-slate-500" />}
                       {m.type === 'personne' ? `${m.first_name ?? ''} ${m.last_name ?? ''}`.trim() : 'Organisation'}
-                      {m.role !== null && m.role !== '' ? <span className="text-xs text-slate-500">· {m.role}</span> : null}
+                      {m.role !== null && m.role !== '' ? <span className="text-xs text-slate-500">· {libelleFonction(m.role)}</span> : null}
                     </span>
                   </td>
                   <td className="px-4 py-2.5">
@@ -365,11 +385,12 @@ export function ListeManuelleDetailPage() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
         {pages > 1 ? (
           <div className="flex items-center justify-between border-t border-slate-100 px-4 py-2 text-xs dark:border-slate-800">
             <span>
-              Page {page} / {pages} — {total.toLocaleString('fr-FR')} fiche(s)
+              Page {page} / {pages} — {compte(total, 'fiche', 'fiches')}
             </span>
             <span className="flex gap-2">
               <Button size="sm" variant="ghost" disabled={page <= 1} onClick={() => allerPage(page - 1)}>
@@ -411,7 +432,7 @@ function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () 
       setBilan(b);
       if (!b.a_blanc) {
         geste.terminer(); // le bouton se grise : réimporter ce fichier plus tard sera un nouveau geste
-        toast.success(`${b.rapprochees} ligne(s) rapprochée(s), ${b.rejetees.introuvable + b.rejetees.format_inconnu} rejetée(s).`);
+        toast.success(`${compte(b.rapprochees, 'ligne reconnue', 'lignes reconnues')}, ${compte(b.rejetees.introuvable + b.rejetees.format_inconnu, 'rejetée', 'rejetées')}.`);
         onImporte();
       }
     },
@@ -427,9 +448,8 @@ function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () 
         <FileUp className="h-4 w-4 text-slate-500" /> Importer un fichier
       </div>
       <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
-        CSV ou JSONL : une ligne par fiche — SIREN, identifiant CRM (<code>organisation:123</code>, <code>contact:45</code>, colonnes
-        <code> company_id</code> / <code>contact_id</code>) ou adresse e-mail DÉJÀ présente dans le CRM. Une ligne qui ne correspond à
-        aucune fiche est rejetée : rien n’est jamais créé.
+        Un fichier CSV, une fiche par ligne : son numéro SIREN, son identifiant dans le CRM ou son adresse e-mail. Une ligne qui ne
+        correspond à aucune fiche du CRM est rejetée : rien n’est jamais créé.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <input
@@ -452,7 +472,7 @@ function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () 
           loading={envoi.isPending}
           onClick={() => envoi.mutate(false)}
         >
-          Importer {bilan !== null && bilan.a_blanc ? `${bilan.rapprochees} ligne(s)` : ''}
+          Importer {bilan !== null && bilan.a_blanc ? compte(bilan.rapprochees, 'ligne', 'lignes') : ''}
         </Button>
       </div>
       {illisibles ? <p role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">{CARACTERES_ILLISIBLES}</p> : null}
@@ -460,9 +480,9 @@ function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () 
         <div role="status" data-testid="bilan-import" className="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-700 dark:bg-slate-800/40 dark:text-slate-200">
           <div className="font-semibold">{bilan.a_blanc ? 'Analyse (rien n’a été écrit)' : 'Import terminé'}</div>
           <ul className="mt-1 space-y-0.5">
-            <li>{bilan.lignes_lues} ligne(s) lue(s), {bilan.rapprochees} rapprochée(s) d’une fiche du CRM</li>
+            <li>{compte(bilan.lignes_lues, 'ligne lue', 'lignes lues')}, {compte(bilan.rapprochees, 'reconnue', 'reconnues')} dans le CRM</li>
             <li>
-              {bilan.organisations_retrouvees} organisation(s) et {bilan.personnes_retrouvees} personne(s) retrouvée(s)
+              {compte(bilan.organisations_retrouvees, 'entreprise retrouvée', 'entreprises retrouvées')}, {compte(bilan.personnes_retrouvees, 'personne retrouvée', 'personnes retrouvées')}
             </li>
             <li>
               Rejetées : {bilan.rejetees.introuvable} {MOTIFS_REJET['introuvable']}, {bilan.rejetees.format_inconnu}{' '}
@@ -470,11 +490,11 @@ function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () 
             </li>
             {(bilan.presse_refusees ?? 0) > 0 ? (
               <li>
-                {bilan.presse_refusees ?? 0} fiche(s) de presse refusée(s) : les médias et les journalistes n’entrent dans
+                {compte(bilan.presse_refusees ?? 0, 'fiche de presse refusée', 'fiches de presse refusées')} : les médias et les journalistes n’entrent dans
                 aucune liste : ils ne partent que par le segment presse
               </li>
             ) : null}
-            {bilan.doublons_dans_le_fichier > 0 ? <li>{bilan.doublons_dans_le_fichier} doublon(s) dans le fichier, comptés une fois</li> : null}
+            {bilan.doublons_dans_le_fichier > 0 ? <li>{compte(bilan.doublons_dans_le_fichier, 'ligne en double', 'lignes en double')} dans le fichier, comptées une fois</li> : null}
             {bilan.ajout !== undefined ? (
               <li>
                 Ajoutées : {bilan.ajout.ajoutes + bilan.ajout.reactives}, déjà présentes : {bilan.ajout.deja_presents}

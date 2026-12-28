@@ -6,6 +6,7 @@ import { Button, EmptyState, Modal, PageHeader, QueryErrorState, Skeleton, useCo
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { messageErreur } from '@/features/envoi/infrastructure/composants/format';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
+import { useFiltreAdresse } from '../composants/useFiltreAdresse';
 import { OngletsReponses } from './OngletsReponses';
 import { Initiales, PastilleClassement } from './composants/PastilleClassement';
 import { MessagesEchec, useMessagesEffaces } from './composants/MessagesEchec';
@@ -26,7 +27,7 @@ export function ReponsesTraiteesPage() {
   const idRecherche = useId();
   const idFiltre = useId();
   const [q, setQ] = useState('');
-  const [classement, setClassement] = useState('');
+  const [classement, setClassement] = useFiltreAdresse<string>('classe', ['', ...Object.keys(CLASSEMENTS)], '');
   const [geste, setGeste] = useState<Geste | null>(null);
   const { liste, haut, pagination } = useListeReponses('traitees', q, classement, null, geste?.type === 'stop' || geste?.type === 'etendre');
   const reponses = liste.data?.data ?? [];

@@ -424,7 +424,8 @@ export const handlers: HttpHandler[] = [
     donnees();
     const force = await repondreEtatForce(request, { data: [] });
     if (force) return force;
-    return HttpResponse.json({ data: demoDb.boites.tous() });
+    const possibles = demoDb.boites.filtrer((b) => b.statut !== 'suspendue').reduce((n, b) => n + b.quota_jour, 0);
+    return HttpResponse.json({ data: demoDb.boites.tous(), volume_jour: { possibles, limite: 'boites' } });
   }),
 
   // ENV-ECRAN-BOITES : AVANT `/envoi/boites/:id`, sinon « adresses » serait lu comme un identifiant de boîte.
@@ -533,6 +534,7 @@ export const handlers: HttpHandler[] = [
     if (force) return force;
     return HttpResponse.json({
       data: demoDb.domaines.tous().map((d) => ({ ...d, adaptateur: 'faux' as const })),
+      dmarc: { a_durcir: demoDb.domaines.filtrer((d) => d.dmarc_prochaine_etape !== null).length, inconnus: demoDb.domaines.filtrer((d) => d.dmarc === null).length },
       garde_dispersion: garde,
       expirations: Object.fromEntries(expirationsDb().tous().map((e) => [e.id, e.le])),
     });
@@ -581,6 +583,7 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json({
       domaine,
       dns: lignesDns(domaine),
+      dns_controle_le: decalage({ jours: -1 }),
       jours: jours.length > 0 ? jours : activiteVide(),
       listes_noires: listesNoires(domaine),
       expire_le: expirationsDb().trouver(domaine.id)?.le ?? decalage({ jours: 365 }),

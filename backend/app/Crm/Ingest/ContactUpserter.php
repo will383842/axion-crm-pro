@@ -2,6 +2,7 @@
 
 namespace App\Crm\Ingest;
 
+use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Opposition\EcartTelephone;
 use DateTimeInterface;
 use Illuminate\Support\Facades\DB;
@@ -179,6 +180,10 @@ final class ContactUpserter
 
         DB::transaction(static function () use ($workspaceId, $existing, $update): void {
             DB::table('contacts')->where('id', $existing->id)->update($update);
+            // Donnée par la personne elle-même : une adresse jusque-là construite ne l'est plus.
+            if (isset($update['email']) && trim((string) ($existing->email_pattern ?? '')) !== '') {
+                AdresseConstruite::lue(DB::table('contacts')->where('id', $existing->id), (string) $update['email']);
+            }
             EcartTelephone::suivreCorrection($workspaceId, (int) $existing->id, $existing, $update, 'ingestion');
         });
 

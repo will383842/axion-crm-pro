@@ -1,6 +1,6 @@
 /**
  * DM2-CAM — calendrier des envois : la semaine, toutes campagnes confondues.
- * Un jour = les campagnes qui envoient ce jour-là et combien de messages.
+ * Un jour = les campagnes qui envoient ce jour-là et combien de messages, relances comprises (compté par le serveur).
  */
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
@@ -34,7 +34,7 @@ export function CalendrierEnvoisPage() {
   const donnees = requete.data;
   const jours = donnees ? Array.from({ length: 7 }, (_, k) => ajouterJours(donnees.du, k)) : [];
   const parJour = (jour: string) => (donnees?.data ?? []).filter((l) => l.jour === jour);
-  const totalJour = (jour: string) => parJour(jour).reduce((n, l) => n + l.prevus, 0);
+  const totalJour = (jour: string) => parJour(jour).reduce((n, l) => n + (l.prevus ?? 0), 0);
   const prevus = jours.reduce((n, j) => n + totalJour(j), 0);
   const chargé = jours.reduce<{ jour: string; n: number } | null>((m, j) => (totalJour(j) > (m?.n ?? 0) ? { jour: j, n: totalJour(j) } : m), null);
   const campagnes = new Set((donnees?.data ?? []).map((l) => l.campagne_id)).size;
@@ -82,7 +82,7 @@ export function CalendrierEnvoisPage() {
             <>
               <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div data-testid="tuile-prevus">
-                  <KpiCard label="Cette semaine" value={nombre(prevus)} sublabel="messages prévus" />
+                  <KpiCard label="Cette semaine" value={nombre(prevus)} sublabel="messages prévus ou partis" />
                 </div>
                 <KpiCard label="Campagnes concernées" value={campagnes} sublabel="qui envoient cette semaine" />
                 <KpiCard
@@ -117,8 +117,9 @@ export function CalendrierEnvoisPage() {
                                 {l.nom}
                               </Link>
                               <span>
-                                {nombre(l.prevus)} {l.prevus > 1 ? 'messages' : 'message'}
-                                {l.envoyes > 0 && l.envoyes < l.prevus ? ` · ${nombre(l.envoyes)} déjà partis` : ''}
+                                {l.prevus === null ? 'Départ prévu, nombre pas encore connu' : `${nombre(l.prevus)} ${l.prevus > 1 ? 'messages' : 'message'}`}
+                                {l.prevus !== null && l.envoyes > 0 ? ` · ${nombre(l.envoyes)} ${l.envoyes > 1 ? 'partis' : 'parti'}` : ''}
+                                {l.statut === 'programmee' ? ' · à lancer' : ''}
                               </span>
                             </li>
                           ))}

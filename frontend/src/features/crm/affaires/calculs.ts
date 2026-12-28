@@ -11,6 +11,14 @@ export function totalColonne(affaires: readonly Affaire[], etape: EtapeAffaire):
   return affaires.filter((a) => a.etape === etape).reduce((s, a) => s + (a.montant ?? 0), 0);
 }
 
+/** Le filtre de l'écran Affaires (`?filtre=…`) où mène le compteur de l'accueil. */
+export const FILTRE_A_RELANCER = 'a_relancer';
+
+/** À relancer : encore ouverte, et la signature prévue est passée. La même règle pour l'accueil et l'écran Affaires. */
+export function aRelancer(a: Pick<Affaire, 'etape' | 'signature_prevue'>, aujourdhui: string): boolean {
+  return estOuverte(a.etape) && a.signature_prevue !== null && a.signature_prevue < aujourdhui;
+}
+
 export interface ResumeAffaires {
   ouvertes: number;
   enJeu: number;

@@ -6,6 +6,7 @@
  */
 import { useId, useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { Button, Card, Champ, EmptyState, Input, PageHeader, QueryErrorState, Toolbar } from '@/components/ui';
 import { api } from '@/lib/api';
 import { P, useMesPermissions } from '@/lib/permissions';
@@ -82,7 +83,8 @@ const SANS_FILTRE = { acteur: '', action: '', du: '', au: '' };
 export function JournalPage() {
   return (
     <div>
-      <PageHeader surTitre="CRM Pro" title="Journal du CRM" subtitle="Connexions, comptes, rôles et fiches : qui a fait quoi, du plus récent au plus ancien." />
+      <PageHeader surTitre="CRM Pro" title="Journal du CRM" subtitle="Connexions, comptes, rôles et fiches : qui a fait quoi, dit simplement. Pour tout le détail technique et le contrôle de preuve, ouvrez le « Journal des actions »."
+        actions={<Link to="/audit-logs" className="text-sm font-medium text-produit underline">Journal des actions</Link>} />
       <ConsoleGate><Journal /></ConsoleGate>
     </div>
   );

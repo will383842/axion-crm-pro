@@ -5,6 +5,7 @@ namespace App\Envoi\Sante;
 use App\Envoi\Chauffe\BudgetChauffe;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Chauffe\Fournisseur;
+use App\Envoi\Chauffe\LectureChauffe;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Depot\DepotSocleDb;
 use App\Envoi\Infrastructure\LectureInfrastructure;
@@ -32,10 +33,32 @@ final class VueSante
 
     private const MESSAGERIES = [Fournisseur::GMAIL => 'Gmail et Google Workspace', Fournisseur::MICROSOFT => 'Outlook et Microsoft 365', Fournisseur::AUTRE => 'Autres messageries'];
 
-    public function __construct(private readonly DepotSante $sante, private readonly DepotChauffe $chauffe, private readonly DepotSocle $socle, private readonly PauseServeur $pauseServeur = new PauseServeur) {}
+    public function __construct(private readonly DepotSante $sante, private readonly DepotChauffe $chauffe, private readonly DepotSocle $socle, private readonly LectureChauffe $lecture, private readonly PauseServeur $pauseServeur = new PauseServeur) {}
 
-    /** @return array<string, mixed> */
-    public function pour(string $ws, DateTimeImmutable $maintenant): array
+    /**
+     * État de chaque domaine et de chaque boîte : LE calcul partagé par « Santé », « Domaines » et « Boîtes ».
+     *
+     * @return array{domaines: array<string, string>, boites: array<string, array{etat: string, statut: string}>} identifiant => état
+     */
+    public function etats(string $ws, DateTimeImmutable $maintenant): array
+    {
+        $arret = $this->socle->toutArreter($ws);
+        $freine = $arret || array_filter($this->chauffe->pausesActives($ws, $maintenant), static fn ($p): bool => $p->portee === 'global') !== [];
+        $connue = array_filter($this->serveurs($ws), static fn (array $s): bool => $s['etat'] !== self::GRIS) !== [];
+        $domaines = $this->domaines($ws, $freine);
+        $boites = $this->boites($ws, JourEnvoi::de($maintenant), $domaines, $freine, $connue, $arret);
+
+        return [
+            'domaines' => array_column($domaines, 'etat', 'id'),
+            'boites' => array_map(static fn (array $b): array => ['etat' => $b['etat'], 'statut' => $b['statut']], array_column($boites, null, 'id')),
+        ];
+    }
+
+    /**
+     * @param  bool  $chiffres  faux : l'en-tête n'a besoin que du feu, les quotas et la chauffe ne sont pas lus
+     * @return array<string, mixed>
+     */
+    public function pour(string $ws, DateTimeImmutable $maintenant, bool $chiffres = true): array
     {
         $jour = JourEnvoi::de($maintenant);
         $pauses = $this->chauffe->pausesActives($ws, $maintenant);
@@ -48,6 +71,10 @@ final class VueSante
         $domaines = $this->domaines($ws, $toutEstFreine);
         $boites = $this->boites($ws, $jour, $domaines, $toutEstFreine, $santeConnue, $arret);
         $test = $this->testDuMatin($ws, $jour);
+        $capacite = $chiffres ? $this->lecture->capacite($ws, $jour) : ['boites' => [], 'possibles' => 0];
+        $boites = array_map(static fn (array $b): array => ['quota_jour' => $capacite['boites'][$b['id']] ?? 0] + $b, $boites);
+        $chauffes = $chiffres ? $this->lecture->domaines($ws, $jour) : [];
+        $domaines = array_map(static fn (array $d): array => ['chauffe' => $chauffes[$d['_cle']] ?? null] + $d, $domaines);
 
         // Le pire feu l'emporte : rouge > ambre > gris (inconnu) > vert. Aucun serveur déclaré = on ne sait pas (gris), sans masquer un rouge.
         $feux = array_values(array_merge(
@@ -74,7 +101,7 @@ final class VueSante
             'alertes' => $nbConstats + count($pauses) + ($arret ? 1 : 0) + ($serveurEnPause === PauseServeur::OUI ? 1 : 0),
             'verifie_le' => $verifie === [] ? null : self::iso(max($verifie)),
             'volume_jour' => [
-                'possibles' => array_sum(array_map(static fn (array $b): int => $b['statut'] === 'suspendue' ? 0 : $b['quota_jour'], $boites)),
+                'possibles' => $toutEstFreine ? 0 : $capacite['possibles'], // arrêt ou pause de tout l'espace : rien ne peut partir
                 'envoyes' => array_sum(array_column($boites, 'envoyes_aujourdhui')),
             ],
             'rythme_messageries' => $this->rythme($ws, $jour, $pauses, $toutEstFreine),
@@ -116,7 +143,7 @@ final class VueSante
      */
     private function boites(string $ws, DateTimeImmutable $jour, array $domaines, bool $toutEstFreine, bool $santeConnue, bool $arretGeneral): array
     {
-        $lignes = WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('workspace_id', $ws)->orderBy('adresse')->get(['id', 'adresse', 'etat', 'limite_jour']));
+        $lignes = WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('workspace_id', $ws)->orderBy('adresse')->get(['id', 'adresse', 'etat']));
         $c = $this->chauffe->chiffresParBoite($ws, $jour);
         $parNom = array_column($domaines, null, '_cle');
         $out = [];
@@ -135,7 +162,7 @@ final class VueSante
             };
             $out[] = [
                 'id' => (string) $b->id, 'adresse' => $adresse, 'domaine_id' => $domaine['id'] ?? null, 'nom_affiche' => $adresse,
-                'etat' => $etat, 'statut' => $statut, 'quota_jour' => (int) $b->limite_jour, 'envoyes_aujourdhui' => (int) ($m->e1 ?? 0),
+                'etat' => $etat, 'statut' => $statut, 'quota_jour' => 0, 'envoyes_aujourdhui' => (int) ($m->e1 ?? 0),
                 'taux_refus' => null, // refus durs ET mous : la source des refus mous par boîte n'existe pas encore, donc non mesuré
                 'reponses_7j' => (int) ($m->a7 ?? 0),
             ];
@@ -170,8 +197,9 @@ final class VueSante
             $out[] = [
                 'id' => (string) $d->id, 'nom' => (string) $d->nom, 'etat' => $etat, 'boites' => (int) ($nbBoites[$nom] ?? 0),
                 'dmarc' => $dmarc[$nom] ?? null,
-                'dmarc_prochaine_etape' => null, 'listes_noires' => count(array_filter($statuts, static fn (string $s): bool => $s === 'liste')),
-                'ajoute_le' => self::iso((string) $d->cree_le), 'chauffe' => null, // palier de chauffe par domaine : pas encore calculé ici
+                'dmarc_prochaine_etape' => LectureInfrastructure::prochaineEtapeDmarc($dmarc[$nom] ?? null), 'listes_noires' => count(array_filter($statuts, static fn (string $s): bool => $s === 'liste')),
+                'listes_noires_controlees' => array_diff($statuts, ['non_fiable']) !== [],
+                'ajoute_le' => self::iso((string) $d->cree_le), 'chauffe' => null, // posée par `pour`
                 '_cle' => $nom,
             ];
         }

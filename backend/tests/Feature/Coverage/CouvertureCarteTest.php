@@ -192,3 +192,28 @@ test('un echec de l estimation n est garde que 30 secondes', function () {
     $this->travel(ScoresPerimes::ECHEC_SECONDES + 1)->seconds();
     expect(ScoresPerimes::enCache($espace))->toBe(0.0);
 });
+
+test('un departement ou une region sans entreprise est rendu a zero, avec son nom', function () {
+    // Recette du 28/12/2026 : absent des cellules, un département ne se choisissait pas sur la carte.
+    [$user, $espace] = l3CouvertureConsole();
+    l3Fiche($espace, '38000');
+    DB::statement('REFRESH MATERIALIZED VIEW coverage_matrix_cells');
+
+    $cellules = collect($this->actingAs($user)->getJson('/api/v1/coverage?level=department')->assertOk()->json('cells'))->keyBy('code');
+    expect($cellules)->toHaveCount(4)
+        ->and($cellules['974'])->toMatchArray(['name' => 'La Réunion', 'total' => 0, 'complete' => 0, 'partial' => 0])
+        ->and($cellules->keys()->first())->toBe(38);
+
+    $regions = collect($this->getJson('/api/v1/coverage?level=region')->assertOk()->json('cells'))->pluck('total', 'code');
+    expect($regions->all())->toEqual(['84' => 1, '94' => 0, '04' => 0]);
+});
+
+test('le niveau ville ne rend plus le total du departement', function () {
+    [$user, $espace] = l3CouvertureConsole();
+    l3Fiche($espace, '38000');
+    DB::table('cities')->insert(['code_insee' => '38185', 'department' => '38', 'name' => 'Grenoble', 'slug' => 'grenoble']);
+    DB::table('cities')->insert(['code_insee' => '38421', 'department' => '38', 'name' => 'Saint-Martin-d\'Hères', 'slug' => 'smh']);
+    DB::statement('REFRESH MATERIALIZED VIEW coverage_matrix_cells');
+
+    expect($this->actingAs($user)->getJson('/api/v1/coverage?level=city')->assertOk()->json('cells'))->toBe([]);
+});

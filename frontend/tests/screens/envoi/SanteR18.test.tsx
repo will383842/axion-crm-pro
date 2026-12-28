@@ -64,13 +64,6 @@ describe('Santé — témoins par fournisseur (R18)', () => {
     await renderScreen(<SantePage />, { path: '/envoi/sante', handlers: [sante(sansTemoins)] });
     expect(await screen.findByText(/Témoins par fournisseur non mesurés/)).toBeVisible();
   });
-
-  it('le test du matin fermé (409) s’explique en français', async () => {
-    const handlers = [sante(), http.post(api('/envoi/sante/test'), () => HttpResponse.json({ error: 'envoi_ferme_palier_0', message: 'Les envois sont fermés (palier 0) : aucun test ne peut partir.' }, { status: 409 }))];
-    await renderScreen(<SantePage />, { path: '/envoi/sante', handlers });
-    await userEvent.click(await screen.findByRole('button', { name: 'Lancer un test' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/Envois fermés \(palier 0\)/);
-  });
 });
 
 describe('Réputation (R18)', () => {

@@ -2,7 +2,7 @@ import { Send } from 'lucide-react';
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Card, EmptyState, Input, KpiCard, PageHeader, QueryErrorState, Spinner } from "@/components/ui";
+import { classesBouton, Card, EmptyState, Input, KpiCard, PageHeader, QueryErrorState, Spinner } from "@/components/ui";
 import { useProduits } from "@/features/socle/produits/useProduits";
 import { useMesPermissions } from "@/lib/permissions";
 import { api } from "@/lib/api";
@@ -99,9 +99,7 @@ export function EnvoisPressePage() {
         subtitle="Ce qui est parti à la presse, à qui, et quand — envois, relances, réponses et retombées."
         actions={
           produits.envoi === "actif" && !refuse("gererEspace") ? (
-            <Link to="/envoi/campagnes/nouvelle">
-              <Button variant="primary" size="md">Envoyer un communiqué</Button>
-            </Link>
+            <Link to="/envoi/campagnes/nouvelle" className={classesBouton()}>Envoyer un communiqué</Link>
           ) : undefined
         }
       />

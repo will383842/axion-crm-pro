@@ -151,7 +151,8 @@ components:
         nom_affiche: { type: string }
         etat: { $ref: '#/components/schemas/EtatFeu' }
         statut: { $ref: '#/components/schemas/StatutBoite' }
-        quota_jour: { type: integer, minimum: 0 }
+        quota_jour: { type: integer, minimum: 0, description: "Limite réellement appliquée aujourd'hui par la porte d'envoi." }
+        suspendue: { type: boolean, description: "Boîte suspendue en base (le geste possible est alors « Réactiver »)." }
         envoyes_aujourdhui: { type: integer, minimum: 0 }
         taux_refus:
           description: Refus (durs et mous) sur 7 jours, en pourcentage ; nul tant qu'il n'est pas mesurable (aucun envoi, ou source des refus mous absente).
@@ -172,15 +173,18 @@ components:
           description: Politique DMARC publiée ; nulle tant qu'elle n'est pas connue.
           oneOf: [{ $ref: '#/components/schemas/PolitiqueDmarc' }, { type: 'null' }]
         dmarc_prochaine_etape:
-          description: DMARC progressif — prochaine politique et date prévue.
+          description: DMARC progressif — politique plus stricte que celle lue ; nulle si elle est inconnue ou déjà la plus stricte.
           oneOf:
             - type: object
               required: [politique, le]
               properties:
                 politique: { $ref: '#/components/schemas/PolitiqueDmarc' }
-                le: { $ref: '#/components/schemas/Horodatage' }
+                le:
+                  description: Rappel noté par le propriétaire ; nul sans rappel. La politique se change à la main, dans le DNS.
+                  oneOf: [{ $ref: '#/components/schemas/Horodatage' }, { type: 'null' }]
             - type: 'null'
         listes_noires: { type: integer, minimum: 0 }
+        listes_noires_controlees: { type: boolean, description: "Faux : aucun contrôle concluant, le domaine n'est donc pas dit « propre »." }
         ajoute_le: { $ref: '#/components/schemas/Horodatage' }
         adaptateur:
           description: Adaptateur d'envoi du domaine (lecture seule, changé par commande locale).

@@ -78,7 +78,8 @@ test('2 chaque route collecte porte une permission', function () {
     // V2-16b : +3 routes (état de la réparation, réparer avec Claude, valider la réparation), toutes avec permission.
     // V3-12 : +1 route (collecte/systemes/{cle}/lancer), avec permission.
     // Filet modifié : pourquoi — V4-18 : +2 routes (collecte/github et collecte/github/{cle}/lancer), avec permission.
-    expect($vues)->toBe(24); // + 3 pilotages de passage (V2-15b : pause, reprise, arrêt)
+    // Filet modifié : pourquoi — +1 route (collecte/sites/{site}/desarchiver), avec permission.
+    expect($vues)->toBe(25); // + 3 pilotages de passage (V2-15b : pause, reprise, arrêt)
 });
 
 test('3 viewer : lit la liste, les réglages, les passages et la dépense ; ne change rien', function () {

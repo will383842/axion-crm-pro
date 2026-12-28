@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router';
 import { Card } from '@/components/ui';
 import { TAILLES } from '@/lib/referentiels.generated';
 
@@ -44,7 +45,8 @@ export function SizeDistributionChart({ data }: { data: SizeDistribution | null 
           {TAILLES.map((t, i) => {
             const v = valeurs[i] ?? 0;
             return (
-              <li key={t.code} className="flex items-center gap-3">
+              <li key={t.code}>
+                <Link to="/companies" search={{ size: t.code } as never} className="flex items-center gap-3 rounded-lg hover:bg-slate-50">
                 <span className="w-[6.5rem] shrink-0 truncate text-slate-700">{t.libelle}</span>
                 <span className="h-3 min-w-0 flex-1 overflow-hidden rounded-full bg-slate-100" aria-hidden>
                   <span
@@ -54,6 +56,7 @@ export function SizeDistributionChart({ data }: { data: SizeDistribution | null 
                   />
                 </span>
                 <span className="shrink-0 text-right font-semibold tabular-nums text-slate-900">{v.toLocaleString('fr-FR')}</span>
+                </Link>
               </li>
             );
           })}

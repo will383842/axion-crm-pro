@@ -76,12 +76,15 @@ export function ContactsHubPage() {
 function VueVide({ filtree, base, onEffacer, onToutVoir }: { filtree: boolean; base: Temperature; onEffacer: () => void; onToutVoir: () => void }) {
   const actifs = base === 'actifs';
   const description = filtree
-    ? 'Aucune fiche ne correspond à ces filtres.'
+    ? base === 'tous' ? 'Aucune fiche ne correspond à ces filtres.' : 'Aucune fiche de cette vue ne correspond à ces filtres. Cette vue n’est pas toute la base.'
     : actifs
       ? 'Cette vue montre les fiches qui vous ont contacté ou dont l’étape a avancé. Les fiches collectées et encore « nouvelles » n’apparaissent pas ici.'
       : 'Les fiches arrivent du site (formulaires, rendez-vous, avis), de la collecte et des imports.';
   const action = filtree ? (
-    <Button variant="secondary" onClick={onEffacer}>Effacer les filtres</Button>
+    <div className="flex flex-wrap justify-center gap-2">
+      {base === 'tous' ? null : <Button variant="primary" onClick={onToutVoir}>Montrer toute la base</Button>}
+      <Button variant="secondary" onClick={onEffacer}>Effacer les filtres</Button>
+    </div>
   ) : actifs ? (
     <Button variant="secondary" onClick={onToutVoir}>Voir toute la base</Button>
   ) : null;

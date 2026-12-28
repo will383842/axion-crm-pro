@@ -76,7 +76,9 @@ paths:
                         campagne_id: { $ref: './commun.yaml#/components/schemas/Identifiant' }
                         nom: { type: string }
                         statut: { $ref: './commun.yaml#/components/schemas/StatutCampagne' }
-                        prevus: { type: integer, minimum: 0 }
+                        prevus:
+                          description: Messages partis ou à partir ce jour-là ; nul tant que personne n'est inscrit (départ daté, nombre inconnu).
+                          oneOf: [{ type: integer, minimum: 0 }, { type: 'null' }]
                         envoyes: { type: integer, minimum: 0 }
   /envoi/campagnes/{id}:
     get:
@@ -147,6 +149,17 @@ paths:
                       rebonds_durs: { type: integer, minimum: 0 }
                       rebonds_mous: { type: integer, minimum: 0, description: "Hors personnes déjà comptées en rebond dur." }
                       oppositions: { type: integer, minimum: 0, description: "Personnes opposées ou désinscrites, contactées ou non (= desinscrits)." }
+                      repli:
+                        description: Messages à l'adresse générale de l'entreprise.
+                        type: object
+                        required: [actif, inscrits, envoyes, reponses, ecartes_plafond, plafond_jour]
+                        properties:
+                          actif: { type: boolean }
+                          inscrits: { type: integer, minimum: 0 }
+                          envoyes: { type: integer, minimum: 0 }
+                          reponses: { type: integer, minimum: 0 }
+                          ecartes_plafond: { type: integer, minimum: 0 }
+                          plafond_jour: { type: integer, minimum: 0 }
                       desinscriptions: { type: integer, minimum: 0, description: "Personnes CONTACTÉES par cette campagne puis désinscrites ou opposées ; `taux_desinscription` = desinscriptions / touches." }
                       arretes_campagne: { type: integer, minimum: 0, description: "Inscriptions fermées parce que la campagne est arrêtée ou terminée." }
                       exclus_preparation: { type: integer, minimum: 0, description: "Destinataires écartés à la préparation (membres moins retenus ; = exclus)." }

@@ -88,7 +88,7 @@ describe('V1-29 — le menu par rôle', () => {
     const a = adresses('viewer');
     expect(a).toContain('/rgpd/requests');
     for (const to of ['/users', '/audit-logs', '/rgpd/effacements', '/rgpd/ai-act', '/console/arbitrage', '/console/propositions', '/admin/observability']) expect(a).not.toContain(to);
-    for (const to of ['/', '/companies', '/a-traiter', '/media', '/settings']) expect(a).toContain(to);
+    for (const to of ['/', '/companies', '/a-traiter', '/medias', '/settings']) expect(a).toContain(to);
   });
 
   it('« Demandes RGPD » : le droit du serveur (`rgpd.view`), pas `contacts.view_pii`, dans les deux menus', () => {
@@ -155,6 +155,11 @@ describe('V1-29 — la barre latérale rendue, par rôle', () => {
 describe('V1-29 — la recherche Ctrl+K montre les mêmes pages que le menu', () => {
   it.each(ROLES)('%s : mêmes adresses dans la recherche et dans le menu', (role) => {
     const pages = pagesDeRecherche({ ...OUVERT, owner: role === 'owner' }, droitsDuRole(role)).map((p) => p.to);
-    expect(pages).toEqual(adresses(role));
+    // Filet modifié : pourquoi — trois pages sans place dans l'ancienne barre se trouvent aussi par Ctrl+K (demandé le 28/12/2026),
+    // avec le droit de leur écran ; tout le reste est identique, dans le même ordre.
+    const DROIT_DE = { '/reglages/secteurs': 'workspaces.manage', '/console/journal': 'audit.view', '/console/droits': 'users.manage' };
+    const enPlus = Object.entries(DROIT_DE).filter(([, droit]) => droitsDuRole(role).has(droit)).map(([to]) => to);
+    expect(pages.filter((to) => !(to in DROIT_DE))).toEqual(adresses(role));
+    expect(pages.filter((to) => to in DROIT_DE)).toEqual(enPlus);
   });
 });

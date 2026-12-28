@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\Crm;
 use App\Crm\Contacts\AjoutContact;
 use App\Crm\Contacts\GestesContact;
 use App\Crm\Contacts\ImportContacts;
+use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Opposition\StatutTelephone;
 use App\Crm\Sites\QuarantaineSite;
@@ -385,6 +386,7 @@ class ContactsGestesController extends ConsoleController
                 ->select(['c.id', 'c.first_name', 'c.last_name', 'c.email', 'c.role', 'c.linkedin_url', 'c.company_id as fiche_id', 'e.denomination', 'e.siren'])
                 // Quarantaine (`QuarantaineSite`), lue dans la même requête : aucune lecture de plus par ligne.
                 ->selectRaw(QuarantaineSite::personneSql('c', 'e') . ' AS site_non_verifie')
+                ->selectRaw(AdresseConstruite::jamaisLueSql('c') . ' AS jamais_lue')
                 ->get();
             if ($lignes->count() > 10000) {
                 return response()->json(['error' => 'trop_de_lignes', 'message' => 'Choisissez moins de fiches.'], 422);
@@ -392,10 +394,11 @@ class ContactsGestesController extends ConsoleController
             $sortie = [];
             $retenues = 0;
             foreach ((new OppositionsExport($workspaceId))->fermerLignes($lignes) as $l) {
-                // La ligne sort sans l'adresse venue d'un site non vérifié (rien n'est réécrit en base).
-                $retenue = $l->site_non_verifie && trim((string) $l->email) !== '';
+                // La ligne sort sans l'adresse venue d'un site non vérifié, ou construite et jamais lue (rien n'est réécrit en base).
+                $fermee = $l->site_non_verifie || $l->jamais_lue;
+                $retenue = $fermee && trim((string) $l->email) !== '';
                 $retenues += $retenue ? 1 : 0;
-                $sortie[] = [$l->first_name, $l->last_name, $l->site_non_verifie ? '' : $l->email, $l->role, $l->denomination];
+                $sortie[] = [$l->first_name, $l->last_name, $fermee ? '' : $l->email, $l->role, $l->denomination];
             }
             AuditLogger::log('contacts.export', ['workspace_id' => $workspaceId, 'resource_type' => 'contact', 'lignes' => count($sortie), 'adresses_non_verifiees' => $retenues]);
 

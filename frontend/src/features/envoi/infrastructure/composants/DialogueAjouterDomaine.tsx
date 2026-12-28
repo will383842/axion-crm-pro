@@ -41,7 +41,7 @@ export function DialogueAjouterDomaine({ ouvert, fermer }: { ouvert: boolean; fe
       onClose={retenue.fermer}
       size="lg"
       title={dns ? 'Domaine ajouté : enregistrements à créer' : 'Ajouter un domaine'}
-      description={dns ? 'Créez ces enregistrements chez votre hébergeur de domaine, puis ouvrez la fiche du domaine pour les vérifier.' : 'Le domaine servira à écrire en votre nom. Nous vous disons ensuite quoi créer côté DNS.'}
+      description={dns ? 'Créez ces enregistrements chez votre hébergeur de domaine, ils restent lisibles dans la fiche du domaine.' : 'Le domaine servira à écrire en votre nom. Nous vous disons ensuite quoi créer côté DNS.'}
       footer={
         dns ? (
           <Button variant="primary" className={BOUTON_TACTILE} onClick={fermerTout}>Terminer</Button>

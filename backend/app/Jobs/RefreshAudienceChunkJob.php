@@ -6,6 +6,7 @@ use App\Crm\Campagnes\GardePresse;
 use App\Jobs\Concerns\RunsInWorkspace;
 use App\Models\EmailAudience;
 use App\Services\Audiences\AudienceBuilderService;
+use App\Support\LectureParIndex;
 use App\Support\WaterfallSentry;
 use Illuminate\Bus\Batchable;
 use Illuminate\Bus\Queueable;
@@ -30,7 +31,11 @@ class RefreshAudienceChunkJob implements ShouldQueue
 {
     use Batchable, Dispatchable, InteractsWithQueue, Queueable, RunsInWorkspace, SerializesModels;
 
-    public int $tries = 2;
+    /** Une panne passagère du serveur (mémoire, verrou) ne doit pas laisser le segment incomplet : l'attente s'allonge à chaque essai. */
+    public int $tries = 4;
+
+    /** @var list<int> secondes */
+    public array $backoff = [3, 10, 20];
 
     public int $timeout = 600;
 
@@ -110,12 +115,12 @@ class RefreshAudienceChunkJob implements ShouldQueue
             // Jamais OFFSET/LIMIT : une fiche sortie du segment entre deux
             // morceaux décalait les suivantes, et l'une d'elles n'était lue
             // par aucun.
-            $companyIds = $companyQuery
+            $companyIds = LectureParIndex::unSeulProcessus(fn (): array => $companyQuery
                 ->where('companies.id', '>=', $this->debut)
                 ->when($this->fin !== null, fn ($q) => $q->where('companies.id', '<', $this->fin))
                 ->pluck('companies.id')
                 ->map(static fn ($id): int => (int) $id)
-                ->all();
+                ->all());
 
             if (empty($companyIds)) {
                 return;
@@ -133,10 +138,10 @@ class RefreshAudienceChunkJob implements ShouldQueue
             // l'écriture, il double les lignes « fiche sans contact »
             // (`contact_id` NULL, hors unicité) : la clôture les retire.
             // Une plage a pu grossir depuis le découpage : lue par paquets.
-            $lignes = array_merge(...array_map(
+            $lignes = LectureParIndex::unSeulProcessus(static fn (): array => array_merge(...array_map(
                 static fn (array $ids): array => $builder->lignesMembres($audience, $ids),
                 array_chunk($companyIds, 5000),
-            ));
+            )));
             // Verrou partagé (les tranches restent parallèles), puis relecture : un calcul relancé entre-temps a annulé ce lot.
             DB::transaction(function () use ($builder, $lignes): void {
                 EmailAudience::whereKey($this->audienceId)->sharedLock()->first(['id']);

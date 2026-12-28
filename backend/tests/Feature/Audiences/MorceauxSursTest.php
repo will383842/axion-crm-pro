@@ -115,6 +115,25 @@ test('les fiches entrées pendant le calcul, dans une plage déjà lue ou après
     msComplet([...$this->fiches, $nouvelle]);
 });
 
+test('dix tâches à la fois : aucune lecture d\'un morceau ne se découpe en processus, et le réglage est rendu', function () {
+    [$a] = msCalculer();
+    $avant = DB::scalar('SHOW max_parallel_workers_per_gather');
+    $vus = [];
+    $ecoute = true;
+    DB::listen(function (QueryExecuted $r) use (&$vus, &$ecoute): void {
+        if ($ecoute && preg_match('/^select .* from "(companies|contacts)"/s', $r->sql, $table) === 1) {
+            $vus[$table[1]][] = DB::scalar('SHOW max_parallel_workers_per_gather');
+        }
+    });
+    msJouer($a);
+    $ecoute = false;
+
+    expect($avant)->not->toBe('0')
+        ->and(array_map(array_unique(...), $vus))->toEqual(['companies' => ['0'], 'contacts' => ['0']])
+        ->and(DB::scalar('SHOW max_parallel_workers_per_gather'))->toBe($avant)
+        ->and($a->tries)->toBe(count($a->backoff) + 1);
+});
+
 test('morceau rejoué après un worker tué : ni double, ni segment daté sans le morceau qui restait', function () {
     [$a, $b, $c, $d] = msCalculer();
     $a->handle(app(AudienceBuilderService::class));   // tué après l'écriture, avant l'enregistrement

@@ -35,8 +35,9 @@ export const LIBELLE_ETAPE: Record<Etape, string> = {
 };
 
 /** « Sans suite » est à part : la liste ne les demande que derrière leur filtre. */
-export const GROUPES: ReadonlyArray<{ id: string; titre: string; etapes: readonly Etape[] }> = [
-  { id: 'sous-contrat', titre: 'Sous contrat', etapes: ['actif', 'suspendu', 'termine'] },
+export interface GroupeEtapes { id: string; titre: string; etapes: readonly Etape[]; /** Comptées et montrées à part, dans le même groupe. */ aPart?: { titre: string; etapes: readonly Etape[] } }
+export const GROUPES: readonly GroupeEtapes[] = [
+  { id: 'sous-contrat', titre: 'Sous contrat', etapes: ['actif', 'suspendu'], aPart: { titre: 'Contrats terminés', etapes: ['termine'] } },
   { id: 'pas-signe', titre: 'Pas encore signé', etapes: ['prospect', 'rendez_vous', 'contrat_envoye', 'contrat_signe', 'non_precisee'] },
   { id: 'sans-suite', titre: 'Sans suite', etapes: ['sans_suite'] },
 ];
@@ -72,10 +73,10 @@ export function formaterDate(valeur: string | null | undefined, avecHeure = fals
 
 /**
  * Adresse de la fiche dans la console Partners (VITE_CONSOLE_URL). Vide si la variable n'est pas posée ou n'est
- * pas une adresse http(s) : le bouton « Resynchroniser » n'existe alors pas.
+ * pas une adresse http(s) : le bouton « Resynchroniser » n'existe alors pas. Un candidat (`site:candidat:`) n'a pas de fiche d'apporteur à ouvrir.
  */
 export function lienConsole(base: string | undefined, reference: string): string | null {
-  if (base === undefined || base === '') return null;
+  if (base === undefined || base === '' || reference.startsWith('site:candidat:')) return null;
   try {
     const url = new URL(base);
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;

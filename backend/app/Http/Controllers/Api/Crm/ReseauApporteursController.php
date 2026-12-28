@@ -35,6 +35,9 @@ class ReseauApporteursController extends ConsoleController
         $perPage = $this->perPage($request);
 
         return $this->dansEspace(function (string $espace) use ($v, $perPage): JsonResponse {
+            if (! NomApporteurReseau::enBase()) {
+                return self::pasEncore();
+            }
             $requete = DB::table('reseau_apporteurs')->where('workspace_id', $espace);
             if (isset($v['statut'])) {
                 $requete->where('statut', $v['statut']);
@@ -63,6 +66,9 @@ class ReseauApporteursController extends ConsoleController
     public function show(string $id): JsonResponse
     {
         return $this->dansEspace(function (string $espace) use ($id): JsonResponse {
+            if (! NomApporteurReseau::enBase()) {
+                return self::pasEncore();
+            }
             $ligne = preg_match('/^[0-9a-f-]{36}$/i', $id) === 1
                 ? self::colonnes(DB::table('reseau_apporteurs')->where('workspace_id', $espace)->where('id', $id))->first()
                 : null;
@@ -88,6 +94,12 @@ class ReseauApporteursController extends ConsoleController
 
             return $id === null ? self::introuvable() : response()->json(['data' => ['id' => $id]]);
         }, self::introuvable());
+    }
+
+    /** Le code est servi avant que la migration soit jouée : le dire, plutôt qu'une erreur. */
+    private static function pasEncore(): JsonResponse
+    {
+        return response()->json(['erreur' => 'mise_a_jour_en_cours', 'message' => 'Mise à jour du CRM en cours. Réessayez dans quelques minutes.'], 503);
     }
 
     public static function introuvable(): JsonResponse

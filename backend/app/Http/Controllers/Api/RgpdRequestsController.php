@@ -6,6 +6,7 @@ use App\Crm\Doublons\FichesVues;
 use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Outbound\OppositionSortante;
+use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
 use App\Crm\Rgpd\SignalementDemandeEffacement;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
@@ -323,6 +324,16 @@ class RgpdRequestsController extends ApiController
             unset($result['a_verifier']);
         }
 
+        // Apporteur du réseau : dit seulement à l'espace principal ou à celui du réseau. Ailleurs, la réponse est celle d'une personne inconnue.
+        $apporteurs = $result['apporteurs'] ?? null;
+        unset($result['apporteurs']);
+        if ($apporteurs !== null && ApporteursDuDemandeur::lisibleDepuis((string) $req->workspace_id)) {
+            $result['apporteurs'] = $apporteurs;
+            if ($apporteurs['a_verifier'] > 0 && ($note === '' || ! isset($req->metadata['apporteurs_a_verifier_le']))) {
+                return $this->laisserOuverte($req, $result, $telephones ?? []);
+            }
+        }
+
         $archive = ['result' => $result] + ($note === '' ? [] : ['note' => $note]);
 
         // L3c-0 : rien n'est supprimé, donc aucune preuve différée à attendre.
@@ -353,6 +364,26 @@ class RgpdRequestsController extends ApiController
         }
 
         return $this->ok($reponse);
+    }
+
+    /**
+     * Plusieurs apporteurs partagent l'adresse : tout le reste est fait, prospection arrêtée comprise, mais aucun de leurs noms n'est vidé. La demande reste
+     * ouverte ; un second passage AVEC une note, après vérification dans la console du site, la ferme.
+     *
+     * @param  array<string, mixed>  $result
+     * @param  list<string>  $telephones
+     */
+    private function laisserOuverte(RgpdRequest $req, array $result, array $telephones): JsonResponse
+    {
+        $req->update(['metadata' => array_merge((array) $req->metadata, ['apporteurs_a_verifier_le' => now()->toIso8601String(), 'result' => $result])]);
+
+        return response()->json([
+            'message' => 'La prospection est arrêtée pour cette personne. Plusieurs apporteurs partagent son adresse : aucun de leurs noms n’a été effacé. '
+                . 'Retirez le bon nom dans la console du site, puis traitez de nouveau cette demande avec une note.',
+            'prospection_arretee' => true,
+            'apporteurs_a_verifier' => $result['apporteurs']['a_verifier'],
+            'fiches_entreprise' => self::fichesEntreprise($req, $telephones),
+        ], 422);
     }
 
     /** @param  array<string, mixed>  $archive */

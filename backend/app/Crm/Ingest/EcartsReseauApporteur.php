@@ -43,6 +43,9 @@ class EcartsReseauApporteur
     /** Le site parle encore d'une référence qu'il a lui-même remplacée. */
     public const REFERENCE_REMPLACEE = 'reference_remplacee';
 
+    /** Prénom ou nom mal formé : ignoré, le reste du message est pris. Jamais la valeur. */
+    public const NOM_REFUSE = 'nom_refuse';
+
     public const SEUIL_MENTION = 10;
 
     public const FENETRE_JOURS = 30;

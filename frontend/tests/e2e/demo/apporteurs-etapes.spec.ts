@@ -9,7 +9,8 @@ for (const [appareil, viewport] of [['ordinateur', { width: 1440, height: 900 }]
     test('les huit étapes : deux groupes, puis « sans suite » derrière son filtre', async ({ page }) => {
       await ouvrirDemo(page, '/apporteurs', { offre: 'les-deux' });
       await expect(page.getByRole('heading', { level: 1, name: 'Apporteurs' })).toBeVisible();
-      await expect(page.getByRole('region', { name: 'Sous contrat' }).getByRole('row')).toHaveCount(5);
+      await expect(page.getByRole('region', { name: 'Sous contrat' }).getByRole('row')).toHaveCount(6); // deux tableaux : en cours, terminés
+      await expect(page.getByRole('heading', { name: 'Contrats terminés 1' })).toBeVisible();
       await expect(page.getByRole('region', { name: 'Pas encore signé' }).getByRole('row')).toHaveCount(5);
       for (const etape of ['Prospect', 'Rendez-vous pris', 'Contrat envoyé', 'Signé, à contresigner', 'Actif', 'Suspendu', 'Contrat terminé']) {
         await expect(page.getByRole('cell', { name: etape, exact: true }).first()).toBeVisible();

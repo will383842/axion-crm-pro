@@ -2,6 +2,7 @@
 
 namespace App\Services\Rgpd;
 
+use App\Crm\Console\ConsoleAccess;
 use App\Crm\Doublons\FichesVues;
 use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Identite\CleDePersonne;
@@ -13,6 +14,8 @@ use App\Crm\Presse\LienJournalisteContact;
 use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
 use App\Crm\Rgpd\MiseAEcart;
+use App\Crm\Rgpd\SignalementDemandeEffacement;
+use App\Crm\Rgpd\SiteGdprService;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Services\Audit\AuditHashChain;
 use App\Services\Auth\DernierProprietaire;
@@ -55,7 +58,7 @@ class GdprErasureService
      * le site) : source `gdpr_erasure_demande_site`, hors liste blanche, donc RIEN n'est émis (anti-boucle).
      *
      * @param  ?array{motif: string, canal: string}  $signalement
-     * @return array{deleted: array<string,int>, opt_out_added: bool, verification: string, personnels: list<string>, telephones: list<string>, a_verifier: array<string, list<int>>} `a_verifier` : par espace, les transmissions qu'un humain doit regarder
+     * @return array{deleted: array<string,int>, apporteurs: array{effaces: int, a_verifier: int}, opt_out_added: bool, verification: string, personnels: list<string>, telephones: list<string>, a_verifier: array<string, list<int>>} `a_verifier` : par espace, les transmissions qu'un humain doit regarder
      */
     public function erase(
         string $subjectEmail,
@@ -154,8 +157,15 @@ class GdprErasureService
                 $deleted['propositions_champs_ecartees'] += $r['propositions'];
             }
 
-            // Apporteurs du réseau : nom vidé, empreinte gardée (elle bloque tout envoi), ligne gardée.
-            $deleted['apporteurs_reseau'] = trim($email) === '' ? 0 : ApporteursDuDemandeur::effacer($subjectEmail);
+            // Apporteurs du réseau : nom vidé, empreinte gardée (elle bloque tout envoi), ligne gardée. Rendus à part, jamais dans le bilan ni au
+            // journal : un autre espace que le principal n'a pas à savoir que la personne est apporteur. S'il faut vérifier, c'est le principal qui l'apprend.
+            $apporteurs = $email === '' ? ['effaces' => 0, 'a_verifier' => 0, 'nouveaux' => 0] : ApporteursDuDemandeur::effacer($subjectEmail);
+            $principal = ConsoleAccess::espacePrincipalId();
+            if ($apporteurs['nouveaux'] > 0 && $principal !== null && ! ApporteursDuDemandeur::lisibleDepuis(WorkspaceContext::current())) {
+                if (app(SiteGdprService::class)->demanderUnRegard($principal, $email, $demandeDuSite ? 'site-sync-gdpr' : 'apporteur-a-verifier')) {
+                    SignalementDemandeEffacement::signalerApresReponse($principal, 'console');
+                }
+            }
 
             // Journalistes : MASQUÉS (corbeille douce + opposition), jamais
             // vidés de leurs coordonnées. Le CONTACT lié est mis à l'écart
@@ -268,7 +278,7 @@ class GdprErasureService
             // tables entières. Le journal ne porte JAMAIS l'adresse en clair.
             Log::info('GDPR erasure request executed as masking (nothing deleted)', ['email_hash' => hash('sha256', $email), 'deleted' => $deleted]);
 
-            return ['deleted' => $deleted, 'opt_out_added' => true, 'verification' => 'aucune', 'personnels' => $personnels, 'telephones' => $telephones,
+            return ['deleted' => $deleted, 'apporteurs' => ['effaces' => $apporteurs['effaces'], 'a_verifier' => $apporteurs['a_verifier']], 'opt_out_added' => true, 'verification' => 'aucune', 'personnels' => $personnels, 'telephones' => $telephones,
                 'a_verifier' => array_map(static fn (array $r): array => $r['a_verifier_ids'], $relevesTransmis)];
         }));
     }

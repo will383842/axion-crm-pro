@@ -28,8 +28,8 @@ final class Etape
     /** L'étape à montrer : celle reçue, sinon celle que dit le statut. */
     public const SQL = "COALESCE(etape, CASE WHEN statut = 'en_attente' THEN '" . self::NON_PRECISEE . "' ELSE statut END)";
 
-    /** Ordre de l'écran : sous contrat, pas encore signé, puis sans suite. */
-    public const RANG_SQL = "CASE WHEN etape = 'sans_suite' THEN 3 WHEN statut = 'en_attente' THEN 2 ELSE 1 END";
+    /** Ordre de l'écran : sous contrat, contrats terminés, pas encore signé, puis sans suite. */
+    public const RANG_SQL = "CASE WHEN etape = 'sans_suite' THEN 4 WHEN statut = 'en_attente' THEN 3 WHEN statut = 'termine' THEN 2 ELSE 1 END";
 
     public static function coherente(string $etape, string $statut): bool
     {

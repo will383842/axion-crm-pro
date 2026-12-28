@@ -70,7 +70,7 @@ interface RgpdRequest {
    * `en_attente` tant qu'elle n'a pas tourné, `incomplete` si des coordonnées
    * restent, `echec` si elle a échoué — la demande reste alors « En traitement », avec le motif.
    */
-  metadata?: { verification?: string; motif?: string; result?: unknown; prospection_arretee_le?: string } | null;
+  metadata?: { verification?: string; motif?: string; result?: unknown; prospection_arretee_le?: string; apporteurs_a_verifier_le?: string } | null;
 }
 
 /** Page de Laravel ; `degraded` : le serveur n'a pas pu lire la base (réponse 200, liste vide). */
@@ -85,6 +85,7 @@ interface ReponseListe {
 function verificationEffacement(r: RgpdRequest): string | null {
   if (r.type !== 'erasure') return null;
   if (r.status === 'pending' && r.metadata?.prospection_arretee_le) return 'Prospection arrêtée. L’effacement attend un autre propriétaire.';
+  if (r.status === 'pending' && r.metadata?.apporteurs_a_verifier_le) return 'Prospection arrêtée. Apporteurs à vérifier, puis à traiter avec une note.';
   const verification = r.metadata?.verification;
   if (verification === 'incomplete') {
     return r.metadata?.motif ?? 'Effacement incomplet : coordonnées encore présentes.';

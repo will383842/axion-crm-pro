@@ -40,6 +40,20 @@ describe('Demandes RGPD — gestes réservés au propriétaire', () => {
   });
 });
 
+describe('Demandes RGPD — apporteurs qui partagent une adresse', () => {
+  it('la demande reste ouverte et dit quoi faire', async () => {
+    await renderScreen(<RgpdRequestsPage />, {
+      path: '/rgpd/requests',
+      handlers: [
+        getJson('/auth/me', { ...ME_FIXTURE, roles: [], permissions: ['rgpd.view', 'rgpd.handle'] }),
+        getJson('/rgpd/requests', { data: [{ ...EN_ATTENTE.data[0], metadata: { apporteurs_a_verifier_le: '2026-12-28T10:00:00Z' } }] }),
+      ],
+    });
+    expect(await screen.findByText('Prospection arrêtée. Apporteurs à vérifier, puis à traiter avec une note.')).toBeVisible();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Traiter' })).toBeEnabled());
+  });
+});
+
 describe('Demandes RGPD — effacement du dernier propriétaire', () => {
   it('dit que la prospection est arrêtée et que l’effacement attend un autre propriétaire ; la demande reste à traiter', async () => {
     let refuse = false;

@@ -93,7 +93,10 @@ describe('Apporteurs', () => {
     const { handler } = serveur(huit);
     const { router } = await renderScreen(<ApporteursPage />, { path: '/apporteurs', handlers: [DROIT, handler] });
     const contrat = await screen.findByRole('region', { name: 'Sous contrat' });
-    expect(within(contrat).getAllByRole('row').slice(1).map((l) => l.textContent)).toEqual(['Zz ACTIFActif05/12/2026', 'Zz SUSPENDUSuspendu06/12/2026', 'Zz TERMINEContrat terminé07/12/2026']);
+    const [enCours, finis] = within(contrat).getAllByRole('table').map((t) => within(t).getAllByRole('row').slice(1).map((l) => l.textContent));
+    expect(enCours).toEqual(['Zz ACTIFActif05/12/2026', 'Zz SUSPENDUSuspendu06/12/2026']);
+    expect(finis).toEqual(['Zz TERMINEContrat terminé07/12/2026']);
+    expect(within(contrat).getAllByRole('heading').map((h) => h.textContent)).toEqual(['Sous contrat 2', 'Contrats terminés 1']);
     expect(within(screen.getByRole('region', { name: 'Pas encore signé' })).getAllByRole('row')).toHaveLength(5);
     expect(texte()).not.toContain('Zz SANS_SUITE');
     expect(screen.getByRole('button', { name: 'Tous, sauf sans suite (7)' })).toHaveAttribute('aria-pressed', 'true');
@@ -171,6 +174,7 @@ describe('Apporteurs', () => {
     expect(lienConsole('', 'x')).toBeNull();
     expect(lienConsole('javascript:alert(1)', 'x')).toBeNull();
     expect(lienConsole('pas une adresse', 'x')).toBeNull();
+    expect(lienConsole('https://console.example.test', 'site:candidat:zz-0001')).toBeNull();
     expect(lienConsole('https://console.example.test', 'a/b')).toBe('https://console.example.test/apporteurs/a%2Fb');
   });
 });

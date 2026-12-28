@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
  * - `empreintes` : sha256 d'adresses, au format de `opt_out.email_hash`, jamais une adresse (la base le vérifie) ;
  * - `references_precedentes` : les références remplacées, pour qu'un message en retard retrouve la même personne ;
  * - `efface_le` : le nom a été vidé à la demande de la personne, un message suivant ne le remet pas ;
+ * - `a_verifier_le` : adresse partagée par des fiches qu'un effacement ne sait pas départager ; le nom ne bouge plus tant qu'un humain n'a pas tranché ;
  * - `type` peut être vide tant que le statut est `en_attente`.
  *
  * Colonnes sans réécriture de la table (valeurs par défaut constantes), contraintes NOT VALID puis VALIDATE, verrou borné à 5 s. Droits (par table),
@@ -27,6 +28,8 @@ return new class extends Migration
         'reseau_apporteurs_type_sous_contrat' => "type IS NOT NULL OR statut = 'en_attente'",
         'reseau_apporteurs_empreintes_format' => "array_to_string(empreintes, ',', '?') ~ '^([0-9a-f]{64}(,[0-9a-f]{64})*)?$'",
         'reseau_apporteurs_nom_efface' => 'efface_le IS NULL OR (prenom IS NULL AND nom IS NULL)',
+        // Sans empreinte, un effacement ne retrouverait pas la personne.
+        'reseau_apporteurs_nom_avec_empreinte' => '(prenom IS NULL AND nom IS NULL) OR cardinality(empreintes) > 0',
     ];
 
     public function up(): void
@@ -41,6 +44,7 @@ return new class extends Migration
                     ADD COLUMN IF NOT EXISTS empreintes             TEXT[]      NOT NULL DEFAULT '{}',
                     ADD COLUMN IF NOT EXISTS references_precedentes TEXT[]      NOT NULL DEFAULT '{}',
                     ADD COLUMN IF NOT EXISTS efface_le              TIMESTAMPTZ NULL,
+                    ADD COLUMN IF NOT EXISTS a_verifier_le          TIMESTAMPTZ NULL,
                     ALTER COLUMN type DROP NOT NULL
                 SQL);
             DB::statement('ALTER TABLE reseau_apporteurs ADD COLUMN IF NOT EXISTS prenom TEXT NULL, ADD COLUMN IF NOT EXISTS nom TEXT NULL');

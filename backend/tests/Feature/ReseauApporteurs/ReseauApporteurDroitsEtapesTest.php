@@ -5,6 +5,7 @@
  */
 
 use App\Crm\Rgpd\SiteGdprService;
+use App\Models\RgpdRequest;
 use App\Models\User;
 use App\Providers\CanalPartnersServiceProvider;
 use App\Services\Rgpd\GdprErasureService;
@@ -94,16 +95,91 @@ test('copie : la personne lit son nom, son étape et ses dates, jamais l’empre
 
 test('copie demandée depuis un espace voisin : elle ne dit pas que la personne est apporteur', function () {
     $connue = rdDossier($this->voisin);
-    DB::table('reseau_apporteurs')->where('id', $this->id)->update(['empreintes' => '{}']);
+    DB::table('reseau_apporteurs')->where('id', $this->id)->update(['empreintes' => '{' . ListeSuppression::empreinte('zz.ailleurs@example.test') . '}']);
     $inconnue = rdDossier($this->voisin);
     unset($connue['texte'], $inconnue['texte']);
     expect($connue)->toBe($inconnue)->and($connue['lignes'])->toBe([]);
 });
 
-test('adresse partagée par deux apporteurs : rien n’est montré, un humain regarde', function () {
-    DB::table('reseau_apporteurs')->where('id', $this->autre)->update(['empreintes' => '{' . ListeSuppression::empreinte(RD_ADRESSE) . '}']);
+/** Une seconde fiche à la même adresse : d'un autre nom, ou sans nom. */
+function rdPartager(string $cas): void
+{
+    DB::table('reseau_apporteurs')->where('id', test()->autre)->update(['empreintes' => '{' . ListeSuppression::empreinte(RD_ADRESSE) . '}'] + ($cas === 'sans nom' ? ['prenom' => null, 'nom' => null] : []));
+}
+
+function rdDemande(string $espace): RgpdRequest
+{
+    return RgpdRequest::create(['workspace_id' => $espace, 'type' => 'erasure', 'status' => 'pending', 'subject_email' => RD_ADRESSE, 'requested_at' => now()]);
+}
+
+test('adresse partagée : la copie ne montre rien, un humain regarde', function (string $cas) {
+    rdPartager($cas);
     $d = rdDossier($this->axion);
-    expect($d['lignes'])->toBe([])->and($d['a_verifier'])->toBe(2)->and($d['texte'])->not->toContain('ZZFICTIF');
+    expect($d['lignes'])->toBe([])->and($d['a_verifier'])->toBe(2)->and($d['texte'])->not->toContain('ZZFICTIF')
+        ->and(app(SiteGdprService::class)->export(hash('sha256', 'zz-cle'), RD_ADRESSE)['business']['apporteurs_reseau'])->toBe(['a_verifier' => 2, 'lignes' => []]);
+})->with(['autre nom', 'sans nom']);
+
+test('adresse partagée : l’effacement ne vide aucun nom, la prospection s’arrête, la demande reste ouverte jusqu’à la note de l’opérateur', function (string $cas) {
+    rdPartager($cas);
+    $avant = DB::table('reseau_apporteurs')->orderBy('id')->pluck('nom')->all();
+    $demande = rdDemande($this->axion);
+    $this->actingAs(rdCompte('owner', $this->axion));
+    $traiter = fn (string $note = '') => $this->postJson("/api/v1/rgpd/requests/{$demande->id}/process", ['note' => $note]);
+
+    $traiter('Déjà une note')->assertStatus(422)->assertJsonPath('apporteurs_a_verifier', 2)->assertJsonPath('prospection_arretee', true)->assertDontSee('ZZFICTIF');
+    expect(DB::table('reseau_apporteurs')->orderBy('id')->pluck('nom')->all())->toBe($avant)->and($demande->fresh()->status)->toBe('pending')
+        ->and(DB::table('opt_out')->where('email_hash', ListeSuppression::empreinte(RD_ADRESSE))->count())->toBe(2);
+
+    // Un message suivant n'y touche pas non plus : ni nom neuf, ni nom vidé, tant qu'un humain n'a pas tranché ; seul le site peut vider.
+    $message = ['reference_externe' => 'site:candidat:zz-0001', 'statut' => 'en_attente', 'etape' => 'rendez_vous', 'emis_le' => '2026-12-28T10:00:00Z'];
+    rdRecevoir($message + ['nom' => 'ZZNEUF'])->assertOk()->assertJsonPath('pris_en_compte', ['etape']);
+    expect(rdLigne($this->id)->nom)->toBe('ZZFICTIF');
+    rdRecevoir(['emis_le' => '2026-12-28T11:00:00Z', 'prenom' => null, 'nom' => null] + $message)->assertJsonPath('pris_en_compte', ['etape', 'nom']);
+    expect(rdLigne($this->id)->nom)->toBeNull();
+
+    $traiter()->assertStatus(422); // sans note, elle reste ouverte
+    $traiter('Vérifié dans la console du site')->assertOk();
+    expect($demande->fresh()->status)->toBe('done');
+})->with(['autre nom', 'sans nom']);
+
+test('même personne sur deux fiches, même nom : les deux noms sont vidés', function () {
+    DB::table('reseau_apporteurs')->where('id', $this->autre)->update(['prenom' => 'Zzalex', 'nom' => 'ZZFICTIF', 'empreintes' => '{' . ListeSuppression::empreinte(RD_ADRESSE) . '}']);
+    expect(app(GdprErasureService::class)->erase(RD_ADRESSE)['apporteurs'])->toBe(['effaces' => 2, 'a_verifier' => 0]);
+    expect(DB::table('reseau_apporteurs')->whereNotNull('nom')->count())->toBe(0);
+});
+
+test('effacement venu du site, adresse partagée : rien n’est vidé et sa demande attend un humain', function () {
+    rdPartager('autre nom');
+    $r = app(SiteGdprService::class)->erase(hash('sha256', 'zz-cle'), RD_ADRESSE);
+    expect($r['mis_a_l_ecart']['business']['apporteurs_a_verifier'])->toBe(2)->and(rdLigne($this->id)->nom)->toBe('ZZFICTIF')
+        ->and(DB::table('rgpd_requests')->where('workspace_id', $this->axion)->where('status', 'pending')->count())->toBe(1);
+});
+
+test('effacement traité dans un espace voisin : même réponse que pour une inconnue ; l’espace principal est prévenu s’il faut vérifier', function (bool $partagee) {
+    if ($partagee) {
+        rdPartager('autre nom');
+    }
+    $this->actingAs(rdCompte('owner', $this->voisin));
+    $traiter = function (string $email): array {
+        $demande = rdDemande($this->voisin);
+        $demande->update(['subject_email' => $email]);
+        $r = $this->postJson("/api/v1/rgpd/requests/{$demande->id}/process")->assertOk();
+
+        return [$r->json('result'), $r->json('request.status'), array_keys($r->json()), $demande->fresh()->metadata];
+    };
+    $connue = $traiter(RD_ADRESSE);
+    expect($connue)->toEqual($traiter('zz.inconnue@example.test'))->and(json_encode($connue))->not->toMatch('/"apporteurs|apporteurs_(reseau|a_verifier)/');
+    $ouvertes = DB::table('rgpd_requests')->where('workspace_id', $this->axion)->where('type', 'erasure')->where('status', 'pending')->pluck('subject_email')->all();
+    expect($ouvertes)->toBe($partagee ? [RD_ADRESSE] : [])->and(rdLigne($this->id)->nom)->toBe($partagee ? 'ZZFICTIF' : null);
+})->with(['seule à son adresse' => [false], 'adresse partagée' => [true]]);
+
+test('avant la migration : la liste et la fiche le disent (503), l’effacement et la copie passent', function () {
+    $this->actingAs(rdCompte('owner', $this->axion));
+    DB::statement('ALTER TABLE reseau_apporteurs RENAME COLUMN nom TO zz_nom');
+    foreach (['', '/' . $this->id] as $suite) {
+        $this->getJson(RD_LISTE . $suite)->assertStatus(503)->assertJsonPath('erreur', 'mise_a_jour_en_cours');
+    }
+    expect(app(GdprErasureService::class)->erase(RD_ADRESSE)['apporteurs'])->toBe(['effaces' => 0, 'a_verifier' => 0])->and(rdDossier(null)['lignes'])->toBe([]);
 });
 
 test('effacement : le nom est vidé, l’empreinte et la ligne restent, un message suivant ne remet pas le nom', function (string $voie) {
@@ -141,9 +217,11 @@ test('liste : étape, nom, nombre par étape, filtre et recherche ; jamais l’e
     $refs = fn (string $q): array => $this->getJson(RD_LISTE . $q)->assertOk()->json('data.*.reference_externe');
     expect($refs('?etape=actif'))->toBe(['zz-ancien-0001'])->and($refs('?etape=termine'))->toBe([])->and($refs('?etape=non_precisee'))->toBe(['zz-ancien-0002'])
         ->and($refs('?q=' . urlencode('zzfictif zzalex')))->toBe(['site:candidat:zz-0001'])->and($refs('?q=zz-0002'))->toBe(['site:candidat:zz-0002'])->and($refs('?q=%25'))->toBe([]);
-    // Sous contrat d'abord, puis pas encore signé, puis sans suite, qui peut être mis à part.
+    rdApporteur('zz-fini-0001', ['etape' => 'termine', 'type' => 'societe', 'statut' => 'termine']);
+    expect(array_slice($refs(''), 0, 2))->toBe(['zz-ancien-0001', 'zz-fini-0001']);
+    // Sous contrat d'abord (les contrats terminés à leur suite), puis pas encore signé, puis sans suite, qui peut être mis à part.
     expect($refs('')[0])->toBe('zz-ancien-0001')->and(array_slice($refs(''), -1))->toBe(['site:candidat:zz-0009'])
-        ->and($refs('?masquer_sans_suite=1'))->toHaveCount(4)->not->toContain('site:candidat:zz-0009')
+        ->and($refs('?masquer_sans_suite=1'))->toHaveCount(5)->not->toContain('site:candidat:zz-0009')
         ->and($this->getJson(RD_LISTE . '?masquer_sans_suite=1')->json('meta.par_etape.sans_suite'))->toBe(1);
     $filtree = $this->getJson(RD_LISTE . '?q=zzfictif&etape=actif')->json('meta');
     expect($filtree['total'])->toBe(0)->and($filtree['par_etape']['prospect'])->toBe(1); // le nombre suit la recherche, pas le filtre

@@ -140,7 +140,7 @@ test('remplacement reçu AVANT l’ancien message : l’ancien ne crée pas de s
 
 test('remplacement émis avant le dernier message du candidat : la référence change, l’étape récente reste', function () {
     reEtape(RE_CANDIDAT, 'rendez_vous', 'en_attente', 5)->assertOk();
-    reEtape(RE_APPORTEUR, 'contrat_envoye', 'en_attente', 4, ['remplace_ref' => RE_CANDIDAT])->assertExactJson(['ok' => true, 'resultat' => 'mis_a_jour', 'pris_en_compte' => []]);
+    reEtape(RE_APPORTEUR, 'contrat_envoye', 'en_attente', 4, ['remplace_ref' => RE_CANDIDAT])->assertExactJson(['ok' => true, 'resultat' => 'mis_a_jour', 'pris_en_compte' => ['remplace_ref']]);
     expect(reLignes())->toHaveCount(1)->and([reLignes()[0]->reference_externe, reLignes()[0]->etape])->toBe([RE_APPORTEUR, 'rendez_vous']);
 });
 
@@ -157,13 +157,11 @@ test('remplacement rejoué : sans effet, avec la même clé comme avec une clé 
 });
 
 test('référence déjà prise : 409, rien d’écrit, aucun mélange, écart noté, clé non mémorisée', function (string $cas) {
-    if ($cas === 'la nouvelle a sa ligne') {
-        reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 1, ['nom' => 'ZZUN'])->assertOk();
-        reEtape(RE_APPORTEUR, 'contrat_envoye', 'en_attente', 1, ['nom' => 'ZZDEUX'])->assertOk();
-    } elseif ($cas === 'la nouvelle a sa ligne, l’ancienne est inconnue') {
-        reEtape(RE_APPORTEUR, 'contrat_envoye', 'en_attente', 1, ['nom' => 'ZZDEUX'])->assertOk();
+    if ($cas === 'chacune a sa ligne') {
+        reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 1)->assertOk();
+        reEtape(RE_APPORTEUR, 'contrat_envoye', 'en_attente', 1)->assertOk();
     } else { // l'ancienne a déjà été remplacée par une autre
-        reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 1, ['nom' => 'ZZUN'])->assertOk();
+        reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 1, [])->assertOk();
         reEtape('site:apporteur:autre-0002', 'contrat_envoye', 'en_attente', 2, ['remplace_ref' => RE_CANDIDAT])->assertOk();
     }
     $avant = reLignes();
@@ -175,7 +173,75 @@ test('référence déjà prise : 409, rien d’écrit, aucun mélange, écart no
     expect(reLignes())->toEqual($avant)
         ->and(reEcarts())->toBe(['reseau-apporteurs/' . RE_APPORTEUR . '/reference_deja_prise/reference'])
         ->and(DB::table('partners_idempotence')->where('cle_idempotence', 're-cle-prise-0001')->count())->toBe(0);
-})->with(['la nouvelle a sa ligne', 'la nouvelle a sa ligne, l’ancienne est inconnue', 'l’ancienne a déjà été remplacée']);
+})->with(['chacune a sa ligne', 'l’ancienne a déjà été remplacée']);
+
+test('ancienne référence inconnue, nouvelle déjà en place : le message passe, et l’ancienne ne créera plus de ligne', function () {
+    reEtape(RE_APPORTEUR, 'contrat_envoye', 'en_attente', 1)->assertOk();
+    reEtape(RE_APPORTEUR, 'contrat_signe', 'en_attente', 2, ['remplace_ref' => RE_CANDIDAT])->assertExactJson(['ok' => true, 'resultat' => 'mis_a_jour', 'pris_en_compte' => ['etape', 'remplace_ref']]);
+    reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 1)->assertJsonPath('resultat', 'ignore');
+    expect(reLignes())->toHaveCount(1)->and(reLignes()[0]->etape)->toBe('contrat_signe')->and(reEcarts())->toBe([]);
+});
+
+test('seule une référence de candidat peut être remplacée : sinon 409, rien d’écrit, écart noté', function () {
+    reEtape(RE_APPORTEUR, 'contrat_envoye', 'en_attente', 1)->assertOk();
+    $avant = reLignes();
+    reEtape('site:apporteur:autre-0002', 'actif', 'actif', 2, ['type' => 'societe', 'remplace_ref' => RE_APPORTEUR])->assertStatus(409)->assertExactJson(['erreur' => 'reference_deja_prise']);
+    expect(reLignes())->toEqual($avant)->and(reEcarts())->toBe(['reseau-apporteurs/site:apporteur:autre-0002/reference_deja_prise/reference']);
+});
+
+test('remplacements en chaîne et dans le désordre : l’écart est noté', function (bool $premiereConnue) {
+    [$un, $deux] = ['site:candidat:zz-0001', 'site:candidat:zz-0002'];
+    if ($premiereConnue) {
+        reEtape($un, 'prospect', 'en_attente', 1)->assertOk();
+    }
+    reEtape(RE_APPORTEUR, 'contrat_envoye', 'en_attente', 5, ['remplace_ref' => $deux])->assertOk();
+    reEtape($deux, 'rendez_vous', 'en_attente', 3, ['remplace_ref' => $un])->assertJsonPath('resultat', 'ignore');
+    expect(reEcarts())->toBe(["reseau-apporteurs/{$deux}/reference_remplacee/remplace_ref"])->and(reLignes())->toHaveCount($premiereConnue ? 2 : 1);
+})->with([true, false]);
+
+test('un nom sans empreinte est ignoré, sans bloquer le reste ; null reste accepté', function () {
+    reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 1, ['prenom' => 'Zzalex', 'nom' => 'ZZFICTIF'])->assertExactJson(['ok' => true, 'resultat' => 'cree', 'pris_en_compte' => ['etape']]);
+    expect(reLignes()[0]->nom)->toBeNull();
+    reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 2, ['empreintes' => [reEmpreinte('zz.un')]])->assertOk();
+    reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 3, ['nom' => 'ZZFICTIF'])->assertJsonPath('pris_en_compte', ['etape', 'nom']); // empreinte déjà connue
+    reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 4, ['prenom' => null, 'nom' => null])->assertJsonPath('pris_en_compte', ['etape', 'nom']);
+    expect([reLignes()[0]->nom, reLignes()[0]->empreintes])->toBe([null, '{' . reEmpreinte('zz.un') . '}']);
+});
+
+test('un nom refusé est ignoré et signalé sans sa valeur ; l’étape avance', function (mixed $nom) {
+    $plus = ['empreintes' => [reEmpreinte('zz.un')]];
+    reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 1, $plus + ['prenom' => 'Zzalex', 'nom' => 'ZZFICTIF'])->assertOk();
+    reEtape(RE_CANDIDAT, 'rendez_vous', 'en_attente', 2, ['prenom' => 'Zzautre', 'nom' => $nom])->assertOk()->assertJsonPath('pris_en_compte', ['etape']);
+    $l = reLignes()[0];
+    expect([$l->etape, $l->prenom, $l->nom])->toBe(['rendez_vous', 'Zzalex', 'ZZFICTIF'])->and(reEcarts())->toBe(['reseau-apporteurs/' . RE_CANDIDAT . '/nom_refuse/nom']);
+})->with(['adresse' => ['zz.un@example.test'], 'téléphone' => ['ZZ 01 00 00 00 01'], 'trop long' => [str_repeat('z', 101)], 'tableau' => [['Zz']], 'signe' => ['ZZ <b>'], 'sans lettre' => ['- .'], 'nombre' => [12]]);
+
+test('noms acceptés : accents, apostrophes, point et tiret', function (string $nom) {
+    reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 1, ['nom' => $nom, 'empreintes' => [reEmpreinte('zz.un')]])->assertJsonPath('pris_en_compte', ['etape', 'nom', 'empreintes']);
+    expect(reLignes()[0]->nom)->toBe($nom);
+})->with(['ZZ-Édouard d’Éxemple', "O'Zz Jr.", "Zze\u{0301}lan"]);
+
+test('une empreinte opposée par un effacement : le nom est refusé, et vidé s’il était là, même par un message sans nom', function () {
+    $opposer = fn (string $qui, string $motif) => DB::table('opt_out')->insert(['email_hash' => reEmpreinte($qui), 'scope' => 'business', 'source' => 'gdpr_erasure', 'reason' => $motif, 'created_at' => now()]);
+    $opposer('zz.oppose', 'gdpr_art21'); // simple opposition : le nom reste
+    reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 1, ['nom' => 'ZZFICTIF', 'empreintes' => [reEmpreinte('zz.oppose')]])->assertOk();
+    expect(reLignes()[0]->nom)->toBe('ZZFICTIF');
+
+    $opposer('zz.efface', 'gdpr_art17');
+    reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 1, ['empreintes' => [reEmpreinte('zz.efface')]])->assertJsonPath('resultat', 'ignore'); // même un message sans effet
+    expect(reLignes()[0]->nom)->toBeNull()->and(reLignes()[0]->efface_le)->not->toBeNull();
+    reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 3, ['nom' => 'ZZFICTIF'])->assertJsonPath('pris_en_compte', ['etape']);
+    expect(reLignes()[0]->nom)->toBeNull();
+});
+
+test('une adresse ajoutée qui mène à une fiche effacée vide aussi le nom de celle-ci', function () {
+    reEtape('site:candidat:zz-efface', 'prospect', 'en_attente', 1, ['empreintes' => [reEmpreinte('zz.vieille')]])->assertOk();
+    DB::table('reseau_apporteurs')->update(['efface_le' => now()]);
+    reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 1, ['nom' => 'ZZFICTIF', 'empreintes' => [reEmpreinte('zz.neuve')]])->assertOk();
+    reEtape(RE_CANDIDAT, 'rendez_vous', 'en_attente', 2, ['empreintes' => [reEmpreinte('zz.vieille')]])->assertOk();
+    $l = DB::table('reseau_apporteurs')->where('reference_externe', RE_CANDIDAT)->first();
+    expect([$l->nom, $l->etape])->toBe([null, 'rendez_vous'])->and($l->efface_le)->not->toBeNull();
+});
 
 test('deux messages qui se croisent sont mis en file : le verrou est pris avant toute lecture d’une fiche', function () {
     $vues = [];
@@ -205,11 +271,16 @@ test('type inconnu : accepté tant que le statut est « en_attente », refusé a
 });
 
 test('prénom et nom : clé absente ne change rien, null vide', function () {
-    reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 1, ['prenom' => 'Zzalex', 'nom' => 'ZZFICTIF'])->assertExactJson(['ok' => true, 'resultat' => 'cree', 'pris_en_compte' => ['etape', 'nom']]);
+    reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 1, ['prenom' => 'Zzalex', 'nom' => 'ZZFICTIF', 'empreintes' => [reEmpreinte('zz.un')]])->assertExactJson(['ok' => true, 'resultat' => 'cree', 'pris_en_compte' => ['etape', 'nom', 'empreintes']]);
     reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 2)->assertJsonPath('pris_en_compte', ['etape']);
     expect([reLignes()[0]->prenom, reLignes()[0]->nom])->toBe(['Zzalex', 'ZZFICTIF']);
     reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 3, ['prenom' => null])->assertOk();
     expect([reLignes()[0]->prenom, reLignes()[0]->nom])->toBe([null, 'ZZFICTIF']);
+});
+
+test('la réponse dit aussi la date d’étape et la référence remplacée', function () {
+    reEtape(RE_APPORTEUR, 'contrat_envoye', 'en_attente', 1, ['etape_le' => '2026-12-01', 'remplace_ref' => RE_CANDIDAT, 'nom' => 'ZZFICTIF', 'empreintes' => [reEmpreinte('zz.un')]])
+        ->assertJsonPath('pris_en_compte', ['etape', 'etape_le', 'nom', 'empreintes', 'remplace_ref']);
 });
 
 test('empreintes : elles s’ajoutent et ne se retirent jamais', function () {
@@ -230,10 +301,6 @@ test('corps refusé en 422, rien n’est écrit', function (array $plus) {
     'empreinte en majuscules' => [['empreintes' => [str_repeat('A', 64)]]],
     'six empreintes' => [['empreintes' => array_map(fn (int $i): string => hash('sha256', "zz{$i}"), range(1, 6))]],
     'empreintes nommées' => [['empreintes' => ['une' => str_repeat('a', 64)]]],
-    'adresse dans le nom' => [['nom' => 'zz.un@example.test']],
-    'téléphone dans le nom' => [['nom' => 'ZZ 01 00 00 00 01']],
-    'nom trop long' => [['nom' => str_repeat('z', 101)]],
-    'nom en tableau' => [['prenom' => ['Zz']]],
     'remplace elle-même' => [['remplace_ref' => RE_CANDIDAT]],
     'référence remplacée mal formée' => [['remplace_ref' => 'zz un@']],
     'date d’étape impossible' => [['etape_le' => '2026-02-31']],
@@ -261,16 +328,18 @@ test('journaux : ni nom ni empreinte, même quand la base tombe en panne', funct
     // Une vraie erreur SQL recopie les valeurs liées dans son message : il ne doit aller nulle part.
     DB::statement('ALTER TABLE reseau_apporteurs ADD CONSTRAINT zz_panne CHECK (nom IS DISTINCT FROM \'ZZPANNE\') NOT VALID');
     reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 6, ['nom' => 'ZZPANNE', 'empreintes' => [reEmpreinte('zz.deux')]])->assertStatus(500)->assertJsonPath('erreur', 'panne_interne')->assertDontSee('ZZPANNE');
-    $journal->shouldHaveReceived('error')->once()->withArgs(fn (string $m, array $c = []): bool => ! str_contains($m . json_encode($c), 'ZZPANNE') && ! str_contains($m . json_encode($c), reEmpreinte('zz.deux')));
+    $fuite = fn (string $m, array $c = []): bool => str_contains($m . json_encode($c), 'ZZPANNE') || str_contains($m . json_encode($c), reEmpreinte('zz.deux'));
+    $journal->shouldHaveReceived('error')->withArgs(fn (string $m): bool => str_contains($m, 'reseau-apporteur-synchro en erreur'));
+    $journal->shouldNotHaveReceived('error', $fuite);
 });
 
 test('la base refuse elle-même une adresse en clair, un couple incohérent et un type vide sous contrat', function (array $valeurs) {
     $ws = (string) DB::table('workspaces')->where('slug', 'reseau-apporteurs')->value('id');
     WorkspaceContext::run($ws, fn () => expect(fn () => DB::transaction(fn () => DB::table('reseau_apporteurs')->insert($valeurs + ['workspace_id' => $ws, 'reference_externe' => 'zz-base-0001', 'type' => 'societe'])))->toThrow(QueryException::class));
-})->with([[['empreintes' => '{zz.un@example.test}']], [['etape' => 'actif', 'statut' => 'en_attente']], [['type' => null, 'statut' => 'actif']]]);
+})->with([[['empreintes' => '{zz.un@example.test}']], [['etape' => 'actif', 'statut' => 'en_attente']], [['type' => null, 'statut' => 'actif']], [['nom' => 'ZZ SANS EMPREINTE']]]);
 
 test('la migration se rejoue sans rien changer', function () {
-    reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 1, ['nom' => 'ZZFICTIF'])->assertOk();
+    reEtape(RE_CANDIDAT, 'prospect', 'en_attente', 1, ['nom' => 'ZZFICTIF', 'empreintes' => [reEmpreinte('zz.un')]])->assertOk();
     $avant = reLignes();
     (require database_path('migrations/2026_12_28_000901_reseau_apporteurs_etapes.php'))->up();
     expect(reLignes())->toEqual($avant);

@@ -25,7 +25,7 @@ Une clé du site n'ouvre que les routes nommées dans `CRM_PARTNERS_SITE_ROUTES`
 | 401 | clé, signature, horloge, route non ouverte, ou copie exacte d'une requête déjà reçue | corriger le réglage ; signer de nouveau avec un horodatage neuf |
 | 404 | canal éteint (`CRM_PARTNERS_MODE=off`) | attendre |
 | 409 `cle_reutilisee` | même clé, corps différent | défaut côté site |
-| 409 `reference_deja_prise` | § 2 seulement : la nouvelle référence désigne déjà quelqu'un ; rien n'est écrit ni mémorisé | ne pas insister ; un humain regarde |
+| 409 `reference_deja_prise` | § 2 seulement : remplacement impossible ; rien n'est écrit ni mémorisé | ne pas insister ; un humain regarde |
 | 422 `corps_invalide` | corps refusé, tout champ inconnu compris (sauf § 6 bis : `cle_inconnue`) | défaut côté site |
 | 422 `cle_inconnue`, `attestation_absente`, `hors_perimetre` | § 6 bis seulement : champ inconnu ; `attestation_art13` absente ou fausse ; personne transmise avec un média | défaut côté site |
 | 422 `apporteur_inconnu`, `apporteur_inactif`, `declaration_inconnue` | rien n'est écrit **ni mémorisé** | la même clé peut repasser plus tard |
@@ -82,8 +82,8 @@ Tout est facultatif : le message ci-dessus reste accepté et reçoit la même r�
 |---|---|
 | `etape` | une des huit étapes ci-dessous, cohérente avec `statut`, sinon 422 |
 | `etape_le` | date de l'étape, `AAAA-MM-JJ`, seulement avec `etape` |
-| `remplace_ref` | l'ancienne référence de la même personne, même format que `reference_externe` (8 à 128 signes `A-Z a-z 0-9 _ : -`) |
-| `prenom`, `nom` | 100 signes au plus, sans « @ » ni suite de six chiffres ; **clé absente : rien ne change ; `null` : à vider** |
+| `remplace_ref` | l'ancienne référence de la même personne : `site:candidat:<identifiant>`, 128 signes au plus (`A-Z a-z 0-9 _ : -`) ; toute autre référence ne se remplace pas : 409 |
+| `prenom`, `nom` | 100 signes au plus : lettres, accents, espace, apostrophe, point, tiret ; **clé absente : rien ne change ; `null` : à vider** |
 | `empreintes` | 5 au plus par message : sha256 (64 signes hexadécimaux, minuscules) de l'adresse sans espace autour et en minuscules, comme `email_hash` (§ 7) |
 
 | `etape` | `statut` |
@@ -94,13 +94,21 @@ Tout est facultatif : le message ci-dessus reste accepté et reçoit la même r�
 
 - **`type`** peut manquer tant que `statut` vaut `en_attente`. Un type déjà connu n'est jamais effacé.
 - **Ordre** : `emis_le` décide. Un message plus ancien ne change ni l'étape ni le nom ; un retour en arrière est permis s'il est plus récent.
+- **Toujours envoyer `empreintes` avec `prenom` et `nom`.** Une fiche sans aucune empreinte ne reçoit pas de nom : il est ignoré, le reste du message est pris.
+  `null` reste accepté sans empreinte.
+- **Nom mal formé** : ignoré, l'autre champ aussi, et un écart est noté sans la valeur. L'étape et le statut avancent quand même.
 - **Empreintes** : elles s'ajoutent et ne se retirent jamais, même venues d'un message en retard. Une ancienne adresse reste bloquée.
 - **`remplace_ref`** garde la même ligne avec la nouvelle référence. Un prospect porte une référence opaque, `site:candidat:<identifiant>`. Le site peut
   répéter le champ dans les messages suivants : c'est sans effet. Un message en retard sous l'ancienne référence rend `ignore` et ne crée pas de ligne ; s'il
   est plus récent que la fiche, un écart est noté : après un remplacement, seule la nouvelle référence compte.
-- **409 `reference_deja_prise`** : la nouvelle référence a déjà sa ligne sans que ce remplacement ait été fait, ou l'ancienne a été remplacée par une autre.
+- **Ancienne référence inconnue du CRM** : rien à fusionner, le message est traité normalement, que la nouvelle ait déjà sa ligne ou non.
+- **Remplacements en chaîne** reçus dans le désordre : un écart est noté. Les envoyer dans l'ordre.
+- **409 `reference_deja_prise`** : l'ancienne et la nouvelle ont chacune leur ligne, l'ancienne a été remplacée par une autre, ou ce n'est pas un candidat.
   Rien n'est écrit ni mémorisé, rien n'est fusionné, un écart est noté : un humain regarde.
-- **Personne effacée** (art. 17) : son nom ne revient pas, même renvoyé ; l'étape et les empreintes continuent d'être prises.
+- **Personne effacée** (art. 17) : son nom ne revient pas, même renvoyé. Toute fiche qui partage une de ses adresses perd aussi le sien. L'étape et les
+  empreintes continuent d'être prises.
+- **Adresse partagée** par des fiches de noms différents, ou dont une est sans nom : un effacement arrête la prospection mais ne vide aucun nom tout seul, et un
+  humain regarde. D'ici là, ces noms ne changent plus ; le site peut les vider avec `null`.
 
 <!-- exemple: prospect-etape reseau-apporteur-synchro -->
 ```json
@@ -114,12 +122,12 @@ Tout est facultatif : le message ci-dessus reste accepté et reçoit la même r�
 }
 ```
 
-Dès qu'un message porte un de ces champs, la réponse dit ce qui a été pris, jamais une valeur : `pris_en_compte` contient `etape`, `nom` (prénom ou nom) et
-`empreintes`, ou rien.
+Dès qu'un message porte un de ces champs, la réponse dit ce qui a été pris, jamais une valeur : `pris_en_compte` contient `etape`, `etape_le`,
+`nom` (prénom ou nom), `empreintes` et `remplace_ref`, ou rien.
 
 <!-- exemple: reponse-etape reseau-apporteur-synchro -->
 ```json
-{ "ok": true, "resultat": "cree", "pris_en_compte": ["etape", "empreintes"] }
+{ "ok": true, "resultat": "cree", "pris_en_compte": ["etape", "etape_le", "empreintes"] }
 ```
 
 ## 3. `reseau-apporteur-indicateurs` — ventes et cooptations

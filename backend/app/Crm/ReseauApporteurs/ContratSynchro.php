@@ -30,8 +30,12 @@ final class ContratSynchro
 
     public const EMPREINTES_MAX = 5;
 
+    /** Seule une référence de candidat se remplace : un apporteur sous contrat garde la sienne. */
+    public const PREFIXE_CANDIDAT = 'site:candidat:';
+
     /**
-     * Le message validé, sous les noms du CRM. Une clé absente du message est absente ici ; `emis_le` est rendu en UTC.
+     * Le message validé, sous les noms du CRM. Le prénom et le nom ne sont pas jugés ici : refusés, ils n'arrêtent pas le message ({@see NomApporteurReseau}).
+     * Une clé absente du message est absente ici ; `emis_le` est rendu en UTC.
      *
      * @param  array<mixed>  $recu
      * @return array<string, mixed>|null null : corps refusé
@@ -57,8 +61,6 @@ final class ContratSynchro
             $c['remplace_ref'] => ['nullable', 'string', self::REFERENCE, 'different:reference_externe'],
             $c['empreintes'] => ['nullable', 'array', 'list', 'max:' . self::EMPREINTES_MAX],
             $c['empreintes'] . '.*' => ['required', 'string', 'regex:/^[0-9a-f]{64}$/D'],
-            $c['prenom'] => NomApporteurReseau::REGLES,
-            $c['nom'] => NomApporteurReseau::REGLES,
         ];
         if (Validator::make($recu, $regles)->fails()) {
             return null;
@@ -106,7 +108,7 @@ final class ContratSynchro
         [$resultat, $champs] = explode(':', (string) $resume, 2) + [1 => null];
 
         return ['ok' => true, 'resultat' => $resultat]
-            + ($champs === null ? [] : [self::CHAMPS['pris_en_compte'] => $champs === '' ? [] : explode(',', $champs)]);
+            + ($champs === null ? [] : [self::CHAMPS['pris_en_compte'] => $champs === '' ? [] : array_map(static fn (string $c): string => self::CHAMPS[$c], explode(',', $champs))]);
     }
 
     /** Une date impossible (2026-02-31) est refusée : la date relue au format Y-m-d doit être identique au texte reçu.

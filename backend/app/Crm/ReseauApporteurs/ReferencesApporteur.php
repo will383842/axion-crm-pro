@@ -18,6 +18,14 @@ final class ReferencesApporteur
         DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['reseau_apporteurs.reception|' . $espace]);
     }
 
+    /** L'identifiant de la fiche qui porte aujourd'hui cette référence. */
+    public static function courante(string $espace, string $reference): ?string
+    {
+        $id = DB::table('reseau_apporteurs')->where('workspace_id', $espace)->where('reference_externe', $reference)->value('id');
+
+        return is_string($id) ? $id : null;
+    }
+
     /** La fiche dont cette référence a été remplacée ; null si la référence est courante ou inconnue. */
     public static function remplacee(string $espace, string $reference): ?stdClass
     {
@@ -25,7 +33,8 @@ final class ReferencesApporteur
     }
 
     /**
-     * Donne la nouvelle référence à la fiche de l'ancienne. L'ancienne inconnue : rien à renommer, {@see self::retenir()} la gardera.
+     * Donne la nouvelle référence à la fiche de l'ancienne. L'ancienne inconnue : rien à renommer ni à fusionner, le message suit son cours et
+     * {@see self::retenir()} la gardera.
      *
      * @return bool vrai si la fiche vient de changer de référence
      *
@@ -33,10 +42,16 @@ final class ReferencesApporteur
      */
     public static function remplacer(string $espace, string $nouvelle, string $ancienne): bool
     {
-        $nouvelleFiche = DB::selectOne('SELECT id FROM reseau_apporteurs WHERE workspace_id = ? AND reference_externe = ?', [$espace, $nouvelle]);
+        if (! str_starts_with($ancienne, ContratSynchro::PREFIXE_CANDIDAT)) {
+            throw new ReferenceDejaPrise;
+        }
+        $nouvelleFiche = self::courante($espace, $nouvelle);
         $dejaPar = self::remplacee($espace, $ancienne);
-        if ($nouvelleFiche !== null || $dejaPar !== null) {
-            return $nouvelleFiche?->id === $dejaPar?->id ? false : throw new ReferenceDejaPrise; // égales : remplacement déjà fait
+        if ($dejaPar !== null) {
+            return $dejaPar->id === $nouvelleFiche ? false : throw new ReferenceDejaPrise; // déjà fait, ou fait par une autre
+        }
+        if ($nouvelleFiche !== null) {
+            return self::courante($espace, $ancienne) === null ? false : throw new ReferenceDejaPrise; // deux fiches : jamais de fusion
         }
 
         return DB::update(

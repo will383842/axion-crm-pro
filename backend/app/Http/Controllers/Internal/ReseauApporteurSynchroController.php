@@ -86,6 +86,7 @@ class ReseauApporteurSynchroController extends Controller
         ReferencesApporteur::verrouiller($espace);
         $reference = (string) $message['reference_externe'];
         $empreintes = $message['empreintes'] ?? [];
+        $ancienne = $message['remplace_ref'] ?? null;
 
         // Référence déjà remplacée : la personne a une fiche plus avancée. Seules ses adresses à bloquer sont prises.
         $fiche = ReferencesApporteur::remplacee($espace, $reference);
@@ -94,25 +95,39 @@ class ReseauApporteurSynchroController extends Controller
                 $this->ecarts->noter($espace, EcartsReseauApporteur::REFERENCE_REMPLACEE, $reference, 'reference');
             }
 
-            return ContratSynchro::resume($message, 'ignore', ReferencesApporteur::bloquer($espace, $fiche->id, $empreintes) ? ['empreintes'] : []);
+            // Remplacements en chaîne arrivés dans le désordre : une troisième référence, que rien ne relie à cette fiche. Un humain regarde.
+            if ($ancienne !== null && ReferencesApporteur::remplacee($espace, $ancienne)?->id !== $fiche->id) {
+                $this->ecarts->noter($espace, EcartsReseauApporteur::REFERENCE_REMPLACEE, $reference, 'remplace_ref', $ancienne);
+            }
+            $bloquees = ReferencesApporteur::bloquer($espace, $fiche->id, $empreintes);
+            NomApporteurReseau::taire($espace, $fiche->id);
+
+            return ContratSynchro::resume($message, 'ignore', $bloquees ? ['empreintes'] : []);
         }
 
-        $ancienne = $message['remplace_ref'] ?? null;
         $renommee = $ancienne !== null && ReferencesApporteur::remplacer($espace, $reference, $ancienne);
         $ligne = $this->ecrire($espace, $message);
         if ($ligne === null) {
             $this->noterEcarts($espace, $message);
         }
 
-        $id = (string) DB::table('reseau_apporteurs')->where('workspace_id', $espace)->where('reference_externe', $reference)->value('id');
+        $id = (string) ReferencesApporteur::courante($espace, $reference);
         if ($ancienne !== null) {
             ReferencesApporteur::retenir($espace, $id, $ancienne);
         }
-        $bloquees = ReferencesApporteur::bloquer($espace, $id, $empreintes); // avant le nom : elles disent si la personne a été effacée
+        // Dans cet ordre : les empreintes disent si la personne a été effacée, et alors son nom ne revient pas.
+        $bloquees = ReferencesApporteur::bloquer($espace, $id, $empreintes);
+        NomApporteurReseau::taire($espace, $id);
+        $nom = $ligne === null ? ['pris' => false, 'refuses' => []] : NomApporteurReseau::appliquer($espace, $id, $message);
+        foreach ($nom['refuses'] as $champ) {
+            $this->ecarts->noter($espace, EcartsReseauApporteur::NOM_REFUSE, $reference, $champ);
+        }
         $pris = array_keys(array_filter([
             'etape' => $ligne !== null && isset($message['etape']),
-            'nom' => $ligne !== null && NomApporteurReseau::appliquer($espace, $id, $message),
+            'etape_le' => $ligne !== null && isset($message['etape_le']),
+            'nom' => $nom['pris'],
             'empreintes' => $bloquees,
+            'remplace_ref' => $ancienne !== null,
         ]));
 
         return ContratSynchro::resume($message, match (true) {

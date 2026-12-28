@@ -3,6 +3,7 @@
 namespace App\Crm\Emails;
 
 use App\Crm\Opposition\FormesAdresse;
+use App\Crm\Opposition\PorteursAdresse;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -68,10 +69,11 @@ final class AdresseConstruite
         if ($email === null || trim($email) === '') {
             return null;
         }
-        $connue = DB::selectOne(
-            'SELECT 1 AS oui FROM contacts c WHERE c.workspace_id = ? AND c.email = ?::citext AND ' . self::jamaisLueSql('c') . ' LIMIT 1',
-            [$workspaceId, trim($email)],
-        );
+        // `c.email = ?::citext` lirait tous les contacts de l'espace sous la sécurité par ligne : {@see PorteursAdresse}.
+        $connue = PorteursAdresse::dansLEspace($workspaceId, static fn (): ?object => DB::selectOne(
+            'SELECT 1 AS oui FROM contacts c WHERE c.workspace_id = ? AND ' . PorteursAdresse::SQL . ' AND ' . self::jamaisLueSql('c') . ' LIMIT 1',
+            [$workspaceId, ...PorteursAdresse::liaisons($workspaceId, [trim($email)])],
+        ));
 
         if ($connue === null) {
             $connue = DB::selectOne(

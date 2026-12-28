@@ -23,6 +23,7 @@ import { P, useMesPermissions } from '@/lib/permissions';
 import { ConfirmerDeconnexion } from '@/features/auth/sessions/ConfirmerDeconnexion';
 import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 import { toast } from 'sonner';
+import { ConnexionsCompte } from './ConnexionsCompte';
 
 interface UserRow {
   id: string;
@@ -154,6 +155,7 @@ export function UsersPage() {
   const [aFermer, setAFermer] = useState<UserRow | null>(null);
   // L8-08 — déconnecter partout : le serveur protège le propriétaire (403) ; ici on n'offre pas le geste.
   const [aDeconnecter, setADeconnecter] = useState<UserRow | null>(null);
+  const [aConsulter, setAConsulter] = useState<UserRow | null>(null);
   const peutGerer = useMesPermissions().a(P.gererUtilisateurs);
   // Règle du serveur (`UserPolicy`) : un compte propriétaire, et le rôle « Propriétaire », sont réservés au propriétaire.
   // Rôles non lus : on ne retire rien sur une supposition, le serveur tranche.
@@ -398,6 +400,17 @@ export function UsersPage() {
           >
             Fermer le compte
           </Button>
+          {peutGerer ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="max-md:h-11"
+              aria-label={`Connexions de ${u.name}`}
+              onClick={() => setAConsulter(u)}
+            >
+              Connexions
+            </Button>
+          ) : null}
           {peutGerer && (suisProprietaire || !(u.roles ?? []).includes('owner')) ? (
             <Button
               variant="secondary"
@@ -649,6 +662,8 @@ export function UsersPage() {
         )}
         {changement.avis}
       </Modal>
+
+      {aConsulter !== null ? <ConnexionsCompte compte={aConsulter} onClose={() => setAConsulter(null)} /> : null}
 
       {aDeconnecter !== null ? (
         <ConfirmerDeconnexion

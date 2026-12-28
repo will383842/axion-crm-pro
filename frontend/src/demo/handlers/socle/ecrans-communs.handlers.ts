@@ -298,6 +298,10 @@ export const handlers: HttpHandler[] = [
     await delai();
     return HttpResponse.json({ fermees: 1 });
   }),
+  http.get(api('/users/:id/connexions'), async () => {
+    await delai();
+    return HttpResponse.json({ data: [{ id: 1, le: ilYa(1, 9, 15), methode: 'mot_de_passe', appareil: 'Chrome sur Windows' }] });
+  }),
   http.post(api('/users/:id/sessions/fermer'), async () => {
     await delai();
     return HttpResponse.json({ fermees: 1 });

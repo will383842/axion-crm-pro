@@ -2,7 +2,8 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Button, Input, Modal } from '@/components/ui';
+import { Button, Input, Modal, useAvantDePerdre, useFermetureRetenue } from '@/components/ui';
+import { useUneFois } from '@/hooks/useUneFois';
 import { api, messageApiLisible } from '@/lib/api';
 
 const CHAMPS = [
@@ -19,10 +20,11 @@ const saisieDe = (c: ContactPresse | undefined): Record<Cle, string> => ({
   role: c?.role ?? '', beat: c?.beat ?? '', linkedin_url: '',
 });
 
-export function FormulaireContactPresse({ contact }: { contact?: ContactPresse }) {
-  const [ouvert, setOuvert] = useState(false);
+/** Montée à l’ouverture seulement : une saisie abandonnée ne revient pas. */
+function FenetreContact({ contact, onFermer }: { contact: ContactPresse | undefined; onFermer: () => void }) {
   const [saisie, setSaisie] = useState(() => saisieDe(contact));
   const client = useQueryClient();
+  const uneFois = useUneFois();
   const envoi = useMutation({
     mutationFn: async (force: boolean) => {
       // Seuls les champs changés partent : une coordonnée masquée ou inchangée n'est jamais réécrite.
@@ -33,31 +35,32 @@ export function FormulaireContactPresse({ contact }: { contact?: ContactPresse }
     },
     onSuccess: () => {
       toast.success(contact === undefined ? 'Journaliste ajouté' : 'Fiche modifiée');
-      setOuvert(false);
+      onFermer();
       void client.invalidateQueries({ queryKey: ['journalists'] });
       if (contact !== undefined) void client.invalidateQueries({ queryKey: ['journalist', String(contact.id)] });
     },
+    onSettled: () => { uneFois.liberer(); },
   });
   const doublon = (envoi.error as { response?: { data?: { error?: string } } } | null)?.response?.data?.error === 'doublon_probable';
   const complet = saisie.first_name.trim() !== '' || saisie.last_name.trim() !== '';
 
+  const depart = saisieDe(contact);
+  const aPerdre = useAvantDePerdre(CHAMPS.some(([cle]) => saisie[cle] !== depart[cle]));
+  const retenue = useFermetureRetenue(envoi.isPending, aPerdre.garder(onFermer), envoi.isPaused);
+
   return (
-    <>
-      <Button droit={contact === undefined ? 'creer' : 'modifier'} variant="secondary" onClick={() => { setSaisie(saisieDe(contact)); envoi.reset(); setOuvert(true); }}>
-        {contact === undefined ? 'Ajouter' : 'Modifier'}
-      </Button>
       <Modal
-        open={ouvert}
-        onClose={() => setOuvert(false)}
+        open
+        onClose={retenue.fermer}
         title={contact === undefined ? 'Ajouter un journaliste' : 'Modifier la fiche'}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setOuvert(false)}>Annuler</Button>
-            <Button loading={envoi.isPending} disabled={!complet} onClick={() => envoi.mutate(doublon)}>{doublon ? 'Créer quand même' : 'Enregistrer'}</Button>
+            <Button variant="secondary" onClick={retenue.fermer}>Annuler</Button>
+            <Button loading={envoi.isPending} disabled={!complet} onClick={() => uneFois.lancer(() => envoi.mutate(doublon))}>{doublon ? 'Créer quand même' : 'Enregistrer'}</Button>
           </>
         }
       >
-        <div className="space-y-3">
+        <fieldset disabled={envoi.isPending} className="min-w-0 space-y-3">
           {CHAMPS.map(([cle, nom, max]) => (
             <label key={cle} className="block text-sm font-medium text-slate-700 dark:text-slate-200">
               {nom}
@@ -65,8 +68,20 @@ export function FormulaireContactPresse({ contact }: { contact?: ContactPresse }
             </label>
           ))}
           {envoi.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(envoi.error) ?? 'Enregistrement impossible.'}</p> : null}
-        </div>
+        </fieldset>
+        {retenue.avis}
       </Modal>
+  );
+}
+
+export function FormulaireContactPresse({ contact }: { contact?: ContactPresse }) {
+  const [ouvert, setOuvert] = useState(false);
+  return (
+    <>
+      <Button droit={contact === undefined ? 'creer' : 'modifier'} variant="secondary" onClick={() => setOuvert(true)}>
+        {contact === undefined ? 'Ajouter' : 'Modifier'}
+      </Button>
+      {ouvert ? <FenetreContact contact={contact} onFermer={() => setOuvert(false)} /> : null}
     </>
   );
 }

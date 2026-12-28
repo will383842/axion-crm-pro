@@ -21,7 +21,10 @@ import {
   type StatusTone,
   cn,
   TableScroll,
+  useAvantDePerdre,
+  useFermetureRetenue,
 } from '@/components/ui';
+import { useUneFois } from '@/hooks/useUneFois';
 import { api, messageApiLisible } from '@/lib/api';
 import { refuserDegrade } from '@/lib/lecture';
 
@@ -71,35 +74,38 @@ function supervision(e: AiActEntry): string {
 const VIDE = { system_name: '', purpose: '', risk_class: 'minimal' as RiskClass, provider: '', model: '' };
 const CHAMPS = [['system_name', 'Nom de l’outil'], ['purpose', 'À quoi il sert'], ['provider', 'Fournisseur (facultatif)'], ['model', 'Modèle (facultatif)']] as const;
 
-function AjouterOutil() {
-  const [ouvert, setOuvert] = useState(false);
+/** Montée à l’ouverture seulement : une saisie abandonnée ne revient pas. */
+function FenetreAjoutOutil({ onFermer }: { onFermer: () => void }) {
   const [saisie, setSaisie] = useState(VIDE);
   const client = useQueryClient();
+  const uneFois = useUneFois();
   const ajout = useMutation({
     mutationFn: async () => (await api.post<{ data: { id: number } }>('/ai-act/register', saisie)).data,
     onSuccess: () => {
       toast.success('Outil ajouté au registre');
-      setOuvert(false);
+      onFermer();
       void client.invalidateQueries({ queryKey: ['ai-act-register'] });
     },
+    onSettled: () => { uneFois.liberer(); },
   });
   const complet = saisie.system_name.trim() !== '' && saisie.purpose.trim() !== '';
 
+  const aPerdre = useAvantDePerdre((Object.keys(VIDE) as (keyof typeof VIDE)[]).some((cle) => saisie[cle] !== VIDE[cle]));
+  const retenue = useFermetureRetenue(ajout.isPending, aPerdre.garder(onFermer), ajout.isPaused);
+
   return (
-    <>
-      <Button droit="traiterRgpd" onClick={() => { setSaisie(VIDE); ajout.reset(); setOuvert(true); }}>Ajouter une entrée</Button>
       <Modal
-        open={ouvert}
-        onClose={() => setOuvert(false)}
+        open
+        onClose={retenue.fermer}
         title="Ajouter un outil d’IA"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setOuvert(false)}>Annuler</Button>
-            <Button loading={ajout.isPending} disabled={!complet} onClick={() => ajout.mutate()}>Ajouter</Button>
+            <Button variant="secondary" onClick={retenue.fermer}>Annuler</Button>
+            <Button loading={ajout.isPending} disabled={!complet} onClick={() => uneFois.lancer(() => ajout.mutate())}>Ajouter</Button>
           </>
         }
       >
-        <div className="space-y-3">
+        <fieldset disabled={ajout.isPending} className="min-w-0 space-y-3">
           {CHAMPS.map(([cle, nom]) => (
             <label key={cle} className="block text-sm font-medium text-slate-700 dark:text-slate-200">
               {nom}
@@ -117,8 +123,18 @@ function AjouterOutil() {
             </select>
           </label>
           {ajout.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(ajout.error) ?? 'Ajout impossible.'}</p> : null}
-        </div>
+        </fieldset>
+        {retenue.avis}
       </Modal>
+  );
+}
+
+function AjouterOutil() {
+  const [ouvert, setOuvert] = useState(false);
+  return (
+    <>
+      <Button droit="traiterRgpd" onClick={() => setOuvert(true)}>Ajouter une entrée</Button>
+      {ouvert ? <FenetreAjoutOutil onFermer={() => setOuvert(false)} /> : null}
     </>
   );
 }

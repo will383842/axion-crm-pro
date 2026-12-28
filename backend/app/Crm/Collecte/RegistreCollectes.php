@@ -208,6 +208,7 @@ final class RegistreCollectes
         'crm:compte:double-auth' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:mesure:couverture-contacts' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:doublons-personnes' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:cache:vider-au-deploiement' => 'entretien du cache au déploiement : aucune lecture de source tierce',
         'crm:doublons:detecter' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:doublons:fusionner' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:droits:verifier' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',

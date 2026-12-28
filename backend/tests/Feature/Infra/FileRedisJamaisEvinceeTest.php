@@ -1,5 +1,9 @@
 <?php
 
+use Tests\TestCase;
+
+uses(TestCase::class);
+
 /**
  * Le même Redis porte le cache et les files. Une tâche en attente n'a pas de durée de vie : une politique `allkeys-*` peut l'effacer quand la mémoire est
  * pleine, sans erreur ni alerte. `volatile-*` n'écarte que les clés à durée limitée. Lit ce que le dépôt prescrit, pas le conteneur qui tourne.

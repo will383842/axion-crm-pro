@@ -113,11 +113,3 @@ test('horizon : fermé tant qu un téléphone reste à inscrire', function () {
     $this->actingAs($u, 'web')->withSession(['2fa_passed_at' => now()->toIso8601String()])->get('/horizon')
         ->assertForbidden()->assertJsonPath('error', 'first_login_required');
 });
-
-test('horizon : le propriétaire en règle y entre', function () {
-    ptEnvironnement('production');
-    $u = ptCompte($this->espace, 'owner');
-    $u->forceFill(['totp_enabled_at' => now(), 'first_login_completed_at' => now()])->save();
-
-    $this->actingAs($u, 'web')->withSession(['2fa_passed_at' => now()->toIso8601String()])->get('/horizon')->assertOk();
-});

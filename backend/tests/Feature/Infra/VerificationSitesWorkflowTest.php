@@ -119,6 +119,14 @@ it('refuse le recalcul pendant une vérification lancée d\'ici', function (): v
     expect($r['code'])->not->toBe(0)->and($r['appels'])->not->toContain('exec -d');
 });
 
+it('le recalcul réel reprend un passage interrompu, l\'essai à blanc non', function (): void {
+    $reel = vsLancer(['COMMANDE' => 'joignabilite', 'CONFIRMATION' => 'OUI'], 'case "$*" in *"kill -0"*) echo 1;; esac');
+    $blanc = vsLancer(['COMMANDE' => 'joignabilite']);
+
+    expect($reel['appels'])->toMatch('/crm:joignabilite:calculer --compteurs-seulement --reprendre/')
+        ->and($blanc['appels'])->toContain('--dry-run')->not->toContain('--reprendre');
+});
+
 it('ne montre jamais un nom, une adresse, un chemin ni un message brut', function (bool $echec): void {
     $bruit = 'printf "%s\n" "| fiches lues | 200 |" "| ZZ SECRET SARL | zz-secret.test |" "Curseur : fiche 5 → fiche 9." "/opt/zz/secret.php"'
         . ' "SQLSTATE[1] mail=inventee@example.test"' . ($echec ? '; return 7' : '');

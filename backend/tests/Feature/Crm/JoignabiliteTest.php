@@ -17,6 +17,7 @@ use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Taxonomy;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Audit\AuditHashChain;
 use App\Support\EligibiliteCampagne;
 use App\Support\ListeSuppression;
 use Database\Seeders\PermissionsAndRolesSeeder;
@@ -24,6 +25,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\Support\ResolveurDnsSimule;
@@ -159,6 +161,70 @@ test('l essai a blanc n ecrit rien ; le passage reel est idempotent et reprenabl
         ->and($n($blanc['sortie'], 'entreprises_a_modifier'))->toBe(DB::table('companies')->whereNull('deleted_at')->count())
         ->and($n($relance['sortie'], 'entreprises_a_modifier'))->toBe(0)
         ->and($n($relance['sortie'], 'personnes_a_modifier'))->toBe(0);
+});
+
+/** Les `$fois` prochains lots butent sur un vrai refus de verrou de PostgreSQL. */
+function jgVerrous(int $fois, string $sqlstate = '55P03'): void
+{
+    $reste = $fois;
+    DB::listen(static function ($q) use (&$reste, $sqlstate): void {
+        $sql = strtolower($q->sql);
+        if ($reste > 0 && str_contains($sql, 'for update') && str_contains($sql, '"companies"')) {
+            $reste--;
+            DB::statement("DO $$ BEGIN RAISE EXCEPTION 'essai' USING ERRCODE = '{$sqlstate}'; END $$");
+        }
+    });
+}
+
+test('un lot refuse pour un verrou est rejoue, et le passage va au bout', function () {
+    Sleep::fake();
+    jgJeu($this->espace);
+    jgVerrous(2);
+
+    $r = jgCalculer($this->slug, ['--lot' => 1]);
+
+    expect($r['code'])->toBe(0)
+        ->and($r['sortie'])->toMatch('/lots_rejoues\s*\|\s*2\s*\|/')
+        ->and($r['sortie'])->toContain('Calcul terminé.')
+        ->and(DB::table('companies')->whereNull('deleted_at')->whereNull('joignabilite')->count())->toBe(0);
+    Sleep::assertSleptTimes(2);
+});
+
+test('un verrou qui ne se libere jamais, ou une autre erreur, arrete le passage', function (int $fois, string $sqlstate, int $pauses) {
+    Sleep::fake();
+    jgJeu($this->espace);
+    jgVerrous($fois, $sqlstate);
+
+    $r = jgCalculer($this->slug, ['--lot' => 1]);
+
+    expect($r['code'])->toBe(1)
+        ->and($r['sortie'])->toContain('SQLSTATE ' . $sqlstate)
+        ->and(DB::table('companies')->whereNotNull('joignabilite')->count())->toBe(0);
+    Sleep::assertSleptTimes($pauses);
+})->with(['verrou tenu' => [99, '55P03', 6], 'autre erreur' => [1, '22P02', 0]]);
+
+test('--reprendre repart du dernier lot d un passage interrompu, du debut apres un passage fini ou trop vieux', function () {
+    jgJeu($this->espace);
+    $lots = fn (): int => preg_match_all('/^\s+lot \d+ : ids/m', jgCalculer($this->slug, ['--lot' => 1, '--reprendre' => true])['sortie']);
+    $total = DB::table('companies')->where('workspace_id', $this->espace)->whereNull('deleted_at')->count();
+
+    jgCalculer($this->slug, ['--lot' => 1, '--max-lots' => 2]);
+    expect($lots())->toBe($total - 2)   // interrompu : la suite seulement
+        ->and($lots())->toBe($total);   // fini : du début
+
+    jgCalculer($this->slug, ['--lot' => 1, '--max-lots' => 2]);
+    // Coupé net : pas de ligne de fin, le dernier lot écrit fait foi (journal inaltérable : on ajoute la trace).
+    $ids = DB::table('companies')->where('workspace_id', $this->espace)->whereNull('deleted_at')->orderBy('id')->pluck('id');
+    app(AuditHashChain::class)->record([
+        'workspace_id' => $this->espace, 'user_id' => null, 'method' => 'JOIGNABILITE_LOT', 'status' => 200, 'ip' => null,
+        'path' => "artisan crm:joignabilite:calculer — ids {$ids[0]}-{$ids[2]}", 'user_agent' => 'cli essai', 'payload_hash' => hash('sha256', 'x'),
+    ]);
+    expect($lots())->toBe($total - 3);
+
+    jgCalculer($this->slug, ['--lot' => 1, '--max-lots' => 2]);
+    $this->travel(25)->hours();
+    expect($lots())->toBe($total)
+        ->and(jgCalculer($this->slug, ['--reprendre' => true, '--depuis-id' => 1])['code'])->toBe(1);
 });
 
 test('SIGTERM : le lot en cours est fini, puis la reprise est annoncée', function () {

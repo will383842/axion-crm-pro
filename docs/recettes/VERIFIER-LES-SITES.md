@@ -41,7 +41,9 @@ La vérification recalcule au fil de l'eau la joignabilité des fiches qu'elle v
 suit reste conseillé (il rattrape un recalcul en panne ou plafonné), mais n'est plus indispensable.
 Quand la vérification est finie : `commande` = `joignabilite`, d'abord sans confirmation (à blanc, au premier
 plan), puis avec `OUI` (détaché). `limite`, `segment` et `heure` n'ont pas d'effet sur le recalcul.
-S'il est coupé, le relancer : il reprend du début, sans réécrire ce qui n'a pas changé.
+Compter plusieurs heures sur toute la base. Un lot qui bute sur un verrou est rejoué seul (compteur
+`lots_rejoues`). S'il est coupé, le relancer avec `OUI` : il repart de son dernier lot s'il date de moins de
+24 heures, sinon du début, sans réécrire ce qui n'a pas changé.
 
 ## À ne pas lancer en même temps
 - un déploiement (il coupe le passage) ;

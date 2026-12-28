@@ -283,24 +283,31 @@ const MENU_D_AUJOURD_HUI: Readonly<Record<string, ReadonlyArray<readonly [string
   'ma-base': [
     ['/companies', 'Entreprises'],
     ['/contacts', 'Contacts'],
+    ['/prospects-apporteurs', 'Prospects apporteurs d’affaires'],
+    ['/audiences', 'Segments'],
     ['/listes', 'Listes'],
   ],
   presse: [
-    ['/media', 'Médias'],
+    ['/medias', 'Médias'],
     ['/journalists', 'Journalistes'],
     ['/presse/envois', 'Envois et retombées'],
+    ['/federations', 'Fédérations et ordres'],
     ['/evenements', 'Événements'],
   ],
   collecte: [
+    ['/collecte', 'Vue d’ensemble'],
     ['/collectes', 'Collectes d’entreprises'],
+    ['/collecte/passages', 'Passages'],
     ['/collecte/sites', 'Sites de commerciaux'],
   ],
   rapports: [['/coverage', 'Carte de France']],
   reglages: [
     ['/settings', 'Paramètres'],
+    ['/reglages/secteurs', 'Secteurs'],
     ['/users', 'Utilisateurs'],
     ['/tags', 'Étiquettes'],
     ['/rgpd/requests', 'Demandes RGPD'],
+    ['/rgpd/ai-act', 'Registre de l’IA'],
     ['/audit-logs', 'Journal des actions'],
     ['/admin/observability', 'État des serveurs du CRM'],
   ],
@@ -334,10 +341,12 @@ async function lireLeMenu(): Promise<{ rubriques: string[]; entrees: Record<stri
  * l'ancien en-tête : empreintes recalées sur le nouveau rendu (valeurs relevées). 24/12/2026 — recalées encore : le menu
  * dit désormais le NOM DE L'ÉCRAN (titre, menu, fil d'Ariane et onglet identiques, demandé) ; mêmes entrées, même ordre.
  * 27/12/2026 — en-tête seul recalé : le titre de page est masqué au téléphone quand la place manque, au lieu d'être
- * réduit à une lettre (son conteneur et ses classes changent, rien d'autre). Le principe est inchangé : tout
+ * réduit à une lettre (son conteneur et ses classes changent, rien d'autre).  28/12/2026 — menu recalé : entrées ajoutées (Vue d’ensemble, Passages, Fédérations,
+ * Segments, Prospects, Secteurs, Registre de l’IA…) et « Médias » mène à /medias (décision du responsable du projet).
+ * Le principe est inchangé : tout
  * changement du menu ou de l'en-tête sans Envoi fait rougir ce test et doit être écrit dans la PR.
  */
-const EMPREINTE_BARRE = '99ba8651fcb1cb45c5c0354b2be8ec0f25f5a42cb164567115807baf6df7084e';
+const EMPREINTE_BARRE = '553bd75bcb011c0ce402e02d60e81b2a26f59991157c9bb84e2d7d14fb4abfbe';
 const EMPREINTE_EN_TETE = '8f1b9c4ff4bc539fabdf757859333e0798ea05a251a4a23bbf711f5b434bd135';
 
 /** Le bloc de menu : la barre étroite et son panneau (le parent de la `nav` principale). */
@@ -387,7 +396,10 @@ const MENU_CONSOLE_OUVERTE: Readonly<Record<string, ReadonlyArray<readonly [stri
   'ma-base': [
     ['/companies', 'Entreprises'],
     ['/console/contacts', 'Contacts'],
+    ['/console/lettre-et-guide', 'Newsletter et guide'],
     ['/apporteurs', 'Apporteurs sous contrat'],
+    ['/prospects-apporteurs', 'Prospects apporteurs d’affaires'],
+    ['/audiences', 'Segments'],
     ['/listes', 'Listes'],
   ],
   affaires: [['/affaires', 'Affaires']],
@@ -397,7 +409,7 @@ const MENU_CONSOLE_OUVERTE: Readonly<Record<string, ReadonlyArray<readonly [stri
   ],
 };
 const RUBRIQUES_CONSOLE_OUVERTE = ['accueil', 'a-faire', 'ma-base', 'affaires', 'presse', 'collecte', 'rapports', 'reglages'];
-const EMPREINTE_BARRE_CONSOLE_OUVERTE = '1a312cf53f281a8960747b3fe3f789299b541936d9e8e92b87d7439db10133fc';
+const EMPREINTE_BARRE_CONSOLE_OUVERTE = '2eefdd4445ff03a4ad66d001b5e620946587a78786b55ecf532a0b848bc1dce0';
 
 describe('Sans Envoi, console ouverte — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
   it('mêmes rubriques, entrées et libellés ; même HTML du menu et de l’en-tête', async () => {

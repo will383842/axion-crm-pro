@@ -8,6 +8,7 @@
  * et sur un écran partagé.
  */
 import { useEffect } from 'react';
+import { useNomDuSysteme } from '@/features/collecte/useCollecte';
 import { libelleDeChemin, listeDeLaFiche } from './AutoBreadcrumbs';
 
 const APPLICATION = 'Axion CRM Pro';
@@ -31,7 +32,8 @@ export function titreOnglet(chemin: string): string {
 }
 
 export function useTitreOnglet(chemin: string): void {
+  const systeme = useNomDuSysteme(chemin);
   useEffect(() => {
-    document.title = titreOnglet(chemin);
-  }, [chemin]);
+    document.title = systeme === null ? titreOnglet(chemin) : `${systeme} · ${APPLICATION}`;
+  }, [chemin, systeme]);
 }

@@ -263,11 +263,15 @@ describe('V1-44 — fiche d’un site', () => {
     });
     const u = userEvent.setup();
     await u.click(await screen.findByRole('tab', { name: 'Réglages' }));
-    await u.click(screen.getByRole('button', { name: 'Archiver le site' }));
+    const archiver = async () => {
+      await u.click(screen.getByRole('button', { name: 'Archiver le site' }));
+      await u.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Archiver' }));
+    };
+    await archiver();
     expect(await screen.findByRole('alert')).toHaveTextContent(/archiv/i);
     echec = false;
     queryClient.setQueryData(['collecte-sites', { archives: false, terme: '', page: 1 }], { data: [], page: 1, limite: 25, total: 0 });
-    await u.click(screen.getByRole('button', { name: 'Archiver le site' }));
+    await archiver();
     await waitFor(() => expect(queryClient.getQueryState(['collecte-sites', { archives: false, terme: '', page: 1 }])?.isInvalidated).toBe(true));
   });
 

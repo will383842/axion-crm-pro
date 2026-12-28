@@ -1,25 +1,22 @@
 /** V1-43 — liste des sites de commerciaux. 5 états : chargement, vide, filtré vide, erreur, sans droit (403). */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Globe, Plus } from 'lucide-react';
 import { Button, EmptyState, Input, PageHeader, QueryErrorState, Skeleton, StatusPill } from '@/components/ui';
+import { useAntiRebond } from '@/hooks/useAntiRebond';
+import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
 import { AjouterSiteModal } from './AjouterSiteModal';
 import { TAILLE_PAGE, listerSites, useDroitsSites } from './api';
 import { LIBELLE_STATUT, formaterDate } from './types';
 
 export function SitesListePage() {
-  const [recherche, setRecherche] = useState('');
-  const [terme, setTerme] = useState('');
-  const [page, setPage] = useState(1);
-  const [archives, setArchives] = useState(false);
+  const { etat, page, filtrer, allerPage } = useEtatListe({ q: '', archives: '' }, { permis: { archives: ['', '1'] } });
+  const archives = etat.archives === '1';
   const [ouvert, setOuvert] = useState(false);
   const droits = useDroitsSites();
   // La recherche et les pages se font sur le serveur : le terme part après une courte pause de frappe.
-  useEffect(() => {
-    const t = setTimeout(() => { setTerme(recherche.trim()); setPage(1); }, 300);
-    return () => clearTimeout(t);
-  }, [recherche]);
+  const terme = useAntiRebond(etat.q.trim());
   const liste = useQuery({
     queryKey: ['collecte-sites', { archives, terme, page }],
     queryFn: () => listerSites(archives, terme, page),
@@ -29,6 +26,7 @@ export function SitesListePage() {
   const visibles = liste.data?.data ?? [];
   const total = liste.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / TAILLE_PAGE));
+  usePageBornee(page, liste.isPlaceholderData || liste.data === undefined ? undefined : pages, allerPage);
 
   const echec = liste.error !== null && liste.data === undefined;
   const raisonAjout = droits.motif('scraping.config', droits.regler);
@@ -48,9 +46,9 @@ export function SitesListePage() {
         }
       />
       <div className="flex flex-wrap items-center gap-4">
-        <Input aria-label="Chercher un site" placeholder="Chercher un site…" value={recherche} onChange={(e) => setRecherche(e.target.value)} />
+        <Input aria-label="Chercher un site" placeholder="Chercher un site…" value={etat.q} onChange={(e) => filtrer({ q: e.target.value })} />
         <label className="flex items-center gap-2 text-sm text-slate-700">
-          <input type="checkbox" checked={archives} onChange={(e) => { setArchives(e.target.checked); setPage(1); }} />
+          <input type="checkbox" checked={archives} onChange={(e) => filtrer({ archives: e.target.checked ? '1' : '' })} />
           Voir aussi les sites archivés
         </label>
       </div>
@@ -74,7 +72,7 @@ export function SitesListePage() {
           icon={<Globe />}
           title="Aucun site ne correspond"
           description={`Aucun résultat pour « ${terme} ». Essayez un autre mot.`}
-          action={<Button variant="secondary" onClick={() => { setRecherche(''); setTerme(''); setPage(1); }}>Effacer la recherche</Button>}
+          action={<Button variant="secondary" onClick={() => filtrer({ q: '' })}>Effacer la recherche</Button>}
         />
       ) : (
         <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
@@ -93,9 +91,9 @@ export function SitesListePage() {
       )}
       {!echec && total > TAILLE_PAGE ? (
         <nav aria-label="Pages des sites" className="flex items-center justify-between text-sm text-slate-700">
-          <Button variant="secondary" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Page précédente</Button>
+          <Button variant="secondary" disabled={page <= 1} onClick={() => allerPage(page - 1)}>Page précédente</Button>
           <span>Page {page} sur {pages} · {total} sites</span>
-          <Button variant="secondary" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>Page suivante</Button>
+          <Button variant="secondary" disabled={page >= pages} onClick={() => allerPage(page + 1)}>Page suivante</Button>
         </nav>
       ) : null}
       <AjouterSiteModal open={ouvert} onClose={() => setOuvert(false)} />

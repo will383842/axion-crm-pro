@@ -19,7 +19,7 @@ test.describe('Recette CRM', () => {
 const REGLES = ['color-contrast', 'definition-list', 'dlitem', 'list', 'listitem', 'scrollable-region-focusable'];
 /** [écran, préfixe du lien de fiche à suivre depuis cet écran]. */
 const ECRANS: Array<[string, string?]> = [
-  ['/console/lettre-et-guide', '/console/lettre-et-guide/'], ['/audiences', '/audiences/'], ['/audiences/new'], ['/tags'], ['/media'],
+  ['/console/lettre-et-guide', '/console/lettre-et-guide/'], ['/audiences', '/audiences/'], ['/audiences/new'], ['/tags'], ['/medias'],
   ['/companies', '/companies/'], ['/collectes'], ['/collectes/new'], ['/llm/router'], ['/llm/rotations'],
 ];
 for (const [taille, width, height] of [['ordinateur', 1440, 900], ['téléphone', 390, 844]] as const) {

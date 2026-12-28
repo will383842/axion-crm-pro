@@ -53,6 +53,9 @@ import {
   History,
   Gauge,
   UserCheck,
+  Factory,
+  NotebookText,
+  KeyRound,
 } from 'lucide-react';
 import { cn, Tooltip } from '@/components/ui';
 import { fileLinkedinDisponible, useFileLinkedin } from './useDrapeauxMenu';
@@ -152,6 +155,7 @@ export const ICONES: Record<string, typeof LayoutDashboard> = {
   journalistes: Mic, envois: Send, federations: Landmark, evenements: CalendarDays, parametres: SettingsIcon,
   utilisateurs: UserCog, etiquettes: Hash, rgpd: ShieldCheck, sante: Activity, moteurs: Bot, relais: Network,
   rotation: RotateCw, 'registre-ia': FileText, journal: ScrollText,
+  secteurs: Factory, 'journal-crm': NotebookText, droits: KeyRound,
 };
 
 /** Identifiant de la section repliée par défaut — lu par la garde. */
@@ -165,7 +169,7 @@ export function sectionsDeNavigation(
   features: ConsoleFeatures,
   owner = false,
   linkedin = false,
-  autres: Partial<Pick<DrapeauxMenu, 'envoi' | 'apporteurs_reseau' | 'medias_ecrans' | 'a_valider'>> = {},
+  autres: Partial<Pick<DrapeauxMenu, 'envoi' | 'apporteurs_reseau' | 'a_valider'>> = {},
   /** V1-29 — les droits du compte. Absent : pas de filtre (gardes) ; présent, même vide : seules les entrées permises. */
   permissions?: ReadonlySet<string>,
 ): NavSection[] {

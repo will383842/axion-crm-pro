@@ -212,6 +212,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/collecte/sites/{site}', [CollecteSitesController::class, 'show'])->whereUuid('site')->middleware('permission:companies.view');
         Route::put('/collecte/sites/{site}/reglages', [CollecteSitesController::class, 'reglages'])->whereUuid('site')->middleware('permission:scraping.config');
         Route::post('/collecte/sites/{site}/archiver', [CollecteSitesController::class, 'archiver'])->whereUuid('site')->middleware('permission:scraping.config');
+        Route::post('/collecte/sites/{site}/desarchiver', [CollecteSitesController::class, 'desarchiver'])->whereUuid('site')->middleware('permission:scraping.config');
         Route::get('/collecte/sites/{site}/passages', [CollecteSitesController::class, 'passages'])->whereUuid('site')->middleware('permission:companies.view');
         Route::post('/collecte/sites/{site}/passages', [CollectePassagesController::class, 'lancer'])->whereUuid('site')->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
         // V2-15b — pilotage d'un passage réel : pause, reprise, arrêt (le lancement réel est réservé au propriétaire dans le contrôleur).
@@ -431,6 +432,9 @@ Route::prefix('v1')->group(function () {
         Route::get('/journalists/rattachement', [JournalistAttachmentController::class, 'index'])->middleware('permission:companies.view');
         Route::post('/journalists/rattachement', [JournalistAttachmentController::class, 'store'])
             ->middleware('permission:companies.update');
+        // Défaire son dernier rattachement : le jeton rendu par le geste, gardé une heure.
+        Route::post('/journalists/rattachement/annuler', [JournalistAttachmentController::class, 'annuler'])
+            ->middleware('permission:companies.update');
         Route::get('/journalists/{journalist}', [JournalistsController::class, 'show'])->middleware('permission:companies.view');
         // ⚠️ Rejeu du 2026-08-26 : le lot presse venait d'une branche ANTÉRIEURE
         // au durcissement des permissions de `main` (§2.10). Ses routes
@@ -466,6 +470,9 @@ Route::prefix('v1')->group(function () {
         // Scraper runs (Sprint 19.6 : rate limiting per-user)
         Route::get('/scraper-runs', [ScraperRunsController::class, 'index'])
             ->middleware('throttle:scraper-list')->middleware('permission:companies.view');
+        // AVANT /scraper-runs/{run}, sinon « export » serait pris pour un numéro.
+        Route::get('/scraper-runs/export', [ScraperRunsController::class, 'export'])
+            ->middleware(['throttle:scraper-list', 'permission:data.export', 'delai-sql:300']);
         Route::get('/scraper-runs/{run}', [ScraperRunsController::class, 'show'])
             ->middleware('throttle:scraper-list')->middleware('permission:companies.view');
         Route::post('/scraper-runs/{run}/cancel', [ScraperRunsController::class, 'cancel'])

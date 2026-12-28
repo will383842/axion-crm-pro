@@ -47,6 +47,17 @@ const SIZES: Record<ButtonSize, string> = {
   lg: 'h-11 px-5 text-sm gap-2 rounded-xl font-semibold',
 };
 
+/** L'apparence d'un bouton, pour un LIEN : jamais de bouton placé dans un lien (deux arrêts au clavier pour un geste). */
+export function classesBouton(variant: ButtonVariant = 'primary', size: ButtonSize = 'md'): string {
+  return cn(
+    'inline-flex items-center justify-center font-medium transition-[transform,background-color,box-shadow,color,opacity]',
+    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1',
+    'disabled:opacity-50 disabled:pointer-events-none',
+    VARIANTS[variant],
+    SIZES[size],
+  );
+}
+
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   { variant = 'primary', size = 'md', loading, iconLeft, iconRight, full, className, disabled, children, droit, ...rest },
   ref,
@@ -55,15 +66,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     <button
       ref={ref}
       disabled={disabled === true || loading === true}
-      className={cn(
-        'inline-flex items-center justify-center font-medium transition-[transform,background-color,box-shadow,color,opacity]',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1',
-        'disabled:opacity-50 disabled:pointer-events-none',
-        VARIANTS[variant],
-        SIZES[size],
-        full && 'w-full',
-        className,
-      )}
+      className={cn(classesBouton(variant, size), full && 'w-full', className)}
       {...rest}
     >
       {loading ? <Spinner /> : iconLeft}

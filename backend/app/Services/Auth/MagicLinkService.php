@@ -23,7 +23,7 @@ class MagicLinkService
     /** Le serveur envoie-t-il les liens de connexion ? Un réglage, le même pour toute adresse : il ne dit rien d'un compte. */
     public static function courrielsActifs(): bool
     {
-        return ! config('crm.mock_mode', true);
+        return ! CourrielsAuthentification::simules('crm.mock_mode');
     }
 
     public function issue(string $email, ?string $ip = null): void

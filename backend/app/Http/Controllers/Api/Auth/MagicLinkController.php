@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\Auth;
 use App\Http\Controllers\Api\ApiController;
 use App\Services\Auth\AuthService;
 use App\Services\Auth\CodeCourriel\CodesConnexionCourriel;
+use App\Services\Auth\DeconnexionPartout;
 use App\Services\Auth\MagicLinkService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -83,9 +84,9 @@ class MagicLinkController extends ApiController
         $request->session()->regenerate();
         // L8-05 : marque d'ouverture, comparée à `users.sessions_valides_depuis`
         // (comme `AuthService::attemptLogin`). Sans elle, la session serait refusée dès
-        // que la colonne est posée. Une session recréée par le seul cookie « se souvenir »
-        // n'a PAS cette marque : elle est refusée après révocation (voulu, échec fermé).
-        $request->session()->put('connecte_le', now()->getTimestamp());
+        // que la colonne est posée. Une session recréée par le cookie « se souvenir » reçoit
+        // la sienne dans `SessionsRevoquees` ; la révocation renouvelle le jeton de ce cookie.
+        $request->session()->put('connecte_le', DeconnexionPartout::marqueOuverture($user));
 
         // Même trace qu'une connexion par mot de passe (`AuthService::attemptLogin`).
         $user->forceFill([

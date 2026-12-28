@@ -8,6 +8,7 @@
 use App\Crm\Journal\JournalActions;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Auth\DeconnexionPartout;
 use App\Services\Auth\HibpChecker;
 use App\Services\Auth\MagicLinkService;
 use Carbon\Carbon;
@@ -23,9 +24,11 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Pest\TestSuite;
 use PragmaRX\Google2FA\Google2FA;
 use Tests\TestCase;
 
@@ -108,28 +111,62 @@ function rgcoFaux(int $fois): void
     }
 }
 
-/** @return ArrayObject<int, string> les lignes écrites au journal à partir de maintenant */
+/** @return ArrayObject<int, array{0: string, 1: array<string, mixed>}> les messages écrits au journal à partir de maintenant */
 function rgcoJournal(): ArrayObject
 {
-    $lignes = new ArrayObject;
-    Log::listen(function ($m) use ($lignes): void {
-        $lignes->append($m->message . ' ' . json_encode($m->context, JSON_UNESCAPED_SLASHES));
+    $messages = new ArrayObject;
+    Log::listen(function ($m) use ($messages): void {
+        $messages->append([$m->message, $m->context]);
     });
 
-    return $lignes;
+    return $messages;
 }
 
-/** @param  ArrayObject<int, string>  $lignes */
-function rgcoJournalSobre(ArrayObject $lignes, string $adresse): string
+/**
+ * Chaque message est relu seul : ni adresse, ni lien, ni jeton. Puis chaque message attendu porte exactement son contexte.
+ *
+ * @param  ArrayObject<int, array{0: string, 1: array<string, mixed>}>  $messages
+ * @param  array<string, array<string, mixed>>  $attendus
+ */
+function rgcoVerifierJournal(ArrayObject $messages, string $adresse, array $attendus): void
 {
-    $journal = implode("\n", $lignes->getArrayCopy());
-    expect($journal)->not->toContain($adresse)
-        ->not->toContain(urlencode($adresse))
-        ->not->toContain('://')
-        ->not->toContain('token=')
-        ->not->toMatch('/[A-Za-z0-9]{64}/');
+    foreach ($messages as [$titre, $contexte]) {
+        expect($titre . ' ' . json_encode($contexte, JSON_UNESCAPED_SLASHES))
+            ->not->toContain($adresse)->not->toContain(urlencode($adresse))
+            ->not->toContain('://')->not->toContain('token=')
+            ->not->toMatch('/[A-Za-z0-9]{64}/');
+    }
+    $parTitre = array_column($messages->getArrayCopy(), 1, 0);
+    foreach ($attendus as $titre => $contexte) {
+        expect($parTitre)->toHaveKey($titre)->and($parTitre[$titre])->toBe($contexte);
+    }
+}
 
-    return $journal;
+/** Repart sans session ni cookie, puis pose les cookies donnés. @param  array<string, string>  $cookies */
+function rgcoNavigateur(array $cookies = []): void
+{
+    app('auth')->forgetGuards();
+    Auth::shouldUse('web'); // la requête précédente du même essai a pu laisser un autre garde par défaut
+    session()->invalidate();
+    (fn () => $this->defaultCookies = $cookies)->call(TestSuite::getInstance()->test);
+    test()->withSession(['_token' => 'rgco-csrf'])->withHeader('X-CSRF-TOKEN', 'rgco-csrf');
+}
+
+/** Connexion avec « se souvenir » ; rend le cookie. @return array<string, string> */
+function rgcoSeSouvenir(User $u, string $motDePasse): array
+{
+    rgcoNavigateur();
+    $r = test()->postJson('/api/v1/auth/login', ['email' => $u->email, 'password' => $motDePasse, 'remember' => true])->assertOk();
+    $nom = Auth::guard('web')->getRecallerName();
+
+    return [$nom => (string) $r->getCookie($nom)?->getValue()];
+}
+
+function rgcoMoi(): TestResponse
+{
+    app('auth')->forgetGuards();
+
+    return test()->getJson('/api/v1/auth/me');
 }
 
 // ── Réinitialisation du mot de passe ────────────────────────────────────────
@@ -151,37 +188,105 @@ test('réinitialisation : les sessions déjà ouvertes répondent 401, une nouve
     $this->getJson('/api/v1/auth/me')->assertOk();
 });
 
-test('réinitialisation : le jeton « se souvenir » est renouvelé, le cookie d’avant n’ouvre rien', function () {
+test('réinitialisation : le jeton « se souvenir » est renouvelé, seul le nouveau cookie rouvre une session', function () {
     $u = rgcoCompte();
-    $r = $this->postJson('/api/v1/auth/login', ['email' => $u->email, 'password' => RGCO_ACTUEL, 'remember' => true])->assertOk();
-    $nom = Auth::guard('web')->getRecallerName();
-    $cookie = $r->getCookie($nom)?->getValue();
+    $ancien = rgcoSeSouvenir($u, RGCO_ACTUEL);
+    rgcoNavigateur($ancien);
+    rgcoMoi()->assertOk(); // témoin : le cookie seul rouvre une session
     $jeton = (string) $u->fresh()->remember_token;
-    expect($cookie)->toBeString()->and($jeton)->not->toBe('');
 
-    // Témoin : le cookie seul, sans session, ouvre bien une session avant la réinitialisation.
-    $seul = function () use ($nom, $cookie): TestResponse {
-        app('auth')->forgetGuards();
-        session()->invalidate();
+    rgcoNavigateur();
+    rgcoReinitialiser($u)->assertOk();
+    expect((string) $u->fresh()->remember_token)->not->toBe('')->not->toBe($jeton);
 
-        return test()->withCookie($nom, (string) $cookie)->getJson('/api/v1/auth/me');
-    };
-    $seul()->assertOk();
+    Carbon::setTestNow(now()->addMinute());
+    $nouveau = rgcoSeSouvenir($u, RGCO_NOUVEAU);
 
+    rgcoNavigateur($ancien);
+    rgcoMoi()->assertUnauthorized();
+
+    rgcoNavigateur($nouveau);
+    rgcoMoi()->assertOk();
+    expect(session('connecte_le'))->toBe(now()->getTimestamp());
+});
+
+test('déconnecter partout : les cookies « se souvenir » d’avant sont refusés, celui de l’appareil courant est remplacé', function () {
+    $u = rgcoCompte();
+    $ancien = rgcoSeSouvenir($u, RGCO_ACTUEL);
     app('auth')->forgetGuards();
-    session()->invalidate();
-    $this->withSession(['_token' => 'rgco-csrf'])->withHeader('X-CSRF-TOKEN', 'rgco-csrf');
+    $r = $this->withCookies($ancien)->postJson('/api/v1/auth/sessions/fermer-toutes')->assertOk();
+    $nom = (string) array_key_first($ancien);
+    $courant = (string) $r->getCookie($nom)?->getValue();
+    expect($courant)->not->toBe('');
+    rgcoMoi()->assertOk(); // la session courante reste ouverte
+
+    Carbon::setTestNow(now()->addMinute());
+    rgcoNavigateur($ancien);
+    rgcoMoi()->assertUnauthorized();
+
+    rgcoNavigateur([$nom => $courant]);
+    rgcoMoi()->assertOk();
+});
+
+test('déconnecter partout : une session fermée laisse intact le cookie « se souvenir » d’une connexion plus récente', function () {
+    $u = rgcoCompte();
+    app(DeconnexionPartout::class)->revoquerAcces($u);
+    $ouverteLe = now()->subMinute()->getTimestamp();
+    Carbon::setTestNow(now()->addMinute());
+    $nouveau = rgcoSeSouvenir($u, RGCO_ACTUEL);
+
+    rgcoNavigateur();
+    $this->withSession(['connecte_le' => $ouverteLe])->actingAs($u->fresh(), 'web')->getJson('/api/v1/auth/me')->assertUnauthorized();
+
+    rgcoNavigateur($nouveau);
+    rgcoMoi()->assertOk();
+});
+
+test('réinitialisation : une connexion dans la même seconde reste valable', function (string $voie) {
+    $u = rgcoCompte();
     rgcoReinitialiser($u)->assertOk();
 
-    expect((string) $u->fresh()->remember_token)->not->toBe('')->not->toBe($jeton);
-    expect(Auth::guard('web')->getProvider()->retrieveByToken($u->id, $jeton))->toBeNull();
-    $seul()->assertUnauthorized();
+    rgcoNavigateur();
+    if ($voie === 'lien') {
+        $jeton = Str::random(64);
+        rgcoLien($u, $jeton);
+        $this->postJson('/api/v1/auth/magic-link/verify', ['token' => $jeton])->assertOk();
+    } else {
+        $cookie = rgcoSeSouvenir($u, RGCO_NOUVEAU);
+        if ($voie === 'cookie') {
+            rgcoNavigateur($cookie);
+            rgcoMoi()->assertOk();
+        }
+    }
+    rgcoMoi()->assertOk();
+})->with(['mot de passe', 'cookie', 'lien']);
+
+function rgcoLien(User $u, string $jeton): void
+{
+    DB::table('magic_links')->insert([
+        'id' => (string) Str::uuid(), 'user_id' => $u->id, 'email' => $u->email, 'token_hash' => hash('sha256', $jeton),
+        'expires_at' => now()->addMinutes(15), 'created_at' => now(),
+    ]);
+}
+
+test('réinitialisation : les liens de connexion en cours du compte sont consommés, pas ceux d’un autre', function () {
+    [$u, $autre] = [rgcoCompte(), rgcoCompte()];
+    [$jeton, $jetonAutre] = [Str::random(64), Str::random(64)];
+    rgcoLien($u, $jeton);
+    rgcoLien($autre, $jetonAutre);
+
+    rgcoReinitialiser($u)->assertOk();
+
+    expect(app(MagicLinkService::class)->consume($jeton))->toBeNull()
+        ->and(app(MagicLinkService::class)->consume($jetonAutre)?->id)->toBe($autre->id)
+        ->and(DB::table('magic_links')->where('user_id', $u->id)->count())->toBe(1);
 });
 
 test('réinitialisation : tout ou rien, une erreur laisse le compte tel quel', function () {
     $u = rgcoCompte();
     $u->forceFill(['remember_token' => 'jeton-fictif'])->save();
     $u->createToken('fictif');
+    rgcoLien($u, Str::random(64));
     DB::unprepared("CREATE FUNCTION rgco_panne() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'panne simulée'; END; \$\$");
     DB::unprepared('CREATE TRIGGER rgco_panne BEFORE DELETE ON personal_access_tokens FOR EACH ROW EXECUTE FUNCTION rgco_panne()');
 
@@ -190,7 +295,8 @@ test('réinitialisation : tout ou rien, une erreur laisse le compte tel quel', f
     $frais = $u->fresh();
     expect(Hash::check(RGCO_ACTUEL, (string) $frais->password_hash))->toBeTrue()
         ->and($frais->remember_token)->toBe('jeton-fictif')
-        ->and($frais->sessions_valides_depuis)->toBeNull();
+        ->and($frais->sessions_valides_depuis)->toBeNull()
+        ->and(DB::table('magic_links')->where('user_id', $u->id)->whereNull('consumed_at')->count())->toBe(1);
 });
 
 // ── Code à la connexion : essais comptés par compte ─────────────────────────
@@ -245,6 +351,17 @@ test('code à la connexion : un code de secours passe par le même compteur et r
     expect($u->fresh()->totp_recovery_codes)->toHaveCount(1);
 });
 
+test('code à la connexion : un code de secours ouvre la session, une seule fois', function () {
+    rgcoConnecterAvecCode((new Google2FA)->generateSecretKey());
+    $this->getJson('/api/v1/contacts')->assertStatus(403)->assertJsonPath('error', 'two_factor_required');
+
+    rgcoEssayer('SecoursUn1')->assertOk()->assertJsonPath('verified', true);
+    expect($this->getJson('/api/v1/contacts')->json('error'))->not->toBe('two_factor_required');
+
+    Carbon::setTestNow(now()->addMinutes(5));
+    rgcoEssayer('SecoursUn1')->assertStatus(422);
+});
+
 test('code à la connexion : le compteur d’un compte ne touche pas un autre compte', function () {
     rgcoConnecterAvecCode((new Google2FA)->generateSecretKey());
     rgcoFaux(5);
@@ -252,10 +369,7 @@ test('code à la connexion : le compteur d’un compte ne touche pas un autre co
 
     $g = new Google2FA;
     $secret = $g->generateSecretKey();
-    $this->defaultCookies = []; // un autre navigateur
-    app('auth')->forgetGuards();
-    session()->invalidate();
-    $this->withSession(['_token' => 'rgco-csrf'])->withHeader('X-CSRF-TOKEN', 'rgco-csrf');
+    rgcoNavigateur();
     rgcoConnecterAvecCode($secret);
     rgcoEssayer($g->getCurrentOtp($secret))->assertOk();
 });
@@ -283,36 +397,73 @@ test('code à la connexion : compteur illisible, aucun code n’est accepté', f
 test('journal : une demande de lien de connexion ou de réinitialisation y laisse un identifiant, ni lien ni adresse', function (bool $simule) {
     config(['crm.mock_mode' => $simule, 'crm.mock_mail' => $simule, 'mail.auth_mailer' => 'array']);
     $u = rgcoCompte();
-    $lignes = rgcoJournal();
+    $messages = rgcoJournal();
 
     app(MagicLinkService::class)->issue($u->email, '192.0.2.7');
-    $this->postJson('/api/v1/auth/password/forgot', ['email' => $u->email])->assertOk();
+    $this->postJson('/api/v1/auth/password/forgot', ['email' => $u->email])->assertOk()->assertJsonPath('courriels_actifs', ! $simule);
 
-    expect(rgcoJournalSobre($lignes, $u->email))->toContain($u->id);
+    rgcoVerifierJournal($messages, $u->email, $simule
+        ? ['magic_link.simule' => ['user_id' => $u->id], 'password_reset.simule' => ['user_id' => $u->id]]
+        : ['password_reset.envoye' => ['user_id' => $u->id, 'mailer' => 'array']]);
 })->with(['simulé' => true, 'réel' => false]);
 
 test('journal : une adresse sans compte y laisse une empreinte courte', function () {
     config(['crm.mock_mode' => true, 'crm.mock_mail' => true]);
     $adresse = 'sans-compte@example.test';
-    $lignes = rgcoJournal();
+    $messages = rgcoJournal();
 
     app(MagicLinkService::class)->issue($adresse);
     $this->postJson('/api/v1/auth/password/forgot', ['email' => $adresse])->assertOk();
 
-    expect(rgcoJournalSobre($lignes, $adresse))->toContain(substr(app(JournalActions::class)->empreinte($adresse), 0, 16));
+    rgcoVerifierJournal($messages, $adresse, [
+        'Lien magique demande pour une adresse inconnue' => ['empreinte' => substr(app(JournalActions::class)->empreinte($adresse), 0, 16)],
+        'password_reset.simule' => ['user_id' => null],
+    ]);
 });
 
-test('journal : une invitation y laisse l’identifiant du compte, ni lien ni adresse', function (bool $simule) {
-    config(['crm.mock_mail' => $simule, 'mail.auth_mailer' => 'array']);
-    $this->seed(PermissionsAndRolesSeeder::class);
+function rgcoInviter(string $adresse): TestResponse
+{
+    test()->seed(PermissionsAndRolesSeeder::class);
     $admin = rgcoCompte();
     setPermissionsTeamId($admin->current_workspace_id);
     $admin->assignRole('admin');
+
+    return test()->actingAs($admin)->postJson('/api/v1/users', ['email' => $adresse, 'name' => 'Invitée fictive', 'role' => 'operator'])->assertCreated();
+}
+
+test('journal : une invitation y laisse l’identifiant du compte, ni lien ni adresse', function (bool $simule) {
+    config(['crm.mock_mail' => $simule, 'mail.auth_mailer' => 'array']);
     $adresse = 'rgco-invitee@example.test';
-    $lignes = rgcoJournal();
+    $messages = rgcoJournal();
 
-    $this->actingAs($admin)->postJson('/api/v1/users', ['email' => $adresse, 'name' => 'Invitée fictive', 'role' => 'operator'])
-        ->assertCreated()->assertJsonPath('invitation_envoyee', ! $simule);
+    rgcoInviter($adresse)->assertJsonPath('invitation_envoyee', ! $simule);
 
-    expect(rgcoJournalSobre($lignes, $adresse))->toContain((string) User::query()->where('email', $adresse)->value('id'));
+    $id = (string) User::query()->where('email', $adresse)->value('id');
+    rgcoVerifierJournal($messages, $adresse, $simule
+        ? ['invitation.simulee' => ['user_id' => $id]]
+        : ['invitation.envoyee' => ['user_id' => $id, 'mailer' => 'array']]);
 })->with(['simulé' => true, 'réel' => false]);
+
+test('transport « log » : traité comme un courriel simulé, et la réponse le dit', function (array $reglage) {
+    config($reglage + ['crm.mock_mode' => false, 'crm.mock_mail' => false]);
+    Mail::forgetMailers();
+    $u = rgcoCompte();
+    $adresse = 'rgco-invitee@example.test';
+    $messages = rgcoJournal();
+
+    $this->postJson('/api/v1/auth/magic-link', ['email' => $u->email])->assertOk()->assertJsonPath('courriels_actifs', false);
+    $this->postJson('/api/v1/auth/password/forgot', ['email' => $u->email])->assertOk()->assertJsonPath('courriels_actifs', false);
+    rgcoInviter($adresse)->assertJsonPath('invitation_envoyee', false);
+
+    $attendus = [
+        'magic_link.simule' => ['user_id' => $u->id],
+        'password_reset.simule' => ['user_id' => $u->id],
+        'invitation.simulee' => ['user_id' => (string) User::query()->where('email', $adresse)->value('id')],
+    ];
+    rgcoVerifierJournal($messages, $u->email, $attendus);
+    rgcoVerifierJournal($messages, $adresse, $attendus);
+})->with([
+    'direct' => [['mail.auth_mailer' => 'log']],
+    'par le mailer par défaut' => [['mail.auth_mailer' => '', 'mail.default' => 'log']],
+    'en secours' => [['mail.auth_mailer' => 'failover']],
+]);

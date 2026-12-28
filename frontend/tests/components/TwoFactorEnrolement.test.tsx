@@ -118,4 +118,28 @@ describe('Enrôlement de la double authentification', () => {
     await waitFor(() => expect(toast.error).toHaveBeenLastCalledWith(phrase));
     expect(mockNavigate).not.toHaveBeenCalled();
   });
+
+  it('un code de secours de 10 caractères peut être saisi à la place du code de l’application', async () => {
+    mockGet.mockResolvedValue({ data: { user: { totp_enabled_at: '2026-08-19T10:00:00Z' } } });
+    mockPost.mockResolvedValue({ data: { verified: true } });
+
+    const { TwoFactorPage } = await import('@/features/auth/TwoFactorPage');
+    render(<TwoFactorPage />);
+    await userEvent.type(await screen.findByLabelText('Code à 6 chiffres'), '123');
+    await userEvent.click(screen.getByRole('button', { name: 'Utiliser un code de secours' }));
+
+    const champ = screen.getByLabelText('Code de secours à 10 caractères');
+    const valider = screen.getByRole('button', { name: /auth\.twoFactor\.submit/i });
+    expect(champ).toHaveValue('');
+    await userEvent.type(champ, 'aB3-dE6 gH');
+    expect(champ).toHaveValue('aB3dE6gH');
+    expect(valider).toBeDisabled();
+    await userEvent.type(champ, '9Jxx');
+    expect(champ).toHaveValue('aB3dE6gH9J');
+    await userEvent.click(valider);
+    await waitFor(() => expect(mockPost).toHaveBeenCalledWith('/auth/2fa/verify', { code: 'aB3dE6gH9J' }));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Utiliser le code de l’application' }));
+    expect(screen.getByLabelText('Code à 6 chiffres')).toHaveValue('');
+  });
 });

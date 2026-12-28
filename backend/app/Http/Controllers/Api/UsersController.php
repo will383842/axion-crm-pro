@@ -6,6 +6,7 @@ use App\Crm\Journal\JournalActions;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\User;
+use App\Services\Auth\CourrielsAuthentification;
 use App\Services\Auth\DeconnexionPartout;
 use App\Services\Auth\DernierProprietaire;
 use App\Support\PanneSansCoordonnee;
@@ -259,7 +260,7 @@ class UsersController extends ApiController
         // SEUL, sans reveiller le scan nocturne ni les trois imports que le
         // drapeau general commande aussi. Il retombe sur `MOCK_MODE` quand
         // `MOCK_MAIL` n'est pas pose — rien ne change pour qui n'y touche pas.
-        if (config('crm.mock_mail', true)) {
+        if (CourrielsAuthentification::simules()) {
             // Courriel simulé : le journal dit pour quel compte, jamais l'adresse ni le lien.
             Log::info('invitation.simulee', ['user_id' => $compte->id]);
 

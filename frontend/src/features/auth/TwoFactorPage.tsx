@@ -36,6 +36,9 @@ import { toast } from 'sonner';
  * `otpauth://` ouvre l'application directement sur mobile.
  */
 
+const LONGUEUR = 6;
+const LONGUEUR_SECOURS = 10;
+
 type Etape = 'chargement' | 'enrolement' | 'code-a-saisir' | 'codes-de-secours' | 'code-email';
 
 interface ReponseMoi {
@@ -63,6 +66,7 @@ export function TwoFactorPage() {
   const [urlOtp, setUrlOtp] = useState<string | null>(null);
   const [codesDeSecours, setCodesDeSecours] = useState<string[]>([]);
   const [copie, setCopie] = useState(false);
+  const [secours, setSecours] = useState(false);
 
   // Où en est ce compte ? On le demande au serveur plutôt que de le deviner.
   useEffect(() => {
@@ -263,14 +267,34 @@ export function TwoFactorPage() {
     );
   }
 
+  function basculer() {
+    setSecours((v) => !v);
+    setCode('');
+  }
+
   // ── La saisie du code, à chaque connexion ──────────────────────────────────
   return (
     <AuthShell
       title={t('auth.twoFactor.title')}
-      description="Saisissez le code à 6 chiffres affiché par votre application d’authentification."
+      description={secours ? 'Saisissez l’un de vos codes de secours. Chacun ne sert qu’une fois.' : 'Saisissez le code à 6 chiffres affiché par votre application d’authentification.'}
     >
       <form onSubmit={(e) => void verifierCode(e)} className="space-y-4">
-        {champCode}
+        {secours ? (
+          <input
+            maxLength={LONGUEUR_SECOURS}
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/[^A-Za-z0-9]/g, '').slice(0, LONGUEUR_SECOURS))}
+            aria-label="Code de secours à 10 caractères"
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            required
+            className="w-full rounded-lg bg-white px-3 py-3 text-center font-mono text-xl font-semibold tracking-widest text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+            placeholder="••••••••••"
+          />
+        ) : (
+          champCode
+        )}
 
         <Button
           type="submit"
@@ -278,9 +302,13 @@ export function TwoFactorPage() {
           full
           loading={loading}
           iconLeft={<Shield className="h-3.5 w-3.5" />}
-          disabled={code.length !== 6}
+          disabled={code.length !== (secours ? LONGUEUR_SECOURS : LONGUEUR)}
         >
           {t('auth.twoFactor.submit')}
+        </Button>
+
+        <Button type="button" variant="ghost" full onClick={basculer}>
+          {secours ? 'Utiliser le code de l’application' : 'Utiliser un code de secours'}
         </Button>
 
         <a

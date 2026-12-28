@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Rules\NotPwnedPassword;
 use App\Services\Auth\AuthService;
 use App\Services\Auth\CodeCourriel\AppareilsConfiance;
+use App\Services\Auth\CourrielsAuthentification;
 use App\Services\Auth\DeconnexionPartout;
 use App\Support\PanneSansCoordonnee;
 use Carbon\Carbon;
@@ -52,7 +53,7 @@ class PasswordResetController extends ApiController
         if (AuthService::limiteurCompteActif()) {
             $cleCompte = AuthService::cleCompte('password-reset', $email);
             if (RateLimiter::tooManyAttempts($cleCompte, min(3, AuthService::essaisMaxParCompte()))) {
-                return $this->ok(['sent' => true, 'courriels_actifs' => ! config('crm.mock_mail', true)]);
+                return $this->ok(['sent' => true, 'courriels_actifs' => ! CourrielsAuthentification::simules()]);
             }
             RateLimiter::hit($cleCompte, 900);
         }
@@ -72,7 +73,7 @@ class PasswordResetController extends ApiController
         // `crm.mock_mail` — meme raison que dans `UsersController::store()` :
         // deverrouiller le courriel ne doit pas obliger a deverrouiller les
         // imports et le scan nocturne. Repli sur `MOCK_MODE` si non pose.
-        if (config('crm.mock_mail', true)) {
+        if (CourrielsAuthentification::simules()) {
             \Log::info('password_reset.simule', ['user_id' => $userId]);
         } else {
             $link = config('app.frontend_url') . '/password-reset?token=' . $token . '&email=' . urlencode($email);
@@ -112,7 +113,7 @@ class PasswordResetController extends ApiController
             }
         }
 
-        return $this->ok(['sent' => true, 'courriels_actifs' => ! config('crm.mock_mail', true)]);
+        return $this->ok(['sent' => true, 'courriels_actifs' => ! CourrielsAuthentification::simules()]);
     }
 
     /**
@@ -187,14 +188,12 @@ class PasswordResetController extends ApiController
             return response()->json(['error' => 'invalid_token'], 401);
         }
 
-        // SEC-APP : une seule transaction (mot de passe, « se souvenir », sessions, jetons, appareils de confiance). Erreur => rien ne change.
+        // SEC-APP : une seule transaction (mot de passe, « se souvenir », sessions, jetons, liens, appareils de confiance). Erreur => rien ne change.
         $retires = DB::transaction(function () use ($user, $request): int {
             $user->password_hash = Hash::make((string) $request->input('password'));
             $user->failed_login_count = 0;
             $user->last_failed_login_at = null;
             $user->locked_until = null;
-            // Même geste que `PasswordChangeController` : le jeton « se souvenir » est renouvelé.
-            $user->setRememberToken(Str::random(60));
             $user->save();
 
             // -- Couper tous les acces ouverts avec l'ANCIEN mot de passe ---------
@@ -204,8 +203,10 @@ class PasswordResetController extends ApiController
             // (Sanctum compare le hachage du mot de passe stocke en session) ; les
             // jetons d'API, eux, survivaient indefiniment - d'autant que
             // `sanctum.expiration` valait `null`. Mesure (audit 360, F35-006).
-            // Même geste que « déconnecter partout » : pose `sessions_valides_depuis` et retire les jetons d'API.
+            // Même geste que « déconnecter partout » : `sessions_valides_depuis`, jeton « se souvenir », jetons d'API.
             app(DeconnexionPartout::class)->revoquerAcces($user);
+            // Les liens de connexion en cours du compte sont consommés.
+            DB::table('magic_links')->where('user_id', $user->id)->whereNull('consumed_at')->update(['consumed_at' => now()]);
 
             // Celui qui réinitialise se croit compromis : TOUS les appareils de confiance sont retirés, cookie compris.
             return app(AppareilsConfiance::class)->retirerTous($user);

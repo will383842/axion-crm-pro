@@ -4,14 +4,17 @@ namespace App\Services\Auth;
 
 use App\Crm\Journal\JournalActions;
 use App\Models\User;
+use Illuminate\Auth\SessionGuard;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * CRM v2 · L8-06 — « déconnecter partout ».
  *
  * Le geste pose `users.sessions_valides_depuis` (le middleware `SessionsRevoquees` de L8-05 refuse
- * alors toute session ou tout jeton ouvert avant) et supprime les jetons d'API. Le journal est
+ * alors toute session ou tout jeton ouvert avant), renouvelle le jeton « se souvenir » et supprime les jetons d'API. Le journal est
  * écrit EN PREMIER et en mode strict, dans la même transaction : s'il échoue (503), rien n'est révoqué.
  * Le journal ne porte jamais d'adresse IP.
  */
@@ -32,8 +35,14 @@ class DeconnexionPartout
             return $this->revoquer((string) $moi->getKey(), $instant, $idCourant);
         });
 
-        // La session courante reçoit une marque postérieure à la révocation (borne fermée côté middleware).
+        // La session courante reçoit une marque postérieure à la révocation (borne fermée côté middleware),
+        // et l'appareil courant un cookie « se souvenir » neuf s'il en avait un (comme `PasswordChangeController`).
         if ($requete->hasSession()) {
+            /** @var SessionGuard $garde */
+            $garde = Auth::guard('web');
+            if ($idCourant === null && $requete->cookies->has($garde->getRecallerName())) {
+                $garde->login($moi->refresh(), true);
+            }
             $requete->session()->put('connecte_le', $instant->getTimestamp() + 1);
         }
         if ($idCourant !== null) {
@@ -63,9 +72,18 @@ class DeconnexionPartout
         return $this->revoquer((string) $cible->getKey(), now(), null);
     }
 
+    /**
+     * Marque (`connecte_le`) d'une session qui s'ouvre maintenant : toujours postérieure à la dernière révocation, même dans la même
+     * seconde (la marque est en secondes entières et la borne du middleware est fermée).
+     */
+    public static function marqueOuverture(User $u): int
+    {
+        return max(now()->getTimestamp(), ($u->sessions_valides_depuis?->getTimestamp() ?? 0) + 1);
+    }
+
     private function revoquer(string $userId, \DateTimeInterface $instant, int|string|null $garderJeton): int
     {
-        DB::table('users')->where('id', $userId)->update(['sessions_valides_depuis' => $instant]);
+        DB::table('users')->where('id', $userId)->update(['sessions_valides_depuis' => $instant, 'remember_token' => Str::random(60)]);
 
         return DB::table('personal_access_tokens')
             ->where('tokenable_type', User::class)

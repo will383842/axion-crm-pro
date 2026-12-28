@@ -84,6 +84,12 @@ paths:
                   verifie_le:
                     description: Dernier relevé de santé reçu ; nul tant qu'aucun relevé n'existe.
                     oneOf: [{ $ref: './commun.yaml#/components/schemas/Horodatage' }, { type: 'null' }]
+                  apporteurs_non_proteges:
+                    description: |
+                      Apporteurs sans aucune empreinte d'adresse : tant qu'il en reste un, la prospection est suspendue (champ facultatif, ajouté de
+                      façon compatible). Nombre seul ; nul pour un espace qui n'a pas à le savoir.
+                    type: [integer, 'null']
+                    minimum: 0
                   serveur_en_pause:
                     description: |
                       Pause du serveur d'envoi, d'après la dernière commande connue du CRM (champ facultatif, ajouté de façon compatible). Distincte de

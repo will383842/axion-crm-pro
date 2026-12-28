@@ -15,6 +15,20 @@ use Illuminate\Support\Facades\Log;
  */
 final class GardeApporteurs
 {
+    /** LA règle « apporteur sans aucune empreinte d'adresse » (ligne `a` ; un paramètre : l'espace du réseau). Elle suspend la prospection. */
+    private const SANS_ADRESSE = "cardinality(a.empreintes) = 0 AND NOT EXISTS (SELECT 1 FROM envoi_inscriptions i WHERE i.workspace_id = ? AND i.population = 'reseau' AND i.reseau_apporteur_id = a.id)";
+
+    /** Le nombre de ces apporteurs, pour les écrans : un nombre seul, jamais une personne. */
+    public static function nonProteges(): int
+    {
+        $espace = self::espace();
+
+        return $espace === null ? 0 : OppositionsDuReseau::dans($espace, static fn (): int => (int) DB::selectOne(
+            'SELECT count(*) AS n FROM reseau_apporteurs a WHERE a.workspace_id = ? AND ' . self::SANS_ADRESSE,
+            [$espace, $espace],
+        )->n);
+    }
+
     /**
      * @param  list<string>  $adresses
      * @return array{connues: array<string, true>, incomplete: bool} `connues` : clés = adresses telles que reçues ;
@@ -26,12 +40,10 @@ final class GardeApporteurs
         if ($adresses === []) {
             return $rien;
         }
-        // Espace à la corbeille compris : ne pas passer par `EcartsReseauApporteur::espace()`, qui ouvrirait l'envoi.
-        $espace = DB::table('workspaces')->where('slug', ReseauApporteurSynchroController::ESPACE_SLUG)->value('id');
+        $espace = self::espace();
         if ($espace === null) {
             return $rien;
         }
-        $espace = (string) $espace;
 
         $porteurs = []; // empreinte => adresses reçues
         foreach ($adresses as $adresse) {
@@ -49,8 +61,7 @@ final class GardeApporteurs
              SELECT 'connue' AS genre, c.v FROM a CROSS JOIN LATERAL unnest(a.empreintes) AS e(v) JOIN c ON c.v = e.v
              UNION SELECT 'connue', c.v FROM envoi_inscriptions i JOIN c ON i.empreinte_adresse = c.v::bpchar
                     WHERE i.workspace_id = ? AND i.population = 'reseau'
-             UNION SELECT 'incomplete', NULL WHERE EXISTS (SELECT 1 FROM a WHERE cardinality(a.empreintes) = 0
-                    AND NOT EXISTS (SELECT 1 FROM envoi_inscriptions i WHERE i.workspace_id = ? AND i.population = 'reseau' AND i.reseau_apporteur_id = a.id))",
+             UNION SELECT 'incomplete', NULL WHERE EXISTS (SELECT 1 FROM a WHERE " . self::SANS_ADRESSE . ')',
             [$cherchees, $espace, $espace, $espace],
         ));
 
@@ -72,5 +83,13 @@ final class GardeApporteurs
         }
 
         return ['connues' => $connues, 'incomplete' => $incomplete];
+    }
+
+    /** Espace à la corbeille compris : ne pas passer par `EcartsReseauApporteur::espace()`, qui ouvrirait l'envoi. */
+    private static function espace(): ?string
+    {
+        $espace = DB::table('workspaces')->where('slug', ReseauApporteurSynchroController::ESPACE_SLUG)->value('id');
+
+        return $espace === null ? null : (string) $espace;
     }
 }

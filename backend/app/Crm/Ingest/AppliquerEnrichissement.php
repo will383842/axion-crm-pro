@@ -5,6 +5,7 @@ namespace App\Crm\Ingest;
 use App\Crm\Collecte\NumeroOppose;
 use App\Crm\FichesProtegees;
 use App\Crm\Identite\CleDePersonne;
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\GardeCoordonnees;
@@ -767,6 +768,7 @@ final class AppliquerEnrichissement
         $site = self::site($e);
         if ($site !== null && trim((string) $fiche->website) === '' && ! self::protege($fiche, 'website', (int) $fiche->id) && ! SiteFiable::marqueurVerifie($fiche->metadata)) {
             $this->remplir($env, Propositions::ENTREPRISE, $fiche, 'website', $site, ['website_method' => self::METHODE_SITE]);
+            RecalculCible::fiches([(int) $fiche->id], $env['espace']);
         }
     }
 

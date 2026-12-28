@@ -12,13 +12,16 @@ use App\Crm\Identite\CleDePersonne;
 use App\Crm\Ingest\AppliquerEnrichissement;
 use App\Crm\Ingest\EnrichissementRefuse;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
+use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Sites\SiteFiable;
 use App\Envoi\Conformite\RegistreOppositionManuel;
+use App\Jobs\RecalculerJoignabiliteJob;
 use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -364,8 +367,10 @@ it('fiche protégée : aucun champ rempli d\'office, même vide ; il devient une
 
 it('journalise CHAQUE colonne écrite sous le même lot : de quoi tout remettre comme avant', function (): void {
     $ws = ap4Espace();
-    $id = ap4Fiche($ws, ['city' => null, 'postcode' => '', 'website' => null]);
-    $contact = ap4Contact($ws, $id, ['person_key' => 'ancienne-cle', 'phone' => null]);
+    // État déjà calculé : le recalcul qui suit le site le confirme, sans rien écrire d'autre (il n'est pas une colonne du lot).
+    $etat = ['joignabilite' => Joignabilite::EMAIL_NON_VERIFIE];
+    $id = ap4Fiche($ws, ['city' => null, 'postcode' => '', 'website' => null] + $etat);
+    $contact = ap4Contact($ws, $id, ['person_key' => 'ancienne-cle', 'phone' => null] + $etat);
     $photo = fn (): array => [(array) ap4Lire($ws, 'companies', ['id' => $id]), (array) ap4Lire($ws, 'contacts', ['id' => $contact])];
     $avant = $photo();
     $lot = ap4Appliquer($ws, ap4File($ws, ['candidats' => ap4Candidats($id, $contact), 'action_proposee' => 'mettre_a_jour']));
@@ -875,3 +880,24 @@ it('carnet : une transmission sans personne, ou l\'ancien numéro d\'un standard
     ap4Refuser($ws, 'opposée', ['contact' => $collegue], false);
     expect(ap4Motif($ws, ap4Carnet($ws, ['refusee'])))->toBe('aucun');
 });
+
+it('joignabilité : le site d’un apporteur, écrit sur une fiche connue, demande un seul recalcul ; site déjà là ou validation annulée, aucun', function (?string $connu, bool $annulee, bool $attendu): void {
+    Queue::fake([RecalculerJoignabiliteJob::class]);
+    $ws = ap4Espace();
+    $id = ap4Fiche($ws, ['website' => $connu]);
+    $enr = ap4File($ws, ['candidats' => ap4Candidat($id), 'action_proposee' => 'mettre_a_jour'], null);
+
+    DB::beginTransaction();
+    ap4Appliquer($ws, $enr);
+    $site = ap4Lire($ws, 'companies', ['id' => $id])->website;
+    Queue::assertNotPushed(RecalculerJoignabiliteJob::class);
+    $annulee ? DB::rollBack() : DB::commit();
+
+    expect($site)->toBe($connu ?? 'https://exemple.test')
+        ->and(Queue::pushed(RecalculerJoignabiliteJob::class)->map(static fn (RecalculerJoignabiliteJob $j): array => [$j->espaceCible, $j->genre, $j->valeurs])->all())
+        ->toBe($attendu ? [[$ws, 'fiches', [(string) $id]]] : []);
+})->with([
+    'site écrit' => [null, false, true],
+    'site déjà là' => ['https://zz-connu.test', false, false],
+    'validation annulée' => [null, true, false],
+]);

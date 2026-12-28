@@ -7,9 +7,9 @@ use App\Contracts\BanGeocoder;
 use App\Contracts\BodaccClient;
 use App\Contracts\InseeClient;
 use App\Contracts\LLMClient;
-use App\Crm\Campagnes\GardePresse;
 use App\Crm\FichesProtegees;
 use App\Crm\Insee\FusionFicheInsee;
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Taxonomy;
 use App\Data\LLM\LLMRequestData;
@@ -18,6 +18,7 @@ use App\Exceptions\OppositionsIllisibles;
 use App\Jobs\DispatchScrapeJob;
 use App\Models\AudienceMember;
 use App\Models\Company;
+use App\Models\EmailAudience;
 use App\Services\Audiences\AudienceBuilderService;
 use App\Services\Classification\AutoClassifierService;
 use App\Services\Dedup\DeduplicationService;
@@ -170,11 +171,16 @@ class WaterfallOrchestrator
         $this->coupePayant = ! $payantActif;
         $precedentInterdites = $this->coordonneesInterdites;
         $this->coordonneesInterdites = $this->adresseEcartee = false;
+        $siteAvant = [$company->website, $company->website_method];
         try {
             $this->enrichirEtapes($company);
         } finally {
             $this->coupePayant = $precedentCoupe;
             $this->coordonneesInterdites = $precedentInterdites;
+            // Une fois, après toutes les étapes : le calcul lit aussi les adresses qu'elles ont trouvées. Même arrêtée par une panne, le site est écrit.
+            if ([$company->website, $company->website_method] !== $siteAvant) {
+                RecalculCible::fiches([(int) $company->id], (string) $company->workspace_id);
+            }
         }
     }
 
@@ -919,37 +925,13 @@ class WaterfallOrchestrator
         try {
             $audienceIds = $this->audienceBuilder->evaluateForCompany($company);
             foreach ($audienceIds as $audienceId) {
-                // Sprint H8 — élargi contactable (valid|catchall|unknown).
-                // Récupère contacts contactables + insère 1 row par contact
-                // (ou company-only si aucun mais email_generic présent).
-                $contactIds = DB::table('contacts')
-                    ->where('company_id', $company->id)
-                    ->whereIn('email_status', TriageAutoService::CONTACTABLE_EMAIL_STATUSES)
-                    // Défense en profondeur : jamais un journaliste (`GardePresse`).
-                    ->whereRaw(GardePresse::conditionContactsSql('contacts'))
-                    ->pluck('id')
-                    ->all();
-
-                if (empty($contactIds)) {
-                    AudienceMember::firstOrCreate([
-                        'audience_id' => $audienceId,
-                        'company_id' => $company->id,
-                        'contact_id' => null,
-                    ], [
-                        'workspace_id' => $company->workspace_id,
-                        'added_at' => now(),
-                    ]);
-                } else {
-                    foreach ($contactIds as $contactId) {
-                        AudienceMember::firstOrCreate([
-                            'audience_id' => $audienceId,
-                            'company_id' => $company->id,
-                            'contact_id' => $contactId,
-                        ], [
-                            'workspace_id' => $company->workspace_id,
-                            'added_at' => now(),
-                        ]);
-                    }
+                // Les membres de cette fiche, par la définition de `refresh()` : jamais une personne en quarantaine, à la corbeille, sans adresse
+                // ou de la presse. `firstOrCreate` : l'unicité en base laisse passer deux lignes « fiche » (`contact_id` nul).
+                foreach ($this->audienceBuilder->lignesMembres(EmailAudience::findOrFail($audienceId), [(int) $company->id]) as $ligne) {
+                    AudienceMember::firstOrCreate(
+                        array_intersect_key($ligne, ['audience_id' => 1, 'company_id' => 1, 'contact_id' => 1]),
+                        array_intersect_key($ligne, ['workspace_id' => 1, 'added_at' => 1]),
+                    );
                 }
                 // Update member_count (approx — refresh complet via cron daily)
                 DB::table('email_audiences')

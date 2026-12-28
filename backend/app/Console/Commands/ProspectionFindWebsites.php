@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Crm\EspaceProspection;
 use App\Crm\FichesProtegees;
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\GardeCoordonnees;
 use App\Models\Company;
 use App\Services\Domain\DomainFinderService;
@@ -378,8 +379,12 @@ class ProspectionFindWebsites extends Command
                     updated_at = ?::timestamptz
                 FROM (VALUES {$values}) AS v(id, website, status, method)
                 WHERE c.id = v.id
-                  AND c.website IS NULL";
-        DB::update($sql, $bindings);
+                  AND c.website IS NULL
+                RETURNING c.id, c.workspace_id, c.website";
+        // Un recalcul de joignabilité par lot et par espace, pour les seules fiches dont le site vient d'être écrit.
+        foreach (collect(DB::select($sql, $bindings))->whereNotNull('website')->groupBy('workspace_id') as $espace => $ecrites) {
+            RecalculCible::fiches(array_map(intval(...), $ecrites->pluck('id')->all()), (string) $espace);
+        }
 
         return [$processed, $found];
     }

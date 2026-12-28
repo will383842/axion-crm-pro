@@ -471,6 +471,9 @@ final class AnnulerLotEnrichissement
                 DB::table(self::TABLES[$entite])->where('workspace_id', $espace)->where('id', $id)->whereNull('deleted_at')->update($valeurs + ['updated_at' => now()]);
             }
         }
+        // L'ancien site revient : comme à l'écriture, l'état de la fiche est à recalculer.
+        $sites = array_keys(array_filter($ecritures[Propositions::ENTREPRISE] ?? [], static fn (array $v): bool => array_key_exists('website', $v)));
+        RecalculCible::fiches($sites, $espace);
     }
 
     /** Corbeille douce, avec la marque de la console : un humain peut restaurer (`GestesContact::restaurer`). */

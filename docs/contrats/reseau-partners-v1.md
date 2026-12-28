@@ -47,6 +47,10 @@ Une clé du site n'ouvre que les routes nommées dans `CRM_PARTNERS_SITE_ROUTES`
   pour `en_attente` et `termine`. La synchro, les indicateurs et le démenti restent acceptés. Une opposition ou un effacement
   (`site-sync`, `site-sync/gdpr`) n'est **jamais** refusé à cause de l'apporteur.
 - **`emis_le`** : date et heure d'émission, ISO 8601 avec fuseau. Pour la synchro et les indicateurs, le plus récent gagne.
+  Pour les compléments (§ 5), un envoi plus ancien ne remplace rien.
+- **Apporteur `termine` : durée maximale de renvoi.** Un 422 `apporteur_inactif` (§ 4, 5, 6 bis) se réessaie ; si le site sait le contrat
+  terminé, il réessaie 30 jours au plus après le premier envoi, puis abandonne et le signale dans sa console. Cela borne seulement le
+  renvoi : la réponse du CRM ne change pas.
 - `apporteur_ref` et `reference_externe` valent `site:apporteur:<uuid>`, **uuid en minuscules**, toujours écrit de même. Le CRM admet d'autres formes, mais ses événements
   sortants (§ 7) ne savent désigner que celle-là.
 
@@ -234,6 +238,9 @@ refusée pour ce champ n'est ni reproposée ni appliquée ; une valeur écartée
 La même valeur déjà en attente pour un apporteur est acceptée à la réception.
 Une valeur identique déjà en attente d'une **autre** origine garde sa validation : rien n'est écrit, la réponse est
 `entreprise_rapprochee:0_rempli_0_proposee`.
+
+**Ordre** : `emis_le` est retenu champ par champ. Une valeur d'un envoi plus ancien ne remplace rien : si le champ est rempli, elle attend
+une validation au CRM (comptée dans `proposee`).
 
 ### Champs
 

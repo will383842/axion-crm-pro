@@ -5,6 +5,7 @@ import { Shield, Copy, Check } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { AuthShell } from './LoginPage';
 import { CodeEmailPage } from './CodeEmailPage';
+import { ConsignePerte } from './ConsignePerte';
 import { api } from '@/lib/api';
 import { prendreRetour } from '@/lib/arrivee-console';
 import { toast } from 'sonner';
@@ -46,18 +47,8 @@ interface ReponseMoi {
   two_factor_method?: 'email' | 'totp' | null;
   /** Entré par le secours de connexion : un téléphone reste à inscrire. */
   reinscription_double_auth?: boolean;
+  roles?: string[];
   user?: { totp_enabled_at?: string | null; first_login_completed_at?: string | null; two_factor_method?: 'email' | 'totp' };
-}
-
-/** Rappelé avant l’activation et sous les codes de secours. */
-function SiTelephonePerdu() {
-  return (
-    <p className="text-xs text-slate-500 dark:text-slate-400">
-      <strong>Si vous perdez votre téléphone.</strong> Gardez vos 10 codes de secours sur papier, pas dans ce téléphone. Si vous les
-      perdez aussi : sur GitHub, lancez l’atelier « Secours de connexion ». Un code arrive par e-mail, à utiliser avec votre mot de
-      passe. Vérifiez que vous pouvez ouvrir GitHub et vos e-mails sans ce téléphone.
-    </p>
-  );
 }
 
 /** La phrase du serveur (elle porte l'attente quand il y en a une), sinon celle de l'écran. */
@@ -80,6 +71,7 @@ export function TwoFactorPage() {
   const [codesDeSecours, setCodesDeSecours] = useState<string[]>([]);
   const [copie, setCopie] = useState(false);
   const [secours, setSecours] = useState(false);
+  const [proprietaire, setProprietaire] = useState(false);
   /** Le serveur bloque le CRM tant que la première connexion n'est pas finie (`EnforceFirstLoginSetup`). `null` : pas lu. */
   const [obligatoire, setObligatoire] = useState<boolean | null>(null);
 
@@ -90,6 +82,7 @@ export function TwoFactorPage() {
       .get<ReponseMoi>('/auth/me')
       .then(({ data }) => {
         if (annule) return;
+        setProprietaire(data.roles?.includes('owner') === true);
         if (data.user) setObligatoire(data.user.first_login_completed_at == null);
         if (data.reinscription_double_auth) {
           setObligatoire(true);
@@ -207,7 +200,7 @@ export function TwoFactorPage() {
             Chacun ne sert qu&apos;une fois. Ils vous permettent d&apos;entrer si vous perdez votre
             téléphone.
           </p>
-          <SiTelephonePerdu />
+          <ConsignePerte proprietaire={proprietaire} />
           <Button
             type="button"
             variant="secondary"
@@ -238,7 +231,7 @@ export function TwoFactorPage() {
               Vous aurez besoin d&apos;une application d&apos;authentification sur votre téléphone —
               Google Authenticator, Microsoft Authenticator, 1Password ou équivalent.
             </p>
-            <SiTelephonePerdu />
+            <ConsignePerte proprietaire={proprietaire} />
             <Button
               type="button"
               variant="primary"

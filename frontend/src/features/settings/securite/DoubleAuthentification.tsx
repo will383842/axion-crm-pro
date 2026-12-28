@@ -4,9 +4,11 @@ import { Link } from '@tanstack/react-router';
 import { ShieldCheck } from 'lucide-react';
 import { Card, CardEyebrow, CardHeader, CardTitle, QueryErrorState, Skeleton, StatusPill } from '@/components/ui';
 import { api } from '@/lib/api';
+import { ConsignePerte } from '@/features/auth/ConsignePerte';
 
 interface ReponseMoi {
   two_factor_method?: 'email' | 'totp' | null;
+  roles?: string[];
   /** La démo l'annonce ici. */
   user?: { two_factor_method?: 'email' | 'totp' | null; totp_enabled_at?: string | null };
 }
@@ -37,7 +39,10 @@ export function DoubleAuthentification() {
       ) : methode === 'email' ? (
         <p className="text-sm text-slate-600">À chaque connexion, un code vous est envoyé par e-mail.</p>
       ) : methode === 'totp' ? (
-        <p className="text-sm text-slate-600">À chaque connexion, vous saisissez le code affiché par votre application d’authentification. Gardez vos codes de secours sur papier, pas dans ce téléphone.</p>
+        <>
+          <p className="mb-2 text-sm text-slate-600">À chaque connexion, vous saisissez le code affiché par votre application d’authentification.</p>
+          <ConsignePerte proprietaire={moi.data.roles?.includes('owner') === true} />
+        </>
       ) : (
         <>
           <p className="mb-4 text-sm text-slate-600">

@@ -137,7 +137,7 @@ describe('Demandes RGPD — traiter', () => {
     await waitFor(() => expect(bouton).toBeEnabled());
     await user.click(bouton);
     const fenetre = await screen.findByRole('dialog');
-    expect(fenetre).toHaveTextContent('Suppression · zz.demande5@example.invalid');
+    expect(fenetre).toHaveTextContent('Effacement · zz.demande5@example.invalid');
     expect(fenetre).not.toHaveTextContent(/erasure/i);
   });
 

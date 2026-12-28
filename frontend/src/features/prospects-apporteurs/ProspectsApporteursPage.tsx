@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner } from '@/components/ui';
 import { api, messageExport } from '@/lib/api';
+import { Pagination } from '@/features/companies/components/Pagination';
 import { telechargerBlob } from '@/features/listes/listes';
 import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
 
@@ -29,7 +30,7 @@ interface SiteEffectif {
   domaine: string;
   total: number;
 }
-interface Reponse {
+export interface Reponse {
   data: ProspectApporteur[];
   sites: SiteEffectif[];
   page: number;
@@ -125,32 +126,30 @@ export function ProspectsApporteursPage() {
         <EmptyState icon={<Handshake className="h-10 w-10" />} title="Aucun prospect pour l’instant" description="Ils apparaissent ici dès que la collecte en a repéré sur un site." />
       ) : (
         <>
+          <Card padding="none" className="overflow-hidden">
           <div role="group" aria-label="Tableau des prospects" tabIndex={0} className="overflow-x-auto">
           <table className="w-full min-w-[600px] text-left text-sm">
             <thead>
-              <tr className="border-b border-slate-200 text-xs uppercase text-slate-500 dark:border-slate-700">
-                <th className="py-2 pr-3">Nom</th><th className="py-2 pr-3">Téléphone</th><th className="py-2 pr-3">Localisation</th><th className="py-2">Site</th>
+              <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-600 dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400">
+                <th className="px-4 py-3">Nom</th><th className="px-4 py-3">Téléphone</th><th className="px-4 py-3">Localisation</th><th className="px-4 py-3">Site</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {lignes.map((p) => (
-                <tr key={p.id} data-testid={`prospect-${p.id}`} className="border-b border-slate-100 dark:border-slate-800">
-                  <td className="py-2 pr-3"><Link to="/prospects-apporteurs/$prospectId" params={{ prospectId: p.id }} className="underline">{p.nom ?? '—'}</Link>
+                <tr key={p.id} data-testid={`prospect-${p.id}`}>
+                  <td className="px-4 py-3"><Link to="/prospects-apporteurs/$prospectId" params={{ prospectId: p.id }} className="font-medium underline max-md:inline-flex max-md:min-h-11 max-md:items-center">{p.nom ?? '—'}</Link>
                     {p.absente_depuis ? <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">N’est plus sur le site</span> : null}
                   </td>
-                  <td className="py-2 pr-3">{p.telephone ?? '—'}</td>
-                  <td className="py-2 pr-3">{[p.code_postal, p.departement, p.region].filter(Boolean).join(' · ') || '—'}</td>
-                  <td className="py-2">{domaines.get(p.site_id) ?? '—'}</td>
+                  <td className="px-4 py-3">{p.telephone ?? '—'}</td>
+                  <td className="px-4 py-3">{[p.code_postal, p.departement, p.region].filter(Boolean).join(' · ') || '—'}</td>
+                  <td className="px-4 py-3">{domaines.get(p.site_id) ?? '—'}</td>
                 </tr>
               ))}
             </tbody>
           </table>
           </div>
-          <div className="mt-4 flex items-center gap-3 text-sm">
-            <button type="button" disabled={page <= 1} onClick={() => allerPage(page - 1)} className="rounded border px-3 py-1 disabled:opacity-50">Précédent</button>
-            <span>Page {page} sur {dernierePage} — {total} prospect(s)</span>
-            <button type="button" disabled={page >= dernierePage} onClick={() => allerPage(page + 1)} className="rounded border px-3 py-1 disabled:opacity-50">Suivant</button>
-          </div>
+          </Card>
+          <Pagination page={page} lastPage={dernierePage} total={total} onChange={allerPage} />
         </>
       )}
     </div>

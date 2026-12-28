@@ -189,31 +189,23 @@ describe('D26-003 · Integrations — ni bouton mort, ni secret invente, ni etat
 // ---------------------------------------------------------------------------
 
 describe('D26-003 · Observabilite — plus de champ dont la saisie est jetee', () => {
-  it('TEMOIN — les liens d’observabilite sont toujours la', async () => {
+  it('aucun lien mort : ni Horizon ni Telescope (404), ni adresse http://localhost', async () => {
     await monterTechnique();
 
     await waitFor(() => {
-      expect(texteEcran()).toContain('Horizon');
+      expect(texteEcran()).toContain('Suivi des erreurs');
     });
-    expect(screen.getByRole('link', { name: /Horizon/ })).toBeInTheDocument();
-  });
-
-  it('lot 4 (audit P1-4) — plus aucun lien vers http://localhost', async () => {
-    await monterTechnique();
-
-    await waitFor(() => {
-      expect(texteEcran()).toContain('Horizon');
-    });
-    const adresses = screen.getAllByRole('link').map((a) => a.getAttribute('href') ?? '');
-    expect(adresses.filter((h) => h.includes('localhost'))).toEqual([]);
-    expect(texteEcran()).not.toContain('Grafana');
+    // Des liens vers d'autres écrans du CRM sont permis ; ceux-là non.
+    const adresses = screen.queryAllByRole('link').map((a) => a.getAttribute('href') ?? '');
+    expect(adresses.filter((h) => /horizon|telescope|localhost/i.test(h))).toEqual([]);
+    expect(texteEcran()).not.toMatch(/Horizon|Telescope|Grafana|localhost/);
   });
 
   it('le champ « DSN Sentry » a disparu, et l’ecran dit ou se regle vraiment le DSN', async () => {
     await monterTechnique();
 
     await waitFor(() => {
-      expect(texteEcran()).toContain('Horizon');
+      expect(texteEcran()).toContain('Suivi des erreurs');
     });
     expect(screen.queryByPlaceholderText(/sentry\.io/)).toBeNull();
     expect(screen.queryAllByRole('textbox')).toHaveLength(0);
@@ -289,13 +281,12 @@ describe('P1-12 · Paramètres pour un humain', () => {
     expect(await screen.findByRole('link', { name: /Gérer les utilisateurs/ })).toHaveAttribute('href', '/users');
   });
 
-  it('rien n’est perdu : les réglages techniques gardent intégrations, Sentry et Horizon', async () => {
+  it('rien n’est perdu : les réglages techniques gardent intégrations et Sentry', async () => {
     await monterTechnique();
     const texte = texteEcran();
     expect(texte).toContain('Réglages techniques');
     expect(texte).toContain('INSEE_API_KEY');
     expect(texte).toContain('Suivi des erreurs');
-    expect(texte).toContain('Horizon');
   });
 });
 

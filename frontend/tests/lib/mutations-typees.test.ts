@@ -210,7 +210,7 @@ describe('H46-008 — toute mutation dont on lit le corps declare sa forme', () 
       // pour l'ecran de savoir si le courriel est parti, `MOCK_MODE` et
       // `MAIL_MAILER` etant des reglages serveur qu'il ne voit pas. Le figer ici
       // empeche qu'on le retire en croyant simplifier.
-      ['features/users/UsersPage.tsx', 'api.post<{ data: UserRow; invitation_envoyee: boolean }>'],
+      ['features/users/UsersPage.tsx', 'api.post<{ data: UserRow; invitation_envoyee: boolean; rouvert?: boolean }>'],
       // 🔴 X39-034, 2026-08-24 — le second `unknown` tombe, pour la meme raison
       // que le premier et par la meme consigne. `WorkspaceController::update()`
       // ne rend PLUS 501 depuis le 2026-08-23 : il ecrit reellement, et rend

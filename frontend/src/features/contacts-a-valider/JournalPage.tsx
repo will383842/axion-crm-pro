@@ -6,7 +6,7 @@ import { Button, Card, EmptyState, RelecturePerdue } from '@/components/ui';
 import { ConsoleGate } from '@/features/crm-console/ConsoleGate';
 import { Pagination } from '@/features/companies/components/Pagination';
 import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
-import { CLE, PAR_PAGE, lireJournal } from './api';
+import { CLE, PAR_PAGE, lireJournal, moduleEteint } from './api';
 import { AnnulerLotModale } from './AnnulerLotModale';
 import { Cadre, Chargement, LectureManquee, Pastille } from './Cadre';
 import { GESTES, STATUTS, libelleColonne, nomDeFiche, pluriel, quand, type DecisionJournal, type GesteJournal } from './types';
@@ -35,7 +35,7 @@ function Journal() {
   usePageBornee(page, derniere, allerPage);
 
   return (
-    <Cadre actif="journal" sousTitre="Vos décisions, les plus récentes d’abord. Un lot s’annule pendant 90 jours.">
+    <Cadre actif="journal" eteint={moduleEteint(journal.error)} sousTitre="Vos décisions, les plus récentes d’abord. Un lot s’annule pendant 90 jours.">
       {journal.isPending ? <Chargement quoi="du journal" />
         : r === undefined || r === null ? <LectureManquee error={journal.error} contexte="le journal des contacts validés" onRetry={() => { void journal.refetch(); }} />
           : (

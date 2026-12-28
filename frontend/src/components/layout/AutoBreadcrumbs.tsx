@@ -176,6 +176,10 @@ const SEGMENTS_SANS_ECRAN: ReadonlySet<string> = new Set([
   '/reseau/lien',
 ]);
 
+/** Le nom d'une fiche, sous son écran de liste ; ailleurs « Fiche ». */
+const NOMS_DE_FICHE: Readonly<Record<string, string>> = { '/prospects-apporteurs': 'Prospect', '/reseau/lien': 'Apporteur' };
+const nomDeFiche = (parent: string): string => NOMS_DE_FICHE[parent] ?? 'Fiche';
+
 /** Exposé pour la garde : segments omis du fil. */
 export const SEGMENTS_OMIS: ReadonlySet<string> = SEGMENTS_SANS_ECRAN;
 
@@ -197,13 +201,13 @@ export function libelleDeChemin(pathname: string): string {
   if (direct !== undefined) return direct;
   const segments = pathname.split('/').filter(Boolean);
   const parent = `/${segments.slice(0, -1).join('/')}`;
-  if (segments.length > 1 && (LABELS[parent] !== undefined || SEGMENTS_SANS_ECRAN.has(parent))) return 'Fiche';
+  if (segments.length > 1 && (LABELS[parent] !== undefined || SEGMENTS_SANS_ECRAN.has(parent))) return nomDeFiche(parent);
   return humanize(segments[segments.length - 1] ?? '');
 }
 
 /** Pour une fiche : le nom de sa liste (« Entreprises » pour `/companies/42`), sinon `null`. */
 export function listeDeLaFiche(pathname: string): string | null {
-  if (LABELS[pathname] !== undefined || libelleDeChemin(pathname) !== 'Fiche') return null;
+  if (LABELS[pathname] !== undefined || !['Fiche', ...Object.values(NOMS_DE_FICHE)].includes(libelleDeChemin(pathname))) return null;
   for (let parent = pathname; (parent = parent.slice(0, parent.lastIndexOf('/'))) !== ''; ) {
     const libelle = LABELS[parent];
     if (libelle !== undefined) return libelle;
@@ -246,7 +250,7 @@ export function AutoBreadcrumbs() {
     // fiche (`/media/$mediaId`, `/console/personnes/$personKey`…) : « Fiche ».
     const parent = acc.slice(0, acc.length - seg.length - 1);
     const sousUneListe = LABELS[parent] !== undefined || SEGMENTS_SANS_ECRAN.has(parent);
-    const label = LABELS[acc] ?? (sousUneListe ? 'Fiche' : humanize(seg));
+    const label = LABELS[acc] ?? (sousUneListe ? nomDeFiche(parent) : humanize(seg));
     // Seul un chemin de la table est une route réelle : lui seul devient un lien.
     const hasRoute = Boolean(LABELS[acc]);
     crumbs.push({

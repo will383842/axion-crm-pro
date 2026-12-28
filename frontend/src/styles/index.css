@@ -267,6 +267,11 @@ body {
   padding-bottom: 0.25rem;
   line-height: 1.25rem;
 }
+/* Les listes en grille (`TableScroll`) : la marge est sur la ligne, pas sur la cellule. */
+:root[data-density='compact'] [data-tableau-defilable] .grid:is(.py-2, .py-3) {
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+}
 
 /* ──────────────────────────────────────────────────────────────────────────
    MOUVEMENT RÉDUIT — D28-016.

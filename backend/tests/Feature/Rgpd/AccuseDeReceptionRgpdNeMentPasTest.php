@@ -300,7 +300,8 @@ test('B14-002 — une rectification n est PAS inscrite « traitee » sans acte d
     $id = b14002_demande($ws->id, 'rectification', $email);
 
     // Sans note : aucun automatisme n'existe, donc rien n'a ete fait.
-    $this->actingAs($u)->postJson("/api/v1/rgpd/requests/{$id}/process", []);
+    $refus = $this->actingAs($u)->postJson("/api/v1/rgpd/requests/{$id}/process", [])->assertStatus(422);
+    expect($refus->json('message'))->toContain('écrivez ce qui a été corrigé')->toContain('plutôt que d\'être inscrite');
 
     $ligne = DB::table('rgpd_requests')->where('id', $id)->first();
     expect($ligne->status)->toBe(

@@ -611,14 +611,17 @@ test('B10-016-PORTEE COLONNES MORTES — deux tables recoivent un deleted_at par
     // Effacée puis opposée (2026-12-26) : `MiseAEcart` 66/87 -> 100/121, le geste qui retient le refus est inséré au-dessus ; il n'écrit pas `deleted_at`. Mêmes gestes.
     // Contact seul effacé puis opposé (2026-12-26) : 100/121 -> 125/146, l'ajout du refus dans `opt_out` est inséré au-dessus ; il n'écrit pas `deleted_at`. Mêmes gestes.
     // Joignabilité recalculée après le geste (2026-12-27) : 119 -> 120, 125/146 -> 128/152, 259 -> 260 (un `use` et l'appel, au-dessus). Mêmes gestes.
+    // Comptes déjà fermés (2026-12-28) : 168/195 -> 169/196 (un `use` au-dessus), et un geste de PLUS sur `users`, ligne 199. Il ne vise que des
+    // comptes dont `deleted_at` est déjà posé et ne fait que l'avancer : aucune ligne n'entre à la corbeille ni n'en sort, aucune lecture ne change.
     expect($sites)->toBe([
         'app/Console/Commands/ImportMediaMerge.php:209',
         'app/Crm/Presse/LienJournalisteContact.php:120',
         'app/Crm/Rgpd/MiseAEcart.php:128',
         'app/Crm/Rgpd/MiseAEcart.php:152',
         'app/Crm/Rgpd/SiteGdprService.php:260',
-        'app/Services/Rgpd/GdprErasureService.php:168',
-        'app/Services/Rgpd/GdprErasureService.php:195',
+        'app/Services/Rgpd/GdprErasureService.php:169',
+        'app/Services/Rgpd/GdprErasureService.php:196',
+        'app/Services/Rgpd/GdprErasureService.php:199',
     ]);
 });
 

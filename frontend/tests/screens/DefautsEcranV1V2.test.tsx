@@ -199,7 +199,7 @@ describe('n8 — double clic sans fausse erreur', () => {
     const u = userEvent.setup();
     await u.click(await screen.findByRole('button', { name: 'Inviter un utilisateur' }));
     const d = within(await screen.findByRole('dialog'));
-    await u.type(d.getByLabelText('Email'), 'personne@exemple.test');
+    await u.type(d.getByLabelText('Adresse e-mail'), 'personne@exemple.test');
     await u.type(d.getByLabelText('Nom'), 'Personne Exemple');
     deuxClics(d.getByRole('button', { name: 'Créer le compte' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

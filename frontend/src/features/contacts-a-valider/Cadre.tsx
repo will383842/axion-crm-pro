@@ -6,7 +6,8 @@ import { PageHeader, QueryErrorState, ReponseVideState, Skeleton, StatusPill, cn
 import type { StatusTone } from '@/components/ui/StatusPill';
 import { moduleEteint } from './api';
 
-export function Cadre({ actif, sousTitre, children }: { actif: 'liste' | 'journal'; sousTitre: string; children: ReactNode }) {
+/** `eteint` : module fermé, les deux onglets diraient la même chose. */
+export function Cadre({ actif, sousTitre, eteint = false, children }: { actif: 'liste' | 'journal'; sousTitre: string; eteint?: boolean; children: ReactNode }) {
   const onglet = (id: 'liste' | 'journal', to: '/contacts-a-valider' | '/contacts-a-valider/journal', texte: string) => (
     <Link
       to={to}
@@ -20,10 +21,10 @@ export function Cadre({ actif, sousTitre, children }: { actif: 'liste' | 'journa
   return (
     <div>
       <PageHeader title={actif === 'liste' ? 'Contacts à valider' : 'Journal des contacts validés'} subtitle={sousTitre} className="mb-3" />
-      <nav aria-label="Contacts transmis" className="mb-4 flex gap-1 border-b border-slate-200 dark:border-slate-800">
+      {eteint ? null : <nav aria-label="Contacts transmis" className="mb-4 flex gap-1 border-b border-slate-200 dark:border-slate-800">
         {onglet('liste', '/contacts-a-valider', 'À valider')}
         {onglet('journal', '/contacts-a-valider/journal', 'Journal')}
-      </nav>
+      </nav>}
       {children}
     </div>
   );

@@ -88,10 +88,10 @@ type Cas = [nom: string, ecran: ReactNode, path: string, methode: 'post' | 'patc
 
 const FENETRES: Cas[] = [
   ['demande RGPD', <RgpdRequestsPage key="1" />, '/rgpd/requests', 'post', '/rgpd/requests', [vide('/rgpd/requests')], async () => {
-    await cliquer('Nouvelle requête'); await userEvent.selectOptions(fenetre().getByLabelText('Type'), 'access'); await saisir('E-mail de la personne', 'zz@example.test'); await cliquer('Créer');
+    await cliquer('Nouvelle demande'); await userEvent.selectOptions(fenetre().getByLabelText('Type'), 'access'); await saisir('Adresse e-mail de la personne', 'zz@example.test'); await cliquer('Créer');
   }],
   ['invitation', <UsersPage key="2" />, '/users', 'post', '/users', [getJson('/users', { data: [{ id: 'x', name: 'ZZ', email: 'x@example.test', roles: [] }] })], async () => {
-    await cliquer('Inviter un utilisateur'); await saisir('Email', 'zz@example.test'); await saisir('Nom', 'ZZ'); await cliquer('Créer le compte');
+    await cliquer('Inviter un utilisateur'); await saisir('Adresse e-mail', 'zz@example.test'); await saisir('Nom', 'ZZ'); await cliquer('Créer le compte');
   }],
   ['destinataire', <DestinatairesPage key="3" />, '/envoi/destinataires', 'post', '/envoi/carnet', [vide('/envoi/carnet')], async () => {
     await cliquer('Ajouter un destinataire'); await saisir('Adresse e-mail', 'zz@example.test'); await cliquer('Ajouter');
@@ -190,8 +190,8 @@ describe('fermeture pendant l’envoi : retenue et expliquée, l’échec se voi
 
 describe('demande RGPD et invitation : la réponse de A ne touche pas à B', () => {
   it.each([
-    ['RGPD', FENETRES[0]!, 'Nouvelle requête', 'E-mail de la personne', {}],
-    ['invitation', FENETRES[1]!, 'Inviter un utilisateur', 'Email', { data: {}, invitation_envoyee: false }],
+    ['RGPD', FENETRES[0]!, 'Nouvelle demande', 'Adresse e-mail de la personne', {}],
+    ['invitation', FENETRES[1]!, 'Inviter un utilisateur', 'Adresse e-mail', { data: {}, invitation_envoyee: false }],
   ] as const)('%s : champs figés pendant l’envoi, fermée à la réussite, B garde sa saisie', async (_nom, [, ecran, path, , chemin, autres, remplir], ouvrir, champ, corps) => {
     const envoi = retenue('post', chemin);
     await renderScreen(ecran, { path, handlers: [envoi.handler, OWNER, ...autres] });
@@ -218,11 +218,10 @@ it('fermer un compte : la réponse de A ne ferme pas la fenêtre de B', async ()
   let repondre = () => {};
   await renderScreen(<UsersPage />, { path: '/users', handlers: [OWNER, getJson('/users', { data: ['a', 'b'].map((id) => ({ id, name: `ZZ ${id}`, email: `${id}@example.test`, roles: [] })) }),
     http.delete(apiUrl('/users/a'), async () => { await new Promise<void>((ok) => { repondre = ok; }); return HttpResponse.json({ closed: 'a' }); })] });
-  const boutons = await screen.findAllByRole('button', { name: 'Fermer' });
-  await userEvent.click(boutons[0]!);
+  await userEvent.click(await screen.findByRole('button', { name: 'Fermer le compte de ZZ a' }));
   await cliquer('Fermer le compte');
   await userEvent.click(fenetre().getByRole('button', { name: 'Annuler' }));
-  await userEvent.click(screen.getAllByRole('button', { name: 'Fermer' })[1]!);
+  await userEvent.click(screen.getByRole('button', { name: 'Fermer le compte de ZZ b' }));
   await act(async () => { repondre(); await Promise.resolve(); });
   await waitFor(() => { expect(notes.success).toHaveBeenCalledWith('Compte fermé'); });
   expect(screen.getByRole('dialog')).toHaveAccessibleDescription(/b@example\.test/);

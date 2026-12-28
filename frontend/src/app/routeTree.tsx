@@ -3,11 +3,10 @@ import { RootLayout } from './RootLayout';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { useTitreOnglet } from '@/components/layout/useTitreOnglet';
 import { adresseANettoyer } from '@/lib/arrivee-console';
-import { EntreeConnexion } from '@/features/auth/EntreeConnexion';
+import { pageLue } from '@/hooks/useEtatListe';
+import { EntreeConnexion, EntreeLienMagique, EntreeMotDePasse } from '@/features/auth/EntreeConnexion';
 import { TwoFactorPage } from '@/features/auth/TwoFactorPage';
-import { MagicLinkPage } from '@/features/auth/MagicLinkPage';
 import { MagicLinkVerifyPage } from '@/features/auth/MagicLinkVerifyPage';
-import { PasswordResetPage } from '@/features/auth/PasswordResetPage';
 import { DashboardPage } from '@/features/dashboard/DashboardPage';
 import { CompaniesListPage } from '@/features/companies/CompaniesListPage';
 import { CompanyDetailPage } from '@/features/companies/CompanyDetailPage';
@@ -179,9 +178,9 @@ const loginRoute = createRoute({
   component: EntreeConnexion,
 });
 const twoFactorRoute = createRoute({ getParentRoute: () => rootRoute, path: '/2fa', component: TwoFactorPage });
-const magicLinkRoute = createRoute({ getParentRoute: () => rootRoute, path: '/magic-link', component: MagicLinkPage });
+const magicLinkRoute = createRoute({ getParentRoute: () => rootRoute, path: '/magic-link', component: EntreeLienMagique });
 const magicLinkVerifyRoute = createRoute({ getParentRoute: () => rootRoute, path: '/magic-link/verify', component: MagicLinkVerifyPage });
-const passwordResetRoute = createRoute({ getParentRoute: () => rootRoute, path: '/password-reset', component: PasswordResetPage });
+const passwordResetRoute = createRoute({ getParentRoute: () => rootRoute, path: '/password-reset', component: EntreeMotDePasse });
 
 const dashboardRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/', component: DashboardPage });
 // Lot 4 (audit UX 2026-10-02, P1-4) — les filtres de la liste vivent dans
@@ -244,7 +243,12 @@ const prospectsAVerifierRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: '/prospects-apporteurs/a-verifier',
   component: PropositionsProspectsPage,
-  validateSearch: (recherche: Record<string, unknown>): { prospect?: string } => (typeof recherche['prospect'] === 'string' ? { prospect: recherche['prospect'] } : {}),
+  // `vue` et `page` : l'état de la liste, relu et contrôlé par `useEtatListe`.
+  validateSearch: (recherche: Record<string, unknown>): { prospect?: string; vue?: string; page?: number } => ({
+    ...(typeof recherche['prospect'] === 'string' ? { prospect: recherche['prospect'] } : {}),
+    ...(recherche['vue'] === 'plus_tard' ? { vue: 'plus_tard' } : {}),
+    ...(pageLue(recherche['page']) > 1 ? { page: pageLue(recherche['page']) } : {}),
+  }),
 });
 const prospectFicheRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/prospects-apporteurs/$prospectId', component: ProspectFichePage });
 const listesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/listes', component: ListesManuellesPage });

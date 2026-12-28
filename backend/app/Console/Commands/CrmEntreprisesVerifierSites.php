@@ -300,8 +300,10 @@ class CrmEntreprisesVerifierSites extends Command
         // curseur de départ. Une fiche créée pendant le lancement (saisie,
         // import) n'en fait pas partie : pas de fausse alerte (#314, R5).
         // Corbeille comprise, exprès : la plage couvre toutes les lignes.
-        $plafond = (int) (DB::selectOne('SELECT max(id) AS m FROM companies WHERE workspace_id = ?', [$this->workspaceId])->m ?? 0);
-        $avant = $this->compterFiches($depart, $plafond);
+        // En continu, pas de comptage : il lirait toute la table à chaque reprise.
+        $compter = $this->demande === null;
+        $plafond = $compter ? (int) (DB::selectOne('SELECT max(id) AS m FROM companies WHERE workspace_id = ?', [$this->workspaceId])->m ?? 0) : 0;
+        $avant = $compter ? $this->compterFiches($depart, $plafond) : ['toutes' => 0, 'vivantes' => 0];
         $curseur = $depart;
         $arretHeure = false;
         $termine = false;
@@ -320,9 +322,10 @@ class CrmEntreprisesVerifierSites extends Command
                     $arretHeure = true;
                     break;
                 }
-                if ($this->demande !== null) {
+                $numero = $this->demande;
+                if ($numero !== null) {
                     $this->exigerLeVerrou();
-                    if (! DemandeContinue::active($this->workspaceId, $this->demande)) {
+                    if (! DemandeContinue::active($this->workspaceId, $numero)) {
                         $arretDeLaDemande = true;
                         break;
                     }
@@ -375,21 +378,25 @@ class CrmEntreprisesVerifierSites extends Command
                 DemandeContinue::noter($this->workspaceId, $this->demande, ['echecs' => 0]);
             }
         }
-        $apres = $this->compterFiches($depart, $plafond);
+        $apres = $compter ? $this->compterFiches($depart, $plafond) : $avant;
 
         Log::info('crm.entreprises.verifier_sites', $this->bilan + [
-            'dry_run' => $dryRun, 'audience' => $audience, 'metier' => $metier, 'curseur' => $curseur, 'lignes_avant' => $avant['toutes'], 'lignes_apres' => $apres['toutes'],
+            'dry_run' => $dryRun, 'audience' => $audience, 'metier' => $metier, 'curseur' => $curseur,
+        ] + ($compter ? [
+            'lignes_avant' => $avant['toutes'], 'lignes_apres' => $apres['toutes'],
             'vivantes_avant' => $avant['vivantes'], 'vivantes_apres' => $apres['vivantes'],
-        ]);
+        ] : []));
         $this->info($dryRun ? '[À BLANC] les sites ont été lus, rien n\'a été écrit (ni marqueur, ni curseur).' : 'Vérification appliquée.');
         $lignes = [];
         foreach (self::LIBELLES as $k => $libelle) {
             $lignes[] = [$libelle, $this->bilan[$k]];
         }
-        $lignes[] = ['lignes avant (plage parcourue, corbeille comprise)', $avant['toutes']];
-        $lignes[] = ['lignes après (plage parcourue, corbeille comprise)', $apres['toutes']];
-        $lignes[] = ['fiches vivantes avant', $avant['vivantes']];
-        $lignes[] = ['fiches vivantes après', $apres['vivantes']];
+        if ($compter) {
+            $lignes[] = ['lignes avant (plage parcourue, corbeille comprise)', $avant['toutes']];
+            $lignes[] = ['lignes après (plage parcourue, corbeille comprise)', $apres['toutes']];
+            $lignes[] = ['fiches vivantes avant', $avant['vivantes']];
+            $lignes[] = ['fiches vivantes après', $apres['vivantes']];
+        }
         $this->table(['compteur', 'nombre'], $lignes);
         $this->line("Curseur : fiche {$depart} → fiche {$curseur}" . ($audience !== null ? " (audience {$audience})" : '') . ($metier !== null ? " (métier {$metier})" : '') . '.');
         if ($arretDeLaDemande) {
@@ -404,15 +411,14 @@ class CrmEntreprisesVerifierSites extends Command
             $this->line('Parcours terminé pour ce périmètre (--depuis-debut pour le reprendre).');
         }
 
-        // Sur des jours, des fusions passent : en continu, seul le total des lignes doit tenir.
-        if ($this->demande !== null ? $avant['toutes'] !== $apres['toutes'] : $avant !== $apres) {
+        if ($avant !== $apres) {
             $this->error("Comptage des fiches DIFFÉRENT : {$avant['toutes']} avant, {$apres['toutes']} après ({$avant['vivantes']} → {$apres['vivantes']} vivantes). Ce traitement ne crée, ne supprime ni ne met à la corbeille rien : à examiner.");
 
             return self::FAILURE;
         }
-        $this->line($avant === $apres
-            ? "Comptage des fiches : identique ({$avant['toutes']} avant, {$apres['toutes']} après ; {$apres['vivantes']} vivantes)."
-            : "Comptage des lignes : identique ({$avant['toutes']}) ; fiches vivantes {$avant['vivantes']} → {$apres['vivantes']} (fusions pendant le passage).");
+        if ($compter) {
+            $this->line("Comptage des fiches : identique ({$avant['toutes']} avant, {$apres['toutes']} après ; {$apres['vivantes']} vivantes).");
+        }
 
         if ($interruption !== null) {
             $this->error('INTERROMPU : ' . $interruption::class . ". Les paquets validés restent ; reprise au curseur (fiche {$curseur}).");

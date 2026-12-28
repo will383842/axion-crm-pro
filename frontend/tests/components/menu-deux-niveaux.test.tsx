@@ -51,7 +51,7 @@ describe('CRM2-01 — niveau 1', () => {
 describe('CRM2-01 — niveau 2', () => {
   it('A faire, Ma base, E-mails, Presse, Collecte, Rapports, Réglages', () => {
     expect(libelles('a-faire')).toEqual(['Mes tâches', 'À traiter']);
-    expect(libelles('ma-base')).toEqual(['Entreprises', 'Contacts', 'Newsletter et guide', 'Candidats', 'Apporteurs sous contrat', 'Prospects apporteurs d’affaires', 'Segments', 'Listes']);
+    expect(libelles('ma-base')).toEqual(['Entreprises', 'Contacts', 'Newsletter et guide', 'Candidats', 'Apporteurs', 'Prospects apporteurs d’affaires', 'Segments', 'Listes']);
     expect(libelles('emails')).toEqual([
       'Campagnes', 'Séquences', 'Messages types', 'Réponses', 'Résultats', 'Santé des envois', 'Désinscriptions',
     ]);
@@ -156,7 +156,7 @@ describe('CRM2-01 — permissions et drapeaux', () => {
     expect(r.find((x) => x.id === 'collecte')?.entrees.map((e) => e.label)).not.toContain('À contacter sur LinkedIn');
     const aucun = rubriques(TOUT_OUVERT, new Set());
     // « Apporteurs » n'a aucun droit dans le registre : il reste seul, comme dans l'ancien menu.
-    expect(aucun.find((x) => x.id === 'ma-base')?.entrees.map((e) => e.label)).toEqual(['Apporteurs sous contrat']);
+    expect(aucun.find((x) => x.id === 'ma-base')?.entrees.map((e) => e.label)).toEqual(['Apporteurs']);
     expect(aucun.find((x) => x.id === 'a-faire')).toBeUndefined();
     expect(aucun.find((x) => x.id === 'affaires')).toBeUndefined();
   });

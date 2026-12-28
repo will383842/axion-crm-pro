@@ -170,6 +170,9 @@ final class SiteGdprService
             });
         }
 
+        // Les apporteurs vivent dans leur propre espace ; ils sont rendus avec l'univers commercial.
+        $result['business']['apporteurs_reseau'] = ApporteursDuDemandeur::copie($email);
+
         if ($vivierId !== null) {
             $result['vivier'] = WorkspaceContext::run($vivierId, function () use ($personKey, $email, $vivierId): array {
                 $candidates = DB::table('candidates')
@@ -299,6 +302,10 @@ final class SiteGdprService
                 $telephone = [$businessId, $res['telephones'], $res['personnels'], $res['clesNom'], $res['releve']];
             }
             $this->optOut($email, $emailHash, 'business');
+            // À vérifier (adresse partagée) : aucun nom n'est vidé, la demande enregistrée ci-dessus attend un humain.
+            $apporteurs = ApporteursDuDemandeur::effacer($email);
+            $ecart['business']['apporteurs_reseau'] = $apporteurs['effaces'];
+            $ecart['business']['apporteurs_a_verifier'] = $apporteurs['a_verifier'];
         }
 
         if (in_array($scope, ['both', 'vivier'], true)) {
@@ -369,6 +376,16 @@ final class SiteGdprService
         ];
     }
 
+    /**
+     * Demande d'effacement ouverte dans cet espace pour qu'un humain y regarde, sans rien faire d'autre. À appeler dans la transaction de l'appelant.
+     *
+     * @return bool vrai si elle vient d'être créée
+     */
+    public function demanderUnRegard(string $workspaceId, string $email, string $origine): bool
+    {
+        return WorkspaceContext::run($workspaceId, fn (): bool => $this->journal($workspaceId, $email, $origine)[1]);
+    }
+
     // ── Internes ────────────────────────────────────────────────────────────
 
     /** @return list<array<mixed>> */
@@ -411,7 +428,7 @@ final class SiteGdprService
      *
      * @return array{0: int, 1: bool} [identifiant, vraie si la demande vient d'être créée]
      */
-    private function journal(string $workspaceId, string $email): array
+    private function journal(string $workspaceId, string $email, string $origine = 'site-sync-gdpr'): array
     {
         // M3 : deux rejeux SIMULTANÉS du site liraient tous deux « aucune
         // demande » puis créeraient chacun la leur. Un verrou consultatif de
@@ -436,7 +453,7 @@ final class SiteGdprService
             'subject_email' => $email,
             'requested_at' => now(),
             'metadata' => json_encode([
-                'origin' => 'site-sync-gdpr',
+                'origin' => $origine,
                 'mise_a_l_ecart' => true,
                 'decision' => 'en_attente_de_will',
             ], JSON_THROW_ON_ERROR),

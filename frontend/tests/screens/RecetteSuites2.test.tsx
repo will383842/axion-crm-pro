@@ -36,11 +36,11 @@ describe('page gardée dans l’adresse', () => {
 
   it('rechargement : la page et le filtre de l’adresse sont repris ; changer de filtre ramène à la page 1', async () => {
     const { vues, handler } = apporteurs();
-    const { router } = await renderScreen(<ApporteursPage />, { path: '/apporteurs', url: '/apporteurs?page=2&statut=actif', handlers: [handler] });
+    const { router } = await renderScreen(<ApporteursPage />, { path: '/apporteurs', url: '/apporteurs?page=2&etape=actif', handlers: [handler] });
     expect(await screen.findByText('zz-page-2')).toBeInTheDocument();
-    expect(vues).toEqual(['per_page=50&page=2&statut=actif']);
-    await userEvent.selectOptions(screen.getByLabelText('Statut'), 'suspendu');
-    await waitFor(() => expect(router.state.location.href).toBe('/apporteurs?statut=suspendu'));
+    expect(vues).toEqual(['per_page=50&page=2&etape=actif']);
+    await userEvent.click(screen.getByRole('button', { name: 'Suspendu' }));
+    await waitFor(() => expect(router.state.location.href).toBe('/apporteurs?etape=suspendu'));
   });
 
   it('retour depuis une fiche, par le lien ou par « Précédent » : même page ; le menu, lui, ouvre la première', async () => {
@@ -63,9 +63,9 @@ describe('page gardée dans l’adresse', () => {
 
   it('une page qui n’existe pas ramène à la dernière, une valeur inconnue est ignorée', async () => {
     const { vues, handler } = apporteurs();
-    await renderScreen(<ApporteursPage />, { path: '/apporteurs', url: '/apporteurs?page=99&statut=%3Cscript%3E', handlers: [handler] });
+    await renderScreen(<ApporteursPage />, { path: '/apporteurs', url: '/apporteurs?page=99&etape=%3Cscript%3E', handlers: [handler] });
     expect(await screen.findByText('zz-page-3')).toBeInTheDocument();
-    expect(vues.join()).not.toContain('statut');
+    expect(vues.join()).not.toContain('etape');
   });
 
   it('un nom cherché ne va jamais dans l’adresse, mais il est retrouvé avec la page', async () => {

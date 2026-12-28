@@ -9,9 +9,8 @@ use Illuminate\Auth\Access\AuthorizationException;
 /**
  * MC-06, MC-07 — « Transmis par », réservé au rôle owner, jamais copié ni journalisé.
  *
- * Le CRM ne garde AUCUN nom d'apporteur (ADR V2-18 : référence, type, statut et dates de contrat seulement). Le nom n'est donc connu nulle part
- * ici, et l'écran dit « Apporteur inconnu » plutôt que la référence technique, qui ne dit rien à personne. Le jour où un nom sera reçu (décision et
- * migration à part), il se lira ICI, dans l'espace du réseau, au moment de l'affichage.
+ * L'écran dit « Apporteur inconnu » plutôt que la référence technique, qui ne dit rien à personne. Depuis l'ADR V2-61, l'écran « Apporteurs » connaît le nom ;
+ * le montrer ICI (qui a transmis ce contact) est une autre décision, pas prise.
  */
 final class NomApporteur
 {

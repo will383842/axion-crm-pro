@@ -14,6 +14,7 @@ import { libelleRaccourciRecherche } from '@/lib/raccourci';
 import { commandesDuRegistre, filtrerCommandes, type CommandeRecherche } from '@/features/socle/commandes/registre';
 import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 import { useProduitsVisibles } from '@/features/socle/produits/useProduits';
+import { LIBELLE_ETAPE, type Etape } from '@/features/apporteurs/types';
 import { MARQUE_DU_PRODUIT } from '@/features/socle/produit/useProduitCourant';
 
 interface SearchResults {
@@ -25,8 +26,8 @@ interface SearchResults {
   tags: { id: number; slug: string; name: string }[];
   /** V2-59 — prospects apporteurs d'affaires (le téléphone n'existe que pour contacts.view_pii). */
   prospects_apporteurs?: { id: string; nom: string; url?: string | null; telephone?: string | null }[];
-  /** V2-59 — apporteurs sous contrat : référence et statut seulement (vide si le drapeau est fermé). */
-  apporteurs?: { id: string; reference_externe: string; statut?: string | null }[];
+  /** V2-59 — apporteurs : référence et étape seulement (vide si le drapeau est fermé). */
+  apporteurs?: { id: string; reference_externe: string; etape?: Etape }[];
   /** Pourquoi aucune entreprise n'a été cherchée par son nom (« SARL » seul, mot trop court). */
   indice_entreprises?: 'mots_vides' | 'trop_court' | 'siren_inconnu' | null;
 }
@@ -331,7 +332,7 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
             )}
 
             {data?.apporteurs && data.apporteurs.length > 0 && (
-              <Command.Group heading="Apporteurs sous contrat" className="mt-2 text-xs uppercase text-slate-500">
+              <Command.Group heading="Apporteurs" className="mt-2 text-xs uppercase text-slate-500">
                 {data.apporteurs.map((a) => (
                   <Command.Item
                     key={a.id}
@@ -340,7 +341,7 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
                     className="flex cursor-pointer items-center justify-between rounded-md px-3 py-2 text-sm aria-selected:bg-slate-100 dark:aria-selected:bg-slate-700"
                   >
                     <span className="font-mono">{a.reference_externe}</span>
-                    {a.statut && <span className="text-xs text-slate-500">{a.statut}</span>}
+                    {a.etape && <span className="text-xs text-slate-500">{LIBELLE_ETAPE[a.etape]}</span>}
                   </Command.Item>
                 ))}
               </Command.Group>

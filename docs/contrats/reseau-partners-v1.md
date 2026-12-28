@@ -25,6 +25,7 @@ Une clé du site n'ouvre que les routes nommées dans `CRM_PARTNERS_SITE_ROUTES`
 | 401 | clé, signature, horloge, route non ouverte, ou copie exacte d'une requête déjà reçue | corriger le réglage ; signer de nouveau avec un horodatage neuf |
 | 404 | canal éteint (`CRM_PARTNERS_MODE=off`) | attendre |
 | 409 `cle_reutilisee` | même clé, corps différent | défaut côté site |
+| 409 `reference_deja_prise` | § 2 seulement : remplacement impossible ; rien n'est écrit ni mémorisé | ne pas insister ; un humain regarde |
 | 422 `corps_invalide` | corps refusé, tout champ inconnu compris (sauf § 6 bis : `cle_inconnue`) | défaut côté site |
 | 422 `cle_inconnue`, `attestation_absente`, `hors_perimetre` | § 6 bis seulement : champ inconnu ; `attestation_art13` absente ou fausse ; personne transmise avec un média | défaut côté site |
 | 422 `apporteur_inconnu`, `apporteur_inactif`, `declaration_inconnue` | rien n'est écrit **ni mémorisé** | la même clé peut repasser plus tard |
@@ -33,7 +34,7 @@ Une clé du site n'ouvre que les routes nommées dans `CRM_PARTNERS_SITE_ROUTES`
 | 503 `canal_ferme` | drapeau de la route fermé | attendre, même clé |
 | 503 `indisponible` | contrôle des requêtes déjà vues indisponible | réessayer plus tard, même clé, horodatage et signature neufs |
 | 503 `espace_absent` | un espace de travail attendu n'existe pas au CRM (§ 5) | signaler au responsable du CRM, puis renvoyer, même clé |
-| 500 ou 503 `panne_interne` | § 6 bis seulement : panne de la base (503 : délai dépassé) ; rien n'est écrit ni mémorisé | réessayer plus tard, même clé |
+| 500 ou 503 `panne_interne` | §§ 2 et 6 bis seulement : panne de la base (503 : délai dépassé) ; rien n'est écrit ni mémorisé | réessayer plus tard, même clé |
 
 ### Décisions
 
@@ -51,7 +52,7 @@ Une clé du site n'ouvre que les routes nommées dans `CRM_PARTNERS_SITE_ROUTES`
 ## 2. `reseau-apporteur-synchro` — la fiche de l'apporteur
 
 Drapeau `CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO`. `type` : `particulier` ou `societe`. `statut` : `en_attente`, `actif`, `suspendu` ou
-`termine`. Les deux dates du contrat (`AAAA-MM-JJ`) sont facultatives. Aucun nom, IBAN, adresse ni commission.
+`termine`. Les deux dates du contrat (`AAAA-MM-JJ`) sont facultatives. Aucun IBAN, adresse, téléphone ni commission.
 L'uuid de `reference_externe` est en minuscules : le CRM garde la référence telle quelle, et une autre casse serait un autre apporteur.
 
 <!-- exemple: demande reseau-apporteur-synchro -->
@@ -71,6 +72,63 @@ L'uuid de `reference_externe` est en minuscules : le CRM garde la référence te
 <!-- exemple: reponse reseau-apporteur-synchro -->
 ```json
 { "ok": true, "resultat": "cree" }
+```
+
+### Par étape (ajout du 28/12/2026, noms de champs en cours d'accord)
+
+Tout est facultatif : le message ci-dessus reste accepté et reçoit la même réponse. **Le CRM d'abord** : un CRM plus ancien refuse ces champs (422).
+
+| Champ | Règle |
+|---|---|
+| `etape` | une des huit étapes ci-dessous, cohérente avec `statut`, sinon 422 |
+| `etape_le` | date de l'étape, `AAAA-MM-JJ`, seulement avec `etape` |
+| `remplace_ref` | l'ancienne référence de la même personne : `site:candidat:<identifiant>`, 128 signes au plus (`A-Z a-z 0-9 _ : -`) ; toute autre référence ne se remplace pas : 409 |
+| `prenom`, `nom` | 100 signes au plus : lettres, accents, espace, apostrophe, point, tiret ; **clé absente : rien ne change ; `null` : à vider** |
+| `empreintes` | 5 au plus par message : sha256 (64 signes hexadécimaux, minuscules) de l'adresse sans espace autour et en minuscules, comme `email_hash` (§ 7) |
+
+| `etape` | `statut` |
+|---|---|
+| `prospect`, `rendez_vous`, `contrat_envoye`, `contrat_signe` | `en_attente` |
+| `actif`, `suspendu`, `termine` | le même mot |
+| `sans_suite` | `en_attente` si la personne n'a jamais été sous contrat, sinon `termine` |
+
+- **`type`** peut manquer tant que `statut` vaut `en_attente`. Un type déjà connu n'est jamais effacé.
+- **Ordre** : `emis_le` décide. Un message plus ancien ne change ni l'étape ni le nom ; un retour en arrière est permis s'il est plus récent.
+- **Toujours envoyer `empreintes` avec `prenom` et `nom`.** Une fiche sans aucune empreinte ne reçoit pas de nom : il est ignoré, le reste du message est pris.
+  `null` reste accepté sans empreinte.
+- **Nom mal formé** : ignoré, l'autre valeur aussi (un `null` reste pris, et `pris_en_compte` le dit), et un écart est noté sans la valeur. L'étape et le statut avancent quand même.
+- **Empreintes** : elles s'ajoutent et ne se retirent jamais, même venues d'un message en retard. Une ancienne adresse reste bloquée.
+- **`remplace_ref`** garde la même ligne avec la nouvelle référence. Un prospect porte une référence opaque, `site:candidat:<identifiant>`. Le site peut
+  répéter le champ dans les messages suivants : c'est sans effet. Un message en retard sous l'ancienne référence rend `ignore` et ne crée pas de ligne ; s'il
+  est plus récent que la fiche, un écart est noté : après un remplacement, seule la nouvelle référence compte.
+- **Ancienne référence inconnue du CRM** : rien à fusionner, le message est traité normalement, que la nouvelle ait déjà sa ligne ou non.
+- **Remplacements en chaîne** reçus dans le désordre : un écart est noté. Les envoyer dans l'ordre.
+- **409 `reference_deja_prise`** : l'ancienne et la nouvelle ont chacune leur ligne, l'ancienne a été remplacée par une autre, ou ce n'est pas un candidat.
+  Rien n'est écrit ni mémorisé, rien n'est fusionné, un écart est noté : un humain regarde.
+- **Personne effacée** (art. 17) : son nom ne revient pas, même renvoyé. Toute fiche qui partage une de ses adresses perd aussi le sien. L'étape et les
+  empreintes continuent d'être prises.
+- **Adresse partagée** par des fiches de noms différents, ou dont une est sans nom : un effacement arrête la prospection mais ne vide aucun nom tout seul, et un
+  humain regarde. Tant que la demande est ouverte, ces noms ne changent plus ; le site peut les vider avec `null`. Une fois la demande close, un
+  nom envoyé pour cette adresse reste refusé : celui qu'un humain a laissé demeure, mais il ne peut plus être corrigé que vers `null`.
+
+<!-- exemple: prospect-etape reseau-apporteur-synchro -->
+```json
+{
+  "reference_externe": "site:candidat:exemple-0001",
+  "statut": "en_attente",
+  "etape": "rendez_vous",
+  "etape_le": "2026-12-18",
+  "empreintes": ["0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"],
+  "emis_le": "2026-12-15T09:00:00Z"
+}
+```
+
+Dès qu'un message porte un de ces champs, la réponse dit ce qui a été pris, jamais une valeur : `pris_en_compte` contient `etape`, `etape_le`,
+`nom` (prénom ou nom), `empreintes` et `remplace_ref`, ou rien.
+
+<!-- exemple: reponse-etape reseau-apporteur-synchro -->
+```json
+{ "ok": true, "resultat": "cree", "pris_en_compte": ["etape", "etape_le", "empreintes"] }
 ```
 
 ## 3. `reseau-apporteur-indicateurs` — ventes et cooptations
@@ -371,7 +429,7 @@ Portées `business` et `vivier` : huit champs, inchangés. **Portée `reseau` : 
 - Émis quand un apporteur se désinscrit d'une campagne du réseau ou y répond STOP. Émis aussi, **en plus** de `business`, quand il
   s'oppose à tout (art. 21, effacement, registre d'opposition), **même si son adresse était déjà opposée à la prospection**, y compris
   par le site : `business` ne repart alors pas, `reseau` part. Se désinscrire de la prospection reste `business` seul.
-- Le CRM ne connaît pas l'adresse des apporteurs : il les reconnaît par leurs inscriptions aux campagnes du réseau. Pour une adresse
+- Le CRM ne connaît pas l'adresse des apporteurs (au plus son empreinte, § 2) : il les reconnaît par leurs inscriptions aux campagnes du réseau. Pour une adresse
   jamais inscrite, seule la portée `business` part, et le site rapproche par `email_hash`.
 - Une opposition reçue du site ne lui est jamais renvoyée.
 

@@ -1,6 +1,7 @@
 # ADR V2-18 — l'apporteur sous contrat entre au CRM Pro
 
 **Statut** : proposé (à relire par le responsable du projet) · **Date** : 2026-12-17
+**Complété** le 2026-12-28 par l'ADR V2-61 : les points 1 et 2 ci-dessous (« sous contrat » seulement, aucun nom) sont remplacés.
 
 ## Contexte
 

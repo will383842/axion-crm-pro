@@ -120,47 +120,19 @@ describe('D26-005 — les champs numériques ne corrigent plus la frappe', () =>
   });
 });
 
-describe('D26-008 — les limites des sources abandonnées ne partent plus', () => {
-  it('une limite saisie puis la source désélectionnée : rien n’est envoyé pour elle', async () => {
+describe('D26-008 — aucune limite par source : aucune tâche ne la lit', () => {
+  it('le bloc a disparu, et rien n’est envoyé pour les sources', async () => {
     const utilisateur = userEvent.setup();
     afficher();
     await passerLIdentite(utilisateur);
     await choisirUneZone(utilisateur);
-
-    // Étape 3 : on ajoute France Travail à côté d'INSEE (retenue par défaut).
     await utilisateur.click(screen.getByRole('button', { name: /France Travail/ }));
     await utilisateur.click(screen.getByRole('button', { name: 'Continuer' }));
-
-    // Étape 4 : une limite pour chacune des deux sources.
-    await utilisateur.click(screen.getByRole('button', { name: /Limites par source/i }));
-    await utilisateur.type(screen.getByRole('spinbutton', { name: /Demandes par minute — INSEE Sirene/ }), '11');
-    await utilisateur.type(screen.getByRole('spinbutton', { name: /Demandes par minute — France Travail/ }), '42');
-
-    // Retour à l'étape 3 : on retire France Travail. Sa limite n'a dès lors plus
-    // aucun affichage — c'est exactement la situation du constat.
-    await utilisateur.click(screen.getByRole('button', { name: 'Précédent' }));
-    await utilisateur.click(screen.getByRole('button', { name: /France Travail/ }));
-    await utilisateur.click(screen.getByRole('button', { name: 'Continuer' }));
+    expect(screen.queryByRole('button', { name: /Limites par source/i })).toBeNull();
 
     await utilisateur.click(screen.getByRole('button', { name: 'Créer en brouillon' }));
-
-    const limites = posts[0]?.payload['per_source_limits'] as Record<string, unknown> | undefined;
-    expect(
-      limites !== undefined && Object.prototype.hasOwnProperty.call(limites, 'france_travail'),
-      'D26-008 : la limite d’une source DÉSÉLECTIONNÉE part encore au serveur, ' +
-        'où elle est persistée — alors que le panneau ne l’affiche plus, la source ' +
-        'n’étant plus retenue. Une valeur transmise que personne ne peut voir est ' +
-        'le pire des deux mondes. GESTE : rétablir le filtre sur `sources` dans ' +
-        '`buildPayload()` (`src/features/collectes/CollecteAssistantPage.tsx`).',
-    ).toBe(false);
-
-    // La limite de la source RETENUE, elle, doit bien partir : filtrer ne doit
-    // pas devenir « ne rien envoyer ».
-    expect(
-      (limites as Record<string, { rpm?: number }> | undefined)?.['insee']?.rpm,
-      'D26-008 : le filtre a emporté aussi la limite d’une source RETENUE. ' +
-        'GESTE : vérifier que le filtre teste bien `sources.includes(...)`.',
-    ).toBe(11);
+    expect(posts[0]?.payload['sources']).toEqual(['insee', 'france_travail']);
+    expect(posts[0]?.payload).not.toHaveProperty('per_source_limits');
   });
 });
 

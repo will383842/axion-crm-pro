@@ -22,9 +22,10 @@ export function RecetteEditeur({ id, domaine, courante, peutRegler, onFini }: { 
       <fieldset disabled={enregistrer.isPending} className="min-w-0 space-y-3">
       <label className="block text-sm font-medium">Moteur
         <select className="mt-1 block w-full rounded-lg border border-slate-300 p-2" value={f.moteur} onChange={(e) => maj({ moteur: e.target.value as FormRecette['moteur'] })}>
-          <option value="http">Lecture simple (http)</option><option value="navigateur">Navigateur</option>
+          <option value="http">Lecture simple (http)</option><option value="navigateur" disabled>Navigateur (pas encore utilisable)</option>
         </select>
       </label>
+      {f.moteur === 'navigateur' ? <p role="note" className="text-sm text-amber-800">Avec le moteur « Navigateur », tout passage s’arrête aussitôt : choisissez « Lecture simple ».</p> : null}
       <label className="block text-sm font-medium">Découverte des fiches
         <select className="mt-1 block w-full rounded-lg border border-slate-300 p-2" value={f.mode} onChange={(e) => maj({ mode: e.target.value as FormRecette['mode'] })}>
           {MODES.map((m) => <option key={m} value={m}>{LIB_MODE[m]}</option>)}

@@ -511,6 +511,18 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json(versCampagne(c));
   }),
 
+  http.put(api('/collectes/:id'), async ({ params, request }) => {
+    await delai();
+    const c = collectes().trouver(String(params['id']));
+    if (!c) return erreur(404, 'non_trouve', 'Cette collecte n’existe pas.');
+    if (c.status !== 'draft') return erreur(422, 'invalid_state', 'Seul un brouillon se modifie.');
+    const { name, description, sources, zones, max_companies, max_duration_minutes, max_requests_per_minute } = { ...c, ...((await request.json().catch(() => ({}))) as Partial<CollecteDemo>) };
+    const maj = collectes().modifier(c.id, {
+      name, description, sources, zones, max_companies, max_duration_minutes, max_requests_per_minute, companies_remaining: max_companies, updated_at: maintenant().toISOString(),
+    });
+    return HttpResponse.json(versCampagne(maj ?? c));
+  }),
+
   http.get(api('/collectes/:id/stats'), async ({ params }) => {
     await delai();
     const c = collectes().trouver(String(params['id']));

@@ -16,7 +16,7 @@ import { toast } from 'sonner';
 import {
   Pause, Play, X, Activity, Database, Map as MapIcon,
   Settings as SettingsIcon, ListChecks, Building2, Clock,
-  Gauge, Timer, Copy,
+  Gauge, Timer, Copy, Pencil,
 } from 'lucide-react';
 import { api, messageApiLisible } from '@/lib/api';
 import {
@@ -38,7 +38,6 @@ import {
 import { rechercheDeLaListe } from '@/hooks/useEtatListe';
 import { AmpleurCollecte, ConfirmerGeste } from './ConfirmerGeste';
 import {
-  ALL_SOURCES,
   PAUSED_REASON_LABEL,
   STATUS_LABEL,
   estTerminee,
@@ -46,6 +45,8 @@ import {
   type Campaign,
   type CampaignStatsResponse,
 } from './types';
+
+import { nomDeSource } from './sources';
 
 type Passage = CampaignStatsResponse['last_events'][number];
 type DetailTab = 'live' | 'sources' | 'zones' | 'runs' | 'config';
@@ -202,7 +203,7 @@ export function CollecteDetailPage() {
   const companiesPercent = Math.min(100, Math.round((campaign.companies_created / Math.max(1, campaign.max_companies)) * 100));
   const durationPercent = Math.min(100, Math.round((campaign.elapsed_minutes / Math.max(1, campaign.max_duration_minutes)) * 100));
 
-  // ETA basé sur companies_per_minute live
+  // Une moyenne des dernières minutes. Pas encore connue : l'écran donne la limite de durée, sans parler d'estimation.
   const companiesPerMin = stats?.companies_per_minute ?? 0;
   const remainingCompanies = Math.max(0, campaign.max_companies - campaign.companies_created);
   const etaMin = companiesPerMin > 0
@@ -246,6 +247,11 @@ export function CollecteDetailPage() {
         }
         actions={
           <div className="flex items-center gap-2">
+            {campaign.status === 'draft' ? (
+              <Button droit="lancerCollecte" variant="secondary" size="md" iconLeft={<Pencil className="h-4 w-4" />} onClick={() => { void navigate({ to: '/collectes/new', search: { modifier: campaign.id } as never }); }}>
+                Modifier
+              </Button>
+            ) : null}
             {campaign.can_start ? (
               <Button droit="lancerCollecte" variant="primary" size="md" iconLeft={<Play className="h-4 w-4" />} loading={startMutation.isPending} onClick={() => setAConfirmer('lancer')}>
                 Lancer
@@ -303,7 +309,7 @@ export function CollecteDetailPage() {
       </ConfirmerGeste>
       <DetailPassage passage={passageOuvert} onFermer={() => setPassageOuvert(null)} />
 
-      {campaign.sans_etape && ['draft', 'scheduled', 'paused', 'failed'].includes(campaign.status) ? (
+      {campaign.sans_etape ? (
         <p role="alert" className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200">
           <strong>Rien à collecter.</strong> {campaign.sans_etape}
         </p>
@@ -358,7 +364,7 @@ export function CollecteDetailPage() {
           tone="emerald"
           label="Entreprises créées"
           value={campaign.companies_created.toLocaleString('fr-FR')}
-          sublabel={isLive && companiesPerMin > 0 ? `+${companiesPerMin}/min` : `${campaign.companies_remaining} restantes`}
+          sublabel={isLive && companiesPerMin > 0 ? `+${companiesPerMin.toLocaleString('fr-FR')}/min en moyenne` : `${campaign.companies_remaining} restantes`}
         />
         <KpiCard
           tone="violet"
@@ -376,9 +382,9 @@ export function CollecteDetailPage() {
         />
         <KpiCard
           tone="sky"
-          label={isCompleted ? 'Terminée' : 'Fin estimée'}
+          label={isCompleted ? 'Terminée' : companiesPerMin > 0 ? 'Fin estimée' : 'Fin au plus tard'}
           value={isCompleted ? '—' : etaMin >= 60 ? `${Math.floor(etaMin / 60)}h ${etaMin % 60}m` : `${etaMin}m`}
-          sublabel={isCompleted ? 'collecte close' : 'estimation'}
+          sublabel={isCompleted ? 'collecte close' : companiesPerMin > 0 ? 'estimation' : 'durée maximale choisie'}
           icon={<Timer className="h-4 w-4" />}
         />
       </div>
@@ -426,23 +432,22 @@ function TabLiveTimeline({ events, onOuvrir }: { events: Passage[]; onOuvrir: (p
       <ol className="space-y-2">
         {events.map((ev) => {
           const ts = ev.finished_at ?? ev.started_at;
-          const isErr = ev.status === 'failed';
-          const isOk = ev.status === 'success' || ev.status === 'completed';
+          const ton = tonPassage(ev.status);
           return (
             <li key={ev.id} className="flex items-start gap-3 border-l-2 border-slate-100 pl-3 dark:border-slate-800">
               <span className={cn(
                 'mt-1 inline-block h-2 w-2 shrink-0 rounded-full',
-                isErr ? 'bg-rose-500' : isOk ? 'bg-emerald-500' : ev.status === 'running' ? 'bg-sky-500 axion-pulse-dot' : 'bg-slate-400',
+                ton === 'danger' ? 'bg-rose-500' : ton === 'success' ? 'bg-emerald-500' : ton === 'warning' ? 'bg-amber-500' : ton === 'running' ? 'bg-sky-500 axion-pulse-dot' : 'bg-slate-400',
               )} />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-baseline gap-2 text-xs">
                   <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
                     {ts ? new Date(ts).toLocaleTimeString('fr-FR') : '—'}
                   </span>
-                  <StatusPill tone={isErr ? 'danger' : isOk ? 'success' : ev.status === 'running' ? 'running' : 'pending'}>
+                  <StatusPill tone={ton}>
                     {libelleStatutPassage(ev.status)}
                   </StatusPill>
-                  <span className="font-medium text-slate-700 dark:text-slate-300">{ev.source}</span>
+                  <span className="font-medium text-slate-700 dark:text-slate-300">{nomDeSource(ev.source)}</span>
                   <button
                     type="button"
                     onClick={() => onOuvrir(ev)}
@@ -484,12 +489,11 @@ function TabSources({ campaign, perSource }: { campaign: Campaign; perSource: Ca
         </thead>
         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
           {campaign.sources.map((s) => {
-            const meta = ALL_SOURCES.find((m) => m.id === s);
             const stat = perSource.find((p) => p.source === s);
             const running = (stat?.running ?? 0) > 0;
             return (
               <tr key={s}>
-                <td className="px-4 py-2 font-medium text-slate-900 dark:text-white">{meta?.label ?? s}</td>
+                <td className="px-4 py-2 font-medium text-slate-900 dark:text-white">{nomDeSource(s)}</td>
                 <td className="px-4 py-2">
                   {running ? (
                     <StatusPill tone="running" pulse>En cours</StatusPill>
@@ -500,7 +504,7 @@ function TabSources({ campaign, perSource }: { campaign: Campaign; perSource: Ca
                   )}
                 </td>
                 <td className="px-4 py-2 text-right font-mono tabular-nums">{stat?.total ?? 0}</td>
-                <td className="px-4 py-2 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400">{stat?.success ?? 0}</td>
+                <td className="px-4 py-2 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400">{stat?.success ?? 0}{stat?.partial ? <span className="text-amber-700"> + {stat.partial} partiel{stat.partial > 1 ? 's' : ''}</span> : null}</td>
                 <td className="px-4 py-2 text-right font-mono tabular-nums text-rose-600 dark:text-rose-400">{stat?.failed ?? 0}</td>
                 <td className="px-4 py-2 text-right font-mono tabular-nums">{stat?.companies ?? 0}</td>
               </tr>
@@ -572,6 +576,16 @@ export function libelleStatutPassage(statut: string | null | undefined): string 
   return STATUTS_PASSAGE[statut] ?? 'Autre';
 }
 
+function tonPassage(statut: string): 'danger' | 'success' | 'warning' | 'running' | 'pending' {
+  switch (statut) {
+    case 'failed': return 'danger';
+    case 'success': case 'completed': return 'success';
+    case 'partial': return 'warning';
+    case 'running': return 'running';
+    default: return 'pending';
+  }
+}
+
 function TabRuns({ runs, onOuvrir }: { runs: Passage[]; onOuvrir: (p: Passage) => void }) {
   if (runs.length === 0) {
     return (
@@ -600,14 +614,10 @@ function TabRuns({ runs, onOuvrir }: { runs: Passage[]; onOuvrir: (p: Passage) =
                   ? new Date(r.started_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })
                   : '—'}
               </td>
-              <td className="px-4 py-2">{r.source}</td>
+              <td className="px-4 py-2">{nomDeSource(r.source)}</td>
               <td className="px-4 py-2">
                 <StatusPill
-                  tone={
-                    r.status === 'failed' ? 'danger' :
-                    r.status === 'success' || r.status === 'completed' ? 'success' :
-                    r.status === 'running' ? 'running' : 'pending'
-                  }
+                  tone={tonPassage(r.status)}
                   pulse={r.status === 'running'}
                 >
                   {libelleStatutPassage(r.status)}
@@ -653,7 +663,7 @@ function DetailPassage({ passage, onFermer }: { passage: Passage | null; onFerme
       {passage ? (
         <dl className="grid grid-cols-1 gap-3 text-sm">
           <Definition label="Statut" value={libelleStatutPassage(passage.status)} />
-          <Definition label="Source" value={ALL_SOURCES.find((s) => s.id === passage.source)?.label ?? passage.source} />
+          <Definition label="Source" value={nomDeSource(passage.source)} />
           <Definition label="Département" value={typeof zone === 'string' ? zone : '—'} />
           <Definition label="Entreprises demandées, au plus" value={typeof demande.limit === 'number' ? demande.limit.toLocaleString('fr-FR') : '—'} />
           <Definition label="Démarré" value={date(passage.started_at)} />
@@ -681,7 +691,7 @@ function TabConfig({ campaign, onDuplicate }: { campaign: Campaign; onDuplicate:
         <Definition label="Nom" value={campaign.name} />
         <Definition label="Statut" value={STATUS_LABEL[campaign.status]} />
         <Definition label="Description" value={campaign.description ?? '—'} />
-        <Definition label="Sources" value={campaign.sources.join(', ')} />
+        <Definition label="Sources" value={campaign.sources.map(nomDeSource).join(', ')} />
         <Definition label="Zones" value={`${campaign.zones.length} zone(s)`} />
         <Definition label="Entreprises, au plus" value={campaign.max_companies.toLocaleString('fr-FR')} />
         <Definition label="Durée, au plus (minutes)" value={String(campaign.max_duration_minutes)} />

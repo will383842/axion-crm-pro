@@ -321,6 +321,9 @@ class PassageRecetteJob implements ShouldQueue
     {
         $c = json_decode((string) DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passage)->value('compteurs'), true);
         if (! is_array($c) || ! isset($c['reprise_position'])) {
+            // Sans repère (processus tué pendant la première lecture), tout est relu, mais les requêtes déjà notées comptent au plafond.
+            $this->avant = array_filter(is_array($c) ? $c : [], static fn (mixed $n, string $cle): bool => is_int($n) && ($cle === 'requetes' || str_starts_with($cle, 'jour_')), ARRAY_FILTER_USE_BOTH);
+
             return null;
         }
         $this->avant = array_filter($c, 'is_int');

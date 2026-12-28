@@ -410,3 +410,13 @@ it('liste plus longue qu\'un budget : sa lecture reprend où elle s\'est arrêt�
     'pages HTML' => [['mode' => 'pagination', 'filtre_url' => '/fiche/\d+$', 'pagination' => ['modele' => 'https://exemple.test/liste?p={n}', 'max_pages' => 500, 'arret_si_vide' => true]], '/liste?p='],
     'pages JSON' => [['mode' => 'api_json', 'depart' => 'https://exemple.test/api?p={n}', 'pagination' => ['max_pages' => 500, 'arret_si_vide' => true]], '/api?p='],
 ]);
+
+it('passage tué sans repère puis relancé : les requêtes déjà faites comptent dans le plafond du passage', function () {
+    [$ws, $site, $id] = rprSite(['plafond_passage' => 25]);
+    // Processus tué net pendant la première lecture : 20 requêtes notées, aucun repère de reprise.
+    DB::table('collecte_passages')->where('id', $id)->update(['compteurs' => '{"requetes": 20, "jour_20261216": 20}']);
+    $lues = rprFauxSite(range(1, 40));
+    $p = rprJouer($ws, $site, $id);
+
+    expect(array_sum($lues->getArrayCopy()))->toBe(5)->and($p->issue)->toBe('arrete_plafond_passage')->and($p->c['requetes'])->toBe(24); // 20 notées + liste et fiches lues (robots.txt hors compte)
+});

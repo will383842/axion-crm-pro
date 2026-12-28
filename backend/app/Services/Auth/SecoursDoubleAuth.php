@@ -145,7 +145,7 @@ class SecoursDoubleAuth
         Cache::forget($this->cleCode($user));
 
         // Le téléphone perdu et les anciens codes de secours ne valent plus rien. `totp_enabled_at` reste posé : le mot de passe
-        // seul n'ouvre toujours rien ailleurs.
+        // seul n'ouvre toujours rien ailleurs. Ce qui s'est ouvert depuis l'envoi du code est refermé.
         WorkspaceContext::run($espace, fn () => DB::transaction(function () use ($user): void {
             $this->journal->ecrire('compte.double_auth.secours.utilise', 'user', (string) $user->getKey());
             $user->forceFill([
@@ -153,9 +153,14 @@ class SecoursDoubleAuth
                 'totp_recovery_codes' => [],
                 'first_login_completed_at' => null,
             ])->save();
+            app(DeconnexionPartout::class)->revoquerAcces($user);
+            app(AppareilsConfiance::class)->retirerTous($user);
         }));
 
         $request->session()->regenerate();
+        // La révocation vient de dater les sessions : celle-ci reçoit une marque postérieure.
+        $user->refresh();
+        $request->session()->put('connecte_le', DeconnexionPartout::marqueOuverture($user));
         $request->session()->put(MarquesSession::SECOND_FACTEUR, now()->toIso8601String());
         $request->session()->put(self::MARQUE_SECOURS, [
             'compte' => (string) $user->getKey(),
@@ -190,7 +195,11 @@ class SecoursDoubleAuth
     /** Le téléphone est réinscrit : à appeler dans la transaction de la confirmation (journal strict). */
     public function terminer(Request $request, User $user): void
     {
-        $this->journal->ecrire('compte.double_auth.secours.reinscrit', 'user', (string) $user->getKey());
+        // Même espace que `.utilise`, quel que soit l'espace courant du compte.
+        WorkspaceContext::run(
+            (string) ConsoleAccess::espacePrincipalId(),
+            fn () => $this->journal->ecrire('compte.double_auth.secours.reinscrit', 'user', (string) $user->getKey()),
+        );
         $request->session()->forget(self::MARQUE_SECOURS);
     }
 

@@ -16,6 +16,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -475,4 +476,18 @@ it('arrêt du serveur pendant la relecture des fiches manquantes : pause, pas «
     app('queue.worker')->shouldQuit = false;
 
     expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('arret_serveur')->and($p->c['presence_complete'])->toBe(0);
+});
+
+it('les passages planifiés et les reprises après arrêt partent sur scrape:sites, jamais sur la file commune', function () {
+    [$ws, , $id] = rprSite();
+    DB::table('collecte_passages')->where('id', $id)->update(['issue' => 'pause', 'motif_arret' => 'arret_serveur']);
+    $autre = (string) Str::uuid();
+    DB::table('collecte_sites')->insert(['id' => $autre, 'workspace_id' => $ws, 'domaine' => 'autre.test', 'statut' => 'actif', 'plage_horaire' => '00:00-23:59']);
+    config(['collecte.sites_planifiee' => true]);
+    Queue::fake();
+
+    collect(app(Schedule::class)->events())->firstOrFail(fn ($e) => $e->description === 'collecte-sites-passages')->run(app());
+
+    Queue::assertPushed(PassageRecetteJob::class, 2); // la reprise et le second site
+    expect(Queue::pushed(PassageRecetteJob::class)->pluck('queue')->unique()->values()->all())->toBe(['scrape:sites']);
 });

@@ -187,7 +187,7 @@ class PassageRecetteJob implements ShouldQueue
                 continue;
             }
             if ($pauses()->where('id', $p->id)->update(['issue' => 'en_cours', 'motif_arret' => 'reprise_demandee', 'fin_le' => null]) === 1) {
-                dispatch((new self((string) $p->site_id, (string) $p->id))->pourEspace($espace));
+                dispatch((new self((string) $p->site_id, (string) $p->id))->pourEspace($espace)->onQueue('scrape:sites'));
                 $relances[] = (string) $p->site_id;
             }
         }

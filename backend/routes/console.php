@@ -708,13 +708,14 @@ require __DIR__ . '/console/envoi-liens.php';
 // V2-15 — passage réel quotidien des sites actifs (un job par site). FERMÉ par `COLLECTE_SITES_PLANIFIEE` (faux par défaut) :
 // `skip` ici, et le job refuse lui-même (interrupteur réel, notice, registre). La clé du jour empêche un second passage planifié.
 // Chaque heure, on ne lance que les sites OUVERTS à cet instant et pas encore servis aujourd'hui : chacun passe à sa première heure ouverte.
+// File `scrape:sites` (un seul processus) : des passages de neuf minutes n'occupent jamais les exécuteurs des autres tâches.
 Schedule::call(static function (): void {
     foreach (DB::table('workspaces')->whereNull('deleted_at')->where('is_active', true)->pluck('id') as $espace) {
         WorkspaceContext::run((string) $espace, static function () use ($espace): void {
             // D'abord les passages coupés par un arrêt du serveur ; leur site n'en ouvre pas un second.
             $relances = PassageRecetteJob::reprendreApresArret((string) $espace);
             foreach (array_diff(PassageRecetteJob::aServir((string) $espace), $relances) as $site) {
-                dispatch((new PassageRecetteJob($site))->pourEspace((string) $espace));
+                dispatch((new PassageRecetteJob($site))->pourEspace((string) $espace)->onQueue('scrape:sites'));
             }
         });
     }
@@ -728,7 +729,7 @@ Schedule::call(static function (): void {
     foreach (DB::table('workspaces')->whereNull('deleted_at')->where('is_active', true)->pluck('id') as $espace) {
         WorkspaceContext::run((string) $espace, static function () use ($espace): void {
             foreach (PassageRecetteJob::aServir((string) $espace, true) as $site) {
-                dispatch((new PassageRecetteJob($site))->commeRepassage()->pourEspace((string) $espace));
+                dispatch((new PassageRecetteJob($site))->commeRepassage()->pourEspace((string) $espace)->onQueue('scrape:sites'));
             }
         });
     }

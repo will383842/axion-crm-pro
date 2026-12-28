@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Information;
 
+use App\Crm\Campagnes\GardeApporteurs;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Gardes\DemandeEnvoi;
@@ -61,9 +62,10 @@ final class FileInformation
         $curseur = 0;
         do {
             $ids = $this->candidats($ws, $maintenant, $curseur);
+            $lot = $this->apporteursDuLot($ws, $ids);
             foreach ($ids as $id) {
                 $curseur = $id;
-                $issue = $this->juger($ws, $id, $maintenant, $appliquer);
+                $issue = $this->juger($ws, $id, $maintenant, $appliquer, $lot);
                 if ($issue === null && $place <= 0) {
                     $issue = 'au_prochain_passage';
                 } elseif ($issue === null && $appliquer) {
@@ -82,8 +84,25 @@ final class FileInformation
         return $bilan;
     }
 
-    /** Null : tout est ouvert. Sinon le compteur où ranger cette personne. */
-    private function juger(string $ws, int $contactId, DateTimeImmutable $maintenant, bool $appliquer): ?string
+    /**
+     * La liste des apporteurs, lue une fois pour les adresses du lot. Vaut pour la mise en file seulement : le départ la relit.
+     *
+     * @param  list<int>  $ids
+     * @return array{lues: array<string, true>, connues: array<string, true>, incomplete: bool}
+     */
+    private function apporteursDuLot(string $ws, array $ids): array
+    {
+        $adresses = array_values(array_unique(array_map(static fn (mixed $a): string => (string) $a, DB::table('contacts')->where('workspace_id', $ws)->whereIn('id', $ids)->pluck('email')->all())));
+
+        return ['lues' => array_fill_keys($adresses, true), ...GardeApporteurs::lire($adresses)];
+    }
+
+    /**
+     * Null : tout est ouvert. Sinon le compteur où ranger cette personne.
+     *
+     * @param  array{lues: array<string, true>, connues: array<string, true>, incomplete: bool}  $lot
+     */
+    private function juger(string $ws, int $contactId, DateTimeImmutable $maintenant, bool $appliquer, array $lot): ?string
     {
         $f = (new LecteurFicheDb)->lire($ws, $contactId);
         if ($f === null) {
@@ -94,14 +113,15 @@ final class FileInformation
             return 'ferme:' . $motif;
         }
         $demande = $this->demande($ws, $f);
-        $refus = EnvoiAutorise::verifier($demande, $maintenant)->refus;
+        $apporteurs = isset($lot['lues'][$f->email]) ? $lot : null; // adresse absente du lot : la porte relit
+        $refus = EnvoiAutorise::verifier($demande, $maintenant, $apporteurs)->refus;
         if ($refus === EnvoiAutorise::VERDICT_ABSENT) {
             if (! $appliquer) {
                 $refus = null; // à blanc, aucun contrôle réseau : l'adresse sera contrôlée à la mise en file
                 $motif = 'en_attente:adresse_a_controler';
             } else {
                 app(PreparationVerdicts::class)->pourContacts($ws, [$contactId], $maintenant);
-                $refus = EnvoiAutorise::verifier($demande, $maintenant)->refus;
+                $refus = EnvoiAutorise::verifier($demande, $maintenant, $apporteurs)->refus;
             }
         }
         if ($refus !== null) {

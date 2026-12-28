@@ -91,14 +91,21 @@ beforeEach(() => {
   resetLocation();
 });
 
+// Une notification qui se ferme garde une minuterie de 200 ms, même démontée : si le fichier se termine avant,
+// elle réveille React sans `window` et rougit la suite entière. On ne l'attend que si une notification était affichée.
+const minuterieReelle = globalThis.setTimeout;
+let notificationAffichee = false;
+
 afterEach(() => {
+  notificationAffichee ||= document.querySelector('[data-sonner-toast]') !== null;
   cleanup();
   server.resetHandlers();
   window.localStorage.clear();
   window.sessionStorage.clear();
 });
 
-afterAll(() => {
+afterAll(async () => {
+  if (notificationAffichee) await new Promise((fini) => minuterieReelle(fini, 250));
   server.close();
 });
 

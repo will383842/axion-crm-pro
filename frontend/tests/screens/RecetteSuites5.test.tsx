@@ -102,10 +102,11 @@ const FENETRES: Cas[] = [
   ['étiquette', <TagsManagerPage key="5" />, '/tags', 'post', '/tags', [vide('/tags')], async () => {
     await cliquer('Nouvelle étiquette'); await saisir(/^Nom/, 'ZZ'); await cliquer('Créer');
   }],
-  ['contact', <AjoutRapideContact key="6" open onClose={RIEN} />, '/x', 'post', '/crm/contacts', [vide('/crm/contacts/doublons')], async () => {
+  ['contact', <AjoutRapideContact key="6" open onClose={RIEN} />, '/x', 'post', '/crm/contacts', [vide('/crm/contacts/doublons'), getJson('/crm/entreprises/choix', { data: [{ id: 9, denomination: 'ZZ ATELIER', siren: null, siret: null, code_postal: null, ville: null }], indice: null })], async () => {
     await saisir(/^Nom/, 'ZZ'); await saisir(/^E-mail/, 'zz@example.test');
-    await userEvent.type(fenetre().getByLabelText(/^Organisation/), 'ZZ'); // le serveur refuse un contact sans entreprise (t13)
-    await userEvent.selectOptions(fenetre().getByLabelText(/^Provenance/), fenetre().getAllByRole('option')[1]!); await cliquer('Ajouter ce contact');
+    await userEvent.type(fenetre().getByLabelText(/^Organisation/), 'ZZ atelier'); // le serveur refuse un contact sans entreprise (t13)
+    await userEvent.click(await fenetre().findByRole('option', { name: /ZZ ATELIER/ }));
+    await userEvent.selectOptions(fenetre().getByLabelText(/^Provenance/), 'salon'); await cliquer('Ajouter ce contact');
   }],
   ['site de collecte', <AjouterSiteModal key="7" open onClose={RIEN} />, '/x', 'post', '/collecte/sites', [], async () => {
     await saisir('Nom de domaine', 'zz.test'); await cliquer('Ajouter le site');

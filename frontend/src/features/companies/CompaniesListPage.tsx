@@ -42,7 +42,6 @@ import { CompanyRow, COMPANY_ROW_GRID, type CompanyRowData } from "./components/
 import { EFFECTIF_OPTIONS } from "./effectif";
 import {
   EMPTY_FILTER,
-  LONGUEUR_MAX_ETIQUETTE,
   LONGUEUR_MAX_NAF,
   LONGUEUR_MAX_RECHERCHE,
   PRIORITY_OPTIONS,
@@ -53,6 +52,8 @@ import {
   rechercheDepuisFiltre,
   type Filter,
 } from "./filtresUrl";
+import { ChoixEtiquette, type EtiquetteProposee } from "./components/ChoixEtiquette";
+import { FiltreEtiquette } from "./components/FiltreEtiquette";
 import { Pagination } from "./components/Pagination";
 import { FERMEES_INCLURE, FERMEES_SEULES } from "./fermees";
 import { AjouterAUneListe } from "@/features/listes/AjouterAUneListe";
@@ -118,7 +119,7 @@ export function CompaniesListPage() {
   const queryClient = useQueryClient();
   const [selection, setSelection] = useState<Set<number>>(new Set());
   const [tropDeFiches, setTropDeFiches] = useState<string | null>(null);
-  const [tagAction, setTagAction] = useState("");
+  const [tagAction, setTagAction] = useState<EtiquetteProposee | null>(null);
   const [messageMasse, setMessageMasse] = useState<string | null>(null);
 
   const actionDeMasse = useMutation({
@@ -718,16 +719,10 @@ export function CompaniesListPage() {
             </Champ>
             {/* Retrouver un SEGMENT constitué (campagne, import, sélection) :
                 l'API l'acceptait déjà, rien ne permettait de le demander. */}
-            <Champ label="Étiquette" htmlFor={`${idPanneau}-etiquette`}>
-              <input
-                id={`${idPanneau}-etiquette`}
-                type="text"
-                value={filter.tag}
-                maxLength={LONGUEUR_MAX_ETIQUETTE}
-                onChange={(e) => setFilterAndReset({ tag: e.target.value })}
-                placeholder="implantation-ro…"
-                className="h-9 w-44 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:ring-2 focus:ring-slate-300 focus:outline-none"
-              />
+            <Champ label="Étiquette" htmlFor={null}>
+              <div className="w-56">
+                <FiltreEtiquette slug={filter.tag} onChange={(tag) => setFilterAndReset({ tag })} />
+              </div>
             </Champ>
             {/* « Ce qui est arrivé depuis lundi » — la question la plus
                 fréquente, impossible à poser jusqu'ici. */}
@@ -812,26 +807,21 @@ export function CompaniesListPage() {
                 {selection.size} sélectionnée{selection.size > 1 ? "s" : ""}
               </span>
               <SiDroit droit="modifier">
-              <input
-                type="text"
-                value={tagAction}
-                onChange={(e) => setTagAction(e.target.value)}
-                placeholder="Étiquette existante (campagne-ro…)"
-                aria-label="Étiquette à poser ou retirer"
-                className="h-8 w-56 rounded-lg bg-white px-3 text-xs text-slate-900 ring-1 ring-slate-200 focus:ring-2 focus:ring-slate-300 focus:outline-none dark:bg-slate-900 dark:text-white dark:ring-slate-700"
-              />
+              <div className="w-56">
+                <ChoixEtiquette libelle="Étiquette à poser ou retirer" valeur={tagAction} onChange={setTagAction} />
+              </div>
               <Button
                 size="sm"
-                disabled={tagAction.trim() === "" || actionDeMasse.isPending}
-                onClick={() => actionDeMasse.mutate({ tag: tagAction.trim(), action: "add" })}
+                disabled={tagAction === null || actionDeMasse.isPending}
+                onClick={() => { if (tagAction !== null) actionDeMasse.mutate({ tag: tagAction.slug, action: "add" }); }}
               >
                 Poser l’étiquette
               </Button>
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={tagAction.trim() === "" || actionDeMasse.isPending}
-                onClick={() => actionDeMasse.mutate({ tag: tagAction.trim(), action: "remove" })}
+                disabled={tagAction === null || actionDeMasse.isPending}
+                onClick={() => { if (tagAction !== null) actionDeMasse.mutate({ tag: tagAction.slug, action: "remove" }); }}
               >
                 Retirer
               </Button>

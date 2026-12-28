@@ -42,6 +42,9 @@ export const PRIORITY_OPTIONS: OptionReferentiel[] = [
   { value: 'gelee', label: 'Gelée' },
 ];
 
+/** « Priorité gelée » : le mot de la liste, jamais le code ; un code inconnu reste tel quel. */
+export const libellePriorite = (code: string): string => PRIORITY_OPTIONS.find((o) => o.value === code)?.label.toLowerCase() ?? code;
+
 export const PROSPECTION_TABS: OptionReferentiel[] = [
   { value: '', label: 'Tous' },
   { value: 'ready_for_outreach', label: 'Prospectables' },

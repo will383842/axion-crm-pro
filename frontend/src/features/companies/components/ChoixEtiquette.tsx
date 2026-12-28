@@ -1,5 +1,5 @@
 /**
- * Choix d'une étiquette AU CLAVIER, sur la fiche entreprise.
+ * Choix d'une étiquette PAR SON NOM et AU CLAVIER : fiche entreprise, sélection et filtre de la liste des entreprises.
  *
  * L'ancienne liste déroulante chargeait TOUTES les étiquettes de l'espace (plus de 5 000 : 400 000 caractères de texte dans
  * la page, illisibles et lents). Ici rien n'est demandé tant qu'on n'a rien tapé, puis le serveur rend quelques noms.
@@ -23,17 +23,22 @@ export interface EtiquetteProposee {
 
 export const PROPOSITIONS_MAX = 10;
 
-async function chercher(q: string, signal: AbortSignal): Promise<{ data: EtiquetteProposee[]; meta?: { total?: number } }> {
+export async function chercherEtiquettes(q: string, posables: boolean, signal: AbortSignal): Promise<{ data: EtiquetteProposee[]; meta?: { total?: number } }> {
   // `posables` : ni verrouillées ni de provenance ; `sans_comptes` : le nombre de fiches ne sert pas ici.
-  const params = new URLSearchParams({ q, posables: '1', sans_comptes: '1', per_page: String(PROPOSITIONS_MAX) });
+  const params = new URLSearchParams({ q, ...(posables ? { posables: '1' } : {}), sans_comptes: '1', per_page: String(PROPOSITIONS_MAX) });
   return refuserDegrade((await api.get<{ data: EtiquetteProposee[]; meta?: { total?: number } }>(`/tags?${params.toString()}`, { signal })).data);
 }
 
-export function ChoixEtiquette({ valeur, onChange, posees }: {
+const AUCUNE: ReadonlySet<string> = new Set();
+
+export function ChoixEtiquette({ valeur, onChange, posees = AUCUNE, libelle = 'Étiquette à ajouter', posables = true }: {
   valeur: EtiquetteProposee | null;
   onChange: (etiquette: EtiquetteProposee | null) => void;
   /** Déjà sur la fiche : jamais proposées. */
-  posees: ReadonlySet<string>;
+  posees?: ReadonlySet<string>;
+  libelle?: string;
+  /** Faux pour un filtre : une étiquette verrouillée ou de provenance ne se pose pas, mais elle se cherche. */
+  posables?: boolean;
 }) {
   const id = useId();
   const [saisie, setSaisie] = useState('');
@@ -44,8 +49,8 @@ export function ChoixEtiquette({ valeur, onChange, posees }: {
   const cherche = saisie.trim();
   const differee = useAntiRebond(cherche);
   const recherche = useQuery({
-    queryKey: ['tags', 'choix-fiche', differee],
-    queryFn: ({ signal }) => chercher(differee, signal),
+    queryKey: ['tags', 'choix-fiche', differee, posables],
+    queryFn: ({ signal }) => chercherEtiquettes(differee, posables, signal),
     enabled: ouvert && valeur === null && differee !== '',
     staleTime: 30_000,
     retry: false,
@@ -96,7 +101,7 @@ export function ChoixEtiquette({ valeur, onChange, posees }: {
       <input
         type="text"
         role="combobox"
-        aria-label="Étiquette à ajouter"
+        aria-label={libelle}
         aria-autocomplete="list"
         aria-expanded={options.length > 0}
         aria-controls={`${id}-liste`}

@@ -326,10 +326,11 @@ describe('5. mise à l’écart : réponse perdue', () => {
 describe('5. autres fenêtres : réponse perdue, ni « échec » ni « fait », la saisie reste', () => {
   it.each([
     ['note', <NoteFiche key="1" personKey="p" />, '/x', 'post', '/crm/persons/p/notes', [], async () => { await cliquer('Ajouter une note'); await saisir('Note', 'ZZ'); await cliquer('Enregistrer'); }, ['Note', 'ZZ']],
-    ['contact', <AjoutRapideContact key="2" open onClose={RIEN} />, '/x', 'post', '/crm/contacts', [getJson('/crm/contacts/doublons', { data: [] })], async () => {
+    ['contact', <AjoutRapideContact key="2" open onClose={RIEN} />, '/x', 'post', '/crm/contacts', [getJson('/crm/contacts/doublons', { data: [] }), getJson('/crm/entreprises/choix', { data: [{ id: 9, denomination: 'ZZ ATELIER', siren: null, siret: null, code_postal: null, ville: null }], indice: null })], async () => {
       await saisir(/^Nom/, 'ZZ'); await saisir(/^E-mail/, 'zz@example.test');
-      await userEvent.type(fenetre().getByLabelText(/^Organisation/), 'ZZ'); // le serveur refuse un contact sans entreprise (t13)
-      await userEvent.selectOptions(fenetre().getByLabelText(/^Provenance/), fenetre().getAllByRole('option')[1]!); await cliquer('Ajouter ce contact');
+      await userEvent.type(fenetre().getByLabelText(/^Organisation/), 'ZZ atelier'); // le serveur refuse un contact sans entreprise (t13)
+      await userEvent.click(await fenetre().findByRole('option', { name: /ZZ ATELIER/ }));
+      await userEvent.selectOptions(fenetre().getByLabelText(/^Provenance/), 'salon'); await cliquer('Ajouter ce contact');
     }, [/^Nom/, 'ZZ']],
     ['import', <ImportContacts key="3" open onClose={RIEN} />, '/x', 'post', '/crm/contacts/import', [http.post(apiUrl('/crm/contacts/import/controle'), () => HttpResponse.json({ a_creer: 1, refusees: [], doublons: [], sans_provenance: [] }))], async () => {
       await userEvent.upload(fenetre().getByLabelText(/^Fichier à importer/), new File(['nom;email\nZZ;zz@example.test'], 'zz.csv', { type: 'text/csv' }));

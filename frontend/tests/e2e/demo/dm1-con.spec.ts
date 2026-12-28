@@ -14,8 +14,9 @@ test.describe('contacts en démo', () => {
     await fenetre.getByLabel('Prénom').fill('Paul');
     await fenetre.getByLabel(/^Nom/).fill('Morin');
     await fenetre.getByLabel('E-mail').fill('paul.morin@boulangerie-tilleuls.example');
-    await fenetre.getByLabel('Organisation').fill('Boulangerie des Tilleuls');
-    await expect(fenetre.getByRole('status')).toContainText(/existe peut-être déjà/);
+    await fenetre.getByLabel(/^Organisation/).fill('Boulangerie des Tilleuls');
+    await fenetre.getByRole('option', { name: /Boulangerie des Tilleuls/ }).click();
+    await expect(fenetre.getByRole('status').filter({ hasText: /existe peut-être déjà/ })).toBeVisible();
     // Sans provenance, on ne peut pas enregistrer.
     await fenetre.getByRole('button', { name: 'Fusionner avec la fiche existante' }).click();
     await expect(fenetre.getByRole('alert')).toContainText(/provenance/i);
@@ -31,13 +32,16 @@ test.describe('contacts en démo', () => {
     await fenetre.getByLabel('Prénom').fill('Camille');
     await fenetre.getByLabel(/^Nom/).fill('Delmas');
     await fenetre.getByLabel('E-mail').fill('camille.delmas@example.test');
-    await fenetre.getByLabel('Organisation').fill('Atelier Delmas');
+    // On ne crée pas d'entreprise ici : elle se choisit dans la liste.
+    await fenetre.getByLabel(/^Organisation/).fill('Atelier Bois');
+    await fenetre.getByRole('option', { name: /Atelier Bois & Forme/ }).click();
     await fenetre.getByLabel('Provenance').selectOption('rencontre');
     await fenetre.getByRole('button', { name: 'Ajouter ce contact' }).click();
     await expect(page.getByText('Contact ajouté')).toBeVisible();
     await page.reload();
     await page.getByRole('textbox', { name: /Rechercher une entreprise/ }).fill('Delmas');
-    await expect(page.getByText('Atelier Delmas')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Camille Delmas' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Atelier Bois & Forme' })).toBeVisible();
   });
 
   test('retirer puis restaurer depuis la corbeille', async ({ page }) => {

@@ -16,6 +16,20 @@ export interface FileDuJour {
   raison: string | null;
   arret: boolean;
   restants: { jour: number; semaine: number };
+  /** En lecture seule ; absents ou `null` si le serveur ne les a pas lus. */
+  plafonds?: { invitations_jour: number; invitations_semaine: number; messages_jour: number; notes_mois: number; jours_ouvres_seulement: boolean } | null;
+}
+
+export const SOURCES = [
+  { valeur: 'recherche', libelle: 'Recherche' },
+  { valeur: 'commentaire_post', libelle: 'Commentaire sur une publication' },
+  { valeur: 'evenement', libelle: 'Événement' },
+  { valeur: 'apporteur', libelle: 'Apporteur' },
+  { valeur: 'base_crm', libelle: 'Base du CRM' },
+] as const;
+
+export async function ajouterProspect(corps: { profil: string; source: string; entreprise?: string }): Promise<{ cree: boolean }> {
+  return (await api.post<{ cree: boolean }>('/prospection-linkedin/prospects', corps)).data;
 }
 
 export const GESTES = [

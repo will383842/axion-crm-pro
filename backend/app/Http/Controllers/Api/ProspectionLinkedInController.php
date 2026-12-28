@@ -45,7 +45,15 @@ class ProspectionLinkedInController extends ApiController
         $ws = $this->ws();
         $uid = $this->uid($request);
         $this->auditer($request, 'file', 200);
-        $vide = static fn (string $raison): JsonResponse => response()->json(['prospects' => [], 'raison' => $raison, 'arret' => $raison === 'arret', 'restants' => ['jour' => 0, 'semaine' => 0]]);
+        // Lecture seule des plafonds : illisibles, ils sont absents (`null`), jamais inventés.
+        $plafonds = static function () use ($ws, $uid): ?array {
+            try {
+                return (new Plafonds)->enVigueur($ws, $uid);
+            } catch (Throwable) {
+                return null;
+            }
+        };
+        $vide = static fn (string $raison): JsonResponse => response()->json(['prospects' => [], 'raison' => $raison, 'arret' => $raison === 'arret', 'restants' => ['jour' => 0, 'semaine' => 0], 'plafonds' => $raison === 'controle_illisible' ? null : $plafonds()]);
 
         try {
             $r = (new FileDuJour)->construire($ws, $uid);
@@ -83,7 +91,7 @@ class ProspectionLinkedInController extends ApiController
                 ];
             }
 
-            return response()->json(['prospects' => $sortie, 'raison' => $sortie === [] ? $r['raison'] : null, 'arret' => false, 'restants' => $restants]);
+            return response()->json(['prospects' => $sortie, 'raison' => $sortie === [] ? $r['raison'] : null, 'arret' => false, 'restants' => $restants, 'plafonds' => $plafonds()]);
         } catch (Throwable) {
             return $vide('controle_illisible');
         }

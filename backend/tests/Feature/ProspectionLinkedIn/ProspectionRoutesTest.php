@@ -394,3 +394,14 @@ test('geste : prospect d\'un autre expéditeur du même espace ⇒ 404, rien éc
         }
     }
 });
+
+test('file : les plafonds en vigueur sont rendus en lecture (défauts, puis dernier réglage)', function () {
+    $u = $this->actingAs($this->proprio);
+    $defauts = config('prospection_linkedin.plafonds');
+    $u->getJson(LIC_BASE . '/file')->assertOk()->assertJsonPath('plafonds.invitations_jour', (int) $defauts['invitations_jour'])
+        ->assertJsonPath('plafonds.messages_jour', (int) $defauts['messages_jour']);
+    $u->postJson(LIC_BASE . '/plafonds', ['invitations_jour' => 3, 'invitations_semaine' => 12, 'messages_jour' => 4, 'notes_mois' => 1, 'jours_ouvres_seulement' => true])->assertOk();
+    $u->getJson(LIC_BASE . '/file')->assertOk()->assertJsonPath('plafonds', [
+        'invitations_jour' => 3, 'invitations_semaine' => 12, 'messages_jour' => 4, 'notes_mois' => 1, 'jours_ouvres_seulement' => true,
+    ]);
+});

@@ -16,14 +16,15 @@
  * sans rien afficher). Le premier test ci-dessous vérifie l'identifiant
  * jusqu'à l'URL requêtée, ce qui referme ce trou.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { toast } from 'sonner';
 
 import { CompanyDetailPage } from '@/features/companies/CompanyDetailPage';
 import { lienSite } from '@/features/evenements/libelles';
 import { renderScreen } from '../helpers/renderScreen';
-import { getJson, getStatus, recordGet, recordPost } from '../msw/handlers';
+import { getJson, getStatus, postStatus, recordGet, recordPost } from '../msw/handlers';
 
 const PATH = '/companies/$companyId';
 const URL_VISITEE = '/companies/42';
@@ -40,7 +41,7 @@ const FICHE = {
   address: '12 rue des Alpes',
   postcode: '38000',
   city: 'Grenoble',
-  department: '38',
+  department_code: '38',
   website: 'https://acme-grenoble.fr',
   phone: '04 76 00 00 00',
   linkedin_url: null,
@@ -85,6 +86,11 @@ describe('CompanyDetailPage — rendu', () => {
       'target',
       '_blank',
     );
+  });
+
+  it('le département est celui du serveur, pas le début du code postal (Corse)', async () => {
+    await renderScreen(<CompanyDetailPage />, { path: PATH, url: URL_VISITEE, landingRoutes: LANDING, handlers: [getJson('/companies/42', { ...FICHE, postcode: '20000', department_code: '2A' })] });
+    expect(await screen.findByText('Département 2A')).toBeVisible();
   });
 
   it('un site masqué se lit sans être un lien', async () => {
@@ -253,6 +259,17 @@ describe('CompanyDetailPage — parcours', () => {
     await waitFor(() => {
       expect(lecture.urls.length).toBeGreaterThan(1);
     });
+  });
+
+  it('enrichissement refusé : le message du serveur est montré', async () => {
+    const user = userEvent.setup();
+    const erreur = vi.spyOn(toast, 'error');
+    const message = 'Cette fiche est protégée : elle n’est pas enrichie.';
+    await renderScreen(<CompanyDetailPage />, { path: PATH, url: URL_VISITEE, landingRoutes: LANDING, handlers: [getJson('/companies/42', FICHE), postStatus('/companies/42/enrich', 409, { error: 'fiche_protegee', message })] });
+    await screen.findByRole('heading', { name: 'ACME GRENOBLE' });
+    await user.click(screen.getAllByRole('button', { name: 'Enrichir maintenant' })[0] as HTMLElement);
+    await waitFor(() => expect(erreur).toHaveBeenCalledWith(message));
+    erreur.mockRestore();
   });
 
   it('le fil d’Ariane ramène à la liste des entreprises', async () => {

@@ -33,6 +33,7 @@ const monterImport = (bilan: object) =>
 
 describe('messages du serveur', () => {
   it.each([
+    [404, 'No query results for model [App\\Models\\Company] 42', null],
     [500, 'Server Error', null], // null : l'écran affiche son propre message, en français
     [429, 'Too Many Attempts.', 'Trop de demandes à la suite. Patientez une minute, puis réessayez.'],
   ])('%i « %s » n’atteint jamais l’écran en anglais', async (status, phrase, attendu) => {

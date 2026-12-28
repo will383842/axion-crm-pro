@@ -73,6 +73,19 @@ describe('contacts', () => {
     await waitFor(() => expect(post.bodies[0]).toMatchObject({ email: '', phone: '01 99 00 08 01', company_id: 49 }));
   });
 
+  it('CA26 — un ajout refusé dit toutes les erreurs du serveur, pas seulement la première', async () => {
+    const post = garder('post', '/crm/contacts', { message: 'Première erreur. (et une autre)', errors: { last_name: ['Première erreur.'], phone: ['Seconde erreur.'] } }, 422);
+    await renderScreen(<AjoutRapideContact open onClose={() => undefined} />, { path: '/x', handlers: [post.handler, getJson('/crm/entreprises/choix', { data: [{ id: 49, denomination: 'HP', siren: null, siret: null, code_postal: null, ville: null }], indice: null })] });
+    const fenetre = within(await screen.findByRole('dialog'));
+    await userEvent.type(fenetre.getByLabelText(/^Nom/), 'ZZ');
+    await userEvent.type(fenetre.getByRole('combobox', { name: /^Organisation/ }), 'HP');
+    await userEvent.click(await fenetre.findByRole('option', { name: /HP/ }));
+    await userEvent.selectOptions(fenetre.getByLabelText(/^Provenance/), 'salon');
+    await userEvent.click(fenetre.getByRole('button', { name: 'Ajouter ce contact' }));
+    expect(await fenetre.findByText('Première erreur.')).toBeVisible();
+    expect(fenetre.getByText('Seconde erreur.')).toBeVisible();
+  });
+
   it('CA8 — un fichier sans colonne d’e-mail s’importe, et l’écran le dit', async () => {
     await renderScreen(<ImportContacts open onClose={() => undefined} />, { path: '/x' });
     await userEvent.upload(await screen.findByLabelText(/^Fichier à importer/), new File(['nom;organisation\nZZ;ZZ GARAGE'], 'zz.csv', { type: 'text/csv' }));

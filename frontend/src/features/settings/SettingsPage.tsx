@@ -314,13 +314,13 @@ export function SettingsPage() {
                     type="number"
                     step="0.01"
                     min="0"
-                    // Champ vide = `Number('')` = 0 : l'IA serait coupée sans que personne l'ait demandé.
+                    // Champ vide = `Number('')` = 0 : la limite serait retirée sans que personne l'ait demandé.
                     required
                     value={valeurs.cost}
                     onChange={(e) => setSaisie({ ...valeurs, cost: e.target.value })}
                   />
-                  <span className="mt-1 block text-xs text-slate-500">
-                    L’IA s’arrête d’elle-même quand le budget est atteint.
+                  <span className="mt-1 block text-sm md:text-xs text-slate-500">
+                    L’IA s’arrête d’elle-même quand le budget est atteint. À 0, il n’y a plus de limite, sauf pour le classement des commerciaux et la recherche et la lecture de sites, qui s’arrêtent.
                   </span>
                 </label>
               </div>

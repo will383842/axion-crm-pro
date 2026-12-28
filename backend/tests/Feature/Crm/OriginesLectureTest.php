@@ -77,6 +77,16 @@ test('OL 3 — par réseau et par mot : comptes exacts, mot masqué absent, pagi
         ->and($mots->json('meta.per_page'))->toBe(25);
 });
 
+test('OL 3 bis — par réseau : une personne sur deux comptes d’un réseau compte une fois', function () {
+    OriginesJeu::personne($this->axion->id, 'ol.quatre@example.invalid', [
+        OriginesJeu::entree(['mot' => 'guide', 'reseau' => 'facebook', 'compte' => 'compte-a', 'post_ref' => 'post_ref_aaaa06']),
+        OriginesJeu::entree(['mot' => 'guide', 'reseau' => 'facebook', 'compte' => 'compte-b', 'post_ref' => 'post_ref_aaaa07']),
+    ]);
+    $lignes = collect($this->getJson('/api/v1/crm/origines/par-reseau?reseau=facebook')->assertOk()->json('data'));
+    expect($lignes)->toHaveCount(2)
+        ->and($lignes->pluck('personnes_reseau')->unique()->values()->all())->toBe([1]);
+});
+
 test('OL 4 — tendance : 30 points exactement, jours vides à 0 ; jours=500 → 422', function () {
     $r = $this->getJson('/api/v1/crm/origines/tendance')->assertOk()->json('data');
     expect($r)->toHaveCount(30)

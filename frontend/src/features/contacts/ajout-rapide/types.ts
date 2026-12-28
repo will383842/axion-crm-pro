@@ -269,8 +269,8 @@ export function messageServeur(err: unknown): string | null {
   return null;
 }
 
-/** Les erreurs de champ renvoyées par le serveur (`details`), à plat. */
+/** Les erreurs de champ renvoyées par le serveur (`errors`, réponse 422), à plat. */
 export function erreursDeChamps(err: unknown): string[] {
-  const details = (err as { response?: { data?: { details?: Record<string, string[]> } } }).response?.data?.details;
-  return details === undefined ? [] : Object.values(details).flat();
+  const erreurs = (err as { response?: { data?: { errors?: Record<string, string[]> } } }).response?.data?.errors;
+  return erreurs === undefined ? [] : Object.values(erreurs).flat();
 }

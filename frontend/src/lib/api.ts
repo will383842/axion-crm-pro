@@ -136,7 +136,7 @@ api.interceptors.response.use(
       corps.message = MESSAGE_REFUS;
     }
     // Phrases par défaut de Laravel, jamais montrées en anglais. Panne : le message est retiré, l'écran dit le sien.
-    if (corps?.message === 'Server Error') delete corps.message;
+    if (corps?.message === 'Server Error' || corps?.message?.startsWith('No query results for model') === true) delete corps.message;
     if (status === 429 && corps?.message === 'Too Many Attempts.') corps.message = MESSAGE_TROP_DE_DEMANDES;
     const code = erreur?.response?.data?.error;
 

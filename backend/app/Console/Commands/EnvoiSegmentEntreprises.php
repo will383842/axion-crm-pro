@@ -13,7 +13,7 @@ use InvalidArgumentException;
 
 /**
  * Règle le segment « entreprises » d'UN espace : sur le serveur seulement, journalisé, jamais par une route.
- * `ouvrir` REFUSE tant que les apporteurs du réseau ne peuvent pas être écartés (voir `EntrepriseOrdinaire`).
+ * `ouvrir` REFUSE tant que la liste des apporteurs du réseau n'est pas confirmée complète avec le site.
  */
 class EnvoiSegmentEntreprises extends Command
 {
@@ -31,7 +31,7 @@ class EnvoiSegmentEntreprises extends Command
         }
         $action = (string) $this->argument('action');
         if ($action === 'ouvrir') {
-            $this->error('Ouverture refusée : le CRM ne sait pas encore reconnaître l’adresse des apporteurs du réseau, qui ne doivent jamais être prospectés. Rien n’est changé.');
+            $this->error('Ouverture refusée : la liste des apporteurs doit d’abord être confirmée complète avec le site. Rien n’est changé.');
 
             return self::FAILURE;
         }

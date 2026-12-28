@@ -63,6 +63,15 @@ describe('CodeEmailPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/Code incorrect/);
   });
 
+  it('une panne d’envoi n’est pas une limite de renvois : le bouton reste actif', async () => {
+    const user = userEvent.setup();
+    await renderScreen(<CodeEmailPage />, { ...OPTIONS, handlers: [http.post(apiUrl('/auth/code-email/renvoyer'), () => HttpResponse.json({ error: 'canal_indisponible' }, { status: 503 }))] });
+    await user.click(screen.getByRole('button', { name: /Renvoyer le code/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/n’a pas pu être envoyé/);
+    expect(screen.getByRole('button', { name: /Renvoyer le code/ })).toBeEnabled();
+    expect(screen.queryByText(/Limite de renvois atteinte/)).toBeNull();
+  });
+
   it('limite les renvois', async () => {
     const user = userEvent.setup();
     await renderScreen(<CodeEmailPage />, { ...OPTIONS, handlers: faux([], 1) });

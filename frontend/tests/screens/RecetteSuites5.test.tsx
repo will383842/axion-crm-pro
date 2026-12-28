@@ -95,7 +95,7 @@ const FENETRES: Cas[] = [
     await cliquer('Ajouter un destinataire'); await saisir('Adresse e-mail', 'zz@example.test'); await cliquer('Ajouter');
   }],
   ['tâche', <MesTachesPage key="4" />, '/mes-taches', 'post', '/crm/taches', taches, async () => {
-    await cliquer('Ajouter une tâche'); await saisir('Intitulé', 'ZZ'); await cliquer('Enregistrer');
+    await cliquer('Ajouter une tâche'); await saisir('Intitulé', 'ZZ tâche'); await cliquer('Enregistrer');
   }],
   ['étiquette', <TagsManagerPage key="5" />, '/tags', 'post', '/tags', [vide('/tags')], async () => {
     await cliquer('Nouvelle étiquette'); await saisir(/^Nom/, 'ZZ'); await cliquer('Créer');

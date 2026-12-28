@@ -41,6 +41,7 @@ test('X7-LIB : table complète des autres motifs inchangée', function () {
         EligibiliteAdresse::PERSONNELLE => MotifRegroupe::CONTACT_ECARTE,
         EligibiliteAdresse::ADRESSE_PARTAGEE => MotifRegroupe::CONTACT_ECARTE,
         EligibiliteAdresse::FICHE_CONSOLE => MotifRegroupe::CONTACT_ECARTE,
+        EligibiliteAdresse::HORS_PROSPECTION => MotifRegroupe::CONTACT_ECARTE,
         LecteurFicheDb::EXCLUSION_PRESSE => MotifRegroupe::CONTACT_ECARTE,
         EnvoiAutorise::WEBMAIL_PREMIER_CONTACT => MotifRegroupe::CONTACT_ECARTE,
         EnvoiAutorise::SEGMENT_FERME => MotifRegroupe::CONTACT_ECARTE,

@@ -122,7 +122,7 @@ describe('39, 40. fiche entreprise', () => {
   });
 
   it('des mots français, jamais les codes', async () => {
-    await ouvrir({ priority: 'gelee', department: '67', contacts: [{ id: 1, first_name: 'Zoé', last_name: 'ZZ', role: 'influencer', email: 'zoe@zz.example.invalid', email_status: 'catchall' }] });
+    await ouvrir({ priority: 'gelee', department_code: '67', contacts: [{ id: 1, first_name: 'Zoé', last_name: 'ZZ', role: 'influencer', email: 'zoe@zz.example.invalid', email_status: 'catchall' }] });
     expect(await screen.findByText('Priorité gelée')).toBeVisible();
     expect(screen.getByText('Département 67')).toBeVisible();
     expect(screen.getByText('Prescripteur')).toBeVisible();

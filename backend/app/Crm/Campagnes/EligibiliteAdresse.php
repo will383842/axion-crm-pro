@@ -136,10 +136,13 @@ final class EligibiliteAdresse
      */
     public const FICHE_CONSOLE = 'fiche_console';
 
+    /** Apporteur du réseau (`GardeApporteurs`) : jamais démarché. Posé APRÈS `motif()`, comme les deux précédents. */
+    public const HORS_PROSPECTION = 'adresse_hors_prospection';
+
     /** @var list<string> */
     public const MOTIFS = [
         self::NON_DIFFUSIBLE, self::ENTREPRISE_FERMEE, self::ENTREPRISE_INDIVIDUELLE, self::SITE_NON_VERIFIE, self::INFORMATION_TIERS_INSUFFISANTE, self::INVALIDE, self::SOURCE_OSM, self::NON_VERIFIEE, self::PERSONNELLE,
-        self::DEJA_INFORMEE, self::OPPOSITION, self::ADRESSE_PARTAGEE, self::FICHE_CONSOLE,
+        self::DEJA_INFORMEE, self::OPPOSITION, self::ADRESSE_PARTAGEE, self::FICHE_CONSOLE, self::HORS_PROSPECTION,
     ];
 
     /**

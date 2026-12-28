@@ -2,8 +2,10 @@
 
 namespace App\Crm\Opposition;
 
+use App\Crm\Campagnes\GardeApporteurs;
 use App\Crm\Collecte\NumeroOppose;
 use App\Crm\NePasDemarcher\NePasDemarcher;
+use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Crm\Telephone\NumerosDuChamp;
 use App\Models\Company;
 use Closure;
@@ -18,6 +20,8 @@ use Throwable;
  * Une organisation opposée (SIREN au registre, « ne pas démarcher ») : la ligne est retirée. Une adresse ou un numéro opposé : la valeur est
  * vidée. Au doute sur un numéro (porté ailleurs par une personne qui refuse), la valeur est fermée ici, sans marquer personne.
  * Lecture seule, à appeler sous le contexte de l'espace. Une lecture en échec lève {@see ExportRefuse} : jamais un export partiel.
+ * L'adresse d'un apporteur du réseau ({@see apporteurs()}) ferme les fichiers comme une adresse opposée, mais n'est PAS une opposition :
+ * {@see opposees()} et {@see adresses()} ne la voient pas (les campagnes et la joignabilité la jugent à part).
  */
 final class OppositionsExport
 {
@@ -35,8 +39,33 @@ final class OppositionsExport
 
     /**
      * @param  bool  $pointDeSauvegarde  faux dans une transaction qu'un échec annule de toute façon : pas de sous-transaction par lot
+     * @param  bool  $ecarterApporteurs  faux pour ce qui ne fait pas un fichier de démarchage (l'état affiché à l'écran)
      */
-    public function __construct(private readonly string $espace, private readonly bool $pointDeSauvegarde = true) {}
+    public function __construct(private readonly string $espace, private readonly bool $pointDeSauvegarde = true, private readonly bool $ecarterApporteurs = true) {}
+
+    /**
+     * Celles de ces adresses qui sont à un apporteur du réseau, lues en une fois pour le lot.
+     *
+     * @template K of array-key
+     *
+     * @param  array<K, mixed>  $adresses
+     * @return array<K, true>
+     *
+     * @throws ExportRefuse liste illisible ou incomplète : aucun fichier
+     */
+    public function apporteurs(array $adresses): array
+    {
+        $adresses = array_filter($adresses, static fn (mixed $a): bool => is_string($a) && trim($a) !== '');
+        if ($adresses === []) {
+            return [];
+        }
+        $lu = $this->lire(fn (): array => GardeApporteurs::lire(array_values(array_unique($adresses))));
+        if ($lu['incomplete']) {
+            throw ExportRefuse::listeIncomplete(ApporteursDuDemandeur::lisibleDepuis($this->espace));
+        }
+
+        return array_map(static fn (): bool => true, array_filter($adresses, static fn (string $a): bool => isset($lu['connues'][$a])));
+    }
 
     /**
      * Les lignes dont l'adresse OU l'organisation est opposée. Sans adresse, seule l'organisation est jugée.
@@ -157,6 +186,9 @@ final class OppositionsExport
         [$fiches, $media] = [static fn (object $l): array => array_values(array_unique(array_map('intval', array_filter([$l->fiche_id ?? null, $l->fiche_liee ?? null])))), static fn (object $l): ?int => isset($l->media_ref) ? (int) $l->media_ref : null];
         $refus = $this->refusDesFiches($lot->flatMap($fiches)->all(), $lot->map($media)->all());
         $opposees += array_fill_keys($lot->filter(static fn (object $l): bool => $refus->adresse($l->email ?? null, $fiches($l), $media($l)))->keys()->all(), true);
+        if ($this->ecarterApporteurs) {
+            $opposees += $this->apporteurs($lot->map(static fn (object $l): mixed => $l->email ?? null)->all());
+        }
         $gardees = $lot->diffKeys($opposees)->values();
         $this->lignesExclues += count($opposees);
         if ($numeros) {
@@ -196,6 +228,9 @@ final class OppositionsExport
             }
         }
         $opposees = $this->opposees($lignes) + $this->profils($liens);
+        if ($this->ecarterApporteurs) {
+            $opposees += $this->apporteurs(array_map(static fn (array $l): mixed => $l['email'], $lignes));
+        }
         $refus = $this->refusDesFiches($lot->modelKeys());
         $etats = $this->etats(array_keys($telephones));
         $numeros = $this->numeros($standards, array_values($telephones));

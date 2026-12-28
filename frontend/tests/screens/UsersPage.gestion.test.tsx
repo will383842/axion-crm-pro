@@ -158,3 +158,24 @@ describe('Dernier propriétaire : le refus du serveur est dit tel quel', () => {
     await waitFor(() => expect(erreurs).toHaveBeenCalledWith(PHRASE));
   });
 });
+
+describe('Les gestes suivent la règle du serveur sur les comptes propriétaires', () => {
+  const comptes = http.get(apiUrl('/users'), () =>
+    HttpResponse.json({ data: [{ ...AUTRE, roles: ['owner'] }, { id: 'u-tiers', name: 'Tierce Personne', email: 'tiers@exemple.test', roles: ['viewer'] }] }),
+  );
+  const moiEn = (role: string) => http.get(apiUrl('/auth/me'), () => HttpResponse.json({ user: MOI, roles: [role], permissions: ['users.manage'] }));
+
+  it('administrateur : rien sur un propriétaire, et le rôle « Propriétaire » n’est pas proposé', async () => {
+    await renderScreen(<UsersPage />, { path: '/users', handlers: [moiEn('admin'), comptes] });
+    expect(await screen.findByText('Réservé au propriétaire')).toBeVisible();
+    expect(screen.queryByRole('button', { name: `Fermer le compte de ${AUTRE.name}` })).toBeNull();
+    const choix = screen.getByLabelText('Rôle de Tierce Personne');
+    expect(within(choix).queryByRole('option', { name: 'Propriétaire' })).toBeNull();
+  });
+
+  it('propriétaire : il peut déconnecter et fermer un autre propriétaire', async () => {
+    await renderScreen(<UsersPage />, { path: '/users', handlers: [moiEn('owner'), comptes] });
+    expect(await screen.findByRole('button', { name: `Déconnecter ${AUTRE.name} partout` })).toBeEnabled();
+    expect(screen.getByRole('button', { name: `Fermer le compte de ${AUTRE.name}` })).toBeEnabled();
+  });
+});

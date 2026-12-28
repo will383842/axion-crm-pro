@@ -73,7 +73,8 @@ export interface Apercu {
   opposees: number;
   par_famille: Array<{ famille: string | null; demandes: number; personnes: number }>;
 }
-export interface LigneReseau { reseau: string | null; canal: string | null; compte: string | null; demandes: number; personnes: number }
+/** `personnes_reseau` : personnes distinctes du réseau, tous canaux et comptes confondus. */
+export interface LigneReseau { reseau: string | null; canal: string | null; compte: string | null; demandes: number; personnes: number; personnes_reseau?: number }
 export interface LigneMot { mot: string | null; famille: string | null; detail: string | null; demandes: number; personnes: number }
 export interface PointTendance { jour: string; demandes: number }
 export interface OrigineEntree {

@@ -155,6 +155,7 @@
     "GET /api/v1/secteurs | api,auth,first-login,workspace",
     "GET /api/v1/tags | api,auth,first-login,permission,workspace",
     "GET /api/v1/users | api,auth,first-login,permission,workspace",
+    "GET /api/v1/users/{user}/connexions | api,auth,first-login,permission,workspace",
     "GET /api/v1/workspace | api,auth,first-login,workspace",
     "GET /broadcasting/auth | App\\Http\\Middleware\\SessionsRevoquees,auth,web",
     "GET /notice-collecte | web",

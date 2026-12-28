@@ -23,6 +23,7 @@ import { P, useMesPermissions } from '@/lib/permissions';
 import { ConfirmerDeconnexion } from '@/features/auth/sessions/ConfirmerDeconnexion';
 import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 import { toast } from 'sonner';
+import { ConnexionsCompte } from './ConnexionsCompte';
 
 interface UserRow {
   id: string;
@@ -123,6 +124,7 @@ const aLaDoubleAuth = (u: UserRow): boolean => u.two_factor_enabled ?? Boolean(u
 
 interface MoiReponse {
   user: { id: string; name: string; email: string };
+  roles?: string[];
 }
 
 export function UsersPage() {
@@ -153,7 +155,13 @@ export function UsersPage() {
   const [aFermer, setAFermer] = useState<UserRow | null>(null);
   // L8-08 — déconnecter partout : le serveur protège le propriétaire (403) ; ici on n'offre pas le geste.
   const [aDeconnecter, setADeconnecter] = useState<UserRow | null>(null);
+  const [aConsulter, setAConsulter] = useState<UserRow | null>(null);
   const peutGerer = useMesPermissions().a(P.gererUtilisateurs);
+  // Règle du serveur (`UserPolicy`) : un compte propriétaire, et le rôle « Propriétaire », sont réservés au propriétaire.
+  // Rôles non lus : on ne retire rien sur une supposition, le serveur tranche.
+  const suisProprietaire = moi?.roles?.includes('owner') === true;
+  const nonProprietaire = moi?.roles !== undefined && !suisProprietaire;
+  const rolesProposes = ROLE_OPTIONS.filter((o) => o.value !== 'owner' || !nonProprietaire);
   const { console_v2: consoleOuverte } = useConsoleFeatures();
 
   const { data, isLoading, error, refetch } = useQuery({
@@ -363,6 +371,8 @@ export function UsersPage() {
     <div className="flex flex-wrap items-center gap-2">
       {moi?.user.id === u.id ? (
         <span className="text-xs text-slate-600">Vous</span>
+      ) : nonProprietaire && (u.roles ?? []).includes('owner') ? (
+        <span className="text-sm md:text-xs text-slate-600 dark:text-slate-300">Réservé au propriétaire</span>
       ) : (
         <>
           <select
@@ -374,7 +384,7 @@ export function UsersPage() {
           >
             {/* Aucun rôle lu : le dire, plutôt qu'afficher « Lecteur ». */}
             {(u.roles ?? []).length === 0 ? <option value="" disabled>Aucun rôle</option> : null}
-            {ROLE_OPTIONS.map((o) => (
+            {rolesProposes.map((o) => (
               <option key={o.value} value={o.value}>
                 {roleLabelFor(o.value)}
               </option>
@@ -390,7 +400,18 @@ export function UsersPage() {
           >
             Fermer le compte
           </Button>
-          {peutGerer && !(u.roles ?? []).includes('owner') ? (
+          {peutGerer ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="max-md:h-11"
+              aria-label={`Connexions de ${u.name}`}
+              onClick={() => setAConsulter(u)}
+            >
+              Connexions
+            </Button>
+          ) : null}
+          {peutGerer && (suisProprietaire || !(u.roles ?? []).includes('owner')) ? (
             <Button
               variant="secondary"
               size="sm"
@@ -610,7 +631,7 @@ export function UsersPage() {
               onChange={(e) => setInviteRole(e.target.value)}
               className="h-9 w-full rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
             >
-              {ROLE_OPTIONS.map((o) => (
+              {rolesProposes.map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
                 </option>
@@ -641,6 +662,8 @@ export function UsersPage() {
         )}
         {changement.avis}
       </Modal>
+
+      {aConsulter !== null ? <ConnexionsCompte compte={aConsulter} onClose={() => setAConsulter(null)} /> : null}
 
       {aDeconnecter !== null ? (
         <ConfirmerDeconnexion

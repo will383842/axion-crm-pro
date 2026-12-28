@@ -204,6 +204,14 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json({ data: registre().tous() });
   }),
 
+  http.post(api('/ai-act/register'), async ({ request }) => {
+    await delai();
+    const saisie = (await request.json()) as { system_name: string; purpose: string; risk_class: 'minimal'; provider?: string; model?: string };
+    const id = Math.max(0, ...registre().tous().map((e) => Number(e.id))) + 1;
+    registre().ajouter({ ...saisie, id, impact_assessment: {}, dpia_url: null } as never);
+    return HttpResponse.json({ data: { id } }, { status: 201 });
+  }),
+
   // ── Collecte (V1-27) : systèmes du registre et leurs passages (données inventées) ──
   http.get(api('/collecte/systemes'), async ({ request }) => {
     await delai();

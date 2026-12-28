@@ -157,6 +157,7 @@ export interface components {
         EtatDestinataire: "a_envoyer" | "envoye" | "remis" | "rebond_mou" | "rebond_dur" | "a_repondu" | "desinscrit" | "plainte" | "exclu" | "relances_annulees";
         EtatEnvois: {
             depuis: components["schemas"]["Horodatage"];
+            envoi_reel?: boolean;
             /** @enum {string} */
             etat: "actif" | "arrete";
             feu: components["schemas"]["EtatFeu"];

@@ -87,6 +87,12 @@ describe('D26-003 · Workspace — un enregistrement qui echoue doit le DIRE', (
     expect(screen.getByRole('button', { name: /Enregistrer/ })).toBeInTheDocument();
   });
 
+  it('le budget à 0 est expliqué : plus de limite', async () => {
+    await monter();
+
+    expect(await screen.findByText(/À 0, il n’y a plus de limite/)).toBeVisible();
+  });
+
   it('501 : l’ecran affiche le message DU SERVEUR et le code, pas un « Erreur » anonyme', async () => {
     await monter([
       getJson('/workspace', WORKSPACE),

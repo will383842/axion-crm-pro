@@ -76,7 +76,9 @@ beforeEach(function () {
     $this->ws = F::espace('axion-ia');
     DB::table('workspaces')->where('id', $this->ws)->update(['slug' => 'axion-ia']);
     $reseau = (string) DB::table('workspaces')->where('slug', 'reseau-apporteurs')->value('id');
-    WorkspaceContext::run($reseau, fn () => DB::table('reseau_apporteurs')->insert(['workspace_id' => $reseau, 'reference_externe' => DEM_REF, 'type' => 'societe', 'statut' => 'actif']));
+    WorkspaceContext::run($reseau, fn () => DB::table('reseau_apporteurs')->insert(['workspace_id' => $reseau, 'reference_externe' => DEM_REF, 'type' => 'societe', 'statut' => 'actif',
+        // Sans aucune adresse connue, la prospection attendrait (`GardeApporteurs`).
+        'empreintes' => '{' . hash('sha256', 'apporteur@societe-fictive.test') . '}']));
     demDeclarer();
 });
 

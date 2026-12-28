@@ -143,6 +143,7 @@ export interface components {
         };
         EtatEnvois: {
             depuis: components["schemas"]["Horodatage"];
+            envoi_reel?: boolean;
             /** @enum {string} */
             etat: "actif" | "arrete";
             feu: components["schemas"]["EtatFeu"];

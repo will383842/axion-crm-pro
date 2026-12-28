@@ -474,7 +474,9 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
         // 24 -> 25 : contacts transmis par les apporteurs, APRÈS examen. Deux lectures : `TransmissionsDuDemandeur::aElleSeule` DOIT voir un
         // vivier à la corbeille (une adresse que quelqu'un d'autre y porte ne doit pas être opposée) ; le contrôleur de réception résout
         // l'espace cible, fixe, par son slug (même patron que V3-08a). Une place était libre.
-        'workspaces' => 25,
+        // 25 -> 26 : V4-39, APRÈS examen : `GardeApporteurs` retrouve l'espace du réseau par son slug et DOIT le voir à la corbeille,
+        // sinon mettre cet espace à la corbeille permettrait de démarcher tous les apporteurs (`ApporteurJamaisProspecteTest` le prouve).
+        'workspaces' => 26,
     ];
 
     $tables = b10pTablesAEffacementDoux();
@@ -522,7 +524,8 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
     // 121 -> 122 : V4-15 raccordé à cette base. Ses deux lectures (plafonds `companies` +1 et `contacts` +1 ci-dessus) DOIVENT
     // voir la corbeille : une opposition ou un refus survit à la mise à la corbeille de la fiche. Rien n'est proposé depuis elle.
     // 122 -> 123 : la copie d'une personne et les contacts transmis par les apporteurs (plafonds `contacts` et `workspaces` ci-dessus).
-    expect(count($aveugles))->toBeLessThanOrEqual(123);
+    // 123 -> 124 : V4-39 (plafond `workspaces` +1 ci-dessus).
+    expect(count($aveugles))->toBeLessThanOrEqual(124);
 });
 
 /**

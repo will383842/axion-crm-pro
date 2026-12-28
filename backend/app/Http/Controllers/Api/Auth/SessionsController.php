@@ -37,7 +37,13 @@ class SessionsController extends ApiController
     {
         $this->refuserHorsEspace($user, 'current_workspace_id');
 
-        return $this->historique($r, (string) $user->getKey(), $this->espaceDuMembre($user));
+        $espace = $this->espaceDuMembre($user);
+        // Comme les autres gestes sur un compte propriétaire : réservé au propriétaire. Sa propre ligne reste lisible.
+        if ((string) $r->user()?->getKey() !== (string) $user->getKey()) {
+            $this->authorize('gererCompte', $user);
+        }
+
+        return $this->historique($r, (string) $user->getKey(), $espace);
     }
 
     public function fermerTiers(Request $r, User $user): JsonResponse

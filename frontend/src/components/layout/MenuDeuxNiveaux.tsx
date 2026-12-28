@@ -17,7 +17,7 @@ import { LIBELLES_COMPTEUR, avecTotalATraiter, useCompteursATraiter } from '@/fe
 import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 import { useEstOwner } from '@/features/propositions/useEstOwner';
 import { useMesPermissions } from '@/lib/permissions';
-import { PointDeFeu, feuAffiche, useCompteursEnvoi, useEtatEnvois, type FeuEnvois } from '@/features/socle/EtatEnvois';
+import { PointDeFeu, feuAffiche, useCompteursEnvoi, useEtatEnvois, type FeuAffiche } from '@/features/socle/EtatEnvois';
 import { SelecteurProduit } from './SelecteurProduit';
 import { WorkspaceSelector } from './WorkspaceSelector';
 import { espaceDeLaBarre } from './espaceDeLaBarre';
@@ -54,7 +54,7 @@ export interface MenuDeuxNiveauxProps {
   chemin: string;
   pastilles: Partial<Record<string, number | null>>;
   vues?: VueMenu[];
-  feu?: FeuEnvois;
+  feu?: FeuAffiche;
   /** Le bouton « Tout arrêter » existant, posé en bas du panneau E-mails. */
   blocEnvois?: ReactNode;
   /** Espace de travail et sélecteur de produit, posés en haut de la barre étroite. */

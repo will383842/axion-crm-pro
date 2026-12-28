@@ -95,6 +95,16 @@ describe('MesTachesPage', () => {
     expect(await screen.findByText('Appeler le Club de voile')).toBeVisible();
   });
 
+  it('un intitulé de moins de 3 caractères ne s’enregistre pas, et l’écran le dit', async () => {
+    const user = userEvent.setup();
+    await renderScreen(<MesTachesPage />, { path: PATH, handlers });
+    await user.click(await screen.findByRole('button', { name: 'Ajouter une tâche' }));
+    const dialogue = within(await screen.findByRole('dialog'));
+    await user.type(dialogue.getByLabelText('Intitulé'), 'ab');
+    expect(dialogue.getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
+    expect(dialogue.getByText('3 caractères au minimum.')).toBeVisible();
+  });
+
   it('les onglets du tableau de bord sont là, « Mes tâches » est l’onglet courant', async () => {
     await renderScreen(<MesTachesPage />, { path: PATH, handlers });
     await screen.findByRole('heading', { level: 1, name: 'Mes tâches' });

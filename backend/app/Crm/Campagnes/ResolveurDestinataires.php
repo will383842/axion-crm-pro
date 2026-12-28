@@ -7,8 +7,10 @@ use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\Listes\ListesManuelles;
+use App\Crm\Opposition\ExportRefuse;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
+use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Crm\Sites\EmailSiteVerifie;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
@@ -230,6 +232,18 @@ final class ResolveurDestinataires
         foreach (array_keys($console) as $e) {
             if (array_key_exists((string) $e, $verdicts)) {
                 $verdicts[(string) $e] = EligibiliteAdresse::FICHE_CONSOLE;
+            }
+        }
+        // Apporteurs du réseau (`GardeApporteurs`), sur les seules adresses encore éligibles. Liste incomplète : rien ne sort.
+        $apporteurs = GardeApporteurs::lire(array_map(static fn (int|string $e): string => (string) $e, array_keys(array_filter($verdicts, static fn (?string $m): bool => $m === null))));
+        if ($apporteurs['incomplete']) {
+            throw ExportRefuse::listeIncomplete(ApporteursDuDemandeur::lisibleDepuis($ws));
+        }
+        if ($apporteurs['connues'] !== []) {
+            // Un autre espace n'apprend pas qu'une personne est apporteur : compté avec les oppositions.
+            $motifApporteur = ApporteursDuDemandeur::lisibleDepuis($ws) ? EligibiliteAdresse::HORS_PROSPECTION : EligibiliteAdresse::OPPOSITION;
+            foreach (array_keys($apporteurs['connues']) as $e) {
+                $verdicts[(string) $e] = $motifApporteur;
             }
         }
         if (! $reglage->avecAdressesPartagees) {

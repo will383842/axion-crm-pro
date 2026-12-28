@@ -148,7 +148,7 @@ final class RequetesOrigines
             $parReseau[$t->reseau ?? ''] = (int) $t->personnes;
         }
 
-        return array_values(array_map(static fn ($r): array => ['reseau' => $r->reseau, 'canal' => $r->canal, 'compte' => $r->compte, 'demandes' => (int) $r->demandes, 'personnes' => (int) $r->personnes, 'personnes_reseau' => $parReseau[$r->reseau ?? '']], $rows));
+        return array_values(array_map(static fn ($r): array => ['reseau' => $r->reseau, 'canal' => $r->canal, 'compte' => $r->compte, 'demandes' => (int) $r->demandes, 'personnes' => (int) $r->personnes, 'personnes_reseau' => $parReseau[$r->reseau ?? ''] ?? (int) $r->personnes], $rows));
     }
 
     /**

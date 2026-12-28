@@ -115,7 +115,7 @@ describe('1. l’échec d’un ajout se dit tout de suite, sans attendre la rele
       await cliquer('Ajouter un destinataire'); await saisir('Adresse e-mail', 'zz@example.test'); await cliquerDedans('Ajouter');
     }],
     ['tâche', <MesTachesPage key="2" />, '/mes-taches', 'post', '/crm/taches', '/crm/taches', { data: [], aujourdhui: '2026-12-24', rappel_matin: false }, taches, async () => {
-      await cliquer('Ajouter une tâche'); await saisir('Intitulé', 'ZZ'); await cliquer('Enregistrer');
+      await cliquer('Ajouter une tâche'); await saisir('Intitulé', 'ZZ tâche'); await cliquer('Enregistrer');
     }],
     ['affaire perdue', <AffairesPage key="3" />, '/affaires', 'patch', '/crm/affaires/:id', '/crm/affaires', null, affaires, async () => {
       await userEvent.selectOptions((await screen.findAllByLabelText(/^Déplacer /))[0]!, 'perdu');

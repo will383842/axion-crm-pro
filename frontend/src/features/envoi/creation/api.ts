@@ -134,13 +134,13 @@ export function useReseauxOrigine() {
     queryFn: async () => {
       if (fermee) return { etat: 'inactif' };
       try {
-        const r = (await api.get<{ actif?: boolean; data?: Array<{ reseau: string | null; personnes: number }> }>('/crm/origines/par-reseau')).data;
+        const r = (await api.get<{ actif?: boolean; data?: Array<{ reseau: string | null; personnes: number; personnes_reseau?: number }> }>('/crm/origines/par-reseau')).data;
         if (r.actif !== true) return { etat: 'inactif' };
         // Un réseau peut revenir sur plusieurs canaux ou comptes : on regroupe.
         const parReseau = new Map<string, number>();
         for (const l of r.data ?? []) {
           if (l.reseau === null || !JETON_RESEAU.test(l.reseau)) continue;
-          parReseau.set(l.reseau, (parReseau.get(l.reseau) ?? 0) + l.personnes);
+          parReseau.set(l.reseau, l.personnes_reseau ?? (parReseau.get(l.reseau) ?? 0) + l.personnes);
         }
         const reseaux = [...parReseau].map(([reseau, personnes]) => ({ reseau, personnes })).sort((a, b) => b.personnes - a.personnes || a.reseau.localeCompare(b.reseau));
         return { etat: 'actif', reseaux };

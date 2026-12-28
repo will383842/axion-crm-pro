@@ -63,7 +63,7 @@ describe('OriginesPage', () => {
     it('filtre « Mis à l’écart » : bouton GRISÉ avec la raison', async () => {
       await monter(TOUTES);
       await userEvent.selectOptions(await screen.findByLabelText('Opposé'), 'oui');
-      await userEvent.click(screen.getByRole('tab', { name: 'Personnes' }));
+      await userEvent.click(await screen.findByRole('tab', { name: 'Personnes' }));
       expect(await screen.findByRole('button', { name: /Exporter \(CSV\)/ })).toBeDisabled();
       expect(screen.getByText(/ne sortent jamais dans un fichier/)).toBeVisible();
     });

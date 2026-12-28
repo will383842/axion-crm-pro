@@ -13,7 +13,7 @@ const CHAMPS = [
 
 type Cle = (typeof CHAMPS)[number][0];
 
-export type ContactPresse = { id: number } & Partial<Record<Exclude<Cle, 'linkedin_url'>, string | null>>;
+export type ContactPresse = { id: number; updated_at?: string | null } & Partial<Record<Exclude<Cle, 'linkedin_url'>, string | null>>;
 
 const saisieDe = (c: ContactPresse | undefined): Record<Cle, string> => ({
   first_name: c?.first_name ?? '', last_name: c?.last_name ?? '', email: c?.email ?? '', phone: c?.phone ?? '',
@@ -22,24 +22,28 @@ const saisieDe = (c: ContactPresse | undefined): Record<Cle, string> => ({
 
 /** Montée à l’ouverture seulement : une saisie abandonnée ne revient pas. */
 function FenetreContact({ contact, onFermer }: { contact: ContactPresse | undefined; onFermer: () => void }) {
-  const [saisie, setSaisie] = useState(() => saisieDe(contact));
+  // Figés à l’ouverture : une relecture en arrière-plan ne change ni ce qui part, ni la version que le serveur compare.
+  const [{ depart, version }] = useState(() => ({ depart: saisieDe(contact), version: contact?.updated_at }));
+  const [saisie, setSaisie] = useState(depart);
   const client = useQueryClient();
   const uneFois = useUneFois();
   const envoi = useMutation({
     mutationFn: async (force: boolean) => {
       // Seuls les champs changés partent : une coordonnée masquée ou inchangée n'est jamais réécrite.
-      const depart = saisieDe(contact);
       const corps = Object.fromEntries(CHAMPS.filter(([cle]) => saisie[cle].trim() !== depart[cle].trim()).map(([cle]) => [cle, saisie[cle].trim() || null]));
       if (contact === undefined) await api.post<unknown>('/journalists', corps, force ? { params: { force: 1 } } : {});
-      else await api.patch<unknown>(`/journalists/${contact.id}`, corps);
+      else await api.patch<unknown>(`/journalists/${contact.id}`, version ? { ...corps, updated_at: version } : corps);
     },
     onSuccess: () => {
       toast.success(contact === undefined ? 'Journaliste ajouté' : 'Fiche modifiée');
       onFermer();
       void client.invalidateQueries({ queryKey: ['journalists'] });
+    },
+    onSettled: () => {
+      uneFois.liberer();
+      // Après un refus pour version dépassée, rouvrir la fenêtre part de la fiche relue.
       if (contact !== undefined) void client.invalidateQueries({ queryKey: ['journalist', String(contact.id)] });
     },
-    onSettled: () => { uneFois.liberer(); },
   });
   const refus = (envoi.error as { response?: { data?: { error?: string; candidats?: { motif?: string }[] } } } | null)?.response?.data;
   // Un profil LinkedIn ne vit que sur une fiche : la base refuserait aussi « Créer quand même ».
@@ -47,7 +51,6 @@ function FenetreContact({ contact, onFermer }: { contact: ContactPresse | undefi
   const doublon = refus?.error === 'doublon_probable' && !profilPris;
   const complet = saisie.first_name.trim() !== '' || saisie.last_name.trim() !== '';
 
-  const depart = saisieDe(contact);
   const aPerdre = useAvantDePerdre(CHAMPS.some(([cle]) => saisie[cle] !== depart[cle]));
   const retenue = useFermetureRetenue(envoi.isPending, aPerdre.garder(onFermer), envoi.isPaused);
 

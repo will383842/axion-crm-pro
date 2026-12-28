@@ -510,12 +510,23 @@ class RgpdRequestsController extends ApiController
             return $this->erasure->erase($req->subject_email, null, 'gdpr_art17', ['motif' => 'rgpd_art17', 'canal' => 'console_rgpd'], $demandeDuSite);
         } catch (EspaceSansProprietaire $e) {
             $telephones = $this->arreterLaProspection($req, $demandeDuSite);
+            if ($telephones === null) {
+                // Second essai : ses numéros ne sont plus là. La liste relevée au premier est gardée (fiches seules, aucun numéro).
+                $fiches = $req->fresh()?->metadata['opposition']['fiches_entreprise'] ?? null;
+            } else {
+                $fiches = self::fichesEntreprise($req, $telephones);
+                rescue(function () use ($req, $fiches): void {
+                    $metadata = (array) $req->fresh()?->metadata;
+                    $metadata['opposition']['fiches_entreprise'] = $fiches; // `opposition` : retiré de la copie remise à la personne
+                    $req->update(['metadata' => $metadata]);
+                }, report: false);
+            }
 
             throw new HttpResponseException(response()->json([
                 'message' => 'La prospection est arrêtée pour cette personne. L’effacement, lui, reste à faire. ' . $e->getMessage(),
                 'errors' => $e->errors(),
                 'prospection_arretee' => true,
-                'fiches_entreprise' => $telephones === null ? null : self::fichesEntreprise($req, $telephones),
+                'fiches_entreprise' => $fiches,
             ], 422));
         }
     }

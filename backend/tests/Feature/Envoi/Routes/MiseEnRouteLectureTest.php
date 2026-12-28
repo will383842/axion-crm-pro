@@ -117,7 +117,7 @@ test('2. domaine prêt de bout en bout : tout est prêt sauf le serveur (faux se
         expect(mrEtape($j, $c)['etat'])->toBe('pret', $c);
     }
     $srv = mrEtape($j, 'serveur');
-    expect($srv['etat'])->toBe('a_faire')->and($srv['lien'])->toBe(['libelle' => 'Saisir le code', 'vers' => '/envoi/serveurs']);
+    expect($srv['etat'])->toBe('a_faire')->and($srv['lien'])->toBe(['libelle' => 'Saisir l’accès', 'vers' => '/envoi/reglages']);
     expect(mrEtape($j, 'chauffe')['etat'])->toBe('a_verifier');
     expect($j['resume'])->toBe(['prets' => 5, 'a_faire' => 1, 'a_verifier' => 1]);
     expect($j['domaines'])->toBe([['id' => (string) $s['id'], 'nom' => $s['nom']]])->and($j['domaine_id'])->toBe((string) $s['id']);
@@ -134,7 +134,7 @@ test('4. essai à blanc de 8 jours : test à vérifier, lien vers le feu vert', 
     $s = mrSemer($this, true);
     mrEssai($s['ws']->id, '2026-12-13 10:00:00+00');
     $e = mrEtape(mrLire($this, $s['ws'])->assertOk()->json(), 'test');
-    expect($e['etat'])->toBe('a_verifier')->and($e['lien'])->toBe(['libelle' => "Préparer l'essai", 'vers' => '/envoi/sante/feu-vert']);
+    expect($e['etat'])->toBe('a_verifier')->and($e['lien'])->toBe(['libelle' => 'Voir le feu vert', 'vers' => '/envoi/sante/feu-vert']);
 });
 
 test('5. DNS : jamais contrôlé = à vérifier ; contrôlé mais pas prêt = à faire', function () {

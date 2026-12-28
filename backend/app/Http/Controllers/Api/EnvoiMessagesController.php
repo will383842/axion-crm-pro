@@ -35,7 +35,7 @@ class EnvoiMessagesController extends ApiController
         return $this->dansEspace(function (string $ws) use ($request) {
             $q = $request->query('q');
 
-            return response()->json(['data' => $this->service->lister($ws, is_string($q) ? $q : null, $request->boolean('archives')), 'blocs' => []]);
+            return response()->json($this->service->page($ws, is_string($q) ? $q : null, $request->boolean('archives'), max(1, $request->integer('page', 1))) + ['blocs' => []]);
         });
     }
 

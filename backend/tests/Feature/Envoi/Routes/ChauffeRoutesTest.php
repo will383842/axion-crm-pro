@@ -56,7 +56,8 @@ function semerChauffe(object $t): array
 test('GET /envoi/chauffe suit le contrat, ne résout pas ServeurEnvoi et ne montre que son espace', function () {
     Http::preventStrayRequests();
     $s = semerChauffe($this);
-    $r = $this->actingAs($this->compte($s['ws'], 'admin'))->getJson('/api/v1/envoi/chauffe')->assertOk();
+    // Reculer exige `workspaces.manage` : seul le propriétaire se le voit proposer.
+    $r = $this->actingAs($this->compte($s['ws'], 'owner'))->getJson('/api/v1/envoi/chauffe')->assertOk();
     $j = $r->json();
     expect($this->resolutions)->toBe(0);
     expect(ContratOpenApiEnvoi::ecartsReponse('infrastructure.yaml', '/envoi/chauffe', 'get', 200, $j))->toBe([]);
@@ -167,7 +168,7 @@ test('ENV-ECRAN-N : la lecture porte plaintes, rebonds durs et état de pause du
                 'details' => json_encode(['colonne' => $col, 'domaine' => $d, 'id' => "e{$i}"]), 'jour' => $jour->format('Y-m-d')]);
         }
     });
-    $j = $this->actingAs($this->compte($s['ws'], 'admin'))->getJson('/api/v1/envoi/chauffe')->assertOk()->json();
+    $j = $this->actingAs($this->compte($s['ws'], 'owner'))->getJson('/api/v1/envoi/chauffe')->assertOk()->json();
     expect(ContratOpenApiEnvoi::ecartsReponse('infrastructure.yaml', '/envoi/chauffe', 'get', 200, $j))->toBe([]);
     $parId = array_column($j['ressources'], null, 'id');
     expect($parId["domaine:{$d}"]['plaintes_7j'])->toBe(2)->and($parId["domaine:{$d}"]['rebonds_durs_7j'])->toBe(1)

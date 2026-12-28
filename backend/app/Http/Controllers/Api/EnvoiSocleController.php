@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\JourEnvoi;
+use App\Envoi\Reglages\DepotAlertes;
 use App\Envoi\Reponses\ServiceReponses;
 use App\Envoi\Sante\VueSante;
 use App\Socle\Alertes\Alerte;
@@ -28,7 +29,7 @@ class EnvoiSocleController extends ApiController
         return response()->json($this->etatDe($this->espace(), $vue));
     }
 
-    public function compteurs(DepotSocle $depot): JsonResponse
+    public function compteurs(Request $request, DepotSocle $depot, DepotAlertes $alertes): JsonResponse
     {
         $ws = $this->espace();
         $jour = JourEnvoi::de();
@@ -45,7 +46,7 @@ class EnvoiSocleController extends ApiController
                     ->whereColumn('c.cle_idempotence', 'envoi_journal_commandes.cle_idempotence'))
                 ->count()),
             'reponses_a_traiter' => ServiceReponses::aTraiter($ws),
-            'alertes_ouvertes' => $compter('notifications', ['produit' => 'envoi', 'read_at' => null]),
+            'alertes_ouvertes' => $alertes->ouvertes($ws, (string) $request->user()?->getKey()),
             'campagnes_en_cours' => $compter('envoi_campagnes', ['statut' => 'en_cours']),
             'boites_pretes' => $compter('envoi_boites', ['etat' => 'active']),
             'boites_total' => $compter('envoi_boites'),
@@ -100,7 +101,7 @@ class EnvoiSocleController extends ApiController
 
         return [
             'etat' => $arrete ? 'arrete' : 'actif',
-            'feu' => $arrete ? 'rouge' : (string) $vue->pour($ws, now()->toDateTimeImmutable())['feu'],
+            'feu' => $arrete ? 'rouge' : (string) $vue->pour($ws, now()->toDateTimeImmutable(), false)['feu'],
             'depuis' => (new DateTimeImmutable((string) $depuis))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z'),
             'par' => $dernier === null ? null : (string) $dernier->auteur,
             'motif' => null,

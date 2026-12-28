@@ -27,6 +27,13 @@ paths:
                   data:
                     type: array
                     items: { $ref: './commun.yaml#/components/schemas/BoiteResume' }
+                  volume_jour:
+                    description: Envois possibles aujourd'hui, toutes limites comprises, et ce qui les borne.
+                    type: object
+                    required: [possibles, limite]
+                    properties:
+                      possibles: { type: integer, minimum: 0 }
+                      limite: { type: string, enum: [boites, budget, plafond] }
     post:
       operationId: ajouterBoite
       summary: Ajouter une boîte (propriétaire, code de confirmation)
@@ -237,6 +244,12 @@ paths:
                   data:
                     type: array
                     items: { $ref: './commun.yaml#/components/schemas/DomaineResume' }
+                  dmarc:
+                    type: object
+                    required: [a_durcir, inconnus]
+                    properties:
+                      a_durcir: { type: integer, minimum: 0, description: "Politique lue, pas encore « reject »." }
+                      inconnus: { type: integer, minimum: 0 }
                   garde_dispersion:
                     description: |
                       Garde anti-dispersion : nombre de domaines utilisés et limite
@@ -334,6 +347,9 @@ paths:
                   dns:
                     type: array
                     items: { $ref: '#/components/schemas/EnregistrementDns' }
+                  dns_controle_le:
+                    description: Dernier contrôle DNS planifié ; nul s'il n'a jamais eu lieu.
+                    oneOf: [{ $ref: './commun.yaml#/components/schemas/Horodatage' }, { type: 'null' }]
                   jours:
                     type: array
                     items: { $ref: '#/components/schemas/JourActivite' }

@@ -457,3 +457,6 @@ components:
         desinscriptions: { type: integer, minimum: 0 }
         reponses: { type: integer, minimum: 0 }
         reponses_interessees: { type: integer, minimum: 0 }
+        taux_reponse:
+          description: Totaux seulement. Réponses aux messages partis dans la période, en pourcentage des envoyés ; nul sans envoi.
+          oneOf: [{ type: number, minimum: 0, maximum: 100 }, { type: 'null' }]

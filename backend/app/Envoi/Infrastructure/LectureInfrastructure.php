@@ -7,10 +7,12 @@ use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\Chauffe\DepotIps;
 use App\Envoi\Chauffe\Freins;
 use App\Envoi\Chauffe\GardeChauffe;
+use App\Envoi\Chauffe\LectureChauffe;
 use App\Envoi\JourEnvoi;
 use App\Envoi\Resultats\ActiviteBoites;
 use App\Envoi\Sante\Constat;
 use App\Envoi\Sante\DepotSante;
+use App\Envoi\Sante\VueSante;
 use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Support\WorkspaceContext;
 use DateTimeImmutable;
@@ -33,6 +35,9 @@ final class LectureInfrastructure
         private readonly GardeChauffe $garde,
         private readonly DepotChauffe $chauffe,
         private readonly SourceExpeditionDb $source,
+        private readonly VueSante $vue,
+        private readonly LectureChauffe $lectureChauffe,
+        private readonly EcrituresInfrastructure $controles,
     ) {}
 
     /** @return array<string, mixed> */
@@ -45,6 +50,11 @@ final class LectureInfrastructure
 
         return [
             'data' => $resumes,
+            // Politique lue et pas encore « rejet » ; une politique inconnue est comptée à part, jamais supposée.
+            'dmarc' => [
+                'a_durcir' => count(array_filter($resumes, static fn (array $d): bool => $d['dmarc_prochaine_etape'] !== null)),
+                'inconnus' => count(array_filter($resumes, static fn (array $d): bool => $d['dmarc'] === null)),
+            ],
             'garde_dispersion' => ['utilises' => count($resumes), 'limite' => max(1, self::DOMAINES_PAR_SERVEUR * $serveurs)],
             // Aucune date d'expiration n'est conservée : objet vide, rien d'inventé.
             'expirations' => (object) [],
@@ -58,10 +68,13 @@ final class LectureInfrastructure
             if ((string) $d['id'] === $id) {
                 $resume = $this->resumeDomaine($d, $this->contexteDomaines($ws));
 
-                // DNS (valeurs publiées) : pas de source lisible ici => liste vide, expire_le null. Activité : somme des boîtes du domaine.
+                // DNS : le plan à publier, avec l'état lu par le dernier contrôle planifié (aucune interrogation ici). expire_le : aucune source.
+                $controle = $this->controles->verifierDns($ws, (int) $id);
+
                 return [
                     'domaine' => $resume,
-                    'dns' => [],
+                    'dns' => $controle['dns'] ?? [],
+                    'dns_controle_le' => $controle['controle_le'] ?? null,
                     'jours' => $this->joursDomaine($ws, (string) $resume['nom']),
                     'listes_noires' => array_values(array_filter($this->listesNoires($ws), static fn (array $l): bool => $l['element'] === $resume['nom'])),
                     'expire_le' => null,
@@ -240,16 +253,12 @@ final class LectureInfrastructure
     }
 
     /**
-     * Ce dont tous les domaines ont besoin, lu UNE fois (4 requêtes en tout, quel que soit le nombre de domaines).
+     * Ce dont tous les domaines ont besoin, lu UNE fois pour tous.
      *
-     * @return array{dns: array<string, array<string, mixed>>, statuts: array<string, list<string>>, boites: array<string, int>, dmarc: array<string, ?string>}
+     * @return array{statuts: array<string, list<string>>, boites: array<string, int>, dmarc: array<string, ?string>, rappels: array<string, ?string>, etats: array<string, string>, chauffes: array<string, array<string, mixed>>}
      */
     private function contexteDomaines(string $ws): array
     {
-        $dns = [];
-        foreach ($this->sante->controlesDns($ws) as $c) {
-            $dns[(string) $c['domaine']] = $c; // le dernier relevé l'emporte, comme avant
-        }
         $statuts = [];
         foreach ($this->sante->controlesListes($ws) as $c) {
             if ($c['type'] === 'domaine') {
@@ -270,36 +279,51 @@ final class LectureInfrastructure
             $dmarc[(string) $l->domaine] = self::politiqueDmarc((string) $l->domaine, $l->valeur_lue, (array) json_decode((string) $l->points, true));
         }
 
-        return ['dns' => $dns, 'statuts' => $statuts, 'boites' => $boites, 'dmarc' => $dmarc];
+        // Dernier rappel noté par domaine : celui qui vaut encore est à venir.
+        $rappels = [];
+        foreach (WorkspaceContext::run($ws, fn () => DB::table('envoi_domaines_rappels_dmarc')->where('workspace_id', $ws)->orderBy('id')->get(['domaine_id', 'rappel_le'])) as $l) {
+            $rappels[(string) $l->domaine_id] = $l->rappel_le === null || new DateTimeImmutable((string) $l->rappel_le) <= now() ? null : $this->date((string) $l->rappel_le);
+        }
+
+        return [
+            'statuts' => $statuts, 'boites' => $boites, 'dmarc' => $dmarc, 'rappels' => $rappels,
+            'etats' => $this->vue->etats($ws, now()->toDateTimeImmutable())['domaines'], 'chauffes' => $this->lectureChauffe->domaines($ws, JourEnvoi::de()),
+        ];
     }
 
     /**
      * @param  array{id: string, nom: string, cree_le: string, adaptateur: string}  $d
-     * @param  array{dns: array<string, array<string, mixed>>, statuts: array<string, list<string>>, boites: array<string, int>, dmarc: array<string, ?string>}  $ctx
+     * @param  array{statuts: array<string, list<string>>, boites: array<string, int>, dmarc: array<string, ?string>, rappels: array<string, ?string>, etats: array<string, string>, chauffes: array<string, array<string, mixed>>}  $ctx
      * @return array<string, mixed>
      */
     private function resumeDomaine(array $d, array $ctx): array
     {
         $nom = (string) $d['nom'];
-        $dns = $ctx['dns'][$nom] ?? null;
         $statuts = $ctx['statuts'][$nom] ?? [];
-        $liste = in_array('liste', $statuts, true);
-        $etat = match (true) {
-            $liste || ($dns['pause'] ?? false) => 'rouge',
-            $dns === null => 'gris',
-            ! $dns['pret'] || in_array('non_fiable', $statuts, true) => 'ambre',
-            default => 'vert',
-        };
         $boites = $ctx['boites'][mb_strtolower($nom)] ?? 0;
 
         return [
-            'id' => (string) $d['id'], 'nom' => $nom, 'etat' => $etat, 'boites' => $boites,
+            'id' => (string) $d['id'], 'nom' => $nom, 'etat' => $ctx['etats'][(string) $d['id']] ?? 'gris', 'boites' => $boites,
             'dmarc' => $ctx['dmarc'][$nom] ?? null, // lue par la tâche planifiée ; nulle = inconnue, jamais supposée
-            'dmarc_prochaine_etape' => null,
-            'listes_noires' => $liste ? 1 : 0, 'ajoute_le' => $this->date((string) $d['cree_le']), 'chauffe' => null,
+            'dmarc_prochaine_etape' => self::prochaineEtapeDmarc($ctx['dmarc'][$nom] ?? null, $ctx['rappels'][(string) $d['id']] ?? null),
+            'listes_noires' => count(array_filter($statuts, static fn (string $s): bool => $s === 'liste')), 'listes_noires_controlees' => array_diff($statuts, ['non_fiable']) !== [],
+            'ajoute_le' => $this->date((string) $d['cree_le']), 'chauffe' => $ctx['chauffes'][mb_strtolower($nom)] ?? null,
             // K17-AIG (D11) : serveur d'envoi du domaine (faux, kumo, smtp), en lecture seule.
             'adaptateur' => (string) $d['adaptateur'],
         ];
+    }
+
+    /**
+     * La politique plus stricte que celle lue dans le DNS ; nulle si elle est inconnue ou déjà la plus stricte. Elle se change à la main, chez
+     * l'hébergeur du domaine : `le` est le rappel noté, nul sans rappel.
+     *
+     * @return ?array{politique: string, le: ?string}
+     */
+    public static function prochaineEtapeDmarc(?string $actuelle, ?string $rappel = null): ?array
+    {
+        $suivante = ['none' => 'quarantine', 'quarantine' => 'reject'][(string) $actuelle] ?? null;
+
+        return $suivante === null ? null : ['politique' => $suivante, 'le' => $rappel];
     }
 
     /**

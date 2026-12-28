@@ -668,6 +668,7 @@ final class Propositions
             if (! $fiche instanceof stdClass
                 || $this->protege(self::ENTREPRISE, $fiche, $champ, self::origines($fiche->field_origins ?? null))
                 || self::saisieOuOfficielle($fiche, $champ)
+                || self::originePerdueParFusion($workspaceId, $fiche, $champ)
                 || ValeurOpposee::organisation($workspaceId, self::siren($workspaceId, self::ENTREPRISE, $fiche))) {
                 return $resultat;
             }
@@ -735,6 +736,18 @@ final class Propositions
         }
 
         return $champ === 'phone' && str_starts_with((string) ($metadata['telephone_source'] ?? ''), TelephonesFiness::SOURCE);
+    }
+
+    /**
+     * Une fusion passée a pu recopier la valeur sans sa marque d'origine (ni `metadata.telephone_source`) : sans marque,
+     * une valeur venue d'une fusion n'est jamais tenue pour sûre.
+     */
+    private static function originePerdueParFusion(string $workspaceId, stdClass $fiche, string $champ): bool
+    {
+        return self::texte($fiche->{$champ} ?? null) !== null
+            && ! isset(self::origines($fiche->field_origins ?? null)[$champ])
+            && DB::table('fusions_fiches')->where('workspace_id', $workspaceId)->where('garde_id', (int) $fiche->id)->whereNull('annulee_at')
+                ->whereRaw("jsonb_exists(journal -> 'champs', ?)", [$champ])->exists();
     }
 
     /**

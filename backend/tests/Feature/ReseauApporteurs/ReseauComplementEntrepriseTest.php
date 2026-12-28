@@ -512,3 +512,34 @@ test('UNE VALIDATION : une adresse collectée sur une fiche réécrite par l’I
     'scraped, SIRET INSEE' => ['scraped', ['siret' => '12345678900012'], false],
     'collected, sans SIRET' => ['collected', [], true],
 ]);
+
+/** Une fusion passée dont le journal n'a gardé AUCUNE marque d'origine pour ce champ. */
+function cplFusionSansMarque(int $garde, string $champ): int
+{
+    $absorbee = cplEntreprise(['siren' => null, 'siret' => null, 'foreign_id' => 'evt:zz-' . Str::random(8), 'deleted_at' => now()]);
+    DB::table('fusions_fiches')->insert(['workspace_id' => cplEspace(), 'garde_id' => $garde, 'absorbee_id' => $absorbee, 'motif' => 'nom_cp',
+        'mode' => 'manuel', 'absorbee_supprimee_le' => now(), 'journal' => json_encode(['champs' => [$champ => ['avant' => null]]])]);
+
+    return $absorbee;
+}
+
+test('une valeur venue d’une fusion sans marque d’origine n’est jamais tenue pour sûre : elle reste, proposition en attente', function (string $champ, string $type, string $enPlace, string $recue) {
+    $id = cplEntreprise([$champ => $enPlace]);
+    cplFusionSansMarque($id, $champ);
+
+    cplAppel(cplCorps(['complements' => [['type' => $type, 'valeur' => $recue]]]))->assertOk()
+        ->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_1_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value($champ))->toBe($enPlace)
+        ->and(DB::table('propositions_champs')->value('statut'))->toBe('en_attente');
+})->with([
+    'téléphone' => ['phone', 'telephone', '0499999999', '0102030405'],
+    'page LinkedIn' => ['linkedin_url', 'page_linkedin', 'https://www.linkedin.com/company/ancienne', 'https://www.linkedin.com/company/neuve'],
+]);
+
+test('une valeur venue d’une fusion AVEC sa marque d’apporteur se remplace comme avant', function () {
+    $id = cplEntreprise(['phone' => '0499999999', 'field_origins' => '{"phone":"apporteur"}']);
+    cplFusionSansMarque($id, 'phone');
+
+    cplAppel(cplCorps())->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:1_rempli_0_proposee');
+});

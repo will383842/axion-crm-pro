@@ -505,6 +505,7 @@ test('nombre de requêtes plafonné, quel que soit le geste', function (string $
         $n++;
     });
     $geste === 'réception' ? olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, OLV_TEL), 1768903200009) : olvTraiter($demande);
+    $n -= $geste === 'réception' ? 0 : 3; // la liste des fiches entreprise de l'espace de la demande : trois, quel que soit le nombre d'espaces
     expect($n)->toBeLessThanOrEqual(($dernier ? $enDernier : $enPremier) + $espaces - 1); // la marge : moins d'une requête par espace
 })->with([ // nombres mesurés, espace lu en premier puis en dernier ; avant la mémoire du relevé : 383, 911 et 2 891 ; 565, 1 369 et 4 384 ; 593, 1 425 et 4 545
     ['réception', 1, 197, 200], ['réception', 5, 445, 460], ['réception', 20, 1375, 1435], ['opposition', 1, 337, 343], ['opposition', 5, 893, 923], ['opposition', 20, 2978, 3098],

@@ -6,6 +6,7 @@ use App\Crm\Console\FilesATraiter;
 use App\Crm\Propositions\PropositionImpossible;
 use App\Crm\Propositions\PropositionIntrouvable;
 use App\Crm\Propositions\Propositions;
+use App\Crm\Propositions\ValeurOpposee;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
@@ -49,7 +50,7 @@ class PropositionsController extends ConsoleController
             $lignes = $query->orderBy('id')->offset(($page - 1) * $perPage)->limit($perPage)->get();
             $fiches = $this->fiches($workspaceId, $lignes->all());
 
-            $data = [];
+            $data = $numeros = [];
             foreach ($lignes as $l) {
                 $entite = (string) $l->entite;
                 $champ = (string) $l->champ;
@@ -57,6 +58,11 @@ class PropositionsController extends ConsoleController
                 // La valeur de la fiche AUJOURD'HUI : c'est elle qu'accepter
                 // remplace (celle du jour de la proposition reste en base).
                 $actuelle = $fiche === null ? $l->valeur_actuelle : ($fiche->{$champ} ?? null);
+                foreach ($champ === 'phone' ? ['actuelle' => $actuelle, 'proposee' => $l->valeur_proposee] : [] as $cote => $numero) {
+                    if (trim((string) $numero) !== '') {
+                        $numeros[count($data) . '|' . $cote] = ['entreprise' => $fiche === null ? null : (int) ($entite === Propositions::ENTREPRISE ? $fiche->id : $fiche->company_id), 'numero' => (string) $numero];
+                    }
+                }
                 $data[] = [
                     'id' => (int) $l->id,
                     // Ce que l'écran montre, en empreinte : accepter la renvoie,
@@ -76,7 +82,14 @@ class PropositionsController extends ConsoleController
                     'valeur_proposee' => $this->masquer($champ, (string) $l->valeur_proposee),
                     'origine' => (string) $l->origine,
                     'recue_le' => $l->created_at,
+                    'numeros_opposes' => [],
                 ];
+            }
+            // Un numéro opposé, proposé ou en place, n'est plus montré : l'écran dit seulement lequel.
+            foreach (ValeurOpposee::lignesOpposees($workspaceId, $numeros) as $cle) {
+                [$rang, $cote] = explode('|', $cle);
+                $data[(int) $rang]['valeur_' . $cote] = null;
+                $data[(int) $rang]['numeros_opposes'][] = $cote;
             }
 
             return $this->ok([

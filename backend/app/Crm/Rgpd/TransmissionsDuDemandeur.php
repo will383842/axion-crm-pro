@@ -568,6 +568,25 @@ final class TransmissionsDuDemandeur
     }
 
     /**
+     * Ses transmissions encore en file, relevées par {@see self::relever()}, sont refusées tout de suite, exactement comme le ferait un essai de validation
+     * ({@see AppliquerEnrichissement::ecarter()}) : l'écran « À valider » ne les montre plus, la ligne reste. Une ligne douteuse attend un humain. À appeler
+     * une fois l'adresse opposée, dans la même transaction et sous les mêmes verrous. Rejouable.
+     */
+    public function refuserEnFile(): void
+    {
+        foreach ($this->releves as $espace => $releve) {
+            WorkspaceContext::run((string) $espace, static function () use ($espace, $releve): void {
+                foreach ($releve['siennes'] as $s) {
+                    // Relue : la précédente a pu fermer tout le carnet.
+                    if (DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $s['id'])->whereIn('statut', self::EN_FILE)->exists()) {
+                        app(AppliquerEnrichissement::class)->ecarter((string) $espace, $s['id'], $s['charge']['carnet_ref'] ?? null);
+                    }
+                }
+            });
+        }
+    }
+
+    /**
      * AVANT de vider des transmissions : après, plus rien ne dit ce qu'elles reliaient à la personne qui s'oppose. Sa demande compte dès son dépôt, et c'est
      * elle qui fait vider ; on fait donc ici, avec ces lignes, ce que son traitement ne pourra plus faire. Rien n'est gardé de plus.
      *

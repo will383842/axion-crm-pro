@@ -375,7 +375,10 @@ export const handlers: HttpHandler[] = [
       status: 'done', processed_at: maintenant().toISOString(), note: c.note || null, export_expires_at: dossier?.expires_at ?? null,
     });
     if (r && dossier) return HttpResponse.json({ request: r, result: dossier });
-    return r ? HttpResponse.json({ request: r, result: { mise_a_l_ecart: { personnes: 1, abonnements: 0 }, supprime: 0 } }) : erreur(404, 'introuvable', 'Demande introuvable.');
+    // Exemple : le numéro d'Yves Roche est encore sur la fiche de son entreprise.
+    const porteuse = demande?.subject_email.startsWith('yves.roche@') ? demoDb.entreprises.tous()[0] : undefined;
+    const fiches_entreprise = { total: porteuse ? 1 : 0, lignes: porteuse ? [{ id: porteuse.id, nom: porteuse.denomination }] : [] };
+    return r ? HttpResponse.json({ request: r, result: { mise_a_l_ecart: { personnes: 1, abonnements: 0 }, supprime: 0, fiches_entreprise } }) : erreur(404, 'introuvable', 'Demande introuvable.');
   }),
   http.get(api('/rgpd/requests/:id/fiches'), async ({ params }) => {
     await delai();

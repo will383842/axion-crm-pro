@@ -71,6 +71,24 @@ describe('Propositions à valider', () => {
     expect(screen.getByRole('button', { name: /Refuser : Ville de ZZ Boulangerie/ })).toBeTruthy();
   });
 
+  it('numéro opposé : jamais montré, et seul « Refuser » reste si c’est la valeur proposée', async () => {
+    const tel = { ...LIGNE, champ: 'phone', libelle_champ: 'Téléphone' };
+    await renderScreen(<PropositionsPage />, {
+      path: '/console/propositions',
+      consoleFeatures: 'open',
+      handlers: [getJson('/crm/propositions', { data: [
+        { ...tel, id: 8, fiche: 'ZZ Un', valeur_actuelle: '+33100000099', valeur_proposee: null, numeros_opposes: ['proposee'] },
+        { ...tel, id: 9, fiche: 'ZZ Deux', valeur_actuelle: null, valeur_proposee: '+33100000099', numeros_opposes: ['actuelle'] },
+      ], meta: { total: 2, per_page: 25, page: 1 } })],
+    });
+    expect(await screen.findAllByText(/numéro opposé, non montré/)).toHaveLength(2);
+    expect(texte()).not.toContain('(vide)');
+    expect(texte()).toContain('vous pouvez seulement refuser la proposition');
+    expect(screen.queryByRole('button', { name: /Accepter : Téléphone de ZZ Un/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /Refuser : Téléphone de ZZ Un/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Accepter : Téléphone de ZZ Deux/ })).toBeTruthy();
+  });
+
   it('Accepter et Refuser postent sur la route de la proposition', async () => {
     const accepter = recordPost('/crm/propositions/7/accepter', { id: 7, statut: 'acceptee' });
     const refuser = recordPost('/crm/propositions/7/refuser', { id: 7, statut: 'refusee' });

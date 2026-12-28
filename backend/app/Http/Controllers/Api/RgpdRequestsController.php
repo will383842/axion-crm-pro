@@ -6,6 +6,7 @@ use App\Crm\Doublons\FichesVues;
 use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Outbound\OppositionSortante;
+use App\Crm\Rgpd\EffacementCoordonneesFiches;
 use App\Crm\Rgpd\SignalementDemandeEffacement;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Http\Controllers\Api\Crm\ATraiterController;
@@ -298,7 +299,7 @@ class RgpdRequestsController extends ApiController
             // sauf si la demande vient du site.
             $req->type === 'erasure' => $this->effacer($req, $demandeDuSite),
 
-            $req->type === 'opposition' => $this->executerOpposition($req->subject_email, $demandeDuSite),
+            $req->type === 'opposition' => $this->executerOpposition($req->subject_email, $demandeDuSite, $req->workspace_id),
 
             // Acte MANUEL, declare ci-dessus. On l'inscrit comme tel : le
             // registre ne dira jamais d'une rectification qu'un automatisme l'a
@@ -462,7 +463,7 @@ class RgpdRequestsController extends ApiController
     private function effacer(RgpdRequest $req, bool $demandeDuSite): array
     {
         try {
-            return $this->erasure->erase($req->subject_email, null, 'gdpr_art17', ['motif' => 'rgpd_art17', 'canal' => 'console_rgpd'], $demandeDuSite);
+            return self::avecFichesEntreprise($req->subject_email, $req->workspace_id, $this->erasure->erase($req->subject_email, null, 'gdpr_art17', ['motif' => 'rgpd_art17', 'canal' => 'console_rgpd'], $demandeDuSite));
         } catch (EspaceSansProprietaire $e) {
             $this->arreterLaProspection($req, $demandeDuSite);
 
@@ -472,6 +473,21 @@ class RgpdRequestsController extends ApiController
                 'prospection_arretee' => true,
             ], 422));
         }
+    }
+
+    /**
+     * Le bilan, avec les fiches entreprise de l'espace de la demande qui portent encore un numéro de la personne. Les numéros, eux, sont retirés ici :
+     * ni rendus, ni archivés. Rien n'est effacé sur ces fiches, l'opérateur décide.
+     *
+     * @param  array<string, mixed>  $bilan  avec `telephones`
+     * @return array<string, mixed>
+     */
+    private static function avecFichesEntreprise(string $email, ?string $espace, array $bilan): array
+    {
+        $telephones = $bilan['telephones'];
+        unset($bilan['telephones']);
+
+        return $bilan + ($espace === null ? [] : ['fiches_entreprise' => EffacementCoordonneesFiches::entreprisesAuxNumeros($email, $telephones, $espace)]);
     }
 
     /**
@@ -485,7 +501,7 @@ class RgpdRequestsController extends ApiController
             if (isset($demande->metadata['prospection_arretee_le'])) {
                 return;
             }
-            $bilan = $this->executerOpposition($demande->subject_email, $demandeDuSite);
+            $bilan = $this->executerOpposition($demande->subject_email, $demandeDuSite, $demande->workspace_id);
             $demande->update(['metadata' => array_merge((array) $demande->metadata, ['prospection_arretee_le' => now()->toIso8601String(), 'opposition' => $bilan])]);
         }));
     }
@@ -510,7 +526,7 @@ class RgpdRequestsController extends ApiController
      *
      * @return array<string, mixed>
      */
-    private function executerOpposition(string $email, bool $demandeDuSite): array
+    private function executerOpposition(string $email, bool $demandeDuSite, ?string $espace = null): array
     {
         // Opposition + signal vers le site DANS la même transaction. Demande venue du site : source
         // « demande_site » (hors liste blanche CRM) → rien n'est émis, ni à chaud ni par le rattrapage.
@@ -540,11 +556,11 @@ class RgpdRequestsController extends ApiController
             return $transmises;
         }));
 
-        return [
+        return self::avecFichesEntreprise($email, $espace, [
             'opt_out_added' => true,
             'opt_out_scopes' => DeduplicationService::UNIVERS_OPPOSITION,
             'article' => 21,
-        ] + $transmises;
+        ] + $transmises);
     }
 
     /**

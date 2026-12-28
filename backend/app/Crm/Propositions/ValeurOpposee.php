@@ -6,6 +6,7 @@ use App\Crm\Collecte\NumeroOppose;
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Telephone\NormaliseurTelephone;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -40,6 +41,31 @@ final class ValeurOpposee
 
         return $companyId === null || $numeros === [] ? $opposes
             : array_values(array_unique([...$opposes, ...self::refusesParContacts($workspaceId, [$companyId], $numeros)]));
+    }
+
+    /**
+     * Pour une page d'écran : les clés des lignes dont le numéro est opposé, au registre ou par un contact de l'entreprise. Un nombre fixe de lectures.
+     * Registre illisible (clé absente) : toutes, on ne sait pas.
+     *
+     * @param  array<string, array{entreprise: ?int, numero: string}>  $lignes
+     * @return list<string>
+     */
+    public static function lignesOpposees(string $workspaceId, array $lignes): array
+    {
+        if ($lignes === []) {
+            return [];
+        }
+        try {
+            $opposes = NumeroOppose::lesquels($workspaceId, array_column($lignes, 'numero'));
+        } catch (QueryException $e) {
+            throw $e;
+        } catch (RuntimeException) {
+            return array_keys($lignes);
+        }
+        $refus = self::refusesParFiche($workspaceId, array_values(array_unique(array_filter(array_column($lignes, 'entreprise')))));
+
+        return array_keys(array_filter($lignes, static fn (array $l): bool => in_array($l['numero'], $opposes, true)
+            || isset($refus[(int) $l['entreprise']][(string) NormaliseurTelephone::normaliser($l['numero'])])));
     }
 
     /**

@@ -728,7 +728,9 @@ class AudienceBuilderService
     private function completer(EmailAudience $audience): void
     {
         [$fiches, $valeurs] = self::enSql($this->buildQuery($audience->workspace_id, $audience->criteria ?? [])->select('companies.id'));
-        $manquantes = self::lireSegment($audience->criteria ?? [], static fn (): array => DB::select("SELECT f.id FROM ({$fiches}) f EXCEPT SELECT company_id FROM audience_members WHERE audience_id = ?", [...$valeurs, $audience->id]));
+        $manquantes = self::lireSegment($audience->criteria ?? [], static fn (): array => LectureParIndex::sansHachagePartage(
+            static fn (): array => DB::select("SELECT f.id FROM ({$fiches}) f EXCEPT SELECT company_id FROM audience_members WHERE audience_id = ?", [...$valeurs, $audience->id]),
+        ));
         foreach (array_chunk($manquantes, self::REFRESH_CHUNK_SIZE) as $lignes) {
             $this->insererMembres($this->lignesMembres($audience, array_map(intval(...), array_column($lignes, 'id'))));
         }

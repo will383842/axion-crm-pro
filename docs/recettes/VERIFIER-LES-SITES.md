@@ -5,7 +5,7 @@ Beaucoup de fiches portent un site deviné. La vérification cherche le SIREN de
 (accueil ou mentions légales). Preuve trouvée : site « vérifié ». Sinon il reste « non vérifié ». Rien n'est supprimé.
 
 Tout se lance dans GitHub : **Actions → « Entreprises — vérification des sites » → Run workflow**.
-Fenêtre : de 08:00 à 19:00, heure de Paris ; en dehors, le lancement est refusé.
+Fenêtre : de 08:00 à 19:00, heure de Paris ; en dehors, le lancement est refusé, sauf en mode continu (point 2 bis).
 
 ## 1. Essai à blanc de 200
 `commande` = `verifier-sites`, `limite` = `200`, `confirmation` vide.
@@ -15,7 +15,25 @@ Lire les compteurs au journal avant tout passage réel.
 ## 2. Passage réel
 Même commande, `confirmation` = `OUI` (exactement). `limite` = `0` pour tout parcourir ; `segment` pour se limiter
 à un segment ; `heure` pour s'arrêter avant 19:00. Le passage est détaché : la tâche GitHub se termine en
-moins d'une minute, le passage continue. Trois requêtes à la fois, non réglable.
+moins d'une minute, le passage continue. Trois requêtes à la fois par défaut (`concurrence`, de 3 à 6).
+
+## 2 bis. Jour et nuit (mode continu)
+`commande` = `verifier-sites`, `continu` = `oui`, `confirmation` = `OUI`, `concurrence` vide (6).
+`limite` et `heure` n'ont pas d'effet ; `segment` reste possible. Le passage part du curseur gardé et travaille
+jusqu'au bout. Une fiche déjà jugée (même version des règles, même adresse) n'est pas relue, sauf « injoignable »
+depuis plus de 30 jours.
+
+- Coupé par une mise en ligne, il reprend seul dans les 5 minutes, au curseur, avec les mêmes options.
+- Trois essais de suite sans aucune avancée : il s'arrête et le journal du serveur porte une alerte ; le redemander.
+- Il se met en pause un peu avant 15:00 quand l'annuaire officiel doit passer (même verrou), puis reprend seul.
+- La sauvegarde et les fusions de nuit ne sont pas retenues : une petite transaction par paquet de 40 fiches,
+  attente d'un verrou de 3 secondes au plus, paquet rejoué.
+- Pendant ce mode, les autres traitements des sites sont refusés (même verrou) : ne pas les lancer.
+- Ne pas lancer de recalcul (`joignabilite`) pendant ce mode : l'atelier le refuse tant que le verrou est tenu.
+- `arreter` l'arrête pour de bon : il n'est plus repris. Le redemander pour continuer.
+
+`etat` ajoute : `continu_demande` (1 = en cours), `continu_fiches_vues`, `continu_fiches_restantes`,
+`continu_derniere_avancee` (heure de Paris ; 0 = aucune), `continu_termine`, `continu_arret_sur_echecs`.
 
 Suivre avec `commande` = `etat` (lecture seule) :
 - `reprise possible` : « oui » si un curseur est gardé (du segment saisi, sinon de l'ensemble) ;
@@ -29,11 +47,12 @@ Le journal GitHub ne montre aucun numéro de fiche.
 
 ## 3. Reprise
 Relancer comme au point 2 : la vérification repart du curseur gardé.
-Un **déploiement** recrée le conteneur et coupe le passage : relancer une fois le déploiement fini.
+Un **déploiement** recrée le conteneur et coupe le passage : relancer une fois le déploiement fini (le mode
+continu, lui, reprend seul).
 Seul le lot en cours est à refaire.
 
 ## 4. Arrêt
-`commande` = `arreter` : le passage lancé par ce workflow finit son lot, garde son curseur et sort.
+`commande` = `arreter` : le mode continu est clos ; le passage lancé par ce workflow finit son lot, garde son curseur et sort.
 Vérifier ensuite avec `etat`. Un passage lancé à la main sur le serveur n'est pas touché.
 
 ## 5. Recalcul ensuite

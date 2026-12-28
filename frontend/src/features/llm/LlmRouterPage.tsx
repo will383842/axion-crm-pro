@@ -55,7 +55,7 @@ type TabKey = 'use_cases' | 'providers' | 'prompts' | 'usage' | 'enrichissement'
 const TABS: Array<TabItem<TabKey>> = [
   { id: 'use_cases', label: "Cas d'usage", icon: <Bot className="h-3.5 w-3.5" /> },
   { id: 'providers', label: 'Fournisseurs', icon: <KeyRound className="h-3.5 w-3.5" /> },
-  { id: 'prompts', label: 'Consignes', icon: <FileText className="h-3.5 w-3.5" /> },
+  { id: 'prompts', label: 'Versions des consignes', icon: <FileText className="h-3.5 w-3.5" /> },
   { id: 'usage', label: 'Usage sur 30 jours', icon: <Activity className="h-3.5 w-3.5" /> },
   { id: 'enrichissement', label: 'Enrichissement', icon: <Coins className="h-3.5 w-3.5" /> },
 ];
@@ -216,6 +216,8 @@ export function LlmRouterPage() {
             description="Les modèles de consignes sont conservés avec toutes leurs versions."
           />
         ) : (
+          <>
+          <p className="mb-4 text-sm text-slate-600 dark:text-slate-300">La version en service pour chaque usage. Le texte des consignes ne s’affiche pas ici.</p>
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {useCasesData.map((u) => (
               <Card key={u.id} hover>
@@ -238,6 +240,7 @@ export function LlmRouterPage() {
               </Card>
             ))}
           </div>
+          </>
         )
       )}
 

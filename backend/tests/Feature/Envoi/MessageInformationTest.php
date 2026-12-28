@@ -24,6 +24,7 @@ use App\Envoi\PasserelleLocale;
 use App\Envoi\Reglages\DepotReglages;
 use App\Envoi\Sequence\Inscriptions;
 use App\Envoi\Sequence\LecteurFicheDb;
+use App\Envoi\Sequence\RefusSequenceur;
 use App\Envoi\Sequence\Sequenceur;
 use App\Envoi\Sequence\SourceExpeditionDb;
 use App\Envoi\Simulateur\FauxServeurEnvoi;
@@ -621,6 +622,52 @@ test('sous le rôle applicatif (cloisonnement réel) : mise en file, départ et 
         miLivre($this, $c);
     });
     expect(DB::table('contacts')->where('id', $c)->value('first_info_at'))->not->toBeNull();
+});
+
+function miApporteur(string $adresse): void
+{
+    $id = (string) Str::uuid();
+    DB::table('reseau_apporteurs')->insert(['id' => $id, 'workspace_id' => DB::table('workspaces')->where('slug', 'reseau-apporteurs')->value('id'),
+        'reference_externe' => 'mi-ref-' . substr($id, 0, 12), 'type' => 'particulier', 'statut' => 'actif', 'empreintes' => '{' . ListeSuppression::empreinte($adresse) . '}']);
+}
+
+/** @return int lectures de la garde des apporteurs faites par `$geste` */
+function miLecturesApporteurs(Closure $geste): int
+{
+    $lectures = 0;
+    $ecoute = true;
+    DB::listen(function ($q) use (&$lectures, &$ecoute): void {
+        $lectures += $ecoute && str_contains($q->sql, 'FROM reseau_apporteurs WHERE workspace_id') ? 1 : 0;
+    });
+    $geste();
+    $ecoute = false;
+
+    return $lectures;
+}
+
+test('la mise en file lit la liste des apporteurs une seule fois par lot, et écarte toujours l\'apporteur', function (bool $appliquer) {
+    miContact($this, 'un@client.example.test');
+    miContact($this, 'apporteur@client.example.test');
+    miContact($this, 'trois@client.example.test');
+    miApporteur('apporteur@client.example.test');
+
+    $bilan = [];
+    $lectures = miLecturesApporteurs(function () use (&$bilan, $appliquer): void {
+        $bilan = miFile($this, appliquer: $appliquer);
+    });
+
+    expect($lectures)->toBe(1)
+        ->and($bilan[$appliquer ? 'mis_en_file' : 'seraient_informes'])->toBe(2)
+        ->and($bilan['ferme:' . EligibiliteAdresse::HORS_PROSPECTION])->toBe(1);
+})->with(['à blanc' => false, 'pour de bon' => true]);
+
+test('devenu apporteur après la mise en file : le contrôle au départ relit la liste, rien ne part', function () {
+    miContact($this, 'dest@client.example.test');
+    expect(miFile($this))->toMatchArray(['mis_en_file' => 1]);
+    miApporteur('dest@client.example.test');
+
+    expect(miCycle($this)[1])->toBe([])
+        ->and(DB::table('envoi_inscriptions')->value('motif_arret'))->toBeIn(['garde:' . RefusSequenceur::ECARTEE, 'garde:' . EligibiliteAdresse::HORS_PROSPECTION]);
 });
 
 test('sans le produit Envoi, rien n\'est mis en file', function () {

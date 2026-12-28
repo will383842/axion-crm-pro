@@ -94,7 +94,7 @@ export function ModaleNouvelleFiche({ reponse, ouverte, bloquee, leverDoute = fa
   );
 }
 
-/** D10 : la vraie raison du refus ; organisation inconnue, le chemin possible (aucun écran ne crée d'entreprise à la main). */
+/** D10 : la vraie raison du refus ; organisation inconnue, le chemin possible (ce geste ne crée pas l'entreprise). */
 function EchecFiche({ erreur, organisation, leverDoute }: { erreur: unknown; organisation: string; leverDoute: boolean }) {
   const statut = isAxiosError(erreur) ? erreur.response?.status : undefined;
   const echec = 'La fiche n’a pas pu être créée. Rien n’a été modifié.';

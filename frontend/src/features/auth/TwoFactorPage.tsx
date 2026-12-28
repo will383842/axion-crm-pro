@@ -5,6 +5,7 @@ import { Shield, Copy, Check } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { AuthShell } from './LoginPage';
 import { CodeEmailPage } from './CodeEmailPage';
+import { ConsignePerte } from './ConsignePerte';
 import { api } from '@/lib/api';
 import { prendreRetour } from '@/lib/arrivee-console';
 import { toast } from 'sonner';
@@ -44,6 +45,9 @@ type Etape = 'chargement' | 'enrolement' | 'code-a-saisir' | 'codes-de-secours' 
 interface ReponseMoi {
   /** Le vrai serveur l'annonce ici ; la démo, dans `user`. */
   two_factor_method?: 'email' | 'totp' | null;
+  /** Entré par le secours de connexion : un téléphone reste à inscrire. */
+  reinscription_double_auth?: boolean;
+  roles?: string[];
   user?: { totp_enabled_at?: string | null; first_login_completed_at?: string | null; two_factor_method?: 'email' | 'totp' };
 }
 
@@ -67,6 +71,7 @@ export function TwoFactorPage() {
   const [codesDeSecours, setCodesDeSecours] = useState<string[]>([]);
   const [copie, setCopie] = useState(false);
   const [secours, setSecours] = useState(false);
+  const [proprietaire, setProprietaire] = useState(false);
   /** Le serveur bloque le CRM tant que la première connexion n'est pas finie (`EnforceFirstLoginSetup`). `null` : pas lu. */
   const [obligatoire, setObligatoire] = useState<boolean | null>(null);
 
@@ -77,7 +82,13 @@ export function TwoFactorPage() {
       .get<ReponseMoi>('/auth/me')
       .then(({ data }) => {
         if (annule) return;
+        setProprietaire(data.roles?.includes('owner') === true);
         if (data.user) setObligatoire(data.user.first_login_completed_at == null);
+        if (data.reinscription_double_auth) {
+          setObligatoire(true);
+          setEtape('enrolement');
+          return;
+        }
         setEtape((data.two_factor_method ?? data.user?.two_factor_method) === 'email' || import.meta.env.VITE_DEMO === '1' ? 'code-email' : data.user?.totp_enabled_at ? 'code-a-saisir' : 'enrolement');
       })
       .catch(() => {
@@ -121,7 +132,15 @@ export function TwoFactorPage() {
     e.preventDefault();
     setLoading(true);
     try {
-      await api.post('/auth/2fa/verify', { code });
+      const { data } = await api.post<{ reinscription?: boolean }>('/auth/2fa/verify', { code });
+      if (data?.reinscription) {
+        // Le code envoyé par e-mail a servi : inscrire un téléphone avant tout autre écran.
+        setCode('');
+        setSecours(false);
+        setObligatoire(true);
+        setEtape('enrolement');
+        return;
+      }
       navigate({ ...prendreRetour(), replace: true });
     } catch (err) {
       toast.error(messageRefus(err));
@@ -181,6 +200,7 @@ export function TwoFactorPage() {
             Chacun ne sert qu&apos;une fois. Ils vous permettent d&apos;entrer si vous perdez votre
             téléphone.
           </p>
+          <ConsignePerte proprietaire={proprietaire} />
           <Button
             type="button"
             variant="secondary"
@@ -211,6 +231,7 @@ export function TwoFactorPage() {
               Vous aurez besoin d&apos;une application d&apos;authentification sur votre téléphone —
               Google Authenticator, Microsoft Authenticator, 1Password ou équivalent.
             </p>
+            <ConsignePerte proprietaire={proprietaire} />
             <Button
               type="button"
               variant="primary"

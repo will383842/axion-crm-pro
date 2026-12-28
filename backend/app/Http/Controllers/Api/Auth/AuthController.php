@@ -8,6 +8,7 @@ use App\Services\Auth\AuthService;
 use App\Services\Auth\CodeCourriel\AppareilsConfiance;
 use App\Services\Auth\CodeCourriel\CodesConnexionCourriel;
 use App\Services\Auth\CodeCourriel\TropDeRenvois;
+use App\Services\Auth\SecoursDoubleAuth;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -105,7 +106,7 @@ class AuthController extends ApiController
      * @OA\Get(path="/auth/me", tags={"Auth"}, summary="User courant + rôles",
      *     security={{"sanctumCookie":{}}},
      *
-     *     @OA\Response(response=200, description="OK"),
+     *     @OA\Response(response=200, description="OK ; `reinscription_double_auth` vrai tant qu'un téléphone est à réinscrire après un secours"),
      *     @OA\Response(response=401, description="Unauthenticated"))
      */
     public function me(Request $request): JsonResponse
@@ -131,6 +132,7 @@ class AuthController extends ApiController
             'permissions' => $user->getAllPermissions()->pluck('name')->sort()->values(),
             'workspace' => $espace,
             'two_factor_method' => CodesConnexionCourriel::methode($user),
+            'reinscription_double_auth' => app(SecoursDoubleAuth::class)->enCours($request),
         ]);
     }
 

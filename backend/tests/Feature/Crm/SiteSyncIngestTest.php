@@ -732,7 +732,7 @@ test('une désinscription newsletter inscrit l’opposition côté business', fu
         'form_type' => null,
     ]))->assertOk();
 
-    $optOut = DB::table('opt_out')->first();
+    $optOut = DB::table('opt_out')->orderBy('id')->first();
     expect($optOut)->not->toBeNull()
         ->and($optOut->scope)->toBe('business')
         ->and($optOut->email_hash)->toBe(hash('sha256', 'zz.test@example.invalid'));
@@ -781,7 +781,7 @@ test('une opposition n’écrit JAMAIS l’adresse en clair', function () {
         'form_type' => null,
     ]))->assertOk();
 
-    $ligne = DB::table('opt_out')->first();
+    $ligne = DB::table('opt_out')->orderBy('id')->first();
 
     expect($ligne)->not->toBeNull()
         ->and($ligne->email)->toBeNull()
@@ -797,7 +797,7 @@ test('une opposition VIVIER est inscrite en scope vivier, pas business', functio
 
     siteSyncPost(siteSyncOppositionVivier())->assertOk();
 
-    $optOut = DB::table('opt_out')->first();
+    $optOut = DB::table('opt_out')->orderBy('id')->first();
     expect($optOut)->not->toBeNull()
         // `SiteSyncClassifier::universe()` répond `business` pour un `opt_out`
         // (ce n'est ni une candidature ni un formulaire `recrutement`). Sans
@@ -847,7 +847,7 @@ test('un opt_out ne peut pas se DÉCLARER vivier sans viser une candidature', fu
         'subject_ref' => 'site:newsletter_subscriber:zz-1',
     ]))->assertOk();
 
-    expect(DB::table('opt_out')->first()->scope)->toBe('business');
+    expect(DB::table('opt_out')->orderBy('id')->first()->scope)->toBe('business');
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1122,7 +1122,7 @@ function reseauStop(array $overrides = []): array
 test('réception : le STOP de la lettre réseau (subject_ref site:apporteur:<uuid>) crée une opposition portée reseau', function () {
     siteSyncPost(reseauStop())->assertOk();
 
-    $ligne = DB::table('opt_out')->first();
+    $ligne = DB::table('opt_out')->orderBy('id')->first();
     expect($ligne->scope)->toBe('reseau')
         ->and($ligne->email)->toBeNull()
         ->and($ligne->email_hash)->toBe(hash('sha256', 'zz.test@example.invalid'));

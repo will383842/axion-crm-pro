@@ -29,6 +29,16 @@ trait ArretSurSignal
         }
     }
 
+    /**
+     * À relire après une pause : le signal a pu arriver pendant l'attente.
+     *
+     * @phpstan-impure
+     */
+    private function arretRecu(): bool
+    {
+        return $this->arretDemande;
+    }
+
     private function rendreSignaux(): void
     {
         foreach ($this->signauxAvant as $numero => $gestion) {

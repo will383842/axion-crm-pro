@@ -46,6 +46,7 @@ describe('état d’un passage de collecte', () => {
     expect(etatDuPassage(LIBELLE_ISSUE, 'arrete_manuel', null)).toBe('Arrêté à la main');
     expect(etatDuPassage(LIBELLE_ISSUE, 'arrete_manuel', 'interrupteur_ferme')).toBe('Pas lancé : la collecte est éteinte par son interrupteur');
     expect(etatDuPassage(LIBELLE_ISSUE, 'pause', 'pause_demandee')).toBe('En pause');
+    expect(etatDuPassage(LIBELLE_ISSUE, 'pause', 'arret_serveur')).toBe('En pause : le serveur s’est arrêté, la reprise lira la suite');
     expect(etatDuPassage(LIBELLE_ISSUE, 'pause', 'verrou_perdu')).toBe('En pause : une autre lecture de ce site a pris la suite');
   });
 

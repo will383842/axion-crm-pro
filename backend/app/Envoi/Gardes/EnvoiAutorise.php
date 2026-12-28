@@ -187,7 +187,11 @@ final class EnvoiAutorise
             && $maintenant->getTimestamp() >= $figeeLe->getTimestamp();
     }
 
-    public static function verifier(DemandeEnvoi $d, ?DateTimeInterface $maintenant = null): VerdictEnvoi
+    /**
+     * @param  array{connues: array<string, true>, incomplete: bool}|null  $apporteursDejaLus  {@see GardeApporteurs::lire()} d'un lot qui
+     *                                                                                         contient l'adresse demandée : la mise en file seule.
+     */
+    public static function verifier(DemandeEnvoi $d, ?DateTimeInterface $maintenant = null, ?array $apporteursDejaLus = null): VerdictEnvoi
     {
         $maintenant = DateTimeImmutable::createFromInterface($maintenant ?? new DateTimeImmutable);
         $alertes = [];
@@ -255,8 +259,8 @@ final class EnvoiAutorise
         }
         // Un apporteur n'est jamais démarché. Après les oppositions, qui priment.
         if (! $reseau) {
-            $apporteurs = GardeApporteurs::lire([$d->email]);
-            $m = $apporteurs['connues'] !== [] ? EligibiliteAdresse::HORS_PROSPECTION : ($apporteurs['incomplete'] ? self::EXCLUSIONS_INCOMPLETES : null);
+            $apporteurs = $apporteursDejaLus ?? GardeApporteurs::lire([$d->email]);
+            $m = isset($apporteurs['connues'][$d->email]) ? EligibiliteAdresse::HORS_PROSPECTION : ($apporteurs['incomplete'] ? self::EXCLUSIONS_INCOMPLETES : null);
             if ($m !== null) {
                 return new VerdictEnvoi($m, $alertes);
             }

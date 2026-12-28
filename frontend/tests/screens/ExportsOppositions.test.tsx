@@ -43,9 +43,9 @@ describe('exports et oppositions', () => {
     await expect(appel.mock.results.at(-1)?.value).rejects.toMatchObject({ config: { timeout: DELAI_EXPORT } });
   });
 
-  it('liste manuelle : la fiche opposée ne sort pas, l’adresse fermée est vide, le compte le dit', async () => {
+  it('liste manuelle : la fiche écartée ne sort pas, l’adresse fermée est vide, le compte le dit', async () => {
     const bilan = exporterMembres('liste.csv', [membre(1, {}), membre(2, { export: 'retiree' }), membre(3, { export: 'adresse_fermee' })]);
-    expect(bilan).toBe('2 fiche(s) exportée(s), 1 opposée(s) écartée(s).');
+    expect(bilan).toBe('2 fiche(s) exportée(s), 1 écartée(s) (liste d’exclusion).');
     const csv = await lireTexte(fichiers[0] as Blob);
     expect(csv).toContain('contact1@zz.example.test');
     expect(csv).toContain('ZZ 3');
@@ -65,7 +65,7 @@ describe('exports et oppositions', () => {
     const inconnue = membre(2, {});
     if (etat === undefined) delete inconnue.export;
     else inconnue.export = etat;
-    expect(() => exporterMembres('liste.csv', [membre(1, {}), inconnue])).toThrow('l’export est refusé');
+    expect(() => exporterMembres('liste.csv', [membre(1, {}), inconnue])).toThrow('La liste d’exclusion n’a pas pu être lue : l’export est refusé, aucun fichier n’est produit.');
     expect(fichiers).toHaveLength(0);
   });
 });

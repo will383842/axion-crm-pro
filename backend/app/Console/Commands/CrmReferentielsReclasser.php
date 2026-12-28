@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ArretSurSignal;
 use App\Console\Concerns\RefuseUneSuppressionMassive;
 use App\Crm\EspaceProspection;
 use App\Crm\Etiquettes\FamillesEtiquettes;
@@ -141,6 +142,7 @@ use Throwable;
  */
 class CrmReferentielsReclasser extends Command
 {
+    use ArretSurSignal;
     use RefuseUneSuppressionMassive;
 
     protected $signature = 'crm:referentiels:reclasser
@@ -302,6 +304,7 @@ class CrmReferentielsReclasser extends Command
         $termine = false;
         $erreur = null;
         $auditFinEchoue = null;
+        $this->ecouterArret();
         try {
             WorkspaceContext::run($workspaceId, function () use ($workspaceId, $dryRun, $lot, $maxLots, $pauseMs, $etiquettes, $audit, $operateur, &$dernier, &$termine, &$erreur): void {
                 $protegees = $this->compterProtegees($workspaceId);
@@ -381,6 +384,9 @@ class CrmReferentielsReclasser extends Command
                     if ($pauseMs > 0) {
                         usleep($pauseMs * 1000);
                     }
+                    if ($this->arretRecu()) {
+                        return;
+                    }
                 }
             });
 
@@ -395,6 +401,7 @@ class CrmReferentielsReclasser extends Command
 
             throw $e;
         } finally {
+            $this->rendreSignaux();
             if (! $dryRun) {
                 // L'entrée de FIN, même quand la commande échoue ou est
                 // interrompue par une exception : la chaîne dit où l'on s'est

@@ -38,7 +38,7 @@ function vsLancer(array $entrees, string $docker = ''): array
         . 'docker(){ echo "$*" >> "' . $dossier . '/appels"; ' . ($docker !== '' ? $docker : ':') . "; }\n"
         . "cd(){ :; }\nsleep(){ :; }\nexport -f ssh docker cd sleep\n");
     $env = array_merge(
-        ['COMMANDE' => 'verifier-sites', 'SEGMENT' => '', 'LIMITE' => '200', 'HEURE' => '', 'CONFIRMATION' => ''],
+        ['COMMANDE' => 'verifier-sites', 'SEGMENT' => '', 'LIMITE' => '200', 'HEURE' => '', 'CONFIRMATION' => '', 'CONTINU' => 'non', 'CONCURRENCE' => ''],
         $entrees,
         ['HOST' => 'h', 'USER' => 'u', 'PASSAGE' => '42', 'GITHUB_STEP_SUMMARY' => $dossier . '/resume'],
     );
@@ -119,8 +119,28 @@ it('refuse le recalcul pendant une vérification lancée d\'ici', function (): v
     expect($r['code'])->not->toBe(0)->and($r['appels'])->not->toContain('exec -d');
 });
 
+/** Simulacre de docker : l'espace, puis le nombre de verrous de vérification tenus. */
+function vsVerrou(string $tenus): string
+{
+    return 'case "$*" in *business_workspace*) echo zz-espace;; *psql*) cat >/dev/null; echo ' . $tenus . ';; *"kill -0"*) echo 1;; esac';
+}
+
+it('refuse le recalcul quand le verrou de la vérification est tenu, sans processus dans api', function (): void {
+    $r = vsLancer(['COMMANDE' => 'joignabilite', 'CONFIRMATION' => 'OUI'], vsVerrou('1'));
+    $illisible = vsLancer(['COMMANDE' => 'joignabilite', 'CONFIRMATION' => 'OUI'], 'case "$*" in *business_workspace*) echo zz-espace;; *psql*) cat >/dev/null; return 1;; esac');
+
+    expect($r['code'])->not->toBe(0)->and($r['journal'])->toContain('tient le verrou')->and($r['appels'])->not->toContain('exec -d')
+        ->and($illisible['code'])->not->toBe(0)->and($illisible['journal'])->toContain('état inconnu')->and($illisible['appels'])->not->toContain('exec -d');
+});
+
+it('arreter dit « Arrêt demandé » quand le passage continu tourne dans le planificateur', function (string $tenus, string $attendu): void {
+    $r = vsLancer(['COMMANDE' => 'arreter'], 'case "$*" in *"--arreter"*) echo "Mode continu arrêté.";; *business_workspace*) echo zz-espace;; *psql*) cat >/dev/null; echo ' . $tenus . ';; esac');
+
+    expect($r['code'])->toBe(0)->and($r['journal'])->toContain($attendu)->and($r['appels'])->not->toContain('kill -TERM');
+})->with([['1', 'Arrêt demandé'], ['0', 'Aucun passage']]);
+
 it('le recalcul réel reprend un passage interrompu, l\'essai à blanc non', function (): void {
-    $reel = vsLancer(['COMMANDE' => 'joignabilite', 'CONFIRMATION' => 'OUI'], 'case "$*" in *"kill -0"*) echo 1;; esac');
+    $reel = vsLancer(['COMMANDE' => 'joignabilite', 'CONFIRMATION' => 'OUI'], vsVerrou('0'));
     $blanc = vsLancer(['COMMANDE' => 'joignabilite']);
 
     expect($reel['appels'])->toMatch('/crm:joignabilite:calculer --compteurs-seulement --reprendre/')
@@ -268,4 +288,29 @@ it('etat : lecture seule, et son SQL tient sur le vrai schéma', function (): vo
 
     expect(implode(' ', array_map(static fn (object $l): string => (string) current((array) $l), $lignes)))
         ->toContain('reprise possible : non')->not->toContain('curseur');
+});
+
+it('en continu : OUI obligatoire, 6 requêtes, ni limite ni heure', function (): void {
+    $sansOui = vsLancer(['CONTINU' => 'oui']);
+    $r = vsLancer(['CONTINU' => 'oui', 'CONFIRMATION' => 'OUI', 'HEURE' => '18:00'], 'case "$*" in *"kill -0"*) echo 1;; esac');
+
+    expect($sansOui['code'])->not->toBe(0)->and($sansOui['appels'])->toBe('')
+        ->and($r['code'])->toBe(0)
+        ->and($r['appels'])->toContain('crm:entreprises:verifier-sites --concurrence=6 --continu')
+        ->and($r['appels'])->not->toContain('--limite')
+        ->and($r['appels'])->not->toContain('--jusqua');
+});
+
+it('refuse une concurrence hors 3 à 6 avant toute connexion', function (string $valeur): void {
+    $r = vsLancer(['CONCURRENCE' => $valeur]);
+
+    expect($r['code'])->not->toBe(0)->and($r['appels'])->toBe('');
+})->with(['2', '7', '6;id']);
+
+it('arreter clôt d\'abord le mode continu', function (): void {
+    $r = vsLancer(['COMMANDE' => 'arreter'], 'case "$*" in *"--arreter"*) echo "Mode continu arrêté.";; *"environ"*) echo "verifier-sites 12";; esac');
+
+    expect($r['code'])->toBe(0)
+        ->and($r['journal'])->toContain('il ne sera plus repris')
+        ->and(strpos($r['appels'], '--arreter'))->toBeLessThan((int) strpos($r['appels'], 'kill -TERM 12'));
 });

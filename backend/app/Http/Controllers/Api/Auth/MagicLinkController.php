@@ -7,6 +7,7 @@ use App\Services\Auth\AuthService;
 use App\Services\Auth\CodeCourriel\CodesConnexionCourriel;
 use App\Services\Auth\DeconnexionPartout;
 use App\Services\Auth\MagicLinkService;
+use App\Services\Auth\MarquesSession;
 use App\Support\PrefixeIp;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -83,6 +84,7 @@ class MagicLinkController extends ApiController
         // obtient « se souvenir » d'une simple case cochée.
         Auth::login($user, true);
         $request->session()->regenerate();
+        MarquesSession::oublier($request);
         // L8-05 : marque d'ouverture, comparée à `users.sessions_valides_depuis`
         // (comme `AuthService::attemptLogin`). Sans elle, la session serait refusée dès
         // que la colonne est posée. Une session recréée par le cookie « se souvenir » reçoit

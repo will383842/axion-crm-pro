@@ -214,7 +214,7 @@ describe('Moteurs d’IA et serveurs relais', () => {
     await renderScreen(<LlmRouterPage />, { path: '/llm/router', handlers: [OWNER, USAGES] });
     expect(await screen.findByText('Poser des étiquettes')).toBeInTheDocument();
     expect(screen.getByText('Mistral → Anthropic')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('tab', { name: 'Consignes' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Versions des consignes' }));
     expect(texte()).not.toMatch(/Prompt|auto_tag|DSL/);
   });
 
@@ -228,7 +228,7 @@ describe('Moteurs d’IA et serveurs relais', () => {
   it('4, 30 — relais : plus de bouton « Tester », et des mots français', async () => {
     await renderScreen(<ProxyProvidersPage />, { path: '/llm/proxy-providers', handlers: [OWNER, getJson('/proxy-providers', { data: [{ id: 1, slug: 'relais-un', type: 'residential', zone: 'eu', enabled: true, weight: 1, endpoints_count: 2, last_health_status: 'healthy' }] })] });
     const l = within((await screen.findByText('relais-un')).closest('[role="row"]') as HTMLElement);
-    expect(l.getAllByRole('cell').map((c) => c.textContent)).toEqual(['relais-un', 'Résidentiel', 'Europe', '2', 'En marche', '1']);
+    expect(l.getAllByRole('cell').map((c) => c.textContent)).toEqual(['relais-un', 'Actif', 'Résidentiel', 'Europe', '2', 'En marche', '1']);
     expect(screen.queryByRole('button', { name: 'Tester' })).toBeNull();
   });
 });

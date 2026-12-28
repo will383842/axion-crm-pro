@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Rules\NotPwnedPassword;
 use App\Services\Audit\AuditHashChain;
 use App\Services\Auth\CodeCourriel\AppareilsConfiance;
+use App\Services\Auth\MarquesSession;
 use Illuminate\Auth\SessionGuard;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -41,10 +42,10 @@ use Illuminate\Validation\Rules\Password;
 class PasswordChangeController extends ApiController
 {
     /** Clé de session posée par `MagicLinkController::verify()`. */
-    public const SESSION_PAR_LIEN = 'auth_recente_par_lien';
+    public const SESSION_PAR_LIEN = MarquesSession::PAR_LIEN;
 
     /** Horodatage (secondes Unix) de cette ouverture par lien. */
-    public const SESSION_PAR_LIEN_A = 'auth_recente_par_lien_a';
+    public const SESSION_PAR_LIEN_A = MarquesSession::PAR_LIEN_A;
 
     /** Durée pendant laquelle la session par lien dispense de l'ancien mot de passe. */
     public const FENETRE_MINUTES = 30;

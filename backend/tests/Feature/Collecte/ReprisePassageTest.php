@@ -8,6 +8,7 @@
 
 use App\Jobs\PassageRecetteJob;
 use App\Support\WorkspaceContext;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
@@ -15,6 +16,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -103,9 +105,9 @@ function rprFauxSite(array $fiches, array $codes = [], int $parPage = 50, ?Closu
 }
 
 /** Joue le job une fois et rend la ligne du passage, compteurs décodés. */
-function rprJouer(string $ws, string $site, string $passage): stdClass
+function rprJouer(string $ws, string $site, string $passage, ?string $file = null): stdClass
 {
-    (new PassageRecetteJob($site, $passage, 'ecran'))->pourEspace($ws)->handle();
+    (new PassageRecetteJob($site, $passage, 'ecran'))->pourEspace($ws)->onQueue($file)->handle();
     WorkspaceContext::set($ws);
     $p = DB::table('collecte_passages')->where('id', $passage)->first();
     $p->c = json_decode($p->compteurs, true);
@@ -410,3 +412,155 @@ it('liste plus longue qu\'un budget : sa lecture reprend où elle s\'est arrêt�
     'pages HTML' => [['mode' => 'pagination', 'filtre_url' => '/fiche/\d+$', 'pagination' => ['modele' => 'https://exemple.test/liste?p={n}', 'max_pages' => 500, 'arret_si_vide' => true]], '/liste?p='],
     'pages JSON' => [['mode' => 'api_json', 'depart' => 'https://exemple.test/api?p={n}', 'pagination' => ['max_pages' => 500, 'arret_si_vide' => true]], '/api?p='],
 ]);
+
+it('passage tué sans repère puis relancé : les requêtes déjà faites comptent dans le plafond du passage', function () {
+    [$ws, $site, $id] = rprSite(['plafond_passage' => 25]);
+    // Processus tué net pendant la première lecture : 20 requêtes notées, aucun repère de reprise.
+    DB::table('collecte_passages')->where('id', $id)->update(['compteurs' => '{"requetes": 20, "jour_20261216": 20}']);
+    $lues = rprFauxSite(range(1, 40));
+    $p = rprJouer($ws, $site, $id);
+
+    expect(array_sum($lues->getArrayCopy()))->toBe(5)->and($p->issue)->toBe('arrete_plafond_passage')->and($p->c['requetes'])->toBe(24); // 20 notées + liste et fiches lues (robots.txt hors compte)
+});
+
+it('API : arrêt « durée » au milieu d\'une page reçue, la reprise ne recompte aucune fiche', function () {
+    [$ws, $site, $id] = rprSite(['delai_ms' => 2000], ['mode' => 'api_json', 'depart' => 'https://exemple.test/api?p={n}', 'pagination' => ['max_pages' => 500, 'arret_si_vide' => true]]);
+    rprFauxSite(range(1, 60), [], 60); // une page de 60 : la première tranche (50) s'écrit en pleine page
+    $lente = true;
+    DB::listen(function ($q) use (&$lente): void {
+        if ($lente && str_contains($q->sql, 'pg_advisory_xact_lock')) { // l'enregistrement de la première tranche
+            $lente = false;
+            Carbon::setTestNow(now()->addSeconds(PassageRecetteJob::DUREE_MAX + 1)); // enregistrement très lent
+        }
+    });
+    $p = rprJouer($ws, $site, $id);
+    expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('duree_max')->and($p->c['fiches'])->toBe(50);
+
+    rprReprendre($id);
+    [$p] = rprJusquAuBout($ws, $site, $id);
+    expect($p->issue)->toBe('reussi')->and($p->c['fiches'])->toBe(60)->and($p->c['fiches_gardees'])->toBe(60)->and($p->c['pages'])->toBe(60)
+        ->and($p->c)->not->toHaveKey('reprise_elements');
+});
+
+it('arrêt du serveur en pleine lecture : plus aucune requête, pause avec repère, puis reprise par la planification', function () {
+    [$ws, $site, $id] = rprSite();
+    $lues = rprFauxSite(range(1, 10), avant: static function (string $chemin): void {
+        if ($chemin === '/fiche/4') {
+            app('queue.worker')->shouldQuit = true; // ce que fait l'exécuteur à la réception de SIGTERM
+        }
+    });
+    $p = rprJouer($ws, $site, $id, 'scrape:sites');
+    expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('arret_serveur')->and($p->c['fiches'])->toBe(4)
+        ->and(isset($lues['/fiche/5']))->toBeFalse()->and($p->c['reprise_position'])->toBe(4);
+
+    app('queue.worker')->shouldQuit = false; // conteneur redémarré
+    config(['collecte.sites_planifiee' => true]);
+    collect(app(Schedule::class)->events())->firstOrFail(fn ($e) => $e->description === 'collecte-sites-passages')->run(app());
+    WorkspaceContext::set($ws);
+    $p = DB::table('collecte_passages')->where('id', $id)->first();
+
+    expect($p->issue)->toBe('reussi')->and(json_decode($p->compteurs, true)['fiches'])->toBe(10)->and(rprRelues($lues))->toBe([])
+        ->and(DB::table('collecte_passages')->where('site_id', $site)->count())->toBe(1);
+});
+
+it('arrêt du serveur pendant la relecture des fiches manquantes : pause, pas « réussi »', function () {
+    [$ws, $site, $premier] = rprSite();
+    rprFauxSite(range(1, 10));
+    rprJusquAuBout($ws, $site, $premier);
+    rprFauxSite(range(1, 8), avant: static function (string $chemin): void {
+        if ($chemin === '/fiche/9' || $chemin === '/fiche/10') { // la première des deux relectures
+            app('queue.worker')->shouldQuit = true;
+        }
+    });
+    $p = rprJouer($ws, $site, rprPassage($ws, $site), 'scrape:sites');
+    app('queue.worker')->shouldQuit = false;
+
+    expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('arret_serveur')->and($p->c['presence_complete'])->toBe(0);
+});
+
+it('hors file dédiée, un exécuteur qui se retire ne coupe pas la lecture : « réussi »', function () {
+    [$ws, $site, $id] = rprSite();
+    rprFauxSite(range(1, 10), avant: static function (string $chemin): void {
+        if ($chemin === '/fiche/4') {
+            app('queue.worker')->shouldQuit = true; // réduction du nombre d'exécuteurs de la file commune
+        }
+    });
+    $p = rprJouer($ws, $site, $id);
+    app('queue.worker')->shouldQuit = false;
+
+    expect($p->issue)->toBe('reussi')->and($p->c['fiches'])->toBe(10);
+});
+
+/** Un départ de la tâche horaire des sites, réglage compris ; rend le passage. */
+function rprTour(string $ws, string $passage): stdClass
+{
+    $e = collect(app(Schedule::class)->events())->firstOrFail(fn ($e) => $e->description === 'collecte-sites-passages');
+    if ($e->filtersPass(app())) {
+        $e->run(app());
+    }
+    WorkspaceContext::set($ws);
+
+    return DB::table('collecte_passages')->where('id', $passage)->first();
+}
+
+it('passage planifié arrêté faute de temps : la tâche horaire le reprend seule, jusqu\'au bout', function () {
+    [$ws, $site, $id] = rprSite();
+    DB::table('collecte_passages')->where('id', $id)->update(['declencheur' => 'planifie']);
+    $lues = rprFauxSite(range(1, 40));
+    $p = rprJouer($ws, $site, $id);
+    expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('budget')->and($p->c['fiches'])->toBe(15);
+
+    $avant = array_sum($lues->getArrayCopy());
+    expect(rprTour($ws, $id)->issue)->toBe('pause')->and(array_sum($lues->getArrayCopy()))->toBe($avant); // réglage éteint
+
+    config(['collecte.sites_planifiee' => true]);
+    rprTour($ws, $id);
+    $p = rprTour($ws, $id);
+    expect($p->issue)->toBe('reussi')->and(json_decode($p->compteurs, true)['fiches'])->toBe(40)->and(rprRelues($lues))->toBe([])
+        ->and(DB::table('collecte_passages')->where('site_id', $site)->count())->toBe(1);
+});
+
+it('plafond du jour atteint : la tâche horaire ne relance rien, le passage reste en pause', function () {
+    [$ws, $site, $id] = rprSite(['plafond_jour' => 18]);
+    DB::table('collecte_passages')->where('id', $id)->update(['declencheur' => 'planifie']);
+    $lues = rprFauxSite(range(1, 40));
+    rprJouer($ws, $site, $id);
+    $avant = array_sum($lues->getArrayCopy());
+
+    config(['collecte.sites_planifiee' => true]);
+    $p = rprTour($ws, $id);
+    expect($p->issue)->toBe('pause')->and(array_sum($lues->getArrayCopy()))->toBe($avant)
+        ->and(DB::table('collecte_passages')->where('site_id', $site)->count())->toBe(1);
+});
+
+it('planification éteinte : un passage planifié encore en file ne démarre pas, et garde sa place', function () {
+    [$ws, $site, $id] = rprSite();
+    $lues = rprFauxSite(range(1, 10));
+
+    (new PassageRecetteJob($site))->pourEspace($ws)->onQueue('scrape:sites')->handle(); // nouveau : rien n'est ouvert
+    WorkspaceContext::set($ws);
+    expect(DB::table('collecte_passages')->where('site_id', $site)->count())->toBe(1);
+
+    DB::table('collecte_passages')->where('id', $id)->update(['declencheur' => 'planifie', 'motif_arret' => 'reprise_demandee']);
+    (new PassageRecetteJob($site, $id))->pourEspace($ws)->onQueue('scrape:sites')->handle(); // repris : retour en pause
+    WorkspaceContext::set($ws);
+    $p = DB::table('collecte_passages')->where('id', $id)->first();
+    expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('planification_eteinte')->and($lues->getArrayCopy())->toBe([]);
+
+    config(['collecte.sites_planifiee' => true]);
+    expect(rprTour($ws, $id)->issue)->toBe('reussi')->and(DB::table('collecte_passages')->where('site_id', $site)->count())->toBe(1);
+});
+
+it('les passages planifiés et les reprises après arrêt partent sur scrape:sites, jamais sur la file commune', function () {
+    [$ws, , $id] = rprSite();
+    DB::table('collecte_passages')->where('id', $id)->update(['issue' => 'pause', 'motif_arret' => 'arret_serveur']);
+    $autre = (string) Str::uuid();
+    DB::table('collecte_sites')->insert(['id' => $autre, 'workspace_id' => $ws, 'domaine' => 'autre.test', 'statut' => 'actif', 'plage_horaire' => '00:00-23:59']);
+    config(['collecte.sites_planifiee' => true]);
+    Queue::fake();
+
+    collect(app(Schedule::class)->events())->firstOrFail(fn ($e) => $e->description === 'collecte-sites-passages')->run(app());
+
+    Queue::assertPushed(PassageRecetteJob::class, 2); // la reprise et le second site
+    expect(Queue::pushed(PassageRecetteJob::class)->pluck('queue')->unique()->values()->all())->toBe(['scrape:sites']);
+});

@@ -340,3 +340,24 @@ test('m1 jours autorisés (1 = lundi) : hors jour = hors_plage, reprise au proch
     'dimanche soir' => ['2026-12-20 20:00:00', false, '2026-12-21T08:00:00+00:00'],
     'vendredi soir' => ['2026-12-18 20:00:00', false, '2026-12-21T08:00:00+00:00'],
 ]);
+
+test('le délai d\'une requête suit le budget RESTANT après l\'attente, pas celui d\'avant', function (float $attente, int $attendu) {
+    $t = 1000.0;
+    $delais = [];
+    Http::fake(function (Request $r, array $options) use (&$delais) {
+        $delais[$r->url()] = $options['timeout'];
+
+        return Http::response('', str_ends_with($r->url(), 'robots.txt') ? 404 : 200, ['Content-Type' => 'text/html']);
+    });
+    $transport = new Transport('exemple.test', 12, 10, function () use (&$t): float {
+        return $t;
+    }, static fn (): array => ['ok' => true, 'reason' => null, 'ip' => '93.184.216.34']);
+
+    $transport->obtenir('https://exemple.test/a', 'html', function (string $u) use (&$t, $attente): ?string {
+        str_ends_with($u, '/a') && $t += $attente; // le rythme attend ici
+
+        return null;
+    });
+
+    expect($delais['https://exemple.test/a'])->toBe($attendu);
+})->with([[9.0, 3], [11.5, 1], [0.0, 10]]);

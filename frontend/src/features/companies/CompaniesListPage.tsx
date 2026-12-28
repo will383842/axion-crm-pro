@@ -38,6 +38,7 @@ import {
 import { secteursAvecChoisis, useSecteurs } from "@/lib/secteurs";
 import { indicateursEntreprises, ATTENTE_MAX_STATS_MS, statsIndisponibles, type StatsBase } from "./indicateurs";
 import { toast } from "sonner";
+import { NouvelleEntreprise } from "./components/FormulaireEntreprise";
 import { CompanyRow, COMPANY_ROW_GRID, type CompanyRowData } from "./components/CompanyRow";
 import { EFFECTIF_OPTIONS } from "./effectif";
 import {
@@ -447,7 +448,8 @@ export function CompaniesListPage() {
           </>
         }
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <NouvelleEntreprise />
             <Button
               droit="exporter"
               variant="secondary"

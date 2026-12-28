@@ -14,9 +14,11 @@ use App\Crm\Opco\LectureOpco;
 use App\Crm\Opposition\ExportRefuse;
 use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Propositions\Propositions;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Referentiels\LibellesNaf;
 use App\Crm\Sites\QuarantaineSite;
+use App\Crm\Sites\SiteFiable;
 use App\Crm\Taxonomy;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Jobs\EnrichCompanyJob;
@@ -43,6 +45,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Eloquent\SoftDeletingScope;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -52,8 +55,10 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Spatie\QueryBuilder\QueryBuilder;
+use stdClass;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class CompaniesController extends ApiController
@@ -785,12 +790,24 @@ class CompaniesController extends ApiController
             'discovery_source' => ['nullable', 'string', 'max:64'],
         ]);
         $workspaceId = app()->bound('workspace.id') ? app('workspace.id') : null;
-        $company = Company::create([
-            'workspace_id' => $workspaceId,
-            'siren' => $validated['siren'],
-            'denomination' => $validated['denomination'] ?? null,
-            'discovery_source' => $validated['discovery_source'] ?? 'manual',
-        ]);
+        // Un SIREN déjà pris (fiche à la corbeille comprise) se dit, au lieu de casser sur la clé unique.
+        $prise = Company::withTrashed()->where('workspace_id', $workspaceId)->where('siren', $validated['siren'])->first(['id', 'deleted_at']);
+        if ($prise !== null) {
+            throw ValidationException::withMessages(['siren' => $prise->trashed()
+                ? 'Une entreprise avec ce SIREN est à la corbeille.'
+                : 'Une entreprise avec ce SIREN existe déjà.']);
+        }
+        try {
+            // Point de sauvegarde : une création simultanée ne casse pas la transaction.
+            $company = DB::transaction(fn () => Company::create([
+                'workspace_id' => $workspaceId,
+                'siren' => $validated['siren'],
+                'denomination' => $validated['denomination'] ?? null,
+                'discovery_source' => $validated['discovery_source'] ?? 'manual',
+            ]));
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['siren' => 'Une entreprise avec ce SIREN existe déjà.']);
+        }
 
         // G41-006 : le total de la liste est mis en cache 60 s. Sans cet oubli,
         // l'operateur creerait une fiche, la verrait s'afficher, et le compteur
@@ -1008,8 +1025,19 @@ class CompaniesController extends ApiController
                 avecDates: array_key_exists('field_origins_at', $brut),
             ));
         }
-        $company->save();
-        if ($company->wasChanged('website')) {
+        // L'état d'avant : la confiance accordée à l'ancien site ne passe pas au nouveau.
+        $avant = DB::table('companies')->where('id', $company->id)->whereNull('deleted_at')->first(['website', 'website_method', 'metadata']);
+        DB::transaction(function () use ($company, $avant): void {
+            $company->save();
+            if ($company->wasChanged('website') && $avant instanceof stdClass
+                && (trim((string) $avant->website) !== '' || SiteFiable::marqueurVerifie($avant->metadata))) {
+                $maj = Propositions::siteAccepteNonVerifie($avant, (string) $company->website);
+                if ($maj !== []) {
+                    DB::table('companies')->where('id', $company->id)->update($maj);
+                }
+            }
+        });
+        if ($company->wasChanged(['website', 'phone'])) {
             RecalculCible::fiches([(int) $company->id], (string) $company->getAttribute('workspace_id'));
         }
 

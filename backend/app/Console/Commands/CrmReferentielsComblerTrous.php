@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ArretSurSignal;
 use App\Crm\EspaceProspection;
 use App\Crm\FichesProtegees;
 use App\Crm\Referentiels\Classement;
@@ -54,6 +55,8 @@ use Throwable;
  */
 class CrmReferentielsComblerTrous extends Command
 {
+    use ArretSurSignal;
+
     protected $signature = 'crm:referentiels:combler-trous
                             {--dry-run : Tout lire et calculer, ne RIEN écrire}
                             {--workspace= : Identifiant ou slug de l\'espace (défaut : celui de prospection:collect)}
@@ -120,6 +123,7 @@ class CrmReferentielsComblerTrous extends Command
         $termine = false;
         $erreur = null;
         $etat = [];
+        $this->ecouterArret();
         try {
             WorkspaceContext::run($workspaceId, function () use ($workspaceId, $lot, $maxLots, $pauseMs, $dryRun, $audit, $operateur, &$dernier, &$termine, &$erreur, &$etat): void {
                 $etat = $this->etatDeLaBase($workspaceId);
@@ -167,9 +171,13 @@ class CrmReferentielsComblerTrous extends Command
                     if ($pauseMs > 0) {
                         usleep($pauseMs * 1000);
                     }
+                    if ($this->arretRecu()) {
+                        return;
+                    }
                 }
             });
         } finally {
+            $this->rendreSignaux();
             if (! $dryRun) {
                 try {
                     $this->auditer($audit, $workspaceId, $operateur, 'COMBLER_TROUS_FIN', $erreur === null ? 200 : 500, [

@@ -14,17 +14,33 @@ use Illuminate\Support\Facades\DB;
  */
 final class Plafonds
 {
+    /**
+     * Les plafonds en vigueur (dernier réglage, sinon défauts). Lecture seule.
+     *
+     * @return array{invitations_jour: int, invitations_semaine: int, messages_jour: int, notes_mois: int, jours_ouvres_seulement: bool}
+     */
+    public function enVigueur(string $workspaceId, string $expediteurId): array
+    {
+        $defauts = (array) config('prospection_linkedin.plafonds', []);
+        $ligne = WorkspaceContext::run($workspaceId, static fn () => DB::table('pl_plafonds')
+            ->where('workspace_id', $workspaceId)->where('expediteur_user_id', $expediteurId)->orderByDesc('id')->first());
+        $lire = static fn (string $k): int => (int) ($ligne->{$k} ?? $defauts[$k] ?? 0);
+
+        return [
+            'invitations_jour' => $lire('invitations_jour'), 'invitations_semaine' => $lire('invitations_semaine'),
+            'messages_jour' => $lire('messages_jour'), 'notes_mois' => $lire('notes_mois'),
+            'jours_ouvres_seulement' => (bool) ($ligne->jours_ouvres_seulement ?? $defauts['jours_ouvres_seulement'] ?? true),
+        ];
+    }
+
     /** @return array{jour: int, semaine: int} */
     public function restants(string $workspaceId, string $expediteurId, ?CarbonImmutable $maintenant = null): array
     {
         $t = $maintenant ?? CarbonImmutable::now((string) config('app.timezone'));
-        $defauts = (array) config('prospection_linkedin.plafonds', []);
-
-        $ligne = WorkspaceContext::run($workspaceId, static fn () => DB::table('pl_plafonds')
-            ->where('workspace_id', $workspaceId)->where('expediteur_user_id', $expediteurId)->orderByDesc('id')->first());
-        $jourMax = $ligne !== null ? (int) $ligne->invitations_jour : (int) ($defauts['invitations_jour'] ?? 0);
-        $semaineMax = $ligne !== null ? (int) $ligne->invitations_semaine : (int) ($defauts['invitations_semaine'] ?? 0);
-        $ouvres = $ligne !== null ? (bool) $ligne->jours_ouvres_seulement : (bool) ($defauts['jours_ouvres_seulement'] ?? true);
+        $p = $this->enVigueur($workspaceId, $expediteurId);
+        $jourMax = $p['invitations_jour'];
+        $semaineMax = $p['invitations_semaine'];
+        $ouvres = $p['jours_ouvres_seulement'];
 
         if ($ouvres && $t->isWeekend()) {
             return ['jour' => 0, 'semaine' => 0];

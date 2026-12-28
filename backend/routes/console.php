@@ -3,6 +3,7 @@
 use App\Console\Commands\AuditVerifyChain;
 use App\Console\Commands\CanauxRequetesVuesNettoyer;
 use App\Console\Commands\CoverageRefreshMatrix;
+use App\Console\Commands\CrmEntreprisesReprendreVerification;
 use App\Console\Commands\CrmFederationsTrouverSites;
 use App\Console\Commands\CrmInseeMiseAJourMensuelle;
 use App\Console\Commands\CrmOppositionsReprendreNumeros;
@@ -559,6 +560,18 @@ Schedule::command(CrmPublicAnnuaireOfficiel::SIGNATURE_PLANIFIEE)
         Log::error('[ANNUAIRE] crm:public:annuaire-officiel est sortie en échec (ou a refusé de partir) — le curseur du mois est gardé : le passage reprendra au prochain lancement.');
     });
 
+// VÉRIFICATION DES SITES EN CONTINU — la REPRISE seulement : sans demande
+// faite à la main (atelier, confirmation « OUI »), cette ligne ne fait rien.
+// Une mise en ligne recrée les conteneurs et coupe le passage : il repart ici,
+// au curseur, dans les 5 minutes. En arrière-plan : le passage dure des jours
+// et ne retient aucune autre tâche ; le verrou de la commande interdit deux
+// passages à la fois, au-delà même des 360 minutes du verrou du planificateur.
+Schedule::command(CrmEntreprisesReprendreVerification::SIGNATURE_PLANIFIEE)
+    ->everyFiveMinutes()
+    ->withoutOverlapping(360)
+    ->onOneServer()
+    ->runInBackground();
+
 // Avis #308, réserve 5 — BATTEMENT DU PLANIFICATEUR. Chaque minute, un
 // horodatage posé en cache (en processus : ni sous-processus artisan, ni
 // requête SQL, ni verrou) ; `crm:canaux:etat` lève `planificateur_arrete`
@@ -708,11 +721,14 @@ require __DIR__ . '/console/envoi-liens.php';
 // V2-15 — passage réel quotidien des sites actifs (un job par site). FERMÉ par `COLLECTE_SITES_PLANIFIEE` (faux par défaut) :
 // `skip` ici, et le job refuse lui-même (interrupteur réel, notice, registre). La clé du jour empêche un second passage planifié.
 // Chaque heure, on ne lance que les sites OUVERTS à cet instant et pas encore servis aujourd'hui : chacun passe à sa première heure ouverte.
+// File `scrape:sites` (un seul processus) : des passages de neuf minutes n'occupent jamais les exécuteurs des autres tâches.
 Schedule::call(static function (): void {
     foreach (DB::table('workspaces')->whereNull('deleted_at')->where('is_active', true)->pluck('id') as $espace) {
         WorkspaceContext::run((string) $espace, static function () use ($espace): void {
-            foreach (PassageRecetteJob::aServir((string) $espace) as $site) {
-                dispatch((new PassageRecetteJob($site))->pourEspace((string) $espace));
+            // D'abord les passages coupés par un arrêt du serveur ; leur site n'en ouvre pas un second.
+            $relances = PassageRecetteJob::reprendreApresArret((string) $espace);
+            foreach (array_diff(PassageRecetteJob::aServir((string) $espace), $relances) as $site) {
+                dispatch((new PassageRecetteJob($site))->pourEspace((string) $espace)->onQueue('scrape:sites'));
             }
         });
     }
@@ -726,7 +742,7 @@ Schedule::call(static function (): void {
     foreach (DB::table('workspaces')->whereNull('deleted_at')->where('is_active', true)->pluck('id') as $espace) {
         WorkspaceContext::run((string) $espace, static function () use ($espace): void {
             foreach (PassageRecetteJob::aServir((string) $espace, true) as $site) {
-                dispatch((new PassageRecetteJob($site))->commeRepassage()->pourEspace((string) $espace));
+                dispatch((new PassageRecetteJob($site))->commeRepassage()->pourEspace((string) $espace)->onQueue('scrape:sites'));
             }
         });
     }

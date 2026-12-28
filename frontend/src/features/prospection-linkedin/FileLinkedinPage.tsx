@@ -9,6 +9,7 @@ import { PageHeader } from '@/components/ui';
 import { Chargement, Erreur, Vide } from '@/features/origines/Etats';
 import { useConsoleFeaturesQuery } from '@/features/crm-console/useConsoleFeatures';
 import { useMesPermissions } from '@/lib/permissions';
+import { AjouterProspect } from './AjouterProspect';
 import { BoutonArret } from './BoutonArret';
 import { CarteProspect } from './CarteProspect';
 import { lireFile, poserArret, poserGeste, refusDe, statutHttp, type FileDuJour, type Geste } from './api';
@@ -83,6 +84,12 @@ export function FileLinkedinPage() {
       <div role="status" aria-live="polite" className="text-sm text-slate-700 dark:text-slate-200">
         Restants aujourd’hui : {d.restants.jour} · cette semaine : {d.restants.semaine}
       </div>
+      {d.plafonds ? (
+        <p className="text-sm text-slate-600 dark:text-slate-300">
+          Plafonds : {d.plafonds.invitations_jour} invitations par jour, {d.plafonds.invitations_semaine} par semaine, {d.plafonds.messages_jour} messages par jour, {d.plafonds.notes_mois} notes par mois{d.plafonds.jours_ouvres_seulement ? ', jours ouvrés seulement' : ''}.
+        </p>
+      ) : null}
+      <AjouterProspect cle={CLE_FILE} />
       {bandeau !== null && (
         <div role="alert" className="rounded-lg border border-rose-300 bg-rose-50 p-3 text-sm text-rose-900 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-100">{bandeau}</div>
       )}

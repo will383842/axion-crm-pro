@@ -143,6 +143,11 @@ apf_arreter_horizon() {
   fi
 }
 
+# La vérification continue des sites, lancée par le planificateur, ne finit jamais seule : SIGTERM à ses seuls processus PHP
+# (pas au shell qui l'a lancée, qui doit encore jouer `schedule:finish`). Elle finit son lot ; sa demande reste active en base et
+# elle reprend après la mise en ligne. Par `/proc` : sans dépendre des outils de l'image. Sort en succès même sans passage.
+APF_ARRET_PASSAGE='for d in /proc/[0-9]*; do a=$(tr "\0" "\n" < "$d/cmdline" 2>/dev/null | head -n 1); case "${a##*/}" in php*) tr "\0" " " < "$d/cmdline" 2>/dev/null | grep -q verification-continue-reprendre && kill -TERM "${d#/proc/}" 2>/dev/null ;; esac; done; true'
+
 # Processus du conteneur, hors PID 1 et hors processus déjà finis (Z : le PID 1 gelé ne les ramasse plus).
 apf_taches() {
   local pid
@@ -163,6 +168,7 @@ apf_arreter_planificateur() {
   apf_a_arreter Planificateur "$1" || { [ $? = 1 ]; return; }
   APF_PLANIFICATEUR_GELE="$(apf_id "$1")" || { apf_muet Planificateur; return 1; }
   apf_docker "$APF_GESTE_MAX" kill -s STOP "$1" || echo "::warning::Planificateur : gel impossible, attente d'un moment sans tâche"
+  apf_docker "$APF_GESTE_MAX" exec "$1" sh -c "$APF_ARRET_PASSAGE" || true
   while reste="$(apf_taches "$1")"; [ "$reste" != 0 ] && apf_tourne "$1"; do
     if [ $((SECONDS - debut)) -ge "$APF_PLANIFICATEUR_MAX" ]; then
       echo "::warning::Planificateur : délai de ${APF_PLANIFICATEUR_MAX} s dépassé, processus coupés : ${reste}"

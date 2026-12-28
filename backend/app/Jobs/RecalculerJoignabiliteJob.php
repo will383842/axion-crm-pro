@@ -81,9 +81,9 @@ class RecalculerJoignabiliteJob implements ShouldBeEncrypted, ShouldQueue
      * Dernier essai perdu, y compris une tâche tuée net (délai, mémoire) que le `catch` de `handle()` ne voit pas :
      * les fiches connues se ferment, et le journal dit quoi relancer. Pas de nouvel envoi en file : la commande suffit.
      */
-    public function failed(Throwable $e): void
+    public function failed(?Throwable $e = null): void
     {
-        Log::error('Joignabilité : recalcul abandonné, relancer crm:joignabilite:calculer', ['genre' => $this->genre, 'valeurs' => count($this->valeurs), 'exception' => $e::class]);
+        Log::error('Joignabilité : recalcul abandonné, relancer crm:joignabilite:calculer', ['genre' => $this->genre, 'valeurs' => count($this->valeurs), 'exception' => $e === null ? null : $e::class]);
         $ws = $this->espaceDuJob();
         if ($ws === null || ! in_array($this->genre, ['fiches', self::DEJA_TROUVEES], true)) {
             return;

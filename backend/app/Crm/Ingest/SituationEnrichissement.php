@@ -146,7 +146,7 @@ final class SituationEnrichissement
         $refus = [Propositions::ENTREPRISE => [], Propositions::PERSONNE => []];
         try {
             foreach ($entreprises as $e) {
-                if (ValeurOpposee::organisation($espace, $e->siren === null ? null : (string) $e->siren)) {
+                if (ValeurOpposee::organisation($espace, $e->siren)) {
                     $refus[Propositions::ENTREPRISE][(int) $e->id] = true;
                 }
             }

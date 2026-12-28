@@ -714,12 +714,12 @@ final class Propositions
      */
     private static function avecAbsorbees(string $workspaceId, int $entrepriseId): array
     {
-        return array_map(static fn (object $l): int => (int) $l->fiche, DB::select(
+        return array_values(array_map(static fn (object $l): int => (int) ((array) $l)['fiche'], DB::select(
             'WITH RECURSIVE ch(fiche) AS (SELECT ?::bigint
                 UNION SELECT ff.absorbee_id FROM fusions_fiches ff JOIN ch ON ff.garde_id = ch.fiche WHERE ff.workspace_id = ? AND ff.annulee_at IS NULL)
              SELECT fiche FROM ch',
             [$entrepriseId, $workspaceId],
-        ));
+        )));
     }
 
     /**

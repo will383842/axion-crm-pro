@@ -214,7 +214,7 @@ describe('Moteurs d’IA et serveurs relais', () => {
     await renderScreen(<LlmRouterPage />, { path: '/llm/router', handlers: [OWNER, USAGES] });
     expect(await screen.findByText('Poser des étiquettes')).toBeInTheDocument();
     expect(screen.getByText('Mistral → Anthropic')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('tab', { name: 'Consignes' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Versions des consignes' }));
     expect(texte()).not.toMatch(/Prompt|auto_tag|DSL/);
   });
 

@@ -31,24 +31,12 @@ describe('SantePage — Santé des envois', () => {
     expect(view.router.state.location.pathname).toBe('/envoi/domaines/dom-b');
   });
 
-  it('« Lancer un test » : envois fermés (palier 0), le refus 409 s’explique et rien n’est annoncé comme lancé', async () => {
-    const user = userEvent.setup();
-    await renderScreen(<SantePage />, { path: '/envoi/sante', handlers });
-    await screen.findByText('prospection-a.example');
-    await user.click(screen.getByRole('button', { name: 'Lancer un test' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/Envois fermés \(palier 0\)/);
-    expect(screen.queryByText(/Test lancé à/i)).toBeNull();
-  });
-
-  it('« Lancer un test » depuis l’écran vide : le refus s’affiche, le bouton n’est jamais muet', async () => {
-    const user = userEvent.setup();
-    const vide = [
-      http.get('*/envoi/sante', () => HttpResponse.json({ feu: 'gris', verifie_le: null, boites: [], domaines: [], serveurs: [], pauses: [], volume_jour: { envoyes: 0, possibles: 0 }, test_du_matin: { le: null, temoins_ok: 0, temoins_total: 0, etat: 'gris' }, temoins_par_fournisseur: [], envoyes_14_jours: [], alertes: 0 })),
-      http.post('*/envoi/sante/test', () => HttpResponse.json({ message: 'interne' }, { status: 500 })),
-    ];
-    await renderScreen(<SantePage />, { path: '/envoi/sante', handlers: [...vide, ...handlers] });
+  it('« Lancer un test » est grisé, avec sa raison, écran vide compris : le serveur le refuse toujours', async () => {
+    const vide = http.get('*/envoi/sante', () => HttpResponse.json({ feu: 'gris', verifie_le: null, boites: [], domaines: [], serveurs: [], pauses: [], volume_jour: { envoyes: 0, possibles: 0 }, test_du_matin: { le: null, temoins_ok: 0, temoins_total: 0, etat: 'gris' }, temoins_par_fournisseur: [], envoyes_14_jours: [], alertes: 0 }));
+    await renderScreen(<SantePage />, { path: '/envoi/sante', handlers: [vide, ...handlers] });
     await screen.findByText('Aucun envoi pour l’instant');
-    await user.click(screen.getByRole('button', { name: 'Lancer un test' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Le serveur a rencontré un problème.');
+    const bouton = screen.getByRole('button', { name: 'Lancer un test' });
+    expect(bouton).toBeDisabled();
+    expect(bouton).toHaveAccessibleDescription('Fermé pour l’instant : aucun message d’essai ne part.');
   });
 });

@@ -19,7 +19,7 @@ describe('D8 : page « Boîtes d’envoi »', () => {
     const ressources = [{ id: 'ip:a' }, { id: 'domaine:b' }];
     await renderScreen(<BoitesPage />, {
       path: '/envoi/boites',
-      handlers: [getJson('/envoi/compteurs', { plafond_jour: 7 }), getJson('/envoi/chauffe', { ressources }), ...infrastructure],
+      handlers: [getJson('/envoi/boites', { data: demoDb.boites.tous(), volume_jour: { possibles: 7, limite: 'plafond' } }), getJson('/envoi/chauffe', { ressources }), ...infrastructure],
     });
     await waitFor(() => expect(document.body).toHaveTextContent(/envoyés sur 7 possibles \(plafond du jour de l’espace\)/));
     await waitFor(() => expect(screen.getByText('IP et domaines · voir la chauffe').parentElement).toHaveTextContent('2'));

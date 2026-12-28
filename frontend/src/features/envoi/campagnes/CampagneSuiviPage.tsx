@@ -7,7 +7,7 @@
  */
 import { useState, type ReactNode } from 'react';
 import { Link, useParams } from '@tanstack/react-router';
-import { Card, EmptyState, KpiCard, PageHeader, QueryErrorState, RelecturePerdue, Skeleton, StatusPill, Tabs } from '@/components/ui';
+import { Card, EmptyState, KpiCard, PageHeader, QueryErrorState, RelecturePerdue, Skeleton, StatusPill, Tabs, TableScroll } from '@/components/ui';
 import { reponsePerdue } from '@/lib/api';
 import { useCampagne, useLiensCampagne, type FicheCampagne } from './api';
 import { BandeauEnvoiFerme } from './composants/BandeauEnvoiFerme';
@@ -235,11 +235,13 @@ function TestAB({ fiche }: { fiche: FicheCampagne }) {
   );
 }
 
+const GRILLE_MESSAGE = '180px 90px 90px 90px 110px';
+
 function ParMessage({ fiche }: { fiche: FicheCampagne }) {
   const total = fiche.sequence.length;
   if (fiche.tableaux_lus === false) return <NonLus quoi="Résultats par message" />;
   return (
-    <Card className="overflow-hidden">
+    <TableScroll template={GRILLE_MESSAGE} className="rounded-xl bg-white shadow-sm ring-1 ring-slate-200">
       <table className="w-full text-left text-sm">
         <caption className="sr-only">Résultats par message de la séquence</caption>
         <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
@@ -265,13 +267,13 @@ function ParMessage({ fiche }: { fiche: FicheCampagne }) {
           ))}
         </tbody>
       </table>
-    </Card>
+    </TableScroll>
   );
 }
 
 function ParBoite({ fiche }: { fiche: FicheCampagne }) {
   if (fiche.tableaux_lus === false) return <NonLus quoi="Résultats par boîte" />;
-  if (fiche.par_boite.length === 0) return <EmptyState title="Aucune boîte choisie" description="Choisissez les boîtes d’envoi avant de lancer la campagne." />;
+  if (fiche.par_boite.length === 0) return <EmptyState title="Aucune boîte choisie" description="L’envoi prendra une boîte active du premier domaine prêt. Les chiffres apparaîtront ici dès le premier départ." />;
   return (
     <Card className="overflow-x-auto">
       <table className="w-full text-left text-sm">

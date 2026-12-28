@@ -47,7 +47,7 @@ export function ConnexionCrmPage() {
         surTitre="Envoi"
         subtitle="Envoi se branche sur un CRM par un adaptateur ; le CRM Pro est le premier."
         actions={
-          <Button iconLeft={<RefreshCw className="h-4 w-4" aria-hidden />} loading={tester.isPending} className={CLASSE_BOUTON_MOBILE} onClick={() => tester.mutate()}>
+          <Button droit="gererEspace" iconLeft={<RefreshCw className="h-4 w-4" aria-hidden />} loading={tester.isPending} className={CLASSE_BOUTON_MOBILE} onClick={() => tester.mutate()}>
             Tester la connexion
           </Button>
         }

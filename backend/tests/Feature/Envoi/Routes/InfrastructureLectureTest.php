@@ -93,7 +93,7 @@ test('GET /envoi/domaines/{id} : fiche conforme, jamais celle d’un autre espac
         sansEcart(ContratOpenApiEnvoi::ecarts('infrastructure.yaml', 'ListeNoire', $l));
     }
     expect($j['listes_noires'])->toHaveCount(1)->and($j['listes_noires'][0]['present'])->toBeTrue()
-        ->and($j['dns'])->toBe([])->and($j['jours'])->toBe([])->and($j['expire_le'])->toBeNull();
+        ->and($j['dns'])->not->toBeEmpty()->and(array_unique(array_column($j['dns'], 'etat')))->toBe(['absent'])->and($j['dns_controle_le'])->toBeNull()->and($j['jours'])->toBe([])->and($j['expire_le'])->toBeNull();
     sansSecret($r->getContent());
     $this->actingAs($u)->getJson('/api/v1/envoi/domaines/' . $s['domaineAutre'])->assertNotFound();
     $this->actingAs($u)->getJson('/api/v1/envoi/domaines/pas-un-id')->assertNotFound();

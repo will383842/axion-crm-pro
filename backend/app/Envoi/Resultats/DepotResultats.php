@@ -24,7 +24,7 @@ final class DepotResultats
 
     private const ZERO = ['e' => 0, 'd' => 0, 'm' => 0, 'p' => 0, 'r' => 0, 'i' => 0, 's' => 0];
 
-    /** @var array<string, list<array{campagne: string, boite: ?string, etape: int, genre: string, jour: ?string, n: int}>> une lecture par espace et par requête */
+    /** @var array<string, list<array{campagne: string, boite: ?string, etape: int, genre: string, jour: ?string, parti: ?string, n: int}>> une lecture par espace et par requête */
     private array $faits = [];
 
     /** @return list<array<string, mixed>> lignes de résultat, une par groupe, bornes de jour incluses */
@@ -98,7 +98,13 @@ final class DepotResultats
             $n[$k] = (int) array_sum(array_column($lignes, $champ));
         }
 
-        return self::ligne('total', $n, 'Total');
+        // Taux de réponse : les réponses aux messages partis DANS la période, jamais celles reçues pour des messages plus anciens.
+        $reponses = 0;
+        foreach ($this->faits[$ws] ?? [] as $f) {
+            $reponses += $f['genre'] === 'reponse' && $f['parti'] !== null && $f['parti'] >= $du && $f['parti'] <= $au ? $f['n'] : 0;
+        }
+
+        return self::ligne('total', $n, 'Total') + ['taux_reponse' => $n['e'] === 0 ? null : min(100.0, round(100 * $reponses / $n['e'], 1))];
     }
 
     /** @return array<string, array{remis: int, rebonds: int, reponses: int}> par jour (Y-m-d) */

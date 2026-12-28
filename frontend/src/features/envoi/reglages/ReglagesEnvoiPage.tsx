@@ -11,6 +11,7 @@ import { useApercu, useModeAbsence, type ApercuReglages } from '@/features/envoi
 import { Annonce, Bloc, CLASSE_BOUTON_MOBILE, CLASSE_CHAMP, Etat, Etiquette, messageDErreur } from '@/features/envoi/conformite/composants/commun';
 import { AccesServeur } from './AccesServeur';
 import { IpEtDomaines } from './IpEtDomaines';
+import { NoteProprietaire } from '../composants/NoteProprietaire';
 import { OngletsReglages } from './OngletsReglages';
 
 function Entree({ to, icone, titre, detail }: { to: string; icone: ReactNode; titre: string; detail: string }) {
@@ -65,11 +66,11 @@ function ModeAbsence({ absence }: { absence: ApercuReglages['absence'] }) {
         <div><Etiquette htmlFor={`${id}-au`}>Au</Etiquette><input id={`${id}-au`} type="date" value={au} onChange={(e) => setAu(e.target.value)} className={CLASSE_CHAMP} /></div>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button variant="secondary" loading={enregistrer.isPending && cible === true} disabled={enregistrer.isPending} className={CLASSE_BOUTON_MOBILE} onClick={() => void appliquer(true)}>
+        <Button droit="gererEspace" variant="secondary" loading={enregistrer.isPending && cible === true} disabled={enregistrer.isPending} className={CLASSE_BOUTON_MOBILE} onClick={() => void appliquer(true)}>
           Activer le mode absence
         </Button>
         {absence.actif ? (
-          <Button variant="ghost" loading={enregistrer.isPending && cible === false} disabled={enregistrer.isPending} className={CLASSE_BOUTON_MOBILE} onClick={() => void appliquer(false)}>
+          <Button droit="gererEspace" variant="ghost" loading={enregistrer.isPending && cible === false} disabled={enregistrer.isPending} className={CLASSE_BOUTON_MOBILE} onClick={() => void appliquer(false)}>
             Désactiver
           </Button>
         ) : null}
@@ -85,13 +86,14 @@ export function ReglagesEnvoiPage() {
     <div>
       <PageHeader title="Réglages d’envoi" surTitre="Envoi" subtitle="Tout ce qui règle le produit Envoi, à part du CRM." />
       <OngletsReglages />
+      <NoteProprietaire />
       <Etat requete={requete} contexte="les réglages d’envoi">
         {(a) => (
           <div className="space-y-4">
             <ul className="grid gap-3 sm:grid-cols-2">
               <Entree to="/envoi/reglages/regles" icone={<Gauge className="h-5 w-5" />} titre="Règles de prudence et horaires" detail="Seuils, fenêtre d’envoi, jours ouvrés" />
               <Entree to="/envoi/reglages/identite" icone={<FileSignature className="h-5 w-5" />} titre="Identité de l’expéditeur" detail="Bloc d’information art. 14" />
-              <Entree to="/envoi/reglages/alertes" icone={<Bell className="h-5 w-5" />} titre="Alertes et avis" detail={`${a.regles_actives} règle(s) d’alerte active(s) ; console et e-mail`} />
+              <Entree to="/envoi/reglages/alertes" icone={<Bell className="h-5 w-5" />} titre="Alertes et avis" detail={`${a.regles_actives} ${a.regles_actives > 1 ? 'règles d’alerte actives' : 'règle d’alerte active'} ; console et e-mail`} />
               <Entree to="/envoi/desinscriptions" icone={<UserX className="h-5 w-5" />} titre="Désinscriptions" detail={`Registre et preuve : ${a.oppositions} oppositions`} />
               <Entree to="/envoi/reglages/connexion-crm" icone={<ClipboardList className="h-5 w-5" />} titre="Connexion au CRM" detail="Adaptateur, santé, ce qui passe" />
             </ul>

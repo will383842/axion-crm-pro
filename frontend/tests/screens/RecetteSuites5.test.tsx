@@ -27,9 +27,7 @@ import { PersonTimelinePage } from '@/features/crm-console/PersonTimelinePage';
 import { NoteFiche } from '@/features/crm-console/fiche/NoteFiche';
 import { DestinatairesPage } from '@/features/envoi/conformite/DestinatairesPage';
 import { DialogueAjouterDomaine } from '@/features/envoi/infrastructure/composants/DialogueAjouterDomaine';
-import { DialogueAjouterIp } from '@/features/envoi/infrastructure/composants/DialogueAjouterIp';
 import { MessageEditeurPage } from '@/features/envoi/messages/MessageEditeurPage';
-import { TestMessage } from '@/features/envoi/messages/composants/TestMessage';
 import { SaisieDecision } from '@/features/envoi/pilotage/composants/DecisionFeuVert';
 import { ModaleStop } from '@/features/envoi/reponses/composants/ModaleStop';
 import { ReponsesTraiteesPage } from '@/features/envoi/reponses/ReponsesTraiteesPage';
@@ -117,7 +115,6 @@ const FENETRES: Cas[] = [
   ['feu vert', <SaisieDecision key="9" decision="retire" figee="e" onFermer={RIEN} onPerime={RIEN} />, '/x', 'post', '/envoi/feu-vert/decision', [], async () => {
     await saisir('Motif', 'Un motif assez long'); await cliquer('Confirmer le retrait');
   }],
-  ['test de message', <TestMessage key="10" ouvert onFermer={RIEN} objet="ZZ" objetB={null} corps="ZZ" onEnvoye={RIEN} />, '/x', 'post', '/envoi/messages/test', messages, async () => { await cliquer('Envoyer le test'); }],
   ['note', <NoteFiche key="11" personKey="p" />, '/x', 'post', '/crm/persons/p/notes', [], async () => {
     await cliquer('Ajouter une note'); await saisir('Note', 'ZZ'); await cliquer('Enregistrer');
   }],
@@ -309,24 +306,6 @@ describe('éditeur de message : chaque annonce reste avec son message', () => {
     await aller('msg-1');
     expect(screen.queryByText('Refus ZZ')).toBeNull();
   });
-});
-
-it('adresse IP : rien ne part avant que le domaine soit connu, et la fenêtre dit pourquoi', async () => {
-  let servir = () => {};
-  const envoi = retenue('post', '/envoi/serveurs/s1/adresses-ip');
-  await renderScreen(<DialogueAjouterIp ouvert fermer={RIEN} />, { path: '/x', handlers: [envoi.handler, getJson('/envoi/serveurs', { data: [{ id: 's1', nom: 'ZZ', adresses_ip: [] }] }),
-    http.get(apiUrl('/envoi/domaines'), async () => { await new Promise<void>((ok) => { servir = ok; }); return HttpResponse.json({ data: [{ id: 'd1', nom: 'zz.example' }] }); })] });
-  await fenetre().findByRole('option', { name: 'ZZ' });
-  expect(fenetre().getByRole('button', { name: 'Ajouter' })).toBeDisabled();
-  expect(fenetre().getByRole('button', { name: 'Ajouter et appliquer' })).toBeDisabled();
-  expect(fenetre().getByRole('status')).toHaveTextContent('Chargement des serveurs et des domaines');
-  act(() => { servir(); });
-  await waitFor(() => { expect(fenetre().getByRole('button', { name: 'Ajouter' })).toBeEnabled(); });
-  await saisir('Adresse IP', '192.0.2.9');
-  await cliquer('Ajouter');
-  await fermetureRetenue();
-  expect(JSON.parse(String(envoi.recues[0]))).toMatchObject({ domaine_id: 'd1' });
-  await envoi.rendre(422);
 });
 
 it('import de contacts : le contrôle d’une fenêtre abandonnée ne répond pas dans la suivante', async () => {

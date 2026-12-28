@@ -121,7 +121,7 @@ export function EtapeValidation({
     }
   };
 
-  const depart = saisie.depart === 'immediat' ? 'Dès la validation' : saisie.jour !== '' ? `${dateLongue(saisie.jour)} · ${saisie.heure}` : '—';
+  const depart = saisie.depart === 'immediat' ? 'Au clic sur « Lancer »' : saisie.jour !== '' ? `${dateLongue(saisie.jour)} · ${saisie.heure}` : '—';
 
   return (
     <Bloc titre="Valider et programmer" mot="Étape 5 sur 5" etiquette="Étape 5">

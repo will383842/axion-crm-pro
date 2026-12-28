@@ -3,6 +3,7 @@
 namespace App\Envoi\Campagnes;
 
 use App\Envoi\Chauffe\DepotChauffe;
+use App\Envoi\Chauffe\PhrasePauses;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
 use DateTimeImmutable;
@@ -99,8 +100,9 @@ final class GestesCampagne
             if ($this->socle->toutArreter($ws)) {
                 throw CampagneRefusee::frein('frein_arret_general', 'Reprise impossible : l’arrêt général est armé pour cet espace.');
             }
-            if ($this->chauffe->pausesActives($ws, new DateTimeImmutable('now')) !== []) {
-                throw CampagneRefusee::frein('frein_pause_automatique', 'Reprise impossible : une pause automatique est active (frein de réputation ou de chauffe).');
+            $pauses = $this->chauffe->pausesActives($ws, new DateTimeImmutable('now'));
+            if ($pauses !== []) {
+                throw CampagneRefusee::frein('frein_pause_automatique', 'Reprise impossible : une pause automatique est active (frein de réputation ou de chauffe).' . PhrasePauses::decrire($pauses));
             }
             if ($this->depot->transitionner($ws, $id, 'en_cours', (int) $c->version, $auteur, $motif, $cle ?? "auto:{$motif}:{$id}:{$c->version}")) {
                 $this->relancerSequence($ws, (string) $c->sequence_id, 'campagne:' . $motif);

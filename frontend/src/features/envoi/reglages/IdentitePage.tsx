@@ -8,6 +8,7 @@ import { ShieldCheck, UserRound } from 'lucide-react';
 import { Button, PageHeader } from '@/components/ui';
 import { useEnregistrerIdentite, useIdentite, type Identite } from '@/features/envoi/conformite/composants/api';
 import { Annonce, Bloc, CLASSE_BOUTON_MOBILE, CLASSE_CHAMP, Etat, Etiquette, messageDErreur } from '@/features/envoi/conformite/composants/commun';
+import { NoteProprietaire } from '../composants/NoteProprietaire';
 import { OngletsReglages } from './OngletsReglages';
 import { LONGUEURS, manquantsIdentite, refusIdentite, texteArt14Propose } from './identite';
 
@@ -83,7 +84,7 @@ function Formulaire({ initiale }: { initiale: Identite }) {
         </ul>
       </Bloc>
       <div className="space-y-2 lg:col-span-2">
-        <Button loading={enregistrer.isPending} className={CLASSE_BOUTON_MOBILE} onClick={() => void valider()}>
+        <Button droit="gererEspace" loading={enregistrer.isPending} className={CLASSE_BOUTON_MOBILE} onClick={() => void valider()}>
           Enregistrer
         </Button>
         <Annonce message={message?.texte ?? null} ton={message?.ton ?? 'ok'} />
@@ -98,6 +99,7 @@ export function IdentitePage() {
     <div>
       <PageHeader title="Identité de l’expéditeur" surTitre="Envoi" subtitle="Ce qui figure sous chaque message." />
       <OngletsReglages />
+      <NoteProprietaire />
       <Etat requete={requete} contexte="l’identité de l’expéditeur">
         {(d) => <Formulaire initiale={d} />}
       </Etat>

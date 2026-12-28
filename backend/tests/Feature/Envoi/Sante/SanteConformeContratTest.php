@@ -102,9 +102,9 @@ test('espace sain, aucune pause : tout est calculé, feu vert, pauses vides', fu
     expect($j['feu'])->toBe('vert')->and($j['pauses'])->toBe([])
         ->and($j['serveurs'][0]['etat'])->toBe('vert')->and($j['verifie_le'])->toBeString()
         ->and($j['domaines'][0])->toMatchArray(['nom' => 'prospection.example', 'etat' => 'vert', 'boites' => 1, 'dmarc' => null])
-        ->and($j['boites'][0])->toMatchArray(['adresse' => 'a@prospection.example', 'etat' => 'vert', 'statut' => 'prete', 'quota_jour' => 20, 'envoyes_aujourdhui' => 4, 'taux_refus' => null, 'domaine_id' => $j['domaines'][0]['id']])
+        ->and($j['boites'][0])->toMatchArray(['adresse' => 'a@prospection.example', 'etat' => 'vert', 'statut' => 'prete', 'quota_jour' => 10, 'envoyes_aujourdhui' => 4, 'taux_refus' => null, 'domaine_id' => $j['domaines'][0]['id']])
         ->and($j['test_du_matin'])->toMatchArray(['temoins_ok' => 6, 'temoins_total' => 6, 'etat' => 'vert'])
-        ->and($j['volume_jour'])->toBe(['possibles' => 20, 'envoyes' => 4])
+        ->and($j['volume_jour'])->toBe(['possibles' => 10, 'envoyes' => 4]) // premier jour de chauffe : la porte applique 10, pas la limite de la fiche (20)
         ->and(array_sum(array_column($j['envoyes_14_jours'], 'envoyes')))->toBe(4);
     $gmail = collect($j['rythme_messageries'])->firstWhere('envoyes', 4);
     expect($gmail['etat'])->toBe('normal')->and($gmail['par_heure'])->toBeNull();

@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
  * message (étape) et son jour de Paris. Aucun frein ni aucune alerte ne le lit (`MesuresFreinCampagne` et `DepotChauffe` ont leur lecture).
  *
  * Genres : `envoye` et `refus_envoi` comptent des messages ; les autres comptent des personnes (une fois par inscription).
- * Un retour est porté par le dernier message parti avant lui.
+ * Un retour est porté par le dernier message parti avant lui ; `parti` est le jour de Paris où ce message est parti.
  */
 final class FaitsCampagnes
 {
@@ -44,21 +44,22 @@ final class FaitsCampagnes
         ),
         faits AS (
             SELECT r.cid, r.iid, r.genre, r.le,
-                COALESCE(max(m.etape) FILTER (WHERE m.maj_le <= r.le), max(m.etape), 1) AS etape
+                COALESCE(max(m.etape) FILTER (WHERE m.maj_le <= r.le), max(m.etape), 1) AS etape,
+                COALESCE(max(m.maj_le) FILTER (WHERE m.maj_le <= r.le), max(m.maj_le)) AS parti
             FROM retours r LEFT JOIN msg m ON m.iid = r.iid AND m.statut = 'envoye'
             GROUP BY r.cid, r.iid, r.genre, r.le
             UNION ALL
-            SELECT ins.cid, ins.id, CASE WHEN m.statut = 'envoye' THEN 'envoye' ELSE 'refus_envoi' END, m.maj_le, m.etape
+            SELECT ins.cid, ins.id, CASE WHEN m.statut = 'envoye' THEN 'envoye' ELSE 'refus_envoi' END, m.maj_le, m.etape, m.maj_le
             FROM msg m JOIN ins ON ins.id = m.iid WHERE m.statut IN ('envoye', 'refuse')
         )
-        SELECT x.cid, i.boite_id, x.etape, x.genre, (x.le AT TIME ZONE 'Europe/Paris')::date AS jour, count(*)::int AS n
+        SELECT x.cid, i.boite_id, x.etape, x.genre, (x.le AT TIME ZONE 'Europe/Paris')::date AS jour, (x.parti AT TIME ZONE 'Europe/Paris')::date AS parti, count(*)::int AS n
         FROM faits x JOIN envoi_inscriptions i ON i.workspace_id = :ws AND i.id = x.iid
-        GROUP BY 1, 2, 3, 4, 5
+        GROUP BY 1, 2, 3, 4, 5, 6
         SQL;
 
     /**
      * @param  list<string>  $campagnes
-     * @return list<array{campagne: string, boite: ?string, etape: int, genre: string, jour: ?string, n: int}>
+     * @return list<array{campagne: string, boite: ?string, etape: int, genre: string, jour: ?string, parti: ?string, n: int}>
      */
     public function lire(string $ws, array $campagnes): array
     {
@@ -69,14 +70,14 @@ final class FaitsCampagnes
 
         return array_map(static fn (\stdClass $l): array => [
             'campagne' => (string) $l->cid, 'boite' => $l->boite_id === null ? null : (string) $l->boite_id, 'etape' => (int) $l->etape,
-            'genre' => (string) $l->genre, 'jour' => $l->jour === null ? null : (string) $l->jour, 'n' => (int) $l->n,
+            'genre' => (string) $l->genre, 'jour' => $l->jour === null ? null : (string) $l->jour, 'parti' => $l->parti === null ? null : (string) $l->parti, 'n' => (int) $l->n,
         ], CompteursCampagne::lire($ws, ...CompteursCampagne::preparer($ws, $campagnes, $sql)));
     }
 
     /**
      * Les campagnes de l'espace qui ont une séquence.
      *
-     * @return list<array{campagne: string, boite: ?string, etape: int, genre: string, jour: ?string, n: int}>
+     * @return list<array{campagne: string, boite: ?string, etape: int, genre: string, jour: ?string, parti: ?string, n: int}>
      */
     public function deLEspace(string $ws): array
     {
@@ -88,7 +89,7 @@ final class FaitsCampagnes
     /**
      * Somme des faits par genre, pour chaque valeur de `$cle` ; les faits sans clé sont écartés.
      *
-     * @param  list<array{campagne: string, boite: ?string, etape: int, genre: string, jour: ?string, n: int}>  $faits
+     * @param  list<array{campagne: string, boite: ?string, etape: int, genre: string, jour: ?string, parti: ?string, n: int}>  $faits
      * @return array<string, array<string, int>>
      */
     public static function sommer(array $faits, string $cle): array

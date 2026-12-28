@@ -96,7 +96,7 @@ final class LectureMiseEnRoute
             return $this->etape('dns', 'Réglages DNS', 'a_faire', 'Le dernier contrôle DNS n’est pas prêt.', 'Corriger les réglages DNS.', $fiche);
         }
         if ($c === null || CarbonImmutable::parse((string) $c['controle_le'])->lessThan(CarbonImmutable::now()->subDays(self::FRAICHEUR_DNS_JOURS))) {
-            return $this->etape('dns', 'Réglages DNS', 'a_verifier', 'Aucun contrôle DNS récent.', 'Lancer un contrôle DNS.', $fiche);
+            return $this->etape('dns', 'Réglages DNS', 'a_verifier', 'Aucun contrôle DNS récent.', 'Le contrôle passe tout seul, chaque jour : relire son résultat sur la fiche du domaine.', $fiche);
         }
 
         return $this->etape('dns', 'Réglages DNS', 'pret', 'Le contrôle DNS est prêt.');
@@ -141,7 +141,7 @@ final class LectureMiseEnRoute
             return $this->etape('serveur', 'Serveur', 'pret', 'Le serveur d’envoi est branché.');
         }
 
-        return $this->etape('serveur', 'Serveur', 'a_faire', 'Ce domaine passe encore par le faux serveur.', 'Brancher le serveur d’envoi', ['Saisir le code', '/envoi/serveurs']);
+        return $this->etape('serveur', 'Serveur', 'a_faire', 'Ce domaine passe encore par le faux serveur.', 'Brancher le serveur d’envoi', ['Saisir l’accès', '/envoi/reglages']);
     }
 
     /** @return array<string, mixed> */
@@ -168,7 +168,7 @@ final class LectureMiseEnRoute
 
         return $ok
             ? $this->etape('test', 'Test', 'pret', 'Un essai à blanc réussi date de moins de 7 jours.')
-            : $this->etape('test', 'Test', 'a_verifier', 'Aucun essai à blanc réussi depuis moins de 7 jours.', 'Préparer l\'essai', ['Préparer l\'essai', '/envoi/sante/feu-vert']);
+            : $this->etape('test', 'Test', 'a_verifier', 'Aucun essai à blanc réussi depuis moins de 7 jours. Il se lance sur le serveur, par le responsable technique.', 'Demander l’essai au responsable technique.', ['Voir le feu vert', '/envoi/sante/feu-vert']);
     }
 
     /**

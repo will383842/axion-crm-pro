@@ -64,7 +64,8 @@ describe('D11 : un geste sans le droit est grisé avec la raison', () => {
   it('campagne : l’administrateur voit les gestes grisés, avec la raison ; le propriétaire les a actifs', async () => {
     await campagne(ADMINISTRATEUR, 'en_pause');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Reprendre' })).toBeDisabled());
-    for (const nom of ['Changer la date', 'Dupliquer', 'Terminer', 'Arrêter']) expect(screen.getByRole('button', { name: nom })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Changer la date' })).toBeNull(); // refusé par le serveur sur une campagne en pause
+    for (const nom of ['Dupliquer', 'Terminer', 'Arrêter']) expect(screen.getByRole('button', { name: nom })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Arrêter' })).toHaveAccessibleDescription(/propriétaire/);
     cleanup();
     await campagne(PROPRIETAIRE, 'en_pause');

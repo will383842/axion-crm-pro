@@ -14,12 +14,13 @@ async function monter() {
 describe('ResultatsPage — Résultats', () => {
   beforeEach(() => demoDb.reinitialiser());
 
-  it('affiche le titre, la période et les onglets par boîte, domaine et liste', async () => {
+  it('affiche le titre, la période et les onglets par boîte et par domaine, sans ceux que le serveur ne calcule pas', async () => {
     await monter();
     expect(await screen.findByRole('heading', { level: 1, name: 'Résultats' })).toBeVisible();
-    for (const nom of ['Par boîte', 'Par domaine', 'Par liste', 'Par message type']) {
+    for (const nom of ['Par boîte', 'Par domaine']) {
       expect(await screen.findByRole('tab', { name: nom })).toBeVisible();
     }
+    expect(screen.getAllByRole('tab')).toHaveLength(2);
   });
 
   it('liste les boîtes dans le premier onglet, et les domaines dans le second', async () => {
@@ -36,7 +37,7 @@ describe('ResultatsPage — Résultats', () => {
     const user = userEvent.setup();
     const { container } = await monter();
     await screen.findByRole('table', { name: 'Par boîte' });
-    for (const nom of ['Par boîte', 'Par domaine', 'Par liste', 'Par message type']) {
+    for (const nom of ['Par boîte', 'Par domaine']) {
       await user.click(screen.getByRole('tab', { name: nom }));
       const tableau = await screen.findByRole('table', { name: nom });
       for (const colonne of within(tableau).getAllByRole('columnheader')) {
@@ -70,7 +71,7 @@ describe('ResultatsPage — Résultats', () => {
     await monter();
     expect(await screen.findByRole('list', { name: 'Entonnoir' })).toBeVisible();
     // Les réponses sont rapportées à des messages, relances comprises : l'écran ne les présente pas comme une part de personnes.
-    expect(within(screen.getByRole('list', { name: 'Entonnoir' })).getByText(/ des messages envoyés, relances comprises$/)).toBeVisible();
+    expect(within(screen.getByRole('list', { name: 'Entonnoir' })).getByText(/ des messages envoyés sur la période$/)).toBeVisible();
     expect(screen.getAllByText(/période d’avant/i).length).toBeGreaterThan(0);
   });
 

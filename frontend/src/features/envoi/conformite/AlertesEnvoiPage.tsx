@@ -42,7 +42,7 @@ function CarteAlerte({ alerte }: { alerte: AlerteEnvoi }) {
             </Link>
           ) : null}
           {!alerte.close ? (
-            <Button size="sm" variant="secondary" iconLeft={<Check className="h-3.5 w-3.5" aria-hidden />} loading={regler.isPending} className={CLASSE_BOUTON_MOBILE} onClick={() => regler.mutate(alerte.id)}>
+            <Button droit="gererEspace" size="sm" variant="secondary" iconLeft={<Check className="h-3.5 w-3.5" aria-hidden />} loading={regler.isPending} className={CLASSE_BOUTON_MOBILE} onClick={() => regler.mutate(alerte.id)}>
               Marquer comme réglée
             </Button>
           ) : (
@@ -63,7 +63,7 @@ export function AlertesEnvoiPage() {
       <PageHeader
         title="Alertes d’envoi"
         surTitre="Envoi"
-        subtitle={`${ouvertes ?? '…'} alerte(s) en cours. Console et e-mail seulement.`}
+        subtitle={`${ouvertes ?? '…'} ${ouvertes !== undefined && ouvertes > 1 ? 'alertes' : 'alerte'} en cours. Console et e-mail seulement.`}
         actions={
           <Link to="/envoi/reglages/alertes" className="inline-flex h-9 items-center justify-center rounded-lg bg-produit px-4 text-sm font-medium text-white shadow-produit hover:bg-produit-fonce max-md:h-11">
             Régler les alertes

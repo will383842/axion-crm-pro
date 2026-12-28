@@ -34,7 +34,8 @@ class EnvoiCampagnesController extends ApiController
                 return $this->erreur('validation', 'Statut inconnu.', 422);
             }
             [$page, $parPage] = $this->pagination($request);
-            $recherche = is_string($request->query('recherche')) ? mb_substr(trim($request->query('recherche')), 0, 100) : null;
+            $q = $request->query('q') ?? $request->query('recherche'); // `q` : le nom du contrat, celui que l'écran envoie
+            $recherche = is_string($q) ? mb_substr(trim($q), 0, 100) : null;
 
             return response()->json(['maintenant' => CarbonImmutable::now()->toIso8601ZuluString()] + $lecture->liste($this->espace(), $statut, $recherche, $page, $parPage));
         });

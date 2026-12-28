@@ -129,6 +129,12 @@ export interface components {
             raison_refus_reprise: string | null;
         };
         SequenceResume: {
+            /** @description Campagne qui pilote la séquence ; nulle si elle n'en a pas. */
+            campagne?: {
+                id: components["schemas"]["Identifiant"];
+                nom: string;
+                statut: components["schemas"]["StatutCampagne"];
+            } | null;
             creee_le: components["schemas"]["Horodatage"];
             id: components["schemas"]["Identifiant"];
             inscriptions: components["schemas"]["InscriptionsSequence"];
@@ -139,6 +145,8 @@ export interface components {
             reservee_aux_temoins: boolean;
             statut: components["schemas"]["StatutSequence"];
         };
+        /** @enum {string} */
+        StatutCampagne: "brouillon" | "a_valider" | "programmee" | "en_cours" | "en_pause" | "terminee" | "arretee";
         /** @enum {string} */
         StatutSequence: "active" | "en_pause" | "terminee";
     };

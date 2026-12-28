@@ -414,11 +414,12 @@ describe('6. gestes de campagne : fermer pendant l’envoi ne cache plus un éch
     ['Mettre en pause', 'pause', 'Mettre en pause', false],
     ['Terminer', 'terminer', 'Terminer la campagne', false],
     ['Reprendre', 'reprise', 'Reprendre la campagne', true],
-    ['Changer la date', 'date', 'Reprogrammer', true],
+    ['Changer la date', 'date', 'Reprogrammer', 'programmee'],
     ['Dupliquer', 'dupliquer', 'Créer la copie (brouillon)', false],
-  ])('%s', async (ouvrir, chemin, confirmer, pause) => {
+  ])('%s', async (ouvrir, chemin, confirmer, etat) => {
     const envoi = retenue('post', `/envoi/campagnes/:id/${chemin}`);
-    const id = pause ? enPause() : campagneEnCours().id;
+    // Le serveur ne change la date que d'une campagne programmée.
+    const id = etat === 'programmee' ? demoDb.campagnes.tous().find((c) => c.statut === 'programmee')!.id : etat ? enPause() : campagneEnCours().id;
     await monter(<CampagneSuiviPage />, '/envoi/campagnes/$campagneId', [envoi.handler, ...campagnes], `/envoi/campagnes/${String(id)}`);
     await cliquer(ouvrir);
     await cliquerDedans(confirmer);

@@ -3,6 +3,7 @@
 namespace App\Envoi\Campagnes;
 
 use App\Envoi\Creation\DateDepart;
+use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
 use App\Envoi\JourEnvoi;
 use App\Envoi\Resultats\FaitsCampagnes;
@@ -73,7 +74,9 @@ final class LectureCampagnes
     }
 
     /**
-     * Une ligne par campagne dont la date prévue tombe dans la plage. `prevus` reste 0 : sans séquence, aucun destinataire.
+     * Une ligne par jour et par campagne. `envoyes` : messages partis ce jour-là (Paris). `prevus` : les mêmes, plus ceux dont l'échéance tombe ce
+     * jour-là ; une échéance dépassée part au plus tôt, donc aujourd'hui. Une campagne en pause n'a plus d'échéance prévue. `prevus` nul : départ
+     * daté, sans personne inscrite, donc sans nombre connu.
      *
      * @return list<array<string, mixed>>
      */
@@ -88,10 +91,64 @@ final class LectureCampagnes
             ->get(['id', 'nom', 'statut', 'envoi_prevu_le', 'saisie'])
             ->map(fn ($c) => ['le' => DateDepart::deCampagne($c), 'c' => $c])->filter(fn (array $l): bool => $l['le'] >= $debut && $l['le'] < $fin)
             ->sortBy([['le', 'asc'], ['c.id', 'asc']])
-            ->map(fn (array $l) => ['jour' => CarbonImmutable::instance($l['le'])->setTimezone(config('app.timezone'))->format('Y-m-d'), 'campagne_id' => $l['c']->id, 'nom' => $l['c']->nom, 'statut' => $l['c']->statut, 'prevus' => 0, 'envoyes' => 0])
+            ->map(fn (array $l) => ['jour' => CarbonImmutable::instance($l['le'])->setTimezone(config('app.timezone'))->format('Y-m-d'), 'campagne_id' => $l['c']->id, 'nom' => $l['c']->nom, 'statut' => $l['c']->statut, 'prevus' => null, 'envoyes' => 0])
             ->all());
+        $connus = [];
+        foreach ($this->messagesParJour($ws, $du, $au) as $m) {
+            $connus[$m['jour'] . '|' . $m['campagne_id']] = $m;
+        }
+        foreach ($lignes as $l) {
+            $connus[$l['jour'] . '|' . $l['campagne_id']] ??= $l;
+        }
+        ksort($connus, SORT_STRING);
 
-        return array_values($lignes);
+        return array_values($connus);
+    }
+
+    /** @return list<array{jour: string, campagne_id: string, nom: string, statut: string, prevus: int, envoyes: int}> */
+    private function messagesParJour(string $ws, CarbonImmutable $du, CarbonImmutable $au): array
+    {
+        $aujourdhui = JourEnvoi::de()->format('Y-m-d');
+        $lignes = CompteursCampagne::lire($ws, <<<'SQL'
+            WITH mouvements AS (
+                SELECT i.sequence_id, (m.maj_le AT TIME ZONE 'Europe/Paris')::date AS jour, 1 AS envoye
+                FROM envoi_messages m JOIN envoi_inscriptions i ON i.workspace_id = m.workspace_id AND i.id = m.inscription_id
+                WHERE m.workspace_id = ?::uuid AND m.statut = 'envoye'
+                UNION ALL
+                SELECT i.sequence_id, GREATEST((i.prochaine_echeance AT TIME ZONE 'Europe/Paris')::date, ?::date), 0
+                FROM envoi_inscriptions i JOIN envoi_campagnes a ON a.workspace_id = i.workspace_id AND a.sequence_id = i.sequence_id AND a.statut IN ('programmee', 'en_cours')
+                WHERE i.workspace_id = ?::uuid AND i.statut = 'active' AND i.prochaine_echeance IS NOT NULL
+            )
+            SELECT c.id, c.nom, c.statut, x.jour::text AS jour, count(*)::int AS prevus, sum(x.envoye)::int AS envoyes
+            FROM mouvements x JOIN envoi_campagnes c ON c.workspace_id = ?::uuid AND c.sequence_id = x.sequence_id
+            WHERE x.jour BETWEEN ?::date AND ?::date GROUP BY c.id, c.nom, c.statut, x.jour
+            SQL, [$ws, $aujourdhui, $ws, $ws, $du->format('Y-m-d'), $au->format('Y-m-d')]);
+
+        return array_map(static fn (\stdClass $l): array => ['jour' => (string) $l->jour, 'campagne_id' => (string) $l->id, 'nom' => (string) $l->nom,
+            'statut' => (string) $l->statut, 'prevus' => (int) $l->prevus, 'envoyes' => (int) $l->envoyes], $lignes);
+    }
+
+    /**
+     * Messages à l'adresse générale de cette campagne (forme `RepliCompteurs`) : personnes inscrites par ce repli, messages partis, réponses.
+     *
+     * @param  array<string, mixed>  $n  sortie de `CompteursCampagne`
+     * @return array{actif: bool, inscrits: int, envoyes: int, reponses: int, ecartes_plafond: int, plafond_jour: int}
+     */
+    private function repli(string $ws, ?string $sequence, array $n): array
+    {
+        $l = $sequence === null ? null : DB::selectOne(
+            "SELECT count(*) AS inscrits,
+                    COALESCE(sum((SELECT count(*) FROM envoi_messages m WHERE m.workspace_id = i.workspace_id AND m.inscription_id = i.id AND m.statut = 'envoye')), 0) AS envoyes,
+                    count(*) FILTER (WHERE EXISTS (SELECT 1 FROM envoi_inscriptions_evenements e WHERE e.workspace_id = i.workspace_id AND e.inscription_id = i.id AND e.evenement = 'reponse')) AS reponses
+               FROM envoi_inscriptions i WHERE i.workspace_id = ? AND i.sequence_id = ? AND i.repli_generique",
+            [$ws, $sequence],
+        );
+
+        return [
+            'actif' => RepliGenerique::ouvert($ws), 'inscrits' => (int) ($l->inscrits ?? 0), 'envoyes' => (int) ($l->envoyes ?? 0), 'reponses' => (int) ($l->reponses ?? 0),
+            'ecartes_plafond' => (int) ($n['preparation']['repli']['ecartes_plafond'] ?? 0),
+            'plafond_jour' => RepliGenerique::plafondJour($ws, app(DepotSocle::class)->plafondEspace($ws)),
+        ];
     }
 
     /** @return array<string, mixed> forme `lireCampagne` du contrat */
@@ -110,7 +167,7 @@ final class LectureCampagnes
                 'campagne' => self::exposer($c, $n, $blocage, $this->domaines($ws, [$c])[$c->id]),
                 'sequence' => $faits === null || $c->sequence_id === null ? [] : self::parMessage($faits, (string) $c->saisie),
                 'derniers_evenements' => [],
-                'compteurs' => self::compteurs($n),
+                'compteurs' => self::compteurs($n) + ['repli' => $this->repli($ws, $c->sequence_id === null ? null : (string) $c->sequence_id, $n)],
                 'preparation' => $n['preparation'],
                 // Faux : les trois tableaux sont vides parce que non lus, pas parce qu'ils sont à zéro.
                 'tableaux_lus' => $faits !== null,
@@ -126,7 +183,7 @@ final class LectureCampagnes
      * Les boîtes choisies, puis celles qui ont servi (la boîte d'une inscription est figée), d'après le calcul partagé avec l'écran
      * Résultats (`FaitsCampagnes`). Envois et refus à l'envoi : messages ; réponses, rebonds et plaintes : personnes.
      *
-     * @param  list<array{campagne: string, boite: ?string, etape: int, genre: string, jour: ?string, n: int}>  $faits
+     * @param  list<array{campagne: string, boite: ?string, etape: int, genre: string, jour: ?string, parti: ?string, n: int}>  $faits
      * @param  list<string>  $choisies
      * @return list<array{boite_id: string, adresse: string, envoyes: int, reponses: int, rebonds: int, plaintes: int, refus: int}>
      */
@@ -151,7 +208,7 @@ final class LectureCampagnes
     /**
      * Une ligne par message de la suite saisie.
      *
-     * @param  list<array{campagne: string, boite: ?string, etape: int, genre: string, jour: ?string, n: int}>  $faits
+     * @param  list<array{campagne: string, boite: ?string, etape: int, genre: string, jour: ?string, parti: ?string, n: int}>  $faits
      * @return list<array<string, int|string>>
      */
     private static function parMessage(array $faits, string $saisie): array
@@ -175,7 +232,7 @@ final class LectureCampagnes
     /**
      * Les messages partis chacun des sept derniers jours (Paris), zéros compris ; vide tant que rien n'est jamais parti.
      *
-     * @param  list<array{campagne: string, boite: ?string, etape: int, genre: string, jour: ?string, n: int}>  $faits
+     * @param  list<array{campagne: string, boite: ?string, etape: int, genre: string, jour: ?string, parti: ?string, n: int}>  $faits
      * @return list<array{jour: string, envoyes: int}>
      */
     private static function parJour(array $faits): array

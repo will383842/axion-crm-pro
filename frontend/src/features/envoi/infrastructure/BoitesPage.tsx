@@ -1,12 +1,11 @@
 /**
- * L8-F10 — « Boîtes d’envoi » : tuiles et plafond de 150 par jour. F3-B2 : le propriétaire
+ * L8-F10 — « Boîtes d’envoi » : tuiles et quota du jour de chacune. F3-B2 : le propriétaire
  * (`workspaces.manage`) seul voit « Ajouter une boîte » (code de confirmation, puis mot de passe).
  */
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Button, EmptyState, KpiCard } from '@/components/ui';
-import { useCompteursEnvoi } from '@/features/socle/EtatEnvois';
-import { PLAFOND_PAR_BOITE, useBoites, useChauffe, type Boite } from './composants/api';
+import { useBoites, useChauffe, type Boite, type ListeBoites } from './composants/api';
 import { AjoutBoite } from './composants/AjoutBoite';
 import { Entete } from './composants/Entete';
 import { Etats } from './composants/Etats';
@@ -23,18 +22,15 @@ function phrase(boites: Boite[]): string {
     [compte('ralentie'), compte('ralentie') > 1 ? 'ralenties' : 'ralentie'],
     [compte('en_chauffe'), 'en chauffe'],
     [compte('suspendue'), compte('suspendue') > 1 ? 'suspendues' : 'suspendue'],
+    [compte('inconnu'), 'à l’état inconnu'],
   ] as const;
   return morceaux.filter(([n]) => n > 0).map(([n, mot]) => `${n} ${mot}`).join(', ');
 }
 
-/** « Possibles » : boîtes suspendues exclues, bornées par le plafond de l'espace et le budget du jour. Compteurs illisibles : « — ». */
-function possibles(boites: Boite[], plafond: number | undefined, budget: number | undefined): string {
-  if (plafond === undefined) return '— possibles';
-  const quotas = boites.filter((b) => b.statut !== 'suspendue').reduce((n, b) => n + b.quota_jour, 0);
-  const total = Math.min(quotas, plafond, budget ?? Infinity);
-  const borne = total === quotas ? '' : budget === total && budget < plafond ? ' (budget du jour)' : ' (plafond du jour de l’espace)';
-  return `${nombre(total)} possibles${borne}`;
-}
+const BORNE = { boites: '', budget: ' (budget du jour)', plafond: ' (plafond du jour de l’espace)' } as const;
+
+/** « Possibles » : calculé par le serveur, le même nombre que dans Santé des envois. */
+const possibles = (v: ListeBoites['volume_jour']): string => (v === undefined ? '— possibles' : `${nombre(v.possibles)} ${v.possibles > 1 ? 'possibles' : 'possible'}${BORNE[v.limite]}`);
 
 function Tuile({ b }: { b: Boite }) {
   const ton = b.etat === 'ambre' ? 'warning' : b.etat === 'rouge' ? 'danger' : b.etat === 'vert' ? 'success' : 'info';
@@ -65,8 +61,6 @@ function Tuile({ b }: { b: Boite }) {
 
 export function BoitesPage() {
   const requete = useBoites();
-  // D8 : le plafond du jour de l'espace et le budget de la chauffe bornent ce que les boîtes peuvent envoyer ensemble.
-  const plafondJour = useCompteursEnvoi(true).data?.plafond_jour;
   // D8 : la chauffe se suit par IP et domaine, pas par boîte : le même compte que la page « Chauffe ».
   const chauffe = useChauffe();
   const droits = useDroitsBoites();
@@ -78,7 +72,7 @@ export function BoitesPage() {
     <div>
       <Entete
         title="Boîtes d’envoi"
-        phrase={requete.data && requete.data.length > 0 ? <><strong>{requete.data.length} boîte{requete.data.length > 1 ? 's' : ''}</strong> · {phrase(requete.data)}.</> : undefined}
+        phrase={requete.data && requete.data.data.length > 0 ? <><strong>{requete.data.data.length} boîte{requete.data.data.length > 1 ? 's' : ''}</strong> · {phrase(requete.data.data)}.</> : undefined}
         actions={ajouter}
       />
       <OngletsBoites />
@@ -89,10 +83,10 @@ export function BoitesPage() {
       <Etats
         requete={requete}
         contexte="les boîtes d’envoi"
-        estVide={(d) => d.length === 0}
+        estVide={(d) => d.data.length === 0}
         vide={<EmptyState title="Aucune boîte d’envoi" description="Le propriétaire de l’espace peut ajouter une boîte avec le bouton « Ajouter une boîte »." />}
       >
-        {(boites) => (
+        {({ data: boites, volume_jour }) => (
           <>
             <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
               <KpiCard label="Boîtes" value={boites.length} sublabel={`${new Set(boites.map((b) => b.domaine_id)).size} domaines`} tone="sky" />
@@ -101,7 +95,7 @@ export function BoitesPage() {
               <KpiCard label="En chauffe" value={chauffe.data ? chauffe.data.ressources.length : '—'} sublabel="IP et domaines · voir la chauffe" tone="sky" />
             </div>
             <p className="mb-3 text-xs text-slate-600">
-              Plafond : {PLAFOND_PAR_BOITE} envois par jour et par boîte. Aujourd’hui : {nombre(boites.reduce((n, b) => n + b.envoyes_aujourdhui, 0))} envoyés sur {possibles(boites, plafondJour, chauffe.data?.budget_du_jour)}.
+              Aujourd’hui : {nombre(boites.reduce((n, b) => n + b.envoyes_aujourdhui, 0))} envoyés sur {possibles(volume_jour)}.
             </p>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {boites.map((b) => <Tuile key={b.id} b={b} />)}

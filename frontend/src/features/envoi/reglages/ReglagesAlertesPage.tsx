@@ -8,10 +8,8 @@ import { Send } from 'lucide-react';
 import { Button, PageHeader } from '@/components/ui';
 import { useAlerteDeTest, useEnregistrerReglesAlertes, useReglesAlertes, type ReglagesAlertes } from '@/features/envoi/conformite/composants/api';
 import { Annonce, Bloc, CLASSE_BOUTON_MOBILE, CLASSE_CHAMP, Etat, Etiquette, messageDErreur } from '@/features/envoi/conformite/composants/commun';
+import { NoteProprietaire } from '../composants/NoteProprietaire';
 import { OngletsReglages } from './OngletsReglages';
-
-// Lu à l'appel (et non au chargement du module) pour que les tests puissent le simuler.
-const enDemo = () => import.meta.env.VITE_DEMO === '1';
 
 const CANAUX = [
   { cle: 'console', libelle: 'Console' },
@@ -36,7 +34,7 @@ function Formulaire({ initial }: { initial: ReglagesAlertes }) {
   async function valider() {
     setMessage(null);
     try {
-      await enregistrer.mutateAsync(brouillon);
+      await enregistrer.mutateAsync({ ...brouillon, seconde_adresse: null });
       setMessage({ texte: 'Réglages enregistrés.', ton: 'ok' });
     } catch (e) {
       setMessage({ texte: messageDErreur(e, 'L’enregistrement a échoué. Réessayez.'), ton: 'erreur' });
@@ -55,6 +53,7 @@ function Formulaire({ initial }: { initial: ReglagesAlertes }) {
 
   return (
     <div className="space-y-4">
+      <NoteProprietaire />
       <Bloc titre="Type × canal">
         <div className="overflow-x-auto">
           <table aria-label="Alertes : type et canal" className="w-full text-left text-sm">
@@ -95,14 +94,8 @@ function Formulaire({ initial }: { initial: ReglagesAlertes }) {
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <Etiquette htmlFor={idAdresse}>Seconde adresse</Etiquette>
-            <input
-              id={idAdresse}
-              type="email"
-              value={brouillon.seconde_adresse ?? ''}
-              onChange={(e) => setBrouillon((b) => ({ ...b, seconde_adresse: e.target.value === '' ? null : e.target.value }))}
-              placeholder={enDemo() ? 'relais@example.test' : undefined}
-              className={CLASSE_CHAMP}
-            />
+            <input id={idAdresse} type="email" value="" readOnly disabled aria-describedby={`${idAdresse}-aide`} className={CLASSE_CHAMP} />
+            <p id={`${idAdresse}-aide`} className="mt-1 text-xs text-slate-600">Bientôt : elle demandera une confirmation par code, pas encore disponible.</p>
           </div>
           <p className="self-end text-sm text-slate-600">Les alertes de même type sont regroupées sur {brouillon.regroupement_minutes} minutes.</p>
         </div>
@@ -110,13 +103,13 @@ function Formulaire({ initial }: { initial: ReglagesAlertes }) {
 
       <Bloc titre="Alerte de test">
         <p className="mb-3 text-sm text-slate-600">Vérifiez que vous recevez bien les alertes : un message d’essai part dans la cloche et par e-mail.</p>
-        <Button variant="secondary" iconLeft={<Send className="h-4 w-4" aria-hidden />} loading={test.isPending} className={CLASSE_BOUTON_MOBILE} onClick={() => void essayer()}>
+        <Button droit="gererEspace" variant="secondary" iconLeft={<Send className="h-4 w-4" aria-hidden />} loading={test.isPending} className={CLASSE_BOUTON_MOBILE} onClick={() => void essayer()}>
           Envoyer une alerte de test
         </Button>
       </Bloc>
 
       <div>
-        <Button loading={enregistrer.isPending} className={CLASSE_BOUTON_MOBILE} onClick={() => void valider()}>
+        <Button droit="gererEspace" loading={enregistrer.isPending} className={CLASSE_BOUTON_MOBILE} onClick={() => void valider()}>
           Enregistrer
         </Button>
         <Annonce message={message?.texte ?? null} ton={message?.ton ?? 'ok'} />

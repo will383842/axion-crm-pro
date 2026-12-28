@@ -578,6 +578,15 @@ export interface operations {
                             /** @description Hors personnes déjà comptées en rebond dur. */
                             rebonds_mous: number;
                             refuses: number;
+                            /** @description Messages à l'adresse générale de l'entreprise. */
+                            repli?: {
+                                actif: boolean;
+                                ecartes_plafond: number;
+                                envoyes: number;
+                                inscrits: number;
+                                plafond_jour: number;
+                                reponses: number;
+                            };
                             /** @description Personnes ayant répondu (= ont_repondu). */
                             reponses: number;
                             taux_desinscription: number;
@@ -968,7 +977,8 @@ export interface operations {
                             /** Format: date */
                             jour: string;
                             nom: string;
-                            prevus: number;
+                            /** @description Messages partis ou à partir ce jour-là ; nul tant que personne n'est inscrit (départ daté, nombre inconnu). */
+                            prevus: number | null;
                             statut: components["schemas"]["StatutCampagne"];
                         }[];
                         /** Format: date */

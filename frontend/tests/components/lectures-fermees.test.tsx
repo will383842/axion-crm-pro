@@ -59,7 +59,7 @@ describe('R2 — origines', () => {
     const e = espion(ORIGINES, 404);
     const a = espion('/crm/origines/apercu', 404);
     await renderScreen(<><HistoriqueOrigines personneId="2" integre /><OriginesPage /></>, { handlers: [features({ origines: false }), e.handler, a.handler] });
-    expect(await screen.findByText(/Cet écran n’est pas disponible/)).toBeVisible();
+    expect(await screen.findByText('Cette fonction est éteinte')).toBeVisible();
     expect([...e.appels, ...a.appels]).toEqual([]);
   });
 

@@ -17,6 +17,7 @@ import { MediaDetailPage } from '@/features/media/MediaDetailPage';
 import { ProspectFichePage } from '@/features/prospects-apporteurs/ProspectFichePage';
 import { api, messageApiLisible } from '@/lib/api';
 import { renderScreen } from '../helpers/renderScreen';
+import { repondreDansLaFenetre } from '../helpers/questions';
 import { apiUrl, getJson, http, HttpResponse } from '../msw/handlers';
 import { server } from '../msw/server';
 
@@ -130,7 +131,6 @@ describe('listes de plus de 50 lignes', () => {
   });
 
   it('Liste manuelle : changer de page vide la sélection, retirer toute la dernière page ramène à la précédente', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     let total = 51;
     await renderScreen(<ListeManuelleDetailPage />, {
       path: '/listes/$listeId', url: '/listes/7', landingRoutes: ['/companies', '/companies/$companyId'],
@@ -146,8 +146,9 @@ describe('listes de plus de 50 lignes', () => {
     await userEvent.click(await screen.findByLabelText('Cocher ZZ PAGE 1'));
     await userEvent.click(screen.getByRole('button', { name: 'Suivante' }));
     await userEvent.click(await screen.findByLabelText('Cocher ZZ PAGE 2'));
-    expect(screen.getByText('1 cochée(s)')).toBeInTheDocument();
+    expect(screen.getByText('1 fiche cochée')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Retirer de la liste' }));
+    await repondreDansLaFenetre('Retirer');
     expect(await screen.findByText('ZZ PAGE 1')).toBeInTheDocument();
     expect(screen.queryByText(/Aucune fiche dans cette liste/)).toBeNull();
   });

@@ -51,6 +51,46 @@ test.describe('DM1-ACC — accueil de la démo', () => {
     await expect(page.getByRole('region', { name: /^Perdu/ }).getByText('Imprimerie du Lac')).toBeVisible();
   });
 
+  for (const [taille, width, height] of [['ordinateur', 1440, 900], ['téléphone', 390, 844]] as const) {
+    test(`${taille} : créer une affaire, corriger son montant, la gagner puis annuler`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await ouvrirDemo(page, '/affaires');
+      await page.getByRole('button', { name: 'Créer une affaire' }).click();
+      const creation = page.getByRole('dialog', { name: 'Créer une affaire' });
+      await creation.getByRole('combobox', { name: 'Entreprise' }).fill('Boulangerie des Tilleuls');
+      await creation.getByRole('option', { name: /Boulangerie des Tilleuls/ }).first().click();
+      await creation.getByLabel('Intitulé').fill('Contrat fictif');
+      await controleAxe(page);
+      await creation.getByRole('button', { name: 'Créer l’affaire' }).click();
+      await expect(creation).toHaveCount(0);
+
+      const carte = page.getByRole('listitem').filter({ hasText: 'Contrat fictif' });
+      await carte.getByRole('button', { name: /Modifier l’affaire/ }).click();
+      const fenetre = page.getByRole('dialog', { name: 'Modifier l’affaire' });
+      await fenetre.getByLabel('Montant estimé (€)').fill('4321');
+      await fenetre.getByRole('button', { name: 'Enregistrer' }).click();
+      await expect(carte).toContainText(/4\s321/);
+
+      await carte.getByRole('combobox').selectOption({ label: 'Gagné' });
+      await carte.getByRole('button', { name: /^Déplacer/ }).click();
+      await expect(page.getByRole('region', { name: /^Gagné/ }).getByText('Contrat fictif')).toBeVisible();
+      await page.getByRole('button', { name: 'Annuler', exact: true }).click();
+      await expect(page.getByRole('region', { name: /^À contacter/ }).getByText('Contrat fictif')).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    });
+
+    test(`${taille} : l’accueil et « Mes tâches » donnent le même nombre, et un retard mène à sa tâche`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await ouvrirDemo(page, '/');
+      const phrase = await page.getByTestId('compteur-taches').innerText();
+      expect(phrase).toBe('5 tâches à faire aujourd’hui, dont 1 en retard');
+      await page.getByRole('list', { name: 'Ma journée' }).getByRole('link', { name: /En retard/ }).click();
+      await expect(page).toHaveURL(/\/taches#tache-/);
+      await expect(page.getByText(phrase)).toBeVisible();
+      await expect(page.getByRole('checkbox', { name: /Relancer la fédération/ })).toBeInViewport();
+    });
+  }
+
   test('la carte « Envoi aujourd’hui » suit l’offre', async ({ page }) => {
     await ouvrirDemo(page, '/', { offre: 'les-deux' });
     await expect(page.getByTestId('carte-envoi-aujourdhui')).toBeVisible();

@@ -223,8 +223,9 @@ const aTraiterRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: '/a-traiter',
   component: ATraiterPage,
-  validateSearch: (recherche: Record<string, unknown>): { onglet?: OngletATraiter } =>
-    recherche.onglet === undefined ? {} : { onglet: ongletDeLAdresse(recherche.onglet) },
+  // `personnes` : ancien onglet, que l'écran renvoie vers sa page.
+  validateSearch: (recherche: Record<string, unknown>): { onglet?: OngletATraiter | 'personnes' } =>
+    recherche.onglet === undefined ? {} : { onglet: recherche.onglet === 'personnes' ? 'personnes' : ongletDeLAdresse(recherche.onglet) },
 });
 // MC-07 — contacts transmis par les apporteurs (E-34) et leur journal (E-34b).
 const contactsAValiderRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/contacts-a-valider', component: ContactsAValiderPage });

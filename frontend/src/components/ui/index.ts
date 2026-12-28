@@ -19,6 +19,7 @@ export { StatusPill, mapStatusToTone, type StatusPillProps, type StatusTone } fr
 export { Tabs, type TabItem } from './Tabs';
 export { Spinner } from './Spinner';
 export { Tooltip } from './Tooltip';
+export { Confirmation } from './Confirmation';
 export { Modal, Drawer, type ModalProps } from './Modal';
 // D30-002 — le conteneur à défilement des tableaux « grille ». Sans lui, dix
 // écrans amputaient de 52 % à 68 % de chaque ligne sur téléphone.

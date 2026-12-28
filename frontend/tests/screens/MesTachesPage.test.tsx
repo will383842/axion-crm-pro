@@ -40,7 +40,7 @@ describe('MesTachesPage', () => {
     expect(within(groupe(/Aujourd.hui/)).getByText('Rappeler Paul Morin')).toBeVisible();
     expect(within(groupe(/Cette semaine/)).getByText('Rendez-vous Club de voile')).toBeVisible();
     // Le résumé de l'en-tête : 4 du jour + 1 en retard.
-    expect(screen.getByText(/5 tâches aujourd.hui, 1 en retard/)).toBeVisible();
+    expect(screen.getByText(/5 tâches à faire aujourd.hui, dont 1 en retard/)).toBeVisible();
   });
 
   it('une tâche venue d’une réponse porte son origine', async () => {

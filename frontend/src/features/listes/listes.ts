@@ -69,6 +69,9 @@ export interface BilanImport {
   ajout?: BilanAjout;
 }
 
+/** « 1 fiche », « 1 240 fiches ». */
+export const compte = (n: number, un: string, plusieurs: string): string => `${n.toLocaleString('fr-FR')} ${n > 1 ? plusieurs : un}`;
+
 export const MOTIFS_REJET: Record<string, string> = {
   introuvable: 'absente du CRM',
   format_inconnu: 'illisible (ni SIREN, ni identifiant, ni adresse)',

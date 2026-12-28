@@ -17,7 +17,6 @@ vi.mock('@/features/doublons/DoublonsPage', async () => {
   const { PageHeader } = await import('@/components/ui');
   return { DoublonsPage: () => (<><PageHeader title="Doublons à vérifier" /><p>[écran des doublons]</p></>) };
 });
-vi.mock('@/features/crm-console/PersonnesPage', () => ({ PersonnesPage: () => <p>[écran des personnes]</p> }));
 vi.mock('@/features/propositions/PropositionsPage', () => ({ PropositionsPage: () => <p>[écran des propositions]</p> }));
 vi.mock('@/features/rgpd/EffacementsDemandesPage', () => ({ EffacementsDemandesPage: () => <p>[écran des effacements]</p> }));
 vi.mock('@/features/crm-console/ArbitragePage', () => ({ ArbitragePage: () => <p>[écran du rattachement]</p> }));
@@ -40,11 +39,11 @@ async function monter(opts: { url?: string; handlers?: NonNullable<Parameters<ty
 }
 
 describe('À traiter — les cinq états', () => {
-  it('DONNÉES : cinq onglets, les chiffres du menu, et le total en toutes lettres', async () => {
+  it('DONNÉES : quatre onglets, les chiffres du menu, et le total en toutes lettres', async () => {
     await monter();
     const onglets = within(screen.getByRole('tablist'));
     expect(onglets.getAllByRole('tab').map((t) => t.textContent?.replace(/\d+$/, '').trim())).toEqual([
-      'Doublons', 'Personnes', 'Propositions', 'Effacements', 'Personnes à rattacher',
+      'Doublons', 'Propositions', 'Effacements', 'Personnes à rattacher',
     ]);
     await waitFor(() => expect(onglets.getByRole('tab', { name: /^Doublons\s*12$/ })).toBeInTheDocument());
     expect(onglets.getByRole('tab', { name: /^Personnes à rattacher\s*3$/ })).toBeInTheDocument();
@@ -59,7 +58,7 @@ describe('À traiter — les cinq états', () => {
     await monter({
       handlers: [http.get(apiUrl('/crm/a-traiter/compteurs'), () => new Promise(() => {})), getJson('/auth/me', OWNER)],
     });
-    expect(screen.getAllByRole('tab')).toHaveLength(5);
+    expect(screen.getAllByRole('tab')).toHaveLength(4);
     expect((await screen.findAllByText('Lecture des chiffres…')).length).toBeGreaterThan(0);
     for (const t of screen.getAllByRole('tab')) expect(t.textContent).not.toMatch(/\d/);
   });
@@ -189,13 +188,11 @@ describe('À traiter — les onglets', () => {
     expect(vue.router.state.location.search).toMatchObject({ onglet: 'arbitrage' });
     await userEvent.click(screen.getByRole('tab', { name: /Propositions/ }));
     expect(await screen.findByText('[écran des propositions]')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('tab', { name: /Personnes$/ }));
-    expect(await screen.findByText('[écran des personnes]')).toBeInTheDocument();
   });
 
   it('console fermée : l’écran s’ouvre, sans demander les chiffres', async () => {
     await monter({ console: 'closed', handlers: [getJson('/auth/me', OWNER)] });
-    expect(screen.getAllByRole('tab')).toHaveLength(5);
+    expect(screen.getAllByRole('tab')).toHaveLength(4);
     expect(screen.getByText(/console n’est pas ouverte/)).toBeInTheDocument();
   });
 });

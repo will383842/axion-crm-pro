@@ -100,6 +100,10 @@ const CATEGORIES_AFFICHEES: ReadonlyArray<{ key: TagCategory | 'candidate'; labe
 type ColorName = 'slate' | 'sky' | 'violet' | 'emerald' | 'amber' | 'rose' | 'indigo';
 const COLORS: ReadonlyArray<ColorName> = ['slate', 'sky', 'violet', 'emerald', 'amber', 'rose', 'indigo'];
 
+const NOM_COULEUR: Record<ColorName, string> = {
+  slate: 'Gris', sky: 'Bleu', violet: 'Violet', emerald: 'Vert', amber: 'Orange', rose: 'Rouge', indigo: 'Indigo',
+};
+
 // Tailwind ne peut pas générer des classes dynamiques `bg-${color}-100`, on mappe explicitement.
 const COLOR_PILL: Record<ColorName, string> = {
   slate:   'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
@@ -285,7 +289,7 @@ export function TagsManagerPage() {
 
       {/* KPIs */}
       <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <KpiCard tone="sky"     label="Total" value={<Chiffre valeur={totalEspace} enAttente={enAttente} />} sublabel="tous axes confondus" />
+        <KpiCard tone="sky"     label="Total" value={<Chiffre valeur={totalEspace} enAttente={enAttente} />} sublabel="toutes les étiquettes" />
         <KpiCard tone="emerald" label="Automatiques" value={<Chiffre valeur={parNature?.auto} enAttente={enAttente} />} sublabel="géographie, secteur, taille" />
         <KpiCard tone="violet"  label="Personnalisées" value={<Chiffre valeur={parNature?.manual} enAttente={enAttente} />} sublabel="créées à la main" />
         <KpiCard tone="amber"   label="Proposées par l’IA" value={<Chiffre valeur={parNature?.llm} enAttente={enAttente} />} sublabel="suggérées automatiquement" />
@@ -472,7 +476,7 @@ export function TagsManagerPage() {
                         checked ? 'ring-slate-900 dark:ring-white' : 'ring-transparent'
                       } ${COLOR_PILL[c]}`}
                     >
-                      {c}
+                      {NOM_COULEUR[c]}
                     </span>
                   </label>
                 );
@@ -541,6 +545,9 @@ function TagPill({
   avecCampagne: boolean;
 }) {
   const canEdit = tag.kind === 'manual';
+  // Le vivier de candidats n'est pas dans l'écran Entreprises : le lien y mènerait à une liste vide.
+  const dansEntreprises = (tag.category as string) !== 'candidate';
+  const versFiches = { to: '/companies', search: { tag: tag.slug } as never } as const;
   const { refuse } = useMesPermissions();
   return (
     <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs ${pillClass(tag.color)}`}>
@@ -548,10 +555,16 @@ function TagPill({
         <button type="button" onClick={onChoose} aria-pressed={choisie} className="font-medium underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 max-sm:min-h-11">
           {tag.name}
         </button>
+      ) : dansEntreprises ? (
+        <Link {...versFiches} className="font-medium underline-offset-2 hover:underline">{tag.name}</Link>
       ) : (
         <span className="font-medium">{tag.name}</span>
       )}
-      <span className="tabular-nums"><Chiffre valeur={tag.companies_count} enAttente className="w-5" /></span>
+      {canEdit && avecChoix && dansEntreprises ? (
+        <Link {...versFiches} aria-label={`Voir les fiches ${tag.name}`} className="tabular-nums underline-offset-2 hover:underline"><Chiffre valeur={tag.companies_count} enAttente className="w-5" /></Link>
+      ) : (
+        <span className="tabular-nums"><Chiffre valeur={tag.companies_count} enAttente className="w-5" /></span>
+      )}
       {canEdit && avecCampagne ? (
         <Link
           to="/envoi/campagnes/nouvelle"

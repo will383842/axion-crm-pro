@@ -54,8 +54,7 @@ export type CompteursATraiter = Record<'doublons' | 'a_rattacher', number | null
 export const CLES_A_TRAITER_CRM: ReadonlyArray<CleCompteur> = ['doublons', 'a_rattacher', 'propositions', 'taches_en_retard'];
 
 /**
- * V1-30 — les quatre files qui portent un chiffre dans l'écran « À traiter » (l'onglet « Personnes » est une
- * liste, il n'a pas de file). La pastille du menu en est la somme.
+ * V1-30 — les quatre files qui portent un chiffre dans l'écran « À traiter ». La pastille du menu en est la somme.
  */
 export const CLES_ONGLETS_A_TRAITER: ReadonlyArray<CleCompteur> = ['doublons', 'a_rattacher', 'propositions', 'demandes_rgpd'];
 

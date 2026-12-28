@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event';
 
 import { SecteursPage } from '@/features/reglages/SecteursPage';
 import { renderScreen } from '../helpers/renderScreen';
+import { repondreDansLaFenetre } from '../helpers/questions';
 import { apiUrl, getJson, getPending, getStatus, http, HttpResponse, recordPost } from '../msw/handlers';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
@@ -82,6 +83,7 @@ describe('Réglages > Secteurs', () => {
     await waitFor(() => expect(corps).toEqual([{ libelle: 'Construction' }]));
 
     await userEvent.click(await screen.findByRole('button', { name: 'Désactiver' }));
+    await repondreDansLaFenetre('Désactiver');
     await waitFor(() => expect(corps[1]).toEqual({ actif: false }));
     expect(urls).toEqual(['btp', 'btp']);
   });

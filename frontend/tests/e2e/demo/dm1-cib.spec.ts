@@ -51,15 +51,15 @@ test.describe('DM1-CIB — ciblage', () => {
 
   test('une liste : retirer une fiche, rechargement, la modification reste', async ({ page }) => {
     await ouvrirDemo(page, '/listes/1', { offre: 'crm' });
-    const sous = page.getByText(/organisation\(s\) · .* personne\(s\)/);
+    const sous = page.getByText(/entreprises? · .* personnes?/);
     await expect(sous).toBeVisible();
     const avant = await sous.innerText();
     await page.getByRole('checkbox').nth(1).check();
-    page.once('dialog', (d) => void d.accept());
     await page.getByRole('button', { name: 'Retirer de la liste' }).click();
-    await expect(page.getByText(/retirée\(s\) de la liste/)).toBeVisible();
+    await page.getByRole('dialog').getByRole('button', { name: 'Retirer' }).click();
+    await expect(page.getByText(/1 fiche retirée de la liste/)).toBeVisible();
     await page.reload();
-    await expect(page.getByText(/organisation\(s\) · .* personne\(s\)/)).not.toHaveText(avant);
+    await expect(page.getByText(/entreprises? · .* personnes?/)).not.toHaveText(avant);
   });
 
   for (const etat of ['vide', 'erreur', 'chargement'] as const) {

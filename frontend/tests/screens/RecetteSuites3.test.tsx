@@ -17,6 +17,7 @@ import { CampagnesPage } from '@/features/envoi/campagnes/CampagnesPage';
 import { ListeManuelleDetailPage } from '@/features/listes/ListeManuelleDetailPage';
 import { retenirListe } from '@/hooks/useEtatListe';
 import { renderScreen } from '../helpers/renderScreen';
+import { repondreDansLaFenetre } from '../helpers/questions';
 import { apiUrl, getJson, http, HttpResponse } from '../msw/handlers';
 
 vi.mock('@/features/socle/produits/useProduits', async (importOriginal) => ({ ...(await importOriginal<object>()), useProduitsVisibles: () => ({ crm: true, envoi: true }) }));
@@ -151,7 +152,6 @@ it('collectes : date prévue affichée ; un double clic sur « Reprendre » n’
 });
 
 it('liste manuelle : vider une page du milieu montre la suite, sans revenir à la page 1', async () => {
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
   let total = 101;
   const { router } = await renderScreen(<ListeManuelleDetailPage />, {
     path: '/listes/$listeId', url: '/listes/7?page=2', landingRoutes: ['/companies', '/companies/$companyId'],
@@ -164,6 +164,7 @@ it('liste manuelle : vider une page du milieu montre la suite, sans revenir à l
   });
   await userEvent.click(await screen.findByLabelText('Cocher ZZ LOT 2'));
   await userEvent.click(screen.getByRole('button', { name: 'Retirer de la liste' }));
+  await repondreDansLaFenetre('Retirer');
   expect(await screen.findByText('ZZ LOT 3')).toBeInTheDocument();
   expect(router.state.location.search).toEqual({ page: 2 });
 });

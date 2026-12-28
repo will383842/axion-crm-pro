@@ -35,9 +35,9 @@ class SecoursDoubleAuth
     public const REINSCRIPTION_S = 1800;
 
     /** Marque de session posée par la seule connexion par mot de passe (elle porte le compte). */
-    private const MARQUE_MOT_DE_PASSE = 'ouverte_par_mot_de_passe';
+    private const MARQUE_MOT_DE_PASSE = MarquesSession::MOT_DE_PASSE;
 
-    private const MARQUE_SECOURS = 'secours_double_auth';
+    private const MARQUE_SECOURS = MarquesSession::SECOURS;
 
     public function __construct(
         private readonly JournalActions $journal,
@@ -156,7 +156,7 @@ class SecoursDoubleAuth
         }));
 
         $request->session()->regenerate();
-        $request->session()->put('2fa_passed_at', now()->toIso8601String());
+        $request->session()->put(MarquesSession::SECOND_FACTEUR, now()->toIso8601String());
         $request->session()->put(self::MARQUE_SECOURS, [
             'compte' => (string) $user->getKey(),
             'jusqua' => now()->getTimestamp() + self::REINSCRIPTION_S,

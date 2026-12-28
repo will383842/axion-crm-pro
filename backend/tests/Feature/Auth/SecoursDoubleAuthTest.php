@@ -3,6 +3,8 @@
 /** Secours de connexion : le code envoyé ne vaut qu'après le mot de passe, une fois, et oblige à réinscrire un téléphone. Données fictives. */
 
 use App\Models\User;
+use App\Models\Workspace;
+use App\Services\Auth\CodeCourriel\AppareilsConfiance;
 use App\Services\Auth\ConfirmationForte;
 use App\Services\Auth\TwoFactorService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -176,4 +178,98 @@ it('hors secours, réinscrire exige toujours un code de confirmation', function 
     sdaSaisir($g->getCurrentOtp((string) $this->moi->totp_secret))->assertOk();
 
     test()->postJson('/api/v1/auth/2fa/setup')->assertForbidden()->assertJsonPath('error', 'confirmation_requise');
+});
+
+/** Inscrit un téléphone depuis la session courante. */
+function sdaInscrire(): void
+{
+    $reponse = sdaSuivre(test()->postJson('/api/v1/auth/2fa/setup')->assertOk());
+    $code = (new Google2FA)->getCurrentOtp((string) $reponse->json('secret'));
+    sdaSuivre(test()->postJson('/api/v1/auth/2fa/confirm', ['code' => $code])->assertOk());
+}
+
+function sdaLien(User $u): TestResponse
+{
+    $jeton = Str::random(64);
+    DB::table('magic_links')->insert([
+        'id' => (string) Str::uuid(), 'user_id' => $u->id, 'email' => $u->email,
+        'token_hash' => hash('sha256', $jeton), 'expires_at' => now()->addMinutes(10), 'created_at' => now(),
+    ]);
+
+    return sdaSuivre(test()->postJson('/api/v1/auth/magic-link/verify', ['token' => $jeton]));
+}
+
+it('le code servi ferme ce qui s\'est ouvert depuis l\'envoi, et garde la session du propriétaire', function () {
+    $code = sdaEnvoyer();
+    sdaConnexion($this->moi)->assertOk();
+    $autreSession = session()->all();
+    $this->moi->createToken('depuis-l-envoi');
+    app(AppareilsConfiance::class)->ajouter($this->moi, '192.0.2.1', 'navigateur');
+
+    $this->travel(5)->seconds();
+    sdaNouveauNavigateur();
+    sdaConnexion($this->moi)->assertOk();
+    sdaSaisir($code)->assertOk();
+    test()->getJson('/api/v1/auth/me')->assertOk();
+    sdaInscrire();
+    test()->getJson('/api/v1/auth/me')->assertOk()->assertJsonPath('reinscription_double_auth', false);
+    test()->getJson('/api/v1/contacts')->assertOk();
+
+    expect(DB::table('personal_access_tokens')->where('tokenable_id', $this->moi->id)->count())->toBe(0)
+        ->and(DB::table('appareils_confiance')->where('user_id', $this->moi->id)->whereNull('retire_le')->count())->toBe(0);
+    sdaNouveauNavigateur();
+    test()->withSession($autreSession);
+    test()->getJson('/api/v1/auth/me')->assertUnauthorized();
+});
+
+it('mot de passe : le second compte d\'une même session ne reprend aucune marque du premier', function () {
+    $second = secoursProprietaire($this->espace);
+    sdaConnexion($this->moi)->assertOk();
+    sdaSaisir((new Google2FA)->getCurrentOtp((string) $this->moi->totp_secret))->assertOk();
+
+    sdaConnexion($second)->assertOk();
+
+    test()->getJson('/api/v1/auth/me')->assertOk()->assertJsonPath('user.id', $second->id);
+    test()->getJson('/api/v1/contacts')->assertStatus(403)->assertJsonPath('error', 'two_factor_required');
+});
+
+it('lien : le second compte d\'une même session ne reprend aucune marque du premier', function () {
+    $second = secoursProprietaire($this->espace);
+    sdaConnexion($this->moi)->assertOk();
+    sdaSaisir((new Google2FA)->getCurrentOtp((string) $this->moi->totp_secret))->assertOk();
+
+    sdaLien($second)->assertOk();
+
+    test()->getJson('/api/v1/auth/me')->assertOk()->assertJsonPath('user.id', $second->id);
+    test()->getJson('/api/v1/contacts')->assertStatus(403)->assertJsonPath('error', 'two_factor_required');
+});
+
+it('ouverture par lien puis mot de passe d\'un autre compte : l\'ancien mot de passe est exigé', function () {
+    $second = secoursProprietaire($this->espace);
+    sdaLien($this->moi)->assertOk();
+    sdaSaisir((new Google2FA)->getCurrentOtp((string) $this->moi->totp_secret))->assertOk();
+
+    sdaConnexion($second)->assertOk();
+    sdaSaisir((new Google2FA)->getCurrentOtp((string) $second->totp_secret))->assertOk();
+
+    test()->getJson('/api/v1/auth/password/change')->assertOk()->assertJsonPath('mot_de_passe_actuel_requis', true);
+});
+
+it('la réinscription est écrite dans l\'espace principal, comme le code servi', function () {
+    $autre = Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'ws-autre', 'name' => 'Autre espace fictif', 'settings' => []]);
+    DB::table('user_workspaces')->insert([
+        'user_id' => $this->moi->id, 'workspace_id' => $autre->id, 'role_slug' => 'owner',
+        'invited_at' => now(), 'joined_at' => now(), 'revoked_at' => null,
+    ]);
+    $this->moi->forceFill(['current_workspace_id' => $autre->id])->save();
+    $code = sdaEnvoyer();
+    sdaConnexion($this->moi)->assertOk();
+    sdaSaisir($code)->assertOk();
+    sdaInscrire();
+
+    expect(DB::table('business_events')->whereIn('action', ['compte.double_auth.secours.utilise', 'compte.double_auth.secours.reinscrit'])
+        ->pluck('workspace_id', 'action')->all())->toBe([
+            'compte.double_auth.secours.utilise' => $this->espace->id,
+            'compte.double_auth.secours.reinscrit' => $this->espace->id,
+        ]);
 });

@@ -12,7 +12,9 @@
 #   docker push ghcr.io/will383842/axion-crm-pro-postgres:16-3.5-vector-partman
 # ============================================================================
 
-FROM postgis/postgis:16-3.5
+# Base figée par son empreinte : mêmes PostgreSQL (16.9) et PostGIS (3.5.2) à
+# chaque reconstruction. Changer cette ligne est un geste voulu.
+FROM postgis/postgis:16-3.5@sha256:94146ac37bc61e2322f88016056c5920729cb8c64c8542ed590af8fc2abdac07
 
 ARG PGVECTOR_VERSION=0.8.0
 ARG PG_PARTMAN_VERSION=5.1.0
@@ -20,7 +22,13 @@ ARG PG_PARTMAN_VERSION=5.1.0
 # Build deps + extensions installation
 USER root
 RUN set -eux; \
-    apt-get update; \
+    # Le dépôt PGDG de Debian 11 est passé sur l'archive. La clé `signed-by` de
+    # l'image de base reste : la signature du dépôt est contrôlée. \
+    sed -i 's#http://apt\.postgresql\.org/pub/repos/apt/*#https://apt-archive.postgresql.org/pub/repos/apt#' \
+        /etc/apt/sources.list.d/pgdg.list; \
+    grep -q 'signed-by=.*apt-archive\.postgresql\.org' /etc/apt/sources.list.d/pgdg.list; \
+    # Error-Mode=any : une signature refusée ou un dépôt absent arrête la construction. \
+    apt-get update -o APT::Update::Error-Mode=any; \
     apt-get install -y --no-install-recommends \
         build-essential \
         git \

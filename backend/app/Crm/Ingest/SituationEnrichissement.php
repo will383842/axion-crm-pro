@@ -151,12 +151,12 @@ final class SituationEnrichissement
                 }
             }
             if ($personnes !== []) {
-                $lignes = DB::table('contacts')->where('workspace_id', $espace)->whereIn('id', array_map(static fn (Contact $c): int => (int) $c->id, $personnes))
-                    ->get(['id', 'email', 'linkedin_url', DB::raw('(' . ValeurOpposee::CONTACT_REFUSE . ') AS refuse')]);
-                $statuts = (new StatutOpposition)->pourLignes($espace, $lignes->keyBy('id')->map(static fn (stdClass $c): array => ['email' => $c->email, 'siren' => null])->all());
+                $lignes = Contact::query()->withTrashed()->where('workspace_id', $espace)->whereIn('id', array_map(static fn (Contact $c): int => (int) $c->id, $personnes))
+                    ->select(['id', 'email', 'linkedin_url'])->selectRaw('(' . ValeurOpposee::CONTACT_REFUSE . ') AS refuse')->get();
+                $statuts = (new StatutOpposition)->pourLignes($espace, $lignes->keyBy('id')->map(static fn (Contact $c): array => ['email' => $c->email, 'siren' => null])->all());
                 $profils = (new StatutOpposition)->profilsOpposes($espace, array_values(array_filter($lignes->pluck('linkedin_url')->all(), static fn (?string $p): bool => $p !== null && LinkedinSlug::normalize($p) !== null)));
                 foreach ($lignes as $c) {
-                    if ($c->refuse || ($statuts[$c->id]['opposee'] ?? false) || ($c->linkedin_url !== null && ($profils[$c->linkedin_url] ?? false))) {
+                    if ($c->getAttribute('refuse') || ($statuts[$c->id]['opposee'] ?? false) || ($c->linkedin_url !== null && ($profils[$c->linkedin_url] ?? false))) {
                         $refus[Propositions::PERSONNE][(int) $c->id] = true;
                     }
                 }

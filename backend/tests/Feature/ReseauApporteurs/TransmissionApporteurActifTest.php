@@ -128,6 +128,15 @@ test('D9 apporteur actif : reçu comme avant, puis rejoué ; le statut est contr
     expect(DB::table('reseau_enrichissements')->count())->toBe(1)->and(taaEcarts())->toBe([]);
 });
 
+test('D9 sous l’isolation par espace (rôle applicatif) : l’apporteur actif est trouvé, l’inconnu est refusé et noté', function (string $statut, int $code, array $reponse, array $ecarts) {
+    taaApporteur($statut);
+    B::sousRls(fn () => taaAppel(taaCorps())->assertStatus($code)->assertExactJson($reponse));
+    expect(DB::table('reseau_enrichissements')->count())->toBe($statut === 'actif' ? 1 : 0)->and(taaEcarts())->toBe($ecarts);
+})->with([
+    'actif' => ['actif', 200, ['status' => 'queued'], []],
+    'inconnu' => ['inconnu', 422, ['erreur' => 'apporteur_inconnu'], ['reseau-apporteurs/' . B::APPORTEUR . '/fiche_introuvable/reference']],
+]);
+
 test('D9 canal fermé : 503 quel que soit l’apporteur, aucun écart noté', function (string $statut) {
     taaApporteur($statut);
     config(['crm.ingest.reseau_enrichissements_enabled' => false]);

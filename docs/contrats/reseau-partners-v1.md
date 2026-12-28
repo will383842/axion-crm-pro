@@ -364,6 +364,9 @@ Rien n'entre dans la file, rien n'est mémorisé, et le plafond n'est pas entam�
 refus définitifs** : la transmission serait perdue. Comme au § 5, le statut est contrôlé avant la relecture d'une réponse mémorisée : un
 renvoi peut recevoir 422 `apporteur_inactif` alors que le premier envoi a été traité. Les autres réponses sont au § 1.
 
+**Avant chaque renvoi**, le site vérifie que la personne ne s'est ni opposée ni fait effacer depuis ; sinon il abandonne la transmission et
+ne la renvoie jamais.
+
 ## 7. Événements sortants (CRM → site)
 
 Émis par `crm:flush-outbound`, si `CRM_OUTBOUND_ENABLED=true` **et** si l'adresse est posée. En-têtes `X-Crm-Timestamp` et

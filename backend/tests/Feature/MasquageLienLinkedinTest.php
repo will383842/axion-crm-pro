@@ -14,6 +14,7 @@ use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\Support\OriginesJeu;
 use Tests\TestCase;
@@ -252,7 +253,8 @@ test('listes, fiches et journaux qui rendent un texte ou un lien suivent la meme
 
 test('annuler ou relancer un passage repond selon la meme regle', function () {
     $lien = 'https://www.linkedin.com/in/zz-mll-geste';
-    $passage = fn (string $statut): int => (int) DB::table('scraper_runs')->insertGetId(['workspace_id' => $this->ws, 'source' => 'zz', 'status' => $statut, 'error' => "Refus {$lien}", 'request_payload' => json_encode(['url' => $lien])]);
+    Queue::fake(); // seul un passage qu'une tâche sait refaire se relance
+    $passage = fn (string $statut): int => (int) DB::table('scraper_runs')->insertGetId(['workspace_id' => $this->ws, 'source' => 'insee', 'status' => $statut, 'error' => "Refus {$lien}", 'request_payload' => json_encode(['url' => $lien, 'type' => 'coverage_launch', 'department' => '69'])]);
     foreach (['operator' => true, 'viewer' => false] as $role => $voit) {
         $this->actingAs(mllCompte($this->ws, $role, 'scraping.run'));
         foreach ([$this->postJson('/api/v1/scraper-runs/' . $passage('pending') . '/cancel')->assertOk(), $this->postJson('/api/v1/scraper-runs/' . $passage('failed') . '/retry')->assertCreated()] as $r) {

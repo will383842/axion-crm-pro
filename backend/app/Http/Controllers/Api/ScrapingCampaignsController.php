@@ -44,6 +44,12 @@ class ScrapingCampaignsController extends ApiController
 {
     use VerrouOptimiste;
 
+    /** Fenêtre du rythme affiché. */
+    private const RYTHME_MINUTES = 10;
+
+    /** Entreprises traitées par un passage, écrites par `LaunchZoneScrapingJob` ; une valeur illisible compte pour rien. */
+    private const ENTREPRISES_DU_PASSAGE = "CASE WHEN jsonb_typeof(response_payload->'companies_processed') = 'number' THEN (response_payload->>'companies_processed')::numeric END";
+
     /**
      * @OA\Get(path="/campaigns", tags={"Campaigns"}, summary="Liste paginée des campagnes",
      *     security={{"sanctumCookie":{}}},
@@ -494,7 +500,7 @@ class ScrapingCampaignsController extends ApiController
 
         $perSource = [];
         $perZone = [];
-        $lastEvents = [];
+        $lastEvents = collect();
 
         try {
             if (Schema::hasTable('scraper_runs')) {
@@ -503,8 +509,9 @@ class ScrapingCampaignsController extends ApiController
                                  COUNT(*) AS total,
                                  COUNT(*) FILTER (WHERE status = 'running') AS running,
                                  COUNT(*) FILTER (WHERE status IN ('success','completed')) AS success,
+                                 COUNT(*) FILTER (WHERE status = 'partial') AS partial,
                                  COUNT(*) FILTER (WHERE status = 'failed') AS failed,
-                                 COUNT(DISTINCT company_id) FILTER (WHERE company_id IS NOT NULL) AS companies")
+                                 COUNT(DISTINCT company_id) + COALESCE(SUM(" . self::ENTREPRISES_DU_PASSAGE . '), 0)::bigint AS companies')
                     ->where('campaign_id', $campaign->id)
                     ->groupBy('source')
                     ->get();
@@ -514,11 +521,7 @@ class ScrapingCampaignsController extends ApiController
                     ->where('campaign_id', $campaign->id)
                     ->orderByDesc('id')
                     ->limit(30)
-                    ->get()
-                    // Lue hors modèle, la colonne JSON arrive en texte : l'écran attend un objet.
-                    ->each(static function (object $e): void {
-                        $e->request_payload = json_decode((string) $e->request_payload, true);
-                    });
+                    ->get();
             }
         } catch (\Throwable $e) {
             Log::warning('campaigns.stats failed', [
@@ -527,25 +530,33 @@ class ScrapingCampaignsController extends ApiController
             ]);
         }
 
-        // Rate live : companies créées dans les 60 dernières secondes (basé sur runs.finished_at)
-        $companiesLastMinute = 0;
+        // Entreprises traitées par minute, en moyenne sur les dernières minutes : un passage ne dit son compte qu'une fois fini.
+        $parMinute = 0.0;
         try {
             if (Schema::hasTable('scraper_runs')) {
-                $companiesLastMinute = (int) DB::table('scraper_runs')
+                $debut = max(now()->subMinutes(self::RYTHME_MINUTES), $campaign->started_at ?? now());
+                $traitees = (int) DB::table('scraper_runs')
                     ->where('campaign_id', $campaign->id)
-                    ->where('finished_at', '>=', now()->subMinute())
-                    ->count();
+                    ->where('finished_at', '>=', $debut)
+                    ->sum(DB::raw(self::ENTREPRISES_DU_PASSAGE));
+                $parMinute = round($traitees / max(1, $debut->diffInSeconds(now()) / 60), 1);
             }
         } catch (\Throwable) {
             // Best-effort
         }
 
+        // Masqué AVANT d'être décodé : le masquage lit une colonne JSON en texte, pas le tableau rangé dans une ligne lue hors modèle.
+        MasquageCoordonnees::masquerSiRequis($lastEvents);
+        $lastEvents->each(static function (\stdClass $e): void {
+            $e->request_payload = json_decode((string) $e->request_payload, true);
+        });
+
         return $this->ok([
             'campaign' => new ScrapingCampaignResource($campaign->fresh()),
             'per_source' => $perSource,
             'per_zone' => $perZone,
-            'last_events' => MasquageCoordonnees::masquerSiRequis($lastEvents),
-            'companies_per_minute' => $companiesLastMinute,
+            'last_events' => $lastEvents,
+            'companies_per_minute' => $parMinute,
         ]);
     }
 

@@ -171,6 +171,15 @@ final class EtapesCollecte
         return $codes;
     }
 
+    /**
+     * Pourquoi chaque collecte de la page ne peut pas partir. Seulement avant ou entre deux départs : une collecte en cours ou finie
+     * n'attend plus rien. Une petite lecture par collecte qui vise une région, aucune pour les autres.
+     */
+    public static function raisonAttendue(ScrapingCampaign $campaign): ?string
+    {
+        return in_array($campaign->status, ['draft', 'scheduled', 'paused', 'failed'], true) ? self::sansEtape($campaign) : null;
+    }
+
     /** @return Builder<ScraperRun> relevés des zones arrêtées par une pause et pas encore reparties ; un relevé plus récent de la même zone et de la même source l'emporte */
     public static function reportees(int $campaignId): Builder
     {
@@ -220,6 +229,7 @@ final class EtapesCollecte
                 $campaign->id,
                 $releve->source,
             );
+            $job->relance = (bool) ($demande['relance'] ?? false);
             $job->dejaTraitees = (int) ($releve->response_payload['reprendre_a'] ?? $releve->response_payload['companies_processed'] ?? 0);
             // `beforeCommit` : en file AVANT la validation de la prise, pour qu'un échec de mise en file l'annule.
             dispatch($job->pourEspace((string) $campaign->workspace_id)->auDepart($campaign->jetonDepart())->beforeCommit())

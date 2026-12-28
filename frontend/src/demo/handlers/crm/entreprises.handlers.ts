@@ -259,6 +259,28 @@ export const handlers: HttpHandler[] = [
     });
   }),
 
+  // Création à la main : les refus du serveur (SIREN, puis nom et ville). La démo garde ses fiches : elle n'en crée pas de nouvelle.
+  http.post(api('/companies'), async ({ request }) => {
+    await delai();
+    const d = (await request.json()) as { siren: string; denomination: string; city?: string; malgre_doublons?: boolean };
+    const vue = (e: { id: number; denomination: string; siren: string; postcode: string | null; city: string | null }) => ({ id: e.id, denomination: e.denomination, siren: e.siren, code_postal: e.postcode, ville: e.city });
+    const meme = demoDb.entreprises.filtrer((e) => e.siren.replace(/\s/g, '') === d.siren);
+    if (meme.length > 0) return HttpResponse.json({ error: 'siren_existant', message: 'Une fiche à ce SIREN existe déjà.', doublons: meme.map(vue) }, { status: 409 });
+    const homonymes = demoDb.entreprises.filtrer((e) => e.denomination.toLowerCase() === d.denomination.toLowerCase() && (!d.city || (e.city ?? '').toLowerCase() === d.city.toLowerCase()));
+    if (homonymes.length > 0 && d.malgre_doublons !== true) return HttpResponse.json({ error: 'doublons', message: 'Une entreprise porte déjà ce nom dans cette ville.', doublons: homonymes.map(vue) }, { status: 409 });
+    return erreur(422, 'demo', 'En démo, aucune entreprise n’est créée.');
+  }),
+
+  http.post(api('/companies/bulk-enrich'), async ({ request }) => {
+    await delai();
+    return HttpResponse.json({ queued: ((await request.json()) as { ids: number[] }).ids.length });
+  }),
+
+  http.post(api('/companies/:id/recompute-score'), async ({ params }) => {
+    await delai();
+    return HttpResponse.json({ id: Number(params['id']) });
+  }),
+
   http.post(api('/companies/:id/enrich'), async ({ params }) => {
     await delai();
     const e = demoDb.entreprises.trouver(String(params['id']));

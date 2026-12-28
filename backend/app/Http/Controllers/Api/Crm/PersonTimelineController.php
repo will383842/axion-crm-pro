@@ -7,6 +7,7 @@ use App\Crm\Fiche\CanauxContact;
 use App\Crm\Fiche\EnvoisContact;
 use App\Crm\Fiche\EtatProspection;
 use App\Crm\Ingest\DementiPresentation;
+use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Opposition\StatutTelephone;
 use App\Crm\Rgpd\MiseAEcart;
@@ -229,15 +230,18 @@ class PersonTimelineController extends ConsoleController
                 'email' => MasquageCoordonnees::requis() ? (string) MasquageCoordonnees::email($courriel) : (string) $courriel,
                 // L'écran ne renvoie pas une adresse masquée qu'on n'a pas retapée.
                 'email_masque' => MasquageCoordonnees::requis() && ($courriel ?? '') !== '',
+                'telephone' => MasquageCoordonnees::requis() ? (string) MasquageCoordonnees::telephone($modele->phone) : (string) $modele->phone,
+                'telephone_masque' => MasquageCoordonnees::requis() && ($modele->phone ?? '') !== '',
                 'fonction' => (string) ($modele->role ?? ''),
                 'organisation' => (string) ($c->denomination ?? ''),
                 'etape' => (string) ($c->lifecycle_stage ?? 'nouveau'),
-                'provenance' => (string) ($c->discovery_source ?? ''),
+                'provenance' => self::provenance($modele),
                 'retire_le' => $retire?->le,
                 'droit_ecrire' => match (true) {
                     $ecart !== null => ['verdict' => 'non', 'raison' => 'ecarte'],
                     $adresseFermee => ['verdict' => 'non', 'raison' => 'adresse_fermee'],
                     $oppose => ['verdict' => 'non', 'raison' => 'opposition'],
+                    is_string($c->siren) && NePasDemarcher::exclues($workspaceId, [trim($c->siren)]) !== [] => ['verdict' => 'non', 'raison' => 'ne_pas_demarcher'],
                     default => ['verdict' => 'prudence', 'raison' => 'verifier_avant_envoi'],
                 },
                 'envois' => array_slice($historique['envois'], 0, 5),
@@ -261,6 +265,24 @@ class PersonTimelineController extends ConsoleController
                 ),
             ];
         });
+    }
+
+    /**
+     * D'où vient la fiche. Ajoutée à la main, sa découverte vaut « console » : la provenance choisie, obligatoire, est dans `sources`
+     * (`console:salon`). La première : une fusion en ajoute d'autres ensuite.
+     */
+    private static function provenance(Contact $c): string
+    {
+        $origine = (string) ($c->discovery_source ?? '');
+        if ($origine === 'console') {
+            foreach ((array) $c->sources as $source) {
+                if (is_string($source) && str_starts_with($source, 'console:') && $source !== 'console:') {
+                    return substr($source, strlen('console:'));
+                }
+            }
+        }
+
+        return $origine;
     }
 
     /**

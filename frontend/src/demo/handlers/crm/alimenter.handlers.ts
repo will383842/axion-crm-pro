@@ -468,7 +468,7 @@ export const handlers: HttpHandler[] = [
     const famille = url.searchParams.get('relation_type');
     const q = normaliser(url.searchParams.get('q') ?? '');
     const liste = candidats()
-      .filtrer((c) => (famille === null || c.relation_type === famille) && (q === '' || normaliser(`${c.first_name ?? ''} ${c.last_name} ${c.email ?? ''}`).includes(q)))
+      .filtrer((c) => (famille === null || c.relation_type === famille) && (url.searchParams.get('lifecycle_stage') ?? c.lifecycle_stage) === c.lifecycle_stage && (q === '' || normaliser(`${c.first_name ?? ''} ${c.last_name} ${c.email ?? ''}`).includes(q)))
       .sort((a, b) => (b.derniere_interaction_at ?? '').localeCompare(a.derniere_interaction_at ?? '') || a.id - b.id);
     return HttpResponse.json({ data: liste.slice(0, 50), meta: { ...curseurVide, has_more: liste.length > 50 } });
   }),

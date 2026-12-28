@@ -44,25 +44,27 @@ export function libelleStatutSource(statut: string | null | undefined): string {
 /**
  * Derive a timeline from the company's `signals` object when no explicit
  * enrichment_runs is available. Falls back to a small set of well-known
- * sources (INSEE, BAN, France Travail, Mistral) when present.
+ * sources when present.
  */
 export function deriveTimelineFromSignals(signals?: Record<string, unknown> | null): TimelineStep[] {
   if (!signals || typeof signals !== 'object') return [];
-  const known: Array<{ key: string; label: string }> = [
-    { key: 'insee', label: 'INSEE Sirene' },
+  // Les clés RÉELLEMENT écrites par `WaterfallOrchestrator` ; les trois de Google Maps s'excluent l'une l'autre.
+  const known: Array<{ key: string; label: string; status?: string }> = [
+    { key: 'legal', label: 'Registre des entreprises (dirigeants)' },
+    { key: 'bodacc', label: 'Annonces légales (BODACC)' },
+    { key: 'google_places', label: 'Google Maps' },
+    { key: 'google_places_pending', label: 'Google Maps', status: 'pending' },
+    { key: 'google_places_skipped', label: 'Google Maps', status: 'skipped' },
     { key: 'ban', label: 'Base Adresse Nationale' },
-    { key: 'france_travail', label: 'France Travail' },
-    { key: 'mistral', label: 'IA Mistral (activité en clair)' },
-    { key: 'website', label: 'Lecture du site web' },
-    { key: 'linkedin', label: 'LinkedIn' },
+    { key: 'llm_classification', label: 'Classement de l’activité par IA' },
   ];
   const steps: TimelineStep[] = [];
   for (const k of known) {
     if (k.key in signals) {
       const raw = (signals as Record<string, unknown>)[k.key];
       const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
-      const status = obj && typeof obj.status === 'string' ? (obj.status as string) : raw ? 'success' : 'pending';
-      const at = obj && typeof obj.at === 'string' ? (obj.at as string) : null;
+      const status = obj && typeof obj.status === 'string' ? (obj.status as string) : (k.status ?? (raw ? 'success' : 'pending'));
+      const at = obj && typeof obj.at === 'string' ? obj.at : obj && typeof obj.enriched_at === 'string' ? obj.enriched_at : null;
       const detail = obj && typeof obj.detail === 'string' ? (obj.detail as string) : null;
       steps.push({ source: k.key, label: k.label, status, at, detail });
     }

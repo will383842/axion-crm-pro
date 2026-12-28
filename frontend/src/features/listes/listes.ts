@@ -207,3 +207,9 @@ export async function chargerTousLesMembres(listeId: number): Promise<{ membres:
   }
   return { membres: toutes, total };
 }
+
+/** Les segments qui empêchent de mettre une liste à la corbeille (409). */
+export function segmentsDuRefus(e: unknown): string[] {
+  const segments = (e as { response?: { data?: { audiences?: unknown } } }).response?.data?.audiences;
+  return Array.isArray(segments) ? segments.flatMap((s: unknown) => (typeof s === 'object' && s !== null && 'nom' in s && typeof s.nom === 'string' ? [`« ${s.nom} »`] : [])) : [];
+}

@@ -4,6 +4,7 @@ namespace App\Crm\Emails;
 
 use App\Crm\Opposition\FormesAdresse;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Une adresse CONSTRUITE à partir du nom d'une personne (`contacts.email_pattern`, écrit par `WaterfallOrchestrator`) n'a jamais été lue
@@ -54,6 +55,23 @@ final class AdresseConstruite
     public static function lue(Builder $contacts, string $email): void
     {
         $contacts->whereRaw('contacts.email = ?::citext', [trim($email)])->whereRaw(self::sql('contacts'))->update(['email_pattern' => null]);
+    }
+
+    /**
+     * Une adresse SAISIE À LA MAIN sur une fiche : ce qu'il faut écrire dans `email_pattern`. Si l'espace ne la connaît que construite, elle le
+     * reste sur la fiche qui la reçoit ; sans cela, la recopier suffirait à la faire passer pour lue, et elle partirait.
+     */
+    public static function motifDeSaisie(string $workspaceId, ?string $email): ?string
+    {
+        if ($email === null || trim($email) === '') {
+            return null;
+        }
+        $connue = DB::selectOne(
+            'SELECT 1 AS oui FROM contacts c WHERE c.workspace_id = ? AND c.deleted_at IS NULL AND c.email = ?::citext AND ' . self::jamaisLueSql('c') . ' LIMIT 1',
+            [$workspaceId, trim($email)],
+        );
+
+        return $connue === null ? null : trim($email);
     }
 
     /** @param  list<array<string, mixed>>  $occurrences  clé lue : jamais_lue */

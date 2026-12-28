@@ -55,6 +55,8 @@ import {
 import { ChoixEtiquette, type EtiquetteProposee } from "./components/ChoixEtiquette";
 import { FiltreEtiquette } from "./components/FiltreEtiquette";
 import { Pagination } from "./components/Pagination";
+import { CreerEntreprise } from "./CreerEntreprise";
+import { EnrichirLaSelection } from "./EnrichirLaSelection";
 import { FERMEES_INCLURE, FERMEES_SEULES } from "./fermees";
 import { AjouterAUneListe } from "@/features/listes/AjouterAUneListe";
 import { ExporterLaSelection } from "./export/ExporterLaSelection";
@@ -447,7 +449,7 @@ export function CompaniesListPage() {
           </>
         }
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               droit="exporter"
               variant="secondary"
@@ -458,6 +460,7 @@ export function CompaniesListPage() {
             >
               {exporting ? "Export…" : "Exporter"}
             </Button>
+            <CreerEntreprise />
             <Link
               to="/coverage"
               className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-gradient-to-b from-slate-900 to-slate-800 px-4 text-sm font-medium text-white shadow-sm hover:from-slate-800 hover:to-slate-700 dark:from-white dark:to-slate-100 dark:text-slate-900"
@@ -714,7 +717,7 @@ export function CompaniesListPage() {
                 maxLength={LONGUEUR_MAX_NAF}
                 onChange={(e) => setFilterAndReset({ naf: e.target.value })}
                 placeholder="68.31Z"
-                className="h-9 w-28 rounded-lg bg-white px-3 font-mono text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:ring-2 focus:ring-slate-300 focus:outline-none"
+                className="h-9 w-28 rounded-lg bg-white px-3 font-mono text-sm max-md:text-base text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:ring-2 focus:ring-slate-300 focus:outline-none"
               />
             </Champ>
             {/* Retrouver un SEGMENT constitué (campagne, import, sélection) :
@@ -732,7 +735,7 @@ export function CompaniesListPage() {
                 type="date"
                 value={filter.cree_apres}
                 onChange={(e) => setFilterAndReset({ cree_apres: e.target.value })}
-                className="h-9 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition focus:ring-2 focus:ring-slate-300 focus:outline-none"
+                className="h-9 rounded-lg bg-white px-3 text-sm max-md:text-base text-slate-900 ring-1 ring-slate-200 transition focus:ring-2 focus:ring-slate-300 focus:outline-none"
               />
             </Champ>
             <Champ label="Fiches créées avant le" htmlFor={`${idPanneau}-avant`}>
@@ -741,7 +744,7 @@ export function CompaniesListPage() {
                 type="date"
                 value={filter.cree_avant}
                 onChange={(e) => setFilterAndReset({ cree_avant: e.target.value })}
-                className="h-9 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition focus:ring-2 focus:ring-slate-300 focus:outline-none"
+                className="h-9 rounded-lg bg-white px-3 text-sm max-md:text-base text-slate-900 ring-1 ring-slate-200 transition focus:ring-2 focus:ring-slate-300 focus:outline-none"
               />
             </Champ>
           </div>
@@ -831,6 +834,7 @@ export function CompaniesListPage() {
               {/* DM1-ENT — un CSV des seules fiches cochées, seulement si le
                   serveur annonce `filter[ids]` : sinon l'export rendrait toute la liste. */}
               {exportSelectionAnnonce(data?.meta) ? <SiDroit droit="exporter"><ExporterLaSelection ids={[...selection]} /></SiDroit> : null}
+              <SiDroit droit="modifier"><EnrichirLaSelection ids={[...selection]} onLance={() => setSelection(new Set())} /></SiDroit>
               <Button size="sm" variant="ghost" onClick={() => setSelection(new Set())}>
                 Annuler la sélection
               </Button>
@@ -958,7 +962,7 @@ function FilterSelect({
         id={id}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="h-9 max-w-[16rem] rounded-lg bg-white px-2 pr-7 text-sm text-slate-900 ring-1 ring-slate-200 transition focus:ring-2 focus:ring-slate-300 focus:outline-none"
+        className="h-9 max-w-[16rem] rounded-lg bg-white px-2 pr-7 text-sm max-md:text-base text-slate-900 ring-1 ring-slate-200 transition focus:ring-2 focus:ring-slate-300 focus:outline-none"
       >
         {options.map((o) => (
           <option key={o.value} value={o.value}>

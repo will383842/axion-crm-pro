@@ -43,6 +43,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Eloquent\SoftDeletingScope;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -782,15 +783,30 @@ class CompaniesController extends ApiController
         $validated = $r->validate([
             'siren' => ['required', 'string', 'size:9', 'regex:/^\d{9}$/'],
             'denomination' => ['nullable', 'string', 'max:255'],
+            'city' => ['nullable', 'string', 'max:120'],
+            'postcode' => ['nullable', 'string', 'regex:/^\d{5}$/'],
             'discovery_source' => ['nullable', 'string', 'max:64'],
+            // L'écran a montré les fiches de même nom, la personne a choisi de créer quand même.
+            'malgre_doublons' => ['nullable', 'boolean'],
         ]);
         $workspaceId = app()->bound('workspace.id') ? app('workspace.id') : null;
-        $company = Company::create([
-            'workspace_id' => $workspaceId,
-            'siren' => $validated['siren'],
-            'denomination' => $validated['denomination'] ?? null,
-            'discovery_source' => $validated['discovery_source'] ?? 'manual',
-        ]);
+        $doublon = $this->doublonALaCreation(is_string($workspaceId) ? $workspaceId : null, $validated);
+        if ($doublon !== null) {
+            return $doublon;
+        }
+        try {
+            // Point de sauvegarde : deux créations au même instant, la seconde reçoit la fiche de la première.
+            $company = DB::transaction(static fn (): Company => Company::create([
+                'workspace_id' => $workspaceId,
+                'siren' => $validated['siren'],
+                'denomination' => $validated['denomination'] ?? null,
+                'city' => $validated['city'] ?? null,
+                'postcode' => $validated['postcode'] ?? null,
+                'discovery_source' => $validated['discovery_source'] ?? 'manual',
+            ]));
+        } catch (UniqueConstraintViolationException $e) {
+            return $this->doublonALaCreation(is_string($workspaceId) ? $workspaceId : null, $validated) ?? throw $e;
+        }
 
         // G41-006 : le total de la liste est mis en cache 60 s. Sans cet oubli,
         // l'operateur creerait une fiche, la verrait s'afficher, et le compteur
@@ -807,6 +823,42 @@ class CompaniesController extends ApiController
         // (role sur mesure : le referentiel seme n'en produit pas) ne doit pas
         // devenir la porte que `show()` vient de fermer.
         return $this->ok(MasquageCoordonnees::masquerSiRequis($company), 201);
+    }
+
+    /**
+     * Une fiche à ce SIREN (corbeille comprise : l'unicité la compte), ou de même nom dans la même ville : 409, rien n'est écrit. Le SIREN ne se
+     * force pas ; le nom, si (`malgre_doublons`). Une ville absente d'un côté ne prouve pas que ce sont deux entreprises.
+     *
+     * @param  array<string, mixed>  $d
+     */
+    private function doublonALaCreation(?string $workspaceId, array $d): ?JsonResponse
+    {
+        if ($workspaceId === null) {
+            return null;
+        }
+        $colonnes = ['id', 'denomination', 'siren', 'postcode', DB::raw('coalesce(city_name, city) AS ville'), DB::raw('deleted_at IS NOT NULL AS corbeille')];
+        $rendre = static fn (\stdClass $l): array => ['id' => (int) $l->id, 'denomination' => $l->denomination, 'siren' => $l->siren, 'code_postal' => $l->postcode, 'ville' => $l->ville];
+
+        /** @var \stdClass|null $meme */
+        $meme = DB::table('companies')->where('workspace_id', $workspaceId)->where('siren', $d['siren'])->first($colonnes);
+        if ($meme !== null) {
+            return response()->json($meme->corbeille
+                ? ['error' => 'siren_en_corbeille', 'message' => 'Une fiche à ce SIREN existe déjà, dans la corbeille : elle n’est pas recréée.']
+                : ['error' => 'siren_existant', 'message' => 'Une fiche à ce SIREN existe déjà.', 'doublons' => [$rendre($meme)]], 409);
+        }
+        $nom = trim((string) ($d['denomination'] ?? ''));
+        if ($nom === '' || ($d['malgre_doublons'] ?? false)) {
+            return null;
+        }
+        $ville = trim((string) ($d['city'] ?? ''));
+        $doublons = DB::table('companies')->where('workspace_id', $workspaceId)->whereNull('deleted_at')
+            ->whereRaw('denomination_normalized = normalize_name(?)', [$nom]) // égalité, servie par `idx_companies_denom_btree`
+            ->when($ville !== '', static fn ($q) => $q->whereRaw("(coalesce(city_name, city, '') = '' OR normalize_name(coalesce(city_name, city)) = normalize_name(?))", [$ville]))
+            ->orderBy('id')->limit(5)->get($colonnes);
+
+        return $doublons->isEmpty() ? null : response()->json([
+            'error' => 'doublons', 'message' => 'Une entreprise porte déjà ce nom dans cette ville.', 'doublons' => array_values($doublons->map($rendre)->all()),
+        ], 409);
     }
 
     /**

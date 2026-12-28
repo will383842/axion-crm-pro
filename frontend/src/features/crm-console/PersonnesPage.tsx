@@ -32,6 +32,7 @@ import { api, messageExport } from '@/lib/api';
 import { AfficherLaSuite } from '@/components/listes/AfficherLaSuite';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { useEtatListe } from '@/hooks/useEtatListe';
+import { CaseFermees } from '@/features/companies/CaseFermees';
 import { FERMEES_INCLURE } from '@/features/companies/fermees';
 import { useReseauxOrigine } from '@/features/envoi/creation/api';
 import { libelleReseau } from '@/features/origines/libelles';
@@ -50,7 +51,7 @@ import {
 type LignePersonne = PersonneRow & { reseaux?: string[] };
 
 const SELECT_CLS =
-  'h-11 rounded-lg bg-white px-3 text-xs text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
+  'h-11 rounded-lg bg-white px-3 text-xs max-md:text-base text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
 
 // Un `type` et non une `interface` : `useEtatListe` attend des textes indexés par leur nom.
 type Filtres = {
@@ -258,15 +259,7 @@ function PersonnesContent() {
                     </select>
                   </Champ>
                 )}
-                <label className="flex items-center gap-2 self-end pb-3 text-xs text-slate-700 dark:text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={filtres.fermees === FERMEES_INCLURE}
-                    onChange={(e) => filtrer({ fermees: e.target.checked ? FERMEES_INCLURE : '' })}
-                    className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
-                  />
-                  Inclure les fermées
-                </label>
+                <CaseFermees valeur={filtres.fermees} onChange={(v) => filtrer({ fermees: v })} />
               </>
             }
             right={

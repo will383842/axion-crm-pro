@@ -31,6 +31,7 @@ import {
   exporterMembres,
   messageServeur,
   retirerDeLaListe,
+  segmentsDuRefus,
   type BilanImport,
   type ListeManuelle,
   type MembreListe,
@@ -133,7 +134,10 @@ export function ListeManuelleDetailPage() {
       void qc.invalidateQueries({ queryKey: ['listes-manuelles'] });
       void navigate({ to: '/listes' });
     },
-    onError: (e) => toast.error(messageServeur(e) ?? 'Mise à la corbeille impossible.'),
+    onError: (e) => {
+      const noms = segmentsDuRefus(e);
+      toast.error(`${messageServeur(e) ?? 'Mise à la corbeille impossible.'}${noms.length > 0 ? ` (${noms.join(', ')})` : ''}`);
+    },
   });
 
   if (!lisible) {

@@ -35,6 +35,7 @@ import { CanauxFiche } from './fiche/CanauxFiche';
 import { ChronologieFiche } from './fiche/ChronologieFiche';
 import { EtatProspectionBadge } from './fiche/EtatProspectionBadge';
 import { NoteFiche } from './fiche/NoteFiche';
+import { ProvenancesTiers } from './fiche/ProvenancesTiers';
 import { ConsoleGate, ConsoleListSkeleton } from './ConsoleGate';
 import { LIFECYCLE_LABELS, type TimelineResponse, type TimelineSubject } from './types';
 
@@ -185,6 +186,7 @@ function PersonTimelineContent() {
           </Card>
 
           {data.fiche !== undefined && <PeutOnEcrire fiche={data.fiche} />}
+          {fiche !== undefined && !fermee && fiche.retire_le === null && moi.data?.roles?.includes('owner') === true ? <ProvenancesTiers contactId={fiche.contact_id} /> : null}
         </div>
 
         <div className="flex flex-col gap-4">
@@ -374,7 +376,7 @@ function BandeauCorbeille({ fiche, personKey }: { fiche: FicheDetail; personKey:
 type Fenetre = 'modifier' | 'retirer' | 'appel' | 'rappel' | null;
 
 const CLS_CONTROLE =
-  'h-11 w-full rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit md:h-9';
+  'h-11 w-full rounded-lg bg-white px-3 text-sm max-md:text-base text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit md:h-9';
 
 function ActionsFiche({ fiche, entreprise, personKey, relire }: { fiche: FicheDetail; entreprise: EntrepriseFiche | null; personKey: string; relire: () => Promise<FicheDetail | undefined> }) {
   const client = useQueryClient();
@@ -401,7 +403,11 @@ function ActionsFiche({ fiche, entreprise, personKey, relire }: { fiche: FicheDe
   const [email, setEmail] = useState(fiche.email);
   // L'adresse telle qu'elle a REMPLI le champ, et si elle était masquée : un masque non retapé n'est pas envoyé.
   const [emailLu, setEmailLu] = useState({ valeur: fiche.email, masque: fiche.email_masque === true });
-  const [fonction, setFonction] = useState(fiche.fonction);
+  // Le mot affiché, pas le code d'import : il ne part que s'il a été changé.
+  const [fonction, setFonction] = useState(libelleFonction(fiche.fonction));
+  const [numero, setNumero] = useState(fiche.telephone ?? '');
+  const [numeroLu, setNumeroLu] = useState(fiche.telephone ?? '');
+  const [fonctionLue, setFonctionLue] = useState(libelleFonction(fiche.fonction));
   // La version de ce qui a REMPLI le formulaire : une relecture pendant la saisie ne la change pas.
   const [version, setVersion] = useState(fiche.version);
   // Appel et rappel
@@ -414,7 +420,10 @@ function ActionsFiche({ fiche, entreprise, personKey, relire }: { fiche: FicheDe
     setNom(f.last_name);
     setEmail(f.email);
     setEmailLu({ valeur: f.email, masque: f.email_masque === true });
-    setFonction(f.fonction);
+    setFonction(libelleFonction(f.fonction));
+    setFonctionLue(libelleFonction(f.fonction));
+    setNumero(f.telephone ?? '');
+    setNumeroLu(f.telephone ?? '');
     setVersion(f.version);
   };
   const ouvrir = (f: Exclude<Fenetre, null>) => {
@@ -429,9 +438,10 @@ function ActionsFiche({ fiche, entreprise, personKey, relire }: { fiche: FicheDe
 
   const modifier = useMutation({
     mutationFn: async () =>
-      (await api.patch<{ data?: { person_key?: string | null } }>(`/crm/contacts/${fiche.contact_id}`, { first_name: prenom, last_name: nom, ...(emailLu.masque && email === emailLu.valeur ? {} : { email }), fonction }, enteteVersion(version))).data,
+      (await api.patch<{ data?: { person_key?: string | null }; etat_telephone?: string }>(`/crm/contacts/${fiche.contact_id}`, { first_name: prenom, last_name: nom, ...(emailLu.masque && email === emailLu.valeur ? {} : { email }), ...(fonction === fonctionLue ? {} : { fonction }), ...(numero === numeroLu ? {} : { phone: numero }) }, enteteVersion(version))).data,
     onSuccess: (rendu) => {
-      toast.success('Fiche enregistrée');
+      if (rendu.etat_telephone === 'oppose') toast.warning('Fiche enregistrée. Ce numéro ne doit pas être appelé.');
+      else toast.success('Fiche enregistrée');
       // t8 : la clé suit l'adresse e-mail ; rester sur l'ancienne afficherait « Aucune fiche ».
       const cle = rendu.data?.person_key;
       saisie.oublier();
@@ -483,7 +493,7 @@ function ActionsFiche({ fiche, entreprise, personKey, relire }: { fiche: FicheDe
   const saisie = useAvantDePerdre(
     fenetre === 'appel' ? compteRendu.trim() !== ''
       : fenetre === 'rappel' ? dateRappel !== '' || noteRappel.trim() !== ''
-        : fenetre === 'modifier' && (prenom !== fiche.first_name || nom !== fiche.last_name || email !== fiche.email || fonction !== fiche.fonction),
+        : fenetre === 'modifier' && (prenom !== fiche.first_name || nom !== fiche.last_name || email !== fiche.email || fonction !== libelleFonction(fiche.fonction) || numero !== (fiche.telephone ?? '')),
   );
   const retenue = useFermetureRetenue(modifier.isPending || retirer.isPending || appel.isPending || rappel.isPending, saisie.garder(fermer), modifier.isPaused || retirer.isPaused || appel.isPaused || rappel.isPaused);
 
@@ -539,6 +549,8 @@ function ActionsFiche({ fiche, entreprise, personKey, relire }: { fiche: FicheDe
           {emailLu.masque ? (
             <p className="text-xs text-slate-600 sm:col-span-2">Adresse masquée : laissée telle quelle, elle reste inchangée ; pour la corriger, saisissez-la en entier.</p>
           ) : null}
+          {fiche.telephone === undefined ? null : <ChampFiche label="Téléphone" valeur={numero} onChange={setNumero} type="tel" />}
+          {fiche.telephone_masque === true ? <p className="text-xs text-slate-600 sm:col-span-2">Numéro masqué : laissé tel quel, il reste inchangé ; pour le corriger, saisissez-le en entier.</p> : null}
           <ChampFiche label="Fonction" valeur={fonction} onChange={setFonction} />
           {entreprise !== null ? (
             <p className="text-sm text-slate-600 sm:col-span-2">
@@ -566,7 +578,7 @@ function ActionsFiche({ fiche, entreprise, personKey, relire }: { fiche: FicheDe
       <Modal open={fenetre === 'appel'} onClose={retenue.fermer} title="Noter un appel" footer={pied(() => appel.mutate(), appel.isPending, 'Enregistrer')}>
         <label className="flex flex-col gap-1 text-sm font-medium text-slate-700">
           Compte rendu
-          <textarea className="min-h-24 w-full rounded-lg bg-white p-3 text-sm text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit" value={compteRendu} onChange={(e) => setCompteRendu(e.target.value)} />
+          <textarea className="min-h-24 w-full rounded-lg bg-white p-3 text-sm max-md:text-base text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit" value={compteRendu} onChange={(e) => setCompteRendu(e.target.value)} />
         </label>
         <div className="mt-3">{alerte}</div>
       </Modal>

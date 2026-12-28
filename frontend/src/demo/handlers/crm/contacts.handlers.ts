@@ -143,6 +143,7 @@ export function listeHub(url: URL): HubCompany[] {
   return organisationsVisibles()
     .filter(({ orga }) => (temperature === 'tous' ? true : temperature === 'froids' ? FROIDS.has(orga.lifecycle_stage) : !FROIDS.has(orga.lifecycle_stage)))
     .filter(({ orga }) => type === null || orga.relation_type === type)
+    .filter(({ orga }) => (url.searchParams.get('lifecycle_stage') ?? orga.lifecycle_stage) === orga.lifecycle_stage)
     .filter(({ orga, contacts }) => {
       if (q === '') return true;
       const e = demoDb.entreprises.trouver(orga.id);
@@ -627,6 +628,9 @@ export const handlers: HttpHandler[] = [
     fiches().modifier(f.id, patch);
     return HttpResponse.json(reponseFiche(fiches().trouver(f.id)!));
   }),
+
+  // Aucun contact de la démo ne vient d'un tiers.
+  http.get(api('/crm/contacts/:id/provenances-tiers'), () => HttpResponse.json({ data: [], version_minimale: null })),
 
   http.post(api('/crm/contacts/:id/retirer'), async ({ params }) => {
     await delai();

@@ -204,6 +204,7 @@ export const RAISON_ECRIRE_LIBELLES: Record<string, string> = {
   adresse_fermee: 'Son adresse e-mail ne fonctionne pas (message revenu en erreur, ou adresse invalide).',
   ecarte: 'Cette personne a été mise à l’écart.',
   efface: 'Cette personne a été effacée.',
+  ne_pas_demarcher: 'Son entreprise est sur la liste « ne pas démarcher ».',
   verifier_avant_envoi: 'Aucune opposition connue par e-mail : à vérifier avant tout envoi.',
 };
 
@@ -217,6 +218,9 @@ export interface FicheDetail {
   email: string;
   /** `email` est masquée pour ce compte : elle ne repart pas telle quelle. */
   email_masque?: boolean;
+  /** Absent d'une ancienne API : le champ n'est alors pas proposé. */
+  telephone?: string;
+  telephone_masque?: boolean;
   fonction: string;
   organisation: string;
   etape: LifecycleStage;
@@ -265,8 +269,9 @@ export function messageServeur(err: unknown): string | null {
   return null;
 }
 
-/** Les erreurs de champ renvoyées par le serveur (`details`), à plat. */
+/** Les erreurs de champ renvoyées par le serveur, à plat. */
 export function erreursDeChamps(err: unknown): string[] {
-  const details = (err as { response?: { data?: { details?: Record<string, string[]> } } }).response?.data?.details;
-  return details === undefined ? [] : Object.values(details).flat();
+  // `errors` : la réponse de validation du serveur. `details` : celle du faux serveur de la démo.
+  const data = (err as { response?: { data?: { errors?: Record<string, string[]>; details?: Record<string, string[]> } } }).response?.data;
+  return Object.values(data?.errors ?? data?.details ?? {}).flat();
 }

@@ -3,6 +3,7 @@
  * distinctes, exclues par motif, écartées par le réglage, et un échantillon.
  * Les adresses arrivent déjà masquées pour un compte en lecture seule.
  */
+import { libelleFonction } from '@/features/contacts/ajout-rapide/types';
 import { compte } from '@/features/listes/listes';
 import { MOTIFS_EXCLUSION, RAISONS_REGLAGE, type ApercuDestinataires } from './destinataires';
 
@@ -62,7 +63,7 @@ export function ApercuDestinatairesCarte({ apercu }: { apercu: ApercuDestinatair
                 <span className="font-mono">{l.email ?? '—'}</span>{' '}
                 <span className="text-slate-500">
                   · {l.type === 'generique' ? 'générique' : 'nominative'}
-                  {l.fonction !== null && l.fonction !== '' ? ` · ${l.fonction}` : ''}
+                  {l.fonction !== null && l.fonction !== '' ? ` · ${libelleFonction(l.fonction)}` : ''}
                   {' · '}
                   {l.organisations.map((o) => o.nom).join(', ')}
                 </span>

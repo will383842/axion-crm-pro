@@ -21,6 +21,8 @@ import { api } from '@/lib/api';
 import { libelleFonction } from '@/features/contacts/ajout-rapide/types';
 import { refuserDegrade, relireSiBesoin, totalARelire, type MetaDatee } from '@/lib/lecture';
 import { Pagination } from '@/features/companies/components/Pagination';
+import { CaseFermees } from '@/features/companies/CaseFermees';
+import { FERMEES_INCLURE } from '@/features/companies/fermees';
 import { usePaysOptions } from '@/features/companies/pays';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { useAttente } from '@/hooks/useAttente';
@@ -69,7 +71,7 @@ interface ContactsResponse {
 const EMAIL_STATUS_OPTIONS: Array<{ value: string; label: string }> = [
   { value: '', label: 'Tous statuts e-mail' },
   { value: 'valid', label: 'Valide' },
-  { value: 'catchall', label: 'Catch-all' },
+  { value: 'catchall', label: 'Non vérifiable' },
   { value: 'unknown', label: 'Inconnu' },
   { value: 'invalid', label: 'Invalide' },
   { value: 'role', label: 'Rôle générique' },
@@ -94,7 +96,7 @@ function fullName(c: Contact) {
 function translateEmailStatus(status: string): string {
   const map: Record<string, string> = {
     valid: 'Valide',
-    catchall: 'Catch-all',
+    catchall: 'Non vérifiable',
     unknown: 'Inconnu',
     invalid: 'Invalide',
     role: 'Rôle générique',
@@ -122,18 +124,19 @@ const FILTRES_PERMIS = {
   statut_email: EMAIL_STATUS_OPTIONS.map((o) => o.value),
   prospection: PROSPECTION_STATUS_OPTIONS.map((o) => o.value),
   joignabilite: JOIGNABILITE_OPTIONS.map((o) => o.value),
+  fermees: ['', FERMEES_INCLURE],
 };
 
 const SELECT_CLS =
-  'h-9 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
+  'h-9 rounded-lg bg-white px-3 text-sm max-md:text-base text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
 
 export function ContactsListPage() {
   // La page et les filtres vivent dans l'adresse, comme sur Entreprises. Le nom cherché, lui, n'y va jamais (`prives`).
   const { etat, page, filtrer, allerPage } = useEtatListe(
-    { statut_email: '', pays: '', prospection: '', joignabilite: '', recherche: '' },
+    { statut_email: '', pays: '', prospection: '', joignabilite: '', fermees: '', recherche: '' },
     { permis: FILTRES_PERMIS, prives: ['recherche'] },
   );
-  const { statut_email: emailStatus, pays: country, prospection, joignabilite, recherche: search } = etat;
+  const { statut_email: emailStatus, pays: country, prospection, joignabilite, fermees, recherche: search } = etat;
   const optionsPaysListe = usePaysOptions(country);
   const idf = useId();
   // G42-010 — anti-rebond de 300 ms AVANT la requete.
@@ -149,7 +152,7 @@ export function ContactsListPage() {
   // (« seulement certains contacts »). Identifiants VISIBLES seulement.
   const [cochees, setCochees] = useState<Set<number>>(new Set());
 
-  const filtres = JSON.stringify([emailStatus, country, prospection, joignabilite, rechercheDifferee]);
+  const filtres = JSON.stringify([emailStatus, country, prospection, joignabilite, fermees, rechercheDifferee]);
   const { data, isLoading, isPlaceholderData, error, refetch } = useQuery<ContactsResponse>({
     queryKey: ['contacts', filtres, page],
     queryFn: async () => {
@@ -158,6 +161,7 @@ export function ContactsListPage() {
       if (country) params.set('filter[country_code]', country);
       if (prospection) params.set('filter[prospection_status]', prospection);
       if (joignabilite) params.set('filter[joignabilite]', joignabilite);
+      if (fermees) params.set('fermees', fermees);
       if (rechercheDifferee) params.set('filter[nom]', rechercheDifferee);
       const reponse = (await api.get<ContactsResponse>(`/contacts?${params}`)).data;
       // `degraded` : le serveur n'a pas pu lire. Sa liste vide est une panne, pas « aucun contact ».
@@ -212,7 +216,7 @@ export function ContactsListPage() {
                 value={emailStatus}
                 onChange={(e) => filtrer({ statut_email: e.target.value })}
                 id={`${idf}-email`}
-                className="h-9 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+                className="h-9 rounded-lg bg-white px-3 text-sm max-md:text-base text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
               >
                 {EMAIL_STATUS_OPTIONS.map((o) => (
                   <option key={o.value} value={o.value}>
@@ -269,6 +273,7 @@ export function ContactsListPage() {
                 ))}
               </select>
             </Champ>
+            <CaseFermees valeur={fermees} onChange={(v) => filtrer({ fermees: v })} />
           </>
         }
       />

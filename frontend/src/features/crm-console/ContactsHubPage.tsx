@@ -40,7 +40,10 @@ import { CorbeilleContacts } from '@/features/contacts/corbeille/CorbeilleContac
 import { ImportContacts } from '@/features/contacts/import/ImportContacts';
 import { TableContacts } from '@/features/contacts/TableContacts';
 import { exporterSelection } from '@/features/contacts/ajout-rapide/exporter';
+import { CaseFermees } from '@/features/companies/CaseFermees';
+import { FERMEES_INCLURE } from '@/features/companies/fermees';
 import {
+  LIFECYCLE_LABELS,
   RELATION_TYPES,
   RELATION_TYPE_LABELS,
   type CountsResponse,
@@ -53,7 +56,7 @@ import { useAttente } from '@/hooks/useAttente';
 import { relireSiBesoin, totalARelire } from '@/lib/lecture';
 
 const SELECT_CLS =
-  'h-9 rounded-lg bg-white px-3 text-xs text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
+  'h-9 rounded-lg bg-white px-3 text-xs max-md:text-base text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
 
 type TabId = 'tous' | RelationType;
 type Temperature = 'actifs' | 'froids' | 'tous';
@@ -117,12 +120,12 @@ function ContactsHubContent() {
   const { refuse } = useMesPermissions();
   const cochable = !(refuse('modifier') && refuse('exporter'));
   const { etat, page, filtrer, allerPage } = useEtatListe(
-    { type: 'tous', base: 'actifs', recherche: '', pays: '', prospection: '' },
-    { permis: { type: ['tous', ...RELATION_TYPES], base: TEMPERATURES.map((t) => t.id), prospection: PROSPECTION_STATUS_OPTIONS.map((o) => o.value) }, prives: ['recherche'] },
+    { type: 'tous', base: 'actifs', recherche: '', pays: '', prospection: '', etape: '', fermees: '' },
+    { permis: { etape: ['', ...Object.keys(LIFECYCLE_LABELS)], fermees: ['', FERMEES_INCLURE], type: ['tous', ...RELATION_TYPES], base: TEMPERATURES.map((t) => t.id), prospection: PROSPECTION_STATUS_OPTIONS.map((o) => o.value) }, prives: ['recherche'] },
   );
   const tab = etat.type as TabId;
   const temperature = etat.base as Temperature;
-  const { recherche: search, pays: country, prospection } = etat;
+  const { recherche: search, pays: country, prospection, etape, fermees } = etat;
   // G42-010 — anti-rebond de 300 ms AVANT la requete.
   //
   // Mesure du 2026-08-20 sur `/companies`, meme cablage (voir
@@ -184,7 +187,7 @@ function ContactsHubContent() {
 
   // Le serveur rend 50 fiches et un curseur : sans la suite, la 51e fiche était inatteignable.
   const list = useInfiniteQuery({
-    queryKey: ['crm', 'contacts-hub', tab, temperature, rechercheDifferee, country, prospection],
+    queryKey: ['crm', 'contacts-hub', tab, temperature, rechercheDifferee, country, prospection, etape, fermees],
     initialPageParam: '',
     getNextPageParam: (page: CursorResponse<HubCompany>) => page.meta.next_cursor ?? undefined,
     queryFn: async ({ signal, pageParam }) => {
@@ -193,6 +196,8 @@ function ContactsHubContent() {
       if (rechercheDifferee.trim().length > 0) params.set('q', rechercheDifferee.trim());
       if (country) params.set('filter[country_code]', country);
       if (prospection) params.set('filter[prospection_status]', prospection);
+      if (etape) params.set('lifecycle_stage', etape);
+      if (fermees) params.set('fermees', fermees);
       if (pageParam !== '') params.set('cursor', pageParam);
       return (
         await api.get<CursorResponse<HubCompany>>(`/crm/contacts-hub?${params.toString()}`, { signal })
@@ -346,6 +351,13 @@ function ContactsHubContent() {
                 ))}
               </select>
             </Champ>
+            <Champ label="Étape" htmlFor={`${idf}-etape`}>
+              <select value={etape} onChange={(e) => filtrer({ etape: e.target.value })} id={`${idf}-etape`} className={SELECT_CLS}>
+                <option value="">Toutes les étapes</option>
+                {Object.entries(LIFECYCLE_LABELS).map(([valeur, libelle]) => <option key={valeur} value={valeur}>{libelle}</option>)}
+              </select>
+            </Champ>
+            <CaseFermees valeur={fermees} onChange={(v) => filtrer({ fermees: v })} />
           </>
         }
         right={
@@ -401,9 +413,9 @@ function ContactsHubContent() {
           <ConsoleListSkeleton />
         ) : rows.length === 0 ? (
           <VueVide
-            filtree={search !== '' || country !== '' || prospection !== '' || tab !== 'tous'}
+            filtree={search !== '' || country !== '' || prospection !== '' || etape !== '' || tab !== 'tous'}
             base={temperature}
-            onEffacer={() => filtrer({ type: 'tous', recherche: '', pays: '', prospection: '' })}
+            onEffacer={() => filtrer({ type: 'tous', recherche: '', pays: '', prospection: '', etape: '' })}
             onToutVoir={() => filtrer({ base: 'tous' })}
           />
         ) : (

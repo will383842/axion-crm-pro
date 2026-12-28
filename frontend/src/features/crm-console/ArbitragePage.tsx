@@ -96,9 +96,9 @@ function ArbitrageContent() {
       toast.success('Écarté de la file, avec son motif.');
       invalidate();
     },
-    onError: (_err, input) => {
+    onError: (err, input) => {
       uneFois.liberer(input.activityId);
-      toast.error('Le motif est obligatoire (3 caractères minimum).');
+      toast.error(messageApiLisible(err) ?? 'L’événement n’a pas pu être écarté. Réessayez dans un instant.');
     },
   });
 

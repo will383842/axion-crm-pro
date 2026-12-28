@@ -1,6 +1,10 @@
-import { Card, CardEyebrow, CardHeader, CardTitle, QualityBadge, cn } from '@/components/ui';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { api, messageApiLisible } from '@/lib/api';
+import { Button, Card, CardEyebrow, CardHeader, CardTitle, QualityBadge, cn } from '@/components/ui';
 
 export interface QualityScoreCardProps {
+  companyId: number;
   score?: number | null | undefined;
   breakdown?:
     | {
@@ -31,7 +35,13 @@ function Bar({ label, value }: { label: string; value: number }) {
   );
 }
 
-export function QualityScoreCard({ score, breakdown }: QualityScoreCardProps) {
+export function QualityScoreCard({ companyId, score, breakdown }: QualityScoreCardProps) {
+  const client = useQueryClient();
+  const recalcul = useMutation({
+    mutationFn: async () => { await api.post(`/companies/${companyId}/recompute-score`); },
+    onSuccess: () => { toast.success('Note recalculée'); void client.invalidateQueries({ queryKey: ['company'] }); },
+    onError: (e) => toast.error(messageApiLisible(e) ?? 'La note n’a pas pu être recalculée. Réessayez dans un instant.'),
+  });
   const has = breakdown && (breakdown.email != null || breakdown.phone != null || breakdown.website != null || breakdown.contact != null);
   return (
     <Card padding="md">
@@ -54,11 +64,10 @@ export function QualityScoreCard({ score, breakdown }: QualityScoreCardProps) {
           {breakdown!.website != null ? <Bar label="Site web" value={breakdown!.website!} /> : null}
           {breakdown!.contact != null ? <Bar label="Contacts" value={breakdown!.contact!} /> : null}
         </div>
-      ) : (
-        <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
-          Détail par dimension indisponible pour cette entreprise.
-        </p>
-      )}
+      ) : null}
+      <Button droit="modifier" variant="ghost" size="sm" className="mt-3 max-md:h-11" loading={recalcul.isPending} onClick={() => recalcul.mutate()}>
+        Recalculer la note
+      </Button>
     </Card>
   );
 }

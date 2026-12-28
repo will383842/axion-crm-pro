@@ -1,3 +1,4 @@
+import { libelleFonction } from "@/features/contacts/ajout-rapide/types";
 import { Mic } from 'lucide-react';
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
@@ -222,7 +223,7 @@ export function JournalistsListPage() {
                       </Link>
                     </td>
                     <td className="px-4 py-2.5 text-slate-500 dark:text-slate-400">{j.media?.name ?? "—"}</td>
-                    <td className="px-4 py-2.5 text-slate-500 dark:text-slate-400">{j.role ?? "—"}</td>
+                    <td className="px-4 py-2.5 text-slate-500 dark:text-slate-400">{j.role ? libelleFonction(j.role) : "—"}</td>
                     <td className="px-4 py-2.5 text-slate-500 dark:text-slate-400">{j.beat ?? "—"}</td>
                     <td className="px-4 py-2.5 text-slate-500 dark:text-slate-400">{j.opt_out ? "opposé aux envois" : j.email ?? "—"}</td>
                   </tr>

@@ -19,7 +19,7 @@ import {
   Spinner,
   cn,
 } from '@/components/ui';
-import { api, qualifierErreur } from '@/lib/api';
+import { api, messageApiLisible, qualifierErreur } from '@/lib/api';
 import { rechercheDeLaListe } from '@/hooks/useEtatListe';
 import { ContactsCard, type ContactItem } from './components/ContactsCard';
 import { RecuDeLaConsoleCard, type ContactAvecRole, type RecuConsole } from './components/RecuDeLaConsoleCard';
@@ -37,6 +37,7 @@ import { libelleCategorieJuridique } from '@/lib/categories-juridiques';
 import { libelleActivite } from '@/lib/naf-divisions';
 import { libelleEffectif } from './effectif';
 import { LibelleEtCode } from './components/LibelleEtCode';
+import { departementDuCodePostal } from './departement';
 import { libelleFermeture } from './fermees';
 import { libellePriorite } from './filtresUrl';
 import { lienSite } from '@/features/evenements/libelles';
@@ -61,6 +62,8 @@ interface CompanyDetail {
   address?: string | null;
   postcode?: string | null;
   city?: string | null;
+  department_code?: string | null;
+  /** Ancien nom, encore servi par la démo. */
   department?: string | null;
   website?: string | null;
   phone?: string | null;
@@ -137,7 +140,7 @@ export function CompanyDetailPage() {
       toast.success('Enrichissement lancé');
       qc.invalidateQueries({ queryKey: ['company', companyId] });
     },
-    onError: () => toast.error('Échec lancement enrichissement'),
+    onError: (e) => toast.error(messageApiLisible(e) ?? 'L’enrichissement n’a pas pu démarrer. Réessayez dans un instant.'),
   });
 
   const timeline = useMemo(() => deriveTimelineFromSignals(c?.signals), [c?.signals]);
@@ -172,7 +175,7 @@ export function CompanyDetailPage() {
   }
 
   const name = c.denomination ?? c.siren ?? 'Entreprise sans nom';
-  const dept = c.department ?? c.postcode?.slice(0, 2) ?? null;
+  const dept = c.department_code ?? c.department ?? departementDuCodePostal(c.postcode);
   const addressLine = [c.address, c.postcode, c.city].filter(Boolean).join(', ') || '—';
   const fermeture = libelleFermeture(c.insee_ferme_le);
 
@@ -386,13 +389,14 @@ export function CompanyDetailPage() {
             <SuiviCommercialCard responsable={c.responsable} affaire={c.affaire} />
           ) : null}
           {envoiActif && c.envois !== undefined ? <EnvoisRecusCard companyId={c.id} envois={c.envois} /> : null}
-          <ContactsCard contacts={c.contacts ?? []} />
+          <ContactsCard contacts={c.contacts ?? []} companyId={c.id} />
           <EvenementsCard companyId={c.id} />
           <TachesCrmCard companyId={c.id} />
           <EtiquettesCard companyId={c.id} etiquettes={c.tags ?? []} />
           {/* 2026-09-30 — les listes manuelles de la fiche, et « ajouter à une liste ». */}
           <ListesDeLaFiche companyId={c.id} contacts={c.contacts ?? []} />
           <QualityScoreCard
+            companyId={c.id}
             score={c.quality_score}
             breakdown={c.quality_breakdown ?? undefined}
           />

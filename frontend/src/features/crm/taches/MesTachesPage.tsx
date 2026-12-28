@@ -15,7 +15,7 @@ import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useP
 import { useAjouterTache, useCocherTache, useRappelMatin, useTaches } from './api';
 import { ancreTache, dateCourte, grouper, phraseTaches } from './groupes';
 import type { Tache } from './types';
-import { CREATION_PERDUE, qualifierErreur, reponsePerdue } from '@/lib/api';
+import { CREATION_PERDUE, messageApiLisible, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
 
 function LigneTache({ tache, retard, avecDate }: { tache: Tache; retard?: boolean; avecDate?: boolean }) {
@@ -128,6 +128,9 @@ function RappelDuMatin({ actif, disponible }: { actif: boolean; disponible: bool
   );
 }
 
+/** La règle du serveur (`TachesController::store`). */
+const TITRE_MINIMAL = 3;
+
 /** Montée à l'ouverture seulement : une saisie abandonnée ne revient pas. */
 function FormulaireTache({ onFermer }: { onFermer: () => void }) {
   const ajouter = useAjouterTache();
@@ -141,7 +144,7 @@ function FormulaireTache({ onFermer }: { onFermer: () => void }) {
   useEffect(() => { quittee.current = false; return () => { quittee.current = true; }; }, []);
   async function envoyer(e: FormEvent) {
     e.preventDefault();
-    if (titre.trim() === '') return;
+    if (titre.trim().length < TITRE_MINIMAL) return;
     try {
       await ajouter.mutateAsync({ titre: titre.trim(), echeance: echeance === '' ? undefined : echeance, heure: heure === '' ? null : heure });
       if (!quittee.current) onFermer();
@@ -149,7 +152,7 @@ function FormulaireTache({ onFermer }: { onFermer: () => void }) {
       if (quittee.current) toast.error(reponsePerdue(err) ? `Ajout d’une tâche : ${CREATION_PERDUE}` : 'Une tâche n’a pas été enregistrée. Recommencez depuis « Mes tâches ».');
     }
   }
-  const classeChamp = 'h-11 w-full rounded-lg border border-slate-300 px-3 text-sm md:h-9';
+  const classeChamp = 'h-11 w-full rounded-lg border border-slate-300 px-3 text-sm max-md:text-base md:h-9';
   return (
     <Modal open onClose={retenue.fermer} title="Ajouter une tâche">
       <form onSubmit={(e) => void envoyer(e)} className="flex flex-col gap-3">
@@ -157,6 +160,7 @@ function FormulaireTache({ onFermer }: { onFermer: () => void }) {
         <label className="flex flex-col gap-1 text-sm font-medium text-slate-900">
           Intitulé
           <input className={classeChamp} value={titre} onChange={(e) => setTitre(e.target.value)} />
+          {titre.trim() !== '' && titre.trim().length < TITRE_MINIMAL ? <span className="text-xs font-normal text-slate-600">{TITRE_MINIMAL} caractères au moins.</span> : null}
         </label>
         <div className="grid grid-cols-2 gap-3">
           <label className="flex flex-col gap-1 text-sm font-medium text-slate-900">
@@ -169,13 +173,13 @@ function FormulaireTache({ onFermer }: { onFermer: () => void }) {
           </label>
         </div>
         </fieldset>
-        {ajouter.isError ? <p role="alert" className="text-sm text-rose-700">{reponsePerdue(ajouter.error) ? CREATION_PERDUE : 'La tâche n’a pas pu être enregistrée. Réessayez.'}</p> : null}
+        {ajouter.isError ? <p role="alert" className="text-sm text-rose-700">{reponsePerdue(ajouter.error) ? CREATION_PERDUE : messageApiLisible(ajouter.error) ?? 'La tâche n’a pas pu être enregistrée. Réessayez.'}</p> : null}
         {retenue.avis}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={retenue.fermer}>
             Annuler
           </Button>
-          <Button type="submit" variant="primary" disabled={titre.trim() === '' || ajouter.isPending}>
+          <Button type="submit" variant="primary" disabled={titre.trim().length < TITRE_MINIMAL || ajouter.isPending}>
             Enregistrer
           </Button>
         </div>

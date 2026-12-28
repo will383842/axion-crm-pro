@@ -10,6 +10,7 @@ import { useMesPermissions } from "@/lib/permissions";
 // Saisie et historique viennent du panneau partagé : cette page n'en détient
 // plus de copie. Cf. l'en-tête de `JournalPresse.tsx`.
 import { motSource } from "./libelles";
+import { FormulaireContactPresse } from "./FormulaireContactPresse";
 import { ConsignerEchange, HistoriqueEchanges, dateFr, type TimelineItem } from "./JournalPresse";
 
 /**
@@ -259,13 +260,16 @@ export function JournalistDetailPage() {
           )
         }
         actions={
-          <Link
-            to="/medias"
-            search={{ ...(rechercheDeLaListe("/journalists") as object), onglet: "journalistes" } as never}
-            className={classesBouton("secondary")}
-          >
-            ← Tous les journalistes
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <FormulaireContactPresse contact={j} />
+            <Link
+              to="/medias"
+              search={{ ...(rechercheDeLaListe("/journalists") as object), onglet: "journalistes" } as never}
+              className={classesBouton("secondary")}
+            >
+              ← Tous les journalistes
+            </Link>
+          </div>
         }
       />
 

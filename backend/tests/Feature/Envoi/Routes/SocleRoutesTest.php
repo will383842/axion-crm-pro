@@ -44,7 +44,8 @@ test('GET /envoi/etat : espace ouvert = actif, conforme au contrat, sans résoud
     $r = $this->actingAs($this->compte($ws, 'viewer'))->getJson('/api/v1/envoi/etat')->assertOk();
     expect($this->resolutions)->toBe(0)
         ->and(ContratOpenApiEnvoi::ecartsReponse('socle.yaml', '/envoi/etat', 'get', 200, $r->json()))->toBe([])
-        ->and($r->json('etat'))->toBe('actif')->and($r->json('par'))->toBeNull()->and($r->json('motif'))->toBeNull();
+        ->and($r->json('etat'))->toBe('actif')->and($r->json('par'))->toBeNull()->and($r->json('motif'))->toBeNull()
+        ->and($r->json('envoi_reel'))->toBe(config('envoi.reel_actif') === true);
 });
 
 test('GET /envoi/compteurs : chiffres lus en base pour cet espace seulement, conformes au contrat', function () {

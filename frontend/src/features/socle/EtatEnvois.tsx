@@ -17,12 +17,17 @@ import { cn } from '@/components/ui';
 
 export type FeuEnvois = 'vert' | 'ambre' | 'rouge' | 'bleu' | 'gris';
 
+/** Ce que l’écran affiche : les feux du serveur, plus les deux mots tirés de `envoi_reel`. */
+export type FeuAffiche = FeuEnvois | 'eteint' | 'non_verifie';
+
 export interface EtatEnvois {
   etat: 'actif' | 'arrete';
   feu: FeuEnvois;
   depuis: string;
   par: string | null;
   motif: string | null;
+  /** Faux : l’envoi réel est éteint, rien ne part. */
+  envoi_reel?: boolean;
 }
 
 export interface CompteursEnvoi {
@@ -61,34 +66,40 @@ export function useCompteursEnvoi(actif: boolean) {
 }
 
 /** Le mot de chaque feu : la couleur seule ne dit rien à qui ne la voit pas. */
-export const MOT_DU_FEU: Record<FeuEnvois, string> = {
+export const MOT_DU_FEU: Record<FeuAffiche, string> = {
   vert: 'normaux',
   ambre: 'à surveiller',
   rouge: 'arrêtés',
   bleu: 'en montée',
   gris: 'inconnus',
+  eteint: 'éteints',
+  non_verifie: 'non vérifiés',
 };
 
-const COULEUR_DU_FEU: Record<FeuEnvois, string> = {
+const COULEUR_DU_FEU: Record<FeuAffiche, string> = {
   vert: 'bg-emerald-500',
   ambre: 'bg-amber-500',
   rouge: 'bg-rose-500',
   bleu: 'bg-sky-500',
   gris: 'bg-slate-400',
+  eteint: 'bg-slate-400',
+  non_verifie: 'bg-slate-400',
 };
 
-export function feuAffiche(etat: EtatEnvois | undefined): FeuEnvois {
+export function feuAffiche(etat: EtatEnvois | undefined): FeuAffiche {
   if (etat === undefined) return 'gris';
   if (etat.etat === 'arrete') return 'rouge';
+  if (etat.envoi_reel === false) return 'eteint';
+  if (etat.feu === 'gris' && etat.envoi_reel === true) return 'non_verifie';
   return etat.feu in MOT_DU_FEU ? etat.feu : 'gris';
 }
 
-export function libelleDuFeu(feu: FeuEnvois): string {
+export function libelleDuFeu(feu: FeuAffiche): string {
   return `État des envois : ${MOT_DU_FEU[feu]}`;
 }
 
 /** Le point de feu (rond : c'est une pastille d'ÉTAT), nommé pour les lecteurs d'écran. */
-export function PointDeFeu({ feu, className }: { feu: FeuEnvois; className?: string }) {
+export function PointDeFeu({ feu, className }: { feu: FeuAffiche; className?: string }) {
   return (
     <span
       role="img"

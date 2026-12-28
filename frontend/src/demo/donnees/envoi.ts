@@ -369,7 +369,7 @@ export function genererEnvoi(contacts: Contact[], entreprises: Entreprise[]): En
     reglesAlerte: REGLES_ALERTE.map((r) => ({ ...r, canaux: [...r.canaux] })),
     desinscriptions,
     opposition,
-    etatEnvois: { etat: 'actif', feu: 'ambre', depuis: ilYa(0, 7, 5), par: null, motif: null },
+    etatEnvois: { etat: 'actif', feu: 'ambre', depuis: ilYa(0, 7, 5), par: null, motif: null, envoi_reel: true },
   };
 }
 

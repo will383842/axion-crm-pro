@@ -520,6 +520,19 @@ export const handlers: HttpHandler[] = [
     const media = j.media_id === null ? null : medias().trouver(j.media_id);
     return HttpResponse.json({ data: { ...j, media: media ? { id: media.id, name: media.name } : null }, timeline: filJournaliste(j.id) });
   }),
+  http.post(api('/journalists'), async ({ request }) => {
+    await delai();
+    const saisie = (await request.json()) as Partial<FicheJournaliste>;
+    const id = Math.max(0, ...journalistes().tous().map((j) => j.id)) + 1;
+    const vide = { media_id: null, media_raw: null, first_name: '', last_name: '', role: null, beat: null, email: null, phone: null, opt_out: false, personne_reelle: true, acces: null, linkedin_slug: null, lien_linkedin: 'inconnu', lien_linkedin_le: null, priorite: null, score: null, abonnes: null, media_portee_raw: null, media_support_raw: null, collecte_le: null, source: 'console', source_url: null };
+    journalistes().ajouter({ ...vide, ...saisie, id } as FicheJournaliste);
+    return HttpResponse.json({ data: { id } }, { status: 201 });
+  }),
+  http.patch(api('/journalists/:id'), async ({ request, params }) => {
+    await delai();
+    const j = journalistes().modifier(Number(params.id), (await request.json()) as Partial<FicheJournaliste>);
+    return j ? HttpResponse.json({ data: j }) : erreur(404, 'introuvable', 'Contact introuvable.');
+  }),
   http.post(api('/journalists/:id/activities'), async ({ request, params }) => {
     await delai();
     const j = journalistes().trouver(Number(params.id));

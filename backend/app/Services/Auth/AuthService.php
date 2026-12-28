@@ -183,6 +183,8 @@ class AuthService
         $request->session()->regenerate();
         // L8-05 : marque d'ouverture, comparée à `users.sessions_valides_depuis`.
         $request->session()->put('connecte_le', DeconnexionPartout::marqueOuverture($user));
+        // Secours de connexion : son code ne vaut que dans une session ouverte par le mot de passe.
+        SecoursDoubleAuth::marquerMotDePasse($request, $user);
         self::journaliserConnexion('mot_de_passe', $request, $user);
 
         return [

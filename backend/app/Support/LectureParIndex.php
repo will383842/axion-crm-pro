@@ -126,6 +126,19 @@ final class LectureParIndex
     }
 
     /**
+     * Une lecture de tout l'espace qui peut rester à plusieurs processus, sans leur grand ensemble commun dans `/dev/shm`.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $lecture
+     * @return T
+     */
+    public static function sansHachagePartage(Closure $lecture): mixed
+    {
+        return self::sous(['enable_parallel_hash' => 'off'], $lecture);
+    }
+
+    /**
      * Les premières lignes d'un ensemble peut-être immense, sans ordre : rien ne doit attendre d'avoir tout lu. Une jointure par
      * hachage, découpée sur disque, ne rend qu'une ligne sur seize avant la fin : 8 s au lieu de 0,6 pour 50 000 fiches.
      *

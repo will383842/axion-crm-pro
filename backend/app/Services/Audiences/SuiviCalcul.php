@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\DB;
 final class SuiviCalcul
 {
     /**
-     * Un lot plus vieux est tenu pour abandonné. Pas moins : rien ne borne un vrai calcul à quelques heures (deux essais de
+     * Un lot plus vieux est tenu pour abandonné. Pas moins : rien ne borne un vrai calcul à quelques heures (quatre essais de
      * 10 min par tranche de 5 000 fiches, file partagée entre segments) et `job_batches` ne dit pas quand il a avancé. Relancer
      * un calcul vivant viderait le segment sous lui.
      */

@@ -505,8 +505,8 @@ test('nombre de requêtes plafonné, quel que soit le geste', function (string $
         $n++;
     });
     $geste === 'réception' ? olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, OLV_TEL), 1768903200009) : olvTraiter($demande);
-    // En plus, quel que soit le nombre d'espaces : la liste des fiches entreprise (trois) et son rangement (une) ; à l'opposition, la ligne mise de côté (quatre) ; à l'effacement, le compte déjà fermé marqué lui aussi (une).
-    $n -= ['réception' => 0, 'effacement' => 5, 'opposition' => 8][$geste];
+    // En plus, quel que soit le nombre d'espaces : la liste des fiches entreprise (trois) et son rangement (une) ; à l'opposition, la ligne mise de côté (quatre) ; à l'effacement, le compte déjà fermé marqué lui aussi (une) et le nom de l’apporteur vidé dans l’espace du réseau (huit dans `ApporteursDuDemandeur::effacer`, trois autour).
+    $n -= ['réception' => 0, 'effacement' => 16, 'opposition' => 8][$geste];
     expect($n)->toBeLessThanOrEqual(($dernier ? $enDernier : $enPremier) + $espaces - 1); // la marge : moins d'une requête par espace
 })->with([ // nombres mesurés, espace lu en premier puis en dernier ; avant la mémoire du relevé : 383, 911 et 2 891 ; 565, 1 369 et 4 384 ; 593, 1 425 et 4 545
     ['réception', 1, 197, 200], ['réception', 5, 445, 460], ['réception', 20, 1375, 1435], ['opposition', 1, 337, 343], ['opposition', 5, 893, 923], ['opposition', 20, 2978, 3098],

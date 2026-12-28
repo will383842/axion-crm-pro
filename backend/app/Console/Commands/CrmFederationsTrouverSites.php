@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ArretSurSignal;
 use App\Crm\Brave\QuotaBrave;
 use App\Crm\Brave\RechercheBrave;
 use App\Crm\Collecte\JournaliseLaCommande;
@@ -72,6 +73,7 @@ use stdClass;
  */
 class CrmFederationsTrouverSites extends Command
 {
+    use ArretSurSignal;
     use JournaliseLaCommande;
 
     public const SIGNATURE_PLANIFIEE = 'crm:federations:trouver-sites';
@@ -172,6 +174,7 @@ class CrmFederationsTrouverSites extends Command
         $arret = 'plus_de_fiche';
         $code = self::SUCCESS;
 
+        $this->ecouterArret();
         try {
             WorkspaceContext::run($espace, function () use ($espace, $brave, $appartenance, $finder, $limite, $reessayer, $pauseMs, &$arret, &$code): void {
                 // Fiches déjà vues pendant CE passage (cherchées, ou en erreur —
@@ -200,6 +203,11 @@ class CrmFederationsTrouverSites extends Command
                         }
                         if ($this->compteurs['requetes_envoyees'] > 0 && $pauseMs > 0) {
                             usleep($pauseMs * 1000);
+                        }
+                        if ($this->arretRecu()) {
+                            $arret = 'arret_demande';
+
+                            return;
                         }
 
                         $reponse = $brave->chercher($this->requete($fiche), QuotaBrave::FEDERATIONS);
@@ -238,9 +246,13 @@ class CrmFederationsTrouverSites extends Command
             $arret = 'oppositions_illisibles';
             $code = self::FAILURE;
         } finally {
+            $this->rendreSignaux();
             DB::select('SELECT pg_advisory_unlock(hashtext(?))', [self::VERROU]);
         }
 
+        if ($this->arretRecu()) {
+            $this->noterArretSurSignal();
+        }
         $this->bilan($quota, $arret);
 
         return $code;
@@ -526,6 +538,7 @@ class CrmFederationsTrouverSites extends Command
             $arret === 'plafond' => 'Plafond mensuel atteint (' . $this->etatQuota($quota) . ') : arrêt, aucune requête de plus.',
             $arret === 'oppositions_illisibles' => 'Oppositions illisibles : arrêt, rien n\'est cherché ni écrit sans les connaître.',
             $arret === 'limite' => 'Limite --limite atteinte : arrêt.',
+            $arret === 'arret_demande' => 'Arrêt demandé : le reste attend le prochain lancement.',
             str_starts_with($arret, 'brave_http_') => 'Brave a refusé (HTTP ' . substr($arret, 11) . ') : arrêt. Vérifier la clé et le crédit du mois.',
             default => 'Plus aucune fiche à chercher.',
         };

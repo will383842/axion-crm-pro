@@ -466,3 +466,12 @@ test('F9 — une opposition levée alors qu’une autre demeure : l’entreprise
 
     expect(rvpEtat($id))->toBe(Joignabilite::EMAIL_INTERDIT);
 });
+
+test('F10 — failed() sans exception (tâche marquée en échec à la main ou tuée) : pas de TypeError, les fiches connues se ferment', function () {
+    $id = rvpFiche($this->ws, 'ZZ SANS EXCEPTION');
+    DB::table('companies')->where('id', $id)->update(['joignabilite' => Joignabilite::EMAIL_VALIDE]);
+
+    (new RecalculerJoignabiliteJob(RecalculerJoignabiliteJob::DEJA_TROUVEES, [(string) $id]))->pourEspace($this->ws)->failed(null);
+
+    expect(rvpEtat($id))->toBe(Joignabilite::EMAIL_INTERDIT);
+});

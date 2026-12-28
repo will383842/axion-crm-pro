@@ -24,6 +24,7 @@ use App\Services\Audit\AuditHashChain;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Sleep;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
@@ -296,4 +297,25 @@ test('E1 — une preuve qui désigne DEUX fiches INSEE n est jamais « certaine 
         // Seule ALPHA reste certaine.
         ->and(F::compteur($r['sortie'], 'fusions_certaines'))->toBe(1)
         ->and(F::bilan($blanc['sortie']))->toBe(F::bilan($r['sortie']));
+});
+
+test('SIGTERM pendant la pause : la détection s arrête là et dit où reprendre', function () {
+    DB::statement("
+        INSERT INTO companies (workspace_id, siren, denomination, discovery_source, created_at, updated_at)
+        SELECT ?, '93' || lpad(g::text, 7, '0'), 'ZZ Volume ' || g::text, 'insee', now(), now() FROM generate_series(1, 150) g
+    ", [$this->ws]); // le plus petit lot est de 100 : il en faut deux
+    pcntl_async_signals(true);
+    $avant = pcntl_signal_get_handler(SIGTERM);
+    pcntl_signal(SIGTERM, static function (): void {});
+    Sleep::fake();
+    Sleep::whenFakingSleep(static fn () => posix_kill(posix_getpid(), SIGTERM));
+
+    try {
+        $r = ddDetecter($this->ws, ['--lot' => 100, '--pause-ms' => 10]);
+    } finally {
+        pcntl_signal(SIGTERM, $avant);
+    }
+
+    expect($r['code'])->toBe(0)->and($r['sortie'])->toContain('lot 1 :')->not->toContain('lot 2 :')
+        ->and($r['sortie'])->toContain('Reprendre avec : --depuis-id=');
 });

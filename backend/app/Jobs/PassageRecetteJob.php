@@ -56,12 +56,14 @@ use Throwable;
  *   pages de fiches sont traitées (`reprise_position`, exploitables ou non) et l'empreinte de la dernière (`reprise_ancre`) ; la reprise les saute.
  *   La liste trouvée est gardée 7 jours en cache : perdue, elle est relue, sans relire une fiche. Recette modifiée : lecture depuis le début.
  *   Compteurs et plafond du passage s'additionnent. Arrêt brutal pendant une reprise : `pause` aussi, au dernier repère.
+ * - Arrêt du serveur : le passage se met en pause avant sa requête suivante, la planification horaire le relance. Elle reprend aussi
+ *   seule un passage planifié arrêté faute de temps.
  * Aucune prise de contact (D9), aucune suppression : seuls des ajouts et la clôture du passage.
  *
  * @phpstan-import-type EtatListe from Decouverte
  *
- * @phpstan-type Reprise array{position: int, ancre: int, total: int, fiches: int, incomplet: bool, liste: EtatListe|null}
- * @phpstan-type Suite array{position: int, ancre: int, total: int, incomplet: bool, liste: EtatListe|null}
+ * @phpstan-type Reprise array{position: int, ancre: int, total: int, elements: int, fiches: int, incomplet: bool, liste: EtatListe|null}
+ * @phpstan-type Suite array{position: int, ancre: int, total: int, elements: int, incomplet: bool, liste: EtatListe|null}
  * @phpstan-type Relecture Closure(array<string, list<string>>): array{presentes: list<string>, supprimees: list<string>, motif: ?string, requetes: int, refus: int}
  */
 class PassageRecetteJob implements ShouldQueue
@@ -83,6 +85,9 @@ class PassageRecetteJob implements ShouldQueue
     /** Motif d'arrêt interne : pause ou arrêt demandé à l'écran. Jamais écrit en base (l'écran a déjà posé le sien). */
     private const INTERRUPTION = 'interruption_demandee';
 
+    /** Le conteneur s'arrête (SIGTERM reçu par l'exécuteur) : pause avec repère, reprise par la planification. */
+    private const ARRET_SERVEUR = 'arret_serveur';
+
     public int $tries = 1;
 
     /** Sous le `retry_after` de la file (`config/queue.php`) : sinon la file relance un passage encore en cours (copie en double). */
@@ -98,7 +103,7 @@ class PassageRecetteJob implements ShouldQueue
     private const LISTE_GARDEE = 7 * 86400;
 
     /** Où en est un passage en pause ; retirés à sa fin. */
-    private const CLES_REPRISE = ['reprise_position', 'reprise_ancre', 'reprise_total', 'reprise_version', 'reprise_incomplet'];
+    private const CLES_REPRISE = ['reprise_elements', 'reprise_position', 'reprise_ancre', 'reprise_total', 'reprise_version', 'reprise_incomplet'];
 
     /** Re-passage hebdomadaire : la semaine est revérifiée au moment de lire. Hors constructeur : un job déjà en file garde `false`. */
     public bool $repassage = false;
@@ -167,6 +172,45 @@ class PassageRecetteJob implements ShouldQueue
         return array_values(array_diff($sites->pluck('id')->map(strval(...))->all(), $servis));
     }
 
+    /**
+     * Relance les passages mis en pause par l'arrêt du serveur, et les passages planifiés arrêtés faute de temps (budget, durée, plage,
+     * plafond du jour), sur les sites encore actifs, ouverts et sous leur plafond du jour. Un refus du site ou une pause demandée ne
+     * repart jamais seul.
+     *
+     * @return list<string> les sites relancés ou dont la reprise attend déjà
+     */
+    public static function reprendreApresArret(string $espace): array
+    {
+        // Reprise déjà demandée et pas encore finie : pas de second lancement sur le même site.
+        $relances = DB::table('collecte_passages')->where('workspace_id', $espace)->where('mode', 'reel')->where('issue', 'en_cours')
+            ->where('motif_arret', 'reprise_demandee')->whereNotNull('site_id')->pluck('site_id')->map(strval(...))->all();
+        $pauses = static fn () => DB::table('collecte_passages')->where('workspace_id', $espace)->where('mode', 'reel')
+            ->where('issue', 'pause')
+            ->where(fn ($q) => $q->where('motif_arret', self::ARRET_SERVEUR)
+                ->orWhere(fn ($q2) => $q2->where('declencheur', 'planifie')->whereIn('motif_arret', ['budget', 'duree_max', 'hors_plage', 'plafond_jour', 'planification_eteinte'])));
+        foreach ($pauses()->whereNotNull('site_id')->orderBy('debut_le')->get(['id', 'site_id']) as $p) {
+            $site = DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $p->site_id)->first();
+            if (self::refus($site) !== null || $site === null || ! self::ouvert($site)) {
+                continue;
+            }
+            if (in_array((string) $p->site_id, $relances, true)) {
+                continue;
+            }
+            // Plafond du jour déjà atteint (sans réglage : 1000, comme le rythme) : rien à lire avant demain.
+            if (LecturesDuJour::faits($espace, (string) $p->site_id) >= (int) ($site->plafond_jour ?? 1000)) {
+                $relances[] = (string) $p->site_id;
+
+                continue;
+            }
+            if ($pauses()->where('id', $p->id)->update(['issue' => 'en_cours', 'motif_arret' => 'reprise_demandee', 'fin_le' => null]) === 1) {
+                dispatch((new self((string) $p->site_id, (string) $p->id))->pourEspace($espace)->onQueue('scrape:sites'));
+                $relances[] = (string) $p->site_id;
+            }
+        }
+
+        return array_values($relances);
+    }
+
     /** Plage enregistrée avant le refus de `ReglagesSite` et sans aucune heure pile : jamais servie, dit au journal une fois par jour. */
     private static function avertirPlageJamaisServie(\stdClass $site): void
     {
@@ -209,6 +253,20 @@ class PassageRecetteJob implements ShouldQueue
                 Log::info('Collecte : passage planifié arrivé hors de la plage du site, rien n\'est ouvert.', ['site_id' => $this->siteId]);
 
                 return;
+            }
+            // Resté en file alors que la planification a été éteinte : rien ne démarre. Sans passage ouvert, la clé du jour reste libre ;
+            // un passage repris retourne en pause, repères gardés.
+            if ($motif === null && $this->queue === 'scrape:sites' && $this->declencheur === 'planifie'
+                && config($this->repassage ? 'collecte.repassage_planifie' : 'collecte.sites_planifiee') !== true) {
+                if ($this->passageId === null) {
+                    return;
+                }
+                $misEnPause = DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $this->passageId)->where('site_id', $this->siteId)
+                    ->where('declencheur', 'planifie')->where('issue', 'en_cours')
+                    ->update(['issue' => 'pause', 'motif_arret' => 'planification_eteinte', 'fin_le' => DB::raw('GREATEST(now(), debut_le)')]);
+                if ($misEnPause === 1) {
+                    return;
+                }
             }
             // La file a pu prendre du retard : un passage planifié a pu servir le site depuis lundi, un autre jour que celui de la clé.
             if ($motif === null && $this->repassage && DB::table('collecte_passages')->where('workspace_id', $espace)->whereIn('dedup_key', self::cles($this->siteId, true))->exists()) {
@@ -258,7 +316,13 @@ class PassageRecetteJob implements ShouldQueue
                         function () use ($espace, $passage, $avantRequete, &$interrompu): ?string {
                             $interrompu = $interrompu || self::interrompu($espace, $passage);
 
-                            return $interrompu ? self::INTERRUPTION : $avantRequete();
+                            // Jugé après l'attente du rythme, que SIGTERM écourte : la requête suivante ne part pas.
+                            // File dédiée seulement : ailleurs, `shouldQuit` vient aussi d'une réduction du nombre d'exécuteurs.
+                            return match (true) {
+                                $interrompu => self::INTERRUPTION,
+                                $this->queue === 'scrape:sites' && (bool) app('queue.worker')->shouldQuit => self::ARRET_SERVEUR,
+                                default => $avantRequete(),
+                            };
                         },
                         $reprise,
                     );
@@ -272,7 +336,7 @@ class PassageRecetteJob implements ShouldQueue
                         return $r;
                     }
                     $suite['liste'] === null || Cache::put($cleListe, $suite['liste'], self::LISTE_GARDEE);
-                    $r['compteurs'] += ['reprise_position' => $suite['position'], 'reprise_ancre' => $suite['ancre'], 'reprise_total' => $suite['total'],
+                    $r['compteurs'] += ['reprise_position' => $suite['position'], 'reprise_ancre' => $suite['ancre'], 'reprise_total' => $suite['total'], 'reprise_elements' => $suite['elements'],
                         'reprise_version' => (int) $recette->version, 'reprise_incomplet' => (int) $suite['incomplet']];
                     if ($interrompu) { // l'état écrit par l'écran reste ; `requetes` : déjà notées une par une
                         DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passage)
@@ -321,17 +385,20 @@ class PassageRecetteJob implements ShouldQueue
     {
         $c = json_decode((string) DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passage)->value('compteurs'), true);
         if (! is_array($c) || ! isset($c['reprise_position'])) {
+            // Sans repère (processus tué pendant la première lecture), tout est relu, mais les requêtes déjà notées comptent au plafond.
+            $this->avant = array_filter(is_array($c) ? $c : [], static fn (mixed $n, string $cle): bool => is_int($n) && ($cle === 'requetes' || str_starts_with($cle, 'jour_')), ARRAY_FILTER_USE_BOTH);
+
             return null;
         }
         $this->avant = array_filter($c, 'is_int');
         if (($c['reprise_version'] ?? null) !== $version) {
             // Recette modifiée pendant la pause : l'ancienne position ne vaut rien dans la nouvelle liste. Tout est relu ; compteurs et plafonds restent.
-            return ['position' => 0, 'ancre' => 0, 'total' => 0, 'fiches' => 0, 'incomplet' => false, 'liste' => null];
+            return ['position' => 0, 'ancre' => 0, 'total' => 0, 'elements' => 0, 'fiches' => 0, 'incomplet' => false, 'liste' => null];
         }
         /** @var EtatListe|null $liste */
         $liste = Cache::get($cleListe);
 
-        return ['position' => (int) $c['reprise_position'], 'ancre' => (int) ($c['reprise_ancre'] ?? 0), 'total' => (int) ($c['reprise_total'] ?? 0), 'fiches' => $this->avant['fiches'] ?? 0,
+        return ['position' => (int) $c['reprise_position'], 'ancre' => (int) ($c['reprise_ancre'] ?? 0), 'total' => (int) ($c['reprise_total'] ?? 0), 'elements' => (int) ($c['reprise_elements'] ?? 0), 'fiches' => $this->avant['fiches'] ?? 0,
             'incomplet' => ($c['reprise_incomplet'] ?? 0) > 0, 'liste' => $liste];
     }
 
@@ -401,6 +468,9 @@ class PassageRecetteJob implements ShouldQueue
         if ($motif === 'relecture_budget' && $compteurs['pages'] > 0) {
             return ['issue' => 'pause', 'arret' => 'budget', 'compteurs' => $compteurs];
         }
+        if ($motif === 'relecture_' . self::ARRET_SERVEUR) {
+            return ['issue' => 'pause', 'arret' => self::ARRET_SERVEUR, 'compteurs' => $compteurs];
+        }
         if ($arret === null && $motif !== null) {
             $arret = 'disparitions_non_marquees:' . $motif;
         }
@@ -449,12 +519,13 @@ class PassageRecetteJob implements ShouldQueue
         $ancre = $reprise['ancre'] ?? 0;
         $total = $reprise['total'] ?? 0;
         $liste = $reprise['liste'] ?? null;
+        $elements = $reprise['elements'] ?? 0; // API : éléments déjà traités à partir de la page `position`
         $lues = [];
         $supprimees = [];
         $relire = null;
-        $fin = static function (string $issue, ?string $arret) use (&$c, &$incomplet, &$lues, &$relire, &$position, &$ancre, &$total, &$liste): array {
+        $fin = static function (string $issue, ?string $arret) use (&$c, &$incomplet, &$lues, &$relire, &$position, &$ancre, &$total, &$liste, &$elements): array {
             return ['issue' => $issue, 'arret' => $arret, 'compteurs' => $c, 'incomplet' => $incomplet, 'pages_lues' => $lues, 'relire' => $relire,
-                'suite' => ['position' => $position, 'ancre' => $ancre, 'total' => $total, 'incomplet' => $incomplet !== null, 'liste' => $liste]];
+                'suite' => ['position' => $position, 'ancre' => $ancre, 'total' => $total, 'elements' => $elements, 'incomplet' => $incomplet !== null, 'liste' => $liste]];
         };
         if (($recette['moteur'] ?? null) === 'navigateur') {
             return $fin('arrete_recette_cassee', 'moteur_navigateur');
@@ -484,7 +555,7 @@ class PassageRecetteJob implements ShouldQueue
         $incomplet ??= $manque;
         $arretListe = null;
         if ($api) {
-            $sources = $trouve['elements'];
+            $sources = array_slice($trouve['elements'], $elements);
             // Temps épuisé, plage fermée ou plafond du jour : les éléments déjà reçus sont enregistrés, la reprise lira la page suivante.
             [$arretListe, $arret] = in_array($arret, ['budget', 'hors_plage', 'plafond_jour'], true) ? [$arret, null] : [null, $arret];
         } else {
@@ -518,6 +589,7 @@ class PassageRecetteJob implements ShouldQueue
             return null;
         };
 
+        $traites = 0;
         foreach ($sources as $source) {
             if ($arret === null && $horloge() - $debut > $dureeMax) {
                 $arret = 'duree_max';
@@ -527,6 +599,7 @@ class PassageRecetteJob implements ShouldQueue
             }
             $url = null;
             if (is_array($source)) {
+                $traites++;
                 $brut = (new Extraction('', $source))->extraire($champs);
             } else {
                 $lu = $rythme->lire($transport, (string) $source, 'html');
@@ -578,7 +651,10 @@ class PassageRecetteJob implements ShouldQueue
 
         if ($api && $arret === null) {
             $position = $trouve['etat']['position'];
+            $elements = max(0, $elements - count($trouve['elements'])); // moins de pages reçues qu'à la lecture précédente : le reste attend
             $arret = $arretListe;
+        } elseif ($api) {
+            $elements += $traites; // la page `position` sera relue : ses éléments déjà traités seront sautés
         }
         if ($arret === null && $c['fiches'] + ($reprise['fiches'] ?? 0) === 0) {
             $arret = self::causeEchec($c['pages'], $manque, $transport);

@@ -203,7 +203,10 @@ class CrmJoignabiliteCalculer extends Command
                         return;
                     }
                     if ($pauseMs > 0) {
-                        usleep($pauseMs * 1000);
+                        Sleep::usleep($pauseMs * 1000);
+                        if ($this->arretRecu()) { // SIGTERM pendant la pause : pas de lot de plus
+                            return;
+                        }
                     }
                 }
             });

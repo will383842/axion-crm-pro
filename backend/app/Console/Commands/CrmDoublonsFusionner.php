@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ArretSurSignal;
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\Doublons\RefusFusion;
 use App\Crm\EspaceProspection;
@@ -10,6 +11,7 @@ use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 use stdClass;
 use Throwable;
 
@@ -38,6 +40,8 @@ use Throwable;
  */
 class CrmDoublonsFusionner extends Command
 {
+    use ArretSurSignal;
+
     protected $signature = 'crm:doublons:fusionner
                             {--dry-run : Chaque fusion passe par le même chemin puis est annulée : rien n\'est écrit}
                             {--workspace= : Identifiant ou slug de l\'espace (défaut : celui de prospection:collect)}
@@ -97,6 +101,7 @@ class CrmDoublonsFusionner extends Command
         $refus = [];
         $termine = false;
         $erreur = null;
+        $this->ecouterArret();
         try {
             WorkspaceContext::run($ws, function () use ($fusion, $ws, $dryRun, $lot, $maxLots, $pauseMs, $operateur, &$dernier, &$termine, &$compteurs, &$refus): void {
                 $lots = 0;
@@ -130,8 +135,11 @@ class CrmDoublonsFusionner extends Command
                             $refus[$r->raison] = ($refus[$r->raison] ?? 0) + 1;
                         }
                         $dernier = (int) $p->id;
-                        if ($pauseMs > 0) {
-                            usleep($pauseMs * 1000);
+                        if ($pauseMs > 0 && ! $this->arretDemande) {
+                            Sleep::usleep($pauseMs * 1000);
+                        }
+                        if ($this->arretDemande) { // la paire en cours est finie, aucune autre
+                            return;
                         }
                     }
                     $lots++;
@@ -146,6 +154,7 @@ class CrmDoublonsFusionner extends Command
             $erreur = get_class($e);
             Log::error('crm:doublons:fusionner : arrêt', ['apres_paire' => $dernier, 'erreur' => $erreur]);
         } finally {
+            $this->rendreSignaux();
             if (! $dryRun) {
                 try {
                     $audit->record([

@@ -34,6 +34,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
@@ -1030,3 +1031,28 @@ test('fusions en cours faites AVANT les liens d’homonymes : l’annulation de 
 
     expect(dfPermis($this->ws, $annulee === 'sous l’absorbée' ? $b : $e, ['0400000010']))->toBe($refus ? [] : ['0400000010']);
 })->with(['sous l’absorbée', 'au-dessus de la gardée'])->with(['refus tardif' => [true], 'témoin' => [false]]);
+
+test('SIGTERM pendant la pause : aucune fusion de plus, la reprise est annoncée', function () {
+    $ws = F::espace();
+    foreach (['Un', 'Deux'] as $i => $nom) {
+        $plus = ['postcode' => '6900' . $i, 'website' => 'https://zz-' . $i . '.example.invalid'];
+        F::fiche($ws, 'ZZ Arret ' . $nom, $plus);
+        F::sansSiren($ws, 'ZZ Arret ' . $nom, $plus);
+    }
+    Artisan::call('crm:doublons:detecter', ['--workspace' => $ws]);
+    pcntl_async_signals(true);
+    $avant = pcntl_signal_get_handler(SIGTERM);
+    pcntl_signal(SIGTERM, static function (): void {});
+    Sleep::fake();
+    Sleep::whenFakingSleep(static fn () => posix_kill(posix_getpid(), SIGTERM));
+
+    try {
+        Artisan::call('crm:doublons:fusionner', ['--workspace' => $ws, '--pause-ms' => 10]);
+        $sortie = Artisan::output();
+    } finally {
+        pcntl_signal(SIGTERM, $avant);
+    }
+
+    expect($sortie)->toContain('Arrêt demandé. Reprendre avec : --depuis-id=')
+        ->and(DB::table('companies')->where('workspace_id', $ws)->whereNotNull('deleted_at')->count())->toBe(1);
+});

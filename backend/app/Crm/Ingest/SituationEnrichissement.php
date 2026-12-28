@@ -153,7 +153,7 @@ final class SituationEnrichissement
             if ($personnes !== []) {
                 $lignes = Contact::query()->withTrashed()->where('workspace_id', $espace)->whereIn('id', array_map(static fn (Contact $c): int => (int) $c->id, $personnes))
                     ->select(['id', 'email', 'linkedin_url'])->selectRaw('(' . ValeurOpposee::CONTACT_REFUSE . ') AS refuse')->get();
-                $statuts = (new StatutOpposition)->pourLignes($espace, $lignes->keyBy('id')->map(static fn (Contact $c): array => ['email' => $c->email, 'siren' => null])->all());
+                $statuts = (new StatutOpposition)->pourLignes($espace, $lignes->keyBy('id')->map(static fn (Contact $c): array => ['email' => $c->email, 'siren' => null])->all(), sansRebondsDurs: true); // un rebond n'est pas un refus
                 $profils = (new StatutOpposition)->profilsOpposes($espace, array_values(array_filter($lignes->pluck('linkedin_url')->all(), static fn (?string $p): bool => $p !== null && LinkedinSlug::normalize($p) !== null)));
                 foreach ($lignes as $c) {
                     if ($c->getAttribute('refuse') || ($statuts[$c->id]['opposee'] ?? false) || ($c->linkedin_url !== null && ($profils[$c->linkedin_url] ?? false))) {

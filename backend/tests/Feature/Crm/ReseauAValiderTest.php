@@ -12,6 +12,7 @@ use App\Crm\Ingest\SituationEnrichissement;
 use App\Crm\Opposition\EcartTelephone;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Models\User;
+use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -551,3 +552,14 @@ it('« Transmis par » : une référence remplacée retrouve son apporteur, avec
 
     $this->getJson(MC06 . "/{$enr}")->assertOk()->assertJsonPath('data.apporteur.statut', 'en_attente')->assertJsonPath('data.apporteur.etape', 'sans_suite');
 });
+
+it('un rebond dur n\'est pas signalé comme un refus de la personne, une plainte l\'est', function (string $raison, bool $refuse): void {
+    $id = B::fiche($this->ws);
+    $contact = B::contact($this->ws, $id, ['email' => 'jeanne@exemple.test']);
+    DB::table('email_suppressions')->insert(['scope' => 'business', 'email_hash' => ListeSuppression::empreinte('jeanne@exemple.test'), 'reason' => $raison, 'source' => 'test', 'occurrences' => 1]);
+    $enr = B::file($this->ws, ['candidats' => B::candidats($id, $contact), 'action_proposee' => 'a_arbitrer', 'statut' => 'a_arbitrer']);
+
+    $d = $this->getJson(MC06 . "/{$enr}")->assertOk()->json('data');
+
+    expect($d['personnes_candidates'][0]['a_refuse'])->toBe($refuse);
+})->with(['rebond dur' => [ListeSuppression::REBOND_DUR, false], 'plainte' => [ListeSuppression::PLAINTE, true]]);

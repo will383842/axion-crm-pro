@@ -20,6 +20,17 @@ async function propre(page: Page): Promise<void> {
   }
 }
 
+test('« Transmis par » : l’état de l’apporteur au CRM, et le lien vers sa fiche', async ({ page }) => {
+  for (const [id, etat] of [[5201, 'Apporteur actif'], [5204, 'Apporteur suspendu'], [5205, 'Inconnu du CRM']] as const) {
+    await ouvrirDemo(page, `/contacts-a-valider/${id}`);
+    await expect(page.getByRole('region', { name: 'Décision' })).toContainText(etat);
+  }
+  await expect(page.getByRole('link', { name: 'Voir la fiche de l’apporteur' })).toHaveCount(0);
+  await ouvrirDemo(page, '/contacts-a-valider/5201');
+  await page.getByRole('link', { name: 'Voir la fiche de l’apporteur' }).click();
+  await expect(page).toHaveURL(/\/apporteurs\/ap-1/);
+});
+
 for (const largeur of [360, 1280]) {
   test.describe(`contacts à valider, ${largeur} px`, () => {
     test.use({ viewport: { width: largeur, height: 800 } });

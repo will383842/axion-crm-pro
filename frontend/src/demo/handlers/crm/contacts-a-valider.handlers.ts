@@ -21,7 +21,7 @@ const fiche = (id: number, entreprise: number, motif: string, liste: Champ[], pl
 function generer(alea: Alea): { lignes: TransmissionDetail[]; decisions: DecisionJournal[] } {
   const ligne = (n: number, societe: string, qui: [string, string] | null, action: ActionProposee, plus: Partial<TransmissionDetail> = {}): TransmissionDetail => ({
     id: 5200 + n, type: qui === null ? 'entreprise' : 'entreprise_interlocuteur', statut: action === 'a_arbitrer' ? 'a_arbitrer' : 'a_valider', action_proposee: action,
-    recu_le: ilYa(12 - n, 9, 12), decidee_le: null, lot_id: null, empreinte: String(5200 + n).padStart(64, '0'), alerte: null, coordonnees_fermees: [], transmis_par: 'Apporteur inconnu',
+    recu_le: ilYa(12 - n, 9, 12), decidee_le: null, lot_id: null, empreinte: String(5200 + n).padStart(64, '0'), alerte: null, coordonnees_fermees: [], transmis_par: 'Apporteur inconnu', apporteur: { id: 'ap-1', statut: 'actif' },
     transmis: {
       entreprise: { siren: sirenInvalide(alea), siret: null, denomination: societe, code_postal: '69002', ville: 'Lyon', site_web: `https://societe-${n}.example` },
       personne: qui === null ? null : { prenom: qui[0], nom: qui[1], fonction: 'Direction', email: `contact-${n}@example.test`, telephone: telephoneFictif(alea) },
@@ -44,8 +44,8 @@ function generer(alea: Alea): { lignes: TransmissionDetail[]; decisions: Decisio
           fiche(4111, 4111, 'nom_ville_proche', [['entreprise.denomination', 'Garage Imaginaire Nord', 'Garage Imaginaire', 'conflit'], ['entreprise.ville', 'Lyon', 'Lyon', 'identique']]),
         ],
       }),
-      ligne(4, 'Fleurs de Papier', ['Sacha', 'Essai'], 'creer', { coordonnees_fermees: ['email'] }),
-      ligne(5, 'Boulangerie Témoin', ['Morgan', 'Démo'], 'creer', { statut: 'a_arbitrer', alerte: EFFACEMENT }),
+      ligne(4, 'Fleurs de Papier', ['Sacha', 'Essai'], 'creer', { coordonnees_fermees: ['email'], apporteur: { id: 'ap-4', statut: 'suspendu' } }),
+      ligne(5, 'Boulangerie Témoin', ['Morgan', 'Démo'], 'creer', { statut: 'a_arbitrer', alerte: EFFACEMENT, apporteur: null }),
       ligne(6, 'Radio Pour Rire', null, 'a_arbitrer', { type: 'media' }),
       ligne(7, 'Imprimerie Factice', ['Lou', 'Specimen'], 'creer'),
       ligne(8, 'Librairie Rêvée', ['Andrea', 'Test'], 'creer'),

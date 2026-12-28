@@ -110,7 +110,7 @@ class TwoFactorController extends ApiController
      *         @OA\Property(property="code", type="string"))),
      *
      *     @OA\Response(response=200, description="Vérifié"),
-     *     @OA\Response(response=422, description="Code invalide"))
+     *     @OA\Response(response=422, description="Code invalide, ou trop d'essais : le message donne l'attente en secondes"))
      */
     public function verify(Request $request): JsonResponse
     {
@@ -120,10 +120,20 @@ class TwoFactorController extends ApiController
             return response()->json(['error' => 'unauthenticated'], 401);
         }
 
+        // Essais comptés PAR COMPTE, même règle que `ConfirmationForte` (compteur à part), en plus de la limite par adresse de la route.
+        // Application et codes de secours confondus. Compteur illisible : l'erreur remonte et aucun code n'est accepté, comme là-bas.
+        $cle = 'connexion-2fa|' . $user->id;
+        // Compté AVANT la vérification. La fenêtre part du premier essai et ne se prolonge pas : dix minutes d'attente au plus.
+        if (RateLimiter::tooManyAttempts($cle, ConfirmationForte::ESSAIS_MAX)
+            || RateLimiter::hit($cle, ConfirmationForte::FENETRE_ESSAIS_S) > ConfirmationForte::ESSAIS_MAX) {
+            throw ValidationException::withMessages(['code' => __('auth.throttle', ['seconds' => RateLimiter::availableIn($cle)])]);
+        }
+
         if (! $this->service->verify($user, (string) $request->input('code'))) {
             throw ValidationException::withMessages(['code' => 'Code incorrect ou déjà utilisé. Attendez le code suivant et réessayez.']);
         }
 
+        RateLimiter::clear($cle);
         $request->session()->put('2fa_passed_at', now()->toIso8601String());
 
         return $this->ok(['verified' => true]);

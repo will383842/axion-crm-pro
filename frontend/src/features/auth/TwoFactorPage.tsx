@@ -44,6 +44,14 @@ interface ReponseMoi {
   user?: { totp_enabled_at?: string | null; two_factor_method?: 'email' | 'totp' };
 }
 
+/** La phrase du serveur (elle porte l'attente quand il y en a une), sinon celle de l'écran. */
+function messageRefus(err: unknown): string {
+  const r = (err as { response?: { status?: number; data?: { errors?: { code?: string[] } } } }).response;
+  if (r?.status === 422) return r.data?.errors?.code?.[0] ?? 'Code incorrect ou déjà utilisé. Attendez le code suivant.';
+  if (r?.status === 429) return 'Trop d’essais. Patientez quelques minutes, puis réessayez.';
+  return 'Le code n’a pas pu être vérifié. Réessayez dans un instant.';
+}
+
 export function TwoFactorPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -108,8 +116,8 @@ export function TwoFactorPage() {
     try {
       await api.post('/auth/2fa/verify', { code });
       navigate({ ...prendreRetour(), replace: true });
-    } catch {
-      toast.error('Code incorrect ou déjà utilisé. Attendez le code suivant.');
+    } catch (err) {
+      toast.error(messageRefus(err));
     } finally {
       setLoading(false);
     }

@@ -2,6 +2,7 @@
 
 namespace App\Services\Auth;
 
+use App\Crm\Journal\JournalActions;
 use App\Models\User;
 use App\Support\PanneSansCoordonnee;
 use Illuminate\Support\Facades\DB;
@@ -42,7 +43,8 @@ class MagicLinkService
             // Accessoirement, la table grossissait sans borne (3 insertions par
             // minute et par IP, aucune purge) en stockant adresse et IP du
             // demandeur - donnees personnelles. Mesure (audit 360, F35-013).
-            \Log::info('Lien magique demande pour une adresse inconnue', ['email' => $email]);
+            // Le journal garde une empreinte courte (à clé) : de quoi rapprocher deux demandes, pas l'adresse.
+            \Log::info('Lien magique demande pour une adresse inconnue', ['empreinte' => substr(app(JournalActions::class)->empreinte($email), 0, 16)]);
 
             return;
         }
@@ -67,7 +69,8 @@ class MagicLinkService
         // `env('MOCK_MODE', true)` rendait alors TRUE en production. Le courriel
         // n'etait donc jamais envoye, meme avec un SMTP configure (F40-002).
         if (! self::courrielsActifs()) {
-            \Log::info('Mock magic link (would be emailed)', ['email' => $email, 'link' => $link]);
+            // Courriel simulé : le journal dit pour quel compte, jamais l'adresse ni le lien.
+            \Log::info('magic_link.simule', ['user_id' => $user->id]);
 
             return;
         }

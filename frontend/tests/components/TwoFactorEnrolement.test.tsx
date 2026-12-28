@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { toast } from 'sonner';
 
 /**
  * GARDE DE L'ENRÔLEMENT 2FA — audit 360, D22-001 (S0).
@@ -98,5 +99,23 @@ describe('Enrôlement de la double authentification', () => {
       expect(mockPost).toHaveBeenCalledWith('/auth/2fa/verify', { code: '654321' }),
     );
     expect(mockNavigate).toHaveBeenCalledWith({ to: '/', replace: true });
+  });
+
+  it.each([
+    ['trop d’essais : l’attente du serveur', { status: 422, data: { errors: { code: ['Trop d’essais. Réessayez dans 360 secondes.'] } } }, 'Trop d’essais. Réessayez dans 360 secondes.'],
+    ['limite de la route', { status: 429, data: { message: 'x' } }, 'Trop d’essais. Patientez quelques minutes, puis réessayez.'],
+    ['refus sans détail', { status: 422, data: { message: 'x' } }, 'Code incorrect ou déjà utilisé. Attendez le code suivant.'],
+    ['serveur indisponible', { status: 500, data: {} }, 'Le code n’a pas pu être vérifié. Réessayez dans un instant.'],
+  ])('code refusé, %s', async (_nom, response, phrase) => {
+    mockGet.mockResolvedValue({ data: { user: { totp_enabled_at: '2026-08-19T10:00:00Z' } } });
+    mockPost.mockRejectedValue(Object.assign(new Error('refus'), { response }));
+
+    const { TwoFactorPage } = await import('@/features/auth/TwoFactorPage');
+    render(<TwoFactorPage />);
+    await userEvent.type(await screen.findByLabelText(/code à 6 chiffres/i), '654321');
+    await userEvent.click(screen.getByRole('button', { name: /auth\.twoFactor\.submit/i }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenLastCalledWith(phrase));
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 });

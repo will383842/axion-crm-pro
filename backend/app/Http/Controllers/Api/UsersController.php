@@ -260,10 +260,8 @@ class UsersController extends ApiController
         // drapeau general commande aussi. Il retombe sur `MOCK_MODE` quand
         // `MOCK_MAIL` n'est pas pose — rien ne change pour qui n'y touche pas.
         if (config('crm.mock_mail', true)) {
-            Log::info('Mock invitation link (would be emailed)', [
-                'email' => $compte->email,
-                'link' => $lien,
-            ]);
+            // Courriel simulé : le journal dit pour quel compte, jamais l'adresse ni le lien.
+            Log::info('invitation.simulee', ['user_id' => $compte->id]);
 
             return false;
         }
@@ -299,7 +297,6 @@ class UsersController extends ApiController
             // monde qu'une boite aux lettres. On note QUI et QUAND, jamais QUOI.
             Log::info('invitation.envoyee', [
                 'user_id' => $compte->id,
-                'email' => $compte->email,
                 'mailer' => config('mail.auth_mailer'),
             ]);
 

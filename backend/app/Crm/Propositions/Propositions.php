@@ -545,7 +545,8 @@ final class Propositions
                 throw new InvalidArgumentException("Fiche {$entite} {$entiteId} introuvable dans cet espace.");
             }
 
-            $actuelle = self::texte($fiche->{$champ} ?? null);
+            // La commune affichée est `city_name` d'abord : ville vide, c'est elle la valeur en place.
+            $actuelle = self::texte($fiche->{$champ} ?? null) ?? ($champ === 'city' ? self::texte($fiche->city_name ?? null) : null);
             if ($actuelle !== null && self::comparable($champ, $actuelle) === self::comparable($champ, $valeur)) {
                 return self::IDENTIQUE;
             }
@@ -768,7 +769,7 @@ final class Propositions
      */
     private static function saisieOuOfficielle(stdClass $fiche, string $champ): bool
     {
-        if (self::texte($fiche->{$champ} ?? null) === null) {
+        if (self::texte($fiche->{$champ} ?? null) === null && ($champ !== 'city' || self::texte($fiche->city_name ?? null) === null)) {
             return false;
         }
         $origine = self::origines($fiche->field_origins ?? null)[$champ] ?? null;
@@ -914,6 +915,10 @@ final class Propositions
                     'field_origins' => json_encode($origines, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
                     'updated_at' => now(),
                 ];
+                // Les écrans lisent `city_name` avant `city` : renseignée, elle suit la ville acceptée.
+                if ($champ === 'city' && self::texte($fiche->city_name ?? null) !== null) {
+                    $maj['city_name'] = mb_substr((string) $p->valeur_proposee, 0, 120);
+                }
                 // Le site d'une source officielle accepté n'est pas un site
                 // deviné : sa méthode le dit (`SiteFiable`, `QuarantaineSite`).
                 // Mais un site rendu fiable sort de quarantaine TOUTES les

@@ -582,3 +582,20 @@ test('la date du plus récent suit aussi la fiche absorbée', function () {
 
     cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_1_proposee');
 });
+
+test('la commune affichée suit la ville reçue', function () {
+    $id = cplEntreprise(['city' => 'Lyon', 'city_name' => 'Lyon', 'field_origins' => '{"city":"collected"}']);
+
+    cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:1_rempli_0_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('city_name'))->toBe('Paris');
+});
+
+test('ville vide mais commune déjà affichée, sans marque : elle reste, proposition en attente', function () {
+    $id = cplEntreprise(['city' => null, 'city_name' => 'Lyon']);
+
+    cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_1_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('city'))->toBeNull()
+        ->and(DB::table('companies')->where('id', $id)->value('city_name'))->toBe('Lyon');
+});

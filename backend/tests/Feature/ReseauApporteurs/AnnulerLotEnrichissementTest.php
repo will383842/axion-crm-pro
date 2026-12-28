@@ -505,3 +505,18 @@ it('GARDE : toute table qui désigne une entreprise ou une personne est connue d
         ->and(array_diff([...$cles('companies'), ...$colonnes(['company_id', 'entreprise_id'])], RattachementsDepuis::colonnes('entreprise'), array_keys(RattachementsDepuis::HORS_CONTROLE)))->toBe([])
         ->and(array_diff(FusionFiches::REFERENCES, RattachementsDepuis::colonnes('entreprise')))->toBe([]);
 });
+
+it('la commune affichée suit la ville acceptée, puis revient avec elle à l\'annulation', function (): void {
+    $ws = $this->ws;
+    $id = B::fiche($ws, ['city' => 'Ancienne Ville', 'city_name' => 'Ancienne Ville']);
+    $contact = B::contact($ws, $id);
+    $enr = B::file($ws, ['candidats' => B::candidats($id, $contact), 'action_proposee' => 'mettre_a_jour']);
+    $lot = mc05Appliquer($ws, $enr, $this->owner, ['conflits_acceptes' => ['entreprise' => ['city']]]);
+    $apres = B::lire($ws, 'companies', ['id' => $id]);
+    expect($apres->city)->not->toBe('Ancienne Ville')->and($apres->city_name)->toBe($apres->city);
+
+    mc05Annuler($ws, $lot, $this->owner);
+
+    $remise = B::lire($ws, 'companies', ['id' => $id]);
+    expect([$remise->city, $remise->city_name])->toBe(['Ancienne Ville', 'Ancienne Ville']);
+});

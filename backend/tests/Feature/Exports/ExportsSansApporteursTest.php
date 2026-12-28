@@ -119,12 +119,12 @@ test('médias et journalistes : la ligne à l’adresse de l’apporteur ne sort
     }
 });
 
-test('liste manuelle et membres d’audience : la personne de l’apporteur est retirée ; le voisin reste', function () {
+test('liste manuelle : la personne de l’apporteur est retirée du fichier ; l’écran des membres d’une audience ne change pas', function () {
     $ids = esaListes($this->ws, esaFiche($this->ws));
 
     expect(array_column($this->getJson("/api/v1/listes-manuelles/{$ids['liste']}/membres")->assertOk()->json('data'), 'export', 'last_name'))
         ->toEqual(['APPORTE' => 'retiree', 'VOISIN' => 'ouverte'])
-        ->and(array_column($this->getJson("/api/v1/audiences/{$ids['audience']}/members")->assertOk()->json('data'), 'last_name'))->toBe(['VOISIN']);
+        ->and(array_column($this->getJson("/api/v1/audiences/{$ids['audience']}/members")->assertOk()->json('data'), 'last_name'))->toEqualCanonicalizing(['APPORTE', 'VOISIN']);
 });
 
 test('à l’écran, l’apporteur n’est pas une opposition : la fiche garde sa joignabilité', function () {
@@ -143,7 +143,8 @@ test('liste des apporteurs incomplète : aucun fichier', function () {
             ->toContain('apporteurs est incomplète');
     }
     expect(array_column($this->getJson("/api/v1/listes-manuelles/{$ids['liste']}/membres")->assertOk()->json('data'), 'export'))
-        ->toBe(['illisible', 'illisible']);
+        ->toBe(['illisible', 'illisible'])
+        ->and($this->getJson("/api/v1/audiences/{$ids['audience']}/members")->assertOk()->json('data'))->toHaveCount(2);
 });
 
 test('un autre espace : même fermeture, et le refus ne nomme pas les apporteurs', function () {

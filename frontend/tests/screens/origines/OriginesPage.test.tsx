@@ -52,6 +52,14 @@ describe('OriginesPage', () => {
   });
 
   describe('export CSV', () => {
+    it('filtre « Mis à l’écart » : bouton GRISÉ avec la raison', async () => {
+      await monter(TOUTES);
+      await userEvent.selectOptions(await screen.findByLabelText('Opposé'), 'oui');
+      await userEvent.click(screen.getByRole('tab', { name: 'Personnes' }));
+      expect(await screen.findByRole('button', { name: /Exporter \(CSV\)/ })).toBeDisabled();
+      expect(screen.getByText(/ne sortent jamais dans un fichier/)).toBeVisible();
+    });
+
     it('data.export ET contacts.view_pii : bouton actif, avec « au plus N lignes »', async () => {
       await monter(TOUTES);
       await userEvent.click(await screen.findByRole('tab', { name: 'Personnes' }));

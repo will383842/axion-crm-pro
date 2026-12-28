@@ -386,7 +386,7 @@ export function TagsManagerPage() {
                 <div className="mb-3 flex items-center justify-between">
                   <div>
                     <h3 className="font-medium text-slate-900 dark:text-slate-100">{cat.label}</h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">{cat.description}</p>
+                    <p className="text-sm md:text-xs text-slate-500 dark:text-slate-400">{cat.description}</p>
                   </div>
                   <span className="text-xs text-slate-500 dark:text-slate-400">{nombreDeLaRubrique(items.length, filtree ? undefined : data?.meta?.par_rubrique?.[cat.key])}</span>
                 </div>
@@ -454,7 +454,7 @@ export function TagsManagerPage() {
             <select
               id="tag-category"
               {...form.register('category')}
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-base md:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
             >
               {CATEGORIES.map((c) => (
                 <option key={c.key} value={c.key}>{c.label}</option>
@@ -495,11 +495,11 @@ export function TagsManagerPage() {
             <textarea
               id="tag-description"
               {...form.register('description')}
-              className="min-h-[60px] w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              className="min-h-[60px] w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-base md:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
               placeholder="Notes internes…"
             />
             {form.formState.errors.description?.message ? (
-              <p role="alert" className="mt-1 text-xs text-rose-600">
+              <p role="alert" className="mt-1 text-sm md:text-xs text-rose-600">
                 {form.formState.errors.description.message}
               </p>
             ) : null}

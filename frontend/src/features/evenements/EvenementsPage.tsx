@@ -84,7 +84,7 @@ function Select(props: {
       <select
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}
-        className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-800"
+        className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-base md:text-sm text-slate-800"
       >
         {props.tous !== undefined && <option value="">{props.tous}</option>}
         {props.options.map((o) => (
@@ -302,7 +302,7 @@ function OngletEvenements({ relancesSeulement }: { relancesSeulement: boolean })
             value={q}
             onChange={(e) => poser("q")(e.target.value)}
             placeholder="Nom, ville, organisateur"
-            className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+            className="rounded-md border border-slate-300 px-2 py-1.5 text-base md:text-sm"
           />
         </label>
       </div>

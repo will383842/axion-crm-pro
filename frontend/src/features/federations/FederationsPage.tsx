@@ -125,7 +125,7 @@ function Choix(props: {
       <select
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}
-        className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-800"
+        className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-base md:text-sm text-slate-800"
       >
         <option value="">{props.tous}</option>
         {props.options.map((o) => (
@@ -198,7 +198,7 @@ export function FederationsPage() {
             value={etat.departement}
             onChange={(e) => poser("departement")(e.target.value.trim().toUpperCase())}
             placeholder="69, 2A, 974"
-            className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+            className="rounded-md border border-slate-300 px-2 py-1.5 text-base md:text-sm"
           />
         </label>
         <Choix
@@ -243,7 +243,7 @@ export function FederationsPage() {
             value={etat.q}
             onChange={(e) => poser("q")(e.target.value)}
             placeholder="Nom, sigle, ville"
-            className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+            className="rounded-md border border-slate-300 px-2 py-1.5 text-base md:text-sm"
           />
         </label>
       </div>

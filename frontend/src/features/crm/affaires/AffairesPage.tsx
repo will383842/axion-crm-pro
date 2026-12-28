@@ -23,7 +23,7 @@ import { ETAPES, RAISONS_DE_PERTE, type Affaire, type EtapeAffaire } from './eta
 import { tachesEtAffairesDisponibles } from '@/features/crm/taches/disponible';
 import { PageEnAttente } from '@/features/socle/PageEnAttente';
 
-const CLASSE_CHAMP = 'h-11 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm md:h-9';
+const CLASSE_CHAMP = 'h-11 w-full rounded-lg border border-slate-300 bg-white px-2 text-base md:text-sm md:h-9';
 
 /** La carte déplacée change de colonne (donc de nœud) : sa liste reprend le focus à l'arrivée. */
 type Suivi = RefObject<{ id: string; etape: EtapeAffaire } | null>;
@@ -47,7 +47,7 @@ function CarteAffaire({ affaire, relance, suivi, onDeplacer, onModifier }: { aff
         <span className="text-sm font-semibold text-slate-900">{affaire.entreprise}</span>
       )}
       {relance ? <span className="self-start rounded-full bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700">À relancer</span> : null}
-      {affaire.titre ? <p className="text-xs text-slate-700">{affaire.titre}</p> : null}
+      {affaire.titre ? <p className="text-sm md:text-xs text-slate-700">{affaire.titre}</p> : null}
       <div className="flex items-baseline justify-between gap-2">
         <strong className="text-sm tabular-nums text-slate-900">{euros(affaire.montant)}</strong>
         <span className="text-xs text-slate-500">{affaire.chance} % de chance</span>
@@ -55,7 +55,7 @@ function CarteAffaire({ affaire, relance, suivi, onDeplacer, onModifier }: { aff
       {affaire.signature_prevue !== null ? (
         <p className={relance ? 'text-xs font-medium text-rose-700' : 'text-xs text-slate-500'}>Signature prévue le {dateLongue(affaire.signature_prevue)}</p>
       ) : (
-        <p className="text-xs text-slate-500">Signature prévue : à définir</p>
+        <p className="text-sm md:text-xs text-slate-500">Signature prévue : à définir</p>
       )}
       {affaire.rendez_vous ? (
         <p className={affaire.rendez_vous.annule ? 'text-xs text-slate-500 line-through' : 'text-xs text-sky-800'}>
@@ -66,7 +66,7 @@ function CarteAffaire({ affaire, relance, suivi, onDeplacer, onModifier }: { aff
         </p>
       ) : null}
       {affaire.etape === 'perdu' && affaire.raison_perte !== null ? (
-        <p className="text-xs text-rose-700">Raison : {affaire.raison_perte}</p>
+        <p className="text-sm md:text-xs text-rose-700">Raison : {affaire.raison_perte}</p>
       ) : null}
       <SiDroit droit="modifier">
       {/* Choisir ne déplace rien : au clavier, une flèche ne fait que parcourir la liste. */}
@@ -247,7 +247,7 @@ function AffairesPageDemo() {
                       <span>{etape.libelle}</span>
                       <span className="text-xs font-medium text-slate-500">{cartes.length}</span>
                     </h2>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-sm md:text-xs text-slate-500">
                       Montant total : <span className="tabular-nums">{euros(totalColonne(montrees, etape.valeur))}</span>
                     </p>
                   </div>

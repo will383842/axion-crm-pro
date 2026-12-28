@@ -508,7 +508,7 @@ function StepIdentity({
       </Field>
       <Field label="Description (optionnel)">
         <textarea
-          className="min-h-[80px] w-full rounded-lg bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+          className="min-h-[80px] w-full rounded-lg bg-white px-3 py-2 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
           placeholder="Notes internes pour l’équipe"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
@@ -536,13 +536,13 @@ function StepIdentity({
             <input
               type="datetime-local"
               aria-label="Date et heure de démarrage"
-              className="h-9 w-full rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+              className="h-9 w-full rounded-lg bg-white px-3 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
               value={scheduledAt}
               min={heureLocale(new Date(Date.now() + 60_000))}
               max="9999-12-31T23:59"
               onChange={(e) => setScheduledAt(e.target.value)}
             />
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            <p className="mt-1 text-sm md:text-xs text-slate-500 dark:text-slate-400">
               Démarrage automatique à la date choisie.
             </p>
             {dateLisible(scheduledAt) && !dateAVenir(scheduledAt) ? (
@@ -848,7 +848,7 @@ function StepBudget({
             onChange={(e) => setMaxRpm(Number(e.target.value))}
             className="w-full accent-sky-600"
           />
-          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+          <p className="mt-1.5 text-sm md:text-xs text-slate-500 dark:text-slate-400">
             Plus c’est bas, moins une source risque de nous bloquer.
           </p>
         </div>
@@ -877,7 +877,7 @@ function SectionHeading({ title, hint }: { title: string; hint?: string }) {
   return (
     <div>
       <h2 className="text-base font-semibold text-slate-900 dark:text-white">{title}</h2>
-      {hint ? <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{hint}</p> : null}
+      {hint ? <p className="mt-0.5 text-sm md:text-xs text-slate-500 dark:text-slate-400">{hint}</p> : null}
     </div>
   );
 }
@@ -966,7 +966,7 @@ function NumberField({
           onChange(Math.max(min, Math.min(max, v)));
         }}
       />
-      {hint ? <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{hint}</p> : null}
+      {hint ? <p className="mt-1 text-sm md:text-xs text-slate-500 dark:text-slate-400">{hint}</p> : null}
     </div>
   );
 }

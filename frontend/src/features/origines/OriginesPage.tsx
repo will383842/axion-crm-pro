@@ -41,7 +41,7 @@ const PERMIS = {
 };
 
 const part = (n: number, total: number): string => (total > 0 ? `${Math.round((n / total) * 100)} %` : '—');
-const champ = 'h-9 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
+const champ = 'h-9 rounded-lg bg-white px-3 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
 
 export function OriginesPage() {
   // Onglet et filtres vivent dans l'adresse : recharger, ou revenir d'une fiche, les retrouve.
@@ -142,7 +142,7 @@ function Filtrage({ filtres, maj, erreur, reinit }: { filtres: Filtres; maj: (p:
       {erreur !== null ? (
         <p role="alert" className="mt-3 text-sm text-rose-700 dark:text-rose-300">{erreur}</p>
       ) : (
-        <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">Période : 366 jours au maximum. Les filtres s’appliquent à tous les onglets.</p>
+        <p className="mt-3 text-sm md:text-xs text-slate-500 dark:text-slate-400">Période : 366 jours au maximum. Les filtres s’appliquent à tous les onglets.</p>
       )}
     </Card>
   );
@@ -153,7 +153,7 @@ function Carte({ titre, valeur, aide, id }: { titre: string; valeur: string; aid
     <div data-testid={id} className="rounded-xl bg-white p-4 ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800">
       <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{titre}</div>
       <div className="mt-1 text-2xl font-semibold text-slate-900 dark:text-white">{valeur}</div>
-      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{aide}</p>
+      <p className="mt-1 text-sm md:text-xs text-slate-500 dark:text-slate-400">{aide}</p>
     </div>
   );
 }
@@ -183,7 +183,7 @@ function VueEnsemble({ apercu, params }: { apercu: Apercu; params: Record<string
       </div>
       <Card>
         <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Par origine</h2>
-        <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">Famille d’origine de chaque demande enregistrée. Total : {nombre(total)}.</p>
+        <p className="mb-3 text-sm md:text-xs text-slate-500 dark:text-slate-400">Famille d’origine de chaque demande enregistrée. Total : {nombre(total)}.</p>
         <ul className="space-y-2">
           {apercu.par_famille.map((f) => (
             <li key={f.famille ?? 'non-classe'} className="flex items-center gap-3 text-sm">
@@ -216,8 +216,8 @@ function ParReseau({ params }: { params: Record<string, string> }) {
   return (
     <Etat q={q}>
       <Card padding="none">
-        <p className="px-4 pt-3 text-xs text-slate-500 dark:text-slate-400">Demandes par réseau. Les arrivées par le site, un import ou une collecte n’ont pas de réseau : elles sont comptées à part.</p>
-        <TableScroll aria-label="Origines par réseau" template="1fr 8rem 8rem 8rem">
+        <p className="px-4 pt-3 text-sm md:text-xs text-slate-500 dark:text-slate-400">Demandes par réseau. Les arrivées par le site, un import ou une collecte n’ont pas de réseau : elles sont comptées à part.</p>
+        <TableScroll aria-label="Origines par réseau" template="160px 100px 100px 100px">
           <table className="w-full text-sm">
             <thead><tr className="text-left text-xs uppercase text-slate-500"><th className="px-4 py-2">Réseau</th><th>Demandes</th><th>Contacts</th><th>Part des {nombre(total)}</th></tr></thead>
             <tbody>
@@ -230,7 +230,7 @@ function ParReseau({ params }: { params: Record<string, string> }) {
             </tbody>
           </table>
         </TableScroll>
-        <p className="px-4 pb-3 pt-2 text-xs text-slate-500 dark:text-slate-400">LinkedIn et TikTok : réponse publique seulement, aucun message privé automatique.</p>
+        <p className="px-4 pb-3 pt-2 text-sm md:text-xs text-slate-500 dark:text-slate-400">LinkedIn et TikTok : réponse publique seulement, aucun message privé automatique.</p>
       </Card>
     </Etat>
   );
@@ -243,18 +243,20 @@ function ParMot({ params }: { params: Record<string, string> }) {
   return (
     <Etat q={q}>
       <Card padding="none">
-        <p className="px-4 pt-3 text-xs text-slate-500 dark:text-slate-400">Trié du plus fréquent au moins fréquent, 25 lignes par page. Total : {nombre(meta?.total ?? 0)} mot(s).</p>
-        <table className="w-full text-sm">
-          <thead><tr className="text-left text-xs uppercase text-slate-500"><th className="px-4 py-2">Mot</th><th>Famille › Détail</th><th>Demandes</th><th>Contacts</th></tr></thead>
-          <tbody>
-            {(q.data?.data ?? []).map((l, i) => (
-              <tr key={`${l.mot}-${l.famille}-${l.detail}-${i}`} className="border-t border-slate-100 dark:border-slate-800">
-                <td className="px-4 py-2 font-mono">{(l.mot ?? '—').toUpperCase()}</td><td>{libelleOrigine(l.famille, l.detail)}</td>
-                <td className="tabular-nums">{nombre(l.demandes)}</td><td className="tabular-nums">{nombre(l.personnes)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <p className="px-4 pt-3 text-sm md:text-xs text-slate-500 dark:text-slate-400">Trié du plus fréquent au moins fréquent, 25 lignes par page. Total : {nombre(meta?.total ?? 0)} mot(s).</p>
+        <div role="group" aria-label="Tableau des mots" tabIndex={0} className="overflow-x-auto">
+          <table className="min-w-[460px] w-full text-sm">
+            <thead><tr className="text-left text-xs uppercase text-slate-500"><th className="px-4 py-2">Mot</th><th>Famille › Détail</th><th>Demandes</th><th>Contacts</th></tr></thead>
+            <tbody>
+              {(q.data?.data ?? []).map((l, i) => (
+                <tr key={`${l.mot}-${l.famille}-${l.detail}-${i}`} className="border-t border-slate-100 dark:border-slate-800">
+                  <td className="px-4 py-2 font-mono">{(l.mot ?? '—').toUpperCase()}</td><td>{libelleOrigine(l.famille, l.detail)}</td>
+                  <td className="tabular-nums">{nombre(l.demandes)}</td><td className="tabular-nums">{nombre(l.personnes)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
         <div className="flex items-center justify-between px-4 py-3 text-xs text-slate-500">
           <span>Page {page}</span>
           <span className="flex gap-2">
@@ -277,7 +279,7 @@ function Tendance({ params }: { params: Record<string, string> }) {
     <Etat q={q}>
       <Card>
         <div className="mb-3 flex items-center justify-between">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Nouvelles origines enregistrées par jour. Les jours sans origine comptent 0.</p>
+          <p className="text-sm md:text-xs text-slate-500 dark:text-slate-400">Nouvelles origines enregistrées par jour. Les jours sans origine comptent 0.</p>
           <label className="flex items-center gap-2 text-xs">Durée
             <select className={champ} value={jours} onChange={(e) => setJours(Number(e.target.value))}>
               {[7, 30, 60, 90].map((j) => <option key={j} value={j}>{j} jours</option>)}
@@ -322,35 +324,37 @@ function Personnes({ params, filtres, total }: { params: Record<string, string>;
     <Etat q={q}>
       <Card padding="none">
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Liste filtrée et paginée. Aucun pseudo, aucun texte de commentaire.</p>
+          <p className="text-sm md:text-xs text-slate-500 dark:text-slate-400">Liste filtrée et paginée. Aucun pseudo, aucun texte de commentaire.</p>
           <Button variant="secondary" size="sm" iconLeft={<Download className="h-3.5 w-3.5" />} disabled={raison !== null} loading={exporter.isPending} onClick={() => exporter.mutate()}>
             Exporter (CSV)
           </Button>
         </div>
-        <p className="px-4 pb-2 text-xs text-slate-600 dark:text-slate-300">
+        <p className="px-4 pb-2 text-sm md:text-xs text-slate-600 dark:text-slate-300">
           {raison ?? `Le fichier contiendra au plus ${nombre(total)} ${Number(total) > 1 ? 'lignes' : 'ligne'} : les personnes opposées, en quarantaine, de provenance tiers insuffisante ou non diffusibles sont exclues (opposés, quarantaine, provenance tiers, non diffusible).`}
         </p>
-        <table className="w-full text-sm">
-          <thead><tr className="text-left text-xs uppercase text-slate-500"><th className="px-4 py-2">Personne</th><th>Origine</th><th>Réseau</th><th>Mot</th><th>Date</th><th>Origines</th></tr></thead>
-          <tbody>
-            {(q.data?.data ?? []).length === 0 && <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">Aucune personne ne correspond à ces filtres.</td></tr>}
-            {(q.data?.data ?? []).map((p) => {
-              const o = p.derniere_origine;
-              return (
-                <tr key={p.id} className="border-t border-slate-100 dark:border-slate-800">
-                  <td className="px-4 py-2">
-                    <Link to="/console/lettre-et-guide/$personneId" params={{ personneId: String(p.id) }} className="font-medium hover:underline">
-                      {[p.first_name, p.last_name].filter(Boolean).join(' ') || 'Personne'}
-                    </Link>
-                    <div className="text-xs text-slate-500">{p.email ?? '—'}</div>
-                  </td>
-                  <td>{libelleOrigine(o?.famille, o?.detail)}</td><td>{libelleReseau(o?.reseau) ?? '—'}</td>
-                  <td className="font-mono">{o?.mot?.toUpperCase() ?? '—'}</td><td>{dateFr(o?.date)}</td><td className="tabular-nums">{p.demandes}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <div role="group" aria-label="Tableau des personnes" tabIndex={0} className="overflow-x-auto">
+          <table className="min-w-[560px] w-full text-sm">
+            <thead><tr className="text-left text-xs uppercase text-slate-500"><th className="px-4 py-2">Personne</th><th>Origine</th><th>Réseau</th><th>Mot</th><th>Date</th><th>Origines</th></tr></thead>
+            <tbody>
+              {(q.data?.data ?? []).length === 0 && <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">Aucune personne ne correspond à ces filtres.</td></tr>}
+              {(q.data?.data ?? []).map((p) => {
+                const o = p.derniere_origine;
+                return (
+                  <tr key={p.id} className="border-t border-slate-100 dark:border-slate-800">
+                    <td className="px-4 py-2">
+                      <Link to="/console/lettre-et-guide/$personneId" params={{ personneId: String(p.id) }} className="font-medium hover:underline">
+                        {[p.first_name, p.last_name].filter(Boolean).join(' ') || 'Personne'}
+                      </Link>
+                      <div className="text-xs text-slate-500">{p.email ?? '—'}</div>
+                    </td>
+                    <td>{libelleOrigine(o?.famille, o?.detail)}</td><td>{libelleReseau(o?.reseau) ?? '—'}</td>
+                    <td className="font-mono">{o?.mot?.toUpperCase() ?? '—'}</td><td>{dateFr(o?.date)}</td><td className="tabular-nums">{p.demandes}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
         <div className="flex justify-end gap-2 px-4 py-3">
           <Button size="sm" variant="secondary" disabled={curseurs.length === 0} onClick={() => setCurseurs(curseurs.slice(0, -1))}>Précédent</Button>
           <Button size="sm" variant="secondary" disabled={q.data?.meta.has_more !== true} onClick={() => q.data?.meta.next_cursor && setCurseurs([...curseurs, q.data.meta.next_cursor])}>Suivant</Button>

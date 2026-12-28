@@ -103,7 +103,7 @@ export function ConsignerEchange({
           aria-label="Nature"
           value={kind}
           onChange={(e) => setKind(e.target.value)}
-          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base md:text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white"
         >
           {KINDS.map((k) => (
             <option key={k.value} value={k.value}>
@@ -123,7 +123,7 @@ export function ConsignerEchange({
           onChange={(e) => setContent(e.target.value)}
           rows={3}
           placeholder="Détail (facultatif)"
-          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base md:text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white"
         />
         <Button
           variant="primary"

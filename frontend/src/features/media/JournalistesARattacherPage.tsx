@@ -170,7 +170,7 @@ export function JournalistesARattacherPage() {
     <div>
       <Tabs items={items} value={pile} onChange={(p) => { setPile(p); setPage(1); }} variant="pills" className="mb-3" />
       <p className="mb-4 text-sm text-slate-500">{courante?.aide}</p>
-      {classement ? <p role="status" className="mb-4 text-xs text-slate-600">{etatDuClassement(classement)}</p> : null}
+      {classement ? <p role="status" className="mb-4 text-sm md:text-xs text-slate-600">{etatDuClassement(classement)}</p> : null}
       {dernier ? (
         <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-50 px-4 py-2 text-sm text-emerald-900 ring-1 ring-emerald-200">
           <span>« {dernier.media_raw} » est rattaché à {dernier.nom}.</span>

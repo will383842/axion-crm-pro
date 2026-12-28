@@ -249,7 +249,7 @@ function AudienceCard({
             {audience.name}
           </h3>
           {audience.description ? (
-            <p className="mt-0.5 line-clamp-2 text-xs text-slate-500 dark:text-slate-400">{audience.description}</p>
+            <p className="mt-0.5 line-clamp-2 text-sm md:text-xs text-slate-500 dark:text-slate-400">{audience.description}</p>
           ) : null}
         </Link>
         {menuItems.length > 0 ? <DropdownMenu

@@ -325,64 +325,66 @@ export function ListeManuelleDetailPage() {
             <Link to="/companies" className="text-indigo-700 underline">Entreprises</Link> ou importez un fichier.
           </div>
         ) : (
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
-              <tr>
-                <th className="w-10 px-4 py-2.5">
-                  <input
-                    type="checkbox"
-                    disabled={!cochable}
-                    aria-label="Cocher toute la page"
-                    checked={lignes.every((m) => cochees.has(m.id))}
-                    onChange={(e) => setCochees(e.target.checked ? new Set(lignes.map((m) => m.id)) : new Set())}
-                  />
-                </th>
-                <th className="px-4 py-2.5">Fiche</th>
-                <th className="px-4 py-2.5">Organisation</th>
-                <th className="px-4 py-2.5">Adresse</th>
-                <th className="px-4 py-2.5">Ajoutée</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {lignes.map((m) => (
-                <tr key={m.id} data-testid={`membre-${m.id}`}>
-                  <td className="px-4 py-2.5">
+          <div role="group" aria-label="Tableau des membres" tabIndex={0} className="overflow-x-auto">
+            <table className="min-w-[640px] w-full text-sm">
+              <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
+                <tr>
+                  <th className="w-10 px-4 py-2.5">
                     <input
                       type="checkbox"
                       disabled={!cochable}
-                      aria-label={`Cocher ${m.type === 'personne' ? `${m.first_name ?? ''} ${m.last_name ?? ''}` : (m.denomination ?? 'la fiche')}`}
-                      checked={cochees.has(m.id)}
-                      onChange={() => basculer(m.id)}
+                      aria-label="Cocher toute la page"
+                      checked={lignes.every((m) => cochees.has(m.id))}
+                      onChange={(e) => setCochees(e.target.checked ? new Set(lignes.map((m) => m.id)) : new Set())}
                     />
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <span className="inline-flex items-center gap-1.5">
-                      {m.type === 'personne' ? <User className="h-3.5 w-3.5 text-slate-500" /> : <Building className="h-3.5 w-3.5 text-slate-500" />}
-                      {m.type === 'personne' ? `${m.first_name ?? ''} ${m.last_name ?? ''}`.trim() : 'Organisation'}
-                      {m.role !== null && m.role !== '' ? <span className="text-xs text-slate-500">· {m.role}</span> : null}
-                    </span>
-                  </td>
-                  <td className="px-4 py-2.5">
-                    {m.organisation_id !== null ? (
-                      <Link
-                        to="/companies/$companyId"
-                        params={{ companyId: String(m.organisation_id) }}
-                        className="text-indigo-700 hover:underline dark:text-indigo-300"
-                      >
-                        {m.denomination ?? `Fiche ${m.organisation_id}`}
-                      </Link>
-                    ) : (
-                      '—'
-                    )}
-                  </td>
-                  <td className="px-4 py-2.5 font-mono text-xs">{(m.type === 'personne' ? m.email : m.email_generic) ?? '—'}</td>
-                  <td className="px-4 py-2.5 text-xs text-slate-500">
-                    {m.origine === 'import' ? 'importée' : 'cochée'} le {new Date(m.ajoute_le).toLocaleDateString('fr-FR')}
-                  </td>
+                  </th>
+                  <th className="px-4 py-2.5">Fiche</th>
+                  <th className="px-4 py-2.5">Organisation</th>
+                  <th className="px-4 py-2.5">Adresse</th>
+                  <th className="px-4 py-2.5">Ajoutée</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {lignes.map((m) => (
+                  <tr key={m.id} data-testid={`membre-${m.id}`}>
+                    <td className="px-4 py-2.5">
+                      <input
+                        type="checkbox"
+                        disabled={!cochable}
+                        aria-label={`Cocher ${m.type === 'personne' ? `${m.first_name ?? ''} ${m.last_name ?? ''}` : (m.denomination ?? 'la fiche')}`}
+                        checked={cochees.has(m.id)}
+                        onChange={() => basculer(m.id)}
+                      />
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <span className="inline-flex items-center gap-1.5">
+                        {m.type === 'personne' ? <User className="h-3.5 w-3.5 text-slate-500" /> : <Building className="h-3.5 w-3.5 text-slate-500" />}
+                        {m.type === 'personne' ? `${m.first_name ?? ''} ${m.last_name ?? ''}`.trim() : 'Organisation'}
+                        {m.role !== null && m.role !== '' ? <span className="text-xs text-slate-500">· {m.role}</span> : null}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2.5">
+                      {m.organisation_id !== null ? (
+                        <Link
+                          to="/companies/$companyId"
+                          params={{ companyId: String(m.organisation_id) }}
+                          className="text-indigo-700 hover:underline dark:text-indigo-300"
+                        >
+                          {m.denomination ?? `Fiche ${m.organisation_id}`}
+                        </Link>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5 font-mono text-xs">{(m.type === 'personne' ? m.email : m.email_generic) ?? '—'}</td>
+                    <td className="px-4 py-2.5 text-xs text-slate-500">
+                      {m.origine === 'import' ? 'importée' : 'cochée'} le {new Date(m.ajoute_le).toLocaleDateString('fr-FR')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         {pages > 1 ? (
           <div className="flex items-center justify-between border-t border-slate-100 px-4 py-2 text-xs dark:border-slate-800">
@@ -444,7 +446,7 @@ function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () 
       <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
         <FileUp className="h-4 w-4 text-slate-500" /> Importer un fichier
       </div>
-      <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
+      <p className="mb-3 text-sm md:text-xs text-slate-500 dark:text-slate-400">
         Un fichier CSV, une fiche par ligne : son numéro SIREN, son identifiant dans le CRM ou son adresse e-mail. Une ligne qui ne
         correspond à aucune fiche du CRM est rejetée : rien n’est jamais créé.
       </p>
@@ -472,7 +474,7 @@ function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () 
           Importer {bilan !== null && bilan.a_blanc ? compte(bilan.rapprochees, 'ligne', 'lignes') : ''}
         </Button>
       </div>
-      {illisibles ? <p role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">{CARACTERES_ILLISIBLES}</p> : null}
+      {illisibles ? <p role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm md:text-xs text-amber-900">{CARACTERES_ILLISIBLES}</p> : null}
       {bilan !== null ? (
         <div role="status" data-testid="bilan-import" className="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-700 dark:bg-slate-800/40 dark:text-slate-200">
           <div className="font-semibold">{bilan.a_blanc ? 'Analyse (rien n’a été écrit)' : 'Import terminé'}</div>

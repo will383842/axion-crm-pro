@@ -223,7 +223,7 @@ const REGISTRE: ReadonlyArray<{ fichier: string; nombre: number; motif: string }
       + 'calcul se fait apres la reponse (aucun evenement diffuse). 5 s, CONDITIONNELLE : '
       + 's arrete des qu un chiffre arrive ou au bout de 45 s.',
   },
-  ...['src/features/companies/pays.ts', 'src/features/contacts/ContactsListPage.tsx', 'src/features/crm-console/ContactsHubPage.tsx', 'src/features/federations/FederationsPage.tsx', 'src/features/tags/TagsManagerPage.tsx'].map((fichier) => ({
+  ...['src/features/companies/pays.ts', 'src/features/contacts/ContactsListPage.tsx', 'src/features/crm-console/ContactsHubPage.tsx', 'src/features/federations/FederationsPage.tsx', 'src/features/evenements/EvenementsPage.tsx', 'src/features/tags/TagsManagerPage.tsx'].map((fichier) => ({
     fichier,
     nombre: 1,
     motif:

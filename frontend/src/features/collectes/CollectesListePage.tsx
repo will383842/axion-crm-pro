@@ -386,7 +386,7 @@ function CampaignCard({
             {campaign.name}
           </h3>
           {campaign.description ? (
-            <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">{campaign.description}</p>
+            <p className="mt-0.5 truncate text-sm md:text-xs text-slate-500 dark:text-slate-400">{campaign.description}</p>
           ) : null}
         </Link>
         <DropdownMenu

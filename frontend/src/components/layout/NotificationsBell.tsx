@@ -220,10 +220,11 @@ export function NotificationsBell() {
       </IconButton>
 
       {ouvert ? (
+        // Téléphone : calé sur l'écran, pas sur la cloche (il sortait à gauche, la cloche n'étant pas au bord).
         <div
           role="dialog"
           aria-label="Notifications"
-          className="absolute right-0 z-40 mt-1.5 w-[22rem] max-w-[calc(100vw-2rem)] rounded-xl bg-white p-3 shadow-[var(--shadow-popover)] ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800"
+          className="z-40 mt-1.5 rounded-xl max-md:fixed max-md:inset-x-4 md:absolute md:right-0 md:w-[22rem] bg-white p-3 shadow-[var(--shadow-popover)] ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800"
         >
           <div className="mb-2 flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Notifications</h2>
@@ -292,7 +293,7 @@ export function NotificationsBell() {
                         </span>
                       </div>
                       {ligne.body === null || ligne.body === '' ? null : (
-                        <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+                        <p className="mt-0.5 text-sm md:text-xs text-slate-600 dark:text-slate-300">
                           {ligne.body}
                         </p>
                       )}
@@ -353,7 +354,7 @@ export function NotificationsBell() {
                 Tout marquer comme lu
               </button>
               {toutLire.isError || lire.isError ? (
-                <p role="alert" className="mt-1 text-xs text-rose-700">
+                <p role="alert" className="mt-1 text-sm md:text-xs text-rose-700">
                   Le marquage a échoué. Veuillez réessayer.
                 </p>
               ) : null}

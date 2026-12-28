@@ -71,7 +71,7 @@ export function AjouterSiteModal({ open, onClose }: { open: boolean; onClose: ()
           <div className="flex flex-wrap justify-end gap-2">
             <Button type="submit" disabled={vide || !droits.regler} loading={ajout.isPending}>Ajouter le site</Button>
           </div>
-          {droits.motif('scraping.config', droits.regler) ? <p className="text-xs text-slate-600">{droits.motif('scraping.config', droits.regler)}</p> : null}
+          {droits.motif('scraping.config', droits.regler) ? <p className="text-sm md:text-xs text-slate-600">{droits.motif('scraping.config', droits.regler)}</p> : null}
         </form>
       ) : (
         <div className="space-y-4">
@@ -85,9 +85,9 @@ export function AjouterSiteModal({ open, onClose }: { open: boolean; onClose: ()
             <Button variant="secondary" disabled={bloqueEssai} aria-describedby={refusEssai ? 'motif-essai-modal' : undefined} loading={essai.isPending} onClick={() => essai.mutate()}>Essayer sur 5 fiches</Button>
             <Button variant="secondary" disabled={bloqueClaude} aria-describedby={refusClaude ? 'motif-claude' : undefined} loading={claude.isPending} onClick={() => gestes.lancer(() => claude.mutate(), 'claude')}>Créer avec Claude</Button>
           </div>
-          {refusAnalyse ? <p id="motif-analyse" className="text-xs text-slate-600">{refusAnalyse}</p> : null}
-          {refusEssai ? <p id="motif-essai-modal" className="text-xs text-slate-600">{refusEssai}</p> : null}
-          {refusClaude ? <p id="motif-claude" className="text-xs text-slate-600">{refusClaude}</p> : null}
+          {refusAnalyse ? <p id="motif-analyse" className="text-sm md:text-xs text-slate-600">{refusAnalyse}</p> : null}
+          {refusEssai ? <p id="motif-essai-modal" className="text-sm md:text-xs text-slate-600">{refusEssai}</p> : null}
+          {refusClaude ? <p id="motif-claude" className="text-sm md:text-xs text-slate-600">{refusClaude}</p> : null}
           {analyse.isError ? <p role="alert" className="text-sm text-rose-700">{messageErreur(analyse.error, 'L’analyse n’a pas pu se faire. Réessayez.')}</p> : null}
           {droits.voirDepense ? (
             <p className="text-sm text-slate-700">

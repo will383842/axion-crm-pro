@@ -166,7 +166,7 @@ export function JournalistsListPage() {
           value={personnes}
           onChange={(e) => filtrer({ personnes: e.target.value })}
           aria-label="Type de lignes"
-          className="h-9 max-w-full rounded-lg bg-white px-2 pr-7 text-sm text-slate-900 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+          className="h-9 max-w-full rounded-lg bg-white px-2 pr-7 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
         >
           {PERSONNES_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>{o.label}</option>

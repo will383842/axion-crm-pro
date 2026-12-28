@@ -1,6 +1,6 @@
 /** Presse, événements, étiquettes, notifications, affaires : suites. Données fictives. */
 import { describe, expect, it } from 'vitest';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Toaster } from 'sonner';
 
@@ -116,7 +116,7 @@ describe('affaires', () => {
       })] });
     await userEvent.selectOptions(await screen.findByLabelText('Déplacer ZZ Bois vers…'), 'contacte');
     await clic('Déplacer ZZ Bois');
-    await clic('Annuler');
+    fireEvent.click(await screen.findByRole('button', { name: 'Annuler' })); // `sonner` capture le pointeur, que jsdom ne connaît pas
     await waitFor(() => { expect(corps).toEqual([{ etape: 'contacte' }, { etape: 'a_contacter', etape_attendue: 'contacte' }]); });
     expect(await screen.findByText('ZZ déplacée depuis')).toBeVisible();
   });

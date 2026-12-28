@@ -44,7 +44,7 @@ export function CarteEnvoiAujourdhui() {
               <span className="text-sm text-slate-500">Réponses : chiffre indisponible pour le moment</span>
             )}
             {typeof c?.envoyes_aujourdhui === 'number' && typeof c.plafond_jour === 'number' ? (
-              <p className="text-xs text-slate-500">
+              <p className="text-sm md:text-xs text-slate-500">
                 {c.envoyes_aujourdhui.toLocaleString('fr-FR')} {c.envoyes_aujourdhui > 1 ? 'messages envoyés' : 'message envoyé'} sur {c.plafond_jour.toLocaleString('fr-FR')} prévus aujourd’hui
               </p>
             ) : null}

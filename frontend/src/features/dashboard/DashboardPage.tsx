@@ -357,7 +357,7 @@ function MaBase({ stats }: { stats: DashboardStats }) {
         <h2 id="titre-ma-base" className="text-lg font-bold text-slate-900">
           Ma base
         </h2>
-        {miseAJour !== null ? <p className="text-xs text-slate-500">{miseAJour}</p> : null}
+        {miseAJour !== null ? <p className="text-sm md:text-xs text-slate-500">{miseAJour}</p> : null}
       </div>
       <div className="grille-auto gap-4 [--grille-min:13.5rem]">
         <Tuile

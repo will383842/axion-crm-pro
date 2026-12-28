@@ -14,7 +14,7 @@ function Valeur({ critere, valeur, changer }: { critere: CritereApporteur; valeu
     return (
       <label className={ETIQUETTE}>
         {critere.libelle}
-        <select className="h-9 rounded-lg border border-slate-300 bg-white px-2 text-sm dark:bg-slate-900" value={valeur === false ? 'non' : 'oui'} onChange={(e) => { changer(e.target.value === 'oui'); }}>
+        <select className="h-9 rounded-lg border border-slate-300 bg-white px-2 text-base md:text-sm dark:bg-slate-900" value={valeur === false ? 'non' : 'oui'} onChange={(e) => { changer(e.target.value === 'oui'); }}>
           <option value="oui">Oui</option>
           <option value="non">Non</option>
         </select>
@@ -128,7 +128,7 @@ export function CriteresApporteurs({ segment, changer }: { segment: Segment; cha
       <label data-critere="ajout" className={ETIQUETTE}>
         Ajouter un critère
         <select
-          className="h-9 max-w-md rounded-lg border border-slate-300 bg-white px-2 text-sm dark:bg-slate-900"
+          className="h-9 max-w-md rounded-lg border border-slate-300 bg-white px-2 text-base md:text-sm dark:bg-slate-900"
           value=""
           onChange={(e) => {
             const c = critere(e.target.value);

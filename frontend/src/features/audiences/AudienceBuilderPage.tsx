@@ -460,7 +460,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
             </Field>
             <Field label="Description (optionnel)">
               <textarea
-                className="min-h-[70px] w-full rounded-lg bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+                className="min-h-[70px] w-full rounded-lg bg-white px-3 py-2 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
                 placeholder="Pour quelle campagne ? Quel objectif ?"
                 maxLength={descriptionMax}
                 aria-describedby="compteur-description-audience"
@@ -522,7 +522,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
                 aria-label="Pays"
                 value={puces.pays}
                 onChange={(e) => poser('pays')(e.target.value as ChoixPays)}
-                className="w-full rounded-lg bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+                className="w-full rounded-lg bg-white px-3 py-2 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
               >
                 {PAYS_OPTIONS.map((o) => (
                   <option key={o.code} value={o.code}>{o.label}</option>
@@ -544,7 +544,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
               />
             </Field>
             <Field groupe label="Types de relation EXCLUS">
-              <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">
+              <p className="mb-2 text-sm md:text-xs text-slate-500 dark:text-slate-400">
                 Clients, partenaires, presse, fournisseurs et investisseurs sont exclus par défaut d’une prospection, décochez pour les inclure.
               </p>
               <ChipsMultiSelect
@@ -635,7 +635,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
               />
               Segment presse
             </label>
-            <p id="aide-audience-presse" className="text-xs text-slate-500 dark:text-slate-400">
+            <p id="aide-audience-presse" className="text-sm md:text-xs text-slate-500 dark:text-slate-400">
               {puces.audiencePresse
                 ? 'Ce segment vise uniquement la presse : seuls la géographie, les étiquettes et les critères ci-dessous s’appliquent. Seules les adresses de provenance fiable sont retenues (jamais une adresse tirée d’un site deviné).'
                 : 'Sans cette case, aucune fiche de presse n’entre dans le segment : ces critères visent alors les fiches de média non protégées (production audiovisuelle…).'}
@@ -848,7 +848,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
                 <PreviewStat label="Entreprises" value={preview.companies} tone="sky" />
                 <PreviewStat label="Contacts"    value={preview.contacts}  tone="violet" />
                 {preview.presse_ecartees === undefined ? (
-                  <p className="col-span-2 text-xs text-slate-500 dark:text-slate-400">Estimation d’après le dernier calcul des adresses. Le segment peut compter plus de personnes ; chaque adresse est revérifiée avant l’envoi.</p>
+                  <p className="col-span-2 text-sm md:text-xs text-slate-500 dark:text-slate-400">Estimation d’après le dernier calcul des adresses. Le segment peut compter plus de personnes ; chaque adresse est revérifiée avant l’envoi.</p>
                 ) : null}
                 {preview.presse_ecartees !== undefined ? (
                   <ul className="col-span-2 space-y-1 text-xs text-slate-600 dark:text-slate-300" aria-label="Adresses de presse écartées">

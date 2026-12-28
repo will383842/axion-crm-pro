@@ -143,10 +143,20 @@ function jpaPorte(object $t, string $email, bool $information = false, bool $rep
 /** @param  list<string>  $adresses  une fiche d'entreprise ordinaire par adresse, réunies dans une liste */
 function jpaCampagne(object $t, array $adresses): string
 {
-    $liste = (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $t->ws, 'nom' => 'Liste ' . Str::random(6)]);
+    $contacts = [];
     foreach ($adresses as $a) {
         $e = F::fiche($t->ws, 'ZZ Entreprise', O::fiche($t->ws, []));
-        $c = F::contact($t->ws, $e, 'Zed', 'ZZ' . Str::random(8), ['email' => $a, 'created_at' => now()->subDays(40), 'first_info_at' => now()->subDays(30)]);
+        $contacts[] = F::contact($t->ws, $e, 'Zed', 'ZZ' . Str::random(8), ['email' => $a, 'created_at' => now()->subDays(40), 'first_info_at' => now()->subDays(30)]);
+    }
+
+    return jpaListe($t, $contacts);
+}
+
+/** @param  list<int>  $contacts */
+function jpaListe(object $t, array $contacts): string
+{
+    $liste = (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $t->ws, 'nom' => 'Liste ' . Str::random(6)]);
+    foreach ($contacts as $c) {
         DB::table('listes_manuelles_membres')->insert(['workspace_id' => $t->ws, 'liste_id' => $liste, 'contact_id' => $c, 'origine' => 'coche']);
     }
 
@@ -193,7 +203,7 @@ test('formes : casse, accents, espace insécable, point final, alias, domaine xn
     $sequence = (string) Str::uuid();
     DB::table('envoi_sequences')->insert(['id' => $sequence, 'workspace_id' => $this->reseau, 'nom' => 'Lettre fictive']);
     DB::table('envoi_inscriptions')->insert(['workspace_id' => $this->reseau, 'sequence_id' => $sequence, 'population' => 'reseau', 'reseau_apporteur_id' => $seule,
-        'empreinte_adresse' => ListeSuppression::empreinte('inscrit@jpa.example.test'), 'prochaine_echeance' => now()->addDay(), 'version_figee' => '{}']);
+        'contact_id' => null, 'entreprise_id' => null, 'statut' => 'active', 'empreinte_adresse' => ListeSuppression::empreinte('inscrit@jpa.example.test'), 'prochaine_echeance' => now()->addDay(), 'version_figee' => '{}']);
     $formes = ['ZED@JPA.example.test', "zed@jpa.example.test\u{00A0}", 'zed@jpa.example.test.', 'zed+salon@jpa.example.test',
         'Élodie@jpa.example.test', "a@{$xn}", 'inscrit@jpa.example.test'];
 
@@ -289,9 +299,9 @@ test('liste incomplète : sélection refusée, départ reporté sans compteur ; 
 });
 
 test('neutralité : un espace tiers ne voit qu’une opposition ; l’espace principal voit le vrai motif', function () {
-    jpaFiche($this, 'neutre@jpa.example.test');
+    [, $contact] = jpaFiche($this, 'neutre@jpa.example.test');
     jpaApporteur($this, ['neutre@jpa.example.test']);
-    $campagne = jpaCampagne($this, ['neutre@jpa.example.test']);
+    $campagne = jpaListe($this, [$contact]);
     $reponse = fn (): array => app(PuisJeEcrire::class)->repondre($this->ws, 'neutre@jpa.example.test', $this->lundi);
     expect(jpaLot($this, $campagne)->compteurs[EligibiliteAdresse::HORS_PROSPECTION])->toBe(1)
         ->and($reponse()['motif'])->toBe(MotifRegroupe::CONTACT_ECARTE);

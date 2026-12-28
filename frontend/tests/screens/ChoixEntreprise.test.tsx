@@ -157,11 +157,11 @@ describe('ChoixEntreprise — rattacher en cherchant l’entreprise', () => {
     expect(post.bodies).toHaveLength(0);
   });
 
-  it('même seuil que le serveur : aucune requête sous 3 lettres, ni sur des mots vides, ni sur un numéro incomplet', async () => {
+  it('même seuil que le serveur : aucune requête pour une seule lettre, ni sur des mots vides, ni sur un numéro incomplet', async () => {
     const choix = choixHandler();
     const champ = await monter([choix.handler]);
 
-    await userEvent.type(champ, 'ma');
+    await userEvent.type(champ, 'm');
     await attendre(600);
     expect(tapees(choix.urls)).toHaveLength(0);
     expect(screen.getByText(MESSAGE_TROP_COURT)).toBeInTheDocument();

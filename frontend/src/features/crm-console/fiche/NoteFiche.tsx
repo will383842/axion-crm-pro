@@ -58,7 +58,7 @@ export function NoteFiche({ personKey }: { personKey: string }) {
       >
         <label className="flex flex-col gap-1 text-sm font-medium text-slate-700">
           Note
-          <textarea readOnly={note.isPending} maxLength={5000} className="min-h-24 w-full rounded-lg bg-white p-3 text-sm text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit" value={texte} onChange={(e) => setTexte(e.target.value)} />
+          <textarea readOnly={note.isPending} maxLength={5000} className="min-h-24 w-full rounded-lg bg-white p-3 text-sm max-md:text-base text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit" value={texte} onChange={(e) => setTexte(e.target.value)} />
         </label>
         {note.isError ? <p role="alert" className="mt-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-800 ring-1 ring-rose-200">{messageDeRefus(note.error)}</p> : null}
         {retenue.avis}

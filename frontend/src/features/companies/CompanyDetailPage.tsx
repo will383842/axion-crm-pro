@@ -386,7 +386,7 @@ export function CompanyDetailPage() {
             <SuiviCommercialCard responsable={c.responsable} affaire={c.affaire} />
           ) : null}
           {envoiActif && c.envois !== undefined ? <EnvoisRecusCard companyId={c.id} envois={c.envois} /> : null}
-          <ContactsCard contacts={c.contacts ?? []} />
+          <ContactsCard contacts={c.contacts ?? []} companyId={c.id} />
           <EvenementsCard companyId={c.id} />
           <TachesCrmCard companyId={c.id} />
           <EtiquettesCard companyId={c.id} etiquettes={c.tags ?? []} />

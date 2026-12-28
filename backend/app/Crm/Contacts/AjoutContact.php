@@ -3,14 +3,18 @@
 namespace App\Crm\Contacts;
 
 use App\Crm\Doublons\VerrousContacts;
+use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Identite\CleDePersonne;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Propositions\ValeurOpposee;
+use App\Crm\Telephone\NumerosDuChamp;
 use App\Support\AuditLogger;
 use App\Support\MasquageCoordonnees;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 /**
  * Ajout rapide d'un contact (G1-C). Jamais de création d'entreprise ; jamais de suppression ; aucun envoi.
@@ -50,6 +54,11 @@ final class AjoutContact
                 return ['etat' => $this->opposition($workspaceId, $email, $siren, $prenom, $nom, true)['opposee'] ? 'opposition' : 'adresse_fermee'];
             }
 
+            $telephone = $this->texte($d['phone'] ?? null);
+            if ($telephone !== null && ($refus = $this->telephoneRefuse($workspaceId, $entreprise['id'], $telephone, $siren)) !== null) {
+                return ['etat' => $refus];
+            }
+
             $choix = $d['doublon'] ?? null;
 
             // 2. Fusion : on ne complète que les champs VIDES d'une fiche existante de l'espace.
@@ -58,7 +67,7 @@ final class AjoutContact
                     return ['etat' => 'fusion_invalide'];
                 }
 
-                return $this->fusionner($workspaceId, (int) $d['fusionner_avec'], $entreprise, $prenom, $email, $this->texte($d['fonction'] ?? null), $provenance, $verdict);
+                return $this->fusionner($workspaceId, (int) $d['fusionner_avec'], $entreprise, $prenom, $email, $this->texte($d['fonction'] ?? null), $telephone, $provenance, $verdict);
             }
 
             // 3. Doublons : sans choix explicite, on les montre au lieu de décider.
@@ -71,7 +80,7 @@ final class AjoutContact
 
             // 4. Création. Le même nom dans la même entreprise (même en corbeille) est refusé par l'unicité : 409.
             $origines = ['last_name' => 'declared'];
-            foreach (['first_name' => $prenom, 'email' => $email, 'role' => $this->texte($d['fonction'] ?? null)] as $colonne => $valeur) {
+            foreach (['first_name' => $prenom, 'email' => $email, 'role' => $this->texte($d['fonction'] ?? null), 'phone' => $telephone] as $colonne => $valeur) {
                 if ($valeur !== null) {
                     $origines[$colonne] = 'declared';
                 }
@@ -83,6 +92,8 @@ final class AjoutContact
                     'first_name' => $prenom,
                     'last_name' => $nom,
                     'email' => $email,
+                    'email_pattern' => AdresseConstruite::motifDeSaisie($workspaceId, $email),
+                    'phone' => $telephone,
                     'role' => $this->texte($d['fonction'] ?? null),
                     'discovery_source' => 'console',
                     'sources' => json_encode(['console:' . $provenance], JSON_THROW_ON_ERROR),
@@ -100,6 +111,8 @@ final class AjoutContact
                 throw $e;
             }
 
+            // Cette personne a pu refuser les appels sur une autre fiche : celle-ci naît fermée.
+            EcartTelephone::suivreCreation($workspaceId, $id, CleDePersonne::pour($email), $telephone, $userId);
             AuditLogger::log('contact.ajoute', [
                 'workspace_id' => $workspaceId, 'resource_type' => 'contact', 'resource_id' => $id, 'provenance' => $provenance, 'par' => $userId,
             ]);
@@ -232,11 +245,29 @@ final class AjoutContact
     }
 
     /**
+     * Le numéro saisi est-il opposé ? Même lecture que partout où un numéro s'écrit ({@see ValeurOpposee::telephones()}) : registres, contact de
+     * l'entreprise qui refuse les appels, organisation. Registre illisible : refusé, on ne sait pas.
+     *
+     * @return 'telephone_oppose'|'telephone_illisible'|null
+     */
+    private function telephoneRefuse(string $workspaceId, int $companyId, string $telephone, ?string $siren): ?string
+    {
+        $numeros = array_values(array_unique([$telephone, ...NumerosDuChamp::separes($telephone)]));
+        try {
+            return ValeurOpposee::telephones($workspaceId, $companyId, $numeros, $siren) === [] ? null : 'telephone_oppose';
+        } catch (QueryException $e) {
+            throw $e;
+        } catch (RuntimeException) {
+            return 'telephone_illisible';
+        }
+    }
+
+    /**
      * @param  array{id: int, siren: ?string, denomination: ?string, relation_type: ?string, lifecycle_stage: ?string}  $entreprise
      * @param  array{opposee: bool, motifs: list<string>}  $verdict
      * @return array<string, mixed>
      */
-    private function fusionner(string $workspaceId, int $cibleId, array $entreprise, ?string $prenom, ?string $email, ?string $fonction, string $provenance, array $verdict): array
+    private function fusionner(string $workspaceId, int $cibleId, array $entreprise, ?string $prenom, ?string $email, ?string $fonction, ?string $telephone, string $provenance, array $verdict): array
     {
         VerrousContacts::dePersonne($workspaceId, $cibleId, $email);
         $cible = DB::table('contacts')->where('workspace_id', $workspaceId)->where('id', $cibleId)->whereNull('deleted_at')->lockForUpdate()->first();
@@ -260,7 +291,7 @@ final class AjoutContact
         $maj = [];
         $origines = json_decode(is_string($cible->field_origins ?? null) ? $cible->field_origins : '{}', true);
         $origines = is_array($origines) ? $origines : [];
-        foreach (['first_name' => $prenom, 'email' => $email, 'role' => $fonction] as $colonne => $valeur) {
+        foreach (['first_name' => $prenom, 'email' => $email, 'role' => $fonction, 'phone' => $telephone] as $colonne => $valeur) {
             if ($valeur !== null && $vide(is_string($cible->{$colonne}) ? $cible->{$colonne} : null)) {
                 $maj[$colonne] = $valeur;
                 $origines[$colonne] = 'declared';
@@ -271,6 +302,7 @@ final class AjoutContact
             if ($cle !== null) {
                 $maj['person_key'] = $cle;
             }
+            $maj['email_pattern'] = AdresseConstruite::motifDeSaisie($workspaceId, $maj['email']);
         }
         $sources = json_decode(is_string($cible->sources ?? null) ? $cible->sources : '[]', true);
         $sources = is_array($sources) ? $sources : [];
@@ -309,7 +341,7 @@ final class AjoutContact
      */
     private function fiche(string $workspaceId, int $id, array $entreprise, string $provenance, array $verdict): array
     {
-        $c = DB::table('contacts')->where('workspace_id', $workspaceId)->where('id', $id)->first() ?? throw new \RuntimeException('Contact écrit introuvable.');
+        $c = DB::table('contacts')->where('workspace_id', $workspaceId)->where('id', $id)->first() ?? throw new RuntimeException('Contact écrit introuvable.');
         $courriel = is_string($c->email ?? null) ? $c->email : null;
 
         return [

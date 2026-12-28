@@ -68,7 +68,11 @@ class ContactsGestesController extends ConsoleController
         ));
 
         if ($r['etat'] === 'ok') {
-            return response()->json(['data' => $this->projeter($r['contact'], $r['opposition'])] + ['opposition' => $r['opposition']]);
+            $telephone = array_key_exists('phone', $champs)
+                ? ['etat_telephone' => WorkspaceContext::run($workspaceId, fn (): string => (new EtatAppel)->pourContact($workspaceId, (int) $contactId)['etat'])]
+                : [];
+
+            return response()->json(['data' => $this->projeter($r['contact'], $r['opposition']), 'opposition' => $r['opposition']] + $telephone);
         }
 
         return match ($r['etat']) {
@@ -112,6 +116,7 @@ class ContactsGestesController extends ConsoleController
             'email' => ['sometimes', 'nullable', 'email', 'max:254'],
             'organisation' => ['sometimes', 'nullable', 'string', 'max:200'],
             'company_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'phone' => ['sometimes', 'nullable', 'string', 'max:40'],
             'fonction' => ['sometimes', 'nullable', 'string', 'max:200'],
             'provenance' => ['required', 'string', Rule::in(AjoutContact::PROVENANCES)],
             'doublon' => ['sometimes', 'nullable', Rule::in(['fusionner', 'garder'])],
@@ -131,6 +136,8 @@ class ContactsGestesController extends ConsoleController
             'opposition' => response()->json(['error' => 'opposition', 'message' => 'Cette adresse a demandé à ne plus être contactée.'], 422),
             // Même code d'erreur qu'avant pour l'écran ; seul le message change : un rebond ferme l'adresse, personne n'a rien refusé.
             'adresse_fermee' => response()->json(['error' => 'opposition', 'message' => 'Cette adresse e-mail ne fonctionne pas (message revenu en erreur, ou adresse invalide). Indiquez-en une autre, ou laissez-la vide.'], 422),
+            'telephone_oppose' => response()->json(['error' => 'telephone_oppose', 'message' => 'Ce numéro ne doit pas être appelé : il n’est pas ajouté. Indiquez-en un autre, ou laissez-le vide.'], 422),
+            'telephone_illisible' => response()->json(['error' => 'telephone_illisible', 'message' => 'Les oppositions au téléphone sont illisibles : ce numéro ne peut pas être ajouté pour le moment. Laissez-le vide.'], 422),
             'fusion_invalide' => response()->json(['error' => 'fusion_invalide', 'message' => 'Indiquez la fiche à compléter.'], 422),
             default => response()->json(['error' => 'introuvable', 'message' => 'Contact introuvable.'], 404),
         };

@@ -34,8 +34,9 @@ function formatDate(value: string | null | undefined): string {
 }
 
 /** Pourquoi on ne prospecte pas cette personne : la règle est au serveur (`prospection_autorisee`), l'écran la met en mots. */
-function raisonSansProspection({ email, email_nature }: PersonneFiche['personne']): string {
+function raisonSansProspection({ email, email_nature, statut_lettre }: PersonneFiche['personne']): string {
   if (email === null || email === '') return 'Aucune adresse connue : aucune prospection.';
+  if (statut_lettre === 'desabonne') return 'Cette personne s’est désabonnée de la newsletter : aucune prospection.';
   if (email_nature === 'perso') return 'Adresse personnelle sans consentement : aucune prospection.';
   if (email_nature === 'pro') return 'Cette personne a fait une demande, sans s’abonner à la newsletter : on lui répond, aucune prospection.';
   return 'On ne sait pas si cette adresse est professionnelle ou personnelle : aucune prospection.';

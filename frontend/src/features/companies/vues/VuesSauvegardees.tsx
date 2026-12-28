@@ -18,7 +18,7 @@ import {
 } from './vuesSauvegardees';
 
 const CHAMP =
-  'h-9 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-300 max-sm:h-11';
+  'h-9 rounded-lg bg-white px-3 text-sm max-md:text-base text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-300 max-sm:h-11';
 
 /** Choisir une vue enregistrée, ou enregistrer les filtres du moment. */
 export function VuesSauvegardees({ filtre, onAppliquer }: { filtre: Filter; onAppliquer: (f: Filter) => void }) {

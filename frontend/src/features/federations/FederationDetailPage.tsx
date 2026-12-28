@@ -7,6 +7,7 @@
  * Les coordonnées arrivent déjà MASQUÉES par le serveur pour un compte sans
  * droit de les voir ; la note de démarche, elle, n'arrive pas du tout.
  */
+import { libelleFonction } from "@/features/contacts/ajout-rapide/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -390,7 +391,7 @@ export function FederationDetailPage() {
                     {f.contacts.map((c) => (
                       <tr key={c.id} className="border-t border-slate-100">
                         <td className="py-1.5 pr-3">{[c.first_name, c.last_name].filter(Boolean).join(" ")}</td>
-                        <td className="py-1.5 pr-3 text-slate-600">{c.role ?? "—"}</td>
+                        <td className="py-1.5 pr-3 text-slate-600">{c.role ? libelleFonction(c.role) : "—"}</td>
                         <td className="py-1.5 pr-3 text-slate-600">{c.email ?? "—"}</td>
                         <td className="py-1.5 pr-3">
                           {c.linkedin_masque === true ? <LinkedinMasque /> : <Lien href={c.linkedin_url}>Profil</Lien>}

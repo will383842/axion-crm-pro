@@ -1,0 +1,93 @@
+/**
+ * Modifier ou retirer une personne SANS e-mail : elle n'a pas de clé, donc pas de fiche à elle. Mêmes routes que la fiche, par identifiant.
+ * Seuls les champs changés partent. Lui donner une adresse lui donne sa fiche.
+ */
+import { useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { Button, Confirmation, Modal, SiDroit, useAvantDePerdre, useFermetureRetenue } from '@/components/ui';
+import { api, GESTE_PERDU, reponsePerdue } from '@/lib/api';
+import { ChampSaisie } from '@/features/contacts/ajout-rapide/ChampSaisie';
+import { erreursDeChamps, libelleFonction, messageServeur } from '@/features/contacts/ajout-rapide/types';
+import type { ContactItem } from './ContactsCard';
+
+const CHAMPS = [
+  { cle: 'first_name', label: 'Prénom', type: 'text' },
+  { cle: 'last_name', label: 'Nom', type: 'text' },
+  { cle: 'email', label: 'E-mail', type: 'email' },
+  { cle: 'phone', label: 'Téléphone', type: 'tel' },
+  { cle: 'fonction', label: 'Fonction', type: 'text' },
+] as const;
+
+const lus = (c: ContactItem) => ({ first_name: c.first_name ?? '', last_name: c.last_name, email: c.email ?? '', phone: c.phone ?? '', fonction: libelleFonction(c.role ?? '') });
+
+export function GestesSansFiche({ contact, companyId }: { contact: ContactItem; companyId: number }) {
+  const [ouverte, setOuverte] = useState<'modifier' | 'retirer' | null>(null);
+  const client = useQueryClient();
+  const relire = () => { void client.invalidateQueries({ queryKey: ['company', String(companyId)] }); void client.invalidateQueries({ queryKey: ['crm'] }); };
+  const retirer = useMutation({
+    mutationFn: async () => { await api.post(`/crm/contacts/${contact.id}/retirer`); },
+    onSuccess: () => { toast.success('Fiche placée dans la corbeille'); relire(); },
+    onError: (e) => { toast.error(messageServeur(e) ?? 'Le retrait n’a pas pu se faire.'); if (reponsePerdue(e)) relire(); },
+    onSettled: () => setOuverte(null),
+  });
+  const nom = [contact.first_name, contact.last_name].filter(Boolean).join(' ');
+  return (
+    <div className="mt-1 flex flex-wrap gap-2">
+      <SiDroit droit="modifier"><Button size="sm" variant="ghost" className="max-md:h-11" aria-label={`Modifier ${nom}`} onClick={() => setOuverte('modifier')}>Modifier</Button></SiDroit>
+      <SiDroit droit="supprimer"><Button size="sm" variant="ghost" className="max-md:h-11" aria-label={`Retirer ${nom}`} onClick={() => setOuverte('retirer')}>Retirer</Button></SiDroit>
+      {ouverte === 'modifier' ? <FenetreModifier contact={contact} onFermer={() => setOuverte(null)} relire={relire} /> : null}
+      {ouverte === 'retirer' ? (
+        <Confirmation titre={`Retirer ${nom} ?`} libelle="Retirer" enCours={retirer.isPending} horsLigne={retirer.isPaused} onConfirmer={() => retirer.mutate()} onFermer={() => setOuverte(null)}>
+          <p>La fiche va dans la corbeille de l’écran Contacts. Elle n’est pas supprimée : vous pourrez la restaurer.</p>
+        </Confirmation>
+      ) : null}
+    </div>
+  );
+}
+
+function FenetreModifier({ contact, onFermer, relire }: { contact: ContactItem; onFermer: () => void; relire: () => void }) {
+  const [depart] = useState(() => lus(contact));
+  const [saisie, setSaisie] = useState(depart);
+  const changes = Object.fromEntries(Object.entries(saisie).filter(([cle, v]) => v !== depart[cle as keyof typeof depart]));
+  const modifier = useMutation({
+    mutationFn: async () => (await api.patch<{ etat_telephone?: string }>(`/crm/contacts/${contact.id}`, changes)).data,
+    onSuccess: (r) => {
+      if (r.etat_telephone === 'oppose') toast.warning('Fiche enregistrée. Ce numéro ne doit pas être appelé.');
+      else toast.success('Fiche enregistrée');
+      relire();
+      onFermer();
+    },
+    onError: (e) => { if (reponsePerdue(e)) relire(); },
+  });
+  const saisieEnCours = useAvantDePerdre(Object.keys(changes).length > 0);
+  const retenue = useFermetureRetenue(modifier.isPending, saisieEnCours.garder(onFermer), modifier.isPaused);
+  const erreurs = modifier.isError ? erreursDeChamps(modifier.error) : [];
+  return (
+    <Modal
+      open
+      onClose={retenue.fermer}
+      title="Modifier la personne"
+      footer={
+        <>
+          <Button variant="secondary" onClick={retenue.fermer}>Annuler</Button>
+          <Button variant="primary" loading={modifier.isPending} disabled={Object.keys(changes).length === 0 || saisie.last_name.trim() === ''} onClick={() => modifier.mutate()}>Enregistrer</Button>
+        </>
+      }
+    >
+      <fieldset disabled={modifier.isPending} className="grid min-w-0 gap-3 sm:grid-cols-2">
+        {CHAMPS.map(({ cle, label, type }) => (
+          <ChampSaisie key={cle} label={label} obligatoire={cle === 'last_name'}>
+            {(id, cls) => <input id={id} type={type} className={cls} value={saisie[cle]} onChange={(e) => setSaisie((s) => ({ ...s, [cle]: e.target.value }))} autoComplete="off" />}
+          </ChampSaisie>
+        ))}
+      </fieldset>
+      {modifier.isError ? (
+        <p role="alert" className="mt-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-800 ring-1 ring-rose-200">
+          {reponsePerdue(modifier.error) ? GESTE_PERDU : erreurs.length > 0 ? erreurs.join(' ') : (messageServeur(modifier.error) ?? 'La modification n’a pas pu se faire.')}
+        </p>
+      ) : null}
+      {retenue.avis}
+    </Modal>
+  );
+}

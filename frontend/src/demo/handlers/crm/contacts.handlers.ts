@@ -372,7 +372,7 @@ function erreurValidation(details: Record<string, string[]>): Response {
 function validerSaisie(c: Partial<Saisie>): Record<string, string[]> {
   const e: Record<string, string[]> = {};
   if (!c.last_name?.trim()) e['last_name'] = ['Le nom est obligatoire.'];
-  if (!c.email?.trim() || !RE_EMAIL.test(c.email.trim())) e['email'] = ['Indiquez une adresse e-mail valide.'];
+  if (c.email?.trim() && !RE_EMAIL.test(c.email.trim())) e['email'] = ['Indiquez une adresse e-mail valide.'];
   if (!c.provenance?.trim()) e['provenance'] = ['La provenance est obligatoire : d’où vient cette personne ?'];
   return e;
 }

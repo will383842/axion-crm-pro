@@ -9,7 +9,7 @@
  *
  * ── Ce qui part au serveur, et quand ───────────────────────────────────────
  *  - après 300 ms de calme (`useAntiRebond`), jamais à chaque touche ;
- *  - au moins un mot significatif de 3 lettres (articles et formes juridiques
+ *  - au moins un mot significatif de 3 lettres, ou un nom entier de 2 lettres (articles et formes juridiques
  *    comme « SARL » ne comptent pas — même règle que le serveur) ; un numéro
  *    (que des chiffres) ne part que COMPLET
  *    (9 chiffres pour un SIREN, 14 pour un SIRET) : une recherche partielle
@@ -90,7 +90,7 @@ const MOT_MINIMAL = motsRecherche.mot_minimal;
 /** Mots lus dans la saisie, au plus — le même plafond que le serveur. */
 const MOTS_LUS = motsRecherche.mots_lus;
 
-export const MESSAGE_TROP_COURT = 'Tapez au moins 3 lettres du nom de l’entreprise.';
+export const MESSAGE_TROP_COURT = 'Tapez au moins 3 lettres du nom de l’entreprise, ou son nom entier s’il est plus court.';
 export const MESSAGE_MOTS_VIDES =
   'Ajoutez un mot du nom de l’entreprise : « SARL », « les » ou « société » seuls ne suffisent pas.';
 export const MESSAGE_NUMERO = 'Un SIREN compte 9 chiffres, un SIRET 14 chiffres.';
@@ -124,7 +124,9 @@ function raisonDeNePasChercher(saisie: string): string | null {
     }
     if ((mot.match(/[\p{L}\p{N}]/gu) ?? []).length >= MOT_MINIMAL) return null;
   }
-  return motsVides > 0 ? MESSAGE_MOTS_VIDES : MESSAGE_TROP_COURT;
+  if (motsVides > 0) return MESSAGE_MOTS_VIDES;
+  // Un nom de deux lettres (« HP ») part aussi : le serveur ne le cherche alors qu'en entier, jamais par morceau.
+  return (texte.match(/[\p{L}\p{N}]/gu) ?? []).length >= 2 ? null : MESSAGE_TROP_COURT;
 }
 
 function formatSiren(siren: string | null): string | null {
@@ -298,7 +300,7 @@ export function ChoixEntreprise({ valeur, onChange, suggestion, erreur, disabled
         }}
         onKeyDown={surTouche}
         className={cn(
-          'h-9 w-full rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 transition placeholder:text-slate-500',
+          'h-9 w-full rounded-lg bg-white px-3 text-sm max-md:text-base text-slate-900 ring-1 transition placeholder:text-slate-500',
           'focus:outline-none focus:ring-2',
           erreur ? 'ring-rose-300 focus:ring-rose-400' : 'ring-slate-200 focus:ring-slate-300',
         )}

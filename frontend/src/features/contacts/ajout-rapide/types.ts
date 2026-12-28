@@ -204,6 +204,7 @@ export const RAISON_ECRIRE_LIBELLES: Record<string, string> = {
   adresse_fermee: 'Son adresse e-mail ne fonctionne pas (message revenu en erreur, ou adresse invalide).',
   ecarte: 'Cette personne a été mise à l’écart.',
   efface: 'Cette personne a été effacée.',
+  ne_pas_demarcher: 'Son entreprise est sur la liste « ne pas démarcher ».',
   verifier_avant_envoi: 'Aucune opposition connue par e-mail : à vérifier avant tout envoi.',
 };
 
@@ -217,6 +218,9 @@ export interface FicheDetail {
   email: string;
   /** `email` est masquée pour ce compte : elle ne repart pas telle quelle. */
   email_masque?: boolean;
+  /** Absent d'une ancienne API : le champ n'est alors pas proposé. */
+  telephone?: string;
+  telephone_masque?: boolean;
   fonction: string;
   organisation: string;
   etape: LifecycleStage;

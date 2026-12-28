@@ -4,6 +4,7 @@ namespace App\Crm\Contacts;
 
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\Doublons\VerrousContacts;
+use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Identite\CleDePersonne;
 use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\EcartTelephone;
@@ -80,6 +81,12 @@ final class GestesContact
             }
             if (array_key_exists('email', $maj) && ($refus = self::refusALaCorrection($workspaceId, $ligne, is_string($maj['email']) ? $maj['email'] : null)) !== []) {
                 $maj['metadata'] = MetadonneesContact::fusion($refus);
+            }
+            if (array_key_exists('email', $maj) && mb_strtolower(trim((string) $maj['email'])) !== mb_strtolower(trim((string) $ligne->email))) {
+                $motif = AdresseConstruite::motifDeSaisie($workspaceId, is_string($maj['email']) ? $maj['email'] : null);
+                if ($motif !== null) {
+                    $maj['email_pattern'] = $motif;
+                }
             }
             $maj['field_origins'] = json_encode($origines, JSON_THROW_ON_ERROR);
             $maj['updated_at'] = now();

@@ -105,7 +105,7 @@ class ScraperRunsController extends ApiController
             // Une ligne de plus que le plafond : seul moyen de savoir que le fichier est coupé.
             $ids = $this->identifiants($selection, 0, $plafond + 1);
             foreach (array_chunk(array_slice($ids, 0, $plafond), 1000) as $lot) {
-                foreach ($this->charger($lot) as $run) {
+                foreach (MasquageCoordonnees::masquerSiRequis($this->charger($lot)) as $run) {
                     $payload = is_array($run->request_payload) ? $run->request_payload : [];
                     fputcsv($out, CelluleCsv::ligne([
                         $run->id,

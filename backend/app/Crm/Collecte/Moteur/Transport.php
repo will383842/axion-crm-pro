@@ -129,6 +129,8 @@ final class Transport
             if ($this->avant !== null && ($motif = ($this->avant)($courante)) !== null) {
                 return self::refus('arret:' . $motif, $courante);
             }
+            // Le rythme vient peut-être d'attendre : le budget est relu. Jamais 0, qui voudrait dire « sans limite ».
+            $reste = max(1.0, $this->limite - ($this->horloge)());
             [$flux, $id] = FluxBorne::ouvrir(self::CORPS_MAX);
             try {
                 try {

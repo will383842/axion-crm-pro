@@ -55,7 +55,7 @@ jobs:
           fi
 
       - name: Agent SSH
-        uses: webfactory/ssh-agent@v0.10.0
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
         with:
           ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
 
@@ -104,7 +104,7 @@ jobs:
           test -s .consigne-claude.md
 
       - name: PHP 8.3 (pour que le robot lance Pint, PHPStan et les tests unitaires)
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.3'
           extensions: pdo, pdo_pgsql, redis, intl, mbstring, bcmath, zip
@@ -232,7 +232,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Agent SSH
-        uses: webfactory/ssh-agent@v0.10.0
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
         with:
           ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
 

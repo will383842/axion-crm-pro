@@ -48,13 +48,19 @@ jobs:
 
       - name: Resolve version
         id: version
+        env:
+          VERSION_SAISIE: ${{ github.event.inputs.version }}
+          EVENEMENT: ${{ github.event_name }}
+          ETIQUETTE_PUBLIEE: ${{ github.event.release.tag_name }}
+          REFERENCE: ${{ github.ref }}
+          NOM_REFERENCE: ${{ github.ref_name }}
         run: |
-          if [ -n "${{ github.event.inputs.version }}" ]; then
-            VERSION="${{ github.event.inputs.version }}"
-          elif [ "${{ github.event_name }}" = "release" ]; then
-            VERSION="${{ github.event.release.tag_name }}"
-          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            VERSION="${{ github.ref_name }}"
+          if [ -n "$VERSION_SAISIE" ]; then
+            VERSION="$VERSION_SAISIE"
+          elif [ "$EVENEMENT" = "release" ]; then
+            VERSION="$ETIQUETTE_PUBLIEE"
+          elif [[ "$REFERENCE" == refs/tags/v* ]]; then
+            VERSION="$NOM_REFERENCE"
           else
             VERSION="dev-$(git rev-parse --short HEAD)"
           fi
@@ -79,7 +85,7 @@ jobs:
 
       - name: Setup pnpm
         if: steps.skip.outputs.skip == 'false'
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 9
 
@@ -103,9 +109,10 @@ jobs:
           SENTRY_URL: ${{ secrets.SENTRY_URL }}
           SENTRY_ORG: ${{ secrets.GLITCHTIP_ORG }}
           SENTRY_PROJECT: ${{ secrets.GLITCHTIP_PROJECT }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          npx --yes @sentry/cli releases new "${{ steps.version.outputs.version }}"
-          npx --yes @sentry/cli releases set-commits "${{ steps.version.outputs.version }}" --auto || true
+          npx --yes @sentry/cli releases new "$VERSION"
+          npx --yes @sentry/cli releases set-commits "$VERSION" --auto || true
 
       - name: Sentry CLI — upload source maps
         if: steps.skip.outputs.skip == 'false'
@@ -115,8 +122,9 @@ jobs:
           SENTRY_URL: ${{ secrets.SENTRY_URL }}
           SENTRY_ORG: ${{ secrets.GLITCHTIP_ORG }}
           SENTRY_PROJECT: ${{ secrets.GLITCHTIP_PROJECT }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          npx --yes @sentry/cli releases files "${{ steps.version.outputs.version }}" \
+          npx --yes @sentry/cli releases files "$VERSION" \
             upload-sourcemaps ./dist \
             --rewrite \
             --strip-prefix dist/ \
@@ -131,6 +139,7 @@ jobs:
           SENTRY_URL: ${{ secrets.SENTRY_URL }}
           SENTRY_ORG: ${{ secrets.GLITCHTIP_ORG }}
           SENTRY_PROJECT: ${{ secrets.GLITCHTIP_PROJECT }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          npx --yes @sentry/cli releases finalize "${{ steps.version.outputs.version }}"
-          npx --yes @sentry/cli releases deploys "${{ steps.version.outputs.version }}" new -e production
+          npx --yes @sentry/cli releases finalize "$VERSION"
+          npx --yes @sentry/cli releases deploys "$VERSION" new -e production

@@ -73,6 +73,7 @@
         "adresses_partagees": 1,
         "destinataires": 4,
         "ecartees_adresse_partagee": 0,
+        "ecartees_apporteur": 0,
         "ecartees_deja_informees": 0,
         "ecartees_entreprise_fermee": 0,
         "ecartees_entreprise_individuelle": 0,

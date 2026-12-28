@@ -26,6 +26,8 @@ uses(TestCase::class, RefreshDatabase::class);
 
 const FRE_PRO = 'contact@zz-apporteur.example.invalid';
 const FRE_WEBMAIL = 'zz.apporteur.fictif@gmail.com';
+// Une personne qui n'est PAS apporteur : un apporteur n'est jamais prospecté.
+const FRE_PROSPECT = 'contact@zz-prospect.example.invalid';
 const FRE_MIGRATION = 'migrations/2026_12_22_000740_envoi_ips_flux_reseau.php';
 
 beforeEach(function () {
@@ -36,7 +38,7 @@ beforeEach(function () {
     $jour = $this->now->format('c');
     foreach ([$this->ws, $this->wsPro] as $ws) {
         FonctionsEspace::regler($ws, 'federations', true);
-        foreach ([FRE_PRO, FRE_WEBMAIL] as $email) {
+        foreach ([FRE_PRO, FRE_WEBMAIL, FRE_PROSPECT] as $email) {
             freVerdict($ws, $email, 'valide', $this->now->modify('-5 days'));
         }
         foreach (['prospection', 'lettre', 'reseau', null] as $flux) {
@@ -101,7 +103,7 @@ function freRefus(object $t, array $sur = []): ?string
 /** Une demande de prospection admise, dans un espace ordinaire. @param array<string, mixed> $sur */
 function freProspection(object $t, array $sur = []): ?string
 {
-    return freRefus($t, $sur + ['flux' => 'prospection', 'domaineExpediteur' => freDomaine('prospection')]);
+    return freRefus($t, $sur + ['flux' => 'prospection', 'domaineExpediteur' => freDomaine('prospection'), 'email' => FRE_PROSPECT]);
 }
 
 function freIp(string $ws, string $ref, string $flux): void
@@ -129,7 +131,7 @@ test('V2-36d campagne réseau : seul un domaine « reseau » est admis', functio
 test('V2-36d campagne de prospection : le domaine « reseau » est refusé, les autres inchangés (flux par défaut)', function () {
     $prospection = fn (?string $flux): DemandeEnvoi => new DemandeEnvoi(
         $this->wsPro,
-        FRE_PRO,
+        FRE_PROSPECT,
         [['verification' => 'valide']],
         'FR',
         null,

@@ -172,6 +172,16 @@ test('un responsable voit celles d’un compte de son espace, pas celles écrite
         ->getJson('/api/v1/users/' . $cible->id . '/connexions')->assertOk()->assertJsonCount(2, 'data');
 });
 
+test('les connexions d’un propriétaire : un administrateur reçoit 403, un propriétaire les lit', function () {
+    $proprietaire = l807Compte($this->espace->id, 'owner');
+    l807Semer($proprietaire, $this->espace->id, 2);
+
+    $this->actingAs(l807Compte($this->espace->id, 'admin'))
+        ->getJson('/api/v1/users/' . $proprietaire->id . '/connexions')->assertForbidden();
+    $this->actingAs($proprietaire)
+        ->getJson('/api/v1/users/' . $proprietaire->id . '/connexions')->assertOk()->assertJsonCount(2, 'data');
+});
+
 test('compte d’un autre espace, ou appartenance révoquée : 404', function () {
     $admin = l807Compte($this->espace->id, 'admin');
     $etranger = l807Compte(l807Espace('c')->id, 'viewer');

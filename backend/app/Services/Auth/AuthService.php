@@ -6,6 +6,7 @@ use App\Crm\Journal\JournalActions;
 use App\Models\User;
 use App\Services\Auth\CodeCourriel\CodesConnexionCourriel;
 use App\Support\EmpreinteIp;
+use App\Support\PrefixeIp;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -102,7 +103,7 @@ class AuthService
      */
     public function attemptLogin(Request $request, string $email, string $password, bool $remember = false): array
     {
-        $throttleKey = "login:{$request->ip()}:" . strtolower($email);
+        $throttleKey = 'login:' . PrefixeIp::de($request->ip()) . ':' . strtolower($email);
         if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
             self::journaliserEchec('limite_essais', $request);
             throw ValidationException::withMessages([

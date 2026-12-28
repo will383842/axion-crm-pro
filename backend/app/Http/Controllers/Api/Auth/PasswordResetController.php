@@ -8,6 +8,7 @@ use App\Rules\NotPwnedPassword;
 use App\Services\Auth\AuthService;
 use App\Services\Auth\CodeCourriel\AppareilsConfiance;
 use App\Support\PanneSansCoordonnee;
+use App\Support\PrefixeIp;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -37,7 +38,7 @@ class PasswordResetController extends ApiController
     {
         $request->validate(['email' => ['required', 'email', 'max:254']]);
 
-        $key = "password-reset:{$request->ip()}";
+        $key = 'password-reset:' . PrefixeIp::de($request->ip());
         if (RateLimiter::tooManyAttempts($key, 5)) {
             throw ValidationException::withMessages([
                 'email' => __('auth.throttle', ['seconds' => RateLimiter::availableIn($key)]),

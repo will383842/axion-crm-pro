@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Support\EspaceApporteur\ConfigurationCanalEspace;
 use App\Support\Partners\ConfigurationCanalPartners;
+use App\Support\PrefixeIp;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Support\Providers\RouteServiceProvider as ServiceProvider;
 use Illuminate\Http\Request;
@@ -37,12 +38,12 @@ class RouteServiceProvider extends ServiceProvider
         });
         // R04 : recherche d'un envoi par adresse, 10 par minute et par compte.
         RateLimiter::for('envoi-chercher', fn (Request $r) => Limit::perMinute(10)->by('envoi-chercher:' . (optional($r->user())->id ?: $r->ip())));
-        RateLimiter::for('login', fn (Request $r) => Limit::perMinute(5)->by($r->ip()));
-        RateLimiter::for('magic-link', fn (Request $r) => Limit::perMinute(3)->by($r->ip()));
+        RateLimiter::for('login', fn (Request $r) => Limit::perMinute(5)->by(PrefixeIp::de($r->ip())));
+        RateLimiter::for('magic-link', fn (Request $r) => Limit::perMinute(3)->by(PrefixeIp::de($r->ip())));
         // Changement de mot de passe connecté : 5/min PAR COMPTE (l'ancien mot de
         // passe s'y devine aussi bien qu'à la connexion).
         RateLimiter::for('password-change', fn (Request $r) => Limit::perMinute(5)->by(optional($r->user())->id ?: $r->ip()));
-        RateLimiter::for('internal', fn (Request $r) => Limit::perMinute(600)->by($r->ip()));
+        RateLimiter::for('internal', fn (Request $r) => Limit::perMinute(600)->by(PrefixeIp::de($r->ip())));
         // Lot N11 — canal Partners. En mode `off`, AUCUNE limite : le limiteur
         // ne compte rien et ne pose aucun en-tête `X-RateLimit-*`, et ne rend
         // jamais 429 — la route doit répondre exactement comme une route absente
@@ -50,11 +51,11 @@ class RouteServiceProvider extends ServiceProvider
         // vérificateur). Ouvert : même plafond que les autres canaux internes.
         RateLimiter::for('partners', fn (Request $r) => config('crm.partners.mode') === ConfigurationCanalPartners::MODE_OFF
             ? Limit::none()
-            : Limit::perMinute(600)->by($r->ip()));
+            : Limit::perMinute(600)->by(PrefixeIp::de($r->ip())));
 
         // V4-02 — même raisonnement : aucun en-tête de limite ni 429 tant que le canal est éteint.
         RateLimiter::for('espace-apporteur', fn (Request $r) => ConfigurationCanalEspace::estOuvert()
-            ? Limit::perMinute(600)->by($r->ip())
+            ? Limit::perMinute(600)->by(PrefixeIp::de($r->ip()))
             : Limit::none());
 
         // Sprint 19.6 — scraper endpoints (anti-abus + protection quotas externes).

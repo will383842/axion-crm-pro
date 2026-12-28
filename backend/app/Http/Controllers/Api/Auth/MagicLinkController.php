@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\ApiController;
 use App\Services\Auth\AuthService;
 use App\Services\Auth\CodeCourriel\CodesConnexionCourriel;
 use App\Services\Auth\MagicLinkService;
+use App\Support\PrefixeIp;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -29,7 +30,7 @@ class MagicLinkController extends ApiController
     {
         $request->validate(['email' => ['required', 'email', 'max:254']]);
 
-        $key = "magic-link:{$request->ip()}";
+        $key = 'magic-link:' . PrefixeIp::de($request->ip());
         if (RateLimiter::tooManyAttempts($key, 3)) {
             throw ValidationException::withMessages([
                 'email' => __('auth.throttle', ['seconds' => RateLimiter::availableIn($key)]),

@@ -43,7 +43,7 @@ test('témoin : un transport sans la ligne, ou sans bloc, est bien vu', function
 });
 
 test('Caddy ne lit l adresse du visiteur que dans les en-têtes prévus, venant d un relais déclaré', function () {
-    expect(advLire('Caddyfile'))->toMatch('/^\s*trusted_proxies static private_ranges [0-9a-f.:\/ ]+$/m')
+    expect(advLire('Caddyfile'))->toMatch('/^\s*trusted_proxies static [0-9a-f.:\/ ]+$/m')
         ->toMatch('/^\s*client_ip_headers CF-Connecting-IP X-Forwarded-For\s*$/m');
 });
 

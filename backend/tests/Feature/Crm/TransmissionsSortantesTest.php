@@ -277,13 +277,15 @@ test('un journaliste qui n’a qu’un numéro : aucune empreinte dans le corps,
 
 // ── Une ligne vidée ne dit plus de qui il s'agit ───────────────────────────
 
-test('opposition, décision qui vide la ligne, puis effacement : `erasure` part, à chaud et par le rattrapage', function (bool $panne) {
+test('opposition, qui garde la ligne, puis effacement : `erasure` part, à chaud et par le rattrapage, même si la ligne avait été vidée', function (bool $panne, bool $videe) {
     config(['crm.ingest.reseau_enrichissements_enabled' => true, 'crm.ingest.reseau_enrichissements_charge_classement' => 'couverte', 'crm.ingest.reseau_enrichissements_journal_classement' => 'couverte']);
     $ref = mc8bFile();
     mc8bRgpd('opposition');
     $id = (int) DB::table('reseau_enrichissements')->where('subject_ref', $ref)->value('id');
     expect(fn () => app(AppliquerEnrichissement::class)->appliquer($this->espace, $id, (string) Str::uuid()))->toThrow(EnrichissementRefuse::class)
-        ->and(DB::table('reseau_enrichissements')->where('id', $id)->value('charge'))->toBe('{}');
+        ->and(DB::table('reseau_enrichissements')->where('id', $id)->value('charge'))->toContain(MC8B_EMAIL);
+    // Une ligne refusée autrefois à la validation, ou à l'arrivée, est vide : l'avis doit partir quand même.
+    $videe && DB::table('reseau_enrichissements')->where('id', $id)->update(['charge' => '{}', 'candidats' => '[]']);
     if ($panne) {
         config(['crm.outbound.transmissions_enabled' => false]);
     }
@@ -294,7 +296,7 @@ test('opposition, décision qui vide la ligne, puis effacement : `erasure` part,
         mc8bRattraper();
     }
     expect(mc8bRecus())->toBe(["consent_optout {$ref}", "erasure {$ref}"]);
-})->with(['à chaud' => [false], 'rattrapage' => [true]]);
+})->with(['à chaud' => [false], 'rattrapage' => [true]])->with(['ligne gardée' => [false], 'ligne vidée' => [true]]);
 
 test('rattrapage : une opposition traitée après l’effacement, ou au même instant, ne le masque pas', function (int $minutes) {
     config(['crm.ingest.reseau_enrichissements_enabled' => true, 'crm.ingest.reseau_enrichissements_charge_classement' => 'couverte', 'crm.ingest.reseau_enrichissements_journal_classement' => 'couverte']);

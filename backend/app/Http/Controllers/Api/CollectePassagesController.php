@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Collecte\NoticeCollecte;
 use App\Crm\Collecte\Recette\RecetteCourante;
 use App\Jobs\PassageRecetteJob;
 use App\Services\Audit\AuditHashChain;
@@ -18,7 +19,7 @@ use Illuminate\Support\Str;
  *   POST /collecte/passages/{passage}/reprise       : PROPRIÉTAIRE seul (403 sinon, elle relance des lectures réelles) ; le MÊME passage repart (aucun second passage, l'ingestion ne crée jamais deux fois une page).
  *   POST /collecte/passages/{passage}/arret         : arrêt définitif (`arrete_manuel`).
  *
- * Un lancement réel est refusé (409 avec motif lisible) tant que : l'interrupteur est fermé, la notice ou le registre manque,
+ * Un lancement réel est refusé (409 avec motif lisible) tant que : l'interrupteur est fermé, la notice est absente ou incomplète, le registre manque,
  * le site n'est pas actif, l'essai de la recette courante n'est pas réussi, la recette est « à réparer », ou un passage est déjà ouvert.
  * Aucune prise de contact, aucun envoi : seules des lignes du journal `collecte_passages` sont écrites (jamais supprimées).
  */
@@ -117,6 +118,9 @@ class CollectePassagesController extends ApiController
             if ($action === 'reprise' && config('collecte.sites_reel_enabled') !== true) {
                 return response()->json(['message' => 'Reprise refusée.', 'motif' => self::COLLECTE_FERMEE], 409);
             }
+            if ($action === 'reprise' && ($prealable = PassageRecetteJob::prealable()) !== null) {
+                return response()->json(['message' => 'Reprise refusée.', 'motif' => self::phrase($prealable)], 409);
+            }
             DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passage)->update($champs);
             $this->journal($espace, $auteur, $methode, 'collecte/passages/' . $passage . '/' . $action, 200, $passage);
             if ($action === 'reprise') {
@@ -137,13 +141,7 @@ class CollectePassagesController extends ApiController
         }
         $technique = PassageRecetteJob::refus($site);
         if ($technique !== null) {
-            return match ($technique) {
-                'interrupteur_ferme' => self::COLLECTE_FERMEE,
-                'notice_absente' => 'la notice d\'information publique est absente',
-                'registre_absent' => 'la mention au registre des traitements est absente',
-                'site_non_actif' => 'le site n\'est pas actif',
-                default => $technique,
-            };
+            return self::phrase($technique);
         }
         $recette = RecetteCourante::refus($espace, (string) $site->id);
         if ($recette !== null) {
@@ -154,6 +152,19 @@ class CollectePassagesController extends ApiController
         }
 
         return null;
+    }
+
+    /** Le refus du job (`PassageRecetteJob::refus`), en clair. */
+    private static function phrase(string $technique): string
+    {
+        return match ($technique) {
+            'interrupteur_ferme' => self::COLLECTE_FERMEE,
+            'notice_absente' => 'la notice d\'information publique est absente',
+            'notice_incomplete' => 'la notice d\'information publique n\'est pas prête : ' . implode(' ; ', NoticeCollecte::manques()),
+            'registre_absent' => 'la mention au registre des traitements est absente',
+            'site_non_actif' => 'le site n\'est pas actif',
+            default => $technique,
+        };
     }
 
     /** null : pas de clé ; false : clé invalide. */

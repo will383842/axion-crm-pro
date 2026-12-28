@@ -33,6 +33,7 @@ use App\Crm\Propositions\Propositions;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\TraitementsLourds;
+use App\Jobs\RecalculerJoignabiliteJob;
 use App\Models\User;
 use App\Support\ListeSuppression;
 use Carbon\CarbonImmutable;
@@ -44,6 +45,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\Support\FicheJoignable;
@@ -872,4 +874,26 @@ test('joignabilité : un site deviné confirmé par l’annuaire recalcule la fi
 
     annuaireLancer($ws);
     expect(FicheJoignable::etat($a['id']))->toBe(Joignabilite::EMAIL_VALIDE);
+});
+
+test('joignabilité : un recalcul par paquet, pour les seules fiches dont le site est écrit ou confirmé ; à blanc, aucun', function () {
+    Queue::fake([RecalculerJoignabiliteJob::class]);
+    $ws = F::espace('zz-annuaire');
+    $vide = annuaireFiche($ws, 'ZZ SANS SITE');
+    $devinee = annuaireFiche($ws, 'ZZ DEVINEE', ['website' => 'https://www.zz-b.test', 'website_method' => 'guess']);
+    $connue = annuaireFiche($ws, 'ZZ CONNUE', ['website' => 'https://www.zz-c.test']);
+    $organismes = [];
+    foreach (['a' => $vide, 'b' => $devinee, 'c' => $connue] as $lettre => $f) {
+        $organismes[] = annuaireOrganisme('zz-' . $lettre, ['siret' => $f['siret']], null, '01 99 00 00 01', 'https://www.zz-' . $lettre . '.test');
+    }
+    annuaireSource($organismes);
+
+    annuaireLancer($ws, ['--dry-run' => true]);
+    Queue::assertNotPushed(RecalculerJoignabiliteJob::class);
+
+    annuaireLancer($ws);
+    annuaireLancer($ws); // rejouée : plus rien ne change
+    expect(annuaireLigne($connue['id'])['phone'])->not->toBeNull()
+        ->and(Queue::pushed(RecalculerJoignabiliteJob::class)->map(static fn (RecalculerJoignabiliteJob $j): array => $j->valeurs)->all())
+        ->toBe([[(string) $vide['id'], (string) $devinee['id']]]);
 });

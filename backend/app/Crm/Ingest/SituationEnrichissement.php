@@ -7,6 +7,7 @@ use App\Crm\Propositions\Propositions;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
+use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
 use App\Exceptions\OppositionsIllisibles;
 use App\Models\Company;
@@ -349,7 +350,7 @@ final class SituationEnrichissement
             $identique => 'identique',
             in_array($champ, self::ACCEPTABLES, true) => $avant === null && ! $protege ? 'rempli' : 'conflit',
             in_array($colonne, ['first_name', 'last_name'], true) => 'laisse',
-            $colonne === 'website' => $avant === null && ! $protege && ! SiteFiable::marqueurVerifie($fiche->metadata ?? null) && preg_match('#^https?://#i', $nouvelle) === 1 ? 'rempli' : 'laisse',
+            $colonne === 'website' => $avant === null && ! $protege && ! SiteFiable::marqueurVerifie($fiche->metadata ?? null) && preg_match('#^https?://#i', $nouvelle) === 1 && ! QuarantaineSite::siteLibererait($entreprise, $nouvelle) ? 'rempli' : 'laisse',
             $avant !== null, $colonne === 'siren' && AppliquerEnrichissement::sirenIncoherent($fiche, $nouvelle) => 'bloquant',
             default => $protege ? 'laisse' : 'rempli',
         };

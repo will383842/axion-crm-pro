@@ -6,6 +6,7 @@ use App\Crm\Collecte\AgentCollecte;
 use App\Crm\Identite\CleDePersonne;
 use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Presse\LecturePageAccueil;
+use App\Crm\Sites\QuarantaineSite;
 use App\Models\Company;
 use App\Services\Email\EmailConfidenceService;
 use App\Services\Email\MxEmailValidator;
@@ -634,6 +635,12 @@ class MentionsLegalesScraperService
     private function persistContact(Company $company, string $email, string $emailStatus, ?array $validation, array $class): void
     {
         try {
+            // L'adresse d'une personne en quarantaine de cette fiche n'est pas recréée à côté, sous un autre nom.
+            if (DB::table('contacts')->join('companies', 'companies.id', '=', 'contacts.company_id')
+                ->where('contacts.company_id', $company->id)->whereNull('contacts.deleted_at')->whereRaw('contacts.email = ?::citext', [$email])
+                ->whereRaw(QuarantaineSite::personneSql('contacts', 'companies'))->exists()) {
+                return;
+            }
             DB::table('contacts')->insertOrIgnore([[
                 'workspace_id' => $company->workspace_id,
                 'company_id' => $company->id,

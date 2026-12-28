@@ -75,7 +75,7 @@ export function CollecteSystemePage() {
               <span>{formaterDate(p.debut_le)}</span>
               <span>{p.mode === 'essai' ? 'Essai' : 'Réel'}</span>
               <StatusPill tone={p.issue === 'reussi' ? 'success' : p.issue === 'en_cours' ? 'running' : p.issue === 'echec' ? 'danger' : 'warning'}>{libelleEtat(LIBELLE_ISSUE, p.issue, p.motif_arret)}</StatusPill>
-              {phraseMotif(p.motif_arret) ? <span className="text-xs text-slate-500">{phraseMotif(p.motif_arret)}</span> : null}
+              {phraseMotif(p.motif_arret, p.issue) ? <span className="text-xs text-slate-500">{phraseMotif(p.motif_arret, p.issue)}</span> : null}
             </li>
           ))}
         </ul>

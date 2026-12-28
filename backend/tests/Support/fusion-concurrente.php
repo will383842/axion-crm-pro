@@ -5,7 +5,7 @@
  * Usage : php fusion-concurrente.php <espace> fusionner <gardée> <absorbée> | <espace> annuler <fusion>
  *         | <espace> corriger|completer|ajouter|effacer <contact> <adresse> | <espace> verifier-emails
  *         | <espace> importer <contact> <adresse,adresse> (dans l'entreprise du contact)
- *         | <espace> console-effacement|console-opposition 0 <adresse>
+ *         | <espace> console-effacement|console-opposition|site-opposition 0 <adresse>
  * Écrit « FAIT », la raison du refus, ou l'erreur.
  */
 
@@ -20,6 +20,8 @@ use App\Crm\Doublons\RefusFusion;
 use App\Crm\Emails\Dns\ResolveurDns;
 use App\Crm\Emails\Dns\ResultatDns;
 use App\Crm\Identite\CleDePersonne;
+use App\Crm\Ingest\SiteSyncEvent;
+use App\Crm\Ingest\SiteSyncIngestService;
 use App\Crm\Rgpd\SiteGdprService;
 use App\Http\Controllers\Api\RgpdRequestsController;
 use App\Models\RgpdRequest;
@@ -61,6 +63,9 @@ try {
             'workspace_id' => $ws, 'type' => $geste === 'console-effacement' ? 'erasure' : 'opposition', 'status' => 'pending', 'subject_email' => $b, 'requested_at' => now(),
         ]))->isSuccessful() ? 'ok' : 'refus',
         'effacer' => $app->make(SiteGdprService::class)->erase((string) CleDePersonne::pour($b), $b, 'business'),
+        // Le message du site lui-même : désinscription de toute sollicitation.
+        'site-opposition' => $app->make(SiteSyncIngestService::class)->ingest(SiteSyncEvent::fromArray(['schema_version' => 1, 'event_id' => 'zz-verrou-' . getmypid(), 'event_type' => 'newsletter_optout',
+            'occurred_at' => date(DATE_ATOM), 'subject_ref' => 'site:email_opposition:zz', 'person' => ['person_key' => (string) CleDePersonne::pour($b), 'email' => $b]])),
         'verifier-emails' => Artisan::call('crm:emails:verifier', ['--source' => 'contacts']) === 0 ? 'ok' : Artisan::output(),
     });
     echo is_string($rendu) && ! in_array($rendu, ['ok', 'fusionne', 'cree'], true) ? $rendu : 'FAIT';

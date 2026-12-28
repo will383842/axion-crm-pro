@@ -309,8 +309,8 @@ function mc8Vider(array $refs): void
             WorkspaceContext::run($l->workspace_id, fn () => app(ReseauEnrichissementIngest::class)->ecarterCarnet($l->workspace_id, $carnet));
         }
     }
-    // Un effacement au CRM met à l'écart SANS vider (`TransmissionsDuDemandeur`) : ces lignes sont vidées ici à la main, comme à l'échéance.
-    DB::table('reseau_enrichissements')->whereIn('subject_ref', $refs)->where('statut', 'opposee')->whereRaw("jsonb_exists(charge, 'mise_a_l_ecart')")->update(['charge' => '{}']);
+    // Un effacement et une opposition au CRM mettent à l'écart SANS vider (`TransmissionsDuDemandeur`) : ces lignes sont vidées ici à la main, comme à l'échéance.
+    DB::table('reseau_enrichissements')->whereIn('subject_ref', $refs)->where('statut', 'opposee')->update(['charge' => '{}']);
     expect(DB::table('reseau_enrichissements')->whereIn('subject_ref', $refs)->pluck('charge')->unique()->all())->toBe(['{}']);
 }
 

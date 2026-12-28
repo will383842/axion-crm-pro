@@ -115,6 +115,11 @@
         <!-- Clé FICTIVE du registre des départs (PR-8) : sans clé, le séquenceur refuse tout départ. -->
         <env name="ENVOI_CLE_EMPREINTE_PERSONNES" value="cle-fictive-de-test-0123456789-abcdef" force="true"/>
         <env name="CRM_OPT_OUT_PHONE_HMAC_KEY" value="cle-fictive-de-test-0123456789-abcdef" force="true"/>
+        <!-- Notice publique COMPLÈTE et fictive : sans elle, tout passage réel de collecte est refusé (NoticeGardePassageTest joue le refus). -->
+        <env name="NOTICE_RESPONSABLE" value="Responsable Fictif SAS" force="true"/>
+        <env name="NOTICE_ADRESSE" value="1 rue de l'Exemple, 00000 Ville-Test" force="true"/>
+        <env name="NOTICE_CONTACT" value="donnees@responsable.example.test" force="true"/>
+        <env name="NOTICE_VALIDEE" value="true" force="true"/>
         <env name="SESSION_DRIVER" value="array" force="true"/>
         <env name="QUEUE_CONNECTION" value="sync" force="true"/>
         <env name="MAIL_MAILER" value="array"/>

@@ -4,6 +4,7 @@
     "build-postgres-image.yml",
     "ci.yml",
     "claude-credit-api.yml",
+    "collecte-reglages.yml",
     "crm-doublons.yml",
     "crm-etiquettes-renommer.yml",
     "crm-presse.yml",

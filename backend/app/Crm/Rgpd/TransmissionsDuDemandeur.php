@@ -568,6 +568,31 @@ final class TransmissionsDuDemandeur
     }
 
     /**
+     * Ses transmissions encore en file, relevées par {@see self::relever()}, sont mises de côté : opposées, donc plus montrées ni validables, et GARDÉES
+     * ENTIÈRES. Une ligne douteuse attend un humain. Dans la transaction de l'opposition, sous ses verrous. Rejouable.
+     *
+     * Le carnet est fermé, comme à tout refus ({@see ReseauEnrichissementIngest::carnetOppose()}). Sauf si la ligne en file d'un autre nom, ou d'on ne sait qui,
+     * s'y trouve : la fermeture la refuserait aussi. Le carnet n'est alors fermé qu'à elle, à son nom, par la même marque que pour un effacement.
+     */
+    public function mettreDeCote(): void
+    {
+        foreach (array_filter($this->releves, static fn (array $r): bool => $r['siennes'] !== []) as $espace => $releve) {
+            WorkspaceContext::run((string) $espace, static function () use ($espace, $releve): void {
+                $enFile = static fn (): Builder => DB::table('reseau_enrichissements')->where('workspace_id', $espace)->whereIn('statut', self::EN_FILE);
+                $siennes = array_column($releve['siennes'], 'id');
+                foreach ($releve['siennes'] as $s) {
+                    $carnet = is_string($s['charge']['carnet_ref'] ?? null) ? $s['charge']['carnet_ref'] : null;
+                    $partage = $carnet !== null && $enFile()->whereNotIn('id', $siennes)->whereRaw("charge->>'carnet_ref' = ?", [$carnet])->whereRaw("jsonb_typeof(charge->'personne') = 'object'")->exists();
+                    $marque = json_encode([self::MARQUE => ['le' => now()->toDateString(), 'motif' => 'opposition', 'versions' => array_keys($s['versions'])]], JSON_THROW_ON_ERROR);
+                    $enFile()->where('id', $s['id'])->update(['statut' => 'opposee', 'updated_at' => now()]
+                        + ($carnet === null ? [] : ['lot_id' => $partage ? ReseauEnrichissementIngest::empreinteEffacement($carnet) : ReseauEnrichissementIngest::empreinteCarnet($carnet)])
+                        + ($partage ? ['charge' => DB::raw('charge || ' . DB::getPdo()->quote($marque) . '::jsonb')] : []));
+                }
+            });
+        }
+    }
+
+    /**
      * AVANT de vider des transmissions : après, plus rien ne dit ce qu'elles reliaient à la personne qui s'oppose. Sa demande compte dès son dépôt, et c'est
      * elle qui fait vider ; on fait donc ici, avec ces lignes, ce que son traitement ne pourra plus faire. Rien n'est gardé de plus.
      *

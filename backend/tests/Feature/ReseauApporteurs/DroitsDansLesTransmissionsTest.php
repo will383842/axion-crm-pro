@@ -561,13 +561,15 @@ test('relevé deux fois : ce qui a été vu à elle le reste, même si le lien d
         ->and($relu['adresses'])->toBe([])->and($relu['douteuses'])->toEqualCanonicalizing([DDT_ELLE, DDT_CORRIGEE])->and($t->releves())->toBe([$this->ws => $relu]);
 });
 
-test('une vraie opposition ferme et vide toujours tout le carnet, même à côté d’un effacement', function () {
+test('une vraie opposition ferme toujours tout le carnet, même à côté d’un effacement, et ne vide rien', function () {
     $jeanne = B::file($this->ws, [], ddtPersonne('Jeanne Exemple', DDT_ELLE));
     $carnet = json_decode(ddtLigne($jeanne)->charge, true)['carnet_ref'];
     $paul = ddtRecevoir($carnet, ddtPersonne('Paul Voisin', DDT_AUTRE));
     ddtEffacer('console', DDT_ELLE);
     ddtConsole('opposition', DDT_AUTRE);
-    expect(ddtRecevoir($carnet, ddtPersonne('Paul Voisin', DDT_AUTRE), 1768903200002)->statut)->toBe('opposee')->and(ddtLigne((int) $paul->id)->charge)->toBe('{}');
+    expect(ddtRecevoir($carnet, ddtPersonne('Paul Voisin', DDT_AUTRE), 1768903200002)->statut)->toBe('opposee')
+        ->and(ddtLigne((int) $paul->id)->statut)->toBe('opposee')->and(ddtLigne((int) $paul->id)->charge)->toBe($paul->charge)
+        ->and(app(ReseauEnrichissementIngest::class)->carnetOppose($this->ws, $carnet))->toBeTrue();
 });
 
 test('opposition : l’adresse corrigée portée dans un AUTRE espace par quelqu’un d’autre n’est pas opposée, elle est comptée sans dire où', function (string $ou, bool $opposee) {

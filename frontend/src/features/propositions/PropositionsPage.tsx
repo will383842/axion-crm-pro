@@ -33,7 +33,9 @@ export interface Proposition {
   champ: string;
   libelle_champ: string;
   valeur_actuelle: string | null;
-  valeur_proposee: string;
+  valeur_proposee: string | null;
+  /** Numéros opposés : le serveur ne les envoie plus, il dit seulement lesquels. */
+  numeros_opposes?: ('actuelle' | 'proposee')[];
   origine: OriginePartenaire;
   recue_le: string | null;
   /** Empreinte de ce que l'écran montre ; `null` si la fiche est à la corbeille. */
@@ -60,6 +62,8 @@ export const LIBELLES_ORIGINE: Record<OriginePartenaire, string> = {
   'annuaire-service-public': 'L’annuaire officiel de l’administration',
   'site-verifie': 'Le site vérifié de l’entreprise',
 };
+
+const NUMERO_OPPOSE = 'numéro opposé, non montré';
 
 export function PropositionsPage() {
   return (
@@ -189,6 +193,8 @@ function CarteProposition({
   onAccepter: () => void;
   onRefuser: () => void;
 }) {
+  const actuelleOpposee = p.numeros_opposes?.includes('actuelle') === true;
+  const proposeeOpposee = p.numeros_opposes?.includes('proposee') === true;
   const type = p.entite === 'entreprise' ? 'Entreprise' : 'Personne';
   return (
     <Card>
@@ -210,20 +216,25 @@ function CarteProposition({
             <span className="mt-1 flex flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
               <span className="break-words text-slate-500 line-through decoration-slate-400 dark:text-slate-400">
                 <span className="sr-only">Valeur actuelle : </span>
-                {p.valeur_actuelle ?? '(vide)'}
+                {actuelleOpposee ? NUMERO_OPPOSE : (p.valeur_actuelle ?? '(vide)')}
               </span>
               <span aria-hidden="true" className="text-slate-500">
                 →
               </span>
               <span className="break-words font-semibold text-slate-900 dark:text-white">
                 <span className="sr-only">Valeur proposée : </span>
-                {p.valeur_proposee}
+                {proposeeOpposee ? NUMERO_OPPOSE : p.valeur_proposee}
               </span>
             </span>
           </div>
           {p.fiche_supprimee ? (
             <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
               Elle ne peut plus être modifiée : vous pouvez seulement refuser la proposition.
+            </p>
+          ) : null}
+          {proposeeOpposee && !p.fiche_supprimee ? (
+            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+              Ce numéro est sur une liste de refus, ou n’a pas pu être contrôlé : vous pouvez seulement refuser la proposition.
             </p>
           ) : null}
           {p.fiche_modifiee_depuis ? (
@@ -238,7 +249,7 @@ function CarteProposition({
           ) : null}
         </div>
         <div className="flex gap-2 sm:shrink-0">
-          {p.fiche_supprimee ? null : (
+          {p.fiche_supprimee || proposeeOpposee ? null : (
             <Button
               variant="primary"
               size="sm"

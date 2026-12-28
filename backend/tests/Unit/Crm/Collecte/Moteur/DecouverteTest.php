@@ -146,3 +146,31 @@ test('budget de temps par page : les liens au-delà sont ignorés', function () 
 
     expect(count($r['urls']))->toBeGreaterThan(0)->toBeLessThan(10);
 });
+
+test('reprise : une liste coupée repart de sa première page non lue, sans en relire une seule', function (array $d) {
+    $loc = static fn (string ...$c): string => implode('', array_map(static fn (string $u): string => "<url><loc>https://exemple.test{$u}</loc></url>", $c));
+    $xml = static fn (string $corps): PromiseInterface => Http::response($corps, 200, ['Content-Type' => 'text/xml']);
+    Http::fake([
+        'https://exemple.test/robots.txt' => Http::response('', 404),
+        'https://exemple.test/sitemap.xml' => $xml('<sitemapindex ' . NS . '><sitemap><loc>https://exemple.test/s1.xml</loc></sitemap><sitemap><loc>https://exemple.test/s2.xml</loc></sitemap></sitemapindex>'),
+        'https://exemple.test/s1.xml' => $xml('<urlset ' . NS . '>' . $loc('/fiche/1', '/fiche/2') . '</urlset>'),
+        'https://exemple.test/s2.xml' => $xml('<urlset ' . NS . '>' . $loc('/fiche/3') . '</urlset>'),
+        'https://exemple.test/villes' => html('<a href="/villes/a">a</a><a href="/villes/b">b</a>'),
+        'https://exemple.test/villes/a' => html('<a href="/fiche/1">1</a><a href="/fiche/2">2</a>'),
+        'https://exemple.test/villes/b' => html('<a href="/fiche/3">3</a>'),
+    ]);
+    [$etat, $lancements] = [null, 0];
+    do {
+        // Deux requêtes par lancement : robots.txt et une page de liste.
+        $r = (new Decouverte(new Transport('exemple.test'), new Rythme(['plafond_passage' => 2], 0, static function (int $ms): void {}), 'exemple.test'))->decouvrir($d, $etat);
+        $etat = $r['etat'];
+    } while ($r['arret'] !== null && ++$lancements < 10);
+
+    expect($r['urls'])->toBe(['https://exemple.test/fiche/1', 'https://exemple.test/fiche/2', 'https://exemple.test/fiche/3'])
+        ->and($r['incomplet'])->toBeNull()->and($etat['fini'])->toBeTrue();
+    $lues = Http::recorded(fn (Request $q): bool => ! str_ends_with($q->url(), '/robots.txt'))->map(fn (array $p): string => $p[0]->url())->all();
+    expect($lues)->toHaveCount(3)->and(array_unique($lues))->toHaveCount(3);
+})->with([
+    'sitemap' => [['mode' => 'sitemap', 'depart' => 'https://exemple.test/sitemap.xml', 'filtre_url' => '/fiche/\d+$']],
+    'listes' => [['mode' => 'listes', 'depart' => 'https://exemple.test/villes', 'filtre_url' => '/fiche/\d+$']],
+]);

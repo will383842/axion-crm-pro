@@ -1,6 +1,7 @@
 <?php
 
 use App\Jobs\EnrichCompanyJob;
+use App\Jobs\RecalculerJoignabiliteJob;
 use App\Models\Company;
 use App\Models\User;
 use App\Models\Workspace;
@@ -300,4 +301,17 @@ test('la mise en JSON du modèle retire url_console (cas de enrich) sans toucher
 
     expect((new Company)->toArray())->not->toHaveKey('metadata');
     expect((new Company(['metadata' => null]))->toJson())->toBeString();
+});
+
+it('un site modifié à la main demande le recalcul de la joignabilité de la fiche ; site identique ou autre champ, non', function () {
+    Queue::fake();
+    $c = Company::create(['workspace_id' => $this->workspace->id, 'siren' => '940000001', 'denomination' => 'ZZ Site', 'website' => 'https://zz-ancien.example.test']);
+
+    $this->putJson("/api/v1/companies/{$c->id}", ['denomination' => 'ZZ Renommee', 'website' => 'https://zz-ancien.example.test'])->assertOk();
+    Queue::assertNotPushed(RecalculerJoignabiliteJob::class);
+
+    $this->putJson("/api/v1/companies/{$c->id}", ['website' => 'https://zz-nouveau.example.test'])->assertOk();
+    $this->putJson("/api/v1/companies/{$c->id}", ['website' => null])->assertOk();
+    expect(Queue::pushed(RecalculerJoignabiliteJob::class)->map(static fn (RecalculerJoignabiliteJob $j): array => [$j->espaceCible, $j->genre, $j->valeurs])->all())
+        ->toBe(array_fill(0, 2, [(string) $this->workspace->id, 'fiches', [(string) $c->id]]));
 });

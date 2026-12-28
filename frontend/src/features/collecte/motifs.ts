@@ -6,7 +6,8 @@ const PHRASES: Record<string, string> = {
   lecture_en_cours: 'une autre lecture de ce site était en cours',
   verrou_perdu: 'une autre lecture de ce site a pris la suite',
   duree_max: 'durée maximale atteinte, la reprise lira la suite',
-  budget: 'temps de lecture épuisé',
+  budget: 'temps de lecture épuisé, la reprise lira la suite',
+  plafond_jour: 'nombre de pages du jour atteint, la reprise lira la suite un autre jour',
   hors_plage: 'hors de la plage horaire du site',
   http_403: 'le site a refusé l’accès',
   http_429: 'le site demande de ralentir',
@@ -22,6 +23,7 @@ const PHRASES: Record<string, string> = {
   moteur_navigateur: 'cette recette demande un navigateur',
   interrupteur_ferme: 'la collecte est éteinte par son interrupteur',
   notice_absente: 'la notice d’information publique manque',
+  notice_incomplete: 'la notice d’information publique est incomplète ou encore en projet',
   registre_absent: 'la mention au registre des traitements manque',
   site_inconnu: 'le site est introuvable',
   site_non_actif: 'le site n’est pas actif',
@@ -40,7 +42,7 @@ const SANS_SIGNALEMENT: Record<string, string> = {
 const NON_MARQUEES = 'disparitions_non_marquees:';
 
 /** Motifs que l'état dit déjà. */
-const DEJA_DITS = ['arret_demande', 'pause_demandee', 'plafond_jour', 'plafond_passage'];
+const DEJA_DITS = ['arret_demande', 'pause_demandee', 'plafond_passage'];
 
 /** Un essai arrêté par une autre lecture ne reprend pas seul : on dit quoi faire. */
 export function consigneEssai(p: { mode: string; issue: string | null; motif_arret: string | null }, ou = ''): string | null {
@@ -48,8 +50,9 @@ export function consigneEssai(p: { mode: string; issue: string | null; motif_arr
     ? `Rien n’a été lu. Quand l’autre lecture est finie, cliquez de nouveau sur « Lancer un essai »${ou}.` : null;
 }
 
-export function phraseMotif(motif: string | null): string | null {
-  if (motif === null || motif === '' || DEJA_DITS.includes(motif)) return null;
+/** `issue` : un motif que l'état dit déjà (« Arrêté : plafond du jour ») n'est pas répété. */
+export function phraseMotif(motif: string | null, issue?: string | null): string | null {
+  if (motif === null || motif === '' || issue === `arrete_${motif}` || DEJA_DITS.includes(motif)) return null;
   if (motif.startsWith(NON_MARQUEES)) return `fiches disparues non signalées : ${SANS_SIGNALEMENT[motif.slice(NON_MARQUEES.length)] ?? 'lecture incomplète'}`;
   return PHRASES[motif] ?? motif;
 }
@@ -63,7 +66,7 @@ export function libelleEtat(libelles: Record<string, string>, issue: string, mot
 /** L'état et son motif, en une phrase. */
 export function etatDuPassage(libelles: Record<string, string>, issue: string, motif: string | null): string {
   const etat = libelleEtat(libelles, issue, motif);
-  const phrase = phraseMotif(motif);
+  const phrase = phraseMotif(motif, issue);
   if (phrase === null) return etat;
   return issue === 'arrete_manuel' || issue === 'pause' ? `${etat} : ${phrase}` : `${etat} (${phrase})`;
 }

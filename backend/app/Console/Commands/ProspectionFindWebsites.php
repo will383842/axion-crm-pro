@@ -4,7 +4,9 @@ namespace App\Console\Commands;
 
 use App\Crm\EspaceProspection;
 use App\Crm\FichesProtegees;
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\GardeCoordonnees;
+use App\Crm\Sites\SiteFiable;
 use App\Models\Company;
 use App\Services\Domain\DomainFinderService;
 use App\Support\WorkspaceContext;
@@ -99,6 +101,9 @@ class ProspectionFindWebsites extends Command
         return $this->handleSource($finder, $naf, $espace, $dept, $limit, $batch, $retry, $shards, $shard, $dryRun);
     }
 
+    /** Sites écrits sans demander le recalcul, faute de file (`QUEUE_CONNECTION=sync`). */
+    private int $sitesSansRecalcul = 0;
+
     /**
      * Passes 1 et 2 (hors revalidation).
      */
@@ -167,6 +172,9 @@ class ProspectionFindWebsites extends Command
         $pass = $retry ? 'pass 2' : 'pass 1';
         $scope = $shards !== null ? "shard {$shard}/{$shards}" : 'dépt ' . ($dept ?: 'tous');
         $this->info("✅ Terminé ({$pass}, {$scope}) : {$processed} traités · {$found} sites trouvés ({$pct}%) · {$opposees} opposées, ni cherchées ni écrites.");
+        if ($this->sitesSansRecalcul > 0) {
+            $this->warn("Joignabilité non recalculée pour {$this->sitesSansRecalcul} fiches (aucune file ici) : lancer `crm:joignabilite:calculer` sur le serveur.");
+        }
 
         return self::SUCCESS;
     }
@@ -206,6 +214,8 @@ class ProspectionFindWebsites extends Command
         }
         $q->where('website_status', $sourceStatus)
             ->whereNull('website')
+            // Site deviné puis vidé : sa marque tient les personnes de l'ancien site en quarantaine, on n'y touche pas.
+            ->whereRaw("COALESCE(companies.website_method, '') NOT LIKE ?", [SiteFiable::PREFIXE_DEVINE . '%'])
             ->whereNotNull('denomination');
         // `pending` est la valeur par défaut de la colonne : sans cette
         // exclusion, toute fiche protégée serait ramassée.
@@ -378,8 +388,20 @@ class ProspectionFindWebsites extends Command
                     updated_at = ?::timestamptz
                 FROM (VALUES {$values}) AS v(id, website, status, method)
                 WHERE c.id = v.id
-                  AND c.website IS NULL";
-        DB::update($sql, $bindings);
+                  AND c.website IS NULL
+                  AND COALESCE(c.website_method, '') NOT LIKE '" . SiteFiable::PREFIXE_DEVINE . "%'
+                RETURNING c.id, c.workspace_id, c.website";
+        // Un recalcul de joignabilité par lot et par espace, pour les seules fiches dont le site vient d'être écrit.
+        $sites = collect(DB::select($sql, $bindings))->whereNotNull('website');
+        if (config('queue.default') === 'sync') {
+            // Recherche distribuée : aucune file, le calcul se jouerait ici, à travers le tunnel. La fin de la commande dit quoi lancer.
+            $this->sitesSansRecalcul += $sites->count();
+
+            return [$processed, $found];
+        }
+        foreach ($sites->groupBy('workspace_id') as $espace => $ecrites) {
+            RecalculCible::fiches(array_map(intval(...), $ecrites->pluck('id')->all()), (string) $espace);
+        }
 
         return [$processed, $found];
     }

@@ -214,7 +214,8 @@ it('arrêt brutal (délai de la file dépassé) : verrou rendu tout de suite, re
     });
     $id = (string) Str::uuid();
     DB::table('collecte_passages')->insert(['id' => $id, 'workspace_id' => $ws, 'systeme' => 'sites', 'site_id' => $site, 'mode' => 'reel', 'declencheur' => 'ecran', 'recette_version' => 1]);
-    expect(vpJouer($ws, $site, $id)->issue)->toBe('arrete_plafond_jour')->and($lues)->toBe(2); // 4 + 2 = plafond de 6
+    $p = vpJouer($ws, $site, $id);
+    expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('plafond_jour')->and($lues)->toBe(2); // 4 + 2 = plafond de 6
 });
 
 it('un passage repris, même ouvert la veille, compte chaque requête au jour où elle est faite', function () {

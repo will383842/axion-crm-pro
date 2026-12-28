@@ -14,6 +14,8 @@ use App\Crm\Ingest\EnrichissementRefuse;
 use App\Crm\Ingest\RattachementsDepuis;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
 use App\Crm\Ingest\SituationEnrichissement;
+use App\Crm\Joignabilite\Joignabilite;
+use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Propositions\Propositions;
@@ -69,14 +71,16 @@ function mc05Raisons(array $lignes): array
 
 it('remet chaque valeur ET son origine d\'avant, avec sa date, et l\'écrit au journal en ajout seul', function (): void {
     $ws = $this->ws;
-    $id = B::fiche($ws, ['denomination' => 'Ancien Nom', 'city' => null, 'postcode' => '', 'field_origins' => '{"denomination":"collected"}', 'field_origins_at' => '{"denomination":"2026-01-02T03:04:05+00:00"}']);
-    $contact = B::contact($ws, $id, ['person_key' => 'ancienne-cle']);
+    // État déjà calculé : le lot le change (site, adresse), l'annulation le recalcule et le rend.
+    $id = B::fiche($ws, ['joignabilite' => Joignabilite::SANS_CONTACT, 'denomination' => 'Ancien Nom', 'city' => null, 'postcode' => '', 'field_origins' => '{"denomination":"collected"}', 'field_origins_at' => '{"denomination":"2026-01-02T03:04:05+00:00"}']);
+    $contact = B::contact($ws, $id, ['person_key' => 'ancienne-cle', 'joignabilite' => Joignabilite::SANS_CONTACT]);
     $sans = array_flip(['updated_at', 'quality_score']);
     $photo = fn (): array => [array_diff_key((array) B::lire($ws, 'companies', ['id' => $id]), $sans), array_diff_key((array) B::lire($ws, 'contacts', ['id' => $contact]), $sans)];
     $avant = $photo();
     $enr = B::file($ws, ['candidats' => B::candidats($id, $contact), 'action_proposee' => 'mettre_a_jour']);
     $lot = mc05Appliquer($ws, $enr, $this->owner, ['conflits_acceptes' => ['entreprise' => ['denomination']]]);
-    expect(B::lire($ws, 'companies', ['id' => $id])->denomination)->toBe('Exemple SAS')->and($photo())->not->toBe($avant);
+    expect(B::lire($ws, 'companies', ['id' => $id])->denomination)->toBe('Exemple SAS')->and($photo())->not->toBe($avant)
+        ->and(B::lire($ws, 'companies', ['id' => $id])->joignabilite)->toBe(Joignabilite::EMAIL_NON_VERIFIE);
     $lignesAvant = B::journal($ws, $lot);
 
     $r = mc05Annuler($ws, $lot, $this->owner);
@@ -182,6 +186,7 @@ it('opposition arrivée depuis : rien n\'est remis sur la personne, l\'oppositio
     $enr = B::file($ws, ['candidats' => B::candidats($id, $contact), 'action_proposee' => 'mettre_a_jour']);
     $lot = mc05Appliquer($ws, $enr, $this->owner);
     B::dans($ws, fn () => $opposer($ws, $contact));
+    RecalculCible::fiches([$id], $ws); // comme après toute opposition réelle : l'état d'avant est déjà le bon
     $avant = (array) B::lire($ws, 'contacts', ['id' => $contact]);
 
     $r = mc05Annuler($ws, $lot, $this->owner);

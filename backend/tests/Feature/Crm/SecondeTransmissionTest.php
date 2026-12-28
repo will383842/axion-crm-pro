@@ -8,6 +8,7 @@
  */
 
 use App\Crm\Ingest\ReseauEnrichissementIngest;
+use App\Crm\Rgpd\MiseAEcart;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Database\Events\QueryExecuted;
@@ -160,6 +161,18 @@ it('le refus d\'une collègue ne vaut que pour elle : même standard ou nom proc
     // Gardée avec la décision, la collègue ferait écarter la prochaine transmission de ce carnet.
     expect($ligne->charge)->toBe($charge)->and(array_column(json_decode($ligne->candidats, true), 'entite'))->toBe(['entreprise'])->and(secondeComptes($this->ws))->toBe([1, 2]);
 })->with(['même standard' => [COLLEGUE + ['telephone' => '0100000000']], 'nom proche' => [['prenom' => 'Jeannee', 'email' => 'jeannee@exemple.test']]]);
+
+it('une personne effacée à sa demande n\'est jamais recréée sous un nom proche : la ligne est écartée, sans être vidée', function (array $standard): void {
+    [$un, $deux] = [secondeRecevoir($this->ws, $standard), secondeRecevoir($this->ws, ['prenom' => 'Jeannee', 'email' => 'jeannee@exemple.test'] + $standard)];
+    secondeValider($this, $un, secondeDetail($this, $un)['empreinte'])->assertOk();
+    B::dans($this->ws, fn () => DB::table('contacts')->where('last_name', 'Exemple')->update(['deleted_at' => now(), 'metadata' => json_encode(['motif' => MiseAEcart::MOTIF_EFFACEMENT])]));
+    $d = secondeDetail($this, $deux);
+    expect($d['personnes_candidates'])->toBe([]); // effacée, elle ne se montre plus
+    $charge = B::lire($this->ws, 'reseau_enrichissements', ['id' => $deux])->charge;
+    secondeValider($this, $deux, $d['empreinte'], ['action' => 'rattacher', 'cible_entreprise_id' => $d['entreprises_candidates'][0]['id']])->assertStatus(409)->assertJsonPath('erreur', 'opposee');
+    $ligne = B::lire($this->ws, 'reseau_enrichissements', ['id' => $deux]);
+    expect([$ligne->statut, $ligne->charge])->toBe(['opposee', $charge])->and(secondeComptes($this->ws))->toBe([1, 1]);
+})->with(['aucun numéro commun' => [[]], 'même standard' => [['telephone' => '0100000000']]]);
 
 it('un vrai refus l\'emporte toujours : le sien, celui du numéro partagé, ou celui de la fiche que l\'humain désigne comme elle', function (string $refus): void {
     [$un, $deux] = [secondeRecevoir($this->ws, ['telephone' => '0100000000']), secondeRecevoir($this->ws, COLLEGUE + ['telephone' => '0100000000'])];

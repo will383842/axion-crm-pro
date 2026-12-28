@@ -295,11 +295,16 @@ final class ReseauEnrichissementIngest
             return $ligne;
         }
         $nom = static fn (mixed $prenom, mixed $nom): string => RapprochementApporteur::normaliserNom(trim((string) $prenom . ' ' . (string) $nom));
+        $transmise = $nom($d['personne']['prenom'] ?? null, $d['personne']['nom'] ?? null);
         // La même personne, sans doute possible : même adresse ET même nom. Une adresse partagée par deux noms n'en fait pas une seule personne.
-        $elle = array_column(array_filter($trouve['contacts'], static fn (array $c): bool => $nom($c['prenom'], $c['nom']) === $nom($d['personne']['prenom'] ?? null, $d['personne']['nom'] ?? null)), 'id');
+        $elle = array_column(array_filter($trouve['contacts'], static fn (array $c): bool => $nom($c['prenom'], $c['nom']) === $transmise), 'id');
         $doute = $ligne->action_proposee === 'a_arbitrer' || array_diff($connus, array_map($cle, $actuels)) !== []
             || array_filter($nouveaux, static fn (array $c): bool => $c['entite'] === 'personne' && ($c['motif'] !== RapprochementApporteur::EMAIL_EXACT || ! in_array($c['id'], $elle, true))) !== [];
+        // Effacée à sa demande, une personne au nom proche ne se montre plus : l'humain ne peut pas dire que c'est quelqu'un d'autre. Elle compte donc.
+        $effacees = array_column(array_filter($trouve['contacts_fiches'], static fn (stdClass $c): bool => $c->deleted_at !== null && (json_decode((string) $c->metadata, true)['motif'] ?? null) === MiseAEcart::MOTIF_EFFACEMENT
+            && RapprochementApporteur::similarite($transmise, $nom($c->first_name, $c->last_name)) >= RapprochementApporteur::SEUIL_PERSONNE), 'id');
         $ressemblances = array_column(array_filter($nouveaux, static fn (array $c): bool => $c['entite'] === 'personne' && ! in_array($c['id'], $elle, true)
+            && ! in_array($c['id'], $effacees, true)
             && in_array($c['motif'], [RapprochementApporteur::MEME_TELEPHONE, RapprochementApporteur::NOM_PERSONNE_PROCHE], true)), 'id');
         $action = $doute ? 'a_arbitrer' : (string) $r['action_proposee'];
 

@@ -143,7 +143,7 @@ export const CHAMPS: Record<Entite, ReadonlyArray<{ cle: string; colonne: string
   ],
 };
 export const libelleColonne = (entite: Entite, colonne: string): string =>
-  CHAMPS[entite].find((c) => c.colonne === colonne)?.libelle ?? (colonne === 'deleted_at' ? 'mise à la corbeille' : colonne);
+  CHAMPS[entite].find((c) => c.colonne === colonne)?.libelle ?? (colonne === 'deleted_at' ? 'mise à la corbeille' : colonne === 'city_name' ? 'Commune affichée' : colonne);
 
 export const quand = (iso: string): string => new Date(iso).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 export const pluriel = (n: number, un: string, des: string): string => `${n} ${n > 1 ? des : un}`;

@@ -21,6 +21,7 @@ import { api } from '@/lib/api';
 import { libelleFonction } from '@/features/contacts/ajout-rapide/types';
 import { refuserDegrade, relireSiBesoin, totalARelire, type MetaDatee } from '@/lib/lecture';
 import { Pagination } from '@/features/companies/components/Pagination';
+import { FERMEES_INCLURE } from '@/features/companies/fermees';
 import { usePaysOptions } from '@/features/companies/pays';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { useAttente } from '@/hooks/useAttente';
@@ -122,6 +123,7 @@ const FILTRES_PERMIS = {
   statut_email: EMAIL_STATUS_OPTIONS.map((o) => o.value),
   prospection: PROSPECTION_STATUS_OPTIONS.map((o) => o.value),
   joignabilite: JOIGNABILITE_OPTIONS.map((o) => o.value),
+  fermees: ['', FERMEES_INCLURE],
 };
 
 const SELECT_CLS =
@@ -130,10 +132,10 @@ const SELECT_CLS =
 export function ContactsListPage() {
   // La page et les filtres vivent dans l'adresse, comme sur Entreprises. Le nom cherché, lui, n'y va jamais (`prives`).
   const { etat, page, filtrer, allerPage } = useEtatListe(
-    { statut_email: '', pays: '', prospection: '', joignabilite: '', recherche: '' },
+    { statut_email: '', pays: '', prospection: '', joignabilite: '', recherche: '', fermees: '' },
     { permis: FILTRES_PERMIS, prives: ['recherche'] },
   );
-  const { statut_email: emailStatus, pays: country, prospection, joignabilite, recherche: search } = etat;
+  const { statut_email: emailStatus, pays: country, prospection, joignabilite, recherche: search, fermees } = etat;
   const optionsPaysListe = usePaysOptions(country);
   const idf = useId();
   // G42-010 — anti-rebond de 300 ms AVANT la requete.
@@ -149,7 +151,7 @@ export function ContactsListPage() {
   // (« seulement certains contacts »). Identifiants VISIBLES seulement.
   const [cochees, setCochees] = useState<Set<number>>(new Set());
 
-  const filtres = JSON.stringify([emailStatus, country, prospection, joignabilite, rechercheDifferee]);
+  const filtres = JSON.stringify([emailStatus, country, prospection, joignabilite, rechercheDifferee, fermees]);
   const { data, isLoading, isPlaceholderData, error, refetch } = useQuery<ContactsResponse>({
     queryKey: ['contacts', filtres, page],
     queryFn: async () => {
@@ -159,6 +161,7 @@ export function ContactsListPage() {
       if (prospection) params.set('filter[prospection_status]', prospection);
       if (joignabilite) params.set('filter[joignabilite]', joignabilite);
       if (rechercheDifferee) params.set('filter[nom]', rechercheDifferee);
+      if (fermees) params.set('fermees', fermees);
       const reponse = (await api.get<ContactsResponse>(`/contacts?${params}`)).data;
       // `degraded` : le serveur n'a pas pu lire. Sa liste vide est une panne, pas « aucun contact ».
       refuserDegrade(reponse.meta);
@@ -269,6 +272,15 @@ export function ContactsListPage() {
                 ))}
               </select>
             </Champ>
+            <label className="flex min-h-11 items-center gap-2 self-end text-sm md:min-h-9 md:text-xs text-slate-700 dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={fermees === FERMEES_INCLURE}
+                onChange={(e) => filtrer({ fermees: e.target.checked ? FERMEES_INCLURE : '' })}
+                className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+              />
+              Afficher les entreprises fermées
+            </label>
           </>
         }
       />

@@ -22,6 +22,7 @@ use App\Support\MasquageCoordonnees;
 use App\Support\PanneSansCoordonnee;
 use App\Support\PlafondExport;
 use App\Support\RecherchePersonne;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -501,13 +502,18 @@ class JournalistsController extends ApiController
             unset($data['source']);
         }
 
-        $journalist = Journalist::create($data + [
-            'workspace_id' => $workspaceId,
-            // Défaut de traçabilité : une fiche saisie à la main vient de la
-            // console, et le dire évite qu'elle soit prise plus tard pour un
-            // résultat de scraping non vérifié.
-            'source' => 'console',
-        ]);
+        try {
+            // Point de sauvegarde : le refus de la base ne casse pas la transaction.
+            $journalist = DB::transaction(fn () => Journalist::create($data + [
+                'workspace_id' => $workspaceId,
+                // Défaut de traçabilité : une fiche saisie à la main vient de la
+                // console, et le dire évite qu'elle soit prise plus tard pour un
+                // résultat de scraping non vérifié.
+                'source' => 'console',
+            ]));
+        } catch (UniqueConstraintViolationException $e) {
+            return $this->refusDoublon($e);
+        }
 
         // `refresh()` et non `fresh()` : `fresh()` rend `Journalist|null` (la
         // ligne peut avoir disparu entre-temps) et l'enchaîner sur `->load()`
@@ -571,10 +577,22 @@ class JournalistsController extends ApiController
             ], 422);
         }
 
-        $journalist->update($data);
+        try {
+            DB::transaction(fn () => $journalist->update($data));
+        } catch (UniqueConstraintViolationException $e) {
+            return $this->refusDoublon($e);
+        }
 
         // Même raison qu'en `store()` : `fresh()` peut rendre null.
         return $this->ok(['data' => MasquageCoordonnees::masquerSiRequis($this->avecEtatTelephone($journalist->refresh()))]);
+    }
+
+    /** Doublon refusé par un index unique : 409 en clair, que « créer quand même » ne lève pas. */
+    private function refusDoublon(UniqueConstraintViolationException $e): JsonResponse
+    {
+        return str_contains($e->getMessage(), 'journalists_linkedin_slug_uidx')
+            ? $this->ok(['error' => 'meme_profil_linkedin', 'message' => 'Ce profil LinkedIn est déjà sur une autre fiche.'], 409)
+            : $this->ok(['error' => 'fiche_en_double', 'message' => 'Une autre fiche porte déjà ce nom dans ce média.'], 409);
     }
 
     /**

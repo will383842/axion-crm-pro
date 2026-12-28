@@ -41,7 +41,10 @@ function FenetreContact({ contact, onFermer }: { contact: ContactPresse | undefi
     },
     onSettled: () => { uneFois.liberer(); },
   });
-  const doublon = (envoi.error as { response?: { data?: { error?: string } } } | null)?.response?.data?.error === 'doublon_probable';
+  const refus = (envoi.error as { response?: { data?: { error?: string; candidats?: { motif?: string }[] } } } | null)?.response?.data;
+  // Un profil LinkedIn ne vit que sur une fiche : la base refuserait aussi « Créer quand même ».
+  const profilPris = refus?.error === 'meme_profil_linkedin' || refus?.candidats?.some((c) => c.motif === 'meme_profil_linkedin') === true;
+  const doublon = refus?.error === 'doublon_probable' && !profilPris;
   const complet = saisie.first_name.trim() !== '' || saisie.last_name.trim() !== '';
 
   const depart = saisieDe(contact);
@@ -56,7 +59,7 @@ function FenetreContact({ contact, onFermer }: { contact: ContactPresse | undefi
         footer={
           <>
             <Button variant="secondary" onClick={retenue.fermer}>Annuler</Button>
-            <Button loading={envoi.isPending} disabled={!complet} onClick={() => uneFois.lancer(() => envoi.mutate(doublon))}>{doublon ? 'Créer quand même' : 'Enregistrer'}</Button>
+            {profilPris ? null : <Button loading={envoi.isPending} disabled={!complet} onClick={() => uneFois.lancer(() => envoi.mutate(doublon))}>{doublon ? 'Créer quand même' : 'Enregistrer'}</Button>}
           </>
         }
       >
@@ -67,7 +70,7 @@ function FenetreContact({ contact, onFermer }: { contact: ContactPresse | undefi
               <Input value={saisie[cle]} maxLength={max} onChange={(e) => { envoi.reset(); setSaisie({ ...saisie, [cle]: e.target.value }); }} />
             </label>
           ))}
-          {envoi.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(envoi.error) ?? 'Enregistrement impossible.'}</p> : null}
+          {envoi.isError ? <p role="alert" className="text-sm text-rose-700">{profilPris ? 'Ce profil LinkedIn est déjà sur une autre fiche.' : messageApiLisible(envoi.error) ?? 'Enregistrement impossible.'}</p> : null}
         </fieldset>
         {retenue.avis}
       </Modal>

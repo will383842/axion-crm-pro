@@ -62,5 +62,10 @@ return [
         'signature_prevue' => 'signature prévue',
         'code' => 'code',
         'token' => 'jeton',
+        'website' => 'site web',
+        'linkedin_url' => 'lien LinkedIn',
+        'denomination' => 'nom',
+        'siren' => 'SIREN',
+        'priority' => 'priorité',
     ],
 ];

@@ -25,7 +25,7 @@ describe('A8 — file LinkedIn', () => {
     expect(screen.queryByRole('spinbutton')).toBeNull();
   });
 
-  it('envoie les seuls champs saisis', async () => {
+  it('seuls les champs saisis partent', async () => {
     const post = recordPost('/prospection-linkedin/prospects', { refus: null, cree: true, prospect_id: 'x' }, 201);
     await monter([post.handler]);
     await remplir();

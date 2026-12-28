@@ -6,7 +6,8 @@ name: Entreprises — vérification des sites (à blanc ou réel)
 #    (c'est le défaut ; le recalcul à blanc, lui, n'écrit rien du tout) ;
 #  - réel (confirmation = OUI exactement) : lancement détaché dans le conteneur `api`,
 #    qui survit à la fin de cette tâche ; `etat` le suit, `arreter` l'arrête proprement.
-# Un déploiement recrée le conteneur et coupe le passage : relancer pour reprendre.
+#  - continu = oui (avec OUI) : jour et nuit jusqu'au bout ; repris seul toutes les 5 minutes après une coupure.
+# Sans le mode continu, un déploiement recrée le conteneur et coupe le passage : relancer pour reprendre.
 # Dépôt public : le journal ne montre que des compteurs et des messages fixes, aucun numéro de fiche.
 
 on:
@@ -31,6 +32,15 @@ on:
         default: ''
       confirmation:
         description: "Écrire OUI pour un passage réel. Sinon, essai à blanc : les sites sont lus ; aucune fiche ni curseur modifié ; une ligne d'essai au journal des passages"
+        type: string
+        default: ''
+      continu:
+        description: 'Jour et nuit jusqu''au bout, repris seul après une coupure (avec OUI ; limite et heure sans effet)'
+        type: choice
+        options: ['non', 'oui']
+        default: 'non'
+      concurrence:
+        description: 'Requêtes à la fois, 3 à 6 (vide = 6 en continu, 3 sinon)'
         type: string
         default: ''
 
@@ -62,6 +72,8 @@ jobs:
           LIMITE: ${{ inputs.limite }}
           HEURE: ${{ inputs.heure }}
           CONFIRMATION: ${{ inputs.confirmation }}
+          CONTINU: ${{ inputs.continu }}
+          CONCURRENCE: ${{ inputs.concurrence }}
           PASSAGE: ${{ github.run_id }}${{ github.run_attempt }}
         run: |
           set -e
@@ -71,8 +83,13 @@ jobs:
           [[ "$LIMITE" =~ ^(0|[1-9][0-9]{0,6})$ ]] || refus "limite : un entier."
           [[ "$HEURE" =~ ^(([01][0-9]|2[0-3]):[0-5][0-9])?$ ]] || refus "heure : HH:MM, ou vide."
           [[ "$PASSAGE" =~ ^[0-9]+$ ]] || refus "numéro de tâche illisible."
+          [[ "$CONTINU" =~ ^(oui|non)?$ ]] || refus "continu : oui ou non."
+          [[ "$CONCURRENCE" =~ ^[3-6]?$ ]] || refus "concurrence : de 3 à 6, ou vide."
           ECRIRE=non
           if [ "$CONFIRMATION" = "OUI" ]; then ECRIRE=oui; fi
+          if [ "$COMMANDE" = "verifier-sites" ] && [ "$CONTINU" = "oui" ] && [ "$ECRIRE" = "non" ]; then
+            refus "mode continu : un passage réel seulement (confirmation = OUI)."
+          fi
           if [ "$COMMANDE" = "verifier-sites" ] && [ "$ECRIRE" = "non" ]; then
             if [ "$LIMITE" -lt 1 ] || [ "$LIMITE" -gt 2000 ]; then refus "essai à blanc : limite de 1 à 2000."; fi
           fi
@@ -80,8 +97,8 @@ jobs:
           rc=0
           ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
               -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -o TCPKeepAlive=yes \
-              "$USER@$HOST" bash -s -- "$COMMANDE" "${SEGMENT:--}" "$LIMITE" "${HEURE:--}" "$ECRIRE" "$PASSAGE" 2>/dev/null <<'REMOTE' || rc=$?
-          COMMANDE=$1; SEGMENT=$2; LIMITE=$3; HEURE=$4; ECRIRE=$5; PASSAGE=$6
+              "$USER@$HOST" bash -s -- "$COMMANDE" "${SEGMENT:--}" "$LIMITE" "${HEURE:--}" "$ECRIRE" "$PASSAGE" "${CONTINU:-non}" "${CONCURRENCE:--}" 2>/dev/null <<'REMOTE' || rc=$?
+          COMMANDE=$1; SEGMENT=$2; LIMITE=$3; HEURE=$4; ECRIRE=$5; PASSAGE=$6; CONTINU=$7; CONCURRENCE=$8
           cd /opt/axion-crm-pro || { echo "échec : projet introuvable"; exit 1; }
           # `www-data`, l'utilisateur de l'application (jamais root). Dans `api` : outils BusyBox seulement.
           dans_api() { docker compose exec -u www-data -T api sh -c "$1" < /dev/null 2>/dev/null; }
@@ -123,7 +140,8 @@ jobs:
             docker compose exec -T -e PGOPTIONS=-cdefault_transaction_read_only=on postgres \
               psql -U axion -d axion_crm -X -A -t -q -v ON_ERROR_STOP=1 -v "curseur=$CURSEUR" -v "slug=$SLUG" 2>/dev/null <<'SQL' || { echo "échec : état illisible"; exit 1; }
           WITH e AS (SELECT id FROM workspaces WHERE slug = :'slug' AND deleted_at IS NULL),
-          p AS (SELECT c.* FROM collecte_passages c, e WHERE c.workspace_id = e.id AND c.systeme = 'sites_entreprises' ORDER BY c.debut_le DESC LIMIT 1)
+          p AS (SELECT c.* FROM collecte_passages c, e WHERE c.workspace_id = e.id AND c.systeme = 'sites_entreprises' ORDER BY c.debut_le DESC LIMIT 1),
+          d AS (SELECT t.demande FROM curseurs_traitements t, e WHERE t.workspace_id = e.id AND t.traitement = 'entreprises:verifier-sites:continu' AND t.demande IS NOT NULL)
           SELECT 'reprise possible : ' || CASE WHEN EXISTS (SELECT 1 FROM curseurs_traitements t, e WHERE t.workspace_id = e.id AND t.traitement = :'curseur' AND t.dernier_id > 0) THEN 'oui' ELSE 'non' END
           UNION ALL SELECT 'passage_en_cours : ' || count(*) FROM pg_locks l, e
             WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
@@ -133,6 +151,12 @@ jobs:
           UNION ALL SELECT 'dernier_passage_fini : ' || (fin_le IS NOT NULL)::int FROM p
           UNION ALL SELECT 'dernier_passage_reussi : ' || (issue = 'reussi')::int FROM p
           UNION ALL SELECT 'dernier_passage_arrete : ' || (issue = 'arrete_manuel')::int FROM p
+          UNION ALL SELECT 'continu_demande : ' || count(*) FROM d WHERE demande ->> 'active' = 'true'
+          UNION ALL SELECT 'continu_fiches_vues : ' || COALESCE(demande ->> 'vues', '0') FROM d
+          UNION ALL SELECT 'continu_fiches_restantes : ' || COALESCE(demande ->> 'restantes', '0') FROM d
+          UNION ALL SELECT 'continu_derniere_avancee : ' || COALESCE(demande ->> 'avancee_le', '0') FROM d
+          UNION ALL SELECT 'continu_termine : ' || COALESCE(demande ->> 'fin' = 'termine', false)::int FROM d
+          UNION ALL SELECT 'continu_arret_sur_echecs : ' || COALESCE(demande ->> 'fin' = 'echecs', false)::int FROM d
           SQL
             DEJA=$(lances) || inconnu
             echo "recalculs_lances_d_ici : $(printf '%s\n' "$DEJA" | grep -c '^joignabilite ' || true)"
@@ -140,6 +164,9 @@ jobs:
           fi
 
           if [ "$COMMANDE" = "arreter" ]; then
+            # La demande continue d'abord : sinon la reprise relancerait le passage qu'on arrête.
+            out=$(docker compose exec -u www-data -T api php artisan crm:entreprises:verification-continue-reprendre --arreter < /dev/null 2>/dev/null) || { echo "échec : mode continu non arrêté, relancer arreter"; exit 1; }
+            case "$out" in *"Mode continu arrêté."*) echo "Mode continu arrêté : il ne sera plus repris." ;; esac
             DEJA=$(lances) || inconnu
             PIDS=$(printf '%s' "$DEJA" | cut -d' ' -f2)
             if [ -z "$PIDS" ]; then echo "Aucun passage lancé par ce workflow ne tourne."; exit 0; fi
@@ -152,7 +179,15 @@ jobs:
           ARTISAN="crm:joignabilite:calculer"
           if [ "$COMMANDE" = "verifier-sites" ]; then
             ARTISAN="crm:entreprises:verifier-sites"
-            OPT="--concurrence=3"
+            if [ "$CONCURRENCE" = "-" ]; then
+              CONCURRENCE=3
+              [ "$CONTINU" = "oui" ] && CONCURRENCE=6
+            fi
+            OPT="--concurrence=$CONCURRENCE"
+            if [ "$CONTINU" = "oui" ]; then
+              OPT="$OPT --continu"
+              LIMITE=0; HEURE=-
+            fi
           fi
           [ "$ECRIRE" = "oui" ] || OPT="$OPT --dry-run"
           if [ "$COMMANDE" = "verifier-sites" ]; then
@@ -192,6 +227,7 @@ jobs:
           [ "$LU" = "oui" ] || inconnu
           printf '%s\n' "$out" | nombres
           case "$out" in
+            *"Mode continu : reprise automatique"*) echo "mode continu enregistré : reprise automatique." ;;
             *"Vérification appliquée."*) reprise "$out"; echo "passage déjà terminé." ;;
             *"Calcul terminé."*) echo "reprise possible : non"; echo "passage déjà terminé." ;;
             *) echo "échec : le passage ne tourne pas."; motif "$out"; exit 1 ;;
@@ -201,6 +237,10 @@ jobs:
           if [ "$ECRIRE" = "oui" ] && { [ "$COMMANDE" = "verifier-sites" ] || [ "$COMMANDE" = "joignabilite" ]; }; then
             {
               echo "Un déploiement recrée le conteneur et coupe le passage."
-              echo "Reprise : relancer la même commande avec OUI (la vérification repart du curseur gardé, le recalcul de son dernier lot s'il date de moins de 24 h)."
+              if [ "$COMMANDE" = "verifier-sites" ] && [ "$CONTINU" = "oui" ]; then
+                echo "Mode continu : la vérification reprend seule dans les 5 minutes, jusqu'au bout ou jusqu'à « arreter »."
+              else
+                echo "Reprise : relancer la même commande avec OUI (la vérification repart du curseur gardé, le recalcul de son dernier lot s'il date de moins de 24 h)."
+              fi
             } >> "$GITHUB_STEP_SUMMARY"
           fi

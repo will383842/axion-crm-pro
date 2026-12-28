@@ -38,7 +38,7 @@ function vsLancer(array $entrees, string $docker = ''): array
         . 'docker(){ echo "$*" >> "' . $dossier . '/appels"; ' . ($docker !== '' ? $docker : ':') . "; }\n"
         . "cd(){ :; }\nsleep(){ :; }\nexport -f ssh docker cd sleep\n");
     $env = array_merge(
-        ['COMMANDE' => 'verifier-sites', 'SEGMENT' => '', 'LIMITE' => '200', 'HEURE' => '', 'CONFIRMATION' => ''],
+        ['COMMANDE' => 'verifier-sites', 'SEGMENT' => '', 'LIMITE' => '200', 'HEURE' => '', 'CONFIRMATION' => '', 'CONTINU' => 'non', 'CONCURRENCE' => ''],
         $entrees,
         ['HOST' => 'h', 'USER' => 'u', 'PASSAGE' => '42', 'GITHUB_STEP_SUMMARY' => $dossier . '/resume'],
     );
@@ -268,4 +268,29 @@ it('etat : lecture seule, et son SQL tient sur le vrai schéma', function (): vo
 
     expect(implode(' ', array_map(static fn (object $l): string => (string) current((array) $l), $lignes)))
         ->toContain('reprise possible : non')->not->toContain('curseur');
+});
+
+it('en continu : OUI obligatoire, 6 requêtes, ni limite ni heure', function (): void {
+    $sansOui = vsLancer(['CONTINU' => 'oui']);
+    $r = vsLancer(['CONTINU' => 'oui', 'CONFIRMATION' => 'OUI', 'HEURE' => '18:00'], 'case "$*" in *"kill -0"*) echo 1;; esac');
+
+    expect($sansOui['code'])->not->toBe(0)->and($sansOui['appels'])->toBe('')
+        ->and($r['code'])->toBe(0)
+        ->and($r['appels'])->toContain('crm:entreprises:verifier-sites --concurrence=6 --continu')
+        ->and($r['appels'])->not->toContain('--limite')
+        ->and($r['appels'])->not->toContain('--jusqua');
+});
+
+it('refuse une concurrence hors 3 à 6 avant toute connexion', function (string $valeur): void {
+    $r = vsLancer(['CONCURRENCE' => $valeur]);
+
+    expect($r['code'])->not->toBe(0)->and($r['appels'])->toBe('');
+})->with(['2', '7', '6;id']);
+
+it('arreter clôt d\'abord le mode continu', function (): void {
+    $r = vsLancer(['COMMANDE' => 'arreter'], 'case "$*" in *"--arreter"*) echo "Mode continu arrêté.";; *"environ"*) echo "verifier-sites 12";; esac');
+
+    expect($r['code'])->toBe(0)
+        ->and($r['journal'])->toContain('il ne sera plus repris')
+        ->and(strpos($r['appels'], '--arreter'))->toBeLessThan((int) strpos($r['appels'], 'kill -TERM 12'));
 });

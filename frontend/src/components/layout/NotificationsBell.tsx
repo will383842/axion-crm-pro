@@ -28,18 +28,10 @@
  *
  * Ce composant relie la troisieme.
  *
- * ═══ CE QUE CE PANNEAU NE FAIT PAS, ET IL LE DIT ═══
+ * ═══ LU, NON LU ═══
  *
- * `POST /notifications/{n}/read` et `POST /notifications/read-all` rendent
- * `501` (`notImplemented('10')`). Le panneau n'offre donc AUCUN bouton de
- * marquage : en poser un recreerait D24-002 un cran plus bas — un geste qui
- * echoue en silence, ou pire, un « Erreur » anonyme sur une fonction qui
- * n'existe simplement pas. Il ECRIT que la fonction n'est pas disponible.
- *
- * ⚠️ LE JOUR OU LE SERVEUR IMPLEMENTE CES DEUX ROUTES : retirer la mention,
- * poser les boutons, et RETOURNER l'assertion de
- * `tests/components/cloche-notifications.test.tsx` (« marquage comme lu »).
- * Ne pas la contourner : c'est elle qui empeche le bouton mort de revenir.
+ * Ouvrir une notification la marque comme lue (`POST /notifications/{n}/read`) ; sans lien, un bouton le fait. « Tout marquer
+ * comme lu » appelle `POST /notifications/read-all`.
  *
  * ═══ `degraded` : 200 N'EST PAS « IL N'Y A RIEN » ═══
  *
@@ -49,7 +41,8 @@
  * au moment precis ou le serveur vient d'echouer a les lire. C'est exactement
  * le defaut D25-001, deguise en 200.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useRouter } from '@tanstack/react-router';
 import { Bell } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -146,7 +139,7 @@ export function NotificationsBell() {
   // on ne réutilise pas `DropdownMenu`, dont chaque enfant est un `menuitem`.
   useEffect(() => {
     if (!ouvert) return;
-    const auClic = (e: MouseEvent) => {
+    const auClic = (e: globalThis.MouseEvent) => {
       if (enveloppe.current && !enveloppe.current.contains(e.target as Node)) setOuvert(false);
     };
     const auClavier = (e: KeyboardEvent) => {
@@ -167,6 +160,21 @@ export function NotificationsBell() {
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: CLE_NOTIFICATIONS }),
   });
+
+  const lire = useMutation({
+    mutationFn: async (id: string | number) => { await api.post(`/notifications/${id}/read`); },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: CLE_NOTIFICATIONS }),
+  });
+  const routeur = useRouter({ warn: false }) as { history: { push: (chemin: string) => void } } | undefined;
+  /** Un écran du CRM s'ouvre sans recharger la page : la lecture notée a le temps de partir. Nouvel onglet : le navigateur s'en charge. */
+  const suivre = (e: MouseEvent<HTMLAnchorElement>, ligne: LigneNotification, lien: string) => {
+    setOuvert(false);
+    if (ligne.read_at === null) lire.mutate(ligne.id);
+    const interne = cheminInterne(lien);
+    if (interne === null || routeur === undefined || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    routeur.history.push(interne);
+  };
 
   const nonLues = requete.data?.unread_count ?? 0;
 
@@ -301,7 +309,20 @@ export function NotificationsBell() {
                       }
                     >
                       {lien === null || lien === undefined || lien === '' ? (
-                        <div>{contenu}</div>
+                        <div>
+                          {contenu}
+                          {ligne.read_at === null ? (
+                            <button
+                              type="button"
+                              aria-label={`Marquer comme lue : ${ligne.title}`}
+                              disabled={lire.isPending && lire.variables === ligne.id}
+                              onClick={() => lire.mutate(ligne.id)}
+                              className="mt-1 rounded-md text-xs font-medium text-brand-700 hover:underline disabled:opacity-50"
+                            >
+                              Marquer comme lue
+                            </button>
+                          ) : null}
+                        </div>
                       ) : (
                         /* `action_url` vient du serveur : c'est une adresse
                            quelconque, pas un chemin typé du routeur. Un `<a>`
@@ -309,7 +330,7 @@ export function NotificationsBell() {
                         <a
                           href={lien}
                           className="block rounded-md hover:underline"
-                          onClick={() => setOuvert(false)}
+                          onClick={(e) => suivre(e, ligne, lien)}
                         >
                           {contenu}
                         </a>
@@ -331,7 +352,7 @@ export function NotificationsBell() {
               >
                 Tout marquer comme lu
               </button>
-              {toutLire.isError ? (
+              {toutLire.isError || lire.isError ? (
                 <p role="alert" className="mt-1 text-xs text-rose-700">
                   Le marquage a échoué. Veuillez réessayer.
                 </p>

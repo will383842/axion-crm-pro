@@ -17,6 +17,8 @@ interface Deplacement {
   affaire: Affaire;
   etape: EtapeAffaire;
   raison_perte?: string | undefined;
+  /** « Annuler » : l'étape où l'affaire doit encore se trouver ; déplacée depuis par quelqu'un d'autre, le serveur refuse (409). */
+  etape_attendue?: EtapeAffaire;
 }
 
 /**
@@ -26,9 +28,9 @@ interface Deplacement {
  */
 export function useDeplacerAffaire({ silencieux = false }: { silencieux?: boolean } = {}) {
   const client = useQueryClient();
-  const envoyer = async ({ affaire, etape, raison_perte }: Deplacement) =>
-    (await api.patch<Affaire>(`/crm/affaires/${affaire.id}`, { etape, raison_perte })).data;
-  const refus = (e: unknown) => { toast.error(reponsePerdue(e) ? `${GESTE_PERDU} Regardez où se trouve l’affaire avant de recommencer.` : 'L’affaire n’a pas été déplacée.'); };
+  const envoyer = async ({ affaire, etape, raison_perte, etape_attendue }: Deplacement) =>
+    (await api.patch<Affaire>(`/crm/affaires/${affaire.id}`, { etape, raison_perte, etape_attendue })).data;
+  const refus = (e: unknown) => { toast.error(reponsePerdue(e) ? `${GESTE_PERDU} Regardez où se trouve l’affaire avant de recommencer.` : messageApiLisible(e) ?? 'L’affaire n’a pas été déplacée.'); };
   // Sans attendre la relecture : le résultat se dit tout de suite.
   const relire = () => { void client.invalidateQueries({ queryKey: CLE_AFFAIRES }); };
 
@@ -46,7 +48,7 @@ export function useDeplacerAffaire({ silencieux = false }: { silencieux?: boolea
       toast.success(`${affaire.entreprise} : passée en « ${libelleEtape(etape)} ».`, annulable ? {
         action: {
           label: 'Annuler',
-          onClick: () => { defaire.mutate({ affaire, etape: affaire.etape, raison_perte: affaire.etape === 'perdu' ? (affaire.raison_perte ?? undefined) : undefined }); },
+          onClick: () => { defaire.mutate({ affaire, etape_attendue: etape, etape: affaire.etape, raison_perte: affaire.etape === 'perdu' ? (affaire.raison_perte ?? undefined) : undefined }); },
         },
       } : undefined);
     },
@@ -57,7 +59,22 @@ export function useDeplacerAffaire({ silencieux = false }: { silencieux?: boolea
 
 export type ChampsModifies = Partial<{ montant: number | null; chance: number | null; signature_prevue: string | null }>;
 
-export const nombreSaisi = (v: string): number | null => (v === '' ? null : Number(v));
+/** « 1 500,50 € » se lit 1500.5. Vide : `null`. Illisible : `undefined`, jamais pris pour un champ vidé. « 1.500 » est ambigu, donc refusé. */
+export function nombreSaisi(v: string): number | null | undefined {
+  const propre = v.replace(/[\s\u00a0\u202f€%]/g, '').replace(',', '.');
+  if (v.trim() === '') return null;
+  return /^\d{1,10}(\.\d{1,2})?$/.test(propre) ? Number(propre) : undefined;
+}
+
+type Chiffres = Record<'montant' | 'chance', string>;
+/** Ce qui empêche d'enregistrer, champ par champ. */
+export function erreursDeSaisie({ montant, chance }: Chiffres): Partial<Chiffres> {
+  const c = nombreSaisi(chance);
+  return {
+    ...(nombreSaisi(montant) === undefined ? { montant: 'Montant illisible. Exemple : 1500,50' } : {}),
+    ...(c === undefined || (c !== null && (c > 100 || !Number.isInteger(c))) ? { chance: 'Un nombre entier de 0 à 100.' } : {}),
+  };
+}
 
 /** Seuls les champs changés partent, avec la version lue à l'ouverture de la fenêtre. */
 export function useModifierAffaire(onFait: () => void) {

@@ -17,6 +17,8 @@ interface Options<T> {
   prives?: ReadonlyArray<keyof T & string>;
   /** Nom sous lequel retenir la liste pour les liens « retour » ; par défaut son adresse. Utile à une liste montée sous deux adresses. */
   sous?: string;
+  /** Ce que l'adresse porte et que la liste ne gère pas (l'onglet) : retenu avec elle pour les liens « retour ». */
+  avec?: object;
 }
 
 /**
@@ -64,7 +66,7 @@ export function noterCompte(id: string | undefined): void {
 
 export const pageLue = (brut: unknown): number => (/^[1-9]\d{0,5}$/.test(String(brut)) ? Number(brut) : 1);
 
-export function useEtatListe<T extends Etat>(defauts: T, { permis = {}, prives = [], sous }: Options<T> = {}) {
+export function useEtatListe<T extends Etat>(defauts: T, { permis = {}, prives = [], sous, avec }: Options<T> = {}) {
   const navigate = useNavigate();
   const { pathname, search } = useMatch({ strict: false });
   const garde = useRouterState({ select: (s) => (s.location.state as { liste?: { id: number; prives: Etat; compte?: string | null } }).liste });
@@ -98,7 +100,7 @@ export function useEtatListe<T extends Etat>(defauts: T, { permis = {}, prives =
     const garder = Object.fromEntries(
       Object.entries(etat).filter(([cle, v]) => !prives.includes(cle) && v !== (cle === 'page' ? '1' : defauts[cle])).map(([cle, v]) => [cle, cle === 'page' ? Number(v) : v]),
     );
-    retenirListe(sous ?? pathname, garder);
+    retenirListe(sous ?? pathname, { ...avec, ...garder });
     if (ecrit.current === etat) return undefined;
     const ecrire = () => {
       ecrit.current = etat;

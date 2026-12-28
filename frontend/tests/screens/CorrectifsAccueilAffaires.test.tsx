@@ -142,7 +142,7 @@ describe('19, 33, 34 — affaires', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Déplacer Exemple à venir' }));
     const message = (await screen.findByText('Exemple à venir : passée en « Gagné ».')).closest('li')!;
     fireEvent.click(within(message).getByRole('button', { name: 'Annuler' }));
-    await waitFor(() => expect(corps).toEqual([{ etape: 'gagne' }, { etape: 'devis' }]));
+    await waitFor(() => expect(corps).toEqual([{ etape: 'gagne' }, { etape: 'devis', etape_attendue: 'gagne' }]));
     expect(await screen.findByText('Exemple à venir : revenue en « Devis ».')).toBeVisible();
   });
 
@@ -152,7 +152,7 @@ describe('19, 33, 34 — affaires', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Modifier l’affaire Exemple à venir' }));
     const fenetre = await screen.findByRole('dialog', { name: 'Modifier l’affaire' });
     const montant = within(fenetre).getByLabelText('Montant estimé (€)');
-    expect(montant).toHaveValue(500);
+    expect(montant).toHaveValue('500');
     expect(within(fenetre).getByLabelText('Signature prévue le')).toHaveValue('2027-02-05');
     expect(within(fenetre).getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
     await userEvent.clear(montant);
@@ -170,7 +170,7 @@ describe('19, 33, 34 — affaires', () => {
     fireEvent.change(await screen.findByLabelText('Chance de réussite (%)'), { target: { value: '90' } });
     await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
     expect(await screen.findByText(/modifiée par quelqu’un d’autre/)).toBeVisible();
-    expect(screen.getByLabelText('Chance de réussite (%)')).toHaveValue(90);
+    expect(screen.getByLabelText('Chance de réussite (%)')).toHaveValue('90');
   });
 
   it('34 : créer une affaire d’ici, en choisissant l’entreprise dans la liste', async () => {

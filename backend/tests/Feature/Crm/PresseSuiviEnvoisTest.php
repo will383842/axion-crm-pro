@@ -177,3 +177,13 @@ it('refuse une date future — « on leur a écrit demain » est une faute de sa
         'occurred_at' => now()->addDay()->toIso8601String(),
     ])->assertStatus(422);
 });
+
+it('un message LinkedIn consigné est dans le registre, et une nature inconnue est refusée au lieu de tout montrer', function () {
+    foreach (['press_release_sent', 'linkedin_message'] as $nature) {
+        DB::table('activities')->insert(['workspace_id' => $this->workspace->id, 'type' => $nature, 'kind' => $nature, 'subject_type' => 'media', 'subject_id' => 999, 'title' => $nature, 'occurred_at' => now(), 'created_at' => now()]);
+    }
+    $lire = fn (string $suite) => $this->actingAs($this->user)->getJson('/api/v1/presse/envois' . $suite);
+    expect($lire('')->assertOk()->json('meta.total'))->toBe(2)
+        ->and(array_column($lire('?kind=linkedin_message')->assertOk()->json('data'), 'title'))->toBe(['linkedin_message']);
+    $lire('?kind=call')->assertStatus(422);
+});

@@ -607,6 +607,16 @@ const handlersEtiquettes: HttpHandler[] = [
     return HttpResponse.json({ data: servie }, { status: 201 });
   }),
 
+  http.put(api('/tags/:id'), async ({ params, request }) => {
+    await delai();
+    const t = demoDb.etiquettes.trouver(Number(params['id']));
+    if (t === undefined) return erreur(403, 'protegee', 'Les étiquettes automatiques ou proposées par l’IA sont protégées.');
+    const nom = (((await request.json().catch(() => ({}))) as { name?: string }).name ?? '').trim();
+    if (nom === '') return erreur(422, 'validation', 'Le nom est requis.');
+    demoDb.etiquettes.modifier(t.id, { name: nom });
+    return HttpResponse.json({ data: etiquettesServies().find((e) => e.id === t.id) });
+  }),
+
   // Rien ne se supprime : l'étiquette est archivée, les fiches la gardent.
   http.delete(api('/tags/:id'), async ({ params }) => {
     await delai();

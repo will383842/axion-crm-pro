@@ -12,13 +12,16 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 
 import { CalendarDays } from "lucide-react";
+import { Chiffre } from "@/components/ui/Chiffre";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { flechesOnglets } from "@/components/ui/flechesOnglets";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { QueryErrorState } from "@/components/ui/QueryErrorState";
 import { useAntiRebond } from "@/hooks/useAntiRebond";
 import { useEtatListe, usePageBornee } from "@/hooks/useEtatListe";
+import { useAttente } from "@/hooks/useAttente";
 import { api } from "@/lib/api";
+import { refuserDegrade, relireSiBesoin, totalARelire, type MetaDatee } from "@/lib/lecture";
 
 import { Pastille } from "./Pastille";
 import {
@@ -189,13 +192,16 @@ function TableEvenements({ rows }: { rows: EvenementResume[] }) {
 function Pagination({
   page,
   total,
+  suite = false,
   onPage,
 }: {
   page: number;
-  total: number;
+  /** `null` : pas encore compté ; `suite` dit alors s'il y a une page d'après. */
+  total: number | null;
+  suite?: boolean;
   onPage: (p: number) => void;
 }) {
-  const pages = Math.max(1, Math.ceil(total / PAR_PAGE));
+  const pages = total === null ? null : Math.max(1, Math.ceil(total / PAR_PAGE));
   return (
     <div className="mt-4 flex items-center gap-2">
       <button
@@ -207,11 +213,11 @@ function Pagination({
         Précédent
       </button>
       <span className="text-sm text-slate-600">
-        Page {page} / {pages}
+        Page {page}{pages === null ? null : <> / {pages}</>}
       </span>
       <button
         type="button"
-        disabled={page >= pages}
+        disabled={pages === null ? !suite : page >= pages}
         onClick={() => onPage(page + 1)}
         className="rounded-md border border-slate-300 px-3 py-1.5 text-sm disabled:opacity-40"
       >
@@ -231,7 +237,7 @@ function OngletEvenements({ relancesSeulement }: { relancesSeulement: boolean })
   // Filtres et page dans l'adresse : ouvrir une fiche puis revenir ne perd rien. Changer un filtre ramène en page 1.
   const { etat, page, filtrer, allerPage } = useEtatListe(
     { periode: relancesSeulement ? "" : "a_venir", region: "", type: "", participation: "", intervention: "", appel_intervenants: "", q: "" },
-    { permis: PERMIS_EVENEMENTS },
+    { permis: PERMIS_EVENEMENTS, ...(relancesSeulement ? { avec: { onglet: "relances" } } : {}) },
   );
   const { periode, region, type, participation, intervention, appel_intervenants: appel, q } = etat;
   const filtres = { periode, region, type, participation, intervention, appel_intervenants: appel, q: useAntiRebond(q) };
@@ -326,7 +332,7 @@ type Entreprise = {
 };
 
 function OngletOrganisateurs() {
-  const { etat, page, filtrer, allerPage } = useEtatListe({ nature: "" }, { permis: { nature: NATURES.map((n) => n.value) } });
+  const { etat, page, filtrer, allerPage } = useEtatListe({ nature: "" }, { permis: { nature: NATURES.map((n) => n.value) }, avec: { onglet: "organisateurs" } });
   const { nature } = etat;
 
   const { data, error, refetch, isLoading, isError } = useQuery({
@@ -338,17 +344,20 @@ function OngletOrganisateurs() {
         per_page: String(PAR_PAGE),
         ...(nature ? { "filter[entity_nature]": nature } : {}),
       });
-      return (
-        await api.get<{ data: Entreprise[]; meta?: { total?: number } }>(
+      return refuserDegrade((
+        await api.get<{ data: Entreprise[]; meta?: MetaDatee & { suite?: boolean } }>(
           `/companies?${params.toString()}`,
         )
-      ).data;
+      ).data);
     },
+    refetchInterval: (q) => relireSiBesoin(q, totalARelire(q.state.data?.meta)),
   });
 
   const rows = data?.data ?? [];
-  const total = data?.meta?.total ?? rows.length;
-  usePageBornee(page, data?.meta?.total === undefined ? undefined : Math.ceil(total / PAR_PAGE), allerPage);
+  // Pas encore compté par le serveur : inconnu, et non le nombre de lignes reçues.
+  const total = data?.meta?.total ?? null;
+  const totalAttendu = useAttente(["organisateurs-evenements", nature, page]);
+  usePageBornee(page, total === null ? undefined : Math.ceil(total / PAR_PAGE), allerPage);
 
   return (
     <>
@@ -381,7 +390,7 @@ function OngletOrganisateurs() {
       {!isLoading && !isError && (
         <>
           <p className="mb-3 text-sm text-slate-600">
-            {total} organisateur{total > 1 ? "s" : ""}
+            <Chiffre valeur={total} enAttente={totalAttendu} /> organisateur{total !== null && total <= 1 ? "" : "s"}
           </p>
           {rows.length === 0 ? (
             // Finitions P2 — l'état vide est un bloc `EmptyState`, comme partout.
@@ -439,7 +448,7 @@ function OngletOrganisateurs() {
             </table>
           </div>
           )}
-          <Pagination page={page} total={total} onPage={allerPage} />
+          <Pagination page={page} total={total} suite={data?.meta?.suite === true} onPage={allerPage} />
         </>
       )}
     </>

@@ -3,9 +3,11 @@
 use App\Crm\Doublons\Rapprochement;
 use App\Models\EmailAudience;
 use App\Models\User;
+use App\Services\Audiences\CompositionSegment;
 use Database\Seeders\DefaultAudiencesSeeder;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -83,4 +85,31 @@ test('43. motifs de doublon courts, et segments livrés décrits sans jargon', f
     foreach (DB::table('email_audiences')->where('workspace_id', $this->ws)->pluck('description') as $texte) {
         expect($texte)->not->toMatch('/==|code 11|joignable|email|domaine/');
     }
+});
+
+test('un compte trop lent n’est pas retenté à chaque lecture : dix minutes de répit, puis de nouveau', function () {
+    $s = segmentCompose($this->ws, 'ZZ lent', now());
+    $essais = 0;
+    $lent = true;
+    DB::connection()->beforeExecuting(function (string $sql) use (&$essais, &$lent): void {
+        if (str_contains($sql, 'count(DISTINCT company_id)')) {
+            $essais++;
+            if ($lent) {
+                throw new QueryException('pgsql', $sql, [], new RuntimeException('canceling statement due to statement timeout'));
+            }
+        }
+    });
+    $lire = fn () => $this->getJson("/api/v1/audiences/{$s->id}")->assertOk()->json('data.composition');
+    expect($lire())->toBeNull()->and($lire())->toBeNull()->and($essais)->toBe(1);
+    $lent = false;
+    $this->travel(11)->minutes();
+    expect($lire())->toBe(['entreprises' => 2, 'contacts' => 2])->and($essais)->toBe(2);
+});
+
+test('deux lectures en même temps ne comptent qu’une fois : la seconde dit « pas encore compté »', function () {
+    $s = segmentCompose($this->ws, 'ZZ verrou', now());
+    $verrou = Cache::lock(CompositionSegment::cle($s) . ':verrou', 30);
+    expect($verrou->get())->toBeTrue()->and($this->getJson("/api/v1/audiences/{$s->id}")->json('data.composition'))->toBeNull();
+    $verrou->release();
+    expect($this->getJson("/api/v1/audiences/{$s->id}")->json('data.composition'))->not->toBeNull();
 });

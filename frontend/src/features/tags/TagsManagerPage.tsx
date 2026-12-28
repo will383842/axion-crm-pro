@@ -11,7 +11,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Link } from '@tanstack/react-router';
-import { Download, Hash, Megaphone, Plus, Trash2 } from 'lucide-react';
+import { Download, Hash, Megaphone, Pencil, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { misAJour } from '@/lib/fraicheur';
 import { api, CREATION_PERDUE, GESTE_PERDU, messageApiLisible, messageExport, reponsePerdue } from '@/lib/api';
@@ -254,6 +254,7 @@ export function TagsManagerPage() {
     },
   });
 
+  const [aRenommer, setARenommer] = useState<Tag | null>(null);
   const [aSupprimer, setASupprimer] = useState<Tag | null>(null);
   const suppression = useFermetureRetenue(deleteMutation.isPending, () => setASupprimer(null), deleteMutation.isPaused);
 
@@ -394,6 +395,7 @@ export function TagsManagerPage() {
                     <TagPill
                       key={t.id}
                       tag={t}
+                      onRename={() => setARenommer(t)}
                       onDelete={() => setASupprimer(t)}
                       deleting={deleteMutation.isPending}
                       choisie={choisie?.slug === t.slug}
@@ -426,6 +428,8 @@ export function TagsManagerPage() {
       >
         {suppression.avis}
       </Modal>
+
+      {aRenommer ? <RenommerEtiquette tag={aRenommer} onFermer={() => setARenommer(null)} /> : null}
 
       {/* Modal création */}
       <Modal open={modalOpen} onClose={creation.fermer} title="Nouvelle étiquette" size="md">
@@ -517,6 +521,35 @@ export function TagsManagerPage() {
   );
 }
 
+/** Le nom seul change : l'adresse courte de l'étiquette, sur laquelle s'appuient segments et campagnes, reste la même. */
+function RenommerEtiquette({ tag, onFermer }: { tag: Tag; onFermer: () => void }) {
+  const qc = useQueryClient();
+  const [nom, setNom] = useState(tag.name);
+  const propre = nom.trim();
+  const change = propre !== tag.name;
+  const renommer = useMutation({
+    // `updated_at` : la version lue. Modifiée depuis par quelqu'un d'autre, le serveur refuse.
+    mutationFn: async () => api.put(`/tags/${tag.id}`, { name: propre, updated_at: tag.updated_at }),
+    onSuccess: () => { toast.success('Étiquette renommée'); void qc.invalidateQueries({ queryKey: ['tags'] }); onFermer(); },
+  });
+  const aPerdre = useAvantDePerdre(change);
+  const retenue = useFermetureRetenue(renommer.isPending, aPerdre.garder(onFermer), renommer.isPaused);
+  return (
+    <Modal open onClose={retenue.fermer} title="Renommer l’étiquette" size="sm">
+      <form onSubmit={(e) => { e.preventDefault(); if (change && propre !== '' && !renommer.isPending) renommer.mutate(); }}>
+        <FormField label="Nom" value={nom} maxLength={120} autoFocus disabled={renommer.isPending} onChange={(e) => setNom(e.target.value)} />
+        <p className="text-sm text-slate-600">Les fiches, segments et campagnes qui l’utilisent ne changent pas.</p>
+        {renommer.isError ? <p role="alert" className="mt-2 text-sm text-rose-700">{reponsePerdue(renommer.error) ? `${GESTE_PERDU} Regardez la liste avant de recommencer.` : extractApiMessage(renommer.error) ?? 'L’étiquette n’a pas pu être renommée.'}</p> : null}
+        {retenue.avis}
+        <div className="mt-4 flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={retenue.fermer}>Annuler</Button>
+          <Button type="submit" loading={renommer.isPending} disabled={!change || propre === ''}>Renommer</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 /** « 40 étiquettes », ou « 40 affichées sur 3 412 » quand la rubrique continue sur d'autres pages. */
 function nombreDeLaRubrique(affichees: number, total: number | undefined): string {
   if (total !== undefined && total > affichees) return `${affichees} affichée${affichees > 1 ? 's' : ''} sur ${total.toLocaleString('fr-FR')}`;
@@ -528,6 +561,7 @@ function nombreDeLaRubrique(affichees: number, total: number | undefined): strin
 // ---------------------------------------------------------------------------
 function TagPill({
   tag,
+  onRename,
   onDelete,
   deleting,
   choisie,
@@ -536,6 +570,7 @@ function TagPill({
   avecCampagne,
 }: {
   tag: Tag;
+  onRename: () => void;
   onDelete: () => void;
   deleting: boolean;
   choisie: boolean;
@@ -575,6 +610,11 @@ function TagPill({
         >
           <Megaphone className="h-4 w-4" aria-hidden="true" />
         </Link>
+      ) : null}
+      {canEdit && !refuse('modifier') ? (
+        <button type="button" onClick={onRename} className="opacity-60 transition hover:opacity-100" aria-label={`Renommer l’étiquette ${tag.name}`}>
+          <Pencil className="h-3 w-3" />
+        </button>
       ) : null}
       {canEdit && !refuse('supprimer') ? (
         <button

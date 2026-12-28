@@ -50,6 +50,7 @@ class PresseEnvoisController extends ApiController
         'press_followup',
         'press_reply',
         'press_coverage',
+        'linkedin_message',
     ];
 
     public function index(Request $request): JsonResponse
@@ -70,8 +71,12 @@ class PresseEnvoisController extends ApiController
         }
 
         $natures = self::NATURES;
-        $kindDemande = (string) $request->query('kind', '');
-        if ($kindDemande !== '' && in_array($kindDemande, self::NATURES, true)) {
+        $kindDemande = $request->query('kind');
+        if (is_string($kindDemande) && $kindDemande !== '') {
+            // Une nature inconnue montrait TOUS les envois, comme si le filtre avait marché.
+            if (! in_array($kindDemande, self::NATURES, true)) {
+                return response()->json(['message' => 'Ce geste n’est pas suivi dans le registre presse.'], 422);
+            }
             $natures = [$kindDemande];
         }
 

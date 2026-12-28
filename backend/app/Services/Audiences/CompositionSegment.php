@@ -23,6 +23,11 @@ final class CompositionSegment
 
     private const CACHE_JOURS = 2;
 
+    /** Un compte trop lent n'est pas retenté avant ce délai : chaque lecture de la liste y perdrait tout le budget. */
+    private const REPIT_MINUTES = 10;
+
+    private const TROP_LENT = 'trop-lent';
+
     /**
      * `null` : pas encore compté, calcul du segment en cours, ou compte en échec. Jamais un faux zéro.
      *
@@ -40,6 +45,12 @@ final class CompositionSegment
         return $sortie;
     }
 
+    /** La clé suit le calcul du segment (date et nombre de lignes) : un nouveau calcul fait recompter. */
+    public static function cle(EmailAudience $s): string
+    {
+        return "crm:segment:composition:v1:{$s->id}:{$s->refreshed_at?->getTimestamp()}:{$s->member_count}";
+    }
+
     /** @return array{entreprises: int, contacts: int}|null */
     private static function un(EmailAudience $s, float $fin): ?array
     {
@@ -49,7 +60,7 @@ final class CompositionSegment
         if ($s->member_count === 0) {
             return ['entreprises' => 0, 'contacts' => 0];
         }
-        $cle = "crm:segment:composition:v1:{$s->id}:{$s->refreshed_at->getTimestamp()}:{$s->member_count}";
+        $cle = self::cle($s);
         try {
             $lu = Cache::get($cle);
             if (is_array($lu) && isset($lu['entreprises'], $lu['contacts'])) {
@@ -59,10 +70,28 @@ final class CompositionSegment
             if ($reste <= 0) {
                 return null;
             }
-            $compte = self::compter($s, $reste);
-            Cache::put($cle, $compte, now()->addDays(self::CACHE_JOURS));
+            if ($lu === self::TROP_LENT) {
+                return null;
+            }
+            // Un autre processus compte déjà ce segment : ne pas empiler le même balayage.
+            $verrou = Cache::lock($cle . ':verrou', self::BUDGET_S * 10);
+            if (! $verrou->get()) {
+                return null;
+            }
+            try {
+                $compte = self::compter($s, $reste);
+                Cache::put($cle, $compte, now()->addDays(self::CACHE_JOURS));
 
-            return $compte;
+                return $compte;
+            } catch (\Throwable $e) {
+                // Sur le plein budget seulement : avec le reste d'une longue liste, l'échec ne dit rien du segment lui-même.
+                if (DelaiRequeteSql::estDepassement($e) && $reste >= self::BUDGET_S * 900) {
+                    Cache::put($cle, self::TROP_LENT, now()->addMinutes(self::REPIT_MINUTES));
+                }
+                throw $e;
+            } finally {
+                $verrou->release();
+            }
         } catch (\Throwable $e) {
             Log::warning('segment: composition non comptée', ['id' => $s->id] + TracePanne::de($e));
 

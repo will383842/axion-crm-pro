@@ -338,3 +338,17 @@ test('12. modifier avec une version périmée : 409, la saisie de l’autre pers
     $this->putJson("/api/v1/crm/affaires/{$id}", ['chance' => 30], ['If-Match' => $lue])->assertOk();
     expect((float) DB::table('deals')->where('id', $id)->value('value_eur'))->toBe(700.0);
 });
+
+test('13. annuler un déplacement : refusé en 409 si l’étape a changé depuis, sinon revenu à sa place', function () {
+    $id = affAffaire($this->espaceA->id, affEntreprise($this->espaceA->id, '111111111', 'Société fictive A'));
+    $this->actingAs(affActeur($this->espaceA->id, 'operator'));
+    $deplacer = fn (array $corps) => $this->patchJson("/api/v1/crm/affaires/{$id}", $corps);
+    $deplacer(['etape' => 'contacte'])->assertOk();
+    $deplacer(['etape' => 'devis'])->assertOk(); // quelqu'un d'autre, entre-temps
+
+    $deplacer(['etape' => 'a_contacter', 'etape_attendue' => 'contacte'])->assertStatus(409)->assertJsonPath('error', 'etape_changee');
+    expect(DB::table('deals')->where('id', $id)->value('etape'))->toBe('devis')
+        ->and(DB::table('activities')->where('kind', 'stage_changed')->count())->toBe(2);
+    $deplacer(['etape' => 'contacte', 'etape_attendue' => 'devis'])->assertOk()->assertJsonPath('etape', 'contacte');
+    $deplacer(['etape' => 'devis', 'etape_attendue' => 'nawak'])->assertUnprocessable();
+});

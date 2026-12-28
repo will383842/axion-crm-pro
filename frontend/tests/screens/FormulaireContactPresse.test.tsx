@@ -38,6 +38,33 @@ describe('contact presse saisi à la main', () => {
     expect(screen.queryByRole('button', { name: /Créer quand même|Enregistrer/ })).toBeNull();
   });
 
+  it('liste les fiches ressemblantes, avec un lien qui ouvre la fiche à côté', async () => {
+    await renderScreen(<FormulaireContactPresse />, {
+      landingRoutes: ['/journalists/$journalistId'],
+      handlers: [http.post(apiUrl('/journalists'), () => HttpResponse.json({ error: 'doublon_probable', message: 'Une ou plusieurs fiches ressemblent à celle-ci. Vérifiez avant de créer.', candidats: [{ id: 12, motif: 'meme_nom_et_media', first_name: 'Bob', last_name: 'Fictif', media: 'Média Inventé' }] }, { status: 409 }))],
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Ajouter' }));
+    await userEvent.type(screen.getByLabelText('Nom'), 'Fictif');
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    const lien = await screen.findByRole('link', { name: 'Bob Fictif' });
+    expect(lien).toHaveAttribute('href', '/journalists/12');
+    expect(lien).toHaveAttribute('target', '_blank');
+    expect(screen.getByRole('list', { name: 'Fiches ressemblantes' })).toHaveTextContent('Média Inventé · même nom, même média');
+    expect(screen.getByRole('button', { name: 'Créer quand même' })).toBeVisible();
+  });
+
+  it.each([{ linkedin_slug: 'profil-invente' }, { linkedin_slug: null, linkedin_masque: true }])('en modification, dit qu’un profil LinkedIn existe déjà (%o)', async (profil) => {
+    await renderScreen(<FormulaireContactPresse contact={{ id: 7, first_name: 'Bob', ...profil }} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Modifier' }));
+    expect(screen.getByLabelText('Adresse du profil LinkedIn')).toHaveAccessibleDescription('Un profil LinkedIn est déjà enregistré. Laissez vide pour le garder.');
+  });
+
+  it('sans profil enregistré, ne le prétend pas', async () => {
+    await renderScreen(<FormulaireContactPresse contact={{ id: 7, first_name: 'Bob', linkedin_slug: null }} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Modifier' }));
+    expect(document.body.textContent).not.toContain('déjà enregistré');
+  });
+
   it('n’offre pas le bouton sans le droit de créer', async () => {
     await renderScreen(<FormulaireContactPresse />, { handlers: [http.get(apiUrl('/auth/me'), () => HttpResponse.json({ roles: ['viewer'], permissions: [] }))] });
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Ajouter' })).toBeNull());

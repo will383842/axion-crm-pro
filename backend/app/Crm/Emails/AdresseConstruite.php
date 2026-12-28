@@ -3,7 +3,7 @@
 namespace App\Crm\Emails;
 
 use App\Crm\Opposition\FormesAdresse;
-use App\Crm\Taxonomy;
+use Illuminate\Database\Query\Builder;
 
 /**
  * Une adresse CONSTRUITE à partir du nom d'une personne (`contacts.email_pattern`, écrit par `WaterfallOrchestrator`) n'a jamais été lue
@@ -13,15 +13,15 @@ use App\Crm\Taxonomy;
 final class AdresseConstruite
 {
     /**
-     * LA définition, en SQL seulement (une jumelle PHP finirait par diverger) : `email_pattern` est l'adresse ACTUELLE, et la personne ne l'a
-     * ni donnée ni fait corriger (`field_origins`). Un `email_pattern` resté après un changement d'adresse est donc sans effet. Jamais NULL.
+     * LA définition, en SQL seulement (une jumelle PHP finirait par diverger) : `email_pattern` est l'adresse ACTUELLE. Resté après un changement
+     * d'adresse, il est donc sans effet. `field_origins` ne compte pas : enregistrer la fiche sans toucher à l'adresse la marque `declared`.
+     * Lue ou donnée ensuite par la personne, l'adresse perd son `email_pattern` ({@see self::lue()}). Jamais NULL.
      */
     public static function sql(string $alias): string
     {
         $propre = static fn (string $colonne): string => "lower(btrim({$alias}.{$colonne}::text, E' \\t\\n\\r\\x0B'))";
 
-        return '(COALESCE(' . $propre('email_pattern') . " <> '' AND " . $propre('email_pattern') . ' = ' . $propre('email') . ", false)
-            AND COALESCE({$alias}.field_origins ->> 'email', '') NOT IN ('" . implode("', '", Taxonomy::FIELD_ORIGINS_PROTEGEES) . "'))";
+        return '(COALESCE(' . $propre('email_pattern') . " <> '' AND " . $propre('email_pattern') . ' = ' . $propre('email') . ', false))';
     }
 
     /**
@@ -44,6 +44,16 @@ final class AdresseConstruite
                    ELSE (SELECT lower(btrim(ac_c.email::text)) = {$adresse} AND NOT " . self::sql('ac_c') . "{$vivante}
                            FROM contacts ac_c WHERE ac_c.id = ac_l.id AND ac_c.deleted_at IS NULL) END
         ) ELSE false END)";
+    }
+
+    /**
+     * Cette adresse vient d'être lue, ou donnée par la personne : elle n'est plus construite. L'adresse, elle, ne change pas.
+     *
+     * @param  Builder  $contacts  les contacts concernés (table `contacts`)
+     */
+    public static function lue(Builder $contacts, string $email): void
+    {
+        $contacts->whereRaw('contacts.email = ?::citext', [trim($email)])->whereRaw(self::sql('contacts'))->update(['email_pattern' => null]);
     }
 
     /** @param  list<array<string, mixed>>  $occurrences  clé lue : jamais_lue */

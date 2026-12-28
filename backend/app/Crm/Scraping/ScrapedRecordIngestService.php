@@ -683,8 +683,8 @@ final class ScrapedRecordIngestService
 
         // L'adresse construite de cette personne vient d'être LUE par une collecte : elle ne l'est plus. À part, comme la clé ci-dessous :
         // l'adresse ne change pas, le bilan non plus.
-        if ($email !== null && ! $emailRejete && trim((string) ($existing->email_pattern ?? '')) !== '' && mb_strtolower(trim((string) $existing->email)) === $email) {
-            DB::table('contacts')->where('id', $existing->id)->whereRaw(AdresseConstruite::sql('contacts'))->update(['email_pattern' => null]);
+        if ($email !== null && ! $emailRejete && trim((string) ($existing->email_pattern ?? '')) !== '') {
+            AdresseConstruite::lue(DB::table('contacts')->where('id', $existing->id), $email);
         }
 
         // A05-001 — RATTRAPAGE DE LA CLÉ sur une fiche déjà là qui n'en portait

@@ -17,7 +17,6 @@ use App\Crm\Presse\ClassementMedia;
 use App\Crm\Presse\DoublonsPresse;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Propositions\ValeurOpposee;
-use App\Crm\Taxonomy;
 use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Services\Audit\AuditHashChain;
@@ -1104,7 +1103,7 @@ final class FusionFiches
         }
         $cols[] = 'ct_abs.email_pattern AS abs_email_pattern';
         $cols[] = AdresseConstruite::sql('ct_abs') . ' AS abs_construite';
-        $cols[] = "COALESCE(ct_gar.field_origins ->> 'email', '') IN ('" . implode("', '", Taxonomy::FIELD_ORIGINS_PROTEGEES) . "') AS gar_email_protege";
+        $cols[] = AdresseConstruite::sql('ct_gar') . ' AS gar_construite';
         $lignes = DB::select(
             'SELECT ct_abs.id AS absorbee_contact, ct_gar.id AS garde_contact, ' . implode(', ', $cols) . ' ' . self::HOMONYMES_SQL . ' ORDER BY ct_abs.id',
             [$gardeId, $ws, $absorbeeId],
@@ -1152,10 +1151,6 @@ final class FusionFiches
                 if ($c === 'email_status') {
                     continue;
                 }
-                // Case vidée à la main sur la gardée : une adresse construite y passerait pour déclarée. Elle reste sur l'absorbée.
-                if ($c === 'email' && $l->abs_construite && $l->gar_email_protege) {
-                    continue;
-                }
                 if (self::vide($l->{"gar_{$c}"}) && ! self::vide($l->{"abs_{$c}"})) {
                     $champs[$c] = $l->{"abs_{$c}"};
                     if ($c === 'email') {
@@ -1165,6 +1160,10 @@ final class FusionFiches
                         }
                     }
                 }
+            }
+            // La même adresse, construite sur la gardée mais lue sur l'absorbée : la preuve ne part pas à la corbeille avec elle.
+            if ($abs !== null && $l->gar_construite && ! $l->abs_construite) {
+                $champs['email_pattern'] = null;
             }
             $jumeaux[] = ['absorbee_contact' => (int) $l->absorbee_contact, 'garde_contact' => (int) $l->garde_contact, 'champs' => $champs];
         }

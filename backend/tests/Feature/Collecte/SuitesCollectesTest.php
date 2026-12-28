@@ -84,6 +84,21 @@ test('deux demandes de relance du même passage : une seule tâche, la même lig
     Queue::assertPushed(LaunchZoneScrapingJob::class, 2);
 });
 
+test('la zone tourne déjà sous une autre ligne de la même collecte : rien n’est lancé en double', function () {
+    Queue::fake();
+    $c = ($this->collecte)();
+    $demande = ['type' => 'campaign', 'campaign_id' => $c->id, 'department' => '69', 'limit' => 20];
+    $r = ($this->passage)(['campaign_id' => $c->id, 'request_payload' => $demande]);
+    $enCours = ($this->passage)(['campaign_id' => $c->id, 'status' => 'running', 'finished_at' => null, 'request_payload' => ['relance' => true] + $demande]);
+    expect(($this->relancer)($r)->assertCreated()->json('id'))->toBe($enCours->id);
+    Queue::assertNothingPushed();
+
+    // TÉMOIN : une autre zone en cours n'empêche rien.
+    $enCours->update(['request_payload' => ['department' => '38'] + $demande]);
+    ($this->relancer)($r)->assertCreated();
+    Queue::assertPushed(LaunchZoneScrapingJob::class, 1);
+});
+
 test('le suivi d’une collecte ne compte pas deux fois une zone relancée', function () {
     Queue::fake();
     $c = ($this->collecte)(['runs_total' => 3, 'runs_completed' => 1]);

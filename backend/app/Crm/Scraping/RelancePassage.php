@@ -57,7 +57,13 @@ final class RelancePassage
                 return [$dejaRelance, null, null];
             }
             unset($demande['relance_vers']);
-            $campagne = self::estDeCollecte($run) ? ScrapingCampaign::findOrFail($run->campaign_id) : null;
+            $campagne = self::estDeCollecte($run) ? ScrapingCampaign::query()->whereKey($run->campaign_id)->lockForUpdate()->firstOrFail() : null;
+            // La même zone de la même collecte attend ou tourne déjà sous une autre ligne (reprise après une pause, autre relance).
+            $dejaEnRoute = $campagne === null ? null : ScraperRun::query()->where('campaign_id', $campagne->id)->where('source', $run->source)
+                ->whereIn('status', ['pending', 'running'])->whereRaw(EtapesCollecte::zoneSql('scraper_runs') . ' = ?', [self::zone($run)])->first();
+            if ($dejaEnRoute !== null) {
+                return [$dejaEnRoute, null, null];
+            }
             $nouveau = ScraperRun::create([
                 'workspace_id' => $run->workspace_id,
                 'campaign_id' => $campagne?->id,

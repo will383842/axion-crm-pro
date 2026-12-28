@@ -161,6 +161,9 @@ class UsersController extends ApiController
             }
 
             if ($compte !== null) {
+                if ($reouverture->etaitProprietaire($compte, $espace)) {
+                    $this->authorize('nommerRole', [User::class, 'owner']);
+                }
                 $reouverture->rouvrir($compte, $espace);
             } else {
                 $compte = new User;

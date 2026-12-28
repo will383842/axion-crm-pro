@@ -342,22 +342,23 @@ test('16 rattacher sans clé d\'empreinte : 503, rien n\'est écrit ; sans numé
     $this->postJson("/api/v1/prospects-apporteurs/{$sansNumero}/rattacher", ['vers' => $principal])->assertOk();
 });
 
+// 06 39 98 : numéros de fiction, que le CRM range à l'indicatif de Mayotte (+262).
 test('un téléphone au format français est accepté, avec ou sans séparateurs, et gardé au format international', function (string $saisie) {
     $a = paEspace();
     [, $p] = paProspect($a);
     paCompte($a, 'operator');
     $this->putJson("/api/v1/prospects-apporteurs/{$p}", ['telephone' => $saisie])->assertOk();
-    expect(DB::table('commerciaux_collectes')->where('id', $p)->value('telephone'))->toBe('+33612345601');
-})->with(['06 12 34 56 01', '0612345601', '06.12.34.56.01', '+33 6 12 34 56 01', '+33612345601']);
+    expect(DB::table('commerciaux_collectes')->where('id', $p)->value('telephone'))->toBe('+262639980088');
+})->with(['06 39 98 00 88', '0639980088', '06.39.98.00.88', '+33 6 39 98 00 88', '+33639980088']);
 
 test('un numéro français opposé reste refusé, et une saisie qui n’est pas un numéro aussi', function () {
     $a = paEspace();
     [, $p] = paProspect($a);
-    [, $oppose] = paProspect($a, ['telephone' => '+33612345601']);
+    [, $oppose] = paProspect($a, ['telephone' => '+262639980088']);
     paCompte($a, 'operator');
     $this->postJson("/api/v1/prospects-apporteurs/{$oppose}/opposition", ['canal' => 'appel'])->assertOk();
-    $this->putJson("/api/v1/prospects-apporteurs/{$p}", ['telephone' => '06 12 34 56 01'])->assertStatus(409);
-    foreach (['06 12', 'abc', '06 12 34 56 01 poste 4'] as $illisible) {
+    $this->putJson("/api/v1/prospects-apporteurs/{$p}", ['telephone' => '06 39 98 00 88'])->assertStatus(409);
+    foreach (['06 39', 'abc', '06 39 98 00 88 poste 4'] as $illisible) {
         $this->putJson("/api/v1/prospects-apporteurs/{$p}", ['telephone' => $illisible])->assertStatus(422);
     }
     expect(DB::table('commerciaux_collectes')->where('id', $p)->value('telephone'))->toBeNull();

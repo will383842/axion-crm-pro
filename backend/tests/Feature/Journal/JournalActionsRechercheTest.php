@@ -105,3 +105,25 @@ test('la recherche ne sort jamais de l’espace', function () {
         expect(jarLire($params)['total'])->toBe(0);
     }
 });
+
+test('essai croisé : chaque écran nommé par le journal retrouve ses lignes, et seulement elles', function () {
+    $lignes = json_decode((string) file_get_contents(base_path('tests/Fixtures/journal-chemins.json')), true, flags: JSON_THROW_ON_ERROR);
+    foreach ($lignes as $l) {
+        jarLigne($this->a, ['path' => $l['chemin']]);
+    }
+    $codes = array_values(array_unique(array_filter(array_column($lignes, 'code'))));
+    foreach ($codes as $code) {
+        $attendus = array_column(array_filter($lignes, fn (array $l): bool => $l['code'] === $code), 'chemin');
+        $trouves = jarLire(['q' => 'zz', 'rubriques' => [$code]])['chemins'];
+        // « CRM » nomme ce qui n'a pas de nom plus précis : il ramène aussi les écrans rangés sous `crm/`.
+        $code === 'crm' ? expect($trouves)->toContain(...$attendus) : expect($trouves)->toEqualCanonicalizing($attendus);
+    }
+    $autres = array_column(array_filter($lignes, fn (array $l): bool => $l['code'] === null), 'chemin');
+    expect(jarLire(['q' => 'zz', 'hors_rubriques' => $codes])['chemins'])->toEqualCanonicalizing($autres);
+});
+
+test('les étapes d’un traitement se retrouvent par leur libellé', function () {
+    jarLigne($this->a, ['method' => 'JOIGNABILITE_LOT', 'path' => 'artisan crm:joignabilite:calculer — 1']);
+    jarLigne($this->a, ['method' => 'JOIGNABILITE_FIN', 'path' => 'artisan crm:joignabilite:calculer — 2']);
+    expect(jarLire(['q' => 'étape', 'etapes' => 1])['total'])->toBe(1);
+});

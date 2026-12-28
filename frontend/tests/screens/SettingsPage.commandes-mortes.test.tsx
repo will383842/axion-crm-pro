@@ -195,7 +195,9 @@ describe('D26-003 · Observabilite — plus de champ dont la saisie est jetee', 
     await waitFor(() => {
       expect(texteEcran()).toContain('Suivi des erreurs');
     });
-    expect(screen.queryAllByRole('link')).toEqual([]);
+    // Des liens vers d'autres écrans du CRM sont permis ; ceux-là non.
+    const adresses = screen.queryAllByRole('link').map((a) => a.getAttribute('href') ?? '');
+    expect(adresses.filter((h) => /horizon|telescope|localhost/i.test(h))).toEqual([]);
     expect(texteEcran()).not.toMatch(/Horizon|Telescope|Grafana|localhost/);
   });
 

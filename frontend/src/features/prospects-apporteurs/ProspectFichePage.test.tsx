@@ -66,7 +66,7 @@ describe('ProspectFichePage', () => {
     let cherche: string | null = null;
     server.use(http.get(apiUrl('/prospects-apporteurs'), ({ request }) => {
       cherche = new URL(request.url).searchParams.get('q');
-      return HttpResponse.json({ data: [{ ...fiche, id: ID, site_id: 's' }, { ...fiche, id: CIBLE, site_id: 's', nom: 'Fiche principale', telephone: '+33612345602', code_postal: '69000' }], sites: [{ id: 's', domaine: 'annuaire.exemple.test', total: 2 }], page: 1, limite: 9, total: 2 });
+      return HttpResponse.json({ data: [{ ...fiche, id: ID, site_id: 's' }, { ...fiche, id: CIBLE, site_id: 's', nom: 'Fiche principale', telephone: '+33639980002', code_postal: '69000' }], sites: [{ id: 's', domaine: 'annuaire.exemple.test', total: 2 }], page: 1, limite: 9, total: 2 });
     }));
     server.use(lire, http.get(apiUrl(`/prospects-apporteurs/${CIBLE}`), () => HttpResponse.json({ data: { ...fiche, id: CIBLE, nom: 'Fiche principale' } })),
       http.post(apiUrl(`/prospects-apporteurs/${ID}/rattacher`), () => HttpResponse.json({ data: { id: CIBLE } })));
@@ -76,7 +76,7 @@ describe('ProspectFichePage', () => {
     const trouvees = await screen.findByRole('list', { name: 'Fiches trouvées' });
     expect(cherche).toBe('princ');
     expect(trouvees.querySelectorAll('li')).toHaveLength(1); // la fiche ouverte ne se propose pas à elle-même
-    expect(trouvees).toHaveTextContent('+33612345602 · 69000 · annuaire.exemple.test');
+    expect(trouvees).toHaveTextContent('+33639980002 · 69000 · annuaire.exemple.test');
     expect(screen.getByRole('button', { name: 'Rattacher' })).toBeDisabled(); // un nom tapé ne suffit pas : il faut choisir
     await userEvent.click(screen.getByRole('button', { name: /^Fiche principale/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Rattacher' }));

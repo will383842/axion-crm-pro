@@ -8,6 +8,7 @@
 
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Dedup\DeduplicationService;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -164,6 +165,55 @@ test('un compte ouvert, ou fermé par une demande d’effacement, n’est pas to
     // `GdprErasureService` pose `deleted_at` sans révoquer l'appartenance : ce n'est pas le geste « Fermer ».
     DB::table('users')->where('id', $u->id)->update(['deleted_at' => now()]);
     rcfInviter('admin')->assertStatus(422)->assertJsonPath('errors.email.0', RCF_PRISE);
+});
+
+test('un compte fermé puis visé par un effacement ne rouvre plus', function (bool $dejaOpposee, string $ou) {
+    $u = rcfCompte($this->ws, 'viewer', RCF_ADRESSE);
+    if ($dejaOpposee) {
+        app(DeduplicationService::class)->addOptOut(RCF_ADRESSE, null, 'gdpr_art21_console', 'gdpr_art21');
+    }
+    rcfFermer($u);
+    $appartenance = DB::table('user_workspaces')->where('user_id', $u->id)->sole();
+    $espace = $ou === 'ici' ? $this->ws : rcfEspace();
+    if ($ou === 'ailleurs') {
+        $this->actingAs(rcfCompte($espace, 'owner'));
+    }
+    $demande = DB::table('rgpd_requests')->insertGetId(['workspace_id' => $espace, 'type' => 'erasure', 'status' => 'pending', 'subject_email' => 'Personne-Fermee@Example.test', 'requested_at' => now()]);
+    $this->postJson("/api/v1/rgpd/requests/{$demande}/process")->assertOk();
+
+    $this->actingAs($this->proprietaire);
+    rcfInviter()->assertStatus(422)->assertJsonPath('errors.email.0', RCF_PRISE);
+    expect(User::withTrashed()->findOrFail($u->id)->trashed())->toBeTrue()
+        ->and(DB::table('user_workspaces')->where('user_id', $u->id)->sole())->toEqual($appartenance); // la date de fermeture reste
+})->with([[false, 'ici'], [true, 'ici'], [false, 'ailleurs'], [true, 'ailleurs']]);
+
+test('chaque preuve d’effacement suffit seule ; une demande rejetée ou une autre opposition ne bloque pas', function (Closure $trace, int $attendu) {
+    $u = rcfCompte($this->ws, 'viewer', RCF_ADRESSE);
+    rcfFermer($u);
+    $trace($this->ws, $u);
+    rcfInviter()->assertStatus($attendu);
+})->with([
+    'demande en attente' => [fn (string $ws) => rcfDemande($ws, 'erasure', 'pending'), 422],
+    'demande rejetée' => [fn (string $ws) => rcfDemande($ws, 'erasure', 'rejected'), 201],
+    'demande d’accès' => [fn (string $ws) => rcfDemande($ws, 'access', 'done'), 201],
+    'opposition née d’un effacement' => [fn () => app(DeduplicationService::class)->addOptOut(RCF_ADRESSE, null, 'gdpr_erasure_bisystem', 'gdpr_art17'), 422],
+    'opposition simple' => [fn () => app(DeduplicationService::class)->addOptOut(RCF_ADRESSE, null, 'registre_manuel'), 201],
+    'marque du compte' => [fn (string $ws, User $u) => DB::table('users')->where('id', $u->id)->update(['deleted_at' => now()->addMinutes(2)]), 422],
+]);
+
+function rcfDemande(string $ws, string $type, string $statut): void
+{
+    DB::table('rgpd_requests')->insert(['workspace_id' => $ws, 'type' => $type, 'status' => $statut, 'subject_email' => RCF_ADRESSE, 'requested_at' => now()]);
+}
+
+test('un ancien propriétaire ne revient que par un propriétaire, même avec un rôle plus bas', function () {
+    $u = rcfCompte($this->ws, 'owner', RCF_ADRESSE);
+    rcfFermer($u);
+    $this->actingAs(rcfCompte($this->ws, 'admin'));
+    rcfInviter('viewer')->assertForbidden();
+    expect(User::withTrashed()->findOrFail($u->id)->trashed())->toBeTrue();
+    $this->actingAs($this->proprietaire);
+    rcfInviter('viewer')->assertCreated();
 });
 
 test('journal en échec : le compte reste fermé', function () {

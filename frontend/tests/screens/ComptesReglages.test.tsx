@@ -10,6 +10,7 @@ import { EntreeLienMagique, EntreeMotDePasse } from '@/features/auth/EntreeConne
 import { TwoFactorPage } from '@/features/auth/TwoFactorPage';
 import { ContactsAValiderPage } from '@/features/contacts-a-valider/ListePage';
 import { JournalPage } from '@/features/crm-console/journal/JournalPage';
+import { EVENEMENTS } from '@/features/dashboard/activite';
 import { LlmRouterPage } from '@/features/llm/LlmRouterPage';
 import { ProxyProvidersPage } from '@/features/llm/ProxyProvidersPage';
 import { elementConcerne } from '@/features/observability/libelles';
@@ -17,6 +18,7 @@ import { ObservabilityPage } from '@/features/observability/ObservabilityPage';
 import { PropositionsProspectsPage } from '@/features/prospects-apporteurs/PropositionsProspectsPage';
 import { AiActRegisterPage } from '@/features/rgpd/AiActRegisterPage';
 import { AuditLogsPage } from '@/features/rgpd/AuditLogsPage';
+import { codesDuMot, libelleChemin, libelleEvenement } from '@/features/rgpd/libellesJournal';
 import { EXPLICATION_EFFACEMENT } from '@/features/rgpd/mots';
 import { RgpdRequestsPage } from '@/features/rgpd/RgpdRequestsPage';
 import { ComptePage } from '@/features/settings/ComptePage';
@@ -40,7 +42,7 @@ describe('Utilisateurs', () => {
   it('1 — réinviter une adresse fermée : l’écran dit que le compte est rouvert, et la fenêtre « Fermer » l’annonce', async () => {
     await renderScreen(<UsersPage />, { path: '/users', handlers: [OWNER, getJson('/users', { data: COMPTES }), http.post(apiUrl('/users'), () => HttpResponse.json({ data: COMPTES[1], invitation_envoyee: true, rouvert: true }, { status: 201 }))] });
     await userEvent.click(await screen.findByRole('button', { name: 'Fermer le compte de Bea Fictive' }));
-    expect(screen.getByRole('dialog')).toHaveTextContent(/réinviter la même adresse plus tard.*rôle choisi ce jour-là.*nouveau mot de passe/);
+    expect(screen.getByRole('dialog')).toHaveTextContent(/Réinviter la même adresse plus tard n’est pas\s+toujours possible.*rôle choisi ce\s+jour-là.*nouveau mot de passe/);
     await userEvent.click(screen.getByRole('button', { name: 'Annuler' }));
     await userEvent.click(screen.getByRole('button', { name: 'Inviter un utilisateur' }));
     await userEvent.type(screen.getByRole('textbox', { name: 'Adresse e-mail' }), 'bea@exemple.test');
@@ -103,6 +105,24 @@ describe('Journal des actions', () => {
       ['Opposition posée sur un prospect', 'Prospects'], ['Effacement de données personnelles', 'Demandes RGPD'],
       ['Connexion', 'Connexion'], ['Autre action (CODE_TOUT_NEUF)', 'Traitement automatique'],
     ]);
+  });
+
+  it('18 — essai croisé : chaque libellé affiché donne au serveur le code qui retrouve sa ligne', () => {
+    // Le même fichier est joué par `JournalActionsRechercheTest` : ce que l'écran envoie, le serveur le retrouve.
+    const chemins = JSON.parse(readFileSync('../backend/tests/Fixtures/journal-chemins.json', 'utf8')) as { chemin: string; code: string | null; libelle: string }[];
+    for (const { chemin, code, libelle } of chemins) {
+      expect(libelleChemin(chemin), chemin).toBe(libelle);
+      const codes = codesDuMot(libelle);
+      if (code === null) expect(codes.hors_rubriques, chemin).toContain('tags');
+      else expect(codes.rubriques, chemin).toContain(code);
+    }
+    for (const code of [...Object.keys(EVENEMENTS), 'PROSPECT_APPORTEUR_CORRIGE', 'fiche.texte_lu', 'audit.repere', 'POST', 'DELETE', 'CODE_TOUT_NEUF']) {
+      const libelle = libelleEvenement(code);
+      expect(libelle.length, code).toBeLessThanOrEqual(100); // au-delà, le champ de recherche le couperait
+      expect(codesDuMot(libelle).evenements, code).toContain(code);
+    }
+    expect(codesDuMot(libelleEvenement('JOIGNABILITE_LOT')).etapes).toBe(1);
+    expect(codesDuMot(libelleEvenement('POST', 'api/v1/auth/logout')).chemins).toEqual(['api/v1/auth/logout']);
   });
 
   it('24 — lecture refusée : aucun bouton, lien ni filtre au-dessus du refus', async () => {

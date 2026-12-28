@@ -684,8 +684,9 @@ export function UsersPage() {
       >
         <p className="text-sm text-slate-600 dark:text-slate-300">
           Son appartenance est <strong>révoquée</strong>, pas effacée : la trace de son passage
-          reste dans l'historique de l'espace. Vous pourrez réinviter la même adresse plus tard : le
-          compte rouvrira avec le rôle choisi ce jour-là, et un nouveau mot de passe à créer.
+          reste dans l'historique de l'espace. Réinviter la même adresse plus tard n’est pas
+          toujours possible. Si l’invitation est acceptée, le compte rouvre avec le rôle choisi ce
+          jour-là, et un nouveau mot de passe à créer.
         </p>
       </Modal>
     </div>

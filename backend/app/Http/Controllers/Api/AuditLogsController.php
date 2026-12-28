@@ -68,6 +68,9 @@ class AuditLogsController extends ApiController
             'evenements.*' => ['string', 'max:80', 'regex:/^[A-Za-z0-9_.]+$/D'],
             'rubriques' => ['nullable', 'array', 'max:100'],
             'rubriques.*' => ['string', 'max:60', 'regex:/^[a-z0-9-]+$/D'],
+            'hors_rubriques' => ['nullable', 'array', 'max:100'],
+            'hors_rubriques.*' => ['string', 'max:60', 'regex:/^[a-z0-9-]+$/D'],
+            'etapes' => ['nullable', 'boolean'],
             'chemins' => ['nullable', 'array', 'max:50'],
             'chemins.*' => ['string', 'max:120', 'regex:#^api/[a-z0-9/-]+$#D'],
         ]);
@@ -186,10 +189,31 @@ class AuditLogsController extends ApiController
             ->orWhereIn('event_type', $filtres['evenements'] ?? [])
             ->orWhereIn('path', $filtres['chemins'] ?? []);
         foreach ($filtres['rubriques'] ?? [] as $rubrique) {
-            // Sans préfixe : les lignes écrites par un geste métier (`prospects-apporteurs/…`).
-            foreach (["api/v1/{$rubrique}", "api/{$rubrique}", $rubrique] as $racine) {
-                $q->orWhere('path', $racine)->orWhere('path', 'like', $racine . '/%');
-            }
+            $q->orWhere(fn ($q) => $this->sousRubrique($q, $rubrique));
+        }
+        if (filter_var($filtres['etapes'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            $q->orWhereRaw("event_type ~ '_(LOT|PAQUET)$'");
+        }
+        // « Autre action » : tout écran que l'écran du journal ne sait pas nommer.
+        if (($filtres['hors_rubriques'] ?? []) !== []) {
+            $q->orWhere(function ($q) use ($filtres): void {
+                foreach ($filtres['hors_rubriques'] as $rubrique) {
+                    $q->whereNot(fn ($q) => $this->sousRubrique($q, $rubrique));
+                }
+            });
+        }
+    }
+
+    /**
+     * Les écritures d'un même écran dans `path` : la même liste que `libelleChemin()` (essai croisé : `tests/Fixtures/journal-chemins.json`).
+     *
+     * @param  Builder<AuditLog>  $q
+     */
+    private function sousRubrique(Builder $q, string $rubrique): void
+    {
+        foreach (['api/v1/', 'api/v1/crm/', 'api/internal/', 'api/', '/internal/', ''] as $prefixe) {
+            // Suivie de « / », ou d'une espace (« artisan crm:… », « doublons — … »).
+            $q->orWhere('path', $prefixe . $rubrique)->orWhere('path', 'like', $prefixe . $rubrique . '/%')->orWhere('path', 'like', $prefixe . $rubrique . ' %');
         }
     }
 

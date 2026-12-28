@@ -15,6 +15,7 @@ use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Services\Audit\AuditHashChain;
 use App\Services\Auth\DernierProprietaire;
+use App\Services\Auth\ReouvertureCompte;
 use App\Services\Dedup\DeduplicationService;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -194,6 +195,9 @@ class GdprErasureService
             }
             $deleted['users'] = DB::table('users')->whereIn('email', $adresses)->whereNull('deleted_at')
                 ->update(['deleted_at' => now(), 'updated_at' => now()]);
+            // Compte déjà fermé : marqué lui aussi, pour ne plus être rouvert par une invitation (`ReouvertureCompte`).
+            DB::table('users')->whereIn('email', $adresses)->whereNotNull('deleted_at')->whereExists(static fn ($q) => $q->selectRaw('1')->from('user_workspaces')->whereColumn('user_workspaces.user_id', 'users.id')->whereNotNull('user_workspaces.revoked_at'))
+                ->update(['deleted_at' => DB::raw("GREATEST(now(), deleted_at + interval '" . ReouvertureCompte::MARQUE_EFFACEMENT_S . " seconds')"), 'updated_at' => now()]);
 
             // CE QUI N'EST PAS TOUCHÉ, ET C'EST VOULU (règle du fondateur) :
             // `activities`, `email_messages`, `email_verification_logs`,

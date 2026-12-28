@@ -204,7 +204,7 @@ class CrmJoignabiliteCalculer extends Command
                     }
                     if ($pauseMs > 0) {
                         Sleep::usleep($pauseMs * 1000);
-                        if ($this->arretDemande) { // SIGTERM pendant la pause : pas de lot de plus
+                        if ($this->arretRecu()) { // SIGTERM pendant la pause : pas de lot de plus
                             return;
                         }
                     }

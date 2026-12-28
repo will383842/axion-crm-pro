@@ -193,7 +193,7 @@ class CrmDoublonsDetecter extends Command
                     }
                     if ($pauseMs > 0) {
                         Sleep::usleep($pauseMs * 1000);
-                        if ($this->arretDemande) {
+                        if ($this->arretRecu()) {
                             return;
                         }
                     }

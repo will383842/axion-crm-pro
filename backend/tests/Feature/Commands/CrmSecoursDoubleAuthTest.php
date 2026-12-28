@@ -5,6 +5,7 @@
 use App\Crm\Journal\JournalActions;
 use App\Services\Auth\CodeCourriel\AppareilsConfiance;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Mail\MailManager;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -109,7 +110,7 @@ it('envoi : sessions, jetons et appareils fermés ; sortie sans adresse, identif
 it('panne d\'envoi : aucun code ne reste en mémoire', function () {
     $moi = secoursProprietaire($this->espace);
     // Vrai envoi vers un port local fermé : le transport échoue.
-    Mail::swap(new Illuminate\Mail\MailManager(app()));
+    Mail::swap(new MailManager(app()));
     config(['mail.mailers.panne' => ['transport' => 'smtp', 'host' => '127.0.0.1', 'port' => 1, 'timeout' => 2], 'mail.auth_mailer' => 'panne']);
 
     expect(csdaLancer('envoyer'))->toBe([1, 'secours : refusé'])

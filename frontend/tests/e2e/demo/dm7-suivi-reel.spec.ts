@@ -49,7 +49,7 @@ for (const largeur of [1440, 390]) {
       await expect(page.getByText(/^Test réussi : le CRM répond, .* contacts lus\.$/)).toBeVisible();
       await controleAxe(page);
       await ouvrirDemo(page, '/envoi/domaines/dom-d', { offre: 'envoi' });
-      await expect(page.getByText('Elle peut être durcie ; aucune étape n’est prévue.')).toBeVisible();
+      await expect(page.getByText('Politique lue dans le DNS. Elle peut être durcie.')).toBeVisible();
       await expect(page.getByText(/la plus stricte atteinte/)).toHaveCount(0);
     });
   });

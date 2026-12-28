@@ -95,7 +95,6 @@ export function DomainePage() {
               <span>{fiche.domaine.boites} boîte{fiche.domaine.boites > 1 ? 's' : ''}</span>
               <span>DNS : {etatDns(fiche)}</span>
               <StatusPill tone={fiche.domaine.dmarc_prochaine_etape ? 'warning' : fiche.domaine.dmarc === 'reject' ? 'success' : 'neutral'}>
-                <span className="sr-only">DMARC : </span>
                 {phraseDmarc(fiche.domaine.dmarc_prochaine_etape, fiche.domaine.dmarc)}
               </StatusPill>
             </span>

@@ -85,7 +85,7 @@ export function BlocDmarc({ domaine }: { domaine: Domaine }) {
       {prochaine ? (
         <p className="mt-3 text-sm text-slate-700">
           Prochaine étape : <strong>{LIBELLE_DMARC[prochaine.politique]}</strong>, si aucun envoi inconnu n’est signalé. Elle se change à la main, chez l’hébergeur du domaine : rien n’est publié d’ici.
-          {prochaine.le === null ? ' Aucun rappel noté.' : <> Rappel noté pour le <strong>{dateCourte(prochaine.le)}</strong>.</>}
+          {prochaine.le === null ? ' Aucun rappel noté.' : <> Rappel noté pour le <strong>{dateCourte(prochaine.le)}</strong>{dateCourte(prochaine.le).endsWith('.') ? '' : '.'}</>}
         </p>
       ) : (
         <p className="mt-3 text-sm text-slate-700">

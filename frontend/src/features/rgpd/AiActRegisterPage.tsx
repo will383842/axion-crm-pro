@@ -218,6 +218,15 @@ export function AiActRegisterPage() {
                   {supervision(selected)}
                 </p>
               </Card>
+              {selected.dpia_url ? (
+                <Card>
+                  <CardEyebrow>Étude d’impact sur les données</CardEyebrow>
+                  {/* Texte libre côté serveur : seule une adresse web devient un lien. */}
+                  <p className="mt-1 break-all text-sm">
+                    {/^https?:\/\//i.test(selected.dpia_url) ? <a href={selected.dpia_url} target="_blank" rel="noreferrer" className="underline">{selected.dpia_url}</a> : selected.dpia_url}
+                  </p>
+                </Card>
+              ) : null}
               <Card>
                 <CardEyebrow>Route de désinscription</CardEyebrow>
                 <p className="mt-1 font-mono text-xs">

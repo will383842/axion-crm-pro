@@ -190,12 +190,13 @@ describe('Demandes RGPD et registre de l’IA', () => {
 
   it('19, 30 — le registre de l’IA ne montre que ce que le serveur connaît, en français', async () => {
     await renderScreen(<AiActRegisterPage />, { path: '/rgpd/ai-act', handlers: [getJson('/ai-act/register', { data: [
-      { id: 1, system_name: 'Classement des commerciaux collectés (V3-11)', purpose: 'Proposer un secteur', risk_class: 'limited', provider: 'Anthropic + Mistral (fallback)', model: 'm', impact_assessment: { human_oversight: 'systematic' } },
+      { id: 1, system_name: 'Classement des commerciaux collectés (V3-11)', purpose: 'Proposer un secteur', risk_class: 'limited', provider: 'Anthropic + Mistral (fallback)', model: 'm', impact_assessment: { human_oversight: 'systematic' }, dpia_url: 'https://exemple.test/etude' },
     ] })] });
     await userEvent.click(await screen.findByText('Classement des commerciaux collectés'));
     expect(screen.getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Cas d\'usage', 'Risque', 'Fournisseur · Modèle']);
     expect(texte()).not.toMatch(/En production|Dernière revue|Responsable|V3-11|fallback|prohibés|registres/);
     expect(screen.getByText('Toujours : une personne contrôle')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'https://exemple.test/etude' })).toHaveAttribute('href', 'https://exemple.test/etude');
   });
 });
 

@@ -2,13 +2,16 @@
  * PR-C — « Effacements demandés ». Règle de fer : AUCUN bouton « Supprimer ».
  * Un seul geste humain : « Marquer comme traité (mise à l’écart faite) » (route `process` existante).
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { EffacementsDemandesPage } from '@/features/rgpd/EffacementsDemandesPage';
 import { renderScreen } from '../../helpers/renderScreen';
-import { dynamicGet, getJson, getPending, getStatus, recordPost } from '../../msw/handlers';
+import { dynamicGet, getJson, getPending, getStatus, postStatus, recordPost } from '../../msw/handlers';
 import { ME } from './fixtures';
+
+const avertissements = vi.hoisted(() => vi.fn());
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: avertissements } }));
 
 const LIGNES = {
   data: [
@@ -75,6 +78,16 @@ describe('EffacementsDemandesPage', () => {
     await userEvent.click(within(dlg).getByRole('button', { name: /Marquer comme traité/ }));
     await waitFor(() => expect(post.bodies).toHaveLength(1));
     expect(post.bodies[0]).toBeNull();
+  });
+
+  it('prospection arrêtée (422) : le message du serveur est dit, pas « n’a pas pu traiter »', async () => {
+    const phrase = 'La prospection est arrêtée pour cette personne. L’effacement, lui, reste à faire.';
+    await monter(OWNER, [getJson('/rgpd/requests', LIGNES), postStatus('/rgpd/requests/7/process', 422, { message: phrase, prospection_arretee: true })]);
+    const ligne = (await screen.findByText('EFF-0007')).closest('tr, [role="row"]') as HTMLElement;
+    await userEvent.click(within(ligne).getByRole('button', { name: /Marquer comme traité/ }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /Marquer comme traité/ }));
+    await waitFor(() => expect(avertissements).toHaveBeenCalledWith(phrase, { duration: 15_000 }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('états : chargement', async () => {

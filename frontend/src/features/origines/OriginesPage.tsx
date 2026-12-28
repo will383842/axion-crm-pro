@@ -207,7 +207,7 @@ function ParReseau({ params }: { params: Record<string, string> }) {
       const k = l.reseau ?? '';
       const a = m.get(k) ?? { reseau: l.reseau, demandes: 0, personnes: 0 };
       a.demandes += l.demandes;
-      a.personnes += l.personnes;
+      a.personnes = l.personnes_reseau ?? a.personnes + l.personnes;
       m.set(k, a);
     }
     return [...m.values()].sort((a, b) => b.demandes - a.demandes);
@@ -310,7 +310,10 @@ function Personnes({ params, filtres, total }: { params: Record<string, string>;
     queryFn: () => lire<{ actif: boolean; data: LignePersonne[]; meta: { next_cursor: string | null; has_more: boolean } }>('/crm/origines/personnes', { ...params, ...(curseur !== undefined ? { cursor: curseur } : {}) }),
     retry: false,
   });
-  const raison = droits.connus ? raisonExportRefuse(droits) : 'Export impossible : vos droits ne sont pas encore connus.';
+  // Le serveur n'exporte jamais une personne opposée : sur ce filtre, le fichier contiendrait d'autres personnes que la liste.
+  const raison = filtres.oppose === 'oui'
+    ? 'Export impossible avec le filtre « Mis à l’écart » : ces personnes ne sortent jamais dans un fichier.'
+    : droits.connus ? raisonExportRefuse(droits) : 'Export impossible : vos droits ne sont pas encore connus.';
   const exporter = useMutation({
     mutationFn: () => exporterCsv(filtres),
     onSuccess: (csv) => {

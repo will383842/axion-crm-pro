@@ -88,7 +88,9 @@ class ProspectsApporteursController extends ApiController
         // Provenance : nombre de sites distincts où la fiche a été vue (site d'origine compris) ; canaux déjà opposés.
         $ligne->vu_sur_sites = $ligne->sources->pluck('site_id')->push($ligne->site_id)->unique()->count();
         $ligne->origines = $this->origines($espace, $ligne);
-        $ligne->a_decider = PropositionsCommerciaux::enAttente($espace, $prospect)->count();
+        // Les questions remises à plus tard se comptent à part : l'écran ouvre l'onglet qui les porte.
+        $ligne->a_decider = PropositionsCommerciaux::enAttente($espace, $prospect)->whereNull('p.reporte_le')->count();
+        $ligne->a_plus_tard = PropositionsCommerciaux::enAttente($espace, $prospect)->whereNotNull('p.reporte_le')->count();
         $ligne->oppositions = EcritureProspect::canauxFermes($espace, $prospect, $ligne->telephone); // avant masque() : le numéro réel est lu
 
         return response()->json(['data' => $this->masque($ligne)]);

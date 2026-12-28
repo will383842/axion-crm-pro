@@ -239,6 +239,45 @@ describe('Une transmission', () => {
     expect(document.body.innerHTML).not.toContain('site:apporteur');
   });
 
+  it.each([
+    ['actif', 'Apporteur actif'], ['suspendu', 'Apporteur suspendu'], ['termine', 'Apporteur terminé'], ['en_attente', 'Apporteur en attente'], ['autre', 'Apporteur connu, état à vérifier'], [null, 'Inconnu du CRM'],
+  ])('« Transmis par » : apporteur %s au CRM', async (statut, mots) => {
+    await ouvrirDetail(detail(7, { apporteur: statut === null ? null : { id: 'ap-7', statut } }));
+    expect(await screen.findByText(mots)).toBeInTheDocument();
+    expect(screen.queryByText('Apporteur inconnu')).toBeNull();
+    const lien = screen.queryByRole('link', { name: 'Voir la fiche de l’apporteur' });
+    if (statut === null) expect(lien).toBeNull();
+    else expect(lien).toHaveAttribute('href', expect.stringMatching(/\/apporteurs\/ap-7$/));
+  });
+
+  it('entreprise créée entre-temps : le clic est refusé, « Recharger » montre la fiche, et la personne s’y rattache', async () => {
+    let lu = 0;
+    const apres = avecFiche(7, { personnes_candidates: [], empreinte: 'b'.repeat(64) });
+    const envoyes: unknown[] = [];
+    await ouvrirDetail(detail(7), [
+      http.get(apiUrl(`${BASE}/7`), () => { lu += 1; return HttpResponse.json({ data: lu === 1 ? detail(7) : apres }); }),
+      http.post(apiUrl(`${BASE}/7/valider`), async ({ request }) => {
+        const corps = (await request.json()) as { empreinte: string };
+        envoyes.push(corps);
+        return corps.empreinte === apres.empreinte ? HttpResponse.json({ id: 7, statut: 'validee', lot_id: LOT }) : HttpResponse.json({ erreur: 'situation_changee', message: 'La situation a changé.' }, { status: 409 });
+      }),
+    ]);
+    await userEvent.click(await screen.findByRole('button', { name: 'Créer la fiche' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Recharger' }));
+    expect(await screen.findByText('Même SIREN')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Créer/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Rattacher la personne seule' }));
+    await waitFor(() => { expect(envoyes.at(-1)).toEqual({ action: 'rattacher', empreinte: apres.empreinte, cible_entreprise_id: 4102 }); });
+    expect(envoyes).toHaveLength(2);
+  });
+
+  it('un doute avec le même SIREN : « Créer une autre fiche » n’est pas proposé, le serveur le refuserait toujours', async () => {
+    await ouvrirDetail(avecFiche(9, { statut: 'a_arbitrer', action_proposee: 'a_arbitrer' }));
+    await userEvent.click(await screen.findByRole('radio', { name: 'Aucune : c’est une autre personne' }));
+    expect(screen.getByRole('button', { name: 'Rattacher la personne seule' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Créer/ })).toBeNull();
+  });
+
   it('un nom connu est montré', async () => {
     await ouvrirDetail(detail(7, { transmis_par: 'Dominique Fictif' }));
     expect(await screen.findByText('Dominique Fictif')).toBeInTheDocument();

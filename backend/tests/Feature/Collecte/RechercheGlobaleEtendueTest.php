@@ -93,5 +93,5 @@ test('les apporteurs sous contrat : absents si le drapeau est fermé, présents 
     config(['crm.console_v2' => true]);
     $r = $this->getJson('/api/v1/search?q=zz-ref-rge')->assertOk();
     expect($r->json('apporteurs.0.reference_externe'))->toBe('zz-ref-rge-0001');
-    expect(array_keys($r->json('apporteurs.0')))->toBe(['id', 'reference_externe', 'statut']);
+    expect(array_keys($r->json('apporteurs.0')))->toBe(['id', 'reference_externe', 'statut', 'etape']);
 });

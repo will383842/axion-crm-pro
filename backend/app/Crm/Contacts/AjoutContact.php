@@ -302,7 +302,11 @@ final class AjoutContact
             if ($cle !== null) {
                 $maj['person_key'] = $cle;
             }
-            $maj['email_pattern'] = AdresseConstruite::motifDeSaisie($workspaceId, $maj['email']);
+            // Sans motif, la colonne ne bouge pas : l'adresse construite POUR cette fiche, puis retirée, le reste quand on la remet.
+            $motif = AdresseConstruite::motifDeSaisie($workspaceId, $maj['email']);
+            if ($motif !== null) {
+                $maj['email_pattern'] = $motif;
+            }
         }
         $sources = json_decode(is_string($cible->sources ?? null) ? $cible->sources : '[]', true);
         $sources = is_array($sources) ? $sources : [];

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { api, messageApiLisible } from '@/lib/api';
 import { criteresLisibles } from './criteres-lisibles';
+import { ConfirmerSegment } from './ConfirmerSegment';
 import { ApporteursSegmentCarte } from './apporteurs/ApporteursSegmentCarte';
 import {
   JOIGNABILITES,
@@ -240,6 +241,8 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
   /** Conditions du segment modifié que les puces ne savent pas montrer : gardées telles quelles, retirables une à une. */
   const [reste, setReste] = useState<AudienceCriteria>(depart.reste);
   const [chaqueNuit, setChaqueNuit] = useState(modele?.auto_refresh ?? false);
+  /** Un segment figé garde une liste : la faire suivre les critères la remplace dès cette nuit, on le dit avant (comme sur sa fiche). */
+  const [nuitAConfirmer, setNuitAConfirmer] = useState(false);
   const secteurs = useSecteurs();
   // Tous les départements, servis par l'API (même lecture que la liste Entreprises) ; en attendant, ou en panne, la liste des collectes.
   // Un code déjà choisi reste visible quoi qu'il arrive.
@@ -470,7 +473,7 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
             </Field>
             <div>
               <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200">
-                <input type="checkbox" checked={chaqueNuit} onChange={(e) => { setChaqueNuit(e.target.checked); }} aria-describedby="aide-chaque-nuit" className="h-4 w-4 rounded accent-sky-600" />
+                <input type="checkbox" checked={chaqueNuit} onChange={(e) => { if (e.target.checked && modele && !modele.auto_refresh) setNuitAConfirmer(true); else setChaqueNuit(e.target.checked); }} aria-describedby="aide-chaque-nuit" className="h-4 w-4 rounded accent-sky-600" />
                 Mise à jour chaque nuit
               </label>
               <p id="aide-chaque-nuit" className="mt-1 text-sm text-slate-600 dark:text-slate-300">
@@ -933,6 +936,16 @@ function CreationAudience({ droitsAttendus, modele, onRecharger }: { droitsAtten
           </Card>
         </aside>
       </form>
+      {modele && nuitAConfirmer ? (
+        <ConfirmerSegment
+          geste="chaque-nuit"
+          segment={modele}
+          enCours={false}
+          horsLigne={false}
+          onFermer={() => { setNuitAConfirmer(false); }}
+          onConfirmer={() => { setChaqueNuit(true); setNuitAConfirmer(false); }}
+        />
+      ) : null}
     </div>
   );
 }

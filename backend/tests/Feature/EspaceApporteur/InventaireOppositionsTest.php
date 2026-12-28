@@ -90,6 +90,8 @@ function v403iRegistres(): array
     $contenu = 'texte d’un de nos envois masqué à l’écran';
 
     return [
+        'reseau_effacements' => 'empreintes d’apporteurs effacés, sans lien avec une entreprise ; le même effacement inscrit l’adresse à opt_out, lue',
+        'reseau_apporteurs.efface_le' => 'effacement du nom d’un apporteur, pas d’une entreprise ; son adresse est inscrite à opt_out, lue',
         'opt_out' => lu('opt_out business', 'opt_out lettre', 'opt_out réseau', 'opt_out téléphone en clair', 'opt_out téléphone en empreinte'),
         'email_suppressions' => lu('liste de suppression'),
         'rgpd_requests' => lu('demande RGPD', 'demande d’effacement'),

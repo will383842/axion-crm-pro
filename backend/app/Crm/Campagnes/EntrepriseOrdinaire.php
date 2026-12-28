@@ -12,8 +12,8 @@ use Illuminate\Support\Facades\DB;
  * `Segments::ENTREPRISES`). LECTURE SEULE. Toutes les conditions sont réunies, ou le contact est écarté : une valeur vide
  * ou un doute l'écarte. Aucune exception attrapée : une panne n'autorise rien.
  *
- * NON COUVERT : « l'adresse n'est pas celle d'un apporteur du réseau ». Le CRM ne détient ni l'adresse ni l'empreinte des
- * apporteurs (`reseau_apporteurs`). Tant que c'est le cas, `envoi:segment-entreprises … ouvrir` refuse.
+ * NON COUVERT : « l'adresse n'est pas celle d'un apporteur du réseau ». Le CRM reçoit leurs empreintes (`reseau_apporteurs.empreintes`,
+ * ADR V2-61), mais rien ne les lit encore : la garde « jamais de prospection » se branchera ici et dans `EnvoiAutorise`. Tant que c'est le cas, `envoi:segment-entreprises … ouvrir` refuse.
  */
 final class EntrepriseOrdinaire
 {

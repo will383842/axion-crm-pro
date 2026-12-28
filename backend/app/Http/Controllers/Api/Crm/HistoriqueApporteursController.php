@@ -21,7 +21,7 @@ use stdClass;
  * La fiche est lue dans l'espace courant, puis l'historique dans l'espace « reseau-apporteurs », chacun sous son
  * `WorkspaceContext` : la RLS reste entière. Sans droit de lecture dans l'espace du réseau, l'historique est vide, comme s'il n'existait pas. Ni compte, ni agrégat, ni liste par apporteur.
  *
- * `reseau_apporteurs` ne garde aucun nom (ADR V2-18) : le nom affiché est « Apporteur <référence> », ou
+ * Le nom de l'apporteur (ADR V2-61) n'est pas montré ici : le nom affiché est « Apporteur <référence> », ou
  * « apporteur inconnu » tant qu'aucune fiche ne porte exactement la même référence. La référence reçue est toujours
  * rendue telle quelle, quelle que soit sa forme.
  *

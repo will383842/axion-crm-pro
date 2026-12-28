@@ -348,7 +348,7 @@ const consoleVivierRoute = createRoute({ getParentRoute: () => layoutRoute, path
 // L8-08 — journal du CRM (lecture seule, droit `audit.view`).
 const consoleJournalRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/journal', component: JournalPage });
 const consoleDroitsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/droits', component: DroitsPage });
-// V2-31 — apporteurs sous contrat, lecture seule.
+// V2-31 — apporteurs, lecture seule.
 const apporteursRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/apporteurs', component: ApporteursPage });
 const apporteurFicheRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/apporteurs/$apporteurId', component: ApporteurFichePage });
 // V2-31b — bouton « Voir dans le CRM Pro » de la console du site : cette adresse est remplacée par celle de la fiche.

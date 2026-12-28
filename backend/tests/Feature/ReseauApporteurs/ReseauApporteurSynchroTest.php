@@ -78,8 +78,9 @@ test('V2-20 l’espace reseau-apporteurs existe et la table n’a aucune colonne
 
     $colonnes = DB::table('information_schema.columns')->where('table_name', 'reseau_apporteurs')->pluck('column_name')->all();
     expect($colonnes)->toContain('workspace_id', 'reference_externe', 'statut');
-    foreach ($colonnes as $c) {
-        expect($c)->not->toMatch('/iban|bic|rib|piece|identite|passeport|adresse|commission|montant|nom|email|telephone/i');
+    // ADR « apporteurs par étape » (28/12/2026) : le prénom et le nom, sous ces deux noms exacts, sont les SEULES exceptions.
+    foreach (array_diff($colonnes, ['prenom', 'nom']) as $c) {
+        expect($c)->not->toMatch('/iban|bic|rib|piece|identite|passeport|adresse|commission|montant|nom|email|mail|telephone|phone|siren|siret/i');
     }
 });
 
@@ -119,7 +120,7 @@ test('V2-21 clés fermées : IBAN, pièce d’identité ou commission refusés e
     raAppel(raCorps([$cle => 'valeur-fictive']))->assertStatus(422);
 
     expect(DB::table('reseau_apporteurs')->count())->toBe(0);
-})->with(['iban', 'piece_identite', 'commission', 'nom']);
+})->with(['iban', 'piece_identite', 'commission', 'montant', 'email', 'telephone', 'adresse', 'nom_complet']);
 
 test('V2-21 sans signature : 401, même drapeau ouvert', function () {
     raConfigurer(true);

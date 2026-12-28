@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Crm\Console\ConsoleAccess;
 use App\Crm\Presse\PersonneReelle;
+use App\Crm\ReseauApporteurs\Etape;
 use App\Models\User;
 use App\Support\EntreprisesFermees;
 use App\Support\MasquageCoordonnees;
@@ -359,7 +360,7 @@ class GlobalSearchController extends ApiController
     }
 
     /**
-     * V2-59 — apporteurs sous contrat : référence et statut seulement ; rien tant que la console v2 (drapeau) est fermée.
+     * V2-59 — apporteurs : référence et étape seulement, jamais le nom ; rien tant que la console v2 (drapeau) est fermée.
      *
      * @return list<array<string, mixed>>
      */
@@ -380,7 +381,7 @@ class GlobalSearchController extends ApiController
                 /** @var list<array<string, mixed>> $lignes */
                 $lignes = DB::table('reseau_apporteurs')->where('workspace_id', $espace)
                     ->where('reference_externe', 'ILIKE', $this->motif($terme))
-                    ->orderBy('reference_externe')->limit(self::PLAFOND)->get(['id', 'reference_externe', 'statut'])
+                    ->orderBy('reference_externe')->limit(self::PLAFOND)->select(['id', 'reference_externe', 'statut'])->selectRaw(Etape::SQL . ' AS etape')->get()
                     ->map(fn ($l) => (array) $l)->all();
 
                 return $lignes;

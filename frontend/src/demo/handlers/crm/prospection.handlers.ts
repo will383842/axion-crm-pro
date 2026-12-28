@@ -1,5 +1,5 @@
 /**
- * Démo — file LinkedIn (« prêt à cliquer »), prospects apporteurs d'affaires et apporteurs sous contrat.
+ * Démo — file LinkedIn (« prêt à cliquer »), prospects apporteurs d'affaires et apporteurs du réseau.
  * Données fictives (domaines `.test`, références inventées). Lecture seule : aucun envoi, aucune suppression.
  */
 import { http, HttpResponse, type HttpHandler } from 'msw';
@@ -7,7 +7,7 @@ import type { FileDuJour } from '@/features/prospection-linkedin/api';
 import type { ProspectApporteur } from '@/features/prospects-apporteurs/ProspectsApporteursPage';
 import type { FicheProposee, PropositionProspect } from '@/features/prospects-apporteurs/PropositionsProspectsPage';
 import type { ValeurVue } from '@/features/prospects-apporteurs/origines';
-import type { Apporteur } from '@/features/apporteurs/types';
+import { ETAPES, type Apporteur, type Etape } from '@/features/apporteurs/types';
 import { api, delai, erreur, filtrerTexte, lireRecherche, repondreEtatForce } from '../../outils';
 
 const FILE: FileDuJour = {
@@ -50,11 +50,18 @@ let aVerifier: PropositionProspect[] = [
   { ...question, id: 3, type: 'fusion', motif: 'meme_telephone', fiches: [ficheDemo('pa-4'), ficheDemo('pa-5')] },
 ];
 
+const SYNCHRO = { emis_le: '2026-12-20T05:55:00Z', derniere_synchro_le: '2026-12-20T06:00:00Z', cree_le: '2026-11-05T09:00:00Z' };
+const candidat = (id: string, nom: string, etape: Etape, etape_le: string): Apporteur => ({ ...SYNCHRO, id, reference_externe: `site:candidat:demo-${id}`, prenom: 'Demo', nom, type: null, statut: 'en_attente', etape, etape_le, contrat_signe_le: null, contrat_fin_le: null });
 const APPORTEURS: Apporteur[] = [
-  { id: 'ap-1', reference_externe: 'APP-DEMO-001', type: 'societe', statut: 'actif', contrat_signe_le: '2026-01-15T00:00:00Z', contrat_fin_le: '2027-01-14T00:00:00Z', emis_le: '2026-01-10T09:00:00Z', derniere_synchro_le: '2026-12-20T06:00:00Z', cree_le: '2026-01-10T09:00:00Z' },
-  { id: 'ap-2', reference_externe: 'APP-DEMO-002', type: 'particulier', statut: 'actif', contrat_signe_le: '2026-03-02T00:00:00Z', contrat_fin_le: null, emis_le: '2026-02-27T09:00:00Z', derniere_synchro_le: '2026-12-20T06:00:00Z', cree_le: '2026-02-27T09:00:00Z' },
-  { id: 'ap-3', reference_externe: 'APP-DEMO-003', type: 'particulier', statut: 'en_attente', contrat_signe_le: null, contrat_fin_le: null, emis_le: null, derniere_synchro_le: null, cree_le: '2026-11-05T09:00:00Z' },
-  { id: 'ap-4', reference_externe: 'APP-DEMO-004', type: 'societe', statut: 'suspendu', contrat_signe_le: '2025-06-01T00:00:00Z', contrat_fin_le: '2026-05-31T00:00:00Z', emis_le: '2025-05-20T09:00:00Z', derniere_synchro_le: '2026-06-01T06:00:00Z', cree_le: '2025-05-20T09:00:00Z' },
+  { ...SYNCHRO, id: 'ap-1', reference_externe: 'APP-DEMO-001', type: 'societe', statut: 'actif', etape: 'actif', contrat_signe_le: '2026-01-15', contrat_fin_le: '2027-01-14' }, // sans nom : la référence
+  { ...SYNCHRO, id: 'ap-2', reference_externe: 'APP-DEMO-002', prenom: 'Demo', nom: 'Érable', type: 'particulier', statut: 'actif', etape: 'actif', etape_le: '2026-03-02', contrat_signe_le: '2026-03-02', contrat_fin_le: null },
+  { ...SYNCHRO, id: 'ap-4', reference_externe: 'APP-DEMO-004', prenom: 'Demo', nom: 'Tilleul', type: 'societe', statut: 'suspendu', etape: 'suspendu', etape_le: '2026-06-01', contrat_signe_le: '2025-06-01', contrat_fin_le: null },
+  { ...SYNCHRO, id: 'ap-5', reference_externe: 'APP-DEMO-005', prenom: 'Demo', nom: 'Bouleau', type: 'particulier', statut: 'termine', etape: 'termine', etape_le: '2026-05-31', contrat_signe_le: '2025-06-01', contrat_fin_le: '2026-05-31' },
+  candidat('ap-6', 'Chêne', 'contrat_signe', '2026-12-18'),
+  candidat('ap-7', 'Hêtre', 'contrat_envoye', '2026-12-15'),
+  candidat('ap-8', 'Noisetier', 'rendez_vous', '2026-12-22'),
+  candidat('ap-3', 'Saule', 'prospect', '2026-12-10'),
+  candidat('ap-9', 'Platane', 'sans_suite', '2026-11-30'),
 ];
 
 export const handlers: HttpHandler[] = [
@@ -119,9 +126,10 @@ export const handlers: HttpHandler[] = [
     await delai();
     const force = await repondreEtatForce(request, { data: [], meta: { total: 0 } });
     if (force) return force;
-    const statut = new URL(request.url).searchParams.get('statut') ?? '';
-    const liste = filtrerTexte(APPORTEURS.filter((a) => statut === '' || a.statut === statut), lireRecherche(request), ['reference_externe']);
-    return HttpResponse.json({ data: liste, meta: { total: liste.length } });
+    const etape = new URL(request.url).searchParams.get('etape');
+    const trouves = filtrerTexte(APPORTEURS, lireRecherche(request), ['reference_externe', 'prenom', 'nom']);
+    const liste = trouves.filter((a) => (etape === null ? a.etape !== 'sans_suite' : a.etape === etape));
+    return HttpResponse.json({ data: liste, meta: { total: liste.length, par_etape: Object.fromEntries(ETAPES.map((e) => [e, trouves.filter((a) => a.etape === e).length])) } });
   }),
 
   http.get(api('/crm/reseau-apporteurs/:id'), async ({ params }) => {

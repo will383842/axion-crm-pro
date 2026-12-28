@@ -62,6 +62,8 @@ export interface TransmissionDetail {
   entreprises_candidates: Candidate[];
   personnes_candidates: Candidate[];
   transmis_par: string;
+  /** L'état de l'apporteur au CRM ; `null` : inconnu du CRM. Absent : serveur plus ancien. */
+  apporteur?: { id: string; statut: string } | null;
 }
 
 export interface GesteJournal {
@@ -153,6 +155,13 @@ export const nomDeFiche = (entite: Entite, id: number, nom: string | null): stri
 export const nomApporteur = (recu: string | null | undefined): string => {
   const nom = (recu ?? '').trim();
   return nom === '' || /site:apporteur/i.test(nom) ? 'Apporteur inconnu' : nom;
+};
+
+/** « Transmis par » : de quoi vérifier avant de valider. Tout autre état qu'actif se voit. */
+export const etatApporteur = (a: { statut: string } | null): Pastille => {
+  if (a === null) return ['Inconnu du CRM', 'danger'];
+  const etats: Record<string, Pastille> = { actif: ['Apporteur actif', 'success'], en_attente: ['Apporteur en attente', 'warning'], suspendu: ['Apporteur suspendu', 'warning'], termine: ['Apporteur terminé', 'warning'] };
+  return etats[a.statut] ?? ['Apporteur connu, état à vérifier', 'warning'];
 };
 
 export const nomTransmis = (d: TransmissionDetail): string | null =>

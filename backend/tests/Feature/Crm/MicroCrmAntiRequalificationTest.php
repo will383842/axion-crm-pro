@@ -33,6 +33,7 @@ const MC09_SERVENT = ['app/Crm/Ingest/SituationEnrichissement.php', 'app/Http/Co
 /** Les SEULS fichiers de `app/` qui nomment la référence d'un apporteur, et pourquoi. En ajouter un se relit. */
 const MC09_NOMMENT = [
     'app/Crm/Ingest/DeclarationApporteurIngest.php' => 'réception d\'une déclaration : référence externe',
+    'app/Crm/Ingest/EtatDuTransmetteur.php' => 'état et lien de l\'apporteur d\'UNE transmission ouverte : ni filtre, ni tri, ni compte',
     'app/Crm/Ingest/ReseauAttributionIngest.php' => 'réception d\'une attribution',
     'app/Crm/Ingest/ReseauComplementIngest.php' => 'réception d\'un complément : référence externe',
     'app/Crm/Ingest/ReseauEnrichissementIngest.php' => 'réception d\'un contact transmis : écrit la file, plafond d\'envois',

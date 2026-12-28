@@ -165,3 +165,44 @@ test('le detail d un passage recoit sa demande lisible, pas un texte brut', func
     $this->getJson("/api/v1/collectes/{$c->id}/stats")->assertOk()
         ->assertJsonPath('last_events.0.request_payload.department', '69')->assertJsonPath('last_events.0.request_payload.limit', 100);
 });
+
+test('une collecte deja enregistree, departement et ville : le departement part', function (string $statut) {
+    $c = cedCollecte(['zones' => [cedZone('city', '33063'), cedZone('department', '38')], 'status' => $statut, 'scheduled_at' => $statut === 'scheduled' ? now()->subMinute() : null]);
+
+    $statut === 'scheduled' ? $this->artisan('campaigns:start-scheduled') : $this->postJson("/api/v1/collectes/{$c->id}/start")->assertOk();
+    expect($c->refresh()->status)->toBe('running');
+    app()->call([new LaunchCampaignJob($c->id), 'handle']);
+    expect(Queue::pushed(LaunchZoneScrapingJob::class)->pluck('department')->all())->toBe(['38']);
+})->with(['scheduled', 'draft']);
+
+test('reprendre une collecte sans aucune etape est refuse, comme la lancer', function () {
+    $c = cedCollecte(['zones' => [cedZone('city', '33063')], 'status' => 'paused', 'paused_at' => now(), 'started_at' => now()->subHour(), 'paused_reason' => 'manual']);
+
+    $this->postJson("/api/v1/collectes/{$c->id}/resume")->assertUnprocessable()->assertJsonPath('message', EtapesCollecte::REFUS_VILLE);
+    expect($c->refresh()->status)->toBe('paused');
+    Queue::assertNothingPushed();
+});
+
+test('la fiche dit pourquoi une collecte sans etape ne part pas', function () {
+    $sans = cedCollecte(['zones' => [cedZone('city', '33063')], 'status' => 'failed']);
+    $avec = cedCollecte(['zones' => [cedZone('city', '33063'), cedZone('department', '38')], 'status' => 'failed']);
+
+    $this->getJson("/api/v1/collectes/{$sans->id}")->assertOk()->assertJsonPath('sans_etape', EtapesCollecte::REFUS_VILLE);
+    $this->getJson("/api/v1/collectes/{$avec->id}")->assertOk()->assertJsonPath('sans_etape', null);
+});
+
+test('partie avant que les regions comptent : la reprise continue apres les departements deja lances', function () {
+    // L'ancien plan ignorait la région : [38, 57]. Curseur à 1 : le 38 est parti, le 57 est le suivant, la région vient après.
+    $c = cedCollecte(['zones' => [cedZone('region', '84'), cedZone('department', '38'), cedZone('department', '57')], 'status' => 'paused',
+        'paused_at' => now(), 'paused_reason' => 'manual', 'started_at' => now()->subHour(), 'runs_total' => 1, 'runs_completed' => 1]);
+
+    $this->postJson("/api/v1/collectes/{$c->id}/resume")->assertOk();
+    app()->call([new LaunchCampaignJob($c->id), 'handle']);
+    expect(Queue::pushed(LaunchZoneScrapingJob::class)->pluck('department')->all())->toBe(['57', ...array_values(array_diff(ARA, ['38']))]);
+});
+
+test('la Corse et l outre-mer se deplient avec leurs vrais codes', function (string $region, array $departements) {
+    $etapes = EtapesCollecte::prevues(cedCollecte(['zones' => [cedZone('region', $region)]]));
+
+    expect(array_map(static fn (array $e): string => $e['zone']['code'], $etapes))->toBe($departements);
+})->with(['Corse' => ['94', ['2A', '2B']], 'Guadeloupe' => ['01', ['971']], 'La Réunion' => ['04', ['974']], 'Mayotte' => ['06', ['976']]]);

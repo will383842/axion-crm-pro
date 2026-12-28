@@ -18,6 +18,7 @@ import {
   genererAlimenterDemo,
   genererOriginesDemo,
   nomDeSource,
+  REGION_DE,
   type CelluleDemo,
   type CollecteDemo,
   type OrigineDemo,
@@ -177,7 +178,8 @@ function compteursCandidats(): CountsResponse {
 /** Ce que la liste et la fiche reçoivent : la collecte sans ses passages. */
 function versCampagne(c: CollecteDemo): Campaign {
   const { passages, ...campagne } = c;
-  return { ...campagne, runs_preview: passages.slice(0, 5) };
+  const zones = c.zones.map((z) => (z.type === 'region' ? { ...z, departements: REGION_DE[z.code] ?? [] } : z));
+  return { ...campagne, zones, runs_preview: passages.slice(0, 5) };
 }
 
 function changerEtat(id: string, statut: Campaign['status'], plus: Partial<CollecteDemo> = {}): Response {

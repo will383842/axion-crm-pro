@@ -312,7 +312,7 @@ export function genererCollectes(): CollecteDemo[] {
 
 // ── Couverture de la France ───────────────────────────────────────────────
 
-const REGION_DE: Record<string, string[]> = {
+export const REGION_DE: Record<string, string[]> = {
   '84': ['01', '03', '07', '15', '26', '38', '42', '43', '63', '69', '73', '74'],
   '27': ['21', '25', '39', '58', '70', '71', '89', '90'],
   '53': ['22', '29', '35', '56'],

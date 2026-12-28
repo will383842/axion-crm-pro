@@ -201,7 +201,7 @@ class ScrapingCampaignsController extends ApiController
             $q->latest('id')->limit(20);
         }]);
 
-        return $this->ok((new ScrapingCampaignResource($campaign))->avecNomsDesZones());
+        return $this->ok((new ScrapingCampaignResource($campaign))->pourLaFiche());
     }
 
     /**
@@ -561,9 +561,9 @@ class ScrapingCampaignsController extends ApiController
      */
     private function partir(ScrapingCampaign $campaign, string $geste, bool $nouveauDepart): JsonResponse
     {
-        $refus = $nouveauDepart ? EtapesCollecte::refus($campaign->sources ?? [], $campaign->zones ?? []) : null;
+        $refus = EtapesCollecte::sansEtape($campaign);
         if ($refus !== null) {
-            return response()->json(['error' => 'aucune_etape', 'message' => $refus['message'], 'status' => $campaign->status], 422);
+            return response()->json(['error' => 'aucune_etape', 'message' => $refus, 'status' => $campaign->status], 422);
         }
 
         $depart = $nouveauDepart ? now() : $campaign->started_at;

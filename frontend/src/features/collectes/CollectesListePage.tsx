@@ -34,7 +34,7 @@ import {
 } from '@/components/ui';
 import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
 import { Pagination } from '@/features/companies/components/Pagination';
-import { ConfirmerGeste } from './ConfirmerGeste';
+import { AmpleurCollecte, ConfirmerGeste } from './ConfirmerGeste';
 import { formaterDate } from '@/features/collecte/types';
 import { useMesPermissions } from '@/lib/permissions';
 import {
@@ -142,6 +142,13 @@ export function CollectesListePage() {
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Annulation impossible'),
   });
   const [aAnnuler, setAAnnuler] = useState<number | null>(null);
+  const [aReprendre, setAReprendre] = useState<number | null>(null);
+  // La liste ne dit pas combien de départements compte une région : la fiche, si.
+  const ficheAReprendre = useQuery({
+    queryKey: ['campaign', aReprendre],
+    queryFn: async () => (await api.get<Campaign>(`/collectes/${aReprendre}`)).data,
+    enabled: aReprendre !== null,
+  });
   const [aSupprimer, setASupprimer] = useState<Campaign | null>(null);
   const archiveMutation = useMutation({
     mutationFn: async ({ id, archiver }: { id: number; archiver: boolean }) =>
@@ -195,6 +202,18 @@ export function CollectesListePage() {
         onConfirmer={() => { if (aAnnuler !== null) cancelMutation.mutate(aAnnuler, { onSettled: () => setAAnnuler(null) }); }}
         onFermer={() => setAAnnuler(null)}
       />
+      <ConfirmerGeste
+        geste="reprendre"
+        ouverte={aReprendre !== null}
+        enCours={resumeMutation.isPending}
+        horsLigne={resumeMutation.isPaused}
+        onConfirmer={() => { if (aReprendre !== null) resumeMutation.mutate(aReprendre, { onSettled: () => setAReprendre(null) }); }}
+        onFermer={() => setAReprendre(null)}
+      >
+        {ficheAReprendre.data ? <AmpleurCollecte collecte={ficheAReprendre.data} /> : (
+          <p className="text-sm text-slate-500">{ficheAReprendre.isError ? 'Nombre de départements indisponible.' : 'Lecture du nombre de départements…'}</p>
+        )}
+      </ConfirmerGeste>
       <ConfirmerGeste
         geste="supprimer"
         ouverte={aSupprimer !== null}
@@ -276,7 +295,7 @@ export function CollectesListePage() {
               campaign={c}
               enCours={pauseMutation.isPending || resumeMutation.isPending || cancelMutation.isPending}
               onPause={() => pauseMutation.mutate(c.id)}
-              onResume={() => resumeMutation.mutate(c.id)}
+              onResume={() => setAReprendre(c.id)}
               onCancel={() => setAAnnuler(c.id)}
               onDelete={() => setASupprimer(c)}
               onArchive={(archiver) => archiveMutation.mutate({ id: c.id, archiver })}

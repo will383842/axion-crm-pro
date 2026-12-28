@@ -47,8 +47,15 @@ final class EtapesCollecte
         return self::pour($campaign->sources ?? [], $campaign->zones ?? []);
     }
 
+    /** Pourquoi une collecte DÉJÀ enregistrée ne peut pas partir : aucune étape. `null` : elle en a, même si une de ses zones est laissée de côté. */
+    public static function sansEtape(ScrapingCampaign $campaign): ?string
+    {
+        return self::prevues($campaign) !== [] ? null
+            : (self::refus($campaign->sources ?? [], $campaign->zones ?? [])['message'] ?? self::REFUS_ZONES);
+    }
+
     /**
-     * Pourquoi ces choix ne donneraient aucune collecte (ou en laisseraient une partie de côté sans le dire) : le champ en cause et
+     * À la création et à la modification. Pourquoi ces choix ne donneraient aucune collecte (ou en laisseraient une partie de côté sans le dire) : le champ en cause et
      * la phrase à montrer. `null` : rien à redire.
      *
      * @param  array<array-key, mixed>  $sources
@@ -106,7 +113,9 @@ final class EtapesCollecte
     private static function pour(array $sources, array $zones): array
     {
         $departements = self::departementsDesRegions(self::codes($zones, 'region'));
-        $retenues = [];
+        // Les départements choisis d'abord, ceux des régions ensuite : une collecte partie quand les régions étaient ignorées garde
+        // ainsi le même début de plan, et son curseur désigne toujours la même étape.
+        $retenues = $desRegions = [];
         foreach ($zones as $zone) {
             if (! is_array($zone) || ! ($zone['code'] ?? null)) {
                 continue;
@@ -115,13 +124,13 @@ final class EtapesCollecte
                 $retenues[] = $zone;
             } elseif (($zone['type'] ?? null) === 'region') {
                 foreach ($departements[(string) $zone['code']] ?? [] as $code) {
-                    $retenues[] = ['type' => 'department', 'code' => $code];
+                    $desRegions[] = ['type' => 'department', 'code' => $code];
                 }
             }
         }
 
         $etapes = [];
-        foreach ($retenues as $zone) {
+        foreach ([...$retenues, ...$desRegions] as $zone) {
             foreach (array_intersect($sources, [...self::SOURCES_BACKEND, ...self::SOURCES_NODE]) as $source) {
                 $etapes[self::cle((string) $source, (string) $zone['code'])] ??= ['zone' => $zone, 'source' => (string) $source];
             }

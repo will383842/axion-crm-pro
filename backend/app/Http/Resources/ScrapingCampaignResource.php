@@ -13,12 +13,12 @@ use Illuminate\Http\Resources\Json\JsonResource;
  */
 class ScrapingCampaignResource extends JsonResource
 {
-    private bool $zonesNommees = false;
+    private bool $fiche = false;
 
-    /** Pour la fiche : le nom de chaque zone, lu dans les tables de référence (une à trois petites lectures). */
-    public function avecNomsDesZones(): static
+    /** Pour la fiche seulement (quelques petites lectures) : le nom de chaque zone, et pourquoi la collecte ne peut pas partir. */
+    public function pourLaFiche(): static
     {
-        $this->zonesNommees = true;
+        $this->fiche = true;
 
         return $this;
     }
@@ -36,7 +36,8 @@ class ScrapingCampaignResource extends JsonResource
             // Lot 3 : collecte masquée de la vue par défaut (rien n'est supprimé).
             'archived_at' => $this->archived_at,
             'sources' => $this->sources ?? [],
-            'zones' => $this->zonesNommees ? EtapesCollecte::zonesNommees($this->zones ?? []) : ($this->zones ?? []),
+            'zones' => $this->fiche ? EtapesCollecte::zonesNommees($this->zones ?? []) : ($this->zones ?? []),
+            'sans_etape' => $this->when($this->fiche, fn (): ?string => EtapesCollecte::sansEtape($this->resource)),
 
             // Budgets
             'max_companies' => $this->max_companies,

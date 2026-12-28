@@ -54,12 +54,12 @@ class StartScheduledCampaignsCommand extends Command
             ->chunkById(50, function ($campaigns) use (&$count, &$echecs) {
                 foreach ($campaigns as $campaign) {
                     // Enregistrée avant que le serveur ne refuse ces choix : elle partirait « en cours » sans jamais rien collecter.
-                    $refus = EtapesCollecte::refus($campaign->sources ?? [], $campaign->zones ?? []);
+                    $refus = EtapesCollecte::sansEtape($campaign);
                     if ($refus !== null) {
                         ScrapingCampaign::query()->whereKey($campaign->id)->where('status', 'scheduled')
                             ->update(['status' => 'failed', 'finished_at' => now()]);
                         Log::warning('campaigns:start-scheduled : collecte sans étape, non démarrée.', ['workspace_id' => (string) $campaign->workspace_id,
-                            'campaign_id' => $campaign->id, 'motif' => $refus['message']]);
+                            'campaign_id' => $campaign->id, 'motif' => $refus]);
 
                         continue;
                     }

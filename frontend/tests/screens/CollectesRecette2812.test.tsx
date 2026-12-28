@@ -158,6 +158,43 @@ describe('fiche d’une collecte', () => {
   });
 });
 
+describe('lancer et reprendre', () => {
+  // Le Rhône, choisi seul et dans sa région, ne compte qu'une fois.
+  const DEUX = /2 départements, au plus 750 entreprises/;
+  const EN_PAUSE = { ...COLLECTE, status: 'paused', paused_reason: 'manual', can_start: false, can_resume: true };
+
+  it('« Lancer » annonce le nombre de départements, pas de zones', async () => {
+    await fiche();
+    await clic('Lancer');
+    expect(fenetre().getByText(DEUX)).toBeVisible();
+  });
+
+  it.each([
+    ['fiche', <CollecteDetailPage key="d" />, '/collectes/$collecteId', '/collectes/7'],
+    ['liste', <CollectesListePage key="l" />, '/collectes', '/collectes'],
+  ])('« Reprendre » demande d’abord, avec le nombre de départements (%s)', async (_nom, ecran, path, url) => {
+    const recues = vi.fn();
+    // La liste ne donne pas les départements d'une région : ils sont lus sur la fiche.
+    const enListe = { ...EN_PAUSE, zones: EN_PAUSE.zones.map(({ type, code }) => ({ type, code })) };
+    await renderScreen(ecran, { path, url, handlers: [OWNER, getJson('/collectes', { data: [enListe], meta: META }), getJson('/collectes/7', EN_PAUSE), getJson('/collectes/7/stats', {}),
+      http.post(apiUrl('/collectes/7/resume'), () => { recues(); return HttpResponse.json(EN_PAUSE); })] });
+    await clic('Reprendre');
+    expect(fenetre().getByText('Reprendre cette collecte ?')).toBeVisible();
+    expect(await fenetre().findByText(DEUX)).toBeVisible();
+    await userEvent.click(fenetre().getByRole('button', { name: 'Laisser en pause' }));
+    expect(recues).not.toHaveBeenCalled();
+    await clic('Reprendre');
+    await userEvent.click(fenetre().getByRole('button', { name: 'Reprendre la collecte' }));
+    await waitFor(() => expect(recues).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('une collecte en échec faute d’étape dit pourquoi', async () => {
+    await fiche([getJson('/collectes/7', { ...COLLECTE, status: 'failed', can_start: false, sans_etape: 'ZZ raison' })]);
+    expect(screen.getByRole('alert')).toHaveTextContent('Rien à collecter. ZZ raison');
+  });
+});
+
 describe('assistant de collecte', () => {
   it('9 : la copie reprend tous les réglages, et laisse de côté ce qui ne se collecte pas en le disant', async () => {
     const creation = recordPost('/collectes', { id: 8 });

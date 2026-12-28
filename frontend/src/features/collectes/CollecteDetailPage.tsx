@@ -36,7 +36,7 @@ import {
   type TabItem,
 } from '@/components/ui';
 import { rechercheDeLaListe } from '@/hooks/useEtatListe';
-import { ConfirmerGeste } from './ConfirmerGeste';
+import { AmpleurCollecte, ConfirmerGeste } from './ConfirmerGeste';
 import {
   ALL_SOURCES,
   PAUSED_REASON_LABEL,
@@ -126,7 +126,7 @@ export function CollecteDetailPage() {
     onSuccess: () => { toast.success('Collecte annulée'); void qc.invalidateQueries({ queryKey: ['campaign', id] }); },
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Annulation impossible'),
   });
-  const [aConfirmer, setAConfirmer] = useState<'annuler' | 'lancer' | null>(null);
+  const [aConfirmer, setAConfirmer] = useState<'annuler' | 'lancer' | 'reprendre' | null>(null);
   const [passageOuvert, setPassageOuvert] = useState<Passage | null>(null);
   const startMutation = useMutation({
     mutationFn: async () => (await api.post<Campaign>(`/collectes/${id}/start`)).data,
@@ -257,7 +257,7 @@ export function CollecteDetailPage() {
               </Button>
             ) : null}
             {campaign.can_resume ? (
-              <Button droit="lancerCollecte" variant="primary" size="md" iconLeft={<Play className="h-4 w-4" />} loading={resumeMutation.isPending} onClick={() => resumeMutation.mutate()}>
+              <Button droit="lancerCollecte" variant="primary" size="md" iconLeft={<Play className="h-4 w-4" />} loading={resumeMutation.isPending} onClick={() => setAConfirmer('reprendre')}>
                 Reprendre
               </Button>
             ) : null}
@@ -286,12 +286,28 @@ export function CollecteDetailPage() {
         onConfirmer={() => startMutation.mutate(undefined, { onSettled: () => setAConfirmer(null) })}
         onFermer={() => setAConfirmer(null)}
       >
-        <p className="text-sm text-slate-600 dark:text-slate-300">
-          {campaign.zones.length} zone{campaign.zones.length > 1 ? 's' : ''}, au plus {campaign.max_companies.toLocaleString('fr-FR')} entreprises.
-          {campaign.status === 'scheduled' && campaign.scheduled_at ? ` Elle est prévue le ${new Date(campaign.scheduled_at).toLocaleString('fr-FR')} : confirmer la lance tout de suite.` : ''}
-        </p>
+        <AmpleurCollecte collecte={campaign} />
+        {campaign.status === 'scheduled' && campaign.scheduled_at ? (
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">Elle est prévue le {new Date(campaign.scheduled_at).toLocaleString('fr-FR')} : confirmer la lance tout de suite.</p>
+        ) : null}
+      </ConfirmerGeste>
+      <ConfirmerGeste
+        geste="reprendre"
+        ouverte={aConfirmer === 'reprendre'}
+        enCours={resumeMutation.isPending}
+        horsLigne={resumeMutation.isPaused}
+        onConfirmer={() => resumeMutation.mutate(undefined, { onSettled: () => setAConfirmer(null) })}
+        onFermer={() => setAConfirmer(null)}
+      >
+        <AmpleurCollecte collecte={campaign} />
       </ConfirmerGeste>
       <DetailPassage passage={passageOuvert} onFermer={() => setPassageOuvert(null)} />
+
+      {campaign.sans_etape && ['draft', 'scheduled', 'paused', 'failed'].includes(campaign.status) ? (
+        <p role="alert" className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200">
+          <strong>Rien à collecter.</strong> {campaign.sans_etape}
+        </p>
+      ) : null}
 
       {/* Progress bars */}
       <Card padding="md" className="mb-4">

@@ -92,6 +92,8 @@ export interface Campaign {
   name: string;
   description: string | null;
   status: CampaignStatus;
+  /** Fiche seulement : pourquoi elle ne peut pas partir (aucune étape à collecter). */
+  sans_etape?: string | null;
   sources: CampaignSource[];
   zones: CampaignZone[];
 

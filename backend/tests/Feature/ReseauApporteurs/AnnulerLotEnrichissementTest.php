@@ -532,3 +532,16 @@ it('ville vide et commune déjà affichée avant le lot : l\'annulation garde la
     $remise = B::lire($ws, 'companies', ['id' => $id]);
     expect([$remise->city, $remise->city_name])->toBe([null, 'Paris']);
 });
+
+it('ville vide remplie : la commune affichée suit, puis revient à l\'annulation', function (): void {
+    $ws = $this->ws;
+    $id = B::fiche($ws, ['city' => null, 'city_name' => 'Ancienne Commune']);
+    $lot = mc05Appliquer($ws, B::file($ws, ['candidats' => B::candidats($id), 'action_proposee' => 'mettre_a_jour'], null), $this->owner);
+    $apres = B::lire($ws, 'companies', ['id' => $id]);
+    expect([$apres->city, $apres->city_name])->toBe(['Paris', 'Paris']);
+
+    $r = mc05Annuler($ws, $lot, $this->owner);
+
+    $remise = B::lire($ws, 'companies', ['id' => $id]);
+    expect([$remise->city, $remise->city_name])->toBe([null, 'Ancienne Commune'])->and($r['laissees'])->toBe([]);
+});

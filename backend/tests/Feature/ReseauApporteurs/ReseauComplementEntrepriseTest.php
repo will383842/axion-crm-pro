@@ -609,3 +609,16 @@ test('une date d’émission à plus d’un jour dans le futur : 422, rien n’e
 
     cplAppel(cplCorps(['emis_le' => $dans(12)]))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:1_rempli_0_proposee');
 });
+
+test('ville vide, commune affichée : à l’acceptation, la proposition garde la commune remplacée', function () {
+    $id = cplEntreprise(['city' => null, 'city_name' => 'Lyon']);
+    cplAppel(cplVille('Paris'))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_1_proposee');
+    $p = DB::table('propositions_champs')->where('entite_id', $id)->first();
+    $fiche = DB::table('companies')->where('id', $id)->first();
+    $par = \App\Models\User::create(['id' => (string) Str::uuid(), 'email' => 'decideur@exemple.test', 'name' => 'Décideur', 'password_hash' => 'x', 'current_workspace_id' => cplEspace()]);
+
+    app(Propositions::class)->accepter(cplEspace(), (int) $p->id, $par, Propositions::empreinte(Propositions::ENTREPRISE, $fiche, 'city'));
+
+    expect(DB::table('propositions_champs')->where('id', $p->id)->value('valeur_remplacee'))->toBe('Lyon')
+        ->and(DB::table('companies')->where('id', $id)->value('city_name'))->toBe('Paris');
+});

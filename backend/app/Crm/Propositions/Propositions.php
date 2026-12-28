@@ -906,7 +906,7 @@ final class Propositions
                     throw new FicheModifiee('La fiche a changé depuis l’affichage : rechargez la page avant de décider.');
                 }
                 self::refuserSiOpposee($workspaceId, $entite, $fiche, $champ, (string) $p->valeur_proposee);
-                $remplacee = self::texte($fiche->{$champ} ?? null);
+                $remplacee = self::texte($fiche->{$champ} ?? null) ?? ($champ === 'city' ? self::texte($fiche->city_name ?? null) : null);
                 $origines = self::origines($fiche->field_origins ?? null);
                 $originePrecedente = isset($origines[$champ]) && is_string($origines[$champ]) ? $origines[$champ] : null;
                 $origines[$champ] = (string) $p->origine;

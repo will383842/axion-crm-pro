@@ -171,8 +171,9 @@ test('une simple opposition n’est jamais prise pour un effacement', function (
     $this->actingAs(rdeCompte('owner', $this->axion));
     $demande = rdDemande($this->axion);
     $demande->update(['type' => 'opposition']);
+    $avant = DB::table('reseau_effacements')->count(); // un essai voisin peut avoir laissé des lignes
     $this->postJson("/api/v1/rgpd/requests/{$demande->id}/process")->assertOk();
-    expect(DB::table('reseau_effacements')->count())->toBe(0)->and(rdLigne($this->id)->nom)->toBe('ZZFICTIF');
+    expect(DB::table('reseau_effacements')->count())->toBe($avant)->and(rdLigne($this->id)->nom)->toBe('ZZFICTIF');
 });
 
 test('même personne sur deux fiches, même nom : les deux noms sont vidés', function () {

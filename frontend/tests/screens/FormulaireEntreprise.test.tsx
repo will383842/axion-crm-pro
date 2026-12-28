@@ -92,7 +92,7 @@ describe('A3 — entreprise à la main', () => {
     await renderScreen(<CompanyDetailPage />, { ...fiche, handlers: [lecture, put] });
     await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }));
     await userEvent.type(screen.getByLabelText('Nom'), ' SAS');
-    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Enregistrer' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Recharger la fiche' }));
     expect(await screen.findByText('La fiche n’a pas pu être rechargée. Réessayez.')).toBeVisible();
   });

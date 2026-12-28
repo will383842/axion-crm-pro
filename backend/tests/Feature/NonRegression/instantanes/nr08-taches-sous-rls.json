@@ -11,6 +11,7 @@
     "crm:federations:trouver-sites": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "crm:flush-outbound": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "crm:insee:mise-a-jour-mensuelle": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
+    "crm:oppositions:reprendre-numeros": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "crm:public:annuaire-officiel": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "crm:sonde-cle-personne": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "crm:sonde-non-diffusibles": "jouee",

@@ -170,6 +170,16 @@
         "sauts": 1
     },
     {
+        "tache": "crm:oppositions:reprendre-numeros",
+        "horaire": "20 7 * * *",
+        "fuseau": "Europe/Paris",
+        "verrou_minutes": 30,
+        "en_arriere_plan": false,
+        "un_seul_serveur": true,
+        "conditions": 0,
+        "sauts": 1
+    },
+    {
         "tache": "crm:public:annuaire-officiel",
         "horaire": "0 15 * * *",
         "fuseau": "Europe/Paris",

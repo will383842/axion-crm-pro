@@ -375,7 +375,10 @@ function rtcDetacher(string $lot, string $etat): void
     }
     rtcAnnuler($lot);
     foreach (array_intersect(['paul', 'paul, même carnet'], test()->refs->getArrayCopy()) as $cle) {
-        expect(B::lire(test()->ws, 'reseau_enrichissements', ['subject_ref' => array_search($cle, test()->refs->getArrayCopy(), true)])->charge)->toBe('{}');
+        $ou = ['subject_ref' => array_search($cle, test()->refs->getArrayCopy(), true)];
+        // Mise de côté par l'opposition (28/12), une ligne garde son contenu : le cas « vidée » est posé ici, des lignes vides restent en base.
+        B::dans(test()->ws, fn () => DB::table('reseau_enrichissements')->where($ou)->where('statut', 'opposee')->update(['charge' => '{}', 'candidats' => '[]']));
+        expect(B::lire(test()->ws, 'reseau_enrichissements', $ou)->charge)->toBe('{}');
     }
 }
 

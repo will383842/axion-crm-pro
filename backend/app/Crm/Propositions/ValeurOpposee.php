@@ -6,6 +6,8 @@ use App\Crm\Collecte\NumeroOppose;
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Telephone\NormaliseurTelephone;
+use App\Crm\Telephone\NumerosDuChamp;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -40,6 +42,41 @@ final class ValeurOpposee
 
         return $companyId === null || $numeros === [] ? $opposes
             : array_values(array_unique([...$opposes, ...self::refusesParContacts($workspaceId, [$companyId], $numeros)]));
+    }
+
+    /**
+     * Pour une page d'écran : les clés des lignes dont le numéro, ou l'un des numéros du champ, est opposé : au registre, par un contact de
+     * l'entreprise, ou parce que l'entreprise l'est par son seul SIREN. Comme à l'acceptation. Un nombre fixe de lectures.
+     * Registre illisible (clé absente) : toutes, on ne sait pas.
+     *
+     * @param  array<string, array{entreprise: ?int, numero: string}>  $lignes
+     * @return list<string>
+     */
+    public static function lignesOpposees(string $workspaceId, array $lignes): array
+    {
+        if ($lignes === []) {
+            return [];
+        }
+        // Le champ entier aussi : illisible, il ne se sépare pas.
+        $numeros = array_map(static fn (array $l): array => array_values(array_unique([$l['numero'], ...NumerosDuChamp::separes($l['numero'])])), $lignes);
+        try {
+            $opposes = NumeroOppose::lesquels($workspaceId, array_values(array_unique(array_merge(...array_values($numeros)))));
+        } catch (QueryException $e) {
+            throw $e;
+        } catch (RuntimeException) {
+            return array_keys($lignes);
+        }
+        $entreprises = array_values(array_unique(array_filter(array_column($lignes, 'entreprise'))));
+        $refus = self::refusesParFiche($workspaceId, $entreprises);
+        // Corbeille comprise, exprès : une opposition n'expire pas.
+        $sirens = $entreprises === [] ? [] : DB::table('companies')->where('workspace_id', $workspaceId)->whereIn('id', $entreprises)->whereNotNull('siren')
+            ->whereRaw('(deleted_at IS NULL OR deleted_at IS NOT NULL)')->pluck('siren', 'id')->all();
+        $organisations = $sirens === [] ? [] : array_filter((new StatutOpposition)->pourLignes($workspaceId, array_map(static fn (string $s): array => ['email' => null, 'siren' => $s], $sirens)), static fn (array $s): bool => $s['opposee']);
+
+        return array_keys(array_filter($lignes, static fn (array $l, string $cle): bool => isset($organisations[(int) $l['entreprise']]) || array_filter(
+            $numeros[$cle],
+            static fn (string $n): bool => in_array($n, $opposes, true) || isset($refus[(int) $l['entreprise']][(string) NormaliseurTelephone::normaliser($n)]),
+        ) !== [], ARRAY_FILTER_USE_BOTH));
     }
 
     /**

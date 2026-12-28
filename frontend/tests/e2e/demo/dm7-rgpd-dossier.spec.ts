@@ -52,3 +52,20 @@ for (const width of [390, 1440]) {
     expect(await champ.inputValue()).not.toBe(premier);
   });
 }
+
+for (const width of [390, 1440]) {
+  test(`opposition traitée : la fiche entreprise qui porte encore son numéro est dite, et s’ouvre (${width} px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await ouvrirDemo(page, '/rgpd/requests', { offre: 'les-deux' });
+    const traiter = page.getByRole('row', { name: /yves\.roche@example\.test/ }).getByRole('button', { name: 'Traiter' });
+    await expect(traiter).toBeEnabled();
+    await traiter.press('Enter');
+    await page.getByRole('button', { name: 'Marquer comme traitée' }).press('Enter');
+    const avis = page.getByRole('note').filter({ hasText: '1 fiche entreprise porte encore un numéro de cette personne' });
+    await expect(avis.getByText(/Le numéro est gardé : c’est à vous de décider de le retirer/)).toBeVisible();
+    await controleAxe(page);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await avis.getByRole('link').press('Enter');
+    await expect(page).toHaveURL(/\/companies\/\d+/);
+  });
+}

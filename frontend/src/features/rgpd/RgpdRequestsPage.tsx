@@ -26,6 +26,7 @@ import { useDroits } from '@/features/origines/droits';
 import { Pagination } from '@/features/companies/components/Pagination';
 import { LiensAVerifier, LignesAVerifier, lignesDuBilan } from '@/features/contacts-a-valider/LignesAVerifier';
 import { FichesAVerifier, useFichesAVerifier } from './FichesAVerifier';
+import { LiensFichesEntreprise, NumeroSurFiches, fichesDuBilan } from './NumeroSurFiches';
 import { DossierRemis, avecDossier, leJour, lienRemis, type LienRemis } from './DossierRemis';
 import { toast } from 'sonner';
 
@@ -129,6 +130,8 @@ export function RgpdRequestsPage() {
   const [aRefaire, setARefaire] = useState<RgpdRequest | null>(null);
   /** MC-07 — ce que le dernier effacement traité laisse à vérifier. */
   const [aVerifier, setAVerifier] = useState({ total: 0, ids: [] as number[] });
+  /** Les fiches entreprise qui portent encore un numéro de la dernière personne traitée. */
+  const [surFiches, setSurFiches] = useState(fichesDuBilan(null));
 
   // Registre des oppositions : un fichier CSV (la liste de ceux à qui on n'écrit plus). Route du produit Envoi : deux par heure.
   const exportMut = useMutation({
@@ -224,6 +227,7 @@ export function RgpdRequestsPage() {
       ).data,
     onSuccess: (rendu, id) => {
       setAVerifier(rendu.request.type === 'erasure' ? lignesDuBilan(rendu.result) : { total: 0, ids: [] });
+      setSurFiches(fichesDuBilan(rendu.result));
       toast.success('Requête traitée');
       if (avecDossier(rendu.request.type)) setRemis(lienRemis(rendu.request.subject_email, rendu.result));
       fermerTraitement(id);
@@ -233,6 +237,7 @@ export function RgpdRequestsPage() {
     onError: (e, id) => {
       if ((e as { response?: { data?: { prospection_arretee?: boolean } } }).response?.data?.prospection_arretee === true) {
         toast.warning(messageApiLisible(e), { duration: 15_000 });
+        setSurFiches(fichesDuBilan((e as { response?: { data?: unknown } }).response?.data));
         fermerTraitement(id);
         void qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
         return;
@@ -310,6 +315,7 @@ export function RgpdRequestsPage() {
       </div>
 
       <div role="status" className={aVerifier.total > 0 ? 'mb-4' : undefined}><LignesAVerifier {...aVerifier} /></div>
+      <div role="status" className="mb-4 empty:mb-0"><NumeroSurFiches {...surFiches} /></div>
       {list.isRefetchError ? (
         <div role="alert" className="mb-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
           La liste n’a pas pu être relue : ce qui est affiché peut dater d’avant. <Button size="sm" variant="secondary" onClick={() => void list.refetch()}>Relire les demandes</Button>
@@ -390,6 +396,7 @@ export function RgpdRequestsPage() {
                     </p>
                   ) : null}
                   {r.type === 'erasure' ? <LiensAVerifier {...lignesDuBilan(r.metadata?.result)} /> : null}
+                  <LiensFichesEntreprise {...fichesDuBilan(r.metadata?.result)} />
                 </div>
                 <div role="cell" className="text-xs text-slate-500">
                   {new Date(r.requested_at).toLocaleString('fr-FR')}

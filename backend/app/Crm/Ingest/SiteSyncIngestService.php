@@ -3,10 +3,13 @@
 namespace App\Crm\Ingest;
 
 use App\Crm\Joignabilite\RecalculCible;
+use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Referentiels\Classement;
 use App\Crm\Relations\PromotionRelation;
 use App\Crm\Rgpd\MiseAEcart;
+use App\Crm\Rgpd\PreuveNumeros;
 use App\Crm\Taxonomy;
+use App\Jobs\FermerNumerosJob;
 use App\Support\WorkspaceContext;
 use Database\Seeders\GovernedTagsSeeder;
 use Illuminate\Support\Facades\DB;
@@ -92,10 +95,33 @@ final class SiteSyncIngestService
 
         $workspaceId = $this->resolveWorkspaceId($universe);
 
-        return WorkspaceContext::run(
-            $workspaceId,
-            fn (): IngestOutcome => DB::transaction(fn (): IngestOutcome => $this->apply($event, $universe, $workspaceId)),
-        );
+        $opposee = $this->adresseOpposee($event, $universe);
+        $opposee === null || EmpreinteTelephone::exigerCle(); // absente, aucun numéro ne se fermerait : l'erreur remonte, rien n'est écrit, le site renverra
+
+        [$resultat, $trace] = WorkspaceContext::run($workspaceId, fn (): array => DB::transaction(fn (): array => [
+            $this->apply($event, $universe, $workspaceId),
+            $opposee === null ? null : PreuveNumeros::demander($workspaceId, $event), // tâche perdue par la file : la reprise quotidienne le verra
+        ]));
+        // L'adresse est opposée et validée. Ses numéros se ferment dans une tâche : leur recherche est trop longue pour la réponse. Un message déjà reçu la
+        // redemande aussi : si la file ne l'a pas prise, l'erreur remonte, le site renvoie, et rien n'est perdu.
+        if ($opposee !== null && $trace !== null) {
+            dispatch((new FermerNumerosJob($opposee))->pourEspace($workspaceId)->pourTrace($trace));
+        }
+
+        return $resultat;
+    }
+
+    /**
+     * L'adresse d'une opposition GÉNÉRALE (art. 21) : elle ferme aussi les numéros de la personne. Null pour tout le reste : la portée « vivier » ou
+     * « réseau », et le désabonnement de la seule lettre, même interrupteur « personnes » fermé.
+     */
+    private function adresseOpposee(SiteSyncEvent $event, string $universe): ?string
+    {
+        $generale = $this->personnes->prendEnCharge($event)
+            ? $event->contenusAccords?->oppose() === true
+            : $this->isOppositionEvent($event) && $this->oppositionScope($event, $universe) === 'business' && ! PersonnesIngestService::estDesabonnementLettre($event);
+
+        return $generale ? $event->email() : null;
     }
 
     /**

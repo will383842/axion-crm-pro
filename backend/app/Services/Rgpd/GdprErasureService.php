@@ -46,14 +46,14 @@ class GdprErasureService
      * Traitement d'une demande d'effacement (bouton « traiter ») : MISE À
      * L'ÉCART réversible, aucune donnée détruite. Aucune preuve différée n'est
      * due : rien n'est supprimé, il n'y a pas de résidu à rechercher.
-     * `personnels` (numéros en clair) n'est jamais archivé ni rendu.
+     * `personnels` et `telephones` (numéros en clair) ne sont jamais archivés ni rendus.
      *
      * STOP-T4-CRM : `$signalement` (['motif' => …, 'canal' => …]) demande d'envoyer l'opposition au site
      * (`consent_optout`, les deux portées) DANS cette transaction. `$demandeDuSite` vrai (demande créée par
      * le site) : source `gdpr_erasure_demande_site`, hors liste blanche, donc RIEN n'est émis (anti-boucle).
      *
      * @param  ?array{motif: string, canal: string}  $signalement
-     * @return array{deleted: array<string,int>, opt_out_added: bool, verification: string, personnels: list<string>, a_verifier: array<string, list<int>>} `a_verifier` : par espace, les transmissions qu'un humain doit regarder
+     * @return array{deleted: array<string,int>, opt_out_added: bool, verification: string, personnels: list<string>, telephones: list<string>, a_verifier: array<string, list<int>>} `a_verifier` : par espace, les transmissions qu'un humain doit regarder
      */
     public function erase(
         string $subjectEmail,
@@ -263,7 +263,7 @@ class GdprErasureService
             // tables entières. Le journal ne porte JAMAIS l'adresse en clair.
             Log::info('GDPR erasure request executed as masking (nothing deleted)', ['email_hash' => hash('sha256', $email), 'deleted' => $deleted]);
 
-            return ['deleted' => $deleted, 'opt_out_added' => true, 'verification' => 'aucune', 'personnels' => $personnels,
+            return ['deleted' => $deleted, 'opt_out_added' => true, 'verification' => 'aucune', 'personnels' => $personnels, 'telephones' => $telephones,
                 'a_verifier' => array_map(static fn (array $r): array => $r['a_verifier_ids'], $relevesTransmis)];
         }));
     }
@@ -276,7 +276,7 @@ class GdprErasureService
      * Contacts transmis par les apporteurs : une fiche peut n'être reliée à cette adresse que par une transmission (l'adresse a rebondi, ou un humain l'a
      * corrigée). Elle refuse les appels elle aussi, et ses autres adresses, si personne d'autre ne les porte, sont opposées.
      *
-     * @return array{adresses_liees: int, transmissions_a_verifier: int} nombres seulement : ses autres adresses, opposées ici ; transmissions qu'un humain doit regarder
+     * @return array{adresses_liees: int, transmissions_a_verifier: int, telephones: list<string>} ses autres adresses, opposées ici ; transmissions qu'un humain doit regarder ; ses numéros en clair, jamais archivés ni rendus
      */
     public function opposerAuTelephone(string $email, string $source, string $reason, FichesVues $vues = new FichesVues, TransmissionsDuDemandeur $transmissions = new TransmissionsDuDemandeur(opposition: true)): array
     {
@@ -329,7 +329,22 @@ class GdprErasureService
             Log::warning('rgpd.transmissions_a_verifier', ['transmissions' => $aVerifier, 'motif' => $reason]);
         }
 
-        return ['adresses_liees' => count($adresses), 'transmissions_a_verifier' => $aVerifier];
+        // Deux personnes étaient connues à cette adresse et une transmission y a disparu : celle qui reste est peut-être à l'autre. Un humain la verra.
+        $traces['autre_nom'] || $transmissions->mettreDeCote();
+
+        return ['adresses_liees' => count($adresses), 'transmissions_a_verifier' => $aVerifier, 'telephones' => $telephones];
+    }
+
+    /**
+     * Opposition GÉNÉRALE reçue du site, son adresse déjà inscrite : {@see self::opposerAuTelephone()}, avec la source « demande du site », donc rien ne repart
+     * vers lui. Rejouable, et rejoué ici si la base l'annule pour un interblocage. Aucun opérateur ne regarde : ce qui reste à vérifier est compté au journal.
+     */
+    public function opposerDepuisLeSite(string $email): void
+    {
+        [$vues, $transmissions] = [new FichesVues, new TransmissionsDuDemandeur(opposition: true)];
+        VerrousContacts::rejouer(fn () => DB::transaction(function () use ($email, $vues, $transmissions): void {
+            $this->opposerAuTelephone($email, OppositionSortante::SOURCE_DEMANDE_SITE, 'gdpr_art21', $vues, $transmissions);
+        }));
     }
 
     /**

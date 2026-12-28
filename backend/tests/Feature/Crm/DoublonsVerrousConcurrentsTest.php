@@ -13,6 +13,8 @@ use App\Crm\Doublons\Rapprochement;
 use App\Crm\Doublons\RefusFusion;
 use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Identite\CleDePersonne;
+use App\Crm\Ingest\SiteSyncEvent;
+use App\Crm\Ingest\SiteSyncIngestService;
 use App\Crm\Rgpd\SiteGdprService;
 use App\Services\Audit\AuditHashChain;
 use App\Support\WorkspaceContext;
@@ -275,14 +277,40 @@ test('une autre écriture de contacts PENDANT une fusion : les deux passent, san
             default => $marques("metadata ->> 'telephone_ecarte_le' IS NOT NULL"),
         })->toBe($geste === 'verifier-emails' ? [$ids[2]] : match ($geste) {
             'console-effacement' => [$ids[2]], // l'adresse seule : la console ne connaît pas la clé du site
-            'console-opposition' => [$ids[0]], // un autre nom à la même adresse : une autre personne, jamais marquée
+            'console-opposition', 'site-opposition' => [$ids[0]], // un autre nom à la même adresse : une autre personne, jamais marquée
             default => [$ids[0], $ids[2]],
         })
         ->and(DB::table('personnes')->where('contact_id', $ids[0])->whereNotNull('opposition_at')->exists())->toBe(in_array($geste, ['effacer', 'console-effacement'], true));
 })->with([
     'correction à la main' => 'corriger', 'ajout qui complète une fiche' => 'completer',
-    'opposition reçue du site' => 'effacer', 'effacement depuis la console' => 'console-effacement', 'opposition depuis la console' => 'console-opposition', 'vérification des adresses' => 'verifier-emails',
+    'demande d’effacement reçue du site' => 'effacer', 'opposition générale reçue du site' => 'site-opposition', 'effacement depuis la console' => 'console-effacement', 'opposition depuis la console' => 'console-opposition', 'vérification des adresses' => 'verifier-emails',
 ]);
+
+test('opposition générale reçue du site : la fermeture des numéros, annulée par un interblocage, est rejouée entière, ni perdue ni doublée', function () {
+    config(['crm.ingest.business_workspace' => DB::table('workspaces')->where('id', $this->ws)->value('slug'), 'crm.person_key.secret' => 'secret-fictif-de-test']);
+    $numero = '+33700000011';
+    $fiche = F::contact($this->ws, F::sansSiren($this->ws, 'ZZ Verrou A'), 'Zoe', 'ZZVERROU', ['email' => DVC_ADRESSE, 'phone' => $numero]);
+    $pannes = 0;
+    DB::connection()->beforeExecuting(function (string $sql) use (&$pannes): void {
+        if ($pannes === 0 && str_contains($sql, 'insert into "opt_out"') && DB::table('opt_out')->where('email_hash', hash('sha256', DVC_ADRESSE))->exists()) {
+            $pannes++;
+            $e = new PDOException('SQLSTATE[40P01]: Deadlock detected: 7 ERROR:  deadlock detected');
+            (new ReflectionProperty(Exception::class, 'code'))->setValue($e, '40P01');
+            throw new QueryException('pgsql', $sql, [], $e);
+        }
+    });
+    try {
+        app(SiteSyncIngestService::class)->ingest(SiteSyncEvent::fromArray(['schema_version' => 1, 'event_id' => 'zz-verrou-rejeu', 'event_type' => 'newsletter_optout', 'occurred_at' => now()->toAtomString(),
+            'subject_ref' => 'site:email_opposition:zz', 'person' => ['person_key' => CleDePersonne::pour(DVC_ADRESSE), 'email' => DVC_ADRESSE]]));
+        expect($pannes)->toBe(1)
+            ->and(DB::table('opt_out')->where('email_hash', hash('sha256', DVC_ADRESSE))->count())->toBe(1)
+            ->and(DB::table('opt_out')->where('phone', $numero)->orderBy('scope')->pluck('scope')->all())->toBe(['business', 'vivier'])
+            ->and(DB::table('activities')->where('workspace_id', $this->ws)->count())->toBe(1)
+            ->and((string) DB::table('contacts')->where('id', $fiche)->value('metadata'))->toContain('telephone_ecarte_le');
+    } finally {
+        DB::table('opt_out')->where('phone', $numero)->delete();
+    }
+});
 
 /** L'opposition est arrivée et enregistrée : X est au registre (d'un univers pour le site seul ici, des deux pour la console), avec une demande. */
 function dvcOppositionEnregistree(string $ws): array

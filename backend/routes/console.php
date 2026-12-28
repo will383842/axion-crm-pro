@@ -5,6 +5,7 @@ use App\Console\Commands\CanauxRequetesVuesNettoyer;
 use App\Console\Commands\CoverageRefreshMatrix;
 use App\Console\Commands\CrmFederationsTrouverSites;
 use App\Console\Commands\CrmInseeMiseAJourMensuelle;
+use App\Console\Commands\CrmOppositionsReprendreNumeros;
 use App\Console\Commands\CrmPublicAnnuaireOfficiel;
 use App\Console\Commands\CrmSondeCleDePersonne;
 use App\Console\Commands\CrmSondeNonDiffusibles;
@@ -241,6 +242,15 @@ Schedule::command(EnvoiRejouerCommandes::SIGNATURE_PLANIFIEE)->everyFiveMinutes(
 // Relecture R7 (PR #255) : un effacement dont la preuve différée n'a pas
 // conclu en 24 h est SIGNALÉ (journal `error`), pas seulement affiché.
 Schedule::command(RgpdVerificationsEnAttente::SIGNATURE_PLANIFIEE)->dailyAt('07:10')->withoutOverlapping(30)->onOneServer();
+
+// Oppositions générales reçues du site dont rien ne prouve que les numéros ont été fermés (tâche perdue par la file) : relancées, par lot borné.
+// 07:20 à Paris, soit 05:20 ou 06:20 UTC : loin de la fenêtre 02:30-03:20 UTC. Ne supprime rien.
+Schedule::command(CrmOppositionsReprendreNumeros::SIGNATURE_PLANIFIEE)
+    ->dailyAt('07:20')
+    ->withoutOverlapping(30)
+    ->onOneServer()
+    ->onFailure(static fn () => Log::critical('crm:oppositions:reprendre-numeros en échec : des numéros opposés sont peut-être encore ouverts, voir la ligne précédente du journal.'));
+
 Schedule::command('anomaly:detect')->everyFifteenMinutes();
 Schedule::command('signals:nightly-scan')->dailyAt('02:00');
 

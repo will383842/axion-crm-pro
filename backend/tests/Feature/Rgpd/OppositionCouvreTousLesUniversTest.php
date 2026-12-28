@@ -349,6 +349,8 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
     // Filet modifié : pourquoi — effacée puis opposée (#1255, 2026-12-26) : +1. `Crm\Rgpd\MiseAEcart` LIT `opt_out` en portée `business`, par empreinte, pour
     // savoir si une adresse n'y est que par un effacement ; il AJOUTE alors une ligne qui dit le refus. L'effacement pose `business`, donc y est vu.
     // Il n'efface ni ne modifie aucune ligne de cette table, et ne lit pas le vivier.
+    // Filet modifié : pourquoi — reprise des numéros (suite de #1366, 2026-12-28) : +1. `Crm\Rgpd\PreuveNumeros` LIT `opt_out` en portée `business`, par
+    // empreinte, pour ne relancer que ce qui est encore opposé. L'effacement pose `business`, donc y est vu. Lecture seule.
     expect($fichiers)->toBe([
         'app/Console/Commands/CrmEmailsVerifier.php',
         'app/Console/Commands/CrmOutboundRattraper.php',
@@ -371,6 +373,7 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
         'app/Crm/Personnes/Abonnements.php',
         'app/Crm/Presse/LienJournalisteContact.php',
         'app/Crm/Rgpd/MiseAEcart.php',
+        'app/Crm/Rgpd/PreuveNumeros.php',
         'app/Crm/Rgpd/SiteGdprService.php',
         'app/Crm/Scraping/ScrapedRecordIngestService.php',
         'app/Envoi/Conformite/RegistreOppositionManuel.php',

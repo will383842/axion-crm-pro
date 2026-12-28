@@ -275,6 +275,8 @@ function mc8pVider(string ...$cles): void
         $ref = array_search($cle, test()->refs->getArrayCopy(), true);
         $carnet = (string) DB::table('reseau_enrichissements')->where('subject_ref', $ref)->selectRaw("charge ->> 'carnet_ref' AS c")->value('c');
         mc8pDans(fn () => app(ReseauEnrichissementIngest::class)->ecarterCarnet(test()->espace, $carnet));
+        // Mise de côté par l'opposition (28/12), une ligne garde son contenu : le cas « vidée » est posé ici, des lignes vides restent en base.
+        mc8pDans(fn () => DB::table('reseau_enrichissements')->where('subject_ref', $ref)->where('statut', 'opposee')->update(['charge' => '{}', 'candidats' => '[]']));
         expect(DB::table('reseau_enrichissements')->where('subject_ref', $ref)->value('charge'))->toBe('{}');
     }
 }

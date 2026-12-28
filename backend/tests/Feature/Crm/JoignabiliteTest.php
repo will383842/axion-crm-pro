@@ -478,3 +478,21 @@ test('R4 — le calcul relit ses donnees sous verrou, DANS la transaction du lot
     expect(array_filter($journal, static fn (array $e): bool => str_contains($e['sql'], 'for update')))->toBe([])
         ->and($journal)->not->toBe([]);
 });
+
+test('SIGTERM pendant la pause entre deux lots : aucun lot de plus, la reprise est annoncée', function () {
+    jgJeu($this->espace);
+    pcntl_async_signals(true);
+    $avant = pcntl_signal_get_handler(SIGTERM);
+    pcntl_signal(SIGTERM, static function (): void {});
+    Sleep::fake();
+    Sleep::whenFakingSleep(static fn () => posix_kill(posix_getpid(), SIGTERM));
+
+    try {
+        $r = jgCalculer($this->slug, ['--lot' => '1', '--pause-ms' => '10']);
+    } finally {
+        pcntl_signal(SIGTERM, $avant);
+    }
+
+    expect($r['code'])->toBe(0)->and($r['sortie'])->toContain('lot 1 :')->not->toContain('lot 2 :')
+        ->and($r['sortie'])->toContain('Arrêt demandé. Reprendre avec : --depuis-id=');
+});

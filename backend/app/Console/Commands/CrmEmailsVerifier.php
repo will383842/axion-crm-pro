@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ArretSurSignal;
 use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Emails\CacheDomaines;
@@ -21,6 +22,7 @@ use Illuminate\Console\Command;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 use InvalidArgumentException;
 use stdClass;
 use Throwable;
@@ -76,6 +78,7 @@ use Throwable;
  */
 class CrmEmailsVerifier extends Command
 {
+    use ArretSurSignal;
     use JournaliseLaCommande;
 
     protected $signature = 'crm:emails:verifier
@@ -227,6 +230,7 @@ class CrmEmailsVerifier extends Command
         $erreur = null;
         $auditFinEchoue = null;
         $lots = 0;
+        $this->ecouterArret();
         try {
             WorkspaceContext::run($workspaceId, function () use ($workspaceId, $sources, $lot, $maxLots, $pauseMs, $audit, $operateur, &$enCours, &$dernier, &$termine, &$erreur, &$lots): void {
                 foreach ($sources as $rang => $src) {
@@ -289,11 +293,14 @@ class CrmEmailsVerifier extends Command
                         ));
                         Log::info('crm:emails:verifier lot', ['a_blanc' => $this->dryRun, 'source' => $src, 'ids' => [$bas, $haut]]);
 
-                        if ($maxLots > 0 && $lots >= $maxLots) {
+                        if ($this->arretDemande || ($maxLots > 0 && $lots >= $maxLots)) {
                             return;
                         }
                         if ($pauseMs > 0) {
-                            usleep($pauseMs * 1000);
+                            Sleep::usleep($pauseMs * 1000);
+                            if ($this->arretDemande) {
+                                return;
+                            }
                         }
                     }
                 }
@@ -304,6 +311,7 @@ class CrmEmailsVerifier extends Command
 
             throw $e;
         } finally {
+            $this->rendreSignaux();
             if (! $this->dryRun) {
                 try {
                     $this->auditer($audit, $workspaceId, $operateur, 'VERIFICATION_EMAILS_FIN', $erreur === null ? 200 : 500, [

@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ArretSurSignal;
 use App\Console\Concerns\RefuseUneSuppressionMassive;
 use App\Crm\Doublons\AdressesPartagees;
 use App\Crm\Doublons\FusionFiches;
@@ -14,6 +15,7 @@ use Illuminate\Console\Command;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 use stdClass;
 use Throwable;
 
@@ -62,6 +64,7 @@ use Throwable;
  */
 class CrmDoublonsDetecter extends Command
 {
+    use ArretSurSignal;
     use RefuseUneSuppressionMassive;
 
     protected $signature = 'crm:doublons:detecter
@@ -124,6 +127,7 @@ class CrmDoublonsDetecter extends Command
         $dernier = $depuis;
         $termine = false;
         $erreur = null;
+        $this->ecouterArret();
         try {
             WorkspaceContext::run($ws, function () use ($ws, $dryRun, $lot, $depuis, $maxLots, $pauseMs, &$debut, &$dernier, &$termine, &$erreur): void {
                 $horloge = DB::selectOne('SELECT clock_timestamp()::text AS t');
@@ -184,11 +188,14 @@ class CrmDoublonsDetecter extends Command
                     $this->compteurs['fiches_lues'] += count($fiches);
                     $this->line(sprintf('  lot %d : %d fiches, ids %d à %d', $lots, count($fiches), $bas, $haut));
 
-                    if ($maxLots > 0 && $lots >= $maxLots) {
+                    if ($this->arretDemande || ($maxLots > 0 && $lots >= $maxLots)) {
                         return;
                     }
                     if ($pauseMs > 0) {
-                        usleep($pauseMs * 1000);
+                        Sleep::usleep($pauseMs * 1000);
+                        if ($this->arretDemande) {
+                            return;
+                        }
                     }
                 }
             });
@@ -218,6 +225,7 @@ class CrmDoublonsDetecter extends Command
                 });
             }
         } finally {
+            $this->rendreSignaux();
             if (! $dryRun) {
                 try {
                     $this->auditer($audit, $ws, $operateur, 'DETECTION_DOUBLONS_FIN', $erreur === null ? 200 : 500, [

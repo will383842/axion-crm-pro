@@ -15,6 +15,7 @@ use App\Crm\Emails\Dns\ResultatDns;
 use App\Services\Audit\AuditHashChain;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Tests\Support\EspaceValide;
 use Tests\Support\ResolveurDnsSimule;
@@ -142,4 +143,23 @@ test('une verification INTERROMPUE garde ses lots valides, dit ou reprendre, et 
         ->and(DB::table('contacts')->where('workspace_id', $this->espace)->where('email_status', 'valid')->count())->toBe(10)
         // Rien n'est refait : seuls les quatre derniers domaines sont demandés.
         ->and($reprise->demandes)->toBe(['zz-lots-d-7.example', 'zz-lots-d-8.example', 'zz-lots-d-9.example', 'zz-lots-d-10.example']);
+});
+
+test('SIGTERM pendant la pause : la vérification s arrête là et dit où reprendre', function () {
+    vemlContacts($this, 's', 4);
+    app()->instance(ResolveurDns::class, new ResolveurDnsSimule([], ResultatDns::MX));
+    pcntl_async_signals(true);
+    $avant = pcntl_signal_get_handler(SIGTERM);
+    pcntl_signal(SIGTERM, static function (): void {});
+    Sleep::fake();
+    Sleep::whenFakingSleep(static fn () => posix_kill(posix_getpid(), SIGTERM));
+
+    try {
+        $r = vemlVerifier(['--lot' => '2', '--pause-ms' => '10']);
+    } finally {
+        pcntl_signal(SIGTERM, $avant);
+    }
+
+    expect($r['code'])->toBe(0)->and($r['sortie'])->toContain('lot 1 :')->not->toContain('lot 2 :')
+        ->and($r['sortie'])->toContain('Reprendre avec : --source=contacts --depuis-id=');
 });

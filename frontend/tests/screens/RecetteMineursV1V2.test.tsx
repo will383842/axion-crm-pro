@@ -1,9 +1,8 @@
 /** Recette V1-V2, défauts mineurs m1, m2, m4 à m9. Fixtures FICTIVES (dépôt public). */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import { SegmentContactsCarte } from '@/features/audiences/SegmentContactsCarte';
 import { CollecteAssistantPage } from '@/features/collectes/CollecteAssistantPage';
 import { JournalPage } from '@/features/crm-console/journal/JournalPage';
 import { MediaListPage } from '@/features/media/MediaListPage';
@@ -27,22 +26,6 @@ describe('m1, m4, m8 : double clic', () => {
     const seconde = cle({ nom: 'A' });
     result.current.terminer();
     expect(cle({ nom: 'A' })).not.toBe(seconde);
-  });
-
-  it('segment de contacts : deux clics partent avec la même clé', async () => {
-    const cles: (string | null)[] = [];
-    await renderScreen(<SegmentContactsCarte />, { path: '/audiences/nouvelle', handlers: [
-      http.post(apiUrl('/prospects-segments/apercu'), () => HttpResponse.json({ data: { canal: 'email', compte: 3, exclus: 0, correspondants: 3, partiel: false, prepare: false, appels_plus_tard: false } })),
-      http.post(apiUrl('/prospects-segments'), ({ request }) => { cles.push(request.headers.get('Idempotency-Key')); return HttpResponse.json({ data: { id: 's1' } }, { status: 201 }); }),
-    ] });
-    await userEvent.type(screen.getByLabelText('Nom du segment'), 'Essai');
-    await userEvent.click(screen.getByRole('button', { name: 'Aperçu' }));
-    const creer = screen.getByRole('button', { name: 'Créer le segment de contacts' });
-    await waitFor(() => expect(creer).toBeEnabled());
-    act(() => { fireEvent.click(creer); fireEvent.click(creer); });
-    await waitFor(() => expect(cles).toHaveLength(2));
-    expect(cles[0]).toBeTruthy();
-    expect(cles[1]).toBe(cles[0]);
   });
 });
 

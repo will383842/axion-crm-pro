@@ -15,7 +15,7 @@ class ScrapingCampaignResource extends JsonResource
 {
     private bool $fiche = false;
 
-    /** Pour la fiche seulement (quelques petites lectures) : le nom de chaque zone, et pourquoi la collecte ne peut pas partir. */
+    /** Pour la fiche seulement (quelques petites lectures) : le nom de chaque zone. */
     public function pourLaFiche(): static
     {
         $this->fiche = true;
@@ -37,7 +37,7 @@ class ScrapingCampaignResource extends JsonResource
             'archived_at' => $this->archived_at,
             'sources' => $this->sources ?? [],
             'zones' => $this->fiche ? EtapesCollecte::zonesNommees($this->zones ?? []) : ($this->zones ?? []),
-            'sans_etape' => $this->when($this->fiche, fn (): ?string => EtapesCollecte::sansEtape($this->resource)),
+            'sans_etape' => EtapesCollecte::raisonAttendue($this->resource),
 
             // Budgets
             'max_companies' => $this->max_companies,

@@ -468,7 +468,7 @@ export function FederationDetailPage() {
                   <select
                     value={form.partenariat}
                     onChange={(ev) => setForm({ ...form, partenariat: ev.target.value })}
-                    className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm"
+                    className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-base md:text-sm"
                   >
                     {PARTENARIATS.map((o) => (
                       <option key={o.value} value={o.value}>
@@ -483,7 +483,7 @@ export function FederationDetailPage() {
                     type="date"
                     value={form.partenariat_relance_at ?? ""}
                     onChange={(ev) => setForm({ ...form, partenariat_relance_at: ev.target.value || null })}
-                    className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+                    className="rounded-md border border-slate-300 px-2 py-1.5 text-base md:text-sm"
                   />
                 </label>
                 {f?.partenariat_note_masquee ? (
@@ -496,7 +496,7 @@ export function FederationDetailPage() {
                       onChange={(ev) => setForm({ ...form, partenariat_note: ev.target.value || null })}
                       rows={4}
                       maxLength={5000}
-                      className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+                      className="rounded-md border border-slate-300 px-2 py-1.5 text-base md:text-sm"
                     />
                     <AvisCoordonnees texte={form.partenariat_note} />
                   </label>

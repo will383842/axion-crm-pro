@@ -219,8 +219,7 @@ export interface CollecteDemo extends Campaign {
   passages: Array<{ id: number; source: string; status: string; started_at: string | null; finished_at: string | null; error: string | null }>;
 }
 
-const NOM_SOURCE: Record<string, string> = { insee: 'INSEE Sirene', france_travail: 'France Travail', annuaire: 'Annuaire entreprises', ban: 'BAN géocodage', bodacc: 'BODACC' };
-export const nomDeSource = (s: string): string => NOM_SOURCE[s] ?? s;
+export { nomDeSource } from '@/features/collectes/sources';
 
 interface Gabarit {
   nom: string;

@@ -14,7 +14,6 @@ import { demoDb } from '@/demo/base';
 import { handlers as demo } from '@/demo/handlers';
 import { AudienceBuilderPage } from '@/features/audiences/AudienceBuilderPage';
 import { AudienceDetailPage } from '@/features/audiences/AudienceDetailPage';
-import { SegmentContactsCarte } from '@/features/audiences/SegmentContactsCarte';
 import { PassagesPage } from '@/features/collecte/PassagesPage';
 import { SiteDetailPage } from '@/features/collecte/sites/SiteDetailPage';
 import { CollecteAssistantPage } from '@/features/collectes/CollecteAssistantPage';
@@ -191,25 +190,6 @@ describe('6. liste des passages', () => {
 });
 
 describe('7. ce qui est tapé pendant l’envoi n’est pas enregistré', () => {
-  it('segment de contacts', async () => {
-    const envoi = retenue();
-    let recu = false;
-    const { router } = await monter(<SegmentContactsCarte />, '/', '/', [
-      http.post(apiUrl('/prospects-segments/apercu'), () => HttpResponse.json({ data: { canal: 'email', compte: 3, exclus: 0, correspondants: 3, partiel: false, prepare: false, appels_plus_tard: false } })),
-      http.post(apiUrl('/prospects-segments'), async () => { await envoi.attente; recu = true; return HttpResponse.json({ data: { id: 'x' } }); }),
-    ]);
-    await userEvent.type(await screen.findByLabelText('Nom du segment'), 'ZZ');
-    await clic('Aperçu');
-    await waitFor(() => { expect(screen.getByRole('button', { name: 'Créer le segment de contacts' })).toBeEnabled(); });
-    await clic('Créer le segment de contacts');
-    await userEvent.type(screen.getByLabelText('Nom du segment'), ' bis');
-    envoi.liberer();
-    await waitFor(() => { expect(recu).toBe(true); });
-    await new Promise((ok) => setTimeout(ok, 50));
-    void partir(router);
-    await waitFor(() => { expect(question).toHaveBeenCalledExactlyOnceWith(ABANDONNER); });
-  });
-
   it('adresses de la réparation avec Claude', async () => {
     const envoi = retenue();
     const { router } = await monter(<SiteDetailPage />, '/collecte/sites/$siteId', '/collecte/sites/s1', [

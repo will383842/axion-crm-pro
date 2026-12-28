@@ -106,6 +106,8 @@ class AffairesController extends ConsoleController
 
         $d = $request->validate([
             'etape' => ['required', 'string', Rule::in(Affaires::ETAPES)],
+            // « Annuler » : l'étape où l'écran croit trouver l'affaire. Déplacée depuis, elle ne bouge pas.
+            'etape_attendue' => ['nullable', 'string', Rule::in(Affaires::ETAPES)],
             'raison_perte' => [
                 Rule::requiredIf(fn () => $request->input('etape') === 'perdu'),
                 Rule::prohibitedIf(fn () => $request->input('etape') !== 'perdu'),
@@ -115,16 +117,20 @@ class AffairesController extends ConsoleController
         $ws = $this->businessWorkspace($request);
         $moi = (string) $this->currentUser($request)->getKey();
 
-        $affaire = WorkspaceContext::run($ws, fn (): ?array => Affaires::deplacer(
+        $affaire = WorkspaceContext::run($ws, fn (): array|false|null => Affaires::deplacer(
             $ws,
             $moi,
             $id,
             (string) $d['etape'],
             $d['raison_perte'] ?? null,
             CarbonImmutable::now('UTC'),
+            $d['etape_attendue'] ?? null,
         ));
         if ($affaire === null) {
             abort(404, 'Affaire introuvable.');
+        }
+        if ($affaire === false) {
+            return $this->ok(['error' => 'etape_changee', 'message' => 'Cette affaire a changé d’étape depuis : elle n’a pas été déplacée.'], 409);
         }
 
         return $this->ok($affaire);

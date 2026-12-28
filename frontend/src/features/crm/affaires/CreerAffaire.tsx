@@ -10,13 +10,13 @@ import { Button, Card, CardEyebrow, CardHeader, CardTitle, Input, Modal, useFerm
 import { useUneFois } from '@/hooks/useUneFois';
 import { ChoixEntreprise, type EntrepriseChoisie } from '@/features/crm-console/ChoixEntreprise';
 import { api } from '@/lib/api';
-import { CLE_AFFAIRES, messageRefus, nombreSaisi } from './api';
+import { CLE_AFFAIRES, erreursDeSaisie, messageRefus, nombreSaisi } from './api';
 
 const VIDE = { titre: '', montant: '', chance: '', signature: '' };
 export const CHAMPS = [
   { cle: 'titre', label: 'Intitulé', props: { maxLength: 300 } },
-  { cle: 'montant', label: 'Montant estimé (€)', props: { type: 'number', min: 0, step: '0.01' } },
-  { cle: 'chance', label: 'Chance de réussite (%)', props: { type: 'number', min: 0, max: 100 } },
+  { cle: 'montant', label: 'Montant estimé (€)', props: { inputMode: 'decimal', maxLength: 20 } },
+  { cle: 'chance', label: 'Chance de réussite (%)', props: { inputMode: 'numeric', maxLength: 5 } },
   { cle: 'signature', label: 'Signature prévue le', props: { type: 'date' } },
 ] as const;
 
@@ -27,6 +27,10 @@ export function FenetreCreerAffaire({ entreprise, onFermer }: { entreprise?: { i
   const [choisie, setChoisie] = useState<EntrepriseChoisie | null>(null);
   const entrepriseId = entreprise?.id ?? choisie?.id;
   const uneFois = useUneFois();
+  // Une date à moitié tapée vaut « vide » pour le navigateur : elle ne doit pas partir comme telle.
+  const [dateIllisible, setDateIllisible] = useState(false);
+  const dateLue = (e: { target: HTMLInputElement }) => { setDateIllisible(e.target.validity.badInput); };
+  const erreurs: Partial<typeof VIDE> = { ...erreursDeSaisie(saisie), ...(dateIllisible ? { signature: 'Date incomplète.' } : {}) };
   const creer = useMutation({
     mutationFn: async () => {
       await api.post('/crm/affaires', {
@@ -50,7 +54,7 @@ export function FenetreCreerAffaire({ entreprise, onFermer }: { entreprise?: { i
       footer={
         <>
           <Button variant="secondary" onClick={retenue.fermer}>Annuler</Button>
-          <Button variant="primary" loading={creer.isPending} disabled={entrepriseId === undefined} onClick={() => uneFois.lancer(() => creer.mutate())}>Créer l’affaire</Button>
+          <Button variant="primary" loading={creer.isPending} disabled={entrepriseId === undefined || Object.keys(erreurs).length > 0} onClick={() => uneFois.lancer(() => creer.mutate())}>Créer l’affaire</Button>
         </>
       }
     >
@@ -59,7 +63,8 @@ export function FenetreCreerAffaire({ entreprise, onFermer }: { entreprise?: { i
         {CHAMPS.map(({ cle, label, props }) => (
           <label key={cle} className="flex flex-col gap-1 text-sm font-medium text-slate-700">
             {label}
-            <Input {...props} value={saisie[cle]} onChange={(e) => setSaisie({ ...saisie, [cle]: e.target.value })} />
+            <Input {...props} value={saisie[cle]} invalid={erreurs[cle] !== undefined} onChange={(e) => { setSaisie({ ...saisie, [cle]: e.target.value }); if (cle === 'signature') dateLue(e); }} onBlur={cle === 'signature' ? dateLue : undefined} />
+            {erreurs[cle] ? <span role="alert" className="text-sm font-normal text-rose-700">{erreurs[cle]}</span> : null}
           </label>
         ))}
       </fieldset>

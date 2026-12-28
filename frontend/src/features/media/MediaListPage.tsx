@@ -338,7 +338,7 @@ export function MediaListPage() {
             value={filter.department_code}
             onChange={(e) => setFilterAndReset({ department_code: e.target.value.toUpperCase().slice(0, 3) })}
             placeholder="ex. 75"
-            className="h-9 w-24 rounded-lg bg-white px-3 font-mono text-xs text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:ring-2 focus:ring-slate-300 focus:outline-none dark:bg-slate-900 dark:text-white dark:ring-slate-700 dark:focus:ring-slate-600"
+            className="h-9 w-24 rounded-lg bg-white px-3 font-mono text-base md:text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:ring-2 focus:ring-slate-300 focus:outline-none dark:bg-slate-900 dark:text-white dark:ring-slate-700 dark:focus:ring-slate-600"
           />
         </Champ>
         {hasActiveFilter ? (
@@ -449,7 +449,7 @@ function Select({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className={cn(
-          "h-9 rounded-lg bg-white px-2 pr-7 text-sm text-slate-900 ring-1 ring-slate-200 transition focus:ring-2 focus:ring-slate-300 focus:outline-none",
+          "h-9 rounded-lg bg-white px-2 pr-7 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 transition focus:ring-2 focus:ring-slate-300 focus:outline-none",
           "dark:bg-slate-900 dark:text-white dark:ring-slate-700 dark:focus:ring-slate-600",
         )}
       >

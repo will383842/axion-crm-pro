@@ -3,6 +3,8 @@
  * Alignés sur ScrapingCampaignResource + ScrapingCampaignsController.
  */
 
+import { nomDeSource } from './sources';
+
 export type CampaignStatus =
   | 'draft'
   | 'scheduled'
@@ -92,7 +94,7 @@ export interface Campaign {
   name: string;
   description: string | null;
   status: CampaignStatus;
-  /** Fiche seulement : pourquoi elle ne peut pas partir (aucune étape à collecter). */
+  /** Pourquoi elle ne peut pas partir (aucune étape à collecter) ; `null` si elle le peut, ou si la question ne se pose plus. */
   sans_etape?: string | null;
   sources: CampaignSource[];
   zones: CampaignZone[];
@@ -161,6 +163,8 @@ export interface CampaignStatsResponse {
     total: number;
     running: number;
     success: number;
+    /** Arrêtés avant la fin (plafond atteint). Absent : serveur plus ancien. */
+    partial?: number;
     failed: number;
     companies: number;
   }>;
@@ -173,6 +177,7 @@ export interface CampaignStatsResponse {
     error: string | null;
     request_payload: unknown;
   }>;
+  /** Entreprises traitées par minute, en moyenne sur les dix dernières minutes. */
   companies_per_minute: number;
 }
 
@@ -186,13 +191,13 @@ export const ALL_SOURCES: Array<{
   description: string;
   status: 'free' | 'proxies' | 'api_key';
 }> = [
-  { id: 'insee',          label: 'INSEE Sirene',     description: 'Base officielle des entreprises françaises (gratuite, avec clé d’accès)', status: 'api_key' },
-  { id: 'google_maps',    label: 'Google Maps',      description: 'Fiches d’établissement localisées (serveurs relais requis)',     status: 'proxies' },
-  { id: 'pages_jaunes',   label: 'Pages Jaunes',     description: 'Annuaire professionnel français (serveurs relais conseillés)',                status: 'proxies' },
-  { id: 'france_travail', label: 'France Travail',   description: 'Offres d’emploi (clé d’accès gratuite)',              status: 'api_key' },
-  { id: 'annuaire',       label: 'Annuaire entreprises', description: 'annuaire-entreprises.data.gouv.fr (gratuit)',     status: 'free' },
-  { id: 'bodacc',         label: 'BODACC',           description: 'Annonces légales (gratuit)',                       status: 'free' },
-  { id: 'ban',            label: 'BAN géocodage', description: 'Base Adresse Nationale (gratuit)',                     status: 'free' },
+  { id: 'insee', label: nomDeSource('insee'), description: 'Base officielle des entreprises françaises (gratuite, avec clé d’accès)', status: 'api_key' },
+  { id: 'google_maps', label: nomDeSource('google_maps'), description: 'Fiches d’établissement localisées (serveurs relais requis)',     status: 'proxies' },
+  { id: 'pages_jaunes', label: nomDeSource('pages_jaunes'), description: 'Annuaire professionnel français (serveurs relais conseillés)',                status: 'proxies' },
+  { id: 'france_travail', label: nomDeSource('france_travail'), description: 'Offres d’emploi (clé d’accès gratuite)',              status: 'api_key' },
+  { id: 'annuaire', label: nomDeSource('annuaire'), description: 'annuaire-entreprises.data.gouv.fr (gratuit)',     status: 'free' },
+  { id: 'bodacc', label: nomDeSource('bodacc'), description: 'Annonces légales (gratuit)',                       status: 'free' },
+  { id: 'ban', label: nomDeSource('ban'), description: 'Base Adresse Nationale (gratuit)',                     status: 'free' },
 ];
 
 export const STATUS_LABEL: Record<CampaignStatus, string> = {

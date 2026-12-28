@@ -41,12 +41,12 @@ import {
   type Campaign,
   type CampaignStatus,
   type CampaignsListResponse,
-  ALL_SOURCES,
   STATUS_LABEL,
   PAUSED_REASON_LABEL,
   statusToTone,
   uneCampagneEnMouvement,
 } from './types';
+import { nomDeSource } from './sources';
 import { refuserDegrade } from '@/lib/lecture';
 
 type Filter = 'all' | CampaignStatus;
@@ -209,9 +209,17 @@ export function CollectesListePage() {
         horsLigne={resumeMutation.isPaused}
         onConfirmer={() => { if (aReprendre !== null) resumeMutation.mutate(aReprendre, { onSettled: () => setAReprendre(null) }); }}
         onFermer={() => setAReprendre(null)}
+        bloque={ficheAReprendre.data === undefined}
       >
         {ficheAReprendre.data ? <AmpleurCollecte collecte={ficheAReprendre.data} /> : (
-          <p className="text-sm text-slate-500">{ficheAReprendre.isError ? 'Nombre de départements indisponible.' : 'Lecture du nombre de départements…'}</p>
+          <div className="flex flex-wrap items-center gap-3 text-sm text-slate-600" role="status">
+            {ficheAReprendre.isError && !ficheAReprendre.isFetching ? (
+              <>
+                Nombre de départements indisponible : la collecte ne peut pas être reprise d’ici pour l’instant.
+                <Button variant="secondary" size="sm" onClick={() => void ficheAReprendre.refetch()}>Réessayer</Button>
+              </>
+            ) : 'Lecture du nombre de départements…'}
+          </div>
         )}
       </ConfirmerGeste>
       <ConfirmerGeste
@@ -294,6 +302,7 @@ export function CollectesListePage() {
               key={c.id}
               campaign={c}
               enCours={pauseMutation.isPending || resumeMutation.isPending || cancelMutation.isPending}
+              onEdit={() => { void navigate({ to: '/collectes/new', search: { modifier: c.id } as never }); }}
               onPause={() => pauseMutation.mutate(c.id)}
               onResume={() => setAReprendre(c.id)}
               onCancel={() => setAAnnuler(c.id)}
@@ -314,6 +323,7 @@ export function CollectesListePage() {
 function CampaignCard({
   campaign,
   enCours,
+  onEdit,
   onPause,
   onResume,
   onCancel,
@@ -323,6 +333,7 @@ function CampaignCard({
   campaign: Campaign;
   /** Un geste est parti : un second clic donnerait « repris » ET « impossible de reprendre ». */
   enCours: boolean;
+  onEdit: () => void;
   onPause: () => void;
   onResume: () => void;
   onCancel: () => void;
@@ -341,6 +352,9 @@ function CampaignCard({
   ];
   const { refuse } = useMesPermissions();
   const agir = !refuse('lancerCollecte');
+  if (agir && campaign.status === 'draft') {
+    menuItems.push({ id: 'edit', label: 'Modifier', onSelect: onEdit });
+  }
   if (agir && campaign.can_pause) {
     menuItems.push({ id: 'pause', label: 'Mettre en pause', onSelect: onPause });
   }
@@ -372,7 +386,7 @@ function CampaignCard({
             {campaign.name}
           </h3>
           {campaign.description ? (
-            <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">{campaign.description}</p>
+            <p className="mt-0.5 truncate text-sm md:text-xs text-slate-500 dark:text-slate-400">{campaign.description}</p>
           ) : null}
         </Link>
         <DropdownMenu
@@ -404,19 +418,22 @@ function CampaignCard({
         ) : null}
       </div>
 
+      {campaign.sans_etape ? (
+        <p className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900 ring-1 ring-amber-200">
+          <strong>Rien à collecter.</strong> {campaign.sans_etape}
+        </p>
+      ) : null}
+
       {/* Sources */}
       <div className="flex flex-wrap items-center gap-1.5">
-        {sources.map((s) => {
-          const meta = ALL_SOURCES.find((m) => m.id === s);
-          return (
-            <span
-              key={s}
-              className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300"
-            >
-              {meta?.label ?? s}
-            </span>
-          );
-        })}
+        {sources.map((s) => (
+          <span
+            key={s}
+            className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+          >
+            {nomDeSource(s)}
+          </span>
+        ))}
         {moreSources > 0 ? (
           <span className="text-xs text-slate-500 dark:text-slate-400">+ {moreSources}</span>
         ) : null}

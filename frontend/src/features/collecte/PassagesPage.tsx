@@ -165,35 +165,37 @@ export function PassagesPage({ siteId, reelOuvert }: { siteId: string; reelOuver
       ) : passages.length === 0 ? (
         <EmptyState title="Aucun passage" description="Les essais et les collectes de ce site apparaîtront ici." />
       ) : (
-        <table className="w-full text-left text-sm">
-          <caption className="sr-only">Passages de ce site, du plus récent au plus ancien</caption>
-          <thead>
-            <tr className="border-b border-slate-200 text-xs uppercase text-slate-600 dark:border-slate-700">
-              <th scope="col" className="py-2 pr-3">Début</th><th scope="col" className="py-2 pr-3">Type</th><th scope="col" className="py-2 pr-3">État</th><th scope="col" className="py-2">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {passages.map((p) => (
-              <tr key={p.id} data-testid={`passage-${p.id}`} className="border-b border-slate-100 dark:border-slate-800">
-                <td className="py-2 pr-3">{formaterDate(p.debut_le)}</td>
-                <td className="py-2 pr-3">{p.mode === 'reel' ? 'Réel' : 'Essai'}</td>
-                <td className="py-2 pr-3">{p.issue !== null && p.issue in LIBELLE_ISSUE ? etatDuPassage(LIBELLE_ISSUE, p.issue, p.motif_arret) : libelleIssue(p.issue)}{consigne(p) ? <span className="block text-xs text-amber-800">{consigne(p)}</span> : null}</td>
-                <td className="py-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {(sansDroit ? [] : gestesPermis(p)).map((g) => (
-                      <Button key={g} size="sm" variant="secondary" aria-label={`${LIBELLES[g]} le passage du ${formaterDate(p.debut_le)}`}
-                        // Reprendre relance une lecture réelle : mêmes conditions que lancer.
-                        disabled={geste.isPending || (g === 'reprise' && motif !== null)} aria-describedby={g === 'reprise' && motif !== null ? 'motif-passages' : undefined}
-                        onClick={() => uneFois.lancer(() => geste.mutate({ id: p.id, geste: g }))}>
-                        {LIBELLES[g]}
-                      </Button>
-                    ))}
-                  </div>
-                </td>
+        <div role="group" aria-label="Tableau des passages" tabIndex={0} className="overflow-x-auto">
+          <table className="min-w-[560px] w-full text-left text-sm">
+            <caption className="sr-only">Passages de ce site, du plus récent au plus ancien</caption>
+            <thead>
+              <tr className="border-b border-slate-200 text-xs uppercase text-slate-600 dark:border-slate-700">
+                <th scope="col" className="py-2 pr-3">Début</th><th scope="col" className="py-2 pr-3">Type</th><th scope="col" className="py-2 pr-3">État</th><th scope="col" className="py-2">Actions</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {passages.map((p) => (
+                <tr key={p.id} data-testid={`passage-${p.id}`} className="border-b border-slate-100 dark:border-slate-800">
+                  <td className="py-2 pr-3">{formaterDate(p.debut_le)}</td>
+                  <td className="py-2 pr-3">{p.mode === 'reel' ? 'Réel' : 'Essai'}</td>
+                  <td className="py-2 pr-3">{p.issue !== null && p.issue in LIBELLE_ISSUE ? etatDuPassage(LIBELLE_ISSUE, p.issue, p.motif_arret) : libelleIssue(p.issue)}{consigne(p) ? <span className="block text-xs text-amber-800">{consigne(p)}</span> : null}</td>
+                  <td className="py-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(sansDroit ? [] : gestesPermis(p)).map((g) => (
+                        <Button key={g} size="sm" variant="secondary" aria-label={`${LIBELLES[g]} le passage du ${formaterDate(p.debut_le)}`}
+                          // Reprendre relance une lecture réelle : mêmes conditions que lancer.
+                          disabled={geste.isPending || (g === 'reprise' && motif !== null)} aria-describedby={g === 'reprise' && motif !== null ? 'motif-passages' : undefined}
+                          onClick={() => uneFois.lancer(() => geste.mutate({ id: p.id, geste: g }))}>
+                          {LIBELLES[g]}
+                        </Button>
+                      ))}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );

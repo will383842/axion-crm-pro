@@ -4,11 +4,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory, createRouter, type AnyRoute, type AnyRouter } from '@tanstack/react-router';
-import { Toaster } from 'sonner';
 
 import { routeTree } from '@/app/routeTree';
 import { ATraiterPage } from '@/features/a-traiter/ATraiterPage';
-import { SegmentContactsCarte } from '@/features/audiences/SegmentContactsCarte';
 import { FranceCoverageMap } from '@/features/coverage/FranceCoverageMap';
 import { AuditLogsPage } from '@/features/rgpd/AuditLogsPage';
 import { api } from '@/lib/api';
@@ -35,26 +33,6 @@ vi.mock('@/features/doublons/DoublonsPage', () => ({
 }));
 
 beforeEach(() => { carte.ecouteurs = {}; });
-
-describe('segment de contacts : double clic', () => {
-  it('« Segment créé. » ne s’affiche qu’une fois', async () => {
-    await renderScreen(<><SegmentContactsCarte /><Toaster /></>, {
-      path: '/audiences/nouvelle',
-      handlers: [
-        http.post(apiUrl('/prospects-segments/apercu'), () => HttpResponse.json({ data: { canal: 'email', compte: 3, exclus: 0, correspondants: 3, partiel: false, prepare: false, appels_plus_tard: false } })),
-        http.post(apiUrl('/prospects-segments'), () => HttpResponse.json({ data: { id: 's1' } }, { status: 201 })),
-      ],
-    });
-    await userEvent.type(screen.getByLabelText('Nom du segment'), 'Essai');
-    await userEvent.click(screen.getByRole('button', { name: 'Aperçu' }));
-    const creer = screen.getByRole('button', { name: 'Créer le segment de contacts' });
-    await waitFor(() => expect(creer).toBeEnabled());
-    act(() => { fireEvent.click(creer); fireEvent.click(creer); });
-    await screen.findByText('Segment créé.');
-    await act(() => new Promise((r) => setTimeout(r, 200)));
-    expect(screen.getAllByText('Segment créé.')).toHaveLength(1);
-  });
-});
 
 describe('journal des actions : en français', () => {
   it('la méthode et l’adresse technique sont traduites ; le détail garde l’adresse', async () => {

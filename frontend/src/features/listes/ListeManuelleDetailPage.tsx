@@ -447,7 +447,7 @@ function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () 
       <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
         <FileUp className="h-4 w-4 text-slate-500" /> Importer un fichier
       </div>
-      <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
+      <p className="mb-3 text-sm md:text-xs text-slate-500 dark:text-slate-400">
         Un fichier CSV, une fiche par ligne : son numéro SIREN, son identifiant dans le CRM ou son adresse e-mail. Une ligne qui ne
         correspond à aucune fiche du CRM est rejetée : rien n’est jamais créé.
       </p>
@@ -475,7 +475,7 @@ function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () 
           Importer {bilan !== null && bilan.a_blanc ? compte(bilan.rapprochees, 'ligne', 'lignes') : ''}
         </Button>
       </div>
-      {illisibles ? <p role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">{CARACTERES_ILLISIBLES}</p> : null}
+      {illisibles ? <p role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm md:text-xs text-amber-900">{CARACTERES_ILLISIBLES}</p> : null}
       {bilan !== null ? (
         <div role="status" data-testid="bilan-import" className="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-700 dark:bg-slate-800/40 dark:text-slate-200">
           <div className="font-semibold">{bilan.a_blanc ? 'Analyse (rien n’a été écrit)' : 'Import terminé'}</div>

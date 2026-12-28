@@ -39,6 +39,8 @@ export const EVENEMENTS: Record<string, string> = {
   MOT_DE_PASSE_MODIFIE: 'Mot de passe modifié',
   FUSION_FICHES_ANNULEE: 'Fusion de fiches annulée',
   FUSION_DOUBLONS_FIN: 'Fusion des doublons terminée',
+  PRESSE_RATTACHEMENT: 'Journalistes rattachés à un média',
+  PRESSE_RATTACHEMENT_ANNULE: 'Rattachement de journalistes annulé',
   PROSPECTS_SEGMENT_CREE: 'Segment de prospects créé',
   PROSPECT_PROPOSITION_DECIDEE: 'Information à vérifier tranchée sur un prospect',
   RECLASSEMENT_ETIQUETTES_SUPPRIMEES: 'Étiquettes retirées après reclassement',

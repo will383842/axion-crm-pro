@@ -538,17 +538,17 @@ function SelectionCard({
           >
             Voir les entreprises de ce département
           </Link>
-          <p className="text-center text-xs text-slate-500">
+          <p className="text-center text-sm md:text-xs text-slate-500">
             La carte compte par code postal, fermées comprises ; la liste, par département enregistré. Les deux nombres peuvent différer.
           </p>
-          <p className="text-center text-xs leading-relaxed text-slate-500">
+          <p className="text-center text-sm md:text-xs leading-relaxed text-slate-500">
             {isCovered
               ? 'Étape 1 : récupérer les entreprises. Étape 2 : les enrichir (peut être fait plus tard).'
               : "Récupérez d'abord les entreprises, puis vous pourrez les enrichir."}
           </p>
         </div>
       ) : (
-        <p className="mt-4 text-xs leading-relaxed text-slate-500">
+        <p className="mt-4 text-sm md:text-xs leading-relaxed text-slate-500">
           Pour récupérer des entreprises, choisissez le niveau « Départements » puis un département.
         </p>
       )}
@@ -586,7 +586,7 @@ function TopList({
       {!hasData ? (
         <div className="rounded-xl bg-slate-50 p-4 text-center">
           <div className="mb-1 text-sm font-medium text-slate-600">Aucune donnée pour l'instant</div>
-          <p className="text-xs text-slate-500">Les zones se remplissent après une première collecte.</p>
+          <p className="text-sm md:text-xs text-slate-500">Les zones se remplissent après une première collecte.</p>
         </div>
       ) : (
         <ul className="space-y-1.5">

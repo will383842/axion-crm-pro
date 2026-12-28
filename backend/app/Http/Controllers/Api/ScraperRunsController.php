@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Crm\Scraping\LibellesPassages;
+use App\Crm\Scraping\RelancePassage;
 use App\Events\ScraperRunCancelled;
 use App\Jobs\DispatchScrapeJob;
 use App\Jobs\LaunchZoneScrapingJob;
@@ -16,6 +17,7 @@ use App\Support\PanneSansCoordonnee;
 use App\Support\PlafondExport;
 use App\Support\TotalListe;
 use App\Support\TracePanne;
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
@@ -210,7 +212,8 @@ class ScraperRunsController extends ApiController
         $rang = array_flip($ids);
 
         return ScraperRun::query()->whereIn('id', $ids)->get()
-            ->each(static fn (ScraperRun $run) => $run->setAttribute('source_libelle', LibellesPassages::source((string) $run->source)))
+            ->each(static fn (ScraperRun $run) => $run->setAttribute('source_libelle', LibellesPassages::source((string) $run->source))
+                ->setAttribute('relancable', RelancePassage::refusDeLaLigne($run) === null))
             ->sortBy(static fn (ScraperRun $run): int => $rang[$run->id])->values();
     }
 
@@ -223,13 +226,27 @@ class ScraperRunsController extends ApiController
     {
         $connus = Cache::get(self::cleComptes($espace));
         $grande = is_array($connus) && array_sum($connus) > self::GRANDE_BASE;
-        $lu = ChiffreLent::lireDate(self::cleComptes($espace), $espace, $grande ? 1800 : 60, static function () use ($espace): array {
+        $lu = ChiffreLent::lireDate(self::cleComptes($espace), $espace, $grande ? 1800 : self::COMPTES_FRAIS_S, self::calculComptes($espace));
+
+        return ['valeur' => is_array($lu['valeur']) ? $lu['valeur'] : null, 'calcule_le' => $lu['calcule_le'], 'a_relire' => $lu['a_relire']];
+    }
+
+    private const COMPTES_FRAIS_S = 60;
+
+    /** @return Closure(): array<string, int> */
+    private static function calculComptes(string $espace): Closure
+    {
+        return static function () use ($espace): array {
             $lignes = DB::table('scraper_runs')->where('workspace_id', $espace)->groupBy('status')->selectRaw('status, count(*) AS n')->pluck('n', 'status');
 
             return array_map(static fn (string $s): int => (int) ($lignes[$s] ?? 0), array_combine(array_keys(LibellesPassages::STATUTS), array_keys(LibellesPassages::STATUTS)));
-        });
+        };
+    }
 
-        return ['valeur' => is_array($lu['valeur']) ? $lu['valeur'] : null, 'calcule_le' => $lu['calcule_le'], 'a_relire' => $lu['a_relire']];
+    /** Les comptes par état, pour le réchauffage : même calcul et même clé que la liste. */
+    public static function rechaufferComptes(string $espace): bool
+    {
+        return ChiffreLent::rechaufferOuEchouer(self::cleComptes($espace), $espace, self::COMPTES_FRAIS_S, self::calculComptes($espace));
     }
 
     private static function cleComptes(string $espace): string
@@ -389,31 +406,18 @@ class ScraperRunsController extends ApiController
             ], 422);
         }
 
-        // Crée un nouveau run pending avec les mêmes paramètres de requête.
-        $newRun = DB::transaction(function () use ($run) {
-            return ScraperRun::create([
-                'workspace_id' => $run->workspace_id,
-                'company_id' => $run->company_id,
-                'source' => $run->source,
-                'status' => 'pending',
-                'started_at' => now(),
-                'request_payload' => $run->request_payload,
-            ]);
-        });
+        $refus = RelancePassage::refus($run);
+        if ($refus !== null) {
+            return response()->json(['error' => 'non_relancable', 'message' => $refus, 'status' => $run->status], 422);
+        }
+        try {
+            $newRun = RelancePassage::lancer($run);
+        } catch (\Throwable $e) {
+            PanneSansCoordonnee::journaliser('scraper-runs.retry failed', $e);
 
-        $this->oublierComptes((string) $run->workspace_id);
-
-        // Re-dispatch le job approprié si on a un payload de zone-launch.
-        // Sinon on laisse le worker correspondant le récupérer via le flux normal.
-        $payload = is_array($run->request_payload) ? $run->request_payload : [];
-        if (isset($payload['type']) && $payload['type'] === 'zone-launch') {
-            LaunchZoneScrapingJob::dispatch(
-                (string) $run->workspace_id,
-                (string) ($payload['department'] ?? ''),
-                $payload['naf'] ?? null,
-                $payload['size_category'] ?? null,
-                (int) ($payload['limit'] ?? 100),
-            );
+            return response()->json(['error' => 'mise_en_file_impossible', 'message' => 'Le passage n’a pas pu être relancé : la file de travail ne répond pas. Réessayez dans quelques minutes.'], 503);
+        } finally {
+            $this->oublierComptes((string) $run->workspace_id);
         }
 
         return response()->json(MasquageCoordonnees::masquerSiRequis($newRun), 201);

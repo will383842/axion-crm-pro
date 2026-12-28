@@ -15,17 +15,19 @@ export function AmpleurCollecte({ collecte }: { collecte: Pick<Campaign, 'zones'
   const codes = new Set(collecte.zones.flatMap((z) => (z.type === 'department' ? [z.code] : z.departements ?? [])));
   return (
     <p className="text-sm text-slate-600 dark:text-slate-300">
-      {codes.size} département{codes.size > 1 ? 's' : ''}, au plus {collecte.max_companies.toLocaleString('fr-FR')} entreprises.
+      {codes.size} département{codes.size > 1 ? 's' : ''}, au plus {collecte.max_companies.toLocaleString('fr-FR')} entreprises au total.
       {collecte.zones.some((z) => z.type === 'city') ? ' Les villes choisies ne seront pas collectées.' : ''}
     </p>
   );
 }
 
-export function ConfirmerGeste({ geste, ouverte, enCours, horsLigne, onConfirmer, onFermer, children }: {
+export function ConfirmerGeste({ geste, ouverte, enCours, horsLigne, bloque = false, onConfirmer, onFermer, children }: {
   geste: keyof typeof TEXTES;
   ouverte: boolean;
   enCours: boolean;
   horsLigne: boolean;
+  /** Ce que le geste fera n'est pas encore connu : on ne le confirme pas à l'aveugle. */
+  bloque?: boolean;
   onConfirmer: () => void;
   onFermer: () => void;
   children?: ReactNode;
@@ -41,7 +43,7 @@ export function ConfirmerGeste({ geste, ouverte, enCours, horsLigne, onConfirmer
       footer={
         <>
           <Button variant="secondary" onClick={retenue.fermer}>{t.refus}</Button>
-          <Button variant={geste === 'lancer' || geste === 'reprendre' ? 'primary' : 'destructive'} loading={enCours} onClick={onConfirmer}>{t.accord}</Button>
+          <Button variant={geste === 'lancer' || geste === 'reprendre' ? 'primary' : 'destructive'} loading={enCours} disabled={bloque} onClick={onConfirmer}>{t.accord}</Button>
         </>
       }
     >

@@ -60,7 +60,7 @@ export function HistoriqueOrigines({ personneId, bloc, integre = false }: { pers
       <Frise actuelle={entrees[0]} bloc={bloc} />
       <Card>
         <CardTitle>Historique des origines</CardTitle>
-        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+        <p className="mt-1 text-sm md:text-xs text-slate-500 dark:text-slate-400">
           Toutes les origines, pas seulement la dernière ({total}). La plus récente sert aux écrans actuels.
         </p>
         <ol className="mt-3 flex flex-col gap-3">
@@ -73,7 +73,7 @@ export function HistoriqueOrigines({ personneId, bloc, integre = false }: { pers
             </Button>
           </div>
         )}
-        <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+        <p className="mt-3 text-sm md:text-xs text-slate-500 dark:text-slate-400">
           Rien n’est retiré : jusqu’à 50 origines sur la fiche ; au-delà, les plus anciennes passent en archive (lecture seule). Aucun pseudo ni texte de commentaire n’est gardé.
         </p>
       </Card>
@@ -140,7 +140,7 @@ function Frise({ actuelle, bloc }: { actuelle: OrigineEntree | undefined; bloc: 
   return (
     <Card>
       <CardTitle>Parcours</CardTitle>
-      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+      <p className="mt-1 text-sm md:text-xs text-slate-500 dark:text-slate-400">
         De la première réaction au guide reçu{actuelle.reseau === 'linkedin' || actuelle.reseau === 'tiktok' ? ' (sans message privé : LinkedIn et TikTok)' : ''}.
       </p>
       <ol className="mt-3 flex flex-col gap-3">

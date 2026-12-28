@@ -61,7 +61,7 @@ export function CollecteSystemePage() {
             <dt>Prochain passage</dt>
             <dd>{systeme.prochain_passage ? formaterDate(systeme.prochain_passage) : 'Non planifié'}</dd>
           </dl>
-          {systeme.ferme_par_drapeau ? <p className="mt-3 text-xs text-amber-700">Éteint par un réglage du serveur.</p> : null}
+          {systeme.ferme_par_drapeau ? <p className="mt-3 text-sm md:text-xs text-amber-700">Éteint par un réglage du serveur.</p> : null}
         </Card>
       )}
 

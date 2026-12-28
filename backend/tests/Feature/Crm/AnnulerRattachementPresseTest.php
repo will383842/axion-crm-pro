@@ -63,3 +63,37 @@ test('jeton d’un autre espace, compte en lecture seule : refusés', function (
     $this->actingAs(($this->compte)('viewer', $this->ws))->postJson('/api/v1/journalists/rattachement/annuler', ['annulation' => $jeton])->assertForbidden();
     expect((int) DB::table('journalists')->where('id', $a)->value('media_id'))->toBe($this->media);
 });
+
+test('annulation en échec : le jeton sert encore', function () {
+    $a = ($this->fiche)('ZZA');
+    $jeton = $this->postJson('/api/v1/journalists/rattachement', ['media_raw' => 'Gazette ZZ (brut)', 'media_id' => $this->media])->json('annulation');
+    $panne = true;
+    DB::connection()->beforeExecuting(function (string $sql) use (&$panne): void {
+        if ($panne && str_starts_with($sql, 'update "journalists"')) {
+            throw new RuntimeException('panne simulée');
+        }
+    });
+    $this->postJson('/api/v1/journalists/rattachement/annuler', ['annulation' => $jeton])->assertStatus(500);
+    $panne = false;
+    $this->postJson('/api/v1/journalists/rattachement/annuler', ['annulation' => $jeton])->assertOk()->assertJsonPath('fiches_detachees', 1);
+    expect(DB::table('journalists')->where('id', $a)->value('media_id'))->toBeNull();
+});
+
+test('la zone reste si un autre rattachement du même média la justifie', function () {
+    DB::table('journalists')->insert(['workspace_id' => $this->ws, 'last_name' => 'ZZC', 'media_raw' => 'Gazette ZZ, autre écriture', 'media_portee_raw' => 'National', 'created_at' => now(), 'updated_at' => now()]);
+    ($this->fiche)('ZZA');
+    $jeton = $this->postJson('/api/v1/journalists/rattachement', ['media_raw' => 'Gazette ZZ (brut)', 'media_id' => $this->media])->json('annulation');
+    $this->postJson('/api/v1/journalists/rattachement', ['media_raw' => 'Gazette ZZ, autre écriture', 'media_id' => $this->media])->assertOk();
+    $this->postJson('/api/v1/journalists/rattachement/annuler', ['annulation' => $jeton])->assertOk();
+    expect(DB::table('media')->where('id', $this->media)->value('diffusion_zone'))->toBe('national');
+});
+
+test('le rattachement et son annulation laissent une trace, sans aucun nom', function () {
+    ($this->fiche)('ZZA');
+    $jeton = $this->postJson('/api/v1/journalists/rattachement', ['media_raw' => 'Gazette ZZ (brut)', 'media_id' => $this->media])->json('annulation');
+    $this->postJson('/api/v1/journalists/rattachement/annuler', ['annulation' => $jeton])->assertOk();
+    $lignes = DB::table('audit_logs')->where('workspace_id', $this->ws)->whereIn('event_type', ['PRESSE_RATTACHEMENT', 'PRESSE_RATTACHEMENT_ANNULE'])->orderBy('id')->get();
+    expect($lignes->pluck('event_type')->all())->toBe(['PRESSE_RATTACHEMENT', 'PRESSE_RATTACHEMENT_ANNULE'])
+        ->and((string) $lignes[0]->user_id)->toBe((string) $this->u->id)
+        ->and($lignes->pluck('path')->implode(' '))->toContain('média ' . $this->media)->not->toContain('ZZ');
+});

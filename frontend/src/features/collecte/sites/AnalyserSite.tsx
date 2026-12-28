@@ -31,7 +31,7 @@ export function AnalyserSite({ site, etat: { analyse, lancer } }: { site: SiteRe
   return (
     <div className="space-y-1">
       <Button variant="secondary" disabled={bloque} aria-describedby={refus ? 'motif-analyse-fiche' : undefined} loading={analyse.isPending} onClick={lancer}>Analyser le site</Button>
-      {refus ? <p id="motif-analyse-fiche" className="text-xs text-slate-600">{refus}</p> : null}
+      {refus ? <p id="motif-analyse-fiche" className="text-sm md:text-xs text-slate-600">{refus}</p> : null}
       {analyse.isSuccess ? <p role="status" className="text-sm text-slate-800">{bilanAnalyse(analyse.data)}</p> : null}
       {analyse.isError ? <p role="alert" className="text-sm text-rose-700">{messageErreur(analyse.error, 'L’analyse n’a pas pu se faire. Réessayez.')}</p> : null}
     </div>

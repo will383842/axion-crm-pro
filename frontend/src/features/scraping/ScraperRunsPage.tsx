@@ -34,6 +34,7 @@ import {
   TableScroll,
 } from '@/components/ui';
 import { useMesPermissions } from '@/lib/permissions';
+import { nomDeSource } from '@/features/collectes/sources';
 
 /**
  * D30-002 — le gabarit de colonnes, en UN seul endroit.
@@ -74,6 +75,8 @@ interface RequestPayload {
 
 interface ResponsePayload {
   companies_created?: number;
+  /** Ce que la tâche de collecte écrit : entreprises traitées, nouvelles et déjà connues. */
+  companies_processed?: number;
   companies_target?: number;
   [k: string]: unknown;
 }
@@ -94,6 +97,8 @@ interface Run {
   created_at?: string | null;
   request_payload?: RequestPayload | null;
   response_payload?: ResponsePayload | null;
+  /** Une tâche sait-elle refaire ce passage ? Absent : serveur plus ancien, c'est lui qui répondra. */
+  relancable?: boolean;
 }
 
 type Etat = 'running' | 'pending' | 'success' | 'partial' | 'failed' | 'cancelled';
@@ -128,7 +133,7 @@ const ONGLETS: ReadonlyArray<{ id: Filter; label: string }> = [
   { id: 'cancelled', label: 'Annulés' },
 ];
 
-const nomSource = (run: Pick<Run, 'source' | 'source_libelle'>): string => run.source_libelle ?? run.source;
+const nomSource = (run: Pick<Run, 'source' | 'source_libelle'>): string => run.source_libelle ?? nomDeSource(run.source);
 
 /**
  * G41-012 — les états qu'un journal de collecte peut encore quitter TOUT SEUL.
@@ -160,23 +165,24 @@ export function datePassage(run: Pick<Run, 'started_at' | 'finished_at' | 'creat
   return { iso: run.finished_at ?? run.created_at ?? null, nature: 'enregistre' };
 }
 
-function getCompaniesStat(run: Run): { created: number; target: number } | null {
+/** `created` : `null` tant que la tâche n'a rien compté ; ce n'est pas zéro. */
+function getCompaniesStat(run: Run): { created: number | null; target: number } | null {
   const resp = run.response_payload ?? {};
   const req = run.request_payload ?? {};
-  const created = typeof resp.companies_created === 'number' ? resp.companies_created : null;
+  const created = [resp.companies_created, resp.companies_processed].find((n) => typeof n === 'number') ?? null;
   const target = typeof resp.companies_target === 'number'
     ? resp.companies_target
     : typeof req.limit === 'number' ? req.limit : null;
   if (created === null && target === null) return null;
-  return { created: created ?? 0, target: target ?? 0 };
+  return { created, target: target ?? 0 };
 }
 
 function isCancellable(s: RunStatus): boolean {
   return s === 'pending' || s === 'running';
 }
 
-function isRetryable(s: RunStatus): boolean {
-  return s === 'failed' || s === 'cancelled';
+function isRetryable(run: Pick<Run, 'status' | 'relancable'>): boolean {
+  return run.relancable !== false && (run.status === 'failed' || run.status === 'cancelled');
 }
 
 function formatRelative(iso: string | null | undefined): string {
@@ -631,7 +637,7 @@ function RunRow({
 }) {
   const agir = !useMesPermissions().refuse('lancerCollecte');
   const cancellable = agir && isCancellable(run.status);
-  const retryable = agir && isRetryable(run.status);
+  const retryable = agir && isRetryable(run);
   const stat = getCompaniesStat(run);
   const date = datePassage(run);
 
@@ -661,7 +667,7 @@ function RunRow({
       <div className="text-xs tabular-nums text-slate-700 dark:text-slate-300">
         {stat ? (
           <>
-            <span className="font-medium">{stat.created}</span>
+            <span className="font-medium">{stat.created ?? '—'}</span>
             <span className="text-slate-500">/{stat.target || '?'}</span>
           </>
         ) : (
@@ -741,8 +747,8 @@ function RunDrawerContent({ run }: { run: Run }) {
         <DataItem label="Terminé" value={formatAbsolute(run.finished_at)} hint={run.finished_at ? formatRelative(run.finished_at) : 'en cours'} />
         <DataItem
           label="Entreprises"
-          value={stat ? `${stat.created} / ${stat.target || '?'}` : '—'}
-          {...(stat && stat.target > 0 ? { hint: `${Math.round((stat.created / stat.target) * 100)}%` } : {})}
+          value={stat ? `${stat.created ?? '—'} / ${stat.target || '?'}` : '—'}
+          {...(stat && stat.created !== null && stat.target > 0 ? { hint: `${Math.round((stat.created / stat.target) * 100)}%` } : {})}
         />
       </div>
 

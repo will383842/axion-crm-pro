@@ -146,7 +146,7 @@ describe('fiche d’une collecte', () => {
     await fiche();
     await userEvent.click(screen.getByRole('tab', { name: 'Configuration' }));
     expect(document.body.textContent).not.toMatch(/ETA|blacklist|req\/min/);
-    expect(screen.getByText('Fin estimée')).toBeVisible();
+    expect(screen.getByText('Fin au plus tard')).toBeVisible(); // aucun rythme connu : pas une estimation
   });
 
   it('9 : « Dupliquer » ouvre l’assistant sur cette collecte', async () => {
@@ -214,7 +214,7 @@ describe('assistant de collecte', () => {
     expect(creation.bodies[0]).toEqual({
       name: 'Copie de ZZ Rhône', description: 'ZZ note', sources: ['insee', 'france_travail'],
       zones: [{ type: 'department', code: '69' }, { type: 'region', code: '84' }],
-      max_companies: 750, max_duration_minutes: 90, max_requests_per_minute: 12, per_source_limits: { insee: { daily: 40 } },
+      max_companies: 750, max_duration_minutes: 90, max_requests_per_minute: 12,
     });
   });
 
@@ -269,7 +269,6 @@ describe('assistant de collecte', () => {
     expect(document.body.textContent).not.toMatch(/toutes seules|automatiquement/);
     expect(screen.getByText(/selon ce qui est allumé sur le serveur/i)).toBeVisible();
     await userEvent.click(continuer());
-    await clic(/Limites par source/);
     expect(document.body.textContent).not.toMatch(/blacklist|RPM|Daily|auto-pause|req\/min|Google Maps|Pages Jaunes/);
   });
 });

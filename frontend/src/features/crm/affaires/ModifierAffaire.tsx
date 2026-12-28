@@ -7,7 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Button, FicheModifieeAilleurs, Input, Modal, useAvantDePerdre, useFermetureRetenue } from '@/components/ui';
 import { useUneFois } from '@/hooks/useUneFois';
 import { estConflitDeVersion } from '@/lib/version';
-import { CLE_AFFAIRES, messageRefus, nombreSaisi, useModifierAffaire, type ChampsModifies } from './api';
+import { CLE_AFFAIRES, erreursDeSaisie, messageRefus, nombreSaisi, useModifierAffaire, type ChampsModifies } from './api';
 import { CHAMPS } from './CreerAffaire';
 import type { Affaire, ReponseAffaires } from './etapes';
 
@@ -20,16 +20,21 @@ export function ModifierAffaire({ affaire: ouverte, onFermer }: { affaire: Affai
   const [affaire, setAffaire] = useState(ouverte);
   const [saisie, setSaisie] = useState(() => saisieDe(ouverte));
   const uneFois = useUneFois();
+  // Une date à moitié tapée vaut « vide » pour le navigateur : elle ne doit pas partir comme telle.
+  const [dateIllisible, setDateIllisible] = useState(false);
+  const dateLue = (e: { target: HTMLInputElement }) => { setDateIllisible(e.target.validity.badInput); };
   const modifier = useModifierAffaire(onFermer);
 
   const lue = saisieDe(affaire);
+  const erreurs: Partial<Saisie> = { ...erreursDeSaisie(saisie), ...(dateIllisible ? { signature: 'Date incomplète.' } : {}) };
+  const illisible = Object.keys(erreurs).length > 0;
   const champs: ChampsModifies = {
-    ...(saisie.montant !== lue.montant ? { montant: nombreSaisi(saisie.montant) } : {}),
-    ...(saisie.chance !== lue.chance ? { chance: nombreSaisi(saisie.chance) } : {}),
+    ...(saisie.montant !== lue.montant && erreurs.montant === undefined ? { montant: nombreSaisi(saisie.montant) ?? null } : {}),
+    ...(saisie.chance !== lue.chance && erreurs.chance === undefined ? { chance: nombreSaisi(saisie.chance) ?? null } : {}),
     ...(saisie.signature !== lue.signature ? { signature_prevue: saisie.signature || null } : {}),
   };
   const change = Object.keys(champs).length > 0;
-  const aPerdre = useAvantDePerdre(change);
+  const aPerdre = useAvantDePerdre(change || illisible);
   const retenue = useFermetureRetenue(modifier.isPending, aPerdre.garder(onFermer), modifier.isPaused);
 
   const recharger = async () => {
@@ -52,7 +57,7 @@ export function ModifierAffaire({ affaire: ouverte, onFermer }: { affaire: Affai
           <Button variant="secondary" onClick={retenue.fermer}>Annuler</Button>
           <Button
             variant="primary"
-            disabled={!change}
+            disabled={!change || illisible}
             loading={modifier.isPending}
             onClick={() => uneFois.lancer(() => modifier.mutate({ affaire, champs }, { onSettled: () => uneFois.liberer() }))}
           >
@@ -65,7 +70,8 @@ export function ModifierAffaire({ affaire: ouverte, onFermer }: { affaire: Affai
         {CHAMPS.map(({ cle, label, props }) => (cle === 'titre' ? null : (
           <label key={cle} className="flex flex-col gap-1 text-sm font-medium text-slate-700">
             {label}
-            <Input {...props} value={saisie[cle]} onChange={(e) => setSaisie({ ...saisie, [cle]: e.target.value })} />
+            <Input {...props} value={saisie[cle]} invalid={erreurs[cle] !== undefined} onChange={(e) => { setSaisie({ ...saisie, [cle]: e.target.value }); if (cle === 'signature') dateLue(e); }} onBlur={cle === 'signature' ? dateLue : undefined} />
+            {erreurs[cle] ? <span role="alert" className="text-sm font-normal text-rose-700">{erreurs[cle]}</span> : null}
           </label>
         )))}
       </fieldset>

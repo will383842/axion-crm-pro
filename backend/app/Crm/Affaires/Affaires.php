@@ -186,11 +186,11 @@ final class Affaires
     /**
      * Change l'étape, recalcule `status`, journalise. Null = introuvable (autre espace, entreprise en corbeille).
      *
-     * @return array<string,mixed>|null
+     * @return array<string,mixed>|false|null faux : elle n’est plus à l’étape attendue
      */
-    public static function deplacer(string $workspaceId, string $userId, int $id, string $etape, ?string $raison, CarbonImmutable $maintenant): ?array
+    public static function deplacer(string $workspaceId, string $userId, int $id, string $etape, ?string $raison, CarbonImmutable $maintenant, ?string $attendue = null): array|false|null
     {
-        return DB::transaction(function () use ($workspaceId, $userId, $id, $etape, $raison, $maintenant): ?array {
+        return DB::transaction(function () use ($workspaceId, $userId, $id, $etape, $raison, $maintenant, $attendue): array|false|null {
             $ligne = DB::selectOne(
                 'SELECT d.id, d.etape FROM deals d JOIN companies c ON c.id = d.company_id AND c.workspace_id = d.workspace_id
                  WHERE d.workspace_id = :ws AND d.id = :id AND c.deleted_at IS NULL FOR UPDATE OF d',
@@ -198,6 +198,9 @@ final class Affaires
             );
             if ($ligne === null) {
                 return null;
+            }
+            if ($attendue !== null && $ligne->etape !== $attendue) {
+                return false;
             }
 
             $status = self::STATUT_PAR_ETAPE[$etape] ?? 'open';

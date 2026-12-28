@@ -52,7 +52,7 @@ export function ReglageDestinatairesChamps({
         <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
           Fonctions des personnes (facultatif)
         </div>
-        <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">
+        <p className="mb-2 text-sm md:text-xs text-slate-500 dark:text-slate-400">
           Seules les personnes dont la fonction contient l’un de ces mots (accents et majuscules ignorés).
         </p>
         <div className="mb-2 flex flex-wrap gap-1.5">
@@ -107,7 +107,7 @@ export function ReglageDestinatairesChamps({
               setSaisie('');
             }
           }}
-          className="h-8 w-64 rounded-lg bg-white px-2 text-xs text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+          className="h-8 w-64 rounded-lg bg-white px-2 text-base md:text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
         />
       </div>
 

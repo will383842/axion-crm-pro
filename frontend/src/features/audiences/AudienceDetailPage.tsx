@@ -10,7 +10,7 @@ import { Link, useParams, useNavigate } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
-  RefreshCw, Trash2, Users2, Zap, Mail, Building, Send,
+  Pencil, RefreshCw, Trash2, Users2, Zap, Mail, Building, Send,
 } from 'lucide-react';
 import { api, messageApiLisible } from '@/lib/api';
 import { enteteVersion, estConflitDeVersion } from '@/lib/version';
@@ -33,6 +33,7 @@ import {
   Tabs,
   type TabItem, useAvantDePerdre } from '@/components/ui';
 import { AlerteMiseAJour } from './AlerteMiseAJour';
+import { ConfirmerSegment, type GesteSegment } from './ConfirmerSegment';
 import { derniereConnue, libelleMembres, messageApresClic } from './listeAudiences';
 import type { EmailAudience } from './AudiencesListPage';
 import { criteresLisibles } from './criteres-lisibles';
@@ -159,6 +160,20 @@ export function AudienceDetailPage() {
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Mise à jour impossible'),
   });
 
+  const reglerNuit = useMutation({
+    mutationFn: async (auto_refresh: boolean) => api.put(`/audiences/${id}`, { auto_refresh }),
+    onSuccess: (_r, oui) => {
+      toast.success(oui ? 'Segment mis à jour chaque nuit' : 'Liste figée');
+      void qc.invalidateQueries({ queryKey: ['audience', id] });
+      void qc.invalidateQueries({ queryKey: ['audiences'] });
+    },
+    onError: (e) => toast.error(extractApiMessage(e) ?? 'Réglage impossible'),
+  });
+  // Un segment figé ne se recalcule qu'après confirmation : sa liste gardée serait remplacée.
+  const [aConfirmer, setAConfirmer] = useState<Extract<GesteSegment, 'remplacer' | 'chaque-nuit'> | null>(null);
+  const lectureSeule = useMesPermissions().refuse('modifier');
+  const fermer = () => setAConfirmer(null);
+
   const quitte = useEcranQuitte();
   const deleteMutation = useMutation({
     mutationFn: async () => api.delete(`/audiences/${id}`),
@@ -240,7 +255,7 @@ export function AudienceDetailPage() {
             <StatusPill tone={audience.is_active ? 'success' : 'neutral'} pulse={audience.is_active}>
               {audience.is_active ? 'Actif' : 'Inactif'}
             </StatusPill>
-            {audience.auto_refresh ? <StatusPill tone="info">Mise à jour auto</StatusPill> : null}
+            {audience.auto_refresh ? <StatusPill tone="info">Mise à jour auto</StatusPill> : <StatusPill tone="neutral">Liste figée</StatusPill>}
           </div>
         }
         actions={
@@ -249,9 +264,18 @@ export function AudienceDetailPage() {
               droit="modifier"
               variant="secondary"
               size="md"
+              iconLeft={<Pencil className="h-4 w-4" />}
+              onClick={() => { if (demanderAvantDePerdre()) { oublierSaisies(); void navigate({ to: '/audiences/new', search: { modifier: id } as never }); } }}
+            >
+              Modifier
+            </Button>
+            <Button
+              droit="modifier"
+              variant="secondary"
+              size="md"
               iconLeft={<RefreshCw className="h-4 w-4" />}
               loading={refreshMutation.isPending}
-              onClick={() => refreshMutation.mutate()}
+              onClick={() => { if (audience.auto_refresh) refreshMutation.mutate(); else setAConfirmer('remplacer'); }}
             >
               Mettre à jour
             </Button>
@@ -269,6 +293,19 @@ export function AudienceDetailPage() {
         }
       />
 
+      {aConfirmer ? (
+        <ConfirmerSegment
+          geste={aConfirmer}
+          segment={audience}
+          enCours={refreshMutation.isPending || reglerNuit.isPending}
+          horsLigne={refreshMutation.isPaused || reglerNuit.isPaused}
+          onFermer={fermer}
+          onConfirmer={() => {
+            if (aConfirmer === 'remplacer') refreshMutation.mutate(undefined, { onSettled: fermer });
+            else reglerNuit.mutate(true, { onSettled: fermer });
+          }}
+        />
+      ) : null}
       {aSupprimer ? (
         <Confirmation
           titre="Supprimer ce segment ?"
@@ -316,6 +353,25 @@ export function AudienceDetailPage() {
           sublabel={audience.auto_refresh ? 'chaque jour' : 'à la main seulement'}
         />
       </div>
+
+      <Card padding="md" className="mb-4">
+        <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200">
+          <input
+            type="checkbox"
+            className="h-4 w-4 rounded accent-sky-600"
+            aria-describedby="aide-nuit"
+            checked={audience.auto_refresh}
+            disabled={lectureSeule || reglerNuit.isPending}
+            onChange={(e) => { if (e.target.checked) setAConfirmer('chaque-nuit'); else reglerNuit.mutate(false); }}
+          />
+          Mise à jour chaque nuit
+        </label>
+        <p id="aide-nuit" className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+          {audience.auto_refresh
+            ? audience.is_active ? 'La liste suit les critères : elle est recalculée chaque nuit.' : 'Le segment est inactif : la liste n’est plus recalculée tant qu’il n’est pas réactivé.'
+            : 'Liste figée : elle ne change que si vous cliquez sur « Mettre à jour ».'}
+        </p>
+      </Card>
 
       {/* Tabs */}
       <div className="mb-4">

@@ -46,7 +46,7 @@ export function LancerCollecte({ cle, lancements, enCours, passages }: { cle: st
           <li key={l.id} className="flex flex-col gap-2 py-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="text-sm">
               <p>{l.libelle}</p>
-              <p className="text-xs text-slate-500">
+              <p className="text-sm md:text-xs text-slate-500">
                 Durée maximale : {Math.round(l.duree_max_s / 60)} minutes.
                 {l.refus !== null ? ' Éteinte par son interrupteur : elle ne peut pas être lancée.' : ''}
               </p>

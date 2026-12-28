@@ -293,7 +293,7 @@ export function EvenementDetailPage() {
                   <select
                     value={form.participation}
                     onChange={(ev) => setForm({ ...form, participation: ev.target.value })}
-                    className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm"
+                    className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-base md:text-sm"
                   >
                     {PARTICIPATIONS.map((o) => (
                       <option key={o.value} value={o.value}>
@@ -307,7 +307,7 @@ export function EvenementDetailPage() {
                   <select
                     value={form.intervention}
                     onChange={(ev) => setForm({ ...form, intervention: ev.target.value })}
-                    className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm"
+                    className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-base md:text-sm"
                   >
                     {INTERVENTIONS.map((o) => (
                       <option key={o.value} value={o.value}>
@@ -325,11 +325,11 @@ export function EvenementDetailPage() {
                       setForm({ ...form, prochaine_relance_at: ev.target.value || null })
                     }
                     aria-describedby={relancePassee ? "relance-passee" : undefined}
-                    className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+                    className="rounded-md border border-slate-300 px-2 py-1.5 text-base md:text-sm"
                   />
                 </label>
                 {relancePassee ? (
-                  <p id="relance-passee" role="status" className="text-xs text-amber-800">Cette date est déjà passée : l’événement sera tout de suite « à relancer ».</p>
+                  <p id="relance-passee" role="status" className="text-sm md:text-xs text-amber-800">Cette date est déjà passée : l’événement sera tout de suite « à relancer ».</p>
                 ) : null}
                 {e?.demarche_note_masquee ? (
                   <NoteMasquee presente={e.demarche_note_presente} />
@@ -341,7 +341,7 @@ export function EvenementDetailPage() {
                       onChange={(ev) => setForm({ ...form, demarche_note: ev.target.value || null })}
                       rows={4}
                       maxLength={5000}
-                      className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+                      className="rounded-md border border-slate-300 px-2 py-1.5 text-base md:text-sm"
                     />
                     <AvisCoordonnees texte={form.demarche_note} />
                   </label>

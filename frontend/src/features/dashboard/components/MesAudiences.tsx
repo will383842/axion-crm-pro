@@ -86,7 +86,7 @@ export function MesAudiences() {
         </ul>
       )}
 
-      <p className="text-xs text-slate-500">Mis à jour chaque nuit</p>
+      <p className="text-sm md:text-xs text-slate-500">Mis à jour chaque nuit</p>
     </Card>
   );
 }

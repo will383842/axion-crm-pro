@@ -111,7 +111,7 @@ function RappelDuMatin({ actif, disponible }: { actif: boolean; disponible: bool
         <label htmlFor="rappel-matin" className="mt-1 block text-sm font-medium text-slate-900">
           Recevoir mes tâches à 08:00
         </label>
-        <p className="text-xs text-slate-500">Par e-mail, jours ouvrés.</p>
+        <p className="text-sm md:text-xs text-slate-500">Par e-mail, jours ouvrés.</p>
       </div>
       <input
         id="rappel-matin"
@@ -149,7 +149,7 @@ function FormulaireTache({ onFermer }: { onFermer: () => void }) {
       if (quittee.current) toast.error(reponsePerdue(err) ? `Ajout d’une tâche : ${CREATION_PERDUE}` : 'Une tâche n’a pas été enregistrée. Recommencez depuis « Mes tâches ».');
     }
   }
-  const classeChamp = 'h-11 w-full rounded-lg border border-slate-300 px-3 text-sm md:h-9';
+  const classeChamp = 'h-11 w-full rounded-lg border border-slate-300 px-3 text-base md:text-sm md:h-9';
   return (
     <Modal open onClose={retenue.fermer} title="Ajouter une tâche">
       <form onSubmit={(e) => void envoyer(e)} className="flex flex-col gap-3">

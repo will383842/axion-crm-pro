@@ -10,7 +10,7 @@ import { useEstOwner } from '@/features/propositions/useEstOwner';
 import { api, messageApiLisible, qualifierErreur } from '@/lib/api';
 import type { CollecteGithubFiche, CollectesGithubReponse, ParametreGithub, RunGithub } from './types';
 
-const CHAMP = 'w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-900';
+const CHAMP = 'w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-base md:text-sm dark:border-slate-700 dark:bg-slate-900';
 
 const NOMS: Record<string, string> = { true: 'Oui', false: 'Non', 'dry-run': 'Essai (rien n’est écrit)', apply: 'Écrire pour de vrai' };
 
@@ -79,7 +79,7 @@ function Fiche({ fiche, disponible, relire }: { fiche: CollecteGithubFiche; disp
       <div className="space-y-2 p-4">
         <h3 className="font-semibold text-slate-900 dark:text-slate-100">{fiche.libelle}</h3>
         <p className="text-sm text-slate-600 dark:text-slate-300">{fiche.description}</p>
-        <p className="text-xs text-slate-500">
+        <p className="text-sm md:text-xs text-slate-500">
           Durée maximale : {dureeLisible(fiche.duree_max_minutes)} · Coût estimé : {cout}
         </p>
         <p className="text-sm">Dernier passage : {fiche.erreur ? fiche.erreur.message : etatDuRun(fiche.runs[0])}</p>

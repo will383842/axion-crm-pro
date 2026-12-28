@@ -65,7 +65,7 @@ export function SiteDetailPage() {
           <div className="flex flex-col items-end gap-1">
             <Button disabled={motifReel !== null} loading={lancer.isPending} aria-describedby={motifReel === null ? undefined : 'motif-reel'} onClick={() => setAConfirmer(true)}>Lancer en réel</Button>
             <ConfirmerLancement ouvert={aConfirmer} onFermer={() => setAConfirmer(false)} onLancer={() => lancer.mutate(undefined, { onSuccess: () => changerOnglet('passages') })} />
-            {motifReel === null ? null : <p id="motif-reel" className="max-w-xs text-right text-xs text-slate-600">{motifReel}</p>}
+            {motifReel === null ? null : <p id="motif-reel" className="max-w-xs text-right text-sm md:text-xs text-slate-600">{motifReel}</p>}
             {lancer.error !== null ? <p role="alert" className="max-w-xs text-right text-sm text-rose-700">{messageRefus(lancer.error)}</p> : null}
             {lancer.isSuccess ? <p role="status" className="text-sm text-emerald-800">Passage lancé.</p> : null}
           </div>
@@ -131,12 +131,12 @@ function OngletRecette({ site, versReparation, analyse }: { site: SiteReglages; 
       {recette.data?.id ? <ReparationClaude siteId={id} recetteId={recette.data.id} focus={versReparation} /> : null}
       <div className="space-y-2">
         <label className="block text-sm font-medium text-slate-800" htmlFor="import-recette">Importer une recette (texte collé)</label>
-        <textarea id="import-recette" readOnly={import_.isPending} className="h-32 w-full rounded-lg border border-slate-300 p-2 font-mono text-xs" value={texte} onChange={(e) => setTexte(e.target.value)} />
+        <textarea id="import-recette" readOnly={import_.isPending} className="h-32 w-full rounded-lg border border-slate-300 p-2 font-mono text-base md:text-sm" value={texte} onChange={(e) => setTexte(e.target.value)} />
         {erreurJson ? <p role="alert" className="text-sm text-rose-700">{erreurJson}</p> : null}
         {erreursImport ? <ul role="alert" className="text-sm text-rose-700">{Object.entries(erreursImport).map(([c, m]) => <li key={c}>{libelleChemin(c)} : {m}</li>)}</ul> : import_.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(import_.error) ?? 'L’import a échoué.'}</p> : null}
         {import_.isSuccess ? <p role="status" className="text-sm text-emerald-800">Recette importée : une nouvelle version est créée.</p> : null}
         <Button disabled={texte.trim() === '' || !droits.regler} loading={import_.isPending} onClick={importer}>Importer</Button>
-        {droits.motif('scraping.config', droits.regler) ? <p className="text-xs text-slate-600">{droits.motif('scraping.config', droits.regler)}</p> : null}
+        {droits.motif('scraping.config', droits.regler) ? <p className="text-sm md:text-xs text-slate-600">{droits.motif('scraping.config', droits.regler)}</p> : null}
       </div>
     </div>
   );
@@ -151,16 +151,18 @@ function OngletVersions({ id }: { id: string }) {
   if (v.isLoading) return <Chargement nom="les versions" />;
   if (!v.data?.length) return <EmptyState title="Aucune version" description="Les versions apparaissent après le premier import." />;
   return (
-    <table className="w-full text-left text-sm">
-      <thead><tr><th>Version</th><th>État</th><th>Origine</th><th>Auteur</th><th>Date</th></tr></thead>
-      <tbody>
-        {v.data.map((l) => (
-          <tr key={l.version} className="border-t border-slate-200">
-            <td>{l.version}</td><td>{etatVersion(l.version, actuelle)}</td><td>{LIBELLE_ORIGINE[l.origine] ?? l.origine}</td><td>{l.auteur}</td><td>{formaterDate(l.cree_le)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div role="group" aria-label="Tableau des versions" tabIndex={0} className="overflow-x-auto">
+      <table className="min-w-[520px] w-full text-left text-sm">
+        <thead><tr><th>Version</th><th>État</th><th>Origine</th><th>Auteur</th><th>Date</th></tr></thead>
+        <tbody>
+          {v.data.map((l) => (
+            <tr key={l.version} className="border-t border-slate-200">
+              <td>{l.version}</td><td>{etatVersion(l.version, actuelle)}</td><td>{LIBELLE_ORIGINE[l.origine] ?? l.origine}</td><td>{l.auteur}</td><td>{formaterDate(l.cree_le)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -226,7 +228,7 @@ function OngletReglages({ site, onRecharger, enRechargement }: { site: SiteRegla
       )}
       <label className="block text-sm font-medium">Fiches au plus par passage<Input type="number" value={plafond} disabled={lecture || !droits.proprietaire} onChange={(e) => setPlafond(e.target.value)} /></label>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={robots} disabled={lecture || !droits.proprietaire} onChange={(e) => setRobots(e.target.checked)} />Respecter le fichier robots.txt du site</label>
-      {droits.charges && !lecture && !droits.proprietaire ? <p className="text-xs text-slate-600">Les champs grisés (fiches par passage, robots.txt) sont réservés au propriétaire de l’espace.</p> : null}
+      {droits.charges && !lecture && !droits.proprietaire ? <p className="text-sm md:text-xs text-slate-600">Les champs grisés (fiches par passage, robots.txt) sont réservés au propriétaire de l’espace.</p> : null}
       {estConflitDeVersion(maj.error) ? <FicheModifieeAilleurs enCours={enRechargement} onRecharger={onRecharger} /> : erreurs ? <ul role="alert" className="text-sm text-rose-700">{Object.entries(erreurs).map(([c, m]) => <li key={c}>{libelleReglage(c)} : {m}</li>)}</ul> : maj.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(maj.error) ?? 'Les réglages n’ont pas pu être enregistrés.'}</p> : null}
       {archive.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(archive.error) ?? (archive.variables === 'desarchiver' ? 'Le site n’a pas pu être désarchivé.' : 'Le site n’a pas pu être archivé.')}</p> : null}
       {maj.isSuccess ? <p role="status" className="text-sm text-emerald-800">Réglages enregistrés.</p> : null}
@@ -238,8 +240,8 @@ function OngletReglages({ site, onRecharger, enRechargement }: { site: SiteRegla
           <Button type="button" variant="destructive" disabled={lecture} onClick={() => setAConfirmer(true)}>Archiver le site</Button>
         )}
       </div>
-      {site.statut === 'archive' && droits.charges && !lecture && !droits.proprietaire ? <p id="motif-desarchiver" className="text-xs text-slate-600">Désarchiver : {RESERVE_AU_PROPRIETAIRE}</p> : null}
-      {lecture && droits.motif('scraping.config', droits.regler) ? <p className="text-xs text-slate-600">Lecture seule. {droits.motif('scraping.config', droits.regler)}</p> : null}
+      {site.statut === 'archive' && droits.charges && !lecture && !droits.proprietaire ? <p id="motif-desarchiver" className="text-sm md:text-xs text-slate-600">Désarchiver : {RESERVE_AU_PROPRIETAIRE}</p> : null}
+      {lecture && droits.motif('scraping.config', droits.regler) ? <p className="text-sm md:text-xs text-slate-600">Lecture seule. {droits.motif('scraping.config', droits.regler)}</p> : null}
     </form>
     {/* Hors du formulaire : ses boutons n’enregistrent pas les réglages. */}
       <Modal

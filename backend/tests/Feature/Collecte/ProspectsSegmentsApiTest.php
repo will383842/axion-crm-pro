@@ -104,7 +104,8 @@ test('4 zéro membre : création refusée avec motif, rien n\'est écrit', funct
     $u = psCompte($ws, 'admin');
     psFiche($ws, $site); // sans téléphone : pas d'appel
     $this->actingAs($u)->postJson('/api/v1/prospects-segments', ['canal' => 'appel', 'nom' => 'Vide'])
-        ->assertStatus(422)->assertJsonPath('motif', fn ($m) => str_contains($m, 'vide'));
+        ->assertStatus(422)->assertJsonPath('motif', fn ($m) => str_contains($m, 'vide'))
+        ->assertJsonPath('message', fn ($m) => str_contains($m, 'vide')); // l'écran ne lit que `message`
     expect(DB::table('segments_prospects')->count())->toBe(0);
 });
 

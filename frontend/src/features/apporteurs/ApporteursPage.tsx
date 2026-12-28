@@ -10,11 +10,12 @@ import { useConsoleFeaturesQuery } from '@/features/crm-console/useConsoleFeatur
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
 import { Pagination } from '@/features/companies/components/Pagination';
+import { ApporteursNonProteges } from './ApporteursNonProteges';
 import { FiltreEtapes, type ParEtape } from './FiltreEtapes';
 import { nomDe, nomOuReference } from './nomApporteur';
 import { dateEtape, etapeDe, ETAPES, formaterDate, GROUPES, LIBELLE_ETAPE, TON_ETAPE, type Apporteur, type Etape, type GroupeEtapes } from './types';
 
-interface Reponse { data: Apporteur[]; meta: { total: number; lisible?: boolean; par_etape?: ParEtape } }
+interface Reponse { data: Apporteur[]; meta: { total: number; lisible?: boolean; par_etape?: ParEtape; non_proteges?: number } }
 
 const PAR_PAGE = 50;
 
@@ -59,6 +60,7 @@ export function ApporteursPage() {
   return (
     <div>
       {entete}
+      <ApporteursNonProteges nombre={liste.data?.meta.non_proteges} />
       <div className="mb-4 space-y-3">
         <SearchInput value={etat.recherche} onChange={(v) => filtrer({ recherche: v })} label="Rechercher un nom ou une référence" placeholder="Nom ou référence" />
         <FiltreEtapes parEtape={parEtape} choisie={etape} onChoisir={(e) => filtrer({ etape: e })} />

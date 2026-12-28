@@ -34,7 +34,7 @@ Une clé du site n'ouvre que les routes nommées dans `CRM_PARTNERS_SITE_ROUTES`
 | 503 `canal_ferme` | drapeau de la route fermé | attendre, même clé |
 | 503 `indisponible` | contrôle des requêtes déjà vues indisponible | réessayer plus tard, même clé, horodatage et signature neufs |
 | 500 ou 503 `panne_interne` | §§ 2 et 6 bis seulement : panne de la base (503 : délai dépassé) ; rien n'est écrit ni mémorisé | réessayer plus tard, même clé |
-| 503 `espace_absent` | un espace de travail attendu n'existe pas au CRM (§ 5 ; le § 6 bis exige les deux mêmes) | signaler au responsable du CRM, puis renvoyer, même clé |
+| 503 `espace_absent` | toutes les routes : un espace de travail attendu n'existe pas au CRM ou est à la corbeille (§ 5 ; le § 6 bis exige les deux mêmes) | signaler au responsable du CRM, puis renvoyer, même clé |
 
 ### Décisions
 

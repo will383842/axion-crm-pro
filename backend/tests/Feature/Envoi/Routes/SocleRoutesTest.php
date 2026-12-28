@@ -48,6 +48,13 @@ test('GET /envoi/etat : espace ouvert = actif, conforme au contrat, sans résoud
         ->and($r->json('envoi_reel'))->toBe(config('envoi.reel_actif') === true);
 });
 
+test('GET /envoi/etat : envoi_reel suit le réglage', function (bool $actif) {
+    config(['envoi.reel_actif' => $actif]); // en mémoire : cette lecture n'envoie rien
+    $ws = $this->espace(true);
+
+    $this->actingAs($this->compte($ws, 'viewer'))->getJson('/api/v1/envoi/etat')->assertOk()->assertJsonPath('envoi_reel', $actif);
+})->with(['allumé' => [true], 'éteint' => [false]]);
+
 test('GET /envoi/compteurs : chiffres lus en base pour cet espace seulement, conformes au contrat', function () {
     Http::preventStrayRequests();
     $ws = $this->espace(true);

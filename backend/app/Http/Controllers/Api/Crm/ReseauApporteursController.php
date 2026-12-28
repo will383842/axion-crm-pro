@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Crm;
 
+use App\Crm\Campagnes\GardeApporteurs;
 use App\Crm\Console\ConsoleAccess;
 use App\Crm\Outbound\ReseauApporteurOutbound;
 use App\Crm\ReseauApporteurs\Etape;
@@ -59,7 +60,7 @@ class ReseauApporteursController extends ConsoleController
             }
             $page = self::colonnes($requete)->orderByRaw(Etape::RANG_SQL)->orderBy('cree_le', 'desc')->orderBy('id')->paginate($perPage);
 
-            return response()->json(['data' => $page->items(), 'meta' => ['total' => $page->total(), 'per_page' => $perPage, 'page' => $page->currentPage(), 'par_etape' => $parEtape]]);
+            return response()->json(['data' => $page->items(), 'meta' => ['total' => $page->total(), 'per_page' => $perPage, 'page' => $page->currentPage(), 'par_etape' => $parEtape, 'non_proteges' => GardeApporteurs::nonProteges()]]);
         });
     }
 

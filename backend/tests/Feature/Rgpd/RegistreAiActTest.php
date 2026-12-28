@@ -167,6 +167,20 @@ test('B16-007 — le registre peut etre RENSEIGNE par le produit', function () {
     $this->assertSame('Extraction ours — journalistes', $ligne->system_name);
 });
 
+test('un second envoi identique dans les 10 minutes rend l’entrée existante, pas une seconde', function () {
+    $espace = espaceRegistreIa('doublon');
+    $this->actingAs(compteRegistreIa($espace));
+    $saisie = ['system_name' => 'Outil fictif', 'purpose' => 'Trier', 'risk_class' => 'minimal', 'provider' => '', 'model' => ''];
+
+    $id = $this->postJson('/api/v1/ai-act/register', $saisie)->assertCreated()->json('data.id');
+    $this->postJson('/api/v1/ai-act/register', $saisie)->assertOk()->assertJsonPath('data.id', $id);
+    expect(DB::table('ai_act_register')->where('workspace_id', $espace->id)->count())->toBe(1);
+
+    $this->travel(11)->minutes();
+    $this->postJson('/api/v1/ai-act/register', $saisie)->assertCreated();
+    expect(DB::table('ai_act_register')->where('workspace_id', $espace->id)->count())->toBe(2);
+});
+
 test('B16-007 — une classe de risque inventee est REFUSEE', function () {
     // TEMOIN — sans validation, l'ecriture se ferait rejeter par la contrainte
     // CHECK de Postgres, donc par un 500 : la route doit trancher elle-meme.

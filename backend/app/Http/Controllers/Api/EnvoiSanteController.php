@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Campagnes\GardeApporteurs;
+use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Envoi\Sante\VueSante;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
@@ -11,7 +13,11 @@ class EnvoiSanteController extends ApiController
 {
     public function index(VueSante $vue): JsonResponse
     {
-        return response()->json($vue->pour((string) WorkspaceContext::current(), now()->toDateTimeImmutable()));
+        $espace = (string) WorkspaceContext::current();
+
+        // Un autre espace que le principal ou celui du réseau n'apprend rien des apporteurs.
+        return response()->json($vue->pour($espace, now()->toDateTimeImmutable())
+            + ['apporteurs_non_proteges' => ApporteursDuDemandeur::lisibleDepuis($espace) ? GardeApporteurs::nonProteges() : null]);
     }
 
     /**

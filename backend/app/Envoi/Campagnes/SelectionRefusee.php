@@ -32,8 +32,8 @@ final class SelectionRefusee extends \RuntimeException
     public static function exclusionsIncompletes(bool $dicible): self
     {
         return new self('exclusions_incompletes', true, $dicible
-            ? 'La liste des apporteurs est incomplète : aucune prospection ne part.'
-            : 'Une liste d\'exclusion est incomplète : aucun destinataire n\'est rendu.');
+            ? 'La liste des apporteurs est incomplète : aucune prospection ne part tant que le site n’a pas transmis leur empreinte.'
+            : 'Une liste d’exclusion est incomplète : aucun destinataire n’est retenu tant qu’elle n’est pas complétée.');
     }
 
     public static function cibleNonSupportee(): self

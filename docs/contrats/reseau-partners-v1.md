@@ -108,7 +108,8 @@ Tout est facultatif : le message ci-dessus reste accepté et reçoit la même r�
 - **Personne effacée** (art. 17) : son nom ne revient pas, même renvoyé. Toute fiche qui partage une de ses adresses perd aussi le sien. L'étape et les
   empreintes continuent d'être prises.
 - **Adresse partagée** par des fiches de noms différents, ou dont une est sans nom : un effacement arrête la prospection mais ne vide aucun nom tout seul, et un
-  humain regarde. Tant que la demande est ouverte, ces noms ne changent plus ; le site peut les vider avec `null`.
+  humain regarde. Tant que la demande est ouverte, ces noms ne changent plus ; le site peut les vider avec `null`. Une fois la demande close, un
+  nom envoyé pour cette adresse reste refusé : celui qu'un humain a laissé demeure, mais il ne peut plus être corrigé que vers `null`.
 
 <!-- exemple: prospect-etape reseau-apporteur-synchro -->
 ```json

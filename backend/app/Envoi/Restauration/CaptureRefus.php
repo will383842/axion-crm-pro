@@ -58,7 +58,7 @@ final class CaptureRefus
         'envoi_reglages' => 'réglages abaissés',
         'fonctions_espace' => 'segments fermés',
         'envoi_pauses' => 'freins et pauses',
-        'reseau_apporteurs' => 'contrats d’apporteurs suspendus ou finis',
+        'reseau_apporteurs' => 'contrats d’apporteurs suspendus ou finis, effacements d’apporteurs',
     ];
 
     /** Insertion relue : [table, colonnes, forme]. */

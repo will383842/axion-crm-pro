@@ -28,7 +28,8 @@ depuis plus de 30 jours.
 - Il se met en pause un peu avant 15:00 quand l'annuaire officiel doit passer (même verrou), puis reprend seul.
 - La sauvegarde et les fusions de nuit ne sont pas retenues : une petite transaction par paquet de 40 fiches,
   attente d'un verrou de 3 secondes au plus, paquet rejoué.
-- Tant qu'un passage lancé ici tourne, le recalcul général est refusé.
+- Pendant ce mode, les autres traitements des sites sont refusés (même verrou) : ne pas les lancer.
+- Ne pas lancer de recalcul (`joignabilite`) pendant ce mode : l'atelier le refuse tant que le verrou est tenu.
 - `arreter` l'arrête pour de bon : il n'est plus repris. Le redemander pour continuer.
 
 `etat` ajoute : `continu_demande` (1 = en cours), `continu_fiches_vues`, `continu_fiches_restantes`,

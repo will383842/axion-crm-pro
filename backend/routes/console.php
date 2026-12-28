@@ -711,7 +711,9 @@ require __DIR__ . '/console/envoi-liens.php';
 Schedule::call(static function (): void {
     foreach (DB::table('workspaces')->whereNull('deleted_at')->where('is_active', true)->pluck('id') as $espace) {
         WorkspaceContext::run((string) $espace, static function () use ($espace): void {
-            foreach (PassageRecetteJob::aServir((string) $espace) as $site) {
+            // D'abord les passages coupés par un arrêt du serveur ; leur site n'en ouvre pas un second.
+            $relances = PassageRecetteJob::reprendreApresArret((string) $espace);
+            foreach (array_diff(PassageRecetteJob::aServir((string) $espace), $relances) as $site) {
                 dispatch((new PassageRecetteJob($site))->pourEspace((string) $espace));
             }
         });

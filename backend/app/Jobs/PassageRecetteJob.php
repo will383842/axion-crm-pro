@@ -56,6 +56,7 @@ use Throwable;
  *   pages de fiches sont traitées (`reprise_position`, exploitables ou non) et l'empreinte de la dernière (`reprise_ancre`) ; la reprise les saute.
  *   La liste trouvée est gardée 7 jours en cache : perdue, elle est relue, sans relire une fiche. Recette modifiée : lecture depuis le début.
  *   Compteurs et plafond du passage s'additionnent. Arrêt brutal pendant une reprise : `pause` aussi, au dernier repère.
+ * - Arrêt du serveur : le passage se met en pause avant sa requête suivante, la planification horaire le relance.
  * Aucune prise de contact (D9), aucune suppression : seuls des ajouts et la clôture du passage.
  *
  * @phpstan-import-type EtatListe from Decouverte
@@ -82,6 +83,9 @@ class PassageRecetteJob implements ShouldQueue
 
     /** Motif d'arrêt interne : pause ou arrêt demandé à l'écran. Jamais écrit en base (l'écran a déjà posé le sien). */
     private const INTERRUPTION = 'interruption_demandee';
+
+    /** Le conteneur s'arrête (SIGTERM reçu par l'exécuteur) : pause avec repère, reprise par la planification. */
+    private const ARRET_SERVEUR = 'arret_serveur';
 
     public int $tries = 1;
 
@@ -165,6 +169,30 @@ class PassageRecetteJob implements ShouldQueue
         $servis = DB::table('collecte_passages')->where('workspace_id', $espace)->whereIn('dedup_key', $cles)->pluck('site_id')->all();
 
         return array_values(array_diff($sites->pluck('id')->map(strval(...))->all(), $servis));
+    }
+
+    /**
+     * Relance les passages mis en pause par l'arrêt du serveur, sur les sites encore actifs et ouverts. Les autres pauses restent à l'écran.
+     *
+     * @return list<string> les sites relancés
+     */
+    public static function reprendreApresArret(string $espace): array
+    {
+        $relances = [];
+        $pauses = static fn () => DB::table('collecte_passages')->where('workspace_id', $espace)->where('mode', 'reel')
+            ->where('issue', 'pause')->where('motif_arret', self::ARRET_SERVEUR);
+        foreach ($pauses()->whereNotNull('site_id')->orderBy('debut_le')->get(['id', 'site_id']) as $p) {
+            $site = DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $p->site_id)->first();
+            if (self::refus($site) !== null || $site === null || ! self::ouvert($site)) {
+                continue;
+            }
+            if ($pauses()->where('id', $p->id)->update(['issue' => 'en_cours', 'motif_arret' => 'reprise_demandee', 'fin_le' => null]) === 1) {
+                dispatch((new self((string) $p->site_id, (string) $p->id))->pourEspace($espace));
+                $relances[] = (string) $p->site_id;
+            }
+        }
+
+        return $relances;
     }
 
     /** Plage enregistrée avant le refus de `ReglagesSite` et sans aucune heure pile : jamais servie, dit au journal une fois par jour. */
@@ -258,7 +286,12 @@ class PassageRecetteJob implements ShouldQueue
                         function () use ($espace, $passage, $avantRequete, &$interrompu): ?string {
                             $interrompu = $interrompu || self::interrompu($espace, $passage);
 
-                            return $interrompu ? self::INTERRUPTION : $avantRequete();
+                            // Jugé après l'attente du rythme, que SIGTERM écourte : la requête suivante ne part pas.
+                            return match (true) {
+                                $interrompu => self::INTERRUPTION,
+                                (bool) app('queue.worker')->shouldQuit => self::ARRET_SERVEUR,
+                                default => $avantRequete(),
+                            };
                         },
                         $reprise,
                     );
@@ -403,6 +436,9 @@ class PassageRecetteJob implements ShouldQueue
         // passage finit sans dater personne (toutes les fiches sont lues) : il ne tourne pas en rond.
         if ($motif === 'relecture_budget' && $compteurs['pages'] > 0) {
             return ['issue' => 'pause', 'arret' => 'budget', 'compteurs' => $compteurs];
+        }
+        if ($motif === 'relecture_' . self::ARRET_SERVEUR) {
+            return ['issue' => 'pause', 'arret' => self::ARRET_SERVEUR, 'compteurs' => $compteurs];
         }
         if ($arret === null && $motif !== null) {
             $arret = 'disparitions_non_marquees:' . $motif;

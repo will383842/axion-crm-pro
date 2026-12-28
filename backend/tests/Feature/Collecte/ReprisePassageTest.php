@@ -8,6 +8,7 @@
 
 use App\Jobs\PassageRecetteJob;
 use App\Support\WorkspaceContext;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
@@ -438,4 +439,40 @@ it('API : arrêt « durée » au milieu d\'une page reçue, la reprise ne recomp
     [$p] = rprJusquAuBout($ws, $site, $id);
     expect($p->issue)->toBe('reussi')->and($p->c['fiches'])->toBe(60)->and($p->c['fiches_gardees'])->toBe(60)->and($p->c['pages'])->toBe(60)
         ->and($p->c)->not->toHaveKey('reprise_elements');
+});
+
+it('arrêt du serveur en pleine lecture : plus aucune requête, pause avec repère, puis reprise par la planification', function () {
+    [$ws, $site, $id] = rprSite();
+    $lues = rprFauxSite(range(1, 10), avant: static function (string $chemin): void {
+        if ($chemin === '/fiche/4') {
+            app('queue.worker')->shouldQuit = true; // ce que fait l'exécuteur à la réception de SIGTERM
+        }
+    });
+    $p = rprJouer($ws, $site, $id);
+    expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('arret_serveur')->and($p->c['fiches'])->toBe(4)
+        ->and(isset($lues['/fiche/5']))->toBeFalse()->and($p->c['reprise_position'])->toBe(4);
+
+    app('queue.worker')->shouldQuit = false; // conteneur redémarré
+    config(['collecte.sites_planifiee' => true]);
+    collect(app(Schedule::class)->events())->firstOrFail(fn ($e) => $e->description === 'collecte-sites-passages')->run(app());
+    WorkspaceContext::set($ws);
+    $p = DB::table('collecte_passages')->where('id', $id)->first();
+
+    expect($p->issue)->toBe('reussi')->and(json_decode($p->compteurs, true)['fiches'])->toBe(10)->and(rprRelues($lues))->toBe([])
+        ->and(DB::table('collecte_passages')->where('site_id', $site)->count())->toBe(1);
+});
+
+it('arrêt du serveur pendant la relecture des fiches manquantes : pause, pas « réussi »', function () {
+    [$ws, $site, $premier] = rprSite();
+    rprFauxSite(range(1, 10));
+    rprJusquAuBout($ws, $site, $premier);
+    rprFauxSite(range(1, 8), avant: static function (string $chemin): void {
+        if ($chemin === '/fiche/9' || $chemin === '/fiche/10') { // la première des deux relectures
+            app('queue.worker')->shouldQuit = true;
+        }
+    });
+    $p = rprJouer($ws, $site, rprPassage($ws, $site));
+    app('queue.worker')->shouldQuit = false;
+
+    expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('arret_serveur')->and($p->c['presence_complete'])->toBe(0);
 });

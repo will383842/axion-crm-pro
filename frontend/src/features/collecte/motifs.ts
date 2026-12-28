@@ -9,6 +9,7 @@ const PHRASES: Record<string, string> = {
   budget: 'temps de lecture épuisé, la reprise lira la suite',
   plafond_jour: 'nombre de pages du jour atteint, la reprise lira la suite un autre jour',
   hors_plage: 'hors de la plage horaire du site',
+  arret_serveur: 'le serveur s’est arrêté, la reprise lira la suite',
   http_403: 'le site a refusé l’accès',
   http_429: 'le site demande de ralentir',
   defi: 'le site demande une vérification humaine',

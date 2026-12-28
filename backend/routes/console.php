@@ -3,6 +3,7 @@
 use App\Console\Commands\AuditVerifyChain;
 use App\Console\Commands\CanauxRequetesVuesNettoyer;
 use App\Console\Commands\CoverageRefreshMatrix;
+use App\Console\Commands\CrmEntreprisesReprendreVerification;
 use App\Console\Commands\CrmFederationsTrouverSites;
 use App\Console\Commands\CrmInseeMiseAJourMensuelle;
 use App\Console\Commands\CrmOppositionsReprendreNumeros;
@@ -558,6 +559,18 @@ Schedule::command(CrmPublicAnnuaireOfficiel::SIGNATURE_PLANIFIEE)
     ->onFailure(function (): void {
         Log::error('[ANNUAIRE] crm:public:annuaire-officiel est sortie en échec (ou a refusé de partir) — le curseur du mois est gardé : le passage reprendra au prochain lancement.');
     });
+
+// VÉRIFICATION DES SITES EN CONTINU — la REPRISE seulement : sans demande
+// faite à la main (atelier, confirmation « OUI »), cette ligne ne fait rien.
+// Une mise en ligne recrée les conteneurs et coupe le passage : il repart ici,
+// au curseur, dans les 5 minutes. En arrière-plan : le passage dure des jours
+// et ne retient aucune autre tâche ; le verrou de la commande interdit deux
+// passages à la fois, au-delà même des 360 minutes du verrou du planificateur.
+Schedule::command(CrmEntreprisesReprendreVerification::SIGNATURE_PLANIFIEE)
+    ->everyFiveMinutes()
+    ->withoutOverlapping(360)
+    ->onOneServer()
+    ->runInBackground();
 
 // Avis #308, réserve 5 — BATTEMENT DU PLANIFICATEUR. Chaque minute, un
 // horodatage posé en cache (en processus : ni sous-processus artisan, ni

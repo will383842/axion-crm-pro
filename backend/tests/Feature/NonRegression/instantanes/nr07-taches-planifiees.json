@@ -130,6 +130,16 @@
         "sauts": 2
     },
     {
+        "tache": "crm:entreprises:verification-continue-reprendre",
+        "horaire": "*/5 * * * *",
+        "fuseau": "Europe/Paris",
+        "verrou_minutes": 360,
+        "en_arriere_plan": true,
+        "un_seul_serveur": true,
+        "conditions": 0,
+        "sauts": 0
+    },
+    {
         "tache": "crm:federations:trouver-sites",
         "horaire": "30 5 3 * *",
         "fuseau": "Europe/Paris",

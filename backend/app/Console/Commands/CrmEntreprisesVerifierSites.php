@@ -8,6 +8,7 @@ use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Sites\CurseurTraitement;
+use App\Crm\Sites\DemandeContinue;
 use App\Crm\Sites\FiltreMetier;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
@@ -21,6 +22,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Sleep;
+use RuntimeException;
 use stdClass;
 use Throwable;
 
@@ -63,8 +65,17 @@ use Throwable;
  *     le comptage avant = après des fiches de la plage parcourue (celles qui
  *     existaient au lancement, après le curseur de départ ; #314, R5).
  *
- * ⛔ NE PAS inscrire au calendrier (`routes/console.php`) : lancement à la
- * main, après un essai à blanc de 200 fiches validé par Will.
+ * ── MODE CONTINU (`--continu`) ───────────────────────────────────────────
+ *
+ * Sans fenêtre ni heure d'arrêt, jusqu'au bout du parcours. La demande vit en
+ * base (`DemandeContinue`) : coupé par une mise en ligne, le passage est repris
+ * au curseur par `crm:entreprises:verification-continue-reprendre`. Une fiche
+ * déjà jugée (même version, même adresse) n'est pas relue, sauf « injoignable »
+ * de plus de 30 jours. Un paquet refusé pour un verrou est rejoué entier.
+ *
+ * Cette commande ne figure pas elle-même au calendrier : un premier lancement
+ * est toujours demandé à la main ; seule la REPRISE d'un passage continu
+ * demandé y est inscrite.
  */
 class CrmEntreprisesVerifierSites extends Command
 {
@@ -78,9 +89,11 @@ class CrmEntreprisesVerifierSites extends Command
                             {--audience= : Seulement les fiches de l\'audience N (priorité : 1)}
                             {--jusqua= : Arrêt propre à HH:MM, heure de Paris (19:00 au plus sans --forcer)}
                             {--forcer : Passer outre la fenêtre de lancement (essai)}
+                            {--continu : Jour et nuit jusqu\'au bout, repris seul après une coupure (sans --dry-run, --limite, --jusqua, --forcer)}
+                            {--reprise : Réservé à la reprise planifiée d\'un passage continu demandé}
                             {--depuis-debut : Repartir du début (le curseur de ce périmètre revient à 0)}
                             {--paquet=40 : Fiches par paquet et par transaction (1 à 200)}
-                            {--concurrence=3 : Requêtes HTTP simultanées au plus (1 à 6)}
+                            {--concurrence= : Requêtes HTTP simultanées au plus (1 à 6 ; 3, ou 6 en continu)}
                             {--delai-domaine-ms=1500 : Attente minimale entre deux requêtes d\'un même domaine (1000 à 60000)}
                             {--timeout=5 : Délai d\'attente d\'une requête, en secondes (1 à 10)}';
 
@@ -97,6 +110,15 @@ class CrmEntreprisesVerifierSites extends Command
 
     private const STATUT_ERREUR = 'erreur';
 
+    /** Continu : une fiche « injoignable » est relue au-delà de ce nombre de jours. */
+    private const INJOIGNABLE_RELU_JOURS = 30;
+
+    /** Continu : attentes (secondes) avant de rejouer un paquet refusé pour un verrou. */
+    private const PAUSES_BLOCAGE = [2, 5, 15, 30, 60];
+
+    /** Continu : minutes d'attente au plus d'un segment en cours de calcul. */
+    private const ATTENTES_SEGMENT_MAX = 120;
+
     /** Libellés du rapport, dans l'ordre d'affichage. */
     private const LIBELLES = [
         'verifies' => 'vérifiés',
@@ -107,6 +129,7 @@ class CrmEntreprisesVerifierSites extends Command
         'ignores_robots' => 'ignorés (robots.txt)',
         'inchanges' => 'inchangés (même marqueur et même version : non réécrits)',
         'erreurs' => 'erreurs (non marquées)',
+        'deja_vues' => 'déjà vues (mode continu : non relues)',
         'ecartes' => 'écartés (fiche modifiée pendant la lecture, ou site remplacé qui libérerait d\'anciennes adresses)',
         'fiches_lues' => 'fiches lues',
         'paquets' => 'paquets validés',
@@ -119,6 +142,9 @@ class CrmEntreprisesVerifierSites extends Command
     private array $cache = [];
 
     private string $workspaceId = '';
+
+    /** Numéro de la demande continue que ce passage sert ; null hors mode continu. */
+    private ?string $demande = null;
 
     public function handle(DomainFinderService $finder): int
     {
@@ -137,8 +163,17 @@ class CrmEntreprisesVerifierSites extends Command
         $delai = $this->entier('delai-domaine-ms', self::DELAI_MIN_MS, 60000);
         $timeout = $this->entier('timeout', 1, 10);
         $jusqua = $this->option('jusqua');
+        $continu = (bool) $this->option('continu');
+        $reprise = (bool) $this->option('reprise');
+        $this->demande = null;
+        if (($reprise && ! $continu) || ($continu && ($dryRun || $forcer || $limite !== null || $jusqua !== null))) {
+            $this->error('--continu s\'emploie sans --dry-run, --forcer, --limite ni --jusqua ; --reprise demande --continu.');
+
+            return self::FAILURE;
+        }
+        $concurrence ??= $continu ? 6 : 3;
         if ($limite === false || $audience === false || $paquet === false || $paquet === null || $concurrence === false
-            || $concurrence === null || $delai === false || $delai === null || $timeout === false || $timeout === null
+            || $delai === false || $delai === null || $timeout === false || $timeout === null
             || ($jusqua !== null && preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $jusqua) !== 1)) {
             $this->error('Options invalides (--limite ≥ 1, --paquet 1 à 200, --concurrence 1 à 6, --delai-domaine-ms 1000 à 60000, --timeout 1 à 10, --jusqua HH:MM).');
 
@@ -146,12 +181,12 @@ class CrmEntreprisesVerifierSites extends Command
         }
 
         $maintenant = Carbon::now(VerificationSite::FUSEAU);
-        if (! $forcer && ($raison = VerificationSite::horsFenetre($maintenant)) !== null) {
+        if (! $forcer && ! $continu && ($raison = VerificationSite::horsFenetre($maintenant)) !== null) {
             $this->error("Refus de démarrer : hors fenêtre ({$raison}). --forcer pour un essai.");
 
             return self::FAILURE;
         }
-        $fin = $this->heureDArret($maintenant, $jusqua, $forcer);
+        $fin = $continu ? null : $this->heureDArret($maintenant, $jusqua, $forcer);
 
         $slug = (string) config('crm.ingest.business_workspace', 'axion-ia');
         $workspaceId = DB::table('workspaces')->where('slug', $slug)->whereNull('deleted_at')->value('id');
@@ -162,14 +197,14 @@ class CrmEntreprisesVerifierSites extends Command
         }
         $this->workspaceId = (string) $workspaceId;
 
-        return WorkspaceContext::run($this->workspaceId, function () use ($finder, $dryRun, $limite, $audience, $paquet, $concurrence, $delai, $timeout, $fin): int {
+        return WorkspaceContext::run($this->workspaceId, function () use ($finder, $dryRun, $limite, $audience, $paquet, $concurrence, $delai, $timeout, $fin, $continu, $reprise): int {
             if ($audience !== null && ! DB::table('email_audiences')->where('id', $audience)
                 ->where('workspace_id', $this->workspaceId)->whereNull('deleted_at')->exists()) {
                 $this->error("Audience {$audience} introuvable dans l'espace business.");
 
                 return self::FAILURE;
             }
-            $verrou = 'crm:entreprises:verifier-sites:' . $this->workspaceId;
+            $verrou = DemandeContinue::verrou($this->workspaceId);
             if (! (bool) DB::selectOne('SELECT pg_try_advisory_lock(hashtext(?)) AS ok', [$verrou])->ok) {
                 $this->error('Une autre exécution est en cours : refus.');
 
@@ -177,18 +212,76 @@ class CrmEntreprisesVerifierSites extends Command
             }
             $this->ecouterArret();
             try {
+                if ($continu) {
+                    $options = ['audience' => $audience, 'metier' => $this->option('metier'), 'paquet' => $paquet,
+                        'concurrence' => $concurrence, 'delai' => $delai, 'timeout' => $timeout];
+                    $issue = $this->servirLaDemande($reprise, $options);
+                    if ($issue !== null) {
+                        return $issue;
+                    }
+                }
                 $dormir = static function (int $ms): void {
                     if ($ms > 0) {
                         Sleep::usleep($ms * 1000);
                     }
                 };
 
-                return $this->parcourir($finder, $dryRun, $limite, $audience, $paquet, new LecturePageAccueil($concurrence, $timeout, $delai, $dormir), $fin);
+                $code = $this->parcourir($finder, $dryRun, $limite, $audience, $paquet, new LecturePageAccueil($concurrence, $timeout, $delai, $dormir), $fin);
+                if ($this->demande !== null && $code !== self::SUCCESS
+                    && (int) (DemandeContinue::lire($this->workspaceId)['echecs'] ?? 0) >= DemandeContinue::ESSAIS_MAX) {
+                    DemandeContinue::abandonner($this->workspaceId);
+                }
+
+                return $code;
             } finally {
                 $this->rendreSignaux();
                 DB::select('SELECT pg_advisory_unlock(hashtext(?))', [$verrou]);
             }
         });
+    }
+
+    /**
+     * Ouvre (ou retrouve, à la reprise) la demande continue, verrou tenu.
+     * Null : le parcours peut partir ; sinon le code de sortie.
+     *
+     * @param  array<string, mixed>  $options
+     */
+    private function servirLaDemande(bool $reprise, array $options): ?int
+    {
+        if (! $reprise) {
+            // Ici et pas seulement au parcours : une pause immédiate ne doit pas perdre `--depuis-debut`.
+            if ((bool) $this->option('depuis-debut')) {
+                $metier = $this->option('metier');
+                CurseurTraitement::remettreAZero($this->workspaceId, VerificationSite::cleCurseur(
+                    is_int($options['audience']) ? $options['audience'] : null,
+                    is_string($metier) ? $metier : null,
+                ));
+            }
+            /** @var array<string, int|string|null> $options */
+            DemandeContinue::enregistrer($this->workspaceId, $options);
+        }
+        $demande = DemandeContinue::lire($this->workspaceId);
+        if ($demande === null || ($demande['active'] ?? false) !== true) {
+            $this->line('Aucun passage continu demandé.');
+
+            return self::SUCCESS;
+        }
+        if (DemandeContinue::doitCeder($this->workspaceId, Carbon::now())) {
+            $this->line('Mode continu : reprise automatique après le traitement lourd du jour.');
+
+            return self::SUCCESS;
+        }
+        $echecs = (int) ($demande['echecs'] ?? 0);
+        if ($echecs >= DemandeContinue::ESSAIS_MAX) {
+            DemandeContinue::abandonner($this->workspaceId);
+
+            return self::FAILURE;
+        }
+        // Compté AVANT de partir : un processus tué net ne passe par aucun gestionnaire.
+        $this->demande = (string) $demande['numero'];
+        DemandeContinue::noter($this->workspaceId, $this->demande, ['echecs' => $echecs + 1]);
+
+        return null;
     }
 
     private function parcourir(DomainFinderService $finder, bool $dryRun, ?int $limite, ?int $audience, int $paquet, LecturePageAccueil $lecteur, ?CarbonInterface $fin): int
@@ -201,6 +294,7 @@ class CrmEntreprisesVerifierSites extends Command
         if ((bool) $this->option('depuis-debut') && ! $dryRun) {
             CurseurTraitement::remettreAZero($this->workspaceId, $cle);
         }
+        // À la reprise, l'option n'est jamais gardée : le curseur avance.
         $depart = (bool) $this->option('depuis-debut') ? 0 : (CurseurTraitement::lire($this->workspaceId, $cle) ?? 0);
         // La plage comptée : les fiches qui existent au lancement, après le
         // curseur de départ. Une fiche créée pendant le lancement (saisie,
@@ -212,11 +306,30 @@ class CrmEntreprisesVerifierSites extends Command
         $arretHeure = false;
         $termine = false;
         $interruption = null;
+        $arretDeLaDemande = false;
+        $pause = false;
+        $attentes = 0;
+        if ($this->demande !== null) {
+            [$sql, $liaisons] = VerificationSite::selectionSql($this->workspaceId, $depart, PHP_INT_MAX, $audience, $metier);
+            $restantes = (int) (DB::selectOne("SELECT count(*) AS n FROM ({$sql}) AS restantes", $liaisons)->n ?? 0);
+            DemandeContinue::noter($this->workspaceId, $this->demande, ['restantes' => $restantes]);
+        }
         try {
             while (! $this->arretDemande) {
                 if ($fin !== null && Carbon::now(VerificationSite::FUSEAU)->greaterThanOrEqualTo($fin)) {
                     $arretHeure = true;
                     break;
+                }
+                if ($this->demande !== null) {
+                    $this->exigerLeVerrou();
+                    if (! DemandeContinue::active($this->workspaceId, $this->demande)) {
+                        $arretDeLaDemande = true;
+                        break;
+                    }
+                    if (DemandeContinue::doitCeder($this->workspaceId, Carbon::now())) {
+                        $pause = true;
+                        break;
+                    }
                 }
                 $combien = $limite === null ? $paquet : min($paquet, $limite - $this->bilan['fiches_lues']);
                 if ($combien <= 0) {
@@ -226,21 +339,41 @@ class CrmEntreprisesVerifierSites extends Command
                 $fiches = DB::select($sql, $liaisons);
                 // Lu APRÈS le paquet : un segment vidé par un calcul ferait croire le parcours fini, et ses fiches seraient sautées.
                 if ($audience !== null && ($incomplet = SuiviCalcul::incomplets($this->workspaceId, [$audience])) !== []) {
+                    // Continu : le calcul d'un segment prend du temps, on l'attend.
+                    if ($this->demande !== null && $attentes < self::ATTENTES_SEGMENT_MAX) {
+                        $attentes++;
+                        Sleep::sleep(60);
+
+                        continue;
+                    }
                     $this->error($incomplet[$audience]);
-                    throw new \RuntimeException('segment incomplet');
+                    throw new RuntimeException('segment incomplet');
                 }
                 if ($fiches === []) {
+                    // Une connexion rouverte a perdu le verrou et l'espace : « rien à lire » ne prouverait rien.
+                    if ($this->demande !== null) {
+                        $this->exigerLeVerrou();
+                    }
                     $termine = true;
                     break;
                 }
-                $this->traiterPaquet(array_values($fiches), $finder, $lecteur, $cle, $dryRun);
+                $this->traiterAvecRejeu(array_values($fiches), $finder, $lecteur, $cle, $dryRun);
+                $attentes = 0;
                 $curseur = (int) $fiches[count($fiches) - 1]->id;
             }
         } catch (Throwable $e) {
             $interruption = $e;
         }
-        if ($this->arretDemande && ! $termine) {
+        if (($this->arretDemande || $arretDeLaDemande) && ! $termine) {
             $this->noterArretSurSignal();
+        }
+        // Une coupure (signal) laisse la demande active : la reprise planifiée la sert.
+        if ($this->demande !== null && $interruption === null) {
+            if ($termine) {
+                DemandeContinue::clore($this->workspaceId, 'termine');
+            } else {
+                DemandeContinue::noter($this->workspaceId, $this->demande, ['echecs' => 0]);
+            }
         }
         $apres = $this->compterFiches($depart, $plafond);
 
@@ -259,7 +392,11 @@ class CrmEntreprisesVerifierSites extends Command
         $lignes[] = ['fiches vivantes après', $apres['vivantes']];
         $this->table(['compteur', 'nombre'], $lignes);
         $this->line("Curseur : fiche {$depart} → fiche {$curseur}" . ($audience !== null ? " (audience {$audience})" : '') . ($metier !== null ? " (métier {$metier})" : '') . '.');
-        if ($this->arretDemande) {
+        if ($arretDeLaDemande) {
+            $this->warn('Mode continu arrêté à la demande : le curseur est gardé.');
+        } elseif ($pause) {
+            $this->warn('Mode continu : reprise automatique après le traitement lourd du jour.');
+        } elseif ($this->arretDemande) {
             $this->warn("Arrêt demandé : le paquet en cours est fini, reprise au curseur (fiche {$curseur}).");
         } elseif ($arretHeure && $fin !== null) {
             $this->warn('Arrêt à ' . $fin->format('H:i') . " (heure de Paris) : {$this->bilan['paquets']} paquet(s) validé(s), reprise au curseur au prochain lancement.");
@@ -267,12 +404,15 @@ class CrmEntreprisesVerifierSites extends Command
             $this->line('Parcours terminé pour ce périmètre (--depuis-debut pour le reprendre).');
         }
 
-        if ($avant !== $apres) {
+        // Sur des jours, des fusions passent : en continu, seul le total des lignes doit tenir.
+        if ($this->demande !== null ? $avant['toutes'] !== $apres['toutes'] : $avant !== $apres) {
             $this->error("Comptage des fiches DIFFÉRENT : {$avant['toutes']} avant, {$apres['toutes']} après ({$avant['vivantes']} → {$apres['vivantes']} vivantes). Ce traitement ne crée, ne supprime ni ne met à la corbeille rien : à examiner.");
 
             return self::FAILURE;
         }
-        $this->line("Comptage des fiches : identique ({$avant['toutes']} avant, {$apres['toutes']} après ; {$apres['vivantes']} vivantes).");
+        $this->line($avant === $apres
+            ? "Comptage des fiches : identique ({$avant['toutes']} avant, {$apres['toutes']} après ; {$apres['vivantes']} vivantes)."
+            : "Comptage des lignes : identique ({$avant['toutes']}) ; fiches vivantes {$avant['vivantes']} → {$apres['vivantes']} (fusions pendant le passage).");
 
         if ($interruption !== null) {
             $this->error('INTERROMPU : ' . $interruption::class . ". Les paquets validés restent ; reprise au curseur (fiche {$curseur}).");
@@ -284,6 +424,65 @@ class CrmEntreprisesVerifierSites extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    private function exigerLeVerrou(): void
+    {
+        if (! DemandeContinue::verrouTenu($this->workspaceId, true)) {
+            throw new RuntimeException('verrou perdu');
+        }
+    }
+
+    /**
+     * Un paquet ; en continu, refusé pour un verrou, il est rejoué ENTIER (la
+     * transaction est annulée, les pages lues restent en mémoire).
+     *
+     * @param  list<stdClass>  $fiches
+     */
+    private function traiterAvecRejeu(array $fiches, DomainFinderService $finder, LecturePageAccueil $lecteur, string $cle, bool $dryRun): void
+    {
+        $essai = 0;
+        while (true) {
+            try {
+                $this->traiterPaquet($fiches, $finder, $lecteur, $cle, $dryRun);
+
+                return;
+            } catch (Throwable $e) {
+                if ($this->demande === null || ! self::estUnBlocage($e) || $essai >= count(self::PAUSES_BLOCAGE)) {
+                    throw $e;
+                }
+                Log::info('crm:entreprises:verifier-sites paquet rejoué après un verrou', ['essai' => $essai + 1]);
+                Sleep::sleep(self::PAUSES_BLOCAGE[$essai]);
+                $essai++;
+            }
+        }
+    }
+
+    /** Verrou indisponible, interblocage ou conflit d'écriture (codes PostgreSQL). */
+    private static function estUnBlocage(Throwable $e): bool
+    {
+        for ($cause = $e; $cause !== null; $cause = $cause->getPrevious()) {
+            if (in_array((string) $cause->getCode(), ['55P03', '40P01', '40001'], true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Continu : la fiche porte déjà un marqueur de cette version pour cette
+     * adresse ; « injoignable » depuis plus de 30 jours, elle est relue.
+     */
+    private static function dejaVue(stdClass $f): bool
+    {
+        if ($f->statut_avant === null || (string) $f->v_avant !== (string) VerificationSite::VERSION
+            || $f->url_avant !== LecturePageAccueil::cible((string) $f->website)) {
+            return false;
+        }
+
+        return $f->statut_avant !== SiteMedia::INJOIGNABLE
+            || (string) $f->le_avant >= Carbon::now(VerificationSite::FUSEAU)->subDays(self::INJOIGNABLE_RELU_JOURS)->toDateString();
     }
 
     /**
@@ -336,9 +535,13 @@ class CrmEntreprisesVerifierSites extends Command
         foreach ($fiches as $f) {
             $this->compter($delta, 'fiches_lues');
             $f->siren = (string) preg_replace('/\D/', '', (string) $f->siren);
-            $f->cible = LecturePageAccueil::cible((string) $f->website);
+            $f->deja = $this->demande !== null && self::dejaVue($f);
+            $f->cible = $f->deja ? null : LecturePageAccueil::cible((string) $f->website);
             $f->decision = null;
             $f->mentions = null;
+            if ($f->deja) {
+                continue;
+            }
             if ($f->cible === null) {
                 $f->decision = [SiteMedia::INJOIGNABLE, null, null, VerificationSite::MOTIF_ADRESSE];
             } else {
@@ -401,8 +604,17 @@ class CrmEntreprisesVerifierSites extends Command
         try {
             if (! $dryRun) {
                 DB::statement("SET LOCAL app.conserver_updated_at = 'on'");
+                if ($this->demande !== null) {
+                    // Ne pas retenir les travaux de nuit : attente courte, paquet rejoué.
+                    DB::statement("SET LOCAL lock_timeout = '3s'");
+                }
             }
             foreach ($fiches as $f) {
+                if ($f->deja) {
+                    $this->compter($delta, 'deja_vues');
+
+                    continue;
+                }
                 if (! is_array($f->decision)) {
                     $this->compter($delta, 'erreurs');
 
@@ -416,6 +628,9 @@ class CrmEntreprisesVerifierSites extends Command
                 try {
                     $n = $dryRun ? $this->compterEligibles($f) : DB::transaction(fn (): int => $this->ecrire($f));
                 } catch (Throwable $e) {
+                    if ($this->demande !== null && self::estUnBlocage($e)) {
+                        throw $e; // le paquet entier sera rejoué : aucune fiche sautée
+                    }
                     Log::warning('crm:entreprises:verifier-sites écriture en erreur', ['fiche' => (int) $f->id, 'exception' => $e::class]);
                     $this->compter($delta, 'erreurs');
 
@@ -440,6 +655,9 @@ class CrmEntreprisesVerifierSites extends Command
             }
             if (! $dryRun) {
                 CurseurTraitement::ecrire($this->workspaceId, $cle, (int) $fiches[count($fiches) - 1]->id);
+                if ($this->demande !== null) {
+                    DemandeContinue::avancer($this->workspaceId, $this->demande, count($fiches));
+                }
                 DB::commit();
                 RecalculCible::fiches($verifiees, $this->workspaceId);
             }

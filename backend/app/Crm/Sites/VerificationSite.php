@@ -42,7 +42,8 @@ use Illuminate\Support\Str;
  * Lancement permis TOUS LES JOURS, dimanche et lundi compris, de 08:00 à
  * 19:00, heure de PARIS (`horsFenetre` ; décision du 04/10/2026 : les
  * tâches planifiées lourdes tournent la nuit) ; `--forcer` passe outre pour
- * un essai.
+ * un essai. Le mode continu (`--continu`, demandé à la main) s'en affranchit
+ * pour la seule vérification des sites.
  */
 final class VerificationSite
 {
@@ -128,7 +129,8 @@ final class VerificationSite
                     c.metadata -> '" . SiteFiable::CLE . "' ->> 'statut' AS statut_avant,
                     c.metadata -> '" . SiteFiable::CLE . "' ->> 'url' AS url_avant,
                     c.metadata -> '" . SiteFiable::CLE . "' ->> 'motif' AS motif_avant,
-                    c.metadata -> '" . SiteFiable::CLE . "' ->> 'v' AS v_avant
+                    c.metadata -> '" . SiteFiable::CLE . "' ->> 'v' AS v_avant,
+                    c.metadata -> '" . SiteFiable::CLE . "' ->> 'le' AS le_avant
                FROM companies c
               WHERE c.workspace_id = ?
                 AND c.deleted_at IS NULL

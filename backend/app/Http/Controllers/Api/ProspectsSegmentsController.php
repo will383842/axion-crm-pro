@@ -71,7 +71,7 @@ class ProspectsSegmentsController extends ApiController
     {
         $apercu = $this->compter($espace, $canal, $criteres);
         if ($apercu['compte'] === 0) {
-            return response()->json(['message' => 'Segment non créé.', 'motif' => 'Aucun contact ne correspond : un segment vide ne se crée pas.', 'data' => $apercu], 422);
+            return response()->json(['message' => 'Segment non créé. Aucun contact ne correspond : un segment vide ne se crée pas.', 'motif' => 'Aucun contact ne correspond : un segment vide ne se crée pas.', 'data' => $apercu], 422);
         }
 
         return DB::transaction(function () use ($espace, $auteur, $canal, $criteres, $nom, $apercu): JsonResponse {
@@ -81,7 +81,7 @@ class ProspectsSegmentsController extends ApiController
                 'id' => $id, 'workspace_id' => $espace, 'nom' => $nom, 'canal' => self::CANAL_STOCKE[$canal], 'criteres' => $json,
             ]);
             if ($inseres !== 1) {
-                return response()->json(['message' => 'Segment non créé.', 'motif' => 'Un segment porte déjà ce nom.'], 409);
+                return response()->json(['message' => 'Segment non créé. Un segment porte déjà ce nom.', 'motif' => 'Un segment porte déjà ce nom.'], 409);
             }
             $this->audit->record([
                 'workspace_id' => $espace, 'user_id' => $auteur, 'method' => 'PROSPECTS_SEGMENT_CREE',

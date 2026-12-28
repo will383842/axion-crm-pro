@@ -251,13 +251,14 @@ const handlersAudiences: HttpHandler[] = [
     await delai();
     const a = audienceVisible(String(params['id']));
     if (a === undefined) return erreur(404, 'introuvable', 'Segment introuvable.');
-    const corps = (await request.json().catch(() => ({}))) as { name?: string; description?: string | null; is_active?: boolean; auto_refresh?: boolean; destinataires_mode?: AudienceCiblage['destinataires_mode'] };
+    const corps = (await request.json().catch(() => ({}))) as { name?: string; description?: string | null; criteria?: AudienceCriteria; is_active?: boolean; auto_refresh?: boolean; destinataires_mode?: AudienceCiblage['destinataires_mode'] };
     demoDb.audiences.modifier(a.id, {
       ...(corps.name !== undefined ? { name: corps.name } : {}),
       ...(corps.description !== undefined ? { description: corps.description } : {}),
       ...(corps.is_active !== undefined ? { is_active: corps.is_active } : {}),
       ...(corps.auto_refresh !== undefined ? { auto_refresh: corps.auto_refresh } : {}),
     });
+    if (corps.criteria !== undefined) zAudiences().modifier(a.id, { criteria: corps.criteria });
     if (corps.destinataires_mode !== undefined) zAudiences().modifier(a.id, { destinataires_mode: corps.destinataires_mode });
     return HttpResponse.json({ data: versAudience(demoDb.audiences.trouver(a.id)!) });
   }),

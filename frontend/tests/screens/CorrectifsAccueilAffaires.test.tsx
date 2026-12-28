@@ -301,12 +301,11 @@ describe('10, 24, 26, 27, 28, 35, 42 — segments', () => {
     expect(screen.getByRole('button', { name: 'Créer le segment' })).toBeVisible();
     expect(screen.queryByTestId('segment-contacts')).toBeNull();
     expect(screen.queryByTestId('segment-apporteurs')).toBeNull();
-    await userEvent.click(within(types).getByRole('radio', { name: /Des commerciaux/ }));
-    expect(screen.getByTestId('segment-contacts')).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Créer le segment' })).toBeNull();
+    // Rien ne relit les segments de commerciaux : leur création est retirée.
+    expect(within(types).queryByRole('radio', { name: /Des commerciaux/ })).toBeNull();
     await userEvent.click(within(types).getByRole('radio', { name: /Des apporteurs.*rien n’est enregistré/ }));
     expect(screen.getByTestId('segment-apporteurs')).toBeVisible();
-    expect(screen.queryByTestId('segment-contacts')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Créer le segment' })).toBeNull();
   });
 });
 

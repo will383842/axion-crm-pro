@@ -5,6 +5,7 @@ namespace App\Services\Audiences;
 use App\Crm\Campagnes\AdressePresseFiable;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\Campagnes\Segments;
+use App\Crm\Emails\AdresseConstruite;
 use App\Crm\FichesProtegees;
 use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\Listes\ListesManuelles;
@@ -323,6 +324,7 @@ class AudienceBuilderService
             ->whereIn('ct.email_status', TriageAutoService::CONTACTABLE_EMAIL_STATUSES)
             ->whereRaw(GardePresse::estContactPresseSql('ct'))
             ->whereRaw(AdressePresseFiable::contactFiableSql('ct', 'c.id', 'c'))
+            ->whereRaw('NOT ' . AdresseConstruite::jamaisLueSql('ct'))
             ->count();
         $generiques = DB::table('companies as c')
             ->whereIn('c.id', (clone $query)->select('companies.id'))
@@ -332,7 +334,7 @@ class AudienceBuilderService
             ->whereRaw('NOT EXISTS (SELECT 1 FROM contacts ct WHERE ct.company_id = c.id AND ct.deleted_at IS NULL AND ct.email IS NOT NULL'
                 . " AND ct.email_status IN ('" . implode("','", TriageAutoService::CONTACTABLE_EMAIL_STATUSES) . "')"
                 . ' AND ' . GardePresse::estContactPresseSql('ct')
-                . ' AND ' . AdressePresseFiable::contactFiableSql('ct', 'c.id', 'c') . ')')
+                . ' AND ' . AdressePresseFiable::contactFiableSql('ct', 'c.id', 'c') . ' AND NOT ' . AdresseConstruite::jamaisLueSql('ct') . ')')
             ->count();
 
         // Les écartées : adresses distinctes, verdict sur toutes leurs occurrences.
@@ -442,7 +444,8 @@ class AudienceBuilderService
                 ->whereNull('contacts.deleted_at')
                 ->whereNotNull('contacts.email')
                 ->whereRaw(GardePresse::estContactPresseSql('contacts'))
-                ->whereRaw(AdressePresseFiable::contactFiableSql('contacts', 'apf_c.id', 'apf_c'));
+                ->whereRaw(AdressePresseFiable::contactFiableSql('contacts', 'apf_c.id', 'apf_c'))
+                ->whereRaw('NOT ' . AdresseConstruite::jamaisLueSql('contacts'));
             $generiquesFiables = DB::table('companies as apf_c')
                 ->whereIn('apf_c.id', $companyIds)
                 ->whereNotNull('apf_c.email_generic')
@@ -456,6 +459,7 @@ class AudienceBuilderService
             $contacts->join('companies as fiche', 'fiche.id', '=', 'contacts.company_id')
                 ->whereNotNull('contacts.email')
                 ->whereRaw('NOT ' . QuarantaineSite::personneSql('contacts', 'fiche'))
+                ->whereRaw('NOT ' . AdresseConstruite::jamaisLueSql('contacts'))
                 ->whereRaw(GardePresse::conditionContactsSql('contacts'));
         }
         $parFiche = $contacts->select('contacts.id', 'contacts.company_id')->get()->groupBy('company_id');
@@ -1329,7 +1333,8 @@ class AudienceBuilderService
                         ->whereRaw('NOT ' . QuarantaineSite::personneSql('contacts', 'companies'))
                         // Motif tiers (`EligibiliteAdresse`, 0 ter) : jamais
                         // envoyée, donc jamais comptée joignable.
-                        ->whereRaw('NOT ' . ProvenanceTiers::informationInsuffisanteSql('contacts'));
+                        ->whereRaw('NOT ' . ProvenanceTiers::informationInsuffisanteSql('contacts'))
+                        ->whereRaw('NOT ' . AdresseConstruite::jamaisLueSql('contacts', sansFiches: true));
                 });
             };
 
@@ -1530,10 +1535,11 @@ class AudienceBuilderService
                 foreach ($company->contacts()->whereIn('email_status', TriageAutoService::CONTACTABLE_EMAIL_STATUSES)
                     ->whereNotNull('email')->select(['email', 'discovery_source'])
                     ->selectRaw(ProvenanceTiers::informationInsuffisanteSql('contacts') . ' AS information_tiers_insuffisante')
+                    ->selectRaw(AdresseConstruite::jamaisLueSql('contacts', sansFiches: true) . ' AS jamais_lue')
                     ->get() as $c) {
                     $source = is_string($c->discovery_source) ? $c->discovery_source : null;
                     if (! QuarantaineSite::personne($nonVerifiee, $source, (string) $c->email, $company->website, $ancien)
-                        && ! (bool) $c->getAttribute('information_tiers_insuffisante')) {
+                        && ! (bool) $c->getAttribute('information_tiers_insuffisante') && ! (bool) $c->getAttribute('jamais_lue')) {
                         $joignable = true;
                         break;
                     }

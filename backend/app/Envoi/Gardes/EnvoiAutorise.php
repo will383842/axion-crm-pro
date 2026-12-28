@@ -207,8 +207,8 @@ final class EnvoiAutorise
                 return new VerdictEnvoi(self::oppositionSeule($d) ?? self::PREUVE_SITE_ILLISIBLE);
             }
 
-            // Adresse d'exemple : une opposition du registre garde son motif (et arrête aussi les collègues).
-            return new VerdictEnvoi(EligibiliteAdresse::laissePlaceALOpposition($m, $d->email) ? self::oppositionSeule($d) ?? $m : $m);
+            // Adresse d'exemple ou construite : une opposition du registre garde son motif (et arrête aussi les collègues).
+            return new VerdictEnvoi(EligibiliteAdresse::laissePlaceALOpposition($m, $d->email, $d->occurrences) ? self::oppositionSeule($d) ?? $m : $m);
         }
         if (EligibiliteCampagne::peutRecevoir($d->email, 'business') === false) {
             return new VerdictEnvoi(EligibiliteAdresse::OPPOSITION);

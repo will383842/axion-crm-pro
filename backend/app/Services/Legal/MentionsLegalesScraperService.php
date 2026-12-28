@@ -3,6 +3,7 @@
 namespace App\Services\Legal;
 
 use App\Crm\Collecte\AgentCollecte;
+use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Identite\CleDePersonne;
 use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Presse\LecturePageAccueil;
@@ -641,6 +642,8 @@ class MentionsLegalesScraperService
                 ->whereRaw(QuarantaineSite::personneSql('contacts', 'companies'))->exists()) {
                 return;
             }
+            // L'homonyme déjà là garde sa ligne (`insertOrIgnore`) : son adresse construite vient d'être lue sur le site.
+            AdresseConstruite::lue(DB::table('contacts')->where('company_id', $company->id)->whereNull('deleted_at'), $email);
             DB::table('contacts')->insertOrIgnore([[
                 'workspace_id' => $company->workspace_id,
                 'company_id' => $company->id,

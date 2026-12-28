@@ -8,6 +8,7 @@ use App\Crm\Campagnes\GardeConsoleClient;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\Campagnes\Segments;
 use App\Crm\Doublons\AdressesPartagees;
+use App\Crm\Emails\AdresseConstruite;
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\Evenements\EvenementAVenir;
 use App\Crm\Federations\EtiquettesFederation;
@@ -277,7 +278,7 @@ class CrmCampagneDestinataires extends Command
             // La règle de #253, écrite UNE fois (`EligibiliteAdresse`) : elle
             // est partagée avec l'aperçu des destinataires d'une audience.
             $motif = EligibiliteAdresse::motif($email, $occurrences, (bool) $this->option('non-informes'));
-            if (isset($opposees[$email]) && EligibiliteAdresse::laissePlaceALOpposition($motif, $email)) {
+            if (isset($opposees[$email]) && EligibiliteAdresse::laissePlaceALOpposition($motif, $email, $occurrences)) {
                 $motif = EligibiliteAdresse::OPPOSITION;
             }
             if ($motif !== null) {
@@ -531,6 +532,7 @@ class CrmCampagneDestinataires extends Command
             // Personne apportée par un tiers sans information suffisante
             // (`EligibiliteAdresse`, motif 0 ter).
             ->selectRaw(ProvenanceTiers::informationInsuffisanteSql('contacts') . ' AS information_tiers_insuffisante')
+            ->selectRaw(AdresseConstruite::jamaisLueSql('contacts') . ' AS jamais_lue')
             ->when($presse, static fn ($q) => $q->selectRaw(
                 GardePresse::estContactPresseSql('contacts') . ' AS est_presse, '
                 // Le journaliste source opposé ou à la corbeille : l'adresse ne part pas.
@@ -571,6 +573,7 @@ class CrmCampagneDestinataires extends Command
                     $ancien,
                 ),
                 'information_tiers_insuffisante' => (bool) $c->information_tiers_insuffisante,
+                'jamais_lue' => (bool) $c->jamais_lue,
                 'site_prouve' => EmailSiteVerifie::surLeSiteProuve((string) $c->email, $site, $siteNonVerifie),
             ];
         }

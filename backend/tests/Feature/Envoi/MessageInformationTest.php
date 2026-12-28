@@ -532,7 +532,7 @@ test('exclus : ils restent fermés, comptés avec leur motif, et rien n\'est mis
         'plus de trois ans sans échange' => [EligibiliteInformation::TROP_ANCIENNE, $base(jours: 1200)],
         'plus de trois ans, échange lui aussi trop vieux' => [EligibiliteInformation::TROP_ANCIENNE, $base(['dernier_echange_initiative_at' => '2023-11-01'], jours: 1500)],
         'adresse générique' => [EligibiliteInformation::ADRESSE_GENERIQUE, $base(adresse: 'contact@client.example.test')],
-        'adresse déduite' => [EligibiliteInformation::ADRESSE_DOUTEUSE, $base(['email_pattern' => '{f}.{l}'])],
+        'adresse déduite' => [EligibiliteInformation::ADRESSE_DOUTEUSE, $base(['email_pattern' => 'dest@client.example.test'])],
         'particulier (messagerie grand public)' => [EnvoiAutorise::WEBMAIL_PREMIER_CONTACT, $base(adresse: 'jean.zztest@gmail.com')],
         'entreprise individuelle' => [EligibiliteAdresse::ENTREPRISE_INDIVIDUELLE, $base(fiche: ['legal_form' => '1000'])],
         'adresse invalide' => [EligibiliteAdresse::INVALIDE, $base(['email_status' => 'invalid'])],

@@ -146,6 +146,33 @@ it('une opposition arrivée entre-temps bloque la seconde : personne, entreprise
     expect(secondeComptes($this->ws))->toBe([1, 1])->and(B::lire($this->ws, 'reseau_enrichissements', ['id' => $deux])->charge)->not->toContain('exemple.test');
 })->with(['personne', 'entreprise', 'fiche']);
 
+it('le refus d\'une collègue ne vaut que pour elle : même standard ou nom proche, l\'autre contact reste entier et se rattache', function (array $autre): void {
+    [$un, $deux] = [secondeRecevoir($this->ws, ['telephone' => '0100000000']), secondeRecevoir($this->ws, $autre)];
+    secondeValider($this, $un, secondeDetail($this, $un)['empreinte'])->assertOk();
+    DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'jeanne@exemple.test'), 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
+    $d = secondeDetail($this, $deux);
+    expect($d['personnes_candidates'])->toHaveCount(1);
+    $charge = B::lire($this->ws, 'reseau_enrichissements', ['id' => $deux])->charge;
+    secondeValider($this, $deux, $d['empreinte'], ['action' => 'rattacher', 'cible_entreprise_id' => $d['entreprises_candidates'][0]['id']])->assertOk();
+    $ligne = B::lire($this->ws, 'reseau_enrichissements', ['id' => $deux]);
+    // Gardée avec la décision, la collègue ferait écarter la prochaine transmission de ce carnet.
+    expect($ligne->charge)->toBe($charge)->and(array_column(json_decode($ligne->candidats, true), 'entite'))->toBe(['entreprise'])->and(secondeComptes($this->ws))->toBe([1, 2]);
+})->with(['même standard' => [COLLEGUE + ['telephone' => '0100000000']], 'nom proche' => [['prenom' => 'Jeannee', 'email' => 'jeannee@exemple.test']]]);
+
+it('un vrai refus l\'emporte toujours : le sien, celui du numéro partagé, ou celui de la fiche que l\'humain désigne comme elle', function (string $refus): void {
+    [$un, $deux] = [secondeRecevoir($this->ws, ['telephone' => '0100000000']), secondeRecevoir($this->ws, COLLEGUE + ['telephone' => '0100000000'])];
+    secondeValider($this, $un, secondeDetail($this, $un)['empreinte'])->assertOk();
+    DB::table('opt_out')->insert(['scope' => 'business', 'source' => 'test', 'reason' => 'test'] + match ($refus) {
+        'le sien' => ['email_hash' => hash('sha256', COLLEGUE['email'])],
+        'le numéro' => ['phone' => '01 00 00 00 00'],
+        default => ['email_hash' => hash('sha256', 'jeanne@exemple.test')],
+    });
+    $d = secondeDetail($this, $deux);
+    $designee = $refus === 'la fiche désignée' ? ['cible_contact_id' => $d['personnes_candidates'][0]['id']] : [];
+    secondeValider($this, $deux, $d['empreinte'], ['action' => 'rattacher', 'cible_entreprise_id' => $d['entreprises_candidates'][0]['id']] + $designee)->assertStatus(409)->assertJsonPath('erreur', 'opposee');
+    expect(secondeComptes($this->ws))->toBe([1, 1])->and(B::lire($this->ws, 'reseau_enrichissements', ['id' => $deux])->charge)->not->toContain('exemple.test');
+})->with(['le sien', 'le numéro', 'la fiche désignée']);
+
 it('la liste retrouve les entreprises par l\'index du SIREN, sous le rôle applicatif : jamais toute la table', function (): void {
     secondeRecevoir($this->ws);
     B::fiche($this->ws);

@@ -272,6 +272,9 @@ final class ReseauEnrichissementIngest
      * Rien ne se retire : une fiche vue à la réception reste candidate. Rien ne se choisit seul : dès qu'une fiche nouvelle ne tient qu'à une ressemblance
      * (nom, numéro ou adresse partagés), ou s'ajoute à un doute, l'humain arbitre. Sans fiche nouvelle, la ligne est rendue telle quelle.
      *
+     * `ressemblances` : parmi les personnes ajoutées, celles d'un AUTRE nom, trouvées par un numéro partagé ou un nom proche. L'écran les montre ; elles ne
+     * sont la personne transmise que si l'humain les désigne.
+     *
      * @param  stdClass  $ligne  id, type, statut, action_proposee, charge, candidats
      */
     public function recomparer(string $espace, stdClass $ligne): stdClass
@@ -296,9 +299,11 @@ final class ReseauEnrichissementIngest
         $elle = array_column(array_filter($trouve['contacts'], static fn (array $c): bool => $nom($c['prenom'], $c['nom']) === $nom($d['personne']['prenom'] ?? null, $d['personne']['nom'] ?? null)), 'id');
         $doute = $ligne->action_proposee === 'a_arbitrer' || array_diff($connus, array_map($cle, $actuels)) !== []
             || array_filter($nouveaux, static fn (array $c): bool => $c['entite'] === 'personne' && ($c['motif'] !== RapprochementApporteur::EMAIL_EXACT || ! in_array($c['id'], $elle, true))) !== [];
+        $ressemblances = array_column(array_filter($nouveaux, static fn (array $c): bool => $c['entite'] === 'personne' && ! in_array($c['id'], $elle, true)
+            && in_array($c['motif'], [RapprochementApporteur::MEME_TELEPHONE, RapprochementApporteur::NOM_PERSONNE_PROCHE], true)), 'id');
         $action = $doute ? 'a_arbitrer' : (string) $r['action_proposee'];
 
-        return (object) (['candidats' => json_encode([...$avant, ...$nouveaux], JSON_THROW_ON_ERROR), 'action_proposee' => $action,
+        return (object) (['candidats' => json_encode([...$avant, ...$nouveaux], JSON_THROW_ON_ERROR), 'ressemblances' => $ressemblances, 'action_proposee' => $action,
             'statut' => $action === 'a_arbitrer' ? 'a_arbitrer' : $ligne->statut] + (array) $ligne);
     }
 

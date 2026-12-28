@@ -158,6 +158,11 @@ final class AppliquerEnrichissement
             throw new EnrichissementRefuse(EnrichissementRefuse::HORS_PERIMETRE); // `last_name` NOT NULL : un nom n'est jamais fabriqué
         }
 
+        // Une ressemblance ajoutée à la comparaison refaite est quelqu'un d'autre, sauf si l'humain la désigne : son refus d'adresse ne vaut que pour elle.
+        // Un numéro partagé reste lu comme tel (`parNumero`) : un refus qui porte sur le numéro vaut pour les deux.
+        $autrui = array_diff($ligne->ressemblances ?? [], [$choix['contact_id'] ?? 0]);
+        $siens = ['personne' => array_diff_key($candidats['personne'], array_flip($autrui))] + $candidats;
+
         // La transmission seule d'abord : opposée, elle est vidée sans attendre qu'un humain ait arbitré.
         // Corrigée, elle se contrôle sous ses deux écritures : retirer une adresse opposée ne contourne pas le refus.
         $carnet = self::texte($charge, 'carnet_ref');
@@ -178,7 +183,7 @@ final class AppliquerEnrichissement
         $entreprises = $candidats['entreprise'] === [] ? [] : DB::table('companies')->where('workspace_id', $espace)
             ->whereIn('id', array_keys($candidats['entreprise']))->orderBy('id')->lockForUpdate()->get(['*', 'deleted_at'])->keyBy('id')->all();
         $autres = $carnet === null ? [] : $this->autresDuCarnet($espace, $id, $carnet, $versions);
-        $ecritures = array_map(static fn (array $v, stdClass $t): array => ['transmise' => $t, 'personne' => $v, 'candidats' => $candidats], $versions, $transmises);
+        $ecritures = array_map(static fn (array $v, stdClass $t): array => ['transmise' => $t, 'personne' => $v, 'candidats' => $siens], $versions, $transmises);
         $connues = $this->reconnaitre($espace, $ecritures, $autres, array_keys($entreprises));
         $anciennes = [...array_column($autres, 'transmise'), ...self::pourOpposition($connues ?? [])];
         if ($connues === null || $this->personneOpposee($espace, [...$versions, ...array_column($autres, 'personne')], $transmises, $anciennes)
@@ -231,7 +236,7 @@ final class AppliquerEnrichissement
         $decision = ($p === $recue ? [] : [self::CORRIGEE => $p])
             + ($effacement === 'autre' ? [self::CONFIRMATION => ['alerte' => EnrichissementRefuse::EFFACEMENT_DANS_LE_CARNET, 'par' => $par, 'le' => now()->toIso8601String()]] : []);
         DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $id)->update([
-            'statut' => 'validee', 'candidats' => $ligne->candidats, 'action_proposee' => $ligne->action_proposee, 'cible_entreprise_id' => $entrepriseId, 'cible_contact_id' => $contactId, 'lot_id' => $lot,
+            'statut' => 'validee', 'candidats' => self::sansPersonnes((string) $ligne->candidats, $autrui), 'action_proposee' => $ligne->action_proposee, 'cible_entreprise_id' => $entrepriseId, 'cible_contact_id' => $contactId, 'lot_id' => $lot,
             'decidee_par' => $par, 'decidee_le' => now(), 'updated_at' => now(),
         ] + ($decision === [] ? [] : ['charge' => json_encode($decision + $charge, JSON_THROW_ON_ERROR)]));
 
@@ -614,6 +619,19 @@ final class AppliquerEnrichissement
         }
 
         return $lus;
+    }
+
+    /**
+     * Gardés avec la décision, les candidats disent qui est cette personne aux transmissions suivantes du carnet : jamais quelqu'un d'autre.
+     *
+     * @param  array<int>  $autrui
+     */
+    private static function sansPersonnes(string $candidats, array $autrui): string
+    {
+        return $autrui === [] ? $candidats : json_encode(array_values(array_filter(
+            json_decode($candidats, true, 512, JSON_THROW_ON_ERROR),
+            static fn (array $c): bool => $c['entite'] !== 'personne' || ! in_array($c['id'], $autrui, true),
+        )), JSON_THROW_ON_ERROR);
     }
 
     /** @param  array{entreprise: array<int, string>, personne: array<int, string>}  $candidats */

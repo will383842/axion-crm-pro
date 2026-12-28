@@ -152,6 +152,25 @@ test('TÉMOIN, site vidé : l’adresse est sur le domaine du site trouvé, il e
     'site d’officine' => [static fn (string $ws, int $id) => qrsOfficine($ws, $id)],
 ]);
 
+test('site vidé, fiche encore marquée devinée : la recherche en masse ne la reprend pas, marque et quarantaine inchangées', function (?string $trouve, bool $pendant) {
+    $fiche = F::fiche($this->ws, 'ZZ VIDEE', ['website' => null, 'website_method' => $pendant ? null : 'guess', 'website_status' => 'pending']);
+    $douteuse = F::contact($this->ws, $fiche, 'Zoe', 'ZZ-Ancienne', ['email' => 'zoe@zz-ancien.example.test', 'email_status' => 'valid', 'discovery_source' => 'mentions-legales']);
+    $temoin = F::fiche($this->ws, 'ZZ TEMOIN');
+    $this->mock(DomainFinderService::class)->shouldReceive('guessDomainsBatch')->andReturnUsing(static function (iterable $fiches) use ($trouve, $pendant, $fiche): array {
+        // Un site deviné puis vidé PENDANT la recherche : l'écriture relit la marque.
+        $pendant && DB::table('companies')->where('id', $fiche)->update(['website_method' => 'guess']);
+
+        return collect($fiches)->mapWithKeys(static fn ($c): array => [$c->id => $trouve])->all();
+    });
+
+    qrsChercherSites($this->ws);
+
+    $f = DB::table('companies')->where('id', $fiche)->first();
+    expect([$f->website, $f->website_method, $f->website_status])->toBe([null, 'guess', 'pending'])
+        ->and(qrsEnQuarantaine($fiche))->toBe([$douteuse])
+        ->and(DB::table('companies')->where('id', $temoin)->value('website_status'))->toBe($trouve === null ? 'not_found' : 'found');
+})->with(['site trouvé' => ['https://zz-trouve.example.test'], 'rien trouvé' => [null]])->with(['déjà marquée' => [false], 'marquée pendant la recherche' => [true]]);
+
 // ── 2. Le recalcul ──────────────────────────────────────────────────────────
 
 dataset('ecritures', [

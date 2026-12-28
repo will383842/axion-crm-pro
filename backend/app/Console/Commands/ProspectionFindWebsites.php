@@ -6,6 +6,7 @@ use App\Crm\EspaceProspection;
 use App\Crm\FichesProtegees;
 use App\Crm\Joignabilite\RecalculCible;
 use App\Crm\Opposition\GardeCoordonnees;
+use App\Crm\Sites\SiteFiable;
 use App\Models\Company;
 use App\Services\Domain\DomainFinderService;
 use App\Support\WorkspaceContext;
@@ -213,6 +214,8 @@ class ProspectionFindWebsites extends Command
         }
         $q->where('website_status', $sourceStatus)
             ->whereNull('website')
+            // Site deviné puis vidé : sa marque tient les personnes de l'ancien site en quarantaine, on n'y touche pas.
+            ->whereRaw("COALESCE(companies.website_method, '') NOT LIKE ?", [SiteFiable::PREFIXE_DEVINE . '%'])
             ->whereNotNull('denomination');
         // `pending` est la valeur par défaut de la colonne : sans cette
         // exclusion, toute fiche protégée serait ramassée.
@@ -386,6 +389,7 @@ class ProspectionFindWebsites extends Command
                 FROM (VALUES {$values}) AS v(id, website, status, method)
                 WHERE c.id = v.id
                   AND c.website IS NULL
+                  AND COALESCE(c.website_method, '') NOT LIKE '" . SiteFiable::PREFIXE_DEVINE . "%'
                 RETURNING c.id, c.workspace_id, c.website";
         // Un recalcul de joignabilité par lot et par espace, pour les seules fiches dont le site vient d'être écrit.
         $sites = collect(DB::select($sql, $bindings))->whereNotNull('website');

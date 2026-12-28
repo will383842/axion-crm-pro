@@ -207,7 +207,7 @@ function ParReseau({ params }: { params: Record<string, string> }) {
       const k = l.reseau ?? '';
       const a = m.get(k) ?? { reseau: l.reseau, demandes: 0, personnes: 0 };
       a.demandes += l.demandes;
-      a.personnes += l.personnes;
+      a.personnes = l.personnes_reseau ?? a.personnes + l.personnes;
       m.set(k, a);
     }
     return [...m.values()].sort((a, b) => b.demandes - a.demandes);

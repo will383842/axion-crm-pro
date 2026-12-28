@@ -45,6 +45,14 @@ describe('OriginesPage', () => {
     expect(screen.queryByText(/30 derniers jours/i)).toBeNull();
   });
 
+  it('par réseau : les contacts d’un réseau viennent du serveur, sans additionner les comptes', async () => {
+    const ligne = { reseau: 'instagram', canal: 'commentaire', demandes: 3, personnes: 7, personnes_reseau: 9 };
+    await monter(TOUTES, [...CORPS, getJson('/crm/origines/par-reseau', { actif: true, data: [{ ...ligne, compte: 'a' }, { ...ligne, compte: 'b' }] })].filter((h) => h !== CORPS[1]));
+    await userEvent.click(await screen.findByRole('tab', { name: 'Par réseau' }));
+    const cellules = within(await screen.findByRole('row', { name: /Instagram/i })).getAllByRole('cell');
+    expect(cellules[2]).toHaveTextContent(/^9$/);
+  });
+
   it('tendance : un tableau lisible accompagne la courbe', async () => {
     await monter(TOUTES);
     await userEvent.click(await screen.findByRole('tab', { name: 'Tendance' }));

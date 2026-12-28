@@ -126,7 +126,7 @@ final class RequetesOrigines
 
     /**
      * @param  Filtres  $f
-     * @return list<array{reseau: ?string, canal: ?string, compte: ?string, demandes: int, personnes: int}>
+     * @return list<array{reseau: ?string, canal: ?string, compte: ?string, demandes: int, personnes: int, personnes_reseau: int}>
      */
     public static function parReseau(string $espace, array $f): array
     {
@@ -139,7 +139,16 @@ final class RequetesOrigines
             array_merge($be, $bc),
         );
 
-        return array_values(array_map(static fn ($r): array => ['reseau' => $r->reseau, 'canal' => $r->canal, 'compte' => $r->compte, 'demandes' => (int) $r->demandes, 'personnes' => (int) $r->personnes], $rows));
+        // Une personne vue sur plusieurs canaux ou comptes d'un réseau n'y compte qu'une fois : le total se compte ici.
+        $parReseau = [];
+        foreach (DB::select(
+            "WITH x AS ({$entrees}) SELECT x.o ->> 'reseau' AS reseau, count(DISTINCT x.personne_id) AS personnes FROM x WHERE {$cond} GROUP BY 1",
+            array_merge($be, $bc),
+        ) as $t) {
+            $parReseau[$t->reseau ?? ''] = (int) $t->personnes;
+        }
+
+        return array_values(array_map(static fn ($r): array => ['reseau' => $r->reseau, 'canal' => $r->canal, 'compte' => $r->compte, 'demandes' => (int) $r->demandes, 'personnes' => (int) $r->personnes, 'personnes_reseau' => $parReseau[$r->reseau ?? '']], $rows));
     }
 
     /**

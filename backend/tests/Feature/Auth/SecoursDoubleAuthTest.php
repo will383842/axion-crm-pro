@@ -75,10 +75,10 @@ it('mot de passe puis code : réinscription obligatoire, puis le CRM rouvre', fu
     $code = sdaEnvoyer();
 
     sdaConnexion($this->moi)->assertOk();
-    sdaSaisir($code)->assertOk()->assertJsonPath('data.reinscription', true);
+    sdaSaisir($code)->assertOk()->assertJsonPath('reinscription', true);
 
     test()->getJson('/api/v1/contacts')->assertStatus(403)->assertJsonPath('error', 'first_login_required');
-    test()->getJson('/api/v1/auth/me')->assertOk()->assertJsonPath('data.reinscription_double_auth', true);
+    test()->getJson('/api/v1/auth/me')->assertOk()->assertJsonPath('reinscription_double_auth', true);
 
     // L'ancien téléphone et les anciens codes ne valent plus rien.
     $g = new Google2FA;
@@ -87,13 +87,13 @@ it('mot de passe puis code : réinscription obligatoire, puis le CRM rouvre', fu
         ->and($this->moi->fresh()->totp_enabled_at)->not->toBeNull();
 
     $reponse = sdaSuivre(test()->postJson('/api/v1/auth/2fa/setup')->assertOk());
-    $secret = (string) ($reponse->json('data.secret') ?: $reponse->json('secret'));
+    $secret = (string) ($reponse->json('secret'));
     $confirme = test()->postJson('/api/v1/auth/2fa/confirm', ['code' => $g->getCurrentOtp($secret)])->assertOk();
 
-    expect($confirme->json('data.recovery_codes'))->toHaveCount(10);
+    expect($confirme->json('recovery_codes'))->toHaveCount(10);
     sdaSuivre($confirme);
     expect(test()->getJson('/api/v1/contacts')->status())->not->toBe(403);
-    test()->getJson('/api/v1/auth/me')->assertJsonPath('data.reinscription_double_auth', false);
+    test()->getJson('/api/v1/auth/me')->assertJsonPath('reinscription_double_auth', false);
     expect(DB::table('business_events')->where('action', 'like', 'compte.double_auth.secours.%')->orderBy('id')->pluck('action')->all())
         ->toBe(['compte.double_auth.secours.emis', 'compte.double_auth.secours.utilise', 'compte.double_auth.secours.reinscrit']);
 });

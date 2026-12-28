@@ -28,6 +28,14 @@ final class SelectionRefusee extends \RuntimeException
         return new self('segment_incomplet', true, $message);
     }
 
+    /** Un apporteur sans adresse connue. `$dicible` : seul l'espace principal ou du réseau peut le nommer. */
+    public static function exclusionsIncompletes(bool $dicible): self
+    {
+        return new self('exclusions_incompletes', true, $dicible
+            ? 'La liste des apporteurs est incomplète : aucune prospection ne part.'
+            : 'Une liste d\'exclusion est incomplète : aucun destinataire n\'est rendu.');
+    }
+
     public static function cibleNonSupportee(): self
     {
         return new self('cible_non_supportee', false, 'Une cible par identifiants de contacts n\'est pas prise en charge.');

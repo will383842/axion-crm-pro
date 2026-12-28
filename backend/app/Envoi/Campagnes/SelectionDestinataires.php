@@ -4,6 +4,7 @@ namespace App\Envoi\Campagnes;
 
 use App\Crm\Campagnes\EligibiliteAdresse;
 use App\Crm\Campagnes\EntrepriseOrdinaire;
+use App\Crm\Campagnes\GardeApporteurs;
 use App\Crm\Campagnes\GardeConsoleClient;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\Campagnes\Segments;
@@ -16,6 +17,7 @@ use App\Crm\Opposition\PorteursAdresse;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Origines\RequetesOrigines;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
+use App\Crm\Rgpd\ApporteursDuDemandeur;
 use App\Envoi\Gardes\AdressesClientes;
 use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\Gardes\RessembleAUnRefus;
@@ -76,10 +78,10 @@ final class SelectionDestinataires
     /** Réponse (ou refus) déjà reçue de l'entreprise, que le départ arrêterait, ou de cette adresse (au doute : écartée). */
     public const DEJA_REPONDU = 'deja_repondu';
 
-    public const MOTIFS = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', self::DEJA_REPONDU, 'doublon',
+    public const MOTIFS = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', EligibiliteAdresse::HORS_PROSPECTION, 'deja_en_sequence', self::DEJA_REPONDU, 'doublon',
         'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', self::SEGMENT_FERME, self::HORS_SEGMENT, self::INFORMATION_A_DONNER, 'ne_pas_demarcher', DementiPresentation::MOTIF, 'saisies', EligibiliteAdresse::SITE_NON_VERIFIE, EligibiliteAdresse::NON_VERIFIEE, RessembleAUnRefus::MOTIF, 'hors_reseau'];
 
-    public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', 'deja_en_sequence', self::DEJA_REPONDU, 'doublon', DementiPresentation::MOTIF]; // ordre strict
+    public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', self::CLIENT, 'client_console', EligibiliteAdresse::HORS_PROSPECTION, 'deja_en_sequence', self::DEJA_REPONDU, 'doublon', DementiPresentation::MOTIF]; // ordre strict
 
     private const FICHE_CLIENT = "(o.lifecycle_stage IS NOT DISTINCT FROM '" . AdressesClientes::ETAPE . "') AS fiche_client";
 
@@ -606,12 +608,15 @@ final class SelectionDestinataires
     {
         $id = $c['contact_id'];
         $formes = FormesAdresse::variantes($c['email']);
+        $apporteur = isset($ex['apporteurs'][$c['email']]);
         $drapeaux = [
-            'opposition' => $personneOpposee || ($ex['opposee']['c' . $id] ?? true), // absent de la réponse : opposée
+            // Un autre espace n'apprend pas qu'une personne est apporteur : compté avec les oppositions, sans rien écrire.
+            'opposition' => $personneOpposee || ($ex['opposee']['c' . $id] ?? true) || ($apporteur && ! $ex['apporteurs_dicible']), // absent de la réponse : opposée
             'rgpd_en_cours' => array_intersect($formes, array_keys($ex['rgpd'])) !== [],
             'presse' => $c['presse'],
             self::CLIENT => $c['client'] || isset($ex['clientes'][$c['email']]),
             'client_console' => isset($ex['console'][QualificationEmail::normaliser($c['email'])]),
+            EligibiliteAdresse::HORS_PROSPECTION => $apporteur && $ex['apporteurs_dicible'],
             'deja_en_sequence' => isset($ex['seq_contacts'][$id]) || isset($ex['seq_empreintes'][ListeSuppression::empreinte($c['email'])]) || (! $u['ciblee'] && isset($ex['seq_entreprises'][$c['entreprise_id']])),
             self::DEJA_REPONDU => isset($ex['repondu_contacts'][$id]) || isset($ex['repondu_entreprises'][$c['entreprise_id']]) || isset($ex['repondu_empreintes'][ListeSuppression::empreinte($c['email'])]),
             DementiPresentation::MOTIF => $c['dementi'],
@@ -862,6 +867,8 @@ final class SelectionDestinataires
             }
             $console = $normalisees === [] ? [] : GardeConsoleClient::exclues($ws, $normalisees);
             $clientes = AdressesClientes::parmi($ws, array_values(array_unique(array_column($candidats, 'email'))));
+            // Les replis génériques sont déjà dans `$candidats`.
+            $apporteurs = GardeApporteurs::lire(array_values(array_unique(array_column($candidats, 'email'))));
             // V2-39 : entreprises à ne pas démarcher, par SIREN (candidats et fiches), UNE lecture pour le lot.
             $nePasDemarcher = NePasDemarcher::exclues($ws, array_merge(
                 array_map(static fn (array $c): string => (string) ($c['siren'] ?? ''), array_values($candidats)),
@@ -909,7 +916,12 @@ final class SelectionDestinataires
             throw SelectionRefusee::lectureOppositionImpossible($e);
         }
 
-        return ['opposee' => $opposee, 'entreprise_opposee' => $entrepriseOpposee, 'rgpd' => $rgpd, 'console' => $console, 'clientes' => $clientes, 'ne_pas_demarcher' => $nePasDemarcher,
+        $dicible = ($apporteurs['connues'] !== [] || $apporteurs['incomplete']) && ApporteursDuDemandeur::lisibleDepuis($ws);
+        if ($apporteurs['incomplete']) {
+            throw SelectionRefusee::exclusionsIncompletes($dicible);
+        }
+
+        return ['apporteurs' => $apporteurs['connues'], 'apporteurs_dicible' => $dicible, 'opposee' => $opposee, 'entreprise_opposee' => $entrepriseOpposee, 'rgpd' => $rgpd, 'console' => $console, 'clientes' => $clientes, 'ne_pas_demarcher' => $nePasDemarcher,
             'seq_contacts' => $seqContacts, 'seq_empreintes' => $seqEmpreintes, 'seq_entreprises' => $seqEntreprises,
             'repondu_entreprises' => $reponduEntreprises, 'repondu_empreintes' => $reponduEmpreintes, 'repondu_contacts' => $reponduContacts,
             'repli_passe' => $replisPasses, 'partagees' => $partagees,

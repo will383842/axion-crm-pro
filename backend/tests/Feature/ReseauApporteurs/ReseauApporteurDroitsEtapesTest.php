@@ -63,7 +63,7 @@ beforeEach(function () {
     $this->autre = rdApporteur('site:candidat:zz-0002', ['prenom' => 'Zzcamille', 'nom' => 'ZZAUTRE', 'etape' => 'rendez_vous', 'empreintes' => [ListeSuppression::empreinte('zz.autre@example.test')]]);
 });
 
-function rdCompte(string $role, string $espace): User
+function rdeCompte(string $role, string $espace): User
 {
     return OriginesJeu::utilisateur($espace, $role, "zz.{$role}@example.invalid");
 }
@@ -123,7 +123,7 @@ test('adresse partagée : l’effacement ne vide aucun nom, la prospection s’a
     rdPartager($cas);
     $avant = DB::table('reseau_apporteurs')->orderBy('id')->pluck('nom')->all();
     $demande = rdDemande($this->axion);
-    $this->actingAs(rdCompte('owner', $this->axion));
+    $this->actingAs(rdeCompte('owner', $this->axion));
     $traiter = fn (string $note = '') => $this->postJson("/api/v1/rgpd/requests/{$demande->id}/process", ['note' => $note]);
 
     $traiter('Déjà une note')->assertStatus(422)->assertJsonPath('apporteurs_a_verifier', 2)->assertJsonPath('prospection_arretee', true)->assertDontSee('ZZFICTIF');
@@ -156,7 +156,7 @@ test('déjà opposée, puis effacée avant que sa fiche existe : son nom n’ent
     $avant = $registre();
 
     if ($voie === 'console') {
-        $this->actingAs(rdCompte('owner', $this->axion))->postJson('/api/v1/rgpd/requests/' . rdDemande($this->axion)->id . '/process')->assertOk();
+        $this->actingAs(rdeCompte('owner', $this->axion))->postJson('/api/v1/rgpd/requests/' . rdDemande($this->axion)->id . '/process')->assertOk();
     } else {
         app(SiteGdprService::class)->erase(hash('sha256', 'zz-cle'), RD_ADRESSE);
     }
@@ -168,7 +168,7 @@ test('déjà opposée, puis effacée avant que sa fiche existe : son nom n’ent
 })->with(['console', 'site']);
 
 test('une simple opposition n’est jamais prise pour un effacement', function () {
-    $this->actingAs(rdCompte('owner', $this->axion));
+    $this->actingAs(rdeCompte('owner', $this->axion));
     $demande = rdDemande($this->axion);
     $demande->update(['type' => 'opposition']);
     $this->postJson("/api/v1/rgpd/requests/{$demande->id}/process")->assertOk();
@@ -192,7 +192,7 @@ test('effacement traité dans un espace voisin : même réponse que pour une inc
     if ($partagee) {
         rdPartager('autre nom');
     }
-    $this->actingAs(rdCompte('owner', $this->voisin));
+    $this->actingAs(rdeCompte('owner', $this->voisin));
     $traiter = function (string $email): array {
         $demande = rdDemande($this->voisin);
         $demande->update(['subject_email' => $email]);
@@ -207,7 +207,7 @@ test('effacement traité dans un espace voisin : même réponse que pour une inc
 })->with(['seule à son adresse' => [false], 'adresse partagée' => [true]]);
 
 test('avant la migration : la liste et la fiche le disent (503), l’effacement et la copie passent', function () {
-    $this->actingAs(rdCompte('owner', $this->axion));
+    $this->actingAs(rdeCompte('owner', $this->axion));
     DB::statement('ALTER TABLE reseau_apporteurs RENAME COLUMN nom TO zz_nom');
     foreach (['', '/' . $this->id] as $suite) {
         $this->getJson(RD_LISTE . $suite)->assertStatus(503)->assertJsonPath('erreur', 'mise_a_jour_en_cours');
@@ -242,7 +242,7 @@ test('liste : étape, nom, nombre par étape, filtre et recherche ; jamais l’e
     rdApporteur('zz-ancien-0001', ['etape' => null, 'type' => 'societe', 'statut' => 'actif']);
     rdApporteur('zz-ancien-0002', ['etape' => null]);
     rdApporteur('site:candidat:zz-0009', ['etape' => 'sans_suite', 'type' => 'societe', 'statut' => 'termine']);
-    OriginesJeu::rattacher($u = rdCompte('viewer', $this->axion), $this->reseau, 'viewer');
+    OriginesJeu::rattacher($u = rdeCompte('viewer', $this->axion), $this->reseau, 'viewer');
     $this->actingAs($u);
 
     $r = $this->getJson(RD_LISTE)->assertOk()->assertDontSee(ListeSuppression::empreinte(RD_ADRESSE));
@@ -262,7 +262,7 @@ test('liste : étape, nom, nombre par étape, filtre et recherche ; jamais l’e
 });
 
 test('compte opérateur : il lit la liste s’il est membre de l’espace du réseau, et rien sinon', function () {
-    $u = rdCompte('operator', $this->axion);
+    $u = rdeCompte('operator', $this->axion);
     $this->actingAs($u)->getJson(RD_LISTE)->assertOk()->assertExactJson(['data' => [], 'meta' => ['total' => 0, 'lisible' => false]]);
     $this->getJson(RD_LISTE . '/' . $this->id)->assertStatus(404)->assertDontSee('ZZFICTIF');
 
@@ -283,5 +283,5 @@ test('espace voisin invisible : sous le rôle de l’application, un autre espac
         DB::statement('RESET ROLE');
     }
     // Un propriétaire de l'espace voisin ne lit rien non plus par l'écran.
-    $this->actingAs(rdCompte('owner', $this->voisin))->getJson(RD_LISTE)->assertJsonPath('meta.lisible', false)->assertDontSee('ZZFICTIF');
+    $this->actingAs(rdeCompte('owner', $this->voisin))->getJson(RD_LISTE)->assertJsonPath('meta.lisible', false)->assertDontSee('ZZFICTIF');
 });

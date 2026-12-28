@@ -448,7 +448,7 @@ export function CompaniesListPage() {
           </>
         }
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <NouvelleEntreprise />
             <Button
               droit="exporter"

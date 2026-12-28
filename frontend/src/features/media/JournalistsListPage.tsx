@@ -9,6 +9,7 @@ import { refuserDegrade } from "@/lib/lecture";
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { useEtatListe, usePageBornee } from "@/hooks/useEtatListe";
 import { toast } from "sonner";
+import { FormulaireContactPresse } from "./FormulaireContactPresse";
 
 interface JournalistItem {
   id: number;
@@ -34,7 +35,6 @@ interface JournalistsResponse {
   };
 }
 
-import { FormulaireContactPresse } from "./FormulaireContactPresse";
 /**
  * Lot 3 (2026-10-02) — la liste contenait des noms d'émissions et de chaînes
  * importés comme « présentateurs » ou « producteurs » (« Divers

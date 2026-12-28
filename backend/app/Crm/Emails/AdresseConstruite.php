@@ -76,11 +76,11 @@ final class AdresseConstruite
         ));
 
         if ($connue === null) {
-            $connue = DB::selectOne(
+            $connue = PorteursAdresse::dansLEspace($workspaceId, static fn (): ?object => DB::selectOne(
                 'SELECT 1 AS oui FROM (SELECT ?::uuid AS workspace_id, ?::text AS email, ?::text AS email_pattern) v
                   WHERE EXISTS (SELECT 1 FROM contacts c WHERE c.workspace_id = ?::uuid AND c.email_pattern IN (?, ?)) AND ' . self::jamaisLueSql('v'),
                 [$workspaceId, trim($email), trim($email), $workspaceId, trim($email), mb_strtolower(trim($email))],
-            );
+            ));
         }
 
         return $connue === null ? null : mb_strtolower(trim($email));
